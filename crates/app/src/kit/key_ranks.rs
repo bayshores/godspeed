@@ -16,7 +16,6 @@ use crate::motion::{self, Travel};
 pub(super) struct KeyFrame {
 	pub(super) glass: Glass,
 	pub(super) press: f32,
-	pub(super) hover_t: f32,
 }
 
 /// What one key needs to be drawn.
@@ -74,7 +73,7 @@ pub(super) fn animate_key(input: &RankInput<'_>, over: bool, pressed_down: bool,
 		let share = input.fill_share;
 		let fade = |tone: Hsla| tone.opacity(share);
 		let glass = Glass { fill: fade(shown.fill), tint: shown.tint.map(fade), rim: shown.rim.map(|rim| Rim { top: fade(rim.top), bottom: fade(rim.bottom) }), ..shown };
-		KeyFrame { glass, press: held, hover_t }
+		KeyFrame { glass, press: held }
 	})
 }
 

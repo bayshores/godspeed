@@ -12,6 +12,7 @@ mod feed_read;
 pub(crate) mod files;
 pub(crate) mod files_ops;
 pub(crate) mod graph;
+pub(crate) mod graph_spaces;
 pub(crate) mod lesson;
 pub(crate) mod lesson_approvals;
 pub(crate) mod lesson_items;

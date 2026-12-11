@@ -1,5 +1,5 @@
 //! Pure helpers for the Graph page: Find matching, topic/fact panel copy, link sharing,
-//! 9x9 pixel moon cell geometry, camera projection/zoom/pan/fly-to math, and in-view counts.
+//! camera projection/zoom/pan/fly-to math, and in-view counts.
 
 use std::collections::{HashMap, HashSet};
 
@@ -8,6 +8,7 @@ use gs_core::study::Tally;
 
 use crate::derive::home::{month_day, weekday};
 use crate::derive::progress::right_words;
+use crate::derive::search::fuzzy_score;
 use crate::records::graph::{GraphChainRecord, GraphFactRecord, GraphTopicLink, GraphTopicRecord};
 use crate::records::space_study::Outcome;
 
@@ -15,7 +16,7 @@ use crate::records::space_study::Outcome;
 pub(crate) const STAR_CAP: f32 = 12.;
 /// Pitch (in screen points) from which the picture is near and shows topic figures.
 pub(crate) const NEAR_PITCH: f32 = 28.;
-/// Pitch from which facts draw as pixel moons; topic fly-to lands at least this close.
+/// Pitch from which facts draw as moons; topic fly-to lands at least this close.
 pub(crate) const MOON_PITCH: f32 = 44.;
 /// Deepest landing pitch for an automatic flight into a topic.
 const FLY_PITCH: f32 = 72.;
@@ -27,11 +28,15 @@ pub(crate) const ZOOM_STEP: f32 = 1.35;
 const FILL: f32 = 0.6;
 /// Room kept above a topic's top star/moon when the topic is taller than the canvas.
 const TOP_ROOM: f32 = 18.;
-/// Minimum room width/height for showing a slip below the picture rather than panel alone.
-pub(crate) const PANEL_ALONE_W: f32 = 760.;
-pub(crate) const PANEL_ALONE_H: f32 = 470.;
-/// Grid width (in cells) of a fact's pixel moon.
-pub(crate) const MOON_N: usize = 9;
+/// Below this room height a panel takes the picture's place.
+const PANEL_ALONE_H: f32 = 470.;
+/// From this room width a panel floats at the picture's left, leaving the picture room for a topic.
+const PANEL_SIDE_MIN_W: f32 = 1000.;
+/// Under this room width, and always beside the picture, a panel is one column.
+pub(crate) const PANEL_STACK_W: f32 = 760.;
+/// Width of a panel floating beside the picture, and the gap the picture keeps from it.
+pub(crate) const PANEL_SIDE_W: f32 = 600.;
+const PANEL_SIDE_GAP: f32 = 24.;
 
 /// Find's matched topic and fact ids; none when the query is empty.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,17 +46,18 @@ pub(crate) struct FindMatches {
 }
 
 /// What Find lights: topics whose name matches or that hold a matching fact, and facts
-/// matching by name, statement, or belonging to a matched topic (case-insensitive).
+/// matching by name, statement, or belonging to a matched topic. A text matches as Search matches
+/// a chat's title (`fuzzy_score`): it holds every typed word, in any case.
 pub(crate) fn find_matches(query: &str, topics: &[GraphTopicRecord], facts: &[GraphFactRecord]) -> Option<FindMatches> {
-	let q = query.trim().to_lowercase();
-	if q.is_empty() {
+	if query.trim().is_empty() {
 		return None;
 	}
-	let named: HashSet<String> = topics.iter().filter(|t| t.name.to_lowercase().contains(&q)).map(|t| t.id.to_string()).collect();
+	let hit = |text: &str| fuzzy_score(query, text).is_some();
+	let named: HashSet<String> = topics.iter().filter(|t| hit(&t.name)).map(|t| t.id.to_string()).collect();
 	let mut hits = FindMatches { topics: named.clone(), facts: HashSet::new() };
 	for f in facts {
 		let in_named = f.topic_id.as_deref().is_some_and(|tid| named.contains(tid));
-		if !in_named && !f.name.to_lowercase().contains(&q) && !f.statement.to_lowercase().contains(&q) {
+		if !in_named && !hit(&f.name) && !hit(&f.statement) {
 			continue;
 		}
 		hits.facts.insert(f.id.to_string());
@@ -165,72 +171,6 @@ pub(crate) fn share_links(counts: &[usize], budget: usize) -> Vec<usize> {
 	shown
 }
 
-/// One cell's role in a 9x9 pixel moon.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum MoonCellKind {
-	Lit,
-	Rim,
-	Dark,
-	Center,
-}
-
-/// Returns the `(col, row, kind)` cells for a 9x9 pixel moon given `(asked, in_lessons, phase)`.
-pub(crate) fn moon_cells(asked: bool, in_lessons: bool, phase: u8) -> Vec<(usize, usize, MoonCellKind)> {
-	let r = MOON_N as f32 / 2.;
-	let mut disc = [[false; MOON_N]; MOON_N];
-	for (j, row) in disc.iter_mut().enumerate() {
-		for (i, slot) in row.iter_mut().enumerate() {
-			let dx = i as f32 + 0.5 - r;
-			let dy = j as f32 + 0.5 - r;
-			if dx * dx + dy * dy <= r * r + 0.3 {
-				*slot = true;
-			}
-		}
-	}
-	let is_rim = |i: usize, j: usize| -> bool {
-		if !disc[j][i] {
-			return false;
-		}
-		let left = i > 0 && disc[j][i - 1];
-		let right = i + 1 < MOON_N && disc[j][i + 1];
-		let up = j > 0 && disc[j - 1][i];
-		let down = j + 1 < MOON_N && disc[j + 1][i];
-		!(left && right && up && down)
-	};
-	let p = phase.min(4) as f32;
-	let mut out = Vec::with_capacity(64);
-	for (j, row) in disc.iter().enumerate() {
-		let dy = j as f32 + 0.5 - r;
-		let w = (r * r - dy * dy).max(0.).sqrt();
-		for (i, &inside) in row.iter().enumerate() {
-			if !inside {
-				continue;
-			}
-			let dx = i as f32 + 0.5 - r;
-			let rim = is_rim(i, j);
-			if !asked || phase == 0 {
-				if rim {
-					out.push((i, j, MoonCellKind::Rim));
-				} else if !asked && in_lessons && i == 4 && j == 4 {
-					out.push((i, j, MoonCellKind::Center));
-				} else if (i + j).is_multiple_of(2) {
-					out.push((i, j, MoonCellKind::Dark));
-				}
-			} else {
-				let lit = phase >= 4 || dx > w * (1. - p / 2.);
-				if lit {
-					out.push((i, j, MoonCellKind::Lit));
-				} else if rim {
-					out.push((i, j, MoonCellKind::Rim));
-				} else if (i + j).is_multiple_of(2) {
-					out.push((i, j, MoonCellKind::Dark));
-				}
-			}
-		}
-	}
-	out
-}
-
 /// Camera state: zoom factor `z` (>= 1.0) and layout point `(x, y)` at the canvas center.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Cam {
@@ -239,7 +179,8 @@ pub(crate) struct Cam {
 	pub(crate) y: f32,
 }
 
-/// Canvas frame dimensions paired with the fitted sky dimensions and base scale.
+/// Canvas frame dimensions paired with the fitted sky dimensions and base scale, and the room
+/// of the canvas a panel leaves free: a flight frames its topic there.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct CamFrame {
 	pub(crate) w: f32,
@@ -247,6 +188,14 @@ pub(crate) struct CamFrame {
 	pub(crate) scale: f32,
 	pub(crate) sky_w: f32,
 	pub(crate) sky_h: f32,
+	pub(crate) room: Rect,
+}
+
+impl CamFrame {
+	/// A frame with the whole canvas free.
+	pub(crate) fn new((w, h): (f32, f32), scale: f32, (sky_w, sky_h): (f32, f32)) -> Self {
+		Self { w, h, scale, sky_w, sky_h, room: Rect { x0: 0., x1: w, y0: 0., y1: h } }
+	}
 }
 
 /// Layout-to-screen linear projection: `screen = layout * k + (tx, ty)`.
@@ -277,6 +226,10 @@ pub(crate) struct Rect {
 }
 
 impl Rect {
+	fn center(self) -> (f32, f32) {
+		((self.x0 + self.x1) / 2., (self.y0 + self.y1) / 2.)
+	}
+
 	/// True when `self` and `other` overlap after inflating by `(pad_x, pad_y)`.
 	pub(crate) fn collides(self, other: Rect, pad_x: f32, pad_y: f32) -> bool {
 		self.x0 - pad_x < other.x1 && self.x1 + pad_x > other.x0 && self.y0 - pad_y < other.y1 && self.y1 + pad_y > other.y0
@@ -296,18 +249,48 @@ pub(crate) fn project(c: Cam, f: CamFrame) -> Proj {
 	Proj { k, tx: f.w / 2. - c.x * k, ty: f.h / 2. - c.y * k }
 }
 
+/// The part of the sky seen in the frame's free room, widened by `margin` screen points.
 pub(crate) fn view_rect(c: Cam, f: CamFrame, margin: f32) -> Rect {
 	let k = (f.scale * c.z).max(1e-4);
-	let hw = (f.w / 2. + margin) / k;
-	let hh = (f.h / 2. + margin) / k;
-	Rect { x0: c.x - hw, x1: c.x + hw, y0: c.y - hh, y1: c.y + hh }
+	Rect {
+		x0: c.x + (f.room.x0 - f.w / 2. - margin) / k,
+		x1: c.x + (f.room.x1 - f.w / 2. + margin) / k,
+		y0: c.y + (f.room.y0 - f.h / 2. - margin) / k,
+		y1: c.y + (f.room.y1 - f.h / 2. + margin) / k,
+	}
 }
 
+/// Where the camera's center may sit on one axis so a span from `lo` to `hi` around it (layout
+/// units) stays on a sky `size` long; a span longer than the sky is centered on it.
+fn keep_range(lo: f32, hi: f32, size: f32) -> (f32, f32) {
+	if hi - lo >= size {
+		let mid = size / 2. - (lo + hi) / 2.;
+		(mid, mid)
+	} else {
+		(-lo, size - hi)
+	}
+}
+
+/// Keeps the camera on the sky: either the whole canvas or the room a panel leaves free stays on
+/// it, so a flight can frame a topic beside a panel and no view jumps when a panel opens.
 pub(crate) fn clamp_cam(c: Cam, f: CamFrame, z_max: f32) -> Cam {
 	let z = c.z.clamp(1., z_max.max(1.));
 	let k = (f.scale * z).max(1e-4);
-	let keep = |v: f32, half: f32, size: f32| if 2. * half >= size { size / 2. } else { v.clamp(half, size - half) };
-	Cam { z, x: keep(c.x, f.w / 2. / k, f.sky_w), y: keep(c.y, f.h / 2. / k, f.sky_h) }
+	let axis = |v: f32, (r0, r1): (f32, f32), full: f32, size: f32| {
+		let (a0, a1) = keep_range(-full / 2. / k, full / 2. / k, size);
+		let (b0, b1) = keep_range((r0 - full / 2.) / k, (r1 - full / 2.) / k, size);
+		v.clamp(a0.min(b0), a1.max(b1))
+	};
+	Cam { z, x: axis(c.x, (f.room.x0, f.room.x1), f.w, f.sky_w), y: axis(c.y, (f.room.y0, f.room.y1), f.h, f.sky_h) }
+}
+
+/// Where `c` looks once the sky is laid out again for a new canvas, `from` and `to` being the
+/// frames before and after: the topic centered at `was` before and at `now` after keeps its place
+/// in the canvas, as a share of its width and height, at the same zoom.
+pub(crate) fn kept_view(c: Cam, (from, to): (CamFrame, CamFrame), (was, now): ((f32, f32), (f32, f32))) -> Cam {
+	let (k_from, k_to) = ((from.scale * c.z).max(1e-4), (to.scale * c.z).max(1e-4));
+	let axis = |was: f32, now: f32, at: f32, full_from: f32, full_to: f32| now - (was - at) * k_from / full_from.max(1.) * full_to / k_to;
+	Cam { z: c.z, x: axis(was.0, now.0, c.x, from.w, to.w), y: axis(was.1, now.1, c.y, from.h, to.h) }
 }
 
 pub(crate) fn zoom_at(c: Cam, f: CamFrame, factor: f32, sx: f32, sy: f32, z_max: f32) -> Cam {
@@ -317,10 +300,11 @@ pub(crate) fn zoom_at(c: Cam, f: CamFrame, factor: f32, sx: f32, sy: f32, z_max:
 	clamp_cam(Cam { z, x: ax - (sx - f.w / 2.) / k, y: ay - (sy - f.h / 2.) / k }, f, z_max)
 }
 
-/// Camera zoomed by `factor` around the canvas center, clamped to `[1.0, z_max]` and snapping back
+/// Camera zoomed by `factor` around the free room's center, clamped to `[1.0, z_max]` and snapping back
 /// to `home_cam` when zooming out reaches the whole-space floor.
 pub(crate) fn zoom_centered(c: Cam, f: CamFrame, factor: f32, z_max: f32) -> Cam {
-	let next = zoom_at(c, f, factor, f.w / 2., f.h / 2., z_max);
+	let (rx, ry) = f.room.center();
+	let next = zoom_at(c, f, factor, rx, ry, z_max);
 	if factor < 1. && next.z <= 1.005 { home_cam(f) } else { next }
 }
 
@@ -331,6 +315,12 @@ pub(crate) fn pan_by(c: Cam, f: CamFrame, dx: f32, dy: f32, z_max: f32) -> Cam {
 
 pub(crate) fn zoom_for_pitch(pitch: f32, nn: f32, f: CamFrame) -> f32 {
 	pitch / (nn * f.scale).max(1e-4)
+}
+
+/// The closest view, as scale times zoom, a picture of star pitch `nn` allows when `fit` is its
+/// scale in the whole view: the top pitch, or the whole view when its stars stand wider apart.
+pub(crate) fn top_k(nn: f32, fit: f32) -> f32 {
+	(TOP_PITCH / nn.max(1e-4)).max(fit)
 }
 
 pub(crate) fn top_zoom(nn: f32, f: CamFrame) -> f32 {
@@ -345,21 +335,24 @@ pub(crate) fn is_near(pitch: f32, z: f32) -> bool {
 	z > 1.001 && pitch >= NEAR_PITCH
 }
 
-/// Camera landing target when flying into a topic cluster.
+/// Camera landing target when flying into a topic cluster: the topic sits in the middle of the
+/// frame's free room, or with its top star at the room's top when it is taller than the room.
 pub(crate) fn cam_on_topic(center: (f32, f32), r: f32, top_star_y: f32, name_lines: usize, f: CamFrame, pitch: (f32, f32)) -> Cam {
 	let (cx, cy) = center;
 	let (nn, z_max) = pitch;
+	let (room_w, room_h) = (f.room.x1 - f.room.x0, f.room.y1 - f.room.y0);
+	let (rx, ry) = f.room.center();
 	let d = (2. * r).max(1.);
 	let below = 7. + name_lines as f32 * 17.;
-	let fit_z = (FILL * f.w.min(f.h)) / d / f.scale.max(1e-4);
+	let fit_z = (FILL * room_w.min(room_h)) / d / f.scale.max(1e-4);
 	let z = fit_z.max(zoom_for_pitch(MOON_PITCH, nn, f)).min(zoom_for_pitch(FLY_PITCH, nn, f)).min(z_max.max(1.));
 	let kz = (f.scale * z).max(1e-4);
-	let y = if d * kz + below > f.h - 2. * TOP_ROOM {
-		top_star_y + (f.h / 2. - TOP_ROOM - STAR_CAP / 2.) / kz
+	let y = if d * kz + below > room_h - 2. * TOP_ROOM {
+		top_star_y - (f.room.y0 + TOP_ROOM + STAR_CAP / 2. - f.h / 2.) / kz
 	} else {
-		cy + below / 2. / kz
+		cy + below / 2. / kz - (ry - f.h / 2.) / kz
 	};
-	clamp_cam(Cam { z, x: cx, y }, f, z_max)
+	clamp_cam(Cam { z, x: cx - (rx - f.w / 2.) / kz, y }, f, z_max)
 }
 
 /// Smooth interpolation between two cameras so zoom changes evenly in ratio.
@@ -389,9 +382,30 @@ pub(crate) struct InView {
 	pub(crate) name: Option<String>,
 }
 
-/// True when the panel takes the picture's place instead of docking as a slip under it.
-pub(crate) fn panel_alone(w: f32, h: f32) -> bool {
-	w < PANEL_ALONE_W || h < PANEL_ALONE_H
+/// Where a topic's or fact's panel goes in a room of `w` by `h`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PanelPlace {
+	/// Floating at the picture's left, the picture's free room beside it.
+	Side,
+	/// Docked under the picture, across the room.
+	Under,
+	/// In the picture's place, on a room too short for both.
+	Alone,
+}
+
+pub(crate) fn panel_place(w: f32, h: f32) -> PanelPlace {
+	if h < PANEL_ALONE_H {
+		PanelPlace::Alone
+	} else if w >= PANEL_SIDE_MIN_W {
+		PanelPlace::Side
+	} else {
+		PanelPlace::Under
+	}
+}
+
+/// The canvas's free room beside a panel floating at its left.
+pub(crate) fn room_beside_panel(w: f32, h: f32) -> Rect {
+	Rect { x0: (PANEL_SIDE_W + PANEL_SIDE_GAP).min(w), x1: w, y0: 0., y1: h }
 }
 
 #[cfg(test)]
@@ -399,6 +413,19 @@ mod tests {
 	use super::*;
 	use crate::records::graph::GraphAnswer;
 	use gs_core::study::progress::TopicStatus;
+
+	#[test]
+	fn a_kept_view_holds_its_topic_at_the_same_share_of_a_new_canvas() {
+		let wide = CamFrame::new((1400., 800.), 2., (700., 400.));
+		let narrow = CamFrame::new((700., 900.), 1., (700., 900.));
+		let cam = Cam { z: 3., x: 300., y: 200. };
+		// The topic sits a quarter of the canvas right of the middle, and moved in the new sky.
+		let was = (300. + 1400. / 4. / (2. * 3.), 200.);
+		let kept = kept_view(cam, (wide, narrow), (was, (500., 600.)));
+		let (sx, sy) = project(kept, narrow).screen(500., 600.);
+		assert!((sx - 700. * 0.75).abs() < 0.01 && (sy - 900. * 0.5).abs() < 0.01, "the topic is at ({sx}, {sy}) in the new canvas");
+		assert!((kept.z - cam.z).abs() < f32::EPSILON, "the zoom changed");
+	}
 
 	fn sample_topic(id: &str, name: &str) -> GraphTopicRecord {
 		GraphTopicRecord {
@@ -450,11 +477,15 @@ mod tests {
 		let hit_stmt = find_matches("queue", &topics, &facts).unwrap();
 		assert!(hit_stmt.topics.contains("t2"));
 		assert!(hit_stmt.facts.contains("f2"));
+
+		// Search's rule: every typed word, in any order; skipped letters do not match.
+		assert!(find_matches("queue uses", &topics, &facts).unwrap().facts.contains("f2"));
+		assert!(find_matches("qeue", &topics, &facts).unwrap().facts.is_empty());
 	}
 
 	#[test]
 	fn camera_zoom_pan_and_bounds_stay_inside_sky() {
-		let f = CamFrame { w: 1000., h: 600., scale: 1., sky_w: 1000., sky_h: 600. };
+		let f = CamFrame::new((1000., 600.), 1., (1000., 600.));
 		let home = home_cam(f);
 		assert!(!zoomed(home));
 		let z_in = zoom_at(home, f, 2.0, 250., 150., 6.0);
@@ -470,7 +501,7 @@ mod tests {
 		assert!(wheel_factor(40., true) > wheel_factor(40., false));
 
 		// A fitted sky smaller than the canvas is centered, not pinned top-left.
-		let small = CamFrame { w: 1200., h: 800., scale: 1., sky_w: 600., sky_h: 400. };
+		let small = CamFrame::new((1200., 800.), 1., (600., 400.));
 		let proj = project(home_cam(small), small);
 		assert!((proj.tx - 300.).abs() < 1e-3);
 		assert!((proj.ty - 200.).abs() < 1e-3);
@@ -494,11 +525,7 @@ mod tests {
 	}
 
 	#[test]
-	fn moon_phases_and_link_sharing_behave_cleanly() {
-		let empty = moon_cells(false, true, 0);
-		assert!(empty.iter().any(|(_, _, k)| *k == MoonCellKind::Center));
-		let full = moon_cells(true, true, 4);
-		assert!(full.iter().all(|(_, _, k)| *k == MoonCellKind::Lit));
+	fn link_sharing_and_same_words_behave_cleanly() {
 		assert_eq!(share_links(&[5, 3], 4), vec![2, 2]);
 		assert_eq!(share_links(&[1, 6], 4), vec![1, 3]);
 		assert!(same_words("Bayes' rule", "bayes' rule."));
@@ -514,7 +541,7 @@ mod tests {
 		let sky_w = 1900.0_f32;
 		let sky_h = 1100.0_f32;
 		let scale = (w / sky_w).min(h / sky_h);
-		let frame = CamFrame { w, h, scale, sky_w, sky_h };
+		let frame = CamFrame::new((w, h), scale, (sky_w, sky_h));
 		let nn = 22.0_f32;
 		let z_max = top_zoom(nn, frame);
 
@@ -526,5 +553,33 @@ mod tests {
 			assert!(sy >= 0.0 && sy <= h, "cluster ({cx},{cy}) projected off-screen vertically: sy={sy}, h={h}, cam={cam:?}");
 			assert!(cam.z >= 1.0 && cam.z <= z_max + 1e-4, "zoom out of bounds: {cam:?}, z_max={z_max}");
 		}
+	}
+
+	#[test]
+	fn a_flight_frames_its_topic_in_the_room_beside_a_floating_panel() {
+		let (w, h) = (1392.0_f32, 780.0_f32);
+		let (sky_w, sky_h) = (1600.0_f32, 900.0_f32);
+		let scale = (w / sky_w).min(h / sky_h);
+		let full = CamFrame::new((w, h), scale, (sky_w, sky_h));
+		assert_eq!(panel_place(w, h), PanelPlace::Side);
+		assert_eq!(panel_place(720., 852.), PanelPlace::Under);
+		assert_eq!(panel_place(1392., 400.), PanelPlace::Alone);
+		let frame = CamFrame { room: room_beside_panel(w, h), ..full };
+		let nn = 22.0_f32;
+		let z_max = top_zoom(nn, frame);
+		// A topic at the sky's left edge, the middle, and the right edge all land beside the panel.
+		for &(cx, cy, r) in &[(80.0_f32, 450.0_f32, 50.0_f32), (800.0, 450.0, 60.0), (1540.0, 300.0, 50.0)] {
+			let cam = cam_on_topic((cx, cy), r, cy - r, 1, frame, (nn, z_max));
+			let (sx, sy) = project(cam, frame).screen(cx, cy);
+			assert!(sx > frame.room.x0 && sx < w, "topic at {cx} landed at x {sx}, under the panel or past the canvas ({cam:?})");
+			assert!(sy > 0. && sy < h, "topic at {cy} landed at y {sy} ({cam:?})");
+			// Panning back by nothing keeps the view: the clamp accepts what the flight framed.
+			assert_eq!(clamp_cam(cam, frame, z_max), cam);
+		}
+		// The whole space stays where it was when a panel opens: home is inside both clamps.
+		assert_eq!(clamp_cam(home_cam(full), frame, z_max), home_cam(full));
+		// The view counts only the free room.
+		let seen = view_rect(home_cam(full), frame, 0.);
+		assert!(seen.x0 > 0. && (seen.x1 - sky_w / 2. - (w / 2.) / scale).abs() < 1e-2);
 	}
 }

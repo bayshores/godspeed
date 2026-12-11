@@ -6,7 +6,7 @@
 use gpui_kit::{Context, KeyDownEvent, SharedString};
 
 use super::graph::GraphPage;
-use crate::derive::graph::panel_alone;
+use crate::derive::graph::{PanelPlace, panel_place};
 use crate::derive::graph_layout::{Cluster, Sky};
 
 /// The topic nearest `from` in direction `(dx, dy)`, favouring ones straight ahead.
@@ -56,16 +56,16 @@ pub(crate) fn stop<'a>(sky: &'a Sky, keyed: Option<&str>, picked: Option<&str>) 
 
 impl GraphPage {
 	/// Bare `+`/`=`/`-`/`0` zoom shortcuts handled from the Graph page whenever the canvas is
-	/// visible (not in All-facts, delete modal, empty state, or full-room narrow detail panel).
+	/// visible (not under All facts, not on an empty graph, not behind a panel that takes the room).
 	pub(crate) fn zoom_key_down(&mut self, event: &KeyDownEvent, (room_w, room_h): (f32, f32), cx: &mut Context<Self>) -> bool {
-		if self.chains_open || self.delete_modal.is_some() {
+		if self.all_facts.is_some() {
 			return false;
 		}
 		if self.data.ready().is_none_or(|d| d.topics.is_empty() || d.facts.is_empty()) {
 			return false;
 		}
 		let has_panel = self.selected_fact.is_some() || self.selected_topic.is_some();
-		if has_panel && panel_alone(room_w.max(320.), room_h.max(240.)) {
+		if has_panel && panel_place(room_w.max(320.), room_h.max(240.)) == PanelPlace::Alone {
 			return false;
 		}
 		let mods = &event.keystroke.modifiers;
@@ -118,7 +118,7 @@ mod tests {
 	#[test]
 	fn an_arrow_goes_to_the_nearest_topic_that_way_and_favours_one_straight_ahead() {
 		let clusters = vec![topic("a", 0., 0.), topic("ahead", 100., 0.), topic("aslant", 60., 40.), topic("behind", -50., 0.)];
-		let sky = Sky { width: 0., height: 0., s: 1., clusters, by_topic: Default::default(), star_to_cluster: Default::default() };
+		let sky = Sky { width: 0., height: 0., s: 1., clusters, by_topic: Default::default(), star_to_cluster: Default::default(), blocks: Vec::new() };
 		let from = &sky.clusters[0];
 		assert_eq!(next_topic(&sky, from, (1., 0.)).map(|k| k.topic_id.as_str()), Some("ahead"), "100 straight ahead beats 60 along and 40 aside");
 		assert_eq!(next_topic(&sky, from, (-1., 0.)).map(|k| k.topic_id.as_str()), Some("behind"));

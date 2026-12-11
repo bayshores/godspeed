@@ -16,7 +16,7 @@ use crate::pages::graph::{CachedScene, GraphModel};
 use crate::pages::graph_keys::stop;
 use crate::records::graph::GraphData;
 
-fn build_paint_state(model: &GraphModel, data: &GraphData, scene: Rc<CachedScene>, cam: Cam, note: Option<String>, reveal: ConstellationReveal, keys_in: bool) -> PaintState {
+fn build_paint_state(model: &GraphModel, data: &GraphData, scene: Rc<CachedScene>, cam: Cam, (note, reveal, others): (Option<String>, ConstellationReveal, f32), keys_in: bool) -> PaintState {
 	let pitch = pitch_of(cam, scene.frame, scene.nn);
 	let near = is_near(pitch, cam.z);
 	let moons = near && pitch >= MOON_PITCH;
@@ -48,6 +48,9 @@ fn build_paint_state(model: &GraphModel, data: &GraphData, scene: Rc<CachedScene
 		matches: model.matches.clone(),
 		note,
 		reveal,
+		scope: model.scope.as_ref().map(|s| s.to_string()),
+		others,
+		space_names: model.space_names.clone(),
 	}
 }
 
@@ -57,12 +60,12 @@ pub(crate) fn constellation_canvas(
 	data: &GraphData,
 	scene: Rc<CachedScene>,
 	cam: Cam,
-	(note, reveal): (Option<String>, ConstellationReveal),
+	looks: (Option<String>, ConstellationReveal, f32),
 	window: &Window,
 	cx: &App,
 ) -> AnyElement {
 	let keys = model.page.read(cx).keys.clone();
-	let paint_state = build_paint_state(model, data, scene, cam, note, reveal, focus::within(&keys, window, cx));
+	let paint_state = build_paint_state(model, data, scene, cam, looks, focus::within(&keys, window, cx));
 
 	let bounds_cell = model.page.read(cx).last_canvas_bounds.clone();
 	let page_wheel = model.page.clone();

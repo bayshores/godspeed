@@ -12,8 +12,7 @@ use gs_base::clock;
 use super::lesson_fixture::{CHAT_ID, PAGE_BYTES};
 use super::lesson_views::load_arrival;
 use super::reach::click_in_sight;
-use super::rules::{self, Found};
-use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, settle, tab_order, tab_to, views};
+use super::{HEIGHT, WIDTHS, check_dialog_rules, check_frame_rules, frames_asked_at_rest, open_in, settle, tab_to, views};
 use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY, DockPanelKind, LessonDocument};
 use crate::headless;
 use crate::kit::one_window::TWO_COL_AT;
@@ -134,16 +133,6 @@ fn pick_no_space_from_the_keys(cx: &mut HeadlessAppContext, window: AnyWindowHan
 	let blank = Bounds::from_corners(point(row.right() - px(120.), row.top() + px(2.)), point(row.right() - px(4.), row.bottom() - px(2.)));
 	// The dialog's glass shades a little from its top to its foot, so a fill is a lift past that.
 	assert_eq!(headless::differing(&shot, blank, card, 12), 0, "the row with the keys wears a fill");
-}
-
-fn check_dialog_rules(cx: &mut HeadlessAppContext, window: AnyWindowHandle, region: &str) {
-	let found = cx.update_window(window, |_, window, _| Found::all(&window.elements())).unwrap();
-	let viewport = cx.update_window(window, |_, window, _| window.viewport_size()).unwrap();
-	let card = rules::within(found, region);
-	assert!(!card.is_empty(), "{region} did not draw");
-	let mut breaches = [rules::inside_the_window(&card, viewport), rules::not_covered(&card), rules::no_text_cut_off(&card), rules::hollow_boxes(&card)].concat();
-	breaches.extend(tab_order::check_dialog_reach(cx, window, region));
-	assert!(breaches.is_empty(), "{region} breaches:\n{}", breaches.join("\n"));
 }
 
 #[test]

@@ -34,6 +34,9 @@ mod screens_fields;
 mod screens_files;
 mod screens_first_run;
 mod screens_graph;
+mod screens_graph_facts;
+mod screens_graph_shapes;
+mod screens_graph_spaces;
 mod screens_home_live;
 mod screens_journey;
 mod screens_lesson_close;
@@ -229,6 +232,18 @@ fn check_frame_rules(cx: &mut HeadlessAppContext, window: AnyWindowHandle, class
 		breaches.extend(rules::room(&found, predicted, class));
 	}
 	breaches
+}
+
+/// Rules 1 to 3, the hollow box and Tab reach for the dialog `region` alone, since it covers the
+/// page on purpose.
+fn check_dialog_rules(cx: &mut HeadlessAppContext, window: AnyWindowHandle, region: &str) {
+	let found = cx.update_window(window, |_, window, _| Found::all(&window.elements())).unwrap();
+	let viewport = cx.update_window(window, |_, window, _| window.viewport_size()).unwrap();
+	let card = rules::within(found, region);
+	assert!(!card.is_empty(), "{region} did not draw");
+	let mut breaches = [rules::inside_the_window(&card, viewport), rules::not_covered(&card), rules::no_text_cut_off(&card), rules::hollow_boxes(&card)].concat();
+	breaches.extend(tab_order::check_dialog_reach(cx, window, region));
+	assert!(breaches.is_empty(), "{region} breaches:\n{}", breaches.join("\n"));
 }
 
 /// The key reaches the feed: both failed reads wait again. That the feed then reads and lands is

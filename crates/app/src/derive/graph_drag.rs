@@ -18,14 +18,15 @@ fn clamp_cluster_center(k: &Cluster, cx: f32, cy: f32, sky_w: f32, sky_h: f32) -
 	(cx.clamp(min_x, max_x), cy.clamp(min_y, max_y))
 }
 
-/// Converts saved normalized `[nx, ny]` positions (`0..=1`) into layout-space `(cx, cy)` coordinates.
+/// Converts saved normalized `[nx, ny]` positions (`0..=1`) into layout-space `(cx, cy)` coordinates,
+/// each a share of its own space's picture: the whole sky, or its space's block in All spaces.
 pub(crate) fn resolve_custom_positions(base: &Sky, normalized: &HashMap<String, [f32; 2]>) -> HashMap<String, (f32, f32)> {
 	let mut out = HashMap::with_capacity(normalized.len());
 	for (id, &[nx, ny]) in normalized {
-		if let Some(k) = base.cluster(id) {
-			let (cx, cy) = clamp_cluster_center(k, nx * base.width, ny * base.height, base.width, base.height);
-			out.insert(id.clone(), (cx, cy));
-		}
+		let Some((at, k)) = base.by_topic.get(id).and_then(|&at| Some((at, base.clusters.get(at)?))) else { continue };
+		let (x, y, w, h) = base.blocks.iter().find(|block| block.clusters.contains(&at)).map_or((0., 0., base.width, base.height), |block| block.page);
+		let (cx, cy) = clamp_cluster_center(k, nx * w, ny * h, w, h);
+		out.insert(id.clone(), (x + cx, y + cy));
 	}
 	out
 }

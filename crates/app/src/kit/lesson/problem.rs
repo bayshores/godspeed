@@ -17,6 +17,7 @@ use super::figure_image::picture_on;
 use crate::derive::lesson::WARM_UP;
 use crate::kit::figure_sheet::figure_key;
 use crate::kit::keys::{Key, KeyKind};
+use crate::kit::measured::measured;
 use crate::kit::lesson::choices::parse_choice_key;
 use crate::kit::pixel;
 use crate::kit::scroll_edges::{SCROLL_GUTTER, with_edge_fades};
@@ -105,23 +106,6 @@ impl TextColumn<'_> {
 	fn sensor(self) -> AnyElement {
 		width_sensor(self.width.clone(), self.page.downgrade())
 	}
-}
-
-/// `part` at its whole height, which is written to `part_h` after each layout.
-fn measured(part: AnyElement, part_h: Entity<Option<f32>>) -> AnyElement {
-	v_flex()
-		.w_full()
-		.child(div().flex_none().w_full().child(part))
-		.on_children_prepainted(move |children, window, cx| {
-			let Some(drawn) = children.first().map(|part| f32::from(part.size.height)) else { return };
-			if *part_h.read(cx) != Some(drawn) {
-				part_h.update(cx, |part_h, _| {
-					*part_h = Some(drawn);
-				});
-				crate::motion::redraw_next_frame(window);
-			}
-		})
-		.into_any_element()
 }
 
 /// The open problem's sheet: the card in a wide room, the strip in one column.

@@ -27,6 +27,7 @@ use crate::headless;
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::compose::Width;
+use crate::pages::graph_spaces::Spaces;
 use crate::pages::lesson::Waits;
 use crate::pages::{Place, SpacePage};
 use crate::records::feed::tests::{self as feed_tests, Scratch};
@@ -137,6 +138,52 @@ fn wait_until(cx: &mut HeadlessAppContext, window: AnyWindowHandle, what: &str, 
 		std::thread::sleep(Duration::from_millis(15));
 	}
 	panic!("timed out waiting for {what}");
+}
+
+/// The seeded graph again in `space_id` under other fact and topic ids, so no fact is in two spaces.
+fn seed_other_graph(app: &gs_services::App, space_id: &str) {
+	seed_graph_ledger(app, space_id).unwrap();
+	let dir = app.paths.spaces.join(space_id).join("graph");
+	for file in ["nodes.jsonl", "chains.jsonl", "topics.jsonl"] {
+		let path = dir.join(file);
+		let text = std::fs::read_to_string(&path).unwrap().replace("\"f_", "\"g_").replace("\"t_", "\"u_");
+		write_text_atomic(&path, &text).unwrap();
+	}
+}
+
+/// With All spaces on, deleting every fact of two spaces through the services leaves none drawn:
+/// the read with no facts turns All spaces off, and the open space is read again alone.
+#[test]
+fn deleting_every_fact_with_all_spaces_on_leaves_none_drawn() {
+	let (_scratch, app) = silent_scratch_app();
+	let space = |name: &str| app.stores.spaces.create_space(&json!({ "name": name })).unwrap()["id"].str_or_empty().to_owned();
+	let (open, other) = (space("Linear Algebra"), space("Spanish"));
+	seed_graph_ledger(&app, &open).unwrap();
+	seed_other_graph(&app, &other);
+	let (mut cx, window, frame) = open_live(app.clone(), 1500., Place::Space { id: open.into(), page: SpacePage::Graph });
+	let graph = cx.update(|cx| frame.read(cx).graph().clone());
+	wait_until(&mut cx, window, "the open space's graph and the list of spaces", |cx| {
+		cx.update(|cx| graph.read(cx).data.ready().is_some_and(|d| !d.facts.is_empty()) && frame.read(cx).feed().read(cx).data().spaces.ready().is_some_and(|spaces| spaces.len() >= 2))
+	});
+	cx.update(|cx| graph.update(cx, |g, cx| g.set_all_spaces(true, cx)));
+	wait_until(&mut cx, window, "both spaces' facts", |cx| cx.update(|cx| graph.read(cx).data.ready().is_some_and(|d| d.blocks.len() == 2 && d.facts.iter().any(|f| f.id.starts_with("g_")))));
+
+	cx.update(|cx| {
+		graph.update(cx, |g, cx| {
+			let every: Vec<String> = g.data.ready().map(|d| d.facts.iter().map(|f| f.id.to_string()).collect()).unwrap_or_default();
+			g.set_picked(every, true, cx);
+			g.ask_delete_picked(cx);
+			g.confirm_delete(cx);
+		});
+	});
+	wait_until(&mut cx, window, "the deleted facts to leave the page", |cx| {
+		cx.update(|cx| {
+			let g = graph.read(cx);
+			g.spaces == Spaces::One && g.data.ready().is_some_and(|d| d.facts.is_empty() && d.blocks.is_empty())
+		})
+	});
+	let (picked, asked) = cx.update(|cx| (graph.read(cx).picked_facts.len(), graph.read(cx).delete_ask.is_some()));
+	assert_eq!((picked, asked), (0, false), "no deleted fact stays picked or asked about");
 }
 
 #[test]

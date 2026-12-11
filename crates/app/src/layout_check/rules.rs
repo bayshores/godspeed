@@ -158,9 +158,16 @@ pub(super) fn inside_the_window(found: &[Found], window: Size<Pixels>) -> Vec<St
 }
 
 /// Regions drawn floating over the page on purpose: the bottom corner slot, on a deferred overlay
-/// layer, the magnifier's mini-map, and the cheat sheet canvas's toolbar, pointing line and the box
-/// being pointed with, over its pages.
-const FLOATING: &[&str] = &["reg:corner-slot", "reg:magnifier:mini-map", "reg:cheat-sheet:tools-float", "reg:cheat-sheet:pointing", "reg:cheat-sheet:pointing-box"];
+/// layer, the magnifier's mini-map, the cheat sheet canvas's toolbar, pointing line and the box
+/// being pointed with, over its pages, and the Graph's panel at the picture's left.
+const FLOATING: &[&str] = &[
+	"reg:corner-slot",
+	"reg:magnifier:mini-map",
+	"reg:cheat-sheet:tools-float",
+	"reg:cheat-sheet:pointing",
+	"reg:cheat-sheet:pointing-box",
+	"reg:graph:panel-float",
+];
 
 /// The floating region `element` is or sits in, if any.
 fn floats_in(element: &Found) -> Option<&'static str> {

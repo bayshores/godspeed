@@ -1,69 +1,52 @@
 //! Docked Topic and Fact detail slips for the Knowledge Graph page:
-//! - `topic_pane`: topic title, fact/right count, clickable pixel moons, sure-miss note,
+//! - `topic_pane`: topic title, fact/right count, clickable strength marks, sure-miss note,
 //!   "Needs first" & "Leads to" topic link chips (folding behind "N more"), Study & Close.
-//! - `fact_pane`: optional TopicTab back to parent topic, large pixel moon + answer line,
+//! - `fact_pane`: optional TopicTab back to parent topic, large strength mark + answer line,
 //!   fact name & math-rendered statement, "Builds on" & "Leads to" fact chips, source file
-//!   or lesson key, Delete fact key, Study & Close.
+//!   or lesson key, Delete fact key (its question grows out of the panel's foot), Study & Close.
 
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Window, div, px};
 
+use super::delete_ask::delete_question;
 use super::panel_cache::{cached_fact_links, cached_topic_links};
 use super::panel_links::{fact_link_group, topic_files_group};
 use super::reveal::{CHIP_GAP_MS, MOON_GAP_MS, PanelMotion, step_chip_opacity};
-use super::{PAGE, moon_element, moon_element_revealed, topic_mark};
+use super::{MoonInks, PAGE, moon_element, topic_mark};
 use crate::derive::graph::{answer_line, same_words, share_links, sure_miss_note, topic_count_line};
-use crate::kit::pencil::{PRINT_DURATION_MS, print_reveal_share};
 use crate::kit::keys::{Key, KeyKind};
-use crate::kit::pixel::{self, SHEET_STEP};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
-use crate::kit::sheet::{sheet, washed_sheet_fill};
+use crate::kit::sheet::{inset, sheet};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
+use crate::motion::Travel;
+use crate::motion::glide::glide_open;
 use crate::motion::moment::Moment;
-use crate::pages::graph::GraphModel;
+use crate::pages::graph::{AskedFrom, GraphModel};
 use crate::records::graph::{GraphData, GraphFactRecord, GraphTopicRecord};
 
 /// Default link chip budget before folding behind `"N more"`.
 const LINK_BUDGET: usize = 6;
+/// The most a fact's panel grows to while it asks before a delete, so more of the fact shows over
+/// the question.
+const ASKING_MOST: f32 = 520.;
+/// Room between the key back to the topic and the fact's card under it.
+const TAB_GAP: f32 = 8.;
 
-#[derive(Clone)]
-struct FactMoonPrint {
-	fact_id: SharedString,
-	began: Option<Instant>,
-}
-
-/// 9-step (`180 ms`) top-to-bottom print-reveal share for the opened fact's large pixel moon.
-fn fact_moon_reveal(fact_id: &SharedString, motion: PanelMotion, window: &mut Window, cx: &mut App) -> f32 {
-	let now = cx.background_executor().now();
-	let reduced = cx.reduce_motion();
-	let state = window.use_keyed_state("graph:fact-moon-print", cx, |_, _| FactMoonPrint {
-		fact_id: fact_id.clone(),
-		began: (motion != PanelMotion::Still && !reduced).then_some(now),
-	});
-	if state.read(cx).fact_id != *fact_id {
-		state.update(cx, |st, _| {
-			st.fact_id = fact_id.clone();
-			st.began = (motion != PanelMotion::Still && !reduced).then_some(now);
-		});
-	}
-	let Some(began) = state.read(cx).began else {
-		return 1.;
-	};
-	let elapsed = now.saturating_duration_since(began);
-	let share = print_reveal_share(elapsed, reduced);
-	if reduced || elapsed >= Duration::from_millis(PRINT_DURATION_MS) {
-		state.update(cx, |st, _| st.began = None);
+/// The opened fact's mark fades in as its panel arrives, each time a fact opens; a panel there
+/// when the page first draws is simply there.
+fn fact_moon_fade(fact_id: &SharedString, motion: PanelMotion, window: &mut Window, cx: &mut App) -> f32 {
+	if motion == PanelMotion::Still {
 		return 1.;
 	}
-	window.request_animation_frame();
-	share
+	let shown = Moment::first_drawn(gpui_kit::ElementId::Name(format!("graph:fact-moon:{fact_id}").into()), window, cx);
+	shown.at(cx.look().moves.arrive, Duration::ZERO, Travel::Tone, window, cx)
 }
 
 /// Renders the docked Topic detail slip for `topic`.
@@ -71,7 +54,7 @@ pub(crate) fn topic_pane(
 	model: &GraphModel,
 	data: &GraphData,
 	topic: &GraphTopicRecord,
-	(stacked, alone): (bool, bool),
+	(stacked, most): (bool, f32),
 	(motion, started): (PanelMotion, Option<Moment>),
 	window: &mut Window,
 	cx: &mut App,
@@ -86,6 +69,7 @@ pub(crate) fn topic_pane(
 	let shares = share_links(&[needs.len(), leads.len()], budget);
 	let (needs_shown, leads_shown) = (shares[0], shares[1]);
 
+	let inks = MoonInks::new(cx);
 	let moons: Vec<AnyElement> = facts
 		.iter()
 		.enumerate()
@@ -99,7 +83,7 @@ pub(crate) fn topic_pane(
 				.justify_center()
 				.opacity(op)
 				.tip(tip)
-				.child(moon_element(f, 22.))
+				.child(moon_element(f, 22., inks))
 				.on_click(move |_, _, cx| page.update(cx, |g, cx| g.pick_fact(fid.clone(), cx)))
 				.into_any_element()
 		})
@@ -109,7 +93,7 @@ pub(crate) fn topic_pane(
 	let leads_chips = topic_link_group(("Leads to", "leads"), &leads, leads_shown, (motion, started, needs_shown), model, window, cx);
 	let linked_files = data.topic_files.get(&topic.id).map(Vec::as_slice).unwrap_or(&[]);
 	let files_shown = if model.links_expanded { linked_files.len() } else { linked_files.len().min(4) };
-	let files_chips = topic_files_group(linked_files, files_shown, (motion, started, needs_shown + leads_shown), model, window, cx);
+	let files_chips = topic_files_group((&topic.id, linked_files), files_shown, (motion, started, needs_shown + leads_shown), model, window, cx);
 	let buildable_ids: Vec<SharedString> = linked_files.iter().filter(|f| f.can_build_facts).map(|f| f.file_id.clone()).collect();
 	let (close_key, action_row, note_err) = topic_pane_actions(model, data, topic, &buildable_ids, cx);
 	let tokens = &cx.look().tokens;
@@ -159,7 +143,7 @@ pub(crate) fn topic_pane(
 			.into_any_element()
 	};
 
-	panel_card("topic-pane", alone, inner, cx)
+	panel_card("topic-pane", most, inner, None, cx)
 }
 
 fn topic_pane_actions(
@@ -185,6 +169,7 @@ fn topic_pane_actions(
 	let note_err = model.source_error.clone().map(|err| Words::new(err, Role::Ui, tokens.status.wrong).named(PAGE, "topic-note-err").wraps());
 	let build_key = (!buildable_ids.is_empty()).then(|| {
 		let build_page = model.page.clone();
+		let build_topic = topic.id.clone();
 		let ids = buildable_ids.to_vec();
 		let n = ids.len();
 		let label = if n == 1 { "Build facts".to_owned() } else { format!("Build facts ({n})") };
@@ -192,7 +177,7 @@ fn topic_pane_actions(
 			.h(tokens.size.key)
 			.px(px(14.))
 			.child(Words::new(label, Role::Key, tokens.text.one).named(PAGE, "topic-build-facts"))
-			.on_click(move |_, _, cx| build_page.update(cx, |g, cx| g.build_topic_files(ids.clone(), cx)))
+			.on_click(move |_, _, cx| build_page.update(cx, |g, cx| g.build_topic_files(&build_topic, ids.clone(), cx)))
 	});
 	let study_page = model.page.clone();
 	let tid = topic.id.to_string();
@@ -207,13 +192,13 @@ pub(crate) fn fact_pane(
 	model: &GraphModel,
 	data: &GraphData,
 	(fact, topic): (&GraphFactRecord, Option<&GraphTopicRecord>),
-	(stacked, alone): (bool, bool),
+	(stacked, alone, most, room): (bool, bool, f32, f32),
 	(motion, started): (PanelMotion, Option<Moment>),
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
 	let stmt_entity = (!same_words(&fact.name, &fact.statement)).then(|| model.page.update(cx, |g, cx| g.fact_statement_text(&fact.id, &fact.statement, cx)));
-	let moon_reveal = fact_moon_reveal(&fact.id, motion, window, cx);
+	let moon_fade = fact_moon_fade(&fact.id, motion, window, cx);
 	let (builds_idx, leads_idx) = cached_fact_links(model, data, fact, window, cx);
 	let builds: Vec<&GraphFactRecord> = builds_idx.iter().filter_map(|&i| data.facts.get(i)).collect();
 	let leads: Vec<&GraphFactRecord> = leads_idx.iter().filter_map(|&i| data.facts.get(i)).collect();
@@ -224,7 +209,7 @@ pub(crate) fn fact_pane(
 	let (builds_shown, leads_shown) = (shares[0], shares[1]);
 
 	let moon_size = if stacked { 54. } else { 72. };
-	let moon = moon_element_revealed(fact, moon_size, moon_reveal);
+	let moon = div().flex_none().opacity(moon_fade).child(moon_element(fact, moon_size, MoonInks::new(cx)));
 	let builds_chips = fact_link_group(("Builds on", "builds"), &builds, builds_shown, (motion, started, 0), model, window, cx);
 	let leads_chips = fact_link_group(("Leads to", "leads-fact"), &leads, leads_shown, (motion, started, builds_shown), model, window, cx);
 	let tokens = &cx.look().tokens;
@@ -248,15 +233,17 @@ pub(crate) fn fact_pane(
 	let source_err = model.source_error.clone().map(|err| Words::new(err, Role::Ui, tokens.status.wrong).named(PAGE, "fact-source-err").wraps());
 
 	let del_page = model.page.clone();
-	let del_node = (fact.id.to_string(), fact.name.to_string());
+	let (del_id, del_name) = (fact.id.to_string(), fact.name.to_string());
+	// Another delete still running takes no second question.
 	let delete_key = Key::new(ctl(PAGE, "delete-fact"), KeyKind::Tile)
+		.disabled(model.delete_ask.as_ref().is_some_and(|ask| ask.busy))
 		.h(tokens.size.key)
 		.px(px(12.))
 		.gap(px(6.))
 		.tip("Delete fact")
 		.child(Icon::new(IconName::Trash).size(px(13.)).text_color(tokens.text.two))
 		.child(Words::new("Delete", Role::Key, tokens.text.one).named(PAGE, "delete-fact-label"))
-		.on_click(move |_, window, cx| del_page.update(cx, |g, cx| g.ask_delete_nodes(vec![del_node.clone()], window, cx)));
+		.on_click(move |_, _, cx| del_page.update(cx, |g, cx| g.ask_delete(vec![(del_id.clone(), del_name.clone())], AskedFrom::Panel, cx)));
 
 	let study_page = model.page.clone();
 	let (fid, fname, fstmt) = (fact.id.to_string(), fact.name.to_string(), fact.statement.to_string());
@@ -294,53 +281,52 @@ pub(crate) fn fact_pane(
 			.into_any_element()
 	};
 
+	// The question before this fact is deleted grows out of the panel's foot.
+	let ask = model.delete_ask.as_ref().filter(|ask| ask.from == AskedFrom::Panel && matches!(ask.nodes.as_slice(), [asked] if asked.id.as_str() == fact.id.as_ref()));
+	let chains = data.snapshot.as_ref().map_or(&[][..], |s| s.chains.as_slice());
+	let question = ask.map_or_else(|| div().into_any_element(), |ask| delete_question(&model.page, ask, chains, cx));
+	// In the picture's place the room is too short for the card and the question both: the
+	// question, which names the fact, takes the card's place until it is answered.
+	let gap = if alone { 0. } else { 16. };
+	let question = glide_open(&format!("graph-fact-ask:{}", fact.id), ask.is_some(), div().w_full().pt(px(gap)).child(inset(cx).w_full().child(question)), window, cx);
+	let inner = if alone { glide_open(&format!("graph-fact-body:{}", fact.id), ask.is_none(), inner, window, cx) } else { inner };
 	let tab = topic.map(|t| fact_topic_tab(model, t, cx));
-	v_flex().w_full().children(tab).child(panel_card("fact-pane", alone, inner, cx)).into_any_element()
+	let wanted = if ask.is_some() { most.max(ASKING_MOST) } else { most };
+	let tab_h = if tab.is_some() { f32::from(cx.look().tokens.size.key) + TAB_GAP } else { 0. };
+	let most = wanted.min(room - tab_h);
+	v_flex().w_full().children(tab).child(panel_card("fact-pane", most, inner, Some(question), cx)).into_any_element()
 }
 
+/// The fact's topic over its card: a key back to the topic, with the topic's color square.
 fn fact_topic_tab(model: &GraphModel, topic: &GraphTopicRecord, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let back_page = model.page.clone();
-	let mark = topic_mark(topic, cx);
-	let label = Words::new(topic.name.clone(), Role::Ui, tokens.text.one).named(PAGE, "topic-tab-name");
-	h_flex()
-		.w_full()
-		.pl(px(8.))
-		.child(
-			Key::new(ctl(PAGE, "topic-tab"), KeyKind::Row)
-				.p(px(0.))
-				// The key's own wash follows the tab's rounded top corners.
-				.corner(px(SHEET_STEP))
-				.content_with_wash(move |wash, cx| {
-					let fill = washed_sheet_fill(wash, cx);
-					h_flex()
-						.relative()
-						.h(px(38.))
-						.pl(px(14.))
-						.pr(px(18.))
-						.items_center()
-						.gap(px(8.))
-						.child(pixel::popup_backdrop(fill, cx))
-						.child(mark)
-						.child(label)
-						.into_any_element()
-				})
-				.on_click(move |_, _, cx| back_page.update(cx, |g, cx| g.back_to_topic(cx))),
-		)
-		.into_any_element()
+	let back = Key::new(ctl(PAGE, "topic-tab"), KeyKind::Tile)
+		.aria_label(topic.name.clone())
+		.min_w_0()
+		.h(tokens.size.key)
+		.px(px(14.))
+		.gap(px(8.))
+		.child(topic_mark(topic, cx))
+		.child(div().min_w_0().child(Words::new(topic.name.clone(), Role::Key, tokens.text.one).named(PAGE, "topic-tab-name").cut()))
+		.on_click(move |_, _, cx| back_page.update(cx, |g, cx| g.back_to_topic(cx)));
+	h_flex().w_full().pb(px(TAB_GAP)).child(back).into_any_element()
 }
 
-fn panel_card(name: &str, alone: bool, inner: AnyElement, cx: &App) -> AnyElement {
+/// A panel's card, at most `most` tall: `inner` scrolls once the card meets that, and `foot` (the
+/// question before a delete) stays under it, always in sight.
+fn panel_card(name: &str, most: f32, inner: AnyElement, foot: Option<AnyElement>, cx: &App) -> AnyElement {
+	let body = div().id(reg(&format!("scroll:{PAGE}:{name}"))).w_full().flex_shrink(1.).min_h_0().overflow_y_scroll().child(inner).test_support();
 	sheet(cx)
-		.id(reg(&format!("{PAGE}:{name}")))
 		.w_full()
-		.max_h(px(if alone { 640. } else { 320. }))
-		.overflow_y_scroll()
+		.max_h(px(most))
+		.flex()
+		.flex_col()
 		.px(px(24.))
 		.pt(px(20.))
 		.pb(px(24.))
-		.child(inner)
-		.test_support()
+		.child(body)
+		.children(foot.map(|foot| div().w_full().flex_none().child(foot)))
 		.into_any_element()
 }
 
@@ -400,6 +386,7 @@ fn fact_source_key(model: &GraphModel, data: &GraphData, fact: &GraphFactRecord,
 	let tokens = &cx.look().tokens;
 	let page = model.page.clone();
 	let born_owned = born.to_owned();
+	let fact_id = fact.id.clone();
 	if let Some(file_path) = snap.file_sources.get(born) {
 		let name = file_path.rsplit(['/', '\\']).next().filter(|s| !s.is_empty()).unwrap_or(file_path).to_owned();
 		let is_pdf = file_path.to_ascii_lowercase().ends_with(".pdf");
@@ -411,11 +398,11 @@ fn fact_source_key(model: &GraphModel, data: &GraphData, fact: &GraphFactRecord,
 			.gap(px(6.))
 			.child(Icon::new(icon).size(px(13.)).text_color(tokens.text.two))
 			.child(Words::new(name, Role::Ui, tokens.text.one).named(PAGE, "source-fact-name").cut())
-			.on_click(move |_, _, cx| page.update(cx, |g, cx| g.open_fact_source(born_owned.clone(), Some(path_owned.clone()), false, cx)));
+			.on_click(move |_, _, cx| page.update(cx, |g, cx| g.open_fact_source(&fact_id, born_owned.clone(), Some(path_owned.clone()), false, cx)));
 		return Some(key.into_any_element());
 	}
 	let lesson_title = snap.sessions.get(born)?;
-	let click = Rc::new(move |cx: &mut App| page.update(cx, |g, cx| g.open_fact_source(born_owned.clone(), None, true, cx)));
+	let click = Rc::new(move |cx: &mut App| page.update(cx, |g, cx| g.open_fact_source(&fact_id, born_owned.clone(), None, true, cx)));
 	let key = Key::new(ctl(PAGE, "source-fact"), KeyKind::Tile)
 		.h(tokens.size.bar_key)
 		.px(px(10.))

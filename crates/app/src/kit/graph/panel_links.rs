@@ -2,10 +2,10 @@
 
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Window, div, px};
+use gpui_kit::{AnyElement, App, SharedString, Window, div, px};
 
 use super::reveal::{CHIP_GAP_MS, PanelMotion, step_chip_opacity};
-use super::{PAGE, moon_element};
+use super::{MoonInks, PAGE, moon_element};
 use crate::kit::ctl;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
@@ -16,7 +16,7 @@ use crate::pages::graph::GraphModel;
 use crate::records::graph::{GraphFactRecord, GraphTopicFile};
 
 pub(super) fn topic_files_group(
-	files: &[GraphTopicFile],
+	(topic_id, files): (&SharedString, &[GraphTopicFile]),
 	shown: usize,
 	(motion, started, offset): (PanelMotion, Option<Moment>, usize),
 	model: &GraphModel,
@@ -36,7 +36,7 @@ pub(super) fn topic_files_group(
 	for (i, f) in files.iter().take(shown).enumerate() {
 		let op = step_chip_opacity(started, motion, offset + 1 + i, CHIP_GAP_MS, window, cx);
 		let page = model.page.clone();
-		let fid = f.file_id.clone();
+		let (tid, fid) = (topic_id.clone(), f.file_id.clone());
 		let tip = if f.from_facts {
 			format!("Open {} in Files", f.file_name)
 		} else {
@@ -52,7 +52,7 @@ pub(super) fn topic_files_group(
 				.tip(tip)
 				.child(PixelIcon::new(PixelGlyph::Pages).size(px(12.)).color(tokens.text.two))
 				.child(div().min_w_0().child(Words::new(f.file_name.clone(), Role::Ui, tokens.text.one).named(PAGE, &format!("topic-file-name-{i}")).cut()))
-				.on_click(move |_, _, cx| page.update(cx, |g, cx| g.open_linked_file(fid.clone(), cx))),
+				.on_click(move |_, _, cx| page.update(cx, |g, cx| g.open_linked_file(&tid, fid.clone(), cx))),
 		);
 	}
 	let more = files.len().saturating_sub(shown);
@@ -90,6 +90,7 @@ pub(super) fn fact_link_group(
 		.items_center()
 		.gap(px(6.))
 		.child(div().opacity(label_op).child(Words::new(label.to_owned(), Role::Ui, tokens.text.two).named(PAGE, &format!("{slug}-label"))));
+	let inks = MoonInks::new(cx);
 	for (i, f) in facts.iter().take(shown).enumerate() {
 		let op = step_chip_opacity(started, motion, offset + 1 + i, CHIP_GAP_MS, window, cx);
 		let page = model.page.clone();
@@ -101,7 +102,7 @@ pub(super) fn fact_link_group(
 				.px(px(10.))
 				.gap(px(6.))
 				.opacity(op)
-				.child(moon_element(f, 14.))
+				.child(moon_element(f, 14., inks))
 				.child(Words::new(f.name.clone(), Role::Ui, tokens.text.one).named(PAGE, &format!("{slug}-chip-name-{i}")))
 				.tip(tip)
 				.on_click(move |_, _, cx| page.update(cx, |g, cx| g.pick_fact(fid.clone(), cx))),

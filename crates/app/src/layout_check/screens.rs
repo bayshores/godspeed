@@ -22,7 +22,7 @@ use gs_base::clock;
 
 use super::lesson_fixture::CHAT_ID;
 use super::lesson_views::{LESSON_ARMS, LESSON_STATES, LessonShows, lesson_screen, lesson_screens};
-use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, predicted_page, progress_views, screens_activity, screens_approvals, screens_ask, screens_calc, screens_cheat_sheet, screens_deadlines, screens_diagrams, screens_fields, screens_files, screens_first_run, screens_graph, screens_home_live, screens_lesson_layout, screens_lesson_panels, screens_live_lesson, screens_mock, screens_one_window, screens_os_menus, screens_plugins_demos, screens_popups, screens_questions, screens_reading, screens_settings, screens_settings_agent, screens_sound, screens_space_dialogs, screens_state, screens_study, screens_sync, settle, shortcuts, tab_order, teacher_key, views};
+use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, predicted_page, progress_views, screens_activity, screens_approvals, screens_ask, screens_calc, screens_cheat_sheet, screens_deadlines, screens_diagrams, screens_fields, screens_files, screens_first_run, screens_graph, screens_graph_facts, screens_graph_shapes, screens_graph_spaces, screens_home_live, screens_lesson_layout, screens_lesson_panels, screens_live_lesson, screens_mock, screens_one_window, screens_os_menus, screens_plugins_demos, screens_popups, screens_questions, screens_reading, screens_settings, screens_settings_agent, screens_sound, screens_space_dialogs, screens_state, screens_study, screens_sync, settle, shortcuts, tab_order, teacher_key, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::look::ActiveLook as _;
@@ -91,6 +91,13 @@ pub(super) const NAMED: &[(&str, fn())] = &[
 	("files:all", screens_files::files_tab_and_quick_drawer_pass_at_all_four_widths),
 	("first-run:all", screens_first_run::first_run_onboarding_settings_and_banners_pass_at_all_four_widths),
 	("graph:all", screens_graph::graph_screens_and_interactions_pass_at_all_four_widths),
+	("graph-facts:all", screens_graph_facts::all_facts_picks_only_what_was_pressed_and_asks_by_name_at_four_shapes),
+	("graph-shapes:topic", screens_graph_shapes::the_graph_frames_a_picked_topic_beside_its_panel_at_four_shapes),
+	("graph-shapes:empty", screens_graph_shapes::an_empty_graph_offers_a_new_chat_and_files_at_four_shapes),
+	("graph-shapes:short", screens_graph_shapes::a_fact_and_its_question_stay_whole_in_short_rooms),
+	("graph-facts:one-owner", screens_graph_facts::the_delete_question_has_one_owner),
+	("graph-spaces:travel", screens_graph_spaces::all_spaces_widens_and_narrows_without_a_jump_at_every_shape),
+	("graph-spaces:not-kept", screens_graph_spaces::all_spaces_is_not_kept_past_the_graph),
 	("home-live:all", screens_home_live::home_live_screens_pass_layout_at_all_four_widths),
 	("lesson-layout:all", screens_lesson_layout::lesson_layout_screens_pass_at_all_four_widths),
 	("lesson-panels:all", screens_lesson_panels::lesson_panels_head_more_and_docks_pass_at_all_four_widths),

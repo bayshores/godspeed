@@ -1,12 +1,13 @@
 //! Knowledge Graph page state (`GraphPage` + `GraphModel`) for `SpacePage::Graph` and
 //! `Place::Graph`: loads `GraphData` via `gs_services`, owns the constellation
-//! camera and smooth fly animations, Find state, Topic/Fact panel selection, All-facts chain table
-//! state, Delete fact confirmation dialog, and No-space notes import.
+//! camera and smooth fly animations, Find state, Topic/Fact panel selection, the All facts sheet,
+//! the question before facts are deleted, and No-space notes import.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Instant;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -16,36 +17,60 @@ use gs_base::events::EventKind;
 use super::graph_camera::{CameraFlight, PendingFlight};
 use super::graph_drag::{ClusterGlide, DragState};
 use crate::bridge;
-use crate::derive::graph::{Cam, CamFrame, FindMatches, find_matches};
-use crate::derive::graph_chain::ChainSort;
+use crate::derive::graph::{Cam, CamFrame, FindMatches, find_matches, top_zoom};
+use crate::derive::all_facts::{AskedFact, FactSort};
 use crate::derive::graph_figures::{EdgeSeg, Figures};
 use crate::derive::graph_layout::Sky;
 use crate::frame::Frame;
 use crate::kit::dialog;
+use crate::kit::graph::space_names::{SpaceName, space_names};
 use crate::reading::TeacherText;
 use crate::records::Read;
 use crate::records::feed::Feed;
 use crate::records::graph::{GraphData, GraphFactRecord, load_graph_data, read_graph_layout};
+use crate::records::graph_spaces::load_all_spaces;
+use super::graph_spaces::{Carry, Spaces};
 
-/// Latest rendered constellation geometry, shared by `Rc` across paint and pointer handlers.
+/// Latest rendered constellation geometry, shared by `Rc` across paint and pointer handlers. Its
+/// layout parts are shared too, so a scene for a new room or a dragged topic copies pointers.
+#[derive(Clone)]
 pub(crate) struct CachedScene {
-	pub(crate) sky: Sky,
+	pub(crate) sky: Rc<Sky>,
 	pub(crate) frame: CamFrame,
 	pub(crate) nn: f32,
-	pub(crate) figures: Figures,
+	/// All spaces: the closest view, as scale times zoom, the open space's own page allows.
+	pub(crate) open_top: f32,
+	pub(crate) figures: Rc<Figures>,
 	pub(crate) rest_edges: Vec<EdgeSeg>,
-	pub(crate) facts: HashMap<String, GraphFactRecord>,
+	pub(crate) facts: Rc<HashMap<String, GraphFactRecord>>,
+}
+
+impl CachedScene {
+	/// The closest the camera may come: the top star pitch, and in All spaces never short of the
+	/// open space's own page, so the view carried from it is kept.
+	pub(crate) fn top_zoom(&self) -> f32 {
+		top_zoom(self.nn, self.frame).max(self.open_top / self.frame.scale.max(1e-4))
+	}
 }
 
 /// Cached constellation scene keyed by `(data_version, canvas_width_px, canvas_height_px)`.
 pub(crate) type SceneCache = Rc<RefCell<Option<((u64, u32, u32), Rc<CachedScene>)>>>;
 
-/// State for the `"Delete fact?"` / `"Delete N facts?"` confirmation dialog.
-pub(crate) struct DeleteNodesModal {
-	pub(crate) open: Option<dialog::Open>,
-	pub(crate) nodes: Vec<(String, String)>,
+/// The question asked before facts are deleted, in the foot of All facts or of the fact's panel.
+#[derive(Clone)]
+pub(crate) struct DeleteAsk {
+	/// The facts still to go: one leaves once deleted or gone from the graph.
+	pub(crate) nodes: Vec<AskedFact>,
+	pub(crate) from: AskedFrom,
 	pub(crate) busy: bool,
 	pub(crate) error: Option<SharedString>,
+}
+
+/// Where a delete was asked for: each draws and drops only its own question.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AskedFrom {
+	AllFacts,
+	Panel,
 }
 
 /// Live entity holding all interactive state for the Graph page.
@@ -54,7 +79,7 @@ pub(crate) struct GraphPage {
 	pub(super) app: Option<Arc<gs_services::App>>,
 	pub(crate) scope: Option<SharedString>,
 	pub(crate) active: bool,
-	pub(crate) data: Read<GraphData>,
+	pub(crate) data: Read<Rc<GraphData>>,
 	pub(crate) data_version: u64,
 	pub(crate) find_open: bool,
 	pub(crate) find_input: Entity<InputState>,
@@ -80,16 +105,25 @@ pub(crate) struct GraphPage {
 	pub(crate) custom_positions: HashMap<String, [f32; 2]>,
 	pub(crate) drag_overrides: Option<HashMap<String, (f32, f32)>>,
 	pub(crate) cluster_glide: Option<ClusterGlide>,
-	pub(crate) chains_open: bool,
-	pub(crate) chain_search: Entity<InputState>,
-	pub(crate) chain_query: String,
-	pub(crate) chain_sort: ChainSort,
-	pub(crate) chain_selection: HashSet<String>,
-	pub(crate) expanded_clusters: HashSet<String>,
-	pub(crate) expanded_chains: HashSet<String>,
-	pub(crate) delete_modal: Option<DeleteNodesModal>,
+	/// The All facts sheet, from its opening to the end of its leave.
+	pub(crate) all_facts: Option<dialog::Open>,
+	pub(crate) facts_search: Entity<InputState>,
+	pub(crate) facts_query: String,
+	pub(crate) fact_sort: FactSort,
+	/// The picks and the unfolded groups, which the sheet's draw holds each frame by pointer. A
+	/// change makes a new set while the draw still holds the old one, so the sheet can tell.
+	pub(crate) picked_facts: Rc<HashSet<String>>,
+	pub(crate) open_groups: Rc<HashSet<String>>,
+	pub(crate) delete_ask: Option<DeleteAsk>,
+	/// All spaces: whether every space shows, the other spaces' fade as `(began, showing)`, and the
+	/// view the next picture takes across a change.
+	pub(crate) spaces: Spaces,
+	pub(crate) fade: Option<(Instant, bool)>,
+	pub(super) carry: Option<Carry>,
 	pub(crate) importing: bool,
 	pub(crate) import_errors: Vec<SharedString>,
+	/// The spaces All spaces could not read, `None` being Unsorted.
+	pub(crate) unread: Vec<Option<SharedString>>,
 	pub(crate) source_error: Option<SharedString>,
 	pub(super) fact_texts: HashMap<String, Entity<TeacherText>>,
 	pub(super) _load: Task<()>,
@@ -107,9 +141,8 @@ pub(crate) struct GraphModel {
 	pub(crate) frame: Entity<Frame>,
 	pub(crate) page: Entity<GraphPage>,
 	pub(crate) scope: Option<SharedString>,
-	pub(crate) space_name: Option<SharedString>,
 	pub(crate) teacher: SharedString,
-	pub(crate) data: Read<GraphData>,
+	pub(crate) data: Read<Rc<GraphData>>,
 	pub(crate) matches: Option<FindMatches>,
 	pub(crate) selected_topic: Option<SharedString>,
 	pub(crate) selected_fact: Option<SharedString>,
@@ -117,29 +150,24 @@ pub(crate) struct GraphModel {
 	pub(crate) keyed_topic: Option<SharedString>,
 	pub(crate) hovered_fact: Option<SharedString>,
 	pub(crate) links_expanded: bool,
-	pub(crate) chains_open: bool,
-	pub(crate) chain_search: Entity<InputState>,
-	pub(crate) chain_query: String,
-	pub(crate) chain_sort: ChainSort,
-	pub(crate) chain_selection: HashSet<String>,
-	pub(crate) expanded_clusters: HashSet<String>,
-	pub(crate) expanded_chains: HashSet<String>,
-	pub(crate) import_errors: Vec<SharedString>,
+	pub(crate) delete_ask: Option<DeleteAsk>,
+	/// What failed, as lines over the picture: added files, and spaces All spaces could not read.
+	pub(crate) errors: Vec<SharedString>,
 	pub(crate) source_error: Option<SharedString>,
 	pub(crate) has_custom_layout: bool,
+	/// The All spaces key is on, and the names of the spaces drawn.
+	pub(crate) all_spaces: bool,
+	pub(crate) space_names: Vec<SpaceName>,
 }
 
 impl GraphModel {
 	pub(crate) fn new(feed: &Feed, frame: Entity<Frame>, page: Entity<GraphPage>, cx: &App) -> GraphModel {
 		let g = page.read(cx);
-		let space_rec = g.scope.as_ref().and_then(|id| feed.data().spaces.ready()?.iter().find(|s| &s.id == id));
-		let space_name = space_rec.map(|s| s.name.clone());
 		let matches = g.data.ready().and_then(|d| find_matches(&g.find_query, &d.topics, &d.facts));
 		GraphModel {
 			frame,
 			page: page.clone(),
 			scope: g.scope.clone(),
-			space_name,
 			teacher: feed.data().teacher_name(),
 			data: g.data.clone(),
 			matches,
@@ -149,16 +177,12 @@ impl GraphModel {
 			keyed_topic: g.keyed_topic.clone(),
 			hovered_fact: g.hovered_fact.clone(),
 			links_expanded: g.links_expanded,
-			chains_open: g.chains_open,
-			chain_search: g.chain_search.clone(),
-			chain_query: g.chain_query.clone(),
-			chain_sort: g.chain_sort,
-			chain_selection: g.chain_selection.clone(),
-			expanded_clusters: g.expanded_clusters.clone(),
-			expanded_chains: g.expanded_chains.clone(),
-			import_errors: g.import_errors.clone(),
+			delete_ask: g.delete_ask.clone(),
+			errors: g.import_errors.iter().cloned().chain(space_names(&g.unread, feed).into_iter().map(|space| format!("{} could not be read, so it is not shown.", space.name).into())).collect(),
 			source_error: g.source_error.clone(),
-			has_custom_layout: !g.custom_positions.is_empty(),
+			has_custom_layout: !g.custom_positions.is_empty() && !g.shows_all(),
+			all_spaces: g.spaces == Spaces::All,
+			space_names: g.data.ready().map(|data| space_names(&data.blocks, feed)).unwrap_or_default(),
 		}
 	}
 }
@@ -166,7 +190,7 @@ impl GraphModel {
 impl GraphPage {
 	pub(crate) fn new(frame: WeakEntity<Frame>, app: Option<Arc<gs_services::App>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
 		let find_input = cx.new(|cx| InputState::new(window, cx).placeholder("Find a topic or fact"));
-		let chain_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search facts…"));
+		let facts_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search facts…"));
 		let sub_find = cx.subscribe(&find_input, |page, input, event: &InputEvent, cx| {
 			if matches!(event, InputEvent::Change) {
 				let next = input.read(cx).value().to_string();
@@ -179,11 +203,11 @@ impl GraphPage {
 				}
 			}
 		});
-		let sub_chain = cx.subscribe(&chain_search, |page, input, event: &InputEvent, cx| {
+		let sub_facts = cx.subscribe(&facts_search, |page, input, event: &InputEvent, cx| {
 			if matches!(event, InputEvent::Change) {
 				let next = input.read(cx).value().to_string();
-				if next != page.chain_query {
-					page.chain_query = next;
+				if next != page.facts_query {
+					page.facts_query = next;
 					cx.notify();
 				}
 			}
@@ -241,16 +265,19 @@ impl GraphPage {
 			custom_positions: HashMap::new(),
 			drag_overrides: None,
 			cluster_glide: None,
-			chains_open: false,
-			chain_search,
-			chain_query: String::new(),
-			chain_sort: ChainSort::default(),
-			chain_selection: HashSet::new(),
-			expanded_clusters: HashSet::new(),
-			expanded_chains: HashSet::new(),
-			delete_modal: None,
+			all_facts: None,
+			facts_search,
+			facts_query: String::new(),
+			fact_sort: FactSort::default(),
+			picked_facts: Rc::default(),
+			open_groups: Rc::default(),
+			delete_ask: None,
+			spaces: Spaces::One,
+			fade: None,
+			carry: None,
 			importing: false,
 			import_errors: Vec::new(),
+			unread: Vec::new(),
 			source_error: None,
 			fact_texts: HashMap::new(),
 			_load: Task::ready(()),
@@ -259,13 +286,14 @@ impl GraphPage {
 			_delete: Task::ready(()),
 			_import: Task::ready(()),
 			_layout_save: Task::ready(()),
-			_subs: [sub_find, sub_chain],
+			_subs: [sub_find, sub_facts],
 		}
 	}
 
-	/// Enters the Graph page for `scope` (`Some(space_id)` or `None` for No space).
+	/// Enters the Graph page for `scope` (`Some(space_id)` or `None` for Unsorted).
 	pub(crate) fn open_scope(&mut self, scope: Option<SharedString>, cx: &mut Context<Self>) {
-		let switched = self.scope != scope;
+		// All spaces is not kept: coming back to the Graph shows the open space alone.
+		let switched = self.scope != scope || self.shows_all();
 		self.active = true;
 		if switched {
 			self.scope = scope;
@@ -279,6 +307,8 @@ impl GraphPage {
 	/// Leaves the Graph page so background graph events pause reloading until return.
 	pub(crate) fn leave_graph(&mut self) {
 		self.active = false;
+		self.spaces = Spaces::One;
+		self.fade = None;
 		self.hovered_topic = None;
 		self.hovered_fact = None;
 		self.drag = None;
@@ -303,14 +333,17 @@ impl GraphPage {
 		self.custom_positions.clear();
 		self.drag_overrides = None;
 		self.cluster_glide = None;
-		self.chains_open = false;
-		self.chain_query.clear();
-		self.chain_selection.clear();
-		self.expanded_clusters.clear();
-		self.expanded_chains.clear();
-		self.delete_modal = None;
+		self.all_facts = None;
+		self.facts_query.clear();
+		self.picked_facts = Rc::default();
+		self.open_groups = Rc::default();
+		self.delete_ask = None;
+		self.spaces = Spaces::One;
+		self.fade = None;
+		self.carry = None;
 		self.importing = false;
 		self.import_errors.clear();
+		self.unread.clear();
 		self.source_error = None;
 		self.fact_texts.clear();
 		self._source = Task::ready(());
@@ -319,25 +352,31 @@ impl GraphPage {
 		self._layout_save = Task::ready(());
 	}
 
-	/// Reloads `GraphData` for the current scope through `gs_services`.
+	/// Reloads `GraphData` for the current scope through `gs_services`, every space's while All
+	/// spaces is on, and the open space's saved layout, which All spaces shows and never changes.
 	pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
 		let scope = self.scope.clone();
-		let scope_owned = scope.as_ref().map(|s| s.to_string());
+		let read_scope = scope.clone();
+		let wide = self.wide_read(cx);
+		let all = wide.is_some();
 		self._load = bridge::read(
 			cx,
 			"load-graph",
 			move || {
-				let data = load_graph_data(&app, scope_owned.as_deref())?;
-				let layout = read_graph_layout(&app, scope_owned.as_deref());
-				Ok::<_, String>((data, layout))
+				let named = read_scope.as_deref();
+				let (data, unread) = match wide {
+					Some(others) => load_all_spaces(&app, read_scope.as_ref(), &others),
+					None => (load_graph_data(&app, named)?, Vec::new()),
+				};
+				Ok::<_, String>((data, unread, read_graph_layout(&app, named)))
 			},
 			move |page, result, cx| {
-				if page.scope != scope {
+				if page.scope != scope || (page.spaces != Spaces::One) != all {
 					return;
 				}
 				match result {
-					Ok(Ok((data, layout))) => {
+					Ok(Ok((data, unread, layout))) => {
 						if page.drag.is_none() {
 							let topic_ids: HashSet<&str> = data.topics.iter().map(|t| t.id.as_ref()).collect();
 							page.custom_positions = layout
@@ -345,7 +384,7 @@ impl GraphPage {
 								.filter(|(id, _)| topic_ids.contains(id.as_str()))
 								.collect();
 						}
-						page.apply_data(data, cx);
+						page.landed(data, unread, cx);
 					}
 					Ok(Err(why)) | Err(why) => {
 						eprintln!("[graph] reload failed: {why}");
@@ -359,7 +398,26 @@ impl GraphPage {
 		);
 	}
 
+	/// A read landing: All spaces with nothing it could draw turns off again, and the lines over
+	/// the picture name the spaces it could not read until the key is pressed again.
+	pub(super) fn landed(&mut self, data: GraphData, unread: Vec<Option<SharedString>>, cx: &mut Context<Self>) {
+		// A read of the open space alone names no space, so it keeps the line that says why the
+		// key turned off.
+		if self.spaces != Spaces::One {
+			self.unread = unread;
+		}
+		if self.spaces != Spaces::One && data.facts.is_empty() {
+			self.fade = None;
+			// What is drawn still holds the facts this read no longer has, so the open space is read again.
+			self.narrowed(cx);
+			cx.notify();
+			return;
+		}
+		self.apply_data(data, cx);
+	}
+
 	pub(super) fn apply_data(&mut self, data: GraphData, cx: &mut Context<Self>) {
+		self.carry_view(&data, self.data_version.wrapping_add(1), cx.background_executor().now());
 		if let Some(tid) = &self.selected_topic
 			&& !data.topics.iter().any(|t| &t.id == tid)
 		{
@@ -371,12 +429,18 @@ impl GraphPage {
 		{
 			self.selected_fact = None;
 		}
-		if data.facts.is_empty() || data.snapshot.is_none() {
-			self.chains_open = false;
-		}
 		let valid_ids: HashSet<&str> = data.facts.iter().map(|f| f.id.as_ref()).collect();
-		self.chain_selection.retain(|id| valid_ids.contains(id.as_str()));
-		self.data = Read::Ready(data);
+		if self.picked_facts.iter().any(|id| !valid_ids.contains(id.as_str())) {
+			Rc::make_mut(&mut self.picked_facts).retain(|id| valid_ids.contains(id.as_str()));
+		}
+		// A fact gone in the background leaves the question; a running delete prunes its own.
+		if let Some(ask) = self.delete_ask.as_mut().filter(|ask| !ask.busy) {
+			ask.nodes.retain(|fact| valid_ids.contains(fact.id.as_str()));
+		}
+		if self.delete_ask.as_ref().is_some_and(|ask| ask.nodes.is_empty()) {
+			self.delete_ask = None;
+		}
+		self.data = Read::Ready(Rc::new(data));
 		self.data_version = self.data_version.wrapping_add(1);
 		*self.scene_cache.borrow_mut() = None;
 		cx.notify();

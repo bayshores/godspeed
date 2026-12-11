@@ -136,18 +136,12 @@ fn well_with(spec: WellSpec<'_>, rest_fill: gpui_kit::Hsla, fixed: bool, inner: 
 #[derive(Clone, Copy)]
 enum FieldPlace {
 	Sheet,
-	Page,
 	Bar,
 }
 
 /// A one-line field nested inside a `.lh-sheet`, stepping down to `tokens.surface.well`.
 pub(crate) fn field(page: &str, thing: &str, state: &Entity<InputState>, error: Option<SharedString>, window: &mut Window, cx: &mut App) -> AnyElement {
 	field_with(page, thing, state, error, FieldPlace::Sheet, window, cx)
-}
-
-/// A one-line field sitting directly on the bare page, stepping up to `tokens.surface.page_well`.
-pub(crate) fn on_page(page: &str, thing: &str, state: &Entity<InputState>, error: Option<SharedString>, window: &mut Window, cx: &mut App) -> AnyElement {
-	field_with(page, thing, state, error, FieldPlace::Page, window, cx)
 }
 
 /// A one-line field inside the top bar (follows the capped `1.0×..=1.25×` bar text scale).
@@ -178,7 +172,7 @@ fn field_with(page: &str, thing: &str, state: &Entity<InputState>, error: Option
 	let fixed = matches!(place, FieldPlace::Bar);
 	let fill = match place {
 		FieldPlace::Sheet => tokens.field.fill,
-		FieldPlace::Page | FieldPlace::Bar => tokens.surface.page_well,
+		FieldPlace::Bar => tokens.surface.page_well,
 	};
 	let input = if fixed {
 		let height = bar_field_height(tokens.size.bar_h);

@@ -16,7 +16,7 @@
 //!   `×` and error text, `space_check` `Run check` against `Skip` in Coral and outside a space, floating menu danger
 //!   rows) stay readable over the pop-up's glass and disabled actions never hover.
 //! - Space Files `filter-clear` `×`, unspaced Mock active pill, `segmented` (`choice:mock-language`),
-//!   Settings highlight rows, the `featured-deadline` banner, Graph `topic-tab` stepped corners,
+//!   Settings highlight rows, the `featured-deadline` banner, Graph `topic-tab` rounded corners,
 //!   a row key's quiet ink, primary/danger/unspaced row keys, Onboarding step badges, Plan
 //!   approval checkboxes, and Lesson verdict chips all meet contrast and geometry rules.
 //!
@@ -1139,7 +1139,7 @@ fn check_graph_topic_tab_no_corner_bleed() {
 	let inner_hover = sample_pixel(&hover_pic, tab_b.center().x, tab_b.top() + px(3.));
 	assert!(
 		max_channel_diff(corner_rest, corner_hover) <= 2,
-		"topic-tab hover wash bled into stepped top-left corner: rest={:?} -> hover={:?}",
+		"topic-tab hover wash bled past its rounded top-left corner: rest={:?} -> hover={:?}",
 		corner_rest.0,
 		corner_hover.0
 	);

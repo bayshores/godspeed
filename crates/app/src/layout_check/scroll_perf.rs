@@ -1,5 +1,5 @@
 //! Headless scroll performance measurement across heavy pages (Space Progress with 578 facts,
-//! Space Files with 251 files, Home, and Settings). Prints per-frame `window.draw` latency
+//! Space Files with 251 files, Home, Settings, and the Graph's All facts with 538 facts). Prints per-frame `window.draw` latency
 //! (avg and p95 in ms), quad counts (`window.painted_quads().len()`), and how many scroll steps
 //! left the window dirty for an extra redundant redraw.
 
@@ -11,6 +11,7 @@ use gs_base::clock;
 use gs_json::json;
 
 use super::progress_views::{FULL, progress_full};
+use super::screens_graph::large_space_graph_fixture;
 use super::{GS_LAYOUT_PICTURES, HEIGHT, frames_asked_at_rest, open_in, screens_settings, settle, views};
 use crate::derive::search::LessonSummary;
 use crate::headless;
@@ -262,7 +263,7 @@ fn heavy_files_snapshot(now_ms: i64) -> crate::records::feed::Snapshot {
 fn scroll_perf_baseline() {
 	let now_ms = clock::now_ms();
 	let pictures = std::env::var_os(GS_LAYOUT_PICTURES).is_some();
-	let mut results = Vec::with_capacity(4);
+	let mut results = Vec::with_capacity(5);
 
 	// 1. Space Progress (expanded chats & files rail in the 3-column Space workspace).
 	{
@@ -307,6 +308,29 @@ fn scroll_perf_baseline() {
 		let stats = measure_scroll(&mut cx, window, "Settings (General)", "reg:scroll:settings:", "reg:settings:nav");
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Settings asked for frames at rest after scroll");
 		results.push((stats, PerfBudget { max_quads: 400, max_elements: 250, max_avg_ms: 15.0 }));
+	}
+
+	// 5. The Graph's All facts sheet, every chat's facts unfolded (538 facts in 15 chats).
+	{
+		let place = Place::Space { id: FULL.into(), page: SpacePage::Graph };
+		let (mut cx, window, frame) = open_in(size(px(WIDE), px(HEIGHT)), move |_| views::with_data(now_ms), place);
+		cx.update(|cx| {
+			let graph = frame.read(cx).graph().clone();
+			graph.update(cx, |g, cx| g.set_fixture(Some(FULL.into()), large_space_graph_fixture(), cx));
+		});
+		settle(&mut cx, window);
+		super::click_and_settle(&mut cx, window, crate::kit::ctl("graph", "all-facts"));
+		cx.update(|cx| {
+			let graph = frame.read(cx).graph().clone();
+			graph.update(cx, |g, cx| (0..15).for_each(|c| g.toggle_group(format!("chat_{c:02}"), cx)));
+		});
+		let stats = measure_scroll(&mut cx, window, "All facts (538 facts)", "reg:scroll:graph:all-facts", "ctl:graph:pick-group-0");
+		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "All facts asked for frames at rest after scroll");
+		if pictures {
+			headless::picture(&mut cx, window, "scroll-perf-all-facts");
+		}
+		// Most of the quads are the Graph's stars behind the sheet; only the rows in sight are built.
+		results.push((stats, PerfBudget { max_quads: 1000, max_elements: 250, max_avg_ms: 15.0 }));
 	}
 
 	eprintln!("\n=== Headless Scroll Perf ({WIDE:.0}x{HEIGHT:.0}, {SCROLL_STEPS} scroll steps) ===");

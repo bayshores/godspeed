@@ -24,7 +24,7 @@ Read only the files your task touches. A "§N" in any doc is the file that start
 | [06.6-deadline-reminders-and-the-menu-bar.md](06.6-deadline-reminders-and-the-menu-bar.md) | You change the daily deadline notification or the Mac menu bar countdown. |
 | [06.7-cheat-sheets.md](06.7-cheat-sheets.md) | You change a deadline's cheat sheet: its record, its chat or its studio. |
 | [06.8-gaps.md](06.8-gaps.md) | You change how a deadline that looks missing is found, waved off or named to the teacher, or which agent adds are saved done. |
-| [07-study-sessions.md](07-study-sessions.md) | You change how a lesson starts, runs or ends, kept sentences or the chain table. |
+| [07-study-sessions.md](07-study-sessions.md) | You change how a lesson starts, runs or ends, kept sentences or All facts. |
 | [07.1-while-the-teacher-works.md](07.1-while-the-teacher-works.md) | You change what the lesson shows while the teacher works or how its reply lands. |
 | [07.2-lessons-on-files-and-homework.md](07.2-lessons-on-files-and-homework.md) | You change a lesson on files, the Document panel or homework sessions. |
 | [08-process-boundaries.md](08-process-boundaries.md) | You need the app's process, its single-instance and data lock, and its web views before reading 8.1 to 8.3. |

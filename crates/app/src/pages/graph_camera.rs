@@ -8,9 +8,10 @@ use gpui_kit::{Context, SharedString, Window};
 
 use super::graph::{CachedScene, GraphPage};
 use super::graph_drag::apply_scene_overrides;
-use crate::derive::graph::{Cam, CamFrame, InView, ZOOM_STEP, between_cam, cam_on_topic, clamp_cam, ease_out_cubic, home_cam, is_near, pitch_of, top_zoom, view_rect, zoom_centered, zoomed};
+use super::graph_spaces::anchor_origin;
+use crate::derive::graph::{Cam, CamFrame, InView, ZOOM_STEP, between_cam, cam_on_topic, clamp_cam, ease_out_cubic, home_cam, is_near, kept_view, pitch_of, view_rect, zoom_centered, zoomed};
 use crate::derive::graph_figures::{Figures, count_in_view};
-use crate::derive::graph_layout::Sky;
+use crate::derive::graph_layout::{Cluster, Sky};
 use crate::records::graph::GraphTopicLink;
 
 /// Duration of an automatic camera flight between views.
@@ -36,15 +37,27 @@ impl GraphPage {
 	/// Evaluates the effective scene (applying any custom/dragged/gliding cluster positions) and
 	/// current camera for `frame`, storing the effective scene in `last_scene` and requesting
 	/// another animation frame while a flight or cluster glide is in progress.
-	pub(crate) fn current_cam(&mut self, scene: &Rc<CachedScene>, topic_links: &[GraphTopicLink], window: &mut Window, cx: &mut Context<Self>) -> (Cam, Rc<CachedScene>) {
-		let overrides = self.active_cluster_overrides(&scene.sky, window, cx);
+	pub(crate) fn current_cam(&mut self, scene: &Rc<CachedScene>, topic_links: &[GraphTopicLink], now: Instant, window: &mut Window, cx: &mut Context<Self>) -> (Cam, Rc<CachedScene>) {
+		let overrides = self.active_cluster_overrides(&scene.sky, now, window, cx);
 		let effective = apply_scene_overrides(scene, topic_links, &overrides);
-		*self.last_scene.borrow_mut() = Some(Rc::clone(&effective));
+		let before = self.last_scene.borrow_mut().replace(Rc::clone(&effective));
 
 		let frame = effective.frame;
 		let frame_changed = self.cam_frame != Some(frame);
 		self.cam_frame = Some(frame);
-		let z_max = top_zoom(effective.nn, frame);
+		let z_max = effective.top_zoom();
+		// Across a change between one space and all of them, the new picture takes the old view.
+		let carried = match self.carry.take() {
+			Some(carry) if carry.version == self.data_version => {
+				self.cam = Some(carry.into_frame(frame, anchor_origin(&effective.sky, self.scope.as_deref())));
+				true
+			}
+			kept => {
+				self.carry = kept;
+				false
+			}
+		};
+		let frame_changed = frame_changed && !carried;
 		if let Some(pending) = self.pending_flight.take() {
 			let target = resolve_target(&effective, &pending);
 			if let Some(target) = target {
@@ -57,7 +70,7 @@ impl GraphPage {
 					self.cam = Some(target);
 					self.flight = None;
 				} else {
-					self.flight = Some(CameraFlight { from, to: target, target: Some(pending), started: cx.background_executor().now() });
+					self.flight = Some(CameraFlight { from, to: target, target: Some(pending), started: now });
 				}
 			}
 		} else if frame_changed {
@@ -76,19 +89,23 @@ impl GraphPage {
 			{
 				self.cam = Some(target);
 			} else if let Some(cur) = self.cam {
-				self.cam = Some(if zoomed(cur) { clamp_cam(cur, frame, z_max) } else { home_cam(frame) });
+				// The sky moved, so a view zoomed in by hand follows the topic it was on, not its old spot.
+				let kept = before.as_deref().and_then(|before| view_on_new_sky(cur, before, &effective)).unwrap_or(cur);
+				self.cam = Some(if zoomed(cur) { clamp_cam(kept, frame, z_max) } else { home_cam(frame) });
 			}
 		}
 		let base = self.cam.unwrap_or_else(|| home_cam(frame));
 		let Some(flight) = self.flight.clone() else {
+			self.finish_narrowing(now, cx);
 			return (base, effective);
 		};
 		let reduce = cx.reduce_motion();
-		let elapsed = cx.background_executor().now().saturating_duration_since(flight.started).as_secs_f32();
+		let elapsed = now.saturating_duration_since(flight.started).as_secs_f32();
 		let dur = FLIGHT_MS as f32 / 1000.;
 		if reduce || elapsed >= dur {
 			self.cam = Some(flight.to);
 			self.flight = None;
+			self.finish_narrowing(now, cx);
 			return (flight.to, effective);
 		}
 		let t = ease_out_cubic(elapsed / dur);
@@ -137,7 +154,7 @@ impl GraphPage {
 			let guard = self.last_scene.borrow();
 			guard.as_ref().and_then(|s| {
 				let base = self.flight.as_ref().map(|f| f.to).or(self.cam).unwrap_or_else(|| home_cam(s.frame));
-				let z_max = top_zoom(s.nn, s.frame);
+				let z_max = s.top_zoom();
 				let next = zoom_centered(base, s.frame, factor, z_max);
 				(!same_cam(base, next)).then_some(next)
 			})
@@ -159,6 +176,7 @@ impl GraphPage {
 	/// Picks or toggles a topic cluster, flying into it or flying back on deselect.
 	pub(crate) fn pick_topic(&mut self, topic_id: Option<SharedString>, cx: &mut Context<Self>) {
 		let closes = topic_id.is_none() || topic_id == self.selected_topic;
+		self.drop_panel_ask();
 		self.selected_fact = None;
 		self.links_expanded = false;
 		self.source_error = None;
@@ -188,6 +206,7 @@ impl GraphPage {
 
 	/// Opens a fact panel (and picks its topic when grouped), flying into its topic if not already near.
 	pub(crate) fn pick_fact(&mut self, fact_id: SharedString, cx: &mut Context<Self>) {
+		self.drop_panel_ask();
 		self.links_expanded = false;
 		self.source_error = None;
 		let topic_info = self.data.ready().and_then(|d| {
@@ -214,6 +233,7 @@ impl GraphPage {
 
 	/// Returns from a Fact panel to its parent Topic panel.
 	pub(crate) fn back_to_topic(&mut self, cx: &mut Context<Self>) {
+		self.drop_panel_ask();
 		self.selected_fact = None;
 		self.links_expanded = false;
 		self.source_error = None;
@@ -237,6 +257,15 @@ fn resolve_target(s: &CachedScene, pending: &PendingFlight) -> Option<Cam> {
 	}
 }
 
+/// `cur` as it looked on `before`, carried to `after`, whose sky was laid out anew: the topic
+/// nearest its middle keeps its place in the canvas.
+fn view_on_new_sky(cur: Cam, before: &CachedScene, after: &CachedScene) -> Option<Cam> {
+	let off = |k: &Cluster| (k.cx - cur.x).hypot(k.cy - cur.y);
+	let near = before.sky.clusters.iter().min_by(|a, b| off(a).total_cmp(&off(b)))?;
+	let moved = after.sky.cluster(&near.topic_id)?;
+	Some(kept_view(cur, (before.frame, after.frame), ((near.cx, near.cy), (moved.cx, moved.cy))))
+}
+
 fn topic_target(s: &CachedScene, topic_id: &str) -> Option<Cam> {
 	let k = s.sky.cluster(topic_id)?;
 	let (mut min_x, mut max_x, mut min_y, mut max_y) = if let Some(first) = k.stars.first() {
@@ -255,6 +284,6 @@ fn topic_target(s: &CachedScene, topic_id: &str) -> Option<Cam> {
 	let fig_cx = (min_x + max_x) / 2.;
 	let fig_cy = (min_y + max_y) / 2.;
 	let fig_r = k.r.max((max_x - min_x) / 2. + 12.).max((max_y - min_y) / 2. + 12.);
-	let z_max = top_zoom(s.nn, s.frame);
+	let z_max = s.top_zoom();
 	Some(cam_on_topic((fig_cx, fig_cy), fig_r, min_y, k.text.len(), s.frame, (s.nn, z_max)))
 }

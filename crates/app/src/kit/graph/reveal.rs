@@ -143,8 +143,7 @@ struct RevealState {
 }
 
 /// Tracks the one-shot opening constellation reveal for the current Graph scope.
-pub(crate) fn constellation_reveal(scope: Option<&SharedString>, sky: &Sky, window: &mut Window, cx: &mut App) -> ConstellationReveal {
-	let now = cx.background_executor().now();
+pub(crate) fn constellation_reveal(scope: Option<&SharedString>, sky: &Sky, now: Instant, window: &mut Window, cx: &mut App) -> ConstellationReveal {
 	let reduced = cx.reduce_motion();
 	let state = window.use_keyed_state("graph:constellation-reveal", cx, |_, _| RevealState {
 		scope: scope.cloned(),
@@ -336,6 +335,7 @@ mod tests {
 			stars: Vec::new(),
 		};
 		Sky {
+			blocks: Vec::new(),
 			width: 400.,
 			height: 200.,
 			s: 8.,

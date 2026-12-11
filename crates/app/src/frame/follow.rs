@@ -75,7 +75,7 @@ impl Frame {
 			|| self.mock.read(cx).confirm_end.is_some()
 			|| self.deadline_dialog.is_some()
 			|| self.deadline_detail.read(cx).dialog.is_some()
-			|| self.graph.read(cx).delete_modal.is_some()
+			|| self.graph.read(cx).all_facts.is_some()
 	}
 
 	pub(super) fn has_open_modal(&self, cx: &gpui_kit::App) -> bool {

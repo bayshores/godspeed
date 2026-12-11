@@ -12,7 +12,7 @@ import { appSources, readAppCode, rustFunctions, type RustToken, rustTokens, TOP
 const BAR_FILES = new Set<string>(TOP_BAR_FILES);
 const BAR_FUNCTIONS = TOP_BAR_MIXED_FUNCTIONS;
 
-const BARE_ZOOMED_CALLS = new Set(["keycap", "cap", "on_page", "field", "well", "in_role"]);
+const BARE_ZOOMED_CALLS = new Set(["keycap", "cap", "field", "well", "in_role"]);
 
 /** Advances past a balanced `(...)` group starting at `open`, returning the index after `)`. */
 function skipGroup(tokens: string[], open: number): number {
@@ -50,7 +50,7 @@ function zoomedBarUsesInTokens(rawTokens: readonly RustToken[]): string[] {
 			found.push("Input::new(...)");
 		} else {
 			const keyFn = isPathCall(tokens, i, "keys", ["keycap", "cap"]);
-			const fieldFn = isPathCall(tokens, i, "field", ["on_page", "field", "well"]);
+			const fieldFn = isPathCall(tokens, i, "field", ["field", "well"]);
 			const wordFn = isPathCall(tokens, i, "words", ["in_role"]);
 			const bare = BARE_ZOOMED_CALLS.has(tokens[i] ?? "") && tokens[i + 1] === "(" && !["fn", ".", ":"].includes(tokens[i - 1] ?? "");
 			if (keyFn) found.push(`keys::${keyFn}(...)`);
@@ -77,10 +77,8 @@ describe("top bar zoom", () => {
 			'let b4 = cap("⌘F", ink, "head", "find-key");',
 			"let c = tokens.type_.ui.size;",
 			"let c2 = &tokens.type_;",
-			'let d = field::on_page("head", "rename", state, None, window, cx);',
 			'let d2 = field::field("head", "rename", state, None, window, cx);',
 			'let d3 = field::well(spec, inner, window, cx);',
-			'let d4 = on_page("head", "rename", state, None, window, cx);',
 			'let d5 = field("head", "rename", state, None, window, cx);',
 			'let d6 = well(spec, inner, window, cx);',
 			"let e = words::in_role(Role::Ui, tokens);",
@@ -95,10 +93,8 @@ describe("top bar zoom", () => {
 			"cap(...)",
 			".type_",
 			".type_",
-			"field::on_page(...)",
 			"field::field(...)",
 			"field::well(...)",
-			"on_page(...)",
 			"field(...)",
 			"well(...)",
 			"words::in_role(...)",

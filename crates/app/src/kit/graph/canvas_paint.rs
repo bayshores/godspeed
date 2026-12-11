@@ -1,5 +1,5 @@
-//! Constellation canvas painter: camera-linked octave dot grid, curved topic dependency edges,
-//! sunflower star clusters, near-view layered topic figures with pixel moons, live-zoom
+//! Constellation canvas painter, straight on the window's background: curved topic dependency
+//! edges, sunflower star clusters, near-view layered topic figures with each fact's moon, live-zoom
 //! collision-culled topic labels, and hover fact tags.
 
 use std::collections::HashSet;
@@ -9,18 +9,14 @@ use gpui_kit::{App, Bounds, Font, Hsla, PathBuilder, Pixels, Point, TextAlign, W
 use gs_core::study::progress::TopicStatus;
 
 use super::reveal::ConstellationReveal;
-use super::{paint_moon, star_hsla, topic_hsla};
+use super::space_names::{SpaceName, paint_space_names};
+use super::{MoonInks, paint_moon, star_hsla, topic_hsla};
 use crate::derive::graph::{FindMatches, Proj, Rect, STAR_CAP, fact_is_lit};
 use crate::derive::graph_figures::{EdgeSeg, fact_path};
 use crate::derive::graph_layout::{Cluster, MARK_W, NAME_PX};
 use crate::kit::words::shape_single_line;
 use crate::look::ActiveLook as _;
 use crate::pages::graph::CachedScene;
-
-const DOT_BASE_WORLD: f32 = 32.;
-const DOT_MIN_STEP: f32 = 24.;
-const DOT_MAX_STEP: f32 = 48.;
-const DOT_MAJOR_ALPHA: f32 = 0.24;
 
 /// Snapshot of everything the canvas paint closure needs for one frame.
 pub(super) struct PaintState {
@@ -36,21 +32,10 @@ pub(super) struct PaintState {
 	pub(super) matches: Option<FindMatches>,
 	pub(super) note: Option<String>,
 	pub(super) reveal: ConstellationReveal,
-}
-
-/// Computes the screen-space major dot spacing in `[24, 48)` px and the smoothly faded-in
-/// half-step sub-grid alpha (`0..=DOT_MAJOR_ALPHA`) so zooming across octaves never pops.
-fn dot_grid_octave(k: f32) -> (f32, f32) {
-	let mut major = DOT_BASE_WORLD * k.max(1e-4);
-	while major < DOT_MIN_STEP {
-		major *= 2.;
-	}
-	while major >= DOT_MAX_STEP {
-		major /= 2.;
-	}
-	let t = ((major - DOT_MIN_STEP) / (DOT_MAX_STEP - DOT_MIN_STEP)).clamp(0., 1.);
-	let sub_t = ((t - 0.25) / 0.75).clamp(0., 1.);
-	(major, DOT_MAJOR_ALPHA * sub_t * sub_t)
+	/// All spaces: the open space, how much of the other spaces shows, and each space's name.
+	pub(super) scope: Option<String>,
+	pub(super) others: f32,
+	pub(super) space_names: Vec<SpaceName>,
 }
 
 /// Smoothstep opacity (`0..=1`) for resting topic labels driven by live effective scale `proj.k`.
@@ -61,7 +46,6 @@ fn rest_name_zoom_alpha(k: f32) -> f32 {
 
 pub(super) fn paint_constellation(st: &PaintState, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
 	let origin = bounds.origin;
-	paint_dot_grid(st.proj, bounds, window, cx);
 
 	if !st.near {
 		paint_topic_edges(st, origin, window, cx);
@@ -80,14 +64,16 @@ pub(super) fn paint_constellation(st: &PaintState, bounds: Bounds<Pixels>, windo
 		None
 	};
 
+	let inks = MoonInks::new(cx);
 	for k in &st.scene.sky.clusters {
-		let topic_alpha = cluster_alpha(st, k) * st.reveal.cluster_alpha(&k.topic_id);
+		let topic_alpha = cluster_alpha(st, k) * st.reveal.cluster_alpha(&k.topic_id) * st.shown(&k.topic_id);
 		if topic_alpha > 0.005 {
-			paint_cluster_stars(st, k, StarCtx { topic_alpha, active_fact, active_path: active_path.as_ref(), bounds }, window, cx);
+			paint_cluster_stars(st, k, StarCtx { topic_alpha, active_fact, active_path: active_path.as_ref(), bounds, inks: &inks }, window, cx);
 		}
 	}
 
 	paint_cluster_names(st, bounds, window, cx);
+	paint_space_names(st, bounds, window, cx);
 
 	if let Some(hovered_id) = st.hovered_fact.as_deref()
 		&& st.selected_fact.as_deref() != Some(hovered_id)
@@ -103,43 +89,6 @@ pub(super) fn paint_constellation(st: &PaintState, bounds: Bounds<Pixels>, windo
 		let y = origin.y + bounds.size.height - px(28.);
 		let _ = line.paint(point(x, y), px(18.), TextAlign::Left, None, window, cx);
 	}
-}
-
-fn paint_dot_grid(proj: Proj, bounds: Bounds<Pixels>, window: &mut Window, cx: &App) {
-	let w = f32::from(bounds.size.width);
-	let h = f32::from(bounds.size.height);
-	let (major_step, sub_alpha) = dot_grid_octave(proj.k);
-	let draw_sub = sub_alpha > 0.01;
-	let step = if draw_sub { major_step * 0.5 } else { major_step };
-	if w <= 0. || h <= 0. || !step.is_finite() || step < 4. {
-		return;
-	}
-	let base = cx.look().tokens.text.four;
-	let major_color = base.opacity(DOT_MAJOR_ALPHA);
-	let sub_color = base.opacity(sub_alpha);
-	let ix0 = ((-proj.tx) / step).ceil() as i64;
-	let iy0 = ((-proj.ty) / step).ceil() as i64;
-
-	window.paint_layer(|window| {
-		let mut iy = iy0;
-		loop {
-			let y = proj.ty + iy as f32 * step;
-			if y >= h {
-				break;
-			}
-			let mut ix = ix0;
-			loop {
-				let x = proj.tx + ix as f32 * step;
-				if x >= w {
-					break;
-				}
-				let color = if !draw_sub || ((ix & 1) == 0 && (iy & 1) == 0) { major_color } else { sub_color };
-				window.paint_quad(fill(Bounds::new(bounds.origin + point(px(x - 0.75), px(y - 0.75)), size(px(1.5), px(1.5))), color));
-				ix += 1;
-			}
-			iy += 1;
-		}
-	});
 }
 
 fn cluster_alpha(st: &PaintState, k: &Cluster) -> f32 {
@@ -166,7 +115,7 @@ fn paint_topic_edges(st: &PaintState, origin: Point<Pixels>, window: &mut Window
 	for seg in &st.scene.rest_edges {
 		let progress = st.reveal.edge_progress(&seg.from, &seg.to);
 		if progress > 0.005 {
-			stroke_polyline_partial(&seg.pts, st.proj, origin, progress, px(1.1), rest_color, window);
+			stroke_polyline_partial(&seg.pts, st.proj, origin, progress, px(1.1), rest_color.opacity(st.shown(&seg.from)), window);
 		}
 	}
 	let lit_color = tokens.text.two.opacity(0.85);
@@ -188,6 +137,7 @@ fn paint_figure_edges(st: &PaintState, origin: Point<Pixels>, window: &mut Windo
 	let tokens = &cx.look().tokens;
 	let active_fact = st.hovered_fact.as_deref().or(st.selected_fact.as_deref());
 	for (tid, lines) in &st.scene.figures.lines {
+		let shown = st.shown(tid);
 		let active_path = active_fact.filter(|fid| st.scene.sky.star(fid).is_some_and(|s| s.topic_id == *tid)).map(|fid| fact_path(lines, fid));
 		for l in lines {
 			let (Some(&(ax, ay)), Some(&(zx, zy))) = (st.scene.figures.places.get(&l.from), st.scene.figures.places.get(&l.to)) else {
@@ -227,6 +177,7 @@ fn paint_figure_edges(st: &PaintState, origin: Point<Pixels>, window: &mut Windo
 					color = color.opacity(0.18);
 				}
 			}
+			let color = color.opacity(shown);
 			if dashed {
 				stroke_dashed(p0, p1, px(1.2), color, window);
 			} else {
@@ -249,10 +200,11 @@ struct StarCtx<'a> {
 	active_fact: Option<&'a str>,
 	active_path: Option<&'a (HashSet<String>, HashSet<String>)>,
 	bounds: Bounds<Pixels>,
+	inks: &'a MoonInks,
 }
 
 fn paint_cluster_stars(st: &PaintState, k: &Cluster, ctx: StarCtx<'_>, window: &mut Window, cx: &App) {
-	let StarCtx { topic_alpha, active_fact, active_path, bounds } = ctx;
+	let StarCtx { topic_alpha, active_fact, active_path, bounds, inks } = ctx;
 	let origin = bounds.origin;
 	let (view_w, view_h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
 	let tokens = &cx.look().tokens;
@@ -284,9 +236,9 @@ fn paint_cluster_stars(st: &PaintState, k: &Cluster, ctx: StarCtx<'_>, window: &
 		{
 			if is_picked {
 				let ring = Bounds::new(center - point(px(12.), px(12.)), size(px(24.), px(24.)));
-				window.paint_quad(fill(ring, tokens.surface.selected.opacity(0.95)));
+				window.paint_quad(fill(ring, tokens.surface.selected.opacity(0.95)).corner_radii(px(12.)));
 			}
-			paint_moon(fact, center, 18., alpha, window, cx);
+			paint_moon(fact, center, 18., alpha, inks, window);
 		} else {
 			let tone = star_hsla(star.tone, cx).opacity(alpha);
 			let half = star_side / 2.;
@@ -339,7 +291,7 @@ fn paint_cluster_names(st: &PaintState, bounds: Bounds<Pixels>, window: &mut Win
 	let font = Font { family: font_family, ..Font::default() };
 
 	for (tier, _, _, k) in order {
-		let reveal_alpha = st.reveal.name_alpha(&k.topic_id);
+		let reveal_alpha = st.reveal.name_alpha(&k.topic_id) * st.shown(&k.topic_id);
 		let alpha = if tier <= 1 { reveal_alpha } else { cluster_alpha(st, k) * reveal_alpha * rest_zoom };
 		if alpha <= 0.005 {
 			continue;
@@ -507,21 +459,6 @@ fn paint_arrow(tip: Point<Pixels>, ux: f32, uy: f32, size_px: f32, color: Hsla, 
 #[cfg(test)]
 mod tests {
 	use super::*;
-
-	#[test]
-	fn dot_grid_octave_wraps_continuously_without_pop() {
-		for k in [0.15_f32, 0.35, 0.5, 0.74, 0.75, 1.0, 1.499, 1.501, 2.999, 3.001, 8.0] {
-			let (step, sub) = dot_grid_octave(k);
-			assert!((DOT_MIN_STEP..DOT_MAX_STEP).contains(&step), "step {step} out of octave for k={k}");
-			assert!((0.0..=DOT_MAJOR_ALPHA).contains(&sub), "sub alpha {sub} out of range for k={k}");
-		}
-		// Right below wrap (32 * 1.4999 = 47.997), sub-grid alpha matches major alpha so the wrap is seamless.
-		let (before_step, before_sub) = dot_grid_octave(1.4999);
-		let (after_step, after_sub) = dot_grid_octave(1.5001);
-		assert!((before_step * 0.5 - after_step).abs() < 0.02);
-		assert!((before_sub - DOT_MAJOR_ALPHA).abs() < 0.002);
-		assert!(after_sub < 0.001);
-	}
 
 	#[test]
 	fn rest_label_fade_is_smooth_and_monotone() {

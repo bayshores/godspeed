@@ -1,0 +1,260 @@
+//! Layout gate and pictures of the Graph at the four window shapes: a space's graph, a picked
+//! topic framed in the room beside its floating panel (under the picture on a narrow window), and
+//! an empty graph with New chat and Add files; a fact's question before a delete in short rooms;
+//! and the foot, whose lines depend on the window's width alone.
+
+use std::time::Duration;
+
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, Pixels, point, px, size};
+use gs_base::clock;
+
+use super::screens_graph::{check_settled, prepare_empty_graph, prepare_space_graph};
+use super::{click_and_settle, open_in, settle, views};
+use crate::derive::graph::{Cam, PanelPlace, home_cam, project};
+use crate::frame::Frame;
+use crate::headless;
+use crate::kit::{ctl, reg};
+use crate::look::ActiveLook as _;
+use crate::look::compose::Width;
+use crate::pages::{Place, SpacePage};
+
+const SPACE_ID: &str = "spc_prob";
+/// The window shapes every Graph picture is taken at.
+pub(super) const SHAPES: [(f32, f32); 4] = [(720., 900.), (1100., 800.), (1440., 900.), (2200., 1100.)];
+/// Short rooms, one for each place a panel takes: a window zoomed in leaves the page this little.
+pub(super) const SHORT: [((f32, f32), PanelPlace); 3] = [((1100., 560.), PanelPlace::Side), ((720., 560.), PanelPlace::Under), ((1100., 440.), PanelPlace::Alone)];
+
+pub(super) fn tag_of((width, height): (f32, f32)) -> String {
+	format!("{}x{}", width as u32, height as u32)
+}
+
+pub(super) fn wait(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+	cx.background_executor.advance_clock(Duration::from_secs(1));
+	cx.run_until_parked();
+	settle(cx, window);
+}
+
+/// Where the picked topic's middle sits on screen, and the room its panel leaves free.
+pub(super) fn topic_on_screen(cx: &mut HeadlessAppContext, frame: &Entity<Frame>, topic_id: &str) -> (gpui_kit::Point<gpui_kit::Pixels>, crate::derive::graph::Rect) {
+	cx.update(|cx| {
+		let g = frame.read(cx).graph().read(cx);
+		let canvas = g.last_canvas_bounds.get();
+		let scene = g.last_scene.borrow();
+		let s = scene.as_ref().expect("the Graph drew a scene");
+		// No camera yet is the whole picture, as the page reads it.
+		let cam = g.cam.unwrap_or_else(|| home_cam(s.frame));
+		let k = s.sky.cluster(topic_id).expect("the topic is drawn");
+		let (sx, sy) = project(cam, s.frame).screen(k.cx, k.cy);
+		(canvas.origin + point(px(sx), px(sy)), s.frame.room)
+	})
+}
+
+#[test]
+pub(super) fn the_graph_frames_a_picked_topic_beside_its_panel_at_four_shapes() {
+	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
+	for shape in SHAPES {
+		let (width, height) = shape;
+		let class = Width::of(px(width));
+		let tag = tag_of(shape);
+		let (mut cx, window, frame) = open_in(size(px(width), px(height)), |_| views::with_data(clock::now_ms()), place.clone());
+		prepare_space_graph(&mut cx, window, &frame);
+		check_settled(&mut cx, window, &frame, class, "graph-space");
+		let _ = headless::picture(&mut cx, window, &format!("graph-space-{tag}"));
+
+		cx.update(|cx| {
+			let graph = frame.read(cx).graph().clone();
+			graph.update(cx, |g, cx| g.pick_topic(Some("t_bayes".into()), cx));
+		});
+		wait(&mut cx, window);
+		check_settled(&mut cx, window, &frame, class, "graph-topic");
+		let (spot, room) = topic_on_screen(&mut cx, &frame, "t_bayes");
+		let panel = cx.update_window(window, |_, window, _| window.find(reg("scroll:graph:topic-pane")).bounds()).unwrap();
+		assert!(!panel.contains(&spot), "the picked topic sits under its panel at {spot:?}, panel {panel:?} ({tag})");
+		let canvas = cx.update(|cx| frame.read(cx).graph().read(cx).last_canvas_bounds.get());
+		let (x, y) = (f32::from(spot.x - canvas.origin.x), f32::from(spot.y - canvas.origin.y));
+		assert!(x > room.x0 && x < room.x1 && y > room.y0 && y < room.y1, "the picked topic landed outside the free room {room:?} at ({x:.0}, {y:.0}) ({tag})");
+		if width >= 1100. {
+			assert!(panel.origin.x + panel.size.width < spot.x, "the panel does not float at the picture's left ({tag})");
+		}
+		let _ = headless::picture(&mut cx, window, &format!("graph-topic-{tag}"));
+
+		// A fact's card: its strength mark, and the marks in its Builds on row.
+		cx.update(|cx| {
+			let graph = frame.read(cx).graph().clone();
+			graph.update(cx, |g, cx| g.pick_fact("f_union".into(), cx));
+		});
+		wait(&mut cx, window);
+		check_settled(&mut cx, window, &frame, class, "graph-fact");
+		// The way back to the topic is a key like any other, a key high: never a pill.
+		let back = cx.update_window(window, |_, window, _| window.find(ctl("graph", "topic-tab")).bounds()).unwrap();
+		let key_h = cx.update(|cx| cx.look().tokens.size.key);
+		assert_eq!(back.size.height, key_h, "the key back to the topic is {:?} high ({tag})", back.size.height);
+		let _ = headless::picture(&mut cx, window, &format!("graph-fact-{tag}"));
+	}
+}
+
+#[test]
+pub(super) fn an_empty_graph_offers_a_new_chat_and_files_at_four_shapes() {
+	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
+	for shape in SHAPES {
+		let (width, height) = shape;
+		let tag = tag_of(shape);
+		let (mut cx, window, frame) = open_in(size(px(width), px(height)), |_| views::with_data(clock::now_ms()), place.clone());
+		prepare_empty_graph(&mut cx, window, &frame, Some(SPACE_ID));
+		check_settled(&mut cx, window, &frame, Width::of(px(width)), "graph-empty");
+		for key in ["empty-new-chat", "empty-add-files"] {
+			assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("graph", key)).is_some()).unwrap(), "the empty graph has no {key} ({tag})");
+		}
+		let _ = headless::picture(&mut cx, window, &format!("graph-empty-{tag}"));
+	}
+}
+
+#[test]
+fn the_empty_unsorted_graph_takes_files_and_makes_no_chat() {
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| views::with_data(clock::now_ms()), Place::Graph);
+	prepare_empty_graph(&mut cx, window, &frame, None);
+	let has = |cx: &mut HeadlessAppContext, key: &str| cx.update_window(window, |_, window, _| window.try_find(ctl("graph", key)).is_some()).unwrap();
+	assert!(!has(&mut cx, "empty-new-chat"), "every chat is in a space, so Unsorted makes none");
+	assert!(has(&mut cx, "empty-import-notes"), "Unsorted still takes notes");
+}
+
+#[test]
+pub(super) fn a_fact_and_its_question_stay_whole_in_short_rooms() {
+	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
+	for (shape, panel_place) in SHORT {
+		let (width, height) = shape;
+		let tag = tag_of(shape);
+		let (mut cx, window, frame) = open_in(size(px(width), px(height)), |_| views::with_data(clock::now_ms()), place.clone());
+		prepare_space_graph(&mut cx, window, &frame);
+		cx.update(|cx| {
+			let graph = frame.read(cx).graph().clone();
+			graph.update(cx, |g, cx| g.pick_fact("f_union".into(), cx));
+		});
+		wait(&mut cx, window);
+		click_and_settle(&mut cx, window, ctl("graph", "delete-fact"));
+		wait(&mut cx, window);
+		check_settled(&mut cx, window, &frame, Width::of(px(width)), "graph-short-ask");
+		let mut found = |name: gpui_kit::ElementId| cx.update_window(window, |_, window, _| window.find(name).bounds()).unwrap();
+		let (tab, confirm, foot, bar) = (found(ctl("graph", "topic-tab")), found(ctl("graph", "delete-confirm")), found(reg("graph:foot")), found(reg("top-bar")));
+		// Beside the picture the panel's column is cut at the picture's top; elsewhere only the top bar is above it.
+		let top = if panel_place == PanelPlace::Side { cx.update(|cx| frame.read(cx).graph().read(cx).last_canvas_bounds.get()).top() } else { bar.bottom() };
+		assert!(tab.top() >= top - px(1.), "the fact's tab is cut off at its top: tab {tab:?}, room from {top:?} ({tag})");
+		assert!(confirm.top() > tab.bottom() && confirm.bottom() <= foot.top() + px(1.), "the question's Delete is out of sight: {confirm:?}, foot {foot:?} ({tag})");
+		assert!(foot.bottom() <= px(height) + px(1.), "the foot runs past the window: {foot:?} ({tag})");
+		// In the picture's place the question takes the card's place; elsewhere the card stays.
+		let card_shown = cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("txt:graph:fact-name".into())).is_some()).unwrap();
+		assert_eq!(card_shown, panel_place != PanelPlace::Alone, "the fact's card is {} under its question ({tag})", if card_shown { "squeezed" } else { "gone" });
+		let _ = headless::picture(&mut cx, window, &format!("graph-short-ask-{tag}"));
+	}
+}
+
+/// Flies the camera close into `topic_id` without picking it: the counts name the topic and Whole
+/// space shows.
+fn fly_into(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, topic_id: &str) {
+	cx.update(|cx| {
+		let graph = frame.read(cx).graph().clone();
+		graph.update(cx, |g, cx| {
+			let target = {
+				let scene = g.last_scene.borrow();
+				let s = scene.as_ref().expect("the Graph drew a scene");
+				let k = s.sky.cluster(topic_id).expect("the topic is drawn");
+				Cam { z: s.top_zoom(), x: k.cx, y: k.cy }
+			};
+			g.start_flight(target, cx);
+		});
+	});
+	wait(cx, window);
+}
+
+/// Resizes `window` to `width` by `height` and draws one frame, the clock standing still.
+fn resize(cx: &mut HeadlessAppContext, window: AnyWindowHandle, width: f32, height: f32) {
+	cx.update_window(window, |_, window, cx| {
+		window.resize(size(px(width), px(height)));
+		window.bounds_changed(cx);
+		window.render_frame(cx);
+	})
+	.unwrap();
+}
+
+/// The foot's height and the picture's.
+fn foot_and_picture_h(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) -> (Pixels, Pixels) {
+	let foot = cx.update_window(window, |_, window, _| window.find(reg("graph:foot")).bounds()).unwrap();
+	let canvas = cx.update(|cx| frame.read(cx).graph().read(cx).last_canvas_bounds.get());
+	(foot.size.height, canvas.size.height)
+}
+
+#[test]
+fn the_foot_keeps_its_height_as_the_view_changes_on_narrow_windows() {
+	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
+	for width in [720., 900.] {
+		let tag = tag_of((width, 900.));
+		let (mut cx, window, frame) = open_in(size(px(width), px(900.)), |_| views::with_data(clock::now_ms()), place.clone());
+		prepare_space_graph(&mut cx, window, &frame);
+		wait(&mut cx, window);
+		let rest = foot_and_picture_h(&mut cx, window, &frame);
+		fly_into(&mut cx, window, &frame, "t_bayes");
+		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("graph", "whole-space")).is_some()).unwrap(), "Whole space shows when the camera is in close ({tag})");
+		assert_eq!(foot_and_picture_h(&mut cx, window, &frame), rest, "the foot and the picture changed height when the camera flew into a topic ({tag})");
+		click_and_settle(&mut cx, window, ctl("graph", "zoom-out"));
+		wait(&mut cx, window);
+		assert_eq!(foot_and_picture_h(&mut cx, window, &frame), rest, "the foot and the picture changed height when the camera zoomed out ({tag})");
+		click_and_settle(&mut cx, window, ctl("graph", "whole-space"));
+		wait(&mut cx, window);
+		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("graph", "whole-space")).is_none()).unwrap(), "Whole space goes when the whole space shows ({tag})");
+		assert_eq!(foot_and_picture_h(&mut cx, window, &frame), rest, "the foot and the picture changed height when Whole space went ({tag})");
+		let key_h = cx.update(|cx| f32::from(cx.look().tokens.size.key));
+		if width < 800. {
+			assert!(f32::from(rest.0) > 2. * key_h, "the foot of a narrow window holds its keys on more than one line ({tag})");
+		}
+		let _ = headless::picture(&mut cx, window, &format!("graph-foot-{tag}"));
+	}
+}
+
+#[test]
+fn the_foot_grows_a_line_with_an_ease_when_the_window_narrows() {
+	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| views::with_data(clock::now_ms()), place);
+	prepare_space_graph(&mut cx, window, &frame);
+	fly_into(&mut cx, window, &frame, "t_bayes");
+	let places = |cx: &mut HeadlessAppContext| -> (Bounds<Pixels>, Bounds<Pixels>) {
+		cx.update_window(window, |_, window, _| (window.find(ctl("graph", "zoom-in")).bounds(), window.find(ctl("graph", "all-spaces")).bounds())).unwrap()
+	};
+	let (zoom_wide, line_wide) = places(&mut cx);
+	assert!((zoom_wide.top() - line_wide.top()).abs() <= px(1.), "on a wide window the zoom keys share the foot's line: {zoom_wide:?}, {line_wide:?}");
+
+	resize(&mut cx, window, 720., 900.);
+	let (zoom_first, line_first) = places(&mut cx);
+	assert!((zoom_first.top() - zoom_wide.top()).abs() <= px(1.), "the zoom keys jumped when the window narrowed: from {zoom_wide:?} to {zoom_first:?}");
+	assert!((line_first.top() - line_wide.top()).abs() <= px(1.), "the foot's line jumped when the window narrowed: from {line_wide:?} to {line_first:?}");
+
+	let half = cx.update(|cx| cx.look().moves.glide.length) / 2;
+	cx.background_executor.advance_clock(half);
+	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+	let (zoom_mid, line_mid) = places(&mut cx);
+	wait(&mut cx, window);
+	let (zoom_end, line_end) = places(&mut cx);
+	let key_h = cx.update(|cx| cx.look().tokens.size.key);
+	assert!(line_end.top() <= line_wide.top() - key_h, "the zoom keys did not take a line of their own: the line above is at {line_end:?}");
+	assert!(line_mid.top() < line_wide.top() - px(4.) && line_mid.top() > line_end.top() + px(4.), "the line above did not rise with an ease: {line_wide:?}, then {line_mid:?}, then {line_end:?}");
+	for zoom in [zoom_mid, zoom_end] {
+		assert!((zoom.top() - zoom_wide.top()).abs() <= px(1.), "the zoom keys left the window's foot on the way: {zoom:?}, first {zoom_wide:?}");
+	}
+	let _ = headless::picture(&mut cx, window, "graph-foot-narrowed-720x900");
+}
+
+/// The sky is laid out again for a new window shape, so a view zoomed in by hand keeps the topic it
+/// was on, never the same spot of a sky that has moved.
+#[test]
+fn zoomed_in_the_camera_keeps_its_topic_when_the_window_narrows() {
+	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| views::with_data(clock::now_ms()), place);
+	prepare_space_graph(&mut cx, window, &frame);
+	fly_into(&mut cx, window, &frame, "t_bayes");
+	resize(&mut cx, window, 720., 900.);
+	wait(&mut cx, window);
+	let (spot, _) = topic_on_screen(&mut cx, &frame, "t_bayes");
+	let canvas = cx.update(|cx| frame.read(cx).graph().read(cx).last_canvas_bounds.get());
+	assert!(canvas.contains(&spot), "the topic the camera was in on left the view when the window narrowed: at {spot:?}, the picture {canvas:?}");
+	let _ = headless::picture(&mut cx, window, "graph-zoomed-narrowed-720x900");
+}

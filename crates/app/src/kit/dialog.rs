@@ -135,6 +135,25 @@ impl<K> Modal<K> {
 	}
 }
 
+/// The most height a card may take: the room under the top bar, or the window less a margin each
+/// side where there is no bar.
+fn most_height(window: &Window, cx: &App) -> Pixels {
+	let room = window.viewport_size().height;
+	let margin = cx.look().tokens.dialog.margin;
+	let most = if has_top_bar(cx) { room - bar_height(window, cx) - margin } else { room - margin * 2. };
+	most.max(px(160.))
+}
+
+/// The most height a card's body may take under its title: for a sheet whose list scrolls inside
+/// it once it meets the window's foot, such as the Graph's All facts.
+pub(crate) fn body_room(window: &Window, cx: &App) -> Pixels {
+	let tokens = &cx.look().tokens;
+	(most_height(window, cx) - tokens.dialog.padding * 2. - CARD_GAP - Role::Display.of(tokens).line).max(px(120.))
+}
+
+/// The room between a card's title and its body.
+const CARD_GAP: Pixels = px(16.);
+
 pub(crate) fn width(most: Pixels, window: &Window, cx: &App) -> Pixels {
 	let tokens = &cx.look().tokens;
 	let side = tokens.dialog.margin.max(tokens.size.strip_w + px(8.));
@@ -344,9 +363,9 @@ pub(crate) fn draw_with(open: &Open, card: Card, closable: bool, close: impl Fn(
 	let hang = has_top_bar(cx);
 	let room = window.viewport_size();
 	let bar_h = bar_height(window, cx);
-	let (look_fill, look_padding, look_margin, bar_ink) = {
+	let (look_fill, look_padding, bar_ink) = {
 		let tokens = &cx.look().tokens;
-		(tokens.dialog.fill, tokens.dialog.padding, tokens.dialog.margin, tokens.bar.ink)
+		(tokens.dialog.fill, tokens.dialog.padding, tokens.bar.ink)
 	};
 	let close = Rc::new(close);
 	let on_key = close.clone();
@@ -367,7 +386,7 @@ pub(crate) fn draw_with(open: &Open, card: Card, closable: bool, close: impl Fn(
 		.child(div().flex_1().min_w_0().child(Words::new(card.title, Role::Display, bar_ink).named(card.name, "title").wraps()))
 		.children(close_key);
 	let inner_body = div().relative().top(body_dy).opacity(body_op).w_full().child(card.body);
-	let max_h = if hang { (room.height - bar_h - look_margin).max(px(160.)) } else { (room.height - look_margin * 2.).max(px(160.)) };
+	let max_h = most_height(window, cx);
 	let full_h = window.use_keyed_state(ElementId::Name(format!("dialog-h:{}", card.name).into()), cx, |_, _| Rc::new(Cell::new(None::<Pixels>))).read(cx).clone();
 	let measured = full_h.get();
 	let hang_reveal = if hang && open.closing() && cx.reduce_motion() { 1. } else { reveal };
@@ -377,7 +396,7 @@ pub(crate) fn draw_with(open: &Open, card: Card, closable: bool, close: impl Fn(
 		.w(card.width)
 		.max_h(max_h)
 		.p(look_padding)
-		.gap(px(16.))
+		.gap(CARD_GAP)
 		.when(!hang, |el| el.top(rise * (1. - reveal)).opacity(shown))
 		.child(pixel::popup_backdrop(look_fill, cx))
 		.child(title)

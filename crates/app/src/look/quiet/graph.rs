@@ -1,37 +1,49 @@
-//! Quiet layout for the Knowledge Graph page (`SpacePage::Graph` and `Place::Graph`):
-//! - Waiting / Failed + Retry / Empty (linking to Files tab in a space, or Add files on No space)
-//! - Active: quiet top Find / Add files strip, full-room native GPUI Constellation Canvas with
-//!   optional docked Topic or Fact slip below (or taking the room on small windows), pinned foot
-//!   bar with topic/fact counts + All facts + Whole space, and full-bleed All-facts chain table.
+//! Layout for the Graph page (`SpacePage::Graph` and `Place::Graph`):
+//! - Waiting (its line shows only after 240 ms), Failed with Try again, and Empty with New chat
+//!   and Add files.
+//! - Active: the constellation drawn straight on the window's background, a topic's or fact's
+//!   panel floating at its left on a wide room (docked under it on a narrower one, in its place
+//!   on a short one), and the foot with counts, All facts, Whole space and zoom. All facts is a
+//!   sheet drawn with the window's dialogs (`kit::graph::all_facts`).
 
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, TestSupportExt as _, Window, div, px};
 
-use crate::derive::graph::{CamFrame, nothing_grouped, panel_alone, sorts_next_line, top_zoom};
+use crate::derive::graph::{CamFrame, PANEL_SIDE_W, PANEL_STACK_W, PanelPlace, Rect, nothing_grouped, panel_place, room_beside_panel, sorts_next_line};
 use crate::derive::graph_figures::{figures_of, rest_lines};
-use crate::derive::graph_layout::{fit_picture, star_pitch};
+use crate::derive::graph_layout::{fit_picture, fit_spaces, open_space_top, star_pitch};
 use crate::frame::go_to;
 use crate::kit::graph::PAGE;
-use crate::kit::graph::bar::{FootInfo, foot_bar, import_errors};
+use crate::kit::graph::bar::{FootInfo, FootLayout, error_lines, foot_bar};
 use crate::kit::graph::canvas::constellation_canvas;
-use crate::kit::graph::chain_table::chain_table_overlay;
 use crate::kit::graph::panels::{fact_pane, topic_pane};
 use crate::kit::graph::reveal::{PanelKey, constellation_reveal, slip_frame};
-use crate::kit::keys::{self, Key, KeyKind};
-use crate::kit::sheet::sheet;
+use crate::kit::keys;
+use crate::kit::reg_fills;
 use crate::kit::words::{Role, Words};
-use crate::kit::{ctl, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
+use crate::motion::Travel;
 use crate::motion::glide::glide;
+use crate::motion::moment::Moment;
 use crate::pages::graph::{CachedScene, GraphModel};
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
 use crate::records::graph::{GraphData, GraphFactRecord};
+
+/// How long a read waits before it says the graph is loading.
+const LOADING_AFTER: Duration = Duration::from_millis(240);
+/// A panel floating beside the picture keeps this far from the picture's top.
+const SIDE_TOP_ROOM: f32 = 24.;
+/// The gap over a slip docked under the picture.
+const SLIP_TOP: f32 = 8.;
+/// The room around a panel in the picture's place.
+const ALONE_PAD: f32 = 8.;
 
 /// Composes the Knowledge Graph page for `room`.
 pub(crate) fn graph(model: &GraphModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -40,13 +52,16 @@ pub(crate) fn graph(model: &GraphModel, room: Room, window: &mut Window, cx: &mu
 
 	match &model.data {
 		Read::Waiting { .. } => {
+			// A quick read shows nothing; the line fades in only once the wait is long enough to notice.
+			let began = Moment::first_drawn(gpui_kit::ElementId::Name("graph:loading".into()), window, cx);
+			let shown = began.at(cx.look().moves.arrive, LOADING_AFTER, Travel::Tone, window, cx);
 			let tokens = &cx.look().tokens;
 			v_flex()
 				.id(root_id)
 				.size_full()
 				.items_center()
 				.justify_center()
-				.child(Words::new("Loading your graph…", Role::Body, tokens.text.two).named(PAGE, "loading"))
+				.child(div().opacity(shown).child(Words::new("Loading your graph…", Role::Body, tokens.text.two).named(PAGE, "loading")))
 				.test_support()
 				.into_any_element()
 		}
@@ -79,20 +94,8 @@ fn ready_graph(
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
-	if model.chains_open
-		&& let Some(snap) = &data.snapshot
-	{
-		let narrow = room.size.width < px(900.);
-		return div()
-			.id(root_id)
-			.size_full()
-			.child(chain_table_overlay(model, snap, pad_x, narrow, window, cx))
-			.test_support()
-			.into_any_element();
-	}
-
 	let has_facts = !data.facts.is_empty();
-	let top = import_errors(model, pad_x, cx);
+	let top = error_lines(model, pad_x, cx);
 
 	if data.topics.is_empty() || !has_facts {
 		return v_flex()
@@ -106,29 +109,36 @@ fn ready_graph(
 
 	let room_w = f32::from(room.size.width).max(320.);
 	let room_h = f32::from(room.size.height).max(240.);
-	let stacked = room_w < 760.;
 	let selected_topic = model.selected_topic.as_deref().and_then(|id| data.topics.iter().find(|t| t.id.as_ref() == id));
 	let selected_fact = model.selected_fact.as_deref().and_then(|id| data.facts.iter().find(|f| f.id.as_ref() == id));
 	let has_panel = selected_fact.is_some() || selected_topic.is_some();
-	let alone = has_panel && panel_alone(room_w, room_h);
+	let place = panel_place(room_w, room_h);
+	let alone = has_panel && place == PanelPlace::Alone;
+	let side = place == PanelPlace::Side;
 
 	let top_h = if top.is_some() { 44. } else { 0. };
-	let foot_h = 48.;
-	let panel_est_h = if has_panel && !alone { (room_h * 0.36).clamp(180., 320.) } else { 0. };
-	let measured = model.page.read(cx).last_canvas_bounds.get().size;
+	// The foot's lines depend on the width alone, so its height is known before it is drawn.
+	let foot_layout = FootLayout::of(room_w, pad_x, window, cx);
+	let foot_h = foot_layout.height(cx);
+	let panel_est_h = if has_panel && place == PanelPlace::Under { (room_h * 0.36).clamp(180., 320.) } else { 0. };
+	let drawn = model.page.read(cx).last_canvas_bounds.get().size;
 	let fallback_w = (room_w - f32::from(pad_x) * 2.).max(240.);
 	let fallback_h = (room_h - top_h - foot_h - panel_est_h).max(160.);
-	let (canvas_w, canvas_h) = if f32::from(measured.width) > 40. && f32::from(measured.height) > 40. && !alone {
-		(f32::from(measured.width), f32::from(measured.height))
+	let (canvas_w, canvas_h) = if f32::from(drawn.width) > 40. && f32::from(drawn.height) > 40. && !alone {
+		(f32::from(drawn.width), f32::from(drawn.height))
 	} else {
 		(fallback_w, fallback_h)
 	};
+	// A panel floating at the picture's left leaves the picture the room beside it.
+	let free = (side && has_panel).then(|| room_beside_panel(canvas_w, canvas_h));
 
-	let base_scene = cached_scene(model, data, canvas_w, canvas_h, cx);
-	let (cam, scene) = model.page.update(cx, |g, cx| g.current_cam(&base_scene, &data.topic_links, window, cx));
-	let max_zoom = top_zoom(scene.nn, scene.frame);
-	let in_view = if alone { None } else { model.page.read(cx).in_view(&scene.sky, scene.frame, cam, scene.nn, &scene.figures) };
-	let reveal = constellation_reveal(model.scope.as_ref(), &scene.sky, window, cx);
+	let base_scene = cached_scene(model, data, (canvas_w, canvas_h), free, cx);
+	// The clock is read once per draw: the flight, the fade and the way back all go by this time.
+	let now = cx.background_executor().now();
+	let (cam, scene) = model.page.update(cx, |g, cx| g.current_cam(&base_scene, &data.topic_links, now, window, cx));
+	let max_zoom = scene.top_zoom();
+	let in_view = if alone || model.page.read(cx).changing_spaces(now, cx) { None } else { model.page.read(cx).in_view(&scene.sky, scene.frame, cam, scene.nn, &scene.figures) };
+	let reveal = constellation_reveal(model.scope.as_ref(), &scene.sky, now, window, cx);
 
 	let note = (nothing_grouped(&data.topics) && !data.grouping).then(|| sorts_next_line(&model.teacher, data.facts.len(), data.min_facts_for_topics));
 
@@ -137,35 +147,42 @@ fn ready_graph(
 	} else {
 		selected_topic.map(|t| PanelKey::Topic(t.id.clone()))
 	};
-	let slip_info = slip_frame(target_key, panel_est_h, window, cx);
-	let moving_panel = build_moving_panel(model, data, &slip_info, (stacked, alone), window, cx);
-
-	let body = if alone && !slip_info.closing {
-		v_flex()
-			.flex_1()
-			.min_h_0()
-			.w_full()
-			.px(pad_x)
-			.py(px(8.))
-			.children(moving_panel)
-			.into_any_element()
-	} else {
-		let picture = div()
-			.flex_1()
-			.min_h_0()
-			.w_full()
-			.px(pad_x)
-			.child(constellation_canvas(model, data, scene, cam, (note, reveal), window, cx));
-		let slip = moving_panel.map(|p| div().flex_none().w_full().px(pad_x).pt(px(8.)).child(p));
-		v_flex().flex_1().min_h_0().w_full().child(picture).children(slip).into_any_element()
+	// The panel travels by about its own height: a floating panel is taller than the slip, and a
+	// longer guess only starts it further below the cut at the picture's foot.
+	let travel = if side { (canvas_h * 0.6).clamp(300., 560.) } else { panel_est_h };
+	let slip_info = slip_frame(target_key, travel, window, cx);
+	// The most the panel may take, its tab included: the picture's height beside it, or what the
+	// room holds over the foot under the picture or in its place.
+	let room_most = match place {
+		PanelPlace::Side => canvas_h - SIDE_TOP_ROOM,
+		PanelPlace::Under => room_h - top_h - foot_h - SLIP_TOP,
+		PanelPlace::Alone => room_h - top_h - foot_h - ALONE_PAD * 2.,
 	};
+	// The panel's own narrow layout serves a narrow room and the side panel's 600 points alike.
+	let fit = PanelFit {
+		stacked: room_w < PANEL_STACK_W || side,
+		alone,
+		most: match place {
+			PanelPlace::Side => room_most,
+			PanelPlace::Under => room_most.min(320.),
+			PanelPlace::Alone => room_most.min(640.),
+		},
+		room: room_most,
+	};
+	let moving_panel = build_moving_panel(model, data, &slip_info, fit, window, cx);
+
+	let others = model.page.read(cx).others_shown(now, window, cx);
+	let picture = (!alone || slip_info.closing).then(|| constellation_canvas(model, data, scene, cam, (note, reveal, others), window, cx));
+	let body = arrange(picture, moving_panel, side, pad_x);
 
 	let topic_count = data.topics.iter().filter(|t| !t.ungrouped).count();
 	let zoom = (!alone).then_some((cam, max_zoom));
 	let foot = foot_bar(
 		model,
-		FootInfo { topic_count, fact_count: data.facts.len(), in_view: in_view.as_ref(), can_open_chains: data.snapshot.is_some(), zoom },
+		FootInfo { topic_count, fact_count: data.facts.len(), in_view: in_view.as_ref(), can_list_facts: data.snapshot.is_some(), zoom },
+		&foot_layout,
 		pad_x,
+		window,
 		cx,
 	);
 
@@ -180,49 +197,88 @@ fn ready_graph(
 		.into_any_element()
 }
 
-fn cached_scene(model: &GraphModel, data: &GraphData, canvas_w: f32, canvas_h: f32, cx: &App) -> Rc<CachedScene> {
+/// The picture with its panel: the panel in the picture's place when there is no picture, floating
+/// at the picture's left when `side`, else docked under it as a slip.
+fn arrange(picture: Option<AnyElement>, panel: Option<AnyElement>, side: bool, pad_x: gpui_kit::Pixels) -> AnyElement {
+	let Some(picture) = picture else {
+		return v_flex().flex_1().min_h_0().w_full().px(pad_x).py(px(ALONE_PAD)).children(panel).into_any_element();
+	};
+	if side {
+		// The panel floats over the picture's left, travelling up from the picture's foot and cut there.
+		let float = panel.map(|p| {
+			div()
+				.id(reg_fills("graph:panel-float", "the floating panel's column reaches the picture's top, so its travel is cut at the picture's foot"))
+				.absolute()
+				.top_0()
+				.bottom_0()
+				.left(pad_x)
+				.w(px(PANEL_SIDE_W))
+				.overflow_hidden()
+				.flex()
+				.flex_col()
+				.justify_end()
+				.child(div().w_full().occlude().child(p))
+		});
+		return div().flex_1().min_h_0().w_full().px(pad_x).relative().child(picture).children(float).into_any_element();
+	}
+	let slip = panel.map(|p| div().flex_none().w_full().px(pad_x).pt(px(SLIP_TOP)).child(p));
+	v_flex().flex_1().min_h_0().w_full().child(div().flex_1().min_h_0().w_full().px(pad_x).child(picture)).children(slip).into_any_element()
+}
+
+/// The scene for a canvas of `canvas_w` by `canvas_h`, its camera kept to the room `free` leaves
+/// (the whole canvas when `None`). The layout is built once per canvas shape; a panel opening or
+/// closing only changes the room.
+fn cached_scene(model: &GraphModel, data: &GraphData, (canvas_w, canvas_h): (f32, f32), free: Option<Rect>, cx: &App) -> Rc<CachedScene> {
 	let g = model.page.read(cx);
 	let cache_key = (g.data_version, canvas_w.round() as u32, canvas_h.round() as u32);
 	let mut cache = g.scene_cache.borrow_mut();
-	if let Some((key, cached)) = cache.as_ref()
+	if let Some((key, cached)) = cache.as_mut()
 		&& *key == cache_key
 	{
+		let room = free.unwrap_or_else(|| CamFrame::new((cached.frame.w, cached.frame.h), cached.frame.scale, (cached.frame.sky_w, cached.frame.sky_h)).room);
+		if cached.frame.room != room {
+			*cached = Rc::new(CachedScene { frame: CamFrame { room, ..cached.frame }, ..(**cached).clone() });
+		}
 		return Rc::clone(cached);
 	}
-	let (sky, scale) = fit_picture(&data.topics, &data.topic_links, &data.facts, canvas_w, canvas_h);
+	let (sky, scale) = if data.blocks.is_empty() { fit_picture(&data.topics, &data.topic_links, &data.facts, canvas_w, canvas_h) } else { fit_spaces(data, canvas_w, canvas_h) };
 	let nn = star_pitch(&sky);
 	let chains = data.snapshot.as_ref().map_or(&[][..], |s| s.chains.as_slice());
 	let figures = figures_of(&sky, chains, nn);
 	let rest_edges = rest_lines(&sky, &data.topic_links);
 	let facts: HashMap<String, GraphFactRecord> = data.facts.iter().map(|f| (f.id.to_string(), f.clone())).collect();
-	let cam_frame = CamFrame { w: canvas_w, h: canvas_h, scale, sky_w: sky.width, sky_h: sky.height };
-	let built = Rc::new(CachedScene { sky, frame: cam_frame, nn, figures, rest_edges, facts });
+	let whole = CamFrame::new((canvas_w, canvas_h), scale, (sky.width, sky.height));
+	let cam_frame = CamFrame { room: free.unwrap_or(whole.room), ..whole };
+	let open_top = open_space_top(&sky, model.scope.as_deref(), (canvas_w, canvas_h));
+	let built = Rc::new(CachedScene { sky: Rc::new(sky), frame: cam_frame, nn, open_top, figures: Rc::new(figures), rest_edges, facts: Rc::new(facts) });
 	*cache = Some((cache_key, Rc::clone(&built)));
 	built
 }
 
-fn build_moving_panel(
-	model: &GraphModel,
-	data: &GraphData,
-	slip_info: &crate::kit::graph::reveal::SlipFrame,
-	(stacked, alone): (bool, bool),
-	window: &mut Window,
-	cx: &mut App,
-) -> Option<AnyElement> {
+/// How a panel fits the room: its narrow layout, whether it takes the picture's place, the most
+/// it grows before it scrolls, and the most it may ever take, its tab included.
+struct PanelFit {
+	stacked: bool,
+	alone: bool,
+	most: f32,
+	room: f32,
+}
+
+fn build_moving_panel(model: &GraphModel, data: &GraphData, slip_info: &crate::kit::graph::reveal::SlipFrame, fit: PanelFit, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let panel_el = slip_info.shown.as_ref().and_then(|key| match key {
 		PanelKey::Fact { fact_id, topic_id } => {
 			let fact = data.facts.iter().find(|f| &f.id == fact_id)?;
 			let topic = topic_id.as_deref().and_then(|tid| data.topics.iter().find(|t| t.id.as_ref() == tid));
-			Some(fact_pane(model, data, (fact, topic), (stacked, alone), (slip_info.motion, slip_info.started), window, cx))
+			Some(fact_pane(model, data, (fact, topic), (fit.stacked, fit.alone, fit.most, fit.room), (slip_info.motion, slip_info.started), window, cx))
 		}
 		PanelKey::Topic(topic_id) => {
 			let topic = data.topics.iter().find(|t| &t.id == topic_id)?;
-			Some(topic_pane(model, data, topic, (stacked, alone), (slip_info.motion, slip_info.started), window, cx))
+			Some(topic_pane(model, data, topic, (fit.stacked, fit.most), (slip_info.motion, slip_info.started), window, cx))
 		}
 	})?;
 	// Keep the slip inside `glide("graph-slip", ...)` while open so its height is already
 	// measured before a `PanelMotion::Swap`, allowing swap transitions to glide smoothly.
-	let inner = if !alone { glide("graph-slip", panel_el, window, cx) } else { panel_el };
+	let inner = if !fit.alone { glide("graph-slip", panel_el, window, cx) } else { panel_el };
 	let body = div().w_full().relative().top(slip_info.offset_y).child(inner);
 	let body = if slip_info.closing { crate::motion::inert(body) } else { body };
 	Some(div().w_full().overflow_hidden().child(body).into_any_element())
@@ -230,33 +286,21 @@ fn build_moving_panel(
 
 fn empty_graph(model: &GraphModel, pad_x: gpui_kit::Pixels, window: &Window, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let action = if let Some(space_id) = &model.scope {
+	// A space's graph grows from its chats and the files on its page. Every chat is in a space, so
+	// the Unsorted graph grows only from the notes added here.
+	let (message, keys) = if let Some(space_id) = &model.scope {
+		let (chat_frame, chat_space) = (model.frame.clone(), space_id.clone());
+		let new_chat = keys::plain(PAGE, "empty-new-chat", "New chat", cx).on_click(move |_, window, cx| {
+			chat_frame.update(cx, |f, cx| f.go_new_chat(Some(chat_space.clone()), true, window, cx));
+		});
 		let target = Place::Space { id: space_id.clone(), page: SpacePage::Progress };
-		Key::new(ctl(PAGE, "empty-add-files"), KeyKind::Tile)
-			.h(tokens.size.key)
-			.px(px(14.))
-			.child(Words::new("Add files", Role::Key, tokens.text.one).named(PAGE, "empty-add-files-label"))
-			.on_click(go_to(&model.frame, target, window))
-			.into_any_element()
+		let add_files = keys::plain(PAGE, "empty-add-files", "Add files", cx).on_click(go_to(&model.frame, target, window));
+		("Start a chat or add files to build your graph.", h_flex().gap(px(8.)).child(new_chat).child(add_files))
 	} else {
 		let import_page = model.page.clone();
-		Key::new(ctl(PAGE, "empty-import-notes"), KeyKind::Tile)
-			.h(tokens.size.key)
-			.px(px(14.))
-			.child(Words::new("Add files", Role::Key, tokens.text.one).named(PAGE, "empty-import-notes-label"))
-			.on_click(move |_, _, cx| import_page.update(cx, |g, cx| g.pick_import_notes(cx)))
-			.into_any_element()
+		let add_notes = keys::plain(PAGE, "empty-import-notes", "Add files", cx).on_click(move |_, _, cx| import_page.update(cx, |g, cx| g.pick_import_notes(cx)));
+		("Files you add here build this graph, and each chat builds the graph of its space.", h_flex().child(add_notes))
 	};
-	let card = sheet(cx)
-		.flex()
-		.flex_col()
-		.max_w(px(460.))
-		.px(px(28.))
-		.py(px(24.))
-		.gap(px(14.))
-		.items_center()
-		.child(Words::new("Start a lesson or add files to build your graph.", Role::Body, tokens.text.two).named(PAGE, "empty-message").wraps())
-		.child(action);
 	v_flex()
 		.flex_1()
 		.min_h_0()
@@ -264,6 +308,8 @@ fn empty_graph(model: &GraphModel, pad_x: gpui_kit::Pixels, window: &Window, cx:
 		.px(pad_x)
 		.items_center()
 		.justify_center()
-		.child(card)
+		.gap(px(16.))
+		.child(div().max_w(px(460.)).text_center().child(Words::new(message, Role::Body, tokens.text.two).named(PAGE, "empty-message").wraps()))
+		.child(keys)
 		.into_any_element()
 }

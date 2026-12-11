@@ -127,9 +127,9 @@ The review calls (`services::turns::review`) refuse a bad input:
 - Any other bad answer is refused with `An answer is a graded quiz answer with a pick, or I don't know`.
 - A skipped question is passed by until sitting ends.
 
-### The chain table
+### All facts
 
-The chain table (`crates/app/src/kit/graph/chain_table.rs`) lists every chain of the graph, grouped by birth cluster, with a search. Checkboxes pick clusters, chains or single facts.
+All facts (`crates/app/src/kit/graph/all_facts.rs`, grouping in `crates/app/src/derive/all_facts.rs`) is a sheet over the Graph that lists every fact once, under the chat or notes file it was born in, with the chains it concludes as one line, a search and three sorts.
 
-- On Graph page, floating bar deletes selection through confirm dialog. Deletes run one at a time and stop at first failure (`delete_graph_nodes`, `crates/app/src/records/graph.rs`), then the page reads the graph again.
-- Opened from "Start from facts" on the Study page, bar has Done instead of Delete, and picks become new session's opening context.
+- A fact's mark picks that fact alone; a group's mark picks the facts born there and none it only names. A fact that a picked fact builds on says so and stays unpicked.
+- Delete asks in the sheet's foot and names every fact, then deletes one at a time and stops at the first failure (`delete_graph_nodes`, `crates/app/src/records/graph.rs`); the page reads the graph again. The fact panel's Delete asks the same question in the panel's foot. Each question belongs to where it was asked (`AskedFrom` in `crates/app/src/pages/graph.rs`), and no new question is asked while a delete runs, so its answer lands on its own question.

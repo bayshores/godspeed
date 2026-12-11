@@ -53,7 +53,6 @@ struct Pointer {
 }
 
 type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
-type WashContent = Box<dyn FnOnce(f32, &App) -> AnyElement>;
 
 #[derive(IntoElement)]
 pub(crate) struct Key {
@@ -72,7 +71,6 @@ pub(crate) struct Key {
 	fill_share: f32,
 	corner: Option<Pixels>,
 	custom_fill: Option<Hsla>,
-	wash_content: Option<WashContent>,
 	on_click: Option<OnClick>,
 	/// True on Windows' native Min/Max/Close keys, which let the OS handle mouse presses.
 	system_mouse: bool,
@@ -103,7 +101,6 @@ impl Key {
 			fill_share: 1.,
 			corner: None,
 			custom_fill: None,
-			wash_content: None,
 			on_click: None,
 			system_mouse: false,
 			tip: None,
@@ -155,14 +152,6 @@ impl Key {
 	/// Uses `color` as this key's solid surface fill instead of the default kind tones.
 	pub(crate) fn fill(mut self, color: Hsla) -> Key {
 		self.custom_fill = Some(color);
-		self
-	}
-
-	/// Renders custom card/tab children that paint their own backdrop using the smoothed
-	/// hover/press intensity (`0.0` rest, `1.0` hover, up to `1.4` pressed), keeping highlights
-	/// strictly behind text and inside any rounded or stepped silhouette.
-	pub(crate) fn content_with_wash(mut self, build: impl FnOnce(f32, &App) -> AnyElement + 'static) -> Key {
-		self.wash_content = Some(Box::new(build));
 		self
 	}
 
@@ -283,8 +272,7 @@ impl RenderOnce for Key {
 		let input = RankInput { id: &self.id, kind: self.kind, picked: self.picked, slid: self.slid, fill_share: self.fill_share, radius, custom_fill: self.custom_fill };
 		let frame = animate_key(&input, over, pressed_down, window, cx);
 		let scale = press_scale(self.small, frame.press, cx);
-		// A key that draws its own wash draws its own surface too, so the glass stays away.
-		let backdrop = self.wash_content.is_none().then(|| scaled(super::glass::backdrop(frame.glass), scale));
+		let backdrop = scaled(super::glass::backdrop(frame.glass), scale);
 		let (flex_dir, align_items, justify_content, gap, flex_wrap) = {
 			let style = self.base.style();
 			(
@@ -309,10 +297,8 @@ impl RenderOnce for Key {
 			cs.gap = gap;
 			cs.flex_wrap = flex_wrap;
 		}
-		let wash_t = if self.disabled { 0. } else { (frame.hover_t + 0.5 * frame.press).min(1.4) };
-		let wash_child = self.wash_content.map(|build| build(wash_t, cx));
-		let content = content.children(lead).children(self.children).children(wash_child);
-		let mut key = self.base.relative().children(backdrop).child(scaled(content, scale)).id(self.id);
+		let content = content.children(lead).children(self.children);
+		let mut key = self.base.relative().child(backdrop).child(scaled(content, scale)).id(self.id);
 		let a11y_fallback = self.tip.clone().or_else(|| self.cut_tip.as_ref().map(|(t, _, _)| t.clone()));
 		key = apply_a11y(key, self.a11y_role, self.a11y_label.or(a11y_fallback), self.picked, self.a11y_expanded, self.a11y_toggled);
 		let stop_drag = self.kind.in_bar() && !self.system_mouse && (self.on_click.is_some() || self.disabled);

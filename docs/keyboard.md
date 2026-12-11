@@ -75,7 +75,8 @@ The Graph page's picture (`crates/app/src/pages/graph_keys.rs`) is one Tab stop:
 | Tab | Moves focus into the picture, on one topic, and out again. |
 | ← → ↑ ↓ | Moves to the nearest topic in that direction; zoomed in, one outside the view comes into it. |
 | Enter or Space | Picks the topic and opens its panel. Pressed on the picked topic, closes it. |
-| Esc | In Find's field in the top bar, clears and closes Find and keeps any open panel. Otherwise closes the open fact, then the open topic, then flies a zoomed-in picture back to the whole space. |
+| Esc | In Find's field in the top bar, clears and closes Find and keeps any open panel. Otherwise, in this order: takes back All facts' delete question, closes All facts, takes back the panel's delete question, closes the open fact, then the open topic, then flies a zoomed-in picture back to the whole space. A question whose delete is running stays. |
+| + or =, -, 0 | Zoom in, zoom out, and back to the whole space (`crates/app/src/pages/graph_keys.rs`). They pause while All facts is open, while a panel takes the picture's place, and while typing in Find. |
 
 ## Question rows
 

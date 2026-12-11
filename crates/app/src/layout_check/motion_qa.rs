@@ -396,7 +396,7 @@ fn popup_menu_and_peek_enter_exit_inert_and_no_squish() {
 fn graph_slip_enters_swaps_blocks_exiting_clicks_and_rests() {
 	let (mut cx, window, frame) = open_in(size(px(1200.), px(760.)), |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Graph });
 	let graph = cx.update(|cx| frame.read(cx).graph().clone());
-	cx.update(|cx| graph.update(cx, |g, cx| g.set_fixture(Some(FULL.into()), crate::records::Read::Ready(populated_graph_fixture()), cx)));
+	cx.update(|cx| graph.update(cx, |g, cx| g.set_fixture(Some(FULL.into()), populated_graph_fixture(), cx)));
 	settle(&mut cx, window);
 	step_requested(&mut cx, window, 960);
 	let (tid, fid) = cx.update(|cx| {

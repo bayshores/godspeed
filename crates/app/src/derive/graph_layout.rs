@@ -3,14 +3,17 @@
 //! bounded forces, aspect-aware spiral packing, and hard circle + label collision resolution.
 
 mod pack;
+mod spaces;
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 use gs_core::study::progress::TopicStatus;
 
 use super::graph::Rect;
 use crate::records::graph::{GraphFactRecord, GraphTopicLink, GraphTopicRecord};
 use pack::{arrange_components, split_components};
+pub(crate) use spaces::{fit_spaces, open_space_fit, open_space_top};
 
 /// Golden angle for sunflower star spirals.
 const GOLD: f32 = std::f32::consts::PI * 0.763_932;
@@ -73,6 +76,27 @@ pub(crate) struct Sky {
 	pub(crate) clusters: Vec<Cluster>,
 	pub(crate) by_topic: HashMap<String, usize>,
 	pub(crate) star_to_cluster: HashMap<String, (usize, usize)>,
+	/// All spaces only: each space's part, the open space's first.
+	pub(crate) blocks: Vec<SkyBlock>,
+}
+
+/// One space's part of the All spaces picture.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SkyBlock {
+	/// The space, `None` being Unsorted, the facts in no space.
+	pub(crate) space: Option<String>,
+	/// The corner and size of the room its topics take.
+	pub(crate) x: f32,
+	pub(crate) y: f32,
+	pub(crate) w: f32,
+	pub(crate) h: f32,
+	/// Where the space's own Graph picture lies, as `(x, y, w, h)`: for the open space, laid out
+	/// for the whole canvas, more than the room its topics take.
+	pub(crate) page: (f32, f32, f32, f32),
+	/// The top left of its topics, which its name sits over.
+	pub(crate) name_at: (f32, f32),
+	/// Its clusters, by place in the sky's list.
+	pub(crate) clusters: Range<usize>,
 }
 
 impl Sky {
@@ -83,6 +107,16 @@ impl Sky {
 	pub(crate) fn star(&self, id: &str) -> Option<&Star> {
 		let &(ci, si) = self.star_to_cluster.get(id)?;
 		self.clusters.get(ci)?.stars.get(si)
+	}
+
+	/// The open space's part when All spaces shows `scope` first.
+	pub(crate) fn anchor(&self, scope: Option<&str>) -> Option<&SkyBlock> {
+		self.blocks.first().filter(|block| block.space.as_deref() == scope)
+	}
+
+	/// False for a topic of another space than the open one while All spaces shows them.
+	pub(crate) fn in_anchor(&self, scope: Option<&str>, topic_id: &str) -> bool {
+		self.blocks.is_empty() || self.by_topic.get(topic_id).is_some_and(|at| self.anchor(scope).is_some_and(|block| block.clusters.contains(at)))
 	}
 }
 
@@ -336,18 +370,23 @@ fn build_sky(nodes: Vec<Node<'_>>, fact_by_id: &HashMap<&str, &GraphFactRecord>,
 		});
 	}
 
-	Sky { width: sky_w, height: sky_h, s, clusters, by_topic, star_to_cluster }
+	Sky { width: sky_w, height: sky_h, s, clusters, by_topic, star_to_cluster, blocks: Vec::new() }
 }
 
 /// Lays out the entire constellation sky for `width` and available `room_h`.
 pub(crate) fn layout_sky(topics: &[GraphTopicRecord], links: &[GraphTopicLink], facts: &[GraphFactRecord], width: f32, room_h: f32) -> Sky {
+	let total: usize = topics.iter().map(|t| t.members.len()).sum();
+	layout_sky_at(topics, links, facts, (width, room_h), star_size(total, width.max(240.)))
+}
+
+/// `layout_sky` with stars of side `s`.
+fn layout_sky_at(topics: &[GraphTopicRecord], links: &[GraphTopicLink], facts: &[GraphFactRecord], (width, room_h): (f32, f32), s: f32) -> Sky {
 	let width = width.max(240.);
 	let room_h = room_h.max(160.);
 	let fact_by_id: HashMap<&str, &GraphFactRecord> = facts.iter().map(|f| (f.id.as_ref(), f)).collect();
 	let total: usize = topics.iter().map(|t| t.members.len()).sum();
-	let s = star_size(total, width);
 	if topics.is_empty() {
-		return Sky { width, height: room_h, s, clusters: Vec::new(), by_topic: HashMap::new(), star_to_cluster: HashMap::new() };
+		return Sky { width, height: room_h, s, clusters: Vec::new(), by_topic: HashMap::new(), star_to_cluster: HashMap::new(), blocks: Vec::new() };
 	}
 
 	let grouped: Vec<&GraphTopicRecord> = topics.iter().filter(|t| !t.ungrouped).collect();
@@ -397,8 +436,13 @@ pub(crate) fn fit_picture(topics: &[GraphTopicRecord], links: &[GraphTopicLink],
 
 /// Median distance from a star to its nearest neighbor inside its cluster.
 pub(crate) fn star_pitch(sky: &Sky) -> f32 {
+	clusters_pitch(&sky.clusters, sky.s)
+}
+
+/// `star_pitch` of `clusters` alone, whose stars are `s` wide.
+fn clusters_pitch(clusters: &[Cluster], s: f32) -> f32 {
 	let mut gaps = Vec::new();
-	for k in &sky.clusters {
+	for k in clusters {
 		let step = (k.stars.len() / 64).max(1);
 		for i in (0..k.stars.len()).step_by(step) {
 			let a = &k.stars[i];
@@ -414,7 +458,7 @@ pub(crate) fn star_pitch(sky: &Sky) -> f32 {
 		}
 	}
 	if gaps.is_empty() {
-		return sky.s * 2.;
+		return s * 2.;
 	}
 	gaps.sort_by(f32::total_cmp);
 	gaps[gaps.len() / 2]

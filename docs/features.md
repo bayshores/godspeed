@@ -55,12 +55,13 @@ To add a row:
 | A "new" badge on newly scanned files in the Files column | Space | `ctl:head:file-tree` | `screens_one_window.rs` | learner |  |
 | Graph | Top bar; Graph | `ctl:head:space-graph` | `reach.rs` | learner | `SpacePage::Graph`, `Place::Graph`, `jump-graph` |
 | Find on the Graph | Graph | `ctl:head:find` | `screens_graph.rs` | learner |  |
-| Topic and fact panels | Graph | `reg:graph:topic-pane` | `screens_graph.rs` | learner |  |
-| All facts table | Graph | `ctl:graph:all-facts` | `screens_graph.rs` | learner |  |
-| Delete facts | Graph, All facts | `ctl:graph:chains-delete` | `screens_graph.rs` | learner |  |
+| Topic and fact panels | Graph | `reg:scroll:graph:topic-pane` | `screens_graph.rs` | learner |  |
+| All facts (every fact once, under the chat or file it was born in, with search and sorts) | Graph | `ctl:graph:all-facts` | `screens_graph_facts.rs` | learner |  |
+| All spaces (the Graph widened to every open space, with the facts in no space as Unsorted last, and back) | Graph | `ctl:graph:all-spaces` | `screens_graph_spaces.rs` | learner |  |
+| Delete facts (a press picks only that fact; the question names every fact) | Graph, All facts; Graph, a fact's panel | `ctl:graph:picked-delete` | `screens_graph_facts.rs` | learner |  |
 | Import notes | Graph | `ctl:graph:import-notes` | `screens_graph.rs` | learner | `import_notes` |
 | Graph zoom and pan (scroll, pinch, drag, +, - and 0 keys, and −, %, + controls in the foot bar) | Graph | `ctl:graph:zoom-in` | `screens_graph.rs` | learner |  |
-| Arrange topics on the Graph | Graph | none: drag a topic cluster in far view; Reset layout appears in the foot bar once moved |  | learner |  |
+| Arrange topics on the Graph | Graph | none: drag a topic cluster in far view (not in All spaces); Reset layout appears in the foot bar once moved |  | learner |  |
 | A diagram close up: Enlarge opens it fitted, a drag pans, a scroll or pinch zooms about the pointer, and Zoom out, Fit and Zoom in sit along its foot | Lesson | `ctl:reading:mermaid-expand-<key>` | `screens_diagrams.rs` | learner |  |
 | A figure close up, the same way: Enlarge above the figure the teacher drew | Lesson | `ctl:lesson:visual-<n>-open` | `screens_pan_zoom.rs` | learner |  |
 | The plan map: a branching plan's unfolded step row carries a small map, and a click opens The plan, every step boxed with the current one lit, which pans and zooms the same way | Lesson | `ctl:lesson:plan-map-open` | `lesson_keys.rs` | learner |  |

@@ -1,10 +1,11 @@
-//! Shared flat-bar `− | % | +` zoom strip used by the Graph foot bar and Cheat Sheet toolbar.
+//! Shared `− | % | +` zoom strip, one glass capsule, used by the Graph's foot and the Cheat Sheet's
+//! toolbar.
 
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClickEvent, Div, Window, px};
 
-use crate::kit::ctl;
+use crate::kit::{ctl, glass};
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::words::{Role, Words};
@@ -25,16 +26,17 @@ pub(crate) struct ZoomStrip {
 	pub(crate) on_in: ZoomClick,
 }
 
-/// Renders a `−`, `%`, `+` control group with tonal plate steppers matching the look's `bar_key` height.
+/// Renders `−`, the percent and `+` as rimless keys a key high inside one glass capsule; a caller
+/// may add a key of its own to the capsule.
 pub(crate) fn zoom_strip(spec: ZoomStrip, cx: &App) -> Div {
 	let tokens = &cx.look().tokens;
-	let plate = |thing: &str, tip: &'static str| Key::new(ctl(spec.page, thing), KeyKind::Tile).size(tokens.size.bar_key).justify_center().tip(tip);
+	let plate = |thing: &str, tip: &'static str| Key::new(ctl(spec.page, thing), KeyKind::Row).size(tokens.size.key).justify_center().tip(tip);
 	let zoom_out = plate("zoom-out", "Zoom out")
 		.disabled(spec.disable_out)
 		.child(PixelIcon::new(PixelGlyph::Minus).color(tokens.text.one))
 		.on_click(move |ev, w, cx| (spec.on_out)(ev, w, cx));
 	let zoom_pct = Key::new(ctl(spec.page, "zoom-reset"), KeyKind::Row)
-		.h(tokens.size.bar_key)
+		.h(tokens.size.key)
 		.px(px(8.))
 		.tip("Zoom to 100%")
 		.disabled(spec.disable_reset)
@@ -46,5 +48,12 @@ pub(crate) fn zoom_strip(spec: ZoomStrip, cx: &App) -> Div {
 		.disabled(spec.disable_in)
 		.child(PixelIcon::new(PixelGlyph::Plus).color(tokens.text.one))
 		.on_click(move |ev, w, cx| (spec.on_in)(ev, w, cx));
-	h_flex().items_center().gap(px(4.)).child(zoom_out).child(zoom_pct).child(zoom_in)
+	h_flex()
+		.relative()
+		.flex_none()
+		.items_center()
+		.child(glass::backdrop(tokens.glass.tile))
+		.child(zoom_out)
+		.child(zoom_pct)
+		.child(zoom_in)
 }

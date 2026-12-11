@@ -11,7 +11,8 @@
  * 4. `crates/app/src/kit/placeholder.rs` and the stepped widgets in `crates/app/src/kit/pencil.rs`
  *    (`PencilLine`, `BrailleSpinner`) wake on timers instead of calling `request_animation_frame`.
  * 5. `crates/app/src/layout_check/scroll_perf.rs` stays wired into
- *    `crates/app/src/layout_check/mod.rs` and exercises Progress, Files, Home and Settings.
+ *    `crates/app/src/layout_check/mod.rs` and exercises Progress, Files, Home, Settings and the
+ *    Graph's All facts.
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -34,7 +35,7 @@ const ROW_MENU_FILES = new Set([
 ]);
 
 const STEPPED_PENCIL_IMPLS = ["impl RenderOnce for PencilLine", "impl RenderOnce for BrailleSpinner"];
-const SCROLL_PERF_PAGES = ["Progress", "Files", "Home", "Settings"];
+const SCROLL_PERF_PAGES = ["Progress", "Files", "Home", "Settings", "All facts"];
 
 type Span = readonly [from: number, to: number];
 
@@ -317,7 +318,7 @@ function steppedPencilIssues(text: string, code = readAppCode(text).code): strin
 	return issues;
 }
 
-/** Checks that `scroll_perf` stays declared in `layout_check/mod.rs` and measures all four pages. */
+/** Checks that `scroll_perf` stays declared in `layout_check/mod.rs` and measures every benchmark page. */
 function scrollPerfWiringIssues(modText: string, perfText: string): string[] {
 	const issues: string[] = [];
 	if (!/\bmod\s+scroll_perf\s*;/.test(readRust(modText).code)) {
@@ -394,7 +395,7 @@ describe("gpui scroll and frame performance guardrails", () => {
 		assert.deepEqual(steppedPencilIssues(pencil.text, pencil.code), []);
 	});
 
-	it("keeps layout_check::scroll_perf wired in and covering all four benchmark pages", () => {
+	it("keeps layout_check::scroll_perf wired in and covering every benchmark page", () => {
 		const allRust = new Map(rustFiles().map((entry) => [entry.file, entry.text]));
 		const modText = allRust.get(LAYOUT_CHECK_MOD);
 		const perfText = allRust.get(SCROLL_PERF);
@@ -574,10 +575,11 @@ describe("gpui scroll-perf guardrail readers", () => {
 			'\tmeasure_scroll(&mut cx, window, "Files (251 files)", "a", "b");',
 			'\tmeasure_scroll(&mut cx, window, "Home (control)", "a", "b");',
 			'\tmeasure_scroll(&mut cx, window, "Settings (General)", "a", "b");',
+			'\tmeasure_scroll(&mut cx, window, "All facts (538 facts)", "a", "b");',
 			"}",
 		].join("\n");
 		assert.deepEqual(scrollPerfWiringIssues(goodMod, goodPerf), []);
 		assert.equal(scrollPerfWiringIssues("// mod scroll_perf;\n", goodPerf).length, 1);
-		assert.equal(scrollPerfWiringIssues(goodMod, '#[test]\nfn t() { measure_scroll(&mut cx, window, "Progress", "a", "b"); }').length, 3);
+		assert.equal(scrollPerfWiringIssues(goodMod, '#[test]\nfn t() { measure_scroll(&mut cx, window, "Progress", "a", "b"); }').length, 4);
 	});
 });

@@ -26,7 +26,7 @@ pub(crate) const BRAILLE_FRAME_COUNT: usize = 10;
 pub(crate) const WORK_STRIPES_PERIOD: f32 = 16.;
 pub(crate) const WORK_STRIPES_CYCLE_MS: u64 = 1600;
 pub(crate) const PRINT_STEPS: usize = 9;
-pub(crate) const PRINT_DURATION_MS: u64 = 180;
+const PRINT_DURATION_MS: u64 = 180;
 pub(crate) const STEPPED_ITEM_MS: u64 = 30;
 const STEPPED_MAX_INDEX: usize = 7;
 
@@ -393,7 +393,7 @@ impl RenderOnce for WorkStripes {
 }
 
 /// Quantizes linear progress `t` in `0.0..=1.0` to `PRINT_STEPS` (`9`) hard steps (`steps(9, end)`).
-pub(crate) fn print_reveal_step(linear: f32, reduced: bool) -> f32 {
+fn print_reveal_step(linear: f32, reduced: bool) -> f32 {
 	if reduced || linear >= 1. {
 		return 1.;
 	}
@@ -401,16 +401,6 @@ pub(crate) fn print_reveal_step(linear: f32, reduced: bool) -> f32 {
 		return 0.;
 	}
 	((linear * PRINT_STEPS as f32).floor() / PRINT_STEPS as f32).clamp(0., 1.)
-}
-
-/// Quantized `steps(9, end)` top-to-bottom print-reveal fraction in `0.0..=1.0` over `PRINT_DURATION_MS`.
-/// Returns `1.0` immediately under reduced motion or once `elapsed >= PRINT_DURATION_MS`.
-pub(crate) fn print_reveal_share(elapsed: Duration, reduced: bool) -> f32 {
-	if reduced || elapsed >= Duration::from_millis(PRINT_DURATION_MS) {
-		return 1.0;
-	}
-	let linear = elapsed.as_secs_f32() / (PRINT_DURATION_MS as f32 / 1000.0);
-	print_reveal_step(linear, false)
 }
 
 /// Wraps `content` in `.lh-print`: a 9-step (`180ms`, `steps(9, end)`) top-to-bottom clip reveal

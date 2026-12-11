@@ -10,7 +10,7 @@ use crate::later::update_later;
 use crate::kit::deadlines::dialog::deadline_dialog_overlay;
 use crate::kit::dialog::Open;
 use crate::kit::files_tab::drawer::drawer_confirm_dialog;
-use crate::kit::graph::graph_dialog;
+use crate::kit::graph::all_facts::all_facts_sheet;
 use crate::kit::lesson::more::lesson_dialog;
 use crate::kit::mock::end_dialog as mock_end_dialog;
 use crate::kit::whats_new::{ChangelogEntryRecord, WhatsNewModal, entries_since, release_notes_for, whats_new_overlay};
@@ -242,7 +242,7 @@ impl Frame {
 			matches!(shown, Place::Mock { .. }).then(|| mock_end_dialog(&self.mock, teacher, window, cx)).flatten(),
 			add_deadline_modal,
 			deadline_detail_modal,
-			matches!(shown, Place::Space { page: SpacePage::Graph, .. } | Place::Graph).then(|| graph_dialog(&self.graph, window, cx)).flatten(),
+			matches!(shown, Place::Space { page: SpacePage::Graph, .. } | Place::Graph).then(|| all_facts_sheet(&self.graph, window, cx)).flatten(),
 			whats_new_modal,
 			self.space_color_part(frame, window, cx),
 			self.restart_confirm_drawn(teacher, window, cx),

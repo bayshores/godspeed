@@ -136,6 +136,16 @@ pub struct NodeDeleteRefusal {
 	pub error: &'static str,
 }
 
+/// The code of a deletion whose node is not there.
+const NOT_FOUND: &str = "not_found";
+
+impl NodeDeleteRefusal {
+	/// True when the node is not there to delete, as when it was deleted already.
+	pub fn gone(&self) -> bool {
+		self.code == NOT_FOUND
+	}
+}
+
 /// Deletes one node (or one `arg_` chain) and every chain naming it, in one ledger rewrite.
 /// Refused while any extraction is registered: a run in flight could re-add to the dying node.
 /// Topic grouping only reads facts, so it never blocks. `Ok(Ok({ stats, graphRevision }))`.
@@ -152,7 +162,7 @@ pub fn delete_graph_node(app: &App, node_id: &str, scope: Option<&str>) -> Resul
 		delete_node_traces(graph_store_for(app, scope).as_ref(), node_id)?
 	};
 	let Some(stats) = deleted else {
-		return Ok(Err(NodeDeleteRefusal { status: 404, code: "not_found", error: "No such node" }));
+		return Ok(Err(NodeDeleteRefusal { status: 404, code: NOT_FOUND, error: "No such node" }));
 	};
 	Ok(Ok(json!({ "stats": { "chainsRemoved": stats.chains_removed }, "graphRevision": graph_revision(app, scope) })))
 }
@@ -164,6 +174,14 @@ mod tests {
 
 	fn node(id: &str, at: &str) -> Json {
 		json!({ "id": id, "name": id.to_uppercase(), "statement": format!("{id} holds."), "aliases": [], "createdAt": at, "provenance": [] })
+	}
+
+	#[test]
+	fn a_node_not_there_is_refused_as_gone() {
+		let root = scratch_dir("delete-gone");
+		let app = test_app(&root);
+		let refused = delete_graph_node(&app, "n_missing", None).unwrap().expect_err("nothing is there to delete");
+		assert!(refused.gone());
 	}
 
 	#[tokio::test]

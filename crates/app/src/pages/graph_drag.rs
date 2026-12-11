@@ -9,9 +9,9 @@ use gpui_kit::{Context, SharedString, Window};
 
 use super::graph::{CachedScene, GraphPage};
 use crate::bridge;
-use crate::derive::graph::{Cam, ease_out_cubic, home_cam, is_near, pan_by, pitch_of, project, top_zoom, wheel_factor, zoom_at, zoomed};
+use crate::derive::graph::{Cam, ease_out_cubic, home_cam, is_near, pan_by, pitch_of, project, wheel_factor, zoom_at, zoomed};
 use crate::derive::graph_drag::{apply_cluster_positions, nudge_around_drag, resolve_custom_positions};
-use crate::derive::graph_figures::{CanvasHit, hit_test, rest_lines};
+use crate::derive::graph_figures::{CanvasHit, Figures, hit_test, rest_lines};
 use crate::derive::graph_layout::Sky;
 use crate::records::graph::GraphTopicLink;
 
@@ -28,7 +28,7 @@ pub(crate) struct ClusterDrag {
 	pub(crate) topic_id: String,
 	pub(crate) grab_dx: f32,
 	pub(crate) grab_dy: f32,
-	pub(crate) base_sky: Sky,
+	pub(crate) base_sky: Rc<Sky>,
 }
 
 /// Active pointer drag state on the constellation canvas.
@@ -56,7 +56,7 @@ pub(super) fn apply_scene_overrides(base: &Rc<CachedScene>, topic_links: &[Graph
 		return Rc::clone(base);
 	}
 	let sky = apply_cluster_positions(&base.sky, overrides);
-	let mut figures = base.figures.clone();
+	let mut figures = Figures::clone(&base.figures);
 	for (orig, moved) in base.sky.clusters.iter().zip(sky.clusters.iter()) {
 		let dx = moved.cx - orig.cx;
 		let dy = moved.cy - orig.cy;
@@ -70,16 +70,16 @@ pub(super) fn apply_scene_overrides(base: &Rc<CachedScene>, topic_links: &[Graph
 		}
 	}
 	let rest_edges = rest_lines(&sky, topic_links);
-	Rc::new(CachedScene { sky, frame: base.frame, nn: base.nn, figures, rest_edges, facts: base.facts.clone() })
+	Rc::new(CachedScene { sky: Rc::new(sky), frame: base.frame, nn: base.nn, open_top: base.open_top, figures: Rc::new(figures), rest_edges, facts: Rc::clone(&base.facts) })
 }
 
 impl GraphPage {
-	pub(super) fn active_cluster_overrides(&mut self, base_sky: &Sky, window: &mut Window, cx: &mut Context<Self>) -> HashMap<String, (f32, f32)> {
+	pub(super) fn active_cluster_overrides(&mut self, base_sky: &Sky, now: Instant, window: &mut Window, cx: &mut Context<Self>) -> HashMap<String, (f32, f32)> {
 		if let Some(live) = &self.drag_overrides {
 			return live.clone();
 		}
 		if let Some(glide) = &self.cluster_glide {
-			let elapsed_ms = cx.background_executor().now().saturating_duration_since(glide.started).as_secs_f32() * 1000.;
+			let elapsed_ms = now.saturating_duration_since(glide.started).as_secs_f32() * 1000.;
 			if cx.reduce_motion() || elapsed_ms >= glide.dur_ms as f32 {
 				self.cluster_glide = None;
 			} else {
@@ -162,7 +162,7 @@ impl GraphPage {
 			let guard = self.last_scene.borrow();
 			guard.as_ref().map(|s| {
 				let cur = self.cam.unwrap_or_else(|| home_cam(s.frame));
-				let z_max = top_zoom(s.nn, s.frame);
+				let z_max = s.top_zoom();
 				zoom_at(cur, s.frame, wheel_factor(delta_y, pinch), sx, sy, z_max)
 			})
 		};
@@ -181,7 +181,7 @@ impl GraphPage {
 			let guard = self.last_scene.borrow();
 			guard.as_ref().map(|s| {
 				let cur = self.cam.unwrap_or_else(|| home_cam(s.frame));
-				let z_max = top_zoom(s.nn, s.frame);
+				let z_max = s.top_zoom();
 				zoom_at(cur, s.frame, factor.max(0.01), sx, sy, z_max)
 			})
 		};
@@ -201,7 +201,8 @@ impl GraphPage {
 			guard.as_ref().and_then(|scene| {
 				let cam = self.cam.unwrap_or_else(|| home_cam(scene.frame));
 				let near = is_near(pitch_of(cam, scene.frame, scene.nn), cam.z);
-				if near {
+				// All spaces keeps each space's own layout: its topics are not moved there.
+				if near || !scene.sky.blocks.is_empty() {
 					return None;
 				}
 				let proj = project(cam, scene.frame);
@@ -299,7 +300,7 @@ impl GraphPage {
 		if !zoomed(cur) {
 			return None;
 		}
-		Some(pan_by(cur, scene.frame, dx, dy, top_zoom(scene.nn, scene.frame)))
+		Some(pan_by(cur, scene.frame, dx, dy, scene.top_zoom()))
 	}
 
 	/// Finishes a pointer press: commits a cluster drag (with eased settle + auto-save), finishes a
@@ -350,6 +351,8 @@ impl GraphPage {
 		let scene = guard.as_ref()?;
 		let cam = self.cam.unwrap_or_else(|| home_cam(scene.frame));
 		let near = is_near(pitch_of(cam, scene.frame, scene.nn), cam.z);
-		hit_test(&scene.sky, project(cam, scene.frame), near, &scene.figures.places, sx, sy)
+		let hit = hit_test(&scene.sky, project(cam, scene.frame), near, &scene.figures.places, sx, sy)?;
+		let (CanvasHit::Topic(id) | CanvasHit::Fact(id)) = &hit;
+		(!self.fading_out(id)).then_some(hit)
 	}
 }

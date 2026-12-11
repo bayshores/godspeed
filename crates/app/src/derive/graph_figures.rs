@@ -388,7 +388,7 @@ mod tests {
 			GraphFactRecord { id: "f3".into(), name: "Conditional".into(), statement: "P(A|B) = P(A and B) / P(B).".into(), topic_id: Some("t_bayes".into()), born: None, in_lessons: true, answers: vec![], right: 0, hinted: 0, answered: 0, rate: None, latest: None, moon_phase: 0 },
 			GraphFactRecord { id: "f4".into(), name: "Bayes".into(), statement: "Inverts conditional probability.".into(), topic_id: Some("t_bayes".into()), born: None, in_lessons: false, answers: vec![], right: 0, hinted: 0, answered: 0, rate: None, latest: None, moon_phase: 0 },
 		];
-		let chains = vec![GraphChainRecord { id: "arg_1".into(), premises: vec!["f3".into()], conclusion: "f4".into() }];
+		let chains = vec![GraphChainRecord { premises: vec!["f3".into()], conclusion: "f4".into() }];
 		(topics, links, facts, chains)
 	}
 
@@ -412,7 +412,7 @@ mod tests {
 		assert!(needs.contains("f3"));
 		assert!(leads.is_empty());
 
-		let frame = CamFrame { w: 1000., h: 600., scale: scale1, sky_w: sky1.width, sky_h: sky1.height };
+		let frame = CamFrame::new((1000., 600.), scale1, (sky1.width, sky1.height));
 		let proj = project(home_cam(frame), frame);
 		let k = sky1.cluster("t_prob").unwrap();
 		let (sx, sy) = proj.screen(k.cx, k.cy);

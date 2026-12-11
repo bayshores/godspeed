@@ -1,6 +1,6 @@
 //! Layout gate and interactive checks for the Knowledge Graph page (`SpacePage::Graph` and
-//! `Place::Graph`): constellation canvas, Find highlight, Topic & Fact panels,
-//! All-facts chain table, Delete fact confirmation, and No-space notes import empty state.
+//! `Place::Graph`): constellation canvas, Find highlight, Topic & Fact panels, and the No-space
+//! notes import empty state. All facts and deleting are checked in `screens_graph_facts.rs`.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -15,17 +15,16 @@ use crate::frame::Frame;
 use crate::headless;
 use crate::kit::ctl;
 use crate::pages::{Place, SpacePage};
-use crate::records::Read;
 use crate::records::graph::{GraphAnswer, GraphChainRecord, GraphData, GraphFactRecord, GraphProposition, GraphSnapshotView, GraphTopicFile, GraphTopicLink, GraphTopicRecord};
 use crate::records::space_study::Outcome;
 
 const SPACE_ID: &str = "spc_prob";
 
-fn ans(outcome: Outcome, at: Option<i64>, level: Option<u8>) -> GraphAnswer {
+pub(super) fn ans(outcome: Outcome, at: Option<i64>, level: Option<u8>) -> GraphAnswer {
 	GraphAnswer { outcome, answered_at: at, level }
 }
 
-fn fact(id: &str, topic: &str, name: &str, stmt: &str, born: &str, in_lessons: bool, answers: Vec<GraphAnswer>) -> GraphFactRecord {
+pub(super) fn fact(id: &str, topic: &str, name: &str, stmt: &str, born: &str, in_lessons: bool, answers: Vec<GraphAnswer>) -> GraphFactRecord {
 	let right = answers.iter().filter(|a| a.outcome == Outcome::Right).count();
 	let hinted = answers.iter().filter(|a| a.outcome == Outcome::Hinted).count();
 	let answered = answers.len();
@@ -97,11 +96,11 @@ pub(super) fn populated_graph_fixture() -> GraphData {
 	];
 	let propositions: Vec<GraphProposition> = facts.iter().enumerate().map(|(i, f)| prop(f, &format!("2026-11-{:02}T10:00:00Z", 10 + (i % 15)))).collect();
 	let chains = vec![
-		GraphChainRecord { id: "arg_1".into(), premises: vec!["f_cond".into(), "f_total".into()], conclusion: "f_bayes".into() },
-		GraphChainRecord { id: "arg_2".into(), premises: vec!["f_bayes".into()], conclusion: "f_prior".into() },
-		GraphChainRecord { id: "arg_3".into(), premises: vec!["f_sample".into(), "f_axioms".into()], conclusion: "f_union".into() },
-		GraphChainRecord { id: "arg_4".into(), premises: vec!["f_exp".into()], conclusion: "f_var".into() },
-		GraphChainRecord { id: "arg_5".into(), premises: vec!["f_var".into(), "f_lln".into()], conclusion: "f_clt".into() },
+		GraphChainRecord { premises: vec!["f_cond".into(), "f_total".into()], conclusion: "f_bayes".into() },
+		GraphChainRecord { premises: vec!["f_bayes".into()], conclusion: "f_prior".into() },
+		GraphChainRecord { premises: vec!["f_sample".into(), "f_axioms".into()], conclusion: "f_union".into() },
+		GraphChainRecord { premises: vec!["f_exp".into()], conclusion: "f_var".into() },
+		GraphChainRecord { premises: vec!["f_var".into(), "f_lln".into()], conclusion: "f_clt".into() },
 	];
 	let sessions = HashMap::from([
 		("chat_bayes".to_owned(), "Conditional probability & Bayes".to_owned()),
@@ -130,6 +129,7 @@ pub(super) fn populated_graph_fixture() -> GraphData {
 		topic_notes,
 		topic_files,
 		vault_obsidian: true,
+		..GraphData::default()
 	}
 }
 
@@ -137,17 +137,22 @@ pub(super) fn populated_graph_fixture() -> GraphData {
 pub(super) fn prepare_space_graph(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
 	cx.update(|cx| {
 		let graph = frame.read(cx).graph().clone();
-		graph.update(cx, |g, cx| g.set_fixture(Some(SPACE_ID.into()), Read::Ready(populated_graph_fixture()), cx));
+		graph.update(cx, |g, cx| g.set_fixture(Some(SPACE_ID.into()), populated_graph_fixture(), cx));
 	});
 	settle(cx, window);
 }
 
 /// Prepares the No-space Graph empty screen (showing Add files) for `screens.rs`.
 pub(super) fn prepare_no_space_graph(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
+	prepare_empty_graph(cx, window, frame, None);
+}
+
+/// Prepares an empty graph in the space `scope`, or the Unsorted one.
+pub(super) fn prepare_empty_graph(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, scope: Option<&str>) {
 	cx.update(|cx| {
 		let graph = frame.read(cx).graph().clone();
 		let empty = GraphData {
-			scope: None,
+			scope: scope.map(Into::into),
 			grouping: false,
 			min_facts_for_topics: 10,
 			topics: Vec::new(),
@@ -157,13 +162,14 @@ pub(super) fn prepare_no_space_graph(cx: &mut HeadlessAppContext, window: AnyWin
 			topic_notes: HashMap::new(),
 			topic_files: HashMap::new(),
 			vault_obsidian: false,
+			..GraphData::default()
 		};
-		graph.update(cx, |g, cx| g.set_fixture(None, Read::Ready(empty), cx));
+		graph.update(cx, |g, cx| g.set_fixture(scope.map(Into::into), empty, cx));
 	});
 	settle(cx, window);
 }
 
-fn check_settled(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, class: crate::look::compose::Width, label: &str) {
+pub(super) fn check_settled(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, class: crate::look::compose::Width, label: &str) {
 	cx.background_executor.advance_clock(Duration::from_secs(2));
 	cx.run_until_parked();
 	settle(cx, window);
@@ -191,7 +197,7 @@ pub(super) fn graph_screens_and_interactions_pass_at_all_four_widths() {
 		prepare_space_graph(&mut cx, window, &frame);
 		check_settled(&mut cx, window, &frame, class, "graph-constellation");
 
-		// Pick topic -> docked Topic pane (or full-room pane at narrow) with vault note button.
+		// Pick topic -> its panel, beside the picture or under it, with the vault note button.
 		cx.update(|cx| {
 			let graph = frame.read(cx).graph().clone();
 			graph.update(cx, |g, cx| g.pick_topic(Some("t_bayes".into()), cx));
@@ -230,7 +236,7 @@ pub(super) fn graph_screens_and_interactions_pass_at_all_four_widths() {
 		}
 	}
 
-	// 2. Find highlight + All-facts chain table + Delete confirmation + Esc cascade at 1500x900.
+	// 2. Find highlight and Esc at 1500x900.
 	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), place);
 	prepare_space_graph(&mut cx, window, &frame);
 
@@ -244,48 +250,9 @@ pub(super) fn graph_screens_and_interactions_pass_at_all_four_widths() {
 	assert_eq!(find_query, "Bayes", "typing in Find did not update find_query");
 	let _ = headless::picture(&mut cx, window, "graph-find-1500");
 
-	// Close Find via Esc and open All-facts chain table.
 	cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
 	settle(&mut cx, window);
 	assert!(!cx.update(|cx| frame.read(cx).graph().read(cx).find_open), "Esc did not close Find on Graph");
-	click_and_settle(&mut cx, window, ctl("graph", "all-facts"));
-	cx.update(|cx| {
-		let graph = frame.read(cx).graph().clone();
-		graph.update(cx, |g, cx| {
-			g.toggle_cluster("chat_bayes".to_owned(), cx);
-			g.toggle_chain("arg_1".to_owned(), cx);
-			g.toggle_chain_nodes(vec!["f_cond".to_owned(), "f_total".to_owned(), "f_bayes".to_owned()], true, cx);
-		});
-	});
-	check_settled(&mut cx, window, &frame, crate::look::compose::Width::Wide, "graph-all-facts");
-	let _ = headless::picture(&mut cx, window, "graph-all-facts-1500");
-
-	// Open Delete confirmation dialog and confirm deletion of selected facts.
-	click_and_settle(&mut cx, window, ctl("graph", "chains-delete"));
-	settle(&mut cx, window);
-	let remaining_before = cx.update(|cx| frame.read(cx).graph().read(cx).data.ready().map_or(0, |d| d.facts.len()));
-	assert_eq!(remaining_before, 16);
-	click_and_settle(&mut cx, window, ctl("graph-delete", "confirm"));
-	cx.background_executor.advance_clock(Duration::from_secs(1));
-	cx.run_until_parked();
-	settle(&mut cx, window);
-	let remaining_after = cx.update(|cx| frame.read(cx).graph().read(cx).data.ready().map_or(0, |d| d.facts.len()));
-	assert_eq!(remaining_after, 13);
-
-	// Closing chains while selection is populated leaves chains_open false and caches scene cleanly.
-	cx.update_window(window, |_, window, cx| {
-		let graph = frame.read(cx).graph().clone();
-		graph.update(cx, |g, cx| {
-			g.chain_selection.insert("f_bayes".to_owned());
-			g.close_chains(window, cx);
-		});
-	})
-	.unwrap();
-	settle(&mut cx, window);
-	assert!(cx.update(|cx| {
-		let g = frame.read(cx).graph().read(cx);
-		!g.chains_open && g.scene_cache.borrow().is_some()
-	}));
 
 	// 3. No-space Graph empty state with Add files across narrow + wide.
 	for (width, class) in [WIDTHS[0], WIDTHS[2]] {
@@ -339,7 +306,8 @@ const LARGE_TOPIC_COUNTS: [usize; 45] = [
 	13, 9, 11, 15, 12, 10, 8, 13, 14, 11, 9, 12, 10, 11, 8, 14, 10, 12, 9, 17,
 ];
 
-fn large_space_graph_fixture() -> GraphData {
+/// 45 topics and 538 facts, born in 15 chats, for the large picture and the long All facts list.
+pub(super) fn large_space_graph_fixture() -> GraphData {
 	let now = clock::now_ms();
 	let mut topics = Vec::with_capacity(LARGE_TOPIC_NAMES.len());
 	let mut facts = Vec::with_capacity(538);
@@ -362,7 +330,7 @@ fn large_space_graph_fixture() -> GraphData {
 				TopicStatus::Weak => vec![ans(Outcome::Wrong, Some(now), Some(4)), ans(Outcome::Wrong, Some(now), Some(3))],
 				TopicStatus::Untested => Vec::new(),
 			};
-			facts.push(fact(&fid, &tid, &format!("{name} fact {}", m + 1), "Core systems concept.", "src_cse29", status != TopicStatus::Untested, answers));
+			facts.push(fact(&fid, &tid, &format!("{name} fact {}", m + 1), "Core systems concept.", &format!("chat_{:02}", i % 15), status != TopicStatus::Untested, answers));
 		}
 		let (rate, right, answered) = match status {
 			TopicStatus::Strong => (Some(0.92), count, count),
@@ -396,6 +364,8 @@ fn large_space_graph_fixture() -> GraphData {
 		// Disconnected pairs (32..39)
 		link(32, 33, 2), link(34, 35, 2), link(36, 37, 2), link(37, 38, 1),
 	];
+	let propositions = facts.iter().map(|f| prop(f, "2026-11-20T10:00:00Z")).collect();
+	let sessions = (0..15).map(|c| (format!("chat_{c:02}"), format!("Systems chat {}", c + 1))).collect();
 	GraphData {
 		scope: Some(SPACE_ID.into()),
 		grouping: false,
@@ -403,10 +373,11 @@ fn large_space_graph_fixture() -> GraphData {
 		topics,
 		topic_links,
 		facts,
-		snapshot: Some(GraphSnapshotView::default()),
+		snapshot: Some(GraphSnapshotView { propositions, sessions, ..GraphSnapshotView::default() }),
 		topic_notes: HashMap::new(),
 		topic_files: HashMap::new(),
 		vault_obsidian: false,
+		..GraphData::default()
 	}
 }
 
@@ -499,7 +470,7 @@ fn graph_large_space_is_compact_and_renders_cleanly() {
 	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), place.clone());
 	cx.update(|cx| {
 		let graph = frame.read(cx).graph().clone();
-		graph.update(cx, |g, cx| g.set_fixture(Some(SPACE_ID.into()), Read::Ready(fixture.clone()), cx));
+		graph.update(cx, |g, cx| g.set_fixture(Some(SPACE_ID.into()), fixture.clone(), cx));
 	});
 	check_settled(&mut cx, window, &frame, crate::look::compose::Width::Wide, "graph-large-45-load");
 
@@ -525,8 +496,8 @@ fn graph_large_space_is_compact_and_renders_cleanly() {
 		let _ = headless::picture(&mut cx, window, "graph-large-45-zoomed-1500");
 	}
 
-	// Picking a topic on the 45-topic graph must frame that cluster cleanly above the bottom slip,
-	// never flying off into empty void with 0 topics / 0 facts in view.
+	// Picking a topic on the 45-topic graph must frame that cluster in the room beside the floating
+	// panel, never flying off into empty void with 0 topics / 0 facts in view.
 	cx.update(|cx| {
 		let graph = frame.read(cx).graph().clone();
 		graph.update(cx, |g, cx| g.pick_topic(Some("t_03".into()), cx));
@@ -540,7 +511,7 @@ fn graph_large_space_is_compact_and_renders_cleanly() {
 	let (mut cx_n, window_n, frame_n) = open_in(size(px(640.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), place);
 	cx_n.update(|cx| {
 		let graph = frame_n.read(cx).graph().clone();
-		graph.update(cx, |g, cx| g.set_fixture(Some(SPACE_ID.into()), Read::Ready(fixture), cx));
+		graph.update(cx, |g, cx| g.set_fixture(Some(SPACE_ID.into()), fixture, cx));
 	});
 	check_settled(&mut cx_n, window_n, &frame_n, crate::look::compose::Width::Narrow, "graph-large-45-narrow");
 	if pictures {
@@ -548,7 +519,8 @@ fn graph_large_space_is_compact_and_renders_cleanly() {
 	}
 }
 
-fn assert_picked_topic_framed(cx: &mut HeadlessAppContext, frame: &Entity<Frame>, topic_id: &str, label: &str) {
+/// The picked topic's cluster sits inside the room the panel leaves free.
+pub(super) fn assert_picked_cluster_in_room(cx: &mut HeadlessAppContext, frame: &Entity<Frame>, topic_id: &str, label: &str) {
 	cx.update(|cx| {
 		let g = frame.read(cx).graph().read(cx);
 		let cam = g.cam.expect("graph camera settled");
@@ -557,12 +529,22 @@ fn assert_picked_topic_framed(cx: &mut HeadlessAppContext, frame: &Entity<Frame>
 		let cluster = s.sky.clusters.iter().find(|c| c.topic_id.as_str() == topic_id).expect("picked cluster exists");
 		let proj = crate::derive::graph::project(cam, s.frame);
 		let (sx, sy) = proj.screen(cluster.cx, cluster.cy);
+		let room = s.frame.room;
 		assert!(
-			sx > 20. && sx < s.frame.w - 20. && sy > 20. && sy < s.frame.h - 20.,
-			"{label}: picked cluster {topic_id} projected outside visible canvas: ({sx:.1}, {sy:.1}) in {}x{} (cam={cam:?})",
-			s.frame.w,
-			s.frame.h,
+			sx > room.x0 + 20. && sx < room.x1 - 20. && sy > room.y0 + 20. && sy < room.y1 - 20.,
+			"{label}: picked cluster {topic_id} landed outside the room the panel leaves free: ({sx:.1}, {sy:.1}) in {room:?} (cam={cam:?})",
 		);
+	});
+}
+
+/// The picked topic sits in the free room, and the foot counts it as in view.
+fn assert_picked_topic_framed(cx: &mut HeadlessAppContext, frame: &Entity<Frame>, topic_id: &str, label: &str) {
+	assert_picked_cluster_in_room(cx, frame, topic_id, label);
+	cx.update(|cx| {
+		let g = frame.read(cx).graph().read(cx);
+		let cam = g.cam.expect("graph camera settled");
+		let scene = g.last_scene.borrow();
+		let s = scene.as_ref().expect("graph rendered a scene");
 		let facts = g.data.ready().expect("graph data ready");
 		let by_id: HashMap<&str, &GraphFactRecord> = facts.facts.iter().map(|f| (f.id.as_ref(), f)).collect();
 		let fig_places = Some(&s.figures.places);

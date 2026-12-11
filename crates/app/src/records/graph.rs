@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use gpui_kit::SharedString;
 use gs_base::events::EventKind;
+use gs_core::graph::topics::MIN_FACTS_FOR_TOPICS;
 use gs_core::spaces::file_state::{FileKind, FileStatus};
 use gs_core::study::Tally;
 use gs_core::study::progress::TopicStatus;
@@ -74,7 +75,7 @@ pub(crate) struct GraphFactRecord {
 	pub(crate) moon_phase: u8,
 }
 
-/// One proposition from `graph_view` for the All-facts chain table.
+/// One proposition from `graph_view`, as All facts lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct GraphProposition {
 	pub(crate) id: SharedString,
@@ -88,7 +89,6 @@ pub(crate) struct GraphProposition {
 /// One stored reasoning chain (`premises -> conclusion`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct GraphChainRecord {
-	pub(crate) id: SharedString,
 	pub(crate) premises: Vec<SharedString>,
 	pub(crate) conclusion: SharedString,
 }
@@ -128,6 +128,20 @@ pub(crate) struct GraphData {
 	pub(crate) vault_obsidian: bool,
 	/// Topic id -> linked files (locally matched searchable files and extracted sources).
 	pub(crate) topic_files: HashMap<SharedString, Vec<GraphTopicFile>>,
+	/// All spaces only: the spaces drawn, the open one first, `None` being Unsorted, the facts in no space.
+	pub(crate) blocks: Vec<Option<SharedString>>,
+	/// All spaces only: the space of each topic and fact, by id.
+	pub(crate) homes: HashMap<SharedString, Option<SharedString>>,
+	/// All spaces only: a topic renamed because an earlier space holds its id, to the id its own
+	/// space knows it by.
+	pub(crate) own_ids: HashMap<SharedString, SharedString>,
+}
+
+impl GraphData {
+	/// The space the topic or fact `id` belongs to.
+	pub(crate) fn home(&self, id: &str) -> Option<SharedString> {
+		self.homes.get(id).cloned().unwrap_or_else(|| self.scope.clone())
+	}
 }
 
 /// Outcome of deleting one or more graph nodes sequentially.
@@ -220,10 +234,9 @@ pub(crate) fn parse_graph_snapshot(raw: &Json) -> GraphSnapshotView {
 		.items()
 		.iter()
 		.filter_map(|c| {
-			let id = c["id"].opt_shared()?;
 			let conclusion = c["conclusion"].opt_shared()?;
 			let premises = c["premises"].items().iter().filter_map(|p| p.as_str().map(|s| SharedString::from(s.to_owned()))).collect();
-			Some(GraphChainRecord { id, premises, conclusion })
+			Some(GraphChainRecord { premises, conclusion })
 		})
 		.collect();
 	GraphSnapshotView {
@@ -251,7 +264,7 @@ pub(crate) fn parse_graph_data(scope: Option<SharedString>, progress: &Json, sna
 	GraphData {
 		scope,
 		grouping: progress["grouping"].truthy(),
-		min_facts_for_topics: progress["minFactsForTopics"].as_f64().map_or(10, |n| n as usize),
+		min_facts_for_topics: progress["minFactsForTopics"].as_f64().map_or(MIN_FACTS_FOR_TOPICS, |n| n as usize),
 		topics,
 		topic_links,
 		facts,
@@ -259,12 +272,22 @@ pub(crate) fn parse_graph_data(scope: Option<SharedString>, progress: &Json, sna
 		topic_notes: HashMap::new(),
 		vault_obsidian: false,
 		topic_files: HashMap::new(),
+		blocks: Vec::new(),
+		homes: HashMap::new(),
+		own_ids: HashMap::new(),
 	}
 }
 
 /// Loads both progress, raw snapshot, and any linked topic vault notes for `scope` directly from `gs_services`.
 pub(crate) fn load_graph_data(app: &Arc<gs_services::App>, scope: Option<&str>) -> Result<GraphData, String> {
-	let progress = progress_for(app, scope, None)?.ok_or_else(|| "No such space".to_owned())?;
+	read_space_graph(app, scope)?.ok_or_else(|| "No such space".to_owned())
+}
+
+/// `scope`'s graph, or None when the space is gone.
+pub(super) fn read_space_graph(app: &Arc<gs_services::App>, scope: Option<&str>) -> Result<Option<GraphData>, String> {
+	let Some(progress) = progress_for(app, scope, None)? else {
+		return Ok(None);
+	};
 	let snapshot = match graph_view(app, scope) {
 		Ok(raw) => Some(raw),
 		Err(err) => {
@@ -279,7 +302,7 @@ pub(crate) fn load_graph_data(app: &Arc<gs_services::App>, scope: Option<&str>) 
 		data.vault_obsidian = vault_obsidian;
 		data.topic_files = load_topic_files(app, space_id);
 	}
-	Ok(data)
+	Ok(Some(data))
 }
 
 fn load_topic_files(app: &gs_services::App, space_id: &str) -> HashMap<SharedString, Vec<GraphTopicFile>> {
@@ -363,13 +386,16 @@ fn load_topic_notes(app: &gs_services::App, space_id: &str) -> (HashMap<SharedSt
 	(map, obsidian)
 }
 
-/// Deletes `ids` one at a time in order, stopping at the first refusal or error.
-pub(crate) fn delete_graph_nodes(app: &Arc<gs_services::App>, scope: Option<&str>, ids: &[String]) -> DeleteNodesOutcome {
+/// Deletes each fact in its own space, `(id, space)`, one at a time in order, stopping at the first
+/// refusal or error. A fact not there to delete went already, in an earlier try or in the
+/// background, so it counts as deleted.
+pub(crate) fn delete_graph_nodes(app: &Arc<gs_services::App>, ids: &[(String, Option<String>)]) -> DeleteNodesOutcome {
 	let mut deleted = Vec::new();
 	let mut error = None;
-	for id in ids {
-		match delete_graph_node(app, id, scope) {
+	for (id, scope) in ids {
+		match delete_graph_node(app, id, scope.as_deref()) {
 			Ok(Ok(_)) => deleted.push(id.clone()),
+			Ok(Err(refusal)) if refusal.gone() => deleted.push(id.clone()),
 			Ok(Err(refusal)) => {
 				error = Some(refusal.error.to_owned());
 				break;
@@ -465,7 +491,7 @@ mod tests {
 		assert_eq!(snap.propositions.len(), 2);
 		assert_eq!(snap.chains.len(), 1);
 
-		let outcome = delete_graph_nodes(&app, None, &["n_cond".to_owned()]);
+		let outcome = delete_graph_nodes(&app, &[("n_cond".to_owned(), None)]);
 		assert_eq!(outcome.error, None);
 		assert_eq!(outcome.deleted, vec!["n_cond".to_owned()]);
 
