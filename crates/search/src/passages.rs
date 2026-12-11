@@ -117,13 +117,21 @@ impl Search {
 
 	/// Put one version of a space file in its space's index, replacing the old one. `text` is what
 	/// search reads: a PDF's page-headed text, a caption file's raw cues, or plain text.
-	/// `still_listed` runs after embedding: None when the space no longer has the file (a file
-	/// removed meanwhile, or its space deleted, is never put back), else a guard (the space lock)
-	/// held over the write, so no removal slips in between the check and the write.
-	pub async fn index_space_file<G>(&self, space_id: &str, file_id: &str, name: &str, fp: &str, text: &str, still_listed: impl FnOnce() -> Option<G>) -> Result<(), String> {
+	/// `still_listed` runs after embedding on the blocking writer thread: None when the space no
+	/// longer has the file (a file removed meanwhile, or its space deleted, is never put back),
+	/// else a guard (the space lock) held over row replacement and any disk save so no removal or
+	/// space deletion slips in between the check and the write.
+	pub async fn index_space_file<G>(
+		&self,
+		space_id: &str,
+		file_id: &str,
+		name: &str,
+		fp: &str,
+		text: &str,
+		still_listed: impl FnOnce() -> Option<G> + Send + 'static,
+	) -> Result<(), String> {
 		let at = self.passages_file(space_id);
-		let writer = self.writer(&at);
-		let _turn = writer.lock().await;
+		let turn = self.writer(&at).lock_owned().await;
 		let old = self.read_table_async(&at).await?;
 		if old.files.get(file_id).is_some_and(|f| f["fp"] == Json::from(fp)) {
 			return Ok(());
@@ -157,19 +165,26 @@ impl Search {
 		entry.insert("extent", chunked.extent);
 		entry.insert("idsUsed", ids.used);
 		files.insert(file_id, entry);
-		let Some(_listed) = still_listed() else { return Ok(()) };
 		drop(old);
-		let (mut rows, mut all) = self.take_rows(&at, |r| r["fileId"] != Json::from(file_id));
-		rows.extend(added_rows);
-		all.extend(vectors);
-		self.write_table(&at, Table::new(rows, all, files)).map(drop)
+		let kept_id = file_id.to_owned();
+		self.rewrite_table_owned(
+			at,
+			turn,
+			still_listed,
+			move |r| r["fileId"] != Json::from(kept_id.as_str()),
+			move |rows, all| {
+				rows.extend(added_rows);
+				all.extend(vectors);
+				files
+			},
+		)
+		.await
 	}
 
 	/// Take a removed file out of its space's index.
 	pub async fn drop_space_file(&self, space_id: &str, file_id: &str) -> Result<(), String> {
 		let at = self.passages_file(space_id);
-		let writer = self.writer(&at);
-		let _turn = writer.lock().await;
+		let turn = self.writer(&at).lock_owned().await;
 		let old = self.read_table_async(&at).await?;
 		if !old.files.get(file_id).is_some_and(Json::truthy) {
 			return Ok(());
@@ -178,8 +193,7 @@ impl Search {
 		drop(old);
 		files.remove(file_id);
 		let dropped = file_id.to_owned();
-		let (rows, vectors) = self.take_rows_async(&at, move |r| r["fileId"] != Json::from(dropped.as_str())).await?;
-		self.write_table_async(&at, Table::new(rows, vectors, files)).await.map(drop)
+		self.rewrite_table_owned(at, turn, || Some(()), move |r| r["fileId"] != Json::from(dropped.as_str()), move |_, _| files).await
 	}
 
 	/// The best passages for a query, as compact lines (id, file, place, snippet), and their stored
@@ -364,17 +378,28 @@ mod tests {
 		std::fs::remove_dir_all(dir).unwrap();
 	}
 
-	#[test]
-	fn a_read_while_a_table_is_rewritten_sees_a_whole_table() {
+	#[tokio::test]
+	async fn a_read_while_a_table_is_rewritten_sees_a_whole_table() {
 		let (s, dir) = search("swap");
+		let s = Arc::new(s);
 		seed(&s);
 		let at = s.passages_file(SPACE);
 		drop(s.read_table(&at));
-		let (rows, vectors) = s.take_rows(&at, |r| field(r, "id") != "f_a:3");
-		let between = s.read_table(&at);
-		assert_eq!((between.rows.len(), between.vectors.len(), between.vector(2)[0]), (3, 3 * DIMS, 2.0));
-		drop(between);
-		s.write_table(&at, Table::new(rows, vectors, Obj::new())).unwrap();
+		let turn = s.writer(&at).lock_owned().await;
+		let (reader, reader_at) = (s.clone(), at.clone());
+		s.rewrite_table_owned(
+			at.clone(),
+			turn,
+			|| Some(()),
+			|r| field(r, "id") != "f_a:3",
+			move |_, _| {
+				let between = reader.read_table(&reader_at);
+				assert_eq!((between.rows.len(), between.vectors.len(), between.vector(2)[0]), (3, 3 * DIMS, 2.0));
+				Obj::new()
+			},
+		)
+		.await
+		.unwrap();
 		let after = s.read_table(&at);
 		assert_eq!((after.rows.len(), after.vector(1)[0]), (2, 1.0));
 		let stored = table::load(&at);
@@ -383,21 +408,100 @@ mod tests {
 	}
 
 	#[cfg(unix)]
-	#[test]
-	fn a_failed_save_leaves_the_old_table_for_the_next_read() {
+	#[tokio::test]
+	async fn a_failed_save_leaves_the_old_table_for_the_next_read() {
 		use std::os::unix::fs::PermissionsExt;
 		let (s, dir) = search("failed");
 		seed(&s);
 		let at = s.passages_file(SPACE);
-		let (rows, vectors) = s.take_rows(&at, |_| true);
-		let folder = at.parent().unwrap();
-		std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o555)).unwrap();
-		let failed = s.write_table(&at, Table::new(rows[..1].to_vec(), vectors[..DIMS].to_vec(), Obj::new()));
-		std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+		let folder = at.parent().unwrap().to_owned();
+		std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
+		let turn = s.writer(&at).lock_owned().await;
+		let failed = s
+			.rewrite_table_owned(
+				at.clone(),
+				turn,
+				|| Some(()),
+				|_| true,
+				|rows, vectors| {
+					rows.truncate(1);
+					vectors.truncate(DIMS);
+					Obj::new()
+				},
+			)
+			.await;
+		std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
 		assert!(failed.is_err());
 		let back = s.read_table(&at);
 		assert_eq!((back.rows.len(), back.vectors.len(), back.files.len()), (3, 3 * DIMS, 1));
-		assert_eq!(std::fs::read_dir(folder).unwrap().count(), 2);
+		assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 2);
+		std::fs::remove_dir_all(dir).unwrap();
+	}
+
+	#[tokio::test]
+	async fn still_listed_guard_stays_held_through_disk_save() {
+		use std::rc::Rc;
+		use std::sync::atomic::{AtomicBool, Ordering};
+		struct CheckSavedOnDrop {
+			_not_send: Rc<()>,
+			path: PathBuf,
+			saw_v2: Arc<AtomicBool>,
+		}
+		impl Drop for CheckSavedOnDrop {
+			fn drop(&mut self) {
+				let ok = std::fs::read_to_string(&self.path).ok().is_some_and(|text| text.contains(r#""fp":"v2""#));
+				self.saw_v2.store(ok, Ordering::SeqCst);
+			}
+		}
+
+		let (s, dir) = search("guard-save");
+		seed(&s);
+		let json_path = s.passages_file(SPACE).with_extension("json");
+		let saw_v2 = Arc::new(AtomicBool::new(false));
+		let saw_v2_check = saw_v2.clone();
+		s.index_space_file(SPACE, "f_a", "a.txt", "v2", &notes(), move || {
+			Some(CheckSavedOnDrop { _not_send: Rc::new(()), path: json_path, saw_v2: saw_v2_check })
+		})
+		.await
+		.unwrap();
+		assert!(saw_v2.load(Ordering::SeqCst), "still_listed guard must stay held until table::save writes v2 to disk");
+		std::fs::remove_dir_all(dir).unwrap();
+	}
+
+	#[tokio::test]
+	async fn cancelling_index_space_file_mid_write_keeps_writer_lock_held_until_save_finishes() {
+		let (s, dir) = search("cancel-lock");
+		let s = Arc::new(s);
+		seed(&s);
+		let at = s.passages_file(SPACE);
+		let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+		let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+
+		let s_task = s.clone();
+		let task = gs_base::tasks::spawn("search", async move {
+			s_task
+				.index_space_file(SPACE, "f_a", "a.txt", "v2", &notes(), move || {
+					let _ = entered_tx.send(());
+					let _ = release_rx.recv();
+					Some(())
+				})
+				.await
+		});
+
+		// Wait until the blocking write closure holds `turn`, then cancel the awaiting task.
+		entered_rx.await.unwrap();
+		task.abort();
+		assert!(task.await.unwrap_err().is_cancelled());
+
+		// Because `turn` moved into `spawn_blocking`, writer(&at) stays locked while the save runs.
+		let writer = s.writer(&at);
+		assert!(writer.try_lock().is_err(), "writer lock must stay held until blocking save finishes");
+
+		// Release the blocking save and verify it completes cleanly before another writer enters.
+		release_tx.send(()).unwrap();
+		let _after = writer.lock().await;
+		assert!(s.is_file_indexed(SPACE, "f_a", "v2"));
+		assert_eq!(stored(&s)["files"]["f_a"]["fp"], json!("v2"));
 		std::fs::remove_dir_all(dir).unwrap();
 	}
 

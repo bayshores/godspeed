@@ -42,9 +42,10 @@ pub(super) async fn index_for_search(app: &Arc<App>, space_id: &str, file: &Json
 	};
 	let indexed = match source {
 		Ok(source) => {
-			let still_listed = || {
-				let guard = app.locks.lock(gs_base::locks::LockKey::Space(space_id));
-				still_there(app, space_id, file_id).then_some(guard)
+			let (check_app, check_space, check_file) = (app.clone(), space_id.to_owned(), file_id.to_owned());
+			let still_listed = move || {
+				let guard = check_app.locks.lock(gs_base::locks::LockKey::Space(&check_space));
+				still_there(&check_app, &check_space, &check_file).then_some(guard)
 			};
 			app.search.index_space_file(space_id, file_id, name, &indexed_fp, &with_kept_pages(&source, &kept), still_listed).await
 		}
