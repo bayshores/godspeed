@@ -344,43 +344,70 @@ mod tests {
 	}
 
 	#[cfg(unix)]
+	struct StalledFifo {
+		root: PathBuf,
+		path: PathBuf,
+		// Holding the FIFO open read+write lets readers open immediately and block in `read()`,
+		// simulating a hung cloud read while letting `Drop` unblock any reader (or zero readers)
+		// without ever blocking in `open(O_WRONLY)`.
+		holder: Option<std::fs::File>,
+	}
+
+	#[cfg(unix)]
+	impl StalledFifo {
+		fn new(name: &str) -> Self {
+			let root = std::env::temp_dir().join(format!("gs-pdf-fifo-{}", gs_base::ids::uuid()));
+			std::fs::create_dir_all(&root).unwrap();
+			let path = root.join(name);
+			let status = std::process::Command::new("mkfifo").arg(&path).status().unwrap();
+			assert!(status.success(), "mkfifo failed");
+			let holder = std::fs::OpenOptions::new().read(true).write(true).open(&path).unwrap();
+			Self { root, path, holder: Some(holder) }
+		}
+	}
+
+	#[cfg(unix)]
+	impl Drop for StalledFifo {
+		fn drop(&mut self) {
+			// Unlink before closing `holder`: any reader that has not called `open()` yet gets
+			// ENOENT immediately, and any reader already inside `read()` gets EOF when `holder` closes.
+			let _ = std::fs::remove_file(&self.path);
+			drop(self.holder.take());
+			let _ = std::fs::remove_dir_all(&self.root);
+		}
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn dropping_a_stalled_fifo_with_no_reader_returns_at_once() {
+		let fifo = StalledFifo::new("unused.pdf");
+		drop(fifo);
+	}
+
+	#[cfg(unix)]
 	#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 	async fn a_stalled_pdf_read_times_out_off_the_pdfium_thread_without_blocking_other_pdfs() {
-		let root = std::env::temp_dir().join(format!("gs-pdf-fifo-{}", gs_base::ids::uuid()));
-		std::fs::create_dir_all(&root).unwrap();
-		let fifo = root.join("stalled.pdf");
-		let status = std::process::Command::new("mkfifo").arg(&fifo).status().unwrap();
-		assert!(status.success(), "mkfifo failed");
-
-		// Reading the FIFO with no writer blocks inside open(), simulating a hung cloud file.
-		let err = read_off_thread(fifo.clone(), resolve(&fifo), false, 80).await.unwrap_err();
+		// Reading the FIFO while `StalledFifo` holds the write end open blocks inside `read()`.
+		let first = StalledFifo::new("stalled-1.pdf");
+		let err = read_off_thread(first.path.clone(), resolve(&first.path), false, 80).await.unwrap_err();
 		assert_eq!(err, READ_TIMED_OUT);
-		// Unblock the detached blocking reader so no OS thread stays parked after the test.
-		let unblock = fifo.clone();
-		let writer = std::thread::spawn(move || {
-			let _ = std::fs::OpenOptions::new().write(true).open(&unblock);
-		});
-		writer.join().unwrap();
+		drop(first);
 
 		// Reuse test_support::shared_pdf so CI never silently skips if pdfium is missing.
 		if let Some(pdf) = crate::test_support::shared_pdf() {
 			let good = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/two-lines.pdf");
 			// Warm up pdfium once before the concurrent timing window so cold library load cannot race it.
 			pdf.pdf_probe(&good).await.unwrap();
+			let second = StalledFifo::new("stalled-2.pdf");
 			let stalled = tasks::spawn("test-stalled", {
-				let (pdf, fifo) = (pdf.clone(), fifo.clone());
+				let (pdf, fifo) = (pdf.clone(), second.path.clone());
 				async move { pdf.run_doc_within(&fifo, false, 1_000, |_| Ok(())).await }
 			});
 			clock::sleep(40).await;
 			// Must succeed immediately even while `stalled` is blocked reading the FIFO.
 			clock::within(500, pdf.pdf_probe(&good)).await.expect("pdfium thread must not be blocked by a stalled read").unwrap();
 			assert_eq!(stalled.await.unwrap().unwrap_err(), READ_TIMED_OUT);
-			let unblock = fifo.clone();
-			let writer = std::thread::spawn(move || {
-				let _ = std::fs::OpenOptions::new().write(true).open(&unblock);
-			});
-			writer.join().unwrap();
+			drop(second);
 		}
-		let _ = std::fs::remove_dir_all(&root);
 	}
 }
