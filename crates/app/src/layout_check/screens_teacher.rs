@@ -116,10 +116,10 @@ fn rich_activity_snapshot(now: i64) -> ActivitySnapshot {
 			sample_action("act_3", now - 18 * MINUTE_MS, "Linking Lecture_08.pdf", "/space/files", Some("spc_prob"), Some(("file", "f_08"))),
 		],
 		talks: vec![
-			TalkSummary { id: "talk_work".into(), title: "Update Introduction to probability".into(), running: true, answered: false, failed: false },
-			TalkSummary { id: "talk_wait".into(), title: "Plan Spanish midterm review".into(), running: true, answered: false, failed: false },
-			TalkSummary { id: "talk_done".into(), title: "Check Linear algebra notes".into(), running: false, answered: true, failed: false },
-			TalkSummary { id: "talk_failed".into(), title: "Summarize lecture 9".into(), running: false, answered: false, failed: true },
+			TalkSummary { id: "talk_work".into(), title: "Update Introduction to probability".into(), running: true, answered: false, failed: false, in_terminal: false },
+			TalkSummary { id: "talk_wait".into(), title: "Plan Spanish midterm review".into(), running: true, answered: false, failed: false, in_terminal: false },
+			TalkSummary { id: "talk_done".into(), title: "Check Linear algebra notes".into(), running: false, answered: true, failed: false, in_terminal: false },
+			TalkSummary { id: "talk_failed".into(), title: "Summarize lecture 9".into(), running: false, answered: false, failed: true, in_terminal: false },
 		],
 		lessons: vec![ReadyLesson { id: "chat_a".into(), title: "Conditional probability".into() }],
 		waiting_talks: vec!["talk_wait".into()],
@@ -540,7 +540,7 @@ fn the_key_reads_needs_you_exactly_while_its_sheet_lists_a_row_that_needs_you() 
 	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Space { id: "spc_prob".into(), page: SpacePage::Progress }, cx)));
 	settle(&mut cx, window);
 	assert!(key_and_sheet_agree(&mut cx, window, "on a space's page with the chat waiting"), "the key does not read Needs you on another page while a chat waits");
-	let stopped = TalkSummary { id: "talk_wait".into(), title: "Plan Spanish midterm review".into(), running: false, answered: false, failed: false };
+	let stopped = TalkSummary { id: "talk_wait".into(), title: "Plan Spanish midterm review".into(), running: false, answered: false, failed: false, in_terminal: false };
 	cx.update(|cx| frame.update(cx, |frame, cx| frame.set_activity_fixture(ActivitySnapshot { talks: vec![stopped], ..ActivitySnapshot::default() }, Vec::new(), Vec::new(), Vec::new(), cx)));
 	settle(&mut cx, window);
 	assert!(!key_and_sheet_agree(&mut cx, window, "on a space's page after the chat stopped"), "the key still reads Needs you after the chat it left stopped");
@@ -574,7 +574,7 @@ fn an_asked_row_gives_way_to_try_again_or_to_its_chat_and_never_comes_back() {
 	}
 	{
 		let (mut cx, window, frame) = asked();
-		let talk = |id: &str, running: bool| ActivitySnapshot { talks: vec![TalkSummary { id: id.into(), title: ASKED.into(), running, answered: false, failed: false }], ..ActivitySnapshot::default() };
+		let talk = |id: &str, running: bool| ActivitySnapshot { talks: vec![TalkSummary { id: id.into(), title: ASKED.into(), running, answered: false, failed: false, in_terminal: false }], ..ActivitySnapshot::default() };
 		fixture(&mut cx, &frame, talk("talk_other", true), Vec::new());
 		settle(&mut cx, window);
 		assert!(shows(&mut cx, window, watched()), "a chat the ask did not make took the place of what was asked");
@@ -597,7 +597,7 @@ fn an_asked_row_gives_way_to_try_again_or_to_its_chat_and_never_comes_back() {
 fn a_chat_whose_turn_failed_needs_you_and_opens_from_the_sheet() {
 	let now = clock::now_ms();
 	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Home);
-	let failed = TalkSummary { id: "talk_failed".into(), title: "Summarize lecture 9".into(), running: false, answered: false, failed: true };
+	let failed = TalkSummary { id: "talk_failed".into(), title: "Summarize lecture 9".into(), running: false, answered: false, failed: true, in_terminal: false };
 	cx.update(|cx| frame.update(cx, |frame, cx| frame.set_activity_fixture(ActivitySnapshot { talks: vec![failed], ..ActivitySnapshot::default() }, Vec::new(), Vec::new(), Vec::new(), cx)));
 	settle(&mut cx, window);
 	assert!(shows(&mut cx, window, ElementId::Name("txt:nav:needs-you".into())), "the key does not read Needs you for a chat whose turn failed");

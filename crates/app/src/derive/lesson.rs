@@ -1,8 +1,17 @@
-//! The lesson's words: the wait's sentence, the verdict's word, the line naming the right choice
-//! and the line of what comes next. Pure.
+//! The lesson's words: the wait's sentence, the verdict's word, the line naming the right choice,
+//! the line of what comes next and the line naming a folder chat's folder. Pure.
+
+use std::path::Path;
 
 use gs_core::contracts::chat::ChatKind;
 use gs_core::session::turn_cause::TurnCause;
+
+/// "In the cse29 folder": the line under a chat begun in a terminal, naming its folder by its
+/// last name.
+pub(crate) fn folder_line(folder: &str) -> String {
+	let name = Path::new(folder).file_name().map_or_else(|| folder.into(), |name| name.to_string_lossy());
+	format!("In the {name} folder")
+}
 
 /// "Quigley is reading your answer.": the wait's one sentence, for why the teacher works.
 pub(crate) fn wait_sentence(teacher: &str, cause: TurnCause, has_steps: bool) -> String {
@@ -163,6 +172,12 @@ pub(crate) fn esc_target(waiting_question: bool, open_problem: bool, busy: bool)
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn a_folder_chat_names_its_folder_by_its_last_name() {
+		assert_eq!(folder_line("/Users/ada/code/cse29"), "In the cse29 folder");
+		assert_eq!(folder_line("/Users/ada/code/cse29/"), "In the cse29 folder");
+	}
 
 	#[test]
 	fn the_wait_says_what_the_teacher_does_in_its_name() {

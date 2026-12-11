@@ -29,6 +29,7 @@ use gs_services::graph::progress::progress_for;
 use gs_services::spaces::source_id_for;
 use gs_services::turns::lesson_events::{KeepGoing, keep_going};
 use gs_services::turns::review::{ReviewReply, answer_review, next_review};
+use gs_services::turns::learner_sent::SentFrom;
 use gs_services::turns::turn_work::lesson_work;
 use gs_services::turns::{answer_approval, every_turn_rules_for, TurnStartOutcome, handle_chat_input, is_turn_running};
 use gs_store::graph::Ledger;
@@ -67,7 +68,7 @@ impl Fixture {
 	/// His input. The teacher's turn for it works until `writes`, then plays `teacher`.
 	async fn send(&self, chat_id: &str, input: ChatInput, teacher: Vec<FakeStep>) {
 		self.agent.push([vec![FakeStep::Approval { tool: "Bash".to_owned(), input: json!({ "command": "ls" }) }], teacher].concat());
-		let reply = handle_chat_input(&self.app, chat_id, TurnInput::Chat(input)).await;
+		let reply = handle_chat_input(&self.app, chat_id, TurnInput::Chat(input), Some(SentFrom::Window)).await;
 		assert_eq!(reply, TurnStartOutcome::Accepted);
 	}
 

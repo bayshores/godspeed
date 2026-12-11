@@ -17,6 +17,7 @@ pub enum EventKind {
 	ChatsChanged,
 	SpacesChanged,
 	RecordChanged,
+	LearnerSent,
 	AgentAction,
 	RulesChanged,
 	MocksChanged,

@@ -46,6 +46,12 @@ impl ChatKind {
 	}
 }
 
+/// True for a list summary of a plain chat: a chat with no plan. One with a plan (a deadline's or
+/// a file's study chat) is a lesson.
+pub fn is_plain_chat(summary: &Json) -> bool {
+	!summary["hasPlan"].truthy() && ChatKind::of(summary) == ChatKind::Chat
+}
+
 /// Whether a session's teaching is saved to the graph: every teach lesson, and any chat that holds
 /// a plan or posed at least one non-errored check.
 pub fn extracts_facts(record: &Json) -> bool {
@@ -77,7 +83,21 @@ pub(crate) const HANDOFF_TEXT: &str = concat!(
 	"When it's genuinely reasoned out, call plan_init and present the plan; I'll accept it or ask for changes."
 );
 
-pub const CONCLUDE_ACK_TEXT: &str = "Problem concluded. The learner sees your verdict on a card under their answer, the model solution folded under *Show solution*; never say it shows anywhere else. Say your closing words about the learner's work if useful, then END YOUR TURN — no further tool calls. The next problem waits for the learner's explicit go-ahead (a *Next problem* message, or their own words asking for the next one). The one exception: when the learner asked for a different problem or part, that ask is the go-ahead, so pose it now. Between problems, answer their questions about the concluded one.";
+/// What a concluded problem's result says after where the learner sees it.
+macro_rules! after_conclude {
+	() => {
+		"Say your closing words about the learner's work if useful, then END YOUR TURN — no further tool calls. The next problem waits for the learner's explicit go-ahead (a *Next problem* message, or their own words asking for the next one). The one exception: when the learner asked for a different problem or part, that ask is the go-ahead, so pose it now. Between problems, answer their questions about the concluded one."
+	};
+}
+
+pub const CONCLUDE_ACK_TEXT: &str = concat!("Problem concluded. The learner sees your verdict on a card under their answer, the model solution folded under *Show solution*; never say it shows anywhere else. ", after_conclude!());
+
+/// A folder chat's, in place of CONCLUDE_ACK_TEXT: its learner may read it in their terminal, where
+/// the model solution prints in full.
+pub const FOLDER_CONCLUDE_ACK_TEXT: &str = concat!(
+	"Problem concluded. The learner sees your verdict under their answer, with the model solution: folded under *Show solution* in the app, printed in full in their terminal. ",
+	after_conclude!()
+);
 
 /// The study conclude's result when it finishes a topic, in place of CONCLUDE_ACK_TEXT, so the
 /// agent never gets "END YOUR TURN" and "call topic_done" in one text.

@@ -366,3 +366,55 @@ fn list_chats_combines_lessons_and_chats_and_excludes_archived_talk() {
 	assert!(fx.store.rename_chat("chat_talk", "No").is_err());
 	assert!(!fx.store.delete_chat("chat_talk"));
 }
+
+fn plain_chat(fx: &Fixture) -> String {
+	fx.store.create_chat("Loops", Some("study"), None, None, &[]).unwrap()["id"].str_or_empty().to_owned()
+}
+
+#[test]
+fn a_chat_takes_a_folder_once_and_nothing_else_of_it_changes() {
+	let fx = Fixture::new();
+	let id = plain_chat(&fx);
+	let mut expected = fx.store.get_chat(&id).unwrap();
+	expected.as_obj_mut().unwrap().insert("folder", "/code");
+	assert_eq!(fx.store.set_chat_folder(&id, "/code"), Ok(expected.clone()));
+	assert_eq!(fx.store.get_chat(&id), Some(expected), "only the folder changed, and it is saved");
+
+	// A refused pick writes nothing: the file keeps its bytes and its time.
+	let file = fx.file(&id);
+	let written = || (std::fs::read(&file).unwrap(), std::fs::metadata(&file).unwrap().modified().unwrap());
+	let before = written();
+	std::thread::sleep(std::time::Duration::from_millis(20));
+	assert_eq!(fx.store.set_chat_folder(&id, "/other"), Err(FolderRefused::Taken));
+	assert_eq!(written(), before);
+	assert_eq!(fx.store.set_chat_folder("chat_gone", "/code"), Err(FolderRefused::Gone));
+}
+
+#[test]
+fn of_two_picks_at_once_one_takes_the_chat_and_the_other_is_refused() {
+	let fx = Fixture::new();
+	let id = plain_chat(&fx);
+	let (store, chat) = (&fx.store, id.as_str());
+	let picks = std::thread::scope(|scope| ["/one", "/two"].map(|folder| scope.spawn(move || store.set_chat_folder(chat, folder))).map(|pick| pick.join().unwrap()));
+	let won: Vec<&Json> = picks.iter().filter_map(|pick| pick.as_ref().ok()).collect();
+	assert_eq!(won.len(), 1, "{picks:?}");
+	assert!(picks.contains(&Err(FolderRefused::Taken)), "{picks:?}");
+	assert_eq!(fx.store.get_chat(&id).unwrap()["folder"], won[0]["folder"], "the winner's folder is the one saved");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_pick_that_cannot_be_saved_says_so_and_leaves_the_chat_as_it_was() {
+	use std::os::unix::fs::PermissionsExt;
+	let fx = Fixture::new();
+	let id = plain_chat(&fx);
+	let before = fx.store.get_chat(&id);
+	// A chat is saved through a new file beside it, which a read-only folder refuses.
+	let folder = fx.file(&id).parent().unwrap().to_owned();
+	let mode = |mode| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
+	mode(0o555);
+	let refused = fx.store.set_chat_folder(&id, "/code");
+	mode(0o755);
+	assert!(matches!(refused, Err(FolderRefused::NotSaved(_))), "{refused:?}");
+	assert_eq!(fx.store.get_chat(&id), before);
+}

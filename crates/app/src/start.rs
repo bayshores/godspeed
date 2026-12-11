@@ -19,7 +19,13 @@ use crate::os::{log_file, shell_bridge};
 use crate::os::single_instance::{self, InstanceHandle};
 
 #[cfg(unix)]
-pub(crate) const USAGE: &str = "usage: godspeed-app [chat [new] | --self-test | --measure]";
+pub(crate) const USAGE: &str = "usage: godspeed chat [new]
+  chat       Shows the chat of the folder you are in, or begins one.
+  chat new   Begins another chat in this folder.
+  /test      In a chat, runs the open coding problem's test, then again at each save.
+  /open      In a chat, brings the godspeed window forward on it.
+  /answer    In a chat, answers the waiting question in the words you type after it.
+  ?          In a chat, says you don't know the answer to the waiting question.";
 #[cfg(not(unix))]
 pub(crate) const USAGE: &str = "usage: godspeed-app [--self-test | --measure]";
 
@@ -38,6 +44,9 @@ pub(crate) enum Run {
 	App(Mode),
 	#[cfg(unix)]
 	Chat { new: bool },
+	/// `godspeed help`: the usage, which names only what a learner types.
+	#[cfg(unix)]
+	Help,
 }
 
 /// What the command line asks for.
@@ -47,6 +56,7 @@ pub(crate) fn args(args: impl Iterator<Item = String>) -> Result<Run, String> {
 	match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
 		["chat"] => return Ok(Run::Chat { new: false }),
 		["chat", "new"] => return Ok(Run::Chat { new: true }),
+		["help"] => return Ok(Run::Help),
 		_ => {}
 	}
 	let mut mode = Mode::Shown;
@@ -366,6 +376,8 @@ mod tests {
 		let parse = |line: &[&str]| args(line.iter().map(|arg| (*arg).to_owned()));
 		assert_eq!(parse(&["chat"]), Ok(Run::Chat { new: false }));
 		assert_eq!(parse(&["chat", "new"]), Ok(Run::Chat { new: true }));
+		assert_eq!(parse(&["help"]), Ok(Run::Help));
+		assert!(USAGE.starts_with("usage: godspeed chat [new]\n") && !USAGE.contains("--"), "the usage never names the test runs: {USAGE}");
 		for refused in [&["chat", "--self-test"][..], &["--measure", "chat"], &["new"], &["chat", "old"], &["chat", "new", "new"]] {
 			assert_eq!(parse(refused), Err(USAGE.to_owned()), "{refused:?}");
 		}

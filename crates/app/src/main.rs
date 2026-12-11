@@ -303,6 +303,11 @@ fn main() -> ExitCode {
 		Ok(Run::App(mode)) => mode,
 		#[cfg(unix)]
 		Ok(Run::Chat { new }) => return terminal::client::run(new),
+		#[cfg(unix)]
+		Ok(Run::Help) => {
+			terminal::client::print(&format!("{}\n", start::USAGE));
+			return ExitCode::SUCCESS;
+		}
 		Err(usage) => {
 			os::log_file::attach_parent_console_if_available();
 			eprintln!("{usage}");

@@ -19,7 +19,7 @@ const ALLOWED_ANSWER_FNS = new Map<string, ReadonlySet<string>>([
 	["crates/app/src/pages/lesson_turns.rs", new Set(["submit_answer", "send_dont_know"])],
 	["crates/app/src/pages/lesson_input.rs", new Set(["send_skip_question"])],
 	["crates/app/src/records/lesson_panels.rs", new Set(["build_skip_input"])],
-	["crates/app/src/terminal/server.rs", new Set(["submit_answer"])],
+	["crates/app/src/terminal/server/typed.rs", new Set(["submit_answer"])],
 ]);
 
 /** Builder functions that construct `ChatInput::Answer` on behalf of the app. */

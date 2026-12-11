@@ -440,8 +440,8 @@ mod tests {
 		progress.insert(SharedString::from("spc_prob"), Read::Ready(prog));
 		progress.insert(SharedString::from("spc_os"), Read::Ready(SpaceProgress::default()));
 		let lessons = vec![
-			LessonSummary { id: "chat_sp".into(), title: "Bayes rule check".into(), space_id: Some("spc_prob".into()), updated_at: iso(now - HOUR_MS).into() },
-			LessonSummary { id: "chat_home".into(), title: "General study plan".into(), space_id: None, updated_at: iso(now - 2 * HOUR_MS).into() },
+			LessonSummary { id: "chat_sp".into(), title: "Bayes rule check".into(), space_id: Some("spc_prob".into()), updated_at: iso(now - HOUR_MS).into(), folder: None },
+			LessonSummary { id: "chat_home".into(), title: "General study plan".into(), space_id: None, updated_at: iso(now - 2 * HOUR_MS).into(), folder: None },
 		];
 		Snapshot {
 			spaces: Read::Ready(spaces),

@@ -198,8 +198,12 @@ impl Runtime {
 		let agent = self.agent();
 		let own_command = self.own_command().is_some();
 		let Some(env) = self.env() else {
-			// The fake agent is always ready.
-			let rows = checks_of(agent, own_command, self.needs_node()).iter().map(|check| row(*check, Outcome::Passed, None)).collect();
+			// The fake agent is ready, unless it was made signed out.
+			let outcome = |check: Check| match check {
+				Check::LoggedIn if self.fake_signed_out() => Outcome::Failed(Problem::SignedOut),
+				_ => Outcome::Passed,
+			};
+			let rows = checks_of(agent, own_command, self.needs_node()).iter().map(|check| row(*check, outcome(*check), None)).collect();
 			return AgentHealth { agent, own_command, rows, helper_missing: false };
 		};
 		// Resolve the login shell's PATH before the check timer starts, so a slow shell profile on

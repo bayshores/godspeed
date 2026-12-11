@@ -419,6 +419,7 @@ mod tests {
 	use gs_base::ids;
 	use gs_json::json;
 	use gs_services::turns::clear_turn_failure;
+	use gs_services::turns::learner_sent::SentFrom;
 
 	use super::*;
 	use crate::derive::lesson::Verdict;
@@ -537,7 +538,7 @@ mod tests {
 			let chat = app.stores.chats.create_chat("Limits", Some("study"), None, None, &[]).unwrap();
 			let chat_id = chat["id"].str_or_empty().to_owned();
 			let input = gs_core::messages::input_events::TurnInput::Chat(gs_core::messages::input_events::ChatInput::Text { text: "Check limits".to_owned(), attachments: None, about: None });
-			let reply = gs_services::turns::handle_chat_input(&app, &chat_id, input).await;
+			let reply = gs_services::turns::handle_chat_input(&app, &chat_id, input, Some(SentFrom::Window)).await;
 			assert_eq!(reply, gs_services::turns::TurnStartOutcome::Accepted);
 			for _ in 0..200 {
 				if !is_turn_running(&app, &chat_id) {
@@ -549,7 +550,7 @@ mod tests {
 			assert_eq!(loaded.record.as_ref().map(|r| r.title.as_ref()), Some("Limits"));
 			assert!(loaded.failure.is_some(), "failed turn should surface failure");
 			clear_turn_failure(&app, &chat_id);
-			let retry = gs_services::turns::handle_chat_input(&app, &chat_id, gs_core::messages::input_events::TurnInput::Chat(gs_core::messages::input_events::ChatInput::Continue)).await;
+			let retry = gs_services::turns::handle_chat_input(&app, &chat_id, gs_core::messages::input_events::TurnInput::Chat(gs_core::messages::input_events::ChatInput::Continue), Some(SentFrom::Window)).await;
 			assert_eq!(retry, gs_services::turns::TurnStartOutcome::Accepted);
 			for _ in 0..200 {
 				if !is_turn_running(&app, &chat_id) {
@@ -605,7 +606,7 @@ mod tests {
 			let chat = app.stores.chats.create_chat("Fractions", Some("study"), None, None, &[]).unwrap();
 			let chat_id = chat["id"].str_or_empty().to_owned();
 			let input = gs_core::messages::input_events::TurnInput::Chat(gs_core::messages::input_events::ChatInput::Text { text: "Help with x/2 = 5".to_owned(), attachments: None, about: None });
-			let reply = gs_services::turns::handle_chat_input(&app, &chat_id, input).await;
+			let reply = gs_services::turns::handle_chat_input(&app, &chat_id, input, Some(SentFrom::Window)).await;
 			assert_eq!(reply, gs_services::turns::TurnStartOutcome::Accepted);
 			for _ in 0..200 {
 				if !is_turn_running(&app, &chat_id) {

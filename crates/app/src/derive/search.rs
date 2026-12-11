@@ -16,6 +16,8 @@ pub(crate) struct LessonSummary {
 	pub(crate) title: SharedString,
 	pub(crate) space_id: Option<SharedString>,
 	pub(crate) updated_at: SharedString,
+	/// The folder a chat begun in a terminal works in.
+	pub(crate) folder: Option<SharedString>,
 }
 
 impl LessonSummary {
@@ -24,7 +26,8 @@ impl LessonSummary {
 		let title = summary["title"].as_str().unwrap_or("Untitled");
 		let space_id = summary["spaceId"].as_str().filter(|id| !id.is_empty()).map(SharedString::from);
 		let updated_at = summary["updatedAt"].as_str().or_else(|| summary["createdAt"].as_str()).unwrap_or_default();
-		Some(LessonSummary { id: id.to_owned().into(), title: title.to_owned().into(), space_id, updated_at: updated_at.to_owned().into() })
+		let folder = summary["folder"].as_str().filter(|folder| !folder.is_empty()).map(SharedString::from);
+		Some(LessonSummary { id: id.to_owned().into(), title: title.to_owned().into(), space_id, updated_at: updated_at.to_owned().into(), folder })
 	}
 }
 
@@ -156,7 +159,15 @@ mod tests {
 	use super::*;
 
 	fn sample(id: &str, title: &str, space: Option<&str>) -> LessonSummary {
-		LessonSummary { id: id.to_owned().into(), title: title.to_owned().into(), space_id: space.map(|s| s.to_owned().into()), updated_at: "2026-11-28T12:00:00Z".into() }
+		LessonSummary { id: id.to_owned().into(), title: title.to_owned().into(), space_id: space.map(|s| s.to_owned().into()), updated_at: "2026-11-28T12:00:00Z".into(), folder: None }
+	}
+
+	#[test]
+	fn a_chat_begun_in_a_terminal_carries_its_folder() {
+		let folder_chat = LessonSummary::from_summary(&json!({ "id": "c1", "title": "Pointers", "folder": "/code/cse29" })).map(|chat| chat.folder);
+		assert_eq!(folder_chat, Some(Some("/code/cse29".into())));
+		let window_chat = LessonSummary::from_summary(&json!({ "id": "c2", "title": "Bayes", "folder": "" })).map(|chat| chat.folder);
+		assert_eq!(window_chat, Some(None));
 	}
 
 	#[test]

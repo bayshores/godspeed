@@ -6,7 +6,6 @@
 //! `active_turns`. Sending the event only acknowledges.
 
 use std::future::Future;
-use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
@@ -27,7 +26,7 @@ use gs_core::session::turn_cause::{TurnCause, learner_asks, turn_cause};
 use gs_engine::turn::messages::{agent_model, agent_model_id};
 use gs_engine::turn::record::collect_tool_call_ids;
 use gs_engine::turn::events::AgentEvent;
-use gs_engine::turn::session_turn::{AskRule, SessionTurn, SessionTurnSpec, TextCheck};
+use gs_engine::turn::session_turn::{SessionTurn, SessionTurnSpec, TextCheck};
 use gs_engine::turn::ui_stream::{SettleError, TurnSpec, run_pi_turn};
 use gs_json::{Json, json};
 use parking_lot::Mutex;
@@ -36,7 +35,7 @@ use super::active_turns::{StartingTurn, begin_turn, finish_turn, finish_turn_log
 use super::approvals;
 use super::attachments::{AttachmentError, store_attachments};
 use super::compaction::{CompactionDeps, ensure_compacted, kick_compaction, summarize_at_tokens};
-use super::folder_chats::{changes_file_inside, chat_folder};
+use super::folder_chats::{chat_folder, free_changes};
 use super::homework::due_today_line_for;
 use super::lesson_problems::problems_view;
 use super::lesson_session::{SessionPlan, SessionPlanFacts, opener, settle_turn_session};
@@ -44,6 +43,7 @@ use super::lesson_setup::{LessonTurn, draws_figures, every_turn_rules_for, lesso
 use super::test_watch;
 use super::reply_nudges::{add_notes, reply_notes, take_notes};
 use super::review::askable;
+use super::learner_sent::{SentFrom, told_sent};
 use super::turn_service::{persist_turn, trigger_extraction};
 use super::turn_work;
 use crate::App;
@@ -75,6 +75,8 @@ pub enum TurnStartOutcome {
 	Accepted,
 	/// A turn already runs for this chat.
 	Busy,
+	/// The input was saved, but its turn did not start: sending it again would save it twice.
+	NotStarted,
 	/// Turned away with a sentence worded for the learner, such as a file that is not a PDF.
 	ForLearner(String),
 	/// Turned away or failed; the reason is for the log.
@@ -83,13 +85,16 @@ pub enum TurnStartOutcome {
 
 type StartFuture = Pin<Box<dyn Future<Output = TurnStartOutcome> + Send>>;
 
-/// The turn composition: one input event, its record appends, one agent turn in the background.
-/// Also the wake pipeline's entry (`TurnInput::Steers`). Runs on its own task once polled: a
-/// request whose client went away is dropped at its next await, and the learner's input must
-/// still be saved and its turn run.
-pub fn handle_chat_input(app: &Arc<App>, chat_id: &str, input: TurnInput) -> StartFuture {
+/// The turn composition: one input event, sent `from` the window or a terminal, its record appends,
+/// one agent turn in the background. Every view is told who sent it once it is saved. Also the wake
+/// pipeline's entry (`TurnInput::Steers`, sent from no view: its views heard of each steer as it
+/// was steered). Runs on its own task once polled: a request whose client went away is dropped at
+/// its next await, and the learner's input must still be saved and its turn run.
+pub fn handle_chat_input(app: &Arc<App>, chat_id: &str, input: TurnInput, from: Option<SentFrom>) -> StartFuture {
 	let (app, chat_id) = (app.clone(), chat_id.to_owned());
-	Box::pin(async move { gs_base::tasks::spawn("chat", async move { run(&app, &chat_id, input).await }).await.unwrap_or_else(failed) })
+	let saved = Arc::new(AtomicBool::new(false));
+	let saves = saved.clone();
+	Box::pin(async move { gs_base::tasks::spawn("chat", async move { run(&app, &chat_id, input, from, &saves).await }).await.unwrap_or_else(|err| task_failed(err, saved.load(Ordering::SeqCst))) })
 }
 
 fn input_files(input: &TurnInput) -> Option<&[ChatAttachment]> {
@@ -99,7 +104,8 @@ fn input_files(input: &TurnInput) -> Option<&[ChatAttachment]> {
 	}
 }
 
-async fn run(app: &Arc<App>, chat_id: &str, input: TurnInput) -> TurnStartOutcome {
+/// `saved` is set once the input is in the record, so a panic after that says so.
+async fn run(app: &Arc<App>, chat_id: &str, input: TurnInput, from: Option<SentFrom>, saved: &AtomicBool) -> TurnStartOutcome {
 	// An older build's Talk chat is kept as it was.
 	if chat_id == TALK_CHAT_ID {
 		return TurnStartOutcome::Refused(TALK_REPLACED.to_owned());
@@ -128,15 +134,16 @@ async fn run(app: &Arc<App>, chat_id: &str, input: TurnInput) -> TurnStartOutcom
 	// model). It runs before the appends and begin_turn, and the record is read again after it.
 	ensure_compacted(app, &compaction_deps(&effective), chat_id);
 
-	let landed = match write_ahead(app, chat_id, &input, &attachments) {
+	let landed = match write_ahead(app, chat_id, &input, &attachments, from) {
 		Ok(landed) => landed,
 		Err(outcome) => return outcome,
 	};
+	saved.store(true, Ordering::SeqCst);
 	match start_turn(app, chat_id, &input, &effective, landed) {
 		Ok(()) => TurnStartOutcome::Accepted,
 		Err(err) => {
 			eprintln!("[chat {chat_id}] turn failed to start: {err}");
-			TurnStartOutcome::Refused("Failed to start the turn".to_owned())
+			TurnStartOutcome::NotStarted
 		}
 	}
 }
@@ -145,6 +152,16 @@ async fn run(app: &Arc<App>, chat_id: &str, input: TurnInput) -> TurnStartOutcom
 fn failed(err: impl std::fmt::Display) -> TurnStartOutcome {
 	eprintln!("chat turn error: {err}");
 	TurnStartOutcome::Refused(err.to_string())
+}
+
+/// The turn's task ended without an outcome, as a panic does. Once the input was `saved`, the chat
+/// holds the learner's words.
+fn task_failed(err: impl std::fmt::Display, saved: bool) -> TurnStartOutcome {
+	if !saved {
+		return failed(err);
+	}
+	eprintln!("chat turn error once the input was saved: {err}");
+	TurnStartOutcome::NotStarted
 }
 
 /// The input as it landed: the record it was read from, its appends, the saved list, why it ran,
@@ -157,9 +174,10 @@ struct Landed {
 	starting: StartingTurn,
 }
 
-/// Turns the input into record appends and writes them ahead of the turn, under the chat's lock.
-/// Err is how the input ends without a turn (refusals, the deferred answer, a busy chat).
-fn write_ahead(app: &Arc<App>, chat_id: &str, input: &TurnInput, attachments: &[Json]) -> Result<Landed, TurnStartOutcome> {
+/// Turns the input into record appends and writes them ahead of the turn, under the chat's lock,
+/// then tells the views who sent it, before its turn starts. Err is how the input ends without a
+/// turn (refusals, the deferred answer, a busy chat).
+fn write_ahead(app: &Arc<App>, chat_id: &str, input: &TurnInput, attachments: &[Json], from: Option<SentFrom>) -> Result<Landed, TurnStartOutcome> {
 	let _guard = app.locks.lock(LockKey::Chat(chat_id));
 	let Some(record) = app.stores.chats.get_chat(chat_id) else { return Err(TurnStartOutcome::Refused(UNKNOWN_CHAT.to_owned())) };
 	let messages = record["messages"].as_arr().cloned().unwrap_or_default();
@@ -223,6 +241,9 @@ fn write_ahead(app: &Arc<App>, chat_id: &str, input: &TurnInput, attachments: &[
 			return Err(TurnStartOutcome::Refused(NOT_SAVED.to_owned()));
 		}
 		record_answer(app, &record, answer);
+		if let Some(from) = from {
+			told_sent(app, chat_id, from, &appends);
+		}
 		app.events.emit(EventKind::RecordChanged, json!({ "chatId": chat_id }));
 		return Err(TurnStartOutcome::Accepted);
 	}
@@ -240,6 +261,9 @@ fn write_ahead(app: &Arc<App>, chat_id: &str, input: &TurnInput, attachments: &[
 		turn_started(app, chat_id);
 		drop(starting);
 		return Err(TurnStartOutcome::Refused(NOT_SAVED.to_owned()));
+	}
+	if let Some(from) = from {
+		told_sent(app, chat_id, from, &appends);
 	}
 	turn_started(app, chat_id);
 	if let TurnInput::Chat(ChatInput::Answer { answer, .. }) = input {
@@ -260,20 +284,6 @@ fn cites_check(app: &Arc<App>, chat_id: &str) -> TextCheck {
 		let checked = check_cites(&app, text);
 		add_notes(&app, &chat_id, [mark_notes(&checked)]);
 		checked.text
-	})
-}
-
-/// The ask rule of a chat that works in the learner's `folder` (`works_in`: its real place): it
-/// changes files inside it without asking. A watch of a problem's test there ends before the
-/// change is made, which no other hearing of the change is sure to be.
-fn free_changes(app: &Arc<App>, chat_id: &str, folder: PathBuf, works_in: PathBuf) -> AskRule {
-	let (app, chat_id) = (Arc::downgrade(app), chat_id.to_owned());
-	Arc::new(move |ask| {
-		let free = changes_file_inside(ask, &folder);
-		if free && let Some(app) = app.upgrade() {
-			test_watch::teacher_may_change_files(&app, &chat_id, &works_in);
-		}
-		free
 	})
 }
 
@@ -542,15 +552,21 @@ mod tests {
 		app.stores.chats.get_chat(chat_id).is_some_and(|record| stringify(&record["messages"]).contains(text))
 	}
 
+	#[test]
+	fn a_turn_whose_task_broke_off_once_the_input_was_saved_says_it_is_saved() {
+		assert_eq!(task_failed("the turn panicked", true), TurnStartOutcome::NotStarted, "sending it again would save it twice");
+		assert_eq!(task_failed("the turn panicked", false), TurnStartOutcome::Refused("the turn panicked".to_owned()));
+	}
+
 	#[tokio::test(flavor = "multi_thread")]
 	async fn only_a_refusal_worded_for_the_learner_gives_its_sentence() {
 		let root = scratch_dir("chat-refusal");
 		let app = test_app(&root);
 		let chat_id = lesson(&app);
 		let file = ChatAttachment { name: "b.pdf".to_owned(), mime_type: "application/pdf".to_owned(), data: String::new() };
-		let bad_file = handle_chat_input(&app, &chat_id, TurnInput::Chat(ChatInput::Text { text: "Look".to_owned(), attachments: Some(vec![file]), about: None })).await;
+		let bad_file = handle_chat_input(&app, &chat_id, TurnInput::Chat(ChatInput::Text { text: "Look".to_owned(), attachments: Some(vec![file]), about: None }), Some(SentFrom::Window)).await;
 		assert_eq!(bad_file, TurnStartOutcome::ForLearner("b.pdf is not a PDF.".to_owned()));
-		let unknown = handle_chat_input(&app, "no-such-chat", text("Hi")).await;
+		let unknown = handle_chat_input(&app, "no-such-chat", text("Hi"), Some(SentFrom::Window)).await;
 		assert_eq!(unknown, TurnStartOutcome::Refused(UNKNOWN_CHAT.to_owned()));
 	}
 
@@ -580,7 +596,7 @@ mod tests {
 		// The record stays readable, but nothing new can be written beside it.
 		let set_mode = |mode| std::fs::set_permissions(&app.paths.chats, std::fs::Permissions::from_mode(mode)).unwrap();
 		set_mode(0o555);
-		let written = write_ahead(&app, &chat_id, &text("What is a set?"), &[]).err();
+		let written = write_ahead(&app, &chat_id, &text("What is a set?"), &[], None).err();
 		set_mode(0o755);
 		assert_eq!(written, Some(TurnStartOutcome::Refused(NOT_SAVED.to_owned())));
 		let turn_events: Vec<EventKind> = std::iter::from_fn(|| events.try_recv().ok()).map(|e| e.kind).filter(|kind| matches!(kind, EventKind::TurnStarted | EventKind::TurnSettled)).collect();
@@ -604,9 +620,9 @@ mod tests {
 			problems.mark_done("2b");
 			let chat_id = chat["id"].str_or_empty().to_owned();
 			let pick = |number: &str| TurnInput::Chat(ChatInput::Open { number: number.to_owned() });
-			let refused = write_ahead(&app, &chat_id, &pick("7"), &[]).err();
+			let refused = write_ahead(&app, &chat_id, &pick("7"), &[], None).err();
 			assert_eq!(refused, Some(TurnStartOutcome::Refused("no problem numbered 7".to_owned())));
-			let opened = write_ahead(&app, &chat_id, &pick("2b"), &[]).err();
+			let opened = write_ahead(&app, &chat_id, &pick("2b"), &[], None).err();
 			assert_eq!(opened, None, "a done one opens again");
 			assert_eq!(custom_types(&app, &chat_id).last().map(String::as_str), Some("practice-next"), "{:?}", chat["kind"]);
 		}
@@ -636,13 +652,13 @@ mod tests {
 		let root = scratch_dir("chat-app-note");
 		let app = test_app(&root);
 		let typed = resumed_lesson(&app, Vec::new());
-		assert!(write_ahead(&app, &typed, &text("Where were we?"), &[]).is_ok());
+		assert!(write_ahead(&app, &typed, &text("Where were we?"), &[], None).is_ok());
 		assert_eq!(custom_types(&app, &typed)[3..], ["today-context", "app-note", "user"]);
 
 		let quiz = json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "q1", "name": "quiz", "arguments": {} }], "stopReason": "toolUse", "timestamp": clock::now_ms() });
 		let answered = resumed_lesson(&app, vec![quiz]);
 		let answer = TurnInput::Chat(ChatInput::Answer { tool_call_id: "q1".to_owned(), answer: json!({ "kind": "quiz", "dontKnow": true }), attachments: None });
-		assert!(write_ahead(&app, &answered, &answer, &[]).is_ok());
+		assert!(write_ahead(&app, &answered, &answer, &[], None).is_ok());
 		let types = custom_types(&app, &answered);
 		assert_eq!(types[types.len() - 2..], ["toolResult", "app-note"]);
 		let record = app.stores.chats.get_chat(&answered).unwrap();
@@ -656,7 +672,7 @@ mod tests {
 		let quiz = json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "q1", "name": "quiz", "arguments": {} }], "stopReason": "toolUse", "timestamp": clock::now_ms() });
 		let chat_id = resumed_lesson(&app, vec![quiz]);
 		let skip = TurnInput::Chat(ChatInput::Answer { tool_call_id: "q1".to_owned(), answer: json!({ "kind": "quiz", "dismissed": true }), attachments: None });
-		let accepted = write_ahead(&app, &chat_id, &skip, &[]).expect("a skip is owed a reaction like any answer");
+		let accepted = write_ahead(&app, &chat_id, &skip, &[], None).expect("a skip is owed a reaction like any answer");
 		assert!(is_turn_running(&app, &chat_id));
 		drop(accepted);
 		let record = app.stores.chats.get_chat(&chat_id).unwrap();
@@ -666,15 +682,38 @@ mod tests {
 	}
 
 	#[test]
+	fn the_views_hear_who_sent_an_input_once_it_is_saved_and_before_its_turn() {
+		let root = scratch_dir("chat-sent-from");
+		let app = test_app(&root);
+		let both = json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "q1", "name": "quiz", "arguments": {} }, { "type": "toolCall", "id": "q2", "name": "quiz", "arguments": {} }], "stopReason": "toolUse", "timestamp": clock::now_ms() });
+		let chat_id = resumed_lesson(&app, vec![both]);
+		let mut events = app.events.subscribe();
+		let mut told = || std::iter::from_fn(|| events.try_recv().ok()).filter(|e| matches!(e.kind, EventKind::LearnerSent | EventKind::TurnStarted)).map(|e| (e.kind, SentFrom::of(&e.payload), e.payload["messages"].items().iter().filter_map(|m| m["toolCallId"].as_str().map(str::to_owned)).collect::<Vec<_>>())).collect::<Vec<_>>();
+		let answer = |id: &str| TurnInput::Chat(ChatInput::Answer { tool_call_id: id.to_owned(), answer: json!({ "kind": "quiz", "dontKnow": true }), attachments: None });
+		let terminal = SentFrom::Terminal(7);
+
+		// An answer that leaves its sibling waiting starts no turn, and is still told.
+		assert!(write_ahead(&app, &chat_id, &answer("q1"), &[], Some(terminal)).is_err());
+		assert_eq!(told(), [(EventKind::LearnerSent, Some(terminal), vec!["q1".to_owned()])]);
+		let accepted = write_ahead(&app, &chat_id, &answer("q2"), &[], Some(SentFrom::Window)).expect("the last answer starts the turn");
+		assert_eq!(told(), [(EventKind::LearnerSent, Some(SentFrom::Window), vec!["q2".to_owned()]), (EventKind::TurnStarted, None, Vec::new())], "before the turn it begins");
+
+		// A message turned away (a turn runs) is told to no view.
+		assert!(write_ahead(&app, &chat_id, &text("And sets?"), &[], Some(terminal)).is_err());
+		assert!(told().is_empty());
+		drop(accepted);
+	}
+
+	#[test]
 	fn the_app_note_waits_for_the_last_answer_of_a_call_batch() {
 		let root = scratch_dir("chat-app-note-batch");
 		let app = test_app(&root);
 		let both = json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "q1", "name": "quiz", "arguments": {} }, { "type": "toolCall", "id": "q2", "name": "quiz", "arguments": {} }], "stopReason": "toolUse", "timestamp": clock::now_ms() });
 		let chat_id = resumed_lesson(&app, vec![both]);
 		let answer = |id: &str| TurnInput::Chat(ChatInput::Answer { tool_call_id: id.to_owned(), answer: json!({ "kind": "quiz", "dontKnow": true }), attachments: None });
-		assert!(write_ahead(&app, &chat_id, &answer("q1"), &[]).is_err(), "q2 still waits: no turn");
+		assert!(write_ahead(&app, &chat_id, &answer("q1"), &[], None).is_err(), "q2 still waits: no turn");
 		assert_eq!(custom_types(&app, &chat_id)[3..], ["assistant", "toolResult"]);
-		assert!(write_ahead(&app, &chat_id, &answer("q2"), &[]).is_ok());
+		assert!(write_ahead(&app, &chat_id, &answer("q2"), &[], None).is_ok());
 		assert_eq!(custom_types(&app, &chat_id)[3..], ["assistant", "toolResult", "toolResult", "app-note"]);
 	}
 
@@ -686,7 +725,7 @@ mod tests {
 		let mut events = app.events.subscribe();
 		// The turn is held up after its input is saved, before its handle is registered.
 		let held = app.jobs.wake.lock();
-		let request = gs_base::tasks::spawn("test", handle_chat_input(&app, &chat_id, text("What is a set?")));
+		let request = gs_base::tasks::spawn("test", handle_chat_input(&app, &chat_id, text("What is a set?"), None));
 		std::thread::sleep(std::time::Duration::from_millis(200));
 		assert!(std::iter::from_fn(|| events.try_recv().ok()).any(|e| e.kind == EventKind::TurnStarted));
 		assert!(saved(&app, &chat_id, "What is a set?"));
@@ -729,7 +768,7 @@ mod tests {
 		)
 		.unwrap();
 		let steer = json!({ "id": "steer_job_1", "role": "custom", "customType": "subagent-steer", "content": "PDF brief ready.", "timestamp": 3 });
-		assert_eq!(handle_chat_input(&app, &chat_id, TurnInput::Steers(vec![steer])).await, TurnStartOutcome::Accepted);
+		assert_eq!(handle_chat_input(&app, &chat_id, TurnInput::Steers(vec![steer]), None).await, TurnStartOutcome::Accepted);
 		for _ in 0..100 {
 			if !is_turn_running(&app, &chat_id) {
 				break;
@@ -773,7 +812,7 @@ mod tests {
 			use_runtime(&app, agent.runtime());
 			let id = lesson(&app);
 			app.stores.chats.save_messages(&id, &existing).unwrap();
-			assert_eq!(handle_chat_input(&app, &id, input).await, TurnStartOutcome::Accepted, "{label}");
+			assert_eq!(handle_chat_input(&app, &id, input, None).await, TurnStartOutcome::Accepted, "{label}");
 			let mut approval_id = None;
 			for _ in 0..100 {
 				if let Some(work) = turn_work::lesson_work(&app, &id)
@@ -922,7 +961,7 @@ mod tests {
 		app.stores.chats.set_agent_session(&chat_poison, &json!({ "agent": "claude", "id": "sess-poison", "promptHash": "hash1", "seen": "m_p" })).unwrap();
 		let seed_agent = FakeAgent::new(vec![vec![FakeStep::Text("seed".into())]]);
 		agents::use_runtime(&app, seed_agent.runtime());
-		let _ = handle_chat_input(&app, &chat_poison, text("seed")).await;
+		let _ = handle_chat_input(&app, &chat_poison, text("seed"), None).await;
 		let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
 		while is_turn_running(&app, &chat_poison) && std::time::Instant::now() < deadline {
 			clock::sleep(10).await;
@@ -985,7 +1024,7 @@ mod tests {
 		guard.mark_started();
 
 		let user_steer = new_user_steer("wait up", "steer_u1");
-		assert!(steer_live_chat(&app, &chat_id, user_steer.clone()));
+		assert!(steer_live_chat(&app, &chat_id, user_steer.clone(), SentFrom::Window));
 		let job = app
 			.stores
 			.jobs

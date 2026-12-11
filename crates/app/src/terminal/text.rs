@@ -2,25 +2,38 @@
 //! problem and the permission cards. Also what a line typed under a question is: its answer, or a
 //! message to the teacher.
 
-use gs_core::session::problem_testing::{ProblemTest, TestEnd, TestRun};
+use gpui_kit::SharedString;
+use gs_core::session::problem_testing::{RUN_BEGAN, TestRun};
+use gs_core::session::turn_cause::DONT_KNOW;
 use gs_json::Json;
+use gs_services::turns::learner_sent::SentFrom;
 
+use crate::derive::learner_files::LearnerFile;
 use crate::derive::lesson::Verdict;
+use crate::derive::progress::join_and;
+use crate::derive::settings_agent::{AgentHealthSummary, SetupFix};
+use crate::derive::test_runs::printed_end;
 use crate::records::lesson::{PendingQuestion, QuestionKind};
 use crate::records::lesson_approvals::{ApprovalItem, ApprovalKind};
-use crate::records::lesson_items::{ConcludedRecord, RecordItem};
+use crate::records::lesson_items::{AnsweredRecord, ConcludedRecord, RecordItem};
 use crate::records::lesson_questions::{build_choice_answer, build_code_answer, build_dont_know_answer, build_written_answer, right_answer_text};
 use crate::records::lesson_sheets::{OpenProblem, problem_title};
 
-/// Printed in place of a drawing, a demo or a printed page.
-const FIGURE: &str = "A figure. It shows in this chat in godspeed.";
+/// The line that brings the window forward on the chat, where a figure shows.
+const OPEN_KEY: &str = "/open";
 /// The line that answers a question with "I don't know".
 const DONT_KNOW_KEY: &str = "?";
 /// What a line begins with to be the question's answer and not a message.
 const ANSWER_KEY: &str = "/answer";
 const ALLOW: &str = "Allow it? Type y or n.";
+/// A plan card's, in the word of the window's key.
+const APPROVE: &str = "Approve it? Type y or n.";
 /// The line that runs the open problem's test.
 const TEST_KEY: &str = "/test";
+/// Under a line that did not go: an empty Enter sends it again.
+pub(super) const SEND_AGAIN: &str = "Press Enter here to send it again.";
+/// Under a line the chat saved whose reply did not start: an empty Enter asks for the reply again.
+pub(super) const TRY_AGAIN: &str = "Press Enter here to try again.";
 
 /// What the terminal prints for `item`. None for what it leaves out: the learner's own words,
 /// answered questions (their verdict prints when the answer is sent) and thinking.
@@ -28,16 +41,89 @@ pub(super) fn item_text(item: &RecordItem) -> Option<String> {
 	let text = match item {
 		RecordItem::Teacher(text) | RecordItem::Lead(text) | RecordItem::Aside(text) => text.to_string(),
 		RecordItem::Concluded(done) => concluded_text(done),
-		RecordItem::Figure(_) | RecordItem::Visual(_) | RecordItem::Demo(_) => FIGURE.to_owned(),
+		RecordItem::Figure(_) | RecordItem::Visual(_) | RecordItem::Demo(_) => figure_text(),
 		RecordItem::Answered(_) | RecordItem::Learner(..) | RecordItem::Thinking { .. } => return None,
 	};
 	// The terminal ends the paragraph: the item's own last line breaks would add a second blank line.
 	Some(text.trim_end().to_owned())
 }
 
+/// What the terminal says, in place of sending, when the teacher cannot take a message: the Ask
+/// box's own sentence, where to fix it, and that the line waits for an empty Enter. None when the
+/// teacher can take it, which is also while a check runs, as in the Ask box.
+pub(super) fn not_ready_text(health: &AgentHealthSummary) -> Option<String> {
+	// A summary that cannot be asked always has a title: it comes with the failed check.
+	let (false, Some(title)) = (health.askable, &health.title) else { return None };
+	let fix = match health.fix {
+		Some(SetupFix::SignIn) => "Open godspeed to sign in.",
+		_ => "Open godspeed to set it up.",
+	};
+	Some(format!("{title}\n{fix}\nThen press Enter here to send it."))
+}
+
+/// Where the learner sent an input this terminal did not send.
+fn sent_where(from: SentFrom) -> &'static str {
+	match from {
+		SentFrom::Window => "godspeed",
+		SentFrom::Terminal(_) => "another terminal",
+	}
+}
+
+/// A message the learner sent in the window or in another terminal, which this terminal shows
+/// before its reply: its words, then a line that names the files sent with it.
+pub(super) fn sent_text(from: SentFrom, words: &str, files: &[LearnerFile]) -> String {
+	let pictures = files.iter().filter(|file| matches!(file, LearnerFile::Picture(_))).count();
+	let mut named: Vec<SharedString> = files
+		.iter()
+		.filter_map(|file| match file {
+			LearnerFile::Pdf { name, .. } => Some(name.clone()),
+			LearnerFile::Picture(_) => None,
+		})
+		.collect();
+	named.extend(match pictures {
+		0 => None,
+		1 => Some("a picture".into()),
+		many => Some(format!("{many} pictures").into()),
+	});
+	let place = sent_where(from);
+	match (words.trim(), (!named.is_empty()).then(|| join_and(&named))) {
+		(words, None) => format!("You, in {place}: {words}"),
+		("", Some(files)) => format!("You, in {place}, sent {files}."),
+		(words, Some(files)) => format!("You, in {place}: {words}\nSent with {files}."),
+	}
+}
+
+/// A question answered in the window or in another terminal: the answer as the window shows it, a
+/// pick with its number, then the verdict as this terminal words its own. `answer` is what was
+/// sent, `answered` the record's item for it.
+pub(super) fn answered_text(from: SentFrom, answer: &Json, answered: &AnsweredRecord) -> String {
+	let picks: Vec<String> = answer["answers"]
+		.items()
+		.iter()
+		.map(|pick| match pick["index"].as_i64() {
+			Some(number) => format!("{number}. {}", pick["label"].str_or_empty()),
+			None => pick["label"].str_or_empty().to_owned(),
+		})
+		.collect();
+	let given = if answered.dont_know {
+		DONT_KNOW.to_owned()
+	} else if picks.is_empty() {
+		answered.given_text.as_deref().unwrap_or_default().to_owned()
+	} else {
+		picks.join(", ")
+	};
+	let verdict = answered.verdict.map(|verdict| format!("\n{}", verdict_text(verdict, answered.right_text.as_deref())));
+	format!("You answered in {}: {given}{}", sent_where(from), verdict.unwrap_or_default())
+}
+
 /// True for the words a running turn already streamed to the terminal.
 pub(super) fn is_streamed(item: &RecordItem) -> bool {
 	matches!(item, RecordItem::Teacher(_))
+}
+
+/// Printed in place of a drawing, a demo or a printed page.
+fn figure_text() -> String {
+	format!("A figure. Type {OPEN_KEY} to see it.")
 }
 
 fn concluded_text(done: &ConcludedRecord) -> String {
@@ -50,16 +136,16 @@ fn concluded_text(done: &ConcludedRecord) -> String {
 }
 
 /// The open problem: its name, its statement, any choices it offers and its test.
-pub(super) fn problem_text(problem: &OpenProblem, test: Option<&ProblemTest>) -> String {
+pub(super) fn problem_text(problem: &OpenProblem) -> String {
 	let mut lines = vec![problem.number.as_ref().map_or_else(|| "Problem".to_owned(), |number| problem_title(number))];
 	lines.push(problem.statement.to_string());
 	if let Some(choices) = &problem.choices {
 		lines.extend(numbered(choices.labels.iter().map(ToString::to_string)));
 	}
 	if problem.piece.is_some() || problem.figure.is_some() {
-		lines.push(FIGURE.to_owned());
+		lines.push(figure_text());
 	}
-	if let Some(test) = test {
+	if let Some(test) = &problem.test {
 		lines.push(format!("\nTest: {}\nType {TEST_KEY} to run it. After that, each save of {} runs it.", test.command, test.file));
 	}
 	lines.join("\n")
@@ -70,20 +156,41 @@ pub(super) fn asks_for_test(words: &str) -> bool {
 	words == TEST_KEY
 }
 
-/// A run of the test as it begins (None), or how it ended with the last lines it printed.
-pub(super) fn test_run_text(run: Option<&TestRun>) -> String {
-	let Some(run) = run else { return "  Running the test.".to_owned() };
-	let seconds = format!("{}.{} s", run.ms / 1000, run.ms % 1000 / 100);
-	let mut lines = vec![match run.end {
-		TestEnd::Passed => format!("  Test passed ({seconds})."),
-		TestEnd::Failed => format!("  Test failed ({seconds})."),
-		TestEnd::TimedOut => format!("  Test stopped after {} s.", run.ms / 1000),
-	}];
-	let (left_out, printed) = run.shown();
-	if left_out {
-		lines.push("    ...".to_owned());
+/// True when `words` is the line that brings the window forward on the chat.
+pub(super) fn asks_to_open(words: &str) -> bool {
+	words == OPEN_KEY
+}
+
+/// The terminal's first line on a chat, with the chat's `title` and its space's name and how many
+/// Quick check questions are due there: "Back in "Pointers" with Quigley, in CSE 29.", or for a
+/// chat not begun yet "A new chat with Quigley, in CSE 29.".
+pub(super) fn opening_text(teacher: &str, title: Option<&str>, space: Option<(&str, usize)>) -> String {
+	let who = match title {
+		Some(title) => format!("Back in \"{title}\" with {teacher}"),
+		None => format!("A new chat with {teacher}"),
+	};
+	match space {
+		Some((name, due)) => [Some(format!("{who}, in {name}.")), due_text(due, name)].into_iter().flatten().collect::<Vec<_>>().join("\n"),
+		None if title.is_some() => format!("{who}."),
+		None => format!("{who} in this folder."),
 	}
-	lines.extend(printed.lines().map(|line| format!("    {line}")));
+}
+
+/// "3 Quick check questions are due in CSE 29.", none while none is.
+pub(super) fn due_text(due: usize, space: &str) -> Option<String> {
+	match due {
+		0 => None,
+		1 => Some(format!("1 Quick check question is due in {space}.")),
+		due => Some(format!("{due} Quick check questions are due in {space}.")),
+	}
+}
+
+/// A run of the test as it begins (None), or how it ended with the last lines it printed, in the
+/// words the window shows too.
+pub(super) fn test_run_text(run: Option<&TestRun>) -> String {
+	let Some(run) = run else { return format!("  {RUN_BEGAN}") };
+	let mut lines = vec![format!("  {}", run.ended_words())];
+	lines.extend(printed_end(run).iter().flat_map(|printed| printed.lines()).map(|line| format!("    {line}")));
 	lines.join("\n")
 }
 
@@ -157,7 +264,7 @@ pub(super) fn typed_under(question: &PendingQuestion, line: &str, read_file: imp
 	// The window's "I don't know" key, on every question it is on there.
 	if words == DONT_KNOW_KEY {
 		let (answer, verdict) = build_dont_know_answer(question);
-		return Typed::Answer(answer, verdict.map(|verdict| verdict_text(verdict, question)));
+		return Typed::Answer(answer, verdict.map(|verdict| verdict_text(verdict, right_answer(question).as_deref())));
 	}
 	let refused = || Typed::Refused(how_to_answer(question));
 	match &question.kind {
@@ -170,7 +277,7 @@ pub(super) fn typed_under(question: &PendingQuestion, line: &str, read_file: imp
 				None => return Typed::Message,
 			};
 			let (answer, verdict) = build_choice_answer(question, &picked, false, None, "", other);
-			Typed::Answer(answer, verdict.map(|verdict| verdict_text(verdict, question)))
+			Typed::Answer(answer, verdict.map(|verdict| verdict_text(verdict, right_answer(question).as_deref())))
 		}
 		QuestionKind::Written(_) if marked && !words.is_empty() => Typed::Answer(build_written_answer(question, words, false), None),
 		QuestionKind::Code(_) if marked && !words.is_empty() => match read_file(words).filter(|code| !code.trim().is_empty()) {
@@ -201,22 +308,27 @@ fn picked_options(line: &str, options: usize) -> Option<Vec<usize>> {
 	(!picked.is_empty()).then_some(picked)
 }
 
-/// A graded choice's verdict in the app's own words, with the right answer after any other
+/// A graded choice's verdict in the app's own words, with the `right` answer after any other
 /// verdict than "Right".
-fn verdict_text(verdict: Verdict, question: &PendingQuestion) -> String {
-	match right_answer_text(question.choices(), question.right_indices()).filter(|_| verdict != Verdict::Right) {
+fn verdict_text(verdict: Verdict, right: Option<&str>) -> String {
+	match right.filter(|_| verdict != Verdict::Right) {
 		Some(right) => format!("{}. The answer: {right}", verdict.word()),
 		None => format!("{}.", verdict.word()),
 	}
 }
 
+fn right_answer(question: &PendingQuestion) -> Option<SharedString> {
+	right_answer_text(question.choices(), question.right_indices())
+}
+
 /// A permission card: what the teacher wants to do, on what, and how to answer.
 pub(super) fn approval_text(approval: &ApprovalItem) -> String {
 	let mut lines = Vec::new();
-	match &approval.kind {
+	let ask = match &approval.kind {
 		ApprovalKind::Permission { subject } => {
 			lines.push(approval.text.to_string());
 			lines.extend(subject.as_ref().map(|subject| indented(&subject.text)));
+			ALLOW
 		}
 		ApprovalKind::Plan { title, summary, weight_label, items, .. } => {
 			lines.push(title.to_string());
@@ -226,9 +338,10 @@ pub(super) fn approval_text(approval: &ApprovalItem) -> String {
 				None => format!("  {}", item.label),
 			}));
 			lines.extend(weight_label.as_ref().map(ToString::to_string));
+			APPROVE
 		}
-	}
-	lines.push(ALLOW.to_owned());
+	};
+	lines.push(ask.to_owned());
 	lines.join("\n")
 }
 
@@ -258,9 +371,13 @@ pub(super) fn stream_step(shown: &str, full: &str) -> String {
 mod tests {
 	use gs_core::session::approval_card::approval_card;
 	use gs_core::session::practice_outcomes::Outcome;
+	use gs_core::session::problem_testing::{ProblemTest, TestEnd};
+	use gs_services::turns::test_watch::TestShown;
+	use std::sync::Arc;
 	use gs_json::json;
 
 	use super::*;
+	use crate::derive::test_runs::TestWords;
 	use crate::records::lesson_approvals::parse_approval;
 	use crate::records::lesson_questions::build_pending_question;
 
@@ -281,10 +398,11 @@ mod tests {
 
 	#[test]
 	fn a_problem_prints_its_test_under_its_statement() {
-		let problem = OpenProblem { tool_call_id: "p1".into(), number: None, statement: "Write two_sum in two_sum.py.".into(), part: None, piece: None, choices: None, figure: None, sent_after_open: false };
-		assert_eq!(problem_text(&problem, None), "Problem\nWrite two_sum in two_sum.py.");
+		let problem = OpenProblem { tool_call_id: "p1".into(), number: None, statement: "Write two_sum in two_sum.py.".into(), part: None, piece: None, choices: None, figure: None, sent_after_open: false, test: None };
+		assert_eq!(problem_text(&problem), "Problem\nWrite two_sum in two_sum.py.");
 		let test = ProblemTest { file: "two_sum.py".to_owned(), command: "python3 test_two_sum.py".to_owned() };
-		assert_eq!(problem_text(&problem, Some(&test)), "Problem\nWrite two_sum in two_sum.py.\n\nTest: python3 test_two_sum.py\nType /test to run it. After that, each save of two_sum.py runs it.");
+		let problem = OpenProblem { test: Some(TestWords::of(&TestShown { test, running: false, latest: None })), ..problem };
+		assert_eq!(problem_text(&problem), "Problem\nWrite two_sum in two_sum.py.\n\nTest: python3 test_two_sum.py\nType /test to run it. After that, each save of two_sum.py runs it.");
 		assert!(asks_for_test("/test") && !asks_for_test("/test now") && !asks_for_test("test"));
 	}
 
@@ -302,6 +420,18 @@ mod tests {
 		assert!(wide.starts_with("  Test failed (0.1 s).\n    ...\n    xxx") && wide.len() < 5000, "one over-long line prints its end: {} bytes", wide.len());
 		assert_eq!(unwatched_text("Quigley"), "  Quigley may have changed files here. Type /test to run the test again.");
 		assert_eq!(unseen_saves_text(), "  Saves are not seen in this folder, so type /test for each run.");
+	}
+
+	#[test]
+	fn the_opening_names_the_chat_its_space_and_what_is_due_there() {
+		assert_eq!(opening_text("Quigley", Some("Pointers"), Some(("CSE 29", 0))), "Back in \"Pointers\" with Quigley, in CSE 29.");
+		assert_eq!(opening_text("Quigley", Some("Pointers"), None), "Back in \"Pointers\" with Quigley.");
+		assert_eq!(opening_text("Quigley", None, Some(("CSE 29", 3))), "A new chat with Quigley, in CSE 29.\n3 Quick check questions are due in CSE 29.");
+		assert_eq!(opening_text("Quigley", None, None), "A new chat with Quigley in this folder.");
+		assert_eq!(due_text(1, "CSE 29").as_deref(), Some("1 Quick check question is due in CSE 29."));
+		assert_eq!(due_text(0, "CSE 29"), None);
+		assert!(asks_to_open("/open") && !asks_to_open("/open it") && !asks_to_open("open"));
+		assert_eq!(figure_text(), "A figure. Type /open to see it.");
 	}
 
 	#[test]
@@ -397,6 +527,45 @@ mod tests {
 		let approval = parse_approval(&card).unwrap();
 		assert_eq!(approval_text(&approval), "Quigley wants to run this command.\n  gcc swap.c\n  ./a.out\nAllow it? Type y or n.");
 		assert_eq!([yes_or_no(" Y "), yes_or_no("no"), yes_or_no("maybe")], [Some(true), Some(false), None]);
+
+		let plan = json!({ "kind": "plan", "title": "Update CSE 21", "items": [{ "id": "hw7", "label": "Add HW 7", "detail": "Due Friday" }] });
+		let mut card = approval_card(&plan, "Quigley");
+		card.as_obj_mut().unwrap().insert("id", "plan_1");
+		let approval = parse_approval(&card).unwrap();
+		assert_eq!(approval_text(&approval), "Update CSE 21\n  Add HW 7: Due Friday\nApprove it? Type y or n.", "a plan is approved, as the window's key says");
+	}
+
+	#[test]
+	fn a_teacher_that_cannot_take_a_message_is_said_in_the_ask_boxs_words() {
+		assert_eq!(not_ready_text(&AgentHealthSummary::default()), None);
+		let signed_out = AgentHealthSummary { askable: false, title: Some("Sign in to Claude Code to start.".into()), fix: Some(SetupFix::SignIn), ..AgentHealthSummary::default() };
+		assert_eq!(not_ready_text(&signed_out).as_deref(), Some("Sign in to Claude Code to start.\nOpen godspeed to sign in.\nThen press Enter here to send it."));
+		let old = AgentHealthSummary { askable: false, title: Some("Claude Code needs an update.".into()), fix: Some(SetupFix::Update), ..AgentHealthSummary::default() };
+		assert_eq!(not_ready_text(&old).as_deref(), Some("Claude Code needs an update.\nOpen godspeed to set it up.\nThen press Enter here to send it."));
+		assert_eq!(not_ready_text(&AgentHealthSummary { askable: true, ..signed_out }), None, "while a check runs the line goes, as in the Ask box");
+	}
+
+	#[test]
+	fn a_message_sent_elsewhere_names_where_keeps_every_word_and_names_its_files_on_a_line() {
+		let long = "Why does swap need pointers when C passes every argument by value, even an array's address?";
+		assert_eq!(sent_text(SentFrom::Window, long, &[]), format!("You, in godspeed: {long}"), "never cut: the terminal wraps it");
+		assert_eq!(sent_text(SentFrom::Terminal(2), "And arrays?", &[]), "You, in another terminal: And arrays?");
+		let pdf = LearnerFile::Pdf { name: "notes.pdf".into(), path: "/n.pdf".into() };
+		let picture = LearnerFile::Picture(Arc::from(&b"png"[..]));
+		assert_eq!(sent_text(SentFrom::Window, "Look at this", &[pdf.clone(), picture.clone()]), "You, in godspeed: Look at this\nSent with notes.pdf and a picture.");
+		assert_eq!(sent_text(SentFrom::Window, "", &[pdf, picture.clone(), picture]), "You, in godspeed, sent notes.pdf and 2 pictures.");
+	}
+
+	#[test]
+	fn an_answer_given_elsewhere_prints_as_the_window_shows_it_with_a_picks_number_and_its_verdict() {
+		let card = |given: Option<&str>, dont_know, verdict| AnsweredRecord { tool_call_id: "q".into(), question: "Which holds an address?".into(), options: vec!["An int".into(), "A pointer".into()], is_choice: true, given_text: given.map(Into::into), dont_know, verdict, right_text: Some("A pointer".into()), thinking: None };
+		let picked = json!({ "answers": [{ "index": 2, "label": "A pointer" }] });
+		assert_eq!(answered_text(SentFrom::Window, &picked, &card(Some("A pointer"), false, Some(Verdict::Right))), "You answered in godspeed: 2. A pointer\nRight.");
+		let wrong = json!({ "answers": [{ "index": 1, "label": "An int" }] });
+		assert_eq!(answered_text(SentFrom::Terminal(3), &wrong, &card(Some("An int"), false, Some(Verdict::Wrong))), "You answered in another terminal: 1. An int\nWrong. The answer: A pointer");
+		assert_eq!(answered_text(SentFrom::Window, &json!({ "dontKnow": true }), &card(None, true, Some(Verdict::DidntKnow))), "You answered in godspeed: I don't know\nDidn't know. The answer: A pointer");
+		let written = AnsweredRecord { is_choice: false, options: Vec::new(), right_text: None, ..card(Some("It holds an address."), false, None) };
+		assert_eq!(answered_text(SentFrom::Window, &json!({ "text": "It holds an address." }), &written), "You answered in godspeed: It holds an address.", "the teacher's grade comes in its words");
 	}
 
 	#[test]

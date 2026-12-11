@@ -13,7 +13,7 @@ use gs_core::graph::coverage::coverage_of;
 use gs_core::graph::graph_deletion::ChatDeleteMode;
 use gs_core::messages::input_events::{ChatInput, dismissed_answer_payload, input_appends};
 use gs_core::messages::lesson_markers::new_plan_ended_marker;
-use gs_core::messages::native_messages::{dangling_question_of, new_answer_result};
+use gs_core::messages::native_messages::{self, dangling_question_of, new_answer_result};
 use gs_core::messages::pending::tool_question_kind;
 use gs_core::session::plan::plan_running_now;
 use gs_core::study::topic_end::shown_openers;
@@ -25,6 +25,12 @@ use crate::App;
 use crate::graph::extraction_runs::{abort_extraction, extraction_statuses, runs};
 use crate::graph::graph::{delete_chat_from_graph, graph_revision};
 use crate::jobs::discard_chat_deliveries;
+
+/// True while chat `chat_id` ends with the learner's input and no reply after it
+/// (`native_messages::awaits_reply`). False for a chat that cannot be read.
+pub fn awaits_reply(app: &App, chat_id: &str) -> bool {
+	app.stores.chats.get_chat(chat_id).is_some_and(|record| native_messages::awaits_reply(record["messages"].items()))
+}
 
 /// How long the wind-down may take before the caller is told to try again.
 const WIND_DOWN_TIMEOUT_MS: i64 = 10_000;

@@ -78,9 +78,10 @@ pub(crate) fn isolated_agent_env() -> bool {
 enum Start {
 	Codex { env: Arc<AgentEnv>, home: PathBuf, own_command: Option<String> },
 	Claude { env: Arc<AgentEnv>, helper: PathBuf, own_command: Option<String> },
-	/// Pipes made by the caller: tests and the fake agent.
+	/// Pipes made by the caller: tests and the fake agent. A fake made signed out fails its
+	/// sign-in check.
 	#[cfg(any(test, feature = "fake"))]
-	Pipes(Box<dyn Fn() -> Started + Send + Sync>),
+	Pipes { start: Box<dyn Fn() -> Started + Send + Sync>, signed_out: bool },
 }
 
 #[derive(Clone)]
@@ -141,7 +142,25 @@ impl Runtime {
 
 	#[cfg(any(test, feature = "fake"))]
 	pub(crate) fn from_pipes(agent: FolderAgent, start: impl Fn() -> Started + Send + Sync + 'static) -> Runtime {
-		Runtime { agent, start: Start::Pipes(Box::new(start)), connection: Mutex::new(None), trouble: Trouble::default(), listed: parking_lot::Mutex::new(None) }
+		Runtime { agent, start: Start::Pipes { start: Box::new(start), signed_out: false }, connection: Mutex::new(None), trouble: Trouble::default(), listed: parking_lot::Mutex::new(None) }
+	}
+
+	/// This fake runtime, signed out.
+	#[cfg(any(test, feature = "fake"))]
+	pub(crate) fn signed_out(mut self) -> Runtime {
+		if let Start::Pipes { signed_out, .. } = &mut self.start {
+			*signed_out = true;
+		}
+		self
+	}
+
+	/// True for a fake runtime made signed out.
+	pub(crate) fn fake_signed_out(&self) -> bool {
+		#[cfg(any(test, feature = "fake"))]
+		if let Start::Pipes { signed_out, .. } = &self.start {
+			return *signed_out;
+		}
+		false
 	}
 
 	pub fn agent(&self) -> FolderAgent {
@@ -158,7 +177,7 @@ impl Runtime {
 		match &self.start {
 			Start::Codex { env, .. } | Start::Claude { env, .. } => Some(env),
 			#[cfg(any(test, feature = "fake"))]
-			Start::Pipes(_) => None,
+			Start::Pipes { .. } => None,
 		}
 	}
 
@@ -166,7 +185,7 @@ impl Runtime {
 		match &self.start {
 			Start::Codex { env, .. } | Start::Claude { env, .. } => Some(env.clone()),
 			#[cfg(any(test, feature = "fake"))]
-			Start::Pipes(_) => None,
+			Start::Pipes { .. } => None,
 		}
 	}
 
@@ -174,7 +193,7 @@ impl Runtime {
 		match &self.start {
 			Start::Codex { own_command, .. } | Start::Claude { own_command, .. } => own_command.as_deref(),
 			#[cfg(any(test, feature = "fake"))]
-			Start::Pipes(_) => None,
+			Start::Pipes { .. } => None,
 		}
 	}
 
@@ -193,7 +212,7 @@ impl Runtime {
 			Start::Claude { .. } => stand_in(debug_helper()).is_some(),
 			Start::Codex { .. } => false,
 			#[cfg(any(test, feature = "fake"))]
-			Start::Pipes(_) => true,
+			Start::Pipes { .. } => true,
 		}
 	}
 
@@ -205,7 +224,7 @@ impl Runtime {
 			Start::Claude { helper, .. } => !matches!(helper_file(helper), Ok(HelperLaunch::Binary(_))),
 			Start::Codex { .. } => false,
 			#[cfg(any(test, feature = "fake"))]
-			Start::Pipes(_) => self.agent == FolderAgent::Claude,
+			Start::Pipes { .. } => self.agent == FolderAgent::Claude,
 		}
 	}
 
@@ -307,7 +326,7 @@ impl Runtime {
 				Ok(Connection::Claude(ClaudeConnection::start(started, program, self.trouble.clone())))
 			}
 			#[cfg(any(test, feature = "fake"))]
-			Start::Pipes(start) => Ok(match self.agent {
+			Start::Pipes { start, .. } => Ok(match self.agent {
 				FolderAgent::Codex => Connection::Codex(CodexConnection::start(start(), self.trouble.clone()).await?),
 				FolderAgent::Claude => Connection::Claude(ClaudeConnection::start(start(), ClaudeProgram::Path("claude".to_owned()), self.trouble.clone())),
 			}),

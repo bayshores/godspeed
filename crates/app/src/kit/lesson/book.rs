@@ -297,7 +297,7 @@ pub(crate) fn reading_column(
 				let Some(asking) = active_asking else {
 					return (div().into_any_element(), ACTIVE_CHECK_CACHE_KEY);
 				};
-				let card = check_card(&model.page, asking, &seen.written_input, &seen.view, space_color, column_w, window, cx);
+				let card = check_card(&model.page, asking, seen, space_color, column_w, window, cx);
 				let glided = glide(&format!("check:{}", asking.question.tool_call_id), card, window, cx);
 				let apart = if pos == 0 { 0. } else { BLOCKS_APART };
 				(step_block(None, &seen.plan_steps, glided, MEASURE, cx).pt(px(apart)).into_any_element(), ACTIVE_CHECK_CACHE_KEY)

@@ -700,13 +700,25 @@ pub(crate) mod tests {
 	/// The services on a scratch data folder, with the tests' runtime running. Keep the `Scratch`
 	/// until the last task that writes there has ended.
 	pub(crate) fn scratch_app() -> (Scratch, Arc<gs_services::App>) {
+		scratch_app_on(None)
+	}
+
+	/// A `scratch_app` with a window: the receiver gets each message the services send the shell.
+	#[cfg(unix)]
+	pub(crate) fn scratch_app_with_window() -> (Scratch, Arc<gs_services::App>, tokio::sync::mpsc::UnboundedReceiver<gs_shell_rpc::ToShell>) {
+		let (link, shell) = gs_shell_rpc::ShellLink::channel();
+		let (root, app) = scratch_app_on(Some(link));
+		(root, app, shell)
+	}
+
+	fn scratch_app_on(shell: Option<gs_shell_rpc::ShellLink>) -> (Scratch, Arc<gs_services::App>) {
 		LazyLock::force(&RUNTIME);
 		let root = Scratch(std::env::temp_dir().join(format!("gs-app-{}", ids::uuid())));
 		let [data, home, tmp, res] = ["data", "home", "tmp", "res"].map(|name| root.0.join(name));
 		for dir in [&data, &home, &tmp, &res] {
 			std::fs::create_dir_all(dir).unwrap();
 		}
-		let app = gs_services::App::new(Paths::new(data, home, tmp, res), None);
+		let app = gs_services::App::new(Paths::new(data, home, tmp, res), shell);
 		(root, app)
 	}
 

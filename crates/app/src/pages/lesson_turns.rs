@@ -11,6 +11,7 @@ use gs_core::session::question_core::question_answer_input;
 use gs_core::session::turn_cause::TurnCause;
 use gs_services::turns::lesson_events::{KeepGoing, keep_going};
 use gs_services::turns::clear_turn_failure;
+use gs_services::turns::learner_sent::SentFrom;
 
 use super::lesson::{Answer, AnsweredBlock, Asking, Block, LessonPage, Waits};
 use super::lesson_input::learner_message_input;
@@ -296,7 +297,7 @@ impl LessonPage {
 		let _task = bridge::read(
 			cx,
 			"lesson-steer",
-			move || steer(&app, &chat, &words),
+			move || steer(&app, &chat, &words, SentFrom::Window),
 			move |page, result, cx| {
 				if page.chat_id.as_ref() != Some(&chat_id) {
 					return;
@@ -464,7 +465,7 @@ impl LessonPage {
 		self._send = bridge::run(
 			cx,
 			"lesson-send",
-			async move { send_input(&app, &id, input).await },
+			async move { send_input(&app, &id, input, SentFrom::Window).await.map_err(|not_sent| not_sent.sentence) },
 			move |page, result, cx| {
 				page.sending = false;
 				if page.chat_id.as_ref() != Some(&chat_id) {

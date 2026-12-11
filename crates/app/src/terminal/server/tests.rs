@@ -6,15 +6,28 @@ use std::os::unix::net::UnixStream as StdStream;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use gs_core::messages::attachments::ChatAttachment;
+use gs_core::messages::input_events::ChatInput;
 use gs_core::session::problem_testing::TestEnd;
+use gs_core::session::turn_cause::TurnCause;
 use gs_json::json;
 use gs_runtime::fake::{FakeAgent, FakeStep};
+use gs_shell_rpc::ToShell;
+use gs_services::app::agent_health::{check_health, health_view};
 use gs_services::app::agents::use_runtime;
+use gs_services::turns::folder_chats::create_folder_chat;
+use gs_services::turns::learner_sent::SentFrom;
+use gs_services::turns::active_turns::begin_turn;
 
 use super::*;
 use crate::derive::lesson::Verdict;
-use crate::records::feed::tests::{RUNTIME, Scratch, scratch_app};
+use crate::records::feed::tests::{RUNTIME, Scratch, scratch_app, scratch_app_with_window};
 use crate::records::lesson_items::RecordItem;
+use crate::records::lesson_panels::dismiss_problem_now;
+use crate::records::lesson_questions::build_choice_answer;
+use crate::records::send::send_input;
+use crate::terminal::text::{TRY_AGAIN, Typed, typed_under};
+use super::typed::{GivenAnswer, HeldLine};
 use crate::terminal::wire::printed;
 
 /// A scratch app whose chats run on a stand-in agent, with a folder of the learner's code.
@@ -29,6 +42,16 @@ struct Desk {
 impl Desk {
 	fn new(label: &str) -> Desk {
 		let (scratch, app) = scratch_app();
+		Desk::on(label, scratch, app)
+	}
+
+	/// A desk whose app has a window: the receiver gets what the services send it.
+	fn with_window(label: &str) -> (Desk, UnboundedReceiver<ToShell>) {
+		let (scratch, app, shell) = scratch_app_with_window();
+		(Desk::on(label, scratch, app), shell)
+	}
+
+	fn on(label: &str, scratch: Scratch, app: Arc<gs_services::App>) -> Desk {
 		let agent = FakeAgent::default();
 		use_runtime(&app, agent.runtime());
 		let code = app.paths.home.join(label);
@@ -46,7 +69,7 @@ impl Desk {
 		let (mine, apps) = StdStream::pair().unwrap();
 		serve(self.app.clone(), apps);
 		mine.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
-		let mut screen = Screen { to_app: mine.try_clone().unwrap(), from_app: BufReader::new(mine) };
+		let mut screen = Screen { to_app: mine.try_clone().unwrap(), from_app: BufReader::new(mine), shown: 0 };
 		screen.send(&FromTerminal::Hello { folder: self.code.to_string_lossy().into_owned(), new });
 		screen
 	}
@@ -56,6 +79,8 @@ impl Desk {
 struct Screen {
 	to_app: StdStream,
 	from_app: BufReader<StdStream>,
+	/// How many of the app's prints it read, which each typed line says, as the command's do.
+	shown: u64,
 }
 
 impl Screen {
@@ -64,7 +89,7 @@ impl Screen {
 	}
 
 	fn type_line(&mut self, text: &str) {
-		self.send(&FromTerminal::Line(text.to_owned()));
+		self.send(&FromTerminal::Line { text: text.to_owned(), shown: self.shown });
 	}
 
 	/// Everything printed from now until the printed text ends with `end`.
@@ -73,7 +98,12 @@ impl Screen {
 		while !shown.ends_with(end) {
 			let mut line = String::new();
 			match self.from_app.read_line(&mut line) {
-				Ok(read) if read > 0 => shown.push_str(&printed(line.trim_end()).unwrap_or_default()),
+				Ok(read) if read > 0 => {
+					if let Some(text) = printed(line.trim_end()) {
+						shown.push_str(&text);
+						self.shown += 1;
+					}
+				}
 				other => panic!("the terminal stopped hearing ({other:?}) after {shown:?}, waiting for {end:?}"),
 			}
 		}
@@ -113,11 +143,142 @@ fn a_new_folder_begins_a_chat_in_a_space_and_the_same_folder_goes_on_with_it() {
 
 	// A second terminal in the folder shows where the chat stands, and hears a turn begun elsewhere.
 	let mut second = desk.terminal();
-	assert_eq!(second.read_to(PROMPT), format!("godspeed\nBack in \"Pointers in C\" with {teacher}.\n{HOW_TO_BEGIN_ANOTHER}\n\nA pointer holds an address.\n\n> "));
+	assert_eq!(second.read_to(PROMPT), format!("godspeed\nBack in \"Pointers in C\" with {teacher}, in CSE 29.\n{HOW_TO_BEGIN_ANOTHER}\n\nA pointer holds an address.\n\n> "));
+	second.type_line("/open");
+	assert_eq!(second.read_to(PROMPT), "Open godspeed to see it.\n> ", "a run with no window says where to look");
 	desk.agent.push(vec![says("It can also be null.")]);
 	screen.type_line("And?");
 	assert_eq!(screen.read_to(PROMPT), "It can also be null.\n\n> ");
-	assert_eq!(second.read_to(PROMPT), "\nIt can also be null.\n\n> ", "apart from the prompt it stood at");
+	assert_eq!(second.read_to(PROMPT), "\nYou, in another terminal: And?\n\nIt can also be null.\n\n> ", "apart from the prompt it stood at");
+}
+
+/// Space `name` with one topic, whose Quick check question, answered long ago, is due again.
+fn space_with_a_due_question(app: &gs_services::App, name: &str) -> String {
+	let topics = json!({ "goal": "C", "topics": [{ "id": "pth_ptr", "name": "Pointers", "covers": "Addresses." }] });
+	let space_id = app.stores.spaces.create_space(&json!({ "name": name, "path": topics })).unwrap()["id"].str_or_empty().to_owned();
+	let earlier = app.stores.chats.create_chat("Pointers before", None, Some(&space_id), None, &[]).unwrap()["id"].str_or_empty().to_owned();
+	let check = json!({ "type": "check", "nodeId": "pth_ptr", "standalone": true, "question": "What does a pointer hold?", "options": [{ "label": "An address" }, { "label": "A copy" }], "correctAnswer": "An address" });
+	let answered = json!({ "kind": "quiz", "correct": true, "answeredAt": "2020-01-01T12:00:00.000Z", "answers": [{ "index": 1, "label": "An address" }] });
+	let messages = [
+		json!({ "role": "assistant", "id": "m1", "timestamp": 1, "content": [{ "type": "toolCall", "id": "q1", "name": "quiz", "arguments": check }] }),
+		json!({ "role": "toolResult", "toolCallId": "q1", "toolName": "quiz", "isError": false, "timestamp": 2, "details": answered }),
+	];
+	app.stores.chats.save_messages(&earlier, &messages).unwrap();
+	space_id
+}
+
+#[test]
+fn a_folder_inside_a_spaces_linked_folder_begins_its_chat_there_and_opens_it_in_the_window() {
+	let (desk, mut shell) = Desk::with_window("pa3");
+	let teacher = teacher_name(&desk.app);
+	let space_id = space_with_a_due_question(&desk.app, "CSE 29");
+	desk.app.stores.spaces.create_space(&json!({ "name": "Spanish" })).unwrap();
+	let course = desk.code.parent().unwrap().to_string_lossy().into_owned();
+	desk.app.stores.spaces.update_space(&space_id, &json!({ "linkedFolder": course })).unwrap();
+	let due = "1 Quick check question is due in CSE 29.";
+
+	let mut screen = desk.terminal();
+	assert_eq!(screen.read_to(PROMPT), format!("godspeed\nA new chat with {teacher}, in CSE 29.\n{due}\n{ASK_TOPIC}\n> "), "no space is asked");
+	desk.agent.push(vec![says("A pointer holds an address.")]);
+	screen.type_line("Pointers in C");
+	assert_eq!(screen.read_to(PROMPT), "A pointer holds an address.\n\n> ");
+	let chat = folder_chat(&desk.app, &desk.code.to_string_lossy()).expect("the folder has its chat");
+	assert_eq!(chat["spaceId"], json!(space_id));
+
+	let mut again = desk.terminal();
+	assert_eq!(again.read_to(PROMPT), format!("godspeed\nBack in \"Pointers in C\" with {teacher}, in CSE 29.\n{due}\n{HOW_TO_BEGIN_ANOTHER}\n\nA pointer holds an address.\n\n> "));
+	again.type_line("/open");
+	assert_eq!(again.read_to(PROMPT), "> ");
+	let Ok(ToShell::ShowWindow { page }) = shell.try_recv() else { panic!("the window was not asked to come forward") };
+	assert_eq!(page, format!("/chat/{}?space={space_id}", chat["id"].str_or_empty()));
+}
+
+#[test]
+fn a_space_picked_for_a_new_chat_says_what_is_due_in_it() {
+	let desk = Desk::new("cse29");
+	let teacher = teacher_name(&desk.app);
+	space_with_a_due_question(&desk.app, "CSE 29");
+	let mut screen = desk.terminal();
+	assert_eq!(screen.read_to(PROMPT), format!("godspeed\nA new chat with {teacher} in this folder.\nWhich space is it for?\n  1. CSE 29\n  0. No space\n> "));
+	screen.type_line("1");
+	assert_eq!(screen.read_to(PROMPT), format!("1 Quick check question is due in CSE 29.\n{ASK_TOPIC}\n> "));
+}
+
+#[test]
+fn a_folder_with_no_chat_goes_on_with_a_chat_of_its_space_picked_by_number() {
+	let desk = Desk::new("cse29");
+	let teacher = teacher_name(&desk.app);
+	let space_id = desk.app.stores.spaces.create_space(&json!({ "name": "CSE 29" })).unwrap()["id"].str_or_empty().to_owned();
+	let chat = |title: &str, kind: &str| desk.app.stores.chats.create_chat(title, Some(kind), Some(&space_id), None, &[]).unwrap()["id"].str_or_empty().to_owned();
+	let older = chat("Arrays", "study");
+	let said = json!({ "role": "assistant", "id": "m1", "timestamp": 1, "content": [{ "type": "text", "text": "An array decays to a pointer." }] });
+	desk.app.stores.chats.save_messages(&older, &[said]).unwrap();
+	std::thread::sleep(Duration::from_millis(5));
+	chat("Structs", "study");
+	chat("Lesson on malloc", "teach");
+
+	let mut screen = desk.terminal();
+	screen.read_to(PROMPT);
+	screen.type_line("1");
+	assert_eq!(screen.read_to(PROMPT), format!("{ASK_TOPIC}\nOr go on with one:\n  1. Structs\n  2. Arrays\n> "), "lessons stay in the window");
+	screen.type_line("2");
+	assert_eq!(screen.read_to(PROMPT), format!("Back in \"Arrays\" with {teacher}, in CSE 29.\n{HOW_TO_BEGIN_ANOTHER}\n\nAn array decays to a pointer.\n\n> "));
+	let folder = desk.code.to_string_lossy().into_owned();
+	assert_eq!(folder_chat(&desk.app, &folder).map(|chat| chat["id"].clone()), Some(json!(older)), "the folder goes on with it");
+	desk.agent.push(vec![says("Index it like an array.")]);
+	screen.type_line("And a pointer?");
+	assert_eq!(screen.read_to(PROMPT), "Index it like an array.\n\n> ");
+	assert_eq!(desk.terminal().read_to(PROMPT), format!("godspeed\nBack in \"Arrays\" with {teacher}, in CSE 29.\n{HOW_TO_BEGIN_ANOTHER}\n\nIndex it like an array.\n\n> "));
+}
+
+/// For a second, no answer to a card reaches the stand-in agent, and the card still waits.
+fn never_answered(desk: &Desk, chat_id: &str) {
+	for _ in 0..200 {
+		assert!(!desk.agent.sent().iter().any(|message| message["type"].as_str() == Some("approval")), "a card was answered");
+		std::thread::sleep(Duration::from_millis(5));
+	}
+	assert_eq!(live_turn_work(&desk.app, chat_id).approvals.len(), 1, "the card still waits");
+}
+
+/// Waits until a permission card waits in chat `chat_id`.
+fn card_waits(desk: &Desk, chat_id: &str) {
+	for _ in 0..2000 {
+		if !live_turn_work(&desk.app, chat_id).approvals.is_empty() {
+			return;
+		}
+		std::thread::sleep(Duration::from_millis(5));
+	}
+	panic!("no card came");
+}
+
+#[test]
+fn a_chat_gone_on_with_while_its_turn_waits_on_a_card_shows_that_card_before_a_y_answers_it() {
+	let desk = Desk::new("cse29");
+	let teacher = teacher_name(&desk.app);
+	let space_id = desk.app.stores.spaces.create_space(&json!({ "name": "CSE 29" })).unwrap()["id"].str_or_empty().to_owned();
+	let chat_id = desk.app.stores.chats.create_chat("Swap", Some("study"), Some(&space_id), None, &[]).unwrap()["id"].str_or_empty().to_owned();
+	desk.agent.push(vec![says("Let me compile it."), FakeStep::Approval { tool: "Bash".to_owned(), input: json!({ "command": "gcc swap.c" }) }, says("It compiles.")]);
+	let window = ChatInput::Text { text: "Check my swap".to_owned(), attachments: None, about: None };
+	assert!(RUNTIME.block_on(send_input(&desk.app, &chat_id, window, SentFrom::Window)).is_ok());
+	card_waits(&desk, &chat_id);
+
+	let mut screen = desk.terminal();
+	screen.read_to(PROMPT);
+	screen.type_line("1");
+	assert_eq!(screen.read_to(PROMPT), format!("{ASK_TOPIC}\nOr go on with one:\n  1. Swap\n> "));
+	// The y comes right after the pick, typed before the terminal showed anything of the chat: it
+	// answers nothing.
+	screen.type_line("1");
+	screen.type_line("y");
+	let shown = screen.read_to(PROMPT);
+	let card = format!("{teacher} wants to run this command.\n  gcc swap.c\nAllow it? Type y or n.\n> ");
+	assert!(shown.ends_with(&card), "the card shows: {shown:?}");
+	assert!(shown.starts_with("Back in \"Swap\""), "{shown:?}");
+	assert_eq!(shown.matches("Let me compile it.").count(), 1, "what the turn said so far comes once: {shown:?}");
+	never_answered(&desk, &chat_id);
+	screen.type_line("y");
+	let after = screen.read_to(PROMPT);
+	assert!(after.ends_with("It compiles.\n\n> "), "{after:?}");
 }
 
 #[test]
@@ -137,6 +298,8 @@ fn a_chat_asked_for_as_new_begins_beside_the_folders_chat_and_the_folder_goes_on
 	later();
 	let mut new = desk.opened(true);
 	assert_eq!(new.read_to(PROMPT), format!("godspeed\nA new chat with {teacher} in this folder.\n{ASK_TOPIC}\n> "), "the folder's chat is not opened");
+	new.type_line("/open");
+	assert_eq!(new.read_to(PROMPT), "The chat begins with your first message.\n> ");
 	desk.agent.push(vec![says("A struct groups values.")]);
 	new.type_line("Structs");
 	assert_eq!(new.read_to(PROMPT), "A struct groups values.\n\n> ");
@@ -151,6 +314,247 @@ fn a_chat_asked_for_as_new_begins_beside_the_folders_chat_and_the_folder_goes_on
 	first.type_line("And?");
 	first.read_to(PROMPT);
 	assert_eq!(desk.terminal().read_to(PROMPT), format!("{}It can also be null.\n\n> ", back_in("Pointers in C")));
+}
+
+#[test]
+fn a_message_sent_in_the_window_prints_before_its_reply_and_the_terminals_own_never_does() {
+	let desk = Desk::new("window");
+	let mut screen = desk.terminal();
+	screen.read_to(PROMPT);
+	desk.agent.push(vec![says("Where do we start?")]);
+	screen.type_line("Teach me C");
+	assert_eq!(screen.read_to(PROMPT), "Where do we start?\n\n> ", "its own words are not printed back");
+
+	let chat_id = folder_chat(&desk.app, &desk.code.to_string_lossy()).unwrap()["id"].str_or_empty().to_owned();
+	let asked = "What is a pointer, and why does C need them when other languages hide every address from you?";
+	desk.agent.push(vec![says("A pointer holds an address.")]);
+	let window = ChatInput::Text { text: asked.to_owned(), attachments: None, about: None };
+	assert!(RUNTIME.block_on(send_input(&desk.app, &chat_id, window, SentFrom::Window)).is_ok());
+	assert_eq!(screen.read_to(PROMPT), format!("\nYou, in godspeed: {asked}\n\nA pointer holds an address.\n\n> "));
+
+	// The same words typed here later are this terminal's own.
+	desk.agent.push(vec![says("Again: an address.")]);
+	screen.type_line(asked);
+	assert_eq!(screen.read_to(PROMPT), "Again: an address.\n\n> ");
+}
+
+#[test]
+fn a_window_message_that_repeats_a_terminal_line_or_brings_a_picture_still_prints() {
+	let desk = Desk::new("repeat");
+	let mut screen = desk.terminal();
+	screen.read_to(PROMPT);
+	desk.agent.push(vec![says("Shall we start with pointers?")]);
+	screen.type_line("yes");
+	assert_eq!(screen.read_to(PROMPT), "Shall we start with pointers?\n\n> ");
+	let chat_id = folder_chat(&desk.app, &desk.code.to_string_lossy()).unwrap()["id"].str_or_empty().to_owned();
+	let window = |words: &str, attachments| ChatInput::Text { text: words.to_owned(), attachments, about: None };
+
+	// A short word this terminal typed before, sent in the window, is the window's, each time.
+	for reply in ["Pointers it is.", "Still pointers."] {
+		desk.agent.push(vec![says(reply)]);
+		assert!(RUNTIME.block_on(send_input(&desk.app, &chat_id, window("yes", None), SentFrom::Window)).is_ok());
+		assert_eq!(screen.read_to(PROMPT), format!("\nYou, in godspeed: yes\n\n{reply}\n\n> "));
+	}
+
+	// Words this terminal typed, sent in the window with a picture, are the window's.
+	desk.agent.push(vec![says("Go on.")]);
+	screen.type_line("ok");
+	assert_eq!(screen.read_to(PROMPT), "Go on.\n\n> ");
+	let dot = ChatAttachment { name: "dot.png".to_owned(), mime_type: "image/png".to_owned(), data: ONE_PIXEL_PNG.to_owned() };
+	desk.agent.push(vec![says("A dot.")]);
+	assert!(RUNTIME.block_on(send_input(&desk.app, &chat_id, window("ok", Some(vec![dot])), SentFrom::Window)).is_ok());
+	assert_eq!(screen.read_to(PROMPT), "\nYou, in godspeed: ok\nSent with a picture.\n\nA dot.\n\n> ");
+}
+
+#[test]
+fn two_terminals_on_one_chat_each_print_the_others_message_once_and_never_their_own() {
+	let desk = Desk::new("pair");
+	let mut first = desk.terminal();
+	first.read_to(PROMPT);
+	desk.agent.push(vec![says("Where do we start?")]);
+	first.type_line("Teach me C");
+	first.read_to(PROMPT);
+	let mut second = desk.terminal();
+	second.read_to(PROMPT);
+
+	desk.agent.push(vec![says("An address.")]);
+	first.type_line("What is a pointer?");
+	assert_eq!(first.read_to(PROMPT), "An address.\n\n> ");
+	assert_eq!(second.read_to(PROMPT), "\nYou, in another terminal: What is a pointer?\n\nAn address.\n\n> ");
+	desk.agent.push(vec![says("A block of values.")]);
+	second.type_line("What is an array?");
+	assert_eq!(second.read_to(PROMPT), "A block of values.\n\n> ");
+	assert_eq!(first.read_to(PROMPT), "\nYou, in another terminal: What is an array?\n\nA block of values.\n\n> ");
+}
+
+#[test]
+fn a_line_that_steers_a_turn_which_ends_at_once_is_never_printed_back() {
+	let desk = Desk::new("steer");
+	let mut screen = desk.terminal();
+	screen.read_to(PROMPT);
+	desk.agent.push(vec![says("Let me think."), FakeStep::Silence]);
+	screen.type_line("Teach me C");
+	assert_eq!(screen.read_to("Let me think."), "Let me think.");
+
+	// The line steers the turn (the terminal reads its lines in order), which the learner stops at
+	// once.
+	screen.type_line("And arrays?");
+	screen.send(&FromTerminal::Interrupt);
+	let stopped = screen.read_to(PROMPT);
+	assert!(stopped.ends_with("Stopped\n\n> ") && !stopped.contains("And arrays?"), "{stopped:?}");
+
+	// The steer rides the next turn, and still never prints here.
+	desk.agent.push(vec![says("Arrays next.")]);
+	screen.type_line("Go on");
+	assert_eq!(screen.read_to(PROMPT), "Arrays next.\n\n> ");
+}
+
+#[test]
+fn an_answer_given_in_the_window_prints_with_its_number_and_verdict_before_the_teachers_words() {
+	let desk = Desk::new("answered");
+	let mut screen = desk.terminal();
+	screen.read_to(PROMPT);
+	let quiz = json!({ "question": "2 + 2?", "options": [{ "label": "3", "value": "A" }, { "label": "4", "value": "B" }], "explanation": "Two and two make four.", "correctAnswer": "B" });
+	desk.agent.push(vec![FakeStep::Tool { name: "quiz".to_owned(), args: quiz }]);
+	screen.type_line("Quiz me");
+	screen.read_to(PROMPT);
+	let chat_id = folder_chat(&desk.app, &desk.code.to_string_lossy()).unwrap()["id"].str_or_empty().to_owned();
+	let question = read_lesson(&desk.app, &chat_id).record.unwrap().pending.unwrap();
+	let wrong_at = 1 - question.right_indices()[0];
+	let (answer, _) = build_choice_answer(&question, &[wrong_at], false, None, "", None);
+
+	desk.agent.push(vec![says("Count again.")]);
+	let window = ChatInput::Answer { tool_call_id: question.tool_call_id.to_string(), answer, attachments: None };
+	assert!(RUNTIME.block_on(send_input(&desk.app, &chat_id, window, SentFrom::Window)).is_ok());
+	assert_eq!(screen.read_to(PROMPT), format!("\nYou answered in godspeed: {}. 3\nWrong. The answer: 4\n\nCount again.\n\n> ", wrong_at + 1));
+}
+
+/// A picture of one pixel, base64.
+const ONE_PIXEL_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+
+/// The teacher now runs on `runtime`, checked as the window checks it.
+fn teacher_on(desk: &Desk, runtime: gs_runtime::Runtime) {
+	use_runtime(&desk.app, runtime);
+	check_health(&desk.app);
+	for _ in 0..1000 {
+		if health_view(&desk.app)["checking"] == json!(false) {
+			return;
+		}
+		std::thread::sleep(Duration::from_millis(5));
+	}
+	panic!("the teacher's check never ended");
+}
+
+#[test]
+fn a_teacher_that_is_not_signed_in_is_said_as_the_ask_box_says_it_and_the_line_waits_for_enter() {
+	let desk = Desk::new("signed-out");
+	teacher_on(&desk, desk.agent.signed_out_runtime());
+	let mut screen = desk.terminal();
+	screen.read_to(PROMPT);
+	let not_ready = "Sign in to Claude Code to start.\nOpen godspeed to sign in.\nThen press Enter here to send it.\n> ";
+	screen.type_line("Teach me C");
+	assert_eq!(screen.read_to(PROMPT), not_ready);
+	assert!(folder_chat(&desk.app, &desk.code.to_string_lossy()).is_none(), "no chat begins");
+	screen.type_line("");
+	assert_eq!(screen.read_to(PROMPT), not_ready, "the kept line still waits");
+	assert!(desk.agent.sent().is_empty(), "nothing reached the teacher");
+
+	teacher_on(&desk, desk.agent.runtime());
+	desk.agent.push(vec![says("Where do we start?")]);
+	screen.type_line("");
+	assert_eq!(screen.read_to(PROMPT), "Where do we start?\n\n> ", "an empty Enter sends the kept line");
+	let chat = folder_chat(&desk.app, &desk.code.to_string_lossy()).unwrap();
+	assert_eq!(chat["title"], json!("Teach me C"));
+
+	// Signed out again: a new line takes the kept one's place.
+	teacher_on(&desk, desk.agent.signed_out_runtime());
+	screen.type_line("What is a pointer?");
+	assert_eq!(screen.read_to(PROMPT), not_ready);
+	screen.type_line("What is an array?");
+	assert_eq!(screen.read_to(PROMPT), not_ready);
+	teacher_on(&desk, desk.agent.runtime());
+	desk.agent.push(vec![says("A block of values.")]);
+	screen.type_line("");
+	assert_eq!(screen.read_to(PROMPT), "A block of values.\n\n> ");
+	let learner: Vec<String> = read_lesson(&desk.app, chat["id"].str_or_empty()).record.unwrap().items.iter().filter_map(|item| match item { RecordItem::Learner(words, _) => Some(words.to_string()), _ => None }).collect();
+	assert_eq!(learner, ["Teach me C", "What is an array?"]);
+}
+
+/// A terminal on chat `chat_id` that the test drives by its own calls, and what it prints.
+fn bare_terminal(desk: &Desk, chat_id: &str) -> (Terminal, Screen) {
+	let (mine, apps) = StdStream::pair().unwrap();
+	mine.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+	apps.set_nonblocking(true).unwrap();
+	let _runtime = RUNTIME.enter();
+	let (_, out) = tokio::net::UnixStream::from_std(apps).unwrap().into_split();
+	let mut terminal = Terminal::new(desk.app.clone(), out, desk.code.to_string_lossy().into_owned());
+	terminal.show_chat(chat_id);
+	(terminal, Screen { to_app: mine.try_clone().unwrap(), from_app: BufReader::new(mine), shown: 0 })
+}
+
+/// Waits until the agent was sent `words`.
+fn agent_heard(desk: &Desk, words: &str) {
+	for _ in 0..2000 {
+		if gs_json::stringify(&Json::Arr(desk.agent.sent())).contains(words) {
+			return;
+		}
+		std::thread::sleep(Duration::from_millis(5));
+	}
+	panic!("the agent never heard {words:?}");
+}
+
+#[test]
+fn a_line_that_meets_a_turn_begun_since_it_was_read_steers_that_turn_or_waits_for_enter() {
+	let desk = Desk::new("tie");
+	let mut screen = desk.terminal();
+	screen.read_to(PROMPT);
+	let ask = json!({ "question": "Which first?", "options": [{ "label": "Pointers" }, { "label": "Structs" }] });
+	desk.agent.push(vec![says("Two ways in."), FakeStep::Tool { name: "ask_user_question".to_owned(), args: ask }]);
+	screen.type_line("Teach me C");
+	screen.read_to(PROMPT);
+	let chat_id = folder_chat(&desk.app, &desk.code.to_string_lossy()).unwrap()["id"].str_or_empty().to_owned();
+	let (mut terminal, mut printed) = bare_terminal(&desk, &chat_id);
+	let from = terminal.view.as_ref().unwrap().sent_from();
+	let text = |words: &str| ChatInput::Text { text: words.to_owned(), attachments: None, about: None };
+	let not_sent = "Your message didn't go through.\nPress Enter here to send it again.\n> ";
+
+	// A turn with no session to steer: the message goes once more, and when that is turned away
+	// too, it waits for Enter.
+	let turn = begin_turn(&desk.app, &chat_id, TurnCause::Message).expect("no turn runs");
+	RUNTIME.block_on(terminal.send_message(&chat_id, from, text("Why pointers?"), "Why pointers?")).unwrap();
+	assert_eq!(printed.read_to(PROMPT), not_sent);
+	assert_eq!(terminal.held, Some(HeldLine::Message("Why pointers?".to_owned())));
+
+	// An answer cannot steer a turn, and its question may change: it waits for Enter.
+	let question = read_lesson(&desk.app, &chat_id).record.unwrap().pending.unwrap();
+	let Typed::Answer(answer, verdict) = typed_under(&question, "1", |_| None) else { panic!("1 answers the question") };
+	let given = GivenAnswer { question, answer, verdict, words: "1".to_owned() };
+	RUNTIME.block_on(terminal.submit_answer(&chat_id, from, given.clone())).unwrap();
+	assert_eq!(printed.read_to(PROMPT), not_sent);
+	assert_eq!(terminal.held, Some(HeldLine::Answer(given.clone())));
+	// An empty Enter while that turn still runs sends it as the answer again, never as a message.
+	RUNTIME.block_on(terminal.typed("", terminal.prints)).unwrap();
+	assert_eq!(printed.read_to(PROMPT), not_sent);
+	assert_eq!(terminal.held, Some(HeldLine::Answer(given.clone())));
+	drop(turn);
+	desk.agent.push(vec![says("Pointers it is."), FakeStep::Silence]);
+	RUNTIME.block_on(terminal.typed("", terminal.prints)).unwrap();
+	agent_heard(&desk, "Pointers");
+	assert_eq!(terminal.held, None, "an empty Enter sent it");
+	// An answer whose question no longer waits is not sent.
+	terminal.held = Some(HeldLine::Answer(given));
+	RUNTIME.block_on(terminal.typed("", terminal.prints)).unwrap();
+	assert_eq!(printed.read_to(PROMPT), "That question is no longer waiting.\n> ");
+
+	// A turn the teacher is in: the message steers it, as a line typed while the teacher works,
+	// and nothing is said.
+	RUNTIME.block_on(async {
+		terminal.send_message(&chat_id, from, text("And arrays?"), "And arrays?").await.unwrap();
+		terminal.say("next\n").await.unwrap();
+	});
+	assert_eq!(printed.read_to("next\n"), "next\n");
+	assert_eq!(terminal.held, None, "the turn took it");
+	assert!(abort_turn(&desk.app, &chat_id));
 }
 
 #[test]
@@ -188,6 +592,350 @@ fn a_permission_card_takes_y_or_n_and_a_file_change_in_the_folder_is_not_asked()
 	let wrote = screen.read_to(PROMPT);
 	assert!(!wrote.contains("Allow it?"), "{wrote:?}");
 	assert!(wrote.ends_with("Your starter file is swap.c.\n\n> "), "{wrote:?}");
+}
+
+#[test]
+fn a_y_typed_before_its_card_was_printed_prints_the_card_and_answers_nothing() {
+	let desk = Desk::new("unseen-card");
+	let teacher = teacher_name(&desk.app);
+	let chat_id = create_folder_chat(&desk.app, "Swap", None, &desk.code.to_string_lossy()).unwrap()["id"].str_or_empty().to_owned();
+	desk.agent.push(vec![FakeStep::Approval { tool: "Bash".to_owned(), input: json!({ "command": "gcc swap.c" }) }, says("It compiles.")]);
+	let window = ChatInput::Text { text: "Check my swap".to_owned(), attachments: None, about: None };
+	assert!(RUNTIME.block_on(send_input(&desk.app, &chat_id, window, SentFrom::Window)).is_ok());
+	card_waits(&desk, &chat_id);
+
+	// The y reaches the terminal before the card's news does.
+	let printed = RUNTIME.block_on(async {
+		let (mine, apps) = UnixStream::pair().unwrap();
+		let (_from_screen, write) = apps.into_split();
+		let mut terminal = Terminal::new(desk.app.clone(), write, desk.code.to_string_lossy().into_owned());
+		terminal.show_chat(&chat_id);
+		terminal.typed("y", terminal.prints).await.unwrap();
+		drop(terminal);
+		mine
+	});
+	assert_eq!(all_printed(printed), format!("{teacher} wants to run this command.\n  gcc swap.c\nAllow it? Type y or n.\n> "));
+	assert!(!desk.agent.sent().iter().any(|message| message["type"].as_str() == Some("approval")), "{:?}", desk.agent.sent());
+	assert_eq!(live_turn_work(&desk.app, &chat_id).approvals.len(), 1, "the card still waits");
+	assert!(abort_turn(&desk.app, &chat_id));
+}
+
+#[test]
+fn a_yes_sent_before_its_card_printed_answers_nothing_though_the_app_printed_the_card_first() {
+	let desk = Desk::new("card-first");
+	let teacher = teacher_name(&desk.app);
+	let chat_id = create_folder_chat(&desk.app, "Swap", None, &desk.code.to_string_lossy()).unwrap()["id"].str_or_empty().to_owned();
+	desk.agent.push(vec![FakeStep::Approval { tool: "Bash".to_owned(), input: json!({ "command": "gcc swap.c" }) }, says("It compiles.")]);
+	let window = ChatInput::Text { text: "Check my swap".to_owned(), attachments: None, about: None };
+	assert!(RUNTIME.block_on(send_input(&desk.app, &chat_id, window, SentFrom::Window)).is_ok());
+	card_waits(&desk, &chat_id);
+
+	// The learner sends "yes" as the card's news comes, and the app takes the news first.
+	let (mut terminal, mut printed) = bare_terminal(&desk, &chat_id);
+	let sent_at = terminal.prints;
+	RUNTIME.block_on(async {
+		terminal.show_work().await.unwrap();
+		terminal.typed("yes", sent_at).await.unwrap();
+	});
+	assert_eq!(printed.read_to(PROMPT), format!("{teacher} wants to run this command.\n  gcc swap.c\nAllow it? Type y or n.\n> "));
+	never_answered(&desk, &chat_id);
+	// A y typed under the card answers it.
+	RUNTIME.block_on(terminal.typed("y", terminal.prints)).unwrap();
+	let answered = || desk.agent.sent().iter().any(|message| message["type"].as_str() == Some("approval"));
+	assert!((0..2000).any(|_| answered() || { std::thread::sleep(Duration::from_millis(5)); false }), "the y answered the card");
+}
+
+#[test]
+fn a_line_that_only_brings_up_a_card_leaves_the_kept_line_for_enter() {
+	let desk = Desk::new("kept-under-card");
+	let teacher = teacher_name(&desk.app);
+	let chat_id = create_folder_chat(&desk.app, "Swap", None, &desk.code.to_string_lossy()).unwrap()["id"].str_or_empty().to_owned();
+	desk.agent.push(vec![FakeStep::Approval { tool: "Bash".to_owned(), input: json!({ "command": "gcc swap.c" }) }, says("It compiles.")]);
+	let window = ChatInput::Text { text: "Check my swap".to_owned(), attachments: None, about: None };
+	assert!(RUNTIME.block_on(send_input(&desk.app, &chat_id, window, SentFrom::Window)).is_ok());
+	card_waits(&desk, &chat_id);
+
+	let (mut terminal, mut printed) = bare_terminal(&desk, &chat_id);
+	terminal.held = Some(HeldLine::Message("Why pointers?".to_owned()));
+	RUNTIME.block_on(terminal.typed("y", terminal.prints)).unwrap();
+	assert_eq!(printed.read_to(PROMPT), format!("{teacher} wants to run this command.\n  gcc swap.c\nAllow it? Type y or n.\n> "));
+	assert_eq!(terminal.held, Some(HeldLine::Message("Why pointers?".to_owned())), "the kept line waits for Enter still");
+	assert!(abort_turn(&desk.app, &chat_id));
+}
+
+#[test]
+fn a_line_that_is_not_y_or_n_under_a_card_on_screen_leaves_the_kept_line_for_enter() {
+	let desk = Desk::new("kept-under-shown-card");
+	let chat_id = create_folder_chat(&desk.app, "Swap", None, &desk.code.to_string_lossy()).unwrap()["id"].str_or_empty().to_owned();
+	desk.agent.push(vec![FakeStep::Approval { tool: "Bash".to_owned(), input: json!({ "command": "gcc swap.c" }) }, says("It compiles.")]);
+	let window = ChatInput::Text { text: "Check my swap".to_owned(), attachments: None, about: None };
+	assert!(RUNTIME.block_on(send_input(&desk.app, &chat_id, window, SentFrom::Window)).is_ok());
+	card_waits(&desk, &chat_id);
+
+	let (mut terminal, mut printed) = bare_terminal(&desk, &chat_id);
+	RUNTIME.block_on(terminal.show_work()).unwrap();
+	printed.read_to(PROMPT);
+	terminal.held = Some(HeldLine::Message("Why pointers?".to_owned()));
+	RUNTIME.block_on(terminal.typed("what is this?", terminal.prints)).unwrap();
+	assert_eq!(printed.read_to(PROMPT), "Type y or n.\n> ");
+	assert_eq!(terminal.held, Some(HeldLine::Message("Why pointers?".to_owned())), "a line that is not y or n keeps the kept line");
+	assert!(abort_turn(&desk.app, &chat_id));
+}
+
+#[test]
+fn a_y_read_after_the_terminal_closed_never_answers_the_card_it_could_not_show() {
+	let desk = Desk::new("closed-card");
+	let chat_id = create_folder_chat(&desk.app, "Swap", None, &desk.code.to_string_lossy()).unwrap()["id"].str_or_empty().to_owned();
+	desk.agent.push(vec![FakeStep::Approval { tool: "Bash".to_owned(), input: json!({ "command": "gcc swap.c" }) }, says("It compiles.")]);
+	let window = ChatInput::Text { text: "Check my swap".to_owned(), attachments: None, about: None };
+	assert!(RUNTIME.block_on(send_input(&desk.app, &chat_id, window, SentFrom::Window)).is_ok());
+	card_waits(&desk, &chat_id);
+
+	// The learner typed y and closed the terminal; the card comes, then the y is read.
+	RUNTIME.block_on(async {
+		let (mine, apps) = UnixStream::pair().unwrap();
+		let (_from_screen, write) = apps.into_split();
+		drop(mine);
+		let mut terminal = Terminal::new(desk.app.clone(), write, desk.code.to_string_lossy().into_owned());
+		terminal.show_chat(&chat_id);
+		terminal.show_work().await.unwrap();
+		terminal.typed("y", terminal.prints).await.unwrap();
+	});
+	never_answered(&desk, &chat_id);
+	assert!(abort_turn(&desk.app, &chat_id));
+}
+
+#[test]
+fn a_turn_heard_of_once_its_reply_was_saved_prints_that_reply_once() {
+	let desk = Desk::new("late");
+	let mut screen = desk.terminal();
+	screen.read_to(PROMPT);
+	desk.agent.push(vec![says("Where do we start?")]);
+	screen.type_line("Teach me C");
+	screen.read_to(PROMPT);
+	let chat_id = folder_chat(&desk.app, &desk.code.to_string_lossy()).unwrap()["id"].str_or_empty().to_owned();
+	let (mut terminal, mut printed) = bare_terminal(&desk, &chat_id);
+	RUNTIME.block_on(terminal.settled()).unwrap();
+	printed.read_to(PROMPT);
+
+	// The reply is saved while its turn still runs, as when a terminal hears of the turn's start
+	// only after the turn saved its messages.
+	desk.agent.push(vec![says("An address."), FakeStep::Silence]);
+	screen.type_line("What is a pointer?");
+	screen.read_to("An address.");
+	let mut messages = desk.app.stores.chats.get_chat(&chat_id).unwrap()["messages"].items().to_vec();
+	messages.push(json!({ "role": "assistant", "id": "late", "timestamp": 3, "content": [{ "type": "text", "text": "An address." }] }));
+	desk.app.stores.chats.save_messages(&chat_id, &messages).unwrap();
+
+	let mut turn = None;
+	RUNTIME.block_on(async {
+		terminal.turn_began(&mut turn).await;
+		while let Some(event) = turn.as_mut().and_then(|events| events.try_recv().ok()) {
+			terminal.on_stream_event(Some(event)).await.unwrap();
+		}
+		terminal.say("next\n").await.unwrap();
+	});
+	let shown = printed.read_to("next\n");
+	assert_eq!(shown.matches("An address.").count(), 1, "{shown:?}");
+	assert!(abort_turn(&desk.app, &chat_id));
+}
+
+#[test]
+fn a_message_saved_before_its_reply_failed_to_start_is_never_sent_twice_and_enter_asks_again() {
+	let desk = Desk::new("unstarted");
+	let mut screen = desk.terminal();
+	screen.read_to(PROMPT);
+	desk.agent.push(vec![says("Where do we start?")]);
+	screen.type_line("Teach me C");
+	screen.read_to(PROMPT);
+	let chat_id = folder_chat(&desk.app, &desk.code.to_string_lossy()).unwrap()["id"].str_or_empty().to_owned();
+	let learner = || -> Vec<String> { read_lesson(&desk.app, &chat_id).record.unwrap().items.iter().filter_map(|item| match item { RecordItem::Learner(words, _) => Some(words.to_string()), _ => None }).collect() };
+
+	let own = block_replies(&desk, &chat_id);
+	screen.type_line("What is a pointer?");
+	assert_eq!(screen.read_to(PROMPT), "Your message is saved, but the reply did not start.\nPress Enter here to try again.\n> ", "never as sent in the window, nor as not sent");
+	assert_eq!(learner(), ["Teach me C", "What is a pointer?"]);
+
+	// With its folder free again, an empty Enter asks for the reply, and the message stays saved once.
+	std::fs::remove_file(&own).unwrap();
+	desk.agent.push(vec![says("An address.")]);
+	screen.type_line("");
+	assert_eq!(screen.read_to(PROMPT), "An address.\n\n> ");
+	assert_eq!(learner(), ["Teach me C", "What is a pointer?"]);
+}
+
+/// A file where chat `chat_id`'s own folder goes: its next reply cannot start once the input is saved.
+fn block_replies(desk: &Desk, chat_id: &str) -> PathBuf {
+	let own = desk.app.paths.chats.join(chat_id);
+	if own.exists() {
+		std::fs::remove_dir_all(&own).unwrap();
+	}
+	gs_base::fsx::write_text_atomic(&own, "").unwrap();
+	own
+}
+
+#[test]
+fn an_enter_after_a_reply_that_did_not_start_asks_for_none_once_a_reply_came_from_the_window() {
+	let desk = Desk::new("answered-since");
+	let (mut screen, chat_id) = saved_but_not_started(&desk);
+	// The learner asks again in the window, and the reply comes there.
+	desk.agent.push(vec![says("An address.")]);
+	let window = ChatInput::Text { text: "Hello?".to_owned(), attachments: None, about: None };
+	assert!(RUNTIME.block_on(send_input(&desk.app, &chat_id, window, SentFrom::Window)).is_ok());
+	let replied = screen.read_to(PROMPT);
+	assert!(replied.ends_with("An address.\n\n> "), "{replied:?}");
+
+	// An empty Enter then asks for no second reply.
+	desk.agent.push(vec![says("An unasked reply.")]);
+	screen.type_line("");
+	assert_eq!(screen.read_to(PROMPT), "> ");
+	assert!(!is_turn_running(&desk.app, &chat_id));
+}
+
+/// A terminal whose chat saved "What is a pointer?" but whose reply did not start, its folder free
+/// again: an empty Enter there would ask for the reply.
+fn saved_but_not_started(desk: &Desk) -> (Screen, String) {
+	let mut screen = desk.terminal();
+	screen.read_to(PROMPT);
+	desk.agent.push(vec![says("Where do we start?")]);
+	screen.type_line("Teach me C");
+	screen.read_to(PROMPT);
+	let chat_id = folder_chat(&desk.app, &desk.code.to_string_lossy()).unwrap()["id"].str_or_empty().to_owned();
+	let own = block_replies(desk, &chat_id);
+	screen.type_line("What is a pointer?");
+	assert!(screen.read_to(PROMPT).ends_with(&format!("{TRY_AGAIN}\n> ")));
+	std::fs::remove_file(&own).unwrap();
+	(screen, chat_id)
+}
+
+#[test]
+fn an_enter_after_a_reply_that_did_not_start_asks_for_none_once_the_window_got_a_question_back() {
+	let desk = Desk::new("asked-since");
+	let (mut screen, chat_id) = saved_but_not_started(&desk);
+	// The learner asks again in the window, and the teacher's reply there is only a question.
+	let ask = json!({ "question": "Which first?", "options": [{ "label": "Pointers" }, { "label": "Structs" }] });
+	desk.agent.push(vec![FakeStep::Tool { name: "ask_user_question".to_owned(), args: ask }]);
+	let window = ChatInput::Text { text: "Hello?".to_owned(), attachments: None, about: None };
+	assert!(RUNTIME.block_on(send_input(&desk.app, &chat_id, window, SentFrom::Window)).is_ok());
+	let asked = screen.read_to(PROMPT);
+	assert!(asked.contains("Which first?"), "{asked:?}");
+
+	desk.agent.push(vec![says("An unasked reply.")]);
+	screen.type_line("");
+	assert_eq!(screen.read_to(PROMPT), "> ");
+}
+
+#[test]
+fn an_enter_after_a_reply_that_did_not_start_still_asks_once_a_problem_was_discarded() {
+	let desk = Desk::new("discarded-since");
+	let mut screen = desk.terminal();
+	screen.read_to(PROMPT);
+	desk.agent.push(vec![says("Here is one.")]);
+	screen.type_line("Give me a problem");
+	screen.read_to(PROMPT);
+	// The teacher posed a problem.
+	let chat_id = folder_chat(&desk.app, &desk.code.to_string_lossy()).unwrap()["id"].str_or_empty().to_owned();
+	let mut messages = desk.app.stores.chats.get_chat(&chat_id).unwrap()["messages"].items().to_vec();
+	messages.push(json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "p1", "name": "problem", "arguments": { "statement": "Swap two ints." } }] }));
+	messages.push(json!({ "role": "toolResult", "toolCallId": "p1", "toolName": "problem", "isError": false }));
+	desk.app.stores.chats.save_messages(&chat_id, &messages).unwrap();
+	let mut screen = desk.terminal();
+	screen.read_to(PROMPT);
+	let own = block_replies(&desk, &chat_id);
+	screen.type_line("What is a pointer?");
+	assert!(screen.read_to(PROMPT).ends_with(&format!("{TRY_AGAIN}\n> ")));
+	std::fs::remove_file(&own).unwrap();
+
+	// The window discards the problem, which starts no turn.
+	dismiss_problem_now(&desk.app, &chat_id, "p1").unwrap();
+	let discarded = screen.read_to(PROMPT);
+	assert!(discarded.contains("Problem discarded"), "{discarded:?}");
+	desk.agent.push(vec![says("An address.")]);
+	screen.type_line("");
+	let again = screen.read_to(PROMPT);
+	assert!(again.starts_with("An address.\n"), "the saved message gets its reply: {again:?}");
+}
+
+#[test]
+fn an_enter_after_a_reply_that_did_not_start_sends_nothing_once_a_turn_began_since() {
+	let desk = Desk::new("begun-since");
+	let (mut screen, chat_id) = saved_but_not_started(&desk);
+	// A message from the window begins a turn, whose reply fails there.
+	desk.agent.push(vec![FakeStep::Fail("overloaded".to_owned())]);
+	let window = ChatInput::Text { text: "Hello?".to_owned(), attachments: None, about: None };
+	assert!(RUNTIME.block_on(send_input(&desk.app, &chat_id, window, SentFrom::Window)).is_ok());
+	screen.read_to(PROMPT);
+
+	desk.agent.push(vec![says("An unasked reply.")]);
+	screen.type_line("");
+	assert_eq!(screen.read_to(PROMPT), "> ", "the turn that began answered the saved words");
+}
+
+#[test]
+fn an_answer_whose_reply_failed_to_start_twice_is_called_an_answer_both_times() {
+	let desk = Desk::new("answer-unstarted");
+	let mut screen = desk.terminal();
+	screen.read_to(PROMPT);
+	let ask = json!({ "question": "Which first?", "options": [{ "label": "Pointers" }, { "label": "Structs" }] });
+	desk.agent.push(vec![says("Two ways in."), FakeStep::Tool { name: "ask_user_question".to_owned(), args: ask }]);
+	screen.type_line("Teach me C");
+	screen.read_to(PROMPT);
+	let chat_id = folder_chat(&desk.app, &desk.code.to_string_lossy()).unwrap()["id"].str_or_empty().to_owned();
+	let own = block_replies(&desk, &chat_id);
+	let saved = format!("Your answer is saved, but the reply did not start.\n{TRY_AGAIN}\n> ");
+	screen.type_line("2");
+	assert_eq!(screen.read_to(PROMPT), saved);
+	screen.type_line("");
+	assert_eq!(screen.read_to(PROMPT), saved);
+
+	std::fs::remove_file(&own).unwrap();
+	desk.agent.push(vec![says("Structs it is.")]);
+	screen.type_line("");
+	assert_eq!(screen.read_to(PROMPT), "Structs it is.\n\n> ");
+}
+
+#[test]
+fn an_empty_enter_sends_a_kept_line_as_what_it_was_and_never_answers_a_permission_card() {
+	let desk = Desk::new("kept-card");
+	let mut screen = desk.terminal();
+	screen.read_to(PROMPT);
+	desk.agent.push(vec![says("Where do we start?")]);
+	screen.type_line("Teach me C");
+	screen.read_to(PROMPT);
+	let chat_id = folder_chat(&desk.app, &desk.code.to_string_lossy()).unwrap()["id"].str_or_empty().to_owned();
+
+	// Signed out, the learner's "yes" waits for an empty Enter as a message.
+	teacher_on(&desk, desk.agent.signed_out_runtime());
+	screen.type_line("yes");
+	screen.read_to(PROMPT);
+	teacher_on(&desk, desk.agent.runtime());
+
+	// A turn begun in the window asks to run a command.
+	desk.agent.push(vec![FakeStep::Approval { tool: "Bash".to_owned(), input: json!({ "command": "gcc swap.c" }) }, says("It compiles.")]);
+	let window = ChatInput::Text { text: "Check my swap".to_owned(), attachments: None, about: None };
+	assert!(RUNTIME.block_on(send_input(&desk.app, &chat_id, window, SentFrom::Window)).is_ok());
+	let card = screen.read_to(PROMPT);
+	assert!(card.ends_with("Allow it? Type y or n.\n> "), "{card:?}");
+
+	// The empty Enter sends "yes" to the teacher; only the "n" typed next answers the card.
+	screen.type_line("");
+	screen.type_line("n");
+	let after = screen.read_to("It compiles.");
+	assert!(!after.contains("Type y or n."), "{after:?}");
+	let sent = desk.agent.sent();
+	let answers: Vec<&Json> = sent.iter().filter(|message| message["type"].as_str() == Some("approval")).collect();
+	assert_eq!(answers.len(), 1, "{answers:?}");
+	assert_eq!(answers[0]["allow"], json!(false), "the card took the typed n, not the kept yes");
+	// Claude Code takes a line typed while it works as its next turn.
+	for _ in 0..2000 {
+		let sent = desk.agent.sent();
+		let card_at = sent.iter().position(|message| message["type"].as_str() == Some("approval")).unwrap_or(sent.len());
+		if sent[card_at..].iter().any(|message| message["type"].as_str() == Some("send") && gs_json::stringify(message).contains("yes")) {
+			return;
+		}
+		std::thread::sleep(Duration::from_millis(5));
+	}
+	panic!("the kept yes never reached the teacher");
 }
 
 #[test]
@@ -462,11 +1210,11 @@ fn show_work_and_typed_read_live_memory_without_loading_the_chat_from_disk() {
 		let (mine, apps) = UnixStream::pair().unwrap();
 		let (_from_screen, write) = apps.into_split();
 		let mut terminal = Terminal::new(desk.app.clone(), write, desk.code.to_string_lossy().into_owned());
-		terminal.chat_id = Some(chat_id.clone());
+		terminal.show_chat(&chat_id);
 
 		terminal.show_work().await.unwrap();
-		terminal.typed("maybe").await.unwrap();
-		terminal.typed("y").await.unwrap();
+		terminal.typed("maybe", terminal.prints).await.unwrap();
+		terminal.typed("y", terminal.prints).await.unwrap();
 		let approval_sent = || desk.agent.sent().iter().any(|msg| msg["type"].as_str() == Some("approval") && msg["allow"] == json!(true));
 		for _ in 0..200 {
 			if live_turn_work(&desk.app, &chat_id).approvals.is_empty() && approval_sent() {
@@ -477,8 +1225,8 @@ fn show_work_and_typed_read_live_memory_without_loading_the_chat_from_disk() {
 		assert!(live_turn_work(&desk.app, &chat_id).approvals.is_empty(), "approval was answered in memory");
 		assert!(approval_sent(), "approval verdict reached the live agent");
 		// Empty line and steer while running also stay in memory without reading disk.
-		terminal.typed("").await.unwrap();
-		terminal.typed("steer while running").await.unwrap();
+		terminal.typed("", terminal.prints).await.unwrap();
+		terminal.typed("steer while running", terminal.prints).await.unwrap();
 		drop(terminal);
 		mine
 	});

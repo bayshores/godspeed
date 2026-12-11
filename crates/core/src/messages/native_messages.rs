@@ -26,7 +26,7 @@ mod to_llm;
 mod turn_input;
 
 pub use context_cards::{format_space_files, space_card_text, space_files_text, new_space_context_message, new_graph_context_message, new_study_context_message};
-pub use scans::{active_problem_of, dangling_question_of, has_probe_done, must_answer_first, must_answer_first_with, pending_problem_dismissal_of, problem_input_for_conclude, retry_context};
+pub use scans::{active_problem_of, awaits_reply, dangling_question_of, has_probe_done, must_answer_first, must_answer_first_with, pending_problem_dismissal_of, problem_input_for_conclude, retry_context};
 pub(crate) use scans::{ActiveProblem, DanglingQuestion, active_problem_checked, is_cut_reply, must_answer_first_checked};
 pub use side_questions::{SIDE_ANSWER_LEAD, is_side_turn, open_question_held, side_held_questions};
 pub use to_llm::to_llm_messages;

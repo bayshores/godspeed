@@ -222,7 +222,7 @@ fn choice_plates_and_visual_shots() {
 		piece: None,
 		choices: None,
 		figure: None,
-		sent_after_open: false,
+		sent_after_open: false, test: None,
 	};
 	cx.update(|cx| {
 		page.update(cx, |page, cx| {

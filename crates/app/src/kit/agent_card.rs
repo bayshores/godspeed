@@ -14,6 +14,7 @@ use gs_core::spaces::agent_folder::FolderAgent;
 pub(crate) use super::agent_card_state::AgentSetupState;
 use crate::derive::settings_agent::{CardRow, RowKey, RowMark, SigningPanel, agent_label, card_rows, compact_card};
 use crate::kit::choice::{ChoiceOption, segmented};
+use crate::kit::command_copy::command_copy_key;
 use crate::kit::field::field;
 use crate::kit::keys;
 use crate::kit::reg;
@@ -228,9 +229,7 @@ fn draw_signing_panel(state: &Entity<AgentSetupState>, prefix: &str, panel: Sign
 fn draw_run_command(state: &Entity<AgentSetupState>, prefix: &str, command: String, copied: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let copy_state = state.clone();
-	let cmd_copy = command.clone();
-	let copy_btn = keys::quiet(PAGE, &format!("{prefix}-copy-cmd"), if copied { "Copied" } else { "Copy" }, cx)
-		.on_click(move |_, _, cx| copy_state.update(cx, |s, cx| s.copy_command(cmd_copy.clone(), cx)));
+	let copy_btn = command_copy_key(PAGE, &format!("{prefix}-copy-cmd"), command.clone(), copied, move |cx| copy_state.update(cx, AgentSetupState::mark_copied), cx);
 	v_flex()
 		.w_full()
 		.gap(px(6.))

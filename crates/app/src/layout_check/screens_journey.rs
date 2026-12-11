@@ -297,7 +297,7 @@ fn homework_pdf_problem_renders_visible_image_when_document_panel_narrows_to_str
 		}),
 		choices: None,
 		figure: None,
-		sent_after_open: true,
+		sent_after_open: true, test: None,
 	};
 
 	cx.update(|cx| {

@@ -279,11 +279,11 @@ fn stress_snapshot(now: i64, with_overdue: bool) -> Snapshot {
 		Deadlines::default()
 	};
 	let lessons = vec![
-		LessonSummary { id: "chat_pa5_hero".into(), title: LONG_HERO_TITLE.into(), space_id: Some(CSE29.into()), updated_at: iso(now - HOUR_MS).into() },
-		LessonSummary { id: "chat_pairsum".into(), title: "HW 3: Worst-case analysis of PairSum".into(), space_id: Some(CSE21.into()), updated_at: iso(now - 2 * HOUR_MS).into() },
-		LessonSummary { id: "chat_valgrind".into(), title: "Debugging invalid reads in PA3 heap allocator".into(), space_id: Some(CSE29.into()), updated_at: iso(now - DAY_MS).into() },
-		LessonSummary { id: "chat_utf8".into(), title: "UTF-8 continuation bytes and bit masks".into(), space_id: Some(CSE29.into()), updated_at: iso(now - 2 * DAY_MS).into() },
-		LessonSummary { id: "chat_loose".into(), title: "How should I split my week between two exams and a project?".into(), space_id: None, updated_at: iso(now - 3 * DAY_MS).into() },
+		LessonSummary { id: "chat_pa5_hero".into(), title: LONG_HERO_TITLE.into(), space_id: Some(CSE29.into()), updated_at: iso(now - HOUR_MS).into(), folder: None },
+		LessonSummary { id: "chat_pairsum".into(), title: "HW 3: Worst-case analysis of PairSum".into(), space_id: Some(CSE21.into()), updated_at: iso(now - 2 * HOUR_MS).into(), folder: None },
+		LessonSummary { id: "chat_valgrind".into(), title: "Debugging invalid reads in PA3 heap allocator".into(), space_id: Some(CSE29.into()), updated_at: iso(now - DAY_MS).into(), folder: None },
+		LessonSummary { id: "chat_utf8".into(), title: "UTF-8 continuation bytes and bit masks".into(), space_id: Some(CSE29.into()), updated_at: iso(now - 2 * DAY_MS).into(), folder: None },
+		LessonSummary { id: "chat_loose".into(), title: "How should I split my week between two exams and a project?".into(), space_id: None, updated_at: iso(now - 3 * DAY_MS).into(), folder: None },
 	];
 	Snapshot {
 		spaces: Read::Ready(spaces),

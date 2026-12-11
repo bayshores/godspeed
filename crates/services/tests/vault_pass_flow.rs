@@ -1,7 +1,7 @@
 //! The pass that writes a lesson's notes, end to end against a stand-in agent: the block rides the
 //! topic grouping on its way, or goes as a job of its own at once when none is, a lesson that is
-//! left or found at the start is sent once, the keys follow the record once a day, and the
-//! "My words" asks stop at three.
+//! left (in the window or by its last terminal) or found at the start is sent once, the keys
+//! follow the record once a day, and the "My words" asks stop at three.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -12,9 +12,11 @@ use gs_json::{Json, json};
 use gs_runtime::fake::{FakeAgent, FakeStep};
 use gs_services::App;
 use gs_services::app::agents::use_runtime;
+use gs_services::app::window_page::{WindowPage, set_window_page};
 use gs_services::graph::extraction_runs::runs;
 use gs_services::graph::topics::schedule_topic_grouping;
 use gs_services::turns::catch_up;
+use gs_services::turns::terminal_views::open_terminal_view;
 use gs_services::vault::{change_vault, lesson_left, lesson_vault_notes, minute_check, queue_lesson, reviewed, send_waiting, take_block};
 use gs_store::graph::Ledger;
 
@@ -202,6 +204,62 @@ async fn leaving_a_lesson_sends_it_once() {
 	lesson_left(&f.app, Some(&format!("/chat/{chat}")), Some("/progress"));
 	sent(&f, &chat).await;
 	assert_eq!(f.jobs().len(), 1);
+}
+
+#[tokio::test]
+async fn a_terminals_sitting_is_sent_once_when_its_last_terminal_leaves() {
+	let f = Fixture::new(&[("t1", "Binary search"), ("t2", "Pigeonhole")]);
+	let chat = f.lesson(&["t1"]);
+	f.will_write(&[]);
+	let first = open_terminal_view(&f.app, &chat);
+	let second = open_terminal_view(&f.app, &chat);
+	f.answer_wrong(&chat, &["t2"], "b");
+	drop(first);
+	settle().await;
+	assert!(f.jobs().is_empty(), "a second terminal still shows the chat, so the sitting goes on");
+	drop(second);
+	sent(&f, &chat).await;
+	let (_, block) = f.jobs().remove(0);
+	assert!(block.contains("Binary search") && block.contains("Pigeonhole"), "the sitting's answers go in one pass: {block}");
+
+	// A sitting with nothing new answered sends nothing.
+	drop(open_terminal_view(&f.app, &chat));
+	settle().await;
+	assert_eq!(f.jobs().len(), 1);
+
+	// While the window shows the chat, the window's own leave sends it.
+	f.answer_wrong(&chat, &["t1"], "c");
+	f.will_write(&[]);
+	let page = |path: String| Some(WindowPage { path, space_id: Some(f.space_id.clone()) });
+	set_window_page(&f.app, page(format!("/chat/{chat}")));
+	drop(open_terminal_view(&f.app, &chat));
+	settle().await;
+	assert_eq!(f.jobs().len(), 1, "the window still shows the chat");
+	set_window_page(&f.app, page("/progress".to_owned()));
+	for _ in 0..2000 {
+		if f.jobs().len() == 2 {
+			break;
+		}
+		clock::sleep(5).await;
+	}
+	assert_eq!(f.jobs().len(), 2, "sent once, by the window's leave");
+
+	// While a terminal shows the chat, the window's leave leaves it to the terminal's.
+	f.answer_wrong(&chat, &["t2"], "d");
+	f.will_write(&[]);
+	let terminal = open_terminal_view(&f.app, &chat);
+	set_window_page(&f.app, page(format!("/chat/{chat}")));
+	set_window_page(&f.app, page("/progress".to_owned()));
+	settle().await;
+	assert_eq!(f.jobs().len(), 2, "a terminal still shows the chat");
+	drop(terminal);
+	for _ in 0..2000 {
+		if f.jobs().len() == 3 {
+			break;
+		}
+		clock::sleep(5).await;
+	}
+	assert_eq!(f.jobs().len(), 3, "sent once, by the terminal's leave");
 }
 
 #[tokio::test]

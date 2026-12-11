@@ -381,6 +381,7 @@ fn home_overview_and_unspaced_chat() {
 						title: "Logarithms".into(),
 						space_id: None,
 						updated_at: gs_base::time::iso(now - 30 * 60_000).into(),
+						folder: None,
 					},
 				);
 			}

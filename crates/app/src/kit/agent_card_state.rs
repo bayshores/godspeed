@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::{AppContext as _, ClipboardItem, Context, Entity, SharedString, Subscription, Task, Window};
+use gpui_kit::{AppContext as _, Context, Entity, SharedString, Subscription, Task, Window};
 use gs_base::events::{Event, EventKind};
 use gs_core::spaces::agent_folder::FolderAgent;
 
@@ -341,8 +341,8 @@ impl AgentSetupState {
 		));
 	}
 
-	pub(crate) fn copy_command(&mut self, command: String, cx: &mut Context<Self>) {
-		cx.write_to_clipboard(ClipboardItem::new_string(command));
+	/// The run command was put on the clipboard.
+	pub(crate) fn mark_copied(&mut self, cx: &mut Context<Self>) {
 		self.copied = true;
 		cx.notify();
 	}

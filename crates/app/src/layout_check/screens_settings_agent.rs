@@ -388,6 +388,8 @@ fn check_teacher_and_compact(cx: &mut HeadlessAppContext, window: AnyWindowHandl
 	check_harness_rules(cx, window, "settings-teacher-login-and-cmd", width);
 	let shows_install = cx.update_window(window, |_, window, _| window.try_find(ctl("settings-teacher", "install-terminal")).is_some()).unwrap();
 	assert!(!shows_install, "an installed terminal command shows what to type, not its Install key, at {width}");
+	let copy = cx.update_window(window, |_, window, _| (window.try_find(ctl("settings-teacher", "copy-terminal")).map(|key| key.bounds()), window.viewport_size())).unwrap();
+	assert!(copy.0.is_some_and(|key| key.right() <= copy.1.width), "the installed command's Copy key shows in the window at {width}: {copy:?}");
 
 	cx.update_window(window, |_, _, cx| {
 		harness.update(cx, |h, cx| {

@@ -13,6 +13,7 @@ mod desk_files;
 pub mod files_lesson;
 pub mod folder_chats;
 pub mod homework;
+pub mod learner_sent;
 pub(crate) mod job_host;
 pub(crate) mod lesson_session;
 mod lesson_setup;
@@ -22,6 +23,7 @@ pub mod lesson_problems;
 pub mod lessons;
 mod problem_pages;
 pub mod test_watch;
+pub mod terminal_views;
 pub mod reply_nudges;
 pub mod review;
 #[cfg(test)]
@@ -55,6 +57,8 @@ pub struct TurnsState {
 	pub(crate) approvals: approvals::Approvals,
 	/// The tests the terminals started (test-watch).
 	tests: Mutex<test_watch::Tests>,
+	/// The chats the terminals show (terminal-views).
+	terminal_views: terminal_views::TerminalViews,
 	/// The quiet-wait timer of each chat's summary: its number, so a newer one replaces it.
 	refine_timers: Mutex<HashMap<String, u64>>,
 	refine_count: Mutex<u64>,

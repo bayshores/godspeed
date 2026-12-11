@@ -17,6 +17,7 @@ pub(crate) mod chats_files_sheet;
 pub(crate) mod chips;
 pub(crate) mod choice;
 pub(crate) mod color_part;
+pub(crate) mod command_copy;
 pub(crate) mod corner_room;
 pub(crate) mod cull;
 pub(crate) mod date;

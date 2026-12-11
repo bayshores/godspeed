@@ -37,6 +37,7 @@ impl LessonPage {
 			EventKind::JobsChanged,
 			EventKind::VaultNotesChanged,
 			EventKind::AgentHealth,
+			EventKind::TestRun,
 		];
 		self._events = bridge::on_event(&app.events, kinds, cx, move |page, event, cx| {
 			if page.chat_id.as_ref() != Some(&chat_id) {
@@ -69,6 +70,10 @@ impl LessonPage {
 					}
 				}
 				EventKind::VaultNotesChanged => {
+					page.reload_extras(chat_id.clone(), cx);
+				}
+				// The open problem's test ran in the terminal: its card shows the run.
+				EventKind::TestRun => {
 					page.reload_extras(chat_id.clone(), cx);
 				}
 				EventKind::AgentHealth => {

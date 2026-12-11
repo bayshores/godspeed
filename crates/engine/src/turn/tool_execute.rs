@@ -5,7 +5,7 @@
 use std::future::Future;
 
 use gs_base::clock;
-use gs_core::contracts::chat::{CONCLUDE_ACK_TEXT, STUDY_TOPIC_END_ACK_TEXT};
+use gs_core::contracts::chat::{CONCLUDE_ACK_TEXT, FOLDER_CONCLUDE_ACK_TEXT, STUDY_TOPIC_END_ACK_TEXT};
 use gs_json::{Json, json, stringify};
 use gs_runtime::Part;
 
@@ -233,12 +233,15 @@ pub fn conclude_result(stop: Option<Json>) -> Json {
 }
 
 /// The study conclude's ack: a topic end gets its own text, so the agent never reads "END YOUR
-/// TURN" and "call topic_done" in one result.
-pub fn study_conclude_result(stop: Option<Json>) -> Json {
-	if stop.as_ref().is_some_and(|s| s["kind"].as_str() == Some("topic")) {
-		return json!({ "content": [text_block(STUDY_TOPIC_END_ACK_TEXT)], "details": stop_details(stop) });
-	}
-	conclude_result(stop)
+/// TURN" and "call topic_done" in one result. A folder chat's (`in_folder`) says where its
+/// terminal shows the solution.
+pub fn study_conclude_result(stop: Option<Json>, in_folder: bool) -> Json {
+	let ack = match &stop {
+		Some(stop) if stop["kind"].as_str() == Some("topic") => STUDY_TOPIC_END_ACK_TEXT,
+		_ if in_folder => FOLDER_CONCLUDE_ACK_TEXT,
+		_ => CONCLUDE_ACK_TEXT,
+	};
+	json!({ "content": [text_block(ack)], "details": stop_details(stop) })
 }
 
 fn stop_details(stop: Option<Json>) -> Json {

@@ -28,6 +28,7 @@ pub(crate) use lesson_tool::{has_notes, lesson_vault_tool};
 pub use maintain::{minute_check, reviewed};
 pub use notes_list::space_vault_notes;
 pub use pass::{lesson_left, lesson_vault_notes, queue_lesson, send_waiting, take_block};
+pub(crate) use pass::chat_left;
 pub(crate) use pass::{PassState, catch_up};
 pub(crate) use search::search_vault;
 pub use setup::{VaultFolder, VaultHealth, VaultStatus, VaultWaiting, change_vault, retry_vault, vault_status};

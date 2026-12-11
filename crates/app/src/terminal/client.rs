@@ -114,20 +114,26 @@ async fn talk(stream: ChatStream, hello: FromTerminal) -> Result<ExitCode, Strin
 	send(&mut to_app, &hello).await?;
 	// A Ctrl-C the app has not answered yet: a second one leaves at once.
 	let mut unanswered = false;
+	// How many of the app's prints are on screen; each typed line says so.
+	let mut shown: u64 = 0;
 	loop {
 		tokio::select! {
+			// A typed line goes out before a print that came with it, so its count leaves out what
+			// was not on screen when Enter was pressed.
+			biased;
+			line = keyboard.next_line() => match line.map_err(broken)? {
+				Some(text) => send(&mut to_app, &FromTerminal::Line { text, shown }).await?,
+				// Ctrl-D leaves. The chat stays in the app.
+				None => return Ok(ExitCode::SUCCESS),
+			},
 			line = from_app.next_line() => {
 				let Some(line) = line.map_err(broken)? else { return Ok(ExitCode::SUCCESS) };
 				unanswered = false;
 				if let Some(text) = printed(&line) {
 					print(&text);
+					shown += 1;
 				}
 			}
-			line = keyboard.next_line() => match line.map_err(broken)? {
-				Some(text) => send(&mut to_app, &FromTerminal::Line(text)).await?,
-				// Ctrl-D leaves. The chat stays in the app.
-				None => return Ok(ExitCode::SUCCESS),
-			},
 			_ = interrupts.recv() => {
 				if unanswered {
 					return Ok(ExitCode::from(INTERRUPTED));
@@ -143,8 +149,8 @@ async fn send(to_app: &mut OwnedWriteHalf, message: &FromTerminal) -> Result<(),
 	to_app.write_all(message.to_line().as_bytes()).await.map_err(broken)
 }
 
-#[expect(clippy::disallowed_methods, reason = "the chat is what the command was run to print")]
-fn print(text: &str) {
+#[expect(clippy::disallowed_methods, reason = "the chat, or the usage, is what the command was run to print")]
+pub(crate) fn print(text: &str) {
 	let mut out = std::io::stdout().lock();
 	// A closed terminal has nowhere to print; the next read of the keyboard ends the run.
 	let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());

@@ -15,6 +15,7 @@ use gs_core::session::turn_cause::{DONT_KNOW, HINT_LINE, SIMPLER_LINE};
 use super::choice_keys::how_sure;
 use super::choices::choices;
 use super::code_question;
+use super::seen::LessonSeen;
 use super::turn::typed_answer;
 use crate::kit::glass;
 use crate::kit::keys::{Key, KeyKind};
@@ -36,12 +37,10 @@ const CARD_PAD: f32 = 20.;
 const STUCK_POPUP: &str = "lesson-stuck";
 
 /// Renders the active check card content (caller wraps it in `glide("check:{tool_call_id}")`).
-#[expect(clippy::too_many_arguments, reason = "pure renderer taking the active check state and geometry")]
 pub(crate) fn check_card(
 	page: &Entity<LessonPage>,
 	asking: &Asking,
-	written_input: &Entity<TextareaState>,
-	view: &BoxView,
+	seen: &LessonSeen,
 	space_color: Option<usize>,
 	width: Pixels,
 	window: &mut Window,
@@ -51,6 +50,9 @@ pub(crate) fn check_card(
 		page.update(cx, |p, cx| p.flush_pending_written(window, cx));
 	}
 
+	let (written_input, view) = (&seen.written_input, &seen.view);
+	// A chat begun in a terminal writes its math as plain characters.
+	let math_band = seen.folder.is_none();
 	let is_code = asking.question.is_code();
 	let is_choice = asking.question.is_choice() && !is_code;
 	let inner_width = (width - px(CARD_PAD * 2.)).max(px(220.));
@@ -91,7 +93,7 @@ pub(crate) fn check_card(
 	} else if is_choice {
 		body.push(choices(page, asking, view.busy, inner_width, space_color, window, cx));
 		if asking.question.allow_other() && asking.sent.is_none() && asking.review_row.is_none() {
-			body.push(written_answer_box(page, written_input, true, window, cx));
+			body.push(written_answer_box(page, written_input, true, math_band, window, cx));
 		}
 	} else {
 		if let Some(details) = asking.question.details() {
@@ -101,7 +103,7 @@ pub(crate) fn check_card(
 			let verdict = asking.judged.and(asking.sent.as_ref()).map(|(_, verdict)| *verdict);
 			body.push(typed_answer(answer, verdict, asking.typed_right.as_ref(), cx));
 		} else {
-			body.push(written_answer_box(page, written_input, false, window, cx));
+			body.push(written_answer_box(page, written_input, false, math_band, window, cx));
 		}
 	}
 
@@ -132,11 +134,12 @@ pub(crate) fn check_card(
 
 /// Multi-line borderless `surface.well` input owned by the check card (`ctl:lesson:check-input`).
 /// A written question's answer (not `compact`, the box under a choice question) is drawn as math
-/// above it while it is typed.
+/// above it while it is typed, when the chat shows a `math_band`.
 fn written_answer_box(
 	page: &Entity<LessonPage>,
 	written_input: &Entity<TextareaState>,
 	compact: bool,
+	math_band: bool,
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
@@ -180,7 +183,7 @@ fn written_answer_box(
 		.child(textarea)
 		.test_support()
 		.into_any_element();
-	if compact {
+	if compact || !math_band {
 		return well;
 	}
 	let math = page.read(cx).written_math.read(cx);

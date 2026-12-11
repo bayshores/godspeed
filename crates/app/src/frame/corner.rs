@@ -12,6 +12,7 @@ use gs_services::spaces::deadline_requests::not_yet;
 use gs_services::spaces::gaps::answer_gap as save_answer_gap;
 use gs_services::spaces::space_checks::undo_check;
 use gs_services::turns::lessons::create_chat;
+use gs_services::turns::learner_sent::SentFrom;
 
 use super::Frame;
 use super::check_offer::OfferAnswer;
@@ -110,7 +111,7 @@ impl Frame {
 					.await
 					.map_err(|err| err.to_string())??;
 				let chat_id = chat["id"].str_or_empty().to_owned();
-				send_input(&app, &chat_id, ChatInput::Text { text: prompt, attachments: None, about: None }).await.map(|()| chat_id)
+				send_input(&app, &chat_id, ChatInput::Text { text: prompt, attachments: None, about: None }, SentFrom::Window).await.map(|()| chat_id).map_err(|not_sent| not_sent.sentence)
 			},
 			move |frame, result, cx| {
 				frame.corner.asks.remove(&ask_id);

@@ -126,7 +126,7 @@ fn ideas_opens_on_each_kind_of_target_at_each_window_shape() {
 		// A chat aims at its open problem first, then the plan's step, then itself.
 		let (mut cx, window, frame) = open_in(shape, |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
 		let page = load_arrival(&mut cx, &frame);
-		let problem = OpenProblem { tool_call_id: "p1".into(), number: Some("2".into()), statement: "Which is larger?".into(), part: None, piece: None, choices: None, figure: None, sent_after_open: true };
+		let problem = OpenProblem { tool_call_id: "p1".into(), number: Some("2".into()), statement: "Which is larger?".into(), part: None, piece: None, choices: None, figure: None, sent_after_open: true, test: None };
 		cx.update(|cx| {
 			page.update(cx, |page, cx| {
 				page.set_fixture_waits(Waits::Nothing(None), cx);

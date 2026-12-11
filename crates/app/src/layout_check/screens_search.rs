@@ -49,7 +49,7 @@ fn with_chats(count: usize) -> impl FnOnce(Instant) -> Snapshot {
 		if let Read::Ready(lessons) = &mut snap.lessons {
 			for at in 0..count {
 				let title = if at == 0 { LONG_TITLE.to_owned() } else { format!("Practice set {at}") };
-				lessons.push(LessonSummary { id: format!("chat_many_{at}").into(), title: title.into(), space_id: Some("spc_prob".into()), updated_at: "2026-12-01T12:00:00Z".into() });
+				lessons.push(LessonSummary { id: format!("chat_many_{at}").into(), title: title.into(), space_id: Some("spc_prob".into()), updated_at: "2026-12-01T12:00:00Z".into(), folder: None });
 			}
 		}
 		snap
@@ -111,7 +111,7 @@ fn search_finds_a_chat_of_a_closed_space_and_opens_it() {
 				spaces.push(Space { id: "spc_hist".into(), name: "World history".into(), color_index: 4, tint: None, closed: true, found: Vec::new(), file_count: 0, linked_folder: None });
 			}
 			if let Read::Ready(lessons) = &mut snap.lessons {
-				lessons.push(LessonSummary { id: "chat_rome".into(), title: "Why Rome fell".into(), space_id: Some("spc_hist".into()), updated_at: "2026-12-01T12:00:00Z".into() });
+				lessons.push(LessonSummary { id: "chat_rome".into(), title: "Why Rome fell".into(), space_id: Some("spc_hist".into()), updated_at: "2026-12-01T12:00:00Z".into(), folder: None });
 			}
 			snap
 		},

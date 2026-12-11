@@ -145,6 +145,7 @@ fn zero_space_learner_with_unspaced_chat_toggles_inline_left_rail() {
 				title: "First question".into(),
 				space_id: None,
 				updated_at: gs_base::time::iso(now - 60_000).into(),
+				folder: None,
 			}]);
 			snap
 		},

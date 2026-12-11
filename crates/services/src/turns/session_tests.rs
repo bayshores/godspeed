@@ -6,6 +6,7 @@ use std::sync::Arc;
 use gs_base::{base64, clock};
 use gs_core::messages::attachments::{ChatAttachment, pdf_note_of};
 use gs_core::messages::input_events::{ChatInput, TurnInput};
+use crate::turns::learner_sent::SentFrom;
 use gs_core::messages::native_messages::new_user_steer;
 use gs_core::messages::role::Role;
 use gs_core::spaces::agent_folder::FolderAgent;
@@ -239,7 +240,7 @@ async fn a_message_sent_during_the_turn_goes_to_claude_code_as_the_next_turn() {
 	let fx = lesson("session-steer", None, vec![vec![bash(), text("first")], vec![text("second")]]);
 	fx.say("Look at my folder").await;
 	let id = fx.approval().await;
-	assert!(steer_live_chat(&fx.app, &fx.chat_id, new_user_steer("also this", "steer_1")));
+	assert!(steer_live_chat(&fx.app, &fx.chat_id, new_user_steer("also this", "steer_1"), SentFrom::Window));
 	answer_approval(&fx.app, &fx.chat_id, &id, true, None, None);
 	fx.settled().await;
 	assert_eq!(fx.replies(), ["first", "second"]);
@@ -253,7 +254,7 @@ async fn a_message_sent_during_the_turn_goes_to_codex_in_the_same_turn() {
 	let fx = lesson_on("session-steer-codex", None, vec![vec![bash(), text("after")]], FakeAgent::codex_runtime);
 	fx.say("Look at my folder").await;
 	let id = fx.approval().await;
-	assert!(steer_live_chat(&fx.app, &fx.chat_id, new_user_steer("also this", "steer_1")));
+	assert!(steer_live_chat(&fx.app, &fx.chat_id, new_user_steer("also this", "steer_1"), SentFrom::Window));
 	for _ in 0..500 {
 		if !fx.requests("turn/steer").is_empty() {
 			break;
@@ -449,7 +450,7 @@ async fn try_again_after_a_failed_reply_answers_the_line_once() {
 		let agent = folder_agent(&fx.app);
 		fx.say(LINE).await;
 		fx.settled().await;
-		let retry = handle_chat_input(&fx.app, &fx.chat_id, TurnInput::Chat(ChatInput::Continue)).await;
+		let retry = handle_chat_input(&fx.app, &fx.chat_id, TurnInput::Chat(ChatInput::Continue), Some(SentFrom::Window)).await;
 		assert_eq!(retry, TurnStartOutcome::Accepted);
 		fx.settled().await;
 		let (opens, inputs): (usize, Vec<String>) = if agent == FolderAgent::Claude {
@@ -516,7 +517,7 @@ async fn the_first_session_sets_up_the_godspeed_folder() {
 async fn an_attached_pdf_is_read_without_asking_and_keeps_its_name_in_a_space() {
 	let fx = lesson("session-attached-pdf", Some("talk"), vec![vec![text("A space from your notes, then.")]]);
 	let pdf = ChatAttachment { name: "graph notes.pdf".to_owned(), mime_type: "application/pdf".to_owned(), data: base64::encode(b"%PDF-1.4 notes") };
-	let sent = handle_chat_input(&fx.app, &fx.chat_id, TurnInput::Chat(ChatInput::Text { text: "Make a space from this".to_owned(), attachments: Some(vec![pdf]), about: None })).await;
+	let sent = handle_chat_input(&fx.app, &fx.chat_id, TurnInput::Chat(ChatInput::Text { text: "Make a space from this".to_owned(), attachments: Some(vec![pdf]), about: None }), Some(SentFrom::Window)).await;
 	assert_eq!(sent, TurnStartOutcome::Accepted);
 	fx.settled().await;
 	let parts: Vec<Json> = fx.messages().iter().flat_map(|m| m["content"].items().to_vec()).collect();

@@ -19,6 +19,7 @@ use gs_json::{Json, json, stringify};
 use gs_runtime::fake::{FakeAgent, FakeStep};
 use gs_services::App;
 use gs_services::app::agents::use_runtime;
+use gs_services::turns::learner_sent::SentFrom;
 use gs_services::turns::turn_service::persist_turn;
 use gs_services::turns::turn_work::lesson_work;
 use gs_services::turns::{answer_approval, every_turn_rules_for, TurnStartOutcome, handle_chat_input, is_turn_running};
@@ -50,7 +51,7 @@ impl Fixture {
 	}
 
 	async fn send(&self, chat_id: &str, input: ChatInput) {
-		let reply = handle_chat_input(&self.app, chat_id, TurnInput::Chat(input)).await;
+		let reply = handle_chat_input(&self.app, chat_id, TurnInput::Chat(input), Some(SentFrom::Window)).await;
 		assert_eq!(reply, TurnStartOutcome::Accepted);
 	}
 

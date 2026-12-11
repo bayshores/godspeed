@@ -13,6 +13,7 @@ use gs_json::Json;
 use crate::App;
 use crate::app::agent_folder::{DEFAULT_PICK, chat_effort, chat_model, folder_agent, own_effort_text, own_model_text, set_sticky_effort, set_sticky_model, start_model, usable_effort, usable_model};
 use crate::turns::active_turns::{is_turn_running, turn_failure};
+use crate::turns::terminal_views::in_terminal;
 pub(crate) use tools::{Notes, workspace_fn_tools};
 
 /// Every session, newest first, carrying over terminal chats first and enriching each entry with
@@ -31,11 +32,14 @@ fn enrich_sessions(app: &App, sessions: &mut [Json]) {
 	for session in sessions.iter_mut() {
 		let id = session["id"].str_or_empty();
 		let running = is_turn_running(app, id);
+		let in_terminal = in_terminal(app, id);
 		let unsaved = turn_failure(app, id).is_some();
 		let model = chat_model(session, agent, start.clone());
 		let session_agent = session["agent"].as_str().or_else(|| session["agentSession"]["agent"].as_str()).map(str::to_owned);
 		if let Some(fields) = session.as_obj_mut() {
 			fields.insert("running", running);
+			// A terminal shows the chat, so a reply that settles there was read.
+			fields.insert("inTerminal", in_terminal);
 			if unsaved {
 				fields.insert("answered", false);
 				fields.insert("failed", true);

@@ -3,6 +3,7 @@
 
 use gs_base::{clock, fsx};
 use gs_core::messages::input_events::{ChatInput, TurnInput};
+use crate::turns::learner_sent::SentFrom;
 use gs_core::spaces::agent_folder::FolderAgent;
 use gs_engine::turn::tool::Tool;
 use gs_json::{Json, json, stringify};
@@ -188,7 +189,7 @@ async fn a_chat_runs_beside_a_lesson_turn() {
 	fx.agent.push_for("propose_plan", vec![text("Here is your week.")]);
 	fx.say("Teach me sets").await;
 	let chat_id = create_chat(&fx.app, "Week", None).unwrap()["id"].str_or_empty().to_owned();
-	let sent = handle_chat_input(&fx.app, &chat_id, TurnInput::Chat(ChatInput::Text { text: "What is due?".to_owned(), attachments: None, about: None })).await;
+	let sent = handle_chat_input(&fx.app, &chat_id, TurnInput::Chat(ChatInput::Text { text: "What is due?".to_owned(), attachments: None, about: None }), Some(SentFrom::Window)).await;
 	assert_eq!(sent, TurnStartOutcome::Accepted);
 	for _ in 0..500 {
 		if !is_turn_running(&fx.app, &chat_id) {
@@ -315,7 +316,7 @@ async fn a_chat_from_the_terminal_goes_on_with_its_session() {
 	];
 	fsx::write_text_atomic(&session_file, &said.iter().map(gs_json::stringify).collect::<Vec<_>>().join("\n")).unwrap();
 
-	let sent = handle_chat_input(&fx.app, &old_id, TurnInput::Chat(ChatInput::Text { text: "Where were we?".to_owned(), attachments: None, about: None })).await;
+	let sent = handle_chat_input(&fx.app, &old_id, TurnInput::Chat(ChatInput::Text { text: "Where were we?".to_owned(), attachments: None, about: None }), Some(SentFrom::Window)).await;
 	assert_eq!(sent, TurnStartOutcome::Accepted);
 	for _ in 0..500 {
 		if !is_turn_running(&fx.app, &old_id) {

@@ -4,14 +4,17 @@
 //! and Continue) at 720 and 1100, where the conversation keeps most of the room.
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{HeadlessAppContext, ScrollDelta, SharedString, point, px, size};
+use gpui_kit::{ElementId, HeadlessAppContext, ScrollDelta, SharedString, point, px, size};
 use gs_base::clock;
+use gs_core::session::problem_testing::{ProblemTest, TestEnd, TestRun};
+use gs_services::turns::test_watch::TestShown;
 
 use super::lesson_fixture::{self, CHAT_ID};
-use super::lesson_views::{load_arrival, play_for};
+use super::lesson_views::{load_arrival, play_for, type_into};
 use super::reach::click_in_sight;
 use super::screens_lesson_layout::long_homework_problem;
 use super::{WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, resize, settle, views};
+use crate::derive::test_runs::TestWords;
 use crate::headless;
 use crate::kit::lesson::book::column_room;
 use crate::kit::one_window::TWO_COL_AT;
@@ -23,6 +26,7 @@ use crate::look::compose::Width;
 use crate::pages::Place;
 use crate::pages::lesson::{Asking, Waits};
 use crate::pages::lesson_next::NextKey;
+use crate::records::Read;
 use crate::records::lesson_items::RecordItem;
 use crate::records::lesson_sheets::{OpenProblem, ProblemChoices, VisualFigure};
 
@@ -64,6 +68,107 @@ fn owners_problem() -> OpenProblem {
 		choices: None,
 		figure: None,
 		sent_after_open: true,
+		test: None,
+	}
+}
+
+/// A folder chat's coding problem whose test failed, printing a long line and many lines.
+fn coding_problem() -> OpenProblem {
+	let printed: String = (1..=40).map(|n| format!("test_two_sum.py:{n}: AssertionError: two_sum([2, 7, 11, 15], 9) returned None, expected [0, 1] after {n} tries\n")).collect();
+	let test = ProblemTest { file: "src/two_sum.py".to_owned(), command: "python3 -m unittest tests/test_two_sum.py --verbose --failfast".to_owned() };
+	OpenProblem {
+		tool_call_id: SharedString::from("p_two_sum"),
+		number: None,
+		statement: SharedString::from("Write two_sum(nums, target) in src/two_sum.py. It returns the indices of the two numbers that add up to target."),
+		part: None,
+		piece: None,
+		choices: None,
+		figure: None,
+		sent_after_open: false,
+		test: Some(TestWords::of(&TestShown { test, running: false, latest: Some(TestRun { end: TestEnd::Failed, ms: 1480, output: printed }) })),
+	}
+}
+
+#[test]
+fn a_coding_problems_test_and_its_failed_run_show_under_its_statement() {
+	for (width, class) in [(720., Width::Narrow), (1100., Width::Medium)] {
+		let (mut cx, window, frame) = open_in(size(px(width), px(900.)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+		let page = load_arrival(&mut cx, &frame);
+		cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_open_problem(Some(coding_problem()), cx)));
+		settle(&mut cx, window);
+		let shown = |cx: &mut HeadlessAppContext, id: &str| cx.update_window(window, |_, window, _| window.try_find(reg(id)).is_some()).unwrap();
+		assert!(shown(&mut cx, "lesson:problem-test"), "the test shows under the statement at {width}");
+		headless::picture(&mut cx, window, &format!("problem-test-failed-{width}"));
+		let breaches = check_frame_rules(&mut cx, window, class);
+		assert!(breaches.is_empty(), "a coding problem's failed test at {width}:\n{}", breaches.join("\n"));
+		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "a coding problem's test asks frames at rest at {width}");
+		// Folded once the learner wrote, the strip keeps one quiet line of the latest run, inside it
+		// and under its keys, and offers the whole problem, test and all.
+		let latest = ElementId::Name("cut:lesson:problem-test-latest".into());
+		let never_ran = coding_problem().test.map(|test| TestWords { said: None, printed: None, ..test });
+		cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_open_problem(Some(OpenProblem { sent_after_open: true, test: never_ran, ..coding_problem() }), cx)));
+		settle(&mut cx, window);
+		let has_latest = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| window.try_find(latest.clone()).is_some()).unwrap();
+		assert!(!has_latest(&mut cx), "no run line before the test ever ran at {width}");
+		let folded = OpenProblem { sent_after_open: true, ..coding_problem() };
+		cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_open_problem(Some(folded), cx)));
+		settle(&mut cx, window);
+		let (strip, line, key) = cx.update_window(window, |_, window, _| (window.find(reg("lesson:problem-strip")).bounds(), window.find(latest.clone()).bounds(), window.find(ctl("lesson", "turn-whole")).bounds())).unwrap();
+		assert!(strip.contains(&line.origin) && strip.contains(&line.bottom_right()) && line.top() >= key.bottom(), "the run line sits in the strip under its keys at {width}: {line:?} in {strip:?}, key {key:?}");
+		assert!(strip.contains(&key.origin) && strip.contains(&key.bottom_right()), "the run line never pushes Whole problem out at {width}");
+		let breaches = check_frame_rules(&mut cx, window, class);
+		assert!(breaches.is_empty(), "a coding problem's folded strip with its run line at {width}:\n{}", breaches.join("\n"));
+		if !shown(&mut cx, "lesson:problem-test") {
+			click_in_sight(&mut cx, window, ctl("lesson", "turn-whole"));
+			play_for(&mut cx, window, 400);
+			settle(&mut cx, window);
+			assert!(shown(&mut cx, "lesson:problem-test"), "Whole problem opens the test at {width}");
+		}
+		let breaches = check_frame_rules(&mut cx, window, class);
+		assert!(breaches.is_empty(), "a coding problem's test, folded and opened, at {width}:\n{}", breaches.join("\n"));
+	}
+}
+
+#[test]
+fn a_chat_begun_in_a_terminal_names_its_folder_under_its_title_and_draws_no_math_band() {
+	for (width, class) in [(720., Width::Narrow), (1100., Width::Medium)] {
+		let (mut cx, window, frame) = open_in(size(px(width), px(900.)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+		let page = load_arrival(&mut cx, &frame);
+		let question = Asking::new(lesson_fixture::typed_question());
+		cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_waits(Waits::Asking(Box::new(question)), cx)));
+		let answer_box = cx.update(|cx| page.read(cx).written_input.clone());
+		type_into(&mut cx, window, &answer_box, "\\frac{1}{3}");
+		play_for(&mut cx, window, 700);
+		let shown = |cx: &mut HeadlessAppContext, id: &'static str| cx.update_window(window, |_, window, _| window.try_find(id).is_some()).unwrap();
+		assert!(shown(&mut cx, "math-band"), "a window chat draws the typed answer as math at {width}");
+		assert!(!shown(&mut cx, "cut:lesson:folder"), "a window chat names no folder at {width}");
+		// The chat list says the chat was begun in a terminal in the cse29 folder.
+		let feed = cx.update(|cx| frame.read(cx).feed().clone());
+		cx.update(|cx| {
+			feed.update(cx, |feed, cx| {
+				feed.change(
+					|data| {
+						if let Read::Ready(lessons) = &mut data.lessons {
+							lessons.iter_mut().filter(|chat| chat.id.as_ref() == CHAT_ID).for_each(|chat| chat.folder = Some("/Users/ada/code/cse29".into()));
+						}
+					},
+					cx,
+				);
+			});
+		});
+		play_for(&mut cx, window, 700);
+		settle(&mut cx, window);
+		assert!(!shown(&mut cx, "math-band"), "a folder chat's typed answer stays plain at {width}");
+		let line = cx.update_window(window, |_, window, _| window.find(ElementId::Name("cut:lesson:folder".into())).bounds()).unwrap();
+		let sheet = cx.update_window(window, |_, window, _| window.find(reg_fills("lesson:sheet", "reaches the room's foot, where its writing row sits")).bounds()).unwrap();
+		assert!(sheet.contains(&line.origin) && sheet.contains(&line.bottom_right()), "the folder line sits in the sheet at {width}: {line:?} in {sheet:?}");
+		if width >= TWO_COL_AT {
+			let title = cx.update_window(window, |_, window, _| window.find(ctl("head", "title")).bounds()).unwrap();
+			assert!(line.top() >= title.bottom() && line.left() >= title.left(), "the folder line sits under the title at {width}: {line:?}, title {title:?}");
+		}
+		headless::picture(&mut cx, window, &format!("folder-chat-{width}"));
+		let breaches = check_frame_rules(&mut cx, window, class);
+		assert!(breaches.is_empty(), "a folder chat at {width}:\n{}", breaches.join("\n"));
 	}
 }
 

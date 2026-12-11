@@ -119,6 +119,15 @@ pub(crate) fn open_page(app: &App, caller: Option<&str>, args: &Json) -> ToolOut
 	ToolOutcome::Ok { value: json!({ "page": page.name, "note": said }), changes: Vec::new() }
 }
 
+/// Brings the window forward on chat `chat_id`, for the learner's `/open` in a terminal: no
+/// activity entry, since the learner asked. Err says why not, for the log.
+pub fn bring_chat_forward(app: &App, chat_id: &str) -> Result<(), String> {
+	let page = page_for(app, &json!({ "page": "lesson", "lesson_id": chat_id }))?;
+	let shell = app.shell.as_ref().ok_or("this run has no window")?;
+	shell.send(gs_shell_rpc::ToShell::ShowWindow { page: with_space(&page) });
+	Ok(())
+}
+
 /// open_page for a lesson's teacher, named as the teacher.
 pub(crate) fn agent_open_page(app: &Arc<App>) -> OpenPage {
 	let app = app.clone();
@@ -132,7 +141,7 @@ pub(crate) fn agent_open_page(app: &Arc<App>) -> OpenPage {
 mod tests {
 	use super::*;
 	use crate::app::agent_actions::recent_agent_actions;
-	use crate::app::test_support::{scratch_dir, test_app};
+	use crate::app::test_support::{scratch_dir, test_app, test_app_with_shell};
 
 	fn note(outcome: ToolOutcome) -> String {
 		match outcome {
@@ -190,6 +199,22 @@ mod tests {
 		app.stores.spaces.update_space(&space_id, &json!({ "closed": true })).unwrap();
 		assert_eq!(refused(&app, json!({ "page": "files", "space_id": space_id })), CLOSED_SPACE);
 		assert!(recent_agent_actions(&app).is_empty(), "nothing refused is opened");
+	}
+
+	#[test]
+	fn a_chat_comes_forward_in_the_window_on_its_own_page_with_its_space() {
+		let root = scratch_dir("open-page-chat");
+		let (app, mut shell) = test_app_with_shell(&root);
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "CSE 29" })).unwrap()["id"].str_or_empty().to_owned();
+		let chat_id = app.stores.chats.create_chat("Pointers", None, Some(&space_id), None, &[]).unwrap()["id"].str_or_empty().to_owned();
+		bring_chat_forward(&app, &chat_id).unwrap();
+		let Ok(gs_shell_rpc::ToShell::ShowWindow { page }) = shell.try_recv() else { panic!("the window was not asked to come forward") };
+		assert_eq!(page, format!("/chat/{chat_id}?space={space_id}"));
+		assert!(recent_agent_actions(&app).is_empty(), "the learner's own open is no teacher's action");
+		assert!(bring_chat_forward(&app, "chat_gone").is_err() && shell.try_recv().is_err(), "a chat that is gone stays shut");
+		let windowless = test_app(&root.join("windowless"));
+		let alone = windowless.stores.chats.create_chat("Alone", None, None, None, &[]).unwrap()["id"].str_or_empty().to_owned();
+		assert_eq!(bring_chat_forward(&windowless, &alone), Err("this run has no window".to_owned()));
 	}
 
 	fn set_window(app: &App, page: Option<WindowPage>) {

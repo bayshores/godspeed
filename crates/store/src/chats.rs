@@ -326,6 +326,22 @@ impl ChatStore {
 		Ok(record)
 	}
 
+	/// Makes the chat one that works in `folder`, and returns it. Refused, with nothing written,
+	/// when it works in a folder already. Quiet like a rename, but the chat lists show the folder,
+	/// so it announces `chats-changed`.
+	pub fn set_chat_folder(&self, id: &str, folder: &str) -> Result<Json, FolderRefused> {
+		let guard = self.locks.lock(LockKey::Chat(id));
+		let mut record = self.get_chat(id).ok_or(FolderRefused::Gone)?;
+		if record["folder"].as_str().is_some_and(|had| !had.is_empty()) {
+			return Err(FolderRefused::Taken);
+		}
+		set_field(&mut record, "folder", folder);
+		self.write_chat(&record).map_err(FolderRefused::NotSaved)?;
+		drop(guard);
+		self.events.emit(EventKind::ChatsChanged, json!({}));
+		Ok(record)
+	}
+
 	/// Ties the lesson to a deadline of its space, so that deadline's Study key goes on with it.
 	/// Quiet like a rename, but the pages that list a deadline's lessons reload.
 	pub fn set_chat_deadline(&self, id: &str, deadline_id: &str) -> Result<Json, String> {
@@ -333,6 +349,17 @@ impl ChatStore {
 		self.events.emit(EventKind::ChatsChanged, json!({}));
 		Ok(record)
 	}
+}
+
+/// Why a chat did not take a folder.
+#[derive(Debug, PartialEq, Eq)]
+pub enum FolderRefused {
+	/// It works in a folder already.
+	Taken,
+	/// No such chat.
+	Gone,
+	/// Its file could not be written, for this reason.
+	NotSaved(String),
 }
 
 fn set_field(record: &mut Json, key: &str, value: impl Into<Json>) {

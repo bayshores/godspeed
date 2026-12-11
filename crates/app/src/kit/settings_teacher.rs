@@ -11,6 +11,7 @@ use gpui_kit::{AnyElement, App, Entity, TestSupportExt as _, Window, div, px};
 use crate::derive::settings_agent::takes_code;
 use crate::kit::agent_card::draw_agent_card;
 use crate::kit::choice::switch;
+use crate::kit::command_copy::command_copy_key;
 use crate::kit::field::field;
 use crate::kit::keys;
 use crate::kit::reg;
@@ -175,8 +176,11 @@ fn draw_terminal_row(page: &Entity<SettingsTeacherPage>, busy: bool, cx: &App) -
 			(format!("Talk to {teacher} in your code editor's terminal."), install.into_any_element())
 		}
 		CommandState::Ready(command) => {
-			let typed = Words::new(command.clone(), Role::Code, cx.look().tokens.text.two).named(PAGE, "terminal-value");
-			("Type this in your code editor's terminal, in your code's folder.".to_owned(), typed.into_any_element())
+			let typed = Words::new(command.clone(), Role::Code, cx.look().tokens.text.two).named(PAGE, "terminal-value").cut();
+			let copy_page = page.clone();
+			let copy = command_copy_key(PAGE, "copy-terminal", command.clone(), state.terminal_copied, move |cx| copy_page.update(cx, SettingsTeacherPage::mark_terminal_copied), cx);
+			let hint = format!("Type this in your code editor's terminal, in your code's folder. {command} new begins another chat there. In a chat, /test runs a coding problem's test.");
+			(hint, h_flex().min_w_0().gap(px(8.)).items_center().child(div().min_w_0().child(typed)).child(copy).into_any_element())
 		}
 	};
 	Some(settings_row("terminal", "Terminal command", Some(hint.into()), control, cx))

@@ -25,6 +25,7 @@ use crate::App;
 use crate::turns::TurnStartOutcome;
 use crate::app::test_support::{scratch_dir, test_app};
 use crate::turns::active_turns::{StartingTurn, begin_turn, finish_turn_logged, is_turn_running};
+use crate::turns::learner_sent::SentFrom;
 
 const CHAT: &str = "chat_jobtest1_00000001";
 
@@ -181,10 +182,10 @@ async fn learner_steers_stay_parked_until_a_run_persists_them() {
 	let app = test_app(&root);
 	write_chat(&app, CHAT, Vec::new());
 	let message = json!({ "id": "msg_steer", "role": "user", "content": "wait" });
-	assert!(!steer_live_chat(&app, CHAT, message.clone()), "no live turn");
+	assert!(!steer_live_chat(&app, CHAT, message.clone(), SentFrom::Window), "no live turn");
 	let first = agent(&app);
 	let first_guard = start_live(&app, CHAT, &first, true, None);
-	assert!(steer_live_chat(&app, CHAT, message.clone()));
+	assert!(steer_live_chat(&app, CHAT, message.clone(), SentFrom::Window));
 	drop(first_guard);
 	reconcile_user_steers(&app, CHAT, &[]);
 	let second = agent(&app);
@@ -203,7 +204,7 @@ async fn discarding_a_chat_drops_its_obligations() {
 	finished_job(&app, "job_a");
 	let live = agent(&app);
 	let _guard = start_live(&app, CHAT, &live, true, None);
-	steer_live_chat(&app, CHAT, json!({ "id": "msg_steer", "role": "user", "content": "x" }));
+	steer_live_chat(&app, CHAT, json!({ "id": "msg_steer", "role": "user", "content": "x" }), SentFrom::Window);
 	discard_chat_deliveries(&app, CHAT);
 	let wake = app.jobs.wake.lock();
 	assert!(!wake.queues.contains_key(CHAT) && !wake.user_steers.contains_key(CHAT));
@@ -550,7 +551,7 @@ async fn a_finished_pdf_brief_delivers_as_a_side_turn_and_keeps_the_open_quiz() 
 		"result": { "path": "/Users/a/PA5 Spec.pdf", "question": "Limits?", "brief": "Max 100000 (p. 2)." },
 		"delivery": { "kind": "result", "status": "pending" },
 	}));
-	let reply = handle_chat_input(&app, CHAT, TurnInput::Chat(ChatInput::Side { text: "verdict?".to_owned(), attachments: None })).await;
+	let reply = handle_chat_input(&app, CHAT, TurnInput::Chat(ChatInput::Side { text: "verdict?".to_owned(), attachments: None }), Some(SentFrom::Window)).await;
 	assert_eq!(reply, TurnStartOutcome::Accepted);
 	for _ in 0..100 {
 		if !is_turn_running(&app, CHAT) {
@@ -574,7 +575,7 @@ async fn hand_off_skips_unregistered_or_replaced_agent_so_briefs_never_orphan() 
 	let stale = agent(&app);
 	let stale_guard = start_live(&app, CHAT, &stale, true, None);
 	// Park a learner steer too so we confirm both queues ignore a stale agent.
-	assert!(steer_live_chat(&app, CHAT, json!({ "id": "msg_steer", "role": "user", "content": "wait" })));
+	assert!(steer_live_chat(&app, CHAT, json!({ "id": "msg_steer", "role": "user", "content": "wait" }), SentFrom::Window));
 	drop(stale_guard);
 	settle_steers(&app, CHAT, &[], false, Some(&stale));
 	app.jobs.wake.lock().user_steers.get_mut(CHAT).unwrap()[0].handed_to = None;

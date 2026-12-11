@@ -57,6 +57,9 @@ pub(super) struct Tests {
 	/// until the turn ends: such a tool goes on writing after it started, and a helper's own tools
 	/// are not heard of. No watch begins in a folder one of these reaches.
 	changing: HashMap<String, PathBuf>,
+	/// The latest run that ended, by chat, with the pose's call id: shown with its problem after the
+	/// teacher heard of it and after the watch ended.
+	latest: HashMap<String, (String, TestRun)>,
 }
 
 /// True when one of the two folders is the other, or lies in it.
@@ -129,15 +132,33 @@ impl Drop for TestWatch {
 		let Some(watched) = tests.watched.get_mut(&self.chat_id).filter(|watched| watched.watch == self.watch) else { return };
 		watched.holders -= 1;
 		let ended = if watched.holders == 0 { tests.watched.remove(&self.chat_id) } else { None };
+		// A run it stopped never ends: the views that showed it running are told it stopped.
+		if ended.as_ref().is_some_and(|ended| ended.running.is_some()) {
+			emit_test_event(&self.app, &self.chat_id, &TestRunEvent::Stopped);
+		}
 		drop(tests);
 		// With the tests let go: a watcher that ends waits for its thread, which may want them.
 		drop(ended);
 	}
 }
 
-/// The test of the chat's open problem, which the terminal shows with the problem.
-pub fn open_problem_test(app: &App, chat_id: &str) -> Option<ProblemTest> {
-	app.stores.chats.get_chat(chat_id).as_ref().and_then(open_test).map(|(_, test)| test)
+/// What the learner is shown of the open problem's test: its file and command, whether a run is
+/// going, and the latest run that ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TestShown {
+	pub test: ProblemTest,
+	pub running: bool,
+	pub latest: Option<TestRun>,
+}
+
+/// The test of the problem open in `record`, chat `chat_id`'s record, as the learner is shown it.
+/// None when no problem with a test is open.
+pub fn test_shown(app: &App, record: &Json, chat_id: &str) -> Option<TestShown> {
+	let problem = open_test(record)?;
+	let tests = app.turns.tests.lock();
+	let running = tests.watched.get(chat_id).is_some_and(|watched| watched.problem == problem && watched.running.is_some());
+	let latest = tests.latest.get(chat_id).filter(|(call_id, _)| *call_id == problem.0).map(|(_, run)| run.clone());
+	Some(TestShown { test: problem.1, running, latest })
 }
 
 /// The learner typed /test: runs the open problem's test now, and again on each save of its file
@@ -329,7 +350,8 @@ fn run(app: &Arc<App>, chat_id: &str, watch: u64, found: Option<Stamp>) -> bool 
 					// Queued with the tests held: a message of the learner's finds the pass on its way.
 					deliver_job_result(&app, new_test_passed_marker(&chat_id, &problem.0, &problem.1, &ended, their_file.as_deref()));
 				}
-				watched.news = Some((number, ended));
+				watched.news = Some((number, ended.clone()));
+				tests.latest.insert(chat_id.clone(), (problem.0.clone(), ended));
 				None
 			} else {
 				// The problem ended while its test ran: nothing is told of the run.
@@ -342,17 +364,20 @@ fn run(app: &Arc<App>, chat_id: &str, watch: u64, found: Option<Stamp>) -> bool 
 }
 
 /// A turn of the chat ended: its agent changes no more files, and a watch whose problem is no
-/// longer the open one ends, with its run in flight.
+/// longer the open one ends, with its run in flight, as does the showing of its latest run.
 pub(super) fn turn_ended(app: &App, chat_id: &str) {
 	{
 		let mut tests = app.turns.tests.lock();
 		tests.changing.remove(chat_id);
-		if !tests.watched.contains_key(chat_id) {
+		if !tests.watched.contains_key(chat_id) && !tests.latest.contains_key(chat_id) {
 			return;
 		}
 	}
 	let open = app.stores.chats.get_chat(chat_id).as_ref().and_then(open_test);
 	let mut tests = app.turns.tests.lock();
+	if tests.latest.get(chat_id).is_some_and(|(call_id, _)| open.as_ref().is_none_or(|(open_id, _)| open_id != call_id)) {
+		tests.latest.remove(chat_id);
+	}
 	let over = tests.watched.get(chat_id).is_some_and(|watched| open.as_ref() != Some(&watched.problem));
 	let ended = if over { tests.watched.remove(chat_id) } else { None };
 	drop(tests);
@@ -446,6 +471,7 @@ mod tests {
 	use tokio::sync::mpsc::UnboundedReceiver;
 
 	use gs_core::messages::input_events::{ChatInput, TurnInput};
+	use crate::turns::learner_sent::SentFrom;
 	use gs_runtime::fake::{FakeAgent, FakeStep};
 
 	use super::*;
@@ -455,7 +481,7 @@ mod tests {
 	use crate::turns::chat_handler::{TurnStartOutcome, handle_chat_input};
 	use crate::turns::folder_chats::create_folder_chat;
 	use gs_core::session::turn_cause::TurnCause;
-	use crate::turns::active_turns::{abort_turn, begin_turn};
+	use crate::turns::active_turns::{abort_turn, begin_turn, finish_turn_logged};
 
 	fn test_is_watched(app: &App, chat_id: &str) -> bool {
 		app.turns.tests.lock().watched.contains_key(chat_id)
@@ -557,8 +583,9 @@ mod tests {
 		drop(second);
 		assert!(app.turns.tests.lock().watched.get(&chat_id).is_some_and(|watched| watched.running.is_some()), "the first terminal still holds the watch and its run");
 		drop(first);
+		assert_eq!(next_told(&mut events, &chat_id).await, TestRunEvent::Stopped, "views stop showing it");
 		clock::sleep(500).await;
-		assert!(no_test_event(&mut events), "a stopped run reports nothing");
+		assert!(no_test_event(&mut events), "a stopped run reports nothing more");
 		assert!(app.turns.tests.lock().watched.is_empty());
 	}
 
@@ -623,11 +650,11 @@ mod tests {
 		let watch = start_test(&app, &chat_id).unwrap();
 		while next_run(&mut events, &chat_id).await.is_none() {}
 
-		assert_eq!(handle_chat_input(&app, &chat_id, text("What does the test do?")).await, TurnStartOutcome::Accepted);
+		assert_eq!(handle_chat_input(&app, &chat_id, text("What does the test do?"), Some(SentFrom::Window)).await, TurnStartOutcome::Accepted);
 		record_with(&app, &chat_id, "I read the test.").await;
 		assert!(test_is_watched(&app, &chat_id) && no_test_event(&mut events), "a tool that only reads leaves the watch");
 
-		assert_eq!(handle_chat_input(&app, &chat_id, text("Is the test right?")).await, TurnStartOutcome::Accepted);
+		assert_eq!(handle_chat_input(&app, &chat_id, text("Is the test right?"), Some(SentFrom::Window)).await, TurnStartOutcome::Accepted);
 		record_with(&app, &chat_id, "I changed the test.").await;
 		assert_eq!(teacher.sent().iter().filter(|sent| sent["type"].as_str() == Some("approval")).map(|sent| sent["allow"].clone()).collect::<Vec<_>>(), [json!(true)]);
 		assert_eq!(next_told(&mut events, &chat_id).await, TestRunEvent::Unwatched { problem_call_id: "p1".to_owned() }, "the terminals hear which problem's test waits");
@@ -643,14 +670,14 @@ mod tests {
 		let _again = start_test(&app, &chat_id).unwrap();
 		while next_run(&mut events, &chat_id).await.is_none() {}
 		let other = create_folder_chat(&app, "Other", None, &folder.to_string_lossy()).unwrap()["id"].as_str().unwrap().to_owned();
-		assert_eq!(handle_chat_input(&app, &other, text("Run it.")).await, TurnStartOutcome::Accepted);
+		assert_eq!(handle_chat_input(&app, &other, text("Run it."), Some(SentFrom::Window)).await, TurnStartOutcome::Accepted);
 		record_with(&app, &other, "I ran a command.").await;
 		assert_eq!(next_told(&mut events, &chat_id).await, TestRunEvent::Unwatched { problem_call_id: "p1".to_owned() });
 		assert!(!test_is_watched(&app, &chat_id));
 
 		// Until the turn that started such a tool ends, no test starts in the folder: the tool may
 		// go on writing.
-		assert_eq!(handle_chat_input(&app, &other, text("Write more tests.")).await, TurnStartOutcome::Accepted);
+		assert_eq!(handle_chat_input(&app, &other, text("Write more tests."), Some(SentFrom::Window)).await, TurnStartOutcome::Accepted);
 		let changing = |chat: &str| app.turns.tests.lock().changing.contains_key(chat);
 		for _ in 0..400 {
 			if changing(&other) {
@@ -814,12 +841,47 @@ mod tests {
 		while next_run(&mut events, &chat_id).await.is_none() {}
 
 		let text = |words: &str| TurnInput::Chat(ChatInput::Text { text: words.to_owned(), attachments: None, about: None });
-		assert_eq!(handle_chat_input(&app, &chat_id, text("Why does it fail?")).await, TurnStartOutcome::Accepted);
+		assert_eq!(handle_chat_input(&app, &chat_id, text("Why does it fail?"), Some(SentFrom::Window)).await, TurnStartOutcome::Accepted);
 		let asked = record_with(&app, &chat_id, "Look at line 1.").await;
 		let told = "[Test] The latest run of `grep -x 42 answer.txt` on answer.txt failed.";
 		assert!(asked.find(told).is_some_and(|note| note < asked.find("Why does it fail?").unwrap()), "the note rides ahead of the message: {asked}");
-		assert_eq!(handle_chat_input(&app, &chat_id, text("Is that all?")).await, TurnStartOutcome::Accepted);
+		assert_eq!(handle_chat_input(&app, &chat_id, text("Is that all?"), Some(SentFrom::Window)).await, TurnStartOutcome::Accepted);
 		assert_eq!(record_with(&app, &chat_id, "Yes.").await.matches(told).count(), 1, "a run is told once");
+	}
+
+	#[tokio::test]
+	async fn the_latest_run_is_shown_with_its_problem_until_the_problem_ends() {
+		let root = scratch_dir("problem-tests-shown");
+		let app = test_app(&root);
+		let (chat_id, folder) = posed(&app, &root, "sleep 0.3; grep -x 42 answer.txt");
+		let shown = || test_shown(&app, &app.stores.chats.get_chat(&chat_id).unwrap(), &chat_id);
+		let test = ProblemTest { file: "answer.txt".to_owned(), command: "sleep 0.3; grep -x 42 answer.txt".to_owned() };
+		assert_eq!(shown(), Some(TestShown { test: test.clone(), running: false, latest: None }), "posed, never run");
+
+		gs_base::fsx::write_text_atomic(&folder.join("answer.txt"), "41\n").unwrap();
+		let mut events = app.events.subscribe();
+		let watch = start_test(&app, &chat_id).unwrap();
+		assert_eq!(next_run(&mut events, &chat_id).await, None);
+		assert_eq!(shown(), Some(TestShown { test: test.clone(), running: true, latest: None }));
+		let failed = next_run(&mut events, &chat_id).await.unwrap();
+		assert_eq!(shown(), Some(TestShown { test: test.clone(), running: false, latest: Some(failed.clone()) }));
+
+		// The teacher's hearing of it and the watch's end leave it shown.
+		told(&app, &chat_id, 1);
+		drop(watch);
+		assert_eq!(shown().and_then(|shown| shown.latest), Some(failed.clone()));
+
+		// A run the last terminal's leave stopped is told as stopped, so no view says it still runs.
+		let watch = start_test(&app, &chat_id).unwrap();
+		assert_eq!(next_run(&mut events, &chat_id).await, None);
+		drop(watch);
+		assert_eq!(next_told(&mut events, &chat_id).await, TestRunEvent::Stopped);
+		assert_eq!(shown(), Some(TestShown { test, running: false, latest: Some(failed) }));
+
+		conclude(&app, &chat_id);
+		assert_eq!(shown(), None);
+		finish_turn_logged(&app, &chat_id, None);
+		assert!(app.turns.tests.lock().latest.is_empty(), "let go with its problem");
 	}
 
 	#[test]

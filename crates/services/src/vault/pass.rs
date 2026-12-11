@@ -31,11 +31,13 @@ use super::topic_data::{TopicFacts, space_topics};
 use super::write::{picked_vault, write_vault_note};
 use super::{notes_changed, setup, with_reader};
 use crate::App;
+use crate::app::window_page::window_page;
 use crate::graph::extraction_runs::runs;
 use crate::graph::progress::{lesson_answered_topics, progress_for, space_mistakes};
 use crate::graph::topics::topic_grouping_pending;
 use crate::jobs::job_agent::job_agent;
 use crate::turns::active_turns::turns_running;
+use crate::turns::terminal_views::in_terminal;
 
 /// After a failed run, the same pass is not sent again for this long.
 const RETRY_AFTER_MS: i64 = 10 * 60_000;
@@ -149,11 +151,24 @@ pub fn queue_lesson(app: &Arc<App>, chat_id: &str) {
 	}
 }
 
+/// The chat a window page's path shows.
+fn chat_of(path: &str) -> Option<&str> {
+	path.strip_prefix("/chat/")
+}
+
 /// A lesson was left: the one the window showed is not the one it shows now.
 pub fn lesson_left(app: &Arc<App>, was: Option<&str>, now: Option<&str>) {
-	let chat_of = |path: Option<&str>| path.and_then(|p| p.strip_prefix("/chat/")).map(str::to_owned);
-	if let Some(left) = chat_of(was).filter(|id| Some(id) != chat_of(now).as_ref()) {
-		queue_lesson(app, &left);
+	if let Some(left) = was.and_then(chat_of).filter(|id| Some(*id) != now.and_then(chat_of)) {
+		chat_left(app, left);
+	}
+}
+
+/// The learner left chat `chat_id` in the window or in a terminal. The sitting ends, and the chat's
+/// new answers are queued, once neither the window nor a terminal shows it.
+pub(crate) fn chat_left(app: &Arc<App>, chat_id: &str) {
+	let in_window = window_page(app).is_some_and(|shown| chat_of(&shown.path) == Some(chat_id));
+	if !in_window && !in_terminal(app, chat_id) {
+		queue_lesson(app, chat_id);
 	}
 }
 
@@ -163,7 +178,7 @@ pub(crate) fn catch_up(app: &Arc<App>) {
 	if app.vault.pass.caught_up.swap(true, Ordering::SeqCst) || !picked_vault(app) {
 		return;
 	}
-	let open = crate::app::window_page::window_page(app).and_then(|w| w.path.strip_prefix("/chat/").map(str::to_owned));
+	let open = window_page(app).and_then(|w| chat_of(&w.path).map(str::to_owned));
 	for summary in app.stores.chats.list_chats() {
 		let Some(id) = summary["id"].as_str().filter(|id| Some(*id) != open.as_deref()) else { continue };
 		queue_lesson(app, id);

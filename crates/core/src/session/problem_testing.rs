@@ -91,6 +91,9 @@ impl TestEnd {
 	}
 }
 
+/// What the learner reads of a run that began and has not ended, in the terminal and the window.
+pub const RUN_BEGAN: &str = "Running the test.";
+
 /// One finished run of a problem's test.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TestRun {
@@ -109,6 +112,20 @@ impl TestRun {
 	fn from_json(run: &Json) -> Option<TestRun> {
 		let end = TestEnd::ALL.into_iter().find(|end| run["end"].as_str() == Some(end.name()))?;
 		Some(TestRun { end, ms: u64::try_from(run["ms"].as_i64()?).ok()?, output: run["output"].as_str()?.to_owned() })
+	}
+
+	/// How the run ended, in the learner's words, which the terminal and the window both show.
+	pub fn ended_words(&self) -> String {
+		match self.end {
+			TestEnd::Passed => format!("Test passed ({}).", self.seconds()),
+			TestEnd::Failed => format!("Test failed ({}).", self.seconds()),
+			TestEnd::TimedOut => format!("Test stopped after {} s.", self.ms / 1000),
+		}
+	}
+
+	/// How long it ran, to a tenth of a second.
+	fn seconds(&self) -> String {
+		format!("{}.{} s", self.ms / 1000, self.ms % 1000 / 100)
 	}
 
 	/// The end of what the run printed, as the learner and the teacher are shown it, and whether
@@ -132,6 +149,9 @@ pub enum TestRunEvent {
 	Finished { run: TestRun, teacher_next: bool },
 	/// Saves stopped running the test of `problem_call_id` because the teacher may change files.
 	Unwatched { problem_call_id: String },
+	/// The last terminal that watched the test left with a run in flight, which never ends: the
+	/// views that showed it running stop showing it.
+	Stopped,
 }
 
 impl TestRunEvent {
@@ -150,6 +170,7 @@ impl TestRunEvent {
 				"kind": "unwatched",
 				"problemCallId": problem_call_id.as_str(),
 			}),
+			TestRunEvent::Stopped => json!({ "chatId": chat_id, "kind": "stopped" }),
 		}
 	}
 
@@ -165,6 +186,7 @@ impl TestRunEvent {
 			"unwatched" => Some(TestRunEvent::Unwatched {
 				problem_call_id: payload["problemCallId"].as_str().filter(|id| !id.is_empty())?.to_owned(),
 			}),
+			"stopped" => Some(TestRunEvent::Stopped),
 			_ => None,
 		}
 	}
@@ -249,6 +271,15 @@ mod tests {
 	}
 
 	#[test]
+	fn the_learner_reads_how_a_run_ended_and_how_long_it_took() {
+		let run = |end, ms| TestRun { end, ms, output: String::new() }.ended_words();
+		assert_eq!(run(TestEnd::Passed, 312), "Test passed (0.3 s).");
+		assert_eq!(run(TestEnd::Failed, 1480), "Test failed (1.4 s).");
+		assert_eq!(run(TestEnd::TimedOut, 60_004), "Test stopped after 60 s.");
+		assert_eq!(RUN_BEGAN, "Running the test.");
+	}
+
+	#[test]
 	fn test_run_events_round_trip_through_tagged_json_and_reject_malformed_payloads() {
 		let started = TestRunEvent::Started;
 		let started_json = started.to_payload("chat_1");
@@ -268,6 +299,7 @@ mod tests {
 		let unwatched_json = unwatched.to_payload("chat_1");
 		assert_eq!((unwatched_json["chatId"].as_str(), unwatched_json["kind"].as_str(), unwatched_json["problemCallId"].as_str()), (Some("chat_1"), Some("unwatched"), Some("p1")));
 		assert_eq!(TestRunEvent::from_payload(&unwatched_json), Some(unwatched));
+		assert_eq!(TestRunEvent::from_payload(&TestRunEvent::Stopped.to_payload("chat_1")), Some(TestRunEvent::Stopped));
 
 		for bad in [
 			json!({ "chatId": "chat_1" }),

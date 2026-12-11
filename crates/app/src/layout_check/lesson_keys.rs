@@ -462,7 +462,7 @@ fn number_keys_pick_a_problems_choice_and_enter_sends_it() {
 		piece: None,
 		choices: Some(ProblemChoices { labels: vec!["1/2".into(), "2/3".into()], multi_select: false }),
 		figure: None,
-		sent_after_open: false,
+		sent_after_open: false, test: None,
 	};
 	lesson.cx.update(|cx| {
 		lesson.page.update(cx, |page, cx| {
@@ -539,7 +539,7 @@ fn continue_ideas_and_done_for_today_work_as_labeled() {
 	lesson.press("stop");
 	// With a problem open, Ideas aims at it first; its name row turns the list into the targets in
 	// place, and a target turns it back into that target's rows.
-	let problem = OpenProblem { tool_call_id: "p1".into(), number: Some("2".into()), statement: "Which is larger?".into(), part: None, piece: None, choices: None, figure: None, sent_after_open: true };
+	let problem = OpenProblem { tool_call_id: "p1".into(), number: Some("2".into()), statement: "Which is larger?".into(), part: None, piece: None, choices: None, figure: None, sent_after_open: true, test: None };
 	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.set_fixture_open_problem(Some(problem), cx)));
 	lesson.play(300);
 	lesson.press("ideas");
@@ -680,7 +680,7 @@ fn a_kept_pick_goes_once_its_step_or_problem_is_gone() {
 	);
 
 	// Discard problem drops a pick on the problem it discards.
-	let problem = OpenProblem { tool_call_id: "p1".into(), number: Some("2".into()), statement: "Which is larger?".into(), part: None, piece: None, choices: None, figure: None, sent_after_open: true };
+	let problem = OpenProblem { tool_call_id: "p1".into(), number: Some("2".into()), statement: "Which is larger?".into(), part: None, piece: None, choices: None, figure: None, sent_after_open: true, test: None };
 	let on_problem = Failed { line: "Network error".into(), pick: Some((IdeaPick::TeachMe, IdeaOn::Problem { number: Some("2".into()), warm_up: false })) };
 	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.set_fixture_open_problem(Some(problem), cx)));
 	lesson.keep_failure(&on_problem, &|_, _| {});

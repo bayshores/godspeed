@@ -5,9 +5,9 @@
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, Entity, Hsla, MouseButton, Pixels, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Div, Entity, Hsla, MouseButton, Pixels, SharedString, TestSupportExt as _, Window, div, px};
 
-use crate::derive::lesson::is_warm_up;
+use crate::derive::lesson::{folder_line, is_warm_up};
 use crate::derive::lesson_dock::{DOCK_DEFAULT_W, DOCUMENT_DEFAULT_W, dock_max_width, dock_width};
 use crate::derive::lesson_layout::{TurnPlace, excerpt_lines, strip_open_cap, turn_place};
 use crate::kit::ctl;
@@ -23,7 +23,7 @@ use crate::kit::lesson::seen::LessonSeen;
 use crate::kit::lesson::wait::background_job_rows;
 use crate::kit::one_window::TWO_COL_AT;
 use crate::kit::sheet::sheet;
-use crate::kit::words::{Role, TipPlace, Words};
+use crate::kit::words::{Role, TipPlace, Words, tip};
 use crate::kit::{reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::look::compose::{Room, is_short};
@@ -248,6 +248,15 @@ fn sheet_header(model: &LessonModel, seen: &LessonSeen, window: &mut Window, cx:
 		.into_any_element()
 }
 
+/// A chat begun in a terminal says, under its title, which folder it works in, the whole path on
+/// hover.
+fn folder_row(folder: &SharedString, cx: &App) -> AnyElement {
+	let path = folder.clone();
+	let words = Words::new(folder_line(folder), Role::Ui, cx.look().tokens.text.two).named("lesson", "folder").cut().no_tip();
+	let line = div().id("lesson-folder").min_w_0().child(words).tooltip(move |window, cx| tip(path.clone(), window, cx));
+	h_flex().w_full().max_w(px(MEASURE)).mx_auto().flex_none().px(px(8.)).pb(px(8.)).child(line).into_any_element()
+}
+
 /// Fixed-height flex chat column: wide header or narrow compact plan bar, optional gliding problem
 /// strip, scrolling reading column (`flex_1().min_h_0()`), optional "Latest" / background jobs,
 /// and pinned foot composer (`flex_none()`).
@@ -259,6 +268,7 @@ fn reading_sheet(parts: &Parts<'_>, strip: AnyElement, window: &mut Window, cx: 
 	let viewport_w = window.viewport_size().width;
 	let show_sheet_head = viewport_w >= px(TWO_COL_AT);
 	let head_el = show_sheet_head.then(|| sheet_header(parts.model, seen, window, cx));
+	let folder_el = seen.folder.as_ref().map(|folder| folder_row(folder, cx));
 	// Narrow (< 960 pt) has no right workspace column, so a compact 1-line plan bar sits pinned
 	// above the scrolling chat when a study plan or homework problem list is active.
 	let narrow_plan = parts
@@ -296,6 +306,7 @@ fn reading_sheet(parts: &Parts<'_>, strip: AnyElement, window: &mut Window, cx: 
 			}
 		})
 		.children(head_el)
+		.children(folder_el)
 		.children(narrow_plan)
 		.child(strip)
 		.child(reading)

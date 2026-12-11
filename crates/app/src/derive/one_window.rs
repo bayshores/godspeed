@@ -600,9 +600,9 @@ mod tests {
 	#[test]
 	fn left_chats_filters_live_and_reports_active_plan_steps() {
 		let sessions = vec![
-			LessonSummary { id: "c1".into(), title: "Bayes rule".into(), space_id: Some("spc_1".into()), updated_at: "2026-12-05T14:00:00Z".into() },
-			LessonSummary { id: "c2".into(), title: "Other space".into(), space_id: Some("spc_2".into()), updated_at: "2026-12-05T13:00:00Z".into() },
-			LessonSummary { id: "c3".into(), title: "Counting".into(), space_id: Some("spc_1".into()), updated_at: "2026-12-05T12:00:00Z".into() },
+			LessonSummary { id: "c1".into(), title: "Bayes rule".into(), space_id: Some("spc_1".into()), updated_at: "2026-12-05T14:00:00Z".into(), folder: None },
+			LessonSummary { id: "c2".into(), title: "Other space".into(), space_id: Some("spc_2".into()), updated_at: "2026-12-05T13:00:00Z".into(), folder: None },
+			LessonSummary { id: "c3".into(), title: "Counting".into(), space_id: Some("spc_1".into()), updated_at: "2026-12-05T12:00:00Z".into(), folder: None },
 		];
 		let active = LessonRow {
 			chat_id: "c1".into(),
@@ -633,6 +633,7 @@ mod tests {
 			title: title.into(),
 			space_id: space.map(Into::into),
 			updated_at: at.into(),
+			folder: None,
 		};
 		let sessions = vec![
 			chat("c_space", "Bayes rule", Some("spc_1"), "2026-12-05T14:00:00Z"),

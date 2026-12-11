@@ -387,7 +387,7 @@ pub(super) fn teacher_key_now(cx: &mut HeadlessAppContext, window: AnyWindowHand
 
 /// A chat of the teacher's that waits on the learner's answer.
 pub(super) fn waiting_chat() -> ActivitySnapshot {
-	let talk = TalkSummary { id: "talk_wait".into(), title: "Plan Spanish midterm review".into(), running: true, answered: false, failed: false };
+	let talk = TalkSummary { id: "talk_wait".into(), title: "Plan Spanish midterm review".into(), running: true, answered: false, failed: false, in_terminal: false };
 	ActivitySnapshot { talks: vec![talk], waiting_talks: vec!["talk_wait".into()], ..ActivitySnapshot::default() }
 }
 

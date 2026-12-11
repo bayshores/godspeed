@@ -43,6 +43,7 @@ pub(super) fn long_homework_problem() -> OpenProblem {
 		choices: None,
 		figure: None,
 		sent_after_open: true,
+		test: None,
 	}
 }
 
@@ -63,6 +64,7 @@ fn printed_homework_problem() -> OpenProblem {
 		choices: None,
 		figure: None,
 		sent_after_open: false,
+		test: None,
 	}
 }
 

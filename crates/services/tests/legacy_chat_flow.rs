@@ -8,6 +8,7 @@ use gs_base::config::Paths;
 use gs_base::{clock, ids};
 use gs_core::contracts::chat::{ChatKind, extracts_facts};
 use gs_core::messages::input_events::{ChatInput, TurnInput};
+use gs_services::turns::learner_sent::SentFrom;
 use gs_core::messages::role::Role;
 use gs_core::session::plan::plan_running_now;
 use gs_json::{Json, json};
@@ -38,7 +39,7 @@ impl Fixture {
 
 	async fn run_text(&self, chat_id: &str, words: &str, steps: Vec<FakeStep>) {
 		self.agent.push(steps);
-		let reply = handle_chat_input(&self.app, chat_id, TurnInput::Chat(ChatInput::Text { text: words.to_owned(), attachments: None, about: None })).await;
+		let reply = handle_chat_input(&self.app, chat_id, TurnInput::Chat(ChatInput::Text { text: words.to_owned(), attachments: None, about: None }), Some(SentFrom::Window)).await;
 		assert_eq!(reply, TurnStartOutcome::Accepted);
 		for _ in 0..2000 {
 			if !is_turn_running(&self.app, chat_id) {

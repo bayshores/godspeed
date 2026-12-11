@@ -13,6 +13,7 @@ use gs_runtime::fake::{FakeAgent, FakeStep};
 
 use super::chat_handler::{TurnStartOutcome, handle_chat_input};
 use super::active_turns::is_turn_running;
+use super::learner_sent::SentFrom;
 use super::turn_work::lesson_work;
 use crate::App;
 use crate::app::agent_folder::set_folder_agent;
@@ -64,7 +65,7 @@ pub(crate) fn lesson_in(app: Arc<App>, root: Scratch, kind: Option<&str>, turns:
 impl Lesson {
 	/// The learner's words; the turn they start runs in the background.
 	pub async fn say(&self, words: &str) {
-		let reply = handle_chat_input(&self.app, &self.chat_id, TurnInput::Chat(ChatInput::Text { text: words.to_owned(), attachments: None, about: None })).await;
+		let reply = handle_chat_input(&self.app, &self.chat_id, TurnInput::Chat(ChatInput::Text { text: words.to_owned(), attachments: None, about: None }), Some(SentFrom::Window)).await;
 		assert_eq!(reply, TurnStartOutcome::Accepted);
 	}
 

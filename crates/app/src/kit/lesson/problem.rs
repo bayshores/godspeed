@@ -15,6 +15,7 @@ use gpui_kit::{AnyElement, App, Entity, Hsla, ImageSource, KeyDownEvent, ScrollH
 use super::figure::visual_figure;
 use super::figure_image::picture_on;
 use crate::derive::lesson::WARM_UP;
+use crate::derive::test_runs::TestWords;
 use crate::kit::figure_sheet::figure_key;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::measured::measured;
@@ -79,7 +80,7 @@ pub(crate) fn excerpt_hides(problem: &OpenProblem, lines: usize, line_h: f32, pa
 	if problem.choices.is_some() {
 		return false;
 	}
-	if paragraphs(problem).count() > 1 || problem.figure.is_some() || problem.piece.as_ref().and_then(|p| p.bytes.as_ref()).is_some() {
+	if paragraphs(problem).count() > 1 || problem.figure.is_some() || problem.test.is_some() || problem.piece.as_ref().and_then(|p| p.bytes.as_ref()).is_some() {
 		return true;
 	}
 	part_h.is_none_or(|drawn| drawn > line_h * lines as f32 + 1.)
@@ -165,16 +166,21 @@ pub(crate) fn open_problem_pane(pane: &ProblemPane<'_>, window: &mut Window, cx:
 	// The folded strip shows text only, so its figure is not drawn.
 	let figure = problem.figure.as_ref().filter(|_| !fold.folded).map(|fig| visual_figure(pane.page, fig, "problem-figure", spot, cx));
 	let choices = problem.choices.as_ref().map(|choices| problem_choices(pane.page, choices, pane.picked, cx));
-	let inner = v_flex().w_full().gap(px(14.)).child(body).children(figure).children(choices);
+	let test = problem.test.as_ref().map(|test| problem_test(test, cx));
+	let inner = v_flex().w_full().gap(px(14.)).child(body).children(test).children(figure).children(choices);
 	let sheet_bg = cx.look().tokens.surface.sheet;
+	let quiet = cx.look().tokens.text.two;
 
-	let shown = if fold.folded {
-		excerpt(problem, pane.printed, column, (fold.lines, &part_h), cx)
+	let shown: Vec<AnyElement> = if fold.folded {
+		// One quiet line of the test's latest run: the command, the file and a failure's lines are
+		// under "Whole problem".
+		let run = problem.test.as_ref().and_then(|test| test.said.clone()).map(|said| Words::new(said, Role::Ui, quiet).named("lesson", "problem-test-latest").cut().into_any_element());
+		excerpt(problem, pane.printed, column, (fold.lines, &part_h), cx).into_iter().chain(run).collect()
 	} else {
 		let scroller = div().id(reg("scroll:lesson:problem")).w_full().max_h(px(fold.open_cap)).overflow_y_scroll().track_scroll(pane.scroll).child(inner).test_support();
-		Some(with_edge_fades(scroller, pane.scroll, sheet_bg).into_any_element())
+		vec![with_edge_fades(scroller, pane.scroll, sheet_bg).into_any_element()]
 	};
-	let body = div().mr(px(-SCROLL_GUTTER)).pr(px(if fold.folded { SCROLL_GUTTER } else { 0. })).children(shown);
+	let body = v_flex().mr(px(-SCROLL_GUTTER)).pr(px(if fold.folded { SCROLL_GUTTER } else { 0. })).gap(px(6.)).children(shown);
 	sheet(cx)
 		.id(reg("lesson:problem-strip"))
 		.w_full()
@@ -246,6 +252,30 @@ fn problem_body(problem: &OpenProblem, printed: bool, column: TextColumn<'_>, pa
 		})
 		.collect();
 	v_flex().id(reg("lesson:problem-statement")).w_full().gap(px(10.)).child(column.sensor()).children(shown).test_support().into_any_element()
+}
+
+/// A folder chat's coding problem: the command that tests it and the learner's file, then the
+/// latest run in the words the terminal prints, a failure with the last lines it printed.
+fn problem_test(test: &TestWords, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let row = |label: &'static str, name: &str, value: &str| {
+		h_flex()
+			.w_full()
+			.items_start()
+			.gap(px(8.))
+			.child(Words::new(label, Role::Ui, tokens.text.two).named("lesson", &format!("{name}-label")))
+			.child(div().flex_1().min_w_0().child(Words::new(value.to_owned(), Role::Code, tokens.text.one).named("lesson", name).wraps()))
+	};
+	v_flex()
+		.id(reg("lesson:problem-test"))
+		.w_full()
+		.gap(px(6.))
+		.child(row("Test", "problem-test-command", &test.command))
+		.child(row("File", "problem-test-file", &test.file))
+		.children(test.said.clone().map(|said| Words::new(said, Role::Ui, tokens.text.one).named("lesson", "problem-test-run").wraps()))
+		.children(test.printed.clone().map(|printed| Words::new(printed, Role::Code, tokens.text.two).named("lesson", "problem-test-printed").wraps()))
+		.test_support()
+		.into_any_element()
 }
 
 fn matches_part_prefix(paragraph: &str, part: &str) -> bool {

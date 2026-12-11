@@ -259,6 +259,12 @@ pub fn retry_context(messages: &[Json]) -> &[Json] {
 	&messages[..end]
 }
 
+/// True while the learner's last input (their words, a pick, or an answer) has no reply after it,
+/// apart from a failed or stopped one: a reply asked for then answers that input.
+pub fn awaits_reply(messages: &[Json]) -> bool {
+	messages.iter().rev().take_while(|m| !Role::Assistant.is(m) || is_cut_reply(m)).any(is_learner_input)
+}
+
 /// A reply that failed or was stopped, which its message says.
 pub(crate) fn is_cut_reply(message: &Json) -> bool {
 	Role::Assistant.is(message) && matches!(message["stopReason"].as_str(), Some("error" | "aborted"))
@@ -280,6 +286,24 @@ mod tests {
 
 	fn result(id: &str, is_error: bool) -> Json {
 		json!({ "role": "toolResult", "toolCallId": id, "toolName": "x", "isError": is_error })
+	}
+
+	#[test]
+	fn only_input_with_no_reply_after_it_awaits_one() {
+		let said = json!({ "role": "assistant", "content": [{ "type": "text", "text": "Hi." }], "stopReason": "stop" });
+		let asked = assistant(vec![call("q1", "ask_user_question", json!({ "question": "Which?" }))]);
+		let cut = json!({ "role": "assistant", "content": [], "stopReason": "error" });
+		let answer = json!({ "role": "toolResult", "toolCallId": "q1", "toolName": "ask_user_question", "isError": false });
+		let posed = [assistant(vec![call("p1", "problem", json!({}))]), result("p1", false)];
+		let discarded = json!({ "role": "custom", "customType": "problem-dismissed", "content": "" });
+		assert!(awaits_reply(&[said.clone(), user(false)]));
+		assert!(awaits_reply(&[user(false), cut]), "a failed reply answers nothing");
+		assert!(awaits_reply(&[user(false), discarded]), "a discard is no reply");
+		assert!(awaits_reply(&[asked.clone(), answer]));
+		assert!(!awaits_reply(&[user(false), said]));
+		assert!(!awaits_reply(&[user(false), asked]), "a question is a reply");
+		assert!(!awaits_reply(&[[user(false)].as_slice(), &posed].concat()), "so is a problem");
+		assert!(!awaits_reply(&[]));
 	}
 
 	fn user(side: bool) -> Json {

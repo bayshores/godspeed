@@ -245,6 +245,8 @@ pub(crate) struct TalkSummary {
 	pub(crate) answered: bool,
 	/// Its last turn did not go through.
 	pub(crate) failed: bool,
+	/// A terminal shows it now (the services' `inTerminal`).
+	pub(crate) in_terminal: bool,
 }
 
 /// One chat the learner asked in, as the teacher's sheet lists it.
@@ -301,9 +303,10 @@ pub(crate) fn keep_replied(
 		.collect()
 }
 
-/// Whether the learner has the chat in front of them, so its reply is read as it comes.
+/// Whether the learner has the chat in front of them, in the window or in a terminal, so its
+/// reply is read as it comes.
 fn in_front(chat: &TalkSummary, shown: Option<&str>) -> bool {
-	shown == Some(chat.id.as_ref())
+	chat.in_terminal || shown == Some(chat.id.as_ref())
 }
 
 /// One step reported by `teacher_work`.
@@ -470,17 +473,31 @@ mod tests {
 	}
 
 	#[test]
+	fn a_chat_a_terminal_shows_is_in_front_until_its_last_terminal_leaves() {
+		let talk = |running, answered, in_terminal| TalkSummary { id: "t1".into(), title: "Pointers".into(), running, answered, failed: false, in_terminal };
+		// A reply that settles while a terminal shows the chat was read there.
+		assert!(keep_replied(&[], &[talk(true, false, true)], &[talk(false, true, true)], &[], None).is_empty());
+		assert!(asked_rows(&[talk(false, true, true)], &[], &["t1".into()], None).is_empty());
+		// Once the last terminal left, a reply that settles needs the learner again.
+		assert_eq!(keep_replied(&[], &[talk(true, false, false)], &[talk(false, true, false)], &[], None), [SharedString::from("t1")]);
+		assert_eq!(asked_rows(&[talk(false, true, false)], &[], &["t1".into()], None).len(), 1);
+		// A permission card waiting in it needs the learner too, once no terminal shows the chat.
+		assert!(asked_rows(&[talk(true, false, true)], &["t1".into()], &[], None).is_empty());
+		assert_eq!(asked_rows(&[talk(true, false, false)], &["t1".into()], &[], None)[0].state, AskedState::NeedsYou);
+	}
+
+	#[test]
 	fn asked_rows_and_keep_replied_track_offscreen_answers() {
-		let before = vec![TalkSummary { id: "t1".into(), title: "Update Prob".into(), running: true, answered: false, failed: false }];
+		let before = vec![TalkSummary { id: "t1".into(), title: "Update Prob".into(), running: true, answered: false, failed: false, in_terminal: false }];
 		let now = vec![
-			TalkSummary { id: "t1".into(), title: "Update Prob".into(), running: false, answered: true, failed: false },
-			TalkSummary { id: "t2".into(), title: "Check quiz".into(), running: true, answered: false, failed: false },
+			TalkSummary { id: "t1".into(), title: "Update Prob".into(), running: false, answered: true, failed: false, in_terminal: false },
+			TalkSummary { id: "t2".into(), title: "Check quiz".into(), running: true, answered: false, failed: false, in_terminal: false },
 		];
 		let replied = keep_replied(&[], &before, &now, &[], None);
 		assert_eq!(replied, vec![SharedString::from("t1")]);
 		let fast_now = vec![
-			TalkSummary { id: "t_fast".into(), title: "Quick ask".into(), running: false, answered: true, failed: false },
-			TalkSummary { id: "t_aborted".into(), title: "Stopped ask".into(), running: false, answered: false, failed: false },
+			TalkSummary { id: "t_fast".into(), title: "Quick ask".into(), running: false, answered: true, failed: false, in_terminal: false },
+			TalkSummary { id: "t_aborted".into(), title: "Stopped ask".into(), running: false, answered: false, failed: false, in_terminal: false },
 		];
 		assert_eq!(
 			keep_replied(&[], &[], &fast_now, &[SharedString::from("t_fast"), SharedString::from("t_aborted")], None),
@@ -495,7 +512,7 @@ mod tests {
 		assert_eq!(filtered.len(), 1);
 		assert_eq!(filtered[0].id.as_ref(), "t2");
 		assert_eq!(filtered[0].state, AskedState::Working);
-		let failed = TalkSummary { id: "t3".into(), title: "Plan the week".into(), running: false, answered: false, failed: true };
+		let failed = TalkSummary { id: "t3".into(), title: "Plan the week".into(), running: false, answered: false, failed: true, in_terminal: false };
 		assert_eq!(asked_rows(&[failed], &[], &[], None)[0].state, AskedState::Failed, "a chat whose turn failed is listed");
 	}
 

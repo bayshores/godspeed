@@ -28,6 +28,8 @@ pub(crate) struct SettingsTeacherPage {
 	pub(crate) changing_command: bool,
 	/// Where the command that opens a chat in a terminal is.
 	pub(crate) terminal_command: CommandState,
+	/// The terminal command was copied since the page was opened.
+	pub(crate) terminal_copied: bool,
 	pub(crate) busy: bool,
 	pub(crate) error: Option<SharedString>,
 	_read: Option<Task<()>>,
@@ -66,6 +68,7 @@ impl SettingsTeacherPage {
 			command_input,
 			changing_command: false,
 			terminal_command: CommandState::Unavailable,
+			terminal_copied: false,
 			busy: false,
 			error: None,
 			_read: None,
@@ -83,7 +86,14 @@ impl SettingsTeacherPage {
 		} else {
 			self._read = None;
 			self._command = None;
+			self.terminal_copied = false;
 		}
+	}
+
+	/// The installed terminal command was put on the clipboard.
+	pub(crate) fn mark_terminal_copied(&mut self, cx: &mut Context<Self>) {
+		self.terminal_copied = true;
+		cx.notify();
 	}
 
 	pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {

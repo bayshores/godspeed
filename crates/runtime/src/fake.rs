@@ -121,6 +121,11 @@ impl FakeAgent {
 		self.runtime_on(FolderAgent::Claude)
 	}
 
+	/// A runtime on this agent, as Claude Code signed out: its sign-in check fails.
+	pub fn signed_out_runtime(&self) -> Runtime {
+		self.runtime().signed_out()
+	}
+
 	/// A runtime on this agent, as Codex.
 	pub fn codex_runtime(&self) -> Runtime {
 		self.runtime_on(FolderAgent::Codex)

@@ -37,6 +37,8 @@ struct Inner {
 	turns: HashMap<String, ActiveTurn>,
 	/// The kept notice of a chat whose last turn failed to settle.
 	failures: HashMap<String, String>,
+	/// How many turns each chat began since the app started.
+	begun: HashMap<String, u64>,
 }
 
 struct ActiveTurn {
@@ -100,6 +102,7 @@ pub fn begin_turn(app: &Arc<App>, chat_id: &str, cause: TurnCause) -> Option<Sta
 			return None;
 		}
 		inner.failures.remove(chat_id);
+		*inner.begun.entry(chat_id.to_owned()).or_default() += 1;
 		inner.turns.insert(
 			chat_id.to_owned(),
 			ActiveTurn { phase: TurnPhase::Starting, aborted: false, work: TurnWork::new(cause), parked_dismissal: None },
@@ -194,6 +197,12 @@ pub(crate) fn park_dismissal(app: &App, chat_id: &str, input: DismissInput) -> R
 		}
 		None => Err(input),
 	}
+}
+
+/// How many turns of `chat_id` began since the app started: two reads tell whether one began
+/// in between, also one that has ended since.
+pub fn turns_begun(app: &App, chat_id: &str) -> u64 {
+	app.turns.active.inner.lock().begun.get(chat_id).copied().unwrap_or(0)
 }
 
 pub fn is_turn_running(app: &App, chat_id: &str) -> bool {
@@ -337,6 +346,17 @@ mod tests {
 
 	fn discard(call: &str) -> DismissInput {
 		DismissInput { problem_call_id: call.to_owned() }
+	}
+
+	#[test]
+	fn each_turn_begun_counts_once_for_its_own_chat_and_stays_counted_once_it_ended() {
+		let app = test_app(&scratch_dir("active-turns-begun"));
+		let first = begin_turn(&app, "chat_a", TurnCause::First).expect("first turn begins");
+		assert!(begin_turn(&app, "chat_a", TurnCause::Message).is_none(), "one turn per chat");
+		assert_eq!((turns_begun(&app, "chat_a"), turns_begun(&app, "chat_b")), (1, 0), "a refused begin is no turn");
+		drop(first);
+		drop(begin_turn(&app, "chat_a", TurnCause::Message).expect("the next turn begins"));
+		assert_eq!(turns_begun(&app, "chat_a"), 2, "an ended turn still counts");
 	}
 
 	#[test]

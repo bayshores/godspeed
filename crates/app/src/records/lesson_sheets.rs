@@ -12,11 +12,13 @@ use gs_json::Json;
 use gs_services::app::reading_pages::PieceQuery;
 use gs_services::spaces::citations::cited_page;
 use gs_services::turns::lesson_problems::problems_view;
+use gs_services::turns::test_watch::{TestShown, test_shown};
 use gs_services::vault::lesson_vault_notes;
 
 use super::JsonExt as _;
 use super::files_ops::notes_folder;
 use crate::derive::lesson_layout::{SheetPart, step_sheets};
+use crate::derive::test_runs::TestWords;
 use crate::records::lesson::LessonPlan;
 
 /// A PDF page crop attached to an open homework problem.
@@ -56,6 +58,8 @@ pub(crate) struct OpenProblem {
 	pub(crate) figure: Option<VisualFigure>,
 	/// True once the learner has sent any message after this problem opened.
 	pub(crate) sent_after_open: bool,
+	/// In a folder chat, a coding problem's file and test with its latest run.
+	pub(crate) test: Option<TestWords>,
 }
 
 /// One problem in the lesson's homework problem list (`problems_view`).
@@ -133,15 +137,16 @@ pub(crate) fn problem_title(number: &str) -> String {
 /// Reads open problem, homework problem list, and end-of-lesson vault notes from an already loaded
 /// chat record `raw`.
 pub(crate) fn read_lesson_extras_from(app: &Arc<gs_services::App>, chat_id: &str, raw: &Json) -> LessonExtras {
-	let open_problem = extract_open_problem(raw);
+	let open_problem = extract_open_problem(raw, test_shown(app, raw, chat_id));
 	let problem_list = problems_view(app, raw).map(|v| parse_problem_list(&v)).unwrap_or_default();
 	let end_notes = read_end_notes(app, chat_id);
 	LessonExtras { open_problem, problem_list, end_notes }
 }
 
 /// Extracts the active open problem (statement, active part, printed PDF piece, choices, and
-/// whether the learner already sent a message after it opened) from raw chat JSON.
-pub(crate) fn extract_open_problem(raw: &Json) -> Option<OpenProblem> {
+/// whether the learner already sent a message after it opened) from raw chat JSON, with its
+/// `test` as the services show it.
+pub(crate) fn extract_open_problem(raw: &Json, test: Option<TestShown>) -> Option<OpenProblem> {
 	let messages = raw["messages"].items();
 	let active = active_problem_of(messages)?;
 	let call_id = active.tool_call_id.as_str();
@@ -181,7 +186,7 @@ pub(crate) fn extract_open_problem(raw: &Json) -> Option<OpenProblem> {
 		});
 	let sent_after_open = messages[owner_pos + 1..].iter().any(|m| Role::User.is(m));
 	let choices = parse_problem_choices(args);
-	Some(OpenProblem { tool_call_id: SharedString::from(active.tool_call_id), number, statement: SharedString::from(statement), part, piece, choices, figure, sent_after_open })
+	Some(OpenProblem { tool_call_id: SharedString::from(active.tool_call_id), number, statement: SharedString::from(statement), part, piece, choices, figure, sent_after_open, test: test.as_ref().map(TestWords::of) })
 }
 
 fn parse_problem_piece(piece: &Json) -> Option<ProblemPiece> {
@@ -393,7 +398,7 @@ mod tests {
 				{ "role": "toolResult", "toolCallId": "pt1", "toolName": "part", "isError": false, "details": {} }
 			]
 		});
-		let open = extract_open_problem(&chat).expect("open problem");
+		let open = extract_open_problem(&chat, None).expect("open problem");
 		assert_eq!(open.number.as_deref(), Some("3"));
 		assert_eq!(open.part.as_deref(), Some("b"));
 		assert!(open.sent_after_open);

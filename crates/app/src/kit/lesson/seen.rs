@@ -55,6 +55,8 @@ pub(crate) struct LessonSeen {
 	pub(crate) chat_model: Option<SharedString>,
 	pub(crate) chat_effort: Option<SharedString>,
 	pub(crate) title: SharedString,
+	/// The folder of a chat begun in a terminal.
+	pub(crate) folder: Option<SharedString>,
 	pub(crate) renaming: Option<(Entity<InputState>, Option<SharedString>)>,
 	/// What Ideas aims at beside the chat, and the chat itself.
 	pub(crate) ideas: Rc<IdeaFacts>,
@@ -101,6 +103,7 @@ impl LessonSeen {
 			chat_model: page.chat_model.clone(),
 			chat_effort: page.chat_effort.clone(),
 			title: page.title().clone(),
+			folder: page.folder(cx),
 			renaming: page.panels.rename.as_ref().map(|r| (r.field.clone(), r.error.clone())),
 			ideas: model.ideas.clone(),
 			chat,

@@ -230,6 +230,7 @@ fn heavy_progress_snapshot(now_ms: i64) -> crate::records::feed::Snapshot {
 				title: format!("Study chat {}", extra + 1).into(),
 				space_id: (extra < 12).then(|| FULL.into()),
 				updated_at: gs_base::time::iso(now_ms - (10 + extra as i64) * 86_400_000).into(),
+				folder: None,
 			});
 		}
 	}

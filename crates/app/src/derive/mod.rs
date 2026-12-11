@@ -32,6 +32,7 @@ pub(crate) mod settings_plugins;
 pub(crate) mod space_dialog;
 pub(crate) mod space_page;
 pub(crate) mod spaces;
+pub(crate) mod test_runs;
 pub(crate) mod time_left;
 
 /// A point of a drawing or a view, in points.

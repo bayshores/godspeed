@@ -278,6 +278,12 @@ impl LessonPage {
 		self.space.as_ref()
 	}
 
+	/// The folder the chat works in, when it was begun in a terminal (`LessonSummary::folder`).
+	pub(crate) fn folder(&self, cx: &App) -> Option<SharedString> {
+		let id = self.chat_id.as_ref()?;
+		self.feed.read(cx).data().lessons.ready()?.iter().find(|row| row.id == *id)?.folder.clone()
+	}
+
 	pub(crate) fn is_record_loaded(&self) -> bool {
 		self.record_loaded
 	}

@@ -21,6 +21,7 @@ use gs_services::App;
 use gs_services::app::agents::use_runtime;
 use gs_services::turns::homework::create_homework;
 use gs_services::turns::lesson_events::{KeepGoing, keep_going};
+use gs_services::turns::learner_sent::SentFrom;
 use gs_services::turns::turn_work::lesson_work;
 use gs_services::turns::{answer_approval, every_turn_rules_for, TurnStartOutcome, handle_chat_input, is_turn_running, running_turn};
 use tokio::sync::Mutex;
@@ -51,7 +52,7 @@ impl Fixture {
 
 	/// The learner's input; its turn starts and runs in the background.
 	async fn send(&self, chat_id: &str, input: ChatInput) {
-		let reply = handle_chat_input(&self.app, chat_id, TurnInput::Chat(input)).await;
+		let reply = handle_chat_input(&self.app, chat_id, TurnInput::Chat(input), Some(SentFrom::Window)).await;
 		assert_eq!(reply, TurnStartOutcome::Accepted);
 	}
 

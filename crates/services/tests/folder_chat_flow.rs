@@ -16,6 +16,7 @@ use gs_services::App;
 use gs_services::app::agents::use_runtime;
 use gs_services::turns::folder_chats::create_folder_chat;
 use gs_services::turns::lessons::create_chat;
+use gs_services::turns::learner_sent::SentFrom;
 use gs_services::turns::turn_work::lesson_work;
 use gs_services::turns::{answer_approval, TurnStartOutcome, handle_chat_input, is_turn_running};
 
@@ -40,7 +41,7 @@ impl Fixture {
 
 	async fn send(&self, chat_id: &str, words: &str) {
 		let input = ChatInput::Text { text: words.to_owned(), attachments: None, about: None };
-		let reply = handle_chat_input(&self.app, chat_id, TurnInput::Chat(input)).await;
+		let reply = handle_chat_input(&self.app, chat_id, TurnInput::Chat(input), Some(SentFrom::Window)).await;
 		assert_eq!(reply, TurnStartOutcome::Accepted);
 	}
 

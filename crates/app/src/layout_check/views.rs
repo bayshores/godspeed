@@ -108,12 +108,12 @@ pub(crate) fn with_data(now: i64) -> Snapshot {
 		Read::Ready(SpaceProgress::from_payload(&no_space)),
 	);
 	let lessons = vec![
-		LessonSummary { id: "chat_trees".into(), title: "Recursion trees".into(), space_id: Some("spc_prob".into()), updated_at: iso(now - HOUR_MS).into() },
-		LessonSummary { id: "chat_bayes".into(), title: "Bayes' rule with a medical test".into(), space_id: Some("spc_prob".into()), updated_at: iso(now - DAY_MS).into() },
-		LessonSummary { id: "chat_pret".into(), title: "Preterite and imperfect verbs".into(), space_id: Some("spc_span".into()), updated_at: iso(now - 2 * DAY_MS).into() },
-		LessonSummary { id: "chat_eig".into(), title: "Eigenvalues and eigenvectors".into(), space_id: Some("spc_lin".into()), updated_at: iso(now - 3 * DAY_MS).into() },
-		LessonSummary { id: "chat_loose".into(), title: "Logarithms".into(), space_id: None, updated_at: iso(now - 5 * DAY_MS).into() },
-		LessonSummary { id: "talk_syllabus".into(), title: "Check Probability syllabus".into(), space_id: Some("spc_prob".into()), updated_at: iso(now - 6 * DAY_MS).into() },
+		LessonSummary { id: "chat_trees".into(), title: "Recursion trees".into(), space_id: Some("spc_prob".into()), updated_at: iso(now - HOUR_MS).into(), folder: None },
+		LessonSummary { id: "chat_bayes".into(), title: "Bayes' rule with a medical test".into(), space_id: Some("spc_prob".into()), updated_at: iso(now - DAY_MS).into(), folder: None },
+		LessonSummary { id: "chat_pret".into(), title: "Preterite and imperfect verbs".into(), space_id: Some("spc_span".into()), updated_at: iso(now - 2 * DAY_MS).into(), folder: None },
+		LessonSummary { id: "chat_eig".into(), title: "Eigenvalues and eigenvectors".into(), space_id: Some("spc_lin".into()), updated_at: iso(now - 3 * DAY_MS).into(), folder: None },
+		LessonSummary { id: "chat_loose".into(), title: "Logarithms".into(), space_id: None, updated_at: iso(now - 5 * DAY_MS).into(), folder: None },
+		LessonSummary { id: "talk_syllabus".into(), title: "Check Probability syllabus".into(), space_id: Some("spc_prob".into()), updated_at: iso(now - 6 * DAY_MS).into(), folder: None },
 	];
 	Snapshot {
 		spaces: Read::Ready(spaces(now)),

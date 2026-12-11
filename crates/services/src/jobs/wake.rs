@@ -21,6 +21,7 @@ use super::lifecycle::{finalize_job, restore_pending_deliveries};
 use super::pump::{chat_id_of, pump};
 use crate::App;
 use crate::turns::active_turns::live_agent;
+use crate::turns::learner_sent::{SentFrom, told_sent};
 
 /// A test's stand-in for the wake turn: takes the chat and its steers.
 #[cfg(test)]
@@ -215,13 +216,17 @@ pub(crate) fn prepare_turn_steers(app: &App, chat_id: &str, agent: &Arc<SessionT
 	Ok(())
 }
 
-/// The steer route's hand-off: false when no turn is live (the route answers 409). The parked
-/// copy rides the chat's next run if this one ends before persisting it.
-pub fn steer_live_chat(app: &App, chat_id: &str, message: Json) -> bool {
-	let mut wake = app.jobs.wake.lock();
-	let Some(agent) = live_agent(app, chat_id) else { return false };
-	agent.steer(message.clone());
-	wake.user_steers.entry(chat_id.to_owned()).or_default().push(UserSteer { message, handed_to: Some(agent) });
+/// The steer route's hand-off of the learner's `message`, sent `from` the window or a terminal:
+/// false when no turn is live (the route answers 409). The parked copy rides the chat's next run if
+/// this one ends before persisting it. The views hear who sent it as the turn takes it.
+pub fn steer_live_chat(app: &App, chat_id: &str, message: Json, from: SentFrom) -> bool {
+	{
+		let mut wake = app.jobs.wake.lock();
+		let Some(agent) = live_agent(app, chat_id) else { return false };
+		agent.steer(message.clone());
+		wake.user_steers.entry(chat_id.to_owned()).or_default().push(UserSteer { message: message.clone(), handed_to: Some(agent) });
+	}
+	told_sent(app, chat_id, from, &[message]);
 	true
 }
 

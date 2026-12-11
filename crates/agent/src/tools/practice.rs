@@ -387,7 +387,7 @@ fn conclude_tool(gate: &Arc<TurnGate>, record: PlanContext) -> FnTool {
 
 /// Study's conclude: one that finishes its problem's topic ends on that topic's stop and tells the
 /// agent to call topic_done; otherwise it is practice's. A listed problem solved is marked done.
-fn study_conclude_tool(gate: &Arc<TurnGate>, record: PlanContext, list: Option<Arc<dyn ProblemList>>) -> FnTool {
+fn study_conclude_tool(gate: &Arc<TurnGate>, record: PlanContext, list: Option<Arc<dyn ProblemList>>, in_folder: bool) -> FnTool {
 	let description = conclude_description(
 		"Follow the tool result: if the topic continues, say your closing words if useful and end your turn; if the topic is finished, write no prose and call topic_done as the result instructs.",
 	);
@@ -407,7 +407,7 @@ fn study_conclude_tool(gate: &Arc<TurnGate>, record: PlanContext, list: Option<A
 			}
 			None => long_problem_stop(messages, now),
 		};
-		study_conclude_result(stop)
+		study_conclude_result(stop, in_folder)
 	})
 }
 
@@ -420,8 +420,9 @@ pub(crate) fn study_problem_tools(gate: &Arc<TurnGate>, record: PlanContext, gra
 		tools.push(post_problems_tool(list.clone(), pages.clone()));
 	}
 	let study_plan = StudyPlan { record: record.clone(), nodes: plan.0, order: plan.1 };
+	let in_folder = extras.folder_file.is_some();
 	tools.push(problem_tool(gate, graph_nodes, study_problem_parameters(list.is_some()), Some(study_plan), pages, list.cloned(), extras));
-	tools.push(study_conclude_tool(gate, record, list.cloned()));
+	tools.push(study_conclude_tool(gate, record, list.cloned(), in_folder));
 	tools
 }
 
@@ -450,7 +451,7 @@ pub(crate) fn practice_side_tools(jobs: Option<&JobToolContext>, side: &LessonSi
 
 #[cfg(test)]
 mod tests {
-	use gs_core::contracts::chat::{CONCLUDE_ACK_TEXT, STUDY_TOPIC_END_ACK_TEXT};
+	use gs_core::contracts::chat::{CONCLUDE_ACK_TEXT, FOLDER_CONCLUDE_ACK_TEXT, STUDY_TOPIC_END_ACK_TEXT};
 	use gs_engine::turn::abort::Abort;
 	use gs_engine::turn::tool::{Tool, ToolContext};
 
@@ -499,9 +500,24 @@ mod tests {
 	}
 
 	fn study_conclude(minutes: i64) -> (FnTool, Arc<TurnGate>) {
+		study_conclude_with(minutes, PoseExtras::default())
+	}
+
+	fn study_conclude_with(minutes: i64, extras: PoseExtras) -> (FnTool, Arc<TurnGate>) {
 		let gate = TurnGate::new(true);
-		let tools = study_problem_tools(&gate, record(worked(minutes)), None, plan(), &no_pages(), None, PoseExtras::default());
+		let tools = study_problem_tools(&gate, record(worked(minutes)), None, plan(), &no_pages(), None, extras);
 		(tools.into_iter().find(|t| t.name() == "conclude").unwrap(), gate)
+	}
+
+	#[tokio::test]
+	async fn a_folder_chats_conclude_says_the_terminal_prints_the_solution() {
+		let file: FolderFile = Arc::new(|_: &str| true);
+		let folder = PoseExtras { figures: None, folder_file: Some(file) };
+		let (tool, _) = study_conclude_with(26, folder);
+		let out = conclude(&tool, "solvedWithHints", json!("R3")).await;
+		assert_eq!(out["content"][0]["text"].as_str(), Some(FOLDER_CONCLUDE_ACK_TEXT));
+		let (tool, _) = study_conclude(26);
+		assert_eq!(conclude(&tool, "solvedWithHints", json!("R3")).await["content"][0]["text"].as_str(), Some(CONCLUDE_ACK_TEXT), "a window lesson's folds it");
 	}
 
 	#[tokio::test]

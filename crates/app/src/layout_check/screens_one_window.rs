@@ -259,18 +259,18 @@ pub(super) fn one_window_snapshot(now: i64, due_reviews: usize, include_gap: boo
 	progress.insert(SharedString::from(SPAN), Read::Ready(span_progress));
 
 	let lessons = vec![
-		LessonSummary { id: "chat_bayes".into(), title: "Bayes' rule with a medical test".into(), space_id: Some(PROB.into()), updated_at: iso(now - HOUR_MS).into() },
-		LessonSummary { id: "chat_cond".into(), title: "Conditional probability and trees".into(), space_id: Some(PROB.into()), updated_at: iso(now - DAY_MS).into() },
-		LessonSummary { id: "chat_ind".into(), title: "Independence vs disjoint events".into(), space_id: Some(PROB.into()), updated_at: iso(now - 2 * DAY_MS).into() },
-		LessonSummary { id: "chat_vm".into(), title: "Virtual memory and multi-level page tables".into(), space_id: Some(OS.into()), updated_at: iso(now - 2 * DAY_MS - HOUR_MS).into() },
-		LessonSummary { id: "chat_var".into(), title: "Variance of sums of random variables".into(), space_id: Some(PROB.into()), updated_at: iso(now - 4 * DAY_MS).into() },
-		LessonSummary { id: "chat_count".into(), title: "Counting and binomial coefficients".into(), space_id: Some(PROB.into()), updated_at: iso(now - 6 * DAY_MS).into() },
-		LessonSummary { id: "chat_expect".into(), title: "Expectation and linearity".into(), space_id: Some(PROB.into()), updated_at: iso(now - 8 * DAY_MS).into() },
-		LessonSummary { id: "chat_pret1".into(), title: "Regular preterite endings".into(), space_id: Some(SPAN.into()), updated_at: iso(now - DAY_MS - HOUR_MS).into() },
-		LessonSummary { id: "chat_ser".into(), title: "Ser and estar in conversation".into(), space_id: Some(SPAN.into()), updated_at: iso(now - 3 * DAY_MS).into() },
-		LessonSummary { id: "chat_pres".into(), title: "Present tense stem changers".into(), space_id: Some(SPAN.into()), updated_at: iso(now - 5 * DAY_MS).into() },
-		LessonSummary { id: "talk_faster".into(), title: "How do I read a paper faster?".into(), space_id: None, updated_at: iso(now - 7 * DAY_MS).into() },
-		LessonSummary { id: "chat_sched".into(), title: "CPU scheduling and lottery queues".into(), space_id: Some(OS.into()), updated_at: iso(now - 8 * DAY_MS).into() },
+		LessonSummary { id: "chat_bayes".into(), title: "Bayes' rule with a medical test".into(), space_id: Some(PROB.into()), updated_at: iso(now - HOUR_MS).into(), folder: None },
+		LessonSummary { id: "chat_cond".into(), title: "Conditional probability and trees".into(), space_id: Some(PROB.into()), updated_at: iso(now - DAY_MS).into(), folder: None },
+		LessonSummary { id: "chat_ind".into(), title: "Independence vs disjoint events".into(), space_id: Some(PROB.into()), updated_at: iso(now - 2 * DAY_MS).into(), folder: None },
+		LessonSummary { id: "chat_vm".into(), title: "Virtual memory and multi-level page tables".into(), space_id: Some(OS.into()), updated_at: iso(now - 2 * DAY_MS - HOUR_MS).into(), folder: None },
+		LessonSummary { id: "chat_var".into(), title: "Variance of sums of random variables".into(), space_id: Some(PROB.into()), updated_at: iso(now - 4 * DAY_MS).into(), folder: None },
+		LessonSummary { id: "chat_count".into(), title: "Counting and binomial coefficients".into(), space_id: Some(PROB.into()), updated_at: iso(now - 6 * DAY_MS).into(), folder: None },
+		LessonSummary { id: "chat_expect".into(), title: "Expectation and linearity".into(), space_id: Some(PROB.into()), updated_at: iso(now - 8 * DAY_MS).into(), folder: None },
+		LessonSummary { id: "chat_pret1".into(), title: "Regular preterite endings".into(), space_id: Some(SPAN.into()), updated_at: iso(now - DAY_MS - HOUR_MS).into(), folder: None },
+		LessonSummary { id: "chat_ser".into(), title: "Ser and estar in conversation".into(), space_id: Some(SPAN.into()), updated_at: iso(now - 3 * DAY_MS).into(), folder: None },
+		LessonSummary { id: "chat_pres".into(), title: "Present tense stem changers".into(), space_id: Some(SPAN.into()), updated_at: iso(now - 5 * DAY_MS).into(), folder: None },
+		LessonSummary { id: "talk_faster".into(), title: "How do I read a paper faster?".into(), space_id: None, updated_at: iso(now - 7 * DAY_MS).into(), folder: None },
+		LessonSummary { id: "chat_sched".into(), title: "CPU scheduling and lottery queues".into(), space_id: Some(OS.into()), updated_at: iso(now - 8 * DAY_MS).into(), folder: None },
 	];
 
 	Snapshot {
@@ -507,7 +507,7 @@ fn check_home_chat_list(now: i64) {
 				let mut snap = one_window_snapshot(now, 0, false, false);
 				if let Read::Ready(lessons) = &mut snap.lessons {
 					for n in 1..=8 {
-						lessons.push(LessonSummary { id: format!("chat_extra_{n}").into(), title: format!("Extra older chat {n}").into(), space_id: None, updated_at: iso(now - (8 + n) * DAY_MS).into() });
+						lessons.push(LessonSummary { id: format!("chat_extra_{n}").into(), title: format!("Extra older chat {n}").into(), space_id: None, updated_at: iso(now - (8 + n) * DAY_MS).into(), folder: None });
 					}
 				}
 				snap
@@ -615,7 +615,7 @@ fn check_a_plain_chat_counts_as_work(now: i64) {
 				p.lessons.clear();
 			}
 			if let Read::Ready(chats) = &mut snap.lessons {
-				chats.push(LessonSummary { id: "chat_plain".into(), title: "A plain chat".into(), space_id: Some(PROB.into()), updated_at: iso(now - DAY_MS).into() });
+				chats.push(LessonSummary { id: "chat_plain".into(), title: "A plain chat".into(), space_id: Some(PROB.into()), updated_at: iso(now - DAY_MS).into(), folder: None });
 			}
 			snap
 		},

@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use gpui_kit::SharedString;
-use gs_core::contracts::chat::ChatKind;
+use gs_core::contracts::chat::is_plain_chat;
 use gs_json::Json;
 use gs_services::app::agent_actions::recent_agent_actions;
 use gs_services::graph::extraction_runs::abort_extraction;
@@ -163,10 +163,6 @@ pub(crate) fn read_recent_actions(app: &gs_services::App) -> Vec<AgentActionReco
 	recent_agent_actions(app).iter().map(parse_action).collect()
 }
 
-fn is_plain_chat(chat: &Json) -> bool {
-	!chat["hasPlan"].truthy() && ChatKind::of(chat) == ChatKind::Chat
-}
-
 /// Reads every session once and splits plain chats ("You asked") from structured lessons (`your turn`).
 fn read_session_summaries(app: &gs_services::App) -> (Vec<TalkSummary>, Vec<ReadyLesson>) {
 	let mut talks = Vec::new();
@@ -174,7 +170,7 @@ fn read_session_summaries(app: &gs_services::App) -> (Vec<TalkSummary>, Vec<Read
 	for chat in all_sessions(app) {
 		let id = chat["id"].shared();
 		if is_plain_chat(&chat) {
-			talks.push(TalkSummary { id, title: chat["title"].shared(), running: chat["running"].truthy(), answered: chat["answered"].truthy(), failed: chat["failed"].truthy() });
+			talks.push(TalkSummary { id, title: chat["title"].shared(), running: chat["running"].truthy(), answered: chat["answered"].truthy(), failed: chat["failed"].truthy(), in_terminal: chat["inTerminal"].truthy() });
 		} else {
 			let title = chat["title"].opt_shared().unwrap_or_else(|| id.clone());
 			lessons.push(ReadyLesson { id, title });

@@ -9,8 +9,9 @@ use gs_json::{Json, json, parse, stringify};
 pub(super) enum FromTerminal {
 	/// First: the folder the command was typed in, and whether it asked for a new chat there.
 	Hello { folder: String, new: bool },
-	/// A line the learner typed.
-	Line(String),
+	/// A line the learner typed, and how many of the app's prints the terminal had shown when Enter
+	/// was pressed: a permission card takes only a line typed once the card was on screen.
+	Line { text: String, shown: u64 },
 	/// Ctrl-C.
 	Interrupt,
 }
@@ -19,7 +20,7 @@ impl FromTerminal {
 	pub(super) fn to_line(&self) -> String {
 		let message = match self {
 			FromTerminal::Hello { folder, new } => json!({ "type": "hello", "folder": folder.as_str(), "new": *new }),
-			FromTerminal::Line(text) => json!({ "type": "line", "text": text.as_str() }),
+			FromTerminal::Line { text, shown } => json!({ "type": "line", "text": text.as_str(), "shown": *shown }),
 			FromTerminal::Interrupt => json!({ "type": "interrupt" }),
 		};
 		framed(&message)
@@ -29,7 +30,8 @@ impl FromTerminal {
 		let message = parse(line).ok()?;
 		match message["type"].as_str()? {
 			"hello" => Some(FromTerminal::Hello { folder: message["folder"].as_str()?.to_owned(), new: message["new"].as_bool()? }),
-			"line" => Some(FromTerminal::Line(message["text"].as_str()?.to_owned())),
+			// A line with no count says nothing was seen, so it answers no card.
+			"line" => Some(FromTerminal::Line { text: message["text"].as_str()?.to_owned(), shown: message["shown"].as_i64().and_then(|n| u64::try_from(n).ok()).unwrap_or(0) }),
 			"interrupt" => Some(FromTerminal::Interrupt),
 			_ => None,
 		}
@@ -62,11 +64,12 @@ mod tests {
 	fn every_message_survives_its_line_and_stays_on_one() {
 		let folder = "/Users/ada/my \"code\"".to_owned();
 		let hellos = [true, false].map(|new| FromTerminal::Hello { folder: folder.clone(), new });
-		for message in hellos.into_iter().chain([FromTerminal::Line("int main() {\t// é\n}".to_owned()), FromTerminal::Interrupt]) {
+		for message in hellos.into_iter().chain([FromTerminal::Line { text: "int main() {\t// é\n}".to_owned(), shown: 12 }, FromTerminal::Interrupt]) {
 			let line = message.to_line();
 			assert_eq!(line.matches('\n').count(), 1, "{line:?}");
 			assert_eq!(FromTerminal::parse(line.trim_end()), Some(message));
 		}
+		assert_eq!(FromTerminal::parse(r#"{"type":"line","text":"y"}"#), Some(FromTerminal::Line { text: "y".to_owned(), shown: 0 }), "a line with no count saw nothing");
 		let line = print_line("Right.\n\n> ");
 		assert_eq!(line.matches('\n').count(), 1, "{line:?}");
 		assert_eq!(printed(line.trim_end()), Some("Right.\n\n> ".to_owned()));

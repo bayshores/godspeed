@@ -162,6 +162,7 @@ async fn run_pump(app: &Arc<App>, chat_id: &str) -> bool {
 				continue;
 			}
 			TurnStartOutcome::Accepted => None,
+			TurnStartOutcome::NotStarted => Some("the turn failed to start once its steers were saved"),
 			TurnStartOutcome::ForLearner(why) | TurnStartOutcome::Refused(why) => Some(why.as_str()),
 		};
 		attempt = 0;
@@ -188,7 +189,8 @@ async fn wake_turn(app: &Arc<App>, chat_id: &str, steers: Vec<Json>) -> TurnStar
 			return fake(chat_id.to_owned(), steers).await;
 		}
 	}
-	crate::turns::handle_chat_input(app, chat_id, TurnInput::Steers(steers)).await
+	// Their views heard of each steer as it was steered.
+	crate::turns::handle_chat_input(app, chat_id, TurnInput::Steers(steers), None).await
 }
 
 /// A job marker that failed to start stays pending (deferred); a marker of no job is dropped,

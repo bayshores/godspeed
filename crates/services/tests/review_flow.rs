@@ -23,6 +23,7 @@ use gs_services::app::agents::use_runtime;
 use gs_services::turns::active_turns::{StartingTurn, begin_turn};
 use gs_services::turns::chat_handler::REVIEW_NOT_OPEN;
 use gs_services::turns::review::{ReviewReply, answer_review, next_review, skip_review};
+use gs_services::turns::learner_sent::SentFrom;
 use gs_services::turns::turn_work::lesson_work;
 use gs_services::turns::{answer_approval, every_turn_rules_for, TurnStartOutcome, handle_chat_input, is_turn_running};
 use gs_store::graph::Ledger;
@@ -192,7 +193,7 @@ fn pause() -> FakeStep {
 }
 
 async fn send(app: &Arc<App>, chat_id: &str, input: ChatInput) -> TurnStartOutcome {
-	handle_chat_input(app, chat_id, TurnInput::Chat(input)).await
+	handle_chat_input(app, chat_id, TurnInput::Chat(input), Some(SentFrom::Window)).await
 }
 
 fn text(words: &str, about: Option<About>) -> ChatInput {

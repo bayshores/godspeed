@@ -4,24 +4,82 @@
 //! the godspeed folder.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use gs_base::fsx::{is_path_inside_folder, real_path};
+use gs_core::contracts::chat::is_plain_chat;
 use gs_core::session::approval_card::CHANGE_TOOLS;
+use gs_engine::turn::session_turn::AskRule;
 use gs_json::Json;
 use gs_runtime::Ask;
+use gs_store::chats::FolderRefused;
 
 use super::lessons::create_chat_in;
+use super::test_watch;
 use crate::App;
 
 const NOT_A_FOLDER: &str = "That folder is not there.";
+/// Said when the picked chat took another folder meanwhile.
+const IN_ANOTHER_FOLDER: &str = "That chat works in another folder now.";
+/// Said when the picked chat was deleted meanwhile.
+const CHAT_GONE: &str = "That chat was deleted.";
+/// Said when the picked chat's folder could not be written.
+const NOT_SAVED: &str = "That chat could not be saved. Please try again.";
+/// How many of a space's chats a new folder chat offers to go on with instead.
+const CHATS_TO_GO_ON_WITH: usize = 5;
 
 /// Creates a plain chat that works in `folder`, inside `space_id` when given (`create_chat`).
 pub fn create_folder_chat(app: &App, text: &str, space_id: Option<&str>, folder: &str) -> Result<Json, String> {
-	let path = Path::new(folder);
-	if !path.is_absolute() || !path.is_dir() {
-		return Err(NOT_A_FOLDER.to_owned());
-	}
+	checked_folder(folder)?;
 	create_chat_in(app, text, space_id, Some(folder))
+}
+
+/// Refuses with `NOT_A_FOLDER` all but the whole path of a folder that is there.
+fn checked_folder(folder: &str) -> Result<(), String> {
+	let path = Path::new(folder);
+	if path.is_absolute() && path.is_dir() { Ok(()) } else { Err(NOT_A_FOLDER.to_owned()) }
+}
+
+/// The open space a new chat in `folder` takes without asking: the one whose linked folder holds
+/// it, the nearest when several do. None when none does, or two link that same nearest folder.
+pub fn space_holding(app: &App, folder: &str) -> Option<Json> {
+	let mut holding: Vec<(usize, Json)> = app
+		.stores
+		.spaces
+		.list_spaces()
+		.into_iter()
+		.filter(|space| !space["closed"].truthy())
+		.filter_map(|space| {
+			let linked = real_path(Path::new(space["linkedFolder"].as_str().filter(|linked| !linked.is_empty())?))?;
+			is_path_inside_folder(folder, &linked, true).then(|| (linked.components().count(), space))
+		})
+		.collect();
+	holding.sort_by_key(|(depth, _)| std::cmp::Reverse(*depth));
+	match holding.as_slice() {
+		[(depth, space), rest @ ..] if rest.first().is_none_or(|(next, _)| next < depth) => Some(space.clone()),
+		_ => None,
+	}
+}
+
+/// The newest chats of space `space_id` a folder with no chat may go on with instead of a new one:
+/// plain chats (lessons, homework and practice stay in the window) that work in no folder yet.
+pub fn chats_to_go_on_with(app: &App, space_id: &str) -> Vec<Json> {
+	let free = |chat: &Json| is_plain_chat(chat) && chat["folder"].as_str().is_none_or(str::is_empty);
+	app.stores.chats.list_space_chats(space_id).into_iter().filter(free).take(CHATS_TO_GO_ON_WITH).collect()
+}
+
+/// Chat `chat_id`, one of `chats_to_go_on_with`, works in `folder` from now on and goes on there.
+pub fn go_on_in_folder(app: &App, chat_id: &str, folder: &str) -> Result<Json, String> {
+	checked_folder(folder)?;
+	match app.stores.chats.set_chat_folder(chat_id, folder) {
+		Ok(chat) => Ok(chat),
+		Err(FolderRefused::Taken) => Err(IN_ANOTHER_FOLDER.to_owned()),
+		Err(FolderRefused::Gone) => Err(CHAT_GONE.to_owned()),
+		Err(FolderRefused::NotSaved(why)) => {
+			eprintln!("[folder chats] {chat_id} did not take {folder}: {why}");
+			Err(NOT_SAVED.to_owned())
+		}
+	}
 }
 
 /// The chat that goes on in `folder`: of those started there, the one last worked in.
@@ -61,9 +119,23 @@ fn free_writes_in(folder: &Path, home: &Path, godspeed: &Path) -> bool {
 	!holds(home) && !holds(godspeed) && !in_godspeed
 }
 
+/// The ask rule of a chat that works in the learner's `folder` (`works_in`: its real place): it
+/// changes files inside it without asking. A watch of a problem's test there ends before the
+/// change is made, which no other hearing of the change is sure to be.
+pub(super) fn free_changes(app: &Arc<App>, chat_id: &str, folder: PathBuf, works_in: PathBuf) -> AskRule {
+	let (app, chat_id) = (Arc::downgrade(app), chat_id.to_owned());
+	Arc::new(move |ask| {
+		let free = changes_file_inside(ask, &folder);
+		if free && let Some(app) = app.upgrade() {
+			test_watch::teacher_may_change_files(&app, &chat_id, &works_in);
+		}
+		free
+	})
+}
+
 /// True when `ask`, a turn's permission question, is one of Claude Code's file changes on a file
 /// inside `folder`, the folder the agent works in, with links followed.
-pub(super) fn changes_file_inside(ask: &Ask, folder: &Path) -> bool {
+fn changes_file_inside(ask: &Ask, folder: &Path) -> bool {
 	let Ask::Tool { name, input } = ask else { return false };
 	if !CHANGE_TOOLS.contains(&name.as_str()) {
 		return false;
@@ -108,6 +180,61 @@ mod tests {
 		assert_eq!(create_folder_chat(&app, "Hi", None, "code"), Err(NOT_A_FOLDER.to_owned()));
 		std::fs::remove_dir_all(&code).unwrap();
 		assert_eq!(chat_folder(&made, &home, &godspeed), None, "a folder that went away holds no chat");
+	}
+
+	#[test]
+	fn a_new_chat_takes_the_open_space_whose_linked_folder_is_nearest_around_its_folder() {
+		let root = scratch_dir("folder-chat-space");
+		let app = test_app(&root);
+		let (course, code) = (root.join("cse29"), root.join("cse29/pa3"));
+		std::fs::create_dir_all(&code).unwrap();
+		let space = |name: &str, linked: &Path| {
+			let id = app.stores.spaces.create_space(&json!({ "name": name })).unwrap()["id"].str_or_empty().to_owned();
+			app.stores.spaces.update_space(&id, &json!({ "linkedFolder": linked.to_string_lossy() })).unwrap();
+			id
+		};
+		let folder = code.to_string_lossy().into_owned();
+		assert_eq!(space_holding(&app, &folder), None, "no space links a folder around it");
+		space("Systems", &root);
+		let cse29 = space("CSE 29", &course);
+		assert_eq!(space_holding(&app, &folder).map(|space| space["id"].clone()), Some(json!(cse29)), "the nearest linked folder");
+		assert_eq!(space_holding(&app, &course.to_string_lossy()).map(|space| space["id"].clone()), Some(json!(cse29)), "the linked folder itself");
+		space("CSE 29 again", &course);
+		assert_eq!(space_holding(&app, &folder), None, "two spaces link the nearest folder, so the learner picks");
+		app.stores.spaces.update_space(&cse29, &json!({ "closed": true })).unwrap();
+		assert_eq!(space_holding(&app, &folder).map(|space| space["name"].clone()), Some(json!("CSE 29 again")), "a closed space takes no chat");
+	}
+
+	#[test]
+	fn a_folder_with_no_chat_may_go_on_with_one_of_its_spaces_newest_plain_chats() {
+		let root = scratch_dir("folder-chat-go-on");
+		let app = test_app(&root);
+		let (code, other) = (root.join("code"), root.join("other"));
+		std::fs::create_dir_all(&code).unwrap();
+		std::fs::create_dir_all(&other).unwrap();
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "CSE 29" })).unwrap()["id"].str_or_empty().to_owned();
+		let chat = |title: &str, kind: &str| app.stores.chats.create_chat(title, Some(kind), Some(&space_id), None, &[]).unwrap()["id"].str_or_empty().to_owned();
+		let titles = |chats: Vec<Json>| chats.iter().map(|chat| chat["title"].str_or_empty().to_owned()).collect::<Vec<_>>();
+		for at in 1..=6 {
+			chat(&format!("Chat {at}"), "study");
+			std::thread::sleep(std::time::Duration::from_millis(5));
+		}
+		chat("A lesson", "teach");
+		chat("Homework 3", "homework");
+		let planned = chat("Study for the midterm", "study");
+		app.stores.chats.save_tree(&planned, &json!({ "nodes": [{ "id": "n1", "title": "Pointers" }], "edges": [] })).unwrap();
+		create_folder_chat(&app, "Elsewhere", Some(&space_id), &other.to_string_lossy()).unwrap();
+		assert_eq!(titles(chats_to_go_on_with(&app, &space_id)), ["Chat 6", "Chat 5", "Chat 4", "Chat 3", "Chat 2"], "the five newest plain chats in no folder");
+
+		let picked = chats_to_go_on_with(&app, &space_id)[1]["id"].str_or_empty().to_owned();
+		let folder = code.to_string_lossy().into_owned();
+		assert_eq!(go_on_in_folder(&app, &picked, &folder).unwrap()["folder"], json!(folder));
+		assert_eq!(folder_chat(&app, &folder).unwrap()["id"], json!(picked), "the folder goes on with it");
+		assert!(!titles(chats_to_go_on_with(&app, &space_id)).contains(&"Chat 5".to_owned()), "a chat in a folder is offered no more");
+		assert_eq!(go_on_in_folder(&app, &picked, &other.to_string_lossy()), Err(IN_ANOTHER_FOLDER.to_owned()), "a chat keeps the folder it took");
+		assert_eq!(app.stores.chats.get_chat(&picked).unwrap()["folder"], json!(folder));
+		assert_eq!(go_on_in_folder(&app, &picked, "code"), Err(NOT_A_FOLDER.to_owned()));
+		assert_eq!(go_on_in_folder(&app, "chat_gone", &folder), Err(CHAT_GONE.to_owned()));
 	}
 
 	#[test]
