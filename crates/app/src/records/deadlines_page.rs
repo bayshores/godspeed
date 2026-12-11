@@ -116,6 +116,8 @@ pub(crate) struct DeadlineDetailData {
 	/// The space's progress could not be read: the page says so where it would show, and offers
 	/// no mock, which the progress decides.
 	pub(crate) progress_failed: bool,
+	/// The deadline's mocks could not be read: the page says so where they would show.
+	pub(crate) mocks_failed: bool,
 }
 
 /// Error returned when a deadline write fails, preserving `code` for `deadline_not_found`.
@@ -259,11 +261,11 @@ pub(crate) fn read_deadline_detail(app: &Arc<gs_services::App>, deadline_id: &st
 	let lessons = space_progress.lessons.into_iter().filter(|l| l.deadline_id.as_deref() == Some(deadline_id)).collect();
 
 	let request = parse_request_view(&deadline_request_view(app, &space_id, deadline_id));
-	let mocks = match list_mocks(app, &space_id, Some(deadline_id)) {
-		Ok(list) => list.iter().map(parse_mock_summary).collect(),
+	let (mocks, mocks_failed) = match list_mocks(app, &space_id, Some(deadline_id)) {
+		Ok(list) => (list.iter().map(parse_mock_summary).collect(), false),
 		Err(err) => {
 			eprintln!("[deadlines] couldn't read mocks for {deadline_id}: {}", stop_text(err));
-			Vec::new()
+			(Vec::new(), true)
 		}
 	};
 
@@ -282,6 +284,7 @@ pub(crate) fn read_deadline_detail(app: &Arc<gs_services::App>, deadline_id: &st
 		request,
 		mocks,
 		progress_failed,
+		mocks_failed,
 	}))
 }
 

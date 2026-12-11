@@ -5,7 +5,8 @@
 //! of list or of window. Ten deadlines list as their nearest four. A row ending in "…" leaves the box as typing
 //! its words would, and "Take a mock…" opens the mock's own dialog, whose Write the mock makes one
 //! mock with nothing sent to the teacher, or goes on with the deadline's unfinished mock, as the
-//! deadline page's own key does. While a question waits that the learner must answer first, a
+//! deadline page's own key does; when the mocks cannot be read, both say so and offer no new one.
+//! While a question waits that the learner must answer first, a
 //! chat's list has no pick that asks something, and has it again once the question is answered.
 
 use std::sync::Arc;
@@ -407,6 +408,45 @@ fn take_a_mock_opens_the_mock_dialog_and_makes_one_mock_with_nothing_sent_to_the
 	click_and_settle(&mut cx, window, ctl("deadline", "mock-continue"));
 	wait_until(&mut cx, window, "the unfinished mock from the deadline's key", |cx| cx.update(|cx| matches!(frame.read(cx).place(), Place::Mock { ref mock, .. } if *mock == unfinished)));
 	assert_eq!(list_mocks(&app, &space, None).unwrap().len(), 2, "the deadline's key made a mock");
+}
+
+/// Waits for the notice that the mocks could not be read, and checks it is drawn.
+fn mocks_unread_said(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
+	let said = |cx: &mut HeadlessAppContext| cx.update(|cx| frame.read(cx).space_color_errors().0.iter().any(|words| words == "Couldn't read your mocks. Try again."));
+	wait_until(cx, window, "the notice that the mocks could not be read", said);
+	let drawn = cx.update_window(window, |_, window, _| window.elements().iter().any(|el| matches!(el.path().last(), Some(ElementId::Name(name)) if name.starts_with("txt:notice:words-")))).unwrap();
+	assert!(drawn, "the notice that the mocks could not be read is not drawn");
+}
+
+/// With the mocks folder's read permission taken away (its write kept), the deadline page says its
+/// mocks could not be read, and its Take a mock key and the Ideas row read them first and say so in
+/// a notice, never offering a new mock beside the unfinished one.
+#[test]
+fn take_a_mock_says_so_when_the_mocks_cannot_be_read() {
+	use std::os::unix::fs::PermissionsExt;
+	let (_scratch, app, space, deadline) = mock_backend();
+	let unfinished = create_mock_now(&app, &space, &deadline, 5, None).unwrap();
+	let mocks = app.paths.spaces.join(&space).join("mocks");
+	std::fs::set_permissions(&mocks, std::fs::Permissions::from_mode(0o300)).unwrap();
+	let mock_box = |cx: &mut HeadlessAppContext, window: AnyWindowHandle| cx.update_window(window, |_, window, _| window.try_find(ctl("deadline", "mock-write")).is_some()).unwrap();
+
+	let (mut cx, window, frame) = live_space(&app, &space);
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Deadline(deadline.clone().into()), cx)));
+	let line = ElementId::Name("txt:deadline:mocks-failed".into());
+	wait_until(&mut cx, window, "the page's line that its mocks could not be read", |cx| cx.update_window(window, |_, window, _| window.try_find(line.clone()).is_some()).unwrap());
+	click_and_settle(&mut cx, window, ctl("deadline", "mock-take"));
+	mocks_unread_said(&mut cx, window, &frame);
+	assert!(!mock_box(&mut cx, window), "the page's key offered a new mock beside one that may wait");
+
+	let (mut cx, window, frame) = live_space(&app, &space);
+	press_in_sight(&mut cx, window, ctl("progress", "ideas"));
+	press_row(&mut cx, window, "progress", "Take a mock…");
+	mocks_unread_said(&mut cx, window, &frame);
+	assert!(!mock_box(&mut cx, window), "the Ideas row offered a new mock beside one that may wait");
+
+	std::fs::set_permissions(&mocks, std::fs::Permissions::from_mode(0o755)).unwrap();
+	let ids: Vec<String> = list_mocks(&app, &space, None).unwrap().iter().map(|m| m["id"].str_or_empty().to_owned()).collect();
+	assert_eq!(ids, [unfinished], "a mock was made beside the unfinished one");
 }
 
 #[test]

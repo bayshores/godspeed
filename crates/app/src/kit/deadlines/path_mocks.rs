@@ -54,6 +54,7 @@ pub(crate) struct PathSpec<'a> {
 	pub(crate) requesting: bool,
 	pub(crate) guide_line: Option<String>,
 	pub(crate) mocks: &'a [MockSummaryRecord],
+	pub(crate) mocks_failed: bool,
 }
 
 /// Draws the `"What to study, weakest first"` section directly in the centered Deadline column.
@@ -216,8 +217,9 @@ pub(crate) fn mocks_panel(spec: &PathSpec<'_>, window: &mut Window, cx: &mut App
 	let err_el = (!box_open)
 		.then(|| error.map(|msg| Words::new(msg, Role::Ui, cx.look().tokens.status.wrong).named(DETAIL_PAGE, "mocks-error").wraps()))
 		.flatten();
+	let failed = spec.mocks_failed.then(|| read_failed(spec.page, ("Couldn't read your mocks for this deadline.", "mocks-failed", "retry-mocks"), cx));
 
-	if box_el.is_none() && rows.is_empty() && err_el.is_none() {
+	if box_el.is_none() && rows.is_empty() && err_el.is_none() && failed.is_none() {
 		return None;
 	}
 
@@ -227,11 +229,24 @@ pub(crate) fn mocks_panel(spec: &PathSpec<'_>, window: &mut Window, cx: &mut App
 			.w_full()
 			.gap(px(10.))
 			.children(box_el)
+			.children(failed)
 			.children(rows)
 			.children(err_el)
 			.test_support()
 			.into_any_element(),
 	)
+}
+
+/// Said with Try again, which reads the page again, where a part of the deadline page would show
+/// when its read failed: the sentence, and the names of the sentence and of its key.
+pub(crate) fn read_failed(page: &Entity<DeadlineDetailPage>, (words, name, retry): (&'static str, &str, &str), cx: &App) -> AnyElement {
+	let page = page.clone();
+	v_flex()
+		.w_full()
+		.gap(px(12.))
+		.child(Words::new(words, Role::Body, cx.look().tokens.text.two).named(DETAIL_PAGE, name).wraps())
+		.child(h_flex().child(keys::plain(DETAIL_PAGE, retry, "Try again", cx).on_click(move |_, _, cx| page.update(cx, DeadlineDetailPage::reload))))
+		.into_any_element()
 }
 
 struct MockBoxState<'a> {

@@ -2,6 +2,7 @@
 //! with its format. Written only by the mocks service; a space's delete takes the folder with it.
 
 use std::collections::HashSet;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -67,13 +68,18 @@ impl MockStore {
 		self.mocks_in(space_id, fsx::read_json)
 	}
 
+	/// A mocks folder that cannot be listed is an error, never no mocks: a new mock must not be
+	/// made over one that may wait.
 	fn mocks_in(&self, space_id: &str, read: impl Fn(&Path) -> Option<Json>) -> Result<Vec<Json>, String> {
 		let dir = self.mocks_dir(space_id)?;
-		let Ok(entries) = std::fs::read_dir(&dir) else {
-			self.cache.retain_keys(|path| !path.starts_with(&dir));
-			return Ok(Vec::new());
+		let mut names = match names_in(&dir) {
+			Ok(names) => names,
+			Err(err) if err.kind() == io::ErrorKind::NotFound => {
+				self.cache.retain_keys(|path| !path.starts_with(&dir));
+				return Ok(Vec::new());
+			}
+			Err(err) => return Err(fsx::node_error_message(&err, "scandir", &dir)),
 		};
-		let mut names: Vec<String> = entries.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
 		names.sort();
 		let mut present = HashSet::new();
 		let mut mocks = Vec::new();
@@ -81,8 +87,9 @@ impl MockStore {
 			if name.strip_suffix(".json").is_some_and(is_mock_id) {
 				let path = dir.join(&name);
 				present.insert(path.clone());
-				if let Some(mock) = self.load_mock(&path, &read) {
-					mocks.push(mock);
+				match self.load_mock(&path, &read) {
+					Some(mock) => mocks.push(mock),
+					None => log_if_unreadable(&path),
 				}
 			}
 		}
@@ -111,6 +118,20 @@ impl MockStore {
 			fsx::remove_leftover_temps(&file);
 			Ok(())
 		})
+	}
+}
+
+fn names_in(dir: &Path) -> io::Result<Vec<String>> {
+	std::fs::read_dir(dir)?.map(|entry| entry.map(|e| e.file_name().to_string_lossy().into_owned())).collect()
+}
+
+/// A mock file that is there but cannot be read is skipped, as every store reads an unreadable
+/// file as none (`fsx::read_json_or_set_aside`), and the log names it.
+fn log_if_unreadable(file: &Path) {
+	if let Err(err) = std::fs::File::open(file)
+		&& err.kind() != io::ErrorKind::NotFound
+	{
+		eprintln!("[mocks] skipping a mock that cannot be read: {}", fsx::node_error_message(&err, "open", file));
 	}
 }
 
@@ -170,6 +191,22 @@ mod tests {
 		assert!(!file.exists(), "kept aside under another name");
 		assert_eq!(store.read_mock(SPACE, "../space").unwrap_err(), "Invalid mock id: ../space");
 		assert_eq!(store.list_mocks("../..").unwrap_err(), "Invalid space id: ../..");
+		std::fs::remove_dir_all(spaces.parent().unwrap()).unwrap();
+	}
+
+	/// Its read permission taken away, the folder cannot be listed: both reads say so.
+	#[cfg(unix)]
+	#[test]
+	fn a_mocks_folder_that_cannot_be_listed_is_an_error_not_no_mocks() {
+		use std::os::unix::fs::PermissionsExt;
+		let (store, spaces) = store("unlisted");
+		store.write_mock(SPACE, &new_mock("mock_00000001", Some("ddl_a"), 1.0, &json!({ "questions": 2 }), "2026-11-11T09:00:00.000Z")).unwrap();
+		let dir = spaces.join(SPACE).join("mocks");
+		std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o300)).unwrap();
+		let (locked, unlocked) = (store.list_mocks(SPACE), store.list_mocks_unlocked(SPACE));
+		std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+		assert!(locked.as_ref().is_err_and(|why| why.starts_with("EACCES") && why.contains("scandir")), "locked read: {locked:?}");
+		assert!(unlocked.is_err(), "unlocked read: {unlocked:?}");
 		std::fs::remove_dir_all(spaces.parent().unwrap()).unwrap();
 	}
 

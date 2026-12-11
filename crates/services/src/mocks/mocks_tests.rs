@@ -291,6 +291,35 @@ async fn a_deadline_with_nothing_to_write_from_takes_no_mock_and_a_removed_one_t
 	assert!(app.stores.mocks.list_mocks(&space_id).unwrap().is_empty());
 }
 
+/// With the mocks folder's read permission taken away (its write kept), the list is an error,
+/// not no mocks; no new mock is made beside the unfinished one in it, and its deadline is not
+/// removed while the mock would stay.
+#[cfg(unix)]
+#[tokio::test]
+async fn mocks_that_cannot_be_read_are_an_error_and_nothing_is_made_or_removed_beside_them() {
+	use std::os::unix::fs::PermissionsExt;
+	let root = scratch_dir("mocks-unreadable");
+	let app = test_app(&root);
+	let (space_id, onsite, _) = interview_space(&app);
+	stand_in(&app).push(vec![FakeStep::Silence]);
+	let waiting = create_mock(&app, &space_id, Some(&onsite), &json!(2), None).unwrap();
+	let dir = app.paths.spaces.join(&space_id).join("mocks");
+	let saved = std::fs::read_to_string(dir.join(format!("{waiting}.json"))).unwrap();
+	let space = app.stores.spaces.get_space(&space_id);
+	std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o300)).unwrap();
+	let listed = list_mocks(&app, &space_id, Some(&onsite));
+	let made = create_mock(&app, &space_id, Some(&onsite), &json!(2), None);
+	let removed = crate::spaces::remove_space_deadline(&app, &space_id, &onsite);
+	std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+	assert!(matches!(listed, Err(Stop::Throw(_))), "the list: {listed:?}");
+	assert!(matches!(made, Err(Stop::Throw(_))), "a new mock: {made:?}");
+	assert!(removed.is_err(), "the deadline's removal: {removed:?}");
+	assert_eq!(app.stores.spaces.get_space(&space_id), space, "the space changed: its deadline went while its mock stays");
+	let ids: Vec<String> = app.stores.mocks.list_mocks(&space_id).unwrap().iter().map(|m| m["id"].str_or_empty().to_owned()).collect();
+	assert_eq!(ids, std::slice::from_ref(&waiting), "a mock was made beside the unfinished one");
+	assert_eq!(std::fs::read_to_string(dir.join(format!("{waiting}.json"))).unwrap(), saved, "the unfinished mock was rewritten");
+}
+
 #[tokio::test]
 async fn a_copy_read_before_its_mock_was_removed_or_ended_is_never_written_back() {
 	let root = scratch_dir("mocks-stale");

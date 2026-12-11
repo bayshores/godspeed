@@ -48,8 +48,8 @@ fn mock_of(app: &App, space_id: &str, mock_id: &str) -> Outcome<Json> {
 
 /// Mocks in one scope (a deadline's mocks, or the space-level mocks with no deadline) by number,
 /// each ended first when its time ran out.
-fn scope_mocks(app: &Arc<App>, space_id: &str, deadline_id: Option<&str>) -> Vec<Json> {
-	current_mocks(app, space_id).into_iter().filter(|m| m["deadlineId"].as_str() == deadline_id).collect()
+fn scope_mocks(app: &Arc<App>, space_id: &str, deadline_id: Option<&str>) -> Result<Vec<Json>, String> {
+	Ok(current_mocks(app, space_id)?.into_iter().filter(|m| m["deadlineId"].as_str() == deadline_id).collect())
 }
 
 fn summary(app: &App, space_id: &str, mock: &Json) -> Json {
@@ -62,7 +62,7 @@ pub fn list_mocks(app: &Arc<App>, space_id: &str, deadline_id: Option<&str>) -> 
 	if app.stores.spaces.get_space(space_id).is_none() {
 		return refuse("No such space");
 	}
-	let mut mocks = current_mocks(app, space_id);
+	let mut mocks = current_mocks(app, space_id)?;
 	mocks.retain(|m| deadline_id.is_none_or(|d| m["deadlineId"].as_str() == Some(d)));
 	mocks.reverse();
 	Ok(mocks.iter().map(|m| summary(app, space_id, m)).collect())
@@ -176,7 +176,8 @@ pub fn create_mock(app: &Arc<App>, space_id: &str, deadline_id: Option<&str>, qu
 		Ok(format) => format,
 		Err(problem) => return refuse(problem),
 	};
-	let mocks = scope_mocks(app, space_id, deadline_id);
+	// Mocks that cannot be read make no new one: an unfinished one may wait among them.
+	let mocks = scope_mocks(app, space_id, deadline_id)?;
 	if let Some(open) = mocks.iter().find(|m| mock_state(m) != MockState::Graded) {
 		return refuse(format!("Finish Mock {} first.", js_number(open["n"].as_f64().unwrap_or(f64::NAN))));
 	}
@@ -247,7 +248,15 @@ pub fn ask_waiting_mocks(app: &Arc<App>) {
 	for record in app.stores.spaces.list_space_records() {
 		let space_id = record["id"].str_or_empty();
 		let _guard = app.locks.lock(LockKey::Space(space_id));
-		for mock in current_mocks(app, space_id) {
+		// A space whose mocks cannot be read is passed over, so the other spaces' still ask.
+		let mocks = match current_mocks(app, space_id) {
+			Ok(mocks) => mocks,
+			Err(why) => {
+				eprintln!("[mocks] couldn't read the mocks of space {space_id} to ask again: {why}");
+				continue;
+			}
+		};
+		for mock in mocks {
 			let mock_id = mock["id"].str_or_empty();
 			// One ended just now asked already.
 			if is_running(app, &mock_run_key(space_id, mock_id)) {
@@ -366,11 +375,15 @@ pub fn delete_mock(app: &App, space_id: &str, mock_id: &str) -> Outcome<()> {
 	done()
 }
 
-/// Removes every mock of a removed deadline; how many there were.
-pub(crate) fn remove_deadline_mocks(app: &App, space_id: &str, deadline_id: &str) -> Result<usize, String> {
-	let _guard = app.locks.lock(LockKey::Space(space_id));
-	let mocks: Vec<Json> = app.stores.mocks.list_mocks(space_id)?.into_iter().filter(|m| m["deadlineId"].as_str() == Some(deadline_id)).collect();
-	for mock in &mocks {
+/// A deadline's mocks, read before the deadline is removed, so mocks that cannot be read refuse
+/// the removal with nothing changed. The caller holds the space's lock until the mocks are removed.
+pub(crate) fn deadline_mocks(app: &App, space_id: &str, deadline_id: &str) -> Result<Vec<Json>, String> {
+	Ok(app.stores.mocks.list_mocks(space_id)?.into_iter().filter(|m| m["deadlineId"].as_str() == Some(deadline_id)).collect())
+}
+
+/// Removes a removed deadline's mocks (`deadline_mocks`); how many there were.
+pub(crate) fn remove_deadline_mocks(app: &App, space_id: &str, mocks: &[Json]) -> Result<usize, String> {
+	for mock in mocks {
 		let mock_id = mock["id"].str_or_empty();
 		cancel_run(app, &mock_run_key(space_id, mock_id));
 		app.stores.mocks.remove_mock(space_id, mock_id)?;

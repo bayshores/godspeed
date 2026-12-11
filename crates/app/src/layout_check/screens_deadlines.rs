@@ -194,34 +194,7 @@ fn sample_exam_detail(now_ms: i64) -> DeadlineDetailData {
 		working: false,
 		error: None,
 	}];
-	let lessons = vec![
-		LessonRow {
-			chat_id: "chat_1".into(),
-			title: "Bayes' Theorem drill".into(),
-			kind: "study".into(),
-			updated_at: gs_base::time::iso(now_ms - DAY_MS),
-			unfinished: true,
-			step: Some(Count { done: 3, total: 5 }),
-			problems: None,
-			answers: Vec::new(),
-			deadline_id: Some(deadline.id.clone()),
-			stop_next: None,
-			in_topic: None,
-		},
-		LessonRow {
-			chat_id: "chat_2".into(),
-			title: "Conditional independence".into(),
-			kind: "study".into(),
-			updated_at: gs_base::time::iso(now_ms - 2 * DAY_MS),
-			unfinished: false,
-			step: Some(Count { done: 5, total: 5 }),
-			problems: None,
-			answers: Vec::new(),
-			deadline_id: Some(deadline.id.clone()),
-			stop_next: None,
-			in_topic: None,
-		},
-	];
+	let lessons = sample_exam_lessons(now_ms, &deadline.id);
 	DeadlineDetailData {
 		space_id: SPACE_ID.into(),
 		space_name: "Probability".into(),
@@ -241,7 +214,40 @@ fn sample_exam_detail(now_ms: i64) -> DeadlineDetailData {
 		request: DeadlineRequestView::default(),
 		mocks,
 		progress_failed: false,
+		mocks_failed: false,
 	}
+}
+
+/// The exam's two chats: one unfinished, one done.
+fn sample_exam_lessons(now_ms: i64, deadline_id: &SharedString) -> Vec<LessonRow> {
+	vec![
+		LessonRow {
+			chat_id: "chat_1".into(),
+			title: "Bayes' Theorem drill".into(),
+			kind: "study".into(),
+			updated_at: gs_base::time::iso(now_ms - DAY_MS),
+			unfinished: true,
+			step: Some(Count { done: 3, total: 5 }),
+			problems: None,
+			answers: Vec::new(),
+			deadline_id: Some(deadline_id.clone()),
+			stop_next: None,
+			in_topic: None,
+		},
+		LessonRow {
+			chat_id: "chat_2".into(),
+			title: "Conditional independence".into(),
+			kind: "study".into(),
+			updated_at: gs_base::time::iso(now_ms - 2 * DAY_MS),
+			unfinished: false,
+			step: Some(Count { done: 5, total: 5 }),
+			problems: None,
+			answers: Vec::new(),
+			deadline_id: Some(deadline_id.clone()),
+			stop_next: None,
+			in_topic: None,
+		},
+	]
 }
 
 fn sample_homework_detail(now_ms: i64) -> DeadlineDetailData {
@@ -284,6 +290,7 @@ fn sample_homework_detail(now_ms: i64) -> DeadlineDetailData {
 		request: DeadlineRequestView::default(),
 		mocks: Vec::new(),
 		progress_failed: false,
+		mocks_failed: false,
 	}
 }
 
@@ -407,6 +414,29 @@ pub(super) fn deadlines_tab_dialog_and_detail_pass_at_all_four_widths() {
 	}
 
 	says_when_its_progress_could_not_be_read(now_ms, pictures);
+	says_when_its_mocks_could_not_be_read(now_ms, pictures);
+}
+
+/// A deadline page whose mocks could not be read says so with Try again where they would show.
+fn says_when_its_mocks_could_not_be_read(now_ms: i64, pictures: bool) {
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Deadline("dl_mid".into()));
+	let mut failed = sample_exam_detail(now_ms);
+	failed.mocks.clear();
+	failed.mocks_failed = true;
+	cx.update_window(window, |_, _, cx| {
+		let page = frame.read(cx).deadline_detail().clone();
+		page.update(cx, |p, cx| p.set_fixture(failed, cx));
+	})
+	.unwrap();
+	settle(&mut cx, window);
+	let breaches = check_frame_rules(&mut cx, window, crate::look::compose::Width::Wide);
+	assert!(breaches.is_empty(), "deadline detail with no mocks read at 1500:\n{}", breaches.join("\n"));
+	let found = |cx: &mut HeadlessAppContext, id: gpui_kit::ElementId| cx.update_window(window, |_, window, _| window.try_find(id).is_some()).unwrap();
+	assert!(found(&mut cx, gpui_kit::ElementId::Name(format!("txt:{DETAIL_PAGE}:mocks-failed").into())), "no word that the mocks could not be read");
+	assert!(found(&mut cx, ctl(DETAIL_PAGE, "retry-mocks")), "no way to try again");
+	if pictures {
+		headless::picture(&mut cx, window, "deadline-detail-no-mocks-1500");
+	}
 }
 
 /// A deadline page whose space's progress could not be read says so with Try again, and offers no

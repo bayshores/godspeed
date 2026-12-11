@@ -127,9 +127,9 @@ pub(crate) fn end_if_over(app: &Arc<App>, space_id: &str, mock: Json) -> Result<
 }
 
 /// The space's mocks by number, each ended first when its time ran out.
-pub(crate) fn current_mocks(app: &Arc<App>, space_id: &str) -> Vec<Json> {
-	let mocks = app.stores.mocks.list_mocks(space_id).unwrap_or_default();
-	mocks
+pub(crate) fn current_mocks(app: &Arc<App>, space_id: &str) -> Result<Vec<Json>, String> {
+	let mocks = app.stores.mocks.list_mocks(space_id)?;
+	Ok(mocks
 		.into_iter()
 		.filter_map(|mock| match end_if_over(app, space_id, mock.clone()) {
 			Ok(now) => now,
@@ -138,5 +138,5 @@ pub(crate) fn current_mocks(app: &Arc<App>, space_id: &str) -> Vec<Json> {
 				Some(mock)
 			}
 		})
-		.collect()
+		.collect())
 }

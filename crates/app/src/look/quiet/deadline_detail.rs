@@ -27,7 +27,7 @@ use crate::kit::deadlines::model::{
 	DETAIL_PAGE, count_block_parts, is_overdue, open_mock_label, progress_words, request_doing, request_failed_line, when_line,
 };
 use crate::derive::deadline_keys::{can_study, can_work_on};
-use crate::kit::deadlines::path_mocks::{PathSpec, mocks_panel, what_to_study_section};
+use crate::kit::deadlines::path_mocks::{PathSpec, mocks_panel, read_failed, what_to_study_section};
 use crate::kit::glass;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::step_blocks;
@@ -154,7 +154,7 @@ fn ready_detail(model: &DeadlineDetailModel, detail: &DeadlineDetailData, snap: 
 
 	let narrow = matches!(room.width, Width::Narrow);
 	let head = deadline_head(model, detail, past, narrow, cx);
-	let readiness = if detail.progress_failed { Some(progress_failed(model, cx)) } else { readiness_row(detail, window, cx) };
+	let readiness = if detail.progress_failed { Some(read_failed(&model.page, ("Couldn't read your progress for this deadline.", "progress-failed", "retry-progress"), cx)) } else { readiness_row(detail, window, cx) };
 	let about_el = detail.about.as_ref().map(|about| {
 		let line = request_failed_line(&detail.request, ask_ref, RequestKind::About, &model.teacher);
 		about_note(&about.text, line, cx)
@@ -176,6 +176,7 @@ fn ready_detail(model: &DeadlineDetailModel, detail: &DeadlineDetailData, snap: 
 		requesting,
 		guide_line: request_failed_line(&detail.request, ask_ref, RequestKind::Guide, &model.teacher),
 		mocks: &detail.mocks,
+		mocks_failed: detail.mocks_failed,
 	};
 	let mocks_el = mocks_panel(&path_spec, window, cx);
 	let homework_el = has_problems(&detail.deadline.kind).then(|| {
@@ -295,17 +296,6 @@ fn countdown_tile(detail: &DeadlineDetailData, now_ms: i64, past: bool, cx: &App
 }
 
 /// Thin horizontal readiness bar + `N% ready` on the same row (or homework problem blocks).
-/// Said where the readiness row goes when the space's progress could not be read.
-fn progress_failed(model: &DeadlineDetailModel, cx: &App) -> AnyElement {
-	let p = model.page.clone();
-	v_flex()
-		.w_full()
-		.gap(px(12.))
-		.child(Words::new("Couldn't read your progress for this deadline.", Role::Body, cx.look().tokens.text.two).named(DETAIL_PAGE, "progress-failed").wraps())
-		.child(h_flex().child(keys::plain(DETAIL_PAGE, "retry-progress", "Try again", cx).on_click(move |_, _, cx| p.update(cx, DeadlineDetailPage::reload))))
-		.into_any_element()
-}
-
 fn readiness_row(detail: &DeadlineDetailData, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let progress = &detail.progress;
 	let words = progress_words(progress);
@@ -420,10 +410,11 @@ fn action_row(
 
 	if detail.progress.can_take_mock {
 		// The key takes the mock as an Ideas row does: the unfinished one, else the mock's choices,
-		// which a second press closes.
+		// which a second press closes. With the mocks unread, the frame reads them first.
 		let open = open_mock(&detail.mocks);
 		let (thing, label) = open.map_or(("mock-take", SharedString::from("Take a mock")), |m| ("mock-continue", SharedString::from(open_mock_label(m))));
 		let open = open.map(|m| m.id.clone());
+		let known = !detail.mocks_failed;
 		let (f_mock, p_mock, sp_mock, dl_mock) = (model.frame.clone(), model.page.clone(), detail.space_id.clone(), detail.deadline.id.clone());
 		let btn = Key::new(ctl(DETAIL_PAGE, thing), KeyKind::Tile)
 			.h(px(48.))
@@ -433,7 +424,7 @@ fn action_row(
 				if open.is_none() && p_mock.read(cx).mock_box_open {
 					p_mock.update(cx, DeadlineDetailPage::close_mock_box);
 				} else {
-					f_mock.update(cx, |f, cx| f.take_deadline_mock(sp_mock.clone(), dl_mock.clone(), Some(open.clone()), cx));
+					f_mock.update(cx, |f, cx| f.take_deadline_mock(sp_mock.clone(), dl_mock.clone(), known.then(|| open.clone()), cx));
 				}
 			});
 		left.push(btn.into_any_element());

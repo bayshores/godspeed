@@ -4,6 +4,7 @@
 use std::io::Read as _;
 use std::sync::Arc;
 
+use gs_base::locks::LockKey;
 use gs_base::{locale, time};
 use gs_core::contracts::space::compare_deadlines;
 use gs_core::spaces::problem_list::with_problem_lists;
@@ -16,7 +17,7 @@ use super::files::file_in;
 use super::space_card::space_file_path;
 use super::{SpaceFailure, SpaceOutcome, fail, no_space};
 use crate::App;
-use crate::mocks::mocks::remove_deadline_mocks;
+use crate::mocks::mocks::{deadline_mocks, remove_deadline_mocks};
 
 fn deadline_failure(err: SpaceError) -> SpaceFailure {
 	match err {
@@ -41,17 +42,20 @@ pub fn update_space_deadline(app: &Arc<App>, space_id: &str, deadline_id: &str, 
 	app.stores.spaces.update_deadline(space_id, deadline_id, patch).map_err(deadline_failure)
 }
 
-/// Removes a deadline and its mocks; how many mocks went with it.
+/// Removes a deadline and its mocks; how many mocks went with it. Its mocks are read first, under
+/// the space's lock: when they cannot be read nothing is removed, so no mock outlives its deadline.
 pub fn remove_space_deadline(app: &App, space_id: &str, deadline_id: &str) -> SpaceOutcome<usize> {
+	let _guard = app.locks.lock(LockKey::Space(space_id));
 	if app.stores.spaces.get_space(space_id).is_none() {
 		return no_space();
 	}
+	let mocks = deadline_mocks(app, space_id, deadline_id).map_err(SpaceFailure::thrown)?;
 	match app.stores.spaces.remove_deadline(space_id, deadline_id) {
 		Ok(true) => {}
 		Ok(false) => return fail(404, "deadline_not_found", format!("No deadline \"{deadline_id}\" in this space")),
 		Err(err) => return Err(SpaceFailure::thrown(err)),
 	}
-	remove_deadline_mocks(app, space_id, deadline_id).map_err(SpaceFailure::thrown)
+	remove_deadline_mocks(app, space_id, &mocks).map_err(SpaceFailure::thrown)
 }
 
 /// What a deadline's "What it's like" file says: `{fileId, name, text}`, or None when it has no
