@@ -12,11 +12,5 @@ gs-base.workspace = true
 markdown.workspace = true
 url.workspace = true
 
-[features]
-test-support = []
-
-[dev-dependencies]
-gs-core = { workspace = true, features = ["test-support"] }
-
 [lints]
 workspace = true

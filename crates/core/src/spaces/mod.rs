@@ -24,6 +24,7 @@ pub mod space_deadlines;
 pub mod space_gaps;
 pub mod prep_upgrade;
 pub mod problem_list;
+pub mod space_mutations;
 pub mod space_path;
 pub mod space_record;
 pub mod space_work;

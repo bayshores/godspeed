@@ -1,4 +1,4 @@
-//! The merger (`merge`, `simplify`) and the reads below.
+//! The merger (`merge`, `simplify`), pure ledger views/deltas, and the reads below.
 //! The ledgers are the stored truth; everything here derives from them on every read.
 
 use std::collections::{HashMap, HashSet};
@@ -12,8 +12,46 @@ use super::chains::format_chain_line;
 use super::clusters::MIN_CLUSTER_SIZE;
 use super::ledger_lines::{chain_key_of, union_points};
 use super::ordered::OrderedMap;
-use super::ports::{GraphDeps, GraphStore};
 use super::session_clusters::{BirthSessionCluster, attach_imp_to_communities, birth_session_partition};
+
+/// Read-only view over one graph scope's ledger lines (borrowed directly from `FileCache` with
+/// zero cloning).
+#[derive(Default, Clone, Copy)]
+pub struct GraphLedgers<'a> {
+	pub nodes: &'a [Json],
+	pub chains: &'a [Json],
+	pub coverage: &'a [Json],
+	pub checkpoints: &'a [Json],
+}
+
+/// Pure ledger mutations returned by merge and deletion functions and applied atomically under one
+/// lock by `GraphStores::apply`.
+#[derive(Default, Debug, PartialEq)]
+pub struct GraphDelta {
+	pub append_nodes: Vec<Json>,
+	pub append_chains: Vec<Json>,
+	pub append_coverage: Vec<Json>,
+	pub append_checkpoints: Vec<Json>,
+	pub rewrite_nodes: Option<Vec<Json>>,
+	pub rewrite_chains: Option<Vec<Json>>,
+	pub rewrite_coverage: Option<Vec<Json>>,
+	pub rewrite_checkpoints: Option<Vec<Json>>,
+	pub remove_source_id: Option<String>,
+}
+
+impl GraphDelta {
+	pub fn is_empty(&self) -> bool {
+		self.append_nodes.is_empty()
+			&& self.append_chains.is_empty()
+			&& self.append_coverage.is_empty()
+			&& self.append_checkpoints.is_empty()
+			&& self.rewrite_nodes.is_none()
+			&& self.rewrite_chains.is_none()
+			&& self.rewrite_coverage.is_none()
+			&& self.rewrite_checkpoints.is_none()
+			&& self.remove_source_id.is_none()
+	}
+}
 
 /// The merged stored truth: propositions and chains. No derived implication nodes.
 pub struct DerivedGraph {
@@ -25,12 +63,12 @@ pub struct DerivedGraph {
 /// statement and createdAt; later statements and aliases join `aliases` and provenance unions.
 /// Chain lines are assertions merged by (premises, conclusion) with unioned provenance; the first
 /// line's id, premises and createdAt are the chain's identity.
-pub fn get_graph(store: &dyn GraphStore) -> Result<DerivedGraph, String> {
+pub fn get_graph(nodes: &[Json], chains: &[Json]) -> DerivedGraph {
 	let mut by_id: OrderedMap<Json> = OrderedMap::default();
-	for line in store.read_nodes()? {
-		let Some(id) = line["id"].as_str().map(str::to_owned) else { continue };
-		let Some(existing) = by_id.get_mut(&id) else {
-			by_id.insert(&id, line);
+	for line in nodes {
+		let Some(id) = line["id"].as_str() else { continue };
+		let Some(existing) = by_id.get_mut(id) else {
+			by_id.insert(id, line.clone());
 			continue;
 		};
 		// A later line's statement is a phrasing, not a replacement.
@@ -45,22 +83,22 @@ pub fn get_graph(store: &dyn GraphStore) -> Result<DerivedGraph, String> {
 		if let Some(aliases) = existing.get_mut("aliases").and_then(Json::as_arr_mut) {
 			aliases.extend(fresh.into_iter().map(Json::from));
 		}
-		union_points(existing, &line);
+		union_points(existing, line);
 	}
 
-	let mut chains: Vec<Json> = Vec::new();
+	let mut merged_chains: Vec<Json> = Vec::new();
 	let mut index_of: HashMap<String, usize> = HashMap::new();
-	for line in store.read_chains()? {
-		let key = chain_key_of(&line);
+	for line in chains {
+		let key = chain_key_of(line);
 		match index_of.get(&key) {
-			Some(&i) => union_points(&mut chains[i], &line),
+			Some(&i) => union_points(&mut merged_chains[i], line),
 			None => {
-				index_of.insert(key, chains.len());
-				chains.push(line);
+				index_of.insert(key, merged_chains.len());
+				merged_chains.push(line.clone());
 			}
 		}
 	}
-	Ok(DerivedGraph { nodes: by_id.into_entries().into_iter().map(|(_, node)| node).collect(), chains })
+	DerivedGraph { nodes: by_id.into_entries().into_iter().map(|(_, node)| node).collect(), chains: merged_chains }
 }
 
 /// What the canvas renders: propositions plus one implication node per multi-premise chain, with
@@ -129,8 +167,8 @@ fn field_by_id<'a>(rows: &'a [Json], key: &str) -> HashMap<&'a str, &'a Json> {
 }
 
 /// Everything the home graph view needs, in one fetch.
-pub fn graph_snapshot(deps: &GraphDeps) -> Result<Json, String> {
-	let graph = get_graph(deps.graph_store)?;
+pub fn graph_snapshot(nodes: &[Json], chains: &[Json], sources: &[Json], chats: &[Json]) -> Json {
+	let graph = get_graph(nodes, chains);
 	let view = derive_view(&graph);
 
 	let mut node_chats: OrderedMap<Vec<String>> = OrderedMap::default();
@@ -153,10 +191,8 @@ pub fn graph_snapshot(deps: &GraphDeps) -> Result<Json, String> {
 			}
 		}
 	}
-	let chats = deps.chat_store.list_chats();
-	let sources = deps.graph_store.read_sources()?;
-	let chat_titles = field_by_id(&chats, "title");
-	let source_paths = field_by_id(&sources, "filePath");
+	let chat_titles = field_by_id(chats, "title");
+	let source_paths = field_by_id(sources, "filePath");
 	let (mut sessions, mut file_sources) = (Obj::new(), Obj::new());
 	for id in source_ids {
 		if let Some(title) = chat_titles.get(id) {
@@ -198,22 +234,35 @@ pub fn graph_snapshot(deps: &GraphDeps) -> Result<Json, String> {
 	out.insert("fileSources", file_sources);
 	out.insert("nodeSessions", node_sessions);
 	out.insert("clusters", clusters);
-	Ok(Json::from(out))
+	Json::from(out)
+}
+
+#[cfg(test)]
+pub(super) mod test_helpers {
+	use gs_json::{Json, json};
+
+	pub fn node(id: &str, name: &str, chats: &[&str]) -> Json {
+		let points: Vec<Json> = chats.iter().map(|c| json!({ "chatId": c, "messageId": "" })).collect();
+		json!({ "id": id, "name": name, "statement": format!("{name} holds."), "aliases": [], "createdAt": "2026-01-01T00:00:00.000Z", "provenance": points })
+	}
+
+	pub fn chain(id: &str, premises: &[&str], conclusion: &str, chats: &[&str]) -> Json {
+		let points: Vec<Json> = chats.iter().map(|c| json!({ "chatId": c, "messageId": "" })).collect();
+		json!({ "id": id, "premises": premises, "conclusion": conclusion, "createdAt": "2026-01-01T00:00:00.000Z", "provenance": points })
+	}
 }
 
 #[cfg(test)]
 mod tests {
+	use super::test_helpers::{chain, node};
 	use super::*;
-	use crate::graph::memory::{Chats, Memory, chain, node};
 
 	#[test]
 	fn repeated_lines_merge_into_the_first_one() {
 		let again = json!({ "id": "n_a", "name": "Alpha", "statement": "Alpha again.", "aliases": ["Alpha prime", "Alpha holds.", "Alpha again."], "createdAt": "2026-02-01T00:00:00.000Z", "provenance": [{ "chatId": "c2", "messageId": "" }, { "chatId": "c1", "messageId": "" }] });
-		let memory = Memory::with(
-			vec![node("n_a", "Alpha", &["c1"]), again, json!({ "name": "no id" })],
-			vec![chain("arg_1", &["n_a", "n_b"], "n_c", &["c1"]), chain("arg_2", &["n_b", "n_a"], "n_c", &["c2"])],
-		);
-		let graph = get_graph(&memory).unwrap();
+		let nodes = [node("n_a", "Alpha", &["c1"]), again, json!({ "name": "no id" })];
+		let chains = [chain("arg_1", &["n_a", "n_b"], "n_c", &["c1"]), chain("arg_2", &["n_b", "n_a"], "n_c", &["c2"])];
+		let graph = get_graph(&nodes, &chains);
 		assert_eq!(graph.nodes.len(), 1);
 		assert_eq!(graph.nodes[0]["statement"], Json::from("Alpha holds."));
 		assert_eq!(graph.nodes[0]["aliases"], json!(["Alpha again.", "Alpha prime"]));
@@ -226,9 +275,9 @@ mod tests {
 
 	#[test]
 	fn the_view_mints_an_implication_node_only_for_several_premises() {
-		let nodes = vec![node("a", "Alpha", &["c1"]), node("b", "Beta", &["c1"]), node("c", "Gamma", &["c1"])];
-		let chains = vec![chain("arg_1", &["b", "a"], "c", &["c1"]), chain("arg_2", &["a"], "c", &["c1"]), chain("arg_3", &["a", "zz"], "c", &["c1"])];
-		let view = derive_view(&get_graph(&Memory::with(nodes, chains)).unwrap());
+		let nodes = [node("a", "Alpha", &["c1"]), node("b", "Beta", &["c1"]), node("c", "Gamma", &["c1"])];
+		let chains = [chain("arg_1", &["b", "a"], "c", &["c1"]), chain("arg_2", &["a"], "c", &["c1"]), chain("arg_3", &["a", "zz"], "c", &["c1"])];
+		let view = derive_view(&get_graph(&nodes, &chains));
 		assert_eq!(view.nodes.len(), 4);
 		assert_eq!(view.nodes[3]["statement"], Json::from("Alpha, Beta \u{2192} Gamma"));
 		assert_eq!(view.imp_links, vec![json!({ "id": "arg_1", "premises": ["b", "a"], "conclusion": "c" })]);
@@ -236,17 +285,12 @@ mod tests {
 		assert_eq!(view.logical_edges, vec![edge("b", "c"), edge("a", "c")]);
 	}
 
-	fn world() -> (Memory, Chats) {
-		let nodes = vec![node("n_b", "B", &["c1"]), node("n_a", "A", &["c1"]), node("n_c", "C", &["c1"]), node("n_d", "D", &["src_f"]), node("n_e", "E", &["gone"])];
-		let memory = Memory::with(nodes, vec![]);
-		memory.ledgers.lock().unwrap().sources = vec![json!({ "id": "src_f", "filePath": "notes/a.pdf", "importedAt": "2026-01-02T00:00:00.000Z" })];
-		(memory, Chats(vec![json!({ "id": "c1", "title": "First lesson", "createdAt": "2026-01-01T00:00:00.000Z", "updatedAt": "2026-01-03T00:00:00.000Z" })]))
-	}
-
 	#[test]
 	fn the_snapshot_labels_sessions_and_clusters_big_regions() {
-		let (memory, chats) = world();
-		let snapshot = graph_snapshot(&GraphDeps { chat_store: &chats, graph_store: &memory }).unwrap();
+		let nodes = [node("n_b", "B", &["c1"]), node("n_a", "A", &["c1"]), node("n_c", "C", &["c1"]), node("n_d", "D", &["src_f"]), node("n_e", "E", &["gone"])];
+		let sources = [json!({ "id": "src_f", "filePath": "notes/a.pdf", "importedAt": "2026-01-02T00:00:00.000Z" })];
+		let chats = [json!({ "id": "c1", "title": "First lesson", "createdAt": "2026-01-01T00:00:00.000Z", "updatedAt": "2026-01-03T00:00:00.000Z" })];
+		let snapshot = graph_snapshot(&nodes, &[], &sources, &chats);
 		assert_eq!(snapshot["sessions"], json!({ "c1": "First lesson" }));
 		assert_eq!(snapshot["fileSources"], json!({ "src_f": "notes/a.pdf" }));
 		assert_eq!(snapshot["nodeSessions"]["n_a"], json!(["c1"]));

@@ -17,7 +17,6 @@ use gs_core::contracts::chat::ChatKind;
 use gs_core::contracts::graph::title_from_prompt;
 use gs_core::contracts::space::display_name;
 use gs_core::graph::chains::{chains_for_selection, format_chain_line};
-use gs_core::graph::graph::get_graph;
 use gs_core::messages::native_messages::{new_space_context_message, new_graph_context_message, new_study_context_message};
 use gs_core::mocks::mock::question_result;
 use gs_core::mocks::mock_requests::go_over_text;
@@ -28,7 +27,7 @@ use gs_json::{Json, Obj, json};
 
 use crate::App;
 use crate::spaces::space_card::{space_card_for, space_file_path};
-use crate::graph::graph::graph_store_for;
+use crate::graph::graph::graph_of;
 use crate::graph::study_start::{deadline_study_for, nearest_topics_for, path_study_for, study_topics_for, topic_study_for};
 
 /// What a lesson starts from.
@@ -166,7 +165,7 @@ pub fn create_lesson(app: &Arc<App>, input: CreateLessonInput) -> Result<Result<
 	}
 	if !start.picks.is_empty() {
 		// The picks carry what the learner saw; the chains come from the lesson's own space graph.
-		let graph = get_graph(graph_store_for(app, scope).as_ref())?;
+		let graph = graph_of(app, scope)?;
 		let by_id: HashMap<&str, &Json> = graph.nodes.iter().filter_map(|n| Some((n["id"].as_str()?, n))).collect();
 		let names: HashMap<String, String> = by_id.iter().map(|(id, n)| ((*id).to_owned(), n["name"].str_or_empty().to_owned())).collect();
 		let picked: Vec<Json> = start.picks.iter().filter_map(|p| by_id.get(p["id"].as_str()?).map(|n| (*n).clone())).collect();

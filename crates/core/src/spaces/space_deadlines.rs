@@ -94,7 +94,7 @@ fn deadline_file(known: &HashSet<String>, file_id: Option<&Json>) -> Result<Stri
 }
 
 /// A problem list as the store keeps it: numbers unique, text trimmed.
-pub fn checked_problems(problems: Option<&Json>) -> Result<Vec<Json>, SpaceDeadlineError> {
+pub(crate) fn checked_problems(problems: Option<&Json>) -> Result<Vec<Json>, SpaceDeadlineError> {
 	let list = problems.and_then(Json::as_arr).filter(|p| p.len() <= MAX_FILE_PROBLEMS);
 	let Some(list) = list else { return Err(refuse("bad_problems", format!("The problems must be a list of at most {MAX_FILE_PROBLEMS}"))) };
 	let mut seen = HashSet::new();
@@ -151,12 +151,12 @@ pub(super) fn with_files(mut d: Json, file_ids: Vec<String>, left_out: Option<Ve
 }
 
 /// The ids of a space record's files.
-pub fn file_ids_of(record: &Json) -> HashSet<String> {
+pub(crate) fn file_ids_of(record: &Json) -> HashSet<String> {
 	record["files"].items().iter().filter_map(|f| f["id"].as_str().map(str::to_owned)).collect()
 }
 
 /// A new deadline from `init`: `id` is its new id, `known` the space's file ids.
-pub fn new_deadline(known: &HashSet<String>, init: &Json, id: String) -> Result<Json, SpaceDeadlineError> {
+pub(crate) fn new_deadline(known: &HashSet<String>, init: &Json, id: String) -> Result<Json, SpaceDeadlineError> {
 	let time = init.get("time").map(|t| deadline_time(Some(t))).transpose()?;
 	let source = init.get("source").map(|s| deadline_source(Some(s))).transpose()?.flatten();
 	let assignment = init.get("assignmentFileId").map(|f| deadline_file(known, Some(f))).transpose()?;
@@ -190,7 +190,7 @@ pub fn new_deadline(known: &HashSet<String>, init: &Json, id: String) -> Result<
 }
 
 /// The deadline `prev` with `patch` applied. `now` stamps a newly ticked deadline.
-pub fn changed_deadline(known: &HashSet<String>, prev: &Json, patch: &Json, now: &str) -> Result<Json, SpaceDeadlineError> {
+pub(crate) fn changed_deadline(known: &HashSet<String>, prev: &Json, patch: &Json, now: &str) -> Result<Json, SpaceDeadlineError> {
 	// A cleared field is `null` in the patch; a missing one keeps what the deadline had.
 	let time = match patch.get("time") {
 		None => prev.get("time").cloned(),

@@ -9,19 +9,17 @@ use gs_base::events::Events;
 use gs_base::locks::Locks;
 use gs_base::{fsx, ids};
 use gs_core::graph::duplicates::Nearest;
-use gs_core::graph::graph::get_graph;
-use gs_core::graph::ports::GraphStore;
+use gs_core::graph::graph::{DerivedGraph, get_graph};
 use gs_json::{Json, json, stringify_pretty};
 use gs_runtime::Usage;
 use gs_runtime::fake::{FakeAgent, FakeStep};
 use gs_store::Stores;
 use gs_store::chats::ChatStore;
-use gs_store::graph::GraphStores;
+use gs_store::graph::{GraphStores, Ledger};
 use parking_lot::Mutex;
 
 use super::extraction::{Extraction, ExtractionHost, ExtractionState, ImportOutcome, NotesImportInput};
 use super::extraction_runs::ExtractionPhase;
-use super::ledgers::ScopedGraph;
 use crate::subagents::job_agent::JobAgent;
 use crate::subagents::test_support::{on, results};
 
@@ -123,6 +121,12 @@ fn write_lesson(host: &Host, id: &str, topics: usize) {
 	fsx::write_text_atomic(&file, &stringify_pretty(&record, "\t")).unwrap();
 }
 
+pub(super) fn read_graph(graphs: &GraphStores, scope: Option<&str>) -> DerivedGraph {
+	let nodes = graphs.read(scope, Ledger::Nodes).unwrap();
+	let chains = graphs.read(scope, Ledger::Chains).unwrap();
+	get_graph(&nodes, &chains)
+}
+
 #[tokio::test]
 async fn a_long_lesson_goes_in_parts_and_a_failed_part_stays_uncovered() {
 	let host = host();
@@ -138,10 +142,10 @@ async fn a_long_lesson_goes_in_parts_and_a_failed_part_stays_uncovered() {
 	let stats = extraction.run_extraction("chat_parts").await.unwrap();
 	assert_eq!(stats, json!({ "nodes": 2, "chains": 0 }));
 
-	let graph = get_graph(&ScopedGraph::new(&host.stores.graphs, None)).unwrap();
+	let graph = read_graph(&host.stores.graphs, None);
 	assert_eq!(graph.nodes.len(), 2);
 	assert_eq!(graph.nodes[1]["provenance"], json!([{ "chatId": "chat_parts", "messageId": "msg_t1" }]));
-	let coverage = ScopedGraph::new(&host.stores.graphs, None).read_coverage().unwrap();
+	let coverage = host.stores.graphs.read(None, Ledger::Coverage).unwrap();
 	assert_eq!(coverage.len(), 2, "the failed part stays uncovered");
 	assert_eq!(results(&agent).len(), 3, "part 1 submits once, part 2 twice, part 3 never");
 	assert!(host.state.runs.statuses().is_empty());
@@ -166,7 +170,7 @@ async fn notes_import_in_chunks_reports_partial_failures() {
 	let err = extraction.import_notes(input).await.unwrap_err();
 	assert_eq!((err.outcome, err.message.as_str()), (ImportOutcome::Partial, "the extractor never submitted findings"));
 	assert_eq!(err.partial_stats, json!({ "nodes": 1, "chains": 0 }));
-	let graph = get_graph(&ScopedGraph::new(&host.stores.graphs, None)).unwrap();
+	let graph = read_graph(&host.stores.graphs, None);
 	let source_id = format!("src_{}", &gs_base::hash::sha256_text("notes/half.md")[..12]);
 	assert_eq!(graph.nodes[0]["provenance"], json!([{ "chatId": source_id, "messageId": "" }]), "notes provenance is file-level");
 	let sources = host.stores.graphs.read_sources(None).unwrap();
@@ -230,6 +234,31 @@ async fn a_lesson_run_that_ends_early_lets_go_of_its_claim() {
 	assert!(host.state.runs.statuses().is_empty());
 }
 
+#[tokio::test]
+async fn cancelling_import_notes_releases_claim_so_a_retry_is_not_busy() {
+	let host = host();
+	let extraction = Extraction::new(host.clone());
+	let held = host.state.graph_lock_for_tests().await;
+	let run = gs_base::tasks::spawn("test", {
+		let extraction = extraction.clone();
+		async move { extraction.import_notes(notes_input("src_dropped")).await }
+	});
+	while host.state.runs.get("src_dropped").is_none_or(|r| r.phase != ExtractionPhase::Waiting) {
+		tokio::task::yield_now().await;
+	}
+	assert!(host.state.runs.in_flight("src_dropped"));
+	// Dropping/aborting the future mid-import must release `in_flight` and clear its run status.
+	run.abort();
+	assert!(run.await.unwrap_err().is_cancelled());
+	drop(held);
+	assert!(!host.state.runs.in_flight("src_dropped"));
+	assert!(host.state.runs.statuses().is_empty());
+
+	// A follow-up import for the same source id succeeds rather than returning ImportOutcome::Busy.
+	host.agent().push(submit(merging("Merging")));
+	assert_eq!(extraction.import_notes(notes_input("src_dropped")).await.unwrap(), json!({ "nodes": 1, "chains": 0 }));
+}
+
 fn notes_input(source_id: &str) -> NotesImportInput {
 	NotesImportInput { file_path: format!("{source_id}.md"), text: "Merging two sorted lists is linear.".into(), scope: None, source_id: Some(source_id.into()), may_be_space_info: false }
 }
@@ -252,7 +281,7 @@ async fn a_likely_duplicate_gets_one_notice_and_the_existing_fact_is_credited() 
 	host.agent().push(submit(merging("Merging")));
 	assert_eq!(extraction.import_notes(notes_input("src_a")).await.unwrap(), json!({ "nodes": 1, "chains": 0 }));
 	assert_eq!(submits_since(&host, &mut 0), 1, "nothing to compare with: one step");
-	let existing = get_graph(&ScopedGraph::new(&host.stores.graphs, None)).unwrap().nodes[0]["id"].as_str().unwrap().to_owned();
+	let existing = read_graph(&host.stores.graphs, None).nodes[0]["id"].as_str().unwrap().to_owned();
 
 	let agent = host.new_agent();
 	agent.push([submit(merging(" merging ")), submit(json!({ "propositions": [], "chains": [], "reteaches": [existing] }))].concat());
@@ -264,7 +293,7 @@ async fn a_likely_duplicate_gets_one_notice_and_the_existing_fact_is_credited() 
 	assert!(text.starts_with("Possible duplicates: the graph may already hold these ideas.\n  p1 |  merging \n    n_"), "{text}");
 	assert!(text.contains(" | Merging | Merging two sorted lists takes linear time.\n"), "{text}");
 	assert_eq!(results(&agent).len(), 2);
-	let graph = get_graph(&ScopedGraph::new(&host.stores.graphs, None)).unwrap();
+	let graph = read_graph(&host.stores.graphs, None);
 	assert_eq!(graph.nodes.len(), 1);
 	assert!(graph.nodes[0]["provenance"].items().iter().any(|p| p["chatId"] == Json::from("src_b")), "{}", gs_json::stringify(&graph.nodes[0]));
 }
@@ -275,7 +304,7 @@ async fn the_submit_after_a_notice_is_final_and_a_failed_search_skips_the_check(
 	let extraction = Extraction::new(host.clone());
 	host.agent().push(submit(merging("Merging")));
 	extraction.import_notes(notes_input("src_a")).await.unwrap();
-	let existing = get_graph(&ScopedGraph::new(&host.stores.graphs, None)).unwrap().nodes[0]["id"].as_str().unwrap().to_owned();
+	let existing = read_graph(&host.stores.graphs, None).nodes[0]["id"].as_str().unwrap().to_owned();
 	let mut seen = results(&host.agent()).len();
 
 	// A near-equal embedding under another name, then the same submit again.
@@ -295,7 +324,7 @@ async fn the_submit_after_a_notice_is_final_and_a_failed_search_skips_the_check(
 	host.agent().push(submit(merging("Merging")));
 	assert_eq!(extraction.import_notes(notes_input("src_d")).await.unwrap(), json!({ "nodes": 1, "chains": 0 }));
 	assert_eq!(submits_since(&host, &mut seen), 1);
-	assert_eq!(get_graph(&ScopedGraph::new(&host.stores.graphs, None)).unwrap().nodes.len(), 4);
+	assert_eq!(read_graph(&host.stores.graphs, None).nodes.len(), 4);
 }
 
 #[tokio::test]

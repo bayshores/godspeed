@@ -163,6 +163,11 @@ struct TableStore {
 	batches: Mutex<HashMap<PathBuf, BatchState>>,
 }
 
+enum BatchWrite {
+	Deferred,
+	WriteNow { flushed_dirty: Option<Arc<Table>> },
+}
+
 impl TableStore {
 	fn new() -> TableStore {
 		TableStore {
@@ -213,22 +218,25 @@ impl TableStore {
 		}
 	}
 
-	fn defer_batch_write(&self, base: &Path, table: &Arc<Table>) -> bool {
+	fn defer_batch_write(&self, base: &Path, table: &Arc<Table>) -> BatchWrite {
 		let mut map = self.batches.lock();
-		let Some(state) = map.get_mut(base) else { return false };
+		let Some(state) = map.get_mut(base) else {
+			return BatchWrite::WriteNow { flushed_dirty: None };
+		};
 		if state.depth == 0 {
 			// A newer serialized write supersedes any dropped batch waiting to flush.
+			let flushed_dirty = state.dirty.take();
 			map.remove(base);
-			return false;
+			return BatchWrite::WriteNow { flushed_dirty };
 		}
 		state.pending += 1;
 		if state.pending < BATCH_FLUSH_EVERY {
 			state.dirty = Some(table.clone());
-			return true;
+			return BatchWrite::Deferred;
 		}
 		state.pending = 0;
-		state.dirty = None;
-		false
+		let flushed_dirty = state.dirty.take();
+		BatchWrite::WriteNow { flushed_dirty }
 	}
 
 	/// Ends a dropped batch guard and reports whether dirty state still needs a locked disk flush.
@@ -423,10 +431,12 @@ impl Search {
 		self.store.drop_cached(base);
 	}
 
-	/// Filters kept rows, builds the replacement table, caches it, and persists it (unless
-	/// deferred by an active batch) in one blocking task while holding both `turn` and any `!Send`
-	/// guard returned by `still_listed`. Moving `turn` into `spawn_blocking` keeps `writer(base)`
-	/// locked until `save_table` finishes even if the awaiting future is cancelled.
+	/// Filters kept rows, builds the replacement table, and persists it (unless deferred by an
+	/// active batch) in one blocking task while holding both `turn` and any `!Send` guard returned
+	/// by `still_listed`. Unbatched writes publish into `tables` only after `save_table` succeeds
+	/// so readers never observe `is_file_indexed` before `passages.json` reaches disk. Moving
+	/// `turn` into `spawn_blocking` keeps `writer(base)` locked until `save_table` finishes even
+	/// if the awaiting future is cancelled.
 	pub(crate) async fn rewrite_table_owned<G>(
 		&self,
 		base: PathBuf,
@@ -444,15 +454,24 @@ impl Search {
 			let (mut rows, mut vectors) = store.take_rows_in_place(&base, keep);
 			let files = finish(&mut rows, &mut vectors);
 			let table = Arc::new(Table::new(rows, vectors, files));
-			store.tables.lock().insert(base.clone(), table.clone());
-			if store.defer_batch_write(&base, &table) {
-				return Ok(());
-			}
+			let flushed_dirty = match store.defer_batch_write(&base, &table) {
+				BatchWrite::Deferred => {
+					store.tables.lock().insert(base, table);
+					return Ok(());
+				}
+				BatchWrite::WriteNow { flushed_dirty } => flushed_dirty,
+			};
 			let saved = store.save_table(&base, &table);
-			if let Err(err) = &saved
-				&& caller.strong_count() == 0
-			{
-				eprintln!("[search] could not save search table after write was cancelled: {err}");
+			match &saved {
+				Ok(()) => store.tables.lock().insert(base, table),
+				Err(err) => {
+					if let Some(stale) = &flushed_dirty {
+						store.drop_cached_if_same(&base, stale);
+					}
+					if caller.strong_count() == 0 {
+						eprintln!("[search] could not save search table after write was cancelled: {err}");
+					}
+				}
 			}
 			saved
 		})
@@ -462,30 +481,41 @@ impl Search {
 		result
 	}
 
-	/// Caches the new table before its files are swapped, then offloads saving to a blocking
-	/// thread, honoring any active batch deferral on `base`. A failed save forgets it again: the
-	/// next read loads the old files, which the failed save left whole.
+	/// Offloads saving the new table to a blocking thread, honoring any active batch deferral on
+	/// `base`. Batched writes update the cache immediately so in-memory searches see them;
+	/// unbatched writes publish into the cache only after `save_table` completes on disk.
 	pub(crate) async fn write_table_async(&self, base: &Path, table: Table) -> Result<Arc<Table>, String> {
 		let table = Arc::new(table);
-		self.store.tables.lock().insert(base.to_owned(), table.clone());
-		if self.store.defer_batch_write(base, &table) {
-			return Ok(table);
-		}
-		let (store, base_owned, saving) = (self.store.clone(), base.to_owned(), table.clone());
+		let flushed_dirty = match self.store.defer_batch_write(base, &table) {
+			BatchWrite::Deferred => {
+				self.store.tables.lock().insert(base.to_owned(), table.clone());
+				return Ok(table);
+			}
+			BatchWrite::WriteNow { flushed_dirty } => flushed_dirty,
+		};
+		let (store, base_owned, saving, flushed_on_join_err) = (self.store.clone(), base.to_owned(), table.clone(), flushed_dirty.clone());
 		let live = Arc::new(());
 		let caller = Arc::downgrade(&live);
 		let result = gs_base::tasks::spawn_blocking("search", move || {
 			let saved = store.save_table(&base_owned, &saving);
-			if let Err(err) = &saved
-				&& caller.strong_count() == 0
-			{
-				eprintln!("[search] could not save search table after write was cancelled: {err}");
+			match &saved {
+				Ok(()) => store.tables.lock().insert(base_owned, saving),
+				Err(err) => {
+					if let Some(stale) = &flushed_dirty {
+						store.drop_cached_if_same(&base_owned, stale);
+					}
+					if caller.strong_count() == 0 {
+						eprintln!("[search] could not save search table after write was cancelled: {err}");
+					}
+				}
 			}
 			saved
 		})
 		.await
 		.map_err(|err| {
-			self.store.drop_cached_if_same(base, &table);
+			if let Some(stale) = &flushed_on_join_err {
+				self.store.drop_cached_if_same(base, stale);
+			}
 			err.to_string()
 		})?;
 		drop(live);
@@ -753,9 +783,55 @@ mod tests {
 		let dirty = s.begin_passage_batch("spc_sync");
 		let row = Arc::new(gs_json::json!({ "id": "p0", "text": "orphan" }));
 		let table = Arc::new(Table::new(vec![row], vec![0.1; DIMS], gs_json::Obj::new()));
-		assert!(s.store.defer_batch_write(&base, &table));
+		assert!(matches!(s.store.defer_batch_write(&base, &table), BatchWrite::Deferred));
 		drop(dirty);
 		assert!(s.store.batches.lock().get(&base).is_none_or(|b| b.depth == 0));
+		let _ = std::fs::remove_dir_all(&dir);
+	}
+
+	#[tokio::test]
+	async fn unbatched_index_does_not_publish_cache_before_disk_save_completes() {
+		let dir = std::env::temp_dir().join(format!("gs-search-cache-after-save-{}", gs_base::ids::uuid()));
+		let s = Arc::new(Search::new(&Paths::new(dir.clone(), dir.clone(), dir.clone(), dir.clone())));
+		let base = s.passages_file("spc_sync_disk");
+		let text = "Force is F = ma.";
+		let row = Arc::new(gs_json::json!({ "id": "f_a:1", "fileId": "f_a", "range": "lines 1–1", "from": 1, "to": 1, "text": text, "hash": hash_of(text) }));
+		let mut files = gs_json::Obj::new();
+		files.insert("f_a", gs_json::json!({ "fp": "v1", "extent": "1 line" }));
+		table::save(&base, &Table::new(vec![row], vec![0.1; DIMS], files)).unwrap();
+		assert!(s.is_file_indexed("spc_sync_disk", "f_a", "v1"));
+
+		// Hold the per-path blocking save lock on a dedicated thread so v2 blocks right before `table::save`.
+		let io_slot = s.store.saving.lock().entry(base.clone()).or_default().clone();
+		let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+		let (release_tx, release_rx) = std::sync::mpsc::channel();
+		let holder = std::thread::spawn(move || {
+			let _io_held = io_slot.lock();
+			locked_tx.send(()).unwrap();
+			let _ = release_rx.recv();
+		});
+		locked_rx.recv().unwrap();
+		let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+		let s_task = s.clone();
+		let task = gs_base::tasks::spawn("search", async move {
+			s_task
+				.index_space_file("spc_sync_disk", "f_a", "a.txt", "v2", text, move || {
+					let _ = entered_tx.send(());
+					Some(())
+				})
+				.await
+		});
+		entered_rx.await.unwrap();
+		// Give the blocking thread time to reach `save_table` and block on `_io_held`.
+		gs_base::clock::sleep(20).await;
+		assert!(!s.is_file_indexed("spc_sync_disk", "f_a", "v2"), "cache must not report v2 indexed before disk save completes");
+		assert_eq!(table::load(&base).files.get("f_a").and_then(|f| f["fp"].as_str()), Some("v1"));
+
+		release_tx.send(()).unwrap();
+		holder.join().unwrap();
+		task.await.unwrap().unwrap();
+		assert!(s.is_file_indexed("spc_sync_disk", "f_a", "v2"));
+		assert_eq!(table::load(&base).files.get("f_a").and_then(|f| f["fp"].as_str()), Some("v2"));
 		let _ = std::fs::remove_dir_all(&dir);
 	}
 }

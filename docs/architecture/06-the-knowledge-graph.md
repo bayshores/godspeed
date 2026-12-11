@@ -73,7 +73,7 @@ At every merge, `simplify_chains` (`core::graph::simplify`) walks the whole chai
 - A dropped chain never helps derive another, so two chains deriving each other never both go.
 - Example: `[A,B]⟹X` plus `[X,C]⟹Y` make `[A,B,C]⟹Y` redundant. `[A]⟹Y` next to `[A,B]⟹X` and `[X]⟹Y` stays, because A alone never reaches X.
 
-The rewrite happens inside the merge's lock (`rewrite_ledgers`). Run stats count dropped chains separately (`droppedChains`).
+The rewrite happens inside `GraphStores::apply`'s lock as part of the returned `GraphDelta`. Run stats count dropped chains separately (`droppedChains`).
 
 ### Jobs and the graph lock
 

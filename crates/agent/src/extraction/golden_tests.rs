@@ -9,7 +9,6 @@ use std::sync::LazyLock;
 
 use gs_base::fsx;
 use gs_base::re::Re;
-use gs_core::graph::graph::get_graph;
 use gs_core::messages::native_messages::failed_output_call_ids;
 use gs_json::{Json, Obj, json, parse, stringify_pretty};
 use gs_runtime::fake::{FakeAgent, FakeStep};
@@ -17,8 +16,7 @@ use gs_runtime::fake::{FakeAgent, FakeStep};
 use super::context::prose_view;
 use super::extraction::{Extraction, ExtractionHost, NotesImportInput};
 use super::findings::{extractor_instructions, notes_extractor_instructions};
-use super::ledgers::ScopedGraph;
-use super::pipeline_tests::{Host, USED, host};
+use super::pipeline_tests::{Host, USED, host, read_graph};
 use super::topic_grouper::{TopicGrouperInput, group_topics, topic_grouper_instructions};
 
 const GOLDEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/extraction.json");
@@ -164,7 +162,7 @@ async fn the_pipeline_and_the_topic_grouper_match_node() {
 		steps.insert(name, json!({ "result": result, "sent": shown(&agent) }));
 	}
 
-	let graph = get_graph(&ScopedGraph::new(&host.stores.graphs, None)).unwrap();
+	let graph = read_graph(&host.stores.graphs, None);
 	let facts: Vec<Json> = graph.nodes.iter().map(|n| json!({ "id": n["id"].clone(), "name": n["name"].clone(), "statement": n["statement"].clone() })).collect();
 	let ids: Vec<Json> = facts.iter().map(|f| f["id"].clone()).collect();
 	let topic_turn = json!([[

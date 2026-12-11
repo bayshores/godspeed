@@ -26,7 +26,7 @@ fn with(work: &Json, fields: &[(&str, Json)]) -> Json {
 
 /// The round after a file write: `before` is the list as stored, `after` the list being saved.
 /// A file that stops waiting joins the round; a round that made nothing leaves no trace.
-pub fn work_after_files(work: Option<&Json>, before: &[Json], after: &[Json], now: &str) -> Option<Json> {
+pub(crate) fn work_after_files(work: Option<&Json>, before: &[Json], after: &[Json], now: &str) -> Option<Json> {
 	let waiting = after.iter().any(is_waiting_file);
 	let Some(round) = open(work) else {
 		return if waiting { Some(json!({ "startedAt": now, "fileIds": [], "deadlineIds": [] })) } else { work.cloned() };
@@ -48,7 +48,7 @@ pub fn work_after_files(work: Option<&Json>, before: &[Json], after: &[Json], no
 }
 
 /// A deadline added while a round is open belongs to it.
-pub fn work_after_deadline(work: Option<&Json>, deadline_id: &str) -> Option<Json> {
+pub(crate) fn work_after_deadline(work: Option<&Json>, deadline_id: &str) -> Option<Json> {
 	let Some(round) = open(work) else { return work.cloned() };
 	let mut deadline_ids = round["deadlineIds"].as_arr().cloned().unwrap_or_default();
 	deadline_ids.push(Json::from(deadline_id));

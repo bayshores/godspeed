@@ -59,7 +59,7 @@ pub fn problems_of<'a>(record: &'a Json, owner: ListOwner) -> &'a [Json] {
 
 /// The record with `list` as the owner's problem list, written where `problems_of` reads it.
 /// None when the record has no such deadline or file.
-pub fn with_problem_list(record: &Json, owner: ListOwner, list: Vec<Json>) -> Option<Json> {
+pub(crate) fn with_problem_list(record: &Json, owner: ListOwner, list: Vec<Json>) -> Option<Json> {
 	let (key, index) = match owner {
 		ListOwner::Deadline(id) => {
 			let at = position(record["deadlines"].items(), id)?;
@@ -114,7 +114,7 @@ pub(crate) fn move_lists_to_files(files: &mut [Json], deadlines: &mut [Json]) {
 /// After a change to a deadline: one that kept its own list and now has an assignment file with
 /// no list hands its list to that file. When the file has a list of its own, the deadline keeps
 /// its list unused, so the learner's done marks come back if the file is unpicked or leaves.
-pub fn hand_list_to_file(files: &mut [Json], deadline: &mut Json) {
+pub(crate) fn hand_list_to_file(files: &mut [Json], deadline: &mut Json) {
 	let Some(f) = assignment_at(files, deadline) else { return };
 	if !files[f]["problems"].items().is_empty() {
 		return;

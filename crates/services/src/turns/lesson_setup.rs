@@ -6,7 +6,6 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 
-use gs_agent::extraction::ledgers;
 use gs_agent::subagents::headless::get_headless;
 use gs_agent::teacher::teacher_agent::{AgentBuildOptions, LessonSetup, chat_setup, homework_setup, practice_setup, prober_setup, teacher_setup};
 use gs_agent::tools::space::SpaceToolContext;
@@ -24,7 +23,6 @@ use gs_agent::tools::space_actions::{LessonDeadlines, SpaceActions};
 use gs_base::{text, time};
 use gs_core::contracts::chat::ChatKind;
 use gs_core::spaces::space_tools::ToolOutcome;
-use gs_core::graph::ports::GraphStore;
 use gs_core::records::settings_resolution::graph_tools_enabled;
 use gs_core::records::teaching_areas::{every_turn_rules, learner_rules_section};
 use gs_core::session::folder_chat_note::folder_chat_note;
@@ -32,6 +30,7 @@ use gs_core::session::tool_switches::{VISUAL_TOOL, switched_off};
 use gs_core::contracts::ideas::IdeaPick;
 use gs_core::messages::native_messages::{has_probe_done, must_answer_first};
 use gs_json::{Json, json};
+use gs_store::graph::Ledger;
 
 use super::folder_chats::{ChatFolder, chat_folder};
 use super::lesson_problems::lesson_problem_list;
@@ -116,8 +115,8 @@ fn lesson_graph_search(app: &Arc<App>, lesson_scope: Option<&str>) -> SearchGrap
 
 /// The whole graph's nodes, read fresh per pose.
 fn graph_nodes(app: &Arc<App>, scope: Option<&str>) -> GraphNodes {
-	let graph: Arc<dyn GraphStore> = Arc::new(ledgers::ScopedGraph::new(&app.stores.graphs, scope));
-	Arc::new(move || graph.read_nodes().unwrap_or_default())
+	let (graphs, scope) = (app.stores.graphs.clone(), scope.map(str::to_owned));
+	Arc::new(move || graphs.read(scope.as_deref(), Ledger::Nodes).map(|n| (*n).clone()).unwrap_or_default())
 }
 
 /// read_space, set_space_note and the space-file search: lessons in a space only. The search's

@@ -18,7 +18,6 @@ use gs_base::locks::LockKey;
 use gs_base::tasks::detach;
 use gs_base::{clock, time};
 use gs_core::spaces::file_state::FileStatus;
-use gs_core::graph::graph::get_graph;
 use gs_core::graph::topics::{MIN_FACTS_FOR_TOPICS, place_new_facts, resolve_topics, same_fact_set};
 use gs_json::{Json, json};
 use gs_store::graph::Ledger;
@@ -26,7 +25,7 @@ use parking_lot::Mutex;
 use tokio::task::JoinHandle;
 
 use super::extraction_runs::runs;
-use super::graph::graph_store_for;
+use super::graph::graph_of;
 use crate::App;
 use crate::jobs::job_agent::job_agent;
 
@@ -140,7 +139,7 @@ async fn group_once(app: &Arc<App>, space_id: &str) -> Result<(), String> {
 		return Ok(());
 	}
 	let scope = Some(space_id);
-	let graph = get_graph(graph_store_for(app, scope).as_ref())?;
+	let graph = graph_of(app, scope)?;
 	if graph.nodes.len() < MIN_FACTS_FOR_TOPICS {
 		return Ok(());
 	}

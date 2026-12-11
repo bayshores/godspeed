@@ -41,7 +41,7 @@ fn is_plan_written(message: &Json) -> bool {
 }
 
 /// Whether `record` holds a plan: a non-empty plan tree or a succeeded `plan_init` result.
-pub fn has_plan(record: &Json) -> bool {
+pub(crate) fn has_plan(record: &Json) -> bool {
 	!record["tree"]["nodes"].items().is_empty() || record["messages"].items().iter().any(is_plan_written)
 }
 

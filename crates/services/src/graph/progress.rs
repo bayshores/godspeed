@@ -9,7 +9,6 @@ use gs_base::{clock, time};
 use gs_core::contracts::chat::ChatKind;
 use gs_core::spaces::problem_list::with_problem_lists;
 use gs_core::spaces::today_note::local_day;
-use gs_core::graph::graph::get_graph;
 use gs_core::mocks::mock::{MockState, mock_answers, mock_state};
 use gs_core::session::plan::plan_running_now;
 use gs_core::session::plan_step_bar::step_bar;
@@ -22,7 +21,7 @@ use gs_core::study::topic_end::{lesson_stop, topic_stop_times};
 use gs_json::{Json, Obj, json};
 use parking_lot::Mutex;
 
-use super::graph::graph_store_for;
+use super::graph::graph_of;
 use super::topics::topic_grouping_running;
 use crate::App;
 use crate::mocks::mocks::space_mocks;
@@ -205,7 +204,7 @@ impl TopicLookup {
 /// `progress` is `progress_for` of the space.
 fn topic_lookup(app: &App, space_id: &str, progress: &Json) -> Result<TopicLookup, String> {
 	Ok(TopicLookup {
-		index: facts_by_message(&get_graph(graph_store_for(app, Some(space_id)).as_ref())?.nodes),
+		index: facts_by_message(&graph_of(app, Some(space_id))?.nodes),
 		topic_of: progress["facts"].items().iter().filter_map(|f| Some((f["id"].as_str()?.to_owned(), f["topicId"].as_str()?.to_owned()))).collect(),
 		known: progress["topics"].items().iter().filter(|t| !t["ungrouped"].truthy()).filter_map(|t| t["id"].as_str().map(str::to_owned)).collect(),
 	})
@@ -300,7 +299,7 @@ pub fn progress_for<'a>(app: &App, scope: impl Into<Option<&'a str>>, today: Opt
 	if scope.is_some() && record.is_none() {
 		return Ok(None);
 	}
-	let graph = get_graph(graph_store_for(app, scope).as_ref())?;
+	let graph = graph_of(app, scope)?;
 	let chats = app.stores.chats.list_chats();
 	let known: HashSet<&str> = chats.iter().map(|c| c["id"].str_or_empty()).collect();
 	app.graph.readouts.0.lock().retain(|id, _| known.contains(id.as_str()));

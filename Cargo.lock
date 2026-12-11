@@ -4020,7 +4020,6 @@ name = "gs-core"
 version = "0.0.0"
 dependencies = [
  "gs-base",
- "gs-core",
  "gs-json",
  "markdown",
  "url",

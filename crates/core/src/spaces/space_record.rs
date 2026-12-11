@@ -146,6 +146,27 @@ fn recent_removed(list: &Json, now: i64) -> Vec<Json> {
 	list.items().iter().filter(valid).filter(recent).map(rebuilt).collect()
 }
 
+/// Filters `removedFiles` against the current time window on a cached record without re-parsing
+/// `space.json`, reusing `recent_removed`.
+pub fn prune_removed_files(record: &Json, now: i64) -> Json {
+	let Some(removed) = record.get("removedFiles") else {
+		return record.clone();
+	};
+	if removed.items().iter().all(|r| is_recent_change(r["at"].str_or_empty(), now)) {
+		return record.clone();
+	}
+	let kept = recent_removed(removed, now);
+	let mut out = record.clone();
+	if let Some(obj) = out.as_obj_mut() {
+		if kept.is_empty() {
+			obj.remove("removedFiles");
+		} else {
+			obj.insert("removedFiles", Json::Arr(kept));
+		}
+	}
+	out
+}
+
 /// A record's deadline (or waiting deadline) without its assignment or about file once that file
 /// is gone.
 fn known_files(mut d: Json, file_ids: &HashSet<&str>) -> Json {
@@ -303,7 +324,7 @@ pub(super) fn newest(files: &[Json], pick: impl Fn(&Json) -> bool) -> Option<&st
 }
 
 /// A space name as stored: one line of at most 120 characters, never empty.
-pub fn clean_name(name: &str) -> String {
+pub(crate) fn clean_name(name: &str) -> String {
 	let clean = squash(name, 120);
 	if clean.is_empty() { "Untitled space".to_owned() } else { clean }
 }

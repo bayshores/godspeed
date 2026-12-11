@@ -58,9 +58,10 @@ fn by_hand(input: &Json) -> Json {
 
 fn from_ledgers(input: &Json) -> Json {
 	let ledgers = Ledgers::load(&input["ledgers"]);
-	let graph = get_graph(&ledgers.store()).unwrap();
-	let partition = birth_session_partition(&ledgers.part("nodes"));
-	let mut attached: Vec<BirthSessionCluster> = birth_session_partition(&ledgers.part("nodes")).into_iter().filter(|c| c.members.len() >= MIN_CLUSTER_SIZE).collect();
+	let (nodes, chains) = (ledgers.part("nodes"), ledgers.part("chains"));
+	let graph = get_graph(&nodes, &chains);
+	let partition = birth_session_partition(&nodes);
+	let mut attached: Vec<BirthSessionCluster> = birth_session_partition(&nodes).into_iter().filter(|c| c.members.len() >= MIN_CLUSTER_SIZE).collect();
 	attach_imp_to_communities(&mut attached, &graph.nodes, &graph.chains);
 	let birth: HashMap<&str, Option<&str>> = graph.nodes.iter().map(|n| (n["id"].as_str().unwrap(), birth_session_of(n))).collect();
 	json!({

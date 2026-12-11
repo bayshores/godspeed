@@ -1,0 +1,525 @@
+/**
+ * Production code under `crates/store/src/` must keep three cache-and-lock invariants:
+ * 1. No pre-write cache eviction: never call `<file_cache>.remove(...)` before a disk write or
+ *    delete in the same execution path (use `FileCache::invalidate_after` or
+ *    `FileCache::invalidate_many_after` so concurrent readers cannot re-cache stale bytes).
+ * 2. No hand-rolled `Mutex<HashMap<...>>` / `RwLock<HashMap<...>>` (or `BTreeMap`) caches outside
+ *    `crates/store/src/file_cache.rs` (including 1-hop wrapper structs holding a map).
+ * 3. No unlocked `read_json_or_set_aside`: every call or function-item reference must execute
+ *    while holding a bound `locks.lock(...)` guard (either directly in the same enclosing block
+ *    or at every in-file caller of a private helper).
+ */
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { appSources, readAppCode, rustFunctions, rustTokens, type RustToken } from "./rust-source.ts";
+
+const STORE_SRC = "crates/store/src/";
+const FILE_CACHE_FILE = "crates/store/src/file_cache.rs";
+
+const DISK_WRITES = new Set([
+	"write_json_atomic",
+	"write_text_atomic",
+	"write_atomic",
+	"write_atomic_pair",
+	"write_atomic_batch",
+	"write_stamped",
+	"write_all",
+	"OpenOptions",
+	"remove_file",
+	"remove_dir_all",
+	"remove_if_present",
+	"rename",
+	"append_lines",
+	"write_job",
+	"write_chat",
+	"write_space",
+	"write_source_map",
+]);
+
+const isIdent = (token: RustToken | undefined) => /^[A-Za-z_]\w*$/.test(token?.text ?? "");
+
+type StoreImports = {
+	fsxModules: Set<string>;
+	reads: Set<string>;
+	locks: Set<string>;
+	maps: Set<string>;
+	useSpans: [number, number][];
+};
+
+/** Parses every `use` statement in `tokens` (skipping Rust 2024 `use<...>`) for `fsx`, `read_json_or_set_aside`, lock, and map aliases. */
+function scanStoreImports(tokens: RustToken[]): StoreImports {
+	const fsxModules = new Set<string>(["fsx"]);
+	const reads = new Set<string>(["read_json_or_set_aside"]);
+	const locks = new Set<string>(["Mutex", "RwLock"]);
+	const maps = new Set<string>(["HashMap", "BTreeMap"]);
+	const useSpans: [number, number][] = [];
+
+	const recordLeaf = (prefix: string[], leaf: string, alias?: string) => {
+		const bound = alias ?? leaf;
+		if (leaf === "fsx") fsxModules.add(bound);
+		else if (leaf === "self" && prefix.at(-1) === "fsx") fsxModules.add(bound);
+		else if (leaf === "read_json_or_set_aside") reads.add(bound);
+		else if (leaf === "Mutex" || leaf === "RwLock") locks.add(bound);
+		else if (leaf === "HashMap" || leaf === "BTreeMap") maps.add(bound);
+	};
+
+	const walkTree = (at: number, prefix: string[]): number => {
+		if (tokens[at]?.text === "{") {
+			for (at++; at < tokens.length && tokens[at]!.text !== "}" && tokens[at]!.text !== ";"; ) {
+				at = walkTree(at, prefix);
+				if (tokens[at]?.text === ",") at++;
+			}
+			return tokens[at]?.text === "}" ? at + 1 : at;
+		}
+		if (tokens[at]?.text === "*") return at + 1;
+		if (!isIdent(tokens[at])) return at + 1;
+		const segment = tokens[at]!.text;
+		if (tokens[at + 1]?.text === ":" && tokens[at + 2]?.text === ":") {
+			return walkTree(at + 3, [...prefix, segment]);
+		}
+		if (tokens[at + 1]?.text === "as" && isIdent(tokens[at + 2])) {
+			recordLeaf(prefix, segment, tokens[at + 2]!.text);
+			return at + 3;
+		}
+		recordLeaf(prefix, segment);
+		return at + 1;
+	};
+
+	for (let i = 0; i < tokens.length; i++) {
+		if (tokens[i]!.text !== "use" || tokens[i + 1]?.text === "<") continue;
+		const start = tokens[i]!.at;
+		let at = i + 1;
+		if (tokens[at]?.text === ":" && tokens[at + 1]?.text === ":") at += 2;
+		const end = walkTree(at, []);
+		const semi = tokens.findIndex((token, k) => k >= end && token.text === ";");
+		const stop = semi >= 0 ? semi : Math.min(end, tokens.length - 1);
+		useSpans.push([start, tokens[stop]!.at + tokens[stop]!.text.length]);
+		i = stop;
+	}
+	return { fsxModules, reads, locks, maps, useSpans };
+}
+
+/** Matching `{` -> `}` index map for a token slice. */
+function braceMap(tokens: RustToken[]): Map<number, number> {
+	const closes = new Map<number, number>();
+	const open: number[] = [];
+	tokens.forEach((token, i) => {
+		if (token.text === "{") open.push(i);
+		else if (token.text === "}" && open.length > 0) closes.set(open.pop()!, i);
+	});
+	return closes;
+}
+
+/** Innermost enclosing `{` index around `idx` in a function body (0 is the body's opening brace). */
+function enclosingBrace(closes: Map<number, number>, idx: number): number {
+	let best = 0;
+	for (const [open, close] of closes) {
+		if (open < idx && idx < close && open > best) best = open;
+	}
+	return best;
+}
+
+/** Collects struct field and function parameter names typed as `FileCache<...>`. */
+function fileCacheNames(tokens: RustToken[]): Set<string> {
+	const names = new Set<string>();
+	for (let i = 0; i + 2 < tokens.length; i++) {
+		if (!isIdent(tokens[i]) || tokens[i + 1]?.text !== ":") continue;
+		if (tokens[i + 2]?.text === ":") continue; // path `::`, not type annotation
+		let j = i + 2;
+		while (j < tokens.length && (tokens[j]!.text === "&" || tokens[j]!.text === "mut" || tokens[j]!.text.startsWith("'"))) j++;
+		while (j + 2 < tokens.length && isIdent(tokens[j]) && tokens[j + 1]?.text === ":" && tokens[j + 2]?.text === ":") j += 3;
+		if (tokens[j]?.text === "FileCache") names.add(tokens[i]!.text);
+	}
+	return names;
+}
+
+/** Whether token `k` in `body` is a disk write or delete operation. */
+function diskWriteAt(body: RustToken[], k: number): string | undefined {
+	const text = body[k]!.text;
+	if (DISK_WRITES.has(text)) {
+		if (text === "OpenOptions") return text;
+		if (body[k + 1]?.text === "(" && body[k - 1]?.text !== "fn") return text;
+	}
+	if (text === "write" && body[k + 1]?.text === "(" && body[k - 1]?.text === ":" && body[k - 2]?.text === ":" && body[k - 3]?.text === "fs") {
+		return "fs::write";
+	}
+	return undefined;
+}
+
+/**
+ * Rule 1: catches `<file_cache>.remove(...)` followed by a disk write/delete in the same execution
+ * path of any function under `crates/store/src/` (outside `file_cache.rs`). Early-exit blocks
+ * that `return` before reaching any disk write are allowed.
+ */
+function preWriteCacheEvictions(file: string, text: string, tokens: RustToken[]): string[] {
+	if (file === FILE_CACHE_FILE) return [];
+	const caches = fileCacheNames(tokens);
+	if (caches.size === 0) return [];
+	const lineAt = (offset: number) => text.slice(0, offset).split("\n").length;
+	const found: string[] = [];
+
+	for (const fn of rustFunctions(tokens)) {
+		const body = fn.body;
+		const closes = braceMap(body);
+		for (let i = 2; i + 1 < body.length; i++) {
+			if (body[i]!.text !== "remove" || body[i + 1]!.text !== "(") continue;
+			const isMethod = body[i - 1]!.text === "." && caches.has(body[i - 2]!.text);
+			const isUfcs = i >= 3 && body[i - 1]!.text === ":" && body[i - 2]!.text === ":" && body[i - 3]!.text === "FileCache";
+			if (!isMethod && !isUfcs) continue;
+			const receiver = isMethod ? body[i - 2]!.text : "FileCache";
+
+			const blockOpen = enclosingBrace(closes, i);
+			const blockClose = closes.get(blockOpen) ?? body.length - 1;
+			// If the enclosing block unconditionally returns after `.remove(...)` without writing first,
+			// it exits the function on a missing/invalid path rather than before a later disk write.
+			let returnsEarly = false;
+			let depth = 0;
+			let writeInBlock: string | undefined;
+			for (let j = i + 1; j < blockClose; j++) {
+				const mark = body[j]!.text;
+				if (mark === "{") depth++;
+				else if (mark === "}") depth--;
+				else if (depth === 0) {
+					writeInBlock ??= diskWriteAt(body, j);
+					if (mark === "return") {
+						if (!writeInBlock) returnsEarly = true;
+						break;
+					}
+				}
+			}
+			if (returnsEarly) continue;
+
+			let laterWrite = writeInBlock;
+			if (!laterWrite) {
+				for (let j = i + 1; j < body.length; j++) {
+					const write = diskWriteAt(body, j);
+					if (write) {
+						laterWrite = write;
+						break;
+					}
+				}
+			}
+			if (laterWrite) {
+				found.push(`${file}:${lineAt(body[i]!.at)} ${receiver}.remove(...) before ${laterWrite}`);
+			}
+		}
+	}
+	return found;
+}
+
+/** Collects local struct names whose definition contains a map (`HashMap` / `BTreeMap` or alias) field. */
+function mapStructNames(tokens: RustToken[], maps: Set<string>): Set<string> {
+	const closes = braceMap(tokens);
+	const names = new Set<string>();
+	for (let i = 0; i + 2 < tokens.length; i++) {
+		if (tokens[i]!.text !== "struct" || !isIdent(tokens[i + 1])) continue;
+		const name = tokens[i + 1]!.text;
+		let brace = i + 2;
+		while (brace < tokens.length && tokens[brace]!.text !== "{" && tokens[brace]!.text !== ";") brace++;
+		if (tokens[brace]?.text !== "{") continue;
+		const close = closes.get(brace) ?? tokens.length - 1;
+		for (let j = brace + 1; j < close; j++) {
+			if (maps.has(tokens[j]!.text)) {
+				names.add(name);
+				break;
+			}
+		}
+	}
+	return names;
+}
+
+/**
+ * Rule 2: catches hand-rolled `Mutex<HashMap<...>>`, `RwLock<HashMap<...>>`, `BTreeMap` equivalents
+ * (including `use ... as` aliases), and 1-hop `Mutex<MyMapStruct>` wrappers outside `file_cache.rs`.
+ */
+function handRolledMapCaches(file: string, text: string, tokens: RustToken[], imports: StoreImports): string[] {
+	if (file === FILE_CACHE_FILE) return [];
+	const mapStructs = mapStructNames(tokens, imports.maps);
+	const lineAt = (offset: number) => text.slice(0, offset).split("\n").length;
+	const found: string[] = [];
+
+	for (let i = 0; i + 2 < tokens.length; i++) {
+		const lockType = tokens[i]!.text;
+		if (!imports.locks.has(lockType) || tokens[i + 1]!.text !== "<") continue;
+		let depth = 0;
+		for (let j = i + 1; j < tokens.length; j++) {
+			const mark = tokens[j]!.text;
+			if (mark === "<") depth++;
+			else if (mark === ">") {
+				if (--depth === 0) break;
+			} else if (imports.maps.has(mark) || mapStructs.has(mark)) {
+				found.push(`${file}:${lineAt(tokens[i]!.at)} ${lockType}<${mark}>`);
+				break;
+			}
+		}
+	}
+	return found;
+}
+
+/**
+ * Collects names of functions in the file that return a lock guard directly from `locks.lock(...)`
+ * (e.g. `fn lock_job(&self, id: &str) -> Guard { self.locks.lock(...) }`).
+ */
+function lockHelperNames(fns: { name: string; body: RustToken[] }[]): Set<string> {
+	const helpers = new Set<string>();
+	for (const fn of fns) {
+		const body = fn.body;
+		for (let i = 2; i + 1 < body.length; i++) {
+			if (body[i]!.text !== "lock" || body[i + 1]!.text !== "(" || body[i - 1]!.text !== "." || body[i - 2]!.text !== "locks") continue;
+			// Must be returned (not bound to a local or discarded with a trailing `;`).
+			let stmt = i - 2;
+			while (stmt > 0 && ![";", "{", "}"].includes(body[stmt - 1]!.text)) stmt--;
+			if (body[stmt]?.text === "let") continue;
+			let depth = 0;
+			let end = i + 1;
+			for (; end < body.length; end++) {
+				if (body[end]!.text === "(") depth++;
+				else if (body[end]!.text === ")" && --depth === 0) break;
+			}
+			const after = body[end + 1]?.text;
+			if (body[stmt]?.text === "return" || after !== ";") {
+				helpers.add(fn.name);
+				break;
+			}
+		}
+	}
+	return helpers;
+}
+
+/** True when `body` holds a bound `locks.lock(...)` (or in-file lock-helper) guard whose enclosing scope still covers `targetIdx`. */
+function hasLiveLockAt(body: RustToken[], closes: Map<number, number>, targetIdx: number, lockHelpers: Set<string>): boolean {
+	for (let i = 0; i + 1 < targetIdx; i++) {
+		const isDirect = i >= 2 && body[i]!.text === "lock" && body[i + 1]!.text === "(" && body[i - 1]!.text === "." && body[i - 2]!.text === "locks";
+		const isHelper = lockHelpers.has(body[i]!.text) && body[i + 1]!.text === "(" && body[i - 1]?.text !== "fn";
+		if (!isDirect && !isHelper) continue;
+		// Verify the lock result is bound to a named local (not dropped immediately via `let _ =` or bare statement).
+		let stmt = isDirect ? i - 2 : i;
+		while (stmt > 0 && ![";", "{", "}"].includes(body[stmt - 1]!.text)) stmt--;
+		const boundName = body[stmt]?.text === "let" ? (body[stmt + 1]?.text === "mut" ? body[stmt + 2]?.text : body[stmt + 1]?.text) : undefined;
+		if (!boundName || boundName === "_") continue;
+		const lockBlockOpen = enclosingBrace(closes, i);
+		const lockBlockClose = closes.get(lockBlockOpen) ?? body.length - 1;
+		if (lockBlockOpen < targetIdx && targetIdx < lockBlockClose) return true;
+	}
+	return false;
+}
+
+/** Whether `fn` at its `fn` keyword index in `tokens` has a `pub` modifier immediately before it. */
+function isPubFn(tokens: RustToken[], bodyStartOffset: number): boolean {
+	const braceIdx = tokens.findIndex((t) => t.at === bodyStartOffset);
+	if (braceIdx < 0) return false;
+	let fnIdx = braceIdx - 1;
+	let depth = 0;
+	while (fnIdx >= 0) {
+		const mark = tokens[fnIdx]!.text;
+		if (mark === ")" || mark === "]") depth++;
+		else if (mark === "(" || mark === "[") depth--;
+		else if (depth === 0 && mark === "fn") break;
+		fnIdx--;
+	}
+	if (fnIdx <= 0) return false;
+	for (let k = fnIdx - 1; k >= 0; k--) {
+		const word = tokens[k]!.text;
+		if (word === "pub") return true;
+		if (["async", "unsafe", "const", "extern"].includes(word)) continue;
+		if (word === ")") {
+			while (k > 0 && tokens[k]!.text !== "(") k--;
+			continue;
+		}
+		if (word.startsWith('"')) continue;
+		break;
+	}
+	return false;
+}
+
+/**
+ * Rule 3: every `read_json_or_set_aside` call or function-item reference in `crates/store/src/`
+ * must execute while holding a bound `locks.lock(...)` guard, either directly in the enclosing
+ * function or at every in-file caller of a private helper.
+ */
+function unlockedSetAsideReads(file: string, text: string, tokens: RustToken[], imports: StoreImports): string[] {
+	const { fsxModules: modules, reads, useSpans } = imports;
+	const inUse = (at: number) => useSpans.some(([from, to]) => at >= from && at < to);
+	const lineAt = (offset: number) => text.slice(0, offset).split("\n").length;
+
+	const fns = rustFunctions(tokens).map((fn) => ({
+		...fn,
+		closes: braceMap(fn.body),
+		isPub: isPubFn(tokens, fn.body[0]!.at),
+	}));
+
+	const fnNames = new Set(fns.map((fn) => fn.name));
+	const callersOf = new Map<string, { caller: (typeof fns)[number]; callIdx: number }[]>();
+	for (const fn of fns) {
+		for (let i = 0; i + 1 < fn.body.length; i++) {
+			const name = fn.body[i]!.text;
+			if (!fnNames.has(name) || fn.body[i + 1]!.text !== "(" || fn.body[i - 1]?.text === "fn") continue;
+			const list = callersOf.get(name) ?? [];
+			list.push({ caller: fn, callIdx: i });
+			callersOf.set(name, list);
+		}
+	}
+
+	const lockHelpers = lockHelperNames(fns);
+
+	// Memoized check: true iff `fn` is private, called at least once in this file, and every call
+	// site executes under a live `locks.lock(...)` guard (directly or transitively).
+	const memo = new Map<string, boolean>();
+	const everyCallerLocked = (fn: (typeof fns)[number], visiting: Set<string>): boolean => {
+		if (fn.isPub) return false;
+		const cached = memo.get(fn.name);
+		if (cached !== undefined) return cached;
+		if (visiting.has(fn.name)) return false;
+		const sites = callersOf.get(fn.name) ?? [];
+		if (sites.length === 0) return false;
+		visiting.add(fn.name);
+		const safe = sites.every(({ caller, callIdx }) => hasLiveLockAt(caller.body, caller.closes, callIdx, lockHelpers) || everyCallerLocked(caller, visiting));
+		visiting.delete(fn.name);
+		memo.set(fn.name, safe);
+		return safe;
+	};
+
+	const found: string[] = [];
+	for (const fn of fns) {
+		const body = fn.body;
+		for (let i = 0; i < body.length; i++) {
+			const token = body[i]!;
+			if (inUse(token.at)) continue;
+
+			let matchIdx: number | undefined;
+			let label: string | undefined;
+			if (
+				modules.has(token.text) &&
+				body[i + 1]?.text === ":" &&
+				body[i + 2]?.text === ":" &&
+				body[i + 3]?.text === "read_json_or_set_aside"
+			) {
+				matchIdx = i;
+				label = `${token.text}::read_json_or_set_aside`;
+				i += 3;
+			} else if (reads.has(token.text) && body[i - 1]?.text !== "." && body[i - 1]?.text !== ":" && body[i - 1]?.text !== "fn") {
+				matchIdx = i;
+				label = token.text;
+			}
+			if (matchIdx === undefined || label === undefined) continue;
+
+			if (!hasLiveLockAt(body, fn.closes, matchIdx, lockHelpers) && !everyCallerLocked(fn, new Set())) {
+				found.push(`${file}:${lineAt(token.at)} unlocked ${label} in ${fn.name}`);
+			}
+		}
+	}
+	return found;
+}
+
+function storeCacheAndLockViolations(file: string, text: string, code = readAppCode(text).code): string[] {
+	const tokens = rustTokens(text, code);
+	const imports = scanStoreImports(tokens);
+	return [
+		...preWriteCacheEvictions(file, text, tokens),
+		...handRolledMapCaches(file, text, tokens, imports),
+		...unlockedSetAsideReads(file, text, tokens, imports),
+	];
+}
+
+describe("store cache safety and locked set-aside reads", () => {
+	it("catches pre-write cache eviction, hand-rolled Mutex<HashMap> caches, and unlocked read_json_or_set_aside", () => {
+		const preWrite = [
+			"struct DemoStore { cache: FileCache<String, String> }",
+			"impl DemoStore {",
+			"\tfn bad_write(&self, id: &str) {",
+			"\t\tself.cache.remove(id);",
+			"\t\tlet _ = fsx::write_json_atomic(&file, &v);",
+			"\t}",
+			"\tfn bad_ufcs(&self, id: &str) {",
+			"\t\tFileCache::remove(&self.cache, id);",
+			"\t\tlet _ = fsx::write_json_atomic(&file, &v);",
+			"\t}",
+			"\tfn good_write(&self, id: &str) {",
+			"\t\tlet _ = self.cache.invalidate_after(id, || fsx::write_json_atomic(&file, &v));",
+			"\t}",
+			"\tfn post_write(&self, id: &str) {",
+			"\t\tlet _ = fsx::write_json_atomic(&file, &v);",
+			"\t\tself.cache.remove(id);",
+			"\t}",
+			"\tfn early_return_then_write(&self, id: &str) -> Option<()> {",
+			"\t\tlet Some(file) = check(id) else { self.cache.remove(id); return None; };",
+			"\t\tlet _ = fsx::write_json_atomic(&file, &v);",
+			"\t\tSome(())",
+			"\t}",
+			"}",
+		].join("\n");
+		assert.deepEqual(storeCacheAndLockViolations("crates/store/src/demo.rs", preWrite), [
+			"crates/store/src/demo.rs:4 cache.remove(...) before write_json_atomic",
+			"crates/store/src/demo.rs:8 FileCache.remove(...) before write_json_atomic",
+		]);
+
+		const handRolled = [
+			"use parking_lot::Mutex as Mu;",
+			"use std::collections::HashMap as Map;",
+			"struct Inner { map: HashMap<String, String> }",
+			"struct BadStore {",
+			"\ta: Mutex<HashMap<String, String>>,",
+			"\tb: RwLock<BTreeMap<String, String>>,",
+			"\tc: Mutex<Inner>,",
+			"\td: Mu<Map<String, String>>,",
+			"\tok: Mutex<()>,",
+			"}",
+		].join("\n");
+		assert.deepEqual(storeCacheAndLockViolations("crates/store/src/demo.rs", handRolled), [
+			"crates/store/src/demo.rs:5 Mutex<HashMap>",
+			"crates/store/src/demo.rs:6 RwLock<BTreeMap>",
+			"crates/store/src/demo.rs:7 Mutex<Inner>",
+			"crates/store/src/demo.rs:8 Mu<Map>",
+		]);
+		assert.deepEqual(storeCacheAndLockViolations(FILE_CACHE_FILE, handRolled), []);
+
+		const locks = [
+			"use gs_base::fsx::{self as f, read_json_or_set_aside as read_aside};",
+			"impl Store {",
+			"\tpub fn unlocked_direct(&self) { let _ = fsx::read_json_or_set_aside(&p); }",
+			"\tpub fn unlocked_alias(&self) { let _ = f::read_json_or_set_aside(&p); let _ = read_aside(&p); }",
+			"\tpub fn dropped_lock(&self) { { let _g = self.locks.lock(k); } let _ = fsx::read_json_or_set_aside(&p); }",
+			"\tpub fn unbound_lock(&self) { let _ = self.locks.lock(k); let _ = fsx::read_json_or_set_aside(&p); }",
+			"\tpub fn lock_after(&self) { let _ = fsx::read_json_or_set_aside(&p); let _g = self.locks.lock(k); }",
+			"\tpub fn locked_ok(&self) { let _g = self.locks.lock(k); let _ = fsx::read_json_or_set_aside(&p); }",
+			"\tpub fn locked_via_lock_helper(&self) { let _g = self.lock_item(); let _ = fsx::read_json_or_set_aside(&p); }",
+			"\tpub fn fake_lock_helper_still_caught(&self) { let _g = self.not_a_lock(); let _ = fsx::read_json_or_set_aside(&p); }",
+			"\tpub fn discarded_lock_helper_still_caught(&self) { let _g = self.drops_lock(); let _ = fsx::read_json_or_set_aside(&p); }",
+			"\tfn lock_item(&self) -> Guard { self.locks.lock(k) }",
+			"\tfn not_a_lock(&self) { let _g = self.locks.lock(k); }",
+			"\tfn drops_lock(&self) { self.locks.lock(k); }",
+			"\tpub fn locked_via_helper(&self) { let _g = self.locks.lock(k); self.good_helper(); }",
+			"\tfn good_helper(&self) { let _ = fsx::read_json_or_set_aside(&p); }",
+			"\tpub fn unlocked_caller(&self) { self.mixed_helper(); }",
+			"\tpub fn locked_caller(&self) { let _g = self.locks.lock(k); self.mixed_helper(); }",
+			"\tfn mixed_helper(&self) { let _ = fsx::read_json_or_set_aside(&p); }",
+			"}",
+			"#[cfg(test)]",
+			"mod tests {",
+			"\tfn seed() { let _ = fsx::read_json_or_set_aside(&p); }",
+			"}",
+		].join("\n");
+		assert.deepEqual(storeCacheAndLockViolations("crates/store/src/demo.rs", locks), [
+			"crates/store/src/demo.rs:3 unlocked fsx::read_json_or_set_aside in unlocked_direct",
+			"crates/store/src/demo.rs:4 unlocked f::read_json_or_set_aside in unlocked_alias",
+			"crates/store/src/demo.rs:4 unlocked read_aside in unlocked_alias",
+			"crates/store/src/demo.rs:5 unlocked fsx::read_json_or_set_aside in dropped_lock",
+			"crates/store/src/demo.rs:6 unlocked fsx::read_json_or_set_aside in unbound_lock",
+			"crates/store/src/demo.rs:7 unlocked fsx::read_json_or_set_aside in lock_after",
+			"crates/store/src/demo.rs:10 unlocked fsx::read_json_or_set_aside in fake_lock_helper_still_caught",
+			"crates/store/src/demo.rs:11 unlocked fsx::read_json_or_set_aside in discarded_lock_helper_still_caught",
+			"crates/store/src/demo.rs:19 unlocked fsx::read_json_or_set_aside in mixed_helper",
+		]);
+	});
+
+	it("enforces all three store cache and lock invariants across crates/store/src/", () => {
+		const storeFiles = appSources().filter(({ file }) => file.startsWith(STORE_SRC));
+		assert.ok(storeFiles.length > 0, `expected files under ${STORE_SRC}`);
+		const found = storeFiles.flatMap(({ file, text, code }) => storeCacheAndLockViolations(file, text, code));
+		assert.deepEqual(
+			found,
+			[],
+			`Store cache or lock invariant violated in ${STORE_SRC}:\n${found.join("\n")}`,
+		);
+	});
+});

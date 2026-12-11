@@ -213,18 +213,51 @@ pub fn remove_leftover_temps(file: &Path) {
 	}
 }
 
+/// Renames every staged temp file over its target, cleaning up all remaining temp files on error.
+fn commit_staged(staged: &[(&Path, PathBuf)]) -> io::Result<()> {
+	for (i, (file, tmp)) in staged.iter().enumerate() {
+		if let Err(err) = rename_over(tmp, file) {
+			for (_, rest) in &staged[i..] {
+				remove_leftover(rest);
+			}
+			return Err(err);
+		}
+	}
+	Ok(())
+}
+
 /// `write_atomic` for two files that go together, each written piece by piece so a big file is
 /// never built in memory first. Both temp files are written before either is renamed, so a failed
 /// write leaves both old files in place.
 pub fn write_atomic_pair(first: &Path, write_first: impl FnOnce(&mut dyn Write) -> io::Result<()>, second: &Path, write_second: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> io::Result<()> {
 	let first_tmp = write_temp(first, None, write_first)?;
-	let placed = write_temp(second, None, write_second).and_then(|second_tmp| {
-		rename_over(&first_tmp, first).and_then(|()| rename_over(&second_tmp, second)).inspect_err(|_| remove_leftover(&second_tmp))
-	});
-	if placed.is_err() {
-		remove_leftover(&first_tmp);
+	let second_tmp = match write_temp(second, None, write_second) {
+		Ok(tmp) => tmp,
+		Err(err) => {
+			remove_leftover(&first_tmp);
+			return Err(err);
+		}
+	};
+	commit_staged(&[(first, first_tmp), (second, second_tmp)])
+}
+
+/// `write_atomic` for any number of files that go together. Every temp file is written and synced
+/// before any is renamed into place, so a write failure leaves every old file intact and cleans up
+/// all staged temp files.
+pub fn write_atomic_batch<'a>(items: impl IntoIterator<Item = (&'a Path, &'a [u8])>) -> io::Result<()> {
+	let mut staged: Vec<(&'a Path, PathBuf)> = Vec::new();
+	for (file, data) in items {
+		match write_temp(file, None, |out| out.write_all(data)) {
+			Ok(tmp) => staged.push((file, tmp)),
+			Err(err) => {
+				for (_, tmp) in &staged {
+					remove_leftover(tmp);
+				}
+				return Err(err);
+			}
+		}
 	}
-	placed
+	commit_staged(&staged)
 }
 
 /// `writeFileAtomic(file, text)`: the text as Node encodes it.
@@ -530,6 +563,23 @@ mod tests {
 		assert_eq!(write_atomic_pair(&a, stop, &b, |out| out.write_all(b"new")).unwrap_err().to_string(), "stopped");
 		assert_eq!((std::fs::read(&a).unwrap(), std::fs::read(&b).unwrap()), (vec![0, 1, 2], b"one".to_vec()));
 		assert_eq!(std::fs::read_dir(&d).unwrap().count(), 2);
+		std::fs::remove_dir_all(d).unwrap();
+	}
+
+	#[test]
+	fn a_batch_written_atomically_stages_every_file_before_renaming_any() {
+		let d = dir("batch");
+		let (a, b, c) = (d.join("a.jsonl"), d.join("b.jsonl"), d.join("c.json"));
+		write_atomic_batch([(a.as_path(), b"a1\n".as_slice()), (b.as_path(), b"b1\n".as_slice()), (c.as_path(), b"{}".as_slice())]).unwrap();
+		assert_eq!((std::fs::read(&a).unwrap(), std::fs::read(&b).unwrap(), std::fs::read(&c).unwrap()), (b"a1\n".to_vec(), b"b1\n".to_vec(), b"{}".to_vec()));
+		// A staging failure on a later target (its parent path is an existing file) happens before
+		// any rename, so earlier targets stay untouched and their staged temp files are cleaned up.
+		let impossible = c.join("child.json");
+		assert!(write_atomic_batch([(a.as_path(), b"a2\n".as_slice()), (impossible.as_path(), b"nope".as_slice())]).is_err());
+		assert_eq!(std::fs::read(&a).unwrap(), b"a1\n");
+		let mut entries: Vec<String> = std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+		entries.sort();
+		assert_eq!(entries, ["a.jsonl", "b.jsonl", "c.json"]);
 		std::fs::remove_dir_all(d).unwrap();
 	}
 

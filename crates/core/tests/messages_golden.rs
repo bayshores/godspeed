@@ -82,7 +82,7 @@ fn folds_match_node() {
 		check("hasProbeDone", has_probe_done(messages).into());
 		check("pendingDismissal", opt(pending_problem_dismissal_of(messages)));
 		check("retry", retry_context(messages).iter().map(|m| opt(m["id"].as_str())).collect());
-		check("phases", strs([Phase3::Probe, Phase3::Plan, Phase3::Teach].map(|start| phase_at3_lh(messages, start).as_str())));
+		check("phases", strs([Phase3::Probe, Phase3::Plan, Phase3::Teach].map(|start| phase_at3_lh(messages, start).unwrap().as_str())));
 		let mut failed: Vec<String> = failed_output_call_ids(messages).into_iter().collect();
 		failed.sort();
 		check("failed", strs(failed));

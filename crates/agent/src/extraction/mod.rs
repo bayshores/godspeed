@@ -1,5 +1,5 @@
 //! Graph extraction: the extractor and its pipeline, the run registry, the
-//! single-submit agent seam, the topic grouper, and the graph ports over the stores.
+//! single-submit agent seam, and the topic grouper.
 
 mod context;
 mod duplicate_check;
@@ -11,7 +11,6 @@ mod findings;
 mod golden_tests;
 #[cfg(test)]
 mod pipeline_tests;
-pub mod ledgers;
 pub mod submit_agent;
 pub mod topic_grouper;
 

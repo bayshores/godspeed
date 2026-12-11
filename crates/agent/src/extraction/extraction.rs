@@ -19,14 +19,13 @@ use gs_base::{hash, time};
 use gs_core::graph::coverage::{CoverageSlot, batch_runs, coverage_of, message_id, message_view_lines};
 use gs_core::graph::duplicates::Nearest;
 use gs_core::graph::graph::{MergeSource, get_graph, merge_findings};
-use gs_core::graph::ports::GraphStore;
 use gs_core::messages::native_messages::failed_output_call_ids;
 use gs_core::records::settings::factory_settings;
 use gs_engine::turn::abort::Abort;
 use gs_engine::turn::job_session::RunError;
 use gs_json::{Json, Obj, json};
 use gs_store::chats::ChatStore;
-use gs_store::graph::GraphStores;
+use gs_store::graph::{GraphStores, Ledger};
 
 use super::context::{chunk_notes, graph_context, notes_view, prose_view};
 use super::duplicate_check::duplicate_check;
@@ -35,7 +34,6 @@ use super::findings::{
 	as_session_findings, extractor_instructions, fill_notes_findings, notes_extractor_instructions, notes_findings_schema, session_findings_schema, validate_findings_chains,
 	validate_session_anchors,
 };
-use super::ledgers::ScopedGraph;
 use super::submit_agent::{SubmitAgentOptions, run_submit_agent};
 use crate::subagents::job_agent::JobAgent;
 
@@ -216,8 +214,8 @@ impl Drop for Finish<'_> {
 	}
 }
 
-/// Lets go of a lesson's claim however its run ends, a panic or a dropped future included: a claim
-/// left behind would refuse the lesson's delete and move until a restart.
+/// Lets go of a lesson's or notes source's claim however its run ends, a panic or a dropped future
+/// included: a claim left behind would refuse deletes, moves, or re-imports until a restart.
 struct Claimed<'a> {
 	host: &'a dyn ExtractionHost,
 	chat_id: &'a str,
@@ -293,7 +291,9 @@ impl Extraction {
 		if abort.is_aborted() {
 			return Err(aborted_now());
 		}
-		let graph = get_graph(&ScopedGraph::new(self.0.graphs(), scope)).map_err(JobError::Failed)?;
+		let nodes = self.0.graphs().read(scope, Ledger::Nodes).map_err(JobError::Failed)?;
+		let chains = self.0.graphs().read(scope, Ledger::Chains).map_err(JobError::Failed)?;
+		let graph = get_graph(&nodes, &chains);
 		let related = self.0.related_facts(scope, &graph.nodes, stretch, RELATED_FACTS).await.map_err(JobError::Failed)?;
 		let context = graph_context(&graph, source_id, &related);
 		let prompt = if context.is_empty() { view.to_owned() } else { format!("{context}\n\n{view}") };
@@ -324,11 +324,10 @@ impl Extraction {
 		Ok(run_submit_agent(self.0.job_agent().as_ref(), opts).await?)
 	}
 
-	/// Merges one job's findings under the graph's lock: the stats the run keeps, and the credit lines written, which
-	/// only the log reports.
+	/// Merges one job's findings under one graph lock: the stats the run keeps, and the credit
+	/// lines written, which only the log reports.
 	fn merge(&self, source_id: &str, scope: Option<&str>, findings: &Json, source: &MergeSource) -> Result<(Json, Json), JobError> {
-		let _held = self.0.locks().lock(LockKey::Graph(scope));
-		let mut stats = merge_findings(source_id, findings, &ScopedGraph::new(self.0.graphs(), scope), source).map_err(JobError::Failed)?;
+		let mut stats = self.0.graphs().apply(scope, |ledgers| Ok(merge_findings(source_id, findings, ledgers, source))).map_err(JobError::Failed)?;
 		let credits = stats.as_obj_mut().and_then(|o| o.remove("credits")).unwrap_or(Json::from(0));
 		Ok((stats, credits))
 	}
@@ -369,7 +368,7 @@ impl Extraction {
 		// The lesson's graph, fixed for the whole run (a space move is refused while it runs).
 		let scope = record["spaceId"].as_str().map(str::to_owned);
 		let messages = record["messages"].items();
-		let entries = ScopedGraph::new(self.0.graphs(), scope.as_deref()).read_coverage()?;
+		let entries = self.0.graphs().read(scope.as_deref(), Ledger::Coverage)?;
 		let covered = coverage_of(messages, &entries, chat_id);
 		if covered.uncovered.is_empty() {
 			return Ok(Stats::default().to_json());
@@ -425,21 +424,18 @@ impl Extraction {
 		if !self.runs().claim(&id) {
 			return Err(NotesImportError { outcome: ImportOutcome::Busy, partial_stats: Stats::default().to_json(), message: "This file is already being imported. Try again when it finishes.".to_owned() });
 		}
+		let claimed = Claimed { host: self.0.as_ref(), chat_id: &id };
 		let scope = input.scope.as_deref();
 		let imported_at = time::iso_now();
 		let upserted = self.0.graphs().upsert_source(scope, &json!({ "id": id, "filePath": input.file_path, "importedAt": imported_at }));
 		let result = match upserted {
-			Ok(()) => {
-				let result = self.notes_jobs(&id, &input, &imported_at).await;
-				self.runs().finish(self.0.events(), &id);
-				result
-			}
+			Ok(()) => self.notes_jobs(&id, &input, &imported_at).await,
 			Err(message) => Err(NotesImportError { outcome: ImportOutcome::Failed, partial_stats: Stats::default().to_json(), message }),
 		};
 		if let Err(err) = &result {
 			eprintln!("[extraction {id}] notes pipeline failed: {}", err.message);
 		}
-		self.runs().release(&id);
+		drop(claimed);
 		self.0.on_graph_written(scope);
 		result
 	}

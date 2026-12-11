@@ -96,6 +96,37 @@ impl<K: Hash + Eq, T: Clone> FileCache<K, T> {
 		state.entries.remove(key);
 	}
 
+	/// Runs a disk write or delete and invalidates `key` afterward so no concurrent reader can
+	/// stamp old bytes with the post-invalidation epoch.
+	pub(crate) fn invalidate_after<Q, R>(&self, key: &Q, write: impl FnOnce() -> R) -> R
+	where
+		K: Borrow<Q>,
+		Q: Hash + Eq + ?Sized,
+	{
+		let result = write();
+		self.remove(key);
+		result
+	}
+
+	/// Runs a multi-file disk write and invalidates every touched key afterward in one lock turn.
+	pub(crate) fn invalidate_many_after<'a, Q, R>(&self, keys: impl IntoIterator<Item = &'a Q>, write: impl FnOnce() -> R) -> R
+	where
+		K: Borrow<Q>,
+		Q: Hash + Eq + ?Sized + 'a,
+	{
+		let result = write();
+		let mut state = self.state.lock();
+		let mut any = false;
+		for key in keys {
+			state.entries.remove(key);
+			any = true;
+		}
+		if any {
+			state.epoch = state.epoch.wrapping_add(1);
+		}
+		result
+	}
+
 	/// Keeps only the entries whose key `keep` says yes to.
 	pub(crate) fn retain_keys(&self, mut keep: impl FnMut(&K) -> bool) {
 		self.state.lock().entries.retain(|key, _| keep(key));
@@ -121,6 +152,44 @@ mod tests {
 		cache.remove("k");
 		cache.put_stamp("k".to_owned(), stamp, "v1".to_owned());
 		assert!(matches!(cache.lookup("k", &file), CacheLookup::Miss(_)), "stale v1 must not be cached");
+		let _ = std::fs::remove_dir_all(&dir);
+	}
+
+	#[test]
+	fn invalidate_after_and_many_evict_after_disk_write_and_bump_epoch() {
+		let dir = std::env::temp_dir().join(format!("gs-file-cache-after-{}", gs_base::ids::uuid()));
+		std::fs::create_dir_all(&dir).unwrap();
+		let (a, b) = (dir.join("a.json"), dir.join("b.json"));
+		gs_base::fsx::write_text_atomic(&a, "v1").unwrap();
+		gs_base::fsx::write_text_atomic(&b, "b1").unwrap();
+		let cache: FileCache<String, String> = FileCache::new();
+		assert_eq!(cache.load("a", &a, || Some("v1".to_owned())).as_deref(), Some("v1"));
+		assert_eq!(cache.load("b", &b, || Some("b1".to_owned())).as_deref(), Some("b1"));
+
+		// A reader racing mid-write sees the pre-invalidation epoch and cannot pin stale bytes.
+		let mut mid_stamp = None;
+		cache.invalidate_after("a", || {
+			if let CacheLookup::Miss(s) = cache.lookup("a", &a) {
+				mid_stamp = Some(s);
+			}
+			// Even if the entry was still cached during the write, a concurrent miss sees the old epoch.
+			cache.state.lock().entries.remove("a");
+			if let CacheLookup::Miss(s) = cache.lookup("a", &a) {
+				mid_stamp = Some(s);
+			}
+			gs_base::fsx::write_text_atomic(&a, "v2").unwrap();
+		});
+		cache.put_stamp("a".to_owned(), mid_stamp.unwrap(), "v1".to_owned());
+		assert_eq!(cache.load("a", &a, || Some("v2".to_owned())).as_deref(), Some("v2"));
+
+		// invalidate_many_after evicts all listed keys after the write closure returns.
+		cache.invalidate_many_after(["a", "b"], || {
+			assert!(matches!(cache.lookup("a", &a), CacheLookup::Hit(_)), "cache stays untouched until write completes");
+			gs_base::fsx::write_text_atomic(&a, "a3").unwrap();
+			gs_base::fsx::write_text_atomic(&b, "b3").unwrap();
+		});
+		assert!(matches!(cache.lookup("a", &a), CacheLookup::Miss(_)));
+		assert!(matches!(cache.lookup("b", &b), CacheLookup::Miss(_)));
 		let _ = std::fs::remove_dir_all(&dir);
 	}
 }

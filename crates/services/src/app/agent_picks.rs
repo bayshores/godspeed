@@ -1,9 +1,9 @@
 //! Per-agent and per-chat model and reasoning-effort picks saved in `<data>/agent-folder.json`.
 //! None picked leaves the agent or model on its own default.
 
+use gs_core::messages::chat_record::picked_on;
 use gs_core::spaces::agent_folder::FolderAgent;
 use gs_json::{Json, Obj};
-use gs_store::chats::picked_on;
 
 use super::agent_folder::{STATE, SetUpError, agent_folder_view, folder_agent, read_state, write_state};
 use crate::App;

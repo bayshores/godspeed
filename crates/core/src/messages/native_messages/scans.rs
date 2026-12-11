@@ -84,28 +84,48 @@ pub fn problem_input_for_conclude(messages: &[Json], conclude_call_id: &str) -> 
 	Some(pose["arguments"].clone()).filter(|a| !a.is_null())
 }
 
-/// The newest problem call with nothing concluding after it. A clean conclude call or a
-/// dismissal marker frees the slot; the pose's own ack does not.
-pub fn active_problem_of(messages: &[Json]) -> Option<ActiveProblem> {
+fn active_problem_inner(messages: &[Json], strict: bool) -> Result<Option<ActiveProblem>, ()> {
 	let clean = clean_tool_call_ids(messages);
 	for m in messages.iter().rev() {
 		match Role::of(m) {
-			Some(Role::Custom) if is_custom(m, "problem-dismissed") => return None,
-			Some(Role::Assistant) => {
-				for call in tool_calls(m).rev() {
-					match call["name"].as_str() {
-						Some(PRACTICE_CONCLUDE_TOOL) if is_clean(&clean, call) => return None,
-						Some(PRACTICE_PROBLEM_TOOL) if is_clean(&clean, call) => {
-							return Some(ActiveProblem { tool_call_id: call["id"].str_or_empty().to_owned(), input: call["arguments"].clone() });
+			Some(Role::Custom) if is_custom(m, "problem-dismissed") => return Ok(None),
+			Some(Role::Assistant) => match &m["content"] {
+				Json::Null if strict => return Err(()),
+				Json::Arr(blocks) => {
+					for call in blocks.iter().rev() {
+						if strict && call.is_null() {
+							return Err(());
 						}
-						_ => {}
+						if call["type"].as_str() != Some("toolCall") {
+							continue;
+						}
+						match call["name"].as_str() {
+							Some(PRACTICE_CONCLUDE_TOOL) if is_clean(&clean, call) => return Ok(None),
+							Some(PRACTICE_PROBLEM_TOOL) if is_clean(&clean, call) => {
+								return Ok(Some(ActiveProblem { tool_call_id: call["id"].str_or_empty().to_owned(), input: call["arguments"].clone() }));
+							}
+							_ => {}
+						}
 					}
 				}
-			}
+				_ => {}
+			},
 			_ => {}
 		}
 	}
-	None
+	Ok(None)
+}
+
+/// The newest problem call with nothing concluding after it. A clean conclude call or a
+/// dismissal marker frees the slot; the pose's own ack does not.
+pub fn active_problem_of(messages: &[Json]) -> Option<ActiveProblem> {
+	active_problem_inner(messages, false).ok().flatten()
+}
+
+/// Same fold as `active_problem_of`, failing on a visited assistant reply whose content or block
+/// is null (for the lesson-list summary guard).
+pub(crate) fn active_problem_checked(messages: &[Json]) -> Result<Option<ActiveProblem>, ()> {
+	active_problem_inner(messages, true)
 }
 
 /// The problem call id of a dismissal marker still waiting for its conclude; the next learner
@@ -139,29 +159,47 @@ pub(super) fn replies_to_side_question(messages: &[Json], i: usize) -> bool {
 		.is_some_and(is_side_question)
 }
 
+fn dangling_question_at_inner(messages: &[Json], strict: bool) -> Result<Option<(usize, DanglingQuestion)>, ()> {
+	for mi in (0..messages.len()).rev() {
+		let m = &messages[mi];
+		if is_plain_learner_message(m) {
+			return Ok(None);
+		}
+		if !Role::Assistant.is(m) {
+			continue;
+		}
+		match &m["content"] {
+			Json::Arr(blocks) => {
+				let answered = result_ids_from(&messages[mi + 1..]);
+				for call in blocks {
+					if strict && call.is_null() {
+						return Err(());
+					}
+					let open = call["type"].as_str() == Some("toolCall")
+						&& call["name"].as_str().is_some_and(is_question_tool)
+						&& !call["id"].as_str().is_some_and(|id| answered.contains(id));
+					if open {
+						return Ok(Some((mi, DanglingQuestion { tool_call_id: call["id"].str_or_empty().to_owned(), tool: call["name"].str_or_empty().to_owned(), input: call["arguments"].clone() })));
+					}
+				}
+			}
+			Json::Str(_) => {}
+			_ if strict => return Err(()),
+			_ => {}
+		}
+		if !replies_to_side_question(messages, mi) {
+			return Ok(None);
+		}
+	}
+	Ok(None)
+}
+
 /// The question the learner is being asked, paired with the index of the assistant message that
 /// posed it: the newest assistant message's first question call with no result after it. A reply
 /// to a side question looks past that question, so the one it was asked around stays open. A plain
 /// learner message closes it.
 fn dangling_question_at(messages: &[Json]) -> Option<(usize, DanglingQuestion)> {
-	for mi in (0..messages.len()).rev() {
-		let m = &messages[mi];
-		if is_plain_learner_message(m) {
-			return None;
-		}
-		if !Role::Assistant.is(m) {
-			continue;
-		}
-		let answered = result_ids_from(&messages[mi + 1..]);
-		let open = tool_calls(m).find(|b| b["name"].as_str().is_some_and(is_question_tool) && !b["id"].as_str().is_some_and(|id| answered.contains(id)));
-		if let Some(call) = open {
-			return Some((mi, DanglingQuestion { tool_call_id: call["id"].str_or_empty().to_owned(), tool: call["name"].str_or_empty().to_owned(), input: call["arguments"].clone() }));
-		}
-		if !replies_to_side_question(messages, mi) {
-			return None;
-		}
-	}
-	None
+	dangling_question_at_inner(messages, false).ok().flatten()
 }
 
 /// The question the learner is being asked: the newest assistant message's first question call
@@ -171,23 +209,28 @@ pub fn dangling_question_of(messages: &[Json]) -> Option<DanglingQuestion> {
 	dangling_question_at(messages).map(|(_, q)| q)
 }
 
+fn is_ignorable_question(record: &Json, mi: usize, q: &DanglingQuestion) -> bool {
+	ChatKind::of(record) == ChatKind::Chat && matches!(q.tool.as_str(), "quiz" | "ask_user_question") && (!plan_running_at(record, mi) || !plan_running_now(record))
+}
+
 /// Whether the waiting question may be skipped automatically when the learner types past it: a
 /// `quiz` or `ask_user_question` posed in a chat while no plan is running, or left open after the
 /// learner ended the plan.
+#[cfg(test)]
 fn question_ignorable(record: &Json) -> bool {
-	if ChatKind::of(record) != ChatKind::Chat {
-		return false;
-	}
-	let Some((mi, q)) = dangling_question_at(record["messages"].items()) else {
-		return false;
-	};
-	matches!(q.tool.as_str(), "quiz" | "ask_user_question") && (!plan_running_at(record, mi) || !plan_running_now(record))
+	dangling_question_at(record["messages"].items()).is_some_and(|(mi, q)| is_ignorable_question(record, mi, &q))
 }
 
 /// Whether a question waits that the learner must answer first, so a line or a pick sent now goes
 /// as a side question.
 pub fn must_answer_first(record: &Json) -> bool {
-	dangling_question_of(record["messages"].items()).is_some() && !question_ignorable(record)
+	dangling_question_at(record["messages"].items()).is_some_and(|(mi, q)| !is_ignorable_question(record, mi, &q))
+}
+
+/// Same check as `must_answer_first`, failing if a visited assistant reply has broken content or a
+/// null block (for the lesson-list summary guard).
+pub(crate) fn must_answer_first_checked(record: &Json) -> Result<bool, ()> {
+	Ok(dangling_question_at_inner(record["messages"].items(), true)?.is_some_and(|(mi, q)| !is_ignorable_question(record, mi, &q)))
 }
 
 /// The probe-to-teach seam: a probe_done result that is neither an error nor a refusal means the
@@ -203,7 +246,7 @@ pub fn retry_context(messages: &[Json]) -> &[Json] {
 }
 
 /// A reply that failed or was stopped, which its message says.
-pub fn is_cut_reply(message: &Json) -> bool {
+pub(crate) fn is_cut_reply(message: &Json) -> bool {
 	Role::Assistant.is(message) && matches!(message["stopReason"].as_str(), Some("error" | "aborted"))
 }
 

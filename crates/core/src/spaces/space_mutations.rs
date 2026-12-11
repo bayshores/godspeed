@@ -1,0 +1,281 @@
+//! Pure space-record creation and mutations ("stores persist, core decides").
+
+use gs_json::{Json, Obj};
+
+use super::problem_list::{ListOwner, hand_list_to_file, with_problem_list};
+use super::space_deadlines::{changed_deadline, checked_problems, file_ids_of, new_deadline};
+use super::space_record::clean_name;
+use super::space_work::{work_after_deadline, work_after_files};
+use crate::contracts::space::{SpaceDeadlineError, clean_space_tint, compare_deadlines, nearest_space_color};
+use crate::records::teaching_areas::sanitize_rules;
+
+/// Builds a new space record from `init` (`name`, optional `description`, `signature`, `icon`,
+/// `path`) with its assigned `id`, `color`, and timestamp `now`.
+pub fn new_space_record(id: &str, init: &Json, color: i64, now: &str) -> Json {
+	let mut record = Obj::new();
+	record.insert("id", id);
+	record.insert("name", clean_name(init["name"].str_or_empty()));
+	record.insert("description", gs_base::text::trim(init["description"].str_or_empty()));
+	record.insert("createdAt", now);
+	record.insert("updatedAt", now);
+	record.insert("closed", false);
+	record.insert("files", Json::Arr(Vec::new()));
+	for key in ["signature", "icon", "path"] {
+		if init[key].truthy() {
+			record.insert(key, init[key].clone());
+		}
+	}
+	record.insert("color", color);
+	Json::Obj(record)
+}
+
+/// Applies a space patch (`name`, `description`, `closed`, `rules`, `linkedFolder`, `signature`,
+/// `icon`, `color`, `tint`, `note`, `path`, reminder prefs) and bumps `updatedAt` when the patch
+/// changes any list-ordering field. Err for an invalid `tint`.
+pub fn apply_space_patch(record: &mut Json, patch: &Json, now: &str) -> Result<(), String> {
+	let obj = record.as_obj_mut().ok_or_else(|| "Space record must be a JSON object".to_owned())?;
+	if let Some(name) = patch["name"].as_str() {
+		obj.insert("name", clean_name(name));
+	}
+	if let Some(description) = patch["description"].as_str() {
+		obj.insert("description", gs_base::text::trim(description));
+	}
+	if let Some(closed) = patch["closed"].as_bool() {
+		obj.insert("closed", closed);
+	}
+	if let Some(raw) = patch.get("rules") {
+		let rules = sanitize_rules(raw);
+		if rules.is_empty() {
+			obj.remove("rules");
+		} else {
+			obj.insert("rules", rules);
+		}
+	}
+	for key in ["linkedFolder", "signature", "fileCheckSnoozedUntil"] {
+		match patch.get(key) {
+			Some(Json::Null) => {
+				obj.remove(key);
+			}
+			Some(value) => {
+				obj.insert(key, value.clone());
+			}
+			None => {}
+		}
+	}
+	if let Some(muted) = patch["fileRemindersMuted"].as_bool() {
+		if muted {
+			obj.insert("fileRemindersMuted", true);
+		} else {
+			obj.remove("fileRemindersMuted");
+		}
+	}
+	for key in ["icon", "color", "note", "path"] {
+		obj.insert_present(key, patch.get(key));
+	}
+	// A free color wears the nearest of the eight as `color`, for tags and older builds; a pick of
+	// one of the eight takes the free color away.
+	match patch.get("tint") {
+		Some(Json::Null) => {
+			obj.remove("tint");
+		}
+		Some(raw) => {
+			let tint = clean_space_tint(raw).ok_or("A space's color needs a hue, a chroma from 0 to 0.37 and a lightness from 0 to 1")?;
+			obj.insert("color", nearest_space_color(tint["hue"].as_f64().unwrap_or_default()));
+			obj.insert("tint", tint);
+		}
+		None if patch.get("color").is_some() => {
+			obj.remove("tint");
+		}
+		None => {}
+	}
+	// A new note or reminder preference alone doesn't count as an edit: the space list is
+	// ordered by updatedAt and shouldn't reshuffle after every lesson or snooze.
+	if patch.as_obj().is_some_and(|p| p.keys().any(|k| !matches!(k.as_str(), "note" | "fileRemindersMuted" | "fileCheckSnoozedUntil"))) {
+		obj.insert("updatedAt", now);
+	}
+	Ok(())
+}
+
+/// Replaces `files`, appends `removed` to `removedFiles`, remembers any `movedSheets`, and
+/// advances `lastWork` without bumping `updatedAt`.
+pub fn apply_save_files(record: &mut Json, files: Vec<Json>, removed: &[Json], now: &str) -> Result<(), String> {
+	let before = record["files"].as_arr().cloned().unwrap_or_default();
+	let work = work_after_files(record.get("lastWork"), &before, &files, now);
+	let obj = record.as_obj_mut().ok_or_else(|| "Space record must be a JSON object".to_owned())?;
+	obj.set_or_remove("lastWork", work);
+	// A file moved from an older godspeed's cheat sheet is remembered in the same write, so
+	// removing the file never lets the mover bring the sheet back.
+	let mut moved = obj.get("movedSheets").map(|keys| keys.items().to_vec()).unwrap_or_default();
+	for key in files.iter().filter_map(|file| file["fromSheet"].as_str()) {
+		if !moved.iter().any(|known| known.as_str() == Some(key)) {
+			moved.push(Json::from(key));
+		}
+	}
+	if !moved.is_empty() {
+		obj.insert("movedSheets", Json::Arr(moved));
+	}
+	obj.insert("files", Json::Arr(files));
+	if !removed.is_empty() {
+		let mut all = obj.get("removedFiles").and_then(Json::as_arr).cloned().unwrap_or_default();
+		all.extend_from_slice(removed);
+		obj.insert("removedFiles", Json::Arr(all));
+	}
+	Ok(())
+}
+
+/// Clears `lastWork` once its round has ended. Returns false when no ended round is present.
+pub fn apply_close_work(record: &mut Json) -> bool {
+	if !record["lastWork"]["endedAt"].truthy() {
+		return false;
+	}
+	if let Some(obj) = record.as_obj_mut() {
+		obj.remove("lastWork");
+	}
+	true
+}
+
+fn set_deadlines(record: &mut Json, mut deadlines: Vec<Json>, now: &str) {
+	deadlines.sort_by(compare_deadlines);
+	if let Some(obj) = record.as_obj_mut() {
+		obj.insert("deadlines", Json::Arr(deadlines));
+		obj.insert("updatedAt", now);
+	}
+}
+
+/// Adds a deadline (promoting `waitingDeadline` when `init["id"]` matches it) and returns the new
+/// deadline.
+pub fn apply_add_deadline(record: &mut Json, init: &Json, fresh_id: String, now: &str) -> Result<Json, SpaceDeadlineError> {
+	let waiting = record.get("waitingDeadline").filter(|w| init["id"].as_str().is_some_and(|i| w["id"].as_str() == Some(i))).cloned();
+	let (init, deadline_id) = match &waiting {
+		Some(waiting) => {
+			let mut filled = init.as_obj().cloned().unwrap_or_default();
+			for key in ["fileIds", "aboutFileId"] {
+				if filled.get(key).is_none()
+					&& let Some(value) = waiting.get(key)
+				{
+					filled.insert(key, value.clone());
+				}
+			}
+			(Json::Obj(filled), waiting["id"].str_or_empty().to_owned())
+		}
+		None => (init.clone(), fresh_id),
+	};
+	let deadline = new_deadline(&file_ids_of(record), &init, deadline_id)?;
+	let work = work_after_deadline(record.get("lastWork"), deadline["id"].str_or_empty());
+	if let Some(obj) = record.as_obj_mut() {
+		obj.set_or_remove("lastWork", work);
+		if waiting.is_some() {
+			obj.remove("waitingDeadline");
+		}
+	}
+	let mut deadlines = record["deadlines"].as_arr().cloned().unwrap_or_default();
+	deadlines.push(deadline.clone());
+	set_deadlines(record, deadlines, now);
+	Ok(deadline)
+}
+
+/// Patches one deadline, handing any deadline problem list onto its newly attached assignment file.
+pub fn apply_update_deadline(record: &mut Json, deadline_id: &str, patch: &Json, now: &str) -> Result<Json, SpaceDeadlineError> {
+	let mut deadlines = record["deadlines"].as_arr().cloned().unwrap_or_default();
+	let Some(prev) = deadlines.iter().find(|d| d["id"].as_str() == Some(deadline_id)) else {
+		return Err(SpaceDeadlineError { code: "deadline_not_found", message: format!("No deadline \"{deadline_id}\" in this space") });
+	};
+	let mut next = changed_deadline(&file_ids_of(record), prev, patch, now)?;
+	let mut files = record["files"].as_arr().cloned().unwrap_or_default();
+	hand_list_to_file(&mut files, &mut next);
+	if let Some(obj) = record.as_obj_mut() {
+		obj.insert("files", Json::Arr(files));
+	}
+	for d in deadlines.iter_mut().filter(|d| d["id"].as_str() == Some(deadline_id)) {
+		*d = next.clone();
+	}
+	set_deadlines(record, deadlines, now);
+	Ok(next)
+}
+
+/// Validates and stores a problem list on `owner`. Returns `Ok(false)` only when `owner` is a
+/// missing file; a missing deadline or invalid problem list returns `Err(SpaceDeadlineError)`.
+pub fn apply_save_problems(record: &mut Json, owner: ListOwner<'_>, problems: &Json, now: &str) -> Result<bool, SpaceDeadlineError> {
+	let list = checked_problems(Some(problems))?;
+	let Some(mut updated) = with_problem_list(record, owner, list) else {
+		return match owner {
+			ListOwner::Deadline(deadline_id) => Err(SpaceDeadlineError { code: "deadline_not_found", message: format!("No deadline \"{deadline_id}\" in this space") }),
+			ListOwner::File(_) => Ok(false),
+		};
+	};
+	let deadlines = updated["deadlines"].as_arr().cloned().unwrap_or_default();
+	set_deadlines(&mut updated, deadlines, now);
+	*record = updated;
+	Ok(true)
+}
+
+/// Removes one deadline by id. Returns false when no deadline had that id.
+pub fn apply_remove_deadline(record: &mut Json, deadline_id: &str, now: &str) -> bool {
+	let mut deadlines = record["deadlines"].as_arr().cloned().unwrap_or_default();
+	let before = deadlines.len();
+	deadlines.retain(|d| d["id"].as_str() != Some(deadline_id));
+	if deadlines.len() == before {
+		return false;
+	}
+	set_deadlines(record, deadlines, now);
+	true
+}
+
+/// Restores (or removes, when `back` is None) a deadline only while it still equals `expected`.
+pub fn apply_restore_deadline(record: &mut Json, deadline_id: &str, expected: &Json, back: Option<&Json>, now: &str) -> bool {
+	let mut deadlines = record["deadlines"].as_arr().cloned().unwrap_or_default();
+	let Some(at) = deadlines.iter().position(|d| d["id"].as_str() == Some(deadline_id) && d == expected) else {
+		return false;
+	};
+	match back {
+		Some(back) => deadlines[at] = back.clone(),
+		None => {
+			deadlines.remove(at);
+		}
+	}
+	set_deadlines(record, deadlines, now);
+	true
+}
+
+#[cfg(test)]
+mod tests {
+	use gs_json::json;
+
+	use super::*;
+
+	#[test]
+	fn space_patch_handles_tint_color_coupling_and_updated_at_exclusions() {
+		let mut record = new_space_record("spc_1", &json!({ "name": "  Math  101 " }), 2, "2026-01-01T00:00:00.000Z");
+		assert_eq!(record["name"], json!("Math 101"));
+		apply_space_patch(&mut record, &json!({ "note": { "text": "Review", "at": "t1" } }), "2026-01-02T00:00:00.000Z").unwrap();
+		assert_eq!(record["updatedAt"], json!("2026-01-01T00:00:00.000Z"), "note alone does not bump updatedAt");
+
+		apply_space_patch(&mut record, &json!({ "tint": { "hue": 264.04, "chroma": 0.2, "lightness": 0.5 } }), "2026-01-03T00:00:00.000Z").unwrap();
+		assert_eq!(record["color"], json!(1));
+		assert!(record.get("tint").is_some());
+		assert_eq!(record["updatedAt"], json!("2026-01-03T00:00:00.000Z"));
+
+		apply_space_patch(&mut record, &json!({ "color": 5 }), "2026-01-04T00:00:00.000Z").unwrap();
+		assert_eq!(record["color"], json!(5));
+		assert!(record.get("tint").is_none());
+		assert!(apply_space_patch(&mut record, &json!({ "tint": { "hue": 10, "chroma": 0.9, "lightness": 0.5 } }), "t").is_err());
+	}
+
+	#[test]
+	fn deadline_and_work_mutations_update_record_purely() {
+		let mut record = new_space_record("spc_1", &json!({ "name": "Calc" }), 1, "2026-01-01T00:00:00.000Z");
+		let added = apply_add_deadline(&mut record, &json!({ "kind": "exam", "name": "Final", "date": "2026-12-01" }), "ddl_1".into(), "2026-01-02T00:00:00.000Z").unwrap();
+		assert_eq!(added["id"], json!("ddl_1"));
+		let updated = apply_update_deadline(&mut record, "ddl_1", &json!({ "date": "2026-12-05" }), "2026-01-03T00:00:00.000Z").unwrap();
+		assert_eq!(updated["date"], json!("2026-12-05"));
+		assert!(!apply_restore_deadline(&mut record, "ddl_1", &added, Some(&added), "t"));
+		assert!(apply_restore_deadline(&mut record, "ddl_1", &updated, Some(&added), "t"));
+		assert!(apply_remove_deadline(&mut record, "ddl_1", "t"));
+		assert!(!apply_remove_deadline(&mut record, "ddl_1", "t"));
+
+		assert!(!apply_close_work(&mut record));
+		record.as_obj_mut().unwrap().insert("lastWork", json!({ "startedAt": "s", "endedAt": "e", "fileIds": [], "deadlineIds": [] }));
+		assert!(apply_close_work(&mut record));
+		assert!(record.get("lastWork").is_none());
+	}
+}

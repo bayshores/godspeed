@@ -100,18 +100,17 @@ impl MockStore {
 			record.insert(key.as_str(), value.clone());
 		}
 		let _guard = self.locks.lock(LockKey::Space(space_id));
-		fsx::write_json_atomic(&file, &Json::Obj(record))?;
-		self.cache.remove(&file);
-		Ok(())
+		self.cache.invalidate_after(&file, || fsx::write_json_atomic(&file, &Json::Obj(record)))
 	}
 
 	pub fn remove_mock(&self, space_id: &str, mock_id: &str) -> Result<(), String> {
 		let file = self.mock_file(space_id, mock_id)?;
 		let _guard = self.locks.lock(LockKey::Space(space_id));
-		fsx::remove_if_present(&file, "rm")?;
-		fsx::remove_leftover_temps(&file);
-		self.cache.remove(&file);
-		Ok(())
+		self.cache.invalidate_after(&file, || {
+			fsx::remove_if_present(&file, "rm")?;
+			fsx::remove_leftover_temps(&file);
+			Ok(())
+		})
 	}
 }
 

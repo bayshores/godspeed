@@ -1,22 +1,22 @@
 ## 3. Stores, ports and the composition roots
 
-One store per kind of data file, never one generic interface. `Stores` (`crates/store`) is built once in `App::new`; it holds settings, prompt overrides, agent notes, agent rules, activity log (agent actions), Tavily key (`search_key`), deadline reminders, vault notes (`vault_notes`, a damaged file is kept aside), jobs, graph ledgers (`GraphStores`, one `GraphStore` per graph folder), chats, spaces, mocks.
+One store per kind of data file, never one generic interface. `Stores` (`crates/store`) is built once in `App::new`; it holds settings, prompt overrides, agent notes, agent rules, activity log (agent actions), Tavily key (`search_key`), deadline reminders, vault notes (`vault_notes`, a damaged file is kept aside), jobs, graph ledgers (`GraphStores`, scoped by `Option<&str>` for "No space" or a space id), chats, spaces, mocks.
 
 Stores persist and shape-guard; they never merge, dedupe or derive (readers do, in core).
 
-Two traits in `crates/core` let pure code work against storage: `GraphStore` and `ChatListing` (`core::graph::ports`; `core::graph::memory` is an in-memory test version). Every other store is a concrete type.
+Every store is a concrete type. Pure graph code (`core::graph::graph`, `core::graph::merge`, `core::graph::graph_deletion`) takes borrowed `GraphLedgers` slices and returns pure `GraphDelta` values that `GraphStores::apply` persists atomically under one graph lock.
 
 ### How data is written
 
 - Graph evidence: append-only JSONL ledgers. Reads skip corrupt lines; strict shape guards drop invalid lines instead of guessing.
 - Chats, spaces, jobs, sources, agent notes, agent rules, activity log, settings: whole-file JSON, read, changed, written back.
-- Every write uses atomic writers in `gs_base::fsx` (temp file, then rename).
+- Every write uses atomic writers in `gs_base::fsx` (temp file, then rename, or `write_atomic_batch` to stage multiple files before renaming any).
 - Every read-modify-write first takes a lock from `app.locks` (keys `Space`, `Chat`, `Graph`, `AppFile`); order and rules in [rust-server.md](../rust-server.md).
-- Job store keeps parsed records in memory while a file's modified time and size are unchanged. `chat_version` on chat store gives a lesson's version likewise, so caches can key on it (graded answers in `services::graph::progress`, waiting-question check in `services::jobs::jobs`).
+- Store caches use `FileCache` (`crates/store/src/file_cache.rs`), keying on a file's modified time and size and evicting only after disk I/O completes (`invalidate_after` / `invalidate_many_after`). `chat_version` on chat store gives a lesson's version likewise, so caches can key on it (graded answers in `services::graph::progress`, waiting-question check in `services::jobs::jobs`).
 
 ### The two composition roots
 
-`App` (`crates/services/src/lib.rs`) is the root for storage and state. `App::new` builds the stores and holds `paths`, `events`, `locks`, `stores`, `pdf`, `search`, `agents` (the learner's agent program), one state struct per service area, and the shell link (`crates/shell-rpc`) the app opens. The screens and the agent's tools get an `Arc<App>`. `graph_store_for(app, scope)` (`services::graph::graph`) hands out one `GraphStore` per graph folder (§6.1).
+`App` (`crates/services/src/lib.rs`) is the root for storage and state. `App::new` builds the stores and holds `paths`, `events`, `locks`, `stores`, `pdf`, `search`, `agents` (the learner's agent program), one state struct per service area, and the shell link (`crates/shell-rpc`) the app opens. The screens and the agent's tools get an `Arc<App>`. `graph_of(app, scope)` (`services::graph::graph`) derives the graph for one scope (§6.1).
 
 `services::turns::chat_handler` is the root for a turn: wires stores, job runner, extraction pipeline and engine into it, and registers the wake pipeline's seams with `set_turn_runner` and `set_job_respawn`.
 

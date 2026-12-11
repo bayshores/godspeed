@@ -8,7 +8,6 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use gs_base::hash::sha256_text;
-use gs_core::graph::graph::get_graph;
 use gs_core::graph::topics::resolve_topics;
 use gs_core::spaces::file_groups::companion_identity;
 pub use gs_search::links::{RelatedFile, SpaceFileLinks, TopicFileLink, TopicLink};
@@ -16,7 +15,7 @@ use gs_search::links::{LinkInputs, TopicRef};
 
 use super::files::source_id_for;
 use crate::App;
-use crate::graph::graph::graph_store_for;
+use crate::graph::graph::graph_of;
 
 pub(crate) struct CachedSpaceLinks {
 	pub key: String,
@@ -33,7 +32,7 @@ pub fn space_file_links(app: &App, space_id: &str) -> Arc<SpaceFileLinks> {
 	let table_fp = app.search.links_table_fingerprint(space_id);
 
 	// Read resolved topics and provenance; log store/parse errors explicitly before falling back to file-to-file links.
-	let (topics, extracted_topics, topics_fp) = match (get_graph(graph_store_for(app, Some(space_id)).as_ref()), app.stores.graphs.read_topics(Some(space_id))) {
+	let (topics, extracted_topics, topics_fp) = match (graph_of(app, Some(space_id)), app.stores.graphs.read_topics(Some(space_id))) {
 		(Ok(graph), Ok(snapshot)) => {
 			let fact_ids: Vec<String> = graph.nodes.iter().filter_map(|n| n["id"].as_str().map(str::to_owned)).collect();
 			let resolved = resolve_topics(snapshot.as_ref(), &fact_ids);

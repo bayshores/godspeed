@@ -1,14 +1,14 @@
-//! The graph's merger (`merge_findings`): the deterministic last stage of
-//! extraction. The model supplies the judgment calls; ids, timestamps and provenance are rebuilt
-//! here, and the ledgers are only ever appended to (plus the chain-simplification rewrite).
+//! The graph's merger (`merge_findings`): the deterministic last stage of extraction. The model
+//! supplies the judgment calls; ids, timestamps and provenance are rebuilt here, and the result is
+//! returned as a pure `GraphDelta` for `GraphStores::apply` to persist under one lock.
 
 use std::collections::{HashMap, HashSet};
 
 use gs_base::{ids, time};
 use gs_json::{Json, Obj, json};
 
+use super::graph::{GraphDelta, GraphLedgers};
 use super::ledger_lines::{chain_key, chain_key_of, touches};
-use super::ports::{GraphStore, LedgerRewrite};
 use super::simplify::simplify_chains;
 
 /// What one merge run merges from: the batch's coverage entries (a chat), or none (a notes
@@ -35,19 +35,19 @@ fn unique<'a>(items: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
 	items.filter(|item| seen.insert(*item)).collect()
 }
 
-/// Appends this job's chains, each endpoint resolved through the job's propositions or passed
-/// through as an existing node id. A known argument re-stated by another chat appends under the
-/// same arg_ id; provenance unions at read time. Returns how many were appended.
-fn append_chains(chat_id: &str, findings: &Json, ledgers: &dyn GraphStore, mapping: &HashMap<String, String>, existing_ids: &HashSet<String>, now: &str) -> Result<usize, String> {
-	let mut appended = 0;
+/// Builds this job's new chain lines, each endpoint resolved through the job's propositions or
+/// passed through as an existing node id. A known argument re-stated by another chat appends under
+/// the same arg_ id; provenance unions at read time.
+fn collect_chains(chat_id: &str, findings: &Json, existing_chains: &[Json], mapping: &HashMap<String, String>, existing_ids: &HashSet<String>, now: &str) -> Vec<Json> {
+	let mut new_chains = Vec::new();
 	let mut asserted_by_chat: HashSet<String> = HashSet::new();
 	let mut id_of_key: HashMap<String, String> = HashMap::new();
-	for line in ledgers.read_chains()? {
-		let key = chain_key_of(&line);
+	for line in existing_chains {
+		let key = chain_key_of(line);
 		if let Some(id) = line["id"].as_str() {
 			id_of_key.entry(key.clone()).or_insert_with(|| id.to_owned());
 		}
-		if touches(&line, chat_id) {
+		if touches(line, chat_id) {
 			asserted_by_chat.insert(key);
 		}
 	}
@@ -69,31 +69,27 @@ fn append_chains(chat_id: &str, findings: &Json, ledgers: &dyn GraphStore, mappi
 			continue;
 		}
 		let id = id_of_key.get(&key).cloned().unwrap_or_else(|| ids::bytes_hex("arg", 6));
-		ledgers.append_chain(&json!({ "id": id, "premises": premises, "conclusion": conclusion, "createdAt": now, "provenance": point_of(chat_id, None) }))?;
+		new_chains.push(json!({ "id": id, "premises": premises, "conclusion": conclusion, "createdAt": now, "provenance": point_of(chat_id, None) }));
 		id_of_key.insert(key.clone(), id);
 		asserted_by_chat.insert(key);
-		appended += 1;
 	}
-
-	Ok(appended)
+	new_chains
 }
 
-/// Merges one job's findings into the graph ledgers. `chat_id` is the job's source key: a chat,
-/// or a notes source ("src_..."). Returns `{ nodes, chains, credits[, droppedChains] }`: what was
-/// appended, and the chains the simplification pass removed.
+/// Computes the pure `GraphDelta` and stats `{ nodes, chains, credits[, droppedChains] }` for
+/// merging one job's findings into `ledgers`. `chat_id` is the job's source key: a chat, or a
+/// notes source ("src_...").
 ///
 /// New propositions always create nodes; `reteaches` ids naming an existing node append a
 /// provenance line for this source once; each question's tested ideas get a point at the
 /// question's message; chains resolve their endpoints through this job's propositions or pass
 /// existing node ids through, and an argument this chat already asserted is skipped.
-///
-/// The caller holds this graph's lock: the simplification pass replaces the whole chain ledger.
-pub fn merge_findings(chat_id: &str, findings: &Json, ledgers: &dyn GraphStore, source: &MergeSource) -> Result<Json, String> {
+pub fn merge_findings(chat_id: &str, findings: &Json, ledgers: &GraphLedgers<'_>, source: &MergeSource) -> (Json, GraphDelta) {
 	let (mut node_count, mut credit_count) = (0, 0);
+	let mut append_nodes = Vec::new();
 
 	// 1. Resolution: this job's propositions -> new graph node ids.
-	let nodes = ledgers.read_nodes()?;
-	let mut existing_ids: HashSet<String> = nodes.iter().filter_map(|n| n["id"].as_str().map(str::to_owned)).collect();
+	let mut existing_ids: HashSet<String> = ledgers.nodes.iter().filter_map(|n| n["id"].as_str().map(str::to_owned)).collect();
 	let mut mapping: HashMap<String, String> = HashMap::new();
 	let mut created: HashMap<String, Json> = HashMap::new();
 	let now = time::iso_now();
@@ -112,7 +108,7 @@ pub fn merge_findings(chat_id: &str, findings: &Json, ledgers: &dyn GraphStore, 
 			"createdAt": now,
 			"provenance": point_of(chat_id, p["messageId"].as_str()),
 		});
-		ledgers.append_node(&node)?;
+		append_nodes.push(node.clone());
 		created.insert(id.clone(), node);
 		node_count += 1;
 		existing_ids.insert(id.clone());
@@ -122,7 +118,7 @@ pub fn merge_findings(chat_id: &str, findings: &Json, ledgers: &dyn GraphStore, 
 	// 1b. Re-taught ideas: credit this source on the existing node once.
 	let mut first_line: HashMap<&str, &Json> = HashMap::new();
 	let mut credited: HashSet<&str> = HashSet::new();
-	for line in &nodes {
+	for line in ledgers.nodes {
 		let Some(id) = line["id"].as_str() else { continue };
 		first_line.entry(id).or_insert(line);
 		if touches(line, chat_id) {
@@ -134,14 +130,14 @@ pub fn merge_findings(chat_id: &str, findings: &Json, ledgers: &dyn GraphStore, 
 		if credited.contains(id) {
 			continue;
 		}
-		ledgers.append_node(&credit_line(id, node, &now, point_of(chat_id, None)))?;
+		append_nodes.push(credit_line(id, node, &now, point_of(chat_id, None)));
 		credit_count += 1;
 	}
 
 	// 1c. What each question tests: a point at the question's message on each idea, so the
 	//     learner's answer counts for it.
 	let mut anchored: HashSet<String> = HashSet::new();
-	for line in nodes.iter().chain(created.values()) {
+	for line in ledgers.nodes.iter().chain(created.values()) {
 		for pt in line["provenance"].items().iter().filter(|pt| pt["chatId"].as_str() == Some(chat_id)) {
 			anchored.insert(format!("{} {}", line["id"].as_str().unwrap_or("undefined"), pt["messageId"].as_str().unwrap_or("undefined")));
 		}
@@ -156,27 +152,35 @@ pub fn merge_findings(chat_id: &str, findings: &Json, ledgers: &dyn GraphStore, 
 			if !anchored.insert(anchor) {
 				continue;
 			}
-			ledgers.append_node(&credit_line(id, node, &now, point_of(chat_id, message_id)))?;
+			append_nodes.push(credit_line(id, node, &now, point_of(chat_id, message_id)));
 			credit_count += 1;
 		}
 	}
 
-	// 2. Chains.
-	let chain_count = append_chains(chat_id, findings, ledgers, &mapping, &existing_ids, &now)?;
-
-	// 2b. Simplification over the whole chain ledger.
-	let all_chains = ledgers.read_chains()?;
+	// 2. Chains and in-memory simplification over the whole chain ledger.
+	let new_chains = collect_chains(chat_id, findings, ledgers.chains, &mapping, &existing_ids, &now);
+	let chain_count = new_chains.len();
+	let mut all_chains = Vec::with_capacity(ledgers.chains.len() + new_chains.len());
+	all_chains.extend(ledgers.chains.iter().cloned());
+	all_chains.extend(new_chains.iter().cloned());
 	let kept = simplify_chains(&all_chains);
 	let dropped = all_chains.len() - kept.len();
-	if dropped > 0 {
-		ledgers.rewrite_ledgers(LedgerRewrite { chains: Some(kept), ..LedgerRewrite::default() })?;
-	}
+	let (append_chains, rewrite_chains) = if dropped > 0 { (Vec::new(), Some(kept)) } else { (new_chains, None) };
 
-	// 3. Checkpoint, only now that every append succeeded.
-	match &source.coverage {
-		Some(entries) => entries.iter().try_for_each(|entry| ledgers.append_coverage(entry))?,
-		None => ledgers.append_checkpoint(&json!({ "chatId": chat_id, "foldedAt": source.folded_at }))?,
-	}
+	// 3. Checkpoint / coverage.
+	let (append_coverage, append_checkpoints) = match &source.coverage {
+		Some(entries) => (entries.clone(), Vec::new()),
+		None => (Vec::new(), vec![json!({ "chatId": chat_id, "foldedAt": source.folded_at })]),
+	};
+
+	let delta = GraphDelta {
+		append_nodes,
+		append_chains,
+		append_coverage,
+		append_checkpoints,
+		rewrite_chains,
+		..GraphDelta::default()
+	};
 	let mut stats = Obj::new();
 	stats.insert("nodes", node_count);
 	stats.insert("chains", chain_count);
@@ -184,13 +188,13 @@ pub fn merge_findings(chat_id: &str, findings: &Json, ledgers: &dyn GraphStore, 
 	if dropped > 0 {
 		stats.insert("droppedChains", dropped);
 	}
-	Ok(Json::from(stats))
+	(Json::from(stats), delta)
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::graph::memory::{Memory, chain, node};
+	use crate::graph::graph::test_helpers::{chain, node};
 
 	fn at() -> String {
 		"2026-02-01T00:00:00.000Z".to_owned()
@@ -215,48 +219,54 @@ mod tests {
 
 	#[test]
 	fn a_lesson_batch_adds_nodes_credits_and_one_chain() {
-		let memory = Memory::with(vec![node("n_a", "Alpha", &["old"]), node("n_b", "Beta", &["new"])], vec![]);
+		let existing = [node("n_a", "Alpha", &["old"]), node("n_b", "Beta", &["new"])];
+		let ledgers = GraphLedgers { nodes: &existing, ..GraphLedgers::default() };
 		let entry = json!({ "chatId": "new", "fp": "f", "tokens": 3, "foldedAt": at() });
 		let source = MergeSource { folded_at: at(), coverage: Some(vec![entry.clone()]) };
-		let stats = merge_findings("new", &findings(), &memory, &source).unwrap();
+		let (stats, delta) = merge_findings("new", &findings(), &ledgers, &source);
 		assert_eq!(stats, json!({ "nodes": 2, "chains": 1, "credits": 3 }));
 
-		let ledgers = memory.ledgers.lock().unwrap();
-		// 2 old lines, 2 new nodes, n_a credited once (n_b already was), p1 and n_b pointed at m2.
-		assert_eq!(ledgers.nodes.len(), 7);
-		let p1 = &ledgers.nodes[2];
+		// 2 new nodes, n_a credited once (n_b already was), p1 and n_b pointed at m2.
+		assert_eq!(delta.append_nodes.len(), 5);
+		let p1 = &delta.append_nodes[0];
 		assert!(p1["id"].as_str().unwrap().starts_with("n_") && p1["id"].as_str().unwrap().len() == 14);
 		assert_eq!((p1["name"].as_str(), p1["provenance"][0]["messageId"].as_str()), (Some("Pi"), Some("m1")));
-		assert_eq!(ledgers.nodes[4]["id"], Json::from("n_a"));
-		assert_eq!(ledgers.nodes[6]["provenance"], json!([{ "chatId": "new", "messageId": "m2" }]));
-		assert_eq!(ledgers.chains.len(), 1);
-		assert!(ledgers.chains[0]["id"].as_str().unwrap().starts_with("arg_"));
-		assert_eq!(ledgers.chains[0]["premises"][1], Json::from("n_a"));
-		assert_eq!(ledgers.coverage, [entry]);
-		assert!(ledgers.checkpoints.is_empty());
+		assert_eq!(delta.append_nodes[2]["id"], Json::from("n_a"));
+		assert_eq!(delta.append_nodes[4]["provenance"], json!([{ "chatId": "new", "messageId": "m2" }]));
+		assert_eq!(delta.append_chains.len(), 1);
+		assert!(delta.append_chains[0]["id"].as_str().unwrap().starts_with("arg_"));
+		assert_eq!(delta.append_chains[0]["premises"][1], Json::from("n_a"));
+		assert!(delta.rewrite_chains.is_none());
+		assert_eq!(delta.append_coverage, [entry]);
+		assert!(delta.append_checkpoints.is_empty());
 	}
 
 	#[test]
 	fn a_notes_import_stamps_a_checkpoint_and_restating_a_chain_is_skipped() {
-		let memory = Memory::with(vec![node("n_a", "A", &["x"]), node("n_b", "B", &["x"]), node("n_c", "C", &["x"])], vec![]);
+		let nodes = [node("n_a", "A", &["x"]), node("n_b", "B", &["x"]), node("n_c", "C", &["x"])];
 		let findings = json!({ "propositions": [], "reteaches": [], "chains": [{ "premises": ["n_a", "n_b"], "conclusion": "n_c" }] });
 		let source = MergeSource { folded_at: at(), coverage: None };
-		assert_eq!(merge_findings("src_1", &findings, &memory, &source).unwrap(), json!({ "nodes": 0, "chains": 1, "credits": 0 }));
-		assert_eq!(merge_findings("src_1", &findings, &memory, &source).unwrap(), json!({ "nodes": 0, "chains": 0, "credits": 0 }));
-		assert_eq!(memory.ledgers.lock().unwrap().checkpoints, [json!({ "chatId": "src_1", "foldedAt": at() }), json!({ "chatId": "src_1", "foldedAt": at() })]);
+		let (stats1, delta1) = merge_findings("src_1", &findings, &GraphLedgers { nodes: &nodes, ..GraphLedgers::default() }, &source);
+		assert_eq!(stats1, json!({ "nodes": 0, "chains": 1, "credits": 0 }));
+		assert_eq!(delta1.append_checkpoints, [json!({ "chatId": "src_1", "foldedAt": at() })]);
+
+		let (stats2, delta2) = merge_findings("src_1", &findings, &GraphLedgers { nodes: &nodes, chains: &delta1.append_chains, ..GraphLedgers::default() }, &source);
+		assert_eq!(stats2, json!({ "nodes": 0, "chains": 0, "credits": 0 }));
+		assert!(delta2.append_chains.is_empty());
+		assert_eq!(delta2.append_checkpoints, [json!({ "chatId": "src_1", "foldedAt": at() })]);
 	}
 
 	#[test]
 	fn a_known_argument_keeps_its_id_and_a_redundant_one_is_dropped() {
-		let nodes = vec![node("n_a", "A", &["x"]), node("n_b", "B", &["x"]), node("n_c", "C", &["x"])];
-		let memory = Memory::with(nodes, vec![chain("arg_old", &["n_a", "n_b"], "n_c", &["x"])]);
+		let nodes = [node("n_a", "A", &["x"]), node("n_b", "B", &["x"]), node("n_c", "C", &["x"])];
+		let chains = [chain("arg_old", &["n_a", "n_b"], "n_c", &["x"])];
 		let findings = json!({ "propositions": [], "reteaches": [], "chains": [{ "premises": ["n_b", "n_a"], "conclusion": "n_c" }, { "premises": ["n_a"], "conclusion": "n_c" }] });
-		let stats = merge_findings("y", &findings, &memory, &MergeSource { folded_at: at(), coverage: Some(vec![]) }).unwrap();
+		let (stats, delta) = merge_findings("y", &findings, &GraphLedgers { nodes: &nodes, chains: &chains, ..GraphLedgers::default() }, &MergeSource { folded_at: at(), coverage: Some(vec![]) });
 		assert_eq!(stats, json!({ "nodes": 0, "chains": 2, "credits": 0, "droppedChains": 2 }));
 		// The two-premise argument is derivable from the single one, so both of its lines go.
-		let chains = memory.chains();
-		assert_eq!(chains.len(), 1);
-		assert_eq!(chains[0]["premises"], json!(["n_a"]));
-		assert_eq!(*memory.rewrites.lock().unwrap(), [vec!["chains"]]);
+		assert!(delta.append_chains.is_empty());
+		let kept = delta.rewrite_chains.unwrap();
+		assert_eq!(kept.len(), 1);
+		assert_eq!(kept[0]["premises"], json!(["n_a"]));
 	}
 }

@@ -89,7 +89,7 @@ pub fn clean_space_tint(raw: &Json) -> Option<Json> {
 
 /// The stored color (1 to 8) whose Vivid color is nearest `hue` around the color wheel, so an
 /// older build and the space's tags still show a close color.
-pub fn nearest_space_color(hue: f64) -> i64 {
+pub(crate) fn nearest_space_color(hue: f64) -> i64 {
 	let distance = |vivid: u32| {
 		let apart = (oklch_of(vivid).hue - hue).rem_euclid(360.0);
 		apart.min(360.0 - apart)

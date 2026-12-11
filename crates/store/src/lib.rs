@@ -72,7 +72,7 @@ impl Stores {
 			chats: Arc::new(chats::ChatStore::new(paths, events, locks)),
 			spaces: spaces::SpaceStore::new(paths, events, locks),
 			mocks: mocks::MockStore::new(paths, locks),
-			reminders: reminders::RemindersStore::new(paths),
+			reminders: reminders::RemindersStore::new(paths, locks),
 			vault_notes: vault_notes::VaultNotesStore::new(paths, locks),
 			backgrounds: backgrounds::BackgroundStore::new(paths),
 		}

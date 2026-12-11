@@ -24,7 +24,6 @@ use super::text_cache::drop_file_texts;
 use super::{SpaceOutcome, fail, no_space};
 use crate::App;
 use crate::graph::extraction_runs::extraction_statuses;
-use crate::graph::graph::graph_store_for;
 use crate::turns::attachments::attached_pdf_name;
 
 /// The extraction_running refusal for the agent.
@@ -333,8 +332,7 @@ pub(super) fn import_running(app: &Arc<App>, space_id: &str, file: &Json) -> boo
 
 /// Facts by `source_id` leave the space graph (shared facts survive by the deletion law).
 pub(super) fn drop_source_facts(app: &Arc<App>, space_id: &str, source_id: &str) -> Result<(), String> {
-	let _guard = app.locks.lock(LockKey::Graph(Some(space_id)));
-	delete_source_traces(graph_store_for(app, Some(space_id)).as_ref(), source_id).map(drop)
+	app.stores.graphs.apply(Some(space_id), |ledgers| delete_source_traces(ledgers, source_id)).map(drop)
 }
 
 /// Takes a file out of the space's search index in the background.

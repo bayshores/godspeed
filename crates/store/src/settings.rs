@@ -64,8 +64,7 @@ impl SettingsStore {
 		let settings = sanitize_user_settings(raw).ok_or("settings record must be a JSON object")?;
 		let _guard = self.locks.lock(LockKey::AppFile(FILE_LOCK));
 		let file = &self.paths.settings_file;
-		fsx::write_json_atomic(file, &settings)?;
-		self.cache.remove(&());
+		self.cache.invalidate_after(&(), || fsx::write_json_atomic(file, &settings))?;
 		Ok(settings)
 	}
 

@@ -8,11 +8,8 @@ pub mod duplicates;
 pub mod graph;
 pub mod graph_deletion;
 pub mod ledger_lines;
-#[cfg(feature = "test-support")]
-pub mod memory;
 mod merge;
 mod ordered;
-pub mod ports;
 pub mod session_clusters;
 mod simplify;
 pub mod topics;

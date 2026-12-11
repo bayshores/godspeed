@@ -19,11 +19,13 @@ use std::sync::Arc;
 use gs_base::config::{GraphFiles, Paths};
 use gs_base::locks::{LockKey, Locks};
 use gs_base::{fsx, text};
-use gs_core::contracts::space::is_space_id;
 use gs_core::contracts::graph::{CURRENT_GRAPH_FORMAT_VERSION, TOPIC_MATERIALS};
+use gs_core::contracts::space::is_space_id;
+use gs_core::graph::graph::{GraphDelta, GraphLedgers};
 use gs_core::records::entries;
-use crate::file_cache::FileCache;
 use gs_json::{Json, Obj, js_number, json, parse, stringify, stringify_pretty};
+
+use crate::file_cache::FileCache;
 
 /// The ledgers of a graph family.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -84,6 +86,11 @@ impl GraphStores {
 		Ok(GraphFiles::new(&dir))
 	}
 
+	fn read_ledger_cached(&self, files: &GraphFiles, ledger: Ledger) -> Arc<Vec<Json>> {
+		let file = ledger.file(files);
+		self.cache.load(file, file, || Some(Arc::new(parse_ledger(file, ledger)))).unwrap_or_default()
+	}
+
 	/// Appends one record to a ledger. The family's format stamp is written first.
 	pub fn append(&self, scope: Option<&str>, ledger: Ledger, record: &Json) -> Result<(), String> {
 		let _guard = self.locks.lock(LockKey::Graph(scope));
@@ -93,10 +100,101 @@ impl GraphStores {
 			std::fs::create_dir_all(dir).map_err(|err| fsx::node_error_message(&err, "mkdir", dir))?;
 		}
 		ensure_graph_format(&files.format, &self.format_cache)?;
-		self.cache.remove(file);
-		let line = format!("{}\n", stringify(record));
-		let appended = std::fs::OpenOptions::new().create(true).append(true).open(file).and_then(|mut f| f.write_all(&text::utf8_bytes(&line)));
-		appended.map_err(|err| fsx::node_error_message(&err, "open", file))
+		self.cache.invalidate_after(file, || append_lines(file, std::slice::from_ref(record)))
+	}
+
+	/// Locks `scope`'s graph once, reads its ledgers without cloning, runs `plan` to produce a
+	/// pure `GraphDelta`, and applies all appends, staged atomic rewrites, and source removals
+	/// under that same lock, invalidating the cache only after disk I/O completes.
+	pub fn apply<T>(&self, scope: Option<&str>, plan: impl FnOnce(&GraphLedgers<'_>) -> Result<(T, GraphDelta), String>) -> Result<T, String> {
+		let _guard = self.locks.lock(LockKey::Graph(scope));
+		let files = self.files(scope)?;
+		self.assert_format(&files.format)?;
+		let nodes = self.read_ledger_cached(&files, Ledger::Nodes);
+		let chains = self.read_ledger_cached(&files, Ledger::Chains);
+		let coverage = self.read_ledger_cached(&files, Ledger::Coverage);
+		let checkpoints = self.read_ledger_cached(&files, Ledger::Checkpoints);
+		let ledgers = GraphLedgers { nodes: &nodes, chains: &chains, coverage: &coverage, checkpoints: &checkpoints };
+		let (out, delta) = plan(&ledgers)?;
+		if !delta.is_empty() {
+			self.write_delta(&files, &delta)?;
+		}
+		Ok(out)
+	}
+
+	fn write_delta(&self, files: &GraphFiles, delta: &GraphDelta) -> Result<(), String> {
+		let next_sources = match &delta.remove_source_id {
+			Some(source_id) => {
+				let mut all = self.read_source_map(files)?;
+				all.remove(source_id).map(|_| all)
+			}
+			None => None,
+		};
+		let append_nodes = delta.rewrite_nodes.is_none() && !delta.append_nodes.is_empty();
+		let append_chains = delta.rewrite_chains.is_none() && !delta.append_chains.is_empty();
+		let append_coverage = delta.rewrite_coverage.is_none() && !delta.append_coverage.is_empty();
+		let append_checkpoints = delta.rewrite_checkpoints.is_none() && !delta.append_checkpoints.is_empty();
+		let has_appends = append_nodes || append_chains || append_coverage || append_checkpoints;
+
+		let mut batch: Vec<(&Path, Vec<u8>)> = Vec::new();
+		for (file, rows) in [
+			(&files.nodes, &delta.rewrite_nodes),
+			(&files.chains, &delta.rewrite_chains),
+			(&files.coverage, &delta.rewrite_coverage),
+			(&files.sessions, &delta.rewrite_checkpoints),
+		] {
+			if let Some(records) = rows {
+				batch.push((file.as_path(), format_jsonl(records)));
+			}
+		}
+		if let Some(map) = next_sources {
+			batch.push((files.sources.as_path(), text::utf8_bytes(&stringify_pretty(&Json::Obj(map), "\t")).into_owned()));
+		}
+		if !has_appends && batch.is_empty() {
+			return Ok(());
+		}
+
+		if has_appends || batch.iter().any(|(path, _)| *path == files.sources.as_path()) {
+			if let Some(dir) = files.format.parent() {
+				std::fs::create_dir_all(dir).map_err(|err| fsx::node_error_message(&err, "mkdir", dir))?;
+			}
+			ensure_graph_format(&files.format, &self.format_cache)?;
+		}
+
+		let mut touched: Vec<&Path> = Vec::new();
+		if append_nodes || delta.rewrite_nodes.is_some() {
+			touched.push(&files.nodes);
+		}
+		if append_chains || delta.rewrite_chains.is_some() {
+			touched.push(&files.chains);
+		}
+		if append_coverage || delta.rewrite_coverage.is_some() {
+			touched.push(&files.coverage);
+		}
+		if append_checkpoints || delta.rewrite_checkpoints.is_some() {
+			touched.push(&files.sessions);
+		}
+
+		self.cache.invalidate_many_after(touched, || {
+			if append_nodes {
+				append_lines(&files.nodes, &delta.append_nodes)?;
+			}
+			if append_chains {
+				append_lines(&files.chains, &delta.append_chains)?;
+			}
+			if !batch.is_empty() {
+				let first = batch[0].0;
+				fsx::write_atomic_batch(batch.iter().map(|(file, bytes)| (*file, bytes.as_slice()))).map_err(|err| fsx::node_error_message(&err, "open", first))?;
+			}
+			// Checkpoints and coverage land only after all node/chain writes succeeded.
+			if append_coverage {
+				append_lines(&files.coverage, &delta.append_coverage)?;
+			}
+			if append_checkpoints {
+				append_lines(&files.sessions, &delta.append_checkpoints)?;
+			}
+			Ok(())
+		})
 	}
 
 	/// The valid records of a ledger in append order. Err when the family is stamped newer than
@@ -104,8 +202,7 @@ impl GraphStores {
 	pub fn read(&self, scope: Option<&str>, ledger: Ledger) -> Result<Arc<Vec<Json>>, String> {
 		let files = self.files(scope)?;
 		self.assert_format(&files.format)?;
-		let file = ledger.file(&files);
-		Ok(self.cache.load(file, file, || Some(Arc::new(parse_ledger(file, ledger)))).unwrap_or_default())
+		Ok(self.read_ledger_cached(&files, ledger))
 	}
 
 	fn assert_format(&self, file: &Path) -> Result<(), String> {
@@ -116,22 +213,6 @@ impl GraphStores {
 	/// The newest topic snapshot, if any.
 	pub fn read_topics(&self, scope: Option<&str>) -> Result<Option<Json>, String> {
 		Ok(self.read(scope, Ledger::Topics)?.last().cloned())
-	}
-
-	/// Replaces whole ledgers, each atomically (never a torn ledger). An empty list writes an
-	/// empty file, which reads as nothing emitted yet. The format stamp is left alone.
-	pub fn rewrite_ledgers(&self, scope: Option<&str>, ledgers: &[(Ledger, &[Json])]) -> Result<(), String> {
-		let _guard = self.locks.lock(LockKey::Graph(scope));
-		let files = self.files(scope)?;
-		for (ledger, records) in ledgers {
-			let file = ledger.file(&files);
-			self.cache.remove(file);
-			let lines: Vec<String> = records.iter().map(stringify).collect();
-			// One record per line with a trailing newline, exactly what append would have written.
-			let content = if lines.is_empty() { String::new() } else { format!("{}\n", lines.join("\n")) };
-			fsx::write_text_atomic(file, &content).map_err(|err| fsx::node_error_message(&err, "open", file))?;
-		}
-		Ok(())
 	}
 
 	/// Adds an imported-notes record. Re-importing keeps the existing record's usage log.
@@ -150,23 +231,13 @@ impl GraphStores {
 
 	/// Every imported-notes record.
 	pub fn read_sources(&self, scope: Option<&str>) -> Result<Vec<Json>, String> {
+		let _guard = self.locks.lock(LockKey::Graph(scope));
 		Ok(self.read_source_map(&self.files(scope)?)?.into_iter().map(|(_, source)| source).collect())
 	}
 
-	/// False when no record has that id.
-	pub fn remove_source(&self, scope: Option<&str>, id: &str) -> Result<bool, String> {
-		let _guard = self.locks.lock(LockKey::Graph(scope));
-		let files = self.files(scope)?;
-		let mut all = self.read_source_map(&files)?;
-		if all.remove(id).is_none() {
-			return Ok(false);
-		}
-		write_source_map(&files, all, &self.format_cache)?;
-		Ok(true)
-	}
-
-	/// sources.json as a map of id to record. Anything unreadable is an empty map. A `__proto__` key
-	/// is lost, as in JS, where assigning it sets the prototype instead of a key.
+	/// sources.json as a map of id to record (caller must hold `LockKey::Graph`). Anything
+	/// unreadable is an empty map. A `__proto__` key is lost, as in JS, where assigning it sets
+	/// the prototype instead of a key.
 	fn read_source_map(&self, files: &GraphFiles) -> Result<Obj, String> {
 		self.assert_format(&files.format)?;
 		let parsed = fsx::read_json_or_set_aside(&files.sources).unwrap_or(Json::Null);
@@ -182,7 +253,7 @@ impl GraphStores {
 	/// Drops a deleted space's parsed ledgers: nothing reads them again.
 	pub fn forget_graph_store(&self, space_id: &str) {
 		let Ok(files) = self.files(Some(space_id)) else { return };
-		for file in [&files.nodes, &files.chains, &files.sessions, &files.coverage, &files.sources, &files.format, &files.topics] {
+		for file in [&files.nodes, &files.chains, &files.sessions, &files.coverage, &files.topics] {
 			self.cache.remove(file);
 		}
 		self.format_cache.remove(&files.format);
@@ -246,6 +317,29 @@ impl GraphStores {
 		let files = self.files(scope)?;
 		fsx::remove_if_present(&files.layout, "unlink")
 	}
+}
+
+/// One JSON record per line with a trailing newline (empty for an empty list).
+fn format_jsonl(records: &[Json]) -> Vec<u8> {
+	if records.is_empty() {
+		return Vec::new();
+	}
+	let mut content = String::new();
+	for record in records {
+		content.push_str(&stringify(record));
+		content.push('\n');
+	}
+	text::utf8_bytes(&content).into_owned()
+}
+
+fn append_lines(file: &Path, records: &[Json]) -> Result<(), String> {
+	let bytes = format_jsonl(records);
+	std::fs::OpenOptions::new()
+		.create(true)
+		.append(true)
+		.open(file)
+		.and_then(|mut f| f.write_all(&bytes))
+		.map_err(|err| fsx::node_error_message(&err, "open", file))
 }
 
 /// Ledgers older builds kept and nothing reads or writes now; a stale file would only mislead.
@@ -333,9 +427,7 @@ fn ensure_graph_format(file: &Path, cache: &FileCache<PathBuf, Option<f64>>) -> 
 		return Ok(());
 	}
 	let stamp = format!("{}\n", stringify_pretty(&json!({ "version": CURRENT_GRAPH_FORMAT_VERSION }), "\t"));
-	fsx::write_text_atomic(file, &stamp).map_err(|err| fsx::node_error_message(&err, "open", file))?;
-	cache.remove(file);
-	Ok(())
+	cache.invalidate_after(file, || fsx::write_text_atomic(file, &stamp).map_err(|err| fsx::node_error_message(&err, "open", file)))
 }
 
 fn write_source_map(files: &GraphFiles, map: Obj, cache: &FileCache<PathBuf, Option<f64>>) -> Result<(), String> {

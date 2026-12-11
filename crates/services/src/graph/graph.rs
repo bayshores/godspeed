@@ -5,16 +5,14 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use gs_agent::extraction::extraction_runs::RunKind;
-use gs_agent::extraction::ledgers::ScopedGraph;
 use gs_base::config::GraphFiles;
-use gs_base::locks::LockKey;
 use gs_base::{fsx, locale, text};
 use gs_core::graph::chains::format_chain_line;
-use gs_core::graph::graph::{get_graph, graph_snapshot};
+use gs_core::graph::graph::{DerivedGraph, GraphDelta, get_graph, graph_snapshot};
 use gs_core::graph::graph_deletion::{ChatDeleteMode, ChatDeletionStats, delete_chat_traces, delete_node_traces};
-use gs_core::graph::ports::{GraphDeps, GraphStore};
 use gs_core::study::progress::{fact_from, fact_mark};
 use gs_json::{Json, json};
+use gs_store::graph::Ledger;
 
 use super::extraction_runs::runs;
 use super::progress::progress_for;
@@ -23,28 +21,32 @@ use crate::App;
 /// A fact's `asked` in the graph search when no answer from the learner counts for it.
 const NEVER_ASKED: &str = "never";
 
-/// One scope's graph ledgers: None is "No space", a space id its own graph.
-pub(crate) fn graph_store_for<'a>(app: &'a App, scope: Option<&'a str>) -> Box<dyn GraphStore + 'a> {
-	Box::new(ScopedGraph::new(&app.stores.graphs, scope))
+/// One scope's derived graph: None is "No space", a space id its own graph.
+pub(crate) fn graph_of(app: &App, scope: Option<&str>) -> Result<DerivedGraph, String> {
+	let nodes = app.stores.graphs.read(scope, Ledger::Nodes)?;
+	let chains = app.stores.graphs.read(scope, Ledger::Chains)?;
+	Ok(get_graph(&nodes, &chains))
 }
 
-/// A lesson's facts and bookkeeping leave the scope's graph. The rewrite replaces whole ledgers
-/// from what it read, so it holds the graph's lock: a merge appending meanwhile would be erased.
+/// A lesson's facts and bookkeeping leave the scope's graph in one locked delta apply.
 pub(crate) fn delete_chat_from_graph(app: &App, scope: Option<&str>, chat_id: &str, mode: ChatDeleteMode) -> Result<ChatDeletionStats, String> {
-	let _held = app.locks.lock(LockKey::Graph(scope));
-	delete_chat_traces(graph_store_for(app, scope).as_ref(), chat_id, mode)
+	app.stores.graphs.apply(scope, |ledgers| Ok(delete_chat_traces(ledgers, chat_id, mode)))
 }
 
 /// Everything the graph view shows for one scope. A pure read: only extraction writes graphs.
 pub fn graph_view(app: &App, scope: Option<&str>) -> Result<Json, String> {
-	graph_snapshot(&GraphDeps { chat_store: app.stores.chats.as_ref(), graph_store: graph_store_for(app, scope).as_ref() })
+	let nodes = app.stores.graphs.read(scope, Ledger::Nodes)?;
+	let chains = app.stores.graphs.read(scope, Ledger::Chains)?;
+	let sources = app.stores.graphs.read_sources(scope)?;
+	let chats = app.stores.chats.list_chats();
+	Ok(graph_snapshot(&nodes, &chains, &sources, &chats))
 }
 
 /// One scope's facts for `query` (newest first without one), at most `limit`, each with where it
 /// comes from and the learner's latest answer on it, and the chains whose conclusion or a premise
 /// is among them, at most `limit` too.
 pub(crate) async fn search_graph(app: &App, scope: Option<&str>, query: Option<&str>, limit: usize) -> Result<Json, String> {
-	let graph = get_graph(graph_store_for(app, scope).as_ref())?;
+	let graph = graph_of(app, scope)?;
 	let found: Vec<&Json> = match query.filter(|q| !text::trim(q).is_empty()) {
 		Some(query) => {
 			let by_id: HashMap<&str, &Json> = graph.nodes.iter().map(|n| (n["id"].str_or_empty(), n)).collect();
@@ -130,10 +132,12 @@ pub fn delete_graph_node(app: &App, node_id: &str, scope: Option<&str>) -> Resul
 			error: "Godspeed is still adding to your graph. Try again when the teacher's sheet lists nothing running.",
 		}));
 	}
-	let deleted = {
-		let _held = app.locks.lock(LockKey::Graph(scope));
-		delete_node_traces(graph_store_for(app, scope).as_ref(), node_id)?
-	};
+	let deleted = app.stores.graphs.apply(scope, |ledgers| {
+		Ok(match delete_node_traces(ledgers, node_id) {
+			Some((stats, delta)) => (Some(stats), delta),
+			None => (None, GraphDelta::default()),
+		})
+	})?;
 	let Some(stats) = deleted else {
 		return Ok(Err(NodeDeleteRefusal { status: 404, code: NOT_FOUND, error: "No such node" }));
 	};
@@ -165,13 +169,12 @@ mod tests {
 		assert_eq!(search_graph(&app, None, None, 8).await.unwrap(), empty);
 		assert_eq!(search_graph(&app, None, Some("limits"), 8).await.unwrap(), empty);
 
-		let store = graph_store_for(&app, None);
 		for (id, at) in [("a", "2026-01-01T00:00:00.000Z"), ("c", "2026-01-03T00:00:00.000Z"), ("b", "2026-01-02T00:00:00.000Z"), ("d", "2025-12-31T00:00:00.000Z")] {
-			store.append_node(&node(id, at)).unwrap();
+			app.stores.graphs.append(None, Ledger::Nodes, &node(id, at)).unwrap();
 		}
 		// arg_3 touches neither picked fact; arg_4 does but is past the cap.
 		for (id, premises, conclusion) in [("arg_1", vec!["b", "a"], "c"), ("arg_2", vec!["a"], "b"), ("arg_3", vec!["d"], "a"), ("arg_4", vec!["c"], "a")] {
-			store.append_chain(&json!({ "id": id, "premises": premises, "conclusion": conclusion, "createdAt": "2026-01-04T00:00:00.000Z", "provenance": [] })).unwrap();
+			app.stores.graphs.append(None, Ledger::Chains, &json!({ "id": id, "premises": premises, "conclusion": conclusion, "createdAt": "2026-01-04T00:00:00.000Z", "provenance": [] })).unwrap();
 		}
 		let found = search_graph(&app, None, None, 2).await.unwrap();
 		assert_eq!(found["totalFacts"], json!(4));
@@ -193,13 +196,12 @@ mod tests {
 				json!({ "role": "toolResult", "toolCallId": "q1", "toolName": "quiz", "details": { "kind": "quiz", "correct": false }, "isError": false, "timestamp": 2 }),
 			])
 			.unwrap();
-		let store = graph_store_for(&app, None);
 		let mut asked = node("asked", "2026-01-02T00:00:00.000Z");
 		asked.as_obj_mut().unwrap().insert("provenance", json!([{ "chatId": "src_notes", "messageId": "" }, { "chatId": chat_id, "messageId": "m1" }]));
-		store.append_node(&asked).unwrap();
+		app.stores.graphs.append(None, Ledger::Nodes, &asked).unwrap();
 		let mut read = node("read", "2026-01-01T00:00:00.000Z");
 		read.as_obj_mut().unwrap().insert("provenance", json!([{ "chatId": "src_notes", "messageId": "" }]));
-		store.append_node(&read).unwrap();
+		app.stores.graphs.append(None, Ledger::Nodes, &read).unwrap();
 		let found = search_graph(&app, None, None, 8).await.unwrap();
 		let marks: Vec<(&str, &str, &str)> = found["facts"].items().iter().map(|f| (f["id"].str_or_empty(), f["from"].str_or_empty(), f["asked"].str_or_empty())).collect();
 		assert_eq!(marks, [("asked", "both", "wrong"), ("read", "files", "never")], "a fact only read in a file is not one he holds");

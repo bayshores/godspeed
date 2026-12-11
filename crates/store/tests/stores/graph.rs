@@ -1,3 +1,4 @@
+use gs_core::graph::graph::GraphDelta;
 use gs_json::{Json, json, parse, stringify};
 use gs_store::graph::{GraphStores, Ledger};
 
@@ -135,14 +136,18 @@ fn rewriting_ledgers_replaces_each_whole_and_leaves_the_stamp_alone() {
 	let graph = stores(&lab);
 	graph.append(None, Ledger::Nodes, &node("n_old")).unwrap();
 	graph.append(None, Ledger::Chains, &chain("c_old")).unwrap();
-	let nodes = [node("n_1"), node("n_2")];
-	graph.rewrite_ledgers(None, &[(Ledger::Nodes, &nodes), (Ledger::Chains, &[])]).unwrap();
+	let nodes = vec![node("n_1"), node("n_2")];
+	graph
+		.apply(None, |_| Ok(((), GraphDelta { rewrite_nodes: Some(nodes.clone()), rewrite_chains: Some(vec![]), ..GraphDelta::default() })))
+		.unwrap();
 	assert_eq!(lab.get("graph/nodes.jsonl"), format!("{}\n{}\n", stringify(&nodes[0]), stringify(&nodes[1])));
 	assert_eq!(lab.get("graph/chains.jsonl"), "");
 	assert_eq!(texts(&graph.read(None, Ledger::Nodes).unwrap()), texts(&nodes));
 	assert!(graph.read(None, Ledger::Chains).unwrap().is_empty());
 	let fresh = Lab::new("graph-rewrite-fresh");
-	stores(&fresh).rewrite_ledgers(Some("cls_a"), &[(Ledger::Coverage, &[])]).unwrap();
+	stores(&fresh)
+		.apply(Some("cls_a"), |_| Ok(((), GraphDelta { rewrite_coverage: Some(vec![]), ..GraphDelta::default() })))
+		.unwrap();
 	assert_eq!(fresh.names("spaces/cls_a/graph"), ["coverage.jsonl"]);
 }
 
@@ -162,8 +167,9 @@ fn imported_notes_keep_an_old_usage_log_when_imported_again() {
 	let after_import = graph.read_sources(None).unwrap();
 	assert_eq!(after_import[0]["filePath"].as_str(), Some("notes/renamed.md"));
 	assert_eq!(after_import[0]["extractions"].as_arr().unwrap().len(), 2);
-	assert_eq!(graph.remove_source(None, "s_1"), Ok(true));
-	assert_eq!(graph.remove_source(None, "s_1"), Ok(false));
+	let remove = |id: &str| graph.apply(None, |_| Ok(((), GraphDelta { remove_source_id: Some(id.to_owned()), ..GraphDelta::default() })));
+	remove("s_1").unwrap();
+	remove("s_1").unwrap();
 	assert_eq!(graph.read_sources(None).unwrap().len(), 1);
 	assert_eq!(lab.get("graph/format.json"), "{\n\t\"version\": 1\n}\n");
 }
@@ -173,7 +179,7 @@ fn source_records_need_an_id_and_unknown_ids_change_nothing() {
 	let lab = Lab::new("graph-sources-edge");
 	let graph = stores(&lab);
 	assert_eq!(graph.upsert_source(None, &json!({ "filePath": "a.md", "importedAt": "t" })), Err("a notes source needs an id".to_owned()));
-	assert_eq!(graph.remove_source(None, "s_nope"), Ok(false));
+	graph.apply(None, |_| Ok(((), GraphDelta { remove_source_id: Some("s_nope".into()), ..GraphDelta::default() }))).unwrap();
 	assert!(lab.names(".").is_empty());
 	lab.put("graph/sources.json", &format!(r#"{{"s_ok":{},"s_bad":{{"id":"s_bad"}},"s_list":[]}}"#, stringify(&source("s_ok"))));
 	let read = graph.read_sources(None).unwrap();
@@ -214,7 +220,15 @@ fn the_seed_graphs_read_and_rewrite_byte_for_byte() {
 			let before = lab.get(&file);
 			let read = graph.read(scope.as_deref(), ledger).unwrap();
 			assert_eq!(read.len(), before.lines().filter(|l| !l.trim().is_empty()).count(), "{file} dropped a line");
-			graph.rewrite_ledgers(scope.as_deref(), &[(ledger, &read)]).unwrap();
+			let mut delta = GraphDelta::default();
+			match ledger {
+				Ledger::Nodes => delta.rewrite_nodes = Some((*read).clone()),
+				Ledger::Chains => delta.rewrite_chains = Some((*read).clone()),
+				Ledger::Checkpoints => delta.rewrite_checkpoints = Some((*read).clone()),
+				Ledger::Coverage => delta.rewrite_coverage = Some((*read).clone()),
+				Ledger::Topics => unreachable!(),
+			}
+			graph.apply(scope.as_deref(), |_| Ok(((), delta))).unwrap();
 			assert_eq!(lab.get(&file), before, "{file}");
 			checked += 1;
 		}

@@ -1,9 +1,8 @@
 //! The ledgers a case starts from: a fixture space by name, or the ledgers inline.
 
 use std::path::PathBuf;
-use std::sync::Mutex;
 
-use gs_core::graph::memory::{Chats, Ledgers as Stored, Memory};
+use gs_core::graph::graph::{GraphDelta, GraphLedgers};
 use gs_json::{Json, Obj, parse};
 
 const KEYS: [&str; 7] = ["nodes", "chains", "coverage", "checkpoints", "sources", "chats", "topics"];
@@ -24,6 +23,70 @@ fn json_file(path: PathBuf) -> Json {
 /// A fixture transcript.
 pub fn transcript(id: &str) -> Vec<Json> {
 	json_file(fixtures().join("transcripts").join(format!("{id}.json"))).as_arr().unwrap().clone()
+}
+
+/// Mutable in-memory ledgers for golden merge/deletion cases, applying pure `GraphDelta`s and
+/// logging which ledgers each rewrite step replaced.
+pub struct State {
+	pub nodes: Vec<Json>,
+	pub chains: Vec<Json>,
+	pub coverage: Vec<Json>,
+	pub checkpoints: Vec<Json>,
+	pub sources: Vec<Json>,
+	rewrites: Vec<Vec<&'static str>>,
+}
+
+impl State {
+	pub fn view(&self) -> GraphLedgers<'_> {
+		GraphLedgers { nodes: &self.nodes, chains: &self.chains, coverage: &self.coverage, checkpoints: &self.checkpoints }
+	}
+
+	pub fn apply(&mut self, delta: GraphDelta) {
+		if delta.rewrite_nodes.is_none() {
+			self.nodes.extend(delta.append_nodes);
+		}
+		if delta.rewrite_chains.is_none() {
+			self.chains.extend(delta.append_chains);
+		}
+		if delta.rewrite_coverage.is_none() {
+			self.coverage.extend(delta.append_coverage);
+		}
+		if delta.rewrite_checkpoints.is_none() {
+			self.checkpoints.extend(delta.append_checkpoints);
+		}
+		let mut log = Vec::new();
+		for (name, rows, target) in [
+			("nodes", delta.rewrite_nodes, &mut self.nodes),
+			("chains", delta.rewrite_chains, &mut self.chains),
+			("coverage", delta.rewrite_coverage, &mut self.coverage),
+			("checkpoints", delta.rewrite_checkpoints, &mut self.checkpoints),
+		] {
+			if let Some(rows) = rows {
+				*target = rows;
+				log.push(name);
+			}
+		}
+		if !log.is_empty() {
+			self.rewrites.push(log);
+		}
+		if let Some(id) = delta.remove_source_id {
+			self.sources.retain(|s| s["id"].as_str() != Some(id.as_str()));
+		}
+	}
+
+	pub fn marks(&self) -> Json {
+		let mut out = Obj::new();
+		out.insert("nodes", self.nodes.clone());
+		out.insert("chains", self.chains.clone());
+		out.insert("coverage", self.coverage.clone());
+		out.insert("checkpoints", self.checkpoints.clone());
+		out.insert("sources", self.sources.clone());
+		Json::Obj(out)
+	}
+
+	pub fn rewrite_log(&self) -> Json {
+		self.rewrites.iter().map(|keys| keys.iter().map(|k| Json::from(*k)).collect::<Json>()).collect()
+	}
 }
 
 /// The seven ledgers of one case: `nodes`, `chains`, `coverage`, `checkpoints`, `sources`, `chats`, `topics`.
@@ -54,12 +117,14 @@ impl Ledgers {
 		self.0.get(key).and_then(Json::as_arr).cloned().unwrap_or_default()
 	}
 
-	pub fn store(&self) -> Memory {
-		let stored = Stored { nodes: self.part("nodes"), chains: self.part("chains"), coverage: self.part("coverage"), checkpoints: self.part("checkpoints"), sources: self.part("sources") };
-		Memory { ledgers: Mutex::new(stored), ..Memory::default() }
-	}
-
-	pub fn chats(&self) -> Chats {
-		Chats(self.part("chats"))
+	pub fn state(&self) -> State {
+		State {
+			nodes: self.part("nodes"),
+			chains: self.part("chains"),
+			coverage: self.part("coverage"),
+			checkpoints: self.part("checkpoints"),
+			sources: self.part("sources"),
+			rewrites: Vec::new(),
+		}
 	}
 }

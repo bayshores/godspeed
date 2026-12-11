@@ -3,13 +3,12 @@
 
 use std::collections::{HashMap, HashSet};
 
-use gs_core::graph::graph::get_graph;
 use gs_core::spaces::space_path::path_lesson_note;
 use gs_core::study::review::reviewable_topics;
 use gs_core::study::study::{MAX_STUDY_FACTS, NEAREST_FACTS, deadline_study_topic_ids, fact_space_order, nearest_topics, study_topics, topic_study};
 use gs_json::{Json, Obj, json};
 
-use super::graph::graph_store_for;
+use super::graph::graph_of;
 use super::progress::{lesson_tree_node_ids, progress_for, progress_files, space_reviews, studied_on};
 use crate::App;
 
@@ -25,7 +24,7 @@ pub(crate) fn study_topics_for(app: &App, scope: Option<&str>, fact_ids: &[Strin
 /// The space topics nearest a typed goal, with where the learner stands on each: the topics of
 /// the facts the graph search finds for it. Empty when the space has no facts for it.
 pub(crate) async fn nearest_topics_for(app: &App, space_id: &str, goal: &str) -> Result<Vec<Json>, String> {
-	let graph = get_graph(graph_store_for(app, Some(space_id)).as_ref())?;
+	let graph = graph_of(app, Some(space_id))?;
 	let hits = match app.search.search_facts(Some(space_id), &graph.nodes, goal, NEAREST_FACTS).await {
 		Ok(hits) => hits,
 		// A lesson still starts when the search cannot run (its model is missing); the teacher's
@@ -132,7 +131,7 @@ pub(crate) fn path_study_for(app: &App, space_id: &str, topic_id: &str) -> Resul
 		.filter(|id| lesson_tree_node_ids(app, id).iter().any(|node| node == topic_id))
 		.map(str::to_owned)
 		.collect();
-	let graph = get_graph(graph_store_for(app, Some(space_id)).as_ref())?;
+	let graph = graph_of(app, Some(space_id))?;
 	let picks: Vec<Json> = graph
 		.nodes
 		.iter()

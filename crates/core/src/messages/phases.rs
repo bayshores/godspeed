@@ -1,8 +1,8 @@
 //! The record-side phase fold; the transcript dividers fold view messages in the browser.
 
 use gs_json::Json;
+
 use crate::messages::role::Role;
-use super::tool_calls;
 
 /// The three phases of a session, as the picker and header see them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,22 +41,32 @@ pub fn first_phase(kind: Option<&str>) -> Phase3 {
 
 /// The current phase of a record. Probe becomes plan at the probe_done call's clean result, plan
 /// becomes teach at the assistant message carrying the first quiz or explain call tagged with a
-/// node id.
-pub fn phase_at3_lh(messages: &[Json], start: Phase3) -> Phase3 {
+/// node id. Returns `None` if a visited assistant reply in plan phase has broken content or a null
+/// block.
+pub fn phase_at3_lh(messages: &[Json], start: Phase3) -> Option<Phase3> {
 	let mut phase = start;
 	for m in messages {
 		match Role::of(m) {
 			Some(Role::ToolResult) if phase == Phase3::Probe && m["toolName"].as_str() == Some("probe_done") && !m["isError"].truthy() && !refused_probe(&m["details"]) => phase = Phase3::Plan,
-			Some(Role::Assistant) if phase == Phase3::Plan => {
-				let teaches = tool_calls(m).any(|b| matches!(b["name"].as_str(), Some("quiz" | "explain")) && tagged_node_id(&b["arguments"]));
-				if teaches {
-					phase = Phase3::Teach;
+			Some(Role::Assistant) if phase == Phase3::Plan => match &m["content"] {
+				Json::Arr(blocks) => {
+					for b in blocks {
+						if b.is_null() {
+							return None;
+						}
+						if b["type"].as_str() == Some("toolCall") && matches!(b["name"].as_str(), Some("quiz" | "explain")) && tagged_node_id(&b["arguments"]) {
+							phase = Phase3::Teach;
+							break;
+						}
+					}
 				}
-			}
+				Json::Str(_) | Json::Null => {}
+				_ => return None,
+			},
 			_ => {}
 		}
 	}
-	phase
+	Some(phase)
 }
 
 #[cfg(test)]
@@ -76,15 +86,15 @@ mod tests {
 	#[test]
 	fn probe_plan_teach_in_order() {
 		let tagged = quiz(json!({ "nodeId": "n1" }));
-		assert_eq!(phase_at3_lh(&[], Phase3::Probe), Phase3::Probe);
+		assert_eq!(phase_at3_lh(&[], Phase3::Probe), Some(Phase3::Probe));
 		// A tagged quiz before probe_done changes nothing.
-		assert_eq!(phase_at3_lh(std::slice::from_ref(&tagged), Phase3::Probe), Phase3::Probe);
-		assert_eq!(phase_at3_lh(&[probe_done(json!({ "ok": false }), false)], Phase3::Probe), Phase3::Probe);
-		assert_eq!(phase_at3_lh(&[probe_done(json!({}), true)], Phase3::Probe), Phase3::Probe);
+		assert_eq!(phase_at3_lh(std::slice::from_ref(&tagged), Phase3::Probe), Some(Phase3::Probe));
+		assert_eq!(phase_at3_lh(&[probe_done(json!({ "ok": false }), false)], Phase3::Probe), Some(Phase3::Probe));
+		assert_eq!(phase_at3_lh(&[probe_done(json!({}), true)], Phase3::Probe), Some(Phase3::Probe));
 		let planned = [probe_done(json!({ "ok": true }), false), quiz(json!({ "nodeId": "" })), quiz(json!({}))];
-		assert_eq!(phase_at3_lh(&planned, Phase3::Probe), Phase3::Plan);
+		assert_eq!(phase_at3_lh(&planned, Phase3::Probe), Some(Phase3::Plan));
 		let taught = [planned[0].clone(), tagged];
-		assert_eq!(phase_at3_lh(&taught, Phase3::Probe), Phase3::Teach);
+		assert_eq!(phase_at3_lh(&taught, Phase3::Probe), Some(Phase3::Teach));
 	}
 
 	#[test]
