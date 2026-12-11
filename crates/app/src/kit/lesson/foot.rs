@@ -100,7 +100,7 @@ pub(crate) fn foot(parts: &TurnParts, window: &mut Window, cx: &mut App) -> AnyE
 		Failure { sentence: sentence.clone(), retry: Some(retry) }
 	});
 	writing_row(
-		WritingRow { page: PAGE, writing: parts.writing.clone(), leading: ideas, trailing, failure, dim: false, allow_one_row: parts.width >= px(520.) },
+		WritingRow { page: PAGE, writing: parts.writing.clone(), leading: ideas, trailing, failure, dim: false, allow_one_row: parts.width >= px(520.), framed: 1. },
 		window,
 		cx,
 	)

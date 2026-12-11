@@ -43,11 +43,11 @@ An entry with no action (`listed` in the registry) is a key one surface owns, li
 | Search sessions | ⌘⇧F | `frame/keys.rs` opens the dialog (`crates/app/src/kit/search.rs`) |
 | Go to Graph | ⌘G | `frame/keys.rs`, goes to the Graph page |
 | New chat | ⌘N | `frame/keys.rs`, focuses the Home or Space "Ask anything" composer |
-| Show or hide left column or File Tree | ⌘B | `frame/keys.rs` (`toggle_file_tree`): toggles the inline left rail at 1340 pt and up, or opens the File Tree drawer on narrower windows and other pages |
-| Show or hide right column | ⌥⌘B | `frame/keys.rs` (`toggle_right_column`): smoothly glides the 368 pt right Plan, File and Deadlines column open or closed at 960 pt and up |
+| Show or hide left column or File Tree | ⌘B | `frame/keys.rs` (`toggle_file_tree`): opens or closes the Chats and files sheet on a space's page, toggles the inline left rail at 1340 pt and up, or opens the File Tree drawer on narrower windows and other pages |
+| Show or hide right column | ⌥⌘B | `frame/keys.rs` (`toggle_right_column`): smoothly glides the 368 pt right Plan, File and Deadlines column open or closed on Home and beside a chat, at 960 pt and up. A space's page has no right column: a file opened there shows in a pane at the window's right, which its own Close key closes |
 | Rename session | F2 | `frame/keys.rs`, the open lesson or chat (`start_rename`) |
 | Show or hide all your thinking | ⌘T | `frame/keys.rs`, the open lesson (`toggle_thinking`) |
-| Find | ⌘F | the open page: inline Chats and Files filter on Home or Space, Find in the top bar of Graph or Files (`crates/app/src/look/quiet/bar_find.rs`), or text Find in a lesson (`crates/app/src/pages/lesson_find.rs`) |
+| Find | ⌘F | the open page: the inline Chats and Files filter on Home, the Chats and files sheet with its Find field on a space's page, Find in the top bar of Graph or Files (`crates/app/src/look/quiet/bar_find.rs`), or text Find in a lesson (`crates/app/src/pages/lesson_find.rs`) |
 | Show keyboard shortcuts | ? | `frame/keys.rs` opens the list, which the top bar's Menu line and the Help menu open too |
 
 On the Mac the menu bar owns ⌘, (godspeed, Settings…), ⌘N (File, Study), ⌘⇧F (File, Search Sessions), ⌘G (Go, Graph), ⌘[ (Go, Back) and ⌘] (Go, Forward) (`crates/app/src/os/menus.rs`). Help, Keyboard Shortcuts has no key: a bare `?` would take it from the field being typed in. It opens the same list as the `?` key, on every system.

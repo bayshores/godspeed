@@ -44,6 +44,7 @@ use self::pages::{Changes, Models};
 use self::popups::{AskModal, SearchModal};
 use self::sync_modal::SyncState;
 use crate::bridge;
+use crate::derive::space_page::Large;
 use crate::derive::time_left::{nearest_days, next_wake};
 use crate::kit::dialog::Open;
 use crate::kit::files_tab::drawer::DRAWER_BOUNDS;
@@ -56,7 +57,7 @@ use crate::look::quiet;
 use crate::magnifier::{self, Camera};
 use crate::motion::moment::Moment;
 use crate::motion::travel::PlaceSlot;
-use crate::pages::Place;
+use crate::pages::{Place, SpacePage};
 use crate::pages::activity::{ActivityPanelModel, ActivityRow, ActivityState};
 use crate::pages::ask::{AskPage, new_chat_space};
 use crate::pages::cheat_sheet::CheatSheetPage;
@@ -448,7 +449,6 @@ impl Frame {
 		&self.feed
 	}
 
-	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn progress(&self) -> &Entity<ProgressPage> {
 		&self.progress
 	}
@@ -640,12 +640,22 @@ impl Render for Frame {
 		let activity_live = if activity_visible { self.activity_panel_model(cx) } else { ActivityPanelModel::default() };
 		let follow_slip = self.follow_slip_model(cx);
 		let teacher_popover = self.teacher_popover_model(teacher.clone(), cx);
+		// The deadline the open space's page says in large words, which its tab then leaves out. The
+		// page's model is read, not what it drew, so both agree from the first frame.
+		let days_said = match self.place.shown().clone() {
+			Place::Space { id, page: SpacePage::Progress } => self.build_progress_model(&id, &frame, cx).shown.ready().and_then(|shown| match &shown.words.large {
+				Large::Deadline { nearest, .. } => Some(nearest.id.clone()),
+				_ => None,
+			}),
+			_ => None,
+		};
 		let parts = FrameParts {
 			frame: frame.clone(),
 			place: self.place.shown().clone(),
 			text_size: self.view_state.state().text_size,
 			new_files: spaces.iter().map(|space| (space.id.clone(), self.new_file_count(space))).collect(),
 			space_days: self.feed.read(cx).data().deadlines.ready().map(|lists| nearest_days(&lists.open, self.now)).unwrap_or_default(),
+			days_said,
 			spaces,
 			closed_spaces,
 			head,

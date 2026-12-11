@@ -136,6 +136,7 @@ fn scale_type(base: TypeScale, factor: f32) -> TypeScale {
 		title: scale_role(base.title, factor),
 		ask: scale_role(base.ask, factor),
 		display: scale_role(base.display, factor),
+		large: scale_role(base.large, factor),
 		page_title: scale_role(base.page_title, factor),
 		page_title_narrow: scale_role(base.page_title_narrow, factor),
 		count: scale_role(base.count, factor),

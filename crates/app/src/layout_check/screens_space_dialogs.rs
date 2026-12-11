@@ -66,13 +66,10 @@ fn check_progress_continue_and_more_menu() {
 			cx.run_until_parked();
 			settle(&mut cx, window);
 
-			assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("progress", "continue")).is_some()).unwrap(), "Continue button missing at {width}");
-			let has_inline_chats = width >= crate::kit::one_window::THREE_COL_AT || width < crate::kit::one_window::TWO_COL_AT;
-			if has_inline_chats {
-				assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("ow-files", "all-sessions")).is_some()).unwrap(), "All chats button missing at {width}");
-			}
+			assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("progress", "lesson")).is_some()).unwrap(), "the lesson tile is missing at {width}");
+			assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("progress", "chats-and-files")).is_some()).unwrap(), "Chats and files is missing at {width}");
 			if !reduce_motion && width == 1500. {
-				headless::picture(&mut cx, window, "progress-continue-1500");
+				headless::picture(&mut cx, window, "progress-lesson-1500");
 			}
 
 			let mut breaches = check_frame_rules(&mut cx, window, class, false);
@@ -247,7 +244,8 @@ fn check_space_check_corner_card_and_note_preview() {
 	click_and_settle(&mut cx, window, ctl("space-notice", "close"));
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("space-notice")).is_none()).unwrap(), "SpaceCheck card did not close");
 
-	// Made section renders the space's vault notes.
+	// The Chats and files sheet lists what was made in the space under Made.
+	click_and_settle(&mut cx, window, ctl("progress", "chats-and-files"));
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("progress:made")).is_some()).unwrap(), "Made section missing");
 	let _ = std::fs::remove_dir_all(&temp);
 }
@@ -378,10 +376,13 @@ fn check_live_space_and_lesson_services() {
 		cx.update(|cx| frame.read(cx).place() == Place::Space { id: target_id.clone(), page: SpacePage::Progress })
 	});
 	assert_eq!(env.app.stores.spaces.get_space(closed_id.as_ref()).unwrap()["closed"].as_bool(), Some(false));
-	// Once reopened, the space's own rail lists the chat it kept while closed.
+	// Once reopened, the space's Chats and files sheet lists the chat it kept while closed.
 	let row = ctl("ow-files", &format!("chat-{kept_id}"));
 	let window = env.window;
-	env.until("the reopened space's rail to list its chat", |cx, _| cx.update_window(window, |_, window, _| window.try_find(row.clone()).is_some()).unwrap());
+	env.until("the reopened space's page to settle", |cx, _| cx.update_window(window, |_, window, _| window.try_find(ctl("progress", "chats-and-files")).is_some()).unwrap());
+	click_and_settle(&mut env.cx, env.window, ctl("progress", "chats-and-files"));
+	env.until("the reopened space's sheet to list its chat", |cx, _| cx.update_window(window, |_, window, _| window.try_find(row.clone()).is_some()).unwrap());
+	click_and_settle(&mut env.cx, env.window, ctl("chats-files", "back"));
 
 	// Edit space fills its fields from the record, and Save closes it: both land in a callback
 	// that already holds the dialog.

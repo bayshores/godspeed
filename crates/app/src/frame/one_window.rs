@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use gpui_kit::{App, AppContext as _, Context, ElementId, Entity, Focusable as _, SharedString, Task, Window};
+use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Task, Window};
 
 use super::Frame;
 use crate::bridge;
@@ -14,10 +14,9 @@ use crate::kit::notice::NoticeSpec;
 use crate::kit::one_window::{effective_page_width, fits_three_columns, fits_two_columns};
 use crate::look::quiet;
 use crate::motion::travel::PageRenderer;
-use crate::pages::cheat_sheet::CheatSheetModel;
 use crate::pages::deadline_dialog_state::{DeadlineDialogInit, DeadlineDialogState};
 use crate::pages::home::HomeModel;
-use crate::pages::progress::{MiddleInline, ProgressModel, ProgressPage};
+use crate::pages::progress::ProgressModel;
 use crate::pages::{Place, SpacePage};
 use crate::records::files_ops::{copy_paths_into_space, link_folder_now};
 use crate::view_state::{HOME_WORKSPACE_KEY, OpenRightFile, RightTab, workspace_key};
@@ -61,22 +60,18 @@ impl Frame {
 		let fv = changes.feed;
 		let overview = (fv.spaces, fv.deadlines, fv.progress, fv.teacher);
 		let entities = (frame.clone(), self.progress.clone(), self.files.clone());
-		let sheet_id = self.cheat_sheet.read(cx).deadline_id.clone();
-		let cheat_sheet_model = sheet_id.map(|dl_id| {
-			let sheet = self.cheat_sheet.clone();
-			self.models.cheat_sheet.of((fv.teacher, changes.cheat_sheet, dl_id), || CheatSheetModel::new(feed, sheet, cx))
-		});
-		let extra = (fv.lessons, fv.models, changes.ask, changes.files, changes.cheat_sheet, corner.version, self.lesson_start.version);
+		let extra = (fv.lessons, fv.models, changes.ask, changes.files, corner.version, self.lesson_start.version);
 		self.models.progress.of((overview, changes.progress, now, id.clone(), extra), || {
 			let right_gap = super::corner::right_column_gap(feed, corner, Some(id.as_ref()));
-			ProgressModel::new((feed, view), id, now, entities, (ask_model, cheat_sheet_model), right_gap, cx)
+			ProgressModel::new((feed, view), id, now, entities, ask_model, right_gap, cx)
 		})
 	}
 
+	/// A space's page. Every space draws in the same element namespace, so the large words and the
+	/// panel keep their glides from one space's tab to the next.
 	pub(super) fn progress_page(&mut self, id: &SharedString, frame: &Entity<Frame>, cx: &App) -> PageRenderer {
 		let model = self.build_progress_model(id, frame, cx);
-		let space = ElementId::Name(format!("space:{id}").into());
-		Rc::new(move |room, window, cx| window.with_element_namespace(space.clone(), |window| quiet::progress(&model, room, window, cx)))
+		Rc::new(move |room, window, cx| quiet::progress(&model, room, window, cx))
 	}
 
 	/// Resolves a space file's display name from `Feed`, falling back to `file_id`.
@@ -161,70 +156,6 @@ impl Frame {
 		self.changes.home += 1;
 		self.changes.progress += 1;
 		self.changes.lesson += 1;
-		cx.notify();
-	}
-
-	/// Opens `deadline_id`'s cheat sheet inline in `space_id`'s middle sheet (falling back to
-	/// `Place::CheatSheet` if no owning space can be resolved).
-	pub(crate) fn open_cheat_sheet_inline(
-		&mut self,
-		space_hint: Option<SharedString>,
-		deadline_id: SharedString,
-		title: Option<SharedString>,
-		cx: &mut Context<Self>,
-	) {
-		let (space_id, resolved_title) = {
-			let data = self.feed.read(cx).data();
-			let space_from_key = gs_core::study::cheat_sheet::space_id_from_sheet_key(&deadline_id).map(SharedString::from);
-			let dl_match = data
-				.deadlines
-				.ready()
-				.and_then(|d| d.open.iter().chain(&d.done_today).find(|x| x.id == deadline_id));
-			let space_id = space_hint
-				.or(space_from_key)
-				.or_else(|| dl_match.map(|d| d.space_id.clone()))
-				.or_else(|| self.active_space(cx));
-			let fallback_title: SharedString = if let Some(t) = title.filter(|t| !t.is_empty()) {
-				t
-			} else if let Some(dl) = dl_match {
-				format!("{} cheat sheet", dl.name).into()
-			} else if let Some(sid) = &space_id
-				&& let Some(sp) = data.spaces.ready().and_then(|list| list.iter().find(|s| &s.id == sid))
-			{
-				format!("{} cheat sheet", sp.name).into()
-			} else {
-				"Cheat sheet".into()
-			};
-			(space_id, fallback_title)
-		};
-
-		let Some(space_id) = space_id else {
-			self.go(Place::CheatSheet(deadline_id), cx);
-			return;
-		};
-
-		let target_place = Place::Space { id: space_id, page: SpacePage::Progress };
-		if *self.place.shown() != target_place {
-			self.go(target_place, cx);
-		}
-		self.ask_page.update(cx, |ask, cx| ask.set_inline_file(None, cx));
-		self.cheat_sheet.update(cx, |sheet, cx| sheet.open_deadline(deadline_id.clone(), cx));
-		self.progress
-			.update(cx, |p, cx| p.open_inline(MiddleInline::CheatSheet { deadline_id, title: resolved_title }, cx));
-		cx.notify();
-	}
-
-	/// Closes any file or cheat sheet currently open inline in Space's middle sheet, swapping back
-	/// to the Space's teacher/composer/Earlier view.
-	pub(crate) fn close_space_inline(&mut self, cx: &mut Context<Self>) {
-		if !self.progress.read(cx).inline_open() {
-			return;
-		}
-		if matches!(self.progress.read(cx).inline_shown(), MiddleInline::CheatSheet { .. }) {
-			self.cheat_sheet.update(cx, |s, _| s.leave_sheet());
-		}
-		self.ask_page.update(cx, |ask, cx| ask.set_inline_file(None, cx));
-		self.progress.update(cx, ProgressPage::close_inline);
 		cx.notify();
 	}
 
@@ -327,7 +258,7 @@ impl Frame {
 	}
 
 	/// True when the current screen displays a collapsible right column (`>= TWO_COL_AT` on Home
-	/// with right content, any Space overview, or any chat with right content).
+	/// with right content, or any chat with right content).
 	pub(crate) fn has_right_column(&self, window: &Window, cx: &App) -> bool {
 		let page_w = effective_page_width(window.viewport_size().width, self.activity.is_open(), self.activity_width(), cx);
 		if !fits_two_columns(page_w) {
@@ -335,7 +266,6 @@ impl Frame {
 		}
 		match self.place.shown() {
 			Place::Home => self.home_has_right(cx),
-			Place::Space { page: SpacePage::Progress, .. } => true,
 			Place::SavedLesson(id) => {
 				if self.lesson_space_id(id, cx).is_some() {
 					return true;
@@ -352,9 +282,13 @@ impl Frame {
 		self.workspace_key_for_place(cx).is_some_and(|key| self.view_state.state().right_open(&key))
 	}
 
-	/// Whether the leading `[◧]` toggle reads as open: inline left column at `>= THREE_COL_AT`
-	/// on workspace pages, or the overlay `Chats & files` drawer otherwise.
+	/// Whether the leading `[◧]` toggle reads as open: the Chats and files sheet on a space's page,
+	/// the inline left column at `>= THREE_COL_AT` on Home and chats, or the overlay `Chats and files`
+	/// drawer otherwise.
 	pub(crate) fn left_column_open(&self, window: &Window, cx: &App) -> bool {
+		if matches!(self.place.shown(), Place::Space { page: SpacePage::Progress, .. }) {
+			return self.progress.read(cx).sheet_open();
+		}
 		if let Some(key) = self.inline_left_workspace(window, cx) {
 			return self.view_state.state().left_open(&key);
 		}
@@ -388,7 +322,6 @@ impl Frame {
 		}
 		match self.place.shown() {
 			Place::Home if self.home_has_left(cx) => Some(SharedString::from(HOME_WORKSPACE_KEY)),
-			Place::Space { id, page: SpacePage::Progress } => Some(id.clone()),
 			Place::SavedLesson(id) => {
 				let sp = self.lesson_space_id(id, cx);
 				Some(SharedString::from(workspace_key(sp.as_deref()).to_owned()))
@@ -397,9 +330,14 @@ impl Frame {
 		}
 	}
 
-	/// Toggles the inline left column (`ow-left`) on Home, Space overview, and `SavedLesson` at
-	/// `>= THREE_COL_AT`, or the overlay `Chats & files` drawer at `< THREE_COL_AT` and other pages.
-	pub(crate) fn toggle_file_tree(&mut self, window: &Window, cx: &mut Context<Self>) {
+	/// Opens or closes the Chats and files sheet on a space's page; toggles the inline left column
+	/// (`ow-left`) on Home and `SavedLesson` at `>= THREE_COL_AT`, or the overlay `Chats and files`
+	/// drawer at `< THREE_COL_AT` and on other pages.
+	pub(crate) fn toggle_file_tree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		if matches!(self.place.shown(), Place::Space { page: SpacePage::Progress, .. }) {
+			self.progress.update(cx, |p, cx| if p.sheet_open() { p.close_sheet(window, cx) } else { p.open_sheet(false, window, cx) });
+			return;
+		}
 		if let Some(key) = self.inline_left_workspace(window, cx) {
 			self.view_state.toggle_left_open(&key);
 			if self.file_tree.read(cx).open {
@@ -417,34 +355,13 @@ impl Frame {
 		cx.notify();
 	}
 
-	/// Opens the inline `Find chats` (or `Files` filter when focused in files) on Space overview
-	/// at `>= THREE_COL_AT`, Home's `Find chats` on Home, or the Search palette otherwise.
+	/// Opens the Chats and files sheet with its Find field on a space's page, Home's `Find chats` on
+	/// Home, or the Search palette otherwise.
 	pub(crate) fn open_one_window_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		if *self.place.shown() == Place::Home {
-			self.open_home_find(window, cx);
-			return;
-		}
-		let page_w = effective_page_width(window.viewport_size().width, self.activity.is_open(), self.activity_width(), cx);
-		if let Place::Space { id, page: SpacePage::Progress } = self.place.shown().clone()
-			&& fits_three_columns(page_w)
-		{
-			self.view_state.set_left_open(&id, true);
-			self.changes.progress += 1;
-			let has_files = self.feed.read(cx).data().space_has_folder_or_files(&id);
-			let files_focused = {
-				let prog = self.progress.read(cx);
-				prog.files_filter_open || prog.files_filter_input.read(cx).focus_handle(cx).is_focused(window)
-			};
-			self.progress.update(cx, |p, cx| {
-				if files_focused && has_files {
-					p.open_files_filter(window, cx);
-				} else {
-					p.focus_chat_filter(window, cx);
-				}
-			});
-			cx.notify();
-		} else {
-			self.show_search(window, cx);
+		match self.place.shown() {
+			Place::Home => self.open_home_find(window, cx),
+			Place::Space { page: SpacePage::Progress, .. } => self.progress.update(cx, |p, cx| p.open_sheet(true, window, cx)),
+			_ => self.show_search(window, cx),
 		}
 	}
 

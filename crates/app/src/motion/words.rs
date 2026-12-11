@@ -1,0 +1,176 @@
+//! How a page's words change when a tab switch brings another space's: the old words travel 24 out
+//! and fade while the new ones travel 24 in from the same side, together, on the Zen spring. Under
+//! Reduce Motion they cross-fade in 0.1 s and nothing travels. Every layer is drawn on every frame
+//! of the change, so no frame is empty, and a switch while one runs carries each layer on from where
+//! it was drawn. Parts the same on both pages are not words here and hold still.
+
+use super::spring::ZEN;
+
+/// How far the words travel, in points.
+pub(crate) const SLIDE_DISTANCE: f32 = 24.;
+/// The Zen spring is within 1% of its end this long after it starts.
+const SLIDE: f64 = 0.33;
+const REDUCED_CROSS: f64 = 0.1;
+
+/// One set of words at a moment: whose, how opaque, how far from its place along the change's way,
+/// in points, and the change that brought them (0 for the first), which keeps their parts' names
+/// apart from every other layer's.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Layer<T> {
+	pub(crate) words: T,
+	pub(crate) opacity: f32,
+	pub(crate) shift: f32,
+	pub(crate) change: u32,
+}
+
+/// Words on their way out, from how they were drawn when a switch sent them.
+struct Leaving<T> {
+	words: T,
+	change: u32,
+	opacity: f32,
+	shift: f32,
+	start: f64,
+	/// 1 when the words that replace them come from the right, -1 from the left.
+	way: f32,
+	reduced: bool,
+}
+
+/// The words shown, when the change that brought them began, and the words on their way out.
+pub(crate) struct WordsChange<T> {
+	leaving: Vec<Leaving<T>>,
+	to: T,
+	change: u32,
+	start: f64,
+	way: f32,
+	reduced: bool,
+}
+
+fn seconds(reduced: bool) -> f64 {
+	if reduced { REDUCED_CROSS } else { SLIDE }
+}
+
+/// How far along a change that began `t` ago is, 0 to 1.
+fn along(t: f64, reduced: bool) -> f32 {
+	if t >= seconds(reduced) {
+		1.
+	} else if reduced {
+		(t / REDUCED_CROSS).clamp(0., 1.) as f32
+	} else {
+		ZEN.share(t.max(0.)) as f32
+	}
+}
+
+impl<T: Clone> WordsChange<T> {
+	pub(crate) fn settled(words: T) -> Self {
+		Self { leaving: Vec::new(), to: words, change: 0, start: f64::NEG_INFINITY, way: 1., reduced: false }
+	}
+
+	/// Changes to `to`: the words shown leave from where they are drawn now, and words already on
+	/// their way out go on as they were.
+	pub(crate) fn go(&mut self, to: T, way: f32, reduced: bool, now: f64) {
+		let (opacity, shift) = self.entering(now);
+		self.leaving.retain(|layer| now - layer.start < seconds(layer.reduced));
+		let words = std::mem::replace(&mut self.to, to);
+		self.leaving.push(Leaving { words, change: self.change, opacity, shift, start: now, way, reduced });
+		self.change += 1;
+		(self.start, self.way, self.reduced) = (now, way, reduced);
+	}
+
+	/// The same words, newer (a reread of the same space): no change starts.
+	pub(crate) fn renew(&mut self, to: T) {
+		self.to = to;
+	}
+
+	pub(crate) fn moving(&self, now: f64) -> bool {
+		now - self.start < seconds(self.reduced) || self.leaving.iter().any(|layer| now - layer.start < seconds(layer.reduced))
+	}
+
+	/// How opaque the words shown are at `now`, and how far from their place.
+	fn entering(&self, now: f64) -> (f32, f32) {
+		let e = along(now - self.start, self.reduced);
+		(e, if self.reduced { 0. } else { (1. - e) * self.way * SLIDE_DISTANCE })
+	}
+
+	/// What shows at `now`, the words shown last so they are drawn on top.
+	pub(crate) fn layers(&self, now: f64) -> Vec<Layer<T>> {
+		let out = self.leaving.iter().filter(|layer| now - layer.start < seconds(layer.reduced)).map(|layer| {
+			let e = along(now - layer.start, layer.reduced);
+			let shift = if layer.reduced { layer.shift } else { layer.shift - e * layer.way * SLIDE_DISTANCE };
+			Layer { words: layer.words.clone(), opacity: layer.opacity * (1. - e), shift, change: layer.change }
+		});
+		let (opacity, shift) = self.entering(now);
+		out.chain(std::iter::once(Layer { words: self.to.clone(), opacity, shift, change: self.change })).collect()
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn change() -> WordsChange<&'static str> {
+		let mut change = WordsChange::settled("Math");
+		change.go("Spanish", 1., false, 0.);
+		change
+	}
+
+	#[test]
+	fn no_frame_of_a_change_is_empty() {
+		let change = change();
+		let least = (0..60).map(|step| change.layers(f64::from(step) / 120.).iter().map(|layer| layer.opacity).sum::<f32>()).fold(f32::MAX, f32::min);
+		assert!(least >= 0.5, "{least}");
+	}
+
+	#[test]
+	fn old_and_new_move_the_same_way_at_once_and_rest_after_a_third_of_a_second() {
+		let change = change();
+		let layers = change.layers(0.08);
+		assert_eq!((layers[0].words, layers[1].words), ("Math", "Spanish"));
+		assert!(layers[0].shift < 0. && layers[1].shift > 0., "{layers:?}");
+		assert!(layers.iter().all(|layer| layer.opacity > 0.2));
+		assert!(change.moving(0.3) && !change.moving(0.34));
+		assert_eq!(change.layers(0.34), vec![Layer { words: "Spanish", opacity: 1., shift: 0., change: 1 }]);
+	}
+
+	#[test]
+	fn under_reduce_motion_nothing_travels_and_the_fade_takes_a_tenth_of_a_second() {
+		let mut change = WordsChange::settled("Math");
+		change.go("Spanish", -1., true, 0.);
+		assert!(change.layers(0.05).iter().all(|layer| layer.shift == 0.));
+		assert!(!change.moving(0.1));
+	}
+
+	#[test]
+	fn a_second_change_mid_slide_carries_every_layer_on_from_where_it_was_drawn() {
+		let mut change = WordsChange::settled("Math");
+		change.go("Spanish", 1., false, 0.);
+		let before = change.layers(0.1);
+		change.go("Art", 1., false, 0.1);
+		let after = change.layers(0.1);
+		for layer in &before {
+			let same = after.iter().find(|drawn| drawn.words == layer.words);
+			assert!(
+				same.is_some_and(|same| (same.opacity - layer.opacity).abs() < 0.02 && (same.shift - layer.shift).abs() < 0.5),
+				"a layer jumped at the second change: {before:?} then {after:?}"
+			);
+		}
+		let mut last = after;
+		for step in 1..60 {
+			let now = 0.1 + f64::from(step) / 120.;
+			let drawn = change.layers(now);
+			for layer in &drawn {
+				if let Some(was) = last.iter().find(|was| was.words == layer.words) {
+					assert!((was.opacity - layer.opacity).abs() < 0.2 && (was.shift - layer.shift).abs() < 5., "{} jumped at {now}: {was:?} to {layer:?}", layer.words);
+				}
+			}
+			last = drawn;
+		}
+	}
+
+	#[test]
+	fn newer_words_of_the_same_space_start_no_change() {
+		let mut change = WordsChange::settled("Math");
+		change.renew("Math, reread");
+		assert!(!change.moving(0.));
+		assert_eq!(change.layers(0.).len(), 1);
+	}
+}

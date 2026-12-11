@@ -9,25 +9,41 @@ use gpui_kit::{AnyElement, App, ElementId, Hsla, Pixels, TestSupportExt as _, Wi
 use super::{Travel, inert, redraw_next_frame, to};
 use crate::kit::pixel;
 use crate::look::ActiveLook as _;
+use crate::look::moves::Move;
 
 /// `content` in a box named `id` that glides to its height.
 pub(crate) fn glide(id: &str, content: impl IntoElement, window: &mut Window, cx: &mut App) -> AnyElement {
-	glide_inner(id, None, content, window, cx)
+	glide_inner(id, None, false, content, window, cx)
+}
+
+/// As `glide`, but while `follow` the box takes the content's own height at once: for content
+/// whose parts travel by themselves then, so the box never lags behind them.
+pub(crate) fn glide_unless(id: &str, follow: bool, content: impl IntoElement, window: &mut Window, cx: &mut App) -> AnyElement {
+	glide_inner(id, None, follow, content, window, cx)
 }
 
 /// `content` in a box named `id` that glides to its height while filling the collapsing/expanding
 /// wrapper with `backdrop` so a card folds smoothly instead of leaving dead empty space below it.
 pub(crate) fn glide_card(id: &str, backdrop: Hsla, content: impl IntoElement, window: &mut Window, cx: &mut App) -> AnyElement {
-	glide_inner(id, Some(backdrop), content, window, cx)
+	glide_inner(id, Some(backdrop), false, content, window, cx)
 }
 
-fn glide_inner(id: &str, backdrop: Option<Hsla>, content: impl IntoElement, window: &mut Window, cx: &mut App) -> AnyElement {
+fn glide_inner(id: &str, backdrop: Option<Hsla>, follow: bool, content: impl IntoElement, window: &mut Window, cx: &mut App) -> AnyElement {
 	let id = ElementId::Name(format!("glide:{id}").into());
-	let mv = cx.look().moves.glide;
+	let glide = cx.look().moves.glide;
 	let (height, measured) = window.with_element_namespace(id.clone(), |window| {
 		let measured = window.use_keyed_state("measured", cx, |_, _| None::<Pixels>);
-		let height = (*measured.read(cx)).map(|target| to("height", target, mv, Travel::Place, window, cx));
-		(height, measured)
+		// The height it was held at last frame while it followed. It goes on following until its
+		// content holds still, as it is measured a frame late, so a glide never starts from a
+		// height already left behind.
+		let followed = window.use_keyed_state("followed", cx, |_, _| None::<Pixels>);
+		let target = *measured.read(cx);
+		let follows = follow || followed.read(cx).is_some_and(|held| Some(held) != target);
+		followed.update(cx, |held, _| *held = target.filter(|_| follows));
+		// While it follows, the glide is held at the content's height, so it starts from there after.
+		let mv = if follows { Move::NONE } else { glide };
+		let height = target.map(|target| to("height", target, mv, Travel::Place, window, cx));
+		(height.filter(|_| !follows), measured)
 	});
 	// Neither part shrinks to the box, so the content is measured at its own height.
 	let inner = div().flex_none().on_children_prepainted(move |children, window, cx| {

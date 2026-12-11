@@ -54,15 +54,16 @@ fn home_teacher_question_card_waves_off_cleanly() {
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("home:teacher-gap")).is_none()).unwrap(), "waving off the teacher question card left it drawn");
 }
 
-/// Without deadlines, Home keeps the quiet Add a deadline control; asking the teacher from a
-/// no-folder space opens Activity and Read goes to Study.
+/// Without deadlines, Home keeps the quiet Add a deadline control; asking the teacher from the
+/// question card in a space's corner opens Activity and Read goes to Study.
 #[test]
 fn stay_and_watch_opens_activity_and_the_reply_is_read_on_ask() {
-	let (mut cx, window, frame) = open(1500., |_| views::no_deadlines(clock::now_ms()), Place::Home);
+	let (mut cx, window, _) = open(1500., |_| views::no_deadlines(clock::now_ms()), Place::Home);
 	settle(&mut cx, window);
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("home", "add-deadline")).is_some()).unwrap(), "Add a deadline key should be reachable on Home");
-	click_and_settle(&mut cx, window, ctl("nav", "space-spc_span"));
-	click_and_settle(&mut cx, window, ctl("progress", "change-path"));
+	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
+	settle(&mut cx, window);
+	click_and_settle(&mut cx, window, ctl("gap-notice", "update"));
 	assert!(cx.update(|cx| frame.read(cx).activity().is_open()), "Ask did not open Activity");
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("activity", "read")).is_none()).unwrap(), "the reply came at once");
 	cx.background_executor.advance_clock(Duration::from_millis(2500));

@@ -245,6 +245,8 @@ pub(crate) struct TypeScale {
 	pub(crate) ask: TypeRole,
 	/// Card & section titles (28 px light).
 	pub(crate) display: TypeRole,
+	/// A space page's large words (56 px light).
+	pub(crate) large: TypeRole,
 	/// Page title wide (64 px light).
 	pub(crate) page_title: TypeRole,
 	/// Page title narrow under 900 px (44 px light).
@@ -293,6 +295,10 @@ pub(crate) struct Sizes {
 	pub(crate) chip: Pixels,
 	/// A meter's height.
 	pub(crate) meter: Pixels,
+	/// The space page's lesson tile (80 px), and its words' room from its sides (22 px), which the
+	/// panel's rows keep too.
+	pub(crate) lesson_tile: Pixels,
+	pub(crate) lesson_side: Pixels,
 }
 
 impl Sizes {
@@ -320,6 +326,8 @@ pub(crate) struct Radii {
 	pub(crate) raised: Pixels,
 	/// A row of a list (12 px).
 	pub(crate) row: Pixels,
+	/// The space page's large parts: its lesson tile and the large words' key (15 px).
+	pub(crate) large: Pixels,
 }
 
 /// One value for each of the four widths.

@@ -120,7 +120,9 @@ impl PlaceSlot {
 	) {
 		let from = place_coord(&self.shown, open_spaces, from_space);
 		let to = place_coord(&next, open_spaces, to_space);
-		let way = way_between(&from, &to);
+		// From one space's page to another's the page holds still and only its words slide.
+		let space_pages = [&self.shown, &next].iter().all(|place| matches!(place, Place::Space { page: SpacePage::Progress, .. }));
+		let way = way_between(&from, &to).filter(|_| !space_pages);
 		let prev = std::mem::replace(&mut self.shown, next);
 		self.travel = way.and_then(|way| {
 			let outgoing = if shares_page_entity(&prev, &self.shown) {

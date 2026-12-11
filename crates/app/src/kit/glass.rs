@@ -202,15 +202,28 @@ pub(crate) fn over_words(glass: Glass) -> AnyElement {
 	.into_any_element()
 }
 
-/// A child drawn squeezed about its center, as CSS `transform: scale()` does: its layout, hit areas
-/// and the places its listeners see stay as laid out.
+/// A child drawn scaled about its center, as CSS `transform: scale()` does, or about its top left
+/// corner. It is laid out at its own size; the pointer finds its parts where they are drawn.
 pub(crate) struct Scaled {
 	child: AnyElement,
 	scale: f32,
+	from_corner: bool,
 }
 
+/// `child` squeezed about its center: a key held down.
 pub(crate) fn scaled(child: impl IntoElement, scale: f32) -> Scaled {
-	Scaled { child: child.into_any_element(), scale }
+	Scaled { child: child.into_any_element(), scale, from_corner: false }
+}
+
+/// `child` grown about its top left corner: a page drawn one size up.
+pub(crate) fn scaled_from_corner(child: impl IntoElement, scale: f32) -> Scaled {
+	Scaled { child: child.into_any_element(), scale, from_corner: true }
+}
+
+impl Scaled {
+	fn transform(&self, bounds: Bounds<Pixels>) -> PaintTransform {
+		PaintTransform::about(self.scale, if self.from_corner { bounds.origin } else { bounds.center() })
+	}
 }
 
 impl Element for Scaled {
@@ -231,23 +244,21 @@ impl Element for Scaled {
 	}
 
 	fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) {
-		let child = &mut self.child;
 		if self.scale == 1. {
-			child.prepaint(window, cx);
+			self.child.prepaint(window, cx);
 			return;
 		}
-		let transform = PaintTransform::about(self.scale, bounds.center());
-		window.with_paint_transform(transform, |window| child.prepaint(window, cx));
+		let transform = self.transform(bounds);
+		window.with_paint_transform(transform, |window| self.child.prepaint(window, cx));
 	}
 
 	fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), _: &mut (), window: &mut Window, cx: &mut App) {
-		let child = &mut self.child;
 		if self.scale == 1. {
-			child.paint(window, cx);
+			self.child.paint(window, cx);
 			return;
 		}
-		let transform = PaintTransform::about(self.scale, bounds.center());
-		window.with_paint_transform(transform, |window| child.paint(window, cx));
+		let transform = self.transform(bounds);
+		window.with_paint_transform(transform, |window| self.child.paint(window, cx));
 	}
 }
 

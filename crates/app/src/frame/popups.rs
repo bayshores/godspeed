@@ -352,10 +352,10 @@ impl Frame {
 
 	pub(super) fn notices_drawn(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
 		let max_w = (window.viewport_size().width - px(32.)).max(px(200.)).min(px(560.));
-		let mut above = self.first_run_corner_cards(max_w, cx);
-		above.extend(self.corner_cards_drawn(window, cx));
+		let mut cards = self.first_run_corner_cards(max_w, cx);
+		cards.extend(self.corner_cards_drawn(window, cx));
 		let frame = cx.entity();
-		self.notices.draw_with_above(above, move |id, cx| frame.update(cx, |frame, cx| frame.dismiss_notice(id, cx)), window, cx)
+		self.notices.draw_with_cards(cards, move |id, cx| frame.update(cx, |frame, cx| frame.dismiss_notice(id, cx)), window, cx)
 	}
 
 	/// Whether Search lessons is currently open (not closing), for the self-test.

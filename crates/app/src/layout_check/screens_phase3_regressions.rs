@@ -199,12 +199,9 @@ fn switching_spaces_clears_find_chats_input_and_whitespace_shows_clear_button() 
 	);
 	settle(&mut cx, window);
 	let progress = cx.update(|cx| frame.read(cx).progress().clone());
-	cx.update_window(window, |_, window, cx| {
-		let input = progress.read(cx).chat_filter.clone();
-		input.update(cx, |field, cx| field.focus(window, cx));
-		window.input("bayes", cx);
-	})
-	.unwrap();
+	// Find opens the Chats and files sheet with its Find field focused.
+	click_and_settle(&mut cx, window, ctl("head", "find"));
+	cx.update_window(window, |_, window, cx| window.input("bayes", cx)).unwrap();
 	settle(&mut cx, window);
 	assert_eq!(cx.update(|cx| progress.read(cx).chat_filter.read(cx).value().to_string()), "bayes");
 
@@ -215,15 +212,11 @@ fn switching_spaces_clears_find_chats_input_and_whitespace_shows_clear_button() 
 	assert_eq!(cx.update(|cx| progress.read(cx).chat_filter_query.clone()), "");
 
 	// Whitespace-only query must still show Clear × so the learner can reset it.
-	cx.update_window(window, |_, window, cx| {
-		let input = progress.read(cx).chat_filter.clone();
-		input.update(cx, |field, cx| field.focus(window, cx));
-		window.input("   ", cx);
-	})
-	.unwrap();
+	click_and_settle(&mut cx, window, ctl("head", "find"));
+	cx.update_window(window, |_, window, cx| window.input("   ", cx)).unwrap();
 	settle(&mut cx, window);
-	assert!(shows(&mut cx, window, ctl("ow-files", "chat-filter-clear")), "whitespace-only Find chats query must show Clear button");
-	click_and_settle(&mut cx, window, ctl("ow-files", "chat-filter-clear"));
+	assert!(shows(&mut cx, window, ctl("progress", "chat-filter-clear")), "whitespace-only Find query must show Clear button");
+	click_and_settle(&mut cx, window, ctl("progress", "chat-filter-clear"));
 	assert_eq!(cx.update(|cx| progress.read(cx).chat_filter.read(cx).value().to_string()), "");
 }
 
@@ -335,7 +328,7 @@ fn inline_quick_check_keeps_single_bright_key_on_home_and_space() {
 	settle(&mut cx, window);
 	assert!(has_ancestor(&mut cx, window, ctl("study", "ask"), "plate"), "composer Send must stay quiet while Quick check is open");
 
-	// 2. Space overview: Continue hero + Send must BOTH quiet while graded Quick check shows Next/Done.
+	// 2. A space's page: the lesson tile + Send must BOTH quiet while graded Quick check shows Next/Done.
 	let (mut cx2, window2, frame2) = open_in(
 		size(px(1440.), px(900.)),
 		|_| one_window_snapshot(now, 4, false, false),
@@ -347,8 +340,8 @@ fn inline_quick_check_keeps_single_bright_key_on_home_and_space() {
 	settle(&mut cx2, window2);
 	click_and_settle(&mut cx2, window2, ctl("study", "quick-choice-0"));
 	assert!(shows(&mut cx2, window2, ctl("study", "quick-next")), "graded Quick check should show Next/Done key");
-	let space_quiet = button_lift(&mut cx2, window2, ctl("progress", "continue"), "space-cont-quiet");
-	assert!(space_quiet + 6 < bright, "Space Continue hero must quiet while Quick check is open (lit {bright}, now {space_quiet})");
+	let space_quiet = button_lift(&mut cx2, window2, ctl("progress", "lesson"), "space-lesson-quiet");
+	assert!(space_quiet + 6 < bright, "the space's lesson tile must quiet while Quick check is open (lit {bright}, now {space_quiet})");
 	cx2.update_window(window2, |_, window, cx| {
 		let input = ask2.read(cx).writing().read(cx).input().clone();
 		input.update(cx, |f, cx| f.focus(window, cx));

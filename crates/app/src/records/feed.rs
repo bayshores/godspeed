@@ -91,8 +91,8 @@ impl Snapshot {
 		self.teacher.ready().cloned().unwrap_or_else(|| DEFAULT_TEACHER_NAME.into())
 	}
 
-	/// True when `space_id` has a linked folder or any study files (showing the 3-column Files
-	/// workspace instead of the centered folderless Path view).
+	/// True when `space_id` has a linked folder or any study files; the bar offers to add a folder only
+	/// to a space with neither.
 	pub(crate) fn space_has_folder_or_files(&self, space_id: &SharedString) -> bool {
 		let has_space_files = self
 			.spaces
@@ -161,6 +161,18 @@ impl Feed {
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn fixed(data: Snapshot) -> Feed {
 		Feed::holding(None, data, Task::ready(()))
+	}
+
+	/// Changes what a fixed feed holds, as a reread of the records would, so every page built from
+	/// them is built again.
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn change(&mut self, change: impl FnOnce(&mut Snapshot), cx: &mut Context<Self>) {
+		change(&mut self.data);
+		let versions = &mut self.versions;
+		for version in [&mut versions.spaces, &mut versions.deadlines, &mut versions.progress, &mut versions.lessons, &mut versions.teacher] {
+			bump(version);
+		}
+		cx.notify();
 	}
 
 	fn holding(app: Option<Arc<gs_services::App>>, data: Snapshot, changes: Task<()>) -> Feed {

@@ -8,6 +8,7 @@ pub(crate) mod moment;
 pub(crate) mod spring;
 pub(crate) mod swap;
 pub(crate) mod travel;
+pub(crate) mod words;
 
 use std::time::Duration;
 

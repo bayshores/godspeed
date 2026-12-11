@@ -13,6 +13,16 @@ pub(crate) struct Spring {
 /// quarter second. The top bar's lit glass glides on it and its tiles travel on it.
 pub(crate) const ZEN: Spring = Spring { response: 0.30, damping: 1. };
 
+impl Spring {
+	/// How far a move from rest has come `elapsed` seconds after it began, 0 to 1, for a move that
+	/// starts on a moment rather than a target. Every spring the app uses settles without
+	/// overshoot (`damping` 1), whose way has this closed form.
+	pub(crate) fn share(self, elapsed: f64) -> f64 {
+		let x = std::f64::consts::TAU / self.response * elapsed.max(0.);
+		1. - (1. + x) * (-x).exp()
+	}
+}
+
 /// The longest step a spring takes at once, for a steady integration at any frame rate.
 const STEP: f64 = 1. / 1000.;
 /// After this long any spring the app uses has arrived, so a later frame finds it at rest.
@@ -117,6 +127,17 @@ mod tests {
 		// Half way in about 80 ms and nine tenths in about 186 ms, as the lab's Zen spring.
 		let at = |s: f64| values[(s / FRAME).round() as usize - 1];
 		assert!((at(0.08) - 50.).abs() < 3. && (at(0.186) - 90.).abs() < 3., "{} {}", at(0.08), at(0.186));
+	}
+
+	#[test]
+	fn a_move_from_a_moment_follows_the_same_way_as_a_channel() {
+		let mut c = Channel::at(0., 0.0001, 0.);
+		c.to(1., Some(ZEN), 0.);
+		for (i, value) in play(&mut c, 0., 0.5).into_iter().enumerate() {
+			let at = (i + 1) as f64 * FRAME;
+			// The channel steps frame by frame, so the two part by under a hundredth on the way.
+			assert!((ZEN.share(at) - value).abs() < 1e-2, "{at}: {} {value}", ZEN.share(at));
+		}
 	}
 
 	#[test]

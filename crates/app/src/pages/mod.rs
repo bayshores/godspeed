@@ -40,6 +40,7 @@ mod mock_actions;
 pub(crate) mod onboarding;
 pub(crate) mod progress;
 mod progress_parts;
+mod space_page;
 pub(crate) mod settings;
 pub(crate) mod settings_instructions;
 pub(crate) mod settings_plugins;

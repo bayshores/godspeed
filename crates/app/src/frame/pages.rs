@@ -276,7 +276,7 @@ pub(super) struct Changes {
 type OverviewFeed = (u64, u64, u64, u64);
 type SpaceTeacherFeed = (u64, u64);
 type HomeExtraKey = (u64, u64, u64, u64, bool, bool);
-type ProgressExtraKey = (u64, u64, u64, u64, u64, u64, u64);
+type ProgressExtraKey = (u64, u64, u64, u64, u64, u64);
 type HomeKey = (OverviewFeed, u64, i64, u64, HomeExtraKey);
 type ProgressKey = (OverviewFeed, u64, i64, SharedString, ProgressExtraKey);
 type LessonKey = (SpaceTeacherFeed, u64, u64, Option<SharedString>, bool, Option<i32>);

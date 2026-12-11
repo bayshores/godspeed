@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, Bounds, ElementId, HeadlessAppContext, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, NavigationDirection, Pixels, PlatformInput, ScrollDelta, Window, point, px};
+use gpui_kit::{AnyWindowHandle, Bounds, ElementId, HeadlessAppContext, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, Pixels, PlatformInput, ScrollDelta, Window, point, px};
 use gs_base::clock;
 
 use super::rules;
@@ -98,10 +98,24 @@ pub(super) fn every_key_clears_the_corner(cx: &mut HeadlessAppContext, window: A
 	}
 }
 
-/// Clicks `control` once its region has scrolled it into sight.
+/// Clicks `control` once its region has scrolled it into sight, where it is drawn.
 pub(super) fn click_in_sight(cx: &mut HeadlessAppContext, window: AnyWindowHandle, control: ElementId) {
 	scroll_to(cx, window, &control);
-	cx.update_window(window, |_, window, cx| window.click(control, cx)).unwrap();
+	cx.update_window(window, |_, window, cx| match sized_up(window, &control).map(|drawn| drawn.center()) {
+		Some(position) => {
+			window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position, ..Default::default() }), cx);
+			window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position, click_count: 1, ..Default::default() }), cx);
+			window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position, click_count: 1, ..Default::default() }), cx);
+		}
+		None => window.click(control, cx),
+	})
+	.unwrap();
+}
+
+/// Where `control` is drawn when it is among a space page's parts drawn one size up about their
+/// corner: a test sees an element where it was laid out, before the size up.
+pub(super) fn sized_up(window: &Window, control: &ElementId) -> Option<Bounds<Pixels>> {
+	rules::SizedUp::of(&window.elements())?.drawn(&window.try_find(control.clone())?)
 }
 
 /// Walks every step in a window `width` wide.
@@ -261,6 +275,6 @@ fn a_press_anywhere_on_the_strip_opens_and_closes_activity() {
 }
 
 /// Where the region `name` lies, when it is drawn.
-fn region_bounds(window: &Window, name: &str) -> Option<Bounds<Pixels>> {
+pub(super) fn region_bounds(window: &Window, name: &str) -> Option<Bounds<Pixels>> {
 	window.elements().into_iter().find(|element| element.path().last().is_some_and(|id| rules::is_region(id, name))).map(|found| found.bounds())
 }

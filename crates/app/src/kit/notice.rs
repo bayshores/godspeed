@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, SharedString, Task, TestSupportExt as _, Window, anchored, deferred, div, point, px};
+use gpui_kit::{AnyElement, App, Hsla, SharedString, Task, TestSupportExt as _, Window, anchored, deferred, div, point, px};
 
 use super::corner_room;
 use super::keys;
@@ -19,6 +19,7 @@ use super::popup::OnAction;
 use super::reg;
 use super::words::{Role, Words};
 use crate::look::ActiveLook as _;
+use crate::look::tokens::Tokens;
 use crate::motion::Travel;
 use crate::motion::moment::Moment;
 
@@ -94,29 +95,24 @@ impl NoticeStack {
 		self.entries.retain(|entry| !entry.leaving.is_some_and(|leaving| leaving.at(leave, Duration::ZERO, Travel::Tone, window, cx) >= 1.));
 	}
 
-	/// Draws any persistent corner cards (`above`) stacked directly over the auto-dismissing notice
-	/// stack at the window's foot, or nothing while both are empty.
-	pub(crate) fn draw_with_above(&mut self, above: Vec<AnyElement>, dismiss: impl Fn(u64, &mut App) + 'static, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+	/// Draws the notices that leave by themselves stacked over the corner cards that stay (`cards`) at
+	/// the window's foot, or nothing while both are empty. The cards never move for a notice, and the
+	/// room a page keeps under them measures the cards only.
+	pub(crate) fn draw_with_cards(&mut self, cards: Vec<AnyElement>, dismiss: impl Fn(u64, &mut App) + 'static, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 		self.prune(window, cx);
-		if above.is_empty() {
+		if cards.is_empty() {
 			corner_room::clear(window, cx);
 		}
-		if above.is_empty() && self.entries.is_empty() {
+		if cards.is_empty() && self.entries.is_empty() {
 			return None;
 		}
 		let dismiss: OnDismiss = Rc::new(dismiss);
 		let room = window.viewport_size();
 		let max_w = (room.width - px(MARGIN * 2.)).max(px(200.)).min(px(560.));
 		let rows: Vec<AnyElement> = self.entries.iter().map(|entry| draw_entry(entry, max_w, &dismiss, window, cx)).collect();
-		let has_corner = !above.is_empty();
-		let mut slot = v_flex().id(reg("corner-slot")).items_center().gap(px(8.)).children(above);
-		if has_corner {
-			slot = slot.relative().child(corner_room::measure(px(MARGIN)));
-		}
-		if !rows.is_empty() {
-			let stack = v_flex().id(reg("notices")).items_center().gap(px(8.)).children(rows);
-			slot = slot.child(stack.test_support());
-		}
+		let stack = (!rows.is_empty()).then(|| v_flex().id(reg("notices")).items_center().gap(px(8.)).children(rows).test_support());
+		let cards = (!cards.is_empty()).then(|| v_flex().id(reg("corner-cards")).relative().items_center().gap(px(8.)).children(cards).child(corner_room::measure(px(MARGIN))).test_support());
+		let slot = v_flex().id(reg("corner-slot")).items_center().gap(px(8.)).children(stack).children(cards);
 		let strip_w = cx.look().tokens.size.strip_w;
 		let host = div()
 			.w(room.width)
@@ -132,6 +128,12 @@ impl NoticeStack {
 	}
 }
 
+/// A notice's words: an error's red made only as light as the menu's glass needs for its floor, as a
+/// menu's danger row's, so it reads on every background, wash and dark layer.
+pub(crate) fn words_color(error: bool, tokens: &Tokens) -> Hsla {
+	if error { tokens.panel_ink(tokens.status.wrong, tokens.menu.fill, tokens.menu.row_hover) } else { tokens.bar.ink }
+}
+
 fn draw_entry(entry: &Entry, max_w: gpui_kit::Pixels, dismiss: &OnDismiss, window: &mut Window, cx: &mut App) -> AnyElement {
 	let pop = cx.look().moves.pop;
 	let came = entry.shown.at(pop.enter, Duration::ZERO, Travel::Tone, window, cx);
@@ -143,7 +145,7 @@ fn draw_entry(entry: &Entry, max_w: gpui_kit::Pixels, dismiss: &OnDismiss, windo
 	let tokens = &cx.look().tokens;
 	let look = &tokens.notice;
 	let id = entry.id;
-	let word_color = if entry.error { tokens.status.wrong } else { tokens.bar.ink };
+	let word_color = words_color(entry.error, tokens);
 	let mark = entry.space_color.map(|color| square(color, cx).size(look.square));
 	let words = div().flex_shrink_1().min_w_0().child(Words::new(entry.words.clone(), Role::Body, word_color).named("notice", &format!("words-{id}")).wraps());
 	let undo = entry.undo.clone().map(|act| {

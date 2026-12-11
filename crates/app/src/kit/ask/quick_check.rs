@@ -40,7 +40,6 @@ pub(crate) fn quick_check_card(model: &AskModel, cx: &App) -> Option<AnyElement>
 	let tokens = &cx.look().tokens;
 	let ask_close = model.ask.clone();
 	let close = keys::quiet(PAGE, "quick-close", "Close", cx)
-		.small()
 		.disabled(busy)
 		.on_click(move |_, _, cx| ask_close.update(cx, AskPage::close_quick_check));
 
@@ -216,10 +215,8 @@ fn quick_check_foot(model: &AskModel, pos: usize, total: usize, multi: bool, cx:
 		let ask_skip = model.ask.clone();
 		let ask_idk = model.ask.clone();
 		let skip = keys::quiet(PAGE, "quick-skip", "Skip", cx)
-			.small()
 			.on_click(move |_, _, cx| ask_skip.update(cx, AskPage::advance_quick_check));
 		let idk = keys::quiet(PAGE, "quick-idk", "I don't know", cx)
-			.small()
 			.on_click(move |_, _, cx| ask_idk.update(cx, |p, cx| p.submit_quick_answer(true, cx)));
 		let check = multi.then(|| {
 			let ask_sub = model.ask.clone();

@@ -16,7 +16,7 @@
 //!   `×` and error text, `space_check` `Run check` against `Skip` in Coral and outside a space, floating menu danger
 //!   rows) stay readable over the pop-up's glass and disabled actions never hover.
 //! - Space Files `filter-clear` `×`, unspaced Mock active pill, `segmented` (`choice:mock-language`),
-//!   Settings highlight rows, the `featured-deadline` banner, Graph `topic-tab` rounded corners,
+//!   Settings highlight rows, the space page's `nearest` deadline row, Graph `topic-tab` rounded corners,
 //!   a row key's quiet ink, primary/danger/unspaced row keys, Onboarding step badges, Plan
 //!   approval checkboxes, and Lesson verdict chips all meet contrast and geometry rules.
 //!
@@ -819,40 +819,24 @@ fn check_space_check_offer_buttons() {
 
 fn check_filter_clear() {
 	let now = clock::now_ms();
-	let (mut cx, window, frame) = open_in(
+	let (mut cx, window, _) = open_in(
 		size(px(1440.), px(HEIGHT)),
 		move |_| coral_files_snapshot(now),
 		Place::Space { id: "spc_prob".into(), page: SpacePage::Progress },
 	);
+	// Find opens the Chats and files sheet with its Find field.
 	click_and_settle(&mut cx, window, ctl("head", "find"));
 	cx.update_window(window, |_, window, cx| window.input("Bayes", cx)).unwrap();
 	settle(&mut cx, window);
 	unhover(&mut cx, window);
 
-	// 1. Find chats filter clear × hover lift.
-	let chat_clear_b = bounds_of(&mut cx, window, ctl("ow-files", "chat-filter-clear"));
-	let chat_rest_pic = headless::picture(&mut cx, window, "hover-chat-filter-clear-rest");
-	hover_at(&mut cx, window, chat_clear_b.center());
-	let chat_hover_pic = headless::picture(&mut cx, window, "hover-chat-filter-clear-hover");
-	let chat_delta = max_channel_diff(bg_pixel(&chat_rest_pic, chat_clear_b), bg_pixel(&chat_hover_pic, chat_clear_b));
-	assert!(chat_delta >= 12, "chat-filter-clear × hover was invisible (delta={chat_delta})");
-
-	// 2. Files filter clear × hover lift.
-	cx.update_window(window, |_, window, cx| {
-		let prog = frame.read(cx).progress().clone();
-		prog.update(cx, |p, cx| p.open_files_filter(window, cx));
-	})
-	.unwrap();
-	settle(&mut cx, window);
-	unhover(&mut cx, window);
-
-	let clear_b = bounds_of(&mut cx, window, ctl("ow-files", "filter-clear"));
-	let well_b = bounds_of(&mut cx, window, reg("ow-files:filter"));
+	let clear_b = bounds_of(&mut cx, window, ctl("progress", "chat-filter-clear"));
+	let well_b = bounds_of(&mut cx, window, reg("progress:find"));
 	let rest_pic = headless::picture(&mut cx, window, "hover-filter-clear-rest");
 	hover_at(&mut cx, window, clear_b.center());
 	let hover_pic = headless::picture(&mut cx, window, "hover-filter-clear-hover");
 	let delta = max_channel_diff(bg_pixel(&rest_pic, clear_b), bg_pixel(&hover_pic, clear_b));
-	assert!(delta >= 12, "filter-clear × hover was invisible (delta={delta})");
+	assert!(delta >= 12, "the sheet's Find clear × hover was invisible (delta={delta})");
 	save_shot(&hover_pic, "15-filter-clear-hover", Some(Bounds::new(point(well_b.left() - px(12.), well_b.top() - px(12.)), size(well_b.size.width + px(24.), well_b.size.height + px(24.)))));
 }
 
@@ -1072,7 +1056,7 @@ fn check_settings_highlight_row() {
 	release_at(&mut cx, window, row_b.center());
 }
 
-fn check_featured_deadline_and_uncut_row() {
+fn check_nearest_deadline_and_uncut_row() {
 	let now = clock::now_ms();
 	let (mut cx, window, _) = open_in(
 		size(px(1440.), px(HEIGHT)),
@@ -1081,24 +1065,35 @@ fn check_featured_deadline_and_uncut_row() {
 	);
 	unhover(&mut cx, window);
 
-	let well_b = bounds_of(&mut cx, window, ctl("progress", "featured-deadline"));
-	let title_b = bounds_of(&mut cx, window, ElementId::Name("txt:progress:feat-dl-title".into()));
-	let due_b = bounds_of(&mut cx, window, ElementId::Name("txt:progress:feat-dl-due".into()));
-	let rest_pic = headless::picture(&mut cx, window, "hover-featured-deadline-rest");
-	let well_rest = bg_pixel(&rest_pic, well_b);
-	assert_rendered_fg(&rest_pic, title_b, well_rest, 0.0, PANEL_WORDS_FLOOR, "Featured-deadline title rest");
-	assert_rendered_fg(&rest_pic, due_b, well_rest, 0.0, PANEL_WORDS_FLOOR, "Featured-deadline due rest");
+	// The nearest deadline's large words sit straight on the fog, and on a lit tile under the pointer.
+	let row_b = bounds_of(&mut cx, window, ctl("progress", "nearest"));
+	let title_b = bounds_of(&mut cx, window, ElementId::Name("cut:progress:nearest-title".into()));
+	let rest_pic = headless::picture(&mut cx, window, "hover-nearest-deadline-rest");
+	let row_rest = bg_pixel(&rest_pic, row_b);
+	assert_rendered_fg(&rest_pic, title_b, row_rest, 0.0, WORDS_FLOOR, "the nearest deadline at rest");
 
-	hover_at(&mut cx, window, well_b.center());
-	let hover_pic = headless::picture(&mut cx, window, "hover-featured-deadline-hover");
-	let well_hover = bg_pixel(&hover_pic, well_b);
-	assert!(max_channel_diff(well_rest, well_hover) >= 6, "Featured-deadline well hover was invisible");
-	assert_rendered_fg(&hover_pic, title_b, well_hover, 0.0, PANEL_WORDS_FLOOR, "Featured-deadline title hover");
-	assert_rendered_fg(&hover_pic, due_b, well_hover, 0.0, PANEL_WORDS_FLOOR, "Featured-deadline due hover");
-	let crop = Bounds::new(point((well_b.left() - px(20.)).max(px(0.)), (well_b.top() - px(20.)).max(px(0.))), size(well_b.size.width + px(40.), well_b.size.height + px(40.)));
-	save_shot(&hover_pic, "22-featured-deadline-hover", Some(crop));
+	hover_at(&mut cx, window, row_b.center());
+	let hover_pic = headless::picture(&mut cx, window, "hover-nearest-deadline-hover");
+	let row_hover = bg_pixel(&hover_pic, row_b);
+	assert!(max_channel_diff(row_rest, row_hover) >= 6, "the nearest deadline's row did not lift under the pointer");
+	assert_rendered_fg(&hover_pic, title_b, row_hover, 0.0, WORDS_FLOOR, "the nearest deadline under the pointer");
+	let crop = Bounds::new(point((row_b.left() - px(20.)).max(px(0.)), (row_b.top() - px(20.)).max(px(0.))), size(row_b.size.width + px(40.), row_b.size.height + px(40.)));
+	save_shot(&hover_pic, "22-nearest-deadline-hover", Some(crop));
 
-	// Hover uncut left-rail chat row for 2 s: must NOT render a redundant tooltip.
+	// The lesson tile is brighter glass on the space's panel: at rest it keeps the panel floor, and
+	// under the pointer, like any lit tile, the lit tile's floor.
+	let tile_b = bounds_of(&mut cx, window, ctl("progress", "lesson"));
+	let name_b = bounds_of(&mut cx, window, ElementId::Name("cut:progress:lesson-name".into()));
+	unhover(&mut cx, window);
+	let rest_pic = headless::picture(&mut cx, window, "hover-lesson-tile-rest");
+	assert_rendered_fg(&rest_pic, name_b, bg_pixel(&rest_pic, tile_b), 0.0, PANEL_WORDS_FLOOR, "the lesson tile at rest");
+	hover_at(&mut cx, window, tile_b.center());
+	let hover_pic = headless::picture(&mut cx, window, "hover-lesson-tile-hover");
+	assert!(max_channel_diff(bg_pixel(&rest_pic, tile_b), bg_pixel(&hover_pic, tile_b)) >= 6, "the lesson tile did not lift under the pointer");
+	assert_rendered_fg(&hover_pic, name_b, bg_pixel(&hover_pic, tile_b), 0.0, WORDS_FLOOR, "the lesson tile under the pointer");
+
+	// Hover an uncut chat row in the Chats and files sheet for 2 s: it must NOT show a redundant tooltip.
+	click_and_settle(&mut cx, window, ctl("progress", "chats-and-files"));
 	let row_b = bounds_of(&mut cx, window, ctl("ow-files", "chat-chat_cond"));
 	hover_at(&mut cx, window, row_b.center());
 	cx.background_executor.advance_clock(Duration::from_secs(2));
@@ -1109,7 +1104,7 @@ fn check_featured_deadline_and_uncut_row() {
 			window.try_find(ElementId::Name("cut-tip:card".into())).is_some() || window.try_find(ElementId::Name("bar-tip:card".into())).is_some()
 		})
 		.unwrap();
-	assert!(!any_tip, "uncut left-rail chat row unexpectedly rendered a tooltip");
+	assert!(!any_tip, "an uncut chat row in the sheet unexpectedly rendered a tooltip");
 }
 
 fn check_graph_topic_tab_no_corner_bleed() {
@@ -1149,7 +1144,7 @@ fn check_graph_topic_tab_no_corner_bleed() {
 #[test]
 fn settings_highlight_banner_topic_tab_and_uncut_row_tips_hold() {
 	check_settings_highlight_row();
-	check_featured_deadline_and_uncut_row();
+	check_nearest_deadline_and_uncut_row();
 	check_graph_topic_tab_no_corner_bleed();
 }
 
@@ -1218,10 +1213,18 @@ fn words_on_a_glass_panel_keep_the_panel_floor() {
 
 	let (mut cx, window, _) = open_in(size(px(1500.), px(HEIGHT)), move |_| views::with_data(now), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	unhover(&mut cx, window);
-	let sheet = bounds_of(&mut cx, window, reg("progress:sheet"));
-	let words = bounds_of(&mut cx, window, ElementId::Name("txt:progress:headline".into()));
+	let panel = bounds_of(&mut cx, window, reg("progress:panel"));
+	let words = bounds_of(&mut cx, window, ElementId::Name("txt:progress:chats-and-files".into()));
+	let pic = headless::picture(&mut cx, window, "panel-words-space-panel");
+	assert_rendered_fg(&pic, words, sample_pixel(&pic, panel.left() + px(4.), words.center().y), 0.0, PANEL_WORDS_FLOOR, "the Chats and files row on the space's panel");
+	click_and_settle(&mut cx, window, ctl("progress", "chats-and-files"));
+	unhover(&mut cx, window);
+	let sheet = bounds_of(&mut cx, window, reg("chats-files:sheet"));
+	let words = bounds_of(&mut cx, window, ElementId::Name("txt:chats-files:name".into()));
 	let pic = headless::picture(&mut cx, window, "panel-words-sheet");
-	assert_rendered_fg(&pic, words, sample_pixel(&pic, sheet.left() + px(4.), words.center().y), 0.0, PANEL_WORDS_FLOOR, "a sheet's headline");
+	assert_rendered_fg(&pic, words, sample_pixel(&pic, sheet.left() + px(4.), words.center().y), 0.0, PANEL_WORDS_FLOOR, "the Chats and files sheet's name");
+	cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
+	settle(&mut cx, window);
 
 	click_and_settle(&mut cx, window, ctl("nav", "app"));
 	unhover(&mut cx, window);

@@ -1,0 +1,103 @@
+//! A space's page: its large words at the left and one glass panel at the right, or both in one
+//! column under 1200 wide. A change of layout travels on the Zen spring; a very wide window draws
+//! the page one size up. Where the parts sit comes from `derive::space_page`; the words and the
+//! panel are drawn by `words` and `panel`.
+
+mod panel;
+mod words;
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gpui_kit::base::ElementExt as _;
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, App, Bounds, Pixels, ScrollHandle, SharedString, Size, TestSupportExt as _, Window, div, px};
+
+pub(crate) use self::panel::Panel;
+use crate::derive::space_page::{Layout, SpaceWords, layout, size_up};
+use crate::kit::glass::scaled_from_corner;
+use crate::kit::reg_fills;
+use crate::kit::writing_row::OnPress;
+use crate::motion::words::Layer;
+
+pub(crate) const PAGE: &str = "progress";
+/// A chevron at the end of a tile or a row.
+const CHEVRON: f32 = 16.;
+
+/// What pressing a deadline does, given its id.
+pub(crate) type OnDeadline = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
+
+/// The two parts' heights as last laid out, at one size: the words', the panel's without its parts
+/// that come and go with a switch (which the panel gives each frame), and how much of the words' is
+/// the teacher's note unfolded below its line.
+pub(crate) type Measured = Rc<Cell<(f32, f32, f32)>>;
+
+pub(crate) struct SpacePage<'a> {
+	/// The room under the top bar.
+	pub(crate) room: Size<Pixels>,
+	/// The words now, with the words they replace while a tab switch slides them.
+	pub(crate) words: Vec<Layer<Rc<SpaceWords>>>,
+	/// From side by side (0) to one column (1).
+	pub(crate) stacked: f32,
+	pub(crate) measured: &'a Measured,
+	pub(crate) scroll: &'a ScrollHandle,
+	pub(crate) keys: WordKeys,
+	pub(crate) panel: Panel,
+}
+
+/// What the keys among the large words do.
+pub(crate) struct WordKeys {
+	pub(crate) on_deadline: OnDeadline,
+	pub(crate) on_add_deadline: OnPress,
+	pub(crate) on_add_files: OnPress,
+	/// Whether every deadline shows, and what folds or unfolds them.
+	pub(crate) all_deadlines: (bool, OnPress),
+	/// Whether the teacher's note shows whole, and what folds or unfolds it.
+	pub(crate) whole_note: (bool, OnPress),
+}
+
+pub(crate) fn space_page(page: SpacePage<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
+	let (w, page_h) = (f32::from(page.room.width), f32::from(page.room.height));
+	let (words_h, panel_rest, hang) = page.measured.get();
+	let (panel, moving) = panel::panel(page.panel, page.words.clone(), window, cx);
+	let panel_h = panel_rest + moving;
+	// An unfolding note grows the page no size, so nothing above it moves.
+	let up = size_up(w, page_h, (words_h - hang).max(panel_h));
+	let at: Layout = layout(w / up, page_h / up, (words_h, panel_h, hang), page.stacked);
+
+	// The note's row measures how far it hangs below its line this frame, before the words do.
+	let hanging = Rc::new(Cell::new(0.));
+	let words = words::words(page.words, at.words.w, page.keys, &hanging, window, cx);
+	let measured = page.measured.clone();
+	let keep = move |which: usize| {
+		let (measured, hanging) = (measured.clone(), hanging.clone());
+		move |bounds: Bounds<Pixels>, window: &mut Window, _: &mut App| {
+			let (mut words_h, mut panel_rest, mut hang) = measured.get();
+			if which == 0 {
+				(words_h, hang) = (f32::from(bounds.size.height), hanging.get());
+			} else {
+				panel_rest = f32::from(bounds.size.height) - moving;
+			}
+			if measured.replace((words_h, panel_rest, hang)) != (words_h, panel_rest, hang) {
+				crate::motion::redraw_next_frame(window);
+			}
+		}
+	};
+	let place = |x: f32, y: f32, w: f32| div().absolute().left(px(x)).top(px(y)).w(px(w));
+	let parts = div()
+		.id(reg_fills(&format!("{PAGE}:parts"), "The large words and the panel are placed in it at their layout's spots"))
+		.relative()
+		.w(px(w / up))
+		.h(px(at.height))
+		.child(place(at.words.x - words::ROW_SIDE, at.words.y, at.words.w + words::ROW_SIDE).child(words).on_prepaint(keep(0)))
+		.child(place(at.panel.x, at.panel.y, at.panel.w).child(panel).on_prepaint(keep(1)))
+		.test_support();
+	div()
+		.id(reg_fills(&format!("scroll:{PAGE}"), "The space page fills the room beside any open file, its parts placed in it"))
+		.size_full()
+		.overflow_y_scroll()
+		.track_scroll(page.scroll)
+		.child(scaled_from_corner(parts, up))
+		.test_support()
+		.into_any_element()
+}

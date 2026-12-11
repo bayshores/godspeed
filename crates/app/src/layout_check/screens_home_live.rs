@@ -145,7 +145,8 @@ pub(super) fn home_live_screens_pass_layout_at_all_four_widths() {
 		}
 	}
 
-	// 3. Dedicated Gap corner card slot stacked directly above NoticeStack on Plugin tab.
+	// 3. The notices stack directly above the Gap corner card on a Plugin tab, and the card stays where
+	// it stood before the notice came.
 	for (width, class) in WIDTHS {
 		let (mut cx, window, frame) = open_in(
 			size(px(width), px(HEIGHT)),
@@ -153,6 +154,7 @@ pub(super) fn home_live_screens_pass_layout_at_all_four_widths() {
 			Place::Plugin { space: "spc_lin".into(), plugin: "probe".into() },
 		);
 		settle(&mut cx, window);
+		let gap_before = cx.update_window(window, |_, window, _| window.find(reg("gap-notice")).bounds()).unwrap();
 		let undo: crate::kit::popup::OnAction = Rc::new(|_, _| {});
 		cx.update(|cx| {
 			frame.update(cx, |frame, cx| {
@@ -161,18 +163,15 @@ pub(super) fn home_live_screens_pass_layout_at_all_four_widths() {
 		});
 		settle(&mut cx, window);
 		assert!(shows(&mut cx, window, reg("gap-notice")), "Gap corner card missing on Space at {width}");
-		assert!(shows(&mut cx, window, reg("notices")), "NoticeStack missing below Gap card at {width}");
-		let (gap_bottom, notices_top) = cx
-			.update_window(window, |_, window, _| {
-				(window.find(reg("gap-notice")).bounds().bottom(), window.find(reg("notices")).bounds().top())
-			})
-			.unwrap();
-		assert!(gap_bottom < notices_top, "Gap corner card must sit strictly above NoticeStack at {width}");
+		assert!(shows(&mut cx, window, reg("notices")), "NoticeStack missing above the Gap card at {width}");
+		let (gap, notices) = cx.update_window(window, |_, window, _| (window.find(reg("gap-notice")).bounds(), window.find(reg("notices")).bounds())).unwrap();
+		assert!(notices.bottom() < gap.top(), "NoticeStack must sit strictly above the Gap corner card at {width}");
+		assert_eq!(gap, gap_before, "the Gap corner card moved for a notice at {width}");
 		let mut breaches = check_frame_rules(&mut cx, window, class, false);
 		breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
-		assert!(breaches.is_empty(), "Gap corner card above NoticeStack at {width}:\n{}", breaches.join("\n"));
+		assert!(breaches.is_empty(), "NoticeStack above the Gap corner card at {width}:\n{}", breaches.join("\n"));
 		if (width - 1500.).abs() < 1. {
-			headless::picture(&mut cx, window, "gap-card-above-notice-stack-1500");
+			headless::picture(&mut cx, window, "notice-stack-above-gap-card-1500");
 		}
 	}
 

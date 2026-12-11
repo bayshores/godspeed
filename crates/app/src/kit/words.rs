@@ -37,6 +37,8 @@ pub(crate) enum Role {
 	Ask,
 	/// Card & section titles (`.lh-card-title`, 28 px light Geist).
 	Display,
+	/// A space page's large words (56 px light Geist).
+	Large,
 	/// Dates, clocks and counts (`font-count`, 14 px Geist with tabular figures).
 	Count,
 	/// The teacher's note, in italic.
@@ -63,6 +65,7 @@ impl Role {
 			Role::Title => scale.title,
 			Role::Ask => scale.ask,
 			Role::Display => scale.display,
+			Role::Large => scale.large,
 			Role::Count => scale.count,
 			Role::Note => scale.note,
 			Role::Mark { narrow: false } => scale.mark,
@@ -87,7 +90,7 @@ impl Role {
 		match self {
 			Role::Note | Role::Reading | Role::Question | Role::Talk => tokens.fonts.reading.clone(),
 			Role::Code => SharedString::from(tokens.fonts.mono),
-			Role::Count | Role::Mark { .. } | Role::Ask | Role::Display | Role::Title | Role::Small | Role::Ui | Role::Body | Role::Key | Role::MainKey | Role::Section => SharedString::from(tokens.fonts.ui),
+			Role::Count | Role::Mark { .. } | Role::Ask | Role::Display | Role::Large | Role::Title | Role::Small | Role::Ui | Role::Body | Role::Key | Role::MainKey | Role::Section => SharedString::from(tokens.fonts.ui),
 		}
 	}
 

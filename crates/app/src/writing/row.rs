@@ -1,5 +1,4 @@
-//! Rendering helpers for the writing box: the inline `=` calculator preview chip, and the input row
-//! with its optional Attach (`+`) button.
+//! Rendering helpers for the writing box: the inline `=` calculator preview chip, and the input row.
 
 use gpui_kit::component::h_flex;
 use gpui_kit::component::input::{Textarea, TextareaState};
@@ -8,7 +7,6 @@ use gpui_kit::{AnyElement, App, Entity, MouseButton, SharedString, TestSupportEx
 
 use super::calc_parse::{CalcAnswer, CalcKind, Calculation};
 use crate::kit::keys::{Key, KeyKind};
-use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -80,38 +78,18 @@ pub(crate) fn draw_calc_preview(
 	)
 }
 
-/// Draws the writing textarea paired with the optional compact `+` Attach button at its trailing
-/// edge so sequential Tab traversal visits the textarea first and the button second.
-pub(crate) fn draw_input_row(
-	input: &Entity<TextareaState>,
-	attach_allowed: bool,
-	on_attach: impl Fn(&mut App) + 'static,
-	cx: &App,
-) -> AnyElement {
-	let attach_btn = attach_allowed.then(|| {
-		let tokens = &cx.look().tokens;
-		Key::new(ctl("lesson", "attach"), KeyKind::Tile)
-			.size(tokens.size.bar_key)
-			.justify_center()
-			.tip("Add pictures or PDFs")
-			.child(PixelIcon::new(PixelGlyph::Plus).color(tokens.text.two))
-			.on_click(move |_, _, cx| on_attach(cx))
-	});
+/// Draws the writing textarea.
+pub(crate) fn draw_input_row(input: &Entity<TextareaState>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	h_flex()
+	div()
 		.w_full()
-		.items_end()
-		.gap(px(6.))
 		.child(
-			div().flex_1().min_w_0().child(
-				Textarea::new(input)
-					.appearance(false)
-					.font_family(tokens.fonts.reading.clone())
-					.text_size(tokens.type_.talk.size)
-					.line_height(tokens.type_.talk.line)
-					.text_color(tokens.text.one),
-			),
+			Textarea::new(input)
+				.appearance(false)
+				.font_family(tokens.fonts.reading.clone())
+				.text_size(tokens.type_.talk.size)
+				.line_height(tokens.type_.talk.line)
+				.text_color(tokens.text.one),
 		)
-		.children(attach_btn)
 		.into_any_element()
 }

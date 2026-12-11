@@ -14,7 +14,7 @@ use gpui_kit::{AnyElement, App, Entity, ImageSource, ScrollHandle, SharedString,
 
 use crate::kit::choice::{ChoiceOption, segmented};
 use crate::kit::files_tab::model::file_browser_name;
-use crate::kit::keys::{Key, KeyKind};
+use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::lesson::figure_image::inked_image;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::scroll_edges::with_edge_fades;
@@ -159,12 +159,7 @@ fn document_head(file: &RightFileData<'_>, pdf_info: Option<(usize, usize)>, can
 	let tokens = &cx.look().tokens;
 
 	let on_close = file.on_close.clone();
-	let close_btn = Key::new(ctl("ow-right", "file-close"), KeyKind::Tile)
-		.size(px(28.))
-		.justify_center()
-		.tip("Close file")
-		.child(PixelIcon::new(PixelGlyph::Close).size(px(12.)).color(tokens.text.one))
-		.on_click(move |_, window, cx| on_close(window, cx));
+	let close_btn = keys::close("ow-right", "file-close", cx).tip("Close file").on_click(move |_, window, cx| on_close(window, cx));
 
 	let title_row = h_flex()
 		.w_full()
@@ -186,14 +181,14 @@ fn document_head(file: &RightFileData<'_>, pdf_info: Option<(usize, usize)>, can
 		let on_prev = file.on_page.clone();
 		let on_next = file.on_page.clone();
 		let prev = Key::new(ctl(PAGE, "prev-page"), KeyKind::Tile)
-			.size(px(28.))
+			.size(tokens.size.key)
 			.justify_center()
 			.disabled(cur <= 1)
 			.tip("Previous page")
 			.child(PixelIcon::new(PixelGlyph::Chevron).rotate(180).size(px(12.)).color(tokens.text.one))
 			.on_click(move |_, window, cx| on_prev(cur.saturating_sub(1), window, cx));
 		let next = Key::new(ctl(PAGE, "next-page"), KeyKind::Tile)
-			.size(px(28.))
+			.size(tokens.size.key)
 			.justify_center()
 			.disabled(cur >= total)
 			.tip("Next page")
@@ -211,9 +206,10 @@ fn document_head(file: &RightFileData<'_>, pdf_info: Option<(usize, usize)>, can
 	let enlarge_btn = file.on_enlarge.as_ref().filter(|_| can_enlarge).map(|cb| {
 		let on_enlarge = cb.clone();
 		Key::new(ctl(PAGE, "enlarge"), KeyKind::Tile)
-			.small()
-			.px(px(8.))
-			.gap(px(4.))
+			.aria_label("Enlarge")
+			.h(tokens.size.key)
+			.px(px(14.))
+			.gap(px(8.))
 			.child(Icon::new(IconName::Maximize).size(px(12.)).text_color(tokens.text.two))
 			.child(Words::new("Enlarge", Role::Key, tokens.text.one).named(PAGE, "enlarge"))
 			.on_click(move |_, window, cx| on_enlarge(window, cx))
@@ -221,11 +217,7 @@ fn document_head(file: &RightFileData<'_>, pdf_info: Option<(usize, usize)>, can
 
 	let on_reveal = file.on_reveal.clone();
 	let browser = file_browser_name();
-	let reveal_btn = Key::new(ctl(PAGE, "reveal"), KeyKind::Tile)
-		.small()
-		.px(px(8.))
-		.child(Words::new(format!("Show in {browser}"), Role::Key, tokens.text.one).named(PAGE, "reveal"))
-		.on_click(move |_, window, cx| on_reveal(window, cx));
+	let reveal_btn = keys::plain(PAGE, "reveal", format!("Show in {browser}"), cx).on_click(move |_, window, cx| on_reveal(window, cx));
 
 	let controls = h_flex()
 		.w_full()
@@ -268,11 +260,7 @@ fn preview_body(
 		Some(Read::Failed(why)) => {
 			let retry_page = file.files_page.clone();
 			let tokens = &cx.look().tokens;
-			let retry = Key::new(ctl(PAGE, "retry"), KeyKind::Tile)
-				.small()
-				.px(px(12.))
-				.child(Words::new("Try again", Role::Key, tokens.text.one).named(PAGE, "retry"))
-				.on_click(move |_, _, cx| retry_page.update(cx, FilesPage::retry_preview));
+			let retry = keys::plain(PAGE, "retry", "Try again", cx).on_click(move |_, _, cx| retry_page.update(cx, FilesPage::retry_preview));
 			well_box(cx)
 				.flex()
 				.flex_col()
@@ -456,16 +444,11 @@ fn well_box(cx: &App) -> gpui_kit::Div {
 }
 
 fn copy_text_button(files_page: &Entity<FilesPage>, copy_src: SharedString, cx: &App) -> Key {
-	let tokens = &cx.look().tokens;
 	let p_copy = files_page.clone();
-	Key::new(ctl(PAGE, "copy-text"), KeyKind::Tile)
-		.small()
-		.px(px(10.))
-		.child(Words::new("Copy text", Role::Key, tokens.text.one).named(PAGE, "copy-text"))
-		.on_click(move |_, _, cx| {
-			let frame = p_copy.read(cx).frame.clone();
-			copy_with_notice(&frame, copy_src.to_string(), "Copied text", cx);
-		})
+	keys::plain(PAGE, "copy-text", "Copy text", cx).on_click(move |_, _, cx| {
+		let frame = p_copy.read(cx).frame.clone();
+		copy_with_notice(&frame, copy_src.to_string(), "Copied text", cx);
+	})
 }
 
 fn markdown_card(

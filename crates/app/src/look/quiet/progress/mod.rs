@@ -1,43 +1,47 @@
-//! One Window Space landing (`Place::Space { id, page: SpacePage::Progress }`):
-//! renders both foldered and folderless Spaces inside `three_column_shell` (`296 px` left column
-//! with `Space overview` + `Chats` + `Find chats` + `Files`, `668 px` middle overview sheet with
-//! inline cheat sheet swap, and `368 px` right column with `Plan / File / Deadlines` mode
-//! switcher). Also exports reusable Space left-column and right-column helpers for active Space chats.
+//! A space's page (`Place::Space { id, page: SpacePage::Progress }`): the large words and the panel
+//! (`kit::space_page`), the Chats and files sheet over it (`kit::chats_files_sheet`), and the
+//! space's dialogs. Also the space's left column and right column for an open chat in the space,
+//! which keeps them until the chat is rebuilt.
 
-mod folderless;
+mod mock_dialog;
 
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, FocusHandle, KeyDownEvent, SharedString, TestSupportExt as _, Window, div, px, size};
 use gs_core::study::cheat_sheet::space_sheet_key;
 
-use self::folderless::{draw_new_mock_dialog, folderless_middle_contents};
+use self::mock_dialog::draw_new_mock_dialog;
 use crate::derive::one_window::MadeKind;
-use crate::kit::keys;
-use crate::kit::one_window::chats_rail::{clear_chat_filter, open_chat, toggle_all_chats};
-use crate::kit::one_window::files_column::{SpaceLeftColumnSpec, space_left_column};
-use crate::kit::one_window::inline_sheet::{InlineSheetSpec, inline_sheet_contents};
-use crate::kit::one_window::middle_sheet::{MiddleSheetSpec, middle_sheet_default_contents, middle_sheet_frame};
-use crate::kit::one_window::right_column::{MadeFooterAction, RightColumnSpec, right_deadlines_body};
-use crate::kit::one_window::right_file::RightFileData;
-use crate::kit::one_window::right_switcher::{RightWorkspaceModel, right_workspace_column};
-use crate::kit::one_window::{ThreeColSpec, fits_three_columns, fits_two_columns, middle_inner_width, three_column_shell};
+use crate::derive::sheet_canvas::Rect;
+use crate::derive::space_page::{Large, file_pane, fits_beside};
+use crate::kit::ask::quick_check::quick_check_card;
+use crate::kit::chats_files_sheet::{ChatsFilesSheet, chats_files_sheet, two_columns};
+use crate::kit::dialog::Open;
+use crate::kit::{corner_room, glass, keys};
+use crate::kit::one_window::chats_rail::{chat_filter_well, clear_chat_filter, open_chat, toggle_all_chats};
+use crate::kit::one_window::files_column::{SpaceLeftColumnSpec, below_chats, sheet_lists, space_left_column};
+use crate::kit::one_window::middle_sheet::{one_window_composer, run_continue_target};
+use crate::kit::one_window::right_column::{MadeFooterAction, RightColumnSpec, made_row, right_deadlines_body};
+use crate::kit::one_window::RIGHT_COL_W;
+use crate::kit::one_window::right_file::{RightFileData, right_file_view};
+use crate::kit::one_window::right_switcher::resolve_right_tab;
 use crate::kit::placeholder::{block, part};
 use crate::kit::{reg, reg_fills};
+use crate::kit::space_page::{OnDeadline, PAGE, Panel, SpacePage, WordKeys, space_page};
+use crate::kit::words::{Role, Words};
+use crate::kit::writing_row::OnPress;
 use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
-use crate::look::moves::SwapMoves;
-use crate::motion;
-use crate::pages::progress::{MiddleInline, ProgressModel, Shown};
-use crate::pages::{Place, SpacePage};
+use crate::motion::{self, Travel, inert};
+use crate::pages::progress::{ProgressModel, Shown};
+use crate::pages::{Place, SpacePage as SpacePlace};
 use crate::records::Read;
 use crate::records::files::FilePreviewData;
 use crate::view_state::RightTab;
 
-pub(in crate::look::quiet) const PAGE: &str = "progress";
 
 pub(crate) fn progress(model: &ProgressModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	model.page.update(cx, |p, cx| p.flush_pending_filter_clears(window, cx));
@@ -67,10 +71,193 @@ pub(crate) fn progress(model: &ProgressModel, room: Room, window: &mut Window, c
 			.into_any_element();
 	}
 
-	let body = model.shown.ready().map(|shown| space_workspace(model, shown, room, window, cx));
+	model.page.update(cx, |p, cx| p.prune_sheet(window, cx));
+	// The model holds its own copy of the sheet, built before the prune, so a sheet that has
+	// finished leaving is left out here too: no later draw may come to drop it.
+	let open = model.sheet.as_ref().filter(|open| !open.gone(window, cx));
+	let body = model.shown.ready().map(|shown| page_of(model, shown, room, window, cx));
+	let sheet = model.shown.ready().zip(open).map(|(shown, open)| sheet_of(model, shown, open, room, window, cx));
 	let overlays = progress_overlays(model, room.size.height, window, cx);
 
-	div().size_full().relative().children(body).children(overlays).into_any_element()
+	div().size_full().relative().children(body).children(sheet).children(overlays).into_any_element()
+}
+
+/// The large words and the panel, their motion read from the page, and the file pane while a file
+/// is open. Where the panel fits beside the pane, the pane stands at the window's right and the
+/// page lays out in the room it leaves; elsewhere the open file covers the page, which then takes
+/// no press, and is hidden while it is covered whole, so Tab reaches none of its keys.
+fn page_of(model: &ProgressModel, shown: &Shown, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
+	// The page shows the file by the rule the column beside a chat shows it by, with no plan here: the
+	// right side open, on its File tab (or a Plan tab, which falls back to File).
+	let file = model.right_open.then(|| space_right_file_data(model, shown, false, None)).flatten().filter(|_| resolve_right_tab(model.right_tab, false, true) == RightTab::File);
+	let (width, height) = (f32::from(room.size.width), f32::from(room.size.height));
+	let beside = fits_beside(width, RIGHT_COL_W);
+	let corner = motion::to("progress-file-corner", f32::from(corner_room::height(cx)), cx.look().moves.glide, Travel::Place, window, cx);
+	let ((words, sliding), (pane, opening, closed), (cover, crossing), cover_keys, (stacked, traveling), measured, closing) = model.page.update(cx, |p, cx| {
+		let pane = p.motion.pane(file.is_some(), cx);
+		let cover = p.motion.cover(beside, cx);
+		let closing = p.motion.pane_closing();
+		let cover_keys = p.keep_file_cover(file.is_some() && !beside && !closing, window, cx);
+		let (_, page_w) = file_pane((width, height), RIGHT_COL_W, (pane.0, cover.0), corner);
+		let words = p.motion.words(&model.space.id, model.tab, shown.words.clone(), cx);
+		(words, pane, cover, cover_keys, p.motion.stacked(page_w, cx), p.motion.measured.clone(), closing)
+	});
+	if sliding || opening || crossing || traveling {
+		window.request_animation_frame();
+	}
+	if let Some(space) = closed {
+		let frame = model.frame.clone();
+		cx.defer(move |cx| frame.update(cx, |f, cx| f.close_right_file(space, false, cx)));
+	}
+	let (at, page_w) = file_pane((width, height), RIGHT_COL_W, (pane, cover), corner);
+	// How the page shows under the open file: whole, under part of it (it takes no press), or under
+	// all of it at rest (laid out but not painted: no press, no Tab).
+	let covered = if file.is_some() { (pane * cover).clamp(0., 1.) } else { 0. };
+	let under = if covered <= 0. {
+		Under::Clear
+	} else if covered >= 1. && !opening && !crossing {
+		Under::Hidden
+	} else {
+		Under::Covered
+	};
+	let open_file = file.map(|file| file_pane_box(model, file, at, (pane, cover, closing), cover_keys, window, cx));
+	// The page takes the room above the lasting corner cards, so no card lies over its keys, and its
+	// parts travel with the room as a card comes or goes.
+	let page = space_page(
+		SpacePage { room: size(px(page_w), room.size.height - px(corner)), words, stacked, measured: &measured, scroll: &model.scroll, keys: word_keys(model), panel: panel_of(model, shown, window, cx) },
+		window,
+		cx,
+	);
+	// The page's box has no id of its own, so hiding it keeps every key's path, and with it the focus
+	// a closing file gives back.
+	let room_box = div().absolute().left_0().top_0().bottom(px(corner)).w(px(page_w)).child(page);
+	let page = match under {
+		Under::Clear => room_box,
+		Under::Covered => inert(room_box),
+		Under::Hidden => room_box.invisible(),
+	};
+	div()
+		.id(reg_fills(&format!("{PAGE}:{}", room.width.name()), "The space page and the file open beside it fill the window under the top bar"))
+		.size_full()
+		.relative()
+		.child(page)
+		.children(open_file)
+		.test_support()
+		.into_any_element()
+}
+
+/// The open file's pane at `at`, `pane` of the way in and `cover` of the way over the page. Over the
+/// page it holds the keys (`cover_keys`), and Esc closes it.
+fn file_pane_box(model: &ProgressModel, mut file: RightFileData, at: Rect, (pane, cover, closing): (f32, f32, bool), cover_keys: Option<FocusHandle>, window: &mut Window, cx: &mut App) -> AnyElement {
+	// The pane leaves before its file closes, so it never vanishes.
+	let page = model.page.clone();
+	file.on_close = Rc::new(move |window: &mut Window, cx: &mut App| page.update(cx, |p, cx| p.close_file(window, cx)));
+	let panel = cx.look().tokens.glass.panel;
+	let pane_box = div()
+		.absolute()
+		.left(px(at.x))
+		.top(px(at.y))
+		.w(px(at.w))
+		.h(px(at.h))
+		.opacity(pane)
+		.flex()
+		.flex_col()
+		.p(px(7.))
+		.child(if cover > 0. { glass::over_words(panel) } else { glass::backdrop(panel) })
+		.child(right_file_view(&file, Some(model.space.color_index), true, window, cx));
+	let pane_box = if closing { inert(pane_box) } else { pane_box };
+	// One id beside the page and over it, so the file keeps its place when the window crosses 992.
+	let page = model.page.clone();
+	pane_box
+		.id(reg_fills(&format!("{PAGE}:file-pane"), "The open file's pane is as tall as the page's room, however short the file"))
+		.occlude()
+		.test_support()
+		.when_some(cover_keys, |pane_box, keys| {
+			pane_box.track_focus(&keys).on_key_down(move |event: &KeyDownEvent, window, cx| {
+				if event.keystroke.key == "escape" {
+					cx.stop_propagation();
+					page.update(cx, |p, cx| p.close_file(window, cx));
+				}
+			})
+		})
+		.into_any_element()
+}
+
+/// What the keys among the large words do.
+fn word_keys(model: &ProgressModel) -> WordKeys {
+	let frame = model.frame.clone();
+	let on_deadline: OnDeadline = Rc::new(move |id: SharedString, _: &mut Window, cx: &mut App| frame.update(cx, |f, cx| f.go(Place::Deadline(id), cx)));
+	let (frame, space) = (model.frame.clone(), model.space.id.clone());
+	let on_add_deadline: OnPress = Rc::new(move |window: &mut Window, cx: &mut App| frame.update(cx, |f, cx| f.open_add_deadline(space.clone(), None, window, cx)));
+	let (frame, space) = (model.frame.clone(), model.space.id.clone());
+	let on_add_files: OnPress = Rc::new(move |_: &mut Window, cx: &mut App| frame.update(cx, |f, cx| f.add_files_to_space(space.clone(), cx)));
+	let page = model.page.clone();
+	let on_all_deadlines: OnPress = Rc::new(move |_: &mut Window, cx: &mut App| page.update(cx, |p, cx| p.toggle_all_deadlines(cx)));
+	let page = model.page.clone();
+	let on_whole_note: OnPress = Rc::new(move |_: &mut Window, cx: &mut App| page.update(cx, |p, cx| p.toggle_whole_note(cx)));
+	WordKeys { on_deadline, on_add_deadline, on_add_files, all_deadlines: (model.all_deadlines, on_all_deadlines), whole_note: (model.whole_note, on_whole_note) }
+}
+
+/// The panel: the lesson tile, Quick check, Chats and files, and the Ask box.
+fn panel_of(model: &ProgressModel, shown: &Shown, window: &mut Window, cx: &mut App) -> Panel {
+	let on_lesson = shown.continue_hero.as_ref().map(|hero| {
+		let (frame, target) = (model.frame.clone(), hero.target.clone());
+		Rc::new(move |_: &mut Window, cx: &mut App| run_continue_target(&frame, &target, cx)) as OnPress
+	});
+	let quick_open = model.ask_model.quick_check_open;
+	let quick_check = (shown.due_reviews > 0 && !quick_open).then(|| {
+		let (frame, space) = (model.frame.clone(), model.space.id.clone());
+		(shown.due_reviews, Rc::new(move |_: &mut Window, cx: &mut App| frame.update(cx, |f, cx| f.open_quick_check(space.clone(), cx))) as OnPress)
+	});
+	let page = model.page.clone();
+	let on_chats = (shown.words.large != Large::Empty).then(|| Rc::new(move |window: &mut Window, cx: &mut App| page.update(cx, |p, cx| p.open_sheet(false, window, cx))) as OnPress);
+	// An open Quick check stands over the Ask box it is answered in.
+	let quick_card = quick_check_card(&model.ask_model, cx);
+	// With the Ask box the panel's only part, the panel's glass is the box's frame.
+	let alone = on_lesson.is_none() && quick_check.is_none() && on_chats.is_none() && quick_card.is_none();
+	let framed = motion::to("progress-ask-framed", if alone { 0. } else { 1. }, cx.look().moves.glide, Travel::Place, window, cx);
+	let ask = v_flex().w_full().gap(px(8.)).children(quick_card).child(one_window_composer(PAGE, &model.ask_model, true, framed, window, cx)).into_any_element();
+	Panel { on_lesson, lesson_quiet: quick_open || model.ask_model.can_send, ask, framed, quick_check, on_chats }
+}
+
+/// How the page shows under the open file.
+#[derive(Clone, Copy)]
+enum Under {
+	Clear,
+	Covered,
+	Hidden,
+}
+
+/// The Chats and files sheet over the page: the chats, the files and what was made, found by one
+/// Find field.
+fn sheet_of(model: &ProgressModel, shown: &Shown, open: &Open, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
+	// Two columns hold the chats and the files side by side; one holds the files below the chats.
+	let files_from = if two_columns(room.size) { 0. } else { below_chats(shown.left_chats.len()) };
+	let spec = left_spec(model, shown, None, None, files_from);
+	let (chats, files) = sheet_lists(&spec, window, cx);
+	let tokens = &cx.look().tokens;
+	let made = (!shown.made.is_empty()).then(|| {
+		let rows: Vec<AnyElement> = shown.made.iter().map(|item| made_row(PAGE, item, &model.frame, window, cx)).collect();
+		v_flex()
+			.id(reg(&format!("{PAGE}:made")))
+			.w_full()
+			.gap(px(2.))
+			.child(div().h(px(34.)).flex().items_center().child(Words::new("Made", Role::Body, tokens.text.one).named(PAGE, "made-head")))
+			.children(rows)
+			.test_support()
+	});
+	let files = v_flex().w_full().gap(px(18.)).child(files).children(made).into_any_element();
+	let page = model.page.clone();
+	let on_clear: OnPress = Rc::new(move |window: &mut Window, cx: &mut App| {
+		page.update(cx, |p, cx| {
+			clear_chat_filter(&mut p.chat_filter_query, &p.chat_filter, window, cx);
+			cx.notify();
+		});
+	});
+	let find = chat_filter_well(PAGE, &format!("{PAGE}:find"), &model.chat_filter_input, "Find", !model.chat_filter_query.is_empty(), on_clear, cx);
+	let page = model.page.clone();
+	let on_close: OnPress = Rc::new(move |window: &mut Window, cx: &mut App| page.update(cx, |p, cx| p.close_sheet(window, cx)));
+	chats_files_sheet(ChatsFilesSheet { open, room: room.size, find, chats, files, scroll: &model.files_scroll, on_close }, window, cx)
 }
 
 /// Renders Space-owned modal overlays (`Take a mock` dialog and enlarged right-column file viewer)
@@ -82,25 +269,33 @@ pub(crate) fn progress_overlays(model: &ProgressModel, room_h: gpui_kit::Pixels,
 	[mock_dialog, enlarged].into_iter().flatten().collect()
 }
 
-/// Reusable Space left column (`Space overview` + `Chats` + `Find chats` + `Files`) shared by
-/// Space overview (`active_chat_id: None`) and active Space chats (`active_chat_id: Some(id)`).
+/// The space's left column beside an open chat in it: `Space overview`, its chats and its files.
 pub(crate) fn space_left_from_progress(
 	model: &ProgressModel,
 	shown: &Shown,
 	active_chat_id: Option<&SharedString>,
 	reading_file_id: Option<&SharedString>,
-	scrollable: bool,
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
 	model.page.update(cx, |p, cx| p.flush_pending_filter_clears(window, cx));
+	space_left_column(left_spec(model, shown, active_chat_id, reading_file_id, below_chats(shown.left_chats.len())), window, cx)
+}
+
+/// What the space's chats and files lists need, for the chat's left column and for the sheet.
+fn left_spec<'a>(
+	model: &'a ProgressModel,
+	shown: &'a Shown,
+	active_chat_id: Option<&'a SharedString>,
+	reading_file_id: Option<&'a SharedString>,
+	files_from: f32,
+) -> SpaceLeftColumnSpec<'a> {
 	let sp_id = model.space.id.clone();
 	let ov_frame = model.frame.clone();
 	let ov_space = sp_id.clone();
 	let on_overview = Rc::new(move |_: &mut Window, cx: &mut App| {
-		ov_frame.update(cx, |f, cx| f.go(Place::Space { id: ov_space.clone(), page: SpacePage::Progress }, cx));
+		ov_frame.update(cx, |f, cx| f.go(Place::Space { id: ov_space.clone(), page: SpacePlace::Progress }, cx));
 	});
-
 	let new_frame = model.frame.clone();
 	let new_space = sp_id.clone();
 	let on_new_chat = Rc::new(move |window: &mut Window, cx: &mut App| {
@@ -124,11 +319,6 @@ pub(crate) fn space_left_from_progress(
 		add_frame.update(cx, |f, cx| f.add_files_to_space(add_space.clone(), cx));
 	});
 
-	let page_clear_files = model.page.clone();
-	let on_clear_files_filter = Rc::new(move |window: &mut Window, cx: &mut App| {
-		page_clear_files.update(cx, |p, cx| p.clear_files_filter(window, cx));
-	});
-
 	let page_group = model.page.clone();
 	let on_toggle_group = Rc::new(move |key: SharedString, _: &mut Window, cx: &mut App| {
 		page_group.update(cx, |p, cx| p.toggle_file_group(key, cx));
@@ -137,44 +327,41 @@ pub(crate) fn space_left_from_progress(
 	let file_page = model.page.clone();
 	let file_space = sp_id;
 	let from_chat = active_chat_id.is_some();
-	let on_open_file = Rc::new(move |file_id: SharedString, _: &mut Window, cx: &mut App| {
-		file_page.update(cx, |p, cx| p.open_right_file(file_space.clone(), file_id, 1, from_chat, cx));
+	// A file pressed in the sheet closes it and opens in the pane beside the page.
+	let on_open_file = Rc::new(move |file_id: SharedString, window: &mut Window, cx: &mut App| {
+		file_page.update(cx, |p, cx| {
+			p.close_sheet(window, cx);
+			p.open_right_file(file_space.clone(), file_id, 1, from_chat, cx);
+		});
 	});
 
 	let selected_file_id = model.open_right_file.as_ref().map(|f| f.file_id.as_ref());
 
-	space_left_column(
-		SpaceLeftColumnSpec {
-			space_color: model.space.color_index,
-			active_chat_id,
-			chats: &shown.left_chats,
-			total_chats: shown.total_space_chats,
-			chats_expanded: model.earlier_expanded,
-			chats_expanded_at: model.earlier_expanded_at,
-			chat_filter_input: &model.chat_filter_input,
-			chat_filter_query: &model.chat_filter_query,
-			files_view: &shown.left_files,
-			selected_file_id,
-			reading_file_id,
-			collapsed: &model.files_collapsed,
-			files_filter_open: model.files_filter_open,
-			files_filter_query: &model.files_filter_query,
-			files_filter_input: &model.files_filter_input,
-			scroll: &model.files_scroll,
-			scrollable,
-			on_overview,
-			on_new_chat,
-			on_clear_chat_filter,
-			on_open_chat,
-			on_toggle_all_chats,
-			on_add_files,
-			on_clear_files_filter,
-			on_toggle_group,
-			on_open_file,
-		},
-		window,
-		cx,
-	)
+	SpaceLeftColumnSpec {
+		space_color: model.space.color_index,
+		active_chat_id,
+		chats: &shown.left_chats,
+		total_chats: shown.total_space_chats,
+		chats_expanded: model.earlier_expanded,
+		chats_expanded_at: model.earlier_expanded_at,
+		chat_filter_input: &model.chat_filter_input,
+		chat_filter_query: &model.chat_filter_query,
+		files_view: &shown.left_files,
+		selected_file_id,
+		reading_file_id,
+		collapsed: &model.files_collapsed,
+		files_query: &model.files_query,
+		scroll: &model.files_scroll,
+		files_from,
+		on_overview,
+		on_new_chat,
+		on_clear_chat_filter,
+		on_open_chat,
+		on_toggle_all_chats,
+		on_add_files,
+		on_toggle_group,
+		on_open_file,
+	}
 }
 
 /// Reusable Space right `Deadlines + Made` hug-content body for plugging into `right_workspace_column`
@@ -189,15 +376,10 @@ pub(crate) fn space_right_deadlines_body(
 	let add_frame = model.frame.clone();
 	let add_space = model.space.id.clone();
 	let add_btn = keys::plain_plus(PAGE, "add-deadline", "Add a deadline", cx)
-		.small()
 		.on_click(move |_, window, cx| add_frame.update(cx, |frame, cx| frame.open_add_deadline(add_space.clone(), None, window, cx)))
 		.into_any_element();
 
-	let selected_sheet_id = match &model.inline_shown {
-		MiddleInline::CheatSheet { deadline_id, .. } => Some(deadline_id.as_ref()),
-		MiddleInline::None => None,
-	};
-	let made_actions = space_made_actions(model, shown, selected_sheet_id);
+	let made_actions = space_made_actions(model, shown);
 
 	right_deadlines_body(
 		RightColumnSpec {
@@ -208,7 +390,6 @@ pub(crate) fn space_right_deadlines_body(
 			later_deadlines: &shown.later_deadlines,
 			add_deadline_btn: Some(add_btn),
 			made: &shown.made,
-			selected_sheet_id,
 			made_actions,
 			frame: &model.frame,
 			horizontal_featured,
@@ -282,121 +463,14 @@ pub(crate) fn space_right_file_data<'a>(
 	})
 }
 
-fn space_workspace(model: &ProgressModel, shown: &Shown, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
-	let three_col = fits_three_columns(room.size.width);
-	let two_col = fits_two_columns(room.size.width);
-	let left = three_col.then(|| space_left_from_progress(model, shown, None, None, true, window, cx));
-	let middle = space_middle_sheet(model, shown, room, two_col, window, cx);
-
-	let tab_page = model.page.clone();
-	let tab_space = model.space.id.clone();
-	let on_select_tab = Rc::new(move |tab: RightTab, _: &mut Window, cx: &mut App| {
-		tab_page.update(cx, |p, cx| p.select_right_tab(tab_space.clone(), tab, cx));
-	});
-	let deadlines_body = space_right_deadlines_body(model, shown, !two_col, window, cx);
-	let open_file = space_right_file_data(model, shown, false, None);
-	let right = right_workspace_column(
-		RightWorkspaceModel {
-			workspace_key: model.space.id.clone(),
-			space_color: Some(model.space.color_index),
-			active_tab: model.right_tab,
-			plan: None,
-			kept: &[],
-			open_file,
-			deadlines_body,
-			urgent_deadline_badge: shown.urgent_deadline_badge.clone(),
-			on_select_tab,
-			scroll: &model.side_scroll,
-			scrollable: two_col,
-		},
-		window,
-		cx,
-	);
-
-	let shell = three_column_shell(
-		ThreeColSpec {
-			id: PAGE,
-			room,
-			max_w: None,
-			left_open: model.left_open,
-			right_open: model.right_open,
-			left,
-			middle,
-			right: Some(right),
-		},
-		window,
-		cx,
-	);
-	div()
-		.id(reg_fills(&format!("{PAGE}:{}", room.width.name()), "Space workspace fills page area under top bar"))
-		.size_full()
-		.child(shell)
-		.test_support()
-		.into_any_element()
-}
-
-fn space_middle_sheet(model: &ProgressModel, shown: &Shown, room: Room, wide: bool, window: &mut Window, cx: &mut App) -> AnyElement {
-	let inner_w = middle_inner_width(room, model.left_open, model.right_open);
-	let on_toggle_earlier = toggle_all_chats(&model.page, |p| &mut p.earlier);
-	let qc_frame = model.frame.clone();
-	let qc_space = model.space.id.clone();
-	let on_quick_check = Some(Rc::new(move |_: &mut Window, cx: &mut App| {
-		qc_frame.update(cx, |f, cx| f.open_quick_check(qc_space.clone(), cx));
-	}) as Rc<dyn Fn(&mut Window, &mut App)>);
-
-	let swap_moves = SwapMoves { from: (px(0.), px(0.)), ..cx.look().moves.page };
-	let drawn = model.page.update(cx, |p, cx| p.draw_inline_swap(swap_moves, window, cx));
-	let middle_contents = match (&drawn.content, model.cheat_sheet_model.as_deref()) {
-		(MiddleInline::CheatSheet { title, .. }, Some(sheet_model)) => inline_sheet_contents(
-			InlineSheetSpec {
-				title,
-				space_color: model.space.color_index,
-				model: sheet_model,
-				ask_model: &model.ask_model,
-				frame: &model.frame,
-				scroll: &model.inline_scroll,
-				fill_height: wide,
-				inner_w,
-			},
-			window,
-			cx,
-		),
-		_ if !model.has_folder_or_files => folderless_middle_contents(model, shown, room, wide, on_toggle_earlier, window, cx),
-		_ => middle_sheet_default_contents(
-			MiddleSheetSpec {
-				page: PAGE,
-				space_color: Some(model.space.color_index),
-				headline: shown.headline.clone(),
-				continue_hero: shown.continue_hero.as_ref(),
-				due_reviews: shown.due_reviews,
-				on_quick_check,
-				ask_model: &model.ask_model,
-				show_earlier: !wide,
-				earlier: &shown.earlier,
-				total_sessions: shown.total_sessions,
-				earlier_expanded: model.earlier_expanded,
-				earlier_expanded_at: model.earlier_expanded_at,
-				show_row_space_square: false,
-				on_toggle_earlier,
-				frame: &model.frame,
-				scroll: &model.scroll,
-				fill_height: wide,
-			},
-			window,
-			cx,
-		),
-	};
-	let guarded = if drawn.leaving { motion::inert(div().size_full().flex().flex_col().child(middle_contents)).into_any_element() } else { middle_contents };
-	middle_sheet_frame(PAGE, wide, guarded, drawn.opacity, cx)
-}
-
-fn space_made_actions(model: &ProgressModel, shown: &Shown, selected_sheet_id: Option<&str>) -> Vec<MadeFooterAction> {
+/// The keys under Made beside an open chat: Take a mock, and New cheat sheet while the space has
+/// none.
+fn space_made_actions(model: &ProgressModel, shown: &Shown) -> Vec<MadeFooterAction> {
 	let mock_page = model.page.clone();
 	let mut actions = vec![MadeFooterAction {
 		thing: "take-mock",
 		icon: IconName::CalendarClock,
 		label: "Take a mock",
-		selected: false,
 		on_click: Rc::new(move |window, cx| mock_page.update(cx, |p, cx| p.open_take_mock(window, cx))),
 	}];
 	let space_key = space_sheet_key(&model.space.id);
@@ -406,17 +480,12 @@ fn space_made_actions(model: &ProgressModel, shown: &Shown, selected_sheet_id: O
 		.any(|item| matches!(&item.kind, MadeKind::CheatSheet { deadline_id, .. } if deadline_id.as_ref() == space_key));
 	if !has_space_sheet {
 		let sheet_frame = model.frame.clone();
-		let space_id = model.space.id.clone();
 		let target: SharedString = space_key.into();
-		let selected = selected_sheet_id == Some(target.as_ref());
 		actions.push(MadeFooterAction {
 			thing: "cheat-sheet",
 			icon: IconName::FileText,
 			label: "New cheat sheet",
-			selected,
-			on_click: Rc::new(move |_, cx| {
-				sheet_frame.update(cx, |f, cx| f.open_cheat_sheet_inline(Some(space_id.clone()), target.clone(), None, cx));
-			}),
+			on_click: Rc::new(move |_, cx| sheet_frame.update(cx, |f, cx| f.go(Place::CheatSheet(target.clone()), cx))),
 		});
 	}
 	actions

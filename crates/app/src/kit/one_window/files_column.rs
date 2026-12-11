@@ -7,25 +7,22 @@ use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::input::InputState;
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Hsla, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::chats_rail::{ChatsRailSpec, SPACE_LISTS, chats_section, space_overview_row};
 use crate::derive::one_window::{LeftChatRow, LeftFileGroup, LeftFileRow, LeftFilesView};
 use crate::kit::cull::{ViewportBand, ViewportSlot, plan_viewport};
-use crate::kit::keys::{Key, KeyKind};
+use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::pencil::wake_at;
-use crate::kit::pixel;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::scroll_edges::{EndRoom, with_edge_fades_past};
 use crate::kit::words::{Role, Words};
 use crate::kit::writing_row::OnPress;
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
-use crate::motion::glide::glide_open;
 use crate::motion::moment::Moment;
 
 pub(crate) type KeyCallback = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
@@ -61,18 +58,18 @@ pub(crate) struct SpaceLeftColumnSpec<'a> {
 	pub(crate) selected_file_id: Option<&'a str>,
 	pub(crate) reading_file_id: Option<&'a SharedString>,
 	pub(crate) collapsed: &'a HashSet<SharedString>,
-	pub(crate) files_filter_open: bool,
-	pub(crate) files_filter_query: &'a str,
-	pub(crate) files_filter_input: &'a Entity<InputState>,
+	/// What the sheet's Find field holds, which narrows the files too; empty beside a chat.
+	pub(crate) files_query: &'a str,
+	/// What scrolls the files list, which draws only the rows in its sight.
 	pub(crate) scroll: &'a ScrollHandle,
-	pub(crate) scrollable: bool,
+	/// Where the files list starts in what `scroll` holds: below the chats, or at the top beside them.
+	pub(crate) files_from: f32,
 	pub(crate) on_overview: OnPress,
 	pub(crate) on_new_chat: OnPress,
 	pub(crate) on_clear_chat_filter: OnPress,
 	pub(crate) on_open_chat: KeyCallback,
 	pub(crate) on_toggle_all_chats: OnPress,
 	pub(crate) on_add_files: OnPress,
-	pub(crate) on_clear_files_filter: OnPress,
 	pub(crate) on_toggle_group: KeyCallback,
 	pub(crate) on_open_file: KeyCallback,
 }
@@ -81,7 +78,20 @@ pub(crate) struct SpaceLeftColumnSpec<'a> {
 /// and active Space chats.
 pub(crate) fn space_left_column(spec: SpaceLeftColumnSpec<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let overview = space_overview_row(spec.space_color, spec.active_chat_id.is_none(), spec.on_overview.clone(), cx);
-	let chats = chats_section(
+	let chats = chats_of(&spec, false, window, cx);
+	let files = files_section(&spec, false, window, cx);
+	left_column(&spec, overview, chats, files, cx)
+}
+
+/// The space's chats and its files for the Chats and files sheet, whose head holds the one Find
+/// field both are found by.
+pub(crate) fn sheet_lists(spec: &SpaceLeftColumnSpec<'_>, window: &mut Window, cx: &mut App) -> (AnyElement, AnyElement) {
+	(chats_of(spec, true, window, cx), files_section(spec, true, window, cx))
+}
+
+/// The chats list: in the sheet with full-size keys, beside a chat with its own `Find chats` field.
+fn chats_of(spec: &SpaceLeftColumnSpec<'_>, in_sheet: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+	chats_section(
 		ChatsRailSpec {
 			page: SPACE_LISTS,
 			spot: cx.look().tokens.spaces[spec.space_color % cx.look().tokens.spaces.len()].spot,
@@ -90,57 +100,45 @@ pub(crate) fn space_left_column(spec: SpaceLeftColumnSpec<'_>, window: &mut Wind
 			total_chats: spec.total_chats,
 			chats_expanded: spec.chats_expanded,
 			chats_expanded_at: spec.chats_expanded_at,
-			chat_filter_input: spec.chat_filter_input,
+			chat_filter_input: (!in_sheet).then_some(spec.chat_filter_input),
 			chat_filter_query: spec.chat_filter_query,
 			on_new_chat: spec.on_new_chat.clone(),
 			on_clear_chat_filter: spec.on_clear_chat_filter.clone(),
 			on_open_chat: spec.on_open_chat.clone(),
 			on_toggle_all_chats: spec.on_toggle_all_chats.clone(),
+			full_keys: in_sheet,
 		},
 		window,
 		cx,
-	);
-	let files = files_section(&spec, window, cx);
-	let scroll_inner = v_flex().w_full().gap(px(14.)).pb(px(24.)).child(chats).child(files);
-
-	let body: AnyElement = if spec.scrollable {
-		let page_bg = cx.look().tokens.surface.page;
-		let scroller = div()
-			.id(reg("scroll:ow-files"))
-			.flex_1()
-			.min_h_0()
-			.w_full()
-			.overflow_y_scroll()
-			.track_scroll(spec.scroll)
-			.child(scroll_inner)
-			.test_support();
-		with_edge_fades_past(scroller, spec.scroll, page_bg, EndRoom { top: px(0.), bottom: px(24.) })
-			.flex_1()
-			.min_h_0()
-			.into_any_element()
-	} else {
-		scroll_inner.into_any_element()
-	};
-
-	let col = v_flex()
-		.w_full()
-		.min_w_0()
-		.pt(px(4.))
-		.gap(px(10.))
-		.child(overview)
-		.child(body);
-	if spec.scrollable {
-		col.h_full().min_h_0().into_any_element()
-	} else {
-		col.into_any_element()
-	}
+	)
 }
 
-fn files_section(spec: &SpaceLeftColumnSpec<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let filtering = !spec.files_filter_query.trim().is_empty();
+fn left_column(spec: &SpaceLeftColumnSpec<'_>, overview: AnyElement, chats: AnyElement, files: AnyElement, cx: &App) -> AnyElement {
+	let scroll_inner = v_flex().w_full().gap(px(14.)).pb(px(24.)).child(chats).child(files);
+	let page_bg = cx.look().tokens.surface.page;
+	let scroller = div()
+		.id(reg("scroll:ow-files"))
+		.flex_1()
+		.min_h_0()
+		.w_full()
+		.overflow_y_scroll()
+		.track_scroll(spec.scroll)
+		.child(scroll_inner)
+		.test_support();
+	let body = with_edge_fades_past(scroller, spec.scroll, page_bg, EndRoom { top: px(0.), bottom: px(24.) }).flex_1().min_h_0();
+	v_flex().w_full().h_full().min_h_0().min_w_0().pt(px(4.)).gap(px(10.)).child(overview).child(body).into_any_element()
+}
+
+/// Where the files list starts when it follows `chats` chat rows in the same scroll, near enough
+/// for drawing only the rows in sight.
+pub(crate) fn below_chats(chats: usize) -> f32 {
+	120. + chats as f32 * 38.
+}
+
+/// The files list, under a head whose key adds files: in the sheet the word tile, a key high.
+fn files_section(spec: &SpaceLeftColumnSpec<'_>, in_sheet: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+	let filtering = !spec.files_query.trim().is_empty();
 	let pulse_alpha = reading_pulse_for(spec.reading_file_id, window, cx);
-	let filter_bar = filter_well(spec.files_filter_input, spec.on_clear_files_filter.clone(), cx);
-	let animated_filter = glide_open("ow-files-filter", spec.files_filter_open, filter_bar, window, cx);
 
 	let tokens = &cx.look().tokens;
 	let spot = tokens.spaces[spec.space_color % tokens.spaces.len()].spot;
@@ -148,14 +146,18 @@ fn files_section(spec: &SpaceLeftColumnSpec<'_>, window: &mut Window, cx: &mut A
 
 	if empty_space {
 		let on_add = spec.on_add_files.clone();
-		let add_btn = Key::new(ctl(PAGE, "add"), KeyKind::Tile)
-			.small()
-			.px(px(10.))
-			.gap(px(6.))
-			.aria_label("Add files")
-			.child(PixelIcon::new(PixelGlyph::Plus).size(px(12.)).color(tokens.text.two))
-			.child(Words::new("Add files", Role::Key, tokens.text.one).named(PAGE, "add"))
-			.on_click(move |_, window, cx| on_add(window, cx));
+		let add_btn = if in_sheet {
+			keys::plain_plus(PAGE, "add", "Add files", cx)
+		} else {
+			Key::new(ctl(PAGE, "add"), KeyKind::Tile)
+				.small()
+				.px(px(10.))
+				.gap(px(6.))
+				.aria_label("Add files")
+				.child(PixelIcon::new(PixelGlyph::Plus).size(px(12.)).color(tokens.text.two))
+				.child(Words::new("Add files", Role::Key, tokens.text.one).named(PAGE, "add"))
+		}
+		.on_click(move |_, window, cx| on_add(window, cx));
 		return v_flex()
 			.id(reg("ow-files:files"))
 			.w_full()
@@ -164,30 +166,29 @@ fn files_section(spec: &SpaceLeftColumnSpec<'_>, window: &mut Window, cx: &mut A
 			.child(
 				h_flex()
 					.w_full()
-					.h(px(34.))
+					.min_h(px(34.))
 					.items_center()
 					.justify_between()
 					.gap(px(8.))
 					.child(Words::new("Files", Role::Body, tokens.text.one).named(PAGE, "heading"))
 					.child(add_btn),
 			)
-			.child(div().w_full().flex_none().child(animated_filter))
 			.test_support()
 			.into_any_element();
 	}
 
 	let on_add = spec.on_add_files.clone();
-	let add_btn = Key::new(ctl(PAGE, "add"), KeyKind::Tile)
-		.size(tokens.size.small_key)
-		.justify_center()
-		.tip("Add files")
-		.child(PixelIcon::new(PixelGlyph::Plus).color(tokens.text.two))
-		.on_click(move |_, window, cx| on_add(window, cx));
+	let add_btn = if in_sheet {
+		keys::plain_plus(PAGE, "add", "Add files", cx)
+	} else {
+		Key::new(ctl(PAGE, "add"), KeyKind::Tile).size(tokens.size.small_key).justify_center().tip("Add files").child(PixelIcon::new(PixelGlyph::Plus).color(tokens.text.two))
+	}
+	.on_click(move |_, window, cx| on_add(window, cx));
 
 	let header = h_flex()
 		.w_full()
 		.flex_none()
-		.h(px(34.))
+		.min_h(px(34.))
 		.items_center()
 		.justify_between()
 		.gap(px(8.))
@@ -207,7 +208,6 @@ fn files_section(spec: &SpaceLeftColumnSpec<'_>, window: &mut Window, cx: &mut A
 		.w_full()
 		.gap(px(6.))
 		.child(header)
-		.child(div().w_full().flex_none().child(animated_filter))
 		.child(v_flex().w_full().gap(px(LIST_GAP)).children(rows).children(empty_msg))
 		.test_support()
 		.into_any_element()
@@ -282,10 +282,9 @@ fn build_file_rows(
 		}
 	};
 
-	if spec.scrollable && flat.len() > CULL_MIN {
-		let chats_offset = 120. + (spec.chats.len() as f32) * 38.;
+	if flat.len() > CULL_MIN {
 		let raw = ViewportBand::from_scroll(spec.scroll, OVERSCAN_PX).unwrap_or(ViewportBand { top: 0., bottom: 1200. });
-		let band = ViewportBand { top: (raw.top - chats_offset).max(0.), bottom: (raw.bottom - chats_offset).max(600.) };
+		let band = ViewportBand { top: (raw.top - spec.files_from).max(0.), bottom: (raw.bottom - spec.files_from).max(600.) };
 		let slots = plan_viewport(flat.len(), LIST_GAP, band, |idx| match &flat[idx] {
 			FlatItem::Group(_, _, _) => (GROUP_ROW_H, idx == 0),
 			FlatItem::File(file, _) => (
@@ -303,39 +302,6 @@ fn build_file_rows(
 	} else {
 		flat.iter().map(render_flat).collect()
 	}
-}
-
-fn filter_well(input: &Entity<InputState>, on_clear: OnPress, cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let clear_btn = Key::new(ctl(PAGE, "filter-clear"), KeyKind::Row)
-		.size(px(24.))
-		.justify_center()
-		.tip("Clear filter")
-		.child(PixelIcon::new(PixelGlyph::Close).size(px(12.)).color(tokens.text.two))
-		.on_click(move |_, window, cx| on_clear(window, cx));
-
-	h_flex()
-		.id(reg("ow-files:filter"))
-		.relative()
-		.w_full()
-		.h(px(34.))
-		.px(px(10.))
-		.gap(px(8.))
-		.items_center()
-		.child(pixel::notched_backdrop(tokens.surface.page_well, None))
-		.child(Icon::new(IconName::Search).size(px(14.)).flex_none().text_color(tokens.text.three))
-		.child(
-			div().id(ctl(PAGE, "filter-input")).flex_1().min_w_0().min_h(px(24.)).flex().items_center().test_support().child(
-				Input::new(input)
-					.appearance(false)
-					.text_size(tokens.type_.ui.size)
-					.line_height(tokens.type_.ui.line)
-					.text_color(tokens.text.one),
-			),
-		)
-		.child(clear_btn)
-		.test_support()
-		.into_any_element()
 }
 
 fn group_header(group: &LeftFileGroup, expanded: bool, on_toggle: &KeyCallback, cx: &App) -> AnyElement {

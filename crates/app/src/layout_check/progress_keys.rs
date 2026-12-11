@@ -1,25 +1,26 @@
-//! One Window Space landing (`SpacePage::Progress`) keys, pressed as a learner would:
-//! Continue hero, Quick check due button, All N sessions toggle, earlier session rows,
-//! featured & later deadlines, Add a deadline, Graph ⌘G, Files ⌘B collapse, no-folder Path keys,
-//! and live `try_again_reads_the_space_again`.
+//! A space's page (`SpacePage::Progress`) keys, pressed as a learner would: the lesson tile, the
+//! nearest deadline and the rows under it, "2 more", Add a deadline, Quick check, and the Chats and
+//! files sheet with its chats, its files, Back, Esc and a press outside; and live
+//! `try_again_reads_the_space_again`.
 
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, AppContext as _, ElementId, Entity, HeadlessAppContext, SharedString, px, size};
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::{AnyWindowHandle, AppContext as _, ElementId, Entity, Focusable as _, HeadlessAppContext, SharedString, px, size};
 use gs_base::config::Paths;
 use gs_base::{clock, fsx, ids};
 use gs_json::json;
 
-use super::progress_views::{FULL, ON_A_PATH, SPARSE, new_space, no_facts_studied, no_topics, progress_full};
+use super::progress_views::{FULL, ON_A_PATH, SPARSE, many_deadlines, new_space, no_facts_studied, no_topics, progress_full};
 use super::reach::click_in_sight;
 use super::{HEIGHT, open, settle, views};
 use crate::frame::Frame;
 use crate::headless;
-use crate::kit::ctl;
+use crate::kit::{ctl, reg};
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
+use crate::view_state::RightTab;
 use crate::records::feed::Snapshot;
 use crate::records::feed::tests::RUNTIME;
 
@@ -60,61 +61,171 @@ fn every_key_of_the_full_space_page_goes_where_it_says() {
 		progress_full,
 		FULL,
 		&[
-			("continue", Place::SavedLesson("chat_trees".into())),
-			("featured-deadline", Place::Deadline("dl_mid".into())),
+			("lesson", Place::SavedLesson("chat_trees".into())),
+			("nearest", Place::Deadline("dl_mid".into())),
 			("deadline-dl_quiz4", Place::Deadline("dl_quiz4".into())),
 			("add-deadline", space(SpacePage::Progress)),
 			("quick-check", space(SpacePage::Progress)),
+			("chats-and-files", space(SpacePage::Progress)),
 		],
-	);
-	let (mut cx, window, frame) = open(WIDE, |_| progress_full(clock::now_ms()), progress(FULL));
-	settle(&mut cx, window);
-	press(&mut cx, window, "cheat-sheet");
-	assert_eq!(place(&mut cx, &frame), space(SpacePage::Progress), "cheat-sheet on {FULL}'s Space landing must stay on Space");
-	assert!(
-		matches!(
-			cx.update(|cx| frame.read(cx).progress().read(cx).inline_shown().clone()),
-			crate::pages::progress::MiddleInline::CheatSheet { ref deadline_id, .. }
-				if deadline_id.as_ref() == gs_core::study::cheat_sheet::space_sheet_key(FULL)
-		),
-		"cheat-sheet on {FULL}'s Space landing did not open inline in the middle sheet"
 	);
 }
 
 #[test]
-fn the_sparse_and_no_folder_space_keys_go_where_they_say() {
+fn the_no_deadline_and_empty_space_keys_go_where_they_say() {
 	let space = |id: &str, page| Place::Space { id: id.into(), page };
-	let lesson = Place::SavedLesson("chat_new".into());
 	lands(no_facts_studied, SPARSE, &[("add-deadline", space(SPARSE, SpacePage::Progress))]);
 	lands(no_topics, SPARSE, &[("add-deadline", space(SPARSE, SpacePage::Progress))]);
 	lands(new_space, SPARSE, &[("add-deadline", space(SPARSE, SpacePage::Progress))]);
-	lands(views::no_deadlines, ON_A_PATH, &[("continue", lesson), ("add-deadline", space(ON_A_PATH, SpacePage::Progress))]);
+	lands(views::no_deadlines, ON_A_PATH, &[("lesson", Place::SavedLesson("chat_new".into())), ("add-deadline", space(ON_A_PATH, SpacePage::Progress))]);
+	let (mut cx, window, _) = open(WIDE, |_| new_space(clock::now_ms()), progress(SPARSE));
+	settle(&mut cx, window);
+	assert!(shows(&mut cx, window, ctl("progress", "add-files")), "an empty space offers Add files");
+	assert!(!shows(&mut cx, window, ctl("progress", "chats-and-files")), "an empty space has no Chats and files to open");
 }
 
 #[test]
-fn asking_the_teacher_on_no_folder_space_opens_activity() {
-	let asks: [(Data, &str, &str); 2] = [(new_space, SPARSE, "plan-path"), (views::no_deadlines, ON_A_PATH, "change-path")];
-	for (data, space, thing) in asks {
-		let (mut cx, window, frame) = open(WIDE, |_| data(clock::now_ms()), progress(space));
+fn more_than_four_deadlines_fold_behind_n_more_and_unfold_in_place() {
+	let (mut cx, window, frame) = open(WIDE, |_| many_deadlines(clock::now_ms()), progress(FULL));
+	settle(&mut cx, window);
+	let row = |id: &str| ctl("progress", &format!("deadline-{id}"));
+	assert!(shows(&mut cx, window, row("dl_reading1")) && !shows(&mut cx, window, row("dl_reading2")), "three rows show under the nearest");
+	press(&mut cx, window, "more-deadlines");
+	assert!(shows(&mut cx, window, row("dl_reading2")) && shows(&mut cx, window, row("dl_reading3")), "2 more did not unfold the rest");
+	assert_eq!(place(&mut cx, &frame), progress(FULL), "2 more left the space's page");
+	press(&mut cx, window, "more-deadlines");
+	assert!(!shows(&mut cx, window, row("dl_reading3")), "Show fewer did not fold them again");
+}
+
+/// The Find field says what it finds where it stands: "Find" in the sheet, which finds chats and
+/// files, and "Find chats" in the column beside a chat, which finds only chats. Each well says its
+/// own words, so no frame of the trip from the sheet to a chat, which can draw both, leaves one
+/// without them. The spoken name is read at rest: one field has one name, whichever well set it.
+#[test]
+fn the_find_field_says_what_it_finds_where_it_stands() {
+	let (mut cx, window, frame) = open(WIDE, |_| progress_full(clock::now_ms()), progress(FULL));
+	settle(&mut cx, window);
+	// The words a Find well shows and its field is called aloud by, while it is drawn.
+	let says = |cx: &mut HeadlessAppContext, well: &str| {
+		cx.update_window(window, |_, window, _| {
+			let inside: Vec<_> = window.elements().into_iter().filter(|el| el.path().contains(&reg(well))).collect();
+			let shown = inside.iter().any(|el| matches!(el.path().last(), Some(ElementId::Name(name)) if name.ends_with(":find-words")));
+			let label = inside.iter().find_map(|el| el.label().map(ToOwned::to_owned));
+			(!inside.is_empty()).then_some((shown, label))
+		})
+		.unwrap()
+	};
+	let rails = ["ow-files:chat-filter", "progress:chat-filter"];
+	press(&mut cx, window, "chats-and-files");
+	assert_eq!(says(&mut cx, "progress:find"), Some((true, Some("Find".to_owned()))), "the sheet's Find field finds chats and files");
+	cx.update(|cx| frame.update(cx, |f, cx| f.go(Place::SavedLesson("chat_trees".into()), cx)));
+	for frame in 0..20 {
+		cx.background_executor.advance_clock(Duration::from_millis(30));
+		cx.run_until_parked();
+		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+		for well in ["progress:find", rails[0], rails[1]] {
+			let said = says(&mut cx, well);
+			assert!(said.as_ref().is_none_or(|(shown, _)| *shown), "frame {frame}: the Find well {well} showed no words: {said:?}");
+		}
+	}
+	settle(&mut cx, window);
+	if rails.iter().all(|rail| says(&mut cx, rail).is_none()) {
+		cx.update_window(window, |_, window, cx| frame.update(cx, |f, cx| f.toggle_file_tree(window, cx))).unwrap();
 		settle(&mut cx, window);
-		press(&mut cx, window, thing);
-		assert!(cx.update(|cx| frame.read(cx).activity().is_open()), "{thing} on {space} did not open Activity");
+	}
+	let beside = rails.iter().find_map(|rail| says(&mut cx, rail));
+	assert_eq!(beside, Some((true, Some("Find chats".to_owned()))), "beside a chat the Find field finds only chats");
+}
+
+fn sheet_open(cx: &mut HeadlessAppContext, frame: &Entity<Frame>) -> bool {
+	cx.update(|cx| frame.read(cx).progress().read(cx).sheet_open())
+}
+
+#[test]
+fn the_chats_and_files_sheet_lists_every_chat_and_opens_one() {
+	let (mut cx, window, frame) = open(WIDE, |_| progress_full(clock::now_ms()), progress(FULL));
+	settle(&mut cx, window);
+	press(&mut cx, window, "chats-and-files");
+	assert!(sheet_open(&mut cx, &frame), "Chats and files did not open the sheet");
+	assert!(shows(&mut cx, window, ctl("ow-files", "all-sessions")), "All N chats key missing in the sheet");
+	assert!(!shows(&mut cx, window, ctl("ow-files", "chat-chat_old10")), "older chat should be folded at rest");
+	click_in_sight(&mut cx, window, ctl("ow-files", "all-sessions"));
+	settle(&mut cx, window);
+	assert!(shows(&mut cx, window, ctl("ow-files", "chat-chat_old10")), "All N chats did not unfold the chats");
+	click_in_sight(&mut cx, window, ctl("ow-files", "chat-chat_a"));
+	settle(&mut cx, window);
+	assert_eq!(place(&mut cx, &frame), Place::SavedLesson("chat_a".into()), "a chat in the sheet did not open");
+}
+
+/// One way to close the sheet.
+type Close = fn(&mut HeadlessAppContext, AnyWindowHandle);
+
+#[test]
+fn the_sheet_closes_by_back_by_esc_and_by_a_press_outside() {
+	let (mut cx, window, frame) = open(WIDE, |_| progress_full(clock::now_ms()), progress(FULL));
+	settle(&mut cx, window);
+	let closes: [(&str, Close); 3] = [
+		("Back", |cx, window| click_in_sight(cx, window, ctl("chats-files", "back"))),
+		("Esc", |cx, window| cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap()),
+		// The nearest deadline stands outside the sheet: the press closes the sheet and opens nothing.
+		("a press outside", |cx, window| cx.update_window(window, |_, window, cx| window.click(ctl("progress", "nearest"), cx)).unwrap()),
+	];
+	for (how, close) in closes {
+		press(&mut cx, window, "chats-and-files");
+		assert!(sheet_open(&mut cx, &frame), "the sheet did not open before {how}");
+		close(&mut cx, window);
+		settle(&mut cx, window);
+		assert!(!sheet_open(&mut cx, &frame), "{how} did not close the sheet");
+		assert_eq!(place(&mut cx, &frame), progress(FULL), "{how} left the space's page");
 	}
 }
 
 #[test]
-fn earlier_sessions_preview_shows_three_and_all_sessions_expands_and_opens_lesson() {
+fn a_file_pressed_in_the_sheet_opens_in_a_pane_beside_the_page() {
 	let (mut cx, window, frame) = open(WIDE, |_| progress_full(clock::now_ms()), progress(FULL));
 	settle(&mut cx, window);
-	// At rest, Space's left Chats rail caps at 5 chats and offers "All N chats".
-	assert!(shows(&mut cx, window, ctl("ow-files", "all-sessions")), "All N chats button missing");
-	assert!(!shows(&mut cx, window, ctl("ow-files", "chat-chat_old10")), "older chat should be collapsed at rest");
-	click_in_sight(&mut cx, window, ctl("ow-files", "all-sessions"));
+	press(&mut cx, window, "chats-and-files");
+	let file = cx.update(|cx| frame.read(cx).feed().read(cx).data().progress.get(FULL).and_then(|read| read.ready()).and_then(|p| p.space_files.first().map(|f| f.id.clone())));
+	let file = file.expect("the full space has files");
+	click_in_sight(&mut cx, window, ctl("ow-files", &format!("file-{file}")));
 	settle(&mut cx, window);
-	assert!(shows(&mut cx, window, ctl("ow-files", "chat-chat_old10")), "All N chats did not expand left rail chats");
-	click_in_sight(&mut cx, window, ctl("ow-files", "chat-chat_a"));
+	assert!(!sheet_open(&mut cx, &frame), "pressing a file did not close the sheet");
+	assert!(shows(&mut cx, window, ElementId::Name("reg:ow-file:view".into())), "the file did not open in the pane");
+	assert_eq!(place(&mut cx, &frame), progress(FULL), "pressing a file left the space's page");
+}
+
+#[test]
+fn the_file_pane_shows_only_while_the_spaces_file_tab_is_the_one_shown() {
+	let (mut cx, window, frame) = open(WIDE, |_| progress_full(clock::now_ms()), progress(FULL));
 	settle(&mut cx, window);
-	assert_eq!(place(&mut cx, &frame), Place::SavedLesson("chat_a".into()), "clicking a left-rail chat did not open it");
+	press(&mut cx, window, "chats-and-files");
+	let file = cx.update(|cx| frame.read(cx).feed().read(cx).data().progress.get(FULL).and_then(|read| read.ready()).and_then(|p| p.space_files.first().map(|f| f.id.clone())));
+	click_in_sight(&mut cx, window, ctl("ow-files", &format!("file-{}", file.expect("the full space has files"))));
+	settle(&mut cx, window);
+	let pane = || ElementId::Name("reg:ow-file:view".into());
+	assert!(shows(&mut cx, window, pane()), "the file did not open in the pane");
+	// Beside a chat of the space the learner shows Deadlines in the right column instead.
+	cx.update(|cx| frame.update(cx, |f, cx| f.select_right_tab(FULL.into(), RightTab::Deadlines, cx)));
+	settle(&mut cx, window);
+	assert!(!shows(&mut cx, window, pane()), "the space's page showed a file its right column no longer shows");
+	cx.update(|cx| frame.update(cx, |f, cx| f.select_right_tab(FULL.into(), RightTab::File, cx)));
+	settle(&mut cx, window);
+	assert!(shows(&mut cx, window, pane()), "the file did not come back with its tab");
+	// With no plan, a Plan tab shows the file beside a chat, and here the same.
+	cx.update(|cx| frame.update(cx, |f, cx| f.select_right_tab(FULL.into(), RightTab::Plan, cx)));
+	settle(&mut cx, window);
+	assert!(shows(&mut cx, window, pane()), "the page and the column beside a chat disagree on a Plan tab with no plan");
+}
+
+#[test]
+fn command_f_opens_the_sheet_with_its_find_field_focused() {
+	let (mut cx, window, frame) = open(WIDE, |_| progress_full(clock::now_ms()), progress(FULL));
+	settle(&mut cx, window);
+	cx.update_window(window, |_, window, cx| window.press("secondary-f", cx)).unwrap();
+	settle(&mut cx, window);
+	assert!(sheet_open(&mut cx, &frame), "⌘F did not open the Chats and files sheet");
+	let focused = cx.update_window(window, |_, window, cx| frame.read(cx).progress().read(cx).chat_filter.read(cx).focus_handle(cx).is_focused(window)).unwrap();
+	assert!(focused, "⌘F did not put the keyboard in the sheet's Find field");
 }
 
 #[test]
@@ -171,6 +282,6 @@ fn try_again_reads_the_space_again() {
 	until(&mut cx, &frame, "the space's progress to be read again", |data| data.progress.get(&id).is_some_and(|read| read.ready().is_some()));
 	settle(&mut cx, window);
 	assert!(!shows(&mut cx, window, ctl("progress", "page-failed-retry")), "the failed line is gone");
-	assert!(shows(&mut cx, window, ctl("progress", "plan-path")), "the space's page is drawn");
+	assert!(shows(&mut cx, window, ctl("progress", "add-deadline")), "the space's page is drawn");
 	std::fs::remove_dir_all(&root).unwrap();
 }

@@ -65,7 +65,7 @@ pub(crate) fn tokens() -> Tokens {
 		bar_type: base_type,
 		space: spacing(),
 		size: sizes(),
-		radius: Radii { key: px(10.), square: px(3.), menu: px(18.), field: px(10.), block: px(10.), mark_key: px(5.), raised: px(22.), row: px(12.) },
+		radius: Radii { key: px(10.), square: px(3.), menu: px(18.), field: px(10.), block: px(10.), mark_key: px(5.), raised: px(22.), row: px(12.), large: px(15.) },
 		ring: Ring { color: tint::words(color), width: px(2.), outside: px(2.) },
 		dialog: DialogLook { fill: black(0.20), width: px(560.), padding: px(24.), margin: px(16.) },
 		menu: MenuLook { fill: black(0.20), padding: px(6.), row: px(40.), side: px(12.), row_hover: white(0.10), width: px(250.) },
@@ -214,6 +214,8 @@ fn sizes() -> Sizes {
 		bar_key: px(30.),
 		chip: px(24.),
 		meter: px(14.),
+		lesson_tile: px(80.),
+		lesson_side: px(22.),
 	}
 }
 
@@ -230,6 +232,7 @@ fn type_scale() -> TypeScale {
 		title: TypeRole { size: px(22.), line: px(28.), weight: FontWeight::LIGHT },
 		ask: TypeRole { size: px(34.), line: px(42.), weight: FontWeight::LIGHT },
 		display: TypeRole { size: px(28.), line: px(34.), weight: FontWeight::LIGHT },
+		large: TypeRole { size: px(56.), line: px(62.), weight: FontWeight::LIGHT },
 		page_title: TypeRole { size: px(64.), line: px(72.), weight: FontWeight::LIGHT },
 		page_title_narrow: TypeRole { size: px(44.), line: px(50.), weight: FontWeight::LIGHT },
 		count: TypeRole { size: px(14.), line: px(20.), weight: FontWeight::NORMAL },

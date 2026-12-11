@@ -4,8 +4,8 @@
 //!    the Model picker opens without covering its key and the Ideas card opens; a Home with no
 //!    chats shows the rail's empty state. Both pass the frame rules.
 //! 2. A space at `1440x1050`, `900x900`, `1440x900` at 125% zoom and `720x600`: a long file name
-//!    stays within two lines, root files sit above folder groups, the Files toggle is lit only while
-//!    the files are shown, Take a mock is a filled tile, the overdue notice covers neither Take a
+//!    stays within two lines, root files sit above folder groups, the left column's toggle is pressed
+//!    but never lit while the sheet is open and unlit while it is closed, Take a mock is a filled tile, the overdue notice covers neither Take a
 //!    mock nor Cheat sheet, and at `720x600` the bar stays 48 px, unlit tabs fold to their squares
 //!    and the notice reserves its corner room.
 //! 3. Travel between Home, CSE 29 and CSE 21 at frame 0 and at 90 ms: no blank frame, the bar's
@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{Bounds, ElementId, Pixels, SharedString, px, size};
+use gpui_kit::{Bounds, ElementId, MouseMoveEvent, Pixels, PlatformInput, SharedString, px, size};
 use gs_base::clock;
 use gs_base::time::{DAY_MS, HOUR_MS, iso};
 use gs_core::contracts::chat::ChatKind;
@@ -311,12 +311,25 @@ fn beside(picture: &headless::Picture, bounds: gpui_kit::Bounds<gpui_kit::Pixels
 	sample_pixel(picture, bounds.left() - px(3.), bounds.center().y)
 }
 
-/// The left column's toggle is drawn as the bar's other unlit tiles (here Menu), open or not: the
-/// open tab is the bar's one lit thing.
-fn assert_toggle_unlit(picture: &headless::Picture, (toggle, menu): (Bounds<Pixels>, Bounds<Pixels>), when: &str) {
+/// The left column's toggle with the sheet closed is drawn as the bar's other unlit tiles (here
+/// Menu): the open tab is the bar's one lit thing.
+fn assert_toggle_unlit(picture: &headless::Picture, (toggle, menu): (Bounds<Pixels>, Bounds<Pixels>)) {
 	let toggle_px = sample_pixel(picture, toggle.left() + px(4.), toggle.center().y);
 	let menu_px = sample_pixel(picture, menu.left() + px(4.), menu.center().y);
-	assert!(max_channel_diff(toggle_px, menu_px) <= 8, "the left column's toggle {when} is lit: {toggle_px:?} vs Menu {menu_px:?}");
+	assert!(max_channel_diff(toggle_px, menu_px) <= 8, "the left column's toggle with the sheet closed is lit: {toggle_px:?} vs Menu {menu_px:?}");
+}
+
+/// With the sheet open the toggle is pressed, never lit. A press and the pointer's hover push a
+/// key's glass by the same step and a lit key gets a fill of its own on top, so the pressed toggle
+/// (the pointer elsewhere) matches itself under the pointer with the sheet closed, and not Menu.
+fn assert_toggle_pressed(sheet_open: &headless::Picture, hovered: &headless::Picture, (toggle, menu): (Bounds<Pixels>, Bounds<Pixels>)) {
+	let at = |picture, bounds: Bounds<Pixels>| sample_pixel(picture, bounds.left() + px(4.), bounds.center().y);
+	let (pressed, under_pointer, menu_px) = (at(sheet_open, toggle), at(hovered, toggle), at(sheet_open, menu));
+	assert!(max_channel_diff(pressed, menu_px) > 8, "the left column's toggle with the sheet open is not pressed: {pressed:?} vs Menu {menu_px:?}");
+	assert!(
+		max_channel_diff(pressed, under_pointer) <= 6,
+		"the left column's toggle with the sheet open is lit: {pressed:?} vs {under_pointer:?} under the pointer with the sheet closed"
+	);
 }
 
 #[test]
@@ -387,8 +400,8 @@ fn stress_01_home_tall_zero_session_and_popups() {
 fn stress_02_space_long_files_narrow_toggle_and_overdue_125_zoom() {
 	let now = clock::now_ms();
 
-	// 1. Wide Space CSE 29 (1440x1050): 2-line clamped files, root files above folder groups,
-	// lit Files ⌘B active fill, filled Take a mock / Cheat sheet plates, Made hidden when empty.
+	// 1. Wide Space CSE 29 (1440x1050) with its Chats and files sheet open: 2-line clamped files,
+	// root files above folder groups, and the bar's left toggle pressed, never lit.
 	{
 		let (mut cx, window, _frame) = open_in(
 			size(px(1440.), px(1050.)),
@@ -396,7 +409,8 @@ fn stress_02_space_long_files_narrow_toggle_and_overdue_125_zoom() {
 			Place::Space { id: CSE29.into(), page: SpacePage::Progress },
 		);
 		settle(&mut cx, window);
-		let (sheet_top, headline_top, max_file_h, root_top, group_top, has_made_head, files_btn, mock_btn) = cx
+		click_and_settle(&mut cx, window, ctl("progress", "chats-and-files"));
+		let (max_file_h, root_top, group_top, files_btn) = cx
 			.update_window(window, |_, window, _| {
 				let file_heights: Vec<f32> = window
 					.elements()
@@ -411,30 +425,29 @@ fn stress_02_space_long_files_narrow_toggle_and_overdue_125_zoom() {
 					.map(|el| f32::from(el.bounds().top()))
 					.fold(f32::INFINITY, f32::min);
 				(
-					f32::from(window.find(reg("progress:sheet")).bounds().top()),
-					f32::from(window.find(ElementId::Name("txt:progress:headline".into())).bounds().top()),
 					file_heights.iter().copied().fold(0.0_f32, f32::max),
 					f32::from(window.find(ctl("ow-files", "file-f15")).bounds().top()),
 					first_group_top,
-					window.try_find(ElementId::Name("txt:progress:made-head".into())).is_some(),
 					(window.find(ctl("head", "file-tree")).bounds(), window.find(ctl("nav", "app")).bounds()),
-					window.find(ctl("progress", "take-mock")).bounds(),
 				)
 			})
 			.unwrap();
-		assert!(headline_top - sheet_top <= 64., "Space headline sat {:.1} px below sheet top", headline_top - sheet_top);
 		assert!(max_file_h <= 58.5, "Long filename exceeded 2-line cap: {max_file_h:.1} px");
 		assert!(root_top < group_top, "Root files must appear above collapsible folder groups: {root_top:.1} vs {group_top:.1}");
-		assert!(has_made_head, "Made card heading should render above its creation actions");
 		assert!(check_frame_rules(&mut cx, window, Width::Wide, false).is_empty(), "stress-05 Space 1440 rules failed");
 		let pic = headless::picture(&mut cx, window, "stress-05-space-long-files-1440x1050");
-		let mock_px = sample_pixel(&pic, mock_btn.left() + px(4.), mock_btn.top() + px(4.));
-		let page_px = beside(&pic, mock_btn);
-		assert_toggle_unlit(&pic, files_btn, "with the left column open");
-		assert!(max_channel_diff(mock_px, page_px) >= 8, "Take a mock must render as a filled plate: {mock_px:?} vs {page_px:?}");
+		// The toggle closes the sheet and the pointer rests on it.
+		click_and_settle(&mut cx, window, ctl("head", "file-tree"));
+		cx.update_window(window, |_, window, cx| {
+			window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position: files_btn.0.center(), ..Default::default() }), cx);
+		})
+		.unwrap();
+		settle(&mut cx, window);
+		let hovered = headless::picture(&mut cx, window, "stress-05b-space-toggle-hovered-1440x1050");
+		assert_toggle_pressed(&pic, &hovered, files_btn);
 	}
 
-	// 2. Narrow Space CSE 29 at 900x900: Files rail hidden -> Files button must NOT be falsely lit!
+	// 2. Narrow Space CSE 29 at 900x900: the sheet closed -> Files button must NOT be falsely lit!
 	{
 		let (mut cx, window, _frame) = open_in(
 			size(px(900.), px(900.)),
@@ -454,10 +467,11 @@ fn stress_02_space_long_files_narrow_toggle_and_overdue_125_zoom() {
 		assert!((bar_h - 48.).abs() <= 0.5, "900 px Space bar must stay 48 px, got {bar_h}");
 		assert!(cse21_w >= 72., "Unlit space tab must keep readable width, got {cse21_w:.1} px");
 		let pic = headless::picture(&mut cx, window, "stress-06-space-900-files-off");
-		assert_toggle_unlit(&pic, files_btn, "with the left column hidden");
+		assert_toggle_unlit(&pic, files_btn);
 	}
 
-	// 3. Space with overdue deadline at 125% zoom (1440x900): centered overdue-notice must NOT overlap Take a mock / Cheat sheet!
+	// 3. Space with overdue deadline at 125% zoom (1440x900): the overdue notice in the corner must
+	// NOT cover the space's panel.
 	{
 		let (mut cx, window, _frame) = open_in(
 			size(px(1440.), px(900.)),
@@ -466,18 +480,9 @@ fn stress_02_space_long_files_narrow_toggle_and_overdue_125_zoom() {
 		);
 		settle(&mut cx, window);
 		apply_zoom(&mut cx, window, 1.25);
-		let (notice_b, mock_b, sheet_b) = cx
-			.update_window(window, |_, window, _| {
-				(
-					window.find(reg("overdue-notice")).bounds(),
-					window.find(ctl("progress", "take-mock")).bounds(),
-					window.find(ctl("progress", "cheat-sheet")).bounds(),
-				)
-			})
-			.unwrap();
+		let (notice_b, panel_b) = cx.update_window(window, |_, window, _| (window.find(reg("overdue-notice")).bounds(), window.find(reg("progress:panel")).bounds())).unwrap();
 		let overlaps = |a: Bounds<Pixels>, b: Bounds<Pixels>| a.left() < b.right() && a.right() > b.left() && a.top() < b.bottom() && a.bottom() > b.top();
-		assert!(!overlaps(notice_b, mock_b), "overdue-notice {notice_b:?} overlapped Take a mock {mock_b:?} at 125% zoom");
-		assert!(!overlaps(notice_b, sheet_b), "overdue-notice {notice_b:?} overlapped Cheat sheet {sheet_b:?} at 125% zoom");
+		assert!(!overlaps(notice_b, panel_b), "overdue-notice {notice_b:?} covered the space's panel {panel_b:?} at 125% zoom");
 		headless::picture(&mut cx, window, "stress-07-space-overdue-125-zoom-1440");
 		apply_zoom(&mut cx, window, 1.0);
 	}

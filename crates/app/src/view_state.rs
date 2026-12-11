@@ -156,7 +156,7 @@ impl ViewState {
 		self.kept.get(key)
 	}
 
-	/// Whether the workspace's left `Chats & files` column is open (defaults to `true`).
+	/// Whether the workspace's left `Chats and files` column is open (defaults to `true`).
 	pub(crate) fn left_open(&self, key: &str) -> bool {
 		self.kept(&left_open_key(key)).and_then(Json::as_bool).unwrap_or(true)
 	}

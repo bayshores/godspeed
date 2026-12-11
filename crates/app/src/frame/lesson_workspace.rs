@@ -126,7 +126,7 @@ fn render_space_chat(
 	let (left, right) = match progress_model.shown.ready() {
 		Some(shown) => {
 			let left = three_col.then(|| {
-				quiet::space_left_from_progress(progress_model, shown, chat_id.as_ref(), reading_file_id.as_ref(), true, window, cx)
+				quiet::space_left_from_progress(progress_model, shown, chat_id.as_ref(), reading_file_id.as_ref(), window, cx)
 			});
 			let open_file_id = progress_model.open_right_file.as_ref().map(|f| &f.file_id);
 			let hovered_page = lesson_model.hovered_citation_page(open_file_id, cx);
@@ -398,7 +398,6 @@ mod tests {
 	use crate::derive::search::LessonSummary;
 	use crate::frame::Frame;
 	use crate::headless;
-	use crate::kit::one_window::{LEFT_COL_W, RIGHT_COL_W};
 	use crate::kit::{ctl, reg};
 	use crate::pages::lesson::CitationOpened;
 	use crate::pages::{Place, SpacePage};
@@ -529,12 +528,8 @@ mod tests {
 	}
 
 	#[test]
-	fn home_defaults_to_no_space_focuses_find_chats_and_folderless_space_uses_three_columns() {
+	fn home_defaults_to_no_space_and_focuses_find_chats() {
 		let (mut cx, window, frame) = open_frame(1440., 900., Place::Space { id: "spc_os".into(), page: SpacePage::Progress });
-		let lw = region_w(&mut cx, window, "reg:ow:progress:left|").expect("folderless Space mounts left column");
-		let rw = region_w(&mut cx, window, "reg:ow:progress:right|").expect("folderless Space mounts right column");
-		assert!((lw - LEFT_COL_W).abs() < 1.5);
-		assert!((rw - RIGHT_COL_W).abs() < 1.5);
 
 		// Navigate Home after visiting a Space: the composer space must reset to No space.
 		cx.update(|cx| frame.update(cx, |f, cx| f.go(Place::Home, cx)));

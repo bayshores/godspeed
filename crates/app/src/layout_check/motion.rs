@@ -176,14 +176,14 @@ fn frame_page_fill_slide_activity_and_arrive_break_no_rule_and_rest_quietly() {
 	settle(&mut cx, window);
 	click(&mut cx, window, ctl("nav", "teacher"));
 	check_stages(&mut cx, window, 140, 400, "activity takes page", check_drawn);
-	let (mut cx, window, _frame) = open(1500., |_| views::no_deadlines(clock::now_ms()), Place::Space { id: "spc_span".into(), page: SpacePage::Progress });
+	let (mut cx, window, _frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
-	click(&mut cx, window, ctl("progress", "change-path"));
+	click(&mut cx, window, ctl("gap-notice", "update"));
 	check_stages(&mut cx, window, 60, 3500, "activity arrive", check_drawn);
 }
 
-/// Covers Home strength-ramp `meter`, Space `column_close` (`Files ⌘B`),
-/// inline files filter `glide` (`⌘F`), `Earlier` expansion, and Sync checkbox `done.check`.
+/// Covers Home strength-ramp `meter`, the space page's Chats and files sheet (`Files ⌘B`) and its
+/// Find (`⌘F`), `Earlier` expansion, and Sync checkbox `done.check`.
 #[test]
 fn progress_meter_done_glide_and_turn_break_no_rule_and_rest_quietly() {
 	// Home spaces strength-ramp meters animate cleanly on first draw.
@@ -191,12 +191,11 @@ fn progress_meter_done_glide_and_turn_break_no_rule_and_rest_quietly() {
 		let (mut cx, window, _frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
 		check_stages(&mut cx, window, 150, 500, "home spaces meter", check_drawn);
 	}
-	// Space landing Files ⌘B collapse/reopen, ⌘F inline filter glide, and Earlier expansion.
+	// A space's page: Files ⌘B raises and lowers the Chats and files sheet, ⌘F finds in it, and Earlier expands.
 	let (mut cx, window, frame) = open(1500., |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
-	// While the left Files column width-glides in its `overflow_hidden` clip, inner file rows are
-	// clipped by the animating width; verify full layout rules once settled.
-	let check_files_glide = |cx: &mut HeadlessAppContext, w: AnyWindowHandle, label: &str| {
+	// While the sheet rises and leaves, its rows move with it; verify full layout rules once settled.
+	let check_sheet_moving = |cx: &mut HeadlessAppContext, w: AnyWindowHandle, label: &str| {
 		if label.ends_with("(end)") {
 			check_drawn(cx, w, label);
 			return;
@@ -206,17 +205,13 @@ fn progress_meter_done_glide_and_turn_break_no_rule_and_rest_quietly() {
 		assert!(breaches.is_empty(), "{label}:\n{}", breaches.join("\n"));
 	};
 	click(&mut cx, window, ctl("head", "file-tree"));
-	check_stages(&mut cx, window, 110, 350, "files collapse", check_files_glide);
+	check_stages(&mut cx, window, 110, 350, "sheet rise", check_sheet_moving);
 	click(&mut cx, window, ctl("head", "file-tree"));
-	check_stages(&mut cx, window, 110, 350, "files reopen", check_files_glide);
-	click(&mut cx, window, ctl("head", "right-col"));
-	check_stages(&mut cx, window, 110, 350, "right column collapse", check_files_glide);
-	click(&mut cx, window, ctl("head", "right-col"));
-	check_stages(&mut cx, window, 110, 350, "right column reopen", check_files_glide);
+	check_stages(&mut cx, window, 110, 350, "sheet leave", check_sheet_moving);
 	click(&mut cx, window, ctl("head", "find"));
 	cx.update_window(window, |_, window, cx| window.input("Bayes", cx)).unwrap();
 	check_stages(&mut cx, window, 80, 350, "chats filter type", check_drawn);
-	click(&mut cx, window, ctl("ow-files", "chat-filter-clear"));
+	click(&mut cx, window, ctl("progress", "chat-filter-clear"));
 	check_stages(&mut cx, window, 80, 350, "chats filter clear", check_drawn);
 	click_in_sight(&mut cx, window, ctl("ow-files", "all-sessions"));
 	check_stages(&mut cx, window, 100, 350, "earlier sessions expand", check_drawn);

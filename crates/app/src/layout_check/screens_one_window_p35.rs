@@ -83,13 +83,12 @@ fn one_window_responsive_900_640_paper_and_pick_a_dialog_pass() {
 	let now = clock::now_ms();
 	let prob_place = Place::Space { id: PROB.into(), page: SpacePage::Progress };
 
-	// 1. 900x900 dark Space: 2 columns (Files auto-folded), single-line top bar with Files ⌘B and Graph ⌘G.
+	// 1. 900x900 dark Space: one column, single-line top bar with Files ⌘B and Graph ⌘G.
 	{
 		let (mut cx, window, frame) = open_in(size(px(900.), px(900.)), move |_| one_window_snapshot(now, 0, false, false), prob_place.clone());
 		cx.background_executor.advance_clock(Duration::from_secs(2));
 		cx.run_until_parked();
 		settle(&mut cx, window);
-		assert!(!shows(&mut cx, window, ctl("ow-files", "add")), "left Files column should auto-fold at 900 px");
 		assert!(shows(&mut cx, window, ctl("head", "file-tree")), "Files ⌘B should show at 900 px");
 		assert!(shows(&mut cx, window, ctl("head", "space-graph")), "Graph ⌘G should show at 900 px");
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "ow5-01 900 px Space asked frames at rest");
@@ -98,14 +97,14 @@ fn one_window_responsive_900_640_paper_and_pick_a_dialog_pass() {
 		assert!(breaches.is_empty(), "ow5-01 space 900:\n{}", breaches.join("\n"));
 		headless::picture(&mut cx, window, "ow5-01-space-900");
 
-		// Reduced motion check on Files drawer toggle at 900 px.
+		// Under Reduce motion, Files ⌘B opens the Chats and files sheet at 900 px.
 		cx.update(|cx| cx.set_reduce_motion(true));
 		click_and_settle(&mut cx, window, ctl("head", "file-tree"));
-		assert!(cx.update(|cx| frame.read(cx).file_tree().read(cx).open), "Files ⌘B should open Quick File Tree drawer at 900 px");
-		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "reduced motion drawer toggle asked frames at rest");
+		assert!(cx.update(|cx| frame.read(cx).progress().read(cx).sheet_open()), "Files ⌘B should open the Chats and files sheet at 900 px");
+		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "reduced motion sheet toggle asked frames at rest");
 	}
 
-	// 2. 640x900 dark Space: 2-line top bar (square-only unlit spaces) + 1-column stack + horizontal featured card.
+	// 2. 640x900 dark Space: 2-line top bar (square-only unlit spaces) and one column.
 	{
 		let (mut cx, window, frame) = open_in(size(px(640.), px(900.)), move |_| one_window_snapshot(now, 0, false, false), prob_place.clone());
 		cx.background_executor.advance_clock(Duration::from_secs(2));

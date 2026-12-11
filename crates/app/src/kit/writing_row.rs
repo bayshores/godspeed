@@ -1,7 +1,7 @@
 //! The writing row Ask and the lesson share: a notched well holding the writing box, a row of keys
-//! under the box (one leading key at the left, the page's keys at the right), and one notched error
-//! well above it with an optional retry key. The row glides as it grows or shrinks. The pages pass
-//! their own keys; this file knows no page.
+//! under the box (the box's `+` and one leading key at the left, the page's keys at the right), and
+//! one notched error well above it with an optional retry key. The row glides as it grows or
+//! shrinks. The pages pass their own keys; this file knows no page.
 
 use std::rc::Rc;
 
@@ -12,6 +12,7 @@ use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Windo
 
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::pixel;
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -52,18 +53,21 @@ pub(crate) struct WritingRow {
 	pub(crate) dim: bool,
 	/// Whether an empty box in a short window may collapse onto one row beside the keys.
 	pub(crate) allow_one_row: bool,
+	/// How much of its own frame the well draws: 1, or 0 where the surface under it is its frame.
+	pub(crate) framed: f32,
 }
 
 /// The writing row of `row.page`.
 pub(crate) fn writing_row(row: WritingRow, window: &mut Window, cx: &mut App) -> AnyElement {
-	let WritingRow { page, writing, leading, trailing, failure, dim, allow_one_row } = row;
+	let WritingRow { page, writing, leading, trailing, failure, dim, allow_one_row, framed } = row;
 	let error = failure.map(|failure| error_well(page, failure, window, cx));
 	let empty = !writing.read(cx).has_text(cx) && !writing.read(cx).has_files();
 	let one_row = empty && is_short(window) && allow_one_row;
+	let attach = attach_key(page, &writing, cx);
 	let tokens = &cx.look().tokens;
 	let controls = if one_row {
-		h_flex().min_h(px(40.)).flex_shrink(1.).min_w_0().items_center().gap(px(8.)).children(leading).children(trailing)
-	} else if let Some(leading) = leading {
+		h_flex().min_h(px(40.)).flex_shrink(1.).min_w_0().items_center().gap(px(8.)).children(attach).children(leading).children(trailing)
+	} else if attach.is_some() || leading.is_some() {
 		h_flex()
 			.min_h(px(40.))
 			.flex_none()
@@ -74,7 +78,7 @@ pub(crate) fn writing_row(row: WritingRow, window: &mut Window, cx: &mut App) ->
 			.justify_between()
 			.gap_x(px(8.))
 			.gap_y(px(6.))
-			.child(leading)
+			.child(h_flex().items_center().gap(px(8.)).children(attach).children(leading))
 			.child(h_flex().min_w_0().flex_shrink(1.).items_center().gap(px(8.)).children(trailing))
 	} else {
 		h_flex().min_h(px(40.)).flex_none().w_full().min_w_0().flex_wrap().items_center().justify_end().gap_x(px(8.)).gap_y(px(6.)).children(trailing)
@@ -93,7 +97,7 @@ pub(crate) fn writing_row(row: WritingRow, window: &mut Window, cx: &mut App) ->
 		.flex()
 		.when(one_row, |well| well.flex_row().items_center())
 		.when(!one_row, |well| well.flex_col())
-		.child(pixel::notched_backdrop(tokens.surface.hover, None))
+		.when(framed > 0., |well| well.child(pixel::notched_backdrop(tokens.surface.hover.opacity(framed), None)))
 		.pt(px(12.))
 		.px(px(16.))
 		.pb(px(10.))
@@ -105,6 +109,22 @@ pub(crate) fn writing_row(row: WritingRow, window: &mut Window, cx: &mut App) ->
 	let column = v_flex().w_full().gap(px(10.)).children(error).child(well);
 	// The row keeps its height in a column that caps its own; what is above it gives way.
 	div().w_full().flex_none().child(glide(&format!("{page}:writing"), column, window, cx)).into_any_element()
+}
+
+/// The `+` that adds pictures or PDFs to the box, while it takes them, named by its page.
+fn attach_key(page: &str, writing: &Entity<WritingBox>, cx: &App) -> Option<AnyElement> {
+	if !writing.read(cx).attach_allowed() {
+		return None;
+	}
+	let tokens = &cx.look().tokens;
+	let writing = writing.clone();
+	let key = Key::new(ctl(page, "attach"), KeyKind::Tile)
+		.size(tokens.size.key)
+		.justify_center()
+		.tip("Add pictures or PDFs")
+		.child(PixelIcon::new(PixelGlyph::Plus).color(tokens.text.two))
+		.on_click(move |_, _, cx| writing.update(cx, WritingBox::open_picker));
+	Some(key.into_any_element())
 }
 
 /// A key of the writing row whose bright state uses `space_color` fill with dark `on_space` ink

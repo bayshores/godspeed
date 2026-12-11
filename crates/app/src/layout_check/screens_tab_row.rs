@@ -162,24 +162,26 @@ fn next_frame(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
 }
 
-#[test]
-fn the_lit_glass_glides_one_way_never_past_its_tab_and_rests_within_six_tenths_of_a_second() {
+/// Opens space `to`'s tab from `from`, with `count` spaces in a window `width` wide, and films the
+/// lit glass at 120 frames a second.
+fn lit_glide(count: usize, width: f32, from: Place, to: usize, slug: &str) {
 	let now = clock::now_ms();
-	let (mut cx, window, frame) = open(1440., move |_| with_spaces(3, now), Place::Home);
+	let (mut cx, window, frame) = open(width, move |_| with_spaces(count, now), from);
 	settle(&mut cx, window);
-	let name = "cut:nav:space-spc_lin";
-	let regular = ink(&mut cx, window, name, "tab-row-glide-before");
-	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(space(2), cx)));
+	let name = format!("cut:nav:space-{}", space_id(to));
+	let name = name.as_str();
+	let regular = ink(&mut cx, window, name, &format!("tab-row-glide-{slug}-before"));
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(space(to), cx)));
 	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
-	let first = ink(&mut cx, window, name, "tab-row-glide-first");
+	let first = ink(&mut cx, window, name, &format!("tab-row-glide-{slug}-first"));
 	let mut spans = vec![bounds_named(&mut cx, window, "top-bar:lit-glide")];
 	// 0.6 s at 120 frames a second.
 	for _ in 0..72 {
 		next_frame(&mut cx, window);
 		spans.push(bounds_named(&mut cx, window, "top-bar:lit-glide"));
 	}
-	let tab = bounds_named(&mut cx, window, "tab-tile:space:spc_lin").expect("the opened tab is drawn");
-	let rest = ink(&mut cx, window, name, "tab-row-glide-rest");
+	let tab = bounds_named(&mut cx, window, &format!("tab-tile:space:{}", space_id(to))).expect("the opened tab is drawn");
+	let rest = ink(&mut cx, window, name, &format!("tab-row-glide-{slug}-rest"));
 	let moving: Vec<Bounds<Pixels>> = spans.iter().flatten().copied().collect();
 	assert!(!moving.is_empty(), "the lit glass never glided");
 	assert!(moving.windows(2).all(|w| w[1].left() >= w[0].left() - px(0.01) && w[1].right() >= w[0].right() - px(0.01)), "an edge of the lit glass turned back");
@@ -190,6 +192,19 @@ fn the_lit_glass_glides_one_way_never_past_its_tab_and_rests_within_six_tenths_o
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the bar asks frames at rest after the glide");
 	assert!(first as f32 > regular as f32 * 1.05, "the clicked name is not Medium on the click's own frame ({regular} then {first} bright pixels)");
 	assert!((first as f32 - rest as f32).abs() <= rest as f32 * 0.1, "the clicked name changed weight after its first frame ({first} then {rest} bright pixels)");
+}
+
+#[test]
+fn the_lit_glass_glides_one_way_never_past_its_tab_and_rests_within_six_tenths_of_a_second() {
+	lit_glide(3, 1440., Place::Home, 2, "home");
+}
+
+/// From the open space just before it, short and with no days, whose `⋮` leaves on the way and
+/// moves the tab, the lit glass aims at where the tab comes to rest, so it never passes it and
+/// turns back.
+#[test]
+fn from_the_space_before_it_the_lit_glass_glides_one_way_too() {
+	lit_glide(6, 2200., space(4), 5, "space");
 }
 
 #[test]
@@ -408,6 +423,71 @@ fn the_bars_screens_pass_the_layout_gate() {
 		})
 		.unwrap();
 	assert!(tags.is_empty(), "the two-line bar draws tab tags: {tags:?}");
+}
+
+/// The days left, as the open space's tab says them: its tag, and its name for screen readers.
+fn days_of(cx: &mut HeadlessAppContext, frame: &gpui_kit::Entity<crate::frame::Frame>, at: usize) -> String {
+	cx.update(|cx| {
+		let data = frame.read(cx).feed().read(cx).data();
+		let open = data.deadlines.ready().map(|lists| lists.open.clone()).unwrap_or_default();
+		crate::derive::time_left::nearest_days(&open, clock::now_ms()).get(space_id(at).as_str()).map(|days| days.words.to_string()).expect("the space has a deadline")
+	})
+}
+
+fn tab_width(cx: &mut HeadlessAppContext, window: AnyWindowHandle, at: usize) -> f32 {
+	bounds_named(cx, window, &format!("tab-tile:space:{}", space_id(at))).map_or(0., |b| f32::from(b.size.width))
+}
+
+/// The open space's tab hides its days only while its page says the nearest deadline in large
+/// words: the tag fades and the tab's width glides; another page brings them back the same way.
+/// Other tabs keep theirs, and the tab's name for screen readers always says them.
+#[test]
+fn the_open_tab_hides_its_days_while_its_page_says_the_deadline() {
+	let now = clock::now_ms();
+	let (mut cx, window, frame) = open(1440., move |_| with_spaces(3, now), Place::Home);
+	settle(&mut cx, window);
+	let tag = |cx: &mut HeadlessAppContext, at: usize| bounds_named(cx, window, &format!("txt:nav:days-{}", space_id(at))).is_some();
+	assert!(tag(&mut cx, 0) && tag(&mut cx, 2), "the spaces' tabs show their days");
+	let wide = tab_width(&mut cx, window, 0);
+	let next_left = |cx: &mut HeadlessAppContext| bounds_named(cx, window, &format!("tab-tile:space:{}", space_id(1))).map_or(0., |b| f32::from(b.left()));
+	let next_from = next_left(&mut cx);
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(space(0), cx)));
+	let (mut widths, mut lefts) = (Vec::new(), Vec::new());
+	for _ in 0..72 {
+		next_frame(&mut cx, window);
+		widths.push(tab_width(&mut cx, window, 0));
+		lefts.push(next_left(&mut cx));
+	}
+	settle(&mut cx, window);
+	assert!(!tag(&mut cx, 0), "the open tab shows its days beside a page that says them");
+	assert!(tag(&mut cx, 2), "a tab that is not open lost its days");
+	let label = cx.update_window(window, |_, window, _| window.find(ctl("nav", &format!("space-{}", space_id(0)))).label().map(ToOwned::to_owned)).unwrap();
+	let days = days_of(&mut cx, &frame, 0);
+	assert!(label.as_deref().is_some_and(|label| label.contains(&days)), "the open tab's name for screen readers lost {days:?}: {label:?}");
+	let narrow = tab_width(&mut cx, window, 0);
+	let between = widths.iter().filter(|w| **w < wide - 1. && **w > narrow + 1.).count();
+	assert!(between >= 3, "the open tab's width jumped from {wide} to {narrow} instead of gliding: {widths:?}");
+	assert!(widths.windows(2).all(|w| w[1] <= w[0] + 0.5), "the open tab's width turned back on its way: {widths:?}");
+	// The tab after it glides with it in one move, never a jump.
+	let next_to = next_left(&mut cx);
+	let gliding = lefts.iter().filter(|x| **x < next_from - 1. && **x > next_to + 1.).count();
+	assert!(next_to < next_from - 1. && gliding >= 3, "the next tab jumped from {next_from} to {next_to} instead of gliding: {lefts:?}");
+	assert!(lefts.windows(2).all(|x| x[1] <= x[0] + 0.5), "the next tab turned back on its way: {lefts:?}");
+	let lit = bounds_named(&mut cx, window, &format!("tab-tile:space:{}", space_id(0))).expect("the open tab is drawn");
+	assert!(bounds_named(&mut cx, window, "top-bar:lit-glide").is_none() && (f32::from(lit.size.width) - narrow).abs() < 0.5, "the lit glass is not on the tab's new width");
+
+	// The space's Graph and its chats do not say the days in large words: the tag comes back.
+	for place in [Place::Space { id: space_id(0).into(), page: SpacePage::Graph }, Place::SavedLesson("chat_trees".into())] {
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.go(place.clone(), cx)));
+		settle(&mut cx, window);
+		assert!(tag(&mut cx, 0), "the open tab did not show its days again on {place:?}");
+	}
+
+	// Under Reduce Motion the tag goes at once.
+	cx.update(|cx| cx.set_reduce_motion(true));
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(space(0), cx)));
+	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+	assert!(!tag(&mut cx, 0) && (tab_width(&mut cx, window, 0) - narrow).abs() < 0.5, "under Reduce Motion the days did not go at once");
 }
 
 #[test]

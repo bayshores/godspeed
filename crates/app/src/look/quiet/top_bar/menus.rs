@@ -205,15 +205,17 @@ pub(super) fn page_actions(parts: &FrameParts, narrow: bool, window: &mut Window
 }
 
 /// The left column's toggle (`ctl:head:file-tree`, `⌘B`): on every screen but a mock and the empty
-/// New Learner screen. It is never lit; its column shows whether it is open.
+/// New Learner screen. It is never lit; its column shows whether it is open, and on a space's page,
+/// where it opens the Chats and files sheet, it shows pressed while the sheet is open.
 pub(super) fn left_column_toggle(parts: &FrameParts, cx: &App) -> Option<AnyElement> {
 	if matches!(parts.place, Place::Mock { .. }) || (parts.place == Place::Home && !parts.home_has_left) {
 		return None;
 	}
-	let tip = if parts.spaces.is_empty() { "Chats" } else { "Chats & files" };
+	let tip = if parts.spaces.is_empty() { "Chats" } else { "Chats and files" };
 	let toggle_frame = parts.frame.clone();
 	let key = bar_tile::icon("head", "file-tree", IconName::PanelLeft, tip, cx)
 		.aria_expanded(parts.left_col_open)
+		.pending(parts.left_col_open && matches!(parts.place, Place::Space { page: SpacePage::Progress, .. }))
 		.on_click(move |_, window, cx| toggle_frame.update(cx, |frame, cx| frame.toggle_file_tree(window, cx)));
 	Some(key.into_any_element())
 }

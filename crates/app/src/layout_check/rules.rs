@@ -3,7 +3,7 @@
 //! box it found.
 
 use gpui_kit::test::ElementSnapshot;
-use gpui_kit::{Bounds, ElementId, Pixels, Size, point, px};
+use gpui_kit::{Bounds, ElementId, Pixels, Point, Size, point, px};
 
 use crate::kit::pixel::DITHER_BAND;
 use crate::kit::popup::{Bar, POPUP_EDGE};
@@ -40,6 +40,8 @@ pub(super) struct Found {
 	has_a11y_role: bool,
 	/// True when the element sits strictly inside an ancestor `Role::Slider` (pointer-only stop cell).
 	in_slider: bool,
+	/// True when the frame painted it: not hidden, not clear, not clipped away.
+	visible: bool,
 }
 
 fn clips_region(id: &ElementId) -> bool {
@@ -51,6 +53,9 @@ fn clips_region(id: &ElementId) -> bool {
 impl Found {
 	/// The elements of a frame that carry an id of the kit's scheme.
 	pub(super) fn all(elements: &[ElementSnapshot]) -> Vec<Found> {
+		// The rules see a space page's parts where they are drawn, one size up from 1600 wide.
+		let sized = SizedUp::of(elements);
+		let drawn = |element: &ElementSnapshot| sized.as_ref().and_then(|sized| sized.drawn(element)).unwrap_or_else(|| element.bounds());
 		let clipping: Vec<&ElementSnapshot> = elements.iter().filter(|element| element.path().last().is_some_and(clips_region)).collect();
 		let a11y_paths: Vec<&[ElementId]> = elements.iter().filter(|element| element.role().is_some()).map(|element| element.path()).collect();
 		let slider_paths: Vec<&[ElementId]> =
@@ -61,7 +66,7 @@ impl Found {
 				let (own, around) = element.path().split_last()?;
 				let name = kit_name(own)?;
 				let path = element.path().to_vec();
-				let shown = clipping.iter().filter(|region| path.len() > region.path().len() && path.starts_with(region.path())).fold(element.bounds(), |shown, region| shown.intersect(&region.bounds()));
+				let shown = clipping.iter().filter(|region| path.len() > region.path().len() && path.starts_with(region.path())).fold(drawn(element), |shown, region| shown.intersect(&drawn(region)));
 				// A pan surface or horizontal scroll strip moves what it holds, so only its shown part
 				// counts; a tab row's tile is drawn moved from its place while it travels.
 				let clipped_move = around.iter().any(|id| {
@@ -72,7 +77,7 @@ impl Found {
 				let disabled = element.disabled() == Some(true);
 				let has_a11y_role = element.role().is_some() || a11y_paths.iter().any(|p| p.len() > path.len() && p.starts_with(&path));
 				let in_slider = slider_paths.iter().any(|slider| path.len() > slider.len() && path.starts_with(slider));
-				Some(Found { name, around: around.iter().filter_map(kit_name).collect(), path, bounds: element.bounds(), shown, clipped_move, disabled, has_a11y_role, in_slider })
+				Some(Found { name, around: around.iter().filter_map(kit_name).collect(), path, bounds: drawn(element), shown, clipped_move, disabled, has_a11y_role, in_slider, visible: element.visible() })
 			})
 			.collect()
 	}
@@ -159,19 +164,65 @@ pub(super) fn inside_the_window(found: &[Found], window: Size<Pixels>) -> Vec<St
 
 /// Regions drawn floating over the page on purpose: the bottom corner slot, on a deferred overlay
 /// layer, the magnifier's mini-map, the cheat sheet canvas's toolbar, pointing line and the box
-/// being pointed with, over its pages, and the Graph's panel at the picture's left.
+/// being pointed with, over its pages, the Chats and files sheet over a space's page, the open
+/// file's pane on a space's page, which `covers_hide_the_page` checks, and the Graph's panel at the
+/// picture's left.
 const FLOATING: &[&str] = &[
 	"reg:corner-slot",
 	"reg:magnifier:mini-map",
 	"reg:cheat-sheet:tools-float",
 	"reg:cheat-sheet:pointing",
 	"reg:cheat-sheet:pointing-box",
+	"reg:chats-files:sheet",
+	COVERS[0],
 	"reg:graph:panel-float",
 ];
 
+/// Regions nothing of the page is drawn under: the open file's pane on a space's page, which stands
+/// beside a page 992 points wide or wider and covers a narrower one whole.
+const COVERS: &[&str] = &["reg:progress:file-pane"];
+
+/// Floating regions that must still never overlap each other: the sheet ends above the corner cards
+/// that stay. A notice that leaves by itself floats over the sheet like any pop-up.
+const FLOATING_APART: &[(&str, &str)] = &[("reg:chats-files:sheet", "reg:corner-cards")];
+
+/// A space page's parts are drawn one size up about their corner from 1600 wide, while a frame
+/// records each element where it was laid out, before the size up.
+pub(super) struct SizedUp {
+	parts: Vec<ElementId>,
+	corner: Point<Pixels>,
+	up: f32,
+}
+
+impl SizedUp {
+	/// The size up of the page in `elements`, if one is drawn larger than it was laid out.
+	pub(super) fn of(elements: &[ElementSnapshot]) -> Option<SizedUp> {
+		let region = |base: &str| elements.iter().find(|el| el.path().last().is_some_and(|id| matches!(id, ElementId::Name(name) if region_base(name) == base)));
+		let (page, parts) = (region("reg:scroll:progress")?, region("reg:progress:parts")?);
+		let up = page.bounds().size.width / parts.bounds().size.width;
+		((up - 1.).abs() >= 1e-3).then(|| SizedUp { parts: parts.path().to_vec(), corner: parts.bounds().origin, up })
+	}
+
+	/// Where `element` is drawn, if it is among the parts.
+	pub(super) fn drawn(&self, element: &ElementSnapshot) -> Option<Bounds<Pixels>> {
+		let at = |p: Point<Pixels>| point(self.corner.x + (p.x - self.corner.x) * self.up, self.corner.y + (p.y - self.corner.y) * self.up);
+		element.path().starts_with(&self.parts).then(|| Bounds::from_corners(at(element.bounds().origin), at(element.bounds().bottom_right())))
+	}
+}
+
 /// The floating region `element` is or sits in, if any.
 fn floats_in(element: &Found) -> Option<&'static str> {
-	FLOATING.iter().copied().find(|floating| element.region_base() == *floating || element.around.iter().any(|name| region_base(name) == *floating))
+	FLOATING.iter().copied().find(|floating| is_in(element, floating))
+}
+
+/// Whether `element` is the region `region` or sits in it.
+fn is_in(element: &Found, region: &str) -> bool {
+	element.region_base() == region || element.around.iter().any(|name| region_base(name) == region)
+}
+
+/// Whether two elements of different floating regions are still kept apart (`FLOATING_APART`).
+fn kept_apart(one: &Found, other: &Found) -> bool {
+	FLOATING_APART.iter().any(|&(a, b)| (is_in(one, a) && is_in(other, b)) || (is_in(one, b) && is_in(other, a)))
 }
 
 /// Rule 2: no two regions overlap, nor two controls or texts, unless one holds the other. Inside a
@@ -184,7 +235,7 @@ pub(super) fn not_covered(found: &[Found]) -> Vec<String> {
 		let group: Vec<&Found> = found.iter().filter(|element| element.is(kinds)).collect();
 		for (at, one) in group.iter().enumerate() {
 			for other in &group[at + 1..] {
-				if floats_in(one) != floats_in(other) {
+				if floats_in(one) != floats_in(other) && !kept_apart(one, other) {
 					continue;
 				}
 				if !one.inside(other) && !other.inside(one) && overlap(one.shown, other.shown) {
@@ -194,6 +245,29 @@ pub(super) fn not_covered(found: &[Found]) -> Vec<String> {
 		}
 	}
 	breaches
+}
+
+/// A cover hides the page whole: nothing under it is drawn but what it holds and what floats over
+/// everything, so the page never shows cut in part where the learner works on it. The page stays
+/// laid out under it, hidden, so its keys keep their focus.
+pub(super) fn covers_hide_the_page(found: &[Found]) -> Vec<String> {
+	let mut breaches = Vec::new();
+	for cover in found.iter().filter(|element| COVERS.contains(&element.region_base())) {
+		let under = found.iter().filter(|element| element.visible && floats_in(element).is_none() && !element.inside(cover) && !cover.inside(element) && overlap(element.shown, cover.shown));
+		breaches.extend(under.map(|element| format!("cover, the page shows in part: {} under {}", element.shows(), cover.shows())));
+	}
+	breaches
+}
+
+/// The lasting corner cards lie over no key the learner may press: the page keeps the room above
+/// them. A notice above the cards leaves by itself, so it is not asked.
+pub(super) fn cards_clear_of_keys(found: &[Found]) -> Vec<String> {
+	let Some(cards) = found.iter().find(|element| element.region_base() == "reg:corner-cards") else { return Vec::new() };
+	found
+		.iter()
+		.filter(|key| key.visible && key.is(&["ctl:"]) && !is_in(key, "reg:corner-slot") && overlap(key.shown, cards.shown))
+		.map(|key| format!("a corner card covers a key: {} under {}", key.shows(), cards.shows()))
+		.collect()
 }
 
 fn overlap(a: Bounds<Pixels>, b: Bounds<Pixels>) -> bool {
@@ -629,7 +703,22 @@ mod tests {
 		let bounds = Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
 		let path: Vec<ElementId> = path.iter().map(|part| ElementId::Name((*part).to_owned().into())).collect();
 		let around = path[..path.len().saturating_sub(1)].iter().filter_map(kit_name).collect();
-		Found { name: name.to_owned(), around, path, bounds, shown: bounds, clipped_move: false, disabled: false, has_a11y_role: true, in_slider: false }
+		Found { name: name.to_owned(), around, path, bounds, shown: bounds, clipped_move: false, disabled: false, has_a11y_role: true, in_slider: false, visible: true }
+	}
+
+	#[test]
+	fn a_cover_fails_while_the_page_shows_under_it_in_part() {
+		let page = |words_shown: bool| {
+			let words = Found { visible: words_shown, ..found_item("reg:progress:words", &["reg:progress:narrow", "reg:progress:words"], (80., 100., 500., 200.)) };
+			vec![
+				found_item("reg:progress:narrow", &["reg:progress:narrow"], (0., 0., 720., 800.)),
+				found_item("reg:progress:file-pane", &["reg:progress:narrow", "reg:progress:file-pane"], (25., 24., 670., 752.)),
+				found_item("txt:ow-file:name", &["reg:progress:narrow", "reg:progress:file-pane", "txt:ow-file:name"], (40., 40., 200., 20.)),
+				words,
+			]
+		};
+		assert_eq!(covers_hide_the_page(&page(true)).len(), 1, "the words drawn under the cover fail");
+		assert!(covers_hide_the_page(&page(false)).is_empty(), "the page hidden whole under the cover passes");
 	}
 
 	#[test]

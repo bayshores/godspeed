@@ -107,23 +107,19 @@ fn the_corner_check_sees_a_square_glass_box() {
 }
 
 #[test]
-fn space_sheets_have_crisp_rounded_corners() {
+fn the_space_panel_and_its_sheet_have_crisp_rounded_corners() {
 	let now_ms = clock::now_ms();
 	let tag = "corners-space-1500";
 	let (mut cx, window, _frame) = open_in(size(px(1500.), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	let picture = headless::picture(&mut cx, window, tag);
-	let (sheet_bounds, deadlines_bounds, made_bounds) = cx
-		.update_window(window, |_, window, _| {
-			(window.find(reg("progress:sheet")).bounds(), window.try_find(reg("progress:deadlines-card")).map(|el| el.bounds()), window.try_find(reg("progress:made")).map(|el| el.bounds()))
-		})
-		.unwrap();
-	assert_corners_clean(&picture, sheet_bounds, &format!("{tag} middle sheet"));
-	if let Some(deadlines) = deadlines_bounds {
-		assert_corners_clean(&picture, deadlines, &format!("{tag} Deadlines card"));
-	}
-	if let Some(made) = made_bounds {
-		assert_corners_clean(&picture, made, &format!("{tag} Made card"));
-	}
+	let panel = cx.update_window(window, |_, window, _| window.find(reg("progress:panel")).bounds()).unwrap();
+	assert_corners_clean(&picture, panel, &format!("{tag} space panel"));
+
+	// The Chats and files sheet over the page.
+	click_and_settle(&mut cx, window, ctl("progress", "chats-and-files"));
+	let picture = headless::picture(&mut cx, window, &format!("{tag}-sheet"));
+	let sheet = cx.update_window(window, |_, window, _| window.find(reg("chats-files:sheet")).bounds()).unwrap();
+	assert_corners_clean(&picture, sheet, &format!("{tag} Chats and files sheet"));
 }
 
 #[test]

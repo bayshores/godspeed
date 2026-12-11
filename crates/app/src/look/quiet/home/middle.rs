@@ -11,7 +11,6 @@ use super::{PAGE, space_dot};
 use crate::frame::{Frame, go_to};
 use crate::kit::ask::quick_check::quick_check_card;
 use crate::kit::corner_room;
-use crate::kit::keys::KeyKind;
 use crate::kit::one_window::chats_rail::{all_chats_key, chat_row, open_chat, toggle_all_chats};
 use crate::kit::one_window::middle_sheet::{MIDDLE_MAX_W, continue_action_key, one_window_composer};
 use crate::kit::pixel;
@@ -38,7 +37,7 @@ pub(super) fn home_middle_sheet(model: &HomeModel, two_col: bool, window: &mut W
 		.as_ref()
 		.map(|resume| resume_strip(resume, quiet_continue, &model.frame, window, cx));
 	let quick_card = quick_check_card(&model.ask_model, cx);
-	let composer = one_window_composer(PAGE, &model.ask_model, !model.ask_model.all_ideas.is_empty(), window, cx);
+	let composer = one_window_composer(PAGE, &model.ask_model, !model.ask_model.all_ideas.is_empty(), 1., window, cx);
 	let narrow_chats = (!two_col && !model.chats.is_empty()).then(|| narrow_chats_section(model, cx));
 
 	let group = v_flex()
@@ -144,7 +143,7 @@ fn narrow_chats_section(model: &HomeModel, cx: &mut App) -> AnyElement {
 	let spot = cx.look().tokens.text.two;
 	let rows: Vec<AnyElement> = model.chats.iter().map(|row| chat_row(PAGE, row, false, spot, &on_open, cx)).collect();
 	let shows_toggle = model.total_chats > model.chats.len() || model.earlier_expanded;
-	let toggle = shows_toggle.then(|| all_chats_key(PAGE, (model.total_chats, model.earlier_expanded), KeyKind::Tile, toggle_all_chats(&model.page, |p| &mut p.earlier), cx));
+	let toggle = shows_toggle.then(|| all_chats_key(PAGE, (model.total_chats, model.earlier_expanded), true, toggle_all_chats(&model.page, |p| &mut p.earlier), cx));
 	let tokens = &cx.look().tokens;
 	let head = h_flex()
 		.w_full()

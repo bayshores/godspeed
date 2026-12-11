@@ -155,8 +155,9 @@ impl Frame {
 		self.go(place, cx);
 	}
 
-	/// Opens the target overview (`Home` or `Space`) for a new chat, closing any inline Space
-	/// overlay and focusing the composer without letting `arrive()` steal focus back. When
+	/// Opens the target overview (`Home` or `Space`) for a new chat, closing the Chats and files
+	/// sheet and a file that covers the page, as Esc does, and focusing the composer without letting
+	/// `arrive()` steal focus back. When
 	/// `clear_if_already_there` is true and the learner is already on that overview, clears any
 	/// draft text before focusing.
 	pub(crate) fn go_new_chat(&mut self, space: Option<SharedString>, clear_if_already_there: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -170,7 +171,13 @@ impl Frame {
 			self.go(target, cx);
 		}
 		if matches!(self.place.shown(), Place::Space { page: SpacePage::Progress, .. }) {
-			self.close_space_inline(cx);
+			self.progress.update(cx, |p, cx| {
+				p.close_sheet(window, cx);
+				// The composer is under the file's cover on a narrow page.
+				if p.file_covering() {
+					p.close_file(window, cx);
+				}
+			});
 		}
 		self.ask_page.update(cx, |ask, cx| {
 			if already_there && clear_if_already_there {
@@ -181,8 +188,8 @@ impl Frame {
 		});
 	}
 
-	/// Focuses the composer in the active space (or Home when no space is active), closing any
-	/// inline file/cheat sheet first.
+	/// Focuses the composer in the active space (or Home when no space is active), closing the
+	/// Chats and files sheet first.
 	pub(crate) fn go_study(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		let space = self.active_space(cx);
 		self.go_new_chat(space, false, window, cx);
@@ -290,11 +297,12 @@ impl Frame {
 			});
 			return;
 		}
-		if matches!(self.place.shown(), Place::Space { page: SpacePage::Progress, .. })
-			&& self.progress.read(cx).files_filter_open
-		{
-			self.progress.update(cx, |p, cx| p.clear_files_filter(window, cx));
-			window.focus(&self.focus, cx);
+		if matches!(self.place.shown(), Place::Space { page: SpacePage::Progress, .. }) && self.progress.read(cx).sheet_open() {
+			self.progress.update(cx, |p, cx| p.close_sheet(window, cx));
+			return;
+		}
+		if matches!(self.place.shown(), Place::Space { page: SpacePage::Progress, .. }) && self.progress.read(cx).file_covering() {
+			self.progress.update(cx, |p, cx| p.close_file(window, cx));
 			return;
 		}
 		if self.in_lesson() && self.lesson.read(cx).is_renaming() {
@@ -305,9 +313,7 @@ impl Frame {
 			self.lesson.update(cx, |lesson, cx| lesson.close_approval_steer(window, cx));
 			return;
 		}
-		let inline_sheet = matches!(self.place.shown(), Place::Space { page: SpacePage::Progress, .. })
-			&& matches!(self.progress.read(cx).inline_shown(), crate::pages::progress::MiddleInline::CheatSheet { .. });
-		if (matches!(self.place.shown(), Place::CheatSheet(_)) || inline_sheet) && self.cheat_sheet.read(cx).is_steering_approval() {
+		if matches!(self.place.shown(), Place::CheatSheet(_)) && self.cheat_sheet.read(cx).is_steering_approval() {
 			self.cheat_sheet.update(cx, |sheet, cx| {
 				if sheet.approvals.close_steer(window, cx) {
 					cx.notify();
@@ -334,12 +340,8 @@ impl Frame {
 			});
 			return;
 		}
-		if (matches!(self.place.shown(), Place::CheatSheet(_)) || inline_sheet) && self.cheat_sheet.read(cx).pointing {
+		if matches!(self.place.shown(), Place::CheatSheet(_)) && self.cheat_sheet.read(cx).pointing {
 			self.cheat_sheet.update(cx, |sheet, cx| sheet.cancel_pointing(cx));
-			return;
-		}
-		if matches!(self.place.shown(), Place::Space { page: SpacePage::Progress, .. }) && self.progress.read(cx).inline_open() {
-			self.close_space_inline(cx);
 			return;
 		}
 		self.dismiss_active_place(window, cx);

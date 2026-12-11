@@ -33,7 +33,6 @@ pub(crate) struct SpaceProgress {
 	pub(crate) levels: Vec<Level>,
 	pub(crate) sure_but_wrong: Vec<SureButWrong>,
 	/// Read from the space's record and its notes folder, not the payload.
-	pub(crate) description: Option<SharedString>,
 	pub(crate) note: Option<Note>,
 	pub(crate) notes: Vec<NotePage>,
 	/// Number of spaced-repetition review questions currently due in this space (0-3).
@@ -292,7 +291,6 @@ impl SpaceProgress {
 			facts: payload["facts"].items().iter().map(Fact::of).collect(),
 			levels: payload["calibration"]["levels"].items().iter().map(Level::of).collect(),
 			sure_but_wrong: payload["calibration"]["sureButWrong"].items().iter().map(SureButWrong::of).collect(),
-			description: None,
 			note: None,
 			notes: Vec::new(),
 			due_reviews: 0,
@@ -303,10 +301,9 @@ impl SpaceProgress {
 		}
 	}
 
-	/// With the description and note of `record`, the space's line in the space list, the pages
-	/// of its `notes` folder listing, and its concurrent `extras` (made sheets, mocks, files).
+	/// With the note of `record`, the space's line in the space list, the pages of its `notes`
+	/// folder listing, and its concurrent `extras` (made sheets, mocks, files).
 	pub(crate) fn with_record(self, record: Option<&Json>, notes: Option<&Json>, extras: SpaceProgressExtras) -> SpaceProgress {
-		let description = record.and_then(|record| record["description"].as_str()).filter(|words| !words.trim().is_empty()).map(|words| words.to_owned().into());
 		let space_files = if extras.space_files.is_empty() { self.space_files } else { extras.space_files };
 		let mut notes = notes.map(NotePage::list).unwrap_or_default();
 		if let Some(root) = extras.vault_root.as_deref() {
@@ -317,7 +314,6 @@ impl SpaceProgress {
 			}
 		}
 		SpaceProgress {
-			description,
 			note: record.and_then(Note::of),
 			notes,
 			due_reviews: extras.due_reviews,

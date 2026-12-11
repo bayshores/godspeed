@@ -6,8 +6,6 @@
 
 pub(crate) mod chats_rail;
 pub(crate) mod files_column;
-pub(crate) mod inline_sheet;
-mod inline_sheet_foot;
 pub(crate) mod middle_sheet;
 pub(crate) mod right_column;
 pub(crate) mod right_file;
@@ -25,7 +23,7 @@ use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
 use crate::motion::{self, Travel};
 
-/// Left column width (`Chats & files` on Space and Home).
+/// Left column width (`Chats and files` on Space and Home).
 pub(crate) const LEFT_COL_W: f32 = 296.;
 /// Right column width in both 3-column (`>= 1340 px`) and 2-column (`960..1339 px`) rooms so
 /// `Plan`, `File`, and `Deadlines` sheets never re-wrap across breakpoints.
@@ -36,7 +34,7 @@ pub(crate) const COL_GAP: f32 = 16.;
 pub(crate) const THREE_COL_AT: f32 = 1340.;
 /// Minimum room width for the 2-column workspace (middle + right); below this overview pages stack.
 pub(crate) const TWO_COL_AT: f32 = 960.;
-/// Horizontal scroll body padding (`px(28.)` on each side) inside inline middle-sheet views.
+/// Horizontal scroll body padding (`px(28.)` on each side) inside a chat's middle sheet.
 pub(crate) const INLINE_BODY_PAD_X: f32 = 56.;
 /// Outer padding around `three_column_shell` (`p(px(12.))` on each side).
 const SHELL_PAD_X: f32 = 24.;
@@ -66,8 +64,8 @@ pub(crate) fn fits_two_columns(page_room_w: Pixels) -> bool {
 	page_room_w >= px(TWO_COL_AT)
 }
 
-/// Computes the available inner content width inside Space's middle sheet for inline file / cheat
-/// sheet previews so cards never clip horizontally across 640-1440+ px windows.
+/// Computes the available inner content width inside a chat's middle sheet so cards never clip
+/// horizontally across 640-1440+ px windows.
 pub(crate) fn middle_inner_width(room: Room, left_open: bool, right_open: bool) -> f32 {
 	let room_w = f32::from(room.size.width);
 	let right_w = if right_open { RIGHT_COL_W + COL_GAP } else { 0. };
@@ -355,12 +353,22 @@ mod tests {
 		}
 	}
 
+	/// A chat of a space with its record in place, in a window `w` by `h`.
+	fn open_spaced_chat(w: f32, h: f32) -> (HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
+		let (mut cx, window, frame) = open_frame(w, h, Place::SavedLesson("chat_sp".into()));
+		cx.update(|cx| {
+			let lesson = frame.read(cx).lesson().clone();
+			lesson.update(cx, |p, cx| p.apply_record(sample_chat_record("chat_sp", "Bayes rule check", Some("spc_prob")), false, cx));
+		});
+		settle(&mut cx, window);
+		(cx, window, frame)
+	}
+
 	#[test]
 	fn right_column_glides_symmetrically_at_1440_and_stays_368_at_1100() {
-		let space_place = Place::Space { id: "spc_prob".into(), page: SpacePage::Progress };
-		let (mut cx, window, _frame) = open_frame(1440., 900., space_place.clone());
-		let lw = region_w(&mut cx, window, "reg:ow:progress:left|").expect("left column open at 1440");
-		let rw = region_w(&mut cx, window, "reg:ow:progress:right|").expect("right column open at 1440");
+		let (mut cx, window, _frame) = open_spaced_chat(1440., 900.);
+		let lw = region_w(&mut cx, window, "reg:ow:lesson:left|").expect("left column open at 1440");
+		let rw = region_w(&mut cx, window, "reg:ow:lesson:right|").expect("right column open at 1440");
 		assert!((lw - LEFT_COL_W).abs() < 1.5, "expected left width {LEFT_COL_W}, got {lw}");
 		assert!((rw - RIGHT_COL_W).abs() < 1.5, "expected right width {RIGHT_COL_W}, got {rw}");
 
@@ -368,30 +376,42 @@ mod tests {
 		cx.update_window(window, |_, window, cx| window.click(ctl("head", "right-col"), cx)).unwrap();
 		cx.background_executor.advance_clock(Duration::from_millis(110));
 		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
-		let mid_close = region_w(&mut cx, window, "reg:ow:progress:right|").unwrap_or(0.);
+		let mid_close = region_w(&mut cx, window, "reg:ow:lesson:right|").unwrap_or(0.);
 		assert!(mid_close > 15. && mid_close < RIGHT_COL_W - 15., "right column did not glide mid-close: {mid_close}");
 		settle(&mut cx, window);
-		assert!(region_w(&mut cx, window, "reg:ow:progress:right|").is_none(), "right column should be omitted once closed");
-		headless::picture(&mut cx, window, "p3-2a-space-1440-right-closed");
+		assert!(region_w(&mut cx, window, "reg:ow:lesson:right|").is_none(), "right column should be omitted once closed");
+		headless::picture(&mut cx, window, "p3-2a-chat-1440-right-closed");
 
 		// Reopen via ToggleRightColumn shortcut (secondary-alt-b) and verify mid-open glide.
 		cx.update_window(window, |_, window, cx| window.press("secondary-alt-b", cx)).unwrap();
 		cx.background_executor.advance_clock(Duration::from_millis(110));
 		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
-		let mid_open = region_w(&mut cx, window, "reg:ow:progress:right|").unwrap_or(0.);
+		let mid_open = region_w(&mut cx, window, "reg:ow:lesson:right|").unwrap_or(0.);
 		assert!(mid_open > 15. && mid_open < RIGHT_COL_W - 15., "right column did not glide mid-open: {mid_open}");
 		settle(&mut cx, window);
-		let rw_reopen = region_w(&mut cx, window, "reg:ow:progress:right|").expect("right column reopened");
+		let rw_reopen = region_w(&mut cx, window, "reg:ow:lesson:right|").expect("right column reopened");
 		assert!((rw_reopen - RIGHT_COL_W).abs() < 1.5, "expected reopened right width {RIGHT_COL_W}, got {rw_reopen}");
 
 		// 2-column mode (1100 px -> 1072 effective width in 960..1339): left omitted, right stays 368 pt.
-		let (mut cx2, win2, _) = open_frame(1100., 800., space_place);
-		assert!(region_w(&mut cx2, win2, "reg:ow:progress:left|").is_none(), "left column should fold in 2-col mode at 1100");
-		let rw2 = region_w(&mut cx2, win2, "reg:ow:progress:right|").expect("right column stays open at 1100");
+		let (mut cx2, win2, _) = open_spaced_chat(1100., 800.);
+		assert!(region_w(&mut cx2, win2, "reg:ow:lesson:left|").is_none(), "left column should fold in 2-col mode at 1100");
+		let rw2 = region_w(&mut cx2, win2, "reg:ow:lesson:right|").expect("right column stays open at 1100");
 		assert!((rw2 - RIGHT_COL_W).abs() < 1.5, "2-col right width must stay {RIGHT_COL_W}, got {rw2}");
 		assert!(shows(&mut cx2, win2, ctl("head", "file-tree")));
 		assert!(shows(&mut cx2, win2, ctl("head", "right-col")));
-		headless::picture(&mut cx2, win2, "p3-2a-space-1100-twocol");
+		headless::picture(&mut cx2, win2, "p3-2a-chat-1100-twocol");
+	}
+
+	/// A space's page has no side columns: the bar's left key opens its Chats and files sheet, and
+	/// it has no right column to toggle.
+	#[test]
+	fn a_spaces_page_has_no_side_columns() {
+		let (mut cx, window, frame) = open_frame(1440., 900., Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
+		assert!(region_w(&mut cx, window, "reg:ow:").is_none(), "a space's page draws no One Window shell");
+		assert!(!shows(&mut cx, window, ctl("head", "right-col")));
+		cx.update_window(window, |_, window, cx| window.press("secondary-b", cx)).unwrap();
+		settle(&mut cx, window);
+		assert!(cx.update(|cx| frame.read(cx).progress().read(cx).sheet_open()), "⌘B did not open the sheet on a space's page");
 	}
 
 	#[test]
@@ -404,12 +424,7 @@ mod tests {
 		headless::picture(&mut cx, window, "p3-2a-home-1440");
 
 		// Spaced chat at 1440 (wide): Space tab lit with ⋮, no chat crumb, Graph shown.
-		let (mut cx, window, frame) = open_frame(1440., 900., Place::SavedLesson("chat_sp".into()));
-		cx.update(|cx| {
-			let lesson = frame.read(cx).lesson().clone();
-			lesson.update(cx, |p, cx| p.apply_record(sample_chat_record("chat_sp", "Bayes rule check", Some("spc_prob")), false, cx));
-		});
-		settle(&mut cx, window);
+		let (mut cx, window, _) = open_spaced_chat(1440., 900.);
 		assert!(shows(&mut cx, window, ctl("head", "file-tree")));
 		assert!(shows(&mut cx, window, ctl("head", "right-col")));
 		assert!(shows(&mut cx, window, ctl("head", "space-graph")), "Graph should show on a spaced chat");
@@ -440,12 +455,7 @@ mod tests {
 		headless::picture(&mut cx, window, "p3-2a-lesson-wide-home-1440");
 
 		// Narrow spaced chat at 720 (< 960): chat title crumb + lesson More shown, right-col hidden.
-		let (mut cx, window, frame) = open_frame(720., 800., Place::SavedLesson("chat_sp".into()));
-		cx.update(|cx| {
-			let lesson = frame.read(cx).lesson().clone();
-			lesson.update(cx, |p, cx| p.apply_record(sample_chat_record("chat_sp", "Bayes rule check", Some("spc_prob")), false, cx));
-		});
-		settle(&mut cx, window);
+		let (mut cx, window, _) = open_spaced_chat(720., 800.);
 		assert!(shows(&mut cx, window, ctl("head", "title")), "narrow chat must keep title crumb in top bar");
 		assert!(shows(&mut cx, window, ctl("head", "more")), "narrow chat must keep lesson More in top bar");
 		assert!(!shows(&mut cx, window, ctl("head", "right-col")), "right-col toggle must hide under TWO_COL_AT");

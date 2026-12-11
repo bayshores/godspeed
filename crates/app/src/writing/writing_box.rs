@@ -170,7 +170,12 @@ impl WritingBox {
 		cx.notify();
 	}
 
-	/// Updates the box's placeholder and whether the Attach button shows.
+	/// Whether pictures and PDFs may be added to it, which its row's `+` key offers.
+	pub(crate) fn attach_allowed(&self) -> bool {
+		self.attach_allowed
+	}
+
+	/// Updates the box's placeholder and whether its row offers the `+` key.
 	pub(crate) fn set_state(&mut self, placeholder: SharedString, attach_allowed: bool, cx: &mut Context<Self>) {
 		if self.placeholder != placeholder || self.attach_allowed != attach_allowed {
 			self.placeholder_due |= self.placeholder != placeholder;
@@ -299,7 +304,8 @@ impl WritingBox {
 		cx.notify();
 	}
 
-	fn open_picker(&mut self, cx: &mut Context<Self>) {
+	/// Opens the picker for pictures and PDFs to add.
+	pub(crate) fn open_picker(&mut self, cx: &mut Context<Self>) {
 		let this = cx.weak_entity();
 		let on_pick = Rc::new(move |paths: Vec<PathBuf>, cx: &mut App| {
 			let _ = this.update(cx, |box_, cx| box_.attach_paths(&paths, cx));
@@ -386,15 +392,7 @@ impl Render for WritingBox {
 			},
 			cx,
 		);
-		let this_attach = cx.weak_entity();
-		let input_row = draw_input_row(
-			&self.input,
-			self.attach_allowed,
-			move |cx| {
-				let _ = this_attach.update(cx, WritingBox::open_picker);
-			},
-			cx,
-		);
+		let input_row = draw_input_row(&self.input, cx);
 		let this_keep = cx.weak_entity();
 		let calc_chip = draw_calc_preview(
 			self.calc_preview.as_ref(),

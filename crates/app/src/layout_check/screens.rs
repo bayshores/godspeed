@@ -30,7 +30,8 @@ use crate::pages::activity::ActivityRoom;
 use crate::pages::home::HomeForm;
 use crate::pages::lesson::{Waits};
 use crate::pages::lesson_next::NextKey;
-use crate::pages::progress::{Now, ProgressForm};
+use crate::derive::space_page::Large;
+use crate::pages::progress::ProgressForm;
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
 use crate::records::feed::Snapshot;
@@ -208,7 +209,7 @@ fn home_screen(state: Read<HomeForm>) -> (usize, Screen) {
 }
 
 fn progress_states() -> [Read<ProgressForm>; PROGRESS_ARMS] {
-	[Read::Waiting { since: Instant::now() }, Read::Failed(String::new()), Read::Ready(ProgressForm::WithData), Read::Ready(ProgressForm::NewSpace), Read::Ready(ProgressForm::NoDeadlineNoPath)]
+	[Read::Waiting { since: Instant::now() }, Read::Failed(String::new()), Read::Ready(ProgressForm::WithData), Read::Ready(ProgressForm::NewSpace), Read::Ready(ProgressForm::Sparse)]
 }
 
 fn progress_screens() -> Vec<Screen> {
@@ -221,9 +222,9 @@ fn progress_read_screens(state: Read<ProgressForm>) -> (usize, Vec<Screen>) {
 		Read::Waiting { .. } => (0, vec![Screen::animating("progress-waiting", progress_place(progress_views::FULL), waiting_data)]),
 		Read::Failed(_) => (1, vec![p("progress-failed", progress_views::SPARSE, with_data)]),
 		Read::Ready(form) => match form {
-			ProgressForm::WithData => (2, vec![p("progress", progress_views::FULL, |_| progress_views::progress_full(clock::now_ms())), p("progress-path", progress_views::ON_A_PATH, no_deadlines_data)]),
+			ProgressForm::WithData => (2, vec![p("progress", progress_views::FULL, |_| progress_views::progress_full(clock::now_ms())), p("progress-no-deadline", progress_views::ON_A_PATH, no_deadlines_data)]),
 			ProgressForm::NewSpace => (3, vec![p("progress-new-space", progress_views::SPARSE, |_| progress_views::new_space(clock::now_ms()))]),
-			ProgressForm::NoDeadlineNoPath => (4, vec![
+			ProgressForm::Sparse => (4, vec![
 				p("progress-no-facts-studied", progress_views::SPARSE, |_| progress_views::no_facts_studied(clock::now_ms())),
 				p("progress-no-topics", progress_views::SPARSE, |_| progress_views::no_topics(clock::now_ms())),
 				p("progress-all-past", progress_views::SPARSE, |_| progress_views::all_past(clock::now_ms())),
@@ -293,13 +294,12 @@ fn check_shard(shard: usize) {
 	}
 }
 
-fn now_screen_name(now: &Now) -> &'static str {
-	match now {
-		Now::Deadline => "progress",
-		Now::Path(_) => "progress-path",
-		Now::Topic => "progress-no-facts-studied",
-		Now::NoTopic => "progress-no-topics",
-		Now::AllPast => "progress-all-past",
+/// The screen that shows each form of a space page's large words.
+fn large_screen_name(large: &Large) -> &'static str {
+	match large {
+		Large::Deadline { .. } => "progress",
+		Large::Space { .. } => "progress-no-deadline",
+		Large::Empty => "progress-new-space",
 	}
 }
 
@@ -361,12 +361,10 @@ fn every_screen_in_the_list_is_named_once_and_covers_its_states() {
 		assert!(seen.insert(name), "duplicate named screen: {name}");
 	}
 	let now_ms = clock::now_ms();
-	let progress_cases: [(&str, Snapshot, &str); 5] = [
+	let progress_cases: [(&str, Snapshot, &str); 3] = [
 		("progress", progress_views::progress_full(now_ms), progress_views::FULL),
-		("progress-path", views::no_deadlines(now_ms), progress_views::ON_A_PATH),
-		("progress-no-facts-studied", progress_views::no_facts_studied(now_ms), progress_views::SPARSE),
-		("progress-no-topics", progress_views::no_topics(now_ms), progress_views::SPARSE),
-		("progress-all-past", progress_views::all_past(now_ms), progress_views::SPARSE),
+		("progress-no-deadline", views::no_deadlines(now_ms), progress_views::ON_A_PATH),
+		("progress-new-space", progress_views::new_space(now_ms), progress_views::SPARSE),
 	];
 	for (wanted, data, space) in progress_cases {
 		let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| data, progress_place(space));
@@ -379,8 +377,8 @@ fn every_screen_in_the_list_is_named_once_and_covers_its_states() {
 			let start = crate::records::lesson_start::LessonStartState::default();
 			let ask_model = std::rc::Rc::new(crate::pages::ask::AskModel::new(feed, frame.read(cx).ask_page().clone(), Some(&space_id), &start, cx));
 			let view = frame.read(cx).view_state();
-			let model = crate::pages::progress::ProgressModel::new((feed, view), &space_id, now_ms, (frame.clone(), progress, files), (ask_model, None), None, cx);
-			model.shown.ready().map(|shown| now_screen_name(&shown.now))
+			let model = crate::pages::progress::ProgressModel::new((feed, view), &space_id, now_ms, (frame.clone(), progress, files), ask_model, None, cx);
+			model.shown.ready().map(|shown| large_screen_name(&shown.words.large))
 		});
 		assert_eq!(got, Some(wanted), "Progress screen {wanted} produced {got:?}");
 	}

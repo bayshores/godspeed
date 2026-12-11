@@ -1,6 +1,6 @@
-//! Pure view derivations shared by One Window's Space and Home screens:
-//! teacher headline, featured Continue hero, merged Earlier sessions, right-column deadlines,
-//! unified Made list (cheat sheets, mocks, Obsidian/Notes), and grouped/filtered left Files list.
+//! Pure view derivations shared by a space's page, its chats and Home: what the lesson tile goes on
+//! with, the right column's deadlines, the Made list (cheat sheets, mocks, Obsidian or Notes), and
+//! the files grouped and found.
 
 use std::collections::{HashMap, HashSet};
 
@@ -12,17 +12,13 @@ use gs_core::study::progress::TopicStatus;
 use gs_json::Json;
 
 use super::home::{month_day, weekday};
-use super::progress::day_word;
 use super::search::LessonSummary;
 use super::time_left::{self, calendar_days};
 use crate::pages::home::SpaceRef;
 use crate::records::deadlines::Deadline;
 use crate::records::files::SpaceFile;
 use crate::records::progress::{Count, DeadlineProgress, LessonRow, SpaceProgress};
-use crate::records::space_study::Outcome;
 
-/// Default number of earlier sessions shown on Space at rest before clicking "All N sessions".
-pub(crate) const SPACE_EARLIER_LIMIT: usize = 3;
 /// Default number of chats shown in Space's left `Chats` rail before clicking "All N chats".
 pub(crate) const SPACE_LEFT_CHATS_LIMIT: usize = 5;
 
@@ -35,7 +31,7 @@ pub(crate) enum ContinueTarget {
 	PathTopic { space_id: SharedString, topic_id: String },
 }
 
-/// The featured Continue action row under the headline on Space and Home.
+/// What a space's lesson tile, or Home's resume strip, goes on with.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ContinueHero {
 	pub(crate) button_label: &'static str,
@@ -46,39 +42,10 @@ pub(crate) struct ContinueHero {
 	pub(crate) target: ContinueTarget,
 }
 
-impl ContinueHero {
-	/// Chat id of the featured lesson when this hero continues an existing lesson, so Earlier skips it.
-	pub(crate) fn chat_id(&self) -> Option<&str> {
-		match &self.target {
-			ContinueTarget::Lesson { chat_id } => Some(chat_id.as_ref()),
-			_ => None,
-		}
-	}
-}
-
-/// Visual suffix of one row in the `Earlier` sessions list.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum EarlierKind {
-	/// Unfinished lesson showing step/problem squares and `done of total` in spot ink.
-	InProgress { done: u32, total: u32 },
-	/// Settled session showing optional colored answer squares and a date word (`Yesterday`, `Dec 3`).
-	Finished { answers: Vec<Outcome>, day: SharedString },
-}
-
-/// One row in the `Earlier` sessions list on Space or Home.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct EarlierRow {
-	pub(crate) id: SharedString,
-	pub(crate) title: SharedString,
-	pub(crate) space_id: Option<SharedString>,
-	pub(crate) color_index: Option<usize>,
-	pub(crate) kind: EarlierKind,
-}
-
 /// What clicking a row in the right-column `Made` list opens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum MadeKind {
-	CheatSheet { space_id: SharedString, deadline_id: SharedString },
+	CheatSheet { deadline_id: SharedString },
 	Mock { space_id: SharedString, mock_id: SharedString },
 	Note { space_id: SharedString, path: Option<SharedString>, obsidian: bool },
 }
@@ -165,30 +132,6 @@ impl LeftFilesView {
 	}
 }
 
-/// Picks the teacher's one-sentence headline on a Space: saved teacher note first, else next-up
-/// weak topic / upcoming deadline sentence, else a clean plain fallback.
-pub(crate) fn teacher_headline(progress: &SpaceProgress, open_deadlines: &[&Deadline]) -> SharedString {
-	if let Some(note) = &progress.note
-		&& !note.text.trim().is_empty()
-	{
-		return note.text.clone();
-	}
-	let next_deadline = open_deadlines.first().copied();
-	if let Some(topic) = progress.work_on_next.first() {
-		if let Some(dl) = next_deadline {
-			return format!("Focus on {} ahead of {}.", topic.name, dl.name).into();
-		}
-		return format!("Start with {}.", topic.name).into();
-	}
-	if let Some(dl) = next_deadline {
-		return format!("{} is coming up next.", dl.name).into();
-	}
-	if let Some(next_up) = &progress.next_up {
-		return format!("Next on your path is {next_up}.").into();
-	}
-	SharedString::from("What do you want to work on?")
-}
-
 /// Picks the featured Continue row for one Space.
 pub(crate) fn space_continue_hero(
 	space: &SpaceRef,
@@ -242,94 +185,6 @@ pub(crate) fn space_continue_hero(
 	})
 }
 
-/// Merges lessons and quick Talk chats into `Earlier` rows, excluding `exclude_chat_id` (the
-/// featured `Continue` lesson), filtered to `space_filter` when inside a Space, and capped to
-/// `limit` when collapsed. Returns `(shown_rows, total_matching_count)`.
-pub(crate) fn earlier_rows(
-	sessions: &[LessonSummary],
-	progress_lessons: &[&LessonRow],
-	known_spaces: &[SpaceRef],
-	space_filter: Option<&str>,
-	exclude_chat_id: Option<&str>,
-	limit: Option<usize>,
-	now_ms: i64,
-) -> (Vec<EarlierRow>, usize) {
-	let by_chat: HashMap<&str, &LessonRow> = progress_lessons.iter().map(|row| (row.chat_id.as_ref(), *row)).collect();
-	let color_of = |space_id: &Option<SharedString>| {
-		space_id.as_deref().and_then(|id| known_spaces.iter().find(|s| s.id.as_ref() == id).map(|s| s.color_index))
-	};
-
-	let mut all: Vec<(SharedString, EarlierRow)> = Vec::new();
-	let mut seen: HashSet<&str> = HashSet::new();
-
-	// Start from `sessions` (all saved sessions), sorted newest first.
-	for item in sessions {
-		if exclude_chat_id == Some(item.id.as_ref()) {
-			continue;
-		}
-		if let Some(target_space) = space_filter
-			&& item.space_id.as_deref() != Some(target_space)
-		{
-			continue;
-		}
-		seen.insert(item.id.as_ref());
-		let kind = if let Some(row) = by_chat.get(item.id.as_ref()) {
-			row_earlier_kind(row, now_ms)
-		} else {
-			EarlierKind::Finished { answers: Vec::new(), day: day_word(&item.updated_at, now_ms).into() }
-		};
-		let title = by_chat.get(item.id.as_ref()).map_or_else(|| item.title.clone(), |row| row.title.clone());
-		all.push((
-			item.updated_at.clone(),
-			EarlierRow {
-				id: item.id.clone(),
-				title,
-				space_id: item.space_id.clone(),
-				color_index: color_of(&item.space_id),
-				kind,
-			},
-		));
-	}
-
-	// Include any `progress_lessons` not yet present in `sessions` (e.g. fixed-feed tests where
-	// `Snapshot::lessons` is empty while `SpaceProgress::lessons` holds rows).
-	for row in progress_lessons {
-		if seen.contains(row.chat_id.as_ref()) || exclude_chat_id == Some(row.chat_id.as_ref()) {
-			continue;
-		}
-		let sp_id = space_filter.map(|id| SharedString::from(id.to_owned()));
-		let color = sp_id.as_deref().and_then(|id| known_spaces.iter().find(|s| s.id.as_ref() == id).map(|s| s.color_index));
-		all.push((
-			SharedString::from(row.updated_at.clone()),
-			EarlierRow {
-				id: row.chat_id.clone(),
-				title: row.title.clone(),
-				space_id: sp_id,
-				color_index: color,
-				kind: row_earlier_kind(row, now_ms),
-			},
-		));
-	}
-
-	all.sort_by(|a, b| b.0.cmp(&a.0));
-	let mut rows: Vec<EarlierRow> = all.into_iter().map(|(_, r)| r).collect();
-	let total = rows.len();
-	if let Some(cap) = limit {
-		rows.truncate(cap);
-	}
-	(rows, total)
-}
-
-fn row_earlier_kind(row: &LessonRow, now_ms: i64) -> EarlierKind {
-	if row.unfinished
-		&& let Some(blocks) = row.blocks()
-	{
-		return EarlierKind::InProgress { done: blocks.done, total: blocks.total };
-	}
-	let answers = row.answers.iter().map(|a| a.outcome).collect();
-	EarlierKind::Finished { answers, day: day_word(&row.updated_at, now_ms).into() }
-}
-
 /// Builds unified `Made` entries (cheat sheets, mocks, Obsidian/Notes) for one Space or across all
 /// open spaces on Home.
 pub(crate) fn made_rows(
@@ -357,7 +212,7 @@ pub(crate) fn made_rows(
 				id: format!("sheet:{}:{}", space.id, sheet.deadline_id).into(),
 				title: sheet.title.clone(),
 				meta,
-				kind: MadeKind::CheatSheet { space_id: space.id.clone(), deadline_id: sheet.deadline_id.clone() },
+				kind: MadeKind::CheatSheet { deadline_id: sheet.deadline_id.clone() },
 			});
 		}
 		for mock in &prog.made_mocks {
@@ -642,8 +497,8 @@ mod tests {
 
 	use super::*;
 	use crate::records::files::parse_space_file;
-	use crate::records::progress::{MadeMock, MadeSheet, WorkItem};
-	use crate::records::space_study::{Answered, Note, NotePage};
+	use crate::records::progress::{MadeMock, MadeSheet};
+	use crate::records::space_study::NotePage;
 
 	fn space_ref(id: &str, name: &str, color_index: usize) -> SpaceRef {
 		SpaceRef { id: id.into(), name: name.into(), color_index }
@@ -661,81 +516,6 @@ mod tests {
 			due_ms: parse_date(due_iso),
 			done_at: None,
 		}
-	}
-
-	#[test]
-	fn teacher_headline_prefers_note_then_weak_topic_then_deadline_then_fallback() {
-		let dl = sample_deadline("dl_1", "spc_1", "Midterm 2", "2026-12-08T12:00");
-		let mut prog = SpaceProgress {
-			note: Some(Note { text: "Bayes' rule still slips.".into(), at: None }),
-			..SpaceProgress::default()
-		};
-		assert_eq!(teacher_headline(&prog, &[&dl]).as_ref(), "Bayes' rule still slips.");
-
-		prog.note = None;
-		prog.work_on_next.push(WorkItem {
-			topic_id: "t1".into(),
-			name: "Bayes' rule".into(),
-			status: TopicStatus::Weak,
-			rate: Some(0.3),
-			right: 1,
-			hinted: 0,
-			answered: 3,
-		});
-		assert_eq!(teacher_headline(&prog, &[&dl]).as_ref(), "Focus on Bayes' rule ahead of Midterm 2.");
-		assert_eq!(teacher_headline(&prog, &[]).as_ref(), "Start with Bayes' rule.");
-
-		prog.work_on_next.clear();
-		assert_eq!(teacher_headline(&prog, &[&dl]).as_ref(), "Midterm 2 is coming up next.");
-		assert_eq!(teacher_headline(&prog, &[]).as_ref(), "What do you want to work on?");
-	}
-
-	#[test]
-	fn earlier_rows_excludes_featured_continue_caps_at_three_and_keeps_total_count() {
-		let now = parse_date("2026-12-05T15:00:00.000Z").unwrap();
-		let spaces = vec![space_ref("spc_1", "Probability", 2)];
-		let sessions = vec![
-			LessonSummary { id: "c_hero".into(), title: "Bayes' rule".into(), space_id: Some("spc_1".into()), updated_at: "2026-12-05T14:00:00.000Z".into() },
-			LessonSummary { id: "c_ps4".into(), title: "Problem set 4".into(), space_id: Some("spc_1".into()), updated_at: "2026-12-05T12:00:00.000Z".into() },
-			LessonSummary { id: "c_rec".into(), title: "Recursion trees".into(), space_id: Some("spc_1".into()), updated_at: "2026-12-04T12:00:00.000Z".into() },
-			LessonSummary { id: "c_talk".into(), title: "Why does P(A|B) differ?".into(), space_id: Some("spc_1".into()), updated_at: "2026-12-03T12:00:00.000Z".into() },
-			LessonSummary { id: "c_old".into(), title: "Counting".into(), space_id: Some("spc_1".into()), updated_at: "2026-12-01T12:00:00.000Z".into() },
-		];
-		let row_ps4 = LessonRow {
-			chat_id: "c_ps4".into(),
-			title: "Problem set 4".into(),
-			kind: "homework".into(),
-			updated_at: "2026-12-05T12:00:00.000Z".into(),
-			unfinished: true,
-			step: None,
-			problems: Some(Count { done: 1, total: 4 }),
-			stop_next: None,
-			in_topic: None,
-			answers: Vec::new(),
-			deadline_id: None,
-		};
-		let row_rec = LessonRow {
-			chat_id: "c_rec".into(),
-			title: "Recursion trees".into(),
-			kind: "study".into(),
-			updated_at: "2026-12-04T12:00:00.000Z".into(),
-			unfinished: false,
-			step: None,
-			problems: None,
-			stop_next: None,
-			in_topic: None,
-			answers: vec![Answered { at: None, outcome: Outcome::Right, question: "q1".into() }],
-			deadline_id: None,
-		};
-		let (capped, total) = earlier_rows(&sessions, &[&row_ps4, &row_rec], &spaces, Some("spc_1"), Some("c_hero"), Some(SPACE_EARLIER_LIMIT), now);
-		assert_eq!(total, 4);
-		assert_eq!(capped.len(), 3);
-		assert_eq!(capped[0].kind, EarlierKind::InProgress { done: 1, total: 4 });
-		assert!(matches!(capped[1].kind, EarlierKind::Finished { ref answers, .. } if answers == &[Outcome::Right]));
-		assert!(matches!(capped[2].kind, EarlierKind::Finished { ref answers, .. } if answers.is_empty()));
-
-		let (expanded, total_all) = earlier_rows(&sessions, &[&row_ps4, &row_rec], &spaces, Some("spc_1"), Some("c_hero"), None, now);
-		assert_eq!((expanded.len(), total_all), (4, 4));
 	}
 
 	#[test]

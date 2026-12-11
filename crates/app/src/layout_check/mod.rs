@@ -71,6 +71,8 @@ mod screens_top_bar;
 mod screens_ux_stress;
 mod scroll_perf;
 mod shortcuts;
+mod space_page_looks;
+mod space_page_motion;
 mod tab_order;
 mod views;
 mod window_drag;
@@ -164,7 +166,9 @@ fn settle(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 /// Presses Tab until `control`, or a part of it, has the focus.
 fn tab_to(cx: &mut HeadlessAppContext, window: AnyWindowHandle, control: &ElementId) {
 	for _ in 0..120 {
-		let there = cx.update_window(window, |_, window, _| window.elements().iter().any(|el| el.focused() == Some(true) && el.path().contains(control))).unwrap();
+		// Only parts on the way to the control are asked: a part laid out but not painted has no
+		// focus to tell.
+		let there = cx.update_window(window, |_, window, _| window.elements().iter().any(|el| el.path().contains(control) && el.focused() == Some(true))).unwrap();
 		if there {
 			return;
 		}
@@ -214,6 +218,7 @@ fn check_frame_rules(cx: &mut HeadlessAppContext, window: AnyWindowHandle, class
 	let mut breaches = [
 		rules::inside_the_window(&found, viewport),
 		rules::not_covered(&found),
+		rules::covers_hide_the_page(&found),
 		rules::no_text_cut_off(&found),
 		rules::activity(&found, room, beside, without),
 		rules::choice_tiles_level(&found),

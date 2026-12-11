@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use gpui_kit::{AnyElement, Bounds, Entity, Pixels, SharedString, Size, Window, px};
 
+use crate::derive::time_left::NearestDays;
 use crate::frame::Frame;
 use crate::lesson_bar::LessonBar;
 use crate::magnifier::Camera;
@@ -130,8 +131,12 @@ pub(crate) struct FrameParts {
 	pub(crate) spaces: Rc<[Space]>,
 	/// How many files are new in each open space, by its id, for its tab's "N new".
 	pub(crate) new_files: HashMap<SharedString, usize>,
-	/// Each open space's nearest deadline still to come in days ("3 days"), by its id, for its tab.
-	pub(crate) space_days: HashMap<SharedString, SharedString>,
+	/// Each open space's nearest deadline still to come and its days ("3 days"), by its id, for its
+	/// tab.
+	pub(crate) space_days: HashMap<SharedString, NearestDays>,
+	/// The deadline the page shown now says in large words: the tab whose days are that deadline's
+	/// does not say them again.
+	pub(crate) days_said: Option<SharedString>,
 	/// Closed spaces, offered inside the "+" menu to reopen.
 	pub(crate) closed_spaces: Rc<[Space]>,
 	pub(crate) head: Head,
@@ -165,7 +170,7 @@ pub(crate) struct FrameParts {
 	pub(crate) noise_playing: bool,
 	/// Global Quick File Tree drawer entity (`⌘B`).
 	pub(crate) file_tree: Entity<FileTreeDrawerPage>,
-	/// Whether the leading left-column / `Chats & files` toggle reads as open (`⌘B`).
+	/// Whether the leading left-column / `Chats and files` toggle reads as open (`⌘B`).
 	pub(crate) left_col_open: bool,
 	/// Whether the active workspace mounts an inline left column (`>= THREE_COL_AT`).
 	pub(crate) has_inline_left: bool,

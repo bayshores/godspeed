@@ -16,6 +16,8 @@ use crate::motion::{self, Travel};
 pub(super) struct KeyFrame {
 	pub(super) glass: Glass,
 	pub(super) press: f32,
+	/// How far the pointer's hover has come in, for a key that draws its own wash.
+	pub(super) hover_t: f32,
 }
 
 /// What one key needs to be drawn.
@@ -39,6 +41,7 @@ fn rest_glass(input: &RankInput<'_>, picked: bool, cx: &App) -> Glass {
 		// A lesser action is a filled tile with no rim: still a button shape, never bare words.
 		KeyKind::Quiet => looks.card,
 		KeyKind::Tile | KeyKind::BarTile => looks.tile,
+		KeyKind::Lesson => looks.lesson,
 	};
 	// A picked key that a sliding fill marks draws nothing of its own; another picked key is lit,
 	// unless it is in the top bar, whose one lit thing is the open tab.
@@ -73,8 +76,17 @@ pub(super) fn animate_key(input: &RankInput<'_>, over: bool, pressed_down: bool,
 		let share = input.fill_share;
 		let fade = |tone: Hsla| tone.opacity(share);
 		let glass = Glass { fill: fade(shown.fill), tint: shown.tint.map(fade), rim: shown.rim.map(|rim| Rim { top: fade(rim.top), bottom: fade(rim.bottom) }), ..shown };
-		KeyFrame { glass, press: held }
+		KeyFrame { glass, press: held, hover_t }
 	})
+}
+
+/// The glass tile as a key that draws its own surface shows it at `wash` (`Key::content_with_wash`:
+/// 0 at rest, 1 under the pointer, 1.4 held), so a tile inside a larger key answers for it.
+pub(crate) fn washed_tile(wash: f32, cx: &App) -> Glass {
+	let tokens = &cx.look().tokens;
+	// The wash counts a press as 0.4 past the pointer's 1; a key's tone counts it as 1.
+	let tone = if wash <= 1. { wash } else { 1. + (wash - 1.) / 0.4 };
+	pushed(Glass { radius: tokens.radius.key, ..tokens.glass.tile }, &tokens.glass.push, tone)
 }
 
 /// How small a press squeezes a key of `kind` at `press`; none under Reduce Motion.

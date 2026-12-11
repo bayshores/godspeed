@@ -36,6 +36,18 @@ pub(crate) fn long(due_ms: i64, now_ms: i64) -> String {
 	if due_ms <= now_ms { format!("{count} {unit}") } else { format!("in {count} {unit}") }
 }
 
+/// A deadline's day in a line or a row: "today", "tomorrow", "in 3 days", or once missed "3 days
+/// late".
+pub(crate) fn day_words(due_ms: i64, now_ms: i64) -> String {
+	if due_ms <= now_ms {
+		return long(due_ms, now_ms);
+	}
+	match days_words(due_ms, now_ms) {
+		days if days.ends_with("days") => format!("in {days}"),
+		day => day,
+	}
+}
+
 /// The calendar days to a deadline as bare words, as its space's tab shows them: "today",
 /// "tomorrow" or "3 days".
 fn days_words(due_ms: i64, now_ms: i64) -> String {
@@ -46,14 +58,22 @@ fn days_words(due_ms: i64, now_ms: i64) -> String {
 	}
 }
 
-/// Each space's nearest open deadline still to come, in `days_words`, by the space's id. A late
-/// deadline is left out: the tab says how near the next one is.
-pub(crate) fn nearest_days(open: &[Deadline], now_ms: i64) -> HashMap<SharedString, SharedString> {
-	let mut nearest: HashMap<SharedString, i64> = HashMap::new();
-	for (space, due) in open.iter().filter_map(|deadline| Some((&deadline.space_id, deadline.due_ms.filter(|due| *due > now_ms)?))) {
-		nearest.entry(space.clone()).and_modify(|soonest| *soonest = (*soonest).min(due)).or_insert(due);
+/// A space's nearest open deadline still to come: which deadline it is, and how near in
+/// `days_words` ("3 days").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NearestDays {
+	pub(crate) deadline: SharedString,
+	pub(crate) words: SharedString,
+}
+
+/// Each space's nearest open deadline still to come, by the space's id. A late deadline is left
+/// out: the tab says how near the next one is.
+pub(crate) fn nearest_days(open: &[Deadline], now_ms: i64) -> HashMap<SharedString, NearestDays> {
+	let mut nearest: HashMap<SharedString, (i64, &SharedString)> = HashMap::new();
+	for (deadline, due) in open.iter().filter_map(|deadline| Some((deadline, deadline.due_ms.filter(|due| *due > now_ms)?))) {
+		nearest.entry(deadline.space_id.clone()).and_modify(|soonest| *soonest = (*soonest).min((due, &deadline.id))).or_insert((due, &deadline.id));
 	}
-	nearest.into_iter().map(|(space, due)| (space, days_words(due, now_ms).into())).collect()
+	nearest.into_iter().map(|(space, (due, deadline))| (space, NearestDays { deadline: deadline.clone(), words: days_words(due, now_ms).into() })).collect()
 }
 
 /// The next local midnight after `now_ms`. Noon plus a day is always the next day, however a
@@ -131,6 +151,14 @@ mod tests {
 	}
 
 	#[test]
+	fn a_line_says_today_tomorrow_or_in_so_many_days_and_how_late_once_missed() {
+		assert_eq!(day_words(at(11, 19, 40), now()), "today");
+		assert_eq!(day_words(at(12, 9, 0), now()), "tomorrow");
+		assert_eq!(day_words(at(14, 9, 0), now()), "in 3 days");
+		assert_eq!(day_words(at(9, 23, 59), now()), "2 days late");
+	}
+
+	#[test]
 	fn a_tab_says_how_many_calendar_days_to_its_spaces_nearest_deadline_still_to_come() {
 		let deadline = |space: &str, due: i64| Deadline {
 			id: format!("{space}-{due}").into(),
@@ -145,8 +173,9 @@ mod tests {
 		};
 		let open = [deadline("a", at(17, 9, 0)), deadline("a", at(14, 9, 0)), deadline("b", at(12, 9, 0)), deadline("c", at(11, 20, 0)), deadline("d", at(10, 9, 0))];
 		let days = nearest_days(&open, now());
-		let word = |space: &str| days.get(space).map(SharedString::to_string);
+		let word = |space: &str| days.get(space).map(|days| days.words.to_string());
 		assert_eq!(word("a").as_deref(), Some("3 days"), "the nearest of two");
+		assert_eq!(days.get("a").map(|days| days.deadline.to_string()), Some(format!("a-{}", at(14, 9, 0))), "the days name the nearest deadline");
 		assert_eq!(word("b").as_deref(), Some("tomorrow"));
 		assert_eq!(word("c").as_deref(), Some("today"));
 		assert_eq!(word("d"), None, "a late deadline says nothing");

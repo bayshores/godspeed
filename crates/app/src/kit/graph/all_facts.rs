@@ -21,7 +21,7 @@ use crate::kit::marks::on_off;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::sheet::inset;
 use crate::kit::words::{Role, Words};
-use crate::kit::{ctl, field, reg};
+use crate::kit::{ROW_GAP, ctl, field, reg};
 use crate::look::ActiveLook as _;
 use crate::motion::Travel;
 use crate::motion::glide::glide_open;
@@ -32,7 +32,6 @@ use crate::records::graph::{GraphChainRecord, GraphSnapshotView};
 const NAME: &str = "graph-all-facts";
 const WIDTH: f32 = 880.;
 const ROW_H: f32 = 44.;
-const ROW_GAP: f32 = 2.;
 /// How far past the list's edges rows are drawn, so a fast scroll never shows an empty band.
 const OVERSCAN: f32 = 360.;
 const SORTS: [(FactSort, &str, &str); 3] = [(FactSort::Name, "sort-name", "Name"), (FactSort::Facts, "sort-facts", "Facts"), (FactSort::Created, "sort-created", "Created")];

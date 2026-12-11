@@ -42,7 +42,7 @@ pub(crate) struct HomePage {
 
 impl HomePage {
 	pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> HomePage {
-		let chat_filter = cx.new(|cx| InputState::new(window, cx).placeholder("Find chats"));
+		let chat_filter = cx.new(|cx| InputState::new(window, cx));
 		let _chat_filter_sub = cx.subscribe_in(&chat_filter, window, |page, input, event, _, cx| {
 			if matches!(event, InputEvent::Change) {
 				let next = input.read(cx).value().to_string();

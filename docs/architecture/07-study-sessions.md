@@ -4,13 +4,13 @@ Every new chat and study session is one unified record kind: `ChatKind::Chat`, s
 
 Started from:
 
-- The unified 1-button `"Ask anything"` composer on Home and Space landing (`crates/app/src/kit/one_window/middle_sheet.rs` and `crates/app/src/look/quiet/home/middle.rs`): press **Send** (or Enter) to create a chat (`create_chat`) that opens in place on `LessonPage` inside the Space or Home 3-column workspace, with no space on Home and the Space's own space on a Space landing, and optional attachments or picked graph facts. Picking **"Teach me this"** in Ideas (or asking the teacher to teach a topic) starts a study plan inside the same chat via `plan_init`
-- The left `Chats` rail and "All N sessions" on Home or Space landing, or "Start studying" on a new space
-- Study or Continue on Home's or Space's Resume Strip and Deadlines cards, or Study on a deadline page
+- The unified 1-button `"Ask anything"` composer on Home and in a space's panel (`crates/app/src/kit/one_window/middle_sheet.rs` and `crates/app/src/look/quiet/home/middle.rs`): press **Send** (or Enter) to create a chat (`create_chat`) that opens in place on `LessonPage` inside the Space or Home 3-column workspace, with no space on Home and the space's own on a space's page, and optional attachments or picked graph facts. Picking **"Teach me this"** in Ideas (or asking the teacher to teach a topic) starts a study plan inside the same chat via `plan_init`
+- The left `Chats` rail and "All N sessions" on Home, or the Chats and files sheet on a space's page
+- Study or Continue on Home's Resume Strip and Deadlines cards, the lesson tile on a space's page, or Study on a deadline page
 - Study in a topic's or a fact's panel on the Graph tab, or Study on a Space page
 - "Go over it with {teacher}" on a mock's results
 - Study on a space's path (§6.3)
-- Study from a file opened in the right-column `File` tab beside Space or a chat (a lesson on files, [7.2](07.2-lessons-on-files-and-homework.md))
+- Study from a file opened beside a space's page or in the right-column `File` tab beside a chat (a lesson on files, [7.2](07.2-lessons-on-files-and-homework.md))
 
 Older `teach` and `practice` lessons on disk keep working with their own agents. Practice lessons are never extracted into the graph. Plain `ChatKind::Chat` sessions skip graph extraction until a plan exists or a `quiz` or `explain` check is posed (`extracts_facts`).
 

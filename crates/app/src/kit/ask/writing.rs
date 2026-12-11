@@ -20,8 +20,8 @@ fn row_failure(model: &AskModel) -> Option<Failure> {
 }
 
 /// Overview writing row with `leading` at its left (Ideas and optional space picker), then the
-/// model picker and the unified `Send` / `Study file` key.
-pub(crate) fn writing_row(model: &AskModel, leading: Option<AnyElement>, window: &mut Window, cx: &mut App) -> AnyElement {
+/// model picker and the unified `Send` / `Study file` key, drawing `framed` of its own frame.
+pub(crate) fn writing_row(model: &AskModel, leading: Option<AnyElement>, framed: f32, window: &mut Window, cx: &mut App) -> AnyElement {
 	let failure = row_failure(model);
 	let ask_model = model.ask.clone();
 	let ask_effort = model.ask.clone();
@@ -55,7 +55,7 @@ pub(crate) fn writing_row(model: &AskModel, leading: Option<AnyElement>, window:
 		cx,
 	));
 	writing_row::writing_row(
-		WritingRow { page: PAGE, writing: model.writing.clone(), leading, trailing, failure, dim: !model.health.askable, allow_one_row: false },
+		WritingRow { page: PAGE, writing: model.writing.clone(), leading, trailing, failure, dim: !model.health.askable, allow_one_row: false, framed },
 		window,
 		cx,
 	)

@@ -269,6 +269,48 @@ fn words_hold_their_floors_from_the_least_dark_layer_up() {
 	assert!(below.iter().any(|miss| miss.contains(": full words")), "the least dark layer could be lower");
 }
 
+/// An error notice's words, through the floor guard a menu's danger row takes, keep the panel's
+/// floor on the menu's glass over the fog's lightest gray and see-through's, under the least and
+/// the start dark layer, for every space color and a fine sweep of free hues.
+#[test]
+fn an_error_notices_words_keep_the_panels_floor_on_every_wash_and_dark_layer() {
+	use crate::kit::notice::words_color;
+	use crate::look::derive_theme::contrast_ratio;
+	use crate::look::ground::Ground;
+	use crate::look::tint::{free_color, held_lightness, seen, space_color};
+	use gs_core::contracts::oklch::Oklch;
+	use gs_core::records::settings_look::{DARK_LAYER_LEAST, DARK_LAYER_START};
+
+	use super::hover_contrast::PANEL_WORDS_FLOOR;
+
+	let rgb = |color: gpui_kit::Hsla| {
+		let c = color.to_rgb();
+		[f64::from(c.r), f64::from(c.g), f64::from(c.b)]
+	};
+	let mut colors: Vec<gpui_kit::Hsla> = (0..8).map(|index| space_color(Some(index))).collect();
+	for hue in (0..360).step_by(3) {
+		for chroma in [0.1, 0.2, 0.37] {
+			colors.push(free_color(Oklch { lightness: held_lightness(), chroma, hue: f64::from(hue) }));
+		}
+	}
+	let mut tokens = crate::look::quiet::tokens();
+	let mut misses = Vec::new();
+	for dark in [DARK_LAYER_LEAST, DARK_LAYER_START] {
+		for (name, backdrop) in [("fog", Backdrop::Fog), ("see-through", Backdrop::SeeThrough)] {
+			tokens.ground = Ground::of(&backdrop, dark as f32);
+			for color in &colors {
+				tokens.follow_tint(*color);
+				let under = seen(tokens.menu.fill, tokens.page());
+				let ratio = contrast_ratio(rgb(seen(words_color(true, &tokens), under)), rgb(under));
+				if ratio < PANEL_WORDS_FLOOR {
+					misses.push(format!("{name} at dark {dark}, color {:?}: {ratio:.2}", color.to_rgb()));
+				}
+			}
+		}
+	}
+	assert!(misses.is_empty(), "an error notice's words miss the panel's floor {} times:\n{}", misses.len(), misses.join("\n"));
+}
+
 /// From the start dark layer up, the quiet words are not lifted: every tier is exactly `words`.
 #[test]
 fn from_the_start_dark_layer_up_the_words_are_unchanged() {

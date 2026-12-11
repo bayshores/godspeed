@@ -410,7 +410,7 @@ fn top_bar_sync_and_files_tooltips_open_below_bar_and_files_clicks_toggle_drawer
 	let files_tip = cx
 		.update_window(window, |_, window, _| window.try_find(ElementId::Name("bar-tip:card".into())).map(|e| e.bounds()))
 		.unwrap()
-		.expect("hovering the Chats & files tile showed no anchored bar-tip:card tooltip");
+		.expect("hovering the Chats and files tile showed no anchored bar-tip:card tooltip");
 	assert!(files_tip.top() >= bar_bounds.bottom(), "Files ⌘B tooltip {files_tip:?} overlapped top bar {bar_bounds:?}");
 
 	let is_open = |cx: &mut HeadlessAppContext| cx.update(|cx| frame.read(cx).file_tree().read(cx).open);

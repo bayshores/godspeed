@@ -1,7 +1,8 @@
-//! One Window Space landing (`SpacePage::Progress`) page state and model, with no look in it.
-//! `ProgressPage` keeps ephemeral per-space UI state (`Find chats`, files filter, collapsed file
-//! groups, `Chats` expansion, scroll handles, inline cheat sheet swap, mock dialog, enlarged
-//! document view) while reading persistent column and right-tab state from `ViewState`.
+//! A space's page (`SpacePage::Progress`) state and model, with no look in it. `ProgressPage` keeps
+//! what lasts only while the window is open (the Chats and files sheet and its Find field, the
+//! files filter, collapsed file groups, the chats list's expansion, scroll handles, the page's
+//! motion, the mock dialog, the enlarged document view) and reads the column and right-tab state
+//! the chat's columns keep from `ViewState`.
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -10,43 +11,30 @@ use std::sync::Arc;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window, point, px};
+use gpui_kit::{App, Context, Entity, FocusHandle, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window, point, px};
 
 use super::EarlierState;
 use super::ask::AskModel;
-use super::cheat_sheet::CheatSheetModel;
 use super::files::FilesPage;
 use super::home::SpaceRef;
-use super::progress_parts::{EnlargedRightFile, NewMockModal, note, now_of};
+use super::progress_parts::{EnlargedRightFile, NewMockModal};
 pub(crate) use super::progress_parts::NewMockDialogView;
+use super::space_page::SpaceMotion;
 use crate::derive::one_window::{
-	ContinueHero, EarlierRow, FeaturedDeadline, LaterDeadline, LeftChatRow, LeftFilesView, MadeItem, SPACE_EARLIER_LIMIT,
-	SPACE_LEFT_CHATS_LIMIT, earlier_rows, left_chats, made_rows, right_deadlines, space_continue_hero, space_file_groups,
-	teacher_headline, urgent_deadline_badge,
+	ContinueHero, FeaturedDeadline, LaterDeadline, LeftChatRow, LeftFilesView, MadeItem, SPACE_LEFT_CHATS_LIMIT, left_chats, made_rows,
+	right_deadlines, space_continue_hero, space_file_groups, urgent_deadline_badge,
 };
+use crate::derive::space_page::{Held, SpaceWords, large};
 use crate::frame::Frame;
-use crate::kit::dialog::Modal;
+use crate::kit::dialog::{Modal, Open};
+use crate::kit::one_window::chats_rail::clear_chat_filter;
 use crate::kit::one_window::right_column::RightGapData;
-use crate::look::moves::SwapMoves;
 use crate::motion::moment::Moment;
-use crate::motion::swap::{Drawn, Swap};
 use crate::records::Read;
 use crate::records::deadlines::{Deadline, Deadlines};
 use crate::records::feed::Feed;
 use crate::records::progress::{DeadlineProgress, LessonRow, SpaceProgress};
 use crate::view_state::{OpenRightFile, RightTab, ViewState};
-
-/// What is currently opened inline inside a Space's middle sheet (cheat sheet only; files open in
-/// the right column `File` tab).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) enum MiddleInline {
-	#[default]
-	None,
-	CheatSheet {
-		deadline_id: SharedString,
-		title: SharedString,
-	},
-}
 
 /// What the Space landing page keeps between frames, for the space it was last opened on.
 pub(crate) struct ProgressPage {
@@ -56,16 +44,19 @@ pub(crate) struct ProgressPage {
 	scroll: ScrollHandle,
 	side_scroll: ScrollHandle,
 	file_body_scroll: ScrollHandle,
-	/// Active inline cheat sheet inside the middle sheet with `110 ms` leave / `160 ms` arrive swap.
-	inline: Swap<MiddleInline>,
-	inline_scroll: ScrollHandle,
-	/// Rail-aligned `Find chats` filter input in the Space left column.
+	/// The Chats and files sheet, from its opening to the end of its leave.
+	pub(super) sheet: Option<Open>,
+	/// While the open file covers the page: its keys, and the focus it gives back on close.
+	file_cover: Option<Open>,
+	/// Every deadline shows under the large words, not only the first three after the nearest.
+	all_deadlines: bool,
+	/// The teacher's note shows whole, not cut on its one line. Not kept: a page arrives folded.
+	whole_note: bool,
+	pub(crate) motion: SpaceMotion,
+	/// The one Find field of the space's lists: in the Chats and files sheet it finds chats and files,
+	/// in the column beside a chat only chats. Each well says which.
 	pub(crate) chat_filter: Entity<InputState>,
 	pub(crate) chat_filter_query: String,
-	/// Collapsible inline files filter bar in the Space left column.
-	pub(crate) files_filter_open: bool,
-	pub(crate) files_filter_input: Entity<InputState>,
-	pub(crate) files_filter_query: String,
 	/// Set when `open()` switches to a different space so stale `InputState` values clear on the
 	/// next render that has a `Window`.
 	pending_clear_filters: Cell<bool>,
@@ -78,22 +69,14 @@ pub(crate) struct ProgressPage {
 	pub(super) enlarged_file: Option<EnlargedRightFile>,
 	pub(super) _mock_check: Task<()>,
 	_chat_filter_sub: Subscription,
-	_files_filter_sub: Subscription,
 }
 
 impl ProgressPage {
 	pub(crate) fn new(frame: WeakEntity<Frame>, app: Option<Arc<gs_services::App>>, window: &mut Window, cx: &mut Context<Self>) -> ProgressPage {
-		let chat_filter = cx.new(|cx| InputState::new(window, cx).placeholder("Find chats"));
+		let chat_filter = cx.new(|cx| InputState::new(window, cx));
 		let _chat_filter_sub = cx.subscribe_in(&chat_filter, window, |page, input, event, _, cx| {
 			if matches!(event, InputEvent::Change) {
 				page.chat_filter_query = input.read(cx).value().to_string();
-				cx.notify();
-			}
-		});
-		let files_filter_input = cx.new(|cx| InputState::new(window, cx).placeholder("Filter files"));
-		let _files_filter_sub = cx.subscribe_in(&files_filter_input, window, |page, input, event, _, cx| {
-			if matches!(event, InputEvent::Change) {
-				page.files_filter_query = input.read(cx).value().to_string();
 				cx.notify();
 			}
 		});
@@ -104,13 +87,13 @@ impl ProgressPage {
 			scroll: ScrollHandle::new(),
 			side_scroll: ScrollHandle::new(),
 			file_body_scroll: ScrollHandle::new(),
-			inline: Swap::new(MiddleInline::None),
-			inline_scroll: ScrollHandle::new(),
+			sheet: None,
+			file_cover: None,
+			all_deadlines: false,
+			whole_note: false,
+			motion: SpaceMotion::new(cx),
 			chat_filter,
 			chat_filter_query: String::new(),
-			files_filter_open: false,
-			files_filter_input,
-			files_filter_query: String::new(),
 			pending_clear_filters: Cell::new(false),
 			files_collapsed: HashSet::new(),
 			files_scroll: ScrollHandle::new(),
@@ -119,7 +102,6 @@ impl ProgressPage {
 			enlarged_file: None,
 			_mock_check: Task::ready(()),
 			_chat_filter_sub,
-			_files_filter_sub,
 		}
 	}
 
@@ -128,13 +110,12 @@ impl ProgressPage {
 		if self.space.as_ref() != Some(space) {
 			self.space = Some(space.clone());
 			self.chat_filter_query.clear();
-			self.files_filter_open = false;
-			self.files_filter_query.clear();
 			self.pending_clear_filters.set(true);
 			self.files_collapsed.clear();
 			self.earlier.reset();
-			self.inline = Swap::new(MiddleInline::None);
-			self.inline_scroll.set_offset(point(px(0.), px(0.)));
+			self.sheet = None;
+			self.all_deadlines = false;
+			self.scroll.set_offset(point(px(0.), px(0.)));
 			self.file_body_scroll.set_offset(point(px(0.), px(0.)));
 			self.mock_modal = None;
 			self.enlarged_file = None;
@@ -142,8 +123,8 @@ impl ProgressPage {
 		}
 	}
 
-	/// Flushes deferred `InputState` clears after switching spaces so stale filter text never
-	/// stays visible in `Find chats` or `Filter files`.
+	/// Empties the Find field after a switch of spaces, so a query typed in one space never shows in
+	/// another.
 	pub(crate) fn flush_pending_filter_clears(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		if self.pending_clear_filters.replace(false) {
 			self.chat_filter.update(cx, |input, cx| {
@@ -151,44 +132,7 @@ impl ProgressPage {
 					input.set_value("", window, cx);
 				}
 			});
-			self.files_filter_input.update(cx, |input, cx| {
-				if !input.value().is_empty() {
-					input.set_value("", window, cx);
-				}
-			});
 		}
-	}
-
-	pub(crate) fn inline_shown(&self) -> &MiddleInline {
-		self.inline.shown()
-	}
-
-	pub(crate) fn inline_open(&self) -> bool {
-		!matches!(self.inline.shown(), MiddleInline::None)
-	}
-
-	pub(crate) fn open_inline(&mut self, next: MiddleInline, cx: &mut Context<Self>) {
-		if self.inline.shown() != &next {
-			self.inline.swap_to(next, cx);
-			self.inline_scroll.set_offset(point(px(0.), px(0.)));
-			cx.notify();
-		}
-	}
-
-	pub(crate) fn close_inline(&mut self, cx: &mut Context<Self>) {
-		self.open_inline(MiddleInline::None, cx);
-	}
-
-	pub(crate) fn clear_inline_now(&mut self, cx: &mut Context<Self>) {
-		if self.inline_open() {
-			self.inline = Swap::new(MiddleInline::None);
-			self.inline_scroll.set_offset(point(px(0.), px(0.)));
-			cx.notify();
-		}
-	}
-
-	pub(crate) fn draw_inline_swap(&mut self, moves: SwapMoves, window: &mut Window, cx: &App) -> Drawn<MiddleInline> {
-		self.inline.drawn(moves, window, cx)
 	}
 
 	/// Focuses the rail-aligned `Find chats` input in the Space left column.
@@ -198,25 +142,97 @@ impl ProgressPage {
 		cx.notify();
 	}
 
-	/// Opens and focuses the inline `Files` filter field.
-	pub(crate) fn open_files_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		self.files_filter_open = true;
-		let reset_value = self.files_filter_query.is_empty();
-		self.files_filter_input.update(cx, |input, cx| {
-			if reset_value && !input.value().is_empty() {
-				input.set_value("", window, cx);
-			}
-			input.focus(window, cx);
-		});
+	/// Opens the Chats and files sheet, with its Find field focused when `find` is set.
+	pub(crate) fn open_sheet(&mut self, find: bool, window: &mut Window, cx: &mut Context<Self>) {
+		if !self.sheet.as_ref().is_some_and(|sheet| !sheet.closing()) {
+			let back_to = window.focused(cx).unwrap_or_else(|| cx.focus_handle());
+			self.sheet = Some(Open::new(back_to, window, cx));
+			// The lists' scroll is shared with the column beside a chat; the sheet opens at its top.
+			self.files_scroll.set_offset(point(px(0.), px(0.)));
+		}
+		if find {
+			self.focus_chat_filter(window, cx);
+		}
 		cx.notify();
 	}
 
-	/// Clears the inline `Files` filter query and glides the filter bar shut.
-	pub(crate) fn clear_files_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		self.files_filter_query.clear();
-		self.files_filter_open = false;
-		self.files_filter_input.update(cx, |input, cx| input.set_value("", window, cx));
+	/// Closes the Chats and files sheet and empties its Find field.
+	pub(crate) fn close_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		if let Some(sheet) = self.sheet.as_mut().filter(|sheet| !sheet.closing()) {
+			sheet.close(window, cx);
+			clear_chat_filter(&mut self.chat_filter_query, &self.chat_filter, window, cx);
+			cx.notify();
+		}
+	}
+
+	/// Whether the Chats and files sheet is open and not leaving.
+	pub(crate) fn sheet_open(&self) -> bool {
+		self.sheet.as_ref().is_some_and(|sheet| !sheet.closing())
+	}
+
+	/// The page arrives: its motion starts at rest, an open file that covers it takes the focus
+	/// again, and the teacher's note is folded.
+	pub(crate) fn arrive(&mut self, slide: bool) {
+		self.motion.arrive(slide);
+		self.file_cover = None;
+		self.whole_note = false;
+	}
+
+	/// Keeps the open file's focus while it `covers` the page: it takes the focus when it starts
+	/// covering, and gives it back to what had it when it stops. The keys it takes them on.
+	pub(crate) fn keep_file_cover(&mut self, covers: bool, window: &mut Window, cx: &mut Context<Self>) -> Option<FocusHandle> {
+		if covers && self.file_cover.is_none() {
+			let back_to = window.focused(cx).unwrap_or_else(|| cx.focus_handle());
+			self.file_cover = Some(Open::new(back_to, window, cx));
+		} else if !covers && let Some(mut open) = self.file_cover.take() {
+			open.close(window, cx);
+		}
+		self.file_cover.as_ref().map(Open::keys)
+	}
+
+	/// Whether the open file covers the page and is not leaving.
+	pub(crate) fn file_covering(&self) -> bool {
+		self.file_cover.is_some() && !self.motion.pane_closing()
+	}
+
+	/// Closes the open file: its pane leaves first, and the focus goes back to what had it.
+	pub(crate) fn close_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		if let Some(space) = self.space.clone() {
+			self.motion.close_pane(space);
+		}
+		if let Some(mut open) = self.file_cover.take() {
+			open.close(window, cx);
+		}
+		window.refresh();
+	}
+
+	/// Shows every deadline under the large words, or again only the first three.
+	pub(crate) fn toggle_all_deadlines(&mut self, cx: &mut Context<Self>) {
+		self.all_deadlines = !self.all_deadlines;
 		cx.notify();
+	}
+
+	/// Unfolds the teacher's note to its whole text, or folds it to its one line again.
+	pub(crate) fn toggle_whole_note(&mut self, cx: &mut Context<Self>) {
+		self.whole_note = !self.whole_note;
+		cx.notify();
+	}
+
+	/// Leaving the page drops the sheet at once (its Find words empty on the next draw), and gives
+	/// the space whose file pane was leaving, so its file closes at once.
+	pub(crate) fn leave_page(&mut self) -> Option<SharedString> {
+		if self.sheet.take().is_some() {
+			self.chat_filter_query.clear();
+			self.pending_clear_filters.set(true);
+		}
+		self.motion.take_closing_pane()
+	}
+
+	/// Drops the sheet once its leave has ended.
+	pub(crate) fn prune_sheet(&mut self, window: &mut Window, cx: &App) {
+		if self.sheet.as_ref().is_some_and(|sheet| sheet.gone(window, cx)) {
+			self.sheet = None;
+		}
 	}
 
 	/// Toggles collapse state of one group in the left `Files` section.
@@ -238,6 +254,8 @@ impl ProgressPage {
 		cx: &mut Context<Self>,
 	) {
 		self.file_body_scroll.set_offset(point(px(0.), px(0.)));
+		// A file opened while the pane leaves keeps the pane open.
+		self.motion.take_closing_pane();
 		if let Some(frame) = self.frame.upgrade() {
 			cx.defer(move |cx| frame.update(cx, |frame, cx| frame.open_right_file(space_id, file_id, page, opened_from_chat, cx)));
 		}
@@ -247,13 +265,6 @@ impl ProgressPage {
 	pub(crate) fn close_right_file(&mut self, space_id: SharedString, has_active_plan: bool, cx: &mut Context<Self>) {
 		if let Some(frame) = self.frame.upgrade() {
 			cx.defer(move |cx| frame.update(cx, |frame, cx| frame.close_right_file(space_id, has_active_plan, cx)));
-		}
-	}
-
-	/// Switches the active right-column mode (`Plan` / `File` / `Deadlines`) via `ViewState`.
-	pub(crate) fn select_right_tab(&mut self, space_id: SharedString, tab: RightTab, cx: &mut Context<Self>) {
-		if let Some(frame) = self.frame.upgrade() {
-			cx.defer(move |cx| frame.update(cx, |frame, cx| frame.select_right_tab(space_id, tab, cx)));
 		}
 	}
 
@@ -280,29 +291,28 @@ impl ProgressPage {
 pub(crate) enum ProgressForm {
 	WithData,
 	NewSpace,
-	NoDeadlineNoPath,
+	Sparse,
 }
 
 pub(crate) struct ProgressModel {
 	pub(crate) frame: Entity<Frame>,
 	pub(crate) page: Entity<ProgressPage>,
 	pub(crate) space: SpaceRef,
-	pub(crate) teacher: SharedString,
 	pub(crate) scroll: ScrollHandle,
 	pub(crate) side_scroll: ScrollHandle,
 	pub(crate) file_body_scroll: ScrollHandle,
 	pub(crate) shown: Read<Shown>,
-	/// True when this space has a linked folder or study files.
-	pub(crate) has_folder_or_files: bool,
-	/// Shared composer model reused inside the middle sheet.
+	/// Its tab's place among the open spaces, so a tab switch slides the words from the side the
+	/// learner came from.
+	pub(crate) tab: usize,
+	/// The Ask box's model.
 	pub(crate) ask_model: Rc<AskModel>,
 	/// Shared `FilesPage` entity powering the right-column `File` viewer.
 	pub(crate) files_page: Entity<FilesPage>,
-	/// Snapshot of `CheatSheetModel` when a cheat sheet is open (or swapping out) inline.
-	pub(crate) cheat_sheet_model: Option<Rc<CheatSheetModel>>,
-	/// Active inline cheat sheet inside the middle sheet.
-	pub(crate) inline_shown: MiddleInline,
-	pub(crate) inline_scroll: ScrollHandle,
+	/// The Chats and files sheet while open or leaving.
+	pub(crate) sheet: Option<Open>,
+	pub(crate) all_deadlines: bool,
+	pub(crate) whole_note: bool,
 	/// Teacher question card at the top of the right column when a gap exists for this space.
 	pub(crate) right_gap: Option<RightGapData>,
 	/// Persistent left/right column open flags, active right tab, and open right file from `ViewState`.
@@ -312,9 +322,8 @@ pub(crate) struct ProgressModel {
 	pub(crate) open_right_file: Option<OpenRightFile>,
 	pub(crate) chat_filter_input: Entity<InputState>,
 	pub(crate) chat_filter_query: String,
-	pub(crate) files_filter_open: bool,
-	pub(crate) files_filter_query: String,
-	pub(crate) files_filter_input: Entity<InputState>,
+	/// The sheet's Find words, which narrow the files while the sheet is open.
+	pub(crate) files_query: String,
 	pub(crate) files_collapsed: HashSet<SharedString>,
 	pub(crate) files_scroll: ScrollHandle,
 	pub(crate) earlier_expanded: bool,
@@ -324,16 +333,13 @@ pub(crate) struct ProgressModel {
 
 pub(crate) struct Shown {
 	pub(crate) due_reviews: usize,
-	pub(crate) now: Now,
-	pub(crate) note: Option<TeacherNote>,
-	pub(crate) headline: SharedString,
+	/// The large words and the lesson tile's words.
+	pub(crate) words: Rc<SpaceWords>,
 	pub(crate) continue_hero: Option<ContinueHero>,
-	/// Space left-column `Chats` rail rows (5 at rest, or all when expanded/filtering).
+	/// The chats the sheet and the chat's left column list (5 at rest, or all when expanded or
+	/// found).
 	pub(crate) left_chats: Vec<LeftChatRow>,
 	pub(crate) total_space_chats: usize,
-	/// Narrow (`< 960 px`) fallback `Earlier` sessions + total count.
-	pub(crate) earlier: Vec<EarlierRow>,
-	pub(crate) total_sessions: usize,
 	pub(crate) featured_deadline: Option<FeaturedDeadline>,
 	pub(crate) later_deadlines: Vec<LaterDeadline>,
 	/// Urgent deadline badge (`"3d"`, `"today"`, `"late"`) when a deadline is due within 7 days.
@@ -344,48 +350,20 @@ pub(crate) struct Shown {
 	pub(crate) open_file_meta: Option<(SharedString, Option<SharedString>)>,
 }
 
-pub(crate) enum Now {
-	Deadline,
-	Path(PathNow),
-	AllPast,
-	Topic,
-	NoTopic,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum PathMark {
-	Done,
-	Here,
-	Ahead,
-}
-
-pub(crate) struct PathNow {
-	pub(crate) id: SharedString,
-	pub(crate) name: SharedString,
-	pub(crate) count: String,
-	pub(crate) covers: SharedString,
-	pub(crate) marks: Vec<PathMark>,
-}
-
-pub(crate) struct TeacherNote {
-	pub(crate) text: SharedString,
-}
-
 impl ProgressModel {
 	pub(crate) fn new(
 		(feed, view): (&Feed, &ViewState),
 		id: &SharedString,
 		now_ms: i64,
 		(frame, page, files_page): (Entity<Frame>, Entity<ProgressPage>, Entity<FilesPage>),
-		(ask_model, cheat_sheet_model): (Rc<AskModel>, Option<Rc<CheatSheetModel>>),
+		ask_model: Rc<AskModel>,
 		right_gap: Option<RightGapData>,
 		cx: &App,
 	) -> ProgressModel {
 		let data = feed.data();
 		let space_rec = data.spaces.ready().and_then(|spaces| spaces.iter().find(|space| &space.id == id));
 		let space = space_rec.map_or_else(|| SpaceRef { id: id.clone(), name: SharedString::default(), color_index: 0 }, SpaceRef::of);
-		let known_refs: Vec<SpaceRef> = data.spaces.ready().into_iter().flatten().map(SpaceRef::of).collect();
-		let teacher = data.teacher_name();
+		let tab = data.spaces.ready().and_then(|spaces| spaces.iter().filter(|space| !space.closed).position(|space| &space.id == id)).unwrap_or_default();
 		let left_open = view.left_open(id);
 		let right_open = view.right_open(id);
 		let right_tab = view.right_tab(id);
@@ -394,16 +372,16 @@ impl ProgressModel {
 		let state = page.read(cx);
 		let sessions = data.lessons.ready().map(Vec::as_slice).unwrap_or(&[]);
 		let chat_q = state.chat_filter_query.clone();
-		let filter_q = state.files_filter_query.clone();
+		// The sheet's one Find field finds its files too.
+		let filter_q = if state.sheet_open() { chat_q.clone() } else { String::new() };
 		let earlier_exp = state.earlier.expanded;
-		let has_folder_or_files = data.space_has_folder_or_files(id);
 		let open_file_id = open_right_file.as_ref().map(|f| f.file_id.as_ref());
 		let shown = match (&data.spaces, data.progress.get(id), &data.deadlines) {
 			(Read::Failed(why), _, _) | (_, Some(Read::Failed(why)), _) | (_, _, Read::Failed(why)) => Read::Failed(why.clone()),
 			(_, Some(Read::Ready(progress)), Read::Ready(deadlines)) => Read::Ready(shown_space(
 				progress,
 				deadlines,
-				(&space, &known_refs),
+				&space,
 				sessions,
 				(&chat_q, &filter_q, earlier_exp, open_file_id),
 				now_ms,
@@ -423,17 +401,16 @@ impl ProgressModel {
 			frame,
 			page,
 			space,
-			teacher,
 			scroll: state.scroll.clone(),
 			side_scroll: state.side_scroll.clone(),
 			file_body_scroll: state.file_body_scroll.clone(),
 			shown,
-			has_folder_or_files,
+			tab,
 			ask_model,
 			files_page,
-			cheat_sheet_model,
-			inline_shown: state.inline.shown().clone(),
-			inline_scroll: state.inline_scroll.clone(),
+			sheet: state.sheet.clone(),
+			all_deadlines: state.all_deadlines,
+			whole_note: state.whole_note,
 			right_gap,
 			left_open,
 			right_open,
@@ -441,9 +418,7 @@ impl ProgressModel {
 			open_right_file,
 			chat_filter_input: state.chat_filter.clone(),
 			chat_filter_query: chat_q,
-			files_filter_open: state.files_filter_open,
-			files_filter_query: filter_q,
-			files_filter_input: state.files_filter_input.clone(),
+			files_query: filter_q,
 			files_collapsed: state.files_collapsed.clone(),
 			files_scroll: state.files_scroll.clone(),
 			earlier_expanded: earlier_exp,
@@ -456,32 +431,17 @@ impl ProgressModel {
 fn shown_space(
 	progress: &SpaceProgress,
 	deadlines: &Deadlines,
-	(space, known_refs): (&SpaceRef, &[SpaceRef]),
+	space: &SpaceRef,
 	sessions: &[crate::derive::search::LessonSummary],
 	(chat_query, filter_query, earlier_expanded, open_file_id): (&str, &str, bool, Option<&str>),
 	now_ms: i64,
 ) -> Shown {
 	let id = &space.id;
 	let open: Vec<&Deadline> = deadlines.open.iter().filter(|deadline| &deadline.space_id == id).collect();
-	let done: Vec<&Deadline> = deadlines.done_on(now_ms).into_iter().filter(|deadline| &deadline.space_id == id).collect();
-	let any_deadline = !open.is_empty() || !done.is_empty() || !progress.deadlines.is_empty();
-	let now = now_of(progress, (&open, &done), any_deadline, now_ms);
-
-	let headline = teacher_headline(progress, &open);
 	let continue_hero = space_continue_hero(space, progress, &open);
 	let lesson_refs: Vec<&LessonRow> = progress.lessons.iter().collect();
 	let left_limit = (!earlier_expanded).then_some(SPACE_LEFT_CHATS_LIMIT);
 	let (left_chats, total_space_chats) = left_chats(sessions, &lesson_refs, Some(id.as_ref()), chat_query, left_limit);
-	let narrow_limit = (!earlier_expanded).then_some(SPACE_EARLIER_LIMIT);
-	let (earlier, total_sessions) = earlier_rows(
-		sessions,
-		&lesson_refs,
-		known_refs,
-		Some(id.as_ref()),
-		continue_hero.as_ref().and_then(ContinueHero::chat_id),
-		narrow_limit,
-		now_ms,
-	);
 	let dl_prog: HashMap<&str, &DeadlineProgress> = progress.deadlines.iter().map(|d| (d.id.as_ref(), d)).collect();
 	let space_slice = [space.clone()];
 	let (featured_deadline, later_deadlines) = right_deadlines(&open, &space_slice, &dl_prog, now_ms);
@@ -489,6 +449,14 @@ fn shown_space(
 	let mut prog_map = HashMap::new();
 	prog_map.insert(id.clone(), progress);
 	let made = made_rows(&space_slice, &prog_map, Some(id.as_ref()));
+	let held = Held {
+		// A plain chat counts as working in the space, as a lesson does.
+		last: progress.lessons.iter().map(|lesson| lesson.updated_at.as_str()).chain(sessions.iter().filter(|chat| chat.space_id.as_ref() == Some(id)).map(|chat| chat.updated_at.as_ref())).max(),
+		// Counted without the sheet's Find, which only narrows the lists.
+		nothing: !sessions.iter().any(|chat| chat.space_id.as_ref() == Some(id)) && progress.lessons.is_empty() && progress.space_files.is_empty() && made.is_empty(),
+		note: progress.note.as_ref().map(|note| &note.text),
+	};
+	let words = Rc::new(SpaceWords::of(large(&space.name, &open, &progress.deadlines, &held, now_ms), continue_hero.as_ref(), progress.due_reviews));
 	let new_ids: HashSet<&str> = progress
 		.space_files
 		.iter()
@@ -507,14 +475,10 @@ fn shown_space(
 
 	Shown {
 		due_reviews: progress.due_reviews,
-		now,
-		note: note(progress),
-		headline,
+		words,
 		continue_hero,
 		left_chats,
 		total_space_chats,
-		earlier,
-		total_sessions,
 		featured_deadline,
 		later_deadlines,
 		urgent_deadline_badge,

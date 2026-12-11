@@ -21,6 +21,7 @@ const STACK_BELOW: f32 = 640.;
 /// The smallest box worth pointing at, in points at 100%.
 const MIN_POINT: f32 = 8.;
 
+/// A box, in points from the top left of the plane or page it is on.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Rect {
 	pub(crate) x: f32,

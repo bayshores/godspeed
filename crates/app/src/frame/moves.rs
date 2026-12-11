@@ -162,12 +162,9 @@ impl Frame {
 					if !matches!(next, Place::SavedLesson(_)) {
 						self.files.update(cx, |files, _| files.leave());
 					}
-					if matches!(self.progress.read(cx).inline_shown(), crate::pages::progress::MiddleInline::CheatSheet { .. })
-						&& !matches!(next, Place::CheatSheet(_))
-					{
-						self.cheat_sheet.update(cx, |sheet, _| sheet.leave_sheet());
+					if let Some(space) = self.progress.update(cx, |p, _| p.leave_page()) {
+						self.close_right_file(space, false, cx);
 					}
-					self.progress.update(cx, crate::pages::progress::ProgressPage::clear_inline_now);
 				}
 				if !matches!(next, Place::Home | Place::Space { page: SpacePage::Progress, .. }) {
 					self.ask_page.update(cx, crate::pages::ask::AskPage::leave_ask);
@@ -200,7 +197,15 @@ impl Frame {
 			}
 			Place::Space { id, page } => {
 				self.set_active_space(Some(id.clone()), cx);
-				self.progress.update(cx, |progress, _| progress.open(id));
+				// Words slide only from one space's page to another's.
+				let slide = *page == SpacePage::Progress && matches!(self.place.shown(), Place::Space { page: SpacePage::Progress, .. });
+				let arriving = self.place.shown() != place;
+				self.progress.update(cx, |progress, _| {
+					progress.open(id);
+					if arriving {
+						progress.arrive(slide);
+					}
+				});
 				if *page == SpacePage::Progress {
 					self.feed.update(cx, |feed, cx| feed.ensure_agent_models(cx));
 					let saved = self.lesson_draft(&ask_draft_key());
@@ -448,7 +453,6 @@ impl Frame {
 	/// Opens the inline Quick check card in place on Home or Space for `space`.
 	pub(crate) fn open_quick_check(&mut self, space: SharedString, cx: &mut Context<Self>) {
 		self.set_active_space(Some(space.clone()), cx);
-		self.progress.update(cx, |p, cx| p.close_inline(cx));
 		self.ask_page.update(cx, |ask, cx| ask.open_quick_check_for_space(space, cx));
 		cx.notify();
 	}

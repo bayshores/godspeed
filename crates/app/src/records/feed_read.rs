@@ -37,7 +37,7 @@ pub(super) fn read_sound_settings(app: &gs_services::App) -> SoundSettings {
 	}
 }
 
-/// A space's progress, with the description and note of its line in the space list (which leaves
+/// A space's progress, with the note of its line in the space list (which leaves
 /// out a note an exam or quiz has passed since), the pages of its notes folder, its files, and
 /// its created cheat sheets and mocks.
 pub(super) fn space_progress(app: &Arc<gs_services::App>, id: &str) -> Result<Option<SpaceProgress>, String> {

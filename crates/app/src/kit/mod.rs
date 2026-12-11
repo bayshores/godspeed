@@ -15,6 +15,7 @@ pub(crate) mod ask;
 pub(crate) mod backdrop;
 pub(crate) mod bar_tile;
 pub(crate) mod cheat_sheet;
+pub(crate) mod chats_files_sheet;
 pub(crate) mod chips;
 pub(crate) mod choice;
 pub(crate) mod color_part;
@@ -81,6 +82,7 @@ pub(crate) mod shortcuts;
 pub(crate) mod slider;
 pub(crate) mod space_check;
 pub(crate) mod space_dialogs;
+pub(crate) mod space_page;
 pub(crate) mod teacher_popover;
 pub(crate) mod title_strip;
 pub(crate) mod update_banner;
@@ -99,6 +101,9 @@ pub(crate) fn ctl(page: &str, thing: &str) -> ElementId {
 pub(crate) fn reg(name: &str) -> ElementId {
 	ElementId::Name(format!("reg:{name}").into())
 }
+
+/// The gap between the rows of a list: chats, files and facts.
+pub(crate) const ROW_GAP: f32 = 2.;
 
 /// `el` as a box that clips what it holds on purpose (math cut to its first row, the folded
 /// problem's excerpt), named `reg:clip:<name>`: the layout check calls no text cut off in it. The

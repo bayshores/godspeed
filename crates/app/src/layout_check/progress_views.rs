@@ -1,7 +1,7 @@
 //! The feeds the layout check draws a space's Progress page from: Home's feed with the
 //! probability space given a full record (deadlines, lessons over many days, facts, confidence, a
-//! path, the teacher's note and notes pages), and the sparse forms of the linear algebra space: no
-//! fact studied, no topic yet, and a new space.
+//! path, the teacher's note, notes pages and a lecture file), and the sparse forms of the linear
+//! algebra space: no fact studied, no topic yet, and a new space with nothing in it.
 
 use gpui_kit::SharedString;
 use gs_base::time::{DAY_MS, HOUR_MS, iso};
@@ -12,7 +12,8 @@ use super::views::with_data;
 use crate::records::Read;
 use crate::records::deadlines::Deadline;
 use crate::records::feed::Snapshot;
-use crate::records::progress::SpaceProgress;
+use crate::records::files::parse_space_file;
+use crate::records::progress::{SpaceProgress, SpaceProgressExtras};
 
 /// The probability space, with everything its Progress page shows.
 pub(super) const FULL: &str = "spc_prob";
@@ -106,11 +107,11 @@ fn full(now: i64) -> SpaceProgress {
 		{ "name": "Bayes' rule" }, { "name": "Probability trees" }, { "name": "Independence" }, { "name": "Variance" },
 		{ "name": "Counting" }, { "name": "Sample spaces" }, { "name": "Random variables" }, { "name": "Expectation" },
 	] });
-	SpaceProgress::from_payload(&payload).with_record(
-		Some(&record),
-		Some(&notes),
-		crate::records::progress::SpaceProgressExtras { due_reviews: 2, ..Default::default() },
-	)
+	let lecture = parse_space_file(&json!({
+		"id": "f_l4", "name": "Lecture 04: Bayes' rule.pdf", "relPath": "Lecture 04: Bayes' rule.pdf",
+		"kind": "lecture", "origin": "folder", "status": "ready", "addedAt": iso(now - 3 * DAY_MS)
+	}));
+	SpaceProgress::from_payload(&payload).with_record(Some(&record), Some(&notes), SpaceProgressExtras { due_reviews: 2, space_files: vec![lecture], ..Default::default() })
 }
 
 /// Home's feed with the probability space's full record, and a quiz after its midterm, so "Next"
@@ -125,11 +126,28 @@ pub(super) fn progress_full(now: i64) -> Snapshot {
 	data
 }
 
+/// The full feed with three more readings due in the probability space: six deadlines, so its page
+/// shows three rows under the nearest and "2 more".
+pub(super) fn many_deadlines(now: i64) -> Snapshot {
+	let mut data = progress_full(now);
+	if let Read::Ready(lists) = &mut data.deadlines {
+		for (at, days) in [(1, 9), (2, 12), (3, 15)] {
+			let reading = json!({ "id": format!("dl_reading{at}"), "spaceId": FULL, "spaceName": "Introduction to probability", "name": format!("Reading {at}"), "kind": "quiz", "date": local_day(now + days * DAY_MS) });
+			lists.open.push(Deadline::from_record(&reading));
+		}
+	}
+	data
+}
+
 /// The full feed with the linear algebra space holding the same record as the probability space,
-/// so both pages are long and have confidence bars.
+/// so both pages are long and have confidence bars, and with no teacher's card in the corner, so
+/// both pages rest in the same room.
 pub(super) fn two_full(now: i64) -> Snapshot {
 	let mut data = progress_full(now);
 	data.progress.insert(SPARSE.into(), Read::Ready(full(now)));
+	if let Read::Ready(lists) = &mut data.deadlines {
+		lists.gaps.clear();
+	}
 	data
 }
 
@@ -155,10 +173,13 @@ pub(super) fn no_topics(now: i64) -> Snapshot {
 	sparse(now, SpaceProgress::from_payload(&json!({ "overall": { "counts": {} }, "files": [{}] })))
 }
 
-/// A space made a moment ago, with only its description.
+/// A space made a moment ago: no chat, file, lesson or deadline.
 pub(super) fn new_space(now: i64) -> Snapshot {
-	let record = json!({ "description": "Vectors, matrices and the spaces they span, for the spring course." });
-	sparse(now, SpaceProgress::default().with_record(Some(&record), None, crate::records::progress::SpaceProgressExtras::default()))
+	let mut data = sparse(now, SpaceProgress::default());
+	if let Read::Ready(chats) = &mut data.lessons {
+		chats.retain(|chat| chat.space_id.as_deref() != Some(SPARSE));
+	}
+	data
 }
 
 /// A space whose deadlines are all past, with no path.

@@ -1,5 +1,5 @@
-//! One Window layout gate, interaction checks, 118% text zoom checks, Files ⌘B motion
-//! filmstrip, and visual verification screenshots for every Space and Home state.
+//! One Window layout gate, interaction checks, 118% text zoom checks, the space page's ⌘B sheet
+//! toggle, and visual verification screenshots for every Space and Home state.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -34,17 +34,6 @@ pub(super) const OS: &str = "spc_os";
 
 pub(super) fn shows(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: ElementId) -> bool {
 	cx.update_window(window, |_, window, _| window.try_find(id).is_some()).unwrap()
-}
-
-fn region_w(cx: &mut HeadlessAppContext, window: AnyWindowHandle, region_name: &str) -> Option<f32> {
-	cx.update_window(window, |_, window, _| {
-		window
-			.elements()
-			.into_iter()
-			.find(|el| el.path().last().is_some_and(|id| super::rules::is_region(id, region_name)))
-			.map(|el| f32::from(el.bounds().size.width))
-	})
-	.unwrap()
 }
 
 fn lesson_json(id: &str, title: &str, now: i64, days: &[i64], outcomes: &[&str], step: Option<(u32, u32)>, stop_next: Option<&str>) -> Json {
@@ -211,7 +200,7 @@ fn os_and_span_progress_fixtures(now: i64) -> (SpaceProgress, SpaceProgress) {
 	(os_progress, span_progress)
 }
 
-/// Rich One Window fixture covering Space at rest, Home, folderless Path, Quick check due, and
+/// Rich One Window fixture covering Space at rest, Home, a space with no deadline, Quick check due, and
 /// right-column teacher questions.
 pub(super) fn one_window_snapshot(now: i64, due_reviews: usize, include_gap: bool, overdue_os: bool) -> Snapshot {
 	let day = |offset: i64| local_day(now + offset * DAY_MS);
@@ -332,27 +321,16 @@ pub(super) fn one_window_phase_1_screens_zoom_and_motion_pass_and_capture_shots(
 	check_space_screens(now);
 	check_space_menu_and_home_screens(now);
 	check_home_chat_list(now);
-	check_files_collapse_motion(now);
+	check_left_key_opens_the_sheet(now);
 	check_empty_made_space_and_actions(now);
-}
-
-fn assert_deadline_top_aligns_with_sheet(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
-	let (sheet_top, dl_top) = cx
-		.update_window(window, |_, window, _| {
-			(f32::from(window.find(reg("progress:sheet")).bounds().top()), f32::from(window.find(reg("progress:deadlines-card")).bounds().top()))
-		})
-		.unwrap();
-	assert!(
-		(sheet_top - dl_top).abs() <= 1.0,
-		"{label}: with no teacher question, Deadlines card top ({dl_top}) must align with middle sheet top ({sheet_top})"
-	);
+	check_a_plain_chat_counts_as_work(now);
 }
 
 fn check_space_screens(now: i64) {
 	let prob_place = Place::Space { id: PROB.into(), page: SpacePage::Progress };
 	let span_place = Place::Space { id: SPAN.into(), page: SpacePage::Progress };
 
-	// 1. Space at rest (3 sessions, no due reviews, no gap) at 1440x900, 1100x800, 640x800, and 118% zoom.
+	// 1. A space's page at rest (no due reviews, no teacher question) at 1440x900, 1100x800, 640x800, and 118% zoom.
 	for (dims, shot) in [((1440., 900.), Some("ow-01-space-rest-1440")), ((1100., 800.), None), ((640., 800.), None)] {
 		check_and_capture(
 			"space-rest",
@@ -362,31 +340,14 @@ fn check_space_screens(now: i64) {
 			prob_place.clone(),
 			|cx, window, _| {
 				assert!(!shows(cx, window, ctl("progress", "quick-check")), "Quick check must hide when due_reviews == 0");
-				if dims.0 >= crate::kit::one_window::THREE_COL_AT || dims.0 < crate::kit::one_window::TWO_COL_AT {
-					assert!(shows(cx, window, ctl("ow-files", "all-sessions")), "All N chats button must show");
-				}
-				if dims.0 >= crate::kit::one_window::TWO_COL_AT {
-					assert!(shows(cx, window, ctl("head", "right-col")), "Right column toggle must show at >= 960 pt");
-				} else {
-					assert!(!shows(cx, window, ctl("head", "right-col")), "Right column toggle must hide below 960 pt");
-				}
-				assert!(!shows(cx, window, reg("gap-notice")), "Floating corner gap card must not render on Space");
-				if dims.0 >= crate::kit::one_window::THREE_COL_AT {
-					assert_deadline_top_aligns_with_sheet(cx, window, "space-rest");
-				}
+				assert!(shows(cx, window, ctl("progress", "chats-and-files")), "Chats and files row missing");
+				assert!(!shows(cx, window, ctl("head", "right-col")), "A space's page has no right column to toggle");
+				assert!(!shows(cx, window, reg("gap-notice")), "No teacher question waits in this feed");
 			},
 			shot,
 		);
 	}
-	check_and_capture(
-		"space-rest-118",
-		(1440., 900.),
-		Some(1.18),
-		|_| one_window_snapshot(now, 0, false, false),
-		prob_place.clone(),
-		|cx, window, _| assert_deadline_top_aligns_with_sheet(cx, window, "space-rest-118"),
-		Some("ow-01-space-rest-118zoom"),
-	);
+	check_and_capture("space-rest-118", (1440., 900.), Some(1.18), |_| one_window_snapshot(now, 0, false, false), prob_place.clone(), |_, _, _| {}, Some("ow-01-space-rest-118zoom"));
 
 	// 2. Space with Quick check due (due_reviews > 0).
 	check_and_capture(
@@ -395,40 +356,37 @@ fn check_space_screens(now: i64) {
 		None,
 		|_| one_window_snapshot(now, 3, false, false),
 		prob_place.clone(),
-		|cx, window, _| assert!(shows(cx, window, ctl("progress", "quick-check")), "Quick check button must appear when due_reviews > 0"),
+		|cx, window, _| assert!(shows(cx, window, ctl("progress", "quick-check")), "Quick check row must appear when due_reviews > 0"),
 		Some("ow-02-space-quick-check-1440"),
 	);
 
-	// 3. Space with Find chats focused (⌘F) + live filtering.
+	// 3. Find (⌘F) opens the Chats and files sheet with its Find field, which finds as it is typed in.
 	check_and_capture(
-		"space-files-filter",
+		"space-find",
 		(1440., 900.),
 		None,
 		|_| one_window_snapshot(now, 0, false, false),
 		prob_place.clone(),
 		|cx, window, _| {
 			click_and_settle(cx, window, ctl("head", "find"));
-			assert!(shows(cx, window, reg("ow-files:chat-filter")), "Chats inline filter missing on Find");
+			assert!(shows(cx, window, reg("progress:find")), "Find did not open the sheet's Find field");
 			cx.update_window(window, |_, window, cx| {
 				window.input("Bayes", cx);
 				window.render_frame(cx);
 			})
 			.unwrap();
 		},
-		Some("ow-03-space-files-filter-1440"),
+		Some("ow-03-space-find-1440"),
 	);
 
-	// 4. Space with Teacher question card in right column (and NO floating bottom-right corner duplicate).
+	// 4. The space's teacher question waits in the corner on its page.
 	check_and_capture(
 		"space-teacher-asks",
 		(1440., 900.),
 		None,
 		|_| one_window_snapshot(now, 0, true, false),
 		prob_place,
-		|cx, window, _| {
-			assert!(shows(cx, window, reg("progress:teacher-gap")), "Right-column teacher question card missing");
-			assert!(!shows(cx, window, reg("gap-notice")), "Floating corner gap card must be suppressed on Space");
-		},
+		|cx, window, _| assert!(shows(cx, window, reg("gap-notice")), "The space's teacher question must wait in the corner"),
 		Some("ow-04-space-teacher-asks-1440"),
 	);
 
@@ -570,88 +528,101 @@ fn check_home_chat_list(now: i64) {
 	}
 }
 
-fn check_files_collapse_motion(now: i64) {
+fn check_left_key_opens_the_sheet(now: i64) {
 	let prob_place = Place::Space { id: PROB.into(), page: SpacePage::Progress };
-	// 9. Motion filmstrip: Files ⌘B collapse and reopen verifies smooth intermediate widths & 0 frames at rest.
-	{
-		let (mut cx, window, _frame) = open_in(size(px(1440.), px(900.)), |_| one_window_snapshot(now, 0, false, false), prob_place);
-		settle(&mut cx, window);
-		let left_name = "reg:ow:progress:left";
-		let w_open = region_w(&mut cx, window, left_name).expect("left Files column starts open");
-		assert!((w_open - 296.).abs() < 2., "left Files column width at rest was {w_open}, expected 296");
-		headless::picture(&mut cx, window, "ow-09-files-collapse-01-open");
+	// 9. On a space's page the bar's left key (⌘B) opens and closes the Chats and files sheet.
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| one_window_snapshot(now, 0, false, false), prob_place.clone());
+	settle(&mut cx, window);
+	let open = |cx: &mut HeadlessAppContext| cx.update(|cx| frame.read(cx).progress().read(cx).sheet_open());
+	click_and_settle(&mut cx, window, ctl("head", "file-tree"));
+	assert!(open(&mut cx), "the bar's left key did not open the sheet");
+	assert!(shows(&mut cx, window, reg("chats-files:sheet")), "the sheet is not drawn");
+	headless::picture(&mut cx, window, "ow-09-sheet-open-1440");
+	click_and_settle(&mut cx, window, ctl("head", "file-tree"));
+	assert!(!open(&mut cx), "the bar's left key did not close the sheet");
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the closed sheet asked for frames at rest");
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), prob_place);
+}
 
-		// Trigger collapse via Files ⌘B button and sample intermediate frame at 110 ms (half of 220 ms).
-		cx.update_window(window, |_, window, cx| window.click(ctl("head", "file-tree"), cx)).unwrap();
-		cx.background_executor.advance_clock(Duration::from_millis(110));
-		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
-		let w_mid_close = region_w(&mut cx, window, left_name).unwrap_or(0.);
-		assert!(w_mid_close > 15. && w_mid_close < 280., "Files column did not glide through an intermediate width while collapsing: {w_mid_close}");
-		headless::picture(&mut cx, window, "ow-09-files-collapse-02-mid-close");
-
-		settle(&mut cx, window);
-		assert!(region_w(&mut cx, window, left_name).is_none(), "Files column did not finish collapsing");
-		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "collapsed Files column asked for frames at rest");
-		headless::picture(&mut cx, window, "ow-09-files-collapse-03-closed");
-
-		// Reopen and sample intermediate frame at 110 ms.
-		cx.update_window(window, |_, window, cx| window.click(ctl("head", "file-tree"), cx)).unwrap();
-		cx.background_executor.advance_clock(Duration::from_millis(110));
-		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
-		let w_mid_open = region_w(&mut cx, window, left_name).unwrap_or(0.);
-		assert!(w_mid_open > 15. && w_mid_open < 280., "Files column did not glide through an intermediate width while opening: {w_mid_open}");
-		headless::picture(&mut cx, window, "ow-09-files-collapse-04-mid-open");
-
-		settle(&mut cx, window);
-		let w_reopen = region_w(&mut cx, window, left_name).expect("Files column did not reopen");
-		assert!((w_reopen - 296.).abs() < 2., "reopened Files column width was {w_reopen}, expected 296");
-		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "reopened Files column asked for frames at rest");
-		headless::picture(&mut cx, window, "ow-09-files-collapse-05-reopened");
-
-		// Right column toggle (ctl:head:right-col) glides smoothly to 0 and back to 368 pt.
-		let right_name = "reg:ow:progress:right";
-		let rw_open = region_w(&mut cx, window, right_name).expect("right column starts open");
-		assert!((rw_open - 368.).abs() < 2., "right column width at rest was {rw_open}, expected 368");
-		click_and_settle(&mut cx, window, ctl("head", "right-col"));
-		assert!(region_w(&mut cx, window, right_name).is_none(), "right column did not close on ctl:head:right-col");
-		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "closed right column asked for frames at rest");
-		click_and_settle(&mut cx, window, ctl("head", "right-col"));
-		let rw_reopen = region_w(&mut cx, window, right_name).expect("right column did not reopen");
-		assert!((rw_reopen - 368.).abs() < 2., "reopened right column width was {rw_reopen}, expected 368");
-		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "reopened right column asked for frames at rest");
+/// The probability space with chats, files and the teacher's note, and no deadline or made thing.
+fn empty_made_snapshot(now: i64) -> Snapshot {
+	let mut snap = one_window_snapshot(now, 0, false, false);
+	snap.deadlines = Read::Ready(Deadlines::default());
+	if let Some(Read::Ready(p)) = snap.progress.get_mut(&SharedString::from(PROB)) {
+		p.deadlines.clear();
+		p.made_sheets.clear();
+		p.made_mocks.clear();
+		p.notes.clear();
 	}
+	snap
+}
+
+/// A plain chat counts as working in a space with no deadline, as a lesson does.
+fn check_a_plain_chat_counts_as_work(now: i64) {
+	check_and_capture(
+		"space-no-deadline-plain-chat",
+		(1440., 900.),
+		None,
+		move |_| {
+			let mut snap = empty_made_snapshot(now);
+			if let Some(Read::Ready(p)) = snap.progress.get_mut(&SharedString::from(PROB)) {
+				p.note = None;
+				p.lessons.clear();
+			}
+			if let Read::Ready(chats) = &mut snap.lessons {
+				chats.push(LessonSummary { id: "chat_plain".into(), title: "A plain chat".into(), space_id: Some(PROB.into()), updated_at: iso(now - DAY_MS).into() });
+			}
+			snap
+		},
+		Place::Space { id: PROB.into(), page: SpacePage::Progress },
+		|cx, window, _| {
+			assert!(shows(cx, window, "txt:progress:last-worked".into()), "a plain chat did not count as working in the space");
+		},
+		None,
+	);
 }
 
 fn check_empty_made_space_and_actions(now: i64) {
 	let prob_place = Place::Space { id: PROB.into(), page: SpacePage::Progress };
-	let empty_made_snap = move || {
-		let mut snap = one_window_snapshot(now, 0, false, false);
-		snap.deadlines = Read::Ready(Deadlines::default());
-		if let Some(Read::Ready(p)) = snap.progress.get_mut(&SharedString::from(PROB)) {
-			p.deadlines.clear();
-			p.made_sheets.clear();
-			p.made_mocks.clear();
-			p.notes.clear();
-		}
-		snap
-	};
+	let empty_made_snap = move || empty_made_snapshot(now);
 
-	// 10. Space with folder, no deadlines, and empty Made still shows Take a mock & Cheat sheet at foot of Made.
+	// 10. A space with chats and no deadline: its name, the teacher's note in place of when it was
+	// last worked in, and Add a deadline.
 	check_and_capture(
-		"space-empty-made",
+		"space-no-deadline",
 		(1440., 900.),
 		None,
 		|_| empty_made_snap(),
 		prob_place.clone(),
 		|cx, window, _| {
-			assert!(shows(cx, window, reg("progress:made")), "Made section must show footer actions even when empty");
-			assert!(shows(cx, window, ctl("progress", "take-mock")), "Take a mock footer row missing");
-			assert!(shows(cx, window, ctl("progress", "cheat-sheet")), "Cheat sheet footer row missing");
+			assert!(shows(cx, window, "cut:progress:space-name".into()), "the space's name must be the large words");
+			assert!(shows(cx, window, "cut:progress:note".into()), "the teacher's note is missing");
+			assert!(!shows(cx, window, "txt:progress:last-worked".into()), "the teacher's note must take the place of when it was last worked in");
+			assert!(shows(cx, window, ctl("progress", "add-deadline")), "Add a deadline missing");
 		},
-		Some("ow-10-space-empty-made-1440"),
+		Some("ow-10-space-no-deadline-1440"),
+	);
+	// 10a. With no note, when it was last worked in.
+	check_and_capture(
+		"space-no-deadline-no-note",
+		(1440., 900.),
+		None,
+		move |_| {
+			let mut snap = empty_made_snap();
+			if let Some(Read::Ready(p)) = snap.progress.get_mut(&SharedString::from(PROB)) {
+				p.note = None;
+			}
+			snap
+		},
+		prob_place.clone(),
+		|cx, window, _| {
+			assert!(shows(cx, window, "txt:progress:last-worked".into()), "when it was last worked in is missing");
+			assert!(!shows(cx, window, "cut:progress:note".into()), "a note showed with none written");
+		},
+		None,
 	);
 
-	// 10b. A space with files and no chats says so in its Chats rail, in Home's words.
+	// 10b. A space with files and no chats says so in its sheet, in Home's words.
 	for (dims, shot) in [((1440., 900.), "ow-10b-space-no-chats-1440"), ((1000., 800.), "ow-10b-space-no-chats-1000")] {
 		check_and_capture(
 			"space-no-chats",
@@ -669,17 +640,18 @@ fn check_empty_made_space_and_actions(now: i64) {
 			},
 			prob_place.clone(),
 			|cx, window, _| {
-				if dims.0 > 1200. {
-					assert!(shows(cx, window, "txt:ow-files:empty-chats".into()), "an empty Space rail must say \"No chats yet.\"");
-				}
+				click_and_settle(cx, window, ctl("progress", "chats-and-files"));
+				assert!(shows(cx, window, "txt:ow-files:empty-chats".into()), "the sheet of a space with no chat must say \"No chats yet.\"");
 			},
 			Some(shot),
 		);
 	}
 
-	// Pressing Take a mock opens the mock format dialog, and confirming starts a space mock.
+	// Beside a chat of the space, Take a mock opens the mock format dialog and confirming starts a
+	// space mock; New cheat sheet opens the space's cheat sheet page.
+	let chat_place = Place::SavedLesson("chat_bayes".into());
 	{
-		let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| empty_made_snap(), prob_place.clone());
+		let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| empty_made_snap(), chat_place.clone());
 		settle(&mut cx, window);
 		click_and_settle(&mut cx, window, ctl("progress", "take-mock"));
 		assert!(shows(&mut cx, window, reg("dialog:new-mock")), "Take a mock dialog did not open");
@@ -689,21 +661,14 @@ fn check_empty_made_space_and_actions(now: i64) {
 			"Confirming Take a mock did not open a space mock"
 		);
 	}
-
-	// Pressing Cheat sheet opens the whole-space cheat sheet inline in Space's middle sheet.
 	{
-		let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| empty_made_snap(), prob_place.clone());
+		let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| empty_made_snap(), chat_place);
 		settle(&mut cx, window);
 		click_and_settle(&mut cx, window, ctl("progress", "cheat-sheet"));
-		assert_eq!(cx.update(|cx| frame.read(cx).place()), prob_place, "Cheat sheet footer row must stay on Space");
-		assert!(
-			matches!(
-				cx.update(|cx| frame.read(cx).progress().read(cx).inline_shown().clone()),
-				crate::pages::progress::MiddleInline::CheatSheet { ref deadline_id, .. }
-					if deadline_id.as_ref() == gs_core::study::cheat_sheet::space_sheet_key(PROB)
-			),
-			"Cheat sheet footer row did not open the space cheat sheet inline"
+		assert_eq!(
+			cx.update(|cx| frame.read(cx).place()),
+			Place::CheatSheet(gs_core::study::cheat_sheet::space_sheet_key(PROB).into()),
+			"New cheat sheet did not open the space's cheat sheet page"
 		);
-		assert!(shows(&mut cx, window, reg("ow-sheet:view")), "Inline cheat sheet view did not render");
 	}
 }
