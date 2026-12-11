@@ -2,8 +2,9 @@
 //! would fall back to the system's without a word, so the test below asks the text system for
 //! each family by name.
 //!
-//! Geist (Light, Regular, Medium) sets the interface and its large words; Literata sets what is
-//! read; Monaspace Neon counts and code. No weight above medium is bundled: bold draws as medium.
+//! Geist (Light, Regular, Medium) sets the interface, its large words and its dates and counts;
+//! Literata sets what is read; Monaspace Neon sets code. No weight above medium is bundled: bold
+//! draws as medium.
 
 use std::borrow::Cow;
 

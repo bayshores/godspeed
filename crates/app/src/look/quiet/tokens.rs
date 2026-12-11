@@ -59,7 +59,7 @@ pub(crate) fn tokens() -> Tokens {
 		ground: Ground::start(),
 		glass: glass_looks(color),
 		// The strip's sideways name draws `look::fonts::MONO_REGULAR` from its outlines: change both together.
-		fonts: Fonts { ui: "Geist", reading: "Literata".into(), mono: "Monaspace Neon", pixel: "Monaspace Neon" },
+		fonts: Fonts { ui: "Geist", reading: "Literata".into(), mono: "Monaspace Neon" },
 		type_: base_type,
 		base_type,
 		bar_type: base_type,

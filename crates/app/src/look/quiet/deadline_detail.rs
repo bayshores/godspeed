@@ -263,7 +263,8 @@ fn countdown_tile(detail: &DeadlineDetailData, now_ms: i64, past: bool, cx: &App
 
 	let big_el = div()
 		.id(ElementId::Name("txt:deadline:tile-num".into()))
-		.font_family(tokens.fonts.pixel)
+		.font_family(tokens.fonts.ui)
+		.font_features(Role::Count.features())
 		.text_size(tokens.type_.mark.size)
 		.line_height(tokens.type_.mark.line)
 		.font_weight(FontWeight::MEDIUM)

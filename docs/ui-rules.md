@@ -249,7 +249,7 @@ The look is glass. The window shows the background picked in Settings, Appearanc
 
 ## Type
 
-Interface words and every heading are set in Geist (Light, Regular and Medium), lesson reading prose uses Literata, and code, counts, dates and clocks use tabular Monaspace Neon.
+Interface words, every heading, and dates, clocks and counts are set in Geist (Light, Regular and Medium), lesson reading prose uses Literata, and code uses Monaspace Neon.
 
 - Lesson text is the reading size (17 px at 100%) in the body ink. Interface words are 15 px or smaller, the name of a thing and the one sentence a dialog says are 17, and large display text is light Geist (a page's title, a card's title, `text-ask`), with primary action labels medium. A lesson's own question is reading text and keeps its sizes (Page layout). Nothing in the interface is heavier than medium.
 - Numerals match their role: lining proportional figures in interface controls, old-style proportional figures in Literata reading prose, and tabular lining figures in counts, dates, timers and code so digits align in columns.
@@ -260,7 +260,7 @@ Interface words and every heading are set in Geist (Light, Regular and Medium), 
 | On a glass panel: a panel, a sheet, a menu, a pop-up, a dialog, a notice (`PANEL_WORDS_FLOOR`) | 4.5 | The panel darkens the fog under it. A later change to a tone cannot lower this quietly. |
 | Straight on the fog, or on a lit tile under the pointer, open or pressed: the bar, the strip, a tab (`WORDS_FLOOR`) | 2.8 | The owner keeps the picked fog and the 30% dark layer, and the fog's lightest patches are where words measure lowest. |
 - No small grey label: a line the learner needs is the `ui` role even when it is quiet, and one that says what is already clear is cut. Only code and compact key caps may be small.
-- Every text size is a rung of the ladder in `TypeScale` (`crates/app/src/look/tokens.rs`). A component never sets a size, a line height, a corner or a timing of its own. Text from 30 px up that is not asked text is a display size (a count block's numeral, the wordmark) and is set where it is drawn: 32, 48 or 64.
+- Every text size is a rung of the ladder in `TypeScale` (`crates/app/src/look/tokens.rs`). A component never sets a size, a line height, a corner or a timing of its own. Text from 30 px up is a display role of the same ladder (`ask`, `mark`, `page_title`): a count block's numeral and the wordmark take one, never a size of their own.
 
 | Role | Size | For |
 |---|---|---|
@@ -269,11 +269,11 @@ Interface words and every heading are set in Geist (Light, Regular and Medium), 
 | `section` | 17 | The name of a thing in a row or tile, a tab, a big key's legend, the sentence a dialog or an empty box says |
 | `title` | 22 | A long question, a space's signature, the one line of a box that holds only it (a failed load, a mock being written) |
 | `display` | 28 | A card's title |
-| `ask` | 34 | What is asked, set light |
+| `ask` | 34 | What is asked and a mock's score, set light |
 
 - The sizes are `TypeScale` roles, so a size is a role and never a number: `ui` and `section` leave the line height to their box, and a key takes `key`. A role added to the ladder is added in `crates/app/src/look/tokens.rs` and `crates/app/src/look/quiet/tokens.rs` together.
 - Settings, Appearance, Reading font changes lesson text only; the interface stays Geist.
-- Dates, clocks and counts use tabular Monaspace Neon (14 px at 100%, or display sizes in a count block) so numbers stay sharp and aligned. Code and the agent's screen also use Monaspace Neon.
+- Dates, clocks and counts are 14 px Geist Regular with tabular figures (`Role::Count`), so a changing count holds still; code and the agent's screen stay in Monaspace Neon.
 - Interface words are never italic, since Geist has none. Words the learner reads keep Literata's italic (teacher notes, `Role::Note`).
 - A space has a second ink, its own color mixed half into white so it reads on the fog (`Tokens::spot`). It goes on small things only: quiet counts and dates, a source mark's number, a link's underline, the caret of a typing box, and a subtle wash on selected text. A space's color is carried by the window's tint, never by a fill.
 - Keys are glass tiles, and a view's one main action is the only lit one, in a space or not, on a page or in a dialog. A dialog whose one action deletes shows the danger tile and no lit key. A row in a list never holds the lit tile; its keys are plain tiles:

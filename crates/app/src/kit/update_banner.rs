@@ -1,6 +1,6 @@
 //! Auto-updater corner pop-up banner, restart confirmation dialog while a teacher
 //! turn is running, and shared update status copy used by Settings -> General. Uses `tokens.bar.*`
-//! dark pop-up tones and DotGothic16 download progress percentage.
+//! dark pop-up tones and a download progress percentage.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;

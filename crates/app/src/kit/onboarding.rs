@@ -1,7 +1,7 @@
 //! First-run Onboarding (`intro -> 1 Your teacher -> 2 Add your first space -> You're all set`):
 //! animated constellation sky backdrop (dot pop, link draw, dim to `0.12`), `360 ms` rise-in on
 //! step transitions, `1.6 s` breathing status dot while waiting, centered sheet cards, Literata
-//! Light titles, and DotGothic16 step badges.
+//! Light titles, and numbered step badges.
 
 use std::rc::Rc;
 use std::time::Duration;

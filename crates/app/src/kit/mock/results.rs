@@ -21,7 +21,7 @@ use crate::records::mock::{MockQuestion, MockViewRecord, QuestionBody};
 
 const SIDE_BY_SIDE_MIN: f32 = 900.;
 
-/// Draws the graded mock results view as sheet cards with a DotGothic16 score block.
+/// Draws the graded mock results view as sheet cards led by a large score line.
 pub(crate) fn mock_results(
 	page: &Entity<MockPage>,
 	view: &MockViewRecord,
@@ -71,15 +71,7 @@ fn summary_card(view: &MockViewRecord, lesson_start: &LessonStartState, wide: bo
 	let used = mock.minutes_used.map(|m| Words::new(used_line(m, mock.format_minutes), Role::Ui, tokens.text.two).named("mock", "used"));
 	let pauses = pause_line(mock.pause_count, mock.pause_seconds()).map(|line| Words::new(line, Role::Ui, tokens.text.two).named("mock", "pauses").wraps());
 	let err = lesson_start.error.as_ref().map(|msg| Words::new(msg.clone(), Role::Ui, tokens.status.wrong).named("mock", "go-over-error").wraps());
-	let score_block = div()
-		.id(gpui_kit::ElementId::Name("txt:mock:solved".into()))
-		.w_full()
-		.font_family(tokens.fonts.pixel)
-		.text_size(px(32.))
-		.line_height(px(38.))
-		.text_color(tokens.text.one)
-		.child(solved)
-		.test_support();
+	let score_block = Words::new(solved, Role::Ask, tokens.text.one).named("mock", "solved").wraps();
 	sheet(cx)
 		.id(reg("mock:summary"))
 		.when(wide, |el| el.w(px(292.)).flex_none())

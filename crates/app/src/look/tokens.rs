@@ -214,8 +214,6 @@ pub(crate) struct Fonts {
 	pub(crate) ui: &'static str,
 	pub(crate) reading: SharedString,
 	pub(crate) mono: &'static str,
-	/// Tabular lining face for dates, clocks and counts (`Monaspace Neon`).
-	pub(crate) pixel: &'static str,
 }
 
 #[derive(Clone, Copy)]
@@ -251,7 +249,7 @@ pub(crate) struct TypeScale {
 	pub(crate) page_title: TypeRole,
 	/// Page title narrow under 900 px (44 px light).
 	pub(crate) page_title_narrow: TypeRole,
-	/// Dates, clocks and counts (14 px Monaspace Neon, tabular lining figures).
+	/// Dates, clocks and counts (14 px Geist, tabular lining figures).
 	pub(crate) count: TypeRole,
 	/// The teacher's note, in the reading face's italic.
 	pub(crate) note: TypeRole,

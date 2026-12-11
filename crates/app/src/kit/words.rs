@@ -33,11 +33,11 @@ pub(crate) enum Role {
 	MainKey,
 	Section,
 	Title,
-	/// What is asked, and a deadline card's title (`text-ask`, 34 px light Geist).
+	/// What is asked, a deadline card's title and a mock's score (`text-ask`, 34 px light Geist).
 	Ask,
 	/// Card & section titles (`.lh-card-title`, 28 px light Geist).
 	Display,
-	/// Dates, clocks and counts (`font-count`, 14 px tabular Monaspace Neon).
+	/// Dates, clocks and counts (`font-count`, 14 px Geist with tabular figures).
 	Count,
 	/// The teacher's note, in italic.
 	Note,
@@ -85,10 +85,9 @@ impl Role {
 
 	fn face(self, tokens: &Tokens) -> SharedString {
 		match self {
-			Role::Count => SharedString::from(tokens.fonts.pixel),
 			Role::Note | Role::Reading | Role::Question | Role::Talk => tokens.fonts.reading.clone(),
 			Role::Code => SharedString::from(tokens.fonts.mono),
-			Role::Mark { .. } | Role::Ask | Role::Display | Role::Title | Role::Small | Role::Ui | Role::Body | Role::Key | Role::MainKey | Role::Section => SharedString::from(tokens.fonts.ui),
+			Role::Count | Role::Mark { .. } | Role::Ask | Role::Display | Role::Title | Role::Small | Role::Ui | Role::Body | Role::Key | Role::MainKey | Role::Section => SharedString::from(tokens.fonts.ui),
 		}
 	}
 
@@ -653,6 +652,7 @@ mod tests {
 		assert_eq!(Role::Talk.face(&tokens).as_ref(), "Georgia");
 		assert_eq!(Role::Reading.face(&tokens).as_ref(), "Georgia");
 		assert_eq!(Role::Ui.face(&tokens).as_ref(), "Geist");
+		assert_eq!(Role::Count.face(&tokens).as_ref(), "Geist");
 		assert_eq!(Role::Reading.features().tag_value_list(), &[("onum".into(), 1), ("pnum".into(), 1)]);
 		assert_eq!(Role::Body.features().tag_value_list(), &[("lnum".into(), 1), ("pnum".into(), 1)]);
 		assert_eq!(Role::Count.features().tag_value_list(), &[("lnum".into(), 1), ("tnum".into(), 1)]);
@@ -703,6 +703,18 @@ mod headless_tests {
 					assert!(shaped.width > px(0.), "expected positive shaped width for {sample:?}");
 				}
 			}
+		})
+		.unwrap();
+	}
+
+	#[test]
+	fn a_count_draws_every_digit_at_one_width_so_a_changing_count_holds_still() {
+		let mut cx = headless::context();
+		let (window, _) = headless::open(&mut cx, size(px(400.), px(200.)), |_, cx| cx.new(|_| EmptyView));
+		cx.update_window(window, |_, window, cx| {
+			let width = |text: &str, role: Role| line_width(text, role, false, false, window, cx);
+			assert_eq!(width("111", Role::Count), width("888", Role::Count), "a count's digits are not tabular");
+			assert!(width("111", Role::Ui) < width("888", Role::Ui), "interface digits measured tabular too, so this test cannot see the difference");
 		})
 		.unwrap();
 	}

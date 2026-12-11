@@ -189,7 +189,6 @@ mod tests {
 		assert_eq!(derived.text.one, default_tokens.text.one);
 		assert_eq!(derived.fonts.reading, default_tokens.fonts.reading);
 		assert_eq!(derived.fonts.ui, "Geist");
-		assert_eq!(derived.fonts.pixel, "Monaspace Neon");
 	}
 
 	#[test]

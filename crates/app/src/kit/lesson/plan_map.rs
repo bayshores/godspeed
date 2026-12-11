@@ -221,7 +221,8 @@ fn plan_node(at: usize, b: &StepBox, draw: &NodeDraw<'_>, cx: &App) -> AnyElemen
 	};
 	let check = (here == Status::Visited).then(|| PixelIcon::new(PixelGlyph::Check).size(px((10. * z).clamp(7., 16.))).color(num_ink));
 	let num = div()
-		.font_family(tokens.fonts.pixel)
+		.font_family(tokens.fonts.ui)
+		.font_features(Role::Count.features())
 		.text_size(px(count_px))
 		.line_height(px(head_h))
 		.text_color(num_ink)

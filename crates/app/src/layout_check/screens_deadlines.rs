@@ -399,3 +399,26 @@ pub(super) fn deadlines_tab_dialog_and_detail_pass_at_all_four_widths() {
 		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("deadline:homework")).is_some()).unwrap(), "HomeworkCard should show");
 	}
 }
+
+/// In its last hour the countdown tile counts minutes, and its digits keep one width, so the
+/// number holds still as a "1" comes or goes.
+#[test]
+fn the_countdown_tile_holds_still_as_its_minutes_change() {
+	use gs_base::time::MINUTE_MS;
+	let now_ms = clock::now_ms();
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Deadline("dl_mid".into()));
+	let mut width_at = |minutes_left: f64| {
+		let mut detail = sample_exam_detail(now_ms);
+		detail.deadline.due_ms = Some(now_ms + (minutes_left * MINUTE_MS as f64) as i64);
+		cx.update_window(window, |_, _, cx| {
+			let page = frame.read(cx).deadline_detail().clone();
+			page.update(cx, |p, cx| p.set_fixture(detail, cx));
+		})
+		.unwrap();
+		settle(&mut cx, window);
+		let tile = cx.update_window(window, |_, window, _| window.find(gpui_kit::ElementId::Name("txt:deadline:tile-num".into())).bounds()).unwrap();
+		tile.size.width
+	};
+	let (ones, eights) = (width_at(10.5), width_at(47.5));
+	assert!((ones - eights).abs() < px(0.5), "the tile's 11 is {ones:?} wide and its 48 is {eights:?}: its digits are not tabular");
+}

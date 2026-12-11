@@ -44,7 +44,7 @@ impl CalcPreview {
 	}
 }
 
-/// Draws the `v0.6.83` inline `=` calculator chip in Literata/DotGothic16; Tab or click inserts it.
+/// Draws the inline `=` calculator chip; Tab or click inserts it.
 pub(crate) fn draw_calc_preview(
 	preview: Option<&CalcPreview>,
 	on_keep: impl Fn(&mut Window, &mut App) + 'static,
