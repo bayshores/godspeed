@@ -311,7 +311,7 @@ function isTestCfg(attribute: string): boolean {
 }
 
 /** The end of the bracket that opens at `open` in blanked code. */
-function closing(code: string, open: number): number {
+export function closing(code: string, open: number): number {
 	let depth = 0;
 	for (let i = open; i < code.length; i++) {
 		if ("([{".includes(code[i]!)) depth++;

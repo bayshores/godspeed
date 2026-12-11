@@ -13,7 +13,7 @@
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { appSources, readAppCode } from "./rust-source.ts";
+import { appSources, closing, readAppCode } from "./rust-source.ts";
 
 const STATUS_RESULTS = [
 	/\bResult\s*<\s*\(\s*u16\s*,/g,
@@ -51,17 +51,7 @@ function findEventsEmit(text: string, code = readAppCode(text).code): Hit[] {
 	);
 }
 
-/** The index just past the bracket that opens at `open` in blanked code. */
-function closing(code: string, open: number): number {
-	let depth = 0;
-	for (let i = open; i < code.length; i++) {
-		if ("([{".includes(code[i]!)) depth++;
-		else if (")]}".includes(code[i]!) && --depth === 0) return i + 1;
-	}
-	return code.length;
-}
-
-/** `async fn`s whose every `.await` waits on a `spawn_blocking(...)` call. */
+/** `async fn`s whose every `.await` waits on a `spawn_blocking(...)` call (inline or via a local binding). */
 function findBlockingWrappers(text: string, code = readAppCode(text).code): Hit[] {
 	const found: number[] = [];
 	for (const fn of code.matchAll(/\basync\s+fn\s+\w+/g)) {
@@ -74,9 +64,19 @@ function findBlockingWrappers(text: string, code = readAppCode(text).code): Hit[
 		const body = code.slice(open, closing(code, open));
 		const awaits = [...body.matchAll(/\.\s*await\b/g)].length;
 		let blocking = 0;
+		const handles = new Set<string>();
 		for (const call of body.matchAll(/\bspawn_blocking\s*\(/g)) {
 			const after = closing(body, call.index + call[0].length - 1);
-			if (/^\s*\.\s*await\b/.test(body.slice(after))) blocking++;
+			if (/^\s*\.\s*await\b/.test(body.slice(after))) {
+				blocking++;
+				continue;
+			}
+			const before = body.slice(0, call.index);
+			const bound = /\blet\s+(?:mut\s+)?([A-Za-z_]\w*)(?:\s*:[^=;{}]+)?\s*=\s*(?:[A-Za-z_]\w*\s*::\s*)*$/.exec(before);
+			if (bound) handles.add(bound[1]!);
+		}
+		for (const handle of handles) {
+			blocking += [...body.matchAll(new RegExp(`\\b${handle}\\s*\\.\\s*await\\b`, "g"))].length;
 		}
 		if (blocking > 0 && blocking === awaits) found.push(fn.index);
 	}
@@ -156,16 +156,25 @@ describe("no ghost HTTP between the services and the app", () => {
 			'\tgs_base::tasks::spawn_blocking("a", move || a()).await.map_err(|e| e.to_string())?;',
 			'\tgs_base::tasks::spawn_blocking("b", move || b()).await.map_err(|e| e.to_string())',
 			"}",
+			"pub(crate) async fn bound(app: Arc<App>) -> Result<View, String> {",
+			'\tlet task = tasks::spawn_blocking("read", move || view(&app));',
+			"\ttask.await.map_err(|e| e.to_string())",
+			"}",
 		].join("\n");
 		assert.deepEqual(
 			findBlockingWrappers(bad).map((hit) => hit.line),
-			[1, 5],
+			[1, 5, 9],
 		);
 		const clean = [
 			"pub(crate) fn read(app: &App) -> View { parse(&view(app)) }",
 			"pub(crate) async fn mixed(app: Arc<App>) -> Result<Done, String> {",
 			"\tlet start = typed(&app).await?;",
 			'\ttasks::spawn_blocking("create", move || create(&app, start)).await.map_err(|e| e.to_string())?',
+			"}",
+			"pub(crate) async fn bound_mixed(app: Arc<App>) -> Result<(), String> {",
+			'\tlet task = tasks::spawn_blocking("a", move || a(&app));',
+			"\tother(&app).await?;",
+			"\ttask.await.map_err(|e| e.to_string())",
 			"}",
 			"pub(crate) async fn listed(app: Arc<App>) -> Vec<Row> { rows(listed_plugins(&app).await) }",
 			"pub(crate) async fn batch(app: Arc<App>) { let task = tasks::spawn_blocking(\"x\", move || x(&app)); join(task, other()).await; }",

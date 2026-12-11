@@ -1,10 +1,10 @@
 //! What the teacher does in a chat's running turn, for the desk (`lesson_work`): why the turn
-//! runs, whether the agent took it, its plan, its steps and the permission questions waiting for
-//! the learner. A step comes from a godspeed tool call, one of the agent's own tools, or the PDF
-//! reader's progress. Made when the turn begins and dropped when it ends, so a restart loses it
-//! with the turn. Every change goes out as "lesson-work". Every turn is also the teacher's round
-//! of work, which Follow's slip shows (`teacher_work`): its beginning, each step and its end also
-//! go out as "teacher-work".
+//! runs, its steps, the space file it is reading, and the permission questions and background jobs
+//! waiting for the learner. A step comes from a godspeed tool call, one of the agent's own tools,
+//! or the PDF reader's progress. Made when the turn begins and dropped when it ends, so a restart
+//! loses it with the turn. Every change goes out as "lesson-work". Every turn is also the teacher's
+//! round of work, which Follow's slip shows (`teacher_work`): its beginning, each step and its end
+//! also go out as "teacher-work".
 
 use std::collections::VecDeque;
 use std::path::Path;
@@ -21,7 +21,7 @@ use gs_engine::turn::events::{AgentEvent, Listener};
 use gs_engine::turn::session_turn::{DeskEvent, DeskListener};
 use gs_json::{Json, json};
 
-use super::desk_files::{desk_files, path_reading_in_space, step_reading};
+use super::desk_files::{path_reading_in_space, step_reading};
 use super::step_names::AppStepNames;
 use super::{active_turns, approvals};
 use crate::App;
@@ -34,14 +34,13 @@ pub(super) struct TurnWork {
 	writing: bool,
 	/// The space file id the teacher is actively reading right now, if any.
 	reading_file_id: Option<String>,
-	plan: Option<Json>,
 	/// Oldest first.
 	steps: VecDeque<WorkStep>,
 }
 
 impl TurnWork {
 	pub(super) fn new(cause: TurnCause) -> TurnWork {
-		TurnWork { cause, since: clock::now_ms(), writing: false, reading_file_id: None, plan: None, steps: VecDeque::new() }
+		TurnWork { cause, since: clock::now_ms(), writing: false, reading_file_id: None, steps: VecDeque::new() }
 	}
 
 	pub(super) fn since(&self) -> i64 {
@@ -56,12 +55,8 @@ pub struct WorkStep {
 	/// When it was taken, in ms.
 	pub at: i64,
 	pub text: String,
-	/// The reply's tool call it stands for.
-	pub call: Option<String>,
 	/// The file and place it reads: `{name, path, kind, from, to, page}`.
 	pub reads: Option<Json>,
-	/// A file read's place, which Follow's slip links.
-	pub link: Option<Json>,
 }
 
 /// Tells the window the lesson's work changed, and whether it waits for the learner to allow
@@ -95,15 +90,15 @@ fn clear_reading(app: &App, chat_id: &str) {
 	update(app, chat_id, |work| work.reading_file_id.take().is_some());
 }
 
-/// One step: its words, the reply's tool call it stands for, the file and place it reads.
-fn note_step(app: &App, chat_id: &str, step: TeacherStep, call: Option<&str>, reads: Option<Json>) {
+/// One step: its words and the file and place it reads.
+fn note_step(app: &App, chat_id: &str, step: TeacherStep, reads: Option<Json>) {
 	let reading_file_id = reads
 		.as_ref()
 		.and_then(|r| r["fileId"].as_str())
 		.or_else(|| step.link.as_ref().and_then(|l| l["fileId"].as_str()))
 		.filter(|id| !id.is_empty())
 		.map(str::to_owned);
-	let taken = WorkStep { id: ids::uuid_hex("step", 12), at: clock::now_ms(), text: step.text, call: call.map(str::to_owned), reads, link: step.link };
+	let taken = WorkStep { id: ids::uuid_hex("step", 12), at: clock::now_ms(), text: step.text, reads };
 	let mut noted = false;
 	update(app, chat_id, |work| {
 		work.writing = false;
@@ -144,8 +139,7 @@ fn set_writing(app: &App, chat_id: &str, writing: bool) {
 	}
 }
 
-/// Hears the turn run godspeed's tools: a step per tool call (its call id with it, so the lesson
-/// text leaves out that call's card), or the plan.
+/// Hears the turn run godspeed's tools: a step per tool call, or a plan update.
 pub(super) fn listener(app: &Arc<App>, chat_id: &str, space_id: Option<&str>) -> Listener {
 	let (app, chat_id, space_id) = (Arc::downgrade(app), chat_id.to_owned(), space_id.map(str::to_owned));
 	Arc::new(move |event: &AgentEvent| {
@@ -156,18 +150,17 @@ pub(super) fn listener(app: &Arc<App>, chat_id: &str, space_id: Option<&str>) ->
 					set_writing(&app, &chat_id, writing);
 				}
 			}
-			AgentEvent::ToolExecutionStart { tool_call_id, tool_name, args } => match lesson_call(tool_name, args, space_id.as_deref(), &AppStepNames(&app)) {
-				Some(LessonCall::Plan(plan)) => {
+			AgentEvent::ToolExecutionStart { tool_name, args, .. } => match lesson_call(tool_name, args, space_id.as_deref(), &AppStepNames(&app)) {
+				Some(LessonCall::Plan(_)) => {
 					set_writing(&app, &chat_id, false);
 					update(&app, &chat_id, |work| {
-						work.plan = Some(plan);
 						work.reading_file_id = None;
 						true
 					});
 				}
 				Some(LessonCall::Step(step)) => {
 					let reads = step_reading(&app, tool_name, args, space_id.as_deref());
-					note_step(&app, &chat_id, step, Some(tool_call_id), reads);
+					note_step(&app, &chat_id, step, reads);
 				}
 				Some(LessonCall::Quiet) | None => {
 					set_writing(&app, &chat_id, false);
@@ -205,7 +198,7 @@ pub(super) fn desk_listener(app: &Arc<App>, chat_id: &str) -> DeskListener {
 						path_reading_in_space(&app, space_id.as_deref(), path, None, None, None)
 					})
 					.filter(|reads| Path::new(reads["path"].str_or_empty()).is_file());
-				note_step(&app, &chat_id, step, None, reads);
+				note_step(&app, &chat_id, step, reads);
 			}
 		}
 	})
@@ -225,7 +218,7 @@ pub(super) fn job_activity(app: &App, job_id: &str, line: &str) {
 		&& active_turns::is_turn_running(app, chat_id)
 	{
 		let space_id = app.stores.chats.chat_summary(chat_id).and_then(|chat| chat["spaceId"].as_str().map(str::to_owned));
-		note_step(app, chat_id, step, None, path_reading_in_space(app, space_id.as_deref(), path, None, None, page));
+		note_step(app, chat_id, step, path_reading_in_space(app, space_id.as_deref(), path, None, None, page));
 		return;
 	}
 	lesson_work_changed(app, chat_id);
@@ -262,18 +255,15 @@ pub fn live_turn_work(app: &App, chat_id: &str) -> LiveTurnWork {
 	LiveTurnWork { steps, approvals }
 }
 
-/// The work of a lesson for its desk. The running turn's part is empty with no turn; the files,
-/// running background jobs and their permission questions are there with no turn too.
+/// The work of a lesson for its desk. The running turn's part is empty with no turn; running
+/// background jobs and their permission questions are there with no turn too.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LessonWorkSnapshot {
 	/// Why the running turn runs; None with no turn.
 	pub cause: Option<TurnCause>,
-	pub plan: Option<Json>,
 	pub steps: Vec<WorkStep>,
 	/// Waiting permission and plan cards, oldest first.
 	pub approvals: Vec<Json>,
-	/// The files the teacher works from: `{name, path, kind}`, front first.
-	pub files: Vec<Json>,
 	pub jobs: Vec<RunningJob>,
 	/// The space file the teacher reads right now.
 	pub reading_file_id: Option<String>,
@@ -281,21 +271,11 @@ pub struct LessonWorkSnapshot {
 
 /// The work of a lesson; None for an unknown lesson.
 pub fn lesson_work(app: &App, chat_id: &str) -> Option<LessonWorkSnapshot> {
-	let lesson = app.stores.chats.chat_summary(chat_id)?;
-	let files = desk_files(app, &lesson);
+	app.stores.chats.chat_summary(chat_id)?;
 	let approvals = approvals::cards_for(app, chat_id);
 	let jobs = running_jobs(app, chat_id);
-	let idle = LessonWorkSnapshot { approvals, files, jobs, ..LessonWorkSnapshot::default() };
-	Some(
-		active_turns::with_work(app, chat_id, |work| LessonWorkSnapshot {
-			cause: Some(work.cause),
-			plan: work.plan.clone(),
-			steps: work.steps.iter().cloned().collect(),
-			reading_file_id: work.reading_file_id.clone(),
-			..idle.clone()
-		})
-		.unwrap_or(idle),
-	)
+	let (cause, steps, reading_file_id) = active_turns::with_work(app, chat_id, |work| (Some(work.cause), work.steps.iter().cloned().collect(), work.reading_file_id.clone())).unwrap_or_default();
+	Some(LessonWorkSnapshot { cause, steps, approvals, jobs, reading_file_id })
 }
 
 /// The teacher's round of work, which Follow's slip shows: the newest running turn.
@@ -354,20 +334,20 @@ mod tests {
 
 		let guard_a = begin_turn(&app, &a, TurnCause::First).unwrap();
 		let guard_b = begin_turn(&app, &b, TurnCause::First).unwrap();
-		note_step(&app, &a, step("Looking at CSE 29"), Some("agent_1"), None);
+		note_step(&app, &a, step("Looking at CSE 29"), None);
 		let not_asking = |chat: &str| json!({ "chatId": chat, "asking": false });
 		assert_eq!(told(&mut events), [not_asking(&a), not_asking(&b), not_asking(&a)], "begun twice, one step");
 		let work = lesson_work(&app, &a).unwrap();
 		assert_eq!(work.cause, Some(TurnCause::First));
 		assert_eq!(work.steps[0].text, "Looking at CSE 29");
-		assert_eq!((work.steps[0].call.as_deref(), &work.steps[0].reads), (Some("agent_1"), &None));
+		assert_eq!(work.steps[0].reads, None);
 		let other = lesson_work(&app, &b).unwrap();
 		assert_eq!(other.steps.len(), 0, "the other lesson's turn is its own");
 
 		drop(guard_a);
 		assert_eq!(lesson_work(&app, &a).unwrap().cause, None);
 		assert!(told(&mut events).contains(&not_asking(&a)), "its end is told");
-		note_step(&app, &a, step("Late"), None, None);
+		note_step(&app, &a, step("Late"), None);
 		assert!(lesson_work(&app, &a).unwrap().steps.is_empty(), "a step after the turn is dropped");
 		drop(guard_b);
 	}
@@ -382,19 +362,20 @@ mod tests {
 		let began = clock::now_ms();
 		let guard = begin_turn(&app, "chat_talk", TurnCause::First).unwrap();
 		let link = json!({ "spaceId": "spc_1", "fileId": "f_1", "name": "HW7.pdf", "range": "p. 1" });
-		note_step(&app, "chat_talk", TeacherStep { text: "Reading HW7.pdf, page 1".to_owned(), link: Some(link.clone()) }, Some("agent_1"), None);
+		note_step(&app, "chat_talk", TeacherStep { text: "Reading HW7.pdf, page 1".to_owned(), link: Some(link) }, None);
 		let round = teacher_work(&app).unwrap();
 		assert_eq!((round.chat_id.as_str(), round.writing), ("chat_talk", false));
 		assert!(round.since >= began, "{round:?}");
 		let on_desk = lesson_work_steps(&app, "chat_talk");
 		assert_eq!(round.steps, on_desk, "the desk's steps");
-		assert_eq!((round.steps[0].text.as_str(), round.steps[0].link.as_ref()), ("Reading HW7.pdf, page 1", Some(&link)), "with its link");
+		assert_eq!(round.steps[0].text, "Reading HW7.pdf, page 1");
+		assert_eq!(active_turns::with_work(&app, "chat_talk", |work| work.reading_file_id.clone()).flatten().as_deref(), Some("f_1"));
 
 		for n in 0..STEPS_MAX + 4 {
-			note_step(&app, "chat_talk", step(&format!("Step {n}")), None, None);
+			note_step(&app, "chat_talk", step(&format!("Step {n}")), None);
 		}
 		let kept = teacher_work(&app).unwrap().steps;
-		assert_eq!((kept.len(), kept[0].text.as_str(), &kept[0].link), (STEPS_MAX, "Step 4", &None), "the last forty");
+		assert_eq!((kept.len(), kept[0].text.as_str()), (STEPS_MAX, "Step 4"), "the last forty");
 
 		let listen = listener(&app, "chat_talk", None);
 		listen(&AgentEvent::MessageStart(json!({ "role": "assistant", "content": [{ "type": "text", "text": "   " }] })));
@@ -418,7 +399,7 @@ mod tests {
 		let root = scratch_dir("turn-work-rounds");
 		let app = test_app(&root);
 		let guard_a = begin_turn(&app, "chat_a", TurnCause::First).unwrap();
-		note_step(&app, "chat_a", step("Looking at your spaces"), None, None);
+		note_step(&app, "chat_a", step("Looking at your spaces"), None);
 		clock::advance(5);
 		let guard_b = begin_turn(&app, "chat_b", TurnCause::Message).unwrap();
 		let round = teacher_work(&app).unwrap();
@@ -569,7 +550,7 @@ mod tests {
 		assert_eq!(live_turn_work(&app, chat), LiveTurnWork::default());
 
 		let guard = begin_turn(&app, chat, TurnCause::Message).unwrap();
-		note_step(&app, chat, step("Reading notes.md"), None, None);
+		note_step(&app, chat, step("Reading notes.md"), None);
 		let _waiting = approve_turn(&app, chat.to_owned())(Ask::Tool { name: "Bash".to_owned(), input: json!({ "command": "ls" }) });
 
 		let live = live_turn_work(&app, chat);

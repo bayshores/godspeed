@@ -39,7 +39,7 @@ pub(super) fn read_sound_settings(app: &gs_services::App) -> SoundSettings {
 
 /// A space's progress, with the note of its line in the space list (which leaves
 /// out a note an exam or quiz has passed since), the pages of its notes folder, its files, and
-/// its mocks. `notes` is read once for every space a batch reads.
+/// its mocks. `notes_folder` is read once for every space a batch reads.
 pub(super) fn space_progress(app: &Arc<gs_services::App>, id: &str, notes_folder: &NotesFolder) -> Result<Option<SpaceProgress>, String> {
 	let Some(payload) = gs_services::graph::progress::progress_for(app, Some(id), None)? else { return Ok(None) };
 	// The notes pages are read from the space's topics; if those cannot be read, the pages are left

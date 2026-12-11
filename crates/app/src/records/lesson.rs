@@ -496,14 +496,13 @@ mod tests {
 	#[test]
 	fn live_work_reads_the_snapshot_and_its_approval_subject() {
 		use gs_services::turns::turn_work::{RunningJob, WorkStep as Step};
-		let step = |text: &str| Step { id: "s1".to_owned(), at: 0, text: text.to_owned(), call: None, reads: Some(json!({ "kind": "text" })), link: None };
+		let step = |text: &str| Step { id: "s1".to_owned(), at: 0, text: text.to_owned(), reads: Some(json!({ "kind": "text" })) };
 		let snapshot = LessonWorkSnapshot {
 			cause: Some(TurnCause::Answer),
 			steps: vec![step("Checking files"), step("")],
 			approvals: vec![json!({ "id": "appr_1", "text": "Run a command?", "subject": { "kind": "command", "text": "ls notes" } })],
 			jobs: vec![RunningJob { id: "job_1".to_owned(), line: String::new() }],
 			reading_file_id: Some("f_0123456789ab".to_owned()),
-			..LessonWorkSnapshot::default()
 		};
 		let work = live_work(snapshot);
 		assert!(work.live);

@@ -1,6 +1,6 @@
 //! The PUT body parsers, one per settings
 //! section. Replace-whole: the body is the complete section, unknown body keys are dropped and
-//! every known field is strict (a bad type is an error message for the 400, never a clamp).
+//! every known field is strict (a bad type is a refusal message, never a clamp).
 
 use gs_base::text;
 use gs_core::contracts::space::is_space_id;
@@ -14,7 +14,7 @@ use gs_json::{Json, Obj};
 /// The refusal for a body that is not an object.
 pub(crate) const NOT_A_RECORD: &str = "Invalid JSON body";
 
-/// The parsed section, or the 400's message.
+/// The parsed section, or a refusal message.
 type Parsed = Result<Json, String>;
 
 /// The section's parser, or None for a section that does not exist.

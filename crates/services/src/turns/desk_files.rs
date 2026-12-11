@@ -1,8 +1,6 @@
-//! The paper on a lesson's desk: the files the teacher has to work from (the stack), and the file
-//! and place one step reads. A file is `{name, path, kind}`, its path the one the window's paper
-//! reads through the reading link; a place adds `{from, to, page}`.
+//! The file and place a lesson's step reads: `{name, path, kind, from, to, page}`, with `fileId`
+//! when the file belongs to the lesson's space.
 
-use std::collections::HashSet;
 use std::path::Path;
 
 use gs_agent::fs_tools::fs_shared::resolve_source_path;
@@ -13,48 +11,6 @@ use gs_search::index::PassageRef;
 
 use crate::App;
 use crate::spaces::space_card::{readable_path, space_file_for_path};
-
-/// The stack holds at most this many files.
-const DESK_FILES_MAX: usize = 5;
-
-/// The stack, front first: the lesson's own files; else its deadline's assignment, then the files
-/// the deadline covers; else its space's study files, then its info files. Newest first within
-/// each group; a source with no file the desk can show gives way to the next.
-pub(super) fn desk_files(app: &App, lesson: &Json) -> Vec<Json> {
-	let Some(space) = lesson["spaceId"].as_str().and_then(|id| app.stores.spaces.get_space(id)) else { return Vec::new() };
-	let files = space["files"].items();
-	let by_id = |id: &Json| files.iter().find(|f| f["id"] == *id);
-	let by_ids = |ids: &Json| -> Vec<&Json> { ids.items().iter().filter_map(by_id).collect() };
-	let deadline = lesson["deadlineId"].as_str().and_then(|id| space["deadlines"].items().iter().find(|d| d["id"].as_str() == Some(id)));
-	let sources: [Vec<Vec<&Json>>; 3] = [
-		vec![by_ids(&lesson["fileIds"])],
-		deadline.map(|d| vec![by_id(&d["assignmentFileId"]).into_iter().collect(), by_ids(&d["fileIds"])]).unwrap_or_default(),
-		["study", "info"].map(|kind| files.iter().filter(|f| f["kind"].as_str() == Some(kind)).collect()).into(),
-	];
-	sources
-		.into_iter()
-		.map(|groups| {
-			let mut seen = HashSet::new();
-			groups
-				.into_iter()
-				.flat_map(newest_first)
-				.filter(|file| seen.insert(file["id"].str_or_empty()))
-				.filter_map(|file| {
-					let path = readable_path(app, &space, file)?;
-					let kind = desk_kind(&path)?;
-					Some(json!({ "name": file["name"], "path": path, "kind": kind }))
-				})
-				.take(DESK_FILES_MAX)
-				.collect::<Vec<_>>()
-		})
-		.find(|stack| !stack.is_empty())
-		.unwrap_or_default()
-}
-
-fn newest_first(mut group: Vec<&Json>) -> Vec<&Json> {
-	group.sort_by(|a, b| b["addedAt"].str_or_empty().cmp(a["addedAt"].str_or_empty()));
-	group
-}
 
 /// Resolves `resolved_path` to its space file id in `space_id`.
 fn space_file_id_for_path(app: &App, space_id: Option<&str>, resolved_path: &str) -> Option<String> {
@@ -119,43 +75,6 @@ fn passage_reading(app: &App, space_id: &str, args: &Json) -> Option<Json> {
 mod tests {
 	use super::*;
 	use crate::app::test_support::{scratch_dir, test_app};
-
-	fn file(id: &str, name: &str, kind: &str, added: &str) -> Json {
-		json!({ "id": id, "origin": "copied", "name": name, "path": name, "kind": kind, "contentFp": "x", "status": "ready", "addedAt": added })
-	}
-
-	fn names(stack: &[Json]) -> Vec<&str> {
-		stack.iter().map(|f| f["name"].str_or_empty()).collect()
-	}
-
-	#[test]
-	fn the_stack_is_the_lesson_s_files_else_its_deadline_s_else_its_space_s() {
-		let root = scratch_dir("desk-files");
-		let app = test_app(&root);
-		let space_id = app.stores.spaces.create_space(&json!({ "name": "CSE 29" })).unwrap()["id"].str_or_empty().to_owned();
-		let files = vec![
-			file("f_old", "Week 1.md", "study", "2026-09-01T00:00:00.000Z"),
-			file("f_new", "Week 7.md", "study", "2026-11-01T00:00:00.000Z"),
-			file("f_info", "Syllabus.pdf", "info", "2026-12-01T00:00:00.000Z"),
-			file("f_pa4", "PA4.pdf", "info", "2026-10-01T00:00:00.000Z"),
-			file("f_pic", "Board.png", "study", "2026-11-02T00:00:00.000Z"),
-			file("f_deck", "Slides.pptx", "study", "2026-08-01T00:00:00.000Z"),
-		];
-		app.stores.spaces.save_files(&space_id, files, &[]).unwrap();
-		let deadline = app.stores.spaces.add_deadline(&space_id, &json!({ "name": "PA4", "kind": "homework", "date": "2099-01-15", "assignmentFileId": "f_pa4", "fileIds": ["f_old", "f_pa4", "f_new"] })).unwrap()["id"].str_or_empty().to_owned();
-		let stack = |lesson: Json| desk_files(&app, &lesson);
-
-		let space = stack(json!({ "spaceId": space_id }));
-		assert_eq!(names(&space), ["Week 7.md", "Week 1.md", "Slides.pptx", "Syllabus.pdf", "PA4.pdf"], "study then info, newest first, no picture");
-		assert_eq!(space[0]["kind"], json!("text"));
-		assert_eq!(space[2]["kind"], json!("other"));
-		assert_eq!(space[3]["kind"], json!("pdf"));
-		assert!(space[0]["path"].str_or_empty().ends_with("Week 7.md") && space[0]["path"].str_or_empty().starts_with('/'), "{:?}", space[0]);
-		assert_eq!(names(&stack(json!({ "spaceId": space_id, "deadlineId": deadline }))), ["PA4.pdf", "Week 7.md", "Week 1.md"], "the assignment once, then what it covers");
-		assert_eq!(names(&stack(json!({ "spaceId": space_id, "deadlineId": deadline, "fileIds": ["f_old", "f_info"] }))), ["Syllabus.pdf", "Week 1.md"]);
-		assert_eq!(names(&stack(json!({ "spaceId": space_id, "fileIds": ["f_pic"] }))).len(), 5, "picked files the desk cannot show give way");
-		assert_eq!(stack(json!({ "title": "No space" })), Vec::<Json>::new());
-	}
 
 	#[test]
 	fn a_read_is_its_file_at_its_lines_and_a_pdf_at_its_page() {

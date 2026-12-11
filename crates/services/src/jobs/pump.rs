@@ -68,7 +68,7 @@ fn start_waking(app: &App, chat_id: &str, fire: &[u64]) -> Vec<Json> {
 		.collect()
 }
 
-/// The wake turn was refused or is busy: its markers wait again for the next wake.
+/// The chat was busy when the wake turn tried to start: its markers wait again for the next wake.
 fn stop_waking(app: &App, chat_id: &str, owned: &[u64]) {
 	let mut wake = app.jobs.wake.lock();
 	for seq in owned {
