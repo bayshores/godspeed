@@ -328,12 +328,12 @@ fn the_test_word_runs_the_open_problems_test_and_prints_how_it_went() {
 	// The step's line and the teacher's words come in either order: the two race.
 	let type_it_again = format!("  {teacher} may have changed files here. Type /test to run the test again.\n> ");
 	assert!(unwatched.contains("I fixed the test.\n") && unwatched.ends_with(&type_it_again), "{unwatched:?}");
-	assert!(!test_is_watched(&desk.app, &chat_id));
+	assert!(needs_retest(&desk.app, &chat_id, "p1"));
 	// A /test typed since has saves run the test again, so a terminal that heard of the ended
 	// watch says nothing of it.
 	screen.type_line("/test");
 	screen.read_to(PROMPT);
-	desk.app.events.emit(EventKind::TestRun, json!({ "chatId": chat_id.as_str(), "unwatched": "p1" }));
+	desk.app.events.emit(EventKind::TestRun, TestRunEvent::Unwatched { problem_call_id: "p1".to_owned() }.to_payload(&chat_id));
 	desk.agent.push(vec![says("Go on.")]);
 	screen.type_line("Thanks.");
 	assert_eq!(screen.read_to(PROMPT), "Go on.\n\n> ");
@@ -375,16 +375,17 @@ fn a_run_that_ends_inside_the_teachers_message_prints_after_it() {
 		let (mine, apps) = UnixStream::pair().unwrap();
 		let (_from_screen, write) = apps.into_split();
 		let mut terminal = Terminal::new(desk.app.clone(), write, String::new());
-		let failed = |output: &str| json!({ "run": TestRun { end: TestEnd::Failed, ms: 200, output: output.to_owned() }.to_json(), "teacherNext": false });
+		let failed = |output: &str| TestRunEvent::Finished { run: TestRun { end: TestEnd::Failed, ms: 200, output: output.to_owned() }, teacher_next: false }.to_payload("chat_1");
+		let started = TestRunEvent::Started.to_payload("chat_1");
 		terminal.stream("Look at your loop", false).await.unwrap();
 		terminal.test_told(&failed("first\n"), true).await.unwrap();
-		terminal.test_told(&json!({}), true).await.unwrap();
+		terminal.test_told(&started, true).await.unwrap();
 		terminal.test_told(&failed("second\n"), true).await.unwrap();
 		// A run that began and may never end leaves the latest result in its place.
-		terminal.test_told(&json!({}), true).await.unwrap();
+		terminal.test_told(&started, true).await.unwrap();
 		terminal.stream("Look at your loop: it stops early.", true).await.unwrap();
 		// Between two messages a run prints as it comes.
-		terminal.test_told(&json!({}), true).await.unwrap();
+		terminal.test_told(&started, true).await.unwrap();
 		drop(terminal);
 		mine
 	});
@@ -403,7 +404,7 @@ fn a_watch_that_ended_once_the_stream_had_is_left_for_the_turns_end() {
 		terminal.open(false).await.unwrap();
 		terminal.stream("I fixed the test.", false).await.unwrap();
 		assert!(terminal.frame(None).await.unwrap(), "the stream ended");
-		terminal.test_told(&json!({ "unwatched": "p1" }), false).await.unwrap();
+		terminal.test_told(&TestRunEvent::Unwatched { problem_call_id: "p1".to_owned() }.to_payload("chat_1"), false).await.unwrap();
 		assert_eq!(terminal.unwatched.as_deref(), Some("p1"), "kept for the turn's end");
 		drop(terminal);
 		mine
@@ -432,4 +433,87 @@ fn a_terminal_that_closed_is_no_failure() {
 	mine.read_exact(&mut [0]).unwrap();
 	drop(mine);
 	assert_eq!(RUNTIME.block_on(view).unwrap(), Ok(()), "the view ends as for any leave");
+}
+
+#[test]
+fn show_work_and_typed_read_live_memory_without_loading_the_chat_from_disk() {
+	let desk = Desk::new("live-memory");
+	let mut screen = desk.terminal();
+	screen.read_to(PROMPT);
+
+	let file = desk.code.join("swap.c").to_string_lossy().into_owned();
+	desk.agent.push(vec![
+		FakeStep::OwnTool { name: "Read".to_owned(), input: json!({ "file_path": file }) },
+		FakeStep::Approval { tool: "Bash".to_owned(), input: json!({ "command": "gcc swap.c" }) },
+		FakeStep::Silence,
+	]);
+	screen.type_line("Check swap.c");
+	screen.read_to(PROMPT);
+
+	let chat_id = folder_chat(&desk.app, &desk.code.to_string_lossy()).unwrap()["id"].str_or_empty().to_owned();
+	// Move the chat file aside so any disk read (`read_lesson` or `lesson_work`) sees nothing.
+	let chat_file = desk.app.paths.chats.join(format!("{chat_id}.json"));
+	let aside = desk.app.paths.chats.join(format!("{chat_id}.json.aside"));
+	std::fs::rename(&chat_file, &aside).unwrap();
+	let disk_load = read_lesson(&desk.app, &chat_id);
+	assert!(disk_load.record.is_none() && disk_load.work.steps.is_empty() && disk_load.work.approvals.is_empty());
+
+	let printed_stream = RUNTIME.block_on(async {
+		let (mine, apps) = UnixStream::pair().unwrap();
+		let (_from_screen, write) = apps.into_split();
+		let mut terminal = Terminal::new(desk.app.clone(), write, desk.code.to_string_lossy().into_owned());
+		terminal.chat_id = Some(chat_id.clone());
+
+		terminal.show_work().await.unwrap();
+		terminal.typed("maybe").await.unwrap();
+		terminal.typed("y").await.unwrap();
+		for _ in 0..200 {
+			if live_turn_work(&desk.app, &chat_id).approvals.is_empty() {
+				break;
+			}
+			gs_base::clock::sleep(15).await;
+		}
+		assert!(live_turn_work(&desk.app, &chat_id).approvals.is_empty(), "approval was answered in memory");
+		// Empty line and steer while running also stay in memory without reading disk.
+		terminal.typed("").await.unwrap();
+		terminal.typed("steer while running").await.unwrap();
+		drop(terminal);
+		mine
+	});
+
+	std::fs::rename(&aside, &chat_file).unwrap();
+	assert!(abort_turn(&desk.app, &chat_id));
+	screen.read_to(PROMPT);
+
+	let shown = all_printed(printed_stream);
+	assert!(shown.contains("Reading swap.c\n"), "step printed from live memory: {shown:?}");
+	assert!(shown.ends_with("gcc swap.c\nAllow it? Type y or n.\n> Type y or n.\n> "), "approval, empty line, and running steer stayed purely in memory: {shown:?}");
+	assert!(desk.agent.sent().iter().any(|msg| msg["type"].as_str() == Some("approval") && msg["allow"] == json!(true)), "approval verdict reached the live agent");
+}
+
+#[test]
+fn a_fast_turn_that_ended_before_attach_still_holds_unwatched_until_settled() {
+	let desk = Desk::new("fast-unwatched");
+	let folder = desk.code.to_string_lossy().into_owned();
+	let chat_id = create_folder_chat(&desk.app, "Loops", None, &folder).unwrap()["id"].str_or_empty().to_owned();
+	let posed = json!({ "statement": "Write 42.", "file": "answer.txt", "test": "true" });
+	let messages = vec![
+		json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "p1", "name": "problem", "arguments": posed }] }),
+		json!({ "role": "toolResult", "toolCallId": "p1", "toolName": "problem", "isError": false }),
+	];
+	desk.app.stores.chats.save_messages(&chat_id, &messages).unwrap();
+	let mut screen = desk.terminal();
+	screen.read_to(PROMPT);
+
+	// Save the reply as if a fast turn already ended before the terminal processed TurnStarted.
+	let mut after = messages;
+	after.push(json!({ "role": "assistant", "content": [{ "type": "text", "text": "I fixed the test." }] }));
+	desk.app.stores.chats.save_messages(&chat_id, &after).unwrap();
+	desk.app.events.emit(EventKind::TurnStarted, json!({ "chatId": chat_id.as_str() }));
+	desk.app.events.emit(EventKind::TestRun, TestRunEvent::Unwatched { problem_call_id: "p1".to_owned() }.to_payload(&chat_id));
+	desk.app.events.emit(EventKind::TurnSettled, json!({ "chatId": chat_id.as_str() }));
+
+	let teacher = teacher_name(&desk.app);
+	let shown = screen.read_to(PROMPT);
+	assert_eq!(shown, format!("\nI fixed the test.\n\n  {teacher} may have changed files here. Type /test to run the test again.\n> "));
 }

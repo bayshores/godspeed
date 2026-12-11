@@ -16,12 +16,13 @@ use std::sync::Arc;
 use gs_base::events::{Event, EventKind};
 use gs_base::tasks;
 use gs_core::messages::input_events::{About, ChatInput};
-use gs_core::session::problem_testing::TestRun;
+use gs_core::session::problem_testing::{TestRun, TestRunEvent};
 use gs_json::Json;
 use gs_services::app::teacher_name;
 use gs_services::turns::folder_chats::{create_folder_chat, folder_chat};
-use gs_services::turns::test_watch::{NO_TEST, TestWatch, open_problem_test, start_test, test_is_watched};
+use gs_services::turns::test_watch::{NO_TEST, TestWatch, needs_retest, open_problem_test, start_test};
 use gs_services::turns::turn_runs::{abort_turn, attach_turn};
+use gs_services::turns::turn_work::live_turn_work;
 use gs_services::turns::{answer_approval, is_turn_running};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::net::UnixStream;
@@ -33,7 +34,8 @@ use super::text::{
 };
 use super::wire::{FromTerminal, print_line};
 use crate::os::single_instance::ChatStream;
-use crate::records::lesson::{LessonLoad, LiveWork, PendingQuestion, StreamEvent, parse_sse_line, read_lesson};
+use crate::records::lesson::{LessonLoad, PendingQuestion, StreamEvent, parse_sse_line, read_lesson};
+use crate::records::lesson_approvals::parse_approval;
 use crate::records::send::{send_input, steer};
 use crate::records::spaces::Space;
 
@@ -104,8 +106,14 @@ async fn run(app: Arc<gs_services::App>, stream: ChatStream) -> Result<(), Strin
 					continue;
 				}
 				match event.kind {
-					EventKind::TurnStarted if turn.is_none() => turn = terminal.attach().await,
+					EventKind::TurnStarted => {
+						terminal.awaiting_settle = true;
+						if turn.is_none() {
+							turn = terminal.attach().await;
+						}
+					}
 					EventKind::TurnSettled => {
+						terminal.awaiting_settle = false;
 						// The turn's last words first: its stream ends with it.
 						while turn.is_some() {
 							let frame = next_frame(&mut turn).await;
@@ -116,7 +124,7 @@ async fn run(app: Arc<gs_services::App>, stream: ChatStream) -> Result<(), Strin
 						terminal.settled().await?;
 					}
 					EventKind::LessonWork => terminal.show_work().await?,
-					EventKind::TestRun => terminal.test_told(&event.payload, turn.is_some()).await?,
+					EventKind::TestRun => terminal.test_told(&event.payload, turn.is_some() || terminal.awaiting_settle).await?,
 					// An answer that left a second question waiting, or a change made in the window.
 					EventKind::RecordChanged if turn.is_none() => terminal.changed().await?,
 					_ => {}
@@ -166,6 +174,8 @@ struct Terminal {
 	streaming: String,
 	/// The turn's stream was read to its end, so its words are on the terminal.
 	streamed: bool,
+	/// A turn of this chat began (or was running at open) and has not settled yet.
+	awaiting_settle: bool,
 	/// The last thing printed ended its line.
 	line_ended: bool,
 	/// The last thing printed was the prompt.
@@ -180,7 +190,7 @@ struct Terminal {
 
 impl Terminal {
 	fn new(app: Arc<gs_services::App>, out: OwnedWriteHalf, folder: String) -> Terminal {
-		Terminal { app, out, folder, chat_id: None, picking: Vec::new(), space_id: None, shown: 0, seen: HashSet::new(), streaming: String::new(), streamed: false, line_ended: true, prompted: false, tests: None, held_run: None, unwatched: None }
+		Terminal { app, out, folder, chat_id: None, picking: Vec::new(), space_id: None, shown: 0, seen: HashSet::new(), streaming: String::new(), streamed: false, awaiting_settle: false, line_ended: true, prompted: false, tests: None, held_run: None, unwatched: None }
 	}
 
 	async fn say(&mut self, text: &str) -> Result<(), String> {
@@ -236,11 +246,12 @@ impl Terminal {
 			self.say(&format!("{last}\n\n")).await?;
 		}
 		self.shown = items.len();
+		self.awaiting_settle = load.running;
 		// A running turn's steps and card come after what it has said so far, which `run` prints.
 		if !load.running {
 			self.show_waiting(&load).await?;
 			// A card of work in the background comes last: a typed line answers it first.
-			self.print_work(&load.work).await?;
+			self.show_work().await?;
 			if !self.prompted {
 				self.say(PROMPT).await?;
 			}
@@ -325,6 +336,9 @@ impl Terminal {
 	/// running turn shows the change when it ends.
 	async fn changed(&mut self) -> Result<(), String> {
 		let Some(chat_id) = self.chat_id.clone() else { return Ok(()) };
+		if is_turn_running(&self.app, &chat_id) {
+			return Ok(());
+		}
 		let load = self.load(&chat_id).await?;
 		if load.running {
 			return Ok(());
@@ -350,18 +364,23 @@ impl Terminal {
 			self.say_apart(&format!("{failure}\n\n")).await?;
 		}
 		self.show_waiting(load).await?;
-		// Only while that problem is still the open one, with no /test typed since: a new problem
-		// says how to run its own test.
-		if let Some(ended) = self.unwatched.take()
-			&& load.extras.open_problem.as_ref().is_some_and(|problem| problem.tool_call_id.as_ref() == ended)
-			&& !self.chat_id.as_deref().is_some_and(|chat_id| test_is_watched(&self.app, chat_id))
-		{
-			self.say_apart(&format!("{}\n", unwatched_text(&teacher_name(&self.app)))).await?;
-		}
+		self.maybe_say_unwatched().await?;
 		if !self.prompted {
 			self.say_apart(PROMPT).await?;
 		}
 		Ok(())
+	}
+
+	/// Prints the unwatched notice once when the problem is still open and has not been re-watched.
+	async fn maybe_say_unwatched(&mut self) -> Result<bool, String> {
+		let Some(problem_call_id) = self.unwatched.take() else { return Ok(false) };
+		let Some(chat_id) = self.chat_id.clone() else { return Ok(false) };
+		let app = self.app.clone();
+		if !blocking("terminal command watch check", move || needs_retest(&app, &chat_id, &problem_call_id)).await? {
+			return Ok(false);
+		}
+		self.say_apart(&format!("{}\n", unwatched_text(&teacher_name(&self.app)))).await?;
+		Ok(true)
 	}
 
 	/// The open problem and the waiting question, each printed once.
@@ -380,24 +399,19 @@ impl Terminal {
 		Ok(())
 	}
 
-	/// The chat's work changed: prints what is new in it.
+	/// The chat's work changed: prints what is new in it from live memory without reading disk.
 	async fn show_work(&mut self) -> Result<(), String> {
-		let Some(chat_id) = self.chat_id.clone() else { return Ok(()) };
-		let work = self.load(&chat_id).await?.work;
-		self.print_work(&work).await
-	}
-
-	/// The running turn's new steps, and the permission card that waits first.
-	async fn print_work(&mut self, work: &LiveWork) -> Result<(), String> {
-		for step in &work.steps {
-			if self.seen.insert(format!("step {}", step.id)) {
-				self.say_apart(&format!("  {}\n", step.text)).await?;
+		let Some(chat_id) = self.chat_id.as_deref() else { return Ok(()) };
+		let work = live_turn_work(&self.app, chat_id);
+		for (id, text) in &work.steps {
+			if self.seen.insert(format!("step {id}")) {
+				self.say_apart(&format!("  {text}\n")).await?;
 			}
 		}
-		if let Some(approval) = work.approvals.first()
+		if let Some(approval) = work.approvals.iter().find_map(parse_approval)
 			&& self.seen.insert(format!("approval {}", approval.id))
 		{
-			self.say_apart(&format!("{}\n{PROMPT}", approval_text(approval))).await?;
+			self.say_apart(&format!("{}\n{PROMPT}", approval_text(&approval))).await?;
 		}
 		Ok(())
 	}
@@ -420,8 +434,9 @@ impl Terminal {
 		let Some(chat_id) = self.chat_id.clone() else {
 			return if asks_for_test(words) { self.say(&format!("{NO_TEST}\n{PROMPT}")).await } else { self.begin(words).await };
 		};
-		let load = self.load(&chat_id).await?;
-		if let Some(approval) = load.work.approvals.first() {
+		let work = live_turn_work(&self.app, &chat_id);
+		let running = is_turn_running(&self.app, &chat_id);
+		if let Some(approval) = work.approvals.iter().find_map(parse_approval) {
 			return match yes_or_no(words) {
 				Some(allow) => {
 					if !answer_approval(&self.app, &chat_id, &approval.id, allow, None, None) {
@@ -429,13 +444,13 @@ impl Terminal {
 						return self.say(&format!("That request is no longer waiting.\n{PROMPT}")).await;
 					}
 					// A running turn goes on and prints. Work in the background prints nothing here.
-					if load.running { Ok(()) } else { self.say(PROMPT).await }
+					if running { Ok(()) } else { self.say(PROMPT).await }
 				}
 				None => self.say(&format!("Type y or n.\n{PROMPT}")).await,
 			};
 		}
 		if words.is_empty() {
-			return if load.running { Ok(()) } else { self.say(PROMPT).await };
+			return if running { Ok(()) } else { self.say(PROMPT).await };
 		}
 		if asks_for_test(words) {
 			// What the run gives arrives as its events.
@@ -445,22 +460,22 @@ impl Terminal {
 					self.tests = Some(watch);
 					if sees_saves { Ok(()) } else { self.say(&format!("{}\n", unseen_saves_text())).await }
 				}
-				Err(why) if load.running => self.say(&format!("{why}\n")).await,
+				Err(why) if running => self.say(&format!("{why}\n")).await,
 				Err(why) => self.say(&format!("{why}\n{PROMPT}")).await,
 			};
 		}
-		let pending = load.record.as_ref().and_then(|record| record.pending.as_ref());
-		// A message under a new topic's first question is about that topic, as on the lesson page.
-		let about = pending.and_then(|question| question.opener_call_id.as_ref()).map(|id| About::Opener(id.to_string()));
-		let message = ChatInput::Text { text: words.to_owned(), attachments: None, about };
-		if load.running {
+		if running {
 			let (app, chat, steered) = (self.app.clone(), chat_id.clone(), words.to_owned());
 			// A turn that ended meanwhile takes the words as a message instead.
-			return match blocking("terminal command steer", move || steer(&app, &chat, &steered)).await? {
-				true => Ok(()),
-				false => self.send(&chat_id, message).await.map(drop),
-			};
+			if blocking("terminal command steer", move || steer(&app, &chat, &steered)).await? {
+				return Ok(());
+			}
+			let load = self.load(&chat_id).await?;
+			return self.send(&chat_id, ChatInput::Text { text: words.to_owned(), attachments: None, about: pending_about(&load) }).await.map(drop);
 		}
+		let load = self.load(&chat_id).await?;
+		let pending = load.record.as_ref().and_then(|record| record.pending.as_ref());
+		let message = ChatInput::Text { text: words.to_owned(), attachments: None, about: pending_about(&load) };
 		// Only a line that says it answers the waiting question does: every other line is a message.
 		let typed = pending.map_or(Typed::Message, |question| typed_under(question, words, |name| code_file(&self.folder, name)));
 		match (typed, pending) {
@@ -470,31 +485,45 @@ impl Terminal {
 		}
 	}
 
-	/// News of the open problem's test: a run began (no `run`) or ended, or saves stopped running
-	/// it. `in_turn`: the teacher is working.
-	async fn test_told(&mut self, told: &Json, in_turn: bool) -> Result<(), String> {
-		if let Some(problem) = told["unwatched"].as_str() {
-			self.unwatched = Some(problem.to_owned());
-			// The chat's own turn says it as it settles, also once its stream has ended. The teacher of
-			// another chat ended the watch: no turn of this chat settles, so it is said now.
-			return if in_turn || self.streamed { Ok(()) } else { self.changed().await };
-		}
-		let run = &told["run"];
-		let ended = TestRun::from_json(run);
-		if ended.is_none() && !run.is_null() {
-			eprintln!("[terminal command] a test run that cannot be read: {run:?}");
+	/// News of the open problem's test: a run began or ended, or saves stopped running it.
+	/// `in_turn`: the teacher is working.
+	async fn test_told(&mut self, payload: &Json, in_turn: bool) -> Result<(), String> {
+		let Some(event) = TestRunEvent::from_payload(payload) else {
+			eprintln!("[terminal command] a test event that cannot be read: {payload:?}");
 			return Ok(());
-		}
-		// A message the teacher is in the middle of is not cut in two: the latest run that ended is
-		// kept for after it.
-		if !self.streaming.is_empty() {
-			if ended.is_some() {
-				self.held_run = ended;
+		};
+		match event {
+			TestRunEvent::Unwatched { problem_call_id } => {
+				self.unwatched = Some(problem_call_id);
+				// The chat's own turn says it as it settles, also once its stream has ended. The
+				// teacher of another chat ended the watch: no turn of this chat settles, so it is
+				// said now.
+				if in_turn || self.streamed || self.chat_id.as_deref().is_some_and(|chat_id| is_turn_running(&self.app, chat_id)) {
+					return Ok(());
+				}
+				if self.maybe_say_unwatched().await? && !self.prompted {
+					self.say_apart(PROMPT).await?;
+				}
+				Ok(())
 			}
-			return Ok(());
+			TestRunEvent::Started => {
+				// A message the teacher is in the middle of is not cut in two.
+				if !self.streaming.is_empty() {
+					return Ok(());
+				}
+				self.show_test(None, in_turn).await
+			}
+			TestRunEvent::Finished { run, teacher_next } => {
+				// A message the teacher is in the middle of is not cut in two: the latest run that
+				// ended is kept for after it.
+				if !self.streaming.is_empty() {
+					self.held_run = Some(run);
+					return Ok(());
+				}
+				// A pass that wakes the teacher now is followed by its words, not by the learner's line.
+				self.show_test(Some(&run), in_turn || teacher_next).await
+			}
 		}
-		// A pass that wakes the teacher now is followed by its words, not by the learner's line.
-		self.show_test(ended.as_ref(), in_turn || told["teacherNext"].as_bool() == Some(true)).await
 	}
 
 	/// A run of the test as it begins (None) or as it ended. One that ended gives the line back to
@@ -551,6 +580,11 @@ impl Terminal {
 			Err(sentence) => self.say(&format!("{sentence}\n{PROMPT}")).await.map(|()| false),
 		}
 	}
+}
+
+/// A message under a new topic's first question is about that topic, as on the lesson page.
+fn pending_about(load: &LessonLoad) -> Option<About> {
+	load.record.as_ref()?.pending.as_ref()?.opener_call_id.as_ref().map(|id| About::Opener(id.to_string()))
 }
 
 /// The code in the file `name` of `folder`, for an answer given as a file. None when there is no

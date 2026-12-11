@@ -364,6 +364,45 @@ fn running_jobs(app: &App, chat_id: &str) -> Vec<Json> {
 	jobs.into_iter().map(|job| json!({ "id": job["id"].clone(), "line": job_status_line(&job) })).collect()
 }
 
+/// The running turn's steps and waiting approval cards for one chat, read purely from memory.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LiveTurnWork {
+	/// `(id, text)` of each non-empty step in the running turn, oldest first.
+	pub steps: Vec<(String, String)>,
+	/// Waiting permission and plan cards from the running turn and any background jobs, oldest first.
+	pub approvals: Vec<Json>,
+}
+
+/// Combines the running turn's permission and plan cards with any waiting background-job asks.
+fn pending_approvals(work: Option<&TurnWork>, job_asks: Vec<Json>) -> Vec<Json> {
+	match work {
+		Some(work) => {
+			let plan_cards: Vec<Json> = work.plan_approvals.iter().map(|p| p.card.clone()).collect();
+			[work.approvals.clone(), plan_cards, job_asks].concat()
+		}
+		None => job_asks,
+	}
+}
+
+/// Reads the chat's live turn steps and waiting approval cards from memory, without touching disk.
+pub fn live_turn_work(app: &App, chat_id: &str) -> LiveTurnWork {
+	let job_asks = asks_on(app, &AskedOn::Lesson(chat_id.to_owned()));
+	let turns = app.turns.work.lock();
+	let work = turns.get(chat_id);
+	let steps = work
+		.map(|work| {
+			work.steps
+				.iter()
+				.filter_map(|step| {
+					let text = step.desk["text"].as_str().filter(|text| !text.is_empty())?;
+					Some((step.desk["id"].str_or_empty().to_owned(), text.to_owned()))
+				})
+				.collect()
+		})
+		.unwrap_or_default();
+	LiveTurnWork { steps, approvals: pending_approvals(work, job_asks) }
+}
+
 /// The work of a chat's running turn: `{live, cause, plan, steps, approvals, files, jobs, readingFileId}`;
 /// the files, running background jobs and their permission questions go out with no turn too. None for
 /// an unknown lesson.
@@ -375,8 +414,7 @@ pub fn lesson_work(app: &App, chat_id: &str) -> Option<Json> {
 	let turns = app.turns.work.lock();
 	Some(match turns.get(chat_id) {
 		Some(work) => {
-			let plan_cards: Vec<Json> = work.plan_approvals.iter().map(|p| p.card.clone()).collect();
-			let approvals = [work.approvals.clone(), plan_cards, job_asks].concat();
+			let approvals = pending_approvals(Some(work), job_asks);
 			json!({ "live": true, "cause": work.cause.name(), "plan": work.plan.clone(), "steps": work.steps.iter().map(|step| step.desk.clone()).collect::<Vec<_>>(), "approvals": approvals, "files": files, "jobs": jobs, "readingFileId": work.reading_file_id.clone() })
 		}
 		None => json!({ "live": false, "cause": null, "plan": null, "steps": [], "approvals": job_asks, "files": files, "jobs": jobs, "readingFileId": null }),
@@ -649,5 +687,29 @@ mod tests {
 		assert_eq!(record_events.len(), 4);
 		assert!(record_events.iter().all(|e| e.payload["chatId"] == json!(chat)));
 		end_turn(&app, &chat);
+	}
+
+	#[test]
+	fn live_turn_work_reads_steps_and_approvals_purely_from_memory() {
+		let root = scratch_dir("turn-work-live-memory");
+		let app = test_app(&root);
+		let chat = "chat_not_on_disk";
+		assert_eq!(lesson_work(&app, chat), None, "disk-backed lesson_work returns None when the chat file is absent");
+		assert_eq!(live_turn_work(&app, chat), LiveTurnWork::default());
+
+		assert!(begin_turn(&app, chat));
+		begin(&app, chat, TurnCause::Message);
+		note_step(&app, chat, step("Reading notes.md"), None, None);
+		let desk = desk_listener(&app, chat);
+		desk(&DeskEvent::Approval { id: "ap_1".to_owned(), ask: json!({ "kind": "tool", "name": "Bash", "input": { "command": "ls" } }) });
+
+		let live = live_turn_work(&app, chat);
+		assert_eq!(live.steps.len(), 1);
+		assert_eq!(live.steps[0].1, "Reading notes.md");
+		assert_eq!(live.approvals.len(), 1);
+		assert_eq!(live.approvals[0]["id"], json!("ap_1"));
+		assert_eq!(lesson_work(&app, chat), None, "still absent on disk");
+		end_turn(&app, chat);
+		assert_eq!(live_turn_work(&app, chat), LiveTurnWork::default());
 	}
 }

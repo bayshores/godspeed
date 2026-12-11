@@ -102,11 +102,11 @@ pub struct TestRun {
 }
 
 impl TestRun {
-	pub fn to_json(&self) -> Json {
+	fn to_json(&self) -> Json {
 		json!({ "end": self.end.name(), "ms": self.ms, "output": self.output.as_str() })
 	}
 
-	pub fn from_json(run: &Json) -> Option<TestRun> {
+	fn from_json(run: &Json) -> Option<TestRun> {
 		let end = TestEnd::ALL.into_iter().find(|end| run["end"].as_str() == Some(end.name()))?;
 		Some(TestRun { end, ms: u64::try_from(run["ms"].as_i64()?).ok()?, output: run["output"].as_str()?.to_owned() })
 	}
@@ -120,6 +120,53 @@ impl TestRun {
 		let last_bytes = (printed.len().saturating_sub(SHOWN_BYTES)..=printed.len()).find(|&at| printed.is_char_boundary(at)).unwrap_or(0);
 		let from = last_lines.max(last_bytes);
 		(from > 0, &printed[from..])
+	}
+}
+
+/// One announcement on `EventKind::TestRun` about a chat's open problem test.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TestRunEvent {
+	/// A run of the open problem's test began.
+	Started,
+	/// A run ended; `teacher_next` is true when its pass wakes the teacher next.
+	Finished { run: TestRun, teacher_next: bool },
+	/// Saves stopped running the test of `problem_call_id` because the teacher may change files.
+	Unwatched { problem_call_id: String },
+}
+
+impl TestRunEvent {
+	/// Encodes this event as an `EventKind::TestRun` payload for `chat_id`.
+	pub fn to_payload(&self, chat_id: &str) -> Json {
+		match self {
+			TestRunEvent::Started => json!({ "chatId": chat_id, "kind": "started" }),
+			TestRunEvent::Finished { run, teacher_next } => json!({
+				"chatId": chat_id,
+				"kind": "finished",
+				"run": run.to_json(),
+				"teacherNext": *teacher_next,
+			}),
+			TestRunEvent::Unwatched { problem_call_id } => json!({
+				"chatId": chat_id,
+				"kind": "unwatched",
+				"problemCallId": problem_call_id.as_str(),
+			}),
+		}
+	}
+
+	/// Decodes an `EventKind::TestRun` payload. None when it does not match any known variant.
+	pub fn from_payload(payload: &Json) -> Option<TestRunEvent> {
+		payload["chatId"].as_str().filter(|id| !id.is_empty())?;
+		match payload["kind"].as_str()? {
+			"started" => Some(TestRunEvent::Started),
+			"finished" => Some(TestRunEvent::Finished {
+				run: TestRun::from_json(&payload["run"])?,
+				teacher_next: payload["teacherNext"].as_bool()?,
+			}),
+			"unwatched" => Some(TestRunEvent::Unwatched {
+				problem_call_id: payload["problemCallId"].as_str().filter(|id| !id.is_empty())?.to_owned(),
+			}),
+			_ => None,
+		}
 	}
 }
 
@@ -199,6 +246,41 @@ mod tests {
 			assert_eq!(TestRun::from_json(&run.to_json()), Some(run));
 		}
 		assert_eq!(TestRun::from_json(&json!({ "end": "skipped", "ms": 1, "output": "" })), None);
+	}
+
+	#[test]
+	fn test_run_events_round_trip_through_tagged_json_and_reject_malformed_payloads() {
+		let started = TestRunEvent::Started;
+		let started_json = started.to_payload("chat_1");
+		assert_eq!((started_json["chatId"].as_str(), started_json["kind"].as_str()), (Some("chat_1"), Some("started")));
+		assert_eq!(TestRunEvent::from_payload(&started_json), Some(started));
+
+		for end in TestEnd::ALL {
+			for teacher_next in [false, true] {
+				let finished = TestRunEvent::Finished { run: TestRun { end, ms: 412, output: "AssertionError\n".to_owned() }, teacher_next };
+				let payload = finished.to_payload("chat_1");
+				assert_eq!((payload["chatId"].as_str(), payload["kind"].as_str()), (Some("chat_1"), Some("finished")));
+				assert_eq!(TestRunEvent::from_payload(&payload), Some(finished));
+			}
+		}
+
+		let unwatched = TestRunEvent::Unwatched { problem_call_id: "p1".to_owned() };
+		let unwatched_json = unwatched.to_payload("chat_1");
+		assert_eq!((unwatched_json["chatId"].as_str(), unwatched_json["kind"].as_str(), unwatched_json["problemCallId"].as_str()), (Some("chat_1"), Some("unwatched"), Some("p1")));
+		assert_eq!(TestRunEvent::from_payload(&unwatched_json), Some(unwatched));
+
+		for bad in [
+			json!({ "chatId": "chat_1" }),
+			json!({ "kind": "started" }),
+			json!({ "chatId": "", "kind": "started" }),
+			json!({ "chatId": "chat_1", "kind": "unknown" }),
+			json!({ "chatId": "chat_1", "kind": "finished", "run": { "end": "skipped", "ms": 1, "output": "" }, "teacherNext": false }),
+			json!({ "chatId": "chat_1", "kind": "finished", "run": { "end": "passed", "ms": 1, "output": "" } }),
+			json!({ "chatId": "chat_1", "kind": "unwatched" }),
+			json!({ "chatId": "chat_1", "kind": "unwatched", "problemCallId": "" }),
+		] {
+			assert_eq!(TestRunEvent::from_payload(&bad), None, "malformed payload should not decode: {bad:?}");
+		}
 	}
 
 	#[test]

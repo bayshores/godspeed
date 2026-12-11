@@ -19,10 +19,10 @@ use gs_base::fsx::real_path;
 use gs_base::{clock, tasks};
 use gs_core::messages::native_messages::dangling_question_of;
 use gs_core::session::jobs::steer_delivered;
-use gs_core::session::problem_testing::{ProblemTest, TestEnd, TestRun, handed_file, new_test_passed_marker, open_test, test_note, test_passed_id};
+use gs_core::session::problem_testing::{ProblemTest, TestEnd, TestRun, TestRunEvent, handed_file, new_test_passed_marker, open_test, test_note, test_passed_id};
 use gs_core::session::teacher_steps::own_tool_may_change_files;
 use gs_engine::turn::session_turn::{DeskEvent, DeskListener};
-use gs_json::{Json, json};
+use gs_json::Json;
 use gs_runtime::LineRun;
 use notify::{Event, EventKind as NotifyKind, RecommendedWatcher, RecursiveMode, Watcher};
 use tokio::sync::oneshot;
@@ -156,14 +156,16 @@ pub fn start_test(app: &Arc<App>, chat_id: &str) -> Result<TestWatch, String> {
 	let folder = real_path(&folder.path).ok_or(NO_FOLDER)?;
 	let file = folder.join(&problem.1.file);
 	let found = stamp(&file);
-	let joined = join(&mut app.turns.tests.lock(), chat_id, &problem);
-	let (watch, sees_saves) = match joined {
-		Some(joined) => joined,
-		None => begin_watch(app, chat_id, problem, file, folder).ok_or_else(|| format!("{} is working and may change files here. Type /test when it is done.", teacher_name(app)))?,
-	};
+	let (watch, sees_saves) = begin_watch(app, chat_id, problem, file, folder, watch_changes)
+		.ok_or_else(|| format!("{} is working and may change files here. Type /test when it is done.", teacher_name(app)))?;
 	// Made before the run: a run that did not start drops the hold, which ends its watch.
 	let held = TestWatch { app: app.clone(), chat_id: chat_id.to_owned(), watch, sees_saves };
 	if run(app, chat_id, watch, found) { Ok(held) } else { Err(NOT_STARTED.to_owned()) }
+}
+
+/// True while a turn that started a tool that may change files works in a folder reaching `folder`.
+fn folder_changing(tests: &Tests, folder: &Path) -> bool {
+	tests.changing.values().any(|works_in| reaches(works_in, folder))
 }
 
 /// One more terminal holds the chat's watch, when that is a watch of `problem`: its number, and
@@ -174,22 +176,42 @@ fn join(tests: &mut Tests, chat_id: &str, problem: &(String, ProblemTest)) -> Op
 	Some((watched.watch, watched.watcher.is_some()))
 }
 
-/// Begins the chat's watch of `problem`, in place of its watch of an earlier one. None while an
-/// agent may be changing files in a folder that reaches `folder`.
-fn begin_watch(app: &Arc<App>, chat_id: &str, problem: (String, ProblemTest), file: PathBuf, folder: PathBuf) -> Option<(u64, bool)> {
+/// Joins the chat's existing watch of `problem` or begins a new one, in place of a watch of an
+/// earlier problem. None while an agent may be changing files in a folder that reaches `folder`.
+/// Checks `changing` and existing watches under the lock before spawning an OS watcher, then checks
+/// again under the lock before installing it so a concurrent tool start cannot slip through.
+fn begin_watch(
+	app: &Arc<App>,
+	chat_id: &str,
+	problem: (String, ProblemTest),
+	file: PathBuf,
+	folder: PathBuf,
+	make_watcher: impl FnOnce(&Arc<App>, &str, u64, &Path) -> Option<RecommendedWatcher>,
+) -> Option<(u64, bool)> {
 	let watch = {
 		let mut tests = app.turns.tests.lock();
+		if folder_changing(&tests, &folder) {
+			return None;
+		}
+		if let Some(joined) = join(&mut tests, chat_id, &problem) {
+			return Some(joined);
+		}
 		tests.started += 1;
 		tests.started
 	};
-	let watcher = watch_changes(app, chat_id, watch, &file);
+	let watcher = make_watcher(app, chat_id, watch, &file);
 	let mut tests = app.turns.tests.lock();
-	// Another terminal's /test may have begun the same watch meanwhile.
-	let joined = join(&mut tests, chat_id, &problem);
-	// Looked at with the watch's start, as a tool's start is with the watches' end.
-	if joined.is_some() || tests.changing.values().any(|works_in| reaches(works_in, &folder)) {
+	// Checked again with the watch's start, as a tool's start is with the watches' end.
+	if folder_changing(&tests, &folder) {
 		drop(tests);
-		return joined;
+		drop(watcher);
+		return None;
+	}
+	// Another terminal's /test may have begun the same watch while the watcher was being created.
+	if let Some(joined) = join(&mut tests, chat_id, &problem) {
+		drop(tests);
+		drop(watcher);
+		return Some(joined);
 	}
 	let sees_saves = watcher.is_some();
 	let earlier = tests.watched.insert(chat_id.to_owned(), Watched { watch, holders: 1, problem, file, folder, ran_on: None, runs: 0, running: None, changes: 0, news: None, woke: None, watcher });
@@ -197,6 +219,10 @@ fn begin_watch(app: &Arc<App>, chat_id: &str, problem: (String, ProblemTest), fi
 	// With the tests let go, as in the watch's own end.
 	drop(earlier);
 	Some((watch, sees_saves))
+}
+
+fn emit_test_event(app: &App, chat_id: &str, event: &TestRunEvent) {
+	app.events.emit(EventKind::TestRun, event.to_payload(chat_id));
 }
 
 /// Watches the folder of `file` for changes of it. None, with the reason logged, when the folder
@@ -269,7 +295,7 @@ fn run(app: &Arc<App>, chat_id: &str, watch: u64, found: Option<Stamp>) -> bool 
 		let (stop, stopped) = oneshot::channel();
 		drop(watched.running.replace(stop));
 		// Told with the tests held, as a run's end is, so a terminal hears them in order.
-		app.events.emit(EventKind::TestRun, json!({ "chatId": chat_id }));
+		emit_test_event(app, chat_id, &TestRunEvent::Started);
 		(watched.runs, watched.problem.clone(), watched.folder.clone(), watched.file.clone(), found, stopped)
 	};
 	let (app, chat_id) = (app.clone(), chat_id.to_owned());
@@ -297,7 +323,7 @@ fn run(app: &Arc<App>, chat_id: &str, watch: u64, found: Option<Stamp>) -> bool 
 			let Some(watched) = tests.watched.get_mut(&chat_id).filter(|watched| watched.watch == watch && watched.runs == number) else { return };
 			if open {
 				watched.running = None;
-				app.events.emit(EventKind::TestRun, json!({ "chatId": chat_id.as_str(), "run": ended.to_json(), "teacherNext": teacher_next }));
+				emit_test_event(&app, &chat_id, &TestRunEvent::Finished { run: ended.clone(), teacher_next });
 				if wakes {
 					watched.woke = Some(number);
 					// Queued with the tests held: a message of the learner's finds the pass on its way.
@@ -349,7 +375,7 @@ pub(super) fn teacher_may_change_files(app: &App, chat_id: &str, works_in: &Path
 		chats.into_iter().filter_map(|chat_id| tests.watched.remove_entry(&chat_id)).collect()
 	};
 	for (chat_id, ended) in &ended {
-		app.events.emit(EventKind::TestRun, json!({ "chatId": chat_id.as_str(), "unwatched": ended.problem.0.as_str() }));
+		emit_test_event(app, chat_id, &TestRunEvent::Unwatched { problem_call_id: ended.problem.0.clone() });
 	}
 }
 
@@ -368,9 +394,13 @@ pub(super) fn desk_listener(app: &Arc<App>, chat_id: &str, works_in: PathBuf) ->
 	})
 }
 
-/// True while saves run the chat's test.
-pub fn test_is_watched(app: &App, chat_id: &str) -> bool {
-	app.turns.tests.lock().watched.contains_key(chat_id)
+/// True when `problem_call_id` is still the chat's open problem with a test and saves are no longer
+/// running it (so the learner needs to type `/test` again).
+pub fn needs_retest(app: &App, chat_id: &str, problem_call_id: &str) -> bool {
+	if app.turns.tests.lock().watched.get(chat_id).is_some_and(|watched| watched.problem.0 == problem_call_id) {
+		return false;
+	}
+	app.stores.chats.get_chat(chat_id).as_ref().and_then(open_test).is_some_and(|(id, _)| id == problem_call_id)
 }
 
 /// What the latest run of the chat's test gave, while the teacher has not heard: the text for the
@@ -412,6 +442,7 @@ fn outcome(line: Result<LineRun, String>) -> TestRun {
 mod tests {
 	use gs_base::clock;
 	use gs_base::events::Event;
+	use gs_json::json;
 	use tokio::sync::mpsc::UnboundedReceiver;
 
 	use gs_core::messages::input_events::{ChatInput, TurnInput};
@@ -426,6 +457,10 @@ mod tests {
 	use crate::turns::turn_liveness::{begin_turn, end_turn};
 	use crate::turns::turn_runs::abort_turn;
 
+	fn test_is_watched(app: &App, chat_id: &str) -> bool {
+		app.turns.tests.lock().watched.contains_key(chat_id)
+	}
+
 	/// A folder chat whose open problem has the test `command`, and the chat's folder.
 	fn posed(app: &App, root: &std::path::Path, command: &str) -> (String, PathBuf) {
 		let folder = root.join("code");
@@ -439,18 +474,22 @@ mod tests {
 	}
 
 	/// What the next test event of the chat tells.
-	async fn next_told(events: &mut UnboundedReceiver<Event>, chat_id: &str) -> Json {
+	async fn next_told(events: &mut UnboundedReceiver<Event>, chat_id: &str) -> TestRunEvent {
 		loop {
 			let event = clock::within(20_000, events.recv()).await.flatten().expect("a test event");
 			if event.kind == EventKind::TestRun && event.payload["chatId"].as_str() == Some(chat_id) {
-				return event.payload;
+				return TestRunEvent::from_payload(&event.payload).expect("valid TestRunEvent");
 			}
 		}
 	}
 
 	/// The next test event of the chat: None for a run that began, its outcome for one that ended.
 	async fn next_run(events: &mut UnboundedReceiver<Event>, chat_id: &str) -> Option<TestRun> {
-		TestRun::from_json(&next_told(events, chat_id).await["run"])
+		match next_told(events, chat_id).await {
+			TestRunEvent::Started => None,
+			TestRunEvent::Finished { run, .. } => Some(run),
+			other => panic!("expected Started or Finished, got {other:?}"),
+		}
 	}
 
 	/// Saves the teacher's `conclude` of the chat's open problem.
@@ -591,8 +630,9 @@ mod tests {
 		assert!(handle_chat_input(&app, &chat_id, text("Is the test right?")).await.ok());
 		record_with(&app, &chat_id, "I changed the test.").await;
 		assert_eq!(teacher.sent().iter().filter(|sent| sent["type"].as_str() == Some("approval")).map(|sent| sent["allow"].clone()).collect::<Vec<_>>(), [json!(true)]);
-		assert_eq!(next_told(&mut events, &chat_id).await["unwatched"], json!("p1"), "the terminals hear which problem's test waits");
+		assert_eq!(next_told(&mut events, &chat_id).await, TestRunEvent::Unwatched { problem_call_id: "p1".to_owned() }, "the terminals hear which problem's test waits");
 		assert!(!test_is_watched(&app, &chat_id));
+		assert!(needs_retest(&app, &chat_id, "p1"));
 		// What the teacher wrote runs on no save: the test waits for the learner's next /test.
 		write("answer.txt", "40\n");
 		saved(&app, &chat_id, watch.watch);
@@ -605,7 +645,7 @@ mod tests {
 		let other = create_folder_chat(&app, "Other", None, &folder.to_string_lossy()).unwrap()["id"].as_str().unwrap().to_owned();
 		assert!(handle_chat_input(&app, &other, text("Run it.")).await.ok());
 		record_with(&app, &other, "I ran a command.").await;
-		assert_eq!(next_told(&mut events, &chat_id).await["unwatched"], json!("p1"));
+		assert_eq!(next_told(&mut events, &chat_id).await, TestRunEvent::Unwatched { problem_call_id: "p1".to_owned() });
 		assert!(!test_is_watched(&app, &chat_id));
 
 		// Until the turn that started such a tool ends, no test starts in the folder: the tool may
@@ -693,8 +733,8 @@ mod tests {
 		// A turn in flight holds the wake back, so the pass's marker waits.
 		assert!(begin_turn(&app, &chat_id));
 		let watch = start_test(&app, &chat_id).unwrap();
-		assert!(next_told(&mut events, &chat_id).await["run"].is_null(), "the run is told as it begins");
-		assert_eq!(next_told(&mut events, &chat_id).await["teacherNext"], json!(true), "the teacher's words come next");
+		assert_eq!(next_told(&mut events, &chat_id).await, TestRunEvent::Started, "the run is told as it begins");
+		assert!(matches!(next_told(&mut events, &chat_id).await, TestRunEvent::Finished { teacher_next: true, .. }), "the teacher's words come next");
 		// A message the learner sends before the teacher is woken does not tell of the pass a
 		// second time: its marker is on its way from the run's end on.
 		let record = app.stores.chats.get_chat(&chat_id).unwrap();
@@ -754,10 +794,9 @@ mod tests {
 		app.stores.chats.save_messages(&chat_id, &messages).unwrap();
 		let mut events = app.events.subscribe();
 		let _watch = start_test(&app, &chat_id).unwrap();
-		assert!(next_told(&mut events, &chat_id).await["run"].is_null());
+		assert_eq!(next_told(&mut events, &chat_id).await, TestRunEvent::Started);
 		// The wake waits for the question's answer, so the terminal prompts for it.
-		let passed = next_told(&mut events, &chat_id).await;
-		assert_eq!((passed["run"]["end"].as_str(), &passed["teacherNext"]), (Some("passed"), &json!(false)));
+		assert!(matches!(next_told(&mut events, &chat_id).await, TestRunEvent::Finished { run: TestRun { end: TestEnd::Passed, .. }, teacher_next: false }));
 		assert!(steer_waits(&app, &chat_id, &test_passed_id("p1")), "the pass still wakes the teacher, after the answer");
 	}
 
@@ -789,5 +828,51 @@ mod tests {
 		let end = |line: Result<LineRun, String>| outcome(line).end;
 		assert_eq!((end(line(Some(0), false)), end(line(Some(1), false)), end(line(None, false)), end(line(None, true))), (TestEnd::Passed, TestEnd::Failed, TestEnd::Failed, TestEnd::TimedOut));
 		assert_eq!(outcome(Err("cannot start /bin/sh".to_owned())), TestRun { end: TestEnd::Failed, ms: 0, output: "cannot start /bin/sh".to_owned() });
+	}
+
+	#[test]
+	fn begin_watch_skips_spawning_os_watcher_while_changing_and_catches_race() {
+		let root = scratch_dir("problem-tests-no-spawn");
+		let app = test_app(&root);
+		let folder = root.join("code");
+		let file = folder.join("answer.txt");
+		let problem = ("p1".to_owned(), ProblemTest { file: "answer.txt".to_owned(), command: "true".to_owned() });
+
+		// When changing covers the folder (or its parent or child), no watcher is created or installed.
+		for changing_folder in [folder.clone(), root.to_path_buf(), folder.join("sub")] {
+			app.turns.tests.lock().changing.insert("chat_other".to_owned(), changing_folder);
+			let mut spawned = 0usize;
+			let started = begin_watch(&app, "chat_1", problem.clone(), file.clone(), folder.clone(), |_, _, _, _| {
+				spawned += 1;
+				None
+			});
+			assert_eq!((started, spawned, app.turns.tests.lock().started), (None, 0, 0));
+			assert!(app.turns.tests.lock().watched.is_empty());
+			app.turns.tests.lock().changing.clear();
+		}
+
+		// A fresh watch invokes the watcher builder once; joining it invokes nothing.
+		let mut spawned = 0usize;
+		let first = begin_watch(&app, "chat_1", problem.clone(), file.clone(), folder.clone(), |_, _, _, _| {
+			spawned += 1;
+			None
+		});
+		let joined = begin_watch(&app, "chat_1", problem.clone(), file.clone(), folder.clone(), |_, _, _, _| {
+			spawned += 1;
+			None
+		});
+		assert_eq!((first, joined, spawned), (Some((1, false)), Some((1, false)), 1));
+		assert_eq!(app.turns.tests.lock().watched.get("chat_1").map(|watched| watched.holders), Some(2));
+		app.turns.tests.lock().watched.clear();
+
+		// If changing begins while the OS watcher is being created, the final check under lock refuses it.
+		let mut spawned = 0usize;
+		let raced = begin_watch(&app, "chat_1", problem, file, folder.clone(), |app, _, _, _| {
+			spawned += 1;
+			app.turns.tests.lock().changing.insert("chat_other".to_owned(), folder.clone());
+			None
+		});
+		assert_eq!((raced, spawned), (None, 1));
+		assert!(app.turns.tests.lock().watched.is_empty());
 	}
 }
