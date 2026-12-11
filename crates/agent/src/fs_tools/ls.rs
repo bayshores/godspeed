@@ -33,7 +33,7 @@ pub fn ls_tool(protected: Arc<Protected>) -> Arc<dyn Tool> {
 			let protected = protected.clone();
 			async move {
 				let given = args["path"].str_or_empty().to_owned();
-				let dir = resolve_source_path(args["path"].as_str());
+				let dir = resolve_source_path(protected.home(), args["path"].as_str());
 				let limit = args["limit"].as_i64().map_or(DEFAULT_LIMIT, |l| l.max(0) as usize);
 				off_thread(move || {
 					protected.refuse(&given, &dir)?;

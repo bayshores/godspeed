@@ -78,9 +78,9 @@ pub(super) fn step_reading(app: &App, tool: &str, args: &Json, space_id: Option<
 }
 
 /// A file the teacher named by path, at these lines or this PDF page.
-fn path_reading(path: &str, from: Option<u64>, to: Option<u64>, page: Option<u64>) -> Option<Json> {
+fn path_reading(home: &Path, path: &str, from: Option<u64>, to: Option<u64>, page: Option<u64>) -> Option<Json> {
 	let kind = desk_kind(path)?;
-	let at = resolve_source_path(Some(path)).to_string_lossy().into_owned();
+	let at = resolve_source_path(home, Some(path)).to_string_lossy().into_owned();
 	let (from, to, page) = match kind {
 		"text" => (from, to, None),
 		"pdf" => (None, None, page),
@@ -91,7 +91,7 @@ fn path_reading(path: &str, from: Option<u64>, to: Option<u64>, page: Option<u64
 
 /// A file named by path, enriched with `fileId` when it belongs to `space_id`.
 pub(super) fn path_reading_in_space(app: &App, space_id: Option<&str>, path: &str, from: Option<u64>, to: Option<u64>, page: Option<u64>) -> Option<Json> {
-	let mut reading = path_reading(path, from, to, page)?;
+	let mut reading = path_reading(&app.paths.home, path, from, to, page)?;
 	if let Some(file_id) = space_file_id_for_path(app, space_id, reading["path"].str_or_empty())
 		&& let Some(obj) = reading.as_obj_mut()
 	{
@@ -159,19 +159,16 @@ mod tests {
 
 	#[test]
 	fn a_read_is_its_file_at_its_lines_and_a_pdf_at_its_page() {
-		let home = resolve_source_path(None).to_string_lossy().into_owned();
-		let read = step_reading_of("read", json!({ "path": "notes/Week 7.md", "offset": 3, "limit": 10 }));
-		assert_eq!(read, Some(json!({ "name": "Week 7.md", "path": format!("{home}/notes/Week 7.md"), "kind": "text", "from": 3, "to": 12, "page": null })));
-		assert_eq!(step_reading_of("pdf", json!({ "path": "/a/HW7.pdf", "question": "q" })), Some(json!({ "name": "HW7.pdf", "path": "/a/HW7.pdf", "kind": "pdf", "from": null, "to": null, "page": null })));
-		assert_eq!(path_reading("/a/HW7.pdf", None, None, Some(4)).map(|r| r["page"].clone()), Some(json!(4)));
-		assert_eq!(step_reading_of("read", json!({ "path": "/a/board.png" })), None, "the desk shows no picture");
-		assert_eq!(step_reading_of("grep", json!({ "pattern": "x" })), None);
-	}
-
-	fn step_reading_of(tool: &str, args: Json) -> Option<Json> {
 		let root = scratch_dir("desk-reading");
 		let app = test_app(&root);
-		step_reading(&app, tool, &args, None)
+		let home = app.paths.home.to_string_lossy().into_owned();
+		let step = |tool: &str, args: Json| step_reading(&app, tool, &args, None);
+		let read = step("read", json!({ "path": "notes/Week 7.md", "offset": 3, "limit": 10 }));
+		assert_eq!(read, Some(json!({ "name": "Week 7.md", "path": format!("{home}/notes/Week 7.md"), "kind": "text", "from": 3, "to": 12, "page": null })));
+		assert_eq!(step("pdf", json!({ "path": "/a/HW7.pdf", "question": "q" })), Some(json!({ "name": "HW7.pdf", "path": "/a/HW7.pdf", "kind": "pdf", "from": null, "to": null, "page": null })));
+		assert_eq!(path_reading(&app.paths.home, "/a/HW7.pdf", None, None, Some(4)).map(|r| r["page"].clone()), Some(json!(4)));
+		assert_eq!(step("read", json!({ "path": "/a/board.png" })), None, "the desk shows no picture");
+		assert_eq!(step("grep", json!({ "pattern": "x" })), None);
 	}
 
 	#[test]

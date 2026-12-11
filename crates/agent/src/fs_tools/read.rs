@@ -41,7 +41,7 @@ pub fn read_tool(lookup: Option<SpaceFileLookup>, protected: Arc<Protected>) -> 
 			let (lookup, protected) = (lookup.clone(), protected.clone());
 			async move {
 				let given = args["path"].str_or_empty().to_owned();
-				let file = resolve_source_path(args["path"].as_str());
+				let file = resolve_source_path(protected.home(), args["path"].as_str());
 				let (offset, limit) = (args["offset"].as_i64(), args["limit"].as_i64());
 				off_thread(move || {
 					protected.refuse(&given, &file)?;

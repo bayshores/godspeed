@@ -49,6 +49,7 @@ const DATA_SECRETS: [&str; 2] = ["search-key", "settings.json"];
 /// Protected locations as lower-case path parts, in the spelling they are named by and with
 /// symlinks settled. A part is compared whole, so `.sshfoo` is not `.ssh`.
 pub struct Protected {
+	home: PathBuf,
 	roots: Vec<Vec<String>>,
 	data_folders: Vec<Vec<String>>,
 }
@@ -61,7 +62,12 @@ impl Protected {
 		}
 		let mut data_folders = Vec::new();
 		add_both_spellings(&mut data_folders, data);
-		Protected { roots, data_folders }
+		Protected { home: home.to_path_buf(), roots, data_folders }
+	}
+
+	/// The home folder this guard protects and resolves `~` and relative paths against.
+	pub(crate) fn home(&self) -> &Path {
+		&self.home
 	}
 
 	/// Err when `path` is protected, in the words the tools give. `given` is the path as the

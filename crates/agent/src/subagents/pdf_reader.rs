@@ -232,7 +232,7 @@ impl Tool for PdfTool {
 /// Reads the PDF at `path` (resolved like the file tools: `~` and relative mean home) for
 /// `question`. Never fails: a failure is a brief starting "PDF failed:".
 pub(crate) async fn run_pdf_reader_agent(path: &str, question: &str, pdf: &Pdf, protected: &Protected, keeper: Option<Keeper>, opts: &JobAgentOptions) -> Json {
-	let pdf_path = resolve_source_path(Some(path));
+	let pdf_path = resolve_source_path(protected.home(), Some(path));
 	let shown = pdf_path.to_string_lossy().into_owned();
 	let keeping = keeper.is_some();
 	let (file_id, kept, keep) = keeper.map_or((None, None, None), |k| (Some(k.file_id), Some(k.pages), Some(k.keep)));

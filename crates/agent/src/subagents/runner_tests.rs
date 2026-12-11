@@ -98,7 +98,7 @@ fn setup(name: &str, turns: Vec<Vec<FakeStep>>, demo: Result<DemoResult, String>
 		chats: ChatStore::new(&paths, &events, &locks),
 		agent: FakeAgent::new(turns),
 		pdf: Pdf::new(&dir.join("res")),
-		protected: Protected::new(&gs_base::config::home_dir(), &paths.data),
+		protected: Protected::new(&paths.home, &paths.data),
 		aborts: JobAborts::default(),
 		tmp,
 		headless: FakeHeadless::new(demo),

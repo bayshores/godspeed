@@ -113,7 +113,7 @@ async fn err(tool: &Arc<dyn Tool>, args: Json) -> String {
 // protected places
 
 fn test_protected() -> Arc<Protected> {
-	Arc::new(Protected::new(&gs_base::config::home_dir(), &std::env::temp_dir().join("gs-fs-tools-test-data")))
+	Arc::new(Protected::new(&std::env::temp_dir().join("gs-fs-tools-test-home"), &std::env::temp_dir().join("gs-fs-tools-test-data")))
 }
 
 /// The paths every tool must refuse: a file and a folder the `.env` rule covers, and a place in
@@ -200,6 +200,32 @@ async fn file_tools_block_secrets_in_symlinked_data_dir_created_after_constructi
 		assert_eq!(ok(&lister, json!({ "path": dir_text.as_str() })).await, "ok.txt");
 		assert_eq!(ok(&finder, json!({ "pattern": "*", "path": dir_text.as_str() })).await, "ok.txt");
 		assert_eq!(ok(&grepper, json!({ "pattern": "secret-needle", "path": dir_text.as_str() })).await, "ok.txt:1: secret-needle");
+	}
+}
+
+#[tokio::test]
+async fn tilde_and_relative_paths_resolve_against_protected_home_not_process_env() {
+	let dir = TempDir::new("custom-home-resolve");
+	let custom_home = dir.path().join("custom-home");
+	dir.put("custom-home/notes/hello.txt", "from custom home");
+	dir.put("custom-home/.ssh/id_rsa", "private-key");
+	let protected = Arc::new(Protected::new(&custom_home, &dir.path().join("data")));
+	let reader = read_tool(None, protected.clone());
+	let lister = ls_tool(protected.clone());
+	let finder = find_tool(protected.clone());
+	let grepper = grep_tool(None, protected);
+
+	assert_eq!(ok(&reader, json!({ "path": "~/notes/hello.txt" })).await, "from custom home");
+	assert_eq!(ok(&reader, json!({ "path": "notes/hello.txt" })).await, "from custom home");
+	assert_eq!(ok(&lister, json!({})).await, "notes/");
+	assert_eq!(ok(&lister, json!({ "path": "~" })).await, "notes/");
+	assert_eq!(ok(&finder, json!({ "pattern": "*.txt" })).await, "notes/hello.txt");
+	assert_eq!(ok(&grepper, json!({ "pattern": "custom home" })).await, "notes/hello.txt:1: from custom home");
+
+	for secret in ["~/.ssh/id_rsa", ".ssh/id_rsa"] {
+		let denied = format!("Access denied: {secret} is a protected location.");
+		assert_eq!(err(&reader, json!({ "path": secret })).await, denied);
+		assert_eq!(err(&grepper, json!({ "pattern": "private", "path": secret })).await, denied);
 	}
 }
 

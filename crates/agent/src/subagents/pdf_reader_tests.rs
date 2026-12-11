@@ -27,7 +27,7 @@ fn sends(agent: &FakeAgent) -> Vec<String> {
 }
 
 fn test_protected() -> Protected {
-	Protected::new(&gs_base::config::home_dir(), &std::env::temp_dir().join("gs-pdf-reader-test-data"))
+	Protected::new(&std::env::temp_dir().join("gs-pdf-reader-test-home"), &std::env::temp_dir().join("gs-pdf-reader-test-data"))
 }
 
 /// pdf/tests/fixtures/lines.pdf: synthetic pages of numbered lines. Copies outside protected
@@ -103,9 +103,12 @@ async fn a_protected_place_fails_before_any_model_call() {
 	assert_eq!(run_pdf_reader_agent(&env_file, "", &pdf, &guard, None, &opts).await["brief"], Json::from(format!("PDF failed: Access denied: {env_file} is a protected location.")));
 	assert_eq!(run_pdf_reader_agent("~/.ssh/key.pdf", "", &pdf, &guard, None, &opts).await["brief"], Json::from("PDF failed: Access denied: ~/.ssh/key.pdf is a protected location."));
 
-	// Custom data folder secrets created AFTER `Protected::new` are blocked without reading `LH_DATA_DIR`.
+	// Custom home and data folders protect `~` paths and secrets written AFTER `Protected::new`.
+	let custom_home = scratch.0.join("custom-home");
 	let custom_data = scratch.0.join("custom-app-data");
-	let custom_guard = Protected::new(&scratch.0.join("home"), &custom_data);
+	let custom_guard = Protected::new(&custom_home, &custom_data);
+	assert_eq!(run_pdf_reader_agent("~/.ssh/key.pdf", "", &pdf, &custom_guard, None, &opts).await["brief"], Json::from("PDF failed: Access denied: ~/.ssh/key.pdf is a protected location."));
+	assert_eq!(run_pdf_reader_agent(".ssh/key.pdf", "", &pdf, &custom_guard, None, &opts).await["brief"], Json::from("PDF failed: Access denied: .ssh/key.pdf is a protected location."));
 	let key_file = custom_data.join("search-key");
 	let settings_file = custom_data.join("settings.json");
 	gs_base::fsx::write_text_atomic(&key_file, "secret").unwrap();

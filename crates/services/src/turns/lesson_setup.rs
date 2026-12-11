@@ -546,15 +546,22 @@ mod tests {
 		let app = App::new(Paths::new(custom_data.clone(), home, tmp, res), None);
 		assert!(!custom_data.join("search-key").exists());
 
-		// Write both secret files AFTER `App::new` (alongside an ordinary readable file).
+		// Write both secret files AFTER `App::new` (alongside an ordinary readable file and a home note).
 		fsx::write_text_atomic(&custom_data.join("search-key"), "tvly-secret-token").unwrap();
 		fsx::write_text_atomic(&custom_data.join("settings.json"), r#"{"secret":"tvly-secret-token"}"#).unwrap();
 		fsx::write_text_atomic(&custom_data.join("visible.txt"), "tvly-secret-token").unwrap();
+		fsx::write_text_atomic(&app.paths.home.join("note.txt"), "home-note").unwrap();
+		fsx::write_text_atomic(&app.paths.home.join(".ssh/id_rsa"), "ssh-secret").unwrap();
 
 		let chat = app.stores.chats.create_chat("Check", Some("study"), None, None, &[]).unwrap();
 		let chat_id = chat["id"].str_or_empty().to_owned();
 		let effective = app.stores.settings.effective_settings().unwrap();
 		let setup = lesson_setup(&app, &chat, &effective, LessonTurn { chat_id, teaching: false, side_turn: false, folder: None, look: false, learner_asks: false });
+
+		let tilde_read = setup.host.call(&json!({ "id": "c-tilde-ok", "name": "read", "arguments": { "path": "~/note.txt" } }), &Abort::new()).await;
+		assert!(!tilde_read.is_error && tilde_read.result["content"][0]["text"] == Json::from("home-note"), "{tilde_read:?}");
+		let tilde_ssh = setup.host.call(&json!({ "id": "c-tilde-ssh", "name": "read", "arguments": { "path": "~/.ssh/id_rsa" } }), &Abort::new()).await;
+		assert!(tilde_ssh.is_error && tilde_ssh.result["content"][0]["text"] == Json::from("Access denied: ~/.ssh/id_rsa is a protected location."), "{tilde_ssh:?}");
 
 		let data_dir = custom_data.to_string_lossy().into_owned();
 		for secret in ["search-key", "settings.json"] {

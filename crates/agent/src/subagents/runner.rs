@@ -366,7 +366,7 @@ impl JobRunner {
 		let path = input["path"].as_str().map(trim).unwrap_or_default();
 		let question = input["question"].str_or_empty();
 		self.update(job_id, json!({ "activity": "reading pdf" }));
-		let keeper = self.host.kept_pages(&resolve_source_path(Some(path))).await.map(|mut file| {
+		let keeper = self.host.kept_pages(&resolve_source_path(self.host.protected().home(), Some(path))).await.map(|mut file| {
 			let host = self.host.clone();
 			Keeper { file_id: file.file_id.clone(), pages: std::mem::take(&mut file.pages), keep: Box::new(move |page, markdown| host.keep_page(&file, page, markdown)) }
 		});

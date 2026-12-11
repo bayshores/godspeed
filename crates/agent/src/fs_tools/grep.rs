@@ -53,7 +53,7 @@ pub fn grep_tool(lookup: Option<SpaceFileLookup>, protected: Arc<Protected>) -> 
 				}
 				let request = Request {
 					given: args["path"].str_or_empty().to_owned(),
-					path: resolve_source_path(args["path"].as_str()),
+					path: resolve_source_path(protected.home(), args["path"].as_str()),
 					pattern: args["pattern"].str_or_empty().to_owned(),
 					glob: args["glob"].as_str().filter(|g| !g.is_empty()).map(str::to_owned),
 					ignore_case: args["ignoreCase"].truthy(),

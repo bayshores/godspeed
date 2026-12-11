@@ -7,7 +7,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gs_base::config::{home_dir, is_absolute, resolve};
+use gs_base::config::{is_absolute, resolve};
 use gs_base::{fsx, num, posix, text};
 use gs_engine::turn::tool_execute::TOOL_RESULT_MAX_CHARS;
 use gs_json::Json;
@@ -51,14 +51,13 @@ pub(crate) fn fs_body_limit() -> usize {
 	TOOL_RESULT_MAX_CHARS - FS_NOTICE_RESERVE
 }
 
-/// A path argument: absolute stays, a leading `~` means home, relative or absent means home.
-pub fn resolve_source_path(p: Option<&str>) -> PathBuf {
-	let home = home_dir();
-	let Some(p) = p.filter(|p| !p.is_empty()) else { return home };
+/// A path argument: absolute stays, a leading `~` means `home`, relative or absent means `home`.
+pub fn resolve_source_path(home: &Path, p: Option<&str>) -> PathBuf {
+	let Some(p) = p.filter(|p| !p.is_empty()) else { return home.to_path_buf() };
 	if p == "~" || p.starts_with("~/") || p.starts_with("~\\") {
-		return home_join(&home, &p[1..]);
+		return home_join(home, &p[1..]);
 	}
-	if is_absolute(p) { PathBuf::from(p) } else { home_join(&home, p) }
+	if is_absolute(p) { PathBuf::from(p) } else { home_join(home, p) }
 }
 
 /// `path.join(home, rest)`: `..` and `.` settled, with this OS's separators.
@@ -212,25 +211,25 @@ mod tests {
 	#[test]
 	#[cfg(unix)]
 	fn paths_resolve_against_home() {
-		let home = std::env::var("HOME").unwrap();
-		assert_eq!(resolve_source_path(None), PathBuf::from(&home));
-		assert_eq!(resolve_source_path(Some("")), PathBuf::from(&home));
-		assert_eq!(resolve_source_path(Some("/a/../b/")), PathBuf::from("/a/../b/"));
-		assert_eq!(resolve_source_path(Some("x/./y")), PathBuf::from(format!("{home}/x/y")));
-		assert_eq!(resolve_source_path(Some("~")), PathBuf::from(&home));
-		assert_eq!(resolve_source_path(Some("~/x/../y")), PathBuf::from(format!("{home}/y")));
-		assert_eq!(resolve_source_path(Some("~x")), PathBuf::from(format!("{home}/~x")));
+		let home = Path::new("/custom/learner");
+		assert_eq!(resolve_source_path(home, None), PathBuf::from("/custom/learner"));
+		assert_eq!(resolve_source_path(home, Some("")), PathBuf::from("/custom/learner"));
+		assert_eq!(resolve_source_path(home, Some("/a/../b/")), PathBuf::from("/a/../b/"));
+		assert_eq!(resolve_source_path(home, Some("x/./y")), PathBuf::from("/custom/learner/x/y"));
+		assert_eq!(resolve_source_path(home, Some("~")), PathBuf::from("/custom/learner"));
+		assert_eq!(resolve_source_path(home, Some("~/x/../y")), PathBuf::from("/custom/learner/y"));
+		assert_eq!(resolve_source_path(home, Some("~x")), PathBuf::from("/custom/learner/~x"));
 	}
 
 	#[test]
 	#[cfg(windows)]
 	fn windows_paths_use_their_own_separators() {
-		let home = home_dir();
-		assert_eq!(resolve_source_path(None), home);
-		assert_eq!(resolve_source_path(Some(r"~\x\..\y")), home.join("y"));
-		assert_eq!(resolve_source_path(Some("~/x/y")), home.join("x").join("y"));
-		assert_eq!(resolve_source_path(Some("x/./y")), home.join("x").join("y"));
-		assert_eq!(resolve_source_path(Some(r"C:\a\..\b")), PathBuf::from(r"C:\a\..\b"));
+		let home = Path::new(r"C:\Users\learner");
+		assert_eq!(resolve_source_path(home, None), home);
+		assert_eq!(resolve_source_path(home, Some(r"~\x\..\y")), home.join("y"));
+		assert_eq!(resolve_source_path(home, Some("~/x/y")), home.join("x").join("y"));
+		assert_eq!(resolve_source_path(home, Some("x/./y")), home.join("x").join("y"));
+		assert_eq!(resolve_source_path(home, Some(r"C:\a\..\b")), PathBuf::from(r"C:\a\..\b"));
 	}
 
 	#[test]
