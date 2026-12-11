@@ -4,7 +4,7 @@ All code is Rust, in `crates/`. `crates/app` is the desktop app: its screens are
 
 | Code | May import | Enforced by |
 |---|---|---|
-| `crates/*` | only crates in its own `Cargo.toml` | Cargo (refuses dependency cycles) |
+| `crates/*` | only crates permitted for its layer in its own `Cargo.toml` | Cargo (refuses dependency cycles) and `tests/repo/crate-dag.test.ts` (enforces the layer law) |
 
 `tests/` and `scripts/` are outside the law: tests import freely.
 
@@ -16,19 +16,23 @@ flowchart TB
     APP --> RPC["shell-rpc"]
     APP --> PDF["pdf"]
     SERVICES["services"] --> AGENT["agent"]
+    SERVICES --> RUNTIME["runtime"]
     AGENT --> ENGINE["engine"]
+    AGENT --> RUNTIME
     SERVICES --> EDGE["edge crates: store, files, pdf, search, media, web, transcribe"]
     AGENT -->|"store, pdf, search, media, web"| EDGE
     SERVICES --> RPC
     AGENT --> RPC
+    ENGINE --> RUNTIME
     ENGINE --> CORE["core"]
+    RUNTIME --> CORE
     EDGE -->|"all but pdf and web"| CORE
     CORE --> BASE["base, json"]
     EDGE --> BASE
     RPC --> BASE
 ```
 
-Edge crates also depend on each other: `files` uses `pdf`, `pdf` uses `media`. `app` also uses `core`, `base` and `json` directly.
+Edge crates also depend on each other along three paths: `files` uses `pdf`, `pdf` uses `media`, and `transcribe` uses `web`. `runtime` and `engine` never depend on edge crates. `app` also uses `core`, `base` and `json` directly.
 
 ### 2.1 Contracts
 

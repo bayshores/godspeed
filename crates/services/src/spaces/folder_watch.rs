@@ -142,7 +142,7 @@ fn matching_spaces(app: &App, paths: &[PathBuf]) -> Vec<String> {
 		if state.suppress_until.get(space_id).is_some_and(|until| now < *until) {
 			continue;
 		}
-		let canon_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.clone());
+		let canon_root = gs_base::fsx::real_path(root).unwrap_or_else(|| root.clone());
 		let relevant = paths.iter().any(|p| {
 			let rel = p.strip_prefix(root).or_else(|_| p.strip_prefix(&canon_root));
 			rel.is_ok_and(|r| !is_ignored_path(r))

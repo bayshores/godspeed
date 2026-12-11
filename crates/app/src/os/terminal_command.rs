@@ -46,7 +46,7 @@ pub(crate) fn install(home: &Path, searched: Option<&str>) -> Result<CommandStat
 /// a mount that goes away), else this program. None in a build run from the repo.
 fn program() -> Option<PathBuf> {
 	crate::start::packaged_resources()?;
-	env_path("APPIMAGE").or_else(|| std::env::current_exe().ok()).and_then(|program| program.canonicalize().ok())
+	env_path("APPIMAGE").or_else(|| std::env::current_exe().ok()).and_then(|program| gs_base::fsx::real_path(&program))
 }
 
 fn link_dir(home: &Path) -> PathBuf {
@@ -60,7 +60,7 @@ fn state_of(program: &Path, home: &Path, from_package: bool, searched: Option<&s
 		return CommandState::Ready(CHAT_COMMAND.to_owned());
 	}
 	let dir = link_dir(home);
-	if !dir.join(LINK_NAME).canonicalize().is_ok_and(|runs| runs == program) {
+	if !gs_base::fsx::real_path(&dir.join(LINK_NAME)).is_some_and(|runs| runs == program) {
 		return CommandState::Missing;
 	}
 	// Only a terminal known to search the folder finds the bare command.
@@ -75,8 +75,8 @@ fn state_of(program: &Path, home: &Path, from_package: bool, searched: Option<&s
 /// that has since moved. Any other link is a program of the learner's own, working or not.
 fn is_older_install(link: &Path) -> bool {
 	// A link that leads nowhere is judged by the place it names.
-	let runs = link.canonicalize().or_else(|_| std::fs::read_link(link));
-	runs.is_ok_and(|runs| runs.file_name().is_some_and(|name| name.to_string_lossy().to_ascii_lowercase().starts_with(LINK_NAME)))
+	let runs = gs_base::fsx::real_path(link).or_else(|| std::fs::read_link(link).ok());
+	runs.is_some_and(|runs| runs.file_name().is_some_and(|name| name.to_string_lossy().to_ascii_lowercase().starts_with(LINK_NAME)))
 }
 
 fn install_link(program: &Path, home: &Path, searched: Option<&str>) -> Result<CommandState, String> {

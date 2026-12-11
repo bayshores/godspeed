@@ -27,7 +27,7 @@ const INTERRUPTED: u8 = 130;
 /// Runs the folder's chat in this terminal, or a `new` one, until the learner leaves or the app
 /// closes it.
 pub(crate) fn run(new: bool) -> ExitCode {
-	let folder = match typed_in().and_then(|folder| folder.canonicalize()) {
+	let folder = match typed_in().and_then(|folder| gs_base::fsx::try_real_path(&folder)) {
 		Ok(folder) => folder.to_string_lossy().into_owned(),
 		Err(err) => {
 			eprintln!("godspeed cannot read this folder: {err}");
@@ -85,7 +85,7 @@ fn connect(data: &Path, installed: bool) -> Option<ChatStream> {
 /// background. Elsewhere the program starts in a process group of its own, so the terminal's
 /// Ctrl-C never reaches it.
 fn start_app() -> bool {
-	let Ok(exe) = std::env::current_exe().and_then(|exe| exe.canonicalize()) else { return false };
+	let Ok(exe) = std::env::current_exe().and_then(|exe| gs_base::fsx::try_real_path(&exe)) else { return false };
 	let quiet = |command: &mut Command| {
 		command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
 	};

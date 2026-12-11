@@ -85,10 +85,9 @@ pub(crate) struct Started {
 /// dev checkout.
 pub(crate) fn packaged_resources() -> Option<PathBuf> {
 	let exe = std::env::current_exe().ok()?;
-	// Links followed: the terminal command is a link to this executable. Windows has no such
-	// command, and its canonical paths take a form other programs do not read.
+	// Links followed: the terminal command is a link to this executable (Unix only).
 	#[cfg(unix)]
-	let exe = exe.canonicalize().ok()?;
+	let exe = gs_base::fsx::real_path(&exe)?;
 	resolve_packaged_resources(&exe, std::env::consts::OS, env_path("APPDIR").as_deref())
 }
 

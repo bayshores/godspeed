@@ -6,7 +6,7 @@ use std::fs::DirEntry;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use gs_base::locale;
+use gs_base::{fsx, locale};
 
 use crate::walk::{SKIPPED_DIRS, is_ignored_name};
 
@@ -43,7 +43,7 @@ pub fn walk_tree(root: &Path, max_entries: usize) -> io::Result<DiskTree> {
 		truncated: false,
 		visited: HashSet::new(),
 	};
-	if let Ok(canon) = std::fs::canonicalize(root) {
+	if let Some(canon) = fsx::real_path(root) {
 		state.visited.insert(canon);
 	}
 	let children = visit_dir(root, "", &mut state)?;
@@ -91,7 +91,7 @@ fn visit_dir(dir: &Path, rel: &str, state: &mut WalkState) -> io::Result<Vec<Dis
 			return Ok(out);
 		}
 		let child_path = entry.path();
-		if let Ok(canon) = std::fs::canonicalize(&child_path)
+		if let Some(canon) = fsx::real_path(&child_path)
 			&& !state.visited.insert(canon)
 		{
 			continue;

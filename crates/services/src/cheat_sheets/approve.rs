@@ -8,11 +8,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use gs_base::fsx::{is_path_inside_folder, real_path};
 use gs_engine::turn::job_session::Approve;
 use gs_runtime::{Ask, Verdict};
 
 use crate::App;
-use crate::app::inside_folder::{is_path_inside_folder, real_path};
 use crate::jobs::asks::{AskedOn, approve_on};
 
 /// Wraps the sheet's normal approval prompt, auto-allowing safe LaTeX/PDF commands and file

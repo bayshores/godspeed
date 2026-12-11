@@ -6,7 +6,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use gs_base::{clock, tasks};
+use gs_base::{clock, fsx, tasks};
 use gs_core::spaces::agent_folder::FolderAgent;
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::sync::{mpsc, oneshot};
@@ -119,7 +119,7 @@ async fn codex_install_way(env: &AgentEnv) -> Option<&'static str> {
 /// The command that updates Codex the way it was installed: npm's when it sits in npm's global
 /// folder, Homebrew's when in Homebrew's; None when godspeed can't tell.
 async fn codex_way(env: &AgentEnv, codex: &Path) -> Option<&'static str> {
-	let codex = std::fs::canonicalize(codex).ok()?;
+	let codex = fsx::real_path(codex)?;
 	let vars = env.vars().await;
 	if folder("npm root -g", &vars).await.is_some_and(|root| codex.starts_with(root)) {
 		return Some(CODEX_NPM);
@@ -137,7 +137,7 @@ async fn codex_way(env: &AgentEnv, codex: &Path) -> Option<&'static str> {
 async fn folder(line: &str, vars: &[(OsString, OsString)]) -> Option<PathBuf> {
 	let out = printed(&Launch::shell(line), &[], vars, ASK_MS).await.ok()?;
 	let out = out.trim();
-	(!out.is_empty()).then(|| std::fs::canonicalize(out).ok()).flatten()
+	(!out.is_empty()).then(|| fsx::real_path(Path::new(out))).flatten()
 }
 
 /// Ok when the agent now says a version at least `floor`; else what it says.

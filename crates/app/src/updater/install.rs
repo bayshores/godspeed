@@ -25,7 +25,7 @@ use tar::Archive;
 #[cfg(any(test, target_os = "macos", target_os = "linux"))]
 pub(crate) fn unpack_tar_gz(bytes: &[u8], dest: &Path, strip_top: bool) -> Result<Vec<PathBuf>, String> {
 	std::fs::create_dir_all(dest).map_err(|err| format!("couldn't create staging folder: {err}"))?;
-	let canonical_dest = std::fs::canonicalize(dest).map_err(|err| format!("couldn't resolve staging folder: {err}"))?;
+	let canonical_dest = gs_base::fsx::try_real_path(dest).map_err(|err| format!("couldn't resolve staging folder: {err}"))?;
 	let decoder = GzDecoder::new(Cursor::new(bytes));
 	let mut archive = Archive::new(decoder);
 	let mut unpacked = Vec::new();
@@ -63,7 +63,7 @@ pub(crate) fn unpack_tar_gz(bytes: &[u8], dest: &Path, strip_top: bool) -> Resul
 			if meta.file_type().is_symlink() {
 				return Err(format!("refused hard link to symlink in update archive: {}", link_rel.display()));
 			}
-			let canonical_source = std::fs::canonicalize(&link_source).map_err(|err| format!("couldn't verify hard link target {}: {err}", link_rel.display()))?;
+			let canonical_source = gs_base::fsx::try_real_path(&link_source).map_err(|err| format!("couldn't verify hard link target {}: {err}", link_rel.display()))?;
 			if !canonical_source.starts_with(&canonical_dest) {
 				return Err(format!("refused escaping hard link target in update archive: {}", link.display()));
 			}
@@ -83,7 +83,7 @@ pub(crate) fn unpack_tar_gz(bytes: &[u8], dest: &Path, strip_top: bool) -> Resul
 fn ensure_safe_parent(target: &Path, canonical_dest: &Path) -> Result<(), String> {
 	if let Some(parent) = target.parent() {
 		std::fs::create_dir_all(parent).map_err(|err| format!("couldn't create parent folder: {err}"))?;
-		let canonical_parent = std::fs::canonicalize(parent).map_err(|err| format!("couldn't verify parent folder: {err}"))?;
+		let canonical_parent = gs_base::fsx::try_real_path(parent).map_err(|err| format!("couldn't verify parent folder: {err}"))?;
 		if !canonical_parent.starts_with(canonical_dest) {
 			return Err(format!("refused path escaping staging folder: {}", target.display()));
 		}

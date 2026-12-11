@@ -12,6 +12,8 @@ All Rust lives in `crates/`, a Cargo workspace (`Cargo.toml` at repo root, toolc
 | `base` (gs-base) | JS-compatible text, numbers, dates, regex, sorting, ids, hashes, app clock, paths, events, locks, the data folder's lock, atomic writes, the environment of started programs |
 | `core` (gs-core) | pure logic: `contracts`, `records`, `messages`, `session`, `graph`, `spaces`, `study`, `vault`, `mocks` |
 | `shell-rpc` (gs-shell-rpc) | `ShellLink`, the typed in-process channel through which the services ask the app's hidden web view to run a demo or draw an SVG, show notifications, or update the macOS menu bar |
+| `runtime` | the learner's Claude Code and Codex as child processes: environment and login-shell PATH, process groups and job objects, `codex app-server`'s JSON-RPC (in godspeed's own Codex settings folder, with its own ChatGPT sign-in), the bundled Claude helper's JSON lines, one event stream for both, the setup card's checks, signing in from godspeed, updating the agent the way it was installed, the model lists; knows nothing about lessons |
+| `engine` | a lesson's turn and a background job on the learner's agent: the session, godspeed's tools, the record |
 | `store` (gs-store) | every data file, read and written byte for byte as earlier versions did |
 | `media` | image re-encoding, SVG to PNG, PNG fixes |
 | `pdf` | pdfium on one thread: text, shape, search, page images |
@@ -19,8 +21,6 @@ All Rust lives in `crates/`, a Cargo workspace (`Cargo.toml` at repo root, toolc
 | `search` | embedding model (ort), MiniSearch BM25+, fusion, index tables |
 | `web` | web page to markdown, PDF downloads, plugin zips, godspeed's plugin list from GitHub |
 | `transcribe` | recordings to captions with brew's ffmpeg and whisper |
-| `runtime` | the learner's Claude Code and Codex as child processes: environment and login-shell PATH, process groups and job objects, `codex app-server`'s JSON-RPC (in godspeed's own Codex settings folder, with its own ChatGPT sign-in), the bundled Claude helper's JSON lines, one event stream for both, the setup card's checks, signing in from godspeed, updating the agent the way it was installed, the model lists; knows nothing about lessons |
-| `engine` | a lesson's turn and a background job on the learner's agent: the session, godspeed's tools, the record |
 | `agent` | prompts, lesson tools, file tools, background jobs, extraction |
 | `services` | `App` (all the services' state) and the services |
 | `app` (gs-app, binary `godspeed-app`) | godspeed's screens drawn natively with gpui. It starts the services in its own process on a tokio runtime and calls them directly, so no web server starts and no port opens. It holds the data folder's lock ([One app per data folder](#one-app-per-data-folder)). It starts on `LH_DATA_DIR` when set; installed, on the OS application data folder the Tauri app used (on the Mac `~/Library/Application Support/godspeed/data`); else on `data` in the folder it starts in. Installed and shown, it first copies a data folder an older app wrote to `data-backup-<version>` beside it, once, and writes `shell.pid` there for Electron 0.5.51 (`crates/app/src/older_apps.rs`). `--self-test` and `--measure` open its window hidden. Installed and opened outside a terminal (on Windows, any release, which has no console), it sends its stderr (prints, panics with their backtrace, the C++ runtime's abort line) to `logs/main.log` beside the data folder, on the Mac `~/Library/Application Support/godspeed/logs/main.log`, once it holds the folder; a start that finds the file over 5 MiB moves it to `main.old.log` first. A Windows release prints only to a caller that pipes its output, so `--self-test` or `--measure` typed in a terminal there shows nothing. |
@@ -64,6 +64,7 @@ Use `gs_base::re::Re::new(pattern, flags)` with the pattern as the screens' JS w
 - A data file the app rewrites is read with `fsx::read_json_or_set_aside`: one that is not valid JSON is kept as `<name>.corrupt-<ms>`, so the next save cannot replace it. `fsx::read_json` is only for a file the app does not rewrite (a plugin's `manifest.json`) or a read that must not rename (`list_mocks_unlocked`). Other unreadable records go aside with `fsx::set_aside_corrupt`.
 - Error texts the learner or the agent sees come from `fsx::node_error_message`, which spells libuv's messages as Node did (`ENOENT: no such file or directory, open '<path>'`).
 - A file the app made and no longer needs (a failed write's temp file, a cache entry, a finished run's folder) goes with `fsx::remove_leftover`, which logs a failure with the caller's place. Any other delete returns its error or logs it.
+- Resolve real paths and folder containment through `fsx::real_path`, `fsx::try_real_path`, `fsx::real_path_async`, and `fsx::is_path_inside_folder` (which drop Windows' `\\?\` long-path prefix), never raw `canonicalize`.
 - Directory and file order must not depend on the file system. Sort explicitly.
 
 ### No globals
@@ -95,7 +96,7 @@ Where output must equal the original TypeScript's (formatting, ranking, merging,
 ## What every module can use
 
 - `gs_json`: `Json`, `Obj`, `json!`, `parse`, `stringify`, `stringify_pretty`, `js_number`, `quote`, `lone`.
-- `gs_base`: `base64`, `clock`, `config` (`Paths`, `GraphFiles`, `resolve`, `VERSION`), `data_lock`, `events` (`Events`, `EventKind`), `fsx`, `hash`, `ids`, `locale`, `locks`, `num`, `posix`, `re`, `regexp`, `tasks`, `text`, `time`.
+- `gs_base`: `base64`, `child_env`, `clock`, `config` (`Paths`, `GraphFiles`, `resolve`, `VERSION`), `data_lock`, `events` (`Events`, `EventKind`), `fsx`, `hash`, `ids`, `locale`, `locks`, `num`, `posix`, `re`, `regexp`, `tasks`, `text`, `time`.
 - `gs_core`: `contracts::{chat, space, graph}` (ids, versions, guards, space icons, deadline sort, scope parsing) and the pure logic above them.
 - `gs_store`: `Stores::new` with every store's constructor.
 - `gs_services`: `App::new(paths, shell)`.

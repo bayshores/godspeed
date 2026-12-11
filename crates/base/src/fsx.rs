@@ -1,8 +1,9 @@
 //! File helpers with Node's behavior: text read as UTF-8, writes by temp file + rename, broken
 //! JSON set aside beside the original, and fs error texts matching Node's wording.
 
+use std::ffi::OsString;
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use gs_json::{Json, parse, stringify_pretty};
 
@@ -67,6 +68,84 @@ pub fn without_long_prefix(path: PathBuf) -> PathBuf {
 		if rest.as_bytes().get(1) == Some(&b':') { Some(rest.to_owned()) } else { rest.strip_prefix("UNC\\").map(|share| format!(r"\\{share}")) }
 	});
 	plain.map_or(path, PathBuf::from)
+}
+
+/// `fs.realpathSync`: links resolved, without Windows' `\\?\` long-path prefix.
+pub fn try_real_path(path: &Path) -> io::Result<PathBuf> {
+	std::fs::canonicalize(path).map(without_long_prefix)
+}
+
+/// Links resolved, without Windows' `\\?\` long-path prefix; None when `path` cannot be resolved.
+pub fn real_path(path: &Path) -> Option<PathBuf> {
+	try_real_path(path).ok()
+}
+
+/// Async version of `real_path`, for callers that should not block a Tokio worker (such as a
+/// paused cloud-synced folder).
+pub async fn real_path_async(path: &Path) -> Option<PathBuf> {
+	tokio::fs::canonicalize(path).await.ok().map(without_long_prefix)
+}
+
+/// True when `raw` resolves strictly inside `folder` (or to `folder` itself when `allow_root` is
+/// true). Rejects `..`, tilde paths, dangling symlinks, and symlinks pointing outside `folder`.
+pub fn is_path_inside_folder(raw: &str, folder: &Path, allow_root: bool) -> bool {
+	if raw.is_empty() || raw.contains('\0') || raw.starts_with('~') {
+		return false;
+	}
+	if raw.split(['/', '\\']).any(|seg| seg == "..") {
+		return false;
+	}
+	let Some(root) = real_path(folder) else {
+		return false;
+	};
+	let path = Path::new(raw);
+	let mut candidate = if path.is_absolute() { PathBuf::new() } else { root.clone() };
+	for component in path.components() {
+		match component {
+			Component::ParentDir => return false,
+			Component::CurDir => {}
+			Component::Prefix(p) => {
+				if !path.is_absolute() {
+					return false;
+				}
+				candidate.push(p.as_os_str());
+			}
+			Component::RootDir => candidate.push(component.as_os_str()),
+			Component::Normal(part) => candidate.push(part),
+		}
+	}
+
+	let mut cur = candidate;
+	let mut tail: Vec<OsString> = Vec::new();
+	let real_ancestor = loop {
+		match std::fs::symlink_metadata(&cur) {
+			Ok(meta) => {
+				let Some(real) = real_path(&cur) else {
+					// Dangling symlink or unreadable path: never auto-allow.
+					return false;
+				};
+				if meta.file_type().is_symlink() && real != root && !real.starts_with(&root) {
+					return false;
+				}
+				break real;
+			}
+			Err(err) if err.kind() == io::ErrorKind::NotFound => {
+				let Some(name) = cur.file_name() else { return false };
+				tail.push(name.to_os_string());
+				let Some(parent) = cur.parent() else { return false };
+				cur = parent.to_path_buf();
+			}
+			Err(_) => return false,
+		}
+	};
+
+	if real_ancestor != root && !real_ancestor.starts_with(&root) {
+		return false;
+	}
+	if !allow_root && real_ancestor == root && tail.is_empty() {
+		return false;
+	}
+	true
 }
 
 /// `fs.mkdtempSync(path.join(tmp, prefix))`: a new folder `<prefix><6 random letters>`, owner only,
@@ -493,6 +572,46 @@ mod tests {
 		assert_eq!(plain(r"\\?\UNC\server\share\a"), r"\\server\share\a");
 		assert_eq!(plain(r"\\?\Volume{x}\a"), r"\\?\Volume{x}\a");
 		assert_eq!(plain("/a/b"), "/a/b");
+	}
+
+	#[tokio::test]
+	async fn real_path_and_folder_containment_resolve_links_and_block_escapes() {
+		let d = dir("inside");
+		let folder = d.join("work");
+		let outside = d.join("outside");
+		std::fs::create_dir_all(folder.join("sub")).unwrap();
+		std::fs::create_dir_all(&outside).unwrap();
+		write_text_atomic(&folder.join("sub/a.txt"), "ok").unwrap();
+		write_text_atomic(&outside.join("secret.txt"), "no").unwrap();
+
+		let root = try_real_path(&folder).unwrap();
+		assert_eq!(real_path(&folder), Some(root.clone()));
+		assert_eq!(real_path_async(&folder).await, Some(root.clone()));
+		assert!(try_real_path(&d.join("missing")).is_err());
+		assert_eq!(real_path(&d.join("missing")), None);
+		assert_eq!(real_path_async(&d.join("missing")).await, None);
+
+		assert!(is_path_inside_folder("sub/a.txt", &folder, false));
+		assert!(is_path_inside_folder("sub/new/file.txt", &folder, false));
+		assert!(is_path_inside_folder(&root.join("sub/a.txt").to_string_lossy(), &folder, false));
+		assert!(!is_path_inside_folder(".", &folder, false));
+		assert!(is_path_inside_folder(".", &folder, true));
+		assert!(!is_path_inside_folder("", &folder, true));
+		assert!(!is_path_inside_folder("../outside/secret.txt", &folder, true));
+		assert!(!is_path_inside_folder("~/secret.txt", &folder, true));
+		assert!(!is_path_inside_folder("sub/\0bad.txt", &folder, true));
+		assert!(!is_path_inside_folder(&outside.join("secret.txt").to_string_lossy(), &folder, true));
+
+		#[cfg(unix)]
+		{
+			std::os::unix::fs::symlink(folder.join("sub/a.txt"), folder.join("inner_link.txt")).unwrap();
+			std::os::unix::fs::symlink(&outside, folder.join("escape_dir")).unwrap();
+			std::os::unix::fs::symlink(outside.join("not_yet.txt"), folder.join("dangling.txt")).unwrap();
+			assert!(is_path_inside_folder("inner_link.txt", &folder, false));
+			assert!(!is_path_inside_folder("escape_dir/secret.txt", &folder, false));
+			assert!(!is_path_inside_folder("dangling.txt", &folder, false));
+		}
+		std::fs::remove_dir_all(d).unwrap();
 	}
 
 	#[test]

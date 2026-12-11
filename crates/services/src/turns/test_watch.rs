@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gs_base::events::EventKind;
+use gs_base::fsx::real_path;
 use gs_base::{clock, tasks};
 use gs_core::messages::native_messages::dangling_question_of;
 use gs_core::session::jobs::steer_delivered;
@@ -31,7 +32,6 @@ use super::turn_liveness::is_turn_running;
 use crate::App;
 use crate::app::agent_folder::working_folder;
 use crate::app::agents::runtime;
-use crate::app::inside_folder::real_path;
 use crate::app::teacher_name;
 use crate::jobs::{deliver_job_result, steer_waits};
 

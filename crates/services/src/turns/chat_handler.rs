@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
 use gs_base::events::EventKind;
+use gs_base::fsx::real_path;
 use gs_base::locks::LockKey;
 use gs_base::{ids, time};
 use gs_core::contracts::chat::{ChatKind, TALK_CHAT_ID, extracts_facts};
@@ -54,7 +55,6 @@ use crate::app::settings_record::agent_use_own_tools;
 use crate::app::agent_actions::record_answer;
 use crate::app::agent_folder::{chat_effort, chat_model, start_model, working_folder};
 use crate::app::agents;
-use crate::app::inside_folder::real_path;
 use crate::app::today_note::today_note_for;
 use crate::graph::progress::lesson_ended;
 use crate::spaces::citations::{check_cites, mark_notes};

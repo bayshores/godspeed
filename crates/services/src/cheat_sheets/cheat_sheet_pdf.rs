@@ -5,12 +5,11 @@
 use std::path::{Path, PathBuf};
 
 use gs_agent::subagents::cheat_sheet_writer::TakenPdf;
-use gs_base::fsx::node_error_message;
+use gs_base::fsx::{node_error_message, real_path};
 use gs_core::study::cheat_sheet::pdf_problem;
 use gs_json::{Json, json};
 
 use crate::App;
-use crate::app::inside_folder::real_path;
 
 /// The real path of `pdf_path` (relative to `folder`), when it is inside the folder.
 fn inside(folder: &Path, pdf_path: &str) -> Result<PathBuf, String> {

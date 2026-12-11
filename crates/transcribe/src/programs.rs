@@ -1,13 +1,10 @@
-//! Finding ffmpeg and whisper-cli (findProgram, WhisperMissingError in transcribe.ts).
+//! Finding ffmpeg and whisper-cli (WhisperMissingError in transcribe.ts).
 
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use gs_base::child_env::find_in;
 use gs_core::contracts::space::SPEECH_TOOL_INSTALL;
-
-/// Apps opened from the Dock don't inherit the shell's PATH, so the Homebrew prefixes are
-/// searched explicitly.
-pub const HOMEBREW_BIN_DIRS: [&str; 2] = ["/opt/homebrew/bin", "/usr/local/bin"];
 
 /// Shown on a file's badge when the programs are missing.
 #[derive(Debug, PartialEq)]
@@ -30,24 +27,6 @@ pub(crate) struct Tools {
 	pub ffmpeg: PathBuf,
 }
 
-/// The first executable named `name` on `path_env` or in the `extra` folders (the Homebrew
-/// prefixes in production; tests pass none) that `accept` takes.
-pub fn find_in(name: &str, path_env: Option<&str>, extra: &[&str], accept: &dyn Fn(&Path) -> bool) -> Option<PathBuf> {
-	let delimiter = if cfg!(windows) { ';' } else { ':' };
-	let exe = format!("{name}.exe");
-	let names: &[&str] = if cfg!(windows) { &[&exe, name] } else { &[name] };
-	let dirs = path_env.unwrap_or("").split(delimiter).filter(|dir| !dir.is_empty()).chain(extra.iter().copied());
-	for dir in dirs {
-		for n in names {
-			let candidate = join(dir, n);
-			if is_executable_file(&candidate) && accept(&candidate) {
-				return Some(candidate);
-			}
-		}
-	}
-	None
-}
-
 /// Both programs, or a WhisperMissingError naming what's missing.
 pub(crate) fn locate_tools(path_env: Option<&str>, extra: &[&str]) -> Result<Tools, WhisperMissingError> {
 	let any = |_: &Path| true;
@@ -59,56 +38,6 @@ pub(crate) fn locate_tools(path_env: Option<&str>, extra: &[&str]) -> Result<Too
 			missing: [whisper.is_none().then_some("whisper-cpp"), ffmpeg.is_none().then_some("ffmpeg")].into_iter().flatten().collect(),
 		}),
 	}
-}
-
-/// `fs.accessSync(p, X_OK)` then `statSync(p).isFile()`.
-fn is_executable_file(candidate: &Path) -> bool {
-	std::fs::metadata(candidate).is_ok_and(|meta| meta.is_file() && can_execute(&meta))
-}
-
-#[cfg(unix)]
-fn can_execute(meta: &std::fs::Metadata) -> bool {
-	std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o111 != 0
-}
-
-#[cfg(not(unix))]
-fn can_execute(_meta: &std::fs::Metadata) -> bool {
-	true
-}
-
-/// `path.join(dir, name)` on POSIX: slashes collapsed, `.` dropped, `..` resolved.
-#[cfg(unix)]
-fn join(dir: &str, name: &str) -> PathBuf {
-	let joined = format!("{dir}/{name}");
-	let absolute = joined.starts_with('/');
-	let mut parts: Vec<&str> = Vec::new();
-	for part in joined.split('/') {
-		match part {
-			"" | "." => {}
-			".." => match parts.last() {
-				Some(&last) if last != ".." => {
-					parts.pop();
-				}
-				_ if absolute => {}
-				_ => parts.push(".."),
-			},
-			other => parts.push(other),
-		}
-	}
-	let body = parts.join("/");
-	PathBuf::from(if absolute {
-		format!("/{body}")
-	} else if body.is_empty() {
-		".".to_owned()
-	} else {
-		body
-	})
-}
-
-/// `path.join(dir, name)` on Windows.
-#[cfg(windows)]
-fn join(dir: &str, name: &str) -> PathBuf {
-	Path::new(dir).join(name)
 }
 
 #[cfg(all(test, unix))]
@@ -133,64 +62,6 @@ mod tests {
 
 	fn as_path(dir: &Path) -> String {
 		dir.to_str().unwrap().to_owned()
-	}
-
-	#[test]
-	fn join_matches_path_join() {
-		assert_eq!(join("/a/b/", "x"), Path::new("/a/b/x"));
-		assert_eq!(join("/a//b/../c/./d", "x"), Path::new("/a/c/d/x"));
-		assert_eq!(join("/..", "x"), Path::new("/x"));
-		assert_eq!(join("rel", "x"), Path::new("rel/x"));
-		assert_eq!(join(".", "x"), Path::new("x"));
-		assert_eq!(join("../up", "x"), Path::new("../up/x"));
-		assert_eq!(join("a/../../up", "x"), Path::new("../up/x"));
-	}
-
-	#[test]
-	fn an_executable_file_on_path_is_found_and_the_first_dir_wins() {
-		let scratch = Scratch::new("programs");
-		let (first, second) = (dir(&scratch, "first"), dir(&scratch, "second"));
-		let exe = script(&first, "whisper-cli", 0o755);
-		script(&second, "whisper-cli", 0o755);
-		let path = format!("{}::{}", first.display(), second.display());
-		assert_eq!(find_in("whisper-cli", Some(&path), &[], &|_| true), Some(exe));
-		assert_eq!(find_in("definitely-not-a-program-xyz", Some(&path), &[], &|_| true), None);
-	}
-
-	#[test]
-	fn a_program_accept_turns_down_is_passed_over() {
-		let scratch = Scratch::new("programs");
-		let (first, second) = (dir(&scratch, "first"), dir(&scratch, "second"));
-		let stand_in = script(&first, "python3", 0o755);
-		let real = script(&second, "python3", 0o755);
-		let path = format!("{}:{}", first.display(), second.display());
-		assert_eq!(find_in("python3", Some(&path), &[], &|file| file != stand_in), Some(real));
-		assert_eq!(find_in("python3", Some(&path), &[], &|_| false), None);
-	}
-
-	#[test]
-	fn files_that_cannot_run_are_skipped() {
-		let scratch = Scratch::new("programs");
-		let (plain, folder, good) = (dir(&scratch, "plain"), dir(&scratch, "folder"), dir(&scratch, "good"));
-		script(&plain, "ffmpeg", 0o644);
-		std::fs::create_dir(folder.join("ffmpeg")).unwrap();
-		let exe = script(&good, "ffmpeg", 0o700);
-		let path = format!("{}:{}:{}", plain.display(), folder.display(), good.display());
-		assert_eq!(find_in("ffmpeg", Some(&path), &[], &|_| true), Some(exe));
-		assert_eq!(find_in("ffmpeg", Some(&format!("{}:{}", plain.display(), folder.display())), &[], &|_| true), None);
-	}
-
-	#[test]
-	fn a_symlink_to_an_executable_counts_and_the_extra_dirs_come_after_path() {
-		let scratch = Scratch::new("programs");
-		let (target, links, extra) = (dir(&scratch, "target"), dir(&scratch, "links"), dir(&scratch, "extra"));
-		let exe = script(&target, "real", 0o755);
-		std::os::unix::fs::symlink(&exe, links.join("ffmpeg")).unwrap();
-		script(&extra, "ffmpeg", 0o755);
-		let extra_dir = as_path(&extra);
-		assert_eq!(find_in("ffmpeg", Some(&as_path(&links)), &[&extra_dir], &|_| true), Some(links.join("ffmpeg")));
-		assert_eq!(find_in("ffmpeg", None, &[&extra_dir], &|_| true), Some(extra.join("ffmpeg")));
-		assert_eq!(find_in("ffmpeg", Some(""), &[], &|_| true), None);
 	}
 
 	#[test]

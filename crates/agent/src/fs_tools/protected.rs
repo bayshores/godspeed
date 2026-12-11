@@ -112,8 +112,8 @@ fn parts(path: &Path) -> Vec<String> {
 /// The path with symlinks settled. A part that does not exist yet stays as written, below the
 /// real form of the nearest folder that does.
 pub(crate) fn real_path(path: &Path) -> PathBuf {
-	if let Ok(real) = std::fs::canonicalize(path) {
-		return fsx::without_long_prefix(real);
+	if let Some(real) = fsx::real_path(path) {
+		return real;
 	}
 	let flat = resolve(path);
 	let mut missing = Vec::new();
@@ -121,8 +121,8 @@ pub(crate) fn real_path(path: &Path) -> PathBuf {
 	while let (Some(name), Some(parent)) = (folder.file_name(), folder.parent()) {
 		missing.push(name);
 		folder = parent;
-		if let Ok(real) = std::fs::canonicalize(folder) {
-			return missing.iter().rev().fold(fsx::without_long_prefix(real), |real, part| real.join(part));
+		if let Some(real) = fsx::real_path(folder) {
+			return missing.iter().rev().fold(real, |real, part| real.join(part));
 		}
 	}
 	flat

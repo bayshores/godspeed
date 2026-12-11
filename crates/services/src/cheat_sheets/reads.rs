@@ -1,7 +1,7 @@
 //! What the studio, the sheet beside a session and Show in Finder read.
 
 use gs_base::clock::now_ms;
-use gs_base::fsx::{node_error_message, write_atomic};
+use gs_base::fsx::{node_error_message, real_path, write_atomic};
 use gs_base::time::iso_now;
 use gs_core::spaces::today_note::local_day;
 use gs_core::study::cheat_sheet::{SPACE_SHEET_ID, new_cheat_sheet, sheet_cards, sheet_run_key};
@@ -15,7 +15,6 @@ use crate::outcome::{Outcome, refuse};
 use crate::App;
 use crate::app::agent_folder::cheat_sheets_dir;
 use crate::app::disk::make_dir;
-use crate::app::inside_folder::real_path;
 use crate::jobs::asks::{AskedOn, asks_on};
 
 /// The view the studio and the sheet beside a session show, after taking a newer PDF from the

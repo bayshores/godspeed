@@ -8,10 +8,9 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 
-use gs_base::child_env::{self, app_variable, login_shell};
+use gs_base::child_env::{self, HOMEBREW_BIN_DIRS, app_variable, find_in, hide_window, login_shell};
 use gs_base::{clock, tasks};
 use gs_core::spaces::agent_folder::FolderAgent;
-use gs_transcribe::programs::{HOMEBREW_BIN_DIRS, find_in};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 use tokio::sync::Mutex;
@@ -435,16 +434,6 @@ fn add_args(command: &mut Command, launch: &Launch) {
 fn add_args(command: &mut Command, launch: &Launch) {
 	command.args(&launch.args);
 }
-
-/// On Windows a console program started from a window app opens a console window of its own.
-#[cfg(windows)]
-pub fn hide_window(command: &mut Command) {
-	const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-	command.creation_flags(CREATE_NO_WINDOW);
-}
-
-#[cfg(not(windows))]
-pub fn hide_window(_command: &mut Command) {}
 
 /// A job configured to end every assigned process when its handle closes.
 #[cfg(windows)]

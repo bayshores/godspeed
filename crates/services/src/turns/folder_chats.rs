@@ -5,13 +5,13 @@
 
 use std::path::{Path, PathBuf};
 
+use gs_base::fsx::{is_path_inside_folder, real_path};
 use gs_core::session::approval_card::CHANGE_TOOLS;
 use gs_json::Json;
 use gs_runtime::Ask;
 
 use super::lessons::create_chat_in;
 use crate::App;
-use crate::app::inside_folder::{is_path_inside_folder, real_path};
 
 const NOT_A_FOLDER: &str = "That folder is not there.";
 

@@ -18,7 +18,7 @@ use crate::app::reading_pages::is_pdf;
 /// The ready space PDF at `path` (through any link to it) whose content is still the version it
 /// was read as, with that version's kept pages.
 pub(crate) async fn kept_pages_at(app: &App, path: &Path) -> Option<KeptPages> {
-	let wanted = tokio::fs::canonicalize(path).await.ok()?;
+	let wanted = gs_base::fsx::real_path_async(path).await?;
 	for record in app.stores.spaces.list_space_records() {
 		for file in record["files"].items() {
 			let fp = file["contentFp"].str_or_empty();
@@ -27,7 +27,7 @@ pub(crate) async fn kept_pages_at(app: &App, path: &Path) -> Option<KeptPages> {
 			}
 			let Some(abs) = space_file_path(app, &record, file) else { continue };
 			// Names first: only a same-named file is looked up on disk, which can hang on a paused Drive.
-			if Path::new(&abs).file_name() != wanted.file_name() || tokio::fs::canonicalize(&abs).await.ok().as_ref() != Some(&wanted) {
+			if Path::new(&abs).file_name() != wanted.file_name() || gs_base::fsx::real_path_async(Path::new(&abs)).await.as_ref() != Some(&wanted) {
 				continue;
 			}
 			if fingerprint_file(&wanted).await.ok().as_deref() != Some(fp) {

@@ -44,7 +44,7 @@ fn validate_entry_name(name: &str) -> SpaceOutcome<&str> {
 }
 
 fn canonical_root(root: &Path) -> SpaceOutcome<PathBuf> {
-	std::fs::canonicalize(root).map_err(|_| SpaceFailure { status: 404, code: "folder_not_found".to_owned(), error: "Can't find this space's linked folder".to_owned() })
+	fsx::real_path(root).ok_or_else(|| SpaceFailure { status: 404, code: "folder_not_found".to_owned(), error: "Can't find this space's linked folder".to_owned() })
 }
 
 /// Resolves an existing entry strictly inside `root` (never `root` itself, never outside via symlink).
@@ -55,7 +55,7 @@ pub(super) fn resolve_existing_inside(root: &Path, rel: &str) -> SpaceOutcome<Pa
 	for part in parts {
 		target.push(part);
 	}
-	let canon = std::fs::canonicalize(&target).map_err(|_| SpaceFailure { status: 404, code: "not_found".to_owned(), error: "No such file or folder".to_owned() })?;
+	let canon = fsx::real_path(&target).ok_or_else(|| SpaceFailure { status: 404, code: "not_found".to_owned(), error: "No such file or folder".to_owned() })?;
 	if !canon.starts_with(&canon_root) || canon == canon_root {
 		return fail(403, "outside_folder", "That path is outside this space's linked folder");
 	}
@@ -70,7 +70,7 @@ fn resolve_dir_inside(root: &Path, rel: &str) -> SpaceOutcome<PathBuf> {
 	for part in parts {
 		target.push(part);
 	}
-	let canon = std::fs::canonicalize(&target).map_err(|_| SpaceFailure { status: 404, code: "not_found".to_owned(), error: "No such folder".to_owned() })?;
+	let canon = fsx::real_path(&target).ok_or_else(|| SpaceFailure { status: 404, code: "not_found".to_owned(), error: "No such folder".to_owned() })?;
 	if !canon.starts_with(&canon_root) || !canon.is_dir() {
 		return fail(400, "not_a_folder", "Target is not a folder inside this space");
 	}

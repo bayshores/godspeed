@@ -10,14 +10,13 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
+use gs_base::child_env::{self, HOMEBREW_BIN_DIRS, find_in, hide_window};
 use gs_base::tasks::detach;
-use gs_base::{child_env, clock, fsx, ids, text};
+use gs_base::{clock, fsx, ids, text};
 use gs_core::mocks::mock::MockLanguage;
 use gs_core::mocks::mock_run::{RUN_SECONDS, read_run, run_file, runner_source};
 use gs_engine::turn::abort::Abort;
 use gs_json::{Json, json};
-use gs_runtime::process::hide_window;
-use gs_transcribe::programs::{HOMEBREW_BIN_DIRS, find_in};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::{Child, Command};
 
@@ -131,7 +130,7 @@ async fn stop_all(pid: u32, running: bool) {
 /// text names.
 fn make_run_dir(tmp: &Path) -> Result<PathBuf, String> {
 	let dir = fsx::make_temp_dir(tmp, "godspeed-run-")?;
-	std::fs::canonicalize(&dir).map(fsx::without_long_prefix).map_err(|err| fsx::node_error_message(&err, "realpath", &dir))
+	fsx::try_real_path(&dir).map_err(|err| fsx::node_error_message(&err, "realpath", &dir))
 }
 
 /// `pathToFileURL(dir).href`: what Node names a module file by.

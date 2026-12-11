@@ -22,9 +22,8 @@ pub(crate) fn printable(app: &gs_services::App, file: &Path) -> Result<Printable
 }
 
 fn printable_in(file: &Path, folder: &Path) -> Result<Printable, String> {
-	let real = |path: &Path| std::fs::canonicalize(path).map(gs_base::fsx::without_long_prefix);
-	let file = real(file).map_err(|_| "This file is no longer on this computer.".to_owned())?;
-	let inside = real(folder).is_ok_and(|folder| file.starts_with(folder));
+	let file = gs_base::fsx::real_path(file).ok_or_else(|| "This file is no longer on this computer.".to_owned())?;
+	let inside = gs_base::fsx::real_path(folder).is_some_and(|folder| file.starts_with(folder));
 	let is_pdf = file.is_file() && file.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"));
 	if inside && is_pdf { Ok(Printable(file)) } else { Err(REFUSED.to_owned()) }
 }

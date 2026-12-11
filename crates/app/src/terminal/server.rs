@@ -556,8 +556,8 @@ impl Terminal {
 /// The code in the file `name` of `folder`, for an answer given as a file. None when there is no
 /// such file inside the folder, or it is too large to be an answer.
 fn code_file(folder: &str, name: &str) -> Option<String> {
-	let folder = Path::new(folder).canonicalize().ok()?;
-	let file = folder.join(name).canonicalize().ok().filter(|file| file.starts_with(&folder))?;
+	let folder = gs_base::fsx::real_path(Path::new(folder))?;
+	let file = gs_base::fsx::real_path(&folder.join(name)).filter(|file| file.starts_with(&folder))?;
 	let size = std::fs::metadata(&file).ok().filter(std::fs::Metadata::is_file)?.len();
 	(size <= CODE_FILE_BYTES).then(|| std::fs::read_to_string(&file).ok()).flatten()
 }

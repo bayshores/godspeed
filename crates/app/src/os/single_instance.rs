@@ -201,7 +201,7 @@ fn socket_path_for(data_dir: &Path) -> PathBuf {
 	if direct.as_os_str().len() < 96 {
 		return direct;
 	}
-	let key = std::fs::canonicalize(data_dir).unwrap_or_else(|_| data_dir.to_path_buf());
+	let key = gs_base::fsx::real_path(data_dir).unwrap_or_else(|| data_dir.to_path_buf());
 	let digest = gs_base::hash::sha256_text(&key.to_string_lossy());
 	std::env::temp_dir().join(format!("gs-inst-{}.sock", &digest[..16]))
 }

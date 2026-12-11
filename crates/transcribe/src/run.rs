@@ -10,12 +10,13 @@ use std::ffi::OsString;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use gs_base::child_env::HOMEBREW_BIN_DIRS;
 use gs_base::config::Paths;
 use gs_base::{fsx, text};
 
 use crate::exec::run_program;
 use crate::model::ModelDownload;
-use crate::programs::{HOMEBREW_BIN_DIRS, WhisperMissingError, locate_tools};
+use crate::programs::{WhisperMissingError, locate_tools};
 
 #[derive(Debug, PartialEq)]
 pub enum TranscribeError {

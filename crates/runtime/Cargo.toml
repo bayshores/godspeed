@@ -14,7 +14,6 @@ fake = []
 gs-base.workspace = true
 gs-core.workspace = true
 gs-json.workspace = true
-gs-transcribe.workspace = true
 parking_lot.workspace = true
 tokio.workspace = true
 

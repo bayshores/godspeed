@@ -2,7 +2,7 @@
 //! folder or PDF in its default app, opening a note in Obsidian, and opening `http:`/`https:`
 //! links in the default browser. Nothing here can launch an executable or macOS package bundle.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 /// True when `ext` (lowercased) is a macOS package extension whose folder launches or installs
@@ -20,18 +20,6 @@ pub(crate) fn is_bundle_folder(folder: &Path) -> bool {
 		.extension()
 		.and_then(|ext| ext.to_str())
 		.is_some_and(|ext| is_package_extension(&ext.to_ascii_lowercase()))
-}
-
-/// Strips Windows' `\\?\` verbatim drive prefix so Explorer/Shell open calls accept canonicalized
-/// drive paths while preserving `\\?\UNC\...` network paths.
-pub(crate) fn strip_verbatim_drive(path: &Path) -> PathBuf {
-	let raw = path.to_string_lossy();
-	if let Some(stripped) = raw.strip_prefix(r"\\?\")
-		&& !stripped.starts_with("UNC\\")
-	{
-		return PathBuf::from(stripped);
-	}
-	path.to_path_buf()
 }
 
 /// Builds the `obsidian://open?path=...` URI with strict `%XX` encoding (`/` -> `%2F`, space -> `%20`).
@@ -73,13 +61,13 @@ pub(crate) fn open_path(target: &str) -> Result<(), String> {
 	if !Path::new(target).is_absolute() {
 		return Ok(());
 	}
-	let Ok(real) = std::fs::canonicalize(target) else {
+	let Some(real) = gs_base::fsx::real_path(Path::new(target)) else {
 		return Ok(());
 	};
 	if real.is_dir() && is_bundle_folder(&real) {
 		reveal_existing(&real)
 	} else if real.is_dir() || (real.is_file() && real.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"))) {
-		launch_target(&strip_verbatim_drive(&real))
+		launch_target(&real)
 	} else {
 		Ok(())
 	}
@@ -115,7 +103,7 @@ fn explorer_select_arg(path: &Path) -> Result<String, String> {
 }
 
 fn reveal_existing(path: &Path) -> Result<(), String> {
-	let clean = strip_verbatim_drive(path);
+	let clean = gs_base::fsx::without_long_prefix(path.to_path_buf());
 	#[cfg(target_os = "macos")]
 	let spawned = start(Command::new("open").arg("-R").arg(&clean));
 	#[cfg(target_os = "windows")]
@@ -186,13 +174,6 @@ mod tests {
 		for plain in ["/Users/me/CSE 21", "/Users/me/notes.app.d", "/Users/me/app", "/Users/me/Foo.app/Contents"] {
 			assert!(!is_bundle_folder(Path::new(plain)), "{plain}");
 		}
-	}
-
-	#[test]
-	fn strips_windows_verbatim_drive_prefix_only() {
-		assert_eq!(strip_verbatim_drive(Path::new(r"\\?\C:\Users\me\CSE 21")), PathBuf::from(r"C:\Users\me\CSE 21"));
-		assert_eq!(strip_verbatim_drive(Path::new(r"\\?\UNC\host\share")), PathBuf::from(r"\\?\UNC\host\share"));
-		assert_eq!(strip_verbatim_drive(Path::new("/Users/me/notes")), PathBuf::from("/Users/me/notes"));
 	}
 
 	#[test]

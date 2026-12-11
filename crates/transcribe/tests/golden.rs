@@ -6,8 +6,8 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
+use gs_base::child_env::find_in;
 use gs_json::{Json, parse};
-use gs_transcribe::programs::find_in;
 
 fn script(file: &Path, mode: u32) {
 	std::fs::create_dir_all(file.parent().unwrap()).unwrap();

@@ -53,7 +53,7 @@ pub(crate) fn transcript_path_of(app: &App, space_id: &str, file_id: &str) -> Op
 /// Canonicalizes a path when it exists on disk, falling back to lexical resolution so symlinks
 /// (such as shortcuts under the godspeed folder) match their underlying space file.
 fn normalized_path(path: &Path) -> PathBuf {
-	std::fs::canonicalize(path).map(fsx::without_long_prefix).unwrap_or_else(|_| resolve(path))
+	fsx::real_path(path).unwrap_or_else(|| resolve(path))
 }
 
 /// Matches `path` against each file's derived path in `record`, checking lexical paths first

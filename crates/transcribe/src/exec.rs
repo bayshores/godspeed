@@ -18,6 +18,7 @@ pub(crate) async fn run_program(program: &Path, args: &[OsString]) -> Result<(),
 	let failed = |detail: String| format!("{name} failed: {detail}");
 	let mut command = Command::new(program);
 	command.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+	child_env::hide_window(&mut command);
 	let mut child = child_env::start(&mut command).map_err(|err| failed(spawn_message(program, &err)))?;
 	let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
 	let overflow = Notify::new();
