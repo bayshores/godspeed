@@ -71,14 +71,8 @@ fn update(app: &App, chat_id: &str, change: impl FnOnce(&mut TurnWork) -> bool) 
 	}
 }
 
-/// Tells views a turn's desk work started.
-pub(super) fn notify_started(app: &App, chat_id: &str) {
-	lesson_work_changed(app, chat_id);
-	round_changed(app);
-}
-
-/// Tells views a turn's desk work ended.
-pub(super) fn notify_ended(app: &App, chat_id: &str) {
+/// Tells views a turn's desk work started or ended.
+pub(super) fn notify_turn_changed(app: &App, chat_id: &str) {
 	lesson_work_changed(app, chat_id);
 	round_changed(app);
 }

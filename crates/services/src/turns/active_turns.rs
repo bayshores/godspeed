@@ -105,7 +105,7 @@ pub fn begin_turn(app: &Arc<App>, chat_id: &str, cause: TurnCause) -> Option<Sta
 			ActiveTurn { phase: TurnPhase::Starting, aborted: false, work: TurnWork::new(cause), parked_dismissal: None },
 		);
 	}
-	turn_work::notify_started(app, chat_id);
+	turn_work::notify_turn_changed(app, chat_id);
 	Some(StartingTurn { app: Some(app.clone()), chat_id: chat_id.to_owned() })
 }
 
@@ -129,36 +129,42 @@ fn write_dismissal(app: &App, chat_id: &str, input: &DismissInput) -> Result<boo
 
 fn finish_turn_inner(app: &App, chat_id: &str, failure: Option<&str>, propagate_dismissal_error: bool) -> Result<(), String> {
 	let mut wrote_dismissal = false;
-	let ran = {
+	let (ran, cancelled) = {
 		let _chat_guard = app.locks.lock(LockKey::Chat(chat_id));
-		loop {
-			let parked = {
-				let mut inner = app.turns.active.inner.lock();
-				inner.turns.get_mut(chat_id).and_then(|turn| turn.parked_dismissal.take())
-			};
-			let Some(input) = parked else { break };
+		let parked = app.turns.active.inner.lock().turns.get_mut(chat_id).and_then(|turn| turn.parked_dismissal.take());
+		if let Some(input) = parked {
 			match write_dismissal(app, chat_id, &input) {
-				Ok(wrote) => wrote_dismissal |= wrote,
+				Ok(wrote) => wrote_dismissal = wrote,
 				Err(err) if propagate_dismissal_error => return Err(err),
 				Err(err) => eprintln!("[chat {chat_id}] parked dismissal failed: {err}"),
 			}
 		}
+		// Mark aborted and extract turn-owned approvals while still holding `LockKey::Chat` and
+		// before removing `chat_id` from `inner.turns`, so no newly starting turn's approvals can
+		// ever be cancelled by this turn's teardown.
+		let had_turn = app.turns.active.inner.lock().turns.get_mut(chat_id).is_some_and(|turn| {
+			turn.aborted = true;
+			true
+		});
+		let cancelled = had_turn.then(|| approvals::take_turn(app, chat_id));
 		let mut inner = app.turns.active.inner.lock();
 		if let Some(text) = failure {
 			inner.failures.insert(chat_id.to_owned(), text.to_owned());
 		}
-		inner.turns.remove(chat_id).is_some()
+		(inner.turns.remove(chat_id).is_some(), cancelled)
 	};
 	if wrote_dismissal {
 		app.events.emit(EventKind::RecordChanged, json!({ "chatId": chat_id }));
 	}
-	approvals::cancel_turn(app, chat_id);
+	if let Some(cancelled) = cancelled {
+		approvals::deliver_cancelled(app, chat_id, cancelled);
+	}
 	// Before the turn is told as settled: a /test typed on that word finds the folder let go.
 	test_watch::turn_ended(app, chat_id);
 	if ran {
 		app.turns.active.attachable.notify_waiters();
 		app.events.emit(EventKind::TurnSettled, json!({ "chatId": chat_id }));
-		turn_work::notify_ended(app, chat_id);
+		turn_work::notify_turn_changed(app, chat_id);
 	}
 	Ok(())
 }
@@ -483,5 +489,38 @@ mod tests {
 		assert!(approvals::answer_approval(&app, "chat_1", &job_id, true, None, None));
 		assert!(job_ask.await.allow);
 		drop(guard);
+	}
+
+	#[tokio::test]
+	async fn finishing_an_absent_turn_leaves_background_asks_and_later_turns_alone() {
+		let root = scratch_dir("active-turns-finish-scope");
+		let app = test_app(&root);
+
+		let bash = Ask::Tool { name: "Bash".to_owned(), input: json!({ "command": "ls" }) };
+		let guard = begin_turn(&app, "chat_1", TurnCause::Message).unwrap();
+		let turn_ask = approvals::approve_turn(&app, "chat_1".to_owned())(bash.clone());
+		let job_ask = approvals::approve_job(&app, "chat_1".to_owned())(bash.clone());
+		guard.mark_started();
+
+		// Finishing the active turn cancels its own ask while preserving the job ask; a second
+		// finish on the now-idle chat is a clean no-op.
+		finish_turn(&app, "chat_1").unwrap();
+		finish_turn(&app, "chat_1").unwrap();
+		assert!(!turn_ask.await.allow);
+		assert_eq!(approvals::cards_for(&app, "chat_1").len(), 1);
+
+		// A second turn starts and registers its own ask; a stale finish on an idle chat would
+		// not cancel it, and once the second turn is active its ask remains live until answered.
+		let next_guard = begin_turn(&app, "chat_1", TurnCause::Message).unwrap();
+		let next_ask = approvals::approve_turn(&app, "chat_1".to_owned())(bash);
+		assert_eq!(approvals::cards_for(&app, "chat_1").len(), 2);
+		let next_id = approvals::cards_for(&app, "chat_1")[1]["id"].str_or_empty().to_owned();
+		assert!(approvals::answer_approval(&app, "chat_1", &next_id, true, None, None));
+		assert!(next_ask.await.allow);
+
+		let job_id = approvals::cards_for(&app, "chat_1")[0]["id"].str_or_empty().to_owned();
+		assert!(approvals::answer_approval(&app, "chat_1", &job_id, true, None, None));
+		assert!(job_ask.await.allow);
+		drop(next_guard);
 	}
 }

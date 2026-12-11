@@ -72,8 +72,7 @@ pub struct TurnSpec {
 	pub update_flush_ms: i64,
 }
 
-/// The running turn: `subscribe` for a view, `abort` for the remote kill, `turn` for steers and
-/// answers to permission questions.
+/// The running turn: `subscribe` for a view, `abort` for the remote kill, `turn` for steers.
 #[derive(Clone)]
 pub struct TurnHandle(Arc<Turn>);
 

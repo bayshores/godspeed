@@ -96,9 +96,17 @@ fn approve_with_owner(app: &Arc<App>, chat_id: String, owner: Owner) -> Approve 
 		let Some(app) = weak.upgrade() else {
 			return Box::pin(async { DENY });
 		};
+		if owner == Owner::Turn && !accepts_turn_approvals(&app, &chat_id) {
+			return Box::pin(async { DENY });
+		}
 		let id = ids::uuid_hex("approval", 12);
 		let (tx, rx) = oneshot::channel();
 		let ticket = register(&app, &chat_id, owner, id, &ask_json(&ask), Reply::Permission(tx));
+		// Re-check after publishing so a concurrent Stop or finish either took our entry or marked aborted first.
+		if owner == Owner::Turn && !accepts_turn_approvals(&app, &chat_id) {
+			drop(ticket);
+			return Box::pin(async { DENY });
+		}
 		Box::pin(async move {
 			let _ticket = ticket;
 			rx.await.unwrap_or(DENY)
@@ -149,26 +157,31 @@ pub(crate) fn has_pending(app: &App, chat_id: &str) -> bool {
 	app.turns.approvals.waiting.lock().iter().any(|w| w.chat_id == chat_id)
 }
 
-/// Cancels every turn-owned approval (permission questions and Plan Cards) on `chat_id`, leaving
-/// independent background-job asks waiting.
-pub(crate) fn cancel_turn(app: &App, chat_id: &str) {
-	let cancelled: Vec<Waiting> = {
-		let mut waiting = app.turns.approvals.waiting.lock();
-		let mut taken = Vec::new();
-		let mut i = 0;
-		while i < waiting.len() {
-			if waiting[i].chat_id == chat_id && waiting[i].owner == Owner::Turn {
-				taken.push(waiting.remove(i));
-			} else {
-				i += 1;
-			}
+/// Extracted turn-owned approvals ready to be denied/cancelled once locks are released.
+pub(crate) struct CancelledTurnApprovals(Vec<Waiting>);
+
+/// Removes every turn-owned approval (permission questions and Plan Cards) on `chat_id`, leaving
+/// independent background-job asks waiting. Call `deliver_cancelled` after releasing outer locks.
+pub(crate) fn take_turn(app: &App, chat_id: &str) -> CancelledTurnApprovals {
+	let mut waiting = app.turns.approvals.waiting.lock();
+	let mut taken = Vec::new();
+	let mut i = 0;
+	while i < waiting.len() {
+		if waiting[i].chat_id == chat_id && waiting[i].owner == Owner::Turn {
+			taken.push(waiting.remove(i));
+		} else {
+			i += 1;
 		}
-		taken
-	};
-	if cancelled.is_empty() {
+	}
+	CancelledTurnApprovals(taken)
+}
+
+/// Sends denial/cancellation replies for approvals extracted by `take_turn` and notifies views.
+pub(crate) fn deliver_cancelled(app: &App, chat_id: &str, cancelled: CancelledTurnApprovals) {
+	if cancelled.0.is_empty() {
 		return;
 	}
-	for item in cancelled {
+	for item in cancelled.0 {
 		match item.reply {
 			Reply::Permission(tx) => {
 				let _ = tx.send(DENY);
@@ -179,6 +192,12 @@ pub(crate) fn cancel_turn(app: &App, chat_id: &str) {
 		}
 	}
 	lesson_work_changed(app, chat_id);
+}
+
+/// Cancels every turn-owned approval (permission questions and Plan Cards) on `chat_id`, leaving
+/// independent background-job asks waiting.
+pub(crate) fn cancel_turn(app: &App, chat_id: &str) {
+	deliver_cancelled(app, chat_id, take_turn(app, chat_id));
 }
 
 /// The learner's answer to a Plan Card or permission question on `chat_id` (whether from the
@@ -356,5 +375,51 @@ mod tests {
 		let id = cards_for(&app, "chat_1")[0]["id"].str_or_empty().to_owned();
 		assert!(answer_approval(&app, "chat_1", &id, false, Some("   ".to_owned()), None));
 		assert_eq!(cancel_task.await.unwrap(), PlanAnswer::Cancelled);
+	}
+
+	#[tokio::test]
+	async fn turn_permission_ask_denies_without_registering_when_idle_or_stopped() {
+		use gs_engine::turn::session_turn::{SessionTurn, SessionTurnSpec};
+		use gs_engine::turn::tool_host::ToolHost;
+		use gs_engine::turn::ui_stream::{TurnSpec, run_pi_turn};
+		use crate::turns::active_turns::abort_turn;
+
+		let root = scratch_dir("approvals-turn-gated");
+		let app = test_app(&root);
+		let mut events = app.events.subscribe();
+
+		// Idle chat: immediately denied, nothing registered, no LessonWork flash.
+		assert_eq!(approve_turn(&app, "chat_idle".to_owned())(bash("ls")).await, DENY);
+		assert!(!has_pending(&app, "chat_idle"));
+		assert!(events.try_recv().is_err(), "idle turn ask emits no LessonWork");
+
+		// Stopped turn: immediately denied without flashing LessonWork.
+		let guard = begin_turn(&app, "chat_stopped", TurnCause::Message).unwrap();
+		let turn = SessionTurn::new(SessionTurnSpec {
+			open: Box::new(|_| Box::pin(async { Err("unused".to_owned()) })),
+			host: ToolHost::new(Vec::new(), Default::default()),
+			check_text: Box::new(str::to_owned),
+			model: Json::Null,
+			used_tool_call_ids: Vec::new(),
+			refuse_asks: None,
+			allow_asks: None,
+			approve: None,
+		});
+		let handle = run_pi_turn(TurnSpec {
+			turn,
+			on_error: Box::new(str::to_owned),
+			on_settle_error: Box::new(|e| e.to_string()),
+			on_settle_failure: Box::new(|_, _| {}),
+			on_finish: Box::new(|_| Ok(())),
+			update_flush_ms: 100,
+		});
+		guard.attach_handle(handle, true);
+		assert!(abort_turn(&app, "chat_stopped"));
+		while events.try_recv().is_ok() {}
+
+		assert_eq!(approve_turn(&app, "chat_stopped".to_owned())(bash("ls")).await, DENY);
+		assert!(!has_pending(&app, "chat_stopped"));
+		assert!(events.try_recv().is_err(), "stopped turn ask emits no LessonWork");
+		drop(guard);
 	}
 }

@@ -418,16 +418,17 @@ struct Settle {
 }
 
 impl Settle {
-	/// Shared teardown for succeeded and failed settlement: atomically finishes the active turn
-	/// (applying any parked dismissal and recording `failure`), then reconciles learner steers
-	/// before job steers so a re-pumped wake turn never replays an already-persisted learner steer.
+	/// Shared teardown for succeeded and failed settlement: reconciles already-persisted learner
+	/// steers before releasing `ActiveTurns` (so a turn started on `TurnSettled` cannot replay
+	/// them), atomically finishes the active turn (applying any parked dismissal and recording
+	/// `failure`), then settles job steers.
 	fn complete(&self, app: &Arc<App>, persisted: &[Json], turn: Option<&Arc<SessionTurn>>, failure: Option<&str>) -> Result<(), String> {
 		let chat_id = self.chat_id.as_str();
+		reconcile_user_steers(app, chat_id, persisted);
 		match failure {
 			None => finish_turn(app, chat_id)?,
 			Some(text) => finish_turn_logged(app, chat_id, Some(text)),
 		}
-		reconcile_user_steers(app, chat_id, persisted);
 		settle_steers(app, chat_id, persisted, failure.is_some(), turn);
 		Ok(())
 	}
