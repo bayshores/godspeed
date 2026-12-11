@@ -90,7 +90,7 @@ fn appearance_holds_each_background_at_all_four_widths() {
 			assert!(breaches.is_empty(), "appearance {name} at {width}:\n{}", breaches.join("\n"));
 			let picture = matches!(background, Background::Picture(_));
 			assert_eq!(shows(&mut cx, window, ctl(PAGE, "bg-choose")), picture, "{name}: Choose another shows only for a picture");
-			assert_eq!(shows(&mut cx, window, ctl(PAGE, "bg-remove")), picture, "{name}: Remove picture shows only for a picture");
+			assert_eq!(shows(&mut cx, window, ctl(PAGE, "bg-remove")), picture, "{name}: Remove shows only for a picture");
 			assert_eq!(shows(&mut cx, window, ctl(PAGE, "plain-hue")), matches!(background, Background::Color(_)), "{name}: the strips show only for a plain color");
 			assert_eq!(shows(&mut cx, window, "txt:settings:bg-missing".into()), missing, "{name}: the missing sentence");
 			let fog = cx.update(|cx| matches!(cx.look().backdrop, Backdrop::Fog));
@@ -437,6 +437,65 @@ fn a_dark_layer_drag_that_loses_its_release_picks_its_stop() {
 		})
 	});
 	assert_eq!((draft, saved), (None, Some(shown)), "the drag ended without picking the {shown} it showed");
+}
+
+/// A drag goes on when the pointer leaves the control: the dark layer's slider and a color strip
+/// both follow a pointer far under them, and pick where it is let go.
+#[test]
+fn a_drag_follows_the_pointer_off_the_control() {
+	use gpui_kit::{MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, point};
+
+	let now = clock::now_ms();
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), move |_| views::with_data(now), Place::Settings);
+	prepare_settings(&mut cx, window, &frame);
+	show(&mut cx, window, &frame, &Background::Color(PLAIN), false);
+	let page = cx.update(|cx| frame.read(cx).settings().clone());
+	let drafts = |cx: &mut HeadlessAppContext| cx.update(|cx| (page.read(cx).look.dark_draft, page.read(cx).look.plain_draft));
+	for (what, id) in [("the dark layer's slider", reg("settings:dark-layer-slider")), ("the Hue strip", ctl(PAGE, "plain-hue"))] {
+		let track = cx.update_window(window, |_, window, _| window.find(id).bounds()).unwrap();
+		let on = point(track.left() + track.size.width * 0.3, track.center().y);
+		let off = |share: f32| point(track.left() + track.size.width * share, track.bottom() + px(160.));
+		cx.update_window(window, |_, window, cx| window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: on, click_count: 1, ..Default::default() }), cx)).unwrap();
+		settle(&mut cx, window);
+		let mut seen = Vec::new();
+		for share in [0.6, 0.9] {
+			cx.update_window(window, |_, window, cx| window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position: off(share), pressed_button: Some(MouseButton::Left), ..Default::default() }), cx)).unwrap();
+			settle(&mut cx, window);
+			seen.push(drafts(&mut cx));
+		}
+		assert!(seen[0] != (None, None) && seen[0] != seen[1], "{what} did not follow the pointer under it: {seen:?}");
+		cx.update_window(window, |_, window, cx| window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: off(0.9), click_count: 1, ..Default::default() }), cx)).unwrap();
+		settle(&mut cx, window);
+		cx.update_window(window, |_, window, cx| window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position: off(0.1), ..Default::default() }), cx)).unwrap();
+		settle(&mut cx, window);
+		assert_eq!(drafts(&mut cx), (None, None), "{what} kept dragging after the button was let go");
+	}
+}
+
+/// Text size resizes the whole app, so a drag only moves the knob and its number: the app takes
+/// the size when the knob is let go.
+#[test]
+fn text_size_takes_the_app_when_the_knob_is_let_go() {
+	use gpui_kit::{MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, point};
+
+	let now = clock::now_ms();
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(1400.)), move |_| views::with_data(now), Place::Settings);
+	prepare_settings(&mut cx, window, &frame);
+	show(&mut cx, window, &frame, &Background::Fog, false);
+	let size_now = |cx: &mut HeadlessAppContext| cx.update(|cx| frame.read(cx).view_state().text_size);
+	let before = size_now(&mut cx);
+	let track = cx.update_window(window, |_, window, _| window.find(reg("settings:text-size-slider")).bounds()).unwrap();
+	let along = |share: f32| point(track.left() + track.size.width * share, track.center().y);
+	cx.update_window(window, |_, window, cx| window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: along(0.5), click_count: 1, ..Default::default() }), cx)).unwrap();
+	settle(&mut cx, window);
+	cx.update_window(window, |_, window, cx| window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position: along(0.9), pressed_button: Some(MouseButton::Left), ..Default::default() }), cx)).unwrap();
+	settle(&mut cx, window);
+	let page = cx.update(|cx| frame.read(cx).settings().clone());
+	assert_eq!(size_now(&mut cx), before, "the app was resized in the middle of the drag");
+	assert!(cx.update(|cx| page.read(cx).size_draft).is_some(), "the knob did not follow the pointer");
+	cx.update_window(window, |_, window, cx| window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: along(0.9), click_count: 1, ..Default::default() }), cx)).unwrap();
+	settle(&mut cx, window);
+	assert!(size_now(&mut cx) > before, "the app did not take the size when the knob was let go");
 }
 
 /// The window on real services over a scratch data folder, kept until the `Scratch` goes.

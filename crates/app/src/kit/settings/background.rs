@@ -139,7 +139,7 @@ fn picture_keys(page: &Entity<SettingsPage>, problem: Option<SharedString>, choo
 		.justify_end()
 		.gap(px(8.))
 		.child(keys::plain(PAGE, "bg-choose", "Choose another", cx).disabled(choosing).on_click(move |_, window, cx| choose.update(cx, |p, cx| p.choose_picture(window, cx))))
-		.child(keys::plain(PAGE, "bg-remove", "Remove picture", cx).disabled(choosing).on_click(move |_, _, cx| remove.update(cx, SettingsPage::remove_picture)));
+		.child(keys::plain(PAGE, "bg-remove", "Remove", cx).disabled(choosing).on_click(move |_, _, cx| remove.update(cx, SettingsPage::remove_picture)));
 	v_flex().w_full().gap(px(12.)).children(problem).child(keys).into_any_element()
 }
 
