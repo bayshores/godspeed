@@ -7,13 +7,13 @@ use std::rc::Rc;
 use gpui_kit::base::Selectable as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, TestSupportExt as _, Window, div, px};
 
 use super::corner_room;
-use crate::derive::settings_agent::{SETTINGS_TWO_COL_MIN, TeachingAreaMeta, area_edited, saved_day_label, teaching_areas, tool_switch_label};
+use crate::derive::settings_agent::{SETTINGS_TWO_COL_MIN, TeachingAreaMeta, area_edited, teaching_areas, tool_switch_label};
 use crate::kit::choice::{ChoiceOption, segmented, switch};
 use crate::kit::error_line::error_line;
-use crate::kit::chips::{self, item_chip, remove_key};
+use crate::kit::chips::{self, item_chip, remove_key, saved_by};
 use crate::kit::field::field;
 use crate::kit::settings::settings_row;
 use crate::kit::keys::{self, Key, KeyKind};
@@ -327,17 +327,15 @@ fn draw_rules_block(page: &Entity<SettingsTeachingPage>, area_id: &'static str, 
 			let rule_for_edit = rule.clone();
 			let rule_for_rm = rule.clone();
 			// "Saved by" names who saved it; its day is on hover.
-			let saved = saved_at.map(|iso| {
-				let day = SharedString::from(saved_day_label(iso));
-				let words = Words::new(format!("Saved by {}", view.teacher_name), Role::Ui, cx.look().tokens.text.two).named(PAGE, &format!("rule-saved-{i}"));
-				div().id(ctl(PAGE, &format!("rule-saved-tip-{i}"))).flex_none().child(words).tooltip(move |window, cx| crate::kit::words::tip(day.clone(), window, cx))
-			});
+			let saved = saved_at.map(|iso| saved_by(PAGE, &format!("rule-saved-{i}"), &format!("rule-saved-tip-{i}"), &view.teacher_name, iso, cx.look().tokens.text.two));
 			let tokens = &cx.look().tokens;
 			let rm_btn = remove_key(PAGE, &format!("rule-rm-{i}"), "Remove rule", tokens.text.two, cx)
 				.on_click(move |_, _, cx| remove_page.update(cx, |p, cx| p.remove_rule(area_id, &rule_for_rm, cx)));
 			let text_btn = Key::new(ctl(PAGE, &format!("rule-chip-{i}")), KeyKind::Row)
 				.list_row()
 				.held(px(chips::ABOVE))
+				// A key keeps its width; this one gives way so a long rule wraps beside who saved it and its ×.
+				.flex_initial()
 				.min_w_0()
 				.p(px(0.))
 				.child(Words::new(rule.clone(), Role::Ui, tokens.text.one).named(PAGE, &format!("rule-text-{i}")).wraps())

@@ -32,6 +32,8 @@ use crate::records::feed::tests::RUNTIME;
 use crate::records::progress::SpaceProgress;
 use crate::records::spaces::Space;
 
+const LONG_RULE: &str = "Briefly explain any math term (e.g. invariant, inductive step) in plain words the first time it comes up.";
+
 #[test]
 pub(super) fn space_dialogs_and_progress_completion_pass_at_all_four_widths() {
 	LazyLock::force(&RUNTIME);
@@ -114,10 +116,11 @@ fn check_add_and_edit_space_dialogs() {
 		description: "Undergraduate probability and statistical inference.".to_owned(),
 		signature: Some(SpaceSignatureDraft { kind: SignatureKind::Math, value: r"P(A\mid B) = \frac{P(B\mid A)P(A)}{P(B)}".to_owned() }),
 		icon: Some("sigma".to_owned()),
-		rules: vec!["Show every algebra step".to_owned(), "Keep hints concise".to_owned()],
+		// A rule as long as a learner really writes, so its "Saved by" and × are tried beside wrapped words.
+		rules: vec![LONG_RULE.to_owned(), "Keep hints concise".to_owned()],
 	};
 	let mut saved = HashMap::new();
-	saved.insert("Show every algebra step".to_owned(), "2026-11-25T10:00:00Z".to_owned());
+	saved.insert(LONG_RULE.to_owned(), "2026-11-25T10:00:00Z".to_owned());
 	cx.update_window(window, |_, window, cx| dialog.update(cx, |s, cx| s.seed_fixture(fields, saved, window, cx))).unwrap();
 	settle(&mut cx, window);
 	check_overlay(&mut cx, window, "reg:dialog:space-dialog", "Edit space dialog");

@@ -5,11 +5,10 @@
 use gpui_kit::base::Selectable as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, TestSupportExt as _, Window, px};
 
 use super::settings_teaching::PAGE;
-use crate::derive::settings_agent::saved_day_label;
-use crate::kit::chips::{item_chip, remove_key};
+use crate::kit::chips::{item_chip, remove_key, saved_by};
 use crate::kit::field::field;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::marks::square;
@@ -154,14 +153,8 @@ fn draw_space_group(page: &Entity<SettingsTeachingPage>, space: &SpaceRulesRecor
 			.map(|(i, rule)| {
 				let saved_at = view.saved_rule_times.get(&(space.space_id.clone(), rule.clone()));
 				let saved = saved_at.map(|iso| {
-					let day = SharedString::from(saved_day_label(iso));
-					let words = Words::new(format!("Saved by {}", view.teacher_name), Role::Ui, tokens.text.two)
-						.named(PAGE, &format!("space-rule-saved-{}-{i}", space.space_id));
-					div()
-						.id(ctl(PAGE, &format!("space-rule-saved-tip-{}-{i}", space.space_id)))
-						.flex_none()
-						.child(words)
-						.tooltip(move |window, cx| crate::kit::words::tip(day.clone(), window, cx))
+					let sid = &space.space_id;
+					saved_by(PAGE, &format!("space-rule-saved-{sid}-{i}"), &format!("space-rule-saved-tip-{sid}-{i}"), &view.teacher_name, iso, tokens.text.two)
 				});
 				let rm_page = page.clone();
 				let sp_id = space.space_id.clone();

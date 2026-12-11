@@ -11,7 +11,7 @@ use gpui_kit::{AnyElement, App, Entity, Focusable as _, SharedString, TestSuppor
 use gs_core::contracts::space::SPACE_ICONS;
 use gs_core::records::teaching_areas::RULES_MAX;
 
-use super::chips::{item_chip, remove_key};
+use super::chips::{item_chip, remove_key, saved_by};
 use super::choice::{ChoiceOption, segmented};
 use super::dialog::{self, Card, FootQuestion};
 use super::field::field;
@@ -20,7 +20,6 @@ use super::pixel;
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, Words, in_role};
 use super::{ctl, reg};
-use crate::derive::home::month_day;
 use crate::derive::space_dialog::SignatureKind;
 use crate::look::ActiveLook as _;
 use crate::motion::{self, Travel};
@@ -215,16 +214,7 @@ fn rules_field(dialog_entity: &Entity<SpaceDialogState>, teacher: &SharedString,
 		.iter()
 		.enumerate()
 		.map(|(at, rule)| {
-			let saved_by = saved_rules.get(rule).map(|iso| {
-				let day = iso.get(..10).map(month_day).filter(|d| !d.is_empty());
-				let label = Words::new(format!("Saved by {teacher}"), Role::Ui, bar.muted).named(PAGE, &format!("rule-saved-{at}"));
-				let mut wrap = div().id(ctl(PAGE, &format!("rule-saved-tip-{at}"))).flex_none().child(label);
-				if let Some(tip) = day {
-					let tip = SharedString::from(tip);
-					wrap = wrap.tooltip(move |window, cx| crate::kit::words::tip(tip.clone(), window, cx));
-				}
-				wrap
-			});
+			let saved = saved_rules.get(rule).map(|iso| saved_by(PAGE, &format!("rule-saved-{at}"), &format!("rule-saved-tip-{at}"), teacher, iso, bar.muted));
 			let rm_entity = dialog_entity.clone();
 			let rule_copy = rule.clone();
 			let mut rm = remove_key(PAGE, &format!("rule-rm-{at}"), "Remove rule", bar.muted, cx);
@@ -233,7 +223,7 @@ fn rules_field(dialog_entity: &Entity<SpaceDialogState>, teacher: &SharedString,
 			}
 			item_chip(bar.card)
 				.child(Words::new(rule.clone(), Role::Ui, bar.ink).named(PAGE, &format!("rule-{at}")).wraps())
-				.children(saved_by)
+				.children(saved)
 				.child(rm)
 				.into_any_element()
 		})

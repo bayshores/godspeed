@@ -353,6 +353,56 @@ pub(super) fn settings_agent_screens_pass_at_all_four_widths() {
 	}
 }
 
+/// A rule as long as a learner really writes keeps its "Saved by" words and its × inside the
+/// window and uncut, at every 65 points from 720 to 1500.
+#[test]
+fn long_saved_rules_stay_inside_their_rows_at_every_width() {
+	let long = [
+		"Keep teaching messages short: a few lines per step, no long tables or walls of text.",
+		"Briefly explain any math term (e.g. invariant, inductive step) in plain words the first time it comes up.",
+		"Lead with the direct answer or command; skip background, caveats and explanations unless asked.",
+	];
+	let (mut settings, segments, notes, search) = sample_teaching_fixture();
+	settings.agent_raw = json!({
+		"tools": { "research": true, "demo": true, "visual": true, "pdf": true, "explain": false },
+		"graphTools": { "enabled": true },
+		"rules": { "voice": long }
+	});
+	settings.saved_rule_times.insert(("voice".to_owned(), long[0].to_owned()), "2026-11-24T15:30:00Z".to_owned());
+	settings.saved_rule_times.insert(("voice".to_owned(), long[1].to_owned()), "2026-11-24T15:30:00Z".to_owned());
+	settings.space_rules[0].rules = long.iter().map(|r| (*r).to_owned()).collect();
+	settings.saved_rule_times.insert(("spc_sys".to_owned(), long[0].to_owned()), "2026-11-25T10:15:00Z".to_owned());
+	settings.saved_rule_times.insert(("spc_sys".to_owned(), long[1].to_owned()), "2026-11-25T10:15:00Z".to_owned());
+	let mut width = 720.;
+	while width <= 1500. {
+		let mut cx = headless::context();
+		let (window, harness) = headless::open(&mut cx, size(px(width), px(HEIGHT)), |window, cx| cx.new(|cx| SettingsHarness::new(None, window, cx)));
+		cx.update_window(window, |_, _, cx| {
+			harness.update(cx, |h, cx| {
+				h.tab = Tab::Teaching;
+				h.teaching.update(cx, |p, cx| p.set_fixture("voice", settings.clone(), segments.clone(), notes.clone(), search.clone(), cx));
+				cx.notify();
+			});
+		})
+		.unwrap();
+		check_harness_rules(&mut cx, window, "settings-teaching-long-rules", width);
+		if width == 850. {
+			headless::picture(&mut cx, window, "settings-teaching-long-rules-850");
+		}
+		cx.update_window(window, |_, _, cx| {
+			harness.update(cx, |h, cx| {
+				h.teaching.update(cx, |p, cx| {
+					p.select_item("space-rules", cx);
+					cx.notify();
+				});
+			});
+		})
+		.unwrap();
+		check_harness_rules(&mut cx, window, "settings-teaching-long-space-rules", width);
+		width += 65.;
+	}
+}
+
 fn check_teacher_and_compact(cx: &mut HeadlessAppContext, window: AnyWindowHandle, harness: &Entity<SettingsHarness>, width: f32) {
 	cx.update_window(window, |_, window, cx| {
 		harness.update(cx, |h, cx| {

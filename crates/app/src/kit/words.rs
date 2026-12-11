@@ -426,8 +426,9 @@ impl RenderOnce for Words {
 		let line = match self.fit {
 			Fit::Own => line.whitespace_nowrap().flex_none(),
 			Fit::Cut => line.whitespace_nowrap().min_w_0().max_w_full().overflow_hidden().text_ellipsis(),
-			Fit::Wraps => line.whitespace_normal().w_full(),
-			Fit::Clamped(lines) => line.whitespace_normal().w_full().line_clamp(lines).text_ellipsis(),
+			// Words that wrap give way in a row, so the parts beside them keep their room.
+			Fit::Wraps => line.whitespace_normal().w_full().min_w_0(),
+			Fit::Clamped(lines) => line.whitespace_normal().w_full().min_w_0().line_clamp(lines).text_ellipsis(),
 		};
 		let line = if italic { line.italic() } else { line };
 		let kind = if matches!(self.fit, Fit::Cut | Fit::Clamped(_)) { "cut" } else { "txt" };
