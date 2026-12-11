@@ -70,7 +70,7 @@ fn summary_card(view: &MockViewRecord, lesson_start: &LessonStartState, wide: bo
 	let solved = format!("{} of {} right", mock.solved_count, mock.questions.len());
 	let used = mock.minutes_used.map(|m| Words::new(used_line(m, mock.format_minutes), Role::Ui, tokens.text.two).named("mock", "used"));
 	let pauses = pause_line(mock.pause_count, mock.pause_seconds()).map(|line| Words::new(line, Role::Ui, tokens.text.two).named("mock", "pauses").wraps());
-	let err = lesson_start.error.as_ref().map(|msg| Words::new(msg.clone(), Role::Ui, tokens.status.wrong).named("mock", "go-over-error").wraps());
+	let err = lesson_start.error.as_ref().map(|msg| Words::new(msg.clone(), Role::Ui, tokens.error_ink()).named("mock", "go-over-error").wraps());
 	let score_block = Words::new(solved, Role::Ask, tokens.text.one).named("mock", "solved").wraps();
 	sheet(cx)
 		.id(reg("mock:summary"))
@@ -136,7 +136,7 @@ fn question_card(
 	let verdict_color = match verdict {
 		ResultVerdict::Right => tokens.status.right,
 		ResultVerdict::Blank => tokens.text.two,
-		ResultVerdict::Partly | ResultVerdict::Wrong => tokens.status.wrong,
+		ResultVerdict::Partly | ResultVerdict::Wrong => tokens.error_ink(),
 	};
 	let spent = answer
 		.filter(|a| a.seconds > 0.0)

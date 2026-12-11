@@ -30,7 +30,7 @@ const NOT_SENT: &str = "It didn't go through.";
 /// chat whose turn did not, and a chat or lesson whose desk waits for an answer.
 pub(super) fn needs_you(frame: &Entity<Frame>, teacher: &SharedString, model: &TeacherSheetModel, control: &PopupControl, cx: &App) -> Vec<(SharedString, AnyElement)> {
 	let tokens = &cx.look().tokens;
-	let (two, wrong) = (tokens.text.two, tokens.status.wrong);
+	let (two, wrong) = (tokens.text.two, tokens.error_ink());
 	let mut rows = Vec::new();
 	for (at, ask) in model.waiting.unsent.iter().enumerate() {
 		let (line, space) = (ask.line.clone(), ask.space_id.clone());
@@ -73,7 +73,7 @@ pub(super) fn running(frame: &Entity<Frame>, model: &TeacherSheetModel, control:
 	for blob in &model.feed.blobs {
 		rows.push((format!("blob:{}", blob.id).into(), job_row(frame, model, blob, control, window, cx)));
 	}
-	let (one, wrong) = (cx.look().tokens.text.one, cx.look().tokens.status.wrong);
+	let (one, wrong) = (cx.look().tokens.text.one, cx.look().tokens.error_ink());
 	for (at, failed) in model.feed.failed.iter().enumerate() {
 		rows.push((
 			format!("job-failed:{at}:{}", failed.title).into(),
@@ -209,7 +209,7 @@ fn asking_tile(thing: &str, (title, says, tone): (SharedString, SharedString, Hs
 /// a check while it runs.
 fn working_tile(frame: &Entity<Frame>, model: &TeacherSheetModel, (id, title): (&SharedString, &SharedString), control: &PopupControl, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let (one, wrong) = (tokens.text.one, tokens.status.wrong);
+	let (one, wrong) = (tokens.text.one, tokens.error_ink());
 	let stop = keys::plain(NAME, &format!("stop-{id}"), "Stop", cx);
 	let stop = if model.stopping_talks.contains(id) {
 		stop.disabled(true)
@@ -300,7 +300,7 @@ fn watched_tile(model: &TeacherSheetModel, window: &mut Window, cx: &mut App) ->
 /// open what it runs on.
 fn job_row(frame: &Entity<Frame>, model: &TeacherSheetModel, blob: &ActivityBlob, control: &PopupControl, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let (one, two, wrong, radius) = (tokens.text.one, tokens.text.two, tokens.status.wrong, tokens.radius.row);
+	let (one, two, wrong, radius) = (tokens.text.one, tokens.text.two, tokens.error_ink(), tokens.radius.row);
 	let open = model.open_blob.as_ref() == Some(&blob.id);
 	let run = run_key(&blob.id, blob.started_at);
 	let (pending, failed) = (model.abort_pending.contains(&run), model.abort_failed.contains(&run));

@@ -245,7 +245,7 @@ fn menu_row(host: &RowHost<'_>, (index, back, closes): (usize, bool, bool), item
 	let (word_color, muted, row_hover) = {
 		let tokens = &cx.look().tokens;
 		// Red words keep the panel's 4.5 at rest and on the lit row.
-		let ink = if item.danger { tokens.panel_ink(tokens.status.wrong, tokens.menu.fill, tokens.menu.row_hover) } else { tokens.bar.ink };
+		let ink = if item.danger { tokens.error_ink() } else { tokens.bar.ink };
 		(ink, tokens.text.two, tokens.menu.row_hover)
 	};
 	let square = item.square.map(|color_index| square(color_index, cx));

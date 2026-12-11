@@ -127,8 +127,8 @@ fn attach_key(page: &str, writing: &Entity<WritingBox>, cx: &App) -> Option<AnyE
 	Some(key.into_any_element())
 }
 
-/// A key of the writing row whose bright state uses `space_color` fill with dark `on_space` ink
-/// when in a space, or `KeyKind::Tile`'s neutral dark fill with `on_main` ink outside a space.
+/// A key of the writing row. Bright, it is the lit tile in a space (a solid fill reads as the lit
+/// tile on glass) and a plain tile outside one, its words full words either way.
 pub(crate) fn space_row_key(page: &str, key: RowKey, space_color: Option<usize>, window: &mut Window, cx: &mut App) -> AnyElement {
 	faded_key(page, key, false, space_color, window, cx)
 }
@@ -160,11 +160,8 @@ fn faded_key(page: &str, key: RowKey, small: bool, space_color: Option<usize>, w
 	let lit = window.with_element_namespace(id.clone(), |window| motion::to("bright", if bright { 1. } else { 0. }, focus_mv, Travel::Tone, window, cx)).clamp(0., 1.);
 	let tokens = &cx.look().tokens;
 	let tile = lit > 0.;
-	let (target_ink, custom_fill) = match space_color {
-		Some(idx) => (tokens.text.on_space, Some(tokens.spaces[idx % tokens.spaces.len()].fill)),
-		None => (tokens.text.on_main, None),
-	};
-	let ink = tokens.text.one.interpolate(&target_ink, lit);
+	let custom_fill = space_color.map(|idx| tokens.spaces[idx % tokens.spaces.len()].fill);
+	let ink = tokens.text.one.interpolate(&tokens.text.on_main, lit);
 	let role = if lit >= 0.5 { Role::MainKey } else { Role::Key };
 	let mut made = Key::new(id, KeyKind::Tile);
 	if tile

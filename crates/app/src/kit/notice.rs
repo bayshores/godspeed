@@ -128,7 +128,7 @@ impl NoticeStack {
 /// A notice's words: an error's red made only as light as the menu's glass needs for its floor, as a
 /// menu's danger row's, so it reads on every background, wash and dark layer.
 pub(crate) fn words_color(error: bool, tokens: &Tokens) -> Hsla {
-	if error { tokens.panel_ink(tokens.status.wrong, tokens.menu.fill, tokens.menu.row_hover) } else { tokens.bar.ink }
+	if error { tokens.error_ink() } else { tokens.bar.ink }
 }
 
 fn draw_entry(entry: &Entry, max_w: gpui_kit::Pixels, dismiss: &OnDismiss, window: &mut Window, cx: &mut App) -> AnyElement {

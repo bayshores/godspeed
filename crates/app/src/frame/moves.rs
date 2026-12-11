@@ -388,6 +388,13 @@ impl Frame {
 		);
 	}
 
+	/// Test helper: leaves `why` as the last lesson start's failure, as a start that failed does.
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn fail_lesson_start_fixture(&mut self, why: &str, cx: &mut Context<Self>) {
+		self.lesson_start.finish_err(why.to_owned().into());
+		cx.notify();
+	}
+
 	/// Navigates to a newly created chat on `LessonPage` and hands it its Turn 1 prompt and files.
 	pub(crate) fn open_started_chat(
 		&mut self,

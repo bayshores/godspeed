@@ -181,7 +181,7 @@ fn prepare_paused(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &
 	settle(cx, window);
 }
 
-fn prepare_results(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
+pub(super) fn prepare_results(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
 	set_mock_fixture(cx, frame, base_view(MockState::Graded), 0, Vec::new(), true);
 	settle(cx, window);
 }

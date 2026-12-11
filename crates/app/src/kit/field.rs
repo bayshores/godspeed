@@ -47,7 +47,7 @@ fn bar_error_pill(
 ) -> Option<AnyElement> {
 	let (wrong_ink, popup_fill, bar_h) = {
 		let t = &cx.look().tokens;
-		(t.status.wrong, t.menu.fill, t.size.bar_h)
+		(t.error_ink(), t.menu.fill, t.size.bar_h)
 	};
 	let (err_el, offset, opacity) = bar_field_error(spec.page, spec.thing, spec.error.clone(), wrong_ink, window, cx)?;
 	let pill_w = window

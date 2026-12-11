@@ -65,6 +65,12 @@ impl Tokens {
 		super::derive_theme::ensure_contrast(ink, &[fill, lifted], 4.5, self.page())
 	}
 
+	/// The red of an error's words on a panel, a sheet, a menu or a notice: made only as light as the
+	/// panel's 4.5 needs, at rest and under the pointer.
+	pub(crate) fn error_ink(&self) -> Hsla {
+		self.panel_ink(self.status.wrong, self.menu.fill, self.menu.row_hover)
+	}
+
 	/// The window's page at its lightest for this frame's tint, as seen: the floor contrast is
 	/// judged on.
 	pub(crate) fn page(&self) -> Hsla {
