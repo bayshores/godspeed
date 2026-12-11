@@ -11,14 +11,17 @@ use std::rc::Rc;
 
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, Pixels, ScrollHandle, SharedString, Size, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Bounds, ElementId, Pixels, ScrollHandle, SharedString, Size, TestSupportExt as _, Window, div, px};
 
 pub(crate) use self::panel::Panel;
 use crate::derive::space_page::{Layout, SpaceWords, layout, size_up};
 use crate::kit::glass::scaled_from_corner;
 use crate::kit::reg_fills;
 use crate::kit::writing_row::OnPress;
-use crate::motion::words::Layer;
+use crate::look::ActiveLook as _;
+use crate::look::moves::Move;
+use crate::motion::{self, Travel};
+use crate::motion::words::{Layer, Mixed};
 
 pub(crate) const PAGE: &str = "progress";
 /// A chevron at the end of a tile or a row.
@@ -54,6 +57,16 @@ pub(crate) struct WordKeys {
 	pub(crate) all_deadlines: (bool, OnPress),
 	/// Whether the teacher's note shows whole, and what folds or unfolds it.
 	pub(crate) whole_note: (bool, OnPress),
+}
+
+/// A value of the page named `name` on its way to `target`: it glides on a resting page, and on a
+/// tab switch it moves with the switch's words from the value each space's words had, so the room
+/// and the panel's parts are one move.
+pub(crate) fn with_the_words<T>(name: &str, target: f32, layers: &[Layer<T>], window: &mut Window, cx: &mut App) -> f32 {
+	let mv = if layers.len() > 1 { Move::NONE } else { cx.look().moves.glide };
+	let own = motion::to(format!("{PAGE}-{name}"), target, mv, Travel::Place, window, cx);
+	let mixed = window.use_keyed_state(ElementId::Name(format!("{PAGE}:{name}-mixed").into()), cx, |_, _| Mixed::default());
+	mixed.update(cx, |mixed, _| mixed.at(layers, own))
 }
 
 pub(crate) fn space_page(page: SpacePage<'_>, window: &mut Window, cx: &mut App) -> AnyElement {

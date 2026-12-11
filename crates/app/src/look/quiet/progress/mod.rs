@@ -26,7 +26,7 @@ use crate::kit::one_window::right_file::{RightFileData, right_file_view};
 use crate::kit::one_window::right_switcher::resolve_right_tab;
 use crate::kit::placeholder::{block, part};
 use crate::kit::{reg, reg_fills};
-use crate::kit::space_page::{OnDeadline, PAGE, Panel, SpacePage, WordKeys, space_page};
+use crate::kit::space_page::{OnDeadline, PAGE, Panel, SpacePage, WordKeys, space_page, with_the_words};
 use crate::kit::words::{Role, Words};
 use crate::kit::writing_row::OnPress;
 use crate::look::ActiveLook as _;
@@ -88,13 +88,13 @@ fn page_of(model: &ProgressModel, shown: &Shown, room: Room, window: &mut Window
 	let file = model.right_open.then(|| space_right_file_data(model, shown, false, None)).flatten().filter(|_| resolve_right_tab(model.right_tab, false, true) == RightTab::File);
 	let (width, height) = (f32::from(room.size.width), f32::from(room.size.height));
 	let beside = fits_beside(width, RIGHT_COL_W);
-	let corner = motion::to("progress-file-corner", f32::from(corner_room::height(cx)), cx.look().moves.glide, Travel::Place, window, cx);
+	let cards = f32::from(corner_room::height(cx));
 	let ((words, sliding), (pane, opening, closed), (cover, crossing), cover_keys, (stacked, traveling), measured, closing) = model.page.update(cx, |p, cx| {
 		let pane = p.motion.pane(file.is_some(), cx);
 		let cover = p.motion.cover(beside, cx);
 		let closing = p.motion.pane_closing();
 		let cover_keys = p.keep_file_cover(file.is_some() && !beside && !closing, window, cx);
-		let (_, page_w) = file_pane((width, height), RIGHT_COL_W, (pane.0, cover.0), corner);
+		let (_, page_w) = file_pane((width, height), RIGHT_COL_W, (pane.0, cover.0), cards);
 		let words = p.motion.words(&model.space.id, model.tab, shown.words.clone(), cx);
 		(words, pane, cover, cover_keys, p.motion.stacked(page_w, cx), p.motion.measured.clone(), closing)
 	});
@@ -105,6 +105,9 @@ fn page_of(model: &ProgressModel, shown: &Shown, room: Room, window: &mut Window
 		let frame = model.frame.clone();
 		cx.defer(move |cx| frame.update(cx, |f, cx| f.close_right_file(space, false, cx)));
 	}
+	// The room above the lasting corner cards glides on a resting page and moves with a tab switch's
+	// words, as the panel's parts do.
+	let corner = with_the_words("corner", cards, &words, window, cx);
 	let (at, page_w) = file_pane((width, height), RIGHT_COL_W, (pane, cover), corner);
 	// How the page shows under the open file: whole, under part of it (it takes no press), or under
 	// all of it at rest (laid out but not painted: no press, no Tab).

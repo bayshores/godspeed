@@ -140,11 +140,20 @@ pub(super) fn many_deadlines(now: i64) -> Snapshot {
 }
 
 /// The full feed with the linear algebra space holding the same record as the probability space,
-/// so both pages are long and have confidence bars, and with no teacher's card in the corner, so
-/// both pages rest in the same room.
-pub(super) fn two_full(now: i64) -> Snapshot {
+/// so both pages are long and have confidence bars. The teacher's card stands in the probability
+/// space's corner only, and no late deadline asks in either, so a switch changes the page's room.
+pub(super) fn two_full_one_card(now: i64) -> Snapshot {
 	let mut data = progress_full(now);
 	data.progress.insert(SPARSE.into(), Read::Ready(full(now)));
+	if let Read::Ready(lists) = &mut data.deadlines {
+		lists.overdue_asked = lists.open.iter().map(|deadline| deadline.id.clone()).collect();
+	}
+	data
+}
+
+/// The two full spaces with no teacher's card in the corner, so both pages rest in the same room.
+pub(super) fn two_full(now: i64) -> Snapshot {
+	let mut data = two_full_one_card(now);
 	if let Read::Ready(lists) = &mut data.deadlines {
 		lists.gaps.clear();
 	}

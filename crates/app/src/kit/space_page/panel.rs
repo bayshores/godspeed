@@ -10,7 +10,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::words::{Named, changing};
-use super::{CHEVRON, PAGE};
+use super::{CHEVRON, PAGE, with_the_words};
 use crate::derive::space_page::{Large, SpaceWords};
 use crate::kit::glass;
 use crate::kit::keys::{Key, KeyKind};
@@ -19,9 +19,8 @@ use crate::kit::words::{Role, Words};
 use crate::kit::writing_row::OnPress;
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
-use crate::look::moves::Move;
 use crate::motion::glide::glide_unless;
-use crate::motion::{self, Travel, inert};
+use crate::motion::inert;
 use crate::motion::words::Layer;
 
 const PAD: f32 = 7.;
@@ -51,9 +50,10 @@ pub(crate) struct Panel {
 /// frame as its parts and never turns back.
 pub(super) fn panel(panel: Panel, layers: Vec<Layer<Rc<SpaceWords>>>, window: &mut Window, cx: &mut App) -> (AnyElement, f32) {
 	let switching = layers.len() > 1;
-	let lesson_share = eased("lesson", share(&layers, panel.on_lesson.is_some(), has_lesson), switching, window, cx);
-	let quick_share = eased("quick-check", share(&layers, panel.quick_check.is_some(), has_due), switching, window, cx);
-	let chats_share = eased("chats", share(&layers, panel.on_chats.is_some(), has_chats), switching, window, cx);
+	let mut part = |name: &str, live: bool| with_the_words(name, if live { 1. } else { 0. }, &layers, window, cx);
+	let lesson_share = part("lesson-share", panel.on_lesson.is_some());
+	let quick_share = part("quick-check-share", panel.quick_check.is_some());
+	let chats_share = part("chats-share", panel.on_chats.is_some());
 	let shown = last_shown(&layers, window, cx);
 	let tokens = &cx.look().tokens;
 	let kind = if panel.lesson_quiet { KeyKind::Tile } else { KeyKind::Lesson };
@@ -100,18 +100,6 @@ fn row_h(cx: &App) -> f32 {
 	GAP + f32::from(cx.look().tokens.size.key)
 }
 
-/// How much of a part shows, 0 to 1: the share of the drawn layers' opacity in layers that have it,
-/// so a part every layer has stays whole however many switches overlap. The newest layer has it
-/// when `live`; a layer a switch replaces has it when its words do.
-fn share(layers: &[Layer<Rc<SpaceWords>>], live: bool, has: impl Fn(&SpaceWords) -> bool) -> f32 {
-	let Some((newest, leaving)) = layers.split_last() else { return 0. };
-	let all = newest.opacity + leaving.iter().map(|layer| layer.opacity).sum::<f32>();
-	let with = if live { newest.opacity } else { 0. } + leaving.iter().filter(|layer| has(&layer.words)).map(|layer| layer.opacity).sum::<f32>();
-	// The first frame of a change can draw every layer clear; the newest words decide then.
-	if all <= f32::EPSILON { return if live { 1. } else { 0. } }
-	(with / all).min(1.)
-}
-
 fn has_lesson(words: &SpaceWords) -> bool {
 	words.lesson.is_some()
 }
@@ -156,13 +144,6 @@ fn drawn_from(layers: &[Layer<Rc<SpaceWords>>], kept: Option<Rc<SpaceWords>>, ha
 		(false, Some(words), Some(newest)) => vec![Layer { words, ..newest.clone() }],
 		_ => layers.to_vec(),
 	}
-}
-
-/// A part's `share` as drawn: on a switch the layers' own, which move with the words; on a resting
-/// page a part that comes or goes glides, so the parts under it travel instead of jumping.
-fn eased(part: &str, share: f32, switching: bool, window: &mut Window, cx: &mut App) -> f32 {
-	let mv = if switching { Move::NONE } else { cx.look().moves.glide };
-	motion::to(format!("{PAGE}-{part}-share"), share, mv, Travel::Place, window, cx)
 }
 
 /// A part the live words no longer have, drawn from the newest layer that has it (see `drawn_from`),

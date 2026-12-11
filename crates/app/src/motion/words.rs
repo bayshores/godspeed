@@ -23,6 +23,39 @@ pub(crate) struct Layer<T> {
 	pub(crate) change: u32,
 }
 
+/// One value of a page over a change's layers, such as how far a part shows: the newest words give
+/// their own value, and words a change sent away keep the value they had on their last frame as the
+/// newest, mid-glide or not, so a change carries on from what was drawn. Values mixed over the same
+/// layers move as one.
+#[derive(Default)]
+pub(crate) struct Mixed {
+	/// The newest words' change, and their own value on the last frame.
+	newest: Option<(u32, f32)>,
+	/// The value each layer on its way out had as the newest, by its change.
+	kept: Vec<(u32, f32)>,
+}
+
+impl Mixed {
+	/// The value to draw: each layer's value weighted by how opaque it is, `own` the newest's.
+	pub(crate) fn at<T>(&mut self, layers: &[Layer<T>], own: f32) -> f32 {
+		let Some((newest, leaving)) = layers.split_last() else { return own };
+		if let Some(was) = self.newest.filter(|(change, _)| *change != newest.change) {
+			self.kept.push(was);
+		}
+		self.newest = Some((newest.change, own));
+		self.kept.retain(|(change, _)| leaving.iter().any(|layer| layer.change == *change));
+		let (mut all, mut sum) = (newest.opacity, newest.opacity * own);
+		for layer in leaving {
+			if let Some((_, value)) = self.kept.iter().find(|(change, _)| *change == layer.change) {
+				all += layer.opacity;
+				sum += layer.opacity * value;
+			}
+		}
+		// The first frame of a change can draw every layer clear; the newest words decide then.
+		if all <= f32::EPSILON { own } else { sum / all }
+	}
+}
+
 /// Words on their way out, from how they were drawn when a switch sent them.
 struct Leaving<T> {
 	words: T,
@@ -116,6 +149,47 @@ mod tests {
 		let mut change = WordsChange::settled("Math");
 		change.go("Spanish", 1., false, 0.);
 		change
+	}
+
+	fn layer(words: &'static str, opacity: f32, change: u32) -> Layer<&'static str> {
+		Layer { words, opacity, shift: 0., change }
+	}
+
+	fn near(value: f32, to: f32) -> bool {
+		(value - to).abs() < 1e-5
+	}
+
+	#[test]
+	fn a_change_carries_a_mixed_value_on_from_where_it_was_drawn() {
+		let mut mixed = Mixed::default();
+		assert!(near(mixed.at(&[layer("Math", 1., 0)], 0.5), 0.5));
+		// The change's first frame draws the value drawn last: the new words are still clear.
+		assert!(near(mixed.at(&[layer("Math", 1., 0), layer("Spanish", 0., 1)], 1.), 0.5));
+		assert!(near(mixed.at(&[layer("Math", 0.5, 0), layer("Spanish", 0.5, 1)], 1.), 0.75));
+		assert!(near(mixed.at(&[layer("Spanish", 1., 1)], 1.), 1.));
+	}
+
+	#[test]
+	fn a_second_change_keeps_each_layers_own_value() {
+		let mut mixed = Mixed::default();
+		mixed.at(&[layer("Math", 1., 0)], 0.);
+		mixed.at(&[layer("Math", 1., 0), layer("Spanish", 0., 1)], 1.);
+		assert!(near(mixed.at(&[layer("Math", 0.6, 0), layer("Spanish", 0.4, 1)], 1.), 0.4));
+		// Spanish leaves with its own value, 1, not the 0.4 drawn, so nothing jumps.
+		assert!(near(mixed.at(&[layer("Math", 0.6, 0), layer("Spanish", 0.4, 1), layer("Art", 0., 2)], 0.), 0.4));
+	}
+
+	#[test]
+	fn values_mixed_over_the_same_layers_move_as_one() {
+		let (mut room, mut part) = (Mixed::default(), Mixed::default());
+		room.at(&[layer("Math", 1., 0)], 160.);
+		part.at(&[layer("Math", 1., 0)], 0.);
+		for step in 0..=10u8 {
+			let e = f32::from(step) / 10.;
+			let layers = [layer("Math", 1. - e, 0), layer("Spanish", e, 1)];
+			let (room_at, part_at) = (room.at(&layers, 0.), part.at(&layers, 1.));
+			assert!(near((160. - room_at) / 160., part_at), "{e}: the room is {room_at} and the part {part_at}");
+		}
 	}
 
 	#[test]

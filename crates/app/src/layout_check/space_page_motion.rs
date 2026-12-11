@@ -12,7 +12,7 @@ use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, Bounds, ElementId, HeadlessAppContext, Pixels, px, size};
 use gs_base::clock;
 
-use super::progress_views::{FULL, ON_A_PATH, SPARSE, progress_full, two_full};
+use super::progress_views::{FULL, ON_A_PATH, SPARSE, progress_full, two_full, two_full_one_card};
 use super::reach::{region_bounds, sized_up};
 use super::{HEIGHT, check_frame_rules, frames_asked_at_rest, open_in, reach_tab, settle, tab_to};
 use crate::headless;
@@ -380,6 +380,105 @@ fn full_with_no_lesson(now: i64) -> Snapshot {
 	data
 }
 
+/// `tops` travel one way to `to` with no jump, as `moved_one_way` asks, or hold still where the
+/// change leaves the part where it was.
+fn one_way_or_still(what: &str, tops: &[f32], to: f32) {
+	if (to - tops[0]).abs() <= 1. {
+		assert!(tops.iter().all(|top| (top - to).abs() <= 1.), "{what} rests where it was, yet moved on the way: {tops:?}");
+	} else {
+		moved_one_way(what, tops, to);
+	}
+}
+
+/// The two full spaces with the teacher's card in the probability space's corner only, and Quick
+/// check on the linear algebra space only: a switch changes the page's room and a part under the
+/// "+" at once, which pull the "+" opposite ways.
+fn card_and_parts_differ(now: i64) -> Snapshot {
+	let mut data = two_full_one_card(now);
+	if let Some(Read::Ready(progress)) = data.progress.get_mut(FULL) {
+		progress.due_reviews = 0;
+	}
+	data
+}
+
+/// Test data for a switch, and what sets it apart.
+type SwitchData = (fn(i64) -> Snapshot, &'static str);
+
+/// The panel's top and the "+"'s top through a switch from `from` to `to`, side by side: at rest,
+/// frame by frame, and at rest again last. The teacher's card is in `from`'s corner or in `to`'s,
+/// never both.
+fn film_a_switch((data, parts): SwitchData, (from, to): (&str, &str)) -> (Vec<f32>, Vec<f32>) {
+	let what = format!("{parts}, {from} to {to}");
+	let (mut cx, window, _) = open_in(size(px(1440.), px(HEIGHT)), move |_| data(clock::now_ms()), Place::Space { id: from.into(), page: SpacePage::Progress });
+	settle(&mut cx, window);
+	let card = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| region_bounds(window, "reg:corner-cards").is_some()).unwrap();
+	let tops = |cx: &mut HeadlessAppContext| (f32::from(bounds(cx, window, reg("progress:panel")).top()), f32::from(bounds(cx, window, ctl("study", "attach")).top()));
+	let had_card = card(&mut cx);
+	let (mut panel, mut plus) = (Vec::new(), Vec::new());
+	for at in 0..27 {
+		if at == 1 {
+			switch_to(&mut cx, window, to);
+		}
+		if at == 26 {
+			settle(&mut cx, window);
+		} else if at > 0 {
+			next_frame(&mut cx, window);
+		}
+		let (panel_top, plus_top) = tops(&mut cx);
+		panel.push(panel_top);
+		plus.push(plus_top);
+	}
+	assert_eq!((had_card, card(&mut cx)), (from == FULL, to == FULL), "{what}: the teacher's card is not in the probability space's corner only");
+	(panel, plus)
+}
+
+/// Side by side, a switch between a space with the teacher's card and one without changes the
+/// room the panel centers in while the panel's parts change: the room and the parts are one move,
+/// so the panel and the "+" travel one way, never jumping, both ways, whether the parts differ or
+/// not.
+#[test]
+fn a_switch_to_or_from_a_space_with_the_teachers_card_moves_the_panel_one_way() {
+	let cases: [SwitchData; 2] = [(two_full_one_card, "the same parts"), (card_and_parts_differ, "other parts")];
+	for data in cases {
+		for way in [(FULL, SPARSE), (SPARSE, FULL)] {
+			let what = format!("{}, {} to {}", data.1, way.0, way.1);
+			let (panel, plus) = film_a_switch(data, way);
+			one_way_or_still(&format!("{what}: the panel"), &panel[..panel.len() - 1], panel[panel.len() - 1]);
+			one_way_or_still(&format!("{what}: the \"+\""), &plus[..plus.len() - 1], plus[plus.len() - 1]);
+		}
+	}
+}
+
+/// A tab switch while a part glides on a resting page carries the part on from where it was drawn:
+/// on the switch's first frame no part of the panel jumps.
+#[test]
+fn a_switch_while_a_part_glides_carries_it_on_from_where_it_was_drawn() {
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| two_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
+	settle(&mut cx, window);
+	let tops = |cx: &mut HeadlessAppContext| [ctl("study", "attach"), ctl("progress", "chats-and-files")].map(|id| f32::from(bounds(cx, window, id).top()));
+	let resting = tops(&mut cx);
+	let no_review_due = |data: &mut Snapshot| {
+		if let Some(Read::Ready(progress)) = data.progress.get_mut(FULL) {
+			progress.due_reviews = 0;
+		}
+	};
+	cx.update(|cx| frame.read(cx).feed().clone().update(cx, |feed, cx| feed.change(no_review_due, cx)));
+	next_frame(&mut cx, window);
+	let gliding = tops(&mut cx);
+	assert!(gliding.iter().zip(resting).any(|(now, was)| (now - was).abs() > 2.), "Quick check is not on its way out, so this check compares nothing: {resting:?} and {gliding:?}");
+	switch_to(&mut cx, window, SPARSE);
+	next_frame(&mut cx, window);
+	let first = tops(&mut cx);
+	next_frame(&mut cx, window);
+	let second = tops(&mut cx);
+	// The switch's clock starts at the press, so its first frame may move a little, but never more
+	// than the frame after it, as a jump would.
+	for part in 0..2 {
+		let (step, next) = ((first[part] - gliding[part]).abs(), (second[part] - first[part]).abs());
+		assert!(step <= next + 0.5, "the switch moved the panel's parts at once: {gliding:?}, then {first:?}, then {second:?}");
+	}
+}
+
 /// What the panel's key named `thing` lacks on this frame: being drawn, its words named `words`, or a
 /// name it is called aloud by. Nothing when it is drawn whole. Words are asked as laid out, not
 /// painted: a part's closing box clips them while it is thin.
@@ -486,6 +585,38 @@ fn under_992_new_chat_closes_the_open_file_before_it_focuses_the_composer() {
 		.unwrap();
 	let shown = focused(&mut cx, window);
 	assert!(in_composer && shown.as_ref().is_some_and(|path| path.contains(&reg("progress:panel"))), "⌘N did not leave the focus in the composer on the page: {shown:?}");
+}
+
+/// Study in the app's menu (what ⌘N does) from another page, with a file still open on the space's
+/// page, under 992 points wide: the page arrives with no part of the file in the window on any
+/// frame, the file closes, and the composer holds the focus.
+#[test]
+fn under_992_study_from_another_page_arrives_with_no_file_over_the_page() {
+	for away in [Place::Space { id: FULL.into(), page: SpacePage::Graph }, Place::Deadline("dl_mid".into())] {
+		let (mut cx, window, frame) = open_in(size(px(720.), px(900.)), |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
+		settle(&mut cx, window);
+		open_first_file(&mut cx, &frame);
+		settle(&mut cx, window);
+		cx.update(|cx| frame.update(cx, |f, cx| f.go(away.clone(), cx)));
+		settle(&mut cx, window);
+		cx.update_window(window, |_, window, cx| frame.update(cx, |f, cx| f.go_study(window, cx))).unwrap();
+		assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Space { id: FULL.into(), page: SpacePage::Progress }, "Study from {away:?} did not go to the space's page");
+		for at in 0..4 {
+			next_frame(&mut cx, window);
+			let left = pane_left(&mut cx, window);
+			assert!(left.is_none_or(|left| left >= 720. - 0.5), "Study from {away:?} drew the open file over the page on frame {at}, from {left:?}");
+		}
+		settle(&mut cx, window);
+		assert!(pane_left(&mut cx, window).is_none(), "Study from {away:?} left the open file over the page");
+		let in_composer = cx
+			.update_window(window, |_, window, cx| {
+				let input = frame.read(cx).ask_page().read(cx).writing().read(cx).input().clone();
+				input.focus_handle(cx).is_focused(window)
+			})
+			.unwrap();
+		let shown = focused(&mut cx, window);
+		assert!(in_composer && shown.as_ref().is_some_and(|path| path.contains(&reg("progress:panel"))), "Study from {away:?} did not leave the focus in the composer on the page: {shown:?}");
+	}
 }
 
 /// Parts both spaces' pages have stay where they rest through two switches 80 ms apart: a third

@@ -11,8 +11,10 @@ use gpui_kit::{AnyElement, App, Context, Div, MouseButton, NavigationDirection, 
 use gs_base::config::VERSION;
 
 use super::Frame;
+use crate::derive::space_page::fits_beside;
 use crate::kit::dialog::{self, Card, Open};
 use crate::kit::keymap::{self, Back, Dismiss, Find, Forward, GoToGraph, OpenSettings, RenameLesson, SearchChats, ShowShortcuts, Study, ToggleFileTree, ToggleRightColumn, ToggleThinking};
+use crate::kit::one_window::RIGHT_COL_W;
 use crate::kit::{bar_sheet, shortcuts};
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
@@ -160,8 +162,8 @@ impl Frame {
 	}
 
 	/// Opens the target overview (`Home` or `Space`) for a new chat, closing the Chats and files
-	/// sheet and a file that covers the page, as Esc does, and focusing the composer without letting
-	/// `arrive()` steal focus back. When
+	/// sheet, and the space's open file where it would cover the page, as Esc does, whatever page it
+	/// starts from, and focusing the composer without letting `arrive()` steal focus back. When
 	/// `clear_if_already_there` is true and the learner is already on that overview, clears any
 	/// draft text before focusing.
 	pub(crate) fn go_new_chat(&mut self, space: Option<SharedString>, clear_if_already_there: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -174,11 +176,13 @@ impl Frame {
 			self.skip_arrive_focus = true;
 			self.go(target, cx);
 		}
-		if matches!(self.place.shown(), Place::Space { page: SpacePage::Progress, .. }) {
+		if let Place::Space { id, page: SpacePage::Progress } = self.place.shown().clone() {
+			// The composer is under the file's cover on a narrow page. Arriving forgets whether the
+			// file covered it, so the page's width decides, as it does when the page is drawn.
+			let covers = self.view_state.state().open_right_file(&id).is_some() && !fits_beside(f32::from(self.page_bounds.get().size.width), RIGHT_COL_W);
 			self.progress.update(cx, |p, cx| {
 				p.close_sheet(window, cx);
-				// The composer is under the file's cover on a narrow page.
-				if p.file_covering() {
+				if covers {
 					p.close_file(window, cx);
 				}
 			});
