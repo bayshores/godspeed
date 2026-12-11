@@ -192,7 +192,9 @@ pub(crate) enum StreamEvent {
 	Done,
 }
 
-/// Reads the persisted record, live work, running flag and any turn failure for `chat_id`.
+/// Reads the persisted record, live work, running flag and any turn failure for `chat_id`. Only the
+/// terminal server, which Windows does not build, reads a chat without its Ideas picks.
+#[cfg(any(unix, test))]
 pub(crate) fn read_lesson(app: &Arc<gs_services::App>, chat_id: &str) -> LessonLoad {
 	lesson_load(app, chat_id, app.stores.chats.get_chat(chat_id))
 }
