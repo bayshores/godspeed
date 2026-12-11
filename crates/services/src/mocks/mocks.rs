@@ -381,10 +381,13 @@ pub(crate) fn remove_deadline_mocks(app: &App, space_id: &str, deadline_id: &str
 	Ok(mocks.len())
 }
 
-/// Every graded mock of a space as answers for the facts its questions test (core
-/// `mock_answers`). Read without the space's lock: progress is read under a lesson's.
-pub(crate) fn space_mock_answers(app: &App, space_id: &str) -> Vec<Json> {
-	app.stores.mocks.list_mocks_unlocked(space_id).unwrap_or_default().iter().flat_map(gs_core::mocks::mock::mock_answers).collect()
+/// Every mock of a space, as its progress reads them. Read without the space's lock: progress is
+/// read under a lesson's. A failed read is logged and reads as no mocks.
+pub(crate) fn space_mocks(app: &App, space_id: &str) -> Vec<Json> {
+	app.stores.mocks.list_mocks_unlocked(space_id).unwrap_or_else(|why| {
+		eprintln!("[progress] couldn't read the mocks of space {space_id}: {why}");
+		Vec::new()
+	})
 }
 
 /// Runs a code question's examples on the learner's code, while the mock runs: a run outcome.

@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use gs_json::{Json, Obj};
 
 use crate::contracts::chat::GRADE_ANSWER_TOOL;
+use crate::messages::native_messages::is_learner_pick;
 use crate::messages::role::{Role, is_custom};
 use super::progress::{answer_outcome, is_answer_data};
 use crate::messages::pending::{is_graded_tool, is_open_graded_tool, is_question_tool};
@@ -52,8 +53,8 @@ pub fn collect_answers(chat_id: &str, messages: &[Json]) -> Vec<Json> {
 	let mut open_calls: HashMap<&str, Call> = HashMap::new();
 	let mut open_answered: HashMap<&str, OpenAnswered> = HashMap::new();
 	let mut out = Vec::new();
-	// Assistant messages of the current turn, newest last (reset at a user message or a
-	// question's answer, where a new turn starts).
+	// Assistant messages of the current turn, newest last (reset at a user message, the learner's
+	// own move such as a pick from Ideas, or a question's answer, where a new turn starts).
 	let mut turn: Vec<&str> = Vec::new();
 	for m in messages {
 		match Role::of(m) {
@@ -73,6 +74,7 @@ pub fn collect_answers(chat_id: &str, messages: &[Json]) -> Vec<Json> {
 				turn.push(m["id"].str_or_empty());
 			}
 			Some(Role::Custom) if is_custom(m, "review") => out.extend(review_answer(&m["details"])),
+			Some(Role::Custom) if is_learner_pick(m) => turn.clear(),
 			Some(Role::ToolResult) => {
 				// Any question's answer is the learner speaking: a new turn starts.
 				if is_question_tool(m["toolName"].str_or_empty()) {
@@ -363,6 +365,15 @@ mod tests {
 		assert_eq!(status(&[a("hinted"), a("right")]), "shaky", "with a clean right one: not worse than shaky");
 		assert_eq!(status(&[a("hinted"), a("right"), a("right")]), "strong");
 		assert_eq!(status(&[a("hinted"), a("wrong")]), "weak");
+	}
+
+	#[test]
+	fn a_pick_from_ideas_starts_the_next_questions_context_fresh() {
+		let reply = json!({ "role": "assistant", "id": "m_before", "content": [{ "type": "text", "text": "Bayes' rule says..." }] });
+		let pick = json!({ "role": "custom", "customType": "idea", "id": "m_pick", "content": "[IDEA] ...", "display": true });
+		let [asked, answered] = quiz_turn("q1", json!({ "question": "P(D|+)?", "options": [{ "label": "9%" }], "correctAnswer": "9%" }), json!({ "kind": "quiz", "correct": true, "answeredAt": "t" }));
+		let answers = collect_answers("c1", &[reply, pick, asked, answered]);
+		assert_eq!(answers[0]["contextMessageIds"], json!([]), "the reply before the pick is not the quiz's context");
 	}
 
 	fn quiz_turn(id: &str, args: Json, details: Json) -> [Json; 2] {

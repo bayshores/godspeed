@@ -89,6 +89,7 @@ fn wrapped_code_record() -> LessonRecord {
 		deadline_id: None,
 		kind: ChatKind::Chat,
 		plan_running: true,
+		must_answer_first: false,
 		plan: linear_plan(),
 		items: vec![
 			RecordItem::Learner(SharedString::from("for pa5, can you give me bash commands to test my code?"), Vec::new()),
@@ -113,6 +114,7 @@ fn diagram_record() -> LessonRecord {
 		deadline_id: None,
 		kind: ChatKind::Chat,
 		plan_running: true,
+		must_answer_first: false,
 		plan: linear_plan(),
 		items: vec![
 			RecordItem::Learner(SharedString::from("How many inner loop checks does PairSum do?"), Vec::new()),
@@ -377,13 +379,10 @@ fn stress_01_home_tall_zero_session_and_popups() {
 		assert!(model_menu.top() >= model_trig.bottom() - px(4.) || model_menu.bottom() <= model_trig.top() + px(4.), "Model picker covered its trigger: {model_menu:?} vs {model_trig:?}");
 		headless::picture(&mut cx, window, "stress-03-home-model-picker-1440");
 
-		// Open Ideas card: clean borderless popup rows.
+		// Home is about no one thing, so its box has no Ideas.
 		cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
 		settle(&mut cx, window);
-		click_and_settle(&mut cx, window, ctl("home", "ideas"));
-		let ideas_open = cx.update_window(window, |_, window, _| window.try_find(reg("home:ideas-scroll")).is_some()).unwrap();
-		assert!(ideas_open, "Ideas card failed to open");
-		headless::picture(&mut cx, window, "stress-04-home-ideas-1440");
+		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("home", "ideas")).is_none()).unwrap(), "Home has nothing to aim Ideas at");
 	}
 
 	// 2. Zero-session Home (1440x1050): centered Ask anything workspace with empty left rail passes all rules cleanly.
@@ -585,6 +584,7 @@ fn stress_04_quick_chat_more_in_sheet_and_quigley() {
 		deadline_id: None,
 		kind: ChatKind::Chat,
 		plan_running: false,
+		must_answer_first: false,
 		plan: LessonPlan::default(),
 		items: vec![
 			RecordItem::Learner(SharedString::from("Why does bind() fail with EADDRINUSE after restarting?"), Vec::new()),

@@ -39,14 +39,12 @@ pub(crate) struct AskPage {
 	pub(super) writing: Entity<WritingBox>,
 	pub(super) health: AgentHealthSummary,
 	pub(super) setup: Entity<AgentSetupState>,
-	pub(super) notes_folder: bool,
 	pub(crate) quick_check: AskQuickCheck,
 	/// Space file currently open inline in Space's middle sheet (`(file_id, file_name)`), if any.
 	pub(super) inline_file: Option<(SharedString, SharedString)>,
 	pub(super) _writing_sub: Subscription,
 	pub(super) _setup_sub: Subscription,
 	pub(super) _events: Task<()>,
-	pub(super) _notes_load: Task<()>,
 	pub(super) _send: Task<()>,
 }
 
@@ -92,13 +90,11 @@ impl AskPage {
 			writing,
 			health: AgentHealthSummary::default(),
 			setup,
-			notes_folder: false,
 			quick_check: AskQuickCheck::default(),
 			inline_file: None,
 			_writing_sub,
 			_setup_sub,
 			_events: Task::ready(()),
-			_notes_load: Task::ready(()),
 			_send: Task::ready(()),
 		}
 	}
@@ -123,7 +119,6 @@ impl AskPage {
 		if self.app.is_some() {
 			self.sync_event_watch(cx);
 			self.setup.update(cx, |s, cx| s.set_active(true, cx));
-			self.reload_notes_folder(cx);
 		}
 		cx.notify();
 	}
@@ -148,7 +143,6 @@ impl AskPage {
 		self.inline_file = None;
 		self.setup.update(cx, |s, cx| s.set_active(false, cx));
 		self.sync_event_watch(cx);
-		self._notes_load = Task::ready(());
 	}
 
 	fn sync_event_watch(&mut self, cx: &mut Context<Self>) {
@@ -229,24 +223,6 @@ impl AskPage {
 		}
 	}
 
-	fn reload_notes_folder(&mut self, cx: &mut Context<Self>) {
-		let Some(app) = self.app.clone() else { return };
-		self._notes_load = bridge::read(
-			cx,
-			"ask-notes-folder",
-			move || {
-				let settings = app.stores.settings.read_settings().ok().flatten();
-				settings.as_ref().and_then(|s| s["vault"]["path"].as_str()).is_some_and(|p| !p.trim().is_empty())
-			},
-			|page, result, cx| {
-				if let Ok(has_notes) = result {
-					page.notes_folder = has_notes;
-					cx.notify();
-				}
-			},
-		);
-	}
-
 	/// Sets or clears the space file currently open in the right column so the composer can start a
 	/// chat about it directly and include its filename in the opening prompt.
 	pub(crate) fn set_inline_file(&mut self, file: Option<(SharedString, SharedString)>, cx: &mut Context<Self>) {
@@ -304,6 +280,12 @@ impl AskPage {
 
 	pub(crate) fn focus_writing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		self.writing.update(cx, |box_, cx| box_.focus(window, cx));
+	}
+
+	/// Shows `why` as a failed send's line, for a check of what clears it.
+	pub(crate) fn set_fixture_send_error(&mut self, why: &str, cx: &mut Context<Self>) {
+		self.send_error = Some(why.to_owned().into());
+		cx.notify();
 	}
 
 	/// Test-only helper for layout checks: populates models and agent setup health without touching

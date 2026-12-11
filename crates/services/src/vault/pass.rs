@@ -239,12 +239,14 @@ fn mark_sent(app: &App, lessons: &[String]) {
 	}
 }
 
-/// `write_vault_note` for the space's notes block: its space is fixed.
+/// `write_vault_note` for the space's notes block: its space is fixed, and `asked` never counts,
+/// since no learner started a pass.
 fn notes_tool(app: &Arc<App>, space_id: &str) -> Arc<dyn Tool> {
 	let (call_app, space) = (app.clone(), space_id.to_owned());
 	let write: WriteVaultNote = Arc::new(move |args: &Json| {
 		let mut args = args.clone();
 		args.try_set("space_id", space.as_str())?;
+		args.try_set("asked", false)?;
 		write_vault_note(&call_app, &args)
 	});
 	Arc::new(write_vault_note_tool(write))

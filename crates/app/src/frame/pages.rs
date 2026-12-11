@@ -253,7 +253,10 @@ type HomeExtraKey = (u64, u64, u64, u64, bool, bool);
 type ProgressExtraKey = (u64, u64, u64, u64, u64, u64);
 type HomeKey = (OverviewFeed, u64, i64, u64, HomeExtraKey);
 type ProgressKey = (OverviewFeed, u64, i64, SharedString, ProgressExtraKey);
-type LessonKey = (SpaceTeacherFeed, u64, u64, Option<SharedString>, Option<i32>);
+/// What Ideas in a lesson reads beyond the lesson: the deadlines and progress versions, and the
+/// open file.
+type LessonIdeasKey = (u64, u64, Option<SharedString>);
+type LessonKey = (SpaceTeacherFeed, u64, u64, Option<SharedString>, Option<i32>, LessonIdeasKey);
 type AskKey = (OverviewFeed, u64, u64, Option<SharedString>, u64);
 type DeadlineDetailKey = (SpaceTeacherFeed, u64, i64, SharedString);
 type GraphKey = (SpaceTeacherFeed, u64, Option<SharedString>);

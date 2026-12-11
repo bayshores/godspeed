@@ -35,7 +35,7 @@ use crate::look::ActiveLook as _;
 const PAGE: &str = "fields";
 const PANE_BOUNDS: PaneBounds = PaneBounds { initial: 240., min: 180., max: 360. };
 
-struct FieldsHarness {
+pub(super) struct FieldsHarness {
 	focus: FocusHandle,
 	name_field: Entity<InputState>,
 	error_field: Entity<InputState>,
@@ -210,7 +210,7 @@ impl Render for FieldsHarness {
 	}
 }
 
-fn open_fields(width: f32) -> (HeadlessAppContext, AnyWindowHandle, Entity<FieldsHarness>) {
+pub(super) fn open_fields(width: f32) -> (HeadlessAppContext, AnyWindowHandle, Entity<FieldsHarness>) {
 	let mut cx = headless::context();
 	let (window, view) = headless::open(&mut cx, size(px(width), px(HEIGHT)), |window, cx| cx.new(|cx| FieldsHarness::new(window, cx)));
 	settle(&mut cx, window);

@@ -251,17 +251,11 @@ pub(crate) fn right_deadlines(
 	deadline_progress: &HashMap<&str, &DeadlineProgress>,
 	now_ms: i64,
 ) -> (Option<FeaturedDeadline>, Vec<LaterDeadline>) {
-	if open_deadlines.is_empty() {
+	// Overdue items appear with their red `late` pill in the list below the featured one.
+	let Some(featured_idx) = time_left::nearest_at(open_deadlines, now_ms) else {
 		return (None, Vec::new());
-	}
+	};
 	let color_of = |space_id: &str| spaces.iter().find(|s| s.id.as_ref() == space_id).map_or(0, |s| s.color_index);
-
-	// Prefer the soonest upcoming deadline (due_ms > now_ms) for the featured top card so overdue
-	// items appear with their red `late` pill in the list below.
-	let featured_idx = open_deadlines
-		.iter()
-		.position(|d| d.due_ms.is_some_and(|ms| ms > now_ms))
-		.unwrap_or(0);
 
 	let feat_dl = open_deadlines[featured_idx];
 	let feat_prog = deadline_progress.get(feat_dl.id.as_ref()).copied();

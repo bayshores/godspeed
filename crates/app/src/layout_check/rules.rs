@@ -534,6 +534,20 @@ pub(super) fn key_in_sight(found: &[Found]) -> Vec<String> {
 		.collect()
 }
 
+/// Rule 16: a pop-up floating off a key below the bars never covers a bar, so the bars and the
+/// window buttons in the top one stay in sight. A pop-up from a key in a bar is rule 13's.
+pub(super) fn bars_in_sight(found: &[Found]) -> Vec<String> {
+	let bars: Vec<&Found> = found.iter().filter(|element| Bar::ALL.iter().any(|bar| element.region_base().strip_prefix("reg:") == Some(bar.name()))).collect();
+	let in_a_bar = |key: &Found| bars.iter().any(|bar| bar.bounds.top() <= key.bounds.center().y && key.bounds.center().y <= bar.bounds.bottom());
+	let mut breaches = Vec::new();
+	for (_, popup, _) in pop_ups(found).filter(|(key, _, hangs)| !*hangs && !in_a_bar(key)) {
+		for bar in bars.iter().filter(|bar| overlap(bar.bounds, popup.bounds)) {
+			breaches.push(format!("rule 16, a floating pop-up covers a bar: {} over {}", popup.shows(), bar.shows()));
+		}
+	}
+	breaches
+}
+
 /// Rule 5: the page area is as wide as the frame says it is, and the page was composed for the
 /// width class of that room, which is `class`.
 pub(super) fn room(found: &[Found], predicted: Pixels, class: Width) -> Vec<String> {
@@ -842,6 +856,21 @@ mod tests {
 		assert_eq!(key_in_sight(&pop_up((100., 120., 250., 200.))).len(), 1, "a pop-up drawn over its key fails");
 		assert!(key_in_sight(&pop_up((100., 136., 250., 200.))).is_empty(), "a pop-up 4 pt under its key passes");
 		assert!(key_in_sight(&pop_up((100., 0., 250., 96.))).is_empty(), "a pop-up 4 pt above its key passes");
+	}
+
+	#[test]
+	fn bars_in_sight_catches_a_floating_pop_up_over_a_bar() {
+		let pop_up = |key: At, at: At| {
+			vec![
+				found_item("reg:top-bar", &["reg:top-bar"], (0., 0., 1200., 48.)),
+				found_item("reg:pop-key:f", &["reg:pop-key:f"], key),
+				found_item("reg:popup:f", &["reg:popup:f"], at),
+			]
+		};
+		let low_key = (100., 300., 80., 32.);
+		assert_eq!(bars_in_sight(&pop_up(low_key, (100., 20., 250., 276.))).len(), 1, "a pop-up reaching over the top bar fails");
+		assert!(bars_in_sight(&pop_up(low_key, (100., 56., 250., 240.))).is_empty(), "a pop-up under the top bar passes");
+		assert!(bars_in_sight(&pop_up((100., 6., 80., 36.), (100., 46., 250., 200.))).is_empty(), "a pop-up from a key in the bar is rule 13's");
 	}
 
 	#[test]

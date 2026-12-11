@@ -11,7 +11,7 @@ use super::lesson_fixture::{self, CHAT_ID};
 use super::lesson_views::{load_arrival, play_for};
 use super::reach::click_in_sight;
 use super::screens_lesson_layout::long_homework_problem;
-use super::{WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, settle, views};
+use super::{WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, resize, settle, views};
 use crate::headless;
 use crate::kit::lesson::book::column_room;
 use crate::kit::one_window::TWO_COL_AT;
@@ -104,11 +104,7 @@ fn a_homework_lesson_keeps_the_conversation_readable_at_720_and_1100() {
 		headless::picture(&mut cx, window, &format!("homework-owner-{width}"));
 		// It keeps the end when the window grows, stops following when scrolled up, and follows
 		// again once scrolled back down to the end.
-		let scale = cx.update_window(window, |_, window, _| {
-			window.resize(size(px(width), px(1100.)));
-			window.scale_factor()
-		});
-		cx.simulate_window_scale_factor_change(window, scale.unwrap());
+		resize(&mut cx, window, size(px(width), px(1100.)));
 		settle(&mut cx, window);
 		assert!(above_end(&mut cx) <= 1., "the conversation left its end when the window grew at {width}");
 		let column = reg("scroll:lesson:column");

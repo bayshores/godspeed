@@ -17,6 +17,7 @@ use crate::motion::moment::Moment;
 use crate::pages::Place;
 use crate::pages::lesson::{LessonPage, Waits, Work};
 use crate::pages::lesson_next::NextKey;
+use crate::pages::lesson_turns::Failed;
 
 pub(super) const LESSON_ARMS: usize = 16;
 
@@ -149,6 +150,8 @@ pub(super) fn load_arrival(cx: &mut HeadlessAppContext, frame: &Entity<Frame>) -
 	cx.update(|cx| {
 		page.update(cx, |page, cx| {
 			page.apply_record(lesson_fixture::arrival_record(), false, cx);
+			// As a teacher with every tool switched on.
+			page.ideas = gs_core::contracts::ideas::IdeaPick::ALL.to_vec();
 			page.following = false;
 			page.column.scroll_to_top_of_item(1);
 		});
@@ -162,7 +165,7 @@ pub(super) fn type_in(cx: &mut HeadlessAppContext, window: AnyWindowHandle, page
 	type_into(cx, window, &input, words);
 }
 
-fn type_into(cx: &mut HeadlessAppContext, window: AnyWindowHandle, input: &Entity<TextareaState>, words: &str) {
+pub(super) fn type_into(cx: &mut HeadlessAppContext, window: AnyWindowHandle, input: &Entity<TextareaState>, words: &str) {
 	cx.update_window(window, |_, window, cx| {
 		input.update(cx, |input, cx| input.focus(window, cx));
 		window.input(words, cx);
@@ -248,7 +251,7 @@ pub(super) fn prepare(shows: LessonShows, cx: &mut HeadlessAppContext, window: A
 			play_for(cx, window, QUIET);
 		}
 		LessonShows::Error => {
-			cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_failure(Some(SharedString::from("Couldn't reach your teacher.")), cx)));
+			cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_failure(Some(Failed::line("Couldn't reach your teacher.")), cx)));
 			play_for(cx, window, QUIET);
 		}
 	}

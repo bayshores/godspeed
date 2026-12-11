@@ -50,14 +50,6 @@ pub(crate) fn discarded_line(number: Option<&str>) -> String {
 	format!("{} discarded", number.map_or_else(|| "Problem".to_owned(), capital_problem_name))
 }
 
-/// What an Idea sends: its line, naming the open problem (`open_problem_name`) when one is, so
-/// "Draw it" draws the problem he works on and not something from earlier ("Draw it for problem 3").
-pub(crate) fn idea_words(line: &str, open_problem: Option<&str>) -> String {
-	// "Quiz me" reads as quizzing on a problem; the others are done for it.
-	let joiner = if line == "Quiz me" { "on" } else { "for" };
-	open_problem.map_or_else(|| line.to_owned(), |name| format!("{line} {joiner} {name}"))
-}
-
 /// The tag on a warm-up's card: a problem the teacher poses in a lesson with a problem list that
 /// is not one of the listed problems.
 pub(crate) const WARM_UP: &str = "Warm-up";
@@ -195,14 +187,11 @@ mod tests {
 	}
 
 	#[test]
-	fn an_idea_names_the_open_problem() {
-		let name = |number, warm_up| open_problem_name(number, warm_up);
-		assert_eq!(idea_words("Draw it", Some(&name(Some("3"), false))), "Draw it for problem 3");
-		assert_eq!(idea_words("Draw it", Some(&name(Some("Ex. 4"), false))), "Draw it for Ex. 4");
-		assert_eq!(idea_words("Draw it", Some(&name(None, true))), "Draw it for the warm-up");
-		assert_eq!(idea_words("Draw it", Some(&name(None, false))), "Draw it for the open problem");
-		assert_eq!(idea_words("Quiz me", Some(&name(Some("3"), false))), "Quiz me on problem 3");
-		assert_eq!(idea_words("Quiz me", None), "Quiz me");
+	fn the_open_problem_is_named_by_its_number_or_as_the_warm_up() {
+		assert_eq!(open_problem_name(Some("3"), false), "problem 3");
+		assert_eq!(open_problem_name(Some("Ex. 4"), false), "Ex. 4");
+		assert_eq!(open_problem_name(None, true), "the warm-up");
+		assert_eq!(open_problem_name(None, false), "the open problem");
 	}
 
 	#[test]

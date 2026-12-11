@@ -90,8 +90,8 @@ fn full(now: i64) -> SpaceProgress {
 		"topics": [{ "id": "t_bayes", "rate": 0.3 }],
 		"files": [{}, {}, {}],
 		"deadlines": [
-			{ "id": "dl_mid", "date": day(3), "daysUntil": 3, "ready": 0.4, "topics": mid_topics, "continueStudy": { "stop": { "at": format!("{}T18:00", day(-1)), "next": "Bayes' rule" } } },
-			{ "id": "dl_quiz4", "date": day(6), "daysUntil": 6, "ready": 0.6, "topics": [topic("t_var", "Variance", 0.2), topic("t_ind", "Independence", 0.65)] },
+			{ "id": "dl_mid", "date": day(3), "daysUntil": 3, "canTakeMock": true, "ready": 0.4, "topics": mid_topics, "continueStudy": { "stop": { "at": format!("{}T18:00", day(-1)), "next": "Bayes' rule" } } },
+			{ "id": "dl_quiz4", "date": day(6), "daysUntil": 6, "canTakeMock": true, "ready": 0.6, "topics": [topic("t_var", "Variance", 0.2), topic("t_ind", "Independence", 0.65)] },
 			{ "id": "dl_ps4", "date": day(-2), "daysUntil": -2, "problems": { "done": 2, "total": 7 } },
 		],
 		"lessons": lessons,

@@ -101,6 +101,12 @@ pub(crate) fn next_wake(dues: &[i64], now_ms: i64) -> i64 {
 	changes.fold(next_midnight(now_ms), i64::min)
 }
 
+/// Which of `open`, a space's open deadlines in the order they are due, its page names first: the
+/// nearest still to come, or with every one missed the first of them.
+pub(crate) fn nearest_at(open: &[&Deadline], now_ms: i64) -> Option<usize> {
+	open.iter().position(|deadline| deadline.due_ms.is_some_and(|due| due > now_ms)).or((!open.is_empty()).then_some(0))
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;

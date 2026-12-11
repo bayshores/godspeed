@@ -11,7 +11,7 @@ use gs_core::session::turn_cause::{HINT_LINE, SIMPLER_LINE, TurnCause};
 use super::Place;
 use super::lesson::{Block, LessonPage, Waits};
 use super::lesson_next::NextKey;
-use super::lesson_state::{BoxAction, BoxView, lesson_box};
+use crate::derive::lesson_box::{BoxAction, BoxView, lesson_box};
 use super::lesson_turns::TurnRollback;
 use crate::bridge;
 use crate::derive::lesson_layout::problem_message;
@@ -310,6 +310,8 @@ impl LessonPage {
 		if self.busy() || self.sending || self.ending_plan || !self.plan_running {
 			return;
 		}
+		// Going on drops what failed, and a pick kept for Try again with it, as Keep going does.
+		self.failure = None;
 		let Some(app) = self.app.clone() else {
 			self.plan_running = false;
 			self.plan_steps.clear();

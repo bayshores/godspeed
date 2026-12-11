@@ -91,19 +91,6 @@ impl PendingQuestion {
 		self.review_of().is_some()
 	}
 
-	/// True when this waiting question is a plain-chat `quiz` or `ask_user_question` that the
-	/// server folds to dismissed if the learner sends a regular message instead of answering it.
-	pub(crate) fn is_ignorable_check(&self) -> bool {
-		if self.opener_call_id.is_some() || self.is_review() {
-			return false;
-		}
-		match &self.kind {
-			QuestionKind::MultiChoice(spec) => matches!(spec.tool, "quiz" | "ask_user_question"),
-			QuestionKind::Written(spec) => spec.tool == "ask_user_question",
-			QuestionKind::Code(_) => false,
-		}
-	}
-
 	pub(crate) fn review_of(&self) -> Option<&Json> {
 		match &self.kind {
 			QuestionKind::MultiChoice(spec) => spec.review_of.as_ref(),
@@ -708,51 +695,5 @@ mod tests {
 		assert_eq!(first.right_indices(), second.right_indices());
 		let right_idx = first.right_indices()[0];
 		assert_eq!(first.choices()[right_idx].value.as_ref(), "c");
-	}
-
-	#[test]
-	fn is_ignorable_check_matches_only_plain_chat_quiz_and_ask_user_question() {
-		let quiz = build_pending_question(
-			"q1",
-			None,
-			"quiz",
-			&json!({ "question": "Pick", "options": [{ "label": "A" }, { "label": "B" }], "correctAnswer": "A" }),
-		);
-		let ask_choice = build_pending_question(
-			"q2",
-			None,
-			"ask_user_question",
-			&json!({ "question": "Focus?", "options": [{ "label": "Exam" }, { "label": "HW" }] }),
-		);
-		let ask_text = build_pending_question("q3", None, "ask_user_question", &json!({ "question": "What topic?" }));
-		let explain = build_pending_question("q4", None, "explain", &json!({ "question": "Why?" }));
-		let probe = build_pending_question(
-			"q5",
-			None,
-			"probe",
-			&json!({ "question": "Warm-up", "options": [{ "label": "A" }, { "label": "B" }], "correctAnswer": "A" }),
-		);
-		let code = build_pending_question("q6", None, "write_code", &json!({ "question": "Sum", "language": "python" }));
-		let opener = build_pending_question(
-			"q7",
-			Some("td_1"),
-			"quiz",
-			&json!({ "question": "Opener", "options": [{ "label": "A" }, { "label": "B" }], "correctAnswer": "A" }),
-		);
-		let review = review_pending_question(&json!({
-			"of": { "chatId": "c1", "toolCallId": "q_old" },
-			"topic": "Bayes",
-			"quiz": { "question": "Review", "options": [{ "label": "A" }, { "label": "B" }], "correctAnswer": "A" }
-		}))
-		.unwrap();
-
-		assert!(quiz.is_ignorable_check());
-		assert!(ask_choice.is_ignorable_check());
-		assert!(ask_text.is_ignorable_check());
-		assert!(!explain.is_ignorable_check());
-		assert!(!probe.is_ignorable_check());
-		assert!(!code.is_ignorable_check());
-		assert!(!opener.is_ignorable_check());
-		assert!(!review.is_ignorable_check());
 	}
 }

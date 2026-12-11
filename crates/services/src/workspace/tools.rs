@@ -44,25 +44,40 @@ pub struct ToolCall<'a> {
 	pub chat_id: Option<&'a str>,
 }
 
-/// Builds workspace `FnTool`s for a chat turn: filters vault tools by vault configuration and
-/// `search_graph` by the graph switch, defaults `space_id` to this chat's space when omitted on
-/// space-scoped tools, and validates arguments against `tools.json`.
-pub(crate) fn workspace_fn_tools(app: &Arc<App>, agent: FolderAgent, chat_id: &str, effective: &Json) -> Vec<FnTool> {
+/// A chat turn's notes tools.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Notes {
+	/// The chat has none (`vault::has_notes`).
+	Off,
+	/// search_vault, and write_vault_note in a space. `asked` is read as false, so a note the
+	/// learner removed stays removed.
+	On,
+	/// The same in a turn the learner started by asking (`learner_asks`), where `asked` counts.
+	Asked,
+}
+
+/// Builds workspace `FnTool`s for a chat turn: the `notes` tools, write_vault_note only in a
+/// space and only for that space, and `search_graph` by the graph switch. Defaults `space_id` to
+/// this chat's space when omitted on space-scoped tools, and validates arguments against
+/// `tools.json`.
+pub(crate) fn workspace_fn_tools(app: &Arc<App>, agent: FolderAgent, chat_id: &str, effective: &Json, notes: Notes) -> Vec<FnTool> {
 	let caller = agent.label();
 	let chat_id = chat_id.to_owned();
-	let has_vault = effective["vault"]["path"].as_str().is_some_and(|p| !p.trim().is_empty());
+	let in_space = own_space(app, &chat_id).is_some();
 	let has_graph = graph_tools_enabled(effective);
 	tool_list()
 		.items()
 		.iter()
 		.filter(|tool| match tool["name"].as_str() {
-			Some("search_vault" | "write_vault_note") => has_vault,
+			Some("search_vault") => notes != Notes::Off,
+			Some("write_vault_note") => notes != Notes::Off && in_space,
 			Some("search_graph") => has_graph,
 			_ => true,
 		})
 		.map(|tool| {
 			let name = tool["name"].str_or_empty().to_owned();
 			let default_space = SPACE_DEFAULT_TOOLS.contains(&name.as_str());
+			let pins_space = name == "write_vault_note";
 			let (run_app, prep_app) = (Arc::downgrade(app), Arc::downgrade(app));
 			let run_name = name.clone();
 			let (run_chat, prep_chat) = (chat_id.clone(), chat_id.clone());
@@ -78,15 +93,21 @@ pub(crate) fn workspace_fn_tools(app: &Arc<App>, agent: FolderAgent, chat_id: &s
 				}
 			})
 			.prepared(move |mut args| {
-				if default_space
-					&& let Some(obj) = args.as_obj_mut()
-					&& obj.get("space_id").is_none_or(|v| v.is_null() || v.as_str().is_some_and(|s| s.trim().is_empty()))
-				{
-					let space_id = prep_app
-						.upgrade()
-						.and_then(|app| app.stores.chats.get_chat(&prep_chat))
-						.and_then(|record| record["spaceId"].as_str().filter(|id| !id.is_empty()).map(str::to_owned));
-					match space_id {
+				let Some(obj) = args.as_obj_mut() else { return Ok(args) };
+				let blank = obj.get("space_id").is_none_or(|v| v.is_null() || v.as_str().is_some_and(|s| s.trim().is_empty()));
+				let own = || prep_app.upgrade().and_then(|app| own_space(&app, &prep_chat));
+				if pins_space {
+					// A chat writes notes only for its own space, as a lesson does.
+					let own = own().ok_or("This chat is in no space now, so it writes no notes.")?;
+					if !blank && obj.get("space_id").and_then(Json::as_str).map(str::trim) != Some(own.as_str()) {
+						return Err(format!("This chat writes notes only for its own space, {own}."));
+					}
+					obj.insert("space_id", own);
+					if notes != Notes::Asked {
+						obj.insert("asked", false);
+					}
+				} else if default_space && blank {
+					match own() {
 						Some(id) => {
 							obj.insert("space_id", id);
 						}
@@ -99,6 +120,11 @@ pub(crate) fn workspace_fn_tools(app: &Arc<App>, agent: FolderAgent, chat_id: &s
 			})
 		})
 		.collect()
+}
+
+/// The space of the chat `chat_id`, if it is in one.
+fn own_space(app: &App, chat_id: &str) -> Option<String> {
+	app.stores.chats.get_chat(chat_id).and_then(|record| record["spaceId"].as_str().filter(|id| !id.is_empty()).map(str::to_owned))
 }
 
 /// A tool's space_id argument, checked: absent or "none" is No space; otherwise the space must
@@ -200,9 +226,12 @@ async fn propose_plan(call: &ToolCall<'_>, args: &Json) -> Json {
 
 #[cfg(test)]
 mod tests {
+	use gs_core::contracts::ideas::{IdeaOn, IdeaPick};
 	use gs_core::contracts::space::{MAX_PATH_TOPICS, NOTE_MAX, PATH_GOAL_MAX};
+	use gs_core::messages::input_events::{ChatInput, TurnInput};
 	use gs_core::records::agent_notes::NOTE_MAX_CHARS;
 	use gs_core::session::teacher_steps::{StepNames, round_call};
+	use gs_core::session::turn_cause::learner_asks;
 	use gs_core::spaces::space_path::PATH_COVERS_MAX;
 	use gs_core::spaces::space_tools::{SPACE_ARG_TEXT, SPACE_TOOL_TEXT};
 	use gs_engine::turn::abort::Abort;
@@ -307,7 +336,7 @@ mod tests {
 		let no_space_chat = app.stores.chats.create_chat("Loose", Some("study"), None, None, &[]).unwrap()["id"].str_or_empty().to_owned();
 		let effective = app.stores.settings.effective_settings().unwrap();
 
-		let tools = workspace_fn_tools(&app, FolderAgent::Claude, &spaced_chat, &effective);
+		let tools = workspace_fn_tools(&app, FolderAgent::Claude, &spaced_chat, &effective, Notes::Off);
 		assert!(!tools.iter().any(|t| matches!(t.name(), "search_vault" | "write_vault_note")));
 		assert!(tools.iter().any(|t| t.name() == "search_graph"));
 
@@ -335,7 +364,7 @@ mod tests {
 		assert!(rule["content"][0]["text"].str_or_empty().contains("every lesson"), "{rule:?}");
 
 		// No-space chat refuses missing space_id cleanly on space-scoped tools.
-		let loose_tools = workspace_fn_tools(&app, FolderAgent::Claude, &no_space_chat, &effective);
+		let loose_tools = workspace_fn_tools(&app, FolderAgent::Claude, &no_space_chat, &effective, Notes::Off);
 		let refused = run_fn(&loose_tools, "set_space_note", json!({ "text": "Note." })).await;
 		assert_eq!(refused["isError"], json!(true));
 		assert_eq!(refused["content"][0]["text"], json!(MISSING_SPACE_ID));
@@ -349,8 +378,61 @@ mod tests {
 		// Graph switch off drops search_graph.
 		let mut off = effective.clone();
 		off.get_mut("graph").and_then(Json::as_obj_mut).unwrap().insert("enabled", false);
-		let no_graph = workspace_fn_tools(&app, FolderAgent::Claude, &spaced_chat, &off);
+		let no_graph = workspace_fn_tools(&app, FolderAgent::Claude, &spaced_chat, &off, Notes::Off);
 		assert!(!no_graph.iter().any(|t| t.name() == "search_graph"));
+	}
+
+	#[tokio::test]
+	async fn a_chat_has_the_notes_tools_only_with_notes_and_writes_only_for_its_own_space() {
+		let fx = crate::vault::test_support::Fixture::new(&[("t1", "Sets")]);
+		let other = fx.app.stores.spaces.create_space(&json!({ "name": "Biology" })).unwrap()["id"].str_or_empty().to_owned();
+		let chat_id = fx.app.stores.chats.create_chat("Sets", Some("study"), Some(&fx.space_id), None, &[]).unwrap()["id"].str_or_empty().to_owned();
+		let effective = fx.app.stores.settings.effective_settings().unwrap();
+		let without = workspace_fn_tools(&fx.app, FolderAgent::Claude, &chat_id, &effective, Notes::Off);
+		assert!(!without.iter().any(|t| t.name().contains("vault")), "a chat with no notes has neither notes tool, though a folder is picked");
+		let tools = workspace_fn_tools(&fx.app, FolderAgent::Claude, &chat_id, &effective, Notes::On);
+		let refused = run_fn(&tools, "write_vault_note", json!({ "space_id": other, "topic_id": "t1", "text": "Sets hold things." })).await;
+		assert_eq!(refused["content"][0]["text"], json!(format!("This chat writes notes only for its own space, {}.", fx.space_id)));
+		let written = run_fn(&tools, "write_vault_note", json!({ "topic_id": "t1", "text": "Sets hold things." })).await;
+		assert!(written.get("isError").is_none(), "{written:?}");
+		fx.app.stores.chats.set_chat_space(&chat_id, None).unwrap();
+		let moved = run_fn(&tools, "write_vault_note", json!({ "topic_id": "t1", "text": "Sets hold things." })).await;
+		assert_eq!(moved["content"][0]["text"], json!("This chat is in no space now, so it writes no notes."));
+	}
+
+	/// Whether `asked: true` writes again a note the learner removed, in a chat turn begun by
+	/// `input`.
+	async fn asked_brings_it_back(input: &TurnInput) -> bool {
+		let fx = crate::vault::test_support::Fixture::new(&[("t1", "Sets")]);
+		let chat_id = fx.app.stores.chats.create_chat("Sets", Some("study"), Some(&fx.space_id), None, &[]).unwrap()["id"].str_or_empty().to_owned();
+		let effective = fx.app.stores.settings.effective_settings().unwrap();
+		let notes = if learner_asks(input) { Notes::Asked } else { Notes::On };
+		let tools = workspace_fn_tools(&fx.app, FolderAgent::Claude, &chat_id, &effective, notes);
+		let first = run_fn(&tools, "write_vault_note", json!({ "topic_id": "t1", "text": "Sets hold things." })).await;
+		assert!(first.get("isError").is_none(), "{first:?}");
+		std::fs::remove_file(fx.vault.join("CSE 21/Sets.md")).unwrap();
+		let unasked = run_fn(&tools, "write_vault_note", json!({ "topic_id": "t1", "text": "Again." })).await;
+		assert_eq!(unasked["isError"], json!(true), "a removed note came back unasked");
+		let asked = run_fn(&tools, "write_vault_note", json!({ "topic_id": "t1", "text": "Again.", "asked": true })).await;
+		asked.get("isError").is_none()
+	}
+
+	#[tokio::test]
+	async fn asked_brings_back_a_removed_note_only_in_a_turn_the_learner_started() {
+		let typed = TurnInput::Chat(ChatInput::Text { text: "Note how sets work".to_owned(), attachments: None, about: None });
+		assert!(asked_brings_it_back(&typed).await, "a typed line");
+		let note_this = TurnInput::Chat(ChatInput::Idea { pick: IdeaPick::NoteThis, on: IdeaOn::Chat("Sets".to_owned()) });
+		assert!(asked_brings_it_back(&note_this).await, "Note this");
+		assert!(!asked_brings_it_back(&TurnInput::Chat(ChatInput::Next)).await, "Keep going");
+		let job = TurnInput::Steers(vec![json!({ "id": "steer_job_1", "role": "custom", "customType": "subagent-steer" })]);
+		assert!(!asked_brings_it_back(&job).await, "a job's result");
+	}
+
+	/// The code cannot judge what a typed line asks for, so the prompt's line is the only guard.
+	#[tokio::test]
+	async fn a_typed_line_about_something_else_still_lets_asked_bring_back_a_removed_note() {
+		let typed = TurnInput::Chat(ChatInput::Text { text: "What is a pointer?".to_owned(), attachments: None, about: None });
+		assert!(asked_brings_it_back(&typed).await);
 	}
 
 	#[tokio::test]
@@ -360,7 +442,7 @@ mod tests {
 		let space_id = app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap()["id"].str_or_empty().to_owned();
 		let chat_id = app.stores.chats.create_chat("Matrices", Some("study"), Some(&space_id), None, &[]).unwrap()["id"].str_or_empty().to_owned();
 		let effective = app.stores.settings.effective_settings().unwrap();
-		let tools = workspace_fn_tools(&app, FolderAgent::Claude, &chat_id, &effective);
+		let tools = workspace_fn_tools(&app, FolderAgent::Claude, &chat_id, &effective, Notes::Off);
 
 		let blank = run_fn(&tools, "set_space_note", json!({ "text": "   \t\n  " })).await;
 		assert_eq!(blank["isError"], json!(true));
@@ -384,10 +466,11 @@ mod tests {
 		let space_id = app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap()["id"].str_or_empty().to_owned();
 		let spaced_chat = app.stores.chats.create_chat("Matrices", Some("study"), Some(&space_id), None, &[]).unwrap()["id"].str_or_empty().to_owned();
 		let no_space_chat = app.stores.chats.create_chat("Loose", Some("study"), None, None, &[]).unwrap()["id"].str_or_empty().to_owned();
-		let mut effective = app.stores.settings.effective_settings().unwrap();
-		effective.as_obj_mut().unwrap().insert("vault", json!({ "path": root.join("vault").to_string_lossy().into_owned() }));
+		let effective = app.stores.settings.effective_settings().unwrap();
+		std::fs::create_dir_all(root.join("vault")).unwrap();
+		crate::vault::change_vault(&app, &json!({ "path": root.join("vault").to_string_lossy() })).unwrap();
 
-		let spaced_tools = workspace_fn_tools(&app, FolderAgent::Claude, &spaced_chat, &effective);
+		let spaced_tools = workspace_fn_tools(&app, FolderAgent::Claude, &spaced_chat, &effective, Notes::On);
 		// Stringified deadlines array is healed before checked_arguments runs.
 		let healed = run_fn(
 			&spaced_tools,
@@ -402,11 +485,10 @@ mod tests {
 		assert!(blank_spaced.get("isError").is_none(), "{blank_spaced:?}");
 		assert!(blank_spaced["content"][0]["text"].str_or_empty().contains("Algebra"));
 
-		// No-space chat: write_vault_note without space_id and explicit null space_id return MISSING_SPACE_ID.
-		let loose_tools = workspace_fn_tools(&app, FolderAgent::Claude, &no_space_chat, &effective);
-		let vault_missing = run_fn(&loose_tools, "write_vault_note", json!({ "topic_id": "t1" })).await;
-		assert_eq!(vault_missing["isError"], json!(true));
-		assert_eq!(vault_missing["content"][0]["text"], json!(MISSING_SPACE_ID));
+		// A chat in no space searches notes and writes none; a null space_id is no space.
+		let loose_tools = workspace_fn_tools(&app, FolderAgent::Claude, &no_space_chat, &effective, Notes::On);
+		let names: Vec<&str> = loose_tools.iter().map(FnTool::name).filter(|name| name.contains("vault")).collect();
+		assert_eq!(names, ["search_vault"]);
 
 		let null_space = run_fn(&loose_tools, "read_space", json!({ "space_id": null })).await;
 		assert_eq!(null_space["isError"], json!(true));

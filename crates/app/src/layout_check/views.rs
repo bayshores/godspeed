@@ -94,7 +94,7 @@ pub(crate) fn with_data(now: i64) -> Snapshot {
 		"overall": { "counts": { "strong": 9, "shaky": 3, "weak": 2, "untested": 4 }, "workOnNext": [{ "topicId": "t_bayes", "name": "Bayes' rule", "status": "weak" }] },
 		"topics": [{ "id": "t_bayes", "rate": 0.3 }],
 		"files": [{}, {}, {}],
-		"deadlines": [{ "id": "dl_mid", "date": day(3), "daysUntil": 3, "ready": 0.4, "topics": [{ "id": "t_bayes", "name": "Bayes' rule", "rate": 0.3 }, { "id": "t_cond", "name": "Conditional probability", "rate": 0.9 }], "continueStudy": { "stop": { "at": format!("{}T18:00", day(-1)), "next": "Bayes' rule" } } }],
+		"deadlines": [{ "id": "dl_mid", "date": day(3), "daysUntil": 3, "canTakeMock": true, "ready": 0.4, "topics": [{ "id": "t_bayes", "name": "Bayes' rule", "rate": 0.3 }, { "id": "t_cond", "name": "Conditional probability", "rate": 0.9 }], "continueStudy": { "stop": { "at": format!("{}T18:00", day(-1)), "next": "Bayes' rule" } } }],
 		"lessons": [lesson("chat_trees", "Recursion trees", now, &[0, 1, 3], Some((2, 5)))],
 	});
 	let spanish = json!({ "overall": { "counts": {} }, "files": [], "path": { "nextId": "t_pret", "topics": [{ "id": "t_pret", "name": "Preterite verbs" }] } });

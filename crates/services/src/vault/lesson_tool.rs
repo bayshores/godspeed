@@ -1,41 +1,55 @@
-//! The lesson's write_vault_note: present in a lesson started while a vault is picked, for the
-//! lesson's whole length.
+//! Whether a chat has the notes tools, kept on its record as its `vaultPicked` stamp so a turn's
+//! tools never change under it, and the lesson's write_vault_note.
 
 use std::sync::Arc;
 
 use gs_agent::tools::vault_note::WriteVaultNote;
+use gs_core::contracts::chat::ChatKind;
 use gs_core::session::plan_step_bar::current_step_id;
 use gs_json::Json;
 
 use super::write::{picked_vault, write_vault_note};
 use crate::App;
 
-/// Whether the lesson has the tool. The first agent build of a lesson stamps `vaultPicked` on its
-/// record; a lesson that already has teacher messages and no stamp began before vaults and has
-/// none.
-fn vault_picked_at_start(app: &App, chat_id: &str, record: &Json) -> bool {
-	if let Some(stamped) = record["vaultPicked"].as_bool() {
-		return stamped;
-	}
-	let begun = record["messages"].items().iter().any(|m| m["role"].as_str() == Some("assistant"));
-	let picked = !begun && picked_vault(app);
-	if let Err(why) = app.stores.chats.set_vault_picked(chat_id, picked) {
+/// Whether the chat `record` has the notes tools; a build that is not a `look` saves the answer as
+/// its stamp. A plain chat, in a space or not, takes the folder picked at its build: with no
+/// stamp, or stamped no while a folder is picked now, it is stamped again, and a yes never goes
+/// back, so no chat loses the tools and one gains them at most once. Every other kind keeps the
+/// lesson rule: only in a space, stamped once at its first build, and a lesson that already has
+/// teacher messages and no stamp began before vaults and has none.
+pub(crate) fn has_notes(app: &App, chat_id: &str, record: &Json, look: bool) -> bool {
+	let stamp = record["vaultPicked"].as_bool();
+	let notes = if ChatKind::of(record) == ChatKind::Chat {
+		stamp == Some(true) || picked_vault(app)
+	} else if record["spaceId"].as_str().is_none() {
+		return false;
+	} else {
+		stamp.unwrap_or_else(|| {
+			let begun = record["messages"].items().iter().any(|m| m["role"].as_str() == Some("assistant"));
+			!begun && picked_vault(app)
+		})
+	};
+	if !look
+		&& stamp != Some(notes)
+		&& let Err(why) = app.stores.chats.set_vault_picked(chat_id, notes)
+	{
 		eprintln!("[vault] could not stamp {chat_id}: {why}");
 	}
-	picked
+	notes
 }
 
-/// The tool for the lesson `chat_id`, which writes for the lesson's space. A topic left out is
-/// the topic of the lesson's current step.
-pub(crate) fn lesson_vault_tool(app: &Arc<App>, chat_id: &str, record: &Json) -> Option<WriteVaultNote> {
+/// The tool for the lesson `chat_id`, which writes for the lesson's space; none outside a space.
+/// A topic left out is the topic of the lesson's current step. `asked` counts only in a turn the
+/// learner started by asking (`learner_asks`).
+pub(crate) fn lesson_vault_tool(app: &Arc<App>, chat_id: &str, record: &Json, learner_asks: bool) -> Option<WriteVaultNote> {
 	let space_id = record["spaceId"].as_str()?.to_owned();
-	if !vault_picked_at_start(app, chat_id, record) {
-		return None;
-	}
 	let (app, chat_id) = (app.clone(), chat_id.to_owned());
 	Some(Arc::new(move |args: &Json| {
 		let mut args = args.clone();
 		args.try_set("space_id", space_id.as_str())?;
+		if !learner_asks {
+			args.try_set("asked", false)?;
+		}
 		if args["topic_id"].as_str().is_none_or(str::is_empty) {
 			let chat = app.stores.chats.get_chat(&chat_id).ok_or("This lesson is gone.")?;
 			let step = current_step_id(&chat["tree"], chat["messages"].items()).ok_or("No step is under way yet, so send topic_id.")?;
@@ -54,11 +68,13 @@ mod tests {
 	use super::*;
 
 	fn lesson(fx: &Fixture) -> String {
-		fx.app.stores.chats.create_chat("Binary search", Some("study"), Some(&fx.space_id), None, &[]).unwrap()["id"].as_str().unwrap().to_owned()
+		fx.app.stores.chats.create_chat("Binary search", Some("practice"), Some(&fx.space_id), None, &[]).unwrap()["id"].as_str().unwrap().to_owned()
 	}
 
+	/// The tool as a turn the learner started builds it: only for a chat that has notes.
 	fn tool_for(fx: &Fixture, chat_id: &str) -> Option<WriteVaultNote> {
-		lesson_vault_tool(&fx.app, chat_id, &fx.app.stores.chats.get_chat(chat_id).unwrap())
+		let record = fx.app.stores.chats.get_chat(chat_id).unwrap();
+		has_notes(&fx.app, chat_id, &record, false).then(|| lesson_vault_tool(&fx.app, chat_id, &record, true)).flatten()
 	}
 
 	#[test]
@@ -90,6 +106,19 @@ mod tests {
 	}
 
 	#[test]
+	fn a_look_saves_no_stamp_so_a_vault_picked_before_the_first_turn_still_counts() {
+		let fx = Fixture::new(&[("t1", "Binary search")]);
+		change_vault(&fx.app, &json!({ "path": null })).unwrap();
+		let chat_id = lesson(&fx);
+		let look = |fx: &Fixture| has_notes(&fx.app, &chat_id, &fx.app.stores.chats.get_chat(&chat_id).unwrap(), true);
+		assert!(!look(&fx));
+		assert!(fx.app.stores.chats.get_chat(&chat_id).unwrap()["vaultPicked"].is_null(), "a look saved a stamp");
+		change_vault(&fx.app, &json!({ "path": fx.vault.to_string_lossy() })).unwrap();
+		assert!(look(&fx));
+		assert!(tool_for(&fx, &chat_id).is_some(), "the first turn takes the vault picked now");
+	}
+
+	#[test]
 	fn a_lesson_that_began_before_vaults_has_no_tool() {
 		let fx = Fixture::new(&[("t1", "Binary search")]);
 		let chat_id = lesson(&fx);
@@ -99,9 +128,33 @@ mod tests {
 	}
 
 	#[test]
-	fn a_lesson_outside_any_space_has_no_tool() {
+	fn a_lesson_outside_any_space_has_no_tool_and_no_stamp() {
 		let fx = Fixture::new(&[]);
-		let chat_id = fx.app.stores.chats.create_chat("Loose", Some("study"), None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+		let chat_id = fx.app.stores.chats.create_chat("Loose", Some("practice"), None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
 		assert!(tool_for(&fx, &chat_id).is_none());
+		assert!(fx.app.stores.chats.get_chat(&chat_id).unwrap()["vaultPicked"].is_null(), "a lesson in no space was stamped");
+	}
+
+	#[test]
+	fn a_lesson_stamped_no_stays_no_when_a_vault_is_picked_later() {
+		let fx = Fixture::new(&[("t1", "Binary search")]);
+		let chat_id = lesson(&fx);
+		fx.app.stores.chats.set_vault_picked(&chat_id, false).unwrap();
+		assert!(tool_for(&fx, &chat_id).is_none());
+		assert_eq!(fx.app.stores.chats.get_chat(&chat_id).unwrap()["vaultPicked"], json!(false));
+	}
+
+	#[test]
+	fn a_lesson_brings_back_a_removed_note_only_in_a_turn_the_learner_started() {
+		let fx = Fixture::new(&[("t1", "Binary search")]);
+		let chat_id = lesson(&fx);
+		let record = fx.app.stores.chats.get_chat(&chat_id).unwrap();
+		assert!(has_notes(&fx.app, &chat_id, &record, false));
+		let tool = |asks: bool| lesson_vault_tool(&fx.app, &chat_id, &record, asks).unwrap();
+		tool(false)(&json!({ "topic_id": "t1", "text": "Halve the range." })).unwrap();
+		std::fs::remove_file(fx.vault.join("CSE 21/Binary search.md")).unwrap();
+		let again = json!({ "topic_id": "t1", "text": "Again.", "asked": true });
+		assert!(tool(false)(&again).unwrap_err().starts_with("The learner removed this note"), "asked counted in a turn the learner did not start");
+		assert!(tool(true)(&again).is_ok());
 	}
 }

@@ -23,7 +23,7 @@ use crate::pages::{Place, SpacePage};
 use crate::records::files::{SpaceTreeData, TreeDirNode, TreeFileNode, TreeNode};
 use crate::records::settings_page::AppearanceSettingsRecord;
 
-const SPACE_ID: &str = "spc_prob";
+pub(super) const SPACE_ID: &str = "spc_prob";
 
 fn sample_tree_data() -> SpaceTreeData {
 	SpaceTreeData {
@@ -167,13 +167,13 @@ struct ZoomCase {
 	pic: Option<&'static str>,
 }
 
-const LONG_FILENAME_SAFE_IDS: [&str; 3] = [
+pub(super) const LONG_FILENAME_SAFE_IDS: [&str; 3] = [
 	"linked-2026-10-16-canvas_summary-(summary,-COGS-108-+-CSE-21)-txt",
 	"linked-2026-10-16-announcement_2026-10-17_lecture_announcements-txt",
 	"linked-announcement_2026-10-17_lecture_announcements_and_schedule_overview-txt",
 ];
 
-fn long_filename_tree() -> SpaceTreeData {
+pub(super) fn long_filename_tree() -> SpaceTreeData {
 	SpaceTreeData {
 		linked_root: Some("/Users/learner/Courses/COGS 108 + CSE 21 Materials".into()),
 		tree: vec![

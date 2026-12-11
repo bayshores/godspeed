@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use gpui_kit::SharedString;
+use gs_core::contracts::ideas::{IdeaOn, IdeaPick};
 use gs_json::Json;
 use gs_services::turns::deadline_lesson::{DeadlineLesson, deadline_lesson};
 use gs_services::turns::files_lesson::files_lesson;
@@ -77,13 +78,31 @@ impl LessonStartRequest {
 	}
 }
 
+/// What a new chat sends first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum FirstLine {
+	/// Words the learner typed, or a start's own line, shown on the learner's side.
+	Typed(String),
+	/// A pick from Ideas, or a page key's start of a lesson, which the learner's side never shows.
+	Idea(IdeaPick, IdeaOn),
+}
+
+impl FirstLine {
+	pub(crate) fn is_empty(&self) -> bool {
+		match self {
+			FirstLine::Typed(words) => words.trim().is_empty(),
+			FirstLine::Idea(..) => false,
+		}
+	}
+}
+
 /// The lesson created or reopened by `run_start`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct StartedLesson {
 	pub(crate) space_id: Option<SharedString>,
 	pub(crate) chat_id: SharedString,
-	/// Present for newly created lessons so Turn 1 sends the title immediately; none when reopening.
-	pub(crate) initial_prompt: Option<String>,
+	/// What a newly created lesson sends as its first turn; none when reopening.
+	pub(crate) first_line: Option<FirstLine>,
 }
 
 /// Window-wide lesson-start guard and last failure message.
@@ -140,7 +159,7 @@ pub(crate) async fn run_start(app: Arc<gs_services::App>, request: LessonStartRe
 				.await
 				.map_err(|err| err.to_string())??;
 			match created {
-				Ok(made) => Ok(StartedLesson { space_id, chat_id: made.chat["id"].str_or_empty().to_owned().into(), initial_prompt: Some(made.title) }),
+				Ok(made) => Ok(StartedLesson { space_id, chat_id: made.chat["id"].str_or_empty().to_owned().into(), first_line: Some(FirstLine::Typed(made.title)) }),
 				Err(not_found) => Err(not_found.error.to_owned()),
 			}
 		}
@@ -151,9 +170,8 @@ pub(crate) async fn run_start(app: Arc<gs_services::App>, request: LessonStartRe
 			let lesson = gs_base::tasks::spawn_blocking("start deadline lesson", move || deadline_lesson(&app, &sp, &dl, homework))
 				.await
 				.map_err(|err| err.to_string())??;
-			let lesson = lesson?;
-			let (chat_id, initial_prompt) = deadline_chat_start(lesson);
-			Ok(StartedLesson { space_id: Some(space_id), chat_id: chat_id.into(), initial_prompt })
+			let (chat_id, first_line) = deadline_chat_start(lesson?);
+			Ok(StartedLesson { space_id: Some(space_id), chat_id: chat_id.into(), first_line })
 		}
 		LessonStartRequest::Files { space_id, file_ids, deadline_id } => {
 			let sp = space_id.as_ref().map(|id| id.to_string());
@@ -161,8 +179,8 @@ pub(crate) async fn run_start(app: Arc<gs_services::App>, request: LessonStartRe
 				.await
 				.map_err(|err| err.to_string())??;
 			let (found_space, lesson) = outcome?;
-			let (chat_id, initial_prompt) = deadline_chat_start(lesson);
-			Ok(StartedLesson { space_id: Some(found_space.into()), chat_id: chat_id.into(), initial_prompt })
+			let (chat_id, first_line) = deadline_chat_start(lesson);
+			Ok(StartedLesson { space_id: Some(found_space.into()), chat_id: chat_id.into(), first_line })
 		}
 		LessonStartRequest::MockQuestion { space_id, mock_id, question_id } => {
 			create_blocking(app, Some(space_id), LessonStart::MockQuestion { mock_id, question_id }).await
@@ -177,14 +195,16 @@ async fn create_blocking(app: Arc<gs_services::App>, space_id: Option<SharedStri
 		.await
 		.map_err(|err| err.to_string())??;
 	match created {
-		Ok(made) => Ok(StartedLesson { space_id, chat_id: made.chat["id"].str_or_empty().to_owned().into(), initial_prompt: Some(made.title) }),
+		Ok(made) => Ok(StartedLesson { space_id, chat_id: made.chat["id"].str_or_empty().to_owned().into(), first_line: Some(FirstLine::Typed(made.title)) }),
 		Err(not_found) => Err(not_found.error.to_owned()),
 	}
 }
 
-fn deadline_chat_start(lesson: DeadlineLesson) -> (String, Option<String>) {
+/// A deadline's or a file's new lesson opens on the pick its key made, so the learner's side shows
+/// no line the learner did not write.
+fn deadline_chat_start(lesson: DeadlineLesson) -> (String, Option<FirstLine>) {
 	match lesson {
-		DeadlineLesson::New { chat_id, title } => (chat_id, Some(title)),
+		DeadlineLesson::New { chat_id, opening: (pick, on) } => (chat_id, Some(FirstLine::Idea(pick, on))),
 		DeadlineLesson::Continued { chat_id, .. } => (chat_id, None),
 	}
 }
@@ -204,31 +224,31 @@ mod tests {
 			.unwrap();
 		assert_eq!(no_space.space_id, None);
 		assert!(!no_space.chat_id.is_empty());
-		assert_eq!(no_space.initial_prompt.as_deref(), Some("Bayes' rule"));
+		assert_eq!(no_space.first_line, Some(FirstLine::Typed("Bayes' rule".to_owned())));
 
 		let space_id: SharedString = app.stores.spaces.create_space(&json!({ "name": "Probability" })).unwrap()["id"].str_or_empty().to_owned().into();
 		let in_space = RUNTIME
 			.block_on(run_start(app.clone(), LessonStartRequest::Typed { space_id: Some(space_id.clone()), title: "Variance".to_owned(), picks: Vec::new() }))
 			.unwrap();
 		assert_eq!(in_space.space_id.as_ref(), Some(&space_id));
-		assert_eq!(in_space.initial_prompt.as_deref(), Some("Variance"));
+		assert_eq!(in_space.first_line, Some(FirstLine::Typed("Variance".to_owned())));
 
 		let exam_id: SharedString = app.stores.spaces.add_deadline(&space_id, &json!({ "name": "Midterm 1", "kind": "exam", "date": "2099-05-01" })).unwrap()["id"].str_or_empty().to_owned().into();
 		let first = RUNTIME
 			.block_on(run_start(app.clone(), LessonStartRequest::Deadline { space_id: space_id.clone(), deadline_id: exam_id.clone(), homework: false }))
 			.unwrap();
-		assert_eq!(first.initial_prompt.as_deref(), Some("Study for Midterm 1"));
+		assert_eq!(first.first_line, Some(FirstLine::Idea(IdeaPick::Study, IdeaOn::Deadline("Midterm 1".to_owned()))), "Study opens on its pick, not a line in the learner's name");
 		let second = RUNTIME
 			.block_on(run_start(app.clone(), LessonStartRequest::Deadline { space_id: space_id.clone(), deadline_id: exam_id, homework: false }))
 			.unwrap();
 		assert_eq!(second.chat_id, first.chat_id);
-		assert_eq!(second.initial_prompt, None);
+		assert_eq!(second.first_line, None);
 
 		let hw_id: SharedString = app.stores.spaces.add_deadline(&space_id, &json!({ "name": "PS4", "kind": "homework", "date": "2099-05-02" })).unwrap()["id"].str_or_empty().to_owned().into();
 		let hw = RUNTIME
 			.block_on(run_start(app.clone(), LessonStartRequest::Deadline { space_id: space_id.clone(), deadline_id: hw_id, homework: true }))
 			.unwrap();
-		assert_eq!(hw.initial_prompt.as_deref(), Some("Work on PS4"));
+		assert_eq!(hw.first_line, Some(FirstLine::Idea(IdeaPick::WorkOnIt, IdeaOn::Deadline("PS4".to_owned()))));
 
 		let missing = RUNTIME.block_on(run_start(app, LessonStartRequest::Typed { space_id: Some("spc_missing".into()), title: "Sets".to_owned(), picks: Vec::new() }));
 		assert_eq!(missing.unwrap_err(), "No such space");

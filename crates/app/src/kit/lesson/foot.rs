@@ -1,4 +1,4 @@
-//! The lesson's foot: the always-chat writing row with Ideas at its left (`Teach me this` first),
+//! The lesson's foot: the always-chat writing row with Ideas at its left,
 //! model picker, Stop while the teacher works, optional non-checkpoint Next key, and ONE Send key
 //! (`ctl:lesson:send`) that always emits `ChatInput::Text` (or mid-turn steer) and never grades a
 //! check card.
@@ -7,11 +7,10 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, SharedString, Window, div, px};
+use gs_core::contracts::ideas::{IdeaOn, IdeaPick};
 
 use super::turn::TurnParts;
-use crate::derive::ideas::{Idea, IdeaGroup};
-use crate::derive::lesson::{idea_words, is_warm_up, open_problem_name};
-use crate::kit::ideas_card::ideas_card;
+use crate::kit::ideas_card::{IdeasSpec, OnAsk, ideas_card};
 use crate::kit::model_key::{ModelKeySpec, model_key};
 use crate::kit::pencil::print_reveal;
 use crate::kit::words::{Role, Words};
@@ -20,7 +19,7 @@ use crate::look::ActiveLook as _;
 use crate::motion::swap::Swap;
 use crate::pages::lesson::{LessonPage, Waits};
 use crate::pages::lesson_next::NextKey;
-use crate::pages::lesson_state::{BoxAction, BrightKey, TRY_ASKING};
+use crate::derive::lesson_box::{BoxAction, BrightKey};
 
 const PAGE: &str = "lesson";
 
@@ -30,7 +29,13 @@ pub(crate) fn foot(parts: &TurnParts, window: &mut Window, cx: &mut App) -> AnyE
 		Waits::Nothing(next) if !parts.has_checkpoint => next.as_ref(),
 		_ => None,
 	};
-	let ideas = (!parts.view.busy).then(|| foot_ideas_card(parts, window, cx));
+	let ideas = {
+		let (page, (facts, chat)) = (parts.page.clone(), parts.ideas);
+		let on_ask: OnAsk = Rc::new(move |pick: IdeaPick, on: IdeaOn, _: SharedString, cx: &mut App| page.update(cx, |page, cx| page.send_idea(pick, on, cx)));
+		// While the teacher works it waits, inactive in its place, so the keys beside it never move.
+		let spec = IdeasSpec { page: PAGE, facts: facts.clone(), chat: Some(chat.clone()), writing: parts.writing.clone(), frame: parts.frame.clone(), on_ask, off: parts.view.busy };
+		ideas_card(spec, window, cx)
+	};
 
 	// Continue becoming Next problem swaps its words, and the line with them.
 	let shown = next.filter(|_| !parts.view.busy).cloned();
@@ -104,18 +109,6 @@ pub(crate) fn foot(parts: &TurnParts, window: &mut Window, cx: &mut App) -> AnyE
 		window,
 		cx,
 	)
-}
-
-fn foot_ideas_card(parts: &TurnParts, window: &mut Window, cx: &mut App) -> AnyElement {
-	let page = parts.page.clone();
-	let group = IdeaGroup { name: "Try asking".into(), ideas: TRY_ASKING.iter().map(|line| Idea { line: (*line).into(), needs: None }).collect() };
-	let pick = Rc::new(move |line: SharedString, _: &mut Window, cx: &mut App| {
-		page.update(cx, |page, cx| {
-			let open = page.homework.open_problem.as_ref().map(|problem| open_problem_name(problem.number.as_deref(), is_warm_up(problem.number.as_deref(), page.has_problem_list())));
-			page.say(idea_words(&line, open.as_deref()).into(), cx);
-		});
-	});
-	ideas_card(PAGE, vec![group], pick, window, cx)
 }
 
 fn foot_model_key(parts: &TurnParts, window: &mut Window, cx: &mut App) -> Option<AnyElement> {

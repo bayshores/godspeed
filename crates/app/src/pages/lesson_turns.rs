@@ -5,6 +5,7 @@
 use std::rc::Rc;
 
 use gpui_kit::{Context, SharedString};
+use gs_core::contracts::ideas::{IdeaOn, IdeaPick};
 use gs_core::messages::input_events::ChatInput;
 use gs_core::session::turn_cause::TurnCause;
 use gs_services::turns::lesson_events::{KeepGoing, keep_going};
@@ -13,7 +14,7 @@ use gs_services::turns::turn_runs::clear_turn_failure;
 use super::lesson::{Answer, AnsweredBlock, Asking, Block, LessonPage, Waits};
 use super::lesson_input::learner_message_input;
 use super::lesson_next::NextKey;
-use super::lesson_state::BoxAction;
+use crate::derive::lesson_box::BoxAction;
 use super::live_stream::{abort_chat_turn, attachments_of};
 use crate::bridge;
 use crate::derive::learner_files::draft_files;
@@ -21,10 +22,25 @@ use crate::derive::lesson::Verdict;
 use crate::motion::moment::Moment;
 use crate::records::lesson_questions::{build_choice_answer, build_code_answer, build_dont_know_answer, build_written_answer};
 use crate::records::lesson_sheets::next_problem;
+use crate::records::lesson_start::FirstLine;
 use crate::records::send::{NOT_SENT, send_input, steer};
 use crate::sound::Sound;
 use crate::writing::TypedMath;
 use crate::writing::attachments::DraftAttachment;
+
+/// The page's error line, with the pick from Ideas whose send failed before the record kept it,
+/// which Try again sends. The pick lives inside its line, so whatever clears the line clears it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Failed {
+	pub(crate) line: SharedString,
+	pub(crate) pick: Option<(IdeaPick, IdeaOn)>,
+}
+
+impl Failed {
+	pub(crate) fn line(line: impl Into<SharedString>) -> Failed {
+		Failed { line: line.into(), pick: None }
+	}
+}
 
 /// Local optimistic UI state rolled back if `send_input` fails before write-ahead.
 #[derive(Default)]
@@ -35,6 +51,8 @@ pub(super) struct TurnRollback {
 	pub(super) pushed_plate: bool,
 	pub(super) dismissed_waits: Option<Waits>,
 	pub(super) pushed_skipped: Option<SharedString>,
+	/// A pick from Ideas, kept for Try again.
+	pub(super) pick: Option<(IdeaPick, IdeaOn)>,
 }
 
 fn verdict_cue(verdict: Verdict) -> Option<Sound> {
@@ -222,42 +240,50 @@ impl LessonPage {
 		let attachments = attachments_of(&drafts);
 		let files = draft_files(attachments.as_deref().unwrap_or_default());
 		let input = learner_message_input(&self.waits, self.plan_running, words.to_string(), attachments);
-		let mut dismissed_waits = None;
-		let mut pushed_skipped = None;
-		if !self.plan_running {
-			self.dismiss_idle_review(cx);
-			if let Waits::Asking(asking) = &self.waits
-				&& asking.sent.is_none()
-				&& asking.question.is_ignorable_check()
-			{
-				let call_id = asking.question.tool_call_id.clone();
-				self.set_written_text(String::new());
-				let prev = std::mem::replace(&mut self.waits, Waits::Nothing(None));
-				if let Waits::Asking(prev_asking) = &prev
-					&& self.push_optimistic_skipped(prev_asking)
-				{
-					pushed_skipped = Some(call_id.clone());
-				}
-				dismissed_waits = Some(prev);
-				self.note_released_task(Some(call_id), None, cx);
-				self.waits_changed = Some(Moment::now(cx));
-				self.rested_at_end.set(false);
-				self.sync_writing_box(cx);
-			}
-		}
+		let (dismissed_waits, pushed_skipped) = self.pass_check(cx);
 		let pushed_plate = !words.is_empty() || !files.is_empty();
 		if pushed_plate {
 			Rc::make_mut(&mut self.blocks).push(Block::Plate(words.clone(), files));
 		}
-		let rollback = TurnRollback {
-			text: (!words.is_empty()).then(|| words.to_string()),
-			written_text: None,
-			drafts,
-			pushed_plate,
-			dismissed_waits,
-			pushed_skipped,
-		};
+		let rollback = TurnRollback { text: (!words.is_empty()).then(|| words.to_string()), drafts, pushed_plate, dismissed_waits, pushed_skipped, ..TurnRollback::default() };
 		self.dispatch_turn_input(input, rollback, cause, cx);
+	}
+
+	/// Sends a pick from Ideas, which the learner's side of the chat never shows. Under a question
+	/// the learner must answer first, the server sends it beside that question, as typed words go.
+	pub(crate) fn send_idea(&mut self, pick: IdeaPick, on: IdeaOn, cx: &mut Context<Self>) {
+		// Ideas is inactive while the teacher works, so only a press that raced it lands here.
+		if self.busy() || self.sending {
+			self.failure = Some(Failed::line(NOT_SENT));
+			cx.notify();
+			return;
+		}
+		let (dismissed_waits, pushed_skipped) = self.pass_check(cx);
+		let rollback = TurnRollback { dismissed_waits, pushed_skipped, pick: Some((pick, on.clone())), ..TurnRollback::default() };
+		self.dispatch_turn_input(ChatInput::Idea { pick, on }, rollback, TurnCause::Message, cx);
+	}
+
+	/// Sets aside a waiting check the learner went past without answering, as the server does when
+	/// the learner's line arrives; gives back what puts it back if the send fails. Whether the
+	/// record's question may be passed is the record's word (`must_answer_first`).
+	fn pass_check(&mut self, cx: &mut Context<Self>) -> (Option<Waits>, Option<SharedString>) {
+		if !self.plan_running {
+			self.dismiss_idle_review(cx);
+		}
+		let Waits::Asking(asking) = &self.waits else { return (None, None) };
+		// A next-topic opener and a From earlier card are the app's, not the record's question.
+		if self.must_answer_first || asking.sent.is_some() || asking.question.opener_call_id.is_some() || asking.question.is_review() {
+			return (None, None);
+		}
+		let call_id = asking.question.tool_call_id.clone();
+		self.set_written_text(String::new());
+		let prev = std::mem::replace(&mut self.waits, Waits::Nothing(None));
+		let pushed_skipped = matches!(&prev, Waits::Asking(prev_asking) if self.push_optimistic_skipped(prev_asking)).then(|| call_id.clone());
+		self.note_released_task(Some(call_id), None, cx);
+		self.waits_changed = Some(Moment::now(cx));
+		self.rested_at_end.set(false);
+		self.sync_writing_box(cx);
+		(Some(prev), pushed_skipped)
 	}
 
 	pub(super) fn send_steer(&mut self, words: SharedString, cx: &mut Context<Self>) {
@@ -292,7 +318,7 @@ impl LessonPage {
 					}
 					Err(why) => {
 						eprintln!("[lesson] steer failed: {why}");
-						page.failure = Some(SharedString::from(NOT_SENT));
+						page.failure = Some(Failed::line(NOT_SENT));
 						cx.notify();
 					}
 				}
@@ -331,6 +357,8 @@ impl LessonPage {
 	}
 
 	pub(crate) fn send_continue(&mut self, stop_of: Option<SharedString>, cx: &mut Context<Self>) {
+		// Going on drops what failed, and a pick kept for Try again with it.
+		self.failure = None;
 		self.homework.dismiss_notes_on_send();
 		let Some(app) = self.app.clone() else {
 			self.begin_local_work(TurnCause::Next, cx);
@@ -353,16 +381,16 @@ impl LessonPage {
 						}
 						Ok(Ok(KeepGoing::Kept { opener: false, running: false })) => page.send_go_ahead(cx),
 						Ok(Ok(KeepGoing::UnknownLesson)) => {
-							page.failure = Some(SharedString::from("Couldn't find this lesson."));
+							page.failure = Some(Failed::line("Couldn't find this lesson."));
 							cx.notify();
 						}
 						Ok(Ok(KeepGoing::NoStop)) => {
-							page.failure = Some(SharedString::from("Nothing is waiting to continue."));
+							page.failure = Some(Failed::line("Nothing is waiting to continue."));
 							page.reload_chat(chat_id, cx);
 							cx.notify();
 						}
 						Ok(Err(why)) | Err(why) => {
-							page.failure = Some(SharedString::from(why));
+							page.failure = Some(Failed::line(why));
 							cx.notify();
 						}
 					}
@@ -384,7 +412,14 @@ impl LessonPage {
 
 	/// Sends the opening prompt (and any draft attachments added on Home or Space) owed by a newly
 	/// created session so Turn 1 starts immediately, showing the learner's opening plate at once.
-	pub(super) fn start_initial_turn(&mut self, prompt: String, drafts: Vec<DraftAttachment>, cx: &mut Context<Self>) {
+	pub(super) fn start_initial_turn(&mut self, first: FirstLine, drafts: Vec<DraftAttachment>, cx: &mut Context<Self>) {
+		let prompt = match first {
+			FirstLine::Typed(prompt) => prompt,
+			FirstLine::Idea(pick, on) => {
+				let rollback = TurnRollback { pick: Some((pick, on.clone())), ..TurnRollback::default() };
+				return self.dispatch_turn_input(ChatInput::Idea { pick, on }, rollback, TurnCause::First, cx);
+			}
+		};
 		let attachments = attachments_of(&drafts);
 		let files = draft_files(attachments.as_deref().unwrap_or_default());
 		let trimmed = prompt.trim();
@@ -392,22 +427,28 @@ impl LessonPage {
 		if pushed_plate {
 			Rc::make_mut(&mut self.blocks).push(Block::Plate(SharedString::from(trimmed.to_owned()), files));
 		}
-		let rollback = TurnRollback { text: (!trimmed.is_empty()).then(|| trimmed.to_owned()), written_text: None, drafts, pushed_plate, dismissed_waits: None, pushed_skipped: None };
+		let rollback = TurnRollback { text: (!trimmed.is_empty()).then(|| trimmed.to_owned()), drafts, pushed_plate, ..TurnRollback::default() };
 		self.dispatch_turn_input(ChatInput::Text { text: prompt, attachments, about: None }, rollback, TurnCause::First, cx);
 	}
 
 	pub(super) fn send_retry(&mut self, cx: &mut Context<Self>) {
-		self.failure = None;
+		let kept = self.failure.take().and_then(|failed| failed.pick);
 		if let Some(app) = self.app.clone()
 			&& let Some(chat_id) = self.chat_id.clone()
 		{
 			clear_turn_failure(&app, &chat_id);
 		}
+		// A pick that never reached the record goes again.
+		if let Some((pick, on)) = kept {
+			return self.send_idea(pick, on, cx);
+		}
 		let has_draft = {
 			let writing = self.writing.read(cx);
 			writing.has_text(cx) || writing.has_files()
 		};
-		if self.blocks.is_empty() && has_draft {
+		// A first line the record never kept is back in the box; once the record holds the
+		// learner's first line or pick, Try again runs that again instead.
+		if self.unstarted && has_draft {
 			self.press(BoxAction::Send, cx);
 			return;
 		}
@@ -468,7 +509,7 @@ impl LessonPage {
 						{
 							asking.sent = None;
 						}
-						page.failure = Some(SharedString::from(why));
+						page.failure = Some(Failed { line: SharedString::from(why), pick: rollback.pick });
 						page.sync_writing_box(cx);
 						page.tell_frame_work(cx);
 						cx.notify();
@@ -569,8 +610,8 @@ mod mac_fixtures {
 		}
 
 		/// Test-only helper for fixed-snapshot layout checks: sets an error banner.
-		pub(crate) fn set_fixture_failure(&mut self, message: Option<SharedString>, cx: &mut Context<Self>) {
-			self.failure = message;
+		pub(crate) fn set_fixture_failure(&mut self, failed: Option<Failed>, cx: &mut Context<Self>) {
+			self.failure = failed;
 			cx.notify();
 		}
 	}

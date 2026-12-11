@@ -343,12 +343,13 @@ impl DeadlineDetailPage {
 		cx.notify();
 	}
 
-	pub(crate) fn toggle_mock_box(&mut self, cx: &mut Context<Self>) {
-		self.mock_box_open = !self.mock_box_open;
-		if self.mock_box_open {
+	/// Opens the mock box, when it is not open; its Cancel key, Esc and a second Take a mock close it.
+	pub(crate) fn open_mock_box(&mut self, cx: &mut Context<Self>) {
+		if !self.mock_box_open {
+			self.mock_box_open = true;
 			self.mock_error = None;
+			cx.notify();
 		}
-		cx.notify();
 	}
 
 	pub(crate) fn close_mock_box(&mut self, cx: &mut Context<Self>) {

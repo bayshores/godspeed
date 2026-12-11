@@ -10,6 +10,7 @@ use gs_core::contracts::chat::ChatKind;
 use gs_core::spaces::problem_list::with_problem_lists;
 use gs_core::spaces::today_note::local_day;
 use gs_core::graph::graph::get_graph;
+use gs_core::mocks::mock::{MockState, mock_answers, mock_state};
 use gs_core::session::plan::plan_running_now;
 use gs_core::session::plan_step_bar::step_bar;
 use gs_core::session::practice_outcomes::practice_outcomes_with_skipped;
@@ -24,8 +25,8 @@ use parking_lot::Mutex;
 use super::graph::graph_store_for;
 use super::topics::topic_grouping_running;
 use crate::App;
-use crate::mocks::mocks::space_mock_answers;
-use crate::spaces::source_id_for;
+use crate::mocks::mocks::space_mocks;
+use crate::spaces::{about_file, source_id_for};
 
 /// A lesson's graded answers, practice outcomes, questions from earlier, kept sentences and when
 /// they came back, and where its plan stands. Progress is read again after every background
@@ -343,6 +344,7 @@ pub fn progress_for<'a>(app: &App, scope: impl Into<Option<&'a str>>, today: Opt
 	}
 	let topics = app.stores.graphs.read_topics(scope)?.unwrap_or(Json::Null);
 	let studied_today: Vec<Json> = studied_today_ids.into_iter().map(Json::from).collect();
+	let mocks = scope.map_or_else(Vec::new, |id| space_mocks(app, id));
 	let input = json!({
 		"spaceId": scope,
 		"today": today,
@@ -355,12 +357,26 @@ pub fn progress_for<'a>(app: &App, scope: impl Into<Option<&'a str>>, today: Opt
 		"deadlineSessions": deadline_sessions,
 		"homeworkSessions": homework_sessions,
 		"finishedToday": finished_today,
-		"mockAnswers": scope.map_or_else(Vec::new, |id| space_mock_answers(app, id)),
+		"mockAnswers": mocks.iter().flat_map(mock_answers).collect::<Vec<Json>>(),
 		"grouping": scope.is_some_and(|id| topic_grouping_running(app, id)),
 		"path": path,
 		"studiedToday": studied_today,
+		"aboutDeadlines": about_deadlines(app, record.as_ref()),
+		"openMockDeadlines": open_mock_deadlines(&mocks),
 	});
 	Ok(Some(derive_progress(&input)))
+}
+
+/// The ids of the deadlines whose "What it's like" file reads as text (`about_file`), which a mock
+/// can be written from, in the space record already read.
+fn about_deadlines(app: &App, record: Option<&Json>) -> Vec<Json> {
+	let Some(record) = record else { return Vec::new() };
+	record["deadlines"].items().iter().filter(|d| about_file(app, record, d).is_some()).filter_map(|d| d["id"].as_str()).map(Json::from).collect()
+}
+
+/// The ids of the deadlines with an unfinished mock, which can be gone on with.
+fn open_mock_deadlines(mocks: &[Json]) -> Vec<Json> {
+	mocks.iter().filter(|mock| mock_state(mock) != MockState::Graded).filter_map(|mock| mock["deadlineId"].as_str()).map(Json::from).collect()
 }
 
 /// The plan nodes of the space's study sessions created on `day` (the learner's local day).

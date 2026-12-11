@@ -105,7 +105,7 @@ fn watch_lesson(window: AnyWindowHandle, frame: Entity<Frame>, lesson: Entity<cr
 		let outcome = browser::until(cx, "lesson passage layout", RUN_LIMIT, |cx| {
 			let (chat_id, failure, has_blocks) = {
 				let page = lesson.read(cx);
-				(page.chat_id.clone(), page.failure.clone(), !page.blocks.is_empty())
+				(page.chat_id.clone(), page.failure.as_ref().map(|failed| failed.line.clone()), !page.blocks.is_empty())
 			};
 			if let Some(chat_id) = chat_id {
 				run.borrow_mut().lesson_chat = Some(chat_id);

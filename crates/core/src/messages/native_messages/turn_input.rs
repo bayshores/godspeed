@@ -8,6 +8,7 @@ use gs_json::js_text::js_string;
 use gs_json::{Json, json, stringify};
 
 use super::flat::render_message;
+use super::scans::is_passed_over_pick;
 use super::side_questions::{SIDE_PENDING_TEXT, side_answer_lead, side_held_questions};
 use super::to_llm::INTERRUPTED_TEXT;
 use crate::messages::compaction_marks::{active_compaction_of, is_spent_summary, kept_index_for};
@@ -33,8 +34,9 @@ fn content_parts(content: &Json) -> Vec<Json> {
 ///
 /// - With no `seen` (a new session) it starts at the active summary, then the kept tail; with no
 ///   summary, at the start of the record.
-/// - The learner's messages go as they are, markers as their text with their files, an answer
-///   to a call the session made as text after `side_answer_lead`.
+/// - The learner's messages go as they are, markers as their text with their files (a pick from
+///   Ideas the learner went past before it ran goes not at all), an answer to a call the session
+///   made as text after `side_answer_lead`.
 /// - Any other reply or result (the history a new session needs, a call godspeed wrote itself)
 ///   goes as one line of its flattened JSON. A question in it with no answer yet gets the result
 ///   the old model view gave it: still open behind a side question, or interrupted.
@@ -59,7 +61,7 @@ pub fn turn_input(messages: &[Json], seen: Option<&str>) -> Vec<Json> {
 	let answered: HashSet<&str> = messages.iter().filter(|m| Role::ToolResult.is(m)).filter_map(|m| m["toolCallId"].as_str()).collect();
 	let held = side_held_questions(messages);
 	let flat = |m: &Json| render_message(m).map(|flat| text_part(stringify(&flat)));
-	for m in &messages[from..] {
+	for (at, m) in messages.iter().enumerate().skip(from) {
 		match Role::of(m) {
 			Some(Role::System) => {}
 			Some(Role::User) => out.extend(content_parts(&m["content"])),
@@ -67,7 +69,7 @@ pub fn turn_input(messages: &[Json], seen: Option<&str>) -> Vec<Json> {
 				let custom_type = m["customType"].as_str();
 				// An active session already holds its own history, so a compaction marker past `seen`
 				// never goes as raw text; a new session sends only the active summary.
-				if is_ui_only(custom_type) || (seen_at.is_some() && custom_type == Some("compaction")) || is_spent_summary(m, active, summary_first) {
+				if is_ui_only(custom_type) || (seen_at.is_some() && custom_type == Some("compaction")) || is_spent_summary(m, active, summary_first) || is_passed_over_pick(messages, at) {
 					continue;
 				}
 				out.push(text_part(m["content"].clone()));
@@ -111,6 +113,14 @@ mod tests {
 
 	fn quiz(id: &str) -> Json {
 		json!({ "id": format!("a_{id}"), "role": "assistant", "content": [{ "type": "toolCall", "id": id, "name": "quiz", "arguments": { "question": "2 + 2?" } }] })
+	}
+
+	#[test]
+	fn a_pick_from_ideas_the_learner_went_past_before_it_ran_is_not_sent() {
+		let pick = json!({ "id": "i1", "role": "custom", "customType": "idea", "content": "[IDEA] Quiz me", "display": true });
+		let typed = json!({ "id": "u2", "role": "user", "content": "Explain priors instead" });
+		assert_eq!(turn_input(std::slice::from_ref(&pick), None), vec![text_part("[IDEA] Quiz me")], "Try again sends it again");
+		assert_eq!(turn_input(&[pick, typed], None), vec![text_part("Explain priors instead")]);
 	}
 
 	#[test]

@@ -10,7 +10,7 @@ use gs_base::clock;
 use image::{Frame as ImageFrame, RgbaImage};
 
 use super::screens_settings::{prepare_settings, sample_settings};
-use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, rules, settle, tab_order, views};
+use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, resize, rules, settle, tab_order, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::settings::PAGE;
@@ -109,13 +109,7 @@ fn appearance_holds_every_20_points_and_600_high() {
 		prepare_settings(&mut cx, window, &frame);
 		show(&mut cx, window, &frame, &background, false);
 		for width in (720..=1500).step_by(20) {
-			// The headless window takes a new size only through a change of scale, so the same
-			// scale is set again once the size is in place.
-			let scale = cx.update_window(window, |_, window, _| {
-				window.resize(size(px(width as f32), px(600.)));
-				window.scale_factor()
-			});
-			cx.simulate_window_scale_factor_change(window, scale.unwrap());
+			resize(&mut cx, window, size(px(width as f32), px(600.)));
 			settle(&mut cx, window);
 			let class = Width::of(px(width as f32));
 			let breaches = check_frame_rules(&mut cx, window, class);

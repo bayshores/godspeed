@@ -34,6 +34,7 @@ mod state;
 mod text_cache;
 mod vault_skip;
 
+pub(crate) use deadlines::about_file;
 pub use deadlines::{DeadlinesSnapshot, add_space_deadline, deadline_about, deadline_with_space, deadlines_snapshot, remove_space_deadline, update_space_deadline};
 pub(crate) use deadlines::list_open_deadlines;
 pub use files::{add_copied_file, source_id_for};

@@ -66,9 +66,8 @@ impl SpaceWords {
 
 /// The large words for a space whose open deadlines are `open`, in the order they are due.
 pub(crate) fn large(name: &SharedString, open: &[&Deadline], progress: &[DeadlineProgress], held: &Held<'_>, now_ms: i64) -> Large {
-	// The nearest still to come; with every one missed, the first of them.
 	let note = held.note.cloned();
-	let Some(at) = open.iter().position(|deadline| deadline.due_ms.is_some_and(|due| due > now_ms)).or((!open.is_empty()).then_some(0)) else {
+	let Some(at) = time_left::nearest_at(open, now_ms) else {
 		// A note means the teacher has worked in the space, so it is not empty.
 		if held.nothing && note.is_none() {
 			return Large::Empty;
@@ -272,6 +271,7 @@ mod tests {
 			days_until: 0,
 			done: false,
 			has_files: false,
+			can_take_mock: false,
 			topics: Vec::new(),
 			ready,
 			problems,

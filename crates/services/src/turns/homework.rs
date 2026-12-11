@@ -36,8 +36,8 @@ pub(crate) fn due_today_line_for(app: &App, lesson: &Json) -> Option<String> {
 	due_today_line(deadline_of(&space, lesson["deadlineId"].as_str()?)?, clock::now_ms())
 }
 
-/// Starts a homework session on one homework or project deadline. Its title is the learner's
-/// first message.
+/// Starts a homework session on one homework or project deadline. It opens on the Work on it
+/// pick (`deadline_lesson`).
 pub fn create_homework(app: &Arc<App>, space_id: &str, deadline_id: &str) -> Result<Result<Created, NotFound>, String> {
 	// Held from the space check to the finished lesson, as in `create_lesson`.
 	let _guard = app.locks.lock(LockKey::Space(space_id));

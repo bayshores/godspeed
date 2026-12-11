@@ -1,17 +1,34 @@
-//! Space progress helpers: day wording, names joined, and tally wording.
+//! Space progress helpers: upcoming deadlines, day wording, names joined, and tally wording.
 
 use gpui_kit::SharedString;
+use gs_base::locale;
 use gs_base::time::parse_date;
 use gs_core::spaces::today_note::local_day;
 use gs_core::study::Tally;
 
 use super::home::long_month_day;
 use super::time_left::calendar_days;
+use crate::records::deadlines::Deadline;
 
 /// What each confidence level means, in the learner's words, 1 first.
 pub(crate) const CONFIDENCE_WORDS: [&str; 5] = ["Guessing", "Unsure", "Somewhat sure", "Fairly sure", "Certain"];
-/// What Ideas' path row asks the teacher.
-pub(crate) const PATH_LINE: &str = "Build me a path to a goal";
+
+/// When a deadline is due, for the order: one with no day comes last.
+fn due_order(deadline: &Deadline) -> i64 {
+	deadline.due_ms.unwrap_or(i64::MAX)
+}
+
+/// The deadlines still ahead (open, not past due), soonest first.
+pub(crate) fn upcoming(open: &[&Deadline], now_ms: i64) -> Vec<Deadline> {
+	let mut ahead: Vec<Deadline> = open.iter().filter(|deadline| !due_passed(deadline.due_ms, now_ms)).map(|deadline| (*deadline).clone()).collect();
+	ahead.sort_by(|a, b| due_order(a).cmp(&due_order(b)).then_with(|| locale::compare(&a.name, &b.name)));
+	ahead
+}
+
+/// Whether a deadline due at `due_ms` has passed; one with no moment never does.
+pub(crate) fn due_passed(due_ms: Option<i64>, now_ms: i64) -> bool {
+	due_ms.is_some_and(|due| due <= now_ms)
+}
 
 /// "a", "a and b", "a, b and c".
 pub(crate) fn join_and(names: &[SharedString]) -> String {
@@ -64,6 +81,20 @@ mod tests {
 	/// A local moment in Nov 2026.
 	fn at(day: u32, hour: u32) -> i64 {
 		parse_date(&format!("2026-11-{day:02}T{hour:02}:00")).unwrap()
+	}
+
+	fn due(id: &str, day: u32, hour: u32) -> Deadline {
+		Deadline::from_record(&json!({ "id": id, "name": id, "kind": "exam", "date": format!("2026-11-{day:02}"), "time": format!("{hour:02}:00") }))
+	}
+
+	#[test]
+	fn upcoming_keeps_what_is_still_ahead_soonest_first() {
+		let (late, tonight, later, soon) = (due("late", 9, 9), due("tonight", 11, 21), due("later", 20, 9), due("soon", 12, 9));
+		let undated = Deadline::from_record(&json!({ "id": "undated", "name": "undated" }));
+		let open = [&late, &tonight, &later, &undated, &soon];
+		assert_eq!(upcoming(&open, at(11, 12)).iter().map(|deadline| deadline.id.as_ref()).collect::<Vec<_>>(), ["tonight", "soon", "later", "undated"]);
+		let (banana, apple) = (due("Banana", 12, 9), due("apple", 12, 9));
+		assert_eq!(upcoming(&[&banana, &apple], at(11, 12)).iter().map(|deadline| deadline.id.as_ref()).collect::<Vec<_>>(), ["apple", "Banana"]);
 	}
 
 	#[test]

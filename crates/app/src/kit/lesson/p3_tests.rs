@@ -94,6 +94,7 @@ fn sample_record_with_choice() -> LessonRecord {
 		deadline_id: None,
 		kind: ChatKind::Chat,
 		plan_running: true,
+		must_answer_first: false,
 		plan: sample_plan(),
 		items: vec![
 			RecordItem::Teacher(SharedString::from(

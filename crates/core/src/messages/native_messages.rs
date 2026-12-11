@@ -13,6 +13,7 @@ use crate::messages::role::Role;
 use super::citations::cites_in_words;
 use super::message_id::new_message_id;
 use crate::contracts::chat::{CONCLUDE_ACK_TEXT, HANDOFF_TEXT, NEXT_PROBLEM_TEXT, WRONG_ANSWER_NOTE, open_problem_text};
+use crate::contracts::ideas::{IdeaOn, IdeaPick, idea_text};
 use crate::session::question_core::{coerce_correct_answer, compact_answer_for_model, normalize_quiz_type};
 use crate::study::progress::answer_outcome;
 use super::tool_calls;
@@ -26,8 +27,8 @@ mod to_llm;
 mod turn_input;
 
 pub use context_cards::{format_space_files, space_card_text, space_files_text, new_space_context_message, new_graph_context_message, new_study_context_message};
-pub use scans::{active_problem_of, dangling_question_of, has_probe_done, is_cut_reply, pending_problem_dismissal_of, problem_input_for_conclude, question_ignorable, retry_context};
-pub(crate) use scans::ActiveProblem;
+pub use scans::{active_problem_of, dangling_question_of, has_probe_done, is_cut_reply, must_answer_first, pending_problem_dismissal_of, problem_input_for_conclude, retry_context};
+pub(crate) use scans::{ActiveProblem, DanglingQuestion};
 pub use side_questions::{SIDE_ANSWER_LEAD, is_side_turn, open_question_held, side_held_questions};
 pub use summary_guard::summary_folds_throw;
 pub use to_llm::to_llm_messages;
@@ -241,6 +242,25 @@ pub fn new_today_context_message(note: &str, day: &str) -> Json {
 /// The learner's explicit move-on signal between problems.
 pub fn new_next_message() -> Json {
 	Json::Obj(marker(new_message_id(), "practice-next", NEXT_PROBLEM_TEXT, true, json!({})))
+}
+
+/// A pick from Ideas: the teacher reads it, and the learner's side of the chat shows nothing.
+/// `side`: asked while a question waits that the learner must answer, which stays open around it.
+pub(crate) fn new_idea_message(pick: IdeaPick, on: &IdeaOn, side: bool) -> Json {
+	let mut idea = marker(new_message_id(), IDEA, idea_text(pick, on), true, json!({}));
+	if side {
+		idea.insert("side", true);
+	}
+	Json::Obj(idea)
+}
+
+/// The marker a pick from Ideas makes.
+pub(crate) const IDEA: &str = "idea";
+
+/// A marker that is the learner's own move, which the teacher reads as the learner's input: the
+/// go-ahead or a problem picked from the list, Teach me, a pick from Ideas, and an opener's answer.
+pub fn is_learner_pick(m: &Json) -> bool {
+	Role::Custom.is(m) && matches!(m["customType"].as_str(), Some("practice-next" | "teach-me" | IDEA | "opener-answer"))
 }
 
 /// The learner's pick of a homework problem: a go-ahead naming the one to open.

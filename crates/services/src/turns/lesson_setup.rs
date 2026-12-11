@@ -2,6 +2,8 @@
 //! lesson's prober until its probe is done and its teacher after. Every kind shares the turn
 //! composition; only the setup differs.
 
+use std::collections::HashSet;
+use std::path::Path;
 use std::sync::Arc;
 
 use gs_agent::extraction::ledgers;
@@ -27,9 +29,11 @@ use gs_core::records::settings_resolution::graph_tools_enabled;
 use gs_core::records::teaching_areas::{every_turn_rules, learner_rules_section};
 use gs_core::session::folder_chat_note::folder_chat_note;
 use gs_core::session::tool_switches::{VISUAL_TOOL, switched_off};
+use gs_core::contracts::ideas::IdeaPick;
+use gs_core::messages::native_messages::{has_probe_done, must_answer_first};
 use gs_json::{Json, json};
 
-use super::folder_chats::ChatFolder;
+use super::folder_chats::{ChatFolder, chat_folder};
 use super::lesson_problems::lesson_problem_list;
 use super::job_host::run_job;
 use super::problem_pages::problem_pages;
@@ -44,8 +48,8 @@ use crate::spaces::citations::check_cites;
 use crate::spaces::space_card::{space_card_for, space_file_for_path};
 use crate::spaces::space_search::space_search;
 use crate::jobs::deliver_job_result;
-use crate::vault::lesson_vault_tool;
-use crate::workspace::workspace_fn_tools;
+use crate::vault::{has_notes, lesson_vault_tool};
+use crate::workspace::{Notes, workspace_fn_tools};
 
 /// What one turn's setup is built from, besides the record.
 pub(super) struct LessonTurn {
@@ -55,6 +59,11 @@ pub(super) struct LessonTurn {
 	pub side_turn: bool,
 	/// The folder a folder chat works in.
 	pub folder: Option<ChatFolder>,
+	/// Only a look at what the turn would have, for Ideas: the record is not written.
+	pub look: bool,
+	/// The learner started the turn by asking (`learner_asks`), so a note the teacher marks
+	/// `asked` counts.
+	pub learner_asks: bool,
 }
 
 /// The lesson's space name and rules, for the learner's-rules section.
@@ -73,6 +82,21 @@ fn with_lesson_rules<T>(app: &App, effective: &Json, space_id: Option<&str>, tex
 /// Whether the turn's teacher has the figure tool.
 pub(super) fn draws_figures(setup: &LessonSetup) -> bool {
 	setup.host.tool_names().any(|name| name == VISUAL_TOOL)
+}
+
+/// The picks from Ideas the teacher of the chat `record` can carry out on its next turn, read
+/// without writing the record. A pick whose tool the turn's own setup lacks is left out: switched
+/// off in Settings, no notes folder, or a chat begun in a folder. Under a question the learner
+/// must answer, a pick goes as a side question, whose turn can ask nothing, so a pick that asks
+/// the learner something is left out too.
+pub fn ideas_picks(app: &Arc<App>, record: &Json) -> Result<Vec<IdeaPick>, String> {
+	let effective = app.stores.settings.effective_settings()?;
+	let folder = chat_folder(record, &app.paths.home, Path::new(&agent_folder(app)));
+	let aside = must_answer_first(record);
+	let turn = LessonTurn { chat_id: record["id"].str_or_empty().to_owned(), teaching: has_probe_done(record["messages"].items()), side_turn: aside, folder, look: true, learner_asks: false };
+	let setup = lesson_setup(app, record, &effective, turn);
+	let has: HashSet<&str> = setup.host.tool_names().collect();
+	Ok(IdeaPick::ALL.into_iter().filter(|pick| pick.tool().is_none_or(|tool| has.contains(tool)) && !(aside && pick.asks_question())).collect())
 }
 
 /// The rules block a lesson's later turns end with (`every_turn_rules`). It names the figure
@@ -148,7 +172,7 @@ fn agent_space_actions(app: &Arc<App>, mark: Mark) -> SpaceActions {
 
 /// This turn's instructions and tools, from the record.
 pub(super) fn lesson_setup(app: &Arc<App>, record: &Json, effective: &Json, turn: LessonTurn) -> LessonSetup {
-	let LessonTurn { chat_id, teaching, side_turn, folder } = turn;
+	let LessonTurn { chat_id, teaching, side_turn, folder, look, learner_asks } = turn;
 	let lesson_scope = record["spaceId"].as_str();
 	let toggles = Some(&effective["agent"]["tools"]).filter(|t| !t.is_null()).cloned();
 	let pdf_on = !switched_off(toggles.as_ref(), "pdf");
@@ -161,6 +185,8 @@ pub(super) fn lesson_setup(app: &Arc<App>, record: &Json, effective: &Json, turn
 		..AgentBuildOptions::new(&app.stores.prompt_overrides)
 	};
 
+	// Decided at the turn's start from the chat's stamp, so no tool changes under a turn.
+	let notes = has_notes(app, &chat_id, record, look);
 	let chats: Arc<dyn ChatPort> = app.stores.chats.clone();
 	let spawn: Spawn = {
 		let app = app.clone();
@@ -173,7 +199,7 @@ pub(super) fn lesson_setup(app: &Arc<App>, record: &Json, effective: &Json, turn
 		save_rule: Some(save_rule(app, lesson_scope)),
 		deadlines: Some(LessonDeadlines::Any(agent_space_actions(app, Mark::Started))),
 		open_page: Some(agent_open_page(app)),
-		write_vault_note: lesson_vault_tool(app, &chat_id, record),
+		write_vault_note: notes.then(|| lesson_vault_tool(app, &chat_id, record, learner_asks)).flatten(),
 		visual: Some(get_headless(&app.pdf, app.shell.as_ref())),
 	};
 	let teacher = || TeacherToolContext { plan: PlanContext::new(chat_id.clone(), chats.clone()), jobs: jobs.clone(), side: side.clone() };
@@ -195,7 +221,12 @@ pub(super) fn lesson_setup(app: &Arc<App>, record: &Json, effective: &Json, turn
 				side: LessonSide { space: None, search_graph: None, save_rule: None, deadlines: None, open_page: None, write_vault_note: None, visual: side.visual.clone() },
 				..teacher()
 			};
-			let workspace_tools = workspace_fn_tools(app, folder_agent(app), &chat_id, effective);
+			let notes = match (notes, learner_asks) {
+				(false, _) => Notes::Off,
+				(true, false) => Notes::On,
+				(true, true) => Notes::Asked,
+			};
+			let workspace_tools = workspace_fn_tools(app, folder_agent(app), &chat_id, effective, notes);
 			let (lookup_app, lookup_chat) = (app.clone(), chat_id.clone());
 			let lookup_file = Some(Arc::new(move |path: &std::path::Path| {
 				let space_id = lookup_app.stores.chats.get_chat(&lookup_chat).and_then(|chat| chat["spaceId"].as_str().filter(|id| !id.is_empty()).map(str::to_owned))?;
@@ -226,7 +257,7 @@ mod tests {
 	}
 
 	fn setup_of(app: &Arc<App>, record: &Json, effective: &Json, teaching: bool) -> LessonSetup {
-		let turn = LessonTurn { chat_id: "chat_a".to_owned(), teaching, side_turn: false, folder: None };
+		let turn = LessonTurn { chat_id: "chat_a".to_owned(), teaching, side_turn: false, folder: None, look: false, learner_asks: false };
 		lesson_setup(app, record, effective, turn)
 	}
 
@@ -328,7 +359,7 @@ mod tests {
 		let effective = app.stores.settings.effective_settings().unwrap();
 		let named = |kind: &str, teaching: bool, effective: &Json| {
 			let record = json!({ "id": "chat_a", "kind": kind, "messages": [] });
-			let turn = LessonTurn { chat_id: "chat_a".to_owned(), teaching, side_turn: false, folder: None };
+			let turn = LessonTurn { chat_id: "chat_a".to_owned(), teaching, side_turn: false, folder: None, look: false, learner_asks: false };
 			let figures = draws_figures(&lesson_setup(&app, &record, effective, turn));
 			every_turn_rules_for(&app, &record, effective, figures).contains("`visual`")
 		};
@@ -339,6 +370,91 @@ mod tests {
 		let mut off = effective.clone();
 		off.get_mut("agent").and_then(Json::as_obj_mut).unwrap().insert("tools", json!({ "visual": false }));
 		assert!(!named("study", false, &off), "switched off");
+	}
+
+	#[test]
+	fn ideas_lists_only_the_picks_whose_tool_the_teacher_has() {
+		let root = scratch_dir("lesson-setup-ideas-picks");
+		let app = test_app(&root);
+		let chat = app.stores.chats.create_chat("Sets", Some("study"), None, None, &[]).unwrap();
+		let picks = |chat: &Json| ideas_picks(&app, chat).unwrap();
+		let all = picks(&chat);
+		assert!([IdeaPick::DrawIt, IdeaPick::ShowDemo, IdeaPick::LookItUp].iter().all(|pick| all.contains(pick)), "{all:?}");
+		assert!(!all.contains(&IdeaPick::NoteThis), "no notes folder is set");
+		crate::app::patch_settings_section(&app, "agent", &json!({ "tools": { "demo": false } })).unwrap();
+		assert!(!picks(&chat).contains(&IdeaPick::ShowDemo), "switched off in Settings");
+		std::fs::create_dir_all(root.join("code")).unwrap();
+		let in_folder = super::super::folder_chats::create_folder_chat(&app, "Linked lists", None, &root.join("code").to_string_lossy()).unwrap();
+		assert!(!picks(&in_folder).contains(&IdeaPick::DrawIt), "a chat begun in a folder draws nothing");
+	}
+
+	#[test]
+	fn ideas_reads_without_writing_lists_note_this_with_a_notes_folder_and_leaves_out_quiz_me_under_a_question_to_answer() {
+		let fx = crate::vault::test_support::Fixture::new(&[]);
+		let chat_id = fx.app.stores.chats.create_chat("Sets", Some("study"), Some(&fx.space_id), None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+		let file = fx.app.paths.chats.join(format!("{chat_id}.json"));
+		let before = std::fs::read(&file).unwrap();
+		let picks = |fx: &crate::vault::test_support::Fixture| ideas_picks(&fx.app, &fx.app.stores.chats.get_chat(&chat_id).unwrap()).unwrap();
+		let open = picks(&fx);
+		assert!(open.contains(&IdeaPick::NoteThis) && open.contains(&IdeaPick::QuizMe), "{open:?}");
+		assert_eq!(std::fs::read(&file).unwrap(), before, "reading the picks wrote the chat");
+		// Its first turn stamped it with the folder picked then.
+		fx.app.stores.chats.set_vault_picked(&chat_id, true).unwrap();
+		// `explain` is never a question the learner may pass, so a pick now goes as a side question.
+		let asked = json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "q1", "name": "explain", "arguments": {} }] });
+		fx.app.stores.chats.save_messages(&chat_id, &[asked]).unwrap();
+		let aside = picks(&fx);
+		assert!(!aside.contains(&IdeaPick::QuizMe), "a side turn cannot quiz: {aside:?}");
+		assert!(aside.contains(&IdeaPick::TeachMe) && aside.contains(&IdeaPick::NoteThis), "{aside:?}");
+	}
+
+	#[test]
+	fn a_plain_chat_gains_the_notes_tools_once_a_folder_is_picked_and_never_loses_them() {
+		use crate::vault::change_vault;
+		use crate::vault::test_support::Fixture;
+		const BOTH: [&str; 2] = ["search_vault", "write_vault_note"];
+		let fx = Fixture::new(&[]);
+		let effective = fx.app.stores.settings.effective_settings().unwrap();
+		let chat = |space: Option<&str>| fx.app.stores.chats.create_chat("Sets", Some("study"), space, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+		let said = json!({ "role": "assistant", "content": [{ "type": "text", "text": "Hello." }] });
+		// An old chat: teacher messages and no stamp.
+		let old = |space: Option<&str>| {
+			let id = chat(space);
+			fx.app.stores.chats.save_messages(&id, std::slice::from_ref(&said)).unwrap();
+			id
+		};
+		let notes_tools = |chat_id: &str| {
+			let record = fx.app.stores.chats.get_chat(chat_id).unwrap();
+			let turn = LessonTurn { chat_id: chat_id.to_owned(), teaching: false, side_turn: false, folder: None, look: false, learner_asks: false };
+			let setup = lesson_setup(&fx.app, &record, &effective, turn);
+			setup.host.tool_names().filter(|name| matches!(*name, "search_vault" | "write_vault_note")).map(str::to_owned).collect::<Vec<_>>()
+		};
+		let stamp = |chat_id: &str| fx.app.stores.chats.get_chat(chat_id).unwrap()["vaultPicked"].clone();
+		let space = Some(fx.space_id.as_str());
+
+		let begun_with = chat(space);
+		assert_eq!(notes_tools(&begun_with), BOTH, "begun while a folder is picked");
+		let old_with = old(space);
+		assert_eq!((notes_tools(&old_with), stamp(&old_with)), (BOTH.map(str::to_owned).to_vec(), json!(true)), "an old chat with a folder picked");
+		let loose = chat(None);
+		assert_eq!((notes_tools(&loose), stamp(&loose)), (vec!["search_vault".to_owned()], json!(true)), "a chat in no space searches and writes nothing");
+
+		change_vault(&fx.app, &json!({ "path": null })).unwrap();
+		assert_eq!(notes_tools(&begun_with), BOTH, "a cleared folder took the tools");
+		assert_eq!(notes_tools(&old_with), BOTH, "a cleared folder took an old chat's tools");
+		let begun_without = chat(space);
+		assert!(notes_tools(&begun_without).is_empty(), "begun with no folder picked");
+		let old_without = old(space);
+		assert!(notes_tools(&old_without).is_empty(), "an old chat with no folder picked");
+		assert_eq!((stamp(&begun_without), stamp(&old_without)), (json!(false), json!(false)), "stamped as none");
+
+		change_vault(&fx.app, &json!({ "path": fx.vault.to_string_lossy() })).unwrap();
+		for chat_id in [&begun_without, &old_without] {
+			assert_eq!(notes_tools(chat_id), BOTH, "a chat stamped no did not gain the tools when a folder was picked");
+			assert_eq!(stamp(chat_id), json!(true));
+		}
+		change_vault(&fx.app, &json!({ "path": null })).unwrap();
+		assert_eq!(notes_tools(&begun_without), BOTH, "the tools it gained went again");
 	}
 
 	#[test]
@@ -372,7 +488,7 @@ mod tests {
 		let chat = app.stores.chats.create_chat("Quick question", Some("study"), None, None, &[]).unwrap();
 		let chat_id = chat["id"].str_or_empty().to_owned();
 		let effective = app.stores.settings.effective_settings().unwrap();
-		let setup = lesson_setup(&app, &chat, &effective, LessonTurn { chat_id: chat_id.clone(), teaching: false, side_turn: false, folder: None });
+		let setup = lesson_setup(&app, &chat, &effective, LessonTurn { chat_id: chat_id.clone(), teaching: false, side_turn: false, folder: None, look: false, learner_asks: false });
 
 		// Before moving into the space, the chat has no spaceId so read returns the generic pdf-job hint.
 		let before = setup.host.call(&json!({ "id": "c1", "name": "read", "arguments": { "path": pdf_path } }), &Abort::new()).await;
@@ -396,7 +512,7 @@ mod tests {
 		let app = test_app(&root);
 		let chat = app.stores.chats.create_chat("Pointers", Some("study"), None, None, &[]).unwrap();
 		let effective = app.stores.settings.effective_settings().unwrap();
-		let setup = |folder: Option<ChatFolder>| lesson_setup(&app, &chat, &effective, LessonTurn { chat_id: chat["id"].str_or_empty().to_owned(), teaching: false, side_turn: false, folder });
+		let setup = |folder: Option<ChatFolder>| lesson_setup(&app, &chat, &effective, LessonTurn { chat_id: chat["id"].str_or_empty().to_owned(), teaching: false, side_turn: false, folder, look: false, learner_asks: false });
 		let (plain, in_folder) = (setup(None), setup(Some(ChatFolder { path: root.join("code"), free_writes: true })));
 		for tool in WINDOW_ONLY_TOOLS {
 			assert!(plain.host.tool_names().any(|name| name == tool), "a plain chat draws with {tool}");

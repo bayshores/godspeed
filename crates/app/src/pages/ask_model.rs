@@ -1,13 +1,16 @@
 //! Immutable per-frame view model of the overview composer (`AskModel`), computed from `AskPage`
 //! and `Feed`.
 
+use std::rc::Rc;
+
 use gpui_kit::component::input::InputState;
-use gpui_kit::{App, Entity, SharedString};
+use gpui_kit::{App, Entity, SharedString, WeakEntity};
 use gs_services::app::agent_models::Model;
 
 use super::ask::AskPage;
-use crate::derive::ideas::{IdeaFacts, IdeaGroup, everything};
+use crate::derive::ideas::{FileFact, IdeaFacts};
 use crate::derive::settings_agent::AgentHealthSummary;
+use crate::frame::Frame;
 use crate::pages::home::{SpaceRef, open_refs};
 use crate::records::feed::Feed;
 use crate::records::lesson_start::LessonStartState;
@@ -16,6 +19,7 @@ use crate::writing::WritingBox;
 /// Immutable snapshot of overview composer and quick-check state for one render.
 pub(crate) struct AskModel {
 	pub(crate) ask: Entity<AskPage>,
+	pub(crate) frame: WeakEntity<Frame>,
 	pub(crate) send_error: Option<SharedString>,
 	pub(crate) lesson_error: Option<SharedString>,
 	pub(crate) writing: Entity<WritingBox>,
@@ -25,7 +29,10 @@ pub(crate) struct AskModel {
 	pub(crate) current_model_id: Option<SharedString>,
 	pub(crate) current_effort: Option<SharedString>,
 	pub(crate) quick_check_open: bool,
-	pub(crate) all_ideas: Vec<IdeaGroup>,
+	/// What Ideas aims at from this Ask box.
+	pub(crate) ideas: Rc<IdeaFacts>,
+	/// A chat is being started: Ideas waits, inactive in its place.
+	pub(crate) ideas_off: bool,
 	pub(crate) health: AgentHealthSummary,
 	pub(crate) setup_busy: bool,
 	pub(crate) setup_error: Option<SharedString>,
@@ -45,14 +52,10 @@ impl AskModel {
 	) -> AskModel {
 		let page = ask.read(cx);
 		let data = feed.data();
-		let spaces = data.spaces.ready().map(Vec::as_slice).unwrap_or(&[]);
-		let deadlines = data.deadlines.ready().map(|d| d.open.as_slice()).unwrap_or(&[]);
 		let open = open_refs(data);
 		let space = new_chat_space(active_space, &open).cloned();
-		let space_id = space.as_ref().map(|space| &space.id);
-		let space_files = space_id.and_then(|id| data.progress.get(id)).and_then(|r| r.ready()).map_or(0, |p| p.files);
-		let facts = IdeaFacts::from_feed(spaces, space_id, space_files, deadlines, page.notes_folder);
-		let all_ideas = everything(&facts);
+		let file = page.inline_file.clone().map(|(id, name)| FileFact { id, name });
+		let ideas = Rc::new(IdeaFacts::of_space(data, space.as_ref().map(|space| &space.id), file));
 
 		let agent_models = &data.models;
 		let current_model_id = agent_models.default_model.clone();
@@ -70,6 +73,7 @@ impl AskModel {
 
 		let setup = page.setup.read(cx);
 		AskModel {
+			frame: page.frame.clone(),
 			ask,
 			send_error: page.send_error.clone(),
 			lesson_error,
@@ -80,7 +84,8 @@ impl AskModel {
 			current_model_id,
 			current_effort,
 			quick_check_open: page.quick_check.open && page.quick_check.current().is_some(),
-			all_ideas,
+			ideas,
+			ideas_off: page.sending || lesson_busy,
 			health: page.health.clone(),
 			setup_busy: setup.busy,
 			setup_error: setup.error.clone(),

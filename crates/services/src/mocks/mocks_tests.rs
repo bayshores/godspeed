@@ -324,11 +324,37 @@ fn a_what_its_like_that_is_empty_or_not_text_is_nothing_to_write_from() {
 	let (space_id, onsite, _) = interview_space(&app);
 	let file = app.stores.spaces.files_dir(&space_id).unwrap().join("f_about/What it's like.md");
 	let nothing = "This deadline has no study facts and no \"What it's like\" yet.";
+	// The space's progress says the same, which the deadline page and Ideas read.
+	assert!(can_take(&app, &space_id, &onsite), "a What it's like that reads as text is something to write from");
 	for bytes in [&b" \n"[..], &b"%PDF-1.7\n\xff\xfe\x00"[..]] {
 		fsx::write_atomic(&file, bytes, None).unwrap();
 		assert_eq!(crate::spaces::deadline_about(&app, &space_id, &onsite), None, "the window shows no What it's like");
 		assert_eq!(refusal(create_mock(&app, &space_id, Some(&onsite), &json!(2), None)), nothing);
+		assert!(!can_take(&app, &space_id, &onsite), "the space's progress offers a mock with nothing to write it from");
 	}
+}
+
+/// Whether the space's progress lets `deadline` take a mock, as the deadline page's mock key and
+/// Ideas' "Take a mock…" read it.
+fn can_take(app: &Arc<App>, space_id: &str, deadline: &str) -> bool {
+	let progress = crate::graph::progress::progress_for(app, Some(space_id), None).unwrap().unwrap();
+	progress["deadlines"].items().iter().find(|d| d["id"].as_str() == Some(deadline)).unwrap()["canTakeMock"].as_bool() == Some(true)
+}
+
+#[tokio::test]
+async fn a_deadline_takes_a_mock_with_an_unfinished_one_or_something_to_write_from_and_not_with_neither() {
+	let root = scratch_dir("mocks-can-take");
+	let app = test_app(&root);
+	let (space_id, onsite, homework) = interview_space(&app);
+	let agent = stand_in(&app);
+	assert!(can_take(&app, &space_id, &onsite), "something to write from only: its What it's like");
+	assert!(!can_take(&app, &space_id, &homework), "homework takes no mocks");
+	let mock_id = ready_mock(&app, &agent, &space_id, &onsite, None).await;
+	let about = app.stores.spaces.files_dir(&space_id).unwrap().join("f_about/What it's like.md");
+	fsx::write_atomic(&about, b" \n", None).unwrap();
+	assert!(can_take(&app, &space_id, &onsite), "an unfinished mock only: it goes on with nothing to write a new one from");
+	delete_mock(&app, &space_id, &mock_id).unwrap();
+	assert!(!can_take(&app, &space_id, &onsite), "neither an unfinished mock nor anything to write from");
 }
 
 #[tokio::test]

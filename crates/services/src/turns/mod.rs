@@ -17,6 +17,7 @@ mod job_host;
 pub(crate) mod lesson_session;
 mod lesson_setup;
 pub mod lesson_events;
+pub use lesson_setup::ideas_picks;
 pub mod lesson_problems;
 pub mod lessons;
 mod problem_pages;

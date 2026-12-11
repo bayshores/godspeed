@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use gpui_kit::SharedString;
 use gs_core::contracts::chat::{ChatKind, GRADE_ANSWER_TOOL};
-use gs_core::messages::native_messages::{active_problem_of, dangling_question_of, failed_output_call_ids, user_facing_text_of};
+use gs_core::contracts::ideas::IdeaPick;
+use gs_core::messages::native_messages::{active_problem_of, dangling_question_of, failed_output_call_ids, is_learner_pick, must_answer_first, user_facing_text_of};
 use gs_core::messages::pending::is_open_graded_tool;
 use gs_core::messages::role::{Role, is_custom, is_ok_tool_result};
 use gs_core::session::plan::{derive_plan_statuses_lh, plan_running_now};
@@ -16,6 +17,7 @@ use gs_core::session::turn_cause::TurnCause;
 use gs_core::study::kept::kept_sentences;
 use gs_core::study::topic_end::{lesson_stop, shown_openers};
 use gs_json::{Json, parse};
+use gs_services::turns::ideas_picks;
 use gs_services::turns::turn_liveness::is_turn_running;
 use gs_services::turns::turn_runs::turn_failure;
 use gs_services::turns::turn_work::lesson_work;
@@ -118,6 +120,8 @@ pub(crate) struct LessonRecord {
 	pub(crate) kind: ChatKind,
 	/// True while a study plan is actively running in this session.
 	pub(crate) plan_running: bool,
+	/// A question waits that the learner must answer first (core's `must_answer_first`).
+	pub(crate) must_answer_first: bool,
 	pub(crate) plan: LessonPlan,
 	pub(crate) items: Vec<RecordItem>,
 	pub(crate) kept: Vec<KeptItem>,
@@ -190,7 +194,17 @@ pub(crate) enum StreamEvent {
 
 /// Reads the persisted record, live work, running flag and any turn failure for `chat_id`.
 pub(crate) fn read_lesson(app: &Arc<gs_services::App>, chat_id: &str) -> LessonLoad {
+	lesson_load(app, chat_id, app.stores.chats.get_chat(chat_id))
+}
+
+/// `read_lesson` for the lesson page, which shows Ideas: also the picks its teacher can carry out.
+pub(crate) fn read_lesson_page(app: &Arc<gs_services::App>, chat_id: &str) -> (LessonLoad, Vec<IdeaPick>) {
 	let raw = app.stores.chats.get_chat(chat_id);
+	let picks = raw.as_ref().map_or_else(Vec::new, |chat| idea_picks_of(app, chat, chat_id));
+	(lesson_load(app, chat_id, raw), picks)
+}
+
+fn lesson_load(app: &Arc<gs_services::App>, chat_id: &str, raw: Option<Json>) -> LessonLoad {
 	let record = raw.as_ref().map(project_chat);
 	let model = raw.as_ref().and_then(|chat| chat_model_view(app, chat)).map(SharedString::from);
 	let effort = raw.as_ref().and_then(|chat| chat_effort_view(app, chat)).map(SharedString::from);
@@ -211,6 +225,15 @@ pub(crate) fn read_lesson(app: &Arc<gs_services::App>, chat_id: &str) -> LessonL
 		.unwrap_or_default();
 	let extras = read_lesson_extras(app, chat_id);
 	LessonLoad { record, model, effort, extras, work, failure, running, reviews }
+}
+
+/// The picks from Ideas the teacher of `chat` can carry out.
+pub(crate) fn idea_picks_of(app: &Arc<gs_services::App>, chat: &Json, chat_id: &str) -> Vec<IdeaPick> {
+	ideas_picks(app, chat).unwrap_or_else(|err| {
+		// The turn could not read them either; the picks that need no tool still work.
+		eprintln!("[lesson] cannot read the Ideas picks of {chat_id}: {err}");
+		IdeaPick::needing_no_tool()
+	})
 }
 
 /// Reads the live turn work for `chat_id`.
@@ -267,7 +290,8 @@ pub(crate) fn project_chat(raw: &Json) -> LessonRecord {
 	let plan = project_plan(tree, messages, finished_node);
 	let stop = stop_json.as_ref().and_then(parse_stop);
 	let failed = failed_output_call_ids(messages);
-	let unstarted = !messages.iter().any(|m| Role::User.is(m) || Role::Assistant.is(m));
+	// A lesson a key opened on a pick has started as surely as one opened on words.
+	let unstarted = !messages.iter().any(|m| Role::User.is(m) || Role::Assistant.is(m) || is_learner_pick(m));
 	let (items, wrote) = project_items(messages, &failed);
 	let kept = kept_sentences(&id, messages)
 		.into_iter()
@@ -285,7 +309,7 @@ pub(crate) fn project_chat(raw: &Json) -> LessonRecord {
 	let teacher_spoke = wrote || open_problem;
 	let posed_problem = messages.iter().filter(|m| Role::Assistant.is(m)).any(|m| m["content"].items().iter().any(|b| b["type"].as_str() == Some("toolCall") && b["name"].as_str() == Some("problem")));
 	let sheet_labels = derive_sheet_labels(messages, &plan, &failed);
-	LessonRecord { id, title, space_id, deadline_id, kind, plan_running, plan, items, kept, pending, stop, unstarted, teacher_spoke, posed_problem, open_problem, sheet_labels }
+	LessonRecord { id, title, space_id, deadline_id, kind, plan_running, must_answer_first: must_answer_first(raw), plan, items, kept, pending, stop, unstarted, teacher_spoke, posed_problem, open_problem, sheet_labels }
 }
 
 fn project_plan(tree: Option<&Json>, messages: &[Json], finished_node: Option<&str>) -> LessonPlan {
@@ -485,6 +509,20 @@ mod tests {
 	}
 
 	#[test]
+	fn a_practice_or_homework_check_must_be_answered_first_and_a_chat_s_may_be_passed() {
+		let waiting = |kind: &str| {
+			let quiz = json!({ "type": "toolCall", "id": "q1", "name": "quiz", "arguments": { "question": "What is x?", "options": [{ "label": "4" }, { "label": "7" }], "correctAnswer": "4" } });
+			project_chat(&json!({ "id": "c1", "kind": kind, "messages": [{ "role": "user", "content": "Go", "timestamp": 1 }, { "role": "assistant", "content": [quiz], "timestamp": 2 }] }))
+		};
+		for kind in ["practice", "homework"] {
+			let record = waiting(kind);
+			assert!(!record.plan_running && record.pending.is_some(), "{kind}: a check waits and no plan runs");
+			assert!(record.must_answer_first, "{kind}: the page would set aside a check the server keeps open");
+		}
+		assert!(!waiting("study").must_answer_first, "a chat's check is passed by a line, with no plan running");
+	}
+
+	#[test]
 	fn parse_work_reads_approval_view_subject_object() {
 		let raw = json!({
 			"live": true,
@@ -562,6 +600,27 @@ mod tests {
 			let recovered = read_lesson(&app, &chat_id);
 			assert_eq!(recovered.failure, None, "retry clears persisted failure");
 			assert!(recovered.record.as_ref().is_some_and(|r| r.teacher_spoke));
+		});
+		let _ = std::fs::remove_dir_all(&root);
+	}
+
+	#[test]
+	fn the_lesson_page_lists_only_the_picks_the_chat_s_teacher_can_carry_out_and_reading_writes_nothing() {
+		let root = std::env::temp_dir().join(format!("gs-lesson-folder-{}", ids::uuid()));
+		std::fs::create_dir_all(root.join("data")).unwrap();
+		std::fs::create_dir_all(root.join("code")).unwrap();
+		crate::records::feed::tests::RUNTIME.block_on(async {
+			let app = gs_services::App::new(Paths::new(root.join("data"), root.join("home"), root.join("tmp"), root.clone()), None);
+			let space = app.stores.spaces.create_space(&gs_json::json!({ "name": "CSE 21" })).unwrap()["id"].str_or_empty().to_owned();
+			let plain = app.stores.chats.create_chat("Limits", Some("study"), Some(&space), None, &[]).unwrap()["id"].str_or_empty().to_owned();
+			let code = root.join("code").to_string_lossy().into_owned();
+			let in_folder = gs_services::turns::folder_chats::create_folder_chat(&app, "Linked lists", None, &code).unwrap()["id"].str_or_empty().to_owned();
+			let file = app.paths.chats.join(format!("{plain}.json"));
+			let before = std::fs::read(&file).unwrap();
+			assert!(read_lesson_page(&app, &plain).1.contains(&IdeaPick::DrawIt));
+			assert!(!read_lesson_page(&app, &in_folder).1.contains(&IdeaPick::DrawIt), "a chat begun in a folder draws nothing");
+			read_lesson(&app, &plain);
+			assert_eq!(std::fs::read(&file).unwrap(), before, "reading the chat wrote it");
 		});
 		let _ = std::fs::remove_dir_all(&root);
 	}

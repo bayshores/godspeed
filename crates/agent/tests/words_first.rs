@@ -153,6 +153,7 @@ fn shipped_prompts_cards_and_quiz_schema_stay_words_first() {
 		if is_chat {
 			let chat_found = chat_banned_in(&text);
 			assert!(chat_found.is_empty(), "{kind:?} instructions contain chat-banned phrase(s): {chat_found:?}");
+			assert!(text.contains("only when the learner asks for one, in words or by pressing Note this, never on your own"), "{kind:?} instructions do not say when a chat writes a note");
 		}
 	}
 

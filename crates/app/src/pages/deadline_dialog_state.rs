@@ -15,8 +15,9 @@ use crate::later::update_later;
 use crate::bridge;
 use crate::kit::date::{format_date, format_time, parse_date, parse_time};
 use crate::kit::deadlines::model::{
-	DeadlineDraft, DeadlineSeed, add_body_json, draft_changed, draft_from, draft_from_seed, draft_problem, kind_takes_mocks, toggle_file_id, update_body_json,
+	DeadlineDraft, DeadlineSeed, add_body_json, draft_changed, draft_from, draft_from_seed, draft_problem, toggle_file_id, update_body_json,
 };
+use crate::derive::deadline_keys::kind_takes_mocks;
 use crate::kit::dialog;
 use crate::records::deadlines_page::{SpaceDeadlineRecord, add_deadline_now, count_deadline_mocks, remove_deadline_now, update_deadline_now};
 use crate::records::files::SpaceFile;

@@ -21,6 +21,7 @@ use crate::contracts::chat::ChatKind;
 use crate::contracts::space::compare_deadlines;
 use crate::graph::session_clusters::birth_session_of;
 use crate::graph::topics::{MIN_FACTS_FOR_TOPICS, resolve_topics};
+use crate::mocks::mock::takes_mocks;
 use crate::records::newer_first;
 use crate::spaces::problem_list::{ListOwner, lesson_list_owner};
 
@@ -45,8 +46,10 @@ fn path_to_graph_map<'a>(path: &'a Json, resolved: &'a [Json]) -> HashMap<&'a st
 /// The progress payload of one space, built from `input`.
 ///
 /// `input` is `{ spaceId, today, facts, chains, topics, files, deadlines, lessons[,
-/// deadlineSessions, homeworkSessions, mockAnswers, finishedToday, grouping, path, studiedToday]
-/// }`; each lesson carries its collected `answers` (and `deadlineId`, `pendingQuestion`,
+/// deadlineSessions, homeworkSessions, mockAnswers, finishedToday, grouping, path, studiedToday,
+/// aboutDeadlines, openMockDeadlines] }`; `aboutDeadlines` are the ids of the deadlines whose "What
+/// it's like" file reads as text, which a mock can be written from, `openMockDeadlines` the ids of
+/// the deadlines with an unfinished mock, and each lesson carries its collected `answers` (and `deadlineId`, `pendingQuestion`,
 /// `pendingProblem`, and its `plan` state when it has a plan), `mockAnswers` are graded mock
 /// questions, which count for their facts but belong to no lesson, and `finishedToday` are the
 /// topic ids with a
@@ -338,6 +341,8 @@ fn deadline_rows(input: &Json, grouped: &[(&Json, TopicView)], links: &[TopicLin
 	let deadline_sessions = input["deadlineSessions"].items();
 	let homework_sessions = input["homeworkSessions"].items();
 	let finished_today: HashSet<&str> = input["finishedToday"].items().iter().filter_map(Json::as_str).collect();
+	let about: HashSet<&str> = input["aboutDeadlines"].items().iter().filter_map(Json::as_str).collect();
+	let open_mocks: HashSet<&str> = input["openMockDeadlines"].items().iter().filter_map(Json::as_str).collect();
 
 	let mut sorted_deadlines: Vec<&Json> = input["deadlines"].items().iter().collect();
 	sorted_deadlines.sort_by(|a, b| compare_deadlines(a, b));
@@ -363,6 +368,12 @@ fn deadline_rows(input: &Json, grouped: &[(&Json, TopicView)], links: &[TopicLin
 			o.insert("date", d["date"].clone());
 			o.insert_present("time", d.get("time"));
 			o.insert("done", d["done"].clone());
+			// A mock can be opened: its unfinished one goes on, or while the deadline is open a new
+			// one is written from its topics' facts or what its about file says.
+			let can_write = !d["done"].truthy() && (!views.is_empty() || about.contains(deadline_id));
+			if takes_mocks(&d["kind"]) && (open_mocks.contains(deadline_id) || can_write) {
+				o.insert("canTakeMock", true);
+			}
 			o.insert("daysUntil", days_between(today, d["date"].str_or_empty()));
 			o.insert(
 				"files",

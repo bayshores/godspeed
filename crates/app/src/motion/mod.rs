@@ -10,7 +10,7 @@ pub(crate) mod swap;
 pub(crate) mod travel;
 pub(crate) mod words;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::base::{Easing, Interpolate, ReducedMotion, Transition, TransitionId, transition};
 use gpui_kit::prelude::*;
@@ -20,6 +20,12 @@ use crate::look::moves::{Curve, Move, Press};
 
 /// Under reduced motion a tone still fades, this long at most.
 const REDUCED_FADE: Duration = Duration::from_millis(100);
+
+/// Seconds from `epoch` to now on the app's clock, which tests drive: the time a spring or a slide
+/// reads.
+pub(crate) fn seconds_since(epoch: Instant, cx: &App) -> f64 {
+	cx.background_executor().now().saturating_duration_since(epoch).as_secs_f64()
+}
 
 /// What kind of value travels, which decides what reduced motion does with it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

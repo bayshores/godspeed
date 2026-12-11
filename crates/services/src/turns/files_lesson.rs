@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use gs_base::clock;
 use gs_core::contracts::chat::ChatKind;
+use gs_core::contracts::ideas::{IdeaOn, IdeaPick};
 use gs_core::contracts::space::is_upcoming;
 use gs_core::study::homework::has_problems;
 use gs_json::Json;
@@ -58,7 +59,8 @@ pub fn files_lesson(app: &Arc<App>, space_id: Option<&str>, file_ids: &[String],
 		}
 	});
 	let made = create_lesson(app, CreateLessonInput { space_id: Some(space_id.clone()), start: LessonStart::Files { file_ids: file_ids.to_vec(), title: title.map(str::to_owned) }, for_deadline: tie })?;
-	Ok(created(made).map(|lesson| (space_id, lesson)))
+	let named = space["files"].items().iter().find(|f| f["id"].as_str() == Some(first)).map_or(first, |f| f["name"].str_or_empty()).to_owned();
+	Ok(created(made, (IdeaPick::Study, IdeaOn::File(named))).map(|lesson| (space_id, lesson)))
 }
 
 /// The space that holds every file, which a given `space_id` must be.
@@ -173,15 +175,18 @@ mod tests {
 		let app = test_app(&root);
 		space(&app);
 		let first = start(&app, &["f_test", "f_key"], None);
-		assert!(matches!(&first, DeadlineLesson::New { title, .. } if title == "Practice midterm"), "{first:?}");
+		assert!(matches!(&first, DeadlineLesson::New { opening, .. } if *opening == (IdeaPick::Study, IdeaOn::File("Practice midterm.pdf".into()))), "{first:?}");
 		let chat = chat_of(&app, &first);
+		assert_eq!(chat["title"], json!("Practice midterm"));
 		assert_eq!((chat["kind"].as_str(), chat["fileIds"].clone(), chat.get("deadlineId")), (Some("study"), json!(["f_test", "f_key"]), None));
 		let note = chat["messages"].items().iter().filter_map(|m| m["content"].as_str()).find(|t| t.contains("[Files]")).unwrap_or_default().to_owned();
 		assert!(note.contains("[Files] Lesson works from Practice midterm.pdf (file id f_test, at ") && note.contains("Key.pdf (file id f_key, at ") && note.contains("No problems posted yet."), "{note}");
 
 		let again = start(&app, &["f_test"], None);
 		assert_eq!(again, DeadlineLesson::Continued { chat_id: chat["id"].str_or_empty().to_owned(), title: "Practice midterm".to_owned() }, "the same first file goes on");
-		assert!(matches!(start(&app, &["f_key", "f_test"], None), DeadlineLesson::New { title, .. } if title == "Key"), "another first file is another lesson");
+		let other = start(&app, &["f_key", "f_test"], None);
+		assert!(matches!(&other, DeadlineLesson::New { opening, .. } if *opening == (IdeaPick::Study, IdeaOn::File("Key.pdf".into()))), "another first file is another lesson: {other:?}");
+		assert_eq!(chat_of(&app, &other)["title"], json!("Key"));
 	}
 
 	#[test]

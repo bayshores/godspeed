@@ -2,7 +2,7 @@
 
 `handle_chat_input` (`services::turns::chat_handler`) is plain Rust over `App`. Tests run lessons on gs-runtime's `FakeAgent` (`services::app::agents::use_runtime`, the `stand-in` feature).
 
-1. The lesson page sends `{chatId, input}` to `handle_chat_input` (`send_input`, `crates/app/src/records/send.rs`). Input is one event: `text`, `answer`, `continue`, `next` (practice, study or homework), `open` (a homework problem picked by number) or `opener-answer` (`core::messages::input_events`). `dismiss-problem` is the only dismissal: it discards an open problem and never starts a turn.
+1. The lesson page sends `{chatId, input}` to `handle_chat_input` (`send_input`, `crates/app/src/records/send.rs`). Input is one event: `text`, `answer`, `continue`, `next` (practice, study or homework), `open` (a homework problem picked by number), `opener-answer` or `idea` (a pick from Ideas, or the Study or Work on it key that starts a deadline's or a file's new lesson: which row or key and on what, told to the teacher in one sentence `core::contracts::ideas` builds, never shown on the learner's side) (`core::messages::input_events`). `dismiss-problem` is the only dismissal: it discards an open problem and never starts a turn.
 2. Handler turns input, or queued steers, into record appends.
 3. `begin_turn(chatId)` registers turn in `turn_liveness` (in memory). A turn already running is refused (a 409 reply); a line the learner sends while a reply is being written steers that reply instead (`steer_live_chat`). An input the app sends on its own (a continuation, or the go-ahead a Keep going owes) is dropped when a turn runs, and the running turn's end decides again what is owed.
 4. `save_messages` writes input before anything streams (write-ahead).

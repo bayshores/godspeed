@@ -10,6 +10,8 @@ use gs_base::clock;
 use gs_base::config::Paths;
 use gs_base::events::EventKind;
 use gs_base::ids;
+use gs_core::contracts::chat::ChatKind;
+use gs_core::contracts::ideas::{IdeaOn, IdeaPick};
 use gs_core::session::turn_cause::TurnCause;
 use gs_core::spaces::agent_folder::FolderAgent;
 use gs_json::json;
@@ -34,10 +36,10 @@ use crate::motion::moment::Moment;
 use crate::pages::lesson::{Answer, Asking, Block, Enlarged, LessonPage, Waits, Work};
 use crate::pages::lesson_next::NextKey;
 use crate::pages::lesson_panels::LessonDialogKind;
-use crate::pages::lesson_state::TRY_ASKING;
+use crate::pages::lesson_turns::Failed;
 use crate::pages::{Place, SpacePage};
 use crate::records::feed::tests::RUNTIME;
-use crate::records::lesson::StepJump;
+use crate::records::lesson::{LessonLoad, LessonRecord, StepJump};
 use crate::records::lesson_sheets::{OpenProblem, ProblemChoices, ProblemListItem, VisualFigure};
 use crate::view_state::{RightTab, dock_key};
 
@@ -509,30 +511,49 @@ fn continue_ideas_and_done_for_today_work_as_labeled() {
 		});
 	});
 	lesson.play(300);
-	for (at, line) in TRY_ASKING.iter().enumerate() {
-		lesson.press("ideas");
-		if at == 0 {
-			let card = lesson.cx.update_window(lesson.window, |_, window, _| window.try_find(reg("card:lesson-ideas")).map(|card| card.bounds())).unwrap();
-			let row = lesson.cx.update_window(lesson.window, |_, window, _| window.find(reg("lesson:writing")).bounds()).unwrap();
-			assert!(card.is_some_and(|card| card.bottom() <= row.bottom()), "the Ideas card did not open upward from the writing row");
-			headless::picture(&mut lesson.cx, lesson.window, "c-lesson-ideas-1500");
-		}
-		lesson.press(&format!("pop-idea-0-{at}"));
-		assert_eq!(lesson.plates().last().map(String::as_str), Some(*line));
-		lesson.press("stop");
-	}
+	// A pick from Ideas starts the teacher at once and puts nothing on the learner's side.
+	let plates = lesson.plates().len();
+	lesson.press("ideas");
+	let card = lesson.cx.update_window(lesson.window, |_, window, _| window.try_find(reg("menu:lesson-ideas")).map(|card| card.bounds())).unwrap();
+	let row = lesson.cx.update_window(lesson.window, |_, window, _| window.find(reg("lesson:writing")).bounds()).unwrap();
+	assert!(card.is_some_and(|card| card.bottom() <= row.bottom()), "the Ideas list did not open upward from the writing row");
+	headless::picture(&mut lesson.cx, lesson.window, "c-lesson-ideas-1500");
+	// The teacher's working mark is drawn on the first frame after the press.
+	let (marked, ideas_off) = lesson
+		.cx
+		.update_window(lesson.window, |_, window, cx| {
+			window.click(ctl("menu", "lesson-ideas-row-1"), cx);
+			window.render_frame(cx);
+			(window.try_find(reg("lesson:wait")).is_some(), window.try_find(ctl("lesson", "ideas")).and_then(|key| key.disabled()))
+		})
+		.unwrap();
+	assert!(marked, "a pick from Ideas showed nothing at work on its own frame");
+	assert_eq!(ideas_off, Some(true), "Ideas did not wait, inactive in its place, while the teacher works");
+	lesson.play(300);
+	assert_eq!(lesson.plates().len(), plates, "a pick from Ideas put a message on the learner's side");
+	assert!(lesson.read(LessonPage::busy), "a pick from Ideas did not start the teacher");
+	lesson.press("stop");
 	type_in(&mut lesson.cx, lesson.window, &lesson.page, "Why does the base rate matter?");
 	lesson.press("send");
 	assert_eq!(lesson.plates().last().map(String::as_str), Some("Why does the base rate matter?"));
 	lesson.press("stop");
-	// With a problem open, an Idea names it, so "Draw it" (index 1, after "Teach me this") draws that problem.
+	// With a problem open, Ideas aims at it first; its name row turns the list into the targets in
+	// place, and a target turns it back into that target's rows.
 	let problem = OpenProblem { tool_call_id: "p1".into(), number: Some("2".into()), statement: "Which is larger?".into(), part: None, piece: None, choices: None, figure: None, sent_after_open: true };
 	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.set_fixture_open_problem(Some(problem), cx)));
 	lesson.play(300);
 	lesson.press("ideas");
-	lesson.press("pop-idea-0-1");
-	assert_eq!(lesson.plates().last().map(String::as_str), Some("Draw it for problem 2"));
-	lesson.press("stop");
+	lesson.press_on("menu", "lesson-ideas-target");
+	let shown = |lesson: &mut Opened, thing: &str| lesson.cx.update_window(lesson.window, |_, window, _| window.try_find(ctl("menu", thing)).is_some()).unwrap();
+	assert!(shown(&mut lesson, "lesson-ideas-target-1") && !shown(&mut lesson, "lesson-ideas-row-0"), "the name row did not turn the list into the targets");
+	lesson.press_on("menu", "lesson-ideas-target-1");
+	assert!(shown(&mut lesson, "lesson-ideas-row-0") && shown(&mut lesson, "lesson-ideas-target"), "a target did not show its rows under its name");
+	lesson.press("ideas");
+	// Under a question the learner must answer first, Ideas stays: a pick goes beside it.
+	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.set_fixture_waits(Waits::Asking(Box::new(Asking::new(lesson_fixture::typed_question()))), cx)));
+	lesson.play(300);
+	let ideas_off = lesson.cx.update_window(lesson.window, |_, window, _| window.try_find(ctl("lesson", "ideas")).map(|key| key.disabled() == Some(true))).unwrap();
+	assert_eq!(ideas_off, Some(false), "Ideas went away or went inactive under a question that must be answered");
 	// In-stream Block::Checkpoint card renders ONE Continue key (`ctl:lesson:next`) and advances cleanly.
 	lesson.cx.update(|cx| {
 		lesson.page.update(cx, |page, cx| {
@@ -581,13 +602,117 @@ fn stop_before_the_first_step_is_written_offers_start_again() {
 fn retry_clears_failure_and_restarts_turn() {
 	let mut lesson = Opened::at(WIDE);
 	lesson.cx.update(|cx| {
-		lesson.page.update(cx, |page, cx| page.set_fixture_failure(Some(SharedString::from("Network error")), cx));
+		lesson.page.update(cx, |page, cx| page.set_fixture_failure(Some(Failed::line("Network error")), cx));
 	});
 	lesson.play(300);
 	assert!(lesson.shows(ctl("lesson", "retry")), "Try again key did not appear");
 	lesson.press("retry");
 	assert!(lesson.read(|page| page.failure.is_none()), "Try again did not clear failure");
-	assert!(lesson.busy(), "Try again did not start a retry turn");
+	assert_eq!(lesson.read(|page| page.work.as_ref().map(|work| work.cause)), Some(TurnCause::Retry), "Try again did not start a retry turn");
+}
+
+/// A reload of the lesson, holding `record` when given and the record's own saved failure.
+fn reload(record: Option<LessonRecord>, failure: Option<&str>) -> LessonLoad {
+	LessonLoad { record, model: None, effort: None, extras: Default::default(), work: Default::default(), failure: failure.map(SharedString::from), running: false, reviews: Vec::new() }
+}
+
+impl Opened {
+	fn keep_failure(&mut self, kept: &Failed, then: &dyn Fn(&mut LessonPage, &mut gpui_kit::Context<LessonPage>)) -> Option<Failed> {
+		self.cx.update(|cx| {
+			self.page.update(cx, |page, cx| {
+				page.set_fixture_failure(Some(kept.clone()), cx);
+				then(page, cx);
+			})
+		});
+		self.read(|page| page.failure.clone())
+	}
+}
+
+#[test]
+fn a_pick_kept_for_try_again_lives_and_goes_with_its_line() {
+	let mut lesson = Opened::at(WIDE);
+	let kept = Failed { line: "Network error".into(), pick: Some((IdeaPick::QuizMe, IdeaOn::Chat("Sets".into()))) };
+
+	// A reload keeps the line and its pick together, even when the record still holds an older
+	// turn's failure: the pick never reached the record, so it is the newer one.
+	assert_eq!(lesson.keep_failure(&kept, &|page, cx| page.apply_load(reload(None, None), cx)), Some(kept.clone()), "a reload parted the pick from its line");
+	assert_eq!(lesson.keep_failure(&kept, &|page, cx| page.apply_load(reload(None, Some("Turn failed")), cx)), Some(kept.clone()), "an older saved failure took the pick's place");
+
+	// Keep going drops both.
+	assert_eq!(lesson.keep_failure(&kept, &|page, cx| page.send_continue(None, cx)), None, "Keep going left the kept pick");
+	lesson.press("stop");
+
+	// A turn begun elsewhere, a job's result waking the teacher or a line typed in the terminal,
+	// reaches the page as TurnStarted, and drops both.
+	assert_eq!(lesson.keep_failure(&kept, &|page, cx| page.turn_started(CHAT_ID.into(), cx)), None, "a turn begun elsewhere left the kept pick");
+
+	// Try again sends the kept pick, as the learner's pick and not a plain retry, and the line goes with it.
+	lesson.keep_failure(&kept, &|_, _| {});
+	lesson.play(300);
+	lesson.press("retry");
+	assert!(lesson.read(|page| page.failure.is_none()), "Try again left its line");
+	assert_eq!(lesson.read(|page| page.work.as_ref().map(|work| work.cause)), Some(TurnCause::Message), "Try again sent a retry in place of the kept pick");
+}
+
+#[test]
+fn a_kept_pick_goes_once_its_step_or_problem_is_gone() {
+	let mut lesson = Opened::at(WIDE);
+	let running = lesson_fixture::empty_record();
+	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.apply_load(reload(Some(running.clone()), None), cx)));
+	let step = lesson.read(|page| page.chat_fact().step).expect("the fixture's plan runs a step");
+	let on_step = Failed { line: "Network error".into(), pick: Some((IdeaPick::DrawIt, IdeaOn::Step(step.to_string()))) };
+
+	// A reload while the step runs keeps it; one that finds the plan over drops it, for the
+	// record's own failure when it holds one.
+	assert_eq!(lesson.keep_failure(&on_step, &|page, cx| page.apply_load(reload(Some(running.clone()), None), cx)), Some(on_step.clone()));
+	let ended = LessonRecord { plan_running: false, ..running.clone() };
+	assert_eq!(lesson.keep_failure(&on_step, &|page, cx| page.apply_load(reload(Some(ended.clone()), None), cx)), None, "a step pick outlived its plan");
+	assert_eq!(lesson.keep_failure(&on_step, &|page, cx| page.apply_load(reload(Some(ended.clone()), Some("Turn failed")), cx)), Some(Failed::line("Turn failed")));
+
+	// End plan drops it at once.
+	assert_eq!(
+		lesson.keep_failure(&on_step, &|page, cx| {
+			page.apply_load(reload(Some(running.clone()), None), cx);
+			page.end_plan(cx);
+		}),
+		None,
+		"End plan left the kept pick"
+	);
+
+	// Discard problem drops a pick on the problem it discards.
+	let problem = OpenProblem { tool_call_id: "p1".into(), number: Some("2".into()), statement: "Which is larger?".into(), part: None, piece: None, choices: None, figure: None, sent_after_open: true };
+	let on_problem = Failed { line: "Network error".into(), pick: Some((IdeaPick::TeachMe, IdeaOn::Problem { number: Some("2".into()), warm_up: false })) };
+	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.set_fixture_open_problem(Some(problem), cx)));
+	lesson.keep_failure(&on_problem, &|_, _| {});
+	let page = lesson.page.clone();
+	lesson
+		.cx
+		.update_window(lesson.window, |_, window, cx| {
+			page.update(cx, |page, cx| {
+				page.open_dialog(LessonDialogKind::DiscardProblem, window, cx);
+				page.confirm_dialog(window, cx);
+			})
+		})
+		.unwrap();
+	assert_eq!(lesson.read(|page| page.failure.clone()), None, "Discard problem left the kept pick");
+}
+
+#[test]
+fn a_line_or_a_pick_sent_under_a_check_the_learner_must_answer_leaves_the_card() {
+	for kind in [ChatKind::Practice, ChatKind::Homework] {
+		let mut lesson = Opened::at(WIDE);
+		let mut record = lesson_fixture::plain_chat_record(CHAT_ID, "Bayes' rule", Some(SPACE), false);
+		(record.kind, record.pending, record.must_answer_first) = (kind, Some(lesson_fixture::choice_question()), true);
+		lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.apply_record(record, false, cx)));
+		lesson.play(300);
+		let set_aside = |lesson: &mut Opened| lesson.read(|page| !matches!(page.waits, Waits::Asking(_)) || page.blocks.iter().any(|block| matches!(block, Block::Answered(done) if done.verdict == Some(Verdict::Skipped))));
+		type_in(&mut lesson.cx, lesson.window, &lesson.page, "Can we try another example?");
+		lesson.press("send");
+		assert!(!set_aside(&mut lesson), "{kind:?}: a typed line set aside a check the server keeps open");
+		lesson.press("stop");
+		lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.send_idea(IdeaPick::TeachMe, IdeaOn::Chat("Bayes' rule".into()), cx)));
+		assert!(!set_aside(&mut lesson), "{kind:?}: a pick set aside a check the server keeps open");
+	}
 }
 
 #[test]
@@ -783,7 +908,7 @@ fn check_lesson_model_at_width(width: f32, class: Width) {
 	lesson.press("model");
 	assert!(lesson.shows(reg("menu:lesson-model")), "lesson model menu did not open at {width}");
 	let (found, viewport) = lesson.cx.update_window(lesson.window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
-	let hanging = [rules::hanging(&found, viewport), rules::key_in_sight(&found)].concat();
+	let hanging = [rules::hanging(&found, viewport), rules::key_in_sight(&found), rules::bars_in_sight(&found)].concat();
 	let part = rules::within(found, "reg:menu:lesson-model");
 	assert!(!part.is_empty(), "lesson model menu region not drawn at {width}");
 	let open_breaches = [rules::inside_the_window(&part, viewport), rules::not_covered(&part), rules::no_text_cut_off(&part), hanging].concat();

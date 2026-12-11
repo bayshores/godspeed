@@ -23,7 +23,7 @@ use gs_core::messages::native_messages::{dangling_question_of, has_probe_done, i
 use gs_core::messages::role::Role;
 use gs_core::session::jobs::steer_delivered;
 use gs_core::session::prices::CallUsage;
-use gs_core::session::turn_cause::{TurnCause, turn_cause};
+use gs_core::session::turn_cause::{TurnCause, learner_asks, turn_cause};
 use gs_engine::turn::messages::{agent_model, agent_model_id};
 use gs_engine::turn::record::collect_tool_call_ids;
 use gs_engine::turn::events::AgentEvent;
@@ -180,7 +180,7 @@ fn write_ahead(app: &Arc<App>, chat_id: &str, input: &TurnInput, attachments: &[
 
 	// The [Today] note goes right before a learner message when the day, the open deadlines or a
 	// compaction call for a fresh one. The app note goes there too.
-	if let TurnInput::Chat(chat @ (ChatInput::Text { .. } | ChatInput::Next | ChatInput::Open { .. })) = input {
+	if let TurnInput::Chat(chat @ (ChatInput::Text { .. } | ChatInput::Idea { .. } | ChatInput::Next | ChatInput::Open { .. })) = input {
 		let at = appends.len().saturating_sub(1);
 		let notes = today_note_for(app, &record).into_iter().chain(app_note_for(&record, chat, asked.as_ref(), test_note.clone()));
 		appends.splice(at..at, notes);
@@ -280,7 +280,7 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 	// A chat started from the learner's terminal works in its own folder and reads godspeed's.
 	let godspeed_folder = working_folder(app)?;
 	let folder = chat_folder(&record, &app.paths.home, &godspeed_folder);
-	let setup = lesson_setup(app, &record, effective, LessonTurn { chat_id: chat_id.to_owned(), teaching, side_turn, folder: folder.clone() });
+	let setup = lesson_setup(app, &record, effective, LessonTurn { chat_id: chat_id.to_owned(), teaching, side_turn, folder: folder.clone(), look: false, learner_asks: learner_asks(input) });
 	let figures = draws_figures(&setup);
 	let free_writes = folder.as_ref().filter(|folder| folder.free_writes).map(|folder| folder.path.clone());
 	let attachments = app.stores.chats.attachments_dir(chat_id)?;

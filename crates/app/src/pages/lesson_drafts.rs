@@ -1,9 +1,12 @@
 //! Per-lesson draft persistence (`view_state::LessonDraft`), card-owned written input helpers,
 //! and `LessonModel` workspace accessors for `LessonPage`.
 
+use std::rc::Rc;
+
 use gpui_kit::{App, Context, Entity, SharedString, Window};
 
 use super::lesson::{Asking, Block, LessonModel, LessonPage, LessonPlanSnapshot, Waits};
+use crate::derive::ideas::IdeaFacts;
 use crate::frame::Frame;
 use crate::records::feed::Snapshot;
 use crate::records::lesson::KeptItem;
@@ -166,9 +169,9 @@ impl LessonPage {
 }
 
 impl LessonModel {
-	pub(crate) fn new(data: &Snapshot, space: Option<&SharedString>, frame: Entity<Frame>, page: Entity<LessonPage>, dock_width: Option<f32>) -> LessonModel {
+	pub(crate) fn new(data: &Snapshot, space: Option<&SharedString>, frame: Entity<Frame>, page: Entity<LessonPage>, dock_width: Option<f32>, ideas: IdeaFacts) -> LessonModel {
 		let space = space.and_then(|id| data.spaces.ready()?.iter().find(|each| &each.id == id)).map(crate::pages::home::SpaceRef::of);
-		LessonModel { frame, page, teacher: data.teacher_name(), space, dock_width, agent_models: data.models.clone() }
+		LessonModel { frame, page, teacher: data.teacher_name(), space, dock_width, agent_models: data.models.clone(), ideas: Rc::new(ideas) }
 	}
 
 	/// Active study plan or homework problem-list snapshot for the right workspace column.

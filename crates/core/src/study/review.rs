@@ -16,7 +16,7 @@ use super::progress::{answer_outcome, days_between};
 use super::topic_end::{ended_topics, lesson_stop, shown_openers, sitting_start};
 use crate::contracts::chat::{ChatKind, TOPIC_DONE_TOOL};
 use crate::messages::lesson_markers::PLAN_ENDED;
-use crate::messages::native_messages::{active_problem_of, dangling_question_of, is_cut_reply};
+use crate::messages::native_messages::{active_problem_of, dangling_question_of, is_cut_reply, is_learner_pick};
 use crate::messages::pending::is_question_tool;
 use crate::messages::tool_calls;
 use crate::session::plan::plan_running_now;
@@ -324,7 +324,7 @@ fn is_input(m: &Json) -> bool {
 	match Role::of(m) {
 		Some(Role::User) => true,
 		Some(Role::ToolResult) => is_question_tool(m["toolName"].str_or_empty()),
-		Some(Role::Custom) => matches!(m["customType"].as_str(), Some("practice-next" | "teach-me" | "opener-answer")),
+		Some(Role::Custom) => is_learner_pick(m),
 		_ => false,
 	}
 }

@@ -20,7 +20,7 @@ use gs_core::contracts::chat::{CURRENT_CHAT_VERSION, ChatKind, TALK_CHAT_ID};
 use gs_core::graph::ports::ChatListing;
 use gs_core::messages::lesson_markers::is_ui_only;
 use gs_core::records::newer_first;
-use gs_core::messages::native_messages::{active_problem_of, dangling_question_of, is_cut_reply, question_ignorable, summary_folds_throw};
+use gs_core::messages::native_messages::{active_problem_of, is_cut_reply, must_answer_first, summary_folds_throw};
 use gs_core::messages::phases::{first_phase, phase_at3_lh};
 use gs_core::messages::role::{Role, is_custom};
 use gs_core::session::plan::has_plan;
@@ -384,7 +384,7 @@ fn summarize(id: &str, record: &Json) -> Option<Json> {
 	let has_plan = has_plan(record) || has_study_context(record) || record["deadlineId"].as_str().is_some_and(|s| !s.is_empty());
 	summary.insert("messageCount", messages.len());
 	summary.insert("phase", phase_at3_lh(messages, start).as_str());
-	summary.insert("pendingQuestion", dangling_question_of(messages).is_some() && !question_ignorable(record));
+	summary.insert("pendingQuestion", must_answer_first(record));
 	summary.insert("pendingProblem", active_problem_of(messages).is_some());
 	summary.insert("answered", answered);
 	summary.insert("hasPlan", has_plan);

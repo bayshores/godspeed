@@ -23,7 +23,8 @@ const ALLOWED_ANSWER_FNS = new Map<string, ReadonlySet<string>>([
 /** Composer and message-routing functions that must exist and never construct `ChatInput::Answer`. */
 const GUARDED_COMPOSER_FNS = new Map<string, readonly string[]>([
 	["crates/app/src/pages/lesson_input.rs", ["learner_message_input"]],
-	["crates/app/src/pages/ask_actions.rs", ["submit_box", "send_line"]],
+	["crates/app/src/pages/ask_actions.rs", ["submit_box", "send_idea"]],
+	["crates/app/src/pages/lesson_turns.rs", ["send_idea"]],
 ]);
 
 type SourceFile = { file: string; text: string; code?: string };

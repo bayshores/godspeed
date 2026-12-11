@@ -23,7 +23,7 @@ use crate::look::compose::Width;
 use crate::pages::Place;
 use crate::pages::lesson::{AnsweredBlock, Block, Waits};
 use crate::pages::lesson_next::NextKey;
-use crate::pages::lesson_state::BoxAction;
+use crate::derive::lesson_box::BoxAction;
 use crate::reading::TeacherText;
 use crate::derive::lesson::Verdict;
 use crate::records::lesson_items::RecordItem;

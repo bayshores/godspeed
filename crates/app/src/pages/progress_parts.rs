@@ -9,13 +9,14 @@ use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, Pixels, SharedStri
 use super::Place;
 use super::progress::ProgressPage;
 use crate::bridge;
+use crate::frame::Frame;
 use crate::kit::deadlines::model::{MINUTES_RANGE, QUESTIONS_RANGE, clamp_step};
 use crate::kit::dialog::{Modal, Open};
 use crate::kit::lesson::figure::enlarged_page;
 use crate::kit::lesson::focus::{Shows, focus_over};
 use crate::kit::pan_zoom::FitView;
 use crate::later::update_later;
-use crate::records::deadlines_page::{create_space_mock_now, open_space_mock_id};
+use crate::records::deadlines_page::{create_space_mock_now, open_mock_id};
 
 pub(super) struct NewMockModal {
 	pub(super) questions: i64,
@@ -84,12 +85,12 @@ impl ProgressPage {
 		self._mock_check = bridge::read(
 			cx,
 			"progress-check-space-mock",
-			move || open_space_mock_id(&app, &sp),
+			move || open_mock_id(&app, &sp, None),
 			move |page, result, cx| {
 				if page.space.as_ref() != Some(&space_id) {
 					return;
 				}
-				match result {
+				match result.and_then(|read| read) {
 					Ok(Some(mock_id)) => {
 						if let Some(frame) = page.frame.upgrade() {
 							let place = Place::Mock { space: space_id.clone(), mock: SharedString::from(mock_id) };
@@ -102,10 +103,11 @@ impl ProgressPage {
 						update_later(win, entity, cx, move |p, window, cx| p.open_new_mock_dialog(focus, window, cx));
 					}
 					Err(why) => {
+						// No new mock is offered over one that may wait.
 						eprintln!("[progress] couldn't check space mocks for {space_id}: {why}");
-						let entity = cx.entity();
-						let focus = back_to.clone();
-						update_later(win, entity, cx, move |p, window, cx| p.open_new_mock_dialog(focus, window, cx));
+						if let Some(frame) = page.frame.upgrade() {
+							cx.defer(move |cx| frame.update(cx, Frame::mocks_unread));
+						}
 					}
 				}
 			},

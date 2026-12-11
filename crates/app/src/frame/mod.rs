@@ -9,6 +9,7 @@ mod check_offer;
 mod corner;
 mod first_run;
 mod follow;
+mod ideas;
 mod keys;
 mod lesson_workspace;
 mod magnify;
@@ -74,7 +75,7 @@ use crate::pages::space_dialog::SpaceDialogState;
 use crate::records::feed::Feed;
 #[cfg(all(test, target_os = "macos"))]
 use crate::records::feed::Snapshot;
-use crate::records::lesson_start::LessonStartState;
+use crate::records::lesson_start::{FirstLine, LessonStartState};
 use crate::records::settings_page::{AppearanceSettingsRecord, read_boot_launch};
 use crate::sound::Audio;
 use crate::updater::UpdaterHandle;
@@ -108,8 +109,8 @@ pub(crate) struct Frame {
 	/// Set by `go_new_chat` so `arrive()` does not schedule a deferred `frame.focus` that steals
 	/// focus away from the overview composer.
 	skip_arrive_focus: bool,
-	/// First prompt owed by a newly created lesson so opening it starts Turn 1 immediately.
-	lesson_initial_prompt: Option<String>,
+	/// First line owed by a newly created lesson so opening it starts Turn 1 immediately.
+	lesson_first_line: Option<FirstLine>,
 	/// Draft attachments added on Study that ride with the first message of a newly created session.
 	lesson_initial_drafts: Vec<crate::writing::attachments::DraftAttachment>,
 	/// The window the frame fills, which Home's field is focused in.
@@ -309,7 +310,7 @@ impl Frame {
 			lesson_space_hint: None,
 			lesson_plan_active: (None, None, false),
 			skip_arrive_focus: false,
-			lesson_initial_prompt: None,
+			lesson_first_line: None,
 			lesson_initial_drafts: Vec::new(),
 			window: window.window_handle(),
 			focus: cx.focus_handle(),

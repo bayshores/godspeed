@@ -681,12 +681,12 @@ fn mock_crumb_plus_unspaced_mock_pill_keep_contrast() {
 fn check_floating_popups() {
 	let now = clock::now_ms();
 	{
-		let (mut cx, window, _) = open_in(size(px(1440.), px(HEIGHT)), move |_| space_snapshot(now, CORAL_INDEX, false), Place::Home);
-		click_and_settle(&mut cx, window, ctl("home", "ideas"));
+		let (mut cx, window, _) = open_in(size(px(1440.), px(HEIGHT)), move |_| space_snapshot(now, CORAL_INDEX, false), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
+		click_and_settle(&mut cx, window, ctl("progress", "ideas"));
 		unhover(&mut cx, window);
 		let ink_px = cx.update(|cx| headless::pixel_of(cx.look().tokens.bar.ink));
-		let row_b = bounds_of(&mut cx, window, ctl("home", "pop-idea-0-0"));
-		let popup_b = bounds_of(&mut cx, window, reg("home:ideas-scroll"));
+		let row_b = bounds_of(&mut cx, window, ctl("menu", "progress-ideas-row-0"));
+		let popup_b = bounds_of(&mut cx, window, reg("menu:progress-ideas"));
 		let card_px = bg_pixel(&headless::picture(&mut cx, window, "hover-ideas-rest"), row_b);
 		hover_at(&mut cx, window, row_b.center());
 		let pic = headless::picture(&mut cx, window, "hover-ideas-row");

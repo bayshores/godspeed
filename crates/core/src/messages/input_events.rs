@@ -9,13 +9,14 @@ use gs_json::{Json, json};
 
 use super::attachments::ChatAttachment;
 use super::native_messages::{
-	concluded_by_dismissal_pair, dangling_question_of, active_problem_of, new_answer_result, new_next_message, new_problem_dismissed_marker, new_open_problem_message, new_side_question,
-	new_user_message, pending_problem_dismissal_of, question_ignorable,
+	DanglingQuestion, concluded_by_dismissal_pair, dangling_question_of, active_problem_of, new_answer_result, new_idea_message, new_next_message, new_problem_dismissed_marker,
+	must_answer_first, new_open_problem_message, new_side_question, new_user_message, pending_problem_dismissal_of,
 };
 use super::app_notes::opener_answer_text;
 use super::lesson_markers::new_opener_answer_marker;
 use super::pending::answer_takes_files;
 use crate::contracts::chat::ChatKind;
+use crate::contracts::ideas::{IdeaOn, IdeaPick};
 use crate::spaces::problem_list::lesson_list_owner;
 use crate::study::topic_end::shown_openers;
 
@@ -41,7 +42,7 @@ pub enum About {
 	/// A shown opener, by its topic_done call id.
 	Opener(String),
 	/// The open question from earlier, by the call it came from (`{chatId, toolCallId}`), with the
-	/// labels of the options he has picked so far.
+	/// labels of the options the learner has picked so far.
 	Review { of: Json, picked: Vec<String> },
 }
 
@@ -60,9 +61,12 @@ pub enum ChatInput {
 	Next,
 	/// The learner picked a homework problem to open, done or not.
 	Open { number: String },
-	/// His answer to the next topic's opener, which has no tool call of its own; none is Skip
-	/// question.
+	/// The learner's answer to the next topic's opener, which has no tool call of its own; none is
+	/// Skip question.
 	OpenerAnswer { topic_done_call_id: String, answer: Option<Json> },
+	/// A pick from Ideas: what to do and on what, which the teacher reads and the learner's side of the
+	/// chat never shows.
+	Idea { pick: IdeaPick, on: IdeaOn },
 }
 
 /// Every input a turn accepts: a client event, or the wake pipeline's queued steers.
@@ -100,21 +104,27 @@ pub fn input_appends(record: &Json, input: &ChatInput, attachments: &[Json]) -> 
 				open_opener(messages, opener)?;
 			}
 			if let Some(pending) = dangling_question_of(messages) {
-				if matches!(about, Some(About::Review { .. })) || !question_ignorable(record) {
+				if matches!(about, Some(About::Review { .. })) || must_answer_first(record) {
 					return Ok(vec![new_side_question(text, attachments)]);
 				}
-				let dismissed = json!({
-					"kind": if pending.tool == "ask_user_question" { "ask" } else { "quiz" },
-					"questionText": pending.input["question"].str_or_empty(),
-					"dismissed": true,
-					"dontKnow": false,
-					"answers": [],
-				});
-				let mut appends = vec![new_answer_result(&pending.tool_call_id, &pending.tool, &dismissed, Some(&pending.input), &[])];
+				let mut appends = vec![dismissed(&pending)];
 				appends.extend(with_dismissal_conclusion(messages, new_user_message(text, attachments)));
 				return Ok(appends);
 			}
 			Ok(with_dismissal_conclusion(messages, new_user_message(text, attachments)))
+		}
+		// As a typed line: it passes a check the learner may ignore, and goes as a side question
+		// around one the learner must answer, where a pick that asks something has no place.
+		ChatInput::Idea { pick, on } => {
+			if must_answer_first(record) {
+				if pick.asks_question() {
+					return refuse(format!("{} asks a question while one waits to be answered", pick.words()));
+				}
+				return Ok(vec![new_idea_message(*pick, on, true)]);
+			}
+			let mut appends: Vec<Json> = dangling_question_of(messages).map(|pending| dismissed(&pending)).into_iter().collect();
+			appends.extend(with_dismissal_conclusion(messages, new_idea_message(*pick, on, false)));
+			Ok(appends)
 		}
 		ChatInput::Answer { tool_call_id, answer, .. } => {
 			let Some(pending) = dangling_question_of(messages).filter(|p| p.tool_call_id == *tool_call_id) else { return refuse("answer input targets no pending question call") };
@@ -166,6 +176,18 @@ pub fn input_appends(record: &Json, input: &ChatInput, attachments: &[Json]) -> 
 	}
 }
 
+/// The result that sets aside a waiting question the learner went past.
+fn dismissed(pending: &DanglingQuestion) -> Json {
+	let answer = json!({
+		"kind": if pending.tool == "ask_user_question" { "ask" } else { "quiz" },
+		"questionText": pending.input["question"].str_or_empty(),
+		"dismissed": true,
+		"dontKnow": false,
+		"answers": [],
+	});
+	new_answer_result(&pending.tool_call_id, &pending.tool, &answer, Some(&pending.input), &[])
+}
+
 /// A quiz answer with a pick or I don't know, stamped with the server's clock like every record
 /// time; none for anything else.
 pub fn stamped_quiz_answer(answer: &Json) -> Option<Json> {
@@ -209,6 +231,8 @@ mod tests {
 
 	use super::*;
 	use crate::contracts::chat::open_problem_text;
+	use crate::contracts::ideas::idea_text;
+	use crate::messages::native_messages::{IDEA, is_side_turn};
 
 	fn error_of<T: fmt::Debug>(result: Result<T, ChatInputError>) -> String {
 		result.unwrap_err().0
@@ -267,6 +291,23 @@ mod tests {
 	}
 
 	#[test]
+	fn an_idea_is_a_marker_the_teacher_reads_that_passes_a_check_the_learner_may_ignore_and_goes_around_one_they_must_answer() {
+		let on = IdeaOn::Problem { number: Some("3".into()), warm_up: false };
+		let idea = ChatInput::Idea { pick: IdeaPick::QuizMe, on: on.clone() };
+		let appends = input_appends(&json!({ "kind": "study", "messages": [] }), &idea, &[]).unwrap();
+		assert_eq!((appends.len(), appends[0]["role"].as_str(), appends[0]["customType"].as_str()), (1, Some("custom"), Some(IDEA)));
+		assert_eq!(appends[0]["content"].as_str(), Some(idea_text(IdeaPick::QuizMe, &on).as_str()));
+		let quiz = json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "q1", "name": "quiz", "arguments": {} }] });
+		let passed = input_appends(&json!({ "kind": "study", "messages": [quiz.clone()] }), &idea, &[]).unwrap();
+		assert_eq!((passed.len(), passed[0]["details"]["dismissed"].as_bool(), passed[1]["customType"].as_str()), (2, Some(true), Some(IDEA)));
+		let practice = json!({ "kind": "practice", "messages": [quiz.clone()] });
+		let around = input_appends(&practice, &ChatInput::Idea { pick: IdeaPick::TeachMe, on: on.clone() }, &[]).unwrap();
+		assert_eq!((around.len(), around[0]["customType"].as_str(), around[0]["side"].as_bool()), (1, Some(IDEA), Some(true)));
+		assert!(is_side_turn(&[quiz, around[0].clone()]), "the question stays open around the pick, as around a typed side question");
+		assert_eq!(error_of(input_appends(&practice, &idea, &[])), "Quiz me asks a question while one waits to be answered", "a side turn cannot ask");
+	}
+
+	#[test]
 	fn open_picks_a_listed_problem_unless_a_question_waits_or_it_is_already_open() {
 		let pose = |number: &str| json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "p1", "name": "problem", "arguments": { "number": number } }] });
 		let posed = json!({ "role": "toolResult", "toolCallId": "p1", "isError": false });
@@ -285,7 +326,7 @@ mod tests {
 		assert_eq!(error_of(input_appends(&lesson("homework", &[question]), &pick("1"), &[])), "open input waits for the pending question's answer");
 	}
 
-	/// Regularization ends on a conclude, topic_done stores the opener, and he kept going.
+	/// Regularization ends on a conclude, topic_done stores the opener, and the learner kept going.
 	fn kept() -> Vec<Json> {
 		vec![
 			json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "c1", "name": "conclude", "arguments": {} }], "timestamp": 0 }),

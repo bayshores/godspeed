@@ -11,6 +11,7 @@ use std::time::Instant;
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::{App, AppContext as _, Context, Entity, EntityId, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window};
 use gs_core::contracts::chat::ChatKind;
+use gs_core::contracts::ideas::IdeaPick;
 use gs_core::session::turn_cause::TurnCause;
 
 use super::activity::Doing;
@@ -18,25 +19,26 @@ use super::lesson_approvals::ApprovalUi;
 use super::lesson_find::{Find, Reveal};
 use super::lesson_homework::LessonHomework;
 use super::lesson_next::{NextKey, derive_waits};
+use super::lesson_turns::Failed;
 pub(crate) use super::lesson_panels::LessonPanels;
-pub(crate) use super::lesson_state::{Answer, AnsweredBlock, CitationOpened, HoveredCitation, LessonPlanSnapshot};
+pub(crate) use super::lesson_state::{Answer, AnsweredBlock, Asking, CitationOpened, HoveredCitation, LessonPlanSnapshot, Waits};
+use crate::derive::ideas::IdeaFacts;
 use crate::derive::learner_files::LearnerFile;
-use crate::derive::lesson::Verdict;
 use crate::frame::Frame;
 use crate::kit::dialog::Open;
 use crate::kit::lesson::code_question::{CodeEditorBox, CodeEvent};
-use crate::kit::lesson::review::FromEarlierRow;
 use crate::kit::pan_zoom::FitView;
 use crate::motion::moment::Moment;
 use crate::reading::TeacherText;
 use crate::records::agent_models::AgentModels;
 use crate::records::feed::Feed;
-use crate::records::lesson::{ApprovalItem, BackgroundJob, KeptItem, LessonLoad, LessonRecord, PendingQuestion, StepJump, StopKind};
+use crate::records::lesson::{ApprovalItem, BackgroundJob, KeptItem, LessonLoad, LessonRecord, StepJump, StopKind};
 use crate::records::lesson_items::{ConcludedRecord, FigureData};
+use crate::records::lesson_start::FirstLine;
 use crate::records::lesson_sheets::VisualFigure;
 use crate::records::plugins_runtime::DemoArtifact;
 use crate::view_state::{LessonDraft, ViewState, dock_key};
-use crate::writing::{BoxEvent, MathBand, TypedMath, WritingBox};
+use crate::writing::{BoxEvent, MathBand, WritingBox};
 
 /// What sits in the reading column, in order.
 #[derive(Clone)]
@@ -54,53 +56,6 @@ pub(crate) enum Block {
 	Thinking { id: SharedString, text: SharedString },
 	/// In-stream topic checkpoint card with one `Continue` key.
 	Checkpoint { stop_of: SharedString, next_title: Option<SharedString> },
-}
-
-/// A waiting question in Your turn: its question and options, the learner's pick(s), how sure they
-/// are, keyboard walking state, and once sent the answer and when the verdict arrived.
-#[derive(Clone)]
-pub(crate) struct Asking {
-	pub(crate) question: PendingQuestion,
-	pub(crate) picked: Option<usize>,
-	pub(crate) picked_all: Vec<usize>,
-	pub(crate) sure: Option<usize>,
-	pub(crate) walked: Option<usize>,
-	pub(crate) opened: Option<Moment>,
-	pub(crate) sent: Option<(Answer, Verdict)>,
-	pub(crate) judged: Option<Moment>,
-	pub(crate) typed_right: Option<TypedMath>,
-	pub(crate) review_row: Option<Box<FromEarlierRow>>,
-	pub(crate) why_open: bool,
-}
-
-impl Asking {
-	pub(crate) fn new(question: PendingQuestion) -> Self {
-		let typed_right = question.typed_right().cloned().map(TypedMath::new);
-		Self {
-			question,
-			picked: None,
-			picked_all: Vec::new(),
-			sure: None,
-			walked: None,
-			opened: None,
-			sent: None,
-			judged: None,
-			typed_right,
-			review_row: None,
-			why_open: false,
-		}
-	}
-
-	pub(crate) fn is_picked(&self, at: usize) -> bool {
-		self.picked_all.contains(&at)
-	}
-}
-
-/// What Your turn holds above the writing box.
-#[derive(Clone)]
-pub(crate) enum Waits {
-	Asking(Box<Asking>),
-	Nothing(Option<NextKey>),
 }
 
 /// What the wait shows while the teacher or a background helper works.
@@ -126,6 +81,9 @@ pub(crate) struct LessonPage {
 	pub(crate) title: SharedString,
 	pub(crate) space: Option<SharedString>,
 	pub(crate) deadline_id: Option<SharedString>,
+	/// The Ideas rows its teacher can carry out, as the service read them; until then, those
+	/// needing no tool.
+	pub(crate) ideas: Vec<IdeaPick>,
 	/// The model the lesson's next reply runs on; None is the agent's own default.
 	pub(crate) chat_model: Option<SharedString>,
 	/// The reasoning effort the lesson's next reply asks for; None is the model's own default.
@@ -133,7 +91,11 @@ pub(crate) struct LessonPage {
 	/// What the go-ahead key says depends on these, from the record.
 	pub(crate) kind: ChatKind,
 	pub(crate) plan_running: bool,
+	/// A question waits that the learner must answer first, so a line sent now goes around it.
+	pub(super) must_answer_first: bool,
 	pub(super) teacher_spoke: bool,
+	/// The record holds no learner line or pick yet.
+	pub(super) unstarted: bool,
 	pub(super) posed_problem: bool,
 	pub(crate) plan_steps: Vec<SharedString>,
 	pub(crate) plan_jumps: Vec<Option<StepJump>>,
@@ -152,7 +114,7 @@ pub(crate) struct LessonPage {
 	pub(crate) work: Option<Work>,
 	pub(crate) waits: Waits,
 	pub(crate) waits_changed: Option<Moment>,
-	pub(crate) failure: Option<SharedString>,
+	pub(crate) failure: Option<Failed>,
 	pub(crate) sending: bool,
 	pub(super) ending_plan: bool,
 	pub(crate) show_thinking: bool,
@@ -237,11 +199,14 @@ impl LessonPage {
 			title: SharedString::from("Lesson"),
 			space: None,
 			deadline_id: None,
+			ideas: IdeaPick::needing_no_tool(),
 			chat_model: None,
 			chat_effort: None,
 			kind: ChatKind::Chat,
 			plan_running: false,
+			must_answer_first: false,
 			teacher_spoke: false,
+			unstarted: true,
 			posed_problem: false,
 			plan_steps: Vec::new(),
 			plan_jumps: Vec::new(),
@@ -360,7 +325,7 @@ impl LessonPage {
 		&mut self,
 		chat_id: SharedString,
 		space_hint: Option<SharedString>,
-		initial_prompt: Option<String>,
+		first_line: Option<FirstLine>,
 		initial_drafts: Vec<crate::writing::attachments::DraftAttachment>,
 		view: &ViewState,
 		cx: &mut Context<Self>,
@@ -374,11 +339,10 @@ impl LessonPage {
 		if self.app.is_some() {
 			self.watch_chat(chat_id.clone(), cx);
 			self.reload_panels(chat_id.clone(), cx);
-			let has_prompt = initial_prompt.as_deref().is_some_and(|p| !p.trim().is_empty());
-			let has_files = !initial_drafts.is_empty();
-			if has_prompt || has_files {
+			let first = first_line.filter(|first| !first.is_empty()).or_else(|| (!initial_drafts.is_empty()).then(|| FirstLine::Typed(String::new())));
+			if let Some(first) = first {
 				self.read_title(chat_id.clone(), cx);
-				self.start_initial_turn(initial_prompt.unwrap_or_default(), initial_drafts, cx);
+				self.start_initial_turn(first, initial_drafts, cx);
 			} else {
 				self.reload_chat(chat_id.clone(), cx);
 				self.refresh_review(chat_id, cx);
@@ -422,12 +386,14 @@ impl LessonPage {
 		self.record_loaded = false;
 		self.space = space.or_else(|| known.and_then(|row| row.space_id));
 		self.deadline_id = None;
+		self.ideas = IdeaPick::needing_no_tool();
 		let defaults = self.feed.read(cx).data().models.clone();
 		self.chat_model = defaults.default_model;
 		self.chat_effort = defaults.default_effort;
 		self.kind = ChatKind::Chat;
 		self.plan_running = false;
 		self.teacher_spoke = false;
+		self.unstarted = true;
 		self.posed_problem = false;
 		self.plan_steps.clear();
 		self.plan_jumps.clear();
@@ -478,14 +444,22 @@ impl LessonPage {
 	}
 
 	/// Applies a loaded snapshot of a persisted lesson and its live work.
-	pub(super) fn apply_load(&mut self, load: LessonLoad, cx: &mut Context<Self>) {
+	pub(crate) fn apply_load(&mut self, load: LessonLoad, cx: &mut Context<Self>) {
 		self.chat_model = load.model;
 		self.chat_effort = load.effort;
-		self.failure = load.failure;
+		// A pick that never reached the record is newer than any failure saved there, so Try again
+		// sends it, not an older turn.
+		let saved = load.failure.map(Failed::line);
+		self.failure = self.failure.take().filter(|failed| failed.pick.is_some()).or_else(|| saved.clone());
+		let space = self.space.clone();
 		// The open problem first, so the record's go-ahead and box words read the current one.
 		self.apply_extras(load.extras, false, cx);
 		if let Some(record) = load.record {
 			self.apply_record(record, load.running, cx);
+		}
+		// Its thing gone (the plan ended, the problem closed, the chat moved space), the pick goes.
+		if self.failure.as_ref().and_then(|failed| failed.pick.as_ref()).is_some_and(|(_, on)| self.space != space || !self.chat_fact().holds(on)) {
+			self.failure = saved;
 		}
 		self.hydrate_review_marker(&load.reviews);
 		self.apply_work(load.work, load.running, cx);
@@ -507,7 +481,8 @@ impl LessonPage {
 			self.reset_space_panels(cx);
 		}
 		self.deadline_id = record.deadline_id;
-		(self.kind, self.plan_running, self.teacher_spoke, self.posed_problem) = (record.kind, record.plan_running, record.teacher_spoke, record.posed_problem);
+		(self.kind, self.plan_running, self.teacher_spoke, self.posed_problem, self.unstarted) = (record.kind, record.plan_running, record.teacher_spoke, record.posed_problem, record.unstarted);
+		self.must_answer_first = record.must_answer_first;
 		self.plan_visited = record.plan.steps.iter().map(|s| s.visited).collect();
 		self.plan_links = record.plan.links;
 		(self.plan_steps, self.plan_jumps) = record.plan.steps.into_iter().map(|s| (s.title, s.jump)).unzip();
@@ -575,7 +550,7 @@ impl LessonPage {
 
 	pub(super) fn sync_writing_box(&self, cx: &mut Context<Self>) {
 		let attach = !self.busy() && !self.sending;
-		self.writing.update(cx, |box_, cx| box_.set_state(super::lesson_state::COMPOSER_PLACEHOLDER.into(), attach, cx));
+		self.writing.update(cx, |box_, cx| box_.set_state(crate::derive::lesson_box::COMPOSER_PLACEHOLDER.into(), attach, cx));
 	}
 
 	pub(crate) fn toggle_printed(&mut self, cx: &mut Context<Self>) {
@@ -621,4 +596,6 @@ pub(crate) struct LessonModel {
 	pub(crate) space: Option<crate::pages::home::SpaceRef>,
 	pub(crate) dock_width: Option<f32>,
 	pub(crate) agent_models: AgentModels,
+	/// What Ideas aims at besides the chat itself: its space, deadlines and open file.
+	pub(crate) ideas: Rc<IdeaFacts>,
 }

@@ -140,6 +140,7 @@ pub(super) fn space_chat_record(pending: Option<PendingQuestion>, extra_answered
 		deadline_id: None,
 		kind: ChatKind::Chat,
 		plan_running: true,
+		must_answer_first: pending.is_some(),
 		plan: five_step_plan(at_checkpoint),
 		items,
 		kept: kept_takeaways(),
@@ -395,6 +396,7 @@ fn home_overview_and_unspaced_chat() {
 		deadline_id: None,
 		kind: ChatKind::Chat,
 		plan_running: false,
+		must_answer_first: false,
 		plan: LessonPlan::default(),
 		items: vec![
 			RecordItem::Learner("Why does log(a * b) equal log(a) + log(b)?".into(), Vec::new()),

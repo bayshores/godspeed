@@ -64,7 +64,7 @@ pub(crate) fn model_key(spec: ModelKeySpec<'_>, window: &mut Window, cx: &mut Ap
 		.child(div().flex_none().child(PixelIcon::new(PixelGlyph::Chevron).rotate(90).color(tokens.text.two)));
 
 	let pop = if !menu_open {
-		popup::host(HostSpec { id: menu_id, anchor: Anchor::TopRight, hang: false, on_open: None, on_key: None }, trigger, |_, _, _, _| div().into_any_element(), window, cx)
+		popup::host(HostSpec { id: menu_id, anchor: Anchor::TopRight, hang: false, on_open: None, on_key: None, tallest: None }, trigger, |_, _, _, _| div().into_any_element(), window, cx)
 	} else {
 		open_popover(page, menu_id, trigger, spec, window, cx)
 	};
@@ -140,7 +140,7 @@ fn open_popover(page: &'static str, menu_id: SharedString, trigger: Key, spec: M
 
 	let name = format!("menu:{menu_id}");
 	popup::host(
-		HostSpec { id: menu_id, anchor: Anchor::TopRight, hang: false, on_open: None, on_key: Some(on_key) },
+		HostSpec { id: menu_id, anchor: Anchor::TopRight, hang: false, on_open: None, on_key: Some(on_key), tallest: None },
 		trigger,
 		move |control, phase, window, cx| {
 			if cursor.read(cx).open_gen != phase.open_gen {
@@ -154,10 +154,10 @@ fn open_popover(page: &'static str, menu_id: SharedString, trigger: Key, spec: M
 			});
 			let (look, section_gap) = {
 				let m = &cx.look().tokens.menu;
-				(Surface { fill: m.fill, size: popup::Size::even(m.width, m.padding) }, m.padding)
+				(Surface { fill: m.fill, size: popup::Size::even(m.width, m.padding), most: None }, m.padding)
 			};
 			let body = v_flex().w_full().gap(section_gap).child(model_list).children(effort_well).into_any_element();
-			popup::surface(&name, look, None, body, window, cx)
+			popup::surface(&name, look, phase, false, body, window, cx)
 		},
 		window,
 		cx,

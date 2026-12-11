@@ -3,7 +3,8 @@
 //! words (12 pt sides, 40 pt tall), a space's color square before them where it names
 //! a space, and at most one thing after them. One notched highlight glides to the row under the
 //! pointer or the arrow keys; none is lit when the menu opens, apart from
-//! the picked row, which keeps the lit tone and a check.
+//! the picked row, which keeps the lit tone and a check. A deeper list in the same box starts with
+//! the way back.
 
 use std::rc::Rc;
 
@@ -31,6 +32,8 @@ pub(crate) enum MenuEnd {
 	/// The row is the one picked now: a check, and the lit row's tone from the moment the menu
 	/// opens.
 	Picked,
+	/// A press turns the list into a deeper one: a right chevron.
+	Deeper,
 }
 
 pub(crate) struct MenuItem {
@@ -132,7 +135,7 @@ fn menu_with_lazy<T: Trigger>(
 	// skip building items, cursor state, and keyboard handlers until the menu actually opens.
 	if !popup::is_shown(&id, cx) {
 		return popup::host(
-			HostSpec { id, anchor, hang, on_open: None, on_key: None },
+			HostSpec { id, anchor, hang, on_open: None, on_key: None, tallest: None },
 			trigger,
 			|_, _, _, _| div().into_any_element(),
 			window,
@@ -172,7 +175,7 @@ fn menu_with_lazy<T: Trigger>(
 	});
 	let name = format!("menu:{id}");
 	popup::host(
-		HostSpec { id: id.clone(), anchor, hang, on_open: None, on_key: Some(on_key) },
+		HostSpec { id: id.clone(), anchor, hang, on_open: None, on_key: Some(on_key), tallest: None },
 		trigger,
 		move |control, phase, window, cx| {
 			if cursor.read(cx).open_gen != phase.open_gen {
@@ -182,9 +185,9 @@ fn menu_with_lazy<T: Trigger>(
 			let rows = render_rows(&name, &host, items, window, cx);
 			let look = {
 				let m = &cx.look().tokens.menu;
-				Surface { fill: m.fill, size: popup::Size::even(m.width, m.padding) }
+				Surface { fill: m.fill, size: popup::Size::even(m.width, m.padding), most: None }
 			};
-			popup::surface(&name, look, hang.then_some(phase), rows, window, cx)
+			popup::surface(&name, look, phase, hang, rows, window, cx)
 		},
 		window,
 		cx,
@@ -194,8 +197,25 @@ fn menu_with_lazy<T: Trigger>(
 /// Draws `items` as menu rows (`40 px` tall, `12 px` side padding) behind the shared gliding hover
 /// highlight, wired to `host`.
 pub(crate) fn render_rows(name: &str, host: &RowHost<'_>, items: Vec<MenuItem>, window: &mut Window, cx: &mut App) -> AnyElement {
+	rows_of(name, host, (None, true), items, window, cx)
+}
+
+/// A list that changes in place: `items` under `back`, the way back out of a deeper list (a left
+/// chevron before its words in Medium, walked by the keys as row 0). No press closes the menu; a
+/// row's own pick closes it when it acts.
+pub(crate) fn render_deeper(name: &str, host: &RowHost<'_>, back: Option<MenuItem>, items: Vec<MenuItem>, window: &mut Window, cx: &mut App) -> AnyElement {
+	rows_of(name, host, (back, false), items, window, cx)
+}
+
+fn rows_of(name: &str, host: &RowHost<'_>, (back, closes): (Option<MenuItem>, bool), items: Vec<MenuItem>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let lit = host.cursor.read(cx).lit;
-	let rows: Vec<AnyElement> = items.into_iter().enumerate().map(|(index, item)| menu_row(host, index, item, window, cx)).collect();
+	let rows: Vec<AnyElement> = back
+		.into_iter()
+		.map(|item| (true, item))
+		.chain(items.into_iter().map(|item| (false, item)))
+		.enumerate()
+		.map(|(index, (back, item))| menu_row(host, (index, back, closes), item, window, cx))
+		.collect();
 	let row_hover = cx.look().tokens.menu.row_hover;
 	let list = fill::sliding_hover(name, v_flex().w_full().children(rows), lit, row_hover, window, cx);
 	div().id(ElementId::Name(format!("a11y:{name}").into())).role(A11yRole::Menu).w_full().child(list).into_any_element()
@@ -219,7 +239,8 @@ pub(crate) struct RowHost<'a> {
 	pub(crate) stagger: Option<PopupPhase>,
 }
 
-fn menu_row(host: &RowHost<'_>, index: usize, item: MenuItem, window: &mut Window, cx: &mut App) -> AnyElement {
+/// A row at `index`; `back` draws it as the way back; `closes`: a press closes the menu first.
+fn menu_row(host: &RowHost<'_>, (index, back, closes): (usize, bool, bool), item: MenuItem, window: &mut Window, cx: &mut App) -> AnyElement {
 	let (stagger, cursor, control, parent) = (host.stagger, host.cursor, host.control, host.parent);
 	let (word_color, muted, row_hover) = {
 		let tokens = &cx.look().tokens;
@@ -233,7 +254,9 @@ fn menu_row(host: &RowHost<'_>, index: usize, item: MenuItem, window: &mut Windo
 		MenuEnd::Key(key) => keys::cap(key, word_color, "menu", &format!("{}-key", item.id)),
 		MenuEnd::Word(word) => div().flex_none().child(Words::new(word, Role::Small, muted).named("menu", &format!("{}-end", item.id))).into_any_element(),
 		MenuEnd::Picked => PixelIcon::new(PixelGlyph::Check).color(word_color).into_any_element(),
+		MenuEnd::Deeper => PixelIcon::new(PixelGlyph::Chevron).color(muted).into_any_element(),
 	});
+	let back_mark = back.then(|| PixelIcon::new(PixelGlyph::Chevron).rotate(180).color(muted));
 	let on_pick = item.on_pick;
 	let (row_opacity, row_dy) = match stagger {
 		Some(phase) => {
@@ -243,11 +266,13 @@ fn menu_row(host: &RowHost<'_>, index: usize, item: MenuItem, window: &mut Windo
 		None => (1., px(0.)),
 	};
 	let aria_label = item.label.clone();
+	let words = Words::new(item.label, Role::Ui, word_color).named("menu", &item.id).cut();
 	let inner = row_line()
 		.top(row_dy)
 		.opacity(row_opacity)
+		.children(back_mark)
 		.children(square)
-		.child(div().flex_1().min_w_0().flex().child(Words::new(item.label, Role::Ui, word_color).named("menu", &item.id).cut()))
+		.child(div().flex_1().min_w_0().flex().child(if back { words.medium() } else { words }))
 		.children(end);
 	let (cursor, control) = (cursor.clone(), control.clone());
 	row_frame(cx)
@@ -264,11 +289,21 @@ fn menu_row(host: &RowHost<'_>, index: usize, item: MenuItem, window: &mut Windo
 		})
 		.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
 		.on_click(move |_, window, cx| {
-			control.close(window, cx);
+			if closes {
+				control.close(window, cx);
+			}
 			on_pick(window, cx);
 		})
 		.test_support()
 		.into_any_element()
+}
+
+/// A list's head that takes no press: its square (a space's color) and its name at row size in
+/// Medium, in a row's room.
+pub(crate) fn head(id: &str, color: Option<usize>, label: SharedString, cx: &App) -> AnyElement {
+	let ink = cx.look().tokens.bar.ink;
+	let words = Words::new(label, Role::Ui, ink).named("menu", id).cut().medium();
+	row_frame(cx).child(row_line().children(color.map(|color_index| square(color_index, cx))).child(div().flex_1().min_w_0().flex().child(words))).into_any_element()
 }
 
 /// A menu of the open spaces floating off `trigger`.

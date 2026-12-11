@@ -7,7 +7,6 @@ mod mock_dialog;
 
 use std::rc::Rc;
 
-use gpui_kit::assets::IconName;
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, FocusHandle, KeyDownEvent, SharedString, TestSupportExt as _, Window, div, px, size};
@@ -21,7 +20,7 @@ use crate::kit::{corner_room, glass, keys};
 use crate::kit::one_window::chats_rail::{chat_filter_well, clear_chat_filter, open_chat, toggle_all_chats};
 use crate::kit::one_window::files_column::{KeyCallback, SpaceLeftColumnSpec, below_chats, sheet_lists, space_left_column};
 use crate::kit::one_window::middle_sheet::{one_window_composer, run_continue_target};
-use crate::kit::one_window::right_column::{MadeFooterAction, RightColumnSpec, made_row, right_deadlines_body};
+use crate::kit::one_window::right_column::{RightColumnSpec, made_row, right_deadlines_body};
 use crate::kit::one_window::RIGHT_COL_W;
 use crate::kit::one_window::right_file::{RightFileData, right_file_view};
 use crate::kit::one_window::right_switcher::resolve_right_tab;
@@ -213,7 +212,7 @@ fn panel_of(model: &ProgressModel, shown: &Shown, window: &mut Window, cx: &mut 
 	// With the Ask box the panel's only part, the panel's glass is the box's frame.
 	let alone = on_lesson.is_none() && quick_check.is_none() && on_chats.is_none() && quick_card.is_none();
 	let framed = motion::to("progress-ask-framed", if alone { 0. } else { 1. }, cx.look().moves.glide, Travel::Place, window, cx);
-	let ask = v_flex().w_full().gap(px(8.)).children(quick_card).child(one_window_composer(PAGE, &model.ask_model, true, framed, window, cx)).into_any_element();
+	let ask = v_flex().w_full().gap(px(8.)).children(quick_card).child(one_window_composer(PAGE, &model.ask_model, framed, window, cx)).into_any_element();
 	Panel { on_lesson, lesson_quiet: quick_open || model.ask_model.can_send, ask, framed, quick_check, on_chats }
 }
 
@@ -379,7 +378,6 @@ pub(crate) fn space_right_deadlines_body(
 		.on_click(move |_, window, cx| add_frame.update(cx, |frame, cx| frame.open_add_deadline(add_space.clone(), None, window, cx)))
 		.into_any_element();
 
-	let made_actions = space_made_actions(model);
 
 	right_deadlines_body(
 		RightColumnSpec {
@@ -392,7 +390,6 @@ pub(crate) fn space_right_deadlines_body(
 			made: &shown.made,
 			// Drawn only beside a chat of the space, which a file opened here keeps open.
 			open_file: file_opener(model, true),
-			made_actions,
 			frame: &model.frame,
 			horizontal_featured,
 		},
@@ -470,15 +467,4 @@ pub(crate) fn space_right_file_data<'a>(
 		on_print,
 		on_reveal,
 	})
-}
-
-/// The key under Made beside an open chat: Take a mock.
-fn space_made_actions(model: &ProgressModel) -> Vec<MadeFooterAction> {
-	let mock_page = model.page.clone();
-	vec![MadeFooterAction {
-		thing: "take-mock",
-		icon: IconName::CalendarClock,
-		label: "Take a mock",
-		on_click: Rc::new(move |window, cx| mock_page.update(cx, |p, cx| p.open_take_mock(window, cx))),
-	}]
 }

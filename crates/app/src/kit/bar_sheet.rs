@@ -53,10 +53,10 @@ pub(crate) fn sheet(
 		known.push(id);
 	}
 	popup::host(
-		HostSpec { id: SharedString::from(id), anchor: Anchor::TopRight, hang: true, on_open, on_key: None },
+		HostSpec { id: SharedString::from(id), anchor: Anchor::TopRight, hang: true, on_open, on_key: None, tallest: None },
 		key.pressed_while_open(),
 		move |control, phase, window, cx| {
-			let look = Surface { fill: cx.look().tokens.card.fill, size: Size::even(width, px(PAD)) };
+			let look = Surface { fill: cx.look().tokens.card.fill, size: Size::even(width, px(PAD)), most: None };
 			let body = body(control, phase, window, cx);
 			sheet_surface(&format!("sheet:{id}"), look, phase, body, window, cx)
 		},

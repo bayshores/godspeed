@@ -37484,6 +37484,7 @@
 						"name": "Test 2",
 						"date": "2026-11-17",
 						"done": false,
+						"canTakeMock": true,
 						"daysUntil": 7,
 						"files": [
 							{
@@ -42446,6 +42447,7 @@
 						"name": "Test 2",
 						"date": "2026-11-17",
 						"done": false,
+						"canTakeMock": true,
 						"daysUntil": 5,
 						"files": [
 							{
@@ -52488,6 +52490,7 @@
 						"name": "Test 2",
 						"date": "2026-11-17",
 						"done": false,
+						"canTakeMock": true,
 						"daysUntil": 7,
 						"files": [
 							{
@@ -54029,6 +54032,7 @@
 						"name": "Midterm",
 						"date": "2026-11-12",
 						"done": false,
+						"canTakeMock": true,
 						"daysUntil": 2,
 						"files": [
 							{

@@ -11,7 +11,7 @@ mod search;
 mod setup;
 mod source;
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 mod topic_data;
 mod write;
 
@@ -24,7 +24,7 @@ use parking_lot::Mutex;
 use crate::App;
 use index::VaultReader;
 
-pub(crate) use lesson_tool::lesson_vault_tool;
+pub(crate) use lesson_tool::{has_notes, lesson_vault_tool};
 pub use maintain::{minute_check, reviewed};
 pub use notes_list::space_vault_notes;
 pub use pass::{lesson_left, lesson_vault_notes, queue_lesson, send_waiting, take_block};

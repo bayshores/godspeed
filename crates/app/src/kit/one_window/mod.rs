@@ -322,6 +322,7 @@ mod tests {
 			deadline_id: None,
 			kind: ChatKind::Chat,
 			plan_running: false,
+			must_answer_first: false,
 			plan: LessonPlan::default(),
 			items: vec![
 				RecordItem::Learner("Walk me through Bayes rule.".into(), Vec::new()),

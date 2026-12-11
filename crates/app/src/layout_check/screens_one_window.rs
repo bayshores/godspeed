@@ -94,6 +94,7 @@ fn prob_progress_fixture(now: i64, due_reviews: usize) -> SpaceProgress {
 				"id": "dl_mid",
 				"date": day(3),
 				"daysUntil": 3,
+				"canTakeMock": true,
 				"ready": 0.65,
 				"topics": [
 					{ "id": "t_cond", "name": "Conditional probability", "rate": 0.9 },
@@ -691,18 +692,10 @@ fn check_empty_made_space_and_actions(now: i64) {
 		);
 	}
 
-	// Beside a chat of the space, Take a mock opens the mock format dialog and confirming starts a
-	// space mock.
+	// Beside a chat of the space, Made has no key: a mock of the whole space is taken from Ideas
+	// (`screens_ideas.rs`).
 	let chat_place = Place::SavedLesson("chat_bayes".into());
-	{
-		let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| empty_made_snap(), chat_place);
-		settle(&mut cx, window);
-		click_and_settle(&mut cx, window, ctl("progress", "take-mock"));
-		assert!(shows(&mut cx, window, reg("dialog:new-mock")), "Take a mock dialog did not open");
-		click_and_settle(&mut cx, window, ctl("progress", "mock-start"));
-		assert!(
-			matches!(cx.update(|cx| frame.read(cx).place()), Place::Mock { ref space, .. } if space.as_ref() == PROB),
-			"Confirming Take a mock did not open a space mock"
-		);
-	}
+	let (mut cx, window, _) = open_in(size(px(1440.), px(900.)), |_| empty_made_snap(), chat_place);
+	settle(&mut cx, window);
+	assert!(!shows(&mut cx, window, ctl("progress", "take-mock")), "Made still has a mock key beside Ideas' Take a mock");
 }

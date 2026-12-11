@@ -5,4 +5,5 @@
 pub mod chat;
 pub mod space;
 pub mod graph;
+pub mod ideas;
 pub mod oklch;

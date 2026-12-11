@@ -14,7 +14,7 @@ use crate::messages::pending::is_open_graded_tool;
 use crate::messages::role::{Role, is_custom, is_ok_tool_result};
 use super::progress::answer_outcome;
 use crate::contracts::chat::{GRADE_ANSWER_TOOL, TOPIC_DONE_TOOL};
-use crate::messages::native_messages::{ActiveProblem, PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL};
+use crate::messages::native_messages::{ActiveProblem, PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL, is_learner_pick};
 use crate::messages::tool_calls;
 use crate::session::plan::{TAGGING_TOOLS, active_plan_start, derive_plan_statuses_in_plan};
 use crate::session::plan_step_bar::ordered_plan_ids;
@@ -259,7 +259,7 @@ pub(crate) fn resume_due(messages: &[Json]) -> bool {
 fn is_learner_input(m: &Json) -> bool {
 	match Role::of(m) {
 		Some(Role::User) => true,
-		Some(Role::Custom) => matches!(m["customType"].as_str(), Some("practice-next" | "teach-me" | "opener-answer" | "app-note")),
+		Some(Role::Custom) => is_learner_pick(m) || is_custom(m, "app-note"),
 		_ => false,
 	}
 }

@@ -172,6 +172,9 @@ pub(crate) struct DeadlineProgress {
 	pub(crate) done: bool,
 	/// It names study files.
 	pub(crate) has_files: bool,
+	/// A mock can be opened for it: its unfinished one goes on, or a new one can be written. The
+	/// services decide; its page's mock key and Ideas' "Take a mock…" both read this.
+	pub(crate) can_take_mock: bool,
 	/// Its topics, weakest first, as gs-core's day plan reads them.
 	pub(crate) topics: Vec<Json>,
 	/// The mean right rate of its topics; none with no topics.
@@ -313,6 +316,7 @@ impl DeadlineProgress {
 			days_until: deadline["daysUntil"].as_f64().map_or(0, |n| n as i64),
 			done: deadline["done"].as_bool() == Some(true),
 			has_files: !deadline["files"].items().is_empty(),
+			can_take_mock: deadline["canTakeMock"].as_bool() == Some(true),
 			topics: deadline["topics"].items().to_vec(),
 			ready: deadline["ready"].as_f64(),
 			problems: Count::from(&deadline["problems"]),

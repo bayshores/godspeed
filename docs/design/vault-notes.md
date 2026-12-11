@@ -8,7 +8,7 @@ The words, the code, the stored data, the routes and the rules for who owns a ke
 
 ### First run, no folder
 
-1. Nothing mentions notes: no banner, notice or onboarding step. The teacher's list, Learn group, has "Note this", dim, "needs Obsidian or a notes folder". That line is how a learner finds the feature.
+1. Nothing mentions notes: no banner, notice or onboarding step. A learner finds them in Settings, General, where a folder is picked; Ideas lists "Note this" only once one is.
 2. "Note this" typed anyway: the teacher says in one line that a folder is picked in Settings first.
 
 ### Picking the folder
@@ -76,7 +76,7 @@ Every notice is a status (`role="status"`) and takes no focus. No panel opens by
 
 | Where | Text |
 |---|---|
-| Teacher's list | "Note this", dim: "needs Obsidian or a notes folder" |
+| Ideas | "Note this", listed only while a folder is picked |
 | Ask | Head "My words"; "Explain stars and bars in your own words."; placeholder "One or two sentences"; "Done for today", "Skip" and "Save" in the box |
 | Saved | "Saving to Obsidian", then "Saved to Obsidian"; a plain folder: "Saved to your notes folder" |
 | Open | "Open in Obsidian"; a plain folder: "Show in Finder" (the file browser's name on Windows and Linux) |

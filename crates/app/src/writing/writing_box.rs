@@ -142,6 +142,24 @@ impl WritingBox {
 		cx.notify();
 	}
 
+	/// Puts `start`, the start of a sentence for the learner to finish, before any words already in
+	/// the box, and gives the box the keyboard with the caret at the end. The box is then as typing
+	/// those words would leave it, so its page lights Send and keeps the draft.
+	pub(crate) fn begin(&mut self, start: &str, window: &mut Window, cx: &mut Context<Self>) {
+		let words = format!("{start}{}", self.text(cx));
+		let end = words.len();
+		self.pending_text = None;
+		self.clear_calc_state();
+		// Setting a value tells no one and leaves a box of many lines with the caret at its start.
+		self.input.update(cx, |input, cx| {
+			input.set_value(words, window, cx);
+			input.set_selected_range(end..end, cx);
+		});
+		self.focus(window, cx);
+		cx.emit(BoxEvent::Changed);
+		cx.notify();
+	}
+
 	/// Empties the box once its words are sent, and its attachments go with them.
 	pub(crate) fn clear(&mut self, cx: &mut Context<Self>) {
 		self.pending_text = Some(String::new());

@@ -1,6 +1,7 @@
 //! A space's deadlines, added by the learner (Edit space) or the teacher from the syllabus
 //! (add_space_deadline). The store validates; these map its refusals.
 
+use std::io::Read as _;
 use std::sync::Arc;
 
 use gs_base::{locale, time};
@@ -54,14 +55,42 @@ pub fn remove_space_deadline(app: &App, space_id: &str, deadline_id: &str) -> Sp
 }
 
 /// What a deadline's "What it's like" file says: `{fileId, name, text}`, or None when it has no
-/// such file or the file can't be read as text or is empty. A mock can be written from it only
+/// such file or the file does not read as text (`about_file`). A mock can be written from it only
 /// then, and only then does the window show it.
 pub fn deadline_about(app: &App, space_id: &str, deadline_id: &str) -> Option<Json> {
 	let record = app.stores.spaces.get_space(space_id)?;
 	let deadline = record["deadlines"].as_arr()?.iter().find(|d| d["id"].as_str() == Some(deadline_id))?;
-	let file = file_in(&record, deadline["aboutFileId"].as_str()?)?;
-	let text = std::fs::read_to_string(space_file_path(app, &record, file)?).ok().filter(|t| !t.trim().is_empty())?;
+	let (file, path) = about_file(app, &record, deadline)?;
+	let text = String::from_utf8_lossy(&std::fs::read(path).ok()?).into_owned();
 	Some(json!({ "fileId": file["id"], "name": file["name"], "text": text }))
+}
+
+/// How much of a file is read to tell whether it is text.
+const TEXT_PROBE: u64 = 8 * 1024;
+
+/// The "What it's like" file of `deadline` in the space `record`, and its path, when the file reads
+/// as text with words in it. Only its first `TEXT_PROBE` bytes are read to tell: a PDF or a picture
+/// fails within them, and a long text file is not read whole to learn one yes or no.
+pub(crate) fn about_file<'a>(app: &App, record: &'a Json, deadline: &Json) -> Option<(&'a Json, String)> {
+	let file = file_in(record, deadline["aboutFileId"].as_str()?)?;
+	let path = space_file_path(app, record, file)?;
+	reads_as_text(&path).then_some((file, path))
+}
+
+/// Whether the first `TEXT_PROBE` bytes at `path` are text with words in them. A character cut at
+/// the probe's end still counts as text.
+fn reads_as_text(path: &str) -> bool {
+	let mut head = Vec::new();
+	let read = std::fs::File::open(path).and_then(|file| file.take(TEXT_PROBE).read_to_end(&mut head));
+	if read.is_err() {
+		return false;
+	}
+	let text = match std::str::from_utf8(&head) {
+		Ok(text) => text,
+		Err(cut) if cut.error_len().is_none() => std::str::from_utf8(&head[..cut.valid_up_to()]).unwrap_or_default(),
+		Err(_) => return false,
+	};
+	!text.trim().is_empty()
 }
 
 /// The deadlines `keep` picks from already-loaded open space records, soonest due first, each with
@@ -128,6 +157,25 @@ mod tests {
 
 	use super::*;
 	use crate::app::test_support::{scratch_dir, test_app};
+
+	#[test]
+	fn a_file_reads_as_text_by_its_first_part() {
+		let root = scratch_dir("deadlines-reads-as-text");
+		let file = |name: &str, bytes: &[u8]| {
+			let path = root.join(name);
+			gs_base::fsx::write_atomic(&path, bytes, None).unwrap();
+			path.to_string_lossy().into_owned()
+		};
+		assert!(reads_as_text(&file("notes.md", "Two coding rounds, an hour each.".as_bytes())));
+		assert!(!reads_as_text(&file("blank.md", b"  \n\t ")), "only spaces is no text");
+		assert!(!reads_as_text(&file("about.pdf", b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n1 0 obj")), "a PDF is no text");
+		// A long file whose probe ends inside a character, with bytes past the probe never read.
+		let mut long = "a".repeat(TEXT_PROBE as usize - 1).into_bytes();
+		long.extend("é".as_bytes());
+		long.extend([0xff, 0xfe]);
+		assert!(reads_as_text(&file("long.md", &long)));
+		assert!(!reads_as_text(&root.join("gone.md").to_string_lossy()), "a file that is not there is no text");
+	}
 
 	#[test]
 	fn today_lists_open_deadlines_and_those_ticked_done_today() {

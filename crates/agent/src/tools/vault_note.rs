@@ -7,7 +7,7 @@ use std::sync::Arc;
 use gs_core::session::schema::{array, object, string};
 use gs_core::spaces::space_tools::{SPACE_ARG_TEXT, SPACE_TOOL_TEXT};
 use gs_core::vault::mistakes::MAX_KINDS;
-use gs_core::vault::note_tool::{LINKS_MAX, MISTAKE_KIND_MAX, MISTAKE_TEXT_MAX, RECALL_MAX, TEXT_MAX, TITLE_MAX};
+use gs_core::vault::note_tool::{LINKS_MAX, MISTAKE_KIND_MAX, MISTAKE_TEXT_MAX, RECALL_MAX, TEXT_MAX, TITLE_MAX, WRITE_TOOL};
 use gs_json::{Json, json};
 
 use super::fn_tool::FnTool;
@@ -44,8 +44,8 @@ pub fn write_vault_note_tool(write: WriteVaultNote) -> FnTool {
 			("asked", json!({ "type": "boolean", "description": t.vault_asked })),
 		],
 	);
-	let description = SPACE_TOOL_TEXT.iter().find(|(tool, _)| *tool == "write_vault_note").map_or("", |(_, text)| *text);
-	FnTool::server("write_vault_note", description, parameters, move |args, _ctx| {
+	let description = SPACE_TOOL_TEXT.iter().find(|(tool, _)| *tool == WRITE_TOOL).map_or("", |(_, text)| *text);
+	FnTool::server(WRITE_TOOL, description, parameters, move |args, _ctx| {
 		let written = write(&args);
 		async move { written }
 	})

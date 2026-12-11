@@ -44,7 +44,7 @@ struct Seeded {
 	topic_ids: Vec<String>,
 }
 
-fn silent_scratch_app() -> (Scratch, Arc<gs_services::App>) {
+pub(super) fn silent_scratch_app() -> (Scratch, Arc<gs_services::App>) {
 	let (root, app) = feed_tests::scratch_app();
 	write_text_atomic(&app.paths.settings_file, r#"{"sounds":false,"startupSound":false}"#).unwrap();
 	let runtime = FakeAgent::default().runtime();
@@ -112,7 +112,7 @@ fn seed_backend() -> Seeded {
 	Seeded { _scratch: scratch, app, space_id, deadline_id, chat_id, topic_ids }
 }
 
-fn open_live(app: Arc<gs_services::App>, width: f32, place: Place) -> (HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
+pub(super) fn open_live(app: Arc<gs_services::App>, width: f32, place: Place) -> (HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
 	let mut cx = headless::context();
 	cx.allow_parking();
 	let (window, frame) = headless::open(&mut cx, size(px(width), px(HEIGHT)), |window, cx| {
@@ -126,7 +126,7 @@ fn open_live(app: Arc<gs_services::App>, width: f32, place: Place) -> (HeadlessA
 	(cx, window, frame)
 }
 
-fn wait_until(cx: &mut HeadlessAppContext, window: AnyWindowHandle, what: &str, ready: impl Fn(&mut HeadlessAppContext) -> bool) {
+pub(super) fn wait_until(cx: &mut HeadlessAppContext, window: AnyWindowHandle, what: &str, ready: impl Fn(&mut HeadlessAppContext) -> bool) {
 	for _ in 0..200 {
 		cx.background_executor.advance_clock(Duration::from_millis(20));
 		cx.run_until_parked();

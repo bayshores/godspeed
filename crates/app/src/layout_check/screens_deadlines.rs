@@ -143,7 +143,6 @@ fn sample_deadlines_list(now_ms: i64) -> Vec<SpaceDeadlineRecord> {
 
 fn sample_exam_detail(now_ms: i64) -> DeadlineDetailData {
 	let deadlines = sample_deadlines_list(now_ms);
-	let files = sample_files(now_ms);
 	let deadline = deadlines[0].clone();
 	let topics = vec![
 		json!({ "id": "t1", "name": "Bayes' Theorem", "rate": 0.92 }),
@@ -157,6 +156,7 @@ fn sample_exam_detail(now_ms: i64) -> DeadlineDetailData {
 		days_until: 3,
 		done: false,
 		has_files: true,
+		can_take_mock: true,
 		topics,
 		ready: Some(0.65),
 		problems: None,
@@ -227,7 +227,7 @@ fn sample_exam_detail(now_ms: i64) -> DeadlineDetailData {
 		space_name: "Probability".into(),
 		deadline,
 		all_deadlines: deadlines,
-		files,
+		files: sample_files(now_ms),
 		progress,
 		today: local_day(now_ms),
 		topic_tallies,
@@ -240,6 +240,7 @@ fn sample_exam_detail(now_ms: i64) -> DeadlineDetailData {
 		}),
 		request: DeadlineRequestView::default(),
 		mocks,
+		progress_failed: false,
 	}
 }
 
@@ -253,6 +254,7 @@ fn sample_homework_detail(now_ms: i64) -> DeadlineDetailData {
 		days_until: 5,
 		done: false,
 		has_files: true,
+		can_take_mock: false,
 		topics: Vec::new(),
 		ready: None,
 		problems: Some(Count { done: 2, total: 3 }),
@@ -281,6 +283,7 @@ fn sample_homework_detail(now_ms: i64) -> DeadlineDetailData {
 		about: None,
 		request: DeadlineRequestView::default(),
 		mocks: Vec::new(),
+		progress_failed: false,
 	}
 }
 
@@ -367,6 +370,10 @@ pub(super) fn deadlines_tab_dialog_and_detail_pass_at_all_four_widths() {
 			if pictures {
 				headless::picture(&mut cx, window, "deadline-detail-1500");
 			}
+			// A second press of Take a mock closes the box, as its Cancel key does.
+			cx.update_window(window, |_, window, cx| window.click(ctl(DETAIL_PAGE, "mock-take"), cx)).unwrap();
+			settle(&mut cx, window);
+			assert!(cx.update_window(window, |_, window, _| window.try_find(reg("deadline:mock-box")).is_none()).unwrap(), "a second Take a mock left the MockBox open");
 			// Remove deadline in the edit dialog asks first, with Cancel as the way back.
 			cx.update_window(window, |_, window, cx| frame.read(cx).deadline_detail().clone().update(cx, |p, cx| p.open_edit(window, cx))).unwrap();
 			settle(&mut cx, window);
@@ -397,6 +404,34 @@ pub(super) fn deadlines_tab_dialog_and_detail_pass_at_all_four_widths() {
 		let breaches = check_frame_rules(&mut cx, window, crate::look::compose::Width::Wide);
 		assert!(breaches.is_empty(), "homework deadline detail at 1500:\n{}", breaches.join("\n"));
 		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("deadline:homework")).is_some()).unwrap(), "HomeworkCard should show");
+	}
+
+	says_when_its_progress_could_not_be_read(now_ms, pictures);
+}
+
+/// A deadline page whose space's progress could not be read says so with Try again, and offers no
+/// mock.
+fn says_when_its_progress_could_not_be_read(now_ms: i64, pictures: bool) {
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Deadline("dl_mid".into()));
+	let mut failed = sample_exam_detail(now_ms);
+	failed.progress.can_take_mock = false;
+	failed.progress.topics.clear();
+	failed.progress.ready = None;
+	failed.progress_failed = true;
+	cx.update_window(window, |_, _, cx| {
+		let page = frame.read(cx).deadline_detail().clone();
+		page.update(cx, |p, cx| p.set_fixture(failed, cx));
+	})
+	.unwrap();
+	settle(&mut cx, window);
+	let breaches = check_frame_rules(&mut cx, window, crate::look::compose::Width::Wide);
+	assert!(breaches.is_empty(), "deadline detail with no progress at 1500:\n{}", breaches.join("\n"));
+	let found = |cx: &mut HeadlessAppContext, id: gpui_kit::ElementId| cx.update_window(window, |_, window, _| window.try_find(id).is_some()).unwrap();
+	assert!(found(&mut cx, gpui_kit::ElementId::Name(format!("txt:{DETAIL_PAGE}:progress-failed").into())), "no word that the progress could not be read");
+	assert!(found(&mut cx, ctl(DETAIL_PAGE, "retry-progress")), "no way to try again");
+	assert!(!found(&mut cx, ctl(DETAIL_PAGE, "mock-take")), "a mock offered without the progress");
+	if pictures {
+		headless::picture(&mut cx, window, "deadline-detail-no-progress-1500");
 	}
 }
 

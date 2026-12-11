@@ -14,7 +14,7 @@ use crate::App;
 use crate::app::agent_folder::{DEFAULT_PICK, chat_effort, chat_model, folder_agent, own_effort_text, own_model_text, set_sticky_effort, set_sticky_model, start_model, usable_effort, usable_model};
 use crate::turns::turn_liveness::is_turn_running;
 use crate::turns::turn_runs::turn_failure;
-pub(crate) use tools::workspace_fn_tools;
+pub(crate) use tools::{Notes, workspace_fn_tools};
 
 /// Every session, newest first, carrying over terminal chats first and enriching each entry with
 /// live `running`, `agent`, `model`, and failure status.

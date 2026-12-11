@@ -219,7 +219,8 @@ pub fn topic_study(topic_ids: &[String], topics: &[Json], facts: &[Json], space_
 		.collect()
 }
 
-/// A Study start's title and first message on space topics.
+/// A Study start's title on space topics, which a start on picked topics also sends as its first
+/// message.
 pub fn study_title(topics: &[Json]) -> String {
 	let names: Vec<&str> = topics.iter().map(|t| t["name"].str_or_empty()).collect();
 	format!("Study: {}", names.join(", "))

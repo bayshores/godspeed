@@ -27,7 +27,7 @@ use crate::headless;
 use crate::kit::ctl;
 use crate::look::compose::Width;
 use crate::pages::Place;
-use crate::pages::lesson::Waits;
+use crate::pages::lesson::{Block, Waits};
 use crate::records::feed::tests::RUNTIME;
 
 struct LiveHarness {
@@ -225,11 +225,35 @@ pub(super) fn live_lesson_turn_stream_approvals_stop_and_exit_work_end_to_end() 
 		other => panic!("expected SavedLesson, got {other:?}"),
 	});
 	assert_ne!(dl_chat, chat_id);
+	h.until("the deadline lesson's pick to be saved", |cx, frame| opening_pick(cx, frame, &app, &dl_chat).is_some());
+	let told = opening_pick(&mut h.cx, &h.frame, &app, &dl_chat);
+	assert!(told.as_deref().is_some_and(|told| told.starts_with("[IDEA] The learner pressed Study, on the deadline \"Midterm 1\".")), "{told:?}");
 
 	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.start_files_lesson(Some(space_id.into()), vec!["f_quiz".to_owned()], None, cx)));
 	h.until("files lesson to open", |cx, frame| {
 		cx.update(|cx| matches!(frame.read(cx).place(), Place::SavedLesson(ref id) if *id != dl_chat))
 	});
+	let file_chat = h.cx.update(|cx| match frame_place(cx, &h.frame) {
+		Place::SavedLesson(id) => id,
+		other => panic!("expected SavedLesson, got {other:?}"),
+	});
+	h.until("the files lesson's pick to be saved", |cx, frame| opening_pick(cx, frame, &app, &file_chat).is_some());
+	let told = opening_pick(&mut h.cx, &h.frame, &app, &file_chat);
+	assert!(told.as_deref().is_some_and(|told| told.starts_with("[IDEA] The learner pressed Study, on the file \"Practice.pdf\".")), "{told:?}");
+}
+
+/// What the teacher was told a new lesson's key started, once saved and shown. A key's start never
+/// writes a line in the learner's name, in the record or on the page.
+fn opening_pick(cx: &mut HeadlessAppContext, frame: &Entity<Frame>, app: &gs_services::App, chat_id: &str) -> Option<String> {
+	let messages = app.stores.chats.get_chat(chat_id)?["messages"].items().to_vec();
+	let told = messages.iter().find(|m| m["customType"].as_str() == Some("idea")).map(|m| m["content"].str_or_empty().to_owned())?;
+	let plates = cx.update(|cx| {
+		let lesson = frame.read(cx).lesson().read(cx);
+		(lesson.chat_id.as_deref() == Some(chat_id)).then(|| lesson.blocks.iter().filter(|block| matches!(block, Block::Plate(..))).count())
+	})?;
+	assert!(!messages.iter().any(|m| m["role"].as_str() == Some("user")), "a key's start writes no line in the learner's name");
+	assert_eq!(plates, 0, "a key's start shows no line in the learner's name");
+	Some(told)
 }
 
 fn frame_place(cx: &gpui_kit::App, frame: &Entity<Frame>) -> Place {

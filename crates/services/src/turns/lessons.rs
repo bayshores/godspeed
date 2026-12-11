@@ -5,8 +5,9 @@
 //! space topics for it, the agent writes the plan.
 //!
 //! Message order at birth: space card, graph-context picks, study plan; the caller then sends the
-//! learner's first message. A start from a deadline is recorded on the chat so that deadline's
-//! Study button can reopen it.
+//! first input: the title, or for a deadline's or a file's start the pick its key made
+//! (`deadline_lesson`). A start from a deadline is recorded on the chat so that deadline's Study
+//! button can reopen it.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -70,7 +71,8 @@ pub struct CreateLessonInput {
 	pub for_deadline: Option<String>,
 }
 
-/// A new lesson: `title` is the whole title (the record's may be shortened), the first message.
+/// A new lesson: `title` is the whole title (the record's may be shortened), which a start on
+/// typed words or picked topics sends as its first message.
 pub struct Created {
 	pub chat: Json,
 	pub title: String,

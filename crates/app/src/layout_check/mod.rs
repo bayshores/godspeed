@@ -30,6 +30,7 @@ mod screens_deadlines;
 mod screens_diagrams;
 mod screens_fields;
 mod screens_files;
+mod screens_ideas;
 mod screens_first_run;
 mod screens_graph;
 mod screens_graph_facts;
@@ -59,6 +60,7 @@ mod screens_reading;
 mod screens_reading_code;
 mod screens_settings;
 mod screens_settings_agent;
+mod screens_short_pop_ups;
 mod screens_sound;
 mod screens_space_dialogs;
 mod screens_state;
@@ -158,6 +160,21 @@ fn settle(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 	}
 }
 
+/// Gives the window the size `to`, and fails unless it took it. A headless window takes a new size
+/// only through a change of scale, so the same scale is set again once the size is in place; a
+/// gpui update that stopped that would leave every check that resizes measuring the old size.
+fn resize(cx: &mut HeadlessAppContext, window: AnyWindowHandle, to: Size<Pixels>) {
+	let scale = cx
+		.update_window(window, |_, window, _| {
+			window.resize(to);
+			window.scale_factor()
+		})
+		.unwrap();
+	cx.simulate_window_scale_factor_change(window, scale);
+	let took = cx.update_window(window, |_, window, _| window.viewport_size()).unwrap();
+	assert_eq!(took, to, "the window did not take its new size");
+}
+
 /// Presses Tab until `control`, or a part of it, has the focus.
 fn tab_to(cx: &mut HeadlessAppContext, window: AnyWindowHandle, control: &ElementId) {
 	for _ in 0..120 {
@@ -235,6 +252,7 @@ fn check_frame_rules(cx: &mut HeadlessAppContext, window: AnyWindowHandle, class
 		rules::control_over_region(&found),
 		rules::hanging(&found, viewport),
 		rules::key_in_sight(&found),
+		rules::bars_in_sight(&found),
 		rules::accessibility(&found),
 	]
 	.concat();

@@ -17,7 +17,7 @@ use crate::pages::Place;
 use crate::writing::WritingBox;
 use crate::writing::calc_engine::{LOAD_TIMEOUT, WORK_TIMEOUT};
 
-fn wait_for_calc_preview(cx: &mut HeadlessAppContext, window: AnyWindowHandle, writing: &Entity<WritingBox>) {
+pub(super) fn wait_for_calc_preview(cx: &mut HeadlessAppContext, window: AnyWindowHandle, writing: &Entity<WritingBox>) {
 	cx.background_executor.advance_clock(Duration::from_millis(130));
 	// The first calculation also starts the engine, which may take its whole load time on a busy machine.
 	let limit = LOAD_TIMEOUT + WORK_TIMEOUT + Duration::from_secs(5);

@@ -47,6 +47,15 @@ pub(crate) struct PopupPhase {
 	pub(crate) closing: Option<Moment>,
 	/// Monotonic count of opens so lazy pop-up bodies reset per-open state without an eager `on_open` hook.
 	pub(crate) open_gen: u64,
+	/// The most height a floating pop-up may take on its side of its key, once the Kit has measured
+	/// it: down to the window's edge, or up to the lowest bar above the key. `surface` holds the
+	/// body inside it.
+	pub(crate) room: Option<Pixels>,
+}
+
+/// The least a floating pop-up's body shrinks to, whatever the room: its head and two rows.
+fn least(cx: &App) -> Pixels {
+	cx.look().tokens.menu.row * 3.
 }
 
 impl PopupPhase {
@@ -75,11 +84,12 @@ pub(crate) struct PopupState {
 	focus: FocusHandle,
 	back_to: Option<FocusHandle>,
 	on_open: Option<OnAction>,
+	on_cancel: Option<OnCancel>,
 }
 
 impl PopupState {
 	fn new(cx: &mut App) -> PopupState {
-		PopupState { open: false, opened: None, closing: None, open_gen: 0, focus: cx.focus_handle(), back_to: None, on_open: None }
+		PopupState { open: false, opened: None, closing: None, open_gen: 0, focus: cx.focus_handle(), back_to: None, on_open: None, on_cancel: None }
 	}
 
 	pub(crate) fn is_open(&self) -> bool {
@@ -112,6 +122,9 @@ impl PopupState {
 		}
 		self.open = false;
 		self.closing = Some(Moment::now(cx));
+		// The body gives its step again when it next opens; held past this, the step would keep
+		// this state alive through the control it holds.
+		self.on_cancel = None;
 		let restore = self.back_to.take();
 		if self.focus.contains_focused(window, cx) {
 			match restore {
@@ -146,6 +159,11 @@ impl PopupControl {
 	pub(crate) fn close(&self, window: &mut Window, cx: &mut App) {
 		self.state.update(cx, |state, cx| state.close(window, cx));
 		cx.notify(self.parent);
+	}
+
+	/// Gives Esc a step to take before it closes the pop-up, such as going back a level.
+	pub(crate) fn on_cancel(&self, step: OnCancel, cx: &mut App) {
+		self.state.update(cx, |state, _| state.on_cancel = Some(step));
 	}
 }
 
@@ -203,7 +221,7 @@ pub(crate) fn recede_share(id: &str, window: &mut Window, cx: &App) -> f32 {
 	let Some((state, _)) = registered(id, cx) else { return 0. };
 	let phase = {
 		let state = state.read(cx);
-		PopupPhase { open: state.open, opened: state.opened, closing: state.closing, open_gen: state.open_gen }
+		PopupPhase { open: state.open, opened: state.opened, closing: state.closing, open_gen: state.open_gen, room: None }
 	};
 	surface::hang_share(phase, Travel::Tone, window, cx)
 }
@@ -234,6 +252,8 @@ fn travel_offset(anchor: Anchor, travel: Pixels, near: f32) -> Pixels {
 
 pub(crate) type OnAction = Rc<dyn Fn(&mut Window, &mut App)>;
 pub(crate) type OnKey = Rc<dyn Fn(&KeyDownEvent, &PopupControl, &mut Window, &mut App)>;
+/// Esc's own step in an open pop-up: true when it took one, so Esc does not close it.
+pub(crate) type OnCancel = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
 
 pub(crate) struct HostSpec {
 	pub(crate) id: SharedString,
@@ -242,6 +262,10 @@ pub(crate) struct HostSpec {
 	pub(crate) hang: bool,
 	pub(crate) on_open: Option<OnAction>,
 	pub(crate) on_key: Option<OnKey>,
+	/// The most height a body whose list changes while open can take. A floating pop-up picks its
+	/// side for it, so a longer list never lands on a side with no room for it; with none, for its
+	/// first drawn size in this opening.
+	pub(crate) tallest: Option<Pixels>,
 }
 
 fn popup_motion(hang: bool, anchor: Anchor, phase: PopupPhase, window: &mut Window, cx: &App) -> (f32, Pixels) {
@@ -281,7 +305,7 @@ where
 	let gone = state.read(cx).closing.is_some_and(|closing| closing.at(pop.leave, Duration::ZERO, Travel::Tone, window, cx) >= 1.);
 	if gone || spec.on_open.is_some() || state.read(cx).on_open.is_some() {
 		state.update(cx, |state, _| {
-			state.on_open = spec.on_open;
+			state.on_open = spec.on_open.clone();
 			if gone {
 				state.closing = None;
 			}
@@ -294,7 +318,7 @@ where
 	let selected = trigger.is_selected() || is_open;
 	let trigger = trigger.selected(selected);
 	let trigger = if is_open { trigger.opened() } else { trigger };
-	let Placed { popup, anchor, sized } = placed(&spec.id, spec.anchor, spec.hang, trigger, window, cx);
+	let Placed { popup, anchor, sized, room } = placed(&spec, open_gen, trigger, window, cx);
 	let popup = popup
 		.key_context(TRIGGER_CONTEXT)
 		.on_action({
@@ -317,10 +341,11 @@ where
 	if !is_open && closing.is_none() {
 		return popup.into_any_element();
 	}
-	let phase = PopupPhase { open: is_open, opened, closing, open_gen };
+	let phase = PopupPhase { open: is_open, opened, closing, open_gen, room };
 	let (opacity, offset_y) = popup_motion(spec.hang, anchor, phase, window, cx);
-	// Not yet sized, a floating pop-up cannot pick its side, so it may lie over its key for this one
-	// frame: it is drawn unseen until the next, once the Kit has measured it.
+	// A floating pop-up with no `tallest` is drawn unseen until the Kit has measured it in this
+	// opening: until then its side is not picked and its height not held to its room, so it may lie
+	// over its key for that one frame.
 	let opacity = if spec.hang || sized {
 		opacity
 	} else {
@@ -350,7 +375,10 @@ where
 			let state = state.clone();
 			move |_: &Cancel, window, cx| {
 				cx.stop_propagation();
-				state.update(cx, |state, cx| state.close(window, cx));
+				let step = state.read(cx).on_cancel.clone();
+				if !step.is_some_and(|step| step(window, cx)) {
+					state.update(cx, |state, cx| state.close(window, cx));
+				}
 				cx.notify(parent);
 			}
 		})
@@ -373,12 +401,12 @@ pub(crate) fn card<T: Trigger>(id: impl Into<SharedString>, trigger: T, anchor: 
 		let card = &cx.look().tokens.card;
 		Size::even(card.width, card.padding)
 	};
-	card_with(HostSpec { id: id.into(), anchor, hang: false, on_open: None, on_key: None }, trigger, size, body, window, cx)
+	card_with(HostSpec { id: id.into(), anchor, hang: false, on_open: None, on_key: None, tallest: None }, trigger, size, body, window, cx)
 }
 
 /// A pop-up card of its own `size` hanging from a key in a bar.
 pub(crate) fn hanging_card<T: Trigger>(id: impl Into<SharedString>, trigger: T, anchor: Anchor, size: Size, body: impl FnOnce(PopupControl, &mut Window, &mut App) -> AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
-	card_with(HostSpec { id: id.into(), anchor, hang: true, on_open: None, on_key: None }, trigger, size, body, window, cx)
+	card_with(HostSpec { id: id.into(), anchor, hang: true, on_open: None, on_key: None, tallest: None }, trigger, size, body, window, cx)
 }
 
 fn card_with<T: Trigger>(spec: HostSpec, trigger: T, size: Size, body: impl FnOnce(PopupControl, &mut Window, &mut App) -> AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -388,9 +416,9 @@ fn card_with<T: Trigger>(spec: HostSpec, trigger: T, size: Size, body: impl FnOn
 		trigger,
 		move |control, phase, window, cx| {
 			let look = &cx.look().tokens.card;
-			let look = Surface { fill: look.fill, size };
+			let look = Surface { fill: look.fill, size, most: None };
 			let body = body(control, window, cx);
-			surface(&name, look, hang.then_some(phase), body, window, cx)
+			surface(&name, look, phase, hang, body, window, cx)
 		},
 		window,
 		cx,

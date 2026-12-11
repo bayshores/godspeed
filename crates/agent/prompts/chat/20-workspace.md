@@ -12,6 +12,7 @@ Use godspeed's workspace tools to read and update the learner's spaces, files, d
 
 - `spaces/` holds read-only shortcuts to the learner's space files. Prefer `search_space_files` and `read_passage` over opening whole files; add or change files only through godspeed's tools.
 - The learner's Obsidian vault is read only with `search_vault` and written only with `write_vault_note`, never with your own file tools.
+- Write a note with `write_vault_note` only when the learner asks for one, in words or by pressing Note this, never on your own. A note the learner removed is written again only when they ask for that note again. Write only for this chat's own space.
 - `cheat-sheets/` holds the sources of cheat sheets an older godspeed made. The newest PDF of each is now an info file in its space, named like `Midterm 2 cheat sheet.pdf`. To change one, build it again in `made/<space name>/` under that file's name and add it: that replaces the old file.
 - `made/` is where you build a file for the learner (practice test, worksheet, formula sheet): one folder per space, `made/<space name>/`. Keep its source there, build beside it (LaTeX: `latexmk -pdf`, then `latexmk -c` to clear the leftovers), then `add_space_file` the PDF and its `.tex` from there, kind `info`, passing `lesson_id` when the file is for a specific session. Only then does the learner have it: it opens in godspeed, and adding it again by the same name replaces it. Never leave a file for the learner only on disk, and never tell them about a file you haven't added.
 

@@ -3,7 +3,8 @@
 use gs_json::{Json, Obj, json};
 
 use crate::contracts::space::{display_name, extension_of, is_recording_file};
-use crate::messages::role::{Role, is_custom};
+use crate::messages::native_messages::is_learner_pick;
+use crate::messages::role::Role;
 use crate::spaces::today_note::{clock_label, wall_clock};
 use super::latest_session;
 use super::study::is_topic_latest_wrong;
@@ -49,7 +50,7 @@ pub fn conclude_marks_done(outcome: &Json) -> bool {
 /// The problem the learner's newest input picked from the problem list, if it was a pick: a
 /// problem closed for it moves on without a long-problem stop, since he chose where to go next.
 pub fn picked_problem(messages: &[Json]) -> Option<&str> {
-	let newest = messages.iter().rev().find(|m| Role::User.is(m) || is_custom(m, "practice-next"))?;
+	let newest = messages.iter().rev().find(|m| Role::User.is(m) || is_learner_pick(m))?;
 	newest["details"]["number"].as_str()
 }
 
@@ -374,7 +375,11 @@ mod tests {
 		let typed = json!({ "role": "user", "content": "hm" });
 		let reply = json!({ "role": "assistant", "content": [] });
 		assert_eq!(picked_problem(&[pick.clone(), reply.clone()]), Some("2b"));
-		assert_eq!(picked_problem(&[pick.clone(), typed]), None, "he typed after picking");
+		assert_eq!(picked_problem(&[pick.clone(), typed]), None, "the learner typed after picking");
+		let idea = json!({ "role": "custom", "customType": "idea", "details": { "pick": "draw-it", "on": { "kind": "problem", "name": "problem 2b" } } });
+		assert_eq!(picked_problem(&[pick.clone(), idea]), None, "the learner picked from Ideas after picking");
+		let teach = json!({ "role": "custom", "customType": "teach-me", "details": {} });
+		assert_eq!(picked_problem(&[pick.clone(), teach]), None, "every move of the learner's own counts as the newest input");
 		assert_eq!(picked_problem(&[pick, next]), None);
 		assert_eq!(picked_problem(&[reply]), None);
 	}

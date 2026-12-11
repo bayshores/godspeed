@@ -2,8 +2,7 @@
 //! 1. Teacher question card (`glide_open`) when a gap exists.
 //! 2. Compact hug-content `Deadlines` card: featured next-due well + `30 px` `Study` key + later
 //!    deadline rows + `+ Add a deadline` plate.
-//! 3. Compact hug-content `Made` card: the teacher's files, mocks, Obsidian/Notes, plus the
-//!    `Take a mock` plate.
+//! 3. Compact hug-content `Made` card: the teacher's files, mocks and Obsidian/Notes.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
@@ -20,7 +19,6 @@ use crate::kit::marks::square;
 use crate::kit::meters::status_color;
 use crate::kit::sheet::{inset, sheet};
 use crate::kit::words::{Role, Words};
-use crate::kit::writing_row::OnPress;
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::motion::glide::glide_open;
@@ -37,14 +35,6 @@ pub(crate) struct RightGapData {
 	pub(crate) error: Option<SharedString>,
 }
 
-/// One action plate rendered at the foot of `Made` on a Space (`Take a mock`).
-pub(crate) struct MadeFooterAction {
-	pub(crate) thing: &'static str,
-	pub(crate) icon: IconName,
-	pub(crate) label: &'static str,
-	pub(crate) on_click: OnPress,
-}
-
 /// Parameters for rendering the shared right-column `Deadlines + Made` body.
 pub(crate) struct RightColumnSpec<'a> {
 	pub(crate) page: &'static str,
@@ -58,8 +48,6 @@ pub(crate) struct RightColumnSpec<'a> {
 	pub(crate) made: &'a [MadeItem],
 	/// Opens a file under `Made` as the space's Files rows do.
 	pub(crate) open_file: KeyCallback,
-	/// Creation plates placed at the foot of `Made` (`Take a mock`).
-	pub(crate) made_actions: Vec<MadeFooterAction>,
 	pub(crate) frame: &'a Entity<Frame>,
 	/// True in narrow stacked layouts (`< 960 px`), keeping featured deadline row compact.
 	pub(crate) horizontal_featured: bool,
@@ -71,7 +59,7 @@ pub(crate) fn right_deadlines_body(spec: RightColumnSpec<'_>, window: &mut Windo
 	let show_space_square = spec.space_color.is_none();
 
 	let has_deadlines_card = spec.featured_deadline.is_some() || !spec.later_deadlines.is_empty() || spec.add_deadline_btn.is_some();
-	let has_made_card = !spec.made.is_empty() || !spec.made_actions.is_empty();
+	let has_made_card = !spec.made.is_empty();
 	let has_below = has_deadlines_card || has_made_card;
 
 	let gap_el = {
@@ -118,7 +106,7 @@ pub(crate) fn right_deadlines_body(spec: RightColumnSpec<'_>, window: &mut Windo
 	});
 
 	let made_card = has_made_card
-		.then(|| made_section(spec.page, (spec.made, spec.made_actions), &spec.open_file, spec.frame, window, cx));
+		.then(|| made_section(spec.page, spec.made, &spec.open_file, spec.frame, window, cx));
 
 	v_flex()
 		.w_full()
@@ -329,26 +317,14 @@ fn later_deadline_row(
 
 fn made_section(
 	page: &'static str,
-	(items, actions): (&[MadeItem], Vec<MadeFooterAction>),
+	items: &[MadeItem],
 	open_file: &KeyCallback,
 	frame: &Entity<Frame>,
 	window: &mut Window,
 	cx: &App,
 ) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let has_items = !items.is_empty();
 	let item_rows: Vec<AnyElement> = items.iter().map(|item| made_row(page, item, Some(open_file), frame, window, cx)).collect();
-	let action_plates: Vec<AnyElement> = actions.into_iter().map(|action| made_footer_plate(page, action, cx)).collect();
-	let items_group = has_items.then(|| v_flex().w_full().gap(px(2.)).children(item_rows));
-	let actions_group = (!action_plates.is_empty()).then(|| {
-		h_flex()
-			.w_full()
-			.flex_wrap()
-			.items_center()
-			.when(has_items, |d| d.pt(px(4.)))
-			.gap(px(8.))
-			.children(action_plates)
-	});
 	sheet(cx)
 		.id(reg(&format!("{page}:made")))
 		.w_full()
@@ -357,22 +333,8 @@ fn made_section(
 		.flex()
 		.flex_col()
 		.child(Words::new("Made", Role::Section, tokens.text.one).named(page, "made-head"))
-		.children(items_group)
-		.children(actions_group)
+		.child(v_flex().w_full().gap(px(2.)).children(item_rows))
 		.test_support()
-		.into_any_element()
-}
-
-fn made_footer_plate(page: &'static str, action: MadeFooterAction, cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let on_click = action.on_click;
-	Key::new(ctl(page, action.thing), KeyKind::Tile)
-		.small()
-		.px(px(10.))
-		.gap(px(6.))
-		.child(Icon::new(action.icon).size(px(14.)).text_color(tokens.text.two))
-		.child(Words::new(action.label, Role::Key, tokens.text.one).named(page, action.thing))
-		.on_click(move |_, window, cx| on_click(window, cx))
 		.into_any_element()
 }
 

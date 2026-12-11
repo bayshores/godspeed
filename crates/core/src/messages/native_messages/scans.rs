@@ -7,7 +7,7 @@ use gs_json::Json;
 
 use crate::contracts::chat::ChatKind;
 use crate::messages::role::{Role, is_custom, is_ok_tool_result};
-use super::{PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL};
+use super::{IDEA, PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL};
 use crate::messages::lesson_markers::{PLAN_ENDED, is_ui_only};
 use crate::messages::tool_calls;
 use crate::messages::pending::is_question_tool;
@@ -29,9 +29,17 @@ pub struct ActiveProblem {
 	pub input: Json,
 }
 
-/// A user message asked while a question or problem waits.
+/// A user message, or a pick from Ideas, asked while a question or problem waits.
 pub(super) fn is_side_question(m: &Json) -> bool {
-	Role::User.is(m) && m["side"] == Json::Bool(true)
+	(Role::User.is(m) || is_custom(m, IDEA)) && m["side"] == Json::Bool(true)
+}
+
+/// A pick from Ideas the teacher never carried out: the learner's next input (a message, another
+/// pick, an answer) came first, with no reply that went through between them. Its "do it now" is
+/// not sent along with that input; Try again sends it again until then.
+pub(super) fn is_passed_over_pick(messages: &[Json], at: usize) -> bool {
+	let learner_input = |m: &Json| Role::User.is(m) || super::is_learner_pick(m) || (Role::ToolResult.is(m) && is_question_tool(m["toolName"].str_or_empty()));
+	is_custom(&messages[at], IDEA) && messages[at + 1..].iter().take_while(|m| !Role::Assistant.is(m) || is_cut_reply(m)).any(learner_input)
 }
 
 pub(super) fn is_plain_learner_message(m: &Json) -> bool {
@@ -166,7 +174,7 @@ pub fn dangling_question_of(messages: &[Json]) -> Option<DanglingQuestion> {
 /// Whether the waiting question may be skipped automatically when the learner types past it: a
 /// `quiz` or `ask_user_question` posed in a chat while no plan is running, or left open after the
 /// learner ended the plan.
-pub fn question_ignorable(record: &Json) -> bool {
+fn question_ignorable(record: &Json) -> bool {
 	if ChatKind::of(record) != ChatKind::Chat {
 		return false;
 	}
@@ -174,6 +182,12 @@ pub fn question_ignorable(record: &Json) -> bool {
 		return false;
 	};
 	matches!(q.tool.as_str(), "quiz" | "ask_user_question") && (!plan_running_at(record, mi) || !plan_running_now(record))
+}
+
+/// Whether a question waits that the learner must answer first, so a line or a pick sent now goes
+/// as a side question.
+pub fn must_answer_first(record: &Json) -> bool {
+	dangling_question_of(record["messages"].items()).is_some() && !question_ignorable(record)
 }
 
 /// The probe-to-teach seam: a probe_done result that is neither an error nor a refusal means the

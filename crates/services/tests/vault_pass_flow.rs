@@ -259,3 +259,24 @@ async fn the_asks_stop_at_three() {
 	assert_eq!(view["asks"].items().len(), 3, "at most three asks");
 	assert_eq!(view["asks"][0]["maxLength"].as_i64(), Some(600), "each ask says how long the words may be");
 }
+
+#[tokio::test]
+async fn a_pass_never_brings_back_a_note_the_learner_removed_whatever_it_sends() {
+	let f = Fixture::new(&[("t1", "Binary search"), ("t2", "Pigeonhole")]);
+	f.app
+		.stores
+		.vault_notes
+		.update(|record| {
+			record.get_mut("notes").and_then(Json::as_obj_mut).ok_or("no notes")?.insert("t2", json!({ "title": "Pigeonhole", "state": "removed" }));
+			Ok(())
+		})
+		.unwrap();
+	let chat = f.lesson(&["t1", "t2"]);
+	let back = ("write_vault_note".to_owned(), json!({ "topic_id": "t2", "text": "Back again.", "asked": true }));
+	f.agent.push(vec![FakeStep::Calls(vec![back]), FakeStep::Text("Done.".to_owned())]);
+	queue_lesson(&f.app, &chat);
+	sent(&f, &chat).await;
+	settle().await;
+	assert!(!f.vault.join("CSE 21/Pigeonhole.md").exists(), "the pass wrote a removed note again");
+	assert_eq!(f.app.stores.vault_notes.read()["notes"]["t2"]["state"].as_str(), Some("removed"));
+}

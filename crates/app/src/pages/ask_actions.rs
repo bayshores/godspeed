@@ -1,11 +1,13 @@
 //! Overview composer actions: space scoping and starting a unified chat (`Send` / `Study file` /
-//! Enter / Cmd+Enter / starter idea).
+//! Enter / Cmd+Enter / a pick from Ideas).
 
 use gpui_kit::{Context, SharedString};
+use gs_core::contracts::ideas::{IdeaOn, IdeaPick};
 use gs_services::turns::lessons::create_chat;
 
 use super::ask::AskPage;
 use crate::bridge;
+use crate::records::lesson_start::FirstLine;
 use crate::records::send::NOT_SENT;
 use crate::writing::attachments::DraftAttachment;
 
@@ -42,25 +44,26 @@ impl AskPage {
 		} else {
 			(typed.clone(), typed)
 		};
-		self.create_and_open_chat(title_seed, prompt, drafts, true, cx);
+		self.create_and_open_chat(title_seed, FirstLine::Typed(prompt), drafts, true, cx);
 	}
 
-	/// Creates a chat from a starter idea or suggestion chip and opens it on `LessonPage`.
-	pub(crate) fn send_line(&mut self, line: SharedString, cx: &mut Context<Self>) {
-		if !self.health.askable || self.sending || self.writing.read(cx).is_loading_files() {
+	/// Starts a chat named `title` that opens with a pick from Ideas, and opens it on `LessonPage`;
+	/// the words in the box stay. Send's gate holds it: while the teacher is not connected, the
+	/// connect step shows over the box.
+	pub(crate) fn send_idea(&mut self, pick: IdeaPick, on: IdeaOn, title: SharedString, cx: &mut Context<Self>) {
+		if !self.health.askable {
 			return;
 		}
-		if self.frame.upgrade().is_some_and(|frame| frame.read(cx).lesson_start_busy()) {
+		// Ideas is inactive while a chat starts, so only a press that raced it lands here.
+		if self.sending || self.frame.upgrade().is_some_and(|frame| frame.read(cx).lesson_start_busy()) {
+			self.send_error = Some(NOT_SENT.into());
+			cx.notify();
 			return;
 		}
-		let text = line.trim().to_owned();
-		if text.is_empty() {
-			return;
-		}
-		self.create_and_open_chat(text.clone(), text, Vec::new(), false, cx);
+		self.create_and_open_chat(title.to_string(), FirstLine::Idea(pick, on), Vec::new(), false, cx);
 	}
 
-	fn create_and_open_chat(&mut self, title_seed: String, prompt: String, drafts: Vec<DraftAttachment>, clear_box: bool, cx: &mut Context<Self>) {
+	fn create_and_open_chat(&mut self, title_seed: String, first: FirstLine, drafts: Vec<DraftAttachment>, clear_box: bool, cx: &mut Context<Self>) {
 		let space = self.new_chat_space_id(cx);
 		let space_shared = space.clone().map(SharedString::from);
 		self.send_error = None;
@@ -72,7 +75,7 @@ impl AskPage {
 			}
 			if let Some(frame) = self.frame.upgrade() {
 				cx.defer(move |cx| {
-					frame.update(cx, |frame, cx| frame.open_started_chat(space_shared, "chat_local".to_owned(), Some(prompt), drafts, cx));
+					frame.update(cx, |frame, cx| frame.open_started_chat(space_shared, "chat_local".to_owned(), Some(first), drafts, cx));
 				});
 			}
 			cx.notify();
@@ -104,7 +107,7 @@ impl AskPage {
 						}
 						if let Some(frame) = page.frame.upgrade() {
 							cx.defer(move |cx| {
-								frame.update(cx, |frame, cx| frame.open_started_chat(space_shared, chat_id, Some(prompt), drafts, cx));
+								frame.update(cx, |frame, cx| frame.open_started_chat(space_shared, chat_id, Some(first), drafts, cx));
 							});
 						}
 					}

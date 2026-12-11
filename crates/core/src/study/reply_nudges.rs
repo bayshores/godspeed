@@ -9,6 +9,7 @@ use markdown::{Constructs, ParseOptions};
 
 use super::progress::{answer_outcome, is_answer_data};
 use crate::messages::role::{Role, is_custom};
+use crate::messages::native_messages::is_learner_pick;
 use crate::messages::tool_calls;
 use crate::session::question_core::normalize_quiz_type;
 
@@ -84,7 +85,7 @@ pub fn short_reply_input(messages: &[Json]) -> Option<String> {
 			Some(Role::Assistant) => return None,
 			Some(Role::ToolResult) if is_answer_data(&m["details"]) => return (missed(&m["details"]) && !is_prediction(messages, m)).then(id).flatten(),
 			Some(Role::Custom) if is_custom(m, "review") => return missed(&m["details"]["answer"]).then(id).flatten(),
-			Some(Role::Custom) if matches!(m["customType"].as_str(), Some("practice-next" | "teach-me" | "opener-answer" | "keep-going")) => return None,
+			Some(Role::Custom) if is_learner_pick(m) || is_custom(m, "keep-going") => return None,
 			_ => {}
 		}
 	}

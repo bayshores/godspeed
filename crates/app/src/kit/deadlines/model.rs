@@ -5,12 +5,13 @@ use std::collections::HashSet;
 use gpui_kit::SharedString;
 use gs_base::time::parse_date;
 use gs_core::contracts::space::is_calendar_date;
-use gs_core::mocks::mock::{MockState, takes_mocks};
+use gs_core::mocks::mock::MockState;
 use gs_core::spaces::deadline_requests::RequestKind;
 use gs_core::spaces::file_series::date_in_name;
 use gs_core::spaces::today_note::{clock_label, day_label, local_day};
 use gs_json::{Json, Obj};
 
+use crate::derive::progress::due_passed;
 use crate::derive::time_left::count_left;
 use crate::kit::date::parse_time;
 use crate::records::deadlines_page::{DeadlineRequestView, MockSummaryRecord, SpaceDeadlineRecord};
@@ -243,7 +244,7 @@ pub(crate) fn file_day_label(name: &str) -> Option<String> {
 }
 
 pub(crate) fn is_overdue(d: &SpaceDeadlineRecord, now_ms: i64) -> bool {
-	d.due_ms.is_some_and(|due| due <= now_ms)
+	due_passed(d.due_ms, now_ms)
 }
 
 /// Progress summary words for Deadline detail head.
@@ -266,16 +267,6 @@ pub(crate) fn when_line(d: &SpaceDeadlineRecord) -> String {
 /// Count block text: `("3", "days")` or `("5", "hours")`.
 pub(crate) fn count_block_parts(due_ms: i64, now_ms: i64) -> (String, String) {
 	count_left(due_ms, now_ms)
-}
-
-/// Whether `kind` supports practice mocks (`exam`, `quiz`, `interview`).
-pub(crate) fn kind_takes_mocks(kind: &str) -> bool {
-	takes_mocks(&Json::from(kind))
-}
-
-/// Whether "Take a mock" shows on Deadline detail.
-pub(crate) fn can_write_mock(has_facts: bool, has_about: bool) -> bool {
-	has_facts || has_about
 }
 
 /// Note shown under "Remove {deadline}?" when the deadline has mocks.
@@ -315,11 +306,6 @@ pub(crate) fn request_failed_line(state: &DeadlineRequestView, ask_error: Option
 	} else {
 		Some(format!("{teacher} couldn't finish: {}", failed.error.as_deref().unwrap_or("it changed nothing")))
 	}
-}
-
-/// Finds the first unfinished mock (one that isn't Graded yet).
-pub(crate) fn open_mock(mocks: &[MockSummaryRecord]) -> Option<&MockSummaryRecord> {
-	mocks.iter().find(|m| m.state != MockState::Graded)
 }
 
 /// Label for the unfinished mock CTA button.

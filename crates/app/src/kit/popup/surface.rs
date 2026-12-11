@@ -1,5 +1,6 @@
 //! How a pop-up looks: the window's own background inside it under the panel's glass, the way a
-//! hanging one grows down out of its bar, and the way a sheet's edge glides to its rows' height.
+//! hanging one grows down out of its bar, the way a sheet's edge glides to its rows' height, and
+//! how tall a floating one may grow.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -9,17 +10,19 @@ use gpui_kit::base::ElementExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Hsla, Pixels, TestSupportExt as _, Window, div, px};
 
-use super::PopupPhase;
 use super::place::POPUP_EDGE;
+use super::{PopupPhase, least};
 use crate::kit::pixel;
 use crate::kit::reg;
 use crate::look::ActiveLook as _;
 use crate::motion::{Travel, to};
 
-/// How a pop-up's surface is drawn: its fill and its size.
+/// How a pop-up's surface is drawn: its fill, its size, and for a body with a limit of its own the
+/// most height that body takes.
 pub(crate) struct Surface {
 	pub(crate) fill: Hsla,
 	pub(crate) size: Size,
+	pub(crate) most: Option<Pixels>,
 }
 
 /// A pop-up's width and its padding across and down.
@@ -38,9 +41,11 @@ impl Size {
 }
 
 /// `body` on a pop-up's surface, the region `reg:<name>`, in glass over the window's own
-/// background. Hanging (`phase` given), it grows down out of the top bar and shrinks back into it.
-pub(crate) fn surface(name: &str, look: Surface, hang: Option<PopupPhase>, body: AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
-	drawn(name, look, hang.map(|phase| (phase, Leave::Shrinks)), body, window, cx)
+/// background. Hanging, it grows down out of the top bar and shrinks back into it; floating, it is
+/// held to the room on its side of its key and scrolls inside (`capped`).
+pub(crate) fn surface(name: &str, look: Surface, phase: PopupPhase, hang: bool, body: AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
+	let body = if hang { body } else { capped(name, &look, phase, body, cx) };
+	drawn(name, look, hang.then_some((phase, Leave::Shrinks)), body, window, cx)
 }
 
 /// `body` on the surface of a sheet under its key: it grows down out of the top bar as a hanging
@@ -101,6 +106,15 @@ fn drawn(name: &str, look: Surface, hang: Option<(PopupPhase, Leave)>, body: Any
 		.child(div().size_full().overflow_hidden().child(content))
 		.test_support()
 		.into_any_element()
+}
+
+/// A floating pop-up's body, no taller than the room on its side of the key or its own `most`, so
+/// it never covers its key or a bar: past that it scrolls. It keeps its head and two rows (`least`)
+/// whatever the room, and `placed` turns it to the other side when even those do not fit.
+fn capped(name: &str, look: &Surface, phase: PopupPhase, body: AnyElement, cx: &App) -> AnyElement {
+	let room = phase.room.map(|room| room - look.size.down * 2.);
+	let Some(most) = look.most.into_iter().chain(room).reduce(Pixels::min) else { return body };
+	div().id(reg(&format!("scroll:{name}"))).w_full().max_h(most.max(least(cx))).overflow_y_scroll().child(body).test_support().into_any_element()
 }
 
 /// How far a hanging pop-up has come in, from 0 to 1: it opens on `moves.dialog.enter` and leaves

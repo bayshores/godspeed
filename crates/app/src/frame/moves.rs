@@ -16,7 +16,7 @@ use crate::pages::lesson::LessonPage;
 use crate::pages::mock::MockPage;
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
-use crate::records::lesson_start::{LessonStartRequest, run_start};
+use crate::records::lesson_start::{FirstLine, LessonStartRequest, run_start};
 use crate::records::settings_page::patch_general_now;
 use crate::route;
 use crate::view_state::MOCK_LANGUAGE_KEY;
@@ -264,10 +264,10 @@ impl Frame {
 					self.save_lesson_draft(prev_id, prev_draft);
 				}
 				let hint = self.lesson_space_hint.take();
-				let prompt = self.lesson_initial_prompt.take();
+				let first_line = self.lesson_first_line.take();
 				let drafts = std::mem::take(&mut self.lesson_initial_drafts);
 				let view = self.view_state.state();
-				self.lesson.update(cx, |lesson, cx| lesson.open_chat(chat_id.clone(), hint, prompt, drafts, view, cx));
+				self.lesson.update(cx, |lesson, cx| lesson.open_chat(chat_id.clone(), hint, first_line, drafts, view, cx));
 				if let Some(sp_id) = self.lesson_space_id(chat_id, cx) {
 					self.progress.update(cx, |progress, _| progress.open(&sp_id));
 					if let Some(open) = self.view_state.state().open_right_file(&sp_id).cloned() {
@@ -378,7 +378,7 @@ impl Frame {
 				Ok(Ok(started)) => {
 					frame.lesson_start.finish_ok();
 					frame.lesson_initial_drafts = drafts;
-					frame.open_started_lesson(started.space_id, started.chat_id.to_string(), started.initial_prompt, cx);
+					frame.open_started_lesson(started.space_id, started.chat_id.to_string(), started.first_line, cx);
 				}
 				Ok(Err(why)) | Err(why) => {
 					frame.lesson_start.finish_err(why.clone().into());
@@ -393,7 +393,7 @@ impl Frame {
 		&mut self,
 		space: Option<SharedString>,
 		chat_id: String,
-		initial_prompt: Option<String>,
+		first_line: Option<FirstLine>,
 		drafts: Vec<crate::writing::attachments::DraftAttachment>,
 		cx: &mut Context<Self>,
 	) {
@@ -401,15 +401,15 @@ impl Frame {
 			return;
 		}
 		self.lesson_initial_drafts = drafts;
-		self.open_started_lesson(space, chat_id, initial_prompt, cx);
+		self.open_started_lesson(space, chat_id, first_line, cx);
 	}
 
-	fn open_started_lesson(&mut self, space: Option<SharedString>, chat_id: String, initial_prompt: Option<String>, cx: &mut Context<Self>) {
+	fn open_started_lesson(&mut self, space: Option<SharedString>, chat_id: String, first_line: Option<FirstLine>, cx: &mut Context<Self>) {
 		if chat_id.is_empty() {
 			return;
 		}
 		self.lesson_space_hint = space;
-		self.lesson_initial_prompt = initial_prompt;
+		self.lesson_first_line = first_line;
 		self.go(Place::SavedLesson(chat_id.into()), cx);
 	}
 

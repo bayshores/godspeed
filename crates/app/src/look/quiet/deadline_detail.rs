@@ -14,6 +14,7 @@ use std::rc::Rc;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Entity, FontWeight, SharedString, TestSupportExt as _, Window, div, px};
+use gs_core::contracts::ideas::IdeaPick;
 use gs_core::spaces::deadline_requests::RequestKind;
 use gs_core::study::homework::has_problems;
 use gs_core::study::progress::topic_status;
@@ -23,8 +24,9 @@ use crate::kit::corner_room;
 use crate::kit::deadlines::cards::{deadline_lessons_card, homework_card};
 use crate::kit::deadlines::covers::{CoversSpec, covers_sheet};
 use crate::kit::deadlines::model::{
-	DETAIL_PAGE, can_write_mock, count_block_parts, is_overdue, kind_takes_mocks, open_mock, open_mock_label, progress_words, request_doing, request_failed_line, when_line,
+	DETAIL_PAGE, count_block_parts, is_overdue, open_mock_label, progress_words, request_doing, request_failed_line, when_line,
 };
+use crate::derive::deadline_keys::{can_study, can_work_on};
 use crate::kit::deadlines::path_mocks::{PathSpec, mocks_panel, what_to_study_section};
 use crate::kit::glass;
 use crate::kit::keys::{self, Key, KeyKind};
@@ -38,7 +40,7 @@ use crate::look::compose::{Room, Width};
 use crate::pages::Place;
 use crate::pages::deadline_detail::DeadlineDetailPage;
 use crate::records::Read;
-use crate::records::deadlines_page::DeadlineDetailData;
+use crate::records::deadlines_page::{DeadlineDetailData, open_mock};
 
 const DEADLINE_MAX_W: f32 = 760.;
 
@@ -152,12 +154,12 @@ fn ready_detail(model: &DeadlineDetailModel, detail: &DeadlineDetailData, snap: 
 
 	let narrow = matches!(room.width, Width::Narrow);
 	let head = deadline_head(model, detail, past, narrow, cx);
-	let readiness = readiness_row(detail, window, cx);
+	let readiness = if detail.progress_failed { Some(progress_failed(model, cx)) } else { readiness_row(detail, window, cx) };
 	let about_el = detail.about.as_ref().map(|about| {
 		let line = request_failed_line(&detail.request, ask_ref, RequestKind::About, &model.teacher);
 		about_note(&about.text, line, cx)
 	});
-	let actions = action_row(model, detail, past, snap.saving, snap.mock_box_open, window, cx);
+	let actions = action_row(model, detail, past, snap.saving, snap.mock_box_open, cx);
 
 	let path_spec = PathSpec {
 		frame: &model.frame,
@@ -293,6 +295,17 @@ fn countdown_tile(detail: &DeadlineDetailData, now_ms: i64, past: bool, cx: &App
 }
 
 /// Thin horizontal readiness bar + `N% ready` on the same row (or homework problem blocks).
+/// Said where the readiness row goes when the space's progress could not be read.
+fn progress_failed(model: &DeadlineDetailModel, cx: &App) -> AnyElement {
+	let p = model.page.clone();
+	v_flex()
+		.w_full()
+		.gap(px(12.))
+		.child(Words::new("Couldn't read your progress for this deadline.", Role::Body, cx.look().tokens.text.two).named(DETAIL_PAGE, "progress-failed").wraps())
+		.child(h_flex().child(keys::plain(DETAIL_PAGE, "retry-progress", "Try again", cx).on_click(move |_, _, cx| p.update(cx, DeadlineDetailPage::reload))))
+		.into_any_element()
+}
+
 fn readiness_row(detail: &DeadlineDetailData, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let progress = &detail.progress;
 	let words = progress_words(progress);
@@ -355,7 +368,6 @@ fn action_row(
 	past: bool,
 	saving: bool,
 	mute_primary: bool,
-	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
 	let tokens = &cx.look().tokens;
@@ -375,26 +387,27 @@ fn action_row(
 	}
 
 	let mut left: Vec<AnyElement> = Vec::new();
-	if !detail.deadline.done && (is_hw || !past) {
+	let (done, studies) = (detail.deadline.done, can_study(detail.deadline.done, past));
+	if can_work_on(is_hw, done) || studies {
 		let f_study = model.frame.clone();
 		let (sp_study, dl_study) = (detail.space_id.clone(), detail.deadline.id.clone());
 		if is_hw {
 			let f_work = model.frame.clone();
 			let (sp_work, dl_work) = (detail.space_id.clone(), detail.deadline.id.clone());
 			let work_btn = if mute_primary {
-				keys::big(KeyKind::Tile, DETAIL_PAGE, "work", "Work on it", cx)
+				keys::big(KeyKind::Tile, DETAIL_PAGE, "work", IdeaPick::WorkOnIt.words(), cx)
 			} else {
-				keys::big_main(DETAIL_PAGE, "work", "Work on it", cx)
+				keys::big_main(DETAIL_PAGE, "work", IdeaPick::WorkOnIt.words(), cx)
 			}
 			.on_click(move |_, _, cx| f_work.update(cx, |f, cx| f.start_deadline_lesson(sp_work.clone(), dl_work.clone(), true, cx)));
 			left.push(work_btn.into_any_element());
-			if !past {
-				let study_btn = keys::big(KeyKind::Tile, DETAIL_PAGE, "study", "Study", cx)
+			if studies {
+				let study_btn = keys::big(KeyKind::Tile, DETAIL_PAGE, "study", IdeaPick::Study.words(), cx)
 					.on_click(move |_, _, cx| f_study.update(cx, |f, cx| f.start_deadline_lesson(sp_study.clone(), dl_study.clone(), false, cx)));
 				left.push(study_btn.into_any_element());
 			}
 		} else {
-			let label = if detail.progress.continue_study.is_some() { "Continue" } else { "Study" };
+			let label = if detail.progress.continue_study.is_some() { "Continue" } else { IdeaPick::Study.words() };
 			let study_btn = if mute_primary {
 				keys::big(KeyKind::Tile, DETAIL_PAGE, "study", label, cx)
 			} else {
@@ -405,23 +418,25 @@ fn action_row(
 		}
 	}
 
-	if kind_takes_mocks(&detail.deadline.kind) {
-		if let Some(m) = open_mock(&detail.mocks) {
-			let btn = Key::new(ctl(DETAIL_PAGE, "mock-continue"), KeyKind::Tile)
-				.h(px(48.))
-				.px(px(18.))
-				.child(Words::new(open_mock_label(m), Role::Key, tokens.text.one).named(DETAIL_PAGE, "mock-continue"))
-				.on_click(go_to(&model.frame, Place::Mock { space: detail.space_id.clone(), mock: m.id.clone() }, window));
-			left.push(btn.into_any_element());
-		} else if !detail.deadline.done && can_write_mock(!detail.progress.topics.is_empty(), detail.about.is_some()) {
-			let p = model.page.clone();
-			let btn = Key::new(ctl(DETAIL_PAGE, "mock-take"), KeyKind::Tile)
-				.h(px(48.))
-				.px(px(18.))
-				.child(Words::new("Take a mock", Role::Key, tokens.text.one).named(DETAIL_PAGE, "mock-take"))
-				.on_click(move |_, _, cx| p.update(cx, DeadlineDetailPage::toggle_mock_box));
-			left.push(btn.into_any_element());
-		}
+	if detail.progress.can_take_mock {
+		// The key takes the mock as an Ideas row does: the unfinished one, else the mock's choices,
+		// which a second press closes.
+		let open = open_mock(&detail.mocks);
+		let (thing, label) = open.map_or(("mock-take", SharedString::from("Take a mock")), |m| ("mock-continue", SharedString::from(open_mock_label(m))));
+		let open = open.map(|m| m.id.clone());
+		let (f_mock, p_mock, sp_mock, dl_mock) = (model.frame.clone(), model.page.clone(), detail.space_id.clone(), detail.deadline.id.clone());
+		let btn = Key::new(ctl(DETAIL_PAGE, thing), KeyKind::Tile)
+			.h(px(48.))
+			.px(px(18.))
+			.child(Words::new(label, Role::Key, tokens.text.one).named(DETAIL_PAGE, thing))
+			.on_click(move |_, _, cx| {
+				if open.is_none() && p_mock.read(cx).mock_box_open {
+					p_mock.update(cx, DeadlineDetailPage::close_mock_box);
+				} else {
+					f_mock.update(cx, |f, cx| f.take_deadline_mock(sp_mock.clone(), dl_mock.clone(), Some(open.clone()), cx));
+				}
+			});
+		left.push(btn.into_any_element());
 	}
 
 	h_flex()

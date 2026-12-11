@@ -76,6 +76,11 @@ impl<T: Clone> WordsChange<T> {
 		(self.start, self.way, self.reduced) = (now, way, reduced);
 	}
 
+	/// The words shown, or on their way in.
+	pub(crate) fn words(&self) -> &T {
+		&self.to
+	}
+
 	/// The same words, newer (a reread of the same space): no change starts.
 	pub(crate) fn renew(&mut self, to: T) {
 		self.to = to;

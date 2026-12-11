@@ -23,7 +23,8 @@ To add a row:
 | Home | Home | `ctl:nav:home` | `reach.rs` | learner |  |
 | Featured next deadline and later deadlines | Home | `ctl:home:featured-deadline` | `screens_one_window.rs` | learner |  |
 | Unified Home and Space chat composer ("Ask anything", one Send key, opens in place on `Place::SavedLesson`; a chat started on Home has no space, one started on a Space is in that space) | Home; Space | `ctl:study:ask` | `screens_one_window.rs` | learner | `new-session` |
-| Start a guided study plan from any chat ("Teach me this" in Ideas or typing a topic in "Ask anything", before the first space too) | Home; Space; Lesson | `ctl:study:ask` | `screens_study.rs` | learner |  |
+| Start a guided study plan from any chat (typing a topic in "Ask anything", before the first space too, or "Teach me" in a chat's Ideas) | Home; Space; Lesson | `ctl:study:ask` | `screens_study.rs` | learner |  |
+| Ideas: what the teacher can do with one named thing (the open problem, the plan's current step, the chat, one of the nearest deadlines, the open file, or the space), at most six rows under the thing's name, only those the chat's teacher has the tools for, whose name row switches the thing in place; a press does it at once with nothing posted on the learner's side, and Try again sends a pick that did not go through, a row ending in "…" puts the start of the sentence in the box or opens a dialog ("Take a mock…" opens the mock's own), and "Find in my files…" asks the teacher to look until search finds words in files | Space; Lesson | `ctl:lesson:ideas` | `lesson_keys.rs` | learner |  |
 | Add a space | Top bar, plus list; a new learner's Home | `ctl:nav:add-space` | `screens_space_dialogs.rs` | learner | `create_space` |
 | Switch between spaces | Top bar | `ctl:nav:space-<id>` | `reach.rs` | learner |  |
 | Days left to a space's nearest deadline, on its tab ("today", "tomorrow", "3 days"; the open tab leaves them out while its page says that deadline in large words, and its name for screen readers still says them) | Top bar | `ctl:nav:space-<id>` | `screens_tab_row.rs` | learner |  |
@@ -35,7 +36,7 @@ To add a row:
 | Reopen a closed space | Top bar, plus list | `ctl:menu:reopen-<id>` | `screens_space_dialogs.rs` | learner | `update_space` |
 | Delete a space | Space tab menu | `ctl:menu:delete-space` | `screens_popups.rs` | learner |  |
 | A space's page (its nearest deadline and its day in large words on the left, ending in an arrow tile that opens it, how ready you are and the teacher's note on one line, a longer note unfolding in place from a chevron tile at the line's end, then up to three more deadlines and "N more"; on the right one panel with the lesson to go on with, the Ask box and Chats and files; one column under 1200 points; a space with no deadline shows its name and the teacher's note or else when it was last worked in, in a lesson or a chat, and an empty space asks what you are working toward) | Space | `ctl:nav:space-<id>` | `screens_one_window.rs` | learner | `SpacePage::Progress` |
-| Take a mock for a whole space | A space's chat, Made | `ctl:progress:take-mock` | `screens_one_window.rs` | learner |  |
+| Take a mock for a whole space | A space's page or chat, Ideas on the space, Take a mock… | `ctl:progress:ideas` | `screens_ideas.rs` | learner |  |
 | Open a deadline from the space's page (the nearest one by its words or its arrow tile, a later one, or the "N more" tile to show the rest) | Space | `ctl:progress:nearest` | `space_page_looks.rs` | learner |  |
 | Start an empty space with Add a deadline or Add files | Space | `ctl:progress:add-files` | `progress_keys.rs` | learner |  |
 | Chats and files sheet (rises over the space's page with Back, its name and Find across its top, its keys a key high and Add files a word tile; it ends above the corner cards; Esc or a press outside closes it; the bar's left key and ⌘B open it too) | Space | `ctl:progress:chats-and-files` | `progress_keys.rs` | learner |  |
@@ -81,7 +82,7 @@ To add a row:
 | Homework problems | Deadline, a lesson | `ctl:deadline:work` | `screens_deadlines.rs` | learner |  |
 | Study guide for an interview | Deadline | `ctl:deadline:ask-guide` |  | teacher |  |
 | What it's like file | Deadline | none: drawn only after the teacher linked the file |  | teacher |  |
-| Mock exams (for a deadline or a whole space) | Deadline; Space Made; a mock | `ctl:deadline:mock-take` | `screens_deadlines.rs` | learner | `Place::Mock` |
+| Mock exams (for a deadline or a whole space) | Deadline; Ideas on a space; a mock | `ctl:deadline:mock-take` | `screens_deadlines.rs` | learner | `Place::Mock` |
 | Write to the teacher in a lesson, in the writing row at the lesson sheet's foot: a question, or while it writes, what to focus on, with Stop at the row's end | Lesson | `ctl:lesson:writing` | `lesson_keys.rs` | learner |  |
 | A lesson's model and effort, in the writing row | Lesson | `ctl:lesson:model` | `lesson_keys.rs` | learner |  |
 | The desk: while the teacher works on a reply, in the lesson text with no box, one sentence on what it does, its steps (its own web searches and file reads too) and the page of the file it reads as a sheet of paper, with no paper of its own while the open problem's sheet is on the page; its steps stay until the reply is finished, and in a wide window the page lies under the words at the left while the steps rest on the writing row at the right | Lesson | `reg:lesson:desk-paper` | `screens_live_lesson.rs` | learner |  |
@@ -111,7 +112,7 @@ To add a row:
 | Follow: while the teacher's sheet is closed, Follow's slip at the page's foot saying what the teacher does and listing its steps (whether Follow is on or off), with inline Follow, Back, Stop and Read controls, full-border highlights cleared on click/focus, grouped multi-deadline visits, pressable recent rows in the teacher's sheet, and Follow holding automatic moves on lessons and mocks | Teacher's sheet; the slip on every page but a lesson and a mock | `ctl:teacher:follow` | `screens_teacher.rs` | learner | `open_page` |
 | Saved rules | Settings, Teaching | `ctl:settings-teaching:area-<id>` | `screens_settings_agent.rs` | learner | `save_rule` |
 | Delete a remembered note | Settings, Teaching | `ctl:settings-teaching:area-remembered` | `screens_settings_agent.rs` | learner | `forget` |
-| Notes in Obsidian or a notes folder | Settings, General; Progress; lesson end; Graph | `ctl:settings:vault-other` | `screens_settings.rs` | teacher | `write_vault_note`, `search_vault` |
+| Notes in Obsidian or a notes folder: in every chat once a folder is picked, and in a lesson begun while one is; in a chat, the teacher writes one only when the learner asks or presses Note this | Settings, General; Progress; lesson end; Graph; Ideas | `ctl:settings:vault-other` | `screens_settings.rs` | teacher | `write_vault_note`, `search_vault` |
 | Add a remembered note | Settings, Teaching | none: only the teacher adds one; you can only delete | `screens_settings_agent.rs` | teacher | `remember` |
 | Settings | Menu | `ctl:menu:settings` | `reach.rs` | learner | `Place::Settings`, `open-settings` |
 | Pick the teacher's agent, and see whether it can teach | Settings, Teacher; onboarding | `reg:agent:card` | `screens_settings_agent.rs` | learner |  |

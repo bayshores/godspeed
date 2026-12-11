@@ -6,6 +6,7 @@ use gs_json::{Json, Obj, json};
 
 use crate::messages::role::Role;
 use crate::messages::tool_calls;
+use super::scans::is_passed_over_pick;
 use super::side_questions::{SIDE_PENDING_TEXT, side_answer_lead, side_held_questions};
 use crate::messages::compaction_marks::{active_compaction_of, is_spent_summary, kept_index_for};
 use crate::messages::lesson_markers::is_ui_only;
@@ -31,7 +32,7 @@ fn user_message(content: Json, source: &Json) -> Json {
 ///
 /// - User, assistant and tool result messages pass through as they are, minus our `id` and `side`.
 /// - Markers become user messages carrying their text; plan blocks and problem dismissals are
-///   view-only and dropped.
+///   view-only and dropped, as is a pick from Ideas the learner went past before it ran.
 /// - A compaction marker that names its first kept message replaces everything before it.
 /// - A question a side question was asked around gets a pending result at its call, and the
 ///   learner's later answer arrives where it happened, as their message.
@@ -68,7 +69,7 @@ pub fn to_llm_messages(messages: &[Json]) -> Vec<Json> {
 				if is_ui_only(custom_type) {
 					continue;
 				}
-				if is_spent_summary(m, active, has_head) {
+				if is_spent_summary(m, active, has_head) || is_passed_over_pick(messages, i) {
 					continue;
 				}
 				let files = m["attachments"].items().iter().cloned();
@@ -140,6 +141,18 @@ mod tests {
 				json!({ "role": "user", "content": [{ "type": "text", "text": "t" }, { "type": "image" }], "timestamp": 3 }),
 			]
 		);
+	}
+
+	#[test]
+	fn a_pick_from_ideas_the_learner_went_past_before_it_ran_is_not_in_the_models_view() {
+		let pick = json!({ "id": "i1", "role": "custom", "customType": "idea", "content": "[IDEA] Quiz me", "display": true, "timestamp": 1 });
+		let typed = json!({ "id": "u1", "role": "user", "content": "Explain priors instead", "timestamp": 2 });
+		let reply = json!({ "id": "a1", "role": "assistant", "content": [{ "type": "text", "text": "Priors first." }], "timestamp": 3 });
+		assert_eq!(to_llm_messages(std::slice::from_ref(&pick)), vec![json!({ "role": "user", "content": [{ "type": "text", "text": "[IDEA] Quiz me" }], "timestamp": 1 })]);
+		let went_past = to_llm_messages(&[pick.clone(), typed.clone()]);
+		assert_eq!(went_past, vec![json!({ "role": "user", "content": "Explain priors instead", "timestamp": 2 })], "a pick the learner went past reached the model");
+		let carried_out = to_llm_messages(&[pick, reply, typed]);
+		assert_eq!(carried_out.len(), 3, "a pick the teacher answered stays in the model's view: {carried_out:?}");
 	}
 
 	#[test]

@@ -5,14 +5,16 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui_kit::component::input::{InputState, TextareaState};
-use gpui_kit::{App, Entity, Pixels, ScrollHandle, SharedString};
+use gpui_kit::{App, Entity, Pixels, ScrollHandle, SharedString, WeakEntity};
 use gs_services::app::agent_models::Model;
 
 use super::plan::{PlanAt, ProblemsAt};
 use super::turn::TurnParts;
+use crate::derive::ideas::{ChatFact, IdeaFacts};
+use crate::frame::Frame;
 use crate::motion::moment::Moment;
 use crate::pages::lesson::{Block, LessonModel, LessonPage, Waits, Work};
-use crate::pages::lesson_state::BoxView;
+use crate::derive::lesson_box::BoxView;
 use crate::records::lesson_sheets::{EndNotesData, OpenProblem, ProblemListItem};
 use crate::writing::WritingBox;
 
@@ -54,12 +56,17 @@ pub(crate) struct LessonSeen {
 	pub(crate) chat_effort: Option<SharedString>,
 	pub(crate) title: SharedString,
 	pub(crate) renaming: Option<(Entity<InputState>, Option<SharedString>)>,
+	/// What Ideas aims at beside the chat, and the chat itself.
+	pub(crate) ideas: Rc<IdeaFacts>,
+	pub(crate) chat: ChatFact,
+	pub(crate) frame: WeakEntity<Frame>,
 }
 
 impl LessonSeen {
 	pub(crate) fn of(model: &LessonModel, cx: &App) -> Self {
 		let page = model.page.read(cx);
 		let has_checkpoint = page.blocks.iter().any(|block| matches!(block, Block::Checkpoint { .. }));
+		let chat = page.chat_fact();
 		Self {
 			blocks: Rc::clone(&page.blocks),
 			waits: page.waits.clone(),
@@ -74,7 +81,7 @@ impl LessonSeen {
 			plan_lit: page.lit,
 			has_checkpoint,
 			problem_list: page.has_problem_list().then(|| page.homework.problem_list.clone()),
-			failure: page.failure.clone(),
+			failure: page.failure.as_ref().map(|failed| failed.line.clone()),
 			printed: page.printed,
 			open_problem: page.homework.open_problem.clone(),
 			problem_folded: page.homework.is_problem_folded(),
@@ -95,6 +102,9 @@ impl LessonSeen {
 			chat_effort: page.chat_effort.clone(),
 			title: page.title().clone(),
 			renaming: page.panels.rename.as_ref().map(|r| (r.field.clone(), r.error.clone())),
+			ideas: model.ideas.clone(),
+			chat,
+			frame: model.frame.downgrade(),
 		}
 	}
 
@@ -127,6 +137,8 @@ impl LessonSeen {
 			models: &self.models,
 			current_model: self.chat_model.as_deref(),
 			current_effort: self.chat_effort.as_deref(),
+			ideas: (&self.ideas, &self.chat),
+			frame: &self.frame,
 		}
 	}
 }

@@ -113,6 +113,9 @@ pub(crate) struct DeadlineDetailData {
 	pub(crate) about: Option<DeadlineAboutData>,
 	pub(crate) request: DeadlineRequestView,
 	pub(crate) mocks: Vec<MockSummaryRecord>,
+	/// The space's progress could not be read: the page says so where it would show, and offers
+	/// no mock, which the progress decides.
+	pub(crate) progress_failed: bool,
 }
 
 /// Error returned when a deadline write fails, preserving `code` for `deadline_not_found`.
@@ -215,21 +218,28 @@ pub(crate) fn read_deadline_detail(app: &Arc<gs_services::App>, deadline_id: &st
 	let all_deadlines = record["deadlines"].items().iter().map(parse_space_deadline).collect();
 	let files = record["files"].items().iter().map(parse_space_file).collect();
 
-	let payload = match progress_for(app, Some(space_id.as_str()), None) {
-		Ok(value) => value,
+	let (payload, progress_failed) = match progress_for(app, Some(space_id.as_str()), None) {
+		Ok(value) => (value, false),
 		Err(err) => {
 			eprintln!("[deadlines] couldn't read space progress for {space_id}: {err}");
-			None
+			(None, true)
 		}
 	};
 	let today = payload.as_ref().and_then(|p| p["today"].as_str()).map(str::to_owned).unwrap_or_else(|| local_day(clock::now_ms()));
 	let space_progress = payload.as_ref().map(SpaceProgress::from_payload).unwrap_or_default();
+	let about = deadline_about(app, &space_id, deadline_id).map(|a| DeadlineAboutData {
+		file_id: a["fileId"].shared(),
+		name: a["name"].shared(),
+		text: a["text"].str_or_empty().to_owned(),
+	});
 	let progress = space_progress.deadlines.into_iter().find(|d| d.id.as_ref() == deadline_id).unwrap_or_else(|| DeadlineProgress {
 		id: deadline.id.clone(),
 		date: deadline.date.clone(),
 		days_until: gs_core::study::progress::days_between(&today, &deadline.date),
 		done: deadline.done,
 		has_files: !deadline.file_ids.is_empty(),
+		// Without the space's progress, which decides it, no mock is offered.
+		can_take_mock: false,
 		topics: Vec::new(),
 		ready: None,
 		problems: (!deadline.problems.is_empty()).then(|| super::progress::Count {
@@ -248,11 +258,6 @@ pub(crate) fn read_deadline_detail(app: &Arc<gs_services::App>, deadline_id: &st
 	let (coverage, _) = payload.as_ref().map(parse_progress_files).unwrap_or_default();
 	let lessons = space_progress.lessons.into_iter().filter(|l| l.deadline_id.as_deref() == Some(deadline_id)).collect();
 
-	let about = deadline_about(app, &space_id, deadline_id).map(|a| DeadlineAboutData {
-		file_id: a["fileId"].shared(),
-		name: a["name"].shared(),
-		text: a["text"].str_or_empty().to_owned(),
-	});
 	let request = parse_request_view(&deadline_request_view(app, &space_id, deadline_id));
 	let mocks = match list_mocks(app, &space_id, Some(deadline_id)) {
 		Ok(list) => list.iter().map(parse_mock_summary).collect(),
@@ -276,6 +281,7 @@ pub(crate) fn read_deadline_detail(app: &Arc<gs_services::App>, deadline_id: &st
 		about,
 		request,
 		mocks,
+		progress_failed,
 	}))
 }
 
@@ -326,12 +332,17 @@ pub(crate) fn create_space_mock_now(app: &Arc<gs_services::App>, space_id: &str,
 	create_mock(app, space_id, None, &q, m.as_ref()).map_err(stop_text)
 }
 
-/// Returns the newest unfinished space-level mock id (with no deadline), if any.
-pub(crate) fn open_space_mock_id(app: &Arc<gs_services::App>, space_id: &str) -> Option<String> {
-	let list = list_mocks(app, space_id, None).ok()?;
-	list.into_iter()
-		.find(|m| m["deadlineId"].is_null() && m["state"].as_str() != Some("graded"))
-		.and_then(|m| m["id"].as_str().map(str::to_owned))
+/// Finds the first unfinished mock (one that isn't Graded yet).
+pub(crate) fn open_mock(mocks: &[MockSummaryRecord]) -> Option<&MockSummaryRecord> {
+	mocks.iter().find(|m| m.state != MockState::Graded)
+}
+
+/// The id of the unfinished mock of `deadline` (`open_mock`), or with None of the whole space (a
+/// mock with no deadline), if any.
+pub(crate) fn open_mock_id(app: &Arc<gs_services::App>, space_id: &str, deadline: Option<&str>) -> Result<Option<String>, String> {
+	let list = list_mocks(app, space_id, deadline).map_err(stop_text)?;
+	let mocks: Vec<MockSummaryRecord> = list.iter().map(parse_mock_summary).filter(|m| deadline.is_some() || m.deadline_id.is_empty()).collect();
+	Ok(open_mock(&mocks).map(|m| m.id.to_string()))
 }
 
 /// Removes one mock exam from `space_id`.

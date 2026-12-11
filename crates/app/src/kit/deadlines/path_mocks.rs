@@ -20,9 +20,8 @@ use gs_core::study::progress::{TopicStatus, topic_status};
 use gs_json::Json;
 
 use super::material::DeadlineMaterial;
-use super::model::{
-	DETAIL_PAGE, MINUTES_RANGE, QUESTIONS_RANGE, StepRange, kind_takes_mocks, mock_day_label, mock_row_line, open_mock,
-};
+use super::model::{DETAIL_PAGE, MINUTES_RANGE, QUESTIONS_RANGE, StepRange, mock_day_label, mock_row_line};
+use crate::derive::deadline_keys::kind_takes_mocks;
 use crate::derive::progress::right_words;
 use crate::frame::{Frame, go_to};
 use crate::kit::choice::{ChoiceOption, segmented};
@@ -36,7 +35,7 @@ use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::pages::Place;
 use crate::pages::deadline_detail::DeadlineDetailPage;
-use crate::records::deadlines_page::{MockSummaryRecord, SpaceDeadlineRecord, TopicTallyRecord};
+use crate::records::deadlines_page::{MockSummaryRecord, SpaceDeadlineRecord, TopicTallyRecord, open_mock};
 use crate::records::progress::DeadlineProgress;
 
 /// Rendering inputs for `what_to_study_section` and `mocks_panel`.

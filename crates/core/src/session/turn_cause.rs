@@ -3,6 +3,7 @@
 
 use gs_json::Json;
 
+use crate::contracts::ideas::IdeaPick;
 use crate::messages::input_events::{ChatInput, TurnInput};
 use crate::messages::native_messages::active_problem_of;
 use crate::messages::role::{Role, is_custom};
@@ -85,10 +86,22 @@ pub fn turn_cause(input: &TurnInput, messages: &[Json]) -> TurnCause {
 		},
 		// The ways a line goes under a waiting question: a side question, or about the opener or a question from earlier.
 		TurnInput::Chat(ChatInput::Side { text, .. } | ChatInput::Text { text, about: Some(_), .. }) => help_or_message(text),
-		TurnInput::Chat(ChatInput::Text { .. }) => TurnCause::Message,
+		TurnInput::Chat(ChatInput::Text { .. } | ChatInput::Idea { .. }) => TurnCause::Message,
 		TurnInput::Chat(ChatInput::Answer { .. } | ChatInput::OpenerAnswer { .. }) => TurnCause::Answer,
 		TurnInput::Chat(ChatInput::Next) => TurnCause::Next,
 		TurnInput::Chat(ChatInput::Open { .. }) => TurnCause::OpenProblem,
+	}
+}
+
+/// Whether the learner started the turn with `input` by asking: a line they typed, or Note this.
+/// Only then does a note the teacher marks `asked` count. A key's fixed line, another pick, an
+/// answer, a go-ahead, Try again and a job's result are not asks.
+pub fn learner_asks(input: &TurnInput) -> bool {
+	match input {
+		TurnInput::Chat(ChatInput::Text { text, .. } | ChatInput::Side { text, .. }) => ![HINT_LINE, SIMPLER_LINE, DONT_KNOW].contains(&text.as_str()),
+		TurnInput::Chat(ChatInput::Idea { pick, .. }) => *pick == IdeaPick::NoteThis,
+		TurnInput::Chat(_) => false,
+		TurnInput::Steers(steers) => steers.iter().any(|s| Role::User.is(s)),
 	}
 }
 
@@ -106,6 +119,7 @@ mod tests {
 	use gs_json::json;
 
 	use super::*;
+	use crate::contracts::ideas::IdeaOn;
 	use crate::messages::input_events::About;
 
 	fn taught() -> Vec<Json> {
@@ -167,5 +181,20 @@ mod tests {
 		posed.push(json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "c1", "name": "conclude", "arguments": { "outcome": "solved" } }], "timestamp": 4 }));
 		posed.push(json!({ "role": "toolResult", "toolCallId": "c1", "toolName": "conclude", "content": [], "isError": false, "timestamp": 4 }));
 		assert_eq!(turn_cause(&text("Next?"), &posed), TurnCause::Message, "concluded");
+	}
+
+	#[test]
+	fn only_a_typed_line_or_note_this_is_the_learner_asking() {
+		let idea = |pick| TurnInput::Chat(ChatInput::Idea { pick, on: IdeaOn::Chat("Sets".to_owned()) });
+		assert!(learner_asks(&text("Note how sets work")), "a typed line");
+		assert!(learner_asks(&TurnInput::Chat(ChatInput::Side { text: "Note this one".to_owned(), attachments: None })), "a line typed under a question");
+		assert!(learner_asks(&TurnInput::Steers(vec![json!({ "id": "s1", "role": "user", "content": "Note it" })])), "a line typed while the teacher wrote");
+		assert!(learner_asks(&idea(IdeaPick::NoteThis)), "Note this");
+		assert!(!learner_asks(&idea(IdeaPick::QuizMe)), "another pick");
+		assert!(!learner_asks(&text(HINT_LINE)) && !learner_asks(&text(DONT_KNOW)), "a key's line");
+		assert!(!learner_asks(&TurnInput::Chat(ChatInput::Next)), "Keep going");
+		assert!(!learner_asks(&TurnInput::Chat(ChatInput::Continue)), "Try again");
+		assert!(!learner_asks(&TurnInput::Chat(ChatInput::Answer { tool_call_id: "q1".to_owned(), answer: json!({}), attachments: None })), "an answer");
+		assert!(!learner_asks(&TurnInput::Steers(vec![json!({ "id": "steer_job_1", "role": "custom", "customType": "subagent-steer" })])), "a job's result");
 	}
 }

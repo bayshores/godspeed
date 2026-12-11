@@ -1,14 +1,18 @@
 //! Inputs for the lesson foot composer (`TurnParts`) and the settled typed-answer plate shared by
 //! the in-stream check card after submission.
 
+use std::rc::Rc;
+
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Pixels, SharedString, TestSupportExt as _, px};
+use gpui_kit::{AnyElement, App, Entity, Pixels, SharedString, TestSupportExt as _, WeakEntity, px};
 use gs_core::session::turn_cause::DONT_KNOW;
 use gs_services::app::agent_models::Model;
 
 use super::record::drawn;
+use crate::derive::ideas::{ChatFact, IdeaFacts};
 use crate::derive::lesson::Verdict;
+use crate::frame::Frame;
 use crate::kit::pixel;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::reg;
@@ -16,7 +20,7 @@ use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::motion::moment::Moment;
 use crate::pages::lesson::{Answer, LessonPage, Waits};
-use crate::pages::lesson_state::BoxView;
+use crate::derive::lesson_box::BoxView;
 use crate::writing::{TypedMath, WritingBox};
 
 /// What the lesson foot composer is drawn from.
@@ -39,6 +43,9 @@ pub(crate) struct TurnParts<'a> {
 	pub(crate) models: &'a [Model],
 	pub(crate) current_model: Option<&'a str>,
 	pub(crate) current_effort: Option<&'a str>,
+	/// What Ideas aims at beside the chat, and the chat itself.
+	pub(crate) ideas: (&'a Rc<IdeaFacts>, &'a ChatFact),
+	pub(crate) frame: &'a WeakEntity<Frame>,
 }
 
 /// A typed answer as it was sent, drawn on a notched well, with the verdict beside it once given

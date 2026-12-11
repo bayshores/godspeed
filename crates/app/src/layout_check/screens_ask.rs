@@ -24,10 +24,10 @@ use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
 use crate::look::compose::Width;
-use crate::pages::Place;
+use crate::pages::{Place, SpacePage};
 use crate::pages::ask::AskFixture;
 use crate::pages::lesson::Waits;
-use crate::pages::lesson_state::BoxAction;
+use crate::derive::lesson_box::BoxAction;
 use crate::records::lesson::{BackgroundJob, LessonRecord, LiveWork, WorkStep, read_lesson};
 
 fn sample_models() -> Vec<Model> {
@@ -106,7 +106,7 @@ fn a_failed_turn_shows_in_the_error_well_at_all_four_widths() {
 		let (mut cx, window, frame) = open_plain_chat(width, record);
 		cx.update(|cx| {
 			let lesson = frame.read(cx).lesson().clone();
-			lesson.update(cx, |page, cx| page.set_fixture_failure(Some("model error".into()), cx));
+			lesson.update(cx, |page, cx| page.set_fixture_failure(Some(crate::pages::lesson_turns::Failed::line("model error")), cx));
 		});
 		settle(&mut cx, window);
 		let mut breaches = check_frame_rules(&mut cx, window, class);
@@ -351,7 +351,7 @@ pub(super) fn ask_screens_and_interactions_pass_at_all_four_widths() {
 	let (mut cx, window, _) = open_home_with_fixture(1440., AskFixture { models: sample_models(), health: unhealthy_setup() });
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("study:setup-foot")).is_some()).unwrap(), "setup card missing on Home when agent is unhealthy");
 
-	// 3. Interactive checks: Model/Effort menu, typing + clicking Ask, and starter send_line navigation.
+	// 3. Interactive checks: Model/Effort menu, typing + clicking Ask, and a pick from Ideas.
 	check_composer_interactions();
 }
 
@@ -370,16 +370,17 @@ fn check_composer_interactions() {
 	click_and_settle(&mut cx, window, ctl("study", "ask"));
 	assert!(matches!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson(_)), "Ask button should navigate cleanly to Place::SavedLesson");
 
-	// Sending a starter line via `send_line` defers navigation cleanly to Place::SavedLesson.
+	// A pick from Ideas on a space starts a new chat and defers navigation cleanly to Place::SavedLesson.
 	let now = clock::now_ms();
-	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Home);
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Space { id: lesson_fixture::SPACE.into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
 	cx.update(|cx| {
 		let ask = frame.read(cx).ask_page().clone();
-		ask.update(cx, |page, cx| page.send_line("What should I study?".into(), cx));
+		let on = gs_core::contracts::ideas::IdeaOn::Space("Probability".into());
+		ask.update(cx, |page, cx| page.send_idea(gs_core::contracts::ideas::IdeaPick::QuizMe, on, "Quiz me on Probability".into(), cx));
 	});
 	settle(&mut cx, window);
-	assert!(matches!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson(_)), "send_line should navigate cleanly to Place::SavedLesson");
+	assert!(matches!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson(_)), "a pick from Ideas should navigate cleanly to Place::SavedLesson");
 
 	// Sending a message in a plain chat with an ignorable quiz clears `waits` immediately;
 	// in a running plan, sending a message keeps the waiting question card active as a side question.

@@ -13,7 +13,7 @@ use crate::kit::reg;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::pages::lesson::LessonPage;
-use crate::pages::lesson_state::BrightKey;
+use crate::derive::lesson_box::BrightKey;
 
 /// Draws an in-stream checkpoint card with ONE `Continue` key.
 pub(crate) fn checkpoint_card(

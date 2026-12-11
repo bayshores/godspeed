@@ -8,6 +8,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, ElementId, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::Frame;
+use crate::derive::ideas::{FileFact, IdeaFacts};
 use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY};
 use crate::derive::plan_map::plan_branches;
 use crate::kit::one_window::right_plan::{RightHomeworkItem, RightPlanData, RightPlanStep};
@@ -82,8 +83,12 @@ impl Frame {
 			let dock_width = self.view_state.state().pane_width(DOCK_WIDTH_KEY, DOCK_MIN_W, 1200.);
 			let dock_key = dock_width.map(|w| w.round() as i32);
 			let frame_ref = frame.clone();
-			self.models.lesson.of((space_teacher, fv.models, changes.lesson, space.clone(), dock_key), || {
-				LessonModel::new(feed.data(), space.as_ref(), frame_ref, lesson, dock_width)
+			let file_id = space.as_ref().and_then(|space| Some(self.view_state.state().open_right_file(space)?.file_id.clone()));
+			let ideas_key = (fv.deadlines, fv.progress, file_id.clone());
+			self.models.lesson.of((space_teacher, fv.models, changes.lesson, space.clone(), dock_key, ideas_key), || {
+				let file = space.as_ref().zip(file_id).map(|(space, id)| FileFact { name: feed.data().space_file_name(space, &id), id });
+				let ideas = IdeaFacts::of_space(feed.data(), space.as_ref(), file);
+				LessonModel::new(feed.data(), space.as_ref(), frame_ref, lesson, dock_width, ideas)
 			})
 		};
 
@@ -501,6 +506,7 @@ mod tests {
 			deadline_id: None,
 			kind: ChatKind::Chat,
 			plan_running,
+			must_answer_first: false,
 			plan,
 			items: vec![
 				RecordItem::Learner("Walk me through Bayes rule.".into(), Vec::new()),

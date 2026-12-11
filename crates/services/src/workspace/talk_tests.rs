@@ -8,7 +8,7 @@ use gs_engine::turn::tool::Tool;
 use gs_json::{Json, json, stringify};
 use gs_runtime::fake::FakeStep;
 
-use super::{all_sessions, chat_effort_view, chat_model_view, set_chat_effort, set_chat_model, workspace_fn_tools};
+use super::{Notes, all_sessions, chat_effort_view, chat_model_view, set_chat_effort, set_chat_model, workspace_fn_tools};
 use crate::app::agent_folder::{agent_folder, agent_folder_view, set_agent_efforts, set_agent_models};
 use crate::app::test_support::{scratch_dir, test_app};
 use crate::turns::chat_handler::handle_chat_input;
@@ -372,10 +372,13 @@ async fn all_sessions_lists_lessons_and_legacy_talk_chats_newest_first() {
 fn workspace_tool_descriptions_and_schemas_carry_no_stale_or_tool_first_phrases() {
 	let root = scratch_dir("workspace-tools-words-first");
 	let app = test_app(&root);
-	let chat_id = app.stores.chats.create_chat("Check", Some("study"), None, None, &[]).unwrap()["id"].str_or_empty().to_owned();
-	let mut effective = app.stores.settings.effective_settings().unwrap();
-	effective.as_obj_mut().unwrap().insert("vault", json!({ "path": root.join("vault").to_string_lossy().into_owned() }));
-	let tools = workspace_fn_tools(&app, FolderAgent::Claude, &chat_id, &effective);
+	// In a space and with notes, so the chat has every tool.
+	let space_id = app.stores.spaces.create_space(&json!({ "name": "Check" })).unwrap()["id"].str_or_empty().to_owned();
+	let chat_id = app.stores.chats.create_chat("Check", Some("study"), Some(&space_id), None, &[]).unwrap()["id"].str_or_empty().to_owned();
+	let effective = app.stores.settings.effective_settings().unwrap();
+	std::fs::create_dir_all(root.join("vault")).unwrap();
+	crate::vault::change_vault(&app, &json!({ "path": root.join("vault").to_string_lossy() })).unwrap();
+	let tools = workspace_fn_tools(&app, FolderAgent::Claude, &chat_id, &effective, Notes::On);
 	assert_eq!(tools.len(), 25, "inspect every workspace tool including vault and graph");
 	const BANNED: [&str; 7] = [
 		"where you left off",

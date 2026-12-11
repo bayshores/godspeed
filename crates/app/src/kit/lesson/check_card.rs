@@ -29,7 +29,7 @@ use crate::look::ActiveLook as _;
 use crate::look::compose::is_short;
 use crate::motion::{self, Travel};
 use crate::pages::lesson::{Asking, LessonPage};
-use crate::pages::lesson_state::{BoxView, BrightKey};
+use crate::derive::lesson_box::{BoxView, BrightKey};
 use crate::reading::math_line;
 
 const CARD_PAD: f32 = 20.;

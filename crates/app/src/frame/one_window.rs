@@ -76,14 +76,7 @@ impl Frame {
 
 	/// Resolves a space file's display name from `Feed`, falling back to `file_id`.
 	pub(super) fn space_file_name(&self, space_id: &SharedString, file_id: &SharedString, cx: &App) -> SharedString {
-		self.feed
-			.read(cx)
-			.data()
-			.progress
-			.get(space_id)
-			.and_then(|r| r.ready())
-			.and_then(|p| p.space_files.iter().find(|f| &f.id == file_id).map(|f| f.name.clone()))
-			.unwrap_or_else(|| file_id.clone())
+		self.feed.read(cx).data().space_file_name(space_id, file_id)
 	}
 
 	/// Opens `file_id` at 1-based `page` inside `workspace_key`'s right-column `File` tab,

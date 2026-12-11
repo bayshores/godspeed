@@ -94,9 +94,10 @@ fn reading_font_block(page: &Entity<SettingsPage>, appearance: &AppearanceSettin
 				});
 			})),
 			on_key: None,
+			tallest: None,
 		},
 		trigger,
-		move |control, _phase, window, cx| font_popup_body(&p_body, active_family.as_deref(), control, window, cx),
+		move |control, phase, window, cx| font_popup_body(&p_body, active_family.as_deref(), control, phase, window, cx),
 		window,
 		cx,
 	);
@@ -110,7 +111,7 @@ fn reading_font_block(page: &Entity<SettingsPage>, appearance: &AppearanceSettin
 		.into_any_element()
 }
 
-fn font_popup_body(page: &Entity<SettingsPage>, active_family: Option<&str>, control: popup::PopupControl, window: &mut Window, cx: &mut App) -> AnyElement {
+fn font_popup_body(page: &Entity<SettingsPage>, active_family: Option<&str>, control: popup::PopupControl, phase: popup::PopupPhase, window: &mut Window, cx: &mut App) -> AnyElement {
 	let (query, search_input) = {
 		let s = page.read(cx);
 		(s.font_query.clone(), s.font_search_input.clone())
@@ -169,9 +170,9 @@ fn font_popup_body(page: &Entity<SettingsPage>, active_family: Option<&str>, con
 	}
 	let list = fill::hover_list("settings-font", rows, cx.look().tokens.menu.row_hover, window, cx);
 	let tokens = &cx.look().tokens.menu;
-	let look = popup::Surface { fill: tokens.fill, size: popup::Size::even(px(FONT_MENU_W), tokens.padding) };
+	let look = popup::Surface { fill: tokens.fill, size: popup::Size::even(px(FONT_MENU_W), tokens.padding), most: None };
 	let body = v_flex().w_full().gap(px(6.)).child(search_el).child(v_flex().id(reg("scroll:settings:font-list")).w_full().max_h(px(FONT_LIST_H)).overflow_y_scroll().child(list).test_support());
-	popup::surface("settings:font-menu", look, None, body.into_any_element(), window, cx)
+	popup::surface("settings:font-menu", look, phase, false, body.into_any_element(), window, cx)
 }
 
 /// The font list's width, as Tauri's `w-[18rem]`.

@@ -62,13 +62,7 @@ pub(super) fn resize(cx: &mut HeadlessAppContext, window: AnyWindowHandle, width
 
 /// Resizes the window to `width`, with no frame drawn yet.
 pub(super) fn resize_now(cx: &mut HeadlessAppContext, window: AnyWindowHandle, width: f32) {
-	let scale = cx
-		.update_window(window, |_, window, _| {
-			window.resize(size(px(width), px(HEIGHT)));
-			window.scale_factor()
-		})
-		.unwrap();
-	cx.simulate_window_scale_factor_change(window, scale);
+	super::resize(cx, window, size(px(width), px(HEIGHT)));
 }
 
 pub(super) fn found(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Vec<Found> {
@@ -371,15 +365,7 @@ fn tiles_travel_to_their_new_places_without_a_jump_or_an_overlap() {
 	settle(&mut cx, window);
 	let folded_before = folded(&mut cx, window);
 	breaches.extend(
-		film_travel(&mut cx, window, |cx| {
-			let scale = cx
-				.update_window(window, |_, window, _| {
-					window.resize(size(px(1500.), px(HEIGHT)));
-					window.scale_factor()
-				})
-				.unwrap();
-			cx.simulate_window_scale_factor_change(window, scale);
-		})
+		film_travel(&mut cx, window, |cx| resize_now(cx, window, 1500.))
 		.into_iter()
 		.map(|breach| format!("widening across a fold point: {breach}")),
 	);

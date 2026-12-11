@@ -6,6 +6,7 @@ use gs_json::Json;
 use gs_services::turns::review::{ReviewReply, answer_review, next_review, skip_review};
 
 use super::lesson::{Asking, LessonPage, Waits};
+use super::lesson_turns::Failed;
 use crate::bridge;
 use crate::derive::lesson::Verdict;
 use crate::kit::lesson::review::from_earlier_row;
@@ -103,7 +104,7 @@ impl LessonPage {
 					Ok(Ok(ReviewReply::NotOpen | ReviewReply::UnknownLesson)) => {
 						page.waits = Waits::Nothing(None);
 						page.waits_changed = Some(Moment::now(cx));
-						page.failure = Some(SharedString::from("That question from earlier is no longer open."));
+						page.failure = Some(Failed::line("That question from earlier is no longer open."));
 						page.sync_writing_box(cx);
 						cx.notify();
 					}
@@ -113,14 +114,14 @@ impl LessonPage {
 							asking.review_row = None;
 							asking.judged = None;
 						}
-						page.failure = Some(SharedString::from("Your review answer wasn't accepted. Try again."));
+						page.failure = Some(Failed::line("Your review answer wasn't accepted. Try again."));
 						page.sync_writing_box(cx);
 						cx.notify();
 					}
 					Ok(Ok(ReviewReply::Next(_))) => {}
 					Err(why) | Ok(Err(why)) => {
 						eprintln!("[lesson] answer_review failed: {why}");
-						page.failure = Some(SharedString::from("Couldn't save your review answer."));
+						page.failure = Some(Failed::line("Couldn't save your review answer."));
 						cx.notify();
 					}
 				}

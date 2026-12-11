@@ -11,12 +11,13 @@ use gs_services::turns::turn_liveness::is_turn_running;
 use gs_services::workspace::{chat_effort_view, chat_model_view};
 
 use super::lesson::{AnsweredBlock, Block, LessonPage, Work};
+use super::lesson_turns::Failed;
 use super::live_stream::{LiveTurnHooks, LiveTurnStream, PassageStep, finish_passage, push_passage_delta};
 use crate::bridge;
 use crate::motion::moment::Moment;
 use crate::reading::TeacherText;
 use crate::records::agent_models::read_chat_picks;
-use crate::records::lesson::{LiveWork, StreamEvent, read_lesson, read_work, saved_title};
+use crate::records::lesson::{LiveWork, StreamEvent, idea_picks_of, read_lesson_page, read_work, saved_title};
 use crate::records::lesson_items::RecordItem;
 
 impl LessonPage {
@@ -48,12 +49,7 @@ impl LessonPage {
 						page.reload_chat(chat_id.clone(), cx);
 					}
 				}
-				EventKind::TurnStarted => {
-					page.failure = None;
-					page.attach_live_stream(chat_id.clone(), cx);
-					page.reload_work(chat_id.clone(), cx);
-					page.refresh_review(chat_id.clone(), cx);
-				}
+				EventKind::TurnStarted => page.turn_started(chat_id.clone(), cx),
 				EventKind::LessonWork | EventKind::JobsChanged => {
 					page.reload_work(chat_id.clone(), cx);
 				}
@@ -83,8 +79,19 @@ impl LessonPage {
 		});
 	}
 
-	/// Reads the saved title and resolved model/effort of a lesson whose first turn starts before
-	/// its record is read, so the tab and model key reflect persisted state immediately.
+	/// A turn of this chat started, from this page or elsewhere: a job's result woke the teacher,
+	/// or the learner typed in the terminal. What failed before is over, with a pick kept for its
+	/// Try again.
+	pub(crate) fn turn_started(&mut self, chat_id: SharedString, cx: &mut Context<Self>) {
+		self.failure = None;
+		self.attach_live_stream(chat_id.clone(), cx);
+		self.reload_work(chat_id.clone(), cx);
+		self.refresh_review(chat_id, cx);
+	}
+
+	/// Reads the saved title, resolved model/effort and Ideas picks of a lesson whose first turn
+	/// starts before its record is read, so the tab, model key and Ideas show them at once, even
+	/// when that first turn fails.
 	pub(super) fn read_title(&mut self, chat_id: SharedString, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
 		let id = chat_id.to_string();
@@ -96,7 +103,7 @@ impl LessonPage {
 					let title = saved_title(&chat).map(str::to_owned);
 					let model = chat_model_view(&app, &chat).map(SharedString::from);
 					let effort = chat_effort_view(&app, &chat).map(SharedString::from);
-					(title, model, effort)
+					(title, model, effort, idea_picks_of(&app, &chat, &id))
 				})
 			},
 			move |page, read, cx| {
@@ -104,8 +111,9 @@ impl LessonPage {
 					return;
 				}
 				match read {
-					Ok(Some((title, model, effort))) => {
-						let mut changed = false;
+					Ok(Some((title, model, effort, ideas))) => {
+						let mut changed = page.ideas != ideas;
+						page.ideas = ideas;
 						if let Some(title) = title {
 							page.title = SharedString::from(title);
 							page.refresh_frame(cx);
@@ -180,14 +188,15 @@ impl LessonPage {
 		self._load = bridge::read(
 			cx,
 			"lesson-read",
-			move || read_lesson(&app, &id),
+			move || read_lesson_page(&app, &id),
 			move |page, read, cx| {
 				if page.chat_id.as_ref() != Some(&chat_id) {
 					return;
 				}
 				match read {
-					Ok(load) => {
+					Ok((load, ideas)) => {
 						let running = load.running;
+						page.ideas = ideas;
 						page.apply_load(load, cx);
 						if running {
 							page.attach_live_stream(chat_id, cx);
@@ -195,7 +204,7 @@ impl LessonPage {
 					}
 					Err(why) => {
 						eprintln!("[lesson] could not read {chat_id}: {why}");
-						page.failure = Some(SharedString::from("Couldn't load this lesson."));
+						page.failure = Some(Failed::line("Couldn't load this lesson."));
 						cx.notify();
 					}
 				}
@@ -355,7 +364,7 @@ impl LessonPage {
 				if self.reading_file_id.take().is_some() {
 					self.refresh_frame(cx);
 				}
-				self.failure = Some(SharedString::from(why));
+				self.failure = Some(Failed::line(why));
 				self.finish_stream_passage(cx);
 				cx.notify();
 				false

@@ -110,6 +110,12 @@ pub(super) fn click_in_sight(cx: &mut HeadlessAppContext, window: AnyWindowHandl
 	.unwrap();
 }
 
+/// Clicks `control` where it is drawn, once in sight, and lets the page settle.
+pub(super) fn press_in_sight(cx: &mut HeadlessAppContext, window: AnyWindowHandle, control: ElementId) {
+	click_in_sight(cx, window, control);
+	settle(cx, window);
+}
+
 /// Where `control` is drawn when it is among a space page's parts drawn one size up about their
 /// corner: a test sees an element where it was laid out, before the size up.
 pub(super) fn sized_up(window: &Window, control: &ElementId) -> Option<Bounds<Pixels>> {

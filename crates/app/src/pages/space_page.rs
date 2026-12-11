@@ -9,6 +9,7 @@ use gpui_kit::{App, SharedString};
 
 use crate::derive::space_page::{SpaceWords, stacked_at};
 use crate::kit::space_page::Measured;
+use crate::motion::seconds_since;
 use crate::motion::spring::{Channel, ZEN};
 use crate::motion::words::{Layer, WordsChange};
 
@@ -39,7 +40,7 @@ impl SpaceMotion {
 	}
 
 	fn now(&self, cx: &App) -> f64 {
-		cx.background_executor().now().saturating_duration_since(self.epoch).as_secs_f64()
+		seconds_since(self.epoch, cx)
 	}
 
 	/// The page arrives: from another space's page its words slide in. Its layout and its file pane
