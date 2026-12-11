@@ -22,14 +22,13 @@ pub(crate) struct Glass {
 }
 
 /// What a part gains under the pointer and pressed: white over its fill, its rim brightening, and
-/// the scale a press squeezes it to (a tile, and a small icon key).
+/// the scale a press squeezes every key and tile to.
 #[derive(Clone, Copy)]
 pub(crate) struct Push {
 	pub(crate) hover: f32,
 	pub(crate) press: f32,
 	pub(crate) rim: Rim,
 	pub(crate) tile_scale: f32,
-	pub(crate) key_scale: f32,
 }
 
 /// The named glass parts.

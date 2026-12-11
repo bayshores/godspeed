@@ -56,7 +56,7 @@ pub(crate) fn draw_calc_preview(
 	};
 	let chip = Key::new(ctl("lesson", "calc-keep"), KeyKind::Tile)
 		.h_auto()
-		.min_h(px(28.))
+		.min_h(tokens.size.key)
 		.px(px(10.))
 		.py(px(4.))
 		.gap(px(8.))

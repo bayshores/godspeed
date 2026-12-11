@@ -31,6 +31,13 @@ pub(super) struct RankInput<'a> {
 	pub(super) custom_fill: Option<Hsla>,
 }
 
+/// Whether the key at rest wears the lit glass. A picked key that a sliding fill marks draws
+/// nothing of its own; another picked key is lit, unless it is in the top bar, whose one lit thing
+/// is the open tab. No tile is filled with a solid color on glass: a solid fill reads as lit.
+pub(super) fn lit_at_rest(input: &RankInput<'_>) -> bool {
+	(input.picked && !input.slid && !matches!(input.kind, KeyKind::Danger | KeyKind::BarTile)) || input.custom_fill.is_some_and(|fill| fill.a >= 0.5)
+}
+
 /// The key's look at rest.
 fn rest_glass(input: &RankInput<'_>, picked: bool, cx: &App) -> Glass {
 	let tokens = &cx.look().tokens;
@@ -43,14 +50,10 @@ fn rest_glass(input: &RankInput<'_>, picked: bool, cx: &App) -> Glass {
 		KeyKind::Tile | KeyKind::BarTile => looks.tile,
 		KeyKind::Lesson => looks.lesson,
 	};
-	// A picked key that a sliding fill marks draws nothing of its own; another picked key is lit,
-	// unless it is in the top bar, whose one lit thing is the open tab.
-	let base = if picked && !input.slid && !matches!(input.kind, KeyKind::Danger | KeyKind::BarTile) { looks.lit } else { base };
+	let base = if lit_at_rest(&RankInput { picked, ..*input }) { looks.lit } else { base };
 	let base = match input.custom_fill {
-		// No tile is filled with a solid color on glass: a solid fill reads as the lit tile.
-		Some(solid) if solid.a >= 0.5 => looks.lit,
-		Some(fill) => Glass { fill, ..base },
-		None => base,
+		Some(fill) if fill.a < 0.5 => Glass { fill, ..base },
+		_ => base,
 	};
 	let base = Glass { radius: input.radius, ..base };
 	if picked && input.slid { Glass { fill: gpui_kit::transparent_black(), tint: None, rim: None, ..base } } else { base }
@@ -89,14 +92,12 @@ pub(crate) fn washed_tile(wash: f32, cx: &App) -> Glass {
 	pushed(Glass { radius: tokens.radius.key, ..tokens.glass.tile }, &tokens.glass.push, tone)
 }
 
-/// How small a press squeezes a key of `kind` at `press`; none under Reduce Motion.
-pub(super) fn press_scale(small: bool, press: f32, cx: &App) -> f32 {
+/// How small a press squeezes a key at `press`, the same for every key; none under Reduce Motion.
+pub(super) fn press_scale(press: f32, cx: &App) -> f32 {
 	if cx.reduce_motion() {
 		return 1.;
 	}
-	let push = cx.look().tokens.glass.push;
-	let to = if small { push.key_scale } else { push.tile_scale };
-	1. - (1. - to) * press
+	1. - (1. - cx.look().tokens.glass.push.tile_scale) * press
 }
 
 #[cfg(all(test, target_os = "macos"))]
@@ -194,12 +195,12 @@ mod tests {
 	}
 
 	#[test]
-	fn a_press_squeezes_a_tile_less_than_a_small_key_and_not_at_all_under_reduce_motion() {
+	fn a_press_squeezes_every_key_to_the_zen_press_and_not_at_all_under_reduce_motion() {
 		let mut cx = crate::headless::context();
 		cx.update(|cx| {
-			assert!((press_scale(false, 1., cx) - 0.985).abs() < 1e-6 && (press_scale(true, 1., cx) - 0.95).abs() < 1e-6);
+			assert!((press_scale(1., cx) - 0.985).abs() < 1e-6);
 			cx.set_reduce_motion(true);
-			assert_eq!(press_scale(true, 1., cx), 1.);
+			assert_eq!(press_scale(1., cx), 1.);
 		});
 	}
 }

@@ -1,7 +1,7 @@
 //! Layout gate and pictures of the Graph at the four window shapes: a space's graph, a picked
 //! topic framed in the room beside its floating panel (under the picture on a narrow window), and
-//! an empty graph with New chat and Add files; a fact's question before a delete in short rooms;
-//! and the foot, whose lines depend on the window's width alone.
+//! an empty graph with New chat and Add files; a fact's question before a delete, and a picked
+//! topic, in short rooms; and the foot, whose lines depend on the window's width alone.
 
 use std::time::Duration;
 
@@ -148,6 +148,28 @@ pub(super) fn a_fact_and_its_question_stay_whole_in_short_rooms() {
 		let card_shown = cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("txt:graph:fact-name".into())).is_some()).unwrap();
 		assert_eq!(card_shown, panel_place != PanelPlace::Alone, "the fact's card is {} under its question ({tag})", if card_shown { "squeezed" } else { "gone" });
 		let _ = headless::picture(&mut cx, window, &format!("graph-short-ask-{tag}"));
+	}
+}
+
+/// A picked topic's slip, with its facts' moons each a key high, keeps every layout rule in the
+/// short rooms and in a window 720 by 600.
+#[test]
+fn a_picked_topic_keeps_the_rules_in_short_rooms() {
+	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
+	for shape in SHORT.map(|(shape, _)| shape).into_iter().chain([(720., 600.)]) {
+		let (width, height) = shape;
+		let tag = tag_of(shape);
+		let (mut cx, window, frame) = open_in(size(px(width), px(height)), |_| views::with_data(clock::now_ms()), place.clone());
+		prepare_space_graph(&mut cx, window, &frame);
+		cx.update(|cx| {
+			let graph = frame.read(cx).graph().clone();
+			graph.update(cx, |g, cx| g.pick_topic(Some("t_bayes".into()), cx));
+		});
+		wait(&mut cx, window);
+		check_settled(&mut cx, window, &frame, Width::of(px(width)), "graph-short-topic");
+		let moons = cx.update_window(window, |_, window, _| window.try_find(ctl("graph", "topic-moon-0")).is_some()).unwrap();
+		assert!(moons, "the picked topic's slip shows no moon ({tag})");
+		let _ = headless::picture(&mut cx, window, &format!("graph-short-topic-{tag}"));
 	}
 }
 

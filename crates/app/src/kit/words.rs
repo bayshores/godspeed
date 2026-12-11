@@ -13,6 +13,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, AnyView, App, Bounds, Context, Div, ElementId, Font, FontFeatures, FontStyle, Global, HighlightStyle, Hsla, Pixels, ShapedLine, SharedString, StyledText, TestSupportExt as _, TextRun, Window, WindowId, div, font, point, px};
 
 use crate::look::ActiveLook as _;
+use crate::look::glass::Glass;
 use crate::look::tokens::{Tokens, TypeRole, TypeScale};
 
 /// Old-style proportional figures for editorial reading prose.
@@ -563,7 +564,8 @@ impl Render for PlacedTip {
 		let tokens = &cx.look().tokens;
 		let bar = &tokens.bar;
 		let tip_role = Role::Small.fixed(tokens);
-		let popup_fill = tokens.menu.fill;
+		// The pop-ups' glass, with the corner of a key, as the menus' rows have: a tip is never a pill.
+		let backdrop = Glass { fill: tokens.menu.fill, radius: tokens.radius.key, ..tokens.glass.panel };
 		let mouse = window.mouse_position();
 		// `window.rs::prepaint_tooltip` anchors a zero-sized tooltip root at `mouse + (1, 1)`.
 		let origin = point(mouse.x + px(1.), mouse.y + px(1.));
@@ -581,7 +583,7 @@ impl Render for PlacedTip {
 				.w(w)
 				.px(pad_x)
 				.py(px(6.))
-				.child(super::pixel::popup_backdrop(popup_fill, cx))
+				.child(super::glass::over_words(backdrop))
 				.font_family(Role::Small.face(tokens))
 				.font_features(Role::Small.features())
 				.text_size(tip_role.size)

@@ -85,7 +85,7 @@ fn deadlines_card(model: &HomeModel, window: &mut Window, cx: &mut App) -> AnyEl
 	let add_btn = (!model.open.is_empty()).then(|| {
 		let tokens = &cx.look().tokens;
 		let key = Key::new(ctl(PAGE, "add-deadline"), KeyKind::Tile)
-			.small()
+			.snug()
 			.px(px(10.))
 			.gap(px(6.))
 			.aria_label("Add a deadline")
@@ -128,7 +128,7 @@ fn deadlines_card(model: &HomeModel, window: &mut Window, cx: &mut App) -> AnyEl
 		.flex()
 		.flex_col()
 		.px(px(10.))
-		.py(px(16.))
+		.py(px(12.))
 		.gap(px(10.))
 		.child(head)
 		.children(featured)
@@ -163,7 +163,7 @@ fn featured_deadline_well(dl: &HomeDeadline, frame: &Entity<Frame>, window: &mut
 	let study_frame = frame.clone();
 	let (sp_id, dl_id, homework) = (dl.space_id.clone(), dl.id.clone(), dl.homework);
 	let study_btn = Key::new(ctl(PAGE, "featured-study"), KeyKind::Tile)
-		.small()
+		.snug()
 		.px(px(12.))
 		.child(Words::new("Study", Role::Key, tokens.text.one).named(PAGE, "featured-study"))
 		.on_click(move |_, _, cx| {
@@ -194,6 +194,7 @@ fn later_deadline_row(dl: &HomeDeadline, frame: &Entity<Frame>, window: &mut Win
 	let due_color = if dl.late { tokens.status.wrong } else { tokens.text.two };
 
 	Key::new(ctl(PAGE, &format!("deadline-{}", dl.id)), KeyKind::Row)
+		.list_row()
 		.w_full()
 		.min_w_0()
 		.min_h(px(34.))
@@ -228,7 +229,7 @@ fn quick_check_card(model: &HomeModel, cx: &App) -> Option<AnyElement> {
 	};
 	let frame = model.frame.clone();
 	let btn = Key::new(ctl(PAGE, "quick-check"), KeyKind::Tile)
-		.small()
+		.snug()
 		.px(px(12.))
 		.child(Words::new("Quick check", Role::Key, tokens.text.one).named(PAGE, "quick-check"))
 		.on_click(move |_, _, cx| frame.update(cx, |f, cx| f.open_quick_check(sp.clone(), cx)));

@@ -5,11 +5,10 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use gpui_kit::base::Selectable as _;
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, ElementId, Entity, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{Anchor, AnyElement, App, ElementId, Entity, Pixels, SharedString, TestSupportExt as _, Window, div, px};
 use gs_core::spaces::file_state::FileKind;
 use gs_core::spaces::linked_folder::folder_name;
 
@@ -24,7 +23,11 @@ use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::words::{Role, TipPlace, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
+use crate::motion::fill::sliding;
 use crate::records::files::{SpaceTreeData, TreeDirNode, TreeFileNode, TreeNode};
+
+/// A tree row's least height: rows stay compact, though a key in the root's line is a key high.
+const ROW_MIN: Pixels = px(30.);
 
 type SelectNodeCb = Rc<dyn Fn(Option<TreeNode>, &mut Window, &mut App)>;
 type PathCb = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
@@ -110,9 +113,10 @@ fn file_tree_inner(
 	});
 	let err_el = spec.error.map(|msg| Words::new(msg.clone(), Role::Ui, cx.look().tokens.status.wrong).named(spec.page, "tree-error").wraps());
 	let env = TreeRowEnv { page: spec.page, linked_root: spec.tree.linked_root.as_ref(), busy: spec.busy, cb: &cb };
+	let (picked_tone, picked_radius) = (cx.look().tokens.choice.picked, cx.look().tokens.radius.key);
 
-	let mut list_items = build_linked_items(&spec, linked_rows, env, window, cx);
-	append_copied_items(&spec, copied_rows, env, &mut list_items, window, cx);
+	let (mut list_items, mut picked) = build_linked_items(&spec, linked_rows, env, window, cx);
+	append_copied_items(&spec, copied_rows, env, (&mut list_items, &mut picked), window, cx);
 	if spec.tree.linked_root.is_none() && copied_rows.is_empty() {
 		let text_two = cx.look().tokens.text.two;
 		list_items.push(
@@ -143,7 +147,14 @@ fn file_tree_inner(
 		.children(err_el)
 		.child(
 			keyed(
-				v_flex().id(reg(&format!("scroll:{}:tree", spec.page))).w_full().flex_1().min_h_0().gap(px(2.)).overflow_y_scroll().children(list_items).test_support(),
+				v_flex()
+					.id(reg(&format!("scroll:{}:tree", spec.page)))
+					.w_full()
+					.flex_1()
+					.min_h_0()
+					.overflow_y_scroll()
+					.child(sliding(&format!("{}-tree", spec.page), v_flex().w_full().gap(px(2.)).children(list_items), picked, picked_tone, picked_radius, window, cx))
+					.test_support(),
 				KeyedTree {
 					page: spec.page,
 					rows: all_rows,
@@ -161,12 +172,11 @@ fn file_tree_inner(
 
 fn tree_root_bar(page: &'static str, name: &str, has_dirs: bool, any_expanded: bool, cb: &TreeCallbacks, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let row_h = (tokens.type_.key.line + px(6.)).max(tokens.size.bar_key);
 	let (on_sel, on_new, on_all) = (cb.on_select.clone(), cb.on_start_new_folder.clone(), cb.on_toggle_all.clone());
 	let new_btn = keys::icon(page, "tree-new-folder", PixelGlyph::FolderPlus, "New folder", cx).on_click(move |_, window, cx| on_new("".into(), window, cx));
 	let fold_btn = has_dirs.then(|| {
 		let label = if any_expanded { "Fold" } else { "Open" };
-		keys::quiet(page, "tree-toggle-all", label, cx).h(row_h).on_click(move |_, window, cx| on_all(window, cx))
+		keys::quiet(page, "tree-toggle-all", label, cx).on_click(move |_, window, cx| on_all(window, cx))
 	});
 	let bar = h_flex()
 		.id(ElementId::Name(format!("{page}-tree-root-line").into()))
@@ -177,10 +187,11 @@ fn tree_root_bar(page: &'static str, name: &str, has_dirs: bool, any_expanded: b
 		.child(div().size(px(8.)).flex_none().rounded(px(2.)).bg(tokens.status.right))
 		.child(
 			Key::new(ctl(page, "tree-root"), KeyKind::Row)
+				.list_row()
 				.flex_1()
 				.min_w_0()
 				.overflow_hidden()
-				.h(row_h)
+				.h(row_h(cx))
 				.px(px(6.))
 				.child(
 					div()
@@ -207,10 +218,12 @@ fn tree_root_bar(page: &'static str, name: &str, has_dirs: bool, any_expanded: b
 	}
 }
 
-fn build_linked_items(spec: &TreeViewSpec<'_>, linked_rows: &[FlatTreeRow], env: TreeRowEnv<'_>, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+/// The linked folder's lines, and which of them is the picked row.
+fn build_linked_items(spec: &TreeViewSpec<'_>, linked_rows: &[FlatTreeRow], env: TreeRowEnv<'_>, window: &mut Window, cx: &mut App) -> (Vec<AnyElement>, Option<usize>) {
 	let mut items = Vec::new();
+	let mut picked = None;
 	if spec.tree.linked_root.is_none() {
-		return items;
+		return (items, picked);
 	}
 	if spec.creating_in.is_some_and(|p| p.is_empty()) {
 		items.push(inline_edit_row(spec.page, "new-root", 0, spec.edit_input, env.cb, window, cx));
@@ -220,6 +233,7 @@ fn build_linked_items(spec: &TreeViewSpec<'_>, linked_rows: &[FlatTreeRow], env:
 		if spec.renaming.is_some_and(|r| r.as_ref() == row.node.rel_path()) {
 			items.push(inline_edit_row(spec.page, "rename", row.depth, spec.edit_input, env.cb, window, cx));
 		} else {
+			picked = picked.or(selected.then_some(items.len()));
 			items.push(tree_row(env, row, selected, window, cx));
 		}
 		if let TreeNode::Dir(dir) = &row.node
@@ -239,10 +253,18 @@ fn build_linked_items(spec: &TreeViewSpec<'_>, linked_rows: &[FlatTreeRow], env:
 		};
 		items.push(div().px(px(8.)).py(px(8.)).child(msg).into_any_element());
 	}
-	items
+	(items, picked)
 }
 
-fn append_copied_items(spec: &TreeViewSpec<'_>, copied_rows: &[FlatTreeRow], env: TreeRowEnv<'_>, items: &mut Vec<AnyElement>, window: &mut Window, cx: &mut App) {
+/// The lines of the files added to the space after `items`, noting in `picked` the picked row.
+fn append_copied_items(
+	spec: &TreeViewSpec<'_>,
+	copied_rows: &[FlatTreeRow],
+	env: TreeRowEnv<'_>,
+	(items, picked): (&mut Vec<AnyElement>, &mut Option<usize>),
+	window: &mut Window,
+	cx: &mut App,
+) {
 	if copied_rows.is_empty() {
 		return;
 	}
@@ -257,6 +279,7 @@ fn append_copied_items(spec: &TreeViewSpec<'_>, copied_rows: &[FlatTreeRow], env
 	);
 	for row in copied_rows {
 		let selected = spec.selected_key.as_ref() == Some(&row.key);
+		*picked = picked.or(selected.then_some(items.len()));
 		items.push(tree_row(env, row, selected, window, cx));
 	}
 }
@@ -279,8 +302,13 @@ fn inline_edit_row(
 		.items_center()
 		.child(div().flex_1().min_w_0().child(field(page, &format!("tree-{thing}-input"), input, None, window, cx)))
 		.child(keys::icon(page, &format!("tree-{thing}-ok"), PixelGlyph::Check, "Save", cx).on_click(move |_, window, cx| on_ok(window, cx)))
-		.child(keys::icon(page, &format!("tree-{thing}-cancel"), PixelGlyph::Close, "Cancel", cx).on_click(move |_, window, cx| on_cancel(window, cx)))
+		.child(keys::close(page, &format!("tree-{thing}-cancel"), cx).tip("Cancel").aria_label("Cancel").on_click(move |_, window, cx| on_cancel(window, cx)))
 		.into_any_element()
+}
+
+/// A file or folder row's height: compact, though at least its words' line.
+fn row_h(cx: &App) -> Pixels {
+	(cx.look().tokens.type_.ui.line + px(6.)).max(ROW_MIN)
 }
 
 fn tree_row(env: TreeRowEnv<'_>, row: &FlatTreeRow, selected: bool, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -312,18 +340,18 @@ fn tree_row(env: TreeRowEnv<'_>, row: &FlatTreeRow, selected: bool, window: &mut
 			TreeNode::File(f) if f.supported => tokens.text.one,
 			TreeNode::File(_) => tokens.text.three,
 		};
-		let row_h = (tokens.type_.ui.line + px(6.)).max(px(30.));
 		let (on_sel, on_tog, node_click) = (cb.on_select.clone(), cb.on_toggle_dir.clone(), row.node.clone());
 		Key::new(ctl(page, &format!("tree-row-{safe_id}")), KeyKind::Row)
+			.list_row()
 			.flex_1()
 			.min_w_0()
 			.overflow_hidden()
-			.h(row_h)
+			.h(row_h(cx))
 			.pl(indent)
 			.pr(px(6.))
 			.gap(px(6.))
 			.corner(tokens.radius.key)
-			.selected(selected)
+			.slid(selected)
 			.child(lead_icon)
 			.child(
 				div()
@@ -360,7 +388,8 @@ fn tree_row(env: TreeRowEnv<'_>, row: &FlatTreeRow, selected: bool, window: &mut
 
 fn tree_row_menu(env: TreeRowEnv<'_>, safe_id: &SharedString, node: &TreeNode, window: &mut Window, cx: &mut App) -> AnyElement {
 	let TreeRowEnv { page, linked_root, busy, cb } = env;
-	let trigger = keys::icon(page, &format!("tree-more-{safe_id}"), PixelGlyph::More, "More", cx).size(px(26.)).disabled(busy);
+	// Inside its row: the row's height, and a key wide; it is counted with its row.
+	let trigger = keys::icon(page, &format!("tree-more-{safe_id}"), PixelGlyph::More, "More", cx).list_row().h(row_h(cx)).disabled(busy);
 	if busy {
 		return trigger.into_any_element();
 	}

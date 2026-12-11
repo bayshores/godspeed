@@ -179,7 +179,7 @@ fn sure_block(page: &Entity<LessonPage>, asking: &Asking, level: usize, window: 
 		.role(gpui_kit::Role::Button)
 		.aria_label(aria_label)
 		.aria_toggled(toggled)
-		.h(px(24.))
+		.h(tokens.size.key)
 		.flex()
 		.items_center()
 		.cursor_pointer()

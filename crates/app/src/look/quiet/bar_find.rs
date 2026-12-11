@@ -49,7 +49,7 @@ pub(super) fn bar_find(find: BarFind<'_>, cx: &App) -> AnyElement {
 		.id(ctl("head", "find-field"))
 		.relative()
 		.w(if find.narrow { px(150.) } else { px(220.) })
-		.h(field_h)
+		.h(tokens.size.bar_tile_h())
 		.px(px(12.))
 		.flex()
 		.items_center()

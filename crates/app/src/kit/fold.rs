@@ -66,7 +66,7 @@ pub(crate) fn fold(
 	let chevron = chevron.child(PixelIcon::new(PixelGlyph::Chevron).rotate(degrees.round() as i32).color(tokens.text.three));
 	let head = Key::new(ctl(spec.page, &spec.thing), KeyKind::Row)
 		.w_full()
-		.h(look.head)
+		.h(tokens.size.key)
 		.px(px(HEAD_SIDE))
 		.gap(px(6.))
 		.corner(look.radius)

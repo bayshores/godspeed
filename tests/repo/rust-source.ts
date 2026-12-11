@@ -27,6 +27,26 @@ export const TOP_BAR_MIXED_FUNCTIONS = new Map<string, readonly string[]>([
 	["crates/app/src/kit/lesson/more.rs", ["lesson_more"]],
 ]);
 
+/** Whether `file` draws in the top bar: under `TOP_BAR_DIR`, one of `TOP_BAR_FILES`, or a mixed file. */
+export function isTopBarModule(file: string): boolean {
+	return file.startsWith(TOP_BAR_DIR) || (TOP_BAR_FILES as readonly string[]).includes(file) || TOP_BAR_MIXED_FUNCTIONS.has(file);
+}
+
+/**
+ * The code of `file` that draws in the top bar (`bar`) and the rest (`rest`), as `code` blanked
+ * outside each part: in a mixed file, only its named bar functions are the bar's.
+ */
+export function splitBarCode(file: string, text: string, code: string): { bar: string; rest: string } {
+	const blank = (keep: (at: number) => boolean) => [...code].map((ch, at) => (ch === "\n" || keep(at) ? ch : " ")).join("");
+	const names = TOP_BAR_MIXED_FUNCTIONS.get(file);
+	if (!names) return isTopBarModule(file) ? { bar: code, rest: blank(() => false) } : { bar: blank(() => false), rest: code };
+	const kept = rustFunctions(rustTokens(text, code))
+		.filter((fn) => names.includes(fn.name))
+		.map((fn) => [fn.body[0]!.at, fn.body[fn.body.length - 1]!.at + 1] as const);
+	const inBar = (at: number) => kept.some(([from, to]) => at >= from && at < to);
+	return { bar: blank(inBar), rest: blank((at) => !inBar(at)) };
+}
+
 type RustFile = {
 	/** From the repo's root, as `crates/core/src/lib.rs`. */
 	file: string;
@@ -219,6 +239,41 @@ type RustFunction = {
 	free: boolean;
 };
 
+
+/** The index of the token `)` that closes the token `(` at `open`. */
+function closingToken(tokens: readonly RustToken[], open: number): number {
+	let depth = 0;
+	for (let at = open; at < tokens.length; at += 1) {
+		if (tokens[at]!.text === "(") depth += 1;
+		else if (tokens[at]!.text === ")" && --depth === 0) return at;
+	}
+	return tokens.length;
+}
+
+/** A key's builder chain: `Key::new(...)` or `keys::<builder>(...)`, its own arguments, then its `.method(...)` calls. */
+type KeyChain = { args: readonly RustToken[]; calls: { method: string; arg: string; args: readonly RustToken[]; at: number }[] };
+
+/** Every key builder chain in `tokens`, with each call's argument joined back into one piece of text (`30.` is read as `30` and `.`). */
+export function keyChains(tokens: readonly RustToken[]): KeyChain[] {
+	const chains: KeyChain[] = [];
+	for (let i = 0; i < tokens.length; i += 1) {
+		const path = (a: string) => tokens[i]?.text === a && tokens[i + 1]?.text === ":" && tokens[i + 2]?.text === ":";
+		const builder = (path("Key") && tokens[i + 3]?.text === "new") || (path("keys") && /^[a-z_]+$/.test(tokens[i + 3]?.text ?? ""));
+		if (!builder || tokens[i + 4]?.text !== "(") continue;
+		const open = i + 4;
+		const shut = closingToken(tokens, open);
+		const calls: KeyChain["calls"] = [];
+		let at = shut + 1;
+		while (tokens[at]?.text === "." && /^\w+$/.test(tokens[at + 1]?.text ?? "") && tokens[at + 2]?.text === "(") {
+			const end = closingToken(tokens, at + 2);
+			const args = tokens.slice(at + 3, end);
+			calls.push({ method: tokens[at + 1]!.text, arg: args.map((token) => token.text).join(""), args, at: tokens[at]!.at });
+			at = end + 1;
+		}
+		chains.push({ args: tokens.slice(open + 1, shut), calls });
+	}
+	return chains;
+}
 /** The functions with a body among a file's tokens, nested ones included. */
 export function rustFunctions(tokens: RustToken[]): RustFunction[] {
 	const closes = braces(tokens);

@@ -77,7 +77,7 @@ pub(crate) fn plan_map_key(page: &Entity<LessonPage>, at: PlanAt<'_>, cx: &App) 
 	let tokens = &cx.look().tokens;
 	let page = page.clone();
 	let key = Key::new(ctl("lesson", "plan-map-open"), KeyKind::Tile)
-		.h(px(32.))
+		.h(tokens.size.key)
 		.px(px(12.))
 		.gap(px(6.))
 		.child(PixelIcon::new(PixelGlyph::Branch).color(tokens.text.two))

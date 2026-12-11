@@ -188,15 +188,13 @@ pub(crate) fn attach_drawer_resize(body: Div, width: f32, frame: &Entity<Frame>,
 
 fn drawer_header(drawer: &Entity<FileTreeDrawerPage>, has_space: bool, place: &Place, cx: &App) -> AnyElement {
 	let on_space = matches!(place, Place::Space { page: SpacePage::Progress, .. });
-	let full_view_h = (cx.look().tokens.type_.key.line + px(6.)).max(cx.look().tokens.size.bar_key);
 	let full_view_btn = (has_space && !on_space).then(|| {
 		let d = drawer.clone();
 		keys::plain(DRAWER_PAGE, "full-view", "Open space", cx)
-			.h(full_view_h)
 			.on_click(move |_, _, cx| d.update(cx, FileTreeDrawerPage::open_full_files_tab))
 	});
 	let d_close = drawer.clone();
-	let close_btn = dialog::icon_key(DRAWER_PAGE, "close", PixelGlyph::Close, "Close file tree", cx).on_click(move |_, _, cx| d_close.update(cx, FileTreeDrawerPage::close));
+	let close_btn = keys::close(DRAWER_PAGE, "close", cx).tip("Close file tree").aria_label("Close file tree").on_click(move |_, _, cx| d_close.update(cx, FileTreeDrawerPage::close));
 	let bar = cx.look().tokens.bar;
 	h_flex()
 		.w_full()
@@ -244,7 +242,7 @@ fn drawer_space_picker(drawer: &Entity<FileTreeDrawerPage>, spaces: &[Space], sp
 fn drawer_filter_row(drawer: &Entity<FileTreeDrawerPage>, filter_input: &Entity<gpui_kit::component::input::InputState>, query: &str, window: &mut Window, cx: &mut App) -> AnyElement {
 	let clear_btn = (!query.is_empty()).then(|| {
 		let d = drawer.clone();
-		dialog::icon_key(DRAWER_PAGE, "clear-filter", PixelGlyph::Close, "Clear filter", cx).on_click(move |_, window, cx| d.update(cx, |drawer, cx| drawer.clear_filter(window, cx)))
+		keys::close(DRAWER_PAGE, "clear-filter", cx).tip("Clear filter").aria_label("Clear filter").on_click(move |_, window, cx| d.update(cx, |drawer, cx| drawer.clear_filter(window, cx)))
 	});
 	h_flex()
 		.w_full()
@@ -325,7 +323,7 @@ fn drawer_quick_bar(drawer: &Entity<FileTreeDrawerPage>, node: &crate::records::
 	let rel_display = rel.clone();
 	let quick_btn = |thing: &str, label: &'static str| {
 		Key::new(ctl(DRAWER_PAGE, thing), KeyKind::Bar)
-			.h(px(26.))
+			.h(cx.look().tokens.size.key)
 			.px(px(10.))
 			.fill(bar.hover)
 			.child(Words::new(label, Role::Key, bar.ink).named(DRAWER_PAGE, thing))

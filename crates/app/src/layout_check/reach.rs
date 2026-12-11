@@ -33,11 +33,6 @@ fn steps() -> Vec<(Vec<ElementId>, Place)> {
 	steps
 }
 
-/// The corner cards, which stay until answered.
-const CARDS: [&str; 5] = ["reg:gap-notice", "reg:overdue-notice", "reg:space-notice", "reg:update-banner", "reg:old-setup-notice"];
-/// The notices that leave by themselves, which a control is shown clear of but may end under.
-const NOTICES: &str = "reg:notices";
-
 /// Scrolls the region `control` is in until the control is wholly in sight (and clear of any
 /// floating corner card), as a learner scrolls a long page. A click lands on a control's middle,
 /// which a half-shown control may not show. A control its region cannot scroll out from under a
@@ -47,9 +42,10 @@ pub(super) fn scroll_to(cx: &mut HeadlessAppContext, window: AnyWindowHandle, co
 		.update_window(window, |_, window, cx| {
 			// A card the control is part of does not cover it.
 			let under = |window: &Window, own: &[ElementId], wanted: Bounds<Pixels>, notices: bool| {
-				let covers = |name: &str| CARDS.contains(&name) || (notices && name == NOTICES);
+				// The notices that leave by themselves: a control is shown clear of them but may end under them.
+				let covers = |path: &[ElementId], name: &str| rules::corner_card(path).is_some_and(|card| card == name) || (notices && name == rules::NOTICES);
 				window.elements().iter().any(|el| {
-					el.path().last().is_some_and(|id| !own.contains(id) && matches!(id, ElementId::Name(name) if covers(name.as_ref()))) && el.bounds().intersects(&wanted)
+					el.path().last().is_some_and(|id| !own.contains(id) && matches!(id, ElementId::Name(name) if covers(el.path(), name.as_ref()))) && el.bounds().intersects(&wanted)
 				})
 			};
 			for tries in 0..=4 {

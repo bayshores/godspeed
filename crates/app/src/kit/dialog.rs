@@ -14,7 +14,6 @@ use gpui_kit::{AnyElement, App, ElementId, FocusHandle, Global, Hsla, MouseButto
 
 use super::keys::{Key, KeyKind};
 use super::pixel;
-use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, Words};
 use super::{ctl, reg, title_strip};
 use crate::look::ActiveLook as _;
@@ -176,16 +175,6 @@ pub(crate) fn quiet_key(page: &str, thing: &str, words: impl Into<SharedString>,
 fn quiet_key_in(page: &str, thing: &str, words: impl Into<SharedString>, ink: Hsla, cx: &App) -> Key {
 	let words: SharedString = words.into();
 	Key::new(ctl(page, thing), KeyKind::Bar).aria_label(words.clone()).h(cx.look().tokens.size.key).px(px(12.)).child(Words::new(words, Role::Key, ink).named(page, thing))
-}
-
-/// Bar-dark icon key for use inside dialogs and pop-up cards.
-pub(crate) fn icon_key(page: &str, thing: &str, glyph: PixelGlyph, tip: &'static str, cx: &App) -> Key {
-	let tokens = &cx.look().tokens;
-	Key::new(ctl(page, thing), KeyKind::Bar)
-		.size(tokens.size.bar_key)
-		.justify_center()
-		.tip(tip)
-		.child(PixelIcon::new(glyph).color(tokens.bar.muted))
 }
 
 pub(crate) fn draw(open: &Open, card: Card, close: impl Fn(&mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) -> AnyElement {

@@ -75,6 +75,12 @@ impl Strip {
 /// Chroma at the Strength strip's right end; sRGB lowers it where it cannot show it.
 const MOST_CHROMA: f64 = 0.25;
 const STRIP_H: f32 = 28.;
+
+/// How far a strip's press reaches past its drawn height, above and below, so it answers across a
+/// key's height.
+pub(crate) fn strip_reach(cx: &App) -> f32 {
+	(f32::from(cx.look().tokens.size.key) - STRIP_H) / 2.
+}
 const STRIP_RADIUS: f32 = 8.;
 /// Two-stop pieces per strip: gpui draws only two-stop gradients.
 const PIECES: usize = 18;
@@ -164,9 +170,12 @@ fn strip_control(spec: &ColorPartSpec, strip: Strip, window: &mut Window, cx: &m
 	let parent = window.current_view();
 	let painted = {
 		let bounds = bounds.clone();
-		canvas(move |laid, _, _| bounds.set(laid), move |laid, _, window, _| paint_strip(&stops, at, knob, laid, window)).absolute().inset_0()
+		// Drawn its own height, in the middle of a hit area a key high.
+		div().relative().w_full().h(px(STRIP_H)).child(canvas(move |laid, _, _| bounds.set(laid), move |laid, _, window, _| paint_strip(&stops, at, knob, laid, window)).absolute().inset_0())
 	};
 	let id = ctl(spec.page, &format!("{}-{}", spec.name, strip.slug()));
+	// The hit area reaches over the room above and below the strip, so the part keeps its layout.
+	let reach = strip_reach(cx);
 	let (key_pick, down_drag, down_slide, down_bounds) = (on_pick.clone(), drag.clone(), on_slide.clone(), bounds.clone());
 	let (move_drag, move_bounds, move_pick) = (drag.clone(), bounds.clone(), on_pick.clone());
 	let (up_drag, up_pick, up_bounds) = (drag.clone(), on_pick.clone(), bounds.clone());
@@ -177,7 +186,10 @@ fn strip_control(spec: &ColorPartSpec, strip: Strip, window: &mut Window, cx: &m
 		.id(id.clone())
 		.relative()
 		.w_full()
-		.h(px(STRIP_H))
+		.h(cx.look().tokens.size.key)
+		.my(px(-reach))
+		.flex()
+		.items_center()
 		.cursor_pointer()
 		.role(A11yRole::Slider)
 		.aria_label(strip.name())

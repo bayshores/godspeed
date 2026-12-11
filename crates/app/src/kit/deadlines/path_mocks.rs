@@ -315,11 +315,11 @@ fn mock_box_card(page: &Entity<DeadlineDetailPage>, state: MockBoxState<'_>, win
 fn stepper_row(label: &'static str, thing: &'static str, range: StepRange, value: i64, busy: bool, on_step: impl Fn(i64, &mut App) + Clone + 'static, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let mut less = Key::new(ctl(DETAIL_PAGE, &format!("{thing}-less")), KeyKind::Tile)
-		.h(px(30.))
+		.h(tokens.size.key)
 		.px(px(10.))
 		.child(Words::new("−", Role::Key, tokens.text.one).named(DETAIL_PAGE, &format!("{thing}-less")));
 	let mut more = Key::new(ctl(DETAIL_PAGE, &format!("{thing}-more")), KeyKind::Tile)
-		.h(px(30.))
+		.h(tokens.size.key)
 		.px(px(10.))
 		.child(Words::new("+", Role::Key, tokens.text.one).named(DETAIL_PAGE, &format!("{thing}-more")));
 	let on_less = on_step.clone();
@@ -353,8 +353,8 @@ fn stepper_row(label: &'static str, thing: &'static str, range: StepRange, value
 fn mock_row(spec: &PathSpec<'_>, mock: &MockSummaryRecord, asking: bool, busy: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	if asking {
 		let (p_go, p_keep, mid) = (spec.page.clone(), spec.page.clone(), mock.id.clone());
-		let mut go = keys::danger(DETAIL_PAGE, &format!("mock-rm-go-{}", mock.id), "Remove", cx).h(px(28.));
-		let mut keep = keys::plain(DETAIL_PAGE, &format!("mock-rm-keep-{}", mock.id), "Keep", cx).h(px(28.));
+		let mut go = keys::danger(DETAIL_PAGE, &format!("mock-rm-go-{}", mock.id), "Remove", cx);
+		let mut keep = keys::plain(DETAIL_PAGE, &format!("mock-rm-keep-{}", mock.id), "Keep", cx);
 		if !busy {
 			go = go.on_click(move |_, _, cx| p_go.update(cx, |p, cx| p.confirm_remove_mock(mid.clone(), cx)));
 			keep = keep.on_click(move |_, _, cx| p_keep.update(cx, |p, cx| p.ask_remove_mock(None, cx)));
@@ -377,7 +377,7 @@ fn mock_row(spec: &PathSpec<'_>, mock: &MockSummaryRecord, asking: bool, busy: b
 	let open_key = Key::new(ctl(DETAIL_PAGE, &format!("mock-{}", mock.id)), KeyKind::Row)
 		.flex_1()
 		.min_w_0()
-		.h(px(36.))
+		.h(tokens.size.key)
 		.px(px(8.))
 		.gap(px(10.))
 		.child(Words::new(format!("Mock {}", mock.n), Role::Ui, tokens.text.one).named(DETAIL_PAGE, &format!("mock-n-{}", mock.id)))
@@ -387,11 +387,10 @@ fn mock_row(spec: &PathSpec<'_>, mock: &MockSummaryRecord, asking: bool, busy: b
 		.child(PixelIcon::new(PixelGlyph::Chevron).color(tokens.text.three))
 		.on_click(go_to(spec.frame, Place::Mock { space: spec.space_id.clone(), mock: mock.id.clone() }, window));
 	let (p_rm, mid) = (spec.page.clone(), mock.id.clone());
-	let rm_btn = Key::new(ctl(DETAIL_PAGE, &format!("mock-rm-{}", mock.id)), KeyKind::Tile)
-		.size(px(28.))
-		.justify_center()
-		.tip(format!("Remove Mock {}", mock.n))
-		.child(PixelIcon::new(PixelGlyph::Close).size(px(12.)).color(tokens.text.two))
+	let remove = format!("Remove Mock {}", mock.n);
+	let rm_btn = keys::close(DETAIL_PAGE, &format!("mock-rm-{}", mock.id), cx)
+		.tip(remove.clone())
+		.aria_label(remove)
 		.on_click(move |_, _, cx| p_rm.update(cx, |p, cx| p.ask_remove_mock(Some(mid.clone()), cx)));
 	h_flex().w_full().min_w_0().items_center().gap(px(6.)).child(open_key).child(rm_btn).into_any_element()
 }

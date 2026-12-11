@@ -179,7 +179,7 @@ fn vault_folder_block(page: &Entity<SettingsPage>, status: &VaultStatusRecord, u
 			vec![open_btn.into_any_element()]
 		};
 		let p_unlink = page.clone();
-		let mut unlink = keys::quiet(PAGE, "vault-unlink", "Unlink", cx).small().disabled(busy);
+		let mut unlink = keys::quiet(PAGE, "vault-unlink", "Unlink", cx).snug().disabled(busy);
 		if !busy {
 			unlink = unlink.on_click(move |_, _, cx| p_unlink.update(cx, SettingsPage::unlink_vault));
 		}
@@ -307,7 +307,9 @@ fn updates_group(page: &Entity<SettingsPage>, snap: &SettingsSnapshot, update: O
 	let status_line: Option<SharedString> = update.and_then(update_status_text).map(SharedString::from);
 	let update_action = if update_state == Some(UpdateStatus::Downloaded) {
 		let p_restart = page.clone();
-		keys::main(PAGE, "update-restart", "Restart now", cx)
+		// One key is lit: Use folder while a path is typed, since that finishes what the learner is doing.
+		let restart = if page.read(cx).vault_typing { keys::plain(PAGE, "update-restart", "Restart now", cx) } else { keys::main(PAGE, "update-restart", "Restart now", cx) };
+		restart
 			.on_click(move |_, window, cx| p_restart.update(cx, |p, cx| p.restart_to_update(window, cx)))
 			.into_any_element()
 	} else {

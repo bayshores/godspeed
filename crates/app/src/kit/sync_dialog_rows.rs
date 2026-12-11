@@ -62,9 +62,8 @@ fn space_checkbox(space: &SpaceSyncStatus, all_checked: bool, disabled: bool, fr
 	let ids: Vec<String> = space.items.iter().map(|i| i.file_id.clone()).collect();
 	let cb = animated_check_box(ElementId::Name(format!("sync-cb:space:{}", space.space_id).into()), all_checked, window, cx);
 	let mut key = Key::new(ctl(PAGE, &format!("space-cb-{}", space.space_id)), KeyKind::Bar)
-		.w(px(28.))
-		.h(px(28.))
-		.ml(px(-6.))
+		.size(cx.look().tokens.size.key)
+		.ml(px(-12.))
 		.flex_none()
 		.justify_center()
 		.disabled(disabled)
@@ -363,7 +362,7 @@ fn file_row(space_id: &str, item: &SyncFileItem, has_size_col: bool, view: &Sync
 	// keeping the 16 px checkbox on the space checkbox rail and the file name at 30 px.
 	let mut key = Key::new(ctl(PAGE, &format!("file-cb-{space_id}-{}", item.file_id)), KeyKind::Bar)
 		.w_full()
-		.h(px(36.))
+		.h(cx.look().tokens.size.key)
 		.px(px(8.))
 		.gap(px(14.))
 		.disabled(disabled)

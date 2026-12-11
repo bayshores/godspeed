@@ -32,7 +32,7 @@ pub(crate) struct ChoiceOption {
 
 /// A binary switch: "On"/"Off" text beside a 44×24 px notched track (hollow 2 px inset `--lh-edge`
 /// off-state brightening on hover → solid `--foreground` on-state) with an 18×18 px notched knob
-/// sliding `3 px ↔ 23 px` over 160 ms, inside a >= 28 px hit target.
+/// sliding `3 px ↔ 23 px` over 160 ms, inside a hit target a key high.
 pub(crate) fn switch(
 	page: &str,
 	thing: &str,
@@ -46,10 +46,10 @@ pub(crate) fn switch(
 	let keys = focus::handle(&id, window, cx);
 	let hovered = window.use_keyed_state(ElementId::Name(format!("switch-hover:{page}:{thing}").into()), cx, |_, _| false);
 	let is_hover = *hovered.read(cx);
-	let (width, height, off, on, knob_size, knob_off, knob_on, slide, hover_edge, word_color, radius) = {
+	let (width, height, off, on, knob_size, knob_off, knob_on, slide, hover_edge, word_color, radius, key_h) = {
 		let tokens = &cx.look().tokens;
 		let look = &tokens.switch;
-		(look.width, look.height, look.off, look.on, look.knob, look.knob_off, look.knob_on, look.slide, tokens.text.three, tokens.text.one, tokens.radius.key)
+		(look.width, look.height, look.off, look.on, look.knob, look.knob_off, look.knob_on, look.slide, tokens.text.three, tokens.text.one, tokens.radius.key, tokens.size.key)
 	};
 	let inset = px(3.);
 	let travel_on = width - inset - knob_size;
@@ -77,7 +77,7 @@ pub(crate) fn switch(
 		.accessibility_label(label)
 		.track_focus(&keys)
 		.relative()
-		.min_h(px(28.))
+		.min_h(key_h)
 		.flex()
 		.items_center()
 		.gap(px(8.))
@@ -100,7 +100,8 @@ pub(crate) fn switch(
 }
 
 /// A segmented choice: a well in `tokens.choice.fill` whose picked option sits on a sliding fill in
-/// `tokens.choice.picked`, the others lifting as rows under the pointer.
+/// `tokens.choice.picked`, the others lifting as rows under the pointer. Its keys are a key high, and
+/// the well is their height and its gap above and below.
 pub(crate) fn segmented(
 	id: &str,
 	page: &'static str,
@@ -110,11 +111,11 @@ pub(crate) fn segmented(
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
-	let (fill, height, picked_tone, gap, inner_radius, unpicked_ink) = {
+	let (fill, picked_tone, gap, inner_radius, unpicked_ink) = {
 		let tokens = &cx.look().tokens;
 		let look = &tokens.choice;
 		let unpicked_ink = tokens.panel_ink(tokens.text.two, look.fill, gpui_kit::white().opacity(tokens.glass.push.hover));
-		(look.fill, look.height, look.picked, look.gap, tokens.radius.mark_key, unpicked_ink)
+		(look.fill, look.picked, look.gap, tokens.radius.mark_key, unpicked_ink)
 	};
 	let count = options.len();
 	let active = picked.min(count.saturating_sub(1));
@@ -123,7 +124,6 @@ pub(crate) fn segmented(
 		.enumerate()
 		.map(|(index, opt)| focus::handle(&ctl(page, &opt.id), window, cx).tab_stop(index == active))
 		.collect();
-	let inner_h = (height - gap * 2.).max(px(28.));
 	let items: Vec<AnyElement> = options
 		.into_iter()
 		.enumerate()
@@ -137,7 +137,7 @@ pub(crate) fn segmented(
 				.aria_toggled(if is_picked { Toggled::True } else { Toggled::False })
 				.with_focus(handles[index].clone())
 				.slid(is_picked)
-				.h(inner_h)
+				.h(cx.look().tokens.size.key)
 				.px(px(14.))
 				.corner(inner_radius)
 				.child(Words::new(opt.label, Role::Key, color).named(page, &opt.id))

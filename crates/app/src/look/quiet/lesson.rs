@@ -46,7 +46,7 @@ const SHEET_EDGES: f32 = SHEET_TOP + SHEET_FOOT;
 /// What the strip's cap leaves out besides the writing row: the strip's head row, its paddings and
 /// the gap under the head, the room under the strip, and the lesson sheet's edges.
 fn strip_chrome(cx: &App) -> f32 {
-	f32::from(cx.look().tokens.size.small_key) + STRIP_TOP + STRIP_FOOT + STRIP_GAP + STRIP_APART + SHEET_EDGES
+	f32::from(cx.look().tokens.size.key) + STRIP_TOP + STRIP_FOOT + STRIP_GAP + STRIP_APART + SHEET_EDGES
 }
 
 /// The lesson, with an enlarged diagram or figure over it while one is open.
@@ -222,7 +222,7 @@ fn sheet_header(model: &LessonModel, seen: &LessonSeen, window: &mut Window, cx:
 		Key::new(ctl("head", "title"), KeyKind::Row)
 			.min_w_0()
 			.flex_shrink(1.)
-			.h(px(34.))
+			.h(tokens.size.key)
 			.px(px(8.))
 			.aria_label(title.clone())
 			.cut_tip(title, "head:where", TipPlace::AboveWithin)

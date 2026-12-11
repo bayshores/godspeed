@@ -84,7 +84,8 @@ pub(crate) fn update_banner(model: UpdateBannerModel, max_w: Pixels, cx: &App) -
 		let on_later = model.on_later;
 		let on_restart = model.on_restart;
 		let later = keys::plain(PAGE, "later", "Later", cx).on_click(move |_, window, cx| on_later(window, cx));
-		let restart = keys::main(PAGE, "restart", "Restart to update", cx).on_click(move |_, window, cx| on_restart(window, cx));
+		// A notice comes to the learner, so the page under it keeps the one lit key.
+		let restart = keys::plain(PAGE, "restart", "Restart to update", cx).on_click(move |_, window, cx| on_restart(window, cx));
 		h_flex().w_full().justify_end().gap(px(8.)).pt(px(4.)).child(later).child(restart)
 	});
 

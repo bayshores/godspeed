@@ -420,11 +420,16 @@ fn graph_slip_enters_swaps_blocks_exiting_clicks_and_rests() {
 
 	cx.update(|cx| graph.update(cx, |g, cx| g.close_panel(cx)));
 	draw_now(&mut cx, window);
-	step_requested(&mut cx, window, 48);
-	if cx.update_window(window, |_, w, _| w.try_find(ctl("graph", "study-fact")).is_some()).unwrap() {
-		cx.update_window(window, |_, w, cx| w.click(ctl("graph", "study-fact"), cx)).unwrap();
-		assert!(matches!(cx.update(|cx| frame.read(cx).place()), Place::Space { page: SpacePage::Graph, .. }), "exiting Graph slip must NOT accept clicks");
-	}
+	step_requested(&mut cx, window, 16);
+	// The click lands on the leaving slip itself: its Study key's middle is still above the slip's
+	// clipped edge, so the foot bar's keys under that edge are not what it presses.
+	let (study, foot) = cx.update_window(window, |_, w, _| (w.try_find(ctl("graph", "study-fact")).map(|f| f.bounds()), w.try_find(reg("graph:foot")).map(|f| f.bounds()))).unwrap();
+	let (study, foot) = (study.expect("the leaving slip shows its Study key"), foot.expect("the Graph has its foot bar"));
+	assert!(study.center().y < foot.top(), "the click must land on the leaving slip, not on the foot bar under its edge");
+	let camera_bound = cx.update(|cx| graph.read(cx).flight.as_ref().map(|f| f.to));
+	cx.update_window(window, |_, w, cx| w.click(ctl("graph", "study-fact"), cx)).unwrap();
+	assert!(matches!(cx.update(|cx| frame.read(cx).place()), Place::Space { page: SpacePage::Graph, .. }), "exiting Graph slip must NOT accept clicks");
+	assert_eq!(cx.update(|cx| graph.read(cx).flight.as_ref().map(|f| f.to)), camera_bound, "a click on the leaving slip must not move the picture under it");
 	step_requested(&mut cx, window, 300);
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0);
 }

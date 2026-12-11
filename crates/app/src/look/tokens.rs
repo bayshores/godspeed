@@ -276,12 +276,8 @@ pub(crate) struct Sizes {
 	pub(crate) bar_h_narrow: Pixels,
 	/// Centered page column max width (1460 px).
 	pub(crate) page_max_w: Pixels,
-	/// Standard key height (40 px).
+	/// A key's height (40 px), which every key outside the top bar has at least.
 	pub(crate) key: Pixels,
-	/// Small key height (30 px).
-	pub(crate) small_key: Pixels,
-	/// A compact action/icon key in a row or bar.
-	pub(crate) bar_key: Pixels,
 	/// A chip tag height (`24 px`).
 	pub(crate) chip: Pixels,
 	/// A meter's height.

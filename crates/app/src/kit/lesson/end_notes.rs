@@ -89,7 +89,7 @@ fn end_notes_strip(
 			.child(Words::new(line, Role::Ui, text_two).named("lesson", "notes-saved").wraps())
 	});
 	let dismiss_page = page.clone();
-	let dismiss = keys::icon("lesson", "notes-dismiss", PixelIcon::new(PixelGlyph::Close), "Dismiss", cx)
+	let dismiss = keys::close("lesson", "notes-dismiss", cx).tip("Dismiss").aria_label("Dismiss")
 		.on_click(move |_, _, cx| dismiss_page.update(cx, LessonPage::dismiss_end_notes));
 	let head = h_flex()
 		.w_full()
@@ -134,7 +134,7 @@ fn note_chip(
 			.id(reg(&format!("lesson:note-page-{at}")))
 			.relative()
 			.max_w_full()
-			.min_h(tokens.size.chip)
+			.min_h(tokens.size.key)
 			.px(px(10.))
 			.py(px(4.))
 			.gap(px(6.))
@@ -150,9 +150,9 @@ fn note_chip(
 	let open_page = page.clone();
 	let mark = (card.kind == NoteKind::Mine).then(|| Words::new("Yours", Role::Count, tokens.text.three).named("lesson", &format!("note-mark-{at}")));
 	Key::new(ctl("lesson", &format!("note-page-{at}")), KeyKind::Tile)
-		.small()
+		.snug()
 		.h_auto()
-		.min_h(tokens.size.chip)
+		.min_h(tokens.size.key)
 		.max_w_full()
 		.px(px(10.))
 		.py(px(4.))

@@ -8,6 +8,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, TestSupportExt as _, Window, div, px};
 
+use crate::derive::settings_agent::takes_code;
 use crate::kit::agent_card::draw_agent_card;
 use crate::kit::choice::switch;
 use crate::kit::field::field;
@@ -205,7 +206,10 @@ fn draw_start_command_row(
 	let save_page = page.clone();
 	let reset_page = page.clone();
 	let cancel_page = page.clone();
-	let save_btn = keys::main(PAGE, "save-command", "Save", cx)
+	// While the sign-in asks for its code, Send is the lit key and Save stays plain.
+	let asks_code = page.read(cx).agent_setup.read(cx).health.as_ref().is_some_and(takes_code);
+	let save_btn = if asks_code { keys::plain(PAGE, "save-command", "Save", cx) } else { keys::main(PAGE, "save-command", "Save", cx) };
+	let save_btn = save_btn
 		.disabled(busy)
 		.on_click(move |_, _, cx| save_page.update(cx, |p, cx| p.save_command(None, cx)));
 	let reset_btn = keys::quiet(PAGE, "reset-command", "Reset to default", cx)

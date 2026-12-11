@@ -237,9 +237,9 @@ fn zoom_bar(spec: &FitPicture, state: &Entity<FitView>, cx: &App) -> AnyElement 
 	} else {
 		(KeyKind::Tile, tokens.text.one, tokens.text.three)
 	};
-	let key = |thing: &str, tip: &'static str| Key::new(ctl(spec.name, thing), kind).small().justify_center().tip(tip);
+	let key = |thing: &str, tip: &'static str| Key::new(ctl(spec.name, thing), kind).snug().justify_center().tip(tip);
 	let (out, fit, into) = (state.clone(), state.clone(), state.clone());
-	let zoom_out = key("zoom-out", "Zoom out").w(tokens.size.small_key).px(px(0.)).child(PixelIcon::new(PixelGlyph::Minus).color(ink)).on_click(move |_, _, cx| {
+	let zoom_out = key("zoom-out", "Zoom out").w(tokens.size.key).px(px(0.)).child(PixelIcon::new(PixelGlyph::Minus).color(ink)).on_click(move |_, _, cx| {
 		out.update(cx, |view, cx| {
 			view.zoom_by(1. / STEP, None);
 			cx.notify();
@@ -251,7 +251,7 @@ fn zoom_bar(spec: &FitPicture, state: &Entity<FitView>, cx: &App) -> AnyElement 
 			cx.notify();
 		});
 	});
-	let zoom_in = key("zoom-in", "Zoom in").w(tokens.size.small_key).px(px(0.)).child(PixelIcon::new(PixelGlyph::Plus).color(ink)).on_click(move |_, _, cx| {
+	let zoom_in = key("zoom-in", "Zoom in").w(tokens.size.key).px(px(0.)).child(PixelIcon::new(PixelGlyph::Plus).color(ink)).on_click(move |_, _, cx| {
 		into.update(cx, |view, cx| {
 			view.zoom_by(STEP, None);
 			cx.notify();

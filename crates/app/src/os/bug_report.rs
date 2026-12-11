@@ -38,7 +38,7 @@ pub(crate) fn build_url(version: &str, os: &str, os_version: &str, arch: &str) -
 		other => other,
 	};
 	let template = format!(
-		"### What happened\n\n### What you expected\n\n### Steps to reproduce\n\n---\ngodspeed {version} · {platform} {os_version} {arch}"
+		"### What happened\n\n### What you expected\n\n### Steps to reproduce\n\n---\ngodspeed {version} on {platform} {os_version} {arch}"
 	);
 	format!("{ISSUES_NEW}{}", percent_encode_component(&template))
 }
@@ -62,7 +62,7 @@ mod tests {
 
 	#[test]
 	fn builds_issue_url_with_template_version_and_os() {
-		let body = "### What happened\n\n### What you expected\n\n### Steps to reproduce\n\n---\ngodspeed 0.6.83 · macOS 26.0.1 arm64";
+		let body = "### What happened\n\n### What you expected\n\n### Steps to reproduce\n\n---\ngodspeed 0.6.83 on macOS 26.0.1 arm64";
 		let link = build_url("0.6.83", "macos", "26.0.1", "arm64");
 		assert_eq!(link, format!("{ISSUES_NEW}{}", percent_encode_component(body)));
 		assert!(link.starts_with("https://github.com/bayshores/godspeed/issues/new?body=%23%23%23%20What%20happened%0A%0A"));
@@ -70,8 +70,8 @@ mod tests {
 
 	#[test]
 	fn labels_windows_and_linux_platforms() {
-		assert!(build_url("1.0.0", "windows", "10.0", "x64").ends_with(&percent_encode_component("godspeed 1.0.0 · Windows 10.0 x64")));
-		assert!(build_url("1.0.0", "linux", "6.8", "x64").ends_with(&percent_encode_component("godspeed 1.0.0 · Linux 6.8 x64")));
+		assert!(build_url("1.0.0", "windows", "10.0", "x64").ends_with(&percent_encode_component("godspeed 1.0.0 on Windows 10.0 x64")));
+		assert!(build_url("1.0.0", "linux", "6.8", "x64").ends_with(&percent_encode_component("godspeed 1.0.0 on Linux 6.8 x64")));
 		assert_eq!(arch_label("aarch64"), "arm64");
 		assert_eq!(arch_label("x86_64"), "x64");
 	}

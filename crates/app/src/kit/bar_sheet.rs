@@ -54,7 +54,7 @@ pub(crate) fn sheet(
 	}
 	popup::host(
 		HostSpec { id: SharedString::from(id), anchor: Anchor::TopRight, hang: true, on_open, on_key: None, tallest: None },
-		key.pressed_while_open(),
+		key,
 		move |control, phase, window, cx| {
 			let look = Surface { fill: cx.look().tokens.card.fill, size: Size::even(width, px(PAD)), most: None };
 			let body = body(control, phase, window, cx);

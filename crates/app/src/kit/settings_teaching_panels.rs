@@ -297,7 +297,7 @@ pub(crate) fn draw_instructions(page: &Entity<SettingsTeachingPage>, area_id: &'
 	let text_two = cx.look().tokens.text.two;
 	let back_btn = Key::new(ctl(PAGE, "instructions-back"), KeyKind::Row)
 		.aria_label("Back to Teaching")
-		.h(px(32.))
+		.h(cx.look().tokens.size.key)
 		.px(px(8.))
 		.gap(px(6.))
 		.child(Icon::new(IconName::ArrowLeft).size(px(14.)).text_color(text_two))

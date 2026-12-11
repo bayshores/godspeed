@@ -86,7 +86,7 @@ fn pdf_chip(page: &str, (at, n): (usize, usize), name: &SharedString, path: &Sha
 	let path = path.clone();
 	Key::new(ctl(page, &thing), KeyKind::Row)
 		.relative()
-		.min_h(px(32.))
+		.min_h(cx.look().tokens.size.key)
 		.max_w(px(CHIP_MAX_W))
 		.px(px(12.))
 		.py(px(4.))

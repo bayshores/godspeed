@@ -98,11 +98,11 @@ fn format_token_count(tokens: u64) -> String {
 	format!("{} tokens", format_short_tokens(tokens))
 }
 
-/// Per-file size label shown beside each waiting file ("12 pages · ~4k" or "~1.5k").
+/// Per-file size label shown beside each waiting file ("12 pages (~4k)" or "~1.5k").
 pub fn file_size_label(pages: Option<u32>, tokens: u64) -> String {
 	let short = format_short_tokens(tokens);
 	match pages.filter(|p| *p > 0) {
-		Some(p) => format!("{} · {short}", plural(p as usize, "page", "pages")),
+		Some(p) => format!("{} ({short})", plural(p as usize, "page", "pages")),
 		None => short,
 	}
 }
@@ -161,8 +161,8 @@ mod tests {
 		assert_eq!(format_token_count(2_000), "~2k tokens");
 		assert_eq!(format_token_count(3_400), "~3.5k tokens");
 		assert_eq!(format_token_count(45_200), "~45k tokens");
-		assert_eq!(file_size_label(Some(12), 4_000), "12 pages · ~4k");
-		assert_eq!(file_size_label(Some(1), 800), "1 page · <1k");
+		assert_eq!(file_size_label(Some(12), 4_000), "12 pages (~4k)");
+		assert_eq!(file_size_label(Some(1), 800), "1 page (<1k)");
 		assert_eq!(file_size_label(None, 1_500), "~1.5k");
 	}
 

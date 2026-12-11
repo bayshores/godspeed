@@ -165,7 +165,7 @@ fn files_section(entity: &Entity<DeadlineDialogState>, window: &mut Window, cx: 
 	let bar = tokens.bar;
 	let empty_el = listed.is_empty().then(|| Words::new("No file matches.", Role::Ui, bar.muted).named(DIALOG_PAGE, "no-files"));
 	let list_well = v_flex()
-		.id(reg("deadline-dialog:files"))
+		.id(reg("scroll:deadline-dialog-files"))
 		.w_full()
 		.max_h(px(200.))
 		.p(px(8.))
@@ -185,7 +185,7 @@ fn file_check_row(file: &SpaceFile, checked: bool, note: Option<String>, busy: b
 	let note_el = note.map(|n| Words::new(n, Role::Ui, bar.muted).named(DIALOG_PAGE, &format!("fday-{}", file.id)));
 	let mut key = Key::new(ctl(DIALOG_PAGE, &format!("file-{}", file.id)), KeyKind::Bar)
 		.w_full()
-		.h(px(32.))
+		.h(cx.look().tokens.size.key)
 		.px(px(8.))
 		.gap(px(8.))
 		.child(checkbox)
@@ -201,7 +201,7 @@ fn done_checkbox(entity: &Entity<DeadlineDialogState>, done: bool, busy: bool, c
 	let bar = cx.look().tokens.bar;
 	let checkbox = check_box(done, (bar.ink, bar.border, bar.fill), cx);
 	let e = entity.clone();
-	let mut key = Key::new(ctl(DIALOG_PAGE, "done"), KeyKind::Bar).h(px(32.)).px(px(6.)).gap(px(8.)).child(checkbox).child(Words::new("Done", Role::Ui, bar.ink).named(DIALOG_PAGE, "done"));
+	let mut key = Key::new(ctl(DIALOG_PAGE, "done"), KeyKind::Bar).h(cx.look().tokens.size.key).px(px(6.)).gap(px(8.)).child(checkbox).child(Words::new("Done", Role::Ui, bar.ink).named(DIALOG_PAGE, "done"));
 	if !busy {
 		key = key.on_click(move |_, _, cx| e.update(cx, DeadlineDialogState::toggle_done));
 	}

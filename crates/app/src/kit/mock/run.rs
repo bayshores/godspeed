@@ -9,7 +9,6 @@
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::base::Selectable as _;
 use gpui_kit::component::input::{Editor, Textarea};
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -28,6 +27,7 @@ use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
+use crate::motion::fill::sliding;
 use crate::pages::mock::MockPage;
 use crate::records::mock::{MockQuestion, MockViewRecord, QuestionBody, RunOutcomeRecord};
 
@@ -81,7 +81,7 @@ pub(crate) fn mock_run(page: &Entity<MockPage>, view: &MockViewRecord, teacher: 
 		return div().size_full().into_any_element();
 	};
 
-	let pills = question_pills(page, view, cx);
+	let pills = question_pills(page, view, window, cx);
 	let q_block = question_block(page, &question, cx);
 	let a_block = match &question.body {
 		QuestionBody::Code { examples, .. } => code_answer(page, (&question, examples), (work.language, teacher), window, cx),
@@ -115,24 +115,26 @@ pub(crate) fn mock_run(page: &Entity<MockPage>, view: &MockViewRecord, teacher: 
 		.into_any_element()
 }
 
-/// Question number pills row: the active one lit, the others plain tiles, with a check once submitted.
-fn question_pills(page: &Entity<MockPage>, view: &MockViewRecord, cx: &App) -> AnyElement {
+/// The question numbers, glass tiles with a check once submitted. The one shown is a pick in a set,
+/// so it sits on the set's sliding picked fill, as a segmented pick's does, never lit.
+fn question_pills(page: &Entity<MockPage>, view: &MockViewRecord, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
+	let (picked_tone, radius) = (tokens.choice.picked, tokens.radius.key);
 	let (at, submitted_flags) = {
 		let state = page.read(cx);
 		let flags: Vec<bool> = view.mock.questions.iter().map(|q| state.works.get(&q.id).is_some_and(|w| w.submitted)).collect();
 		(state.at, flags)
 	};
-	let pills = view.mock.questions.iter().enumerate().map(|(i, q)| {
+	let pills: Vec<AnyElement> = view.mock.questions.iter().enumerate().map(|(i, q)| {
 		let picked = i == at;
 		let done = submitted_flags.get(i).copied().unwrap_or(false);
 		let nav_page = page.clone();
 		let kind = KeyKind::Tile;
 		let check = done.then(|| Icon::new(IconName::Check).size(px(11.)).text_color(if picked { tokens.text.one } else { tokens.status.right }));
 		Key::new(ctl("mock", &format!("q-{}", i + 1)), kind)
-			.selected(picked)
-			.h(px(36.))
-			.min_w(px(36.))
+			.slid(picked)
+			.h(tokens.size.key)
+			.min_w(tokens.size.key)
 			.px(px(12.))
 			.gap(px(5.))
 			.justify_center()
@@ -140,17 +142,10 @@ fn question_pills(page: &Entity<MockPage>, view: &MockViewRecord, cx: &App) -> A
 			.child(Words::new(format!("{}", i + 1), Role::Count, tokens.text.one).named("mock", &format!("q-{}", i + 1)))
 			.children(check)
 			.on_click(move |_, _, cx| nav_page.update(cx, |m, cx| m.select_question(i, cx)))
-	});
-
-	h_flex()
-		.id(reg("mock:pills"))
-		.w_full()
-		.flex_wrap()
-		.items_center()
-		.gap(px(8.))
-		.children(pills)
-		.test_support()
-		.into_any_element()
+			.into_any_element()
+	}).collect();
+	let numbers = h_flex().w_full().flex_wrap().items_center().gap(px(8.)).children(pills);
+	div().id(reg("mock:pills")).w_full().child(sliding("mock:numbers", numbers, (!view.mock.questions.is_empty()).then_some(at), picked_tone, radius, window, cx)).test_support().into_any_element()
 }
 
 fn question_block(page: &Entity<MockPage>, question: &MockQuestion, cx: &App) -> AnyElement {

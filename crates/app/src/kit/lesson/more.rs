@@ -60,14 +60,12 @@ pub(crate) fn lesson_more(lesson: &Entity<LessonPage>, ink: gpui_kit::Hsla, wind
 	let stats = lesson.read(cx).panels.stats.clone();
 	let items = lesson_more_items(lesson, cx);
 	let tokens = &cx.look().tokens;
-	// While its menu shows it is pressed, never lit: the open tab's lit glass is the bar's one lit thing.
 	let trigger = keys::Key::new(crate::kit::ctl("head", "more"), keys::KeyKind::Bar)
 		.flex_none()
 		.w(px(BAR_MORE_W))
 		.h(tokens.size.bar_tile_h())
 		.justify_center()
 		.corner(tokens.radius.key)
-		.pressed_while_open()
 		.tip("Lesson actions")
 		.child(PixelIcon::new(PixelGlyph::More).rotate(90).color(ink));
 	let more_menu = menu::hanging(LESSON_MORE_POPUP, trigger, Anchor::TopRight, items, window, cx);
@@ -87,12 +85,10 @@ pub(crate) fn lesson_sheet_more(lesson: &Entity<LessonPage>, window: &mut Window
 	let stats = lesson.read(cx).panels.stats.clone();
 	let items = lesson_more_items(lesson, cx);
 	let tokens = &cx.look().tokens;
-	let open = popup::is_shown(LESSON_MORE_POPUP, cx);
 	let trigger = keys::Key::new(crate::kit::ctl("head", "more"), keys::KeyKind::Tile)
 		.flex_none()
-		.size(px(32.))
+		.size(tokens.size.key)
 		.justify_center()
-		.selected(open)
 		.tip("Lesson actions")
 		.child(PixelIcon::new(PixelGlyph::More).rotate(90).color(tokens.text.two));
 	let more_menu = menu::menu(LESSON_MORE_POPUP, trigger, Anchor::TopRight, items, window, cx);

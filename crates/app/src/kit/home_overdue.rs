@@ -88,7 +88,8 @@ fn overdue_actions(
 	let can_done = !model.busy && (!multi || !active_ticked.is_empty());
 	let can_not_yet = !model.busy && (!multi || active_ticked.len() < model.deadlines.len());
 	let done_key = {
-		let mut key = keys::main("overdue-notice", "done", "Mark done", cx);
+		// A notice comes to the learner, so the page under it keeps the one lit key.
+		let mut key = keys::plain("overdue-notice", "done", "Mark done", cx);
 		if can_done {
 			let frame = model.frame.clone();
 			let ids: Vec<SharedString> = if multi { active_ticked.iter().map(|(_, id)| id.clone()).collect() } else { vec![first.0.id.clone()] };
@@ -131,7 +132,7 @@ fn check_row(frame: &Entity<Frame>, deadline: &Deadline, color_index: usize, che
 		.px(px(8.))
 		.gap(px(10.))
 		.child(check_box)
-		.min_h(px(36.))
+		.min_h(cx.look().tokens.size.key)
 		.py(px(4.))
 		.child(v_flex().flex_1().min_w_0().child(div().w_full().min_w_0().flex().child(name_words)).child(div().w_full().min_w_0().flex().child(space_words)));
 	if busy {

@@ -90,9 +90,9 @@ pub(crate) fn tokens() -> Tokens {
 			knob_on: hex(0x131313),
 			slide: Move::ms(160, Curve::Bezier(0.2, 0., 0., 1.)),
 		},
-		choice: ChoiceLook { height: px(38.), fill: black(0.20), picked: white(0.14), gap: px(3.) },
+		choice: ChoiceLook { fill: black(0.20), picked: white(0.14), gap: px(3.) },
 		select: SelectLook { height: px(40.), fill: black(0.20), open: white(0.14), radius: px(10.) },
-		fold: FoldLook { head: px(34.), fill: white(0.07), radius: px(10.) },
+		fold: FoldLook { fill: white(0.07), radius: px(10.) },
 		pane_edge: PaneEdgeLook { grab: px(6.), rest: white(0.), hover: white(0.12) },
 		drop: DropLook { fill: white(0.10), words: text.two },
 	}
@@ -186,7 +186,7 @@ fn glass_looks(color: Hsla) -> GlassLooks {
 		list_row: part(white(0.), None, None, 12.),
 		panel: Glass { shadow: true, ..part(black(0.20), None, rim(0.18, 0.05), 22.) },
 		danger: Glass { fill: hex(0xa83232).opacity(0.40), ..tile },
-		push: Push { hover: 0.10, press: 0.18, rim: Rim { top: white(0.18), bottom: white(0.05) }, tile_scale: 0.985, key_scale: 0.95 },
+		push: Push { hover: 0.10, press: 0.18, rim: Rim { top: white(0.18), bottom: white(0.05) }, tile_scale: 0.985 },
 	}
 }
 
@@ -207,8 +207,6 @@ fn sizes() -> Sizes {
 		bar_h_narrow: px(96.),
 		page_max_w: px(1460.),
 		key: px(40.),
-		small_key: px(30.),
-		bar_key: px(30.),
 		chip: px(24.),
 		meter: px(14.),
 		lesson_tile: px(80.),

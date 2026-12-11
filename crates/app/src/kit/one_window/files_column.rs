@@ -23,6 +23,7 @@ use crate::kit::words::{Role, Words};
 use crate::kit::writing_row::OnPress;
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
+use crate::motion::fill::sliding;
 use crate::motion::moment::Moment;
 
 pub(crate) type KeyCallback = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
@@ -150,9 +151,7 @@ fn files_section(spec: &SpaceLeftColumnSpec<'_>, in_sheet: bool, window: &mut Wi
 			keys::plain_plus(PAGE, "add", "Add files", cx)
 		} else {
 			Key::new(ctl(PAGE, "add"), KeyKind::Tile)
-				.small()
-				.px(px(10.))
-				.gap(px(6.))
+				.snug()
 				.aria_label("Add files")
 				.child(PixelIcon::new(PixelGlyph::Plus).size(px(12.)).color(tokens.text.two))
 				.child(Words::new("Add files", Role::Key, tokens.text.one).named(PAGE, "add"))
@@ -165,13 +164,15 @@ fn files_section(spec: &SpaceLeftColumnSpec<'_>, in_sheet: bool, window: &mut Wi
 			.gap(px(8.))
 			.child(
 				h_flex()
+					.id(reg("ow-files:head"))
 					.w_full()
-					.min_h(px(34.))
+					.py(px(4.))
 					.items_center()
 					.justify_between()
 					.gap(px(8.))
 					.child(Words::new("Files", Role::Body, tokens.text.one).named(PAGE, "heading"))
-					.child(add_btn),
+					.child(add_btn)
+					.test_support(),
 			)
 			.test_support()
 			.into_any_element();
@@ -181,21 +182,24 @@ fn files_section(spec: &SpaceLeftColumnSpec<'_>, in_sheet: bool, window: &mut Wi
 	let add_btn = if in_sheet {
 		keys::plain_plus(PAGE, "add", "Add files", cx)
 	} else {
-		Key::new(ctl(PAGE, "add"), KeyKind::Tile).size(tokens.size.small_key).justify_center().tip("Add files").child(PixelIcon::new(PixelGlyph::Plus).color(tokens.text.two))
+		Key::new(ctl(PAGE, "add"), KeyKind::Tile).size(tokens.size.key).justify_center().tip("Add files").child(PixelIcon::new(PixelGlyph::Plus).color(tokens.text.two))
 	}
 	.on_click(move |_, window, cx| on_add(window, cx));
 
 	let header = h_flex()
+		.id(reg("ow-files:head"))
 		.w_full()
 		.flex_none()
-		.min_h(px(34.))
+		.py(px(4.))
 		.items_center()
 		.justify_between()
 		.gap(px(8.))
 		.child(Words::new("Files", Role::Body, tokens.text.one).named(PAGE, "heading"))
-		.child(add_btn);
+		.child(add_btn)
+		.test_support();
 
-	let rows = build_file_rows(spec, spot, filtering, pulse_alpha, cx);
+	let (rows, picked) = build_file_rows(spec, spot, filtering, pulse_alpha, cx);
+	let (picked_tone, radius) = (tokens.choice.picked, tokens.radius.key);
 	let empty_msg = (spec.files_view.is_empty() && filtering).then(|| {
 		div()
 			.px(px(10.))
@@ -208,7 +212,7 @@ fn files_section(spec: &SpaceLeftColumnSpec<'_>, in_sheet: bool, window: &mut Wi
 		.w_full()
 		.gap(px(6.))
 		.child(header)
-		.child(v_flex().w_full().gap(px(LIST_GAP)).children(rows).children(empty_msg))
+		.child(sliding("ow-files-files", v_flex().w_full().gap(px(LIST_GAP)).children(rows).children(empty_msg), picked, picked_tone, radius, window, cx))
 		.test_support()
 		.into_any_element()
 }
@@ -239,13 +243,14 @@ fn reading_pulse_for(reading_file_id: Option<&SharedString>, window: &mut Window
 	Some(alpha)
 }
 
+/// The Files list's rows, and where among them the picked file's row is.
 fn build_file_rows(
 	spec: &SpaceLeftColumnSpec<'_>,
 	spot: Hsla,
 	filtering: bool,
 	pulse_alpha: Option<f32>,
 	cx: &App,
-) -> Vec<AnyElement> {
+) -> (Vec<AnyElement>, Option<usize>) {
 	const CULL_MIN: usize = 24;
 	const GROUP_ROW_H: f32 = 34.;
 	const FILE_ROW_H: f32 = 58.;
@@ -270,6 +275,7 @@ fn build_file_rows(
 	}
 
 	let reading_id = spec.reading_file_id.map(SharedString::as_ref);
+	let picked = |item: &FlatItem<'_>| matches!(item, FlatItem::File(file, _) if spec.selected_file_id == Some(file.id.as_ref()));
 	let render_flat = |item: &FlatItem<'_>| match item {
 		FlatItem::Group(group, expanded, extra_top) => {
 			let head = group_header(group, *expanded, &spec.on_toggle_group, cx);
@@ -292,15 +298,17 @@ fn build_file_rows(
 				idx <= 1 || spec.selected_file_id == Some(file.id.as_ref()) || reading_id == Some(file.id.as_ref()),
 			),
 		});
-		slots
+		let at = slots.iter().position(|slot| matches!(slot, ViewportSlot::Item(idx) if picked(&flat[*idx])));
+		let rows = slots
 			.into_iter()
 			.map(|slot| match slot {
 				ViewportSlot::Gap(h) => div().w_full().flex_none().h(px(h)).into_any_element(),
 				ViewportSlot::Item(idx) => render_flat(&flat[idx]),
 			})
-			.collect()
+			.collect();
+		(rows, at)
 	} else {
-		flat.iter().map(render_flat).collect()
+		(flat.iter().map(render_flat).collect(), flat.iter().position(picked))
 	}
 }
 
@@ -310,6 +318,7 @@ fn group_header(group: &LeftFileGroup, expanded: bool, on_toggle: &KeyCallback, 
 	let toggle = on_toggle.clone();
 	let chevron = PixelIcon::new(PixelGlyph::Chevron).rotate(if expanded { 90 } else { 0 }).size(px(12.)).color(tokens.text.three);
 	Key::new(ctl(PAGE, &format!("group-{}", group.key)), KeyKind::Row)
+		.list_row()
 		.w_full()
 		.min_h(px(32.))
 		.px(px(6.))
@@ -331,8 +340,6 @@ fn file_row(
 	on_open_file: &KeyCallback,
 	cx: &App,
 ) -> AnyElement {
-	use gpui_kit::base::Selectable as _;
-
 	let tokens = &cx.look().tokens;
 	let file_id = file.id.clone();
 	let open = on_open_file.clone();
@@ -349,7 +356,8 @@ fn file_row(
 	});
 
 	let key = Key::new(ctl(PAGE, &format!("file-{}", file.id)), KeyKind::Row)
-		.selected(selected)
+		.list_row()
+		.slid(selected)
 		.w_full()
 		.min_w_0()
 		.items_start()

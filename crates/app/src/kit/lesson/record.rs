@@ -32,6 +32,10 @@ use crate::writing::TypedMath;
 
 /// Drawn math beside a line of `Talk`, at its size and a little more.
 const MATH_SIZE: f32 = 18.;
+/// The answered card's room above and below its parts, and between them, which its Show details key
+/// reaches over.
+const CARD_Y: f32 = 10.;
+const CARD_GAP: f32 = 6.;
 /// Inverse flash duration: holds solid right/wrong for 110 ms, then settles over 110 ms.
 pub(crate) const FLASH_MS: u64 = 220;
 
@@ -134,8 +138,12 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 
 	let chevron = PixelIcon::new(PixelGlyph::Chevron).rotate(if open { 270 } else { 90 }).color(q_ink);
 	let toggle_state = open_state.clone();
+	// It reaches below over the card's room only when nothing follows its line.
+	let below = if open || block.thinking.is_some() { CARD_GAP } else { CARD_Y };
 	let toggle_btn = Key::new(ctl("lesson", &format!("answered-toggle-{at}")), KeyKind::Row)
-		.size(px(26.))
+		.held(px(CARD_Y))
+		.mb(px(-below))
+		.w(cx.look().tokens.size.key)
 		.justify_center()
 		.tip(if open { "Hide details" } else { "Show details" })
 		.child(chevron)
@@ -169,8 +177,8 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 		.min_h(px(44.))
 		.justify_center()
 		.px(px(16.))
-		.py(px(10.))
-		.gap(px(4.))
+		.py(px(CARD_Y))
+		.gap(px(CARD_GAP))
 		.child(head)
 		.children(details)
 		.children(thinking)
@@ -359,7 +367,7 @@ pub(crate) fn thinking_row(
 	let toggle_page = page.clone();
 	let toggle_key = key.clone();
 	let trigger = Key::new(ctl("lesson", thing), KeyKind::Row)
-		.h(px(28.))
+		.h(cx.look().tokens.size.key)
 		.px(px(6.))
 		.gap(px(6.))
 		.child(chevron)
@@ -461,7 +469,7 @@ pub(crate) fn jump_to_end_row(page: &Entity<LessonPage>, cx: &App) -> AnyElement
 	let tokens = &cx.look().tokens;
 	let page = page.clone();
 	let key = Key::new(ctl("lesson", "jump-end"), KeyKind::Tile)
-		.small()
+		.snug()
 		.tip("Jump to latest")
 		.child(PixelIcon::new(PixelGlyph::Chevron).rotate(90).color(tokens.text.one))
 		.child(Words::new("Latest", Role::Key, tokens.text.one).named("lesson", "jump-end"))

@@ -8,7 +8,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::base::Selectable as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Hsla, ImageSource, Pixels, SharedString, TestSupportExt as _, Window, div, img, px, relative};
@@ -40,7 +39,7 @@ pub(crate) fn figure(page: &Entity<LessonPage>, data: &FigureData, printed: bool
 	let picture = picture_on(&data.bytes, printed, cx);
 	let tokens = &cx.look().tokens;
 	let page = page.clone();
-	let key = figure_key("lesson", "as-printed", IconName::File, "As printed", tokens.text.two).selected(printed).on_click(move |_, _, cx| page.update(cx, LessonPage::toggle_printed));
+	let key = figure_key("lesson", "as-printed", IconName::File, "As printed", tokens.text.two).on(printed).on_click(move |_, _, cx| page.update(cx, LessonPage::toggle_printed));
 	let shown = div().id(reg("lesson:figure-image")).w_full().aspect_ratio(SHAPE).rounded(tokens.radius.row).overflow_hidden().children(picture.map(|picture| img(ImageSource::Render(picture)).size_full().rounded(tokens.radius.row))).test_support();
 	let caption = Words::new(data.caption.clone(), Role::Body, tokens.text.two).named("lesson", "figure-caption").wraps();
 	v_flex().w_full().gap(px(8.)).child(figure_sheet("lesson:figure", vec![key.into_any_element()], shown, cx)).child(caption).into_any_element()

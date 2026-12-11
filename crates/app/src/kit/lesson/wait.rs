@@ -48,7 +48,7 @@ pub(crate) fn background_job_row(
 ) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let stop_key = Key::new(ctl(page, &format!("stop-job-{}", job.id)), KeyKind::Tile)
-		.h(px(30.))
+		.h(tokens.size.key)
 		.px(px(12.))
 		.disabled(is_stopping)
 		.child(Words::new("Stop", Role::Key, tokens.text.one).named(page, &format!("stop-job-{}", job.id)))

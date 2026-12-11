@@ -329,11 +329,11 @@ pub(super) fn deadlines_tab_dialog_and_detail_pass_at_all_four_widths() {
 		settle(&mut cx, window);
 		assert!(cx.update_window(window, |_, window, _| window.try_find(gpui_kit::ElementId::Name("txt:deadline-dialog:error".into())).is_some()).unwrap(), "empty name should show error");
 
+		if pictures {
+			headless::picture(&mut cx, window, &format!("deadline-dialog-{width}"));
+		}
 		// Mutate draft via kind click -> Cancel asks "Discard your changes?".
 		if (width - 1500.).abs() < 1. {
-			if pictures {
-				headless::picture(&mut cx, window, "deadline-dialog-1500");
-			}
 			cx.update_window(window, |_, window, cx| window.click(ctl("deadline-dialog", "kind-exam"), cx)).unwrap();
 			settle(&mut cx, window);
 			cx.update_window(window, |_, window, cx| window.click(ctl("deadline-dialog", "cancel"), cx)).unwrap();

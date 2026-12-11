@@ -132,7 +132,7 @@ pub(crate) fn teacher_question_card(page: &'static str, data: &RightGapData, fra
 			data.space_color,
 		);
 		let mut k = Key::new(ctl(page, "gap-primary"), KeyKind::Tile)
-			.small()
+			.snug()
 			.px(px(12.))
 			.disabled(data.busy)
 			.child(Words::new("Close space", Role::Key, tokens.text.one).named(page, "gap-primary"));
@@ -149,7 +149,7 @@ pub(crate) fn teacher_question_card(page: &'static str, data: &RightGapData, fra
 		);
 		let label = format!("Ask {}", data.teacher);
 		let mut k = Key::new(ctl(page, "gap-primary"), KeyKind::Tile)
-			.small()
+			.snug()
 			.px(px(12.))
 			.disabled(data.busy)
 			.child(Words::new(label, Role::Key, tokens.text.one).named(page, "gap-primary"));
@@ -166,7 +166,7 @@ pub(crate) fn teacher_question_card(page: &'static str, data: &RightGapData, fra
 			SharedString::from(data.gap.key.clone()),
 		);
 		let mut k = Key::new(ctl(page, "gap-wave"), KeyKind::Tile)
-			.small()
+			.snug()
 			.px(px(12.))
 			.disabled(data.busy)
 			.child(Words::new(data.gap.answer.clone(), Role::Key, tokens.text.one).named(page, "gap-wave"));
@@ -246,7 +246,7 @@ fn featured_deadline_well(
 
 	let (study_frame, study_sp, study_dl, study_hw) = (frame.clone(), dl.space_id.clone(), dl.id.clone(), dl.homework);
 	let study_btn = Key::new(ctl(page, "featured-study"), KeyKind::Tile)
-		.small()
+		.snug()
 		.px(px(12.))
 		.child(Words::new("Study", Role::Key, tokens.text.one).named(page, "featured-study"))
 		.on_click(move |_, _, cx| study_frame.update(cx, |f, cx| f.start_deadline_lesson(study_sp.clone(), study_dl.clone(), study_hw, cx)));
@@ -287,6 +287,7 @@ fn later_deadline_row(
 	});
 
 	Key::new(ctl(page, &format!("deadline-{}", dl.id)), KeyKind::Row)
+		.list_row()
 		.w_full()
 		.min_w_0()
 		.min_h(px(34.))
@@ -355,6 +356,7 @@ pub(crate) fn made_row(
 		MadeKind::Note { .. } => IconName::Pencil,
 	};
 	let mut key = Key::new(ctl(page, &format!("made-{}", item.id)), KeyKind::Row)
+		.list_row()
 		.w_full()
 		.min_w_0()
 		.min_h(px(34.))

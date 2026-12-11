@@ -11,7 +11,7 @@ use gpui_kit::{AnyElement, App, Entity, Focusable as _, SharedString, TestSuppor
 use gs_core::contracts::space::SPACE_ICONS;
 use gs_core::records::teaching_areas::RULES_MAX;
 
-use super::chips::item_chip;
+use super::chips::{item_chip, remove_key};
 use super::choice::{ChoiceOption, segmented};
 use super::dialog::{self, Card, FootQuestion};
 use super::field::field;
@@ -227,7 +227,7 @@ fn rules_field(dialog_entity: &Entity<SpaceDialogState>, teacher: &SharedString,
 			});
 			let rm_entity = dialog_entity.clone();
 			let rule_copy = rule.clone();
-			let mut rm = dialog::icon_key(PAGE, &format!("rule-rm-{at}"), PixelGlyph::Close, "Remove rule", cx).size(px(24.));
+			let mut rm = remove_key(PAGE, &format!("rule-rm-{at}"), "Remove rule", bar.muted, cx);
 			if !busy {
 				rm = rm.on_click(move |_, _, cx| rm_entity.update(cx, |s, cx| s.remove_rule(&rule_copy, cx)));
 			}

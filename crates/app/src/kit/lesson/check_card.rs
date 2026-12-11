@@ -33,7 +33,6 @@ use crate::derive::lesson_box::{BoxView, BrightKey};
 use crate::reading::math_line;
 
 const CARD_PAD: f32 = 20.;
-const CARD_KEY_H: f32 = 36.;
 const STUCK_POPUP: &str = "lesson-stuck";
 
 /// Renders the active check card content (caller wraps it in `glide("check:{tool_call_id}")`).
@@ -212,7 +211,7 @@ fn check_foot(
 	let skip_el = (!is_review).then(|| {
 		let skip_page = page.clone();
 		let key = Key::new(ctl("lesson", "skip"), KeyKind::Tile)
-			.h(px(CARD_KEY_H))
+			.h(cx.look().tokens.size.key)
 			.px(px(14.))
 			.disabled(locked)
 			.child(Words::new("Skip", Role::Key, tokens.text.one).named("lesson", "skip"));
@@ -244,11 +243,10 @@ fn stuck_menu_key(page: &Entity<LessonPage>, locked: bool, window: &mut Window, 
 	let tokens = &cx.look().tokens;
 	let open = !locked && popup::is_shown(STUCK_POPUP, cx);
 	let trigger = Key::new(ctl("lesson", "hint"), KeyKind::Tile)
-		.h(px(CARD_KEY_H))
+		.h(cx.look().tokens.size.key)
 		.px(px(12.))
 		.gap(px(6.))
 		.disabled(locked)
-		.selected(open)
 		.aria_expanded(open)
 		.child(Words::new("Stuck?", Role::Key, tokens.text.one).named("lesson", "hint"))
 		.child(PixelIcon::new(PixelGlyph::Chevron).rotate(90).size(px(10.)).color(tokens.text.two));
@@ -318,7 +316,7 @@ pub(super) fn card_bright_key(
 	let role = if lit >= 0.5 { Role::MainKey } else { Role::Key };
 	let key = Key::new(id, KeyKind::Tile)
 		.selected(tile)
-		.h(px(CARD_KEY_H))
+		.h(cx.look().tokens.size.key)
 		.px(px(14.))
 		.fill_share(if tile { lit } else { 1. })
 		.disabled(disabled)

@@ -13,7 +13,7 @@
 //!   session rows show no tooltip.
 //! - Coral `rename-field` + `bar-field-error` pill stay readable below the top bar.
 //! - Floating pop-up controls (`Ideas`, `overdue-notice` muted text + action order, `notice` close
-//!   `×` and error text, `space_check` `Run check` against `Skip` in Coral and outside a space, floating menu danger
+//!   `×` and error text, `space_check` `Run check` the same plain tile as `Skip` in Coral and outside a space, floating menu danger
 //!   rows) stay readable over the pop-up's glass and disabled actions never hover.
 //! - Space Files `filter-clear` `×`, unspaced Mock active pill, `segmented` (`choice:mock-language`),
 //!   Settings highlight rows, the space page's `nearest` deadline row, Graph `topic-tab` rounded corners,
@@ -27,7 +27,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::prelude::*;
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
 	Anchor, AnyWindowHandle, Bounds, Context, ElementId, HeadlessAppContext, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Render, SharedString, div, point, px, size,
 };
@@ -43,7 +43,8 @@ use image::{Rgba, RgbaImage};
 use super::lesson_fixture::{self, CHAT_ID};
 use super::lesson_views;
 use super::{
-	HEIGHT, click_and_settle, max_channel_diff, open_in, sample_pixel, screens_graph, screens_mock, screens_one_window, screens_settings, screens_settings_agent, settle, tab_to, views,
+	HEIGHT, click_and_settle, max_channel_diff, open_in, rules, sample_pixel, screens_graph, screens_mock, screens_one_window, screens_settings, screens_settings_agent, settle, tab_to,
+	views,
 };
 use crate::derive::lesson::Verdict;
 use crate::derive::space_dialog::SpaceCheckOffer;
@@ -754,6 +755,9 @@ fn check_space_check_offer_buttons() {
 	cx.update(|cx| frame.update(cx, |f, cx| f.set_check_offers(vec![coral_offer], cx)));
 	settle(&mut cx, window);
 	unhover(&mut cx, window);
+	// No screen the frame rules read shows this card, so its lit keys are read here.
+	let lit = cx.update_window(window, |_, window, _| rules::lit_breaches(&window.elements())).unwrap();
+	assert!(lit.is_empty(), "{}", lit.join("\n"));
 
 	let bar_ink = cx.update(|cx| headless::pixel_of(cx.look().tokens.bar.ink));
 	let (skip_b, run_b, card_b) = (
@@ -765,7 +769,7 @@ fn check_space_check_offer_buttons() {
 	let run_txt_b = bounds_of(&mut cx, window, ElementId::Name("txt:space-notice:run".into()));
 	let rest_pic = headless::picture(&mut cx, window, "hover-space-check-coral-rest");
 	let (skip_rest, run_rest) = (bg_pixel(&rest_pic, skip_b), bg_pixel(&rest_pic, run_b));
-	assert!(pixel_luminance(run_rest) > pixel_luminance(skip_rest), "Coral Run check must stand out from Skip as the lit tile");
+	assert!(max_channel_diff(run_rest, skip_rest) <= 6, "a notice holds no lit key: Coral Run check is not Skip's plain tile: {run_rest:?} vs {skip_rest:?}");
 	assert_rendered_fg(&rest_pic, run_txt_b, run_rest, 0.0, PANEL_WORDS_FLOOR, "space_check Coral Run check rest");
 	hover_at(&mut cx, window, run_b.center());
 	let hover_pic = headless::picture(&mut cx, window, "hover-space-check-coral-run");
@@ -801,7 +805,7 @@ fn check_space_check_offer_buttons() {
 	);
 	let rest_pic = headless::picture(&mut cx, window, "hover-space-check-unspaced-rest");
 	let (skip_rest, run_rest) = (bg_pixel(&rest_pic, skip_b), bg_pixel(&rest_pic, run_b));
-	assert!(pixel_luminance(run_rest) > pixel_luminance(skip_rest), "unspaced Run check must stand out from Skip as the lit tile");
+	assert!(max_channel_diff(run_rest, skip_rest) <= 6, "a notice holds no lit key: unspaced Run check is not Skip's plain tile: {run_rest:?} vs {skip_rest:?}");
 	assert_rendered_fg(&rest_pic, run_txt_b, run_rest, 0.0, PANEL_WORDS_FLOOR, "space_check unspaced Run check rest");
 	hover_at(&mut cx, window, run_b.center());
 	let hover_pic = headless::picture(&mut cx, window, "hover-space-check-unspaced-hover");

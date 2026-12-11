@@ -12,7 +12,7 @@ use gs_core::records::settings_look::{DARK_LAYER_LEAST, DARK_LAYER_MAX, DARK_LAY
 
 use super::{PAGE, settings_group, tab_key};
 use crate::frame::Frame;
-use crate::kit::color_part::{ColorPartSpec, color_part};
+use crate::kit::color_part::{ColorPartSpec, color_part, strip_reach};
 use crate::kit::keys;
 use crate::kit::slider::{self, DiscreteSliderSpec, Ticks};
 use crate::kit::words::{Role, Words};
@@ -69,7 +69,12 @@ pub(crate) fn background_card(page: &Entity<SettingsPage>, frame: &Entity<Frame>
 		Background::Color(rgb) => Some(plain_strips(page, plain_draft.unwrap_or_else(|| plain_pick(*rgb)), window, cx)),
 		Background::Fog | Background::SeeThrough => None,
 	};
-	let detail = glide("settings:background-detail", v_flex().w_full().children(detail.map(|el| div().w_full().pt(px(16.)).child(el))), window, cx);
+	// The plain color's last strip is pressed a little below its own room. The detail's glide clips,
+	// so it holds that room under the detail and gives it back to the row under it: the page keeps
+	// its layout, and the strip answers across a key's height.
+	let reach = strip_reach(cx);
+	let detail = glide("settings:background-detail", v_flex().w_full().pb(px(reach)).children(detail.map(|el| div().w_full().pt(px(16.)).child(el))), window, cx);
+	let detail = div().w_full().mb(px(-reach)).child(detail).into_any_element();
 	let line = Words::new("The look stays dark whatever your computer's light or dark mode.", Role::Ui, cx.look().tokens.text.two).named(PAGE, "bg-mode").wraps();
 	let rows = vec![
 		v_flex().w_full().gap(px(12.)).child(row).children(refused).into_any_element(),

@@ -9,11 +9,10 @@ use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Windo
 
 use super::settings_teaching::PAGE;
 use crate::derive::settings_agent::saved_day_label;
-use crate::kit::chips::item_chip;
+use crate::kit::chips::{item_chip, remove_key};
 use crate::kit::field::field;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::marks::square;
-use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
@@ -115,7 +114,7 @@ fn draw_space_filter_row(page: &Entity<SettingsTeachingPage>, spaces: &[SpaceRul
 	let all_page = page.clone();
 	let all_chip = Key::new(ctl(PAGE, "space-filter-all"), KeyKind::Row)
 		.selected(all_active)
-		.h(tokens.size.small_key)
+		.h(tokens.size.key)
 		.px(px(10.))
 		.child(Words::new("All spaces", Role::Key, if all_active { active_ink } else { tokens.text.two }).named(PAGE, "space-filter-all"))
 		.on_click(move |_, _, cx| all_page.update(cx, |p, cx| p.select_space_filter(None, cx)));
@@ -125,7 +124,7 @@ fn draw_space_filter_row(page: &Entity<SettingsTeachingPage>, spaces: &[SpaceRul
 		let sp_id = space.space_id.clone();
 		Key::new(ctl(PAGE, &format!("space-filter-{}", space.space_id)), KeyKind::Row)
 			.selected(active)
-			.h(tokens.size.small_key)
+			.h(tokens.size.key)
 			.px(px(10.))
 			.gap(px(6.))
 			.child(square(space.color_index, cx).size(px(8.)))
@@ -167,11 +166,7 @@ fn draw_space_group(page: &Entity<SettingsTeachingPage>, space: &SpaceRulesRecor
 				let rm_page = page.clone();
 				let sp_id = space.space_id.clone();
 				let rule_rm = rule.clone();
-				let rm_btn = Key::new(ctl(PAGE, &format!("space-rule-rm-{}-{i}", space.space_id)), KeyKind::Row)
-					.size(px(24.))
-					.justify_center()
-					.tip("Remove rule")
-					.child(PixelIcon::new(PixelGlyph::Close).color(tokens.text.two))
+				let rm_btn = remove_key(PAGE, &format!("space-rule-rm-{}-{i}", space.space_id), "Remove rule", tokens.text.two, cx)
 					.on_click(move |_, _, cx| rm_page.update(cx, |p, cx| p.remove_space_rule(&sp_id, &rule_rm, cx)));
 				item_chip(tokens.surface.well)
 					.child(Words::new(rule.clone(), Role::Ui, tokens.text.one).named(PAGE, &format!("space-rule-text-{}-{i}", space.space_id)).wraps())

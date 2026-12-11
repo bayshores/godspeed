@@ -5,10 +5,17 @@
 use gpui_kit::test::ElementSnapshot;
 use gpui_kit::{Bounds, ElementId, Pixels, Point, Size, point, px};
 
+use crate::kit::keys::{CORNER_MARK, LIT_MARK, ROW_MARK};
 use crate::kit::pixel::DITHER_BAND;
 use crate::kit::popup::{Bar, POPUP_EDGE};
 use crate::kit::scroll_edges::{SCROLL_TRACK, SCROLLBAR_W};
 use crate::look::compose::Width;
+
+/// The one shell every corner card is drawn in (`kit/notice.rs`), above the stack of notices that
+/// leave by themselves.
+const CORNER_SLOT: &str = "reg:corner-slot";
+/// The notices that leave by themselves.
+pub(super) const NOTICES: &str = "reg:notices";
 
 /// Less than this is taken as touching, not as a breach.
 const SLACK: f32 = 0.5;
@@ -31,6 +38,10 @@ pub(super) struct Found {
 	/// The part of it the clipping regions around it (`reg:scroll:`, `reg:pan:`, `reg:sideways:`,
 	/// `reg:clip:`, `glide:`) show: all of it outside one.
 	shown: Bounds<Pixels>,
+	/// The part of it the clips that hold what they show in place (`reg:clip:`, `glide:`) show: where
+	/// a press reaches it, since a hit test stops at a clip. A clip that scrolls or pans moves the
+	/// rest into reach.
+	answers: Bounds<Pixels>,
 	/// True when the element sits inside a height `glide:`, a pan surface or a moving tab row.
 	clipped_move: bool,
 	/// True when the element is disabled in the accessibility tree.
@@ -41,11 +52,19 @@ pub(super) struct Found {
 	in_slider: bool,
 	/// True when the frame painted it: not hidden, not clear, not clipped away.
 	visible: bool,
+	/// True for a row in a list (`Key::list_row`), which is not a key.
+	list_row: bool,
 }
 
 fn clips_region(id: &ElementId) -> bool {
 	let ElementId::Name(name) = id else { return false };
 	["reg:scroll:", "reg:pan:", "reg:sideways:", "reg:clip:", "glide:"].iter().any(|kind| name.starts_with(kind))
+}
+
+/// A clip that does not scroll or pan, so what it cuts off cannot be brought into reach.
+fn clips_in_place(id: &ElementId) -> bool {
+	let ElementId::Name(name) = id else { return false };
+	["reg:clip:", "glide:"].iter().any(|kind| name.starts_with(kind))
 }
 
 impl Found {
@@ -58,13 +77,17 @@ impl Found {
 		let a11y_paths: Vec<&[ElementId]> = elements.iter().filter(|element| element.role().is_some()).map(|element| element.path()).collect();
 		let slider_paths: Vec<&[ElementId]> =
 			elements.iter().filter(|element| element.role() == Some(gpui_kit::Role::Slider)).map(|element| element.path()).collect();
+		let row_paths: Vec<&[ElementId]> =
+			elements.iter().map(ElementSnapshot::path).filter(|path| matches!(path.last(), Some(ElementId::Name(name)) if name.as_ref() == ROW_MARK)).collect();
 		elements
 			.iter()
 			.filter_map(|element| {
 				let (own, around) = element.path().split_last()?;
 				let name = kit_name(own)?;
 				let path = element.path().to_vec();
-				let shown = clipping.iter().filter(|region| path.len() > region.path().len() && path.starts_with(region.path())).fold(drawn(element), |shown, region| shown.intersect(&drawn(region)));
+				let around_clips: Vec<&&ElementSnapshot> = clipping.iter().filter(|region| path.len() > region.path().len() && path.starts_with(region.path())).collect();
+				let shown = around_clips.iter().fold(drawn(element), |shown, region| shown.intersect(&drawn(region)));
+				let answers = around_clips.iter().filter(|region| region.path().last().is_some_and(clips_in_place)).fold(drawn(element), |answers, region| answers.intersect(&drawn(region)));
 				// A pan surface or horizontal scroll strip moves what it holds, so only its shown part
 				// counts; a tab row's tile is drawn moved from its place while it travels.
 				let clipped_move = around.iter().any(|id| {
@@ -74,7 +97,8 @@ impl Found {
 				let disabled = element.disabled() == Some(true);
 				let has_a11y_role = element.role().is_some() || a11y_paths.iter().any(|p| p.len() > path.len() && p.starts_with(&path));
 				let in_slider = slider_paths.iter().any(|slider| path.len() > slider.len() && path.starts_with(slider));
-				Some(Found { name, around: around.iter().filter_map(kit_name).collect(), path, bounds: drawn(element), shown, clipped_move, disabled, has_a11y_role, in_slider, visible: element.visible() })
+				let list_row = row_paths.iter().any(|row| row.len() == path.len() + 1 && row.starts_with(&path));
+				Some(Found { name, around: around.iter().filter_map(kit_name).collect(), path, bounds: drawn(element), shown, answers, clipped_move, disabled, has_a11y_role, in_slider, visible: element.visible(), list_row })
 			})
 			.collect()
 	}
@@ -125,6 +149,85 @@ pub(super) fn within(found: Vec<Found>, name: &str) -> Vec<Found> {
 /// The ids of `found`, in its order.
 pub(super) fn names(found: &[Found]) -> Vec<String> {
 	found.iter().map(|element| element.name.clone()).collect()
+}
+
+/// The lit keys a frame draws, by name, from the mark a key carries where it takes the lit glass.
+pub(super) fn lit_keys(elements: &[ElementSnapshot]) -> Vec<String> {
+	lit_paths(elements).filter_map(|path| path.iter().rev().find_map(kit_name)).collect()
+}
+
+/// The path of each lit key's mark: the key's own path, then the mark.
+fn lit_paths(elements: &[ElementSnapshot]) -> impl Iterator<Item = &[ElementId]> {
+	elements.iter().map(ElementSnapshot::path).filter(|path| matches!(path.last(), Some(ElementId::Name(name)) if name.as_ref() == LIT_MARK))
+}
+
+/// The regions that are a view of their own over the page: a pop-up and a dialog. A corner card is
+/// one too.
+const VIEWS: [&str; 3] = ["reg:popup:", "reg:hang:", "reg:dialog:"];
+
+/// The corner card `path` is in, or is: the first region inside the corner slot, unless that is the
+/// notices' stack. A card stays until answered.
+pub(super) fn corner_card(path: &[ElementId]) -> Option<String> {
+	let slot = path.iter().position(|id| is_region(id, CORNER_SLOT))?;
+	let card = path[slot + 1..].iter().filter_map(kit_name).find(|name| name.starts_with("reg:"))?;
+	(region_base(&card) != NOTICES).then(|| region_base(&card).to_owned())
+}
+
+/// The view a lit key is in: its corner card, else the innermost pop-up or dialog around it, else
+/// the page.
+fn view_of(path: &[ElementId]) -> String {
+	corner_card(path)
+		.or_else(|| path.iter().rev().filter_map(kit_name).find(|name| VIEWS.iter().any(|view| name.starts_with(view))).map(|name| region_base(&name).to_owned()))
+		.unwrap_or_else(|| "the page".to_owned())
+}
+
+/// A lit key where none may be: in a corner card, a second one in a view, or a row in a list.
+pub(super) fn lit_breaches(elements: &[ElementSnapshot]) -> Vec<String> {
+	[lit_keys_in_cards(elements), one_lit_key_per_view(elements), lit_rows(elements)].concat()
+}
+
+/// A row in a list is never lit: its list's pick is the fill that slides behind it (`Key::slid`).
+fn lit_rows(elements: &[ElementSnapshot]) -> Vec<String> {
+	let rows: Vec<&[ElementId]> = elements
+		.iter()
+		.map(ElementSnapshot::path)
+		.filter(|path| matches!(path.last(), Some(ElementId::Name(name)) if name.as_ref() == ROW_MARK))
+		.filter_map(|path| path.split_last().map(|(_, key)| key))
+		.collect();
+	lit_paths(elements)
+		.filter_map(|path| {
+			let (_, key) = path.split_last()?;
+			let name = key.iter().rev().find_map(kit_name)?;
+			rows.contains(&key).then(|| format!("a lit list row: {name}"))
+		})
+		.collect()
+}
+
+/// A view lights one key at most: the one main action of the page, of a pop-up or of a dialog.
+fn one_lit_key_per_view(elements: &[ElementSnapshot]) -> Vec<String> {
+	lit_per_view(lit_paths(elements))
+}
+
+/// The views that light two keys or more.
+fn lit_per_view<'a>(lit: impl Iterator<Item = &'a [ElementId]>) -> Vec<String> {
+	let mut views: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
+	for path in lit {
+		if let Some(key) = path.iter().rev().find_map(kit_name) {
+			views.entry(view_of(path)).or_default().push(key);
+		}
+	}
+	views.into_iter().filter(|(_, keys)| keys.len() > 1).map(|(view, keys)| format!("two lit keys in one view, {view}: {}", keys.join(", "))).collect()
+}
+
+/// A corner card comes to the learner, so it holds no lit key: the page under it keeps its own.
+fn lit_keys_in_cards(elements: &[ElementSnapshot]) -> Vec<String> {
+	lit_paths(elements)
+		.filter_map(|path| {
+			let card = corner_card(path)?;
+			let key = path.iter().rev().find_map(kit_name)?;
+			Some(format!("lit key in a corner card: {key} in {card}"))
+		})
+		.collect()
 }
 
 fn kit_name(id: &ElementId) -> Option<String> {
@@ -648,13 +751,57 @@ fn exempt_from_a11y_role(name: &str) -> bool {
 	name.ends_with("resize") || name.contains(":fact-") || name == "ctl:head:studied"
 }
 
+/// A key is a glass tile with the key's radius, never a pill (`docs/ui-rules.md`): no key with corners
+/// of its own has them half its height or more.
+pub(super) fn no_pills(elements: &[ElementSnapshot]) -> Vec<String> {
+	elements
+		.iter()
+		.filter_map(|mark| {
+			let (ElementId::Name(name), key_path) = mark.path().split_last()? else { return None };
+			let radius: f32 = name.strip_prefix(CORNER_MARK)?.parse().ok()?;
+			let key = elements.iter().find(|element| element.path() == key_path)?;
+			let high = f32::from(key.bounds().size.height);
+			(high > SLACK && radius >= high / 2. - SLACK).then(|| format!("a pill, corners {radius:.0} on a key {high:.0} high: {}", key_path.iter().rev().find_map(kit_name).unwrap_or_default()))
+		})
+		.collect()
+}
+
+/// A list row's least height, the shortest row when the owner decided that a list row keeps its
+/// height and is not held to a key's.
+const ROW_LEAST: f32 = 30.;
+
+/// The least height of a pressable thing: a key's, and the top bar's tiles' inside the bar.
+#[derive(Clone, Copy)]
+pub(super) struct KeyHeights {
+	pub(super) key: Pixels,
+	pub(super) bar: Pixels,
+}
+
 /// Rule 17: every enabled interactive control meets the WCAG 2.2 AA `24×24 px` minimum hit target
-/// and exposes an AccessKit role (either on itself or on an inner input/switch control).
-pub(super) fn accessibility(found: &[Found]) -> Vec<String> {
+/// and exposes an AccessKit role (either on itself or on an inner input/switch control). Every
+/// pressable thing, enabled or not, is a key high, the top bar's tiles' inside the bar: no key is
+/// smaller (`docs/ui-rules.md`). A list row is not a key, and keeps at least a row's least. Each is
+/// measured where a press reaches it, after the clips that hold it in place.
+pub(super) fn accessibility(found: &[Found], least: KeyHeights) -> Vec<String> {
 	let mut breaches = Vec::new();
-	for control in found.iter().filter(|el| el.is(&["ctl:"]) && !el.disabled && !el.in_slider) {
-		let (w, h) = (f32::from(control.bounds.size.width), f32::from(control.bounds.size.height));
+	for control in found.iter().filter(|el| el.is(&["ctl:"]) && !el.in_slider) {
+		let (w, h) = (f32::from(control.answers.size.width), f32::from(control.answers.size.height));
 		if w <= SLACK || h <= SLACK {
+			continue;
+		}
+		// A pop-up is drawn under the ids of the key that opened it, so one opened from the top bar
+		// holds what it holds by what that is, not by the bar's tiles.
+		let in_pop_up = control.around.iter().any(|name| name.starts_with("reg:hang:") || name.starts_with("reg:popup:"));
+		let in_bar = !in_pop_up && control.around.iter().any(|name| region_base(name) == "reg:top-bar");
+		let (high, what) = match (control.list_row, in_bar) {
+			(true, _) => (ROW_LEAST, "a list row under a row's least height"),
+			(false, true) => (f32::from(least.bar), "a pressable thing in the top bar under its tiles' height"),
+			(false, false) => (f32::from(least.key), "a pressable thing under a key's height"),
+		};
+		if h < high - SLACK && !exempt_from_hit_target(&control.name) {
+			breaches.push(format!("rule 17, {what} ({h:.1}, not {high:.0}): {}", control.shows()));
+		}
+		if control.disabled {
 			continue;
 		}
 		let flex_shrunk_tab = control.name.starts_with("ctl:nav:space-") && control.around.iter().any(|a| region_base(a) == "reg:tab-row");
@@ -678,7 +825,7 @@ mod tests {
 		let bounds = Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
 		let path: Vec<ElementId> = path.iter().map(|part| ElementId::Name((*part).to_owned().into())).collect();
 		let around = path[..path.len().saturating_sub(1)].iter().filter_map(kit_name).collect();
-		Found { name: name.to_owned(), around, path, bounds, shown: bounds, clipped_move: false, disabled: false, has_a11y_role: true, in_slider: false, visible: true }
+		Found { name: name.to_owned(), around, path, bounds, shown: bounds, answers: bounds, clipped_move: false, disabled: false, has_a11y_role: true, in_slider: false, visible: true, list_row: false }
 	}
 
 	#[test]
@@ -933,31 +1080,160 @@ mod tests {
 		assert!(ring_inside_the_window("ctl:p:below", below, true, px(2.), window).is_none(), "a scrolling control checks across only");
 	}
 
+	fn high() -> KeyHeights {
+		KeyHeights { key: px(40.), bar: px(36.) }
+	}
+
+	#[test]
+	fn rule_17_wants_every_pressable_thing_a_key_high_the_top_bars_tiles_36_and_a_list_row_30_in_a_pop_up_too() {
+		let at = |name: &str, holder: &str, h: f32| found_item(name, &[holder, name], (0., 0., 60., h));
+		assert!(accessibility(&[at("ctl:p:go", "reg:page", 40.)], high()).is_empty(), "a key on a page is 40");
+		assert_eq!(accessibility(&[at("ctl:p:small", "reg:page", 36.)], high()).len(), 1, "a 36 point key on a page fails");
+		assert!(accessibility(&[at("ctl:head:more", "reg:top-bar", 36.)], high()).is_empty(), "the top bar's tiles are 36");
+		assert_eq!(accessibility(&[at("ctl:head:crumb", "reg:top-bar", 28.)], high()).len(), 1, "a 28 point tile in the bar fails");
+		let mut off = at("ctl:p:off", "reg:page", 30.);
+		off.disabled = true;
+		assert_eq!(accessibility(&[off], high()).len(), 1, "a switched-off key is still a key high");
+		let row = |h: f32| Found { list_row: true, ..at("ctl:p:row", "reg:page", h) };
+		assert!(accessibility(&[row(30.)], high()).is_empty(), "a list row keeps its height down to a row's least");
+		assert_eq!(accessibility(&[row(28.)], high()).len(), 1, "a list row under a row's least fails");
+		// A pop-up opened from a bar key is drawn under the bar's ids.
+		for kind in ["reg:popup:menu", "reg:hang:sheet"] {
+			let inside = |h: f32| found_item("ctl:pop:go", &["reg:top-bar", "ctl:head:more", kind, "ctl:pop:go"], (0., 0., 60., h));
+			assert_eq!(accessibility(&[inside(36.)], high()).len(), 1, "a 36 point key in {kind} opened from the top bar fails");
+			assert!(accessibility(&[Found { list_row: true, ..inside(30.) }], high()).is_empty(), "a list row in {kind} opened from the top bar keeps a row's least");
+		}
+	}
+
+	#[test]
+	fn a_key_with_corners_half_its_height_or_more_is_a_pill() {
+		use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+		use gpui_kit::{AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _, Window, div};
+
+		use crate::kit::ctl;
+		use crate::kit::keys::{Key, KeyKind};
+		use crate::look::ActiveLook as _;
+
+		struct Probe;
+		impl Render for Probe {
+			fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+				let tokens = &cx.look().tokens;
+				let key = |thing: &str| Key::new(ctl("probe", thing), KeyKind::Tile).h(tokens.size.key).w(px(120.));
+				div().flex().gap(px(8.)).p(px(16.)).child(key("pill").corner(tokens.radius.raised)).child(key("tile").corner(tokens.radius.key)).child(key("plain"))
+			}
+		}
+		let mut cx = crate::headless::context();
+		let (window, _) = crate::headless::open(&mut cx, size(px(480.), px(120.)), |_, cx| cx.new(|_| Probe));
+		let (found, raised) = cx
+			.update_window(window, |_, window, cx| {
+				window.render_frame(cx);
+				(no_pills(&window.elements()), f32::from(cx.look().tokens.radius.raised))
+			})
+			.unwrap();
+		assert_eq!(found, [format!("a pill, corners {raised:.0} on a key 40 high: ctl:probe:pill")], "only the key with a raised card's corners is a pill");
+	}
+
+	#[test]
+	fn a_row_in_a_list_picked_with_the_lit_glass_is_a_breach_and_one_on_the_sliding_fill_is_not() {
+		use gpui_kit::base::Selectable as _;
+		use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+		use gpui_kit::{AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _, Window, div};
+
+		use crate::kit::ctl;
+		use crate::kit::keys::{Key, KeyKind};
+		use crate::look::ActiveLook as _;
+
+		struct Probe;
+		impl Render for Probe {
+			fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+				let tokens = &cx.look().tokens;
+				let row = |thing: &str| Key::new(ctl("probe", thing), KeyKind::Row).list_row().h(px(30.)).w(px(200.));
+				div().flex().flex_col().gap(px(8.)).p(px(16.)).child(row("lit").selected(true)).child(row("slid").slid(true)).child(Key::new(ctl("probe", "tile"), KeyKind::Tile).h(tokens.size.key).w(px(120.)))
+			}
+		}
+		let mut cx = crate::headless::context();
+		let (window, _) = crate::headless::open(&mut cx, size(px(320.), px(160.)), |_, cx| cx.new(|_| Probe));
+		let found = cx
+			.update_window(window, |_, window, cx| {
+				window.render_frame(cx);
+				lit_rows(&window.elements())
+			})
+			.unwrap();
+		assert_eq!(found, ["a lit list row: ctl:probe:lit"], "only the row picked with the lit glass is a breach");
+	}
+
+	#[test]
+	fn rule_17_measures_a_key_where_a_press_reaches_it_after_the_clips_that_hold_it_in_place() {
+		use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+		use gpui_kit::{AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, TestSupportExt as _, Window, div};
+
+		use crate::kit::ctl;
+		use crate::kit::keys::{Key, KeyKind};
+		use crate::look::ActiveLook as _;
+
+		struct Probe;
+		impl Render for Probe {
+			fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+				let tokens = &cx.look().tokens;
+				// Each holder shows the top 34 points of a 40-point key.
+				let held = |region: &str, thing: &str| {
+					let key = Key::new(ctl("probe", thing), KeyKind::Tile).h(tokens.size.key).w(px(120.));
+					div().id(ElementId::Name(region.to_owned().into())).h(px(34.)).overflow_hidden().child(key).test_support()
+				};
+				div().flex().gap(px(8.)).p(px(16.)).child(held("glide:probe", "in-glide")).child(held("reg:clip:probe", "in-clip")).child(held("reg:scroll:probe", "in-scroll"))
+			}
+		}
+		let mut cx = crate::headless::context();
+		let (window, _) = crate::headless::open(&mut cx, size(px(480.), px(120.)), |_, cx| cx.new(|_| Probe));
+		let breaches = cx
+			.update_window(window, |_, window, cx| {
+				window.render_frame(cx);
+				accessibility(&Found::all(&window.elements()), high())
+			})
+			.unwrap();
+		let cut: Vec<&str> = ["in-glide", "in-clip", "in-scroll"].into_iter().filter(|thing| breaches.iter().any(|breach| breach.contains("(34.0, not 40)") && breach.contains(&format!("ctl:probe:{thing} ")))).collect();
+		assert_eq!(cut, ["in-glide", "in-clip"], "a key cut by a clip that holds it in place answers 34 high; one in a scroll area scrolls into reach: {breaches:?}");
+	}
+
+	#[test]
+	fn a_view_lights_one_key_and_a_pop_up_or_dialog_is_a_view_of_its_own() {
+		let path = |names: &[&str]| -> Vec<ElementId> { names.iter().map(|name| ElementId::Name((*name).to_owned().into())).collect() };
+		let send = path(&["reg:page", "ctl:ask:send", LIT_MARK]);
+		let model = path(&["reg:page", "reg:popup:model", "ctl:model:use", LIT_MARK]);
+		let other = path(&["reg:page", "ctl:ask:keep", LIT_MARK]);
+		let saved = path(&["reg:dialog:space", "ctl:space:save", LIT_MARK]);
+		let restart = path(&["reg:corner-slot", "reg:update-banner", "ctl:settings:update-restart", LIT_MARK]);
+		assert_eq!(corner_card(&restart).as_deref(), Some("reg:update-banner"), "a card is the first region in the corner slot");
+		assert_eq!(corner_card(&path(&["reg:corner-slot", "reg:notices", "ctl:notice:undo"])), None, "a notice that leaves by itself is not a card");
+		assert!(lit_per_view([send.as_slice(), model.as_slice(), saved.as_slice()].into_iter()).is_empty(), "the page, a pop-up and a dialog each light one");
+		assert_eq!(lit_per_view([send.as_slice(), other.as_slice()].into_iter()), ["two lit keys in one view, the page: ctl:ask:send, ctl:ask:keep"]);
+	}
+
 	#[test]
 	fn rule_17_catches_small_hit_targets_and_missing_accesskit_roles() {
-		let good = vec![found_item("ctl:home:ok", &["ctl:home:ok"], (10., 10., 24., 24.))];
-		assert!(accessibility(&good).is_empty(), "a 24x24 control with an AccessKit role passes");
+		let good = vec![found_item("ctl:home:ok", &["ctl:home:ok"], (10., 10., 40., 40.))];
+		assert!(accessibility(&good, high()).is_empty(), "a key-high control with an AccessKit role passes");
 
 		let small = vec![found_item("ctl:home:tiny", &["ctl:home:tiny"], (10., 10., 16., 16.))];
-		assert_eq!(accessibility(&small).len(), 1, "a 16x16 interactive control fails rule 17");
+		assert_eq!(accessibility(&small, high()).len(), 2, "a 16x16 interactive control fails rule 17 twice: its hit target and its height");
 
-		let mut unlabeled = found_item("ctl:home:bare", &["ctl:home:bare"], (10., 10., 40., 32.));
+		let mut unlabeled = found_item("ctl:home:bare", &["ctl:home:bare"], (10., 10., 40., 40.));
 		unlabeled.has_a11y_role = false;
-		assert_eq!(accessibility(&[unlabeled]).len(), 1, "a control without an AccessKit role fails rule 17");
+		assert_eq!(accessibility(&[unlabeled], high()).len(), 1, "a control without an AccessKit role fails rule 17");
 
 		let mut slider_cell = found_item("ctl:settings:size-0", &["ctl:settings:size", "ctl:settings:size-0"], (10., 10., 18., 28.));
 		slider_cell.has_a11y_role = false;
 		slider_cell.in_slider = true;
-		assert!(accessibility(&[slider_cell]).is_empty(), "pointer-only stop cells inside a Role::Slider are skipped");
+		assert!(accessibility(&[slider_cell], high()).is_empty(), "pointer-only stop cells inside a Role::Slider are skipped");
 
 		let resize = vec![found_item("ctl:file-drawer:resize", &["ctl:file-drawer:resize"], (300., 0., 8., 600.))];
-		assert!(accessibility(&resize).is_empty(), "resize drag grips are exempt from 24x24 target size");
+		assert!(accessibility(&resize, high()).is_empty(), "resize drag grips are exempt from 24x24 target size");
 
 		let meter_with_role = vec![found_item("ctl:home:space-0-meter", &["ctl:home:space-0-meter"], (10., 10., 120., 8.))];
-		assert!(accessibility(&meter_with_role).is_empty(), "a meter with an AccessKit role is exempt from 24x24 size");
+		assert!(accessibility(&meter_with_role, high()).is_empty(), "a meter with an AccessKit role is exempt from 24x24 size");
 
 		let mut meter_no_role = found_item("ctl:home:space-0-meter", &["ctl:home:space-0-meter"], (10., 10., 120., 8.));
 		meter_no_role.has_a11y_role = false;
-		assert_eq!(accessibility(&[meter_no_role]).len(), 1, "a meter without an AccessKit role fails rule 17");
+		assert_eq!(accessibility(&[meter_no_role], high()).len(), 1, "a meter without an AccessKit role fails rule 17");
 	}
 }

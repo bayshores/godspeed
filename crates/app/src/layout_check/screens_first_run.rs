@@ -27,7 +27,7 @@ use crate::records::activity::ActivitySnapshot;
 use crate::records::settings_agent::{AgentCheckRow, AgentFailure, AgentHealthView};
 use crate::updater::{UpdateSnapshot, UpdateStatus};
 
-fn unready_health() -> AgentHealthView {
+pub(super) fn unready_health() -> AgentHealthView {
 	let fail = AgentFailure {
 		check: "loggedIn".to_owned(),
 		problem: "signedOut".to_owned(),

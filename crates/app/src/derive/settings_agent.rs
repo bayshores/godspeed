@@ -251,11 +251,11 @@ pub(crate) fn card_rows(health: Option<&AgentHealthView>, update: Option<&AgentU
 
 	let logged_in = h.checks.iter().find(|c| c.check == "loggedIn");
 	let account_fail = failure_of(h, |c| c == "loggedIn");
-	let account_row = if let Some(AgentLoginState::Running { url, code }) = &h.login {
+	let account_row = if let Some(AgentLoginState::Running { url, .. }) = &h.login {
 		let mut row = CardRow::bare("account", "Account", RowMark::Wait);
 		row.fact = Some("Finish in your browser".to_owned());
 		row.signing = Some(SigningPanel {
-			takes_code: *code,
+			takes_code: takes_code(h),
 			keys: vec![RowKey::Open { label: "Open again", href: url.clone() }, RowKey::Cancel],
 		});
 		row
@@ -379,13 +379,19 @@ fn setup_failure_copy(label: &str, fail: &AgentFailure) -> (String, Option<Strin
 	}
 }
 
+/// Whether the sign-in running now waits for the code the learner pastes from the browser.
+pub(crate) fn takes_code(h: &AgentHealthView) -> bool {
+	matches!(h.login, Some(AgentLoginState::Running { code: true, .. }))
+}
+
 /// Derives the summary of Ask's setup card from a live `AgentHealthView` and optional update state.
 pub(crate) fn agent_health_summary(view: &AgentHealthView, update: Option<&AgentUpdateState>) -> AgentHealthSummary {
 	let label = agent_label(view.agent);
-	let (login_url, login_takes_code, login_failed) = match &view.login {
-		Some(AgentLoginState::Running { url, code }) => ((!url.is_empty()).then(|| SharedString::from(url.clone())), *code, None),
-		Some(AgentLoginState::Failed { reason }) => (None, false, (!reason.is_empty()).then(|| SharedString::from(reason.clone()))),
-		None => (None, false, None),
+	let login_takes_code = takes_code(view);
+	let (login_url, login_failed) = match &view.login {
+		Some(AgentLoginState::Running { url, .. }) => ((!url.is_empty()).then(|| SharedString::from(url.clone())), None),
+		Some(AgentLoginState::Failed { reason }) => (None, (!reason.is_empty()).then(|| SharedString::from(reason.clone()))),
+		None => (None, None),
 	};
 	let update = update.or(view.update.as_ref());
 	let updating = update.is_some_and(|u| u.state == "running");

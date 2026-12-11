@@ -14,7 +14,6 @@ use super::corner_room;
 use super::keys;
 use super::marks::square;
 use super::pixel;
-use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::popup::OnAction;
 use super::reg;
 use super::words::{Role, Words};
@@ -150,7 +149,7 @@ fn draw_entry(entry: &Entry, max_w: gpui_kit::Pixels, dismiss: &OnDismiss, windo
 		let dismiss = dismiss.clone();
 		let leaving = entry.leaving.is_some();
 		let mut key = keys::Key::new(super::ctl("notice", &format!("undo-{id}")), keys::KeyKind::Tile)
-			.h(tokens.size.small_key)
+			.h(tokens.size.key)
 			.px(px(10.))
 			.child(Words::new("Undo", Role::Key, tokens.bar.ink).named("notice", &format!("undo-{id}")));
 		if !leaving {
@@ -164,11 +163,7 @@ fn draw_entry(entry: &Entry, max_w: gpui_kit::Pixels, dismiss: &OnDismiss, windo
 	let close = {
 		let dismiss = dismiss.clone();
 		let leaving = entry.leaving.is_some();
-		let mut key = keys::Key::new(super::ctl("notice", &format!("close-{id}")), keys::KeyKind::Bar)
-			.size(tokens.size.small_key)
-			.justify_center()
-			.tip("Close")
-			.child(PixelIcon::new(PixelGlyph::Close).color(tokens.text.two));
+		let mut key = keys::close("notice", &format!("close-{id}"), cx);
 		if !leaving {
 			key = key.on_click(move |_, _, cx| dismiss(id, cx));
 		}

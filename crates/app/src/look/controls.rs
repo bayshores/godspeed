@@ -62,7 +62,6 @@ pub(crate) struct SwitchLook {
 
 /// A segmented choice, its picked part under the sliding fill.
 pub(crate) struct ChoiceLook {
-	pub(crate) height: Pixels,
 	pub(crate) fill: Hsla,
 	pub(crate) picked: Hsla,
 	/// Between its parts.
@@ -80,7 +79,6 @@ pub(crate) struct SelectLook {
 
 /// A fold's head row, whose chevron turns as it opens.
 pub(crate) struct FoldLook {
-	pub(crate) head: Pixels,
 	pub(crate) fill: Hsla,
 	pub(crate) radius: Pixels,
 }

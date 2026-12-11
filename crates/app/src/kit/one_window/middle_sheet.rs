@@ -43,7 +43,7 @@ pub(crate) fn one_window_composer(page: &'static str, ask_model: &AskModel, fram
 /// the one bright key.
 pub(crate) fn continue_action_key((page, thing, label): (&'static str, &'static str, &'static str), quiet: bool, compact: bool, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
-	let size_key = |key: Key| if compact { key.small().px(px(12.)) } else { key.h(px(48.)).px(px(28.)) };
+	let size_key = |key: Key| if compact { key.snug().px(px(12.)) } else { key.h(px(48.)).px(px(28.)) };
 	let role = match (compact, quiet) {
 		(true, true) => Role::Key,
 		(true, false) => Role::MainKey,

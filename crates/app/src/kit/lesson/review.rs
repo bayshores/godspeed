@@ -131,10 +131,11 @@ fn kept_source_label(source: &Json) -> Option<SharedString> {
 	sources.into_iter().find(|s| matches!(s, Source::File { .. })).map(|s| SharedString::from(s.label()))
 }
 
-/// Header row above an open "From earlier" question: topic label and Skip button.
+/// Header row above an open "From earlier" question: its topic and Skip. The question's own pill
+/// says it is from earlier, so the row names only the topic.
 pub(crate) fn banner(page: &Entity<LessonPage>, topic: &SharedString, busy: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let skip = keys::quiet("lesson", "review-skip", "Skip", cx).h(tokens.size.bar_key);
+	let skip = keys::quiet("lesson", "review-skip", "Skip", cx);
 	let skip_el = if busy {
 		skip.disabled(true).into_any_element()
 	} else {
@@ -146,7 +147,7 @@ pub(crate) fn banner(page: &Entity<LessonPage>, topic: &SharedString, busy: bool
 		.w_full()
 		.items_center()
 		.gap(px(8.))
-		.child(div().flex_1().min_w_0().child(Words::new(format!("From earlier · {topic}"), Role::Ui, tokens.text.three).named("lesson", "review-topic").cut()))
+		.child(div().flex_1().min_w_0().child(Words::new(topic.clone(), Role::Ui, tokens.text.three).named("lesson", "review-topic").cut()))
 		.child(skip_el)
 		.test_support()
 		.into_any_element()
@@ -167,7 +168,7 @@ pub(crate) fn answered_card(page: &Entity<LessonPage>, row: &FromEarlierRow, why
 	let why_btn = has_why.then(|| {
 		let page = page.clone();
 		let label = if why_open { "Hide why" } else { "Why?" };
-		keys::quiet("lesson", "review-why", label, cx).h(tokens.size.small_key).on_click(move |_, _, cx| page.update(cx, LessonPage::toggle_review_why))
+		keys::quiet("lesson", "review-why", label, cx).h(tokens.size.key).on_click(move |_, _, cx| page.update(cx, LessonPage::toggle_review_why))
 	});
 	let verdict_chip = div()
 		.h(tokens.size.chip)

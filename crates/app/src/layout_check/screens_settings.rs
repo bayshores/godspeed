@@ -6,7 +6,7 @@ use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, px, size};
 use gs_base::clock;
 
-use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, reach, rules, settle, tab_order, views};
+use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, reach, rules, screens_first_run, screens_settings_agent, settle, tab_order, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::settings::PAGE;
@@ -15,9 +15,11 @@ use crate::layout_check::Found;
 use crate::look::ActiveLook as _;
 use crate::pages::Place;
 use crate::pages::settings::SettingsSection;
+use crate::records::settings_agent::{AgentHealthView, AgentLoginState};
 use crate::records::settings_page::{
 	AppearanceSettingsRecord, GeneralSettingsRecord, SettingsSnapshot, VaultFolderRecord, VaultState, VaultStatusRecord,
 };
+use crate::updater::{UpdateSnapshot, UpdateStatus};
 use crate::view_state::TEXT_SIZES;
 
 pub(super) fn sample_settings() -> SettingsSnapshot {
@@ -98,8 +100,8 @@ pub(super) fn settings_general_appearance_and_whats_new_pass_at_all_four_widths(
 		}
 		breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 		assert!(breaches.is_empty(), "settings general at {width}:\n{}", breaches.join("\n"));
-		if pictures && (width - 1500.).abs() < 1. {
-			headless::picture(&mut cx, window, "settings-general-1500");
+		if pictures {
+			headless::picture(&mut cx, window, &format!("settings-general-{width}"));
 		}
 
 		// 2. Settings -> Appearance
@@ -197,4 +199,48 @@ fn the_font_list_opens_under_its_key() {
 	assert!(breaches.is_empty(), "{}", breaches.join("\n"));
 	assert!((f32::from(list.top() - key.bottom()) - 4.).abs() < 0.5, "the list is not 4 pt under its key: {list:?} {key:?}");
 	headless::picture(&mut cx, window, "settings-font-list-1500");
+}
+
+/// A view lights one key, the one that finishes what the learner is doing (`keys::main`, found by
+/// the mark a lit key carries). On General, Restart now, or Use folder while a path is typed; the
+/// update's corner notice over it keeps a plain tile. On Teacher, Save, or Send while the sign-in
+/// asks for its code.
+#[test]
+fn settings_lights_one_key_while_an_update_waits_a_path_is_typed_or_a_code_is_asked() {
+	let lit = |cx: &mut HeadlessAppContext, window: AnyWindowHandle| cx.update_window(window, |_, window, _| rules::lit_keys(&window.elements())).unwrap();
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Settings);
+	prepare_settings(&mut cx, window, &frame);
+	cx.update_window(window, |_, _, cx| {
+		let ready = UpdateSnapshot { status: UpdateStatus::Downloaded, version: Some("0.7.0".to_owned()), percent: None, revision: 2 };
+		frame.update(cx, |f, cx| f.set_update_snapshot_fixture(Some(ready), cx));
+	})
+	.unwrap();
+	settle(&mut cx, window);
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("update-banner")).is_some()).unwrap(), "the update's notice is not shown");
+	assert_eq!(lit(&mut cx, window), ["ctl:settings:update-restart"]);
+	cx.update_window(window, |_, window, cx| {
+		let page = frame.read(cx).settings().clone();
+		page.update(cx, |p, cx| p.open_vault_field(window, cx));
+	})
+	.unwrap();
+	settle(&mut cx, window);
+	assert_eq!(lit(&mut cx, window), ["ctl:settings:vault-path-save"]);
+
+	reach::click_in_sight(&mut cx, window, ctl(PAGE, "nav-teacher"));
+	settle(&mut cx, window);
+	let set_login = |cx: &mut HeadlessAppContext, login: Option<AgentLoginState>| {
+		cx.update_window(window, |_, window, cx| {
+			let teacher = frame.read(cx).settings().read(cx).teacher.clone();
+			let setup = teacher.read(cx).agent_setup.clone();
+			let health = AgentHealthView { login, ..screens_first_run::unready_health() };
+			setup.update(cx, |s, cx| s.set_fixture(Some(health), Some(screens_settings_agent::sample_folder()), None, cx));
+			teacher.update(cx, |t, cx| t.set_command_editor_open(true, "claude --model opus", window, cx));
+		})
+		.unwrap();
+		settle(cx, window);
+	};
+	set_login(&mut cx, Some(AgentLoginState::Running { url: "https://claude.ai/oauth".to_owned(), code: true }));
+	assert_eq!(lit(&mut cx, window), ["ctl:agent:account-send-code"]);
+	set_login(&mut cx, None);
+	assert_eq!(lit(&mut cx, window), ["ctl:settings-teacher:save-command"]);
 }

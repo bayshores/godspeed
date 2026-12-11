@@ -38,6 +38,8 @@ const LINK_BUDGET: usize = 6;
 const ASKING_MOST: f32 = 520.;
 /// Room between the key back to the topic and the fact's card under it.
 const TAB_GAP: f32 = 8.;
+/// A fact's moon in a topic's slip.
+const MOON: f32 = 22.;
 
 /// The opened fact's mark fades in as its panel arrives, each time a fact opens; a panel there
 /// when the page first draws is simply there.
@@ -79,11 +81,11 @@ pub(crate) fn topic_pane(
 			let fid = f.id.clone();
 			let tip = SharedString::from(format!("{}, {}", f.name, answer_line(f)));
 			Key::new(ctl(PAGE, &format!("topic-moon-{idx}")), KeyKind::Row)
-				.size(px(34.))
+				.size(cx.look().tokens.size.key)
 				.justify_center()
 				.opacity(op)
 				.tip(tip)
-				.child(moon_element(f, 22., inks))
+				.child(moon_element(f, MOON, inks))
 				.on_click(move |_, _, cx| page.update(cx, |g, cx| g.pick_fact(fid.clone(), cx)))
 				.into_any_element()
 		})
@@ -106,7 +108,9 @@ pub(crate) fn topic_pane(
 
 	let mut details = v_flex().w_full().min_w_0().gap(px(10.));
 	if !moons.is_empty() {
-		details = details.child(h_flex().ml(px(-6.)).flex_wrap().gap(px(6.)).children(moons));
+		// Each moon is centered in its key, so the row reaches left by the room beside the first one
+		// and the moons line up with the words above.
+		details = details.child(h_flex().ml(px((MOON - f32::from(tokens.size.key)) / 2.)).flex_wrap().gap(px(6.)).children(moons));
 	}
 	if let Some(note) = sure_miss_note(topic) {
 		details = details.child(Words::new(note, Role::Ui, tokens.text.two).named(PAGE, "topic-sure-miss").wraps());
@@ -355,7 +359,7 @@ fn topic_link_group(
 		let tid = t.id.clone();
 		row = row.child(
 			Key::new(ctl(PAGE, &format!("{slug}-chip-{i}")), KeyKind::Tile)
-				.h(tokens.size.bar_key)
+				.h(tokens.size.key)
 				.px(px(10.))
 				.gap(px(6.))
 				.opacity(op)
@@ -370,7 +374,7 @@ fn topic_link_group(
 		let expand_page = model.page.clone();
 		row = row.child(
 			Key::new(ctl(PAGE, &format!("{slug}-more")), KeyKind::Tile)
-				.h(tokens.size.bar_key)
+				.h(tokens.size.key)
 				.px(px(10.))
 				.opacity(op)
 				.child(Words::new(format!("{more} more"), Role::Ui, tokens.text.two).named(PAGE, &format!("{slug}-more-label")))
@@ -393,7 +397,7 @@ fn fact_source_key(model: &GraphModel, data: &GraphData, fact: &GraphFactRecord,
 		let path_owned = file_path.clone();
 		let icon = if is_pdf { IconName::File } else { IconName::Folder };
 		let key = Key::new(ctl(PAGE, "source-fact"), KeyKind::Tile)
-			.h(tokens.size.bar_key)
+			.h(tokens.size.key)
 			.px(px(10.))
 			.gap(px(6.))
 			.child(Icon::new(icon).size(px(13.)).text_color(tokens.text.two))
@@ -404,7 +408,7 @@ fn fact_source_key(model: &GraphModel, data: &GraphData, fact: &GraphFactRecord,
 	let lesson_title = snap.sessions.get(born)?;
 	let click = Rc::new(move |cx: &mut App| page.update(cx, |g, cx| g.open_fact_source(&fact_id, born_owned.clone(), None, true, cx)));
 	let key = Key::new(ctl(PAGE, "source-fact"), KeyKind::Tile)
-		.h(tokens.size.bar_key)
+		.h(tokens.size.key)
 		.px(px(10.))
 		.gap(px(6.))
 		.child(PixelIcon::new(PixelGlyph::Pencil).size(px(14.)).color(tokens.text.two))

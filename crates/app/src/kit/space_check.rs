@@ -8,7 +8,6 @@ use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, div, px};
 
 use super::keys::{self, Key, KeyKind};
 use super::pixel;
-use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::popup::OnAction;
 use super::words::{Role, Words};
 use super::{ctl, reg};
@@ -43,12 +42,7 @@ pub(crate) fn space_check_card(view: SpaceCheckView, cx: &App) -> AnyElement {
 	let bar = tokens.bar;
 	let fill = tokens.menu.fill;
 	let on_close = view.on_close.clone();
-	let close_btn = Key::new(ctl("space-notice", "close"), KeyKind::Bar)
-		.size(px(24.))
-		.justify_center()
-		.tip("Close")
-		.child(PixelIcon::new(PixelGlyph::Close).color(tokens.text.two))
-		.on_click(move |_, window, cx| on_close(window, cx));
+	let close_btn = keys::close("space-notice", "close", cx).on_click(move |_, window, cx| on_close(window, cx));
 
 	if let SpaceCheckMode::Undone { title, left } = view.mode {
 		let head = h_flex()
@@ -156,7 +150,8 @@ pub(crate) fn space_check_offer_card(view: SpaceCheckOfferView, cx: &App) -> Any
 	let err = view.error.map(|msg| Words::new(msg, Role::Ui, wrong).named("space-notice", "error").wraps());
 
 	let mut skip = keys::plain("space-notice", "skip", "Skip", cx);
-	let mut run = keys::main("space-notice", "run", "Run check", cx);
+	// A notice comes to the learner, so the page under it keeps the one lit key.
+	let mut run = keys::plain("space-notice", "run", "Run check", cx);
 	if view.busy {
 		skip = skip.disabled(true);
 		run = run.disabled(true);

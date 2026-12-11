@@ -1,0 +1,8 @@
+{
+	"crates/app/src/kit/bar_tile.rs: h(tokens.size.bar_tile_h())": "The top bar's tiles, 36 high, the one place that builds them.",
+	"crates/app/src/kit/chips.rs: held(px(ABOVE))": "The × that ends an item chip, as tall as the chip and the room around it.",
+	"crates/app/src/kit/files_tab/tree.rs: h(row_h(cx)), 3 times": "The tree's root line and its file and folder rows, list rows at the tree's row height, and the More key in each row, as tall as its row.",
+	"crates/app/src/kit/lesson/plan_map.rs: size_full()": "A plan step fills its cell of the plan map, which the map's layout sizes.",
+	"crates/app/src/kit/lesson/record.rs: held(px(CARD_Y))": "The answered card's Show details key, in the card's line.",
+	"crates/app/src/kit/settings_teaching.rs: held(px(chips::ABOVE))": "A saved rule's words, a key inside its item chip."
+}

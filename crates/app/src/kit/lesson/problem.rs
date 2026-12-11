@@ -134,7 +134,7 @@ pub(crate) fn open_problem_pane(pane: &ProblemPane<'_>, window: &mut Window, cx:
 	let printed_keys = printed_bytes.map(|bytes| {
 		let tone = tokens.text.two;
 		let (toggle_page, enlarge_page) = (pane.page.clone(), pane.page.clone());
-		let as_printed = figure_key("lesson", "piece-printed", IconName::File, "As printed", tone).selected(pane.printed).on_click(move |_, _, cx| toggle_page.update(cx, LessonPage::toggle_printed));
+		let as_printed = figure_key("lesson", "piece-printed", IconName::File, "As printed", tone).on(pane.printed).on_click(move |_, _, cx| toggle_page.update(cx, LessonPage::toggle_printed));
 		let enlarge = figure_key("lesson", "piece-enlarge", IconName::Maximize, "Enlarge", tone).on_click(move |_, window, cx| enlarge_page.update(cx, |page, cx| page.enlarge(Enlarged::Page(bytes.clone()), window, cx)));
 		[as_printed, enlarge]
 	});
@@ -143,7 +143,7 @@ pub(crate) fn open_problem_pane(pane: &ProblemPane<'_>, window: &mut Window, cx:
 		let page = pane.page.clone();
 		let label = if fold.folded { "Whole problem" } else { "Less" };
 		Key::new(ctl("lesson", "turn-whole"), KeyKind::Tile)
-			.h(tokens.size.small_key)
+			.h(tokens.size.key)
 			.px(px(10.))
 			.child(Words::new(label, Role::Key, tokens.text.one).named("lesson", "turn-whole"))
 			.on_click(move |_, _, cx| page.update(cx, LessonPage::toggle_problem_whole))

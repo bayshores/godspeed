@@ -180,6 +180,22 @@ fn the_sheet_closes_by_back_by_esc_and_by_a_press_outside() {
 	}
 }
 
+/// The Files head in the Chats and files sheet holds its Add files key with room above and below
+/// it, on a space with files and on one whose sheet lists none. A new space has no sheet: its page
+/// offers Add files itself.
+#[test]
+fn files_head_holds_its_add_key_with_room() {
+	let spaces: [(Data, &str); 2] = [(progress_full, FULL), (no_topics, SPARSE)];
+	for (data, space) in spaces {
+		let (mut cx, window, _frame) = open(WIDE, move |_| data(clock::now_ms()), progress(space));
+		settle(&mut cx, window);
+		// The Files list is in the Chats and files sheet.
+		press(&mut cx, window, "chats-and-files");
+		let (head, add) = cx.update_window(window, |_, window, _| (window.find(reg("ow-files:head")).bounds(), window.find(ctl("ow-files", "add")).bounds())).unwrap();
+		assert!(add.top() >= head.top() + px(4.) && add.bottom() <= head.bottom() - px(4.), "{space}: the Add files key {add:?} is not inside the Files head {head:?} with room");
+	}
+}
+
 #[test]
 fn a_file_pressed_in_the_sheet_opens_in_a_pane_beside_the_page() {
 	let (mut cx, window, frame) = open(WIDE, |_| progress_full(clock::now_ms()), progress(FULL));

@@ -436,7 +436,7 @@ pub(crate) fn discrete_slider(spec: DiscreteSliderSpec, window: &mut Window, cx:
 	} else {
 		slider_ctl.into_any_element()
 	};
-	let track = div().id(reg(&spec.region)).relative().w_full().h(px(28.)).cursor_pointer();
+	let track = div().id(reg(&spec.region)).relative().w_full().h(cx.look().tokens.size.key).cursor_pointer();
 	wire_drag(track, DragHost { drag, bounds: bounds_cell, on_pick: spec.on_pick, on_slide: spec.on_slide, count, saved_idx, parent })
 		.child(slider_el)
 		.test_support()

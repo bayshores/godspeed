@@ -60,7 +60,7 @@ pub(crate) fn actions(owner: u64, block: &CodeBlock, window: &mut Window, cx: &m
 	let control_name = format!("copy-code-{key}");
 	let click_state = state.clone();
 	let button = Key::new(ctl("reading", &control_name), KeyKind::Tile)
-		.min_h(px(24.))
+		.min_h(cx.look().tokens.size.key)
 		.px(px(8.))
 		.py(px(2.))
 		.gap(px(5.))

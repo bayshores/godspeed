@@ -118,14 +118,12 @@ pub(super) fn space_more_control(
 		return menu::hanging(id, AnchorTrigger(false), Anchor::TopRight, items, window, cx);
 	}
 	let tokens = &cx.look().tokens;
-	// While its menu shows it is pressed, never lit: the open tab's lit glass is the bar's one lit thing.
 	let trigger = Key::new(ctl("nav", &format!("space-more-{}", space.id)), KeyKind::Bar)
 		.flex_none()
 		.w(px(BAR_MORE_W))
 		.h(tokens.size.bar_tile_h())
 		.justify_center()
 		.corner(tokens.radius.key)
-		.pressed_while_open()
 		.tip("Space options")
 		.child(div().opacity(more_op).child(PixelIcon::new(PixelGlyph::More).rotate(90).color(ink)));
 	menu::hanging(id, trigger, Anchor::TopRight, items, window, cx)

@@ -9,13 +9,12 @@ use gpui_kit::{AnyWindowHandle, ElementId, Entity, HeadlessAppContext, MouseButt
 use gs_base::clock;
 use gs_core::spaces::file_state::{FileKind, FileStatus};
 
-use super::{HEIGHT, WIDTHS, frames_asked_at_rest, open_in, rules, settle, tab_to, views};
+use super::{HEIGHT, WIDTHS, frames_asked_at_rest, open_in, read_frame, rules, settle, tab_to, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::files_tab::drawer::DRAWER_BOUNDS;
 use crate::kit::files_tab::model::DRAWER_WIDTH_KEY;
 use crate::kit::{ctl, reg};
-use crate::layout_check::Found;
 use crate::look::compose::Width;
 use crate::look::derive_theme::AppearanceSpec;
 use crate::pages::files_state::SelectedNode;
@@ -137,22 +136,20 @@ fn check_quick_file_tree_drawer_across_widths() {
 	}
 }
 
-/// Runs all geometric rules while the Quick File Tree drawer is open (either taking the page at
-/// narrow widths or docked beside it at wider widths, where `reg:page` composes for its docked
-/// width).
+/// Runs the geometric rules, the height rule (rule 17), one lit key per view and no pills while the
+/// Quick File Tree drawer is open (either taking the page at narrow widths or docked beside it at
+/// wider widths, where `reg:page` composes for its docked width).
 fn check_drawer_rules(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Vec<String> {
-	let (found, viewport, page_width) = cx
-		.update_window(window, |_, window, _| {
-			let page_width = window.try_find(reg("page")).map(|el| el.bounds().size.width);
-			(Found::all(&window.elements()), window.viewport_size(), page_width)
-		})
-		.unwrap();
+	let (found, lit, viewport, least) = read_frame(cx, window);
+	let page_width = cx.update_window(window, |_, window, _| window.try_find(reg("page")).map(|el| el.bounds().size.width)).unwrap();
 	let mut breaches = [
 		rules::inside_the_window(&found, viewport),
 		rules::not_covered(&found),
 		rules::no_text_cut_off(&found),
 		rules::choice_tiles_level(&found),
 		rules::hollow_boxes(&found),
+		rules::accessibility(&found, least),
+		lit,
 	]
 	.concat();
 	if let Some(drawn) = page_width {

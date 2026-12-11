@@ -51,7 +51,6 @@ pub(crate) fn covers_sheet(spec: CoversSpec<'_>, cx: &mut App) -> AnyElement {
 
 	let p_pick = spec.page.clone();
 	let pick_btn = keys::plain(DETAIL_PAGE, "covers-pick", "Pick files", cx)
-		.h(px(36.))
 		.px(px(14.))
 		.on_click(move |_, window, cx| p_pick.update(cx, |p, cx| p.open_edit(window, cx)));
 
@@ -73,13 +72,11 @@ pub(crate) fn covers_sheet(spec: CoversSpec<'_>, cx: &mut App) -> AnyElement {
 		let p = spec.page.clone();
 		let action = if spec.show_left_out { "Hide" } else { "Show" };
 		keys::plain(DETAIL_PAGE, "left-out-toggle", format!("{} left out, {action}", spec.material.left_out.len()), cx)
-			.h(px(34.))
 			.px(px(12.))
 			.on_click(move |_, _, cx| p.update(cx, DeadlineDetailPage::toggle_left_out))
 	});
 	let p_ask = spec.page.clone();
 	let mut ask_btn = keys::plain(DETAIL_PAGE, "covers-ask", format!("Ask {} to check", spec.teacher_name), cx)
-		.h(px(34.))
 		.px(px(12.));
 	if !spec.requesting {
 		ask_btn = ask_btn.on_click(move |_, _, cx| p_ask.update(cx, |p, cx| p.request(RequestKind::Coverage, cx)));
@@ -129,7 +126,7 @@ fn file_checklist_row(spec: &CoversSpec<'_>, file: &SpaceFile, cx: &App) -> AnyE
 		let fid = file.id.clone();
 		let saving = spec.saving;
 		let mut btn = Key::new(ctl(DETAIL_PAGE, &format!("cov-toggle-{}", file.id)), KeyKind::Row)
-			.size(px(24.))
+			.size(tokens.size.key)
 			.justify_center()
 			.tip("Leave out of deadline")
 			.child(
@@ -160,7 +157,7 @@ fn file_checklist_row(spec: &CoversSpec<'_>, file: &SpaceFile, cx: &App) -> AnyE
 	let name_key = Key::new(ctl(DETAIL_PAGE, &format!("cov-open-{}", file.id)), KeyKind::Row)
 		.flex_1()
 		.min_w_0()
-		.min_h(px(34.))
+		.min_h(tokens.size.key)
 		.px(px(6.))
 		.py(px(4.))
 		.gap(px(12.))
@@ -226,7 +223,7 @@ fn not_included_box(page: &Entity<DeadlineDetailPage>, days: &[MaterialDay], bef
 	let tokens = &cx.look().tokens;
 	let sheet_key = |thing: &str, label: &str| {
 		Key::new(ctl(DETAIL_PAGE, thing), KeyKind::Tile)
-			.h(px(28.))
+			.h(tokens.size.key)
 			.px(px(12.))
 			.child(Words::new(label, Role::Key, tokens.text.one).named(DETAIL_PAGE, thing))
 	};
@@ -279,7 +276,7 @@ fn left_out_rows(page: &Entity<DeadlineDetailPage>, days: &[MaterialDay], saving
 		.iter()
 		.map(|day| {
 			let (p, ids) = (page.clone(), day.file_ids.clone());
-			let mut btn = keys::plain(DETAIL_PAGE, &format!("add-back-{}", day.key), "Add back", cx).h(px(28.));
+			let mut btn = keys::plain(DETAIL_PAGE, &format!("add-back-{}", day.key), "Add back", cx);
 			if !saving {
 				btn = btn.on_click(move |_, _, cx| p.update(cx, |p, cx| p.save_files(ids.clone(), true, cx)));
 			}

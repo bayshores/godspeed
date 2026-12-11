@@ -13,9 +13,8 @@ use super::corner_room;
 use crate::derive::settings_agent::{SETTINGS_TWO_COL_MIN, TeachingAreaMeta, area_edited, saved_day_label, teaching_areas, tool_switch_label};
 use crate::kit::choice::{ChoiceOption, segmented, switch};
 use crate::kit::error_line::error_line;
-use crate::kit::chips::item_chip;
+use crate::kit::chips::{self, item_chip, remove_key};
 use crate::kit::field::field;
-use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::settings::settings_row;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::settings_space_rules::draw_space_rules;
@@ -122,6 +121,7 @@ fn draw_area_list(page: &Entity<SettingsTeachingPage>, areas: &[TeachingAreaMeta
 			.selected(active)
 			.w_full()
 			.h_auto()
+			.min_h(tokens.size.key)
 			.px(px(12.))
 			.py(px(10.))
 			.child(div().flex_1().min_w_0().flex().child(if active { words.medium() } else { words }.cut()))
@@ -333,15 +333,12 @@ fn draw_rules_block(page: &Entity<SettingsTeachingPage>, area_id: &'static str, 
 				div().id(ctl(PAGE, &format!("rule-saved-tip-{i}"))).flex_none().child(words).tooltip(move |window, cx| crate::kit::words::tip(day.clone(), window, cx))
 			});
 			let tokens = &cx.look().tokens;
-			let rm_btn = Key::new(ctl(PAGE, &format!("rule-rm-{i}")), KeyKind::Row)
-				.size(px(24.))
-				.justify_center()
-				.tip("Remove rule")
-				.child(PixelIcon::new(PixelGlyph::Close).color(tokens.text.two))
+			let rm_btn = remove_key(PAGE, &format!("rule-rm-{i}"), "Remove rule", tokens.text.two, cx)
 				.on_click(move |_, _, cx| remove_page.update(cx, |p, cx| p.remove_rule(area_id, &rule_for_rm, cx)));
 			let text_btn = Key::new(ctl(PAGE, &format!("rule-chip-{i}")), KeyKind::Row)
+				.list_row()
+				.held(px(chips::ABOVE))
 				.min_w_0()
-				.h_auto()
 				.p(px(0.))
 				.child(Words::new(rule.clone(), Role::Ui, tokens.text.one).named(PAGE, &format!("rule-text-{i}")).wraps())
 				.on_click(move |_, window, cx| edit_page.update(cx, |p, cx| p.begin_edit_rule(rule_for_edit.clone(), window, cx)));

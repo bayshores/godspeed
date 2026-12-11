@@ -16,8 +16,7 @@ pub(crate) fn figure_key(page: &str, thing: &str, icon: IconName, words: impl In
 	let words: SharedString = words.into();
 	Key::new(ctl(page, thing), KeyKind::Tile)
 		.aria_label(words.clone())
-		.small()
-		.min_h(px(30.))
+		.snug()
 		.px(px(8.))
 		.gap(px(5.))
 		.child(Icon::new(icon).size(px(13.)).text_color(tone))

@@ -163,7 +163,7 @@ fn document_head(file: &RightFileData<'_>, pdf_info: Option<(usize, usize)>, (ca
 	let tokens = &cx.look().tokens;
 
 	let on_close = file.on_close.clone();
-	let close_btn = keys::close("ow-right", "file-close", cx).tip("Close file").on_click(move |_, window, cx| on_close(window, cx));
+	let close_btn = keys::close("ow-right", "file-close", cx).tip("Close file").aria_label("Close file").on_click(move |_, window, cx| on_close(window, cx));
 
 	let title_row = h_flex()
 		.w_full()
@@ -223,7 +223,7 @@ fn document_head(file: &RightFileData<'_>, pdf_info: Option<(usize, usize)>, (ca
 	let print_btn = pdf_info.map(|_| {
 		let on_print = file.on_print.clone();
 		Key::new(ctl(PAGE, "print"), KeyKind::Tile)
-			.small()
+			.snug()
 			.px(px(8.))
 			.disabled(printing)
 			.child(Words::new("Print", Role::Key, tokens.text.one).named(PAGE, "print"))

@@ -4,7 +4,6 @@
 
 use std::time::Duration;
 
-use gpui_kit::base::Selectable as _;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -122,44 +121,34 @@ pub(crate) fn follow_slip(frame: &Entity<Frame>, model: &FollowSlipModel, window
 		.into_any_element()
 }
 
-fn slip_plate(thing: &str, label: impl Into<gpui_kit::SharedString>, lit: bool, cx: &App) -> Key {
-	let bar_t = cx.look().tokens.bar;
-	let fg = if lit { bar_t.fill } else { bar_t.ink };
-	let mut key = Key::new(ctl("follow-slip", thing), KeyKind::Tile)
-		.h(px(30.))
-		.px(px(12.))
-		.selected(lit)
-		.child(Words::new(label, Role::Key, fg).named("follow-slip", thing));
-	if lit {
-		key = key.fill(bar_t.ink);
-	}
-	key
+fn slip_plate(thing: &str, label: impl Into<gpui_kit::SharedString>, cx: &App) -> Key {
+	let ink = cx.look().tokens.bar.ink;
+	Key::new(ctl("follow-slip", thing), KeyKind::Tile).px(px(12.)).child(Words::new(label, Role::Key, ink).named("follow-slip", thing))
 }
 
 fn slip_controls(frame: &Entity<Frame>, model: &FollowSlipModel, window: &Window, cx: &App) -> AnyElement {
 	let go_btn = model.go_label.clone().zip(model.view.waiting.clone()).map(|(label, action)| {
 		let frame = frame.clone();
 		keys::plain("follow-slip", "go", label, cx)
-			.h(px(30.))
 			.px(px(12.))
 			.on_click(move |_, _, cx| frame.update(cx, |f, cx| f.follow_go(action.clone(), cx)))
 	});
 	let back_btn = model.return_to_name.clone().map(|name| {
-		slip_plate("back", "Back", false, cx)
+		slip_plate("back", "Back", cx)
 			.tip(format!("Back to {name}"))
 			.on_click(act(frame, window, Frame::follow_back))
 	});
 	let toggle_label = if model.following { "Following" } else { "Follow" };
 	let next_follow = !model.following;
 	let toggle_frame = frame.clone();
-	let toggle_btn = slip_plate("toggle", toggle_label, model.following, cx)
+	let toggle_btn = slip_plate("toggle", toggle_label, cx).on(model.following)
 		.on_click(move |_, _, cx| toggle_frame.update(cx, |f, cx| f.set_follow(next_follow, cx)));
 	let end_btn = model.chat_id.clone().map(|cid| {
 		if model.view.mark == SlipMark::Done {
-			slip_plate("read", "Read", false, cx).on_click(go_to(frame, Place::SavedLesson(cid), window))
+			slip_plate("read", "Read", cx).on_click(go_to(frame, Place::SavedLesson(cid), window))
 		} else {
 			let stop_frame = frame.clone();
-			let mut key = slip_plate("stop", "Stop", false, cx);
+			let mut key = slip_plate("stop", "Stop", cx);
 			if model.stopping {
 				key = key.disabled(true);
 			} else {
@@ -188,7 +177,7 @@ fn past_row(frame: &Entity<Frame>, row: &TimelineRow, at: usize, cx: &App) -> An
 			let action = action.as_ref().clone();
 			Key::new(ctl("follow-slip", &thing), KeyKind::Bar)
 				.w_full()
-				.min_h(px(30.))
+				.min_h(cx.look().tokens.size.key)
 				.px(px(6.))
 				.gap(px(8.))
 				.child(PixelIcon::new(PixelGlyph::Check).size(px(10.)).color(bar_t.ink))

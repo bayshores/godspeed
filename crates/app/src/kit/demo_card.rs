@@ -146,16 +146,16 @@ fn draw_demo_card(demo: &DemoArtifact, at: usize, state: &DemoCardState, actions
 	let on_open = actions.on_open;
 	let open_label = if state.is_open { "Focus window" } else { "Open demo" };
 	let open_btn = Key::new(ctl("lesson", &format!("demo-open-{at}")), KeyKind::Tile)
-		.h(tokens.size.small_key)
+		.h(tokens.size.key)
 		.px(px(12.))
 		.child(Words::new(open_label, Role::Key, tokens.text.one).named("lesson", &format!("demo-open-lbl-{at}")))
 		.on_click(move |_, _, cx| on_open(cx));
 	let close_btn = state.is_open.then(|| {
 		let on_close = actions.on_close;
-		keys::quiet("lesson", &format!("demo-close-{at}"), "Close", cx).h(tokens.size.small_key).on_click(move |_, _, cx| on_close(cx))
+		keys::quiet("lesson", &format!("demo-close-{at}"), "Close", cx).h(tokens.size.key).on_click(move |_, _, cx| on_close(cx))
 	});
 	let on_download = actions.on_download;
-	let download_btn = keys::quiet("lesson", &format!("demo-download-{at}"), "Download demo as HTML", cx).h(tokens.size.small_key).on_click(move |_, _, cx| on_download(cx));
+	let download_btn = keys::quiet("lesson", &format!("demo-download-{at}"), "Download demo as HTML", cx).h(tokens.size.key).on_click(move |_, _, cx| on_download(cx));
 	let status = state.is_open.then(|| {
 		Words::new("Open in window", Role::Count, tokens.status.right).named("lesson", &format!("demo-status-{at}"))
 	});

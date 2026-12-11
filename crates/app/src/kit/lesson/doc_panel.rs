@@ -15,7 +15,6 @@ use crate::kit::glass;
 use crate::kit::keys;
 use crate::kit::lesson::figure_image::inked_image;
 use crate::kit::pane::{PaneBounds, PaneSpec, resizable_pane};
-use crate::kit::pixel_icon::PixelGlyph;
 use crate::kit::scroll_edges::{EndRoom, with_edge_fades_past};
 use crate::kit::words::{Role, Words};
 use crate::kit::{reg, reg_fills};
@@ -120,7 +119,7 @@ fn doc_header(page: &Entity<LessonPage>, pdfs: &[LessonDocument], shown: &Lesson
 			.into_any_element()
 	};
 	let close_page = page.clone();
-	let close = keys::icon("doc-panel", "close", PixelGlyph::Close, "Close document", cx).on_click(move |_, _, cx| close_page.update(cx, LessonPage::close_dock));
+	let close = keys::close("doc-panel", "close", cx).tip("Close document").aria_label("Close document").on_click(move |_, _, cx| close_page.update(cx, LessonPage::close_dock));
 	h_flex().w_full().flex_none().items_center().gap(px(8.)).px(px(12.)).py(px(10.)).child(left).child(close).into_any_element()
 }
 

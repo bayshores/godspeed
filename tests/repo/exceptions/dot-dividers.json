@@ -1,0 +1,13 @@
+{
+	"crates/search/src/passage_search.rs: \"{name} · {dup_range}\"": "Search results only the teacher's search tool reads; never drawn.",
+	"crates/search/src/passage_search.rs: \"{id} · {name} · {}\"": "Search results only the teacher's search tool reads; never drawn.",
+	"crates/search/src/passages.rs: \"[{} · {}]\\n{text}\"": "Passages only the teacher's read tool reads; never drawn.",
+	"crates/search/src/passages.rs: \" · \"": "Passages only the teacher's read tool reads; never drawn.",
+	"crates/search/src/passages.rs: \"{name} · {places} · {ids}\\n({steps})\\n\\n{body}\"": "Passages only the teacher's read tool reads; never drawn.",
+	"crates/runtime/src/claude/protocol.rs: \" · \"": "Takes apart Claude Code's own model descriptions, which use the dot; never drawn.",
+	"crates/app/src/kit/lesson/record.rs: \"·\"": "The times sign that LaTeX's \\cdot becomes in plain math; not a divider.",
+	"crates/app/src/writing/calc_parse.rs: '·'": "A times sign the learner typed into a calculation; not a divider.",
+	"crates/app/src/writing/calc_parse.rs: '⋅'": "A times sign the learner typed into a calculation; not a divider.",
+	"crates/files/src/epub.rs: \"\\u{b7}\"": "What a book's &middot; means when its text is read; not a divider the app writes.",
+	"crates/files/src/epub.rs: \"\\u{2022}\"": "What a book's &bull; means when its text is read; not a divider the app writes."
+}

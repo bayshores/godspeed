@@ -33,6 +33,9 @@ const GONE: { words: RegExp; say: string }[] = [
 	{ words: /\bright-edge strip\b|\bstrip's peek\b|\bteacher (?:strip|peek)\b|\bhover strip\b|\bteacher_popover\b|\bteacher's pop-?up\b/i, say: "the teacher's key in the top bar, or its sheet (the right-edge strip, its peek and the teacher's pop-up are gone)" },
 	{ words: /\bGraph costs\b|\bcost_summary\b|\bgraph_costs\b/, say: "nothing (Graph costs are gone)" },
 	{ words: /\b(?:Place::CheatSheet|CheatSheet(?:Page|Model|Changed|Store|sState)|MadeKind::CheatSheet|MiddleInline::CheatSheet|Head::CheatSheet|ParsedSheet|MadeSheet|made_sheets|cheat_sheet_writer|sheet_reply|cheat_sheets_dir|space_sheet_key|sheet_canvas|talk_floor|AskedOn)\b|cheat-sheet-changed|\bstudy::cheat_sheet\b|\b06\.7-cheat-sheets\b|\bCheat Sheet Studio\b|\b(?:New|Make a) cheat sheet\b/, say: "a file the teacher made, listed under Made (the cheat sheet page, its writer and its records are deleted; an old sheet is now a file in its space)" },
+	{ words: /\b(?:bar_key|small_key|icon_key)\b/, say: "size.key, keys::icon or keys::close (the smaller key sizes and the dialog's own icon key are deleted)" },
+	{ words: /\bdefault button\b|\bDefaultButton\b/i, say: "the lit key, which the layout gate finds by its mark (the default-button role is deleted)" },
+	{ words: /\bpressed_while_open\b/, say: "nothing (every key whose pop-up is open shows pressed)" },
 ];
 
 /** The lines of `text` that name a removed thing, each as "<line number>: say <what>". */
@@ -126,6 +129,12 @@ describe("a removed thing", () => {
 			"See docs/architecture/06.7-cheat-sheets.md.",
 			"Press Make a cheat sheet on the deadline page.",
 			"The originals are still in the cheat-sheets folder of your godspeed folder.",
+			"Size it with size.bar_key or size.small_key.",
+			"Build it with dialog::icon_key.",
+			"Draw keys::bar_keycap beside the tile.",
+			"Find it as the view's default button.",
+			"Give it the DefaultButton role.",
+			"Call .pressed_while_open() on the trigger.",
 		];
 		assert.deepEqual(goneIn(lines.join("\n")), [
 			`1: say ${GONE[0]!.say}`,
@@ -192,6 +201,11 @@ describe("a removed thing", () => {
 			`72: say ${GONE[15]!.say}`,
 			`73: say ${GONE[15]!.say}`,
 			`74: say ${GONE[15]!.say}`,
+			`76: say ${GONE[16]!.say}`,
+			`77: say ${GONE[16]!.say}`,
+			`79: say ${GONE[17]!.say}`,
+			`80: say ${GONE[17]!.say}`,
+			`81: say ${GONE[18]!.say}`,
 		]);
 	});
 });

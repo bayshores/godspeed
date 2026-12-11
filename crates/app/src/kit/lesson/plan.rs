@@ -97,7 +97,7 @@ pub(crate) fn narrow_plan_bar(
 			(at.steps.len() > 1).then(|| {
 				let map_page = page.clone();
 				Key::new(ctl("lesson", "plan-map-open"), KeyKind::Tile)
-					.h(px(30.))
+					.h(tokens.size.key)
 					.px(px(10.))
 					.gap(px(6.))
 					.child(PixelIcon::new(PixelGlyph::Branch).color(tokens.text.two))
@@ -108,7 +108,7 @@ pub(crate) fn narrow_plan_bar(
 		});
 		let end_page = page.clone();
 		let end_key = Key::new(ctl("lesson", "end-plan"), KeyKind::Tile)
-			.h(px(30.))
+			.h(tokens.size.key)
 			.px(px(10.))
 			.disabled(busy)
 			.child(Words::new("End plan", Role::Key, tokens.text.one).named("lesson", "end-plan"));

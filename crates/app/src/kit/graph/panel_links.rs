@@ -44,7 +44,7 @@ pub(super) fn topic_files_group(
 		};
 		row = row.child(
 			Key::new(ctl(PAGE, &format!("topic-file-chip-{i}")), KeyKind::Tile)
-				.h(tokens.size.bar_key)
+				.h(tokens.size.key)
 				.max_w(px(340.))
 				.px(px(10.))
 				.gap(px(6.))
@@ -61,7 +61,7 @@ pub(super) fn topic_files_group(
 		let expand_page = model.page.clone();
 		row = row.child(
 			Key::new(ctl(PAGE, "topic-files-more"), KeyKind::Tile)
-				.h(tokens.size.bar_key)
+				.h(tokens.size.key)
 				.px(px(10.))
 				.opacity(op)
 				.child(Words::new(format!("{more} more"), Role::Ui, tokens.text.two).named(PAGE, "topic-files-more-label"))
@@ -98,7 +98,7 @@ pub(super) fn fact_link_group(
 		let tip = f.name.clone();
 		row = row.child(
 			Key::new(ctl(PAGE, &format!("{slug}-chip-{i}")), KeyKind::Tile)
-				.h(tokens.size.bar_key)
+				.h(tokens.size.key)
 				.px(px(10.))
 				.gap(px(6.))
 				.opacity(op)
@@ -114,7 +114,7 @@ pub(super) fn fact_link_group(
 		let expand_page = model.page.clone();
 		row = row.child(
 			Key::new(ctl(PAGE, &format!("{slug}-more")), KeyKind::Tile)
-				.h(tokens.size.bar_key)
+				.h(tokens.size.key)
 				.px(px(10.))
 				.opacity(op)
 				.child(Words::new(format!("{more} more"), Role::Ui, tokens.text.two).named(PAGE, &format!("{slug}-more-label")))

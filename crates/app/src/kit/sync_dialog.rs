@@ -58,7 +58,7 @@ pub(crate) fn sync_dialog(
 /// Compact `30 px` plain key for row-level and header actions inside the dialog, leaving the
 /// `40 px` keys for the dialog footer.
 pub(super) fn small_plate_key(thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
-	keys::plain(PAGE, thing, words, cx).small().px(px(12.))
+	keys::plain(PAGE, thing, words, cx).snug().px(px(12.))
 }
 
 fn dialog_body(view: &SyncDialogView<'_>, window: &mut Window, cx: &mut App) -> AnyElement {

@@ -87,6 +87,7 @@ use self::rules::Found;
 use crate::frame::Frame;
 use crate::headless::{self, Picture};
 use crate::kit::{ctl, reg};
+use crate::look::ActiveLook as _;
 use crate::look::compose::Width;
 use crate::pages::Place;
 use crate::records::Read;
@@ -212,10 +213,23 @@ fn frames_asked_at_rest(cx: &mut HeadlessAppContext, window: AnyWindowHandle) ->
 	.unwrap()
 }
 
+/// The frame's elements, read into what the rules check; that no view lights two keys, no corner
+/// card holds a lit key and no key is a pill; and the least heights of a key and of a top bar tile.
+fn read_frame(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> (Vec<Found>, Vec<String>, Size<Pixels>, rules::KeyHeights) {
+	cx.update_window(window, |_, window, cx| {
+		let tokens = &cx.look().tokens;
+		let elements = window.elements();
+		let lit = [rules::lit_breaches(&elements), rules::no_pills(&elements)].concat();
+		let least = rules::KeyHeights { key: tokens.size.key, bar: tokens.size.bar_tile_h() };
+		(Found::all(&elements), lit, window.viewport_size(), least)
+	})
+	.unwrap()
+}
+
 /// Checks an open sheet that hangs from its key in the top bar: the frame rules on what the sheet
 /// holds, and that it hangs from its key (rule 13). The page it floats over is checked closed.
 fn check_sheet(cx: &mut HeadlessAppContext, window: AnyWindowHandle, sheet: &str) -> Vec<String> {
-	let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
+	let (found, lit, viewport, least) = read_frame(cx, window);
 	let hangs = [rules::hanging(&found, viewport), rules::key_in_sight(&found)].concat();
 	let part = rules::within(found, &format!("reg:hang:{sheet}"));
 	if part.is_empty() {
@@ -229,15 +243,17 @@ fn check_sheet(cx: &mut HeadlessAppContext, window: AnyWindowHandle, sheet: &str
 		rules::under_the_scrollbar(&part),
 		rules::almost_fits(&part),
 		rules::control_over_region(&part),
-		rules::accessibility(&part),
+		rules::accessibility(&part, least),
 		hangs,
+		lit,
 	]
 	.concat()
 }
 
-/// Checks every geometric rule (rules 1 to 3, 5, 8 to 12 and hollow box) on the current frame.
+/// Checks every geometric rule (rules 1 to 3, 5, 8 to 12 and hollow box), and that no view lights
+/// two keys and no corner card holds a lit key, on the current frame.
 fn check_frame_rules(cx: &mut HeadlessAppContext, window: AnyWindowHandle, class: Width) -> Vec<String> {
-	let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
+	let (found, lit, viewport, least) = read_frame(cx, window);
 	let mut breaches = [
 		rules::inside_the_window(&found, viewport),
 		rules::not_covered(&found),
@@ -253,7 +269,8 @@ fn check_frame_rules(cx: &mut HeadlessAppContext, window: AnyWindowHandle, class
 		rules::hanging(&found, viewport),
 		rules::key_in_sight(&found),
 		rules::bars_in_sight(&found),
-		rules::accessibility(&found),
+		rules::accessibility(&found, least),
+		lit,
 	]
 	.concat();
 	breaches.extend(rules::room(&found, viewport.width, class));

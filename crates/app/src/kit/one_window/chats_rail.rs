@@ -44,7 +44,7 @@ pub(crate) struct ChatsRailSpec<'a> {
 	pub(crate) on_clear_chat_filter: OnPress,
 	pub(crate) on_open_chat: KeyCallback,
 	pub(crate) on_toggle_all_chats: OnPress,
-	/// Its keys are a key high, as a sheet asks; beside a chat and on Home they are small.
+	/// Its keys have a key's sides, as a sheet asks; beside a chat and on Home their sides are snug.
 	pub(crate) full_keys: bool,
 }
 
@@ -56,6 +56,7 @@ pub(crate) fn space_overview_row(space_color: usize, active: bool, on_overview: 
 	let label = Words::new("Space overview", Role::Ui, ink).named(PAGE, "overview");
 	let label = if active { label.medium() } else { label };
 	let key = Key::new(ctl(PAGE, "overview"), KeyKind::Row)
+		.list_row()
 		.role(A11yRole::Tab)
 		.aria_label("Space overview")
 		.slid(active)
@@ -78,8 +79,8 @@ pub(crate) fn space_overview_row(space_color: usize, active: bool, on_overview: 
 		.into_any_element()
 }
 
-/// Renders the `Chats` section: header + `+ New chat` key, rail-aligned `34 px` `Find chats`
-/// well, recent chats with a `220 ms` sliding `surface.raised` active pill, and `All N chats`.
+/// Renders the `Chats` section: header + `+ New chat` key, rail-aligned `Find chats` well
+/// a key high, recent chats with a `220 ms` sliding `surface.raised` active pill, and `All N chats`.
 pub(crate) fn chats_section(spec: ChatsRailSpec<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let (page, spot) = (spec.page, spec.spot);
@@ -89,9 +90,7 @@ pub(crate) fn chats_section(spec: ChatsRailSpec<'_>, window: &mut Window, cx: &m
 		keys::plain_plus(page, "new-chat", "New chat", cx)
 	} else {
 		Key::new(ctl(page, "new-chat"), KeyKind::Tile)
-			.small()
-			.px(px(10.))
-			.gap(px(6.))
+			.snug()
 			.aria_label("New chat")
 			.child(PixelIcon::new(PixelGlyph::Plus).size(px(12.)).color(tokens.text.two))
 			.child(Words::new("New chat", Role::Key, tokens.text.one).named(page, "new-chat"))
@@ -101,7 +100,7 @@ pub(crate) fn chats_section(spec: ChatsRailSpec<'_>, window: &mut Window, cx: &m
 	let header = h_flex()
 		.w_full()
 		.flex_none()
-		.min_h(px(34.))
+		.h(tokens.size.key)
 		.items_center()
 		.justify_between()
 		.gap(px(8.))
@@ -181,10 +180,10 @@ pub(crate) fn toggle_all_chats<P: 'static>(page: &Entity<P>, earlier: fn(&mut P)
 
 /// The `All N chats` / `Show fewer` key at the foot of a chat list, shown by both rails and by
 /// Home's short list under its composer.
-pub(crate) fn all_chats_key(page: &'static str, (total, expanded): (usize, bool), small: bool, on_toggle: OnPress, cx: &App) -> Key {
+pub(crate) fn all_chats_key(page: &'static str, (total, expanded): (usize, bool), snug: bool, on_toggle: OnPress, cx: &App) -> Key {
 	let label: SharedString = if expanded { "Show fewer".into() } else { format!("All {total} chats").into() };
 	let key = keys::plain(page, "all-sessions", label, cx);
-	let key = if small { key.small().px(px(10.)) } else { key };
+	let key = if snug { key.snug() } else { key };
 	key.on_click(move |_, window, cx| on_toggle(window, cx))
 }
 
@@ -204,27 +203,20 @@ const FIND_CHATS: &str = "Find chats";
 /// Where a field's own text starts inside it: the kit's side padding for a field of its size.
 const FIELD_INSET: f32 = 10.;
 
-/// The `34 px` Find well of the rails and the Chats and files sheet. The well says `words` itself
-/// while the field is empty, rather than the field's placeholder, because one field is drawn in
-/// places that find different things, at times in the same frame.
+/// The Find well of the rails and the Chats and files sheet, a key high. The well says `words`
+/// itself while the field is empty, rather than the field's placeholder, because one field is drawn
+/// in places that find different things, at times in the same frame.
 pub(crate) fn chat_filter_well(page: &str, region_name: &str, input: &Entity<InputState>, words: &'static str, has_query: bool, on_clear: OnPress, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let empty = input.read(cx).value().is_empty();
-	let clear_btn = has_query.then(|| {
-		Key::new(ctl(page, "chat-filter-clear"), KeyKind::Row)
-			.size(px(24.))
-			.justify_center()
-			.tip("Clear filter")
-			.child(PixelIcon::new(PixelGlyph::Close).size(px(12.)).color(tokens.text.two))
-			.on_click(move |_, window, cx| on_clear(window, cx))
-	});
+	let clear_btn = has_query.then(|| keys::close(page, "chat-filter-clear", cx).tip("Clear filter").aria_label("Clear filter").on_click(move |_, window, cx| on_clear(window, cx)));
 
 	h_flex()
 		.id(reg(region_name))
 		.relative()
 		.w_full()
 		.flex_none()
-		.h(px(34.))
+		.h(tokens.size.key)
 		.px(px(10.))
 		.gap(px(8.))
 		.items_center()
@@ -236,7 +228,7 @@ pub(crate) fn chat_filter_well(page: &str, region_name: &str, input: &Entity<Inp
 				.relative()
 				.flex_1()
 				.min_w_0()
-				.min_h(px(24.))
+				.h_full()
 				.flex()
 				.items_center()
 				.test_support()
@@ -267,6 +259,7 @@ pub(crate) fn chat_row(page: &'static str, row: &LeftChatRow, active: bool, spot
 		Words::new(format!("{} of {}", row.steps_done, row.steps_total), Role::Count, spot).named(page, &format!("chat-steps-{}", row.id))
 	});
 	Key::new(ctl(page, &format!("chat-{}", row.id)), KeyKind::Row)
+		.list_row()
 		.slid(active)
 		.cut_tip(row.title.clone(), format!("{page}:chat-{}", row.id), TipPlace::AboveWithin)
 		.w_full()

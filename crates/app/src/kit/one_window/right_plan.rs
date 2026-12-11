@@ -109,7 +109,7 @@ pub(crate) fn right_plan_card(plan: &RightPlanData, space_color: Option<usize>, 
 			let on_map = plan.on_map.as_ref()?.clone();
 			Some(
 				Key::new(ctl("lesson", "plan-map-open"), KeyKind::Tile)
-					.small()
+					.snug()
 					.px(px(10.))
 					.gap(px(6.))
 					.child(PixelIcon::new(PixelGlyph::Branch).size(px(13.)).color(tokens.text.two))
@@ -122,7 +122,7 @@ pub(crate) fn right_plan_card(plan: &RightPlanData, space_color: Option<usize>, 
 	let end_btn = plan.on_end_plan.as_ref().map(|cb| {
 		let on_end = cb.clone();
 		let mut k = Key::new(ctl("lesson", "end-plan"), KeyKind::Tile)
-			.small()
+			.snug()
 			.px(px(10.))
 			.disabled(plan.busy)
 			.child(Words::new("End plan", Role::Key, tokens.text.one).named("lesson", "end-plan"));

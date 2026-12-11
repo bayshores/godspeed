@@ -3,7 +3,7 @@
 //! deep red `Danger` tile. The pointer and a
 //! press change their tone in 0.1 s, and a press squeezes them about their center.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui_kit::base::{ElementExt as _, Selectable};
@@ -11,7 +11,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Bounds, ClickEvent, Div, ElementId, FocusHandle, Hsla, KeyBinding, Keystroke, MouseButton, Pixels, Role as A11yRole, SharedString, StyleRefinement, TestSupportExt as _, Toggled, Window, div, px};
 
 use super::glass::scaled;
-use super::key_ranks::{RankInput, animate_key, press_scale};
+use super::key_ranks::{RankInput, animate_key, lit_at_rest, press_scale};
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, TipPlace, Words};
 use super::{ctl, focus, keymap};
@@ -65,9 +65,7 @@ pub(crate) struct Key {
 	slid: bool,
 	disabled: bool,
 	pending: bool,
-	/// While its pop-up is open it shows pressed, not picked.
-	pressed_open: bool,
-	small: bool,
+	list_row: bool,
 	base: Div,
 	lead: Option<(AnyElement, AnyElement)>,
 	children: Vec<AnyElement>,
@@ -89,6 +87,15 @@ pub(crate) struct Key {
 	a11y_toggled: Option<Toggled>,
 }
 
+/// The name of the mark a lit key carries for the layout gate.
+pub(crate) const LIT_MARK: &str = "lit";
+/// The name of the mark a list row carries for the layout gate, which holds a row to a row's least
+/// height, not a key's.
+pub(crate) const ROW_MARK: &str = "list-row";
+/// The start of the name of the mark a key with corners of its own carries for the layout gate,
+/// its radius after it, so the gate can tell a pill: corners half its height or more.
+pub(crate) const CORNER_MARK: &str = "corner:";
+
 impl Key {
 	/// A key laid out as a row: its content in a line, centred down its height.
 	pub(crate) fn new(id: ElementId, kind: KeyKind) -> Key {
@@ -99,8 +106,7 @@ impl Key {
 			slid: false,
 			disabled: false,
 			pending: false,
-			pressed_open: false,
-			small: false,
+			list_row: false,
 			base: div().flex().items_center().flex_none(),
 			lead: None,
 			children: Vec::new(),
@@ -197,10 +203,11 @@ impl Key {
 		self
 	}
 
-	/// Shows the key pressed, never lit, while the pop-up it opens is open: for a key on the top bar's
-	/// lit glass, whose one lit thing that glass is.
-	pub(crate) fn pressed_while_open(mut self) -> Key {
-		self.pressed_open = true;
+	/// An on/off key: while on it shows pressed, never lit, as a `⋮` while its menu is open, and
+	/// screen readers hear whether it is on.
+	pub(crate) fn on(mut self, on: bool) -> Key {
+		self.pending = on;
+		self.a11y_toggled = Some(if on { Toggled::True } else { Toggled::False });
 		self
 	}
 
@@ -210,10 +217,24 @@ impl Key {
 		self
 	}
 
-	/// Uses the compact key metrics (30 px tall, 10 px side padding).
-	pub(crate) fn small(mut self) -> Key {
-		self.small = true;
-		self.base = self.base.h(px(30.)).px(px(10.)).gap(px(6.));
+	/// A row in a list of like things, which is not a key: it runs its list's width and keeps the
+	/// height its list gives it, at least a list row's least, by the owner's decision. An item chip's
+	/// words and ×, and a file tree row's More key, are rows too, as tall as what holds them.
+	pub(crate) fn list_row(mut self) -> Key {
+		self.list_row = true;
+		self
+	}
+
+	/// A key in a row, a line of text or a card's corner: a quiet key's narrower sides.
+	pub(crate) fn snug(mut self) -> Key {
+		self.base = self.base.px(px(10.)).gap(px(6.));
+		self
+	}
+
+	/// A key inside a row or a field, as tall as what holds it: it stretches across the holder and
+	/// reaches over `reach`, the holder's room above and below its parts.
+	pub(crate) fn held(mut self, reach: Pixels) -> Key {
+		self.base = self.base.h_auto().self_stretch().my(-reach);
 		self
 	}
 
@@ -272,29 +293,34 @@ impl Selectable for Key {
 }
 
 impl super::popup::Trigger for Key {
+	/// While its pop-up is open the key shows pressed, never lit, whether or not it was picked:
+	/// lit is only for the one main action of a view.
 	fn opened(mut self) -> Key {
 		self.tip = None;
 		self.cut_tip = None;
-		if self.pressed_open {
-			self.picked = false;
-			self.pending = true;
-		}
+		self.picked = false;
+		self.pending = true;
 		self
 	}
 }
 
 impl RenderOnce for Key {
 	fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-		let default_radius = if self.small { px(5.) } else { cx.look().tokens.radius.key };
-		let radius = self.corner.unwrap_or(default_radius);
+		// No key is smaller than a key: one that sets no height of its own is at least a key high.
+		let style = self.base.style();
+		if style.size.height.is_none() && style.min_size.height.is_none() {
+			self.base = self.base.min_h(cx.look().tokens.size.key);
+		}
+		let radius = self.corner.unwrap_or(cx.look().tokens.radius.key);
 		let pointer = window.use_keyed_state(self.id.clone(), cx, |_, _| Pointer::default());
 		let Pointer { over, held } = if self.disabled { Pointer::default() } else { *pointer.read(cx) };
 		let pressed_down = !self.disabled && (held || self.pending);
 		let keys = self.focus.clone().unwrap_or_else(|| focus::handle(&self.id, window, cx));
 		let shows_own = !self.disabled && (over || focus::within(&keys, window, cx));
 		let input = RankInput { id: &self.id, kind: self.kind, picked: self.picked, slid: self.slid, fill_share: self.fill_share, radius, custom_fill: self.custom_fill };
+		let lit = lit_at_rest(&input);
 		let frame = animate_key(&input, over, pressed_down, window, cx);
-		let scale = press_scale(self.small, frame.press, cx);
+		let scale = press_scale(frame.press, cx);
 		// A key that draws its own wash draws its own surface too, so the glass stays away, unless it
 		// keeps it.
 		let backdrop = (self.wash_content.is_none() || self.keeps_glass).then(|| scaled(super::glass::backdrop(frame.glass), scale));
@@ -325,7 +351,12 @@ impl RenderOnce for Key {
 		let wash_t = if self.disabled { 0. } else { (frame.hover_t + 0.5 * frame.press).min(1.4) };
 		let wash_child = self.wash_content.map(|build| build(wash_t, cx));
 		let content = content.children(lead).children(self.children).children(wash_child);
-		let mut key = self.base.relative().children(backdrop).child(scaled(content, scale)).id(self.id);
+		// The layout gate finds a lit key by this mark, wherever a `Key` takes the lit glass. It does not
+		// see a box that paints the lit glass itself (the lesson's choice plates) or a sliding fill.
+		let lit_mark = lit.then(|| div().id(LIT_MARK).absolute().test_support());
+		let row_mark = self.list_row.then(|| div().id(ROW_MARK).absolute().test_support());
+		let corner_mark = self.corner.map(|corner| div().id(ElementId::Name(format!("{CORNER_MARK}{}", f32::from(corner)).into())).absolute().test_support());
+		let mut key = self.base.relative().children(backdrop).child(scaled(content, scale)).children(lit_mark).children(row_mark).children(corner_mark).id(self.id);
 		let a11y_fallback = self.tip.clone().or_else(|| self.cut_tip.as_ref().map(|(t, _, _)| t.clone()));
 		key = apply_a11y(key, self.a11y_role, self.a11y_label.or(a11y_fallback), self.picked, self.a11y_expanded, self.a11y_toggled);
 		let stop_drag = self.kind.in_bar() && !self.system_mouse && (self.on_click.is_some() || self.disabled);
@@ -337,12 +368,21 @@ impl RenderOnce for Key {
 		if let Some(handler) = self.on_click {
 			key = key.on_click(move |event, window, cx| handler(event, window, cx));
 		}
+		// A tip shows after a wait that starts when the pointer arrives, and a press in the wait may
+		// change what the key does: the tip reads the key's words of the latest frame as it opens.
+		let words_now = |tip: SharedString, window: &mut Window, cx: &mut App| {
+			let words = window.with_element_namespace(id.clone(), |window| window.use_keyed_state("tip-words", cx, |_, _| Rc::new(RefCell::new(SharedString::default()))).read(cx).clone());
+			words.replace(tip);
+			words
+		};
 		if let Some((tip, cut_name, place)) = self.cut_tip {
+			let words = words_now(tip, window, cx);
 			key = key.tooltip(move |window, cx| match super::words::cut_anchor(&cut_name, window, cx) {
-				Some(anchor) => super::words::placed_tooltip(tip.clone(), anchor, place, window, cx),
+				Some(anchor) => super::words::placed_tooltip(words.borrow().clone(), anchor, place, window, cx),
 				None => super::words::empty_tooltip(cx),
 			});
 		} else if let Some(tip) = self.tip {
+			let words = words_now(tip, window, cx);
 			if self.kind.in_bar() {
 				let anchor = window.with_element_namespace(id.clone(), |window| window.use_keyed_state("bar-tip", cx, |_, _| Rc::new(Cell::new(None::<Bounds<Pixels>>))).read(cx).clone());
 				let seen = anchor.clone();
@@ -350,12 +390,12 @@ impl RenderOnce for Key {
 					if let Some(bounds) = anchor.get()
 						&& let Some(bar_bottom) = super::popup::bar_edge(bounds, window, cx)
 					{
-						return super::words::placed_tooltip(tip.clone(), bounds, TipPlace::BelowBar(bar_bottom), window, cx);
+						return super::words::placed_tooltip(words.borrow().clone(), bounds, TipPlace::BelowBar(bar_bottom), window, cx);
 					}
-					super::words::tip(tip.clone(), window, cx)
+					super::words::tip(words.borrow().clone(), window, cx)
 				});
 			} else {
-				key = key.tooltip(move |window, cx| super::words::tip(tip.clone(), window, cx));
+				key = key.tooltip(move |window, cx| super::words::tip(words.borrow().clone(), window, cx));
 			}
 		}
 		if self.kind == KeyKind::Bar && radius == px(0.) {
@@ -642,7 +682,7 @@ pub(crate) fn danger(page: &str, thing: &str, words: impl Into<SharedString>, cx
 /// A square key with a crisp pixel-art glyph, which its tooltip names.
 pub(crate) fn icon(page: &str, thing: &str, glyph: impl Into<PixelIcon>, tip: &'static str, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
-	Key::new(ctl(page, thing), KeyKind::Row).size(tokens.size.bar_key).justify_center().tip(tip).child(glyph.into().color(tokens.text.two))
+	Key::new(ctl(page, thing), KeyKind::Row).size(tokens.size.key).justify_center().tip(tip).child(glyph.into().color(tokens.text.two))
 }
 
 #[cfg(test)]
@@ -670,14 +710,22 @@ mod tests {
 	}
 
 	#[test]
-	fn a_key_pressed_while_open_shows_pressed_and_not_lit_while_its_menu_is_open() {
+	fn every_key_shows_pressed_and_not_lit_while_its_pop_up_is_open() {
 		use super::super::popup::Trigger as _;
 		use gpui_kit::base::Selectable as _;
 		// The pop-up's host picks its trigger while open, then tells it it is open.
-		let open = Key::new(ctl("test", "more"), KeyKind::Bar).pressed_while_open().selected(true).opened();
-		assert!(!open.picked && open.pending, "an open key on the lit glass is lit");
-		let other = Key::new(ctl("test", "row"), KeyKind::Bar).selected(true).opened();
-		assert!(other.picked && !other.pending, "a plain key's open look changed");
+		for kind in [KeyKind::Bar, KeyKind::Tile, KeyKind::Row, KeyKind::Quiet] {
+			let open = Key::new(ctl("test", "more"), kind).selected(true).opened();
+			assert!(!open.picked && open.pending, "a {kind:?} key whose pop-up is open is lit");
+		}
+	}
+
+	#[test]
+	fn an_on_key_shows_pressed_and_not_lit() {
+		let on = Key::new(ctl("test", "on"), KeyKind::Tile).on(true);
+		assert!(!on.picked && on.pending && on.a11y_toggled == Some(Toggled::True), "an on key must show pressed and say it is on");
+		let off = Key::new(ctl("test", "off"), KeyKind::Tile).on(false);
+		assert!(!off.pending && off.a11y_toggled == Some(Toggled::False), "an off key must rest and say it is off");
 	}
 
 	#[test]
@@ -705,9 +753,9 @@ mod tests {
 	}
 
 	#[test]
-	fn disabled_pending_and_small_flags_and_a11y_defaults_behave_consistently() {
-		let key = Key::new(ctl("test", "k"), KeyKind::Tile).disabled(true).pending(true).small().role(A11yRole::Tab).aria_label("Overview").aria_expanded(true);
-		assert!(key.disabled && key.pending && key.small);
+	fn disabled_pending_and_a11y_defaults_behave_consistently() {
+		let key = Key::new(ctl("test", "k"), KeyKind::Tile).disabled(true).pending(true).role(A11yRole::Tab).aria_label("Overview").aria_expanded(true);
+		assert!(key.disabled && key.pending);
 		assert_eq!(key.a11y_role, A11yRole::Tab);
 		assert_eq!(key.a11y_label.as_deref(), Some("Overview"));
 		assert_eq!(key.a11y_expanded, Some(true));
@@ -733,7 +781,7 @@ mod tests {
 					.gap(px(8.))
 					.p(px(16.))
 					.child(main("probe", "off", "Save", cx).disabled(true).on_click(move |_, _, _| c1.set(c1.get() + 1)))
-					.child(plain("probe", "wait", "Working", cx).pending(true).small())
+					.child(plain("probe", "wait", "Working", cx).pending(true).snug())
 					.child(quiet("probe", "ok", "Skip", cx).on_click(move |_, _, _| c2.set(c2.get() + 1)))
 			}
 		}
@@ -789,6 +837,81 @@ mod tests {
 		assert!(!step(&|window, cx| window.hover("probe-away", cx)), "the pointer leaves while the key is off");
 		off.set(false);
 		assert!(!step(&|window, _| window.refresh()), "turned back on with the pointer gone, the key is at rest");
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn a_tip_names_what_the_key_does_now_after_a_press_in_its_wait() {
+		use std::cell::Cell;
+		use std::time::Duration;
+
+		use gpui_kit::test::TestWindowExt as _;
+		use gpui_kit::{AppContext as _, Context, Render, size};
+
+		struct Probe {
+			open: Rc<Cell<bool>>,
+		}
+		impl Render for Probe {
+			fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+				let open = self.open.clone();
+				let tip = if open.get() { "Fold" } else { "Show the whole note" };
+				div()
+					.p(px(16.))
+					.flex()
+					.gap(px(8.))
+					.child(plain("probe", "note", "Note", cx).tip(tip).on_click(move |_, _, _| open.set(!open.get())))
+					.child(div().id("probe-away").h(px(40.)).w(px(200.)).test_support())
+			}
+		}
+		let mut cx = crate::headless::context();
+		let open = Rc::new(Cell::new(false));
+		let o = open.clone();
+		let (window, _) = crate::headless::open(&mut cx, size(px(480.), px(240.)), |_, cx| cx.new(|_| Probe { open: o }));
+		// Does `act`, waits past the tip's delay, and gives the width of the tip then shown; then takes
+		// the pointer away until no tip is left.
+		let mut tip_after = |act: &dyn Fn(&mut Window, &mut App)| {
+			cx.update_window(window, |_, window, cx| act(window, cx)).unwrap();
+			cx.update_window(window, |_, window, cx| {
+				window.refresh();
+				window.render_frame(cx);
+			})
+			.unwrap();
+			cx.background_executor.advance_clock(Duration::from_secs(2));
+			cx.run_until_parked();
+			let card = ElementId::Name("cut-tip:card".into());
+			let width = cx
+				.update_window(window, |_, window, cx| {
+					window.render_frame(cx);
+					window.try_find(card.clone()).map(|tip| tip.bounds().size.width)
+				})
+				.unwrap();
+			cx.update_window(window, |_, window, cx| {
+				window.hover("probe-away", cx);
+				window.render_frame(cx);
+			})
+			.unwrap();
+			cx.background_executor.advance_clock(Duration::from_secs(2));
+			cx.run_until_parked();
+			let gone = cx
+				.update_window(window, |_, window, cx| {
+					window.render_frame(cx);
+					window.try_find(card.clone()).is_none()
+				})
+				.unwrap();
+			assert!(gone, "the tip stays after the pointer left its key");
+			width
+		};
+		let hover = |window: &mut Window, cx: &mut App| window.hover(ctl("probe", "note"), cx);
+		let shut = tip_after(&hover).expect("the tip shows after its wait");
+		open.set(true);
+		let opened = tip_after(&hover).expect("the tip shows after its wait");
+		assert!(opened < shut, "the two tips are told apart by their width");
+		open.set(false);
+		let pressed = tip_after(&|window, cx| {
+			hover(window, cx);
+			window.click(ctl("probe", "note"), cx);
+		});
+		assert_eq!(pressed, Some(opened), "a press in the tip's wait leaves it naming what the key did when the pointer arrived");
 	}
 
 	#[cfg(target_os = "macos")]
