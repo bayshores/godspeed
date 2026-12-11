@@ -139,15 +139,10 @@ impl SettingsTeachingPage {
 		self.read_gen = self.read_gen.wrapping_add(1);
 		let token = self.read_gen;
 		let saves = (!self.busy).then_some(self.saves);
-		self._read = Some(bridge::run(
+		self._read = Some(bridge::read(
 			cx,
 			"load teaching settings",
-			async move {
-				let settings = read_teaching_settings(app.clone()).await;
-				let segments = read_prompt_segments(app.clone()).await;
-				let notes = read_remembered_notes(app).await;
-				(settings, segments, notes)
-			},
+			move || (read_teaching_settings(&app), read_prompt_segments(&app), read_remembered_notes(&app)),
 			move |this, res, cx| {
 				if this.read_gen != token {
 					return;
@@ -160,14 +155,8 @@ impl SettingsTeachingPage {
 								Err(e) => Read::Failed(e),
 							};
 						}
-						this.segments = match seg {
-							Ok(v) => Read::Ready(v),
-							Err(e) => Read::Failed(e),
-						};
-						this.notes = match notes {
-							Ok(v) => Read::Ready(v),
-							Err(e) => Read::Failed(e),
-						};
+						this.segments = Read::Ready(seg);
+						this.notes = Read::Ready(notes);
 					}
 					Err(err) if saves == Some(this.saves) => {
 						this.settings = Read::Failed(err);
@@ -285,10 +274,10 @@ impl SettingsTeachingPage {
 			space.rules = next_rules.clone();
 		}
 		cx.notify();
-		self._action = Some(bridge::run(
+		self._action = Some(bridge::read(
 			cx,
 			"save space rules",
-			async move { save_space_rules(app, space_id, next_rules).await },
+			move || save_space_rules(&app, &space_id, &next_rules),
 			move |this, res, cx| {
 				this.busy = false;
 				match res {
@@ -336,12 +325,12 @@ impl SettingsTeachingPage {
 			view.agent_raw = Json::Obj(fields);
 		}
 		cx.notify();
-		self._action = Some(bridge::run(
+		self._action = Some(bridge::read(
 			cx,
 			"save teaching settings",
-			async move {
-				save_agent_patch(app.clone(), patch).await?;
-				read_teaching_settings(app).await
+			move || {
+				save_agent_patch(&app, &patch)?;
+				read_teaching_settings(&app)
 			},
 			move |this, res, cx| {
 				this.busy = false;
@@ -396,12 +385,12 @@ impl SettingsTeachingPage {
 			view.graph_enabled = enabled;
 		}
 		cx.notify();
-		self._action = Some(bridge::run(
+		self._action = Some(bridge::read(
 			cx,
 			"save graph enabled",
-			async move {
-				save_graph_enabled(app.clone(), enabled).await?;
-				read_teaching_settings(app).await
+			move || {
+				save_graph_enabled(&app, enabled)?;
+				read_teaching_settings(&app)
 			},
 			move |this, res, cx| {
 				this.busy = false;
@@ -537,10 +526,10 @@ impl SettingsTeachingPage {
 		self.busy = true;
 		self.tavily_error = None;
 		cx.notify();
-		self._action = Some(bridge::run(
+		self._action = Some(bridge::read(
 			cx,
 			"remove tavily key",
-			async move { remove_tavily_key(app).await },
+			move || remove_tavily_key(&app),
 			|this, res, cx| {
 				this.busy = false;
 				match res {
@@ -563,10 +552,10 @@ impl SettingsTeachingPage {
 		self.busy = true;
 		self.error = None;
 		cx.notify();
-		self._action = Some(bridge::run(
+		self._action = Some(bridge::read(
 			cx,
 			"delete agent note",
-			async move { delete_remembered_note(app, id).await },
+			move || delete_remembered_note(&app, &id),
 			|this, res, cx| {
 				this.busy = false;
 				this.asking_note_delete = None;

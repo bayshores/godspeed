@@ -21,7 +21,7 @@ use crate::mocks::mocks::{deadline_mocks, remove_deadline_mocks};
 
 fn deadline_failure(err: SpaceError) -> SpaceFailure {
 	match err {
-		SpaceError::Deadline(e) => SpaceFailure { status: if e.code == "deadline_not_found" { 404 } else { 400 }, code: e.code.to_owned(), error: e.message },
+		SpaceError::Deadline(e) => SpaceFailure { code: e.code.to_owned(), error: e.message },
 		SpaceError::Other(message) => SpaceFailure::thrown(message),
 	}
 }
@@ -52,7 +52,7 @@ pub fn remove_space_deadline(app: &App, space_id: &str, deadline_id: &str) -> Sp
 	let mocks = deadline_mocks(app, space_id, deadline_id).map_err(SpaceFailure::thrown)?;
 	match app.stores.spaces.remove_deadline(space_id, deadline_id) {
 		Ok(true) => {}
-		Ok(false) => return fail(404, "deadline_not_found", format!("No deadline \"{deadline_id}\" in this space")),
+		Ok(false) => return fail("deadline_not_found", format!("No deadline \"{deadline_id}\" in this space")),
 		Err(err) => return Err(SpaceFailure::thrown(err)),
 	}
 	remove_deadline_mocks(app, space_id, &mocks).map_err(SpaceFailure::thrown)

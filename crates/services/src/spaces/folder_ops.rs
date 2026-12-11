@@ -19,15 +19,15 @@ use crate::App;
 fn validate_rel_path(rel: &str, allow_empty: bool) -> SpaceOutcome<Vec<&str>> {
 	let trimmed = rel.trim_matches('/');
 	if trimmed.is_empty() {
-		return if allow_empty { Ok(Vec::new()) } else { fail(400, "bad_path", "A file or folder path is required") };
+		return if allow_empty { Ok(Vec::new()) } else { fail("bad_path", "A file or folder path is required") };
 	}
 	if rel.contains('\\') || rel.contains('\0') {
-		return fail(400, "bad_path", "Path contains invalid characters");
+		return fail("bad_path", "Path contains invalid characters");
 	}
 	let mut parts = Vec::new();
 	for seg in trimmed.split('/') {
 		if seg.is_empty() || seg == "." || seg == ".." || seg.starts_with('.') {
-			return fail(400, "bad_path", "Invalid file or folder path");
+			return fail("bad_path", "Invalid file or folder path");
 		}
 		parts.push(seg);
 	}
@@ -38,13 +38,13 @@ fn validate_rel_path(rel: &str, allow_empty: bool) -> SpaceOutcome<Vec<&str>> {
 fn validate_entry_name(name: &str) -> SpaceOutcome<&str> {
 	let trimmed = name.trim();
 	if trimmed.is_empty() || trimmed == "." || trimmed == ".." || trimmed.starts_with('.') || trimmed.contains('/') || trimmed.contains('\\') || trimmed.contains('\0') {
-		return fail(400, "bad_name", "Give a valid file or folder name");
+		return fail("bad_name", "Give a valid file or folder name");
 	}
 	Ok(trimmed)
 }
 
 fn canonical_root(root: &Path) -> SpaceOutcome<PathBuf> {
-	fsx::real_path(root).ok_or_else(|| SpaceFailure { status: 404, code: "folder_not_found".to_owned(), error: "Can't find this space's linked folder".to_owned() })
+	fsx::real_path(root).ok_or_else(|| SpaceFailure { code: "folder_not_found".to_owned(), error: "Can't find this space's linked folder".to_owned() })
 }
 
 /// Resolves an existing entry strictly inside `root` (never `root` itself, never outside via symlink).
@@ -55,9 +55,9 @@ pub(super) fn resolve_existing_inside(root: &Path, rel: &str) -> SpaceOutcome<Pa
 	for part in parts {
 		target.push(part);
 	}
-	let canon = fsx::real_path(&target).ok_or_else(|| SpaceFailure { status: 404, code: "not_found".to_owned(), error: "No such file or folder".to_owned() })?;
+	let canon = fsx::real_path(&target).ok_or_else(|| SpaceFailure { code: "not_found".to_owned(), error: "No such file or folder".to_owned() })?;
 	if !canon.starts_with(&canon_root) || canon == canon_root {
-		return fail(403, "outside_folder", "That path is outside this space's linked folder");
+		return fail("outside_folder", "That path is outside this space's linked folder");
 	}
 	Ok(canon)
 }
@@ -70,9 +70,9 @@ fn resolve_dir_inside(root: &Path, rel: &str) -> SpaceOutcome<PathBuf> {
 	for part in parts {
 		target.push(part);
 	}
-	let canon = fsx::real_path(&target).ok_or_else(|| SpaceFailure { status: 404, code: "not_found".to_owned(), error: "No such folder".to_owned() })?;
+	let canon = fsx::real_path(&target).ok_or_else(|| SpaceFailure { code: "not_found".to_owned(), error: "No such folder".to_owned() })?;
 	if !canon.starts_with(&canon_root) || !canon.is_dir() {
-		return fail(400, "not_a_folder", "Target is not a folder inside this space");
+		return fail("not_a_folder", "Target is not a folder inside this space");
 	}
 	Ok(canon)
 }
@@ -80,10 +80,10 @@ fn resolve_dir_inside(root: &Path, rel: &str) -> SpaceOutcome<PathBuf> {
 fn linked_root_of(app: &App, space_id: &str) -> SpaceOutcome<(Json, PathBuf)> {
 	let Some(record) = app.stores.spaces.get_space(space_id) else { return no_space() };
 	if record["closed"].truthy() {
-		return fail(409, "closed", "This space is closed. Reopen it first.");
+		return fail("closed", "This space is closed. Reopen it first.");
 	}
 	let Some(root) = record["linkedFolder"].as_str().filter(|p| !p.is_empty()).map(PathBuf::from) else {
-		return fail(400, "no_folder", "Link a folder first to manage folders here");
+		return fail("no_folder", "Link a folder first to manage folders here");
 	};
 	Ok((record, root))
 }
@@ -95,7 +95,7 @@ pub fn create_tree_folder(app: &Arc<App>, space_id: &str, parent_rel: &str, name
 	let parent_dir = resolve_dir_inside(&root, parent_rel)?;
 	let dest = parent_dir.join(clean_name);
 	if dest.exists() {
-		return fail(409, "already_exists", format!("A file or folder named \"{clean_name}\" already exists here"));
+		return fail("already_exists", format!("A file or folder named \"{clean_name}\" already exists here"));
 	}
 	suppress_watch_echo(app, space_id);
 	std::fs::create_dir(&dest).map_err(|err| SpaceFailure::thrown(fsx::node_error_message(&err, "mkdir", &dest)))?;
@@ -118,7 +118,7 @@ pub fn move_tree_entry(app: &Arc<App>, space_id: &str, from_rel: &str, to_rel: &
 	}
 	let prefix = format!("{norm_from}/");
 	if norm_to.starts_with(&prefix) {
-		return fail(400, "invalid_move", "You can't move a folder inside itself");
+		return fail("invalid_move", "You can't move a folder inside itself");
 	}
 
 	let abs_from = resolve_existing_inside(&root, &norm_from)?;
@@ -127,14 +127,14 @@ pub fn move_tree_entry(app: &Arc<App>, space_id: &str, from_rel: &str, to_rel: &
 	let abs_to_parent = resolve_dir_inside(&root, &to_parent_rel)?;
 	let abs_to = abs_to_parent.join(to_name);
 	if abs_to.exists() {
-		return fail(409, "already_exists", format!("\"{to_name}\" already exists at that destination"));
+		return fail("already_exists", format!("\"{to_name}\" already exists at that destination"));
 	}
 
 	for file in record["files"].items() {
 		if file["origin"].str_or_empty() == "linked" {
 			let p = file["path"].str_or_empty();
 			if (p == norm_from || p.starts_with(&prefix)) && import_running(app, space_id, file) {
-				return fail(409, "extraction_running", "A file here is still being turned into facts. Try again in a moment.");
+				return fail("extraction_running", "A file here is still being turned into facts. Try again in a moment.");
 			}
 		}
 	}
@@ -219,7 +219,7 @@ pub fn trash_tree_entry(app: &Arc<App>, space_id: &str, rel_path: &str) -> Space
 
 	for file in &affected {
 		if import_running(app, space_id, file) {
-			return fail(409, "extraction_running", "A file here is still being turned into facts. Try again in a moment.");
+			return fail("extraction_running", "A file here is still being turned into facts. Try again in a moment.");
 		}
 	}
 

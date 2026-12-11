@@ -52,7 +52,7 @@ impl App {
 		let locks = Locks::new();
 		let stores = Stores::new(&paths, &events, &locks);
 		let protected = Arc::new(Protected::new(&paths.home, &paths.data));
-		let app = Arc::new(App {
+		Arc::new(App {
 			stores,
 			protected,
 			pdf: gs_pdf::worker::Pdf::from_env(&paths.resources),
@@ -70,8 +70,6 @@ impl App {
 			paths,
 			events,
 			locks,
-		});
-		turns::chat_handler::wire(&app);
-		app
+		})
 	}
 }

@@ -15,7 +15,7 @@ use gs_core::messages::input_events::{About, ChatInput, TurnInput};
 use gs_core::messages::native_messages::dangling_question_of;
 use gs_core::messages::role::is_custom;
 use gs_core::session::turn_cause::TurnCause;
-use gs_json::{Json, json, stringify};
+use gs_json::{Json, json};
 use gs_runtime::fake::{FakeAgent, FakeStep};
 use gs_services::App;
 use gs_services::app::agent_actions::recent_agent_actions;
@@ -24,7 +24,7 @@ use gs_services::turns::active_turns::{StartingTurn, begin_turn};
 use gs_services::turns::chat_handler::REVIEW_NOT_OPEN;
 use gs_services::turns::review::{ReviewReply, answer_review, next_review, skip_review};
 use gs_services::turns::turn_work::lesson_work;
-use gs_services::turns::{answer_approval, every_turn_rules_for, handle_chat_input, is_turn_running};
+use gs_services::turns::{answer_approval, every_turn_rules_for, TurnStartOutcome, handle_chat_input, is_turn_running};
 use gs_store::graph::Ledger;
 
 const DAY_MS: i64 = 86_400_000;
@@ -120,7 +120,7 @@ impl Fixture {
 	/// The permission question the turn waits on.
 	async fn approval(&self, chat_id: &str) -> String {
 		for _ in 0..2000 {
-			if let Some(id) = lesson_work(&self.app, chat_id).and_then(|w| w["approvals"][0]["id"].as_str().map(str::to_owned)) {
+			if let Some(id) = lesson_work(&self.app, chat_id).and_then(|w| w.approvals.first().and_then(|card| card["id"].as_str()).map(str::to_owned)) {
 				return id;
 			}
 			clock::sleep(5).await;
@@ -191,9 +191,8 @@ fn pause() -> FakeStep {
 	FakeStep::Approval { tool: "Bash".to_owned(), input: json!({ "command": "ls" }) }
 }
 
-async fn send(app: &Arc<App>, chat_id: &str, input: ChatInput) -> (u16, String) {
-	let reply = handle_chat_input(app, chat_id, TurnInput::Chat(input)).await;
-	(reply.status, reply.text())
+async fn send(app: &Arc<App>, chat_id: &str, input: ChatInput) -> TurnStartOutcome {
+	handle_chat_input(app, chat_id, TurnInput::Chat(input)).await
 }
 
 fn text(words: &str, about: Option<About>) -> ChatInput {
@@ -293,7 +292,7 @@ async fn an_answer_during_a_turn_lands_before_the_reply_and_reaches_the_agent_on
 	let fx = Fixture::new();
 	let id = fx.lesson(&[]);
 	fx.agent.push(vec![pause(), says("A penalty makes large weights cost something.")]);
-	assert_eq!(send(&fx.app, &id, text("Teach me Regularization.", None)).await.0, 200);
+	assert_eq!(send(&fx.app, &id, text("Teach me Regularization.", None)).await, TurnStartOutcome::Accepted);
 	let approval = fx.approval(&id).await;
 	let question = fx.answer(&id);
 	assert!(answer_approval(&fx.app, &id, &approval, true, None, None));
@@ -306,12 +305,12 @@ async fn an_answer_during_a_turn_lands_before_the_reply_and_reaches_the_agent_on
 	assert_eq!(fx.next(&id), None, "the reply landed");
 
 	fx.agent.push(vec![says("Because the loss adds it.")]);
-	assert_eq!(send(&fx.app, &id, text("Why does it cost something?", None)).await.0, 200);
+	assert_eq!(send(&fx.app, &id, text("Why does it cost something?", None)).await, TurnStartOutcome::Accepted);
 	settled(&fx.app, &id).await;
 	assert_eq!(fx.input(&id), ["[From earlier] Bayes' rule right, sure 4 of 5.", "Why does it cost something?"], "the line and his words; the marker itself never reaches the agent");
 
 	fx.agent.push(vec![says("Then we split the data.")]);
-	assert_eq!(send(&fx.app, &id, text("And then?", None)).await.0, 200);
+	assert_eq!(send(&fx.app, &id, text("And then?", None)).await, TurnStartOutcome::Accepted);
 	settled(&fx.app, &id).await;
 	let told = fx.sends().concat().iter().filter(|p| p.contains("[From earlier]")).count();
 	assert_eq!(told, 1, "told once");
@@ -324,10 +323,10 @@ async fn ask_teacher_sends_the_open_question_whole_and_refuses_another() {
 	let open = fx.next(&id).unwrap();
 	fx.end(&id);
 	let not_open = About::Review { of: json!({ "chatId": open["of"]["chatId"], "toolCallId": "t-none" }), picked: vec![] };
-	assert_eq!(send(&fx.app, &id, text("Is it A?", Some(not_open))).await, (400, stringify(&json!({ "error": REVIEW_NOT_OPEN }))));
+	assert_eq!(send(&fx.app, &id, text("Is it A?", Some(not_open))).await, TurnStartOutcome::Refused(REVIEW_NOT_OPEN.to_owned()));
 	let ask = About::Review { of: json!({ "chatId": open["of"]["chatId"], "toolCallId": open["of"]["toolCallId"] }), picked: vec!["B".into()] };
 	fx.agent.push(vec![says("Think about what the question asks.")]);
-	assert_eq!(send(&fx.app, &id, text("Is it A?", Some(ask))).await.0, 200);
+	assert_eq!(send(&fx.app, &id, text("Is it A?", Some(ask))).await, TurnStartOutcome::Accepted);
 	settled(&fx.app, &id).await;
 	let input = fx.input(&id);
 	let note = input.iter().find(|t| t.starts_with("[From earlier] He asked")).expect("the note");
@@ -343,7 +342,7 @@ async fn ask_teacher_while_the_teachers_question_waits_behind_it_keeps_that_ques
 	let id = fx.lesson(&[]);
 	// The question from earlier shows while the turn runs; the teacher's quiz then lands behind it.
 	fx.agent.push(vec![pause(), FakeStep::Tool { name: "quiz".to_owned(), args: quiz("reg") }]);
-	assert_eq!(send(&fx.app, &id, text("Study", None)).await.0, 200);
+	assert_eq!(send(&fx.app, &id, text("Study", None)).await, TurnStartOutcome::Accepted);
 	let approval = fx.approval(&id).await;
 	let open = fx.next(&id).expect("a question from earlier");
 	assert!(answer_approval(&fx.app, &id, &approval, true, None, None));
@@ -352,7 +351,7 @@ async fn ask_teacher_while_the_teachers_question_waits_behind_it_keeps_that_ques
 
 	let ask = About::Review { of: json!({ "chatId": open["of"]["chatId"], "toolCallId": open["of"]["toolCallId"] }), picked: vec![] };
 	fx.agent.push(vec![says("Think about what the question asks.")]);
-	assert_eq!(send(&fx.app, &id, text("Why?", Some(ask))).await.0, 200);
+	assert_eq!(send(&fx.app, &id, text("Why?", Some(ask))).await, TurnStartOutcome::Accepted);
 	settled(&fx.app, &id).await;
 	assert_eq!(dangling_question_of(&fx.messages(&id)).map(|d| d.tool_call_id), Some(teacher), "the teacher's question still waits");
 	let input = fx.input(&id);

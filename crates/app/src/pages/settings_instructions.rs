@@ -109,12 +109,12 @@ impl SettingsTeachingPage {
 		self.busy = true;
 		self.instructions_error = None;
 		cx.notify();
-		self._action = Some(bridge::run(
+		self._action = Some(bridge::read(
 			cx,
 			"save prompt segment",
-			async move {
-				save_prompt_override(app.clone(), path, text).await?;
-				read_prompt_segments(app).await
+			move || {
+				save_prompt_override(&app, &path, &text)?;
+				Ok::<_, String>(read_prompt_segments(&app))
 			},
 			move |this, res, cx| {
 				this.busy = false;
@@ -142,12 +142,12 @@ impl SettingsTeachingPage {
 		self.instructions_error = None;
 		cx.notify();
 		let window_handle = window.window_handle();
-		self._action = Some(bridge::run(
+		self._action = Some(bridge::read(
 			cx,
 			"reset prompt segment",
-			async move {
-				reset_prompt_override(app.clone(), path).await?;
-				read_prompt_segments(app).await
+			move || {
+				reset_prompt_override(&app, &path)?;
+				Ok::<_, String>(read_prompt_segments(&app))
 			},
 			move |this, res, cx| {
 				this.busy = false;

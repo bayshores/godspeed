@@ -4,7 +4,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use gs_base::events::EventKind;
 use gs_base::tasks;
 use gs_core::spaces::agent_folder::FolderAgent;
 use gs_json::{Json, json};
@@ -21,6 +20,7 @@ use gs_services::app::web_search::{KeyError, remove_search_key, save_search_key,
 use gs_services::app::{patch_settings_section, put_settings_section, teacher_name};
 
 use super::JsonExt as _;
+use super::files_ops::stop_text;
 use crate::derive::settings_agent::saved_rule_times_map;
 use crate::os::terminal_command::{self, CommandState};
 
@@ -161,24 +161,17 @@ pub(crate) fn parse_folder_view(raw: &Json) -> AgentFolderView {
 	}
 }
 
-pub(crate) async fn read_agent_health(app: Arc<gs_services::App>) -> Result<AgentHealthView, String> {
-	let raw = tasks::spawn_blocking("read agent health", move || health_view(&app)).await.map_err(|e| e.to_string())?;
-	Ok(parse_health_view(&raw))
+pub(crate) fn read_agent_health(app: &Arc<gs_services::App>) -> AgentHealthView {
+	parse_health_view(&health_view(app))
 }
 
-pub(crate) async fn trigger_health_check(app: Arc<gs_services::App>) -> Result<AgentHealthView, String> {
-	let raw = tasks::spawn_blocking("trigger agent health", move || {
-		check_health(&app);
-		health_view(&app)
-	})
-	.await
-	.map_err(|e| e.to_string())?;
-	Ok(parse_health_view(&raw))
+pub(crate) fn trigger_health_check(app: &Arc<gs_services::App>) -> AgentHealthView {
+	check_health(app);
+	read_agent_health(app)
 }
 
-pub(crate) async fn read_agent_folder(app: Arc<gs_services::App>) -> Result<AgentFolderView, String> {
-	let raw = tasks::spawn_blocking("read agent folder", move || agent_folder_view(&app)).await.map_err(|e| e.to_string())?;
-	Ok(parse_folder_view(&raw))
+pub(crate) fn read_agent_folder(app: &gs_services::App) -> AgentFolderView {
+	parse_folder_view(&agent_folder_view(app))
 }
 
 pub(crate) async fn read_agent_models(app: Arc<gs_services::App>) -> Result<AgentModelsList, String> {
@@ -198,9 +191,8 @@ pub(crate) async fn install_terminal_command(app: Arc<gs_services::App>) -> Resu
 	tasks::spawn_blocking("install terminal command", move || terminal_command::install(&app.paths.home, searched.as_deref())).await.map_err(|e| e.to_string())?
 }
 
-pub(crate) async fn pick_folder_agent(app: Arc<gs_services::App>, agent: FolderAgent) -> Result<AgentFolderView, String> {
-	let raw = tasks::spawn_blocking("set folder agent", move || set_folder_agent(&app, agent)).await.map_err(|e| e.to_string())??;
-	Ok(parse_folder_view(&raw))
+pub(crate) fn pick_folder_agent(app: &Arc<gs_services::App>, agent: FolderAgent) -> Result<AgentFolderView, String> {
+	Ok(parse_folder_view(&set_folder_agent(app, agent)?))
 }
 
 fn setup_err(err: SetUpError) -> String {
@@ -209,36 +201,20 @@ fn setup_err(err: SetUpError) -> String {
 	}
 }
 
-pub(crate) async fn pick_agent_model(app: Arc<gs_services::App>, model: Option<String>) -> Result<AgentFolderView, String> {
-	let raw = tasks::spawn_blocking("set agent model", move || set_active_agent_model(&app, model.as_deref()).map_err(setup_err))
-		.await
-		.map_err(|e| e.to_string())??;
-	Ok(parse_folder_view(&raw))
+pub(crate) fn pick_agent_model(app: &Arc<gs_services::App>, model: Option<&str>) -> Result<AgentFolderView, String> {
+	set_active_agent_model(app, model).map(|raw| parse_folder_view(&raw)).map_err(setup_err)
 }
 
-pub(crate) async fn pick_agent_effort(app: Arc<gs_services::App>, effort: Option<String>) -> Result<AgentFolderView, String> {
-	let raw = tasks::spawn_blocking("set agent effort", move || set_active_agent_effort(&app, effort.as_deref()).map_err(setup_err))
-		.await
-		.map_err(|e| e.to_string())??;
-	Ok(parse_folder_view(&raw))
+pub(crate) fn pick_agent_effort(app: &Arc<gs_services::App>, effort: Option<&str>) -> Result<AgentFolderView, String> {
+	set_active_agent_effort(app, effort).map(|raw| parse_folder_view(&raw)).map_err(setup_err)
 }
 
-pub(crate) async fn save_start_command(app: Arc<gs_services::App>, agent: FolderAgent, command: String) -> Result<AgentFolderView, String> {
-	let raw = tasks::spawn_blocking("set start command", move || set_start_command(&app, agent, &command).map_err(setup_err))
-		.await
-		.map_err(|e| e.to_string())??;
-	Ok(parse_folder_view(&raw))
+pub(crate) fn save_start_command(app: &Arc<gs_services::App>, agent: FolderAgent, command: &str) -> Result<AgentFolderView, String> {
+	set_start_command(app, agent, command).map(|raw| parse_folder_view(&raw)).map_err(setup_err)
 }
 
-pub(crate) async fn change_agent_folder(app: Arc<gs_services::App>, folder: String) -> Result<AgentFolderView, String> {
-	let raw = tasks::spawn_blocking("change agent folder", move || {
-		let view = set_up_agent_folder(&app, Some(&folder)).map_err(setup_err)?;
-		app.events.emit(EventKind::RecordChanged, json!({}));
-		Ok::<_, String>(view)
-	})
-	.await
-	.map_err(|e| e.to_string())??;
-	Ok(parse_folder_view(&raw))
+pub(crate) fn change_agent_folder(app: &Arc<gs_services::App>, folder: &str) -> Result<AgentFolderView, String> {
+	set_up_agent_folder(app, Some(folder)).map(|raw| parse_folder_view(&raw)).map_err(setup_err)
 }
 
 pub(crate) async fn start_agent_login(app: Arc<gs_services::App>) -> Result<String, String> {
@@ -258,17 +234,9 @@ pub(crate) async fn start_agent_update(app: Arc<gs_services::App>) -> Result<Opt
 	Ok(parse_update(&raw))
 }
 
-pub(crate) async fn save_teacher_name(app: Arc<gs_services::App>, name: Option<String>) -> Result<String, String> {
-	let (status, body) = tasks::spawn_blocking("save teacher name", move || {
-		let value = name.map_or(Json::Null, Json::from);
-		patch_settings_section(&app, "general", &json!({ "teacherName": value }))
-	})
-	.await
-	.map_err(|e| e.to_string())??;
-	if status >= 400 {
-		return Err(body["error"].as_str().unwrap_or("Couldn't save the teacher's name.").to_owned());
-	}
-	Ok(body["settings"]["general"]["teacherName"].str_or_empty().to_owned())
+pub(crate) fn save_teacher_name(app: &Arc<gs_services::App>, name: Option<&str>) -> Result<String, String> {
+	let saved = patch_settings_section(app, "general", &json!({ "teacherName": name })).map_err(stop_text)?;
+	Ok(saved["general"]["teacherName"].str_or_empty().to_owned())
 }
 
 // ─── Teaching settings, prompt segments, remembered notes, web search ────────
@@ -331,77 +299,56 @@ pub(crate) struct WebSearchRecord {
 	pub(crate) error: Option<String>,
 }
 
-pub(crate) async fn read_teaching_settings(app: Arc<gs_services::App>) -> Result<TeachingSettingsView, String> {
-	tasks::spawn_blocking("read teaching settings", move || {
-		let effective = app.stores.settings.effective_settings()?;
-		let raw = app.stores.settings.read_settings()?.unwrap_or_else(|| json!({}));
-		let agent_raw = if raw["agent"].as_obj().is_some() { raw["agent"].clone() } else { json!({}) };
-		let saved = match agent_saved_rules(&app) {
-			Ok(rules) => rules,
-			Err(err) => {
-				eprintln!("[settings-teaching] couldn't read saved rules: {err}");
-				Vec::new()
-			}
-		};
-		let space_rules: Vec<SpaceRulesRecord> = app
-			.stores
-			.spaces
-			.list_space_records()
-			.into_iter()
-			.filter(|r| !r["closed"].truthy())
-			.map(|r| SpaceRulesRecord {
-				space_id: r["id"].str_or_empty().to_owned(),
-				name: r["name"].str_or_empty().to_owned(),
-				color_index: r["color"].as_f64().map_or(0, |n| n.max(0.0) as usize),
-				rules: r["rules"].items().iter().filter_map(|v| v.as_str().map(str::to_owned)).collect(),
-			})
-			.collect();
-		Ok(TeachingSettingsView {
-			teacher_name: teacher_name(&app),
-			agent_raw,
-			graph_enabled: effective["graph"]["enabled"].as_bool().unwrap_or(true),
-			saved_rule_times: saved_rule_times_map(&saved),
-			space_rules,
+pub(crate) fn read_teaching_settings(app: &Arc<gs_services::App>) -> Result<TeachingSettingsView, String> {
+	let effective = app.stores.settings.effective_settings()?;
+	let raw = app.stores.settings.read_settings()?.unwrap_or_else(|| json!({}));
+	let agent_raw = if raw["agent"].as_obj().is_some() { raw["agent"].clone() } else { json!({}) };
+	let saved = match agent_saved_rules(app) {
+		Ok(rules) => rules,
+		Err(err) => {
+			eprintln!("[settings-teaching] couldn't read saved rules: {err}");
+			Vec::new()
+		}
+	};
+	let space_rules: Vec<SpaceRulesRecord> = app
+		.stores
+		.spaces
+		.list_space_records()
+		.into_iter()
+		.filter(|r| !r["closed"].truthy())
+		.map(|r| SpaceRulesRecord {
+			space_id: r["id"].str_or_empty().to_owned(),
+			name: r["name"].str_or_empty().to_owned(),
+			color_index: r["color"].as_f64().map_or(0, |n| n.max(0.0) as usize),
+			rules: r["rules"].items().iter().filter_map(|v| v.as_str().map(str::to_owned)).collect(),
 		})
+		.collect();
+	Ok(TeachingSettingsView {
+		teacher_name: teacher_name(app),
+		agent_raw,
+		graph_enabled: effective["graph"]["enabled"].as_bool().unwrap_or(true),
+		saved_rule_times: saved_rule_times_map(&saved),
+		space_rules,
 	})
-	.await
-	.map_err(|e| e.to_string())?
 }
 
 /// Replaces one space's custom rules list via `gs_services::spaces::update_space`.
-pub(crate) async fn save_space_rules(app: Arc<gs_services::App>, space_id: String, rules: Vec<String>) -> Result<TeachingSettingsView, String> {
-	let patch = json!({ "rules": rules });
-	let app_for_write = app.clone();
-	tasks::spawn_blocking("save space rules", move || gs_services::spaces::update_space(&app_for_write, &space_id, &patch).map_err(|f| f.error))
-		.await
-		.map_err(|e| e.to_string())??;
-	read_teaching_settings(app).await
+pub(crate) fn save_space_rules(app: &Arc<gs_services::App>, space_id: &str, rules: &[String]) -> Result<TeachingSettingsView, String> {
+	gs_services::spaces::update_space(app, space_id, &json!({ "rules": rules })).map_err(|f| f.error)?;
+	read_teaching_settings(app)
 }
 
 /// Saves only the Teaching fields `patch` names; the services merge it under their lock.
-pub(crate) async fn save_agent_patch(app: Arc<gs_services::App>, patch: Json) -> Result<(), String> {
-	let (status, body) = tasks::spawn_blocking("save agent settings", move || patch_settings_section(&app, "agent", &patch))
-		.await
-		.map_err(|e| e.to_string())??;
-	if status >= 400 {
-		return Err(body["error"].as_str().unwrap_or("Couldn't save Teaching settings.").to_owned());
-	}
-	Ok(())
+pub(crate) fn save_agent_patch(app: &Arc<gs_services::App>, patch: &Json) -> Result<(), String> {
+	patch_settings_section(app, "agent", patch).map(drop).map_err(stop_text)
 }
 
-pub(crate) async fn save_graph_enabled(app: Arc<gs_services::App>, enabled: bool) -> Result<(), String> {
-	let (status, body) = tasks::spawn_blocking("save graph settings", move || put_settings_section(&app, "graph", &json!({ "enabled": enabled })))
-		.await
-		.map_err(|e| e.to_string())??;
-	if status >= 400 {
-		return Err(body["error"].as_str().unwrap_or("Couldn't save graph setting.").to_owned());
-	}
-	Ok(())
+pub(crate) fn save_graph_enabled(app: &Arc<gs_services::App>, enabled: bool) -> Result<(), String> {
+	put_settings_section(app, "graph", &json!({ "enabled": enabled })).map(drop).map_err(stop_text)
 }
 
-pub(crate) async fn read_prompt_segments(app: Arc<gs_services::App>) -> Result<Vec<PromptSegmentRecord>, String> {
-	let raw = tasks::spawn_blocking("read prompt segments", move || prompt_segments(&app)).await.map_err(|e| e.to_string())?;
-	Ok(raw["segments"]
+pub(crate) fn read_prompt_segments(app: &gs_services::App) -> Vec<PromptSegmentRecord> {
+	prompt_segments(app)["segments"]
 		.items()
 		.iter()
 		.map(|s| PromptSegmentRecord {
@@ -409,32 +356,19 @@ pub(crate) async fn read_prompt_segments(app: Arc<gs_services::App>) -> Result<V
 			source_text: s["sourceText"].str_or_empty().to_owned(),
 			override_text: s["overrideText"].as_str().map(str::to_owned),
 		})
-		.collect())
+		.collect()
 }
 
-pub(crate) async fn save_prompt_override(app: Arc<gs_services::App>, path: String, text: String) -> Result<(), String> {
-	let (status, body) = tasks::spawn_blocking("save prompt segment", move || save_prompt_segment(&app, &path, &json!({ "text": text })))
-		.await
-		.map_err(|e| e.to_string())??;
-	if status >= 400 {
-		return Err(body["error"].as_str().unwrap_or("Could not save. Try again.").to_owned());
-	}
-	Ok(())
+pub(crate) fn save_prompt_override(app: &gs_services::App, path: &str, text: &str) -> Result<(), String> {
+	save_prompt_segment(app, path, text).map_err(stop_text)
 }
 
-pub(crate) async fn reset_prompt_override(app: Arc<gs_services::App>, path: String) -> Result<(), String> {
-	let (status, body) = tasks::spawn_blocking("reset prompt segment", move || reset_prompt_segment(&app, &path))
-		.await
-		.map_err(|e| e.to_string())??;
-	if status >= 400 {
-		return Err(body["error"].as_str().unwrap_or("Could not reset. Try again.").to_owned());
-	}
-	Ok(())
+pub(crate) fn reset_prompt_override(app: &gs_services::App, path: &str) -> Result<(), String> {
+	reset_prompt_segment(app, path).map_err(stop_text)
 }
 
-pub(crate) async fn read_remembered_notes(app: Arc<gs_services::App>) -> Result<Vec<RememberedNoteRecord>, String> {
-	let raw = tasks::spawn_blocking("read agent notes", move || agent_notes_view(&app)).await.map_err(|e| e.to_string())?;
-	Ok(raw
+pub(crate) fn read_remembered_notes(app: &gs_services::App) -> Vec<RememberedNoteRecord> {
+	agent_notes_view(app)
 		.items()
 		.iter()
 		.map(|n| RememberedNoteRecord {
@@ -443,26 +377,12 @@ pub(crate) async fn read_remembered_notes(app: Arc<gs_services::App>) -> Result<
 			space_name: n["spaceName"].non_empty().map(str::to_owned),
 			created_at: n["createdAt"].str_or_empty().to_owned(),
 		})
-		.collect())
+		.collect()
 }
 
-pub(crate) async fn delete_remembered_note(app: Arc<gs_services::App>, id: String) -> Result<Vec<RememberedNoteRecord>, String> {
-	tasks::spawn_blocking("delete agent note", move || {
-		app.stores.agent_notes.remove_agent_note(&id)?;
-		let raw = agent_notes_view(&app);
-		Ok(raw
-			.items()
-			.iter()
-			.map(|n| RememberedNoteRecord {
-				id: n["id"].str_or_empty().to_owned(),
-				text: n["text"].str_or_empty().to_owned(),
-				space_name: n["spaceName"].non_empty().map(str::to_owned),
-				created_at: n["createdAt"].str_or_empty().to_owned(),
-			})
-			.collect())
-	})
-	.await
-	.map_err(|e| e.to_string())?
+pub(crate) fn delete_remembered_note(app: &gs_services::App, id: &str) -> Result<Vec<RememberedNoteRecord>, String> {
+	app.stores.agent_notes.remove_agent_note(id)?;
+	Ok(read_remembered_notes(app))
 }
 
 fn parse_web_search(raw: &Json) -> WebSearchRecord {
@@ -486,7 +406,6 @@ pub(crate) async fn save_tavily_key(app: Arc<gs_services::App>, key: String) -> 
 	}
 }
 
-pub(crate) async fn remove_tavily_key(app: Arc<gs_services::App>) -> Result<WebSearchRecord, String> {
-	let raw = tasks::spawn_blocking("remove search key", move || remove_search_key(&app)).await.map_err(|e| e.to_string())??;
-	Ok(parse_web_search(&raw))
+pub(crate) fn remove_tavily_key(app: &gs_services::App) -> Result<WebSearchRecord, String> {
+	Ok(parse_web_search(&remove_search_key(app)?))
 }

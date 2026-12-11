@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use gs_agent::extraction::extraction_runs::RunKind;
 use gs_base::config::GraphFiles;
+use gs_base::events::EventKind;
 use gs_base::{fsx, locale, text};
 use gs_core::graph::chains::format_chain_line;
 use gs_core::graph::graph::{DerivedGraph, GraphDelta, get_graph, graph_snapshot};
@@ -104,9 +105,8 @@ pub(crate) fn graph_revision(app: &App, scope: Option<&str>) -> f64 {
 		.fold(0.0, f64::max)
 }
 
-/// Why a node deletion was refused: the status, a code and the message.
+/// Why a node deletion was refused: a code and the message.
 pub struct NodeDeleteRefusal {
-	pub status: u16,
 	pub code: &'static str,
 	pub error: &'static str,
 }
@@ -127,7 +127,6 @@ impl NodeDeleteRefusal {
 pub fn delete_graph_node(app: &App, node_id: &str, scope: Option<&str>) -> Result<Result<Json, NodeDeleteRefusal>, String> {
 	if runs(app).statuses().iter().any(|run| run.kind != RunKind::Topics) {
 		return Ok(Err(NodeDeleteRefusal {
-			status: 409,
 			code: "extraction_running",
 			error: "Godspeed is still adding to your graph. Try again when the teacher's sheet lists nothing running.",
 		}));
@@ -139,8 +138,9 @@ pub fn delete_graph_node(app: &App, node_id: &str, scope: Option<&str>) -> Resul
 		})
 	})?;
 	let Some(stats) = deleted else {
-		return Ok(Err(NodeDeleteRefusal { status: 404, code: NOT_FOUND, error: "No such node" }));
+		return Ok(Err(NodeDeleteRefusal { code: NOT_FOUND, error: "No such node" }));
 	};
+	app.events.emit(EventKind::RecordChanged, json!({}));
 	Ok(Ok(json!({ "stats": { "chainsRemoved": stats.chains_removed }, "graphRevision": graph_revision(app, scope) })))
 }
 

@@ -7,7 +7,6 @@
 use std::collections::VecDeque;
 
 use gs_base::text::{self, one_line};
-use gs_base::{ids, time};
 use gs_json::{Json, Obj};
 
 use super::approval_card::{CHANGE_TOOLS, own_tool_subject};
@@ -183,15 +182,6 @@ pub fn own_tool_may_change_files(name: &str) -> bool {
 
 /// A list of steps keeps this many; the oldest go first.
 pub const STEPS_MAX: usize = 40;
-
-/// A step as the window reads it: its own id, its time and its words. The caller adds the rest.
-pub fn step_head(text: String, now: i64) -> Obj {
-	let mut out = Obj::new();
-	out.insert("id", ids::uuid_hex("step", 12));
-	out.insert("at", time::iso(now));
-	out.insert("text", text);
-	out
-}
 
 /// Adds `step` after the others, dropping the oldest past `STEPS_MAX`.
 pub fn keep_step<T>(steps: &mut VecDeque<T>, step: T) {

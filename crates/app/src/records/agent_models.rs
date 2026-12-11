@@ -61,14 +61,14 @@ struct AgentDefaultsRead {
 	default_effort: Option<SharedString>,
 }
 
-async fn read_agent_defaults(app: Arc<gs_services::App>) -> Result<AgentDefaultsRead, String> {
-	let health = read_agent_health(app.clone()).await?;
-	let folder = read_agent_folder(app).await?;
+fn read_agent_defaults(app: &Arc<gs_services::App>) -> AgentDefaultsRead {
+	let health = read_agent_health(app);
+	let folder = read_agent_folder(app);
 	let agent = health.agent;
 	let ready = agent_ready(Some(&health));
 	let default_model = folder.saved_model(agent).filter(|m| *m != "default").map(|m| SharedString::from(m.to_owned()));
 	let default_effort = folder.saved_effort(agent).filter(|e| *e != "default").map(|e| SharedString::from(e.to_owned()));
-	Ok(AgentDefaultsRead { agent, ready, default_model, default_effort })
+	AgentDefaultsRead { agent, ready, default_model, default_effort }
 }
 
 fn normalize_pick(pick: Option<SharedString>) -> Option<SharedString> {
@@ -91,10 +91,10 @@ impl Feed {
 	/// the agent switched or became unready, and loading the list once when ready.
 	pub(crate) fn sync_agent_models(&mut self, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
-		self.models_cache.read_defaults = bridge::run(cx, "agent-models-defaults", read_agent_defaults(app), |feed, res, cx| {
+		self.models_cache.read_defaults = bridge::read(cx, "agent-models-defaults", move || read_agent_defaults(&app), |feed, res, cx| {
 			let read = match res {
-				Ok(Ok(read)) => read,
-				Ok(Err(why)) | Err(why) => {
+				Ok(read) => read,
+				Err(why) => {
 					eprintln!("[feed] couldn't read agent defaults: {why}");
 					return;
 				}
@@ -182,8 +182,8 @@ impl Feed {
 		let model = normalize_pick(model);
 		self.note_sticky_model(model.clone(), cx);
 		let Some(app) = self.app.clone() else { return };
-		self.models_cache.save_default_model = bridge::run(cx, "save-default-model", pick_agent_model(app, model.map(String::from)), |feed, res, cx| {
-			if let Ok(Err(why)) | Err(why) = res {
+		self.models_cache.save_default_model = bridge::read(cx, "save-default-model", move || pick_agent_model(&app, model.as_deref()), |feed, res, cx| {
+			if let Err(why) = res.and_then(|saved| saved) {
 				eprintln!("[feed] couldn't save default model: {why}");
 				feed.sync_agent_models(cx);
 			}
@@ -195,8 +195,8 @@ impl Feed {
 		let effort = normalize_pick(effort);
 		self.note_sticky_effort(effort.clone(), cx);
 		let Some(app) = self.app.clone() else { return };
-		self.models_cache.save_default_effort = bridge::run(cx, "save-default-effort", pick_agent_effort(app, effort.map(String::from)), |feed, res, cx| {
-			if let Ok(Err(why)) | Err(why) = res {
+		self.models_cache.save_default_effort = bridge::read(cx, "save-default-effort", move || pick_agent_effort(&app, effort.as_deref()), |feed, res, cx| {
+			if let Err(why) = res.and_then(|saved| saved) {
 				eprintln!("[feed] couldn't save default effort: {why}");
 				feed.sync_agent_models(cx);
 			}

@@ -162,13 +162,24 @@ fn sweep(app: &Arc<App>) -> Result<(), String> {
 			restore_pending_deliveries(app, chat_id)?;
 			pump(app, chat_id.to_owned());
 		} else if running && !job["result"].truthy() {
-			let respawn = app.jobs.wake.lock().respawn.clone();
-			let Some(respawn) = respawn else { continue };
 			app.stores.jobs.update_job(id, &json!({ "activity": "recovering: re-running" }))?;
-			respawn(id.to_owned());
+			respawn(app, id);
 		}
 	}
 	Ok(())
+}
+
+/// Re-runs a job whose process died.
+fn respawn(app: &Arc<App>, job_id: &str) {
+	#[cfg(test)]
+	{
+		let fake = app.jobs.wake.lock().fake_respawn.clone();
+		if let Some(fake) = fake {
+			fake(job_id.to_owned());
+			return;
+		}
+	}
+	crate::turns::job_host::run_job(app, job_id, None);
 }
 
 /// The activity feed: every job, after the lazy recovery.

@@ -11,8 +11,6 @@
 //! the registry from them; learner steers (`steer_live_chat`) are memory-only.
 
 use std::collections::{HashMap, HashSet};
-use std::future::Future;
-use std::pin::Pin;
 use std::sync::Arc;
 
 use gs_core::messages::role::{Role, is_custom};
@@ -24,12 +22,13 @@ use super::pump::{chat_id_of, pump};
 use crate::App;
 use crate::turns::active_turns::live_agent;
 
-/// Fires one server-side turn for a chat with this input (`{type: "steers", steers}`) and
-/// answers its HTTP status. A turn that crashed answers 500.
-pub(crate) type TurnRunner = Arc<dyn Fn(String, Json) -> Pin<Box<dyn Future<Output = u16> + Send>> + Send + Sync>;
+/// A test's stand-in for the wake turn: takes the chat and its steers.
+#[cfg(test)]
+pub(crate) type FakeWakeTurns = Arc<dyn Fn(String, Vec<Json>) -> std::pin::Pin<Box<dyn std::future::Future<Output = crate::turns::TurnStartOutcome> + Send>> + Send + Sync>;
 
-/// Re-runs a job's sub-agent loop (recovery of a job whose process died).
-pub(crate) type JobRespawn = Arc<dyn Fn(String) + Send + Sync>;
+/// A test's stand-in for re-running an orphaned job.
+#[cfg(test)]
+pub(crate) type FakeRespawn = Arc<dyn Fn(String) + Send + Sync>;
 
 pub(super) struct QueuedSteer {
 	/// Tells entries apart while the lock is let go (the TS compares objects).
@@ -53,8 +52,10 @@ pub(super) struct UserSteer {
 
 #[derive(Default)]
 pub(crate) struct Wake {
-	pub(super) turn_runner: Option<TurnRunner>,
-	pub(super) respawn: Option<JobRespawn>,
+	#[cfg(test)]
+	pub(super) fake_turns: Option<FakeWakeTurns>,
+	#[cfg(test)]
+	pub(super) fake_respawn: Option<FakeRespawn>,
 	/// chat id → markers awaiting delivery, in arrival order.
 	pub(super) queues: HashMap<String, Vec<QueuedSteer>>,
 	/// chat id → learner steers awaiting a run that persists them.
@@ -107,14 +108,16 @@ pub(super) fn steer_id(steer: &Json) -> &str {
 	steer["id"].str_or_empty()
 }
 
-/// The chat handler wires its adapter around `handle_chat_input` here.
-pub(crate) fn set_turn_runner(app: &App, run: TurnRunner) {
-	app.jobs.wake.lock().turn_runner = Some(run);
+/// Runs the test's stand-in instead of a real wake turn.
+#[cfg(test)]
+pub(crate) fn fake_wake_turns(app: &App, run: FakeWakeTurns) {
+	app.jobs.wake.lock().fake_turns = Some(run);
 }
 
-/// The chat handler wires its job runner's `run_job` here.
-pub(crate) fn set_job_respawn(app: &App, respawn: JobRespawn) {
-	app.jobs.wake.lock().respawn = Some(respawn);
+/// Runs the test's stand-in instead of re-running an orphaned job.
+#[cfg(test)]
+pub(crate) fn fake_respawn(app: &App, respawn: FakeRespawn) {
+	app.jobs.wake.lock().fake_respawn = Some(respawn);
 }
 
 /// Call only after the conversation is saved: acknowledges every job marker in `persisted` and

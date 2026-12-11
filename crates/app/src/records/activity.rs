@@ -11,7 +11,8 @@ use gs_services::graph::extraction_runs::abort_extraction;
 use gs_services::jobs::observability::activity_feed;
 use gs_services::jobs::{AbortRefusal, abort_job};
 use gs_services::turns::{abort_turn, is_turn_running};
-use gs_services::turns::turn_work::{lesson_work, teacher_work};
+use gs_services::turns::approvals::has_pending;
+use gs_services::turns::turn_work::teacher_work;
 use gs_services::workspace::all_sessions;
 
 use super::JsonExt as _;
@@ -147,18 +148,13 @@ fn parse_activity_feed(raw: &Json) -> ActivityFeedData {
 
 /// Reads the currently running Ask round of work from `teacher_work`.
 pub(crate) fn read_teacher_work(app: &gs_services::App) -> TeacherRound {
-	let raw = teacher_work(app);
-	let steps = raw["steps"]
-		.items()
-		.iter()
-		.map(|s| TeacherStep { id: s["id"].shared(), at_ms: iso_ms(s["at"].str_or_empty()), text: s["text"].shared() })
-		.collect();
+	let Some(round) = teacher_work(app) else { return TeacherRound::default() };
 	TeacherRound {
-		live: raw["live"].truthy(),
-		since_ms: raw["since"].as_str().map(iso_ms).filter(|ms| *ms > 0),
-		chat_id: raw["chatId"].opt_shared(),
-		writing: raw["writing"].truthy(),
-		steps,
+		live: true,
+		since_ms: Some(round.since).filter(|ms| *ms > 0),
+		chat_id: Some(round.chat_id.into()),
+		writing: round.writing,
+		steps: round.steps.into_iter().map(|step| TeacherStep { id: step.id.into(), at_ms: step.at, text: step.text.into() }).collect(),
 	}
 }
 
@@ -190,7 +186,7 @@ fn read_session_summaries(app: &gs_services::App) -> (Vec<TalkSummary>, Vec<Read
 /// Finds active plain chats and lessons (running turn or active background job) whose desk
 /// currently holds at least one waiting approval card, avoiding O(N) reads across idle history.
 fn read_waiting_approvals(app: &gs_services::App, talks: &[TalkSummary], lessons: &[ReadyLesson], feed: &ActivityFeedData) -> (Vec<SharedString>, Vec<SharedString>) {
-	let has_approval = |id: &str| lesson_work(app, id).is_some_and(|w| !w["approvals"].items().is_empty());
+	let has_approval = |id: &str| has_pending(app, id);
 	let has_job = |id: &SharedString| feed.blobs.iter().any(|b| b.chat_id == *id);
 	let waiting_talks = talks.iter().filter(|t| (t.running || has_job(&t.id)) && has_approval(&t.id)).map(|t| t.id.clone()).collect();
 	let waiting_lessons = lessons

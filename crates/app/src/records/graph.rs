@@ -8,20 +8,20 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui_kit::SharedString;
-use gs_base::events::EventKind;
 use gs_core::graph::topics::MIN_FACTS_FOR_TOPICS;
 use gs_core::spaces::file_state::{FileKind, FileStatus};
 use gs_core::study::Tally;
 use gs_core::study::progress::TopicStatus;
-use gs_json::{Json, json};
+use gs_json::Json;
 use gs_services::graph::extraction::{NotesImportInput, extraction};
 use gs_services::graph::graph::{delete_graph_node, graph_view};
 use gs_services::graph::progress::progress_for;
 use gs_services::spaces::file_links::space_file_links;
 use gs_services::spaces::space_card::space_file_path;
-use gs_services::vault::{space_vault_notes, vault_status};
+use gs_services::vault::space_vault_notes;
 
 use super::JsonExt as _;
+use super::files_ops::{NotesFolder, notes_folder};
 use super::space_study::Outcome;
 
 /// One answer recorded on a fact, with its outcome and timestamp.
@@ -356,17 +356,9 @@ pub(crate) fn read_graph_layout(app: &Arc<gs_services::App>, scope: Option<&str>
 }
 
 fn load_topic_notes(app: &gs_services::App, space_id: &str) -> (HashMap<SharedString, SharedString>, bool) {
-	let status = match vault_status(app) {
-		Ok(s) => s,
-		Err(err) => {
-			eprintln!("[graph] vault status read failed: {err}");
-			return (HashMap::new(), false);
-		}
-	};
-	let Some(root) = status["folder"]["path"].non_empty() else {
+	let NotesFolder { obsidian, root: Some(root) } = notes_folder(app, "graph") else {
 		return (HashMap::new(), false);
 	};
-	let obsidian = status["obsidian"].truthy();
 	let raw = match space_vault_notes(app, space_id) {
 		Ok(Some(v)) => v,
 		Ok(None) => return (HashMap::new(), obsidian),
@@ -379,7 +371,7 @@ fn load_topic_notes(app: &gs_services::App, space_id: &str) -> (HashMap<SharedSt
 	for note in raw["notes"].items() {
 		let Some(topic_id) = note["topicId"].opt_shared() else { continue };
 		let Some(rel) = note["path"].non_empty() else { continue };
-		if let Some(full) = super::files_ops::resolve_vault_note_path(rel, Some(root)) {
+		if let Some(full) = super::files_ops::resolve_vault_note_path(rel, Some(&root)) {
 			map.insert(topic_id, full);
 		}
 	}
@@ -405,9 +397,6 @@ pub(crate) fn delete_graph_nodes(app: &Arc<gs_services::App>, ids: &[(String, Op
 				break;
 			}
 		}
-	}
-	if !deleted.is_empty() {
-		app.events.emit(EventKind::RecordChanged, json!({}));
 	}
 	DeleteNodesOutcome { deleted, error }
 }

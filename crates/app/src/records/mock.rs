@@ -5,11 +5,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui_kit::SharedString;
-use gs_base::tasks;
 use gs_base::time;
 use gs_core::mocks::mock::{MockLanguage, MockState, minutes_used, mock_state, question_result, solved_count};
 use gs_json::Json;
-use gs_services::mocks::mocks::{MockAction, change_mock, delete_mock, mock_view, run_mock_examples};
+use gs_services::mocks::mocks::{MockAction, change_mock, mock_view, run_mock_examples};
 
 use super::JsonExt as _;
 use super::files_ops::stop_text;
@@ -243,28 +242,14 @@ pub(crate) fn parse_run_outcome(raw: &Json) -> RunOutcomeRecord {
 	RunOutcomeRecord { examples, error, printed }
 }
 
-/// Reads the mock view from `gs_services` off the UI thread.
-pub(crate) async fn read_mock_view(app: Arc<gs_services::App>, space_id: String, mock_id: String) -> Result<MockViewRecord, String> {
-	let outcome = tasks::spawn_blocking("read mock view", move || mock_view(&app, &space_id, &mock_id))
-		.await
-		.map_err(|err| err.to_string())?;
-	outcome.map(|json| parse_mock_view(&json)).map_err(stop_text)
+/// Reads the mock view from `gs_services`.
+pub(crate) fn read_mock_view(app: &Arc<gs_services::App>, space_id: &str, mock_id: &str) -> Result<MockViewRecord, String> {
+	mock_view(app, space_id, mock_id).map(|json| parse_mock_view(&json)).map_err(stop_text)
 }
 
-/// Applies one `MockAction` (`Start`, `Answer`, `Pause`, `Resume`, `End`, `Retry`) off the UI thread.
-pub(crate) async fn change_mock_now(app: Arc<gs_services::App>, space_id: String, mock_id: String, action: MockAction) -> Result<(), String> {
-	let outcome = tasks::spawn_blocking("change mock", move || change_mock(&app, &space_id, &mock_id, action))
-		.await
-		.map_err(|err| err.to_string())?;
-	outcome.map_err(stop_text)
-}
-
-/// Deletes a mock exam off the UI thread.
-pub(crate) async fn delete_mock_now(app: Arc<gs_services::App>, space_id: String, mock_id: String) -> Result<(), String> {
-	let outcome = tasks::spawn_blocking("delete mock", move || delete_mock(&app, &space_id, &mock_id))
-		.await
-		.map_err(|err| err.to_string())?;
-	outcome.map_err(stop_text)
+/// Applies one `MockAction` (`Start`, `Answer`, `Pause`, `Resume`, `End`, `Retry`).
+pub(crate) fn change_mock_now(app: &Arc<gs_services::App>, space_id: &str, mock_id: &str, action: MockAction) -> Result<(), String> {
+	change_mock(app, space_id, mock_id, action).map_err(stop_text)
 }
 
 /// Runs a code question's examples locally on Node or Python.
@@ -288,7 +273,7 @@ mod tests {
 	use gs_json::json;
 
 	use super::*;
-	use crate::records::feed::tests::{RUNTIME, scratch_app};
+	use crate::records::feed::tests::scratch_app;
 
 	#[test]
 	fn mock_lifecycle_runs_end_to_end_against_services() {
@@ -333,45 +318,36 @@ mod tests {
 		});
 		app.stores.mocks.write_mock(&space_id, &mock_record).unwrap();
 
-		let ready = RUNTIME.block_on(read_mock_view(app.clone(), space_id.clone(), mock_id.clone())).unwrap();
+		let ready = read_mock_view(&app, &space_id, &mock_id).unwrap();
 		assert_eq!(ready.mock.state, MockState::Ready);
 		assert_eq!(ready.deadline_name.as_deref(), Some("Technical screen"));
 		assert_eq!(ready.mock.questions.len(), 2);
 
-		RUNTIME.block_on(change_mock_now(app.clone(), space_id.clone(), mock_id.clone(), MockAction::Start)).unwrap();
-		let running = RUNTIME.block_on(read_mock_view(app.clone(), space_id.clone(), mock_id.clone())).unwrap();
+		change_mock_now(&app, &space_id, &mock_id, MockAction::Start).unwrap();
+		let running = read_mock_view(&app, &space_id, &mock_id).unwrap();
 		assert_eq!(running.mock.state, MockState::Running);
 		assert!(running.mock.seconds_left(gs_base::clock::now_ms()).is_some_and(|s| s > 0));
 
-		RUNTIME
-			.block_on(change_mock_now(
-				app.clone(),
-				space_id.clone(),
-				mock_id.clone(),
-				MockAction::Answer {
-					question_id: "q2".to_owned(),
-					answer: json!({ "text": "Target lies in [lo, hi].", "seconds": 42, "submitted": true }),
-				},
-			))
-			.unwrap();
-		let answered = RUNTIME.block_on(read_mock_view(app.clone(), space_id.clone(), mock_id.clone())).unwrap();
+		let answer = MockAction::Answer { question_id: "q2".to_owned(), answer: json!({ "text": "Target lies in [lo, hi].", "seconds": 42, "submitted": true }) };
+		change_mock_now(&app, &space_id, &mock_id, answer).unwrap();
+		let answered = read_mock_view(&app, &space_id, &mock_id).unwrap();
 		assert_eq!(answered.mock.answers.get("q2").map(|a| a.submitted), Some(true));
 
-		RUNTIME.block_on(change_mock_now(app.clone(), space_id.clone(), mock_id.clone(), MockAction::Pause)).unwrap();
-		let paused = RUNTIME.block_on(read_mock_view(app.clone(), space_id.clone(), mock_id.clone())).unwrap();
+		change_mock_now(&app, &space_id, &mock_id, MockAction::Pause).unwrap();
+		let paused = read_mock_view(&app, &space_id, &mock_id).unwrap();
 		assert_eq!(paused.mock.state, MockState::Paused);
 
-		RUNTIME.block_on(change_mock_now(app.clone(), space_id.clone(), mock_id.clone(), MockAction::Resume)).unwrap();
-		let resumed = RUNTIME.block_on(read_mock_view(app.clone(), space_id.clone(), mock_id.clone())).unwrap();
+		change_mock_now(&app, &space_id, &mock_id, MockAction::Resume).unwrap();
+		let resumed = read_mock_view(&app, &space_id, &mock_id).unwrap();
 		assert_eq!(resumed.mock.state, MockState::Running);
 		assert_eq!(resumed.mock.pause_count, 1);
 
-		RUNTIME.block_on(change_mock_now(app.clone(), space_id.clone(), mock_id.clone(), MockAction::End)).unwrap();
-		let grading = RUNTIME.block_on(read_mock_view(app.clone(), space_id.clone(), mock_id.clone())).unwrap();
+		change_mock_now(&app, &space_id, &mock_id, MockAction::End).unwrap();
+		let grading = read_mock_view(&app, &space_id, &mock_id).unwrap();
 		assert_eq!(grading.mock.state, MockState::Grading);
 
-		RUNTIME.block_on(delete_mock_now(app.clone(), space_id.clone(), mock_id.clone())).unwrap();
-		let gone = RUNTIME.block_on(read_mock_view(app, space_id, mock_id));
+		crate::records::deadlines_page::delete_mock_now(&app, &space_id, &mock_id).unwrap();
+		let gone = read_mock_view(&app, &space_id, &mock_id);
 		assert!(gone.is_err());
 	}
 }

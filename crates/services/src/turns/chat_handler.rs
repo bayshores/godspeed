@@ -35,12 +35,10 @@ use parking_lot::Mutex;
 use super::active_turns::{StartingTurn, begin_turn, finish_turn, finish_turn_logged, remember_turn_failure, turn_started};
 use super::approvals;
 use super::attachments::{AttachmentError, store_attachments};
-use super::chat_reply::{ChatReply, ReplyBody};
 use super::compaction::{CompactionDeps, ensure_compacted, kick_compaction, summarize_at_tokens};
 use super::folder_chats::{changes_file_inside, chat_folder};
 use super::homework::due_today_line_for;
 use super::lesson_problems::problems_view;
-use super::job_host::run_job;
 use super::lesson_session::{SessionPlan, SessionPlanFacts, opener, settle_turn_session};
 use super::lesson_setup::{LessonTurn, draws_figures, every_turn_rules_for, lesson_setup};
 use super::test_watch;
@@ -61,6 +59,7 @@ use crate::jobs::{hand_off_eligible, note_steers_durable, prepare_turn_steers, r
 /// The live update window of a turn's stream.
 const UPDATE_FLUSH_MS: i64 = 100;
 const NOT_SAVED: &str = "Your input could not be saved. Please try again.";
+const UNKNOWN_CHAT: &str = "Unknown chat";
 /// Ask Teacher on a question from earlier that is no longer the open one.
 pub const REVIEW_NOT_OPEN: &str = "That question from earlier is not open";
 
@@ -69,15 +68,28 @@ const TALK_REPLACED: &str = "Talk was replaced by chats.";
 /// Refusal returned immediately when a job-woken turn asks the learner for permission.
 const JOB_ASK_REFUSAL: &str = "The learner did not start this turn; say in your reply what you want to run.";
 
-type ReplyFuture = Pin<Box<dyn Future<Output = ChatReply> + Send>>;
+/// How a chat's input ends: its turn started, or why not.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TurnStartOutcome {
+	/// The input was saved and its turn started, or saved with no turn while a sibling question waits.
+	Accepted,
+	/// A turn already runs for this chat.
+	Busy,
+	/// Turned away with a sentence worded for the learner, such as a file that is not a PDF.
+	ForLearner(String),
+	/// Turned away or failed; the reason is for the log.
+	Refused(String),
+}
+
+type StartFuture = Pin<Box<dyn Future<Output = TurnStartOutcome> + Send>>;
 
 /// The turn composition: one input event, its record appends, one agent turn in the background.
 /// Also the wake pipeline's entry (`TurnInput::Steers`). Runs on its own task once polled: a
 /// request whose client went away is dropped at its next await, and the learner's input must
 /// still be saved and its turn run.
-pub fn handle_chat_input(app: &Arc<App>, chat_id: &str, input: TurnInput) -> ReplyFuture {
+pub fn handle_chat_input(app: &Arc<App>, chat_id: &str, input: TurnInput) -> StartFuture {
 	let (app, chat_id) = (app.clone(), chat_id.to_owned());
-	Box::pin(async move { gs_base::tasks::spawn("chat", async move { run(&app, &chat_id, input).await }).await.unwrap_or_else(ChatReply::thrown) })
+	Box::pin(async move { gs_base::tasks::spawn("chat", async move { run(&app, &chat_id, input).await }).await.unwrap_or_else(failed) })
 }
 
 fn input_files(input: &TurnInput) -> Option<&[ChatAttachment]> {
@@ -87,13 +99,13 @@ fn input_files(input: &TurnInput) -> Option<&[ChatAttachment]> {
 	}
 }
 
-async fn run(app: &Arc<App>, chat_id: &str, input: TurnInput) -> ChatReply {
+async fn run(app: &Arc<App>, chat_id: &str, input: TurnInput) -> TurnStartOutcome {
 	// An older build's Talk chat is kept as it was.
 	if chat_id == TALK_CHAT_ID {
-		return ChatReply::error(404, TALK_REPLACED);
+		return TurnStartOutcome::Refused(TALK_REPLACED.to_owned());
 	}
 	if app.stores.chats.get_chat(chat_id).is_none() {
-		return ChatReply::error(404, "Unknown chat");
+		return TurnStartOutcome::Refused(UNKNOWN_CHAT.to_owned());
 	}
 
 	// The learner's files first: nothing may run between the record read below and the
@@ -103,35 +115,41 @@ async fn run(app: &Arc<App>, chat_id: &str, input: TurnInput) -> ChatReply {
 		let mut save = |name: &str, bytes: &[u8]| app.stores.chats.save_attachment(chat_id, name, bytes).map(|p| p.to_string_lossy().into_owned());
 		match store_attachments(files, PdfReader::PdfTool, &mut save) {
 			Ok(parts) => attachments = parts,
-			Err(AttachmentError::Input(err)) => return ChatReply::refusal(400, &err.0),
-			Err(AttachmentError::Save(err)) => return ChatReply::thrown(err),
+			Err(AttachmentError::Input(err)) => return TurnStartOutcome::ForLearner(err.0),
+			Err(AttachmentError::Save(err)) => return failed(err),
 		}
 	}
 	let effective = match app.stores.settings.effective_settings() {
 		Ok(effective) => effective,
-		Err(err) => return ChatReply::thrown(err),
+		Err(err) => return failed(err),
 	};
 
 	// The compaction gate: a record still over the threshold is shortened now, at once (no
 	// model). It runs before the appends and begin_turn, and the record is read again after it.
 	ensure_compacted(app, &compaction_deps(&effective), chat_id);
 
-	let accepted = match write_ahead(app, chat_id, &input, &attachments) {
-		Ok(accepted) => accepted,
-		Err(reply) => return reply,
+	let landed = match write_ahead(app, chat_id, &input, &attachments) {
+		Ok(landed) => landed,
+		Err(outcome) => return outcome,
 	};
-	match start_turn(app, chat_id, &input, &effective, accepted) {
-		Ok(()) => ChatReply::ok_json(),
+	match start_turn(app, chat_id, &input, &effective, landed) {
+		Ok(()) => TurnStartOutcome::Accepted,
 		Err(err) => {
 			eprintln!("[chat {chat_id}] turn failed to start: {err}");
-			ChatReply::error(500, "Failed to start the turn")
+			TurnStartOutcome::Refused("Failed to start the turn".to_owned())
 		}
 	}
 }
 
+/// An unexpected error while taking the input, logged.
+fn failed(err: impl std::fmt::Display) -> TurnStartOutcome {
+	eprintln!("chat turn error: {err}");
+	TurnStartOutcome::Refused(err.to_string())
+}
+
 /// The input as it landed: the record it was read from, its appends, the saved list, why it ran,
 /// and the `StartingTurn` guard that releases the chat if startup aborts or panics.
-struct Accepted {
+struct Landed {
 	record: Json,
 	appends: Vec<Json>,
 	merged: Vec<Json>,
@@ -140,18 +158,18 @@ struct Accepted {
 }
 
 /// Turns the input into record appends and writes them ahead of the turn, under the chat's lock.
-/// Err is the answer to send back (refusals, the deferred answer, the 409).
-fn write_ahead(app: &Arc<App>, chat_id: &str, input: &TurnInput, attachments: &[Json]) -> Result<Accepted, ChatReply> {
+/// Err is how the input ends without a turn (refusals, the deferred answer, a busy chat).
+fn write_ahead(app: &Arc<App>, chat_id: &str, input: &TurnInput, attachments: &[Json]) -> Result<Landed, TurnStartOutcome> {
 	let _guard = app.locks.lock(LockKey::Chat(chat_id));
-	let Some(record) = app.stores.chats.get_chat(chat_id) else { return Err(ChatReply::error(404, "Unknown chat")) };
+	let Some(record) = app.stores.chats.get_chat(chat_id) else { return Err(TurnStartOutcome::Refused(UNKNOWN_CHAT.to_owned())) };
 	let messages = record["messages"].as_arr().cloned().unwrap_or_default();
 
 	// Ask Teacher on a question from earlier: it must still be askable, and its note carries it whole.
 	let asked = match input {
 		TurnInput::Chat(ChatInput::Text { about: Some(About::Review { of, .. }), .. }) => match askable(app, chat_id, &record, of) {
 			Ok(Some(open)) => Some(open),
-			Ok(None) => return Err(ChatReply::error(400, REVIEW_NOT_OPEN)),
-			Err(err) => return Err(ChatReply::thrown(err)),
+			Ok(None) => return Err(TurnStartOutcome::Refused(REVIEW_NOT_OPEN.to_owned())),
+			Err(err) => return Err(failed(err)),
 		},
 		_ => None,
 	};
@@ -160,14 +178,14 @@ fn write_ahead(app: &Arc<App>, chat_id: &str, input: &TurnInput, attachments: &[
 	if let TurnInput::Chat(ChatInput::Open { number }) = input {
 		let view = problems_view(app, &record);
 		if !view.is_some_and(|v| v["problems"].items().iter().any(|p| p["number"].as_str() == Some(number.as_str()))) {
-			return Err(ChatReply::error(400, &format!("no problem numbered {number}")));
+			return Err(TurnStartOutcome::Refused(format!("no problem numbered {number}")));
 		}
 	}
 
 	// The wake carries every queued marker; one already in the record is a re-fire.
 	let mut appends = match input {
 		TurnInput::Steers(steers) => steers.iter().filter(|s| !steer_delivered(&messages, s["id"].str_or_empty())).cloned().collect(),
-		TurnInput::Chat(chat) => input_appends(&record, chat, attachments).map_err(|ChatInputError(message)| ChatReply::error(400, &message))?,
+		TurnInput::Chat(chat) => input_appends(&record, chat, attachments).map_err(|ChatInputError(message)| TurnStartOutcome::Refused(message))?,
 	};
 
 	// What the open problem's test last gave, for the app note, while the teacher has not heard.
@@ -202,18 +220,18 @@ fn write_ahead(app: &Arc<App>, chat_id: &str, input: &TurnInput, attachments: &[
 	{
 		if let Err(err) = app.stores.chats.save_messages(chat_id, &merged) {
 			eprintln!("[chat {chat_id}] write-ahead persist failed: {err}");
-			return Err(ChatReply { status: 500, body: ReplyBody::Text(NOT_SAVED.to_owned()) });
+			return Err(TurnStartOutcome::Refused(NOT_SAVED.to_owned()));
 		}
 		record_answer(app, &record, answer);
 		app.events.emit(EventKind::RecordChanged, json!({ "chatId": chat_id }));
-		return Err(ChatReply::ok_json());
+		return Err(TurnStartOutcome::Accepted);
 	}
 
 	// One turn per chat: a second request means a stale client raced a live one.
 	let cause = turn_cause(input, &messages);
 	let Some(starting) = begin_turn(app, chat_id, cause) else {
 		eprintln!("[chat {chat_id}] turn already in flight — request rejected");
-		return Err(ChatReply::error(409, "A turn is already running for this session"));
+		return Err(TurnStartOutcome::Busy);
 	};
 	if let Err(err) = app.stores.chats.save_messages(chat_id, &merged) {
 		eprintln!("[chat {chat_id}] write-ahead persist failed: {err}");
@@ -221,7 +239,7 @@ fn write_ahead(app: &Arc<App>, chat_id: &str, input: &TurnInput, attachments: &[
 		// The begun turn is announced and settled, as Node's begin and end did.
 		turn_started(app, chat_id);
 		drop(starting);
-		return Err(ChatReply { status: 500, body: ReplyBody::Text(NOT_SAVED.to_owned()) });
+		return Err(TurnStartOutcome::Refused(NOT_SAVED.to_owned()));
 	}
 	turn_started(app, chat_id);
 	if let TurnInput::Chat(ChatInput::Answer { answer, .. }) = input {
@@ -231,7 +249,7 @@ fn write_ahead(app: &Arc<App>, chat_id: &str, input: &TurnInput, attachments: &[
 		test_watch::told(app, chat_id, run);
 	}
 	note_steers_durable(app, chat_id, &merged);
-	Ok(Accepted { record, appends, merged, cause, starting })
+	Ok(Landed { record, appends, merged, cause, starting })
 }
 
 /// Each finished text has its source marks checked, noting what was removed for the next reply.
@@ -260,8 +278,8 @@ fn free_changes(app: &Arc<App>, chat_id: &str, folder: PathBuf, works_in: PathBu
 }
 
 /// Builds the turn on the chat's agent session and starts it as a background object.
-fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json, accepted: Accepted) -> Result<(), String> {
-	let Accepted { record, appends, merged, cause, starting } = accepted;
+fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json, landed: Landed) -> Result<(), String> {
+	let Landed { record, appends, merged, cause, starting } = landed;
 	let kind = ChatKind::of(&record);
 	// Try again runs again from before a failed or stopped reply, on a new session.
 	let fresh = matches!(input, TurnInput::Chat(ChatInput::Continue));
@@ -502,32 +520,6 @@ fn compaction_deps(effective: &Json) -> CompactionDeps {
 	CompactionDeps { model_id: agent_model_id(), threshold_tokens: summarize_at_tokens(effective, &agent_model()) }
 }
 
-/// Wires the wake pipeline to this composition at start-up: its steers run turns through
-/// `handle_chat_input`, and crash recovery respawns orphaned jobs through the job runner.
-pub(crate) fn wire(app: &Arc<App>) {
-	let weak = Arc::downgrade(app);
-	crate::jobs::set_job_respawn(
-		app,
-		Arc::new(move |job_id: String| {
-			if let Some(app) = weak.upgrade() {
-				run_job(&app, &job_id, None);
-			}
-		}),
-	);
-	let weak = Arc::downgrade(app);
-	crate::jobs::set_turn_runner(
-		app,
-		Arc::new(move |chat_id: String, input: Json| {
-			let weak = weak.clone();
-			Box::pin(async move {
-				let Some(app) = weak.upgrade() else { return 500 };
-				let steers = input["steers"].as_arr().cloned().unwrap_or_default();
-				handle_chat_input(&app, &chat_id, TurnInput::Steers(steers)).await.status
-			})
-		}),
-	);
-}
-
 #[cfg(test)]
 mod tests {
 	use gs_base::clock;
@@ -557,9 +549,9 @@ mod tests {
 		let chat_id = lesson(&app);
 		let file = ChatAttachment { name: "b.pdf".to_owned(), mime_type: "application/pdf".to_owned(), data: String::new() };
 		let bad_file = handle_chat_input(&app, &chat_id, TurnInput::Chat(ChatInput::Text { text: "Look".to_owned(), attachments: Some(vec![file]), about: None })).await;
-		assert_eq!((bad_file.status, bad_file.learner_sentence().as_deref()), (400, Some("b.pdf is not a PDF.")));
+		assert_eq!(bad_file, TurnStartOutcome::ForLearner("b.pdf is not a PDF.".to_owned()));
 		let unknown = handle_chat_input(&app, "no-such-chat", text("Hi")).await;
-		assert_eq!((unknown.status, unknown.learner_sentence()), (404, None));
+		assert_eq!(unknown, TurnStartOutcome::Refused(UNKNOWN_CHAT.to_owned()));
 	}
 
 	#[tokio::test(flavor = "multi_thread")]
@@ -588,9 +580,9 @@ mod tests {
 		// The record stays readable, but nothing new can be written beside it.
 		let set_mode = |mode| std::fs::set_permissions(&app.paths.chats, std::fs::Permissions::from_mode(mode)).unwrap();
 		set_mode(0o555);
-		let written = write_ahead(&app, &chat_id, &text("What is a set?"), &[]).err().map(|reply| reply.status);
+		let written = write_ahead(&app, &chat_id, &text("What is a set?"), &[]).err();
 		set_mode(0o755);
-		assert_eq!(written, Some(500));
+		assert_eq!(written, Some(TurnStartOutcome::Refused(NOT_SAVED.to_owned())));
 		let turn_events: Vec<EventKind> = std::iter::from_fn(|| events.try_recv().ok()).map(|e| e.kind).filter(|kind| matches!(kind, EventKind::TurnStarted | EventKind::TurnSettled)).collect();
 		assert_eq!(turn_events, [EventKind::TurnStarted, EventKind::TurnSettled]);
 		assert!(!is_turn_running(&app, &chat_id));
@@ -612,9 +604,9 @@ mod tests {
 			problems.mark_done("2b");
 			let chat_id = chat["id"].str_or_empty().to_owned();
 			let pick = |number: &str| TurnInput::Chat(ChatInput::Open { number: number.to_owned() });
-			let refused = write_ahead(&app, &chat_id, &pick("7"), &[]).err().map(|reply| reply.status);
-			assert_eq!(refused, Some(400));
-			let opened = write_ahead(&app, &chat_id, &pick("2b"), &[]).err().map(|r| (r.status, format!("{:?}", r.body)));
+			let refused = write_ahead(&app, &chat_id, &pick("7"), &[]).err();
+			assert_eq!(refused, Some(TurnStartOutcome::Refused("no problem numbered 7".to_owned())));
+			let opened = write_ahead(&app, &chat_id, &pick("2b"), &[]).err();
 			assert_eq!(opened, None, "a done one opens again");
 			assert_eq!(custom_types(&app, &chat_id).last().map(String::as_str), Some("practice-next"), "{:?}", chat["kind"]);
 		}
@@ -705,7 +697,7 @@ mod tests {
 		std::thread::sleep(std::time::Duration::from_millis(100));
 		assert!(!attach.is_finished());
 		drop(held);
-		assert!(request.await.unwrap().ok());
+		assert_eq!(request.await.unwrap(), TurnStartOutcome::Accepted);
 		assert!(attach.await.unwrap());
 	}
 
@@ -737,7 +729,7 @@ mod tests {
 		)
 		.unwrap();
 		let steer = json!({ "id": "steer_job_1", "role": "custom", "customType": "subagent-steer", "content": "PDF brief ready.", "timestamp": 3 });
-		assert!(handle_chat_input(&app, &chat_id, TurnInput::Steers(vec![steer])).await.ok());
+		assert_eq!(handle_chat_input(&app, &chat_id, TurnInput::Steers(vec![steer])).await, TurnStartOutcome::Accepted);
 		for _ in 0..100 {
 			if !is_turn_running(&app, &chat_id) {
 				break;
@@ -781,11 +773,11 @@ mod tests {
 			use_runtime(&app, agent.runtime());
 			let id = lesson(&app);
 			app.stores.chats.save_messages(&id, &existing).unwrap();
-			assert!(handle_chat_input(&app, &id, input).await.ok(), "{label}");
+			assert_eq!(handle_chat_input(&app, &id, input).await, TurnStartOutcome::Accepted, "{label}");
 			let mut approval_id = None;
 			for _ in 0..100 {
 				if let Some(work) = turn_work::lesson_work(&app, &id)
-					&& let Some(found) = work["approvals"].items().first().and_then(|a| a["id"].as_str()).map(str::to_owned)
+					&& let Some(found) = work.approvals.first().and_then(|a| a["id"].as_str()).map(str::to_owned)
 				{
 					approval_id = Some(found);
 					break;
@@ -1011,13 +1003,13 @@ mod tests {
 		let seen_user_steers_on_wake = Arc::new(Mutex::new(None::<usize>));
 		let capture = seen_user_steers_on_wake.clone();
 		let weak = Arc::downgrade(&app);
-		crate::jobs::set_turn_runner(
+		crate::jobs::fake_wake_turns(
 			&app,
-			Arc::new(move |id, _input| {
+			Arc::new(move |id, _steers| {
 				let app = weak.upgrade().unwrap();
 				let count = app.jobs.wake.lock().user_steers_len(&id);
 				*capture.lock() = Some(count);
-				Box::pin(async { 200 })
+				Box::pin(async { TurnStartOutcome::Accepted })
 			}),
 		);
 

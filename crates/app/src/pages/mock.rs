@@ -220,7 +220,7 @@ impl MockPage {
 			cx.notify();
 		}
 		let (expected_space, expected_mock) = (self.space_id.clone(), self.mock_id.clone());
-		self._load = bridge::run(cx, "read mock view", read_mock_view(app, space_id, mock_id), move |this, result, cx| {
+		self._load = bridge::read(cx, "read mock view", move || read_mock_view(&app, &space_id, &mock_id), move |this, result, cx| {
 			if this.space_id != expected_space || this.mock_id != expected_mock {
 				return;
 			}

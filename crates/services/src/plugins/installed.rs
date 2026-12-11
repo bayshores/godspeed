@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use gs_base::events::EventKind;
 use gs_base::locks::LockKey;
 use gs_core::records::plugin_settings::is_plugin_id;
 use gs_json::{Json, json};
@@ -103,6 +104,7 @@ pub fn remove_plugin(app: &App, id: &str) -> Outcome<()> {
 		std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
 	}
 	forget_state(app, id)?;
+	app.events.emit(EventKind::RecordChanged, json!({}));
 	Ok(())
 }
 

@@ -18,7 +18,7 @@ use gs_core::study::kept::kept_sentences;
 use gs_json::{Json, Obj};
 use gs_services::turns::ideas_picks;
 use gs_services::turns::{is_turn_running, turn_failure};
-use gs_services::turns::turn_work::lesson_work;
+use gs_services::turns::turn_work::{LessonWorkSnapshot, lesson_work};
 use gs_services::workspace::{chat_effort_view, chat_model_view};
 
 use super::JsonExt;
@@ -145,7 +145,7 @@ pub(crate) struct WorkStep {
 	pub(crate) reads: bool,
 }
 
-/// One running background helper job for this lesson, read from `lesson_work["jobs"]`.
+/// One running background helper job for this lesson, from `lesson_work`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct BackgroundJob {
 	pub(crate) id: SharedString,
@@ -235,35 +235,20 @@ pub(crate) fn idea_picks_of(app: &Arc<gs_services::App>, chat: &Json, chat_id: &
 
 /// Reads the live turn work for `chat_id`.
 pub(crate) fn read_work(app: &Arc<gs_services::App>, chat_id: &str) -> LiveWork {
-	lesson_work(app, chat_id).map(|raw| parse_work(&raw)).unwrap_or_default()
+	lesson_work(app, chat_id).map(live_work).unwrap_or_default()
 }
 
-/// Parses `lesson_work["jobs"]` into typed running background helper rows (shared by Lesson and Study).
-pub(crate) fn parse_background_jobs(raw: &Json) -> Vec<BackgroundJob> {
-	raw.items()
-		.iter()
-		.filter_map(|job| {
-			let id = job["id"].as_str().filter(|s| !s.is_empty())?;
-			let line = job["line"].as_str().filter(|s| !s.is_empty())?;
-			Some(BackgroundJob { id: id.to_owned().into(), line: line.to_owned().into() })
-		})
-		.collect()
-}
-
-/// Parses `lesson_work`'s JSON payload into typed live work.
-pub(crate) fn parse_work(raw: &Json) -> LiveWork {
-	let live = raw["live"].truthy();
-	let cause = raw["cause"].as_str().and_then(TurnCause::parse);
-	let steps = raw["steps"]
-		.items()
-		.iter()
-		.map(|step| WorkStep { id: step["id"].shared(), text: step["text"].shared(), reads: step["reads"].truthy() })
-		.filter(|step| !step.text.is_empty())
-		.collect();
-	let approvals = raw["approvals"].items().iter().filter_map(parse_approval).collect();
-	let jobs = parse_background_jobs(&raw["jobs"]);
-	let reading_file_id = raw["readingFileId"].opt_shared();
-	LiveWork { live, cause, steps, approvals, jobs, reading_file_id }
+/// The lesson page's view of the services' work snapshot.
+fn live_work(work: LessonWorkSnapshot) -> LiveWork {
+	let shared = |text: String| Some(SharedString::from(text)).filter(|text| !text.is_empty());
+	LiveWork {
+		live: work.cause.is_some(),
+		cause: work.cause,
+		steps: work.steps.into_iter().filter(|step| !step.text.is_empty()).map(|step| WorkStep { id: step.id.into(), text: step.text.into(), reads: step.reads.is_some() }).collect(),
+		approvals: work.approvals.iter().filter_map(parse_approval).collect(),
+		jobs: work.jobs.into_iter().filter_map(|job| Some(BackgroundJob { id: shared(job.id)?, line: shared(job.line)? })).collect(),
+		reading_file_id: work.reading_file_id.and_then(shared),
+	}
 }
 
 /// The lesson's saved title, when it has one that is not blank.
@@ -509,25 +494,24 @@ mod tests {
 	}
 
 	#[test]
-	fn parse_work_reads_approval_view_subject_object() {
-		let raw = json!({
-			"live": true,
-			"cause": "answer",
-			"steps": [{ "id": "s1", "text": "Checking files", "reads": true }],
-			"approvals": [{
-				"id": "appr_1",
-				"text": "Run a command?",
-				"subject": { "kind": "command", "text": "ls notes" }
-			}],
-			"readingFileId": "f_0123456789ab"
-		});
-		let work = parse_work(&raw);
+	fn live_work_reads_the_snapshot_and_its_approval_subject() {
+		use gs_services::turns::turn_work::{RunningJob, WorkStep as Step};
+		let step = |text: &str| Step { id: "s1".to_owned(), at: 0, text: text.to_owned(), call: None, reads: Some(json!({ "kind": "text" })), link: None };
+		let snapshot = LessonWorkSnapshot {
+			cause: Some(TurnCause::Answer),
+			steps: vec![step("Checking files"), step("")],
+			approvals: vec![json!({ "id": "appr_1", "text": "Run a command?", "subject": { "kind": "command", "text": "ls notes" } })],
+			jobs: vec![RunningJob { id: "job_1".to_owned(), line: String::new() }],
+			reading_file_id: Some("f_0123456789ab".to_owned()),
+			..LessonWorkSnapshot::default()
+		};
+		let work = live_work(snapshot);
 		assert!(work.live);
 		assert_eq!(work.cause, Some(TurnCause::Answer));
-		assert_eq!(work.steps.len(), 1);
-		assert_eq!(work.approvals.len(), 1);
+		assert_eq!(work.steps, [WorkStep { id: "s1".into(), text: "Checking files".into(), reads: true }], "a blank step is left out");
+		assert!(work.jobs.is_empty(), "a job with no line is left out");
 		assert_eq!(work.reading_file_id.as_deref(), Some("f_0123456789ab"));
-		assert_eq!(parse_work(&json!({ "live": true, "readingFileId": "" })).reading_file_id, None);
+		assert_eq!(live_work(LessonWorkSnapshot { reading_file_id: Some(String::new()), ..LessonWorkSnapshot::default() }).reading_file_id, None);
 		assert_eq!(work.approvals[0].id.as_ref(), "appr_1");
 		assert_eq!(work.approvals[0].text.as_ref(), "Run a command?");
 		assert_eq!(
@@ -554,8 +538,8 @@ mod tests {
 			let chat = app.stores.chats.create_chat("Limits", Some("study"), None, None, &[]).unwrap();
 			let chat_id = chat["id"].str_or_empty().to_owned();
 			let input = gs_core::messages::input_events::TurnInput::Chat(gs_core::messages::input_events::ChatInput::Text { text: "Check limits".to_owned(), attachments: None, about: None });
-			let reply = gs_services::turns::chat_handler::handle_chat_input(&app, &chat_id, input).await;
-			assert!(reply.ok(), "{}", reply.text());
+			let reply = gs_services::turns::handle_chat_input(&app, &chat_id, input).await;
+			assert_eq!(reply, gs_services::turns::TurnStartOutcome::Accepted);
 			for _ in 0..200 {
 				if !is_turn_running(&app, &chat_id) {
 					break;
@@ -566,8 +550,8 @@ mod tests {
 			assert_eq!(loaded.record.as_ref().map(|r| r.title.as_ref()), Some("Limits"));
 			assert!(loaded.failure.is_some(), "failed turn should surface failure");
 			clear_turn_failure(&app, &chat_id);
-			let retry = gs_services::turns::chat_handler::handle_chat_input(&app, &chat_id, gs_core::messages::input_events::TurnInput::Chat(gs_core::messages::input_events::ChatInput::Continue)).await;
-			assert!(retry.ok(), "{}", retry.text());
+			let retry = gs_services::turns::handle_chat_input(&app, &chat_id, gs_core::messages::input_events::TurnInput::Chat(gs_core::messages::input_events::ChatInput::Continue)).await;
+			assert_eq!(retry, gs_services::turns::TurnStartOutcome::Accepted);
 			for _ in 0..200 {
 				if !is_turn_running(&app, &chat_id) {
 					break;
@@ -622,8 +606,8 @@ mod tests {
 			let chat = app.stores.chats.create_chat("Fractions", Some("study"), None, None, &[]).unwrap();
 			let chat_id = chat["id"].str_or_empty().to_owned();
 			let input = gs_core::messages::input_events::TurnInput::Chat(gs_core::messages::input_events::ChatInput::Text { text: "Help with x/2 = 5".to_owned(), attachments: None, about: None });
-			let reply = gs_services::turns::chat_handler::handle_chat_input(&app, &chat_id, input).await;
-			assert!(reply.ok(), "{}", reply.text());
+			let reply = gs_services::turns::handle_chat_input(&app, &chat_id, input).await;
+			assert_eq!(reply, gs_services::turns::TurnStartOutcome::Accepted);
 			for _ in 0..200 {
 				if !is_turn_running(&app, &chat_id) {
 					break;

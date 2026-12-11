@@ -8,7 +8,7 @@ use gs_base::fsx;
 use gs_core::records::settings::resolve_vault;
 use gs_core::spaces::agent_folder::short_folder;
 use gs_core::vault::obsidian::vault_paths;
-use gs_json::{Json, json};
+use gs_json::Json;
 
 use super::{VaultError, maintain, notes_changed, rescan, with_reader};
 use crate::App;
@@ -57,56 +57,87 @@ pub(crate) fn notes_in_obsidian(app: &App) -> bool {
 	setting(app).ok().and_then(|s| s.path).is_some_and(|path| in_obsidian(&listed_vaults(&app.paths.home), &path))
 }
 
-/// A folder as Settings names it: `{path, name, short, parent}`, `short` and `parent` with the
-/// home folder as `~`.
-fn folder_view(path: &str, home: &str) -> Json {
+/// A folder as Settings names it, `short` and `parent` with the home folder as `~`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VaultFolder {
+	pub path: String,
+	pub name: String,
+	pub short: String,
+	pub parent: String,
+}
+
+fn folder_view(path: &str, home: &str) -> VaultFolder {
 	let folder = Path::new(path.trim_end_matches(['/', '\\']));
 	let name = folder.file_name().map_or_else(|| path.to_owned(), |name| name.to_string_lossy().into_owned());
 	let parent = folder.parent().map_or_else(String::new, |parent| short_folder(&parent.to_string_lossy(), home));
-	json!({ "path": path, "name": name, "short": short_folder(path, home), "parent": parent })
+	VaultFolder { path: path.to_owned(), name, short: short_folder(path, home), parent }
 }
 
-/// What Settings shows: `{folder, words, obsidian, vaults, notes, capped, state, waiting, message?}`.
-/// `folder` is the picked folder (`folder_view`) or null; `vaults` are the ones Obsidian lists.
-/// `state` is "none" without a folder, "ok", "missing" or "failed". `obsidian`: the folder is one
-/// of the listed vaults or holds `.obsidian`. `waiting` is `{count, why}` while notes wait for a
-/// folder that is missing or a disk that refused them, else null.
-pub fn vault_status(app: &App) -> Result<Json, String> {
+/// Whether the notes folder can be used now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VaultHealth {
+	/// No folder is picked.
+	None,
+	Ok,
+	Missing,
+	Failed,
+}
+
+/// Notes that wait for a folder that is missing or a disk that refused them: why, and their titles.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VaultWaiting {
+	pub why: String,
+	pub names: Vec<String>,
+}
+
+/// What Settings shows of the notes folder. `vaults` are the ones Obsidian lists. `obsidian`: the
+/// folder is one of them or holds `.obsidian`. `message` says what went wrong when the state is
+/// missing or failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VaultStatus {
+	pub folder: Option<VaultFolder>,
+	pub words: String,
+	pub obsidian: bool,
+	pub vaults: Vec<VaultFolder>,
+	pub notes: usize,
+	pub capped: bool,
+	pub state: VaultHealth,
+	pub message: Option<String>,
+	pub waiting: Option<VaultWaiting>,
+}
+
+pub fn vault_status(app: &App) -> Result<VaultStatus, String> {
 	let setting = setting(app)?;
 	let home = app.paths.home.to_string_lossy().into_owned();
 	let listed = listed_vaults(&app.paths.home);
-	let vaults: Vec<Json> = listed.iter().map(|vault| folder_view(vault, &home)).collect();
+	let vaults = listed.iter().map(|vault| folder_view(vault, &home)).collect();
+	let words = setting.words.to_owned();
 	let Some(path) = setting.path else {
-		return Ok(json!({ "folder": null, "words": setting.words, "obsidian": false, "vaults": vaults, "notes": 0, "capped": false, "state": "none", "waiting": null }));
+		return Ok(VaultStatus { folder: None, words, obsidian: false, vaults, notes: 0, capped: false, state: VaultHealth::None, message: None, waiting: None });
 	};
 	let obsidian = in_obsidian(&listed, &path);
 	let (state, message) = match rescan(app) {
-		Ok(_) => ("ok", None),
-		Err(err @ VaultError::Missing) => ("missing", Some(err.message())),
-		Err(err) => ("failed", Some(err.message())),
+		Ok(_) => (VaultHealth::Ok, None),
+		Err(err @ VaultError::Missing) => (VaultHealth::Missing, Some(err.message())),
+		Err(err) => (VaultHealth::Failed, Some(err.message())),
 	};
 	let (notes, capped) = with_reader(app, |reader| (reader.len(), reader.capped)).unwrap_or((0, false));
-	let mut out = json!({ "folder": folder_view(&path, &home), "words": setting.words, "obsidian": obsidian, "vaults": vaults, "notes": notes, "capped": capped, "state": state, "waiting": waiting_view(app, state == "missing", obsidian) });
-	if let (Some(message), Some(fields)) = (message, out.as_obj_mut()) {
-		fields.insert("message", message);
-	}
-	Ok(out)
+	let waiting = waiting_view(app, state == VaultHealth::Missing, obsidian);
+	Ok(VaultStatus { folder: Some(folder_view(&path, &home)), words, obsidian, vaults, notes, capped, state, message, waiting })
 }
 
-fn waiting_view(app: &App, missing: bool, obsidian: bool) -> Json {
+fn waiting_view(app: &App, missing: bool, obsidian: bool) -> Option<VaultWaiting> {
 	let record = app.stores.vault_notes.read();
 	let waiting: Vec<&Json> = record["notes"].as_obj().into_iter().flatten().map(|(_, note)| note).filter(|note| !note["pending"].is_null()).collect();
 	let missing_line = if obsidian { "Can't find this vault." } else { "Can't find this folder." };
 	let why = if missing { Some(missing_line) } else { waiting.iter().find_map(|note| note["failure"].as_str()) };
-	match why {
-		Some(why) if !waiting.is_empty() => json!({ "why": why, "names": waiting.iter().filter_map(|note| note["title"].as_str()).collect::<Vec<_>>() }),
-		_ => Json::Null,
-	}
+	let names: Vec<String> = waiting.iter().filter_map(|note| note["title"].as_str()).map(str::to_owned).collect();
+	why.filter(|why| !why.is_empty() && !names.is_empty()).map(|why| VaultWaiting { why: why.to_owned(), names })
 }
 
 /// Changes the vault setting one field at a time: `path` (a folder, or null to unlink) and
 /// `words`. Answers the new state.
-pub fn change_vault(app: &Arc<App>, body: &Json) -> Result<Json, String> {
+pub fn change_vault(app: &Arc<App>, body: &Json) -> Result<VaultStatus, String> {
 	let fields = body.as_obj().ok_or("Send an object with path or words.")?;
 	if fields.is_empty() || fields.keys().any(|key| key != "path" && key != "words") {
 		return Err("Send path, words or both.".to_owned());
@@ -127,13 +158,15 @@ pub fn change_vault(app: &Arc<App>, body: &Json) -> Result<Json, String> {
 }
 
 /// "Try again" after a missing or failed vault: rereads it and writes the notes that waited.
-pub fn retry_vault(app: &App) -> Result<Json, String> {
+pub fn retry_vault(app: &App) -> Result<VaultStatus, String> {
 	maintain::minute_check(app);
 	vault_status(app)
 }
 
 #[cfg(test)]
 mod tests {
+	use gs_json::json;
+
 	use super::*;
 	use crate::app::test_support::{scratch_dir, test_app};
 
@@ -153,23 +186,24 @@ mod tests {
 	fn status_follows_the_setting_and_the_folder() {
 		let root = scratch_dir("vault-status");
 		let app = test_app(&root);
-		assert_eq!(vault_status(&app).unwrap()["state"].as_str(), Some("none"));
+		assert_eq!(vault_status(&app).unwrap().state, VaultHealth::None);
 		let vault = root.join("Notes");
 		std::fs::create_dir_all(vault.join(".obsidian")).unwrap();
 		fsx::write_text_atomic(&vault.join("A.md"), "alpha").unwrap();
 		let status = change_vault(&app, &json!({ "path": vault.to_string_lossy() })).unwrap();
-		assert_eq!((status["state"].as_str(), status["notes"].as_i64(), status["obsidian"].as_bool(), status["words"].as_str()), (Some("ok"), Some(1), Some(true), Some("teacher")));
-		assert_eq!(status["folder"]["name"].as_str(), Some("Notes"));
-		assert_eq!(status["folder"]["parent"].as_str(), Some(root.to_string_lossy().as_ref()), "a folder outside the home folder keeps its full parent");
+		assert_eq!((status.state, status.notes, status.obsidian, status.words.as_str()), (VaultHealth::Ok, 1, true, "teacher"));
+		let folder = status.folder.unwrap();
+		assert_eq!(folder.name, "Notes");
+		assert_eq!(folder.parent, root.to_string_lossy(), "a folder outside the home folder keeps its full parent");
 		let status = change_vault(&app, &json!({ "words": "mine" })).unwrap();
-		assert_eq!(status["words"].as_str(), Some("mine"));
-		assert_eq!(status["folder"]["path"].as_str(), Some(vault.to_string_lossy().as_ref()), "one field at a time");
+		assert_eq!(status.words, "mine");
+		assert_eq!(status.folder.map(|f| f.path), Some(vault.to_string_lossy().into_owned()), "one field at a time");
 		std::fs::remove_dir_all(&vault).unwrap();
 		let status = vault_status(&app).unwrap();
-		assert_eq!(status["state"].as_str(), Some("missing"));
-		assert!(status["message"].as_str().is_some());
+		assert_eq!(status.state, VaultHealth::Missing);
+		assert!(status.message.is_some());
 		let status = change_vault(&app, &json!({ "path": null })).unwrap();
-		assert_eq!((status["state"].as_str(), status["folder"].is_null()), (Some("none"), true));
+		assert_eq!((status.state, status.folder), (VaultHealth::None, None));
 	}
 
 	#[test]
@@ -180,6 +214,6 @@ mod tests {
 		assert!(change_vault(&app, &json!({ "color": "red" })).is_err());
 		assert!(change_vault(&app, &json!({})).is_err());
 		assert!(change_vault(&app, &json!({ "words": "nobody" })).is_err());
-		assert_eq!(vault_status(&app).unwrap()["state"].as_str(), Some("none"));
+		assert_eq!(vault_status(&app).unwrap().state, VaultHealth::None);
 	}
 }

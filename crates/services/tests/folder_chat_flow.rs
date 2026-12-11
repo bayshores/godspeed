@@ -17,7 +17,7 @@ use gs_services::app::agents::use_runtime;
 use gs_services::turns::folder_chats::create_folder_chat;
 use gs_services::turns::lessons::create_chat;
 use gs_services::turns::turn_work::lesson_work;
-use gs_services::turns::{answer_approval, handle_chat_input, is_turn_running};
+use gs_services::turns::{answer_approval, TurnStartOutcome, handle_chat_input, is_turn_running};
 
 /// An app over a fresh folder whose chats run on a stand-in agent, removed when dropped.
 struct Fixture {
@@ -41,13 +41,13 @@ impl Fixture {
 	async fn send(&self, chat_id: &str, words: &str) {
 		let input = ChatInput::Text { text: words.to_owned(), attachments: None, about: None };
 		let reply = handle_chat_input(&self.app, chat_id, TurnInput::Chat(input)).await;
-		assert_eq!(reply.status, 200, "{}", reply.text());
+		assert_eq!(reply, TurnStartOutcome::Accepted);
 	}
 
 	/// Waits until the turn ended (None) or waits on a permission question (its id).
 	async fn settled_or_asking(&self, chat_id: &str) -> Option<String> {
 		for _ in 0..2000 {
-			if let Some(id) = lesson_work(&self.app, chat_id).and_then(|work| work["approvals"][0]["id"].as_str().map(str::to_owned)) {
+			if let Some(id) = lesson_work(&self.app, chat_id).and_then(|work| work.approvals.first().and_then(|card| card["id"].as_str()).map(str::to_owned)) {
 				return Some(id);
 			}
 			if !is_turn_running(&self.app, chat_id) {

@@ -4,9 +4,7 @@
 //! same way. Both arrive through futures that do not care which executor polls them (a tokio
 //! `JoinHandle` and a tokio channel), so gpui's own executor awaits them.
 
-use std::sync::Arc;
-
-use gpui_kit::{Context, SharedString, Task};
+use gpui_kit::{Context, Task};
 use gs_base::events::{Event, EventKind, Events};
 use gs_base::tasks;
 
@@ -28,52 +26,6 @@ where
 		let result = answer.await.map_err(|err| format!("[{label}] {err}"));
 		// Err only when the view is gone, and then nobody is left to show it to.
 		let _ = view.update(cx, |view, cx| show(view, result, cx));
-	})
-}
-
-/// Saves `model` (None for the agent's own default) on `chat_id` and as the active agent's sticky
-/// default in `agent-folder.json`.
-pub(crate) fn set_chat_model<V: 'static>(
-	cx: &mut Context<V>,
-	app: Arc<gs_services::App>,
-	chat_id: SharedString,
-	model: Option<SharedString>,
-	show: impl FnOnce(&mut V, Result<(), String>, &mut Context<V>) + 'static,
-) -> Task<()> {
-	let id = chat_id.to_string();
-	let picked = model.map(String::from);
-	read(cx, "set-chat-model", move || gs_services::workspace::set_chat_model(&app, &id, picked.as_deref()), |view, result, cx| {
-		show(view, result.and_then(|saved| saved), cx);
-	})
-}
-
-/// Saves `effort` (None for the model's own default) on `chat_id` and as the active agent's sticky
-/// default in `agent-folder.json`.
-pub(crate) fn set_chat_effort<V: 'static>(
-	cx: &mut Context<V>,
-	app: Arc<gs_services::App>,
-	chat_id: SharedString,
-	effort: Option<SharedString>,
-	show: impl FnOnce(&mut V, Result<(), String>, &mut Context<V>) + 'static,
-) -> Task<()> {
-	let id = chat_id.to_string();
-	let picked = effort.map(String::from);
-	read(cx, "set-chat-effort", move || gs_services::workspace::set_chat_effort(&app, &id, picked.as_deref()), |view, result, cx| {
-		show(view, result.and_then(|saved| saved), cx);
-	})
-}
-
-/// Ends the active study plan on `chat_id` without starting a turn, dismissing any open check or
-/// unanswered opener so the chat continues as a plain chat.
-pub(crate) fn end_chat_plan<V: 'static>(
-	cx: &mut Context<V>,
-	app: Arc<gs_services::App>,
-	chat_id: SharedString,
-	show: impl FnOnce(&mut V, Result<(), String>, &mut Context<V>) + 'static,
-) -> Task<()> {
-	let id = chat_id.to_string();
-	read(cx, "end-chat-plan", move || gs_services::turns::chats::end_chat_plan(&app, &id), |view, result, cx| {
-		show(view, result.and_then(|ended| ended), cx);
 	})
 }
 

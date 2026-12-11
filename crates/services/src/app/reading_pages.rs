@@ -73,7 +73,7 @@ impl PieceQuery<'_> {
 }
 
 fn read_crop(raw: &str) -> Result<PageCrop, ReadingError> {
-	const BAD: ReadingError = ReadingError::Refused(400, "crop must be left,top,right,bottom, each from 0 to 1, with left before right and top before bottom");
+	const BAD: ReadingError = ReadingError::Refused("crop must be left,top,right,bottom, each from 0 to 1, with left before right and top before bottom");
 	let sides: Vec<f64> = raw.split(',').map(|side| side.trim().parse::<f64>().ok().filter(|n| (0.0..=1.0).contains(n)).ok_or(BAD)).collect::<Result<_, _>>()?;
 	match sides[..] {
 		[left, top, right, bottom] if left < right && top < bottom => Ok(PageCrop { left, top, right, bottom }),
@@ -83,7 +83,7 @@ fn read_crop(raw: &str) -> Result<PageCrop, ReadingError> {
 
 fn read_width(raw: &str) -> Result<u32, ReadingError> {
 	if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
-		return Err(ReadingError::Refused(400, "w must be a whole number of pixels"));
+		return Err(ReadingError::Refused("w must be a whole number of pixels"));
 	}
 	// Digits too many for a number are far above the widest.
 	let asked: u64 = raw.parse().unwrap_or(u64::MAX);
@@ -94,15 +94,15 @@ fn read_ink(raw: &str) -> Result<[u8; 3], ReadingError> {
 	let channel = |at: usize| raw.get(at..at + 2).and_then(|pair| u8::from_str_radix(pair, 16).ok());
 	match (raw.len(), raw.bytes().all(|b| b.is_ascii_hexdigit()), channel(0), channel(2), channel(4)) {
 		(6, true, Some(r), Some(g), Some(b)) => Ok([r, g, b]),
-		_ => Err(ReadingError::Refused(400, "ink must be six hex digits")),
+		_ => Err(ReadingError::Refused("ink must be six hex digits")),
 	}
 }
 
 /// Why a file or page can't be shown.
 #[derive(Debug, PartialEq)]
 pub enum ReadingError {
-	/// A status and the words for the window.
-	Refused(u16, &'static str),
+	/// The words for the window.
+	Refused(&'static str),
 	/// Reading or rendering broke.
 	Failed(String),
 }
@@ -118,7 +118,7 @@ pub(crate) async fn render_pdf_page(app: &App, absolute: &Path, mtime_ms: f64, p
 		return Ok(png.clone());
 	}
 	let rendered = app.pdf.render_pdf_pages(absolute, &[page], Some(PAGE_DPI)).await.map_err(ReadingError::Failed)?;
-	let png = Arc::new(rendered.into_iter().next().ok_or(ReadingError::Refused(404, "No such page"))?.png);
+	let png = Arc::new(rendered.into_iter().next().ok_or(ReadingError::Refused("No such page"))?.png);
 	let mut cache = app.misc.pages.lock();
 	cache.push_back((key, png.clone()));
 	if cache.len() > CACHE_LIMIT {
@@ -134,7 +134,7 @@ pub(crate) async fn render_pdf_piece(app: &App, absolute: &Path, mtime_ms: f64, 
 	if let Some(png) = app.misc.pieces.lock().get(&key) {
 		return Ok(png);
 	}
-	let number = u32::try_from(page).map_err(|_| ReadingError::Refused(404, "No such page"))?;
+	let number = u32::try_from(page).map_err(|_| ReadingError::Refused("No such page"))?;
 	let png = Arc::new(app.pdf.render_page_piece(absolute, number, *crop, *width, *ink).await.map_err(ReadingError::Failed)?);
 	app.misc.pieces.lock().keep(key, png.clone());
 	Ok(png)
@@ -186,13 +186,13 @@ mod tests {
 			assert_eq!(view(None, Some(w), None).unwrap().unwrap().width, width, "{w}");
 		}
 		for crop in ["", "0,0,1", "0,0,1,1,1", "0,0,1,x", "0.5,0,0.5,1", "0,0.5,1,0.5", "0.9,0,0.1,1", "-0.1,0,1,1", "0,0,1.1,1", "nan,0,1,1", "0,0,inf,1", "0,0,1e999,1"] {
-			assert!(matches!(view(Some(crop), None, None), Err(ReadingError::Refused(400, _))), "{crop}");
+			assert!(matches!(view(Some(crop), None, None), Err(ReadingError::Refused(_))), "{crop}");
 		}
 		for w in ["", "-1", "1.5", "abc", "0x10"] {
-			assert!(matches!(view(None, Some(w), None), Err(ReadingError::Refused(400, _))), "{w}");
+			assert!(matches!(view(None, Some(w), None), Err(ReadingError::Refused(_))), "{w}");
 		}
 		for ink in ["", "fff", "fffffff", "#e6e4dc", "gggggg", "+12345"] {
-			assert!(matches!(view(None, None, Some(ink)), Err(ReadingError::Refused(400, _))), "{ink}");
+			assert!(matches!(view(None, None, Some(ink)), Err(ReadingError::Refused(_))), "{ink}");
 		}
 	}
 

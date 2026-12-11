@@ -153,7 +153,7 @@ pub(crate) fn cards_for(app: &App, chat_id: &str) -> Vec<Json> {
 }
 
 /// True when any permission question or Plan Card waits for the learner on `chat_id`.
-pub(crate) fn has_pending(app: &App, chat_id: &str) -> bool {
+pub fn has_pending(app: &App, chat_id: &str) -> bool {
 	app.turns.approvals.waiting.lock().iter().any(|w| w.chat_id == chat_id)
 }
 

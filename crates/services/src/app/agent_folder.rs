@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use gs_base::config::resolve;
+use gs_base::events::EventKind;
 use gs_base::fsx;
 use gs_base::locks::LockKey;
 use gs_core::spaces::agent_folder::{FolderAgent, StartCommands, saved_start_commands, short_folder, usable_folder, usable_start_command};
@@ -211,6 +212,7 @@ pub fn set_up_agent_folder(app: &Arc<App>, folder: Option<&str>) -> Result<Json,
 	if let Err(err) = remove_old_setup(app) {
 		eprintln!("[agent-folder] removing the old setup failed: {err}");
 	}
+	app.events.emit(EventKind::RecordChanged, json!({}));
 	Ok(view_of(app, &read_state(app), &folder))
 }
 

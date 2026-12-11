@@ -6,7 +6,6 @@ pub mod agent_catch_up;
 pub mod approvals;
 pub mod attachments;
 pub mod chat_handler;
-pub mod chat_reply;
 pub mod chats;
 pub mod compaction;
 pub mod deadline_lesson;
@@ -14,7 +13,7 @@ mod desk_files;
 pub mod files_lesson;
 pub mod folder_chats;
 pub mod homework;
-mod job_host;
+pub(crate) mod job_host;
 pub(crate) mod lesson_session;
 mod lesson_setup;
 pub mod lesson_events;
@@ -43,7 +42,7 @@ pub use active_turns::{abort_turn, attach_turn, clear_turn_failure, is_turn_runn
 pub use gs_engine::turn::ui_stream::TurnStreamEvent;
 pub use agent_catch_up::catch_up;
 pub use approvals::answer_approval;
-pub use chat_handler::handle_chat_input;
+pub use chat_handler::{TurnStartOutcome, handle_chat_input};
 pub use lesson_setup::every_turn_rules_for;
 pub use lessons::create_lesson;
 

@@ -17,7 +17,7 @@ use gs_runtime::Runtime;
 use gs_runtime::process::AgentEnv;
 use gs_runtime::fake::{FakeAgent, FakeStep};
 
-use super::chat_handler::handle_chat_input;
+use super::chat_handler::{TurnStartOutcome, handle_chat_input};
 use super::stand_in::{Lesson, bash, lesson, lesson_in, lesson_on, text, tool};
 use super::active_turns::{abort_turn, is_turn_running, turn_failure};
 use super::approvals::answer_approval;
@@ -146,7 +146,7 @@ async fn an_allowed_permission_question_lets_the_turn_go_on() {
 	let fx = lesson("session-allow", None, vec![vec![bash(), text("Listed.")]]);
 	fx.say("Look at my folder").await;
 	let id = fx.approval().await;
-	assert_eq!(lesson_work(&fx.app, &fx.chat_id).unwrap()["approvals"][0], json!({ "id": id, "kind": "permission", "text": "Teacher wants to run this command.", "subject": { "kind": "command", "text": "ls" } }));
+	assert_eq!(lesson_work(&fx.app, &fx.chat_id).unwrap().approvals[0], json!({ "id": id, "kind": "permission", "text": "Teacher wants to run this command.", "subject": { "kind": "command", "text": "ls" } }));
 	assert!(answer_approval(&fx.app, &fx.chat_id, &id, true, None, None));
 	assert!(!answer_approval(&fx.app, &fx.chat_id, &id, true, None, None), "answered once");
 	fx.settled().await;
@@ -202,7 +202,7 @@ async fn the_pdf_reader_s_lines_are_steps_on_the_lesson_s_desk() {
 	fx.say("Read my PDF").await;
 	let id = fx.approval().await;
 
-	let step = || lesson_work(&fx.app, &fx.chat_id).unwrap()["steps"].items().iter().find(|s| s["text"].as_str() == Some("Reading page 2 of lines.pdf")).cloned();
+	let step = || lesson_work(&fx.app, &fx.chat_id).unwrap().steps.into_iter().find(|s| s.text == "Reading page 2 of lines.pdf");
 	for _ in 0..500 {
 		if step().is_some() {
 			break;
@@ -210,7 +210,7 @@ async fn the_pdf_reader_s_lines_are_steps_on_the_lesson_s_desk() {
 		clock::sleep(10).await;
 	}
 	let step = step().expect("the reader's line is a step on the desk");
-	assert_eq!(step["reads"], json!({ "name": "lines.pdf", "path": path, "kind": "pdf", "from": null, "to": null, "page": 2 }));
+	assert_eq!(step.reads, Some(json!({ "name": "lines.pdf", "path": path, "kind": "pdf", "from": null, "to": null, "page": 2 })));
 	assert!(answer_approval(&fx.app, &fx.chat_id, &id, true, None, None));
 	fx.settled().await;
 	let opened = fx.sent("open");
@@ -450,7 +450,7 @@ async fn try_again_after_a_failed_reply_answers_the_line_once() {
 		fx.say(LINE).await;
 		fx.settled().await;
 		let retry = handle_chat_input(&fx.app, &fx.chat_id, TurnInput::Chat(ChatInput::Continue)).await;
-		assert!(retry.ok(), "{}", retry.text());
+		assert_eq!(retry, TurnStartOutcome::Accepted);
 		fx.settled().await;
 		let (opens, inputs): (usize, Vec<String>) = if agent == FolderAgent::Claude {
 			(fx.sent("open").len(), fx.sends())
@@ -517,7 +517,7 @@ async fn an_attached_pdf_is_read_without_asking_and_keeps_its_name_in_a_space() 
 	let fx = lesson("session-attached-pdf", Some("talk"), vec![vec![text("A space from your notes, then.")]]);
 	let pdf = ChatAttachment { name: "graph notes.pdf".to_owned(), mime_type: "application/pdf".to_owned(), data: base64::encode(b"%PDF-1.4 notes") };
 	let sent = handle_chat_input(&fx.app, &fx.chat_id, TurnInput::Chat(ChatInput::Text { text: "Make a space from this".to_owned(), attachments: Some(vec![pdf]), about: None })).await;
-	assert!(sent.ok(), "{}", sent.text());
+	assert_eq!(sent, TurnStartOutcome::Accepted);
 	fx.settled().await;
 	let parts: Vec<Json> = fx.messages().iter().flat_map(|m| m["content"].items().to_vec()).collect();
 	let (_, path) = parts.iter().find_map(|part| pdf_note_of(part["text"].as_str()?)).expect("the PDF's note");

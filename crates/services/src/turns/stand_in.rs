@@ -11,7 +11,7 @@ use gs_json::{Json, json};
 use gs_runtime::Runtime;
 use gs_runtime::fake::{FakeAgent, FakeStep};
 
-use super::chat_handler::handle_chat_input;
+use super::chat_handler::{TurnStartOutcome, handle_chat_input};
 use super::active_turns::is_turn_running;
 use super::turn_work::lesson_work;
 use crate::App;
@@ -65,7 +65,7 @@ impl Lesson {
 	/// The learner's words; the turn they start runs in the background.
 	pub async fn say(&self, words: &str) {
 		let reply = handle_chat_input(&self.app, &self.chat_id, TurnInput::Chat(ChatInput::Text { text: words.to_owned(), attachments: None, about: None })).await;
-		assert!(reply.ok(), "{}", reply.text());
+		assert_eq!(reply, TurnStartOutcome::Accepted);
 	}
 
 	pub async fn settled(&self) {
@@ -110,7 +110,7 @@ impl Lesson {
 	/// The permission question the turn waits on.
 	pub async fn approval(&self) -> String {
 		for _ in 0..500 {
-			if let Some(id) = lesson_work(&self.app, &self.chat_id).and_then(|w| w["approvals"][0]["id"].as_str().map(str::to_owned)) {
+			if let Some(id) = lesson_work(&self.app, &self.chat_id).and_then(|w| w.approvals.first().and_then(|card| card["id"].as_str()).map(str::to_owned)) {
 				return id;
 			}
 			clock::sleep(10).await;

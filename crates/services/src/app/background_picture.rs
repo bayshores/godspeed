@@ -40,9 +40,8 @@ fn choose_now(app: &Arc<App>, source: &Path) -> Outcome<Json> {
 	let Some(soft) = soften_backdrop(&bytes).or_else(|| soften_backdrop(&converted(app, source)?)) else { return refuse(PICTURE_REFUSED) };
 	let name = app.stores.backgrounds.save(&soft)?;
 	let why = match patch_settings_section(app, "look", &json!({ "backdrop": { "kind": "picture", "picture": name } })) {
-		Ok((200, answer)) => return Ok(answer["settings"].clone()),
-		Ok((_, answer)) => Stop::Throw(format!("[background picture] the background was not saved: {}", gs_json::stringify(&answer))),
-		Err(why) => Stop::Throw(why),
+		Ok(saved) => return Ok(saved),
+		Err(Stop::Refuse(why) | Stop::Throw(why)) => Stop::Throw(format!("[background picture] the background was not saved: {why}")),
 	};
 	// The new copy goes unless the settings name it after all; unreadable settings name nothing.
 	let saved = app.stores.settings.read_settings().ok().flatten();

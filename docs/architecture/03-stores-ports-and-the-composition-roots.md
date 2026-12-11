@@ -18,7 +18,7 @@ Every store is a concrete type. Pure graph code (`core::graph::graph`, `core::gr
 
 `App` (`crates/services/src/lib.rs`) is the root for storage and state. `App::new` builds the stores and holds `paths`, `events`, `locks`, `stores`, `pdf`, `search`, `agents` (the learner's agent program), one state struct per service area, and the shell link (`crates/shell-rpc`) the app opens. The screens and the agent's tools get an `Arc<App>`. `graph_of(app, scope)` (`services::graph::graph`) derives the graph for one scope (§6.1).
 
-`services::turns::chat_handler` is the root for a turn: wires stores, job runner, extraction pipeline and engine into it, and registers the wake pipeline's seams with `set_turn_runner` and `set_job_respawn`.
+`services::turns::chat_handler` is the root for a turn: wires stores, job runner, extraction pipeline and engine into it. The wake pipeline (`services::jobs`) calls it directly: its wake turns go through `handle_chat_input`, and an orphaned job runs again through `turns::job_host::run_job`.
 
 The agent layer takes dependencies as arguments, so tests inject the hosts production wires:
 

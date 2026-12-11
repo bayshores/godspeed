@@ -16,9 +16,10 @@ use gs_services::app::boot::boot_info;
 use gs_services::outcome::Stop;
 use gs_services::app::old_setup::remove_old_setup;
 use gs_services::app::{patch_settings_section, put_settings_section};
-use gs_services::vault::{change_vault, retry_vault, vault_status};
+use gs_services::vault::{VaultStatus, vault_status};
 
 use super::JsonExt;
+use super::files_ops::stop_text;
 use crate::look::derive_theme::AppearanceSpec;
 use crate::sound::SoundSettings;
 
@@ -154,92 +155,18 @@ impl AppearanceSettingsRecord {
 	}
 }
 
-/// One folder entry returned by `vault_status`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct VaultFolderRecord {
-	pub(crate) path: SharedString,
-	pub(crate) name: SharedString,
-	pub(crate) short: SharedString,
-	pub(crate) parent: SharedString,
-}
-
-/// Health state of the learner's notes folder / Obsidian vault.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum VaultState {
-	None,
-	Ok,
-	Missing,
-	Failed,
-}
-
-/// Pending vault notes that could not yet be written, with the server's reason and note titles.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct VaultWaitingRecord {
-	pub(crate) why: SharedString,
-	pub(crate) names: Vec<SharedString>,
-}
-
-/// Live vault status read from `gs_services::vault::vault_status`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct VaultStatusRecord {
-	pub(crate) folder: Option<VaultFolderRecord>,
-	pub(crate) words: SharedString,
-	pub(crate) obsidian: bool,
-	pub(crate) vaults: Vec<VaultFolderRecord>,
-	pub(crate) notes: usize,
-	pub(crate) capped: bool,
-	pub(crate) state: VaultState,
-	pub(crate) message: Option<SharedString>,
-	pub(crate) waiting: Option<VaultWaitingRecord>,
-}
-
 /// Snapshot owned by `SettingsPage`.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SettingsSnapshot {
 	pub(crate) general: GeneralSettingsRecord,
 	pub(crate) appearance: AppearanceSettingsRecord,
-	pub(crate) vault: Option<VaultStatusRecord>,
+	pub(crate) vault: Option<VaultStatus>,
 	pub(crate) vault_read_failed: bool,
 	pub(crate) data_dir: SharedString,
 	pub(crate) data_dir_short: SharedString,
 	pub(crate) godspeed_dir: SharedString,
 	pub(crate) godspeed_dir_short: SharedString,
 	pub(crate) version: SharedString,
-}
-
-fn parse_folder(raw: &Json) -> Option<VaultFolderRecord> {
-	let path = raw["path"].as_str()?;
-	Some(VaultFolderRecord {
-		path: path.to_owned().into(),
-		name: raw["name"].shared(),
-		short: raw["short"].shared(),
-		parent: raw["parent"].shared(),
-	})
-}
-
-pub(crate) fn parse_vault_status(raw: &Json) -> VaultStatusRecord {
-	let state = match raw["state"].str_or_empty() {
-		"ok" => VaultState::Ok,
-		"missing" => VaultState::Missing,
-		"failed" => VaultState::Failed,
-		_ => VaultState::None,
-	};
-	let waiting = raw["waiting"].as_obj().and_then(|obj| {
-		let why = obj.get("why")?.non_empty()?;
-		let names: Vec<SharedString> = obj.get("names").map(Json::items).unwrap_or(&[]).iter().filter_map(JsonExt::opt_shared).collect();
-		(!names.is_empty()).then(|| VaultWaitingRecord { why: SharedString::from(why.to_owned()), names })
-	});
-	VaultStatusRecord {
-		folder: parse_folder(&raw["folder"]),
-		words: raw["words"].as_str().unwrap_or("teacher").to_owned().into(),
-		obsidian: raw["obsidian"].truthy(),
-		vaults: raw["vaults"].items().iter().filter_map(parse_folder).collect(),
-		notes: raw["notes"].as_f64().unwrap_or(0.0) as usize,
-		capped: raw["capped"].truthy(),
-		state,
-		message: raw["message"].as_str().map(|s| s.to_owned().into()),
-		waiting,
-	}
 }
 
 pub(crate) fn parse_general(effective: &Json) -> GeneralSettingsRecord {
@@ -308,7 +235,7 @@ pub(crate) fn read_settings_snapshot(app: &Arc<gs_services::App>) -> Result<Sett
 	let effective = app.stores.settings.effective_settings()?;
 	let raw = app.stores.settings.read_settings()?;
 	let (vault, vault_read_failed) = match vault_status(app) {
-		Ok(v) => (Some(parse_vault_status(&v)), false),
+		Ok(status) => (Some(status), false),
 		Err(err) => {
 			eprintln!("[settings] couldn't read vault status: {err}");
 			(None, true)
@@ -347,12 +274,7 @@ pub(crate) fn patch_look_now(app: &Arc<gs_services::App>, patch: &Json) -> Resul
 }
 
 fn patch_section(app: &Arc<gs_services::App>, section: &str, patch: &Json) -> Result<(), String> {
-	let (status, answer) = patch_settings_section(app, section, patch)?;
-	if status == 200 {
-		Ok(())
-	} else {
-		Err(answer["error"].as_str().unwrap_or("Couldn't save settings.").to_owned())
-	}
+	patch_settings_section(app, section, patch).map(drop).map_err(stop_text)
 }
 
 /// Makes the picture at `source` the window's background: the services soften a copy and save
@@ -376,22 +298,7 @@ pub(crate) fn background_picture(app: &gs_services::App, name: &str) -> Result<P
 
 /// Replaces Settings -> Appearance through `put_settings_section`.
 pub(crate) fn put_appearance_now(app: &Arc<gs_services::App>, next: &AppearanceSettingsRecord) -> Result<(), String> {
-	let (status, answer) = put_settings_section(app, "appearance", &next.to_put_json())?;
-	if status == 200 {
-		Ok(())
-	} else {
-		Err(answer["error"].as_str().unwrap_or("Couldn't save appearance.").to_owned())
-	}
-}
-
-/// Updates the notes folder (`path`) or who writes notes (`words`).
-pub(crate) fn change_vault_now(app: &Arc<gs_services::App>, body: &Json) -> Result<VaultStatusRecord, String> {
-	change_vault(app, body).map(|v| parse_vault_status(&v))
-}
-
-/// Retries a missing or failed notes folder.
-pub(crate) fn retry_vault_now(app: &Arc<gs_services::App>) -> Result<VaultStatusRecord, String> {
-	retry_vault(app).map(|v| parse_vault_status(&v))
+	put_settings_section(app, "appearance", &next.to_put_json()).map(drop).map_err(stop_text)
 }
 
 /// Builds a patch JSON body for one boolean field of Settings -> General.
@@ -447,8 +354,8 @@ mod tests {
 		let vault_dir = root.join("Notes");
 		std::fs::create_dir_all(vault_dir.join(".obsidian")).unwrap();
 		write_text_atomic(&vault_dir.join("Bayes.md"), "# Bayes\n").unwrap();
-		let status = change_vault_now(&app, &vault_path_body(Some(&vault_dir.to_string_lossy()))).unwrap();
-		assert_eq!(status.state, VaultState::Ok);
+		let status = gs_services::vault::change_vault(&app, &vault_path_body(Some(&vault_dir.to_string_lossy()))).unwrap();
+		assert_eq!(status.state, gs_services::vault::VaultHealth::Ok);
 		assert!(status.obsidian);
 		assert_eq!(status.notes, 1);
 
@@ -459,8 +366,8 @@ mod tests {
 		assert_eq!(snap.appearance.font_family.as_deref(), Some("Georgia"));
 		assert_eq!(snap.vault.as_ref().map(|v| v.notes), Some(1));
 
-		let unlinked = change_vault_now(&app, &vault_path_body(None)).unwrap();
-		assert_eq!(unlinked.state, VaultState::None);
+		let unlinked = gs_services::vault::change_vault(&app, &vault_path_body(None)).unwrap();
+		assert_eq!(unlinked.state, gs_services::vault::VaultHealth::None);
 
 		let _ = std::fs::remove_dir_all(&root);
 	}
@@ -480,22 +387,6 @@ mod tests {
 		let space = app.stores.spaces.create_space(&json!({ "name": "Calculus" })).unwrap()["id"].str_or_empty().to_owned();
 		patch_general_now(&app, &json!({ "activeSpace": space })).unwrap();
 		assert_eq!(read_boot_launch(&app).active_space.as_deref(), Some(space.as_str()), "the next launch starts in the space the learner was last in");
-
-		let parsed = parse_vault_status(&json!({
-			"folder": { "path": "/tmp/v", "name": "v", "short": "/tmp/v", "parent": "/tmp" },
-			"words": "teacher",
-			"obsidian": true,
-			"vaults": [],
-			"notes": 2,
-			"capped": false,
-			"state": "missing",
-			"message": "Can't find this vault.",
-			"waiting": { "why": "Can't find this vault.", "names": ["Bayes", "Graphs"] }
-		}));
-		assert_eq!(
-			parsed.waiting,
-			Some(VaultWaitingRecord { why: "Can't find this vault.".into(), names: vec!["Bayes".into(), "Graphs".into()] })
-		);
 
 		let _ = std::fs::remove_dir_all(&root);
 	}

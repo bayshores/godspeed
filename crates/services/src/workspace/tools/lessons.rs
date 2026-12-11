@@ -7,6 +7,7 @@ use gs_engine::turn::messages::text_block;
 use gs_json::{Json, Obj, json};
 
 use super::reply::{failure, result};
+use crate::turns::chats::EMPTY_MESSAGE;
 use super::{ToolCall, space_arg};
 
 pub(crate) fn list_lessons(call: &ToolCall<'_>, args: &Json) -> Json {
@@ -54,9 +55,8 @@ pub(crate) fn read_lesson(call: &ToolCall<'_>, args: &Json) -> Json {
 		return failure(&format!("No lesson \"{lesson_id}\". Use list_lessons."));
 	};
 	let messages = record["messages"].items();
-	// Node's markdown reads every message's role, so a null message fails the read.
 	if messages.iter().any(Json::is_null) {
-		return failure("Cannot read properties of null (reading 'role')");
+		return failure(EMPTY_MESSAGE);
 	}
 	let pages = split_pages(&session_markdown(messages, record["title"].as_str()), WORK_PAGE_BYTES);
 	let count = pages.len();

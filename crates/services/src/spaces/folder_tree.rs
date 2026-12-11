@@ -119,18 +119,18 @@ fn resolve_preview_target(app: &App, space_id: &str, rel_path: Option<&str>, fil
 	let Some(record) = app.stores.spaces.get_space(space_id) else { return no_space() };
 	if let Some(fid) = file_id.filter(|s| !s.is_empty()) {
 		let Some(file) = record["files"].items().iter().find(|f| f["id"].as_str() == Some(fid)) else {
-			return fail(404, "not_found", "No such file");
+			return fail("not_found", "No such file");
 		};
 		let Some(abs) = space_file_path(app, &record, file) else {
-			return fail(404, "not_found", "Can't find this file on your computer");
+			return fail("not_found", "Can't find this file on your computer");
 		};
 		return Ok((PathBuf::from(abs), file["name"].str_or_empty().to_owned()));
 	}
 	let Some(rel) = rel_path.filter(|s| !s.is_empty()) else {
-		return fail(400, "bad_path", "path or fileId is required");
+		return fail("bad_path", "path or fileId is required");
 	};
 	let Some(root) = record["linkedFolder"].as_str().filter(|p| !p.is_empty()) else {
-		return fail(404, "no_folder", "This space has no linked folder");
+		return fail("no_folder", "This space has no linked folder");
 	};
 	let abs = super::folder_ops::resolve_existing_inside(Path::new(root), rel)?;
 	let name = abs.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| rel.to_owned());
@@ -158,7 +158,7 @@ pub async fn tree_file_preview(app: &Arc<App>, space_id: &str, rel_path: Option<
 	let (abs, name) = resolve_preview_target(app, space_id, rel_path, file_id)?;
 	let meta = tokio::fs::metadata(&abs).await.ok().filter(std::fs::Metadata::is_file);
 	let Some(meta) = meta else {
-		return fail(404, "not_found", "No such file");
+		return fail("not_found", "No such file");
 	};
 	let size = meta.len();
 	let modified_at = gs_base::time::iso(fsx::modified_ms(&meta) as i64);
@@ -240,10 +240,10 @@ pub async fn tree_file_preview(app: &Arc<App>, space_id: &str, rel_path: Option<
 
 /// Renders one page of a PDF inside a space as a PNG (reusing reading_pages's cache & renderer).
 pub async fn tree_pdf_page(app: &Arc<App>, space_id: &str, rel_path: Option<&str>, file_id: Option<&str>, page: i64) -> Result<Arc<Vec<u8>>, ReadingError> {
-	let (abs, _) = resolve_preview_target(app, space_id, rel_path, file_id).map_err(|f| ReadingError::Refused(f.status, "No such file"))?;
+	let (abs, _) = resolve_preview_target(app, space_id, rel_path, file_id).map_err(|_| ReadingError::Refused("No such file"))?;
 	if !is_pdf(&abs) {
-		return Err(ReadingError::Refused(415, "Not a PDF"));
+		return Err(ReadingError::Refused("Not a PDF"));
 	}
-	let meta = tokio::fs::metadata(&abs).await.ok().filter(std::fs::Metadata::is_file).ok_or(ReadingError::Refused(404, "No such file"))?;
+	let meta = tokio::fs::metadata(&abs).await.ok().filter(std::fs::Metadata::is_file).ok_or(ReadingError::Refused("No such file"))?;
 	render_pdf_page(app, &abs, fsx::modified_ms(&meta), page).await
 }

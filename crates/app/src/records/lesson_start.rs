@@ -152,19 +152,15 @@ impl LessonStartState {
 pub(crate) async fn run_start(app: Arc<gs_services::App>, request: LessonStartRequest) -> Result<StartedLesson, String> {
 	match request {
 		LessonStartRequest::Typed { space_id, title, picks } => {
-			let sp = space_id.as_ref().map(|id| id.to_string());
-			let start = LessonStart::typed(&app, sp.as_deref(), &title, picks).await?;
-			let input = CreateLessonInput { space_id: sp, start, for_deadline: None };
-			let created = gs_base::tasks::spawn_blocking("create typed lesson", move || create_lesson(&app, input))
-				.await
-				.map_err(|err| err.to_string())??;
-			match created {
-				Ok(made) => Ok(StartedLesson { space_id, chat_id: made.chat["id"].str_or_empty().to_owned().into(), first_line: Some(FirstLine::Typed(made.title)) }),
-				Err(not_found) => Err(not_found.error.to_owned()),
-			}
+			let start = LessonStart::typed(&app, space_id.as_deref(), &title, picks).await?;
+			gs_base::tasks::spawn_blocking("create lesson", move || create_now(&app, space_id, start)).await.map_err(|err| err.to_string())?
 		}
-		LessonStartRequest::Topics { space_id, topic_ids } => create_blocking(app, space_id, LessonStart::Topics(topic_ids)).await,
-		LessonStartRequest::PathTopic { space_id, topic_id } => create_blocking(app, Some(space_id), LessonStart::PathTopic(topic_id)).await,
+		LessonStartRequest::Topics { space_id, topic_ids } => {
+			gs_base::tasks::spawn_blocking("create lesson", move || create_now(&app, space_id, LessonStart::Topics(topic_ids))).await.map_err(|err| err.to_string())?
+		}
+		LessonStartRequest::PathTopic { space_id, topic_id } => {
+			gs_base::tasks::spawn_blocking("create lesson", move || create_now(&app, Some(space_id), LessonStart::PathTopic(topic_id))).await.map_err(|err| err.to_string())?
+		}
 		LessonStartRequest::Deadline { space_id, deadline_id, homework } => {
 			let (sp, dl) = (space_id.to_string(), deadline_id.to_string());
 			let lesson = gs_base::tasks::spawn_blocking("start deadline lesson", move || deadline_lesson(&app, &sp, &dl, homework))
@@ -183,18 +179,16 @@ pub(crate) async fn run_start(app: Arc<gs_services::App>, request: LessonStartRe
 			Ok(StartedLesson { space_id: Some(found_space.into()), chat_id: chat_id.into(), first_line })
 		}
 		LessonStartRequest::MockQuestion { space_id, mock_id, question_id } => {
-			create_blocking(app, Some(space_id), LessonStart::MockQuestion { mock_id, question_id }).await
+			let start = LessonStart::MockQuestion { mock_id, question_id };
+			gs_base::tasks::spawn_blocking("create lesson", move || create_now(&app, Some(space_id), start)).await.map_err(|err| err.to_string())?
 		}
 	}
 }
 
-async fn create_blocking(app: Arc<gs_services::App>, space_id: Option<SharedString>, start: LessonStart) -> Result<StartedLesson, String> {
-	let sp = space_id.as_ref().map(|id| id.to_string());
-	let input = CreateLessonInput { space_id: sp, start, for_deadline: None };
-	let created = gs_base::tasks::spawn_blocking("create lesson", move || create_lesson(&app, input))
-		.await
-		.map_err(|err| err.to_string())??;
-	match created {
+/// Creates the lesson `start` asks for in `space_id`.
+fn create_now(app: &Arc<gs_services::App>, space_id: Option<SharedString>, start: LessonStart) -> Result<StartedLesson, String> {
+	let input = CreateLessonInput { space_id: space_id.as_ref().map(|id| id.to_string()), start, for_deadline: None };
+	match create_lesson(app, input)? {
 		Ok(made) => Ok(StartedLesson { space_id, chat_id: made.chat["id"].str_or_empty().to_owned().into(), first_line: Some(FirstLine::Typed(made.title)) }),
 		Err(not_found) => Err(not_found.error.to_owned()),
 	}

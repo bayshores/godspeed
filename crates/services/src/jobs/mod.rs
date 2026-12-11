@@ -13,9 +13,9 @@ use gs_agent::subagents::bg_llm_semaphore::BgLlmSlots;
 
 pub use lifecycle::{AbortRefusal, abort_job, list_all_jobs};
 pub use wake::{note_steers_durable, steer_live_chat};
-pub(crate) use wake::{
-	deliver_job_result, discard_chat_deliveries, hand_off_eligible, prepare_turn_steers, reconcile_user_steers, set_job_respawn, set_turn_runner, settle_steers, steer_waits,
-};
+pub(crate) use wake::{deliver_job_result, discard_chat_deliveries, hand_off_eligible, prepare_turn_steers, reconcile_user_steers, settle_steers, steer_waits};
+#[cfg(test)]
+pub(crate) use wake::{fake_respawn, fake_wake_turns};
 
 /// The jobs' live state inside `App`.
 #[derive(Default)]

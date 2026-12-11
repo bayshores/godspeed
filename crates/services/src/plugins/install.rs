@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+use gs_base::events::EventKind;
 use gs_base::locks::LockKey;
 use gs_base::{fsx, ids};
 use gs_files::zipfile::Zip;
@@ -162,7 +163,9 @@ fn finish(app: &App, staged: Staging) -> Outcome<Json> {
 	}
 	fsx::remove_leftover(&old);
 	drop(held);
-	Ok(plugin_view(app, &manifest)?)
+	let view = plugin_view(app, &manifest)?;
+	app.events.emit(EventKind::RecordChanged, json!({}));
+	Ok(view)
 }
 
 /// Moves a folder back where it was after an install failed. The install's own error is what the

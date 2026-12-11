@@ -11,10 +11,7 @@ use gs_core::records::teaching_areas::{TEACHING_AREAS, sanitize_area_rules};
 use gs_core::session::tool_switches::WRITABLE_TOOL_KEYS;
 use gs_json::{Json, Obj};
 
-/// The settings sections, in the order `put_settings_section` takes them.
-pub(crate) const SETTINGS_SECTIONS: [&str; 5] = ["general", "agent", "appearance", "look", "graph"];
-
-/// The 400's message for a body that is not an object.
+/// The refusal for a body that is not an object.
 pub(crate) const NOT_A_RECORD: &str = "Invalid JSON body";
 
 /// The parsed section, or the 400's message.

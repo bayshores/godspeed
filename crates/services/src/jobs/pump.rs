@@ -9,20 +9,22 @@ use gs_base::locks::LockKey;
 use gs_base::tasks::detach;
 use gs_core::messages::role::is_custom;
 use gs_core::messages::native_messages::{dangling_question_of, open_question_held};
+use gs_core::messages::input_events::TurnInput;
 use gs_core::session::jobs::{JobKind, steer_delivered};
 use gs_json::{Json, json};
 
 use super::wake::{QueuedSteer, Wake, complete_entry, hand_off_eligible, held_by, is_probe_handoff, job_id_of, note_steers_durable, steer_id};
 use crate::App;
+use crate::turns::TurnStartOutcome;
 use crate::turns::active_turns::{is_turn_running, live_agent};
 
 pub(super) const POLL_MS: i64 = 400;
 
-/// After the gates open, a learner's answer POST may still be in flight: wait a beat so the wake
-/// does not 409 it. A miss heals itself through the 409 backoff.
+/// After the gates open, a learner's answer may still be on its way: wait a beat so the wake does
+/// not find the chat busy. A miss heals itself through the busy backoff.
 pub(super) const GRACE_MS: i64 = 750;
 
-/// 409 backoff, capped so a busy client cannot spin the pump.
+/// Busy backoff, capped so a busy chat cannot spin the pump.
 const RETRY_BACKOFF_MS: [i64; 4] = [500, 1000, 2000, 5000];
 
 /// A job steer's chat is on its job record; any other marker names its chat.
@@ -124,13 +126,6 @@ async fn run_pump(app: &Arc<App>, chat_id: &str) -> bool {
 		wait_for_idle(app, chat_id).await;
 		// Read again: the wait may have outlasted a quiz answer the wake must not clobber.
 		let Some(fresh) = app.stores.chats.get_chat(chat_id) else { continue };
-		let runner = app.jobs.wake.lock().turn_runner.clone();
-		let Some(runner) = runner else {
-			for seq in still_pending {
-				defer_or_reject(app, chat_id, seq, "wake pipeline: no turn runner wired (setTurnRunner)");
-			}
-			return true;
-		};
 		// A live run may have delivered some while the gates were closed.
 		let fresh_messages = fresh["messages"].items();
 		note_steers_durable(app, chat_id, fresh_messages);
@@ -151,7 +146,7 @@ async fn run_pump(app: &Arc<App>, chat_id: &str) -> bool {
 			return false;
 		}
 		let steers = start_waking(app, chat_id, &fire);
-		let status = runner(chat_id.to_owned(), json!({ "type": "steers", "steers": steers })).await;
+		let outcome = wake_turn(app, chat_id, steers).await;
 		if let Some(saved) = app.stores.chats.get_chat(chat_id) {
 			note_steers_durable(app, chat_id, saved["messages"].items());
 		}
@@ -159,28 +154,41 @@ async fn run_pump(app: &Arc<App>, chat_id: &str) -> bool {
 			let wake = app.jobs.wake.lock();
 			fire.into_iter().filter(|seq| wake.queue(chat_id).iter().any(|e| e.seq == *seq)).collect()
 		};
-		if status == 403 || status == 409 {
-			stop_waking(app, chat_id, &owned);
-			if status == 403 {
-				return true;
+		let why = match &outcome {
+			TurnStartOutcome::Busy => {
+				stop_waking(app, chat_id, &owned);
+				clock::sleep(RETRY_BACKOFF_MS[attempt.min(RETRY_BACKOFF_MS.len() - 1)]).await;
+				attempt += 1;
+				continue;
 			}
-			clock::sleep(RETRY_BACKOFF_MS[attempt.min(RETRY_BACKOFF_MS.len() - 1)]).await;
-			attempt += 1;
-			continue;
-		}
+			TurnStartOutcome::Accepted => None,
+			TurnStartOutcome::ForLearner(why) | TurnStartOutcome::Refused(why) => Some(why.as_str()),
+		};
 		attempt = 0;
 		for seq in owned {
 			let is_job = app.jobs.wake.lock().entry(chat_id, seq).map(|e| job_id_of(&e.steer).is_some());
 			let Some(is_job) = is_job else { continue };
-			if status == 200 && !is_job {
+			if why.is_none() && !is_job {
 				// A marker of no job (a probe handoff, a passed test) is accepted with its turn.
 				complete_entry(app, chat_id, seq);
-			} else if status != 200 || !is_turn_running(app, chat_id) {
-				defer_or_reject(app, chat_id, seq, &format!("wake turn did not persist steer (status {status})"));
+			} else if why.is_some() || !is_turn_running(app, chat_id) {
+				defer_or_reject(app, chat_id, seq, why.unwrap_or("its turn ended before saving it"));
 			}
 			// An accepted live turn owns its cargo until the save or settlement.
 		}
 	}
+}
+
+/// Fires the wake turn that carries `steers` into the chat.
+async fn wake_turn(app: &Arc<App>, chat_id: &str, steers: Vec<Json>) -> TurnStartOutcome {
+	#[cfg(test)]
+	{
+		let fake = app.jobs.wake.lock().fake_turns.clone();
+		if let Some(fake) = fake {
+			return fake(chat_id.to_owned(), steers).await;
+		}
+	}
+	crate::turns::handle_chat_input(app, chat_id, TurnInput::Steers(steers)).await
 }
 
 /// A job marker that failed to start stays pending (deferred); a marker of no job is dropped,

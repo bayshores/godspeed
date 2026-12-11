@@ -15,7 +15,7 @@ use gs_runtime::fake::{FakeAgent, FakeStep};
 use gs_services::App;
 use gs_services::app::agents::use_runtime;
 use gs_services::turns::lessons::create_chat;
-use gs_services::turns::{handle_chat_input, is_turn_running};
+use gs_services::turns::{TurnStartOutcome, handle_chat_input, is_turn_running};
 use gs_services::workspace::all_sessions;
 
 struct Fixture {
@@ -39,7 +39,7 @@ impl Fixture {
 	async fn run_text(&self, chat_id: &str, words: &str, steps: Vec<FakeStep>) {
 		self.agent.push(steps);
 		let reply = handle_chat_input(&self.app, chat_id, TurnInput::Chat(ChatInput::Text { text: words.to_owned(), attachments: None, about: None })).await;
-		assert_eq!(reply.status, 200, "{}", reply.text());
+		assert_eq!(reply, TurnStartOutcome::Accepted);
 		for _ in 0..2000 {
 			if !is_turn_running(&self.app, chat_id) {
 				return;

@@ -16,7 +16,7 @@ use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::look::derive_theme::DEFAULT_READING_FONT;
 use crate::motion;
-use crate::records::settings_page::{VaultFolderRecord, VaultState, VaultStatusRecord, VaultWaitingRecord};
+use gs_services::vault::{VaultFolder, VaultHealth, VaultStatus, VaultWaiting};
 
 pub(crate) const PAGE: &str = "settings";
 
@@ -149,15 +149,15 @@ pub(crate) fn settings_row(thing: &str, label: impl Into<SharedString>, hint: Op
 }
 
 /// Group heading for the Notes folder card: "Obsidian" when an Obsidian vault is linked or detected.
-pub(crate) fn vault_head(status: &VaultStatusRecord) -> &'static str {
-	if status.obsidian || (status.state == VaultState::None && !status.vaults.is_empty()) {
+pub(crate) fn vault_head(status: &VaultStatus) -> &'static str {
+	if status.obsidian || (status.state == VaultHealth::None && !status.vaults.is_empty()) {
 		"Obsidian"
 	} else {
 		"Notes folder"
 	}
 }
 
-pub(crate) fn pick_line(status: &VaultStatusRecord) -> &'static str {
+pub(crate) fn pick_line(status: &VaultStatus) -> &'static str {
 	if !status.vaults.is_empty() {
 		"Pick the Obsidian folder godspeed writes notes in."
 	} else {
@@ -165,22 +165,22 @@ pub(crate) fn pick_line(status: &VaultStatusRecord) -> &'static str {
 	}
 }
 
-pub(crate) fn folder_title(folder: &VaultFolderRecord, obsidian: bool) -> SharedString {
-	if obsidian { folder.name.clone() } else { folder.short.clone() }
+pub(crate) fn folder_title(folder: &VaultFolder, obsidian: bool) -> SharedString {
+	SharedString::from(if obsidian { folder.name.clone() } else { folder.short.clone() })
 }
 
 pub(crate) fn open_label(obsidian: bool, browser: &str) -> String {
 	if obsidian { "Open in Obsidian".to_owned() } else { format!("Show in {browser}") }
 }
 
-pub(crate) fn folder_line(status: &VaultStatusRecord, browser: &str) -> String {
+pub(crate) fn folder_line(status: &VaultStatus, browser: &str) -> String {
 	if let Some(msg) = &status.message {
-		return msg.to_string();
+		return msg.clone();
 	}
 	let notes = if status.notes == 1 { "1 note".to_owned() } else { format!("{} notes", status.notes) };
 	let capped = if status.capped { " That is as many as godspeed reads, so the rest are not searched." } else { "" };
 	if status.obsidian {
-		let parent = status.folder.as_ref().map_or("", |f| f.parent.as_ref());
+		let parent = status.folder.as_ref().map_or("", |f| f.parent.as_str());
 		format!("In {parent}, {notes}.{capped} Each space gets a folder in it.")
 	} else {
 		format!("{notes}.{capped} It is not an Obsidian folder, so notes open in {browser}.")
@@ -188,10 +188,10 @@ pub(crate) fn folder_line(status: &VaultStatusRecord, browser: &str) -> String {
 }
 
 /// One-line summary of pending vault notes waiting on a missing or refusing folder.
-pub(crate) fn waiting_line(waiting: &VaultWaitingRecord, obsidian: bool) -> String {
+pub(crate) fn waiting_line(waiting: &VaultWaiting, obsidian: bool) -> String {
 	let names = &waiting.names;
 	let named = if names.len() <= 2 {
-		names.iter().map(AsRef::as_ref).collect::<Vec<_>>().join(" and ")
+		names.iter().map(String::as_str).collect::<Vec<_>>().join(" and ")
 	} else {
 		format!("{}, {} and {} more", names[0], names[1], names.len() - 2)
 	};
@@ -213,11 +213,11 @@ mod tests {
 
 	#[test]
 	fn waiting_line_formats_note_counts_and_destination() {
-		let one = VaultWaitingRecord { why: "Disk full.".into(), names: vec!["Bayes".into()] };
+		let one = VaultWaiting { why: "Disk full.".into(), names: vec!["Bayes".into()] };
 		assert_eq!(waiting_line(&one, true), "Couldn't save Bayes to Obsidian. Disk full.");
-		let two = VaultWaitingRecord { why: "Can't find this folder.".into(), names: vec!["A".into(), "B".into()] };
+		let two = VaultWaiting { why: "Can't find this folder.".into(), names: vec!["A".into(), "B".into()] };
 		assert_eq!(waiting_line(&two, false), "Couldn't save A and B to your notes folder. Can't find this folder.");
-		let four = VaultWaitingRecord { why: "Read-only.".into(), names: vec!["A".into(), "B".into(), "C".into(), "D".into()] };
+		let four = VaultWaiting { why: "Read-only.".into(), names: vec!["A".into(), "B".into(), "C".into(), "D".into()] };
 		assert_eq!(waiting_line(&four, true), "Couldn't save A, B and 2 more to Obsidian. Read-only.");
 	}
 }

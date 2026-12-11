@@ -11,15 +11,15 @@ use std::path::Path;
 use std::sync::Arc;
 
 use gs_base::events::EventKind;
-use gs_base::{clock, time};
+use gs_base::{clock, ids};
 use gs_core::contracts::space::base_name;
 use gs_core::session::jobs::{JobKind, job_status_line};
 use gs_core::session::lesson_steps::{LessonCall, lesson_call, pdf_progress};
-use gs_core::session::teacher_steps::{TeacherStep, keep_step, own_tool_input_step, step_head};
+use gs_core::session::teacher_steps::{TeacherStep, keep_step, own_tool_input_step};
 use gs_core::session::turn_cause::TurnCause;
 use gs_engine::turn::events::{AgentEvent, Listener};
 use gs_engine::turn::session_turn::{DeskEvent, DeskListener};
-use gs_json::{Json, Obj, json};
+use gs_json::{Json, json};
 
 use super::desk_files::{desk_files, path_reading_in_space, step_reading};
 use super::step_names::AppStepNames;
@@ -36,7 +36,7 @@ pub(super) struct TurnWork {
 	reading_file_id: Option<String>,
 	plan: Option<Json>,
 	/// Oldest first.
-	steps: VecDeque<Step>,
+	steps: VecDeque<WorkStep>,
 }
 
 impl TurnWork {
@@ -49,11 +49,19 @@ impl TurnWork {
 	}
 }
 
-struct Step {
-	/// `{id, at, text, call, reads}`, as the desk reads it.
-	desk: Json,
-	/// A file read's place, which only Follow's slip links.
-	link: Option<Json>,
+/// One step of a running turn.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WorkStep {
+	pub id: String,
+	/// When it was taken, in ms.
+	pub at: i64,
+	pub text: String,
+	/// The reply's tool call it stands for.
+	pub call: Option<String>,
+	/// The file and place it reads: `{name, path, kind, from, to, page}`.
+	pub reads: Option<Json>,
+	/// A file read's place, which Follow's slip links.
+	pub link: Option<Json>,
 }
 
 /// Tells the window the lesson's work changed, and whether it waits for the learner to allow
@@ -95,14 +103,12 @@ fn note_step(app: &App, chat_id: &str, step: TeacherStep, call: Option<&str>, re
 		.or_else(|| step.link.as_ref().and_then(|l| l["fileId"].as_str()))
 		.filter(|id| !id.is_empty())
 		.map(str::to_owned);
-	let mut desk = step_head(step.text, clock::now_ms());
-	desk.insert("call", call);
-	desk.insert("reads", reads);
+	let taken = WorkStep { id: ids::uuid_hex("step", 12), at: clock::now_ms(), text: step.text, call: call.map(str::to_owned), reads, link: step.link };
 	let mut noted = false;
 	update(app, chat_id, |work| {
 		work.writing = false;
 		work.reading_file_id = reading_file_id;
-		keep_step(&mut work.steps, Step { desk: Json::Obj(desk), link: step.link });
+		keep_step(&mut work.steps, taken);
 		noted = true;
 		true
 	});
@@ -225,11 +231,18 @@ pub(super) fn job_activity(app: &App, job_id: &str, line: &str) {
 	lesson_work_changed(app, chat_id);
 }
 
-/// Running background jobs for `chat_id`, oldest first, shaped for the lesson's live status row.
-fn running_jobs(app: &App, chat_id: &str) -> Vec<Json> {
+/// A running background job of a lesson, for its live status row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunningJob {
+	pub id: String,
+	pub line: String,
+}
+
+/// Running background jobs for `chat_id`, oldest first.
+fn running_jobs(app: &App, chat_id: &str) -> Vec<RunningJob> {
 	let mut jobs: Vec<Arc<Json>> = app.stores.jobs.list_jobs(chat_id).into_iter().filter(|j| j["status"].as_str() == Some("running")).collect();
 	jobs.sort_by(|a, b| gs_base::locale::compare(a["createdAt"].str_or_empty(), b["createdAt"].str_or_empty()));
-	jobs.into_iter().map(|job| json!({ "id": job["id"].clone(), "line": job_status_line(&job) })).collect()
+	jobs.into_iter().map(|job| RunningJob { id: job["id"].str_or_empty().to_owned(), line: job_status_line(&job) }).collect()
 }
 
 /// The running turn's steps and waiting approval cards for one chat, read purely from memory.
@@ -244,51 +257,61 @@ pub struct LiveTurnWork {
 /// Reads the chat's live turn steps and waiting approval cards from memory, without touching disk.
 pub fn live_turn_work(app: &App, chat_id: &str) -> LiveTurnWork {
 	let approvals = approvals::cards_for(app, chat_id);
-	let steps = active_turns::with_work(app, chat_id, |work| {
-		work.steps
-			.iter()
-			.filter_map(|step| {
-				let text = step.desk["text"].as_str().filter(|text| !text.is_empty())?;
-				Some((step.desk["id"].str_or_empty().to_owned(), text.to_owned()))
-			})
-			.collect()
-	})
+	let steps = active_turns::with_work(app, chat_id, |work| work.steps.iter().filter(|step| !step.text.is_empty()).map(|step| (step.id.clone(), step.text.clone())).collect())
 	.unwrap_or_default();
 	LiveTurnWork { steps, approvals }
 }
 
-/// The work of a chat's running turn: `{live, cause, plan, steps, approvals, files, jobs, readingFileId}`;
-/// the files, running background jobs and their permission questions go out with no turn too. None for
-/// an unknown lesson.
-pub fn lesson_work(app: &App, chat_id: &str) -> Option<Json> {
+/// The work of a lesson for its desk. The running turn's part is empty with no turn; the files,
+/// running background jobs and their permission questions are there with no turn too.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LessonWorkSnapshot {
+	/// Why the running turn runs; None with no turn.
+	pub cause: Option<TurnCause>,
+	pub plan: Option<Json>,
+	pub steps: Vec<WorkStep>,
+	/// Waiting permission and plan cards, oldest first.
+	pub approvals: Vec<Json>,
+	/// The files the teacher works from: `{name, path, kind}`, front first.
+	pub files: Vec<Json>,
+	pub jobs: Vec<RunningJob>,
+	/// The space file the teacher reads right now.
+	pub reading_file_id: Option<String>,
+}
+
+/// The work of a lesson; None for an unknown lesson.
+pub fn lesson_work(app: &App, chat_id: &str) -> Option<LessonWorkSnapshot> {
 	let lesson = app.stores.chats.chat_summary(chat_id)?;
 	let files = desk_files(app, &lesson);
 	let approvals = approvals::cards_for(app, chat_id);
 	let jobs = running_jobs(app, chat_id);
+	let idle = LessonWorkSnapshot { approvals, files, jobs, ..LessonWorkSnapshot::default() };
 	Some(
-		active_turns::with_work(app, chat_id, |work| {
-			json!({ "live": true, "cause": work.cause.name(), "plan": work.plan.clone(), "steps": work.steps.iter().map(|step| step.desk.clone()).collect::<Vec<_>>(), "approvals": approvals, "files": files, "jobs": jobs, "readingFileId": work.reading_file_id.clone() })
+		active_turns::with_work(app, chat_id, |work| LessonWorkSnapshot {
+			cause: Some(work.cause),
+			plan: work.plan.clone(),
+			steps: work.steps.iter().cloned().collect(),
+			reading_file_id: work.reading_file_id.clone(),
+			..idle.clone()
 		})
-		.unwrap_or_else(|| json!({ "live": false, "cause": null, "plan": null, "steps": [], "approvals": approvals, "files": files, "jobs": jobs, "readingFileId": null })),
+		.unwrap_or(idle),
 	)
 }
 
-/// A step as Follow's slip reads it: `{id, at, text, link?}`.
-fn round_step(step: &Step) -> Json {
-	let mut out: Obj = ["id", "at", "text"].into_iter().map(|key| (key, step.desk[key].clone())).collect();
-	if let Some(link) = &step.link {
-		out.insert("link", link.clone());
-	}
-	Json::Obj(out)
+/// The teacher's round of work, which Follow's slip shows: the newest running turn.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TeacherWorkSnapshot {
+	pub chat_id: String,
+	/// When the turn began, in ms.
+	pub since: i64,
+	/// The reply's words stream after its latest step.
+	pub writing: bool,
+	pub steps: Vec<WorkStep>,
 }
 
-/// The teacher's round of work: `{live, since, chatId, writing, steps: [{id, at,
-/// text, link?}]}`, the newest running turn across all active turns.
-pub fn teacher_work(app: &App) -> Json {
-	active_turns::with_newest_work(app, |chat_id, work| {
-		json!({ "live": true, "since": time::iso(work.since), "chatId": chat_id, "writing": work.writing, "steps": work.steps.iter().map(round_step).collect::<Vec<_>>() })
-	})
-	.unwrap_or_else(|| json!({ "live": false, "since": null, "writing": false, "steps": [] }))
+/// The teacher's round of work across all running turns; None while no turn runs.
+pub fn teacher_work(app: &App) -> Option<TeacherWorkSnapshot> {
+	active_turns::with_newest_work(app, |chat_id, work| TeacherWorkSnapshot { chat_id: chat_id.to_owned(), since: work.since, writing: work.writing, steps: work.steps.iter().cloned().collect() })
 }
 
 #[cfg(test)]
@@ -315,6 +338,10 @@ mod tests {
 		TeacherStep { text: text.to_owned(), link: None }
 	}
 
+	fn lesson_work_steps(app: &App, chat_id: &str) -> Vec<WorkStep> {
+		active_turns::with_work(app, chat_id, |work| work.steps.iter().cloned().collect()).unwrap_or_default()
+	}
+
 	#[test]
 	fn a_turn_s_work_lasts_as_long_as_the_turn_and_two_lessons_stay_apart() {
 		let root = scratch_dir("turn-work");
@@ -322,7 +349,7 @@ mod tests {
 		let lesson = |title: &str| app.stores.chats.create_chat(title, Some("study"), None, None, &[]).unwrap()["id"].str_or_empty().to_owned();
 		let (a, b) = (lesson("Pointers"), lesson("Sets"));
 		let mut events = app.events.subscribe();
-		assert_eq!(lesson_work(&app, &a), Some(json!({ "live": false, "cause": null, "plan": null, "steps": [], "approvals": [], "files": [], "jobs": [], "readingFileId": null })));
+		assert_eq!(lesson_work(&app, &a), Some(LessonWorkSnapshot::default()));
 		assert_eq!(lesson_work(&app, "chat_gone"), None);
 
 		let guard_a = begin_turn(&app, &a, TurnCause::First).unwrap();
@@ -331,17 +358,17 @@ mod tests {
 		let not_asking = |chat: &str| json!({ "chatId": chat, "asking": false });
 		assert_eq!(told(&mut events), [not_asking(&a), not_asking(&b), not_asking(&a)], "begun twice, one step");
 		let work = lesson_work(&app, &a).unwrap();
-		assert_eq!((work["live"].as_bool(), work["cause"].as_str()), (Some(true), Some("first")));
-		assert_eq!(work["steps"][0]["text"], json!("Looking at CSE 29"));
-		assert_eq!((work["steps"][0]["call"].as_str(), &work["steps"][0]["reads"]), (Some("agent_1"), &Json::Null));
+		assert_eq!(work.cause, Some(TurnCause::First));
+		assert_eq!(work.steps[0].text, "Looking at CSE 29");
+		assert_eq!((work.steps[0].call.as_deref(), &work.steps[0].reads), (Some("agent_1"), &None));
 		let other = lesson_work(&app, &b).unwrap();
-		assert_eq!(other["steps"].items().len(), 0, "the other lesson's turn is its own");
+		assert_eq!(other.steps.len(), 0, "the other lesson's turn is its own");
 
 		drop(guard_a);
-		assert_eq!(lesson_work(&app, &a).unwrap()["live"], json!(false));
+		assert_eq!(lesson_work(&app, &a).unwrap().cause, None);
 		assert!(told(&mut events).contains(&not_asking(&a)), "its end is told");
 		note_step(&app, &a, step("Late"), None, None);
-		assert_eq!(lesson_work(&app, &a).unwrap()["steps"], json!([]), "a step after the turn is dropped");
+		assert!(lesson_work(&app, &a).unwrap().steps.is_empty(), "a step after the turn is dropped");
 		drop(guard_b);
 	}
 
@@ -350,40 +377,39 @@ mod tests {
 		let root = scratch_dir("turn-work-round");
 		let app = test_app(&root);
 		let mut events = app.events.subscribe();
-		let none = json!({ "live": false, "since": null, "writing": false, "steps": [] });
-		assert_eq!(teacher_work(&app), none);
+		assert_eq!(teacher_work(&app), None);
 
 		let began = clock::now_ms();
 		let guard = begin_turn(&app, "chat_talk", TurnCause::First).unwrap();
 		let link = json!({ "spaceId": "spc_1", "fileId": "f_1", "name": "HW7.pdf", "range": "p. 1" });
 		note_step(&app, "chat_talk", TeacherStep { text: "Reading HW7.pdf, page 1".to_owned(), link: Some(link.clone()) }, Some("agent_1"), None);
-		let round = teacher_work(&app);
-		assert_eq!((&round["live"], &round["chatId"], &round["writing"]), (&json!(true), &json!("chat_talk"), &json!(false)));
-		assert!(round["since"].as_str().is_some_and(|since| since >= time::iso(began).as_str()), "{round:?}");
-		let on_desk = active_turns::with_work(&app, "chat_talk", |work| work.steps[0].desk.clone()).unwrap();
-		assert_eq!(round["steps"], json!([{ "id": on_desk["id"].clone(), "at": on_desk["at"].clone(), "text": "Reading HW7.pdf, page 1", "link": link }]), "the desk's step, with its link");
-		assert!(on_desk.get("link").is_none(), "the desk's step carries no link");
+		let round = teacher_work(&app).unwrap();
+		assert_eq!((round.chat_id.as_str(), round.writing), ("chat_talk", false));
+		assert!(round.since >= began, "{round:?}");
+		let on_desk = lesson_work_steps(&app, "chat_talk");
+		assert_eq!(round.steps, on_desk, "the desk's steps");
+		assert_eq!((round.steps[0].text.as_str(), round.steps[0].link.as_ref()), ("Reading HW7.pdf, page 1", Some(&link)), "with its link");
 
 		for n in 0..STEPS_MAX + 4 {
 			note_step(&app, "chat_talk", step(&format!("Step {n}")), None, None);
 		}
-		let kept = teacher_work(&app)["steps"].clone();
-		assert_eq!((kept.items().len(), kept[0]["text"].as_str(), kept[0].get("link")), (STEPS_MAX, Some("Step 4"), None), "the last forty");
+		let kept = teacher_work(&app).unwrap().steps;
+		assert_eq!((kept.len(), kept[0].text.as_str(), &kept[0].link), (STEPS_MAX, "Step 4", &None), "the last forty");
 
 		let listen = listener(&app, "chat_talk", None);
 		listen(&AgentEvent::MessageStart(json!({ "role": "assistant", "content": [{ "type": "text", "text": "   " }] })));
-		assert_eq!(teacher_work(&app)["writing"], json!(false), "blank text does not mark writing");
+		assert_eq!(teacher_work(&app).map(|round| round.writing), Some(false), "blank text does not mark writing");
 		listen(&AgentEvent::MessageStart(json!({ "role": "assistant", "content": [{ "type": "text", "text": "Here is what changed." }] })));
-		assert_eq!(teacher_work(&app)["writing"], json!(true), "one-chunk assistant MessageStart marks writing");
+		assert_eq!(teacher_work(&app).map(|round| round.writing), Some(true), "one-chunk assistant MessageStart marks writing");
 		listen(&AgentEvent::MessageUpdate(json!({ "role": "assistant", "content": [{ "type": "text", "text": "Here is what changed." }, { "type": "toolCall", "id": "c_next" }] })));
-		assert_eq!(teacher_work(&app)["writing"], json!(false), "a trailing tool call clears writing even when earlier text stays in content");
+		assert_eq!(teacher_work(&app).map(|round| round.writing), Some(false), "a trailing tool call clears writing even when earlier text stays in content");
 		listen(&AgentEvent::MessageUpdate(json!({ "role": "assistant", "content": [{ "type": "text", "text": "Done!" }] })));
-		assert_eq!(teacher_work(&app)["writing"], json!(true));
+		assert_eq!(teacher_work(&app).map(|round| round.writing), Some(true));
 		listen(&AgentEvent::ToolExecutionStart { tool_call_id: "c_next".to_owned(), tool_name: "list_spaces".to_owned(), args: json!({}) });
-		assert_eq!(teacher_work(&app)["writing"], json!(false), "a new tool call clears writing");
+		assert_eq!(teacher_work(&app).map(|round| round.writing), Some(false), "a new tool call clears writing");
 
 		drop(guard);
-		assert_eq!(teacher_work(&app), none);
+		assert_eq!(teacher_work(&app), None);
 		assert_eq!(round_told(&mut events), STEPS_MAX + 4 + 3 + 4, "began, each step, writing on, trailing toolCall off, writing on, next step (clears writing), ended");
 	}
 
@@ -395,13 +421,13 @@ mod tests {
 		note_step(&app, "chat_a", step("Looking at your spaces"), None, None);
 		clock::advance(5);
 		let guard_b = begin_turn(&app, "chat_b", TurnCause::Message).unwrap();
-		let round = teacher_work(&app);
-		assert_eq!((&round["chatId"], &round["steps"]), (&json!("chat_b"), &json!([])), "a new turn begins a new round");
+		let round = teacher_work(&app).unwrap();
+		assert_eq!((round.chat_id.as_str(), round.steps.len()), ("chat_b", 0), "a new turn begins a new round");
 		drop(guard_b);
-		let round = teacher_work(&app);
-		assert_eq!((round["chatId"].as_str(), round["steps"][0]["text"].as_str()), (Some("chat_a"), Some("Looking at your spaces")), "the turn that still runs is the round again");
+		let round = teacher_work(&app).unwrap();
+		assert_eq!((round.chat_id.as_str(), round.steps[0].text.as_str()), ("chat_a", "Looking at your spaces"), "the turn that still runs is the round again");
 		drop(guard_a);
-		assert_eq!(teacher_work(&app)["live"], json!(false));
+		assert_eq!(teacher_work(&app), None);
 	}
 
 	#[tokio::test]
@@ -413,12 +439,12 @@ mod tests {
 		let guard = begin_turn(&app, &chat, TurnCause::Message).unwrap();
 		let mut events = app.events.subscribe();
 		let waiting = approve_turn(&app, chat.clone())(Ask::Tool { name: "Read".to_owned(), input: json!({ "file_path": "/h/notes/week 3.md" }) });
-		let cards = lesson_work(&app, &chat).unwrap()["approvals"].clone();
+		let cards = lesson_work(&app, &chat).unwrap().approvals;
 		let id = cards[0]["id"].str_or_empty().to_owned();
-		assert_eq!(cards, json!([{ "id": id, "kind": "permission", "text": "Zed wants to read this file.", "subject": { "kind": "file", "text": "week 3.md" } }]));
+		assert_eq!(cards, [json!({ "id": id, "kind": "permission", "text": "Zed wants to read this file.", "subject": { "kind": "file", "text": "week 3.md" } })]);
 		assert!(answer_approval(&app, &chat, &id, true, None, None));
 		assert!(waiting.await.allow);
-		assert_eq!(lesson_work(&app, &chat).unwrap()["approvals"], json!([]));
+		assert!(lesson_work(&app, &chat).unwrap().approvals.is_empty());
 		assert_eq!(told(&mut events), [json!({ "chatId": chat, "asking": true }), json!({ "chatId": chat, "asking": false })], "the strip hears it wait and go");
 		drop(guard);
 	}
@@ -434,9 +460,9 @@ mod tests {
 		let desk = desk_listener(&app, &chat);
 		desk(&DeskEvent::OwnTool { name: "Read".to_owned(), input: json!({ "file_path": notes.to_string_lossy() }) });
 		desk(&DeskEvent::OwnTool { name: "Read".to_owned(), input: json!({ "file_path": root.join("gone.md").to_string_lossy() }) });
-		let steps = lesson_work(&app, &chat).unwrap()["steps"].clone();
-		assert_eq!((steps[0]["text"].as_str(), steps[0]["reads"]["kind"].as_str()), (Some("Reading notes.md"), Some("text")));
-		assert_eq!((steps[1]["text"].as_str(), &steps[1]["reads"]), (Some("Reading gone.md"), &Json::Null), "a file that is not there lays no page");
+		let steps = lesson_work_steps(&app, &chat);
+		assert_eq!((steps[0].text.as_str(), steps[0].reads.as_ref().and_then(|reads| reads["kind"].as_str())), ("Reading notes.md", Some("text")));
+		assert_eq!((steps[1].text.as_str(), &steps[1].reads), ("Reading gone.md", &None), "a file that is not there lays no page");
 		drop(guard);
 	}
 
@@ -450,21 +476,19 @@ mod tests {
 		let guard = begin_turn(&app, &chat, TurnCause::Message).unwrap();
 		job_activity(&app, &job, "reading pdf");
 		job_activity(&app, &job, "pdf_render: 4 @150dpi");
-		let steps = lesson_work(&app, &chat).unwrap()["steps"].clone();
-		assert_eq!(steps.items().len(), 1);
-		assert_eq!(steps[0]["text"], json!("Looking closely at page 4 of HW7.pdf"));
-		assert_eq!(steps[0]["reads"], json!({ "name": "HW7.pdf", "path": "/a/HW7.pdf", "kind": "pdf", "from": null, "to": null, "page": 4 }));
+		let steps = lesson_work_steps(&app, &chat);
+		assert_eq!(steps.len(), 1);
+		assert_eq!(steps[0].text, "Looking closely at page 4 of HW7.pdf");
+		assert_eq!(steps[0].reads, Some(json!({ "name": "HW7.pdf", "path": "/a/HW7.pdf", "kind": "pdf", "from": null, "to": null, "page": 4 })));
 		drop(guard);
 
-		// Once the main turn ends, the running PDF job still reports through lesson_work["jobs"] and notifies the window.
+		// Once the main turn ends, the running PDF job still reports through the lesson's jobs and notifies the window.
 		let mut events = app.events.subscribe();
 		app.stores.jobs.update_job(&job, &json!({ "activity": "pdf_render: 29 @150dpi" })).unwrap();
 		job_activity(&app, &job, "pdf_render: 29 @150dpi");
 		let idle = lesson_work(&app, &chat).unwrap();
-		assert_eq!(idle["live"], json!(false));
-		assert_eq!(idle["jobs"].items().len(), 1);
-		assert_eq!(idle["jobs"][0]["id"], json!(job));
-		assert_eq!(idle["jobs"][0]["line"], json!("Looking closely at page 29 of HW7.pdf"));
+		assert_eq!(idle.cause, None);
+		assert_eq!(idle.jobs, [RunningJob { id: job, line: "Looking closely at page 29 of HW7.pdf".to_owned() }]);
 		assert!(!told(&mut events).is_empty(), "idle pdf job activity still notifies the lesson");
 	}
 
@@ -483,35 +507,35 @@ mod tests {
 
 		let chat = app.stores.chats.create_chat("Pointers", Some("study"), Some(&space_id), None, &[]).unwrap()["id"].str_or_empty().to_owned();
 		let guard = begin_turn(&app, &chat, TurnCause::Message).unwrap();
-		assert_eq!(lesson_work(&app, &chat).unwrap()["readingFileId"], Json::Null);
+		assert_eq!(lesson_work(&app, &chat).unwrap().reading_file_id, None);
 
 		// 1. Space file read via godspeed `read` sets readingFileId; ToolExecutionEnd clears it.
 		let listen = listener(&app, &chat, Some(&space_id));
 		listen(&AgentEvent::ToolExecutionStart { tool_call_id: "c_read".to_owned(), tool_name: "read".to_owned(), args: json!({ "path": md_path }) });
-		assert_eq!(lesson_work(&app, &chat).unwrap()["readingFileId"], json!(md_id));
+		assert_eq!(lesson_work(&app, &chat).unwrap().reading_file_id, Some(md_id.clone()));
 		listen(&AgentEvent::ToolExecutionEnd { tool_name: "read".to_owned(), is_error: false });
-		assert_eq!(lesson_work(&app, &chat).unwrap()["readingFileId"], Json::Null);
+		assert_eq!(lesson_work(&app, &chat).unwrap().reading_file_id, None);
 
 		// 2. Space file read via `read_passage` sets readingFileId; first text delta clears it.
 		listen(&AgentEvent::ToolExecutionStart { tool_call_id: "c_pass".to_owned(), tool_name: "read_passage".to_owned(), args: json!({ "file_id": pdf_id, "range": "p. 2" }) });
-		assert_eq!(lesson_work(&app, &chat).unwrap()["readingFileId"], json!(pdf_id));
+		assert_eq!(lesson_work(&app, &chat).unwrap().reading_file_id, Some(pdf_id.clone()));
 		listen(&AgentEvent::MessageUpdate(json!({ "role": "assistant", "content": [{ "type": "text", "text": "Look at page 2." }] })));
-		assert_eq!(lesson_work(&app, &chat).unwrap()["readingFileId"], Json::Null);
+		assert_eq!(lesson_work(&app, &chat).unwrap().reading_file_id, None);
 
 		// 3. Agent's own Read on a space file sets readingFileId; set_writing(true) clears it.
 		let desk = desk_listener(&app, &chat);
 		desk(&DeskEvent::OwnTool { name: "Read".to_owned(), input: json!({ "file_path": md_path }) });
-		assert_eq!(lesson_work(&app, &chat).unwrap()["readingFileId"], json!(md_id));
+		assert_eq!(lesson_work(&app, &chat).unwrap().reading_file_id, Some(md_id.clone()));
 		set_writing(&app, &chat, true);
-		assert_eq!(lesson_work(&app, &chat).unwrap()["readingFileId"], Json::Null);
+		assert_eq!(lesson_work(&app, &chat).unwrap().reading_file_id, None);
 
 		// 4. PDF job progress on a space PDF sets readingFileId; turn end clears it.
 		let init = gs_store::jobs::CreateJobInit { kind: "pdf", chat_id: &chat, tool_call_id: "c_pdf", activity: None, input: Some(json!({ "path": pdf_path, "question": "q" })) };
 		let job = app.stores.jobs.create_job(&init).unwrap()["id"].str_or_empty().to_owned();
 		job_activity(&app, &job, "pdf_render: 2 @150dpi");
-		assert_eq!(lesson_work(&app, &chat).unwrap()["readingFileId"], json!(pdf_id));
+		assert_eq!(lesson_work(&app, &chat).unwrap().reading_file_id, Some(pdf_id.clone()));
 		drop(guard);
-		assert_eq!(lesson_work(&app, &chat).unwrap()["readingFileId"], Json::Null);
+		assert_eq!(lesson_work(&app, &chat).unwrap().reading_file_id, None);
 	}
 
 	#[test]

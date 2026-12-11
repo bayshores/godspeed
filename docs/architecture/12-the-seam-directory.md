@@ -11,7 +11,7 @@ Each seam is the one place a future change should touch.
 | Extraction trigger | `services::turns::turn_service` (`trigger_extraction`) | when Library runs |
 | The agent's tools | `services::talk::tools` (the Ask page's chat), `engine::turn::tool_host` (a lesson's) | which of godspeed's tools each session gets |
 | Teacher's graph access | `agent::tools::graph` (`search_graph`), filled in by `services::turns::lesson_setup` | what teacher can read of graph |
-| Steer delivery | `services::jobs` (`deliver_job_result`, `set_turn_runner`, `set_job_respawn`) | how background results re-enter lessons |
+| Steer delivery | `services::jobs` (`deliver_job_result`; wake turns go through `handle_chat_input`) | how background results re-enter lessons |
 | Push events | `Events` and `EventKind` in `crates/base`, `bridge::on_event` in `crates/app/src/bridge.rs` | change notification, end to end |
 | Agent construction | `AgentBuildOptions` in `agent::teacher::teacher_agent` | scripted engines and tool registries in tests |
 | Sub-agent checks | `agent::subagents::headless` (`get_headless`) | demo and SVG checks through the app's hidden web view (`crates/app/src/browser/headless_probe.rs`), or none |

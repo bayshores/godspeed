@@ -22,6 +22,7 @@ use super::pump::{GRACE_MS, POLL_MS};
 use super::wake::{held_by, queue_steer, steer_id};
 use super::*;
 use crate::App;
+use crate::turns::TurnStartOutcome;
 use crate::app::test_support::{scratch_dir, test_app};
 use crate::turns::active_turns::{StartingTurn, begin_turn, finish_turn_logged, is_turn_running};
 
@@ -97,24 +98,26 @@ fn delivery_status(app: &App, job_id: &str) -> String {
 	app.stores.jobs.get_job(job_id).unwrap()["delivery"]["status"].str_or_empty().to_owned()
 }
 
-/// A turn runner that saves every steer into the record like the chat handler, and answers `status`.
-fn saving_runner(app: &Arc<App>, status: u16) -> Arc<Mutex<Vec<Json>>> {
+/// A wake turn that saves every steer into the record like the chat handler when it answers
+/// `Accepted`, and answers `outcome`. Gives each wake's steers.
+fn saving_runner(app: &Arc<App>, outcome: TurnStartOutcome) -> Arc<Mutex<Vec<Vec<Json>>>> {
 	let calls = Arc::new(Mutex::new(Vec::new()));
 	let seen = calls.clone();
 	let weak = Arc::downgrade(app);
-	set_turn_runner(
+	fake_wake_turns(
 		app,
-		Arc::new(move |chat_id, input| {
-			seen.lock().push(input.clone());
+		Arc::new(move |chat_id, steers| {
+			seen.lock().push(steers.clone());
 			let app = weak.upgrade().unwrap();
+			let outcome = outcome.clone();
 			Box::pin(async move {
-				if status == 200 {
+				if outcome == TurnStartOutcome::Accepted {
 					let mut messages = app.stores.chats.get_chat(&chat_id).unwrap()["messages"].as_arr().unwrap().clone();
-					messages.extend(input["steers"].as_arr().unwrap().iter().cloned());
+					messages.extend(steers);
 					write_chat(&app, &chat_id, messages.clone());
 					note_steers_durable(&app, &chat_id, &messages);
 				}
-				status
+				outcome
 			})
 		}),
 	);
@@ -212,7 +215,7 @@ async fn a_live_turn_takes_markers_without_a_wake() {
 	let app = test_app(&root);
 	write_chat(&app, CHAT, Vec::new());
 	finished_job(&app, "job_a");
-	let calls = saving_runner(&app, 200);
+	let calls = saving_runner(&app, TurnStartOutcome::Accepted);
 	let live = agent(&app);
 	let guard = begin_turn(&app, CHAT, TurnCause::Message).unwrap();
 	guard.attach_handle(handle_for(live.clone()), true);
@@ -231,15 +234,14 @@ async fn an_idle_chat_gets_one_wake_turn_carrying_every_marker() {
 	write_chat(&app, CHAT, Vec::new());
 	finished_job(&app, "job_a");
 	finished_job(&app, "job_b");
-	let calls = saving_runner(&app, 200);
+	let calls = saving_runner(&app, TurnStartOutcome::Accepted);
 	deliver_job_result(&app, steer_for(&app, "job_a"));
 	deliver_job_result(&app, steer_for(&app, "job_b"));
 	deliver_job_result(&app, steer_for(&app, "job_b"));
 	clock::sleep(GRACE_MS + 300).await;
 	let calls = calls.lock().clone();
 	assert_eq!(calls.len(), 1);
-	assert_eq!(calls[0]["type"], json!("steers"));
-	let ids: Vec<&str> = calls[0]["steers"].as_arr().unwrap().iter().map(steer_id).collect();
+	let ids: Vec<&str> = calls[0].iter().map(steer_id).collect();
 	assert_eq!(ids, ["steer_job_a", "steer_job_b"]);
 	assert!(queued(&app, None).is_empty());
 	assert_eq!((delivery_status(&app, "job_a"), delivery_status(&app, "job_b")), ("delivered".into(), "delivered".into()));
@@ -248,21 +250,21 @@ async fn an_idle_chat_gets_one_wake_turn_carrying_every_marker() {
 }
 
 #[tokio::test]
-async fn a_refused_wake_parks_and_a_failed_one_defers_job_markers_and_drops_handoffs() {
+async fn a_refused_wake_defers_job_markers_and_drops_handoffs() {
 	let root = scratch_dir("jobs");
 	let app = test_app(&root);
 	write_chat(&app, CHAT, Vec::new());
 	finished_job(&app, "job_a");
-	let calls = saving_runner(&app, 403);
+	let calls = saving_runner(&app, TurnStartOutcome::Refused("could not start".to_owned()));
 	deliver_job_result(&app, steer_for(&app, "job_a"));
 	clock::sleep(GRACE_MS + 300).await;
 	assert_eq!(calls.lock().len(), 1);
-	assert_eq!(queued(&app, None), [("steer_job_a".into(), false, false, false)]);
+	assert_eq!(queued(&app, None), [("steer_job_a".into(), false, true, false)]);
 
-	let calls = saving_runner(&app, 500);
 	deliver_job_result(&app, json!({ "id": "handoff_1", "role": "custom", "customType": "probe-handoff", "details": { "chatId": CHAT } }));
 	clock::sleep(GRACE_MS + 300).await;
-	assert_eq!(calls.lock().len(), 1);
+	assert_eq!(calls.lock().len(), 2, "the deferred job marker waits; the handoff wakes alone");
+	assert_eq!(calls.lock()[1].iter().map(steer_id).collect::<Vec<_>>(), ["handoff_1"]);
 	assert_eq!(queued(&app, None), [("steer_job_a".into(), false, true, false)]);
 	// A learner run frees the deferred marker and takes it.
 	let live = agent(&app);
@@ -280,14 +282,14 @@ async fn the_wake_turn_owns_its_cargo_until_settlement() {
 	let seen = wake_agent.clone();
 	let weak = Arc::downgrade(&app);
 	// Like the handler: the wake's turn begins, prepares cargo ids, attaches its handle, and starts.
-	set_turn_runner(
+	fake_wake_turns(
 		&app,
-		Arc::new(move |chat_id, input| {
+		Arc::new(move |chat_id, steers| {
 			let app = weak.upgrade().unwrap();
-			let ids = input["steers"].as_arr().unwrap().iter().map(|s| steer_id(s).to_owned()).collect();
+			let ids = steers.iter().map(|s| steer_id(s).to_owned()).collect();
 			let guard = start_live(&app, &chat_id, &seen, false, Some(&ids));
 			guard.mark_started();
-			Box::pin(async { 200 })
+			Box::pin(async { TurnStartOutcome::Accepted })
 		}),
 	);
 	deliver_job_result(&app, steer_for(&app, "job_a"));
@@ -346,7 +348,7 @@ async fn recovery_reruns_orphans_at_most_every_30_seconds() {
 	app.jobs.aborts.register_job_abort("job_live", gs_engine::turn::abort::Abort::new());
 	let respawned = Arc::new(Mutex::new(Vec::new()));
 	let seen = respawned.clone();
-	set_job_respawn(&app, Arc::new(move |id| seen.lock().push(id)));
+	fake_respawn(&app, Arc::new(move |id| seen.lock().push(id)));
 	list_all_jobs(&app);
 	assert_eq!(*respawned.lock(), ["job_orphan"]);
 	assert_eq!(app.stores.jobs.get_job("job_orphan").unwrap()["activity"], json!("recovering: re-running"));
@@ -381,7 +383,7 @@ async fn a_marker_of_no_job_whose_wake_turn_does_not_start_is_dropped_and_the_ch
 	let root = scratch_dir("jobs");
 	let app = test_app(&root);
 	write_chat(&app, CHAT, vec![]);
-	let calls = saving_runner(&app, 500);
+	let calls = saving_runner(&app, TurnStartOutcome::Refused("could not start".to_owned()));
 	let mut events = app.events.subscribe();
 	let test = ProblemTest { file: "add.py".to_owned(), command: "python3 test_add.py".to_owned() };
 	let passed = TestRun { end: TestEnd::Passed, ms: 10, output: String::new() };
@@ -399,7 +401,7 @@ async fn a_demo_made_while_a_side_question_holds_the_question_shows_at_once_with
 	let app = test_app(&root);
 	write_chat(&app, CHAT, side_question_record());
 	finished_demo(&app, "job_d");
-	let calls = saving_runner(&app, 200);
+	let calls = saving_runner(&app, TurnStartOutcome::Accepted);
 	let mut events = app.events.subscribe();
 	deliver_job_result(&app, steer_for(&app, "job_d"));
 	clock::sleep(POLL_MS).await;
@@ -423,7 +425,7 @@ async fn a_demo_waits_for_a_running_side_turn_and_then_shows_with_no_turn() {
 	let app = test_app(&root);
 	write_chat(&app, CHAT, side_question_record());
 	finished_demo(&app, "job_d");
-	let calls = saving_runner(&app, 200);
+	let calls = saving_runner(&app, TurnStartOutcome::Accepted);
 	let guard = begin_turn(&app, CHAT, TurnCause::Message).unwrap();
 	deliver_job_result(&app, steer_for(&app, "job_d"));
 	clock::sleep(POLL_MS + 100).await;
@@ -444,7 +446,7 @@ async fn a_question_open_with_no_side_question_still_holds_a_demo_for_the_answer
 	] });
 	write_chat(&app, CHAT, vec![both, side_question_record().remove(3)]);
 	finished_demo(&app, "job_d");
-	let calls = saving_runner(&app, 200);
+	let calls = saving_runner(&app, TurnStartOutcome::Accepted);
 	deliver_job_result(&app, steer_for(&app, "job_d"));
 	clock::sleep(GRACE_MS + 300).await;
 	assert_eq!(ids_on_disk(&app).len(), 2, "the answer must follow its call");
@@ -460,12 +462,12 @@ async fn a_demo_made_with_no_question_open_rides_one_wake_turn_as_before() {
 	record.push(json!({ "id": "msg_ans", "role": "toolResult", "toolCallId": "q1", "toolName": "quiz", "isError": false }));
 	write_chat(&app, CHAT, record);
 	finished_demo(&app, "job_d");
-	let calls = saving_runner(&app, 200);
+	let calls = saving_runner(&app, TurnStartOutcome::Accepted);
 	deliver_job_result(&app, steer_for(&app, "job_d"));
 	clock::sleep(GRACE_MS + 300).await;
 	let calls = calls.lock().clone();
 	assert_eq!(calls.len(), 1);
-	assert_eq!(calls[0]["steers"].as_arr().unwrap().iter().map(steer_id).collect::<Vec<_>>(), ["steer_job_d"]);
+	assert_eq!(calls[0].iter().map(steer_id).collect::<Vec<_>>(), ["steer_job_d"]);
 	assert_eq!(delivery_status(&app, "job_d"), "delivered");
 }
 
@@ -476,7 +478,7 @@ async fn a_demo_shows_at_once_and_a_research_brief_wakes_while_question_is_side_
 	write_chat(&app, CHAT, side_question_record());
 	write_job(&app, "job_d", json!({ "kind": "demo", "status": "done", "activity": "finished", "result": { "title": "Slider", "html": "<p>x</p>", "notes": "n" }, "delivery": { "kind": "result", "status": "pending" } }));
 	finished_job(&app, "job_r");
-	let calls = saving_runner(&app, 200);
+	let calls = saving_runner(&app, TurnStartOutcome::Accepted);
 	deliver_job_result(&app, steer_for(&app, "job_r"));
 	deliver_job_result(&app, steer_for(&app, "job_d"));
 	clock::sleep(GRACE_MS + POLL_MS + 250).await;
@@ -525,15 +527,6 @@ async fn a_finished_pdf_brief_delivers_as_a_side_turn_and_keeps_the_open_quiz() 
 		"delivery": { "kind": "result", "status": "pending" },
 	}));
 
-	let runner_app = app.clone();
-	set_turn_runner(&app, Arc::new(move |chat_id, body| {
-		let app = runner_app.clone();
-		Box::pin(async move {
-			let steers = body["steers"].as_arr().cloned().unwrap_or_default();
-			handle_chat_input(&app, &chat_id, TurnInput::Steers(steers)).await.status
-		})
-	}));
-
 	deliver_job_result(&app, steer_for(&app, "job_pdf"));
 	for _ in 0..100 {
 		if delivery_status(&app, "job_pdf") == "delivered" && !is_turn_running(&app, CHAT) {
@@ -558,7 +551,7 @@ async fn a_finished_pdf_brief_delivers_as_a_side_turn_and_keeps_the_open_quiz() 
 		"delivery": { "kind": "result", "status": "pending" },
 	}));
 	let reply = handle_chat_input(&app, CHAT, TurnInput::Chat(ChatInput::Side { text: "verdict?".to_owned(), attachments: None })).await;
-	assert!(reply.ok(), "{}", reply.text());
+	assert_eq!(reply, TurnStartOutcome::Accepted);
 	for _ in 0..100 {
 		if !is_turn_running(&app, CHAT) {
 			break;
@@ -600,7 +593,7 @@ async fn hand_off_skips_unregistered_or_replaced_agent_so_briefs_never_orphan() 
 	drop(newer_guard);
 
 	// Because the brief was never handed to the dead agent, the idle wake delivers it cleanly.
-	let calls = saving_runner(&app, 200);
+	let calls = saving_runner(&app, TurnStartOutcome::Accepted);
 	deliver_job_result(&app, steer_for(&app, "job_a"));
 	clock::sleep(GRACE_MS + 300).await;
 	assert_eq!(calls.lock().len(), 1);

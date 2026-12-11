@@ -104,12 +104,12 @@ pub(crate) fn passage_range(app: &App, file_id: &str, n: &str) -> Option<String>
 /// One page of a cited space PDF as a PNG, or the piece of it `piece` asks for; `page` is the
 /// address's text, read like `Number`.
 pub async fn cited_page(app: &App, file_id: &str, page: &str, piece: PieceQuery<'_>) -> Result<Arc<Vec<u8>>, ReadingError> {
-	let Some(page) = parse_page(page) else { return Err(ReadingError::Refused(400, "page must be a whole number from 1")) };
+	let Some(page) = parse_page(page) else { return Err(ReadingError::Refused("page must be a whole number from 1")) };
 	let view = piece.view()?;
 	let records = app.stores.spaces.list_space_records();
 	let on_disk = find_file(&records, file_id).filter(|(_, file)| is_pdf(Path::new(name_of(file)))).and_then(|(record, file)| space_file_path(app, record, file));
-	let Some(on_disk) = on_disk else { return Err(ReadingError::Refused(404, "No PDF for that file")) };
-	let meta = tokio::fs::metadata(&on_disk).await.ok().filter(std::fs::Metadata::is_file).ok_or(ReadingError::Refused(404, "No PDF for that file"))?;
+	let Some(on_disk) = on_disk else { return Err(ReadingError::Refused("No PDF for that file")) };
+	let meta = tokio::fs::metadata(&on_disk).await.ok().filter(std::fs::Metadata::is_file).ok_or(ReadingError::Refused("No PDF for that file"))?;
 	let (path, modified) = (Path::new(&on_disk), fsx::modified_ms(&meta));
 	match view {
 		Some(view) => render_pdf_piece(app, path, modified, page, &view).await,
@@ -281,10 +281,10 @@ mod tests {
 			let app = app.clone();
 			async move { cited_page(&app, file_id, n, PieceQuery::default()).await.map(|_| ()) }
 		};
-		assert_eq!(page(SLIDES, "0").await, Err(ReadingError::Refused(400, "page must be a whole number from 1")));
-		assert_eq!(page(SLIDES, "1.5").await, Err(ReadingError::Refused(400, "page must be a whole number from 1")));
-		assert_eq!(page(NOTES, "1").await, Err(ReadingError::Refused(404, "No PDF for that file")));
-		assert_eq!(page(GONE, "1").await, Err(ReadingError::Refused(404, "No PDF for that file")));
+		assert_eq!(page(SLIDES, "0").await, Err(ReadingError::Refused("page must be a whole number from 1")));
+		assert_eq!(page(SLIDES, "1.5").await, Err(ReadingError::Refused("page must be a whole number from 1")));
+		assert_eq!(page(NOTES, "1").await, Err(ReadingError::Refused("No PDF for that file")));
+		assert_eq!(page(GONE, "1").await, Err(ReadingError::Refused("No PDF for that file")));
 	}
 
 	#[tokio::test]
@@ -311,7 +311,7 @@ mod tests {
 		let themed = ask(Some("0.1,0.1,0.6,0.3"), Some("700"), Some("e6e4dc")).await.unwrap();
 		assert!(!Arc::ptr_eq(&piece, &themed), "another ink is another picture");
 		assert_eq!(size(&ask(None, Some("960"), None).await.unwrap()).0, 960, "no crop: the whole page at the width asked");
-		assert_eq!(ask(Some("0.6,0.1,0.1,0.3"), None, None).await.map(|_| ()), Err(ReadingError::Refused(400, "crop must be left,top,right,bottom, each from 0 to 1, with left before right and top before bottom")));
-		assert_eq!(ask(None, Some("x"), None).await.map(|_| ()), Err(ReadingError::Refused(400, "w must be a whole number of pixels")));
+		assert_eq!(ask(Some("0.6,0.1,0.1,0.3"), None, None).await.map(|_| ()), Err(ReadingError::Refused("crop must be left,top,right,bottom, each from 0 to 1, with left before right and top before bottom")));
+		assert_eq!(ask(None, Some("x"), None).await.map(|_| ()), Err(ReadingError::Refused("w must be a whole number of pixels")));
 	}
 }

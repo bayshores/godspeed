@@ -5,6 +5,7 @@
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, px, size};
 use gs_base::clock;
+use gs_services::vault::{VaultFolder, VaultHealth, VaultStatus};
 
 use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, reach, rules, screens_first_run, screens_settings_agent, settle, tab_order, views};
 use crate::frame::Frame;
@@ -16,9 +17,7 @@ use crate::look::ActiveLook as _;
 use crate::pages::Place;
 use crate::pages::settings::SettingsSection;
 use crate::records::settings_agent::{AgentHealthView, AgentLoginState};
-use crate::records::settings_page::{
-	AppearanceSettingsRecord, GeneralSettingsRecord, SettingsSnapshot, VaultFolderRecord, VaultState, VaultStatusRecord,
-};
+use crate::records::settings_page::{AppearanceSettingsRecord, GeneralSettingsRecord, SettingsSnapshot};
 use crate::updater::{UpdateSnapshot, UpdateStatus};
 use crate::view_state::TEXT_SIZES;
 
@@ -33,8 +32,8 @@ pub(super) fn sample_settings() -> SettingsSnapshot {
 			teacher_name: "Quigley".into(),
 		},
 		appearance: AppearanceSettingsRecord::default(),
-		vault: Some(VaultStatusRecord {
-			folder: Some(VaultFolderRecord {
+		vault: Some(VaultStatus {
+			folder: Some(VaultFolder {
 				path: "/Users/learner/Notes".into(),
 				name: "Study Vault".into(),
 				short: "~/Notes".into(),
@@ -42,7 +41,7 @@ pub(super) fn sample_settings() -> SettingsSnapshot {
 			}),
 			words: "teacher".into(),
 			obsidian: true,
-			vaults: vec![VaultFolderRecord {
+			vaults: vec![VaultFolder {
 				path: "/Users/learner/Notes".into(),
 				name: "Study Vault".into(),
 				short: "~/Notes".into(),
@@ -50,7 +49,7 @@ pub(super) fn sample_settings() -> SettingsSnapshot {
 			}],
 			notes: 12,
 			capped: false,
-			state: VaultState::Ok,
+			state: VaultHealth::Ok,
 			message: None,
 			waiting: None,
 		}),

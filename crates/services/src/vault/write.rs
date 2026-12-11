@@ -603,11 +603,10 @@ mod tests {
 		std::fs::set_permissions(&fx.vault, std::fs::Permissions::from_mode(0o555)).unwrap();
 		let answer = write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "Halve it." }))).unwrap();
 		assert_eq!(answer["status"].as_str(), Some("waiting"));
-		let status = super::super::vault_status(&fx.app).unwrap();
-		assert_eq!((status["waiting"]["names"][0].as_str(), status["waiting"]["why"].as_str()), (Some("Binary search"), Some("The folder is read-only.")));
+		let waiting = super::super::vault_status(&fx.app).unwrap().waiting.unwrap();
+		assert_eq!((waiting.names[0].as_str(), waiting.why.as_str()), ("Binary search", "The folder is read-only."));
 		std::fs::set_permissions(&fx.vault, std::fs::Permissions::from_mode(0o755)).unwrap();
-		let status = super::super::retry_vault(&fx.app).unwrap();
-		assert!(status["waiting"].is_null());
+		assert_eq!(super::super::retry_vault(&fx.app).unwrap().waiting, None);
 		assert!(fx.read("CSE 21/Binary search.md").contains("Halve it."));
 	}
 

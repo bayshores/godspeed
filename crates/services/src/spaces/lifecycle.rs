@@ -50,7 +50,7 @@ async fn run_delete_space(app: &Arc<App>, id: &str) -> SpaceOutcome<Vec<String>>
 	let Some(record) = app.stores.spaces.get_space(id) else { return no_space() };
 	for lesson in app.stores.chats.list_space_chats(id) {
 		if let Some(blocker) = quiesce_chat_for_rewrite(app, lesson["id"].str_or_empty()).await {
-			return fail(blocker.status, blocker.code, format!("{}: {}", lesson["title"].str_or_empty(), blocker.error));
+			return fail(blocker.code, format!("{}: {}", lesson["title"].str_or_empty(), blocker.error));
 		}
 	}
 	// The space's file imports: abort and wait them out. Aborted again on every pass, since the
@@ -62,7 +62,7 @@ async fn run_delete_space(app: &Arc<App>, id: &str) -> SpaceOutcome<Vec<String>>
 			abort_extraction(app, sid);
 		}
 		if clock::now_ms() > deadline {
-			return fail(503, "extraction_winding_down", "The space's file imports are still stopping. Try again in a moment.");
+			return fail("extraction_winding_down", "The space's file imports are still stopping. Try again in a moment.");
 		}
 		clock::sleep(50).await;
 	}
@@ -82,7 +82,7 @@ async fn run_delete_space(app: &Arc<App>, id: &str) -> SpaceOutcome<Vec<String>>
 		for lesson in &current {
 			let lesson_id = lesson["id"].str_or_empty();
 			if let Some(busy) = rewrite_blocker(app, lesson_id) {
-				return fail(busy.status, busy.code, format!("{}: {}", lesson["title"].str_or_empty(), busy.error));
+				return fail(busy.code, format!("{}: {}", lesson["title"].str_or_empty(), busy.error));
 			}
 		}
 		app.spaces.cancelled.lock().insert(id.to_owned());
@@ -124,17 +124,17 @@ pub async fn move_chat_to_space(app: &Arc<App>, chat_id: &str, target: Option<&s
 
 async fn run_move(app: &Arc<App>, chat_id: &str, target: Option<&str>) -> SpaceOutcome<Option<String>> {
 	if chat_id == TALK_CHAT_ID {
-		return fail(400, "talk_kept", "The archived Talk chat cannot be moved");
+		return fail("talk_kept", "The archived Talk chat cannot be moved");
 	}
-	let Some(record) = app.stores.chats.get_chat(chat_id) else { return fail(404, "not_found", "No such lesson") };
+	let Some(record) = app.stores.chats.get_chat(chat_id) else { return fail("not_found", "No such lesson") };
 	if target.is_some_and(|id| app.stores.spaces.get_space(id).is_none()) {
-		return fail(404, "space_not_found", "No such space");
+		return fail("space_not_found", "No such space");
 	}
 	if space_of(&record) == target {
 		return Ok(target.map(str::to_owned));
 	}
 	if let Some(blocker) = quiesce_chat_for_rewrite(app, chat_id).await {
-		return fail(blocker.status, blocker.code, blocker.error);
+		return fail(blocker.code, blocker.error);
 	}
 	// Space, then lesson, as the lock order asks. The target's lock keeps its delete from running
 	// until the lesson is in it (the delete then sees it); the lesson's lock keeps a turn from
@@ -145,14 +145,14 @@ async fn run_move(app: &Arc<App>, chat_id: &str, target: Option<&str>) -> SpaceO
 	let target_space = match target {
 		Some(id) => match app.stores.spaces.get_space(id) {
 			Some(cls) => Some(cls),
-			None => return fail(404, "space_not_found", "No such space"),
+			None => return fail("space_not_found", "No such space"),
 		},
 		None => None,
 	};
 	if let Some(blocker) = rewrite_blocker(app, chat_id) {
-		return fail(blocker.status, blocker.code, blocker.error);
+		return fail(blocker.code, blocker.error);
 	}
-	let Some(record) = app.stores.chats.get_chat(chat_id) else { return fail(404, "not_found", "No such lesson") };
+	let Some(record) = app.stores.chats.get_chat(chat_id) else { return fail("not_found", "No such lesson") };
 	let from = space_of(&record);
 	if from == target {
 		return Ok(target.map(str::to_owned));

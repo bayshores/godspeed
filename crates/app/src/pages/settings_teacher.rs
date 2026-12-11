@@ -132,10 +132,10 @@ impl SettingsTeacherPage {
 		self.error = None;
 		cx.notify();
 		let Some(app) = self.app.clone() else { return };
-		self._action = Some(bridge::run(
+		self._action = Some(bridge::read(
 			cx,
 			"save own tools setting",
-			async move { save_agent_patch(app, json!({ "useOwnTools": on })).await },
+			move || save_agent_patch(&app, &json!({ "useOwnTools": on })),
 			move |this, res, cx| {
 				if let Ok(Err(err)) | Err(err) = res {
 					this.use_own_tools = prev;
@@ -182,10 +182,10 @@ impl SettingsTeacherPage {
 		self.error = None;
 		cx.notify();
 		let window_handle = window.window_handle();
-		self._action = Some(bridge::run(
+		self._action = Some(bridge::read(
 			cx,
 			"save teacher name",
-			async move { save_teacher_name(app, next).await },
+			move || save_teacher_name(&app, next.as_deref()),
 			move |this, res, cx| {
 				this.busy = false;
 				match res {
@@ -232,10 +232,10 @@ impl SettingsTeacherPage {
 		self.busy = true;
 		self.error = None;
 		cx.notify();
-		self._action = Some(bridge::run(
+		self._action = Some(bridge::read(
 			cx,
 			"save start command",
-			async move { save_start_command(app, agent, command).await },
+			move || save_start_command(&app, agent, &command),
 			|this, res, cx| {
 				this.busy = false;
 				match res {
@@ -277,10 +277,10 @@ impl SettingsTeacherPage {
 		self.busy = true;
 		self.error = None;
 		cx.notify();
-		self._action = Some(bridge::run(
+		self._action = Some(bridge::read(
 			cx,
 			"change agent folder",
-			async move { change_agent_folder(app, folder).await },
+			move || change_agent_folder(&app, &folder),
 			|this, res, cx| {
 				this.busy = false;
 				match res {

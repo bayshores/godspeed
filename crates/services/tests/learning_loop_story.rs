@@ -30,7 +30,7 @@ use gs_services::spaces::source_id_for;
 use gs_services::turns::lesson_events::{KeepGoing, keep_going};
 use gs_services::turns::review::{ReviewReply, answer_review, next_review};
 use gs_services::turns::turn_work::lesson_work;
-use gs_services::turns::{answer_approval, every_turn_rules_for, handle_chat_input, is_turn_running};
+use gs_services::turns::{answer_approval, every_turn_rules_for, TurnStartOutcome, handle_chat_input, is_turn_running};
 use gs_store::graph::Ledger;
 
 const MINUTE_MS: i64 = 60_000;
@@ -68,14 +68,14 @@ impl Fixture {
 	async fn send(&self, chat_id: &str, input: ChatInput, teacher: Vec<FakeStep>) {
 		self.agent.push([vec![FakeStep::Approval { tool: "Bash".to_owned(), input: json!({ "command": "ls" }) }], teacher].concat());
 		let reply = handle_chat_input(&self.app, chat_id, TurnInput::Chat(input)).await;
-		assert_eq!(reply.status, 200, "{}", reply.text());
+		assert_eq!(reply, TurnStartOutcome::Accepted);
 	}
 
 	/// The teacher takes 2 minutes to answer, then its turn plays to its end. No turn it was sent
 	/// holds an empty input or one of the lesson's UI-only markers.
 	async fn writes(&self, chat_id: &str) {
 		let at_work = loop {
-			if let Some(id) = lesson_work(&self.app, chat_id).and_then(|w| w["approvals"][0]["id"].as_str().map(str::to_owned)) {
+			if let Some(id) = lesson_work(&self.app, chat_id).and_then(|w| w.approvals.first().and_then(|card| card["id"].as_str()).map(str::to_owned)) {
 				break id;
 			}
 			clock::sleep(5).await;

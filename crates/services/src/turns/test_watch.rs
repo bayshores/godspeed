@@ -452,7 +452,7 @@ mod tests {
 	use crate::app::agent_folder::set_folder_agent;
 	use crate::app::agents::use_runtime;
 	use crate::app::test_support::{scratch_dir, test_app};
-	use crate::turns::chat_handler::handle_chat_input;
+	use crate::turns::chat_handler::{TurnStartOutcome, handle_chat_input};
 	use crate::turns::folder_chats::create_folder_chat;
 	use gs_core::session::turn_cause::TurnCause;
 	use crate::turns::active_turns::{abort_turn, begin_turn};
@@ -623,11 +623,11 @@ mod tests {
 		let watch = start_test(&app, &chat_id).unwrap();
 		while next_run(&mut events, &chat_id).await.is_none() {}
 
-		assert!(handle_chat_input(&app, &chat_id, text("What does the test do?")).await.ok());
+		assert_eq!(handle_chat_input(&app, &chat_id, text("What does the test do?")).await, TurnStartOutcome::Accepted);
 		record_with(&app, &chat_id, "I read the test.").await;
 		assert!(test_is_watched(&app, &chat_id) && no_test_event(&mut events), "a tool that only reads leaves the watch");
 
-		assert!(handle_chat_input(&app, &chat_id, text("Is the test right?")).await.ok());
+		assert_eq!(handle_chat_input(&app, &chat_id, text("Is the test right?")).await, TurnStartOutcome::Accepted);
 		record_with(&app, &chat_id, "I changed the test.").await;
 		assert_eq!(teacher.sent().iter().filter(|sent| sent["type"].as_str() == Some("approval")).map(|sent| sent["allow"].clone()).collect::<Vec<_>>(), [json!(true)]);
 		assert_eq!(next_told(&mut events, &chat_id).await, TestRunEvent::Unwatched { problem_call_id: "p1".to_owned() }, "the terminals hear which problem's test waits");
@@ -643,14 +643,14 @@ mod tests {
 		let _again = start_test(&app, &chat_id).unwrap();
 		while next_run(&mut events, &chat_id).await.is_none() {}
 		let other = create_folder_chat(&app, "Other", None, &folder.to_string_lossy()).unwrap()["id"].as_str().unwrap().to_owned();
-		assert!(handle_chat_input(&app, &other, text("Run it.")).await.ok());
+		assert_eq!(handle_chat_input(&app, &other, text("Run it.")).await, TurnStartOutcome::Accepted);
 		record_with(&app, &other, "I ran a command.").await;
 		assert_eq!(next_told(&mut events, &chat_id).await, TestRunEvent::Unwatched { problem_call_id: "p1".to_owned() });
 		assert!(!test_is_watched(&app, &chat_id));
 
 		// Until the turn that started such a tool ends, no test starts in the folder: the tool may
 		// go on writing.
-		assert!(handle_chat_input(&app, &other, text("Write more tests.")).await.ok());
+		assert_eq!(handle_chat_input(&app, &other, text("Write more tests.")).await, TurnStartOutcome::Accepted);
 		let changing = |chat: &str| app.turns.tests.lock().changing.contains_key(chat);
 		for _ in 0..400 {
 			if changing(&other) {
@@ -814,11 +814,11 @@ mod tests {
 		while next_run(&mut events, &chat_id).await.is_none() {}
 
 		let text = |words: &str| TurnInput::Chat(ChatInput::Text { text: words.to_owned(), attachments: None, about: None });
-		assert!(handle_chat_input(&app, &chat_id, text("Why does it fail?")).await.ok());
+		assert_eq!(handle_chat_input(&app, &chat_id, text("Why does it fail?")).await, TurnStartOutcome::Accepted);
 		let asked = record_with(&app, &chat_id, "Look at line 1.").await;
 		let told = "[Test] The latest run of `grep -x 42 answer.txt` on answer.txt failed.";
 		assert!(asked.find(told).is_some_and(|note| note < asked.find("Why does it fail?").unwrap()), "the note rides ahead of the message: {asked}");
-		assert!(handle_chat_input(&app, &chat_id, text("Is that all?")).await.ok());
+		assert_eq!(handle_chat_input(&app, &chat_id, text("Is that all?")).await, TurnStartOutcome::Accepted);
 		assert_eq!(record_with(&app, &chat_id, "Yes.").await.matches(told).count(), 1, "a run is told once");
 	}
 

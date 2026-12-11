@@ -133,24 +133,19 @@ impl AgentSetupState {
 		let Some(app) = self.app.clone() else { return };
 		self.health_gen = self.health_gen.wrapping_add(1);
 		let token = self.health_gen;
-		self._health_read = Some(bridge::run(
-			cx,
-			"refresh agent health",
-			async move { read_agent_health(app).await },
-			move |this, res, cx| {
-				if this.health_gen != token {
-					return;
+		self._health_read = Some(bridge::read(cx, "refresh agent health", move || read_agent_health(&app), move |this, res, cx| {
+			if this.health_gen != token {
+				return;
+			}
+			match res {
+				Ok(view) => {
+					this.sync_update_from_health(&view);
+					this.health = Some(view);
 				}
-				match res {
-					Ok(Ok(view)) => {
-						this.sync_update_from_health(&view);
-						this.health = Some(view);
-					}
-					Ok(Err(err)) | Err(err) => eprintln!("[agent-card] couldn't refresh health: {err}"),
-				}
-				cx.notify();
-			},
-		));
+				Err(err) => eprintln!("[agent-card] couldn't refresh health: {err}"),
+			}
+			cx.notify();
+		}));
 	}
 
 	/// Current agent chosen for the folder, defaulting to Claude Code before reads land.
@@ -169,32 +164,21 @@ impl AgentSetupState {
 		let Some(app) = self.app.clone() else { return };
 		self.read_gen = self.read_gen.wrapping_add(1);
 		let token = self.read_gen;
-		self._read = Some(bridge::run(
-			cx,
-			"load agent setup",
-			async move {
-				let health = read_agent_health(app.clone()).await;
-				let folder = read_agent_folder(app).await;
-				(health, folder)
-			},
-			move |this, res, cx| {
-				if this.read_gen != token {
-					return;
+		self._read = Some(bridge::read(cx, "load agent setup", move || (read_agent_health(&app), read_agent_folder(&app)), move |this, res, cx| {
+			if this.read_gen != token {
+				return;
+			}
+			match res {
+				Ok((health, folder)) => {
+					this.sync_update_from_health(&health);
+					this.health = Some(health);
+					this.folder = Some(folder);
+					this.error = None;
 				}
-				match res {
-					Ok((Ok(health), Ok(folder))) => {
-						this.sync_update_from_health(&health);
-						this.health = Some(health);
-						this.folder = Some(folder);
-						this.error = None;
-					}
-					Ok((Err(err), _)) | Ok((_, Err(err))) | Err(err) => {
-						this.error = Some(err.into());
-					}
-				}
-				cx.notify();
-			},
-		));
+				Err(err) => this.error = Some(err.into()),
+			}
+			cx.notify();
+		}));
 	}
 
 	pub(crate) fn pick_agent(&mut self, agent: FolderAgent, cx: &mut Context<Self>) {
@@ -206,27 +190,18 @@ impl AgentSetupState {
 		self.error = None;
 		self.copied = false;
 		cx.notify();
-		self._action = Some(bridge::run(
-			cx,
-			"pick agent",
-			async move {
-				let folder = pick_folder_agent(app.clone(), agent).await?;
-				let health = read_agent_health(app).await?;
-				Ok::<_, String>((folder, health))
-			},
-			|this, res, cx| {
-				this.busy = false;
-				match res {
-					Ok(Ok((folder, health))) => {
-						this.folder = Some(folder);
-						this.sync_update_from_health(&health);
-						this.health = Some(health);
-					}
-					Ok(Err(err)) | Err(err) => this.error = Some(err.into()),
+		self._action = Some(bridge::read(cx, "pick agent", move || Ok::<_, String>((pick_folder_agent(&app, agent)?, read_agent_health(&app))), |this, res, cx| {
+			this.busy = false;
+			match res.and_then(|picked| picked) {
+				Ok((folder, health)) => {
+					this.folder = Some(folder);
+					this.sync_update_from_health(&health);
+					this.health = Some(health);
 				}
-				cx.notify();
-			},
-		));
+				Err(err) => this.error = Some(err.into()),
+			}
+			cx.notify();
+		}));
 	}
 
 	pub(crate) fn check_again(&mut self, cx: &mut Context<Self>) {
@@ -237,22 +212,17 @@ impl AgentSetupState {
 		self.busy = true;
 		self.error = None;
 		cx.notify();
-		self._action = Some(bridge::run(
-			cx,
-			"check agent health",
-			async move { trigger_health_check(app).await },
-			|this, res, cx| {
-				this.busy = false;
-				match res {
-					Ok(Ok(health)) => {
-						this.sync_update_from_health(&health);
-						this.health = Some(health);
-					}
-					Ok(Err(err)) | Err(err) => this.error = Some(err.into()),
+		self._action = Some(bridge::read(cx, "check agent health", move || trigger_health_check(&app), |this, res, cx| {
+			this.busy = false;
+			match res {
+				Ok(health) => {
+					this.sync_update_from_health(&health);
+					this.health = Some(health);
 				}
-				cx.notify();
-			},
-		));
+				Err(err) => this.error = Some(err.into()),
+			}
+			cx.notify();
+		}));
 	}
 
 	pub(crate) fn open_link(&mut self, url: &str, cx: &mut Context<Self>) {

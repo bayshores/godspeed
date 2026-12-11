@@ -19,6 +19,7 @@ use super::Read;
 use super::agent_models::{AgentModels, ModelsCache};
 use super::deadlines::Deadlines;
 use super::feed_read::{failed, no_space_progress, progress_read, read_sound_settings, space_progress, spaces_with_found};
+use super::files_ops::{NotesFolder, notes_folder};
 use super::progress::SpaceProgress;
 use super::spaces::Space;
 use super::ticks::Ticks;
@@ -563,7 +564,7 @@ impl Feed {
 		let since = cx.background_executor().now();
 		self.data.progress.entry(id.clone()).or_insert(Read::Waiting { since });
 		let key = id.clone();
-		let task = bridge::read(cx, "progress", move || space_progress(&app, &key), {
+		let task = bridge::read(cx, "progress", move || space_progress(&app, &key, &notes_folder(&app, "feed")), {
 			let id = id.clone();
 			move |feed, read, cx| {
 				if feed.space_seq.get(&id).copied() != Some(seq) {
@@ -613,11 +614,22 @@ impl Feed {
 		let batch = async move {
 			let no_space_app = app.clone();
 			let no_space_task = tasks::spawn_blocking("progress", move || no_space_progress(&no_space_app));
+			// One read of the notes folder serves every open space: it scans the folder.
+			let notes = if open.is_empty() {
+				NotesFolder::default()
+			} else {
+				let notes_app = app.clone();
+				tasks::spawn_blocking("progress", move || notes_folder(&notes_app, "feed")).await.unwrap_or_else(|err| {
+					eprintln!("[feed] couldn't read the notes folder: {err}");
+					NotesFolder::default()
+				})
+			};
 			let space_tasks = open.into_iter().map(|id| {
 				let app = app.clone();
 				let key = id.clone();
+				let notes = notes.clone();
 				async move {
-					let read = tasks::spawn_blocking("progress", move || space_progress(&app, &key)).await.map_err(|err| format!("[progress] {err}"));
+					let read = tasks::spawn_blocking("progress", move || space_progress(&app, &key, &notes)).await.map_err(|err| format!("[progress] {err}"));
 					(id, read)
 				}
 			});

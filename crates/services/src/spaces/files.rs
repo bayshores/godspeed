@@ -171,7 +171,7 @@ fn add_file(app: &Arc<App>, space_id: &str, name: &str, bytes: &[u8], kind: Opti
 		return no_space();
 	}
 	if let Some(problem) = copied_file_problem(name, bytes) {
-		return fail(400, "unsupported_type", problem);
+		return fail("unsupported_type", problem);
 	}
 	let clean = safe_name(name);
 	let id = new_file_id();
@@ -196,7 +196,7 @@ fn add_file(app: &Arc<App>, space_id: &str, name: &str, bytes: &[u8], kind: Opti
 		if let Err(err) = std::fs::remove_dir_all(dir.join(&id)) {
 			eprintln!("[spaces] could not remove unsaved copy {}: {err}", dir.join(&id).display());
 		}
-		return fail(500, "save_failed", "Could not save the file list.");
+		return fail("save_failed", "Could not save the file list.");
 	}
 	enqueue_file(app, space_id, &id);
 	Ok(file)
@@ -210,10 +210,10 @@ pub(crate) fn replace_copied_file(app: &Arc<App>, space_id: &str, file_id: &str,
 	let record = app.stores.spaces.get_space(space_id);
 	let file = record.as_ref().and_then(|r| file_in(r, file_id)).cloned();
 	let (Some(record), Some(file)) = (record, file.filter(|f| f["origin"].str_or_empty() == "copied")) else {
-		return fail(404, "not_found", "No such copied space file");
+		return fail("not_found", "No such copied space file");
 	};
 	if import_running(app, space_id, &file) {
-		return fail(409, "extraction_running", AGENT_FILE_READING_REFUSAL);
+		return fail("extraction_running", AGENT_FILE_READING_REFUSAL);
 	}
 	if let Some(abs) = space_file_path(app, &record, &file)
 		&& let Err(err) = fsx::write_atomic(Path::new(&abs), bytes, None)
@@ -228,13 +228,13 @@ pub(crate) fn replace_copied_file(app: &Arc<App>, space_id: &str, file_id: &str,
 /// The bytes of the file at an absolute path on this computer.
 fn read_at(abs_path: &str) -> SpaceOutcome<Vec<u8>> {
 	if !is_absolute(abs_path) {
-		return fail(400, "bad_path", "Give the file's full (absolute) path");
+		return fail("bad_path", "Give the file's full (absolute) path");
 	}
 	let Ok(meta) = std::fs::metadata(abs_path) else {
-		return fail(404, "file_not_found", format!("No file at {abs_path}"));
+		return fail("file_not_found", format!("No file at {abs_path}"));
 	};
 	if !meta.is_file() {
-		return fail(400, "not_a_file", format!("{abs_path} is not a file"));
+		return fail("not_a_file", format!("{abs_path} is not a file"));
 	}
 	std::fs::read(abs_path).map_err(|err| super::SpaceFailure::thrown(fsx::node_error_message(&err, "open", Path::new(abs_path))))
 }
@@ -271,7 +271,7 @@ fn node_basename(p: &str) -> String {
 /// godspeed never sorts it by itself again. Study to info removes its facts; info to study builds them.
 pub(crate) fn set_file_kind(app: &Arc<App>, space_id: &str, file_id: &str, kind: FileKind) -> SpaceOutcome<Json> {
 	let Some(file) = app.stores.spaces.get_space(space_id).and_then(|r| file_in(&r, file_id).cloned()) else {
-		return fail(404, "not_found", "No such space file");
+		return fail("not_found", "No such space file");
 	};
 	let chosen = [("kindChosen", Some(Json::from(true))), ("sortedAsInfo", None)];
 	if FileKind::of(&file) == Some(kind) {
@@ -294,7 +294,7 @@ pub(crate) fn set_file_kind(app: &Arc<App>, space_id: &str, file_id: &str, kind:
 /// Runs a failed (or any) file again.
 pub(crate) fn retry_file(app: &Arc<App>, space_id: &str, file_id: &str) -> SpaceOutcome<()> {
 	if app.stores.spaces.get_space(space_id).and_then(|r| file_in(&r, file_id).cloned()).is_none() {
-		return fail(404, "not_found", "No such space file");
+		return fail("not_found", "No such space file");
 	}
 	patch_file(app, space_id, file_id, &[("status", Some(FileStatus::Pending.into())), ("approvedForFacts", Some(true.into())), ("factsSkipped", None), ("contentFp", Some("".into())), ("error", None)]);
 	enqueue_file(app, space_id, file_id);
@@ -307,13 +307,13 @@ pub(crate) fn retry_file(app: &Arc<App>, space_id: &str, file_id: &str) -> Space
 fn remove_file(app: &Arc<App>, space_id: &str, file_id: &str) -> SpaceOutcome<()> {
 	let record = app.stores.spaces.get_space(space_id);
 	let Some((record, file)) = record.and_then(|r| file_in(&r, file_id).cloned().map(|f| (r, f))) else {
-		return fail(404, "not_found", "No such space file");
+		return fail("not_found", "No such space file");
 	};
 	if file["origin"].str_or_empty() == "linked" {
-		return fail(409, "linked_file", "This file is in your linked folder. Remove it from the folder (or switch it to space info) instead.");
+		return fail("linked_file", "This file is in your linked folder. Remove it from the folder (or switch it to space info) instead.");
 	}
 	if import_running(app, space_id, &file) {
-		return fail(409, "extraction_running", "This file is being turned into facts. Try again when it finishes.");
+		return fail("extraction_running", "This file is being turned into facts. Try again when it finishes.");
 	}
 	// The .tex first, so it is never left without its PDF and read on its own. Pairs are one to one.
 	if let Some(source) = record["files"].items().iter().find(|f| f["pdfId"].as_str() == Some(file_id)) {
@@ -383,11 +383,11 @@ mod tests {
 		// The delete holds the space while the add arrives.
 		let held = app.locks.lock(LockKey::Space(&id));
 		let (adding, space_id) = (app.clone(), id.clone());
-		let add = std::thread::spawn(move || add_copied_file(&adding, &space_id, "week1.md", b"# Week 1\n").map_err(|failure| failure.status));
+		let add = std::thread::spawn(move || add_copied_file(&adding, &space_id, "week1.md", b"# Week 1\n").map_err(|failure| failure.code));
 		std::thread::sleep(std::time::Duration::from_millis(100));
 		app.stores.spaces.delete_space(&id).unwrap();
 		drop(held);
-		assert_eq!(add.join().unwrap().map(drop), Err(404));
+		assert_eq!(add.join().unwrap().map(drop), Err("not_found".to_owned()));
 		assert!(!app.paths.spaces.join(&id).exists());
 	}
 
@@ -402,11 +402,11 @@ mod tests {
 		// The delete holds the space while the replace arrives.
 		let held = app.locks.lock(LockKey::Space(&id));
 		let (replacing, space_id) = (app.clone(), id.clone());
-		let replace = std::thread::spawn(move || replace_copied_file(&replacing, &space_id, "f_week1", b"# Week 1, again\n", FileKind::Study).map_err(|failure| failure.status));
+		let replace = std::thread::spawn(move || replace_copied_file(&replacing, &space_id, "f_week1", b"# Week 1, again\n", FileKind::Study).map_err(|failure| failure.code));
 		std::thread::sleep(std::time::Duration::from_millis(100));
 		app.stores.spaces.delete_space(&id).unwrap();
 		drop(held);
-		assert_eq!(replace.join().unwrap().map(drop), Err(404));
+		assert_eq!(replace.join().unwrap().map(drop), Err("not_found".to_owned()));
 		assert!(!app.paths.spaces.join(&id).exists());
 	}
 
@@ -420,7 +420,7 @@ mod tests {
 		app.stores.spaces.save_files(&id, vec![file("f_tex", "HW 3.tex"), file("f_pdf", "HW 3.pdf"), file("f_notes", "Notes.md")], &[]).unwrap();
 		let saved = mutate_files(&app, &id, |files| files, &[]).unwrap();
 		assert_eq!(saved["files"][0]["pdfId"].as_str(), Some("f_pdf"));
-		remove_file(&app, &id, "f_pdf").map_err(|failure| failure.status).unwrap();
+		remove_file(&app, &id, "f_pdf").unwrap();
 		let left = app.stores.spaces.get_space(&id).unwrap();
 		let names: Vec<&str> = left["files"].items().iter().map(|f| f["name"].str_or_empty()).collect();
 		assert_eq!(names, ["Notes.md"]);
@@ -450,7 +450,6 @@ mod tests {
 		let result = add_copied_file(&app, &id, "week1.md", b"# Week 1\n");
 		std::fs::set_permissions(&space_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
 		let failure = result.expect_err("a failed list save must fail the add");
-		assert_eq!(failure.status, 500);
 		assert_eq!(failure.code, "save_failed");
 		assert!(std::fs::read_dir(&files_dir).unwrap().next().is_none(), "the unsaved copy is removed");
 	}

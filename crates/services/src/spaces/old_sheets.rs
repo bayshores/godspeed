@@ -34,6 +34,7 @@ use super::files::{copied_entry, mutate_files, new_file_id};
 use super::pipeline::enqueue_file;
 use crate::App;
 use crate::app::patch_settings_section;
+use crate::outcome::Stop;
 
 /// The newest sheet record format an older godspeed wrote.
 const LAST_FORMAT: u32 = 4;
@@ -80,9 +81,10 @@ fn moved_already(app: &App) -> Result<bool, String> {
 
 fn mark_moved(app: &Arc<App>) -> Result<(), String> {
 	let fields = json!({ "sheetsMoved": true });
-	match patch_settings_section(app, "general", &fields)? {
-		(200, _) => Ok(()),
-		(_, answer) => Err(format!("settings refused {}: {}", stringify(&fields), answer["error"].str_or_empty())),
+	match patch_settings_section(app, "general", &fields) {
+		Ok(_) => Ok(()),
+		Err(Stop::Refuse(why)) => Err(format!("settings refused {}: {why}", stringify(&fields))),
+		Err(Stop::Throw(why)) => Err(why),
 	}
 }
 

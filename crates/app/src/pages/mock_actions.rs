@@ -14,7 +14,8 @@ use crate::frame::keep_later;
 use crate::kit::dialog::Open;
 use crate::view_state::MOCK_LANGUAGE_KEY;
 use gs_json::Json;
-use crate::records::mock::{RunOutcomeRecord, change_mock_now, delete_mock_now, run_mock_examples_now};
+use crate::records::deadlines_page::delete_mock_now;
+use crate::records::mock::{RunOutcomeRecord, change_mock_now, run_mock_examples_now};
 
 impl MockPage {
 	pub(super) fn save_current_answer(&mut self, set_submitted: Option<bool>, cx: &mut Context<Self>) {
@@ -28,7 +29,7 @@ impl MockPage {
 		let saved_id = question_id.clone();
 		let key_id = question_id.clone();
 		let action = MockAction::Answer { question_id, answer };
-		let task = bridge::run(cx, "save mock answer", change_mock_now(app, space_id, mock_id, action), move |this, result, cx| {
+		let task = bridge::read(cx, "save mock answer", move || change_mock_now(&app, &space_id, &mock_id, action), move |this, result, cx| {
 			if this.space_id != expected_space || this.mock_id != expected_mock {
 				return;
 			}
@@ -195,14 +196,14 @@ impl MockPage {
 		self.action_busy = true;
 		self.action_error = None;
 		cx.notify();
-		self._action = bridge::run(
+		self._action = bridge::read(
 			cx,
 			"pause mock",
-			async move {
+			move || {
 				for (question_id, answer) in pending {
-					change_mock_now(app.clone(), space_id.clone(), mock_id.clone(), MockAction::Answer { question_id, answer }).await?;
+					change_mock_now(&app, &space_id, &mock_id, MockAction::Answer { question_id, answer })?;
 				}
-				change_mock_now(app, space_id, mock_id, MockAction::Pause).await
+				change_mock_now(&app, &space_id, &mock_id, MockAction::Pause)
 			},
 			move |this, result, cx| {
 				if this.space_id != expected_space || this.mock_id != expected_mock {
@@ -268,14 +269,14 @@ impl MockPage {
 		}
 		self.action_error = None;
 		cx.notify();
-		self._action = bridge::run(
+		self._action = bridge::read(
 			cx,
 			"end mock",
-			async move {
+			move || {
 				let mut already_over = false;
 				for (question_id, answer) in pending {
 					let qid = question_id.clone();
-					if let Err(err) = change_mock_now(app.clone(), space_id.clone(), mock_id.clone(), MockAction::Answer { question_id, answer }).await {
+					if let Err(err) = change_mock_now(&app, &space_id, &mock_id, MockAction::Answer { question_id, answer }) {
 						if err.contains("Time is up.") {
 							already_over = true;
 							break;
@@ -286,7 +287,7 @@ impl MockPage {
 				if already_over {
 					return Ok(());
 				}
-				match change_mock_now(app, space_id, mock_id, MockAction::End).await {
+				match change_mock_now(&app, &space_id, &mock_id, MockAction::End) {
 					Ok(()) => Ok(()),
 					Err(why) if from_expiry && (why.contains("Time is up.") || why.contains("isn't running")) => Ok(()),
 					Err(why) => Err(why),
@@ -332,7 +333,7 @@ impl MockPage {
 		self.action_busy = true;
 		self.action_error = None;
 		cx.notify();
-		self._action = bridge::run(cx, "delete mock", delete_mock_now(app, space_id, mock_id), move |this, result, cx| {
+		self._action = bridge::read(cx, "delete mock", move || delete_mock_now(&app, &space_id, &mock_id), move |this, result, cx| {
 			if this.space_id != expected_space || this.mock_id != expected_mock {
 				return;
 			}
@@ -360,7 +361,7 @@ impl MockPage {
 		self.action_busy = true;
 		self.action_error = None;
 		cx.notify();
-		self._action = bridge::run(cx, "change mock", change_mock_now(app, space_id, mock_id, action), move |this, result, cx| {
+		self._action = bridge::read(cx, "change mock", move || change_mock_now(&app, &space_id, &mock_id, action), move |this, result, cx| {
 			if this.space_id != expected_space || this.mock_id != expected_mock {
 				return;
 			}

@@ -11,12 +11,12 @@ use gs_runtime::fake::FakeStep;
 use super::{Notes, all_sessions, chat_effort_view, chat_model_view, set_chat_effort, set_chat_model, workspace_fn_tools};
 use crate::app::agent_folder::{agent_folder, agent_folder_view, set_agent_efforts, set_agent_models};
 use crate::app::test_support::{scratch_dir, test_app};
-use crate::turns::chat_handler::handle_chat_input;
+use crate::turns::chat_handler::{TurnStartOutcome, handle_chat_input};
 use crate::turns::lessons::create_chat;
 use crate::turns::stand_in::{Lesson, bash, lesson, text, tool};
 use crate::turns::active_turns::{abort_turn, is_turn_running};
 use crate::turns::approvals::answer_approval;
-use crate::turns::turn_work::{lesson_work, teacher_work};
+use crate::turns::turn_work::{WorkStep, lesson_work, teacher_work};
 
 const A: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
 
@@ -189,7 +189,7 @@ async fn a_chat_runs_beside_a_lesson_turn() {
 	fx.say("Teach me sets").await;
 	let chat_id = create_chat(&fx.app, "Week", None).unwrap()["id"].str_or_empty().to_owned();
 	let sent = handle_chat_input(&fx.app, &chat_id, TurnInput::Chat(ChatInput::Text { text: "What is due?".to_owned(), attachments: None, about: None })).await;
-	assert!(sent.ok(), "{}", sent.text());
+	assert_eq!(sent, TurnStartOutcome::Accepted);
 	for _ in 0..500 {
 		if !is_turn_running(&fx.app, &chat_id) {
 			break;
@@ -210,8 +210,8 @@ async fn an_allowed_card_in_a_chat_lets_the_turn_go_on_on_the_desk() {
 	fx.say("What is in my folder?").await;
 	let id = fx.approval().await;
 	let work = lesson_work(&fx.app, &fx.chat_id).unwrap();
-	assert_eq!(work["cause"], json!("first"));
-	assert_eq!(work["approvals"][0]["subject"], json!({ "kind": "command", "text": "ls" }));
+	assert_eq!(work.cause, Some(gs_core::session::turn_cause::TurnCause::First));
+	assert_eq!(work.approvals[0]["subject"], json!({ "kind": "command", "text": "ls" }));
 	assert!(answer_approval(&fx.app, &fx.chat_id, &id, true, None, None));
 	fx.settled().await;
 	assert_eq!(fx.replies(), ["Your folder has two files."]);
@@ -236,8 +236,8 @@ async fn a_proposed_plan_waits_on_the_desk_and_returns_selected_items_or_alterna
 	fx.say("Update CSE 21").await;
 	let id = fx.approval().await;
 	let work = lesson_work(&fx.app, &fx.chat_id).unwrap();
-	assert_eq!(work["approvals"][0]["kind"], json!("plan"));
-	assert_eq!(work["approvals"][0]["title"], json!("Update CSE 21"));
+	assert_eq!(work.approvals[0]["kind"], json!("plan"));
+	assert_eq!(work.approvals[0]["title"], json!("Update CSE 21"));
 	assert!(answer_approval(&fx.app, &fx.chat_id, &id, true, None, Some(vec!["hw7".to_owned()])));
 	fx.settled().await;
 	assert_eq!(fx.replies(), ["Done with HW 7."]);
@@ -272,14 +272,14 @@ async fn a_chat_turn_is_the_teacher_s_round_for_follow_with_the_desk_s_steps_unt
 	let fx = chat("chat-round", vec![vec![tool("list_spaces", json!({})), web, bash(), text("Both spaces are up to date.")]]);
 	fx.say("Update my spaces").await;
 	let id = fx.approval().await;
-	let round = teacher_work(&fx.app);
-	assert_eq!((&round["live"], &round["chatId"]), (&json!(true), &json!(fx.chat_id)));
-	let words = |steps: &Json| steps.items().iter().map(|s| s["text"].str_or_empty().to_owned()).collect::<Vec<_>>();
-	assert_eq!(words(&round["steps"]), ["Looking at your spaces", "Searching the web for \u{201c}slope\u{201d}"]);
-	assert_eq!(words(&round["steps"]), words(&lesson_work(&fx.app, &fx.chat_id).unwrap()["steps"]), "the slip lists the desk's steps");
+	let round = teacher_work(&fx.app).expect("the turn is the teacher's round");
+	assert_eq!(round.chat_id, fx.chat_id);
+	let words = |steps: &[WorkStep]| steps.iter().map(|s| s.text.clone()).collect::<Vec<_>>();
+	assert_eq!(words(&round.steps), ["Looking at your spaces", "Searching the web for \u{201c}slope\u{201d}"]);
+	assert_eq!(words(&round.steps), words(&lesson_work(&fx.app, &fx.chat_id).unwrap().steps), "the slip lists the desk's steps");
 	assert!(answer_approval(&fx.app, &fx.chat_id, &id, true, None, None));
 	fx.settled().await;
-	assert_eq!(teacher_work(&fx.app)["live"], json!(false), "the round ends with the turn");
+	assert_eq!(teacher_work(&fx.app), None, "the round ends with the turn");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -316,7 +316,7 @@ async fn a_chat_from_the_terminal_goes_on_with_its_session() {
 	fsx::write_text_atomic(&session_file, &said.iter().map(gs_json::stringify).collect::<Vec<_>>().join("\n")).unwrap();
 
 	let sent = handle_chat_input(&fx.app, &old_id, TurnInput::Chat(ChatInput::Text { text: "Where were we?".to_owned(), attachments: None, about: None })).await;
-	assert!(sent.ok(), "{}", sent.text());
+	assert_eq!(sent, TurnStartOutcome::Accepted);
 	for _ in 0..500 {
 		if !is_turn_running(&fx.app, &old_id) {
 			break;

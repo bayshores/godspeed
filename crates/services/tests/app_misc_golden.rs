@@ -13,7 +13,8 @@ use gs_json::{Json, json, parse, stringify};
 use gs_services::App;
 use gs_services::app::agent_actions::{note_agent_action, recent_agent_actions, record_answer, record_deadline_change, record_folder_files};
 use gs_services::app::agent_rules::{agent_saved_rules, remove_rule, save_rule_by_agent};
-use gs_services::app::prompt_segments::{prompt_segments, save_prompt_segment};
+use gs_agent::teacher::prompt_segments::all_segment_paths;
+use gs_services::app::prompt_segments::prompt_segments;
 use gs_services::app::settings_body::parse_section;
 
 const SPACE: &str = "cls_golden01_00000001";
@@ -73,8 +74,8 @@ fn the_prompt_segment_list_matches_node() {
 		.map(|s| json!({ "path": s["path"], "shared": s["shared"], "sourceSha": sha256_hex(s["sourceText"].as_str().unwrap().as_bytes()) }))
 		.collect();
 	assert_eq!(stringify(&Json::Arr(segments)), stringify(&expected["segments"]));
-	let (_, refused) = save_prompt_segment(&app, "teacher/98-gone.md", &json!({ "text": "x" })).unwrap();
-	assert_eq!(stringify(&refused["supported"]), stringify(&expected["supported"]));
+	let supported: Vec<Json> = all_segment_paths().into_iter().map(Json::from).collect();
+	assert_eq!(stringify(&Json::Arr(supported)), stringify(&expected["supported"]));
 	let _ = std::fs::remove_dir_all(dir);
 }
 

@@ -426,8 +426,8 @@ impl LessonPage {
 		cx.notify();
 		let (Some(app), Some(chat_id)) = (self.app.clone(), self.chat_id.clone()) else { return };
 		let id = chat_id.clone();
-		bridge::set_chat_model(cx, app, chat_id, model, move |page, result, cx| {
-			if let Err(why) = result {
+		bridge::read(cx, "set-chat-model", move || gs_services::workspace::set_chat_model(&app, &chat_id, model.as_deref()), move |page, result, cx| {
+			if let Err(why) = result.and_then(|saved| saved) {
 				eprintln!("[lesson] set-chat-model failed: {why}");
 				page.feed.update(cx, |feed, cx| feed.sync_agent_models(cx));
 				if page.chat_id.as_ref() == Some(&id) {
@@ -448,8 +448,8 @@ impl LessonPage {
 		cx.notify();
 		let (Some(app), Some(chat_id)) = (self.app.clone(), self.chat_id.clone()) else { return };
 		let id = chat_id.clone();
-		bridge::set_chat_effort(cx, app, chat_id, effort, move |page, result, cx| {
-			if let Err(why) = result {
+		bridge::read(cx, "set-chat-effort", move || gs_services::workspace::set_chat_effort(&app, &chat_id, effort.as_deref()), move |page, result, cx| {
+			if let Err(why) = result.and_then(|saved| saved) {
 				eprintln!("[lesson] set-chat-effort failed: {why}");
 				page.feed.update(cx, |feed, cx| feed.sync_agent_models(cx));
 				if page.chat_id.as_ref() == Some(&id) {

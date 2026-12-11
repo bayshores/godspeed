@@ -334,12 +334,12 @@ impl LessonPage {
 		let Some(chat_id) = self.chat_id.clone() else { return };
 		self.ending_plan = true;
 		let expected = chat_id.clone();
-		bridge::end_chat_plan(cx, app, chat_id, move |page, result, cx| {
+		bridge::read(cx, "end-chat-plan", move || gs_services::turns::chats::end_chat_plan(&app, &chat_id), move |page, result, cx| {
 			page.ending_plan = false;
 			if page.chat_id.as_ref() != Some(&expected) {
 				return;
 			}
-			match result {
+			match result.and_then(|ended| ended) {
 				Ok(()) => page.reload_chat(expected, cx),
 				Err(why) => {
 					eprintln!("[lesson] couldn't end plan: {why}");

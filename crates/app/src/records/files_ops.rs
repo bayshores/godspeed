@@ -11,6 +11,7 @@ use gs_services::spaces::space_card::{space_file_folder, space_file_path};
 use gs_services::spaces::{
 	SpaceFailure, add_copied_file, create_tree_folder, link_folder, move_tree_entry, space_tree, trash_tree_entry, tree_file_preview, tree_pdf_page,
 };
+use gs_services::vault::vault_status;
 
 use super::files::{FilePreviewData, SpaceTreeData, parse_file_preview, parse_space_tree};
 
@@ -82,6 +83,24 @@ pub(crate) fn reveal_or_open_path(path: &str, reveal: bool) -> Result<(), String
 	if reveal { crate::os::open::show_in_folder(path) } else { crate::os::open::open_path(path) }
 }
 
+/// Where the notes folder is and whether Obsidian knows it, to open a note in.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct NotesFolder {
+	pub(crate) obsidian: bool,
+	pub(crate) root: Option<String>,
+}
+
+/// Reads the notes folder. One that cannot be read counts as none, and is logged as `who`'s.
+pub(crate) fn notes_folder(app: &gs_services::App, who: &str) -> NotesFolder {
+	match vault_status(app) {
+		Ok(status) => NotesFolder { obsidian: status.obsidian, root: status.folder.map(|folder| folder.path).filter(|path| !path.trim().is_empty()) },
+		Err(err) => {
+			eprintln!("[{who}] couldn't read the notes folder: {err}");
+			NotesFolder::default()
+		}
+	}
+}
+
 /// Resolves a vault note path against `vault_root`, returning `None` when a relative path has no
 /// vault root to join onto.
 pub(crate) fn resolve_vault_note_path(rel: &str, vault_root: Option<&str>) -> Option<SharedString> {
@@ -110,7 +129,7 @@ pub(crate) fn stop_text(err: Stop) -> String {
 
 fn reading_error_text(err: ReadingError) -> String {
 	match err {
-		ReadingError::Refused(_, msg) => msg.to_owned(),
+		ReadingError::Refused(msg) => msg.to_owned(),
 		ReadingError::Failed(msg) => msg,
 	}
 }

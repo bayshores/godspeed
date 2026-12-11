@@ -53,19 +53,19 @@ pub fn link_folder(app: &Arc<App>, space_id: &str, folder: &str) -> SpaceOutcome
 	let Some(record) = app.stores.spaces.get_space(space_id) else { return no_space() };
 	// The scan skips closed spaces, so a link here would add nothing.
 	if record["closed"].truthy() {
-		return fail(409, "closed", "This space is closed. Reopen it first, then link the folder.");
+		return fail("closed", "This space is closed. Reopen it first, then link the folder.");
 	}
 	if !is_absolute(folder) {
-		return fail(400, "bad_path", "Give the folder's full (absolute) path");
+		return fail("bad_path", "Give the folder's full (absolute) path");
 	}
 	if let Some(problem) = crate::app::agent_folder::shortcut_path_problem(app, folder) {
-		return fail(400, "shortcuts_folder", problem);
+		return fail("shortcuts_folder", problem);
 	}
 	match std::fs::metadata(folder) {
-		Ok(meta) if !meta.is_dir() => return fail(400, "not_a_folder", format!("{folder} is not a folder")),
+		Ok(meta) if !meta.is_dir() => return fail("not_a_folder", format!("{folder} is not a folder")),
 		Ok(_) => {}
-		Err(err) if not_responding(&err) => return fail(503, "folder_not_responding", FOLDER_NOT_RESPONDING),
-		Err(_) => return fail(404, "folder_not_found", format!("No folder at {folder}")),
+		Err(err) if not_responding(&err) => return fail("folder_not_responding", FOLDER_NOT_RESPONDING),
+		Err(_) => return fail("folder_not_found", format!("No folder at {folder}")),
 	}
 	// Linking another folder keeps the old folder's file entries: the scan drops the ones the new
 	// folder lacks, and a file at the same path with the same contents keeps its facts.
@@ -80,11 +80,11 @@ pub fn link_folder(app: &Arc<App>, space_id: &str, folder: &str) -> SpaceOutcome
 pub(crate) fn unlink_folder(app: &Arc<App>, space_id: &str) -> SpaceOutcome<Json> {
 	let Some(record) = app.stores.spaces.get_space(space_id) else { return no_space() };
 	if !record["linkedFolder"].truthy() {
-		return fail(400, "no_folder", "This space has no linked folder");
+		return fail("no_folder", "This space has no linked folder");
 	}
 	let linked: Vec<Json> = record["files"].items().iter().filter(|f| f["origin"].str_or_empty() == "linked").cloned().collect();
 	if linked.iter().any(|f| import_running(app, space_id, f)) {
-		return fail(409, "extraction_running", "A linked file is being turned into facts. Try again when it finishes.");
+		return fail("extraction_running", "A linked file is being turned into facts. Try again when it finishes.");
 	}
 	for file in &linked {
 		if let Some(current) = app.stores.spaces.get_space(space_id) {

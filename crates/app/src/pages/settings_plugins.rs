@@ -76,14 +76,10 @@ impl SettingsPluginsPage {
 		let Some(app) = self.app.clone() else { return };
 		self.read_gen = self.read_gen.wrapping_add(1);
 		let token = self.read_gen;
-		self._read = Some(bridge::run(
+		self._read = Some(bridge::read(
 			cx,
 			"load plugins",
-			async move {
-				let installed = read_installed_plugins(app.clone()).await;
-				let name = teacher_name(&app);
-				(installed, name)
-			},
+			move || (read_installed_plugins(&app), teacher_name(&app)),
 			move |this, res, cx| {
 				if this.read_gen != token {
 					return;
@@ -184,10 +180,10 @@ impl SettingsPluginsPage {
 		self.busy = Some(id.clone());
 		self.error = None;
 		cx.notify();
-		self._action = Some(bridge::run(
+		self._action = Some(bridge::read(
 			cx,
 			"toggle plugin",
-			async move { change_plugin_state(app, id, Some(enabled), None).await },
+			move || change_plugin_state(&app, &id, Some(enabled), None),
 			|this, res, cx| {
 				this.busy = None;
 				match res {
@@ -207,10 +203,10 @@ impl SettingsPluginsPage {
 		self.busy = Some(id.clone());
 		self.error = None;
 		cx.notify();
-		self._action = Some(bridge::run(
+		self._action = Some(bridge::read(
 			cx,
 			"update plugin setting",
-			async move { change_plugin_state(app, id, None, Some((key, val))).await },
+			move || change_plugin_state(&app, &id, None, Some((key, val))),
 			|this, res, cx| {
 				this.busy = None;
 				match res {
@@ -311,10 +307,10 @@ impl SettingsPluginsPage {
 		self.busy = Some("folder".to_owned());
 		self.error = None;
 		cx.notify();
-		self._action = Some(bridge::run(
+		self._action = Some(bridge::read(
 			cx,
 			"install plugin from folder",
-			async move { install_folder_plugin(app, folder).await },
+			move || install_folder_plugin(&app, &folder),
 			|this, res, cx| {
 				this.busy = None;
 				match res {
@@ -340,10 +336,10 @@ impl SettingsPluginsPage {
 		self.busy = Some(id);
 		self.error = None;
 		cx.notify();
-		self._action = Some(bridge::run(
+		self._action = Some(bridge::read(
 			cx,
 			"remove plugin",
-			async move { remove_installed_plugin(app, rm_id.clone()).await.map(|()| rm_id) },
+			move || remove_installed_plugin(&app, &rm_id).map(|()| rm_id),
 			|this, res, cx| {
 				this.busy = None;
 				this.asking_remove = false;

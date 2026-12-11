@@ -22,7 +22,7 @@ use crate::reading::TeacherText;
 use crate::records::Read;
 use crate::records::files_ops::reveal_or_open_path;
 use crate::records::settings_page::{
-	AppearanceSettingsRecord, SettingsSnapshot, change_vault_now, general_bool_patch, patch_general_now, put_appearance_now, read_settings_snapshot, retry_vault_now, vault_path_body,
+	AppearanceSettingsRecord, SettingsSnapshot, general_bool_patch, patch_general_now, put_appearance_now, read_settings_snapshot, vault_path_body,
 };
 
 const SETTINGS_EVENTS: &[EventKind] = &[EventKind::RecordChanged, EventKind::VaultNotesChanged, EventKind::RulesChanged, EventKind::SpacesChanged];
@@ -367,7 +367,7 @@ impl SettingsPage {
 	}
 
 	pub(crate) fn open_vault_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		let initial = self.record.ready().and_then(|s| s.vault.as_ref()?.folder.as_ref()).map(|f| f.path.to_string()).unwrap_or_default();
+		let initial = self.record.ready().and_then(|s| s.vault.as_ref()?.folder.as_ref()).map(|f| f.path.clone()).unwrap_or_default();
 		self.vault_typing = true;
 		self.vault_error = None;
 		self.vault_path_input.update(cx, |input, cx| {
@@ -393,8 +393,8 @@ impl SettingsPage {
 		self.change_vault_field(vault_path_body(Some(&path)), cx);
 	}
 
-	pub(crate) fn link_vault(&mut self, path: SharedString, cx: &mut Context<Self>) {
-		self.change_vault_field(vault_path_body(Some(path.as_ref())), cx);
+	pub(crate) fn link_vault(&mut self, path: &str, cx: &mut Context<Self>) {
+		self.change_vault_field(vault_path_body(Some(path)), cx);
 	}
 
 	pub(crate) fn unlink_vault(&mut self, cx: &mut Context<Self>) {
@@ -414,11 +414,11 @@ impl SettingsPage {
 				&& let Some(vault) = &mut snap.vault
 			{
 				if let Some(words) = body["words"].as_str() {
-					vault.words = words.to_owned().into();
+					vault.words = words.to_owned();
 				}
 				if body.get("path").is_some_and(Json::is_null) {
 					vault.folder = None;
-					vault.state = crate::records::settings_page::VaultState::None;
+					vault.state = gs_services::vault::VaultHealth::None;
 				}
 			}
 			self.vault_typing = false;
@@ -428,7 +428,7 @@ impl SettingsPage {
 		self.vault_busy = true;
 		self.vault_error = None;
 		cx.notify();
-		self._vault = bridge::read(cx, "change-vault", move || change_vault_now(&app, &body), |page, result, cx| {
+		self._vault = bridge::read(cx, "change-vault", move || gs_services::vault::change_vault(&app, &body), |page, result, cx| {
 			page.vault_busy = false;
 			match result.and_then(|r| r) {
 				Ok(next) => {
@@ -451,7 +451,7 @@ impl SettingsPage {
 		self.vault_busy = true;
 		self.vault_error = None;
 		cx.notify();
-		self._vault = bridge::read(cx, "retry-vault", move || retry_vault_now(&app), |page, result, cx| {
+		self._vault = bridge::read(cx, "retry-vault", move || gs_services::vault::retry_vault(&app), |page, result, cx| {
 			page.vault_busy = false;
 			match result.and_then(|r| r) {
 				Ok(next) => {
@@ -475,8 +475,7 @@ impl SettingsPage {
 	pub(crate) fn open_vault_folder(&mut self, cx: &mut Context<Self>) {
 		let Some(vault) = self.record.ready().and_then(|s| s.vault.as_ref()) else { return };
 		let Some(folder) = &vault.folder else { return };
-		let path = folder.path.as_ref();
-		let res = crate::records::files_ops::open_vault_path(path, vault.obsidian);
+		let res = crate::records::files_ops::open_vault_path(&folder.path, vault.obsidian);
 		if let Err(err) = res {
 			self.vault_error = Some(err.into());
 			cx.notify();

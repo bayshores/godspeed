@@ -7,6 +7,7 @@ use std::rc::Rc;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, Window, div, px};
+use gs_services::vault::{VaultHealth, VaultStatus};
 
 use super::{PAGE, folder_line, folder_title, open_label, pick_line, settings_group, settings_row, vault_head, waiting_line};
 use crate::kit::choice::{ChoiceOption, segmented, switch};
@@ -18,7 +19,7 @@ use crate::kit::update_banner::update_status_text;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::pages::settings::SettingsPage;
-use crate::records::settings_page::{SettingsSnapshot, VaultState, VaultStatusRecord};
+use crate::records::settings_page::SettingsSnapshot;
 use crate::updater::{UpdateSnapshot, UpdateStatus};
 
 const AUTO_UPDATE_HINT: &str = "Check at startup and every 24 hours. Turning this off does not stop updates already in progress or ready to install.";
@@ -155,10 +156,10 @@ fn notes_folder_group(page: &Entity<SettingsPage>, snap: &SettingsSnapshot, ui: 
 	Some(settings_group("vault", vault_head(status), vec![folder_el, who_el], cx))
 }
 
-fn vault_folder_block(page: &Entity<SettingsPage>, status: &VaultStatusRecord, ui: &VaultUiState<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
+fn vault_folder_block(page: &Entity<SettingsPage>, status: &VaultStatus, ui: &VaultUiState<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let (busy, error, typing, path_input) = (ui.busy, ui.error, ui.typing, ui.path_input);
 	let browser = file_browser_name();
-	let problem = matches!(status.state, VaultState::Missing | VaultState::Failed);
+	let problem = matches!(status.state, VaultHealth::Missing | VaultHealth::Failed);
 	let tokens = &cx.look().tokens;
 
 	let body: AnyElement = if let Some(folder) = &status.folder {
@@ -215,7 +216,7 @@ fn vault_folder_block(page: &Entity<SettingsPage>, status: &VaultStatusRecord, u
 				let (p, path) = (page.clone(), v.path.clone());
 				let mut btn = keys::plain(PAGE, &format!("vault-pick-{i}"), v.name.clone(), cx);
 				if !busy {
-					btn = btn.on_click(move |_, _, cx| p.update(cx, |p, cx| p.link_vault(path.clone(), cx)));
+					btn = btn.on_click(move |_, _, cx| p.update(cx, |p, cx| p.link_vault(&path, cx)));
 				}
 				btn.into_any_element()
 			})
@@ -245,12 +246,12 @@ fn vault_folder_block(page: &Entity<SettingsPage>, status: &VaultStatusRecord, u
 	v_flex().w_full().gap(px(10.)).py(px(14.)).child(body).children(typing_row).children(err_el).into_any_element()
 }
 
-fn vault_who_writes(page: &Entity<SettingsPage>, status: &VaultStatusRecord, teacher_name: &str, window: &mut Window, cx: &mut App) -> AnyElement {
+fn vault_who_writes(page: &Entity<SettingsPage>, status: &VaultStatus, teacher_name: &str, window: &mut Window, cx: &mut App) -> AnyElement {
 	let options = vec![
 		ChoiceOption { id: "vault-teacher".into(), label: format!("{teacher_name} writes it").into() },
 		ChoiceOption { id: "vault-mine".into(), label: "I add my own words".into() },
 	];
-	let picked = usize::from(status.words.as_ref() == "mine");
+	let picked = usize::from(status.words == "mine");
 	let p = page.clone();
 	let seg = segmented(
 		"vault-words",

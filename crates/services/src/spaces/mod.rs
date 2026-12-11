@@ -51,18 +51,17 @@ pub(crate) use pipeline::queue_waiting_files;
 pub use prep_upgrade::upgrade_old_preps;
 pub(crate) use state::SpacesState;
 
-/// Why a space action was refused: the HTTP status, a machine code and the message.
+/// Why a space action was refused: a machine code and the message.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpaceFailure {
-	pub status: u16,
 	pub code: String,
 	pub error: String,
 }
 
 impl SpaceFailure {
-	/// What the TS threw (a disk error): routes answer it as an empty 500, like an uncaught throw.
+	/// An unexpected failure, such as a disk error: it has no code.
 	pub fn thrown(error: impl Into<String>) -> SpaceFailure {
-		SpaceFailure { status: 500, code: String::new(), error: error.into() }
+		SpaceFailure { code: String::new(), error: error.into() }
 	}
 
 	pub fn is_thrown(&self) -> bool {
@@ -70,13 +69,12 @@ impl SpaceFailure {
 	}
 }
 
-/// `{ ok: true, value } | { ok: false, status, code, error }`.
 pub(crate) type SpaceOutcome<T> = Result<T, SpaceFailure>;
 
-pub(crate) fn fail<T>(status: u16, code: &str, error: impl Into<String>) -> SpaceOutcome<T> {
-	Err(SpaceFailure { status, code: code.to_owned(), error: error.into() })
+pub(crate) fn fail<T>(code: &str, error: impl Into<String>) -> SpaceOutcome<T> {
+	Err(SpaceFailure { code: code.to_owned(), error: error.into() })
 }
 
 pub(crate) fn no_space<T>() -> SpaceOutcome<T> {
-	fail(404, "not_found", "No such space")
+	fail("not_found", "No such space")
 }

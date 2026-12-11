@@ -12,9 +12,10 @@ use gs_json::Json;
 use gs_services::app::reading_pages::PieceQuery;
 use gs_services::spaces::citations::cited_page;
 use gs_services::turns::lesson_problems::problems_view;
-use gs_services::vault::{lesson_vault_notes, vault_status};
+use gs_services::vault::lesson_vault_notes;
 
 use super::JsonExt as _;
+use super::files_ops::notes_folder;
 use crate::derive::lesson_layout::{SheetPart, step_sheets};
 use crate::records::lesson::LessonPlan;
 
@@ -254,14 +255,8 @@ pub(crate) fn read_end_notes(app: &gs_services::App, chat_id: &str) -> Option<En
 			return None;
 		}
 	};
-	let (obsidian, root) = match vault_status(app) {
-		Ok(status) => (status["obsidian"].truthy(), status["folder"]["path"].non_empty().map(str::to_owned)),
-		Err(err) => {
-			eprintln!("[lesson-sheets] could not read vault status: {err}");
-			(false, None)
-		}
-	};
-	let data = parse_end_notes(&raw, obsidian, root.as_deref());
+	let notes = notes_folder(app, "lesson-sheets");
+	let data = parse_end_notes(&raw, notes.obsidian, notes.root.as_deref());
 	(!data.pages.is_empty()).then_some(data)
 }
 

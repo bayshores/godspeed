@@ -2,8 +2,9 @@
 //! plugin with no entry is on, as a tool with no switch is; a value missing or no longer valid for
 //! the manifest reads as the setting's default.
 
+use gs_base::events::EventKind;
 use gs_base::locks::LockKey;
-use gs_json::{Json, Obj};
+use gs_json::{Json, Obj, json};
 
 use super::manifest::{TEXT_MAX, setting_of};
 use crate::App;
@@ -81,6 +82,7 @@ pub fn set_state(app: &App, id: &str, manifest: &Json, body: &Json) -> Outcome<(
 		fields.insert(SECTION, section);
 	}
 	app.stores.settings.write_settings(&record)?;
+	app.events.emit(EventKind::RecordChanged, json!({}));
 	Ok(())
 }
 

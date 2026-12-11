@@ -9,9 +9,6 @@ use crate::messages::native_messages::active_problem_of;
 use crate::messages::role::{Role, is_custom};
 use crate::session::problem_testing::TEST_PASSED;
 
-/// The causes by name, in `TurnCause` order.
-const TURN_CAUSES: [&str; 10] = ["first", "answer", "message", "hint", "simpler", "next", "retry", "open_problem", "job", "test"];
-
 /// The line the hint key sends.
 pub const HINT_LINE: &str = "Give me a hint";
 
@@ -45,29 +42,6 @@ pub enum TurnCause {
 	Job,
 	/// The learner's work passed its problem's test, which woke the chat.
 	Test,
-}
-
-impl TurnCause {
-	pub fn name(self) -> &'static str {
-		TURN_CAUSES[self as usize]
-	}
-
-	/// Parses a serialized cause name from `TURN_CAUSES` back into its `TurnCause`.
-	pub fn parse(raw: &str) -> Option<TurnCause> {
-		let all = [
-			TurnCause::First,
-			TurnCause::Answer,
-			TurnCause::Message,
-			TurnCause::Hint,
-			TurnCause::Simpler,
-			TurnCause::Next,
-			TurnCause::Retry,
-			TurnCause::OpenProblem,
-			TurnCause::Job,
-			TurnCause::Test,
-		];
-		TURN_CAUSES.iter().position(|&name| name == raw).map(|index| all[index])
-	}
 }
 
 /// The cause of a turn with `input` on a record whose messages before it are `messages`.
@@ -128,18 +102,6 @@ mod tests {
 
 	fn text(text: &str) -> TurnInput {
 		TurnInput::Chat(ChatInput::Text { text: text.to_owned(), attachments: None, about: None })
-	}
-
-	#[test]
-	fn each_name_is_its_cause_s() {
-		let all = [TurnCause::First, TurnCause::Answer, TurnCause::Message, TurnCause::Hint, TurnCause::Simpler, TurnCause::Next, TurnCause::Retry, TurnCause::OpenProblem, TurnCause::Job, TurnCause::Test];
-		assert_eq!(all.map(TurnCause::name), TURN_CAUSES);
-		for cause in all {
-			assert_eq!(TurnCause::parse(cause.name()), Some(cause));
-		}
-		assert_eq!(TurnCause::parse("talk"), None);
-		assert_eq!(TurnCause::parse("open-problem"), None);
-		assert_eq!(TurnCause::parse("unknown"), None);
 	}
 
 	#[test]

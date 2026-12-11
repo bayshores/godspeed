@@ -8,36 +8,18 @@ use gs_base::locks::LockKey;
 use gs_core::records::settings_look::backdrop_picture;
 use gs_json::{Json, Obj, json};
 
-use super::settings_body::{NOT_A_RECORD, SETTINGS_SECTIONS, parse_section};
+use super::settings_body::{NOT_A_RECORD, parse_section};
 use super::settings_record::record_or_new;
 use crate::App;
+use crate::outcome::{Outcome, Stop, refuse};
 use crate::spaces::queue_waiting_files;
 
-/// What the section name does when it is also a name every JavaScript object has. The old server
-/// looked sections up on a plain object, so these names reached a function that is not a
-/// parser: Err is the empty 500, Ok a 400 with an empty body. None for a name that is just
-/// unknown.
-fn inherited(section: &str, body: &Json) -> Option<Result<(u16, Json), String>> {
-	let refused: Result<(u16, Json), String> = Ok((400, json!({})));
-	let broke: Result<(u16, Json), String> = Err(format!("settings section \"{section}\" is not a parser"));
-	match section {
-		"constructor" | "toString" => Some(refused),
-		// Only a value that is not an object gets past `this` being undefined.
-		"isPrototypeOf" => Some(if matches!(body, Json::Obj(_) | Json::Arr(_)) { broke } else { refused }),
-		"valueOf" | "hasOwnProperty" | "propertyIsEnumerable" | "toLocaleString" | "__defineGetter__" | "__defineSetter__" | "__lookupGetter__" | "__lookupSetter__" | "__proto__" => Some(broke),
-		_ => None,
-	}
-}
-
-/// The status and JSON answer; Err is a failure the route does not catch. `body` is the request's
-/// JSON, null when it was not JSON.
-pub fn put_settings_section(app: &Arc<App>, section: &str, body: &Json) -> Result<(u16, Json), String> {
-	if let Some(answer) = inherited(section, body) {
-		return answer;
-	}
+/// Replaces `section` with `body` and answers the saved settings record. A refusal is worded for
+/// the learner.
+pub fn put_settings_section(app: &Arc<App>, section: &str, body: &Json) -> Outcome<Json> {
 	let parsed = match parse_section(section, body) {
-		None => return Ok((404, json!({ "error": format!("unknown settings section \"{section}\""), "supported": SETTINGS_SECTIONS }))),
-		Some(Err(error)) => return Ok((400, json!({ "error": error }))),
+		None => return refuse(format!("unknown settings section \"{section}\"")),
+		Some(Err(error)) => return refuse(error),
 		Some(Ok(parsed)) => parsed,
 	};
 	let graph_was_on = graph_is_on(app)?;
@@ -46,28 +28,28 @@ pub fn put_settings_section(app: &Arc<App>, section: &str, body: &Json) -> Resul
 	if section == "graph" && !graph_was_on && graph_is_on(app)? {
 		queue_waiting_files(app);
 	}
-	Ok((200, json!({ "settings": next })))
+	Ok(next)
 }
 
 /// `body` holds the fields to change: a value sets its field, null removes it, and an object
 /// changes only the fields it names (`{"tools": {"quiz": false}}` leaves the other tools). The
-/// merged section goes through the parser a PUT of it would, so a bad value is refused the same way.
-pub fn patch_settings_section(app: &Arc<App>, section: &str, body: &Json) -> Result<(u16, Json), String> {
+/// merged section goes through the parser a put of it would, so a bad value is refused the same way.
+/// Answers the saved settings record.
+pub fn patch_settings_section(app: &Arc<App>, section: &str, body: &Json) -> Outcome<Json> {
 	if !PATCHABLE_SECTIONS.contains(&section) {
-		return Ok((404, json!({ "error": format!("settings section \"{section}\" cannot be patched") })));
+		return refuse(format!("settings section \"{section}\" cannot be patched"));
 	}
-	let Some(changes) = body.as_obj() else { return Ok((400, json!({ "error": NOT_A_RECORD }))) };
+	let Some(changes) = body.as_obj() else { return refuse(NOT_A_RECORD) };
 	// The merge and the save share one hold, so no other save lands between them.
 	let _held = app.locks.lock(LockKey::AppFile("settings.json"));
 	let record = record_or_new(app.stores.settings.read_settings()?);
 	let mut merged = record[section].as_obj().cloned().unwrap_or_default();
 	merge_changes(&mut merged, changes);
-	let parsed = match parse_section(section, &Json::Obj(merged)) {
-		Some(Ok(parsed)) => parsed,
-		Some(Err(error)) => return Ok((400, json!({ "error": error }))),
-		None => return Ok((404, json!({ "error": format!("unknown settings section \"{section}\"") }))),
-	};
-	Ok((200, json!({ "settings": store_section(app, section, parsed)? })))
+	match parse_section(section, &Json::Obj(merged)) {
+		Some(Ok(parsed)) => store_section(app, section, parsed).map_err(Stop::Throw),
+		Some(Err(error)) => refuse(error),
+		None => refuse(format!("unknown settings section \"{section}\"")),
+	}
 }
 
 /// The sections a patch may change. The teacher saves its own rules into "agent", so a learner's
@@ -129,13 +111,13 @@ mod tests {
 	fn a_section_replaces_only_itself_and_the_record_starts_bare() {
 		let root = scratch_dir("put-section");
 		let app = test_app(&root);
-		let (status, answer) = put_settings_section(&app, "general", &json!({ "teacherName": "Zed" })).unwrap();
-		assert_eq!((status, stringify(&answer).as_str()), (200, r#"{"settings":{"version":4,"general":{"teacherName":"Zed"}}}"#));
-		let (_, answer) = put_settings_section(&app, "graph", &json!({})).unwrap();
-		assert_eq!(answer["settings"]["general"]["teacherName"].as_str(), Some("Zed"));
-		assert!(answer["settings"]["graph"].as_obj().is_some());
-		let (_, answer) = put_settings_section(&app, "general", &json!({})).unwrap();
-		assert_eq!(stringify(&answer["settings"]["general"]), "{}");
+		let saved = put_settings_section(&app, "general", &json!({ "teacherName": "Zed" })).unwrap();
+		assert_eq!(stringify(&saved), r#"{"version":4,"general":{"teacherName":"Zed"}}"#);
+		let saved = put_settings_section(&app, "graph", &json!({})).unwrap();
+		assert_eq!(saved["general"]["teacherName"].as_str(), Some("Zed"));
+		assert!(saved["graph"].as_obj().is_some());
+		let saved = put_settings_section(&app, "general", &json!({})).unwrap();
+		assert_eq!(stringify(&saved["general"]), "{}");
 	}
 
 	#[test]
@@ -144,10 +126,10 @@ mod tests {
 		let app = test_app(&root);
 		let old = r##"{"version":4,"appearance":{"mdRendering":{"headingWeight":800,"boldColor":"#f00"}}}"##;
 		gs_base::fsx::write_text_atomic(&app.paths.settings_file, old).unwrap();
-		let (_, answer) = put_settings_section(&app, "general", &json!({ "teacherName": "Zed" })).unwrap();
-		assert_eq!(stringify(&answer["settings"]["appearance"]), r##"{"mdRendering":{"headingWeight":800,"boldColor":"#f00"}}"##);
-		let (_, answer) = put_settings_section(&app, "appearance", &json!({ "fontFamily": "Inter" })).unwrap();
-		assert_eq!(stringify(&answer["settings"]["appearance"]), r#"{"fontFamily":"Inter"}"#);
+		let saved = put_settings_section(&app, "general", &json!({ "teacherName": "Zed" })).unwrap();
+		assert_eq!(stringify(&saved["appearance"]), r##"{"mdRendering":{"headingWeight":800,"boldColor":"#f00"}}"##);
+		let saved = put_settings_section(&app, "appearance", &json!({ "fontFamily": "Inter" })).unwrap();
+		assert_eq!(stringify(&saved["appearance"]), r#"{"fontFamily":"Inter"}"#);
 	}
 
 	#[test]
@@ -175,27 +157,12 @@ mod tests {
 	fn unknown_sections_and_bad_bodies_are_refused_with_their_words() {
 		let root = scratch_dir("put-refused");
 		let app = test_app(&root);
-		let (status, answer) = put_settings_section(&app, "nope", &json!({})).unwrap();
-		assert_eq!(status, 404);
-		assert_eq!(stringify(&answer), r#"{"error":"unknown settings section \"nope\"","supported":["general","agent","appearance","look","graph"]}"#);
-		let (status, answer) = put_settings_section(&app, "general", &Json::Null).unwrap();
-		assert_eq!(status, 400);
-		assert!(answer["error"].as_str().is_some());
+		assert_eq!(put_settings_section(&app, "nope", &json!({})), Err(Stop::Refuse(r#"unknown settings section "nope""#.to_owned())));
+		for name in ["constructor", "isPrototypeOf", "__proto__"] {
+			assert_eq!(put_settings_section(&app, name, &json!({})), Err(Stop::Refuse(format!(r#"unknown settings section "{name}""#))));
+		}
+		assert!(matches!(put_settings_section(&app, "general", &Json::Null), Err(Stop::Refuse(_))));
 		assert!(app.stores.settings.read_settings().unwrap().is_none());
-	}
-
-	#[test]
-	fn names_every_object_has_answer_as_the_old_server_did() {
-		let root = scratch_dir("put-inherited");
-		let app = test_app(&root);
-		for name in ["constructor", "toString"] {
-			assert_eq!(put_settings_section(&app, name, &json!({})), Ok((400, json!({}))));
-		}
-		assert_eq!(put_settings_section(&app, "isPrototypeOf", &Json::Null), Ok((400, json!({}))));
-		assert!(put_settings_section(&app, "isPrototypeOf", &json!({})).is_err());
-		for name in ["valueOf", "hasOwnProperty", "__proto__"] {
-			assert!(put_settings_section(&app, name, &json!({})).is_err(), "{name}");
-		}
 	}
 
 	#[test]
@@ -204,11 +171,10 @@ mod tests {
 		let app = test_app(&root);
 		put_settings_section(&app, "general", &json!({ "teacherName": "Zed", "sounds": false })).unwrap();
 		put_settings_section(&app, "graph", &json!({ "enabled": true })).unwrap();
-		let (status, answer) = patch_settings_section(&app, "general", &json!({ "onboarded": true })).unwrap();
-		assert_eq!(status, 200);
-		assert_eq!(stringify(&answer["settings"]["general"]), r#"{"onboarded":true,"teacherName":"Zed","sounds":false}"#);
-		assert_eq!(stringify(&answer["settings"]["graph"]), r#"{"enabled":true}"#);
-		assert_eq!(app.stores.settings.read_settings().unwrap().unwrap(), answer["settings"]);
+		let saved = patch_settings_section(&app, "general", &json!({ "onboarded": true })).unwrap();
+		assert_eq!(stringify(&saved["general"]), r#"{"onboarded":true,"teacherName":"Zed","sounds":false}"#);
+		assert_eq!(stringify(&saved["graph"]), r#"{"enabled":true}"#);
+		assert_eq!(app.stores.settings.read_settings().unwrap().unwrap(), saved);
 	}
 
 	#[test]
@@ -216,8 +182,8 @@ mod tests {
 		let root = scratch_dir("patch-null");
 		let app = test_app(&root);
 		put_settings_section(&app, "general", &json!({ "teacherName": "Zed", "sounds": false })).unwrap();
-		let (_, answer) = patch_settings_section(&app, "general", &json!({ "teacherName": Json::Null })).unwrap();
-		assert_eq!(stringify(&answer["settings"]["general"]), r#"{"sounds":false}"#);
+		let saved = patch_settings_section(&app, "general", &json!({ "teacherName": Json::Null })).unwrap();
+		assert_eq!(stringify(&saved["general"]), r#"{"sounds":false}"#);
 	}
 
 	/// A Teaching switch changes its own tool and leaves a rule the teacher saved meanwhile.
@@ -226,13 +192,12 @@ mod tests {
 		let root = scratch_dir("patch-agent");
 		let app = test_app(&root);
 		put_settings_section(&app, "agent", &json!({ "tools": { "demo": true, "explain": false }, "rules": { "voice": ["Keep answers short."] } })).unwrap();
-		let (status, answer) = patch_settings_section(&app, "agent", &json!({ "tools": { "demo": false } })).unwrap();
-		assert_eq!(status, 200, "{answer:?}");
-		let agent = &answer["settings"]["agent"];
+		let saved = patch_settings_section(&app, "agent", &json!({ "tools": { "demo": false } })).unwrap();
+		let agent = &saved["agent"];
 		assert_eq!(stringify(&agent["tools"]), r#"{"demo":false,"explain":false}"#);
 		assert_eq!(stringify(&agent["rules"]), r#"{"voice":["Keep answers short."]}"#);
-		let (_, answer) = patch_settings_section(&app, "agent", &json!({ "rules": { "voice": Json::Null }, "graphTools": { "enabled": false } })).unwrap();
-		let agent = &answer["settings"]["agent"];
+		let saved = patch_settings_section(&app, "agent", &json!({ "rules": { "voice": Json::Null }, "graphTools": { "enabled": false } })).unwrap();
+		let agent = &saved["agent"];
 		assert!(agent["rules"]["voice"].is_null(), "{agent:?}");
 		assert_eq!(stringify(&agent["graphTools"]), r#"{"enabled":false}"#);
 	}
@@ -243,8 +208,7 @@ mod tests {
 		let app = test_app(&root);
 		put_settings_section(&app, "general", &json!({ "sounds": false })).unwrap();
 		let before = app.stores.settings.read_settings().unwrap();
-		let (status, answer) = patch_settings_section(&app, "general", &json!({ "onboarded": "yes" })).unwrap();
-		assert_eq!((status, answer["error"].as_str()), (400, Some("onboarded must be a boolean")));
+		assert_eq!(patch_settings_section(&app, "general", &json!({ "onboarded": "yes" })), Err(Stop::Refuse("onboarded must be a boolean".to_owned())));
 		assert_eq!(app.stores.settings.read_settings().unwrap(), before);
 	}
 
@@ -253,12 +217,9 @@ mod tests {
 		let root = scratch_dir("patch-refused");
 		let app = test_app(&root);
 		for body in [Json::Null, json!([]), json!("x")] {
-			let (status, answer) = patch_settings_section(&app, "general", &body).unwrap();
-			assert_eq!((status, answer["error"].as_str()), (400, Some("Invalid JSON body")));
+			assert_eq!(patch_settings_section(&app, "general", &body), Err(Stop::Refuse("Invalid JSON body".to_owned())));
 		}
-		let (status, answer) = patch_settings_section(&app, "graph", &json!({})).unwrap();
-		assert_eq!(status, 404);
-		assert_eq!(stringify(&answer), r#"{"error":"settings section \"graph\" cannot be patched"}"#);
+		assert_eq!(patch_settings_section(&app, "graph", &json!({})), Err(Stop::Refuse(r#"settings section "graph" cannot be patched"#.to_owned())));
 		assert!(app.stores.settings.read_settings().unwrap().is_none());
 	}
 
@@ -267,14 +228,12 @@ mod tests {
 		let root = scratch_dir("patch-look");
 		let app = test_app(&root);
 		patch_settings_section(&app, "look", &json!({ "backdrop": { "kind": "color", "color": "#10141a" }, "darkLayer": 0.45 })).unwrap();
-		let (status, answer) = patch_settings_section(&app, "look", &json!({ "darkLayer": 0.35 })).unwrap();
-		assert_eq!(status, 200, "{answer:?}");
-		assert_eq!(stringify(&answer["settings"]["look"]), r##"{"backdrop":{"kind":"color","color":"#10141a"},"darkLayer":0.35}"##);
+		let saved = patch_settings_section(&app, "look", &json!({ "darkLayer": 0.35 })).unwrap();
+		assert_eq!(stringify(&saved["look"]), r##"{"backdrop":{"kind":"color","color":"#10141a"},"darkLayer":0.35}"##);
 		// A new kind drops the fields the old one used.
-		let (_, answer) = patch_settings_section(&app, "look", &json!({ "backdrop": { "kind": "fog" } })).unwrap();
-		assert_eq!(stringify(&answer["settings"]["look"]["backdrop"]), r#"{"kind":"fog"}"#);
-		let (status, answer) = patch_settings_section(&app, "look", &json!({ "darkLayer": 0.9 })).unwrap();
-		assert_eq!((status, answer["error"].as_str()), (400, Some("darkLayer must be a number from 0.03 to 0.6")));
+		let saved = patch_settings_section(&app, "look", &json!({ "backdrop": { "kind": "fog" } })).unwrap();
+		assert_eq!(stringify(&saved["look"]["backdrop"]), r#"{"kind":"fog"}"#);
+		assert_eq!(patch_settings_section(&app, "look", &json!({ "darkLayer": 0.9 })), Err(Stop::Refuse("darkLayer must be a number from 0.03 to 0.6".to_owned())));
 	}
 
 	#[test]
@@ -289,7 +248,7 @@ mod tests {
 		patch_settings_section(&app, "look", &picture(&first)).unwrap();
 		assert!(app.stores.backgrounds.read(&first).unwrap().is_some(), "still named");
 		// A refused patch saves nothing and removes nothing.
-		patch_settings_section(&app, "look", &json!({ "backdrop": { "kind": "picture", "picture": "x.png" } })).unwrap();
+		assert!(patch_settings_section(&app, "look", &json!({ "backdrop": { "kind": "picture", "picture": "x.png" } })).is_err());
 		assert!(app.stores.backgrounds.read(&first).unwrap().is_some());
 		patch_settings_section(&app, "look", &picture(&second)).unwrap();
 		assert!(app.stores.backgrounds.read(&first).unwrap().is_none());
@@ -302,11 +261,9 @@ mod tests {
 		let root = scratch_dir("patch-own-tools");
 		let app = test_app(&root);
 		assert!(crate::app::agent_use_own_tools(&app), "defaults on when unset");
-		let (status, answer) = patch_settings_section(&app, "agent", &json!({ "useOwnTools": false })).unwrap();
-		assert_eq!(status, 200, "{answer:?}");
+		patch_settings_section(&app, "agent", &json!({ "useOwnTools": false })).unwrap();
 		assert!(!crate::app::agent_use_own_tools(&app));
-		let (status, _) = patch_settings_section(&app, "agent", &json!({ "useOwnTools": true })).unwrap();
-		assert_eq!(status, 200);
+		patch_settings_section(&app, "agent", &json!({ "useOwnTools": true })).unwrap();
 		assert!(crate::app::agent_use_own_tools(&app));
 	}
 }

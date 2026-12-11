@@ -7,6 +7,7 @@ use gs_core::records::prompt_segments::is_valid_segment_path;
 use gs_json::{Json, json};
 
 use crate::App;
+use crate::outcome::{Outcome, Stop, refuse};
 
 /// Each segment of one agent's prompt with its source and the learner's saved version.
 fn effective_segments(app: &App, kind: AgentKind) -> Vec<Json> {
@@ -28,30 +29,26 @@ pub fn prompt_segments(app: &App) -> Json {
 	json!({ "segments": listed })
 }
 
-/// Save the learner's version of one segment: the status and JSON answer; Err is a failure the
-/// route does not catch. `body` is the request's JSON, null when it was not JSON.
-pub fn save_prompt_segment(app: &App, path: &str, body: &Json) -> Result<(u16, Json), String> {
+/// Saves the learner's version `text` of one segment.
+pub fn save_prompt_segment(app: &App, path: &str, text: &str) -> Outcome<()> {
 	if !is_valid_segment_path(path) {
-		return Ok((400, json!({ "error": "invalid segment path" })));
+		return refuse(INVALID_PATH);
 	}
-	let Some(text) = body["text"].as_str() else { return Ok((400, json!({ "error": "body must be {text: string}" }))) };
-	let supported = all_segment_paths();
-	if !supported.contains(&path) {
-		return Ok((400, json!({ "error": format!("\"{path}\" is not a current source segment"), "supported": supported })));
+	if !all_segment_paths().contains(&path) {
+		return refuse(format!("\"{path}\" is not a current source segment"));
 	}
-	app.stores.prompt_overrides.write_override(path, text)?;
-	Ok((200, json!({ "path": path, "text": text })))
+	app.stores.prompt_overrides.write_override(path, text).map_err(Stop::Throw)
 }
 
-/// Reset one segment to the shipped text (already reset counts as done). Err is a failure the
-/// route does not catch.
-pub fn reset_prompt_segment(app: &App, path: &str) -> Result<(u16, Json), String> {
+/// Resets one segment to the shipped text (already reset counts as done).
+pub fn reset_prompt_segment(app: &App, path: &str) -> Outcome<()> {
 	if !is_valid_segment_path(path) {
-		return Ok((400, json!({ "error": "invalid segment path" })));
+		return refuse(INVALID_PATH);
 	}
-	app.stores.prompt_overrides.delete_override(path)?;
-	Ok((200, json!({ "path": path, "deleted": true })))
+	app.stores.prompt_overrides.delete_override(path).map_err(Stop::Throw)
 }
+
+const INVALID_PATH: &str = "invalid segment path";
 
 #[cfg(test)]
 mod tests {
@@ -62,7 +59,7 @@ mod tests {
 	fn the_list_shows_source_and_saved_text_with_shared_parts_once() {
 		let root = scratch_dir("segments-list");
 		let app = test_app(&root);
-		assert_eq!(save_prompt_segment(&app, "teacher/20-teaching.md", &json!({ "text": "Mine" })).unwrap().0, 200);
+		save_prompt_segment(&app, "teacher/20-teaching.md", "Mine").unwrap();
 		let list = prompt_segments(&app);
 		let segments = list["segments"].as_arr().unwrap();
 		let paths: Vec<&str> = segments.iter().filter_map(|s| s["path"].as_str()).collect();
@@ -79,17 +76,16 @@ mod tests {
 	fn saving_and_resetting_refuse_what_is_not_a_current_segment() {
 		let root = scratch_dir("segments-save");
 		let app = test_app(&root);
-		assert_eq!(save_prompt_segment(&app, "teacher/notes.md", &json!({ "text": "x" })).unwrap(), (400, json!({ "error": "invalid segment path" })));
-		assert_eq!(save_prompt_segment(&app, "teacher/05-method.md", &json!({ "text": 5 })).unwrap(), (400, json!({ "error": "body must be {text: string}" })));
-		assert_eq!(save_prompt_segment(&app, "teacher/99-new.md", &Json::Null).unwrap().0, 400);
-		assert_eq!(save_prompt_segment(&app, "talk/00-base.md", &json!({ "text": "x" })).unwrap(), (400, json!({ "error": "invalid segment path" })));
-		let (status, answer) = save_prompt_segment(&app, "teacher/98-gone.md", &json!({ "text": "x" })).unwrap();
-		assert_eq!((status, answer["error"].as_str()), (400, Some("\"teacher/98-gone.md\" is not a current source segment")));
-		assert_eq!(answer["supported"].as_arr().map(Vec::len), Some(29));
-		assert_eq!(save_prompt_segment(&app, "system-prompt.md", &json!({ "text": "" })).unwrap(), (200, json!({ "path": "system-prompt.md", "text": "" })));
-		assert_eq!(reset_prompt_segment(&app, "system-prompt.md"), Ok((200, json!({ "path": "system-prompt.md", "deleted": true }))));
-		assert_eq!(reset_prompt_segment(&app, "system-prompt.md").map(|(status, _)| status), Ok(200));
-		assert_eq!(reset_prompt_segment(&app, "teacher/notes.md").map(|(status, _)| status), Ok(400));
+		let invalid = || -> Outcome<()> { Err(Stop::Refuse(INVALID_PATH.to_owned())) };
+		assert_eq!(save_prompt_segment(&app, "teacher/notes.md", "x"), invalid());
+		assert_eq!(save_prompt_segment(&app, "talk/00-base.md", "x"), invalid());
+		assert_eq!(save_prompt_segment(&app, "teacher/98-gone.md", "x"), Err(Stop::Refuse("\"teacher/98-gone.md\" is not a current source segment".to_owned())));
+		assert_eq!(all_segment_paths().len(), 29);
+		assert_eq!(save_prompt_segment(&app, "system-prompt.md", ""), Ok(()));
+		assert_eq!(app.stores.prompt_overrides.list_overrides(), ["system-prompt.md"]);
+		assert_eq!(reset_prompt_segment(&app, "system-prompt.md"), Ok(()));
+		assert_eq!(reset_prompt_segment(&app, "system-prompt.md"), Ok(()), "already reset counts as done");
+		assert_eq!(reset_prompt_segment(&app, "teacher/notes.md"), invalid());
 		assert_eq!(app.stores.prompt_overrides.list_overrides(), Vec::<String>::new());
 	}
 }

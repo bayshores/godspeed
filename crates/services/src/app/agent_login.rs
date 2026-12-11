@@ -45,14 +45,6 @@ pub enum LoginError {
 }
 
 impl LoginError {
-	pub fn status(&self) -> u16 {
-		match self {
-			LoginError::NoLogin => 409,
-			LoginError::Refused(_) => 400,
-			LoginError::Failed(_) => 500,
-		}
-	}
-
 	pub fn message(&self) -> &str {
 		match self {
 			LoginError::NoLogin => "No sign-in that takes this is running.",

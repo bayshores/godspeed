@@ -12,6 +12,7 @@ use gs_core::spaces::sync_overview::SpaceSyncStatus;
 use super::Read;
 use super::feed::Feed;
 use super::files::parse_space_file;
+use super::files_ops::NotesFolder;
 use super::progress::{MadeMock, SpaceProgress, SpaceProgressExtras};
 use super::spaces::Space;
 use crate::bridge;
@@ -38,8 +39,8 @@ pub(super) fn read_sound_settings(app: &gs_services::App) -> SoundSettings {
 
 /// A space's progress, with the note of its line in the space list (which leaves
 /// out a note an exam or quiz has passed since), the pages of its notes folder, its files, and
-/// its mocks.
-pub(super) fn space_progress(app: &Arc<gs_services::App>, id: &str) -> Result<Option<SpaceProgress>, String> {
+/// its mocks. `notes` is read once for every space a batch reads.
+pub(super) fn space_progress(app: &Arc<gs_services::App>, id: &str, notes_folder: &NotesFolder) -> Result<Option<SpaceProgress>, String> {
 	let Some(payload) = gs_services::graph::progress::progress_for(app, Some(id), None)? else { return Ok(None) };
 	// The notes pages are read from the space's topics; if those cannot be read, the pages are left
 	// out, as today's Progress does.
@@ -47,16 +48,6 @@ pub(super) fn space_progress(app: &Arc<gs_services::App>, id: &str) -> Result<Op
 		eprintln!("[feed] couldn't read the notes pages of space {id}: {why}");
 		None
 	});
-	let (notes_is_obsidian, vault_root) = match gs_services::vault::vault_status(app) {
-		Ok(status) => (
-			status["obsidian"].truthy(),
-			status["path"].as_str().filter(|p| !p.trim().is_empty()).map(str::to_owned),
-		),
-		Err(why) => {
-			eprintln!("[feed] couldn't read vault status for space {id}: {why}");
-			(false, None)
-		}
-	};
 	let record = app.stores.spaces.get_space(id);
 	let line = record.as_ref().map(|record| summarize(record, clock::now_ms()));
 	let space_name = record.as_ref().map(|r| r["name"].str_or_empty()).unwrap_or("");
@@ -73,7 +64,7 @@ pub(super) fn space_progress(app: &Arc<gs_services::App>, id: &str) -> Result<Op
 		}
 	};
 	let due_reviews = gs_services::turns::review::due_reviews_for(app, Some(id)).map_or(0, |items| items.len());
-	let extras = SpaceProgressExtras { due_reviews, made_mocks, notes_is_obsidian, vault_root, space_files };
+	let extras = SpaceProgressExtras { due_reviews, made_mocks, notes_is_obsidian: notes_folder.obsidian, vault_root: notes_folder.root.clone(), space_files };
 	Ok(Some(SpaceProgress::from_payload(&payload).with_record(line.as_ref(), notes.as_ref(), extras)))
 }
 
@@ -141,5 +132,48 @@ impl Feed {
 				feed.bump_sync(cx);
 			}
 		});
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use gs_base::fsx::write_text_atomic;
+	use gs_base::{clock, config::Paths, ids, time};
+	use gs_json::{Json, json, stringify};
+
+	use super::*;
+	use crate::records::files_ops::notes_folder;
+
+	/// A space's note pages open from the notes folder: their paths join onto the folder's path.
+	#[test]
+	fn a_spaces_note_pages_resolve_inside_the_notes_folder() {
+		let root = std::env::temp_dir().join(format!("gs-feed-notes-{}", ids::uuid()));
+		let vault = root.join("Vault");
+		std::fs::create_dir_all(vault.join(".obsidian")).unwrap();
+		let paths = Paths::new(root.join("data"), root.join("home"), root.join("tmp"), root.join("res"));
+		let app = gs_services::App::new(paths.clone(), None);
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "MATH 2400" })).unwrap()["id"].as_str().unwrap().to_owned();
+		let at = time::iso(clock::now_ms());
+		let graph_dir = paths.spaces.join(&space_id).join("graph");
+		std::fs::create_dir_all(&graph_dir).unwrap();
+		let node = json!({ "id": "f_t1", "name": "Fourier series", "statement": "Fourier series", "createdAt": at, "aliases": [], "provenance": [] });
+		let topics = json!({ "at": at, "topics": [{ "id": "t1", "name": "Fourier series", "members": ["f_t1"] }] });
+		write_text_atomic(&graph_dir.join("nodes.jsonl"), &format!("{}\n", stringify(&node))).unwrap();
+		write_text_atomic(&graph_dir.join("topics.jsonl"), &format!("{}\n", stringify(&topics))).unwrap();
+		gs_services::vault::change_vault(&app, &json!({ "path": vault.to_string_lossy() })).unwrap();
+		app.stores
+			.vault_notes
+			.update(|record| {
+				let notes = record.as_obj_mut().and_then(|r| r.get_mut("notes")).and_then(Json::as_obj_mut).ok_or("no notes")?;
+				notes.insert("t1", json!({ "spaceId": space_id, "path": "MATH 2400/Fourier series.md", "state": "active" }));
+				Ok(())
+			})
+			.unwrap();
+
+		let progress = space_progress(&app, &space_id, &notes_folder(&app, "test")).unwrap().unwrap();
+		assert!(progress.notes_is_obsidian);
+		let page = progress.notes.first().expect("the note's page");
+		assert_eq!(page.path.as_deref(), Some(vault.join("MATH 2400/Fourier series.md").to_string_lossy().as_ref()));
+		let _ = std::fs::remove_dir_all(&root);
 	}
 }
