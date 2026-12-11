@@ -403,7 +403,7 @@ fn a_watch_that_ended_once_the_stream_had_is_left_for_the_turns_end() {
 		let mut terminal = Terminal::new(desk.app.clone(), write, folder);
 		terminal.open(false).await.unwrap();
 		terminal.stream("I fixed the test.", false).await.unwrap();
-		assert!(terminal.frame(None).await.unwrap(), "the stream ended");
+		assert!(terminal.on_stream_event(None).await.unwrap(), "the stream ended");
 		terminal.test_told(&TestRunEvent::Unwatched { problem_call_id: "p1".to_owned() }.to_payload("chat_1"), false).await.unwrap();
 		assert_eq!(terminal.unwatched.as_deref(), Some("p1"), "kept for the turn's end");
 		drop(terminal);

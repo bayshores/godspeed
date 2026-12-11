@@ -21,7 +21,7 @@ use gs_json::Json;
 use gs_services::app::teacher_name;
 use gs_services::turns::folder_chats::{create_folder_chat, folder_chat};
 use gs_services::turns::test_watch::{NO_TEST, TestWatch, needs_retest, open_problem_test, start_test};
-use gs_services::turns::turn_runs::{abort_turn, attach_turn};
+use gs_services::turns::turn_runs::{TurnStreamEvent, abort_turn, attach_turn};
 use gs_services::turns::turn_work::live_turn_work;
 use gs_services::turns::{answer_approval, is_turn_running};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
@@ -34,7 +34,7 @@ use super::text::{
 };
 use super::wire::{FromTerminal, print_line};
 use crate::os::single_instance::ChatStream;
-use crate::records::lesson::{LessonLoad, PendingQuestion, StreamEvent, parse_sse_line, read_lesson};
+use crate::records::lesson::{LessonLoad, PendingQuestion, read_lesson};
 use crate::records::lesson_approvals::parse_approval;
 use crate::records::send::{send_input, steer};
 use crate::records::spaces::Space;
@@ -77,8 +77,8 @@ async fn run(app: Arc<gs_services::App>, stream: ChatStream) -> Result<(), Strin
 	// A turn already running when the terminal opened began before it could hear of it.
 	let mut turn = terminal.attach().await;
 	// What it said so far comes first, so the card that waits in it is the last thing shown.
-	while let Some(frame) = turn.as_mut().and_then(|frames| frames.try_recv().ok()) {
-		if terminal.frame(Some(frame)).await? {
+	while let Some(event) = turn.as_mut().and_then(|events| events.try_recv().ok()) {
+		if terminal.on_stream_event(Some(event)).await? {
 			turn = None;
 		}
 	}
@@ -116,8 +116,8 @@ async fn run(app: Arc<gs_services::App>, stream: ChatStream) -> Result<(), Strin
 						terminal.awaiting_settle = false;
 						// The turn's last words first: its stream ends with it.
 						while turn.is_some() {
-							let frame = next_frame(&mut turn).await;
-							if terminal.frame(frame).await? {
+							let event = next_stream_event(&mut turn).await;
+							if terminal.on_stream_event(event).await? {
 								turn = None;
 							}
 						}
@@ -130,8 +130,8 @@ async fn run(app: Arc<gs_services::App>, stream: ChatStream) -> Result<(), Strin
 					_ => {}
 				}
 			}
-			frame = next_frame(&mut turn), if turn.is_some() => {
-				if terminal.frame(frame).await? {
+			event = next_stream_event(&mut turn), if turn.is_some() => {
+				if terminal.on_stream_event(event).await? {
 					turn = None;
 				}
 			}
@@ -139,9 +139,9 @@ async fn run(app: Arc<gs_services::App>, stream: ChatStream) -> Result<(), Strin
 	}
 }
 
-async fn next_frame(turn: &mut Option<UnboundedReceiver<String>>) -> Option<String> {
+async fn next_stream_event(turn: &mut Option<UnboundedReceiver<TurnStreamEvent>>) -> Option<TurnStreamEvent> {
 	match turn {
-		Some(frames) => frames.recv().await,
+		Some(events) => events.recv().await,
 		None => std::future::pending().await,
 	}
 }
@@ -269,7 +269,7 @@ impl Terminal {
 	}
 
 	/// The running turn's stream, from the turn's first word. None when no turn runs.
-	async fn attach(&mut self) -> Option<UnboundedReceiver<String>> {
+	async fn attach(&mut self) -> Option<UnboundedReceiver<TurnStreamEvent>> {
 		let chat_id = self.chat_id.as_deref()?;
 		let handle = attach_turn(&self.app, chat_id).await?;
 		// A turn that has ended is read from the record. It may have been told as settled before this
@@ -281,14 +281,14 @@ impl Terminal {
 		Some(handle.subscribe())
 	}
 
-	/// One frame of the turn's stream. True at the stream's end.
-	async fn frame(&mut self, frame: Option<String>) -> Result<bool, String> {
-		match frame.as_deref().map(parse_sse_line) {
-			Some(Some(StreamEvent::MessageUpdate(full))) => self.stream(&full, false).await?,
-			Some(Some(StreamEvent::MessageEnd(full))) => self.stream(&full, true).await?,
+	/// One event from the turn's stream. True at the stream's end.
+	async fn on_stream_event(&mut self, event: Option<TurnStreamEvent>) -> Result<bool, String> {
+		match event {
+			Some(TurnStreamEvent::MessageUpdate(full)) => self.stream(&full, false).await?,
+			Some(TurnStreamEvent::MessageEnd(full)) => self.stream(&full, true).await?,
 			// The failure is read with the record once the turn has settled.
-			Some(Some(StreamEvent::Error(_)) | None) => {}
-			Some(Some(StreamEvent::Done)) | None => {
+			Some(TurnStreamEvent::Error(_)) => {}
+			Some(TurnStreamEvent::Done) | None => {
 				// A turn stopped in the middle of a message still ends that message's paragraph.
 				self.stream("", true).await?;
 				self.streamed = true;

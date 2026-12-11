@@ -8,6 +8,7 @@ use gpui_kit::{Context, Entity, EntityId, SharedString, Task};
 use gs_base::events::EventKind;
 use gs_core::session::turn_cause::TurnCause;
 use gs_services::turns::turn_liveness::is_turn_running;
+use gs_services::turns::turn_runs::TurnStreamEvent;
 use gs_services::workspace::{chat_effort_view, chat_model_view};
 
 use super::lesson::{AnsweredBlock, Block, LessonPage, Work};
@@ -17,7 +18,7 @@ use crate::bridge;
 use crate::motion::moment::Moment;
 use crate::reading::TeacherText;
 use crate::records::agent_models::read_chat_picks;
-use crate::records::lesson::{LiveWork, StreamEvent, idea_picks_of, read_lesson_page, read_work, saved_title};
+use crate::records::lesson::{LiveWork, idea_picks_of, read_lesson_page, read_work, saved_title};
 use crate::records::lesson_items::RecordItem;
 
 impl LessonPage {
@@ -342,15 +343,15 @@ impl LessonPage {
 		);
 	}
 
-	fn handle_stream_event(&mut self, event: StreamEvent, cx: &mut Context<Self>) -> bool {
+	fn handle_stream_event(&mut self, event: TurnStreamEvent, cx: &mut Context<Self>) -> bool {
 		match event {
-			StreamEvent::MessageUpdate(full) => {
+			TurnStreamEvent::MessageUpdate(full) => {
 				if !full.is_empty() {
 					self.push_stream_text(&full, cx);
 				}
 				true
 			}
-			StreamEvent::MessageEnd(full) => {
+			TurnStreamEvent::MessageEnd(full) => {
 				if !full.is_empty() {
 					self.stream_buffered = None;
 					self.stream_flush_pending = false;
@@ -360,7 +361,7 @@ impl LessonPage {
 				self.finish_stream_passage(cx);
 				true
 			}
-			StreamEvent::Error(why) => {
+			TurnStreamEvent::Error(why) => {
 				if self.reading_file_id.take().is_some() {
 					self.refresh_frame(cx);
 				}
@@ -369,14 +370,14 @@ impl LessonPage {
 				cx.notify();
 				false
 			}
-			StreamEvent::Done => {
+			TurnStreamEvent::Done => {
 				self.finish_stream_passage(cx);
 				false
 			}
 		}
 	}
 
-	/// Coalesces incoming SSE text deltas (~40 ms window) so rapid token bursts do not re-parse
+	/// Coalesces incoming streamed text deltas (~40 ms window) so rapid token bursts do not re-parse
 	/// Markdown or notify `Frame` on every token, while keeping the first token immediate.
 	pub(super) fn push_stream_text(&mut self, full: &str, cx: &mut Context<Self>) {
 		const STREAM_FLUSH: std::time::Duration = std::time::Duration::from_millis(40);

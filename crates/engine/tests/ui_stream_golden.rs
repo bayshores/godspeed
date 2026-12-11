@@ -1,7 +1,8 @@
 //! Replays tests/golden/ui_stream.json: a lesson turn on a stand-in agent session (gs-runtime's
-//! FakeAgent), the frames a view gets, what `on_finish` receives, and the settle-failure report.
+//! FakeAgent), the typed `TurnStreamEvent`s a view gets, what `on_finish` receives, and the
+//! settle-failure report.
 //! `GS_RECORD_GOLDEN=1 cargo test -p gs-engine --test ui_stream_golden` records the cases again,
-//! which is right only when the wire is meant to change.
+//! which is right only when the stream output is meant to change.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -12,7 +13,7 @@ use gs_engine::turn::messages::text_block;
 use gs_engine::turn::session_turn::{Opened, SessionTurn, SessionTurnSpec};
 use gs_engine::turn::tool::{Tool, ToolContext};
 use gs_engine::turn::tool_host::ToolHost;
-use gs_engine::turn::ui_stream::{SettleError, TurnSpec, run_pi_turn};
+use gs_engine::turn::ui_stream::{SettleError, TurnSpec, TurnStreamEvent, run_pi_turn};
 use gs_json::{Json, Obj, json, parse, stringify_pretty};
 use gs_runtime::fake::{FakeAgent, FakeStep};
 use gs_runtime::{Part, SessionSpec};
@@ -57,10 +58,15 @@ fn mask(v: &Json) -> Json {
 	}
 }
 
-async fn frames(mut rx: UnboundedReceiver<String>) -> Vec<String> {
+async fn events(mut rx: UnboundedReceiver<TurnStreamEvent>) -> Vec<Json> {
 	let mut out = Vec::new();
-	while let Some(frame) = rx.recv().await {
-		out.push(frame);
+	while let Some(event) = rx.recv().await {
+		out.push(match event {
+			TurnStreamEvent::MessageUpdate(text) => json!({ "kind": "message_update", "text": text }),
+			TurnStreamEvent::MessageEnd(text) => json!({ "kind": "message_end", "text": text }),
+			TurnStreamEvent::Error(text) => json!({ "kind": "error", "text": text }),
+			TurnStreamEvent::Done => json!({ "kind": "done" }),
+		});
 	}
 	out
 }
@@ -125,21 +131,14 @@ async fn play(case: &Case) -> Json {
 	});
 	let view = handle.subscribe();
 	handle.start();
-	let frames: Vec<Json> = frames(view)
-		.await
-		.iter()
-		.map(|f| {
-			let data = f.strip_prefix("data: ").unwrap().strip_suffix("\n\n").unwrap();
-			if data == "[DONE]" { Json::from("[DONE]") } else { parse(data).unwrap() }
-		})
-		.collect();
-	let late = self::frames(handle.subscribe()).await.len();
+	let events = events(view).await;
+	let late = self::events(handle.subscribe()).await;
 	let failures = Json::Arr(failures.lock().clone());
-	mask(&json!({ "frames": frames, "finished": finished.lock().clone(), "failures": failures, "late": late }))
+	mask(&json!({ "events": events, "finished": finished.lock().clone(), "failures": failures, "late": late }))
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_turn_wire_matches_the_recording() {
+async fn the_turn_stream_matches_the_recording() {
 	let mut got = Vec::new();
 	for case in cases() {
 		got.push(json!({ "name": case.name, "output": play(&case).await }));
@@ -151,7 +150,7 @@ async fn the_turn_wire_matches_the_recording() {
 	let golden = parse(&std::fs::read_to_string(GOLDEN).unwrap()).unwrap();
 	assert_eq!(golden.items().len(), got.len());
 	for (want, got) in golden.items().iter().zip(&got) {
-		for key in ["frames", "finished", "failures", "late"] {
+		for key in ["events", "finished", "failures", "late"] {
 			assert_eq!(stringify_pretty(&got["output"][key], " "), stringify_pretty(&want["output"][key], " "), "{}: {key}", want["name"].str_or_empty());
 		}
 	}

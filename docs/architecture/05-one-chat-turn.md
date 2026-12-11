@@ -129,7 +129,7 @@ Accounting: [compaction-accounting.md](../compaction-accounting.md). Every call 
 ### When something fails
 
 - Extraction failures stay inside extraction. Saving turn must not fail quietly: a failed input write refuses turn before any agent starts, and `persist_turn` fails on a failed reply write.
-- Runner reports a settlement failure before `[DONE]` and releases liveness even then.
+- Runner reports a settlement failure before `TurnStreamEvent::Done` and releases liveness even then.
 - If a page attaches after a failed turn left registry, a small in-memory notice is kept (`services::turns::turn_runs`). The next accepted turn, lesson deletion or quitting the app clears it. Nothing goes into saved transcript.
 - Steer reconciliation reads saved record, so a later bookkeeping failure cannot replay saved learner input.
 - The app never resends an answer blindly. Submit first checks saved record and whether a turn runs. A stream ending without a final event gets one read-only reattach; a second failure shows an error line.

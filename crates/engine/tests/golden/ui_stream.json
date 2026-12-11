@@ -2,474 +2,14 @@
 	{
 		"name": "reused ids get fresh ones",
 		"output": {
-			"frames": [
+			"events": [
 				{
-					"type": "agent_start"
+					"kind": "message_end",
+					"text": "done"
 				},
 				{
-					"type": "turn_start"
-				},
-				{
-					"type": "message_start",
-					"message": {
-						"role": "assistant",
-						"content": [
-							{
-								"type": "toolCall",
-								"id": "toolu_1~3",
-								"name": "echo",
-								"arguments": {
-									"text": "a"
-								}
-							}
-						],
-						"api": "godspeed-agent",
-						"provider": "agent",
-						"model": "outside-agent",
-						"stopReason": "pending",
-						"timestamp": "<ts>"
-					}
-				},
-				{
-					"type": "tool_execution_start",
-					"toolCallId": "toolu_1~3",
-					"toolName": "echo",
-					"args": {
-						"text": "a"
-					}
-				},
-				{
-					"type": "tool_execution_end",
-					"toolCallId": "toolu_1~3",
-					"toolName": "echo",
-					"result": {
-						"content": [
-							{
-								"type": "text",
-								"text": "echo: a"
-							}
-						],
-						"details": {
-							"text": "a"
-						}
-					},
-					"isError": false,
-					"durationMs": "<ms>"
-				},
-				{
-					"type": "message_end",
-					"message": {
-						"role": "assistant",
-						"content": [
-							{
-								"type": "toolCall",
-								"id": "toolu_1~3",
-								"name": "echo",
-								"arguments": {
-									"text": "a"
-								}
-							}
-						],
-						"api": "godspeed-agent",
-						"provider": "agent",
-						"model": "outside-agent",
-						"stopReason": "toolUse",
-						"timestamp": "<ts>"
-					}
-				},
-				{
-					"type": "message_start",
-					"message": {
-						"role": "toolResult",
-						"toolCallId": "toolu_1~3",
-						"toolName": "echo",
-						"content": [
-							{
-								"type": "text",
-								"text": "echo: a"
-							}
-						],
-						"details": {
-							"text": "a"
-						},
-						"isError": false,
-						"durationMs": "<ms>",
-						"timestamp": "<ts>"
-					}
-				},
-				{
-					"type": "message_end",
-					"message": {
-						"role": "toolResult",
-						"toolCallId": "toolu_1~3",
-						"toolName": "echo",
-						"content": [
-							{
-								"type": "text",
-								"text": "echo: a"
-							}
-						],
-						"details": {
-							"text": "a"
-						},
-						"isError": false,
-						"durationMs": "<ms>",
-						"timestamp": "<ts>"
-					}
-				},
-				{
-					"type": "turn_end",
-					"message": {
-						"role": "assistant",
-						"content": [
-							{
-								"type": "toolCall",
-								"id": "toolu_1~3",
-								"name": "echo",
-								"arguments": {
-									"text": "a"
-								}
-							}
-						],
-						"api": "godspeed-agent",
-						"provider": "agent",
-						"model": "outside-agent",
-						"stopReason": "toolUse",
-						"timestamp": "<ts>"
-					},
-					"toolResults": [
-						{
-							"role": "toolResult",
-							"toolCallId": "toolu_1~3",
-							"toolName": "echo",
-							"content": [
-								{
-									"type": "text",
-									"text": "echo: a"
-								}
-							],
-							"details": {
-								"text": "a"
-							},
-							"isError": false,
-							"durationMs": "<ms>",
-							"timestamp": "<ts>"
-						}
-					]
-				},
-				{
-					"type": "turn_start"
-				},
-				{
-					"type": "message_start",
-					"message": {
-						"role": "assistant",
-						"content": [
-							{
-								"type": "toolCall",
-								"id": "toolu_2",
-								"name": "echo",
-								"arguments": {
-									"text": "b"
-								}
-							}
-						],
-						"api": "godspeed-agent",
-						"provider": "agent",
-						"model": "outside-agent",
-						"stopReason": "pending",
-						"timestamp": "<ts>"
-					}
-				},
-				{
-					"type": "tool_execution_start",
-					"toolCallId": "toolu_2",
-					"toolName": "echo",
-					"args": {
-						"text": "b"
-					}
-				},
-				{
-					"type": "tool_execution_end",
-					"toolCallId": "toolu_2",
-					"toolName": "echo",
-					"result": {
-						"content": [
-							{
-								"type": "text",
-								"text": "echo: b"
-							}
-						],
-						"details": {
-							"text": "b"
-						}
-					},
-					"isError": false,
-					"durationMs": "<ms>"
-				},
-				{
-					"type": "message_end",
-					"message": {
-						"role": "assistant",
-						"content": [
-							{
-								"type": "toolCall",
-								"id": "toolu_2",
-								"name": "echo",
-								"arguments": {
-									"text": "b"
-								}
-							}
-						],
-						"api": "godspeed-agent",
-						"provider": "agent",
-						"model": "outside-agent",
-						"stopReason": "toolUse",
-						"timestamp": "<ts>"
-					}
-				},
-				{
-					"type": "message_start",
-					"message": {
-						"role": "toolResult",
-						"toolCallId": "toolu_2",
-						"toolName": "echo",
-						"content": [
-							{
-								"type": "text",
-								"text": "echo: b"
-							}
-						],
-						"details": {
-							"text": "b"
-						},
-						"isError": false,
-						"durationMs": "<ms>",
-						"timestamp": "<ts>"
-					}
-				},
-				{
-					"type": "message_end",
-					"message": {
-						"role": "toolResult",
-						"toolCallId": "toolu_2",
-						"toolName": "echo",
-						"content": [
-							{
-								"type": "text",
-								"text": "echo: b"
-							}
-						],
-						"details": {
-							"text": "b"
-						},
-						"isError": false,
-						"durationMs": "<ms>",
-						"timestamp": "<ts>"
-					}
-				},
-				{
-					"type": "turn_end",
-					"message": {
-						"role": "assistant",
-						"content": [
-							{
-								"type": "toolCall",
-								"id": "toolu_2",
-								"name": "echo",
-								"arguments": {
-									"text": "b"
-								}
-							}
-						],
-						"api": "godspeed-agent",
-						"provider": "agent",
-						"model": "outside-agent",
-						"stopReason": "toolUse",
-						"timestamp": "<ts>"
-					},
-					"toolResults": [
-						{
-							"role": "toolResult",
-							"toolCallId": "toolu_2",
-							"toolName": "echo",
-							"content": [
-								{
-									"type": "text",
-									"text": "echo: b"
-								}
-							],
-							"details": {
-								"text": "b"
-							},
-							"isError": false,
-							"durationMs": "<ms>",
-							"timestamp": "<ts>"
-						}
-					]
-				},
-				{
-					"type": "turn_start"
-				},
-				{
-					"type": "message_start",
-					"message": {
-						"role": "assistant",
-						"content": [
-							{
-								"type": "text",
-								"text": "done"
-							}
-						],
-						"api": "godspeed-agent",
-						"provider": "agent",
-						"model": "outside-agent",
-						"stopReason": "pending",
-						"timestamp": "<ts>"
-					}
-				},
-				{
-					"type": "message_update",
-					"message": {
-						"role": "assistant",
-						"content": [
-							{
-								"type": "text",
-								"text": "done"
-							}
-						],
-						"api": "godspeed-agent",
-						"provider": "agent",
-						"model": "outside-agent",
-						"stopReason": "pending",
-						"timestamp": "<ts>"
-					}
-				},
-				{
-					"type": "message_end",
-					"message": {
-						"role": "assistant",
-						"content": [
-							{
-								"type": "text",
-								"text": "done"
-							}
-						],
-						"api": "godspeed-agent",
-						"provider": "agent",
-						"model": "outside-agent",
-						"stopReason": "stop",
-						"timestamp": "<ts>"
-					}
-				},
-				{
-					"type": "turn_end",
-					"message": {
-						"role": "assistant",
-						"content": [
-							{
-								"type": "text",
-								"text": "done"
-							}
-						],
-						"api": "godspeed-agent",
-						"provider": "agent",
-						"model": "outside-agent",
-						"stopReason": "stop",
-						"timestamp": "<ts>"
-					},
-					"toolResults": []
-				},
-				{
-					"type": "agent_end",
-					"messages": [
-						{
-							"role": "assistant",
-							"content": [
-								{
-									"type": "toolCall",
-									"id": "toolu_1~3",
-									"name": "echo",
-									"arguments": {
-										"text": "a"
-									}
-								}
-							],
-							"api": "godspeed-agent",
-							"provider": "agent",
-							"model": "outside-agent",
-							"stopReason": "toolUse",
-							"timestamp": "<ts>"
-						},
-						{
-							"role": "toolResult",
-							"toolCallId": "toolu_1~3",
-							"toolName": "echo",
-							"content": [
-								{
-									"type": "text",
-									"text": "echo: a"
-								}
-							],
-							"details": {
-								"text": "a"
-							},
-							"isError": false,
-							"durationMs": "<ms>",
-							"timestamp": "<ts>"
-						},
-						{
-							"role": "assistant",
-							"content": [
-								{
-									"type": "toolCall",
-									"id": "toolu_2",
-									"name": "echo",
-									"arguments": {
-										"text": "b"
-									}
-								}
-							],
-							"api": "godspeed-agent",
-							"provider": "agent",
-							"model": "outside-agent",
-							"stopReason": "toolUse",
-							"timestamp": "<ts>"
-						},
-						{
-							"role": "toolResult",
-							"toolCallId": "toolu_2",
-							"toolName": "echo",
-							"content": [
-								{
-									"type": "text",
-									"text": "echo: b"
-								}
-							],
-							"details": {
-								"text": "b"
-							},
-							"isError": false,
-							"durationMs": "<ms>",
-							"timestamp": "<ts>"
-						},
-						{
-							"role": "assistant",
-							"content": [
-								{
-									"type": "text",
-									"text": "done"
-								}
-							],
-							"api": "godspeed-agent",
-							"provider": "agent",
-							"model": "outside-agent",
-							"stopReason": "stop",
-							"timestamp": "<ts>"
-						}
-					]
-				},
-				"[DONE]"
+					"kind": "done"
+				}
 			],
 			"finished": [
 				{
@@ -558,327 +98,36 @@
 				}
 			],
 			"failures": [],
-			"late": 24
+			"late": [
+				{
+					"kind": "message_end",
+					"text": "done"
+				},
+				{
+					"kind": "done"
+				}
+			]
 		}
 	},
 	{
 		"name": "fresh ids stay",
 		"output": {
-			"frames": [
+			"events": [
 				{
-					"type": "agent_start"
+					"kind": "message_update",
+					"text": "Look at this."
 				},
 				{
-					"type": "turn_start"
+					"kind": "message_end",
+					"text": "Look at this."
 				},
 				{
-					"type": "message_start",
-					"message": {
-						"role": "assistant",
-						"content": [
-							{
-								"type": "text",
-								"text": "Look "
-							}
-						],
-						"api": "godspeed-agent",
-						"provider": "agent",
-						"model": "outside-agent",
-						"stopReason": "pending",
-						"timestamp": "<ts>"
-					}
+					"kind": "message_end",
+					"text": "ok"
 				},
 				{
-					"type": "message_update",
-					"message": {
-						"role": "assistant",
-						"content": [
-							{
-								"type": "text",
-								"text": "Look at this."
-							},
-							{
-								"type": "toolCall",
-								"id": "toolu_2",
-								"name": "echo",
-								"arguments": {
-									"text": "c"
-								}
-							}
-						],
-						"api": "godspeed-agent",
-						"provider": "agent",
-						"model": "outside-agent",
-						"stopReason": "pending",
-						"timestamp": "<ts>"
-					}
-				},
-				{
-					"type": "tool_execution_start",
-					"toolCallId": "toolu_2",
-					"toolName": "echo",
-					"args": {
-						"text": "c"
-					}
-				},
-				{
-					"type": "tool_execution_end",
-					"toolCallId": "toolu_2",
-					"toolName": "echo",
-					"result": {
-						"content": [
-							{
-								"type": "text",
-								"text": "echo: c"
-							}
-						],
-						"details": {
-							"text": "c"
-						}
-					},
-					"isError": false,
-					"durationMs": "<ms>"
-				},
-				{
-					"type": "message_end",
-					"message": {
-						"role": "assistant",
-						"content": [
-							{
-								"type": "text",
-								"text": "Look at this."
-							},
-							{
-								"type": "toolCall",
-								"id": "toolu_2",
-								"name": "echo",
-								"arguments": {
-									"text": "c"
-								}
-							}
-						],
-						"api": "godspeed-agent",
-						"provider": "agent",
-						"model": "outside-agent",
-						"stopReason": "toolUse",
-						"timestamp": "<ts>"
-					}
-				},
-				{
-					"type": "message_start",
-					"message": {
-						"role": "toolResult",
-						"toolCallId": "toolu_2",
-						"toolName": "echo",
-						"content": [
-							{
-								"type": "text",
-								"text": "echo: c"
-							}
-						],
-						"details": {
-							"text": "c"
-						},
-						"isError": false,
-						"durationMs": "<ms>",
-						"timestamp": "<ts>"
-					}
-				},
-				{
-					"type": "message_end",
-					"message": {
-						"role": "toolResult",
-						"toolCallId": "toolu_2",
-						"toolName": "echo",
-						"content": [
-							{
-								"type": "text",
-								"text": "echo: c"
-							}
-						],
-						"details": {
-							"text": "c"
-						},
-						"isError": false,
-						"durationMs": "<ms>",
-						"timestamp": "<ts>"
-					}
-				},
-				{
-					"type": "turn_end",
-					"message": {
-						"role": "assistant",
-						"content": [
-							{
-								"type": "text",
-								"text": "Look at this."
-							},
-							{
-								"type": "toolCall",
-								"id": "toolu_2",
-								"name": "echo",
-								"arguments": {
-									"text": "c"
-								}
-							}
-						],
-						"api": "godspeed-agent",
-						"provider": "agent",
-						"model": "outside-agent",
-						"stopReason": "toolUse",
-						"timestamp": "<ts>"
-					},
-					"toolResults": [
-						{
-							"role": "toolResult",
-							"toolCallId": "toolu_2",
-							"toolName": "echo",
-							"content": [
-								{
-									"type": "text",
-									"text": "echo: c"
-								}
-							],
-							"details": {
-								"text": "c"
-							},
-							"isError": false,
-							"durationMs": "<ms>",
-							"timestamp": "<ts>"
-						}
-					]
-				},
-				{
-					"type": "turn_start"
-				},
-				{
-					"type": "message_start",
-					"message": {
-						"role": "assistant",
-						"content": [
-							{
-								"type": "text",
-								"text": "ok"
-							}
-						],
-						"api": "godspeed-agent",
-						"provider": "agent",
-						"model": "outside-agent",
-						"stopReason": "pending",
-						"timestamp": "<ts>"
-					}
-				},
-				{
-					"type": "message_update",
-					"message": {
-						"role": "assistant",
-						"content": [
-							{
-								"type": "text",
-								"text": "ok"
-							}
-						],
-						"api": "godspeed-agent",
-						"provider": "agent",
-						"model": "outside-agent",
-						"stopReason": "pending",
-						"timestamp": "<ts>"
-					}
-				},
-				{
-					"type": "message_end",
-					"message": {
-						"role": "assistant",
-						"content": [
-							{
-								"type": "text",
-								"text": "ok"
-							}
-						],
-						"api": "godspeed-agent",
-						"provider": "agent",
-						"model": "outside-agent",
-						"stopReason": "stop",
-						"timestamp": "<ts>"
-					}
-				},
-				{
-					"type": "turn_end",
-					"message": {
-						"role": "assistant",
-						"content": [
-							{
-								"type": "text",
-								"text": "ok"
-							}
-						],
-						"api": "godspeed-agent",
-						"provider": "agent",
-						"model": "outside-agent",
-						"stopReason": "stop",
-						"timestamp": "<ts>"
-					},
-					"toolResults": []
-				},
-				{
-					"type": "agent_end",
-					"messages": [
-						{
-							"role": "assistant",
-							"content": [
-								{
-									"type": "text",
-									"text": "Look at this."
-								},
-								{
-									"type": "toolCall",
-									"id": "toolu_2",
-									"name": "echo",
-									"arguments": {
-										"text": "c"
-									}
-								}
-							],
-							"api": "godspeed-agent",
-							"provider": "agent",
-							"model": "outside-agent",
-							"stopReason": "toolUse",
-							"timestamp": "<ts>"
-						},
-						{
-							"role": "toolResult",
-							"toolCallId": "toolu_2",
-							"toolName": "echo",
-							"content": [
-								{
-									"type": "text",
-									"text": "echo: c"
-								}
-							],
-							"details": {
-								"text": "c"
-							},
-							"isError": false,
-							"durationMs": "<ms>",
-							"timestamp": "<ts>"
-						},
-						{
-							"role": "assistant",
-							"content": [
-								{
-									"type": "text",
-									"text": "ok"
-								}
-							],
-							"api": "godspeed-agent",
-							"provider": "agent",
-							"model": "outside-agent",
-							"stopReason": "stop",
-							"timestamp": "<ts>"
-						}
-					]
-				},
-				"[DONE]"
+					"kind": "done"
+				}
 			],
 			"finished": [
 				{
@@ -936,127 +185,61 @@
 				}
 			],
 			"failures": [],
-			"late": 17
+			"late": [
+				{
+					"kind": "message_end",
+					"text": "Look at this."
+				},
+				{
+					"kind": "message_end",
+					"text": "ok"
+				},
+				{
+					"kind": "done"
+				}
+			]
 		}
 	},
 	{
 		"name": "run cannot start",
 		"output": {
-			"frames": [
+			"events": [
 				{
-					"type": "error",
-					"errorText": "loop: godspeed couldn't find Claude Code on this computer."
+					"kind": "error",
+					"text": "loop: godspeed couldn't find Claude Code on this computer."
 				},
-				"[DONE]"
+				{
+					"kind": "done"
+				}
 			],
 			"finished": [],
 			"failures": [],
-			"late": 2
+			"late": [
+				{
+					"kind": "error",
+					"text": "loop: godspeed couldn't find Claude Code on this computer."
+				},
+				{
+					"kind": "done"
+				}
+			]
 		}
 	},
 	{
 		"name": "finish fails",
 		"output": {
-			"frames": [
+			"events": [
 				{
-					"type": "agent_start"
+					"kind": "message_end",
+					"text": "hello there"
 				},
 				{
-					"type": "turn_start"
+					"kind": "error",
+					"text": "settle: disk full"
 				},
 				{
-					"type": "message_start",
-					"message": {
-						"role": "assistant",
-						"content": [
-							{
-								"type": "text",
-								"text": "hello "
-							}
-						],
-						"api": "godspeed-agent",
-						"provider": "agent",
-						"model": "outside-agent",
-						"stopReason": "pending",
-						"timestamp": "<ts>"
-					}
-				},
-				{
-					"type": "message_update",
-					"message": {
-						"role": "assistant",
-						"content": [
-							{
-								"type": "text",
-								"text": "hello there"
-							}
-						],
-						"api": "godspeed-agent",
-						"provider": "agent",
-						"model": "outside-agent",
-						"stopReason": "pending",
-						"timestamp": "<ts>"
-					}
-				},
-				{
-					"type": "message_end",
-					"message": {
-						"role": "assistant",
-						"content": [
-							{
-								"type": "text",
-								"text": "hello there"
-							}
-						],
-						"api": "godspeed-agent",
-						"provider": "agent",
-						"model": "outside-agent",
-						"stopReason": "stop",
-						"timestamp": "<ts>"
-					}
-				},
-				{
-					"type": "turn_end",
-					"message": {
-						"role": "assistant",
-						"content": [
-							{
-								"type": "text",
-								"text": "hello there"
-							}
-						],
-						"api": "godspeed-agent",
-						"provider": "agent",
-						"model": "outside-agent",
-						"stopReason": "stop",
-						"timestamp": "<ts>"
-					},
-					"toolResults": []
-				},
-				{
-					"type": "agent_end",
-					"messages": [
-						{
-							"role": "assistant",
-							"content": [
-								{
-									"type": "text",
-									"text": "hello there"
-								}
-							],
-							"api": "godspeed-agent",
-							"provider": "agent",
-							"model": "outside-agent",
-							"stopReason": "stop",
-							"timestamp": "<ts>"
-						}
-					]
-				},
-				{
-					"type": "error",
-					"errorText": "settle: disk full"
-				},
-				"[DONE]"
+					"kind": "done"
+				}
 			],
 			"finished": [
 				{
@@ -1080,7 +263,19 @@
 					"reported": null
 				}
 			],
-			"late": 9
+			"late": [
+				{
+					"kind": "message_end",
+					"text": "hello there"
+				},
+				{
+					"kind": "error",
+					"text": "settle: disk full"
+				},
+				{
+					"kind": "done"
+				}
+			]
 		}
 	}
 ]

@@ -1,15 +1,14 @@
-//! Shared live-turn SSE attachment, streaming `TeacherText` delta application, turn abort, and
-//! draft-attachment conversion used by both `LessonPage` and `AskPage`.
+//! Shared live-turn stream attachment, streaming `TeacherText` delta application, turn abort, and
+//! draft-attachment conversion used by `LessonPage` and `AskPage`.
 
 use std::sync::Arc;
 
 use gpui_kit::{Context, Entity, SharedString, Task};
 use gs_core::messages::attachments::ChatAttachment;
-use gs_services::turns::turn_runs::{abort_turn, attach_turn, running_turn};
+use gs_services::turns::turn_runs::{TurnStreamEvent, abort_turn, attach_turn, running_turn};
 
 use crate::bridge;
 use crate::reading::TeacherText;
-use crate::records::lesson::{StreamEvent, parse_sse_line};
 use crate::writing::attachments::DraftAttachment;
 
 /// Converts draft attachments into the optional wire list expected by `ChatInput`.
@@ -76,13 +75,13 @@ pub(super) fn finish_passage<V: 'static>(stream_passage: &mut Option<(Entity<Tea
 /// Callbacks driving `LiveTurnStream::attach` for a specific page (`LessonPage` or `AskPage`).
 pub(super) struct LiveTurnHooks<V> {
 	pub(super) is_current: fn(&V, &SharedString) -> bool,
-	pub(super) on_event: fn(&mut V, StreamEvent, &mut Context<V>) -> bool,
+	pub(super) on_event: fn(&mut V, TurnStreamEvent, &mut Context<V>) -> bool,
 	pub(super) on_missing: fn(&mut V, &SharedString),
 	pub(super) on_done: fn(&mut V, &SharedString, &mut Context<V>),
 }
 
 /// Attaches to a chat's active `TurnHandle` (or waits briefly via `attach_turn`) and streams
-/// parsed `StreamEvent`s into `hooks` until the turn finishes or the page navigates away.
+/// typed `TurnStreamEvent`s into `hooks` until the turn finishes or the page navigates away.
 pub(super) struct LiveTurnStream;
 
 impl LiveTurnStream {
@@ -104,8 +103,7 @@ impl LiveTurnStream {
 				return;
 			};
 			let mut rx = handle.subscribe();
-			while let Some(frame) = rx.recv().await {
-				let Some(event) = parse_sse_line(&frame) else { continue };
+			while let Some(event) = rx.recv().await {
 				let keep_going = page
 					.update(cx, |page, cx| {
 						if !(hooks.is_current)(page, &chat_id) {

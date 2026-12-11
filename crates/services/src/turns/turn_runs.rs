@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use gs_engine::turn::ui_stream::TurnHandle;
+pub use gs_engine::turn::ui_stream::TurnStreamEvent;
 use gs_runtime::Verdict;
 
 use super::dismissal_park::log_parked_dismissal;

@@ -330,10 +330,24 @@ pub(crate) fn wrote_anything(messages: &[Json]) -> bool {
 mod tests {
 	use super::*;
 
-	fn played(play: impl FnOnce(&mut TranscriptBuilder, &mut dyn FnMut(AgentEvent))) -> (Vec<String>, Vec<Json>) {
+	fn event_kind(event: &AgentEvent) -> &'static str {
+		match event {
+			AgentEvent::AgentStart => "agent_start",
+			AgentEvent::TurnStart => "turn_start",
+			AgentEvent::MessageStart(_) => "message_start",
+			AgentEvent::MessageUpdate(_) => "message_update",
+			AgentEvent::MessageEnd(_) => "message_end",
+			AgentEvent::ToolExecutionStart { .. } => "tool_execution_start",
+			AgentEvent::ToolExecutionEnd { .. } => "tool_execution_end",
+			AgentEvent::TurnEnd { .. } => "turn_end",
+			AgentEvent::AgentEnd { .. } => "agent_end",
+		}
+	}
+
+	fn played(play: impl FnOnce(&mut TranscriptBuilder, &mut dyn FnMut(AgentEvent))) -> (Vec<&'static str>, Vec<Json>) {
 		let mut builder = TranscriptBuilder::new(json!({ "api": "godspeed-agent", "provider": "agent", "id": "outside-agent" }), []);
 		let mut events = Vec::new();
-		play(&mut builder, &mut |event: AgentEvent| events.push(event.to_json()["type"].str_or_empty().to_owned()));
+		play(&mut builder, &mut |event: AgentEvent| events.push(event_kind(&event)));
 		(events, builder.messages().to_vec())
 	}
 
@@ -400,9 +414,18 @@ mod tests {
 	fn a_step_ends_once_its_calls_all_have_results_not_when_the_agent_writes_on() {
 		// The window reads a step's results from its turn_end: a conclusion that waited there for
 		// the agent's next words left the problem open beside its own conclusion.
-		let events = std::cell::RefCell::new(Vec::<Json>::new());
-		let mut emit = |event: AgentEvent| events.borrow_mut().push(event.to_json());
-		let turn_ends = || events.borrow().iter().filter(|e| e["type"].as_str() == Some("turn_end")).cloned().collect::<Vec<_>>();
+		let events = std::cell::RefCell::new(Vec::<AgentEvent>::new());
+		let mut emit = |event: AgentEvent| events.borrow_mut().push(event);
+		let turn_ends = || {
+			events
+				.borrow()
+				.iter()
+				.filter_map(|e| match e {
+					AgentEvent::TurnEnd { tool_results, .. } => Some(tool_results.clone()),
+					_ => None,
+				})
+				.collect::<Vec<_>>()
+		};
 		let mut b = TranscriptBuilder::new(json!({}), []);
 		b.start(&mut emit);
 		b.tool_call("c1", "conclude", &json!({}), &mut emit);
@@ -412,7 +435,7 @@ mod tests {
 		b.tool_result(json!({ "role": "toolResult", "toolCallId": "c2" }), &mut emit);
 		let ended = turn_ends();
 		assert_eq!(ended.len(), 1, "both results are in");
-		assert_eq!(ended[0]["toolResults"].items().iter().map(|r| r["toolCallId"].str_or_empty()).collect::<Vec<_>>(), ["c1", "c2"]);
+		assert_eq!(ended[0].iter().map(|r| r["toolCallId"].str_or_empty()).collect::<Vec<_>>(), ["c1", "c2"]);
 		b.text_done("Done.".to_owned(), &mut emit);
 		b.finish(&End::Completed, &mut emit);
 		assert_eq!(turn_ends().len(), 2, "one per step");

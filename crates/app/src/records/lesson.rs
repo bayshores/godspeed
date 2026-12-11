@@ -1,4 +1,4 @@
-//! Typed views of a lesson's persisted record, live work, pending question and turn stream.
+//! Typed views of a lesson's persisted record, live work and pending question.
 //! Reads from `gs_services` and derives plan position, stops and pending questions through
 //! `gs_core`, so the window never duplicates server rules.
 
@@ -8,7 +8,7 @@ use std::sync::Arc;
 use gpui_kit::SharedString;
 use gs_core::contracts::chat::{ChatKind, GRADE_ANSWER_TOOL};
 use gs_core::contracts::ideas::IdeaPick;
-use gs_core::messages::native_messages::{active_problem_of, dangling_question_of, failed_output_call_ids, is_learner_pick, must_answer_first, user_facing_text_of};
+use gs_core::messages::native_messages::{active_problem_of, dangling_question_of, failed_output_call_ids, is_learner_pick, must_answer_first};
 use gs_core::messages::pending::is_open_graded_tool;
 use gs_core::messages::role::{Role, is_custom, is_ok_tool_result};
 use gs_core::session::plan::{derive_plan_statuses_lh, plan_running_now};
@@ -16,7 +16,7 @@ use gs_core::session::plan_step_bar::{ordered_plan_ids, step_bar};
 use gs_core::session::turn_cause::TurnCause;
 use gs_core::study::kept::kept_sentences;
 use gs_core::study::topic_end::{lesson_stop, shown_openers};
-use gs_json::{Json, parse};
+use gs_json::Json;
 use gs_services::turns::ideas_picks;
 use gs_services::turns::turn_liveness::is_turn_running;
 use gs_services::turns::turn_runs::turn_failure;
@@ -177,19 +177,6 @@ pub(crate) struct LessonLoad {
 	/// Persisted `customType: "review"` marker details so answered From earlier cards hydrate with
 	/// the server-computed `kept` sentence after `RecordChanged`.
 	pub(crate) reviews: Vec<Json>,
-}
-
-/// One parsed frame from `TurnHandle::subscribe`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum StreamEvent {
-	/// Full accumulated text of the current streaming assistant message so far.
-	MessageUpdate(String),
-	/// Assistant message completed; carries its final text when non-empty.
-	MessageEnd(String),
-	/// Turn reported an error line.
-	Error(String),
-	/// Stream closed (`data: [DONE]`).
-	Done,
 }
 
 /// Reads the persisted record, live work, running flag and any turn failure for `chat_id`. Only the
@@ -419,31 +406,6 @@ fn project_pending(messages: &[Json]) -> Option<PendingQuestion> {
 	None
 }
 
-/// Parses one SSE line from `TurnHandle::subscribe` into a `StreamEvent`.
-pub(crate) fn parse_sse_line(frame: &str) -> Option<StreamEvent> {
-	let payload = frame.trim().strip_prefix("data:")?.trim();
-	if payload == "[DONE]" {
-		return Some(StreamEvent::Done);
-	}
-	let parsed = parse(payload).ok()?;
-	match parsed["type"].as_str()? {
-		"message_update" => Some(StreamEvent::MessageUpdate(assistant_text(&parsed["message"]))),
-		"message_end" => Some(StreamEvent::MessageEnd(assistant_text(&parsed["message"]))),
-		"error" => {
-			let text = parsed["errorText"].as_str().or_else(|| parsed["message"].as_str()).unwrap_or("The turn failed.");
-			Some(StreamEvent::Error(text.to_owned()))
-		}
-		_ => None,
-	}
-}
-
-fn assistant_text(message: &Json) -> String {
-	if !Role::Assistant.is(message) {
-		return String::new();
-	}
-	user_facing_text_of(&message["content"], None).join("\n\n")
-}
-
 #[cfg(test)]
 mod tests {
 	use gs_base::config::Paths;
@@ -552,15 +514,6 @@ mod tests {
 				subject: Some(crate::records::lesson_approvals::ApprovalSubject { kind: crate::records::lesson_approvals::ApprovalSubjectKind::Command, text: SharedString::from("ls notes") }),
 			}
 		);
-	}
-
-	#[test]
-	fn parse_sse_line_reads_updates_errors_and_done() {
-		assert_eq!(parse_sse_line("data: [DONE]\n\n"), Some(StreamEvent::Done));
-		let update = r#"data: {"type":"message_update","message":{"role":"assistant","content":[{"type":"text","text":"Hello"}]}}"#;
-		assert_eq!(parse_sse_line(update), Some(StreamEvent::MessageUpdate("Hello".to_owned())));
-		let err = r#"data: {"type":"error","errorText":"Not logged in"}"#;
-		assert_eq!(parse_sse_line(err), Some(StreamEvent::Error("Not logged in".to_owned())));
 	}
 
 	#[test]
