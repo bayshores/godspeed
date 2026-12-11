@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
+use gs_agent::fs_tools::protected::Protected;
 use gs_agent::subagents::headless::HeadlessApi;
 use gs_agent::teacher::prompt_segments::{AgentKind, all_segment_paths};
 use gs_agent::teacher::teacher_agent::{AgentBuildOptions, LessonSetup, chat_setup, compose_instructions, homework_setup, practice_setup, prober_setup, teacher_setup};
@@ -345,20 +346,24 @@ impl World {
 		}
 	}
 
+	fn protected(&self) -> Arc<Protected> {
+		Arc::new(Protected::new(&std::env::temp_dir().join("gs-golden-home"), &std::env::temp_dir().join("gs-golden-data")))
+	}
+
 	fn prober(&self, chat_id: &str) -> ProberToolContext {
-		ProberToolContext { probe: ProbeDoneContext { chat_id: chat_id.to_owned(), chat_store: self.chat_port(), deliver: self.deliver() }, jobs: self.jobs(chat_id), side: LessonSide::default() }
+		ProberToolContext { probe: ProbeDoneContext { chat_id: chat_id.to_owned(), chat_store: self.chat_port(), deliver: self.deliver() }, jobs: self.jobs(chat_id), side: LessonSide::default(), protected: self.protected() }
 	}
 
 	fn teacher(&self, chat_id: &str) -> TeacherToolContext {
-		TeacherToolContext { plan: self.plan(chat_id), jobs: self.jobs(chat_id), side: LessonSide::default() }
+		TeacherToolContext { plan: self.plan(chat_id), jobs: self.jobs(chat_id), side: LessonSide::default(), protected: self.protected() }
 	}
 
 	fn practice(&self, chat_id: &str) -> PracticeToolContext {
-		PracticeToolContext { chat_id: chat_id.to_owned(), chat_store: self.chat_port(), graph_nodes: None, jobs: None, side: LessonSide::default(), pages: no_pages() }
+		PracticeToolContext { chat_id: chat_id.to_owned(), chat_store: self.chat_port(), graph_nodes: None, jobs: None, side: LessonSide::default(), pages: no_pages(), protected: self.protected() }
 	}
 
 	fn homework(&self, chat_id: &str, homework: Arc<Deadline>) -> HomeworkToolContext {
-		HomeworkToolContext { chat_id: chat_id.to_owned(), chat_store: self.chat_port(), homework, jobs: None, side: LessonSide::default(), pages: no_pages() }
+		HomeworkToolContext { chat_id: chat_id.to_owned(), chat_store: self.chat_port(), homework, jobs: None, side: LessonSide::default(), pages: no_pages(), protected: self.protected() }
 	}
 }
 
@@ -483,7 +488,7 @@ fn agents(prompts: &PromptOverrides) -> Json {
 	let toggled = |toggles: Json| AgentBuildOptions { tool_toggles: Some(toggles), ..opts() };
 	let rules = || Some("The learner's rules:\n- Use Python.".to_owned());
 	let off = || json!({ "research": false, "pdf": false });
-	let teacher = || TeacherToolContext { plan: w.plan("lesson"), jobs: w.jobs("lesson"), side: w.side() };
+	let teacher = || TeacherToolContext { plan: w.plan("lesson"), jobs: w.jobs("lesson"), side: w.side(), protected: w.protected() };
 	let chat = ChatToolContext { teacher: teacher(), graph_nodes: Some(nodes_of(Vec::new())), check_marks: marks_kept(), pages: no_pages(), problems: None, workspace_tools: Vec::new(), lookup_file: None, folder_file: None };
 	let deadline = Deadline::new(Vec::new());
 	let explicit: Vec<Arc<dyn Tool>> = bare_question_tools().into_iter().map(FnTool::into_arc).collect();

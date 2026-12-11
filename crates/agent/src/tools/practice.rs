@@ -29,6 +29,7 @@ use super::problem_piece::{NO_STATEMENT, source_field, typed, with_piece};
 use gs_core::session::schema::{literals_or_null, object, one_of_literals, string};
 use super::side::{LessonSide, file_tools, filter_enabled};
 use super::visual::{problem_figure, with_figure, with_figure_field};
+use crate::fs_tools::protected::Protected;
 use crate::subagents::headless::HeadlessApi;
 
 /// The whole graph's nodes (id and name), read fresh per pose.
@@ -48,6 +49,7 @@ pub struct PracticeToolContext {
 	pub jobs: Option<JobToolContext>,
 	pub side: LessonSide,
 	pub pages: Arc<dyn ProblemPages>,
+	pub protected: Arc<Protected>,
 }
 
 /// The stored record's messages (none when the lesson is gone).
@@ -430,15 +432,15 @@ pub fn practice_tools(ctx: &PracticeToolContext, enabled: Option<&Json>) -> Vec<
 	let record = PlanContext::new(ctx.chat_id.clone(), ctx.chat_store.clone());
 	let extras = PoseExtras { figures: ctx.side.figures(enabled), folder_file: None };
 	let mut tools = vec![problem_tool(&gate, ctx.graph_nodes.clone(), problem_parameters(), None, &ctx.pages, None, extras), conclude_tool(&gate, record)];
-	tools.extend(practice_side_tools(ctx.jobs.as_ref(), &ctx.side, enabled));
+	tools.extend(practice_side_tools(ctx.jobs.as_ref(), &ctx.side, &ctx.protected, enabled));
 	heal_tool_record(tools)
 }
 
 /// The rarely needed set practice and homework share: the learner's files, the research and pdf
 /// jobs (demo stays teach-only) and the lesson's side tools. The teacher's Settings
 /// switches apply to them.
-pub(crate) fn practice_side_tools(jobs: Option<&JobToolContext>, side: &LessonSide, enabled: Option<&Json>) -> Vec<FnTool> {
-	let mut tools = file_tools(side);
+pub(crate) fn practice_side_tools(jobs: Option<&JobToolContext>, side: &LessonSide, protected: &Arc<Protected>, enabled: Option<&Json>) -> Vec<FnTool> {
+	let mut tools = file_tools(side, protected);
 	if let Some(jobs) = jobs {
 		tools.extend([research_tool(jobs), pdf_tool(jobs)]);
 	}
@@ -522,7 +524,8 @@ mod tests {
 
 		let practice = |minutes| {
 			let PlanContext { chat_id, chat_store, .. } = record(worked(minutes));
-			let ctx = PracticeToolContext { chat_id, chat_store, graph_nodes: None, jobs: None, side: LessonSide::default(), pages: no_pages() };
+			let protected = Arc::new(Protected::new(&std::env::temp_dir().join("gs-practice-home"), &std::env::temp_dir().join("gs-practice-data")));
+			let ctx = PracticeToolContext { chat_id, chat_store, graph_nodes: None, jobs: None, side: LessonSide::default(), pages: no_pages(), protected };
 			practice_tools(&ctx, None).into_iter().find(|t| t.name() == "conclude").unwrap()
 		};
 		let out = conclude(&practice(26), "solved", Json::Null).await;
@@ -534,7 +537,8 @@ mod tests {
 	fn drawing_problem(enabled: Option<&Json>) -> FnTool {
 		let PlanContext { chat_id, chat_store, .. } = record(vec![]);
 		let side = LessonSide { visual: Some(crate::subagents::test_support::FakeHeadless::new(Err("no demo".to_owned()))), ..LessonSide::default() };
-		let ctx = PracticeToolContext { chat_id, chat_store, graph_nodes: None, jobs: None, side, pages: no_pages() };
+		let protected = Arc::new(Protected::new(&std::env::temp_dir().join("gs-practice-home"), &std::env::temp_dir().join("gs-practice-data")));
+		let ctx = PracticeToolContext { chat_id, chat_store, graph_nodes: None, jobs: None, side, pages: no_pages(), protected };
 		practice_tools(&ctx, enabled).into_iter().find(|t| t.name() == "problem").unwrap()
 	}
 

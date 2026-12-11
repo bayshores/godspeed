@@ -231,7 +231,7 @@ impl Tool for PdfTool {
 
 /// Reads the PDF at `path` (resolved like the file tools: `~` and relative mean home) for
 /// `question`. Never fails: a failure is a brief starting "PDF failed:".
-pub(crate) async fn run_pdf_reader_agent(path: &str, question: &str, pdf: &Pdf, keeper: Option<Keeper>, opts: &JobAgentOptions) -> Json {
+pub(crate) async fn run_pdf_reader_agent(path: &str, question: &str, pdf: &Pdf, protected: &Protected, keeper: Option<Keeper>, opts: &JobAgentOptions) -> Json {
 	let pdf_path = resolve_source_path(Some(path));
 	let shown = pdf_path.to_string_lossy().into_owned();
 	let keeping = keeper.is_some();
@@ -246,7 +246,7 @@ pub(crate) async fn run_pdf_reader_agent(path: &str, question: &str, pdf: &Pdf, 
 		read: Mutex::new(Reading { kept, ..Reading::default() }),
 	});
 	// A protected place or a source that cannot open fails before the job starts.
-	if let Err(reason) = Protected::current().refuse(path, &pdf_path) {
+	if let Err(reason) = protected.refuse(path, &pdf_path) {
 		return reader.result(&shown, question, &format!("PDF failed: {reason}"));
 	}
 	if let Err(reason) = probe_readable(pdf, &pdf_path, opts.abort_signal.as_ref()).await {

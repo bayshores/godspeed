@@ -7,7 +7,7 @@ mod glob;
 pub mod grep;
 pub mod ls;
 pub mod pdf_read;
-pub(crate) mod protected;
+pub mod protected;
 pub mod read;
 mod walk;
 pub mod web;

@@ -13,6 +13,7 @@ pub mod workspace;
 
 use std::sync::Arc;
 
+use gs_agent::fs_tools::protected::Protected;
 use gs_base::config::Paths;
 use gs_base::events::Events;
 use gs_base::locks::Locks;
@@ -23,6 +24,7 @@ use gs_store::Stores;
 /// area owns its own field's type.
 pub struct App {
 	pub paths: Paths,
+	pub protected: Arc<Protected>,
 	pub events: Events,
 	pub locks: Locks,
 	pub stores: Stores,
@@ -49,8 +51,10 @@ impl App {
 		let events = Events::new();
 		let locks = Locks::new();
 		let stores = Stores::new(&paths, &events, &locks);
+		let protected = Arc::new(Protected::new(&paths.home, &paths.data));
 		let app = Arc::new(App {
 			stores,
+			protected,
 			pdf: gs_pdf::worker::Pdf::from_env(&paths.resources),
 			search: gs_search::index::Search::new(&paths),
 			agents: Default::default(),

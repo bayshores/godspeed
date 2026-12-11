@@ -17,7 +17,7 @@ use super::walk::{timeout_notice, walk_files_within};
 
 const DEFAULT_LIMIT: usize = 1000;
 
-pub fn find_tool() -> Arc<dyn Tool> {
+pub fn find_tool(protected: Arc<Protected>) -> Arc<dyn Tool> {
 	let parameters = schema::object(
 		&["pattern"],
 		vec![
@@ -33,19 +33,21 @@ pub fn find_tool() -> Arc<dyn Tool> {
 			output_limit()
 		),
 		parameters,
-		|args, ctx| async move {
-			if ctx.abort.is_aborted() {
-				return Ok(Json::Str("Operation aborted".to_owned()));
+		move |args, ctx| {
+			let protected = protected.clone();
+			async move {
+				if ctx.abort.is_aborted() {
+					return Ok(Json::Str("Operation aborted".to_owned()));
+				}
+				let given = args["path"].str_or_empty().to_owned();
+				let dir = resolve_source_path(args["path"].as_str());
+				let pattern = args["pattern"].str_or_empty().to_owned();
+				let limit = args["limit"].as_i64().map_or(DEFAULT_LIMIT, |l| l.max(0) as usize);
+				off_thread(move || {
+					protected.refuse(&given, &dir)?;
+					find_within(&dir, &pattern, limit, &protected, &ctx.abort, WALK_TIMEOUT_MS)
+				}).await
 			}
-			let given = args["path"].str_or_empty().to_owned();
-			let dir = resolve_source_path(args["path"].as_str());
-			let pattern = args["pattern"].str_or_empty().to_owned();
-			let limit = args["limit"].as_i64().map_or(DEFAULT_LIMIT, |l| l.max(0) as usize);
-			off_thread(move || {
-				let guard = Protected::current();
-				guard.refuse(&given, &dir)?;
-				find_within(&dir, &pattern, limit, &guard, &ctx.abort, WALK_TIMEOUT_MS)
-			}).await
 		},
 	).into_arc()
 }

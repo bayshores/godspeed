@@ -35,6 +35,7 @@ use super::pdf_reader::{Keeper, run_pdf_reader_agent};
 use super::pi_run::{JobAgentOptions, OnActivity, OnUsage};
 use super::researcher::{ResearcherRunOptions, run_researcher_agent};
 use crate::fs_tools::fs_shared::resolve_source_path;
+use crate::fs_tools::protected::Protected;
 
 /// What the runner needs from the server: its stores, `deliver`, the agent the jobs run on, and the
 /// server state the runner reads.
@@ -45,6 +46,7 @@ pub trait JobHost: Send + Sync {
 	/// The lesson `chat_id` answers its job's permission questions.
 	fn approve(&self, chat_id: &str) -> Approve;
 	fn pdf(&self) -> &Pdf;
+	fn protected(&self) -> &Protected;
 	fn job_aborts(&self) -> &JobAborts;
 	/// `os.tmpdir()`: the research job's PDF folder goes here.
 	fn tmp_dir(&self) -> &Path;
@@ -368,7 +370,7 @@ impl JobRunner {
 			let host = self.host.clone();
 			Keeper { file_id: file.file_id.clone(), pages: std::mem::take(&mut file.pages), keep: Box::new(move |page, markdown| host.keep_page(&file, page, markdown)) }
 		});
-		let result = run_pdf_reader_agent(path, question, self.host.pdf(), keeper, &self.job_agent_options(&job, ctx)).await;
+		let result = run_pdf_reader_agent(path, question, self.host.pdf(), self.host.protected(), keeper, &self.job_agent_options(&job, ctx)).await;
 		static FAILED: std::sync::LazyLock<Re> = std::sync::LazyLock::new(|| Re::new(r"^PDF failed:\s*", "i"));
 		let brief = result["brief"].str_or_empty();
 		if FAILED.test(brief) && self.still_running(job_id) {

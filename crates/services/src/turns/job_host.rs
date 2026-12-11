@@ -9,6 +9,7 @@ use std::task::Context;
 use futures_util::future::BoxFuture;
 use futures_util::task::noop_waker_ref;
 use gs_base::tasks::detach;
+use gs_agent::fs_tools::protected::Protected;
 use gs_agent::subagents::aborts::JobAborts;
 use gs_agent::subagents::headless::{HeadlessApi, get_headless};
 use gs_agent::subagents::job_agent::JobAgent;
@@ -47,6 +48,10 @@ impl JobHost for AppJobs {
 
 	fn pdf(&self) -> &Pdf {
 		&self.0.pdf
+	}
+
+	fn protected(&self) -> &Protected {
+		&self.0.protected
 	}
 
 	fn job_aborts(&self) -> &JobAborts {
@@ -99,5 +104,52 @@ pub(crate) fn run_job(app: &Arc<App>, job_id: &str, input: Option<Json>) {
 			}
 			job.await;
 		});
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use gs_base::config::Paths;
+	use gs_base::fsx;
+	use gs_json::json;
+	use gs_store::jobs::CreateJobInit;
+
+	use super::*;
+	use crate::app::test_support::scratch_dir;
+
+	#[tokio::test]
+	async fn pdf_job_blocks_custom_app_data_secrets_created_after_startup() {
+		let root = scratch_dir("job-host-custom-data-protected");
+		let custom_data = root.join("Application Support/godspeed/data");
+		let home = root.join("home");
+		let tmp = root.join("tmp");
+		let res = root.join("res");
+		for dir in [&custom_data, &home, &tmp, &res] {
+			std::fs::create_dir_all(dir).unwrap();
+		}
+		// Packaged-app layout: custom OS data folder that is not `<cwd>/data` and not `LH_DATA_DIR`.
+		assert_ne!(custom_data, std::env::current_dir().unwrap().join("data"));
+		assert_ne!(std::env::var_os("LH_DATA_DIR").as_deref(), Some(custom_data.as_os_str()));
+		let app = App::new(Paths::new(custom_data.clone(), home, tmp, res), None);
+		assert!(!custom_data.join("search-key").exists());
+
+		// Write both secret files AFTER `App::new`.
+		fsx::write_text_atomic(&custom_data.join("search-key"), "%PDF-1.4\ntvly-secret").unwrap();
+		fsx::write_text_atomic(&custom_data.join("settings.json"), "%PDF-1.4\n{}").unwrap();
+
+		let chat = app.stores.chats.create_chat("PDF check", Some("study"), None, None, &[]).unwrap();
+		let chat_id = chat["id"].str_or_empty().to_owned();
+		let runner = create_job_runner(Arc::new(AppJobs(app.clone())));
+
+		for (i, secret) in ["search-key", "settings.json"].iter().enumerate() {
+			let secret_path = custom_data.join(secret).to_string_lossy().into_owned();
+			let input = json!({ "path": secret_path, "question": "What is in this file?" });
+			let init = CreateJobInit { kind: "pdf", chat_id: &chat_id, tool_call_id: &format!("call_{i}"), activity: None, input: Some(input.clone()) };
+			let job_id = app.stores.jobs.create_job(&init).unwrap()["id"].str_or_empty().to_owned();
+			runner.clone().run_job(job_id.clone(), Some(input)).await;
+			let finished = app.stores.jobs.get_job(&job_id).unwrap();
+			assert_eq!(finished["status"], Json::from("error"), "{secret}: {finished:?}");
+			assert_eq!(finished["result"]["brief"], Json::from(format!("PDF failed: Access denied: {secret_path} is a protected location.")), "{secret}");
+		}
 	}
 }

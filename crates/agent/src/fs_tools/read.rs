@@ -24,7 +24,7 @@ fn is_image(ext: &str) -> bool {
 	matches!(ext, ".jpg" | ".jpeg" | ".png" | ".gif" | ".webp" | ".bmp")
 }
 
-pub fn read_tool(lookup: Option<SpaceFileLookup>) -> Arc<dyn Tool> {
+pub fn read_tool(lookup: Option<SpaceFileLookup>, protected: Arc<Protected>) -> Arc<dyn Tool> {
 	let parameters = schema::object(
 		&["path"],
 		vec![
@@ -38,13 +38,13 @@ pub fn read_tool(lookup: Option<SpaceFileLookup>) -> Arc<dyn Tool> {
 		format!("Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to {MAX_LINES} lines or {} (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete.", output_limit()),
 		parameters,
 		move |args, _ctx| {
-			let lookup = lookup.clone();
+			let (lookup, protected) = (lookup.clone(), protected.clone());
 			async move {
 				let given = args["path"].str_or_empty().to_owned();
 				let file = resolve_source_path(args["path"].as_str());
 				let (offset, limit) = (args["offset"].as_i64(), args["limit"].as_i64());
 				off_thread(move || {
-					Protected::current().refuse(&given, &file)?;
+					protected.refuse(&given, &file)?;
 					read(&file, offset, limit, lookup.as_ref())
 				}).await
 			}

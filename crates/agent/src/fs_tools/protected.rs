@@ -5,7 +5,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use gs_base::config::{Paths, home_dir, resolve};
+use gs_base::config::resolve;
 use gs_base::fsx;
 
 /// Folders and files of the home folder, with `/` between parts.
@@ -48,17 +48,12 @@ const DATA_SECRETS: [&str; 2] = ["search-key", "settings.json"];
 
 /// Protected locations as lower-case path parts, in the spelling they are named by and with
 /// symlinks settled. A part is compared whole, so `.sshfoo` is not `.ssh`.
-pub(crate) struct Protected {
+pub struct Protected {
 	roots: Vec<Vec<String>>,
 	data_folders: Vec<Vec<String>>,
 }
 
 impl Protected {
-	/// The protected places of this learner's home folder and godspeed's data folder.
-	pub fn current() -> Protected {
-		Protected::new(&home_dir(), &Paths::from_env().data)
-	}
-
 	pub fn new(home: &Path, data: &Path) -> Protected {
 		let mut roots = Vec::new();
 		for location in HOME_LOCATIONS {
@@ -72,7 +67,7 @@ impl Protected {
 	/// Err when `path` is protected, in the words the tools give. `given` is the path as the
 	/// caller wrote it. The path is checked as named and with every symlink in it settled, so a
 	/// link into a protected folder is refused too.
-	pub fn refuse(&self, given: &str, path: &Path) -> Result<(), String> {
+	pub(crate) fn refuse(&self, given: &str, path: &Path) -> Result<(), String> {
 		if self.hides(&resolve(path)) || self.hides(&real_path(path)) {
 			return Err(format!("Access denied: {given} is a protected location."));
 		}
@@ -81,7 +76,7 @@ impl Protected {
 
 	/// True for a protected path, which a walk or listing leaves out. `path` has no symlink or
 	/// `..` in it, as a path made from an entry of a folder that was checked.
-	pub fn hides(&self, path: &Path) -> bool {
+	pub(crate) fn hides(&self, path: &Path) -> bool {
 		let parts = parts(path);
 		let Some(name) = parts.last() else { return false };
 		name.starts_with(".env")
@@ -249,5 +244,30 @@ mod tests {
 		assert!(guard.hides(&home.join(".env")));
 		assert!(guard.hides(&home.join("a/.env.local")));
 		assert!(!guard.hides(&home.join("a/b.txt")));
+	}
+
+	#[test]
+	#[cfg(unix)]
+	fn a_symlinked_data_folder_protects_secrets_written_after_construction() {
+		let dir = TempDir::new("protected-data-link");
+		std::fs::create_dir_all(dir.path().join("real-base")).unwrap();
+		dir.link("real-base", "alias-base");
+		// Construct before the data folder or its secret files exist, mirroring macOS `/var` -> `/private/var`.
+		let linked_data = dir.path().join("alias-base/godspeed/data");
+		let real_data = dir.path().join("real-base/godspeed/data");
+		let guard = Protected::new(&dir.path().join("home"), &linked_data);
+
+		dir.put("real-base/godspeed/data/search-key", "tvly-secret");
+		dir.put("real-base/godspeed/data/settings.json", "{}");
+		dir.put("real-base/godspeed/data/notes.txt", "ok");
+
+		for secret in ["search-key", "settings.json"] {
+			assert!(guard.refuse(secret, &linked_data.join(secret)).is_err(), "linked {secret}");
+			assert!(guard.refuse(secret, &real_data.join(secret)).is_err(), "real {secret}");
+			assert!(guard.hides(&linked_data.join(secret)), "hides linked {secret}");
+			assert!(guard.hides(&real_data.join(secret)), "hides real {secret}");
+		}
+		assert!(guard.refuse("notes.txt", &linked_data.join("notes.txt")).is_ok());
+		assert!(guard.refuse("notes.txt", &real_data.join("notes.txt")).is_ok());
 	}
 }

@@ -26,6 +26,10 @@ fn sends(agent: &FakeAgent) -> Vec<String> {
 	agent.sent().iter().filter(|m| m["type"].as_str() == Some("send")).map(|m| m["content"][0]["text"].str_or_empty().to_owned()).collect()
 }
 
+fn test_protected() -> Protected {
+	Protected::new(&gs_base::config::home_dir(), &std::env::temp_dir().join("gs-pdf-reader-test-data"))
+}
+
 /// pdf/tests/fixtures/lines.pdf: synthetic pages of numbered lines. Copies outside protected
 /// worktree folders (such as `~/.gemini` or `~/.claude`) so the reader's own path guard allows it.
 fn lines_pdf() -> String {
@@ -33,7 +37,7 @@ fn lines_pdf() -> String {
 	PATH.get_or_init(|| {
 		let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../pdf/tests/fixtures/lines.pdf");
 		let raw = source.to_string_lossy().into_owned();
-		if Protected::current().refuse(&raw, &source).is_ok() {
+		if test_protected().refuse(&raw, &source).is_ok() {
 			return raw;
 		}
 		let copy = std::env::temp_dir().join(format!("gs-pdf-lines-{}", std::process::id())).join("lines.pdf");
@@ -76,16 +80,17 @@ async fn unreadable_sources_fail_before_any_model_call() {
 	gs_base::fsx::write_text_atomic(Path::new(&scratch.path("empty.pdf")), "").unwrap();
 	let (opts, agent, _) = job_agent_options(Vec::new(), FakeHeadless::new(no_demo()));
 	let pdf = Pdf::new(Path::new("/nonexistent"));
-	let folder = run_pdf_reader_agent(&scratch.path("folder.pdf"), "Anything?", &pdf, None, &opts).await;
+	let guard = test_protected();
+	let folder = run_pdf_reader_agent(&scratch.path("folder.pdf"), "Anything?", &pdf, &guard, None, &opts).await;
 	assert_eq!(folder, json!({ "path": scratch.path("folder.pdf"), "question": "Anything?", "brief": "PDF failed: not a regular file", "pagesRead": [], "pagesConsulted": [] }));
-	assert_eq!(run_pdf_reader_agent(&scratch.path("empty.pdf"), "", &pdf, None, &opts).await["brief"], Json::from("PDF failed: file is empty"));
+	assert_eq!(run_pdf_reader_agent(&scratch.path("empty.pdf"), "", &pdf, &guard, None, &opts).await["brief"], Json::from("PDF failed: file is empty"));
 	let missing = scratch.path("missing.pdf");
-	assert_eq!(run_pdf_reader_agent(&missing, "", &pdf, None, &opts).await["brief"], Json::from(format!("PDF failed: ENOENT: no such file or directory, stat '{missing}'")));
+	assert_eq!(run_pdf_reader_agent(&missing, "", &pdf, &guard, None, &opts).await["brief"], Json::from(format!("PDF failed: ENOENT: no such file or directory, stat '{missing}'")));
 	assert!(agent.sent().is_empty(), "no session opened");
 
 	let Some(pdf) = shared_pdf() else { return };
 	gs_base::fsx::write_text_atomic(Path::new(&scratch.path("garbage.pdf")), "This is not a PDF at all.\n").unwrap();
-	assert_eq!(run_pdf_reader_agent(&scratch.path("garbage.pdf"), "", &pdf, None, &opts).await["brief"], Json::from("PDF failed: Invalid PDF structure."));
+	assert_eq!(run_pdf_reader_agent(&scratch.path("garbage.pdf"), "", &pdf, &guard, None, &opts).await["brief"], Json::from("PDF failed: Invalid PDF structure."));
 }
 
 #[tokio::test]
@@ -93,9 +98,22 @@ async fn a_protected_place_fails_before_any_model_call() {
 	let scratch = Scratch::new("protected");
 	let (opts, _, _) = job_agent_options(Vec::new(), FakeHeadless::new(no_demo()));
 	let pdf = Pdf::new(Path::new("/nonexistent"));
+	let guard = test_protected();
 	let env_file = scratch.path(".env.pdf");
-	assert_eq!(run_pdf_reader_agent(&env_file, "", &pdf, None, &opts).await["brief"], Json::from(format!("PDF failed: Access denied: {env_file} is a protected location.")));
-	assert_eq!(run_pdf_reader_agent("~/.ssh/key.pdf", "", &pdf, None, &opts).await["brief"], Json::from("PDF failed: Access denied: ~/.ssh/key.pdf is a protected location."));
+	assert_eq!(run_pdf_reader_agent(&env_file, "", &pdf, &guard, None, &opts).await["brief"], Json::from(format!("PDF failed: Access denied: {env_file} is a protected location.")));
+	assert_eq!(run_pdf_reader_agent("~/.ssh/key.pdf", "", &pdf, &guard, None, &opts).await["brief"], Json::from("PDF failed: Access denied: ~/.ssh/key.pdf is a protected location."));
+
+	// Custom data folder secrets created AFTER `Protected::new` are blocked without reading `LH_DATA_DIR`.
+	let custom_data = scratch.0.join("custom-app-data");
+	let custom_guard = Protected::new(&scratch.0.join("home"), &custom_data);
+	let key_file = custom_data.join("search-key");
+	let settings_file = custom_data.join("settings.json");
+	gs_base::fsx::write_text_atomic(&key_file, "secret").unwrap();
+	gs_base::fsx::write_text_atomic(&settings_file, "{}").unwrap();
+	for path in [key_file, settings_file] {
+		let raw = path.to_string_lossy().into_owned();
+		assert_eq!(run_pdf_reader_agent(&raw, "", &pdf, &custom_guard, None, &opts).await["brief"], Json::from(format!("PDF failed: Access denied: {raw} is a protected location.")));
+	}
 }
 
 #[tokio::test]
@@ -104,7 +122,7 @@ async fn the_gate_sends_an_unread_finish_back_once_and_pictures_come_with_the_re
 	let first = vec![call(), tool("pdf_info", json!({})), call(), says("Nothing to see.")];
 	let second = vec![call(), calls(&[("pdf_extract", json!({ "pages": "1" })), ("pdf_render", json!({ "pages": "2-3", "dpi": 72 })), ("pdf_render", json!({ "pages": "x" }))]), call(), says(" It lists lines (p. 1). ")];
 	let (opts, agent, lines) = job_agent_options(vec![first, second], FakeHeadless::new(no_demo()));
-	let result = run_pdf_reader_agent(&lines_pdf(), "What is on it?", &pdf, None, &opts).await;
+	let result = run_pdf_reader_agent(&lines_pdf(), "What is on it?", &pdf, &test_protected(), None, &opts).await;
 	assert_eq!(result["brief"], Json::from("It lists lines (p. 1)."));
 	assert_eq!(result["pagesRead"], json!([1, 2, 3]));
 	assert_eq!(result["pagesConsulted"], json!([1, 2, 3]));
@@ -126,7 +144,7 @@ async fn searches_consult_without_reading() {
 	let Some(pdf) = shared_pdf() else { return };
 	let searches = calls(&[("pdf_search", json!({ "query": "zzzzz" })), ("pdf_search", json!({ "query": "(" })), ("pdf_nope", json!({})), ("pdf_search", json!({ "query": 1, "context_lines": 0 }))]);
 	let (opts, agent, lines) = job_agent_options(vec![vec![call(), searches, call(), says("Found it.")]], FakeHeadless::new(no_demo()));
-	let result = run_pdf_reader_agent(&lines_pdf(), "", &pdf, None, &opts).await;
+	let result = run_pdf_reader_agent(&lines_pdf(), "", &pdf, &test_protected(), None, &opts).await;
 	let texts = result_texts(&agent);
 	assert_eq!(texts[0], "No hits.");
 	assert!(texts[1].starts_with("ERROR: Invalid regex: Invalid regular expression: /(/i: "), "{}", texts[1]);
@@ -144,11 +162,11 @@ async fn the_model_call_cap_and_crashes_fail() {
 	let Some(pdf) = shared_pdf() else { return };
 	let busy: Vec<FakeStep> = (0..=MAX_ITERATIONS).flat_map(|_| [call(), tool("pdf_info", json!({}))]).collect();
 	let (opts, _, _) = job_agent_options(vec![busy], FakeHeadless::new(no_demo()));
-	let result = run_pdf_reader_agent(&lines_pdf(), "", &pdf, None, &opts).await;
+	let result = run_pdf_reader_agent(&lines_pdf(), "", &pdf, &test_protected(), None, &opts).await;
 	assert_eq!(result["brief"], Json::from("PDF failed: iteration limit (14) reached without a brief."));
 
 	let (opts, _, _) = job_agent_options(vec![vec![call(), tool("pdf_extract", json!({ "pages": "1" })), FakeStep::Fail("overloaded".to_owned())]], FakeHeadless::new(no_demo()));
-	let result = run_pdf_reader_agent(&lines_pdf(), "", &pdf, None, &opts).await;
+	let result = run_pdf_reader_agent(&lines_pdf(), "", &pdf, &test_protected(), None, &opts).await;
 	assert_eq!(result["brief"], Json::from("PDF failed: the reader crashed: overloaded"));
 	assert_eq!(result["pagesRead"], json!([1]), "pages read before the crash stay");
 }
@@ -210,7 +228,7 @@ async fn a_rendered_page_is_kept_and_served_from_then_on() {
 	];
 	let saved = Arc::default();
 	let (opts, agent, lines) = job_agent_options(vec![turn], FakeHeadless::new(no_demo()));
-	let result = run_pdf_reader_agent(&lines_pdf(), "", &pdf, Some(keeper(&saved)), &opts).await;
+	let result = run_pdf_reader_agent(&lines_pdf(), "", &pdf, &test_protected(), Some(keeper(&saved)), &opts).await;
 	assert_eq!(result["brief"], Json::from("Two [[f_1a2b3c4d5e6f/p. 2/lines.pdf]]."), "a space file's pages are cited as their marks");
 	let open = &agent.sent()[0];
 	assert!(open["systemPrompt"].str_or_empty().ends_with(KEEP_INSTRUCTIONS));
@@ -260,7 +278,7 @@ async fn save_page_refuses_what_it_cannot_keep() {
 	];
 	let saved = Arc::default();
 	let (opts, agent, _) = job_agent_options(vec![turn], FakeHeadless::new(no_demo()));
-	run_pdf_reader_agent(&lines_pdf(), "", &pdf, Some(keeper(&saved)), &opts).await;
+	run_pdf_reader_agent(&lines_pdf(), "", &pdf, &test_protected(), Some(keeper(&saved)), &opts).await;
 	let texts = &result_texts(&agent)[1..];
 	assert_eq!(texts[0], format!("ERROR: page must be a whole number from 1 to {count}."));
 	for text in &texts[1..3] {
@@ -284,7 +302,7 @@ async fn save_page_is_offered_only_with_a_keeper() {
 	let Some(pdf) = shared_pdf() else { return };
 	let turn = vec![call(), tool("pdf_render", json!({ "pages": "1" })), call(), tool("save_page", json!({ "page": 1, "markdown": "One." })), call(), says("One (p. 1).")];
 	let (opts, agent, _) = job_agent_options(vec![turn], FakeHeadless::new(no_demo()));
-	run_pdf_reader_agent(&lines_pdf(), "", &pdf, None, &opts).await;
+	run_pdf_reader_agent(&lines_pdf(), "", &pdf, &test_protected(), None, &opts).await;
 	let open = &agent.sent()[0];
 	assert_eq!(open["systemPrompt"].as_str(), Some(INSTRUCTIONS));
 	assert!(!open["tools"].items().iter().any(|t| t["name"].as_str() == Some("save_page")));
@@ -297,7 +315,7 @@ async fn a_failed_keep_is_an_error_and_nothing_counts() {
 	let turn = vec![call(), tool("pdf_render", json!({ "pages": "2" })), call(), calls(&[("save_page", json!({ "page": 2, "markdown": "Two." })), ("pdf_extract", json!({ "pages": "2" }))]), call(), says("Two (p. 2).")];
 	let failing = Keeper { file_id: "f_1a2b3c4d5e6f".to_owned(), pages: BTreeMap::new(), keep: Box::new(|_, _| Err("the file changed".to_owned())) };
 	let (opts, agent, _) = job_agent_options(vec![turn], FakeHeadless::new(no_demo()));
-	run_pdf_reader_agent(&lines_pdf(), "", &pdf, Some(failing), &opts).await;
+	run_pdf_reader_agent(&lines_pdf(), "", &pdf, &test_protected(), Some(failing), &opts).await;
 	let texts = result_texts(&agent);
 	assert_eq!(texts[1], "ERROR: the file changed");
 	assert!(!texts[2].contains("Two."), "{}", texts[2]);
@@ -352,7 +370,7 @@ async fn a_page_is_saved_only_after_its_picture_is_shown() {
 	];
 	let saved = Arc::default();
 	let (opts, agent, _) = job_agent_options(vec![turn], FakeHeadless::new(no_demo()));
-	run_pdf_reader_agent(&lines_pdf(), "", &pdf, Some(keeper(&saved)), &opts).await;
+	run_pdf_reader_agent(&lines_pdf(), "", &pdf, &test_protected(), Some(keeper(&saved)), &opts).await;
 	let texts = result_texts(&agent);
 	assert_eq!(texts[1], "ERROR: page 2 was rendered in this same reply, so you have not seen it yet. Look at its picture first, then save it in a later reply.");
 	assert_eq!(texts[2], "Saved page 2. Later readings and search get this text for it.");
@@ -403,7 +421,7 @@ async fn a_save_much_shorter_than_its_page_is_refused() {
 	];
 	let saved = Arc::default();
 	let (opts, agent, _) = job_agent_options(vec![turn], FakeHeadless::new(no_demo()));
-	run_pdf_reader_agent(&path, "", &pdf, Some(keeper(&saved)), &opts).await;
+	run_pdf_reader_agent(&path, "", &pdf, &test_protected(), Some(keeper(&saved)), &opts).await;
 	let texts = &result_texts(&agent)[1..];
 	assert_eq!(texts[0], "ERROR: markdown is 29 characters, but the page's own text is 638. Save the whole page, every sentence and formula on it.");
 	assert_eq!(texts[1], "Saved page 1. Later readings and search get this text for it.");
@@ -415,7 +433,7 @@ async fn pdf_reader_disallows_builtin_shell_and_file_tools() {
 	let Some(pdf) = shared_pdf() else { return };
 	let turn = vec![call(), tool("pdf_info", json!({})), call(), says("Summary (p. 1).")];
 	let (opts, agent, _) = job_agent_options(vec![turn], FakeHeadless::new(no_demo()));
-	run_pdf_reader_agent(&lines_pdf(), "What is on page 1?", &pdf, None, &opts).await;
+	run_pdf_reader_agent(&lines_pdf(), "What is on page 1?", &pdf, &test_protected(), None, &opts).await;
 	let open = agent.sent().into_iter().find(|m| m["type"].as_str() == Some("open")).expect("open message");
 	assert_eq!(open["builtinTools"], json!([]), "pdf_reader allows no built-in shell or file tools");
 	assert!(open.get("disallowedTools").is_none(), "block-list is replaced by builtinTools allow-list");

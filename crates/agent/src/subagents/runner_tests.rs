@@ -19,6 +19,7 @@ struct Host {
 	chats: ChatStore,
 	agent: FakeAgent,
 	pdf: Pdf,
+	protected: Protected,
 	aborts: JobAborts,
 	tmp: PathBuf,
 	headless: Arc<dyn HeadlessApi>,
@@ -47,6 +48,9 @@ impl JobHost for Host {
 	}
 	fn pdf(&self) -> &Pdf {
 		&self.pdf
+	}
+	fn protected(&self) -> &Protected {
+		&self.protected
 	}
 	fn job_aborts(&self) -> &JobAborts {
 		&self.aborts
@@ -94,6 +98,7 @@ fn setup(name: &str, turns: Vec<Vec<FakeStep>>, demo: Result<DemoResult, String>
 		chats: ChatStore::new(&paths, &events, &locks),
 		agent: FakeAgent::new(turns),
 		pdf: Pdf::new(&dir.join("res")),
+		protected: Protected::new(&gs_base::config::home_dir(), &paths.data),
 		aborts: JobAborts::default(),
 		tmp,
 		headless: FakeHeadless::new(demo),
@@ -177,6 +182,14 @@ async fn a_pdf_job_in_a_protected_place_fails_with_the_denial() {
 	let id = job(&host, "pdf", Some(json!({ "path": "~/.aws/credentials.pdf", "question": "" })));
 	let record = run(&host, &id).await;
 	assert_eq!(record["error"], Json::from("Access denied: ~/.aws/credentials.pdf is a protected location."));
+
+	// A secret file written into the host's custom data dir after setup is also refused.
+	let secret = host.dir.join("data/search-key");
+	gs_base::fsx::write_text_atomic(&secret, "%PDF-1.4\nsecret").unwrap();
+	let secret_str = secret.to_string_lossy().into_owned();
+	let id2 = job(&host, "pdf", Some(json!({ "path": secret_str, "question": "" })));
+	let record2 = run(&host, &id2).await;
+	assert_eq!(record2["error"], Json::from(format!("Access denied: {secret_str} is a protected location.")));
 }
 
 #[tokio::test]
@@ -329,6 +342,9 @@ impl JobHost for PanickingHost {
 	}
 	fn pdf(&self) -> &Pdf {
 		self.inner.pdf()
+	}
+	fn protected(&self) -> &Protected {
+		self.inner.protected()
 	}
 	fn job_aborts(&self) -> &JobAborts {
 		self.inner.job_aborts()

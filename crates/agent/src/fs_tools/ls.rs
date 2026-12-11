@@ -14,7 +14,7 @@ use gs_core::session::schema::{self, integer, string};
 
 const DEFAULT_LIMIT: usize = 500;
 
-pub fn ls_tool() -> Arc<dyn Tool> {
+pub fn ls_tool(protected: Arc<Protected>) -> Arc<dyn Tool> {
 	let parameters = schema::object(
 		&[],
 		vec![
@@ -29,15 +29,17 @@ pub fn ls_tool() -> Arc<dyn Tool> {
 			output_limit()
 		),
 		parameters,
-		|args, _ctx| async move {
-			let given = args["path"].str_or_empty().to_owned();
-			let dir = resolve_source_path(args["path"].as_str());
-			let limit = args["limit"].as_i64().map_or(DEFAULT_LIMIT, |l| l.max(0) as usize);
-			off_thread(move || {
-				let guard = Protected::current();
-				guard.refuse(&given, &dir)?;
-				list(&dir, limit, &guard)
-			}).await
+		move |args, _ctx| {
+			let protected = protected.clone();
+			async move {
+				let given = args["path"].str_or_empty().to_owned();
+				let dir = resolve_source_path(args["path"].as_str());
+				let limit = args["limit"].as_i64().map_or(DEFAULT_LIMIT, |l| l.max(0) as usize);
+				off_thread(move || {
+					protected.refuse(&given, &dir)?;
+					list(&dir, limit, &protected)
+				}).await
+			}
 		},
 	).into_arc()
 }

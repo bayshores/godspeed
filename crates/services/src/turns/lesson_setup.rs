@@ -202,16 +202,16 @@ pub(super) fn lesson_setup(app: &Arc<App>, record: &Json, effective: &Json, turn
 		write_vault_note: notes.then(|| lesson_vault_tool(app, &chat_id, record, learner_asks)).flatten(),
 		visual: Some(get_headless(&app.pdf, app.shell.as_ref())),
 	};
-	let teacher = || TeacherToolContext { plan: PlanContext::new(chat_id.clone(), chats.clone()), jobs: jobs.clone(), side: side.clone() };
+	let teacher = || TeacherToolContext { plan: PlanContext::new(chat_id.clone(), chats.clone()), jobs: jobs.clone(), side: side.clone(), protected: app.protected.clone() };
 
 	let pages = problem_pages(app, lesson_scope, None);
 	match (ChatKind::of(record), lesson_problem_list(app, record)) {
 		(ChatKind::Practice, _) => {
-			let ctx = PracticeToolContext { chat_id, chat_store: chats, graph_nodes: Some(graph_nodes(app, lesson_scope)), jobs: Some(jobs), side, pages };
+			let ctx = PracticeToolContext { chat_id, chat_store: chats, graph_nodes: Some(graph_nodes(app, lesson_scope)), jobs: Some(jobs), side, pages, protected: app.protected.clone() };
 			practice_setup(&ctx, opts)
 		}
 		(ChatKind::Homework, Some(homework)) => {
-			let ctx = HomeworkToolContext { chat_id, chat_store: chats, homework, jobs: Some(jobs), side, pages: problem_pages(app, lesson_scope, record["deadlineId"].as_str()) };
+			let ctx = HomeworkToolContext { chat_id, chat_store: chats, homework, jobs: Some(jobs), side, pages: problem_pages(app, lesson_scope, record["deadlineId"].as_str()), protected: app.protected.clone() };
 			homework_setup(&ctx, opts)
 		}
 		(ChatKind::Chat, problems) => {
@@ -238,7 +238,7 @@ pub(super) fn lesson_setup(app: &Arc<App>, record: &Json, effective: &Json, turn
 		_ => {
 			let deliver_app = app.clone();
 			let probe = ProbeDoneContext { chat_id: chat_id.clone(), chat_store: chats.clone(), deliver: Arc::new(move |steer| deliver_job_result(&deliver_app, steer)) };
-			prober_setup(&ProberToolContext { probe, jobs, side: LessonSide { visual: None, ..side } }, opts)
+			prober_setup(&ProberToolContext { probe, jobs, side: LessonSide { visual: None, ..side }, protected: app.protected.clone() }, opts)
 		}
 	}
 }
@@ -524,5 +524,64 @@ mod tests {
 		let takes_test = |setup: &LessonSetup| setup.host.specs().iter().any(|tool| tool.name == "problem" && !tool.input_schema["properties"]["test"].is_null());
 		assert!(takes_test(&in_folder) && !takes_test(&plain), "only its problems carry a test");
 		assert!(in_folder.prompt.contains("# In the learner's terminal") && !plain.prompt.contains("# In the learner's terminal"));
+	}
+
+	#[tokio::test]
+	async fn custom_app_data_folder_secrets_created_after_startup_are_blocked_by_all_file_tools() {
+		use gs_base::config::Paths;
+		use gs_base::fsx;
+		use gs_engine::turn::abort::Abort;
+
+		let root = scratch_dir("lesson-setup-custom-data-protected");
+		let custom_data = root.join("Application Support/godspeed/data");
+		let home = root.join("home");
+		let tmp = root.join("tmp");
+		let res = root.join("res");
+		for dir in [&custom_data, &home, &tmp, &res] {
+			std::fs::create_dir_all(dir).unwrap();
+		}
+		// Packaged-app layout: custom OS data folder that is not `<cwd>/data` and needs no `LH_DATA_DIR`.
+		assert_ne!(custom_data, std::env::current_dir().unwrap().join("data"));
+		assert_ne!(std::env::var_os("LH_DATA_DIR").as_deref(), Some(custom_data.as_os_str()));
+		let app = App::new(Paths::new(custom_data.clone(), home, tmp, res), None);
+		assert!(!custom_data.join("search-key").exists());
+
+		// Write both secret files AFTER `App::new` (alongside an ordinary readable file).
+		fsx::write_text_atomic(&custom_data.join("search-key"), "tvly-secret-token").unwrap();
+		fsx::write_text_atomic(&custom_data.join("settings.json"), r#"{"secret":"tvly-secret-token"}"#).unwrap();
+		fsx::write_text_atomic(&custom_data.join("visible.txt"), "tvly-secret-token").unwrap();
+
+		let chat = app.stores.chats.create_chat("Check", Some("study"), None, None, &[]).unwrap();
+		let chat_id = chat["id"].str_or_empty().to_owned();
+		let effective = app.stores.settings.effective_settings().unwrap();
+		let setup = lesson_setup(&app, &chat, &effective, LessonTurn { chat_id, teaching: false, side_turn: false, folder: None, look: false, learner_asks: false });
+
+		let data_dir = custom_data.to_string_lossy().into_owned();
+		for secret in ["search-key", "settings.json"] {
+			let secret_path = custom_data.join(secret).to_string_lossy().into_owned();
+			let expected = format!("Access denied: {secret_path} is a protected location.");
+			for (tool, args) in [
+				("read", json!({ "path": secret_path })),
+				("grep", json!({ "pattern": "tvly-secret-token", "path": secret_path })),
+				("find", json!({ "pattern": "*", "path": secret_path })),
+				("ls", json!({ "path": secret_path })),
+			] {
+				let res = setup.host.call(&json!({ "id": format!("c-{tool}-{secret}"), "name": tool, "arguments": args }), &Abort::new()).await;
+				assert!(res.is_error, "{tool} on {secret}: {res:?}");
+				assert_eq!(res.result["content"][0]["text"].str_or_empty(), expected, "{tool} on {secret}");
+			}
+		}
+
+		let ls_out = setup.host.call(&json!({ "id": "c-ls-dir", "name": "ls", "arguments": { "path": data_dir } }), &Abort::new()).await;
+		let ls_text = ls_out.result["content"][0]["text"].str_or_empty();
+		assert!(ls_text.contains("visible.txt") && !ls_text.contains("search-key") && !ls_text.contains("settings.json"), "{ls_text}");
+
+		let find_out = setup.host.call(&json!({ "id": "c-find-dir", "name": "find", "arguments": { "pattern": "*", "path": data_dir } }), &Abort::new()).await;
+		let find_text = find_out.result["content"][0]["text"].str_or_empty();
+		assert!(find_text.contains("visible.txt") && !find_text.contains("search-key") && !find_text.contains("settings.json"), "{find_text}");
+
+		let grep_out = setup.host.call(&json!({ "id": "c-grep-dir", "name": "grep", "arguments": { "pattern": "tvly-secret-token", "path": data_dir } }), &Abort::new()).await;
+		let grep_text = grep_out.result["content"][0]["text"].str_or_empty();
+		assert!(grep_text.contains("visible.txt") && !grep_text.contains("search-key") && !grep_text.contains("settings.json"), "{grep_text}");
 	}
 }

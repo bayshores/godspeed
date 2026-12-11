@@ -25,7 +25,7 @@ const DEFAULT_LIMIT: usize = 100;
 /// Bigger files are skipped in a walk, and named by a message when asked for directly.
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 
-pub fn grep_tool(lookup: Option<SpaceFileLookup>) -> Arc<dyn Tool> {
+pub fn grep_tool(lookup: Option<SpaceFileLookup>, protected: Arc<Protected>) -> Arc<dyn Tool> {
 	let parameters = schema::object(
 		&["pattern"],
 		vec![
@@ -46,7 +46,7 @@ pub fn grep_tool(lookup: Option<SpaceFileLookup>) -> Arc<dyn Tool> {
 		),
 		parameters,
 		move |args, ctx| {
-			let lookup = lookup.clone();
+			let (lookup, protected) = (lookup.clone(), protected.clone());
 			async move {
 				if ctx.abort.is_aborted() {
 					return Ok(Json::Str("Operation aborted".to_owned()));
@@ -61,7 +61,7 @@ pub fn grep_tool(lookup: Option<SpaceFileLookup>) -> Arc<dyn Tool> {
 					context: args["context"].as_i64().map_or(0, |c| c.max(0) as usize),
 					limit: args["limit"].as_i64().map_or(DEFAULT_LIMIT, |l| l.max(1) as usize),
 				};
-				off_thread(move || grep(&request, lookup.as_ref(), &ctx.abort)).await
+				off_thread(move || grep(&request, lookup.as_ref(), &protected, &ctx.abort)).await
 			}
 		},
 	).into_arc()
@@ -85,8 +85,7 @@ struct Target {
 	name: String,
 }
 
-fn grep(req: &Request, lookup: Option<&SpaceFileLookup>, abort: &Abort) -> Result<Json, String> {
-	let guard = Protected::current();
+fn grep(req: &Request, lookup: Option<&SpaceFileLookup>, guard: &Protected, abort: &Abort) -> Result<Json, String> {
 	guard.refuse(&req.given, &req.path)?;
 	let shown = req.path.display();
 	let meta = std::fs::metadata(&req.path).map_err(|_| format!("Path not found: {shown}"))?;
@@ -105,7 +104,7 @@ fn grep(req: &Request, lookup: Option<&SpaceFileLookup>, abort: &Abort) -> Resul
 	let mut unreached_dirs: Vec<String> = Vec::new();
 	if is_directory {
 		let glob = req.glob.as_deref().map(GlobMatcher::new);
-		let walked = walk_files(&req.path, abort, &guard, |full, relative| {
+		let walked = walk_files(&req.path, abort, guard, |full, relative| {
 			if glob.as_ref().is_none_or(|g| g.matches(relative)) {
 				targets.push(Target { full: full.to_owned(), name: relative.to_owned() });
 			}

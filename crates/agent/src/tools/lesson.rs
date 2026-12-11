@@ -25,6 +25,7 @@ use super::side::{LessonSide, file_tools, file_tools_with_lookup, filter_enabled
 use super::topic_done::{CheckMarks, topic_done_tool};
 use super::work_plan::work_plan_tool;
 use crate::fs_tools::fs_shared::SpaceFileLookup;
+use crate::fs_tools::protected::Protected;
 
 /// What the prober's registry closes over: probe_done's needs and the job dispatch, since
 /// research and pdf are in the probe phase too.
@@ -33,6 +34,7 @@ pub struct ProberToolContext {
 	pub probe: ProbeDoneContext,
 	pub jobs: JobToolContext,
 	pub side: LessonSide,
+	pub protected: Arc<Protected>,
 }
 
 #[derive(Clone)]
@@ -40,6 +42,7 @@ pub struct TeacherToolContext {
 	pub plan: PlanContext,
 	pub jobs: JobToolContext,
 	pub side: LessonSide,
+	pub protected: Arc<Protected>,
 }
 
 /// A chat session's tools close over the teacher's context, the graph its problem targets
@@ -111,7 +114,7 @@ fn with_probe_gate(gate: &Arc<ProbeGate>, tool: FnTool) -> FnTool {
 pub fn prober_tools(ctx: &ProberToolContext, enabled: Option<&Json>) -> Vec<FnTool> {
 	let gate = Arc::new(ProbeGate::default());
 	let mut tools = vec![if free_recall(enabled) { probe_explain_tool() } else { probe_quiz_tool() }, ask_user_question_tool(), write_code_tool()];
-	tools.extend(file_tools(&ctx.side));
+	tools.extend(file_tools(&ctx.side, &ctx.protected));
 	tools.push(work_plan_tool());
 	tools.extend([research_tool(&ctx.jobs), pdf_tool(&ctx.jobs)]);
 	tools.extend(ctx.side.tools());
@@ -125,7 +128,7 @@ pub fn prober_tools(ctx: &ProberToolContext, enabled: Option<&Json>) -> Vec<FnTo
 pub fn teacher_tools(ctx: &TeacherToolContext, enabled: Option<&Json>) -> Vec<FnTool> {
 	let question = if free_recall(enabled) { teach_explain_tool(&ctx.plan) } else { teach_quiz_tool(&ctx.plan) };
 	let mut tools = vec![question, ask_user_question_tool(), write_code_tool(), grade_answer_tool(&ctx.plan, None)];
-	tools.extend(file_tools(&ctx.side));
+	tools.extend(file_tools(&ctx.side, &ctx.protected));
 	tools.push(plan_init_tool(&ctx.plan));
 	tools.push(work_plan_tool());
 	tools.extend([research_tool(&ctx.jobs), demo_tool(&ctx.jobs), pdf_tool(&ctx.jobs)]);
@@ -149,7 +152,7 @@ pub fn chat_tools(ctx: &ChatToolContext, enabled: Option<&Json>) -> Vec<FnTool> 
 	}
 	tools.extend([ask_user_question_tool(), chat_write_code_tool(&ctx.teacher.plan), grade_answer_tool(&ctx.teacher.plan, Some(gate.clone()))]);
 	let lookup = ctx.lookup_file.clone().filter(|_| ctx.workspace_tools.iter().any(|t| t.name() == "read_passage"));
-	tools.extend(file_tools_with_lookup(lookup));
+	tools.extend(file_tools_with_lookup(lookup, &ctx.teacher.protected));
 	tools.push(plan_init_tool(&ctx.teacher.plan));
 	tools.extend([research_tool(&ctx.teacher.jobs), demo_tool(&ctx.teacher.jobs), pdf_tool(&ctx.teacher.jobs)]);
 	tools.extend(ctx.teacher.side.tools());
@@ -185,8 +188,9 @@ mod tests {
 		let plan = record(Vec::new());
 		let jobs = JobToolContext { chat_id: "c".to_owned(), job_store: Arc::new(NoJobs), spawn: Arc::new(|_, _| {}) };
 		let workspace = FnTool::immediate("read_space", "Read a space.", json!({ "type": "object", "properties": {} }), |_| json!({ "content": [] }));
+		let protected = Arc::new(Protected::new(&std::env::temp_dir().join("gs-lesson-home"), &std::env::temp_dir().join("gs-lesson-data")));
 		ChatToolContext {
-			teacher: TeacherToolContext { plan, jobs, side: LessonSide::default() },
+			teacher: TeacherToolContext { plan, jobs, side: LessonSide::default(), protected },
 			graph_nodes: None,
 			check_marks: Arc::new(|text: &str| CheckedMarks { text: text.to_owned(), ..CheckedMarks::default() }),
 			pages: FakePages::new(Err("no pages".to_owned())),

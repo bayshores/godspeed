@@ -8,6 +8,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
+use gs_agent::fs_tools::protected::Protected;
 use gs_agent::teacher::prompt_segments::AgentKind;
 use gs_agent::teacher::teacher_agent::compose_instructions;
 use gs_agent::tools::homework::{HomeworkToolContext, ProblemList, homework_tools};
@@ -182,13 +183,15 @@ fn shipped_prompts_cards_and_quiz_schema_stay_words_first() {
 fn every_lesson_tool_description_and_schema_stays_words_first_and_consistent() {
 	let stub = Arc::new(StubPort);
 	let side = full_side();
+	let protected = Arc::new(Protected::new(&std::env::temp_dir().join("gs-words-home"), &std::env::temp_dir().join("gs-words-data")));
 	let plan = PlanContext::new("lesson".to_owned(), stub.clone());
 	let jobs = JobToolContext { chat_id: "lesson".to_owned(), job_store: stub.clone(), spawn: Arc::new(|_, _| {}) };
-	let teacher = TeacherToolContext { plan: plan.clone(), jobs: jobs.clone(), side: side.clone() };
+	let teacher = TeacherToolContext { plan: plan.clone(), jobs: jobs.clone(), side: side.clone(), protected: protected.clone() };
 	let prober = ProberToolContext {
 		probe: ProbeDoneContext { chat_id: "lesson".to_owned(), chat_store: stub.clone(), deliver: Arc::new(|_| {}) },
 		jobs: jobs.clone(),
 		side: side.clone(),
+		protected: protected.clone(),
 	};
 	let chat_plain = ChatToolContext {
 		teacher: teacher.clone(),
@@ -201,8 +204,8 @@ fn every_lesson_tool_description_and_schema_stays_words_first_and_consistent() {
 		folder_file: None,
 	};
 	let chat_files = ChatToolContext { problems: Some(stub.clone()), ..chat_plain.clone() };
-	let practice = PracticeToolContext { chat_id: "lesson".to_owned(), chat_store: stub.clone(), graph_nodes: None, jobs: Some(jobs.clone()), side: side.clone(), pages: stub.clone() };
-	let homework = HomeworkToolContext { chat_id: "lesson".to_owned(), chat_store: stub.clone(), homework: stub.clone(), jobs: Some(jobs), side, pages: stub };
+	let practice = PracticeToolContext { chat_id: "lesson".to_owned(), chat_store: stub.clone(), graph_nodes: None, jobs: Some(jobs.clone()), side: side.clone(), pages: stub.clone(), protected: protected.clone() };
+	let homework = HomeworkToolContext { chat_id: "lesson".to_owned(), chat_store: stub.clone(), homework: stub.clone(), jobs: Some(jobs), side, pages: stub, protected };
 	let explain = json!({ "explain": true });
 
 	let registries = [

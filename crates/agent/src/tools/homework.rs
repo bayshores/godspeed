@@ -26,6 +26,7 @@ use super::problem_piece::{NO_STATEMENT, source_field, typed, with_piece};
 use gs_core::session::schema::{object, one_of_literals, string};
 use super::side::LessonSide;
 use super::visual::{problem_figure, with_figure, with_figure_field};
+use crate::fs_tools::protected::Protected;
 use crate::subagents::headless::HeadlessApi;
 
 /// The session's problem list, read and written through the space store.
@@ -48,6 +49,7 @@ pub struct HomeworkToolContext {
 	pub side: LessonSide,
 	/// Cuts problems out of the deadline's assignment file, or of another file of the space.
 	pub pages: Arc<dyn ProblemPages>,
+	pub protected: Arc<Protected>,
 }
 
 /// The number of the problem open in the stored record, as the pose wrote it.
@@ -272,7 +274,7 @@ fn conclude_tool(ctx: &HomeworkToolContext, open: &Arc<Mutex<Option<String>>>) -
 pub fn homework_tools(ctx: &HomeworkToolContext, enabled: Option<&Json>) -> Vec<FnTool> {
 	let open = Arc::new(Mutex::new(open_problem_of(ctx)));
 	let mut tools = vec![post_problems_tool(ctx.homework.clone(), ctx.pages.clone()), problem_tool(ctx.homework.clone(), &open, ctx.side.figures(enabled)), part_tool(ctx.homework.clone(), &open), conclude_tool(ctx, &open)];
-	tools.extend(practice_side_tools(ctx.jobs.as_ref(), &ctx.side, enabled));
+	tools.extend(practice_side_tools(ctx.jobs.as_ref(), &ctx.side, &ctx.protected, enabled));
 	heal_tool_record(tools)
 }
 
@@ -305,6 +307,10 @@ mod tests {
 		}
 	}
 
+	fn test_protected() -> Arc<Protected> {
+		Arc::new(Protected::new(&std::env::temp_dir().join("gs-homework-home"), &std::env::temp_dir().join("gs-homework-data")))
+	}
+
 	/// Problem 1 open for 26 active minutes, with problem 2 after it; `then` is the learner's
 	/// newest input.
 	async fn conclude_one(outcome: &str, problems: Json, then: Option<Json>) -> Json {
@@ -313,7 +319,7 @@ mod tests {
 		let worked: Vec<Json> = (0..6).map(|i| learner_at(22 - 4 * i)).collect();
 		let PlanContext { chat_id, chat_store, .. } = record([vec![posed, result], worked, then.into_iter().collect()].concat());
 		let homework = Arc::new(Deadline(Mutex::new(problems.as_arr().unwrap().clone())));
-		let ctx = HomeworkToolContext { chat_id, chat_store, homework, jobs: None, side: LessonSide::default(), pages: FakePages::new(Err(String::new())) };
+		let ctx = HomeworkToolContext { chat_id, chat_store, homework, jobs: None, side: LessonSide::default(), pages: FakePages::new(Err(String::new())), protected: test_protected() };
 		let tool = homework_tools(&ctx, None).into_iter().find(|t| t.name() == "conclude").unwrap();
 		tool.execute(json!({ "outcome": outcome, "verdict": "v" }), ToolContext { tool_call_id: "c1".to_owned(), abort: Abort::new() }).await.unwrap()
 	}
@@ -322,7 +328,7 @@ mod tests {
 	async fn an_opened_problem_carries_its_figure() {
 		let deadline = Arc::new(Deadline(Mutex::new(vec![json!({ "number": "1", "text": "t" })])));
 		let side = LessonSide { visual: Some(crate::subagents::test_support::FakeHeadless::new(Err("no demo".to_owned()))), ..LessonSide::default() };
-		let ctx = HomeworkToolContext { chat_id: "c".to_owned(), chat_store: record(vec![]).chat_store, homework: deadline, jobs: None, side, pages: FakePages::new(Err(String::new())) };
+		let ctx = HomeworkToolContext { chat_id: "c".to_owned(), chat_store: record(vec![]).chat_store, homework: deadline, jobs: None, side, pages: FakePages::new(Err(String::new())), protected: test_protected() };
 		let tool = homework_tools(&ctx, None).into_iter().find(|t| t.name() == "problem").unwrap();
 		let call = |figure: &str| tool.execute(json!({ "number": "1", "statement": "s", "figure": figure }), ToolContext { tool_call_id: "p1".to_owned(), abort: Abort::new() });
 		assert_eq!(call("<svg>no view box</svg>").await.unwrap()["isError"], json!(true));
@@ -344,7 +350,7 @@ mod tests {
 
 	#[tokio::test]
 	async fn a_choice_problem_needs_two_to_eight_options() {
-		let ctx = HomeworkToolContext { chat_id: "c".to_owned(), chat_store: record(vec![]).chat_store, homework: Arc::new(Deadline(Mutex::new(vec![json!({ "number": "1", "text": "t" })]))), jobs: None, side: LessonSide::default(), pages: FakePages::new(Err(String::new())) };
+		let ctx = HomeworkToolContext { chat_id: "c".to_owned(), chat_store: record(vec![]).chat_store, homework: Arc::new(Deadline(Mutex::new(vec![json!({ "number": "1", "text": "t" })]))), jobs: None, side: LessonSide::default(), pages: FakePages::new(Err(String::new())), protected: test_protected() };
 		let tool = homework_tools(&ctx, None).into_iter().find(|t| t.name() == "problem").unwrap();
 		let pose = |extra: Json| {
 			let mut input = json!({ "number": "1", "statement": "s" });
@@ -361,7 +367,7 @@ mod tests {
 	}
 
 	fn run(deadline: &Arc<Deadline>, pages: &Arc<FakePages>, tool: &str) -> FnTool {
-		let ctx = HomeworkToolContext { chat_id: "c".to_owned(), chat_store: record(vec![]).chat_store, homework: deadline.clone(), jobs: None, side: LessonSide::default(), pages: pages.clone() };
+		let ctx = HomeworkToolContext { chat_id: "c".to_owned(), chat_store: record(vec![]).chat_store, homework: deadline.clone(), jobs: None, side: LessonSide::default(), pages: pages.clone(), protected: test_protected() };
 		homework_tools(&ctx, None).into_iter().find(|t| t.name() == tool).unwrap()
 	}
 
@@ -430,7 +436,7 @@ mod tests {
 			let deadline = Arc::new(Deadline(Mutex::new(vec![labelled.clone(), plain.clone()])));
 			let pages = FakePages::new(Err(String::new()));
 			// The problem is open in the tool's own copy, as after a pose in this turn.
-			let ctx = HomeworkToolContext { chat_id: "c".to_owned(), chat_store: record(vec![]).chat_store, homework: deadline.clone(), jobs: None, side: LessonSide::default(), pages };
+			let ctx = HomeworkToolContext { chat_id: "c".to_owned(), chat_store: record(vec![]).chat_store, homework: deadline.clone(), jobs: None, side: LessonSide::default(), pages, protected: test_protected() };
 			let tools = homework_tools(&ctx, None);
 			let tool = |name: &str| tools.iter().find(|t| t.name() == name).unwrap();
 			let posed = call(tool("problem"), json!({ "number": number, "statement": "s" })).await;
