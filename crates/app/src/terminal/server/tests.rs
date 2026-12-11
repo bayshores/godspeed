@@ -467,13 +467,15 @@ fn show_work_and_typed_read_live_memory_without_loading_the_chat_from_disk() {
 		terminal.show_work().await.unwrap();
 		terminal.typed("maybe").await.unwrap();
 		terminal.typed("y").await.unwrap();
+		let approval_sent = || desk.agent.sent().iter().any(|msg| msg["type"].as_str() == Some("approval") && msg["allow"] == json!(true));
 		for _ in 0..200 {
-			if live_turn_work(&desk.app, &chat_id).approvals.is_empty() {
+			if live_turn_work(&desk.app, &chat_id).approvals.is_empty() && approval_sent() {
 				break;
 			}
 			gs_base::clock::sleep(15).await;
 		}
 		assert!(live_turn_work(&desk.app, &chat_id).approvals.is_empty(), "approval was answered in memory");
+		assert!(approval_sent(), "approval verdict reached the live agent");
 		// Empty line and steer while running also stay in memory without reading disk.
 		terminal.typed("").await.unwrap();
 		terminal.typed("steer while running").await.unwrap();
@@ -488,7 +490,6 @@ fn show_work_and_typed_read_live_memory_without_loading_the_chat_from_disk() {
 	let shown = all_printed(printed_stream);
 	assert!(shown.contains("Reading swap.c\n"), "step printed from live memory: {shown:?}");
 	assert!(shown.ends_with("gcc swap.c\nAllow it? Type y or n.\n> Type y or n.\n> "), "approval, empty line, and running steer stayed purely in memory: {shown:?}");
-	assert!(desk.agent.sent().iter().any(|msg| msg["type"].as_str() == Some("approval") && msg["allow"] == json!(true)), "approval verdict reached the live agent");
 }
 
 #[test]
