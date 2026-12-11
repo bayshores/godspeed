@@ -41,9 +41,8 @@ impl Backdrop {
 	/// Whether `other` draws the same background, a picture judged by the decoded copy it holds.
 	pub(crate) fn same(&self, other: &Backdrop) -> bool {
 		match (self, other) {
-			(Backdrop::Picture(a), Backdrop::Picture(b)) => Arc::ptr_eq(a, b),
 			(Backdrop::Color(a), Backdrop::Color(b)) => a == b,
-			_ => std::mem::discriminant(self) == std::mem::discriminant(other),
+			_ => self.same_kind(other),
 		}
 	}
 }

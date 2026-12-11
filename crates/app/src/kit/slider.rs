@@ -307,13 +307,12 @@ fn wire_drag(track: Stateful<Div>, host: DragHost) -> Stateful<Div> {
 			let Some((local_x, _, idx)) = host.stop_at(event.position, 0.) else { return };
 			let w = f32::from(host.bounds.get().size.width);
 			let knob_cx = THUMB_SIZE * 0.5 + (w - THUMB_SIZE) * thumb_ratio(host.shown_idx, host.count);
-			// A press on the knob holds it where it was grabbed; a press on the track brings it there.
-			let on_knob = (local_x - knob_cx).abs() <= THUMB_SIZE * 0.5;
-			let (grab, idx) = if on_knob { (local_x - knob_cx, host.shown_idx) } else { (0., idx) };
+			let held = knob::grab(local_x - knob_cx, THUMB_SIZE);
+			let (grab, idx) = held.map_or((0., idx), |grab| (grab, host.shown_idx));
 			host.drag.update(cx, |d, _| {
 				(d.dragging, d.drag_moved, d.down_x, d.grab, d.draft_idx, d.pointer_ratio) = (true, false, local_x - grab, grab, Some(idx), None);
 			});
-			if !on_knob {
+			if held.is_none() {
 				host.shown()(idx, window, cx);
 			}
 			cx.notify(host.parent);

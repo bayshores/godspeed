@@ -187,6 +187,22 @@ fn the_background_fades_to_another_kind_and_follows_a_drag_at_once() {
 		draw(&mut cx, window);
 		assert!(leaving(&mut cx).is_none(), "reduced {reduced}: a new value of the same kind is there at once");
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0);
+
+		// A second change right after the first keeps fading from the first background, and one
+		// late in a fade starts a new fade from the background then shown.
+		show(&mut cx, AppearanceSettingsRecord::default());
+		draw(&mut cx, window);
+		show(&mut cx, AppearanceSettingsRecord::default().showing(Background::SeeThrough));
+		draw(&mut cx, window);
+		assert!(matches!(leaving(&mut cx), Some(Backdrop::Color(_))), "reduced {reduced}: an early second change keeps the first background fading");
+		step_draw(&mut cx, window, if reduced { 80 } else { 380 });
+		show(&mut cx, AppearanceSettingsRecord::default().showing(Background::Color(0x1d2a3f)));
+		draw(&mut cx, window);
+		assert!(matches!(leaving(&mut cx), Some(Backdrop::SeeThrough)), "reduced {reduced}: a late second change fades from the background shown");
+		step_draw(&mut cx, window, 500);
+		settle(&mut cx, window);
+		assert!(leaving(&mut cx).is_none());
+		assert_eq!(frames_asked_at_rest(&mut cx, window), 0);
 	}
 }
 

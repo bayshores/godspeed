@@ -24,6 +24,13 @@ pub(crate) fn paint(center: Point<Pixels>, side: f32, tone: Hsla, hover: f32, pr
 	window.paint_quad(fill(round(held), tone).corner_radii(px(held / 2.)).border_widths(px(2.)).border_color(white().opacity(0.95)));
 }
 
+/// How far from the center of a knob `side` wide a press `from_center` away grabbed it, or nothing
+/// for a press beside the knob. A grabbed knob keeps that distance for the whole drag, so it never
+/// hops under the pointer; a press beside it brings the knob there.
+pub(crate) fn grab(from_center: f32, side: f32) -> Option<f32> {
+	(from_center.abs() <= side / 2.).then_some(from_center)
+}
+
 /// What a drag does as the pointer moves and when it is let go, each handed the pointer's place in
 /// the window.
 pub(crate) type OnDrag = Rc<dyn Fn(Point<Pixels>, &mut Window, &mut App)>;

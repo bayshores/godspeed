@@ -180,7 +180,7 @@ fn stepped(strip: Strip, pick: Oklch, key: &str) -> Option<f64> {
 /// The strip drawn its own height, in the middle of a hit area a key high, with its knob at `at`
 /// along it in `tone` and under the pointer's `hover` and `press`. While `follow` is given, its
 /// drag is followed across the window.
-fn painted_strip(bounds: Rc<Cell<Bounds<Pixels>>>, stops: Vec<Hsla>, (at, tone, hover, press): (f32, Hsla, f32, f32), follow: Option<(OnDrag, OnDrag, OnLost)>) -> gpui_kit::Div {
+fn painted_strip(bounds: Rc<Cell<Bounds<Pixels>>>, stops: Vec<Hsla>, at: f32, tone: Hsla, hover: f32, press: f32, follow: Option<(OnDrag, OnDrag, OnLost)>) -> gpui_kit::Div {
 	div().relative().w_full().h(px(STRIP_H)).child(
 		canvas(
 			move |laid, _, _| bounds.set(laid),
@@ -238,7 +238,7 @@ fn strip_control(spec: &ColorPartSpec, strip: Strip, window: &mut Window, cx: &m
 		let on_lost: OnLost = Rc::new(move |window, cx| lost(None, window, cx));
 		(on_move, on_up, on_lost)
 	});
-	let painted = painted_strip(bounds.clone(), stops, (at, tone, hover, press), follow);
+	let painted = painted_strip(bounds.clone(), stops, at, tone, hover, press, follow);
 	let id = ctl(spec.page, &format!("{}-{}", spec.name, strip.slug()));
 	// The hit area reaches over the room above and below the strip, so the part keeps its layout.
 	let reach = strip_reach(cx);
@@ -271,10 +271,10 @@ fn strip_control(spec: &ColorPartSpec, strip: Strip, window: &mut Window, cx: &m
 			window.prevent_default();
 			let span = inner(down_bounds.get());
 			let from_knob = f32::from(event.position.x - span.left()) - f32::from(span.size.width) * at;
-			// A press on the knob holds it where it was grabbed; a press on the strip brings it there.
-			let grab = if from_knob.abs() <= KNOB / 2. { from_knob } else { 0. };
+			let held = knob::grab(from_knob, KNOB);
+			let grab = held.unwrap_or(0.);
 			down_drag.update(cx, |drag, _| drag.held = Some((strip, grab)));
-			if grab == 0. {
+			if held.is_none() {
 				down_slide(strip.moved(pick, at_x(down_bounds.get(), event.position.x, 0.)), window, cx);
 			}
 			cx.notify(parent);

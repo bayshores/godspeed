@@ -109,7 +109,7 @@ pub(crate) fn backdrop(radius: Pixels) -> impl IntoElement {
 		move |bounds, _, window, cx| {
 			let next = Drawn { window: true, ..drawn(cx) };
 			let Some(leaving) = cx.look().leaving.clone() else { return paint(bounds, radius, &next, window) };
-			let share = leaving.share(window, cx);
+			let share = leaving.share;
 			let last = Drawn { darkness: leaving.ground.darkness, tint: leaving.ground.tint(cx.look().tokens.tint), backdrop: leaving.backdrop, window: true };
 			let (under, over, opacity) = if matches!(last.backdrop, Backdrop::SeeThrough) { (last, next, share) } else { (next, last, 1. - share) };
 			paint(bounds, radius, &under, window);

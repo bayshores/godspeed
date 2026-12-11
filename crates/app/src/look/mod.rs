@@ -41,14 +41,8 @@ pub(crate) struct Leaving {
 	pub(crate) backdrop: Backdrop,
 	pub(crate) ground: Ground,
 	since: Moment,
-}
-
-impl Leaving {
-	/// How far the fade to the next background is, 0 to 1. While it runs the window is asked for
-	/// the next frame.
-	pub(crate) fn share(&self, window: &mut Window, cx: &App) -> f32 {
-		self.since.at(cx.look().moves.backdrop, Duration::ZERO, Travel::Tone, window, cx)
-	}
+	/// How far the fade to the next background is on this frame, 0 to 1 (`follow_leaving`).
+	pub(crate) share: f32,
 }
 
 impl Global for Look {}
@@ -102,7 +96,10 @@ pub(crate) fn show_backdrop(backdrop: Backdrop, darkness: f32, fade: bool, cx: &
 	if look.tokens.ground == ground && look.backdrop.same(&backdrop) {
 		return;
 	}
-	let leaving = (fade && !look.backdrop.same_kind(&backdrop)).then(|| Leaving { backdrop: look.backdrop.clone(), ground: look.tokens.ground, since: Moment::now(cx) });
+	// A second change before a fade is half done keeps fading from the background the window
+	// still mostly shows, so neither one jumps to full strength.
+	let early = look.leaving.as_ref().is_some_and(|leaving| leaving.share < 0.5);
+	let leaving = (fade && !early && !look.backdrop.same_kind(&backdrop)).then(|| Leaving { backdrop: look.backdrop.clone(), ground: look.tokens.ground, since: Moment::now(cx), share: 0. });
 	let look = cx.global_mut::<Look>();
 	if leaving.is_some() {
 		look.leaving = leaving;
@@ -119,10 +116,10 @@ pub(crate) fn show_backdrop(backdrop: Backdrop, darkness: f32, fade: bool, cx: &
 /// Ends a background's fade once it has run, and says whether one still runs. Call it once per
 /// frame, before the page is drawn.
 pub(crate) fn follow_leaving(window: &mut Window, cx: &mut App) -> bool {
-	let Some(share) = cx.look().leaving.as_ref().map(|leaving| leaving.share(window, cx)) else { return false };
-	if share >= 1. {
-		cx.global_mut::<Look>().leaving = None;
-	}
+	let Some(since) = cx.look().leaving.as_ref().map(|leaving| leaving.since) else { return false };
+	let share = since.at(cx.look().moves.backdrop, Duration::ZERO, Travel::Tone, window, cx);
+	let look = cx.global_mut::<Look>();
+	look.leaving = look.leaving.take().filter(|_| share < 1.).map(|leaving| Leaving { share, ..leaving });
 	share < 1.
 }
 

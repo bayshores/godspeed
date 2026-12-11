@@ -69,7 +69,7 @@ impl Frame {
 	/// Draws `background` under the darkness `darkness`: what Appearance saved, or a value the
 	/// learner is still dragging. A picture is read and decoded off the window's thread first, and
 	/// the window keeps the background it has until then, so it never shows an empty frame. A change
-	/// to another kind of background fades; the window's first background is simply there.
+	/// to another kind of background fades; the background of the window's first frame is simply there.
 	pub(crate) fn show_background(&mut self, background: &Background, darkness: f32, cx: &mut Context<Self>) {
 		let shown = match background {
 			Background::Fog => Backdrop::Fog,
