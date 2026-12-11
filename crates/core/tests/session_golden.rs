@@ -11,8 +11,7 @@ use gs_core::session::compaction::{
 	KEEP_RECENT_TOKENS, build_compaction_prompt, compaction_cut_index, compaction_span, effective_threshold_tokens, estimate_message_tokens, estimate_tokens, local_summary, new_compaction_marker, plan_tree_to_text, serialize_for_summary,
 };
 use gs_core::session::jobs::{accumulate_job_usage, build_abort_steer, build_subagent_steer, is_subagent_failure, pi_usage_to_step, steer_delivered};
-use gs_core::session::plan::{derive_plan_statuses_lh, derived_node_status};
-use gs_core::session::plan_step_bar::step_position;
+use gs_core::session::plan::{derive_plan_statuses_lh, derived_node_status, step_position};
 use gs_core::session::plan_tree::create_tree;
 use gs_core::session::practice_outcomes::practice_outcomes;
 use gs_core::session::prices::session_cost;

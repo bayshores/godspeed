@@ -5,6 +5,7 @@ use gs_json::{Json, Obj, json};
 use crate::contracts::space::{display_name, extension_of, is_recording_file};
 use crate::messages::native_messages::is_learner_pick;
 use crate::messages::role::Role;
+use crate::session::practice_outcomes::Outcome;
 use crate::spaces::today_note::{clock_label, wall_clock};
 use super::latest_session;
 use super::study::is_topic_latest_wrong;
@@ -44,7 +45,7 @@ pub fn latest_homework(deadline_id: &str, sessions: &[Json]) -> Option<String> {
 
 /// Whether a conclude outcome marks the problem done.
 pub fn conclude_marks_done(outcome: &Json) -> bool {
-	matches!(outcome.as_str(), Some("solved" | "solvedWithHints"))
+	outcome.as_str().and_then(Outcome::parse).is_some_and(Outcome::solved)
 }
 
 /// The problem the learner's newest input picked from the problem list, if it was a pick: a

@@ -1,12 +1,14 @@
-//! Parsing, deterministic shuffling, and graded answer builders for every lesson question tool:
-//! `quiz`, `probe`, `ask_user_question`, `explain`, `recall`, `write_code`, next-topic openers,
-//! and app-posed questions from earlier.
+//! UI adapters over `gs_core::session::question_core` for every lesson question tool: `quiz`,
+//! `probe`, `ask_user_question`, `explain`, `recall`, `write_code`, next-topic openers, and
+//! app-posed questions from earlier.
 
 use gpui_kit::SharedString;
-use gs_base::{clock, time};
-use gs_core::session::question_core::{coerce_correct_answer, level_percent, parse_options_if_string};
+use gs_core::session::question_core::{
+	ChoiceAnswerSpec, ChoicePair, ChoiceSubmission, ChoiceVerdict, build_code_answer_payload,
+	build_written_answer_payload, grade_choice_answer, normalize_quiz_type, resolve_choices,
+};
 use gs_core::session::turn_cause::DONT_KNOW;
-use gs_json::{Json, json};
+use gs_json::Json;
 
 use super::JsonExt;
 use super::lesson::{ChoiceOption, PendingQuestion, QuestionKind};
@@ -198,7 +200,7 @@ pub(crate) fn build_pending_question(tool_call_id: &str, opener_call_id: Option<
 		};
 	}
 
-	let quiz_type = normalized_quiz_type(args["type"].as_str());
+	let quiz_type = normalize_quiz_type(&args["type"]);
 	let should_shuffle = matches!(tool_static, "quiz" | "probe");
 	let (choices, descriptions, right) = choice_options_descriptions_and_right(args, should_shuffle.then_some(tool_call_id));
 	if !choices.is_empty() {
@@ -217,7 +219,7 @@ pub(crate) fn build_pending_question(tool_call_id: &str, opener_call_id: Option<
 				allow_other: is_ask,
 				show_confidence: !is_ask,
 				details,
-				tag: question_tag(tool_static, quiz_type.as_deref()),
+				tag: question_tag(tool_static, quiz_type),
 				tool: tool_static,
 				question_type: quiz_type.map(SharedString::from),
 				explanation,
@@ -238,7 +240,7 @@ pub(crate) fn build_pending_question(tool_call_id: &str, opener_call_id: Option<
 			correct_answer,
 			kind_name,
 			tool: tool_static,
-			tag: question_tag(tool_static, quiz_type.as_deref()),
+			tag: question_tag(tool_static, quiz_type),
 			details,
 		})),
 	}
@@ -276,13 +278,21 @@ pub(crate) fn review_pending_question(raw: &Json) -> Option<PendingQuestion> {
 			details: quiz["details"].trimmed_shared(),
 			tag: "From earlier",
 			tool: "quiz",
-			question_type: normalized_quiz_type(quiz["type"].as_str()).map(SharedString::from),
+			question_type: normalize_quiz_type(&quiz["type"]).map(SharedString::from),
 			explanation: quiz["explanation"].trimmed_shared(),
 			review_of: Some(of),
 			review_topic: Some(SharedString::from(topic.to_owned())),
 			review_raw: Some(raw.clone()),
 		})),
 	})
+}
+
+fn verdict_from_core(verdict: ChoiceVerdict) -> Verdict {
+	match verdict {
+		ChoiceVerdict::Right => Verdict::Right,
+		ChoiceVerdict::Wrong => Verdict::Wrong,
+		ChoiceVerdict::DidntKnow => Verdict::DidntKnow,
+	}
 }
 
 /// Builds a graded choice (`quiz`, `probe`, opener, review) or ungraded option-list
@@ -295,103 +305,27 @@ pub(crate) fn build_choice_answer(
 	thinking: &str,
 	other: Option<&str>,
 ) -> (Json, Option<Verdict>) {
-	let options = question.choices();
-	let right = question.right_indices();
-	let (tool, is_ask, question_type, explanation) = match &question.kind {
+	let choices: Vec<ChoicePair<'_>> = question
+		.choices()
+		.iter()
+		.map(|opt| ChoicePair { label: opt.label.as_ref(), value: opt.value.as_ref() })
+		.collect();
+	let (tool, allow_other, question_type, explanation) = match &question.kind {
 		QuestionKind::MultiChoice(spec) => (spec.tool, spec.allow_other, spec.question_type.as_deref(), spec.explanation.as_deref()),
 		_ => ("quiz", false, None, None),
 	};
-	let snapshot_options: Vec<Json> = options.iter().enumerate().map(|(i, opt)| json!({ "index": i + 1, "label": opt.label.as_ref() })).collect();
-	let now = time::iso(clock::now_ms());
-	let thinking_clean = thinking.trim();
-
-	if is_ask {
-		let mut sorted: Vec<usize> = picked.iter().copied().filter(|at| *at < options.len()).collect();
-		sorted.sort_unstable();
-		sorted.dedup();
-		let answers: Vec<Json> = sorted
-			.iter()
-			.map(|&at| json!({ "index": at + 1, "label": options[at].label.as_ref(), "value": options[at].value.as_ref() }))
-			.collect();
-		let mut out = json!({
-			"kind": "ask",
-			"tool": tool,
-			"questionText": question.question.as_ref(),
-			"options": snapshot_options,
-			"dontKnow": false,
-			"answers": answers,
-			"answeredAt": now,
-		});
-		if let Some(obj) = out.as_obj_mut() {
-			if dont_know {
-				obj.insert("other", DONT_KNOW);
-			} else if answers.is_empty()
-				&& let Some(own) = other.map(str::trim).filter(|s| !s.is_empty())
-			{
-				obj.insert("other", own);
-			}
-			if !thinking_clean.is_empty() && (dont_know || !answers.is_empty()) {
-				obj.insert("thinking", thinking_clean);
-			}
-		}
-		return (out, None);
-	}
-
-	let mut out = json!({
-		"kind": "quiz",
-		"tool": tool,
-		"questionText": question.question.as_ref(),
-		"options": snapshot_options,
-		"dontKnow": dont_know,
-		"answers": [],
-		"correctIndices": right.iter().map(|i| Json::from((i + 1) as i64)).collect::<Vec<_>>(),
-		"answeredAt": now,
-	});
-	if let Some(obj) = out.as_obj_mut() {
-		if let Some(qt) = question_type {
-			obj.insert("questionType", qt);
-		}
-		if let Some(expl) = explanation {
-			obj.insert("explanation", expl);
-		}
-		if !thinking_clean.is_empty() {
-			obj.insert("thinking", thinking_clean);
-		}
-	}
-	if dont_know {
-		if let Some(obj) = out.as_obj_mut() {
-			obj.insert("correct", false);
-		}
-		return (out, Some(Verdict::DidntKnow));
-	}
-
-	let mut sorted: Vec<usize> = picked.iter().copied().filter(|at| *at < options.len()).collect();
-	sorted.sort_unstable();
-	sorted.dedup();
-	if sorted.is_empty() {
-		if let Some(obj) = out.as_obj_mut() {
-			obj.insert("dontKnow", true);
-			obj.insert("correct", false);
-		}
-		return (out, Some(Verdict::DidntKnow));
-	}
-	let answers: Vec<Json> = sorted
-		.iter()
-		.map(|&at| json!({ "index": at + 1, "label": options[at].label.as_ref(), "value": options[at].value.as_ref() }))
-		.collect();
-	let mut right_sorted = right.to_vec();
-	right_sorted.sort_unstable();
-	right_sorted.dedup();
-	let correct = sorted == right_sorted;
-	if let Some(obj) = out.as_obj_mut() {
-		obj.insert("answers", Json::Arr(answers));
-		obj.insert("correct", correct);
-		if let Some(conf) = sure.and_then(|level| u8::try_from(level).ok()).map(level_percent) {
-			obj.insert("confidence", conf);
-		}
-	}
-	let verdict = if correct { Verdict::Right } else { Verdict::Wrong };
-	(out, Some(verdict))
+	let spec = ChoiceAnswerSpec {
+		question: question.question.as_ref(),
+		tool,
+		choices: &choices,
+		right: question.right_indices(),
+		allow_other,
+		question_type,
+		explanation,
+	};
+	let submission = ChoiceSubmission { picked, dont_know, confidence_level: sure, thinking, other };
+	let (payload, verdict) = grade_choice_answer(&spec, &submission);
+	(payload, verdict.map(verdict_from_core))
 }
 
 /// Builds the answer the "I don't know" key gives `question`, with a graded choice's verdict.
@@ -418,26 +352,7 @@ pub(crate) fn build_code_answer(question: &PendingQuestion, code: &str, dont_kno
 		QuestionKind::Code(spec) => spec.language.as_ref(),
 		_ => "c",
 	};
-	let mut out = json!({
-		"kind": "code",
-		"tool": "write_code",
-		"questionText": question.question.as_ref(),
-		"dontKnow": dont_know,
-		"answers": [],
-		"language": language,
-		"answeredAt": time::iso(clock::now_ms()),
-	});
-	let trimmed_end = code.trim_end();
-	let thinking_clean = thinking.trim();
-	if let Some(obj) = out.as_obj_mut() {
-		if !dont_know && !trimmed_end.is_empty() {
-			obj.insert("code", trimmed_end);
-		}
-		if !thinking_clean.is_empty() {
-			obj.insert("thinking", thinking_clean);
-		}
-	}
-	out
+	build_code_answer_payload(question.question.as_ref(), language, code, dont_know, thinking)
 }
 
 /// Builds the answer payload for a free-text written question (`explain`, `recall`, or text-mode
@@ -447,30 +362,7 @@ pub(crate) fn build_written_answer(question: &PendingQuestion, text: &str, dont_
 		QuestionKind::Written(spec) => (spec.kind_name, spec.tool, spec.correct_answer.as_deref()),
 		QuestionKind::MultiChoice(_) | QuestionKind::Code(_) => ("ask", "ask_user_question", None),
 	};
-	let mut out = json!({
-		"kind": kind_name,
-		"tool": tool,
-		"questionText": question.question.as_ref(),
-		"dontKnow": dont_know && kind_name != "ask",
-		"answers": [],
-		"answeredAt": time::iso(clock::now_ms()),
-	});
-	if let Some(obj) = out.as_obj_mut() {
-		if kind_name == "ask" {
-			let body = if dont_know { DONT_KNOW } else { text.trim() };
-			if !body.is_empty() {
-				obj.insert("text", body);
-			}
-		} else {
-			if !dont_know && !text.trim().is_empty() {
-				obj.insert("text", text.trim());
-			}
-			if let Some(committed) = committed {
-				obj.insert("committed", committed);
-			}
-		}
-	}
-	out
+	build_written_answer_payload(question.question.as_ref(), kind_name, tool, committed, text, dont_know)
 }
 
 fn canonical_tool(tool: &str) -> &'static str {
@@ -485,71 +377,17 @@ fn canonical_tool(tool: &str) -> &'static str {
 	}
 }
 
-fn normalized_quiz_type(raw: Option<&str>) -> Option<String> {
-	let clean = raw?.trim().trim_matches(|c| matches!(c, '"' | '\'' | '`')).trim();
-	match clean {
-		"predict" | "check" => Some(clean.to_owned()),
-		_ => None,
-	}
-}
-
 /// Parses choice options and optional descriptions, optionally applies deterministic Fisher-Yates
 /// shuffling seeded by `shuffle_seed`, and resolves the 0-based right indices after shuffling.
 pub(crate) fn choice_options_descriptions_and_right(args: &Json, shuffle_seed: Option<&str>) -> (Vec<ChoiceOption>, Vec<Option<SharedString>>, Vec<usize>) {
-	let options = parse_options_if_string(args.get("options")).and_then(|v| v.as_arr().cloned()).unwrap_or_default();
-	let mut entries: Vec<(ChoiceOption, Option<SharedString>)> = options
-		.iter()
-		.filter_map(|opt| {
-			let label = opt["label"].trimmed()?;
-			let value = opt["value"].trimmed().unwrap_or(label);
-			let desc = opt["description"].trimmed_shared();
-			Some((ChoiceOption { label: SharedString::from(label.to_owned()), value: SharedString::from(value.to_owned()) }, desc))
-		})
-		.collect();
-
-	if let Some(seed) = shuffle_seed
-		&& entries.len() > 1
-	{
-		let mut rng = Mulberry32::from_seed(seed);
-		for i in (1..entries.len()).rev() {
-			let j = (rng.next_f64() * (i + 1) as f64) as usize;
-			entries.swap(i, j.min(i));
-		}
+	let resolved = resolve_choices(args, shuffle_seed);
+	let mut choices = Vec::with_capacity(resolved.choices.len());
+	let mut descriptions = Vec::with_capacity(resolved.choices.len());
+	for choice in resolved.choices {
+		choices.push(ChoiceOption { label: SharedString::from(choice.label), value: SharedString::from(choice.value) });
+		descriptions.push(choice.description.map(SharedString::from));
 	}
-
-	let choices: Vec<ChoiceOption> = entries.iter().map(|(c, _)| c.clone()).collect();
-	let descriptions: Vec<Option<SharedString>> = entries.into_iter().map(|(_, d)| d).collect();
-	let keys: Vec<String> = choices.iter().map(|c| c.value.to_string()).collect();
-	let coerced = coerce_correct_answer(&args["correctAnswer"], &keys);
-	let right = choices
-		.iter()
-		.enumerate()
-		.filter(|(_, opt)| coerced.iter().any(|want| want == opt.value.as_ref() || want == opt.label.as_ref()))
-		.map(|(i, _)| i)
-		.collect();
-	(choices, descriptions, right)
-}
-
-/// Deterministic mulberry32 PRNG seeded with FNV-1a over UTF-16 code units, so a lesson saved by
-/// any version shuffles in the same order on every reload.
-struct Mulberry32(u32);
-
-impl Mulberry32 {
-	fn from_seed(seed: &str) -> Self {
-		let mut h: u32 = 2_166_136_261;
-		for unit in seed.encode_utf16() {
-			h ^= u32::from(unit);
-			h = h.wrapping_mul(16_777_619);
-		}
-		Self(h)
-	}
-
-	fn next_f64(&mut self) -> f64 {
-		self.0 = self.0.wrapping_add(0x6d2b_79f5);
-		let mut t = (self.0 ^ (self.0 >> 15)).wrapping_mul(1 | self.0);
-		t = t.wrapping_add((t ^ (t >> 7)).wrapping_mul(61 | t)) ^ t;
-		f64::from(t ^ (t >> 14)) / 4_294_967_296.0
-	}
+	(choices, descriptions, resolved.right)
 }
 
 #[cfg(test)]

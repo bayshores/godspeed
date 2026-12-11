@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::{Context, Entity, EntityId, SharedString, Task};
 use gs_base::events::EventKind;
@@ -19,6 +20,8 @@ use crate::reading::TeacherText;
 use crate::records::agent_models::read_chat_picks;
 use crate::records::lesson::{LiveWork, idea_picks_of, read_lesson_page, read_work, saved_title};
 use crate::records::lesson_items::RecordItem;
+use crate::records::lesson_panels::read_stats_from;
+use crate::records::lesson_sheets::{LessonExtras, read_lesson_extras_from};
 
 impl LessonPage {
 	/// Subscribes to server events for `chat_id` so live work, turn start/settle and record
@@ -59,17 +62,14 @@ impl LessonPage {
 					page._stream = Task::ready(());
 					page.sending = false;
 					page.reload_chat(chat_id.clone(), cx);
-					page.reload_panels(chat_id.clone(), cx);
 				}
 				EventKind::RecordChanged => {
 					if event_chat == Some(chat_id.as_ref()) {
 						page.reload_chat(chat_id.clone(), cx);
-						page.reload_panels(chat_id.clone(), cx);
 					}
 				}
 				EventKind::VaultNotesChanged => {
 					page.reload_extras(chat_id.clone(), cx);
-					page.reload_panels(chat_id.clone(), cx);
 				}
 				EventKind::AgentHealth => {
 					page.reload_chat_picks(chat_id.clone(), cx);
@@ -89,9 +89,8 @@ impl LessonPage {
 		self.refresh_review(chat_id, cx);
 	}
 
-	/// Reads the saved title, resolved model/effort and Ideas picks of a lesson whose first turn
-	/// starts before its record is read, so the tab, model key and Ideas show them at once, even
-	/// when that first turn fails.
+	/// Reads the saved title, resolved model/effort, Ideas picks, stats and documents of a lesson
+	/// whose first turn starts before its record is read, from one chat load.
 	pub(super) fn read_title(&mut self, chat_id: SharedString, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
 		let id = chat_id.to_string();
@@ -100,10 +99,13 @@ impl LessonPage {
 			"lesson-title",
 			move || {
 				app.stores.chats.get_chat(&id).map(|chat| {
-					let title = saved_title(&chat).map(str::to_owned);
-					let model = chat_model_view(&app, &chat).map(SharedString::from);
-					let effort = chat_effort_view(&app, &chat).map(SharedString::from);
-					(title, model, effort, idea_picks_of(&app, &chat, &id))
+					let raw = Arc::new(chat);
+					let title = saved_title(&raw).map(str::to_owned);
+					let model = chat_model_view(&app, &raw).map(SharedString::from);
+					let effort = chat_effort_view(&app, &raw).map(SharedString::from);
+					let ideas = idea_picks_of(&app, &raw, &id);
+					let stats = read_stats_from(&app, &id, &raw);
+					(title, model, effort, ideas, stats, raw)
 				})
 			},
 			move |page, read, cx| {
@@ -111,9 +113,11 @@ impl LessonPage {
 					return;
 				}
 				match read {
-					Ok(Some((title, model, effort, ideas))) => {
-						let mut changed = page.ideas != ideas;
+					Ok(Some((title, model, effort, ideas, stats, raw))) => {
+						let mut changed = page.ideas != ideas || page.panels.stats != stats;
 						page.ideas = ideas;
+						page.apply_stats(stats);
+						page.reload_documents_from(chat_id.clone(), raw, cx);
 						if let Some(title) = title {
 							page.title = SharedString::from(title);
 							page.refresh_frame(cx);
@@ -135,7 +139,8 @@ impl LessonPage {
 		);
 	}
 
-	/// Refreshes end-of-lesson vault notes and open problem extras without reloading the full chat.
+	/// Refreshes end-of-lesson vault notes, open problem extras, stats and documents from one chat
+	/// read without reloading the full transcript.
 	pub(super) fn reload_extras(&mut self, chat_id: SharedString, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
 		self.homework.notes_reload_pending = true;
@@ -143,15 +148,28 @@ impl LessonPage {
 		self._extras = bridge::read(
 			cx,
 			"lesson-extras",
-			move || crate::records::lesson_sheets::read_lesson_extras(&app, &id),
+			move || {
+				app.stores.chats.get_chat(&id).map(|chat| {
+					let raw = Arc::new(chat);
+					let extras = read_lesson_extras_from(&app, &id, &raw);
+					let stats = read_stats_from(&app, &id, &raw);
+					(extras, stats, raw)
+				})
+			},
 			move |page, read, cx| {
 				if page.chat_id.as_ref() != Some(&chat_id) {
 					return;
 				}
 				page.homework.notes_reload_pending = false;
 				match read {
-					Ok(extras) => {
+					Ok(Some((extras, stats, raw))) => {
+						page.apply_stats(stats);
 						page.apply_extras(extras, true, cx);
+						page.reload_documents_from(chat_id, raw, cx);
+						cx.notify();
+					}
+					Ok(None) => {
+						page.apply_extras(LessonExtras::default(), true, cx);
 						cx.notify();
 					}
 					Err(why) => eprintln!("[lesson] could not read extras for {chat_id}: {why}"),
@@ -194,10 +212,16 @@ impl LessonPage {
 					return;
 				}
 				match read {
-					Ok((load, ideas)) => {
-						let running = load.running;
-						page.ideas = ideas;
-						page.apply_load(load, cx);
+					Ok(loaded) => {
+						let running = loaded.load.running;
+						page.ideas = loaded.ideas;
+						if let Some(stats) = loaded.stats {
+							page.apply_stats(stats);
+						}
+						page.apply_load(loaded.load, cx);
+						if let Some(raw) = loaded.raw {
+							page.reload_documents_from(chat_id.clone(), raw, cx);
+						}
 						if running {
 							page.attach_live_stream(chat_id, cx);
 						}

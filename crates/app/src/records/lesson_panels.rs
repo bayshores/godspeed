@@ -8,7 +8,8 @@ use gs_core::graph::graph_deletion::ChatDeleteMode;
 use gs_core::messages::input_events::{ChatInput, DismissInput};
 use gs_core::session::compaction::lesson_tokens;
 use gs_core::session::prices::session_cost;
-use gs_json::json;
+use gs_core::session::question_core::question_skip_input;
+use gs_json::Json;
 use gs_services::app::reading_pages::PieceQuery;
 use gs_services::spaces::citations::cited_page;
 use gs_services::turns::chats::{delete_chat_session, session_coverage};
@@ -32,9 +33,8 @@ pub(crate) struct LessonStatsData {
 	pub(crate) extracting: bool,
 }
 
-/// Combined panel metadata read for an open lesson.
-pub(crate) struct PanelsSnapshot {
-	pub(crate) stats: LessonStatsData,
+/// Document list and problem-list file id read for an open lesson.
+pub(crate) struct LessonDocumentsSnapshot {
 	pub(crate) documents: Vec<LessonDocument>,
 	pub(crate) list_file_id: Option<SharedString>,
 }
@@ -68,31 +68,17 @@ pub(crate) fn dismiss_problem_now(app: &Arc<gs_services::App>, chat_id: &str, ca
 /// `OpenerAnswer { answer: None }` for a next-topic opener, or `Answer { dismissed: true }` for a
 /// teacher-asked question.
 pub(crate) fn build_skip_input(question: &PendingQuestion) -> ChatInput {
-	if let Some(id) = &question.opener_call_id {
-		return ChatInput::OpenerAnswer { topic_done_call_id: id.to_string(), answer: None };
-	}
 	let kind = match &question.kind {
 		QuestionKind::MultiChoice(spec) => if spec.allow_other { "ask" } else { "quiz" },
 		QuestionKind::Written(spec) => spec.kind_name,
 		QuestionKind::Code(_) => "code",
 	};
-	ChatInput::Answer {
-		tool_call_id: question.tool_call_id.to_string(),
-		answer: json!({
-			"kind": kind,
-			"questionText": question.question.as_ref(),
-			"dismissed": true,
-			"dontKnow": false,
-			"answers": [],
-		}),
-		attachments: None,
-	}
+	question_skip_input(&question.tool_call_id, question.opener_call_id.as_deref(), kind, question.question.as_ref())
 }
 
-/// Reads Lesson stats and the Document list for `chat_id`.
-pub(crate) async fn read_panels_snapshot(app: &Arc<gs_services::App>, chat_id: &str) -> Option<PanelsSnapshot> {
-	let chat = app.stores.chats.get_chat(chat_id)?;
-	let cost = session_cost(&chat);
+/// Computes Lesson stats synchronously from an already loaded chat record `chat`.
+pub(crate) fn read_stats_from(app: &Arc<gs_services::App>, chat_id: &str, chat: &Json) -> LessonStatsData {
+	let cost = session_cost(chat);
 	let providers = cost["subscriptionProviders"].items().iter().filter_map(|v| v.as_str().map(str::to_owned)).collect();
 	let replies = chat["turns"].items().len();
 	let tokens = lesson_tokens(chat["messages"].items());
@@ -104,14 +90,14 @@ pub(crate) async fn read_panels_snapshot(app: &Arc<gs_services::App>, chat_id: &
 			None
 		}
 	};
-	let cov = match session_coverage(app, &chat) {
+	let cov = match session_coverage(app, chat) {
 		Ok(cov) => Some(cov),
 		Err(err) => {
 			eprintln!("[lesson-panels] could not read coverage for {chat_id}: {err}");
 			None
 		}
 	};
-	let stats = LessonStatsData {
+	LessonStatsData {
 		replies,
 		context_tokens,
 		summarize_at,
@@ -119,7 +105,11 @@ pub(crate) async fn read_panels_snapshot(app: &Arc<gs_services::App>, chat_id: &
 		covered_count: cov.as_ref().and_then(|c| c["coveredCount"].as_f64()).unwrap_or(0.0) as usize,
 		total_messages: cov.as_ref().and_then(|c| c["totalMessages"].as_f64()).unwrap_or(0.0) as usize,
 		extracting: cov.as_ref().is_some_and(|c| c["running"].truthy()),
-	};
+	}
+}
+
+/// Resolves the Document list from an already loaded chat record `chat`.
+pub(crate) async fn read_documents_from(app: &Arc<gs_services::App>, chat: Arc<Json>) -> LessonDocumentsSnapshot {
 	let docs_json = documents_view(app, &chat).await;
 	let documents: Vec<LessonDocument> = docs_json["documents"]
 		.items()
@@ -134,11 +124,13 @@ pub(crate) async fn read_panels_snapshot(app: &Arc<gs_services::App>, chat_id: &
 		})
 		.collect();
 	let list_file_id = docs_json["listFileId"].as_str().map(|s| SharedString::from(s.to_owned()));
-	Some(PanelsSnapshot { stats, documents, list_file_id })
+	LessonDocumentsSnapshot { documents, list_file_id }
 }
 
 #[cfg(test)]
 mod tests {
+	use gs_json::json;
+
 	use super::*;
 
 	#[test]

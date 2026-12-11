@@ -16,17 +16,6 @@ use crate::session::question_core::{confidence_level, normalize_quiz_type};
 /// How much a problem solved with hints counts toward a rate: one alone reads shaky, not strong.
 pub(crate) const HINTED_WEIGHT: f64 = 0.6;
 
-/// A practice outcome as an answer: solved is right, solved with hints is "hinted" (counted at
-/// HINTED_WEIGHT), giving up or moving on is wrong.
-fn practice_answer_outcome(outcome: &str) -> Option<&'static str> {
-	match Outcome::parse(outcome)? {
-		Outcome::Solved => Some("right"),
-		Outcome::SolvedWithHints => Some("hinted"),
-		Outcome::MovedOn | Outcome::Surrendered => Some("wrong"),
-		Outcome::Dismissed => None,
-	}
-}
-
 /// What a graded tool call asked, kept until its result arrives.
 struct Call<'a> {
 	message_id: &'a Json,
@@ -114,7 +103,7 @@ pub fn collect_answers(chat_id: &str, messages: &[Json]) -> Vec<Json> {
 		}
 	}
 	for p in practice_outcomes(messages) {
-		let Some(outcome) = p["outcome"].as_str().and_then(practice_answer_outcome) else { continue };
+		let Some(outcome) = p["outcome"].as_str().and_then(Outcome::parse).and_then(Outcome::as_answer_outcome) else { continue };
 		let mut a = Obj::new();
 		a.insert("chatId", chat_id);
 		a.insert("messageId", p["messageId"].clone());

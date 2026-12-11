@@ -288,7 +288,6 @@ impl LessonPage {
 					}
 					page.feed.update(cx, |feed, cx| feed.read_lessons(cx));
 					page.reload_chat(chat_id, cx);
-					page.reset_space_panels(cx);
 					cx.notify();
 				}
 				Err(why) => {

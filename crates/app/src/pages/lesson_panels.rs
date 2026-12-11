@@ -18,7 +18,7 @@ use crate::frame::keep_later;
 use crate::kit::dialog::Open;
 use crate::view_state::{OpenRightFile, dock_key, workspace_key};
 use gs_json::{Json, Obj};
-use crate::records::lesson_panels::{LessonStatsData, fetch_doc_page_png, read_panels_snapshot};
+use crate::records::lesson_panels::{LessonStatsData, fetch_doc_page_png, read_documents_from};
 
 impl EventEmitter<CitationOpened> for LessonPage {}
 
@@ -276,21 +276,24 @@ impl LessonPage {
 		cx.notify();
 	}
 
-	/// Refreshes lesson stats and the Document list from `gs_services`.
-	pub(super) fn reload_panels(&mut self, chat_id: SharedString, cx: &mut Context<Self>) {
+	/// Applies lesson stats computed from the shared chat load.
+	pub(super) fn apply_stats(&mut self, stats: LessonStatsData) {
+		self.panels.stats = stats;
+	}
+
+	/// Refreshes the Document list from an already loaded chat record without re-reading disk.
+	pub(super) fn reload_documents_from(&mut self, chat_id: SharedString, chat: Arc<Json>, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
-		let id = chat_id.to_string();
 		self.panels._docs_load = bridge::run(
 			cx,
-			"lesson-panels-read",
-			async move { read_panels_snapshot(&app, &id).await },
+			"lesson-docs-read",
+			async move { read_documents_from(&app, chat).await },
 			move |page, result, cx| {
 				if page.chat_id.as_ref() != Some(&chat_id) {
 					return;
 				}
 				match result {
-					Ok(Some(snap)) => {
-						page.panels.stats = snap.stats;
+					Ok(snap) => {
 						page.panels.documents = snap.documents;
 						page.panels.list_file_id = snap.list_file_id;
 						if page.panels.document_open() {
@@ -298,8 +301,7 @@ impl LessonPage {
 						}
 						cx.notify();
 					}
-					Ok(None) => {}
-					Err(why) => eprintln!("[lesson-panels] could not read panels for {chat_id}: {why}"),
+					Err(why) => eprintln!("[lesson-panels] could not read documents for {chat_id}: {why}"),
 				}
 			},
 		);
@@ -334,13 +336,6 @@ impl LessonPage {
 		}
 		self.keep_dock(cx);
 		cx.notify();
-	}
-
-	/// Reloads the documents when the lesson's space changes.
-	pub(super) fn reset_space_panels(&mut self, cx: &mut Context<Self>) {
-		if let Some(chat_id) = self.chat_id.clone() {
-			self.reload_panels(chat_id, cx);
-		}
 	}
 
 	/// Closes the docked Document panel.

@@ -176,15 +176,22 @@ pub fn input_appends(record: &Json, input: &ChatInput, attachments: &[Json]) -> 
 	}
 }
 
-/// The result that sets aside a waiting question the learner went past.
-fn dismissed(pending: &DanglingQuestion) -> Json {
-	let answer = json!({
-		"kind": if pending.tool == "ask_user_question" { "ask" } else { "quiz" },
-		"questionText": pending.input["question"].str_or_empty(),
+/// The dismissed answer payload shared by skipping a waiting question and typing past an
+/// ignorable check.
+pub(crate) fn dismissed_answer_payload(kind_name: &str, question: &str) -> Json {
+	json!({
+		"kind": kind_name,
+		"questionText": question,
 		"dismissed": true,
 		"dontKnow": false,
 		"answers": [],
-	});
+	})
+}
+
+/// The result that sets aside a waiting question the learner went past.
+fn dismissed(pending: &DanglingQuestion) -> Json {
+	let kind = if pending.tool == "ask_user_question" { "ask" } else { "quiz" };
+	let answer = dismissed_answer_payload(kind, pending.input["question"].str_or_empty());
 	new_answer_result(&pending.tool_call_id, &pending.tool, &answer, Some(&pending.input), &[])
 }
 

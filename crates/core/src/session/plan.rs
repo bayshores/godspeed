@@ -1,27 +1,88 @@
-//! Where a lesson stands on its plan tree.
+//! Where a lesson stands on its plan tree, derived in one linear pass over the transcript.
 //!
 //! Position comes from the tagged question CALLS in the transcript, never from their results: the
 //! latest tagged call's node is current, nodes of earlier tagged calls are visited.
 
+mod fold;
+
 use std::collections::{HashMap, HashSet};
 
-use gs_json::Json;
-use crate::contracts::chat::TOPIC_DONE_TOOL;
-use crate::messages::lesson_markers::PLAN_ENDED;
-use crate::messages::native_messages::PRACTICE_CONCLUDE_TOOL;
-use crate::messages::role::{Role, is_custom, is_ok_tool_result};
+use gs_json::{Json, Obj};
+
+pub(crate) use fold::{RecordScan, StopRecord, stop_in};
+use crate::messages::role::Role;
 use crate::messages::tool_calls;
-use crate::study::study::{NO_TOPICS_PREFIX, study_context_tree};
+use crate::session::plan_tree::ordered_plan_ids;
 
 /// The tools whose calls tag position.
 pub(crate) const TAGGING_TOOLS: [&str; 3] = ["quiz", "explain", "problem"];
 
 /// The derived view the plan panel renders.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PlanStatuses {
 	/// The node the most recent tagged call is about.
 	pub current: Option<String>,
 	/// Nodes of earlier tagged calls.
 	pub visited: HashSet<String>,
+}
+
+/// What the step bar shows: the steps it ticks, how many steps there are, the current step's
+/// number and its title.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StepBar {
+	pub done: usize,
+	pub total: usize,
+	pub step: usize,
+	/// None before the first tagged call or when the current step has no title.
+	pub current_title: Option<Json>,
+}
+
+/// Single-pass derivation of a lesson's study plan lifecycle, active-plan statuses, step bar,
+/// active stop card, and full-record shown openers.
+#[derive(Clone, Debug)]
+pub struct LessonPlanState {
+	/// Whether a study plan is currently running at the end of the transcript.
+	pub running: bool,
+	/// Message index where the active plan began.
+	pub(crate) active_start: usize,
+	/// Derived node statuses (`current`, `visited`) for the active plan.
+	pub statuses: PlanStatuses,
+	/// Active plan's newest stop card, if any.
+	pub stop: Option<Json>,
+	/// Every shown next-topic opener in the full record, keyed by `topicDoneCallId`.
+	pub shown_openers: Obj,
+	/// Step bar for the active plan, ticking visited steps plus the current stop's node.
+	pub step_bar: Option<StepBar>,
+	/// Running flag after each message index `0..messages.len()`.
+	running_at: Vec<bool>,
+}
+
+impl LessonPlanState {
+	/// Derives the complete plan state for a full chat record in one O(N) pass.
+	pub fn derive(record: &Json) -> Self {
+		let tree = record.get("tree").filter(|t| !t.is_null());
+		Self::derive_parts(record["messages"].items(), tree)
+	}
+
+	/// Derives the plan state from separate `messages` and optional `tree` references in one pass.
+	pub(crate) fn derive_parts(messages: &[Json], tree: Option<&Json>) -> Self {
+		fold::fold_plan_state(messages, tree)
+	}
+
+	/// Whether a study plan was running at `message_index`.
+	pub(crate) fn running_at(&self, message_index: usize) -> bool {
+		if self.running_at.is_empty() {
+			self.running
+		} else {
+			self.running_at[message_index.min(self.running_at.len() - 1)]
+		}
+	}
+
+	/// Computes a `StepBar` over `tree` from this state's derived statuses with an explicit
+	/// `finished` node id (the topic of the stop the lesson waits at or ended on).
+	pub fn step_bar_for(&self, tree: &Json, finished: Option<&str>) -> StepBar {
+		step_bar_from_statuses(tree, &self.statuses, finished)
+	}
 }
 
 /// "current", "visited" or "upcoming".
@@ -35,8 +96,38 @@ pub fn derived_node_status(statuses: &PlanStatuses, node_id: &str) -> &'static s
 	}
 }
 
-/// A plan_init result that saved its tree.
-fn is_plan_written(message: &Json) -> bool {
+/// The step bar's count: the current step's number, or the steps done while none is current.
+pub fn step_position(statuses: &[&str]) -> usize {
+	statuses.iter().position(|s| *s == "current").map_or_else(|| statuses.iter().filter(|s| **s == "visited").count(), |i| i + 1)
+}
+
+/// Derives `StepBar` from precomputed `PlanStatuses` without rescanning the transcript.
+pub(crate) fn step_bar_from_statuses(tree: &Json, derived: &PlanStatuses, finished: Option<&str>) -> StepBar {
+	let order = ordered_plan_ids(tree);
+	let statuses: Vec<&str> = order.iter().map(|id| derived_node_status(derived, id)).collect();
+	let done = order
+		.iter()
+		.zip(&statuses)
+		.filter(|(id, status)| match **status {
+			"visited" => true,
+			"current" => finished == Some(**id),
+			_ => false,
+		})
+		.count();
+	let current = derived
+		.current
+		.as_deref()
+		.and_then(|current| tree["nodes"].as_arr()?.iter().find(|n| n["id"].str_or_empty() == current));
+	StepBar {
+		done,
+		total: statuses.len(),
+		step: step_position(&statuses),
+		current_title: current.and_then(|node| node["title"].as_str().filter(|t| !t.is_empty())).map(Json::from),
+	}
+}
+
+/// A `plan_init` result that saved its tree.
+pub(super) fn is_plan_written(message: &Json) -> bool {
 	Role::ToolResult.is(message) && message["toolName"].as_str() == Some("plan_init") && message["details"]["ok"] == Json::Bool(true)
 }
 
@@ -45,137 +136,20 @@ pub(crate) fn has_plan(record: &Json) -> bool {
 	!record["tree"]["nodes"].items().is_empty() || record["messages"].items().iter().any(is_plan_written)
 }
 
-/// The active plan state at a message index: whether a plan is running and the message index
-/// where the active plan began.
-struct PlanState {
-	running: bool,
-	start: usize,
-}
-
-/// Whether `messages[..before]` already contains plan activity (a `plan-ended` marker, a tagged
-/// question or problem with a non-empty `nodeId`, a `topic_done` result, or a topic-ending
-/// conclude). Keeps legacy tree-only records from losing `born_with_tree` when a later `plan_init`
-/// writes a second plan.
-fn has_plan_activity_before(messages: &[Json], before: usize) -> bool {
-	messages[..before].iter().any(|m| {
-		is_custom(m, PLAN_ENDED)
-			|| (Role::Assistant.is(m)
-				&& tool_calls(m).any(|c| {
-					c["name"].as_str().is_some_and(|n| TAGGING_TOOLS.contains(&n))
-						&& c["arguments"]["nodeId"].as_str().is_some_and(|id| !id.is_empty())
-				}))
-			|| (is_ok_tool_result(m)
-				&& (m["toolName"].as_str() == Some(TOPIC_DONE_TOOL)
-					|| (m["toolName"].as_str() == Some(PRACTICE_CONCLUDE_TOOL) && m["details"]["stop"]["kind"].as_str() == Some("topic"))))
-	})
-}
-
-/// Walks `messages` up to `message_index` to derive whether a study plan is running and where the
-/// active plan began.
-///
-/// Starts running when the record was born with an app-made plan tree, starts a fresh plan on a
-/// succeeded `plan_init` whenever no plan is running (plain chat, after `plan-ended`, or after an
-/// un-continued `end` stop), treats a succeeded `plan_init` while already running as a mid-plan
-/// rewrite that keeps `start` unchanged so prior statuses and stops survive, and turns off on a
-/// `plan-ended` marker or an un-continued `end` stop.
-fn plan_state_at(messages: &[Json], fallback_tree: Option<&Json>, message_index: usize) -> PlanState {
-	let fallback_tree = fallback_tree.filter(|t| !t["nodes"].items().is_empty());
-	let succeeded: HashMap<&str, Option<&Json>> = messages
-		.iter()
-		.filter(|m| is_plan_written(m))
-		.filter_map(|m| {
-			let id = m["toolCallId"].as_str()?;
-			let tree = m["details"].get("tree").filter(|t| !t["nodes"].items().is_empty()).or(fallback_tree);
-			Some((id, tree))
-		})
-		.collect();
-	let is_plan_start = |m: &Json| {
-		is_plan_written(m)
-			|| (Role::Assistant.is(m)
-				&& tool_calls(m).any(|c| c["name"].as_str() == Some("plan_init") && c["id"].as_str().is_some_and(|id| succeeded.contains_key(id))))
-	};
-	let has_no_topics_card = messages
-		.iter()
-		.take_while(|m| !Role::User.is(m))
-		.any(|m| is_custom(m, "study-context") && m["content"].str_or_empty().starts_with(NO_TOPICS_PREFIX));
-	let has_app_study_card = messages
-		.iter()
-		.take_while(|m| !Role::User.is(m))
-		.any(|m| is_custom(m, "study-context") && !m["content"].str_or_empty().starts_with(NO_TOPICS_PREFIX));
-	let app_study_tree = messages
-		.iter()
-		.take_while(|m| !Role::User.is(m))
-		.filter(|m| is_custom(m, "study-context"))
-		.find_map(|m| study_context_tree(m["content"].str_or_empty()));
-	let first_plan_at = messages.iter().position(is_plan_start);
-	let born_with_tree = has_app_study_card
-		|| (!has_no_topics_card
-			&& match first_plan_at {
-				None => fallback_tree.is_some(),
-				Some(at) => has_plan_activity_before(messages, at),
-			});
-	if messages.is_empty() {
-		return PlanState { running: born_with_tree, start: 0 };
-	}
-	let mut running = born_with_tree;
-	let mut active_tree: Option<&Json> = if born_with_tree { app_study_tree.as_ref().or(fallback_tree) } else { None };
-	let mut plan_start = 0usize;
-	let last = message_index.min(messages.len() - 1);
-	for (i, m) in messages[..=last].iter().enumerate() {
-		let plan_tree = if Role::Assistant.is(m) {
-			tool_calls(m)
-				.filter(|c| c["name"].as_str() == Some("plan_init"))
-				.find_map(|c| c["id"].as_str().and_then(|id| succeeded.get(id).copied()))
-		} else if is_plan_written(m) {
-			Some(m["details"].get("tree").filter(|t| !t["nodes"].items().is_empty()).or(fallback_tree))
-		} else {
-			None
-		};
-		if let Some(tree) = plan_tree {
-			if !running {
-				plan_start = i;
-				active_tree = tree;
-			} else if tree.is_some() {
-				active_tree = tree;
-			}
-			running = true;
-		} else if is_custom(m, PLAN_ENDED) {
-			running = false;
-			active_tree = None;
-			plan_start = i + 1;
-		}
-		if running
-			&& crate::study::topic_end::lesson_stop_in_plan(&messages[plan_start..=i], active_tree, None)
-				.is_some_and(|stop| stop["kind"].as_str() == Some("end") && !stop["keptGoing"].truthy())
-		{
-			running = false;
-		}
-	}
-	PlanState { running, start: plan_start }
-}
-
-/// The message index where the active plan begins in `messages`: advances on `plan-ended` and on a
-/// succeeded `plan_init` that starts a new plan while no plan is running, while staying put across
-/// mid-plan `plan_init` rewrites.
-pub(crate) fn active_plan_start(messages: &[Json], tree: Option<&Json>) -> usize {
-	plan_state_at(messages, tree, messages.len()).start
-}
-
-/// Whether a study plan is running at `message_index` in `record`.
-pub(crate) fn plan_running_at(record: &Json, message_index: usize) -> bool {
-	plan_state_at(record["messages"].items(), Some(&record["tree"]), message_index).running
-}
-
 /// Whether a study plan is currently running in `record`.
 pub fn plan_running_now(record: &Json) -> bool {
-	plan_running_at(record, record["messages"].items().len())
+	LessonPlanState::derive(record).running
 }
 
-/// Statuses from tagging calls over an already-sliced active plan transcript.
-pub(crate) fn derive_plan_statuses_in_plan(tree: &Json, messages: &[Json], opener_nodes: &HashMap<String, String>) -> PlanStatuses {
+/// Statuses from the native record's tagging calls in the active plan, in any state. A tag
+/// that is not a node of the tree moves nothing, and consecutive repeats count as one stay.
+/// `opener_nodes` maps each `topic_done` whose opener is shown to the opener question's node: that
+/// call tags it, as the opener's question does in the window.
+pub fn derive_plan_statuses_lh(tree: &Json, messages: &[Json], opener_nodes: &HashMap<String, String>) -> PlanStatuses {
+	let start = LessonPlanState::derive_parts(messages, Some(tree)).active_start;
 	let ids: HashSet<&str> = tree["nodes"].items().iter().filter_map(|n| n["id"].as_str()).collect();
 	let mut stays: Vec<&str> = Vec::new();
-	for m in messages.iter().filter(|m| Role::Assistant.is(m)) {
+	for m in messages[start..].iter().filter(|m| Role::Assistant.is(m)) {
 		for block in tool_calls(m) {
 			let tag = if block["name"].as_str().is_some_and(|n| TAGGING_TOOLS.contains(&n)) {
 				block["arguments"]["nodeId"].as_str()
@@ -193,19 +167,16 @@ pub(crate) fn derive_plan_statuses_in_plan(tree: &Json, messages: &[Json], opene
 	PlanStatuses { current, visited }
 }
 
-/// Statuses from the native record's tagging calls in the active plan, in any state. A tag
-/// that is not a node of the tree moves nothing, and consecutive repeats count as one stay.
-/// `opener_nodes` maps each topic_done whose opener is shown to the opener question's node: that
-/// call tags it, as the opener's question does in the window.
-pub fn derive_plan_statuses_lh(tree: &Json, messages: &[Json], opener_nodes: &HashMap<String, String>) -> PlanStatuses {
-	derive_plan_statuses_in_plan(tree, &messages[active_plan_start(messages, Some(tree))..], opener_nodes)
-}
-
 #[cfg(test)]
 mod tests {
 	use gs_json::json;
 
 	use super::*;
+	use crate::messages::lesson_markers::PLAN_ENDED;
+
+	fn plan_running_at(record: &Json, message_index: usize) -> bool {
+		LessonPlanState::derive(record).running_at(message_index)
+	}
 
 	fn call(name: &str, node: &str) -> Json {
 		json!({ "role": "assistant", "content": [{ "type": "toolCall", "name": name, "arguments": { "nodeId": node } }] })
@@ -255,24 +226,23 @@ mod tests {
 		let user = json!({ "role": "user", "content": "Teach me" });
 		let quiz = json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "q1", "name": "quiz", "arguments": { "question": "?" } }] });
 
-		// Plain chat with no plan at all.
 		let plain = json!({ "kind": "study", "messages": [user.clone(), quiz.clone()] });
 		assert!(!plan_running_at(&plain, 0));
 		assert!(!plan_running_at(&plain, 1));
 		assert!(!plan_running_now(&plain));
 
-		// Plain chat before and after a later plan_init.
 		let later_plan = json!({
 			"kind": "study",
 			"tree": one_node.clone(),
 			"messages": [user.clone(), quiz.clone(), plan_call("p1"), plan_result("p1", true, None)],
 		});
+		let later_state = LessonPlanState::derive(&later_plan);
 		for (idx, want) in [(0, false), (1, false), (2, true), (3, true)] {
-			assert_eq!(plan_running_at(&later_plan, idx), want, "later_plan at {idx}");
+			assert_eq!(later_state.running_at(idx), want, "later_plan at {idx}");
 		}
-		assert!(plan_running_now(&later_plan));
+		assert!(later_state.running);
+		assert!(has_plan(&later_plan));
 
-		// Failed plan_init leaves the chat without a running plan.
 		let failed = json!({
 			"kind": "study",
 			"messages": [user.clone(), plan_call("p1"), plan_result("p1", false, None)],
@@ -280,7 +250,6 @@ mod tests {
 		assert!(!plan_running_at(&failed, 1));
 		assert!(!plan_running_now(&failed));
 
-		// plan_init and quiz in the same assistant message: running at that message's index.
 		let same_msg = json!({
 			"kind": "study",
 			"tree": one_node,
@@ -308,12 +277,10 @@ mod tests {
 		let user = json!({ "role": "user", "content": "Teach me" });
 		let quiz = json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "q1", "name": "quiz", "arguments": { "question": "?" } }] });
 
-		// App-born tree runs from message 0 even with no messages yet.
 		let app_born_empty = json!({ "kind": "study", "tree": one_node, "messages": [] });
 		assert!(plan_running_at(&app_born_empty, 0));
 		assert!(plan_running_now(&app_born_empty));
 
-		// App-born study-context card stays born_with_tree even after a later plan_init.
 		let app_born_restarted = json!({
 			"kind": "study",
 			"tree": two_nodes.clone(),
@@ -330,7 +297,6 @@ mod tests {
 			assert_eq!(plan_running_at(&app_born_restarted, idx), want, "app_born_restarted at {idx}");
 		}
 
-		// Legacy tree-only record (no study-context) with prior plan work keeps born_with_tree after a later plan_init.
 		let legacy_tree_restarted = json!({
 			"kind": "study",
 			"tree": two_nodes.clone(),
@@ -346,7 +312,6 @@ mod tests {
 			assert_eq!(plan_running_at(&legacy_tree_restarted, idx), want, "legacy_tree_restarted at {idx}");
 		}
 
-		// study-context from no_topics_text is NOT born with a tree.
 		let no_topics = json!({
 			"kind": "study",
 			"messages": [
@@ -365,7 +330,6 @@ mod tests {
 		let one_node = json!({ "nodes": [{ "id": "a", "title": "Sets" }], "edges": [] });
 		let user = json!({ "role": "user", "content": "Teach me" });
 
-		// Finished plan (end stop) turns running off.
 		let finished = json!({
 			"kind": "study",
 			"tree": one_node.clone(),
@@ -382,7 +346,6 @@ mod tests {
 		}
 		assert!(!plan_running_now(&finished));
 
-		// Second plan after StopKind::End WITHOUT plan-ended (reusing slug "a") starts fresh and stays running.
 		let second_without_end_marker = json!({
 			"kind": "study",
 			"tree": one_node.clone(),
@@ -403,7 +366,6 @@ mod tests {
 		let statuses_p2 = derive_plan_statuses_lh(&one_node, second_without_end_marker["messages"].items(), &HashMap::new());
 		assert_eq!((statuses_p2.current.as_deref(), statuses_p2.visited.is_empty()), (None, true), "Plan 2 does not inherit Plan 1 tags");
 
-		// Second plan after plan-ended reusing slug "a" starts fresh without inheriting Plan 1 stops or tags.
 		let reused_two = json!({ "nodes": [{ "id": "a", "title": "Sets" }, { "id": "b", "title": "Maps" }], "edges": [] });
 		let second_plan = json!({
 			"kind": "study",
@@ -469,7 +431,6 @@ mod tests {
 		assert_eq!(crate::session::plan_step_bar::skipped_node(&tree2, &msgs, "n2b"), None, "PlanOrder allows n2b after n1 and n2");
 		assert_eq!(crate::session::plan_step_bar::skipped_node(&tree2, &msgs, "n3").as_deref(), Some("n2b"));
 
-		// Finishing n2, n2b, and n3 reaches StopKind::End instead of looping back to Sets (n1).
 		msgs.extend([end_stop("t2", "n2"), call("quiz", "n2b"), end_stop("t2b", "n2b"), call("quiz", "n3"), end_stop("t3", "n3")]);
 		let end = crate::study::topic_end::lesson_stop(&msgs, Some(&tree2), None).unwrap();
 		assert_eq!(end["kind"], json!("end"), "n1's stop from before the rewrite still counts toward completion");
@@ -483,7 +444,6 @@ mod tests {
 		let tree_two = json!({ "nodes": [{ "id": "n1", "title": "Sets" }, { "id": "n2", "title": "Maps" }], "edges": [] });
 		let tree_three = json!({ "nodes": [{ "id": "n1", "title": "Sets" }, { "id": "n2", "title": "Maps" }, { "id": "n3", "title": "Groups" }], "edges": [] });
 
-		// App-born 2-node plan rewritten mid-plan after n1 keeps n1 visited.
 		let rewrite_msgs = vec![
 			json!({ "role": "custom", "customType": "study-context", "content": crate::study::study::study_context_text(&[
 				json!({ "id": "n1", "name": "Sets", "status": "untested", "factIds": [] }),
@@ -499,7 +459,6 @@ mod tests {
 		assert_eq!(derived_node_status(&rewrite_statuses, "n1"), "current");
 		assert_eq!(crate::session::plan_step_bar::skipped_node(&tree_three, &rewrite_msgs, "n2"), None);
 
-		// App-born 1-node plan that reached StopKind::End followed by a new 2-node plan_init starts Plan 2 fresh.
 		let restart_msgs = vec![
 			json!({ "role": "custom", "customType": "study-context", "content": crate::study::study::study_context_text(&[
 				json!({ "id": "n1", "name": "Sets", "status": "untested", "factIds": [] }),
@@ -526,5 +485,27 @@ mod tests {
 		let shown = HashMap::from([("t1".to_owned(), "b".to_owned())]);
 		let s = derive_plan_statuses_lh(&tree, &messages, &shown);
 		assert_eq!((s.current.as_deref(), derived_node_status(&s, "a")), (Some("b"), "visited"));
+	}
+
+	#[test]
+	fn single_pass_derive_returns_all_fields_consistently_including_refused_move_past() {
+		let tree = json!({ "nodes": [{ "id": "a", "title": "Sets" }], "edges": [] });
+		let messages = vec![
+			json!({ "role": "user", "content": "Go" }),
+			plan_call("p1"),
+			plan_result("p1", true, Some(tree.clone())),
+			call("quiz", "a"),
+			end_stop("t1", "a"),
+			json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "q_refused", "name": "quiz", "arguments": { "nodeId": "other" } }] }),
+			json!({ "role": "toolResult", "toolCallId": "q_refused", "toolName": "quiz", "isError": true }),
+		];
+		let record = json!({ "kind": "study", "tree": tree, "messages": messages });
+		let state = LessonPlanState::derive(&record);
+		assert!(has_plan(&record));
+		assert!(!state.running);
+		assert_eq!(state.active_start, 1);
+		assert_eq!(state.statuses.current.as_deref(), Some("a"));
+		assert_eq!(state.stop.as_ref().and_then(|s| s["kind"].as_str()), Some("end"));
+		assert_eq!(state.step_bar.as_ref().map(|b| (b.done, b.total, b.step)), Some((1, 1, 1)));
 	}
 }

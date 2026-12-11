@@ -7,6 +7,7 @@ use std::rc::Rc;
 use gpui_kit::{Context, SharedString};
 use gs_core::contracts::ideas::{IdeaOn, IdeaPick};
 use gs_core::messages::input_events::ChatInput;
+use gs_core::session::question_core::question_answer_input;
 use gs_core::session::turn_cause::TurnCause;
 use gs_services::turns::lesson_events::{KeepGoing, keep_going};
 use gs_services::turns::clear_turn_failure;
@@ -126,7 +127,7 @@ impl LessonPage {
 				asking.sent = Some((Answer::Code(SharedString::from(code.trim_end().to_owned())), Verdict::Right));
 			}
 			self.clear_question_draft(&call_id, cx);
-			let input = ChatInput::Answer { tool_call_id: call_id.to_string(), answer: payload, attachments: None };
+			let input = question_answer_input(&call_id, None, payload);
 			self.dispatch_turn_input(input, TurnRollback::default(), TurnCause::Answer, cx);
 			return;
 		}
@@ -159,10 +160,7 @@ impl LessonPage {
 			if let Some(verdict) = maybe_verdict {
 				self.play_verdict_sound(call_id.clone(), verdict, cx);
 			}
-			let input = match opener_call_id {
-				Some(id) => ChatInput::OpenerAnswer { topic_done_call_id: id.to_string(), answer: Some(payload) },
-				None => ChatInput::Answer { tool_call_id: call_id.to_string(), answer: payload, attachments: None },
-			};
+			let input = question_answer_input(&call_id, opener_call_id.as_deref(), payload);
 			let rollback = TurnRollback { written_text: other.map(str::to_owned), ..Default::default() };
 			self.dispatch_turn_input(input, rollback, TurnCause::Answer, cx);
 			return;
@@ -178,7 +176,7 @@ impl LessonPage {
 			asking.sent = Some((Answer::Typed(typed), Verdict::Wrong));
 		}
 		self.clear_question_draft(&call_id, cx);
-		let input = ChatInput::Answer { tool_call_id: call_id.to_string(), answer: payload, attachments: None };
+		let input = question_answer_input(&call_id, None, payload);
 		let rollback = TurnRollback { written_text: Some(written_text), ..Default::default() };
 		self.dispatch_turn_input(input, rollback, TurnCause::Answer, cx);
 	}
@@ -202,10 +200,7 @@ impl LessonPage {
 			self.send_review_answer(of, payload, Verdict::DidntKnow, review_raw, cx);
 			return;
 		}
-		let input = match opener_call_id {
-			Some(id) => ChatInput::OpenerAnswer { topic_done_call_id: id.to_string(), answer: Some(payload) },
-			None => ChatInput::Answer { tool_call_id: call_id.to_string(), answer: payload, attachments: None },
-		};
+		let input = question_answer_input(&call_id, opener_call_id.as_deref(), payload);
 		self.dispatch_turn_input(input, TurnRollback::default(), TurnCause::Answer, cx);
 	}
 

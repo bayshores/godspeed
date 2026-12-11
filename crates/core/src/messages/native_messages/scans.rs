@@ -7,12 +7,12 @@ use gs_json::Json;
 
 use crate::contracts::chat::ChatKind;
 use crate::messages::role::{Role, is_custom, is_ok_tool_result};
-use super::{IDEA, PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL};
+use super::{IDEA, PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL, is_learner_input};
 use crate::messages::lesson_markers::{PLAN_ENDED, is_ui_only};
 use crate::messages::tool_calls;
 use crate::messages::pending::is_question_tool;
 use crate::messages::phases::refused_probe;
-use crate::session::plan::{plan_running_at, plan_running_now};
+use crate::session::plan::LessonPlanState;
 
 /// The question the learner is being asked: the call's id, tool and arguments.
 #[derive(Clone, Debug, PartialEq)]
@@ -38,8 +38,7 @@ pub(super) fn is_side_question(m: &Json) -> bool {
 /// pick, an answer) came first, with no reply that went through between them. Its "do it now" is
 /// not sent along with that input; Try again sends it again until then.
 pub(super) fn is_passed_over_pick(messages: &[Json], at: usize) -> bool {
-	let learner_input = |m: &Json| Role::User.is(m) || super::is_learner_pick(m) || (Role::ToolResult.is(m) && is_question_tool(m["toolName"].str_or_empty()));
-	is_custom(&messages[at], IDEA) && messages[at + 1..].iter().take_while(|m| !Role::Assistant.is(m) || is_cut_reply(m)).any(learner_input)
+	is_custom(&messages[at], IDEA) && messages[at + 1..].iter().take_while(|m| !Role::Assistant.is(m) || is_cut_reply(m)).any(is_learner_input)
 }
 
 fn is_plain_learner_message(m: &Json) -> bool {
@@ -209,16 +208,26 @@ pub fn dangling_question_of(messages: &[Json]) -> Option<DanglingQuestion> {
 	dangling_question_at(messages).map(|(_, q)| q)
 }
 
-fn is_ignorable_question(record: &Json, mi: usize, q: &DanglingQuestion) -> bool {
-	ChatKind::of(record) == ChatKind::Chat && matches!(q.tool.as_str(), "quiz" | "ask_user_question") && (!plan_running_at(record, mi) || !plan_running_now(record))
+fn question_ignorable_at(record: &Json, mi: usize, q: &DanglingQuestion, plan: &LessonPlanState) -> bool {
+	ChatKind::of(record) == ChatKind::Chat
+		&& matches!(q.tool.as_str(), "quiz" | "ask_user_question")
+		&& (!plan.running_at(mi) || !plan.running)
 }
 
 /// Whether the waiting question may be skipped automatically when the learner types past it: a
 /// `quiz` or `ask_user_question` posed in a chat while no plan is running, or left open after the
 /// learner ended the plan.
-#[cfg(test)]
-fn question_ignorable(record: &Json) -> bool {
-	dangling_question_at(record["messages"].items()).is_some_and(|(mi, q)| is_ignorable_question(record, mi, &q))
+fn is_ignorable_question(record: &Json, mi: usize, q: &DanglingQuestion) -> bool {
+	if ChatKind::of(record) != ChatKind::Chat || !matches!(q.tool.as_str(), "quiz" | "ask_user_question") {
+		return false;
+	}
+	question_ignorable_at(record, mi, q, &LessonPlanState::derive(record))
+}
+
+/// Whether a question waits that the learner must answer first, using an already-derived plan
+/// state so callers that already folded the record never walk it twice.
+pub fn must_answer_first_with(record: &Json, plan: &LessonPlanState) -> bool {
+	dangling_question_at(record["messages"].items()).is_some_and(|(mi, q)| !question_ignorable_at(record, mi, &q, plan))
 }
 
 /// Whether a question waits that the learner must answer first, so a line or a pick sent now goes
@@ -231,6 +240,11 @@ pub fn must_answer_first(record: &Json) -> bool {
 /// null block (for the lesson-list summary guard).
 pub(crate) fn must_answer_first_checked(record: &Json) -> Result<bool, ()> {
 	Ok(dangling_question_at_inner(record["messages"].items(), true)?.is_some_and(|(mi, q)| !is_ignorable_question(record, mi, &q)))
+}
+
+#[cfg(test)]
+fn question_ignorable(record: &Json) -> bool {
+	dangling_question_at(record["messages"].items()).is_some_and(|(mi, q)| is_ignorable_question(record, mi, &q))
 }
 
 /// The probe-to-teach seam: a probe_done result that is neither an error nor a refusal means the

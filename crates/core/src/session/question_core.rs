@@ -5,6 +5,8 @@
 //! a tool result and the teacher retries. The rules mirror the grading path exactly, so
 //! "schema-valid" means "gradeable".
 
+mod answers;
+
 use std::sync::LazyLock;
 
 use gs_base::text;
@@ -13,6 +15,12 @@ use gs_json::{Json, Obj, json, parse};
 use gs_json::js_text::js_string;
 use super::schema::{array, boolean, described, object, one_of_literals, string};
 use crate::messages::value_debris::strip_model_value_debris;
+
+pub use answers::{
+	ChoiceAnswerSpec, ChoicePair, ChoiceSubmission, ChoiceVerdict, ResolvedChoice, ResolvedChoices,
+	build_code_answer_payload, build_written_answer_payload, grade_choice_answer, question_answer_input,
+	question_skip_input, resolve_choices,
+};
 
 /// The multiple-choice and free-recall question tool.
 pub(crate) const QUIZ_TOOL: &str = "quiz";

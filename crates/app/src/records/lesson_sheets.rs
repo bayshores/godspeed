@@ -129,13 +129,11 @@ pub(crate) fn problem_title(number: &str) -> String {
 	}
 }
 
-/// Reads open problem, homework problem list, and end-of-lesson vault notes for `chat_id`.
-pub(crate) fn read_lesson_extras(app: &Arc<gs_services::App>, chat_id: &str) -> LessonExtras {
-	let Some(raw) = app.stores.chats.get_chat(chat_id) else {
-		return LessonExtras::default();
-	};
-	let open_problem = extract_open_problem(&raw);
-	let problem_list = problems_view(app, &raw).map(|v| parse_problem_list(&v)).unwrap_or_default();
+/// Reads open problem, homework problem list, and end-of-lesson vault notes from an already loaded
+/// chat record `raw`.
+pub(crate) fn read_lesson_extras_from(app: &Arc<gs_services::App>, chat_id: &str, raw: &Json) -> LessonExtras {
+	let open_problem = extract_open_problem(raw);
+	let problem_list = problems_view(app, raw).map(|v| parse_problem_list(&v)).unwrap_or_default();
 	let end_notes = read_end_notes(app, chat_id);
 	LessonExtras { open_problem, problem_list, end_notes }
 }

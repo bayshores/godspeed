@@ -10,14 +10,13 @@ use gs_core::contracts::chat::ChatKind;
 use gs_core::spaces::problem_list::with_problem_lists;
 use gs_core::spaces::today_note::local_day;
 use gs_core::mocks::mock::{MockState, mock_answers, mock_state};
-use gs_core::session::plan::plan_running_now;
-use gs_core::session::plan_step_bar::step_bar;
+use gs_core::session::plan::LessonPlanState;
 use gs_core::session::practice_outcomes::practice_outcomes_with_skipped;
 use gs_core::study::kept::{KeptSentence, kept_comebacks, kept_sentences};
 use gs_core::study::progress::{collect_answers, derive_progress, facts_by_message, facts_for_answer};
 use gs_core::study::review::review_items;
 use gs_core::study::study::fact_space_order;
-use gs_core::study::topic_end::{lesson_stop, topic_stop_times};
+use gs_core::study::topic_end::topic_stop_times;
 use gs_json::{Json, Obj, json};
 use parking_lot::Mutex;
 
@@ -64,11 +63,8 @@ fn lesson_readout(app: &App, chat_id: &str) -> Option<Arc<Readout>> {
 	}
 	let tree_node_ids = record["tree"]["nodes"].items().iter().map(|node| node["id"].str_or_empty().to_owned()).collect();
 	let plan = has_plan.then(|| {
-		let mut plan = plan_state(&record["tree"], messages);
-		if !plan_running_now(&record) {
-			plan.insert("ended", true);
-		}
-		plan
+		let state = LessonPlanState::derive(&record);
+		plan_state(&record["tree"], &state)
 	});
 	let readout = Arc::new(Readout {
 		version,
@@ -99,11 +95,13 @@ pub(crate) fn lesson_ended(app: &App, chat_id: &str) -> bool {
 /// step's number (`step`, the steps visited while none is current), the stop it waits at until he
 /// keeps going (`stop`: `{at, next}`), when it reached its end (`endedAt`), and otherwise the topic
 /// it is in the middle of (`inTopic`, the current step's title).
-fn plan_state(tree: &Json, messages: &[Json]) -> Obj {
-	let stop = lesson_stop(messages, Some(tree), None);
+fn plan_state(tree: &Json, state: &LessonPlanState) -> Obj {
+	let stop = state.stop.as_ref();
 	// The step bar ticks the current step at its topic's stop, as stepsRow does.
-	let finished = stop.as_ref().filter(|s| s["kind"].as_str() != Some("problem") && !s["keptGoing"].truthy()).and_then(|s| s["nodeId"].as_str());
-	let bar = step_bar(tree, messages, finished);
+	let finished = stop
+		.filter(|s| s["kind"].as_str() != Some("problem") && !s["keptGoing"].truthy())
+		.and_then(|s| s["nodeId"].as_str());
+	let bar = state.step_bar_for(tree, finished);
 	let mut out = Obj::new();
 	out.insert("done", bar.done as f64);
 	out.insert("total", bar.total as f64);
@@ -115,6 +113,9 @@ fn plan_state(tree: &Json, messages: &[Json]) -> Obj {
 	};
 	if let Some(value) = value {
 		out.insert(key, value);
+	}
+	if !state.running {
+		out.insert("ended", true);
 	}
 	out
 }

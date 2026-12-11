@@ -10,8 +10,7 @@ use gs_core::messages::native_messages::{PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLE
 use gs_core::messages::pending::is_question_tool;
 use gs_core::messages::role::{Role, is_custom, is_ok_tool_result};
 use gs_core::session::practice_outcomes::{Outcome, conclusion_of};
-use gs_core::study::topic_end::shown_openers;
-use gs_json::Json;
+use gs_json::{Json, Obj};
 
 use super::JsonExt as _;
 use super::lesson_questions::{choice_options_descriptions_and_right, right_answer_text};
@@ -73,7 +72,7 @@ pub(crate) enum RecordItem {
 }
 
 /// The reading column's items, and whether the teacher wrote any words.
-pub(super) fn project_items(messages: &[Json], failed: &HashSet<String>) -> (Vec<RecordItem>, bool) {
+pub(super) fn project_items(messages: &[Json], failed: &HashSet<String>, openers: &Obj) -> (Vec<RecordItem>, bool) {
 	let mut calls: HashMap<&str, (&str, &Json)> = HashMap::new();
 	let mut grades: HashMap<&str, Verdict> = HashMap::new();
 	for msg in messages {
@@ -97,7 +96,6 @@ pub(super) fn project_items(messages: &[Json], failed: &HashSet<String>) -> (Vec
 			}
 		}
 	}
-	let openers = shown_openers(messages);
 	let mut items = Vec::new();
 	let mut wrote = false;
 	for msg in messages {

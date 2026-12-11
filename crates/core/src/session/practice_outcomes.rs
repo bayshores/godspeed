@@ -51,6 +51,32 @@ impl Outcome {
 	pub fn solved(self) -> bool {
 		matches!(self, Outcome::Solved | Outcome::SolvedWithHints)
 	}
+
+	/// Whether this outcome clears a study topic or reinforces memory: solved, or solved with
+	/// light hints at rung R0, R1 or R2.
+	pub(crate) fn clears_topic(self, rung: Option<&str>) -> bool {
+		match self {
+			Outcome::Solved => true,
+			Outcome::SolvedWithHints => matches!(rung, Some("R0" | "R1" | "R2")),
+			Outcome::MovedOn | Outcome::Surrendered | Outcome::Dismissed => false,
+		}
+	}
+
+	/// Whether this outcome records a missed attempt (moved on or gave up).
+	pub(crate) fn counts_as_struggle(self) -> bool {
+		matches!(self, Outcome::MovedOn | Outcome::Surrendered)
+	}
+
+	/// Maps a practice outcome to a graded answer tally bucket (`"right"`, `"hinted"`, `"wrong"`),
+	/// leaving dismissed problems uncounted.
+	pub(crate) fn as_answer_outcome(self) -> Option<&'static str> {
+		match self {
+			Outcome::Solved => Some("right"),
+			Outcome::SolvedWithHints => Some("hinted"),
+			Outcome::MovedOn | Outcome::Surrendered => Some("wrong"),
+			Outcome::Dismissed => None,
+		}
+	}
 }
 
 /// What one `conclude` call says: its outcome, the teacher's verdict, and the model solution
@@ -186,6 +212,10 @@ mod tests {
 		assert_eq!(Outcome::parse("solvedWithHints").map(Outcome::label), Some("Solved with hints"));
 		assert_eq!(Outcome::parse("partial"), None);
 		assert!(Outcome::SolvedWithHints.solved() && !Outcome::MovedOn.solved() && !Outcome::Dismissed.solved());
+		assert!(Outcome::Solved.clears_topic(None) && Outcome::SolvedWithHints.clears_topic(Some("R2")) && !Outcome::SolvedWithHints.clears_topic(Some("R3")));
+		assert!(Outcome::MovedOn.counts_as_struggle() && Outcome::Surrendered.counts_as_struggle() && !Outcome::Dismissed.counts_as_struggle());
+		assert_eq!(Outcome::SolvedWithHints.as_answer_outcome(), Some("hinted"));
+		assert_eq!(Outcome::Dismissed.as_answer_outcome(), None);
 		let messages = [
 			assistant("m1", json!([{ "type": "toolCall", "id": "p1", "name": "problem", "arguments": { "statement": "S", "modelSolution": " x = 2 " } }])),
 			result("p1", 1, false),

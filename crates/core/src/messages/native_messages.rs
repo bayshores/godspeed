@@ -26,7 +26,7 @@ mod to_llm;
 mod turn_input;
 
 pub use context_cards::{format_space_files, space_card_text, space_files_text, new_space_context_message, new_graph_context_message, new_study_context_message};
-pub use scans::{active_problem_of, dangling_question_of, has_probe_done, must_answer_first, pending_problem_dismissal_of, problem_input_for_conclude, retry_context};
+pub use scans::{active_problem_of, dangling_question_of, has_probe_done, must_answer_first, must_answer_first_with, pending_problem_dismissal_of, problem_input_for_conclude, retry_context};
 pub(crate) use scans::{ActiveProblem, DanglingQuestion, active_problem_checked, is_cut_reply, must_answer_first_checked};
 pub use side_questions::{SIDE_ANSWER_LEAD, is_side_turn, open_question_held, side_held_questions};
 pub use to_llm::to_llm_messages;
@@ -259,6 +259,17 @@ pub(crate) const IDEA: &str = "idea";
 /// go-ahead or a problem picked from the list, Teach me, a pick from Ideas, and an opener's answer.
 pub fn is_learner_pick(m: &Json) -> bool {
 	Role::Custom.is(m) && matches!(m["customType"].as_str(), Some("practice-next" | "teach-me" | IDEA | "opener-answer"))
+}
+
+/// A message that carries the learner's input: their words, a learner pick, or an answer to a
+/// question tool.
+pub(crate) fn is_learner_input(m: &Json) -> bool {
+	match Role::of(m) {
+		Some(Role::User) => true,
+		Some(Role::ToolResult) => super::pending::is_question_tool(m["toolName"].str_or_empty()),
+		Some(Role::Custom) => is_learner_pick(m),
+		_ => false,
+	}
 }
 
 /// The learner's pick of a homework problem: a go-ahead naming the one to open.

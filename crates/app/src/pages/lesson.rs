@@ -338,7 +338,6 @@ impl LessonPage {
 		self.panels.restore_dock(view.kept(&dock_key(&chat_id)));
 		if self.app.is_some() {
 			self.watch_chat(chat_id.clone(), cx);
-			self.reload_panels(chat_id.clone(), cx);
 			let first = first_line.filter(|first| !first.is_empty()).or_else(|| (!initial_drafts.is_empty()).then(|| FirstLine::Typed(String::new())));
 			if let Some(first) = first {
 				self.read_title(chat_id.clone(), cx);
@@ -472,13 +471,9 @@ impl LessonPage {
 		let was_end = matches!(&self.waits, Waits::Nothing(Some(NextKey::DoneForToday)));
 		let prev_done = self.done;
 		let prev_turn = self.in_turn_id().cloned();
-		let prev_space = self.space.clone();
 		self.title = record.title;
 		if self.app.is_some() || record.space_id.is_some() {
 			self.space = record.space_id;
-		}
-		if !first_load && self.space != prev_space {
-			self.reset_space_panels(cx);
 		}
 		self.deadline_id = record.deadline_id;
 		(self.kind, self.plan_running, self.teacher_spoke, self.posed_problem, self.unstarted) = (record.kind, record.plan_running, record.teacher_spoke, record.posed_problem, record.unstarted);

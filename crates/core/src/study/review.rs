@@ -13,13 +13,13 @@ use gs_json::{Json, Obj, json};
 use crate::messages::role::{Role, is_custom};
 use super::memory::{MemoryOutcome, local_day_of, memory_state, review_interval};
 use super::progress::{answer_outcome, days_between};
-use super::topic_end::{ended_topics, lesson_stop, shown_openers, sitting_start};
+use super::topic_end::{ended_topics, sitting_start};
 use crate::contracts::chat::{ChatKind, TOPIC_DONE_TOOL};
 use crate::messages::lesson_markers::PLAN_ENDED;
-use crate::messages::native_messages::{active_problem_of, dangling_question_of, is_cut_reply, is_learner_pick};
-use crate::messages::pending::is_question_tool;
+use crate::messages::native_messages::{active_problem_of, dangling_question_of, is_cut_reply, is_learner_input};
 use crate::messages::tool_calls;
-use crate::session::plan::plan_running_now;
+use crate::session::plan::LessonPlanState;
+use crate::session::practice_outcomes::Outcome;
 use crate::session::question_core::normalize_quiz_type;
 use crate::spaces::today_note::local_day;
 
@@ -62,11 +62,14 @@ fn counted_answers(answers: &[Json], outcomes: &[Json]) -> HashMap<String, Vec<(
 		}
 	}
 	for o in outcomes {
-		match (o["outcome"].as_str(), o["rung"].as_str()) {
-			(Some("solved"), _) => push(&o["nodeId"], &o["at"], MemoryOutcome::Right),
-			(Some("solvedWithHints"), Some("R0" | "R1" | "R2")) => push(&o["nodeId"], &o["at"], MemoryOutcome::Hinted),
-			(Some("movedOn" | "surrendered"), _) => push(&o["nodeId"], &o["at"], MemoryOutcome::Missed),
-			_ => {}
+		let Some(outcome) = o["outcome"].as_str().and_then(Outcome::parse) else { continue };
+		let rung = o["rung"].as_str();
+		if outcome == Outcome::Solved {
+			push(&o["nodeId"], &o["at"], MemoryOutcome::Right);
+		} else if outcome.clears_topic(rung) {
+			push(&o["nodeId"], &o["at"], MemoryOutcome::Hinted);
+		} else if outcome.counts_as_struggle() {
+			push(&o["nodeId"], &o["at"], MemoryOutcome::Missed);
 		}
 	}
 	timed.sort_by_key(|(ms, _, _)| *ms);
@@ -298,17 +301,18 @@ pub fn review_window_open(record: &Json, now_ms: i64, busy: bool) -> bool {
 	if ChatKind::of(record) != ChatKind::Chat || dangling_question_of(messages).is_some() || active_problem_of(messages).is_some() {
 		return false;
 	}
-	if plan_running_now(record) {
+	let plan = LessonPlanState::derive(record);
+	if plan.running {
 		if !busy {
 			return false;
 		}
-		if shown_openers(messages).values().any(|o| o.get("answer").is_none()) || lesson_stop(messages, Some(&record["tree"]), None).is_some_and(|s| !s["keptGoing"].truthy()) {
+		if plan.shown_openers.values().any(|o| o.get("answer").is_none()) || plan.stop.as_ref().is_some_and(|s| !s["keptGoing"].truthy()) {
 			return false;
 		}
 		let times: Vec<f64> = messages.iter().filter_map(|m| m["timestamp"].as_f64()).collect();
 		let start = sitting_start(&times, now_ms as f64);
 		let sitting: Vec<&Json> = messages.iter().filter(|m| m["timestamp"].as_f64().is_some_and(|t| t >= start)).collect();
-		return match sitting.iter().position(|m| is_input(m)) {
+		return match sitting.iter().position(|m| is_learner_input(m)) {
 			Some(first) => !sitting[first + 1..].iter().any(|m| Role::Assistant.is(m)),
 			None => true,
 		};
@@ -317,16 +321,6 @@ pub fn review_window_open(record: &Json, now_ms: i64, busy: bool) -> bool {
 		&& !messages.iter().any(|m| is_custom(m, "review") || is_custom(m, PLAN_ENDED))
 		&& messages.iter().filter(|m| is_final_reply(m)).count() == 1
 		&& messages.last().is_some_and(is_final_reply)
-}
-
-/// A message that carries his input: his words, an answer, the go-ahead or an opener answer.
-fn is_input(m: &Json) -> bool {
-	match Role::of(m) {
-		Some(Role::User) => true,
-		Some(Role::ToolResult) => is_question_tool(m["toolName"].str_or_empty()),
-		Some(Role::Custom) => is_learner_pick(m),
-		_ => false,
-	}
 }
 
 #[cfg(test)]

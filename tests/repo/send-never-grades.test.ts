@@ -1,6 +1,7 @@
 /**
  * Guards that sending a learner message from any composer never grades or submits a question card:
- * `ChatInput::Answer` may only be constructed inside the explicit question-card answer, dont-know,
+ * `ChatInput::Answer` and the core answer/skip builders (`question_answer_input`,
+ * `question_skip_input`) may only be used inside the explicit question-card answer, dont-know,
  * and skip submission functions, and never inside composer Send, `learner_message_input`,
  * `ask_actions`, or any other production function in `crates/app/src`. The terminal has one line
  * for both, so its `submit_answer` is reached only for a line `typed_under` reads as an answer,
@@ -13,12 +14,15 @@ import { appSources, readAppCode, rustFunctions, type RustToken, rustTokens } fr
 
 const APP_SRC_DIR = "crates/app/src/";
 
-/** The only files and functions in `crates/app/src` allowed to construct `ChatInput::Answer`. */
+/** The only files and functions in `crates/app/src` allowed to build `ChatInput::Answer`. */
 const ALLOWED_ANSWER_FNS = new Map<string, ReadonlySet<string>>([
 	["crates/app/src/pages/lesson_turns.rs", new Set(["submit_answer", "send_dont_know"])],
 	["crates/app/src/records/lesson_panels.rs", new Set(["build_skip_input"])],
 	["crates/app/src/terminal/server.rs", new Set(["submit_answer"])],
 ]);
+
+/** Core builder functions that construct `ChatInput::Answer` on behalf of the app. */
+const ANSWER_BUILDER_FNS = ["question_answer_input", "question_skip_input"] as const;
 
 /** Composer and message-routing functions that must exist and never construct `ChatInput::Answer`. */
 const GUARDED_COMPOSER_FNS = new Map<string, readonly string[]>([
@@ -57,11 +61,15 @@ function inUseStatement(tokens: readonly RustToken[], at: number): boolean {
 }
 
 /**
- * Propagates `ChatInput` aliases to a fixed point across every file: handles multi-hop and
- * cross-file `use ...::Name as Alias` re-exports/imports and `type Alias = ...::Name;` aliases.
+ * Propagates `use ...::Name as Alias` (and optionally `type Alias = ...::Name;`) aliases to a
+ * fixed point across every file, handling multi-hop and cross-file re-exports.
  */
-function collectChatInputAliases(tokenized: readonly { tokens: readonly RustToken[] }[]): Set<string> {
-	const names = new Set(["ChatInput"]);
+function collectAliases(
+	tokenized: readonly { tokens: readonly RustToken[] }[],
+	seeds: readonly string[],
+	trackTypeAliases: boolean,
+): Set<string> {
+	const names = new Set(seeds);
 	let changed = true;
 	while (changed) {
 		changed = false;
@@ -75,7 +83,7 @@ function collectChatInputAliases(tokenized: readonly { tokens: readonly RustToke
 						changed = true;
 					}
 				}
-				if (cur === "type" && /^[A-Za-z_]\w*$/.test(tokens[i + 1]?.text ?? "") && tokens[i + 2]?.text === "=") {
+				if (trackTypeAliases && cur === "type" && /^[A-Za-z_]\w*$/.test(tokens[i + 1]?.text ?? "") && tokens[i + 2]?.text === "=") {
 					const alias = tokens[i + 1]!.text;
 					let j = i + 3;
 					let lastIdent = "";
@@ -109,13 +117,14 @@ function collectChatInputAliases(tokenized: readonly { tokens: readonly RustToke
 	return names;
 }
 
-/** Finds every disallowed `ChatInput::Answer` construction or variant/glob import across `files`. */
+/** Finds every disallowed `ChatInput::Answer`, variant/glob import, or answer-builder call across `files`. */
 function forbiddenAnswerViolations(files: readonly SourceFile[], allowedByFile: ReadonlyMap<string, ReadonlySet<string>>): string[] {
 	const tokenized = files.map((entry) => {
 		const code = entry.code ?? readAppCode(entry.text).code;
 		return { file: entry.file, text: entry.text, tokens: rustTokens(entry.text, code) };
 	});
-	const inputNames = collectChatInputAliases(tokenized);
+	const inputNames = collectAliases(tokenized, ["ChatInput"], true);
+	const builderNames = collectAliases(tokenized, ANSWER_BUILDER_FNS, false);
 	const empty = new Set<string>();
 	const hits: string[] = [];
 
@@ -135,8 +144,16 @@ function forbiddenAnswerViolations(files: readonly SourceFile[], allowedByFile: 
 			return best?.name;
 		};
 
-		for (let i = 0; i + 3 < tokens.length; i += 1) {
+		for (let i = 0; i < tokens.length; i += 1) {
 			const cur = tokens[i]!;
+			if (builderNames.has(cur.text) && !inUseStatement(tokens, i)) {
+				const owner = enclosingFn(cur.at);
+				if (!owner || !allowedFns.has(owner)) {
+					hits.push(`${file}:${lineNumberAt(text, cur.at)}: ${cur.text} in ${owner ?? "top-level"}`);
+				}
+				continue;
+			}
+			if (i + 3 >= tokens.length) continue;
 			if (!inputNames.has(cur.text) || tokens[i + 1]?.text !== ":" || tokens[i + 2]?.text !== ":") continue;
 			const next = tokens[i + 3]!;
 			if (next.text === "*") {
@@ -167,7 +184,7 @@ function forbiddenAnswerViolations(files: readonly SourceFile[], allowedByFile: 
 }
 
 describe("composer Send never constructs ChatInput::Answer", () => {
-	it("catches disallowed ChatInput::Answer constructions, imports, and multi-hop/cross-file aliases while allowing explicit answer paths", () => {
+	it("catches disallowed ChatInput::Answer constructions, core answer builders, imports, and multi-hop/cross-file aliases while allowing explicit answer paths", () => {
 		const singleFile = [
 			"use gs_core::messages::input_events::ChatInput::Answer;",
 			"use gs_core::messages::input_events::ChatInput::{Text, Answer};",
@@ -175,6 +192,7 @@ describe("composer Send never constructs ChatInput::Answer", () => {
 			"use gs_core::messages::input_events::ChatInput as WireInput;",
 			"use gs_core::messages::input_events::{About, ChatInput as BracedWire};",
 			"use gs_core::{other::{A, B}, messages::{input_events::{About, ChatInput as NestedWire}}};",
+			"use gs_core::session::question_core::{question_answer_input as wire_answer, question_skip_input};",
 			"type TurnWire = WireInput;",
 			"type DeepWire = TurnWire;",
 			"fn learner_message_input() { let _ = ChatInput::Answer { tool_call_id: s, answer: a, attachments: None }; }",
@@ -184,12 +202,13 @@ describe("composer Send never constructs ChatInput::Answer", () => {
 			"fn send_line() { let _ = WireInput::Answer { tool_call_id: s, answer: a, attachments: None }; }",
 			"fn send_hop2() { let _ = TurnWire::Answer { tool_call_id: s, answer: a, attachments: None }; }",
 			"fn send_hop3() { let _ = DeepWire::Answer { tool_call_id: s, answer: a, attachments: None }; }",
+			"fn send_builder() { let _ = wire_answer(id, None, a); let _ = question_skip_input(id, None, k, q); }",
 			"const BAD: ChatInput = ChatInput::Answer { tool_call_id: s, answer: a, attachments: None };",
 			"fn submit_answer() { fn nested_bad() { let _ = ChatInput::Answer { tool_call_id: s, answer: a, attachments: None }; } }",
 			"fn send_review_answer() { let _ = ChatInput::Answer { tool_call_id: s, answer: a, attachments: None }; }",
-			"fn submit_answer() { let _ = ChatInput::Answer { tool_call_id: s, answer: a, attachments: None }; }",
+			"fn submit_answer() { let _ = wire_answer(id, None, a); }",
 			"fn send_dont_know() { let _ = ChatInput::Answer { tool_call_id: s, answer: a, attachments: None }; }",
-			"fn build_skip_input() { let _ = ChatInput::Answer { tool_call_id: s, answer: a, attachments: None }; }",
+			"fn build_skip_input() { let _ = question_skip_input(id, None, k, q); }",
 			'fn ok_text() { let _ = ChatInput::Text { text: s, attachments: None, about: None }; let _ = Answer::Picked(0); let _ = "ChatInput::Answer"; }',
 			"fn ok_cast() { let _ = ChatInput as NotAnAlias; let _ = NotAnAlias::Answer; }",
 			"// ChatInput::Answer in a comment",
@@ -200,16 +219,18 @@ describe("composer Send never constructs ChatInput::Answer", () => {
 			"single.rs:1: use ChatInput::Answer",
 			"single.rs:2: ChatInput::{..., Answer}",
 			"single.rs:3: ChatInput::*",
-			"single.rs:9: ChatInput::Answer in learner_message_input",
-			"single.rs:10: BracedWire::Answer in learner_message_input_braced",
-			"single.rs:11: NestedWire::Answer in learner_message_input_nested",
-			"single.rs:12: ChatInput::Answer in submit_box",
-			"single.rs:13: WireInput::Answer in send_line",
-			"single.rs:14: TurnWire::Answer in send_hop2",
-			"single.rs:15: DeepWire::Answer in send_hop3",
-			"single.rs:16: ChatInput::Answer in top-level",
-			"single.rs:17: ChatInput::Answer in nested_bad",
-			"single.rs:18: ChatInput::Answer in send_review_answer",
+			"single.rs:10: ChatInput::Answer in learner_message_input",
+			"single.rs:11: BracedWire::Answer in learner_message_input_braced",
+			"single.rs:12: NestedWire::Answer in learner_message_input_nested",
+			"single.rs:13: ChatInput::Answer in submit_box",
+			"single.rs:14: WireInput::Answer in send_line",
+			"single.rs:15: TurnWire::Answer in send_hop2",
+			"single.rs:16: DeepWire::Answer in send_hop3",
+			"single.rs:17: wire_answer in send_builder",
+			"single.rs:17: question_skip_input in send_builder",
+			"single.rs:18: ChatInput::Answer in top-level",
+			"single.rs:19: ChatInput::Answer in nested_bad",
+			"single.rs:20: ChatInput::Answer in send_review_answer",
 		]);
 
 		const crossFiles: SourceFile[] = [
@@ -218,6 +239,7 @@ describe("composer Send never constructs ChatInput::Answer", () => {
 				text: [
 					"pub use gs_core::messages::input_events::ChatInput as SharedWire;",
 					"pub(crate) type SharedType = gs_core::messages::input_events::ChatInput;",
+					"pub use gs_core::session::question_core::question_answer_input as shared_answer;",
 				].join("\n"),
 			},
 			{
@@ -225,6 +247,7 @@ describe("composer Send never constructs ChatInput::Answer", () => {
 				text: [
 					"pub use crate::reexport::SharedWire as HopWire;",
 					"pub(crate) type HopType = crate::reexport::SharedType;",
+					"pub use crate::reexport::shared_answer as hop_answer;",
 				].join("\n"),
 			},
 			{
@@ -235,6 +258,7 @@ describe("composer Send never constructs ChatInput::Answer", () => {
 					"fn bad_cross_hop_use() { let _ = HopWire::Answer { tool_call_id: s, answer: a, attachments: None }; }",
 					"fn bad_cross_hop_type() { let _ = HopType::Answer { tool_call_id: s, answer: a, attachments: None }; }",
 					"use crate::reexport::SharedWire::Answer;",
+					"fn bad_cross_builder() { let _ = hop_answer(id, None, a); }",
 					"fn ok_cross_text() { let _ = HopWire::Text { text: s, attachments: None, about: None }; }",
 				].join("\n"),
 			},
@@ -245,6 +269,7 @@ describe("composer Send never constructs ChatInput::Answer", () => {
 			"caller.rs:3: HopWire::Answer in bad_cross_hop_use",
 			"caller.rs:4: HopType::Answer in bad_cross_hop_type",
 			"caller.rs:5: use SharedWire::Answer",
+			"caller.rs:6: hop_answer in bad_cross_builder",
 		]);
 	});
 

@@ -16,6 +16,7 @@ use std::sync::Arc;
 use gs_base::events::{Event, EventKind};
 use gs_base::tasks;
 use gs_core::messages::input_events::{About, ChatInput};
+use gs_core::session::question_core::question_answer_input;
 use gs_core::session::problem_testing::{TestRun, TestRunEvent};
 use gs_json::Json;
 use gs_services::app::teacher_name;
@@ -534,10 +535,7 @@ impl Terminal {
 
 	/// Answers the waiting question, then prints a graded choice's verdict once the answer is in.
 	async fn submit_answer(&mut self, chat_id: &str, question: &PendingQuestion, answer: Json, verdict: Option<String>) -> Result<(), String> {
-		let input = match &question.opener_call_id {
-			Some(id) => ChatInput::OpenerAnswer { topic_done_call_id: id.to_string(), answer: Some(answer) },
-			None => ChatInput::Answer { tool_call_id: question.tool_call_id.to_string(), answer, attachments: None },
-		};
+		let input = question_answer_input(&question.tool_call_id, question.opener_call_id.as_deref(), answer);
 		if self.send(chat_id, input).await?
 			&& let Some(verdict) = verdict
 		{
