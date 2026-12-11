@@ -2,9 +2,8 @@
 //! side by side and one over the other travels and the parts never cross on the way, and a tab
 //! switch slides the large words with no frame left without them. Under Reduce Motion the change of
 //! layout is at once and the words do not travel. With a file open beside the page, the words, the
-//! panel and the file's pane never overlap at any width; on a page under 992 points wide (a window
-//! under 1020, less the teacher's strip) the open file covers the page whole, holds the keys while
-//! it does, and travels in, out and across 992.
+//! panel and the file's pane never overlap at any width; on a page under 992 points wide the open
+//! file covers the page whole, holds the keys while it does, and travels in, out and across 992.
 
 use std::time::Duration;
 
@@ -15,7 +14,7 @@ use gs_base::clock;
 
 use super::progress_views::{FULL, ON_A_PATH, SPARSE, progress_full, two_full};
 use super::reach::{region_bounds, sized_up};
-use super::{HEIGHT, check_frame_rules, frames_asked_at_rest, open_in, predicted_page, reach_tab, settle, tab_to};
+use super::{HEIGHT, check_frame_rules, frames_asked_at_rest, open_in, reach_tab, settle, tab_to};
 use crate::headless;
 use crate::kit::{ctl, reg};
 use crate::look::compose::Width;
@@ -136,14 +135,19 @@ fn with_a_file_open_the_words_the_panel_and_the_pane_never_overlap() {
 			let (mut cx, window, frame) = open_in(size(px(width), px(height)), |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
 			settle(&mut cx, window);
 			open_first_file(&mut cx, &frame);
+			// The file opens on real frames: from 1200 wide the page travels into one column, and the
+			// panel's height glide starts a frame after its new measure, a chain 500 ms jumps cut short.
+			for _ in 0..40 {
+				next_frame(&mut cx, window);
+			}
 			settle(&mut cx, window);
 			let pane = bounds(&mut cx, window, reg("ow-file:view"));
 			let inside = |b: Bounds<Pixels>| b.left() >= px(0.) && b.right() <= px(width + 0.5) && b.top() >= px(0.) && b.bottom() <= px(height + 0.5);
 			let at = format!("{width}x{height}: pane {pane:?}");
 			assert!(inside(pane), "the pane left the window at {at}");
 			let drawn = |cx: &mut HeadlessAppContext, part: &str| cx.update_window(window, |_, window, _| window.try_find(reg(part)).is_some_and(|found| found.visible())).unwrap();
-			// The page's room is the window less the strip at its right edge.
-			let page_w = cx.update_window(window, |_, window, cx| predicted_page(window.viewport_size(), cx)).unwrap();
+			// The page's room is the window's whole width.
+			let page_w = px(width);
 			if page_w < px(992.) {
 				let (words, panel) = (drawn(&mut cx, "progress:words"), drawn(&mut cx, "progress:panel"));
 				assert!(!words && !panel, "a part of the page is drawn under the open file at {at}: words {words}, panel {panel}");
@@ -154,8 +158,8 @@ fn with_a_file_open_the_words_the_panel_and_the_pane_never_overlap() {
 				assert!(apart(words, panel) && apart(words, pane) && apart(panel, pane), "two parts overlap at {at}: words {words:?}, panel {panel:?}");
 				assert!(words.left() >= px(0.) && panel.left() >= px(0.), "a part left the window at {at}");
 			}
-			let class = cx.update_window(window, |_, window, cx| Width::of(predicted_page(window.viewport_size(), cx))).unwrap();
-			let breaches = check_frame_rules(&mut cx, window, class, false);
+			let class = Width::of(page_w);
+			let breaches = check_frame_rules(&mut cx, window, class);
 			assert!(breaches.is_empty(), "with a file open at {at} the page breaks the rules: {breaches:#?}");
 			assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "with a file open at {at} the page asks for frames at rest");
 		}

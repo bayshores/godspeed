@@ -1,6 +1,6 @@
 //! Headless Mac tests for native OS menus and menu-driven actions (`os::menus`):
 //! verifies menu bar routing (`GoHome`, `Study`, `GoProgress`,
-//! `GoToGraph`, `CheckForUpdates`, `SearchLessons`, `ShowShortcuts`, `AboutApp`), zoom ladder
+//! `GoToGraph`, `CheckForUpdates`, `SearchChats`, `ShowShortcuts`, `AboutApp`), zoom ladder
 //! shortcuts (`⌘=`, `⌘-`, `⌘0`) including magnifier reset, No-space Go routing, and About dialog
 //! layout rules and `Esc` dismissal.
 
@@ -17,7 +17,7 @@ use super::rules::{self, Found};
 use super::{HEIGHT, frames_asked_at_rest, open, settle, views};
 use crate::frame::Frame;
 use crate::headless;
-use crate::kit::keymap::{GoToGraph, OpenSettings, SearchLessons, ShowShortcuts, Study};
+use crate::kit::keymap::{GoToGraph, OpenSettings, SearchChats, ShowShortcuts, Study};
 use crate::kit::reg;
 use crate::magnifier::Camera;
 use crate::os::menus::{AboutApp, CheckForUpdates, EnsureWindow, GoHome, GoProgress, ZoomIn, ZoomOut, ZoomReset, register_reopen_handlers};
@@ -73,11 +73,11 @@ pub(super) fn os_menu_actions_route_places_zoom_and_about_dialog_cleanly() {
 	dispatch(&mut cx, window, CheckForUpdates);
 	assert_eq!(place(&mut cx, &frame), Place::Settings);
 
-	// 2. Dialog menu actions (Search Lessons, Keyboard Shortcuts, About godspeed) open & dismiss on Esc.
-	dispatch(&mut cx, window, SearchLessons);
-	assert!(shows(&mut cx, window, reg("dialog:search")), "File -> Search Lessons did not open");
+	// 2. Dialog menu actions (Search Chats, Keyboard Shortcuts, About godspeed) open & dismiss on Esc.
+	dispatch(&mut cx, window, SearchChats);
+	assert!(shows(&mut cx, window, reg("sheet:search")), "File -> Search Chats did not open");
 	press(&mut cx, window, "escape");
-	assert!(!shows(&mut cx, window, reg("dialog:search")), "Esc did not close Search Lessons");
+	assert!(!shows(&mut cx, window, reg("sheet:search")), "Esc did not close Search Chats");
 
 	dispatch(&mut cx, window, ShowShortcuts);
 	assert!(shows(&mut cx, window, reg("dialog:shortcuts")), "Help -> Keyboard Shortcuts did not open");
@@ -145,4 +145,12 @@ pub(super) fn os_menu_actions_route_places_zoom_and_about_dialog_cleanly() {
 	let (about_window, _) = opened.borrow().clone().expect("AboutApp from zero windows should reopen the main window");
 	settle(&mut cx, about_window);
 	assert!(shows(&mut cx, about_window, reg("dialog:about")), "AboutApp from zero windows must open About godspeed on frame 0");
+
+	// Search's sheet hangs from its key, which the window's first draw (inside `open_window`) puts in place.
+	cx.update_window(about_window, |_, window, _| window.remove_window()).unwrap();
+	*opened.borrow_mut() = None;
+	cx.update(|cx| cx.dispatch_action(&SearchChats));
+	let (search_window, _) = opened.borrow().clone().expect("SearchChats from zero windows should reopen the main window");
+	settle(&mut cx, search_window);
+	assert!(shows(&mut cx, search_window, reg("sheet:search")), "SearchChats from zero windows must open Search on frame 0");
 }

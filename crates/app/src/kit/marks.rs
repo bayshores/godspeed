@@ -44,11 +44,6 @@ pub(crate) fn color_square(color: Hsla, cx: &App) -> Div {
 	blank_square(cx).bg(color)
 }
 
-/// A 10 pt hollow square for "No space", outlined in `border`.
-pub(crate) fn hollow_square(border: Hsla, cx: &App) -> Div {
-	blank_square(cx).border_2().border_color(border)
-}
-
 fn blank_square(cx: &App) -> Div {
 	div().size(px(10.)).flex_none().rounded(cx.look().tokens.radius.square)
 }

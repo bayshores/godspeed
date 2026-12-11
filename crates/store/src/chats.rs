@@ -266,13 +266,14 @@ impl ChatStore {
 	/// Adds one entry to the turn log, once per turn id: a replayed persist appends nothing new,
 	/// while continuation turns that share a response message each keep their usage.
 	pub fn append_turn_usage(&self, id: &str, entry: &Json) -> Result<(), String> {
-		self.update(id, |record| append_once(record, "turns", entry, "id")).map(drop)
-	}
-
-	/// Adds one entry to the extraction log, once per start time, so an aborted run that reaches
-	/// the append twice does not double-count its spend.
-	pub fn append_extraction_usage(&self, id: &str, entry: &Json) -> Result<(), String> {
-		self.update(id, |record| append_once(record, "extractions", entry, "startedAt")).map(drop)
+		self.update(id, |record| {
+			let mut turns = record["turns"].as_arr().cloned().unwrap_or_default();
+			if !turns.iter().any(|turn| turn.get("id") == entry.get("id")) {
+				turns.push(entry.clone());
+			}
+			set_field(record, "turns", turns);
+		})
+		.map(drop)
 	}
 
 	/// Renames a chat. Not conversation activity: `updatedAt` stays put. A blank title becomes
@@ -423,14 +424,6 @@ fn set_field(record: &mut Json, key: &str, value: impl Into<Json>) {
 }
 
 /// Appends `entry` to the record's `log` unless an entry with the same `by` field is already there.
-fn append_once(record: &mut Json, log: &str, entry: &Json, by: &str) {
-	let mut entries = record[log].as_arr().cloned().unwrap_or_default();
-	if !entries.iter().any(|e| e.get(by) == entry.get(by)) {
-		entries.push(entry.clone());
-	}
-	set_field(record, log, entries);
-}
-
 impl ChatListing for ChatStore {
 	fn list_chats(&self) -> Vec<Json> {
 		ChatStore::list_chats(self)
@@ -588,7 +581,6 @@ mod tests {
 		assert_eq!(fx.store.save_messages("chat_talk", &[]), kept);
 		assert_eq!(fx.store.save_tree("chat_talk", &json!({})), kept);
 		assert_eq!(fx.store.append_turn_usage("chat_talk", &json!({ "id": "t" })), kept);
-		assert_eq!(fx.store.append_extraction_usage("chat_talk", &json!({ "startedAt": 1 })), kept);
 		assert_eq!(fx.store.rename_chat("chat_talk", "Mine").map(drop), kept);
 		assert_eq!(fx.store.set_chat_space("chat_talk", Some("sp_1")).map(drop), kept);
 		assert_eq!(fx.store.save_attachment("chat_talk", "x.pdf", b"%PDF").map(drop), kept);
@@ -737,15 +729,12 @@ mod tests {
 		fx.store.append_turn_usage("chat_a", &json!({ "id": "t1", "tokens": 1 })).unwrap();
 		fx.store.append_turn_usage("chat_a", &json!({ "id": "t1", "tokens": 2 })).unwrap();
 		fx.store.append_turn_usage("chat_a", &json!({ "id": "t2" })).unwrap();
-		fx.store.append_extraction_usage("chat_a", &json!({ "startedAt": "s" })).unwrap();
-		fx.store.append_extraction_usage("chat_a", &json!({ "startedAt": "s" })).unwrap();
 		let record = fx.store.get_chat("chat_a").unwrap();
 		assert_eq!(record["updatedAt"], json!("2026-01-02T00:00:00.000Z"));
 		assert_eq!((record["title"].as_str(), record["spaceId"].as_str()), (Some("New"), Some("cls_1")));
 		assert_eq!(record["turns"], json!([{ "id": "t1", "tokens": 1 }, { "id": "t2" }]));
-		assert_eq!(record["extractions"], json!([{ "startedAt": "s" }]));
 		assert_eq!(record["deadlineId"], json!("ddl_1"));
-		assert_eq!(keys(&record), ["id", "title", "createdAt", "updatedAt", "messages", "version", "spaceId", "deadlineId", "tree", "turns", "extractions"]);
+		assert_eq!(keys(&record), ["id", "title", "createdAt", "updatedAt", "messages", "version", "spaceId", "deadlineId", "tree", "turns"]);
 		let cleared = fx.store.set_chat_space("chat_a", None).unwrap();
 		assert!(cleared.get("spaceId").is_none());
 		fx.store.save_messages("chat_a", &[json!({ "role": "user", "content": "hi" })]).unwrap();

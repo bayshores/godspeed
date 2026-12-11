@@ -61,7 +61,7 @@ fn show(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Fra
 }
 
 fn appearance_breaches(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, class: Width) -> Vec<String> {
-	let mut breaches = check_frame_rules(cx, window, class, false);
+	let mut breaches = check_frame_rules(cx, window, class);
 	let asked = frames_asked_at_rest(cx, window);
 	if asked > 0 {
 		breaches.push(format!("asked for {asked} frames at rest"));
@@ -117,8 +117,8 @@ fn appearance_holds_every_20_points_and_600_high() {
 			});
 			cx.simulate_window_scale_factor_change(window, scale.unwrap());
 			settle(&mut cx, window);
-			let class = cx.update(|cx| Width::of(super::predicted_page(size(px(width as f32), px(600.)), cx)));
-			let breaches = check_frame_rules(&mut cx, window, class, false);
+			let class = Width::of(px(width as f32));
+			let breaches = check_frame_rules(&mut cx, window, class);
 			assert!(breaches.is_empty(), "appearance {name} at {width}x600:\n{}", breaches.join("\n"));
 		}
 	}

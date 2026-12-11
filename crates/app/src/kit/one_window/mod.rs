@@ -39,21 +39,6 @@ pub(crate) const INLINE_BODY_PAD_X: f32 = 56.;
 /// Outer padding around `three_column_shell` (`p(px(12.))` on each side).
 const SHELL_PAD_X: f32 = 24.;
 
-/// Computes the effective page room width (excluding the right teacher strip and any docked
-/// Activity panel) so every 3-column decision agrees across `Frame`, `frame.rs`, and `progress.rs`.
-pub(crate) fn effective_page_width(viewport_w: Pixels, activity_open: bool, activity_width: Option<f32>, cx: &App) -> Pixels {
-	let tokens = &cx.look().tokens;
-	let page_room = (viewport_w - tokens.size.strip_w).max(px(0.));
-	if !activity_open {
-		return page_room;
-	}
-	let beside = activity_width.map(px).unwrap_or(tokens.size.activity);
-	match crate::pages::activity::ActivityRoom::of(page_room, beside, px(0.)) {
-		crate::pages::activity::ActivityRoom::Beside { page } => page,
-		crate::pages::activity::ActivityRoom::TakesPage => px(0.),
-	}
-}
-
 /// True when `page_room_w` is wide enough for the 3-column workspace layout.
 pub(crate) fn fits_three_columns(page_room_w: Pixels) -> bool {
 	page_room_w >= px(THREE_COL_AT)
@@ -125,7 +110,7 @@ fn stacked_shell(spec: ThreeColSpec, window: &mut Window, cx: &mut App) -> AnyEl
 
 fn glide_left_slot(id: &'static str, open: bool, left: Option<AnyElement>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let moves = &cx.look().moves;
-	let mv = if open { moves.activity.width } else { moves.column_close };
+	let mv = if open { moves.column_open } else { moves.column_close };
 	let target_w: Pixels = if left.is_some() && open { px(LEFT_COL_W) } else { px(0.) };
 	let anim_w = window.with_element_namespace(format!("ow-left:{id}"), |window| motion::to("width", target_w, mv, Travel::Place, window, cx));
 	let shown_w = f32::from(anim_w).clamp(0., LEFT_COL_W);
@@ -161,7 +146,7 @@ fn glide_left_slot(id: &'static str, open: bool, left: Option<AnyElement>, windo
 
 fn glide_right_slot(id: &'static str, open: bool, right: Option<AnyElement>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let moves = &cx.look().moves;
-	let mv = if open { moves.activity.width } else { moves.column_close };
+	let mv = if open { moves.column_open } else { moves.column_close };
 	let target_share: f32 = if right.is_some() && open { 1. } else { 0. };
 	let raw_share = window
 		.with_element_namespace(format!("ow-right:{id}"), |window| motion::to("width", target_share, mv, Travel::Place, window, cx))

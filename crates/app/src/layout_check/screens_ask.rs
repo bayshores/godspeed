@@ -85,7 +85,7 @@ fn open_plain_chat(width: f32, record: LessonRecord) -> (HeadlessAppContext, Any
 fn check_home_fixture_across_widths(label: &str, make_fixture: impl Fn() -> AskFixture) {
 	for (width, class) in WIDTHS {
 		let (mut cx, window, frame) = open_home_with_fixture(width, make_fixture());
-		let mut breaches = check_frame_rules(&mut cx, window, class, false);
+		let mut breaches = check_frame_rules(&mut cx, window, class);
 		breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 		cx.background_executor.advance_clock(Duration::from_secs(4));
 		cx.run_until_parked();
@@ -109,7 +109,7 @@ fn a_failed_turn_shows_in_the_error_well_at_all_four_widths() {
 			lesson.update(cx, |page, cx| page.set_fixture_failure(Some("model error".into()), cx));
 		});
 		settle(&mut cx, window);
-		let mut breaches = check_frame_rules(&mut cx, window, class, false);
+		let mut breaches = check_frame_rules(&mut cx, window, class);
 		breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 		cx.background_executor.advance_clock(Duration::from_secs(4));
 		cx.run_until_parked();
@@ -331,7 +331,7 @@ pub(super) fn ask_screens_and_interactions_pass_at_all_four_widths() {
 			"skipped ignorable check should show its quiet Skipped badge at {width}"
 		);
 		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("head", "more")).is_some()).unwrap(), "plain chat should show More in top bar at {width}");
-		let mut breaches = check_frame_rules(&mut cx, window, class, false);
+		let mut breaches = check_frame_rules(&mut cx, window, class);
 		breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 		cx.background_executor.advance_clock(Duration::from_secs(4));
 		cx.run_until_parked();
@@ -507,7 +507,7 @@ fn plain_chat_shows_active_tools_and_background_helpers_at_all_widths() {
 		// Duplicate step matching job.line must be filtered out ("Say it once").
 		assert!(cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("txt:lesson:step-1".into())).is_some()).unwrap(), "helper step missing at {width}");
 		assert!(cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("txt:lesson:step-2".into())).is_none()).unwrap(), "duplicate job status must not repeat in steps at {width}");
-		let breaches = check_frame_rules(&mut cx, window, class, false);
+		let breaches = check_frame_rules(&mut cx, window, class);
 		assert!(breaches.is_empty(), "plain chat active tools + bg helper breaches at {width}:\n{}", breaches.join("\n"));
 		if (width - 1440.).abs() < 1. {
 			headless::picture(&mut cx, window, "plain-chat-bg-helper-dark-1440");

@@ -118,8 +118,19 @@ fn crumb_room(look: TabLook) -> f32 {
 /// A tab's width as the fold counts it: its name's room, the part of its tags and `⋮` that shows,
 /// and the room kept for a crumb.
 pub(super) fn width(tab: &Tab, look: TabLook, window: &Window, cx: &App) -> f32 {
-	let crumb = if tab.crumb { crumb_room(look) - (PAD_X - INSIDE_GAP) } else { 0. };
-	2. * PAD_X + name_room(tab, look, window, cx) + tail_width(tab, false, window, cx) + crumb
+	width_with(tab, look, crumb_room(look), false, window, cx)
+}
+
+/// A tab's width once its tags and `⋮` are at rest, with `crumb` points for its crumb when it holds
+/// one: what the bar counts when it picks one line or two, so it picks once for each change.
+pub(super) fn rest_width(tab: &Tab, look: TabLook, crumb: f32, window: &Window, cx: &App) -> f32 {
+	width_with(tab, look, crumb, true, window, cx)
+}
+
+fn width_with(tab: &Tab, look: TabLook, crumb: f32, at_rest: bool, window: &Window, cx: &App) -> f32 {
+	// A tab with a crumb ends at the crumb's own padding, not its own.
+	let crumb = if tab.crumb { crumb - (PAD_X - INSIDE_GAP) } else { 0. };
+	2. * PAD_X + name_room(tab, look, window, cx) + tail_width(tab, at_rest, window, cx) + crumb
 }
 
 /// The room after a tab's name that comes and goes, its tags and the open space's `⋮`: as much of
@@ -229,7 +240,12 @@ fn more_opacity(along: f32) -> f32 {
 /// The room between the parts of a crumb.
 const CRUMB_GAP: f32 = 6.;
 
-pub(super) fn active_crumb(parts: &FrameParts, ink: Hsla, opacity: f32, (narrow, show_lesson_crumb): (bool, bool), window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+/// The least width of a crumb's link, as of every control.
+const LINK_FLOOR: f32 = 24.;
+
+/// The open tab's crumb, and the least room it keeps: the parts that cannot shrink, its link at
+/// its floor and its padding.
+pub(super) fn active_crumb(parts: &FrameParts, ink: Hsla, opacity: f32, (narrow, show_lesson_crumb): (bool, bool), window: &mut Window, cx: &mut App) -> Option<(AnyElement, f32)> {
 	let has_more = show_lesson_crumb && matches!(parts.head, Head::Lesson { .. });
 	// The crumb's name gives way first, but never past the parts that cannot shrink, or they would
 	// spill out over the tile after the tab.
@@ -239,25 +255,26 @@ pub(super) fn active_crumb(parts: &FrameParts, ink: Hsla, opacity: f32, (narrow,
 			Head::Lesson { .. } if has_more => BAR_MORE_W,
 			_ => 0.,
 		};
-	let inner = match &parts.head {
-		Head::Lesson { lesson, .. } if show_lesson_crumb => Some(lesson_bar_crumb(lesson, ink, narrow, window, cx)),
-		Head::Deadline(info) => Some(deadline_crumb(info, ink, narrow)),
-		Head::Mock { mock, .. } => Some(mock_bar_crumb(&parts.frame, mock, ink, narrow, window, cx)),
-		_ => None,
-	}?;
-	Some(
-		h_flex()
-			.min_w(px(fixed.ceil()))
-			// The crumb gives way before the space's own name does.
-			.flex_shrink(9999.)
-			.items_center()
-			.gap(px(CRUMB_GAP))
-			.when(!has_more, |el| el.pr(px(if narrow { 8. } else { PAD_X })))
-			.opacity(opacity)
-			.child(div().flex_none().child(Words::new("›", Role::Ui, ink).fixed().named("top-bar", "crumb-sep")))
-			.child(inner)
-			.into_any_element(),
-	)
+	let (inner, inner_fixed) = match &parts.head {
+		Head::Lesson { lesson, .. } if show_lesson_crumb => (lesson_bar_crumb(lesson, ink, narrow, window, cx), 0.),
+		Head::Deadline(info) => (deadline_crumb(info, ink, narrow), 0.),
+		Head::Mock { mock, .. } => mock_bar_crumb(&parts.frame, mock, ink, narrow, window, cx),
+		_ => return None,
+	};
+	let fixed = fixed + inner_fixed;
+	let pad = if has_more { 0. } else if narrow { 8. } else { PAD_X };
+	let crumb = h_flex()
+		.min_w(px(fixed.ceil()))
+		// The crumb gives way before the space's own name does.
+		.flex_shrink(9999.)
+		.items_center()
+		.gap(px(CRUMB_GAP))
+		.pr(px(pad))
+		.opacity(opacity)
+		.child(div().flex_none().child(Words::new("›", Role::Ui, ink).fixed().named("top-bar", "crumb-sep")))
+		.child(inner)
+		.into_any_element();
+	Some((crumb, fixed + LINK_FLOOR + pad))
 }
 
 fn deadline_crumb(info: &DeadlineHead, ink: Hsla, narrow: bool) -> AnyElement {

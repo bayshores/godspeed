@@ -45,6 +45,14 @@ describe("reading Rust tokens and functions", () => {
 		);
 	});
 
+	it("reads a float that ends in its dot as one number, but not a method, a field or a range after a number", () => {
+		const tokens = rustTokens("const H: f32 = 44.; 2.max(3); t.0.x; 0..5");
+		assert.deepEqual(
+			tokens.map((token) => token.text),
+			["const", "H", ":", "f32", "=", "44.", ";", "2", ".", "max", "(", "3", ")", ";", "t", ".", "0", ".", "x", ";", "0", ".", ".", "5"],
+		);
+	});
+
 	it("finds functions with their bodies, and tells free ones from methods and trait methods", () => {
 		const text = "impl Display for X { fn fmt(&self) -> String { s() } }\nimpl X { fn new(a: u32) -> Self { Self { a } } }\nfn run(f: impl Fn() -> u32) -> [u8; 4] { fn inner() {} [0; 4] }\ntrait T { fn decl(&self); }\n";
 		const tokens = rustTokens(text);

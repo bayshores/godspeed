@@ -252,7 +252,7 @@ async function citedPassage(session) {
 }
 
 /** One model call's tokens, as Claude Code streams them, so the job's run keeps what it took
- *  (Activity's graph costs read it). */
+ *  (the fold of the job's row in the teacher's sheet shows it). */
 function modelCall(session) {
 	sdk(session.key, { type: "stream_event", event: { type: "message_start", message: { usage: { input_tokens: 1200, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } } } });
 	sdk(session.key, { type: "stream_event", event: { type: "message_delta", usage: { output_tokens: 300 } } });

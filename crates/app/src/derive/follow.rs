@@ -258,7 +258,7 @@ pub(crate) struct SlipInput<'a> {
 	pub(crate) now_ms: i64,
 }
 
-/// Computes the Follow slip view; renders while Activity is shut whether Follow is on or off.
+/// Computes the Follow slip view; renders while the teacher's sheet is shut whether Follow is on or off.
 pub(crate) fn slip_view(input: SlipInput<'_>) -> Option<SlipView> {
 	if !input.panel_shut || !slip_place(input.path) {
 		return None;
@@ -408,7 +408,7 @@ mod tests {
 		assert_eq!(live.past.len(), 1);
 		assert!(live.waiting.is_some());
 
-		// Hidden on focused pages or when Activity is open.
+		// Hidden on focused pages or while the teacher's sheet is open.
 		assert!(slip_view(SlipInput { path: "/chat/c1", panel_shut: true, live: true, writing: false, rows: &rows, ended_at: None, pause: None, offer: None, open: false, now_ms: 3_000 }).is_none());
 		assert!(slip_view(SlipInput { path: "/", panel_shut: false, live: true, writing: false, rows: &rows, ended_at: None, pause: None, offer: None, open: false, now_ms: 3_000 }).is_none());
 

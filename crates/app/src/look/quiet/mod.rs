@@ -13,7 +13,6 @@ mod mock;
 mod plugin_tab;
 mod progress;
 mod settings;
-mod strip;
 mod tokens;
 mod top_bar;
 
@@ -37,7 +36,6 @@ pub(crate) use self::settings::{SettingsModel, settings};
 pub(crate) use self::tokens::{SPOT_SHARE, TRACE, WORDS_FLOOR, moves, tokens, words_on};
 #[cfg(all(test, target_os = "macos"))]
 pub(crate) use self::tokens::words;
-pub(crate) use self::top_bar::top_bar_is_two_lines;
 
 /// A sparse page's `group` in `column`: the column's free height splits around the group, so its
 /// top sits at the look's share of it, and neither part is under `least`.

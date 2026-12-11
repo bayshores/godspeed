@@ -151,7 +151,7 @@ fn check_open_homework_split_and_pin() {
 			let page = load_arrival(&mut cx, &frame);
 			cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_open_problem(Some(long_homework_problem()), cx)));
 			settle(&mut cx, window);
-			let breaches = check_frame_rules(&mut cx, window, expected_width, false);
+			let breaches = check_frame_rules(&mut cx, window, expected_width);
 			assert!(breaches.is_empty(), "homework problem breaches at {window_width} (reduce={reduce_motion}):\n{}", breaches.join("\n"));
 
 			let card_id = || reg_fills("lesson:problem-card", "reaches the lesson sheet's foot beside it");
@@ -163,7 +163,7 @@ fn check_open_homework_split_and_pin() {
 			play_for(&mut cx, window, 400);
 			settle(&mut cx, window);
 			assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "strip still animating after unfolding at {window_width}");
-			let after_open = check_frame_rules(&mut cx, window, expected_width, false);
+			let after_open = check_frame_rules(&mut cx, window, expected_width);
 			assert!(after_open.is_empty(), "unfolded strip breaches at {window_width}:\n{}", after_open.join("\n"));
 			click_in_sight(&mut cx, window, ctl("lesson", "turn-whole"));
 			play_for(&mut cx, window, 400);
@@ -181,12 +181,12 @@ fn check_printed_problem_visual_jump() {
 		let page = load_arrival(&mut cx, &frame);
 		cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_open_problem(Some(printed_homework_problem()), cx)));
 		settle(&mut cx, window);
-		let breaches = check_frame_rules(&mut cx, window, expected_width, false);
+		let breaches = check_frame_rules(&mut cx, window, expected_width);
 		assert!(breaches.is_empty(), "printed problem breaches at {window_width}:\n{}", breaches.join("\n"));
 		click_in_sight(&mut cx, window, ctl("lesson", "piece-printed"));
 		settle(&mut cx, window);
 		assert!(cx.update(|cx| page.read(cx).printed), "As printed toggle did not switch printed state");
-		let breaches_after = check_frame_rules(&mut cx, window, expected_width, false);
+		let breaches_after = check_frame_rules(&mut cx, window, expected_width);
 		assert!(breaches_after.is_empty(), "printed problem (as printed) breaches at {window_width}:\n{}", breaches_after.join("\n"));
 	}
 
@@ -208,7 +208,7 @@ fn check_printed_problem_visual_jump() {
 			settle(&mut cx, window);
 		}
 		assert!(shown(&mut cx), "problem figure missing at {window_width}");
-		let breaches = check_frame_rules(&mut cx, window, expected_width, false);
+		let breaches = check_frame_rules(&mut cx, window, expected_width);
 		assert!(breaches.is_empty(), "problem figure breaches at {window_width}:\n{}", breaches.join("\n"));
 		if window_width == 1500. {
 			headless::picture(&mut cx, window, "problem-figure-1500");
@@ -235,7 +235,7 @@ fn check_printed_problem_visual_jump() {
 		settle(&mut cx, window);
 		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("lesson:visual-2")).is_some()).unwrap(), "visual figure missing");
 		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("lesson", "jump-end")).is_some()).unwrap(), "jump-to-end key missing");
-		let breaches = check_frame_rules(&mut cx, window, expected_width, false);
+		let breaches = check_frame_rules(&mut cx, window, expected_width);
 		assert!(breaches.is_empty(), "visual + jump-end breaches at {window_width}:\n{}", breaches.join("\n"));
 		if window_width == 1500. {
 			headless::picture(&mut cx, window, "visual-figure-1500");
@@ -294,7 +294,7 @@ fn check_end_notes_strip_in_scroll() {
 				notes_snap.bounds().bottom() <= scroll_snap.bounds().bottom() + px(2.),
 				"end-notes strip should sit inside the visible bottom of scroll:lesson:column at {window_width}"
 			);
-			let breaches = check_frame_rules(&mut cx, window, expected_width, false);
+			let breaches = check_frame_rules(&mut cx, window, expected_width);
 			assert!(breaches.is_empty(), "end-notes breaches at {window_width} (reduce={reduce_motion}):\n{}", breaches.join("\n"));
 			assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "end-notes screen asks frames at rest");
 			if !reduce_motion && (window_width == 1500. || window_width == 720.) {
@@ -347,7 +347,7 @@ fn check_end_notes_lifecycle_and_motion() {
 		// and dismisses via Dismiss.
 		cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_end_notes_live(Some(sample_end_notes()), cx)));
 		play_for(&mut cx, window, 90);
-		let mid_breaches = check_frame_rules(&mut cx, window, Width::Wide, false);
+		let mid_breaches = check_frame_rules(&mut cx, window, Width::Wide);
 		assert!(mid_breaches.is_empty(), "mid-arrive end-notes breaches:\n{}", mid_breaches.join("\n"));
 		settle(&mut cx, window);
 		assert!(
@@ -356,20 +356,20 @@ fn check_end_notes_lifecycle_and_motion() {
 		);
 		cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_end_notes_live(Some(sample_saved_end_notes()), cx)));
 		play_for(&mut cx, window, 90);
-		let swap_breaches = check_frame_rules(&mut cx, window, Width::Wide, false);
+		let swap_breaches = check_frame_rules(&mut cx, window, Width::Wide);
 		assert!(swap_breaches.is_empty(), "mid-swap end-notes breaches:\n{}", swap_breaches.join("\n"));
 		settle(&mut cx, window);
 		assert!(
 			cx.update_window(window, |_, window, _| window.try_find(ctl("lesson", "note-page-2")).is_some()).unwrap(),
 			"saved note chip should become a clickable control"
 		);
-		let breaches = check_frame_rules(&mut cx, window, Width::Wide, false);
+		let breaches = check_frame_rules(&mut cx, window, Width::Wide);
 		assert!(breaches.is_empty(), "live saved end-notes breaches:\n{}", breaches.join("\n"));
 		headless::picture(&mut cx, window, "end-notes-saved-1500");
 
 		click_in_sight(&mut cx, window, ctl("lesson", "notes-dismiss"));
 		play_for(&mut cx, window, 90);
-		let leave_breaches = check_frame_rules(&mut cx, window, Width::Wide, false);
+		let leave_breaches = check_frame_rules(&mut cx, window, Width::Wide);
 		assert!(leave_breaches.is_empty(), "mid-dismiss end-notes breaches:\n{}", leave_breaches.join("\n"));
 		settle(&mut cx, window);
 		assert!(

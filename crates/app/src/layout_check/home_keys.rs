@@ -1,15 +1,14 @@
 //! One Window Home's keys, pressed as a learner would: Continue hero, top-bar space tabs,
 //! composer Study/Ask, New Learner's Try asking chips and Add a folder, teacher question card,
-//! Add a deadline, and Activity watch-and-read flow.
-
-use std::time::Duration;
+//! Add a deadline, and the teacher's sheet opening to watch an ask.
 
 use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{ElementId, HeadlessAppContext};
 use gs_base::clock;
 
 use super::{click_and_settle, open, settle, views};
 use crate::headless;
-use crate::kit::{ctl, reg};
+use crate::kit::{ctl, popup, reg, teacher_sheet};
 use crate::pages::{Place, SpacePage};
 
 #[test]
@@ -55,21 +54,20 @@ fn home_teacher_question_card_waves_off_cleanly() {
 }
 
 /// Without deadlines, Home keeps the quiet Add a deadline control; asking the teacher from the
-/// question card in a space's corner opens Activity and Read goes to Study.
+/// question card in a space's corner opens the teacher's sheet, which lists the ask and then the
+/// teacher's step as it comes.
 #[test]
-fn stay_and_watch_opens_activity_and_the_reply_is_read_on_ask() {
+fn stay_and_watch_opens_the_teachers_sheet_with_the_ask_and_then_its_step() {
 	let (mut cx, window, _) = open(1500., |_| views::no_deadlines(clock::now_ms()), Place::Home);
 	settle(&mut cx, window);
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("home", "add-deadline")).is_some()).unwrap(), "Add a deadline key should be reachable on Home");
 	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
 	click_and_settle(&mut cx, window, ctl("gap-notice", "update"));
-	assert!(cx.update(|cx| frame.read(cx).activity().is_open()), "Ask did not open Activity");
-	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("activity", "read")).is_none()).unwrap(), "the reply came at once");
-	cx.background_executor.advance_clock(Duration::from_millis(2500));
-	settle(&mut cx, window);
-	headless::picture(&mut cx, window, "home-watching");
-	click_and_settle(&mut cx, window, ctl("activity", "read"));
-	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Home, "Read should keep Home open");
-	assert!(cx.update(|cx| frame.read(cx).activity().is_open()), "Activity closed by itself");
+	assert!(cx.update(|cx| popup::is_open(teacher_sheet::SHEET, cx)), "Ask did not open the teacher's sheet");
+	let shows = |cx: &mut HeadlessAppContext, name: &str| cx.update_window(window, |_, window, _| window.try_find(ElementId::Name(name.to_owned().into())).is_some()).unwrap();
+	assert!(shows(&mut cx, "txt:teacher:row-0"), "the sheet does not list what was asked");
+	assert!(shows(&mut cx, "txt:teacher:row-1"), "the sheet does not list the teacher's step");
+	headless::picture(&mut cx, window, "space-watching");
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress }, "asking left the space's page");
 }

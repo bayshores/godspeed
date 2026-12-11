@@ -87,7 +87,6 @@ fn run(store: &ChatStore, step: &Json) -> Result<Json, String> {
 		"rename" => store.rename_chat(id, s(&step["title"])),
 		"setSpace" => store.set_chat_space(id, step["spaceId"].as_str()),
 		"turnUsage" => store.append_turn_usage(id, &step["entry"]).map(|()| Json::Null),
-		"extractionUsage" => store.append_extraction_usage(id, &step["entry"]).map(|()| Json::Null),
 		"tree" => store.save_tree(id, &step["tree"]).map(|()| Json::Null),
 		"saveMessages" => store.save_messages(id, &[]).map(|()| Json::Null),
 		"delete" => Ok(Json::Bool(store.delete_chat(id))),
@@ -187,10 +186,9 @@ fn seed_chats_match_node() {
 		assert_eq!(round == text, file["roundTrips"].truthy(), "{id}: tab-indented round trip");
 		let record = lab.store.get_chat(id).map(|r| Json::from(sha256_text(&stringify(&r))));
 		same(&record.unwrap_or(Json::Null), &file["record"], &format!("{id}: record"));
-		let edits: [Box<dyn Fn() -> Result<(), String>>; 5] = [
+		let edits: [Box<dyn Fn() -> Result<(), String>>; 4] = [
 			Box::new(|| lab.store.rename_chat(id, "Golden title").map(drop)),
 			Box::new(|| lab.store.append_turn_usage(id, &json!({ "id": "golden-turn" }))),
-			Box::new(|| lab.store.append_extraction_usage(id, &json!({ "startedAt": "golden-run" }))),
 			Box::new(|| lab.store.save_tree(id, &json!({ "nodes": [] }))),
 			Box::new(|| lab.store.set_chat_space(id, Some("cls_golden")).map(drop)),
 		];

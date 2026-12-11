@@ -17,7 +17,7 @@ use super::foot::foot;
 use super::record::{answered, aside, concluded, plate, step_block, thinking_row};
 use super::seen::LessonSeen;
 use super::turn::TurnParts;
-use super::wait::{WaitShow, wait_block};
+use super::wait::wait_block;
 use crate::kit::corner_room;
 use crate::kit::cull::{BlockHeightCache, ViewportBand, ViewportSlot, plan_viewport};
 use crate::kit::demo_card::demo_block;
@@ -340,7 +340,7 @@ pub(crate) fn reading_column(
 
 	let wait_label = seen.work.as_ref().and_then(|work| work.number.map(|n| SharedString::from(n.to_string())));
 	let wait_apart = if items.is_empty() { 0. } else if wait_label.is_some() { STEPS_APART } else { BLOCKS_APART };
-	let wait = wait_block(&model.page, seen.work.as_ref(), &seen.steps, &model.teacher, WaitShow { steps_here: !model.activity_open, show_reading: show_reading_paper }, window, cx);
+	let wait = wait_block(&model.page, seen.work.as_ref(), &seen.steps, &model.teacher, show_reading_paper, window, cx);
 	let wait_head = show_step_heads.then_some(wait_label).flatten();
 	items.push(step_block(wait_head.as_ref(), &seen.plan_steps, wait, MEASURE, cx).pt(px(if seen.work.is_some() { wait_apart } else { 0. })).into_any_element());
 	let notes_strip = end_notes_block(&model.page, seen.end_notes.as_ref(), seen.end_notes_arrived, color, window, cx);

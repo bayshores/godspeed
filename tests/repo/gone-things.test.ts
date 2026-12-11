@@ -17,8 +17,8 @@ const SELF = "tests/repo/gone-things.test.ts";
 
 /** The words for each removed thing, and what a line that reaches for them says now. */
 const GONE: { words: RegExp; say: string }[] = [
-	{ words: /(?<![a-z])panel(?:'s |[ _])chats?(?![a-z])/i, say: "a chat (the teacher's panel is Activity only)" },
-	{ words: /\bpanel's (?:writing row|list)\b/i, say: "the overview composer or the sessions list (the teacher's panel is Activity only)" },
+	{ words: /(?<![a-z])panel(?:'s |[ _])chats?(?![a-z])/i, say: "a chat (the teacher's panel became its sheet, which holds no chat)" },
+	{ words: /\bpanel's (?:writing row|list)\b/i, say: "the overview composer or the sessions list (the teacher's panel became its sheet, which holds no chat)" },
 	{ words: /\beither window\b/i, say: "the window (the app has one window)" },
 	{ words: /\bchat(?:'s own)? window\b|\bpop(?:ped)? out\b/i, say: "nothing (a chat has no window of its own)" },
 	{ words: /\b(?:src|tests)\/(?:frontend|shared)\b|\bcrates\/(?:shell|server)(?![\w-])|\bgs-(?:shell|server)(?![\w-])/, say: "the gpui app's own file (the React screens, the Tauri shell and the HTTP server are deleted)" },
@@ -29,6 +29,9 @@ const GONE: { words: RegExp; say: string }[] = [
 	{ words: /\b(?:start_lesson|ask_deadline_date|talk_setup|talk_opening|talk_prompt|talk_call|TurnCause::Talk|SKIP_LINE|DATE_ASKED|agent_writes_plan|create_talk_chat|list_talk_chats|Place::Study)\b/i, say: "unified chat_setup, create_chat, plan_running_now or Place::SavedLesson (the separate Talk pipeline, start_lesson and ask_deadline_date are deleted)" },
 	{ words: /\b(?:start_lesson_from_box|BoxAction::Submit|MiddleInline::File|inline_file_contents|InlineFileSpec|one_window(?:::|\/)inline_file|inline_file\.rs)\b/, say: "unified composer ask, check-card submit_answer, or right-column File tab (start_lesson_from_box, BoxAction::Submit, MiddleInline::File and inline_file.rs are deleted)" },
 	{ words: /\b(?:Keep readable|Words contrast|Brightness strip|is_hex_color|DIALOG_SWATCH_SIDE)\b/, say: "the color part's Hue and Strength strips (the app holds a color's brightness; the practice window's switches and measurements are gone)" },
+	{ words: /\bteacher's Activity\b|\bActivity (?:page|column|pane)\b|\bRunning in the background\b|\b(?:in|open|shut|close) Activity\b|\bActivity is (?:shut|open)\b/, say: "the teacher's sheet under its key (the Activity page is gone)" },
+	{ words: /\bright-edge strip\b|\bstrip's peek\b|\bteacher (?:strip|peek)\b|\bhover strip\b|\bteacher_popover\b|\bteacher's pop-?up\b/i, say: "the teacher's key in the top bar, or its sheet (the right-edge strip, its peek and the teacher's pop-up are gone)" },
+	{ words: /\bGraph costs\b|\bcost_summary\b|\bgraph_costs\b/, say: "nothing (Graph costs are gone)" },
 	{ words: /\b(?:Place::CheatSheet|CheatSheet(?:Page|Model|Changed|Store|sState)|MadeKind::CheatSheet|MiddleInline::CheatSheet|Head::CheatSheet|ParsedSheet|MadeSheet|made_sheets|cheat_sheet_writer|sheet_reply|cheat_sheets_dir|space_sheet_key|sheet_canvas|talk_floor|AskedOn)\b|cheat-sheet-changed|\bstudy::cheat_sheet\b|\b06\.7-cheat-sheets\b|\bCheat Sheet Studio\b|\b(?:New|Make a) cheat sheet\b/, say: "a file the teacher made, listed under Made (the cheat sheet page, its writer and its records are deleted; an old sheet is now a file in its space)" },
 ];
 
@@ -105,6 +108,14 @@ describe("a removed thing", () => {
 			"Turn on Keep readable and watch the Words contrast line.",
 			"Drag the Brightness strip.",
 			"Check it with is_hex_color.",
+			"Nothing is left under Running in the background in the teacher's Activity.",
+			"Open the Activity page to watch it.",
+			"The slip reaches the right-edge strip.",
+			"The strip's peek offers Go to.",
+			"See kit/teacher_popover.rs.",
+			"Sum them with cost_summary for Graph costs.",
+			"Drag the Hue strip, or read the lesson's problem strip.",
+			"The teacher's sheet under its key lists what runs.",
 			"Open Place::CheatSheet(id) from the deadline page.",
 			"Midterm 2 cheat sheet.pdf opens like any file.",
 			"Listen for cheat-sheet-changed.",
@@ -168,13 +179,19 @@ describe("a removed thing", () => {
 			`56: say ${GONE[11]!.say}`,
 			`57: say ${GONE[11]!.say}`,
 			`58: say ${GONE[12]!.say}`,
-			`60: say ${GONE[12]!.say}`,
-			`61: say ${GONE[12]!.say}`,
-			`62: say ${GONE[12]!.say}`,
-			`63: say ${GONE[12]!.say}`,
-			`64: say ${GONE[12]!.say}`,
-			`65: say ${GONE[12]!.say}`,
-			`66: say ${GONE[12]!.say}`,
+			`59: say ${GONE[12]!.say}`,
+			`60: say ${GONE[13]!.say}`,
+			`61: say ${GONE[13]!.say}`,
+			`62: say ${GONE[13]!.say}`,
+			`63: say ${GONE[14]!.say}`,
+			`66: say ${GONE[15]!.say}`,
+			`68: say ${GONE[15]!.say}`,
+			`69: say ${GONE[15]!.say}`,
+			`70: say ${GONE[15]!.say}`,
+			`71: say ${GONE[15]!.say}`,
+			`72: say ${GONE[15]!.say}`,
+			`73: say ${GONE[15]!.say}`,
+			`74: say ${GONE[15]!.say}`,
 		]);
 	});
 });

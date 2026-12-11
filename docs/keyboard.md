@@ -40,7 +40,7 @@ An entry with no action (`listed` in the registry) is a key one surface owns, li
 | Action | Key | Who handles it |
 |---|---|---|
 | Open Settings | ⌘, | `frame/keys.rs`, goes to Settings |
-| Search sessions | ⌘⇧F | `frame/keys.rs` opens the dialog (`crates/app/src/kit/search.rs`) |
+| Search chats | ⌘⇧F | `frame/keys.rs` opens the Search sheet (`crates/app/src/kit/search.rs`) on every page with the top bar; first-run setup, which has no bar, does not bind it |
 | Go to Graph | ⌘G | `frame/keys.rs`, goes to the Graph page |
 | New chat | ⌘N | `frame/keys.rs`, focuses the Home or Space "Ask anything" composer |
 | Show or hide left column or File Tree | ⌘B | `frame/keys.rs` (`toggle_file_tree`): opens or closes the Chats and files sheet on a space's page, toggles the inline left rail at 1340 pt and up, or opens the File Tree drawer on narrower windows and other pages |
@@ -50,11 +50,11 @@ An entry with no action (`listed` in the registry) is a key one surface owns, li
 | Find | ⌘F | the open page: the inline Chats and Files filter on Home, the Chats and files sheet with its Find field on a space's page, Find in the top bar of Graph or Files (`crates/app/src/look/quiet/bar_find.rs`), or text Find in a lesson (`crates/app/src/pages/lesson_find.rs`) |
 | Show keyboard shortcuts | ? | `frame/keys.rs` opens the list, which the top bar's Menu line and the Help menu open too |
 
-On the Mac the menu bar owns ⌘, (godspeed, Settings…), ⌘N (File, Study), ⌘⇧F (File, Search Sessions), ⌘G (Go, Graph), ⌘[ (Go, Back) and ⌘] (Go, Forward) (`crates/app/src/os/menus.rs`). Help, Keyboard Shortcuts has no key: a bare `?` would take it from the field being typed in. It opens the same list as the `?` key, on every system.
+On the Mac the menu bar owns ⌘, (godspeed, Settings…), ⌘N (File, Study), ⌘⇧F (File, Search Chats), ⌘G (Go, Graph), ⌘[ (Go, Back) and ⌘] (Go, Forward) (`crates/app/src/os/menus.rs`). Help, Keyboard Shortcuts has no key: a bare `?` would take it from the field being typed in. It opens the same list as the `?` key, on every system.
 
 On Windows and Linux a lone Alt, pressed and released with no other key, mouse press or window switch in between, shows or hides the menu row above the top bar (`crates/app/src/os/lone_alt.rs` decides, `crates/app/src/frame/menu_row.rs` listens); Esc or a pick hides the row again.
 
-Search sessions opens a dialog over every space (searching both lessons and quick chats). In its field ↑/↓ walk the results and Enter opens one (the first match if none is picked).
+Search chats opens the Search sheet under the top bar's magnifier, over every space (lessons are chats too); the magnifier's tip names ⌘⇧F. Its field keeps the keys, so the results are not stops of the Tab order: one result is lit, the first match as the words change, ↑/↓ or the pointer move the light, the list scrolls to keep it in view, and Enter opens it. Space types in the field.
 
 ## Keys that are only listed
 

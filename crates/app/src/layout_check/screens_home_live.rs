@@ -29,7 +29,7 @@ use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, se
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::notice::NoticeSpec;
-use crate::kit::{ctl, reg};
+use crate::kit::{ctl, popup, reg, teacher_sheet};
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
 use crate::records::deadlines::{Deadline, Deadlines};
@@ -120,7 +120,7 @@ pub(super) fn home_live_screens_pass_layout_at_all_four_widths() {
 		assert!(!shows(&mut cx, window, reg("overdue-notice")), "Home showed the overdue notice at {width}");
 		assert!(!shows(&mut cx, window, reg("gap-notice")), "Home showed the floating corner gap card at {width}; it belongs in the right column");
 		assert!(shows(&mut cx, window, ctl("home", "continue")), "Continue button missing on Home at {width}");
-		let mut breaches = check_frame_rules(&mut cx, window, class, false);
+		let mut breaches = check_frame_rules(&mut cx, window, class);
 		breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 		assert!(breaches.is_empty(), "Home overdue + Continue at {width}:\n{}", breaches.join("\n"));
 		if (width - 1500.).abs() < 1. {
@@ -137,7 +137,7 @@ pub(super) fn home_live_screens_pass_layout_at_all_four_widths() {
 		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| multi_overdue_and_continue(now), Place::Home);
 		settle(&mut cx, window);
 		assert!(!shows(&mut cx, window, reg("overdue-notice-list")), "Home showed the overdue list at {width}");
-		let mut breaches = check_frame_rules(&mut cx, window, class, false);
+		let mut breaches = check_frame_rules(&mut cx, window, class);
 		breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 		assert!(breaches.is_empty(), "Home multi-overdue + Continue at {width}:\n{}", breaches.join("\n"));
 		if (width - 1500.).abs() < 1. {
@@ -167,7 +167,7 @@ pub(super) fn home_live_screens_pass_layout_at_all_four_widths() {
 		let (gap, notices) = cx.update_window(window, |_, window, _| (window.find(reg("gap-notice")).bounds(), window.find(reg("notices")).bounds())).unwrap();
 		assert!(notices.bottom() < gap.top(), "NoticeStack must sit strictly above the Gap corner card at {width}");
 		assert_eq!(gap, gap_before, "the Gap corner card moved for a notice at {width}");
-		let mut breaches = check_frame_rules(&mut cx, window, class, false);
+		let mut breaches = check_frame_rules(&mut cx, window, class);
 		breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 		assert!(breaches.is_empty(), "NoticeStack above the Gap corner card at {width}:\n{}", breaches.join("\n"));
 		if (width - 1500.).abs() < 1. {
@@ -182,7 +182,7 @@ pub(super) fn home_live_screens_pass_layout_at_all_four_widths() {
 		assert!(shows(&mut cx, window, reg("home:teacher-gap")), "Right-column teacher question card missing at {width}");
 		assert!(shows(&mut cx, window, ctl("home", "gap-primary")), "Close space key missing at {width}");
 		assert!(!shows(&mut cx, window, reg("gap-notice")), "Floating corner gap card must not duplicate right-column card at {width}");
-		let mut breaches = check_frame_rules(&mut cx, window, class, false);
+		let mut breaches = check_frame_rules(&mut cx, window, class);
 		breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 		assert!(breaches.is_empty(), "Close-space gap card at {width}:\n{}", breaches.join("\n"));
 	}
@@ -201,7 +201,7 @@ pub(super) fn home_live_screens_pass_layout_at_all_four_widths() {
 				click_in_sight(&mut cx, window, ctl("overdue-notice", "check-dl_ps4"));
 				settle(&mut cx, window);
 			}
-			let mut breaches = check_frame_rules(&mut cx, window, class, false);
+			let mut breaches = check_frame_rules(&mut cx, window, class);
 			breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 			assert!(breaches.is_empty(), "Floating OverdueCard (multi={multi}) at {width}:\n{}", breaches.join("\n"));
 		}
@@ -315,7 +315,7 @@ fn home_live_wiring_creates_real_lessons_answers_gaps_and_handles_overdue() {
 	let app = h.app.clone();
 	// 1. Handle both Gap cards in whichever order `deadlines_snapshot` returns them:
 	//    - "Is History over?" (`close: true`): wave off via `answer_gap` ("Still going")
-	//    - "Nothing coming up in CSE 29": click "Ask Teacher" -> creates a plain chat & opens Activity
+	//    - "Nothing coming up in CSE 29": click "Ask Teacher" -> creates a plain chat & opens the teacher's sheet
 	let live_gaps = |app: &Arc<gs_services::App>| deadlines_snapshot(app, clock::now_ms()).gaps;
 	let has_plain_chat = |app: &Arc<gs_services::App>| all_sessions(app).iter().any(|c| !c["hasPlan"].truthy() && ChatKind::of(c) == ChatKind::Chat);
 	for _ in 0..2 {
@@ -326,8 +326,8 @@ fn home_live_wiring_creates_real_lessons_answers_gaps_and_handles_overdue() {
 			});
 		} else {
 			click_in_sight(&mut h.cx, h.window, ctl("home", "gap-primary"));
-			h.until("plain chat created and Activity opened", |cx, _, frame| {
-				cx.update(|cx| frame.read(cx).activity().is_open()) && has_plain_chat(&app)
+			h.until("plain chat created and the teacher's sheet opened", |cx, _, _| {
+				cx.update(|cx| popup::is_open(teacher_sheet::SHEET, cx)) && has_plain_chat(&app)
 			});
 		}
 		settle(&mut h.cx, h.window);
@@ -340,6 +340,11 @@ fn home_live_wiring_creates_real_lessons_answers_gaps_and_handles_overdue() {
 		.expect("gap card should create a plain chat");
 	assert_eq!(cse_chat["spaceId"].as_str(), Some(cse29_id.as_str()), "gap card chat must stay scoped to the gap's space");
 
+	// The gap's key opened the teacher's sheet, whose veil takes the next press; Esc puts it away.
+	if h.cx.update(|cx| popup::is_open(teacher_sheet::SHEET, cx)) {
+		h.cx.update_window(h.window, |_, window, cx| window.press("escape", cx)).unwrap();
+		settle(&mut h.cx, h.window);
+	}
 	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go(Place::Space { id: prob_id.clone().into(), page: SpacePage::Progress }, cx)));
 	h.until("the multi-overdue notice on the space's page", |cx, window, _| shows(cx, window, reg("overdue-notice-list")));
 

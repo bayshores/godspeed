@@ -12,7 +12,7 @@ use super::{bug_report, open};
 use crate::frame::Frame;
 #[cfg(target_os = "macos")]
 use crate::kit::keymap::{Back, Forward};
-use crate::kit::keymap::{GoToGraph, OpenSettings, SearchLessons, ShowShortcuts, Study};
+use crate::kit::keymap::{GoToGraph, OpenSettings, SearchChats, ShowShortcuts, Study};
 use crate::pages::{Place, SpacePage};
 
 /// Callback that brings forward an existing main window or opens a fresh one, returning its handle
@@ -114,7 +114,7 @@ fn build_app_menu() -> Menu {
 fn build_file_menu() -> Menu {
 	Menu::new("File").items(vec![
 		MenuItem::action("Study", Study),
-		MenuItem::action("Search Sessions", SearchLessons),
+		MenuItem::action("Search Chats", SearchChats),
 		MenuItem::separator(),
 		MenuItem::action("Open godspeed Folder", OpenGodspeedFolder),
 	])
@@ -215,7 +215,7 @@ pub(crate) fn register_reopen_handlers(ensure_window: &EnsureWindow, cx: &mut Ap
 	reopen_and_run::<OpenSettings>(ensure_window, |frame, _, cx| frame.go(Place::Settings, cx), cx);
 	reopen_and_run::<CheckForUpdates>(ensure_window, |frame, _, cx| frame.open_settings_and_check_updates(cx), cx);
 	reopen_and_run::<Study>(ensure_window, |frame, window, cx| frame.go_study(window, cx), cx);
-	reopen_and_run::<SearchLessons>(ensure_window, Frame::show_search, cx);
+	reopen_and_run::<SearchChats>(ensure_window, Frame::show_search, cx);
 	reopen_and_run::<GoToGraph>(ensure_window, |frame, _, cx| frame.go_space_page(SpacePage::Graph, cx), cx);
 	reopen_and_run::<GoHome>(ensure_window, |frame, _, cx| frame.go(Place::Home, cx), cx);
 	reopen_and_run::<GoProgress>(ensure_window, |frame, _, cx| frame.go_space_page(SpacePage::Progress, cx), cx);

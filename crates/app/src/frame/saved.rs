@@ -31,7 +31,7 @@ impl Frame {
 		self.reset_magnifier(cx);
 	}
 
-	/// Switches Activity's Follow on or off and saves it to the view-state file.
+	/// Switches Follow, in the teacher's sheet, on or off and saves it to the view-state file.
 	pub(crate) fn set_follow(&mut self, on: bool, cx: &mut Context<Self>) {
 		self.view_state.set_follow(on);
 		self.on_follow_toggle(on);

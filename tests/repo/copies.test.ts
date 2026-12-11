@@ -84,7 +84,7 @@ function rustLiteral(text: string): number | undefined {
 	if (char) return char[1] ? ESCAPES[char[2]!] : char[2]!.length === 1 ? char[2]!.charCodeAt(0) : undefined;
 	const hex = /^0x([\da-f_]+)(?:[iu]\d+|[iu]size)?$/i.exec(text);
 	if (hex) return parseInt(hex[1]!.replaceAll("_", ""), 16);
-	const decimal = /^(\d[\d_]*(?:\.\d[\d_]*)?(?:e[+-]?\d+)?)(?:[iuf]\d+|[iu]size)?$/i.exec(text);
+	const decimal = /^(\d[\d_]*(?:\.\d[\d_]*|\.)?(?:e[+-]?\d+)?)(?:[iuf]\d+|[iu]size)?$/i.exec(text);
 	return decimal ? Number(decimal[1]!.replaceAll("_", "")) : undefined;
 }
 

@@ -113,7 +113,6 @@ impl NoticeStack {
 		let stack = (!rows.is_empty()).then(|| v_flex().id(reg("notices")).items_center().gap(px(8.)).children(rows).test_support());
 		let cards = (!cards.is_empty()).then(|| v_flex().id(reg("corner-cards")).relative().items_center().gap(px(8.)).children(cards).child(corner_room::measure(px(MARGIN))).test_support());
 		let slot = v_flex().id(reg("corner-slot")).items_center().gap(px(8.)).children(stack).children(cards);
-		let strip_w = cx.look().tokens.size.strip_w;
 		let host = div()
 			.w(room.width)
 			.h(room.height)
@@ -122,7 +121,6 @@ impl NoticeStack {
 			.justify_end()
 			.items_center()
 			.pb(px(MARGIN))
-			.pr(strip_w)
 			.child(slot.test_support());
 		Some(deferred(anchored().position(point(px(0.), px(0.))).child(host)).with_priority(LAYER).into_any_element())
 	}

@@ -39,6 +39,7 @@ fn enrich_sessions(app: &App, sessions: &mut [Json]) {
 			fields.insert("running", running);
 			if unsaved {
 				fields.insert("answered", false);
+				fields.insert("failed", true);
 			}
 			fields.insert("agent", session_agent.map_or(Json::Null, Json::from));
 			fields.insert("model", model.map_or(Json::Null, Json::from));

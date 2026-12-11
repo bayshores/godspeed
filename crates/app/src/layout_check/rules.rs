@@ -9,7 +9,6 @@ use crate::kit::pixel::DITHER_BAND;
 use crate::kit::popup::{Bar, POPUP_EDGE};
 use crate::kit::scroll_edges::{SCROLL_TRACK, SCROLLBAR_W};
 use crate::look::compose::Width;
-use crate::pages::activity::ActivityRoom;
 
 /// Less than this is taken as touching, not as a breach.
 const SLACK: f32 = 0.5;
@@ -30,9 +29,9 @@ pub(super) struct Found {
 	path: Vec<ElementId>,
 	pub(super) bounds: Bounds<Pixels>,
 	/// The part of it the clipping regions around it (`reg:scroll:`, `reg:pan:`, `reg:sideways:`,
-	/// `reg:clip:`, `glide:`, `reg:activity`) show: all of it outside one.
+	/// `reg:clip:`, `glide:`) show: all of it outside one.
 	shown: Bounds<Pixels>,
-	/// True when the element sits inside a height `glide:` or a clipping `reg:activity` panel.
+	/// True when the element sits inside a height `glide:`, a pan surface or a moving tab row.
 	clipped_move: bool,
 	/// True when the element is disabled in the accessibility tree.
 	disabled: bool,
@@ -47,7 +46,6 @@ pub(super) struct Found {
 fn clips_region(id: &ElementId) -> bool {
 	let ElementId::Name(name) = id else { return false };
 	["reg:scroll:", "reg:pan:", "reg:sideways:", "reg:clip:", "glide:"].iter().any(|kind| name.starts_with(kind))
-		|| region_base(name) == "reg:activity"
 }
 
 impl Found {
@@ -71,7 +69,6 @@ impl Found {
 				// counts; a tab row's tile is drawn moved from its place while it travels.
 				let clipped_move = around.iter().any(|id| {
 					matches!(id, ElementId::Name(name) if name.starts_with("glide:") || name.starts_with("reg:pan:") || name.starts_with("reg:sideways:"))
-						|| is_region(id, "reg:activity")
 						|| is_region(id, "reg:tab-row")
 				});
 				let disabled = element.disabled() == Some(true);
@@ -498,7 +495,7 @@ fn pop_ups(found: &[Found]) -> impl Iterator<Item = (&Found, &Found, bool)> {
 /// Rule 13: a pop-up opened from a key in a bar hangs from it as Tauri's `.lh-hang` does: its
 /// surface starts at the lower edge of the bar that holds the key, and its left or right side lines
 /// up with the key's, unless the window's edge pushed it in. A hanging pop-up whose key sits in no
-/// bar, or that draws no menu or card, is a breach too, so the rule never passes what it cannot read.
+/// bar, or that draws no menu, card or sheet, is a breach too, so the rule never passes what it cannot read.
 pub(super) fn hanging(found: &[Found], window: Size<Pixels>) -> Vec<String> {
 	// Each line of a two-line top bar is a bar of its own, so the bar holding a key is the
 	// smallest one around it.
@@ -512,8 +509,8 @@ pub(super) fn hanging(found: &[Found], window: Size<Pixels>) -> Vec<String> {
 			breaches.push(format!("rule 13, a hanging pop-up's key sits in no bar: {}", key.shows()));
 			continue;
 		};
-		let Some(surface) = found.iter().find(|element| element.inside(popup) && element.is(&["reg:menu:", "reg:card:"])) else {
-			breaches.push(format!("rule 13, a hanging pop-up draws no menu or card: {}", popup.shows()));
+		let Some(surface) = found.iter().find(|element| element.inside(popup) && element.is(&["reg:menu:", "reg:card:", "reg:sheet:"])) else {
+			breaches.push(format!("rule 13, a hanging pop-up draws no menu, card or sheet: {}", popup.shows()));
 			continue;
 		};
 		let (s, k) = (surface.bounds, key.bounds);
@@ -553,38 +550,6 @@ pub(super) fn room(found: &[Found], predicted: Pixels, class: Width) -> Vec<Stri
 	let composed = format!(":{}", class.name());
 	if !found.iter().any(|element| element.is(REGIONS) && element.region_base().ends_with(&composed) && element.inside(page)) {
 		breaches.push(format!("rule 5, the page was not composed as {}", class.name()));
-	}
-	breaches
-}
-
-/// Rule 6: an open Activity is beside the page, `beside` wide, or in the page's place, `taken`
-/// wide, as `room` says; and "Hide" stands in the close key's place exactly where the room says
-/// the page is squeezed or gone.
-pub(super) fn activity(found: &[Found], room: Option<ActivityRoom>, beside: Pixels, taken: Pixels) -> Vec<String> {
-	let named = |name: &str| found.iter().find(|element| element.region_base() == name);
-	let (activity, page) = (named("reg:activity"), named("reg:page"));
-	let wide = |element: &Found, width: Pixels| (f32::from(element.bounds.size.width) - f32::from(width)).abs() <= 1.;
-	let mut breaches = Vec::new();
-	match (room, activity) {
-		(None, None) => {}
-		(None, Some(activity)) => breaches.push(format!("rule 6, Activity is drawn while closed: {}", activity.shows())),
-		(Some(_), None) => breaches.push("rule 6, Activity is open and not drawn".to_owned()),
-		(Some(ActivityRoom::Beside { .. }), Some(activity)) => {
-			if !page.is_some_and(|page| activity.bounds.left() >= page.bounds.right()) || !wide(activity, beside) {
-				breaches.push(format!("rule 6, Activity is not {:.1} wide beside the page: {}", f32::from(beside), activity.shows()));
-			}
-		}
-		(Some(ActivityRoom::TakesPage), Some(activity)) => {
-			if page.is_some() || !wide(activity, taken) {
-				breaches.push(format!("rule 6, Activity does not take the page's {:.1}: {}", f32::from(taken), activity.shows()));
-			}
-		}
-	}
-	let hides = room.is_some_and(ActivityRoom::hides);
-	for (key, wanted) in [("ctl:activity:hide", hides), ("ctl:activity:close", room.is_some() && !hides)] {
-		if named(key).is_some() != wanted {
-			breaches.push(format!("rule 6, {key} is {}", if wanted { "missing" } else { "drawn where it should not be" }));
-		}
 	}
 	breaches
 }
@@ -956,7 +921,7 @@ mod tests {
 		slider_cell.in_slider = true;
 		assert!(accessibility(&[slider_cell]).is_empty(), "pointer-only stop cells inside a Role::Slider are skipped");
 
-		let resize = vec![found_item("ctl:activity:resize", &["ctl:activity:resize"], (300., 0., 8., 600.))];
+		let resize = vec![found_item("ctl:file-drawer:resize", &["ctl:file-drawer:resize"], (300., 0., 8., 600.))];
 		assert!(accessibility(&resize).is_empty(), "resize drag grips are exempt from 24x24 target size");
 
 		let meter_with_role = vec![found_item("ctl:home:space-0-meter", &["ctl:home:space-0-meter"], (10., 10., 120., 8.))];

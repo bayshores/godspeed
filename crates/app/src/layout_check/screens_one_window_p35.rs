@@ -73,7 +73,7 @@ fn one_window_lesson_single_column_working_and_zoom_pass() {
 	settle(&mut cx, window);
 	assert!(shows(&mut cx, window, reg("lesson:check-card")), "in-stream check card missing while working");
 	assert!(shows(&mut cx, window, ctl("lesson", "stop")), "Stop key missing while teacher is working");
-	let breaches = check_frame_rules(&mut cx, window, Width::Wide, false);
+	let breaches = check_frame_rules(&mut cx, window, Width::Wide);
 	assert!(breaches.is_empty(), "ow3-02 lesson working 1440:\n{}", breaches.join("\n"));
 	headless::picture(&mut cx, window, "ow3-02-lesson-working-1440");
 }
@@ -92,7 +92,7 @@ fn one_window_responsive_900_640_paper_and_pick_a_dialog_pass() {
 		assert!(shows(&mut cx, window, ctl("head", "file-tree")), "Files ⌘B should show at 900 px");
 		assert!(shows(&mut cx, window, ctl("head", "space-graph")), "Graph ⌘G should show at 900 px");
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "ow5-01 900 px Space asked frames at rest");
-		let mut breaches = check_frame_rules(&mut cx, window, Width::Medium, false);
+		let mut breaches = check_frame_rules(&mut cx, window, Width::Medium);
 		breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 		assert!(breaches.is_empty(), "ow5-01 space 900:\n{}", breaches.join("\n"));
 		headless::picture(&mut cx, window, "ow5-01-space-900");
@@ -111,7 +111,7 @@ fn one_window_responsive_900_640_paper_and_pick_a_dialog_pass() {
 		cx.run_until_parked();
 		settle(&mut cx, window);
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "ow5-02 640 px Space asked frames at rest");
-		let mut breaches = check_frame_rules(&mut cx, window, Width::Narrow, false);
+		let mut breaches = check_frame_rules(&mut cx, window, Width::Narrow);
 		breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 		assert!(breaches.is_empty(), "ow5-02 space 640:\n{}", breaches.join("\n"));
 		headless::picture(&mut cx, window, "ow5-02-space-640");

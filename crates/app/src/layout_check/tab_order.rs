@@ -92,6 +92,10 @@ fn controls_in(cx: &mut HeadlessAppContext, window: AnyWindowHandle, within: Opt
 			if sliders.iter().any(|slider| element.path().len() > slider.len() && element.path().starts_with(slider)) {
 				continue;
 			}
+			// A list box's options are walked with the arrows from the field that keeps the keys.
+			if element.role() == Some(gpui_kit::Role::ListBoxOption) {
+				continue;
+			}
 			if element.role() == Some(gpui_kit::Role::RadioButton) {
 				let group = groups.iter().find(|group| element.path().starts_with(group));
 				let mates: Vec<&(&[ElementId], bool)> = radios.iter().filter(|(path, _)| group.is_some_and(|group| path.starts_with(group)) || *path == element.path()).collect();
@@ -278,8 +282,8 @@ fn walks(width: f32, data: fn(i64) -> crate::records::feed::Snapshot, place: Pla
 	settle(&mut cx, window);
 	let walk = walk_controls(&mut cx, window, Some(&frame), None);
 	assert!(walk.breaches.is_empty(), "{place:?}: {}", walk.breaches.join("; "));
-	// Up and to the left at once is out of reading order, inside the sidebar, the head, the page and
-	// Activity alike, and the four come in that order since each is drawn whole before the next.
+	// Up and to the left at once is out of reading order, inside the sidebar, the head and the page
+	// alike, and the three come in that order since each is drawn whole before the next.
 	// When leaving a scroll viewport for a sibling outside it (such as an in-stream check card
 	// scrolled below the viewport to the pinned foot composer beneath it), clamp the scrolled
 	// control's vertical edge to its viewport so scroll-overflow coordinates never masquerade as

@@ -1,23 +1,28 @@
 //! The top bar's tab row: across window widths and space counts nothing overlaps or leaves the
 //! window and every tab is shown or in "N more"; the lit glass glides frame by frame; tiles travel
-//! without jumps when tabs fold; and the bar's screens pass the layout gate and the keyboard.
+//! without jumps when tabs fold, also when the teacher's key grows to "Needs you"; and the bar's
+//! screens pass the layout gate and the keyboard.
 
 use std::time::Duration;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, Bounds, ElementId, HeadlessAppContext, Pixels, px, size};
+use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, Pixels, px, size};
 use gs_base::clock;
 use gs_json::json;
 
 use super::lesson_fixture::{self, CHAT_ID};
 use super::rules::{self, Found};
 use super::{HEIGHT, check_frame_rules, click_and_settle, frames_asked_at_rest, open, settle, tab_to, views};
+use crate::derive::activity::TalkSummary;
+use crate::frame::Frame;
 use crate::headless;
-use crate::kit::ctl;
+use crate::kit::bar_tile::PAD_X;
+use crate::kit::{ctl, reg};
 use crate::look::compose::Width;
 use crate::look::derive_theme::luminance;
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
+use crate::records::activity::ActivitySnapshot;
 use crate::records::feed::Snapshot;
 use crate::records::progress::SpaceProgress;
 use crate::records::spaces::Space;
@@ -49,7 +54,14 @@ fn space(at: usize) -> Place {
 	Place::Space { id: space_id(at).into(), page: SpacePage::Progress }
 }
 
-fn resize(cx: &mut HeadlessAppContext, window: AnyWindowHandle, width: f32) {
+/// Resizes the window to `width` and lets it settle.
+pub(super) fn resize(cx: &mut HeadlessAppContext, window: AnyWindowHandle, width: f32) {
+	resize_now(cx, window, width);
+	settle(cx, window);
+}
+
+/// Resizes the window to `width`, with no frame drawn yet.
+pub(super) fn resize_now(cx: &mut HeadlessAppContext, window: AnyWindowHandle, width: f32) {
 	let scale = cx
 		.update_window(window, |_, window, _| {
 			window.resize(size(px(width), px(HEIGHT)));
@@ -57,10 +69,9 @@ fn resize(cx: &mut HeadlessAppContext, window: AnyWindowHandle, width: f32) {
 		})
 		.unwrap();
 	cx.simulate_window_scale_factor_change(window, scale);
-	settle(cx, window);
 }
 
-fn found(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Vec<Found> {
+pub(super) fn found(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Vec<Found> {
 	cx.update_window(window, |_, window, _| Found::all(&window.elements())).unwrap()
 }
 
@@ -97,7 +108,7 @@ fn sweep(count: usize) {
 			if !bar.iter().any(|el| el.name == open_tab) {
 				breaches.push(format!("{at}: the open tab {open_tab} is not shown"));
 			}
-			for square in bar.iter().filter(|el| ["ctl:nav:add-space", "ctl:head:file-tree", "ctl:head:find", "ctl:head:right-col"].contains(&el.name.as_str())) {
+			for square in bar.iter().filter(|el| ["ctl:nav:add-space", "ctl:head:file-tree", "ctl:head:right-col"].contains(&el.name.as_str())) {
 				let (w, h) = (f32::from(square.bounds.size.width), f32::from(square.bounds.size.height));
 				if (w - 36.).abs() > 0.5 || (h - 36.).abs() > 0.5 {
 					breaches.push(format!("{at}: {} is {w:.1} by {h:.1}, not a whole 36 point tile", square.name));
@@ -157,7 +168,7 @@ fn ink(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str, shot: &
 
 const FRAME: Duration = Duration::from_micros(8_333);
 
-fn next_frame(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+pub(super) fn next_frame(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 	cx.background_executor.advance_clock(FRAME);
 	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
 }
@@ -270,19 +281,38 @@ fn misplaced_tiles(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Vec<
 	misses
 }
 
+/// Each tile drawn past the row's end, over the bar's keys.
+fn past_the_row(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Vec<String> {
+	let Some(row) = found(cx, window).into_iter().find(|el| rules::region_base(&el.name) == "reg:tab-row").map(|el| el.bounds) else { return vec!["the tab row is not drawn".to_owned()] };
+	tiles(cx, window)
+		.into_iter()
+		.filter(|(_, span)| span.size.width > px(0.5) && span.right() > row.right() + px(0.5))
+		.map(|(key, span)| format!("{key} ends at {:.1}, past the row's end at {:.1}", f32::from(span.right()), f32::from(row.right())))
+		.collect()
+}
+
 /// Films the row frame by frame while `change` rearranges it, and names every frame where two
 /// tiles are drawn over each other, a tile laid out away from where it is drawn, a tile that
 /// jumps, or a row that still moves at rest.
 fn film_travel(cx: &mut HeadlessAppContext, window: AnyWindowHandle, change: impl FnOnce(&mut HeadlessAppContext)) -> Vec<String> {
+	film(cx, window, change, misplaced_tiles)
+}
+
+/// As `film_travel`, and names every frame where a tile is drawn over the bar's keys too.
+fn film_travel_within_the_row(cx: &mut HeadlessAppContext, window: AnyWindowHandle, change: impl FnOnce(&mut HeadlessAppContext)) -> Vec<String> {
+	film(cx, window, change, |cx, window| [misplaced_tiles(cx, window), past_the_row(cx, window)].concat())
+}
+
+fn film(cx: &mut HeadlessAppContext, window: AnyWindowHandle, change: impl FnOnce(&mut HeadlessAppContext), each_frame: fn(&mut HeadlessAppContext, AnyWindowHandle) -> Vec<String>) -> Vec<String> {
 	let before = tiles(cx, window);
 	change(cx);
 	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
 	let mut frames = vec![tiles(cx, window)];
-	let mut breaches: Vec<String> = misplaced_tiles(cx, window).into_iter().map(|miss| format!("frame 0: {miss}")).collect();
+	let mut breaches: Vec<String> = each_frame(cx, window).into_iter().map(|miss| format!("frame 0: {miss}")).collect();
 	for at in 1..=72 {
 		next_frame(cx, window);
 		frames.push(tiles(cx, window));
-		breaches.extend(misplaced_tiles(cx, window).into_iter().map(|miss| format!("frame {at}: {miss}")));
+		breaches.extend(each_frame(cx, window).into_iter().map(|miss| format!("frame {at}: {miss}")));
 	}
 	settle(cx, window);
 	let after = tiles(cx, window);
@@ -358,12 +388,85 @@ fn tiles_travel_to_their_new_places_without_a_jump_or_an_overlap() {
 	assert!(breaches.is_empty(), "{}", breaches.join("\n"));
 }
 
+/// The teacher's key and its words while the teacher waits on the learner: its width and whether
+/// "Needs you" shows whole inside it.
+pub(super) fn teacher_key_now(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> (f32, bool) {
+	let key = bounds_named(cx, window, "ctl:nav:teacher").expect("the teacher's key is drawn");
+	let words = bounds_named(cx, window, "txt:nav:needs-you");
+	// The key's clip ends a tile's padding after the words, so words past that are cut off.
+	let room_end = f32::from(key.right()) - PAD_X + 0.5;
+	(f32::from(key.size.width), words.is_some_and(|words| words.left() >= key.left() && f32::from(words.right()) <= room_end))
+}
+
+/// A chat of the teacher's that waits on the learner's answer.
+pub(super) fn waiting_chat() -> ActivitySnapshot {
+	let talk = TalkSummary { id: "talk_wait".into(), title: "Plan Spanish midterm review".into(), running: true, answered: false, failed: false };
+	ActivitySnapshot { talks: vec![talk], waiting_talks: vec!["talk_wait".into()], ..ActivitySnapshot::default() }
+}
+
+pub(super) fn wait_on_the_learner(frame: &Entity<Frame>, waits: bool) -> impl FnOnce(&mut HeadlessAppContext) {
+	let frame = frame.clone();
+	move |cx| {
+		let snapshot = if waits { waiting_chat() } else { ActivitySnapshot::default() };
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.set_activity_fixture(snapshot, Vec::new(), Vec::new(), Vec::new(), cx)));
+	}
+}
+
+/// On a space's page at 720, the key grown to "Needs you" with its sheet shut asks for no frame once
+/// it rests.
+#[test]
+fn at_720_on_a_space_page_needs_you_rests_with_its_sheet_shut() {
+	let (mut cx, window, frame) = open(720., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
+	settle(&mut cx, window);
+	wait_on_the_learner(&frame, true)(&mut cx);
+	settle(&mut cx, window);
+	let (width, whole) = teacher_key_now(&mut cx, window);
+	assert!(width > 100. && whole, "the teacher's key did not grow to hold \"Needs you\" whole ({width:.1} wide)");
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("sheet:teacher")).is_none()).unwrap(), "the teacher's sheet opened by itself");
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the frame still asks for frames at rest");
+}
+
+#[test]
+fn at_720_the_tabs_fold_for_needs_you_without_crossing_and_unfold_after() {
+	let now = clock::now_ms();
+	let (mut cx, window, frame) = open(720., move |_| with_spaces(6, now), Place::Home);
+	settle(&mut cx, window);
+	let folded_before = folded(&mut cx, window);
+	assert_eq!(teacher_key_now(&mut cx, window), (36., false), "the teacher's key is its icon while nothing waits");
+
+	let mut breaches: Vec<String> = film_travel_within_the_row(&mut cx, window, wait_on_the_learner(&frame, true)).into_iter().map(|breach| format!("growing: {breach}")).collect();
+	let (width, whole) = teacher_key_now(&mut cx, window);
+	assert!(width > 100. && whole, "the teacher's key did not grow to hold \"Needs you\" whole ({width:.1} wide)");
+	let viewport = cx.update_window(window, |_, window, _| window.viewport_size()).unwrap();
+	let bar = rules::within(found(&mut cx, window), "reg:top-bar");
+	breaches.extend([rules::inside_the_window(&bar, viewport), rules::not_covered(&bar), rules::tabs_in_row(&bar)].concat());
+	breaches.extend(check_frame_rules(&mut cx, window, Width::of(px(720.))));
+	headless::picture(&mut cx, window, "top-bar-needs-you-720");
+	let (shown, folded_now) = (bar.iter().filter(|el| is_tab(&el.name)).count(), folded(&mut cx, window));
+	assert_eq!(shown + folded_now, 7, "{shown} tabs shown and {folded_now} in N more with the key grown");
+	assert!(folded_now > folded_before, "no tab folded for \"Needs you\" at 720 ({folded_before} before, {folded_now} after)");
+
+	breaches.extend(film_travel_within_the_row(&mut cx, window, wait_on_the_learner(&frame, false)).into_iter().map(|breach| format!("shrinking: {breach}")));
+	assert_eq!(teacher_key_now(&mut cx, window), (36., false), "the teacher's key did not go back to its icon");
+	assert_eq!(folded(&mut cx, window), folded_before, "the folded tabs did not come back once nothing waits");
+	assert!(breaches.is_empty(), "{}", breaches.join("\n"));
+
+	// Under Reduce Motion the key holds its words on the first frame.
+	let (mut cx, window, frame) = open(720., move |_| with_spaces(6, now), Place::Home);
+	cx.update(|cx| cx.set_reduce_motion(true));
+	settle(&mut cx, window);
+	wait_on_the_learner(&frame, true)(&mut cx);
+	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+	let (width, whole) = teacher_key_now(&mut cx, window);
+	assert!(width > 100. && whole, "under Reduce Motion the key is {width:.1} wide on the first frame");
+}
+
 #[test]
 fn the_bars_screens_pass_the_layout_gate() {
 	let now = clock::now_ms();
 	let mut breaches = Vec::new();
 	let mut gate = |cx: &mut HeadlessAppContext, window: AnyWindowHandle, width: f32, what: &str| {
-		breaches.extend(check_frame_rules(cx, window, Width::of(px(width)), false).into_iter().map(|breach| format!("{what}: {breach}")));
+		breaches.extend(check_frame_rules(cx, window, Width::of(px(width))).into_iter().map(|breach| format!("{what}: {breach}")));
 	};
 	// An open menu hangs over the page on purpose: it is checked as a pop-up, against its bar and key.
 	let mut menu_breaches = Vec::new();
@@ -397,8 +500,8 @@ fn the_bars_screens_pass_the_layout_gate() {
 	settle(&mut cx, window);
 	let bar_h = bounds_named(&mut cx, window, "reg:top-bar").map(|b| f32::from(b.size.height));
 	assert!(bar_h.is_some_and(|h| h > 90.), "the chat's bar with Find open at 800 is not two lines ({bar_h:?})");
-	// The chat's page beside its columns is narrow.
-	breaches.extend(check_frame_rules(&mut cx, window, Width::Narrow, false).into_iter().map(|breach| format!("two-line bar: {breach}")));
+	// The chat's page takes the window's whole width at 800.
+	breaches.extend(check_frame_rules(&mut cx, window, Width::of(px(800.))).into_iter().map(|breach| format!("two-line bar: {breach}")));
 	breaches.extend(menu_breaches);
 	assert!(breaches.is_empty(), "{}", breaches.join("\n"));
 

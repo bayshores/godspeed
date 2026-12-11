@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, HeadlessAppContext, Keystroke, SharedString, px, size};
 use gs_base::clock;
 use gs_base::config::Paths;
@@ -23,12 +23,11 @@ use gs_services::turns::turn_liveness::is_turn_running;
 use super::lesson_fixture::{self, CHAT_ID};
 use super::lesson_views::{QUIET, load_arrival, play_for};
 use super::reach::click_in_sight;
-use super::rules::{self, Found};
-use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, press_from_keys, settle, tab_order, views};
+use super::{HEIGHT, WIDTHS, check_frame_rules, check_sheet, frames_asked_at_rest, open_in, settle, tab_order, views};
 use crate::derive::activity::{ActivityBlob, ActivityFeedData, ActivityProcess};
 use crate::frame::Frame;
 use crate::headless;
-use crate::kit::{ctl, reg};
+use crate::kit::{ctl, reg, teacher_sheet};
 use crate::look::compose::Width;
 use crate::motion::moment::Moment;
 use crate::pages::Place;
@@ -61,7 +60,7 @@ fn check_plan_card_layout_and_toggles() {
 			});
 			play_for(&mut cx, window, QUIET);
 
-			let mut breaches = check_frame_rules(&mut cx, window, class, false);
+			let mut breaches = check_frame_rules(&mut cx, window, class);
 			breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 			assert!(breaches.is_empty(), "plan card breaches at {width} (reduce={reduce_motion}):\n{}", breaches.join("\n"));
 
@@ -71,7 +70,7 @@ fn check_plan_card_layout_and_toggles() {
 			if !reduce_motion && width == 1500. {
 				headless::picture(&mut cx, window, "lesson-plan-approval-1500");
 			}
-			let after_toggle = check_frame_rules(&mut cx, window, class, false);
+			let after_toggle = check_frame_rules(&mut cx, window, class);
 			assert!(after_toggle.is_empty(), "plan card toggled breaches at {width}:\n{}", after_toggle.join("\n"));
 
 			// Uncheck the other two -> Approve is disabled and does not clear the card.
@@ -116,7 +115,7 @@ fn check_permission_steering_and_escape() {
 			if !reduce_motion && width == 1500. {
 				headless::picture(&mut cx, window, "lesson-approval-steer-1500");
 			}
-			let breaches = check_frame_rules(&mut cx, window, class, false);
+			let breaches = check_frame_rules(&mut cx, window, class);
 			assert!(breaches.is_empty(), "approval steering breaches at {width} (reduce={reduce_motion}):\n{}", breaches.join("\n"));
 
 			// Esc closes steering box without dismissing the card.
@@ -149,7 +148,7 @@ fn check_empty_chat_composer_ready() {
 		assert!(cx.update(|cx| matches!(page.read(cx).waits, Waits::Nothing(None))), "empty record should wait for composer input");
 		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("lesson", "next")).is_none()).unwrap(), "Start button should not render");
 		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("lesson", "ideas")).is_some()).unwrap(), "Ideas should be available on an empty chat");
-		let mut breaches = check_frame_rules(&mut cx, window, class, false);
+		let mut breaches = check_frame_rules(&mut cx, window, class);
 		breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 		assert!(breaches.is_empty(), "empty chat breaches at {width}:\n{}", breaches.join("\n"));
 		cx.background_executor.advance_clock(Duration::from_secs(4));
@@ -259,7 +258,7 @@ fn check_live_send_and_approval_steering() {
 }
 
 #[test]
-pub(super) fn background_helper_and_idle_approval_pass_layout_and_peek() {
+pub(super) fn background_helper_and_idle_approval_pass_layout_and_the_teachers_sheet() {
 	let now = clock::now_ms();
 	let pdf_line: SharedString = "Looking closely at page 29 of CSE29 Problem Sets Study Guide.pdf".into();
 	for (width, class) in [(1440., Width::Wide), (1100., Width::Medium), (640., Width::Narrow)] {
@@ -267,7 +266,7 @@ pub(super) fn background_helper_and_idle_approval_pass_layout_and_peek() {
 			size(px(width), px(HEIGHT)),
 			|_| {
 				let mut snap = views::with_data(now);
-				// Clear deadlines so the running background helper is the sole item enabling Peek.
+				// Clear deadlines so the running background helper is the only thing the teacher's sheet shows.
 				snap.deadlines = Read::Ready(Default::default());
 				snap
 			},
@@ -276,7 +275,7 @@ pub(super) fn background_helper_and_idle_approval_pass_layout_and_peek() {
 		let page = load_arrival(&mut cx, &frame);
 		cx.update(|cx| frame.update(cx, |frame, cx| frame.set_activity_fixture(bg_helper_snapshot(now), Vec::new(), Vec::new(), Vec::new(), cx)));
 		check_live_turn_with_bg_helper(&mut cx, window, &page, &pdf_line, width, class);
-		check_idle_bg_helper_and_peek(&mut cx, window, &page, &pdf_line, width, class);
+		check_idle_bg_helper_and_sheet(&mut cx, window, &page, &pdf_line, width, class);
 		check_idle_bg_approval(&mut cx, window, &page, width, class);
 	}
 }
@@ -341,14 +340,14 @@ fn check_live_turn_with_bg_helper(
 	let step = cx.update_window(window, |_, window, _| window.try_find(gpui_kit::ElementId::Name("txt:lesson:step-1".into()))).unwrap().expect("active Bash step missing").bounds();
 	assert!(step.top() >= px(0.) && step.bottom() <= px(HEIGHT), "active tool step off-screen at {width}: {step:?}");
 	assert!(cx.update_window(window, |_, window, _| window.try_find(gpui_kit::ElementId::Name("txt:lesson:step-2".into())).is_none()).unwrap(), "duplicate job line repeated at {width}");
-	let live_breaches = check_frame_rules(cx, window, class, false);
+	let live_breaches = check_frame_rules(cx, window, class);
 	assert!(live_breaches.is_empty(), "live turn + background helper breaches at {width}:\n{}", live_breaches.join("\n"));
 	if (width - 1440.).abs() < 1. {
 		headless::picture(cx, window, "lesson-bg-live-dark-1440");
 	}
 }
 
-fn check_idle_bg_helper_and_peek(
+fn check_idle_bg_helper_and_sheet(
 	cx: &mut HeadlessAppContext,
 	window: AnyWindowHandle,
 	page: &Entity<crate::pages::lesson::LessonPage>,
@@ -372,24 +371,17 @@ fn check_idle_bg_helper_and_peek(
 	let bg_idle = cx.update_window(window, |_, window, _| window.try_find(reg("lesson:bg-jobs"))).unwrap().expect("background job row missing while scrolled up").bounds();
 	assert!(bg_idle.size.height > px(0.) && bg_idle.top() >= px(0.) && bg_idle.bottom() <= px(HEIGHT), "background job row must stay pinned while scrolled up at {width}: {bg_idle:?}");
 	assert!(!cx.update(|cx| page.read(cx).busy()), "background job must not mark lesson busy");
-	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("nav", "teacher-peek")).is_some()).unwrap(), "right-strip background badge/peek missing at {width}");
-	let breaches = check_frame_rules(cx, window, class, false);
+	let breaches = check_frame_rules(cx, window, class);
 	assert!(breaches.is_empty(), "background helper layout breaches at {width}:\n{}", breaches.join("\n"));
 	if (width - 1440.).abs() < 1. {
-		press_from_keys(cx, window, ctl("nav", "teacher-peek"));
+		click_in_sight(cx, window, ctl("nav", "teacher"));
 		play_for(cx, window, QUIET);
-		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("teacher-popover")).is_some()).unwrap(), "peek popover did not open for background-only state");
-		assert!(cx.update_window(window, |_, window, _| window.try_find(gpui_kit::ElementId::Name("cut:teacher-popover:bg-0".into())).is_some()).unwrap(), "peek popover missing background helper row");
-		let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
-		let part = rules::within(found, "reg:teacher-popover");
-		let peek_breaches = [rules::inside_the_window(&part, viewport), rules::not_covered(&part), rules::no_text_cut_off(&part), rules::hollow_boxes(&part)].concat();
-		assert!(peek_breaches.is_empty(), "background-only peek breaches at 1440:\n{}", peek_breaches.join("\n"));
-		headless::picture(cx, window, "lesson-bg-helper-peek-1440");
-		click_in_sight(cx, window, ctl("teacher-popover", "activity"));
-		play_for(cx, window, QUIET);
-		let act_breaches = check_frame_rules(cx, window, class, true);
-		assert!(act_breaches.is_empty(), "activity panel with PDF subject breaches at 1440:\n{}", act_breaches.join("\n"));
-		click_in_sight(cx, window, ctl("activity", "close"));
+		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("sheet:teacher")).is_some()).unwrap(), "the teacher's sheet did not open while only a background job runs");
+		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("teacher", "blob-job_pdf_1")).is_some()).unwrap(), "the teacher's sheet has no row for the background job");
+		let sheet_breaches = check_sheet(cx, window, teacher_sheet::SHEET);
+		assert!(sheet_breaches.is_empty(), "the teacher's sheet with a background job breaches at 1440:\n{}", sheet_breaches.join("\n"));
+		headless::picture(cx, window, "lesson-bg-helper-sheet-1440");
+		cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
 		play_for(cx, window, QUIET);
 	}
 	click_in_sight(cx, window, ctl("lesson", "stop-job-job_pdf_1"));
@@ -414,7 +406,7 @@ fn check_idle_bg_approval(
 	assert!(cx.update(|cx| page.read(cx).has_approval()), "idle background approval missing");
 	assert!(!cx.update(|cx| page.read(cx).busy()), "idle background approval must not mark main turn busy");
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("lesson:allow")).is_some()).unwrap(), "idle background approval card not rendered at {width}");
-	let appr_breaches = check_frame_rules(cx, window, class, false);
+	let appr_breaches = check_frame_rules(cx, window, class);
 	assert!(appr_breaches.is_empty(), "idle background approval breaches at {width}:\n{}", appr_breaches.join("\n"));
 	click_in_sight(cx, window, ctl("lesson", "allow"));
 	play_for(cx, window, QUIET);

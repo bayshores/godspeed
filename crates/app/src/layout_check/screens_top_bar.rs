@@ -149,10 +149,7 @@ fn assert_bar_invariant_across_zoom(cx: &mut HeadlessAppContext, window: AnyWind
 	assert!(base_boxes.len() > 4, "{label}: expected multiple elements in reg:top-bar");
 	let base_pic = headless::picture(cx, window, &format!("{label}-100"));
 	let two_lines = f32::from(bar_bounds.size.height) > 70.;
-	let expected_h = |factor: f32| -> f32 {
-		let row = (48. * factor.clamp(1.0, 1.25)).round().min(56.);
-		if two_lines { row * 2. } else { row }
-	};
+	let row_h = |factor: f32| -> f32 { (48. * factor.clamp(1.0, 1.25)).round().min(56.) };
 
 	// Step along TEXT_SIZES = [0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0] without ZoomReset so
 	// an active page magnifier stays visible in the bar during the check.
@@ -173,12 +170,11 @@ fn assert_bar_invariant_across_zoom(cx: &mut HeadlessAppContext, window: AnyWind
 		);
 
 		let (got_bar, got_boxes) = bar_boxes(cx, window);
-		let want_h = expected_h(factor);
-		assert!(
-			(f32::from(got_bar.size.height) - want_h).abs() <= 0.5,
-			"{label} at {tag}%: bar height was {:?}, expected {want_h}",
-			got_bar.size.height
-		);
+		// Larger tiles may need the second line, and a bar on two lines keeps it as they grow.
+		let (row, got_h) = (row_h(factor), f32::from(got_bar.size.height));
+		let lines = if (got_h - row).abs() <= 0.5 { 1 } else if (got_h - 2. * row).abs() <= 0.5 { 2 } else { 0 };
+		assert!(lines > 0, "{label} at {tag}%: bar height was {got_h}, neither {row} nor {}", 2. * row);
+		assert!(!(two_lines && factor > 1. && lines == 1), "{label} at {tag}%: back on one line as its tiles grew");
 		assert!(got_boxes.contains_key("ctl:head:zoom"), "{label} at {tag}%: text-size zoom must show zoom chip in top bar");
 		if factor < 1.0 {
 			for (name, a) in &base_boxes {
@@ -314,7 +310,8 @@ fn top_bar_stays_at_one_scale_across_zoom_steps() {
 #[test]
 fn space_tab_more_and_zoom_chip_work_from_the_top_bar() {
 	let now = clock::now_ms();
-	for (width, expected_h, pic) in [(1440., 48., "shell-top-bar-1440"), (900., 48., "shell-top-bar-900"), (640., 48., "shell-top-bar-640")] {
+	// Below 720 points a space's page puts its words on a line of their own.
+	for (width, expected_h, pic) in [(1440., 48., "shell-top-bar-1440"), (900., 48., "shell-top-bar-900"), (640., 96., "shell-top-bar-640")] {
 		let (mut cx, window, _) = open(width, move |_| two_full(now), Place::Space { id: FULL.into(), page: SpacePage::Progress });
 		settle(&mut cx, window);
 		let (bar_bounds, _) = bar_boxes(&mut cx, window);
@@ -359,6 +356,10 @@ fn space_tab_more_and_zoom_chip_work_from_the_top_bar() {
 fn folded_tab_part(name: &str, shown: &BoxMap) -> bool {
 	if name.contains(":more-spaces") {
 		return true;
+	}
+	// A tab's right-click anchor folds with the tab.
+	if let Some(id) = name.strip_prefix("reg:pop-key:space-more:") {
+		return !shown.contains_key(&format!("ctl:nav:space-{id}"));
 	}
 	let Some(thing) = ["ctl:nav:", "txt:nav:", "cut:nav:"].iter().find_map(|prefix| name.strip_prefix(prefix)) else { return false };
 	let tag_of = ["work-", "days-"].iter().find_map(|tag| thing.strip_prefix(tag));

@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use gs_base::clock;
 use gs_base::events::{EventKind, Events};
 use gs_engine::turn::abort::Abort;
-use gs_json::{Json, json};
+use gs_json::json;
 use parking_lot::Mutex;
 
 /// The pipeline phases, in order: "waiting" is queued behind another job's extract and merge,
@@ -61,8 +61,6 @@ pub struct RunningExtraction {
 	pub label: Option<String>,
 	pub phase: ExtractionPhase,
 	pub started_at: i64,
-	/// The extractor's live usage, `{ model, steps }`, once a step has finished.
-	pub extractor_usage: Option<Json>,
 	/// One per run, shared across phases: aborting cancels the model call in flight.
 	pub abort: Abort,
 }
@@ -136,7 +134,7 @@ impl ExtractionRuns {
 			None => {
 				let started_at = inner.next_started_at();
 				let chat_id = key.split('#').next().unwrap_or(key).to_owned();
-				let run = RunningExtraction { chat_id, part, kind, label: label.map(str::to_owned), phase, started_at, extractor_usage: None, abort: Abort::new() };
+				let run = RunningExtraction { chat_id, part, kind, label: label.map(str::to_owned), phase, started_at, abort: Abort::new() };
 				inner.running.push((key.to_owned(), run));
 			}
 		}
@@ -150,16 +148,6 @@ impl ExtractionRuns {
 		events.emit(EventKind::ActivityChanged, json!({}));
 	}
 
-	/// Adds one extractor step's usage to the running job.
-	pub fn record_step(&self, key: &str, usage: Json, model: &str) {
-		let mut inner = self.inner.lock();
-		let Some((_, run)) = inner.running.iter_mut().find(|(k, _)| k == key) else { return };
-		let stage = run.extractor_usage.get_or_insert_with(|| json!({ "model": model, "steps": [] }));
-		if let Some(steps) = stage.get_mut("steps").and_then(Json::as_arr_mut) {
-			steps.push(usage);
-		}
-	}
-
 	/// A background graph job that is not an extraction (the topic grouper) joins the registry so
 	/// the dock shows it and its abort works. A second start returns the running one's abort.
 	pub fn start_background_graph_run(&self, events: &Events, key: &str, label: &str) -> Abort {
@@ -169,7 +157,7 @@ impl ExtractionRuns {
 		}
 		let started_at = inner.next_started_at();
 		let abort = Abort::new();
-		let run = RunningExtraction { chat_id: key.to_owned(), part: None, kind: RunKind::Topics, label: Some(label.to_owned()), phase: ExtractionPhase::Grouping, started_at, extractor_usage: None, abort: abort.clone() };
+		let run = RunningExtraction { chat_id: key.to_owned(), part: None, kind: RunKind::Topics, label: Some(label.to_owned()), phase: ExtractionPhase::Grouping, started_at, abort: abort.clone() };
 		inner.running.push((key.to_owned(), run));
 		drop(inner);
 		events.emit(EventKind::ActivityChanged, json!({}));
@@ -211,8 +199,6 @@ mod tests {
 		let now = runs.get("src_1#2").unwrap();
 		assert_eq!((now.chat_id.as_str(), now.part, now.label.as_deref(), now.phase), ("src_1", Some((2, 3)), Some("a.md"), ExtractionPhase::Merging));
 		assert_eq!(now.started_at, first.started_at);
-		runs.record_step("src_1#2", json!({ "inputTokens": 1 }), "agent:outside-agent");
-		assert_eq!(runs.get("src_1#2").unwrap().extractor_usage.unwrap()["steps"].as_arr().unwrap().len(), 1);
 		assert!(runs.abort_extraction("src_1"));
 		assert!(now.abort.is_aborted());
 		runs.finish(&events, "src_1#2");

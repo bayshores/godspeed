@@ -169,8 +169,8 @@ pub(crate) struct LessonPage {
 	/// Set when a fresh check arrives live so short windows scroll its prompt into view at the top.
 	pub(crate) pending_check_scroll: Cell<bool>,
 	/// True when the lesson is currently drawn inside the wide (`>= 960 pt`) workspace shell
-	/// rather than the standalone narrow lesson sheet (which also activates when Activity shrinks
-	/// the page room below `960 pt`).
+	/// rather than the standalone narrow lesson sheet (which also shows when a side pane leaves the
+	/// page less than `960 pt`).
 	pub(crate) in_wide_workspace: Cell<bool>,
 	pub(crate) find: Option<Find>,
 	pub(super) reveal: Reveal,
@@ -395,6 +395,10 @@ impl LessonPage {
 		self._load = Task::ready(());
 		self._extras = Task::ready(());
 		self._work = Task::ready(());
+		// With its listener gone the work would go stale, so the teacher's key stops reading it.
+		if let Some(frame) = self.frame.upgrade() {
+			cx.defer(move |cx| frame.update(cx, |frame, cx| frame.lesson_work(None, Vec::new(), cx)));
+		}
 		self._stream = Task::ready(());
 		self._stream_flush = Task::ready(());
 		self.stream_buffered = None;
@@ -406,7 +410,6 @@ impl LessonPage {
 		self.hovered_citation = None;
 		self.enlarged = None;
 		self.panels.cancel_doc_loads();
-		self.tell_frame_work(cx);
 		outgoing
 	}
 
@@ -616,7 +619,6 @@ pub(crate) struct LessonModel {
 	pub(crate) page: Entity<LessonPage>,
 	pub(crate) teacher: SharedString,
 	pub(crate) space: Option<crate::pages::home::SpaceRef>,
-	pub(crate) activity_open: bool,
 	pub(crate) dock_width: Option<f32>,
 	pub(crate) agent_models: AgentModels,
 }

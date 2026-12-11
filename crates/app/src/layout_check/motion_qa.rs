@@ -122,7 +122,7 @@ fn page_travel_and_tab_slide_wake_progress_and_rest() {
 	draw_now(&mut cx, window);
 	let woke = film_steps(&mut cx, window, None, [144, 144, 192], "filmstrip-page-travel");
 	assert!(woke >= 6, "420 ms page travel must wake frames on its own (got {woke})");
-	// Allow the 420 ms page travel, staggered Progress meters, and 1200 ms strip due-soon flash to finish.
+	// Allow the 420 ms page travel and the staggered Progress meters to finish.
 	step_requested(&mut cx, window, 800);
 	check_basic_rules(&mut cx, window, "page travel settled");
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "page travel must rest at 0 frames");
@@ -344,10 +344,11 @@ fn stepped_list_and_error_line_wake_rise_fade_and_rest() {
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0);
 }
 
-/// 5. Hanging menu + Teacher Peek: enter/exit wake cleanly, exiting menu blocks clicks (`inert`),
-///    reduced-motion hanging close keeps height while fading, and Peek never squishes mid-slide.
+/// 5. Hanging menu and the teacher's sheet: enter/exit wake cleanly, exiting menu blocks clicks
+///    (`inert`), reduced-motion hanging close keeps height while fading, and the teacher's sheet
+///    never squishes while it drops.
 #[test]
-fn popup_menu_and_peek_enter_exit_inert_and_no_squish() {
+fn popup_menu_and_teachers_sheet_enter_exit_inert_and_no_squish() {
 	let (mut cx, window, frame) = open_in(size(px(1100.), px(640.)), |_| views::with_data(clock::now_ms()), Place::Home);
 	settle(&mut cx, window);
 	cx.update_window(window, |_, w, cx| w.click(ctl("nav", "app"), cx)).unwrap();
@@ -379,16 +380,20 @@ fn popup_menu_and_peek_enter_exit_inert_and_no_squish() {
 
 	let (mut cx, window, _) = open_in(size(px(1200.), px(720.)), |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
-	if cx.update_window(window, |_, w, _| w.try_find(ctl("nav", "teacher-peek")).is_some()).unwrap() {
-		super::tab_to(&mut cx, window, &ctl("nav", "teacher-peek"));
-		cx.update_window(window, |_, w, cx| w.press("enter", cx)).unwrap();
-		draw_now(&mut cx, window);
-		step_requested(&mut cx, window, 64);
-		let mid_w = cx.update_window(window, |_, w, _| f32::from(w.find(reg("teacher-popover")).bounds().size.width)).unwrap();
-		assert!((mid_w - 300.).abs() < 2., "Peek sheet body must stay 300 px wide mid-slide (got {mid_w})");
-		step_requested(&mut cx, window, 260);
-		assert_eq!(frames_asked_at_rest(&mut cx, window), 0);
-	}
+	super::tab_to(&mut cx, window, &ctl("nav", "teacher"));
+	cx.update_window(window, |_, w, cx| w.press("enter", cx)).unwrap();
+	draw_now(&mut cx, window);
+	step_requested(&mut cx, window, 64);
+	// The card drawn is the sheet's clip; what it holds keeps its place and size, so it is cut, never squeezed.
+	let drawn = |cx: &mut HeadlessAppContext| {
+		cx.update_window(window, |_, w, _| ["txt:teacher:head", "txt:teacher:follow-name"].map(|words| w.find(ElementId::Name(words.into())).bounds()).into_iter().chain([w.find(reg("sheet:teacher")).bounds()]).collect::<Vec<_>>()).unwrap()
+	};
+	let mid = drawn(&mut cx);
+	step_requested(&mut cx, window, 260);
+	let rest = drawn(&mut cx);
+	assert!(mid[2].size.height < rest[2].size.height - px(1.), "the teacher's sheet is {:?} tall mid-way, not on its way to {:?}", mid[2].size.height, rest[2].size.height);
+	assert_eq!(mid[..2], rest[..2], "the teacher's sheet squeezes what it holds while it drops");
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0);
 }
 
 /// 6. Graph slip: enter travel, Topic -> Fact height glide on swap, inert clicks on exit, 0 frames at rest.

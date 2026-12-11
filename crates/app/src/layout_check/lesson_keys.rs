@@ -642,7 +642,7 @@ fn end_plan_ends_active_plan_cleanly_and_disables_while_busy() {
 	settle(&mut lesson.cx, lesson.window);
 	assert!(lesson.read(|p| !p.plan_running && p.plan_steps.is_empty() && !p.has_checkpoint()), "End plan did not clear plan state and checkpoints");
 	assert_eq!(lesson.cx.update(|cx| lesson.frame.read(cx).view_state().right_tab(SPACE)), RightTab::Deadlines, "End plan did not fall back to Deadlines");
-	let breaches = check_frame_rules(&mut lesson.cx, lesson.window, Width::Wide, false);
+	let breaches = check_frame_rules(&mut lesson.cx, lesson.window, Width::Wide);
 	assert!(breaches.is_empty(), "after End plan breaches at 1440:\n{}", breaches.join("\n"));
 	assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "after End plan asked frames at rest");
 
@@ -658,7 +658,7 @@ fn end_plan_ends_active_plan_cleanly_and_disables_while_busy() {
 	narrow.press("end-plan");
 	settle(&mut narrow.cx, narrow.window);
 	assert!(!narrow.shows(reg("lesson:narrow-plan-bar")), "narrow End plan did not clear the plan bar");
-	let narrow_breaches = check_frame_rules(&mut narrow.cx, narrow.window, Width::Narrow, false);
+	let narrow_breaches = check_frame_rules(&mut narrow.cx, narrow.window, Width::Narrow);
 	assert!(narrow_breaches.is_empty(), "after narrow End plan breaches at 720:\n{}", narrow_breaches.join("\n"));
 }
 
@@ -744,7 +744,7 @@ fn unfolded_eight_step_branching_plan_aligns_scrolls_and_renders_cleanly() {
 		} else {
 			assert!(lesson.shows(reg("lesson:narrow-plan-bar")), "8-step plan missing narrow plan bar at {width}");
 		}
-		let breaches = check_frame_rules(&mut lesson.cx, lesson.window, class, false);
+		let breaches = check_frame_rules(&mut lesson.cx, lesson.window, class);
 		assert!(breaches.is_empty(), "8-step plan at {width} failed layout rules:\n{}", breaches.join("\n"));
 		assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "8-step plan at {width} asked for frames at rest");
 		headless::picture(&mut lesson.cx, lesson.window, &format!("plan-strip-8step-{}", width as u32));
@@ -772,7 +772,7 @@ fn check_lesson_model_at_width(width: f32, class: Width) {
 	});
 	lesson.play(300);
 	settle(&mut lesson.cx, lesson.window);
-	let rest_breaches = check_frame_rules(&mut lesson.cx, lesson.window, class, false);
+	let rest_breaches = check_frame_rules(&mut lesson.cx, lesson.window, class);
 	assert!(rest_breaches.is_empty(), "lesson model at rest in {width}:\n{}", rest_breaches.join("\n"));
 	assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "lesson model at rest in {width} asked for frames");
 	headless::picture(&mut lesson.cx, lesson.window, &format!("lesson-model-rest-{}", width as u32));
@@ -796,7 +796,7 @@ fn check_lesson_model_at_width(width: f32, class: Width) {
 	lesson.press("next");
 	lesson.play(100);
 	assert!(lesson.shows(ctl("lesson", "stop")) && lesson.shows(ctl("lesson", "model")), "Stop and model key must show while busy at {width}");
-	let busy_breaches = check_frame_rules(&mut lesson.cx, lesson.window, class, false);
+	let busy_breaches = check_frame_rules(&mut lesson.cx, lesson.window, class);
 	assert!(busy_breaches.is_empty(), "lesson busy with model key in {width}:\n{}", busy_breaches.join("\n"));
 	lesson.press("stop");
 }
@@ -851,7 +851,7 @@ fn open_book_your_turn_and_done_for_today_and_short_windows_fit_with_model_key()
 		let mut lesson = Opened::at(width);
 		settle(&mut lesson.cx, lesson.window);
 		assert!(lesson.shows(ctl("lesson", "model")), "Your Turn idle must show model key at {width}");
-		let idle = check_frame_rules(&mut lesson.cx, lesson.window, class, false);
+		let idle = check_frame_rules(&mut lesson.cx, lesson.window, class);
 		assert!(idle.is_empty(), "Your Turn idle breaches at {width}:\n{}", idle.join("\n"));
 		assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "Your Turn idle asked for frames at {width}");
 		headless::picture(&mut lesson.cx, lesson.window, &format!("lesson-your-turn-idle-{}", width as u32));
@@ -859,7 +859,7 @@ fn open_book_your_turn_and_done_for_today_and_short_windows_fit_with_model_key()
 		lesson.stuck("lesson-hint");
 		lesson.play(100);
 		assert!(lesson.shows(ctl("lesson", "stop")) && lesson.shows(ctl("lesson", "model")), "Busy foot composer shows Stop and model key cleanly at {width}");
-		let busy = check_frame_rules(&mut lesson.cx, lesson.window, class, false);
+		let busy = check_frame_rules(&mut lesson.cx, lesson.window, class);
 		assert!(busy.is_empty(), "Your Turn busy breaches at {width}:\n{}", busy.join("\n"));
 		headless::picture(&mut lesson.cx, lesson.window, &format!("lesson-your-turn-busy-{}", width as u32));
 		lesson.press("stop");
@@ -871,12 +871,17 @@ fn open_book_your_turn_and_done_for_today_and_short_windows_fit_with_model_key()
 		lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.set_fixture_waits(Waits::Nothing(Some(NextKey::DoneForToday)), cx)));
 		lesson.play(300);
 		settle(&mut lesson.cx, lesson.window);
+		headless::picture(&mut lesson.cx, lesson.window, &format!("lesson-done-{}", width as u32));
 		assert!(lesson.shows(ctl("lesson", "model")), "DoneForToday must show model key at {width}");
-		assert!(!lesson.shows(ElementId::Name("txt:lesson:next-line".into())), "narrow DoneForToday must not stack next_line at {width}");
-		let breaches = check_frame_rules(&mut lesson.cx, lesson.window, Width::Narrow, false);
+		// The line shows only where it fits beside the keys, never on a line of its own.
+		let line = ElementId::Name("txt:lesson:next-line".into());
+		if lesson.shows(line.clone()) {
+			let (line, key) = (lesson.bounds(line), lesson.bounds(ctl("lesson", "model")));
+			assert!(line.center().y > key.top() && line.center().y < key.bottom(), "narrow DoneForToday stacks next_line at {width}: {line:?}, model key {key:?}");
+		}
+		let breaches = check_frame_rules(&mut lesson.cx, lesson.window, Width::Narrow);
 		assert!(breaches.is_empty(), "DoneForToday breaches at {width}:\n{}", breaches.join("\n"));
 		assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "DoneForToday asked for frames at {width}");
-		headless::picture(&mut lesson.cx, lesson.window, &format!("lesson-done-{}", width as u32));
 	}
 
 	// 3. Short narrow 640x560 falls back cleanly to 2-row writing well so placeholder stays readable.
@@ -886,7 +891,7 @@ fn open_book_your_turn_and_done_for_today_and_short_windows_fit_with_model_key()
 	cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_waits(Waits::Asking(Box::new(question)), cx)));
 	play_for(&mut cx, window, 400);
 	settle(&mut cx, window);
-	let breaches = check_frame_rules(&mut cx, window, Width::Narrow, false);
+	let breaches = check_frame_rules(&mut cx, window, Width::Narrow);
 	assert!(breaches.is_empty(), "640x560 written question breaches:\n{}", breaches.join("\n"));
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "640x560 written question asked for frames");
 	headless::picture(&mut cx, window, "lesson-short-written-640x560");

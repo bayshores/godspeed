@@ -13,6 +13,8 @@ use gs_json::{Json, Obj};
 
 const FILE_NAME: &str = "view-state.json";
 const VERSION: i64 = 1;
+/// Panes the app no longer draws: a width saved for one is dropped on read.
+const GONE_PANES: [&str; 1] = ["activity"];
 
 /// The app's text-size stops.
 pub(crate) const TEXT_SIZES: [f32; 8] = [0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
@@ -223,7 +225,8 @@ impl ViewState {
 			text_size: obj.get("text_size").and_then(as_finite_f32).map_or(DEFAULT_TEXT_SIZE, snap_text_size),
 			..Default::default()
 		};
-		for (key, width) in obj.get("panes").and_then(Json::as_obj).into_iter().flatten() {
+		let panes = obj.get("panes").and_then(Json::as_obj).into_iter().flatten().filter(|(key, _)| !GONE_PANES.contains(&key.as_str()));
+		for (key, width) in panes {
 			if let Some(width) = as_finite_f32(width).filter(|w| *w > 0.) {
 				state.panes.insert(key.clone(), width);
 			}
@@ -617,7 +620,7 @@ mod tests {
 		assert_eq!(store.state().text_size, 1.0);
 
 		store.state.window = Some(SavedWindow { mode: WindowMode::Maximized, x: 40., y: 60., width: 1440., height: 900. });
-		store.state.set_pane_width("activity", 380.);
+		store.state.set_pane_width("lesson-dock", 380.);
 		store.state.set_draft(
 			"chat_active",
 			LessonDraft {
@@ -644,8 +647,8 @@ mod tests {
 		let reloaded = ViewStateStore::load(path);
 		let got = reloaded.state();
 		assert_eq!(got.window, Some(SavedWindow { mode: WindowMode::Maximized, x: 40., y: 60., width: 1440., height: 900. }));
-		assert_eq!(got.pane_width("activity", 260., 560.), Some(380.));
-		assert_eq!(got.pane_width("activity", 260., 340.), Some(340.), "pane width clamps to caller bounds");
+		assert_eq!(got.pane_width("lesson-dock", 260., 560.), Some(380.));
+		assert_eq!(got.pane_width("lesson-dock", 260., 340.), Some(340.), "pane width clamps to caller bounds");
 		assert!(!got.follow);
 		assert_eq!(got.text_size, 1.25);
 		assert_eq!(kept_names(got, &tree_open_key("spc_prob")), ["notes", "week 2"], "kept names come back sorted");
@@ -713,6 +716,15 @@ mod tests {
 		assert!(reloaded.state().right_open(home_key));
 		assert!(!reloaded.state().right_open(space_key));
 		assert!(reloaded.state().left_open(space_key));
+	}
+
+	#[test]
+	fn a_width_saved_for_a_pane_the_app_no_longer_draws_is_dropped_on_read() {
+		let dir = TempDir::new("gone-pane");
+		let path = ViewStateStore::path_in(&dir.0);
+		fsx::write_text_atomic(&path, r#"{ "version": 1, "panes": { "activity": 320, "file-tree": 280 } }"#).unwrap();
+		let store = ViewStateStore::load(path);
+		assert_eq!(store.state().panes, BTreeMap::from([("file-tree".to_owned(), 280.)]));
 	}
 
 	#[test]

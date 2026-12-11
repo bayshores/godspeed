@@ -16,12 +16,16 @@ use super::lesson_views::{QUIET, load_arrival, play_for};
 use super::progress_views::{FULL, progress_full};
 use super::reach::click_in_sight;
 use super::rules::{self, Found};
-use super::{frames_asked_at_rest, open, press_from_keys, settle, views};
+use super::screens_one_window::{SPAN, one_window_snapshot};
+use super::screens_bar_lines::narrows_to_two_lines_at;
+use super::screens_tab_row::{resize, resize_now};
+use super::{check_sheet, frames_asked_at_rest, open, press_from_keys, settle, views};
+use crate::derive::bar_lines::DEAD_BAND;
 use crate::derive::lesson::Verdict;
 use crate::headless;
 use crate::kit::placeholder::{block, part};
 use crate::kit::words::{Role, Words};
-use crate::kit::{ctl, reg};
+use crate::kit::{ctl, reg, teacher_sheet};
 use crate::look::ActiveLook as _;
 use crate::look::moves::Moves;
 use crate::pages::lesson::Waits;
@@ -29,7 +33,7 @@ use crate::pages::lesson_next::NextKey;
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
 
-fn draw(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+pub(super) fn draw(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
 }
 
@@ -74,7 +78,7 @@ fn check_overlay(cx: &mut HeadlessAppContext, window: AnyWindowHandle, region: O
 
 /// Draws start (0 ms), middle (`half_ms`) and end (`end_ms`), checking `check` at each stage and
 /// verifying zero frames asked at rest.
-fn check_stages(cx: &mut HeadlessAppContext, window: AnyWindowHandle, half_ms: u64, end_ms: u64, name: &str, check: impl Fn(&mut HeadlessAppContext, AnyWindowHandle, &str)) {
+pub(super) fn check_stages(cx: &mut HeadlessAppContext, window: AnyWindowHandle, half_ms: u64, end_ms: u64, name: &str, check: impl Fn(&mut HeadlessAppContext, AnyWindowHandle, &str)) {
 	draw(cx, window);
 	check(cx, window, &format!("{name} (start)"));
 	step_draw(cx, window, half_ms);
@@ -90,14 +94,15 @@ fn check_stages(cx: &mut HeadlessAppContext, window: AnyWindowHandle, half_ms: u
 /// does not compile until a test in this file exercises its start, middle and end.
 fn every_move_kind_in_moves_is_named(moves: &Moves) -> usize {
 	let Moves {
-		hover, press, page, next, placeholder, fill, activity, meter, done, glide, focus, arrive,
-		rise, turn, lesson, pop, dialog, column_close, tint,
+		hover, press, page, next, placeholder, fill, column_open, meter, done, glide, focus, arrive,
+		rise, turn, lesson, pop, dialog, column_close, tint, bar_lines,
 	} = moves;
 	[
 		hover.enter.length, hover.leave.length, press.down.length, page.enter.length, next.enter.length,
-		placeholder.reveal.length, fill.length, activity.width.length,
+		placeholder.reveal.length, fill.length, column_open.length,
 		meter.first.length, done.check.length, glide.length, focus.length, arrive.length, rise.enter.length,
 		turn.length, lesson.wait.length, pop.enter.length, dialog.enter.length, column_close.length, tint.length,
+		bar_lines.length,
 	]
 	.len()
 }
@@ -106,7 +111,7 @@ fn every_move_kind_in_moves_is_named(moves: &Moves) -> usize {
 #[test]
 fn hover_press_and_focus_break_no_rule_and_rest_quietly() {
 	let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Home);
-	assert_eq!(cx.update(|cx| every_move_kind_in_moves_is_named(&cx.look().moves)), 20);
+	assert_eq!(cx.update(|cx| every_move_kind_in_moves_is_named(&cx.look().moves)), 21);
 	settle(&mut cx, window);
 	let center = cx.update_window(window, |_, window, _| window.find(ctl("nav", "home")).bounds().center()).unwrap();
 	cx.update_window(window, |_, window, cx| window.pointer_move(center, None, cx)).unwrap();
@@ -154,9 +159,9 @@ fn the_tint_glides_between_spaces_and_fades_under_reduced_motion() {
 	}
 }
 
-/// Covers `page`, `fill`, `slide`, `activity` and `arrive`.
+/// Covers `page`, `fill`, `slide`, the teacher's sheet dropping from its key, and `arrive`.
 #[test]
-fn frame_page_fill_slide_activity_and_arrive_break_no_rule_and_rest_quietly() {
+fn frame_page_fill_slide_teachers_sheet_and_arrive_break_no_rule_and_rest_quietly() {
 	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
 	settle(&mut cx, window);
 	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Space { id: "spc_span".into(), page: SpacePage::Progress }, cx)));
@@ -170,16 +175,30 @@ fn frame_page_fill_slide_activity_and_arrive_break_no_rule_and_rest_quietly() {
 	check_stages(&mut cx, window, 210, 500, "page and fill", check_travel);
 	click(&mut cx, window, ctl("head", "space-graph"));
 	check_stages(&mut cx, window, 210, 500, "tab fill", check_travel);
+	// The sheet floats over the page on purpose: while it drops it stays in the window and hangs
+	// from the bar, and once down what it holds passes every rule.
+	let check_drop = |cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str| {
+		let breaches = if label.ends_with("(end)") {
+			check_sheet(cx, window, teacher_sheet::SHEET)
+		} else {
+			let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
+			[rules::inside_the_window(&found, viewport), rules::hanging(&found, viewport)].concat()
+		};
+		assert!(breaches.is_empty(), "{label}:\n{}", breaches.join("\n"));
+	};
 	click(&mut cx, window, ctl("nav", "teacher"));
-	check_stages(&mut cx, window, 120, 400, "activity beside", check_drawn);
+	check_stages(&mut cx, window, 120, 400, "the teacher's sheet drops", check_drop);
 	let (mut cx, window, _frame) = open(720., |_| views::with_data(clock::now_ms()), Place::Home);
 	settle(&mut cx, window);
 	click(&mut cx, window, ctl("nav", "teacher"));
-	check_stages(&mut cx, window, 140, 400, "activity takes page", check_drawn);
+	check_stages(&mut cx, window, 140, 400, "the teacher's sheet drops at 720", check_drop);
 	let (mut cx, window, _frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
 	click(&mut cx, window, ctl("gap-notice", "update"));
-	check_stages(&mut cx, window, 60, 3500, "activity arrive", check_drawn);
+	// The key opens the teacher's sheet over the page to watch its rows arrive.
+	check_stages(&mut cx, window, 60, 3500, "the watched rows arrive", check_drop);
+	let arrived = cx.update_window(window, |_, window, _| ["txt:teacher:row-0", "txt:teacher:row-1"].map(|row| window.try_find(ElementId::Name(row.into())).is_some())).unwrap();
+	assert_eq!(arrived, [true, true], "the sheet does not list what was asked and the teacher's step");
 }
 
 /// Covers Home strength-ramp `meter`, the space page's Chats and files sheet (`Files ⌘B`) and its
@@ -208,7 +227,7 @@ fn progress_meter_done_glide_and_turn_break_no_rule_and_rest_quietly() {
 	check_stages(&mut cx, window, 110, 350, "sheet rise", check_sheet_moving);
 	click(&mut cx, window, ctl("head", "file-tree"));
 	check_stages(&mut cx, window, 110, 350, "sheet leave", check_sheet_moving);
-	click(&mut cx, window, ctl("head", "find"));
+	press_key(&mut cx, window, "cmd-f");
 	cx.update_window(window, |_, window, cx| window.input("Bayes", cx)).unwrap();
 	check_stages(&mut cx, window, 80, 350, "chats filter type", check_drawn);
 	click(&mut cx, window, ctl("progress", "chat-filter-clear"));
@@ -330,6 +349,21 @@ fn lesson_moves_break_no_rule_and_rest_quietly() {
 	});
 }
 
+/// Covers `bar_lines`: the top bar moves from its one line to its two as the window narrows a point
+/// past where one line holds a space page that offers "Add a folder".
+#[test]
+fn the_bars_move_to_two_lines_breaks_no_rule_and_rests_quietly() {
+	let now = clock::now_ms();
+	let (mut cx, window, _) = open(1000., move |_| one_window_snapshot(now, 0, false, false), Place::Space { id: SPAN.into(), page: SpacePage::Progress });
+	settle(&mut cx, window);
+	let at = narrows_to_two_lines_at(&mut cx, window);
+	resize(&mut cx, window, at + 1. + DEAD_BAND);
+	resize(&mut cx, window, at + 1.);
+	resize_now(&mut cx, window, at);
+	let half = cx.update(|cx| cx.look().moves.bar_lines.length.as_millis() as u64);
+	check_stages(&mut cx, window, half, 2 * half, "bar lines", check_drawn);
+}
+
 /// Covers `pop` (app menu enter, travel and leave) and `dialog` (shortcuts card enter and leave).
 #[test]
 fn pop_and_dialog_moves_break_no_rule_and_rest_quietly() {
@@ -447,7 +481,7 @@ fn placeholder_reveal_breaks_no_rule_and_rests_quietly() {
 }
 
 /// Covers Wave P2 chrome geometry: exact top bar, left-docked
-/// Quick File Tree drawer, hanging bar-dark dialogs/menus, and Space Progress + right strip Peek.
+/// Quick File Tree drawer, hanging bar-dark dialogs/menus, and Space Progress with the teacher's sheet.
 #[test]
 fn wave_p2_chrome_layouts_and_hanging_popups() {
 	let pictures = std::env::var_os(super::GS_LAYOUT_PICTURES).is_some();
@@ -491,20 +525,18 @@ fn wave_p2_chrome_layouts_and_hanging_popups() {
 		}
 	}
 
-	// 3. Space Progress with its sliding lit tab, the right strip nook and the Peek sheet.
+	// 3. Space Progress with its sliding lit tab, and the teacher's sheet under its key.
 	{
 		let (mut cx, window, _) = open(1500., |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
 		settle(&mut cx, window);
-		check_drawn(&mut cx, window, "p2-space-progress-strip-1500");
+		check_drawn(&mut cx, window, "p2-space-progress-1500");
 		if pictures {
-			headless::picture(&mut cx, window, "p2-space-progress-strip-1500");
+			headless::picture(&mut cx, window, "p2-space-progress-1500");
 		}
-		if cx.update_window(window, |_, window, _| window.try_find(ctl("nav", "teacher-peek")).is_some()).unwrap() {
-			press_from_keys(&mut cx, window, ctl("nav", "teacher-peek"));
-			check_overlay(&mut cx, window, Some("reg:teacher-popover"), "p2-space-progress-peek-1500");
-			if pictures {
-				headless::picture(&mut cx, window, "p2-space-progress-peek-1500");
-			}
+		press_from_keys(&mut cx, window, ctl("nav", "teacher"));
+		check_overlay(&mut cx, window, Some("reg:sheet:teacher"), "p2-space-progress-teacher-1500");
+		if pictures {
+			headless::picture(&mut cx, window, "p2-space-progress-teacher-1500");
 		}
 	}
 

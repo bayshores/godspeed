@@ -9,10 +9,6 @@ use super::controls::{CardLook, ChoiceLook, DropLook, FieldLook, FoldLook, MenuL
 use super::glass::GlassLooks;
 use super::ground::{self, Ground};
 
-/// Viewport width below which crowded pages wrap the top bar onto two lines (pages with compact
-/// actions stay on one `48..=56 px` line across all window widths).
-pub(crate) const BAR_TWO_LINE_AT: f32 = 860.;
-
 /// Width of the top bar's inline `⋮` actions trigger inside a lit tab (`space-more`, `lesson_more`).
 pub(crate) const BAR_MORE_W: f32 = 28.;
 
@@ -99,8 +95,7 @@ impl Tokens {
 	}
 }
 
-/// Colors for surfaces made of the dark top bar (top bar, teacher strip, pop-ups,
-/// follow slip).
+/// Colors for surfaces made of the dark top bar (top bar, pop-ups, follow slip).
 #[derive(Clone, Copy)]
 pub(crate) struct BarTones {
 	pub(crate) fill: Hsla,
@@ -138,7 +133,7 @@ pub(crate) struct DialogLook {
 }
 
 pub(crate) struct Surfaces {
-	/// The top bar and right strip fill (`--lh-bar`).
+	/// The top bar fill (`--lh-bar`).
 	pub(crate) bar: Hsla,
 	/// Where the page sits (`--background`).
 	pub(crate) page: Hsla,
@@ -279,12 +274,8 @@ pub(crate) struct Sizes {
 	/// Top bar height at wide (`>= 860`, `48..=56 px`) and narrow (`< 860`, two lines).
 	pub(crate) bar_h: Pixels,
 	pub(crate) bar_h_narrow: Pixels,
-	/// Right-edge teacher strip width (28 px).
-	pub(crate) strip_w: Pixels,
 	/// Centered page column max width (1460 px).
 	pub(crate) page_max_w: Pixels,
-	/// Activity docked beside the page.
-	pub(crate) activity: Pixels,
 	/// Standard key height (40 px).
 	pub(crate) key: Pixels,
 	/// Small key height (30 px).

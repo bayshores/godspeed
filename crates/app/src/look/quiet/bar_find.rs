@@ -41,7 +41,7 @@ pub(super) fn bar_find(find: BarFind<'_>, cx: &App) -> AnyElement {
 	let bar = tokens.bar;
 	let Some(field) = find.field else {
 		let open = find.on_open;
-		return bar_tile::icon("head", "find", IconName::Search, find.label, cx).on_click(move |_, window, cx| open(window, cx)).into_any_element();
+		return bar_tile::words("head", "find", "Find", cx).tip(find.label).on_click(move |_, window, cx| open(window, cx)).into_any_element();
 	};
 	let field_h = (tokens.bar_type.ui.line + px(6.)).max(px(30.));
 	let input = field::bar_input(field, Role::Ui, bar.ink, field_h, px(3.), cx);

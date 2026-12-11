@@ -5,13 +5,12 @@
 //!
 //! Extract and merge run under one server-wide FIFO lock, so each extractor sees every earlier
 //! merge and two runs never mint duplicates. A source's stretches run in order, each as its own
-//! job (registry row, usage record); a failed job leaves its stretch for the next run while the
+//! job with its registry row; a failed job leaves its stretch for the next run while the
 //! others keep their merges, and an abort ends the whole run.
 
 use std::collections::HashSet;
 use std::future::Future;
 use std::sync::Arc;
-use std::time::Instant;
 
 use futures_util::future::BoxFuture;
 use gs_base::events::Events;
@@ -23,7 +22,6 @@ use gs_core::graph::graph::{MergeSource, get_graph, merge_findings};
 use gs_core::graph::ports::GraphStore;
 use gs_core::messages::native_messages::failed_output_call_ids;
 use gs_core::records::settings::factory_settings;
-use gs_core::session::prices::CallUsage;
 use gs_engine::turn::abort::Abort;
 use gs_engine::turn::job_session::RunError;
 use gs_json::{Json, Obj, json};
@@ -198,10 +196,6 @@ fn job_key(source_id: &str, part: Option<(usize, usize)>) -> String {
 	part.map_or_else(|| source_id.to_owned(), |(i, _)| format!("{source_id}#{i}"))
 }
 
-fn elapsed_ms(t0: Instant) -> i64 {
-	t0.elapsed().as_millis() as i64
-}
-
 /// Which submit the extractor gets.
 enum Door {
 	/// A lesson: anchors must be passages of this batch.
@@ -327,8 +321,6 @@ impl Extraction {
 		opts.notice = Some(duplicate_check(self.0.clone(), scope.map(str::to_owned), Arc::new(graph.nodes)));
 		opts.run.abort_signal = Some(abort);
 		opts.run.label = self.task_label(key);
-		let (host, step_key) = (self.0.clone(), key.to_owned());
-		opts.run.on_usage = Some(Arc::new(move |usage, model| host.state().runs.record_step(&step_key, CallUsage::from_model_usage(usage).to_json(), model)));
 		Ok(run_submit_agent(self.0.job_agent().as_ref(), opts).await?)
 	}
 
@@ -341,53 +333,13 @@ impl Extraction {
 		Ok((stats, credits))
 	}
 
-	/// Appends the job's usage record to its source's log, success or failure (a failed job
-	/// still spent tokens; `stats` absent means nothing merged). Idempotent per start time.
-	fn persist_run_usage(&self, key: &str, scope: Option<&str>, duration_ms: i64, stats: Option<&Json>) -> Result<(), String> {
-		let Some(run) = self.runs().get(key) else { return Ok(()) };
-		// A lesson deleted mid-run has no log to append to.
-		if run.kind == RunKind::Chat && self.0.chats().get_chat(&run.chat_id).is_none() {
-			return Ok(());
-		}
-		let mut entry = Obj::new();
-		entry.insert("startedAt", run.started_at);
-		entry.insert("at", time::iso_now());
-		entry.insert("durationMs", duration_ms);
-		if let Some(stats) = stats {
-			entry.insert("stats", stats.clone());
-		}
-		let extractor = run.extractor_usage.unwrap_or_else(|| json!({ "model": "unknown", "steps": [] }));
-		entry.insert("stages", json!({ "extractor": extractor }));
-		let entry = Json::Obj(entry);
-		match run.kind {
-			RunKind::Notes => self.0.graphs().append_source_usage(scope, &run.chat_id, &entry),
-			_ => self.0.chats().append_extraction_usage(&run.chat_id, &entry),
-		}
-	}
-
-	/// One job's lifecycle: its body, its usage record, and its registry row removed on any exit.
-	async fn run_job<F>(&self, key: &str, scope: Option<&str>, body: F) -> Result<Json, JobError>
+	/// One job's lifecycle: its body, and its registry row removed on any exit.
+	async fn run_job<F>(&self, key: &str, body: F) -> Result<Json, JobError>
 	where
 		F: Future<Output = Result<Json, JobError>>,
 	{
 		let _finish = Finish { host: self.0.as_ref(), key };
-		let t0 = Instant::now();
-		let err = match body.await {
-			Ok(stats) => match self.persist_run_usage(key, scope, elapsed_ms(t0), Some(&stats)) {
-				Ok(()) => return Ok(stats),
-				Err(usage_err) => JobError::Failed(usage_err),
-			},
-			Err(err) => err,
-		};
-		// Read before the row goes: a usage write that fails after an abort must not hide it.
-		let aborted = self.runs().get(key).is_some_and(|run| run.abort.is_aborted()) || err.is_abort();
-		if let Err(usage_err) = self.persist_run_usage(key, scope, elapsed_ms(t0), None) {
-			if !aborted {
-				return Err(JobError::Failed(usage_err));
-			}
-			return Err(JobError::Aborted(format!("extraction aborted; job cleanup failed: {usage_err}")));
-		}
-		Err(err)
+		body.await
 	}
 
 	/// Extracts and merges what one lesson's coverage does not hold yet. Single-flight per
@@ -430,7 +382,7 @@ impl Extraction {
 		for (i, batch) in batches.iter().enumerate() {
 			let part = (batches.len() > 1).then_some((i + 1, batches.len()));
 			let key = job_key(chat_id, part);
-			let result = self.run_job(&key, scope.as_deref(), self.chat_batch(&key, chat_id, scope.as_deref(), title, batch, part, &failed)).await;
+			let result = self.run_job(&key, self.chat_batch(&key, chat_id, scope.as_deref(), title, batch, part, &failed)).await;
 			let aborted = result.as_ref().is_err_and(JobError::is_abort);
 			settled.push(result);
 			// An abort ends the whole run; a failed batch leaves the rest going.
@@ -514,11 +466,10 @@ impl Extraction {
 				}
 				self.set_phase(&key, ExtractionPhase::Merging, RunKind::Notes, Some(label), part);
 				let (stats, _) = self.merge(id, scope, &as_session_findings(&raw), &MergeSource { folded_at: imported_at.to_owned(), coverage: None })?;
-				// Counted before the usage write can fail.
 				merged.add(&stats);
 				Ok(stats)
 			});
-			let result = self.run_job(&key, scope, job).await;
+			let result = self.run_job(&key, job).await;
 			let aborted = result.as_ref().is_err_and(JobError::is_abort);
 			settled.push(result);
 			if aborted {

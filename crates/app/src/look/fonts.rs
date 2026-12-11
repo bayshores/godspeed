@@ -10,8 +10,8 @@ use std::borrow::Cow;
 
 use gpui_kit::App;
 
-/// Monaspace Neon Regular, also drawn from its outlines where text is turned sideways.
-pub(crate) const MONO_REGULAR: &[u8] = include_bytes!("../../fonts/monaspace-neon/MonaspaceNeon-Regular.otf");
+/// Monaspace Neon Regular, which sets code.
+const MONO_REGULAR: &[u8] = include_bytes!("../../fonts/monaspace-neon/MonaspaceNeon-Regular.otf");
 
 /// Signs Literata lacks (≥, →, ∈), cut from STIX Two Math with no letters or digits, for figures
 /// only. usvg swaps a whole label to a fallback face that has all its characters, so a face with

@@ -4,12 +4,13 @@
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::ops::Range;
 use std::rc::{Rc, Weak};
 use std::sync::{Arc, LazyLock};
 
 use gpui_kit::base::{ElementExt as _, SelectableText};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, AnyView, App, Bounds, Context, Div, ElementId, Font, FontFeatures, FontStyle, Global, Hsla, Pixels, ShapedLine, SharedString, TestSupportExt as _, TextRun, Window, WindowId, div, font, point, px};
+use gpui_kit::{AnyElement, AnyView, App, Bounds, Context, Div, ElementId, Font, FontFeatures, FontStyle, Global, HighlightStyle, Hsla, Pixels, ShapedLine, SharedString, StyledText, TestSupportExt as _, TextRun, Window, WindowId, div, font, point, px};
 
 use crate::look::ActiveLook as _;
 use crate::look::tokens::{Tokens, TypeRole, TypeScale};
@@ -127,8 +128,6 @@ pub(crate) enum TipPlace {
 	Default,
 	/// Above the truncated label, capped to its own width so buttons to its right stay clear.
 	AboveWithin,
-	/// To the left of a right-docked panel row (falling back to `AboveWithin` when narrow).
-	LeftOfRow,
 	/// Strictly below a top bar's lower edge, centered on the button and clamped inside the viewport.
 	BelowBar(Pixels),
 	/// Strictly below the enclosing top bar's lower edge, resolved dynamically from `popup::bar_edge`.
@@ -159,6 +158,8 @@ pub(crate) struct Words {
 	/// Publishes this label's truncated bounds to `CutAnchors` without attaching an inner tooltip,
 	/// so an enclosing `Key::cut_tip` can show a full-hitbox tooltip across the whole control.
 	publish_cut: bool,
+	/// Byte ranges drawn in their own style over the rest (the words Search found in a title).
+	highlights: Vec<(Range<usize>, HighlightStyle)>,
 }
 
 /// How a line meets the end of its room.
@@ -177,7 +178,27 @@ enum Fit {
 
 impl Words {
 	pub(crate) fn new(text: impl Into<SharedString>, role: Role, color: Hsla) -> Words {
-		Words { text: text.into(), role, color, name: None, fit: Fit::Own, medium: false, slant: None, selectable: false, fixed: false, tip_place: TipPlace::Default, no_tip: false, publish_cut: false }
+		Words {
+			text: text.into(),
+			role,
+			color,
+			name: None,
+			fit: Fit::Own,
+			medium: false,
+			slant: None,
+			selectable: false,
+			fixed: false,
+			tip_place: TipPlace::Default,
+			no_tip: false,
+			publish_cut: false,
+			highlights: Vec::new(),
+		}
+	}
+
+	/// Draws the byte ranges `runs` of its text in their own style.
+	pub(crate) fn highlighted(mut self, runs: Vec<(Range<usize>, HighlightStyle)>) -> Words {
+		self.highlights = runs;
+		self
 	}
 
 	pub(crate) fn named(mut self, page: &str, thing: &str) -> Words {
@@ -412,6 +433,7 @@ impl RenderOnce for Words {
 		let full = self.text.clone();
 		let text: AnyElement = match (&self.name, self.selectable) {
 			(Some(name), true) => SelectableText::new(ElementId::Name(format!("sel:{name}").into()), self.text).into_any_element(),
+			_ if !self.highlights.is_empty() => StyledText::new(self.text).with_highlights(self.highlights).into_any_element(),
 			_ => self.text.into_any_element(),
 		};
 		let element: AnyElement = match self.name {
@@ -479,7 +501,7 @@ pub(crate) fn placed_tooltip(text: SharedString, anchor: Bounds<Pixels>, place: 
 			let bar_bottom = super::popup::bar_edge(anchor, window, cx).unwrap_or(anchor.bottom());
 			AnyView::from(cx.new(|_| PlacedTip { text, anchor, place: TipPlace::BelowBar(bar_bottom) }))
 		}
-		TipPlace::Default | TipPlace::AboveWithin | TipPlace::LeftOfRow | TipPlace::BelowBar(_) => AnyView::from(cx.new(|_| PlacedTip { text, anchor, place })),
+		TipPlace::Default | TipPlace::AboveWithin | TipPlace::BelowBar(_) => AnyView::from(cx.new(|_| PlacedTip { text, anchor, place })),
 	}
 }
 
@@ -528,7 +550,7 @@ fn track_cut_and_tip(
 }
 
 /// Anchored cut-text tooltip positioned relative to the truncated label's bounds so it never
-/// covers neighboring action buttons (`Copy name` in Files, `Checking facts` / `Stop` in Activity).
+/// covers neighboring action buttons (`Copy name` in Files, `Stop` in the teacher's sheet).
 struct PlacedTip {
 	text: SharedString,
 	anchor: Bounds<Pixels>,
@@ -570,7 +592,6 @@ impl Render for PlacedTip {
 				.test_support()
 		};
 
-		let left_room = self.anchor.left() - px(12.) - edge_pad;
 		let placed = match self.place {
 			TipPlace::BelowBar(bar_bottom) => {
 				let max_w = (viewport.width - edge_pad * 2.).min(px(320.)).max(px(80.));
@@ -579,12 +600,6 @@ impl Render for PlacedTip {
 				let left = ideal_left.clamp(edge_pad, (viewport.width - edge_pad - w).max(edge_pad));
 				let top_edge = bar_bottom.max(self.anchor.bottom()) + gap;
 				div().absolute().left(left - origin.x).top(top_edge - origin.y).child(card(w))
-			}
-			TipPlace::LeftOfRow if left_room >= px(180.) => {
-				let max_w = left_room.min(px(320.));
-				let top = self.anchor.top().clamp(edge_pad, (viewport.height - px(48.)).max(edge_pad));
-				let right_edge = self.anchor.left() - px(12.);
-				div().absolute().right(origin.x - right_edge).top(top - origin.y).child(card(card_width(max_w)))
 			}
 			TipPlace::Default => {
 				// Under the pointer, kept inside the window's sides; above it where the window's foot

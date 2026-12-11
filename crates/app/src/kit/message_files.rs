@@ -125,7 +125,7 @@ fn full_picture(full: &Entity<Option<FullPicture>>, window: &mut Window, cx: &mu
 	};
 	let on_backdrop = close.clone();
 	let on_picture = close.clone();
-	let strip_h = title_strip::covered_height(dialog::bar_height(window, cx), window);
+	let strip_h = title_strip::covered_height(dialog::bar_height(cx), window);
 	let backdrop = div()
 		.size_full()
 		.relative()

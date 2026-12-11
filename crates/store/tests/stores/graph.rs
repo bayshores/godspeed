@@ -147,19 +147,15 @@ fn rewriting_ledgers_replaces_each_whole_and_leaves_the_stamp_alone() {
 }
 
 #[test]
-fn imported_notes_keep_their_usage_log_when_imported_again() {
+fn imported_notes_keep_an_old_usage_log_when_imported_again() {
 	let lab = Lab::new("graph-sources");
 	let graph = stores(&lab);
-	graph.upsert_source(None, &source("s_1")).unwrap();
-	graph.upsert_source(None, &source("s_2")).unwrap();
-	let run = |started: &str| json!({ "startedAt": started, "nodes": 3 });
-	graph.append_source_usage(None, "s_1", &run("2026-11-02T00:00:00.000Z")).unwrap();
-	graph.append_source_usage(None, "s_1", &run("2026-11-02T00:00:00.000Z")).unwrap();
-	graph.append_source_usage(None, "s_1", &run("2026-11-03T00:00:00.000Z")).unwrap();
-	let after_runs = graph.read_sources(None).unwrap();
-	assert_eq!(after_runs.iter().map(|s| s["id"].as_str().unwrap()).collect::<Vec<_>>(), ["s_1", "s_2"]);
-	assert_eq!(after_runs[0]["extractions"].as_arr().unwrap().len(), 2);
-	assert!(after_runs[1].get("extractions").is_none());
+	let mut old = source("s_1");
+	old.as_obj_mut().unwrap().insert("extractions", json!([{ "startedAt": "2026-11-02T00:00:00.000Z" }, { "startedAt": "2026-11-03T00:00:00.000Z" }]));
+	lab.put("graph/sources.json", &format!(r#"{{"s_1":{},"s_2":{}}}"#, stringify(&old), stringify(&source("s_2"))));
+	let before = graph.read_sources(None).unwrap();
+	assert_eq!(before.iter().map(|s| s["id"].as_str().unwrap()).collect::<Vec<_>>(), ["s_1", "s_2"]);
+	assert!(before[1].get("extractions").is_none());
 	let mut again = source("s_1");
 	again.as_obj_mut().unwrap().insert("filePath", "notes/renamed.md");
 	graph.upsert_source(None, &again).unwrap();
@@ -177,7 +173,6 @@ fn source_records_need_an_id_and_unknown_ids_change_nothing() {
 	let lab = Lab::new("graph-sources-edge");
 	let graph = stores(&lab);
 	assert_eq!(graph.upsert_source(None, &json!({ "filePath": "a.md", "importedAt": "t" })), Err("a notes source needs an id".to_owned()));
-	graph.append_source_usage(None, "s_nope", &json!({ "startedAt": "t" })).unwrap();
 	assert_eq!(graph.remove_source(None, "s_nope"), Ok(false));
 	assert!(lab.names(".").is_empty());
 	lab.put("graph/sources.json", &format!(r#"{{"s_ok":{},"s_bad":{{"id":"s_bad"}},"s_list":[]}}"#, stringify(&source("s_ok"))));

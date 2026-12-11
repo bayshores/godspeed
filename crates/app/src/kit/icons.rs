@@ -28,6 +28,7 @@ icon_assets!(
 		Gem,
 		GitBranch,
 		Globe,
+		GraduationCap,
 		House,
 		KeyRound,
 		Keyboard,

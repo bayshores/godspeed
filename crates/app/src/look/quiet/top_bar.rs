@@ -2,9 +2,12 @@
 //! in it is a glass tile 36 high, 4 apart. On the Mac the window buttons sit in their housing at
 //! the left; then the tabs, "N more" and "+"; the drag band's free room; and the bar's keys, ending
 //! 16 from the right, with the window's own keys after them on Windows and Linux. The open tab is
-//! the one lit thing. Below 860 points a crowded page puts its words on a line above the tabs.
+//! the one lit thing. Where one line cannot hold them, a page's own words go on a line above the
+//! tabs (`lines.rs`), and the bar moves between its two forms rather than jumping.
 
+mod grow;
 mod housing;
+mod lines;
 mod lit;
 mod menus;
 mod row;
@@ -16,26 +19,32 @@ use std::time::Duration;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Pixels, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, ElementId, SharedString, TestSupportExt as _, Window, div, px};
 
 use crate::frame::window::drags;
 use crate::kit::bar_tile::GAP;
+use crate::kit::dialog;
 use crate::kit::one_window::TWO_COL_AT;
 use crate::kit::popup::{self, Bar};
 use crate::kit::reg;
 use crate::look::ActiveLook as _;
-use crate::look::compose::{BarPage, FrameParts, Head};
-use crate::look::tokens::BAR_TWO_LINE_AT;
+use crate::look::compose::{FrameParts, Head};
 use crate::motion::Travel;
 use crate::motion::moment::Moment;
+use crate::pages::activity::Doing;
 use crate::pages::{Place, SpacePage};
+use grow::Grow;
 use housing::traffic_gutter;
-use menus::{app_menu, left_column_toggle, noise_word, page_actions, right_column_toggle, zoom_word};
+use lines::{Group, OneLine};
+use menus::{app_menu, left_column_toggle, noise_word, page_actions, right_column_toggle, search_key, teacher_key, zoom_word};
 use tabs::{TabLook, active_crumb, tabs};
 use window_keys::window_keys;
 
 /// From the bar's right edge to its last key.
 const RIGHT_PAD: f32 = 16.;
+
+/// Below this width the tabs and the page's words take their compact look.
+const COMPACT_AT: f32 = 1080.;
 
 /// Tracks the last seen key and when it changed so bar actions and crumb animate.
 struct KeyClock {
@@ -99,57 +108,58 @@ fn crumb_fade_key(parts: &FrameParts) -> SharedString {
 	}
 }
 
-/// Whether the top bar wraps onto two lines for `(viewport, head, bar_page)`: single line at
-/// `>= BAR_TWO_LINE_AT`, and single line below it unless the active page crowds the bar with
-/// multi-word actions (or an open Graph Find field).
-pub(crate) fn top_bar_is_two_lines(viewport: Pixels, head: &Head, bar_page: Option<&BarPage>, cx: &App) -> bool {
-	if viewport >= px(BAR_TWO_LINE_AT) {
-		return false;
-	}
-	match head {
-		Head::Lesson { lesson, plugins, .. } => {
-			let state = lesson.read(cx);
-			state.find.is_some()
-				|| state.panels.has_documents()
-				|| plugins.as_ref().is_some_and(|p| p.read(cx).plugins().and_then(|listed| listed.as_ref().ok()).is_some_and(|list| !list.is_empty()))
-		}
-		Head::Mock { .. } | Head::Deadline(_) | Head::Space { page: None, .. } => true,
-		Head::Space { page: Some(SpacePage::Graph), .. } | Head::Named => {
-			matches!(bar_page, Some(BarPage::Graph(g)) if g.read(cx).find_open)
-		}
-		_ => false,
-	}
-}
-
 /// A row of the bar's keys, 4 apart.
 fn keys_row() -> gpui_kit::Div {
 	h_flex().flex_none().items_center().gap(px(GAP))
 }
 
-/// Draws the Top Bar: one line, or two when narrow (`< 860`) and crowded with multi-word page
-/// actions.
+/// Draws the Top Bar: one line, or two where one line cannot hold it, and the frames between the
+/// two (`lines.rs`).
 pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
 	let viewport = window.viewport_size().width;
-	let narrow = viewport < px(BAR_TWO_LINE_AT);
-	let two_lines = parts.top_bar_two_lines;
-	let compact = !two_lines && viewport < px(1080.);
-	let (row_h, narrow_h) = {
+	let compact = viewport < px(COMPACT_AT);
+	let (row_h, narrow_h, square) = {
 		let tokens = &cx.look().tokens;
-		(tokens.size.bar_h, tokens.size.bar_h_narrow)
+		(tokens.size.bar_h, tokens.size.bar_h_narrow, tokens.size.bar_tile_h())
 	};
 
 	let action_op = fade_on_change("actions", action_fade_key(parts), window, cx);
 	let crumb_op = fade_on_change("crumb", crumb_fade_key(parts), window, cx);
+	let grow = grow::teacher_key_width(parts.doing == Doing::NeedsYou, window, cx);
+	let measures = lines::measures((parts.place.clone(), compact), window, cx);
 	let left_toggle = left_column_toggle(parts, cx);
-	let nav = nav_tabs(parts, narrow || compact, crumb_op, window, cx);
-	let actions = page_actions(parts, narrow || compact, window, cx).map(|el| div().flex_none().flex().items_center().opacity(action_op).child(el));
+	let (nav, tabs_least) = nav_tabs(parts, (compact, crumb_op), grow, window, cx);
+	let actions = page_actions(parts, compact, window, cx).map(|el| div().flex_none().flex().items_center().opacity(action_op).child(el));
 	let zoom = zoom_word(parts, window, cx);
 	let right_toggle = right_column_toggle(parts, cx);
 	let noise = noise_word(parts, window, cx);
+	let search = search_key(parts, window, cx);
+	let teacher = measures.measured(Group::Teacher, teacher_key(parts, grow.shown, window, cx));
 	let menu = app_menu(parts, window, cx);
 	let window_buttons = window_keys(window, cx);
 	// The bar's keys end 16 from the right, or 4 before the window's own keys.
 	let end_pad = px(if window_buttons.is_none() { RIGHT_PAD } else { GAP });
+	let holds = OneLine {
+		tabs: tabs_least,
+		teacher: grow::needs_you_width(window, cx),
+		right_toggle: if right_toggle.is_some() { f32::from(square) } else { 0. },
+		end_pad: f32::from(end_pad),
+	};
+	let lines = measures.lines(&holds, f32::from(viewport), window, cx);
+	let two_lines = lines.two();
+	dialog::set_top_bar(true, two_lines, cx);
+	// The page's words with the column toggles; the right column's toggle is on the one line only.
+	let right_toggle = right_toggle.filter(|_| !two_lines);
+	let words = (left_toggle.is_some() || actions.is_some() || right_toggle.is_some()).then(|| keys_row().children(left_toggle).children(actions).children(right_toggle).into_any_element());
+	let keys = keys_row().children(noise).child(search).child(teacher).child(menu).into_any_element();
+	if !lines.settled() {
+		let parts = lines::Parts { nav, zoom, words, keys, window_buttons };
+		return lines::between(&lines, parts, (row_h, narrow_h), end_pad, window, cx);
+	}
+	let words = words.map(|words| lines.measured(Group::Words, words));
+	let zoom = zoom.map(|zoom| lines.measured(Group::Zoom, zoom));
+	let keys = lines.measured(Group::Keys, keys);
+	let window_buttons = window_buttons.map(|buttons| lines.measured(Group::Window, buttons));
 
 	if two_lines {
 		// Each line is a bar of its own to the pop-ups, so a page word's menu hangs from its line
@@ -164,7 +174,7 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 			.items_center()
 			.child(traffic_gutter(cx))
 			.child(div().flex_1().min_w(px(GAP)).h_full())
-			.child(keys_row().children(left_toggle).children(actions));
+			.children(words);
 		let line_one = h_flex()
 			.id(reg(Bar::TopUpper.name()))
 			.w_full()
@@ -182,7 +192,7 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 			.gap(px(GAP))
 			.items_center()
 			.child(nav)
-			.child(keys_row().children(zoom).children(noise).child(menu))
+			.child(keys_row().children(zoom).child(keys))
 			.on_prepaint(move |bounds, _, _| lower.set(Some((bounds.top(), bounds.bottom()))))
 			.test_support();
 		return v_flex().id(reg(Bar::Top.name())).w_full().h(narrow_h).flex_none().child(line_one).child(line_two).test_support().into_any_element();
@@ -199,7 +209,7 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 		.child(traffic_gutter(cx))
 		.child(nav)
 		// The size word comes and goes first in the row, so no other key moves with it.
-		.child(keys_row().children(zoom).children(left_toggle).children(actions).children(right_toggle).children(noise).child(menu));
+		.child(keys_row().children(zoom).children(words).child(keys));
 	h_flex()
 		.id(reg(Bar::Top.name()))
 		.w_full()
@@ -213,8 +223,10 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 		.into_any_element()
 }
 
-/// Home and the open spaces as tabs, the open one lit, with "N more" and "+".
-fn nav_tabs(parts: &FrameParts, compact: bool, crumb_op: f32, window: &mut Window, cx: &mut App) -> AnyElement {
+/// Home and the open spaces as tabs, the open one lit, with "N more" and "+", laid out for the room
+/// the teacher's key leaves once it has grown; and the least room they take with the open tab's
+/// name whole.
+fn nav_tabs(parts: &FrameParts, (compact, crumb_op): (bool, f32), grow: Grow, window: &mut Window, cx: &mut App) -> (AnyElement, f32) {
 	let show_lesson_crumb = window.viewport_size().width < px(TWO_COL_AT);
 	let open_space = active_space_id(parts).filter(|id| parts.spaces.iter().any(|space| space.id.as_ref() == *id));
 	let unspaced_lesson = active_space_id(parts).is_none() && matches!(parts.place, Place::SavedLesson(_));
@@ -230,5 +242,8 @@ fn nav_tabs(parts: &FrameParts, compact: bool, crumb_op: f32, window: &mut Windo
 	let session_crumb = show_lesson_crumb && lesson_head && (home_crumb || open_space.is_some());
 	let look = TabLook { compact, session_crumb };
 	let crumb = (space_crumb || home_crumb).then(|| active_crumb(parts, cx.look().tokens.bar.ink, crumb_op, (compact, show_lesson_crumb), window, cx)).flatten();
-	row::tab_row(parts, tabs(parts, (open_space, home_open), (space_crumb, home_crumb), look), crumb, look, window, cx)
+	let (crumb, crumb_least) = crumb.map_or((None, 0.), |(crumb, least)| (Some(crumb), least));
+	let tabs = tabs(parts, (open_space, home_open), (space_crumb, home_crumb), look);
+	let least = row::least(&tabs, look, crumb_least, window, cx);
+	(row::tab_row(parts, tabs, (crumb, grow.still_to_come()), look, window, cx), least)
 }

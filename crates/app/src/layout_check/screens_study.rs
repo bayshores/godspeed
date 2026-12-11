@@ -49,7 +49,7 @@ fn check_composer_layout() {
 				cx.update_window(window, |_, window, _| window.try_find(ctl("study", "ask")).is_some() && window.try_find(ctl("study", "start")).is_none()).unwrap(),
 				"Space composer must show the single Send key (and no separate Study key) at {width}"
 			);
-			let mut breaches = check_frame_rules(&mut cx, window, class, false);
+			let mut breaches = check_frame_rules(&mut cx, window, class);
 			breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 			assert!(breaches.is_empty(), "space composer breaches at {width} (reduce={reduce_motion}):\n{}", breaches.join("\n"));
 			cx.background_executor.advance_clock(Duration::from_secs(2));
@@ -66,7 +66,7 @@ fn check_study_attachments_and_zero_spaces() {
 		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| views::new_learner(), Place::Home);
 		settle(&mut cx, window);
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "zero-space Home asked frames at rest ({width})");
-		let mut breaches = check_frame_rules(&mut cx, window, class, false);
+		let mut breaches = check_frame_rules(&mut cx, window, class);
 		breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 		assert!(breaches.is_empty(), "zero-space Home breaches at {width}:\n{}", breaches.join("\n"));
 	}
@@ -131,7 +131,7 @@ fn study_composer_typed_plain_chat_and_lesson_pass_layout() {
 	})
 	.unwrap();
 	settle(&mut cx, window);
-	assert!(check_frame_rules(&mut cx, window, Width::Wide, false).is_empty(), "typed Space composer at 1440");
+	assert!(check_frame_rules(&mut cx, window, Width::Wide).is_empty(), "typed Space composer at 1440");
 
 	let now = clock::now_ms();
 	for (w, class) in [(1440., Width::Wide), (640., Width::Narrow)] {
@@ -142,7 +142,7 @@ fn study_composer_typed_plain_chat_and_lesson_pass_layout() {
 			lesson.update(cx, |p, cx| p.apply_record(record, false, cx));
 		});
 		settle(&mut cx, window);
-		let b = check_frame_rules(&mut cx, window, class, false);
+		let b = check_frame_rules(&mut cx, window, class);
 		assert!(b.is_empty(), "plain chat breaches at {w}:\n{}", b.join("\n"));
 
 		let (mut cx, window, frame) = open_in(size(px(w), px(HEIGHT)), |_| views::with_data(now), Place::SavedLesson("chat_bayes".into()));
@@ -151,7 +151,7 @@ fn study_composer_typed_plain_chat_and_lesson_pass_layout() {
 			lesson.update(cx, |p, cx| p.apply_record(super::lesson_fixture::arrival_record(), false, cx));
 		});
 		settle(&mut cx, window);
-		let b = check_frame_rules(&mut cx, window, class, false);
+		let b = check_frame_rules(&mut cx, window, class);
 		assert!(b.is_empty(), "Active Lesson breaches at {w}:\n{}", b.join("\n"));
 	}
 }
@@ -183,7 +183,7 @@ fn quick_check_chip_opens_inline_and_grades_in_space() {
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("progress", "quick-check")).is_some()).unwrap(), "Quick check row should show when reviews are due");
 	click_and_settle(&mut cx, window, ctl("progress", "quick-check"));
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("study:quick-check")).is_some()).unwrap(), "Clicking Quick check opens inline card");
-	let breaches = check_frame_rules(&mut cx, window, crate::look::compose::Width::Wide, false);
+	let breaches = check_frame_rules(&mut cx, window, crate::look::compose::Width::Wide);
 	assert!(breaches.is_empty(), "Space inline quick check breaches:\n{}", breaches.join("\n"));
 	click_and_settle(&mut cx, window, ctl("study", "quick-choice-0"));
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("study", "quick-next")).is_some()).unwrap(), "Picking a choice grades inline and shows Done/Next");

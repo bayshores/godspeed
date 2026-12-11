@@ -91,7 +91,7 @@ pub(super) fn settings_general_appearance_and_whats_new_pass_at_all_four_widths(
 		prepare_settings(&mut cx, window, &frame);
 
 		// 1. Settings -> General
-		let mut breaches = check_frame_rules(&mut cx, window, class, false);
+		let mut breaches = check_frame_rules(&mut cx, window, class);
 		let asked = frames_asked_at_rest(&mut cx, window);
 		if asked > 0 {
 			breaches.push(format!("settings general asked for {asked} frames at rest"));
@@ -105,7 +105,7 @@ pub(super) fn settings_general_appearance_and_whats_new_pass_at_all_four_widths(
 		// 2. Settings -> Appearance
 		cx.update_window(window, |_, window, cx| window.click(ctl(PAGE, "nav-appearance"), cx)).unwrap();
 		settle(&mut cx, window);
-		let mut app_breaches = check_frame_rules(&mut cx, window, class, false);
+		let mut app_breaches = check_frame_rules(&mut cx, window, class);
 		let asked_app = frames_asked_at_rest(&mut cx, window);
 		if asked_app > 0 {
 			app_breaches.push(format!("settings appearance asked for {asked_app} frames at rest"));

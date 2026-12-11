@@ -1,5 +1,5 @@
 //! Headless regression tests for workspace chat edge cases:
-//! Activity-narrowed citation/Document routing, unspaced Home PDF dock routing, 0-space learner
+//! narrow-window citation/Document routing, unspaced Home PDF dock routing, 0-space learner
 //! left-rail toggle, synchronous draft persistence on rapid chat switch, Space-switch filter
 //! clearing + whitespace Clear button, + New chat / Cmd+N composer focus, optimistic Skipped check
 //! glide continuity, single BrightKey with inline Quick check, and FilesPage cleanup on leave.
@@ -69,10 +69,10 @@ fn button_lift(cx: &mut gpui_kit::HeadlessAppContext, window: gpui_kit::AnyWindo
 }
 
 #[test]
-fn activity_narrowed_window_routes_citations_and_document_to_dock() {
+fn a_narrow_window_routes_citations_and_document_to_dock() {
 	let now = clock::now_ms();
-	// Viewport 1200 >= 960, but opening 360 pt Activity shrinks room.size.width to ~812 < 960.
-	let (mut cx, window, frame) = open_space_chat(1200., 900., now, None);
+	// Under 960 pt the space chat has no right column, so a citation opens the docked Document panel.
+	let (mut cx, window, frame) = open_space_chat(900., 900., now, None);
 	let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
 	cx.update(|cx| {
 		lesson.update(cx, |p, cx| {
@@ -80,10 +80,9 @@ fn activity_narrowed_window_routes_citations_and_document_to_dock() {
 			cx.notify();
 		});
 	});
-	click_and_settle(&mut cx, window, ctl("nav", "teacher"));
-	assert!(shows(&mut cx, window, reg("activity:list")), "Activity panel should open");
-	assert!(!cx.update(|cx| lesson.read(cx).in_wide_workspace.get()), "Activity-narrowed room must set in_wide_workspace = false");
-	assert!(shows(&mut cx, window, ctl("head", "document")), "Activity-narrowed Space chat must show top-bar Document button");
+	settle(&mut cx, window);
+	assert!(!cx.update(|cx| lesson.read(cx).in_wide_workspace.get()), "a narrow window must set in_wide_workspace = false");
+	assert!(shows(&mut cx, window, ctl("head", "document")), "a narrow Space chat must show the top bar's Document button");
 
 	// Citation click opens the chat's docked Document panel at page 2 (not a hidden right column).
 	cx.update(|cx| {
@@ -97,8 +96,8 @@ fn activity_narrowed_window_routes_citations_and_document_to_dock() {
 		let p = lesson.read(cx);
 		(p.panels.document_open(), p.panels.doc_page)
 	});
-	assert!(dock, "Activity-narrowed citation must open Document dock");
-	assert_eq!(page, 2, "Activity-narrowed citation must jump to page 2");
+	assert!(dock, "a citation in a narrow window must open the Document dock");
+	assert_eq!(page, 2, "a citation in a narrow window must jump to page 2");
 }
 
 #[test]
@@ -199,8 +198,9 @@ fn switching_spaces_clears_find_chats_input_and_whitespace_shows_clear_button() 
 	);
 	settle(&mut cx, window);
 	let progress = cx.update(|cx| frame.read(cx).progress().clone());
-	// Find opens the Chats and files sheet with its Find field focused.
-	click_and_settle(&mut cx, window, ctl("head", "find"));
+	// Command F opens the Chats and files sheet with its Find field focused.
+	cx.update_window(window, |_, window, cx| window.press("cmd-f", cx)).unwrap();
+	settle(&mut cx, window);
 	cx.update_window(window, |_, window, cx| window.input("bayes", cx)).unwrap();
 	settle(&mut cx, window);
 	assert_eq!(cx.update(|cx| progress.read(cx).chat_filter.read(cx).value().to_string()), "bayes");
@@ -212,7 +212,8 @@ fn switching_spaces_clears_find_chats_input_and_whitespace_shows_clear_button() 
 	assert_eq!(cx.update(|cx| progress.read(cx).chat_filter_query.clone()), "");
 
 	// Whitespace-only query must still show Clear × so the learner can reset it.
-	click_and_settle(&mut cx, window, ctl("head", "find"));
+	cx.update_window(window, |_, window, cx| window.press("cmd-f", cx)).unwrap();
+	settle(&mut cx, window);
 	cx.update_window(window, |_, window, cx| window.input("   ", cx)).unwrap();
 	settle(&mut cx, window);
 	assert!(shows(&mut cx, window, ctl("progress", "chat-filter-clear")), "whitespace-only Find query must show Clear button");

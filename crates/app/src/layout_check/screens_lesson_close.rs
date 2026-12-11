@@ -39,7 +39,7 @@ fn a_problem_closes_with_its_verdict_card_and_a_discard_with_its_line_at_all_fou
 		settle(&mut cx, window);
 		settle(&mut cx, window);
 		headless::picture(&mut cx, window, &format!("concluded-folded-{width}"));
-		let folded = check_frame_rules(&mut cx, window, class, false);
+		let folded = check_frame_rules(&mut cx, window, class);
 		// The lesson's 668 pt reading column stands centered inside the middle chat sheet.
 		let (body, sheet) = cx
 			.update_window(window, |_, window, _| {
@@ -59,7 +59,7 @@ fn a_problem_closes_with_its_verdict_card_and_a_discard_with_its_line_at_all_fou
 		settle(&mut cx, window);
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the solution still moves after opening at {width}");
 		headless::picture(&mut cx, window, &format!("concluded-open-{width}"));
-		let open = check_frame_rules(&mut cx, window, class, false);
+		let open = check_frame_rules(&mut cx, window, class);
 		assert!(open.is_empty(), "verdict card open at {width}:\n{}", open.join("\n"));
 	}
 }

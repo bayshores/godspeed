@@ -29,7 +29,7 @@ use crate::records::spaces::Space;
 use crate::sound::SoundSettings;
 
 pub(super) const PROB: &str = "spc_prob";
-const SPAN: &str = "spc_span";
+pub(super) const SPAN: &str = "spc_span";
 pub(super) const OS: &str = "spc_os";
 
 pub(super) fn shows(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: ElementId) -> bool {
@@ -312,8 +312,8 @@ fn check_and_capture(
 	assert!(!shows(&mut cx, window, ctl("nav", "study")), "{label}: Study tab must be hidden in top bar");
 	assert!(!shows(&mut cx, window, ctl("head", "sync-files")), "{label}: Sync word must be hidden in top bar");
 
-	let class = cx.update(|cx| Width::of(super::predicted_page(size(px(w), px(h)), cx)));
-	let mut breaches = check_frame_rules(&mut cx, window, class, false);
+	let class = Width::of(px(w));
+	let mut breaches = check_frame_rules(&mut cx, window, class);
 	if let Some(name) = shot_name {
 		headless::picture(&mut cx, window, name);
 	}
@@ -371,7 +371,8 @@ fn check_space_screens(now: i64) {
 		Some("ow-02-space-quick-check-1440"),
 	);
 
-	// 3. Find (⌘F) opens the Chats and files sheet with its Find field, which finds as it is typed in.
+	// 3. Command F opens the Chats and files sheet with its Find field, which finds as it is typed
+	// in; the bar's one magnifier is Search.
 	check_and_capture(
 		"space-find",
 		(1440., 900.),
@@ -379,8 +380,10 @@ fn check_space_screens(now: i64) {
 		|_| one_window_snapshot(now, 0, false, false),
 		prob_place.clone(),
 		|cx, window, _| {
-			click_and_settle(cx, window, ctl("head", "find"));
-			assert!(shows(cx, window, reg("progress:find")), "Find did not open the sheet's Find field");
+			assert!(!shows(cx, window, ctl("head", "find")), "a space's page has a Find key beside Search");
+			cx.update_window(window, |_, window, cx| window.press("cmd-f", cx)).unwrap();
+			settle(cx, window);
+			assert!(shows(cx, window, reg("progress:find")), "Command F did not open the sheet's Find field");
 			cx.update_window(window, |_, window, cx| {
 				window.input("Bayes", cx);
 				window.render_frame(cx);

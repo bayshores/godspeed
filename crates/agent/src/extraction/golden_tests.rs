@@ -190,8 +190,7 @@ async fn the_pipeline_and_the_topic_grouper_match_node() {
 		Err(err) => json!({ "error": err.to_string() }),
 	};
 	steps.insert("topics", json!({ "facts": facts, "result": grouped, "sent": shown(&agent) }));
-	let chat = parse(&std::fs::read_to_string(&chat_file).unwrap()).unwrap();
-	steps.insert("files", json!({ "graph": ledgers(&host), "extractions": chat["extractions"].clone() }));
+	steps.insert("files", json!({ "graph": ledgers(&host) }));
 
 	let story = normalized(&Json::Obj(steps));
 	let cases_of = [

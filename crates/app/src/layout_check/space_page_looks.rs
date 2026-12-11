@@ -214,7 +214,7 @@ fn the_sheet_ends_above_the_corner_cards() {
 	settle(&mut cx, window);
 	let (sheet, corner) = (drawn(&mut cx, window, reg("chats-files:sheet")), drawn(&mut cx, window, reg("corner-slot")));
 	assert!(sheet.bottom() <= corner.top(), "the sheet {sheet:?} reaches under the corner cards {corner:?}");
-	let breaches = check_frame_rules(&mut cx, window, Width::Narrow, false);
+	let breaches = check_frame_rules(&mut cx, window, Width::Narrow);
 	assert!(breaches.is_empty(), "the sheet over a corner card breaks the rules: {breaches:#?}");
 }
 

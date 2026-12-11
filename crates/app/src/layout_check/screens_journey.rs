@@ -349,7 +349,7 @@ fn collapsed_answered_row_with_2x2_matrix_has_no_vertical_clipping() {
 		cx.update(|cx| !frame.read(cx).lesson().read(cx).blocks.is_empty())
 	});
 
-	let breaches = check_frame_rules(&mut cx, window, Width::Wide, false);
+	let breaches = check_frame_rules(&mut cx, window, Width::Wide);
 	assert!(breaches.is_empty(), "collapsed answered 2x2 matrix layout breaches:\n{}", breaches.join("\n"));
 
 	// Verify no `txt:math` inside the collapsed answered row is vertically clipped by its holder or card.

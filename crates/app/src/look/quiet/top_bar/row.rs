@@ -20,7 +20,7 @@ use gpui_kit::{
 
 use super::lit::{Glide, LitNow, lit_glass};
 use super::menus::plus_tab;
-use super::tabs::{Tab, TabLook, tab_tile, tail_width, width};
+use super::tabs::{Tab, TabLook, rest_width, tab_tile, tail_width, width};
 use crate::derive::bar_tabs::{RowIn, Tile, lay_out};
 use crate::derive::time_left::NearestDays;
 use crate::frame::Frame;
@@ -73,14 +73,16 @@ struct RowParts {
 	crumb: Option<AnyElement>,
 	plus: AnyElement,
 	space_days: HashMap<SharedString, NearestDays>,
+	/// The room the teacher's key will still take as it grows, so the row lays out for then.
+	key_to_come: f32,
 }
 
 /// The row: `tabs` in the room the bar leaves them, with the drag band's free room after them.
 /// The tiles are chosen once the row's room is known, in the same frame, so a page whose keys take
 /// more or less of the bar never shows a frame laid out for the old room.
-pub(super) fn tab_row(parts: &FrameParts, tabs: Vec<Tab>, crumb: Option<AnyElement>, look: TabLook, window: &mut Window, cx: &mut App) -> AnyElement {
+pub(super) fn tab_row(parts: &FrameParts, tabs: Vec<Tab>, (crumb, key_to_come): (Option<AnyElement>, f32), look: TabLook, window: &mut Window, cx: &mut App) -> AnyElement {
 	let state = window.use_keyed_state(ElementId::Name("top-bar:row".into()), cx, |_, cx| Rc::new(RefCell::new(RowState { epoch: cx.background_executor().now(), open_drawn: None, places: HashMap::new(), arranged: (Vec::new(), None), lit: None, tags: HashMap::new(), open_tail: 0. }))).read(cx).clone();
-	let row = RowParts { frame: parts.frame.clone(), tabs, look, crumb, plus: plus_tab(parts, window, cx), space_days: parts.space_days.clone() };
+	let row = RowParts { frame: parts.frame.clone(), tabs, look, crumb, plus: plus_tab(parts, window, cx), space_days: parts.space_days.clone(), key_to_come };
 	div()
 		.id(reg_fills("tab-row", "the free room after the tabs is the bar's drag band"))
 		.flex_1()
@@ -91,8 +93,19 @@ pub(super) fn tab_row(parts: &FrameParts, tabs: Vec<Tab>, crumb: Option<AnyEleme
 		.into_any_element()
 }
 
+/// The least room the row takes with the open tab's name whole and its crumb at `crumb_least`:
+/// every tab in its place, or the open tab with "N more" for the rest, then "+".
+pub(super) fn least(tabs: &[Tab], look: TabLook, crumb_least: f32, window: &Window, cx: &App) -> f32 {
+	let plus = f32::from(cx.look().tokens.size.bar_tile_h());
+	let open = tabs.iter().find(|tab| tab.open).map_or(0., |tab| rest_width(tab, look, crumb_least, window, cx) + GAP);
+	let others: Vec<f32> = tabs.iter().filter(|tab| !tab.open).map(|tab| rest_width(tab, look, 0., window, cx) + GAP).collect();
+	let folded = if others.is_empty() { 0. } else { more_width(others.len(), window, cx) + GAP };
+	open + others.iter().sum::<f32>().min(folded) + plus
+}
+
 fn row_in(row: RowParts, state: &Rc<RefCell<RowState>>, room: f32, window: &mut Window, cx: &mut App) -> AnyElement {
-	let RowParts { frame, mut tabs, look, mut crumb, plus, space_days } = row;
+	let RowParts { frame, mut tabs, look, mut crumb, plus, space_days, key_to_come } = row;
+	let room = room - key_to_come;
 	let now = cx.background_executor().now().saturating_duration_since(state.borrow().epoch).as_secs_f64();
 	let spring = (!cx.reduce_motion()).then_some(ZEN);
 	let mut moving = share_tags(state, &mut tabs, spring, now);
@@ -109,7 +122,7 @@ fn row_in(row: RowParts, state: &Rc<RefCell<RowState>>, room: f32, window: &mut 
 		})
 		.collect();
 	state.borrow_mut().open_tail = open.map_or(0., |at| tail_width(&tabs[at], false, window, cx));
-	let more = |count: usize| 2. * PAD_X + f32::from(bar_width_of(&more_words(count), Role::Ui, false, window, cx));
+	let more = |count: usize| more_width(count, window, cx);
 	let plus_w = f32::from(cx.look().tokens.size.bar_tile_h());
 	let laid = lay_out(&RowIn { tabs: &widths, drawn: &drawn, open, more: &more, plus: plus_w, gap: GAP, room });
 	// The lit glass glides to the open tab's place and width at rest, with every tab's tags and `⋮`
@@ -242,16 +255,17 @@ fn glide_lit(state: &Rc<RefCell<RowState>>, open: Option<(SharedString, f32, f32
 	kept.lit.as_mut().map(|(_, glide)| glide.advance(now))
 }
 
-/// How much of each tile's right end lies under the next tile, and is not drawn, from each tile's
-/// key, left edge and width as drawn this frame.
+/// How much of each tile's right end lies under the tiles after it, and is not drawn, from each
+/// tile's key, left edge and width as drawn this frame. Two tabs that join the row together ride in
+/// from the same place, so a tile is cut at the nearest of all the tiles after it, not only the next.
 fn under_next(spans: &[(SharedString, f32, f32)]) -> HashMap<SharedString, f32> {
-	spans
-		.windows(2)
-		.map(|pair| {
-			let ((key, left, width), (_, next, _)) = (&pair[0], &pair[1]);
-			(key.clone(), (left + width + GAP - next).clamp(0., *width))
-		})
-		.collect()
+	let mut cuts = HashMap::new();
+	let mut nearest_after = f32::INFINITY;
+	for (key, left, width) in spans.iter().rev() {
+		cuts.insert(key.clone(), (left + width + GAP - nearest_after).clamp(0., *width));
+		nearest_after = nearest_after.min(*left);
+	}
+	cuts
 }
 
 /// For the layout checks, each tile's span as it is drawn: none outside tests.
@@ -341,6 +355,10 @@ fn traveling(key: &str, offset: Pixels, tile: AnyElement) -> AnyElement {
 
 fn more_words(count: usize) -> String {
 	format!("{count} more")
+}
+
+fn more_width(count: usize, window: &Window, cx: &App) -> f32 {
+	2. * PAD_X + f32::from(bar_width_of(&more_words(count), Role::Ui, false, window, cx))
 }
 
 /// "N more": a menu of the folded tabs, each a space's name with its days left at the quiet tone.

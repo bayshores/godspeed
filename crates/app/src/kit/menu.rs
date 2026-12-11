@@ -64,6 +64,21 @@ pub(crate) struct MenuCursor {
 	pub(crate) open_gen: u64,
 }
 
+impl MenuCursor {
+	/// The pointer came over row `index` (`over`) or left it. The row it is over lights; leaving a
+	/// row the pointer lit darkens it, unless the list `stays` lit (Search, whose Return always has
+	/// a row to open). Says whether the lit row changed.
+	pub(crate) fn pointer(&mut self, index: usize, over: bool, stays: bool) -> bool {
+		let next = if over { Some(index) } else if self.lit == Some(index) && !self.keyed && !stays { None } else { self.lit };
+		if next == self.lit {
+			return false;
+		}
+		self.lit = next;
+		self.keyed = false;
+		true
+	}
+}
+
 pub(crate) fn cursor_key(id: &str) -> ElementId {
 	ElementId::Name(format!("menu-cursor:{id}").into())
 }
@@ -186,8 +201,8 @@ pub(crate) fn render_rows(name: &str, host: &RowHost<'_>, items: Vec<MenuItem>, 
 	div().id(ElementId::Name(format!("a11y:{name}").into())).role(A11yRole::Menu).w_full().child(list).into_any_element()
 }
 
-/// A row's box: its height and side room.
-fn row_frame(cx: &App) -> Div {
+/// A row's box: its height and side room. Search's rows use it too.
+pub(crate) fn row_frame(cx: &App) -> Div {
 	let menu = &cx.look().tokens.menu;
 	div().relative().w_full().h(menu.row).px(menu.side).flex().items_center()
 }
@@ -243,13 +258,7 @@ fn menu_row(host: &RowHost<'_>, index: usize, item: MenuItem, window: &mut Windo
 		.when(picked, |row| row.child(pixel::notched_backdrop(row_hover, None)))
 		.child(inner)
 		.on_hover(move |over, _, cx| {
-			let now = cursor.read(cx);
-			let next = if *over { Some(index) } else if now.lit == Some(index) && !now.keyed { None } else { now.lit };
-			if next != now.lit {
-				cursor.update(cx, |cursor, _| {
-					cursor.lit = next;
-					cursor.keyed = false;
-				});
+			if cursor.update(cx, |cursor, _| cursor.pointer(index, *over, false)) {
 				cx.notify(parent);
 			}
 		})
@@ -289,7 +298,18 @@ pub(crate) fn space_items(id: &str, spaces: &[SpaceRef], pick: impl Fn(SharedStr
 
 #[cfg(test)]
 mod tests {
-	use super::walked;
+	use super::{MenuCursor, walked};
+
+	#[test]
+	fn the_pointer_lights_its_row_and_a_list_that_stays_keeps_it_lit_when_it_leaves() {
+		let mut cursor = MenuCursor::default();
+		assert!(cursor.pointer(2, true, false) && cursor.lit == Some(2), "the row under the pointer lights");
+		assert!(cursor.pointer(2, false, false) && cursor.lit.is_none(), "a menu's row goes dark as the pointer leaves");
+		cursor.pointer(2, true, true);
+		assert!(!cursor.pointer(2, false, true) && cursor.lit == Some(2), "a list that stays keeps its row lit");
+		cursor = MenuCursor { lit: Some(1), keyed: true, open_gen: 0 };
+		assert!(!cursor.pointer(1, false, false) && cursor.lit == Some(1), "a row the keys lit stays lit as the pointer leaves");
+	}
 
 	#[test]
 	fn the_arrow_keys_walk_the_rows_as_the_tauri_menu_does() {

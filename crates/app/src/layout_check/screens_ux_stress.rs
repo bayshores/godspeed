@@ -12,7 +12,7 @@
 //!    right-side actions stay, the departing marker never covers the arriving tab, the squares keep
 //!    their space colors, and nothing asks for frames at rest.
 //! 4. A plain chat at `1440`: its More key sits in the sheet head, not the top bar; the teacher's
-//!    Activity panel shows its close key and a Following key that is not near-white.
+//!    sheet shows Follow on a row that is not near-white.
 //! 5. A lesson: a long bash code block wraps, the learner's bubble lifts off the sheet, and the
 //!    enlarged diagram covers the lesson (nothing shows through) with its close key on a glass tile.
 
@@ -364,7 +364,7 @@ fn stress_01_home_tall_zero_session_and_popups() {
 		assert!(!has_spaced, "A chat of a space must be listed only in its space, not on Home");
 		assert!(cont_b.left() > title_b.left(), "Continue button must sit right of its title in Resume Strip");
 		assert!(title_b.top() >= sheet_b.top(), "Resume Strip must sit inside Home's middle sheet");
-		assert!(check_frame_rules(&mut cx, window, Width::Wide, false).is_empty(), "stress-01 base Home rules failed");
+		assert!(check_frame_rules(&mut cx, window, Width::Wide).is_empty(), "stress-01 base Home rules failed");
 
 		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("home", "space")).is_none()).unwrap(), "Home's composer must have no space picker");
 		headless::picture(&mut cx, window, "stress-01-home-tall-1440x1050");
@@ -391,7 +391,7 @@ fn stress_01_home_tall_zero_session_and_popups() {
 		let (mut cx, window, _frame) = open_in(size(px(1440.), px(1050.)), move |_| zero_session_snapshot(now), Place::Home);
 		settle(&mut cx, window);
 		assert!(cx.update_window(window, |_, window, _| window.try_find("txt:home:empty-chats").is_some()).unwrap(), "Zero-session Home left rail missing empty state");
-		assert!(check_frame_rules(&mut cx, window, Width::Wide, false).is_empty(), "stress-02 zero-session Home rules failed");
+		assert!(check_frame_rules(&mut cx, window, Width::Wide).is_empty(), "stress-02 zero-session Home rules failed");
 		headless::picture(&mut cx, window, "stress-02-home-zero-session-1440");
 	}
 }
@@ -434,7 +434,7 @@ fn stress_02_space_long_files_narrow_toggle_and_overdue_125_zoom() {
 			.unwrap();
 		assert!(max_file_h <= 58.5, "Long filename exceeded 2-line cap: {max_file_h:.1} px");
 		assert!(root_top < group_top, "Root files must appear above collapsible folder groups: {root_top:.1} vs {group_top:.1}");
-		assert!(check_frame_rules(&mut cx, window, Width::Wide, false).is_empty(), "stress-05 Space 1440 rules failed");
+		assert!(check_frame_rules(&mut cx, window, Width::Wide).is_empty(), "stress-05 Space 1440 rules failed");
 		let pic = headless::picture(&mut cx, window, "stress-05-space-long-files-1440x1050");
 		// The toggle closes the sheet and the pointer rests on it.
 		click_and_settle(&mut cx, window, ctl("head", "file-tree"));
@@ -613,24 +613,14 @@ fn stress_04_quick_chat_more_in_sheet_and_quigley() {
 	assert!(more_b.top() >= bar_b.bottom(), "Wide chat More leaked into top bar: more={more_b:?}, bar={bar_b:?}");
 	headless::picture(&mut cx, window, "stress-10-quick-chat-1440");
 
-	// Open Quigley panel: verify non-white Following plate, single close icon,
-	// and no stray strip tooltip over the open panel.
+	// Open the teacher's sheet: Follow's row is not near-white.
 	let (mut cx2, window2, _frame2) = open_in(size(px(1440.), px(900.)), move |_| stress_snapshot(now, false), Place::Home);
 	settle(&mut cx2, window2);
 	click_and_settle(&mut cx2, window2, ctl("nav", "teacher"));
-	let (follow_b, white_px, has_panel_close) = cx2
-		.update_window(window2, |_, window, _| {
-			(
-				window.find(ctl("activity", "follow")).bounds(),
-				image::Rgba([245, 245, 245, 255]),
-				window.try_find(ctl("activity", "close")).is_some(),
-			)
-		})
-		.unwrap();
+	let follow_b = cx2.update_window(window2, |_, window, _| window.find(ctl("teacher", "follow")).bounds()).unwrap();
 	let pic2 = headless::picture(&mut cx2, window2, "stress-11-quigley-open-1440");
 	let fpx = sample_pixel(&pic2, follow_b.left() + px(4.), follow_b.top() + px(4.));
-	assert!(max_channel_diff(fpx, white_px) > 60, "Quigley Following button must not be blinding white in dark mode: {fpx:?}");
-	assert!(has_panel_close, "Quigley panel must show its single close button");
+	assert!(max_channel_diff(fpx, image::Rgba([245, 245, 245, 255])) > 60, "Follow's row in the teacher's sheet must not be blinding white: {fpx:?}");
 }
 
 #[test]

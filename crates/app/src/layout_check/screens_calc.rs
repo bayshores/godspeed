@@ -67,7 +67,7 @@ pub(super) fn inline_calculator_passes_layout_tab_keep_and_esc_at_all_four_width
 		cx.update_window(window, |_, window, cx| window.input("1/3 + 1/6 =", cx)).unwrap();
 		wait_for_calc_preview(&mut cx, window, &writing);
 		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("lesson:calc-preview")).is_some()).unwrap(), "preview chip should draw at {width}");
-		let mut breaches = check_frame_rules(&mut cx, window, class, false);
+		let mut breaches = check_frame_rules(&mut cx, window, class);
 		let asked = frames_asked_at_rest(&mut cx, window);
 		if asked > 0 {
 			breaches.push(format!("calc preview asked for {asked} frames at rest"));
@@ -82,7 +82,7 @@ pub(super) fn inline_calculator_passes_layout_tab_keep_and_esc_at_all_four_width
 		settle(&mut cx, window);
 		assert_eq!(cx.update(|cx| writing.read(cx).text(cx).to_string()), "1/3 + 1/6 = $\\frac{1}{2}\\approx 0.5$");
 		assert!(!cx.update(|cx| writing.read(cx).has_calc_preview()), "Tab must clear preview chip");
-		let kept_breaches = check_frame_rules(&mut cx, window, class, false);
+		let kept_breaches = check_frame_rules(&mut cx, window, class);
 		assert!(kept_breaches.is_empty(), "calc kept at {width}:\n{}", kept_breaches.join("\n"));
 		if pictures && (width - 1500.).abs() < 1. {
 			headless::picture(&mut cx, window, "calc-kept-1500");
@@ -128,7 +128,7 @@ pub(super) fn inline_calculator_passes_layout_tab_keep_and_esc_at_all_four_width
 			})
 			.unwrap();
 			wait_for_calc_preview(&mut cx, window, &writing);
-			let solve_breaches = check_frame_rules(&mut cx, window, class, false);
+			let solve_breaches = check_frame_rules(&mut cx, window, class);
 			assert!(solve_breaches.is_empty(), "calc solve preview at {width}:\n{}", solve_breaches.join("\n"));
 			if pictures {
 				headless::picture(&mut cx, window, "calc-solve-1500");

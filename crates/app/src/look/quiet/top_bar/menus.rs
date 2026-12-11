@@ -20,7 +20,7 @@ use crate::kit::keymap;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::menu::{self, MenuEnd, MenuItem};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
-use crate::kit::popup;
+use crate::kit::{popup, search, teacher_sheet};
 use crate::kit::words::{Role, Words};
 use crate::kit::ctl;
 use crate::look::ActiveLook as _;
@@ -31,9 +31,8 @@ use crate::pages::graph::GraphPage;
 use crate::pages::{Place, SpacePage};
 use crate::records::spaces::Space;
 
-const APP_MENU: [(&str, Option<&str>); 6] = [
+const APP_MENU: [(&str, Option<&str>); 5] = [
 	("Settings", Some("open-settings")),
-	("Search sessions", Some("sessions-search")),
 	("Keyboard shortcuts", Some("shortcuts")),
 	("Release notes", None),
 	("Report a bug", None),
@@ -195,7 +194,7 @@ pub(super) fn page_actions(parts: &FrameParts, narrow: bool, window: &mut Window
 			Some(edit_btn.into_any_element())
 		}
 		Head::Named => page_words.map(|(words, _)| words),
-		Head::Home => parts.home_has_left.then(|| one_window_find_word(&parts.frame, cx)),
+		Head::Home => None,
 	}
 }
 
@@ -243,8 +242,7 @@ fn space_progress_bar_actions(parts: &FrameParts, space_id: &SharedString, narro
 		bar_tile::words("head", "add-folder", "Add a folder", cx).on_click(move |_, _, cx| link_frame.update(cx, |frame, cx| frame.link_folder_to_space(link_id.clone(), cx)))
 	});
 	let graph = graph_word(&parts.frame, space_id, (false, narrow), window, cx);
-	let find_word = one_window_find_word(&parts.frame, cx);
-	h_flex().flex_none().items_center().gap(px(bar_tile::GAP)).children(add_folder).child(graph).child(find_word).into_any_element()
+	h_flex().flex_none().items_center().gap(px(bar_tile::GAP)).children(add_folder).child(graph).into_any_element()
 }
 
 fn space_graph_bar_actions(
@@ -261,14 +259,6 @@ fn space_graph_bar_actions(
 	};
 	let graph_word = (!finding).then(|| graph_word(&parts.frame, space_id, (true, narrow), window, cx));
 	h_flex().flex_none().items_center().gap(px(bar_tile::GAP)).children(graph_word).children(find_el).into_any_element()
-}
-
-/// Find (`⌘F`) for One Window Space (opens the Files filter) and Home (opens Find chats).
-fn one_window_find_word(frame: &Entity<Frame>, cx: &App) -> AnyElement {
-	let f = frame.clone();
-	bar_tile::icon("head", "find", IconName::Search, "Find", cx)
-		.on_click(move |_, window, cx| f.update(cx, |frame, cx| frame.open_one_window_find(window, cx)))
-		.into_any_element()
 }
 
 pub(super) fn zoom_word(parts: &FrameParts, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
@@ -297,6 +287,17 @@ pub(super) fn noise_word(parts: &FrameParts, window: &Window, cx: &App) -> Optio
 	}
 	let key = bar_tile::words("nav", "noise", "Noise", cx).tip("Stop brown noise").on_click(act(&parts.frame, window, Frame::toggle_noise));
 	Some(key.into_any_element())
+}
+
+/// The magnifier: Search's key, and its sheet under it while open.
+pub(super) fn search_key(parts: &FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
+	let frame = parts.frame.clone();
+	let on_pick: search::OnPick = Rc::new(move |chat_id, _, cx| frame.update(cx, |frame, cx| frame.open_saved_chat(chat_id, cx)));
+	search::key((&parts.frame, &parts.feed, parts.now_ms), on_pick, window, cx)
+}
+
+pub(super) fn teacher_key(parts: &FrameParts, width: f32, window: &mut Window, cx: &mut App) -> AnyElement {
+	teacher_sheet::key(&parts.frame, (&parts.teacher, &parts.doing), parts.teacher_sheet.clone(), width, window, cx)
 }
 
 pub(super) fn app_menu(parts: &FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -330,8 +331,9 @@ pub(super) fn app_menu(parts: &FrameParts, window: &mut Window, cx: &mut App) ->
 	if parts.sounds_on {
 		let frame = parts.frame.clone();
 		let status = if parts.noise_playing { "On" } else { "Off" };
+		// After Keyboard shortcuts.
 		items.insert(
-			3,
+			2,
 			MenuItem {
 				id: "noise".into(),
 				square: None,

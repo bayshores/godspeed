@@ -10,13 +10,12 @@ use gs_core::session::code_question::{fenced_code, write_code_input_problems, wr
 use gs_core::session::compaction::{
 	KEEP_RECENT_TOKENS, build_compaction_prompt, compaction_cut_index, compaction_span, effective_threshold_tokens, estimate_message_tokens, estimate_tokens, local_summary, new_compaction_marker, plan_tree_to_text, serialize_for_summary,
 };
-use gs_core::session::cost_summary::graph_cost_summary;
 use gs_core::session::jobs::{accumulate_job_usage, build_abort_steer, build_subagent_steer, is_subagent_failure, pi_usage_to_step, steer_delivered};
 use gs_core::session::plan::{derive_plan_statuses_lh, derived_node_status};
 use gs_core::session::plan_step_bar::step_position;
 use gs_core::session::plan_tree::create_tree;
 use gs_core::session::practice_outcomes::practice_outcomes;
-use gs_core::session::prices::{CallUsage, is_subscription_model, session_cost, subscription_labels, sum_steps};
+use gs_core::session::prices::session_cost;
 use gs_core::session::probe::{PROBE_DONE_ACK_TEXT, probe_done_input_schema};
 use gs_core::session::question_core::{
 	ask_input_schema, ask_option_problems, coerce_correct_answer, compact_answer_for_model, confidence_level, explain_input_base, explain_input_object, explain_input_problems, level_percent,
@@ -312,19 +311,12 @@ fn jobs_match_node() {
 #[test]
 fn prices_match_node() {
 	let case = golden("prices");
-	each(&case["subscription"], "subscription", |i| is_subscription_model(i.as_str()).into());
-	each(&case["labels"], "labels", |i| subscription_labels(&arr(i).iter().map(Json::as_str).collect::<Vec<_>>()).into());
-	each(&case["sums"], "sum", |i| sum_steps(&arr(i).iter().map(CallUsage::from_json).collect::<Vec<_>>()).to_json());
+	// A model is a plan's when a chat of one turn on it counts a plan turn, and a chat's plan labels
+	// are the ones its cost names.
+	let cost_of = |models: &[Json]| session_cost(&json!({ "turns": models.iter().map(|model| json!({ "model": model.clone() })).collect::<Json>() }));
+	each(&case["subscription"], "subscription", |i| cost_of(std::slice::from_ref(i)).get("subscription").is_some().into());
+	each(&case["labels"], "labels", |i| cost_of(arr(i))["subscriptionProviders"].items().iter().cloned().collect::<Json>());
 	each(&case["costs"], "cost", session_cost);
-}
-
-#[test]
-fn cost_summary_matches_node() {
-	let case = golden("cost summary");
-	each(&case["made"], "cost summary", graph_cost_summary);
-	let chats: Vec<Json> = fixture_chats().iter().map(|c| object(vec![("title", c["title"].clone()), ("extractions", c.get("extractions").and_then(present).cloned().unwrap_or_else(|| Json::Arr(vec![])))])).collect();
-	let input = object(vec![("chats", chats.into()), ("sources", Json::Arr(vec![]))]);
-	same(&graph_cost_summary(&input), &case["seeded"], "seeded cost summary");
 }
 
 #[test]

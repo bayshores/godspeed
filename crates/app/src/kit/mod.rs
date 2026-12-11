@@ -7,12 +7,11 @@
 //! what it holds, with the reason; `clipping` a box that clips what it holds on purpose).
 //! `test_support()` adds no layout node.
 
-pub(crate) mod activity;
-mod activity_sections;
 pub(crate) mod agent_card;
 mod agent_card_state;
 pub(crate) mod ask;
 pub(crate) mod backdrop;
+pub(crate) mod bar_sheet;
 pub(crate) mod bar_tile;
 pub(crate) mod chats_files_sheet;
 pub(crate) mod chips;
@@ -82,7 +81,8 @@ pub(crate) mod slider;
 pub(crate) mod space_check;
 pub(crate) mod space_dialogs;
 pub(crate) mod space_page;
-pub(crate) mod teacher_popover;
+pub(crate) mod teacher_sheet;
+mod teacher_sheet_rows;
 pub(crate) mod title_strip;
 pub(crate) mod update_banner;
 pub(crate) mod whats_new;

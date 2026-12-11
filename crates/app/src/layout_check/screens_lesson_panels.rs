@@ -241,7 +241,7 @@ fn check_docks_citation_jump_and_resize_across_widths() {
 			click_in_sight(&mut cx, window, ctl("head", "document"));
 			settle(&mut cx, window);
 			assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("doc-panel", "close")).is_some()).unwrap(), "Document panel missing at {window_width}");
-			let breaches = check_frame_rules(&mut cx, window, expected_width, false);
+			let breaches = check_frame_rules(&mut cx, window, expected_width);
 			assert!(breaches.is_empty(), "Document panel breaches at {window_width}:\n{}", breaches.join("\n"));
 			assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Document panel asks frames at rest ({window_width})");
 			if (window_width - 880.).abs() < 1. {
@@ -282,7 +282,7 @@ fn check_docks_citation_jump_and_resize_across_widths() {
 			settle(&mut cx, window);
 			assert_eq!(cx.update(|cx| frame.read(cx).view_state().right_tab("spc_prob")), RightTab::File, "citation did not open right File tab at {window_width}");
 			assert!(cx.update_window(window, |_, window, _| window.try_find(reg("ow-file:view")).is_some()).unwrap(), "right File viewer missing at {window_width}");
-			let breaches = check_frame_rules(&mut cx, window, expected_width, false);
+			let breaches = check_frame_rules(&mut cx, window, expected_width);
 			assert!(breaches.is_empty(), "right File tab breaches at {window_width}:\n{}", breaches.join("\n"));
 			assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "right File tab asks frames at rest ({window_width})");
 			if (window_width - 1500.).abs() < 1. {
@@ -332,7 +332,7 @@ fn whole_problem_shows_when_the_drawn_part_is_taller_than_the_folded_excerpt() {
 		headless::picture(&mut cx, window, &format!("strip-part-{}-beside-document", part.len()));
 		assert!(strip.size.width < px(480.), "the lesson room is at its narrowest beside the Document panel: the strip is {:?} wide", strip.size.width);
 		assert_eq!(key, cut, "a part of {} characters in an excerpt {:?} tall: \"Whole problem\" shows only when the excerpt cuts it", part.len(), excerpt.size.height);
-		let breaches = check_frame_rules(&mut cx, window, crate::look::compose::Width::of(px(width)), false);
+		let breaches = check_frame_rules(&mut cx, window, crate::look::compose::Width::of(px(width)));
 		assert!(breaches.is_empty(), "{}", breaches.join("\n"));
 	}
 }
@@ -414,7 +414,7 @@ fn homework_pdf_problem_doc_panel_and_folded_strip_render_cleanly() {
 	cx.update(|cx| page.update(cx, |page, cx| page.open_source("HW 3 Portrait, p. 1", cx)));
 	settle(&mut cx, window);
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("ow-file:view")).is_some()).unwrap(), "wide source open did not open right File tab");
-	let wide_open_breaches = check_frame_rules(&mut cx, window, crate::look::compose::Width::Wide, false);
+	let wide_open_breaches = check_frame_rules(&mut cx, window, crate::look::compose::Width::Wide);
 	assert!(wide_open_breaches.is_empty(), "wide open problem + right File tab breaches:\n{}", wide_open_breaches.join("\n"));
 
 	// 2. Narrow side-by-side doc_panel mode (880 < TWO_COL_AT): open strip + portrait doc-panel:page-1.
@@ -450,7 +450,7 @@ fn homework_pdf_problem_doc_panel_and_folded_strip_render_cleanly() {
 	assert!(headless::ink_in(&open_pic, strip_img) > 500, "strip problem piece rendered blank when Document panel opened");
 	let page_ratio = f32::from(doc_page1.size.height) / f32::from(doc_page1.size.width).max(1.0);
 	assert!((page_ratio - 792.0 / 612.0).abs() < 0.08, "doc-panel:page-1 shrank out of portrait aspect (ratio {page_ratio:.2}, bounds {doc_page1:?})");
-	let open_breaches = check_frame_rules(&mut cx_d, win_d, crate::look::compose::Width::of(px(880.)), false);
+	let open_breaches = check_frame_rules(&mut cx_d, win_d, crate::look::compose::Width::of(px(880.)));
 	assert!(open_breaches.is_empty(), "open strip + doc panel breaches:\n{}", open_breaches.join("\n"));
 
 	// 3. Folded strip mode (`sent_after_open = true`) beside Document panel still draws crisp ink.
@@ -521,6 +521,6 @@ fn collapsed_answered_matrix_and_svg_right_edge_render_unclipped() {
 		assert!(mb.top() >= row_b.top() - px(1.) && mb.bottom() <= row_b.bottom() + px(1.), "collapsed matrix {mb:?} overflowed row {row_b:?}");
 	}
 	assert!(fig_b.size.width > px(360.), "teacher SVG with right-edge label did not expand beyond 360px: {fig_b:?}");
-	let breaches = check_frame_rules(&mut cx, window, crate::look::compose::Width::Wide, false);
+	let breaches = check_frame_rules(&mut cx, window, crate::look::compose::Width::Wide);
 	assert!(breaches.is_empty(), "matrix + SVG lesson breaches:\n{}", breaches.join("\n"));
 }

@@ -116,7 +116,7 @@ pub(super) fn plugins_and_demos_pass_at_all_four_widths() {
 			assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("head", "plugin-0")).is_some()).unwrap(), "lesson bar plugin word missing at {width}");
 		}
 		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("lesson:demo-4")).is_some()).unwrap(), "ready DemoCard missing at {width}");
-		let mut breaches = check_frame_rules(&mut cx, window, class, false);
+		let mut breaches = check_frame_rules(&mut cx, window, class);
 		let asked = frames_asked_at_rest(&mut cx, window);
 		if asked > 0 {
 			breaches.push(format!("lesson plugins/demo asked for {asked} frames at rest"));
@@ -143,7 +143,7 @@ pub(super) fn plugins_and_demos_pass_at_all_four_widths() {
 		cx.update(|cx| bar.update(cx, |b, cx| b.set_fixture_demo_error("steer_wave_1", "ReferenceError: canvas is not defined", cx)));
 		settle(&mut cx, window);
 		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("lesson", "demo-err-send-4")).is_some()).unwrap(), "demo error send button missing at {width}");
-		let err_breaches = check_frame_rules(&mut cx, window, class, false);
+		let err_breaches = check_frame_rules(&mut cx, window, class);
 		assert!(err_breaches.is_empty(), "lesson demo error at {width}:\n{}", err_breaches.join("\n"));
 		if pictures && (width - 1500.).abs() < 1. {
 			headless::picture(&mut cx, window, "lesson-demo-error-1500");
@@ -158,7 +158,7 @@ pub(super) fn plugins_and_demos_pass_at_all_four_widths() {
 		prepare_space_plugin(&mut cx_sp, window_sp, &frame_sp);
 		assert!(cx_sp.update_window(window_sp, |_, window, _| window.try_find(reg("plugin-tab:card")).is_some()).unwrap(), "plugin tab card missing at {width}");
 		assert!(cx_sp.update_window(window_sp, |_, window, _| window.try_find(ctl("head", "tab-plugin-0")).is_some()).unwrap(), "space header plugin tab missing at {width}");
-		let mut sp_breaches = check_frame_rules(&mut cx_sp, window_sp, class, false);
+		let mut sp_breaches = check_frame_rules(&mut cx_sp, window_sp, class);
 		let asked_sp = frames_asked_at_rest(&mut cx_sp, window_sp);
 		if asked_sp > 0 {
 			sp_breaches.push(format!("space plugin tab asked for {asked_sp} frames at rest"));

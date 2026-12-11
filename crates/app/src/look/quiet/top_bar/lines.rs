@@ -1,0 +1,246 @@
+//! The bar's form and the frames between its forms. The bar is two lines whenever one line cannot
+//! hold the page's words, the open tab's whole name with its crumb, and the teacher's key reading
+//! "Needs you", which is always kept room for so the bar's height never changes with what the
+//! teacher is doing. The widths come from the groups as drawn on the frame before, so the choice
+//! takes no second layout; a dead band keeps a bar near its limit from flickering.
+//!
+//! Going to two lines the bar grows, and the tabs and the keys after them drop to the new line;
+//! then the page's words slide right into the room the keys left, while the tabs reach left to the
+//! line's start. Going back it does the same in reverse. The drop takes the move's first half and
+//! the slide its second, each starting and ending gently, so each part moves along one axis at a
+//! time and none crosses another. Under Reduce Motion the bar is in its new form at once.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use gpui_kit::base::ElementExt as _;
+use gpui_kit::component::h_flex;
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, App, ElementId, Pixels, TestSupportExt as _, Window, div, px};
+
+use super::housing::{gutter_width, traffic_gutter};
+use super::RIGHT_PAD;
+use crate::derive::bar_lines;
+use crate::frame::window::drags;
+use crate::kit::bar_tile::GAP;
+use crate::kit::popup::{self, Bar};
+use crate::kit::reg;
+use crate::look::ActiveLook as _;
+use crate::look::moves::{Curve, Move};
+use crate::motion::{self, Travel};
+use crate::pages::Place;
+
+/// Closer than this share of the way, the bar is in its form.
+const REST: f32 = 0.0001;
+
+/// How wide the bar's groups were when last drawn: the page's words with the column toggles, the
+/// size word, the keys that end the bar, the teacher's key among them, and the window's own
+/// buttons.
+#[derive(Clone, Copy, Default)]
+struct Groups {
+	words: f32,
+	zoom: f32,
+	keys: f32,
+	teacher: f32,
+	window: f32,
+}
+
+/// One of the groups `Groups` measures.
+#[derive(Clone, Copy)]
+pub(super) enum Group {
+	Words,
+	Zoom,
+	Keys,
+	Teacher,
+	Window,
+}
+
+/// What one line holds besides the groups as drawn: the tabs at their least, the teacher's key at
+/// its widest, the right column's toggle, which two lines leave out of the words, and the room
+/// after the bar's last key.
+pub(super) struct OneLine {
+	pub(super) tabs: f32,
+	pub(super) teacher: f32,
+	pub(super) right_toggle: f32,
+	pub(super) end_pad: f32,
+}
+
+impl Groups {
+	/// The width one line needs, with the words as two lines would leave them out when `two` drew
+	/// them; none when the page has no words of its own, which keeps one line.
+	fn one_line(&self, holds: &OneLine, two: bool) -> Option<f32> {
+		let after = |width: f32| if width > 0. { width + GAP } else { 0. };
+		let words = match (two && holds.right_toggle > 0., self.words > 0.) {
+			(true, true) => self.words + GAP + holds.right_toggle,
+			(true, false) => holds.right_toggle,
+			(false, _) => self.words,
+		};
+		let keys = self.keys - self.teacher + holds.teacher.max(self.teacher);
+		(words > 0.).then(|| f32::from(gutter_width()) + GAP + holds.tabs + GAP + after(self.zoom) + after(words) + keys + holds.end_pad + self.window)
+	}
+}
+
+/// What the bar keeps between frames.
+#[derive(Default)]
+struct Kept {
+	/// The groups as drawn on the frame before.
+	groups: Cell<Option<Groups>>,
+	/// The place and look the groups were drawn for; words drawn for another are not this page's.
+	drawn_for: RefCell<Option<(Place, bool)>>,
+	/// Whether the bar is two lines, once the groups have said.
+	two: Cell<Option<bool>>,
+}
+
+/// The bar's measures this frame: the groups as drawn on the frame before, none before the first,
+/// and whether they were drawn for this page and look.
+pub(super) struct Measures {
+	kept: Rc<Kept>,
+	last: Option<Groups>,
+	fresh: bool,
+}
+
+/// The groups as drawn on the frame before, for a bar drawn now for `drawn_for`: the place and
+/// whether the look is compact.
+pub(super) fn measures(drawn_for: (Place, bool), window: &mut Window, cx: &mut App) -> Measures {
+	let kept = window.use_keyed_state(ElementId::Name("top-bar:lines".into()), cx, |_, _| Rc::new(Kept::default())).read(cx).clone();
+	let last = kept.groups.replace(None);
+	let fresh = kept.drawn_for.replace(Some(drawn_for.clone())).as_ref() == Some(&drawn_for);
+	Measures { kept, last, fresh }
+}
+
+impl Measures {
+	/// `group` in a box that keeps its drawn width for the next frame's choice and moves.
+	pub(super) fn measured(&self, group: Group, content: impl IntoElement) -> AnyElement {
+		let kept = self.kept.clone();
+		div()
+			.flex_none()
+			.child(content)
+			.on_prepaint(move |bounds, _, _| {
+				let mut groups = kept.groups.get().unwrap_or_default();
+				let width = f32::from(bounds.size.width);
+				match group {
+					Group::Words => groups.words = width,
+					Group::Zoom => groups.zoom = width,
+					Group::Keys => groups.keys = width,
+					Group::Teacher => groups.teacher = width,
+					Group::Window => groups.window = width,
+				}
+				kept.groups.set(Some(groups));
+			})
+			.into_any_element()
+	}
+
+	/// Chooses one line or two for `room` points, and sends the bar toward it. With groups drawn
+	/// for another page or look it keeps its form a frame, and the first form it takes from them
+	/// is there at once.
+	pub(super) fn lines(self, holds: &OneLine, room: f32, window: &mut Window, cx: &mut App) -> Lines {
+		let was = self.kept.two.get();
+		let chosen = match self.last.filter(|_| self.fresh) {
+			Some(groups) => Some(groups.one_line(holds, was == Some(true)).is_some_and(|need| bar_lines::two_lines(was == Some(true), need, room))),
+			None => was,
+		};
+		self.kept.two.set(chosen);
+		let two = chosen == Some(true);
+		if was.is_some() && chosen != was {
+			// Whatever drew before the bar this frame read its old height.
+			motion::redraw_next_frame(window);
+		}
+		let end = if two { 1. } else { 0. };
+		let half_move = cx.look().moves.bar_lines;
+		// Straight in time over both halves; each half then eases on its own curve.
+		let whole = Move { length: half_move.length * 2, curve: Curve::Linear };
+		let shift: f32 = if chosen.is_some() { motion::to("top-bar:lines-move", end, whole, Travel::Place, window, cx) } else { end };
+		// A bar not yet drawn has no widths to move from, so it is in its form at once.
+		let settled = self.last.is_none() || (shift - end).abs() < REST;
+		let ease = motion::easing(half_move.curve);
+		let half = |from: f32| ease.sample(((shift - from) * 2.).clamp(0., 1.));
+		Lines { drop: half(0.), slide: half(0.5), settled, two, measures: self }
+	}
+}
+
+/// How far the bar is from one line (0) to two (1): `drop` for the tabs and the keys after them
+/// moving down a line, `slide` for the words moving to the line's end and the tabs to its start.
+pub(super) struct Lines {
+	drop: f32,
+	slide: f32,
+	settled: bool,
+	two: bool,
+	measures: Measures,
+}
+
+impl Lines {
+	/// In one of its two forms, not between them.
+	pub(super) fn settled(&self) -> bool {
+		self.settled
+	}
+
+	/// Two lines, or on the way to them.
+	pub(super) fn two(&self) -> bool {
+		self.two
+	}
+
+	pub(super) fn measured(&self, group: Group, content: impl IntoElement) -> AnyElement {
+		self.measures.measured(group, content)
+	}
+}
+
+/// The bar's parts for the frames between its forms.
+pub(super) struct Parts {
+	pub(super) nav: AnyElement,
+	pub(super) zoom: Option<AnyElement>,
+	pub(super) words: Option<AnyElement>,
+	pub(super) keys: AnyElement,
+	pub(super) window_buttons: Option<AnyElement>,
+}
+
+/// The bar between its forms: the words on the first line, kept beside the keys' place by the
+/// share not yet slid; the tabs, the size word and the keys on a line that drops from the first to
+/// the second, its ends moving from the one-line places to the two-line ones as the words slide.
+pub(super) fn between(lines: &Lines, parts: Parts, (row_h, narrow_h): (Pixels, Pixels), end_pad: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
+	let groups = lines.measures.last.unwrap_or_default();
+	let after = |width: f32| if width > 0. { width + GAP } else { 0. };
+	let (drop, unslid) = (lines.drop, 1. - lines.slide);
+	// One line ends before the window's buttons; the second line runs to the bar's end.
+	let one_line_end = groups.window + f32::from(end_pad);
+	let start = RIGHT_PAD + (f32::from(gutter_width()) + GAP - RIGHT_PAD) * unslid;
+	let end = RIGHT_PAD + (one_line_end - RIGHT_PAD) * unslid;
+	// The margins sit outside the measured boxes, so they are not measured as the groups' widths.
+	let words = parts.words.map(|words| div().flex_none().mr(px(after(groups.keys) * unslid)).child(lines.measured(Group::Words, words)));
+	let zoom = parts.zoom.map(|zoom| lines.measured(Group::Zoom, zoom));
+	let keys = div().flex_none().ml(px(after(groups.words) * unslid)).child(lines.measured(Group::Keys, parts.keys));
+	let window_buttons = parts.window_buttons.map(|buttons| lines.measured(Group::Window, buttons));
+	let first = h_flex()
+		.absolute()
+		.top_0()
+		.left_0()
+		.w_full()
+		.h(row_h)
+		.items_center()
+		.child(drags(h_flex()).flex_1().min_w_0().h_full().pr(end_pad).items_center().child(traffic_gutter(cx)).child(div().flex_1().min_w(px(GAP)).h_full()).children(words))
+		.children(window_buttons);
+	let second = drags(h_flex())
+		.absolute()
+		.top(row_h * drop)
+		.left_0()
+		.w_full()
+		.h(row_h)
+		.pl(px(start))
+		.pr(px(end))
+		.gap(px(GAP))
+		.items_center()
+		.child(parts.nav)
+		.children(zoom)
+		.child(keys);
+	let span = popup::bar_span(Bar::Top, window, cx);
+	div()
+		.id(reg(Bar::Top.name()))
+		.relative()
+		.w_full()
+		.h(row_h + (narrow_h - row_h) * drop)
+		.flex_none()
+		.child(second)
+		.child(first)
+		.on_prepaint(move |bounds, _, _| span.set(Some((bounds.top(), bounds.bottom()))))
+		.test_support()
+		.into_any_element()
+}

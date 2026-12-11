@@ -202,7 +202,7 @@ fn check_old_setup_and_update_banners(
 	cx.update_window(window, |_, window, cx| window.dispatch_event(gpui_kit::PlatformInput::MouseMove(away), cx)).unwrap();
 	settle(cx, window);
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("old-setup-notice")).is_some()).unwrap());
-	let old_breaches = check_frame_rules(cx, window, class, false);
+	let old_breaches = check_frame_rules(cx, window, class);
 	assert!(old_breaches.is_empty(), "old-setup notice at {width}:\n{}", old_breaches.join("\n"));
 	cx.update_window(window, |_, window, cx| window.click(ctl("old-setup", "remove"), cx)).unwrap();
 	settle(cx, window);
@@ -222,7 +222,7 @@ fn check_old_setup_and_update_banners(
 	.unwrap();
 	settle(cx, window);
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("update-banner")).is_some()).unwrap());
-	let dl_breaches = check_frame_rules(cx, window, class, false);
+	let dl_breaches = check_frame_rules(cx, window, class);
 	assert!(dl_breaches.is_empty(), "update banner downloading at {width}:\n{}", dl_breaches.join("\n"));
 
 	cx.update_window(window, |_, _, cx| {
@@ -235,7 +235,7 @@ fn check_old_setup_and_update_banners(
 	})
 	.unwrap();
 	settle(cx, window);
-	let ready_breaches = check_frame_rules(cx, window, class, false);
+	let ready_breaches = check_frame_rules(cx, window, class);
 	assert!(ready_breaches.is_empty(), "update banner downloaded at {width}:\n{}", ready_breaches.join("\n"));
 	if pictures && (width - 1500.).abs() < 1. {
 		headless::picture(cx, window, "first-run-update-banner-home-1500");
@@ -290,7 +290,7 @@ fn check_five_settings_tabs(
 			cx.update_window(window, |_, window, _| window.try_find(reg(expected_reg)).is_some()).unwrap(),
 			"Settings tab {tab_id} must render real content ({expected_reg}) at {width}"
 		);
-		let tab_breaches = check_frame_rules(cx, window, class, false);
+		let tab_breaches = check_frame_rules(cx, window, class);
 		assert!(tab_breaches.is_empty(), "Settings {tab_id} at {width}:\n{}", tab_breaches.join("\n"));
 		if tab_id == "nav-teacher" {
 			if pictures && (width - 1500.).abs() < 1. {

@@ -1,6 +1,6 @@
 //! Headless Mac layout and behavior checks for window state and the page magnifier: pinch,
 //! `mod+scroll`, reset to 100%, sidebar isolation, persistent Follow across frame reopen, and the
-//! magnified head indicator and Activity Follow states at all four widths.
+//! magnified head indicator and Follow on and off in the teacher's sheet at all four widths.
 
 use std::path::PathBuf;
 
@@ -9,10 +9,10 @@ use gpui_kit::{AppContext as _, Modifiers, PinchEvent, PlatformInput, Point, Pix
 use gs_base::{clock, ids};
 
 use super::progress_views::{FULL, progress_full};
-use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open, settle, tab_order, teacher_key, views};
+use super::{HEIGHT, WIDTHS, check_frame_rules, check_sheet, click_and_settle, frames_asked_at_rest, open, settle, tab_order, teacher_key, views};
 use crate::frame::Frame;
 use crate::headless;
-use crate::kit::ctl;
+use crate::kit::{ctl, teacher_sheet};
 use crate::magnifier::{self, Camera};
 use crate::os::menus::CloseWindow;
 use crate::pages::{Place, SpacePage};
@@ -122,8 +122,8 @@ fn toggling_follow_survives_reopening_frame() {
 		});
 		settle(&mut cx, window);
 		assert!(cx.update(|cx| frame.read(cx).view_state().follow), "Follow defaults to on");
-		click_and_settle(&mut cx, window, teacher_key(1500.));
-		click_and_settle(&mut cx, window, ctl("activity", "follow"));
+		click_and_settle(&mut cx, window, teacher_key());
+		click_and_settle(&mut cx, window, ctl("teacher", "follow"));
 		assert!(!cx.update(|cx| frame.read(cx).view_state().follow), "clicking Follow did not turn it off");
 	}
 
@@ -162,7 +162,7 @@ fn close_window_runs_the_close_hook_then_closes() {
 	assert!(ViewStateStore::load(path).state().window.is_some(), "Close Window skipped the close hook: the window's place was not saved");
 }
 
-/// Checks the magnified head reset indicator and Activity Follow on/off states at all four widths.
+/// Checks the magnified head reset indicator and Follow on and off in the teacher's sheet at all four widths.
 #[test]
 pub(super) fn window_state_screens_pass_layout_at_the_four_widths() {
 	let mut failures: Vec<String> = Vec::new();
@@ -174,7 +174,7 @@ pub(super) fn window_state_screens_pass_layout_at_the_four_widths() {
 		if cx.update_window(window, |_, window, _| window.try_find(ctl("head", "zoom")).is_none()).unwrap() {
 			failures.push(format!("{label}: head zoom indicator is missing"));
 		}
-		for breach in check_frame_rules(&mut cx, window, class, false) {
+		for breach in check_frame_rules(&mut cx, window, class) {
 			failures.push(format!("{label}: {breach}"));
 		}
 		let asked = frames_asked_at_rest(&mut cx, window);
@@ -185,14 +185,14 @@ pub(super) fn window_state_screens_pass_layout_at_the_four_widths() {
 			failures.push(format!("{label}: {breach}"));
 		}
 
-		// Open Activity and toggle Follow off, then re-check rules, rest, and Tab reach.
-		click_and_settle(&mut cx, window, teacher_key(width));
-		click_and_settle(&mut cx, window, ctl("activity", "follow"));
-		let label = format!("state-magnified-activity-follow-off at {width} ({class:?})");
+		// Open the teacher's sheet and turn Follow off, then re-check rules, rest, and Tab reach.
+		click_and_settle(&mut cx, window, teacher_key());
+		click_and_settle(&mut cx, window, ctl("teacher", "follow"));
+		let label = format!("state-magnified-teacher-follow-off at {width} ({class:?})");
 		if cx.update(|cx| frame.read(cx).view_state().follow) {
 			failures.push(format!("{label}: Follow did not turn off"));
 		}
-		for breach in check_frame_rules(&mut cx, window, class, true) {
+		for breach in check_sheet(&mut cx, window, teacher_sheet::SHEET) {
 			failures.push(format!("{label}: {breach}"));
 		}
 		let asked = frames_asked_at_rest(&mut cx, window);

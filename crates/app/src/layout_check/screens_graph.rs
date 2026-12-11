@@ -173,7 +173,7 @@ pub(super) fn check_settled(cx: &mut HeadlessAppContext, window: AnyWindowHandle
 	cx.background_executor.advance_clock(Duration::from_secs(2));
 	cx.run_until_parked();
 	settle(cx, window);
-	let mut breaches = check_frame_rules(cx, window, class, false);
+	let mut breaches = check_frame_rules(cx, window, class);
 	breaches.extend(tab_order::check_reach(cx, window, frame));
 	cx.background_executor.advance_clock(Duration::from_secs(2));
 	cx.run_until_parked();

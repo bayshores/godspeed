@@ -51,8 +51,8 @@ pub(super) fn export_shot(cx: &mut HeadlessAppContext, window: AnyWindowHandle, 
 	pic.image.save(dir.join(format!("{name}.png"))).unwrap();
 }
 
-pub(super) fn assert_clean(cx: &mut HeadlessAppContext, window: AnyWindowHandle, width: f32, activity: bool, label: &str) {
-	let mut breaches = check_frame_rules(cx, window, Width::of(px(width)), activity);
+pub(super) fn assert_clean(cx: &mut HeadlessAppContext, window: AnyWindowHandle, width: f32, label: &str) {
+	let mut breaches = check_frame_rules(cx, window, Width::of(px(width)));
 	let asked = frames_asked_at_rest(cx, window);
 	if asked > 0 {
 		breaches.push(format!("motion at rest: asked for {asked} frames after settling"));
@@ -306,7 +306,7 @@ fn space_chat_plan_file_and_checks() {
 	assert!(shows(&mut cx, window, ctl("lesson", "end-plan")), "End plan key missing");
 	assert!(shows(&mut cx, window, ctl("lesson", "send")), "foot Send key missing");
 	assert!(shows(&mut cx, window, ctl("head", "right-col")), "top-bar right-column toggle missing");
-	assert_clean(&mut cx, window, 1440., false, "01-space-chat-plan-dark");
+	assert_clean(&mut cx, window, 1440., "01-space-chat-plan-dark");
 	export_shot(&mut cx, window, "01-space-chat-plan-1440-dark");
 
 	// 02: File open beside the chat (warm-paper PDF + close key + citation hover tether).
@@ -319,7 +319,7 @@ fn space_chat_plan_file_and_checks() {
 	assert!(shows(&mut cx, window, reg("ow-file:view")), "right File view missing");
 	assert!(shows(&mut cx, window, ctl("ow-right", "file-close")), "right File close key missing");
 	assert!(shows(&mut cx, window, reg("ow-file:page-head-12")), "tethered page 12 header missing");
-	assert_clean(&mut cx, window, 1440., false, "02-space-chat-file-dark");
+	assert_clean(&mut cx, window, 1440., "02-space-chat-file-dark");
 	export_shot(&mut cx, window, "02-space-chat-file-1440-dark");
 	cx.update(|cx| lesson.update(cx, |p, cx| p.hover_source(None, cx)));
 	click_and_settle(&mut cx, window, ctl("ow-right", "file-close"));
@@ -336,20 +336,20 @@ fn space_chat_plan_file_and_checks() {
 	assert!(shows(&mut cx, window, ctl("lesson", "skip")), "check Skip key missing");
 	assert!(!shows(&mut cx, window, ctl("lesson", "stuck")), "How sure? must replace Stuck? once a choice is picked");
 	assert!(has_ancestor(&mut cx, window, ctl("lesson", "answer"), "card-tile"), "Answer should be bright once a choice is picked");
-	assert_clean(&mut cx, window, 1440., false, "03-space-chat-check-choice-dark");
+	assert_clean(&mut cx, window, 1440., "03-space-chat-check-choice-dark");
 	export_shot(&mut cx, window, "03-space-chat-check-choice-1440-dark");
 
 	// Verify End plan silently clears the running study plan.
 	click_and_settle(&mut cx, window, ctl("lesson", "end-plan"));
 	assert!(!cx.update(|cx| lesson.read(cx).plan_running), "End plan must stop plan_running");
 	assert!(!shows(&mut cx, window, ctl("lesson", "end-plan")), "End plan key must vanish after ending plan");
-	assert_clean(&mut cx, window, 1440., false, "after-end-plan");
+	assert_clean(&mut cx, window, 1440., "after-end-plan");
 
 	// 04: Short 1440x720 window with written check card + "Your answer" visible.
 	let (mut cx, window, _) = open_space_chat(1440., 720., now, Some(typed_question()));
 	let input_b = bounds_of(&mut cx, window, ctl("lesson", "check-input")).expect("written check-input missing");
 	assert!(f32::from(input_b.bottom()) <= 720., "written check-input bottom {} exceeds 720 px window", f32::from(input_b.bottom()));
-	assert_clean(&mut cx, window, 1440., false, "04-space-chat-check-written-1440x720");
+	assert_clean(&mut cx, window, 1440., "04-space-chat-check-written-1440x720");
 	export_shot(&mut cx, window, "04-space-chat-check-written-1440x720-dark");
 }
 
@@ -365,7 +365,7 @@ fn home_overview_and_unspaced_chat() {
 	assert!(shows(&mut cx, window, ctl("home", "quick-check")), "Home Quick check card missing");
 	assert!(shows(&mut cx, window, reg("home:made")), "Home Made card missing");
 	assert!(shows(&mut cx, window, ctl("study", "ask")), "Home Ask anything Send key missing");
-	assert_clean(&mut cx, window, 1440., false, "05-home-overview-dark");
+	assert_clean(&mut cx, window, 1440., "05-home-overview-dark");
 	export_shot(&mut cx, window, "05-home-overview-1440-dark");
 
 	let (mut cx, window, frame) = open_in(
@@ -417,21 +417,13 @@ fn home_overview_and_unspaced_chat() {
 	assert!(shows(&mut cx, window, ctl("home", "chat-chat_loose")), "active unspaced chat missing from Home left rail");
 	assert!(shows(&mut cx, window, reg("home:deadlines")), "Home right Deadlines missing on unspaced chat");
 	assert!(shows(&mut cx, window, ctl("lesson", "send")), "unspaced chat foot Send missing");
-	assert_clean(&mut cx, window, 1440., false, "06-home-unspaced-chat-dark");
+	assert_clean(&mut cx, window, 1440., "06-home-unspaced-chat-dark");
 	export_shot(&mut cx, window, "06-home-unspaced-chat-1440-dark");
 }
 
 #[test]
 fn responsive_breakpoints_and_narrow_chat() {
 	let now = clock::now_ms();
-	let (mut cx, window, _) = open_space_chat(1512., 900., now, None);
-	click_and_settle(&mut cx, window, ctl("nav", "teacher"));
-	assert!(shows(&mut cx, window, reg("activity:list")), "Activity panel did not open");
-	assert!(!shows(&mut cx, window, ctl("ow-files", "overview")), "1512 + Activity must collapse left rail into drawer");
-	assert!(shows(&mut cx, window, reg("ow-right:plan")), "right Plan column should remain open at 1512 + Activity");
-	assert_clean(&mut cx, window, 1512., true, "07-responsive-1512-activity-open");
-	export_shot(&mut cx, window, "07-responsive-1512-activity-open-dark");
-
 	for (w, shot, has_right) in [
 		(1280., "08-responsive-1280-dark", true),
 		(1100., "09-responsive-1100-dark", true),
@@ -439,13 +431,13 @@ fn responsive_breakpoints_and_narrow_chat() {
 	] {
 		let (mut cx, window, _) = open_space_chat(w, 900., now, None);
 		assert_eq!(shows(&mut cx, window, reg("ow-right:plan")), has_right, "unexpected right column state at {w}");
-		assert_clean(&mut cx, window, w, false, shot);
+		assert_clean(&mut cx, window, w, shot);
 		export_shot(&mut cx, window, shot);
 	}
 
 	let (mut cx, window, _) = open_space_chat(640., 900., now, None);
 	assert!(shows(&mut cx, window, reg("lesson:turn")), "narrow 640 pinned foot composer missing");
 	assert!(shows(&mut cx, window, ctl("head", "title")), "narrow 640 top-bar chat crumb missing");
-	assert_clean(&mut cx, window, 640., false, "11-narrow-640-chat-dark");
+	assert_clean(&mut cx, window, 640., "11-narrow-640-chat-dark");
 	export_shot(&mut cx, window, "11-narrow-640-chat-dark");
 }

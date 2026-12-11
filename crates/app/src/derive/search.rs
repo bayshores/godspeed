@@ -1,5 +1,5 @@
-//! Search lessons: scoring, match ranges and grouping by space. Pure: typed words rank
-//! lessons, then the lessons group by space with the highest-ranked space first.
+//! Search: scoring, match ranges and grouping by space. Pure: typed words rank the chats, then
+//! the chats group by space with the highest-ranked space first.
 
 use std::ops::Range;
 
@@ -28,22 +28,21 @@ impl LessonSummary {
 	}
 }
 
-/// One matched session inside a space group, with the byte ranges of `title` that matched the query
-/// and the day string shown in its tooltip.
+/// One matched chat inside a space group, with the byte ranges of `title` that matched the query
+/// and the day it was last worked in, shown at its row's end.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct MatchedLesson {
 	pub(crate) id: SharedString,
 	pub(crate) title: SharedString,
 	pub(crate) highlights: Vec<Range<usize>>,
-	pub(crate) day_tip: SharedString,
+	pub(crate) day: SharedString,
 }
 
-/// Matching lessons grouped under their space's head (color square and name, or "No space").
+/// Matching chats grouped under their space's name, or "No space".
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SearchGroup {
 	pub(crate) space_id: Option<SharedString>,
 	pub(crate) space_name: SharedString,
-	pub(crate) color_index: Option<usize>,
 	pub(crate) lessons: Vec<MatchedLesson>,
 }
 
@@ -135,20 +134,17 @@ pub(crate) fn search_groups(lessons: &[LessonSummary], spaces: &[Space], query: 
 			id: lesson.id.clone(),
 			title: lesson.title.clone(),
 			highlights: match_ranges(query, &lesson.title),
-			day_tip: day_word(&lesson.updated_at, now_ms).into(),
+			day: day_word(&lesson.updated_at, now_ms).into(),
 		};
 		if let Some(group) = groups.iter_mut().find(|group| group.space_id == lesson.space_id) {
 			group.lessons.push(matched);
 			continue;
 		}
-		let (space_name, color_index) = match &lesson.space_id {
-			None => (SharedString::from("No space"), None),
-			Some(id) => match spaces.iter().find(|space| &space.id == id) {
-				Some(space) => (space.name.clone(), Some(space.color_index)),
-				None => (SharedString::from("Unknown space"), None),
-			},
+		let space_name = match &lesson.space_id {
+			None => SharedString::from("No space"),
+			Some(id) => spaces.iter().find(|space| &space.id == id).map_or_else(|| SharedString::from("Unknown space"), |space| space.name.clone()),
 		};
-		groups.push(SearchGroup { space_id: lesson.space_id.clone(), space_name, color_index, lessons: vec![matched] });
+		groups.push(SearchGroup { space_id: lesson.space_id.clone(), space_name, lessons: vec![matched] });
 	}
 	groups
 }

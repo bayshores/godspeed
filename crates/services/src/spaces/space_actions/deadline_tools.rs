@@ -11,7 +11,7 @@ use crate::spaces::{add_space_deadline, remove_space_deadline, update_space_dead
 use super::{SpaceActions, change, given, no_space, template_text};
 
 /// What `update_space_deadline` can change: its argument, the record's key and the word the
-/// Activity label uses for it.
+/// change's label uses for it.
 const EDITS: [(&str, &str, &str); 10] = [
 	("kind", "kind", "kind"),
 	("name", "name", "name"),
@@ -25,7 +25,8 @@ const EDITS: [(&str, &str, &str); 10] = [
 	("done", "done", "done"),
 ];
 
-/// The Activity label of a deadline edit: what was changed, as "Changing Test 2's date and files".
+/// The label of a deadline edit, as the teacher's sheet lists it: what was changed, as "Changing
+/// Test 2's date and files".
 /// A new date or time alone is a move.
 fn edit_label(name: &str, args: &Json) -> String {
 	match args["done"].as_bool() {

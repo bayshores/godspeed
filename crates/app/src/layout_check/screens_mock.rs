@@ -16,7 +16,7 @@ use gs_services::app::agents::use_runtime;
 
 use super::rules::{self, Found};
 use super::screens::Screen;
-use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, tab_order, teacher_key, views};
+use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, tab_order, views};
 use crate::derive::mock::{CodeFn, MockExample, ResultVerdict, SavedAnswer};
 use crate::frame::Frame;
 use crate::headless;
@@ -255,30 +255,22 @@ fn check_dialog_overlay(cx: &mut HeadlessAppContext, window: AnyWindowHandle, re
 fn check_waiting_and_end_dialog_across_widths() {
 	for (width, class) in WIDTHS {
 		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), with_data, mock_place());
-		// Code question + Run examples across all four widths (shut & open Activity, no Vim switch).
-		for activity in [false, true] {
-			if activity {
-				click_and_settle(&mut cx, window, teacher_key(width));
-			}
-			prepare_running_code(&mut cx, window, &frame);
-			let has_vim = cx
-				.update_window(window, |_, window, _| window.elements().iter().any(|el| el.path().iter().any(|id| format!("{id:?}").to_ascii_lowercase().contains("vim"))))
-				.unwrap();
-			assert!(!has_vim, "mock code question must never render a Vim switch");
-			let breaches = check_frame_rules(&mut cx, window, class, activity);
-			assert!(breaches.is_empty(), "mock-running-code (activity={activity}) at {width}:\n{}", breaches.join("\n"));
-			assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "mock-running-code asked for frames at rest at {width}");
-			if activity {
-				let close = if width < 1180. { ctl("activity", "hide") } else { ctl("activity", "close") };
-				click_and_settle(&mut cx, window, close);
-			}
-		}
+		// Code question + Run examples across all four widths (no Vim switch).
+		prepare_running_code(&mut cx, window, &frame);
+		let has_vim = cx
+			.update_window(window, |_, window, _| window.elements().iter().any(|el| el.path().iter().any(|id| format!("{id:?}").to_ascii_lowercase().contains("vim"))))
+			.unwrap();
+		assert!(!has_vim, "mock code question must never render a Vim switch");
+		let breaches = check_frame_rules(&mut cx, window, class);
+		headless::picture(&mut cx, window, &format!("mock-running-code-{width}"));
+		assert!(breaches.is_empty(), "mock-running-code at {width}:\n{}", breaches.join("\n"));
+		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "mock-running-code asked for frames at rest at {width}");
 
 		// Writing & Grading working views pass geometry rules.
 		for state in [MockState::Writing, MockState::Grading] {
 			set_mock_fixture(&mut cx, &frame, base_view(state), 0, Vec::new(), true);
 			settle(&mut cx, window);
-			let breaches = check_frame_rules(&mut cx, window, class, false);
+			let breaches = check_frame_rules(&mut cx, window, class);
 			assert!(breaches.is_empty(), "mock {state:?} at {width}:\n{}", breaches.join("\n"));
 		}
 		// Failed write shows Try again + inline Remove confirmation and settles cleanly.
@@ -289,7 +281,7 @@ fn check_waiting_and_end_dialog_across_widths() {
 		settle(&mut cx, window);
 		click_and_settle(&mut cx, window, ctl("mock", "remove"));
 		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("mock", "remove-yes")).is_some()).unwrap());
-		let breaches = [check_frame_rules(&mut cx, window, class, false), tab_order::check_reach(&mut cx, window, &frame)].concat();
+		let breaches = [check_frame_rules(&mut cx, window, class), tab_order::check_reach(&mut cx, window, &frame)].concat();
 		assert!(breaches.is_empty(), "mock failed write at {width}:\n{}", breaches.join("\n"));
 
 		// End mock ask_first dialog opens from the End mock key and passes overlay rules at all four widths.

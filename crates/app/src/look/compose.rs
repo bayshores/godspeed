@@ -11,14 +11,14 @@ use crate::derive::time_left::NearestDays;
 use crate::frame::Frame;
 use crate::lesson_bar::LessonBar;
 use crate::magnifier::Camera;
-use crate::motion::moment::Moment;
-use crate::pages::activity::{ActivityPanelModel, ActivityRow, ActivityState, Doing, FollowSlipModel, TeacherPopoverModel};
+use crate::pages::activity::{Doing, FollowSlipModel, TeacherSheetModel};
 use crate::pages::deadline_detail::DeadlineDetailPage;
 use crate::pages::file_tree::FileTreeDrawerPage;
 use crate::pages::graph::GraphPage;
 use crate::pages::lesson::LessonPage;
 use crate::pages::mock::MockPage;
 use crate::pages::{Place, SpacePage};
+use crate::records::feed::Feed;
 use crate::records::plugins_runtime::ShownPlugin;
 use crate::records::spaces::Space;
 
@@ -120,6 +120,10 @@ pub(crate) enum BarPage {
 pub(crate) struct FrameParts {
 	/// The frame itself, for the keys that go somewhere.
 	pub(crate) frame: Entity<Frame>,
+	/// What the app has read, for Search.
+	pub(crate) feed: Entity<Feed>,
+	/// The frame's clock, which dates Search's rows.
+	pub(crate) now_ms: i64,
 	pub(crate) place: Place,
 	/// Saved text-size zoom factor (`1.0` at rest) for the Top Bar's zoom chip.
 	pub(crate) text_size: f32,
@@ -138,24 +142,13 @@ pub(crate) struct FrameParts {
 	pub(crate) head: Head,
 	/// The page, already composed for its room.
 	pub(crate) page: AnyElement,
-	/// The teacher's name, for the strip and Activity, and what it is doing.
+	/// The teacher's name, for its key and its sheet, and what it is doing.
 	pub(crate) teacher: SharedString,
 	pub(crate) doing: Doing,
-	pub(crate) activity: ActivityState,
-	/// When Activity last opened or closed; none if it never has.
-	pub(crate) activity_changed: Option<Moment>,
-	/// What the teacher did, for Activity's scripted list, each row with the number its fade is kept by.
-	pub(crate) watched: Vec<(u64, ActivityRow)>,
-	/// Live 4-section Activity data (`You asked`, `Running in the background`, `Recent`, `Graph costs`).
-	pub(crate) activity_live: ActivityPanelModel,
-	/// Follow slip shown at the page's foot while Activity is shut and a round is live or just finished.
+	/// What the teacher's sheet lists, read only while it shows.
+	pub(crate) teacher_sheet: TeacherSheetModel,
+	/// Follow slip shown at the page's foot while the teacher's sheet is shut and a round is live or just finished.
 	pub(crate) follow_slip: Option<FollowSlipModel>,
-	/// Live right-edge strip teacher peek data (waiting approvals, ready lessons, Go to, last-day deadline).
-	pub(crate) teacher_popover: TeacherPopoverModel,
-	/// Whether Activity's Follow switch is on.
-	pub(crate) follow: bool,
-	/// Saved Activity pane width when the learner resized it; `None` uses the look's default.
-	pub(crate) activity_width: Option<f32>,
 	/// The page magnifier's camera (`magnifier::UNMAGNIFIED` at rest).
 	pub(crate) magnifier: Camera,
 	/// Updated during prepaint with the page area's window bounds for pinch and scroll gestures.
@@ -180,8 +173,6 @@ pub(crate) struct FrameParts {
 	pub(crate) space_has_files: bool,
 	/// The page that puts words in the top bar (Find and its keys), when one is shown.
 	pub(crate) bar_page: Option<BarPage>,
-	/// Whether the top bar wraps onto two lines for this frame's viewport and page actions.
-	pub(crate) top_bar_two_lines: bool,
 	/// Saved Quick File Tree drawer width when resized; `None` uses default.
 	pub(crate) file_tree_width: Option<f32>,
 	/// Whether the menu row shows above the top bar (Windows and Linux, after a lone Alt).

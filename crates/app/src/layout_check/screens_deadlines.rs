@@ -349,7 +349,7 @@ pub(super) fn deadlines_tab_dialog_and_detail_pass_at_all_four_widths() {
 	for (width, class) in WIDTHS {
 		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Deadline("dl_mid".into()));
 		prepare_deadline_detail(&mut cx, window, &frame);
-		let mut breaches = check_frame_rules(&mut cx, window, class, false);
+		let mut breaches = check_frame_rules(&mut cx, window, class);
 		let asked = frames_asked_at_rest(&mut cx, window);
 		if asked > 0 {
 			breaches.push(format!("deadline detail asked for {asked} frames at rest"));
@@ -362,7 +362,7 @@ pub(super) fn deadlines_tab_dialog_and_detail_pass_at_all_four_widths() {
 			cx.update_window(window, |_, window, cx| window.click(ctl(DETAIL_PAGE, "mock-take"), cx)).unwrap();
 			settle(&mut cx, window);
 			assert!(cx.update_window(window, |_, window, _| window.try_find(reg("deadline:mock-box")).is_some()).unwrap(), "MockBox should open");
-			let mock_breaches = check_frame_rules(&mut cx, window, class, false);
+			let mock_breaches = check_frame_rules(&mut cx, window, class);
 			assert!(mock_breaches.is_empty(), "deadline detail with MockBox at 1500:\n{}", mock_breaches.join("\n"));
 			if pictures {
 				headless::picture(&mut cx, window, "deadline-detail-1500");
@@ -394,7 +394,7 @@ pub(super) fn deadlines_tab_dialog_and_detail_pass_at_all_four_widths() {
 		})
 		.unwrap();
 		settle(&mut cx, window);
-		let breaches = check_frame_rules(&mut cx, window, crate::look::compose::Width::Wide, false);
+		let breaches = check_frame_rules(&mut cx, window, crate::look::compose::Width::Wide);
 		assert!(breaches.is_empty(), "homework deadline detail at 1500:\n{}", breaches.join("\n"));
 		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("deadline:homework")).is_some()).unwrap(), "HomeworkCard should show");
 	}

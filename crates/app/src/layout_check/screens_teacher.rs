@@ -1,0 +1,729 @@
+//! The teacher's sheet under its key in the top bar, at the four sheet sizes: the teacher working,
+//! waiting on the learner and with nothing done yet; how it opens and closes; Follow's slip at the
+//! page's foot; and the live service reads behind both.
+
+use std::path::PathBuf;
+use std::sync::{Arc, LazyLock};
+use std::time::Duration;
+
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{AnyWindowHandle, AppContext as _, ElementId, Entity, HeadlessAppContext, SharedString, px, size};
+use gs_base::config::Paths;
+use gs_base::events::EventKind;
+use gs_base::time::{HOUR_MS, MINUTE_MS, iso};
+use gs_base::{clock, ids};
+use gs_core::session::turn_cause::TurnCause;
+use gs_json::json;
+use gs_services::turns::lessons::create_chat;
+
+use super::lesson_fixture;
+use super::reach::click_in_sight;
+use super::screens_popups::click_outside;
+use super::screens_tab_row::waiting_chat;
+use super::{HEIGHT, SHEET_SIZES, WIDTHS, check_frame_rules, check_sheet, click_and_settle, frames_asked_at_rest, open_in, settle, tab_order, teacher_key, views};
+use crate::derive::activity::{
+	ActionTarget, ActivityBlob, ActivityFeedData, ActivityProcess, AgentActionRecord, ContextFootprint, FailedJob, ReadyLesson, TalkSummary, TeacherRound, TeacherStep,
+};
+use crate::frame::Frame;
+use crate::headless;
+use crate::kit::{ctl, popup, reg, teacher_sheet};
+use crate::motion::moment::Moment;
+use crate::pages::lesson::Work;
+use crate::pages::{Place, SpacePage};
+use crate::records::activity::{ActivitySnapshot, read_activity_snapshot};
+use crate::records::feed::Snapshot;
+use crate::records::feed::tests::RUNTIME;
+
+fn shows(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: ElementId) -> bool {
+	cx.update_window(window, |_, window, _| window.try_find(id).is_some()).unwrap()
+}
+
+fn sheet_open(cx: &mut HeadlessAppContext) -> bool {
+	cx.update(|cx| popup::is_open(teacher_sheet::SHEET, cx))
+}
+
+fn teacher(thing: &str) -> ElementId {
+	ctl("teacher", thing)
+}
+
+fn sample_action(id: &str, at_ms: i64, label: &str, page: &str, space: Option<&str>, target: Option<(&str, &str)>) -> AgentActionRecord {
+	AgentActionRecord {
+		id: id.into(),
+		at: iso(at_ms).into(),
+		at_ms,
+		agent: "Claude".into(),
+		label: label.into(),
+		space_id: space.map(Into::into),
+		target: target.map(|(k, v)| ActionTarget { kind: k.into(), id: v.into() }),
+		page: page.into(),
+		removed: false,
+		open: false,
+		background: false,
+		stay: false,
+	}
+}
+
+fn rich_activity_snapshot(now: i64) -> ActivitySnapshot {
+	ActivitySnapshot {
+		feed: ActivityFeedData {
+			blobs: vec![
+				ActivityBlob {
+					id: "job_pdf".into(),
+					process: ActivityProcess::Job,
+					job_kind: Some("pdf".into()),
+					phase: None,
+					title: "Problem set 4 handout".into(),
+					lesson_title: Some("Conditional probability".into()),
+					chat_id: "chat_a".into(),
+					opens_lesson: true,
+					started_at: now - 95_000,
+					context: Some(ContextFootprint { used: 12_400, limit: 200_000 }),
+					activity: "Reading page 3 of 6".into(),
+					model: Some("agent:claude".into()),
+					steps: Some(4),
+				},
+				ActivityBlob {
+					id: "ext_1".into(),
+					process: ActivityProcess::Extraction,
+					job_kind: None,
+					phase: Some("extracting".into()),
+					title: "Bayes' rule lesson".into(),
+					lesson_title: None,
+					chat_id: "chat_b".into(),
+					opens_lesson: true,
+					started_at: now - 32_000,
+					context: None,
+					activity: "".into(),
+					model: None,
+					steps: None,
+				},
+			],
+			failed: vec![FailedJob { id: "job_fail".into(), title: "Old lecture scan".into(), error: "Timed out after 60s".into() }],
+		},
+		round: TeacherRound {
+			live: true,
+			since_ms: Some(now - 45_000),
+			chat_id: Some("talk_work".into()),
+			writing: false,
+			steps: vec![
+				TeacherStep { id: "st_1".into(), at_ms: now - 40_000, text: "Reading Probability syllabus".into() },
+				TeacherStep { id: "st_2".into(), at_ms: now - 12_000, text: "Checking upcoming problem sets".into() },
+			],
+		},
+		recent: vec![
+			sample_action("act_1", now - 20_000, "Adding Problem set 5", "/space/deadlines", Some("spc_prob"), Some(("deadline", "dl_ps5"))),
+			sample_action("act_2", now - 4 * MINUTE_MS, "Adding Problem set 5", "/space/deadlines", Some("spc_prob"), Some(("deadline", "dl_ps5"))),
+			sample_action("act_3", now - 18 * MINUTE_MS, "Linking Lecture_08.pdf", "/space/files", Some("spc_prob"), Some(("file", "f_08"))),
+		],
+		talks: vec![
+			TalkSummary { id: "talk_work".into(), title: "Update Introduction to probability".into(), running: true, answered: false, failed: false },
+			TalkSummary { id: "talk_wait".into(), title: "Plan Spanish midterm review".into(), running: true, answered: false, failed: false },
+			TalkSummary { id: "talk_done".into(), title: "Check Linear algebra notes".into(), running: false, answered: true, failed: false },
+			TalkSummary { id: "talk_failed".into(), title: "Summarize lecture 9".into(), running: false, answered: false, failed: true },
+		],
+		lessons: vec![ReadyLesson { id: "chat_a".into(), title: "Conditional probability".into() }],
+		waiting_talks: vec!["talk_wait".into()],
+		waiting_lessons: Vec::new(),
+	}
+}
+
+fn no_gaps_snapshot(now: i64) -> Snapshot {
+	let mut data = views::with_data(now);
+	if let crate::records::Read::Ready(lists) = &mut data.deadlines {
+		lists.gaps.clear();
+		// Keep Quiz 3 in its last 24 hours so the teacher's sheet shows it as due soon.
+		for d in &mut lists.open {
+			if d.id == "dl_quiz" {
+				d.due_ms = Some(now + 4 * HOUR_MS);
+			}
+		}
+	}
+	data
+}
+
+/// The three things the sheet can show: the teacher at work, the teacher waiting on the learner, and
+/// nothing done yet.
+#[derive(Clone, Copy, Debug)]
+enum Shows {
+	Working,
+	Waiting,
+	Nothing,
+}
+
+/// A window of `(width, height)` with the sheet's records set for `shows`, not yet open: on a space,
+/// where a deadline due soon shows, while the teacher waits; else on Home.
+fn open_for(shows: Shows, (width, height): (f32, f32)) -> (HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
+	let now = clock::now_ms();
+	let data: fn(i64) -> Snapshot = if matches!(shows, Shows::Nothing) { views::no_deadlines } else { no_gaps_snapshot };
+	let place = if matches!(shows, Shows::Waiting) { Place::Space { id: "spc_prob".into(), page: SpacePage::Progress } } else { Place::Home };
+	let (mut cx, window, frame) = open_in(size(px(width), px(height)), move |_| data(now), place);
+	let ready = || vec![ReadyLesson { id: "chat_a".into(), title: "Conditional probability".into() }];
+	cx.update(|cx| {
+		frame.update(cx, |frame, cx| match shows {
+			Shows::Working => frame.set_activity_fixture(rich_activity_snapshot(now), vec!["talk_done".into()], ready(), vec!["Scan new slides".into()], cx),
+			Shows::Waiting => {
+				let mut settled = rich_activity_snapshot(now);
+				settled.round.live = false;
+				settled.feed = ActivityFeedData::default();
+				frame.set_follow(false, cx);
+				frame.set_activity_fixture(settled, Vec::new(), ready(), Vec::new(), cx);
+			}
+			Shows::Nothing => frame.set_activity_fixture(ActivitySnapshot::default(), Vec::new(), Vec::new(), Vec::new(), cx),
+		});
+	});
+	settle(&mut cx, window);
+	(cx, window, frame)
+}
+
+/// The rows each of the three must show.
+fn rows_of(shows: Shows) -> Vec<ElementId> {
+	match shows {
+		Shows::Working => vec![
+			reg("teacher:asked-talk_work"),
+			teacher("stop-talk_work"),
+			reg("teacher:waits-talk_wait"),
+			reg("teacher:unsent-0"),
+			teacher("retry-0"),
+			teacher("dismiss-0"),
+			reg("teacher:failed-chat-talk_failed"),
+			teacher("open-talk_failed"),
+			teacher("blob-job_pdf"),
+			teacher("abort-job_pdf"),
+			teacher("ready-chat_a"),
+			teacher("replied-talk_done"),
+			teacher("recent-0"),
+		],
+		Shows::Waiting => vec![teacher("answer-talk_wait"), teacher("go"), teacher("ready-chat_a"), teacher("due")],
+		Shows::Nothing => vec![ElementId::Name("txt:teacher:idle".into())],
+	}
+}
+
+/// Each of the three, open under the teacher's key at the four sheet sizes, passes every frame rule
+/// and Tab reach and rests at zero frames. A job's row folds open what it runs on.
+#[test]
+pub(super) fn the_teachers_sheet_passes_layout_at_the_four_sizes() {
+	for shows_now in [Shows::Working, Shows::Waiting, Shows::Nothing] {
+		for (width, height) in SHEET_SIZES {
+			let (mut cx, window, frame) = open_for(shows_now, (width, height));
+			click_and_settle(&mut cx, window, teacher_key());
+			let at = format!("{shows_now:?} at {width}x{height}");
+			assert!(shows(&mut cx, window, reg("sheet:teacher")), "the teacher's key did not open its sheet ({at})");
+			for row in rows_of(shows_now) {
+				assert!(shows(&mut cx, window, row.clone()), "{row:?} missing ({at})");
+			}
+			headless::picture(&mut cx, window, &format!("teacher-{}-{width}x{height}", format!("{shows_now:?}").to_lowercase()));
+			let mut breaches = check_sheet(&mut cx, window, teacher_sheet::SHEET);
+			breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
+			assert!(breaches.is_empty(), "the teacher's sheet ({at}):\n{}", breaches.join("\n"));
+			if matches!(shows_now, Shows::Working) {
+				click_in_sight(&mut cx, window, teacher("blob-job_pdf"));
+				settle(&mut cx, window);
+				assert!(shows(&mut cx, window, reg("teacher:blob-detail-job_pdf")), "the job's row did not fold open ({at})");
+				let breaches = check_sheet(&mut cx, window, teacher_sheet::SHEET);
+				assert!(breaches.is_empty(), "the teacher's sheet with a job folded open ({at}):\n{}", breaches.join("\n"));
+				// Stopping the live chat settles its steps, so the sheet rests at zero frames.
+				click_in_sight(&mut cx, window, teacher("stop-talk_work"));
+				settle(&mut cx, window);
+			}
+			// Tab moved the focus ring from key to key; it settles before the sheet is at rest.
+			settle(&mut cx, window);
+			assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the teacher's sheet asked for frames at rest ({at})");
+		}
+	}
+}
+
+/// The key opens the sheet; Esc, a press on the page and the key again each close it, and the press
+/// on the page does nothing else. Follow at its foot keeps it open; a row that goes somewhere closes
+/// it.
+#[test]
+fn the_teachers_key_opens_its_sheet_and_esc_a_press_outside_or_the_key_close_it() {
+	let (mut cx, window, frame) = open_for(Shows::Waiting, (1440., 900.));
+	let place = cx.update(|cx| frame.read(cx).place());
+	click_and_settle(&mut cx, window, teacher_key());
+	assert!(sheet_open(&mut cx), "the key did not open the sheet");
+	cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
+	settle(&mut cx, window);
+	assert!(!sheet_open(&mut cx), "Esc did not close the sheet");
+	click_and_settle(&mut cx, window, teacher_key());
+	click_outside(&mut cx, window);
+	assert!(!sheet_open(&mut cx), "a press on the page did not close the sheet");
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), place, "the press that closed the sheet also pressed the page");
+	click_and_settle(&mut cx, window, teacher_key());
+	click_and_settle(&mut cx, window, teacher_key());
+	assert!(!sheet_open(&mut cx), "the key did not close its own sheet");
+	// Follow at the sheet's foot turns Follow on, and the sheet stays open to show it.
+	click_and_settle(&mut cx, window, teacher_key());
+	click_and_settle(&mut cx, window, teacher("follow"));
+	assert!(cx.update(|cx| frame.read(cx).view_state().follow), "Follow at the sheet's foot did not turn Follow on");
+	assert!(sheet_open(&mut cx), "turning Follow on closed the sheet");
+	// A row that goes somewhere closes the sheet and goes there.
+	click_and_settle(&mut cx, window, teacher("answer-talk_wait"));
+	assert!(!sheet_open(&mut cx), "Answer did not close the sheet");
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson("talk_wait".into()), "Answer did not open the chat that waits");
+}
+
+/// Follow's slip at the page's foot, with Follow on and off and its list open, at the four widths.
+#[test]
+fn the_follow_slip_passes_layout_at_the_four_widths() {
+	let now = clock::now_ms();
+	let snap = rich_activity_snapshot(now);
+	for follow_on in [true, false] {
+		for (width, class) in WIDTHS {
+			let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| no_gaps_snapshot(now), Place::Home);
+			cx.update(|cx| {
+				frame.update(cx, |frame, cx| {
+					frame.set_follow(follow_on, cx);
+					frame.set_activity_fixture(snap.clone(), Vec::new(), Vec::new(), Vec::new(), cx);
+					frame.set_follow_fixture(Some(Place::Space { id: "spc_prob".into(), page: SpacePage::Progress }), None, false, cx);
+				});
+			});
+			settle(&mut cx, window);
+			assert!(shows(&mut cx, window, reg("follow-slip")), "Follow slip missing (follow={follow_on}) at {width}");
+			assert!(shows(&mut cx, window, ctl("follow-slip", "toggle")), "Follow toggle missing at {width}");
+			assert!(shows(&mut cx, window, ctl("follow-slip", "back")), "Follow Back key missing at {width}");
+			assert!(shows(&mut cx, window, ctl("follow-slip", "stop")), "Follow Stop key missing at {width}");
+			if !follow_on {
+				assert!(shows(&mut cx, window, ctl("follow-slip", "go")), "Go to key missing with Follow off at {width}");
+			}
+			click_and_settle(&mut cx, window, ctl("follow-slip", "line"));
+			assert!(shows(&mut cx, window, reg("follow-slip-list")), "Expanded Follow slip list missing at {width}");
+			let mut breaches = check_frame_rules(&mut cx, window, class);
+			breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
+			assert!(breaches.is_empty(), "Follow slip (follow={follow_on}) at {width}:\n{}", breaches.join("\n"));
+			if !follow_on && (width - 1500.).abs() < 1. {
+				headless::picture(&mut cx, window, "follow-slip-inline-controls-1500");
+			}
+		}
+	}
+}
+
+struct LiveActivityHarness {
+	root: PathBuf,
+	app: Arc<gs_services::App>,
+	cx: HeadlessAppContext,
+	window: AnyWindowHandle,
+	frame: Entity<Frame>,
+}
+
+impl Drop for LiveActivityHarness {
+	fn drop(&mut self) {
+		let _ = std::fs::remove_dir_all(&self.root);
+	}
+}
+
+impl LiveActivityHarness {
+	fn open() -> Self {
+		let made = std::env::temp_dir().join(format!("gs-activity-live-{}", ids::uuid()));
+		for folder in ["data", "home", "tmp"] {
+			std::fs::create_dir_all(made.join(folder)).unwrap();
+		}
+		let root = std::fs::canonicalize(&made).unwrap();
+		LazyLock::force(&RUNTIME);
+		let app = gs_services::App::new(Paths::new(root.join("data"), root.join("home"), root.join("tmp"), root.clone()), None);
+		let mut cx = headless::context();
+		cx.allow_parking();
+		let app_for_frame = app.clone();
+		let (window, frame) = headless::open(&mut cx, size(px(1500.), px(HEIGHT)), |window, cx| cx.new(|cx| Frame::new(app_for_frame, window, cx)));
+		settle(&mut cx, window);
+		Self { root, app, cx, window, frame }
+	}
+
+	/// Waits up to 6 s, as the Home live check does: the services read and write on real threads,
+	/// which take longer while the whole suite runs at once.
+	fn until(&mut self, what: &str, check: impl Fn(&mut HeadlessAppContext, AnyWindowHandle, &Entity<Frame>) -> bool) {
+		for _ in 0..400 {
+			self.cx.background_executor.advance_clock(Duration::from_millis(20));
+			self.cx.run_until_parked();
+			let _ = self.cx.update_window(self.window, |_, window, cx| window.render_frame(cx));
+			if check(&mut self.cx, self.window, &self.frame) {
+				settle(&mut self.cx, self.window);
+				return;
+			}
+			std::thread::sleep(Duration::from_millis(15));
+		}
+		panic!("waited 6 s for {what}");
+	}
+}
+
+#[test]
+fn live_activity_reads_services_and_follow_handles_visits_and_back() {
+	let mut h = LiveActivityHarness::open();
+	let space_id = h.app.stores.spaces.create_space(&json!({ "name": "Probability" })).unwrap()["id"].str_or_empty().to_owned();
+	let _ = create_chat(&h.app, "Update Probability deadlines", None).unwrap();
+
+	let live = read_activity_snapshot(&h.app);
+	assert_eq!(live.talks.len(), 1, "read_activity_snapshot should read plain chats from all_sessions");
+
+	// Emit an AgentAction with Follow ON -> window follows to Files and remembers Back -> Home.
+	let now = clock::now_ms();
+	h.app.events.emit(
+		EventKind::AgentAction,
+		json!({
+			"id": "act_files",
+			"at": iso(now),
+			"agent": "Claude",
+			"label": "Adding syllabus.pdf",
+			"spaceId": space_id.clone(),
+			"target": { "kind": "file", "id": "f_1" },
+			"page": "/space/files"
+		}),
+	);
+	let expected = Place::Space { id: space_id.clone().into(), page: SpacePage::Progress };
+	h.until("Follow navigates to Space", |cx, _, frame| cx.update(|cx| frame.read(cx).place() == expected));
+
+	// Back returns to Home.
+	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.follow_back(cx)));
+	settle(&mut h.cx, h.window);
+	assert_eq!(h.cx.update(|cx| h.frame.read(cx).place()), Place::Home);
+
+	// With Follow OFF, regular agent change stays on Home, while explicit `open: true` still visits.
+	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.set_follow(false, cx)));
+	h.app.events.emit(
+		EventKind::AgentAction,
+		json!({
+			"id": "act_stay",
+			"at": iso(now + 100),
+			"agent": "Claude",
+			"label": "Updating Quiz 1",
+			"spaceId": space_id.clone(),
+			"target": { "kind": "deadline", "id": "dl_1" },
+			"page": "/space/deadlines"
+		}),
+	);
+	settle(&mut h.cx, h.window);
+	assert_eq!(h.cx.update(|cx| h.frame.read(cx).place()), Place::Home, "Follow off must not auto-navigate");
+
+	h.app.events.emit(
+		EventKind::AgentAction,
+		json!({
+			"id": "act_open",
+			"at": iso(now + 200),
+			"agent": "Claude",
+			"label": "Opening Deadlines",
+			"spaceId": space_id.clone(),
+			"target": null,
+			"page": "/space/deadlines",
+			"open": true
+		}),
+	);
+	let space_place = Place::Space { id: space_id.into(), page: SpacePage::Progress };
+	h.until("open_page visits even with Follow off", |cx, _, frame| cx.update(|cx| frame.read(cx).place() == space_place));
+}
+
+/// The teacher's sheet is no dialog of the learner's: with it open, a page the teacher opens opens,
+/// and Follow moves the page behind it without a pause, so the learner watches.
+#[test]
+fn the_teachers_page_opens_and_follow_go_on_behind_its_sheet() {
+	let mut h = LiveActivityHarness::open();
+	let space_id = h.app.stores.spaces.create_space(&json!({ "name": "Probability" })).unwrap()["id"].str_or_empty().to_owned();
+	let space = Place::Space { id: space_id.clone().into(), page: SpacePage::Progress };
+	let listed = space_id.clone();
+	h.until("the new space to be listed", |cx, _, frame| cx.update(|cx| frame.read(cx).feed().read(cx).data().spaces.ready().is_some_and(|spaces| spaces.iter().any(|s| s.id.as_ref() == listed))));
+	let window = h.window;
+	click_and_settle(&mut h.cx, window, teacher_key());
+	assert!(sheet_open(&mut h.cx), "the teacher's sheet did not open");
+	let now = clock::now_ms();
+	h.app.events.emit(
+		EventKind::AgentAction,
+		json!({ "id": "act_open", "at": iso(now), "agent": "Claude", "label": "Opening Deadlines", "spaceId": space_id.clone(), "target": null, "page": "/space/deadlines", "open": true }),
+	);
+	let opened = space.clone();
+	h.until("the teacher's open to reach the space behind its sheet", |cx, _, frame| cx.update(|cx| frame.read(cx).place() == opened));
+	assert!(sheet_open(&mut h.cx), "the teacher's open closed its sheet");
+
+	// Follow on: a page the teacher works on comes in behind the open sheet, with no pause.
+	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go(Place::Home, cx)));
+	settle(&mut h.cx, window);
+	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.set_follow(true, cx)));
+	if !sheet_open(&mut h.cx) {
+		click_and_settle(&mut h.cx, window, teacher_key());
+	}
+	h.app.events.emit(
+		EventKind::AgentAction,
+		json!({ "id": "act_follow", "at": iso(now + 100), "agent": "Claude", "label": "Adding syllabus.pdf", "spaceId": space_id, "target": { "kind": "file", "id": "f_1" }, "page": "/space/files" }),
+	);
+	h.until("Follow to move the page behind the sheet", |cx, _, frame| cx.update(|cx| frame.read(cx).place() == space));
+}
+
+/// A page reached before the space list has its space open, as when Follow goes where the teacher
+/// works in a space it made a moment ago, stays until a newer list says the space is gone.
+#[test]
+fn a_page_reached_before_the_list_has_its_space_waits_for_a_newer_list() {
+	let mut h = LiveActivityHarness::open();
+	let spaces = |cx: &mut HeadlessAppContext, frame: &Entity<Frame>, id: &str, closed: bool| cx.update(|cx| frame.read(cx).feed().read(cx).data().spaces.ready().is_some_and(|spaces| spaces.iter().any(|space| space.id.as_ref() == id && space.closed == closed)));
+	let made = h.app.stores.spaces.create_space(&json!({ "name": "Brand new" })).unwrap()["id"].str_or_empty().to_owned();
+	h.app.stores.spaces.update_space(&made, &json!({ "closed": true })).unwrap();
+	h.until("the list has the space closed", |cx, _, frame| spaces(cx, frame, &made, true));
+
+	// The space opens and the window goes there before the list hears of it; the older list then
+	// tells the frame something changed.
+	let progress = Place::Space { id: made.clone().into(), page: SpacePage::Progress };
+	h.cx.update(|cx| {
+		h.app.stores.spaces.update_space(&made, &json!({ "closed": false })).unwrap();
+		h.frame.update(cx, |frame, cx| frame.go(progress.clone(), cx));
+		let feed = h.frame.read(cx).feed().clone();
+		feed.update(cx, |_, cx| cx.notify());
+	});
+	assert_eq!(h.cx.update(|cx| h.frame.read(cx).place()), progress, "an older list sent the page Home");
+	// Its space is still the active one, so a key for another of its pages stays in it.
+	let graph = Place::Space { id: made.clone().into(), page: SpacePage::Graph };
+	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go_space_page(SpacePage::Graph, cx)));
+	assert_eq!(h.cx.update(|cx| h.frame.read(cx).place()), graph, "a space key left the space during the wait");
+	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go(progress.clone(), cx)));
+	h.until("the list has the space open", |cx, _, frame| spaces(cx, frame, &made, false));
+	settle(&mut h.cx, h.window);
+	assert_eq!(h.cx.update(|cx| h.frame.read(cx).place()), progress, "the page left once the list had its space");
+
+	// A space that stays closed is sent Home once the newer list says so.
+	h.app.stores.spaces.update_space(&made, &json!({ "closed": true })).unwrap();
+	h.until("the page goes Home once its space closes", |cx, _, frame| cx.update(|cx| frame.read(cx).place() == Place::Home));
+	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go(progress.clone(), cx)));
+	h.until("a page of a closed space goes Home", |cx, _, frame| cx.update(|cx| frame.read(cx).place() == Place::Home));
+}
+
+/// A chat's title cut short beside its Stop shows whole in a tip above it, which leaves Stop clear.
+#[test]
+fn a_cut_title_shows_whole_above_its_row_and_leaves_stop_clear() {
+	use gpui_kit::{MouseMoveEvent, PlatformInput};
+
+	let now = clock::now_ms();
+	let mut snap = rich_activity_snapshot(now);
+	snap.talks[0].title = "Update Introduction to probability lecture notes and practice problems".into();
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| no_gaps_snapshot(now), Place::Home);
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.set_activity_fixture(snap, Vec::new(), Vec::new(), Vec::new(), cx)));
+	click_and_settle(&mut cx, window, teacher_key());
+	let (title, stop) = cx
+		.update_window(window, |_, window, _| (window.find(ElementId::Name("cut:teacher:asked-talk_work".into())).bounds(), window.find(teacher("stop-talk_work")).bounds()))
+		.unwrap();
+	cx.update_window(window, |_, window, cx| {
+		window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position: title.center(), ..Default::default() }), cx);
+	})
+	.unwrap();
+	cx.background_executor.advance_clock(Duration::from_secs(2));
+	cx.run_until_parked();
+	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+	let tip = cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("cut-tip:card".into())).map(|e| e.bounds())).unwrap().expect("the cut title showed no tip");
+	headless::picture(&mut cx, window, "teacher-cut-title-tip-1440");
+	assert!(!tip.intersects(&stop), "the tip {tip:?} covers Stop {stop:?}");
+	assert!(tip.bottom() <= title.top() + px(1.), "the tip {tip:?} is not above the title {title:?}");
+}
+
+/// Whether the teacher's key reads "Needs you", checked against the sheet it opens: the two agree
+/// on whether a row there needs the learner. The sheet is shut again after.
+fn key_and_sheet_agree(cx: &mut HeadlessAppContext, window: AnyWindowHandle, at: &str) -> bool {
+	let says = shows(cx, window, ElementId::Name("txt:nav:needs-you".into()));
+	click_and_settle(cx, window, teacher_key());
+	let lists = shows(cx, window, teacher("answer-talk_wait"));
+	cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
+	settle(cx, window);
+	assert_eq!(says, lists, "{at}: the key reads Needs you ({says}) but its sheet lists a row that needs the learner ({lists})");
+	says
+}
+
+/// The teacher's key reads "Needs you" exactly while the sheet it opens lists a row that needs the
+/// learner: not for the chat in front of them, whose card is on screen, and not on another page
+/// once the chat they left stopped waiting.
+#[test]
+fn the_key_reads_needs_you_exactly_while_its_sheet_lists_a_row_that_needs_you() {
+	let now = clock::now_ms();
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::SavedLesson("talk_wait".into()));
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.set_activity_fixture(waiting_chat(), Vec::new(), Vec::new(), Vec::new(), cx)));
+	let page = cx.update(|cx| frame.read(cx).lesson().clone());
+	cx.update(|cx| {
+		page.update(cx, |page, cx| {
+			let work = Work { turn_live: true, cause: TurnCause::Message, number: None, opened: Moment::now(cx), writing: None, approvals: vec![lesson_fixture::approval_item()], reading: None, jobs: Vec::new() };
+			page.set_fixture_work(Some(work), Vec::new(), cx);
+		});
+	});
+	settle(&mut cx, window);
+	assert!(!key_and_sheet_agree(&mut cx, window, "the chat in front waits"), "the key reads Needs you for the chat in front, whose card is on screen");
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Space { id: "spc_prob".into(), page: SpacePage::Progress }, cx)));
+	settle(&mut cx, window);
+	assert!(key_and_sheet_agree(&mut cx, window, "on a space's page with the chat waiting"), "the key does not read Needs you on another page while a chat waits");
+	let stopped = TalkSummary { id: "talk_wait".into(), title: "Plan Spanish midterm review".into(), running: false, answered: false, failed: false };
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.set_activity_fixture(ActivitySnapshot { talks: vec![stopped], ..ActivitySnapshot::default() }, Vec::new(), Vec::new(), Vec::new(), cx)));
+	settle(&mut cx, window);
+	assert!(!key_and_sheet_agree(&mut cx, window, "on a space's page after the chat stopped"), "the key still reads Needs you after the chat it left stopped");
+}
+
+/// What a key asked the teacher stands in its sheet only until the sheet has a row of its own for
+/// it, and never comes back: Try again when the ask did not go through, or the teacher's chat,
+/// even once that chat is stopped.
+#[test]
+fn an_asked_row_gives_way_to_try_again_or_to_its_chat_and_never_comes_back() {
+	const ASKED: &str = "Make me a plan for this week";
+	let watched = || reg("teacher:watched");
+	let asked = || {
+		let now = clock::now_ms();
+		let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Home);
+		settle(&mut cx, window);
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.stay_and_watch(ASKED.into(), cx)));
+		settle(&mut cx, window);
+		assert!(shows(&mut cx, window, watched()), "the sheet does not show what was asked");
+		(cx, window, frame)
+	};
+	let fixture = |cx: &mut HeadlessAppContext, frame: &Entity<Frame>, snapshot: ActivitySnapshot, unsent: Vec<SharedString>| {
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.set_activity_fixture(snapshot, Vec::new(), Vec::new(), unsent, cx)));
+	};
+	{
+		let (mut cx, window, frame) = asked();
+		fixture(&mut cx, &frame, ActivitySnapshot::default(), vec![ASKED.into()]);
+		settle(&mut cx, window);
+		assert!(shows(&mut cx, window, teacher("retry-0")), "a failed ask shows no Try again");
+		assert!(!shows(&mut cx, window, watched()), "a failed ask shows both Try again and what was asked");
+	}
+	{
+		let (mut cx, window, frame) = asked();
+		let talk = |id: &str, running: bool| ActivitySnapshot { talks: vec![TalkSummary { id: id.into(), title: ASKED.into(), running, answered: false, failed: false }], ..ActivitySnapshot::default() };
+		fixture(&mut cx, &frame, talk("talk_other", true), Vec::new());
+		settle(&mut cx, window);
+		assert!(shows(&mut cx, window, watched()), "a chat the ask did not make took the place of what was asked");
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.asked_chat_made(&ASKED.into(), "talk_asked".into(), cx)));
+		settle(&mut cx, window);
+		assert!(shows(&mut cx, window, watched()), "what was asked gave way before the sheet lists its chat");
+		fixture(&mut cx, &frame, talk("talk_asked", true), Vec::new());
+		settle(&mut cx, window);
+		assert!(!shows(&mut cx, window, watched()), "what was asked stays beside the chat it made");
+		fixture(&mut cx, &frame, talk("talk_asked", false), Vec::new());
+		settle(&mut cx, window);
+		assert!(sheet_open(&mut cx), "the sheet closed by itself");
+		assert!(!shows(&mut cx, window, watched()), "what was asked came back after its chat was stopped");
+	}
+}
+
+/// A chat whose turn did not go through waits on the learner: the key reads "Needs you", the sheet
+/// says so, and Open takes the learner to the chat.
+#[test]
+fn a_chat_whose_turn_failed_needs_you_and_opens_from_the_sheet() {
+	let now = clock::now_ms();
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Home);
+	let failed = TalkSummary { id: "talk_failed".into(), title: "Summarize lecture 9".into(), running: false, answered: false, failed: true };
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.set_activity_fixture(ActivitySnapshot { talks: vec![failed], ..ActivitySnapshot::default() }, Vec::new(), Vec::new(), Vec::new(), cx)));
+	settle(&mut cx, window);
+	assert!(shows(&mut cx, window, ElementId::Name("txt:nav:needs-you".into())), "the key does not read Needs you for a chat whose turn failed");
+	click_and_settle(&mut cx, window, teacher_key());
+	assert!(shows(&mut cx, window, ElementId::Name("txt:teacher:failed-chat-talk_failed-says".into())), "the sheet does not say the chat's turn did not go through");
+	click_and_settle(&mut cx, window, teacher("open-talk_failed"));
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson("talk_failed".into()), "Open did not take the learner to the chat");
+	assert!(!sheet_open(&mut cx), "Open left the sheet open");
+}
+
+/// An ask that did not go through can be waved off with its ×, which also ends "Needs you"; and
+/// asking the same again replaces the old one instead of listing it twice.
+#[test]
+fn an_unsent_ask_is_waved_off_by_its_close_key_and_replaced_when_asked_again() {
+	const ASKED: &str = "Scan new slides";
+	let now = clock::now_ms();
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Home);
+	let unsent = |cx: &mut HeadlessAppContext| cx.update(|cx| frame.update(cx, |frame, cx| frame.set_activity_fixture(ActivitySnapshot::default(), Vec::new(), Vec::new(), vec![ASKED.into()], cx)));
+	unsent(&mut cx);
+	settle(&mut cx, window);
+	click_and_settle(&mut cx, window, teacher_key());
+	assert!(shows(&mut cx, window, reg("teacher:unsent-0")), "the sheet does not list the ask that did not go through");
+	click_and_settle(&mut cx, window, teacher("dismiss-0"));
+	assert!(!shows(&mut cx, window, reg("teacher:unsent-0")), "the close key did not wave the ask off");
+	assert!(!shows(&mut cx, window, ElementId::Name("txt:nav:needs-you".into())), "the key still reads Needs you once the ask is waved off");
+	unsent(&mut cx);
+	settle(&mut cx, window);
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.ask_teacher(ASKED.into(), None, cx)));
+	settle(&mut cx, window);
+	assert!(!shows(&mut cx, window, reg("teacher:unsent-0")), "asking again left the old ask that did not go through");
+	assert!(shows(&mut cx, window, reg("teacher:watched")), "asking again does not show what was asked");
+}
+
+/// Leaving a lesson whose turn runs, for a space's page or for another chat, takes its steps out of
+/// the teacher's sheet.
+#[test]
+fn leaving_a_lesson_whose_turn_runs_takes_its_steps_out_of_the_sheet() {
+	let now = clock::now_ms();
+	for next in [Place::Space { id: "spc_prob".into(), page: SpacePage::Progress }, Place::SavedLesson("chat_bayes".into())] {
+		let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::SavedLesson("talk_wait".into()));
+		let page = cx.update(|cx| frame.read(cx).lesson().clone());
+		cx.update(|cx| {
+			page.update(cx, |page, cx| {
+				let work = Work { turn_live: true, cause: TurnCause::Message, number: None, opened: Moment::now(cx), writing: None, approvals: Vec::new(), reading: None, jobs: Vec::new() };
+				page.set_fixture_work(Some(work), vec!["Reading HW7.pdf".into()], cx);
+			});
+		});
+		settle(&mut cx, window);
+		click_and_settle(&mut cx, window, teacher_key());
+		assert!(shows(&mut cx, window, reg("teacher:watched")), "the sheet does not list the lesson's steps");
+		cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
+		settle(&mut cx, window);
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.go(next.clone(), cx)));
+		settle(&mut cx, window);
+		click_and_settle(&mut cx, window, teacher_key());
+		assert!(!shows(&mut cx, window, reg("teacher:watched")), "after leaving for {next:?} the sheet still lists the lesson's steps");
+	}
+}
+
+/// A lesson the teacher works in while the learner is elsewhere has its own tile: its title, its
+/// steps and Stop.
+#[test]
+fn a_lesson_the_teacher_works_in_off_screen_has_its_tile() {
+	let now = clock::now_ms();
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Home);
+	let snapshot = ActivitySnapshot {
+		round: TeacherRound { live: true, since_ms: Some(now - 20_000), chat_id: Some("chat_a".into()), writing: false, steps: vec![TeacherStep { id: "st_1".into(), at_ms: now - 10_000, text: "Reading HW7.pdf".into() }] },
+		lessons: vec![ReadyLesson { id: "chat_a".into(), title: "Conditional probability".into() }],
+		..ActivitySnapshot::default()
+	};
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.set_activity_fixture(snapshot, Vec::new(), Vec::new(), Vec::new(), cx)));
+	settle(&mut cx, window);
+	click_and_settle(&mut cx, window, teacher_key());
+	assert!(shows(&mut cx, window, ElementId::Name("cut:teacher:asked-chat_a".into())), "the lesson off screen has no tile with its title");
+	assert!(shows(&mut cx, window, ElementId::Name("cut:teacher:step-0".into())), "the lesson's tile does not list its step");
+	click_and_settle(&mut cx, window, teacher("stop-chat_a"));
+	assert!(!shows(&mut cx, window, reg("teacher:asked-chat_a")), "Stop did not stop the lesson's turn");
+}
+
+/// The teacher's step that comes while the learner watches fades in where it lands. Under Reduce
+/// Motion its tile's height is there at once, so the fade alone keeps it dim on its first frames.
+#[test]
+fn a_watched_step_fades_in_where_it_lands() {
+	let now = clock::now_ms();
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Home);
+	settle(&mut cx, window);
+	cx.update(|cx| cx.set_reduce_motion(true));
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.stay_and_watch("Make me a plan for this week".into(), cx)));
+	let step_frame = |cx: &mut HeadlessAppContext, ms: u64| {
+		cx.background_executor.advance_clock(Duration::from_millis(ms));
+		cx.run_until_parked();
+		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+	};
+	// The sheet is down before the step comes, 400 ms after the ask; then its tile takes its height.
+	for ms in [100, 100, 100, 110, 8] {
+		step_frame(&mut cx, ms);
+	}
+	let (row, tile) = cx.update_window(window, |_, window, _| (window.find(ElementId::Name("txt:teacher:row-1".into())).bounds(), window.find(reg("teacher:watched")).bounds())).unwrap();
+	assert!(tile.bottom() >= row.bottom(), "the step is not yet in its tile's view ({row:?} in {tile:?})");
+	let ink = |cx: &mut HeadlessAppContext, name: &str| {
+		let picture = headless::picture(cx, window, name);
+		let glass = *picture.image.get_pixel((f32::from(tile.left() + px(4.)) * picture.scale) as u32, (f32::from(row.top()) * picture.scale) as u32);
+		headless::differing(&picture, row, glass, 60)
+	};
+	let early = ink(&mut cx, "teacher-watched-step-arriving");
+	settle(&mut cx, window);
+	let late = ink(&mut cx, "teacher-watched-step-landed");
+	assert!(late > 20 && early * 2 < late, "the step did not fade in: {early} bright pixels on its second frame, {late} at rest");
+}
+
+/// Thirty rows in a short window: the list scrolls, and neither the head nor Follow is squeezed.
+#[test]
+fn thirty_rows_at_720_by_560_scroll_without_squeezing_the_head_or_follow() {
+	let now = clock::now_ms();
+	let (mut cx, window, frame) = open_in(size(px(720.), px(560.)), move |_| views::with_data(now), Place::Home);
+	let recent = (0..30).map(|at| sample_action(&format!("act_{at}"), now - (at + 1) * MINUTE_MS, &format!("Adding Problem set {at}"), "/space/deadlines", Some("spc_prob"), Some(("deadline", "dl_ps5")))).collect();
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.set_activity_fixture(ActivitySnapshot { recent, ..ActivitySnapshot::default() }, Vec::new(), Vec::new(), Vec::new(), cx)));
+	click_and_settle(&mut cx, window, teacher_key());
+	let named = |name: &str| ElementId::Name(name.to_owned().into());
+	let (head, list, says, sheet) = cx
+		.update_window(window, |_, window, _| (window.find(named("txt:teacher:head")).bounds(), window.find(reg("scroll:teacher")).bounds(), window.find(named("txt:teacher:follow-says")).bounds(), window.find(reg("sheet:teacher")).bounds()))
+		.unwrap();
+	assert!(head.bottom() <= list.top() + px(0.5), "the list runs over the head");
+	assert!(says.bottom() <= sheet.bottom(), "Follow's words hang past the sheet's foot");
+	assert!(list.bottom() <= says.top(), "the list runs over Follow");
+	let breaches = check_sheet(&mut cx, window, teacher_sheet::SHEET);
+	assert!(breaches.is_empty(), "{}", breaches.join("\n"));
+	headless::picture(&mut cx, window, "teacher-30-rows-720x560");
+}

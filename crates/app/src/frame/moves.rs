@@ -9,6 +9,7 @@ use gs_services::app::window_page::{WindowPage, set_window_page};
 
 use super::Frame;
 use crate::bridge;
+use crate::kit::bar_sheet;
 use crate::kit::notice::NoticeSpec;
 use crate::pages::ask::ask_draft_key;
 use crate::pages::lesson::LessonPage;
@@ -178,7 +179,8 @@ impl Frame {
 	/// Home its field's keys once Home is drawn, and a lesson its record load and live stream.
 	fn arrive(&mut self, place: &Place, cx: &mut Context<Self>) {
 		self.magnifier = crate::magnifier::UNMAGNIFIED;
-		if !std::mem::take(&mut self.skip_arrive_focus) {
+		// A sheet under its key keeps the keys while Follow moves the page behind it.
+		if !std::mem::take(&mut self.skip_arrive_focus) && !bar_sheet::any_open(cx) {
 			let (focus, window) = (self.focus.clone(), self.window);
 			cx.defer(move |cx| {
 				// An error means the window has closed, and nothing is left to focus.

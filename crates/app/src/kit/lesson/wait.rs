@@ -29,13 +29,6 @@ use crate::records::lesson::BackgroundJob;
 /// One sweep of the light across the sentence (`1000ms`, matching `globals.css:1566`).
 pub(crate) const SWEEP: Duration = Duration::from_millis(1000);
 
-/// Controls which parts of the wait block appear inline vs in Activity / open problem pane.
-#[derive(Clone, Copy)]
-pub(crate) struct WaitShow {
-	pub(crate) steps_here: bool,
-	pub(crate) show_reading: bool,
-}
-
 /// Drops any step text that already appears in a visible running background helper row ("Say it once").
 pub(crate) fn visible_steps_without_jobs<'a>(steps: &'a [SharedString], jobs: &[BackgroundJob]) -> Vec<&'a SharedString> {
 	if jobs.is_empty() {
@@ -74,9 +67,9 @@ pub(crate) fn background_job_row(
 		.into_any_element()
 }
 
-/// The wait for `work`, with `steps` listed unless Activity lists them. Folded to nothing once the
+/// The wait for `work`, with `steps` listed unless a job row lists them. Folded to nothing once the
 /// teacher is done. `show_reading` is false while an open problem stands in `Left` or `Pinned`.
-pub(crate) fn wait_block(page: &Entity<LessonPage>, work: Option<&Work>, steps: &[SharedString], teacher: &str, show: WaitShow, window: &mut Window, cx: &mut App) -> AnyElement {
+pub(crate) fn wait_block(page: &Entity<LessonPage>, work: Option<&Work>, steps: &[SharedString], teacher: &str, show_reading: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let content = work.filter(|w| w.turn_live || !w.approvals.is_empty()).map(|work| {
 		let moves = cx.look().moves.lesson;
 		let risen = work.opened.at(moves.wait, Duration::ZERO, Travel::Place, window, cx);
@@ -94,9 +87,9 @@ pub(crate) fn wait_block(page: &Entity<LessonPage>, work: Option<&Work>, steps: 
 				.child(BrailleSpinner::new("lesson:wait-braille", tokens.text.one).size(px(12.)))
 				.child(div().flex_1().min_w_0().child(sentence(&wait_sentence(teacher, work.cause, !shown_steps.is_empty()), cx)))
 		});
-		let steps_el = (work.turn_live && show.steps_here && !shown_steps.is_empty()).then(|| step_rows(&shown_steps, work.opened, window, cx));
+		let steps_el = (work.turn_live && !shown_steps.is_empty()).then(|| step_rows(&shown_steps, work.opened, window, cx));
 		let pencil_el = (work.turn_live && work.writing.is_some()).then(|| PencilLine::full("lesson:pencil-line"));
-		let reading = work.reading.as_ref().filter(|_| work.turn_live && show.steps_here && show.show_reading).map(|figure| reading_row(figure, work.opened, window, cx));
+		let reading = work.reading.as_ref().filter(|_| work.turn_live && show_reading).map(|figure| reading_row(figure, work.opened, window, cx));
 		let cards: Vec<AnyElement> = work.approvals.iter().enumerate().map(|(at, item)| approval_card(page, item, at, window, cx)).collect();
 		v_flex()
 			.id(reg("lesson:wait"))

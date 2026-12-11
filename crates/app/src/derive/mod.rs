@@ -3,6 +3,7 @@
 
 pub(crate) mod activity;
 pub(crate) mod all_facts;
+pub(crate) mod bar_lines;
 pub(crate) mod bar_tabs;
 pub(crate) mod effort;
 pub(crate) mod follow;

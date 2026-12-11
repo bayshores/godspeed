@@ -11,7 +11,7 @@ use crate::bridge;
 use crate::kit::deadlines::model::DeadlineSeed;
 use crate::kit::files_in::{PickOptions, pick_paths};
 use crate::kit::notice::NoticeSpec;
-use crate::kit::one_window::{effective_page_width, fits_three_columns, fits_two_columns};
+use crate::kit::one_window::{fits_three_columns, fits_two_columns};
 use crate::look::quiet;
 use crate::motion::travel::PageRenderer;
 use crate::pages::deadline_dialog_state::{DeadlineDialogInit, DeadlineDialogState};
@@ -260,7 +260,7 @@ impl Frame {
 	/// True when the current screen displays a collapsible right column (`>= TWO_COL_AT` on Home
 	/// with right content, or any chat with right content).
 	pub(crate) fn has_right_column(&self, window: &Window, cx: &App) -> bool {
-		let page_w = effective_page_width(window.viewport_size().width, self.activity.is_open(), self.activity_width(), cx);
+		let page_w = window.viewport_size().width;
 		if !fits_two_columns(page_w) {
 			return false;
 		}
@@ -310,13 +310,8 @@ impl Frame {
 		cx.notify();
 	}
 
-	/// Saved Activity panel width clamped to its pane bounds.
-	pub(super) fn activity_width(&self) -> Option<f32> {
-		self.view_state.state().pane_width("activity", 260., 560.)
-	}
-
 	pub(super) fn inline_left_workspace(&self, window: &Window, cx: &App) -> Option<SharedString> {
-		let page_w = effective_page_width(window.viewport_size().width, self.activity.is_open(), self.activity_width(), cx);
+		let page_w = window.viewport_size().width;
 		if !fits_three_columns(page_w) {
 			return None;
 		}
@@ -356,7 +351,7 @@ impl Frame {
 	}
 
 	/// Opens the Chats and files sheet with its Find field on a space's page, Home's `Find chats` on
-	/// Home, or the Search palette otherwise.
+	/// Home, or the Search sheet otherwise.
 	pub(crate) fn open_one_window_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		match self.place.shown() {
 			Place::Home => self.open_home_find(window, cx),
@@ -366,9 +361,9 @@ impl Frame {
 	}
 
 	/// Opens Home's left column if hidden and focuses Home's inline `Find chats` field on wide
-	/// windows, or opens the Search palette when the inline rail is not mounted.
+	/// windows, or opens the Search sheet when the inline rail is not mounted.
 	pub(crate) fn open_home_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		let page_w = effective_page_width(window.viewport_size().width, self.activity.is_open(), self.activity_width(), cx);
+		let page_w = window.viewport_size().width;
 		if fits_three_columns(page_w) && self.home_has_left(cx) {
 			self.view_state.set_left_open(HOME_WORKSPACE_KEY, true);
 			self.changes.home += 1;

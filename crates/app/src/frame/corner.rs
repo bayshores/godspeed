@@ -86,16 +86,18 @@ impl Default for CornerState {
 }
 
 impl Frame {
-	/// Hands `line` to the teacher: opens Activity to watch immediately, and when live services
+	/// Hands `line` to the teacher: opens the teacher's sheet to watch at once, and when live services
 	/// are attached creates a real chat (scoped to `space_id` when given, otherwise the current
-	/// default space) and dispatches the turn.
+	/// default space) and dispatches the turn. The same ask left from a failure gives way to it; a
+	/// new failure lists it again.
 	pub(crate) fn ask_teacher(&mut self, line: SharedString, space_id: Option<SharedString>, cx: &mut Context<Self>) {
+		let space = space_id.filter(|id| !id.is_empty()).or_else(|| self.new_chat_space_id(cx).map(SharedString::from));
+		self.forget_unsent_ask(&line, space.as_deref(), cx);
 		self.stay_and_watch(line.clone(), cx);
 		let Some(app) = self.app.clone() else { return };
 		let prompt = line.to_string();
-		let space = space_id.filter(|id| !id.is_empty()).map(|id| id.to_string()).or_else(|| self.new_chat_space_id(cx));
-		let failed_space = space.clone().map(SharedString::from);
-		let failed_line = line;
+		let failed_space = space.clone();
+		let space = space.map(|id| id.to_string());
 		self.corner.next_ask = self.corner.next_ask.wrapping_add(1);
 		let ask_id = self.corner.next_ask;
 		let task = bridge::run(
@@ -113,10 +115,13 @@ impl Frame {
 			move |frame, result, cx| {
 				frame.corner.asks.remove(&ask_id);
 				match result {
-					Ok(Ok(_chat_id)) => frame.reload_activity(cx),
+					Ok(Ok(chat_id)) => {
+						frame.asked_chat_made(&line, chat_id.into(), cx);
+						frame.reload_activity(cx);
+					}
 					Ok(Err(why)) | Err(why) => {
 						eprintln!("[ask] couldn't ask the teacher: {why}");
-						frame.note_unsent_ask(failed_line, failed_space, cx);
+						frame.note_unsent_ask(line, failed_space, cx);
 						frame.notify_notice(NoticeSpec { space_color: None, words: "Couldn't reach the teacher. Try again.".into(), error: true, undo: None }, cx);
 					}
 				}

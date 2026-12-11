@@ -1,7 +1,6 @@
 //! The layout check: one exhaustive screen list (`screens`), drawn off screen by the Mac's text
-//! system in four windows whose pages land in the four width classes, with and without Activity
-//! open, with the rules of `rules` (including hollow box) and `tab_order` (Tab reach) checked on
-//! each frame. Set `GS_LAYOUT_PICTURES` to also save each screen's frame as a picture in the
+//! system in four windows whose pages land in the four width classes, with the rules of `rules`
+//! (including hollow box) and `tab_order` (Tab reach) checked on each frame. Set `GS_LAYOUT_PICTURES` to also save each screen's frame as a picture in the
 //! tests' temporary folder. Rule 7, every place reached from a control, is walked in `reach`;
 //! Home's keys are pressed in `home_keys`, Progress's in `progress_keys` and the lesson's in
 //! `lesson_keys`. `motion` checks every move kind's start, middle and end and zero frames at rest;
@@ -21,10 +20,10 @@ mod reduced_motion;
 mod rounded_corners;
 mod rules;
 mod screens;
-mod screens_activity;
 mod screens_appearance;
 mod screens_approvals;
 mod screens_ask;
+mod screens_bar_lines;
 mod screens_calc;
 mod screens_chat_first_shots;
 mod screens_deadlines;
@@ -54,6 +53,7 @@ mod screens_os_menus;
 mod screens_pan_zoom;
 mod screens_plugins_demos;
 mod screens_popups;
+mod screens_search;
 mod screens_questions;
 mod screens_reading;
 mod screens_reading_code;
@@ -65,6 +65,7 @@ mod screens_state;
 mod screens_study;
 mod screens_sync;
 mod screens_tab_row;
+mod screens_teacher;
 mod screens_top_bar;
 mod screens_ux_stress;
 mod scroll_perf;
@@ -78,28 +79,23 @@ mod window_drag;
 use std::time::{Duration, Instant};
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, App, AppContext as _, ElementId, Entity, HeadlessAppContext, Pixels, Size, px, size};
+use gpui_kit::{AnyWindowHandle, AppContext as _, ElementId, Entity, HeadlessAppContext, Pixels, Size, px, size};
 
 use self::rules::Found;
 use crate::frame::Frame;
 use crate::headless::{self, Picture};
 use crate::kit::{ctl, reg};
-use crate::look::ActiveLook as _;
 use crate::look::compose::Width;
 use crate::pages::Place;
-use crate::pages::activity::ActivityRoom;
 use crate::records::Read;
 use crate::records::feed::Snapshot;
 
 const HEIGHT: f32 = 900.;
 const WIDTHS: [(f32, Width); 4] = [(720., Width::Narrow), (1100., Width::Medium), (1500., Width::Wide), (2200., Width::VeryWide)];
+/// The four window sizes a sheet under the top bar is drawn and pictured at.
+const SHEET_SIZES: [(f32, f32); 4] = [(720., 900.), (1100., 800.), (1440., 900.), (2200., 1100.)];
 /// When set in the environment, each checked screen also writes a PNG to the temporary folder.
 const GS_LAYOUT_PICTURES: &str = "GS_LAYOUT_PICTURES";
-
-/// The page area the frame leaves in a window of `window`: the window less the 28 px right-edge strip.
-fn predicted_page(window: Size<Pixels>, cx: &App) -> Pixels {
-	window.width - cx.look().tokens.size.strip_w
-}
 
 /// A frame `width` wide drawing `data` at `place`, with no change of page in motion. The records are
 /// made with the time on the test's clock, which moves only when the test moves it.
@@ -148,10 +144,11 @@ fn reach_tab(cx: &mut HeadlessAppContext, window: AnyWindowHandle, control: Elem
 }
 
 /// Lets every move end: the test clock moves past the longest, and the frame is drawn twice, since
-/// a sliding fill is measured on one frame and drawn on the next. That is done twice, since a
-/// height glide starts only once its content has been laid out at its new height.
+/// a sliding fill is measured on one frame and drawn on the next. That is done three times: a
+/// height glide starts only once its content has been laid out at its new height, and the tab row
+/// travels to its new room only as the top bar's move between its one line and its two gives it.
 fn settle(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
-	for _ in 0..2 {
+	for _ in 0..3 {
 		cx.background_executor.advance_clock(Duration::from_millis(500));
 		cx.update_window(window, |_, window, cx| {
 			window.render_frame(cx);
@@ -182,8 +179,8 @@ fn press_from_keys(cx: &mut HeadlessAppContext, window: AnyWindowHandle, control
 	settle(cx, window);
 }
 
-/// The teacher's key in the right-edge strip, identical at every window width.
-fn teacher_key(_width: f32) -> ElementId {
+/// The teacher's key in the top bar, which opens the teacher's sheet.
+fn teacher_key() -> ElementId {
 	ctl("nav", "teacher")
 }
 
@@ -198,27 +195,37 @@ fn frames_asked_at_rest(cx: &mut HeadlessAppContext, window: AnyWindowHandle) ->
 	.unwrap()
 }
 
-/// Checks every geometric rule (rules 1 to 3, 5, 6, 8 to 12 and hollow box) on the current frame.
-fn check_frame_rules(cx: &mut HeadlessAppContext, window: AnyWindowHandle, class: Width, activity: bool) -> Vec<String> {
-	let (found, viewport, without, beside) = cx
-		.update_window(window, |_, window, cx| {
-			let tokens = &cx.look().tokens;
-			(Found::all(&window.elements()), window.viewport_size(), predicted_page(window.viewport_size(), cx), tokens.size.activity)
-		})
-		.unwrap();
-	let room = activity.then(|| ActivityRoom::of(without, beside, px(0.)));
-	// With Activity beside, the page is what it leaves; where it takes the page, no page is drawn.
-	let page = match room {
-		None => Some((without, class)),
-		Some(ActivityRoom::Beside { page }) => Some((page, Width::of(page))),
-		Some(ActivityRoom::TakesPage) => None,
-	};
+/// Checks an open sheet that hangs from its key in the top bar: the frame rules on what the sheet
+/// holds, and that it hangs from its key (rule 13). The page it floats over is checked closed.
+fn check_sheet(cx: &mut HeadlessAppContext, window: AnyWindowHandle, sheet: &str) -> Vec<String> {
+	let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
+	let hangs = [rules::hanging(&found, viewport), rules::key_in_sight(&found)].concat();
+	let part = rules::within(found, &format!("reg:hang:{sheet}"));
+	if part.is_empty() {
+		return vec![format!("the sheet {sheet} is not drawn")];
+	}
+	[
+		rules::inside_the_window(&part, viewport),
+		rules::not_covered(&part),
+		rules::no_text_cut_off(&part),
+		rules::hollow_boxes(&part),
+		rules::under_the_scrollbar(&part),
+		rules::almost_fits(&part),
+		rules::control_over_region(&part),
+		rules::accessibility(&part),
+		hangs,
+	]
+	.concat()
+}
+
+/// Checks every geometric rule (rules 1 to 3, 5, 8 to 12 and hollow box) on the current frame.
+fn check_frame_rules(cx: &mut HeadlessAppContext, window: AnyWindowHandle, class: Width) -> Vec<String> {
+	let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
 	let mut breaches = [
 		rules::inside_the_window(&found, viewport),
 		rules::not_covered(&found),
 		rules::covers_hide_the_page(&found),
 		rules::no_text_cut_off(&found),
-		rules::activity(&found, room, beside, without),
 		rules::choice_tiles_level(&found),
 		rules::plan_cells_level(&found),
 		rules::hollow_boxes(&found),
@@ -231,9 +238,7 @@ fn check_frame_rules(cx: &mut HeadlessAppContext, window: AnyWindowHandle, class
 		rules::accessibility(&found),
 	]
 	.concat();
-	if let Some((predicted, class)) = page {
-		breaches.extend(rules::room(&found, predicted, class));
-	}
+	breaches.extend(rules::room(&found, viewport.width, class));
 	breaches
 }
 

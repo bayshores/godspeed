@@ -2,7 +2,7 @@
 
 Logging is one tagged line per event on stderr, for example `[chat <id>]` on turn services, `[extraction <id>]` on the pipeline, `[job <id>]` on runners.
 
-The activity feed shows running work: `services::jobs::observability` feeds the activity feed, shown in the teacher's Activity, the body of its panel. It starts with "You asked" (the Ask page chats that work, wait or have replied while their page is shut, from `talk_chats`, [8.1.8](08.1.8-the-ask-pages-chat.md#the-teachers-panel-and-the-ask-page)), then running jobs, extraction runs, deadline requests, recently failed jobs and per-run usage in tokens, then the teacher's recent changes (changes that read the same, one after another, are one row with a count) and what building the open space's graph took (`graph_costs`). Stop on a row calls `abort_job`, `abort_extraction` or `abort_turn`.
+The activity feed shows running work: `services::jobs::observability` feeds the activity feed, shown in the teacher's sheet. It starts with what needs the learner and the Ask page chats that work, wait or have replied while their page is shut (from `talk_chats`, [8.1.8](08.1.8-the-ask-pages-chat.md#the-teachers-sheet)), then running jobs, extraction runs, deadline requests, recently failed jobs and per-run usage in tokens, then the teacher's recent changes (changes that read the same, one after another, are one row with a count). Stop on a row calls `abort_job`, `abort_extraction` or `abort_turn`.
 
 ### 10.1 The events bus
 

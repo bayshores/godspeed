@@ -94,7 +94,7 @@ fn check_inline_diagrams_and_enlarge() {
 		let diagrams = find_by_prefix(&mut cx, window, "reg:reading:mermaid-");
 		assert_eq!(diagrams.len(), 2, "expected flowchart + sequence diagrams at {width}, got {diagrams:?}");
 
-		let breaches = check_frame_rules(&mut cx, window, class, false);
+		let breaches = check_frame_rules(&mut cx, window, class);
 		assert!(breaches.is_empty(), "diagram lesson breaches at {width}:\n{}", breaches.join("\n"));
 
 		cx.background_executor.advance_clock(Duration::from_secs(2));
@@ -178,7 +178,7 @@ fn check_error_fallback_and_source_toggle() {
 		settle(&mut cx, window);
 		assert_eq!(find_by_prefix(&mut cx, window, "reg:reading:mermaid-raw-").len(), 1, "raw source did not expand");
 
-		let breaches = check_frame_rules(&mut cx, window, class, false);
+		let breaches = check_frame_rules(&mut cx, window, class);
 		assert!(breaches.is_empty(), "mermaid error fallback breaches at {width}:\n{}", breaches.join("\n"));
 
 		if width == 1500. {

@@ -131,7 +131,8 @@ export function readRust(text: string): RustText {
 /** A piece of Rust code at its offset: a word, a number, a lifetime, a whole string or char as written, or one mark. */
 export type RustToken = { text: string; at: number };
 
-const NUMBER = /\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?\w*/y;
+// A float may end in its dot (`44.`), as long as no method, field or range follows it.
+const NUMBER = /\d[\d_]*(?:\.\d[\d_]*|\.(?![.\w]))?(?:[eE][+-]?\d+)?\w*/y;
 
 /** Where a string that opens at `at` (its `"` or the `#` of a raw one) ends, in code whose strings are blanked. */
 function stringEnd(code: string, at: number): number {

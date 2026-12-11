@@ -25,7 +25,7 @@ use place::{Placed, placed};
 pub(crate) use place::{Bar, bar_edge, bar_span};
 #[cfg(all(test, target_os = "macos"))]
 pub(crate) use place::POPUP_EDGE;
-pub(crate) use surface::{Size, Surface, surface};
+pub(crate) use surface::{Size, Surface, sheet_surface, surface};
 
 const TRIGGER_CONTEXT: &str = "Popover";
 const CONTENT_CONTEXT: &str = "PopoverContent";
@@ -190,6 +190,22 @@ fn state_of(id: &str, window: &mut Window, cx: &mut App) -> Entity<PopupState> {
 /// Whether the pop-up `id` is open or playing its leave. Safe to call outside render.
 pub(crate) fn is_shown(id: &str, cx: &App) -> bool {
 	registered(id, cx).is_some_and(|(state, _)| state.read(cx).is_shown())
+}
+
+/// Whether the pop-up `id` is open, not leaving. Safe to call outside render.
+pub(crate) fn is_open(id: &str, cx: &App) -> bool {
+	registered(id, cx).is_some_and(|(state, _)| state.read(cx).open)
+}
+
+/// How far the page behind the pop-up `id` has receded, from 0 to 1: it follows the pop-up's
+/// growing open and its leave, so a sheet and the page behind it move together.
+pub(crate) fn recede_share(id: &str, window: &mut Window, cx: &App) -> f32 {
+	let Some((state, _)) = registered(id, cx) else { return 0. };
+	let phase = {
+		let state = state.read(cx);
+		PopupPhase { open: state.open, opened: state.opened, closing: state.closing, open_gen: state.open_gen }
+	};
+	surface::hang_share(phase, Travel::Tone, window, cx)
 }
 
 /// Opens the pop-up `id` from outside its trigger. Safe to call from event handlers outside render.

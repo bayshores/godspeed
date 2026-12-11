@@ -14,7 +14,7 @@ use super::lesson_fixture::{CHAT_ID, arrival_record};
 use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, settle, tab_order, views};
 use crate::frame::Frame;
 use crate::headless;
-use crate::kit::{ctl, reg};
+use crate::kit::{ctl, popup, reg, teacher_sheet};
 use crate::pages::Place;
 use crate::pages::lesson::{Answer, Waits};
 use crate::records::lesson::PendingQuestion;
@@ -122,7 +122,7 @@ fn maybe_save_shot(cx: &mut HeadlessAppContext, window: AnyWindowHandle, filenam
 }
 
 fn assert_clean_frame(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, class: crate::look::compose::Width, label: &str, check_tab: bool) {
-	let mut breaches = check_frame_rules(cx, window, class, false);
+	let mut breaches = check_frame_rules(cx, window, class);
 	if check_tab {
 		breaches.extend(tab_order::check_reach(cx, window, frame));
 	}
@@ -202,6 +202,27 @@ pub(super) fn question_screens_pass_layout_at_the_four_widths() {
 		assert_clean_frame(&mut cx, window, &frame, class, "questions-attachments-review", true);
 	}
 	let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+/// Under the teacher's sheet the lesson behind takes no keys: "1" picks no choice, also when the
+/// sheet opened by itself while the page had the keys.
+#[test]
+fn a_choice_key_picks_nothing_under_the_teachers_sheet() {
+	let (mut cx, window, frame) = open_lesson_with_question(1500., multi_choice_question(), None);
+	cx.update_window(window, |_, window, cx| {
+		frame.update(cx, |frame, cx| frame.take_keys(window, cx));
+		popup::open(teacher_sheet::SHEET, window, cx);
+	})
+	.unwrap();
+	settle(&mut cx, window);
+	assert!(cx.update(|cx| popup::is_open(teacher_sheet::SHEET, cx)), "the teacher's sheet did not open");
+	cx.update_window(window, |_, window, cx| window.press("1", cx)).unwrap();
+	settle(&mut cx, window);
+	let picked = cx.update(|cx| match &frame.read(cx).lesson().read(cx).waits {
+		Waits::Asking(asking) => asking.picked_all.clone(),
+		_ => Vec::new(),
+	});
+	assert!(picked.is_empty(), "\"1\" picked {picked:?} in the lesson behind the teacher's sheet");
 }
 
 #[test]

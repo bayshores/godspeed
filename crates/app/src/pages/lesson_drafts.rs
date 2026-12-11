@@ -166,9 +166,9 @@ impl LessonPage {
 }
 
 impl LessonModel {
-	pub(crate) fn new(data: &Snapshot, space: Option<&SharedString>, frame: Entity<Frame>, page: Entity<LessonPage>, activity_open: bool, dock_width: Option<f32>) -> LessonModel {
+	pub(crate) fn new(data: &Snapshot, space: Option<&SharedString>, frame: Entity<Frame>, page: Entity<LessonPage>, dock_width: Option<f32>) -> LessonModel {
 		let space = space.and_then(|id| data.spaces.ready()?.iter().find(|each| &each.id == id)).map(crate::pages::home::SpaceRef::of);
-		LessonModel { frame, page, teacher: data.teacher_name(), space, activity_open, dock_width, agent_models: data.models.clone() }
+		LessonModel { frame, page, teacher: data.teacher_name(), space, dock_width, agent_models: data.models.clone() }
 	}
 
 	/// Active study plan or homework problem-list snapshot for the right workspace column.

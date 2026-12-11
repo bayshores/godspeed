@@ -16,7 +16,8 @@ pub(crate) struct Moves {
 	pub(crate) placeholder: Pulse,
 	/// The picked row's or tab's fill, sliding to the next pick.
 	pub(crate) fill: Move,
-	pub(crate) activity: ActivityMoves,
+	/// A collapsible workspace side column, or the file drawer, sliding open (220 ms ease-out).
+	pub(crate) column_open: Move,
 	/// A collapsible workspace side column sliding shut (220 ms ease-in).
 	pub(crate) column_close: Move,
 	/// A meter's segments on first show, and gliding to a new share later.
@@ -39,6 +40,8 @@ pub(crate) struct Moves {
 	pub(crate) dialog: DialogMoves,
 	/// The window's tint gliding to the next space's color.
 	pub(crate) tint: Move,
+	/// Each half of the top bar's move between its one line and its two: the drop, then the slide.
+	pub(crate) bar_lines: Move,
 }
 
 #[derive(Clone, Copy)]
@@ -157,15 +160,3 @@ pub(crate) struct Pulse {
 	pub(crate) reveal: Move,
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct ActivityMoves {
-	/// Its width, while the page beside it narrows or widens in step.
-	pub(crate) width: Move,
-	/// Its contents fading in from `from`, `after` it begins to open.
-	pub(crate) contents: Move,
-	pub(crate) after: Duration,
-	pub(crate) from: f32,
-	/// Where it takes the page's area: the one going fades out, then the one coming fades in.
-	pub(crate) out: Move,
-	pub(crate) into: Move,
-}

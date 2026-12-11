@@ -13,7 +13,6 @@ use crate::kit::dialog::Open;
 use crate::kit::old_setup_notice::{OldSetupNoticeModel, old_setup_notice};
 use crate::kit::update_banner::{UpdateBannerModel, restart_confirm_dialog, update_banner};
 use crate::pages::Place;
-use crate::pages::activity::Doing;
 use crate::pages::onboarding::OnboardingPage;
 use crate::pages::settings::SettingsSection;
 use crate::records::settings_page::{BootLaunch, remove_old_setup_now};
@@ -174,11 +173,6 @@ impl Frame {
 	pub(super) fn onboarding_drawn(&self, teacher: &SharedString, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
 		let page = self.first_run.onboarding.as_ref()?;
 		Some(crate::kit::onboarding::draw(page, teacher, window, cx))
-	}
-
-	/// True whenever any lesson turn, Ask round, or background teacher work is actively running.
-	pub(crate) fn any_turn_running(&self, cx: &Context<Self>) -> bool {
-		matches!(self.teacher_doing(cx), Doing::Working(_) | Doing::NeedsYou)
 	}
 
 	/// Restarts to install the downloaded update, asking first if a teacher turn is currently running.

@@ -7,7 +7,7 @@ use gpui_kit::{FontWeight, Hsla, px};
 use crate::look::controls::{CardLook, ChoiceLook, DropLook, FieldLook, FoldLook, MenuLook, NoticeLook, PaneEdgeLook, SelectLook, SwitchLook};
 use crate::look::derive_theme::{contrast_ratio, ensure_contrast};
 use crate::look::glass::{Glass, GlassLooks, Push, Rim};
-use crate::look::moves::{ActivityMoves, Curve, DialogMoves, DoneMoves, Hover, LessonMoves, MeterMoves, Move, Moves, PopMoves, Press, Pulse, Rise, SwapMoves};
+use crate::look::moves::{Curve, DialogMoves, DoneMoves, Hover, LessonMoves, MeterMoves, Move, Moves, PopMoves, Press, Pulse, Rise, SwapMoves};
 use crate::look::ground::Ground;
 use crate::look::tint;
 use crate::look::tokens::{BarTones, ByWidth, DialogLook, Fonts, Radii, Ring, Sizes, Spacing, SpaceColors, Status, Surfaces, TextTiers, Tokens, TypeRole, TypeScale, hex};
@@ -58,7 +58,6 @@ pub(crate) fn tokens() -> Tokens {
 		tint: color,
 		ground: Ground::start(),
 		glass: glass_looks(color),
-		// The strip's sideways name draws `look::fonts::MONO_REGULAR` from its outlines: change both together.
 		fonts: Fonts { ui: "Geist", reading: "Literata".into(), mono: "Monaspace Neon" },
 		type_: base_type,
 		base_type,
@@ -99,7 +98,7 @@ pub(crate) fn tokens() -> Tokens {
 	}
 }
 
-/// The tones of the bar and of what is made like it (pop-ups, the strip, the Follow slip).
+/// The tones of the bar and of what is made like it (pop-ups, the Follow slip).
 fn bar(text: &TextTiers, highlight: Hsla, (right, wrong, soon): (Hsla, Hsla, Hsla)) -> BarTones {
 	BarTones {
 		fill: black(0.20),
@@ -206,9 +205,7 @@ fn sizes() -> Sizes {
 	Sizes {
 		bar_h: px(48.),
 		bar_h_narrow: px(96.),
-		strip_w: px(28.),
 		page_max_w: px(1460.),
-		activity: px(360.),
 		key: px(40.),
 		small_key: px(30.),
 		bar_key: px(30.),
@@ -257,14 +254,7 @@ pub(crate) fn moves() -> Moves {
 		next: SwapMoves { leave: Move::NONE, enter: Move::ms(160, out), from: (px(16.), px(0.)) },
 		placeholder: Pulse { period: Duration::from_millis(1200), low: 0.5, high: 0.8, reveal: Move::ms(160, out) },
 		fill: Move::ms(220, out),
-		activity: ActivityMoves {
-			width: Move::ms(220, out),
-			contents: Move::ms(160, out),
-			after: Duration::from_millis(60),
-			from: 0.,
-			out: Move::ms(110, leave),
-			into: Move::ms(160, out),
-		},
+		column_open: Move::ms(220, out),
 		column_close: Move::ms(220, leave),
 		meter: MeterMoves { first: Move::ms(420, out), apart: Duration::from_millis(20), glide: Move::ms(420, out) },
 		done: DoneMoves { check: Move::ms(160, out) },
@@ -286,5 +276,6 @@ pub(crate) fn moves() -> Moves {
 		pop: PopMoves { enter: Move::ms(160, out), travel: px(4.), leave: Move::ms(110, leave) },
 		dialog: DialogMoves { enter: Move::ms(220, out), rise: px(8.), dim: Move::ms(160, out), leave: Move::ms(110, leave) },
 		tint: Move::ms(600, ease),
+		bar_lines: Move::ms(220, ease),
 	}
 }

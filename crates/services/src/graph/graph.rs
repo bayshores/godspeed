@@ -13,7 +13,6 @@ use gs_core::graph::chains::format_chain_line;
 use gs_core::graph::graph::{get_graph, graph_snapshot};
 use gs_core::graph::graph_deletion::{ChatDeleteMode, ChatDeletionStats, delete_chat_traces, delete_node_traces};
 use gs_core::graph::ports::{GraphDeps, GraphStore};
-use gs_core::session::cost_summary::graph_cost_summary;
 use gs_core::study::progress::{fact_from, fact_mark};
 use gs_json::{Json, json};
 
@@ -84,32 +83,6 @@ pub(crate) async fn search_graph(app: &App, scope: Option<&str>, query: Option<&
 	Ok(json!({ "totalFacts": graph.nodes.len(), "facts": facts, "chains": chains }))
 }
 
-/// The cost pill: what the graph pipeline spent, from the scope's lessons and imported notes.
-pub fn graph_costs(app: &App, scope: Option<&str>) -> Result<Json, String> {
-	let chats: Vec<Json> = app
-		.stores
-		.chats
-		.list_chats()
-		.iter()
-		// A graph's costs are its own space's lessons only.
-		.filter(|summary| summary["spaceId"].as_str() == scope)
-		.filter_map(|summary| {
-			let id = summary["id"].as_str()?;
-			let record = app.stores.chats.get_chat(id)?;
-			record["extractions"].as_arr().filter(|runs| !runs.is_empty())?;
-			let title = record.get("title").filter(|t| !t.is_null()).cloned().unwrap_or_else(|| Json::from(id));
-			Some(json!({ "title": title, "extractions": record["extractions"] }))
-		})
-		.collect();
-	let sources: Vec<Json> = graph_store_for(app, scope)
-		.read_sources()?
-		.iter()
-		.filter(|s| s["extractions"].as_arr().is_some_and(|runs| !runs.is_empty()))
-		.map(|s| json!({ "filePath": s["filePath"], "extractions": s["extractions"] }))
-		.collect();
-	Ok(graph_cost_summary(&json!({ "chats": chats, "sources": sources })))
-}
-
 fn graph_dir_for(app: &App, scope: Option<&str>) -> Option<PathBuf> {
 	match scope {
 		None => Some(app.paths.graph.clone()),
@@ -154,7 +127,7 @@ pub fn delete_graph_node(app: &App, node_id: &str, scope: Option<&str>) -> Resul
 		return Ok(Err(NodeDeleteRefusal {
 			status: 409,
 			code: "extraction_running",
-			error: "Godspeed is still adding to your graph. Try again when nothing is left under Running in the background in the teacher's Activity.",
+			error: "Godspeed is still adding to your graph. Try again when the teacher's sheet lists nothing running.",
 		}));
 	}
 	let deleted = {

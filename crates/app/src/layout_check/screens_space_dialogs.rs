@@ -72,7 +72,7 @@ fn check_progress_continue_and_more_menu() {
 				headless::picture(&mut cx, window, "progress-lesson-1500");
 			}
 
-			let mut breaches = check_frame_rules(&mut cx, window, class, false);
+			let mut breaches = check_frame_rules(&mut cx, window, class);
 			breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 			assert!(breaches.is_empty(), "progress continue breaches at {width} (reduce={reduce_motion}):\n{}", breaches.join("\n"));
 			cx.background_executor.advance_clock(Duration::from_secs(2));
@@ -192,7 +192,7 @@ fn check_space_check_offer() {
 		if width == 1500. {
 			headless::picture(&mut cx, window, "space-check-offer-1500");
 		}
-		let breaches = check_frame_rules(&mut cx, window, class, false);
+		let breaches = check_frame_rules(&mut cx, window, class);
 		assert!(breaches.is_empty(), "check offer breaches at {width}:\n{}", breaches.join("\n"));
 
 		click_and_settle(&mut cx, window, ctl("space-notice", "skip"));
@@ -347,7 +347,7 @@ fn check_live_space_and_lesson_services() {
 	};
 	assert!(latin_is_closed(&mut env), "Follow reopened a space the learner had closed");
 
-	// Search sessions finds a chat of a closed space and opening it reopens its space: the space's
+	// Search chats finds a chat of a closed space and opening it reopens its space: the space's
 	// tab is in the bar again and its rail lists the chat.
 	env.cx.update_window(window, |_, window, cx| window.press("secondary-shift-f", cx)).unwrap();
 	settle(&mut env.cx, window);

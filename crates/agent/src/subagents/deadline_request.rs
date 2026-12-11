@@ -25,7 +25,7 @@ pub struct DeadlineRequest {
 	pub label: String,
 	pub prompt: String,
 	pub tools: Vec<Arc<dyn Tool>>,
-	/// Ends the request when the learner clicks Stop in Activity.
+	/// Stops the run early. The app offers no Stop for a request, so it runs to its end.
 	pub abort: Abort,
 }
 

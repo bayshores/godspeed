@@ -1,5 +1,5 @@
-//! Single live service owner for Activity, You asked, Follow recent actions, Graph costs, and
-//! sidebar teacher status, reading `gs_services` directly with zero HTTP.
+//! Single live service owner for the teacher's sheet, Follow's recent actions and the teacher's
+//! key, reading `gs_services` directly with zero HTTP.
 
 use std::sync::Arc;
 
@@ -8,7 +8,6 @@ use gs_core::contracts::chat::ChatKind;
 use gs_json::Json;
 use gs_services::app::agent_actions::recent_agent_actions;
 use gs_services::graph::extraction_runs::abort_extraction;
-use gs_services::graph::graph::graph_costs;
 use gs_services::jobs::observability::activity_feed;
 use gs_services::jobs::{AbortRefusal, abort_job};
 use gs_services::turns::is_turn_running;
@@ -18,11 +17,10 @@ use gs_services::workspace::all_sessions;
 
 use super::JsonExt as _;
 use crate::derive::activity::{
-	ActionTarget, ActivityBlob, ActivityFeedData, ActivityProcess, AgentActionRecord, ContextFootprint, CostRun, FailedJob, GraphCostData, ReadyLesson, StageCost, TalkSummary, TeacherRound,
-	TeacherStep, iso_ms,
+	ActionTarget, ActivityBlob, ActivityFeedData, ActivityProcess, AgentActionRecord, ContextFootprint, FailedJob, ReadyLesson, TalkSummary, TeacherRound, TeacherStep, iso_ms,
 };
 
-/// Complete snapshot of live Activity and teacher status read from `gs_services` or supplied by a test.
+/// Complete snapshot of the teacher's work read from `gs_services` or supplied by a test.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ActivitySnapshot {
 	pub(crate) feed: ActivityFeedData,
@@ -32,19 +30,16 @@ pub(crate) struct ActivitySnapshot {
 	pub(crate) lessons: Vec<ReadyLesson>,
 	pub(crate) waiting_talks: Vec<SharedString>,
 	pub(crate) waiting_lessons: Vec<SharedString>,
-	pub(crate) graph_costs: Option<GraphCostData>,
 }
 
-/// Reads live Activity slices for `scope` (active space id, or `None` for no-space lessons).
-/// `graph_costs` is only fetched when `include_costs` is true (i.e. when the Activity drawer is open).
-pub(crate) fn read_activity_snapshot(app: &Arc<gs_services::App>, scope: Option<&str>, space_name: Option<SharedString>, include_costs: bool) -> ActivitySnapshot {
+/// Reads the teacher's work: its jobs, its round, its recent changes and the chats it works in.
+pub(crate) fn read_activity_snapshot(app: &Arc<gs_services::App>) -> ActivitySnapshot {
 	let feed = read_activity_feed(app);
 	let round = read_teacher_work(app);
 	let recent = read_recent_actions(app);
 	let (talks, lessons) = read_session_summaries(app);
 	let (waiting_talks, waiting_lessons) = read_waiting_approvals(app, &talks, &lessons, &feed);
-	let graph_costs = include_costs.then(|| read_graph_costs(app, scope, space_name)).flatten();
-	ActivitySnapshot { feed, round, recent, talks, lessons, waiting_talks, waiting_lessons, graph_costs }
+	ActivitySnapshot { feed, round, recent, talks, lessons, waiting_talks, waiting_lessons }
 }
 
 /// Parses one `AgentAction` JSON record from `recent_agent_actions` or an `EventKind::AgentAction` payload.
@@ -184,7 +179,7 @@ fn read_session_summaries(app: &gs_services::App) -> (Vec<TalkSummary>, Vec<Read
 	for chat in all_sessions(app) {
 		let id = chat["id"].shared();
 		if is_plain_chat(&chat) {
-			talks.push(TalkSummary { id, title: chat["title"].shared(), running: chat["running"].truthy(), answered: chat["answered"].truthy() });
+			talks.push(TalkSummary { id, title: chat["title"].shared(), running: chat["running"].truthy(), answered: chat["answered"].truthy(), failed: chat["failed"].truthy() });
 		} else {
 			let title = chat["title"].opt_shared().unwrap_or_else(|| id.clone());
 			lessons.push(ReadyLesson { id, title });
@@ -205,51 +200,6 @@ fn read_waiting_approvals(app: &gs_services::App, talks: &[TalkSummary], lessons
 		.map(|l| l.id.clone())
 		.collect();
 	(waiting_talks, waiting_lessons)
-}
-
-/// Reads Graph costs for `scope`, returning `None` when no extraction runs exist yet.
-pub(crate) fn read_graph_costs(app: &gs_services::App, scope: Option<&str>, space_name: Option<SharedString>) -> Option<GraphCostData> {
-	let raw = match graph_costs(app, scope) {
-		Ok(raw) => raw,
-		Err(err) => {
-			eprintln!("[activity] couldn't read graph costs: {err}");
-			return None;
-		}
-	};
-	parse_graph_costs(&raw, space_name)
-}
-
-fn parse_graph_costs(raw: &Json, space_name: Option<SharedString>) -> Option<GraphCostData> {
-	let runs: Vec<CostRun> = raw["runs"]
-		.items()
-		.iter()
-		.map(|r| CostRun { title: r["title"].shared(), started_at: as_i64(&r["startedAt"]).unwrap_or(0), merged_nodes: as_u64(&r["merged"]["nodes"]) })
-		.collect();
-	if runs.is_empty() {
-		return None;
-	}
-	Some(GraphCostData {
-		space_name,
-		extraction: parse_stage(&raw["stages"]["extraction"]),
-		audit: parse_stage(&raw["stages"]["audit"]),
-		runs,
-	})
-}
-
-fn parse_stage(stage: &Json) -> StageCost {
-	let providers: Vec<SharedString> = if let Some(arr) = stage["subscriptionProviders"].as_arr() {
-		arr.iter().filter_map(|v| v.as_str()).map(|s| SharedString::from(s.to_owned())).collect()
-	} else if as_u64(&stage["subscriptionRuns"]).unwrap_or(0) > 0 {
-		vec!["ChatGPT".into()]
-	} else {
-		Vec::new()
-	};
-	StageCost {
-		input_tokens: as_u64(&stage["tokens"]["inputTokens"]).unwrap_or(0),
-		output_tokens: as_u64(&stage["tokens"]["outputTokens"]).unwrap_or(0),
-		unpriced_runs: as_u64(&stage["unpricedRuns"]).unwrap_or(0),
-		providers,
-	}
 }
 
 /// Stops a running sub-agent job or extraction run; already-ended jobs succeed cleanly.
@@ -286,7 +236,7 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn parses_activity_feed_and_graph_costs_faithfully() {
+	fn parses_activity_feed_faithfully() {
 		let feed = parse_activity_feed(&json!({
 			"jobs": [{
 				"id": "job_1",
@@ -313,19 +263,5 @@ mod tests {
 		assert_eq!(feed.blobs[1].lesson_title.as_deref(), Some("Probability"));
 		assert_eq!(feed.blobs[1].context, Some(ContextFootprint { used: 2000, limit: 200000 }));
 		assert_eq!(feed.failed.len(), 1);
-
-		let costs = parse_graph_costs(
-			&json!({
-				"stages": {
-					"extraction": { "tokens": { "inputTokens": 4000, "outputTokens": 500 }, "unpricedRuns": 1, "subscriptionProviders": ["Your agent"] },
-					"audit": { "tokens": { "inputTokens": 1000, "outputTokens": 200 }, "unpricedRuns": 0 }
-				},
-				"runs": [{ "title": "/notes/ch1.md", "startedAt": 5000, "merged": { "nodes": 6 } }]
-			}),
-			Some("Linear algebra".into()),
-		)
-		.unwrap();
-		assert_eq!(costs.extraction.input_tokens, 4000);
-		assert_eq!(costs.runs[0].merged_nodes, Some(6));
 	}
 }

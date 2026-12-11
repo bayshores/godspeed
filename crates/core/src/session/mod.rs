@@ -21,7 +21,6 @@ pub mod question_core;
 pub mod code_question;
 pub mod argument_heal;
 pub mod prices;
-pub mod cost_summary;
 pub mod folder_chat_note;
 pub mod problem_testing;
 pub mod tool_switches;

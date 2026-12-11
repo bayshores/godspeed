@@ -12,8 +12,8 @@ use gs_base::config::VERSION;
 
 use super::Frame;
 use crate::kit::dialog::{self, Card, Open};
-use crate::kit::keymap::{self, Back, Dismiss, Find, Forward, GoToGraph, OpenSettings, RenameLesson, SearchLessons, ShowShortcuts, Study, ToggleFileTree, ToggleRightColumn, ToggleThinking};
-use crate::kit::shortcuts;
+use crate::kit::keymap::{self, Back, Dismiss, Find, Forward, GoToGraph, OpenSettings, RenameLesson, SearchChats, ShowShortcuts, Study, ToggleFileTree, ToggleRightColumn, ToggleThinking};
+use crate::kit::{bar_sheet, shortcuts};
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::os::bug_report;
@@ -21,10 +21,13 @@ use crate::os::menus::{self, AboutApp, CheckForUpdates, CloseWindow, GoHome, GoP
 use crate::pages::{Place, SpacePage};
 
 impl Frame {
-	/// `root` answering every key of the list.
-	pub(super) fn answering(root: Div, cx: &mut Context<Self>) -> Div {
+	/// `root` answering every key of the list. Search's shortcut opens the sheet under the top
+	/// bar's magnifier, so it answers only where the bar is drawn (`searchable`), never during
+	/// first-run setup.
+	pub(super) fn answering(root: Div, searchable: bool, cx: &mut Context<Self>) -> Div {
 		Frame::hearing_alt(root, cx)
 			.key_context(keymap::FRAME)
+			.when(searchable, |root| root.on_action(cx.listener(|frame, _: &SearchChats, window, cx| frame.show_search(window, cx))))
 			// A mouse's side buttons go back and forward, as in a browser.
 			.on_mouse_down(MouseButton::Navigate(NavigationDirection::Back), cx.listener(|frame, _, _, cx| frame.back(cx)))
 			.on_mouse_down(MouseButton::Navigate(NavigationDirection::Forward), cx.listener(|frame, _, _, cx| frame.forward(cx)))
@@ -39,7 +42,6 @@ impl Frame {
 			.on_action(cx.listener(|frame, _: &Study, window, cx| frame.go_study(window, cx)))
 			.on_action(cx.listener(|frame, _: &ToggleFileTree, window, cx| frame.toggle_file_tree(window, cx)))
 			.on_action(cx.listener(|frame, _: &ToggleRightColumn, window, cx| frame.toggle_right_column(window, cx)))
-			.on_action(cx.listener(|frame, _: &SearchLessons, window, cx| frame.show_search(window, cx)))
 			.on_action(cx.listener(|frame, _: &Find, window, cx| {
 				if frame.in_lesson() {
 					frame.lesson.update(cx, |lesson, cx| lesson.toggle_find(window, cx));
@@ -89,11 +91,13 @@ impl Frame {
 		if window.context_stack().iter().any(|context| context.contains("Input") || context.contains("TimeField")) {
 			return;
 		}
-		if self.in_lesson() && !self.has_modal_other_than_enlarged(cx) && self.lesson.update(cx, |page, cx| page.enlarged_key_down(event, cx)) {
+		// Under a sheet of the top bar's the page behind takes no keys, though Follow may move it.
+		let under_sheet = bar_sheet::any_shown(cx);
+		if self.in_lesson() && !self.has_modal_other_than_enlarged(cx) && !under_sheet && self.lesson.update(cx, |page, cx| page.enlarged_key_down(event, cx)) {
 			cx.stop_propagation();
 			return;
 		}
-		if self.has_open_modal(cx) {
+		if self.has_open_modal(cx) || under_sheet {
 			return;
 		}
 		if self.in_graph() {
@@ -195,7 +199,7 @@ impl Frame {
 		self.go_new_chat(space, false, window, cx);
 	}
 
-	fn in_lesson(&self) -> bool {
+	pub(super) fn in_lesson(&self) -> bool {
 		matches!(self.place.shown(), Place::SavedLesson(_))
 	}
 

@@ -23,7 +23,9 @@ const SPACE_ID: &str = "spc_prob";
 /// The window shapes every Graph picture is taken at.
 pub(super) const SHAPES: [(f32, f32); 4] = [(720., 900.), (1100., 800.), (1440., 900.), (2200., 1100.)];
 /// Short rooms, one for each place a panel takes: a window zoomed in leaves the page this little.
-pub(super) const SHORT: [((f32, f32), PanelPlace); 3] = [((1100., 560.), PanelPlace::Side), ((720., 560.), PanelPlace::Under), ((1100., 440.), PanelPlace::Alone)];
+/// At 720 and 1100 the open space's long name puts the Graph's words on a second bar line, so the
+/// first two are 48 taller than the rooms they leave.
+pub(super) const SHORT: [((f32, f32), PanelPlace); 3] = [((1100., 608.), PanelPlace::Side), ((720., 608.), PanelPlace::Under), ((1100., 440.), PanelPlace::Alone)];
 
 pub(super) fn tag_of((width, height): (f32, f32)) -> String {
 	format!("{}x{}", width as u32, height as u32)

@@ -199,8 +199,9 @@ pub fn steer_delivered(messages: &[Json], steer_id: &str) -> bool {
 	messages.iter().any(|m| m["id"].as_str() == Some(steer_id))
 }
 
-/// The job's own subject for Activity and lesson status rows: the PDF filename, demo title, or
-/// research question, so rows describe what the job is working on rather than the chat's title.
+/// The job's own subject for the status rows of the teacher's sheet and the lesson: the PDF
+/// filename, demo title, or research question, so rows describe what the job is working on rather
+/// than the chat's title.
 pub fn job_subject(job: &Json) -> Option<String> {
 	let input = &job["input"];
 	match JobKind::of(job["kind"].str_or_empty())? {
@@ -230,7 +231,7 @@ pub fn job_status_line(job: &Json) -> String {
 }
 
 /// Formats one plain status line from a job's kind, optional subject, and live activity string.
-/// Shared between `job_status_line` and the Activity / Peek projections so both always agree.
+/// Shared between `job_status_line` and the teacher's sheet's rows so both always agree.
 pub fn job_status_line_parts(kind: Option<&str>, subject: Option<&str>, activity: &str) -> String {
 	let subject = subject.map(text::trim).filter(|s| !s.is_empty());
 	let activity = text::trim(activity);

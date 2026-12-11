@@ -3,8 +3,7 @@
 //! Every `Place` variant and every state of each built page is matched here with no catch-all arm,
 //! and each exhaustive match returns its arm index so the list test fails if a new variant is
 //! added to a `match` without adding it to the feed list. Each screen is drawn at all four widths
-//! (`Narrow`, `Medium`, `Wide`, `VeryWide`) with Activity shut and open, checked against rules 1
-//! to 8, hollow box, Tab reach, and zero frames at rest (unless animating), and walked under
+//! (`Narrow`, `Medium`, `Wide`, `VeryWide`), checked against rules 1 to 8, hollow box, Tab reach, and zero frames at rest (unless animating), and walked under
 //! Reduce motion.
 //!
 //! ## Rule for later page packages
@@ -22,11 +21,9 @@ use gs_base::clock;
 
 use super::lesson_fixture::CHAT_ID;
 use super::lesson_views::{LESSON_ARMS, LESSON_STATES, LessonShows, lesson_screen, lesson_screens};
-use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, predicted_page, progress_views, screens_activity, screens_approvals, screens_ask, screens_calc, screens_deadlines, screens_diagrams, screens_fields, screens_files, screens_first_run, screens_graph, screens_graph_facts, screens_graph_shapes, screens_graph_spaces, screens_home_live, screens_lesson_layout, screens_lesson_panels, screens_live_lesson, screens_mock, screens_one_window, screens_os_menus, screens_plugins_demos, screens_popups, screens_questions, screens_reading, screens_settings, screens_settings_agent, screens_sound, screens_space_dialogs, screens_state, screens_study, screens_sync, settle, shortcuts, tab_order, teacher_key, views};
+use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, progress_views, screens_approvals, screens_ask, screens_calc, screens_deadlines, screens_diagrams, screens_fields, screens_files, screens_first_run, screens_graph, screens_graph_facts, screens_graph_shapes, screens_graph_spaces, screens_home_live, screens_lesson_layout, screens_lesson_panels, screens_live_lesson, screens_mock, screens_one_window, screens_os_menus, screens_plugins_demos, screens_popups, screens_questions, screens_reading, screens_settings, screens_settings_agent, screens_sound, screens_space_dialogs, screens_state, screens_study, screens_sync, screens_teacher, settle, shortcuts, tab_order, views};
 use crate::frame::Frame;
 use crate::headless;
-use crate::look::ActiveLook as _;
-use crate::pages::activity::ActivityRoom;
 use crate::pages::home::HomeForm;
 use crate::pages::lesson::{Waits};
 use crate::pages::lesson_next::NextKey;
@@ -53,7 +50,7 @@ pub(super) struct Screen {
 	pub(super) prepare: Prepare,
 	/// True when the screen holds a live loop at rest (pulsing placeholders or a working teacher).
 	pub(super) animating: bool,
-	/// True for a lesson screen, where Activity opens after preparation when it takes the page.
+	/// True for a lesson screen, which its preparation leaves as the check reads it, unsettled.
 	pub(super) lesson: bool,
 }
 
@@ -81,7 +78,6 @@ fn one(name: &'static str, place: Place) -> Vec<Screen> { vec![Screen::plain(nam
 /// Screens whose dedicated tests stay in `shortcuts.rs` and `tab_order.rs`, named here so every
 /// checked screen is accounted for in this one list.
 pub(super) const NAMED: &[(&str, fn())] = &[
-	("activity:all", screens_activity::activity_follow_and_popover_pass_layout_at_all_four_widths),
 	("approvals:all", screens_approvals::approval_and_start_screens_pass_at_all_four_widths),
 	("ask:all", screens_ask::ask_screens_and_interactions_pass_at_all_four_widths),
 	("calc:all", screens_calc::inline_calculator_passes_layout_tab_keep_and_esc_at_all_four_widths),
@@ -116,6 +112,7 @@ pub(super) const NAMED: &[(&str, fn())] = &[
 	("state:all", screens_state::window_state_screens_pass_layout_at_the_four_widths),
 	("study:all", screens_study::study_page_screens_pass_at_all_four_widths),
 	("sync:all", screens_sync::global_file_sync_home_and_dialog_pass_at_all_widths_and_themes),
+	("teacher:all", screens_teacher::the_teachers_sheet_passes_layout_at_the_four_sizes),
 	("shortcuts:dialog", shortcuts::the_shortcuts_list_shows_every_key_once_at_the_four_widths),
 	("tab-order:home", tab_order::tab_reaches_every_control_of_home_once_in_order),
 	("tab-order:progress", tab_order::tab_reaches_every_control_of_progress_once_in_order),
@@ -226,37 +223,25 @@ pub(super) fn all() -> Vec<Screen> {
 	places().iter().flat_map(|place| screens_for(place).1).collect()
 }
 
-/// Opens `screen` in a window `width` by `height` with Activity open when `activity`, runs its
-/// preparation, and returns the settled context, window and frame.
-pub(super) fn open_screen(screen: &Screen, width: f32, height: f32, activity: bool) -> (HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
+/// Opens `screen` in a window `width` by `height`, runs its preparation, and returns the settled
+/// context, window and frame.
+pub(super) fn open_screen(screen: &Screen, width: f32, height: f32) -> (HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
 	let (mut cx, window, frame) = open_in(size(px(width), px(height)), screen.data, screen.place.clone());
-	// A lesson plays its turn with Activity already open beside it. Where Activity takes the page,
-	// the lesson cannot be answered under it, so Activity opens once the lesson has got there.
-	let takes_page = cx
-		.update_window(window, |_, window, cx| ActivityRoom::of(predicted_page(window.viewport_size(), cx), cx.look().tokens.size.activity, px(0.)) == ActivityRoom::TakesPage)
-		.unwrap();
-	let open_first = activity && !(screen.lesson && takes_page);
-	if open_first {
-		click_and_settle(&mut cx, window, teacher_key(width));
-	}
 	(screen.prepare)(&mut cx, window, &frame);
-	if !screen.lesson && !activity {
+	if !screen.lesson {
 		settle(&mut cx, window);
-	}
-	if activity && !open_first {
-		click_and_settle(&mut cx, window, teacher_key(width));
 	}
 	(cx, window, frame)
 }
 
-fn check_screen_at(screen: &Screen, activity: bool, height: f32) {
+fn check_screen_at(screen: &Screen, height: f32) {
 	for (width, class) in WIDTHS {
-		let (mut cx, window, frame) = open_screen(screen, width, height, activity);
-		let mut breaches = check_frame_rules(&mut cx, window, class, activity);
+		let (mut cx, window, frame) = open_screen(screen, width, height);
+		let mut breaches = check_frame_rules(&mut cx, window, class);
 		breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 		if std::env::var_os(GS_LAYOUT_PICTURES).is_some() {
 			let short = if height < HEIGHT { "-short" } else { "" };
-			headless::picture(&mut cx, window, &format!("{}{}{short}-{width}", screen.name, if activity { "-activity" } else { "" }));
+			headless::picture(&mut cx, window, &format!("{}{short}-{width}", screen.name));
 		}
 		if !screen.animating {
 			// Wait past the longest finite hold and fade (a done plan step's 2 s hold and 1 s
@@ -269,15 +254,14 @@ fn check_screen_at(screen: &Screen, activity: bool, height: f32) {
 				breaches.push(format!("motion at rest: asked for {asked} frames after settling"));
 			}
 		}
-		assert!(breaches.is_empty(), "{} (activity={activity}) in a window {width} by {height}:\n{}", screen.name, breaches.join("\n"));
+		assert!(breaches.is_empty(), "{} in a window {width} by {height}:\n{}", screen.name, breaches.join("\n"));
 	}
 }
 
 fn check_shard(shard: usize) {
 	for (at, screen) in all().into_iter().enumerate() {
 		if at % SHARDS == shard {
-			check_screen_at(&screen, false, HEIGHT);
-			check_screen_at(&screen, true, HEIGHT);
+			check_screen_at(&screen, HEIGHT);
 		}
 	}
 }
@@ -329,7 +313,7 @@ shard_tests!(
 #[test]
 fn lesson_in_a_short_window() {
 	for state in [LessonShows::Arrival, LessonShows::Wrong] {
-		check_screen_at(&lesson_screen(state).1, false, 560.);
+		check_screen_at(&lesson_screen(state).1, 560.);
 	}
 }
 
@@ -380,7 +364,7 @@ fn every_screen_in_the_list_is_named_once_and_covers_its_states() {
 	];
 	for (state, wanted) in lesson_cases {
 		let (_, screen) = lesson_screen(state);
-		let (mut cx, window, frame) = open_screen(&screen, 1500., HEIGHT, false);
+		let (mut cx, window, frame) = open_screen(&screen, 1500., HEIGHT);
 		let mapped = cx.update(|cx| lesson_state_screen(&frame.read(cx).lesson().read(cx).waits));
 		assert_eq!(mapped, wanted, "lesson screen {wanted} mapped to {mapped}");
 		drop((cx, window, frame));

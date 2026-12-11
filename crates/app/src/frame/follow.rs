@@ -12,6 +12,7 @@ use crate::derive::follow::{
 	DONE_MS, FollowPause, FollowState, LitTargets, RESUME_MS, STEP_MS, SlipInput, TourStep, follow_held, follow_pause, follow_visits, go_label, go_offer, held_still, move_waits, next_step,
 	open_waits, page_name, safe_page, same_place, slip_view,
 };
+use crate::kit::{popup, search, teacher_sheet};
 use crate::pages::Place;
 use crate::pages::activity::FollowSlipModel;
 use crate::route;
@@ -60,10 +61,12 @@ impl Frame {
 		(path, space.map(String::from))
 	}
 
+	/// A dialog of the learner's is open. The teacher's sheet is not one: Follow and the teacher's
+	/// page opens go on behind it, so the learner can watch.
 	pub(super) fn has_modal_other_than_enlarged(&self, cx: &gpui_kit::App) -> bool {
 		self.shortcuts.is_some()
 			|| self.about.is_some()
-			|| self.search.is_some()
+			|| popup::is_shown(search::SHEET, cx)
 			|| self.ask.is_some()
 			|| self.space_dialog.is_some()
 			|| self.whats_new.is_some()
@@ -319,7 +322,7 @@ impl Frame {
 		(offer, false)
 	}
 
-	/// Builds the Quiet Follow slip model when Activity is shut and a round is live or just finished.
+	/// Builds the Quiet Follow slip model when the teacher's sheet is shut and a round is live or just finished.
 	pub(super) fn follow_slip_model(&self, cx: &gpui_kit::App) -> Option<FollowSlipModel> {
 		let (here_path, _) = self.current_place_info();
 		let now = clock::now_ms();
@@ -330,7 +333,7 @@ impl Frame {
 		let pause = pause_why.map(|why| (why, self.follow.queue.last().cloned().or_else(|| offer.clone())));
 		let view = slip_view(SlipInput {
 			path: &here_path,
-			panel_shut: !self.activity.is_open(),
+			panel_shut: !popup::is_open(teacher_sheet::SHEET, cx),
 			live: round.live,
 			writing: round.writing,
 			rows: &live_rows,

@@ -68,9 +68,7 @@ impl SettingsHarness {
 impl Render for SettingsHarness {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let viewport = window.viewport_size();
-		let tokens = &cx.look().tokens;
-		let strip_w = tokens.size.strip_w;
-		let page_w = viewport.width - strip_w;
+		let page_w = viewport.width;
 		let page_h = viewport.height;
 		let room = Room { size: size(page_w, page_h - px(52.)), width: Width::of(page_w) };
 
@@ -106,11 +104,7 @@ impl Render for SettingsHarness {
 			.child(body)
 			.test_support();
 
-		h_flex()
-			.size_full()
-			.bg(tokens.surface.bar)
-			.child(div().flex_1().min_w_0().h_full().child(page_box))
-			.child(div().w(strip_w).h_full().flex_none().bg(tokens.surface.bar))
+		h_flex().size_full().bg(tokens.surface.bar).child(div().flex_1().min_w_0().h_full().child(page_box))
 	}
 }
 

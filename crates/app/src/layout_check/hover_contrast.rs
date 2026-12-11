@@ -350,7 +350,9 @@ fn check_coral_lesson_bar() {
 			bounds_of(&mut cx, window, ctl("head", "more")),
 			bounds_of(&mut cx, window, reg("top-bar")),
 		);
-		assert!((f32::from(title_b.size.height) - (f32::from(bar_b.size.height) * 0.75).round()).abs() < 0.5, "narrow bar crumb must be as tall as the bar's tiles");
+		// The bar's tiles keep one height on either of its lines.
+		let tile_h = cx.update(|cx| cx.look().tokens.size.bar_tile_h());
+		assert!((title_b.size.height - tile_h).abs() < px(0.5), "narrow bar crumb is {:?} high, the bar's tiles {tile_h:?}", title_b.size.height);
 		let (tab_rest, title_rest, more_rest) = (bg_pixel(&rest_pic, tab_b), bg_pixel(&rest_pic, title_b), bg_pixel(&rest_pic, more_b));
 
 		hover_at(&mut cx, window, tab_b.center());
@@ -534,7 +536,8 @@ fn check_home_unspaced_crumb() {
 	{
 		let (mut cx, window, frame) = open_in(size(px(720.), px(HEIGHT)), move |_| space_snapshot(now, CORAL_INDEX, false), Place::SavedLesson("talk_loose".into()));
 		let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
-		let record = lesson_fixture::plain_chat_record("talk_loose", "Plan my finals week", None, false);
+		// A short title, whole at 720 beside the bar's keys, so it shows no tip.
+		let record = lesson_fixture::plain_chat_record("talk_loose", "Finals week", None, false);
 		cx.update(|cx| lesson.update(cx, |p, cx| p.apply_record(record, false, cx)));
 		settle(&mut cx, window);
 		unhover(&mut cx, window);
@@ -812,8 +815,9 @@ fn check_filter_clear() {
 		move |_| coral_files_snapshot(now),
 		Place::Space { id: "spc_prob".into(), page: SpacePage::Progress },
 	);
-	// Find opens the Chats and files sheet with its Find field.
-	click_and_settle(&mut cx, window, ctl("head", "find"));
+	// Command F opens the Chats and files sheet with its Find field.
+	cx.update_window(window, |_, window, cx| window.press("cmd-f", cx)).unwrap();
+	settle(&mut cx, window);
 	cx.update_window(window, |_, window, cx| window.input("Bayes", cx)).unwrap();
 	settle(&mut cx, window);
 	unhover(&mut cx, window);
@@ -1137,10 +1141,9 @@ fn settings_highlight_banner_topic_tab_and_uncut_row_tips_hold() {
 }
 
 /// Under the pointer a part changes tone and never size or place: an open answer choice (which once
-/// rose 3 points) and the teacher strip (which once widened 6) keep their boxes while pointed at and
-/// pressed.
+/// rose 3 points) keeps its box while pointed at and pressed, and the teacher's key while pointed at.
 #[test]
-fn an_open_choice_and_the_strip_change_tone_but_never_size_or_place_under_the_pointer() {
+fn an_open_choice_and_the_teachers_key_change_tone_but_never_size_or_place_under_the_pointer() {
 	let now = clock::now_ms();
 	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), move |_| views::with_data(now), Place::SavedLesson(CHAT_ID.into()));
 	lesson_views::prepare(lesson_views::LessonShows::Picked, &mut cx, window, &frame);
@@ -1153,8 +1156,8 @@ fn an_open_choice_and_the_strip_change_tone_but_never_size_or_place_under_the_po
 	.unwrap();
 	unhover(&mut cx, window);
 	let choice = ctl("lesson", "choice-0");
-	let strip = ctl("nav", "teacher");
-	let (choice_rest, strip_rest) = (bounds_of(&mut cx, window, choice.clone()), bounds_of(&mut cx, window, strip.clone()));
+	let key = ctl("nav", "teacher");
+	let (choice_rest, key_rest) = (bounds_of(&mut cx, window, choice.clone()), bounds_of(&mut cx, window, key.clone()));
 	let rest_pic = headless::picture(&mut cx, window, "hover-choice-rest");
 	let face_rest = bg_pixel(&rest_pic, choice_rest);
 
@@ -1166,8 +1169,8 @@ fn an_open_choice_and_the_strip_change_tone_but_never_size_or_place_under_the_po
 	assert_eq!(bounds_of(&mut cx, window, choice.clone()), choice_rest, "an open choice moved or resized while pressed");
 	release_at(&mut cx, window, point(px(2.), px(HEIGHT - 4.)));
 
-	hover_at(&mut cx, window, strip_rest.center());
-	assert_eq!(bounds_of(&mut cx, window, strip), strip_rest, "the teacher strip moved or resized under the pointer");
+	hover_at(&mut cx, window, key_rest.center());
+	assert_eq!(bounds_of(&mut cx, window, key), key_rest, "the teacher's key moved or resized under the pointer");
 }
 
 /// Words on a glass panel keep `PANEL_WORDS_FLOOR`: a Settings card's label and quiet hint, a sheet's headline and a
@@ -1232,31 +1235,6 @@ fn words_on_a_glass_panel_keep_the_panel_floor() {
 	let body = bounds_of(&mut cx, window, ElementId::Name("txt:ask-space:body".into()));
 	let pic = headless::picture(&mut cx, window, "panel-words-dialog");
 	assert_rendered_fg(&pic, body, sample_pixel(&pic, dialog.left() + px(8.), body.center().y), 0.0, PANEL_WORDS_FLOOR, "a dialog's words");
-}
-
-/// The teacher strip takes no fill of its own, so its name reads straight on the fog. What its name measures
-/// is printed (`cargo test -- --nocapture`) and held to `WORDS_FLOOR`.
-#[test]
-fn the_clear_strips_name_reads_on_the_fog() {
-	let (mut cx, window, _) = open_in(size(px(1500.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Home);
-	settle(&mut cx, window);
-	unhover(&mut cx, window);
-	let name = bounds_of(&mut cx, window, ElementId::Name("txt:strip:name".into()));
-	let pic = headless::picture(&mut cx, window, "strip-clear-name");
-	let bg = bg_pixel(&pic, name);
-	// And on the fog's lightest patch, as the look judges it: the words as seen over the page there.
-	let lightest = cx.update(|cx| {
-		let tokens = &cx.look().tokens;
-		let page = tokens.page();
-		(headless::pixel_of(page), headless::pixel_of(crate::look::tint::seen(tokens.text.one, page)))
-	});
-	eprintln!(
-		"strip name {:.2}:1 on {:?} here, {:.2}:1 on the lightest fog",
-		fg_contrast_in(&pic, name, bg, 0.0),
-		bg.0,
-		pixel_contrast(lightest.1, lightest.0)
-	);
-	assert_rendered_fg(&pic, name, bg, 0.0, WORDS_FLOOR, "the clear strip's name");
 }
 
 /// A tab's tags (its new files and its days left) at the quiet tone keep the words floor on an

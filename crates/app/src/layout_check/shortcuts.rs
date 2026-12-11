@@ -51,10 +51,10 @@ fn each_key_goes_where_todays_key_goes() {
 	assert_eq!(place(&mut cx, &frame), Place::Settings, "Open Settings");
 	press(&mut cx, window, "secondary-shift-f");
 	settle(&mut cx, window);
-	assert!(shows(&mut cx, window, reg("dialog:search")), "Search lessons did not open on a page with no field");
+	assert!(shows(&mut cx, window, reg("sheet:search")), "Search chats did not open on a page with no field");
 	press(&mut cx, window, "escape");
 	settle(&mut cx, window);
-	assert!(!shows(&mut cx, window, reg("dialog:search")), "Esc did not close Search lessons");
+	assert!(!shows(&mut cx, window, reg("sheet:search")), "Esc did not close Search chats");
 	press(&mut cx, window, "secondary-g");
 	assert_eq!(place(&mut cx, &frame), progress(SpacePage::Graph), "Go to Graph from Settings goes to the space open last");
 	press(&mut cx, window, "secondary-n");
@@ -65,7 +65,7 @@ fn each_key_goes_where_todays_key_goes() {
 	for when in ["while the page changes", "in Space's box"] {
 		press(&mut cx, window, "secondary-shift-f");
 		settle(&mut cx, window);
-		assert!(shows(&mut cx, window, reg("dialog:search")), "Search sessions did not open {when}");
+		assert!(shows(&mut cx, window, reg("sheet:search")), "Search chats did not open {when}");
 		press(&mut cx, window, "escape");
 		settle(&mut cx, window);
 	}

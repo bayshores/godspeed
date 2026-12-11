@@ -5,7 +5,7 @@ use gs_base::time::parse_date;
 use gs_core::spaces::today_note::local_day;
 use gs_core::study::Tally;
 
-use super::home::month_day;
+use super::home::long_month_day;
 use super::time_left::calendar_days;
 
 /// What each confidence level means, in the learner's words, 1 first.
@@ -22,16 +22,17 @@ pub(crate) fn join_and(names: &[SharedString]) -> String {
 	}
 }
 
-/// The day a lesson was last worked in: "Today", "Yesterday", "Nov 14", or "Nov 14, 2025" in
-/// another year; nothing for a time that does not read.
+/// The day a chat was last worked in: "Today", "Yesterday", "3 days ago" within a week, then
+/// "November 14", or "November 14, 2025" in another year; nothing for a time that does not read.
 pub(crate) fn day_word(at: &str, now_ms: i64) -> String {
 	let Some(ms) = parse_date(at) else { return String::new() };
 	match calendar_days(ms, now_ms) {
 		..=0 => "Today".to_owned(),
 		1 => "Yesterday".to_owned(),
+		days @ 2..=6 => format!("{days} days ago"),
 		_ => {
 			let (day, now) = (local_day(ms), local_day(now_ms));
-			if day[..4] == now[..4] { month_day(&day) } else { format!("{}, {}", month_day(&day), &day[..4]) }
+			if day[..4] == now[..4] { long_month_day(&day) } else { format!("{}, {}", long_month_day(&day), &day[..4]) }
 		}
 	}
 }
@@ -74,8 +75,8 @@ mod tests {
 	#[test]
 	fn a_lessons_day_reads_clearly() {
 		let now = at(17, 12);
-		assert_eq!([day_word("2026-11-17T01:00", now), day_word("2026-11-16T23:00", now), day_word("2026-11-14T12:00", now)], ["Today", "Yesterday", "Nov 14"]);
-		assert_eq!([day_word("2025-12-30T12:00", now), day_word("not a date", now)], ["Dec 30, 2025", ""]);
+		assert_eq!([day_word("2026-11-17T01:00", now), day_word("2026-11-16T23:00", now), day_word("2026-11-14T12:00", now)], ["Today", "Yesterday", "3 days ago"]);
+		assert_eq!([day_word("2026-11-08T12:00", now), day_word("2025-12-30T12:00", now), day_word("not a date", now)], ["November 8", "December 30, 2025", ""]);
 	}
 
 	#[test]
@@ -83,7 +84,7 @@ mod tests {
 		let now = at(17, 12);
 		let said = |at: &str| last_worked_words(at, now);
 		assert_eq!([said("2026-11-17T01:00"), said("2026-11-16T23:00"), said("2026-11-14T12:00")].map(Option::unwrap), ["Last worked today", "Last worked yesterday", "Last worked 3 days ago"]);
-		assert_eq!((said("2026-11-10T12:00").as_deref(), said("not a date")), (Some("Last worked on Nov 10"), None));
+		assert_eq!((said("2026-11-10T12:00").as_deref(), said("not a date")), (Some("Last worked on November 10"), None));
 	}
 
 	#[test]

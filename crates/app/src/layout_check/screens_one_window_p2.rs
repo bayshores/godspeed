@@ -42,7 +42,7 @@ pub(super) fn apply_zoom(cx: &mut HeadlessAppContext, window: AnyWindowHandle, z
 }
 
 pub(super) fn assert_clean(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, label: &str) {
-	let mut breaches = check_frame_rules(cx, window, Width::Wide, false);
+	let mut breaches = check_frame_rules(cx, window, Width::Wide);
 	let asked = frames_asked_at_rest(cx, window);
 	if asked > 0 {
 		breaches.push(format!("motion at rest: asked for {asked} frames after settling"));

@@ -1,6 +1,5 @@
-//! Follow's slip (`reg:follow-slip`): one bar-dark (`#000000`) line along the page's foot running
-//! right up to the 28 px right-edge strip while Activity is shut and the teacher's Ask round is
-//! live or just finished. Shows live status, tabular step count, expandable past timeline rows,
+//! Follow's slip (`reg:follow-slip`): one bar-dark (`#000000`) line along the page's foot while the
+//! teacher's sheet is shut and the teacher's Ask round is live or just finished. Shows live status, tabular step count, expandable past timeline rows,
 //! and flat bar-word Back / Following or Follow / Stop or Read / Go to controls.
 
 use std::time::Duration;
@@ -51,7 +50,7 @@ fn stepped_in(slot: &str, text: SharedString, window: &mut Window, cx: &mut App)
 	}
 }
 
-/// Draws Follow's slip along the page's foot right up to the right-edge strip.
+/// Draws Follow's slip along the page's foot.
 pub(crate) fn follow_slip(frame: &Entity<Frame>, model: &FollowSlipModel, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let bar_t = tokens.bar;

@@ -1,6 +1,6 @@
-//! Live Activity controller on `Frame`: owns `ActivityLive` (4 sections + live sidebar teacher
-//! status), subscribes to `gs_services` Activity/Follow/Turn events, ticks elapsed times once per
-//! second only while background jobs run, and wires Stop/Abort/Retry actions.
+//! What the teacher's sheet lists, kept live on `Frame`: `ActivityLive` reads the teacher's work
+//! from `gs_services` on its events, ticks elapsed times once a second only while the sheet is
+//! open over running jobs, and wires Stop, Try again and the jobs' folds.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -13,19 +13,17 @@ use gs_core::session::turn_cause::TurnCause;
 
 use super::Frame;
 use crate::bridge;
-use crate::derive::activity::{
-	ActivityProcess, ReadyLesson, asked_rows, background_peek_line, due_soon, keep_ready, keep_replied, recent_rows, round_timeline, run_key,
-};
+use crate::derive::activity::{ActivityProcess, AskedState, ReadyLesson, asked_rows, background_peek_line, due_soon, keep_ready, keep_replied, recent_rows, round_timeline, run_key};
 use crate::derive::follow::go_label;
 use crate::derive::lesson::wait_sentence;
 use crate::derive::time_left;
-use crate::motion::moment::Moment;
-use crate::pages::activity::{ActivityPanelModel, ActivityRow, BackgroundPeekItem, Doing, DueSoonCard, TeacherPopoverModel, UnsentAsk};
+use crate::kit::{popup, teacher_sheet};
+use crate::pages::activity::{ActivityRow, Doing, DueSoonCard, TeacherSheetModel, UnsentAsk, Waiting};
 use crate::pages::{Place, SpacePage};
 use crate::records::activity::{ActivitySnapshot, abort_background, abort_talk_turn, parse_action, read_activity_snapshot};
 use crate::route;
 
-/// Per-window live Activity state, background job fold/abort state, and ready lessons.
+/// Per-window live state of the teacher's work, background job fold/abort state, and ready lessons.
 pub(super) struct ActivityLive {
 	pub(super) snapshot: ActivitySnapshot,
 	pub(super) replied_talks: Vec<SharedString>,
@@ -110,7 +108,7 @@ impl Frame {
 				cx.notify();
 				return;
 			}
-			if event.kind == EventKind::RecordChanged && !frame.activity.is_open() && !event.payload["chatId"].is_null() {
+			if event.kind == EventKind::RecordChanged && !popup::is_open(teacher_sheet::SHEET, cx) && !event.payload["chatId"].is_null() {
 				return;
 			}
 			if event.kind == EventKind::TurnSettled
@@ -129,24 +127,15 @@ impl Frame {
 	/// Reads all live Activity slices off the UI thread (newest read wins via single `_reload` slot).
 	pub(super) fn reload_activity(&mut self, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
-		let include_costs = self.activity.is_open();
-		let scope = self.active_space_id().map(String::from);
-		let space_name = scope.as_deref().and_then(|id| {
-			self.feed.read(cx).data().spaces.ready()?.iter().find(|s| s.id.as_ref() == id).map(|s| s.name.clone())
-		});
 		self.activity_live._reload = bridge::read(
 			cx,
 			"activity snapshot",
-			move || read_activity_snapshot(&app, scope.as_deref(), space_name, include_costs),
+			move || read_activity_snapshot(&app),
 			|frame, result, cx| match result {
 				Ok(next) => frame.apply_activity_snapshot(next, cx),
 				Err(why) => eprintln!("[activity] couldn't read activity snapshot: {why}"),
 			},
 		);
-	}
-
-	fn active_space_id(&self) -> Option<&str> {
-		self.place.shown().space().map(|s| s.as_ref()).or(self.last_space.as_deref())
 	}
 
 	fn open_ask_id(&self) -> Option<&str> {
@@ -199,15 +188,55 @@ impl Frame {
 		self.activity_live.stop_errors.retain(|id, _| live_talks.contains(id));
 		self.activity_live.snapshot = next;
 		self.activity_live.elapsed_now = clock::now_ms();
+		self.asked_gives_way();
 		self.sync_round_lifecycle(prev_live, cx);
 		self.sync_elapsed_ticker(cx);
 		cx.notify();
 	}
 
-	/// Runs a 1-second ticker ONLY while Activity is open and background jobs are running so idle
-	/// or closed-drawer frames burn zero CPU.
+	/// What a key asked the teacher stands in the sheet only until the sheet has a row of its own
+	/// for it: Try again when the ask did not go through, or the chat the ask made once the sheet
+	/// lists it or it is in front of the learner. It never comes back after.
+	fn asked_gives_way(&mut self) {
+		let (live, in_front) = (&self.activity_live, self.open_ask_id());
+		let listed = asked_rows(&live.snapshot.talks, &live.snapshot.waiting_talks, &live.replied_talks, None);
+		let gives_way = |line: &SharedString, chat: &Option<SharedString>| {
+			live.unsent_asks.iter().any(|ask| &ask.line == line) || chat.as_ref().is_some_and(|chat| in_front == Some(chat.as_ref()) || listed.iter().any(|row| &row.id == chat))
+		};
+		if self.watched.iter().any(|(_, row)| matches!(row, ActivityRow::Asked { line, chat } if gives_way(line, chat))) {
+			self.watched.clear();
+			self._watching = Task::ready(());
+		}
+	}
+
+	/// The ask `line` made the chat `chat_id`: what was asked gives way to it once the sheet lists it.
+	pub(crate) fn asked_chat_made(&mut self, line: &SharedString, chat_id: SharedString, cx: &mut Context<Self>) {
+		for (_, row) in &mut self.watched {
+			if let ActivityRow::Asked { line: asked, chat } = row
+				&& asked == line
+			{
+				*chat = Some(chat_id.clone());
+			}
+		}
+		self.asked_gives_way();
+		cx.notify();
+	}
+
+	/// What waits on the learner (`Waiting`), the one source of the sheet's first rows and of the
+	/// "Needs you" its key reads.
+	fn waiting(&self) -> Waiting {
+		let (live, in_front) = (&self.activity_live, self.open_ask_id());
+		let snap = &live.snapshot;
+		let rows = asked_rows(&snap.talks, &snap.waiting_talks, &live.replied_talks, in_front);
+		let of = |state: AskedState| rows.iter().filter(move |row| row.state == state).map(|row| (row.id.clone(), row.title.clone()));
+		let lessons = snap.waiting_lessons.iter().filter(|id| in_front != Some(id.as_ref())).filter_map(|id| snap.lessons.iter().find(|lesson| &lesson.id == id)).map(|lesson| (lesson.id.clone(), lesson.title.clone()));
+		Waiting { unsent: live.unsent_asks.clone(), failed: of(AskedState::Failed).collect(), chats: of(AskedState::NeedsYou).chain(lessons).collect() }
+	}
+
+	/// Runs a 1-second ticker ONLY while the teacher's sheet is open and background jobs are running
+	/// so idle frames, and frames with the sheet shut, burn zero CPU.
 	fn sync_elapsed_ticker(&mut self, cx: &mut Context<Self>) {
-		if !self.activity.is_open() || self.activity_live.snapshot.feed.blobs.is_empty() {
+		if !popup::is_open(teacher_sheet::SHEET, cx) || self.activity_live.snapshot.feed.blobs.is_empty() {
 			self.activity_live._elapsed = Task::ready(());
 			return;
 		}
@@ -216,26 +245,31 @@ impl Frame {
 			let _ = frame.update(cx, |frame, cx| {
 				frame.activity_live.elapsed_now = clock::now_ms();
 				frame.sync_elapsed_ticker(cx);
-				cx.notify();
+				// Shut, the sheet shows no time, so nothing is drawn again.
+				if popup::is_open(teacher_sheet::SHEET, cx) {
+					cx.notify();
+				}
 			});
 		});
 	}
 
-	/// Records a failed `ask_teacher` send under "You asked" so the learner can press Try again.
+	/// Records a failed `ask_teacher` send in the teacher's sheet so the learner can press Try again.
 	pub(super) fn note_unsent_ask(&mut self, line: SharedString, space_id: Option<SharedString>, cx: &mut Context<Self>) {
 		if !self.activity_live.unsent_asks.iter().any(|existing| existing.line == line && existing.space_id == space_id) {
 			self.activity_live.unsent_asks.insert(0, UnsentAsk { line, space_id });
+			self.asked_gives_way();
 			cx.notify();
 		}
 	}
 
-	/// Retries an unsent ask line from Activity's "You asked" section, preserving its target space.
-	pub(crate) fn retry_unsent_ask(&mut self, line: SharedString, space_id: Option<SharedString>, cx: &mut Context<Self>) {
-		let _ = take_unsent_ask(&mut self.activity_live.unsent_asks, &line, space_id.as_deref());
-		self.ask_teacher(line, space_id, cx);
+	/// Drops the ask `line` in `space_id` that did not go through: the learner waved it off, or sent
+	/// it again.
+	pub(crate) fn forget_unsent_ask(&mut self, line: &str, space_id: Option<&str>, cx: &mut Context<Self>) {
+		self.activity_live.unsent_asks.retain(|ask| !(ask.line.as_ref() == line && ask.space_id.as_deref() == space_id));
+		cx.notify();
 	}
 
-	/// Expands or collapses one background job's inline detail fold in Activity.
+	/// Expands or collapses one background job's detail fold in the teacher's sheet.
 	pub(crate) fn toggle_activity_blob(&mut self, id: SharedString, cx: &mut Context<Self>) {
 		if self.activity_live.open_blob.as_ref() == Some(&id) {
 			self.activity_live.open_blob = None;
@@ -245,7 +279,7 @@ impl Frame {
 		cx.notify();
 	}
 
-	/// Stops a running background job or extraction run from Activity.
+	/// Stops a running background job or extraction run from the teacher's sheet.
 	pub(crate) fn abort_activity_blob(&mut self, process: ActivityProcess, id: SharedString, chat_id: SharedString, started_at: i64, cx: &mut Context<Self>) {
 		let key = run_key(&id, started_at);
 		if self.activity_live.abort_pending.contains(&key) {
@@ -281,7 +315,7 @@ impl Frame {
 		cx.notify();
 	}
 
-	/// Stops a running Ask talk turn from Activity's "You asked" or the Follow slip.
+	/// Stops a running Ask talk turn from the teacher's sheet or the Follow slip.
 	pub(crate) fn stop_talk_turn(&mut self, chat_id: SharedString, cx: &mut Context<Self>) {
 		if self.activity_live.stopping_talks.contains(&chat_id) {
 			return;
@@ -322,8 +356,8 @@ impl Frame {
 		cx.notify();
 	}
 
-	/// Builds the 4-section render model for Activity's panel.
-	pub(super) fn activity_panel_model(&self, cx: &Context<Self>) -> ActivityPanelModel {
+	/// Builds what the teacher's sheet lists.
+	pub(super) fn teacher_sheet_model(&self, cx: &Context<Self>) -> TeacherSheetModel {
 		let data = self.feed.read(cx).data();
 		let spaces = data.spaces.ready().map(Vec::as_slice).unwrap_or(&[]);
 		let space_name_of = |id: Option<&str>| {
@@ -332,43 +366,72 @@ impl Frame {
 		};
 		let live = &self.activity_live;
 		let snap = &live.snapshot;
-		let asked = asked_rows(&snap.talks, &snap.waiting_talks, &live.replied_talks, self.open_ask_id());
-		let round_rows = round_timeline(&snap.round, &snap.recent);
-		let recent = recent_rows(&snap.recent, space_name_of);
-		let now_ms = if snap.feed.blobs.is_empty() { self.now } else { live.elapsed_now };
-		ActivityPanelModel {
-			asked_rows: asked,
-			asked_unsent: live.unsent_asks.clone(),
+		let (offer, is_held) = self.active_go_offer();
+		let go_offer = offer.and_then(|act| {
+			let label = go_label(self.view_state.state().follow, Some(&act), is_held)?;
+			Some((SharedString::from(label), act))
+		});
+		let (here_path, _) = route::path_of(self.place.shown());
+		let due = data.deadlines.ready().and_then(|lists| {
+			let soon = due_soon(&lists.open, self.now, &here_path)?;
+			let due_ms = soon.due_ms?;
+			Some(DueSoonCard { space_id: soon.space_id.clone(), space: space_name_of(Some(soon.space_id.as_ref()))?, name: soon.name.clone(), left: time_left::long(due_ms, self.now).into() })
+		});
+		// The tip reads the same round: a lesson it works in off screen gets its own tile.
+		let round_lesson = (snap.round.live.then_some(snap.round.chat_id.as_ref()).flatten())
+			.filter(|id| self.open_ask_id() != Some(id.as_ref()))
+			.and_then(|id| snap.lessons.iter().find(|lesson| &lesson.id == id))
+			.map(|lesson| lesson.title.clone());
+		TeacherSheetModel {
+			watched: self.watched.clone(),
+			asked_rows: asked_rows(&snap.talks, &snap.waiting_talks, &live.replied_talks, self.open_ask_id()),
+			waiting: self.waiting(),
 			round_chat_id: snap.round.chat_id.clone(),
-			round_rows,
+			round_lesson,
+			round_rows: round_timeline(&snap.round, &snap.recent),
 			stopping_talks: live.stopping_talks.clone(),
 			stop_errors: live.stop_errors.clone(),
 			feed: snap.feed.clone(),
 			open_blob: live.open_blob.clone(),
 			abort_pending: live.abort_pending.clone(),
 			abort_failed: live.abort_failed.clone(),
-			recent,
-			graph_costs: snap.graph_costs.clone(),
-			now_ms,
+			go_offer,
+			ready_lessons: live.ready_lessons.clone(),
+			recent: recent_rows(&snap.recent, space_name_of),
+			due_soon: due,
+			follow: self.view_state.state().follow,
+			now_ms: if snap.feed.blobs.is_empty() { self.now } else { live.elapsed_now },
 		}
 	}
 
-	/// Unified sidebar teacher status combining lesson work, waiting approvals, ready lessons, and
-	/// live Ask/background work.
+	/// What the teacher is doing, for its key: what waits on the learner, then ready lessons, then
+	/// the teacher's own work.
 	pub(super) fn teacher_doing(&self, cx: &Context<Self>) -> Doing {
-		let lesson_doing = self.lesson.read(cx).doing();
-		if lesson_doing == Doing::NeedsYou || !self.activity_live.snapshot.waiting_talks.is_empty() || !self.activity_live.snapshot.waiting_lessons.is_empty() {
+		if self.waiting().any() {
 			return Doing::NeedsYou;
 		}
 		if !self.activity_live.ready_lessons.is_empty() {
 			return Doing::YourTurn;
 		}
-		if matches!(lesson_doing, Doing::Working(_)) {
-			return lesson_doing;
+		self.teacher_working(cx)
+	}
+
+	/// True while a turn runs: the teacher works, or a chat waits for the learner mid-turn. An ask
+	/// that did not go through runs nothing.
+	pub(super) fn any_turn_running(&self, cx: &Context<Self>) -> bool {
+		!self.waiting().chats.is_empty() || self.teacher_working(cx) != Doing::Idle
+	}
+
+	/// The teacher's own work: the chat in front, a live Ask, then background jobs; else idle.
+	fn teacher_working(&self, cx: &Context<Self>) -> Doing {
+		match self.in_lesson().then(|| self.lesson.read(cx).doing()) {
+			// Its own card, on screen, asks the learner; the turn is still the teacher's.
+			Some(Doing::NeedsYou) => return Doing::Working(None),
+			Some(working @ Doing::Working(_)) => return working,
+			_ => {}
 		}
 		if self.activity_live.snapshot.round.live {
-			let step = self.activity_live.snapshot.round.steps.last().map(|s| s.text.clone());
-			return Doing::Working(step.or_else(|| Some("Working".into())));
+			return Doing::Working(self.activity_live.snapshot.round.steps.last().map(|s| s.text.clone()));
 		}
 		if let Some(first) = self.activity_live.snapshot.feed.blobs.first() {
 			return Doing::Working(Some(background_peek_line(first).into()));
@@ -376,56 +439,13 @@ impl Frame {
 		Doing::Idle
 	}
 
-	/// Builds the compact bottom-left sidebar teacher popover model.
-	pub(super) fn teacher_popover_model(&self, teacher: SharedString, cx: &Context<Self>) -> TeacherPopoverModel {
-		let snap = &self.activity_live.snapshot;
-		let waits_at = snap
-			.waiting_talks
-			.first()
-			.or_else(|| snap.waiting_lessons.first())
-			.map(|id| Place::SavedLesson(id.clone()));
-		let (offer, is_held) = self.active_go_offer();
-		let go_offer = offer.and_then(|act| {
-			let label = go_label(self.view_state.state().follow, Some(&act), is_held)?;
-			Some((SharedString::from(label), act))
-		});
-		let data = self.feed.read(cx).data();
-		let (here_path, _) = route::path_of(self.place.shown());
-		let due_soon_card = data.deadlines.ready().and_then(|lists| {
-			let soon = due_soon(&lists.open, self.now, &here_path)?;
-			let due_ms = soon.due_ms?;
-			let color = data.spaces.ready().and_then(|s| s.iter().find(|sp| sp.id == soon.space_id)).map_or(0, |sp| sp.color_index);
-			Some(DueSoonCard {
-				space_id: soon.space_id.clone(),
-				space_color: color,
-				name: soon.name.clone(),
-				left: time_left::long(due_ms, self.now).into(),
-			})
-		});
-		let background_items: Vec<BackgroundPeekItem> = snap
-			.feed
-			.blobs
-			.iter()
-			.map(|blob| BackgroundPeekItem { id: blob.id.clone(), line: background_peek_line(blob).into() })
-			.collect();
-		TeacherPopoverModel {
-			teacher,
-			activity_open: self.activity.is_open(),
-			waits_at,
-			ready_lessons: self.activity_live.ready_lessons.clone(),
-			background_items,
-			go_offer,
-			due_soon: due_soon_card,
-		}
-	}
-
-	/// Opens a space's Progress page from the sidebar teacher popover's due-soon row.
+	/// Opens a space's Progress page from the teacher's sheet's row of the deadline due soon.
 	pub(crate) fn open_due_soon_space(&mut self, space_id: SharedString, cx: &mut Context<Self>) {
 		self.go(Place::Space { id: space_id, page: SpacePage::Progress }, cx);
 	}
 
-	/// The lesson's teacher turn, as Activity lists it: while the teacher works, why, then each
-	/// step; once it is done, its steps.
+	/// The lesson's teacher turn, as the teacher's sheet lists it: while the teacher works, why,
+	/// then each step; once it is done, its steps.
 	pub(crate) fn lesson_work(&mut self, cause: Option<TurnCause>, steps: Vec<SharedString>, cx: &mut Context<Self>) {
 		let teacher = self.feed.read(cx).data().teacher_name();
 		let working = cause.map(|cause| ActivityRow::Working(wait_sentence(&teacher, cause, !steps.is_empty()).into()));
@@ -439,27 +459,24 @@ impl Frame {
 		cx.notify();
 	}
 
-	/// The number the next row Activity is given goes by.
+	/// The number the next row of the teacher's sheet is given goes by.
 	fn next_row(&mut self) -> u64 {
 		self.rows_added += 1;
 		self.rows_added
 	}
 
-	/// A "stay and watch" key asked the teacher `asked`: Activity opens by itself and shows the
-	/// live request.
+	/// A "stay and watch" key asked the teacher `asked`: the teacher's sheet opens by itself and
+	/// shows the live request.
 	pub(crate) fn stay_and_watch(&mut self, asked: SharedString, cx: &mut Context<Self>) {
-		let was_open = self.activity.is_open();
-		if !was_open {
-			self.activity_changed = Some(Moment::now(cx));
-		}
-		self.activity.watch();
-		if !was_open {
-			self.reload_activity(cx);
-			self.sync_elapsed_ticker(cx);
-		}
+		let window = self.window;
+		cx.defer(move |cx| {
+			// Err only when the window has closed, and then nothing is left to open.
+			let _ = window.update(cx, |_, window, cx| popup::open(teacher_sheet::SHEET, window, cx));
+		});
 		self.watched.clear();
 		let number = self.next_row();
-		self.watched.push((number, ActivityRow::Asked(asked)));
+		self.watched.push((number, ActivityRow::Asked { line: asked, chat: None }));
+		// With no services, a test watches a step arrive after its settle.
 		#[cfg(all(test, target_os = "macos"))]
 		if self.app.is_none() {
 			self._watching = cx.spawn(async move |frame, cx| {
@@ -469,32 +486,14 @@ impl Frame {
 					frame.watched.push((step, ActivityRow::Step("Read the space".into())));
 					cx.notify();
 				});
-				cx.background_executor().timer(Duration::from_millis(800)).await;
-				let _ = frame.update(cx, |frame, cx| {
-					let ready = frame.next_row();
-					frame.watched.push((ready, ActivityRow::Replied));
-					cx.notify();
-				});
 			});
 		}
 		cx.notify();
 	}
 
-	/// The teacher's key: the learner opens or closes Activity.
-	pub(crate) fn toggle_activity(&mut self, cx: &mut Context<Self>) {
-		self.activity.toggle();
-		self.activity_changed = Some(Moment::now(cx));
-		if self.activity.is_open() {
-			self.reload_activity(cx);
-		}
-		self.sync_elapsed_ticker(cx);
-		cx.notify();
-	}
-
-	/// Activity's close key, or "Hide".
-	pub(crate) fn close_activity(&mut self, cx: &mut Context<Self>) {
-		self.activity.close();
-		self.activity_changed = Some(Moment::now(cx));
+	/// The teacher's sheet opened: what it lists is read again, and its times tick while it is open.
+	pub(crate) fn teacher_sheet_opened(&mut self, cx: &mut Context<Self>) {
+		self.reload_activity(cx);
 		self.sync_elapsed_ticker(cx);
 		cx.notify();
 	}
@@ -513,42 +512,13 @@ impl Frame {
 		self.activity_live.snapshot = snapshot;
 		self.activity_live.replied_talks = replied;
 		self.activity_live.ready_lessons = ready;
-		self.activity_live.unsent_asks = unsent.into_iter().map(|line| UnsentAsk { line, space_id: None }).collect();
+		// As a real failed ask does, each keeps the space a new chat would go to.
+		let space_id = self.new_chat_space_id(cx).map(SharedString::from);
+		self.activity_live.unsent_asks = unsent.into_iter().map(|line| UnsentAsk { line, space_id: space_id.clone() }).collect();
 		self.activity_live.elapsed_now = self.now;
+		self.asked_gives_way();
 		self.sync_round_lifecycle(prev_live, cx);
 		cx.notify();
 	}
 }
 
-/// Removes and returns the unsent ask matching `(line, space_id)` exactly.
-fn take_unsent_ask(unsent: &mut Vec<UnsentAsk>, line: &str, space_id: Option<&str>) -> Option<UnsentAsk> {
-	let idx = unsent.iter().position(|existing| existing.line.as_ref() == line && existing.space_id.as_deref() == space_id)?;
-	Some(unsent.remove(idx))
-}
-
-#[cfg(test)]
-mod tests {
-	use super::*;
-
-	#[test]
-	fn take_unsent_ask_matches_both_line_and_space_id() {
-		let mut unsent = vec![
-			UnsentAsk { line: "Change the path".into(), space_id: Some("spc_b".into()) },
-			UnsentAsk { line: "Change the path".into(), space_id: Some("spc_a".into()) },
-			UnsentAsk { line: "Change the path".into(), space_id: None },
-		];
-		let picked = take_unsent_ask(&mut unsent, "Change the path", Some("spc_a"));
-		assert_eq!(picked, Some(UnsentAsk { line: "Change the path".into(), space_id: Some("spc_a".into()) }));
-		assert_eq!(
-			unsent,
-			vec![
-				UnsentAsk { line: "Change the path".into(), space_id: Some("spc_b".into()) },
-				UnsentAsk { line: "Change the path".into(), space_id: None },
-			]
-		);
-		assert_eq!(take_unsent_ask(&mut unsent, "Change the path", Some("spc_missing")), None);
-		assert_eq!(take_unsent_ask(&mut unsent, "Change the path", None), Some(UnsentAsk { line: "Change the path".into(), space_id: None }));
-		assert_eq!(unsent.len(), 1);
-		assert_eq!(unsent[0].space_id.as_deref(), Some("spc_b"));
-	}
-}

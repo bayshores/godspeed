@@ -18,7 +18,6 @@ use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, Words};
 use super::{ctl, reg, title_strip};
 use crate::look::ActiveLook as _;
-use crate::look::tokens::BAR_TWO_LINE_AT;
 use crate::motion::Travel;
 use crate::motion::moment::Moment;
 
@@ -35,7 +34,7 @@ struct TopBarState {
 impl Global for TopBarState {}
 
 /// Sets whether dialogs should hang flush below the top bar (`true` in normal shell, `false` on
-/// Onboarding) and whether that bar wraps onto two lines on a narrow window.
+/// Onboarding) and whether that bar is two lines.
 pub(crate) fn set_top_bar(has_bar: bool, two_lines: bool, cx: &mut App) {
 	let two_lines = has_bar && two_lines;
 	if cx.try_global::<TopBarState>().is_none_or(|state| state.has_bar != has_bar || state.two_lines != two_lines) {
@@ -48,14 +47,14 @@ fn has_top_bar(cx: &App) -> bool {
 }
 
 /// The height of the top bar a layer over the whole window hangs below: zero with no bar.
-pub(crate) fn bar_height(window: &Window, cx: &App) -> Pixels {
+pub(crate) fn bar_height(cx: &App) -> Pixels {
 	let size = &cx.look().tokens.size;
 	let Some(state) = cx.try_global::<TopBarState>() else {
 		return px(0.);
 	};
 	if !state.has_bar {
 		px(0.)
-	} else if state.two_lines && window.viewport_size().width < px(BAR_TWO_LINE_AT) {
+	} else if state.two_lines {
 		size.bar_h_narrow
 	} else {
 		size.bar_h
@@ -140,7 +139,7 @@ impl<K> Modal<K> {
 fn most_height(window: &Window, cx: &App) -> Pixels {
 	let room = window.viewport_size().height;
 	let margin = cx.look().tokens.dialog.margin;
-	let most = if has_top_bar(cx) { room - bar_height(window, cx) - margin } else { room - margin * 2. };
+	let most = if has_top_bar(cx) { room - bar_height(cx) - margin } else { room - margin * 2. };
 	most.max(px(160.))
 }
 
@@ -155,8 +154,7 @@ pub(crate) fn body_room(window: &Window, cx: &App) -> Pixels {
 const CARD_GAP: Pixels = px(16.);
 
 pub(crate) fn width(most: Pixels, window: &Window, cx: &App) -> Pixels {
-	let tokens = &cx.look().tokens;
-	let side = tokens.dialog.margin.max(tokens.size.strip_w + px(8.));
+	let side = cx.look().tokens.dialog.margin;
 	most.min((window.viewport_size().width - side * 2.).max(px(280.)))
 }
 
@@ -362,7 +360,7 @@ pub(crate) fn draw_with(open: &Open, card: Card, closable: bool, close: impl Fn(
 	let (shown, reveal, dimmed) = dialog_motion(open, window, cx);
 	let hang = has_top_bar(cx);
 	let room = window.viewport_size();
-	let bar_h = bar_height(window, cx);
+	let bar_h = bar_height(cx);
 	let (look_fill, look_padding, bar_ink) = {
 		let tokens = &cx.look().tokens;
 		(tokens.dialog.fill, tokens.dialog.padding, tokens.bar.ink)

@@ -1,7 +1,7 @@
 //! The window's root: the look's frame around the page of the place you are at. The frame holds
 //! the data folder's feed, where the window is and has been, the lesson page and the time the
 //! pages count from. `moves` takes the window between places, `pages` builds each place's page and
-//! head, `activity` keeps what Activity lists, and `keys` answers the keys of the app's one list.
+//! head, `activity` keeps what the teacher's sheet lists, and `keys` answers the keys of the app's one list.
 
 mod activity;
 mod appearance;
@@ -41,7 +41,7 @@ use self::corner::CornerState;
 use self::first_run::FirstRunState;
 use self::follow::FollowEngine;
 use self::pages::{Changes, Models};
-use self::popups::{AskModal, SearchModal};
+use self::popups::AskModal;
 use self::sync_modal::SyncState;
 use crate::bridge;
 use crate::derive::space_page::Large;
@@ -51,14 +51,14 @@ use crate::kit::files_tab::drawer::DRAWER_BOUNDS;
 use crate::kit::files_tab::model::DRAWER_WIDTH_KEY;
 use crate::kit::notice::{NoticeSpec, NoticeStack};
 use crate::kit::whats_new::WhatsNewModal;
+use crate::kit::{popup, teacher_sheet};
 use crate::lesson_bar::{LessonBar, LessonBarNotice};
 use crate::look::compose::{BarPage, FrameParts};
 use crate::look::quiet;
 use crate::magnifier::{self, Camera};
-use crate::motion::moment::Moment;
 use crate::motion::travel::PlaceSlot;
+use crate::pages::activity::{ActivityRow, TeacherSheetModel};
 use crate::pages::{Place, SpacePage};
-use crate::pages::activity::{ActivityPanelModel, ActivityRow, ActivityState};
 use crate::pages::ask::{AskPage, new_chat_space};
 use crate::pages::deadline_detail::DeadlineDetailPage;
 use crate::pages::deadline_dialog_state::DeadlineDialogState;
@@ -90,13 +90,13 @@ pub(crate) struct Frame {
 	history: History<Place>,
 	/// The time the pages count from, moved on by the clock whenever some words on screen change.
 	now: i64,
-	activity: ActivityState,
-	/// When Activity last opened or closed, for its move; none if it never has.
-	activity_changed: Option<Moment>,
-	/// Live lesson work and job rows listed in Activity, each with its monotonic row number.
+	/// Live lesson work and job rows listed in the teacher's sheet, each with its monotonic row number.
 	watched: Vec<(u64, ActivityRow)>,
-	/// How many rows Activity has been given.
+	/// How many rows the teacher's sheet has been given.
 	rows_added: u64,
+	/// What the teacher's sheet listed when last open, kept while it leaves so a press's own
+	/// change does not show in its fade.
+	teacher_sheet_kept: Option<TeacherSheetModel>,
 	/// The space whose page was open last.
 	last_space: Option<SharedString>,
 	/// The space of the lesson currently opening, before its record load finishes.
@@ -121,8 +121,6 @@ pub(crate) struct Frame {
 	shortcuts: Option<Open>,
 	/// The About godspeed card, while open or leaving.
 	about: Option<Open>,
-	/// The Search lessons palette, while it is open or leaving.
-	search: Option<SearchModal>,
 	/// The "Ask first" dialog for closing or deleting a space, while open or leaving.
 	ask: Option<AskModal>,
 	/// Global Sync files dialog and Home band state.
@@ -148,7 +146,8 @@ pub(crate) struct Frame {
 	corner: CornerState,
 	/// First-run onboarding, retired old-setup notice, and auto-updater UI state.
 	first_run: FirstRunState,
-	/// Live 4-section Activity data, background abort state, and ready lessons.
+	/// What the teacher's sheet and key read: the services' activity, the asks that did not go
+	/// through, the replied chats and the ready lessons.
 	activity_live: ActivityLive,
 	/// Follow engine, visit tour queue, Follow slip state, and full-border lit targets.
 	follow: FollowEngine,
@@ -191,7 +190,7 @@ pub(crate) struct Frame {
 	_starting: Task<()>,
 	/// Native file/folder picker and copy/link work triggered from Space landing.
 	one_window: one_window::OneWindowTasks,
-	/// Background Activity event listener for live jobs and lesson work.
+	/// The listener for live jobs and lesson work, which the teacher's sheet and key show.
 	_activity_events: Task<()>,
 	/// The window's place as last told to the services, each telling after the one before.
 	_telling: Task<()>,
@@ -303,10 +302,9 @@ impl Frame {
 			place: PlaceSlot::new(Place::Home),
 			history,
 			now: clock::now_ms(),
-			activity: ActivityState::default(),
-			activity_changed: None,
 			watched: Vec::new(),
 			rows_added: 0,
+			teacher_sheet_kept: None,
 			last_space: None,
 			lesson_space_hint: None,
 			lesson_plan_active: (None, None, false),
@@ -317,7 +315,6 @@ impl Frame {
 			focus: cx.focus_handle(),
 			shortcuts: None,
 			about: None,
-			search: None,
 			ask: None,
 			sync: SyncState::default(),
 			space_dialog: None,
@@ -538,11 +535,6 @@ impl Frame {
 		self.place.shown().clone()
 	}
 
-	#[cfg(all(test, target_os = "macos"))]
-	pub(crate) fn activity(&self) -> ActivityState {
-		self.activity
-	}
-
 	pub(crate) fn graph(&self) -> &Entity<GraphPage> {
 		&self.graph
 	}
@@ -565,14 +557,6 @@ impl Frame {
 	pub(crate) fn open_godspeed_folder(&self) {
 		if let Some(app) = &self.app {
 			crate::os::menus::open_godspeed_folder(app.clone());
-		}
-	}
-
-	/// Clears `activity_changed` once Quiet's close transition settles so idle closed frames skip
-	/// building Activity's panel model and watched rows.
-	pub(crate) fn clear_activity_closed(&mut self) {
-		if !self.activity.is_open() {
-			self.activity_changed = None;
 		}
 	}
 }
@@ -614,23 +598,25 @@ impl Render for Frame {
 			Place::Space { page: crate::pages::SpacePage::Graph, .. } | Place::Graph => Some(BarPage::Graph(self.graph.clone())),
 			_ => None,
 		};
-		let top_bar_two_lines = quiet::top_bar_is_two_lines(window.viewport_size().width, &head, bar_page.as_ref(), cx);
-		crate::kit::dialog::set_top_bar(true, top_bar_two_lines, cx);
+		let space_has_files = self.active_space_has_files(cx);
 		let (space_color, dragging) = self.space_color_drawn(&head);
 		crate::look::follow_space(space_color, dragging, window, cx);
 		self.follow_background(window, cx);
 		let (page, _drawn) = self.page_area(&frame, window, cx);
 		let page_modals = self.page_modals_drawn(&frame, &all_spaces, &teacher, window, cx);
-		let activity_visible = self.activity.is_open() || self.activity_changed.is_some();
-		let (activity, activity_changed) = (self.activity, self.activity_changed);
-		let watched = if activity_visible { self.watched.clone() } else { Vec::new() };
 		let doing = self.teacher_doing(cx);
-		let follow = self.view_state.state().follow;
-		let activity_width = self.activity_width();
 		let file_tree_width = self.view_state.state().pane_width(DRAWER_WIDTH_KEY, DRAWER_BOUNDS.min, DRAWER_BOUNDS.max);
-		let activity_live = if activity_visible { self.activity_panel_model(cx) } else { ActivityPanelModel::default() };
+		let teacher_sheet = if popup::is_open(teacher_sheet::SHEET, cx) {
+			let model = self.teacher_sheet_model(cx);
+			self.teacher_sheet_kept = Some(model.clone());
+			model
+		} else if popup::is_shown(teacher_sheet::SHEET, cx) {
+			self.teacher_sheet_kept.clone().unwrap_or_default()
+		} else {
+			self.teacher_sheet_kept = None;
+			TeacherSheetModel::default()
+		};
 		let follow_slip = self.follow_slip_model(cx);
-		let teacher_popover = self.teacher_popover_model(teacher.clone(), cx);
 		// The deadline the open space's page says in large words, which its tab then leaves out. The
 		// page's model is read, not what it drew, so both agree from the first frame.
 		let days_said = match self.place.shown().clone() {
@@ -642,6 +628,8 @@ impl Render for Frame {
 		};
 		let parts = FrameParts {
 			frame: frame.clone(),
+			feed: self.feed.clone(),
+			now_ms: self.now,
 			place: self.place.shown().clone(),
 			text_size: self.view_state.state().text_size,
 			new_files: spaces.iter().map(|space| (space.id.clone(), self.new_file_count(space))).collect(),
@@ -653,14 +641,8 @@ impl Render for Frame {
 			page,
 			teacher,
 			doing,
-			activity,
-			activity_changed,
-			watched,
-			activity_live,
+			teacher_sheet,
 			follow_slip,
-			teacher_popover,
-			follow,
-			activity_width,
 			magnifier: self.magnifier,
 			page_bounds: self.page_bounds.clone(),
 			sounds_on: self.audio.sounds_on(),
@@ -671,26 +653,24 @@ impl Render for Frame {
 			home_has_left: self.home_has_left(cx),
 			has_right_column: self.has_right_column(window, cx),
 			right_col_open: self.right_column_open(cx),
-			space_has_files: self.active_space_has_files(cx),
+			space_has_files,
 			file_tree_width,
 			bar_page,
-			top_bar_two_lines,
 			menu_row: self.menu_row.shown,
 		};
-		let (notices, shortcuts, about, search, ask, sync_modal) = (
+		let (notices, shortcuts, about, ask, sync_modal) = (
 			self.notices_drawn(window, cx),
 			self.shortcuts_drawn(window, cx),
 			self.about_drawn(window, cx),
-			self.search_drawn(window, cx),
 			self.ask_drawn(window, cx),
 			self.render_sync_modal(window, cx),
 		);
-		Frame::answering(div().size_full().track_focus(&self.focus), cx)
+		Frame::answering(div().size_full().track_focus(&self.focus), self.first_run.onboarding.is_none(), cx)
 			.child(quiet::frame(parts, window, cx))
 			.children(notices)
 			.children(shortcuts)
 			.children(about)
-			.children(search)
+			.children(crate::kit::bar_sheet::recede(window, cx))
 			.children(ask)
 			.children(sync_modal)
 			.children(page_modals)

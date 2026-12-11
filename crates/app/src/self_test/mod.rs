@@ -21,7 +21,7 @@ use gpui_kit::{AnyWindowHandle, App, Entity, Keystroke, SharedString};
 
 use crate::frame::Frame;
 use crate::kit::lesson::more::{LESSON_MORE_POPUP, LESSON_STATS_POPUP};
-use crate::kit::{keymap, popup};
+use crate::kit::{keymap, popup, search};
 use crate::pages::lesson::Waits;
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
@@ -37,7 +37,7 @@ const LESSON: &str = "the hidden window lays out the lesson text";
 const MOVES: &str = "the window draws a frame after each move between places";
 const LESSON_UI: &str = "the lesson opens its More menu, stats card, and picks a choice";
 const KEYS: &str = "Open Settings' key, pressed on Home, opens Settings";
-const POPUPS: &str = "the app menu and Search lessons open in the hidden window";
+const POPUPS: &str = "the app menu and Search chats open in the hidden window";
 
 /// The checks without a result yet, and whether one has failed.
 struct Run {
@@ -217,7 +217,7 @@ fn check_lesson_ui(window: AnyWindowHandle, frame: &Entity<Frame>, cx: &mut App)
 	Ok(format!("More in {}, stats in {}, pick in {}", ms(more_took), ms(stats_took), ms(pick_took)))
 }
 
-/// Opens the app menu, draws a frame, then presses Search lessons' key and draws a frame in the
+/// Opens the app menu, draws a frame, then presses Search chats' key and draws a frame in the
 /// hidden window.
 fn open_menu_and_search(window: AnyWindowHandle, frame: &Entity<Frame>, cx: &mut App) -> Result<String, String> {
 	frame.update(cx, |frame, cx| frame.open_at(Place::Home, cx));
@@ -229,15 +229,15 @@ fn open_menu_and_search(window: AnyWindowHandle, frame: &Entity<Frame>, cx: &mut
 		return Err("app menu did not open".to_owned());
 	}
 	let menu_took = draw_now(window, cx)?;
-	let action = keymap::action("sessions-search").ok_or("the list has no Search lessons")?;
+	let action = keymap::action("chats-search").ok_or("the list has no Search chats")?;
 	let os = cx.platform_info().os;
 	let key = Keystroke::parse_with_os(&action.gpui_keys(), os).map_err(|why| format!("{} is no key: {why}", action.key))?;
 	window.update(cx, |_, window, cx| window.dispatch_keystroke(key, cx)).map_err(|why| format!("the window is gone: {why}"))?;
 	let search_took = draw_now(window, cx)?;
-	if !frame.read(cx).search_open() {
-		return Err("Search lessons did not open".to_owned());
+	if !popup::is_open(search::SHEET, cx) {
+		return Err("Search chats did not open".to_owned());
 	}
-	Ok(format!("app menu in {}, Search lessons in {}", ms(menu_took), ms(search_took)))
+	Ok(format!("app menu in {}, Search chats in {}", ms(menu_took), ms(search_took)))
 }
 
 /// Presses the key the app's list binds to Open Settings, as the keyboard sends it, and reads where

@@ -59,7 +59,7 @@ pub(super) fn sound_screens_pass_layout_at_the_four_widths() {
 		cx.update(|cx| frame.update(cx, |frame, cx| frame.toggle_noise(cx)));
 		settle(&mut cx, window);
 		let label = format!("sound-noise-playing at {width} ({class:?})");
-		for breach in check_frame_rules(&mut cx, window, class, false) {
+		for breach in check_frame_rules(&mut cx, window, class) {
 			failures.push(format!("{label}: {breach}"));
 		}
 		let asked = frames_asked_at_rest(&mut cx, window);
@@ -77,7 +77,7 @@ pub(super) fn sound_screens_pass_layout_at_the_four_widths() {
 		if cx.update_window(window, |_, window, _| window.try_find(ctl("nav", "noise")).is_some()).unwrap() {
 			failures.push(format!("{label}: Noise icon stayed visible with Sounds off"));
 		}
-		for breach in check_frame_rules(&mut cx, window, class, false) {
+		for breach in check_frame_rules(&mut cx, window, class) {
 			failures.push(format!("{label}: {breach}"));
 		}
 		let asked = frames_asked_at_rest(&mut cx, window);

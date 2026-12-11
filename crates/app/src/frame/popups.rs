@@ -1,30 +1,21 @@
-//! Pop-ups owned by the frame: Search lessons, the "Ask first" dialog for Close space and Delete
+//! Pop-ups owned by the frame: how Search opens, the "Ask first" dialog for Close space and Delete
 //! space, and the notice stack at the window's foot.
 
 use std::rc::Rc;
 
-use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Subscription, Task, Window, px};
+use gpui_kit::{AnyElement, App, Context, SharedString, Task, Window, px};
 
 use super::Frame;
 use crate::later::update_later;
 use crate::bridge;
 use crate::kit::dialog::{self, AskFirst, Open};
 use crate::kit::notice::{NOTICE_FOR, NoticeSpec};
-use crate::kit::popup::OnAction;
-use crate::kit::search::{self, OnMove, OnPick, OnRetry, SearchView};
+use crate::kit::popup::{self, OnAction};
+use crate::kit::search;
 use crate::kit::space_dialogs;
 use crate::pages::space_dialog::{SpaceDialogMode, SpaceDialogState};
 use crate::pages::{Place, SpacePage};
-
-/// The Search lessons palette while open or leaving.
-pub(super) struct SearchModal {
-	open: Open,
-	field: Entity<InputState>,
-	picked: usize,
-	_field: Subscription,
-}
 
 /// Which destructive action an "Ask first" dialog is asking about.
 pub(super) enum AskKind {
@@ -41,86 +32,13 @@ pub(super) struct AskModal {
 }
 
 impl Frame {
-	/// Opens Search lessons from its key, the sidebar magnifier, or the app menu.
+	/// Opens Search's sheet from its shortcut, the Mac's File menu or a page's narrow find. Its key
+	/// is in the top bar, so the sheet opens only where the bar is drawn; first-run setup, which
+	/// has no bar, does not bind the shortcut.
 	pub(crate) fn show_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		if self.search.as_ref().is_some_and(|modal| !modal.open.closing()) {
-			return;
+		if !popup::open(search::SHEET, window, cx) {
+			eprintln!("[search] Search did not open on {:?}: its key in the top bar is not drawn", self.place.shown());
 		}
-		let back_to = window.focused(cx).unwrap_or_else(|| self.focus.clone());
-		let open = Open::new(back_to, window, cx);
-		let field = cx.new(|cx| InputState::new(window, cx).placeholder(search::PLACEHOLDER));
-		field.update(cx, |field, cx| field.focus(window, cx));
-		let _field = cx.subscribe_in(&field, window, |frame, _, event: &InputEvent, window, cx| match event {
-			InputEvent::Change => {
-				if let Some(modal) = &mut frame.search {
-					modal.picked = 0;
-					cx.notify();
-				}
-			}
-			InputEvent::PressEnter { .. } => {
-				let picked = frame.search.as_ref().map(|modal| (modal.field.read(cx).value().to_string(), modal.picked));
-				if let Some((query, picked)) = picked
-					&& let Some(session_id) = search::picked_id(&frame.feed, &query, picked, frame.now, cx)
-				{
-					frame.open_search_session(session_id, window, cx);
-				}
-			}
-			_ => {}
-		});
-		self.search = Some(SearchModal { open, field, picked: 0, _field });
-		cx.notify();
-	}
-
-	fn open_search_session(&mut self, session_id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
-		if let Some(modal) = &mut self.search {
-			modal.open.close(window, cx);
-		}
-		self.open_saved_chat(session_id, cx);
-	}
-
-	/// Draws the Search sessions palette while open or leaving.
-	pub(super) fn search_drawn(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-		if self.search.as_ref().is_some_and(|modal| modal.open.gone(window, cx)) {
-			self.search = None;
-		}
-		let modal = self.search.as_ref()?;
-		let frame = cx.entity();
-		let on_pick: OnPick = Rc::new({
-			let frame = frame.clone();
-			move |session_id, window, cx| {
-				frame.update(cx, |frame, cx| frame.open_search_session(session_id, window, cx));
-			}
-		});
-		let on_move: OnMove = Rc::new({
-			let frame = frame.clone();
-			move |at, cx| {
-				frame.update(cx, |frame, cx| {
-					if let Some(modal) = &mut frame.search {
-						modal.picked = at;
-						cx.notify();
-					}
-				});
-			}
-		});
-		let on_retry: OnRetry = Rc::new({
-			let feed = self.feed.clone();
-			move |cx| feed.update(cx, |feed, cx| feed.read_lessons(cx))
-		});
-		let on_close: OnAction = Rc::new({
-			let frame = frame.clone();
-			move |window, cx| {
-				frame.update(cx, |frame, cx| {
-					if let Some(modal) = &mut frame.search {
-						modal.open.close(window, cx);
-					}
-					cx.notify();
-				});
-			}
-		});
-		let feed = self.feed.clone();
-		let view = SearchView { open: &modal.open, field: &modal.field, picked: modal.picked, feed: &feed, now_ms: self.now };
-		let callbacks = search::Callbacks { on_pick, on_move, on_retry, on_close };
-		Some(search::draw(view, callbacks, window, cx))
 	}
 
 	/// Opens the "Ask first" dialog to delete `id`.
@@ -276,7 +194,7 @@ impl Frame {
 	}
 
 	#[cfg(all(test, target_os = "macos"))]
-	pub(crate) fn space_dialog(&self) -> Option<&Entity<SpaceDialogState>> {
+	pub(crate) fn space_dialog(&self) -> Option<&gpui_kit::Entity<SpaceDialogState>> {
 		self.space_dialog.as_ref()
 	}
 
@@ -356,11 +274,6 @@ impl Frame {
 		cards.extend(self.corner_cards_drawn(window, cx));
 		let frame = cx.entity();
 		self.notices.draw_with_cards(cards, move |id, cx| frame.update(cx, |frame, cx| frame.dismiss_notice(id, cx)), window, cx)
-	}
-
-	/// Whether Search lessons is currently open (not closing), for the self-test.
-	pub(crate) fn search_open(&self) -> bool {
-		self.search.as_ref().is_some_and(|modal| !modal.open.closing())
 	}
 
 	/// Whether an "Ask first" save is currently in flight, for tests.

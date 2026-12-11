@@ -19,7 +19,7 @@ pub(crate) const PAD_X: f32 = 14.;
 /// Between the things one tile holds: a tab's name and its tags, a word and its key cap.
 pub(crate) const INSIDE_GAP: f32 = 8.;
 /// An icon on a square tile.
-const ICON: f32 = 18.;
+pub(crate) const ICON: f32 = 18.;
 
 /// A bare tile, for a caller that fills it.
 pub(crate) fn tile(page: &str, thing: &str, cx: &App) -> Key {

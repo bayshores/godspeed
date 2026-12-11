@@ -143,11 +143,7 @@ async fn a_long_lesson_goes_in_parts_and_a_failed_part_stays_uncovered() {
 	assert_eq!(graph.nodes[1]["provenance"], json!([{ "chatId": "chat_parts", "messageId": "msg_t1" }]));
 	let coverage = ScopedGraph::new(&host.stores.graphs, None).read_coverage().unwrap();
 	assert_eq!(coverage.len(), 2, "the failed part stays uncovered");
-	let log = host.stores.chats.get_chat("chat_parts").unwrap()["extractions"].clone();
-	let steps: Vec<usize> = log.as_arr().unwrap().iter().map(|e| e["stages"]["extractor"]["steps"].as_arr().unwrap().len()).collect();
-	assert_eq!(steps, vec![1, 2, 1]);
-	assert!(log[2].get("stats").is_none(), "a failed part logs usage without stats");
-	assert_eq!(log[0]["stages"]["extractor"]["model"], Json::from("agent:outside-agent"));
+	assert_eq!(results(&agent).len(), 3, "part 1 submits once, part 2 twice, part 3 never");
 	assert!(host.state.runs.statuses().is_empty());
 	assert!(!host.state.runs.in_flight("chat_parts"));
 	assert_eq!(*host.written.lock(), vec![None]);
@@ -175,7 +171,6 @@ async fn notes_import_in_chunks_reports_partial_failures() {
 	assert_eq!(graph.nodes[0]["provenance"], json!([{ "chatId": source_id, "messageId": "" }]), "notes provenance is file-level");
 	let sources = host.stores.graphs.read_sources(None).unwrap();
 	assert_eq!(sources[0]["filePath"], Json::from("notes/half.md"));
-	assert_eq!(sources[0]["extractions"].as_arr().unwrap().len(), 2);
 
 	// An empty file completes with nothing to read.
 	let empty = NotesImportInput { file_path: "notes/empty.md".into(), text: "  \n".into(), scope: None, source_id: None, may_be_space_info: false };
@@ -243,11 +238,11 @@ fn merging(name: &str) -> Json {
 	json!({ "propositions": [{ "id": "p1", "name": name, "statement": "Merging two sorted lists takes linear time." }], "chains": [], "reteaches": [] })
 }
 
-/// How many model steps each of the source's jobs logged.
-fn logged_steps(host: &Host, source_id: &str) -> Vec<usize> {
-	let sources = host.stores.graphs.read_sources(None).unwrap();
-	let source = sources.iter().find(|s| s["id"] == Json::from(source_id)).unwrap();
-	source["extractions"].items().iter().map(|e| e["stages"]["extractor"]["steps"].items().len()).collect()
+/// How many times the stand-in submitted since `seen` of its submits, which moves on to them all.
+fn submits_since(host: &Host, seen: &mut usize) -> usize {
+	let made = results(&host.agent()).len() - *seen;
+	*seen += made;
+	made
 }
 
 #[tokio::test]
@@ -256,7 +251,7 @@ async fn a_likely_duplicate_gets_one_notice_and_the_existing_fact_is_credited() 
 	let extraction = Extraction::new(host.clone());
 	host.agent().push(submit(merging("Merging")));
 	assert_eq!(extraction.import_notes(notes_input("src_a")).await.unwrap(), json!({ "nodes": 1, "chains": 0 }));
-	assert_eq!(logged_steps(&host, "src_a"), vec![1], "nothing to compare with: one step");
+	assert_eq!(submits_since(&host, &mut 0), 1, "nothing to compare with: one step");
 	let existing = get_graph(&ScopedGraph::new(&host.stores.graphs, None)).unwrap().nodes[0]["id"].as_str().unwrap().to_owned();
 
 	let agent = host.new_agent();
@@ -268,7 +263,7 @@ async fn a_likely_duplicate_gets_one_notice_and_the_existing_fact_is_credited() 
 	let text = notice["content"][0]["text"].as_str().unwrap();
 	assert!(text.starts_with("Possible duplicates: the graph may already hold these ideas.\n  p1 |  merging \n    n_"), "{text}");
 	assert!(text.contains(" | Merging | Merging two sorted lists takes linear time.\n"), "{text}");
-	assert_eq!(logged_steps(&host, "src_b"), vec![2]);
+	assert_eq!(results(&agent).len(), 2);
 	let graph = get_graph(&ScopedGraph::new(&host.stores.graphs, None)).unwrap();
 	assert_eq!(graph.nodes.len(), 1);
 	assert!(graph.nodes[0]["provenance"].items().iter().any(|p| p["chatId"] == Json::from("src_b")), "{}", gs_json::stringify(&graph.nodes[0]));
@@ -281,24 +276,25 @@ async fn the_submit_after_a_notice_is_final_and_a_failed_search_skips_the_check(
 	host.agent().push(submit(merging("Merging")));
 	extraction.import_notes(notes_input("src_a")).await.unwrap();
 	let existing = get_graph(&ScopedGraph::new(&host.stores.graphs, None)).unwrap().nodes[0]["id"].as_str().unwrap().to_owned();
+	let mut seen = results(&host.agent()).len();
 
 	// A near-equal embedding under another name, then the same submit again.
 	*host.similar.lock() = Ok(vec![(existing.clone(), 0.95)]);
 	host.agent().push([submit(merging("Linear merge")), submit(merging("Linear merge"))].concat());
 	assert_eq!(extraction.import_notes(notes_input("src_b")).await.unwrap(), json!({ "nodes": 1, "chains": 0 }));
-	assert_eq!(logged_steps(&host, "src_b"), vec![2]);
+	assert_eq!(submits_since(&host, &mut seen), 2);
 
 	// Below the threshold under another name: accepted at once.
 	*host.similar.lock() = Ok(vec![(existing, 0.9)]);
 	host.agent().push(submit(merging("Merge cost")));
 	assert_eq!(extraction.import_notes(notes_input("src_c")).await.unwrap(), json!({ "nodes": 1, "chains": 0 }));
-	assert_eq!(logged_steps(&host, "src_c"), vec![1]);
+	assert_eq!(submits_since(&host, &mut seen), 1);
 
 	// The search failed: even the same name goes through.
 	*host.similar.lock() = Err("The search model is missing".to_owned());
 	host.agent().push(submit(merging("Merging")));
 	assert_eq!(extraction.import_notes(notes_input("src_d")).await.unwrap(), json!({ "nodes": 1, "chains": 0 }));
-	assert_eq!(logged_steps(&host, "src_d"), vec![1]);
+	assert_eq!(submits_since(&host, &mut seen), 1);
 	assert_eq!(get_graph(&ScopedGraph::new(&host.stores.graphs, None)).unwrap().nodes.len(), 4);
 }
 
@@ -308,11 +304,12 @@ async fn a_notice_leaves_every_retry_for_rule_failures() {
 	let extraction = Extraction::new(host.clone());
 	host.agent().push(submit(merging("Merging")));
 	extraction.import_notes(notes_input("src_a")).await.unwrap();
+	let mut seen = results(&host.agent()).len();
 	let broken = json!({ "propositions": [], "chains": [], "reteaches": ["n_missing"] });
 	// A rule failure, the notice, two more rule failures, then a good submit: five calls.
 	host.agent().push([submit(broken.clone()), submit(merging("Merging")), submit(broken.clone()), submit(broken), submit(merging("Merging"))].concat());
 	assert_eq!(extraction.import_notes(notes_input("src_b")).await.unwrap(), json!({ "nodes": 1, "chains": 0 }));
-	assert_eq!(logged_steps(&host, "src_b"), vec![5]);
+	assert_eq!(submits_since(&host, &mut seen), 5);
 }
 
 #[tokio::test]

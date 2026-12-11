@@ -42,7 +42,7 @@ fn check_m1_right_glide(now: i64) {
 	export_shot(&mut cx, window, "m1-right-glide-220ms");
 	settle(&mut cx, window);
 	assert!(!shows(&mut cx, window, reg("ow-right:plan")), "right column did not close on Option+Cmd+B");
-	assert_clean(&mut cx, window, 1440., false, "m1-right-closed");
+	assert_clean(&mut cx, window, 1440., "m1-right-closed");
 	cx.update_window(window, |_, window, cx| window.press("secondary-alt-b", cx)).unwrap();
 	settle(&mut cx, window);
 	let reopened_w = region_bounds(&mut cx, window, "ow:lesson:right").expect("right column did not reopen").size.width;
@@ -80,7 +80,7 @@ fn check_m2_right_swap(now: i64) {
 	}
 	settle(&mut cx, window);
 	assert!(shows(&mut cx, window, reg("ow-file:view")), "File tab content did not appear after swap");
-	assert_clean(&mut cx, window, 1440., false, "m2-right-swap-settled");
+	assert_clean(&mut cx, window, 1440., "m2-right-swap-settled");
 }
 
 fn check_m3_answer_fold(now: i64) {
@@ -117,7 +117,7 @@ fn check_m3_answer_fold(now: i64) {
 	settle(&mut cx, window);
 	let answered_b = bounds_of(&mut cx, window, reg("lesson:answered-3")).expect("settled Right answered row missing");
 	assert!(f32::from(answered_b.size.height) <= 56., "settled Right row should fold to ~44 pt, got {}", f32::from(answered_b.size.height));
-	assert_clean(&mut cx, window, 1440., false, "m3-check-answer-fold-settled");
+	assert_clean(&mut cx, window, 1440., "m3-check-answer-fold-settled");
 }
 
 fn check_m4_skip_fold(now: i64) {
@@ -162,7 +162,7 @@ fn check_m4_skip_fold(now: i64) {
 	settle(&mut cx, window);
 	let skipped_b = bounds_of(&mut cx, window, reg("lesson:answered-3")).expect("settled Skipped row missing");
 	assert!(f32::from(skipped_b.size.height) <= 56., "settled Skipped row should fold to ~44 pt, got {}", f32::from(skipped_b.size.height));
-	assert_clean(&mut cx, window, 1440., false, "m4-check-skip-fold-settled");
+	assert_clean(&mut cx, window, 1440., "m4-check-skip-fold-settled");
 }
 
 fn check_m5_bright_key_typing(now: i64) {
@@ -186,5 +186,5 @@ fn check_m5_bright_key_typing(now: i64) {
 	assert!(has_ancestor(&mut cx, window, ctl("lesson", "send"), "tile"), "Send must light once learner types in Ask anything");
 	export_shot(&mut cx, window, "m5-bright-key-typing-afterms");
 	settle(&mut cx, window);
-	assert_clean(&mut cx, window, 1440., false, "m5-bright-key-typing-settled");
+	assert_clean(&mut cx, window, 1440., "m5-bright-key-typing-settled");
 }

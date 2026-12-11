@@ -165,25 +165,6 @@ impl GraphStores {
 		Ok(true)
 	}
 
-	/// Adds one extraction run to a source's usage log; a run already there (same `startedAt`) is
-	/// not added twice, and an unknown source changes nothing.
-	pub fn append_source_usage(&self, scope: Option<&str>, id: &str, entry: &Json) -> Result<(), String> {
-		let _guard = self.locks.lock(LockKey::Graph(scope));
-		let files = self.files(scope)?;
-		let mut all = self.read_source_map(&files)?;
-		let Some(source) = all.get_mut(id) else { return Ok(()) };
-		let seen = source["extractions"].items().iter().any(|run| run["startedAt"] == entry["startedAt"]);
-		if !seen && let Some(record) = source.as_obj_mut() {
-			match record.get_mut("extractions").and_then(Json::as_arr_mut) {
-				Some(runs) => runs.push(entry.clone()),
-				None => {
-					record.insert("extractions", vec![entry.clone()]);
-				}
-			}
-		}
-		write_source_map(&files, all, &self.format_cache)
-	}
-
 	/// sources.json as a map of id to record. Anything unreadable is an empty map. A `__proto__` key
 	/// is lost, as in JS, where assigning it sets the prototype instead of a key.
 	fn read_source_map(&self, files: &GraphFiles) -> Result<Obj, String> {

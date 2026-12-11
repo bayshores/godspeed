@@ -2,7 +2,7 @@
 //! glass housing, so they are part of the bar and do not float over the fog.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, div, px};
+use gpui_kit::{AnyElement, App, Pixels, div, px};
 
 /// A small margin at the bar's left on Windows and Linux, whose window buttons sit at its right end.
 #[cfg(not(target_os = "macos"))]
@@ -30,21 +30,36 @@ pub(super) fn traffic_gutter(cx: &App) -> AnyElement {
 
 	let tokens = &cx.look().tokens;
 	let place = crate::look::quiet::traffic_lights();
-	let (across, tall) = (LIGHT + 2. * LIGHT_PITCH + 2. * HOUSING_ROOM, LIGHT + 2. * HOUSING_ROOM);
+	let tall = LIGHT + 2. * HOUSING_ROOM;
 	let housing = div()
 		.absolute()
 		.left(place.x - px(HOUSING_ROOM))
 		.top(place.y - px(HOUSING_ROOM))
-		.w(px(across))
+		.w(px(HOUSING_ACROSS))
 		.h(px(tall))
 		.child(crate::kit::glass::backdrop(Glass { radius: px(tall / 2.), ..tokens.glass.tile }));
-	let room = place.x - px(HOUSING_ROOM) + px(across) + px(crate::kit::bar_tile::GAP);
-	div().relative().flex_none().w(room).h_full().child(housing).into_any_element()
+	div().relative().flex_none().w(gutter_width()).h_full().child(housing).into_any_element()
+}
+
+/// The housing's width: the three buttons' box and its room on both sides.
+#[cfg(target_os = "macos")]
+const HOUSING_ACROSS: f32 = LIGHT + 2. * LIGHT_PITCH + 2. * HOUSING_ROOM;
+
+/// How wide `traffic_gutter` is.
+#[cfg(target_os = "macos")]
+pub(super) fn gutter_width() -> Pixels {
+	crate::look::quiet::traffic_lights().x - px(HOUSING_ROOM) + px(HOUSING_ACROSS) + px(crate::kit::bar_tile::GAP)
 }
 
 /// The space left for the window's buttons inside the bar's drag band: the Windows and Linux
 /// buttons sit at the bar's right end, so only a small margin is kept at the left.
 #[cfg(not(target_os = "macos"))]
 pub(super) fn traffic_gutter(_: &App) -> AnyElement {
-	div().flex_none().w(px(TRAFFIC_GUTTER)).h_full().into_any_element()
+	div().flex_none().w(gutter_width()).h_full().into_any_element()
+}
+
+/// How wide `traffic_gutter` is.
+#[cfg(not(target_os = "macos"))]
+pub(super) fn gutter_width() -> Pixels {
+	px(TRAFFIC_GUTTER)
 }

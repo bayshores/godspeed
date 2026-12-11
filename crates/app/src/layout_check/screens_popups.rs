@@ -1,5 +1,5 @@
 //! Layout, interaction, focus, Esc-order and motion tests for pop-ups (menus, pop-up cards,
-//! "Ask first" dialogs, notices) and Search lessons.
+//! "Ask first" dialogs and notices). Search's sheet has its own file, `screens_search.rs`.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -18,7 +18,6 @@ use gs_json::json;
 
 use super::rules::{self, Found};
 use super::{HEIGHT, WIDTHS, click_and_settle, open, open_in, settle, views};
-use crate::derive::search::LessonSummary;
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::dialog::{self, Card, Open};
@@ -41,7 +40,7 @@ fn shows(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: ElementId) ->
 	cx.update_window(window, |_, window, _| window.try_find(id).is_some()).unwrap()
 }
 
-fn click_outside(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+pub(super) fn click_outside(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 	cx.update_window(window, |_, window, cx| {
 		let page = window
 			.elements()
@@ -80,7 +79,7 @@ fn app_menu_opens_walks_with_arrows_closes_on_esc_and_outside_and_restores_focus
 	settle(&mut cx, window);
 	assert!(!shows(&mut cx, window, reg("menu:app-menu")), "Esc did not close app menu");
 	assert_eq!(focused_handle(&mut cx, window), before, "Esc did not restore focus after app menu");
-	// Open again: Enter with no row lit does nothing; Down twice lights Search lessons (index 1).
+	// Open again: Enter with no row lit does nothing; Down twice lights Keyboard shortcuts (index 1).
 	click_and_settle(&mut cx, window, ctl("nav", "app"));
 	press(&mut cx, window, "enter");
 	settle(&mut cx, window);
@@ -90,7 +89,7 @@ fn app_menu_opens_walks_with_arrows_closes_on_esc_and_outside_and_restores_focus
 	press(&mut cx, window, "enter");
 	settle(&mut cx, window);
 	assert!(!shows(&mut cx, window, reg("menu:app-menu")), "Enter did not close app menu");
-	assert!(shows(&mut cx, window, reg("dialog:search")), "arrow down + Enter on app menu did not open Search lessons");
+	assert!(shows(&mut cx, window, reg("dialog:shortcuts")), "arrow down + Enter on app menu did not open Keyboard shortcuts");
 	press(&mut cx, window, "escape");
 	settle(&mut cx, window);
 	// Outside press closes the menu and restores focus.
@@ -123,7 +122,7 @@ fn menu_rows_are_tauris_size_and_none_is_lit_until_a_key_or_the_pointer_lights_o
 	click_and_settle(&mut cx, window, ctl("nav", "app"));
 	let (rows, label) = cx
 		.update_window(window, |_, window, _| {
-			let rows: Vec<_> = ["settings", "search-sessions", "keyboard-shortcuts"].iter().map(|row| window.find(ctl("menu", row)).bounds()).collect();
+			let rows: Vec<_> = ["settings", "keyboard-shortcuts"].iter().map(|row| window.find(ctl("menu", row)).bounds()).collect();
 			(rows, window.find(ElementId::Name("cut:menu:settings".into())).bounds())
 		})
 		.unwrap();
@@ -381,77 +380,6 @@ fn notice_rises_stacks_undoes_and_leaves_by_itself() {
 }
 
 #[test]
-fn search_lessons_matches_in_order_groups_by_space_and_enter_opens_place() {
-	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
-	settle(&mut cx, window);
-	let before = focused_handle(&mut cx, window);
-	click_and_settle(&mut cx, window, ctl("nav", "app"));
-	click_and_settle(&mut cx, window, ctl("menu", "search-sessions"));
-	assert!(shows(&mut cx, window, reg("dialog:search")), "Menu -> Search sessions did not open Search sessions");
-	// Type "bayes" to match the lesson in Probability.
-	cx.update_window(window, |_, window, cx| window.input("bayes", cx)).unwrap();
-	settle(&mut cx, window);
-	headless::picture(&mut cx, window, "popups-search-1500");
-	assert!(shows(&mut cx, window, ctl("search", "lesson-chat_bayes")), "matching lesson not shown");
-	assert!(!shows(&mut cx, window, ctl("search", "lesson-chat_loose")), "non-matching lesson still shown");
-	// Esc closes and restores focus.
-	press(&mut cx, window, "escape");
-	settle(&mut cx, window);
-	assert!(!shows(&mut cx, window, reg("dialog:search")), "Esc did not close Search sessions");
-	assert_eq!(focused_handle(&mut cx, window), before, "Esc did not restore focus after Search sessions");
-	// Open via shortcut, search for a saved chat and press Enter to open it.
-	press(&mut cx, window, "secondary-shift-f");
-	settle(&mut cx, window);
-	cx.update_window(window, |_, window, cx| window.input("syllabus", cx)).unwrap();
-	settle(&mut cx, window);
-	assert!(shows(&mut cx, window, ctl("search", "lesson-talk_syllabus")), "matching session not shown");
-	press(&mut cx, window, "enter");
-	settle(&mut cx, window);
-	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson("talk_syllabus".into()), "Enter on a saved chat did not open it");
-	// Open via shortcut, navigate with Down and press Enter to open the second lesson.
-	press(&mut cx, window, "secondary-shift-f");
-	settle(&mut cx, window);
-	press(&mut cx, window, "down");
-	press(&mut cx, window, "enter");
-	settle(&mut cx, window);
-	assert!(!shows(&mut cx, window, reg("dialog:search")), "Enter did not close Search sessions");
-	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson("chat_bayes".into()), "Down + Enter did not open the second lesson");
-}
-
-/// A chat of a closed space is on no rail, but Search sessions still finds it under its space's
-/// name, and opening it shows the chat.
-#[test]
-fn search_sessions_finds_a_chat_of_a_closed_space_and_opens_it() {
-	let (mut cx, window, frame) = open(
-		1500.,
-		|_| {
-			let mut snap = views::with_data(clock::now_ms());
-			if let Read::Ready(spaces) = &mut snap.spaces {
-				spaces.push(Space { id: "spc_hist".into(), name: "World history".into(), color_index: 4, tint: None, closed: true, found: Vec::new(), file_count: 0, linked_folder: None });
-			}
-			if let Read::Ready(lessons) = &mut snap.lessons {
-				lessons.push(LessonSummary { id: "chat_rome".into(), title: "Why Rome fell".into(), space_id: Some("spc_hist".into()), updated_at: "2026-12-01T12:00:00Z".into() });
-			}
-			snap
-		},
-		Place::Home,
-	);
-	settle(&mut cx, window);
-	assert!(!shows(&mut cx, window, ctl("home", "chat-chat_rome")), "a chat of a closed space must not be listed on Home");
-	press(&mut cx, window, "secondary-shift-f");
-	settle(&mut cx, window);
-	cx.update_window(window, |_, window, cx| window.input("rome", cx)).unwrap();
-	settle(&mut cx, window);
-	assert!(shows(&mut cx, window, ctl("search", "lesson-chat_rome")), "Search sessions did not find the chat of a closed space");
-	press(&mut cx, window, "enter");
-	settle(&mut cx, window);
-	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson("chat_rome".into()), "Enter did not open the chat of a closed space");
-	assert!(!shows(&mut cx, window, ctl("page", "go-home")), "the chat of a closed space opened as a page that is gone");
-	assert!(shows(&mut cx, window, ctl("lesson", "send")), "the chat of a closed space did not draw its foot");
-	headless::picture(&mut cx, window, "popups-closed-space-chat-1500");
-}
-
-#[test]
 pub(super) fn all_popups_pass_layout_at_the_four_widths() {
 	for (width, _) in WIDTHS {
 		// 1. App menu at 4 widths.
@@ -465,8 +393,8 @@ pub(super) fn all_popups_pass_layout_at_the_four_widths() {
 			size(px(width), px(HEIGHT)),
 			|_| {
 				let mut snap = views::with_data(clock::now_ms());
-				if let crate::records::Read::Ready(spaces) = &mut snap.spaces {
-					spaces.push(crate::records::spaces::Space { id: "spc_closed".into(), name: "World history".into(), color_index: 4, tint: None, closed: true, found: Vec::new(), file_count: 0, linked_folder: None });
+				if let Read::Ready(spaces) = &mut snap.spaces {
+					spaces.push(Space { id: "spc_closed".into(), name: "World history".into(), color_index: 4, tint: None, closed: true, found: Vec::new(), file_count: 0, linked_folder: None });
 				}
 				snap
 			},
@@ -519,12 +447,12 @@ pub(super) fn all_popups_pass_layout_at_the_four_widths() {
 		settle(&mut cx, window);
 		check_overlay(&mut cx, window, "reg:notices", &format!("notice at {width}"));
 
-		// 5. Search lessons at 4 widths.
+		// 5. Search chats at 4 widths.
 		let (mut cx, window, _frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Home);
 		settle(&mut cx, window);
 		press(&mut cx, window, "secondary-shift-f");
 		settle(&mut cx, window);
-		check_overlay(&mut cx, window, "reg:dialog:search", &format!("Search lessons at {width}"));
+		check_overlay(&mut cx, window, "reg:sheet:search", &format!("Search chats at {width}"));
 	}
 }
 

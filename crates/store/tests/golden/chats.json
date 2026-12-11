@@ -838,164 +838,6 @@
 				},
 				{
 					"step": {
-						"op": "extractionUsage",
-						"id": "chat_a",
-						"entry": {
-							"startedAt": "s1",
-							"cost": 1
-						}
-					},
-					"ok": null,
-					"files": {
-						"chat_a.json": "{\n\t\"id\": \"chat_a\",\n\t\"title\": \"Untitled lesson\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"version\": 3,\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t1\",\n\t\t\t\"tokens\": 5\n\t\t},\n\t\t{\n\t\t\t\"id\": \"t2\"\n\t\t}\n\t],\n\t\"extractions\": [\n\t\t{\n\t\t\t\"startedAt\": \"s1\",\n\t\t\t\"cost\": 1\n\t\t}\n\t]\n}",
-						"chat_b.json": "{\n\t\"id\": \"chat_b\",\n\t\"title\": \"Lesson chat_b\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-03-01T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"u1\",\n\t\t\t\"role\": \"user\",\n\t\t\t\"content\": \"hi\",\n\t\t\t\"timestamp\": 3\n\t\t}\n\t],\n\t\"kind\": \"study\",\n\t\"version\": 1\n}",
-						"chat_broken.json": "{ not json",
-						"chat_c.json": "{\n\t\"id\": \"chat_c\",\n\t\"title\": \"Lesson chat_c\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-01-15T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"a1\",\n\t\t\t\"role\": \"assistant\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"toolCall\",\n\t\t\t\t\t\"id\": \"p1\",\n\t\t\t\t\t\"name\": \"problem\",\n\t\t\t\t\t\"arguments\": {\n\t\t\t\t\t\t\"statement\": \"s\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"stopReason\": \"toolUse\",\n\t\t\t\"timestamp\": 1\n\t\t},\n\t\t{\n\t\t\t\"id\": \"r1\",\n\t\t\t\"role\": \"toolResult\",\n\t\t\t\"toolCallId\": \"p1\",\n\t\t\t\"toolName\": \"problem\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"text\",\n\t\t\t\t\t\"text\": \"ok\"\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"details\": {},\n\t\t\t\"isError\": false,\n\t\t\t\"timestamp\": 2\n\t\t}\n\t],\n\t\"kind\": \"practice\",\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t0\"\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": []\n\t}\n}",
-						"chat_d.json": "{\n\t\"id\": \"chat_d\",\n\t\"title\": \"Lesson chat_d\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-03-01T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"a1\",\n\t\t\t\"role\": \"assistant\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"toolCall\",\n\t\t\t\t\t\"id\": \"d1\",\n\t\t\t\t\t\"name\": \"probe_done\",\n\t\t\t\t\t\"arguments\": {}\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"stopReason\": \"toolUse\",\n\t\t\t\"timestamp\": 1\n\t\t},\n\t\t{\n\t\t\t\"id\": \"r1\",\n\t\t\t\"role\": \"toolResult\",\n\t\t\t\"toolCallId\": \"d1\",\n\t\t\t\"toolName\": \"probe_done\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"text\",\n\t\t\t\t\t\"text\": \"ok\"\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"details\": {},\n\t\t\t\"isError\": false,\n\t\t\t\"timestamp\": 2\n\t\t},\n\t\t{\n\t\t\t\"id\": \"a2\",\n\t\t\t\"role\": \"assistant\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"toolCall\",\n\t\t\t\t\t\"id\": \"q1\",\n\t\t\t\t\t\"name\": \"quiz\",\n\t\t\t\t\t\"arguments\": {\n\t\t\t\t\t\t\"nodeId\": \"n1\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"stopReason\": \"toolUse\",\n\t\t\t\"timestamp\": 1\n\t\t}\n\t]\n}",
-						"chat_dir": null,
-						"chat_future.json": "{\n\t\"id\": \"chat_future\",\n\t\"title\": \"Lesson chat_future\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-05-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"version\": 4\n}",
-						"chat_noshape.json": "{\"id\":\"chat_noshape\",\"messages\":[]}",
-						"chat_talk.json": "{\n\t\"id\": \"chat_talk\",\n\t\"title\": \"Lesson chat_talk\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-04-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"kind\": \"talk\"\n}",
-						"odd name.json": "{\"id\":\"odd name\",\"title\":\"Lesson odd name\",\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-06-01T00:00:00.000Z\",\"messages\":[]}"
-					},
-					"list": [
-						{
-							"id": "chat_b",
-							"title": "Lesson chat_b",
-							"createdAt": "2026-01-01T00:00:00.000Z",
-							"updatedAt": "2026-03-01T00:00:00.000Z",
-							"kind": "study",
-							"version": 1,
-							"messageCount": 1,
-							"phase": "teach",
-							"pendingQuestion": false,
-							"pendingProblem": false,
-							"answered": false,
-							"hasPlan": false
-						},
-						{
-							"id": "chat_d",
-							"title": "Lesson chat_d",
-							"createdAt": "2026-01-01T00:00:00.000Z",
-							"updatedAt": "2026-03-01T00:00:00.000Z",
-							"kind": "teach",
-							"messageCount": 3,
-							"phase": "teach",
-							"pendingQuestion": true,
-							"pendingProblem": false,
-							"answered": true,
-							"hasPlan": false
-						},
-						{
-							"id": "chat_a",
-							"title": "Untitled lesson",
-							"createdAt": "2026-01-01T00:00:00.000Z",
-							"updatedAt": "2026-02-01T00:00:00.000Z",
-							"version": 3,
-							"kind": "teach",
-							"messageCount": 0,
-							"phase": "probe",
-							"pendingQuestion": false,
-							"pendingProblem": false,
-							"answered": false,
-							"hasPlan": false
-						},
-						{
-							"id": "chat_c",
-							"title": "Lesson chat_c",
-							"createdAt": "2026-01-01T00:00:00.000Z",
-							"updatedAt": "2026-01-15T00:00:00.000Z",
-							"kind": "practice",
-							"messageCount": 2,
-							"phase": "probe",
-							"pendingQuestion": false,
-							"pendingProblem": true,
-							"answered": false,
-							"hasPlan": false
-						}
-					]
-				},
-				{
-					"step": {
-						"op": "extractionUsage",
-						"id": "chat_a",
-						"entry": {
-							"startedAt": "s1",
-							"cost": 2
-						}
-					},
-					"ok": null,
-					"files": {
-						"chat_a.json": "{\n\t\"id\": \"chat_a\",\n\t\"title\": \"Untitled lesson\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"version\": 3,\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t1\",\n\t\t\t\"tokens\": 5\n\t\t},\n\t\t{\n\t\t\t\"id\": \"t2\"\n\t\t}\n\t],\n\t\"extractions\": [\n\t\t{\n\t\t\t\"startedAt\": \"s1\",\n\t\t\t\"cost\": 1\n\t\t}\n\t]\n}",
-						"chat_b.json": "{\n\t\"id\": \"chat_b\",\n\t\"title\": \"Lesson chat_b\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-03-01T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"u1\",\n\t\t\t\"role\": \"user\",\n\t\t\t\"content\": \"hi\",\n\t\t\t\"timestamp\": 3\n\t\t}\n\t],\n\t\"kind\": \"study\",\n\t\"version\": 1\n}",
-						"chat_broken.json": "{ not json",
-						"chat_c.json": "{\n\t\"id\": \"chat_c\",\n\t\"title\": \"Lesson chat_c\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-01-15T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"a1\",\n\t\t\t\"role\": \"assistant\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"toolCall\",\n\t\t\t\t\t\"id\": \"p1\",\n\t\t\t\t\t\"name\": \"problem\",\n\t\t\t\t\t\"arguments\": {\n\t\t\t\t\t\t\"statement\": \"s\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"stopReason\": \"toolUse\",\n\t\t\t\"timestamp\": 1\n\t\t},\n\t\t{\n\t\t\t\"id\": \"r1\",\n\t\t\t\"role\": \"toolResult\",\n\t\t\t\"toolCallId\": \"p1\",\n\t\t\t\"toolName\": \"problem\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"text\",\n\t\t\t\t\t\"text\": \"ok\"\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"details\": {},\n\t\t\t\"isError\": false,\n\t\t\t\"timestamp\": 2\n\t\t}\n\t],\n\t\"kind\": \"practice\",\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t0\"\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": []\n\t}\n}",
-						"chat_d.json": "{\n\t\"id\": \"chat_d\",\n\t\"title\": \"Lesson chat_d\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-03-01T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"a1\",\n\t\t\t\"role\": \"assistant\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"toolCall\",\n\t\t\t\t\t\"id\": \"d1\",\n\t\t\t\t\t\"name\": \"probe_done\",\n\t\t\t\t\t\"arguments\": {}\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"stopReason\": \"toolUse\",\n\t\t\t\"timestamp\": 1\n\t\t},\n\t\t{\n\t\t\t\"id\": \"r1\",\n\t\t\t\"role\": \"toolResult\",\n\t\t\t\"toolCallId\": \"d1\",\n\t\t\t\"toolName\": \"probe_done\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"text\",\n\t\t\t\t\t\"text\": \"ok\"\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"details\": {},\n\t\t\t\"isError\": false,\n\t\t\t\"timestamp\": 2\n\t\t},\n\t\t{\n\t\t\t\"id\": \"a2\",\n\t\t\t\"role\": \"assistant\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"toolCall\",\n\t\t\t\t\t\"id\": \"q1\",\n\t\t\t\t\t\"name\": \"quiz\",\n\t\t\t\t\t\"arguments\": {\n\t\t\t\t\t\t\"nodeId\": \"n1\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"stopReason\": \"toolUse\",\n\t\t\t\"timestamp\": 1\n\t\t}\n\t]\n}",
-						"chat_dir": null,
-						"chat_future.json": "{\n\t\"id\": \"chat_future\",\n\t\"title\": \"Lesson chat_future\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-05-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"version\": 4\n}",
-						"chat_noshape.json": "{\"id\":\"chat_noshape\",\"messages\":[]}",
-						"chat_talk.json": "{\n\t\"id\": \"chat_talk\",\n\t\"title\": \"Lesson chat_talk\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-04-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"kind\": \"talk\"\n}",
-						"odd name.json": "{\"id\":\"odd name\",\"title\":\"Lesson odd name\",\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-06-01T00:00:00.000Z\",\"messages\":[]}"
-					},
-					"list": [
-						{
-							"id": "chat_b",
-							"title": "Lesson chat_b",
-							"createdAt": "2026-01-01T00:00:00.000Z",
-							"updatedAt": "2026-03-01T00:00:00.000Z",
-							"kind": "study",
-							"version": 1,
-							"messageCount": 1,
-							"phase": "teach",
-							"pendingQuestion": false,
-							"pendingProblem": false,
-							"answered": false,
-							"hasPlan": false
-						},
-						{
-							"id": "chat_d",
-							"title": "Lesson chat_d",
-							"createdAt": "2026-01-01T00:00:00.000Z",
-							"updatedAt": "2026-03-01T00:00:00.000Z",
-							"kind": "teach",
-							"messageCount": 3,
-							"phase": "teach",
-							"pendingQuestion": true,
-							"pendingProblem": false,
-							"answered": true,
-							"hasPlan": false
-						},
-						{
-							"id": "chat_a",
-							"title": "Untitled lesson",
-							"createdAt": "2026-01-01T00:00:00.000Z",
-							"updatedAt": "2026-02-01T00:00:00.000Z",
-							"version": 3,
-							"kind": "teach",
-							"messageCount": 0,
-							"phase": "probe",
-							"pendingQuestion": false,
-							"pendingProblem": false,
-							"answered": false,
-							"hasPlan": false
-						},
-						{
-							"id": "chat_c",
-							"title": "Lesson chat_c",
-							"createdAt": "2026-01-01T00:00:00.000Z",
-							"updatedAt": "2026-01-15T00:00:00.000Z",
-							"kind": "practice",
-							"messageCount": 2,
-							"phase": "probe",
-							"pendingQuestion": false,
-							"pendingProblem": true,
-							"answered": false,
-							"hasPlan": false
-						}
-					]
-				},
-				{
-					"step": {
 						"op": "tree",
 						"id": "chat_a",
 						"tree": {
@@ -1008,7 +850,7 @@
 					},
 					"ok": null,
 					"files": {
-						"chat_a.json": "{\n\t\"id\": \"chat_a\",\n\t\"title\": \"Untitled lesson\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"version\": 3,\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t1\",\n\t\t\t\"tokens\": 5\n\t\t},\n\t\t{\n\t\t\t\"id\": \"t2\"\n\t\t}\n\t],\n\t\"extractions\": [\n\t\t{\n\t\t\t\"startedAt\": \"s1\",\n\t\t\t\"cost\": 1\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": [\n\t\t\t{\n\t\t\t\t\"id\": \"n\"\n\t\t\t}\n\t\t]\n\t}\n}",
+						"chat_a.json": "{\n\t\"id\": \"chat_a\",\n\t\"title\": \"Untitled lesson\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"version\": 3,\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t1\",\n\t\t\t\"tokens\": 5\n\t\t},\n\t\t{\n\t\t\t\"id\": \"t2\"\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": [\n\t\t\t{\n\t\t\t\t\"id\": \"n\"\n\t\t\t}\n\t\t]\n\t}\n}",
 						"chat_b.json": "{\n\t\"id\": \"chat_b\",\n\t\"title\": \"Lesson chat_b\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-03-01T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"u1\",\n\t\t\t\"role\": \"user\",\n\t\t\t\"content\": \"hi\",\n\t\t\t\"timestamp\": 3\n\t\t}\n\t],\n\t\"kind\": \"study\",\n\t\"version\": 1\n}",
 						"chat_broken.json": "{ not json",
 						"chat_c.json": "{\n\t\"id\": \"chat_c\",\n\t\"title\": \"Lesson chat_c\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-01-15T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"a1\",\n\t\t\t\"role\": \"assistant\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"toolCall\",\n\t\t\t\t\t\"id\": \"p1\",\n\t\t\t\t\t\"name\": \"problem\",\n\t\t\t\t\t\"arguments\": {\n\t\t\t\t\t\t\"statement\": \"s\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"stopReason\": \"toolUse\",\n\t\t\t\"timestamp\": 1\n\t\t},\n\t\t{\n\t\t\t\"id\": \"r1\",\n\t\t\t\"role\": \"toolResult\",\n\t\t\t\"toolCallId\": \"p1\",\n\t\t\t\"toolName\": \"problem\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"text\",\n\t\t\t\t\t\"text\": \"ok\"\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"details\": {},\n\t\t\t\"isError\": false,\n\t\t\t\"timestamp\": 2\n\t\t}\n\t],\n\t\"kind\": \"practice\",\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t0\"\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": []\n\t}\n}",
@@ -1099,7 +941,7 @@
 						"version": 1
 					},
 					"files": {
-						"chat_a.json": "{\n\t\"id\": \"chat_a\",\n\t\"title\": \"Untitled lesson\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"version\": 3,\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t1\",\n\t\t\t\"tokens\": 5\n\t\t},\n\t\t{\n\t\t\t\"id\": \"t2\"\n\t\t}\n\t],\n\t\"extractions\": [\n\t\t{\n\t\t\t\"startedAt\": \"s1\",\n\t\t\t\"cost\": 1\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": [\n\t\t\t{\n\t\t\t\t\"id\": \"n\"\n\t\t\t}\n\t\t]\n\t}\n}",
+						"chat_a.json": "{\n\t\"id\": \"chat_a\",\n\t\"title\": \"Untitled lesson\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"version\": 3,\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t1\",\n\t\t\t\"tokens\": 5\n\t\t},\n\t\t{\n\t\t\t\"id\": \"t2\"\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": [\n\t\t\t{\n\t\t\t\t\"id\": \"n\"\n\t\t\t}\n\t\t]\n\t}\n}",
 						"chat_b.json": "{\n\t\"id\": \"chat_b\",\n\t\"title\": \"Study notes\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-03-01T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"u1\",\n\t\t\t\"role\": \"user\",\n\t\t\t\"content\": \"hi\",\n\t\t\t\"timestamp\": 3\n\t\t}\n\t],\n\t\"kind\": \"study\",\n\t\"version\": 3\n}",
 						"chat_broken.json": "{ not json",
 						"chat_c.json": "{\n\t\"id\": \"chat_c\",\n\t\"title\": \"Lesson chat_c\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-01-15T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"a1\",\n\t\t\t\"role\": \"assistant\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"toolCall\",\n\t\t\t\t\t\"id\": \"p1\",\n\t\t\t\t\t\"name\": \"problem\",\n\t\t\t\t\t\"arguments\": {\n\t\t\t\t\t\t\"statement\": \"s\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"stopReason\": \"toolUse\",\n\t\t\t\"timestamp\": 1\n\t\t},\n\t\t{\n\t\t\t\"id\": \"r1\",\n\t\t\t\"role\": \"toolResult\",\n\t\t\t\"toolCallId\": \"p1\",\n\t\t\t\"toolName\": \"problem\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"text\",\n\t\t\t\t\t\"text\": \"ok\"\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"details\": {},\n\t\t\t\"isError\": false,\n\t\t\t\"timestamp\": 2\n\t\t}\n\t],\n\t\"kind\": \"practice\",\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t0\"\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": []\n\t}\n}",
@@ -1177,7 +1019,7 @@
 					},
 					"ok": null,
 					"files": {
-						"chat_a.json": "{\n\t\"id\": \"chat_a\",\n\t\"title\": \"Untitled lesson\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"version\": 3,\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t1\",\n\t\t\t\"tokens\": 5\n\t\t},\n\t\t{\n\t\t\t\"id\": \"t2\"\n\t\t}\n\t],\n\t\"extractions\": [\n\t\t{\n\t\t\t\"startedAt\": \"s1\",\n\t\t\t\"cost\": 1\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": [\n\t\t\t{\n\t\t\t\t\"id\": \"n\"\n\t\t\t}\n\t\t]\n\t}\n}",
+						"chat_a.json": "{\n\t\"id\": \"chat_a\",\n\t\"title\": \"Untitled lesson\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"version\": 3,\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t1\",\n\t\t\t\"tokens\": 5\n\t\t},\n\t\t{\n\t\t\t\"id\": \"t2\"\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": [\n\t\t\t{\n\t\t\t\t\"id\": \"n\"\n\t\t\t}\n\t\t]\n\t}\n}",
 						"chat_b.json": "{\n\t\"id\": \"chat_b\",\n\t\"title\": \"Study notes\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-03-01T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"u1\",\n\t\t\t\"role\": \"user\",\n\t\t\t\"content\": \"hi\",\n\t\t\t\"timestamp\": 3\n\t\t}\n\t],\n\t\"kind\": \"study\",\n\t\"version\": 3\n}",
 						"chat_broken.json": "{ not json",
 						"chat_c.json": "{\n\t\"id\": \"chat_c\",\n\t\"title\": \"Lesson chat_c\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-01-15T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"a1\",\n\t\t\t\"role\": \"assistant\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"toolCall\",\n\t\t\t\t\t\"id\": \"p1\",\n\t\t\t\t\t\"name\": \"problem\",\n\t\t\t\t\t\"arguments\": {\n\t\t\t\t\t\t\"statement\": \"s\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"stopReason\": \"toolUse\",\n\t\t\t\"timestamp\": 1\n\t\t},\n\t\t{\n\t\t\t\"id\": \"r1\",\n\t\t\t\"role\": \"toolResult\",\n\t\t\t\"toolCallId\": \"p1\",\n\t\t\t\"toolName\": \"problem\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"text\",\n\t\t\t\t\t\"text\": \"ok\"\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"details\": {},\n\t\t\t\"isError\": false,\n\t\t\t\"timestamp\": 2\n\t\t}\n\t],\n\t\"kind\": \"practice\",\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t0\"\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": []\n\t},\n\t\"version\": 3\n}",
@@ -1254,7 +1096,7 @@
 					},
 					"error": "The Talk chat is kept as it was and can't be changed",
 					"files": {
-						"chat_a.json": "{\n\t\"id\": \"chat_a\",\n\t\"title\": \"Untitled lesson\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"version\": 3,\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t1\",\n\t\t\t\"tokens\": 5\n\t\t},\n\t\t{\n\t\t\t\"id\": \"t2\"\n\t\t}\n\t],\n\t\"extractions\": [\n\t\t{\n\t\t\t\"startedAt\": \"s1\",\n\t\t\t\"cost\": 1\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": [\n\t\t\t{\n\t\t\t\t\"id\": \"n\"\n\t\t\t}\n\t\t]\n\t}\n}",
+						"chat_a.json": "{\n\t\"id\": \"chat_a\",\n\t\"title\": \"Untitled lesson\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"version\": 3,\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t1\",\n\t\t\t\"tokens\": 5\n\t\t},\n\t\t{\n\t\t\t\"id\": \"t2\"\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": [\n\t\t\t{\n\t\t\t\t\"id\": \"n\"\n\t\t\t}\n\t\t]\n\t}\n}",
 						"chat_b.json": "{\n\t\"id\": \"chat_b\",\n\t\"title\": \"Study notes\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-03-01T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"u1\",\n\t\t\t\"role\": \"user\",\n\t\t\t\"content\": \"hi\",\n\t\t\t\"timestamp\": 3\n\t\t}\n\t],\n\t\"kind\": \"study\",\n\t\"version\": 3\n}",
 						"chat_broken.json": "{ not json",
 						"chat_c.json": "{\n\t\"id\": \"chat_c\",\n\t\"title\": \"Lesson chat_c\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-01-15T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"a1\",\n\t\t\t\"role\": \"assistant\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"toolCall\",\n\t\t\t\t\t\"id\": \"p1\",\n\t\t\t\t\t\"name\": \"problem\",\n\t\t\t\t\t\"arguments\": {\n\t\t\t\t\t\t\"statement\": \"s\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"stopReason\": \"toolUse\",\n\t\t\t\"timestamp\": 1\n\t\t},\n\t\t{\n\t\t\t\"id\": \"r1\",\n\t\t\t\"role\": \"toolResult\",\n\t\t\t\"toolCallId\": \"p1\",\n\t\t\t\"toolName\": \"problem\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"text\",\n\t\t\t\t\t\"text\": \"ok\"\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"details\": {},\n\t\t\t\"isError\": false,\n\t\t\t\"timestamp\": 2\n\t\t}\n\t],\n\t\"kind\": \"practice\",\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t0\"\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": []\n\t},\n\t\"version\": 3\n}",
@@ -1331,7 +1173,7 @@
 					},
 					"error": "Chat not found: chat_future",
 					"files": {
-						"chat_a.json": "{\n\t\"id\": \"chat_a\",\n\t\"title\": \"Untitled lesson\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"version\": 3,\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t1\",\n\t\t\t\"tokens\": 5\n\t\t},\n\t\t{\n\t\t\t\"id\": \"t2\"\n\t\t}\n\t],\n\t\"extractions\": [\n\t\t{\n\t\t\t\"startedAt\": \"s1\",\n\t\t\t\"cost\": 1\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": [\n\t\t\t{\n\t\t\t\t\"id\": \"n\"\n\t\t\t}\n\t\t]\n\t}\n}",
+						"chat_a.json": "{\n\t\"id\": \"chat_a\",\n\t\"title\": \"Untitled lesson\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"version\": 3,\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t1\",\n\t\t\t\"tokens\": 5\n\t\t},\n\t\t{\n\t\t\t\"id\": \"t2\"\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": [\n\t\t\t{\n\t\t\t\t\"id\": \"n\"\n\t\t\t}\n\t\t]\n\t}\n}",
 						"chat_b.json": "{\n\t\"id\": \"chat_b\",\n\t\"title\": \"Study notes\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-03-01T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"u1\",\n\t\t\t\"role\": \"user\",\n\t\t\t\"content\": \"hi\",\n\t\t\t\"timestamp\": 3\n\t\t}\n\t],\n\t\"kind\": \"study\",\n\t\"version\": 3\n}",
 						"chat_broken.json": "{ not json",
 						"chat_c.json": "{\n\t\"id\": \"chat_c\",\n\t\"title\": \"Lesson chat_c\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-01-15T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"a1\",\n\t\t\t\"role\": \"assistant\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"toolCall\",\n\t\t\t\t\t\"id\": \"p1\",\n\t\t\t\t\t\"name\": \"problem\",\n\t\t\t\t\t\"arguments\": {\n\t\t\t\t\t\t\"statement\": \"s\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"stopReason\": \"toolUse\",\n\t\t\t\"timestamp\": 1\n\t\t},\n\t\t{\n\t\t\t\"id\": \"r1\",\n\t\t\t\"role\": \"toolResult\",\n\t\t\t\"toolCallId\": \"p1\",\n\t\t\t\"toolName\": \"problem\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"text\",\n\t\t\t\t\t\"text\": \"ok\"\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"details\": {},\n\t\t\t\"isError\": false,\n\t\t\t\"timestamp\": 2\n\t\t}\n\t],\n\t\"kind\": \"practice\",\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t0\"\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": []\n\t},\n\t\"version\": 3\n}",
@@ -1408,7 +1250,7 @@
 					},
 					"error": "Chat not found: chat_broken",
 					"files": {
-						"chat_a.json": "{\n\t\"id\": \"chat_a\",\n\t\"title\": \"Untitled lesson\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"version\": 3,\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t1\",\n\t\t\t\"tokens\": 5\n\t\t},\n\t\t{\n\t\t\t\"id\": \"t2\"\n\t\t}\n\t],\n\t\"extractions\": [\n\t\t{\n\t\t\t\"startedAt\": \"s1\",\n\t\t\t\"cost\": 1\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": [\n\t\t\t{\n\t\t\t\t\"id\": \"n\"\n\t\t\t}\n\t\t]\n\t}\n}",
+						"chat_a.json": "{\n\t\"id\": \"chat_a\",\n\t\"title\": \"Untitled lesson\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"version\": 3,\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t1\",\n\t\t\t\"tokens\": 5\n\t\t},\n\t\t{\n\t\t\t\"id\": \"t2\"\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": [\n\t\t\t{\n\t\t\t\t\"id\": \"n\"\n\t\t\t}\n\t\t]\n\t}\n}",
 						"chat_b.json": "{\n\t\"id\": \"chat_b\",\n\t\"title\": \"Study notes\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-03-01T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"u1\",\n\t\t\t\"role\": \"user\",\n\t\t\t\"content\": \"hi\",\n\t\t\t\"timestamp\": 3\n\t\t}\n\t],\n\t\"kind\": \"study\",\n\t\"version\": 3\n}",
 						"chat_broken.json": "{ not json",
 						"chat_c.json": "{\n\t\"id\": \"chat_c\",\n\t\"title\": \"Lesson chat_c\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-01-15T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"a1\",\n\t\t\t\"role\": \"assistant\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"toolCall\",\n\t\t\t\t\t\"id\": \"p1\",\n\t\t\t\t\t\"name\": \"problem\",\n\t\t\t\t\t\"arguments\": {\n\t\t\t\t\t\t\"statement\": \"s\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"stopReason\": \"toolUse\",\n\t\t\t\"timestamp\": 1\n\t\t},\n\t\t{\n\t\t\t\"id\": \"r1\",\n\t\t\t\"role\": \"toolResult\",\n\t\t\t\"toolCallId\": \"p1\",\n\t\t\t\"toolName\": \"problem\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"text\",\n\t\t\t\t\t\"text\": \"ok\"\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"details\": {},\n\t\t\t\"isError\": false,\n\t\t\t\"timestamp\": 2\n\t\t}\n\t],\n\t\"kind\": \"practice\",\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t0\"\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": []\n\t},\n\t\"version\": 3\n}",
@@ -1485,7 +1327,7 @@
 					},
 					"error": "Chat not found: ../escape",
 					"files": {
-						"chat_a.json": "{\n\t\"id\": \"chat_a\",\n\t\"title\": \"Untitled lesson\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"version\": 3,\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t1\",\n\t\t\t\"tokens\": 5\n\t\t},\n\t\t{\n\t\t\t\"id\": \"t2\"\n\t\t}\n\t],\n\t\"extractions\": [\n\t\t{\n\t\t\t\"startedAt\": \"s1\",\n\t\t\t\"cost\": 1\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": [\n\t\t\t{\n\t\t\t\t\"id\": \"n\"\n\t\t\t}\n\t\t]\n\t}\n}",
+						"chat_a.json": "{\n\t\"id\": \"chat_a\",\n\t\"title\": \"Untitled lesson\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"version\": 3,\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t1\",\n\t\t\t\"tokens\": 5\n\t\t},\n\t\t{\n\t\t\t\"id\": \"t2\"\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": [\n\t\t\t{\n\t\t\t\t\"id\": \"n\"\n\t\t\t}\n\t\t]\n\t}\n}",
 						"chat_b.json": "{\n\t\"id\": \"chat_b\",\n\t\"title\": \"Study notes\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-03-01T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"u1\",\n\t\t\t\"role\": \"user\",\n\t\t\t\"content\": \"hi\",\n\t\t\t\"timestamp\": 3\n\t\t}\n\t],\n\t\"kind\": \"study\",\n\t\"version\": 3\n}",
 						"chat_broken.json": "{ not json",
 						"chat_c.json": "{\n\t\"id\": \"chat_c\",\n\t\"title\": \"Lesson chat_c\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-01-15T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"a1\",\n\t\t\t\"role\": \"assistant\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"toolCall\",\n\t\t\t\t\t\"id\": \"p1\",\n\t\t\t\t\t\"name\": \"problem\",\n\t\t\t\t\t\"arguments\": {\n\t\t\t\t\t\t\"statement\": \"s\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"stopReason\": \"toolUse\",\n\t\t\t\"timestamp\": 1\n\t\t},\n\t\t{\n\t\t\t\"id\": \"r1\",\n\t\t\t\"role\": \"toolResult\",\n\t\t\t\"toolCallId\": \"p1\",\n\t\t\t\"toolName\": \"problem\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"text\",\n\t\t\t\t\t\"text\": \"ok\"\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"details\": {},\n\t\t\t\"isError\": false,\n\t\t\t\"timestamp\": 2\n\t\t}\n\t],\n\t\"kind\": \"practice\",\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t0\"\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": []\n\t},\n\t\"version\": 3\n}",
@@ -1562,7 +1404,7 @@
 					},
 					"error": "Chat not found: missing",
 					"files": {
-						"chat_a.json": "{\n\t\"id\": \"chat_a\",\n\t\"title\": \"Untitled lesson\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"version\": 3,\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t1\",\n\t\t\t\"tokens\": 5\n\t\t},\n\t\t{\n\t\t\t\"id\": \"t2\"\n\t\t}\n\t],\n\t\"extractions\": [\n\t\t{\n\t\t\t\"startedAt\": \"s1\",\n\t\t\t\"cost\": 1\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": [\n\t\t\t{\n\t\t\t\t\"id\": \"n\"\n\t\t\t}\n\t\t]\n\t}\n}",
+						"chat_a.json": "{\n\t\"id\": \"chat_a\",\n\t\"title\": \"Untitled lesson\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"version\": 3,\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t1\",\n\t\t\t\"tokens\": 5\n\t\t},\n\t\t{\n\t\t\t\"id\": \"t2\"\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": [\n\t\t\t{\n\t\t\t\t\"id\": \"n\"\n\t\t\t}\n\t\t]\n\t}\n}",
 						"chat_b.json": "{\n\t\"id\": \"chat_b\",\n\t\"title\": \"Study notes\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-03-01T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"u1\",\n\t\t\t\"role\": \"user\",\n\t\t\t\"content\": \"hi\",\n\t\t\t\"timestamp\": 3\n\t\t}\n\t],\n\t\"kind\": \"study\",\n\t\"version\": 3\n}",
 						"chat_broken.json": "{ not json",
 						"chat_c.json": "{\n\t\"id\": \"chat_c\",\n\t\"title\": \"Lesson chat_c\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-01-15T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"a1\",\n\t\t\t\"role\": \"assistant\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"toolCall\",\n\t\t\t\t\t\"id\": \"p1\",\n\t\t\t\t\t\"name\": \"problem\",\n\t\t\t\t\t\"arguments\": {\n\t\t\t\t\t\t\"statement\": \"s\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"stopReason\": \"toolUse\",\n\t\t\t\"timestamp\": 1\n\t\t},\n\t\t{\n\t\t\t\"id\": \"r1\",\n\t\t\t\"role\": \"toolResult\",\n\t\t\t\"toolCallId\": \"p1\",\n\t\t\t\"toolName\": \"problem\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"text\",\n\t\t\t\t\t\"text\": \"ok\"\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"details\": {},\n\t\t\t\"isError\": false,\n\t\t\t\"timestamp\": 2\n\t\t}\n\t],\n\t\"kind\": \"practice\",\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t0\"\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": []\n\t},\n\t\"version\": 3\n}",
@@ -1641,86 +1483,7 @@
 					},
 					"error": "Chat not found: missing",
 					"files": {
-						"chat_a.json": "{\n\t\"id\": \"chat_a\",\n\t\"title\": \"Untitled lesson\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"version\": 3,\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t1\",\n\t\t\t\"tokens\": 5\n\t\t},\n\t\t{\n\t\t\t\"id\": \"t2\"\n\t\t}\n\t],\n\t\"extractions\": [\n\t\t{\n\t\t\t\"startedAt\": \"s1\",\n\t\t\t\"cost\": 1\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": [\n\t\t\t{\n\t\t\t\t\"id\": \"n\"\n\t\t\t}\n\t\t]\n\t}\n}",
-						"chat_b.json": "{\n\t\"id\": \"chat_b\",\n\t\"title\": \"Study notes\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-03-01T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"u1\",\n\t\t\t\"role\": \"user\",\n\t\t\t\"content\": \"hi\",\n\t\t\t\"timestamp\": 3\n\t\t}\n\t],\n\t\"kind\": \"study\",\n\t\"version\": 3\n}",
-						"chat_broken.json": "{ not json",
-						"chat_c.json": "{\n\t\"id\": \"chat_c\",\n\t\"title\": \"Lesson chat_c\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-01-15T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"a1\",\n\t\t\t\"role\": \"assistant\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"toolCall\",\n\t\t\t\t\t\"id\": \"p1\",\n\t\t\t\t\t\"name\": \"problem\",\n\t\t\t\t\t\"arguments\": {\n\t\t\t\t\t\t\"statement\": \"s\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"stopReason\": \"toolUse\",\n\t\t\t\"timestamp\": 1\n\t\t},\n\t\t{\n\t\t\t\"id\": \"r1\",\n\t\t\t\"role\": \"toolResult\",\n\t\t\t\"toolCallId\": \"p1\",\n\t\t\t\"toolName\": \"problem\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"text\",\n\t\t\t\t\t\"text\": \"ok\"\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"details\": {},\n\t\t\t\"isError\": false,\n\t\t\t\"timestamp\": 2\n\t\t}\n\t],\n\t\"kind\": \"practice\",\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t0\"\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": []\n\t},\n\t\"version\": 3\n}",
-						"chat_d.json": "{\n\t\"id\": \"chat_d\",\n\t\"title\": \"Lesson chat_d\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-03-01T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"a1\",\n\t\t\t\"role\": \"assistant\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"toolCall\",\n\t\t\t\t\t\"id\": \"d1\",\n\t\t\t\t\t\"name\": \"probe_done\",\n\t\t\t\t\t\"arguments\": {}\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"stopReason\": \"toolUse\",\n\t\t\t\"timestamp\": 1\n\t\t},\n\t\t{\n\t\t\t\"id\": \"r1\",\n\t\t\t\"role\": \"toolResult\",\n\t\t\t\"toolCallId\": \"d1\",\n\t\t\t\"toolName\": \"probe_done\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"text\",\n\t\t\t\t\t\"text\": \"ok\"\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"details\": {},\n\t\t\t\"isError\": false,\n\t\t\t\"timestamp\": 2\n\t\t},\n\t\t{\n\t\t\t\"id\": \"a2\",\n\t\t\t\"role\": \"assistant\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"toolCall\",\n\t\t\t\t\t\"id\": \"q1\",\n\t\t\t\t\t\"name\": \"quiz\",\n\t\t\t\t\t\"arguments\": {\n\t\t\t\t\t\t\"nodeId\": \"n1\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"stopReason\": \"toolUse\",\n\t\t\t\"timestamp\": 1\n\t\t}\n\t]\n}",
-						"chat_dir": null,
-						"chat_future.json": "{\n\t\"id\": \"chat_future\",\n\t\"title\": \"Lesson chat_future\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-05-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"version\": 4\n}",
-						"chat_noshape.json": "{\"id\":\"chat_noshape\",\"messages\":[]}",
-						"chat_talk.json": "{\n\t\"id\": \"chat_talk\",\n\t\"title\": \"Lesson chat_talk\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-04-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"kind\": \"talk\"\n}",
-						"odd name.json": "{\"id\":\"odd name\",\"title\":\"Lesson odd name\",\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-06-01T00:00:00.000Z\",\"messages\":[]}"
-					},
-					"list": [
-						{
-							"id": "chat_b",
-							"title": "Study notes",
-							"createdAt": "2026-01-01T00:00:00.000Z",
-							"updatedAt": "2026-03-01T00:00:00.000Z",
-							"kind": "study",
-							"version": 3,
-							"messageCount": 1,
-							"phase": "teach",
-							"pendingQuestion": false,
-							"pendingProblem": false,
-							"answered": false,
-							"hasPlan": false
-						},
-						{
-							"id": "chat_d",
-							"title": "Lesson chat_d",
-							"createdAt": "2026-01-01T00:00:00.000Z",
-							"updatedAt": "2026-03-01T00:00:00.000Z",
-							"kind": "teach",
-							"messageCount": 3,
-							"phase": "teach",
-							"pendingQuestion": true,
-							"pendingProblem": false,
-							"answered": true,
-							"hasPlan": false
-						},
-						{
-							"id": "chat_a",
-							"title": "Untitled lesson",
-							"createdAt": "2026-01-01T00:00:00.000Z",
-							"updatedAt": "2026-02-01T00:00:00.000Z",
-							"version": 3,
-							"kind": "teach",
-							"messageCount": 0,
-							"phase": "probe",
-							"pendingQuestion": false,
-							"pendingProblem": false,
-							"answered": false,
-							"hasPlan": true
-						},
-						{
-							"id": "chat_c",
-							"title": "Lesson chat_c",
-							"createdAt": "2026-01-01T00:00:00.000Z",
-							"updatedAt": "2026-01-15T00:00:00.000Z",
-							"kind": "practice",
-							"version": 3,
-							"messageCount": 2,
-							"phase": "probe",
-							"pendingQuestion": false,
-							"pendingProblem": true,
-							"answered": false,
-							"hasPlan": false
-						}
-					]
-				},
-				{
-					"step": {
-						"op": "extractionUsage",
-						"id": "",
-						"entry": {
-							"startedAt": "s"
-						}
-					},
-					"error": "Chat not found: ",
-					"files": {
-						"chat_a.json": "{\n\t\"id\": \"chat_a\",\n\t\"title\": \"Untitled lesson\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"version\": 3,\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t1\",\n\t\t\t\"tokens\": 5\n\t\t},\n\t\t{\n\t\t\t\"id\": \"t2\"\n\t\t}\n\t],\n\t\"extractions\": [\n\t\t{\n\t\t\t\"startedAt\": \"s1\",\n\t\t\t\"cost\": 1\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": [\n\t\t\t{\n\t\t\t\t\"id\": \"n\"\n\t\t\t}\n\t\t]\n\t}\n}",
+						"chat_a.json": "{\n\t\"id\": \"chat_a\",\n\t\"title\": \"Untitled lesson\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"version\": 3,\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t1\",\n\t\t\t\"tokens\": 5\n\t\t},\n\t\t{\n\t\t\t\"id\": \"t2\"\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": [\n\t\t\t{\n\t\t\t\t\"id\": \"n\"\n\t\t\t}\n\t\t]\n\t}\n}",
 						"chat_b.json": "{\n\t\"id\": \"chat_b\",\n\t\"title\": \"Study notes\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-03-01T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"u1\",\n\t\t\t\"role\": \"user\",\n\t\t\t\"content\": \"hi\",\n\t\t\t\"timestamp\": 3\n\t\t}\n\t],\n\t\"kind\": \"study\",\n\t\"version\": 3\n}",
 						"chat_broken.json": "{ not json",
 						"chat_c.json": "{\n\t\"id\": \"chat_c\",\n\t\"title\": \"Lesson chat_c\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-01-15T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"a1\",\n\t\t\t\"role\": \"assistant\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"toolCall\",\n\t\t\t\t\t\"id\": \"p1\",\n\t\t\t\t\t\"name\": \"problem\",\n\t\t\t\t\t\"arguments\": {\n\t\t\t\t\t\t\"statement\": \"s\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"stopReason\": \"toolUse\",\n\t\t\t\"timestamp\": 1\n\t\t},\n\t\t{\n\t\t\t\"id\": \"r1\",\n\t\t\t\"role\": \"toolResult\",\n\t\t\t\"toolCallId\": \"p1\",\n\t\t\t\"toolName\": \"problem\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"text\",\n\t\t\t\t\t\"text\": \"ok\"\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"details\": {},\n\t\t\t\"isError\": false,\n\t\t\t\"timestamp\": 2\n\t\t}\n\t],\n\t\"kind\": \"practice\",\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t0\"\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": []\n\t},\n\t\"version\": 3\n}",
@@ -1797,7 +1560,7 @@
 					},
 					"error": "Chat not found: missing",
 					"files": {
-						"chat_a.json": "{\n\t\"id\": \"chat_a\",\n\t\"title\": \"Untitled lesson\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"version\": 3,\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t1\",\n\t\t\t\"tokens\": 5\n\t\t},\n\t\t{\n\t\t\t\"id\": \"t2\"\n\t\t}\n\t],\n\t\"extractions\": [\n\t\t{\n\t\t\t\"startedAt\": \"s1\",\n\t\t\t\"cost\": 1\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": [\n\t\t\t{\n\t\t\t\t\"id\": \"n\"\n\t\t\t}\n\t\t]\n\t}\n}",
+						"chat_a.json": "{\n\t\"id\": \"chat_a\",\n\t\"title\": \"Untitled lesson\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"version\": 3,\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t1\",\n\t\t\t\"tokens\": 5\n\t\t},\n\t\t{\n\t\t\t\"id\": \"t2\"\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": [\n\t\t\t{\n\t\t\t\t\"id\": \"n\"\n\t\t\t}\n\t\t]\n\t}\n}",
 						"chat_b.json": "{\n\t\"id\": \"chat_b\",\n\t\"title\": \"Study notes\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-03-01T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"u1\",\n\t\t\t\"role\": \"user\",\n\t\t\t\"content\": \"hi\",\n\t\t\t\"timestamp\": 3\n\t\t}\n\t],\n\t\"kind\": \"study\",\n\t\"version\": 3\n}",
 						"chat_broken.json": "{ not json",
 						"chat_c.json": "{\n\t\"id\": \"chat_c\",\n\t\"title\": \"Lesson chat_c\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-01-15T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"a1\",\n\t\t\t\"role\": \"assistant\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"toolCall\",\n\t\t\t\t\t\"id\": \"p1\",\n\t\t\t\t\t\"name\": \"problem\",\n\t\t\t\t\t\"arguments\": {\n\t\t\t\t\t\t\"statement\": \"s\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"stopReason\": \"toolUse\",\n\t\t\t\"timestamp\": 1\n\t\t},\n\t\t{\n\t\t\t\"id\": \"r1\",\n\t\t\t\"role\": \"toolResult\",\n\t\t\t\"toolCallId\": \"p1\",\n\t\t\t\"toolName\": \"problem\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"text\",\n\t\t\t\t\t\"text\": \"ok\"\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"details\": {},\n\t\t\t\"isError\": false,\n\t\t\t\"timestamp\": 2\n\t\t}\n\t],\n\t\"kind\": \"practice\",\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t0\"\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": []\n\t},\n\t\"version\": 3\n}",
@@ -1873,7 +1636,7 @@
 					},
 					"error": "Chat not found: missing",
 					"files": {
-						"chat_a.json": "{\n\t\"id\": \"chat_a\",\n\t\"title\": \"Untitled lesson\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"version\": 3,\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t1\",\n\t\t\t\"tokens\": 5\n\t\t},\n\t\t{\n\t\t\t\"id\": \"t2\"\n\t\t}\n\t],\n\t\"extractions\": [\n\t\t{\n\t\t\t\"startedAt\": \"s1\",\n\t\t\t\"cost\": 1\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": [\n\t\t\t{\n\t\t\t\t\"id\": \"n\"\n\t\t\t}\n\t\t]\n\t}\n}",
+						"chat_a.json": "{\n\t\"id\": \"chat_a\",\n\t\"title\": \"Untitled lesson\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"version\": 3,\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t1\",\n\t\t\t\"tokens\": 5\n\t\t},\n\t\t{\n\t\t\t\"id\": \"t2\"\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": [\n\t\t\t{\n\t\t\t\t\"id\": \"n\"\n\t\t\t}\n\t\t]\n\t}\n}",
 						"chat_b.json": "{\n\t\"id\": \"chat_b\",\n\t\"title\": \"Study notes\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-03-01T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"u1\",\n\t\t\t\"role\": \"user\",\n\t\t\t\"content\": \"hi\",\n\t\t\t\"timestamp\": 3\n\t\t}\n\t],\n\t\"kind\": \"study\",\n\t\"version\": 3\n}",
 						"chat_broken.json": "{ not json",
 						"chat_c.json": "{\n\t\"id\": \"chat_c\",\n\t\"title\": \"Lesson chat_c\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-01-15T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"a1\",\n\t\t\t\"role\": \"assistant\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"toolCall\",\n\t\t\t\t\t\"id\": \"p1\",\n\t\t\t\t\t\"name\": \"problem\",\n\t\t\t\t\t\"arguments\": {\n\t\t\t\t\t\t\"statement\": \"s\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"stopReason\": \"toolUse\",\n\t\t\t\"timestamp\": 1\n\t\t},\n\t\t{\n\t\t\t\"id\": \"r1\",\n\t\t\t\"role\": \"toolResult\",\n\t\t\t\"toolCallId\": \"p1\",\n\t\t\t\"toolName\": \"problem\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"text\",\n\t\t\t\t\t\"text\": \"ok\"\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"details\": {},\n\t\t\t\"isError\": false,\n\t\t\t\"timestamp\": 2\n\t\t}\n\t],\n\t\"kind\": \"practice\",\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t0\"\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": []\n\t},\n\t\"version\": 3\n}",
@@ -1949,7 +1712,7 @@
 					},
 					"ok": true,
 					"files": {
-						"chat_a.json": "{\n\t\"id\": \"chat_a\",\n\t\"title\": \"Untitled lesson\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"version\": 3,\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t1\",\n\t\t\t\"tokens\": 5\n\t\t},\n\t\t{\n\t\t\t\"id\": \"t2\"\n\t\t}\n\t],\n\t\"extractions\": [\n\t\t{\n\t\t\t\"startedAt\": \"s1\",\n\t\t\t\"cost\": 1\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": [\n\t\t\t{\n\t\t\t\t\"id\": \"n\"\n\t\t\t}\n\t\t]\n\t}\n}",
+						"chat_a.json": "{\n\t\"id\": \"chat_a\",\n\t\"title\": \"Untitled lesson\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"version\": 3,\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t1\",\n\t\t\t\"tokens\": 5\n\t\t},\n\t\t{\n\t\t\t\"id\": \"t2\"\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": [\n\t\t\t{\n\t\t\t\t\"id\": \"n\"\n\t\t\t}\n\t\t]\n\t}\n}",
 						"chat_b.json": "{\n\t\"id\": \"chat_b\",\n\t\"title\": \"Study notes\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-03-01T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"u1\",\n\t\t\t\"role\": \"user\",\n\t\t\t\"content\": \"hi\",\n\t\t\t\"timestamp\": 3\n\t\t}\n\t],\n\t\"kind\": \"study\",\n\t\"version\": 3\n}",
 						"chat_broken.json": "{ not json",
 						"chat_c.json": "{\n\t\"id\": \"chat_c\",\n\t\"title\": \"Lesson chat_c\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-01-15T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"a1\",\n\t\t\t\"role\": \"assistant\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"toolCall\",\n\t\t\t\t\t\"id\": \"p1\",\n\t\t\t\t\t\"name\": \"problem\",\n\t\t\t\t\t\"arguments\": {\n\t\t\t\t\t\t\"statement\": \"s\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"stopReason\": \"toolUse\",\n\t\t\t\"timestamp\": 1\n\t\t},\n\t\t{\n\t\t\t\"id\": \"r1\",\n\t\t\t\"role\": \"toolResult\",\n\t\t\t\"toolCallId\": \"p1\",\n\t\t\t\"toolName\": \"problem\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"text\",\n\t\t\t\t\t\"text\": \"ok\"\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"details\": {},\n\t\t\t\"isError\": false,\n\t\t\t\"timestamp\": 2\n\t\t}\n\t],\n\t\"kind\": \"practice\",\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t0\"\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": []\n\t},\n\t\"version\": 3\n}",
@@ -2011,7 +1774,7 @@
 					},
 					"ok": false,
 					"files": {
-						"chat_a.json": "{\n\t\"id\": \"chat_a\",\n\t\"title\": \"Untitled lesson\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"version\": 3,\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t1\",\n\t\t\t\"tokens\": 5\n\t\t},\n\t\t{\n\t\t\t\"id\": \"t2\"\n\t\t}\n\t],\n\t\"extractions\": [\n\t\t{\n\t\t\t\"startedAt\": \"s1\",\n\t\t\t\"cost\": 1\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": [\n\t\t\t{\n\t\t\t\t\"id\": \"n\"\n\t\t\t}\n\t\t]\n\t}\n}",
+						"chat_a.json": "{\n\t\"id\": \"chat_a\",\n\t\"title\": \"Untitled lesson\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"version\": 3,\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t1\",\n\t\t\t\"tokens\": 5\n\t\t},\n\t\t{\n\t\t\t\"id\": \"t2\"\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": [\n\t\t\t{\n\t\t\t\t\"id\": \"n\"\n\t\t\t}\n\t\t]\n\t}\n}",
 						"chat_b.json": "{\n\t\"id\": \"chat_b\",\n\t\"title\": \"Study notes\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-03-01T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"u1\",\n\t\t\t\"role\": \"user\",\n\t\t\t\"content\": \"hi\",\n\t\t\t\"timestamp\": 3\n\t\t}\n\t],\n\t\"kind\": \"study\",\n\t\"version\": 3\n}",
 						"chat_broken.json": "{ not json",
 						"chat_c.json": "{\n\t\"id\": \"chat_c\",\n\t\"title\": \"Lesson chat_c\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-01-15T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"a1\",\n\t\t\t\"role\": \"assistant\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"toolCall\",\n\t\t\t\t\t\"id\": \"p1\",\n\t\t\t\t\t\"name\": \"problem\",\n\t\t\t\t\t\"arguments\": {\n\t\t\t\t\t\t\"statement\": \"s\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"stopReason\": \"toolUse\",\n\t\t\t\"timestamp\": 1\n\t\t},\n\t\t{\n\t\t\t\"id\": \"r1\",\n\t\t\t\"role\": \"toolResult\",\n\t\t\t\"toolCallId\": \"p1\",\n\t\t\t\"toolName\": \"problem\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"text\",\n\t\t\t\t\t\"text\": \"ok\"\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"details\": {},\n\t\t\t\"isError\": false,\n\t\t\t\"timestamp\": 2\n\t\t}\n\t],\n\t\"kind\": \"practice\",\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t0\"\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": []\n\t},\n\t\"version\": 3\n}",
@@ -2073,7 +1836,7 @@
 					},
 					"ok": false,
 					"files": {
-						"chat_a.json": "{\n\t\"id\": \"chat_a\",\n\t\"title\": \"Untitled lesson\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"version\": 3,\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t1\",\n\t\t\t\"tokens\": 5\n\t\t},\n\t\t{\n\t\t\t\"id\": \"t2\"\n\t\t}\n\t],\n\t\"extractions\": [\n\t\t{\n\t\t\t\"startedAt\": \"s1\",\n\t\t\t\"cost\": 1\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": [\n\t\t\t{\n\t\t\t\t\"id\": \"n\"\n\t\t\t}\n\t\t]\n\t}\n}",
+						"chat_a.json": "{\n\t\"id\": \"chat_a\",\n\t\"title\": \"Untitled lesson\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"version\": 3,\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t1\",\n\t\t\t\"tokens\": 5\n\t\t},\n\t\t{\n\t\t\t\"id\": \"t2\"\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": [\n\t\t\t{\n\t\t\t\t\"id\": \"n\"\n\t\t\t}\n\t\t]\n\t}\n}",
 						"chat_b.json": "{\n\t\"id\": \"chat_b\",\n\t\"title\": \"Study notes\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-03-01T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"u1\",\n\t\t\t\"role\": \"user\",\n\t\t\t\"content\": \"hi\",\n\t\t\t\"timestamp\": 3\n\t\t}\n\t],\n\t\"kind\": \"study\",\n\t\"version\": 3\n}",
 						"chat_broken.json": "{ not json",
 						"chat_c.json": "{\n\t\"id\": \"chat_c\",\n\t\"title\": \"Lesson chat_c\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-01-15T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"a1\",\n\t\t\t\"role\": \"assistant\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"toolCall\",\n\t\t\t\t\t\"id\": \"p1\",\n\t\t\t\t\t\"name\": \"problem\",\n\t\t\t\t\t\"arguments\": {\n\t\t\t\t\t\t\"statement\": \"s\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"stopReason\": \"toolUse\",\n\t\t\t\"timestamp\": 1\n\t\t},\n\t\t{\n\t\t\t\"id\": \"r1\",\n\t\t\t\"role\": \"toolResult\",\n\t\t\t\"toolCallId\": \"p1\",\n\t\t\t\"toolName\": \"problem\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"text\",\n\t\t\t\t\t\"text\": \"ok\"\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"details\": {},\n\t\t\t\"isError\": false,\n\t\t\t\"timestamp\": 2\n\t\t}\n\t],\n\t\"kind\": \"practice\",\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t0\"\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": []\n\t},\n\t\"version\": 3\n}",
@@ -2135,7 +1898,7 @@
 					},
 					"ok": true,
 					"files": {
-						"chat_a.json": "{\n\t\"id\": \"chat_a\",\n\t\"title\": \"Untitled lesson\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"version\": 3,\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t1\",\n\t\t\t\"tokens\": 5\n\t\t},\n\t\t{\n\t\t\t\"id\": \"t2\"\n\t\t}\n\t],\n\t\"extractions\": [\n\t\t{\n\t\t\t\"startedAt\": \"s1\",\n\t\t\t\"cost\": 1\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": [\n\t\t\t{\n\t\t\t\t\"id\": \"n\"\n\t\t\t}\n\t\t]\n\t}\n}",
+						"chat_a.json": "{\n\t\"id\": \"chat_a\",\n\t\"title\": \"Untitled lesson\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"version\": 3,\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t1\",\n\t\t\t\"tokens\": 5\n\t\t},\n\t\t{\n\t\t\t\"id\": \"t2\"\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": [\n\t\t\t{\n\t\t\t\t\"id\": \"n\"\n\t\t\t}\n\t\t]\n\t}\n}",
 						"chat_b.json": "{\n\t\"id\": \"chat_b\",\n\t\"title\": \"Study notes\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-03-01T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"u1\",\n\t\t\t\"role\": \"user\",\n\t\t\t\"content\": \"hi\",\n\t\t\t\"timestamp\": 3\n\t\t}\n\t],\n\t\"kind\": \"study\",\n\t\"version\": 3\n}",
 						"chat_c.json": "{\n\t\"id\": \"chat_c\",\n\t\"title\": \"Lesson chat_c\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-01-15T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"a1\",\n\t\t\t\"role\": \"assistant\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"toolCall\",\n\t\t\t\t\t\"id\": \"p1\",\n\t\t\t\t\t\"name\": \"problem\",\n\t\t\t\t\t\"arguments\": {\n\t\t\t\t\t\t\"statement\": \"s\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"stopReason\": \"toolUse\",\n\t\t\t\"timestamp\": 1\n\t\t},\n\t\t{\n\t\t\t\"id\": \"r1\",\n\t\t\t\"role\": \"toolResult\",\n\t\t\t\"toolCallId\": \"p1\",\n\t\t\t\"toolName\": \"problem\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"text\",\n\t\t\t\t\t\"text\": \"ok\"\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"details\": {},\n\t\t\t\"isError\": false,\n\t\t\t\"timestamp\": 2\n\t\t}\n\t],\n\t\"kind\": \"practice\",\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t0\"\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": []\n\t},\n\t\"version\": 3\n}",
 						"chat_dir": null,
@@ -2198,7 +1961,7 @@
 					"ok": "010203",
 					"files": {
 						"chat_a": null,
-						"chat_a.json": "{\n\t\"id\": \"chat_a\",\n\t\"title\": \"Untitled lesson\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"version\": 3,\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t1\",\n\t\t\t\"tokens\": 5\n\t\t},\n\t\t{\n\t\t\t\"id\": \"t2\"\n\t\t}\n\t],\n\t\"extractions\": [\n\t\t{\n\t\t\t\"startedAt\": \"s1\",\n\t\t\t\"cost\": 1\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": [\n\t\t\t{\n\t\t\t\t\"id\": \"n\"\n\t\t\t}\n\t\t]\n\t}\n}",
+						"chat_a.json": "{\n\t\"id\": \"chat_a\",\n\t\"title\": \"Untitled lesson\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"version\": 3,\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t1\",\n\t\t\t\"tokens\": 5\n\t\t},\n\t\t{\n\t\t\t\"id\": \"t2\"\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": [\n\t\t\t{\n\t\t\t\t\"id\": \"n\"\n\t\t\t}\n\t\t]\n\t}\n}",
 						"chat_b.json": "{\n\t\"id\": \"chat_b\",\n\t\"title\": \"Study notes\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-03-01T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"u1\",\n\t\t\t\"role\": \"user\",\n\t\t\t\"content\": \"hi\",\n\t\t\t\"timestamp\": 3\n\t\t}\n\t],\n\t\"kind\": \"study\",\n\t\"version\": 3\n}",
 						"chat_c.json": "{\n\t\"id\": \"chat_c\",\n\t\"title\": \"Lesson chat_c\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-01-15T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"a1\",\n\t\t\t\"role\": \"assistant\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"toolCall\",\n\t\t\t\t\t\"id\": \"p1\",\n\t\t\t\t\t\"name\": \"problem\",\n\t\t\t\t\t\"arguments\": {\n\t\t\t\t\t\t\"statement\": \"s\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"stopReason\": \"toolUse\",\n\t\t\t\"timestamp\": 1\n\t\t},\n\t\t{\n\t\t\t\"id\": \"r1\",\n\t\t\t\"role\": \"toolResult\",\n\t\t\t\"toolCallId\": \"p1\",\n\t\t\t\"toolName\": \"problem\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"text\",\n\t\t\t\t\t\"text\": \"ok\"\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"details\": {},\n\t\t\t\"isError\": false,\n\t\t\t\"timestamp\": 2\n\t\t}\n\t],\n\t\"kind\": \"practice\",\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t0\"\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": []\n\t},\n\t\"version\": 3\n}",
 						"chat_dir": null,
@@ -2261,7 +2024,7 @@
 					"error": "Invalid attachment name: dir/pic.png",
 					"files": {
 						"chat_a": null,
-						"chat_a.json": "{\n\t\"id\": \"chat_a\",\n\t\"title\": \"Untitled lesson\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"version\": 3,\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t1\",\n\t\t\t\"tokens\": 5\n\t\t},\n\t\t{\n\t\t\t\"id\": \"t2\"\n\t\t}\n\t],\n\t\"extractions\": [\n\t\t{\n\t\t\t\"startedAt\": \"s1\",\n\t\t\t\"cost\": 1\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": [\n\t\t\t{\n\t\t\t\t\"id\": \"n\"\n\t\t\t}\n\t\t]\n\t}\n}",
+						"chat_a.json": "{\n\t\"id\": \"chat_a\",\n\t\"title\": \"Untitled lesson\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"version\": 3,\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t1\",\n\t\t\t\"tokens\": 5\n\t\t},\n\t\t{\n\t\t\t\"id\": \"t2\"\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": [\n\t\t\t{\n\t\t\t\t\"id\": \"n\"\n\t\t\t}\n\t\t]\n\t}\n}",
 						"chat_b.json": "{\n\t\"id\": \"chat_b\",\n\t\"title\": \"Study notes\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-03-01T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"u1\",\n\t\t\t\"role\": \"user\",\n\t\t\t\"content\": \"hi\",\n\t\t\t\"timestamp\": 3\n\t\t}\n\t],\n\t\"kind\": \"study\",\n\t\"version\": 3\n}",
 						"chat_c.json": "{\n\t\"id\": \"chat_c\",\n\t\"title\": \"Lesson chat_c\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-01-15T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"a1\",\n\t\t\t\"role\": \"assistant\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"toolCall\",\n\t\t\t\t\t\"id\": \"p1\",\n\t\t\t\t\t\"name\": \"problem\",\n\t\t\t\t\t\"arguments\": {\n\t\t\t\t\t\t\"statement\": \"s\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"stopReason\": \"toolUse\",\n\t\t\t\"timestamp\": 1\n\t\t},\n\t\t{\n\t\t\t\"id\": \"r1\",\n\t\t\t\"role\": \"toolResult\",\n\t\t\t\"toolCallId\": \"p1\",\n\t\t\t\"toolName\": \"problem\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"text\",\n\t\t\t\t\t\"text\": \"ok\"\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"details\": {},\n\t\t\t\"isError\": false,\n\t\t\t\"timestamp\": 2\n\t\t}\n\t],\n\t\"kind\": \"practice\",\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t0\"\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": []\n\t},\n\t\"version\": 3\n}",
 						"chat_dir": null,
@@ -2324,7 +2087,7 @@
 					"error": "Invalid chat id: ../escape",
 					"files": {
 						"chat_a": null,
-						"chat_a.json": "{\n\t\"id\": \"chat_a\",\n\t\"title\": \"Untitled lesson\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"version\": 3,\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t1\",\n\t\t\t\"tokens\": 5\n\t\t},\n\t\t{\n\t\t\t\"id\": \"t2\"\n\t\t}\n\t],\n\t\"extractions\": [\n\t\t{\n\t\t\t\"startedAt\": \"s1\",\n\t\t\t\"cost\": 1\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": [\n\t\t\t{\n\t\t\t\t\"id\": \"n\"\n\t\t\t}\n\t\t]\n\t}\n}",
+						"chat_a.json": "{\n\t\"id\": \"chat_a\",\n\t\"title\": \"Untitled lesson\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n\t\"messages\": [],\n\t\"version\": 3,\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t1\",\n\t\t\t\"tokens\": 5\n\t\t},\n\t\t{\n\t\t\t\"id\": \"t2\"\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": [\n\t\t\t{\n\t\t\t\t\"id\": \"n\"\n\t\t\t}\n\t\t]\n\t}\n}",
 						"chat_b.json": "{\n\t\"id\": \"chat_b\",\n\t\"title\": \"Study notes\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-03-01T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"u1\",\n\t\t\t\"role\": \"user\",\n\t\t\t\"content\": \"hi\",\n\t\t\t\"timestamp\": 3\n\t\t}\n\t],\n\t\"kind\": \"study\",\n\t\"version\": 3\n}",
 						"chat_c.json": "{\n\t\"id\": \"chat_c\",\n\t\"title\": \"Lesson chat_c\",\n\t\"createdAt\": \"2026-01-01T00:00:00.000Z\",\n\t\"updatedAt\": \"2026-01-15T00:00:00.000Z\",\n\t\"messages\": [\n\t\t{\n\t\t\t\"id\": \"a1\",\n\t\t\t\"role\": \"assistant\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"toolCall\",\n\t\t\t\t\t\"id\": \"p1\",\n\t\t\t\t\t\"name\": \"problem\",\n\t\t\t\t\t\"arguments\": {\n\t\t\t\t\t\t\"statement\": \"s\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"stopReason\": \"toolUse\",\n\t\t\t\"timestamp\": 1\n\t\t},\n\t\t{\n\t\t\t\"id\": \"r1\",\n\t\t\t\"role\": \"toolResult\",\n\t\t\t\"toolCallId\": \"p1\",\n\t\t\t\"toolName\": \"problem\",\n\t\t\t\"content\": [\n\t\t\t\t{\n\t\t\t\t\t\"type\": \"text\",\n\t\t\t\t\t\"text\": \"ok\"\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"details\": {},\n\t\t\t\"isError\": false,\n\t\t\t\"timestamp\": 2\n\t\t}\n\t],\n\t\"kind\": \"practice\",\n\t\"turns\": [\n\t\t{\n\t\t\t\"id\": \"t0\"\n\t\t}\n\t],\n\t\"tree\": {\n\t\t\"nodes\": []\n\t},\n\t\"version\": 3\n}",
 						"chat_dir": null,

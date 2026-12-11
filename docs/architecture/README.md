@@ -29,12 +29,12 @@ Read only the files your task touches. A "§N" in any doc is the file that start
 | [08-process-boundaries.md](08-process-boundaries.md) | You need the app's process, its single-instance and data lock, and its web views before reading 8.1 to 8.3. |
 | [08.1-the-outside-agent-boundary.md](08.1-the-outside-agent-boundary.md) | You change how godspeed runs the agent, the agent's status, or its setup card. |
 | [08.1.1-the-godspeed-folder.md](08.1.1-the-godspeed-folder.md) | You change the godspeed folder, the spaces folder or the agent start script. |
-| [08.1.2-the-teachers-round-and-the-strip.md](08.1.2-the-teachers-round-and-the-strip.md) | You change what opens when the teacher starts or opens something, the teacher's round of work, or the strip down the window's right edge. |
+| [08.1.2-the-teachers-round-and-the-sheet.md](08.1.2-the-teachers-round-and-the-sheet.md) | You change what opens when the teacher starts or opens something, the teacher's round of work, or the teacher's key and sheet in the top bar. |
 | [08.1.3-agent-tools-and-notes.md](08.1.3-agent-tools-and-notes.md) | You change the other agent tools, agent notes, saved rules or web search. |
 | [08.1.4-how-the-agent-starts.md](08.1.4-how-the-agent-starts.md) | You change what every session of the agent is started with, or the learner's own start command. |
 | [08.1.6-vault-notes.md](08.1.6-vault-notes.md) | You change the notes folder, Obsidian notes, `write_vault_note`, `search_vault` or the pass that sends them. |
 | [08.1.7-follows-slip.md](08.1.7-follows-slip.md) | You change Follow's slip at the page's foot, the teacher's timeline, or the marks on what it changed. |
-| [08.1.8-the-ask-pages-chat.md](08.1.8-the-ask-pages-chat.md) | You change unified chats, workspace tools, the overview composer, the model key, a page key that asks the teacher, Activity's "You asked", or older terminal chats carried over. |
+| [08.1.8-the-ask-pages-chat.md](08.1.8-the-ask-pages-chat.md) | You change unified chats, workspace tools, the overview composer, the model key, a page key that asks the teacher, the teacher's sheet, or older terminal chats carried over. |
 | [08.2-plugins.md](08.2-plugins.md) | You change how the app hosts a plugin. Writing one is in [plugins/README.md](../plugins/README.md). |
 | [08.3-the-terminal-command.md](08.3-the-terminal-command.md) | You change `godspeed chat`, what a chat shows in a terminal, a chat that works in the learner's own folder, or the single-instance socket's chat line. |
 | [09-invariants.md](09-invariants.md) | You want the rules that always hold and what the build enforces. |

@@ -78,12 +78,12 @@ impl Frame {
 			let (feed, changes) = (self.feed.read(cx), self.changes);
 			let fv = changes.feed;
 			let space_teacher = (fv.spaces, fv.teacher);
-			let (lesson, open) = (self.lesson.clone(), self.activity.is_open());
+			let lesson = self.lesson.clone();
 			let dock_width = self.view_state.state().pane_width(DOCK_WIDTH_KEY, DOCK_MIN_W, 1200.);
 			let dock_key = dock_width.map(|w| w.round() as i32);
 			let frame_ref = frame.clone();
-			self.models.lesson.of((space_teacher, fv.models, changes.lesson, space.clone(), open, dock_key), || {
-				LessonModel::new(feed.data(), space.as_ref(), frame_ref, lesson, open, dock_width)
+			self.models.lesson.of((space_teacher, fv.models, changes.lesson, space.clone(), dock_key), || {
+				LessonModel::new(feed.data(), space.as_ref(), frame_ref, lesson, dock_width)
 			})
 		};
 

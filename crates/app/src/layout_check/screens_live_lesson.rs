@@ -161,7 +161,7 @@ pub(super) fn live_lesson_turn_stream_approvals_stop_and_exit_work_end_to_end() 
 		other => panic!("expected SavedLesson, got {other:?}"),
 	});
 	assert_eq!(window_page(&h.app).map(|p| p.path), Some(format!("/chat/{chat_id}")));
-	let breaches = check_frame_rules(&mut h.cx, h.window, Width::Wide, false);
+	let breaches = check_frame_rules(&mut h.cx, h.window, Width::Wide);
 	assert!(breaches.is_empty(), "live lesson layout breaches:\n{}", breaches.join("\n"));
 
 	// 2. Answer the quiz -> wait for real Bash approval card -> click Allow -> turn settles.

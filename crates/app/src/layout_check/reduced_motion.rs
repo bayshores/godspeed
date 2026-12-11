@@ -127,7 +127,7 @@ fn walk_screen_reduced(screen: &Screen) {
 		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
 	}
 	still(&mut cx, window, !screen.animating, screen.name);
-	let breaches = check_frame_rules(&mut cx, window, Width::of(gpui_kit::px(width)), false);
+	let breaches = check_frame_rules(&mut cx, window, Width::of(gpui_kit::px(width)));
 	assert!(breaches.is_empty(), "reduced motion on {}:\n{}", screen.name, breaches.join("\n"));
 }
 

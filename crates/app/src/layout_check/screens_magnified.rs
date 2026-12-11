@@ -1,5 +1,5 @@
 //! Headless Mac checks of the page magnifier at 2x and 4x on Home: the page is drawn through the
-//! camera while the top bar, the strip and Activity stay as at 100%, its text is redrawn sharp, and a
+//! camera while the top bar stays as at 100%, its text is redrawn sharp, and a
 //! click, typing, a drag-select, hover, a scroll and the mini-map act on what is drawn under the
 //! pointer. Element bounds from the test queries are where the page lays things out; the camera
 //! maps them to where they are drawn.
@@ -11,7 +11,7 @@ use gpui_kit::{
 };
 use gs_base::clock;
 
-use super::{click_and_settle, open, settle, teacher_key, views};
+use super::{open, settle, views};
 use crate::frame::Frame;
 use crate::headless::{self, Picture};
 use crate::kit::{ctl, reg};
@@ -164,12 +164,11 @@ fn open_still(place: Place) -> (HeadlessAppContext, AnyWindowHandle, Entity<Fram
 }
 
 #[test]
-fn the_page_draws_magnified_while_the_bar_strip_and_activity_stay() {
+fn the_page_draws_magnified_while_the_bar_stays() {
 	let (mut cx, window, frame) = open_still(Place::Home);
 	settle(&mut cx, window);
-	click_and_settle(&mut cx, window, teacher_key(WIDTH));
 	let page = page_area(&mut cx, window);
-	let (bar, strip, activity) = (region(&mut cx, window, "reg:top-bar"), region(&mut cx, window, "reg:strip"), region(&mut cx, window, "reg:activity"));
+	let bar = region(&mut cx, window, "reg:top-bar");
 	let mark = bounds_of(&mut cx, window, ElementId::Name("txt:home:continue".into()));
 	let plain = headless::picture(&mut cx, window, "magnified-1x");
 	// The bar changes only where it shows the page's size word.
@@ -186,10 +185,6 @@ fn the_page_draws_magnified_while_the_bar_strip_and_activity_stay() {
 		let cam = camera_on(zoom, mark.center(), page);
 		magnify(&mut cx, window, &frame, cam);
 		let shown = headless::picture(&mut cx, window, &format!("magnified-{zoom}x"));
-		for (name, part) in [("strip", strip), ("Activity", activity)] {
-			let changes = changed(&plain, &shown, part);
-			assert!(changes.is_empty(), "the {name} changed at {zoom}x: {}", where_changed(&mut cx, window, &changes));
-		}
 		let mut skip = plain_moving.clone();
 		let now_moving = shown_boxes(&mut cx);
 		assert_eq!(now_moving.len(), moving.len(), "the bar does not show its size word at {zoom}x");

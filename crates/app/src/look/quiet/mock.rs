@@ -18,13 +18,14 @@ use crate::kit::mock::run::{mock_paused, mock_run};
 use crate::kit::mock::waiting::mock_waiting;
 use crate::kit::placeholder::block;
 use crate::kit::{reg, reg_fills};
-use crate::kit::words::{Role, TipPlace, Words};
+use crate::kit::words::{Role, TipPlace, Words, bar_width_of};
 use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
 use crate::pages::mock::MockPage;
 use crate::records::Read;
 
-/// Mock exam Top Bar crumb: optional `<deadline> › ` link plus `Mock N` on the active space block.
+/// Mock exam Top Bar crumb: optional `<deadline> › ` link plus `Mock N` on the active space block,
+/// and the room its parts that cannot shrink take: all but the link, which gives way first.
 pub(super) fn mock_bar_crumb(
 	frame: &Entity<Frame>,
 	page: &Entity<MockPage>,
@@ -32,13 +33,14 @@ pub(super) fn mock_bar_crumb(
 	narrow: bool,
 	window: &Window,
 	cx: &App,
-) -> AnyElement {
+) -> (AnyElement, f32) {
 	let (back_place, deadline_name, mock_n) = {
 		let state = page.read(cx);
 		let ready = state.view.ready();
 		(state.back_place(), ready.and_then(|v| v.deadline_name.clone()), ready.map(|v| v.mock.n))
 	};
 	let word_h = cx.look().tokens.size.bar_tile_h();
+	let link_parts = deadline_name.is_some().then(|| 2. * 6. + f32::from(bar_width_of("›", Role::Ui, false, window, cx)));
 	let crumb = deadline_name.map(|name| {
 		let label = Words::new(name.clone(), Role::Ui, ink).fixed().named("head", "mock-deadline").cut().publish_cut();
 		let link = Key::new(ctl("head", "mock-deadline"), KeyKind::Bar)
@@ -64,8 +66,9 @@ pub(super) fn mock_bar_crumb(
 		Some(n) => format!("Mock {n}"),
 		None => "Mock".to_owned(),
 	};
-	let title = Words::new(title_text, Role::Ui, ink).fixed().named("head", "where").medium().cut().in_bar();
-	h_flex().min_w_0().items_center().gap(px(6.)).children(crumb).child(div().min_w_0().pl(px(8.)).child(title)).into_any_element()
+	let fixed = link_parts.unwrap_or(0.) + 8. + f32::from(bar_width_of(&title_text, Role::Ui, true, window, cx)).ceil();
+	let title = Words::new(title_text, Role::Ui, ink).fixed().named("head", "where").medium().in_bar();
+	(h_flex().min_w_0().items_center().gap(px(6.)).children(crumb).child(div().flex_none().pl(px(8.)).child(title)).into_any_element(), fixed)
 }
 
 /// Mock exam Top Bar actions: live `<MM:SS> left` clock (when timed), and the `Pause`/`Resume` and

@@ -1,4 +1,4 @@
-//! Pure Activity, You asked, Recent, Graph costs, and sidebar teacher-status projections.
+//! Pure projections of the teacher's work for its sheet: what it asked, runs, changed and readied.
 
 use std::collections::HashSet;
 
@@ -12,7 +12,7 @@ pub(crate) fn run_key(id: &str, started_at: i64) -> SharedString {
 	format!("{id}@{started_at}").into()
 }
 
-/// What kind of background work a row in "Running in the background" represents.
+/// What kind of background work a job row of the teacher's sheet stands for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ActivityProcess {
 	Job,
@@ -27,7 +27,7 @@ pub(crate) struct ContextFootprint {
 	pub(crate) limit: u64,
 }
 
-/// One running background item in "Running in the background", oldest first.
+/// One piece of background work that runs, a job row of the teacher's sheet, oldest first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ActivityBlob {
 	pub(crate) id: SharedString,
@@ -54,41 +54,35 @@ pub(crate) struct FailedJob {
 	pub(crate) error: SharedString,
 }
 
-/// Merged running background feed for Activity.
+/// What the teacher runs in the background, merged for its sheet.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ActivityFeedData {
 	pub(crate) blobs: Vec<ActivityBlob>,
 	pub(crate) failed: Vec<FailedJob>,
 }
 
-/// Elapsed time as a compact ticking string: `45s`, `3m 04s`, `1h 12m`.
+/// How long something has run, in words: `12 seconds`, `3 minutes`, `1 hour 12 minutes`.
 pub(crate) fn format_elapsed(ms: i64) -> String {
 	let secs = (ms / 1000).max(0);
 	if secs < 60 {
-		return format!("{secs}s");
+		return count(secs, "second");
 	}
 	let mins = secs / 60;
 	if mins < 60 {
-		return format!("{mins}m {:02}s", secs % 60);
+		return count(mins, "minute");
 	}
-	format!("{}h {:02}m", mins / 60, mins % 60)
-}
-
-/// Plain label for a background item: "Building facts", "Research", or the teacher's name.
-pub(crate) fn blob_label(process: ActivityProcess, job_kind: Option<&str>, teacher: &str) -> String {
-	match process {
-		ActivityProcess::Extraction => "Building facts".to_owned(),
-		ActivityProcess::Request => teacher.to_owned(),
-		ActivityProcess::Job => match job_kind {
-			Some("research") => "Research".to_owned(),
-			Some("demo") => "Demo builder".to_owned(),
-			Some("pdf") => "PDF reader".to_owned(),
-			_ => "Job".to_owned(),
-		},
+	match mins % 60 {
+		0 => count(mins / 60, "hour"),
+		rest => format!("{} {}", count(mins / 60, "hour"), count(rest, "minute")),
 	}
 }
 
-/// One plain status line for a background blob in the right-strip Peek sheet and strip tooltip,
+/// `n` of `unit`, the unit plural past one: `1 second`, `12 seconds`.
+fn count(n: i64, unit: &str) -> String {
+	format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
+}
+
+/// One plain line for a job in the background, in the teacher's sheet and its key's tip,
 /// delegating job status formatting to `gs_core::session::jobs::job_status_line_parts`.
 pub(crate) fn background_peek_line(blob: &ActivityBlob) -> String {
 	let title = blob.title.trim();
@@ -176,7 +170,7 @@ pub(crate) fn past_label(label: &str) -> String {
 	}
 }
 
-/// One collapsed row in Activity's Recent section.
+/// One folded row of what the teacher did, in its sheet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RecentRow {
 	pub(crate) id: SharedString,
@@ -206,73 +200,54 @@ pub(crate) fn recent_rows(actions: &[AgentActionRecord], space_name_of: impl Fn(
 	rows
 }
 
-/// How long ago something happened, as a label and in a sentence read the same.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Ago {
-	Now,
-	/// `2 min`, `1 hour` or `3 days`.
-	Since(String),
-	Yesterday,
-	/// `Nov 5`, with the year when it is not this one.
-	On(String),
-}
-
-/// How long ago `at_ms` was; None for a time that was never read.
-pub(crate) fn ago(at_ms: i64, now_ms: i64) -> Option<Ago> {
+/// How long ago `at_ms` was: `now`, `2 minutes ago`, `1 hour ago`, `yesterday`, `3 days ago`
+/// inside a week, and the date after (`December 2`, with the year when it is not this one). Empty
+/// for a time that was never read.
+pub(crate) fn ago_label(at_ms: i64, now_ms: i64) -> String {
 	if at_ms <= 0 {
-		return None;
+		return String::new();
 	}
 	let mins = (now_ms - at_ms) / MINUTE_MS;
-	if mins < 1 {
-		return Some(Ago::Now);
-	}
-	if mins < 60 {
-		return Some(Ago::Since(format!("{mins} min")));
-	}
 	let hours = mins / 60;
-	if hours < 24 {
-		return Some(Ago::Since(format!("{hours} hour{}", if hours == 1 { "" } else { "s" })));
-	}
 	let days = hours / 24;
-	if days == 1 {
-		return Some(Ago::Yesterday);
-	}
-	if days < 7 {
-		return Some(Ago::Since(format!("{days} days")));
-	}
-	let at = time::local(at_ms);
-	let now = time::local(now_ms);
-	Some(Ago::On(if at.year() == now.year() { at.strftime("%b %-d").to_string() } else { at.strftime("%b %-d, %Y").to_string() }))
-}
-
-/// Relative time label (`now`, `2 min`, `1 hour`, `yesterday`, `3 days`, or `Nov 5`).
-pub(crate) fn ago_label(at_ms: i64, now_ms: i64) -> String {
-	match ago(at_ms, now_ms) {
-		None => String::new(),
-		Some(Ago::Now) => "now".to_owned(),
-		Some(Ago::Yesterday) => "yesterday".to_owned(),
-		Some(Ago::Since(span) | Ago::On(span)) => span,
+	if mins < 1 {
+		"now".to_owned()
+	} else if mins < 60 {
+		format!("{} ago", count(mins, "minute"))
+	} else if hours < 24 {
+		format!("{} ago", count(hours, "hour"))
+	} else if days == 1 {
+		"yesterday".to_owned()
+	} else if days < 7 {
+		format!("{days} days ago")
+	} else {
+		let (at, now) = (time::local(at_ms), time::local(now_ms));
+		at.strftime(if at.year() == now.year() { "%B %-d" } else { "%B %-d, %Y" }).to_string()
 	}
 }
 
-/// Status of an Ask chat listed under "You asked" in Activity.
+/// What a chat the learner asked in is doing, as the teacher's sheet shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AskedState {
 	Working,
 	NeedsYou,
+	/// Its last turn did not go through.
+	Failed,
 	Replied,
 }
 
-/// Minimal talk chat summary needed by Activity's "You asked" section.
+/// The little the teacher's sheet needs to know of a chat the learner asked in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct TalkSummary {
 	pub(crate) id: SharedString,
 	pub(crate) title: SharedString,
 	pub(crate) running: bool,
 	pub(crate) answered: bool,
+	/// Its last turn did not go through.
+	pub(crate) failed: bool,
 }
 
-/// One row in Activity's "You asked" section.
+/// One chat the learner asked in, as the teacher's sheet lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct AskedRow {
 	pub(crate) id: SharedString,
@@ -280,22 +255,24 @@ pub(crate) struct AskedRow {
 	pub(crate) state: AskedState,
 }
 
-/// What a talk chat is doing now: waiting on an approval, running, or idle.
+/// What a talk chat is doing now: waiting on an approval, running, stopped by a failure, or idle.
 pub(crate) fn chat_state(chat: &TalkSummary, waiting: &[SharedString]) -> Option<AskedState> {
 	if waiting.iter().any(|id| id == &chat.id) {
 		Some(AskedState::NeedsYou)
 	} else if chat.running {
 		Some(AskedState::Working)
+	} else if chat.failed {
+		Some(AskedState::Failed)
 	} else {
 		None
 	}
 }
 
-/// Rows for "You asked", newest first, omitting the chat currently shown on screen.
+/// The chats the learner asked in, newest first, leaving out the one in front of them.
 pub(crate) fn asked_rows(chats: &[TalkSummary], waiting: &[SharedString], replied: &[SharedString], shown: Option<&str>) -> Vec<AskedRow> {
 	chats
 		.iter()
-		.filter(|chat| shown != Some(chat.id.as_ref()))
+		.filter(|chat| !in_front(chat, shown))
 		.filter_map(|chat| {
 			let state = chat_state(chat, waiting).or_else(|| replied.iter().any(|id| id == &chat.id).then_some(AskedState::Replied))?;
 			Some(AskedRow { id: chat.id.clone(), title: chat.title.clone(), state })
@@ -317,11 +294,16 @@ pub(crate) fn keep_replied(
 	now.iter()
 		.filter(|c| {
 			!c.running
-				&& shown != Some(c.id.as_ref())
+				&& !in_front(c, shown)
 				&& (replied.iter().any(|id| id == &c.id) || ((ran.contains(c.id.as_ref()) || just_settled.contains(c.id.as_ref())) && c.answered))
 		})
 		.map(|c| c.id.clone())
 		.collect()
+}
+
+/// Whether the learner has the chat in front of them, so its reply is read as it comes.
+fn in_front(chat: &TalkSummary, shown: Option<&str>) -> bool {
+	shown == Some(chat.id.as_ref())
 }
 
 /// One step reported by `teacher_work`.
@@ -378,32 +360,6 @@ pub(crate) fn round_timeline(round: &TeacherRound, recent: &[AgentActionRecord])
 	rows
 }
 
-/// One stage's token and plan summary in Graph costs.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct StageCost {
-	pub(crate) input_tokens: u64,
-	pub(crate) output_tokens: u64,
-	pub(crate) unpriced_runs: u64,
-	pub(crate) providers: Vec<SharedString>,
-}
-
-/// One recent extraction run in Graph costs.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct CostRun {
-	pub(crate) title: SharedString,
-	pub(crate) started_at: i64,
-	pub(crate) merged_nodes: Option<u64>,
-}
-
-/// Graph cost summary for the active space (or lessons with no space).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct GraphCostData {
-	pub(crate) space_name: Option<SharedString>,
-	pub(crate) extraction: StageCost,
-	pub(crate) audit: StageCost,
-	pub(crate) runs: Vec<CostRun>,
-}
-
 /// Compact token count (`45231` -> `"45.2k"`).
 pub(crate) fn fmt_tokens(n: u64) -> String {
 	if n < 1_000 {
@@ -413,29 +369,6 @@ pub(crate) fn fmt_tokens(n: u64) -> String {
 	} else {
 		format!("{:.2}M", n as f64 / 1_000_000.0)
 	}
-}
-
-/// File path titles collapse to their base filename; lesson titles stay as written.
-pub(crate) fn run_name(title: &str) -> &str {
-	let looks_path = title.starts_with('/') || (title.len() >= 3 && title.as_bytes()[1] == b':' && title.as_bytes()[2] == b'\\');
-	if looks_path { title.rsplit(['/', '\\']).next().unwrap_or(title) } else { title }
-}
-
-/// Plan summary sentence for Graph costs.
-pub(crate) fn plan_line(costs: &GraphCostData) -> String {
-	let mut seen: Vec<&str> = Vec::new();
-	for provider in costs.extraction.providers.iter().chain(&costs.audit.providers) {
-		if !seen.contains(&provider.as_ref()) {
-			seen.push(provider.as_ref());
-		}
-	}
-	let plans: Vec<String> = seen.into_iter().map(|p| if p == "Your agent" { "your agent's plan".to_owned() } else { format!("your {p} plan") }).collect();
-	if plans.is_empty() { "Nothing is billed per use.".to_owned() } else { format!("On {}. Nothing is billed per use.", plans.join(" and ")) }
-}
-
-/// Unpriced runs across the extraction and audit stages.
-pub(crate) fn display_unpriced_runs(costs: &GraphCostData) -> u64 {
-	costs.extraction.unpriced_runs + costs.audit.unpriced_runs
 }
 
 /// A lesson whose reply landed while another page was open.
@@ -501,18 +434,24 @@ mod tests {
 	}
 
 	#[test]
-	fn elapsed_labels_and_past_tense_match_activity_model() {
-		assert_eq!(format_elapsed(-500), "0s");
-		assert_eq!(format_elapsed(45_000), "45s");
-		assert_eq!(format_elapsed(184_000), "3m 04s");
-		assert_eq!(format_elapsed(4_320_000), "1h 12m");
-		assert_eq!(blob_label(ActivityProcess::Extraction, None, "Quigley"), "Building facts");
-		assert_eq!(blob_label(ActivityProcess::Request, None, "Quigley"), "Quigley");
-		assert_eq!(blob_label(ActivityProcess::Job, Some("pdf"), "Quigley"), "PDF reader");
+	fn times_and_past_tense_read_as_words() {
+		assert_eq!(format_elapsed(-500), "0 seconds");
+		assert_eq!(format_elapsed(1_000), "1 second");
+		assert_eq!(format_elapsed(45_000), "45 seconds");
+		assert_eq!(format_elapsed(184_000), "3 minutes");
+		assert_eq!(format_elapsed(3_600_000), "1 hour");
+		assert_eq!(format_elapsed(4_320_000), "1 hour 12 minutes");
+		let now = parse_date("2026-11-29T12:00:00Z").unwrap();
+		assert_eq!(ago_label(0, now), "");
+		assert_eq!(ago_label(now - 30_000, now), "now");
+		assert_eq!(ago_label(now - MINUTE_MS, now), "1 minute ago");
+		assert_eq!(ago_label(now - 2 * 3_600_000, now), "2 hours ago");
+		assert_eq!(ago_label(now - DAY_MS, now), "yesterday");
+		assert_eq!(ago_label(now - 3 * DAY_MS, now), "3 days ago");
+		assert_eq!(ago_label(now - 10 * DAY_MS, now), "November 19");
 		assert_eq!(past_label("Adding HW 5"), "Added HW 5");
 		assert_eq!(past_label("Opened notes"), "Opened notes");
 		assert_eq!(fmt_tokens(45_231), "45.2k");
-		assert_eq!(run_name("/Users/a/notes/ch3.md"), "ch3.md");
 	}
 
 	#[test]
@@ -532,16 +471,16 @@ mod tests {
 
 	#[test]
 	fn asked_rows_and_keep_replied_track_offscreen_answers() {
-		let before = vec![TalkSummary { id: "t1".into(), title: "Update Prob".into(), running: true, answered: false }];
+		let before = vec![TalkSummary { id: "t1".into(), title: "Update Prob".into(), running: true, answered: false, failed: false }];
 		let now = vec![
-			TalkSummary { id: "t1".into(), title: "Update Prob".into(), running: false, answered: true },
-			TalkSummary { id: "t2".into(), title: "Check quiz".into(), running: true, answered: false },
+			TalkSummary { id: "t1".into(), title: "Update Prob".into(), running: false, answered: true, failed: false },
+			TalkSummary { id: "t2".into(), title: "Check quiz".into(), running: true, answered: false, failed: false },
 		];
 		let replied = keep_replied(&[], &before, &now, &[], None);
 		assert_eq!(replied, vec![SharedString::from("t1")]);
 		let fast_now = vec![
-			TalkSummary { id: "t_fast".into(), title: "Quick ask".into(), running: false, answered: true },
-			TalkSummary { id: "t_aborted".into(), title: "Stopped ask".into(), running: false, answered: false },
+			TalkSummary { id: "t_fast".into(), title: "Quick ask".into(), running: false, answered: true, failed: false },
+			TalkSummary { id: "t_aborted".into(), title: "Stopped ask".into(), running: false, answered: false, failed: false },
 		];
 		assert_eq!(
 			keep_replied(&[], &[], &fast_now, &[SharedString::from("t_fast"), SharedString::from("t_aborted")], None),
@@ -556,6 +495,8 @@ mod tests {
 		assert_eq!(filtered.len(), 1);
 		assert_eq!(filtered[0].id.as_ref(), "t2");
 		assert_eq!(filtered[0].state, AskedState::Working);
+		let failed = TalkSummary { id: "t3".into(), title: "Plan the week".into(), running: false, answered: false, failed: true };
+		assert_eq!(asked_rows(&[failed], &[], &[], None)[0].state, AskedState::Failed, "a chat whose turn failed is listed");
 	}
 
 	#[test]

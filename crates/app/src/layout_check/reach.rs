@@ -1,20 +1,17 @@
 //! Getting around, clicked as a learner would: rule 7, every place reached from a control on
 //! screen, with the sidebar docked and with it slid in over a narrow page; the narrow
-//! sidebar and its dim; and Activity, which only the learner's keys open and close.
+//! sidebar and its dim; and the top bar's height.
 
-use std::time::Duration;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, Bounds, ElementId, HeadlessAppContext, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, Pixels, PlatformInput, ScrollDelta, Window, point, px};
 use gs_base::clock;
 
 use super::rules;
-use super::{click_and_settle, open, settle, teacher_key, views};
+use super::{click_and_settle, open, settle, views};
 use crate::headless;
-use crate::derive::activity::ReadyLesson;
 use crate::kit::ctl;
 use crate::pages::{Place, SpacePage};
-use crate::records::activity::ActivitySnapshot;
 
 /// Each step's clicks, and the place they land at.
 fn steps() -> Vec<(Vec<ElementId>, Place)> {
@@ -29,9 +26,10 @@ fn steps() -> Vec<(Vec<ElementId>, Place)> {
 		(vec![ctl("nav", "add-space")], space("spc_prob", SpacePage::Progress)),
 		(vec![ctl("nav", "home"), ctl("nav", "space-spc_lin")], space("spc_lin", SpacePage::Progress)),
 	];
-	for (thing, place) in [("settings", Place::Settings), ("search-sessions", Place::Home), ("keyboard-shortcuts", Place::Home), ("release-notes", Place::Home), ("report-a-bug", Place::Home)] {
+	for (thing, place) in [("settings", Place::Settings), ("keyboard-shortcuts", Place::Home), ("release-notes", Place::Home), ("report-a-bug", Place::Home)] {
 		steps.push((vec![ctl("nav", "home"), ctl("nav", "app"), ctl("menu", thing)], place));
 	}
+	steps.push((vec![ctl("nav", "home"), ctl("nav", "search")], Place::Home));
 	steps
 }
 
@@ -127,7 +125,7 @@ fn walk(width: f32) -> (HeadlessAppContext, AnyWindowHandle) {
 			click_and_settle(&mut cx, window, control.clone());
 		}
 		assert_eq!(cx.update(|cx| frame.read(cx).place()), place, "after clicking {clicks:?} in a window {width} wide");
-		// Close any dialog opened by the step (Search lessons, Keyboard shortcuts) before the next click.
+		// Close any dialog opened by the step (Search chats, Keyboard shortcuts) before the next click.
 		cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
 		settle(&mut cx, window);
 	}
@@ -176,101 +174,12 @@ fn every_place_is_reachable_at_narrow_width() {
 }
 
 #[test]
-fn top_bar_and_right_strip_hold_exact_geometry_across_widths() {
-	for (width, expected_bar_h) in [(720., 48.), (900., 48.), (1100., 48.), (1500., 48.), (2200., 48.)] {
+fn the_top_bar_holds_its_height_across_widths() {
+	for width in [720., 900., 1100., 1500., 2200.] {
 		let (mut cx, window, _frame) = open(width, |_| views::with_data(clock::now_ms()), Place::Home);
 		settle(&mut cx, window);
-		let (bar_h, strip_w) = cx
-			.update_window(window, |_, window, _| {
-				let (bar, strip) = (region_bounds(window, "reg:top-bar").expect("top-bar region"), region_bounds(window, "reg:strip").expect("strip region"));
-				(f32::from(bar.size.height), f32::from(strip.size.width))
-			})
-			.unwrap();
-		assert!((bar_h - expected_bar_h).abs() <= 1., "top bar at {width} was {bar_h}, expected {expected_bar_h}");
-		assert!((strip_w - 28.).abs() <= 1., "right strip at {width} was {strip_w}, expected 28");
-	}
-}
-
-/// The teacher's name runs down the closed strip turned sideways, as Tauri's `vertical-rl` sets
-/// it: one line of 13 px mono, so its box is a line's thickness wide (the stacked upright letters
-/// it replaces were a letter wide and 12 px a letter tall), inside the strip, and drawn.
-#[test]
-fn the_strip_writes_the_teachers_name_sideways() {
-	let (mut cx, window, _frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
-	settle(&mut cx, window);
-	let (strip, name) = cx
-		.update_window(window, |_, window, _| {
-			(region_bounds(window, "reg:strip").expect("strip region"), window.try_find(ElementId::Name("txt:strip:name".into())).map(|found| found.bounds()))
-		})
-		.unwrap();
-	let name = name.expect("the closed strip shows the teacher's name");
-	let (wide, tall) = (f32::from(name.size.width), f32::from(name.size.height));
-	assert!((13. ..=20.).contains(&wide), "the name is {wide} wide, not one 13 px line");
-	assert!(tall > wide * 2., "the name is {tall} tall and {wide} wide, not a word down the strip");
-	assert!(name.left() >= strip.left() && name.right() <= strip.right(), "the name at {name:?} spills out of the strip at {strip:?}");
-	let picture = headless::picture(&mut cx, window, "strip-name");
-	let background = picture.image.get_pixel((f32::from(strip.left() + px(1.)) * picture.scale) as u32, (f32::from(strip.bottom() - px(2.)) * picture.scale) as u32);
-	assert!(headless::differing(&picture, name, *background, 48) > 40, "the name's box is empty");
-}
-
-#[test]
-fn activity_stays_open_until_the_learner_closes_it() {
-	let (hide, close) = (ctl("activity", "hide"), ctl("activity", "close"));
-	for (width, close) in [(1500., close), (1100., hide.clone()), (720., hide)] {
-		let (mut cx, window, frame) = open(width, |_| views::with_data(clock::now_ms()), Place::Home);
-		let open = |cx: &mut HeadlessAppContext| cx.update(|cx| frame.read(cx).activity().is_open());
-		click_and_settle(&mut cx, window, teacher_key(width));
-		assert!(open(&mut cx), "the teacher's key did not open Activity at {width}");
-		for control in [ctl("nav", "space-spc_prob"), ctl("nav", "home")] {
-			click_and_settle(&mut cx, window, control);
-		}
-		assert!(open(&mut cx), "Activity closed by itself at {width}");
-		click_and_settle(&mut cx, window, close.clone());
-		assert!(!open(&mut cx), "{close:?} did not close Activity at {width}");
-	}
-}
-
-/// Activity's width grows while the page beside it narrows, and its contents fade in after.
-#[test]
-fn activity_opens_by_growing_beside_the_page() {
-	let (mut cx, window, _frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
-	settle(&mut cx, window);
-	let width = |cx: &mut HeadlessAppContext, name: &str| cx.update_window(window, |_, window, _| region_bounds(window, name).map(|found| f32::from(found.size.width))).unwrap();
-	let page = width(&mut cx, "reg:page").expect("the page is drawn");
-	cx.update_window(window, |_, window, cx| window.click(ctl("nav", "teacher"), cx)).unwrap();
-	cx.background_executor.advance_clock(Duration::from_millis(140));
-	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
-	headless::picture(&mut cx, window, "activity-opening");
-	let (growing, narrowed) = (width(&mut cx, "reg:activity").unwrap_or(0.), width(&mut cx, "reg:page").unwrap_or(page));
-	assert!(growing > 0. && growing < 360., "140 ms in, Activity is {growing} wide");
-	// The page gives up Activity's width and its share of the gap between them.
-	let given = page - narrowed;
-	assert!(given >= growing && given <= growing + 12., "the page is {narrowed} wide beside Activity at {growing}, from {page}");
-	// Its contents are held at the strip while it grows, so its close key already lies inside it.
-	let (panel, close) = cx.update_window(window, |_, window, _| (region_bounds(window, "reg:activity"), window.try_find(ctl("activity", "close")).map(|found| found.bounds()))).unwrap();
-	let (panel, close) = (panel.expect("Activity is drawn"), close.expect("its close key is drawn"));
-	assert!(close.left() >= panel.left() && close.right() <= panel.right(), "140 ms in, the close key at {close:?} is cut off by Activity at {panel:?}");
-}
-
-/// The strip is one key, as in Tauri: a press anywhere down it, the peek's key at its foot too,
-/// opens Activity and closes it again.
-#[test]
-fn a_press_anywhere_on_the_strip_opens_and_closes_activity() {
-	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
-	let ready = vec![ReadyLesson { id: "chat_a".into(), title: "Conditional probability".into() }];
-	cx.update(|cx| frame.update(cx, |frame, cx| frame.set_activity_fixture(ActivitySnapshot::default(), Vec::new(), ready, Vec::new(), cx)));
-	settle(&mut cx, window);
-	let peek = cx.update_window(window, |_, window, _| window.try_find(ctl("nav", "teacher-peek")).map(|found| found.bounds())).unwrap().expect("the peek's key is drawn");
-	let strip = cx.update_window(window, |_, window, _| region_bounds(window, "reg:strip")).unwrap().expect("the strip is drawn");
-	let open = |cx: &mut HeadlessAppContext| cx.update(|cx| frame.read(cx).activity().is_open());
-	for (at, wanted, what) in [(peek.center(), true, "on the peek's key"), (point(strip.center().x, strip.top() + strip.size.height * 0.4), false, "0.4 of the way down"), (point(strip.center().x, strip.top() + strip.size.height * 0.7), true, "0.7 of the way down")] {
-		cx.update_window(window, |_, window, cx| {
-			window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: at, click_count: 1, ..Default::default() }), cx);
-			window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: at, click_count: 1, ..Default::default() }), cx);
-		})
-		.unwrap();
-		settle(&mut cx, window);
-		assert_eq!(open(&mut cx), wanted, "a press {what} on the strip");
+		let bar_h = cx.update_window(window, |_, window, _| f32::from(region_bounds(window, "reg:top-bar").expect("top-bar region").size.height)).unwrap();
+		assert!((bar_h - 48.).abs() <= 1., "top bar at {width} was {bar_h}, expected 48");
 	}
 }
 
