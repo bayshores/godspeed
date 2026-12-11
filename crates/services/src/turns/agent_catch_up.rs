@@ -8,7 +8,7 @@ use std::sync::Arc;
 use gs_base::{clock, time};
 use gs_core::contracts::chat::extracts_facts;
 
-use super::turn_liveness::is_turn_running;
+use super::active_turns::is_turn_running;
 use super::turn_service::{LEFTOVER_IDLE_MS, extract_when_idle, run_extraction, uncovered_tokens};
 use crate::App;
 

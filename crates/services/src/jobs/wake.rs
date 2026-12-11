@@ -22,6 +22,7 @@ use gs_json::Json;
 use super::lifecycle::{finalize_job, restore_pending_deliveries};
 use super::pump::{chat_id_of, pump};
 use crate::App;
+use crate::turns::active_turns::live_agent;
 
 /// Fires one server-side turn for a chat with this input (`{type: "steers", steers}`) and
 /// answers its HTTP status. A turn that crashed answers 500.
@@ -58,8 +59,6 @@ pub(crate) struct Wake {
 	pub(super) queues: HashMap<String, Vec<QueuedSteer>>,
 	/// chat id → learner steers awaiting a run that persists them.
 	pub(super) user_steers: HashMap<String, Vec<UserSteer>>,
-	/// chat id → the agent of the turn streaming now.
-	pub(super) live_agents: HashMap<String, Arc<SessionTurn>>,
 	/// Chats whose pump runs (one per chat).
 	pub(super) pumping: HashSet<String>,
 	pub(super) last_sweep_at: i64,
@@ -83,6 +82,11 @@ impl Wake {
 			self.queues.remove(chat_id);
 		}
 		Some(entry)
+	}
+
+	#[cfg(test)]
+	pub(crate) fn user_steers_len(&self, chat_id: &str) -> usize {
+		self.user_steers.get(chat_id).map_or(0, Vec::len)
 	}
 }
 
@@ -172,9 +176,9 @@ pub(super) fn queue_steer(app: &App, chat_id: &str, steer: Json) {
 
 /// Steers every eligible pending marker, then every parked learner steer, into a live agent
 /// (once per agent). Probe handoffs never ride a live run: they must start the teacher's run.
-pub(super) fn hand_off_eligible(app: &App, chat_id: &str, agent: &Arc<SessionTurn>) {
+pub(crate) fn hand_off_eligible(app: &App, chat_id: &str, agent: &Arc<SessionTurn>) {
 	let mut wake = app.jobs.wake.lock();
-	if !wake.live_agents.get(chat_id).is_some_and(|cur| Arc::ptr_eq(cur, agent)) {
+	if !live_agent(app, chat_id).is_some_and(|cur| Arc::ptr_eq(&cur, agent)) {
 		return;
 	}
 	if let Some(queue) = wake.queues.get_mut(chat_id) {
@@ -191,11 +195,9 @@ pub(super) fn hand_off_eligible(app: &App, chat_id: &str, agent: &Arc<SessionTur
 	}
 }
 
-/// Registers the agent of the turn about to stream (before it starts, so its first steering
-/// poll sees the markers) and steers pending markers into it. `allow_deferred` frees markers
-/// a failed wake left waiting; `wake_steer_ids` names the cargo this turn itself carries.
-pub(crate) fn register_live_agent(app: &App, chat_id: &str, agent: &Arc<SessionTurn>, allow_deferred: bool, wake_steer_ids: Option<&HashSet<String>>) -> Result<(), String> {
-	app.jobs.wake.lock().live_agents.insert(chat_id.to_owned(), agent.clone());
+/// Restores pending deliveries from disk and marks deferred/wake cargo for the turn about to
+/// attach `agent`. Called before `StartingTurn::attach_handle`, followed by `hand_off_eligible`.
+pub(crate) fn prepare_turn_steers(app: &App, chat_id: &str, agent: &Arc<SessionTurn>, allow_deferred: bool, wake_steer_ids: Option<&HashSet<String>>) -> Result<(), String> {
 	restore_pending_deliveries(app, chat_id)?;
 	if let Some(queue) = app.jobs.wake.lock().queues.get_mut(chat_id) {
 		for entry in queue.iter_mut() {
@@ -207,20 +209,14 @@ pub(crate) fn register_live_agent(app: &App, chat_id: &str, agent: &Arc<SessionT
 			}
 		}
 	}
-	hand_off_eligible(app, chat_id, agent);
 	Ok(())
-}
-
-/// The agent of the chat's turn, while one is registered.
-pub(crate) fn live_agent(app: &App, chat_id: &str) -> Option<Arc<SessionTurn>> {
-	app.jobs.wake.lock().live_agents.get(chat_id).cloned()
 }
 
 /// The steer route's hand-off: false when no turn is live (the route answers 409). The parked
 /// copy rides the chat's next run if this one ends before persisting it.
 pub fn steer_live_chat(app: &App, chat_id: &str, message: Json) -> bool {
 	let mut wake = app.jobs.wake.lock();
-	let Some(agent) = wake.live_agents.get(chat_id).cloned() else { return false };
+	let Some(agent) = live_agent(app, chat_id) else { return false };
 	agent.steer(message.clone());
 	wake.user_steers.entry(chat_id.to_owned()).or_default().push(UserSteer { message, handed_to: Some(agent) });
 	true
@@ -235,12 +231,6 @@ pub(crate) fn reconcile_user_steers(app: &App, chat_id: &str, persisted: &[Json]
 	if queue.is_empty() {
 		wake.user_steers.remove(chat_id);
 	}
-}
-
-/// Clears the live agent at settlement, before `settle_steers`, so its re-pump cannot hand a
-/// marker to the dying agent.
-pub(crate) fn unregister_live_agent(app: &App, chat_id: &str) {
-	app.jobs.wake.lock().live_agents.remove(chat_id);
 }
 
 /// At settlement, with the run's persisted messages: markers it delivered are acknowledged;

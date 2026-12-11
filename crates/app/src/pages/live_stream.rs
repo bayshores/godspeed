@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use gpui_kit::{Context, Entity, SharedString, Task};
 use gs_core::messages::attachments::ChatAttachment;
-use gs_services::turns::turn_runs::{TurnStreamEvent, abort_turn, attach_turn, running_turn};
+use gs_services::turns::{TurnStreamEvent, abort_turn, attach_turn, running_turn};
 
 use crate::bridge;
 use crate::reading::TeacherText;

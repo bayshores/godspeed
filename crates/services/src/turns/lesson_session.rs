@@ -204,7 +204,7 @@ fn keep(app: &App, plan: &SessionPlan, effort: Option<&str>, session: &Arc<Sessi
 /// Closes the chats' sessions on agents other than `agent` that no turn is using, so those agents'
 /// programs stop once nothing else holds them. One in a turn closes when the turn settles.
 pub(crate) fn close_other_agents_sessions(app: &App, agent: FolderAgent) {
-	let running = app.turns.in_flight.lock().clone();
+	let running = super::active_turns::running_chat_ids(app);
 	app.turns.sessions.lock().retain(|chat_id, kept| kept.agent == agent || running.contains(chat_id));
 }
 

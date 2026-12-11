@@ -35,7 +35,7 @@ pub(crate) fn list_lessons(call: &ToolCall<'_>, args: &Json) -> Json {
 			lesson.insert("spaceName", space_name);
 			lesson.insert_present("phase", c.get("phase"));
 			lesson.insert("waitingForLearner", if c["pendingQuestion"].truthy() { c["pendingQuestion"].clone() } else { c["pendingProblem"].clone() });
-			lesson.insert("running", crate::turns::turn_liveness::is_turn_running(app, c["id"].str_or_empty()));
+			lesson.insert("running", crate::turns::active_turns::is_turn_running(app, c["id"].str_or_empty()));
 			lesson.insert_present("updatedAt", c.get("updatedAt"));
 			Json::Obj(lesson)
 		})

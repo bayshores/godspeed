@@ -20,7 +20,7 @@ use gs_core::study::review::{ReviewSitting, ReviewSpace, item_key, pick_reviews,
 use gs_core::study::topic_end::{SITTING_GAP_MS, sitting_start};
 use gs_json::{Json, json};
 
-use super::turn_liveness::is_turn_running;
+use super::active_turns::is_turn_running;
 use crate::App;
 use crate::app::agent_actions::record_answer;
 use crate::graph::progress::{SpaceReviews, progress_for, space_order_for, space_reviews};

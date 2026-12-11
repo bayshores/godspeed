@@ -10,8 +10,7 @@ use gs_services::app::agent_actions::recent_agent_actions;
 use gs_services::graph::extraction_runs::abort_extraction;
 use gs_services::jobs::observability::activity_feed;
 use gs_services::jobs::{AbortRefusal, abort_job};
-use gs_services::turns::is_turn_running;
-use gs_services::turns::turn_runs::abort_turn;
+use gs_services::turns::{abort_turn, is_turn_running};
 use gs_services::turns::turn_work::{lesson_work, teacher_work};
 use gs_services::workspace::all_sessions;
 

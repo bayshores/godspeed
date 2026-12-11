@@ -17,7 +17,7 @@ use gs_runtime::fake::{FakeAgent, FakeStep};
 use gs_services::app::agent_folder::set_folder_agent;
 use gs_services::app::agents::use_runtime;
 use gs_services::app::window_page::window_page;
-use gs_services::turns::turn_liveness::is_turn_running;
+use gs_services::turns::is_turn_running;
 
 use super::lesson_views::type_in;
 use super::reach::click_in_sight;

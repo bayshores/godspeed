@@ -1,7 +1,5 @@
-//! The background jobs: the agent they run on, the permission questions they wait on, the wake
-//! pipeline and the activity feed.
+//! The background jobs: the agent they run on, the wake pipeline, and the activity feed.
 
-pub mod asks;
 pub mod job_agent;
 mod lifecycle;
 pub mod observability;
@@ -16,8 +14,7 @@ use gs_agent::subagents::bg_llm_semaphore::BgLlmSlots;
 pub use lifecycle::{AbortRefusal, abort_job, list_all_jobs};
 pub use wake::{note_steers_durable, steer_live_chat};
 pub(crate) use wake::{
-	deliver_job_result, discard_chat_deliveries, live_agent, reconcile_user_steers, register_live_agent, set_job_respawn, set_turn_runner, settle_steers,
-	steer_waits, unregister_live_agent,
+	deliver_job_result, discard_chat_deliveries, hand_off_eligible, prepare_turn_steers, reconcile_user_steers, set_job_respawn, set_turn_runner, settle_steers, steer_waits,
 };
 
 /// The jobs' live state inside `App`.
@@ -28,7 +25,6 @@ pub struct JobsState {
 	pub aborts: Arc<JobAborts>,
 	/// The permits every job's agent session runs under.
 	pub(crate) pool: Arc<BgLlmSlots>,
-	pub(crate) asks: asks::JobAsks,
 }
 
 #[cfg(test)]

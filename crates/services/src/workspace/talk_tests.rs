@@ -14,8 +14,8 @@ use crate::app::test_support::{scratch_dir, test_app};
 use crate::turns::chat_handler::handle_chat_input;
 use crate::turns::lessons::create_chat;
 use crate::turns::stand_in::{Lesson, bash, lesson, text, tool};
-use crate::turns::turn_liveness::is_turn_running;
-use crate::turns::turn_runs::{abort_turn, answer_approval};
+use crate::turns::active_turns::{abort_turn, is_turn_running};
+use crate::turns::approvals::answer_approval;
 use crate::turns::turn_work::{lesson_work, teacher_work};
 
 const A: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";

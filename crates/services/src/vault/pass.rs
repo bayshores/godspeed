@@ -35,7 +35,7 @@ use crate::graph::extraction_runs::runs;
 use crate::graph::progress::{lesson_answered_topics, progress_for, space_mistakes};
 use crate::graph::topics::topic_grouping_pending;
 use crate::jobs::job_agent::job_agent;
-use crate::turns::turn_liveness::turns_running;
+use crate::turns::active_turns::turns_running;
 
 /// After a failed run, the same pass is not sent again for this long.
 const RETRY_AFTER_MS: i64 = 10 * 60_000;

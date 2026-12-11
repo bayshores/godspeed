@@ -12,7 +12,7 @@ use gs_json::{Json, json};
 use super::pump::pump;
 use super::wake::{deliver_job_result, finalize_steer, note_steers_durable, queue_steer, steer_id};
 use crate::App;
-use crate::turns::turn_liveness::is_turn_running;
+use crate::turns::active_turns::is_turn_running;
 
 pub(super) const SWEEP_THROTTLE_MS: i64 = 30_000;
 

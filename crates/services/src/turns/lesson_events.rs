@@ -10,8 +10,7 @@ use gs_core::messages::lesson_markers::new_keep_going_marker;
 use gs_core::study::topic_end::{has_opener, has_stop};
 use gs_json::json;
 
-use super::dismissal_park::park_dismissal;
-use super::turn_liveness::is_turn_running;
+use super::active_turns::{is_turn_running, park_dismissal};
 use crate::App;
 
 /// How Keep going landed.
@@ -62,10 +61,10 @@ pub fn dismiss_problem(app: &App, chat_id: &str, input: DismissInput) -> Result<
 	{
 		let _guard = app.locks.lock(LockKey::Chat(chat_id));
 		let Some(chat) = app.stores.chats.get_chat(chat_id) else { return Ok(DismissOutcome::UnknownLesson) };
-		if is_turn_running(app, chat_id) {
-			park_dismissal(app, chat_id, input);
-			return Ok(DismissOutcome::Parked);
-		}
+		let input = match park_dismissal(app, chat_id, input) {
+			Ok(()) => return Ok(DismissOutcome::Parked),
+			Err(input) => input,
+		};
 		let appends = match dismiss_appends(&chat, &input) {
 			Ok(appends) => appends,
 			Err(err) => return Ok(DismissOutcome::Refused(err.0)),
@@ -81,11 +80,12 @@ pub fn dismiss_problem(app: &App, chat_id: &str, input: DismissInput) -> Result<
 #[cfg(test)]
 mod tests {
 	use gs_core::messages::role::is_custom;
+	use gs_core::session::turn_cause::TurnCause;
 	use gs_json::Json;
 
 	use super::*;
 	use crate::app::test_support::{scratch_dir, test_app};
-	use crate::turns::turn_liveness::{begin_turn, end_turn};
+	use crate::turns::active_turns::begin_turn;
 
 	/// Regularization ends on a conclude; with `opener`, topic_done stores the next topic's opener.
 	fn ended(opener: bool) -> Vec<Json> {
@@ -141,9 +141,9 @@ mod tests {
 		let root = scratch_dir("keep-going-turn");
 		let app = test_app(&root);
 		let id = lesson(&app, &[]);
-		assert!(begin_turn(&app, &id));
+		let guard = begin_turn(&app, &id, TurnCause::First).unwrap();
 		assert_eq!(keep_going(&app, &id, "c9"), Ok(KeepGoing::Kept { opener: false, running: true }));
-		end_turn(&app, &id);
+		drop(guard);
 		assert_eq!(markers(&app, &id), [json!("c9")]);
 	}
 
@@ -155,16 +155,23 @@ mod tests {
 			json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "p1", "name": "problem", "arguments": { "number": "1", "question": "Prove it." } }], "timestamp": 1 }),
 			json!({ "role": "toolResult", "toolCallId": "p1", "toolName": "problem", "details": { "part": "problem" }, "isError": false, "timestamp": 1 }),
 		];
-		let id = lesson(&app, &problem_msgs);
+		let parked_id = lesson(&app, &problem_msgs);
+		let idle_id = lesson(&app, &problem_msgs);
 		let input = DismissInput { problem_call_id: "p1".to_owned() };
 		assert_eq!(dismiss_problem(&app, "chat_gone", input.clone()), Ok(DismissOutcome::UnknownLesson));
-		assert!(begin_turn(&app, &id));
-		assert_eq!(dismiss_problem(&app, &id, input.clone()), Ok(DismissOutcome::Parked));
-		end_turn(&app, &id);
+
+		// Parked during an active turn and applied atomically when the turn ends.
+		let guard = begin_turn(&app, &parked_id, TurnCause::Message).unwrap();
+		assert_eq!(dismiss_problem(&app, &parked_id, input.clone()), Ok(DismissOutcome::Parked));
+		drop(guard);
+		let saved_parked = app.stores.chats.get_chat(&parked_id).unwrap();
+		assert!(saved_parked["messages"].items().iter().any(|m| is_custom(m, "problem-dismissed")));
+
+		// Written immediately when no turn is running.
 		let mut events = app.events.subscribe();
-		assert_eq!(dismiss_problem(&app, &id, input), Ok(DismissOutcome::Done));
+		assert_eq!(dismiss_problem(&app, &idle_id, input), Ok(DismissOutcome::Done));
 		assert_eq!(events.try_recv().unwrap().kind, EventKind::RecordChanged);
-		let saved = app.stores.chats.get_chat(&id).unwrap();
+		let saved = app.stores.chats.get_chat(&idle_id).unwrap();
 		assert!(saved["messages"].items().iter().any(|m| is_custom(m, "problem-dismissed")));
 	}
 }

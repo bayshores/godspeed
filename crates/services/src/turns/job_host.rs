@@ -20,11 +20,12 @@ use gs_pdf::Pdf;
 use gs_store::chats::ChatStore;
 use gs_store::jobs::JobStore;
 
+use super::active_turns::running_turn;
+use super::approvals::approve_job;
 use super::turn_work;
 use crate::App;
-use crate::jobs::asks::approve_on;
+use crate::jobs::deliver_job_result;
 use crate::jobs::job_agent::job_agent;
-use crate::jobs::{deliver_job_result, live_agent};
 use crate::spaces::{keep_page, kept_pages_at};
 
 struct AppJobs(Arc<App>);
@@ -43,7 +44,7 @@ impl JobHost for AppJobs {
 	}
 
 	fn approve(&self, chat_id: &str) -> Approve {
-		approve_on(&self.0, chat_id.to_owned())
+		approve_job(&self.0, chat_id.to_owned())
 	}
 
 	fn pdf(&self) -> &Pdf {
@@ -97,7 +98,7 @@ pub(crate) fn run_job(app: &Arc<App>, job_id: &str, input: Option<Json>) {
 	let runner = create_job_runner(Arc::new(AppJobs(app.clone())));
 	let mut job = Box::pin(runner.run_job(job_id.to_owned(), input));
 	if job.as_mut().poll(&mut Context::from_waker(noop_waker_ref())).is_pending() {
-		let turn = app.stores.jobs.get_job(job_id).and_then(|j| live_agent(app, j["chatId"].as_str()?)).filter(|agent| agent.is_running()).map(|agent| agent.next_model_call());
+		let turn = app.stores.jobs.get_job(job_id).and_then(|j| running_turn(app, j["chatId"].as_str()?)).filter(|h| h.turn().is_running()).map(|h| h.turn().next_model_call());
 		detach("job", async move {
 			if let Some(turn) = turn {
 				turn.await;

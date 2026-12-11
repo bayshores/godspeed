@@ -4,13 +4,13 @@
 
 1. The lesson page sends `{chatId, input}` to `handle_chat_input` (`send_input`, `crates/app/src/records/send.rs`). Input is one event: `text`, `answer`, `continue`, `next` (practice, study or homework), `open` (a homework problem picked by number), `opener-answer` or `idea` (a pick from Ideas, or the Study or Work on it key that starts a deadline's or a file's new lesson: which row or key and on what, told to the teacher in one sentence `core::contracts::ideas` builds, never shown on the learner's side) (`core::messages::input_events`). `dismiss-problem` is the only dismissal: it discards an open problem and never starts a turn.
 2. Handler turns input, or queued steers, into record appends.
-3. `begin_turn(chatId)` registers turn in `turn_liveness` (in memory). A turn already running is refused (a 409 reply); a line the learner sends while a reply is being written steers that reply instead (`steer_live_chat`). An input the app sends on its own (a continuation, or the go-ahead a Keep going owes) is dropped when a turn runs, and the running turn's end decides again what is owed.
+3. `begin_turn(chatId, cause)` registers the turn in `services::turns::active_turns` (in memory). A turn already running is refused (a 409 reply); a line the learner sends while a reply is being written steers that reply instead (`steer_live_chat`). An input the app sends on its own (a continuation, or the go-ahead a Keep going owes) is dropped when a turn runs, and the running turn's end decides again what is owed.
 4. `save_messages` writes input before anything streams (write-ahead).
 5. Handler builds the turn's instructions and tools from the record (`lesson_setup`) and runs the turn on the lesson's agent session (`SessionTurn`, see below).
 6. The turn's events stream to the page that watches it (`ui_stream`, `attach_turn`): each piece of the reply as it is written, at most every 100 ms.
 7. At turn end, `persist_turn` saves reply and `append_turn_usage` logs usage.
 8. `trigger_extraction` runs only when `extracts_facts` holds on the saved record (every non-chat lesson kind except practice, and any `ChatKind::Chat` session with a plan or a posed `quiz` or `explain` check), then checks coverage and starts background extraction if enough teacher prose is uncovered (§6).
-9. `end_turn` runs last, on every path, so registry never stays locked.
+9. `finish_turn` runs last, on every path, applying any parked dismissal and releasing the registry entry atomically so it never stays locked.
 
 ### The agent session
 
@@ -130,6 +130,6 @@ Accounting: [compaction-accounting.md](../compaction-accounting.md). Every call 
 
 - Extraction failures stay inside extraction. Saving turn must not fail quietly: a failed input write refuses turn before any agent starts, and `persist_turn` fails on a failed reply write.
 - Runner reports a settlement failure before `TurnStreamEvent::Done` and releases liveness even then.
-- If a page attaches after a failed turn left registry, a small in-memory notice is kept (`services::turns::turn_runs`). The next accepted turn, lesson deletion or quitting the app clears it. Nothing goes into saved transcript.
+- If a page attaches after a failed turn left registry, a small in-memory notice is kept (`services::turns::active_turns`). The next accepted turn, lesson deletion or quitting the app clears it. Nothing goes into saved transcript.
 - Steer reconciliation reads saved record, so a later bookkeeping failure cannot replay saved learner input.
 - The app never resends an answer blindly. Submit first checks saved record and whether a turn runs. A stream ending without a final event gets one read-only reattach; a second failure shows an error line.

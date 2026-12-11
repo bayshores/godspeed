@@ -3,7 +3,7 @@
 //! pipeline's steers come through here too. The event becomes record appends (written ahead,
 //! before the turn runs), the turn's instructions and tools are built from the record, and the
 //! turn runs on the chat's agent session as a background object that views attach to through
-//! `turn_runs`. Sending the event only acknowledges.
+//! `active_turns`. Sending the event only acknowledges.
 
 use std::future::Future;
 use std::path::PathBuf;
@@ -32,10 +32,11 @@ use gs_engine::turn::ui_stream::{SettleError, TurnSpec, run_pi_turn};
 use gs_json::{Json, json};
 use parking_lot::Mutex;
 
+use super::active_turns::{StartingTurn, begin_turn, finish_turn, finish_turn_logged, remember_turn_failure, turn_started};
+use super::approvals;
 use super::attachments::{AttachmentError, store_attachments};
 use super::chat_reply::{ChatReply, ReplyBody};
 use super::compaction::{CompactionDeps, ensure_compacted, kick_compaction, summarize_at_tokens};
-use super::dismissal_park::{apply_parked_dismissal, log_parked_dismissal};
 use super::folder_chats::{changes_file_inside, chat_folder};
 use super::homework::due_today_line_for;
 use super::lesson_problems::problems_view;
@@ -45,8 +46,6 @@ use super::lesson_setup::{LessonTurn, draws_figures, every_turn_rules_for, lesso
 use super::test_watch;
 use super::reply_nudges::{add_notes, reply_notes, take_notes};
 use super::review::askable;
-use super::turn_liveness::{begin_turn, end_turn, turn_started};
-use super::turn_runs::{Unstarted, register_turn, remember_turn_failure, unregister_turn};
 use super::turn_service::{persist_turn, trigger_extraction};
 use super::turn_work;
 use crate::App;
@@ -57,7 +56,7 @@ use crate::app::agents;
 use crate::app::today_note::today_note_for;
 use crate::graph::progress::lesson_ended;
 use crate::spaces::citations::{check_cites, mark_notes};
-use crate::jobs::{note_steers_durable, reconcile_user_steers, register_live_agent, settle_steers, unregister_live_agent};
+use crate::jobs::{hand_off_eligible, note_steers_durable, prepare_turn_steers, reconcile_user_steers, settle_steers};
 
 /// The live update window of a turn's stream.
 const UPDATE_FLUSH_MS: i64 = 100;
@@ -121,26 +120,23 @@ async fn run(app: &Arc<App>, chat_id: &str, input: TurnInput) -> ChatReply {
 		Ok(accepted) => accepted,
 		Err(reply) => return reply,
 	};
-	let unstarted = Unstarted { app, chat_id };
 	match start_turn(app, chat_id, &input, &effective, accepted) {
-		Ok(()) => {
-			std::mem::forget(unstarted);
-			ChatReply::ok_json()
-		}
+		Ok(()) => ChatReply::ok_json(),
 		Err(err) => {
-			drop(unstarted);
 			eprintln!("[chat {chat_id}] turn failed to start: {err}");
 			ChatReply::error(500, "Failed to start the turn")
 		}
 	}
 }
 
-/// The input as it landed: the record it was read from, its appends, the saved list, and why it ran.
+/// The input as it landed: the record it was read from, its appends, the saved list, why it ran,
+/// and the `StartingTurn` guard that releases the chat if startup aborts or panics.
 struct Accepted {
 	record: Json,
 	appends: Vec<Json>,
 	merged: Vec<Json>,
 	cause: TurnCause,
+	starting: StartingTurn,
 }
 
 /// Turns the input into record appends and writes them ahead of the turn, under the chat's lock.
@@ -214,17 +210,17 @@ fn write_ahead(app: &Arc<App>, chat_id: &str, input: &TurnInput, attachments: &[
 	}
 
 	// One turn per chat: a second request means a stale client raced a live one.
-	if !begin_turn(app, chat_id) {
+	let cause = turn_cause(input, &messages);
+	let Some(starting) = begin_turn(app, chat_id, cause) else {
 		eprintln!("[chat {chat_id}] turn already in flight — request rejected");
 		return Err(ChatReply::error(409, "A turn is already running for this session"));
-	}
-	let cause = turn_cause(input, &messages);
-	turn_work::begin(app, chat_id, cause);
+	};
 	if let Err(err) = app.stores.chats.save_messages(chat_id, &merged) {
 		eprintln!("[chat {chat_id}] write-ahead persist failed: {err}");
+		drop(_guard);
 		// The begun turn is announced and settled, as Node's begin and end did.
 		turn_started(app, chat_id);
-		end_turn(app, chat_id);
+		drop(starting);
 		return Err(ChatReply { status: 500, body: ReplyBody::Text(NOT_SAVED.to_owned()) });
 	}
 	turn_started(app, chat_id);
@@ -235,7 +231,7 @@ fn write_ahead(app: &Arc<App>, chat_id: &str, input: &TurnInput, attachments: &[
 		test_watch::told(app, chat_id, run);
 	}
 	note_steers_durable(app, chat_id, &merged);
-	Ok(Accepted { record, appends, merged, cause })
+	Ok(Accepted { record, appends, merged, cause, starting })
 }
 
 /// Each finished text has its source marks checked, noting what was removed for the next reply.
@@ -265,7 +261,7 @@ fn free_changes(app: &Arc<App>, chat_id: &str, folder: PathBuf, works_in: PathBu
 
 /// Builds the turn on the chat's agent session and starts it as a background object.
 fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json, accepted: Accepted) -> Result<(), String> {
-	let Accepted { record, appends, merged, cause } = accepted;
+	let Accepted { record, appends, merged, cause, starting } = accepted;
 	let kind = ChatKind::of(&record);
 	// Try again runs again from before a failed or stopped reply, on a new session.
 	let fresh = matches!(input, TurnInput::Chat(ChatInput::Continue));
@@ -315,6 +311,7 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 		used_tool_call_ids: collect_tool_call_ids(&merged),
 		refuse_asks: (cause == TurnCause::Job).then(|| JOB_ASK_REFUSAL.to_owned()),
 		allow_asks: free_writes.map(|folder| free_changes(app, chat_id, folder, works_in.clone())),
+		approve: Some(approvals::approve_turn(app, chat_id.to_owned())),
 	});
 
 	turn.subscribe(turn_work::listener(app, chat_id, record["spaceId"].as_str()));
@@ -323,12 +320,12 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 	turn.on_desk(turn_work::desk_listener(app, chat_id));
 	let steps = collect_usage_and_notes(app, chat_id, kind == ChatKind::Chat, &turn);
 
-	// Registered before the turn starts, so markers pending for the chat ride its first call. A
-	// side turn around a held open question can also take job results while keeping the question open.
-	if !side_turn || held_open {
+	let steerable = !side_turn || held_open;
+	// Restored before attaching the handle, so a disk failure aborts startup via `StartingTurn`.
+	if steerable {
 		let wake_ids = matches!(input, TurnInput::Steers(_)).then(|| appends.iter().filter_map(|m| m["id"].as_str().map(str::to_owned)).collect());
 		let allow_deferred = !matches!(input, TurnInput::Steers(_) | TurnInput::Chat(ChatInput::Continue));
-		register_live_agent(app, chat_id, &turn, allow_deferred, wake_ids.as_ref())?;
+		prepare_turn_steers(app, chat_id, &turn, allow_deferred, wake_ids.as_ref())?;
 	}
 
 	let settle = Settle { app: Arc::downgrade(app), chat_id: chat_id.to_owned(), turn: Arc::downgrade(&turn), session: Arc::new(facts), session_settled: Arc::new(AtomicBool::new(false)) };
@@ -363,8 +360,14 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 		}),
 		update_flush_ms: UPDATE_FLUSH_MS,
 	});
-	register_turn(app, chat_id, handle.clone());
+	starting.attach_handle(handle.clone(), steerable);
+	// Steered after attaching (so `live_agent` sees this handle) and before `start()` (so pending
+	// markers ride the turn's first call).
+	if steerable {
+		hand_off_eligible(app, chat_id, handle.turn());
+	}
 	handle.start();
+	starting.mark_started();
 	Ok(())
 }
 
@@ -415,9 +418,23 @@ struct Settle {
 }
 
 impl Settle {
+	/// Shared teardown for succeeded and failed settlement: atomically finishes the active turn
+	/// (applying any parked dismissal and recording `failure`), then reconciles learner steers
+	/// before job steers so a re-pumped wake turn never replays an already-persisted learner steer.
+	fn complete(&self, app: &Arc<App>, persisted: &[Json], turn: Option<&Arc<SessionTurn>>, failure: Option<&str>) -> Result<(), String> {
+		let chat_id = self.chat_id.as_str();
+		match failure {
+			None => finish_turn(app, chat_id)?,
+			Some(text) => finish_turn_logged(app, chat_id, Some(text)),
+		}
+		reconcile_user_steers(app, chat_id, persisted);
+		settle_steers(app, chat_id, persisted, failure.is_some(), turn);
+		Ok(())
+	}
+
 	/// Persist and finish, in the order that makes "turn-settled" imply durable truth: persist,
-	/// usage, extraction, the parked dismissal, then end_turn and unregister, then the steers, then
-	/// the compaction kick.
+	/// usage, extraction, atomic parked-dismissal apply and turn release, steer reconciliation,
+	/// then vault queueing and the compaction kick.
 	fn finished(&self, app: &Arc<App>, turn_messages: &[Json], usage: Usage, extraction: Option<(Option<&str>, f64)>) -> Result<(), SettleError> {
 		let chat_id = self.chat_id.as_str();
 		let stamped = persist_turn(app, chat_id, 0, turn_messages)?;
@@ -441,16 +458,10 @@ impl Settle {
 		{
 			trigger_extraction(app, chat_id, scope, chunk_tokens);
 		}
-		apply_parked_dismissal(app, chat_id)?;
+		self.complete(app, &stamped, turn.as_ref(), None)?;
 		if lesson_ended(app, chat_id) {
 			crate::vault::queue_lesson(app, chat_id);
 		}
-		end_turn(app, chat_id);
-		apply_parked_dismissal(app, chat_id)?;
-		unregister_turn(app, chat_id);
-		unregister_live_agent(app, chat_id);
-		settle_steers(app, chat_id, &stamped, false, turn.as_ref());
-		reconcile_user_steers(app, chat_id, &stamped);
 		kick(app, chat_id);
 		Ok(())
 	}
@@ -459,8 +470,7 @@ impl Settle {
 	fn failed(&self, err: &SettleError, reported: Option<&str>) {
 		let Some(app) = self.app.upgrade() else { return };
 		let chat_id = self.chat_id.as_str();
-		log_parked_dismissal(&app, chat_id);
-		remember_turn_failure(&app, chat_id, reported.map_or_else(|| settlement_error_text(err), str::to_owned).as_str());
+		let notice = reported.map_or_else(|| settlement_error_text(err), str::to_owned);
 		// The save may have landed before later bookkeeping failed: reconcile against what is on disk.
 		let persisted = app.stores.chats.get_chat(chat_id).and_then(|r| r["messages"].as_arr().cloned()).unwrap_or_default();
 		let turn = self.turn.upgrade();
@@ -468,12 +478,7 @@ impl Settle {
 			let seen = self.session.last_sent.as_deref().filter(|id| persisted.iter().any(|m| m["id"].as_str() == Some(*id)));
 			settle_turn_session(&app, chat_id, &self.session, turn.as_deref(), seen, reported);
 		}
-		end_turn(&app, chat_id);
-		log_parked_dismissal(&app, chat_id);
-		unregister_turn(&app, chat_id);
-		unregister_live_agent(&app, chat_id);
-		reconcile_user_steers(&app, chat_id, &persisted);
-		settle_steers(&app, chat_id, &persisted, true, turn.as_ref());
+		let _ = self.complete(&app, &persisted, turn.as_ref(), Some(&notice));
 	}
 }
 
@@ -529,8 +534,8 @@ mod tests {
 
 	use super::*;
 	use crate::app::test_support::{scratch_dir, test_app};
-	use crate::turns::turn_liveness::is_turn_running;
-	use crate::turns::turn_runs::attach_turn;
+	use crate::turns::active_turns::{attach_turn, is_turn_running};
+	use crate::turns::approvals::answer_approval;
 
 	fn lesson(app: &App) -> String {
 		app.stores.chats.create_chat("Sets", None, None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned()
@@ -561,15 +566,12 @@ mod tests {
 		let root = scratch_dir("chat-unstarted");
 		let app = test_app(&root);
 		let chat_id = lesson(&app);
-		assert!(begin_turn(&app, &chat_id));
-		let starting = gs_base::tasks::spawn("test", {
-			let (app, chat_id) = (app.clone(), chat_id.clone());
-			async move {
-				let _unstarted = Unstarted { app: &app, chat_id: &chat_id };
-				panic!("the agent could not be built");
-			}
+		let starting = begin_turn(&app, &chat_id, TurnCause::First).unwrap();
+		let running = gs_base::tasks::spawn("test", async move {
+			let _guard = starting;
+			panic!("the agent could not be built");
 		});
-		assert!(starting.await.unwrap_err().is_panic());
+		assert!(running.await.unwrap_err().is_panic());
 		assert!(!is_turn_running(&app, &chat_id));
 		assert!(attach_turn(&app, &chat_id).await.is_none());
 	}
@@ -613,7 +615,6 @@ mod tests {
 			assert_eq!(refused, Some(400));
 			let opened = write_ahead(&app, &chat_id, &pick("2b"), &[]).err().map(|r| (r.status, format!("{:?}", r.body)));
 			assert_eq!(opened, None, "a done one opens again");
-			end_turn(&app, &chat_id);
 			assert_eq!(custom_types(&app, &chat_id).last().map(String::as_str), Some("practice-next"), "{:?}", chat["kind"]);
 		}
 	}
@@ -643,14 +644,12 @@ mod tests {
 		let app = test_app(&root);
 		let typed = resumed_lesson(&app, Vec::new());
 		assert!(write_ahead(&app, &typed, &text("Where were we?"), &[]).is_ok());
-		end_turn(&app, &typed);
 		assert_eq!(custom_types(&app, &typed)[3..], ["today-context", "app-note", "user"]);
 
 		let quiz = json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "q1", "name": "quiz", "arguments": {} }], "stopReason": "toolUse", "timestamp": clock::now_ms() });
 		let answered = resumed_lesson(&app, vec![quiz]);
 		let answer = TurnInput::Chat(ChatInput::Answer { tool_call_id: "q1".to_owned(), answer: json!({ "kind": "quiz", "dontKnow": true }), attachments: None });
 		assert!(write_ahead(&app, &answered, &answer, &[]).is_ok());
-		end_turn(&app, &answered);
 		let types = custom_types(&app, &answered);
 		assert_eq!(types[types.len() - 2..], ["toolResult", "app-note"]);
 		let record = app.stores.chats.get_chat(&answered).unwrap();
@@ -664,9 +663,9 @@ mod tests {
 		let quiz = json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "q1", "name": "quiz", "arguments": {} }], "stopReason": "toolUse", "timestamp": clock::now_ms() });
 		let chat_id = resumed_lesson(&app, vec![quiz]);
 		let skip = TurnInput::Chat(ChatInput::Answer { tool_call_id: "q1".to_owned(), answer: json!({ "kind": "quiz", "dismissed": true }), attachments: None });
-		assert!(write_ahead(&app, &chat_id, &skip, &[]).is_ok(), "a skip is owed a reaction like any answer");
+		let accepted = write_ahead(&app, &chat_id, &skip, &[]).expect("a skip is owed a reaction like any answer");
 		assert!(is_turn_running(&app, &chat_id));
-		end_turn(&app, &chat_id);
+		drop(accepted);
 		let record = app.stores.chats.get_chat(&chat_id).unwrap();
 		let saved = record["messages"].as_arr().unwrap().iter().find(|m| m["toolCallId"].as_str() == Some("q1") && Role::ToolResult.is(m)).unwrap();
 		assert_eq!(saved["details"]["dismissed"], json!(true));
@@ -683,7 +682,6 @@ mod tests {
 		assert!(write_ahead(&app, &chat_id, &answer("q1"), &[]).is_err(), "q2 still waits: no turn");
 		assert_eq!(custom_types(&app, &chat_id)[3..], ["assistant", "toolResult"]);
 		assert!(write_ahead(&app, &chat_id, &answer("q2"), &[]).is_ok());
-		end_turn(&app, &chat_id);
 		assert_eq!(custom_types(&app, &chat_id)[3..], ["assistant", "toolResult", "toolResult", "app-note"]);
 	}
 
@@ -716,7 +714,6 @@ mod tests {
 
 		use crate::app::agent_folder::set_folder_agent;
 		use crate::app::agents::use_runtime;
-		use crate::turns::turn_runs::answer_approval;
 
 		let root = scratch_dir("chat-job-refuses-asks");
 		let app = test_app(&root);
@@ -845,6 +842,7 @@ mod tests {
 				used_tool_call_ids: Vec::new(),
 				refuse_asks: None,
 				allow_asks: None,
+				approve: None,
 			});
 			if send_ok {
 				turn.run().await.unwrap();
@@ -945,6 +943,7 @@ mod tests {
 			used_tool_call_ids: Vec::new(),
 			refuse_asks: None,
 			allow_asks: None,
+			approve: None,
 		});
 		assert_eq!(turn_open_failed.native_id(), None);
 		let settle_poison = Settle {
@@ -957,5 +956,86 @@ mod tests {
 		settle_poison.failed(&SettleError::Other("open failed".into()), Some("No conversation found with session ID: sess-poison"));
 		assert!(app.stores.chats.get_chat(&chat_poison).unwrap()["agentSession"].is_null(), "poisoned agentSession is cleared even when native_id is None");
 		assert!(!app.turns.sessions.lock().contains_key(&chat_poison), "dead subprocess is evicted immediately instead of waiting 10 idle minutes");
+	}
+
+	#[tokio::test(flavor = "multi_thread")]
+	async fn settle_reconciles_user_steers_before_waking_pending_jobs_on_both_paths() {
+		use gs_core::messages::native_messages::new_user_steer;
+		use gs_core::session::jobs::build_subagent_steer;
+		use gs_engine::turn::tool_host::ToolHost;
+		use gs_engine::turn::ui_stream::{TurnSpec, run_pi_turn};
+		use crate::jobs::{deliver_job_result, steer_live_chat};
+
+		let root = scratch_dir("chat-settle-steer-order");
+		let app = test_app(&root);
+		let chat_id = lesson(&app);
+		let turn = SessionTurn::new(SessionTurnSpec {
+			open: Box::new(|_| Box::pin(async { Err("unused".to_owned()) })),
+			host: ToolHost::new(Vec::new(), Default::default()),
+			check_text: Box::new(str::to_owned),
+			model: agent_model(),
+			used_tool_call_ids: Vec::new(),
+			refuse_asks: None,
+			allow_asks: None,
+			approve: None,
+		});
+		let handle = run_pi_turn(TurnSpec {
+			turn: turn.clone(),
+			on_error: Box::new(str::to_owned),
+			on_settle_error: Box::new(|e| e.to_string()),
+			on_settle_failure: Box::new(|_, _| {}),
+			on_finish: Box::new(|_| Ok(())),
+			update_flush_ms: 100,
+		});
+		let guard = begin_turn(&app, &chat_id, TurnCause::Message).unwrap();
+		guard.attach_handle(handle, true);
+		guard.mark_started();
+
+		let user_steer = new_user_steer("wait up", "steer_u1");
+		assert!(steer_live_chat(&app, &chat_id, user_steer.clone()));
+		let job = app
+			.stores
+			.jobs
+			.create_job(&gs_store::jobs::CreateJobInit { kind: "research", chat_id: &chat_id, tool_call_id: "c_j1", activity: None, input: None })
+			.unwrap();
+		let job_id = job["id"].str_or_empty().to_owned();
+		let patched = app
+			.stores
+			.jobs
+			.update_job(&job_id, &json!({ "status": "done", "result": { "brief": "ok", "sources": [] }, "delivery": { "kind": "result", "status": "pending" } }))
+			.unwrap()
+			.unwrap();
+		deliver_job_result(&app, build_subagent_steer(&patched, &patched["result"]));
+
+		let seen_user_steers_on_wake = Arc::new(Mutex::new(None::<usize>));
+		let capture = seen_user_steers_on_wake.clone();
+		let weak = Arc::downgrade(&app);
+		crate::jobs::set_turn_runner(
+			&app,
+			Arc::new(move |id, _input| {
+				let app = weak.upgrade().unwrap();
+				let count = app.jobs.wake.lock().user_steers_len(&id);
+				*capture.lock() = Some(count);
+				Box::pin(async { 200 })
+			}),
+		);
+
+		let settle = Settle {
+			app: Arc::downgrade(&app),
+			chat_id: chat_id.clone(),
+			turn: Arc::downgrade(&turn),
+			session: Arc::new(SessionPlanFacts { agent: "claude", hash: "h".into(), last_sent: None }),
+			session_settled: Arc::new(AtomicBool::new(true)),
+		};
+		settle.complete(&app, &[user_steer], Some(&turn), None).unwrap();
+		assert!(!is_turn_running(&app, &chat_id));
+		assert_eq!(app.jobs.wake.lock().user_steers_len(&chat_id), 0, "persisted learner steer reconciled before job pump wakes");
+		for _ in 0..100 {
+			if seen_user_steers_on_wake.lock().is_some() {
+				break;
+			}
+			clock::sleep(20).await;
+		}
+		assert_eq!(*seen_user_steers_on_wake.lock(), Some(0), "wake turn saw zero stale learner steers");
 	}
 }

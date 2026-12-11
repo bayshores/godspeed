@@ -12,9 +12,9 @@ use gs_core::messages::native_messages::{dangling_question_of, open_question_hel
 use gs_core::session::jobs::{JobKind, steer_delivered};
 use gs_json::{Json, json};
 
-use super::wake::{QueuedSteer, Wake, complete_entry, hand_off_eligible, held_by, is_probe_handoff, job_id_of, live_agent, note_steers_durable, steer_id};
+use super::wake::{QueuedSteer, Wake, complete_entry, hand_off_eligible, held_by, is_probe_handoff, job_id_of, note_steers_durable, steer_id};
 use crate::App;
-use crate::turns::turn_liveness::is_turn_running;
+use crate::turns::active_turns::{is_turn_running, live_agent};
 
 pub(super) const POLL_MS: i64 = 400;
 
@@ -103,10 +103,7 @@ async fn run_pump(app: &Arc<App>, chat_id: &str) -> bool {
 		}
 
 		// The live run: its agent takes every eligible marker; settlement re-pumps the rest.
-		let live = live_agent(app, chat_id);
-		if let Some(live) = live
-			&& is_turn_running(app, chat_id)
-		{
+		if let Some(live) = live_agent(app, chat_id) {
 			hand_off_eligible(app, chat_id, &live);
 			let (handable, handoff_waits) = {
 				let wake = app.jobs.wake.lock();

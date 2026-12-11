@@ -20,7 +20,7 @@ List: `EventKind` in `crates/base/src/events.rs`.
 | Event | Payload | Emitted when |
 |---|---|---|
 | `turn-started` | `{chatId}` | `begin_turn` succeeds, for every turn |
-| `turn-settled` | `{chatId}` | `end_turn` on a live entry, after `persist_turn`, so fetches read saved data |
+| `turn-settled` | `{chatId}` | `finish_turn` on a live entry, after `persist_turn`, so fetches read saved data |
 | `jobs-changed` | `{chatId?}` | every job-store write that changed something |
 | `activity-changed` | `{}` | an extraction run changed phase, a deadline request, space check, topic grouping or plugin question started or ended (`agent::extraction::extraction_runs`, `services::spaces::deadline_requests`, `services::spaces::space_checks`, `services::graph::topics`, `services::plugins::ask`) |
 | `chats-changed` | `{}` | a lesson was created, renamed, moved to another space or deleted. The lesson list and the space's progress read it |

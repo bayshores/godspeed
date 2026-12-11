@@ -4,12 +4,11 @@
 //! (`TranscriptBuilder`). Steers, Stop and the learner's answers to permission questions reach the
 //! running turn through it.
 
-use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
-use gs_base::{clock, ids, tasks};
+use gs_base::{clock, tasks};
 use gs_core::messages::native_messages::turn_input;
 use gs_json::{Json, json};
 use gs_runtime::{Ask, End, Part, Session, SessionEvent, ToolReply, Verdict};
@@ -19,6 +18,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use super::abort::Abort;
 use super::call_queue::CallQueue;
 use super::events::{AgentEvent, Listener};
+use super::job_session::Approve;
 use super::messages::{parts_of, tool_result_message};
 use super::record::{TranscriptBuilder, wrote_anything};
 use super::tool_host::{HostReply, ToolHost};
@@ -48,10 +48,6 @@ pub type TextCheck = Box<dyn Fn(&str) -> String + Send + Sync>;
 pub enum DeskEvent {
 	/// One of the agent's own tools started (a command, a file read, a web search).
 	OwnTool { name: String, input: Json },
-	/// A permission question waits for the learner.
-	Approval { id: String, ask: Json },
-	/// It was answered, or denied by Stop or the turn's end.
-	ApprovalDone { id: String },
 }
 
 pub type DeskListener = Arc<dyn Fn(&DeskEvent) + Send + Sync>;
@@ -72,6 +68,9 @@ pub struct SessionTurnSpec {
 	/// When set, a permission ask it says yes to is allowed at once and never reaches the learner
 	/// (a file change inside the folder a chat works in).
 	pub allow_asks: Option<AskRule>,
+	/// How a permission ask waits for the learner when neither `refuse_asks` nor `allow_asks`
+	/// answers it. None denies every ask immediately.
+	pub approve: Option<Approve>,
 }
 
 /// Maximum time to wait for the agent's first event after starting a turn (catches a hung MCP
@@ -125,7 +124,9 @@ struct State {
 	ended_by_tool: bool,
 	/// The session compacted its own history; the lesson rolls over at its next turn.
 	compacted: bool,
-	approvals: HashMap<String, oneshot::Sender<Verdict>>,
+	/// Child of `self.abort` (and of the active drain's abort), cancelled when a drain or turn ends
+	/// so waiting permission asks always unwind cleanly.
+	approval_abort: Abort,
 }
 
 pub struct SessionTurn {
@@ -134,6 +135,7 @@ pub struct SessionTurn {
 	check_text: TextCheck,
 	refuse_asks: Option<String>,
 	allow_asks: Option<AskRule>,
+	approve: Option<Approve>,
 	first_event_timeout_ms: i64,
 	builder: Mutex<TranscriptBuilder>,
 	state: Mutex<State>,
@@ -193,18 +195,21 @@ impl SessionTurn {
 	}
 
 	fn with_first_event_timeout(spec: SessionTurnSpec, first_event_timeout_ms: i64) -> Arc<SessionTurn> {
+		let abort = Abort::new();
+		let state = State { approval_abort: abort.child(), ..State::default() };
 		Arc::new(SessionTurn {
 			open: spec.open,
 			host: Arc::new(spec.host),
 			check_text: spec.check_text,
 			refuse_asks: spec.refuse_asks,
 			allow_asks: spec.allow_asks,
+			approve: spec.approve,
 			first_event_timeout_ms,
 			builder: Mutex::new(TranscriptBuilder::new(spec.model, spec.used_tool_call_ids)),
-			state: Mutex::default(),
+			state: Mutex::new(state),
 			listeners: Mutex::default(),
 			desk: Mutex::default(),
-			abort: Abort::new(),
+			abort,
 			model_calls: watch::Sender::new(0),
 			steers_idle: watch::Sender::new(0),
 		})
@@ -327,29 +332,12 @@ impl SessionTurn {
 	pub fn abort(&self) {
 		self.abort.abort();
 		let session = self.state.lock().session.clone();
-		self.deny_waiting();
 		if let Some(session) = session {
 			tasks::detach("lesson turn", async move {
 				if let Err(err) = session.interrupt().await {
 					eprintln!("[lesson turn] the agent could not be stopped: {err}");
 				}
 			});
-		}
-	}
-
-	/// The learner's answer to a permission question; false when none waits by that id.
-	pub fn answer_approval(&self, id: &str, verdict: Verdict) -> bool {
-		let Some(reply) = self.state.lock().approvals.remove(id) else { return false };
-		let _ = reply.send(verdict);
-		self.tell_desk(DeskEvent::ApprovalDone { id: id.to_owned() });
-		true
-	}
-
-	fn deny_waiting(&self) {
-		let waiting: Vec<_> = self.state.lock().approvals.drain().collect();
-		for (id, reply) in waiting {
-			let _ = reply.send(Verdict { allow: false, message: None });
-			self.tell_desk(DeskEvent::ApprovalDone { id });
 		}
 	}
 
@@ -415,7 +403,7 @@ impl SessionTurn {
 		if let End::Failed(why) = &end {
 			self.state.lock().end_error = Some(why.clone());
 		}
-		self.deny_waiting();
+		self.state.lock().approval_abort.abort();
 		self.build(|b, emit| b.finish(&end, emit));
 		self.state.lock().running = false;
 		self.model_calls.send_modify(|n| *n += 1);
@@ -475,6 +463,8 @@ impl SessionTurn {
 		let (ran_tx, mut ran_rx) = mpsc::unbounded_channel::<Ran>();
 		let mut calls = CallQueue::new();
 		let drain_abort = self.abort.child();
+		let approval_abort = drain_abort.child();
+		self.state.lock().approval_abort = approval_abort.clone();
 		let end = match self.wait_first_event(session).await {
 			None => {
 				let session = session.clone();
@@ -510,8 +500,8 @@ impl SessionTurn {
 		// instead of hanging drain, without marking the whole turn learner-aborted before retry.
 		if !matches!(end, End::Completed) {
 			drain_abort.abort();
-			self.deny_waiting();
 		}
+		approval_abort.abort();
 		// A call still running or waiting was stopped with the turn; its result is kept.
 		loop {
 			self.start_calls_with(&mut calls, &ran_tx, &drain_abort);
@@ -575,9 +565,21 @@ impl SessionTurn {
 					let _ = reply.send(Verdict { allow: true, message: None });
 					return;
 				}
-				let id = ids::uuid_hex("approval", 12);
-				self.state.lock().approvals.insert(id.clone(), reply);
-				self.tell_desk(DeskEvent::Approval { id, ask: ask_json(&ask) });
+				let Some(approve) = self.approve.clone() else {
+					let _ = reply.send(Verdict { allow: false, message: None });
+					return;
+				};
+				// Start the approval synchronously so its card is visible before `take` returns.
+				let wait = approve(ask);
+				let cancel = self.state.lock().approval_abort.clone();
+				tasks::detach("lesson approval", async move {
+					let verdict = tokio::select! {
+						biased;
+						() = cancel.aborted() => Verdict { allow: false, message: None },
+						verdict = wait => verdict,
+					};
+					let _ = reply.send(verdict);
+				});
 			}
 			SessionEvent::Usage(usage) => self.builder.lock().usage(usage),
 			SessionEvent::Compacted => self.state.lock().compacted = true,

@@ -12,7 +12,7 @@ use gs_runtime::Runtime;
 use gs_runtime::fake::{FakeAgent, FakeStep};
 
 use super::chat_handler::handle_chat_input;
-use super::turn_liveness::is_turn_running;
+use super::active_turns::is_turn_running;
 use super::turn_work::lesson_work;
 use crate::App;
 use crate::app::agent_folder::set_folder_agent;

@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{App, AppContext as _, Context, Entity, FocusHandle, SharedString, Subscription, Window};
-use gs_services::turns::turn_runs::answer_approval;
+use gs_services::turns::answer_approval;
 
 use super::lesson::LessonPage;
 use crate::bridge;

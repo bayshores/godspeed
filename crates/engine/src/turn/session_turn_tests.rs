@@ -53,6 +53,7 @@ async fn a_call_of_a_tool_that_runs_alone_never_runs_beside_another_call() {
 		used_tool_call_ids: Vec::new(),
 		refuse_asks: None,
 		allow_asks: None,
+		approve: None,
 	});
 	let (ran_tx, mut ran_rx) = mpsc::unbounded_channel::<Ran>();
 	let mut calls = CallQueue::new();
@@ -117,6 +118,7 @@ async fn stop_while_codex_turn_is_starting_still_interrupts_it() {
 		used_tool_call_ids: Vec::new(),
 		refuse_asks: None,
 		allow_asks: None,
+		approve: None,
 	});
 	// Stop arrived before the session had a live turn id to interrupt.
 	turn.abort();
@@ -128,6 +130,13 @@ async fn stop_while_codex_turn_is_starting_still_interrupts_it() {
 
 #[tokio::test]
 async fn an_ask_the_turns_rule_allows_is_answered_at_once_and_any_other_waits_for_the_learner() {
+	let asked = Arc::new(Mutex::new(Vec::<(Ask, oneshot::Sender<Verdict>)>::new()));
+	let seen = asked.clone();
+	let approve: Approve = Arc::new(move |ask| {
+		let (tx, rx) = oneshot::channel();
+		seen.lock().push((ask, tx));
+		Box::pin(async move { rx.await.unwrap_or(Verdict { allow: false, message: None }) })
+	});
 	let turn = SessionTurn::new(SessionTurnSpec {
 		open: Box::new(|_| Box::pin(async { Err("unused".to_owned()) })),
 		host: ToolHost::new(Vec::new(), HashSet::new()),
@@ -136,26 +145,30 @@ async fn an_ask_the_turns_rule_allows_is_answered_at_once_and_any_other_waits_fo
 		used_tool_call_ids: Vec::new(),
 		refuse_asks: None,
 		allow_asks: Some(Arc::new(|ask| matches!(ask, Ask::Tool { name, .. } if name == "Write"))),
+		approve: Some(approve),
 	});
-	let desk_events = Arc::new(Mutex::new(Vec::new()));
-	let seen = desk_events.clone();
-	turn.on_desk(Arc::new(move |event| seen.lock().push(event.clone())));
 	let mut calls = CallQueue::new();
 
 	let (reply, answer) = oneshot::channel();
 	turn.take(SessionEvent::Approval { ask: Ask::Tool { name: "Write".into(), input: json!({ "file_path": "/code/a.c" }) }, reply }, &mut calls);
 	assert_eq!(answer.await.unwrap(), Verdict { allow: true, message: None });
-	assert!(desk_events.lock().is_empty(), "an allowed ask posts no card on the desk");
+	assert!(asked.lock().is_empty(), "an allowed ask never calls the approval handler");
 
 	let (reply, mut answer) = oneshot::channel();
 	turn.take(SessionEvent::Approval { ask: Ask::Tool { name: "Bash".into(), input: json!({ "command": "ls" }) }, reply }, &mut calls);
 	assert!(answer.try_recv().is_err(), "any other ask waits for the learner");
-	assert!(matches!(desk_events.lock().as_slice(), [DeskEvent::Approval { .. }]), "and posts its card");
+	assert_eq!(asked.lock().len(), 1, "and registers with the approval handler");
 }
 
 #[tokio::test]
 async fn a_job_turn_refuses_every_ask_kind_immediately_and_steers_codex() {
 	let reason = "The learner did not start this turn; say in your reply what you want to run.";
+	let asked = Arc::new(Mutex::new(0usize));
+	let count = asked.clone();
+	let approve: Approve = Arc::new(move |_| {
+		*count.lock() += 1;
+		Box::pin(async { Verdict { allow: true, message: None } })
+	});
 	let turn = SessionTurn::new(SessionTurnSpec {
 		open: Box::new(|_| Box::pin(async { Err("unused".to_owned()) })),
 		host: ToolHost::new(Vec::new(), HashSet::new()),
@@ -164,10 +177,8 @@ async fn a_job_turn_refuses_every_ask_kind_immediately_and_steers_codex() {
 		used_tool_call_ids: Vec::new(),
 		refuse_asks: Some(reason.to_owned()),
 		allow_asks: None,
+		approve: Some(approve),
 	});
-	let desk_events = Arc::new(Mutex::new(Vec::new()));
-	let seen = desk_events.clone();
-	turn.on_desk(Arc::new(move |event| seen.lock().push(event.clone())));
 
 	let mut calls = CallQueue::new();
 	let asks = [
@@ -183,7 +194,7 @@ async fn a_job_turn_refuses_every_ask_kind_immediately_and_steers_codex() {
 		turn.take(SessionEvent::Approval { ask, reply }, &mut calls);
 		assert_eq!(answer.await.unwrap(), Verdict { allow: false, message: Some(reason.to_owned()) });
 	}
-	assert!(desk_events.lock().is_empty(), "a job turn never posts an approval card on the desk");
+	assert_eq!(*asked.lock(), 0, "a job turn never forwards an approval to the learner");
 
 	// On Codex, refusing a job-turn ask also steers the reason into the turn.
 	let agent = gs_runtime::fake::FakeAgent::new(vec![vec![
@@ -204,6 +215,7 @@ async fn a_job_turn_refuses_every_ask_kind_immediately_and_steers_codex() {
 		used_tool_call_ids: Vec::new(),
 		refuse_asks: Some(reason.to_owned()),
 		allow_asks: None,
+		approve: None,
 	});
 	codex_turn.run().await.unwrap();
 	// Give the detached steer task a moment to write over the in-memory pipe.
@@ -214,6 +226,13 @@ async fn a_job_turn_refuses_every_ask_kind_immediately_and_steers_codex() {
 
 #[tokio::test]
 async fn a_learner_turn_waits_for_approval_instead_of_refusing() {
+	let pending = Arc::new(Mutex::new(None::<oneshot::Sender<Verdict>>));
+	let slot = pending.clone();
+	let approve: Approve = Arc::new(move |_| {
+		let (tx, rx) = oneshot::channel();
+		*slot.lock() = Some(tx);
+		Box::pin(async move { rx.await.unwrap_or(Verdict { allow: false, message: None }) })
+	});
 	let turn = SessionTurn::new(SessionTurnSpec {
 		open: Box::new(|_| Box::pin(async { Err("unused".to_owned()) })),
 		host: ToolHost::new(Vec::new(), HashSet::new()),
@@ -222,20 +241,14 @@ async fn a_learner_turn_waits_for_approval_instead_of_refusing() {
 		used_tool_call_ids: Vec::new(),
 		refuse_asks: None,
 		allow_asks: None,
+		approve: Some(approve),
 	});
-	let approval_ids = Arc::new(Mutex::new(Vec::new()));
-	let seen = approval_ids.clone();
-	turn.on_desk(Arc::new(move |event| {
-		if let DeskEvent::Approval { id, .. } = event {
-			seen.lock().push(id.clone());
-		}
-	}));
 	let mut calls = CallQueue::new();
 	let (reply, mut answer) = oneshot::channel();
 	turn.take(SessionEvent::Approval { ask: Ask::Tool { name: "Bash".into(), input: json!({ "command": "ls" }) }, reply }, &mut calls);
 	assert!(answer.try_recv().is_err(), "learner turn waits for an explicit verdict");
-	let id = approval_ids.lock().first().cloned().expect("desk received the approval card");
-	assert!(turn.answer_approval(&id, Verdict { allow: true, message: None }));
+	let responder = pending.lock().take().expect("approval handler received the ask");
+	responder.send(Verdict { allow: true, message: None }).unwrap();
 	assert_eq!(answer.await.unwrap(), Verdict { allow: true, message: None });
 }
 
@@ -260,6 +273,7 @@ async fn a_failed_fresh_retry_clears_the_dead_resumed_session_and_received_flag(
 		used_tool_call_ids: Vec::new(),
 		refuse_asks: None,
 		allow_asks: None,
+		approve: None,
 	});
 	turn.run().await.unwrap();
 	assert_eq!(turn.native_id(), None, "dead resumed session must not linger after a failed fresh retry");
@@ -335,6 +349,7 @@ async fn transient_failure_does_not_retry_on_new_session_while_lost_session_does
 		used_tool_call_ids: Vec::new(),
 		refuse_asks: None,
 		allow_asks: None,
+		approve: None,
 	});
 	turn.run().await.unwrap();
 	assert_eq!(*openings.lock(), [Opening::GoOn]);
@@ -364,6 +379,7 @@ async fn transient_failure_does_not_retry_on_new_session_while_lost_session_does
 		used_tool_call_ids: Vec::new(),
 		refuse_asks: None,
 		allow_asks: None,
+		approve: None,
 	});
 	turn.run().await.unwrap();
 	assert_eq!(*openings.lock(), [Opening::GoOn, Opening::New]);
@@ -412,6 +428,7 @@ async fn abnormal_exit_aborts_running_tool_calls_so_drain_does_not_hang() {
 		used_tool_call_ids: Vec::new(),
 		refuse_asks: None,
 		allow_asks: None,
+		approve: None,
 	});
 	// Interrupt the session directly (simulating agent crash / abnormal exit without `turn.abort()`).
 	let killer = session.clone();
@@ -442,6 +459,7 @@ async fn startup_timeout_ends_hung_turn_before_first_event_and_does_not_fire_aft
 			used_tool_call_ids: Vec::new(),
 			refuse_asks: None,
 			allow_asks: None,
+			approve: None,
 		},
 		60,
 	);
@@ -461,6 +479,7 @@ async fn startup_timeout_ends_hung_turn_before_first_event_and_does_not_fire_aft
 			used_tool_call_ids: Vec::new(),
 			refuse_asks: None,
 			allow_asks: None,
+			approve: None,
 		},
 		50,
 	);
@@ -488,6 +507,7 @@ async fn codex_steer_holds_before_send_and_falls_back_to_held_when_rpc_fails() {
 		used_tool_call_ids: Vec::new(),
 		refuse_asks: None,
 		allow_asks: None,
+		approve: None,
 	});
 	turn.state.lock().session = Some(session.clone());
 
@@ -542,6 +562,7 @@ async fn closed_session_channel_retries_on_new_session() {
 		used_tool_call_ids: Vec::new(),
 		refuse_asks: None,
 		allow_asks: None,
+		approve: None,
 	});
 	turn.run().await.unwrap();
 	assert_eq!(*openings.lock(), [Opening::GoOn, Opening::New]);
@@ -562,6 +583,7 @@ async fn stop_during_hung_startup_unwinds_promptly_instead_of_waiting_for_startu
 		used_tool_call_ids: Vec::new(),
 		refuse_asks: None,
 		allow_asks: None,
+		approve: None,
 	});
 	let stopper = turn.clone();
 	tasks::spawn("test-stop-startup", async move {
@@ -597,6 +619,7 @@ async fn stop_unblocks_hung_codex_steer_promptly() {
 		used_tool_call_ids: Vec::new(),
 		refuse_asks: None,
 		allow_asks: None,
+		approve: None,
 	});
 	let streaming = Arc::new(tokio::sync::Notify::new());
 	let on_stream = streaming.clone();
@@ -637,6 +660,7 @@ async fn duplicate_tool_call_ids_in_one_turn_share_the_same_uniquified_id_across
 		used_tool_call_ids: vec!["call_0".to_owned()],
 		refuse_asks: None,
 		allow_asks: None,
+		approve: None,
 	});
 	let events = Arc::new(Mutex::new(Vec::new()));
 	let seen_events = events.clone();

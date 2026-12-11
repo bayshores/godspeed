@@ -1,0 +1,487 @@
+//! Live turn registry: one state machine per chat tracking liveness, running `TurnHandle`,
+//! steerable `SessionTurn`, live desk `TurnWork`, parked problem dismissal, and last settlement
+//! failure behind a single leaf lock and `Notify`.
+//!
+//! Lock discipline: `ActiveTurns::inner` is a pure leaf lock (never held across disk I/O,
+//! `LockKey::Chat`, `Wake`, `Approvals`, or event emission). Finish paths hold `LockKey::Chat`
+//! while applying any parked dismissal and removing the active entry, eliminating the race window
+//! between dismissal parking and turn settlement.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use gs_base::events::EventKind;
+use gs_base::locks::LockKey;
+use gs_core::messages::input_events::{DismissInput, dismiss_appends};
+use gs_core::session::turn_cause::TurnCause;
+use gs_engine::turn::session_turn::SessionTurn;
+use gs_engine::turn::ui_stream::TurnHandle;
+use gs_json::{Json, json};
+use parking_lot::Mutex;
+use tokio::sync::Notify;
+
+use super::turn_work::{self, TurnWork};
+use super::{approvals, test_watch};
+use crate::App;
+
+/// All in-flight turn state inside `TurnsState`.
+#[derive(Default)]
+pub(crate) struct ActiveTurns {
+	inner: Mutex<Inner>,
+	/// Notified when a turn attaches its handle or ends so `attach_turn` looks again.
+	attachable: Notify,
+}
+
+#[derive(Default)]
+struct Inner {
+	turns: HashMap<String, ActiveTurn>,
+	/// The kept notice of a chat whose last turn failed to settle.
+	failures: HashMap<String, String>,
+}
+
+struct ActiveTurn {
+	phase: TurnPhase,
+	aborted: bool,
+	work: TurnWork,
+	parked_dismissal: Option<DismissInput>,
+}
+
+enum TurnPhase {
+	/// Write-ahead accepted; `TurnHandle` is still being built.
+	Starting,
+	/// Turn handle is registered. `steerable` is true when background job deliveries and learner
+	/// steers may ride this turn.
+	Running { handle: TurnHandle, steerable: bool },
+}
+
+/// RAII guard for a turn that began and has not started yet. Dropping it before `mark_started`
+/// releases the chat atomically (including on startup error or panic) so the chat never stays
+/// stuck busy and waiting `attach_turn` callers wake with `None`.
+pub struct StartingTurn {
+	app: Option<Arc<App>>,
+	chat_id: String,
+}
+
+impl StartingTurn {
+	/// Transitions the active turn from `Starting` to `Running` with its `TurnHandle` and wakes
+	/// any waiting `attach_turn` callers. Keeps the guard armed until `mark_started`.
+	pub(crate) fn attach_handle(&self, handle: TurnHandle, steerable: bool) {
+		let Some(app) = &self.app else { return };
+		{
+			let mut inner = app.turns.active.inner.lock();
+			if let Some(turn) = inner.turns.get_mut(&self.chat_id) {
+				turn.phase = TurnPhase::Running { handle, steerable };
+			}
+		}
+		app.turns.active.attachable.notify_waiters();
+	}
+
+	/// Disarms the guard once the running turn has started and settlement owns finishing it.
+	pub(crate) fn mark_started(mut self) {
+		self.app = None;
+	}
+}
+
+impl Drop for StartingTurn {
+	fn drop(&mut self) {
+		if let Some(app) = self.app.take() {
+			finish_turn_logged(&app, &self.chat_id, None);
+		}
+	}
+}
+
+/// Atomically checks occupancy, clears any prior failure notice, registers the turn in the
+/// `Starting` phase with its desk work, and notifies work observers. Returns `None` if a turn is
+/// already active for `chat_id` (one turn per chat).
+pub fn begin_turn(app: &Arc<App>, chat_id: &str, cause: TurnCause) -> Option<StartingTurn> {
+	{
+		let mut inner = app.turns.active.inner.lock();
+		if inner.turns.contains_key(chat_id) {
+			return None;
+		}
+		inner.failures.remove(chat_id);
+		inner.turns.insert(
+			chat_id.to_owned(),
+			ActiveTurn { phase: TurnPhase::Starting, aborted: false, work: TurnWork::new(cause), parked_dismissal: None },
+		);
+	}
+	turn_work::notify_started(app, chat_id);
+	Some(StartingTurn { app: Some(app.clone()), chat_id: chat_id.to_owned() })
+}
+
+/// Announces `TurnStarted` once write-ahead input is saved, so views reading the record on it see
+/// the input. Its handle attaches a moment later (`attach_turn` waits for it).
+pub(crate) fn turn_started(app: &App, chat_id: &str) {
+	app.events.emit(EventKind::TurnStarted, json!({ "chatId": chat_id }));
+}
+
+/// Applies a parked dismissal to `chat_id` while the caller holds `LockKey::Chat(chat_id)`.
+/// Returns `Ok(true)` when a dismissal marker was saved to disk.
+fn write_dismissal(app: &App, chat_id: &str, input: &DismissInput) -> Result<bool, String> {
+	let Some(record) = app.stores.chats.get_chat(chat_id) else { return Ok(false) };
+	// A refusal means the discarded problem never materialized: drop the park.
+	let Ok(appends) = dismiss_appends(&record, input) else { return Ok(false) };
+	let mut messages: Vec<Json> = record["messages"].as_arr().cloned().unwrap_or_default();
+	messages.extend(appends);
+	app.stores.chats.save_messages(chat_id, &messages)?;
+	Ok(true)
+}
+
+fn finish_turn_inner(app: &App, chat_id: &str, failure: Option<&str>, propagate_dismissal_error: bool) -> Result<(), String> {
+	let mut wrote_dismissal = false;
+	let ran = {
+		let _chat_guard = app.locks.lock(LockKey::Chat(chat_id));
+		loop {
+			let parked = {
+				let mut inner = app.turns.active.inner.lock();
+				inner.turns.get_mut(chat_id).and_then(|turn| turn.parked_dismissal.take())
+			};
+			let Some(input) = parked else { break };
+			match write_dismissal(app, chat_id, &input) {
+				Ok(wrote) => wrote_dismissal |= wrote,
+				Err(err) if propagate_dismissal_error => return Err(err),
+				Err(err) => eprintln!("[chat {chat_id}] parked dismissal failed: {err}"),
+			}
+		}
+		let mut inner = app.turns.active.inner.lock();
+		if let Some(text) = failure {
+			inner.failures.insert(chat_id.to_owned(), text.to_owned());
+		}
+		inner.turns.remove(chat_id).is_some()
+	};
+	if wrote_dismissal {
+		app.events.emit(EventKind::RecordChanged, json!({ "chatId": chat_id }));
+	}
+	approvals::cancel_turn(app, chat_id);
+	// Before the turn is told as settled: a /test typed on that word finds the folder let go.
+	test_watch::turn_ended(app, chat_id);
+	if ran {
+		app.turns.active.attachable.notify_waiters();
+		app.events.emit(EventKind::TurnSettled, json!({ "chatId": chat_id }));
+		turn_work::notify_ended(app, chat_id);
+	}
+	Ok(())
+}
+
+/// Atomically applies any parked problem dismissal and finishes the active turn. If saving the
+/// parked dismissal fails, the active turn remains registered (with the failed dismissal cleared)
+/// and `Err` is returned so the caller's failure path can record the error before `TurnSettled`.
+pub(crate) fn finish_turn(app: &App, chat_id: &str) -> Result<(), String> {
+	finish_turn_inner(app, chat_id, None, true)
+}
+
+/// Finishes the active turn unconditionally (for failure and drop paths), logging any parked
+/// dismissal save error and optionally recording `failure` before emitting `TurnSettled`.
+pub(crate) fn finish_turn_logged(app: &App, chat_id: &str, failure: Option<&str>) {
+	let _ = finish_turn_inner(app, chat_id, failure, false);
+}
+
+/// Atomically parks a problem dismissal onto the active turn for `chat_id` (last park wins), or
+/// returns `Err(input)` when no turn is active. Callers hold `LockKey::Chat(chat_id)` so no
+/// dismissal can race with `finish_turn`.
+pub(crate) fn park_dismissal(app: &App, chat_id: &str, input: DismissInput) -> Result<(), DismissInput> {
+	let mut inner = app.turns.active.inner.lock();
+	match inner.turns.get_mut(chat_id) {
+		Some(turn) => {
+			turn.parked_dismissal = Some(input);
+			Ok(())
+		}
+		None => Err(input),
+	}
+}
+
+pub fn is_turn_running(app: &App, chat_id: &str) -> bool {
+	app.turns.active.inner.lock().turns.contains_key(chat_id)
+}
+
+/// How many chats and lessons have a turn running.
+pub(crate) fn turns_running(app: &App) -> usize {
+	app.turns.active.inner.lock().turns.len()
+}
+
+/// Snapshot of chat ids that currently have an active turn.
+pub(crate) fn running_chat_ids(app: &App) -> HashSet<String> {
+	app.turns.active.inner.lock().turns.keys().cloned().collect()
+}
+
+pub fn running_turn(app: &App, chat_id: &str) -> Option<TurnHandle> {
+	let inner = app.turns.active.inner.lock();
+	match &inner.turns.get(chat_id)?.phase {
+		TurnPhase::Running { handle, .. } => Some(handle.clone()),
+		TurnPhase::Starting => None,
+	}
+}
+
+/// The live agent of the chat's running turn when steers and job deliveries may ride it.
+pub(crate) fn live_agent(app: &App, chat_id: &str) -> Option<Arc<SessionTurn>> {
+	let inner = app.turns.active.inner.lock();
+	match &inner.turns.get(chat_id)?.phase {
+		TurnPhase::Running { handle, steerable: true } => Some(handle.turn().clone()),
+		TurnPhase::Starting | TurnPhase::Running { steerable: false, .. } => None,
+	}
+}
+
+/// True while a turn is active for `chat_id` and has not been stopped.
+pub(crate) fn accepts_turn_approvals(app: &App, chat_id: &str) -> bool {
+	app.turns.active.inner.lock().turns.get(chat_id).is_some_and(|turn| !turn.aborted)
+}
+
+/// The turn a view attaches to. A turn that began but whose handle is still being built (its
+/// agent, its job deliveries) is waited for, so a view that reacts to "turn-started" gets the live
+/// turn, not the settled terminal.
+pub async fn attach_turn(app: &App, chat_id: &str) -> Option<TurnHandle> {
+	loop {
+		let changed = app.turns.active.attachable.notified();
+		tokio::pin!(changed);
+		changed.as_mut().enable();
+		let ready = {
+			let inner = app.turns.active.inner.lock();
+			match inner.turns.get(chat_id).map(|turn| &turn.phase) {
+				Some(TurnPhase::Running { handle, .. }) => Some(Some(handle.clone())),
+				Some(TurnPhase::Starting) => None,
+				None => Some(None),
+			}
+		};
+		if let Some(handle) = ready {
+			return handle;
+		}
+		changed.await;
+	}
+}
+
+/// The remote kill. False ("not_running") when no turn handle runs: nothing to abort.
+pub fn abort_turn(app: &App, chat_id: &str) -> bool {
+	let handle = {
+		let mut inner = app.turns.active.inner.lock();
+		let Some(turn) = inner.turns.get_mut(chat_id) else { return false };
+		let TurnPhase::Running { handle, .. } = &turn.phase else { return false };
+		turn.aborted = true;
+		handle.clone()
+	};
+	approvals::cancel_turn(app, chat_id);
+	handle.abort();
+	true
+}
+
+pub(crate) fn remember_turn_failure(app: &App, chat_id: &str, error_text: &str) {
+	app.turns.active.inner.lock().failures.insert(chat_id.to_owned(), error_text.to_owned());
+}
+
+pub fn turn_failure(app: &App, chat_id: &str) -> Option<String> {
+	app.turns.active.inner.lock().failures.get(chat_id).cloned()
+}
+
+pub fn clear_turn_failure(app: &App, chat_id: &str) {
+	app.turns.active.inner.lock().failures.remove(chat_id);
+}
+
+pub(super) fn with_work<R>(app: &App, chat_id: &str, f: impl FnOnce(&TurnWork) -> R) -> Option<R> {
+	let inner = app.turns.active.inner.lock();
+	inner.turns.get(chat_id).map(|turn| f(&turn.work))
+}
+
+pub(super) fn with_work_mut<R>(app: &App, chat_id: &str, f: impl FnOnce(&mut TurnWork) -> R) -> Option<R> {
+	let mut inner = app.turns.active.inner.lock();
+	inner.turns.get_mut(chat_id).map(|turn| f(&mut turn.work))
+}
+
+pub(super) fn with_newest_work<R>(app: &App, f: impl FnOnce(&str, &TurnWork) -> R) -> Option<R> {
+	let inner = app.turns.active.inner.lock();
+	let (chat_id, turn) = inner.turns.iter().max_by_key(|(chat_id, turn)| (turn.work.since(), chat_id.as_str()))?;
+	Some(f(chat_id.as_str(), &turn.work))
+}
+
+#[cfg(test)]
+mod tests {
+	use gs_engine::turn::session_turn::SessionTurnSpec;
+	use gs_engine::turn::tool_host::ToolHost;
+	use gs_engine::turn::ui_stream::{TurnSpec, run_pi_turn};
+	use gs_runtime::Ask;
+
+	use super::*;
+	use crate::app::test_support::{scratch_dir, test_app};
+
+	fn dummy_handle() -> TurnHandle {
+		let turn = SessionTurn::new(SessionTurnSpec {
+			open: Box::new(|_| Box::pin(async { Err("unused".to_owned()) })),
+			host: ToolHost::new(Vec::new(), Default::default()),
+			check_text: Box::new(str::to_owned),
+			model: Json::Null,
+			used_tool_call_ids: Vec::new(),
+			refuse_asks: None,
+			allow_asks: None,
+			approve: None,
+		});
+		run_pi_turn(TurnSpec {
+			turn,
+			on_error: Box::new(str::to_owned),
+			on_settle_error: Box::new(|e| e.to_string()),
+			on_settle_failure: Box::new(|_, _| {}),
+			on_finish: Box::new(|_| Ok(())),
+			update_flush_ms: 100,
+		})
+	}
+
+	fn problem_call(id: &str) -> [Json; 2] {
+		[
+			json!({ "id": "msg_a", "role": "assistant", "content": [{ "type": "toolCall", "id": id, "name": "problem", "arguments": {} }], "stopReason": "toolUse" }),
+			json!({ "role": "toolResult", "toolCallId": id, "toolName": "problem", "isError": false }),
+		]
+	}
+
+	fn discard(call: &str) -> DismissInput {
+		DismissInput { problem_call_id: call.to_owned() }
+	}
+
+	#[test]
+	fn one_turn_per_chat_clears_failure_and_emits_only_for_real_changes() {
+		let root = scratch_dir("active-turns-liveness");
+		let app = test_app(&root);
+		let mut events = app.events.subscribe();
+		remember_turn_failure(&app, "chat_a", "old");
+		assert_eq!(turn_failure(&app, "chat_a").as_deref(), Some("old"));
+
+		let guard = begin_turn(&app, "chat_a", TurnCause::First).expect("first turn begins");
+		turn_started(&app, "chat_a");
+		assert_eq!(turn_failure(&app, "chat_a"), None, "an accepted begin clears the old notice");
+		assert!(begin_turn(&app, "chat_a", TurnCause::Message).is_none(), "one turn per chat");
+		assert!(is_turn_running(&app, "chat_a"));
+		assert!(!abort_turn(&app, "chat_a"), "Starting phase has no handle to abort yet");
+
+		guard.mark_started();
+		finish_turn(&app, "chat_a").unwrap();
+		finish_turn(&app, "chat_a").unwrap();
+		assert!(!is_turn_running(&app, "chat_a"));
+
+		let turn_events: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
+			.filter(|e| matches!(e.kind, EventKind::TurnStarted | EventKind::TurnSettled))
+			.map(|e| (e.kind, e.payload))
+			.collect();
+		assert_eq!(
+			turn_events,
+			[(EventKind::TurnStarted, json!({ "chatId": "chat_a" })), (EventKind::TurnSettled, json!({ "chatId": "chat_a" }))]
+		);
+	}
+
+	#[test]
+	fn parked_dismissal_applies_atomically_on_finish_and_last_park_wins() {
+		let root = scratch_dir("active-turns-park");
+		let app = test_app(&root);
+		let id = app.stores.chats.create_chat("t", None, None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+
+		// When idle, park_dismissal refuses atomically and returns the input back to the caller.
+		assert_eq!(park_dismissal(&app, &id, discard("call_1")), Err(discard("call_1")));
+
+		// If the discarded problem never materialized, finish_turn drops the park quietly.
+		let guard = begin_turn(&app, &id, TurnCause::Message).unwrap();
+		assert_eq!(park_dismissal(&app, &id, discard("call_gone")), Ok(()));
+		guard.mark_started();
+		finish_turn(&app, &id).unwrap();
+		assert_eq!(app.stores.chats.get_chat(&id).unwrap()["messages"], json!([]));
+
+		// Multiple parks during one turn: last park wins and emits RecordChanged before TurnSettled.
+		app.stores.chats.save_messages(&id, &problem_call("call_1")).unwrap();
+		let guard = begin_turn(&app, &id, TurnCause::Message).unwrap();
+		assert_eq!(park_dismissal(&app, &id, discard("call_0")), Ok(()));
+		assert_eq!(park_dismissal(&app, &id, discard("call_1")), Ok(()));
+		guard.mark_started();
+		let mut events = app.events.subscribe();
+		finish_turn(&app, &id).unwrap();
+
+		let messages = app.stores.chats.get_chat(&id).unwrap()["messages"].as_arr().unwrap().clone();
+		assert_eq!(messages.len(), 3, "the last park wins");
+		assert_eq!(messages[2]["customType"], json!("problem-dismissed"));
+		let kinds: Vec<EventKind> = std::iter::from_fn(|| events.try_recv().ok())
+			.filter(|e| matches!(e.kind, EventKind::RecordChanged | EventKind::TurnSettled))
+			.map(|e| e.kind)
+			.collect();
+		assert_eq!(kinds, [EventKind::RecordChanged, EventKind::TurnSettled], "dismissal lands before TurnSettled");
+	}
+
+	#[test]
+	fn finish_turn_waits_for_chat_lock_before_removing_active_turn_so_parking_cannot_race() {
+		let root = scratch_dir("active-turns-park-lock");
+		let app = test_app(&root);
+		let id = app.stores.chats.create_chat("t", None, None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+		let guard = begin_turn(&app, &id, TurnCause::Message).unwrap();
+		guard.mark_started();
+
+		let held = app.locks.lock(LockKey::Chat(&id));
+		let (finishing, chat_id) = (app.clone(), id.clone());
+		let worker = std::thread::spawn(move || finish_turn(&finishing, &chat_id));
+		std::thread::sleep(std::time::Duration::from_millis(50));
+		app.stores.chats.save_messages(&id, &problem_call("call_1")).unwrap();
+		assert_eq!(park_dismissal(&app, &id, discard("call_1")), Ok(()), "active turn stays parkable until chat lock releases");
+		drop(held);
+
+		worker.join().unwrap().unwrap();
+		assert!(!is_turn_running(&app, &id));
+		let messages = app.stores.chats.get_chat(&id).unwrap()["messages"].as_arr().unwrap().clone();
+		assert_eq!(messages.len(), 3, "park filed while finish waited on chat lock landed atomically");
+		assert_eq!(messages[2]["customType"], json!("problem-dismissed"));
+	}
+
+	#[tokio::test]
+	async fn attach_turn_waits_through_starting_and_wakes_on_handle_or_drop() {
+		let root = scratch_dir("active-turns-attach");
+		let app = test_app(&root);
+
+		// 1. Attaching during Starting wakes with the handle once attached.
+		let guard = begin_turn(&app, "chat_1", TurnCause::Message).unwrap();
+		assert!(running_turn(&app, "chat_1").is_none());
+		assert!(live_agent(&app, "chat_1").is_none());
+		let waiter = gs_base::tasks::spawn("test-attach", {
+			let app = app.clone();
+			async move { attach_turn(&app, "chat_1").await.is_some() }
+		});
+		tokio::task::yield_now().await;
+		assert!(!waiter.is_finished());
+		let handle = dummy_handle();
+		guard.attach_handle(handle.clone(), true);
+		assert!(waiter.await.unwrap());
+		assert!(live_agent(&app, "chat_1").is_some_and(|a| Arc::ptr_eq(&a, handle.turn())));
+		drop(guard);
+		assert!(!is_turn_running(&app, "chat_1"));
+		assert!(live_agent(&app, "chat_1").is_none());
+
+		// 2. Dropping StartingTurn without attaching wakes attach_turn with None.
+		let guard = begin_turn(&app, "chat_2", TurnCause::Message).unwrap();
+		let waiter = gs_base::tasks::spawn("test-attach-drop", {
+			let app = app.clone();
+			async move { attach_turn(&app, "chat_2").await.is_none() }
+		});
+		tokio::task::yield_now().await;
+		assert!(!waiter.is_finished());
+		drop(guard);
+		assert!(waiter.await.unwrap());
+
+		// 3. Non-steerable handle is attachable but hidden from live_agent.
+		let guard = begin_turn(&app, "chat_3", TurnCause::Message).unwrap();
+		guard.attach_handle(dummy_handle(), false);
+		assert!(running_turn(&app, "chat_3").is_some());
+		assert!(live_agent(&app, "chat_3").is_none());
+		drop(guard);
+	}
+
+	#[tokio::test]
+	async fn abort_turn_marks_aborted_and_cancels_only_turn_approvals() {
+		let root = scratch_dir("active-turns-abort");
+		let app = test_app(&root);
+		let guard = begin_turn(&app, "chat_1", TurnCause::Message).unwrap();
+		guard.attach_handle(dummy_handle(), true);
+
+		let bash = Ask::Tool { name: "Bash".to_owned(), input: json!({ "command": "ls" }) };
+		let turn_ask = approvals::approve_turn(&app, "chat_1".to_owned())(bash.clone());
+		let job_ask = approvals::approve_job(&app, "chat_1".to_owned())(bash);
+		assert_eq!(approvals::cards_for(&app, "chat_1").len(), 2);
+
+		assert!(abort_turn(&app, "chat_1"));
+		assert!(!accepts_turn_approvals(&app, "chat_1"));
+		assert!(!turn_ask.await.allow);
+		assert_eq!(approvals::cards_for(&app, "chat_1").len(), 1, "job ask stays waiting after turn abort");
+		let job_id = approvals::cards_for(&app, "chat_1")[0]["id"].str_or_empty().to_owned();
+		assert!(approvals::answer_approval(&app, "chat_1", &job_id, true, None, None));
+		assert!(job_ask.await.allow);
+		drop(guard);
+	}
+}

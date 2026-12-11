@@ -9,7 +9,7 @@ use gs_core::contracts::ideas::{IdeaOn, IdeaPick};
 use gs_core::messages::input_events::ChatInput;
 use gs_core::session::turn_cause::TurnCause;
 use gs_services::turns::lesson_events::{KeepGoing, keep_going};
-use gs_services::turns::turn_runs::clear_turn_failure;
+use gs_services::turns::clear_turn_failure;
 
 use super::lesson::{Answer, AnsweredBlock, Asking, Block, LessonPage, Waits};
 use super::lesson_input::learner_message_input;

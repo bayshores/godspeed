@@ -28,7 +28,7 @@ use notify::{Event, EventKind as NotifyKind, RecommendedWatcher, RecursiveMode, 
 use tokio::sync::oneshot;
 
 use super::folder_chats::chat_folder;
-use super::turn_liveness::is_turn_running;
+use super::active_turns::is_turn_running;
 use crate::App;
 use crate::app::agent_folder::working_folder;
 use crate::app::agents::runtime;
@@ -454,8 +454,8 @@ mod tests {
 	use crate::app::test_support::{scratch_dir, test_app};
 	use crate::turns::chat_handler::handle_chat_input;
 	use crate::turns::folder_chats::create_folder_chat;
-	use crate::turns::turn_liveness::{begin_turn, end_turn};
-	use crate::turns::turn_runs::abort_turn;
+	use gs_core::session::turn_cause::TurnCause;
+	use crate::turns::active_turns::{abort_turn, begin_turn};
 
 	fn test_is_watched(app: &App, chat_id: &str) -> bool {
 		app.turns.tests.lock().watched.contains_key(chat_id)
@@ -586,10 +586,10 @@ mod tests {
 		let (chat_id, _) = posed(&app, &root, "sleep 30");
 		let _watch = start_test(&app, &chat_id).unwrap();
 		assert_eq!(next_run(&mut events, &chat_id).await, None);
-		end_turn(&app, &chat_id);
+		turn_ended(&app, &chat_id);
 		assert!(app.turns.tests.lock().watched.contains_key(&chat_id), "a turn that left the problem open leaves its watch");
 		conclude(&app, &chat_id);
-		end_turn(&app, &chat_id);
+		turn_ended(&app, &chat_id);
 		assert!(app.turns.tests.lock().watched.is_empty());
 		clock::sleep(500).await;
 		assert!(no_test_event(&mut events));
@@ -731,7 +731,7 @@ mod tests {
 		gs_base::fsx::write_text_atomic(&folder.join("answer.txt"), "42\n").unwrap();
 		let mut events = app.events.subscribe();
 		// A turn in flight holds the wake back, so the pass's marker waits.
-		assert!(begin_turn(&app, &chat_id));
+		let guard = begin_turn(&app, &chat_id, TurnCause::Message).unwrap();
 		let watch = start_test(&app, &chat_id).unwrap();
 		assert_eq!(next_told(&mut events, &chat_id).await, TestRunEvent::Started, "the run is told as it begins");
 		assert!(matches!(next_told(&mut events, &chat_id).await, TestRunEvent::Finished { teacher_next: true, .. }), "the teacher's words come next");
@@ -742,7 +742,7 @@ mod tests {
 		assert!(!gs_json::stringify(&record["messages"]).contains("steer_test_p1"), "the marker waited, not yet in the record");
 		// What they save after the pass is not what passed.
 		gs_base::fsx::write_text_atomic(&folder.join("answer.txt"), "41\n").unwrap();
-		end_turn(&app, &chat_id);
+		drop(guard);
 
 		let woken = record_with(&app, &chat_id, "It passes. Now the empty list.").await;
 		assert!(woken.contains("\"id\":\"steer_test_p1\"") && woken.contains("on answer.txt passed. godspeed tells you this once") && woken.contains("When it passed, answer.txt held:\\n42"), "{woken}");

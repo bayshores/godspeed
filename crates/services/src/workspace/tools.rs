@@ -196,8 +196,8 @@ async fn propose_plan(call: &ToolCall<'_>, args: &Json) -> Json {
 		.into_iter()
 		.map(|(id, label, _)| (id, label))
 		.collect();
-	match crate::turns::turn_work::await_plan_approval(call.app, chat_id, args).await {
-		crate::turns::turn_work::PlanAnswer::Approved { selected_ids } => {
+	match crate::turns::approvals::await_plan(call.app, chat_id, args).await {
+		crate::turns::approvals::PlanAnswer::Approved { selected_ids } => {
 			let (approved, skipped): (Vec<String>, Vec<String>) = match selected_ids {
 				Some(selected) => {
 					let kept = item_labels.iter().filter(|(id, _)| selected.contains(id)).map(|(id, label)| format!("{id} ({label})")).collect();
@@ -212,12 +212,12 @@ async fn propose_plan(call: &ToolCall<'_>, args: &Json) -> Json {
 			}
 			reply::result(&gs_json::json!({ "status": "approved", "approved": approved, "skipped": skipped, "note": note }))
 		}
-		crate::turns::turn_work::PlanAnswer::Alternative { message } => reply::result(&gs_json::json!({
+		crate::turns::approvals::PlanAnswer::Alternative { message } => reply::result(&gs_json::json!({
 			"status": "alternative",
 			"message": message,
 			"note": format!("Learner wants to do this differently: \"{message}\". Adjust your approach accordingly (call propose_plan again if the new plan is still multi-step or heavy)."),
 		})),
-		crate::turns::turn_work::PlanAnswer::Cancelled => reply::result(&gs_json::json!({
+		crate::turns::approvals::PlanAnswer::Cancelled => reply::result(&gs_json::json!({
 			"status": "cancelled",
 			"note": "Learner cancelled this plan. Do not make any changes; briefly acknowledge and ask if they want something else.",
 		})),

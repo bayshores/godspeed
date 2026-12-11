@@ -18,7 +18,7 @@ use gs_engine::turn::ui_stream::SettleError;
 use gs_json::Json;
 use gs_store::graph::Ledger;
 
-use super::turn_liveness::is_turn_running;
+use super::active_turns::is_turn_running;
 use crate::App;
 use crate::graph::extraction::extraction;
 use crate::graph::extraction_runs::runs;

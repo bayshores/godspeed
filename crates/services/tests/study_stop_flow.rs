@@ -21,9 +21,8 @@ use gs_services::App;
 use gs_services::app::agents::use_runtime;
 use gs_services::turns::homework::create_homework;
 use gs_services::turns::lesson_events::{KeepGoing, keep_going};
-use gs_services::turns::turn_runs::running_turn;
 use gs_services::turns::turn_work::lesson_work;
-use gs_services::turns::{answer_approval, every_turn_rules_for, handle_chat_input, is_turn_running};
+use gs_services::turns::{answer_approval, every_turn_rules_for, handle_chat_input, is_turn_running, running_turn};
 use tokio::sync::Mutex;
 
 /// Every test moves or reads the one app clock.

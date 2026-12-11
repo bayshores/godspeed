@@ -18,8 +18,7 @@ use gs_core::study::kept::kept_sentences;
 use gs_core::study::topic_end::{lesson_stop, shown_openers};
 use gs_json::Json;
 use gs_services::turns::ideas_picks;
-use gs_services::turns::turn_liveness::is_turn_running;
-use gs_services::turns::turn_runs::turn_failure;
+use gs_services::turns::{is_turn_running, turn_failure};
 use gs_services::turns::turn_work::lesson_work;
 use gs_services::workspace::{chat_effort_view, chat_model_view};
 
@@ -411,7 +410,7 @@ mod tests {
 	use gs_base::config::Paths;
 	use gs_base::ids;
 	use gs_json::json;
-	use gs_services::turns::turn_runs::clear_turn_failure;
+	use gs_services::turns::clear_turn_failure;
 
 	use super::*;
 	use crate::derive::lesson::Verdict;

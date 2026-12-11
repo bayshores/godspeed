@@ -1,6 +1,7 @@
 //! The wake pipeline on a fresh data folder. Tests run on tokio's single-thread runtime, so a
 //! spawned pump only moves while the test awaits.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use gs_base::events::EventKind;
@@ -9,18 +10,20 @@ use gs_base::{clock, fsx};
 use gs_core::messages::native_messages::{dangling_question_of, open_question_held};
 use gs_core::session::jobs::build_subagent_steer;
 use gs_core::session::problem_testing::{ProblemTest, TestEnd, TestRun, new_test_passed_marker};
+use gs_core::session::turn_cause::TurnCause;
 use gs_engine::turn::session_turn::{SessionTurn, SessionTurnSpec};
 use gs_engine::turn::tool_host::ToolHost;
+use gs_engine::turn::ui_stream::{TurnHandle, TurnSpec, run_pi_turn};
 use gs_json::{Json, json, stringify_pretty};
 use parking_lot::Mutex;
 
 use super::lifecycle::SWEEP_THROTTLE_MS;
 use super::pump::{GRACE_MS, POLL_MS};
-use super::wake::{hand_off_eligible, held_by, queue_steer, steer_id};
+use super::wake::{held_by, queue_steer, steer_id};
 use super::*;
 use crate::App;
 use crate::app::test_support::{scratch_dir, test_app};
-use crate::turns::turn_liveness::{begin_turn, end_turn, is_turn_running};
+use crate::turns::active_turns::{StartingTurn, begin_turn, finish_turn_logged, is_turn_running};
 
 const CHAT: &str = "chat_jobtest1_00000001";
 
@@ -55,7 +58,28 @@ fn agent(_app: &App) -> Arc<SessionTurn> {
 		used_tool_call_ids: Vec::new(),
 		refuse_asks: None,
 		allow_asks: None,
+		approve: None,
 	})
+}
+
+fn handle_for(turn: Arc<SessionTurn>) -> TurnHandle {
+	run_pi_turn(TurnSpec {
+		turn,
+		on_error: Box::new(str::to_owned),
+		on_settle_error: Box::new(|e| e.to_string()),
+		on_settle_failure: Box::new(|_, _| {}),
+		on_finish: Box::new(|_| Ok(())),
+		update_flush_ms: 100,
+	})
+}
+
+/// Starts a steerable turn for `chat_id` on `live` through `ActiveTurns` + `wake` (matching `start_turn`).
+fn start_live(app: &Arc<App>, chat_id: &str, live: &Arc<SessionTurn>, allow_deferred: bool, wake_ids: Option<&HashSet<String>>) -> StartingTurn {
+	let guard = begin_turn(app, chat_id, TurnCause::Message).expect("chat idle for start_live");
+	prepare_turn_steers(app, chat_id, live, allow_deferred, wake_ids).unwrap();
+	guard.attach_handle(handle_for(live.clone()), true);
+	hand_off_eligible(app, chat_id, live);
+	guard
 }
 
 fn steer_for(app: &App, job_id: &str) -> Json {
@@ -105,11 +129,14 @@ async fn registration_hands_pending_markers_to_the_live_agent_but_not_probe_hand
 	finished_job(&app, "job_a");
 	queue_steer(&app, CHAT, json!({ "id": "handoff_1", "role": "custom", "customType": "probe-handoff", "details": { "chatId": CHAT } }));
 	let live = agent(&app);
-	register_live_agent(&app, CHAT, &live, true, None).unwrap();
+	let first_guard = start_live(&app, CHAT, &live, true, None);
 	assert_eq!(queued(&app, Some(&live)), [("handoff_1".into(), false, false, false), ("steer_job_a".into(), false, false, true)]);
-	// A second registration of the same agent hands nothing twice; a new agent takes it again.
+	// Calling hand_off_eligible again for the same agent hands nothing twice; a new turn takes it again.
+	hand_off_eligible(&app, CHAT, &live);
+	assert_eq!(queued(&app, Some(&live)), [("handoff_1".into(), false, false, false), ("steer_job_a".into(), false, false, true)]);
+	drop(first_guard);
 	let next = agent(&app);
-	register_live_agent(&app, CHAT, &next, true, None).unwrap();
+	let _next_guard = start_live(&app, CHAT, &next, true, None);
 	assert_eq!(queued(&app, Some(&next)), [("handoff_1".into(), false, false, false), ("steer_job_a".into(), false, false, true)]);
 }
 
@@ -121,8 +148,8 @@ async fn settlement_acknowledges_delivered_markers_and_returns_stranded_ones() {
 	finished_job(&app, "job_a");
 	finished_job(&app, "job_b");
 	let live = agent(&app);
-	register_live_agent(&app, CHAT, &live, true, None).unwrap();
-	unregister_live_agent(&app, CHAT);
+	let guard = start_live(&app, CHAT, &live, true, None);
+	drop(guard);
 	let delivered = steer_for(&app, "job_a");
 	settle_steers(&app, CHAT, &[delivered], true, Some(&live));
 	assert_eq!(delivery_status(&app, "job_a"), "delivered");
@@ -138,7 +165,7 @@ async fn settlement_of_another_agent_leaves_a_marker_handed_elsewhere() {
 	write_chat(&app, CHAT, Vec::new());
 	finished_job(&app, "job_a");
 	let live = agent(&app);
-	register_live_agent(&app, CHAT, &live, true, None).unwrap();
+	let _guard = start_live(&app, CHAT, &live, true, None);
 	settle_steers(&app, CHAT, &[], false, Some(&agent(&app)));
 	assert_eq!(queued(&app, Some(&live)), [("steer_job_a".into(), false, false, true)]);
 	settle_steers(&app, CHAT, &[], false, None);
@@ -153,12 +180,12 @@ async fn learner_steers_stay_parked_until_a_run_persists_them() {
 	let message = json!({ "id": "msg_steer", "role": "user", "content": "wait" });
 	assert!(!steer_live_chat(&app, CHAT, message.clone()), "no live turn");
 	let first = agent(&app);
-	register_live_agent(&app, CHAT, &first, true, None).unwrap();
+	let first_guard = start_live(&app, CHAT, &first, true, None);
 	assert!(steer_live_chat(&app, CHAT, message.clone()));
-	unregister_live_agent(&app, CHAT);
+	drop(first_guard);
 	reconcile_user_steers(&app, CHAT, &[]);
 	let second = agent(&app);
-	register_live_agent(&app, CHAT, &second, true, None).unwrap();
+	let _second_guard = start_live(&app, CHAT, &second, true, None);
 	let handed = |a: &Arc<SessionTurn>| app.jobs.wake.lock().user_steers[CHAT].iter().map(|e| held_by(&e.handed_to, a)).collect::<Vec<_>>();
 	assert_eq!(handed(&second), [true]);
 	reconcile_user_steers(&app, CHAT, &[message]);
@@ -172,7 +199,7 @@ async fn discarding_a_chat_drops_its_obligations() {
 	write_chat(&app, CHAT, Vec::new());
 	finished_job(&app, "job_a");
 	let live = agent(&app);
-	register_live_agent(&app, CHAT, &live, true, None).unwrap();
+	let _guard = start_live(&app, CHAT, &live, true, None);
 	steer_live_chat(&app, CHAT, json!({ "id": "msg_steer", "role": "user", "content": "x" }));
 	discard_chat_deliveries(&app, CHAT);
 	let wake = app.jobs.wake.lock();
@@ -186,15 +213,15 @@ async fn a_live_turn_takes_markers_without_a_wake() {
 	write_chat(&app, CHAT, Vec::new());
 	finished_job(&app, "job_a");
 	let calls = saving_runner(&app, 200);
-	assert!(begin_turn(&app, CHAT));
 	let live = agent(&app);
-	app.jobs.wake.lock().live_agents.insert(CHAT.into(), live.clone());
+	let guard = begin_turn(&app, CHAT, TurnCause::Message).unwrap();
+	guard.attach_handle(handle_for(live.clone()), true);
 	deliver_job_result(&app, steer_for(&app, "job_a"));
 	clock::sleep(50).await;
 	assert_eq!(queued(&app, Some(&live)), [("steer_job_a".into(), false, false, true)]);
 	assert!(calls.lock().is_empty());
 	assert!(!app.jobs.wake.lock().pumping.contains(CHAT));
-	end_turn(&app, CHAT);
+	drop(guard);
 }
 
 #[tokio::test]
@@ -239,7 +266,7 @@ async fn a_refused_wake_parks_and_a_failed_one_defers_job_markers_and_drops_hand
 	assert_eq!(queued(&app, None), [("steer_job_a".into(), false, true, false)]);
 	// A learner run frees the deferred marker and takes it.
 	let live = agent(&app);
-	register_live_agent(&app, CHAT, &live, true, None).unwrap();
+	let _guard = start_live(&app, CHAT, &live, true, None);
 	assert_eq!(queued(&app, Some(&live)), [("steer_job_a".into(), false, false, true)]);
 }
 
@@ -252,23 +279,22 @@ async fn the_wake_turn_owns_its_cargo_until_settlement() {
 	let wake_agent = agent(&app);
 	let seen = wake_agent.clone();
 	let weak = Arc::downgrade(&app);
-	// Like the handler: the wake's turn registers its agent (with its cargo ids) and starts.
+	// Like the handler: the wake's turn begins, prepares cargo ids, attaches its handle, and starts.
 	set_turn_runner(
 		&app,
 		Arc::new(move |chat_id, input| {
 			let app = weak.upgrade().unwrap();
 			let ids = input["steers"].as_arr().unwrap().iter().map(|s| steer_id(s).to_owned()).collect();
-			register_live_agent(&app, &chat_id, &seen, false, Some(&ids)).unwrap();
-			begin_turn(&app, &chat_id);
+			let guard = start_live(&app, &chat_id, &seen, false, Some(&ids));
+			guard.mark_started();
 			Box::pin(async { 200 })
 		}),
 	);
 	deliver_job_result(&app, steer_for(&app, "job_a"));
 	clock::sleep(GRACE_MS + 300).await;
 	assert_eq!(queued(&app, Some(&wake_agent)), [("steer_job_a".into(), true, false, false)], "waking cargo is never steered into its own run");
-	// The run failed before saving it: the marker waits, deferred.
-	end_turn(&app, CHAT);
-	unregister_live_agent(&app, CHAT);
+	// The run failed before saving it: finishing releases the live agent and the marker waits, deferred.
+	finish_turn_logged(&app, CHAT, None);
 	settle_steers(&app, CHAT, &[], true, Some(&wake_agent));
 	assert_eq!(queued(&app, None), [("steer_job_a".into(), false, true, false)]);
 }
@@ -398,11 +424,11 @@ async fn a_demo_waits_for_a_running_side_turn_and_then_shows_with_no_turn() {
 	write_chat(&app, CHAT, side_question_record());
 	finished_demo(&app, "job_d");
 	let calls = saving_runner(&app, 200);
-	assert!(begin_turn(&app, CHAT));
+	let guard = begin_turn(&app, CHAT, TurnCause::Message).unwrap();
 	deliver_job_result(&app, steer_for(&app, "job_d"));
 	clock::sleep(POLL_MS + 100).await;
 	assert_eq!(ids_on_disk(&app).len(), 4, "nothing is written beside a running turn");
-	end_turn(&app, CHAT);
+	drop(guard);
 	clock::sleep(POLL_MS + 100).await;
 	assert_eq!(ids_on_disk(&app).last().map(String::as_str), Some("steer_job_d"));
 	assert!(calls.lock().is_empty());
@@ -553,24 +579,25 @@ async fn hand_off_skips_unregistered_or_replaced_agent_so_briefs_never_orphan() 
 	write_chat(&app, CHAT, Vec::new());
 	finished_job(&app, "job_a");
 	let stale = agent(&app);
-	register_live_agent(&app, CHAT, &stale, true, None).unwrap();
+	let stale_guard = start_live(&app, CHAT, &stale, true, None);
 	// Park a learner steer too so we confirm both queues ignore a stale agent.
 	assert!(steer_live_chat(&app, CHAT, json!({ "id": "msg_steer", "role": "user", "content": "wait" })));
-	unregister_live_agent(&app, CHAT);
+	drop(stale_guard);
 	settle_steers(&app, CHAT, &[], false, Some(&stale));
 	app.jobs.wake.lock().user_steers.get_mut(CHAT).unwrap()[0].handed_to = None;
 
-	// Simulates pump reading `live_agent` right before settlement unregistered `stale`.
+	// Simulates pump reading `live_agent` right before settlement ended `stale`.
 	hand_off_eligible(&app, CHAT, &stale);
 	assert_eq!(queued(&app, Some(&stale)), [("steer_job_a".into(), false, false, false)], "unregistered agent must not take job steer");
 	assert!(!held_by(&app.jobs.wake.lock().user_steers[CHAT][0].handed_to, &stale), "unregistered agent must not take learner steer");
 
 	// Replacing with a newer live agent also stops the stale agent from taking steers.
 	let newer = agent(&app);
-	app.jobs.wake.lock().live_agents.insert(CHAT.into(), newer.clone());
+	let newer_guard = begin_turn(&app, CHAT, TurnCause::Message).unwrap();
+	newer_guard.attach_handle(handle_for(newer), true);
 	hand_off_eligible(&app, CHAT, &stale);
 	assert_eq!(queued(&app, Some(&stale)), [("steer_job_a".into(), false, false, false)]);
-	unregister_live_agent(&app, CHAT);
+	drop(newer_guard);
 
 	// Because the brief was never handed to the dead agent, the idle wake delivers it cleanly.
 	let calls = saving_runner(&app, 200);

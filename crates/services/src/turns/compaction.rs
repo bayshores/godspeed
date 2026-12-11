@@ -25,7 +25,7 @@ use gs_core::session::compaction::{
 };
 use gs_json::{Json, json};
 
-use super::turn_liveness::is_turn_running;
+use super::active_turns::is_turn_running;
 use crate::App;
 use crate::jobs::job_agent::job_agent;
 
@@ -242,7 +242,8 @@ mod tests {
 	use super::*;
 	use crate::app::agents::use_runtime;
 	use crate::app::test_support::{scratch_dir, test_app};
-	use crate::turns::turn_liveness::{begin_turn, end_turn};
+	use gs_core::session::turn_cause::TurnCause;
+	use crate::turns::active_turns::begin_turn;
 
 	fn big(label: &str) -> Json {
 		new_user_message(&format!("{label}: {}", "x".repeat(100 * 1024)), &[])
@@ -430,9 +431,9 @@ mod tests {
 		let app = test_app(&root);
 		let chat_id = over_threshold_chat(&app);
 		ensure_compacted(&app, &deps(10_000_000.0), &chat_id);
-		assert!(begin_turn(&app, &chat_id));
+		let guard = begin_turn(&app, &chat_id, TurnCause::Message).unwrap();
 		ensure_compacted(&app, &deps(40_000.0), &chat_id);
-		end_turn(&app, &chat_id);
+		drop(guard);
 		assert!(active(&app, &chat_id).is_none());
 	}
 

@@ -19,8 +19,8 @@ use gs_runtime::fake::{FakeAgent, FakeStep};
 
 use super::chat_handler::handle_chat_input;
 use super::stand_in::{Lesson, bash, lesson, lesson_in, lesson_on, text, tool};
-use super::turn_liveness::is_turn_running;
-use super::turn_runs::{abort_turn, answer_approval, turn_failure};
+use super::active_turns::{abort_turn, is_turn_running, turn_failure};
+use super::approvals::answer_approval;
 use super::turn_work::lesson_work;
 use crate::App;
 use crate::app::agent_folder::{agent_folder, folder_agent, set_agent_models, set_folder_agent};

@@ -114,6 +114,7 @@ async fn play(case: &Case) -> Json {
 		used_tool_call_ids: case.used_ids.iter().map(|id| (*id).to_owned()).collect(),
 		refuse_asks: None,
 		allow_asks: None,
+		approve: None,
 	});
 	let finished = Arc::new(Mutex::new(Json::Null));
 	let failures = Arc::new(Mutex::new(Vec::new()));

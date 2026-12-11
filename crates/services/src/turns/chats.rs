@@ -20,8 +20,7 @@ use gs_core::study::topic_end::shown_openers;
 use gs_json::{Json, json};
 use gs_store::graph::Ledger;
 
-use super::turn_liveness::is_turn_running;
-use super::turn_runs::clear_turn_failure;
+use super::active_turns::{clear_turn_failure, is_turn_running};
 use crate::App;
 use crate::graph::extraction_runs::{abort_extraction, extraction_statuses, runs};
 use crate::graph::graph::{delete_chat_from_graph, graph_revision};
@@ -258,7 +257,8 @@ mod tests {
 
 	use super::*;
 	use crate::app::test_support::{scratch_dir, test_app};
-	use crate::turns::turn_liveness::begin_turn;
+	use gs_core::session::turn_cause::TurnCause;
+	use crate::turns::active_turns::begin_turn;
 
 	fn fact(id: &str, chat_id: &str) -> Json {
 		json!({ "id": id, "name": id, "statement": id, "createdAt": "2030-01-01T00:00:00.000Z", "aliases": [], "provenance": [{ "chatId": chat_id, "messageId": "m1" }] })
@@ -333,7 +333,7 @@ mod tests {
 		let writing = app.locks.lock(LockKey::Chat(&chat_id));
 		let delete = delete_on_another_thread(&app, &chat_id);
 		std::thread::sleep(Duration::from_millis(100));
-		assert!(begin_turn(&app, &chat_id));
+		let _turn = begin_turn(&app, &chat_id, TurnCause::First).unwrap();
 		drop(writing);
 		assert_eq!(delete.join().unwrap().err().map(|refusal| refusal.code), Some("turn_in_flight"));
 		assert!(app.stores.chats.get_chat(&chat_id).is_some());
@@ -453,7 +453,6 @@ mod tests {
 	#[test]
 	fn end_chat_plan_refuses_while_running_is_noop_without_plan_and_preserves_kept_sentences() {
 		use gs_core::study::kept::kept_sentences;
-		use crate::turns::turn_liveness::end_turn;
 
 		let root = scratch_dir("end-plan-guards");
 		let app = test_app(&root);
@@ -481,11 +480,11 @@ mod tests {
 				],
 			)
 			.unwrap();
-		assert!(begin_turn(&app, &plan_id));
+		let guard = begin_turn(&app, &plan_id, TurnCause::First).unwrap();
 		let err = end_chat_plan(&app, &plan_id).unwrap_err();
 		assert!(err.contains("Wait for the current reply"), "{err}");
 		assert_eq!(app.stores.chats.get_chat(&plan_id).unwrap()["messages"].items().len(), 3);
-		end_turn(&app, &plan_id);
+		drop(guard);
 
 		// 3. Ending the plan preserves all kept takeaways from before plan-ended.
 		end_chat_plan(&app, &plan_id).unwrap();

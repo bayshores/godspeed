@@ -2,7 +2,7 @@
 //! - Interactive Plan Cards (`propose_plan` shape): weight tier chip, scope, summary, checkable
 //!   steps (`Approve` -> `Approve 2 of 3`, disabled at 0 selected), `Cancel`, `Do it differently`.
 //! - Permission approval steering (`Instead…`): inline field, `Esc` cancels back, `Send` dispatches
-//!   `{ allow: false, message }` through `gs_services::turns::turn_runs::answer_approval`.
+//!   `{ allow: false, message }` through `gs_services::turns::approvals::answer_approval`.
 //! - Empty chat ready for composer input (no `"Start"` key; typing and sending launches Turn 1).
 
 use std::path::PathBuf;
@@ -18,7 +18,7 @@ use gs_json::json;
 use gs_runtime::fake::{FakeAgent, FakeStep};
 use gs_services::app::agent_folder::set_folder_agent;
 use gs_services::app::agents::use_runtime;
-use gs_services::turns::turn_liveness::is_turn_running;
+use gs_services::turns::is_turn_running;
 
 use super::lesson_fixture::{self, CHAT_ID};
 use super::lesson_views::{QUIET, load_arrival, play_for};

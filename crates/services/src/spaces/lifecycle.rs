@@ -21,7 +21,7 @@ use crate::graph::topics::cancel_topic_grouping;
 use crate::jobs::discard_chat_deliveries;
 use crate::mocks::mock_runs::cancel_mock_runs;
 use crate::turns::chats::{quiesce_chat_for_rewrite, rewrite_blocker};
-use crate::turns::turn_runs::clear_turn_failure;
+use crate::turns::active_turns::clear_turn_failure;
 
 /// How long a delete waits for the space's file imports to stop.
 const IMPORT_WIND_DOWN_MS: i64 = 10_000;
@@ -176,7 +176,8 @@ async fn run_move(app: &Arc<App>, chat_id: &str, target: Option<&str>) -> SpaceO
 mod tests {
 	use super::*;
 	use crate::app::test_support::{scratch_dir, test_app};
-	use crate::turns::turn_liveness::begin_turn;
+	use gs_core::session::turn_cause::TurnCause;
+	use crate::turns::active_turns::begin_turn;
 
 	#[test]
 	fn a_turn_that_starts_while_a_move_waits_refuses_the_move() {
@@ -192,7 +193,7 @@ mod tests {
 			runtime.block_on(move_chat_to_space(&moving, &lesson, Some(&target))).map_err(|failure| failure.code)
 		});
 		std::thread::sleep(std::time::Duration::from_millis(100));
-		assert!(begin_turn(&app, &chat_id));
+		let _turn = begin_turn(&app, &chat_id, TurnCause::First).unwrap();
 		drop(writing);
 		assert_eq!(moved.join().unwrap(), Err("turn_in_flight".to_owned()));
 		assert!(app.stores.chats.get_chat(&chat_id).unwrap()["spaceId"].is_null());

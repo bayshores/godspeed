@@ -329,6 +329,7 @@ mod tests {
 			used_tool_call_ids: Vec::new(),
 			refuse_asks: None,
 			allow_asks: None,
+			approve: None,
 		});
 		run_pi_turn(TurnSpec {
 			turn,

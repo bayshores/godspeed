@@ -1,7 +1,9 @@
-//! Lessons, turns, questions from earlier and catch-up. One module per TS file; the live registries the TS kept on `globalThis` are
-//! the fields of `TurnsState`.
+//! Lessons, turns, questions from earlier and catch-up. Live turn state lives in `ActiveTurns`
+//! and pending human approvals live in `Approvals` on `TurnsState`.
 
+pub mod active_turns;
 pub mod agent_catch_up;
+pub mod approvals;
 pub mod attachments;
 pub mod chat_handler;
 pub mod chat_reply;
@@ -9,7 +11,6 @@ pub mod chats;
 pub mod compaction;
 pub mod deadline_lesson;
 mod desk_files;
-pub mod dismissal_park;
 pub mod files_lesson;
 pub mod folder_chats;
 pub mod homework;
@@ -29,44 +30,32 @@ mod session_tests;
 #[cfg(test)]
 pub(crate) mod stand_in;
 pub mod step_names;
-pub mod turn_liveness;
-pub mod turn_runs;
 pub mod turn_service;
 pub mod turn_work;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicU64;
 
-use gs_core::messages::input_events::DismissInput;
 use gs_core::study::reply_nudges::Nudge;
-use gs_engine::turn::ui_stream::TurnHandle;
 use parking_lot::Mutex;
-use tokio::sync::Notify;
 
+pub use active_turns::{abort_turn, attach_turn, clear_turn_failure, is_turn_running, running_turn, turn_failure};
+pub use gs_engine::turn::ui_stream::TurnStreamEvent;
 pub use agent_catch_up::catch_up;
+pub use approvals::answer_approval;
 pub use chat_handler::handle_chat_input;
 pub use lesson_setup::every_turn_rules_for;
 pub use lessons::create_lesson;
-pub use turn_liveness::is_turn_running;
-pub use turn_runs::answer_approval;
 
 /// The turn registries inside `App`.
 #[derive(Default)]
 pub struct TurnsState {
-	/// Chats with a turn in flight (turn-liveness).
-	in_flight: Mutex<HashSet<String>>,
-	/// The running turn of each chat (turn-runs).
-	runs: Mutex<HashMap<String, TurnHandle>>,
-	/// What the teacher does in each chat's running turn (turn-work).
-	work: Mutex<HashMap<String, turn_work::TurnWork>>,
-	/// A turn's handle was registered or its turn ended: `attach_turn` looks again.
-	attachable: Notify,
+	/// Live turns (liveness, running handles, desk work, parked dismissals, failures).
+	pub(crate) active: active_turns::ActiveTurns,
+	/// Pending permission questions and Plan Cards across turns and background jobs.
+	pub(crate) approvals: approvals::Approvals,
 	/// The tests the terminals started (test-watch).
 	tests: Mutex<test_watch::Tests>,
-	/// The kept notice of a turn whose settlement failed (turn-runs).
-	failures: Mutex<HashMap<String, String>>,
-	/// A problem discard that arrived mid-turn, applied at settle (dismissal-park).
-	parked: Mutex<HashMap<String, DismissInput>>,
 	/// The quiet-wait timer of each chat's summary: its number, so a newer one replaces it.
 	refine_timers: Mutex<HashMap<String, u64>>,
 	refine_count: Mutex<u64>,

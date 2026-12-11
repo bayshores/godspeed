@@ -5,6 +5,7 @@
 //! refusals, and the kept sentence a row brings back. The app clock is moved, so this file's tests
 //! run one at a time.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -13,14 +14,15 @@ use gs_base::{clock, ids, time};
 use gs_core::messages::input_events::{About, ChatInput, TurnInput};
 use gs_core::messages::native_messages::dangling_question_of;
 use gs_core::messages::role::is_custom;
+use gs_core::session::turn_cause::TurnCause;
 use gs_json::{Json, json, stringify};
 use gs_runtime::fake::{FakeAgent, FakeStep};
 use gs_services::App;
 use gs_services::app::agent_actions::recent_agent_actions;
 use gs_services::app::agents::use_runtime;
+use gs_services::turns::active_turns::{StartingTurn, begin_turn};
 use gs_services::turns::chat_handler::REVIEW_NOT_OPEN;
 use gs_services::turns::review::{ReviewReply, answer_review, next_review, skip_review};
-use gs_services::turns::turn_liveness::{begin_turn, end_turn};
 use gs_services::turns::turn_work::lesson_work;
 use gs_services::turns::{answer_approval, every_turn_rules_for, handle_chat_input, is_turn_running};
 use gs_store::graph::Ledger;
@@ -38,6 +40,7 @@ struct Fixture {
 	agent: FakeAgent,
 	dir: PathBuf,
 	space_id: String,
+	turns: Mutex<HashMap<String, StartingTurn>>,
 	_one: MutexGuard<'static, ()>,
 }
 
@@ -52,7 +55,7 @@ impl Fixture {
 		let agent = FakeAgent::default();
 		use_runtime(&app, agent.runtime());
 		let space_id = app.stores.spaces.create_space(&json!({ "name": "Machine Learning Foundations" })).unwrap()["id"].as_str().unwrap().to_owned();
-		let fx = Fixture { app, agent, dir, space_id, _one: one };
+		let fx = Fixture { app, agent, dir, space_id, turns: Mutex::new(HashMap::new()), _one: one };
 		let earlier = fx.lesson(&[]);
 		let then = clock::now_ms() - 10 * DAY_MS;
 		let mut messages = Vec::new();
@@ -87,8 +90,13 @@ impl Fixture {
 	/// questions from earlier show only then.
 	fn waiting(&self, messages: &[Json]) -> String {
 		let id = self.lesson(messages);
-		assert!(begin_turn(&self.app, &id));
+		let guard = begin_turn(&self.app, &id, TurnCause::First).unwrap();
+		self.turns.lock().unwrap().insert(id.clone(), guard);
 		id
+	}
+
+	fn end(&self, chat_id: &str) {
+		self.turns.lock().unwrap().remove(chat_id);
 	}
 
 	fn messages(&self, chat_id: &str) -> Vec<Json> {
@@ -203,10 +211,10 @@ async fn the_window_opens_at_a_sittings_start_and_after_his_first_input_on_a_ret
 	assert_eq!(fx.next(&replied), None, "the reply landed");
 	let returned = fx.waiting(&[user("Study for Midterm", now - DAY_MS), reply("Here is Regularization.", now - DAY_MS), user("I am back.", now)]);
 	assert!(fx.next(&returned).is_some(), "his first input on a return");
-	end_turn(&fx.app, &starting);
+	fx.end(&starting);
 	assert_eq!(fx.next(&starting), None, "no turn runs");
 	let teach = fx.app.stores.chats.create_chat("Sets", Some("teach"), Some(&fx.space_id), None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
-	assert!(begin_turn(&fx.app, &teach));
+	let _teach_guard = begin_turn(&fx.app, &teach, TurnCause::First).unwrap();
 	assert_eq!(fx.next(&teach), None, "Study lessons only");
 	assert_eq!(next_review(&fx.app, "chat_gone").unwrap(), ReviewReply::UnknownLesson);
 }
@@ -314,7 +322,7 @@ async fn ask_teacher_sends_the_open_question_whole_and_refuses_another() {
 	let fx = Fixture::new();
 	let id = fx.waiting(&[user("Study", clock::now_ms())]);
 	let open = fx.next(&id).unwrap();
-	end_turn(&fx.app, &id);
+	fx.end(&id);
 	let not_open = About::Review { of: json!({ "chatId": open["of"]["chatId"], "toolCallId": "t-none" }), picked: vec![] };
 	assert_eq!(send(&fx.app, &id, text("Is it A?", Some(not_open))).await, (400, stringify(&json!({ "error": REVIEW_NOT_OPEN }))));
 	let ask = About::Review { of: json!({ "chatId": open["of"]["chatId"], "toolCallId": open["of"]["toolCallId"] }), picked: vec!["B".into()] };
@@ -436,7 +444,7 @@ fn path_topics_and_no_space_study_lessons_surface_spaced_reviews() {
 	let next_path = fx.app.stores.chats.create_chat("Study: SQL", Some("study"), Some(&path_space_id), None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
 	fx.app.stores.chats.save_tree(&next_path, &json!({ "nodes": [{ "id": "pth_sql", "title": "SQL" }], "edges": [] })).unwrap();
 	fx.app.stores.chats.save_messages(&next_path, &[user("Study SQL", clock::now_ms())]).unwrap();
-	assert!(begin_turn(&fx.app, &next_path));
+	let _path_guard = begin_turn(&fx.app, &next_path, TurnCause::First).unwrap();
 	let path_pick = fx.next(&next_path).expect("path topic comes back for spaced review");
 	assert_eq!((path_pick["nodeId"].as_str(), path_pick["topic"].as_str()), (Some(pth_id.as_str()), Some("HTTP")));
 	assert_eq!(answer_review(&fx.app, &next_path, &path_pick["of"], &graded()).unwrap(), ReviewReply::Done);
@@ -461,7 +469,7 @@ fn path_topics_and_no_space_study_lessons_surface_spaced_reviews() {
 	let next_solo = fx.app.stores.chats.create_chat("Study: Slices", Some("study"), None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
 	fx.app.stores.chats.save_tree(&next_solo, &json!({ "nodes": [{ "id": "n1", "title": "Slices" }], "edges": [] })).unwrap();
 	fx.app.stores.chats.save_messages(&next_solo, &[user("Study slices", clock::now_ms())]).unwrap();
-	assert!(begin_turn(&fx.app, &next_solo));
+	let _solo_guard = begin_turn(&fx.app, &next_solo, TurnCause::First).unwrap();
 	let solo_pick = fx.next(&next_solo).expect("no-space topic comes back even when active lesson reuses n1");
 	assert_eq!((solo_pick["nodeId"].as_str(), solo_pick["topic"].as_str()), (Some("n1"), Some("Pointers")));
 	assert_eq!(answer_review(&fx.app, &next_solo, &solo_pick["of"], &graded()).unwrap(), ReviewReply::Done);
