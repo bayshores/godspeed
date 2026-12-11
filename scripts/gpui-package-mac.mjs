@@ -129,6 +129,15 @@ function buildDmg(appDir, dmgPath) {
 	}
 }
 
+/** Whether the compiled icon `assetsCar` was made before a file of the drawing `iconDir` last changed. */
+export function compiledIconIsOld(assetsCar, iconDir) {
+	const compiled = fs.statSync(assetsCar).mtimeMs;
+	return fs.readdirSync(iconDir, { recursive: true }).some((name) => {
+		const file = fs.statSync(path.join(iconDir, name));
+		return file.isFile() && file.mtimeMs > compiled;
+	});
+}
+
 async function main(argv) {
 	const flags = parseCliFlags(argv);
 	const version = readVersion();
@@ -156,6 +165,9 @@ async function main(argv) {
 	fs.copyFileSync(path.join(REPO_ROOT, "crates", "app", "package", "icons", "icon.icns"), path.join(resourcesDir, "icon.icns"));
 	const assetsCar = path.join(REPO_ROOT, ".stage", "Assets.car");
 	const hasAssetsCar = fs.existsSync(assetsCar);
+	if (hasAssetsCar && compiledIconIsOld(assetsCar, path.join(REPO_ROOT, "crates", "app", "package", "icons", "icon.icon"))) {
+		throw new Error(".stage/Assets.car is older than icon.icon, so the app would get an old icon; run `node scripts/compile-icon.mjs` first");
+	}
 	if (hasAssetsCar) {
 		fs.copyFileSync(assetsCar, path.join(resourcesDir, "Assets.car"));
 	}

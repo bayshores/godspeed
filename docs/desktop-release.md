@@ -32,7 +32,7 @@ Releases ship the gpui app (`crates/app`, binary `godspeed-app`). Installs of th
 | `crates/app/package/icons/icon.ico`, `icon.png` | Windows and Linux. |
 | `crates/app/package/icons/menu-bar-countdown.png` | The menu bar countdown's mark: the g from `icon.icon/Assets/g.svg`, black on clear, since macOS tints it as a template image. |
 
-`node scripts/compile-icon.mjs` compiles `icon.icon` into `.stage/Assets.car` with `actool` from Xcode 26 or newer (needs macOS 26). `scripts/gpui-package-mac.mjs` copies that file into the app's `Resources`.
+`node scripts/compile-icon.mjs` compiles `icon.icon` into `.stage/Assets.car` with `actool` from Xcode 26 or newer (needs macOS 26). `scripts/gpui-package-mac.mjs` copies that file into the app's `Resources`. It refuses a file older than `icon.icon`, so a build folder that kept an old `.stage` cannot ship the old icon.
 
 ### Not yet checked by a person on Windows and Linux
 
