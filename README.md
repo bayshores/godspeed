@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/lesson.gif" alt="One topic of a godspeed lesson: a deadline is picked on Home, the teacher reads and quotes the lecture notes, checks a prediction and a follow-up question, and the lesson stops at the end of the topic and goes back to Home" width="1000">
+  <img src="docs/assets/lesson.gif" alt="One topic of a godspeed lesson, where a deadline is picked, the teacher reads and quotes the lecture notes, checks a prediction and a follow-up question, and the lesson stops at the end of the topic" width="1000">
 </p>
 
 <p align="center"><sub>A made-up machine learning class. The teacher's replies are scripted here, a real agent is a bit slower.</sub></p>
@@ -32,16 +32,16 @@ So godspeed keeps all of that outside the chat. Your lessons, your answers, how 
 
 Each thing you study gets its own space with your slides, PDFs, notes and lecture recordings, so the teacher works from your actual class and not from whatever it thinks the topic is. It starts by working out where your understanding stops and builds up from there one step at a time. You guess before it explains and say how sure you are, which is how it catches the stuff you think you know but don't. Old questions come back when they're due, and godspeed grades those itself so they don't cost you any tokens.
 
-Homework mode gives hints but won't hand you the answer, and there are mock exams too.
+Homework mode gives hints but won't hand you the answer, and there are mock exams too. When you're not sure what to ask, Ideas shows what the teacher can do with the thing you're looking at, like the problem you're on, a file or a deadline, and most of them start with one press.
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/assets/home.png" alt="Home in godspeed: the next deadline with its Continue key, the week of deadlines, spaces and unfinished lessons"></td>
-    <td width="50%"><img src="docs/assets/progress.png" alt="Progress for a space: the Continue card for your newest unfinished lesson, the next deadline, lesson history and fact squares"></td>
+    <td width="50%"><img src="docs/assets/space.png" alt="A space's page in godspeed, with the next deadline in large words, how ready you are, the teacher's note, and a glass panel holding the lesson to go on with, the Ask box and Chats and files"></td>
+    <td width="50%"><img src="docs/assets/chats-and-files.png" alt="The Chats and files sheet over a space's page, with the space's chats on one side and its files and what the teacher made on the other"></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/assets/deadline.png" alt="A deadline page: readiness bar, covered files, study path by day and a Take a mock button"></td>
-    <td width="50%"><img src="docs/assets/files.png" alt="Files for a space: the live folder tree on the left and a file preview on the right"></td>
+    <td width="50%"><img src="docs/assets/deadline.png" alt="A deadline's page, with the days left, how ready you are, Study and Take a mock, what to study weakest first, the files it covers and its lessons"></td>
+    <td width="50%"><img src="docs/assets/graph.png" alt="The Graph with All spaces on, showing the topics and facts of every space at once"></td>
   </tr>
 </table>
 
