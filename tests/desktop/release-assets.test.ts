@@ -41,6 +41,7 @@ describe("the Mac package's compiled icon", () => {
 		const at = (seconds: number) => new Date(1_700_000_000_000 + seconds * 1000);
 		fs.utimesSync(layer, at(0), at(0));
 		fs.utimesSync(compiled, at(60), at(60));
+		fs.writeFileSync(path.join(drawing, ".DS_Store"), "");
 		assert.equal(compiledIconIsOld(compiled, path.join(dir, "icon.icon")), false);
 		fs.utimesSync(layer, at(120), at(120));
 		assert.equal(compiledIconIsOld(compiled, path.join(dir, "icon.icon")), true);

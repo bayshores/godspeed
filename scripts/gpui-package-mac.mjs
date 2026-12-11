@@ -134,7 +134,8 @@ export function compiledIconIsOld(assetsCar, iconDir) {
 	const compiled = fs.statSync(assetsCar).mtimeMs;
 	return fs.readdirSync(iconDir, { recursive: true }).some((name) => {
 		const file = fs.statSync(path.join(iconDir, name));
-		return file.isFile() && file.mtimeMs > compiled;
+		// Finder's own files in the folder are no part of the drawing.
+		return file.isFile() && !path.basename(name).startsWith(".") && file.mtimeMs > compiled;
 	});
 }
 
