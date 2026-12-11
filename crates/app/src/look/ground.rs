@@ -1,13 +1,13 @@
 //! What the window draws behind its glass, and the page as seen where words are hardest to read
 //! for that background: every contrast floor is judged there. On the fog and see-through the open
-//! space's tint lies over the dark layer; on the learner's picture and a plain color the
+//! space's tint lies over the darkness; on the learner's picture and a plain color the
 //! background stays as chosen, so no tint lies over it.
 
 use std::sync::Arc;
 
 use gpui_kit::{Hsla, RenderImage, rgb};
 use gs_core::contracts::oklch::{Oklch, oklch_of, rgb_of};
-use gs_core::records::settings_look::{BACKGROUND_MAX_LIGHTNESS, DARK_LAYER_START, FOG_LIGHTEST_GRAY};
+use gs_core::records::settings_look::{BACKGROUND_MAX_LIGHTNESS, DARKNESS_START, FOG_LIGHTEST_GRAY};
 
 use super::tint::{layer, seen};
 
@@ -70,29 +70,29 @@ pub(crate) struct Ground {
 	/// The background itself, opaque.
 	under: Hsla,
 	/// Black over it at this alpha.
-	pub(crate) dark_layer: f32,
-	/// Whether the space's tint lies over the dark layer.
+	pub(crate) darkness: f32,
+	/// Whether the space's tint lies over the darkness.
 	tinted: bool,
 }
 
 impl Ground {
-	pub(crate) fn of(backdrop: &Backdrop, dark_layer: f32) -> Ground {
+	pub(crate) fn of(backdrop: &Backdrop, darkness: f32) -> Ground {
 		let under = match backdrop {
 			Backdrop::Color(color) => *color,
 			Backdrop::Fog | Backdrop::SeeThrough | Backdrop::Picture(_) => gpui_kit::hsla(0., 0., FOG_LIGHTEST, 1.),
 		};
-		Ground { under, dark_layer, tinted: backdrop.tinted() }
+		Ground { under, darkness, tinted: backdrop.tinted() }
 	}
 
-	/// The fog at the dark layer a new learner starts with.
+	/// The fog at the darkness a new learner starts with.
 	pub(crate) fn start() -> Ground {
-		Ground::of(&Backdrop::Fog, DARK_LAYER_START as f32)
+		Ground::of(&Backdrop::Fog, DARKNESS_START as f32)
 	}
 
-	/// The window's page for the space color `color`, as seen: the background under the dark layer,
+	/// The window's page for the space color `color`, as seen: the background under the darkness,
 	/// and the tint over that where the background takes it. Opaque.
 	pub(crate) fn page(self, color: Hsla) -> Hsla {
-		let dark = seen(gpui_kit::black().opacity(self.dark_layer), self.under);
+		let dark = seen(gpui_kit::black().opacity(self.darkness), self.under);
 		if self.tinted { seen(layer(color), dark) } else { dark }
 	}
 

@@ -292,7 +292,9 @@ fn study_effort_slider_glides_monotonically_snaps_under_reduced_motion_and_never
 	let pic_hover = headless::picture(&mut cx, window, "study-model-popover-hover-1440");
 	let tick_luma = |idx: usize| {
 		let w = f32::from(track.size.width);
-		let cx_pt = f32::from(track.left()) + 2. + (w - 4.) * (idx as f32 / 5.);
+		// A tick sits where the knob's center rests on its stop.
+		let knob = crate::kit::slider::THUMB_SIZE;
+		let cx_pt = f32::from(track.left()) + knob / 2. + (w - knob) * (idx as f32 / 5.);
 		let px_x = (cx_pt * pic_hover.scale).round() as u32;
 		let px_y = (f32::from(track.center().y) * pic_hover.scale).round() as u32;
 		pic_hover.image.get_pixel(px_x, px_y).0[0]

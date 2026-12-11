@@ -1,5 +1,5 @@
 //! Headless pointer-hover, pressed, focus, and open-state pixel contrast checks over the glass look
-//! (the fog under the dark layer, tinted in the open space's color).
+//! (the fog under the darkness, tinted in the open space's color).
 //!
 //! Moves a real pointer over interactive controls (and holds mouse-down / Tab focus for press and
 //! focus checks), advances the motion clock past the 110 ms transition, captures rendered frames
@@ -21,7 +21,7 @@
 //!   approval checkboxes, and Lesson verdict chips all meet contrast and geometry rules.
 //! - The lesson's bright Send key in a light and a dark space color, and an error's red words on a
 //!   mock's results, the teacher's sheet and the top bar's field error pill at the start and the
-//!   least dark layer, keep the panel's floor.
+//!   least darkness, keep the panel's floor.
 //!
 //! Set `GS_HOVER_SHOTS_DIR=/path/to/dir` to export full and zoomed PNGs for visual inspection.
 
@@ -76,7 +76,7 @@ const CORAL_INDEX: usize = 3;
 const GREEN_INDEX: usize = 2;
 const LONG_LESSON_TITLE: &str = "Prepare for Exam 3: memory allocators, malloc implementation, coalescing, and free lists";
 /// The least contrast words keep straight on the fog or on a lit tile under the pointer, open or pressed: the fog's
-/// lightest patches are where words measure lowest (2.93 pressed at the 30% dark layer).
+/// lightest patches are where words measure lowest (2.93 pressed at the 30% darkness).
 pub(super) use crate::look::quiet::WORDS_FLOOR;
 /// The least contrast words keep on a glass panel: a panel, a sheet, a menu, a pop-up, a dialog or a notice. They
 /// darken the fog under them, so they keep the usual 4.5 whatever the fog's lightest patch does to words laid straight on it.
@@ -1287,12 +1287,12 @@ fn the_lessons_bright_key_keeps_its_words_on_its_own_fill_in_a_light_and_a_dark_
 	}
 }
 
-/// Judges each of the red words `ids` against the panel just left of them, at the start dark layer
+/// Judges each of the red words `ids` against the panel just left of them, at the start darkness
 /// and the least.
 fn check_red_words(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &gpui_kit::Entity<crate::frame::Frame>, ids: &[&str]) {
-	use gs_core::records::settings_look::DARK_LAYER_LEAST;
+	use gs_core::records::settings_look::DARKNESS_LEAST;
 
-	let least = AppearanceSettingsRecord { dark_layer: DARK_LAYER_LEAST as f32, ..AppearanceSettingsRecord::default() };
+	let least = AppearanceSettingsRecord { darkness: DARKNESS_LEAST as f32, ..AppearanceSettingsRecord::default() };
 	for (layer, appearance) in [("start", AppearanceSettingsRecord::default()), ("least", least)] {
 		cx.update(|cx| frame.update(cx, |f, cx| f.apply_appearance(appearance, cx)));
 		settle(cx, window);
@@ -1301,7 +1301,7 @@ fn check_red_words(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: 
 		for id in ids {
 			let words = bounds_of(cx, window, ElementId::Name((*id).to_owned().into()));
 			let panel = sample_pixel(&pic, words.left() - px(6.), words.center().y);
-			assert_rendered_fg(&pic, words, panel, 0.0, PANEL_WORDS_FLOOR, &format!("{id} at the {layer} dark layer"));
+			assert_rendered_fg(&pic, words, panel, 0.0, PANEL_WORDS_FLOOR, &format!("{id} at the {layer} darkness"));
 		}
 	}
 }

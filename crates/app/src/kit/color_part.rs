@@ -165,6 +165,39 @@ struct Drag {
 	over: Option<Strip>,
 }
 
+/// Where `key` takes `strip`'s knob along the strip, 0 to 1, or nothing for a key that moves none.
+fn stepped(strip: Strip, pick: Oklch, key: &str) -> Option<f64> {
+	let now = strip.place(pick);
+	Some(match key {
+		"left" | "down" => now - strip.step(),
+		"right" | "up" => now + strip.step(),
+		"home" => 0.,
+		"end" => 1.,
+		_ => return None,
+	})
+}
+
+/// The strip drawn its own height, in the middle of a hit area a key high, with its knob at `at`
+/// along it in `tone` and under the pointer's `hover` and `press`. While `follow` is given, its
+/// drag is followed across the window.
+fn painted_strip(bounds: Rc<Cell<Bounds<Pixels>>>, stops: Vec<Hsla>, (at, tone, hover, press): (f32, Hsla, f32, f32), follow: Option<(OnDrag, OnDrag, OnLost)>) -> gpui_kit::Div {
+	div().relative().w_full().h(px(STRIP_H)).child(
+		canvas(
+			move |laid, _, _| bounds.set(laid),
+			move |laid, _, window, _| {
+				if let Some((on_move, on_up, on_lost)) = follow {
+					knob::follow_drag(on_move, on_up, on_lost, window);
+				}
+				paint_strip(&stops, laid, window);
+				let span = inner(laid);
+				knob::paint(point(span.left() + span.size.width * at, laid.center().y), KNOB, tone, hover, press, window);
+			},
+		)
+		.absolute()
+		.inset_0(),
+	)
+}
+
 fn strip_control(spec: &ColorPartSpec, strip: Strip, window: &mut Window, cx: &mut App) -> AnyElement {
 	let pick = spec.pick;
 	let key = format!("{}:{}", spec.page, spec.name);
@@ -205,25 +238,7 @@ fn strip_control(spec: &ColorPartSpec, strip: Strip, window: &mut Window, cx: &m
 		let on_lost: OnLost = Rc::new(move |window, cx| lost(None, window, cx));
 		(on_move, on_up, on_lost)
 	});
-	let painted = {
-		let bounds = bounds.clone();
-		// Drawn its own height, in the middle of a hit area a key high.
-		div().relative().w_full().h(px(STRIP_H)).child(
-			canvas(
-				move |laid, _, _| bounds.set(laid),
-				move |laid, _, window, _| {
-					if let Some((on_move, on_up, on_lost)) = follow {
-						knob::follow_drag(on_move, on_up, on_lost, window);
-					}
-					paint_strip(&stops, laid, window);
-					let span = inner(laid);
-					knob::paint(point(span.left() + span.size.width * at, laid.center().y), KNOB, tone, hover, press, window);
-				},
-			)
-			.absolute()
-			.inset_0(),
-		)
-	};
+	let painted = painted_strip(bounds.clone(), stops, (at, tone, hover, press), follow);
 	let id = ctl(spec.page, &format!("{}-{}", spec.name, strip.slug()));
 	// The hit area reaches over the room above and below the strip, so the part keeps its layout.
 	let reach = strip_reach(cx);
@@ -271,14 +286,7 @@ fn strip_control(spec: &ColorPartSpec, strip: Strip, window: &mut Window, cx: &m
 			if event.keystroke.modifiers.modified() {
 				return;
 			}
-			let now = strip.place(pick);
-			let next = match event.keystroke.key.as_str() {
-				"left" | "down" => now - strip.step(),
-				"right" | "up" => now + strip.step(),
-				"home" => 0.,
-				"end" => 1.,
-				_ => return,
-			};
+			let Some(next) = stepped(strip, pick, event.keystroke.key.as_str()) else { return };
 			cx.stop_propagation();
 			key_pick(strip.moved(pick, next), window, cx);
 		});

@@ -111,7 +111,7 @@ fn every_move_kind_in_moves_is_named(moves: &Moves) -> usize {
 #[test]
 fn hover_press_and_focus_break_no_rule_and_rest_quietly() {
 	let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Home);
-	assert_eq!(cx.update(|cx| every_move_kind_in_moves_is_named(&cx.look().moves)), 21);
+	assert_eq!(cx.update(|cx| every_move_kind_in_moves_is_named(&cx.look().moves)), 22);
 	settle(&mut cx, window);
 	let center = cx.update_window(window, |_, window, _| window.find(ctl("nav", "home")).bounds().center()).unwrap();
 	cx.update_window(window, |_, window, cx| window.pointer_move(center, None, cx)).unwrap();
@@ -182,8 +182,8 @@ fn the_background_fades_to_another_kind_and_follows_a_drag_at_once() {
 		check_stages(&mut cx, window, if reduced { 30 } else { 100 }, 500, "background fade", check_drawn);
 		assert!(leaving(&mut cx).is_none(), "reduced {reduced}: the fade ends and lets the old background go");
 
-		// Another color and another dark layer, as a strip or the slider being dragged sends them.
-		show(&mut cx, AppearanceSettingsRecord { dark_layer: 0.5, ..AppearanceSettingsRecord::default() }.showing(Background::Color(0x3f1d2a)));
+		// Another color and another darkness, as a strip or the slider being dragged sends them.
+		show(&mut cx, AppearanceSettingsRecord { darkness: 0.5, ..AppearanceSettingsRecord::default() }.showing(Background::Color(0x3f1d2a)));
 		draw(&mut cx, window);
 		assert!(leaving(&mut cx).is_none(), "reduced {reduced}: a new value of the same kind is there at once");
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0);

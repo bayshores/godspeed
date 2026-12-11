@@ -1,5 +1,5 @@
 //! The window's own background: the fog, the learner's picture, a plain color or nothing (the Mac
-//! blurs the desktop behind a see-through window), the dark layer over it and, on the fog and
+//! blurs the desktop behind a see-through window), the darkness over it and, on the fog and
 //! see-through, the open space's tint. It is painted once behind the whole window, and again
 //! inside a part that opens over words, lined up with the window, so nothing beneath that part
 //! shows through it.
@@ -21,7 +21,7 @@ const FOG_JPEG: &[u8] = include_bytes!("../../assets/fog.jpg");
 static FOG: LazyLock<Option<Arc<RenderImage>>> = LazyLock::new(|| match decode(FOG_JPEG) {
 	Ok(fog) => Some(fog),
 	Err(err) => {
-		eprintln!("[backdrop] the fog picture did not decode, so the window shows the dark layer and the tint alone: {err}");
+		eprintln!("[backdrop] the fog picture did not decode, so the window shows the darkness and the tint alone: {err}");
 		None
 	}
 });
@@ -56,7 +56,7 @@ fn cover(window: Bounds<Pixels>, picture: &RenderImage) -> Bounds<Pixels> {
 #[derive(Clone)]
 pub(crate) struct Drawn {
 	backdrop: Backdrop,
-	dark_layer: f32,
+	darkness: f32,
 	/// The open space's tint, where the background takes it.
 	tint: Option<Hsla>,
 	/// Whether this is the window's own background, which alone lets the desktop show through.
@@ -67,7 +67,7 @@ pub(crate) struct Drawn {
 /// The background the look holds now.
 pub(crate) fn drawn(cx: &App) -> Drawn {
 	let look = cx.look();
-	Drawn { backdrop: look.backdrop.clone(), dark_layer: look.tokens.ground.dark_layer, tint: look.tokens.ground.tint(look.tokens.tint), window: false }
+	Drawn { backdrop: look.backdrop.clone(), darkness: look.tokens.ground.darkness, tint: look.tokens.ground.tint(look.tokens.tint), window: false }
 }
 
 /// Paints the window's background inside `part` with `radius` corners, lined up with the window.
@@ -90,12 +90,12 @@ fn paint_over(part: Bounds<Pixels>, room: Bounds<Pixels>, radius: Pixels, drawn:
 		}
 	};
 	if let Some(picture) = picture {
-		// A picture that cannot reach the atlas leaves the dark layer and the tint, which still read.
+		// A picture that cannot reach the atlas leaves the darkness and the tint, which still read.
 		if let Err(err) = window.paint_image(part, cover(room, picture), corners, picture.clone(), 0, false) {
 			eprintln!("[backdrop] the background picture could not be drawn: {err}");
 		}
 	}
-	for layer in std::iter::once(gpui_kit::black().opacity(drawn.dark_layer)).chain(drawn.tint) {
+	for layer in std::iter::once(gpui_kit::black().opacity(drawn.darkness)).chain(drawn.tint) {
 		window.paint_quad(quad(part, corners, layer, px(0.), transparent_black(), BorderStyle::Solid));
 	}
 }
@@ -110,7 +110,7 @@ pub(crate) fn backdrop(radius: Pixels) -> impl IntoElement {
 			let next = Drawn { window: true, ..drawn(cx) };
 			let Some(leaving) = cx.look().leaving.clone() else { return paint(bounds, radius, &next, window) };
 			let share = leaving.share(window, cx);
-			let last = Drawn { dark_layer: leaving.ground.dark_layer, tint: leaving.ground.tint(cx.look().tokens.tint), backdrop: leaving.backdrop, window: true };
+			let last = Drawn { darkness: leaving.ground.darkness, tint: leaving.ground.tint(cx.look().tokens.tint), backdrop: leaving.backdrop, window: true };
 			let (under, over, opacity) = if matches!(last.backdrop, Backdrop::SeeThrough) { (last, next, share) } else { (next, last, 1. - share) };
 			paint(bounds, radius, &under, window);
 			window.with_element_opacity(Some(opacity), |window| paint(bounds, radius, &over, window));
@@ -125,22 +125,22 @@ pub(crate) fn backdrop(radius: Pixels) -> impl IntoElement {
 const DESKTOP_STAND_IN: [u32; 2] = [0x7f9cc0, 0xc9a58c];
 
 /// A small picture of `backdrop` as the window draws it now, for a tile that offers it: the whole
-/// picture fitted to the tile under the dark layer, and under the tint where the background takes it.
+/// picture fitted to the tile under the darkness, and under the tint where the background takes it.
 pub(crate) fn small(backdrop: Backdrop, radius: Pixels) -> impl IntoElement {
 	canvas(
 		|_, _, _| {},
 		move |bounds, _, window, cx| {
 			let look = cx.look();
-			let ground = Ground::of(&backdrop, look.tokens.ground.dark_layer);
-			let (dark_layer, tint) = (ground.dark_layer, ground.tint(look.tokens.tint));
-			// The desktop's stand-in lies under the dark layer and the tint alone, as the desktop does.
+			let ground = Ground::of(&backdrop, look.tokens.ground.darkness);
+			let (darkness, tint) = (ground.darkness, ground.tint(look.tokens.tint));
+			// The desktop's stand-in lies under the darkness and the tint alone, as the desktop does.
 			let stand_in = matches!(backdrop, Backdrop::SeeThrough);
 			if stand_in {
 				let [from, to] = DESKTOP_STAND_IN.map(|color| Hsla::from(gpui_kit::rgb(color)));
 				let blend = gpui_kit::linear_gradient(115., gpui_kit::linear_color_stop(from, 0.), gpui_kit::linear_color_stop(to, 1.));
 				window.paint_quad(gpui_kit::fill(bounds, blend).corner_radii(radius));
 			}
-			paint_over(bounds, bounds, radius, &Drawn { backdrop: backdrop.clone(), dark_layer, tint, window: stand_in }, window);
+			paint_over(bounds, bounds, radius, &Drawn { backdrop: backdrop.clone(), darkness, tint, window: stand_in }, window);
 		},
 	)
 	.size_full()

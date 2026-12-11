@@ -1,4 +1,4 @@
-//! Quiet: the glass look, glass parts over the fog and its dark layer, no lines anywhere.
+//! Quiet: the glass look, glass parts over the fog and its darkness, no lines anywhere.
 
 mod ask_setup;
 mod deadline_detail;

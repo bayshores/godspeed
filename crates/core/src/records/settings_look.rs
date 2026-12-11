@@ -1,4 +1,4 @@
-//! The `look` settings section: the window's background, its dark layer and the space's tint.
+//! The `look` settings section: the window's background, its darkness and the space's tint.
 //!
 //! One check per key serves both the read side (a bad value drops) and the strict body parser (a
 //! bad value is the 400's message). A background kind from a newer app is kept as stored and drawn
@@ -13,15 +13,15 @@ use crate::contracts::oklch::{oklch_of, parse_hex};
 
 /// The kinds of background, as `look.backdrop.kind` names them.
 const BACKDROP_KINDS: [&str; 4] = ["fog", "desktop", "picture", "color"];
-/// The darkest the dark layer goes (black at this alpha).
-pub const DARK_LAYER_MAX: f64 = 0.6;
-/// The least dark layer: the lowest whole percent at which full words keep their contrast floor on
+/// The darkest the darkness goes (black at this alpha).
+pub const DARKNESS_MAX: f64 = 0.6;
+/// The least darkness: the lowest whole percent at which full words keep their contrast floor on
 /// the fog, the desktop and a picture for every space color, measured by the app's layout gate
-/// (`words_hold_their_floors_from_the_least_dark_layer_up`). Quiet words are lifted where they
+/// (`words_hold_their_floors_from_the_least_darkness_up`). Quiet words are lifted where they
 /// would miss it.
-pub const DARK_LAYER_LEAST: f64 = 0.03;
-/// The dark layer when the learner never set it.
-pub const DARK_LAYER_START: f64 = 0.3;
+pub const DARKNESS_LEAST: f64 = 0.03;
+/// The darkness when the learner never set it.
+pub const DARKNESS_START: f64 = 0.3;
 
 /// The old background presets Night, Black, Midnight and Forest: they read as the fog now.
 const RETIRED_DARK_PRESETS: [u32; 4] = [0x1b1b19, 0x000000, 0x0d1320, 0x0e1712];
@@ -35,7 +35,7 @@ pub const FOG_LIGHTEST_GRAY: u8 = 141;
 
 /// Every key's value when the learner never set it.
 pub(crate) fn look_defaults() -> Json {
-	json!({ "backdrop": { "kind": "fog" }, "darkLayer": DARK_LAYER_START })
+	json!({ "backdrop": { "kind": "fog" }, "darkLayer": DARKNESS_START })
 }
 
 /// The name of the learner's softened picture under `backgrounds/`: `bg-<8 hex>.jpg`.
@@ -55,7 +55,7 @@ pub fn backdrop_picture(look: &Json) -> Option<&str> {
 pub fn check_look_field(key: &str, value: &Json) -> Option<Result<Json, String>> {
 	Some(match key {
 		"backdrop" => check_backdrop(value),
-		"darkLayer" => number_in(value, DARK_LAYER_LEAST, DARK_LAYER_MAX).ok_or_else(|| format!("darkLayer must be a number from {DARK_LAYER_LEAST} to {DARK_LAYER_MAX}")),
+		"darkLayer" => number_in(value, DARKNESS_LEAST, DARKNESS_MAX).ok_or_else(|| format!("darkLayer must be a number from {DARKNESS_LEAST} to {DARKNESS_MAX}")),
 		_ => return None,
 	})
 }
@@ -63,13 +63,13 @@ pub fn check_look_field(key: &str, value: &Json) -> Option<Result<Json, String>>
 /// The keys `look` has, in the order a record keeps them.
 pub const LOOK_KEYS: [&str; 2] = ["backdrop", "darkLayer"];
 
-/// The read side's cleaner: known keys with good values, every other one dropped. A dark layer an
+/// The read side's cleaner: known keys with good values, every other one dropped. A darkness an
 /// older app stored under the least is lifted to it.
 pub(super) fn sanitize_look(raw: &Json) -> Json {
 	let mut out = Obj::new();
 	for key in LOOK_KEYS {
-		if key == "darkLayer" && raw[key].as_f64().is_some_and(|n| (0.0..DARK_LAYER_LEAST).contains(&n)) {
-			out.insert(key, DARK_LAYER_LEAST);
+		if key == "darkLayer" && raw[key].as_f64().is_some_and(|n| (0.0..DARKNESS_LEAST).contains(&n)) {
+			out.insert(key, DARKNESS_LEAST);
 		} else if let Some(Some(Ok(value))) = raw.get(key).map(|v| check_look_field(key, v)) {
 			out.insert(key, value);
 		}
@@ -208,12 +208,12 @@ mod tests {
 	}
 
 	#[test]
-	fn the_dark_layer_is_never_under_its_least() {
+	fn the_darkness_is_never_under_its_least() {
 		let check = |raw: &str| check_look_field("darkLayer", &parse(raw).unwrap());
-		assert_eq!(check("0.02"), Some(Err(format!("darkLayer must be a number from {DARK_LAYER_LEAST} to {DARK_LAYER_MAX}"))));
+		assert_eq!(check("0.02"), Some(Err(format!("darkLayer must be a number from {DARKNESS_LEAST} to {DARKNESS_MAX}"))));
 		assert_eq!(check("0.03"), Some(Ok(json!(0.03))));
-		assert_eq!(clean(r#"{"darkLayer":0.01}"#), format!(r#"{{"darkLayer":{DARK_LAYER_LEAST}}}"#), "a stored lower value is lifted on read");
-		assert_eq!(clean(r#"{"darkLayer":0}"#), format!(r#"{{"darkLayer":{DARK_LAYER_LEAST}}}"#));
+		assert_eq!(clean(r#"{"darkLayer":0.01}"#), format!(r#"{{"darkLayer":{DARKNESS_LEAST}}}"#), "a stored lower value is lifted on read");
+		assert_eq!(clean(r#"{"darkLayer":0}"#), format!(r#"{{"darkLayer":{DARKNESS_LEAST}}}"#));
 	}
 
 	#[test]

@@ -181,7 +181,7 @@ Everything under `data/` is plain JSON or JSONL, never tracked by git. Read thes
 | `jobs/` | One file per background job. |
 | `prompts/` | System prompts the learner edited. |
 | `models/` | The downloaded speech model. |
-| `settings.json` | The settings record. Version 4 added `look` (the window's background, dark layer and tint) and read it once from `appearance.background`, which stays as stored for an older app until the next save of Appearance. |
+| `settings.json` | The settings record. Version 4 added `look` (the window's background, darkness and tint) and read it once from `appearance.background`, which stays as stored for an older app until the next save of Appearance. |
 | `search-key` | Optional Tavily key (mode 0600). |
 | `agent-notes.json` | Notes agents saved with `remember`. |
 | `agent-rules.json` | Which teaching rules an agent saved. |

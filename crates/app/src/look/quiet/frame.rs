@@ -191,7 +191,7 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 	v_flex().relative().size_full().child(window_background()).children(row).child(bar).child(body).into_any_element()
 }
 
-/// The window's own background, painted once behind everything: the fog, the dark layer, the tint.
+/// The window's own background, painted once behind everything: the fog, the darkness, the tint.
 pub(crate) fn window_background() -> impl IntoElement {
 	div().id(reg_fills("window-background", "the window's background covers the whole window")).absolute().inset_0().child(backdrop(px(0.)))
 }

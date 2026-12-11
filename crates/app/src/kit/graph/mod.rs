@@ -166,7 +166,7 @@ pub(crate) fn topic_mark(topic: &GraphTopicRecord, cx: &App) -> AnyElement {
 
 #[cfg(test)]
 mod tests {
-	use gs_core::records::settings_look::DARK_LAYER_LEAST;
+	use gs_core::records::settings_look::DARKNESS_LEAST;
 
 	use super::MoonInks;
 	use crate::look::derive_theme::contrast_ratio;
@@ -183,7 +183,7 @@ mod tests {
 			[f64::from(c.r), f64::from(c.g), f64::from(c.b)]
 		};
 		let ramp = tokens().status.ramp;
-		let ground = Ground::of(&Backdrop::Fog, DARK_LAYER_LEAST as f32);
+		let ground = Ground::of(&Backdrop::Fog, DARKNESS_LEAST as f32);
 		for index in 0..8 {
 			let color = space_color(Some(index));
 			let page = ground.page(color);

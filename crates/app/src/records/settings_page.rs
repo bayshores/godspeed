@@ -8,7 +8,7 @@ use gpui_kit::SharedString;
 use gs_base::config::VERSION;
 use gs_core::contracts::oklch::parse_hex;
 use gs_core::records::settings::DEFAULT_TEACHER_NAME;
-use gs_core::records::settings_look::DARK_LAYER_START;
+use gs_core::records::settings_look::DARKNESS_START;
 use gs_core::spaces::agent_folder::short_folder;
 use gs_json::{Json, Obj, json};
 use gs_services::app::background_picture::{background_picture_path, choose_background_picture};
@@ -65,7 +65,7 @@ pub(crate) struct AppearanceSettingsRecord {
 	/// The learner's plain color, `0xrrggbb` as picked, kept the same way.
 	pub(crate) color: Option<u32>,
 	/// Black over the background at this alpha, 0 to 0.6.
-	pub(crate) dark_layer: f32,
+	pub(crate) darkness: f32,
 }
 
 /// The kinds of background Settings offers, in the order its tiles show them.
@@ -121,7 +121,7 @@ impl BackgroundKind {
 
 impl Default for AppearanceSettingsRecord {
 	fn default() -> Self {
-		Self { font_family: None, kind: BackgroundKind::Fog, picture: None, color: None, dark_layer: DARK_LAYER_START as f32 }
+		Self { font_family: None, kind: BackgroundKind::Fog, picture: None, color: None, darkness: DARKNESS_START as f32 }
 	}
 }
 
@@ -158,7 +158,7 @@ impl AppearanceSettingsRecord {
 		AppearanceSpec { font_family: self.font_family.clone(), text_size }
 	}
 
-	/// The `appearance` section the record saves; the background and the dark layer are `look`'s.
+	/// The `appearance` section the record saves; the background and the darkness are `look`'s.
 	pub(crate) fn to_put_json(&self) -> Json {
 		json!({ "fontFamily": self.font_family.as_deref() })
 	}
@@ -199,7 +199,7 @@ pub(crate) fn parse_appearance(appearance: &Json, look: &Json) -> AppearanceSett
 		picture: look["backdrop"]["picture"].as_str().map(str::to_owned),
 		color: look["backdrop"]["color"].as_str().and_then(parse_hex),
 		// A look that could not be read starts as a new learner's does.
-		dark_layer: look["darkLayer"].as_f64().unwrap_or(DARK_LAYER_START) as f32,
+		darkness: look["darkLayer"].as_f64().unwrap_or(DARKNESS_START) as f32,
 	}
 }
 
@@ -339,9 +339,9 @@ mod tests {
 
 	/// When the look could not be read at launch, the window starts as a new learner's does.
 	#[test]
-	fn an_unread_look_starts_on_the_fog_at_the_start_dark_layer() {
+	fn an_unread_look_starts_on_the_fog_at_the_start_darkness() {
 		let start = parse_appearance(&gs_json::Json::Null, &gs_json::Json::Null);
-		assert_eq!((start.background(), start.dark_layer), (Background::Fog, DARK_LAYER_START as f32));
+		assert_eq!((start.background(), start.darkness), (Background::Fog, DARKNESS_START as f32));
 	}
 
 	fn scratch_dir(label: &str) -> PathBuf {
@@ -373,7 +373,7 @@ mod tests {
 		let snap = read_settings_snapshot(&app).unwrap();
 		assert!(!snap.general.sounds);
 		assert!(!snap.general.menu_bar_countdown);
-		assert_eq!((snap.appearance.background(), snap.appearance.dark_layer), (Background::Color(0x10141a), 0.45));
+		assert_eq!((snap.appearance.background(), snap.appearance.darkness), (Background::Color(0x10141a), 0.45));
 		assert_eq!(snap.appearance.font_family.as_deref(), Some("Georgia"));
 		assert_eq!(snap.vault.as_ref().map(|v| v.notes), Some(1));
 

@@ -1,4 +1,4 @@
-//! The window's tint, after the Zen browser's recipe: the fog drawn gray, a black dark layer over
+//! The window's tint, after the Zen browser's recipe: the fog drawn gray, a black layer over
 //! it, then the open space's color mixed with Zen's dark base at a middle alpha. The words take a
 //! trace of the same color.
 

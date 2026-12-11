@@ -1,5 +1,5 @@
-//! Settings, Appearance: the window's background and its dark layer. A tap saves one field of
-//! `look`; while the dark layer's slider or a color strip is dragged the window follows and
+//! Settings, Appearance: the window's background and its darkness. A tap saves one field of
+//! `look`; while the darkness slider or a color strip is dragged the window follows and
 //! nothing is saved until it is let go.
 
 use std::rc::Rc;
@@ -20,7 +20,7 @@ use crate::records::settings_page::{AppearanceSettingsRecord, Background, Backgr
 
 /// What Appearance shows of the background beyond the saved record.
 pub(crate) struct LookState {
-	/// The dark layer while its slider is dragged.
+	/// The darkness while its slider is dragged.
 	pub(crate) dark_draft: Option<f32>,
 	/// The plain color while a strip is dragged.
 	pub(crate) plain_draft: Option<Oklch>,
@@ -106,8 +106,8 @@ fn plain_start() -> u32 {
 }
 
 
-/// The `look` patch for the dark layer at the stop `stop`, a whole percent.
-fn dark_layer_patch(stop: usize) -> Json {
+/// The `look` patch for the darkness at the stop `stop`, a whole percent.
+fn darkness_patch(stop: usize) -> Json {
 	json!({ "darkLayer": stop as f64 / 100. })
 }
 
@@ -194,7 +194,7 @@ impl SettingsPage {
 	/// The window follows a plain color strip being dragged.
 	pub(crate) fn slide_plain(&mut self, pick: Oklch, cx: &mut Context<Self>) {
 		self.look.plain_draft = Some(pick);
-		let dark = self.appearance_now().dark_layer;
+		let dark = self.appearance_now().darkness;
 		let _ = self.frame.update(cx, |frame, cx| frame.show_background(&Background::Color(rgb_of(pick)), dark, cx));
 		cx.notify();
 	}
@@ -204,20 +204,20 @@ impl SettingsPage {
 		self.save_color(rgb_of(pick), cx);
 	}
 
-	/// The window follows the dark layer's slider while it is dragged.
-	pub(crate) fn slide_dark_layer(&mut self, dark: f32, cx: &mut Context<Self>) {
+	/// The window follows the darkness slider while it is dragged.
+	pub(crate) fn slide_darkness(&mut self, dark: f32, cx: &mut Context<Self>) {
 		self.look.dark_draft = Some(dark);
 		let background = self.appearance_now().background();
 		let _ = self.frame.update(cx, |frame, cx| frame.show_background(&background, dark, cx));
 		cx.notify();
 	}
 
-	/// Saves the dark layer at the slider's stop `stop`, a whole percent.
-	pub(crate) fn pick_dark_layer(&mut self, stop: usize, cx: &mut Context<Self>) {
+	/// Saves the darkness at the slider's stop `stop`, a whole percent.
+	pub(crate) fn pick_darkness(&mut self, stop: usize, cx: &mut Context<Self>) {
 		self.look.dark_draft = None;
 		let mut next = self.appearance_now();
-		next.dark_layer = stop as f32 / 100.;
-		self.save_look(next, dark_layer_patch(stop), cx);
+		next.darkness = stop as f32 / 100.;
+		self.save_look(next, darkness_patch(stop), cx);
 	}
 
 	fn save_color(&mut self, rgb: u32, cx: &mut Context<Self>) {
@@ -254,13 +254,13 @@ mod tests {
 	use super::*;
 	use crate::records::settings_page::patch_look_now;
 
-	/// Every stop of the dark layer, the top one too, is saved as the exact percent.
+	/// Every stop of the darkness, the top one too, is saved as the exact percent.
 	#[test]
-	fn every_dark_layer_stop_is_saved_exactly() {
-		let root = std::env::temp_dir().join(format!("gs-dark-layer-{}-{}", std::process::id(), gs_base::clock::now_ms()));
+	fn every_darkness_stop_is_saved_exactly() {
+		let root = std::env::temp_dir().join(format!("gs-darkness-{}-{}", std::process::id(), gs_base::clock::now_ms()));
 		let app = gs_services::App::new(gs_base::config::Paths::new(root.join("data"), root.join("home"), root.join("tmp"), root.clone()), None);
 		for stop in [60, 3] {
-			patch_look_now(&app, &dark_layer_patch(stop)).unwrap_or_else(|why| panic!("stop {stop} was refused: {why}"));
+			patch_look_now(&app, &darkness_patch(stop)).unwrap_or_else(|why| panic!("stop {stop} was refused: {why}"));
 			let saved = app.stores.settings.read_settings().unwrap().expect("saved settings")["look"]["darkLayer"].as_f64();
 			assert_eq!(saved, Some(stop as f64 / 100.), "stop {stop}");
 		}

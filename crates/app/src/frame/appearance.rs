@@ -48,7 +48,7 @@ impl Frame {
 
 	/// Applies saved appearance choices alongside the current `view_state.text_size` to Quiet's look.
 	pub(crate) fn apply_appearance(&mut self, appearance: AppearanceSettingsRecord, cx: &mut Context<Self>) {
-		let (background, dark_layer) = (appearance.background(), appearance.dark_layer);
+		let (background, darkness) = (appearance.background(), appearance.darkness);
 		if self.appearance.picture != appearance.picture {
 			// Another picture, or none: what the read of the old one found says nothing about it.
 			self.background.failed = None;
@@ -62,15 +62,15 @@ impl Frame {
 		self.appearance = appearance;
 		let spec = self.appearance.to_spec(self.view_state.state().text_size);
 		crate::look::apply_appearance(&spec, cx);
-		self.show_background(&background, dark_layer, cx);
+		self.show_background(&background, darkness, cx);
 		cx.notify();
 	}
 
-	/// Draws `background` under the dark layer `dark_layer`: what Appearance saved, or a value the
+	/// Draws `background` under the darkness `darkness`: what Appearance saved, or a value the
 	/// learner is still dragging. A picture is read and decoded off the window's thread first, and
 	/// the window keeps the background it has until then, so it never shows an empty frame. A change
 	/// to another kind of background fades; the window's first background is simply there.
-	pub(crate) fn show_background(&mut self, background: &Background, dark_layer: f32, cx: &mut Context<Self>) {
+	pub(crate) fn show_background(&mut self, background: &Background, darkness: f32, cx: &mut Context<Self>) {
 		let shown = match background {
 			Background::Fog => Backdrop::Fog,
 			Background::SeeThrough if cfg!(target_os = "macos") => Backdrop::SeeThrough,
@@ -83,7 +83,7 @@ impl Frame {
 				None => cx.look().backdrop.clone(),
 			},
 		};
-		crate::look::show_backdrop(shown, dark_layer, self.background.shown, cx);
+		crate::look::show_backdrop(shown, darkness, self.background.shown, cx);
 	}
 
 	/// The learner's picture `name`, decoded, or None while it is read (a read starts if none has)
@@ -144,8 +144,8 @@ impl Frame {
 			}
 			frame.background.failed = picture.is_none().then(|| name.clone());
 			frame.background.picture = picture.map(|picture| (name.clone(), picture));
-			let (background, dark_layer) = (frame.appearance.background(), frame.appearance.dark_layer);
-			frame.show_background(&background, dark_layer, cx);
+			let (background, darkness) = (frame.appearance.background(), frame.appearance.darkness);
+			frame.show_background(&background, darkness, cx);
 			// Appearance's tile shows the picture whichever background is picked.
 			cx.refresh_windows();
 		});
@@ -180,8 +180,8 @@ impl Frame {
 		self.background.picture = picture.map(|picture| (name.to_owned(), picture));
 		self.apply_appearance(self.appearance.clone().showing(Background::Picture(name.to_owned())), cx);
 		(self.background.failed, self.background.problem) = (failed, problem.map(SharedString::from));
-		let dark_layer = self.appearance.dark_layer;
-		self.show_background(&Background::Picture(name.to_owned()), dark_layer, cx);
+		let darkness = self.appearance.darkness;
+		self.show_background(&Background::Picture(name.to_owned()), darkness, cx);
 	}
 
 	/// Reads the learner's picture again at the next look change, after the learner chose one.
@@ -291,7 +291,7 @@ impl Frame {
 
 /// The learner's picture as read for the window, and whether the window is see-through.
 pub(super) struct BackgroundState {
-	/// The picture decoded last, by its file name, so a change of dark layer, text size or
+	/// The picture decoded last, by its file name, so a change of darkness, text size or
 	/// background does not read it again.
 	picture: Option<(String, Arc<RenderImage>)>,
 	/// The picture being read now.

@@ -1,7 +1,7 @@
 //! Settings, Appearance, Background: the four backgrounds as glass tiles, each holding a small
-//! picture of its background with its name under it and the lit glass behind the one picked; what
-//! the picked one needs under them (the picture's keys, or the plain color's strips); and the dark
-//! layer's slider.
+//! picture of its background with its name under it and the lit glass on the one picked; what the
+//! picked one needs under them (the picture's keys, or the plain color's strips); and the
+//! darkness slider.
 
 use std::rc::Rc;
 
@@ -9,7 +9,7 @@ use gpui_kit::base::Selectable as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Role as A11yRole, SharedString, Toggled, Window, div, px};
-use gs_core::records::settings_look::{DARK_LAYER_LEAST, DARK_LAYER_MAX, DARK_LAYER_START};
+use gs_core::records::settings_look::{DARKNESS_LEAST, DARKNESS_MAX, DARKNESS_START};
 
 use super::appearance::slider_row;
 use super::{PAGE, settings_group};
@@ -23,7 +23,7 @@ use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, sheet};
 use crate::look::ActiveLook as _;
 use crate::look::ground::{Backdrop, plain, plain_pick};
-use crate::motion::{self, glide::glide};
+use crate::motion::glide::glide;
 use crate::pages::settings::SettingsPage;
 use crate::records::settings_page::{AppearanceSettingsRecord, BackgroundKind};
 
@@ -35,8 +35,8 @@ const PICTURE_H: f32 = 56.;
 const TILE_ROOM: f32 = 8.;
 /// The least a tile is high: its picture, its name on one line and the room around them.
 const TILE_MIN_H: f32 = 96.;
-/// The dark layer's slider marks its least and its start, as stops from the least.
-const DARK_MARKS: [usize; 2] = [0, percent(DARK_LAYER_START) - percent(DARK_LAYER_LEAST)];
+/// The darkness slider marks its least and its start, as stops from the least.
+const DARK_MARKS: [usize; 2] = [0, percent(DARKNESS_START) - percent(DARKNESS_LEAST)];
 
 /// A share of 0 to 1 as a whole percent.
 const fn percent(share: f64) -> usize {
@@ -77,10 +77,7 @@ pub(crate) fn background_card(page: &Entity<SettingsPage>, frame: &Entity<Frame>
 			tile(kind, shown, kind == picked, cx).pending(kind == BackgroundKind::Picture && choosing).on_click(move |_, window, cx| p.update(cx, |p, cx| p.pick_background(kind, window, cx))).into_any_element()
 		})
 		.collect();
-	let at = kinds().position(|kind| kind == picked);
-	let lit = cx.look().tokens.glass.lit;
-	let list = h_flex().relative().w_full().flex_wrap().gap(px(6.)).children(tiles);
-	let row = motion::fill::sliding_glass("settings-background", list, at, lit, window, cx);
+	let row = h_flex().w_full().flex_wrap().gap(px(6.)).children(tiles);
 	let tokens = &cx.look().tokens;
 	let refused = refused.map(|why| Words::new(why, Role::Ui, tokens.status.wrong).named(PAGE, "bg-refused").wraps().into_any_element());
 	let detail = match picked {
@@ -94,7 +91,7 @@ pub(crate) fn background_card(page: &Entity<SettingsPage>, frame: &Entity<Frame>
 	let reach = strip_reach(cx);
 	let detail = glide("settings:background-detail", v_flex().w_full().pb(px(reach)).children(detail.map(|el| div().w_full().pt(px(16.)).child(el))), window, cx);
 	let detail = div().w_full().mb(px(-reach)).child(detail).into_any_element();
-	let rows = vec![v_flex().w_full().gap(px(12.)).child(row).children(refused).into_any_element(), detail, dark_layer(page, dark_draft.unwrap_or(appearance.dark_layer), window, cx)];
+	let rows = vec![v_flex().w_full().gap(px(12.)).child(row).children(refused).into_any_element(), detail, darkness(page, dark_draft.unwrap_or(appearance.darkness), window, cx)];
 	settings_group("background", "Background", rows, cx)
 }
 
@@ -112,8 +109,9 @@ fn tile(kind: BackgroundKind, shown: Option<Backdrop>, picked: bool, cx: &App) -
 		.role(A11yRole::RadioButton)
 		.aria_label(kind.label())
 		.aria_toggled(if picked { Toggled::True } else { Toggled::False })
+		// The tiles sit in a grid, where a lit glass sliding to another row would cross the tiles
+		// between, so each tile lights itself.
 		.selected(picked)
-		.slid(picked)
 		.flex_1()
 		.min_w(px(TILE_MIN_W))
 		.h_auto()
@@ -160,12 +158,12 @@ fn plain_strips(page: &Entity<SettingsPage>, pick: gs_core::contracts::oklch::Ok
 	)
 }
 
-/// The dark layer: a slider from its least to its most in steps of 1%, marked at the least and the
+/// The darkness: a slider from its least to its most in steps of 1%, marked at the least and the
 /// start. The
 /// window follows while it is dragged, and one field is saved when it is let go.
-fn dark_layer(page: &Entity<SettingsPage>, dark: f32, window: &mut Window, cx: &mut App) -> AnyElement {
-	let least = percent(DARK_LAYER_LEAST);
-	let stops = percent(DARK_LAYER_MAX) - least + 1;
+fn darkness(page: &Entity<SettingsPage>, dark: f32, window: &mut Window, cx: &mut App) -> AnyElement {
+	let least = percent(DARKNESS_LEAST);
+	let stops = percent(DARKNESS_MAX) - least + 1;
 	let shown = ((dark * 100.).round() as usize).clamp(least, least + stops - 1);
 	let at = shown - least;
 	let pct = format!("{shown}%");
@@ -176,11 +174,11 @@ fn dark_layer(page: &Entity<SettingsPage>, dark: f32, window: &mut Window, cx: &
 	let (slide, pick) = (page.clone(), page.clone());
 	let track = div().flex_1().min_w(px(140.)).child(slider::discrete_slider(
 		DiscreteSliderSpec {
-			id: "settings:dark-layer".into(),
-			region: "settings:dark-layer-slider".into(),
+			id: "settings:darkness".into(),
+			region: "settings:darkness-slider".into(),
 			cell_page: PAGE,
 			cell_prefix: "dark".into(),
-			label: "Dark layer".into(),
+			label: "Darkness".into(),
 			value_text: pct.clone().into(),
 			count: stops,
 			active_idx: at,
@@ -189,11 +187,11 @@ fn dark_layer(page: &Entity<SettingsPage>, dark: f32, window: &mut Window, cx: &
 			ticks: Ticks::At(&DARK_MARKS),
 			focusable: true,
 			reset_gen: 0,
-			on_pick: Rc::new(move |idx, _, cx| pick.update(cx, |p, cx| p.pick_dark_layer(least + idx, cx))),
-			on_slide: Some(Rc::new(move |idx, _, cx| slide.update(cx, |p, cx| p.slide_dark_layer((least + idx) as f32 / 100., cx)))),
+			on_pick: Rc::new(move |idx, _, cx| pick.update(cx, |p, cx| p.pick_darkness(least + idx, cx))),
+			on_slide: Some(Rc::new(move |idx, _, cx| slide.update(cx, |p, cx| p.slide_darkness((least + idx) as f32 / 100., cx)))),
 		},
 		window,
 		cx,
 	));
-	div().w_full().pt(px(16.)).child(slider_row("Dark layer", "dark", pct, track, text_one)).into_any_element()
+	div().w_full().pt(px(16.)).child(slider_row("Darkness", "dark", pct, track, text_one)).into_any_element()
 }

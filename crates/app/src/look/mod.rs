@@ -92,12 +92,12 @@ pub(crate) fn apply_appearance(spec: &AppearanceSpec, cx: &mut App) {
 	cx.set_global(Look { tokens, moves: quiet::moves(), backdrop, leaving });
 }
 
-/// Draws `backdrop` under a dark layer of `dark_layer` from the next frame, and judges the words
+/// Draws `backdrop` under a darkness of `darkness` from the next frame, and judges the words
 /// and the Kit's pop-ups against it. With `fade`, a change to another kind of background, or to
-/// another picture, fades from the one shown; a new value of the same kind (a color or a dark layer
+/// another picture, fades from the one shown; a new value of the same kind (a color or a darkness
 /// being dragged) is there at once.
-pub(crate) fn show_backdrop(backdrop: Backdrop, dark_layer: f32, fade: bool, cx: &mut App) {
-	let ground = Ground::of(&backdrop, dark_layer);
+pub(crate) fn show_backdrop(backdrop: Backdrop, darkness: f32, fade: bool, cx: &mut App) {
+	let ground = Ground::of(&backdrop, darkness);
 	let look = cx.look();
 	if look.tokens.ground == ground && look.backdrop.same(&backdrop) {
 		return;

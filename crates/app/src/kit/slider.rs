@@ -1,5 +1,5 @@
 //! The slider: the round knob of `kit::knob` on a rounded track, filled up to the knob, with a dot
-//! at each stop worth marking. Used by Settings, Appearance (Text size, Dark layer) and the model
+//! at each stop worth marking. Used by Settings, Appearance (Text size, Darkness) and the model
 //! menu (Effort). A press on the knob holds it where it was grabbed, a press on the track brings
 //! the knob there, and a drag follows the pointer wherever it goes until it is let go, then settles
 //! on the nearest stop. Clicks and arrow keys glide.

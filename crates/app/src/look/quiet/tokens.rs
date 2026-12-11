@@ -132,7 +132,7 @@ pub(crate) fn black(alpha: f32) -> Hsla {
 pub(crate) const WORDS_FLOOR: f64 = 2.8;
 
 /// The words of the space colored `color` over the page `page` as seen: `words`, with the quiet
-/// tiers lifted just enough to keep `WORDS_FLOOR` where the dark layer is too light for 0.7, and
+/// tiers lifted just enough to keep `WORDS_FLOOR` where the darkness is too light for 0.7, and
 /// never past full words. A tier that already keeps it is left exactly as `words` gives it.
 pub(crate) fn words_on(color: Hsla, page: Hsla) -> TextTiers {
 	let mut tiers = words(color);
@@ -154,7 +154,7 @@ pub(crate) fn words_on(color: Hsla, page: Hsla) -> TextTiers {
 }
 
 /// The words of the space colored `color`: full words at 0.9, quiet ones at 0.7 (stronger than the
-/// lab's 0.6, so they keep a contrast floor over the fog under the start dark layer), marks at 0.45.
+/// lab's 0.6, so they keep a contrast floor over the fog under the start darkness), marks at 0.45.
 pub(crate) fn words(color: Hsla) -> TextTiers {
 	let full = tint::words(color);
 	TextTiers {

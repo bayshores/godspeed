@@ -1,5 +1,5 @@
 //! Headless Mac layout checks for Settings, Appearance with each background (and the picture
-//! missing), the dark layer slider, and the color part both in the Plain color card and opened from
+//! missing), the darkness slider, and the color part both in the Plain color card and opened from
 //! the space tab's menu, at the four widths, every 20 points from 720 to 1500, and 600 high.
 
 use std::sync::Arc;
@@ -149,7 +149,7 @@ fn the_space_color_part_opens_from_the_tab_menu() {
 }
 
 /// Pictures to look at: Appearance with each background and the color part open, and a space's
-/// page on a picture, on a plain color and on the fog at the least dark layer, at 1440 by 900 and
+/// page on a picture, on a plain color and on the fog at the least darkness, at 1440 by 900 and
 /// 720 by 600.
 #[test]
 fn appearance_pictures() {
@@ -172,7 +172,7 @@ fn appearance_pictures() {
 			settle(&mut cx, window);
 		}
 		cx.update(|cx| frame.update(cx, |f, cx| f.open_at(Place::Space { id: "spc_prob".into(), page: SpacePage::Progress }, cx)));
-		let least = AppearanceSettingsRecord { dark_layer: gs_core::records::settings_look::DARK_LAYER_LEAST as f32, ..AppearanceSettingsRecord::default() };
+		let least = AppearanceSettingsRecord { darkness: gs_core::records::settings_look::DARKNESS_LEAST as f32, ..AppearanceSettingsRecord::default() };
 		cx.update(|cx| frame.update(cx, |f, cx| f.apply_appearance(least, cx)));
 		settle(&mut cx, window);
 		headless::picture(&mut cx, window, &format!("space-fog-least-{w}x{h}"));
@@ -211,7 +211,7 @@ fn judged_colors() -> Vec<gpui_kit::Hsla> {
 }
 
 /// The words, as the window gives them (quiet ones lifted where needed), that miss a floor at the
-/// dark layer `dark` on the page as seen, for every judged background and color.
+/// darkness `dark` on the page as seen, for every judged background and color.
 fn floor_misses(dark: f32) -> Vec<String> {
 	use crate::look::derive_theme::contrast_ratio;
 	use crate::look::ground::{Ground, panel};
@@ -248,32 +248,32 @@ fn floor_misses(dark: f32) -> Vec<String> {
 	misses
 }
 
-/// Full and quiet words keep their floors at every stop of the dark layer's slider, and the
+/// Full and quiet words keep their floors at every stop of the darkness slider, and the
 /// slider's least is the lowest whole percent where full words do: one percent less breaks one.
 #[test]
-fn words_hold_their_floors_from_the_least_dark_layer_up() {
-	use gs_core::records::settings_look::{DARK_LAYER_LEAST, DARK_LAYER_MAX};
+fn words_hold_their_floors_from_the_least_darkness_up() {
+	use gs_core::records::settings_look::{DARKNESS_LEAST, DARKNESS_MAX};
 
 	let percent = |share: f64| (share * 100.).round() as usize;
-	for stop in percent(DARK_LAYER_LEAST)..=percent(DARK_LAYER_MAX) {
+	for stop in percent(DARKNESS_LEAST)..=percent(DARKNESS_MAX) {
 		let misses = floor_misses(stop as f32 / 100.);
 		assert!(misses.is_empty(), "{} misses at {stop}%:\n{}", misses.len(), misses.join("\n"));
 	}
-	let below = floor_misses((percent(DARK_LAYER_LEAST) - 1) as f32 / 100.);
-	assert!(below.iter().any(|miss| miss.contains(": full words")), "the least dark layer could be lower");
+	let below = floor_misses((percent(DARKNESS_LEAST) - 1) as f32 / 100.);
+	assert!(below.iter().any(|miss| miss.contains(": full words")), "the least darkness could be lower");
 }
 
 /// An error notice's words, through the floor guard a menu's danger row takes, keep the panel's
 /// floor on the menu's glass over the fog's lightest gray and see-through's, under the least and
-/// the start dark layer, for every space color and a fine sweep of free hues.
+/// the start darkness, for every space color and a fine sweep of free hues.
 #[test]
-fn an_error_notices_words_keep_the_panels_floor_on_every_wash_and_dark_layer() {
+fn an_error_notices_words_keep_the_panels_floor_on_every_wash_and_darkness() {
 	use crate::kit::notice::words_color;
 	use crate::look::derive_theme::contrast_ratio;
 	use crate::look::ground::Ground;
 	use crate::look::tint::{free_color, held_lightness, seen, space_color};
 	use gs_core::contracts::oklch::Oklch;
-	use gs_core::records::settings_look::{DARK_LAYER_LEAST, DARK_LAYER_START};
+	use gs_core::records::settings_look::{DARKNESS_LEAST, DARKNESS_START};
 
 	use super::hover_contrast::PANEL_WORDS_FLOOR;
 
@@ -289,7 +289,7 @@ fn an_error_notices_words_keep_the_panels_floor_on_every_wash_and_dark_layer() {
 	}
 	let mut tokens = crate::look::quiet::tokens();
 	let mut misses = Vec::new();
-	for dark in [DARK_LAYER_LEAST, DARK_LAYER_START] {
+	for dark in [DARKNESS_LEAST, DARKNESS_START] {
 		for (name, backdrop) in [("fog", Backdrop::Fog), ("see-through", Backdrop::SeeThrough)] {
 			tokens.ground = Ground::of(&backdrop, dark as f32);
 			for color in &colors {
@@ -305,15 +305,15 @@ fn an_error_notices_words_keep_the_panels_floor_on_every_wash_and_dark_layer() {
 	assert!(misses.is_empty(), "an error notice's words miss the panel's floor {} times:\n{}", misses.len(), misses.join("\n"));
 }
 
-/// From the start dark layer up, the quiet words are not lifted: every tier is exactly `words`.
+/// From the start darkness up, the quiet words are not lifted: every tier is exactly `words`.
 #[test]
-fn from_the_start_dark_layer_up_the_words_are_unchanged() {
+fn from_the_start_darkness_up_the_words_are_unchanged() {
 	use crate::look::ground::Ground;
 	use crate::look::quiet::{words, words_on};
-	use gs_core::records::settings_look::{DARK_LAYER_MAX, DARK_LAYER_START};
+	use gs_core::records::settings_look::{DARKNESS_MAX, DARKNESS_START};
 
 	let tiers = |t: crate::look::tokens::TextTiers| [t.one, t.body, t.two, t.three, t.four, t.max, t.on_main, t.on_space];
-	for stop in (DARK_LAYER_START * 100.).round() as usize..=(DARK_LAYER_MAX * 100.).round() as usize {
+	for stop in (DARKNESS_START * 100.).round() as usize..=(DARKNESS_MAX * 100.).round() as usize {
 		for (name, backdrop) in &judged_backdrops() {
 			let ground = Ground::of(backdrop, stop as f32 / 100.);
 			for color in judged_colors() {
@@ -352,14 +352,14 @@ fn a_quick_click_on_a_strip_picks_and_ends_the_drag() {
 	assert_eq!(picked, cx.update(|cx| cx.look().tokens.tint), "the strip kept dragging with no button held");
 }
 
-/// On See-through with no dark layer, a dialog and a menu that open over the page's words draw the
+/// On See-through with no darkness, a dialog and a menu that open over the page's words draw the
 /// fog inside, so no word of the page shows through them: a blank band of each stays even.
 #[test]
 fn a_dialog_and_a_menu_cover_the_page_on_see_through() {
 	let now = clock::now_ms();
 	let place = Place::Space { id: "spc_prob".into(), page: SpacePage::Progress };
 	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), move |_| views::with_data(now), place);
-	cx.update(|cx| frame.update(cx, |f, cx| f.apply_appearance(AppearanceSettingsRecord { dark_layer: 0., ..AppearanceSettingsRecord::default() }.showing(Background::SeeThrough), cx)));
+	cx.update(|cx| frame.update(cx, |f, cx| f.apply_appearance(AppearanceSettingsRecord { darkness: 0., ..AppearanceSettingsRecord::default() }.showing(Background::SeeThrough), cx)));
 	settle(&mut cx, window);
 	click_and_settle(&mut cx, window, ctl("nav", "space-more-spc_prob"));
 	// Each band, as shares of the part's width and height, holds none of the part's own words.
@@ -382,7 +382,7 @@ fn a_dialog_and_a_menu_cover_the_page_on_see_through() {
 	}
 }
 
-/// A picture that cannot be read is read once: later changes of the look (each step of a dark layer
+/// A picture that cannot be read is read once: later changes of the look (each step of a darkness
 /// drag, a text size change) draw the fog without going to the disk again.
 #[test]
 fn a_missing_picture_is_read_once() {
@@ -400,15 +400,15 @@ fn a_missing_picture_is_read_once() {
 	}
 	assert!(cx.update(|cx| frame.read(cx).picture_problem().is_some()), "the missing picture was never reported");
 	for dark in [0.3, 0.4, 0.5] {
-		cx.update(|cx| frame.update(cx, |f, cx| f.apply_appearance(AppearanceSettingsRecord { dark_layer: dark, ..missing.clone() }, cx)));
-		assert!(!cx.update(|cx| frame.read(cx).reading_picture()), "the missing picture was read again at dark layer {dark}");
+		cx.update(|cx| frame.update(cx, |f, cx| f.apply_appearance(AppearanceSettingsRecord { darkness: dark, ..missing.clone() }, cx)));
+		assert!(!cx.update(|cx| frame.read(cx).reading_picture()), "the missing picture was read again at darkness {dark}");
 	}
 }
 
-/// A dark layer drag whose release is lost (let go outside the window) picks the stop it shows
+/// A darkness drag whose release is lost (let go outside the window) picks the stop it shows
 /// when the pointer next moves with no button held, as the color strips do.
 #[test]
-fn a_dark_layer_drag_that_loses_its_release_picks_its_stop() {
+fn a_darkness_drag_that_loses_its_release_picks_its_stop() {
 	use gpui_kit::{MouseButton, MouseDownEvent, MouseMoveEvent, PlatformInput, point};
 
 	use crate::records::Read;
@@ -417,7 +417,7 @@ fn a_dark_layer_drag_that_loses_its_release_picks_its_stop() {
 	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), move |_| views::with_data(now), Place::Settings);
 	prepare_settings(&mut cx, window, &frame);
 	show(&mut cx, window, &frame, &Background::Fog, false);
-	let track = cx.update_window(window, |_, window, _| window.find(reg("settings:dark-layer-slider")).bounds()).unwrap();
+	let track = cx.update_window(window, |_, window, _| window.find(reg("settings:darkness-slider")).bounds()).unwrap();
 	let along = |share: f32| point(track.left() + track.size.width * share, track.center().y);
 	cx.update_window(window, |_, window, cx| {
 		window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: along(0.2), click_count: 1, ..Default::default() }), cx);
@@ -426,20 +426,20 @@ fn a_dark_layer_drag_that_loses_its_release_picks_its_stop() {
 	.unwrap();
 	settle(&mut cx, window);
 	let page = cx.update(|cx| frame.read(cx).settings().clone());
-	let shown = cx.update(|cx| page.read(cx).look.dark_draft).expect("the drag shows a dark layer");
+	let shown = cx.update(|cx| page.read(cx).look.dark_draft).expect("the drag shows a darkness");
 	cx.update_window(window, |_, window, cx| window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position: along(0.9), ..Default::default() }), cx)).unwrap();
 	settle(&mut cx, window);
 	let (draft, saved) = cx.update(|cx| {
 		let page = page.read(cx);
 		(page.look.dark_draft, match &page.record {
-			Read::Ready(snap) => Some(snap.appearance.dark_layer),
+			Read::Ready(snap) => Some(snap.appearance.darkness),
 			_ => None,
 		})
 	});
 	assert_eq!((draft, saved), (None, Some(shown)), "the drag ended without picking the {shown} it showed");
 }
 
-/// A drag goes on when the pointer leaves the control: the dark layer's slider and a color strip
+/// A drag goes on when the pointer leaves the control: the darkness slider and a color strip
 /// both follow a pointer far under them, and pick where it is let go.
 #[test]
 fn a_drag_follows_the_pointer_off_the_control() {
@@ -451,7 +451,7 @@ fn a_drag_follows_the_pointer_off_the_control() {
 	show(&mut cx, window, &frame, &Background::Color(PLAIN), false);
 	let page = cx.update(|cx| frame.read(cx).settings().clone());
 	let drafts = |cx: &mut HeadlessAppContext| cx.update(|cx| (page.read(cx).look.dark_draft, page.read(cx).look.plain_draft));
-	for (what, id) in [("the dark layer's slider", reg("settings:dark-layer-slider")), ("the Hue strip", ctl(PAGE, "plain-hue"))] {
+	for (what, id) in [("the darkness slider", reg("settings:darkness-slider")), ("the Hue strip", ctl(PAGE, "plain-hue"))] {
 		let track = cx.update_window(window, |_, window, _| window.find(id).bounds()).unwrap();
 		let on = point(track.left() + track.size.width * 0.3, track.center().y);
 		let off = |share: f32| point(track.left() + track.size.width * share, track.bottom() + px(160.));
@@ -520,8 +520,8 @@ fn settle_until(cx: &mut HeadlessAppContext, window: AnyWindowHandle, done: impl
 	}
 }
 
-/// Two plain colors and then a dark layer, picked faster than the first save lands: the file ends
-/// with the second color and the dark layer, each field's newest value.
+/// Two plain colors and then a darkness, picked faster than the first save lands: the file ends
+/// with the second color and the darkness, each field's newest value.
 #[test]
 fn quick_picks_of_different_fields_are_all_saved() {
 	use gs_core::contracts::oklch::oklch_of;
@@ -532,7 +532,7 @@ fn quick_picks_of_different_fields_are_all_saved() {
 		page.update(cx, |page, cx| {
 			page.pick_plain(oklch_of(0x101820), cx);
 			page.pick_plain(oklch_of(PLAIN), cx);
-			page.pick_dark_layer(40, cx);
+			page.pick_darkness(40, cx);
 		})
 	});
 	let saved = || app.stores.settings.read_settings().ok().flatten().map(|s| gs_json::stringify(&s["look"]));
@@ -564,7 +564,7 @@ fn quick_picks_for_different_spaces_are_all_saved() {
 	assert_eq!(colors(), [Some(4), Some(6), Some(8)], "stored colors are 1 to 8");
 }
 
-/// Whether the page and the window show what the file holds, and the file's background and dark layer.
+/// Whether the page and the window show what the file holds, and the file's background and darkness.
 fn shown_and_saved(cx: &mut HeadlessAppContext, frame: &Entity<Frame>, app: &Arc<gs_services::App>) -> (bool, bool, Background, f32) {
 	use crate::look::ground::plain;
 	use crate::records::Read;
@@ -572,15 +572,15 @@ fn shown_and_saved(cx: &mut HeadlessAppContext, frame: &Entity<Frame>, app: &Arc
 	let file = crate::records::settings_page::read_settings_snapshot(app).unwrap().appearance;
 	cx.update(|cx| {
 		let page = match &frame.read(cx).settings().read(cx).record {
-			Read::Ready(snap) => snap.appearance.background() == file.background() && snap.appearance.dark_layer == file.dark_layer,
+			Read::Ready(snap) => snap.appearance.background() == file.background() && snap.appearance.darkness == file.darkness,
 			_ => false,
 		};
 		let drawn = match file.background() {
 			Background::Color(rgb) => Backdrop::Color(plain(rgb)),
 			_ => Backdrop::Fog,
 		};
-		let window = cx.look().backdrop.same(&drawn) && cx.look().tokens.ground.dark_layer == file.dark_layer;
-		(page, window, file.background(), file.dark_layer)
+		let window = cx.look().backdrop.same(&drawn) && cx.look().tokens.ground.darkness == file.darkness;
+		(page, window, file.background(), file.darkness)
 	})
 }
 
@@ -601,7 +601,7 @@ fn a_refused_look_save_is_put_right_after_a_later_one_lands() {
 	cx.update(|cx| {
 		page.update(cx, |page, cx| {
 			// Under the least, so the services refuse it.
-			page.pick_dark_layer(2, cx);
+			page.pick_darkness(2, cx);
 			page.pick_plain(gs_core::contracts::oklch::oklch_of(PLAIN), cx);
 		})
 	});
@@ -619,9 +619,9 @@ fn a_refused_look_save_is_put_right_after_a_later_one_lands() {
 fn a_pick_during_a_read_back_is_kept() {
 	let (_scratch, app, mut cx, window, frame) = settings_with_services();
 	let page = cx.update(|cx| frame.read(cx).settings().clone());
-	cx.update(|cx| page.update(cx, |page, cx| page.pick_dark_layer(2, cx)));
+	cx.update(|cx| page.update(cx, |page, cx| page.pick_darkness(2, cx)));
 	settle_until(&mut cx, window, |cx| cx.update(|cx| page.read(cx).error.is_some()));
-	cx.update(|cx| page.update(cx, |page, cx| page.pick_dark_layer(40, cx)));
+	cx.update(|cx| page.update(cx, |page, cx| page.pick_darkness(40, cx)));
 	let agree = |cx: &mut HeadlessAppContext| {
 		let (page, window, _, dark) = shown_and_saved(cx, &frame, &app);
 		page && window && (dark - 0.4).abs() < 1e-6
