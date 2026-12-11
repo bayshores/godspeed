@@ -295,6 +295,8 @@ async fn an_abort_that_lands_as_the_job_finishes_leaves_the_result_alone() {
 	let app = test_app(&root);
 	write_chat(&app, CHAT, Vec::new());
 	write_job(&app, "job_a", json!({}));
+	// A cached job needs no lock, so the abort's first read passes and it waits at its update.
+	assert!(app.stores.jobs.get_job("job_a").is_some());
 	// The abort has checked the job and waits for its lock while the finish writes.
 	let held = app.locks.lock(LockKey::AppFile("jobs/job_a.json"));
 	let aborting = app.clone();

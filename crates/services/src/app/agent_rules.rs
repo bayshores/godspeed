@@ -49,8 +49,6 @@ fn strings(raw: &Json) -> Vec<String> {
 }
 
 const SETTINGS: LockKey<'static> = LockKey::AppFile("settings.json");
-/// The marks file, held from its read through its write; taken after the list's lock.
-const MARKS: LockKey<'static> = LockKey::AppFile("agent-rules.json");
 
 /// Holds the file the list at `place` lives in (its space record, or settings.json) from its read
 /// through its write, so two saves at once never write over each other's rule.
@@ -96,11 +94,11 @@ fn others(saved: Vec<Json>, place: &Json, text: &str) -> Vec<Json> {
 }
 
 fn unmark(app: &App, place: &Json, text: &str) -> Result<(), String> {
-	let _marks = app.locks.lock(MARKS);
-	let saved = app.stores.agent_rules.read_saved_rules();
-	let before = saved.len();
-	let kept = others(saved, place, text);
-	if kept.len() == before { Ok(()) } else { app.stores.agent_rules.write_saved_rules(&kept) }
+	app.stores.agent_rules.update_saved_rules(|saved| {
+		let before = saved.len();
+		let kept = others(saved, place, text);
+		Ok(((kept.len() != before).then_some(kept), ()))
+	})
 }
 
 fn outcome(app: &App, place: &Json, rule: &str) -> Json {
@@ -126,12 +124,11 @@ fn save(app: &App, text: &str, place: &Json, agent: Option<&str>) -> Result<Json
 	}
 	write_list(app, place, &[list, vec![rule.clone()]].concat())?;
 	// A stale mark from a rule the learner removed in Settings is replaced, not doubled.
-	{
-		let _marks = app.locks.lock(MARKS);
-		let mut marks = others(app.stores.agent_rules.read_saved_rules(), place, &rule);
+	app.stores.agent_rules.update_saved_rules(|saved| {
+		let mut marks = others(saved, place, &rule);
 		marks.push(json!({ "where": place, "text": rule, "at": time::iso_now() }));
-		app.stores.agent_rules.write_saved_rules(&marks)?;
-	}
+		Ok((Some(marks), ()))
+	})?;
 	let event = match agent.filter(|a| !a.is_empty()) {
 		Some(agent) => json!({ "saved": { "text": rule, "where": place, "label": label, "agent": agent } }),
 		None => json!({}),
@@ -162,19 +159,17 @@ pub fn remove_rule(app: &App, place: &Json, text: &str) -> Result<bool, String> 
 pub fn agent_saved_rules(app: &App) -> Result<Vec<Json>, String> {
 	// settings.json first: reading an area's list takes it, and the lock order puts it first.
 	let _settings = app.locks.lock(SETTINGS);
-	let _marks = app.locks.lock(MARKS);
-	let saved = app.stores.agent_rules.read_saved_rules();
-	let mut kept = Vec::new();
-	for mark in &saved {
-		let text = mark["text"].str_or_empty();
-		if read_list(app, &mark["where"])?.is_some_and(|list| list.iter().any(|rule| rule == text)) {
-			kept.push(mark.clone());
+	app.stores.agent_rules.update_saved_rules(|saved| {
+		let mut kept = Vec::new();
+		for mark in &saved {
+			let text = mark["text"].str_or_empty();
+			if read_list(app, &mark["where"])?.is_some_and(|list| list.iter().any(|rule| rule == text)) {
+				kept.push(mark.clone());
+			}
 		}
-	}
-	if kept.len() != saved.len() {
-		app.stores.agent_rules.write_saved_rules(&kept)?;
-	}
-	Ok(kept)
+		let changed = kept.len() != saved.len();
+		Ok((changed.then(|| kept.clone()), kept))
+	})
 }
 
 #[cfg(test)]
@@ -192,6 +187,10 @@ mod tests {
 		app.stores.settings.read_settings().unwrap().map_or(Json::Null, |record| record["agent"]["rules"].clone())
 	}
 
+	fn saved_marks(app: &App) -> Vec<Json> {
+		app.stores.agent_rules.update_saved_rules(|saved| Ok((None, saved))).unwrap()
+	}
+
 	#[test]
 	fn a_saved_rule_lands_in_the_learners_list_marked_and_announced() {
 		let root = scratch_dir("rules-save");
@@ -207,7 +206,7 @@ mod tests {
 			r#"{"saved":{"text":"Keep it short","where":{"area":"teaching"},"label":"Every lesson, under Lesson flow","agent":"Codex"}}"#
 		);
 		save_rule_by_agent(&app, "Keep it short", &area(), None).unwrap();
-		assert_eq!(app.stores.agent_rules.read_saved_rules().len(), 1);
+		assert_eq!(saved_marks(&app).len(), 1);
 		assert!(events.try_recv().is_err());
 	}
 
@@ -230,7 +229,7 @@ mod tests {
 			let list = read_list(&app, place).unwrap().unwrap();
 			assert!(list.contains(&format!("A{round}")) && list.contains(&format!("B{round}")), "round {round}: {list:?}");
 			write_list(&app, place, &[]).unwrap();
-			let marked = app.stores.agent_rules.read_saved_rules();
+			let marked = saved_marks(&app);
 			assert!(marked.iter().any(|m| m["text"].as_str() == Some(&format!("A{round}"))) && marked.iter().any(|m| m["text"].as_str() == Some(&format!("B{round}"))), "round {round}");
 		}
 	}
@@ -258,7 +257,7 @@ mod tests {
 		assert!(!remove_rule(&app, &area(), "Not there").unwrap());
 		assert!(remove_rule(&app, &area(), "Be brief").unwrap());
 		assert!(rules_in_settings(&app)["teaching"].is_null());
-		assert!(app.stores.agent_rules.read_saved_rules().is_empty());
+		assert!(saved_marks(&app).is_empty());
 		assert!(!remove_rule(&app, &area(), "Be brief").unwrap());
 	}
 
@@ -269,7 +268,7 @@ mod tests {
 		save_rule_by_agent(&app, "Be brief", &area(), None).unwrap();
 		write_list(&app, &area(), &["Be shorter".to_owned()]).unwrap();
 		assert!(agent_saved_rules(&app).unwrap().is_empty());
-		assert!(app.stores.agent_rules.read_saved_rules().is_empty());
+		assert!(saved_marks(&app).is_empty());
 	}
 
 	#[test]

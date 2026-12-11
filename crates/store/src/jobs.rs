@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use gs_base::config::Paths;
 use gs_base::events::{EventKind, Events};
-use gs_base::locks::{LockKey, Locks};
+use gs_base::locks::{Guard, LockKey, Locks};
 use gs_base::{fsx, ids, time};
 use crate::file_cache::FileCache;
 use gs_core::records::newer_first;
@@ -79,6 +79,9 @@ impl JobStore {
 		};
 		self.cache
 			.load(id, &file, || {
+				// Under the job's lock, so an update landing between the read and the set-aside is
+				// never the file that goes aside. A cached record needs no lock.
+				let _guard = self.lock_job(id);
 				let parsed = fsx::read_json_or_set_aside(&file)?;
 				let valid = ["id", "chatId", "updatedAt", "status"].iter().all(|key| parsed[*key].as_str().is_some());
 				Some(valid.then(|| Arc::new(parsed)))
@@ -99,7 +102,7 @@ impl JobStore {
 		if self.job_file(id).is_none() {
 			return Ok(None);
 		}
-		let _guard = self.locks.lock(LockKey::AppFile(&format!("jobs/{id}.json")));
+		let _guard = self.lock_job(id);
 		let Some(record) = self.get_job(id).filter(|job| when(job)) else { return Ok(None) };
 		let mut next = record.as_obj().cloned().unwrap_or_default();
 		for (key, value) in patch.as_obj().map(Obj::iter).into_iter().flatten().filter(|(k, _)| !IDENTITY_KEYS.contains(&k.as_str())) {
@@ -142,7 +145,7 @@ impl JobStore {
 		for job in self.list_jobs(chat_id) {
 			let id = job["id"].str_or_empty();
 			// An update running at the same time must not write the file back.
-			let _guard = self.locks.lock(LockKey::AppFile(&format!("jobs/{id}.json")));
+			let _guard = self.lock_job(id);
 			let deleted = self.job_file(id).is_some_and(|file| {
 				let gone = std::fs::remove_file(&file).is_ok();
 				if gone {
@@ -160,6 +163,10 @@ impl JobStore {
 			self.events.emit(EventKind::JobsChanged, json!({ "chatId": chat_id }));
 		}
 		removed
+	}
+
+	fn lock_job(&self, id: &str) -> Guard {
+		self.locks.lock(LockKey::AppFile(&format!("jobs/{id}.json")))
 	}
 
 	fn write_job(&self, id: &str, record: &Json) -> Result<(), String> {

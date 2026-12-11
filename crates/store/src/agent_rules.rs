@@ -17,12 +17,13 @@ impl AgentRulesStore {
 		AgentRulesStore { file: AppFile::new(paths, locks, "agent-rules.json", 1) }
 	}
 
-	/// Oldest first. A missing file reads as none; a broken one is set aside.
-	pub fn read_saved_rules(&self) -> Vec<Json> {
-		parse_saved_rules(&self.file.read())
-	}
-
-	pub fn write_saved_rules(&self, rules: &[Json]) -> Result<(), String> {
-		self.file.write(json!({ "rules": rules.to_vec() }))
+	/// Reads the saved rules (oldest first; a missing file reads as none, a broken one is set
+	/// aside), lets `change` decide, and saves the rules it returns (nothing for None), all under
+	/// the file's lock. A caller that also reads settings takes settings.json's lock first.
+	pub fn update_saved_rules<T>(&self, change: impl FnOnce(Vec<Json>) -> Result<(Option<Vec<Json>>, T), String>) -> Result<T, String> {
+		self.file.update(|saved| {
+			let (rules, result) = change(parse_saved_rules(saved))?;
+			Ok((rules.map(|rules| json!({ "rules": rules })), result))
+		})
 	}
 }

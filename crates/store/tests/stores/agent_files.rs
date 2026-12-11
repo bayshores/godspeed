@@ -19,6 +19,10 @@ fn rules(lab: &Lab) -> AgentRulesStore {
 	AgentRulesStore::new(&lab.paths, &lab.locks)
 }
 
+fn saved_rules(lab: &Lab) -> Vec<Json> {
+	rules(lab).update_saved_rules(|saved| Ok((None, saved))).unwrap()
+}
+
 fn actions(lab: &Lab) -> AgentActionsStore {
 	AgentActionsStore::new(&lab.paths, &lab.locks)
 }
@@ -38,7 +42,7 @@ fn a_broken_file_is_set_aside_once_and_reads_as_empty() {
 	lab.put("agent-actions.json", broken_actions);
 	for _ in 0..2 {
 		assert!(notes(&lab).list_agent_notes().is_empty());
-		assert!(rules(&lab).read_saved_rules().is_empty());
+		assert!(saved_rules(&lab).is_empty());
 		assert!(actions(&lab).read_agent_actions().is_empty());
 	}
 	assert_eq!(lab.aside("agent-notes.json.corrupt-"), [broken_notes]);
@@ -55,7 +59,7 @@ fn a_file_of_the_wrong_shape_reads_as_empty_and_stays_in_place() {
 		lab.put("agent-rules.json", &text.replace("notes", "rules"));
 		lab.put("agent-actions.json", &text.replace("notes", "actions"));
 		assert!(notes(&lab).list_agent_notes().is_empty(), "{text}");
-		assert!(rules(&lab).read_saved_rules().is_empty(), "{text}");
+		assert!(saved_rules(&lab).is_empty(), "{text}");
 		assert!(actions(&lab).read_agent_actions().is_empty(), "{text}");
 		assert_eq!(lab.names("."), ["agent-actions.json", "agent-notes.json", "agent-rules.json"], "{text}");
 		assert_eq!(lab.get("agent-notes.json"), text);
@@ -133,10 +137,10 @@ fn rules_stamped_newer_are_read_and_saved_back_as_version_1() {
 		&tabbed(&format!(r#"{{"version":99,"rules":[{{"where":{{"area":"teaching"}},"text":"{RULE}","at":"{AT}","by":"future"}},{{"where":{{"area":"nowhere"}},"text":"x","at":"{AT}"}}]}}"#)),
 	);
 	assert_eq!(lab.hash_normalized("agent-rules.json", &[(AT, "<iso.3Z>")]), "2718b841ea0c5998");
-	let read = rules(&lab).read_saved_rules();
+	let read = saved_rules(&lab);
 	assert_eq!(read.len(), 1);
 	assert_eq!(read[0]["text"].as_str(), Some(RULE));
-	rules(&lab).write_saved_rules(&[]).unwrap();
+	rules(&lab).update_saved_rules(|_| Ok((Some(Vec::new()), ()))).unwrap();
 	assert_eq!(lab.get("agent-rules.json"), tabbed(r#"{"version":1,"rules":[]}"#));
 	assert_eq!(lab.hash("agent-rules.json"), "8fca7379750da377");
 }
@@ -169,11 +173,11 @@ fn the_seed_memory_files_read_and_save_back_byte_for_byte() {
 		return;
 	}
 	let rules_before = lab.get("agent-rules.json");
-	let saved_rules = rules(&lab).read_saved_rules();
+	let marks = saved_rules(&lab);
 	let saved_actions = actions(&lab).read_agent_actions();
-	assert!(!saved_rules.is_empty() && !saved_actions.is_empty());
+	assert!(!marks.is_empty() && !saved_actions.is_empty());
 	assert_eq!(lab.get("agent-rules.json"), rules_before);
-	rules(&lab).write_saved_rules(&saved_rules).unwrap();
+	rules(&lab).update_saved_rules(|saved| Ok((Some(saved), ()))).unwrap();
 	actions(&lab).write_agent_actions(&saved_actions).unwrap();
 	assert_eq!(lab.get("agent-rules.json"), rules_before);
 	// Actions saved before spaces read with the old names moved over (classId, /class pages), so

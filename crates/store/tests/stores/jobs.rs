@@ -98,6 +98,24 @@ fn files_that_are_not_jobs_read_as_unknown() {
 }
 
 #[test]
+fn a_read_waits_for_a_save_in_flight_so_the_saved_job_is_never_set_aside() {
+	let lab = Lab::new("jobs-aside");
+	lab.put("jobs/job_a.json", "{\"id\":");
+	let jobs = std::sync::Arc::new(store(&lab));
+	// A save holds the job's lock while the reader starts on the broken file.
+	let held = lab.locks.lock(gs_base::locks::LockKey::AppFile("jobs/job_a.json"));
+	let reader = {
+		let jobs = jobs.clone();
+		std::thread::spawn(move || jobs.get_job("job_a"))
+	};
+	std::thread::sleep(std::time::Duration::from_millis(50));
+	lab.put("jobs/job_a.json", &job_text("job_a", "chat_1", "2026-11-02T00:00:00.000Z"));
+	drop(held);
+	assert_eq!(reader.join().unwrap().unwrap()["id"].as_str(), Some("job_a"), "the reader sees the save");
+	assert_eq!(lab.names("jobs"), ["job_a.json"], "the save was not set aside");
+}
+
+#[test]
 fn jobs_list_newest_first_and_by_chat() {
 	let lab = Lab::new("jobs-list");
 	lab.put("jobs/job_a.json", &job_text("job_a", "chat_1", "2026-11-02T00:00:00.000Z"));

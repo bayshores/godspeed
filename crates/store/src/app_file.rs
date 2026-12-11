@@ -22,8 +22,11 @@ impl AppFile {
 	}
 
 	/// The saved record; null when the file is missing or unusable (a broken one is set aside).
+	/// Under the file's lock, so a save landing between the read and the set-aside is never the
+	/// file that goes aside.
 	pub fn read(&self) -> Json {
-		fsx::read_json_or_set_aside(&self.file).unwrap_or(Json::Null)
+		let _guard = self.locks.lock(LockKey::AppFile(self.name));
+		self.read_held()
 	}
 
 	/// Saves `fields` after the version stamp, under the file's lock.
@@ -36,11 +39,15 @@ impl AppFile {
 	/// lock. `change` gets the saved record and gives the fields to save and a result.
 	pub fn update<T>(&self, change: impl FnOnce(&Json) -> Result<(Option<Json>, T), String>) -> Result<T, String> {
 		let _guard = self.locks.lock(LockKey::AppFile(self.name));
-		let (fields, result) = change(&self.read())?;
+		let (fields, result) = change(&self.read_held())?;
 		if let Some(fields) = fields {
 			self.write_held(fields)?;
 		}
 		Ok(result)
+	}
+
+	fn read_held(&self) -> Json {
+		fsx::read_json_or_set_aside(&self.file).unwrap_or(Json::Null)
 	}
 
 	fn write_held(&self, fields: Json) -> Result<(), String> {
@@ -89,6 +96,31 @@ mod tests {
 		file.update(|_| Ok((None, ()))).unwrap();
 		assert_eq!(file.read()["items"].items().len(), 2);
 		assert_eq!(file.update::<()>(|_| Err("no".to_owned())), Err("no".to_owned()));
+		let _ = std::fs::remove_dir_all(&root);
+	}
+
+	#[test]
+	fn a_read_waits_for_a_save_in_flight_so_the_saved_file_is_never_set_aside() {
+		let root = std::env::temp_dir().join(format!("gs-app-file-aside-{}", gs_base::ids::uuid()));
+		let file = std::sync::Arc::new(file_in(&root));
+		let path = root.join("data/things.json");
+		let asides = || std::fs::read_dir(root.join("data")).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("things.json.corrupt-")).count();
+		fsx::write_text_atomic(&path, "{ broken").unwrap();
+		// A save holds the lock while the reader starts on the broken file.
+		let held = file.locks.lock(LockKey::AppFile("things.json"));
+		let reader = {
+			let file = file.clone();
+			std::thread::spawn(move || file.read())
+		};
+		std::thread::sleep(std::time::Duration::from_millis(50));
+		file.write(json!({ "items": [1] })).unwrap();
+		drop(held);
+		assert_eq!(reader.join().unwrap()["items"].items().len(), 1, "the reader sees the save");
+		assert_eq!(asides(), 0, "the save was not set aside");
+		// With no save in flight, a broken file still goes aside.
+		fsx::write_text_atomic(&path, "{ broken").unwrap();
+		assert!(file.read().is_null());
+		assert_eq!(asides(), 1);
 		let _ = std::fs::remove_dir_all(&root);
 	}
 
