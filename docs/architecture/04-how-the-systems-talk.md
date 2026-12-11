@@ -39,7 +39,7 @@ flowchart TB
     LEARNER -->|"messages, answers"| UI
     UI -->|"handle_chat_input, one input event"| TURN
     TURN --> AGENTS
-    TURN -->|"question calls stream as frames"| UI
+    TURN -->|"live text as TurnStreamEvent; questions via TurnSettled"| UI
     TURN -->|"save_messages, persist_turn"| CHATS
     TURN -->|"job tool: ack now, run in background"| RUNNER
     RUNNER -->|"result as a steer message"| WAKE

@@ -364,7 +364,6 @@ impl SessionTurn {
 				return Err(err);
 			}
 		};
-		self.build(|b, emit| b.start(emit));
 		let mut retried = false;
 		let end = loop {
 			{
@@ -589,15 +588,8 @@ impl SessionTurn {
 	/// A call's result: recorded, shown, and answered to the agent.
 	fn ran(&self, ran: Ran) {
 		let Ran { block, reply, answer } = ran;
-		let id = block["id"].str_or_empty().to_owned();
 		self.build(|b, emit| {
-			emit(AgentEvent::ToolExecutionEnd {
-				tool_call_id: id.clone(),
-				tool_name: block["name"].str_or_empty().to_owned(),
-				result: reply.result.clone(),
-				is_error: reply.is_error,
-				duration_ms: reply.duration_ms,
-			});
+			emit(AgentEvent::ToolExecutionEnd { tool_name: block["name"].str_or_empty().to_owned(), is_error: reply.is_error });
 			b.tool_result(tool_result_message(&block, &reply.result, reply.is_error, reply.duration_ms), emit);
 		});
 		if reply.ends_turn {

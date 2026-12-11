@@ -201,11 +201,7 @@ impl Turn {
 				self.settle(messages);
 				self.close_all();
 			}
-			AgentEvent::AgentStart
-			| AgentEvent::TurnStart
-			| AgentEvent::ToolExecutionStart { .. }
-			| AgentEvent::ToolExecutionEnd { .. }
-			| AgentEvent::TurnEnd { .. } => {
+			AgentEvent::ToolExecutionStart { .. } | AgentEvent::ToolExecutionEnd { .. } | AgentEvent::TurnEnd => {
 				self.flush_pending();
 			}
 		}

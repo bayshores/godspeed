@@ -35,9 +35,9 @@ struct Step {
 	shown: bool,
 	/// A result came in: the message is whole, and new words or calls start the next step.
 	closed: bool,
-	/// Its `turn_end` went out, once every call in it had its result.
+	/// Its `TurnEnd` went out, once every call in it had its result.
 	ended: bool,
-	results: Vec<Json>,
+	result_ids: Vec<String>,
 	/// The last text block still grows with deltas; its whole, checked text comes at its end.
 	open_text: bool,
 	/// Calls pre-announced for this step (`SessionEvent::Calls`), keyed by the provider's raw id
@@ -94,11 +94,6 @@ impl TranscriptBuilder {
 		&self.messages
 	}
 
-	pub fn start(&self, emit: &mut dyn FnMut(AgentEvent)) {
-		emit(AgentEvent::AgentStart);
-		emit(AgentEvent::TurnStart);
-	}
-
 	fn new_message(&self) -> Json {
 		json!({
 			"role": Role::Assistant.as_str(),
@@ -115,13 +110,12 @@ impl TranscriptBuilder {
 	fn writing(&mut self, emit: &mut dyn FnMut(AgentEvent)) -> &mut Step {
 		if self.step.as_ref().is_some_and(|step| step.closed) {
 			self.end_step(emit);
-			emit(AgentEvent::TurnStart);
 		}
 		let step = match self.step.take() {
 			Some(step) => step,
 			None => {
 				self.flush_steered(emit);
-				Step { message: self.new_message(), shown: false, closed: false, ended: false, results: Vec::new(), open_text: false, announced: Vec::new() }
+				Step { message: self.new_message(), shown: false, closed: false, ended: false, result_ids: Vec::new(), open_text: false, announced: Vec::new() }
 			}
 		};
 		self.step.insert(step)
@@ -262,19 +256,19 @@ impl TranscriptBuilder {
 		emit(AgentEvent::MessageStart(result.clone()));
 		emit(AgentEvent::MessageEnd(result.clone()));
 		if let Some(step) = self.step.as_mut() {
-			step.results.push(result.clone());
+			step.result_ids.push(result["toolCallId"].str_or_empty().to_owned());
 		}
 		self.messages.push(result);
 		self.end_when_whole(emit);
 	}
 
-	/// The step's `turn_end` goes out as soon as every call in it has its result, not when the
-	/// agent next writes: the window takes the results from it, and the agent may think a while.
+	/// The step's `TurnEnd` goes out as soon as every call in it has its result, not when the
+	/// agent next writes, so live reading state clears and pending text flushes right away.
 	fn end_when_whole(&mut self, emit: &mut dyn FnMut(AgentEvent)) {
 		let Some(step) = self.step.as_mut().filter(|step| step.closed && !step.ended) else { return };
-		if tool_calls(&step.message).iter().all(|call| step.results.iter().any(|r| r["toolCallId"] == call["id"])) {
+		if tool_calls(&step.message).iter().all(|call| step.result_ids.iter().any(|id| id == call["id"].str_or_empty())) {
 			step.ended = true;
-			emit(AgentEvent::TurnEnd { message: step.message.clone(), tool_results: step.results.clone() });
+			emit(AgentEvent::TurnEnd);
 		}
 	}
 
@@ -296,7 +290,7 @@ impl TranscriptBuilder {
 		if let Some(step) = self.step.take()
 			&& !step.ended
 		{
-			emit(AgentEvent::TurnEnd { message: step.message, tool_results: step.results });
+			emit(AgentEvent::TurnEnd);
 		}
 	}
 
@@ -332,14 +326,12 @@ mod tests {
 
 	fn event_kind(event: &AgentEvent) -> &'static str {
 		match event {
-			AgentEvent::AgentStart => "agent_start",
-			AgentEvent::TurnStart => "turn_start",
 			AgentEvent::MessageStart(_) => "message_start",
 			AgentEvent::MessageUpdate(_) => "message_update",
 			AgentEvent::MessageEnd(_) => "message_end",
 			AgentEvent::ToolExecutionStart { .. } => "tool_execution_start",
 			AgentEvent::ToolExecutionEnd { .. } => "tool_execution_end",
-			AgentEvent::TurnEnd { .. } => "turn_end",
+			AgentEvent::TurnEnd => "turn_end",
 			AgentEvent::AgentEnd { .. } => "agent_end",
 		}
 	}
@@ -354,7 +346,6 @@ mod tests {
 	#[test]
 	fn words_a_call_its_result_and_more_words_make_two_steps() {
 		let (events, messages) = played(|b, emit| {
-			b.start(emit);
 			b.delta("Two ", emit);
 			b.delta("plus two", emit);
 			b.text_done("Two plus two.".to_owned(), emit);
@@ -366,7 +357,7 @@ mod tests {
 		});
 		assert_eq!(
 			events,
-			["agent_start", "turn_start", "message_start", "message_update", "message_update", "message_update", "message_end", "message_start", "message_end", "turn_end", "turn_start", "message_start", "message_end", "turn_end", "agent_end"]
+			["message_start", "message_update", "message_update", "message_update", "message_end", "message_start", "message_end", "turn_end", "message_start", "message_end", "turn_end", "agent_end"]
 		);
 		assert_eq!(messages.len(), 3);
 		assert_eq!(messages[0]["content"], json!([{ "type": "text", "text": "Two plus two." }, { "type": "toolCall", "id": "c1", "name": "quiz", "arguments": { "question": "?" } }]));
@@ -387,7 +378,6 @@ mod tests {
 				shown.push(m["content"][0]["text"].str_or_empty().to_owned());
 			}
 		};
-		builder.start(&mut emit);
 		builder.text_done("Now the same format, run in the other direction:".to_owned(), &mut emit);
 		for (id, name) in calls {
 			builder.tool_call(id, name, &json!({}), &mut emit);
@@ -412,52 +402,37 @@ mod tests {
 
 	#[test]
 	fn a_step_ends_once_its_calls_all_have_results_not_when_the_agent_writes_on() {
-		// The window reads a step's results from its turn_end: a conclusion that waited there for
-		// the agent's next words left the problem open beside its own conclusion.
+		// TurnEnd clears live reading state and flushes pending text once every call in the step
+		// has its result, without waiting for the agent's next words.
 		let events = std::cell::RefCell::new(Vec::<AgentEvent>::new());
 		let mut emit = |event: AgentEvent| events.borrow_mut().push(event);
-		let turn_ends = || {
-			events
-				.borrow()
-				.iter()
-				.filter_map(|e| match e {
-					AgentEvent::TurnEnd { tool_results, .. } => Some(tool_results.clone()),
-					_ => None,
-				})
-				.collect::<Vec<_>>()
-		};
+		let turn_ends = || events.borrow().iter().filter(|e| matches!(e, AgentEvent::TurnEnd)).count();
 		let mut b = TranscriptBuilder::new(json!({}), []);
-		b.start(&mut emit);
 		b.tool_call("c1", "conclude", &json!({}), &mut emit);
 		b.tool_call("c2", "set_space_note", &json!({}), &mut emit);
 		b.tool_result(json!({ "role": "toolResult", "toolCallId": "c1" }), &mut emit);
-		assert!(turn_ends().is_empty(), "c2 still runs");
+		assert_eq!(turn_ends(), 0, "c2 still runs");
 		b.tool_result(json!({ "role": "toolResult", "toolCallId": "c2" }), &mut emit);
-		let ended = turn_ends();
-		assert_eq!(ended.len(), 1, "both results are in");
-		assert_eq!(ended[0].iter().map(|r| r["toolCallId"].str_or_empty()).collect::<Vec<_>>(), ["c1", "c2"]);
+		assert_eq!(turn_ends(), 1, "both results are in");
 		b.text_done("Done.".to_owned(), &mut emit);
 		b.finish(&End::Completed, &mut emit);
-		assert_eq!(turn_ends().len(), 2, "one per step");
+		assert_eq!(turn_ends(), 2, "one per step");
 	}
 
 	#[test]
 	fn a_turn_ended_by_its_question_leaves_no_empty_reply_and_a_stopped_one_does() {
 		let (_, asked) = played(|b, emit| {
-			b.start(emit);
 			b.tool_call("q1", "quiz", &json!({}), emit);
 			b.tool_result(json!({ "role": "toolResult", "toolCallId": "q1" }), emit);
 			b.finish(&End::Completed, emit)
 		});
 		assert_eq!(asked.len(), 2);
 		let (_, stopped) = played(|b, emit| {
-			b.start(emit);
 			b.delta("Half a", emit);
 			b.finish(&End::Interrupted, emit)
 		});
 		assert_eq!((stopped[0]["stopReason"].as_str(), stopped[0]["content"][0]["text"].as_str()), (Some("aborted"), Some("Half a")));
 		let (_, failed) = played(|b, emit| {
-			b.start(emit);
 			b.finish(&End::Failed("overloaded".to_owned()), emit)
 		});
 		assert_eq!((failed[0]["stopReason"].as_str(), failed[0]["errorMessage"].as_str(), failed[0]["content"].clone()), (Some("error"), Some("overloaded"), json!([])));
@@ -467,7 +442,6 @@ mod tests {
 	#[test]
 	fn a_marker_steered_in_goes_where_the_next_step_starts() {
 		let (_, messages) = played(|b, emit| {
-			b.start(emit);
 			b.tool_call("c1", "read_space", &json!({}), emit);
 			b.steer(json!({ "id": "steer_1", "role": "user", "content": "also this" }));
 			b.tool_result(json!({ "role": "toolResult", "toolCallId": "c1" }), emit);
@@ -481,7 +455,6 @@ mod tests {
 	#[test]
 	fn the_later_calls_of_a_step_stay_in_its_message() {
 		let (_, messages) = played(|b, emit| {
-			b.start(emit);
 			b.text_done("Two looks.".to_owned(), emit);
 			b.announce_call("c1", "read_space", &json!({}), emit);
 			b.announce_call("c2", "read_space", &json!({}), emit);
@@ -506,7 +479,6 @@ mod tests {
 		];
 		let mut b = TranscriptBuilder::new(json!({}), collect_tool_call_ids(&history));
 		let mut emit = |_: AgentEvent| {};
-		b.start(&mut emit);
 		let announced = b.announce_call("call_0", "echo", &json!({ "n": 1 }), &mut emit);
 		assert_eq!(announced["id"].as_str(), Some("call_0~3"));
 		let started = b.tool_call("call_0", "echo", &json!({ "n": 1 }), &mut emit);
@@ -520,7 +492,6 @@ mod tests {
 	fn announced_calls_match_by_tool_name_and_clear_across_end_reply() {
 		let mut b = TranscriptBuilder::new(json!({}), []);
 		let mut emit = |_: AgentEvent| {};
-		b.start(&mut emit);
 
 		// Two calls with the same raw id but different tool names must never cross-match.
 		let announced_echo = b.announce_call("dup", "echo", &json!({ "a": 1 }), &mut emit);
@@ -542,7 +513,6 @@ mod tests {
 			(Some(2.0), Some(23_614.0), Some(62.0), Some(169.0), Some(23_847.0))
 		);
 		let (_, messages) = played(|b, emit| {
-			b.start(emit);
 			b.usage(Usage { input: 1_000, cached: 500, written: 400, output: 20 });
 			b.usage(Usage { input: 1_200, cached: 900, written: 250, output: 30 });
 			b.text_done("Ready.".to_owned(), emit);

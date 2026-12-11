@@ -645,7 +645,6 @@ async fn duplicate_tool_call_ids_in_one_turn_share_the_same_uniquified_id_across
 	let (ran_tx, mut ran_rx) = mpsc::unbounded_channel::<Ran>();
 	let mut calls = CallQueue::new();
 	let mut answers = Vec::new();
-	turn.build(|b, emit| b.start(emit));
 
 	// Step 1: Claude-style pre-announced Calls containing two calls with the same raw id "call_0"
 	// (which also collides with history's "call_0").
@@ -693,15 +692,8 @@ async fn duplicate_tool_call_ids_in_one_turn_share_the_same_uniquified_id_across
 		})
 		.collect();
 	assert_eq!(exec_starts, expected);
-	let mut exec_ends: Vec<String> = captured
-		.iter()
-		.filter_map(|e| match e {
-			AgentEvent::ToolExecutionEnd { tool_call_id, .. } => Some(tool_call_id.clone()),
-			_ => None,
-		})
-		.collect();
-	exec_ends.sort();
-	assert_eq!(exec_ends, expected);
+	let exec_ends = captured.iter().filter(|e| matches!(e, AgentEvent::ToolExecutionEnd { tool_name, is_error: false } if tool_name == "look")).count();
+	assert_eq!(exec_ends, expected.len());
 	let mut result_starts: Vec<String> = captured
 		.iter()
 		.filter_map(|e| match e {

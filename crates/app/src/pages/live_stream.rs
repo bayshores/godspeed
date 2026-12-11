@@ -1,5 +1,5 @@
-//! Shared live-turn stream attachment, streaming `TeacherText` delta application, turn abort, and
-//! draft-attachment conversion used by `LessonPage` and `AskPage`.
+//! Live-turn stream attachment, streaming `TeacherText` delta application, turn abort, and
+//! draft-attachment conversion for `LessonPage`.
 
 use std::sync::Arc;
 
@@ -72,7 +72,7 @@ pub(super) fn finish_passage<V: 'static>(stream_passage: &mut Option<(Entity<Tea
 	}
 }
 
-/// Callbacks driving `LiveTurnStream::attach` for a specific page (`LessonPage` or `AskPage`).
+/// Callbacks driving `LiveTurnStream::attach` for `LessonPage`.
 pub(super) struct LiveTurnHooks<V> {
 	pub(super) is_current: fn(&V, &SharedString) -> bool,
 	pub(super) on_event: fn(&mut V, TurnStreamEvent, &mut Context<V>) -> bool,

@@ -197,13 +197,13 @@ pub(super) fn listener(app: &Arc<App>, chat_id: &str, space_id: Option<&str>) ->
 					clear_reading(&app, &chat_id);
 				}
 			},
-			AgentEvent::ToolExecutionEnd { tool_name, is_error, .. } => {
+			AgentEvent::ToolExecutionEnd { tool_name, is_error } => {
 				clear_reading(&app, &chat_id);
 				if !*is_error && matches!(tool_name.as_str(), "plan_init" | "plan_update" | "post_problems" | "topic_done") {
 					app.events.emit(EventKind::RecordChanged, json!({ "chatId": &chat_id }));
 				}
 			}
-			AgentEvent::TurnEnd { .. } | AgentEvent::AgentEnd { .. } => {
+			AgentEvent::TurnEnd | AgentEvent::AgentEnd { .. } => {
 				clear_reading(&app, &chat_id);
 			}
 			_ => {}
@@ -641,7 +641,7 @@ mod tests {
 		let listen = listener(&app, &chat, Some(&space_id));
 		listen(&AgentEvent::ToolExecutionStart { tool_call_id: "c_read".to_owned(), tool_name: "read".to_owned(), args: json!({ "path": md_path }) });
 		assert_eq!(lesson_work(&app, &chat).unwrap()["readingFileId"], json!(md_id));
-		listen(&AgentEvent::ToolExecutionEnd { tool_call_id: "c_read".to_owned(), tool_name: "read".to_owned(), result: json!({}), is_error: false, duration_ms: Some(12.0) });
+		listen(&AgentEvent::ToolExecutionEnd { tool_name: "read".to_owned(), is_error: false });
 		assert_eq!(lesson_work(&app, &chat).unwrap()["readingFileId"], Json::Null);
 
 		// 2. Space file read via `read_passage` sets readingFileId; first text delta clears it.
@@ -677,11 +677,11 @@ mod tests {
 		let listen = listener(&app, &chat, None);
 
 		for tool in ["plan_init", "plan_update", "post_problems", "topic_done"] {
-			listen(&AgentEvent::ToolExecutionEnd { tool_call_id: "c1".to_owned(), tool_name: tool.to_owned(), result: json!({}), is_error: false, duration_ms: Some(4.0) });
+			listen(&AgentEvent::ToolExecutionEnd { tool_name: tool.to_owned(), is_error: false });
 		}
 		// Failed plan calls and unrelated tools emit no RecordChanged.
-		listen(&AgentEvent::ToolExecutionEnd { tool_call_id: "c2".to_owned(), tool_name: "plan_init".to_owned(), result: json!({}), is_error: true, duration_ms: Some(2.0) });
-		listen(&AgentEvent::ToolExecutionEnd { tool_call_id: "c3".to_owned(), tool_name: "read".to_owned(), result: json!({}), is_error: false, duration_ms: Some(2.0) });
+		listen(&AgentEvent::ToolExecutionEnd { tool_name: "plan_init".to_owned(), is_error: true });
+		listen(&AgentEvent::ToolExecutionEnd { tool_name: "read".to_owned(), is_error: false });
 
 		let record_events: Vec<_> = std::iter::from_fn(|| events.try_recv().ok()).filter(|e| e.kind == EventKind::RecordChanged).collect();
 		assert_eq!(record_events.len(), 4);
