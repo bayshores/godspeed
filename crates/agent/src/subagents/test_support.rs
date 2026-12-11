@@ -15,13 +15,12 @@ use super::headless::HeadlessApi;
 use super::job_agent::{JobAgent, Priority};
 use super::pi_run::JobAgentOptions;
 
-/// Jobs straight on a stand-in agent: no pool and no wait, in the job's folder or the temp folder.
+/// Jobs straight on a stand-in agent: no pool and no wait, in the temp folder.
 struct StandIn(FakeAgent);
 
 impl JobAgent for StandIn {
 	fn run<'a>(&'a self, job: OneOff, _priority: Priority, _label: &'a str) -> BoxFuture<'a, Result<Finished, RunError>> {
-		let cwd = job.cwd.clone().unwrap_or_else(std::env::temp_dir);
-		Box::pin(async move { run_once(&self.0.runtime(), &cwd, job).await })
+		Box::pin(async move { run_once(&self.0.runtime(), &std::env::temp_dir(), job).await })
 	}
 }
 

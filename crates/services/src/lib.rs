@@ -4,7 +4,6 @@ pub mod turns;
 pub mod jobs;
 pub mod spaces;
 pub mod vault;
-pub mod cheat_sheets;
 pub mod graph;
 pub mod app;
 pub mod mocks;
@@ -36,7 +35,6 @@ pub struct App {
 	pub jobs: jobs::JobsState,
 	pub spaces: spaces::SpacesState,
 	pub vault: vault::VaultState,
-	pub cheat_sheets: cheat_sheets::CheatSheetsState,
 	pub graph: graph::GraphState,
 	pub misc: app::MiscState,
 	pub mocks: mocks::MocksState,
@@ -60,7 +58,6 @@ impl App {
 			jobs: Default::default(),
 			spaces: Default::default(),
 			vault: Default::default(),
-			cheat_sheets: Default::default(),
 			graph: Default::default(),
 			misc: Default::default(),
 			mocks: Default::default(),

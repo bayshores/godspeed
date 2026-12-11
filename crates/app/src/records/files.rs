@@ -40,6 +40,8 @@ pub(crate) struct SpaceFile {
 	pub(crate) pdf_id: Option<SharedString>,
 	pub(crate) facts_skipped: bool,
 	pub(crate) approved_for_facts: bool,
+	/// The teacher made it: it is listed under Made, not under Files.
+	pub(crate) written: bool,
 	/// Raw JSON preserved for `gs_core::spaces::file_groups::file_groups`.
 	pub(crate) raw: Json,
 }
@@ -147,6 +149,7 @@ pub(crate) fn parse_space_file(file: &Json) -> SpaceFile {
 		pdf_id: file["pdfId"].opt_shared(),
 		facts_skipped: file["factsSkipped"].as_bool() == Some(true),
 		approved_for_facts: file["approvedForFacts"].as_bool() == Some(true),
+		written: file["written"].as_bool() == Some(true),
 		raw: file.clone(),
 	}
 }

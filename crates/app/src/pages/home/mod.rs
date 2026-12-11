@@ -134,7 +134,7 @@ pub(crate) struct HomeModel {
 	pub(crate) featured_deadline: Option<HomeDeadline>,
 	pub(crate) later_deadlines: Vec<HomeDeadline>,
 	pub(crate) urgent_deadline_badge: Option<SharedString>,
-	/// Unified `Made` list (cheat sheets, mocks, Obsidian/Notes) across open spaces.
+	/// Unified `Made` list (the teacher's files, mocks, Obsidian/Notes) across open spaces.
 	pub(crate) made: Vec<MadeItem>,
 	pub(crate) left_scroll: ScrollHandle,
 	pub(crate) middle_scroll: ScrollHandle,

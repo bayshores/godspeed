@@ -1,6 +1,6 @@
 //! A message's files as the parts the agent reads (attachments.ts): each picture upright, resized
-//! and re-encoded inline (gs_media), each PDF saved by `save_pdf` (beside the lesson, or the cheat
-//! sheet) with a note naming its path. A file that is not what it claims is a 400.
+//! and re-encoded inline (gs_media), each PDF saved by `save_pdf` (beside the lesson) with a note
+//! naming its path. A file that is not what it claims is a 400.
 
 use std::path::Path;
 

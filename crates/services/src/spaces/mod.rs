@@ -4,9 +4,9 @@
 //! spaces.ts is split by job: `lifecycle` (create, edit, delete, move a lesson), `deadlines`,
 //! `files` (add, re-kind, retry, remove), `folder` (link, unlink, scan), `pipeline` (the per-space
 //! file queue that turns files into text, facts and search passages), `text_cache` and
-//! `kept_pages` (the PDF reader's pages written out as Markdown), and `prep_upgrade` (the
-//! one-time upgrade of spaces saved as preps). Its exports
-//! are re-exported here, so callers write `spaces::add_copied_file`.
+//! `kept_pages` (the PDF reader's pages written out as Markdown), `prep_upgrade` (the one-time
+//! upgrade of spaces saved as preps) and `old_sheets` (the one-time move of old cheat sheets into
+//! space files). Its exports are re-exported here, so callers write `spaces::add_copied_file`.
 
 pub mod citations;
 pub mod deadline_requests;
@@ -27,6 +27,7 @@ mod folder_tree;
 mod folder_watch;
 mod kept_pages;
 mod lifecycle;
+mod old_sheets;
 mod pipeline;
 mod prep_upgrade;
 mod state;
@@ -43,6 +44,7 @@ pub use folder_ops::{create_tree_folder, move_tree_entry, trash_tree_entry};
 pub use folder_tree::{space_tree, tree_file_preview, tree_pdf_page};
 pub(crate) use kept_pages::{keep_page, kept_pages_at};
 pub use lifecycle::{delete_space, move_chat_to_space, update_space};
+pub use old_sheets::move_old_sheets;
 pub use pipeline::start_space_scanner;
 pub(crate) use pipeline::queue_waiting_files;
 pub use prep_upgrade::upgrade_old_preps;

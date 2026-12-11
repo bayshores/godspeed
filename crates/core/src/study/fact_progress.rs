@@ -28,7 +28,7 @@ fn mark_order(mark: Option<&str>) -> u8 {
 }
 
 /// A topic's facts, the ones to fix first; ties by name.
-pub fn topic_facts<'a>(facts: &'a [Json], topic: &Json) -> Vec<&'a Json> {
+pub(crate) fn topic_facts<'a>(facts: &'a [Json], topic: &Json) -> Vec<&'a Json> {
 	let members: HashSet<&str> = topic["members"].items().iter().filter_map(Json::as_str).collect();
 	let mut out: Vec<&Json> = facts.iter().filter(|f| f["id"].as_str().is_some_and(|id| members.contains(id))).collect();
 	out.sort_by(|a, b| {

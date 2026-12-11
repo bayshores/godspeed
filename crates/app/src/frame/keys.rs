@@ -313,14 +313,6 @@ impl Frame {
 			self.lesson.update(cx, |lesson, cx| lesson.close_approval_steer(window, cx));
 			return;
 		}
-		if matches!(self.place.shown(), Place::CheatSheet(_)) && self.cheat_sheet.read(cx).is_steering_approval() {
-			self.cheat_sheet.update(cx, |sheet, cx| {
-				if sheet.approvals.close_steer(window, cx) {
-					cx.notify();
-				}
-			});
-			return;
-		}
 		if self.in_graph() && self.graph.update(cx, |graph, cx| graph.escape(window, cx)) {
 			window.focus(&self.focus, cx);
 			return;
@@ -338,10 +330,6 @@ impl Frame {
 					drawer.close(cx);
 				}
 			});
-			return;
-		}
-		if matches!(self.place.shown(), Place::CheatSheet(_)) && self.cheat_sheet.read(cx).pointing {
-			self.cheat_sheet.update(cx, |sheet, cx| sheet.cancel_pointing(cx));
 			return;
 		}
 		self.dismiss_active_place(window, cx);

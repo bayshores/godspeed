@@ -3,8 +3,8 @@
 //! - Serif title + mono date line left; rounded space-colored countdown tile (`3` / `days`) right.
 //! - Readiness segmented bar + `N% ready` (or homework problem steps).
 //! - Italic serif description when `about` text exists.
-//! - Action row: Pick A space-colored `Study` (48 px) + `Take a mock` plate + `Cheat sheet` plate
-//!   on left; `Mark done` / `Mark open` plate right-aligned.
+//! - Action row: Pick A space-colored `Study` (48 px) + `Take a mock` plate on left; `Mark done` /
+//!   `Mark open` plate right-aligned.
 //! - Inline `MockBox` (when open) + taken mocks list, optional Homework problems card,
 //!   `"What to study, weakest first"` topic rows, `"What's on it"` file checklist + `Pick files`,
 //!   and optional lessons list.
@@ -347,8 +347,8 @@ fn about_note(raw: &str, req_line: Option<String>, cx: &App) -> AnyElement {
 		.into_any_element()
 }
 
-/// Primary Pick A space-colored `Study` (`48 px`), `Take a mock` plate, `Cheat sheet` plate on left;
-/// `Mark done` / `Mark open` plate right-aligned.
+/// Primary Pick A space-colored `Study` (`48 px`) and `Take a mock` plate on left; `Mark done` /
+/// `Mark open` plate right-aligned.
 fn action_row(
 	model: &DeadlineDetailModel,
 	detail: &DeadlineDetailData,
@@ -422,15 +422,6 @@ fn action_row(
 				.on_click(move |_, _, cx| p.update(cx, DeadlineDetailPage::toggle_mock_box));
 			left.push(btn.into_any_element());
 		}
-	}
-
-	if detail.deadline.kind.as_ref() != "interview" {
-		let sheet_btn = Key::new(ctl(DETAIL_PAGE, "cheat-sheet"), KeyKind::Tile)
-			.h(px(48.))
-			.px(px(18.))
-			.child(Words::new("Cheat sheet", Role::Key, tokens.text.one).named(DETAIL_PAGE, "cheat-sheet"))
-			.on_click(go_to(&model.frame, Place::CheatSheet(detail.deadline.id.clone()), window));
-		left.push(sheet_btn.into_any_element());
 	}
 
 	h_flex()

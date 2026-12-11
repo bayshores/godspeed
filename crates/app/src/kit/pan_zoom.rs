@@ -1,8 +1,8 @@
 //! Pan and zoom over a picture, for the enlarged diagram, the figure and
 //! the plan: fully zoomed out is the fit, a drag pans above it, and a wheel or pinch zooms about the
 //! pointer up to the magnifier's most. The camera and its zoom about a point are the page
-//! magnifier's. `Through` draws a child through a camera, for these views, the cheat sheet canvas
-//! and the page magnifier, and `FitView` is the fitted view with its bar.
+//! magnifier's. `Through` draws a child through a camera, for these views and the page magnifier,
+//! and `FitView` is the fitted view with its bar.
 
 mod fit_view;
 mod through;
@@ -10,7 +10,7 @@ mod through;
 pub(crate) use fit_view::{FitPicture, FitView, fit_view, fit_view_with_overlay};
 #[cfg(all(test, target_os = "macos"))]
 pub(crate) use fit_view::view_id;
-pub(crate) use through::{Through, ThroughEvents, room_of};
+pub(crate) use through::Through;
 
 use crate::magnifier::{Camera, MOST, Room, zoom_at};
 

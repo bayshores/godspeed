@@ -3,7 +3,6 @@
 
 use std::collections::{HashMap, HashSet};
 
-use gs_core::study::cheat_sheet::{self, ParsedSheet};
 use gs_core::study::{continue_study, deadline_plan, homework, progress, study};
 use gs_json::{Json, json, parse, stringify};
 
@@ -38,22 +37,6 @@ fn opt_str(v: &Json) -> Option<&str> {
 
 fn strs(items: Vec<String>) -> Json {
 	Json::Arr(items.into_iter().map(Json::from).collect())
-}
-
-fn parsed(v: &Json) -> Option<ParsedSheet> {
-	match v {
-		Json::Str(s) if s == "newer" => Some(ParsedSheet::Newer),
-		Json::Obj(_) => Some(ParsedSheet::Sheet(v.clone())),
-		_ => None,
-	}
-}
-
-fn parsed_json(sheet: Option<ParsedSheet>) -> Json {
-	match sheet {
-		Some(ParsedSheet::Sheet(s)) => s,
-		Some(ParsedSheet::Newer) => Json::from("newer"),
-		None => Json::Null,
-	}
 }
 
 /// The derive input of a derive case: its own, or its base's with the patch laid over it.
@@ -164,74 +147,9 @@ fn replay(cases: &[Json], c: &Json) {
 	} else if name.starts_with("homework context ") {
 		let files = args.get("spaceFiles").and_then(Json::as_arr).map_or(&[][..], Vec::as_slice);
 		same(name, Json::from(homework::homework_context_text(text(&args["spaceId"]), &args["deadline"], &args["assignment"], &list(&args["problems"]), &list(&args["topics"]), files)), want);
-	} else if !replay_cheat_sheet(name, args, want) {
+	} else {
 		panic!("no replay for case {name}");
 	}
-}
-
-/// The cheat sheet cases. False for a case of another family.
-fn replay_cheat_sheet(name: &str, args: &Json, want: &Json) -> bool {
-	if name.starts_with("parse cheat sheet ") {
-		same(name, parsed_json(cheat_sheet::parse_cheat_sheet(&args["raw"])), want);
-	} else if name.starts_with("sheet cards ") {
-		let sheets = args["sheets"].clone();
-		let running = strings(&args["running"]);
-		let cards = cheat_sheet::sheet_cards(&list(&args["deadlines"]), |id| parsed(&sheets[id]), |id| running.iter().any(|r| r == id), text(&args["today"]));
-		same(name, Json::Arr(cards), want);
-	} else if name.starts_with("sheet mistakes") {
-		same(name, Json::Arr(cheat_sheet::sheet_mistakes(&list(&args["answers"]), &strings(&args["topicIds"]))), want);
-	} else if name.starts_with("mistake counts") {
-		let got = cheat_sheet::mistake_counts(&list(&args["answers"]), &strings(&args["topicIds"]));
-		let want_pairs = list(want);
-		assert_eq!(got.len(), want_pairs.len(), "{name}");
-		for pair in want_pairs {
-			assert_eq!(got.get(text(&pair[0])).map(|n| *n as f64), pair[1].as_f64(), "{name}");
-		}
-	} else if name == "pdf problem" {
-		let rows = each(&args["inputs"], |p| {
-			let pages = p["pages"].as_arr().map(|a| a.as_slice());
-			cheat_sheet::pdf_problem(p["bytes"].as_f64().unwrap() as u64, opt_str(&p["head"]), pages).map_or(Json::Null, Json::from)
-		});
-		same(name, rows, want);
-	} else if name.starts_with("page size label") {
-		let label = |w: f64, h: f64, n: usize| cheat_sheet::page_size_label(&vec![json!({ "widthPt": w, "heightPt": h }); n]);
-		let sizes = list(&args["sizes"]);
-		if sizes.is_empty() {
-			same(name, Json::from(cheat_sheet::page_size_label(&[])), want);
-		} else {
-			let labels = sizes.iter().map(|s| Json::from(label(s[0].as_f64().unwrap(), s[1].as_f64().unwrap(), s[2].as_f64().unwrap() as usize)));
-			same(name, Json::Arr(labels.collect()), want);
-		}
-	} else if name == "sheet folder name" {
-		same(name, each(&args["names"], |p| Json::from(cheat_sheet::sheet_folder_name(text(&p[0]), text(&p[1])))), want);
-	} else if name.starts_with("newer folder pdf") {
-		let files: Vec<(String, f64)> = list(&args["files"]).iter().map(|f| (text(&f["name"]).to_string(), f["mtimeMs"].as_f64().unwrap())).collect();
-		same(name, cheat_sheet::newer_folder_pdf(&files, opt_str(&args["at"])).map_or(Json::Null, Json::from), want);
-	} else if name == "region problem" {
-		let versions = list(&args["versions"]);
-		same(name, each(&args["regions"], |r| cheat_sheet::region_problem(r, &versions).map_or(Json::Null, Json::from)), want);
-	} else if name == "region text" {
-		same(name, each(&args["cases"], |c| Json::from(cheat_sheet::region_text(&c[0], c[1].as_f64().unwrap() as usize))), want);
-	} else if name == "new cheat sheet" {
-		same(name, cheat_sheet::new_cheat_sheet(text(&args["deadlineId"]), text(&args["now"])), want);
-	} else if name.starts_with("current version") {
-		same(name, cheat_sheet::current_version(&args["sheet"]).cloned().unwrap_or(Json::Null), want);
-	} else if name.starts_with("with message") {
-		same(name, cheat_sheet::with_message(&args["sheet"], &args["message"]), want);
-	} else if name.starts_with("with rules") || name.starts_with("with too many rules") {
-		let (sheet, added) = cheat_sheet::with_rules(&args["sheet"], &strings(&args["texts"]), text(&args["at"]));
-		same(name, json!({ "sheet": sheet, "added": strs(added) }), want);
-	} else if name.starts_with("without a rule") || name.starts_with("without rule") {
-		same(name, cheat_sheet::without_rule(&args["sheet"], text(&args["text"])), want);
-	} else if name.starts_with("with version") {
-		let (sheet, dropped) = cheat_sheet::with_version(&args["sheet"], &args["version"]);
-		same(name, json!({ "sheet": sheet, "dropped": Json::Arr(dropped.into_iter().map(Json::from).collect()) }), want);
-	} else if name.starts_with("cheat sheet request ") {
-		same(name, Json::from(cheat_sheet::cheat_sheet_request_text(&args["request"])), want);
-	} else {
-		return false;
-	}
-	true
 }
 
 #[test]

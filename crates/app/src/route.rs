@@ -20,14 +20,13 @@ enum Route {
 	Deadlines,
 	Plugin,
 	Deadline,
-	CheatSheet,
 	Mock,
 	Lesson,
 }
 
 /// Every address of the window, including legacy `/ask` and `/new` aliases into Study. A part that
 /// starts with `:` stands for any one part, and one that ends with `?` may be left out.
-const ROUTES: [(&str, Route); 14] = [
+const ROUTES: [(&str, Route); 13] = [
 	("/", Route::Home),
 	("/study/:id?", Route::Study),
 	("/ask/:id?", Route::AskAlias),
@@ -39,7 +38,6 @@ const ROUTES: [(&str, Route); 14] = [
 	("/space/deadlines", Route::Deadlines),
 	("/space/plugin/:id", Route::Plugin),
 	("/space/deadline/:id", Route::Deadline),
-	("/space/deadline/:id/cheat-sheet", Route::CheatSheet),
 	("/space/mock/:spaceId/:mockId", Route::Mock),
 	("/chat/:id", Route::Lesson),
 ];
@@ -87,7 +85,6 @@ fn place(route: Route, parts: &[SharedString], space: Option<SharedString>) -> O
 		Route::Files | Route::Deadlines => space.map(|id| Place::Space { id, page: SpacePage::Progress }),
 		Route::Plugin => Some(Place::Plugin { space: space?, plugin: part(0)? }),
 		Route::Deadline => Some(Place::Deadline(part(0)?)),
-		Route::CheatSheet => Some(Place::CheatSheet(part(0)?)),
 		Route::Mock => Some(Place::Mock { space: part(0)?, mock: part(1)? }),
 		Route::Lesson => Some(Place::SavedLesson(part(0)?)),
 	}
@@ -106,7 +103,6 @@ pub(crate) fn path_of(place: &Place) -> (String, Option<SharedString>) {
 		Place::Graph => (fill(Route::Graph, &[]), None),
 		Place::Plugin { space, plugin } => (fill(Route::Plugin, &[plugin]), Some(space.clone())),
 		Place::Deadline(id) => (fill(Route::Deadline, &[id]), None),
-		Place::CheatSheet(id) => (fill(Route::CheatSheet, &[id]), None),
 		Place::Mock { space, mock } => (fill(Route::Mock, &[space, mock]), Some(space.clone())),
 		Place::SavedLesson(id) => (fill(Route::Lesson, &[id]), None),
 		Place::Gone(path) => (path.to_string(), None),
@@ -148,7 +144,6 @@ mod tests {
 			Place::Graph,
 			Place::Plugin { space: id("s1"), plugin: id("memes") },
 			Place::Deadline(id("dl1")),
-			Place::CheatSheet(id("dl1")),
 			Place::Mock { space: id("s1"), mock: id("m1") },
 			Place::SavedLesson(id("chat_1")),
 			Place::Gone(id("/old/page")),
@@ -158,7 +153,7 @@ mod tests {
 			assert_eq!(place_of(&path, space.as_deref()), place, "{path}");
 		}
 		assert_eq!(path_of(&Place::Mock { space: id("s1"), mock: id("m1") }).0, "/space/mock/s1/m1");
-		assert_eq!(path_of(&Place::CheatSheet(id("dl1"))).0, "/space/deadline/dl1/cheat-sheet");
+		assert_eq!(place_of("/space/deadline/dl1/cheat-sheet", None), Place::Gone(id("/space/deadline/dl1/cheat-sheet")), "the cheat sheet's old address");
 		assert_eq!(path_of(&Place::SavedLesson(id("chat_1"))).0, "/chat/chat_1");
 		assert_eq!(place_of("/study/chat_1", None), Place::SavedLesson(id("chat_1")));
 		assert_eq!(place_of("/study", None), Place::Home);

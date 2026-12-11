@@ -11,24 +11,26 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::{App, Task, Window};
 
-/// A PDF that may be printed: a `.pdf` file inside the folder where cheat sheets' PDFs are, which
-/// the services name, by its real path. Only `printable` makes one.
+/// A PDF that may be printed: a `.pdf` file of a space, inside its space's folder (the space's own
+/// files, or its linked folder), by its real path. Only `printable` makes one.
 pub(crate) struct Printable(PathBuf);
 
-/// Checks `file` against the folder that may be printed from. Reads files, so it runs off the
-/// window's thread.
-pub(crate) fn printable(app: &gs_services::App, file: &Path) -> Result<Printable, String> {
-	printable_in(file, &gs_services::app::agent_folder::cheat_sheets_dir(app))
+/// Checks the file `file_id` of the space `space_id`. Reads files, so it runs off the window's
+/// thread.
+pub(crate) fn printable(app: &gs_services::App, space_id: &str, file_id: &str) -> Result<Printable, String> {
+	let (path, folder) = crate::records::files_ops::space_file_place(app, space_id, file_id).ok_or_else(|| GONE.to_owned())?;
+	printable_in(Path::new(&path), &folder)
 }
 
 fn printable_in(file: &Path, folder: &Path) -> Result<Printable, String> {
-	let file = gs_base::fsx::real_path(file).ok_or_else(|| "This file is no longer on this computer.".to_owned())?;
+	let file = gs_base::fsx::real_path(file).ok_or_else(|| GONE.to_owned())?;
 	let inside = gs_base::fsx::real_path(folder).is_some_and(|folder| file.starts_with(folder));
 	let is_pdf = file.is_file() && file.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"));
 	if inside && is_pdf { Ok(Printable(file)) } else { Err(REFUSED.to_owned()) }
 }
 
-const REFUSED: &str = "Only a cheat sheet's PDF in the godspeed folder can be printed.";
+const GONE: &str = "This file is no longer on this computer.";
+const REFUSED: &str = "Only a PDF inside its space's folder can be printed.";
 
 /// Prints `pdf` from `window`. The task ends when the dialog closes (at once on the Mac, whose
 /// sheet keeps itself) with the error to show, if any.
@@ -106,12 +108,11 @@ fn chosen_pages(ranges: &[(u32, u32)], count: u32) -> Vec<u32> {
 mod tests {
 	use super::*;
 
-	/// A fresh folder holding `cheat-sheets/`, `data/` and `elsewhere/`, each with a PDF and a
-	/// text file.
+	/// A fresh folder holding `space/`, `data/` and `elsewhere/`, each with a PDF and a text file.
 	fn folders(name: &str) -> PathBuf {
 		let root = std::env::temp_dir().join(format!("gs-app-printable-{name}-{}", std::process::id()));
 		let _ = std::fs::remove_dir_all(&root);
-		for folder in ["cheat-sheets", "data", "elsewhere"] {
+		for folder in ["space", "data", "elsewhere"] {
 			std::fs::create_dir_all(root.join(folder)).unwrap();
 			gs_base::fsx::write_atomic(&root.join(folder).join("sheet.PDF"), b"%PDF-1.7", None).unwrap();
 			gs_base::fsx::write_atomic(&root.join(folder).join("notes.txt"), b"notes", None).unwrap();
@@ -120,15 +121,15 @@ mod tests {
 	}
 
 	fn check(root: &Path, file: &str) -> Result<PathBuf, String> {
-		printable_in(&root.join(file), &root.join("cheat-sheets")).map(|pdf| pdf.0)
+		printable_in(&root.join(file), &root.join("space")).map(|pdf| pdf.0)
 	}
 
 	#[test]
-	fn a_pdf_in_the_cheat_sheets_folder_prints_by_its_real_path() {
+	fn a_pdf_in_its_spaces_folder_prints_by_its_real_path() {
 		let root = folders("inside");
 		let real = gs_base::fsx::without_long_prefix(std::fs::canonicalize(&root).unwrap());
-		assert_eq!(check(&root, "cheat-sheets/sheet.PDF"), Ok(real.join("cheat-sheets/sheet.PDF")));
-		assert_eq!(check(&root, "data/../cheat-sheets/sheet.PDF"), Ok(real.join("cheat-sheets/sheet.PDF")));
+		assert_eq!(check(&root, "space/sheet.PDF"), Ok(real.join("space/sheet.PDF")));
+		assert_eq!(check(&root, "data/../space/sheet.PDF"), Ok(real.join("space/sheet.PDF")));
 		let _ = std::fs::remove_dir_all(root);
 	}
 
@@ -138,10 +139,10 @@ mod tests {
 		let refused = Err(REFUSED.to_owned());
 		assert_eq!(check(&root, "elsewhere/sheet.PDF"), refused);
 		assert_eq!(check(&root, "data/sheet.PDF"), refused);
-		assert_eq!(check(&root, "cheat-sheets/../elsewhere/sheet.PDF"), refused);
-		assert_eq!(check(&root, "cheat-sheets/notes.txt"), refused);
-		assert_eq!(check(&root, "cheat-sheets"), refused);
-		assert_eq!(check(&root, "cheat-sheets/gone.pdf"), Err("This file is no longer on this computer.".to_owned()));
+		assert_eq!(check(&root, "space/../elsewhere/sheet.PDF"), refused);
+		assert_eq!(check(&root, "space/notes.txt"), refused);
+		assert_eq!(check(&root, "space"), refused);
+		assert_eq!(check(&root, "space/gone.pdf"), Err(GONE.to_owned()));
 		let _ = std::fs::remove_dir_all(root);
 	}
 
@@ -149,8 +150,8 @@ mod tests {
 	#[test]
 	fn a_link_inside_to_a_pdf_outside_is_refused() {
 		let root = folders("link");
-		std::os::unix::fs::symlink(root.join("elsewhere/sheet.PDF"), root.join("cheat-sheets/linked.pdf")).unwrap();
-		assert!(check(&root, "cheat-sheets/linked.pdf").is_err());
+		std::os::unix::fs::symlink(root.join("elsewhere/sheet.PDF"), root.join("space/linked.pdf")).unwrap();
+		assert!(check(&root, "space/linked.pdf").is_err());
 		let _ = std::fs::remove_dir_all(root);
 	}
 

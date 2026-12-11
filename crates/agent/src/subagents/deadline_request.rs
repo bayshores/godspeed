@@ -7,7 +7,6 @@ use std::sync::Arc;
 use gs_engine::turn::abort::Abort;
 use gs_engine::turn::job_session::RunError;
 use gs_engine::turn::tool::Tool;
-use gs_json::Json;
 
 use super::job_agent::{JobAgent, Priority};
 use super::pi_run::{SubagentRunOptions, run_subagent};
@@ -32,7 +31,7 @@ pub struct DeadlineRequest {
 
 /// Runs the request to the end: its last text.
 pub async fn run_deadline_request(agent: &dyn JobAgent, request: DeadlineRequest) -> Result<String, RunError> {
-	let mut run = SubagentRunOptions::new(request.label, INSTRUCTIONS, Json::from(request.prompt), MAX_TURNS);
+	let mut run = SubagentRunOptions::new(request.label, INSTRUCTIONS, request.prompt, MAX_TURNS);
 	run.priority = Priority::Waited;
 	run.abort_signal = Some(request.abort);
 	Ok(run_subagent(agent, request.tools, run).await?.text)

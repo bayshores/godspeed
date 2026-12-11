@@ -320,9 +320,9 @@ test("the learner's own command starts Claude Code with the SDK's arguments afte
 });
 
 test("a job in a folder that holds a CLAUDE.md and an AGENTS.md starts Claude Code with no setting sources, and sends neither", { skip: process.platform === "win32" }, async () => {
-	// A cheat sheet works in a folder inside the godspeed folder, which has a CLAUDE.md of its own.
+	// A job reads no CLAUDE.md or AGENTS.md from the folders around it.
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gs-helper-job-"));
-	const folder = path.join(dir, "cheat-sheets", "sheet");
+	const folder = path.join(dir, "job");
 	fs.mkdirSync(folder, { recursive: true });
 	const RULE = "Folder rule: answer in French.";
 	for (const file of [path.join(dir, "CLAUDE.md"), path.join(folder, "CLAUDE.md"), path.join(folder, "AGENTS.md")]) fs.writeFileSync(file, RULE);
@@ -336,7 +336,7 @@ test("a job in a folder that holds a CLAUDE.md and an AGENTS.md starts Claude Co
 	const say = (message: Json) => input.write(`${JSON.stringify(message)}\n`);
 	try {
 		say(open("j1", { cwd: folder, persist: false, launcher: `"${process.execPath}" "${standIn}"` }));
-		say({ type: "send", session: "j1", content: [{ type: "text", text: "Make the sheet." }] });
+		say({ type: "send", session: "j1", content: [{ type: "text", text: "Make the notes." }] });
 		for (let tries = 0; !fs.existsSync(seenFile); tries++) {
 			assert.ok(tries < 200, "the stand-in Claude Code never started");
 			await new Promise((done) => setTimeout(done, 50));
@@ -345,7 +345,7 @@ test("a job in a folder that holds a CLAUDE.md and an AGENTS.md starts Claude Co
 		assert.ok(seen.args.includes("--setting-sources="), `no setting sources, so no CLAUDE.md is read: ${seen.args.join(" ")}`);
 		const settings = seen.args[seen.args.indexOf("--settings") + 1];
 		assert.deepEqual(JSON.parse(settings ?? "null"), { autoMemoryEnabled: false }, "the job's Claude Code keeps no memory folder");
-		assert.ok(seen.sent.includes("Make the sheet."), "the job's request was sent");
+		assert.ok(seen.sent.includes("Make the notes."), "the job's request was sent");
 		assert.ok(!JSON.stringify(seen).includes(RULE), "nothing of the folder's files is sent");
 	} finally {
 		say({ type: "close", session: "j1" });

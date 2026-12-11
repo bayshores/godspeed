@@ -139,6 +139,29 @@ pub(crate) fn write_agent_file(app: &Arc<App>, space_id: &str, name: &str, bytes
 	written.map_err(|failure| failure.error)
 }
 
+/// The list entry of a file copied into `files/<id>/<name>`, waiting for its first read. `kind`:
+/// the kind the agent gave, which stays; None for the learner's own file, which that read sorts.
+/// A file the teacher `written` needs no approval before its facts.
+pub(super) fn copied_entry(id: &str, name: &str, kind: Option<FileKind>, written: bool) -> Obj {
+	let mut file = Obj::new();
+	file.insert("id", id);
+	file.insert("origin", "copied");
+	file.insert("name", name);
+	file.insert("path", format!("{id}/{name}"));
+	file.insert("kind", kind.unwrap_or(FileKind::Study));
+	if kind.is_some() {
+		file.insert("kindChosen", true);
+	}
+	file.insert("contentFp", "");
+	file.insert("status", FileStatus::Pending);
+	file.insert("addedAt", time::iso_now());
+	if written {
+		file.insert("written", true);
+		file.insert("approvedForFacts", true);
+	}
+	file
+}
+
 /// `kind`: the kind the agent gave, which stays; None for the learner's own file, which its first
 /// read sorts.
 fn add_file(app: &Arc<App>, space_id: &str, name: &str, bytes: &[u8], kind: Option<FileKind>, written: bool) -> SpaceOutcome<Json> {
@@ -153,29 +176,12 @@ fn add_file(app: &Arc<App>, space_id: &str, name: &str, bytes: &[u8], kind: Opti
 	}
 	let clean = safe_name(name);
 	let id = new_file_id();
-	let rel = format!("{id}/{clean}");
 	let Ok(dir) = app.stores.spaces.files_dir(space_id) else { return no_space() };
-	let abs = dir.join(&rel);
+	let abs = dir.join(&id).join(&clean);
 	if let Err(err) = fsx::write_atomic(&abs, bytes, None) {
 		return Err(super::SpaceFailure::thrown(fsx::node_error_message(&err, "open", &abs)));
 	}
-	let mut file = Obj::new();
-	file.insert("id", id.as_str());
-	file.insert("origin", "copied");
-	file.insert("name", clean);
-	file.insert("path", rel);
-	file.insert("kind", kind.unwrap_or(FileKind::Study));
-	if kind.is_some() {
-		file.insert("kindChosen", true);
-	}
-	file.insert("contentFp", "");
-	file.insert("status", FileStatus::Pending);
-	file.insert("addedAt", time::iso_now());
-	if written {
-		file.insert("written", true);
-		file.insert("approvedForFacts", true);
-	}
-	let file = Json::Obj(file);
+	let file = Json::Obj(copied_entry(&id, &clean, kind, written));
 	let added = file.clone();
 	if mutate_files(
 		app,

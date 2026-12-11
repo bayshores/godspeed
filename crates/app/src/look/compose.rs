@@ -13,7 +13,6 @@ use crate::lesson_bar::LessonBar;
 use crate::magnifier::Camera;
 use crate::motion::moment::Moment;
 use crate::pages::activity::{ActivityPanelModel, ActivityRow, ActivityState, Doing, FollowSlipModel, TeacherPopoverModel};
-use crate::pages::cheat_sheet::CheatSheetPage;
 use crate::pages::deadline_detail::DeadlineDetailPage;
 use crate::pages::file_tree::FileTreeDrawerPage;
 use crate::pages::graph::GraphPage;
@@ -93,11 +92,8 @@ pub(crate) enum Head {
 	Lesson { space: Option<Space>, lesson: Entity<LessonPage>, plugins: Option<Entity<LessonBar>> },
 	/// A mock exam: its space, deadline link, mock number, and live countdown clock.
 	Mock { space: Option<Space>, mock: Entity<MockPage> },
-	/// A deadline detail page: its space, deadline title, Cheat sheet link (unless interview),
-	/// and Edit deadline word.
+	/// A deadline detail page: its space, deadline title and Edit deadline word.
 	Deadline(DeadlineHead),
-	/// Cheat Sheet Studio: `<deadline> › Cheat sheet` crumb with Show in Finder and Print when made.
-	CheatSheet { space: Option<Space>, deadline_id: SharedString, deadline_name: SharedString, can_export: bool, printing: bool, page: Entity<CheatSheetPage> },
 	/// Any other place (Settings, Knowledge Graph without a space, or a missing place).
 	Named,
 }
@@ -107,7 +103,7 @@ impl Head {
 	pub(crate) fn space(&self) -> Option<&Space> {
 		match self {
 			Head::Space { space, .. } => Some(space),
-			Head::Lesson { space, .. } | Head::Mock { space, .. } | Head::CheatSheet { space, .. } => space.as_ref(),
+			Head::Lesson { space, .. } | Head::Mock { space, .. } => space.as_ref(),
 			Head::Deadline(head) => head.space.as_ref(),
 			Head::Home | Head::Named => None,
 		}

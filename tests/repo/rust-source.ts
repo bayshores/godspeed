@@ -19,7 +19,6 @@ export const TOP_BAR_FILES = [
 	"crates/app/src/look/quiet/bar_find.rs",
 	"crates/app/src/look/quiet/lesson_head.rs",
 	"crates/app/src/look/quiet/menu_row.rs",
-	"crates/app/src/kit/cheat_sheet/head.rs",
 ] as const;
 
 /** Mixed files that also draw non-bar dialogs/cards: only these named functions draw in the top bar. */

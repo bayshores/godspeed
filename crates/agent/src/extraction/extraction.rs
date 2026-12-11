@@ -307,7 +307,7 @@ impl Extraction {
 		let never = "the extractor never submitted findings";
 		let mut opts = match door {
 			Door::Session(batch_ids) => {
-				let mut opts = SubmitAgentOptions::new("submit_findings", "Submit the session findings.", session_findings_schema(), extractor_instructions(), Json::from(prompt), never);
+				let mut opts = SubmitAgentOptions::new("submit_findings", "Submit the session findings.", session_findings_schema(), extractor_instructions(), prompt, never);
 				opts.validate = Some(Box::new(move |value| {
 					let problem = validate_session_anchors(value, &batch_ids, &existing).or_else(|| validate_findings_chains(value, &existing));
 					Box::pin(async move { problem })
@@ -315,7 +315,7 @@ impl Extraction {
 				opts
 			}
 			Door::Notes(may_be_space_info) => {
-				let mut opts = SubmitAgentOptions::new("submit_findings", "Submit the notes findings.", notes_findings_schema(may_be_space_info), notes_extractor_instructions(may_be_space_info), Json::from(prompt), never);
+				let mut opts = SubmitAgentOptions::new("submit_findings", "Submit the notes findings.", notes_findings_schema(may_be_space_info), notes_extractor_instructions(may_be_space_info), prompt, never);
 				opts.fill = Some(Box::new(fill_notes_findings));
 				opts.validate = Some(Box::new(move |value| {
 					let problem = validate_findings_chains(value, &existing);

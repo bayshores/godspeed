@@ -24,7 +24,6 @@ use super::rules::{self, Found};
 use super::{HEIGHT, check_frame_rules, frames_asked_at_rest, open, open_in, settle, tab_order, views};
 use crate::derive::learner_files::LearnerFile;
 use crate::derive::lesson::Verdict;
-use crate::derive::lesson_dock::DockPanelKind;
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::one_window::RIGHT_COL_W;
@@ -485,20 +484,20 @@ fn number_keys_pick_a_problems_choice_and_enter_sends_it() {
 fn the_plan_row_and_a_lessons_panel_are_there_when_a_lesson_opens_again() {
 	let mut lesson = Opened::at(WIDE);
 	lesson.press_on("head", "right-col");
-	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.toggle_dock(DockPanelKind::Sheet, cx)));
+	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.toggle_document(cx)));
 	lesson.cx.run_until_parked();
 	let mut view = lesson.cx.update(|cx| lesson.frame.read(cx).view_state().clone());
 	assert!(!view.right_open(SPACE), "the right-column visibility was not kept in view_state");
 	let dock = view.kept(&dock_key(CHAT_ID)).cloned().expect("the lesson's panel was not kept");
-	assert_eq!(dock["panel"].as_str(), Some("sheet"));
+	assert_eq!(dock["panel"].as_str(), Some("document"));
 	view.kept.insert(dock_key("chat_other"), dock);
 	let shown = lesson.cx.update(|cx| {
 		lesson.page.update(cx, |page, cx| {
 			page.open_chat("chat_other".into(), None, None, Vec::new(), &view, cx);
-			(!view.right_open(SPACE), page.panels.asked_dock)
+			(!view.right_open(SPACE), page.panels.document_asked)
 		})
 	});
-	assert_eq!(shown, (true, Some(DockPanelKind::Sheet)), "the kept right-column state and panel did not come back");
+	assert_eq!(shown, (true, true), "the kept right-column state and panel did not come back");
 }
 
 #[test]

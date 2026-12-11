@@ -12,7 +12,7 @@ use super::dismissal_park::log_parked_dismissal;
 use super::turn_liveness::{end_turn, is_turn_running};
 use super::turn_work::{answer_plan_approval, cancel_plan_approvals};
 use crate::App;
-use crate::jobs::asks::{AskedOn, answer_job_ask};
+use crate::jobs::asks::answer_job_ask;
 use crate::jobs::unregister_live_agent;
 
 /// A turn that began but never started, however `start_turn` ends (a panic included): nothing
@@ -92,7 +92,7 @@ pub fn answer_approval(app: &App, chat_id: &str, approval_id: &str, allow: bool,
 	}
 	let verdict = Verdict { allow, message: message.clone() };
 	running_turn(app, chat_id).is_some_and(|handle| handle.turn().answer_approval(approval_id, verdict))
-		|| answer_job_ask(app, &AskedOn::Lesson(chat_id.to_owned()), approval_id, allow, message)
+		|| answer_job_ask(app, chat_id, approval_id, allow, message)
 }
 
 #[cfg(test)]

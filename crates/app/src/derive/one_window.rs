@@ -1,6 +1,6 @@
 //! Pure view derivations shared by a space's page, its chats and Home: what the lesson tile goes on
-//! with, the right column's deadlines, the Made list (cheat sheets, mocks, Obsidian or Notes), and
-//! the files grouped and found.
+//! with, the right column's deadlines, the Made list (the teacher's files, mocks, Obsidian or
+//! Notes), and the files grouped and found.
 
 use std::collections::{HashMap, HashSet};
 
@@ -45,12 +45,12 @@ pub(crate) struct ContinueHero {
 /// What clicking a row in the right-column `Made` list opens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum MadeKind {
-	CheatSheet { deadline_id: SharedString },
+	File { space_id: SharedString, file_id: SharedString },
 	Mock { space_id: SharedString, mock_id: SharedString },
 	Note { space_id: SharedString, path: Option<SharedString>, obsidian: bool },
 }
 
-/// One row in the right-column `Made` list (cheat sheets, mocks, Obsidian/Notes).
+/// One row in the right-column `Made` list (the teacher's files, mocks, Obsidian/Notes).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct MadeItem {
 	pub(crate) id: SharedString,
@@ -185,8 +185,8 @@ pub(crate) fn space_continue_hero(
 	})
 }
 
-/// Builds unified `Made` entries (cheat sheets, mocks, Obsidian/Notes) for one Space or across all
-/// open spaces on Home.
+/// Builds unified `Made` entries (the teacher's files newest first, mocks, Obsidian/Notes) for one
+/// Space or across all open spaces on Home.
 pub(crate) fn made_rows(
 	spaces: &[SpaceRef],
 	progress_by_space: &HashMap<SharedString, &SpaceProgress>,
@@ -200,19 +200,14 @@ pub(crate) fn made_rows(
 			continue;
 		}
 		let Some(prog) = progress_by_space.get(&space.id) else { continue };
-		for sheet in &prog.made_sheets {
-			let meta: SharedString = if sheet.running {
-				"Making".into()
-			} else if sheet.pages == 1 {
-				"1 page".into()
-			} else {
-				format!("{} pages", sheet.pages).into()
-			};
+		let mut written: Vec<&SpaceFile> = prog.space_files.iter().filter(|f| f.written).collect();
+		written.sort_by(|a, b| b.added_at.cmp(&a.added_at));
+		for file in written {
 			items.push(MadeItem {
-				id: format!("sheet:{}:{}", space.id, sheet.deadline_id).into(),
-				title: sheet.title.clone(),
-				meta,
-				kind: MadeKind::CheatSheet { deadline_id: sheet.deadline_id.clone() },
+				id: format!("file:{}:{}", space.id, file.id).into(),
+				title: file.name.clone(),
+				meta: SharedString::default(),
+				kind: MadeKind::File { space_id: space.id.clone(), file_id: file.id.clone() },
 			});
 		}
 		for mock in &prog.made_mocks {
@@ -442,13 +437,14 @@ fn compact_deadline_date(dl: &Deadline, now_ms: i64) -> String {
 }
 
 /// Groups a space's files via `gs_core::spaces::file_groups` into collapsible groups + root
-/// ungrouped files, filtering live when `filter` is non-empty.
+/// ungrouped files, filtering live when `filter` is non-empty. The teacher's files are under Made
+/// instead.
 pub(crate) fn space_file_groups(files: &[SpaceFile], filter: &str, new_ids: &HashSet<&str>) -> LeftFilesView {
-	if files.is_empty() {
+	let needle = filter.trim().to_lowercase();
+	let raw: Vec<Json> = files.iter().filter(|f| !f.written).map(|f| f.raw.clone()).collect();
+	if raw.is_empty() {
 		return LeftFilesView::default();
 	}
-	let needle = filter.trim().to_lowercase();
-	let raw: Vec<Json> = files.iter().map(|f| f.raw.clone()).collect();
 	let grouped = file_groups(&raw);
 	let mut groups = Vec::new();
 	let mut root_files = Vec::new();
@@ -497,7 +493,7 @@ mod tests {
 
 	use super::*;
 	use crate::records::files::parse_space_file;
-	use crate::records::progress::{MadeMock, MadeSheet};
+	use crate::records::progress::MadeMock;
 	use crate::records::space_study::NotePage;
 
 	fn space_ref(id: &str, name: &str, color_index: usize) -> SpaceRef {
@@ -519,10 +515,17 @@ mod tests {
 	}
 
 	#[test]
-	fn made_rows_formats_sheets_mocks_and_obsidian_vs_notes() {
+	fn made_rows_list_the_teachers_files_newest_first_then_mocks_and_obsidian_vs_notes() {
 		let spaces = vec![space_ref("spc_1", "Probability", 2), space_ref("spc_2", "Spanish", 5)];
+		let file = |id: &str, name: &str, added: &str, written: bool| {
+			parse_space_file(&json!({ "id": id, "name": name, "kind": "info", "origin": "copied", "path": name, "addedAt": added, "written": written }))
+		};
 		let p1 = SpaceProgress {
-			made_sheets: vec![MadeSheet { deadline_id: "dl_mid".into(), title: "Midterm 2 cheat sheet".into(), pages: 2, running: false }],
+			space_files: vec![
+				file("f_old", "Midterm 2 cheat sheet.pdf", "2026-11-01T10:00:00.000Z", true),
+				file("f_syl", "Syllabus.pdf", "2026-11-02T10:00:00.000Z", false),
+				file("f_new", "Bayes summary.pdf", "2026-12-01T10:00:00.000Z", true),
+			],
 			made_mocks: vec![MadeMock { id: "m1".into(), deadline_id: Some("dl_mid".into()), n: 1, title: "Midterm 2 mock 1".into(), solved: 6, total: 8, state: MockState::Graded }],
 			notes: vec![NotePage { name: "Bayes' rule".into(), path: Some("Prob/Bayes.md".into()) }],
 			notes_is_obsidian: true,
@@ -538,11 +541,22 @@ mod tests {
 		map.insert(SharedString::from("spc_2"), &p2);
 
 		let all = made_rows(&spaces, &map, None);
-		assert_eq!(all.len(), 4);
-		assert_eq!((all[0].title.as_ref(), all[0].meta.as_ref()), ("Midterm 2 cheat sheet", "2 pages"));
-		assert_eq!((all[1].title.as_ref(), all[1].meta.as_ref()), ("Midterm 2 mock 1", "6 of 8 right"));
-		assert_eq!((all[2].title.as_ref(), all[2].meta.as_ref()), ("Bayes' rule notes", "Obsidian"));
-		assert_eq!((all[3].title.as_ref(), all[3].meta.as_ref()), ("Preterite verbs notes", "Notes"));
+		let rows: Vec<(&str, &str)> = all.iter().map(|item| (item.title.as_ref(), item.meta.as_ref())).collect();
+		assert_eq!(
+			rows,
+			[
+				("Bayes summary.pdf", ""),
+				("Midterm 2 cheat sheet.pdf", ""),
+				("Midterm 2 mock 1", "6 of 8 right"),
+				("Bayes' rule notes", "Obsidian"),
+				("Preterite verbs notes", "Notes")
+			]
+		);
+		assert_eq!(all[0].kind, MadeKind::File { space_id: "spc_1".into(), file_id: "f_new".into() });
+		// The teacher's files are listed under Made only, never again under Files.
+		let listed = space_file_groups(&p1.space_files, "", &HashSet::new());
+		let names: Vec<&str> = listed.groups.iter().flat_map(|g| &g.files).chain(&listed.root_files).map(|f| f.name.as_ref()).collect();
+		assert_eq!(names, ["Syllabus.pdf"]);
 	}
 
 	#[test]

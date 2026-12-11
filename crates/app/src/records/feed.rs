@@ -36,7 +36,6 @@ const CHANGES: &[EventKind] = &[
 	EventKind::FolderTreeChanged,
 	EventKind::ProposalsChanged,
 	EventKind::VaultNotesChanged,
-	EventKind::CheatSheetChanged,
 	EventKind::MocksChanged,
 	EventKind::AgentHealth,
 ];
@@ -421,7 +420,7 @@ impl Feed {
 			EventKind::FolderTreeChanged | EventKind::ProposalsChanged => {
 				self.read_sync(cx);
 			}
-			EventKind::VaultNotesChanged | EventKind::CheatSheetChanged | EventKind::MocksChanged => match space_id {
+			EventKind::VaultNotesChanged | EventKind::MocksChanged => match space_id {
 				Some(space) => self.read_space_progress(space, cx),
 				None => self.read_progress(cx),
 			},

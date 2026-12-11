@@ -15,7 +15,8 @@ use std::collections::{HashMap, HashSet};
 use gs_base::{locale, time};
 use gs_json::{Json, Obj, json};
 
-use super::progress::{days_between, topic_facts};
+use super::fact_progress::topic_facts;
+use super::progress::days_between;
 use super::deadline_plan::plan_days;
 use crate::spaces::file_series::date_in_name;
 use crate::spaces::today_note::local_day;

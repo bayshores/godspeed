@@ -153,7 +153,6 @@ impl Frame {
 				}
 			}
 			Place::Mock { .. } => self.mock.update(cx, MockPage::leave),
-			Place::CheatSheet(_) => self.cheat_sheet.update(cx, |sheet, _| sheet.leave_sheet()),
 			Place::Space { page: SpacePage::Graph, .. } | Place::Graph => self.graph.update(cx, |graph, _| graph.leave_graph()),
 			Place::Deadline(_) => self.deadline_detail.update(cx, |detail, _| detail.leave_detail()),
 			Place::Home | Place::Space { page: SpacePage::Progress, .. } => {
@@ -251,9 +250,6 @@ impl Frame {
 			}
 			Place::Deadline(id) => {
 				self.deadline_detail.update(cx, |detail, cx| detail.open_deadline(id, cx));
-			}
-			Place::CheatSheet(deadline_id) => {
-				self.cheat_sheet.update(cx, |sheet, cx| sheet.open_deadline(deadline_id.clone(), cx));
 			}
 			Place::Settings => {
 				self.settings.update(cx, crate::pages::settings::SettingsPage::open);

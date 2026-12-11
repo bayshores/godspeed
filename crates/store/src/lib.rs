@@ -11,7 +11,7 @@ pub mod jobs;
 pub mod graph;
 pub mod chats;
 pub mod spaces;
-pub mod cheat_sheets;
+pub mod old_sheets;
 pub mod mocks;
 pub mod reminders;
 pub mod vault_notes;
@@ -51,7 +51,6 @@ pub struct Stores {
 	pub graphs: Arc<graph::GraphStores>,
 	pub chats: Arc<chats::ChatStore>,
 	pub spaces: spaces::SpaceStore,
-	pub cheat_sheets: cheat_sheets::CheatSheetStore,
 	pub mocks: mocks::MockStore,
 	pub reminders: reminders::RemindersStore,
 	pub vault_notes: vault_notes::VaultNotesStore,
@@ -72,7 +71,6 @@ impl Stores {
 			graphs: Arc::new(graph::GraphStores::new(paths, locks)),
 			chats: Arc::new(chats::ChatStore::new(paths, events, locks)),
 			spaces: spaces::SpaceStore::new(paths, events, locks),
-			cheat_sheets: cheat_sheets::CheatSheetStore::new(paths, locks),
 			mocks: mocks::MockStore::new(paths, locks),
 			reminders: reminders::RemindersStore::new(paths),
 			vault_notes: vault_notes::VaultNotesStore::new(paths, locks),

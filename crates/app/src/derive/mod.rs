@@ -4,7 +4,6 @@
 pub(crate) mod activity;
 pub(crate) mod all_facts;
 pub(crate) mod bar_tabs;
-pub(crate) mod cheat_sheet;
 pub(crate) mod effort;
 pub(crate) mod follow;
 pub(crate) mod gap_card;
@@ -27,11 +26,9 @@ pub(crate) mod progress;
 pub(crate) mod search;
 pub(crate) mod settings_agent;
 pub(crate) mod settings_plugins;
-pub(crate) mod sheet_canvas;
 pub(crate) mod space_dialog;
 pub(crate) mod space_page;
 pub(crate) mod spaces;
-pub(crate) mod talk_floor;
 pub(crate) mod time_left;
 
 /// A point of a drawing or a view, in points.

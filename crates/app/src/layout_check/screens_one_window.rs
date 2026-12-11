@@ -24,7 +24,7 @@ use crate::records::Read;
 use crate::records::deadlines::Deadlines;
 use crate::records::feed::Snapshot;
 use crate::records::files::parse_space_file;
-use crate::records::progress::{MadeMock, MadeSheet, SpaceProgress, SpaceProgressExtras};
+use crate::records::progress::{MadeMock, SpaceProgress, SpaceProgressExtras};
 use crate::records::spaces::Space;
 use crate::sound::SoundSettings;
 
@@ -139,13 +139,23 @@ fn prob_progress_fixture(now: i64, due_reviews: usize) -> SpaceProgress {
 		parse_space_file(&file_json("f_a2", "Problem Set 4: Bayes and Trees.pdf", "assignment", false, now)),
 		parse_space_file(&file_json("f_n1", "Midterm 2 Study Notes.md", "notes", false, now)),
 		parse_space_file(&file_json("f_r1", "Syllabus Spring 2026.pdf", "other", false, now)),
+		// A file the teacher made: listed under Made, not under Files.
+		parse_space_file(&json!({
+			"id": "f_w1",
+			"name": "Midterm 2 cheat sheet.pdf",
+			"path": "Midterm 2 cheat sheet.pdf",
+			"kind": "info",
+			"origin": "copied",
+			"status": "ready",
+			"written": true,
+			"addedAt": iso(now - DAY_MS),
+		})),
 	];
 	SpaceProgress::from_payload(&prob_payload).with_record(
 		Some(&prob_record),
 		Some(&prob_notes),
 		SpaceProgressExtras {
 			due_reviews,
-			made_sheets: vec![MadeSheet { deadline_id: "dl_mid".into(), title: "Midterm 2 cheat sheet".into(), pages: 2, running: false }],
 			made_mocks: vec![MadeMock {
 				id: "mock_1".into(),
 				deadline_id: Some("dl_mid".into()),
@@ -322,6 +332,7 @@ pub(super) fn one_window_phase_1_screens_zoom_and_motion_pass_and_capture_shots(
 	check_space_menu_and_home_screens(now);
 	check_home_chat_list(now);
 	check_left_key_opens_the_sheet(now);
+	check_made_file_beside_a_chat(now);
 	check_empty_made_space_and_actions(now);
 	check_a_plain_chat_counts_as_work(now);
 }
@@ -538,10 +549,40 @@ fn check_left_key_opens_the_sheet(now: i64) {
 	assert!(open(&mut cx), "the bar's left key did not open the sheet");
 	assert!(shows(&mut cx, window, reg("chats-files:sheet")), "the sheet is not drawn");
 	headless::picture(&mut cx, window, "ow-09-sheet-open-1440");
+	// A file the teacher made is under Made only, and opens beside the page as a file does.
+	let made_file = ctl("progress", "made-file:spc_prob:f_w1");
+	assert!(shows(&mut cx, window, made_file.clone()), "the teacher's file is not under Made");
+	assert!(!shows(&mut cx, window, ctl("ow-files", "file-f_w1")), "the teacher's file is listed again under Files");
+	assert!(!shows(&mut cx, window, "txt:progress:made-meta-file:spc_prob:f_w1".into()), "a file under Made draws an empty count");
+	click_and_settle(&mut cx, window, made_file);
+	assert!(!open(&mut cx), "pressing a file under Made did not close the sheet");
+	let opened = cx.update(|cx| frame.read(cx).view_state().open_right_file(PROB).map(|file| file.file_id.clone()));
+	assert_eq!(opened.as_deref(), Some("f_w1"), "pressing a file under Made did not open it");
+	click_and_settle(&mut cx, window, ctl("ow-right", "file-close"));
+	click_and_settle(&mut cx, window, ctl("head", "file-tree"));
+	assert!(open(&mut cx), "the bar's left key did not open the sheet again");
 	click_and_settle(&mut cx, window, ctl("head", "file-tree"));
 	assert!(!open(&mut cx), "the bar's left key did not close the sheet");
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the closed sheet asked for frames at rest");
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), prob_place);
+}
+
+fn check_made_file_beside_a_chat(now: i64) {
+	// A file under Made beside a chat opens beside it as a Files row does, and the chat stays.
+	let chat_place = Place::SavedLesson("chat_bayes".into());
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| one_window_snapshot(now, 0, false, false), chat_place.clone());
+	settle(&mut cx, window);
+	let made_file = ctl("progress", "made-file:spc_prob:f_w1");
+	assert!(shows(&mut cx, window, made_file.clone()), "the teacher's file is not under Made beside the chat");
+	click_and_settle(&mut cx, window, made_file.clone());
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), chat_place, "pressing a file under Made left the chat");
+	let opened = cx.update(|cx| frame.read(cx).view_state().open_right_file(PROB).map(|file| (file.file_id.clone(), file.opened_from_chat)));
+	assert_eq!(opened, Some(("f_w1".into(), true)), "pressing a file under Made did not open it beside the chat");
+	assert!(shows(&mut cx, window, ctl("ow-right", "file-close")), "the file is not drawn beside the chat");
+	click_and_settle(&mut cx, window, ctl("ow-right", "file-close"));
+	assert!(cx.update(|cx| frame.read(cx).view_state().open_right_file(PROB).is_none()), "× did not close the file");
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), chat_place, "closing the file left the chat");
+	assert!(shows(&mut cx, window, made_file), "Made did not come back after the file closed");
 }
 
 /// The probability space with chats, files and the teacher's note, and no deadline or made thing.
@@ -550,7 +591,7 @@ fn empty_made_snapshot(now: i64) -> Snapshot {
 	snap.deadlines = Read::Ready(Deadlines::default());
 	if let Some(Read::Ready(p)) = snap.progress.get_mut(&SharedString::from(PROB)) {
 		p.deadlines.clear();
-		p.made_sheets.clear();
+		p.space_files.retain(|file| !file.written);
 		p.made_mocks.clear();
 		p.notes.clear();
 	}
@@ -648,10 +689,10 @@ fn check_empty_made_space_and_actions(now: i64) {
 	}
 
 	// Beside a chat of the space, Take a mock opens the mock format dialog and confirming starts a
-	// space mock; New cheat sheet opens the space's cheat sheet page.
+	// space mock.
 	let chat_place = Place::SavedLesson("chat_bayes".into());
 	{
-		let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| empty_made_snap(), chat_place.clone());
+		let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| empty_made_snap(), chat_place);
 		settle(&mut cx, window);
 		click_and_settle(&mut cx, window, ctl("progress", "take-mock"));
 		assert!(shows(&mut cx, window, reg("dialog:new-mock")), "Take a mock dialog did not open");
@@ -659,16 +700,6 @@ fn check_empty_made_space_and_actions(now: i64) {
 		assert!(
 			matches!(cx.update(|cx| frame.read(cx).place()), Place::Mock { ref space, .. } if space.as_ref() == PROB),
 			"Confirming Take a mock did not open a space mock"
-		);
-	}
-	{
-		let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| empty_made_snap(), chat_place);
-		settle(&mut cx, window);
-		click_and_settle(&mut cx, window, ctl("progress", "cheat-sheet"));
-		assert_eq!(
-			cx.update(|cx| frame.read(cx).place()),
-			Place::CheatSheet(gs_core::study::cheat_sheet::space_sheet_key(PROB).into()),
-			"New cheat sheet did not open the space's cheat sheet page"
 		);
 	}
 }

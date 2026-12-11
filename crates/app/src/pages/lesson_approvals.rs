@@ -19,8 +19,7 @@ pub(crate) struct ApprovalSteer {
 	_sub: Subscription,
 }
 
-/// Interactive UI state for waiting permission and Plan approval cards (shared by `LessonPage`
-/// and `CheatSheetPage`).
+/// Interactive UI state for a lesson's waiting permission and Plan approval cards.
 pub(crate) struct ApprovalUi {
 	/// Item ids unchecked by the learner per plan approval id (items default to checked).
 	unchecked: HashMap<SharedString, HashSet<SharedString>>,

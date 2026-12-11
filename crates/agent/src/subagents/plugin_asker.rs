@@ -1,5 +1,4 @@
-//! A plugin's request for model work as one short job on the single-submit seam, the way a cheat
-//! sheet message goes. The plugin's JSON Schema is the answer's shape; it is wrapped as one field
+//! A plugin's request for model work as one short job on the single-submit seam. The plugin's JSON Schema is the answer's shape; it is wrapped as one field
 //! because a tool's parameters must be an object.
 
 use gs_engine::turn::abort::Abort;
@@ -35,7 +34,7 @@ fn answer_schema(schema: &Json) -> Json {
 /// The agent's answer, matching the plugin's schema; fails when it never sends one.
 pub async fn ask_for_plugin(agent: &dyn JobAgent, input: PluginAsk) -> Result<Json, RunError> {
 	let prompt = format!("{} asks:\n\n{}", input.name, input.prompt);
-	let mut opts = SubmitAgentOptions::new("plugin_answer", "Send the plugin its answer.", answer_schema(&input.schema), PLUGIN_INSTRUCTIONS.to_owned(), Json::from(prompt), "the agent never answered");
+	let mut opts = SubmitAgentOptions::new("plugin_answer", "Send the plugin its answer.", answer_schema(&input.schema), PLUGIN_INSTRUCTIONS.to_owned(), prompt, "the agent never answered");
 	opts.run.label = ask_label(&input.name);
 	// The learner asked for it.
 	opts.run.priority = Priority::Waited;

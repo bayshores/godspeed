@@ -163,16 +163,12 @@ pub(super) fn inside_the_window(found: &[Found], window: Size<Pixels>) -> Vec<St
 }
 
 /// Regions drawn floating over the page on purpose: the bottom corner slot, on a deferred overlay
-/// layer, the magnifier's mini-map, the cheat sheet canvas's toolbar, pointing line and the box
-/// being pointed with, over its pages, the Chats and files sheet over a space's page, the open
-/// file's pane on a space's page, which `covers_hide_the_page` checks, and the Graph's panel at the
-/// picture's left.
+/// layer, the magnifier's mini-map, the Chats and files sheet over a space's page, the open file's
+/// pane on a space's page, which `covers_hide_the_page` checks, and the Graph's panel at the picture's
+/// left.
 const FLOATING: &[&str] = &[
 	"reg:corner-slot",
 	"reg:magnifier:mini-map",
-	"reg:cheat-sheet:tools-float",
-	"reg:cheat-sheet:pointing",
-	"reg:cheat-sheet:pointing-box",
 	"reg:chats-files:sheet",
 	COVERS[0],
 	"reg:graph:panel-float",
@@ -729,7 +725,7 @@ mod tests {
 		assert_eq!(no_text_cut_off(&wide_math_in("reg:lesson:card")).len(), 1, "math past its card fails");
 		assert!(no_text_cut_off(&wide_math_in("reg:sideways:math-1-0")).is_empty(), "a formula's own sideways scroll lets it through");
 		assert!(no_text_cut_off(&wide_math_in("reg:clip:lesson:answered-0")).is_empty(), "a deliberate clip lets it through");
-		assert_eq!(no_text_cut_off(&wide_math_in("reg:pan:cheat-sheet:plane")).len(), 1, "a pan surface is no exemption");
+		assert_eq!(no_text_cut_off(&wide_math_in("reg:pan:plan-popup-nodes")).len(), 1, "a pan surface is no exemption");
 	}
 
 	#[test]

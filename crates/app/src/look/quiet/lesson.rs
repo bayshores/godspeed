@@ -8,7 +8,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, Entity, Hsla, MouseButton, Pixels, TestSupportExt as _, Window, div, px};
 
 use crate::derive::lesson::is_warm_up;
-use crate::derive::lesson_dock::{DOCK_DEFAULT_W, DOCUMENT_DEFAULT_W, DockPanelKind, dock_max_width, dock_width};
+use crate::derive::lesson_dock::{DOCK_DEFAULT_W, DOCUMENT_DEFAULT_W, dock_max_width, dock_width};
 use crate::derive::lesson_layout::{TurnPlace, excerpt_lines, strip_open_cap, turn_place};
 use crate::kit::ctl;
 use crate::kit::field;
@@ -20,7 +20,6 @@ use crate::kit::lesson::plan::narrow_plan_bar;
 use crate::kit::lesson::problem::{ProblemPane, STRIP_FOOT, STRIP_GAP, STRIP_TOP, StripFold, open_problem_pane};
 use crate::kit::lesson::record::jump_to_end_row;
 use crate::kit::lesson::seen::LessonSeen;
-use crate::kit::lesson::sheet_panel::{SheetPanelView, sheet_panel};
 use crate::kit::lesson::wait::background_job_rows;
 use crate::kit::one_window::TWO_COL_AT;
 use crate::kit::sheet::sheet;
@@ -58,37 +57,20 @@ pub(crate) fn lesson(model: &LessonModel, room: Room, window: &mut Window, cx: &
 }
 
 /// The elevated middle chat sheet (`reg_fills("lesson:sheet", ...)`), ready to mount directly
-/// inside `three_column_shell`'s middle slot. Renders an active `Cheat sheet` dock (or an unspaced
-/// Home chat's `Document` dock) when opened.
+/// inside `three_column_shell`'s middle slot. Renders an unspaced Home chat's `Document` dock when
+/// opened; a space chat opens its documents in the right column instead.
 pub(crate) fn lesson_middle_sheet(model: &LessonModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	model.page.read(cx).in_wide_workspace.set(true);
-	let active_dock = model
-		.page
-		.read(cx)
-		.panels
-		.active_dock()
-		.filter(|kind| *kind == DockPanelKind::Sheet || model.space.is_none());
-	if let Some(kind) = active_dock {
-		let space_color = model.space.as_ref().map(|space| space.color_index);
-		let color = {
-			let tokens = &cx.look().tokens;
-			space_color.map_or(tokens.text.one, |i| tokens.spaces[i % tokens.spaces.len()].fill)
-		};
+	if model.space.is_none() && model.page.read(cx).panels.document_open() {
+		let color = cx.look().tokens.text.one;
 		let room_w = f32::from(room.size.width);
-		let dock = match kind {
-			DockPanelKind::Document => doc_panel(DocPanelView { frame: &model.frame, page: &model.page, accent: color, saved_width: model.dock_width, window_w: room_w }, window, cx),
-			DockPanelKind::Sheet => sheet_panel(SheetPanelView { frame: &model.frame, page: &model.page, saved_width: model.dock_width, window_w: room_w }, window, cx),
-		};
+		let dock = doc_panel(DocPanelView { frame: &model.frame, page: &model.page, accent: color, saved_width: model.dock_width, window_w: room_w }, window, cx);
 		if let Some(dock) = dock {
 			let host_id = reg_fills("lesson:dock-host", "holds the chat's docked panel inside the workspace");
 			if room.size.width < px(820.) {
 				return h_flex().id(host_id).size_full().justify_center().child(dock).test_support().into_any_element();
 			}
-			let max_w = dock_max_width(room_w);
-			let default_w = match kind {
-				DockPanelKind::Document => DOCUMENT_DEFAULT_W.min(max_w).max(DOCK_DEFAULT_W),
-				DockPanelKind::Sheet => DOCK_DEFAULT_W,
-			};
+			let default_w = DOCUMENT_DEFAULT_W.min(dock_max_width(room_w)).max(DOCK_DEFAULT_W);
 			let used = dock_width(model.dock_width.unwrap_or(default_w), room_w).min((room_w - 480. - 12.).max(260.)) + 12.;
 			let mut inner_size = room.size;
 			inner_size.width = (room.size.width - px(used)).max(px(480.));
@@ -141,28 +123,21 @@ fn lesson_sheet_element(model: &LessonModel, room: Room, show_narrow_plan: bool,
 
 fn lesson_room(model: &LessonModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	model.page.read(cx).in_wide_workspace.set(false);
-	let active_dock = model.page.read(cx).panels.active_dock();
+	let document_open = model.page.read(cx).panels.document_open();
 	let space_color = model.space.as_ref().map(|space| space.color_index);
 	let color = {
 		let tokens = &cx.look().tokens;
 		space_color.map_or(tokens.text.one, |i| tokens.spaces[i % tokens.spaces.len()].fill)
 	};
-	if let Some(kind) = active_dock {
+	if document_open {
 		let room_w = f32::from(room.size.width);
-		let dock = match kind {
-			DockPanelKind::Document => doc_panel(DocPanelView { frame: &model.frame, page: &model.page, accent: color, saved_width: model.dock_width, window_w: room_w }, window, cx),
-			DockPanelKind::Sheet => sheet_panel(SheetPanelView { frame: &model.frame, page: &model.page, saved_width: model.dock_width, window_w: room_w }, window, cx),
-		};
+		let dock = doc_panel(DocPanelView { frame: &model.frame, page: &model.page, accent: color, saved_width: model.dock_width, window_w: room_w }, window, cx);
 		if let Some(dock) = dock {
 			let outer_id = reg_fills(&format!("lesson:{}", room.width.name()), "holds the lesson beside its docked panel");
 			if room.size.width < px(820.) {
 				return h_flex().id(outer_id).size_full().justify_center().p(px(8.)).child(dock).test_support().into_any_element();
 			}
-			let max_w = dock_max_width(room_w);
-			let default_w = match kind {
-				DockPanelKind::Document => DOCUMENT_DEFAULT_W.min(max_w).max(DOCK_DEFAULT_W),
-				DockPanelKind::Sheet => DOCK_DEFAULT_W,
-			};
+			let default_w = DOCUMENT_DEFAULT_W.min(dock_max_width(room_w)).max(DOCK_DEFAULT_W);
 			let used = dock_width(model.dock_width.unwrap_or(default_w), room_w).min((room_w - 480. - 12.).max(260.)) + 12.;
 			let mut inner_size = room.size;
 			inner_size.width = (room.size.width - px(used)).max(px(480.));

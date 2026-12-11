@@ -40,7 +40,7 @@ pub fn update_space_deadline(app: &Arc<App>, space_id: &str, deadline_id: &str, 
 	app.stores.spaces.update_deadline(space_id, deadline_id, patch).map_err(deadline_failure)
 }
 
-/// Removes a deadline with its cheat sheet and its mocks; how many mocks went with it.
+/// Removes a deadline and its mocks; how many mocks went with it.
 pub fn remove_space_deadline(app: &App, space_id: &str, deadline_id: &str) -> SpaceOutcome<usize> {
 	if app.stores.spaces.get_space(space_id).is_none() {
 		return no_space();
@@ -50,7 +50,6 @@ pub fn remove_space_deadline(app: &App, space_id: &str, deadline_id: &str) -> Sp
 		Ok(false) => return fail(404, "deadline_not_found", format!("No deadline \"{deadline_id}\" in this space")),
 		Err(err) => return Err(SpaceFailure::thrown(err)),
 	}
-	app.stores.cheat_sheets.remove_cheat_sheet(space_id, deadline_id).map_err(SpaceFailure::thrown)?;
 	remove_deadline_mocks(app, space_id, deadline_id).map_err(SpaceFailure::thrown)
 }
 

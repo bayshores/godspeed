@@ -1,6 +1,6 @@
-//! The permission questions background jobs wait on. Each shows as the lessons' Allow / Deny card on
-//! the page that started its job (the lesson that asked, the cheat sheet) until the learner answers
-//! or the job ends. Jobs nobody watches get no `Approve`, so the agent's own requests are denied.
+//! The permission questions background jobs wait on. Each shows as the lessons' Allow / Deny card in
+//! the lesson that started its job until the learner answers or the job ends. Jobs nobody watches
+//! get no `Approve`, so the agent's own requests are denied.
 
 use std::sync::{Arc, Weak};
 
@@ -15,17 +15,10 @@ use tokio::sync::oneshot;
 use crate::App;
 use crate::turns::turn_work::{approval_view, lesson_work_changed};
 
-/// The page a job's question shows on.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub enum AskedOn {
-	Lesson(String),
-	/// A cheat sheet, by its deadline's id.
-	Sheet(String),
-}
-
 struct Waiting {
 	id: String,
-	on: AskedOn,
+	/// The lesson it shows in, by its chat's id.
+	chat_id: String,
 	card: Json,
 	reply: oneshot::Sender<Verdict>,
 }
@@ -36,21 +29,21 @@ pub(crate) struct JobAsks(Mutex<Vec<Waiting>>);
 
 const DENY: Verdict = Verdict { allow: false, message: None };
 
-/// A job's `approve`: its questions wait on `on` for the learner's answer.
-pub(crate) fn approve_on(app: &Arc<App>, on: AskedOn) -> Approve {
+/// A job's `approve`: its questions wait in the lesson `chat_id` for the learner's answer.
+pub(crate) fn approve_on(app: &Arc<App>, chat_id: String) -> Approve {
 	let app = Arc::downgrade(app);
 	Arc::new(move |ask: Ask| {
-		let (app, on) = (app.clone(), on.clone());
+		let (app, chat_id) = (app.clone(), chat_id.clone());
 		Box::pin(async move {
 			let Some(strong) = app.upgrade() else { return DENY };
 			let id = uuid_hex("approval", 12);
 			let (reply, answer) = oneshot::channel();
 			let card = approval_view(&strong, &id, &ask_json(&ask));
-			strong.jobs.asks.0.lock().push(Waiting { id: id.clone(), on: on.clone(), card, reply });
-			told(&strong, &on);
+			strong.jobs.asks.0.lock().push(Waiting { id: id.clone(), chat_id: chat_id.clone(), card, reply });
+			lesson_work_changed(&strong, &chat_id);
 			drop(strong);
 			// A job that ends first takes its question off the page.
-			let _gone = Gone { app, id, on };
+			let _gone = Gone { app, id, chat_id };
 			answer.await.unwrap_or(DENY)
 		})
 	})
@@ -59,42 +52,36 @@ pub(crate) fn approve_on(app: &Arc<App>, on: AskedOn) -> Approve {
 struct Gone {
 	app: Weak<App>,
 	id: String,
-	on: AskedOn,
+	chat_id: String,
 }
 
 impl Drop for Gone {
 	fn drop(&mut self) {
 		let Some(app) = self.app.upgrade() else { return };
-		if take(&app, &self.on, &self.id).is_some() {
-			told(&app, &self.on);
+		if take(&app, &self.chat_id, &self.id).is_some() {
+			lesson_work_changed(&app, &self.chat_id);
 		}
 	}
 }
 
-fn take(app: &App, on: &AskedOn, id: &str) -> Option<Waiting> {
+fn take(app: &App, chat_id: &str, id: &str) -> Option<Waiting> {
 	let mut asks = app.jobs.asks.0.lock();
-	let at = asks.iter().position(|w| w.id == id && w.on == *on)?;
+	let at = asks.iter().position(|w| w.id == id && w.chat_id == chat_id)?;
 	Some(asks.remove(at))
 }
 
-/// The learner's answer to a job's question on `on`; false when none waits there by that id.
-pub fn answer_job_ask(app: &App, on: &AskedOn, id: &str, allow: bool, message: Option<String>) -> bool {
-	let Some(waiting) = take(app, on, id) else { return false };
+/// The learner's answer to a job's question in the lesson `chat_id`; false when none waits there by
+/// that id.
+pub(crate) fn answer_job_ask(app: &App, chat_id: &str, id: &str, allow: bool, message: Option<String>) -> bool {
+	let Some(waiting) = take(app, chat_id, id) else { return false };
 	let _ = waiting.reply.send(Verdict { allow, message });
-	told(app, on);
+	lesson_work_changed(app, chat_id);
 	true
 }
 
-/// The cards of the questions waiting on `on`, oldest first.
-pub(crate) fn asks_on(app: &App, on: &AskedOn) -> Vec<Json> {
-	app.jobs.asks.0.lock().iter().filter(|w| w.on == *on).map(|w| w.card.clone()).collect()
-}
-
-fn told(app: &App, on: &AskedOn) {
-	match on {
-		AskedOn::Lesson(chat_id) => lesson_work_changed(app, chat_id),
-		AskedOn::Sheet(deadline_id) => crate::cheat_sheets::changed(app, deadline_id),
-	}
+/// The cards of the questions waiting in the lesson `chat_id`, oldest first.
+pub(crate) fn asks_on(app: &App, chat_id: &str) -> Vec<Json> {
+	app.jobs.asks.0.lock().iter().filter(|w| w.chat_id == chat_id).map(|w| w.card.clone()).collect()
 }
 
 #[cfg(test)]
@@ -112,34 +99,31 @@ mod tests {
 	}
 
 	#[tokio::test]
-	async fn a_sheet_s_question_shows_on_that_sheet_until_the_learner_answers() {
+	async fn a_question_shows_in_its_lesson_until_the_learner_answers() {
 		let root = scratch_dir("job-asks");
 		let app = test_app(&root);
-		let sheet = AskedOn::Sheet("dl_1".to_owned());
-		let asked = gs_base::tasks::spawn("test", approve_on(&app, sheet.clone())(bash("latexmk sheet.tex")));
-		while asks_on(&app, &sheet).is_empty() {
+		let asked = gs_base::tasks::spawn("test", approve_on(&app, "chat_1".to_owned())(bash("latexmk notes.tex")));
+		while asks_on(&app, "chat_1").is_empty() {
 			tokio::task::yield_now().await;
 		}
-		assert!(asks_on(&app, &AskedOn::Sheet("dl_2".to_owned())).is_empty(), "another sheet shows nothing");
-		assert!(asks_on(&app, &AskedOn::Lesson("dl_1".to_owned())).is_empty());
-		let id = asks_on(&app, &sheet)[0]["id"].str_or_empty().to_owned();
-		assert!(!answer_job_ask(&app, &AskedOn::Sheet("dl_2".to_owned()), &id, true, None), "answered only where it shows");
-		assert!(answer_job_ask(&app, &sheet, &id, true, None));
+		assert!(asks_on(&app, "chat_2").is_empty(), "another lesson shows nothing");
+		let id = asks_on(&app, "chat_1")[0]["id"].str_or_empty().to_owned();
+		assert!(!answer_job_ask(&app, "chat_2", &id, true, None), "answered only where it shows");
+		assert!(answer_job_ask(&app, "chat_1", &id, true, None));
 		assert_eq!(asked.await.unwrap(), Verdict { allow: true, message: None });
-		assert!(asks_on(&app, &sheet).is_empty());
+		assert!(asks_on(&app, "chat_1").is_empty());
 	}
 
 	#[tokio::test]
 	async fn a_job_that_ends_takes_its_question_off_the_page() {
 		let root = scratch_dir("job-asks-gone");
 		let app: Arc<App> = test_app(&root);
-		let lesson = AskedOn::Lesson("chat_1".to_owned());
-		let asked = gs_base::tasks::spawn("test", approve_on(&app, lesson.clone())(bash("curl example.com")));
-		while asks_on(&app, &lesson).is_empty() {
+		let asked = gs_base::tasks::spawn("test", approve_on(&app, "chat_1".to_owned())(bash("curl example.com")));
+		while asks_on(&app, "chat_1").is_empty() {
 			tokio::task::yield_now().await;
 		}
 		asked.abort();
 		let _ = asked.await;
-		assert!(asks_on(&app, &lesson).is_empty());
+		assert!(asks_on(&app, "chat_1").is_empty());
 	}
 }

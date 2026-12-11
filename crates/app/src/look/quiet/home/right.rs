@@ -255,7 +255,7 @@ fn made_card(model: &HomeModel, window: &mut Window, cx: &App) -> AnyElement {
 	let rows: Vec<AnyElement> = model
 		.made
 		.iter()
-		.map(|item| made_row(PAGE, item, &model.frame, window, cx))
+		.map(|item| made_row(PAGE, item, None, &model.frame, window, cx))
 		.collect();
 
 	sheet(cx)

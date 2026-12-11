@@ -19,7 +19,6 @@ pub enum EventKind {
 	RecordChanged,
 	AgentAction,
 	RulesChanged,
-	CheatSheetChanged,
 	MocksChanged,
 	DeadlineRequestChanged,
 	SpaceChecked,

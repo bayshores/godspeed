@@ -79,6 +79,9 @@ fn sanitize_general(raw: &Json) -> Json {
 	if let Some(reminders) = raw["deadlineReminders"].as_bool() {
 		out.insert("deadlineReminders", reminders);
 	}
+	if let Some(moved) = raw["sheetsMoved"].as_bool() {
+		out.insert("sheetsMoved", moved);
+	}
 	if let Some(countdown) = raw["menuBarCountdown"].as_bool() {
 		out.insert("menuBarCountdown", countdown);
 	}
@@ -260,6 +263,12 @@ mod tests {
 	fn deadline_reminders_keep_only_a_boolean() {
 		assert_eq!(clean(r#"{"general":{"deadlineReminders":false}}"#), r#"{"version":4,"general":{"deadlineReminders":false}}"#);
 		assert_eq!(clean(r#"{"general":{"deadlineReminders":"no"}}"#), r#"{"version":4,"general":{}}"#);
+	}
+
+	#[test]
+	fn whether_the_old_cheat_sheets_moved_keeps_only_a_boolean() {
+		assert_eq!(clean(r#"{"general":{"sheetsMoved":true}}"#), r#"{"version":4,"general":{"sheetsMoved":true}}"#);
+		assert_eq!(clean(r#"{"general":{"sheetsMoved":"yes"}}"#), r#"{"version":4,"general":{}}"#);
 	}
 
 	#[test]

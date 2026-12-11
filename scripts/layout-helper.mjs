@@ -261,7 +261,7 @@ function modelCall(session) {
 /** A job's turn: its answer, once. A follow-up turn, or a job no answer fits, ends with no reply. */
 async function playJob(session, texts) {
 	session.passage = await citedPassage(session);
-	const answer = session.answered ? null : jobAnswer({ tools: session.job.tools, text: texts.join("\n"), cwd: session.job.cwd }, session.passage);
+	const answer = session.answered ? null : jobAnswer({ tools: session.job.tools, text: texts.join("\n") }, session.passage);
 	if (!session.answered && !answer) log(`no job answer for ${JSON.stringify(texts.join("\n").slice(0, 80))}`);
 	session.answered = true;
 	if (answer?.holds) {
@@ -364,7 +364,7 @@ async function playTurn(session, texts) {
 function open(message) {
 	const { session: key, resume } = message;
 	const native = resume ?? randomUUID();
-	const job = message.persist === false ? { tools: (message.tools ?? []).map((tool) => tool.name), cwd: message.cwd } : null;
+	const job = message.persist === false ? { tools: (message.tools ?? []).map((tool) => tool.name) } : null;
 	const talk = (message.systemPrompt ?? "").includes(TALK_KEY);
 	const saved = stands[native];
 	const lesson = saved && saved.at !== undefined ? { ...saved } : null;

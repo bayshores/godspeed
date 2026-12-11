@@ -113,7 +113,7 @@ The window is a fixed size and a taller page scrolls inside it.
 1. Open Settings, then Plugins.
 2. Click Add. When the list has plugins you haven't added, a sheet shows them with Add beside each, and the last row, From a folder, has Choose. Otherwise Add opens the folder chooser itself. godspeed copies the folder. A red message says what is wrong, for example `manifest.json: id must be lowercase letters, digits and dashes, like meme-cards`.
 3. The new plugin is picked in the list; its sheet shows the switch, its settings, Show folder and Remove. A plugin that is off shows nowhere, its files are not served, and `ask_agent` is refused.
-4. Open it. A lesson plugin is a word in the top bar, left of the cheat sheet: click opens the page in a window of its own, click again closes. A space plugin is a tab after the space's own tabs, in a real space only; its Open key opens the window.
+4. Open it. A lesson plugin is a word in the top bar, left of Document and Find: click opens the page in a window of its own, click again closes. A space plugin is a tab after the space's own tabs, in a real space only; its Open key opens the window.
 5. After changing a file, click Add (then Choose if the sheet shows) and pick the same folder again. godspeed replaces the copy and keeps stored JSON and settings. Open the page again.
 
 A plugin added from the list shows Update beside Remove when the list moves its entry to another tag. Update installs that tag and keeps the switch, settings and stored JSON. Nothing updates by itself; a plugin added from a folder never shows Update.

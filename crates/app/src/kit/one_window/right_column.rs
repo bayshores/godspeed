@@ -2,8 +2,8 @@
 //! 1. Teacher question card (`glide_open`) when a gap exists.
 //! 2. Compact hug-content `Deadlines` card: featured next-due well + `30 px` `Study` key + later
 //!    deadline rows + `+ Add a deadline` plate.
-//! 3. Compact hug-content `Made` card: cheat sheets, mocks, Obsidian/Notes, plus creation plates
-//!    (`Take a mock`, `New cheat sheet`).
+//! 3. Compact hug-content `Made` card: the teacher's files, mocks, Obsidian/Notes, plus the
+//!    `Take a mock` plate.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
@@ -14,6 +14,7 @@ use gs_core::spaces::space_gaps::Gap;
 use crate::derive::one_window::{FeaturedDeadline, LaterDeadline, MadeItem, MadeKind};
 use crate::frame::{Frame, go_to};
 use crate::kit::glass;
+use crate::kit::one_window::files_column::KeyCallback;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::marks::square;
 use crate::kit::meters::status_color;
@@ -36,7 +37,7 @@ pub(crate) struct RightGapData {
 	pub(crate) error: Option<SharedString>,
 }
 
-/// One action plate rendered at the foot of `Made` on a Space (`Take a mock`, `New cheat sheet`).
+/// One action plate rendered at the foot of `Made` on a Space (`Take a mock`).
 pub(crate) struct MadeFooterAction {
 	pub(crate) thing: &'static str,
 	pub(crate) icon: IconName,
@@ -55,7 +56,9 @@ pub(crate) struct RightColumnSpec<'a> {
 	/// Pre-built `+ Add a deadline` tonal plate key (space-direct or multi-space menu).
 	pub(crate) add_deadline_btn: Option<AnyElement>,
 	pub(crate) made: &'a [MadeItem],
-	/// Creation plates placed at the foot of `Made` (`Take a mock`, `New cheat sheet`).
+	/// Opens a file under `Made` as the space's Files rows do.
+	pub(crate) open_file: KeyCallback,
+	/// Creation plates placed at the foot of `Made` (`Take a mock`).
 	pub(crate) made_actions: Vec<MadeFooterAction>,
 	pub(crate) frame: &'a Entity<Frame>,
 	/// True in narrow stacked layouts (`< 960 px`), keeping featured deadline row compact.
@@ -115,7 +118,7 @@ pub(crate) fn right_deadlines_body(spec: RightColumnSpec<'_>, window: &mut Windo
 	});
 
 	let made_card = has_made_card
-		.then(|| made_section(spec.page, (spec.made, spec.made_actions), spec.frame, window, cx));
+		.then(|| made_section(spec.page, (spec.made, spec.made_actions), &spec.open_file, spec.frame, window, cx));
 
 	v_flex()
 		.w_full()
@@ -327,13 +330,14 @@ fn later_deadline_row(
 fn made_section(
 	page: &'static str,
 	(items, actions): (&[MadeItem], Vec<MadeFooterAction>),
+	open_file: &KeyCallback,
 	frame: &Entity<Frame>,
 	window: &mut Window,
 	cx: &App,
 ) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let has_items = !items.is_empty();
-	let item_rows: Vec<AnyElement> = items.iter().map(|item| made_row(page, item, frame, window, cx)).collect();
+	let item_rows: Vec<AnyElement> = items.iter().map(|item| made_row(page, item, Some(open_file), frame, window, cx)).collect();
 	let action_plates: Vec<AnyElement> = actions.into_iter().map(|action| made_footer_plate(page, action, cx)).collect();
 	let items_group = has_items.then(|| v_flex().w_full().gap(px(2.)).children(item_rows));
 	let actions_group = (!action_plates.is_empty()).then(|| {
@@ -372,16 +376,19 @@ fn made_footer_plate(page: &'static str, action: MadeFooterAction, cx: &App) -> 
 		.into_any_element()
 }
 
+/// One row under `Made`. A file opens with `open_file`, as the Files rows of its space open one;
+/// None on Home, which lists several spaces' files, opens it on its space's page.
 pub(crate) fn made_row(
 	page: &'static str,
 	item: &MadeItem,
+	open_file: Option<&KeyCallback>,
 	frame: &Entity<Frame>,
 	window: &mut Window,
 	cx: &App,
 ) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let icon_name = match &item.kind {
-		MadeKind::CheatSheet { .. } => IconName::FileText,
+		MadeKind::File { .. } => IconName::FileText,
 		MadeKind::Mock { .. } => IconName::CalendarClock,
 		MadeKind::Note { .. } => IconName::Pencil,
 	};
@@ -403,11 +410,24 @@ pub(crate) fn made_row(
 				.child(div().pt(px(5.)).flex_none().child(Icon::new(icon_name).size(px(14.)).text_color(tokens.text.three)))
 				.child(div().flex_1().min_w_0().child(Words::new(item.title.clone(), Role::Ui, tokens.text.one).named(page, &format!("made-{}", item.id)).wraps())),
 		)
-		.child(div().flex_none().h(tokens.type_.ui.line).flex().items_center().child(Words::new(item.meta.clone(), Role::Count, tokens.text.two).named(page, &format!("made-meta-{}", item.id))));
+		// A file has no count; nothing is drawn for it.
+		.when(!item.meta.is_empty(), |key| {
+			key.child(div().flex_none().h(tokens.type_.ui.line).flex().items_center().child(Words::new(item.meta.clone(), Role::Count, tokens.text.two).named(page, &format!("made-meta-{}", item.id))))
+		});
 
 	match &item.kind {
-		MadeKind::CheatSheet { deadline_id, .. } => {
-			key = key.on_click(go_to(frame, Place::CheatSheet(deadline_id.clone()), window));
+		MadeKind::File { space_id, file_id } => {
+			let fid = file_id.clone();
+			key = match open_file {
+				Some(open) => {
+					let open = open.clone();
+					key.on_click(move |_, window, cx| open(fid.clone(), window, cx))
+				}
+				None => {
+					let (f, sp) = (frame.clone(), space_id.clone());
+					key.on_click(move |_, _, cx| f.update(cx, |frame, cx| frame.open_space_file(sp.clone(), fid.clone(), cx)))
+				}
+			};
 		}
 		MadeKind::Mock { space_id, mock_id } => {
 			key = key.on_click(go_to(frame, Place::Mock { space: space_id.clone(), mock: mock_id.clone() }, window));

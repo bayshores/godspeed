@@ -135,7 +135,7 @@ impl SpaceStore {
 		self.adopted.call_once(|| adopt_old_folder(&self.old_root, &self.root));
 	}
 
-	fn root(&self) -> &Path {
+	pub(crate) fn root(&self) -> &Path {
 		self.adopt_old_folder();
 		&self.root
 	}
@@ -157,7 +157,7 @@ impl SpaceStore {
 	}
 
 	/// Which record file currently exists on disk (`space.json`, else legacy `class.json`).
-	fn existing_record_file(&self, id: &str) -> Option<PathBuf> {
+	pub(crate) fn existing_record_file(&self, id: &str) -> Option<PathBuf> {
 		let file = self.record_file(id).ok()?;
 		if file.is_file() {
 			return Some(file);
@@ -405,6 +405,17 @@ impl SpaceStore {
 		let work = work_after_files(record.get("lastWork"), &before, &files, &time::iso_now());
 		let obj = record.as_obj_mut().ok_or_else(|| format!("Space not found: {id}"))?;
 		obj.set_or_remove("lastWork", work);
+		// A file moved from an older godspeed's cheat sheet is remembered in the same write, so
+		// removing the file never lets the mover bring the sheet back.
+		let mut moved = obj.get("movedSheets").map(|keys| keys.items().to_vec()).unwrap_or_default();
+		for key in files.iter().filter_map(|file| file["fromSheet"].as_str()) {
+			if !moved.iter().any(|known| known.as_str() == Some(key)) {
+				moved.push(Json::from(key));
+			}
+		}
+		if !moved.is_empty() {
+			obj.insert("movedSheets", Json::Arr(moved));
+		}
 		obj.insert("files", Json::Arr(files));
 		if !removed.is_empty() {
 			let mut all = obj.get("removedFiles").and_then(Json::as_arr).cloned().unwrap_or_default();
@@ -795,6 +806,17 @@ mod tests {
 		assert_eq!(store.get_space(&id).unwrap()["files"], saved["files"]);
 		assert_eq!(store.get_space(&id).unwrap()["removedFiles"].as_arr().unwrap().len(), 1);
 		assert_eq!(store.files_dir(&id).unwrap().file_name().unwrap(), "files");
+	}
+
+	#[test]
+	fn a_file_moved_from_a_sheet_stays_remembered_when_it_goes() {
+		let (store, _, _) = store();
+		let id = store.create_space(&json!({ "name": "A" })).unwrap()["id"].as_str().unwrap().to_owned();
+		let moved = json!({ "id": "f1", "origin": "copied", "name": "Midterm cheat sheet.pdf", "path": "f1/Midterm cheat sheet.pdf", "kind": "info", "contentFp": "", "status": "pending", "addedAt": "t", "fromSheet": format!("{id}/ddl_mid") });
+		store.save_files(&id, vec![moved.clone()], &[]).unwrap();
+		store.save_files(&id, vec![moved], &[]).unwrap();
+		store.save_files(&id, vec![], &[]).unwrap();
+		assert_eq!(store.get_space(&id).unwrap()["movedSheets"], json!([format!("{id}/ddl_mid")]), "once, and kept after the file goes");
 	}
 
 	#[test]

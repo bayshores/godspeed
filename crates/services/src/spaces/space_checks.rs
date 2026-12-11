@@ -329,16 +329,16 @@ fn keep_run(app: &App, space_id: &str, mut copies: Copies, agent: &str, said: Op
 	app.events.emit(EventKind::SpaceChecked, json!({ "run": id, "spaceId": space_id, "agent": agent, "lines": lines, "said": said }));
 }
 
-/// The deadline has a mock or a cheat sheet, which removing it would delete.
+/// The deadline has a mock, which removing it would delete.
 fn has_work(app: &App, space_id: &str, deadline_id: &str) -> Result<bool, String> {
 	let mocks = app.stores.mocks.list_mocks(space_id)?;
-	Ok(mocks.iter().any(|m| m["deadlineId"].as_str() == Some(deadline_id)) || app.stores.cheat_sheets.read_cheat_sheet(space_id, deadline_id)?.is_some())
+	Ok(mocks.iter().any(|m| m["deadlineId"].as_str() == Some(deadline_id)))
 }
 
 /// Undoes a check's changes that are still as it left them: a deadline it added is removed, any
 /// other goes back to its copy from before. `{ undone, changedSince, inUse }`: how many went
 /// back, the names of deadlines (or keys of fields) changed since, and the names of added
-/// deadlines kept for their mock or cheat sheet. A run is undone once, and the activity log
+/// deadlines kept for their mock. A run is undone once, and the activity log
 /// lists it as the learner's.
 pub fn undo_check(app: &Arc<App>, space_id: &str, run_id: &str) -> Outcome<Json> {
 	let run = {

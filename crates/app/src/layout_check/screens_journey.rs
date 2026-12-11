@@ -303,7 +303,7 @@ fn homework_pdf_problem_renders_visible_image_when_document_panel_narrows_to_str
 	cx.update(|cx| {
 		let lesson = frame.read(cx).lesson().clone();
 		lesson.update(cx, |page, cx| {
-			page.set_fixture_panels(docs, pages, Vec::new(), None, stats, cx);
+			page.set_fixture_panels(docs, pages, stats, cx);
 			page.set_fixture_waits(Waits::Nothing(None), cx);
 			page.set_fixture_open_problem(Some(problem), cx);
 		});

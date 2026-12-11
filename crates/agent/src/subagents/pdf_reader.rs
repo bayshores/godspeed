@@ -256,7 +256,7 @@ pub(crate) async fn run_pdf_reader_agent(path: &str, question: &str, pdf: &Pdf, 
 	let asked = if question.is_empty() { "(no question — give a structural overview)" } else { question };
 	let prompt = [&format!("PDF path: {shown}"), &format!("Question (what the teacher needs from this document): {asked}"), "", "Read the document per your doctrine, then produce your final brief in the required format."].join("\n");
 	let instructions = if keeping { format!("{INSTRUCTIONS}{KEEP_INSTRUCTIONS}") } else { INSTRUCTIONS.to_owned() };
-	let mut run = SubagentRunOptions::new(format!("PDF reading: {name}"), &instructions, Json::from(prompt), MAX_ITERATIONS);
+	let mut run = SubagentRunOptions::new(format!("PDF reading: {name}"), &instructions, prompt, MAX_ITERATIONS);
 	run.abort_signal = opts.abort_signal.clone();
 	run.priority = Priority::Waited;
 	run.approve = opts.approve.clone();

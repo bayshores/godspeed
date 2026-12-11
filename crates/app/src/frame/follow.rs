@@ -117,7 +117,7 @@ impl Frame {
 			cx.notify();
 			return;
 		}
-		// Focused pages (lessons, mocks, cheat sheets, Ask) hold automatic edits as "Go to";
+		// Focused pages (lessons, mocks, Ask) hold automatic edits as "Go to";
 		// open dialogs on normal pages queue + pause ("Paused while this is open") and catch up on close.
 		if move_waits(&here_path, draft, false, false) {
 			if !same_place(&action.page, action.space_id.as_deref(), &here_path, here_space.as_deref()) {

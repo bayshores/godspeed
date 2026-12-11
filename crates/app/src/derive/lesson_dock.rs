@@ -1,19 +1,12 @@
-//! Pure models for the lesson's docked panels, Document viewer, citation jumps and Lesson stats.
+//! Pure models for the lesson's docked Document panel, citation jumps and Lesson stats.
 
 use std::collections::HashMap;
 
 use gpui_kit::SharedString;
 
-/// The panels a lesson can dock beside its page, one at a time.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DockPanelKind {
-	Sheet,
-	Document,
-}
-
 /// Minimum width of a docked panel beside a lesson.
 pub(crate) const DOCK_MIN_W: f32 = 320.0;
-/// Default width of the Cheat sheet dock before dragging.
+/// Width the Document dock goes back to on a double-click, and the least its first width is.
 pub(crate) const DOCK_DEFAULT_W: f32 = 340.0;
 /// Default width of the Document dock so letter pages read near printed size.
 pub(crate) const DOCUMENT_DEFAULT_W: f32 = 520.0;
@@ -28,15 +21,6 @@ const READ_LINE: f32 = 0.4;
 const MARGIN: f32 = 16.0;
 /// Roughly 375 words per printed page so lesson sizes read in pages rather than raw tokens.
 const TOKENS_PER_PAGE: f64 = 500.0;
-
-/// The panel currently open: `asked` while the lesson has that panel's content, else `None`.
-pub(crate) fn open_panel(asked: Option<DockPanelKind>, has_sheet: bool, has_doc: bool) -> Option<DockPanelKind> {
-	match asked {
-		Some(DockPanelKind::Sheet) if has_sheet => Some(DockPanelKind::Sheet),
-		Some(DockPanelKind::Document) if has_doc => Some(DockPanelKind::Document),
-		_ => None,
-	}
-}
 
 /// Maximum width the docked panel may reach inside a window of `window_w` pt.
 pub(crate) fn dock_max_width(window_w: f32) -> f32 {
@@ -222,13 +206,7 @@ mod tests {
 	}
 
 	#[test]
-	fn open_panel_and_dock_width_match_lesson_dock_model() {
-		assert_eq!(open_panel(Some(DockPanelKind::Document), true, false), None);
-		assert_eq!(open_panel(Some(DockPanelKind::Document), false, true), Some(DockPanelKind::Document));
-		assert_eq!(open_panel(Some(DockPanelKind::Sheet), false, true), None);
-		assert_eq!(open_panel(Some(DockPanelKind::Sheet), true, false), Some(DockPanelKind::Sheet));
-		assert_eq!(open_panel(None, true, true), None);
-
+	fn dock_width_keeps_the_lesson_its_room() {
 		assert_eq!(dock_width(400.0, 1500.0), 400.0);
 		assert_eq!(dock_width(600.0, 1500.0), 500.0);
 		assert_eq!(dock_width(200.0, 1500.0), DOCK_MIN_W);

@@ -17,7 +17,7 @@ use super::screens_chat_first_shots::{SLIDE_FILE, bounds_of, has_ancestor, open_
 use super::screens_one_window::{OS, PROB, one_window_snapshot, shows};
 use super::{click_and_settle, open_in, settle};
 use crate::derive::lesson::Verdict;
-use crate::derive::lesson_dock::{DockPanelKind, LessonDocument};
+use crate::derive::lesson_dock::LessonDocument;
 use crate::derive::search::LessonSummary;
 use crate::headless;
 use crate::kit::{ctl, reg};
@@ -95,9 +95,9 @@ fn activity_narrowed_window_routes_citations_and_document_to_dock() {
 	settle(&mut cx, window);
 	let (dock, page) = cx.update(|cx| {
 		let p = lesson.read(cx);
-		(p.panels.active_dock(), p.panels.doc_page)
+		(p.panels.document_open(), p.panels.doc_page)
 	});
-	assert_eq!(dock, Some(DockPanelKind::Document), "Activity-narrowed citation must open Document dock");
+	assert!(dock, "Activity-narrowed citation must open Document dock");
 	assert_eq!(page, 2, "Activity-narrowed citation must jump to page 2");
 }
 
@@ -126,7 +126,7 @@ fn unspaced_home_chat_with_pdfs_opens_document_dock_not_broken_right_file() {
 
 	cx.update(|cx| lesson.update(cx, |p, cx| p.open_source("Reading notes.pdf, p. 2", cx)));
 	settle(&mut cx, window);
-	assert_eq!(cx.update(|cx| lesson.read(cx).panels.active_dock()), Some(DockPanelKind::Document), "Home chat citation must open Document dock");
+	assert!(cx.update(|cx| lesson.read(cx).panels.document_open()), "Home chat citation must open Document dock");
 	assert_eq!(cx.update(|cx| lesson.read(cx).panels.doc_page), 2);
 	assert!(!shows(&mut cx, window, reg("ow-file:view")), "Home chat must never open a broken right File tab");
 }

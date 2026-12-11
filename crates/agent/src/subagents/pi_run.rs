@@ -2,12 +2,11 @@
 //! notes, the extractor and topic grouper (through `run_submit_agent`) and the compaction
 //! summarizer run on it: one job, its tools and its prompt, as a one-off session on the job agent.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use gs_engine::turn::abort::Abort;
 use gs_engine::turn::job_session::{Approve, Finished, FollowUp, OneOff, OnToolStart, RunError};
-use gs_engine::turn::messages::{agent_model_id, parts_of};
+use gs_engine::turn::messages::agent_model_id;
 use gs_engine::turn::record::usage_json;
 use gs_engine::turn::tool::Tool;
 use gs_engine::turn::tool_host::ToolHost;
@@ -22,8 +21,6 @@ pub(crate) type OnUsage = Arc<dyn Fn(&Json, &str) + Send + Sync>;
 
 /// Claude Code built-in tools allowed on the web researcher (keeps `WebSearch` plus MCP tools).
 pub(crate) const RESEARCH_BUILTIN_TOOLS: &[&str] = &["WebSearch"];
-/// Claude Code built-in tools allowed on the cheat-sheet writer (compiles LaTeX and inspects PDFs).
-pub(crate) const CHEAT_SHEET_BUILTIN_TOOLS: &[&str] = &["Bash", "Read", "Write", "Edit"];
 
 pub(crate) fn builtin_list(tools: &[&str]) -> Vec<String> {
 	tools.iter().map(|t| (*t).to_owned()).collect()
@@ -33,8 +30,7 @@ pub struct SubagentRunOptions {
 	/// Names the job in the log ("Research: Bayes' rule").
 	pub label: String,
 	pub system_prompt: String,
-	/// Text, or content parts with pictures (a cheat sheet prompt's files).
-	pub prompt: Json,
+	pub prompt: String,
 	/// Model calls allowed (a safety net).
 	pub max_calls: usize,
 	/// Ends the run, also while it waits for the pool.
@@ -42,8 +38,6 @@ pub struct SubagentRunOptions {
 	pub on_usage: Option<OnUsage>,
 	pub on_tool_start: Option<OnToolStart>,
 	pub priority: Priority,
-	/// The folder the agent works in; None is a folder of the job's own.
-	pub cwd: Option<PathBuf>,
 	/// The learner's answer to the agent's permission questions; None refuses them.
 	pub approve: Option<Approve>,
 	pub follow_up: Option<FollowUp>,
@@ -52,7 +46,7 @@ pub struct SubagentRunOptions {
 }
 
 impl SubagentRunOptions {
-	pub fn new(label: String, system_prompt: &str, prompt: Json, max_calls: usize) -> SubagentRunOptions {
+	pub fn new(label: String, system_prompt: &str, prompt: String, max_calls: usize) -> SubagentRunOptions {
 		SubagentRunOptions {
 			label,
 			system_prompt: system_prompt.to_owned(),
@@ -62,7 +56,6 @@ impl SubagentRunOptions {
 			on_usage: None,
 			on_tool_start: None,
 			priority: Priority::Own,
-			cwd: None,
 			approve: None,
 			follow_up: None,
 			builtin_tools: Vec::new(),
@@ -94,19 +87,10 @@ pub struct JobAgentOptions {
 	pub approve: Option<Approve>,
 }
 
-/// A prompt as the agent takes it: text, or content parts.
-fn prompt_parts(prompt: &Json) -> Vec<Part> {
-	match prompt {
-		Json::Str(text) => vec![Part::Text(text.clone())],
-		parts => parts_of(parts.items()),
-	}
-}
-
 /// Runs `tools` under `opts` on `agent` to the end: the agent's last text.
 pub async fn run_subagent(agent: &dyn JobAgent, tools: Vec<Arc<dyn Tool>>, opts: SubagentRunOptions) -> Result<Finished, RunError> {
 	let host = ToolHost::new(tools, Default::default());
-	let mut job = OneOff::new(opts.system_prompt, prompt_parts(&opts.prompt), host, opts.max_calls, opts.abort_signal.unwrap_or_default());
-	job.cwd = opts.cwd;
+	let mut job = OneOff::new(opts.system_prompt, vec![Part::Text(opts.prompt)], host, opts.max_calls, opts.abort_signal.unwrap_or_default());
 	job.on_tool_start = opts.on_tool_start;
 	job.approve = opts.approve;
 	job.follow_up = opts.follow_up;
@@ -132,7 +116,7 @@ mod tests {
 	async fn the_last_text_is_the_result_and_usage_carries_the_agent_s_model() {
 		let (agent, fake) = stand_in(vec![vec![FakeStep::Usage(Usage { input: 50, cached: 20, written: 0, output: 4 }), FakeStep::Text("first answer".into())]]);
 		let usages = Arc::new(Mutex::new(Vec::new()));
-		let mut opts = SubagentRunOptions::new("Task".to_owned(), "You help.", json!([{ "type": "text", "text": "Question?" }, { "type": "image", "data": "AAAA", "mimeType": "image/png" }]), 3);
+		let mut opts = SubagentRunOptions::new("Task".to_owned(), "You help.", "Question?".to_owned(), 3);
 		opts.on_usage = Some(Arc::new({
 			let usages = usages.clone();
 			move |usage: &Json, model: &str| usages.lock().push((usage["input"].clone(), usage["cacheRead"].clone(), model.to_owned()))
@@ -141,7 +125,7 @@ mod tests {
 		assert_eq!(result, Finished { text: "first answer".to_owned(), capped: false });
 		assert_eq!(*usages.lock(), [(json!(30), json!(20), "agent:outside-agent".to_owned())]);
 		let send = fake.sent().into_iter().find(|m| m["type"].as_str() == Some("send")).unwrap();
-		assert_eq!(send["content"][1]["source"]["data"].as_str(), Some("AAAA"), "a prompt's pictures go to the agent");
+		assert_eq!((send["content"].items().len(), send["content"][0]["text"].as_str()), (1, Some("Question?")), "the prompt goes to the agent as one text part");
 	}
 
 	#[tokio::test]
@@ -149,7 +133,7 @@ mod tests {
 		let (agent, _) = stand_in(Vec::new());
 		let abort = Abort::new();
 		abort.abort();
-		let mut opts = SubagentRunOptions::new("Task".to_owned(), "", Json::from("go"), 3);
+		let mut opts = SubagentRunOptions::new("Task".to_owned(), "", "go".to_owned(), 3);
 		opts.abort_signal = Some(abort);
 		assert_eq!(run_subagent(agent.as_ref(), Vec::new(), opts).await, Err(RunError::Aborted));
 	}

@@ -29,6 +29,7 @@ const GONE: { words: RegExp; say: string }[] = [
 	{ words: /\b(?:start_lesson|ask_deadline_date|talk_setup|talk_opening|talk_prompt|talk_call|TurnCause::Talk|SKIP_LINE|DATE_ASKED|agent_writes_plan|create_talk_chat|list_talk_chats|Place::Study)\b/i, say: "unified chat_setup, create_chat, plan_running_now or Place::SavedLesson (the separate Talk pipeline, start_lesson and ask_deadline_date are deleted)" },
 	{ words: /\b(?:start_lesson_from_box|BoxAction::Submit|MiddleInline::File|inline_file_contents|InlineFileSpec|one_window(?:::|\/)inline_file|inline_file\.rs)\b/, say: "unified composer ask, check-card submit_answer, or right-column File tab (start_lesson_from_box, BoxAction::Submit, MiddleInline::File and inline_file.rs are deleted)" },
 	{ words: /\b(?:Keep readable|Words contrast|Brightness strip|is_hex_color|DIALOG_SWATCH_SIDE)\b/, say: "the color part's Hue and Strength strips (the app holds a color's brightness; the practice window's switches and measurements are gone)" },
+	{ words: /\b(?:Place::CheatSheet|CheatSheet(?:Page|Model|Changed|Store|sState)|MadeKind::CheatSheet|MiddleInline::CheatSheet|Head::CheatSheet|ParsedSheet|MadeSheet|made_sheets|cheat_sheet_writer|sheet_reply|cheat_sheets_dir|space_sheet_key|sheet_canvas|talk_floor|AskedOn)\b|cheat-sheet-changed|\bstudy::cheat_sheet\b|\b06\.7-cheat-sheets\b|\bCheat Sheet Studio\b|\b(?:New|Make a) cheat sheet\b/, say: "a file the teacher made, listed under Made (the cheat sheet page, its writer and its records are deleted; an old sheet is now a file in its space)" },
 ];
 
 /** The lines of `text` that name a removed thing, each as "<line number>: say <what>". */
@@ -100,10 +101,20 @@ describe("a removed thing", () => {
 			"Build InlineFileSpec for Space landing.",
 			"Import crate::kit::one_window::inline_file.",
 			"See crates/app/src/kit/one_window/inline_file.rs.",
-			"Use BoxAction::Send, MiddleInline::CheatSheet, open_right_file, and right_file.rs.",
+			"Use BoxAction::Send, open_right_file, and right_file.rs.",
 			"Turn on Keep readable and watch the Words contrast line.",
 			"Drag the Brightness strip.",
 			"Check it with is_hex_color.",
+			"Open Place::CheatSheet(id) from the deadline page.",
+			"Midterm 2 cheat sheet.pdf opens like any file.",
+			"Listen for cheat-sheet-changed.",
+			"Open MiddleInline::CheatSheet beside the chat.",
+			"Match Head::CheatSheet in the page's head.",
+			"Read the reply into a ParsedSheet.",
+			"Import gs_core::study::cheat_sheet::sheet_prompt.",
+			"See docs/architecture/06.7-cheat-sheets.md.",
+			"Press Make a cheat sheet on the deadline page.",
+			"The originals are still in the cheat-sheets folder of your godspeed folder.",
 		];
 		assert.deepEqual(goneIn(lines.join("\n")), [
 			`1: say ${GONE[0]!.say}`,
@@ -156,6 +167,14 @@ describe("a removed thing", () => {
 			`55: say ${GONE[11]!.say}`,
 			`56: say ${GONE[11]!.say}`,
 			`57: say ${GONE[11]!.say}`,
+			`58: say ${GONE[12]!.say}`,
+			`60: say ${GONE[12]!.say}`,
+			`61: say ${GONE[12]!.say}`,
+			`62: say ${GONE[12]!.say}`,
+			`63: say ${GONE[12]!.say}`,
+			`64: say ${GONE[12]!.say}`,
+			`65: say ${GONE[12]!.say}`,
+			`66: say ${GONE[12]!.say}`,
 		]);
 	});
 });

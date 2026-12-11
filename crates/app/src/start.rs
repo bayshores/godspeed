@@ -174,6 +174,17 @@ pub(crate) fn finish(mode: Mode, paths: Paths, installed: bool) -> Started {
 	if upgraded > 0 {
 		eprintln!("[start] {upgraded} spaces saved as preps were upgraded");
 	}
+	// On a blocking thread, so the window never waits for the copies. A space's page open meanwhile
+	// shows its moved files when its file list's save sends the spaces' change.
+	let mover = app.clone();
+	let moving = tasks::spawn_blocking("old cheat sheets", move || gs_services::spaces::move_old_sheets(&mover));
+	tasks::detach("old cheat sheets", async move {
+		match moving.await {
+			Ok(moved) if moved > 0 => eprintln!("[start] {moved} old cheat sheets became files in their spaces"),
+			Ok(_) => {}
+			Err(err) => eprintln!("[start] the move of old cheat sheets stopped: {err}"),
+		}
+	});
 	// Only for the learner's window, so a self-test or measure run never sets an agent working.
 	if mode == Mode::Shown {
 		let jobs = catch_up(&app);

@@ -1,5 +1,6 @@
 //! Warm-paper Document Preview Sheet inside the right column `File` tab (`368 px` wide):
-//! truncated filename + `28x28` close key, `< cur / total >` pager + `Enlarge` + `Show in Finder`,
+//! truncated filename + `28x28` close key, `< cur / total >` pager + `Enlarge` + `Print` (a PDF) +
+//! `Show in Finder`,
 //! multi-page warm-paper PDF cards with `110 ms` citation hover-tether header illumination, plus
 //! Markdown, text/code, image, and binary fallbacks.
 
@@ -48,6 +49,7 @@ pub(crate) struct RightFileData<'a> {
 	pub(crate) on_close: OnPress,
 	pub(crate) on_page: OnPageChange,
 	pub(crate) on_enlarge: Option<OnPress>,
+	pub(crate) on_print: OnPress,
 	pub(crate) on_reveal: OnPress,
 }
 
@@ -58,6 +60,7 @@ struct FileSnapshot {
 	pdf_pages: Vec<(usize, Arc<[u8]>)>,
 	pdf_error: Option<SharedString>,
 	action_error: Option<SharedString>,
+	printing: bool,
 }
 
 /// Renders the warm-paper right-column `File` sheet (`reg("ow-file:view")`).
@@ -81,7 +84,7 @@ pub(crate) fn right_file_view(
 		Some(Read::Ready(FilePreviewData::Pdf { .. } | FilePreviewData::Image { .. }))
 	);
 
-	let header = document_head(file, pdf_info, can_enlarge, cx);
+	let header = document_head(file, pdf_info, (can_enlarge, snap.printing), cx);
 	let err_banner = snap.action_error.clone().map(|msg| {
 		div()
 			.w_full()
@@ -152,10 +155,11 @@ fn read_snapshot(files_page: &Entity<FilesPage>, file_id: &SharedString, cx: &Ap
 		pdf_pages,
 		pdf_error: if matches_target { state.preview_pdf_error.clone() } else { None },
 		action_error: state.error.clone(),
+		printing: state.printing,
 	}
 }
 
-fn document_head(file: &RightFileData<'_>, pdf_info: Option<(usize, usize)>, can_enlarge: bool, cx: &App) -> AnyElement {
+fn document_head(file: &RightFileData<'_>, pdf_info: Option<(usize, usize)>, (can_enlarge, printing): (bool, bool), cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 
 	let on_close = file.on_close.clone();
@@ -215,6 +219,17 @@ fn document_head(file: &RightFileData<'_>, pdf_info: Option<(usize, usize)>, can
 			.on_click(move |_, window, cx| on_enlarge(window, cx))
 	});
 
+	// Shown for a PDF only.
+	let print_btn = pdf_info.map(|_| {
+		let on_print = file.on_print.clone();
+		Key::new(ctl(PAGE, "print"), KeyKind::Tile)
+			.small()
+			.px(px(8.))
+			.disabled(printing)
+			.child(Words::new("Print", Role::Key, tokens.text.one).named(PAGE, "print"))
+			.on_click(move |_, window, cx| on_print(window, cx))
+	});
+
 	let on_reveal = file.on_reveal.clone();
 	let browser = file_browser_name();
 	let reveal_btn = keys::plain(PAGE, "reveal", format!("Show in {browser}"), cx).on_click(move |_, window, cx| on_reveal(window, cx));
@@ -226,7 +241,7 @@ fn document_head(file: &RightFileData<'_>, pdf_info: Option<(usize, usize)>, can
 		.justify_between()
 		.gap(px(6.))
 		.children(pager)
-		.child(h_flex().flex_none().flex_wrap().items_center().gap(px(6.)).children(enlarge_btn).child(reveal_btn));
+		.child(h_flex().flex_none().flex_wrap().items_center().gap(px(6.)).children(enlarge_btn).children(print_btn).child(reveal_btn));
 
 	v_flex()
 		.id(reg("ow-file:header"))

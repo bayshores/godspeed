@@ -105,7 +105,7 @@ pub(crate) fn approval_card(page: &Entity<LessonPage>, item: &ApprovalItem, at: 
 	approval_card_with("lesson", item, at, state, actions, window, cx)
 }
 
-/// Shared Quiet approval card renderer used by Lesson and Cheat Sheet Studio.
+/// The Quiet approval card of a lesson.
 pub(crate) fn approval_card_with(
 	page_name: &'static str,
 	item: &ApprovalItem,

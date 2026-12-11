@@ -60,7 +60,6 @@ use crate::motion::travel::PlaceSlot;
 use crate::pages::{Place, SpacePage};
 use crate::pages::activity::{ActivityPanelModel, ActivityRow, ActivityState};
 use crate::pages::ask::{AskPage, new_chat_space};
-use crate::pages::cheat_sheet::CheatSheetPage;
 use crate::pages::deadline_detail::DeadlineDetailPage;
 use crate::pages::deadline_dialog_state::DeadlineDialogState;
 use crate::pages::file_tree::FileTreeDrawerPage;
@@ -176,7 +175,6 @@ pub(crate) struct Frame {
 	file_tree: Entity<FileTreeDrawerPage>,
 	mock: Entity<MockPage>,
 	deadline_detail: Entity<DeadlineDetailPage>,
-	cheat_sheet: Entity<CheatSheetPage>,
 	graph: Entity<GraphPage>,
 	settings: Entity<SettingsPage>,
 	/// The lesson's plugins and demo, from the services; none in a fixed frame.
@@ -294,7 +292,6 @@ impl Frame {
 		let file_tree = cx.new(|cx| FileTreeDrawerPage::new(this.clone(), app.clone(), window, cx));
 		let mock = cx.new(|cx| MockPage::new(this.clone(), app.clone(), window, cx));
 		let deadline_detail = cx.new(|cx| DeadlineDetailPage::new(this.clone(), app.clone(), cx));
-		let cheat_sheet = cx.new(|cx| CheatSheetPage::new(app.clone(), window, cx));
 		let graph = cx.new(|cx| GraphPage::new(this.clone(), app.clone(), window, cx));
 		let settings = cx.new(|cx| SettingsPage::new(this, app.clone(), window, cx));
 		let _bar_subs = bar.as_ref().map_or_else(Vec::new, |bar| Self::watch_bar(bar, cx));
@@ -351,7 +348,6 @@ impl Frame {
 			file_tree,
 			mock,
 			deadline_detail,
-			cheat_sheet,
 			graph,
 			settings,
 			bar,
@@ -545,11 +541,6 @@ impl Frame {
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn activity(&self) -> ActivityState {
 		self.activity
-	}
-
-	#[cfg(all(test, target_os = "macos"))]
-	pub(crate) fn cheat_sheet(&self) -> &Entity<CheatSheetPage> {
-		&self.cheat_sheet
 	}
 
 	pub(crate) fn graph(&self) -> &Entity<GraphPage> {

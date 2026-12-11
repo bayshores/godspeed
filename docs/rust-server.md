@@ -64,6 +64,7 @@ Use `gs_base::re::Re::new(pattern, flags)` with the pattern as the screens' JS w
 - A data file the app rewrites is read with `fsx::read_json_or_set_aside`: one that is not valid JSON is kept as `<name>.corrupt-<ms>`, so the next save cannot replace it. `fsx::read_json` is only for a file the app does not rewrite (a plugin's `manifest.json`) or a read that must not rename (`list_mocks_unlocked`). Other unreadable records go aside with `fsx::set_aside_corrupt`.
 - Error texts the learner or the agent sees come from `fsx::node_error_message`, which spells libuv's messages as Node did (`ENOENT: no such file or directory, open '<path>'`).
 - A file the app made and no longer needs (a failed write's temp file, a cache entry, a finished run's folder) goes with `fsx::remove_leftover`, which logs a failure with the caller's place. Any other delete returns its error or logs it.
+- A one-time copy of learner data before a step that changes it (the Talk backup, the older apps' `data-backup-<version>`, the backup before the move of old cheat sheets into files) is made with `backup::write_backup`, which fills `<name>.partial` and renames it only when whole, and removes the `.partial` folder at once when a copy fails; `backup::has_backup` finds a whole one from any version.
 - Resolve real paths and folder containment through `fsx::real_path`, `fsx::try_real_path`, `fsx::real_path_async`, and `fsx::is_path_inside_folder` (which drop Windows' `\\?\` long-path prefix), never raw `canonicalize`.
 - Directory and file order must not depend on the file system. Sort explicitly.
 
@@ -96,7 +97,7 @@ Where output must equal the original TypeScript's (formatting, ranking, merging,
 ## What every module can use
 
 - `gs_json`: `Json`, `Obj`, `json!`, `parse`, `stringify`, `stringify_pretty`, `js_number`, `quote`, `lone`.
-- `gs_base`: `base64`, `child_env`, `clock`, `config` (`Paths`, `GraphFiles`, `resolve`, `VERSION`), `data_lock`, `events` (`Events`, `EventKind`), `fsx`, `hash`, `ids`, `locale`, `locks`, `num`, `posix`, `re`, `regexp`, `tasks`, `text`, `time`.
+- `gs_base`: `backup`, `base64`, `child_env`, `clock`, `config` (`Paths`, `GraphFiles`, `resolve`, `VERSION`), `data_lock`, `events` (`Events`, `EventKind`), `fsx`, `hash`, `ids`, `locale`, `locks`, `num`, `posix`, `re`, `regexp`, `tasks`, `text`, `time`.
 - `gs_core`: `contracts::{chat, space, graph}` (ids, versions, guards, space icons, deadline sort, scope parsing) and the pure logic above them.
 - `gs_store`: `Stores::new` with every store's constructor.
 - `gs_services`: `App::new(paths, shell)`.
@@ -107,7 +108,7 @@ The screens' calls, the agent's tools and background jobs run in parallel, so ev
 
 | Key | Covers |
 |---|---|
-| `LockKey::Space(id)` | a space record, its files and cheat sheets |
+| `LockKey::Space(id)` | a space record and its files |
 | `LockKey::Chat(id)` | a lesson record and its folder |
 | `LockKey::Graph(scope)` | one graph family; `None` is "No space" |
 | `LockKey::AppFile(name)` | one file under data/, like `"settings.json"` or `"agent-notes.json"`; `"plugins/<id>"` is one plugin's folder |

@@ -7,7 +7,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use gs_base::config::{Paths, VERSION};
-use gs_base::{fsx, text};
+use gs_base::{backup, fsx, text};
 use gs_core::contracts::chat::TALK_CHAT_ID;
 use gs_core::messages::talk_export::{TalkExport, talk_export};
 use gs_core::records::settings::DEFAULT_TEACHER_NAME;
@@ -37,33 +37,20 @@ pub fn back_up_talk(paths: &Paths) {
 
 fn back_up(data: &Path, chats: &Path, version: &str) -> io::Result<()> {
 	let record = chats.join(format!("{TALK_CHAT_ID}.json"));
-	if !record.is_file() || backed_up(data)? {
+	if !record.is_file() || backup::has_backup(data, BACKUP_PREFIX)? {
 		return Ok(());
 	}
-	let partial = data.join(format!("{BACKUP_PREFIX}{version}.partial"));
-	if partial.symlink_metadata().is_ok() {
-		std::fs::remove_dir_all(&partial)?;
-	}
-	std::fs::create_dir(&partial)?;
-	fsx::copy_synced(&record, &partial.join(format!("{TALK_CHAT_ID}.json")))?;
-	let folder = chats.join(TALK_CHAT_ID);
-	if let Ok(meta) = folder.symlink_metadata() {
-		if !meta.is_dir() {
-			return Err(io::Error::other(format!("{} is not a folder", folder.display())));
+	backup::write_backup(&data.join(format!("{BACKUP_PREFIX}{version}")), |partial| {
+		fsx::copy_synced(&record, &partial.join(format!("{TALK_CHAT_ID}.json")))?;
+		let folder = chats.join(TALK_CHAT_ID);
+		if let Ok(meta) = folder.symlink_metadata() {
+			if !meta.is_dir() {
+				return Err(io::Error::other(format!("{} is not a folder", folder.display())));
+			}
+			fsx::copy_dir(&folder, &partial.join(TALK_CHAT_ID))?;
 		}
-		fsx::copy_dir(&folder, &partial.join(TALK_CHAT_ID))?;
-	}
-	std::fs::rename(&partial, data.join(format!("{BACKUP_PREFIX}{version}")))
-}
-
-fn backed_up(data: &Path) -> io::Result<bool> {
-	for entry in std::fs::read_dir(data)? {
-		let name = entry?.file_name().to_string_lossy().into_owned();
-		if name.starts_with(BACKUP_PREFIX) && !name.ends_with(".partial") {
-			return Ok(true);
-		}
-	}
-	Ok(false)
+		Ok(())
+	})
 }
 
 /// Writes the export into `folder` under the first of its names that is free or already holds

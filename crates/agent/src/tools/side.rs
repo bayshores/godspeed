@@ -33,7 +33,7 @@ pub struct LessonSide {
 	pub save_rule: Option<SaveRule>,
 	/// The deadline changes a learner may ask for mid-lesson.
 	pub deadlines: Option<LessonDeadlines>,
-	/// "Open my cheat sheet", asked mid-lesson.
+	/// "Open Midterm 2", asked mid-lesson.
 	pub open_page: Option<OpenPage>,
 	/// "Note this", and the notes a lesson writes; only in a lesson started with a vault picked.
 	pub write_vault_note: Option<WriteVaultNote>,

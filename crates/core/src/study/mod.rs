@@ -1,4 +1,4 @@
-//! Progress, study sessions, homework, deadline plans and cheat sheets.
+//! Progress, study sessions, homework and deadline plans.
 
 pub mod progress;
 #[expect(clippy::module_inception, reason = "the file that holds the folder's main job carries the folder's name")]
@@ -6,7 +6,6 @@ pub mod study;
 pub mod continue_study;
 pub mod homework;
 pub mod deadline_plan;
-pub mod cheat_sheet;
 pub mod topic_end;
 pub mod review;
 pub mod topic_parts;
@@ -19,9 +18,6 @@ mod derive_progress;
 mod fact_progress;
 mod memory;
 mod path_progress;
-mod sheet_cards;
-mod sheet_parse;
-mod sheet_request;
 mod topic_links;
 mod work_on_next;
 

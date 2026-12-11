@@ -297,7 +297,7 @@ pub(crate) fn update_deadline_now(app: &Arc<gs_services::App>, space_id: &str, d
 	Ok(parse_space_deadline(&updated))
 }
 
-/// Removes a deadline (and its cheat sheet and mocks).
+/// Removes a deadline and its mocks.
 pub(crate) fn remove_deadline_now(app: &Arc<gs_services::App>, space_id: &str, deadline_id: &str) -> Result<usize, DeadlineWriteError> {
 	remove_space_deadline(app, space_id, deadline_id).map_err(write_error)
 }

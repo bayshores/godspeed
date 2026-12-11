@@ -40,13 +40,13 @@ pub(crate) struct SubmitAgentOptions {
 	pub never_submitted: String,
 	/// Tools to look things up before submitting.
 	pub lookups: Vec<Arc<dyn Tool>>,
-	/// The run's prompt, label, priority, folder and the rest; its `max_calls` default (4) only
+	/// The run's prompt, label, priority and the rest; its `max_calls` default (4) only
 	/// leaves room for retries.
 	pub run: SubagentRunOptions,
 }
 
 impl SubmitAgentOptions {
-	pub fn new(tool_name: &str, tool_description: &str, parameters: Json, system_prompt: String, prompt: Json, never_submitted: &str) -> SubmitAgentOptions {
+	pub fn new(tool_name: &str, tool_description: &str, parameters: Json, system_prompt: String, prompt: String, never_submitted: &str) -> SubmitAgentOptions {
 		SubmitAgentOptions {
 			tool_name: tool_name.to_owned(),
 			tool_description: tool_description.to_owned(),
@@ -164,7 +164,7 @@ mod tests {
 			"Send the answer.",
 			json!({ "type": "object", "required": ["answer"], "properties": { "answer": { "type": "string" } } }),
 			"Answer the prompt.".to_owned(),
-			Json::from("Go."),
+			"Go.".to_owned(),
 			"never answered",
 		);
 		opts.run.max_calls = max_calls;

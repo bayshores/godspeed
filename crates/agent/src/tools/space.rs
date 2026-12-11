@@ -88,11 +88,6 @@ fn set_space_note_tool(set_note: SetNote) -> FnTool {
 	})
 }
 
-/// search_space_files and read_passage, for the cheat sheet writer.
-pub fn search_tools(search: SpaceSearch) -> Vec<Arc<dyn gs_engine::turn::tool::Tool>> {
-	search_fn_tools(Arc::new(search)).into_iter().map(FnTool::into_arc).collect()
-}
-
 fn search_fn_tools(search: Arc<SpaceSearch>) -> Vec<FnTool> {
 	let search_files = search.clone();
 	let search_input = object(

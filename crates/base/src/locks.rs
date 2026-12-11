@@ -16,7 +16,7 @@ use parking_lot::{Mutex, RawMutex, RawThreadId, ReentrantMutex};
 /// What a lock covers.
 #[derive(Clone, Copy, Debug)]
 pub enum LockKey<'a> {
-	/// A space record, its files and cheat sheets.
+	/// A space record and its files.
 	Space(&'a str),
 	/// A lesson record and its folder.
 	Chat(&'a str),

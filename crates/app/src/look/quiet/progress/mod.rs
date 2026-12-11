@@ -11,18 +11,15 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, FocusHandle, KeyDownEvent, SharedString, TestSupportExt as _, Window, div, px, size};
-use gs_core::study::cheat_sheet::space_sheet_key;
 
 use self::mock_dialog::draw_new_mock_dialog;
-use crate::derive::one_window::MadeKind;
-use crate::derive::sheet_canvas::Rect;
-use crate::derive::space_page::{Large, file_pane, fits_beside};
+use crate::derive::space_page::{Large, Rect, file_pane, fits_beside};
 use crate::kit::ask::quick_check::quick_check_card;
 use crate::kit::chats_files_sheet::{ChatsFilesSheet, chats_files_sheet, two_columns};
 use crate::kit::dialog::Open;
 use crate::kit::{corner_room, glass, keys};
 use crate::kit::one_window::chats_rail::{chat_filter_well, clear_chat_filter, open_chat, toggle_all_chats};
-use crate::kit::one_window::files_column::{SpaceLeftColumnSpec, below_chats, sheet_lists, space_left_column};
+use crate::kit::one_window::files_column::{KeyCallback, SpaceLeftColumnSpec, below_chats, sheet_lists, space_left_column};
 use crate::kit::one_window::middle_sheet::{one_window_composer, run_continue_target};
 use crate::kit::one_window::right_column::{MadeFooterAction, RightColumnSpec, made_row, right_deadlines_body};
 use crate::kit::one_window::RIGHT_COL_W;
@@ -237,7 +234,7 @@ fn sheet_of(model: &ProgressModel, shown: &Shown, open: &Open, room: Room, windo
 	let (chats, files) = sheet_lists(&spec, window, cx);
 	let tokens = &cx.look().tokens;
 	let made = (!shown.made.is_empty()).then(|| {
-		let rows: Vec<AnyElement> = shown.made.iter().map(|item| made_row(PAGE, item, &model.frame, window, cx)).collect();
+		let rows: Vec<AnyElement> = shown.made.iter().map(|item| made_row(PAGE, item, Some(&spec.on_open_file), &model.frame, window, cx)).collect();
 		v_flex()
 			.id(reg(&format!("{PAGE}:made")))
 			.w_full()
@@ -314,7 +311,7 @@ fn left_spec<'a>(
 	let on_toggle_all_chats = toggle_all_chats(&model.page, |p| &mut p.earlier);
 
 	let add_frame = model.frame.clone();
-	let add_space = sp_id.clone();
+	let add_space = sp_id;
 	let on_add_files = Rc::new(move |_: &mut Window, cx: &mut App| {
 		add_frame.update(cx, |f, cx| f.add_files_to_space(add_space.clone(), cx));
 	});
@@ -324,16 +321,7 @@ fn left_spec<'a>(
 		page_group.update(cx, |p, cx| p.toggle_file_group(key, cx));
 	});
 
-	let file_page = model.page.clone();
-	let file_space = sp_id;
-	let from_chat = active_chat_id.is_some();
-	// A file pressed in the sheet closes it and opens in the pane beside the page.
-	let on_open_file = Rc::new(move |file_id: SharedString, window: &mut Window, cx: &mut App| {
-		file_page.update(cx, |p, cx| {
-			p.close_sheet(window, cx);
-			p.open_right_file(file_space.clone(), file_id, 1, from_chat, cx);
-		});
-	});
+	let on_open_file = file_opener(model, active_chat_id.is_some());
 
 	let selected_file_id = model.open_right_file.as_ref().map(|f| f.file_id.as_ref());
 
@@ -364,8 +352,20 @@ fn left_spec<'a>(
 	}
 }
 
-/// Reusable Space right `Deadlines + Made` hug-content body for plugging into `right_workspace_column`
-/// on both Space overview and active Space chats.
+/// Opens a file of the space in the pane beside the page, or beside the chat when `from_chat`,
+/// closing the Chats and files sheet if it is open. The Files rows and the Made rows share it.
+fn file_opener(model: &ProgressModel, from_chat: bool) -> KeyCallback {
+	let (page, space) = (model.page.clone(), model.space.id.clone());
+	Rc::new(move |file_id: SharedString, window: &mut Window, cx: &mut App| {
+		page.update(cx, |p, cx| {
+			p.close_sheet(window, cx);
+			p.open_right_file(space.clone(), file_id, 1, from_chat, cx);
+		});
+	})
+}
+
+/// The space's `Deadlines + Made` body for `right_workspace_column` beside an active chat of the
+/// space; a file opened from it opens beside the chat.
 pub(crate) fn space_right_deadlines_body(
 	model: &ProgressModel,
 	shown: &Shown,
@@ -379,7 +379,7 @@ pub(crate) fn space_right_deadlines_body(
 		.on_click(move |_, window, cx| add_frame.update(cx, |frame, cx| frame.open_add_deadline(add_space.clone(), None, window, cx)))
 		.into_any_element();
 
-	let made_actions = space_made_actions(model, shown);
+	let made_actions = space_made_actions(model);
 
 	right_deadlines_body(
 		RightColumnSpec {
@@ -390,6 +390,8 @@ pub(crate) fn space_right_deadlines_body(
 			later_deadlines: &shown.later_deadlines,
 			add_deadline_btn: Some(add_btn),
 			made: &shown.made,
+			// Drawn only beside a chat of the space, which a file opened here keeps open.
+			open_file: file_opener(model, true),
 			made_actions,
 			frame: &model.frame,
 			horizontal_featured,
@@ -443,6 +445,12 @@ pub(crate) fn space_right_file_data<'a>(
 		}
 	}) as Rc<dyn Fn(&mut Window, &mut App)>);
 
+	let print_files = model.files_page.clone();
+	let print_fid = open.file_id.clone();
+	let on_print = Rc::new(move |window: &mut Window, cx: &mut App| {
+		print_files.update(cx, |p, cx| p.print_space_file(&print_fid, window, cx));
+	});
+
 	let reveal_files = model.files_page.clone();
 	let reveal_fid = open.file_id.clone();
 	let on_reveal = Rc::new(move |_: &mut Window, cx: &mut App| {
@@ -459,34 +467,18 @@ pub(crate) fn space_right_file_data<'a>(
 		on_close,
 		on_page,
 		on_enlarge,
+		on_print,
 		on_reveal,
 	})
 }
 
-/// The keys under Made beside an open chat: Take a mock, and New cheat sheet while the space has
-/// none.
-fn space_made_actions(model: &ProgressModel, shown: &Shown) -> Vec<MadeFooterAction> {
+/// The key under Made beside an open chat: Take a mock.
+fn space_made_actions(model: &ProgressModel) -> Vec<MadeFooterAction> {
 	let mock_page = model.page.clone();
-	let mut actions = vec![MadeFooterAction {
+	vec![MadeFooterAction {
 		thing: "take-mock",
 		icon: IconName::CalendarClock,
 		label: "Take a mock",
 		on_click: Rc::new(move |window, cx| mock_page.update(cx, |p, cx| p.open_take_mock(window, cx))),
-	}];
-	let space_key = space_sheet_key(&model.space.id);
-	let has_space_sheet = shown
-		.made
-		.iter()
-		.any(|item| matches!(&item.kind, MadeKind::CheatSheet { deadline_id, .. } if deadline_id.as_ref() == space_key));
-	if !has_space_sheet {
-		let sheet_frame = model.frame.clone();
-		let target: SharedString = space_key.into();
-		actions.push(MadeFooterAction {
-			thing: "cheat-sheet",
-			icon: IconName::FileText,
-			label: "New cheat sheet",
-			on_click: Rc::new(move |_, cx| sheet_frame.update(cx, |f, cx| f.go(Place::CheatSheet(target.clone()), cx))),
-		});
-	}
-	actions
+	}]
 }

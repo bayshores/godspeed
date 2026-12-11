@@ -8,12 +8,11 @@ use gs_base::clock;
 use gs_core::spaces::new_files::is_recent;
 use gs_core::spaces::space_record::summarize;
 use gs_core::spaces::sync_overview::SpaceSyncStatus;
-use gs_core::study::cheat_sheet::{ParsedSheet, SPACE_SHEET_ID};
 
 use super::Read;
 use super::feed::Feed;
 use super::files::parse_space_file;
-use super::progress::{MadeMock, MadeSheet, SpaceProgress, SpaceProgressExtras};
+use super::progress::{MadeMock, SpaceProgress, SpaceProgressExtras};
 use super::spaces::Space;
 use crate::bridge;
 use crate::sound::SoundSettings;
@@ -39,7 +38,7 @@ pub(super) fn read_sound_settings(app: &gs_services::App) -> SoundSettings {
 
 /// A space's progress, with the note of its line in the space list (which leaves
 /// out a note an exam or quiz has passed since), the pages of its notes folder, its files, and
-/// its created cheat sheets and mocks.
+/// its mocks.
 pub(super) fn space_progress(app: &Arc<gs_services::App>, id: &str) -> Result<Option<SpaceProgress>, String> {
 	let Some(payload) = gs_services::graph::progress::progress_for(app, Some(id), None)? else { return Ok(None) };
 	// The notes pages are read from the space's topics; if those cannot be read, the pages are left
@@ -66,28 +65,6 @@ pub(super) fn space_progress(app: &Arc<gs_services::App>, id: &str) -> Result<Op
 		.as_ref()
 		.map(|r| r["deadlines"].items().iter().filter_map(|d| Some((d["id"].as_str()?, d["name"].as_str()?))).collect())
 		.unwrap_or_default();
-	let made_sheets = match gs_services::cheat_sheets::space_sheets_view(app, id) {
-		Ok(view) => {
-			let space_running = gs_services::cheat_sheets::is_sheet_running(app, id, SPACE_SHEET_ID);
-			let space_sheet = match app.stores.cheat_sheets.read_cheat_sheet(id, SPACE_SHEET_ID) {
-				Ok(Some(ParsedSheet::Sheet(s))) => Some(s),
-				Ok(Some(ParsedSheet::Newer)) => {
-					eprintln!("[feed] space cheat sheet for {id} was written by a newer build");
-					None
-				}
-				Ok(None) => None,
-				Err(why) => {
-					eprintln!("[feed] couldn't read space cheat sheet for {id}: {why}");
-					None
-				}
-			};
-			MadeSheet::from_views(id, space_name, view["cards"].items(), (space_sheet.as_ref(), space_running))
-		}
-		Err(why) => {
-			eprintln!("[feed] couldn't read cheat sheets for space {id}: {why:?}");
-			Vec::new()
-		}
-	};
 	let made_mocks = match gs_services::mocks::mocks::list_mocks(app, id, None) {
 		Ok(summaries) => MadeMock::from_summaries(&summaries, &deadline_names, space_name),
 		Err(why) => {
@@ -96,7 +73,7 @@ pub(super) fn space_progress(app: &Arc<gs_services::App>, id: &str) -> Result<Op
 		}
 	};
 	let due_reviews = gs_services::turns::review::due_reviews_for(app, Some(id)).map_or(0, |items| items.len());
-	let extras = SpaceProgressExtras { due_reviews, made_sheets, made_mocks, notes_is_obsidian, vault_root, space_files };
+	let extras = SpaceProgressExtras { due_reviews, made_mocks, notes_is_obsidian, vault_root, space_files };
 	Ok(Some(SpaceProgress::from_payload(&payload).with_record(line.as_ref(), notes.as_ref(), extras)))
 }
 

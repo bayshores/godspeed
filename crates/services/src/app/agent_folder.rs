@@ -152,12 +152,6 @@ fn tidy(folder: &str) -> PathBuf {
 	resolve(Path::new(folder))
 }
 
-/// Where cheat sheets' working folders go: the agent keeps each sheet's source there between
-/// requests, and every sheet's PDF the app hands out is inside it.
-pub fn cheat_sheets_dir(app: &App) -> PathBuf {
-	Path::new(&agent_folder(app)).join("cheat-sheets")
-}
-
 /// Where the folder is and whether it's set up. `oldSetup` is the old setup still left once the
 /// folder is set up (the first-time notice covers people without one).
 fn view_of(app: &App, state: &Obj, folder: &str) -> Json {

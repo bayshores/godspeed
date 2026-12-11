@@ -61,7 +61,7 @@ pub(crate) fn tool_calls(message: &Json) -> Vec<Json> {
 }
 
 /// A record's content parts as the agent takes them.
-pub fn parts_of(content: &[Json]) -> Vec<Part> {
+pub(crate) fn parts_of(content: &[Json]) -> Vec<Part> {
 	content
 		.iter()
 		.filter_map(|part| match part["type"].as_str() {

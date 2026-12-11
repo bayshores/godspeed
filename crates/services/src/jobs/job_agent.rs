@@ -69,20 +69,13 @@ impl JobAgent for AppJobAgent {
 			if let Some(approve) = job.approve.take() {
 				job.approve = Some(release_while_approving(approve, app.jobs.pool.clone(), permit.clone(), priority, abort));
 			}
-			// A job with no folder of its own works in a new empty one, removed after.
-			let not_made = |err: String| RunError::Failed(format!("the job's folder could not be made: {err}"));
-			let result = match job.cwd.clone() {
-				Some(folder) => match std::fs::create_dir_all(&folder) {
-					Ok(()) => run_once(&runtime(app), &folder, job).await,
-					Err(err) => Err(not_made(err.to_string())),
-				},
-				None => match fsx::make_temp_dir(&app.paths.tmp, "godspeed-job-") {
-					Ok(dir) => {
-						let _own = WorkDir { dir: dir.clone(), label: label.to_owned() };
-						run_once(&runtime(app), &dir, job).await
-					}
-					Err(err) => Err(not_made(err)),
-				},
+			// A job works in a new empty folder, removed after.
+			let result = match fsx::make_temp_dir(&app.paths.tmp, "godspeed-job-") {
+				Ok(dir) => {
+					let _own = WorkDir { dir: dir.clone(), label: label.to_owned() };
+					run_once(&runtime(app), &dir, job).await
+				}
+				Err(err) => Err(RunError::Failed(format!("the job's folder could not be made: {err}"))),
 			};
 			drop(permit.lock().take());
 			if let Err(RunError::Failed(why)) = &result {

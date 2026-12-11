@@ -20,7 +20,7 @@ pub struct Paths {
 	pub chats: PathBuf,
 	/// The "No space" graph family.
 	pub graph: PathBuf,
-	/// One folder per space: `space.json`, `files/`, `graph/`, `cheat-sheets/`.
+	/// One folder per space: `space.json`, `files/`, `graph/`, and an older godspeed's `cheat-sheets/`.
 	pub spaces: PathBuf,
 	pub settings_file: PathBuf,
 	/// The learner's prompt overrides, mirroring the source layout.

@@ -16,7 +16,6 @@ use super::super::mock::mock_bar_actions;
 use super::fade_on_change;
 use crate::frame::{Frame, act, go_to};
 use crate::kit::bar_tile;
-use crate::kit::cheat_sheet::head::{SheetHeadProps, cheat_sheet_bar_actions};
 use crate::kit::keymap;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::menu::{self, MenuEnd, MenuItem};
@@ -195,10 +194,6 @@ pub(super) fn page_actions(parts: &FrameParts, narrow: bool, window: &mut Window
 				.on_click(move |_, window, cx| d_edit.update(cx, |d, cx| d.open_edit(window, cx)));
 			Some(edit_btn.into_any_element())
 		}
-		Head::CheatSheet { can_export, printing, page, .. } => cheat_sheet_bar_actions(
-			SheetHeadProps { can_export: *can_export, printing: *printing, page },
-			cx,
-		),
 		Head::Named => page_words.map(|(words, _)| words),
 		Head::Home => parts.home_has_left.then(|| one_window_find_word(&parts.frame, cx)),
 	}

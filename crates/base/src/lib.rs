@@ -2,6 +2,7 @@
 //! behavior, the app clock, ids, hashes, paths, the event bus, file helpers, locks, the data
 //! folder's lock, the environment of the programs it starts, and the panic log of the desktop apps.
 
+pub mod backup;
 pub mod base64;
 pub mod child_env;
 pub mod clock;

@@ -1,13 +1,9 @@
 /**
  * layout-jobs.mjs — the stand-in helper's fixed answer to each of godspeed's background jobs
  * (layout-helper.mjs): a graph run's facts, the topic grouping, the space check, a deadline's
- * request, a cheat sheet and a mock's questions and grades.
+ * request and a mock's questions and grades.
  * A job is told by the tool it must call, or by its request's first words.
  */
-import * as fs from "node:fs";
-import * as path from "node:path";
-
-const FIXTURES = path.resolve(import.meta.dirname, "..", "tests", "fixtures");
 
 /** A passage's id in a tool's answer: a file id and a place in the file. */
 export const PASSAGE = /f_[0-9a-f]{12}:\d+/;
@@ -45,25 +41,8 @@ const BACKEND_FACTS = [
 	["Status codes", "A 4xx status means the request was wrong; a 5xx status means the server failed."],
 	["Idempotent methods", "Sending a PUT or DELETE twice leaves the server as sending it once does."],
 ];
-/** Deadlines for the cheat sheet and mock pages, far off so Home stays as it was. The spring
- *  exam's sheet and mock are never answered: a screen shows them being made. */
-const MIDTERM = "Midterm: graphing and systems";
-export const QUIZ = "Quiz 2: slopes and intercepts";
+/** A deadline whose mock is never answered: a screen shows it being written. */
 export const SPRING_EXAM = "Spring exam: everything so far";
-
-const SHEET_ASKS = {
-	[MIDTERM]: "Make my cheat sheet for the midterm. Solving equations first, then graphing, and no more than two pages.",
-	[QUIZ]: "Make me a cheat sheet for quiz 2.",
-	short: "Make it fit on one page.",
-};
-const SHEET_REPLIES = {
-	[MIDTERM]: {
-		text: "I made your cheat sheet, two pages as you asked. Page 1 has the steps for solving an equation, lines and intercepts, and the mistakes to avoid. Page 2 has graphing a line, systems of two lines and word problems. The steps for solving come from your notes. [[PASSAGE]]",
-		new_rules: ["Two pages, letter size"],
-	},
-	[QUIZ]: { text: "Here is your cheat sheet. It has two pages: solving, then graphing." },
-	short: { text: "I cut it to one page by dropping the word problems and shortening the mistakes." },
-};
 
 const MOCK_QUESTIONS = [
 	{
@@ -90,18 +69,8 @@ const MOCK_GRADES = [
 	{ question: "q2", verdict: "partly", feedback: "The formula is right, but it returns a decimal when $c - b$ is not a multiple of $a$, for example `solveLinear(2, 1, 4)`. Say what your function should do then, or round on purpose." },
 ];
 
-/** The deadline a sheet's or a mock's request is for, off the line that names it. */
-const forWhat = (text) => /^(?:Cheat sheet for|They are preparing for): (.*)$/m.exec(text)?.[1] ?? "";
-
-/** The answer to a cheat sheet request. The PDF is copied into the sheet's working folder, where
- *  the job runs, as an agent's own tools would write it there. */
-function sheetAnswer(job, passage) {
-	const asked = job.text.split("The learner says:").pop();
-	const key = asked.includes(SHEET_ASKS.short) ? "short" : forWhat(job.text).includes(MIDTERM) ? MIDTERM : QUIZ;
-	fs.copyFileSync(path.join(FIXTURES, key === "short" ? "layout-sheet-one-page.pdf" : "layout-sheet-two-pages.pdf"), path.join(job.cwd, "sheet.pdf"));
-	const reply = SHEET_REPLIES[key];
-	return { tool_calls: [{ name: "sheet_reply", arguments: { ...reply, text: reply.text.replace("PASSAGE", passage), pdf_path: "sheet.pdf" } }] };
-}
+/** The deadline a mock's request is for, off the line that names it. */
+const forWhat = (text) => /^They are preparing for: (.*)$/m.exec(text)?.[1] ?? "";
 
 /** The check of Lab Algebra links the made-up file to the pop quiz; its request names the space's
  *  and the quiz's ids. The check of another space changes nothing. */
@@ -112,13 +81,12 @@ function checkAnswer(job, passage) {
 	return { text: "Linked the graphing notes to the quiz.", tool_calls: [{ name: "update_space_deadline", arguments: { space_id: space, deadline_id: deadline, file_ids: [passage.split(":")[0]] } }] };
 }
 
-/** The stand-in's answer to a job: `tools` are the names it may call, `text` its request, `cwd`
- *  the folder it runs in, `passage` the made-up file's passage. `{ holds: true }` for a job that
+/** The stand-in's answer to a job: `tools` are the names it may call, `text` its request,
+ *  `passage` the made-up file's passage. `{ holds: true }` for a job that
  *  stays unanswered until it is stopped, null for a job it does not expect. */
 export function jobAnswer(job, passage) {
 	const has = (name) => job.tools.includes(name);
-	if ((has("sheet_reply") || has("write_mock_questions")) && forWhat(job.text).includes(SPRING_EXAM)) return { holds: true };
-	if (has("sheet_reply")) return sheetAnswer(job, passage);
+	if (has("write_mock_questions") && forWhat(job.text).includes(SPRING_EXAM)) return { holds: true };
 	if (has("write_mock_questions")) return { tool_calls: [{ name: "write_mock_questions", arguments: { questions: MOCK_QUESTIONS } }] };
 	if (has("grade_mock")) return { tool_calls: [{ name: "grade_mock", arguments: { grades: MOCK_GRADES } }] };
 	if (has("submit_findings")) {

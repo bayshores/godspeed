@@ -151,7 +151,7 @@ Each is described in [architecture/README.md](architecture/README.md), in the se
 | Background jobs and the wake pipeline | 5.4 and 5.1 |
 | Compaction | 5, details in [compaction-accounting.md](compaction-accounting.md) |
 | The knowledge graph and extraction | 6 |
-| Spaces, linked folders, deadlines, source marks, problem lists, cheat sheets | 6.1 and 6.4 to 6.7 |
+| Spaces, linked folders, deadlines, source marks, problem lists | 6.1 and 6.4 to 6.6 |
 | Interviews and mocks | 6.2 |
 | Study sessions | 7 |
 
@@ -176,7 +176,7 @@ Everything under `data/` is plain JSON or JSONL, never tracked by git. Read thes
 |---|---|
 | `chats/` | Lesson records, one JSON file each, and an older build's Talk chat, kept as it was. `chats/<id>/` holds a lesson's attached PDFs. |
 | `graph/` | The "No space" graph: `nodes.jsonl`, `chains.jsonl`, `sessions.jsonl`, `coverage.jsonl`, `topics.jsonl`, `sources.json`, `format.json`. |
-| `spaces/<id>/` | `space.json`, `files/` (with `texts/` and `transcripts/`), `graph/`, `search/`, `cheat-sheets/` (one record per deadline, with its versions), `mocks/` (one file per mock). |
+| `spaces/<id>/` | `space.json`, `files/` (with `texts/` and `transcripts/`), `graph/`, `search/`, `cheat-sheets/` (an older godspeed's cheat sheets, each moved once into a file of its space and kept), `mocks/` (one file per mock). |
 | `search/` | Search index for "No space" facts. |
 | `jobs/` | One file per background job. |
 | `prompts/` | System prompts the learner edited. |

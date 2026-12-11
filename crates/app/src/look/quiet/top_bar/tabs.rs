@@ -13,7 +13,6 @@ use super::super::lesson_head::lesson_bar_crumb;
 use super::super::mock::mock_bar_crumb;
 use crate::frame::{Frame, go_to};
 use crate::kit::bar_tile::{self, INSIDE_GAP, PAD_X};
-use crate::kit::cheat_sheet::head::cheat_sheet_bar_crumb;
 use crate::kit::popup;
 use crate::kit::words::{Role, TipPlace, Words, bar_width_of};
 use crate::look::ActiveLook as _;
@@ -238,13 +237,11 @@ pub(super) fn active_crumb(parts: &FrameParts, ink: Hsla, opacity: f32, (narrow,
 	let fixed = sep_w
 		+ match &parts.head {
 			Head::Lesson { .. } if has_more => BAR_MORE_W,
-			Head::CheatSheet { .. } => CRUMB_GAP + sep_w + 8. + f32::from(bar_width_of("Cheat sheet", Role::Ui, true, window, cx)),
 			_ => 0.,
 		};
 	let inner = match &parts.head {
 		Head::Lesson { lesson, .. } if show_lesson_crumb => Some(lesson_bar_crumb(lesson, ink, narrow, window, cx)),
 		Head::Deadline(info) => Some(deadline_crumb(info, ink, narrow)),
-		Head::CheatSheet { deadline_id, deadline_name, .. } => Some(cheat_sheet_bar_crumb(&parts.frame, deadline_id, deadline_name, ink, narrow, window, cx)),
 		Head::Mock { mock, .. } => Some(mock_bar_crumb(&parts.frame, mock, ink, narrow, window, cx)),
 		_ => None,
 	}?;

@@ -1,19 +1,19 @@
 //! Inline file preview state for Space's middle sheet: loads file preview payloads (PDF, Markdown,
-//! plain text/code, images, audio/binary), caches rendered PDF pages, and reveals files in the OS
-//! file browser.
+//! plain text/code, images, audio/binary), caches rendered PDF pages, reveals files in the OS file
+//! browser and prints a PDF.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Entity, SharedString, Task, WeakEntity};
+use gpui_kit::{Context, Entity, SharedString, Task, WeakEntity, Window};
 
 use crate::bridge;
 use crate::frame::Frame;
 use crate::reading::TeacherText;
 use crate::records::Read;
 use crate::records::files::FilePreviewData;
-use crate::records::files_ops::{fetch_tree_pdf_page, read_file_preview, resolved_file_path};
+use crate::records::files_ops::{fetch_tree_pdf_page, read_file_preview, space_file_place};
 
 /// Maximum rendered PDF preview pages kept in memory.
 const MAX_PREVIEW_PDF_PAGES: usize = 16;
@@ -31,6 +31,8 @@ pub(crate) struct FilesPage {
 	pub(crate) preview_pdf_error: Option<SharedString>,
 	pub(crate) preview_md_view: Option<Entity<TeacherText>>,
 	pub(crate) error: Option<SharedString>,
+	/// True from Print until the print dialog closes.
+	pub(crate) printing: bool,
 	_read_preview: Task<()>,
 	_read_pdf_page: Task<()>,
 }
@@ -50,6 +52,7 @@ impl FilesPage {
 			preview_pdf_error: None,
 			preview_md_view: None,
 			error: None,
+			printing: false,
 			_read_preview: Task::ready(()),
 			_read_pdf_page: Task::ready(()),
 		}
@@ -208,7 +211,7 @@ impl FilesPage {
 	}
 
 	pub(crate) fn reveal_space_file(&mut self, file_id: &str, cx: &mut Context<Self>) {
-		let Some(path) = self.app.as_ref().and_then(|app| resolved_file_path(app, self.space_id.as_deref()?, file_id)) else {
+		let Some((path, _)) = self.app.as_ref().and_then(|app| space_file_place(app, self.space_id.as_deref()?, file_id)) else {
 			self.error = Some("Can't find this file on your computer.".into());
 			cx.notify();
 			return;
@@ -216,6 +219,52 @@ impl FilesPage {
 		if crate::pages::files_state::launch_or_report(&path, true, &mut self.error) {
 			cx.notify();
 		}
+	}
+
+	/// Prints the space file `file_id` with the system's print dialog. Print stays busy until the
+	/// dialog closes.
+	pub(crate) fn print_space_file(&mut self, file_id: &SharedString, window: &Window, cx: &mut Context<Self>) {
+		let (Some(app), Some(space_id)) = (self.app.clone(), self.space_id.clone()) else { return };
+		if self.printing {
+			return;
+		}
+		self.printing = true;
+		self.error = None;
+		cx.notify();
+		let window_handle = window.window_handle();
+		let (printer, file_id) = (app.clone(), file_id.clone());
+		bridge::read(
+			cx,
+			"file-print",
+			move || crate::os::print::printable(&app, &space_id, &file_id),
+			move |page, result, cx| {
+				let started = result.and_then(|r| r).and_then(|pdf| {
+					window_handle
+						.update(cx, |_, window, cx| crate::os::print::print_pdf(window, &printer, &pdf, cx))
+						.map_err(|err| format!("The window is no longer open: {err}"))
+				});
+				match started {
+					Ok(printing) => cx
+						.spawn(async move |page, cx| {
+							let printed = printing.await;
+							// A page that is gone has no one to tell.
+							let _ = page.update(cx, |page, cx| page.printed(printed, cx));
+						})
+						.detach(),
+					Err(why) => page.printed(Err(why), cx),
+				}
+			},
+		)
+		.detach();
+	}
+
+	fn printed(&mut self, printed: Result<(), String>, cx: &mut Context<Self>) {
+		self.printing = false;
+		if let Err(why) = printed {
+			eprintln!("[files] print failed: {why}");
+			self.error = Some(SharedString::from(format!("Couldn't print: {why}")));
+		}
+		cx.notify();
 	}
 }
 

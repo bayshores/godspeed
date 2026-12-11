@@ -32,7 +32,6 @@ impl LessonPage {
 			EventKind::RecordChanged,
 			EventKind::JobsChanged,
 			EventKind::VaultNotesChanged,
-			EventKind::CheatSheetChanged,
 			EventKind::AgentHealth,
 		];
 		self._events = bridge::on_event(&app.events, kinds, cx, move |page, event, cx| {
@@ -75,9 +74,6 @@ impl LessonPage {
 				EventKind::VaultNotesChanged => {
 					page.reload_extras(chat_id.clone(), cx);
 					page.reload_panels(chat_id.clone(), cx);
-				}
-				EventKind::CheatSheetChanged => {
-					page.reload_sheet_view(cx);
 				}
 				EventKind::AgentHealth => {
 					page.reload_chat_picks(chat_id.clone(), cx);

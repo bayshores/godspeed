@@ -24,6 +24,5 @@ pub(crate) mod problem;
 pub(crate) mod record;
 pub(crate) mod review;
 pub(crate) mod seen;
-pub(crate) mod sheet_panel;
 pub(crate) mod turn;
 pub(crate) mod wait;

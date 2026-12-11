@@ -4,7 +4,6 @@
 use gpui_kit::SharedString;
 
 use crate::derive::one_window::ContinueHero;
-use crate::derive::sheet_canvas::Rect;
 use crate::derive::progress::last_worked_words;
 use crate::derive::time_left;
 use crate::records::deadlines::Deadline;
@@ -115,6 +114,15 @@ const STACK_GAP: f32 = 40.;
 const COLUMN_SIDE: f32 = 25.;
 /// The least room above and below the page; a page taller than its window scrolls.
 const END_ROOM: f32 = 24.;
+
+/// A box, in pixels from the top left of the room.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Rect {
+	pub(crate) x: f32,
+	pub(crate) y: f32,
+	pub(crate) w: f32,
+	pub(crate) h: f32,
+}
 
 /// Where the words and the panel sit, and how tall the page is (its window's height, or more when
 /// it scrolls).

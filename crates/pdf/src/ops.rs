@@ -106,7 +106,7 @@ impl Pdf {
 	}
 
 	/// Every page's `(width, height)` in points, as pdf.js's viewport at scale 1 gives them
-	/// (cheat-sheet-pdf.ts reads them to check a sheet).
+	/// (printing on Windows places each page by them).
 	pub async fn pdf_page_sizes(&self, file: &Path) -> Result<Vec<(f64, f64)>, String> {
 		self.run_doc(file, |doc| (1..=page_count(doc)).map(|number| Ok(page_size(&page(doc, number)?))).collect()).await
 	}

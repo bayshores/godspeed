@@ -193,16 +193,3 @@ async fn a_failed_turn_and_a_failing_tool_start_fail_the_job() {
 	job.on_tool_start = Some(Arc::new(|name, _| Err(format!("{name} is not allowed"))));
 	assert_eq!(run(&agent, job).await, Err(RunError::Failed("note is not allowed".to_owned())));
 }
-
-#[tokio::test]
-async fn the_agent_s_own_tools_are_heard() {
-	let agent = FakeAgent::new(vec![vec![FakeStep::OwnTool { name: "WebSearch".to_owned(), input: json!({ "query": "Bayes" }) }, text("Found it.")]]);
-	let mut job = job(5);
-	let heard = Arc::new(Mutex::new(Vec::new()));
-	job.on_own_tool = Some(Arc::new({
-		let heard = heard.clone();
-		move |name: &str, input: &Json| heard.lock().push((name.to_owned(), input.clone()))
-	}));
-	assert_eq!(run(&agent, job).await.unwrap().text, "Found it.");
-	assert_eq!(*heard.lock(), [("WebSearch".to_owned(), json!({ "query": "Bayes" }))]);
-}

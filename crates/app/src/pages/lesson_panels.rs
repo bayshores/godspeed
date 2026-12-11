@@ -1,4 +1,4 @@
-//! Lesson head rename and docked Document / Cheat sheet panel state and actions.
+//! Lesson head rename and the docked Document panel's state and actions.
 //! Service reads and projections live in `records::lesson_panels`; More dialogs and export live
 //! in `pages::lesson_actions`.
 
@@ -8,18 +8,17 @@ use std::sync::Arc;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, ScrollHandle, SharedString, Subscription, Task, Window, point, px};
 use gs_core::contracts::space::display_name;
-use gs_services::cheat_sheets::cheat_sheet_view;
 
 use super::lesson::LessonPage;
 pub(crate) use super::lesson_state::{CitationOpened, HoveredCitation, LessonDialogKind};
 use super::{Place, SpacePage};
 use crate::bridge;
-use crate::derive::lesson_dock::{DockPanelKind, LessonDocument, PieceBox, ProblemPlace, document_choices, open_panel, parse_source_citation, problem_place, scroll_target, shown_document};
+use crate::derive::lesson_dock::{LessonDocument, PieceBox, ProblemPlace, document_choices, parse_source_citation, problem_place, scroll_target, shown_document};
 use crate::frame::keep_later;
 use crate::kit::dialog::Open;
 use crate::view_state::{OpenRightFile, dock_key, workspace_key};
 use gs_json::{Json, Obj};
-use crate::records::lesson_panels::{LessonStatsData, SheetDeadline, SheetViewData, fetch_doc_page_png, parse_sheet_view, read_panels_snapshot};
+use crate::records::lesson_panels::{LessonStatsData, fetch_doc_page_png, read_panels_snapshot};
 
 impl EventEmitter<CitationOpened> for LessonPage {}
 
@@ -50,7 +49,8 @@ pub(crate) struct LessonPanels {
 	pub(crate) rename: Option<RenameState>,
 	pub(crate) dialog: Option<LessonDialogModal>,
 	pub(crate) stats: LessonStatsData,
-	pub(crate) asked_dock: Option<DockPanelKind>,
+	/// The learner opened the Document panel; it shows while the lesson has a document.
+	pub(crate) document_asked: bool,
 	pub(crate) documents: Vec<LessonDocument>,
 	pub(crate) list_file_id: Option<SharedString>,
 	pub(crate) picked_doc_id: Option<SharedString>,
@@ -58,12 +58,7 @@ pub(crate) struct LessonPanels {
 	pub(crate) doc_scroll: ScrollHandle,
 	pub(crate) doc_pages: HashMap<(SharedString, usize), Arc<[u8]>>,
 	doc_tasks: HashMap<(SharedString, usize), Task<()>>,
-	pub(crate) sheet_deadlines: Vec<SheetDeadline>,
-	pub(crate) picked_sheet_id: Option<SharedString>,
-	pub(crate) sheet_view: Option<SheetViewData>,
-	pub(crate) sheet_scroll: ScrollHandle,
 	_docs_load: Task<()>,
-	_sheet_load: Task<()>,
 	pub(super) _export: Task<()>,
 }
 
@@ -73,7 +68,7 @@ impl LessonPanels {
 			rename: None,
 			dialog: None,
 			stats: LessonStatsData::default(),
-			asked_dock: None,
+			document_asked: false,
 			documents: Vec::new(),
 			list_file_id: None,
 			picked_doc_id: None,
@@ -81,12 +76,7 @@ impl LessonPanels {
 			doc_scroll: ScrollHandle::new(),
 			doc_pages: HashMap::new(),
 			doc_tasks: HashMap::new(),
-			sheet_deadlines: Vec::new(),
-			picked_sheet_id: None,
-			sheet_view: None,
-			sheet_scroll: ScrollHandle::new(),
 			_docs_load: Task::ready(()),
-			_sheet_load: Task::ready(()),
 			_export: Task::ready(()),
 		}
 	}
@@ -95,18 +85,14 @@ impl LessonPanels {
 		self.rename = None;
 		self.dialog = None;
 		self.stats = LessonStatsData::default();
-		self.asked_dock = None;
+		self.document_asked = false;
 		self.documents.clear();
 		self.list_file_id = None;
 		self.picked_doc_id = None;
 		self.doc_page = 1;
 		self.doc_pages.clear();
 		self.doc_tasks.clear();
-		self.sheet_deadlines.clear();
-		self.picked_sheet_id = None;
-		self.sheet_view = None;
 		self._docs_load = Task::ready(());
-		self._sheet_load = Task::ready(());
 		self._export = Task::ready(());
 	}
 
@@ -138,39 +124,29 @@ impl LessonPanels {
 		!document_choices(&self.documents).is_empty()
 	}
 
-	pub(crate) fn has_sheets(&self) -> bool {
-		!self.sheet_deadlines.is_empty()
-	}
-
-	pub(crate) fn active_dock(&self) -> Option<DockPanelKind> {
-		open_panel(self.asked_dock, self.has_sheets(), self.has_documents())
+	pub(crate) fn document_open(&self) -> bool {
+		self.document_asked && self.has_documents()
 	}
 
 	pub(crate) fn shown_doc(&self) -> Option<&LessonDocument> {
 		shown_document(&self.documents, self.picked_doc_id.as_deref())
 	}
 
-	/// The panel kept for a lesson: which panel, its deadline, its file.
+	/// The panel kept for a lesson: whether the Document panel is open, and its file. Any other
+	/// kept panel opens nothing.
 	pub(crate) fn restore_dock(&mut self, kept: Option<&Json>) {
 		let Some(kept) = kept else { return };
-		let text = |field: &str| kept[field].as_str().filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned()));
-		self.asked_dock = match kept["panel"].as_str() {
-			Some("sheet") => Some(DockPanelKind::Sheet),
-			Some("document") => Some(DockPanelKind::Document),
-			_ => None,
-		};
-		(self.picked_sheet_id, self.picked_doc_id) = (text("deadlineId"), text("fileId"));
+		self.document_asked = kept["panel"].as_str() == Some("document");
+		self.picked_doc_id = kept["fileId"].as_str().filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned()));
 	}
 
 	fn kept_dock(&self) -> Option<Json> {
 		let mut kept = Obj::new();
-		if let Some(panel) = self.asked_dock {
-			kept.insert("panel", if panel == DockPanelKind::Sheet { "sheet" } else { "document" });
+		if self.document_asked {
+			kept.insert("panel", "document");
 		}
-		for (field, id) in [("deadlineId", &self.picked_sheet_id), ("fileId", &self.picked_doc_id)] {
-			if let Some(id) = id {
-				kept.insert(field, id.as_ref());
-			}
+		if let Some(id) = &self.picked_doc_id {
+			kept.insert("fileId", id.as_ref());
 		}
 		(!kept.is_empty()).then_some(Json::Obj(kept))
 	}
@@ -300,7 +276,7 @@ impl LessonPage {
 		cx.notify();
 	}
 
-	/// Refreshes lesson stats, Document list and Cheat sheet deadlines from `gs_services`.
+	/// Refreshes lesson stats and the Document list from `gs_services`.
 	pub(super) fn reload_panels(&mut self, chat_id: SharedString, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
 		let id = chat_id.to_string();
@@ -317,65 +293,13 @@ impl LessonPage {
 						page.panels.stats = snap.stats;
 						page.panels.documents = snap.documents;
 						page.panels.list_file_id = snap.list_file_id;
-						page.panels.sheet_deadlines = snap.sheet_deadlines;
-						if page.panels.picked_sheet_id.is_none() {
-							page.panels.picked_sheet_id = snap.default_deadline_id.or_else(|| page.panels.sheet_deadlines.first().map(|d| d.id.clone()));
-						}
-						if page.panels.active_dock() == Some(DockPanelKind::Document) {
+						if page.panels.document_open() {
 							page.ensure_document_pages_loaded(cx);
-						}
-						if page.panels.active_dock() == Some(DockPanelKind::Sheet) {
-							page.reload_sheet_view(cx);
 						}
 						cx.notify();
 					}
 					Ok(None) => {}
 					Err(why) => eprintln!("[lesson-panels] could not read panels for {chat_id}: {why}"),
-				}
-			},
-		);
-	}
-
-	/// Reloads the active Cheat sheet view (called on open and on `EventKind::CheatSheetChanged`).
-	pub(crate) fn reload_sheet_view(&mut self, cx: &mut Context<Self>) {
-		let (Some(app), Some(space_id), Some(deadline_id)) = (self.app.clone(), self.space.clone(), self.panels.picked_sheet_id.clone()) else {
-			return;
-		};
-		let (space_str, dl_str) = (space_id.to_string(), deadline_id.to_string());
-		self.panels._sheet_load = bridge::run(
-			cx,
-			"lesson-sheet-read",
-			async move { cheat_sheet_view(&app, &space_str, &dl_str).await.map_err(|err| format!("{err:?}")) },
-			move |page, result, cx| {
-				if page.panels.picked_sheet_id.as_ref() != Some(&deadline_id) {
-					return;
-				}
-				match result {
-					Ok(Ok(json)) => {
-						page.panels.sheet_view = Some(parse_sheet_view(&deadline_id, &json));
-						cx.notify();
-					}
-					Ok(Err(why)) | Err(why) => {
-						eprintln!("[lesson-panels] could not load cheat sheet {deadline_id}: {why}");
-						if let Some(view) = &mut page.panels.sheet_view
-							&& view.deadline_id == deadline_id
-						{
-							view.error = Some(SharedString::from("Couldn't load this cheat sheet."));
-						} else {
-							let name = page.panels.sheet_deadlines.iter().find(|d| d.id == deadline_id).map(|d| d.name.clone()).unwrap_or_default();
-							page.panels.sheet_view = Some(SheetViewData {
-								deadline_id,
-								deadline_name: name,
-								date: None,
-								version_count: 0,
-								rules: Vec::new(),
-								sections: Vec::new(),
-								running: false,
-								error: Some(SharedString::from("Couldn't load this cheat sheet.")),
-							});
-						}
-						cx.notify();
-					}
 				}
 			},
 		);
@@ -388,12 +312,11 @@ impl LessonPage {
 		}
 	}
 
-	/// Toggles the Document or Cheat sheet docked panel (opening one closes the other). On wide
-	/// workspace Space chats, `Document` opens the shown PDF in the right-column `File` tab.
-	pub(crate) fn toggle_dock(&mut self, kind: DockPanelKind, cx: &mut Context<Self>) {
+	/// Opens or closes the docked Document panel. In a wide space chat it opens the shown PDF in the
+	/// right column's `File` tab instead.
+	pub(crate) fn toggle_document(&mut self, cx: &mut Context<Self>) {
 		if self.in_wide_workspace.get()
 			&& self.space.is_some()
-			&& kind == DockPanelKind::Document
 			&& let Some(doc) = self.panels.shown_doc().cloned()
 		{
 			let key = SharedString::from(workspace_key(self.space.as_deref()).to_owned());
@@ -405,28 +328,24 @@ impl LessonPage {
 			cx.notify();
 			return;
 		}
-		self.panels.asked_dock = if self.panels.asked_dock == Some(kind) { None } else { Some(kind) };
-		match self.panels.active_dock() {
-			Some(DockPanelKind::Document) => self.ensure_document_pages_loaded(cx),
-			Some(DockPanelKind::Sheet) => self.reload_sheet_view(cx),
-			None => {}
+		self.panels.document_asked = !self.panels.document_asked;
+		if self.panels.document_open() {
+			self.ensure_document_pages_loaded(cx);
 		}
 		self.keep_dock(cx);
 		cx.notify();
 	}
 
-	/// Clears space-scoped panel selections and reloads documents/sheets when the lesson's space changes.
+	/// Reloads the documents when the lesson's space changes.
 	pub(super) fn reset_space_panels(&mut self, cx: &mut Context<Self>) {
-		self.panels.picked_sheet_id = None;
-		self.panels.sheet_view = None;
 		if let Some(chat_id) = self.chat_id.clone() {
 			self.reload_panels(chat_id, cx);
 		}
 	}
 
-	/// Closes whichever docked panel is open.
+	/// Closes the docked Document panel.
 	pub(crate) fn close_dock(&mut self, cx: &mut Context<Self>) {
-		if self.panels.asked_dock.take().is_some() {
+		if std::mem::take(&mut self.panels.document_asked) {
 			self.keep_dock(cx);
 			cx.notify();
 		}
@@ -438,14 +357,6 @@ impl LessonPage {
 		self.panels.doc_page = 1;
 		self.panels.doc_scroll.scroll_to_top_of_item(0);
 		self.ensure_document_pages_loaded(cx);
-		self.keep_dock(cx);
-		cx.notify();
-	}
-
-	/// Selects a different deadline's cheat sheet inside the Cheat sheet panel.
-	pub(crate) fn pick_sheet_deadline(&mut self, deadline_id: SharedString, cx: &mut Context<Self>) {
-		self.panels.picked_sheet_id = Some(deadline_id);
-		self.reload_sheet_view(cx);
 		self.keep_dock(cx);
 		cx.notify();
 	}
@@ -542,7 +453,7 @@ impl LessonPage {
 		};
 		let (doc_id, aspect) = (doc.id.clone(), doc.aspect.unwrap_or(0.77).clamp(0.4, 2.5));
 		let clamped = doc.pages.map_or(page_num.max(1), |max| page_num.min(max).max(1));
-		self.panels.asked_dock = Some(DockPanelKind::Document);
+		self.panels.document_asked = true;
 		self.panels.picked_doc_id = Some(doc_id);
 		self.panels.doc_page = clamped;
 		let bounds = self.panels.doc_scroll.bounds();
@@ -611,22 +522,11 @@ impl LessonPage {
 		}
 	}
 
-	/// Test-only fixture setter for Document panel, Cheat sheet panel, and Lesson stats checks.
+	/// Test-only fixture setter for Document panel and Lesson stats checks.
 	#[cfg(all(test, target_os = "macos"))]
-	pub(crate) fn set_fixture_panels(
-		&mut self,
-		documents: Vec<LessonDocument>,
-		pages: HashMap<(SharedString, usize), Arc<[u8]>>,
-		sheet_deadlines: Vec<SheetDeadline>,
-		sheet_view: Option<SheetViewData>,
-		stats: LessonStatsData,
-		cx: &mut Context<Self>,
-	) {
+	pub(crate) fn set_fixture_panels(&mut self, documents: Vec<LessonDocument>, pages: HashMap<(SharedString, usize), Arc<[u8]>>, stats: LessonStatsData, cx: &mut Context<Self>) {
 		self.panels.documents = documents;
 		self.panels.doc_pages = pages;
-		self.panels.sheet_deadlines = sheet_deadlines;
-		self.panels.picked_sheet_id = sheet_view.as_ref().map(|s| s.deadline_id.clone());
-		self.panels.sheet_view = sheet_view;
 		self.panels.stats = stats;
 		cx.notify();
 	}

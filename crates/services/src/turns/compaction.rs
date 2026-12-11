@@ -223,7 +223,7 @@ async fn summarize_and_replace(app: &Arc<App>, deps: &CompactionDeps, chat_id: &
 async fn summarize(app: &Arc<App>, prompt: &str) -> Result<(String, Json), String> {
 	let usage = Arc::new(parking_lot::Mutex::new(json!({ "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 0, "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0 } })));
 	let sink = usage.clone();
-	let mut options = SubagentRunOptions::new("Summary".to_owned(), SUMMARIZER_SYSTEM_PROMPT, Json::from(prompt), 1);
+	let mut options = SubagentRunOptions::new("Summary".to_owned(), SUMMARIZER_SYSTEM_PROMPT, prompt.to_owned(), 1);
 	options.on_usage = Some(Arc::new(move |u: &Json, _model: &str| *sink.lock() = u.clone()));
 	let result = run_subagent(job_agent(app).as_ref(), Vec::new(), options).await.map_err(|err| err.to_string())?;
 	let usage = usage.lock().clone();

@@ -201,7 +201,7 @@ pub async fn run_demo_builder(title: &str, brief: &str, opts: &JobAgentOptions) 
 	let state = Arc::new(Mutex::new(BuilderState::default()));
 	let prompt = [&format!("Demo title: {title}"), "Brief (all you know about the lesson — this comes from the teacher, verbatim):", brief, "", "Build the demo, test it with run_demo, iterate until PASSED, then finish with your notes."].join("\n");
 
-	let mut run = SubagentRunOptions::new(format!("Demo: {title}"), INSTRUCTIONS, Json::from(prompt), MAX_TURNS);
+	let mut run = SubagentRunOptions::new(format!("Demo: {title}"), INSTRUCTIONS, prompt, MAX_TURNS);
 	run.abort_signal = opts.abort_signal.clone();
 	run.on_usage = opts.on_usage.clone();
 	run.on_tool_start = opts.on_activity.clone().map(|f| -> OnToolStart {

@@ -19,14 +19,19 @@ use gs_json::{Json, Obj, json};
 use crate::App;
 use crate::graph::graph::graph_store_for;
 
+/// The folder a space file is in on this computer: the space's own files folder for a copied file,
+/// its linked folder otherwise (None when it has none).
+pub fn space_file_folder(app: &App, record: &Json, file: &Json) -> Option<PathBuf> {
+	if file["origin"].as_str() == Some("copied") {
+		app.stores.spaces.files_dir(record["id"].as_str()?).ok()
+	} else {
+		record["linkedFolder"].as_str().filter(|f| !f.is_empty()).map(PathBuf::from)
+	}
+}
+
 /// Absolute path of a space file on this computer (None when its linked folder is gone).
 pub fn space_file_path(app: &App, record: &Json, file: &Json) -> Option<String> {
-	let rel = file["path"].str_or_empty();
-	let abs = if file["origin"].as_str() == Some("copied") {
-		resolve(&app.stores.spaces.files_dir(record["id"].as_str()?).ok()?.join(rel))
-	} else {
-		resolve(&Path::new(record["linkedFolder"].as_str().filter(|f| !f.is_empty())?).join(rel))
-	};
+	let abs = resolve(&space_file_folder(app, record, file)?.join(file["path"].str_or_empty()));
 	Some(abs.to_string_lossy().into_owned())
 }
 

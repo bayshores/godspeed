@@ -21,7 +21,7 @@ use gs_store::jobs::JobStore;
 
 use super::turn_work;
 use crate::App;
-use crate::jobs::asks::{AskedOn, approve_on};
+use crate::jobs::asks::approve_on;
 use crate::jobs::job_agent::job_agent;
 use crate::jobs::{deliver_job_result, live_agent};
 use crate::spaces::{keep_page, kept_pages_at};
@@ -42,7 +42,7 @@ impl JobHost for AppJobs {
 	}
 
 	fn approve(&self, chat_id: &str) -> Approve {
-		approve_on(&self.0, AskedOn::Lesson(chat_id.to_owned()))
+		approve_on(&self.0, chat_id.to_owned())
 	}
 
 	fn pdf(&self) -> &Pdf {

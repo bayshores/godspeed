@@ -252,7 +252,7 @@ fn notes_tool(app: &Arc<App>, space_id: &str) -> Arc<dyn Tool> {
 
 async fn run_own_item(app: &Arc<App>, space_id: &str, text: &str) -> bool {
 	let label = format!("Notes: {}", app.stores.spaces.get_space(space_id).map_or_else(String::new, |s| s["name"].str_or_empty().to_owned()));
-	let mut run = SubagentRunOptions::new(label, INSTRUCTIONS, Json::from(text), 24);
+	let mut run = SubagentRunOptions::new(label, INSTRUCTIONS, text.to_owned(), 24);
 	run.priority = Priority::Waited;
 	match run_subagent(job_agent(app).as_ref(), vec![notes_tool(app, space_id)], run).await {
 		Ok(_) => true,

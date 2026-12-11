@@ -170,7 +170,7 @@ pub async fn group_topics(agent: &dyn JobAgent, input: TopicGrouperInput) -> Res
 		lookups.push(notes.tool);
 		max_calls = Some(notes.topics + 6);
 	}
-	let mut opts = SubmitAgentOptions::new("submit_topics", what, submit_schema(every), instructions, Json::from(prompt), "the topic grouper never submitted topics");
+	let mut opts = SubmitAgentOptions::new("submit_topics", what, submit_schema(every), instructions, prompt, "the topic grouper never submitted topics");
 	opts.lookups = lookups;
 	if let Some(max_calls) = max_calls {
 		opts.run.max_calls = max_calls;

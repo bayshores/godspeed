@@ -5,7 +5,7 @@
 //! | `timed("chat")` → `chat_<base36 now>_<8 hex>` | `` `chat_${Date.now().toString(36)}_${randomUUID().slice(0, 8)}` `` | chat, job, spc, msg, pb |
 //! | `uuid_hex("f", 12)` → `f_<12 hex>` | `` `f_${randomUUID().replace(/-/g, "").slice(0, 12)}` `` | f (12), ddl (12), act (12), tpc (10) |
 //! | `bytes_hex("n", 6)` → `n_<12 hex>` | `` `n_${randomBytes(6).toString("hex")}` `` | n (6), arg (6), note (4) |
-//! | `uuid()` | `randomUUID()` | compaction, cheat sheet entries, usage ids, temp names |
+//! | `uuid()` | `randomUUID()` | compaction, usage ids, temp names |
 
 use crate::{clock, num};
 

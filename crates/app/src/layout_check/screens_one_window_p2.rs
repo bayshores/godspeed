@@ -177,10 +177,8 @@ fn check_deadline_whole_window(now: i64) {
 	settle(&mut cx, window);
 
 	assert!(shows(&mut cx, window, ctl("head", "edit-deadline")), "Edit deadline word missing in top bar");
-	assert!(!shows(&mut cx, window, ctl("head", "deadline-sheet")), "Duplicate Cheat sheet word must not appear in top bar");
 	assert!(shows(&mut cx, window, ctl("deadline", "study")), "Study button missing on Deadline");
 	assert!(shows(&mut cx, window, ctl("deadline", "mock-take")), "Take a mock plate missing on Deadline");
-	assert!(shows(&mut cx, window, ctl("deadline", "cheat-sheet")), "Cheat sheet plate missing on Deadline");
 	assert!(shows(&mut cx, window, ctl("deadline", "head-mark-done")), "Mark done plate missing on Deadline");
 	assert!(shows(&mut cx, window, ctl("deadline", "covers-pick")), "Pick files plate missing on Deadline");
 	assert_clean(&mut cx, window, &frame, "ow2-deadline-1440");
@@ -255,6 +253,7 @@ fn check_1280_file_pane_and_leave_reset(now: i64) {
 	cx.update(|cx| frame.update(cx, |f, cx| f.open_right_file(PROB.into(), "f_l1".into(), 12, false, cx)));
 	seed_pdf_preview(&mut cx, &frame, "f_l1", "Lecture 04: Conditional Probability and Bayes' Rule.pdf", 12, 31);
 	settle(&mut cx, window);
+	assert!(shows(&mut cx, window, ctl("ow-file", "print")), "a PDF in the pane has no Print key");
 	assert_clean(&mut cx, window, &frame, "ow2-file-opened-1280");
 	headless::picture(&mut cx, window, "ow2-06-file-opened-1280");
 	click_and_settle(&mut cx, window, ctl("ow-right", "file-close"));

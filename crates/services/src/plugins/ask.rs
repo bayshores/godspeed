@@ -1,5 +1,5 @@
 //! `ask_agent`: a plugin's request for model work, sent to the learner's own agent as one submit
-//! job, as a cheat sheet message is. One request at a time per plugin, so a plugin can't queue up
+//! job. One request at a time per plugin, so a plugin can't queue up
 //! the agent's work. A running request is background work: the activity feed lists it under the
 //! plugin's name, as it lists a deadline request.
 

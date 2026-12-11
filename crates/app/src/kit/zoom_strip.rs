@@ -1,5 +1,4 @@
-//! Shared `− | % | +` zoom strip, one glass capsule, used by the Graph's foot and the Cheat Sheet's
-//! toolbar.
+//! The `− | % | +` zoom strip of the Graph's foot, one glass capsule.
 
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;

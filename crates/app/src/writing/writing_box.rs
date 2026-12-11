@@ -1,4 +1,4 @@
-//! The writing box of a chat, the Ask page and the cheat sheet. Files picked with the Attach button, dropped on the box, or pasted (files or images) land in
+//! The writing box of a chat and the Ask page. Files picked with the Attach button, dropped on the box, or pasted (files or images) land in
 //! the attachment tray above the input. Enter tells the lesson to press its bright key, and Shift
 //! and Enter makes a new line.
 

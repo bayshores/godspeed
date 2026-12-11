@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
 
 use gs_base::config::VERSION;
-use gs_base::{data_lock, fsx};
+use gs_base::{backup, data_lock, fsx};
 
 use crate::os::single_instance;
 use crate::view_state::ViewStateStore;
@@ -102,21 +102,14 @@ pub(crate) fn back_up_with_progress(data: &Path, progress: &BackupProgress) {
 }
 
 fn back_up(data: &Path, version: &str, progress: Option<&BackupProgress>) -> io::Result<Option<String>> {
-	let Some(backup) = backup_target(data, version)? else { return Ok(None) };
-	let Some(parent) = data.parent() else { return Ok(None) };
-	let partial = parent.join(format!("data-backup-{version}.partial"));
-	fsx::remove_leftover(&partial);
+	let Some(target) = backup_target(data, version)? else { return Ok(None) };
 	if let Some(progress) = progress {
 		progress.total.store(count_learner_entries(data), Ordering::Relaxed);
 	}
-	eprintln!("[older-apps] backing up {} to {} before opening it", data.display(), backup.display());
+	eprintln!("[older-apps] backing up {} to {} before opening it", data.display(), target.display());
 	let started = Instant::now();
-	let copied = copy_learner_data(data, &partial, progress).and_then(|()| fsx::rename_over(&partial, &backup));
-	if let Err(err) = copied {
-		fsx::remove_leftover(&partial);
-		return Err(err);
-	}
-	Ok(Some(format!("backed up {} to {} in {} ms", data.display(), backup.display(), started.elapsed().as_millis())))
+	backup::write_backup(&target, |partial| copy_learner_data(data, partial, progress))?;
+	Ok(Some(format!("backed up {} to {} in {} ms", data.display(), target.display(), started.elapsed().as_millis())))
 }
 
 fn count_learner_entries(from: &Path) -> u64 {
@@ -155,7 +148,6 @@ fn is_not_data(entry: &std::fs::DirEntry) -> bool {
 }
 
 fn copy_learner_data(from: &Path, to: &Path, progress: Option<&BackupProgress>) -> io::Result<()> {
-	std::fs::create_dir(to)?;
 	for entry in std::fs::read_dir(from)? {
 		let entry = entry?;
 		if !is_not_data(&entry) {

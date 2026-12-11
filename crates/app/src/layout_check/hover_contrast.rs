@@ -43,7 +43,7 @@ use image::{Rgba, RgbaImage};
 use super::lesson_fixture::{self, CHAT_ID};
 use super::lesson_views;
 use super::{
-	HEIGHT, click_and_settle, max_channel_diff, open_in, sample_pixel, screens_cheat_sheet, screens_graph, screens_mock, screens_one_window, screens_settings, screens_settings_agent, settle, tab_to, views,
+	HEIGHT, click_and_settle, max_channel_diff, open_in, sample_pixel, screens_graph, screens_mock, screens_one_window, screens_settings, screens_settings_agent, settle, tab_to, views,
 };
 use crate::derive::lesson::Verdict;
 use crate::derive::space_dialog::SpaceCheckOffer;
@@ -654,20 +654,8 @@ fn check_unspaced_mock_pill_and_segmented() {
 }
 
 #[test]
-fn cheat_sheet_and_mock_crumbs_plus_unspaced_mock_pill_keep_contrast() {
+fn mock_crumb_plus_unspaced_mock_pill_keep_contrast() {
 	let now = clock::now_ms();
-	{
-		let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| space_snapshot(now, CORAL_INDEX, false), Place::CheatSheet("dl_mid".into()));
-		screens_cheat_sheet::prepare_studio(&mut cx, window, &frame);
-		unhover(&mut cx, window);
-		let ink_px = cx.update(|cx| headless::pixel_of(cx.look().tokens.bar.ink));
-		let crumb_b = bounds_of(&mut cx, window, ctl("cheat-sheet", "deadline-crumb"));
-		let rest_pic = headless::picture(&mut cx, window, "hover-sheet-crumb-rest");
-		hover_at(&mut cx, window, crumb_b.center());
-		let hover_pic = headless::picture(&mut cx, window, "hover-sheet-crumb-hover");
-		assert_lit_contrast(bg_pixel(&rest_pic, crumb_b), bg_pixel(&hover_pic, crumb_b), ink_px, 10, WORDS_FLOOR, "cheat sheet deadline crumb hover");
-		save_shot(&hover_pic, "10-cheat-sheet-crumb-hover", Some(top_bar_crop(620., 76.)));
-	}
 	{
 		let (mut cx, window, frame) = open_in(
 			size(px(1440.), px(HEIGHT)),

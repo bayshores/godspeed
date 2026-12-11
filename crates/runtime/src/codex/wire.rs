@@ -375,7 +375,7 @@ mod tests {
 
 	#[test]
 	fn a_jobs_thread_started_or_resumed_reads_no_agents_md_from_its_folder() {
-		// A cheat sheet works in a folder inside the godspeed folder, which has an AGENTS.md.
+		// A job reads no AGENTS.md from the folders around it.
 		let job = SessionSpec { persist: false, ..crate::test_peer::spec(None) };
 		let started = thread_start(&job);
 		assert_eq!((started["config"]["project_doc_max_bytes"].as_i64(), started["ephemeral"].as_bool()), (Some(0), Some(true)));

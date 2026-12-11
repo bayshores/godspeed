@@ -27,7 +27,7 @@ use super::desk_files::{desk_files, path_reading_in_space, step_reading};
 use super::step_names::AppStepNames;
 use crate::App;
 use crate::app::settings_record::teacher_name;
-use crate::jobs::asks::{AskedOn, asks_on};
+use crate::jobs::asks::asks_on;
 
 /// The learner's answer to an interactive Plan Card proposed by `propose_plan`.
 #[derive(Debug, PartialEq)]
@@ -76,7 +76,7 @@ pub(crate) fn lesson_work_changed(app: &App, chat_id: &str) {
 		.lock()
 		.get(chat_id)
 		.is_some_and(|work| !work.approvals.is_empty() || !work.plan_approvals.is_empty());
-	let asking = turn_asks || !asks_on(app, &AskedOn::Lesson(chat_id.to_owned())).is_empty();
+	let asking = turn_asks || !asks_on(app, chat_id).is_empty();
 	app.events.emit(EventKind::LessonWork, json!({ "chatId": chat_id, "asking": asking }));
 }
 
@@ -386,7 +386,7 @@ fn pending_approvals(work: Option<&TurnWork>, job_asks: Vec<Json>) -> Vec<Json> 
 
 /// Reads the chat's live turn steps and waiting approval cards from memory, without touching disk.
 pub fn live_turn_work(app: &App, chat_id: &str) -> LiveTurnWork {
-	let job_asks = asks_on(app, &AskedOn::Lesson(chat_id.to_owned()));
+	let job_asks = asks_on(app, chat_id);
 	let turns = app.turns.work.lock();
 	let work = turns.get(chat_id);
 	let steps = work
@@ -409,7 +409,7 @@ pub fn live_turn_work(app: &App, chat_id: &str) -> LiveTurnWork {
 pub fn lesson_work(app: &App, chat_id: &str) -> Option<Json> {
 	let lesson = app.stores.chats.chat_summary(chat_id)?;
 	let files = desk_files(app, &lesson);
-	let job_asks = asks_on(app, &AskedOn::Lesson(chat_id.to_owned()));
+	let job_asks = asks_on(app, chat_id);
 	let jobs = running_jobs(app, chat_id);
 	let turns = app.turns.work.lock();
 	Some(match turns.get(chat_id) {

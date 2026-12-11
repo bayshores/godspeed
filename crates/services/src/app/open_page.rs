@@ -1,14 +1,12 @@
 //! open_page: the agent opens a page in the learner's window, even with Follow off. The open is
 //! an activity entry marked `open`, which the window shows unless the learner has unsent lesson
 //! text, a running mock or a dialog (then the strip's peek offers Go to), and the shell brings the window
-//! forward, made again on that page when it was closed. A lesson on the cheat sheet's deadline
-//! opens the sheet beside itself instead.
+//! forward, made again on that page when it was closed.
 
 use std::sync::Arc;
 
 use gs_agent::tools::open_page::OpenPage;
-use gs_core::spaces::space_tools::ToolOutcome;
-use gs_core::study::cheat_sheet::ParsedSheet;
+use gs_core::spaces::space_tools::{OPEN_PAGES, ToolOutcome};
 use gs_json::{Json, json};
 
 use super::agent_actions::note_agent_action;
@@ -18,19 +16,15 @@ use crate::App;
 use crate::spaces::deadline_with_space;
 use crate::spaces::space_actions::{CLOSED_SPACE, no_space_text};
 
-/// Where an open goes: the window's path, its space, the page's name for the activity entry, the
-/// item Follow lights there (the space's tab, always shown), and a note for the agent.
+/// Where an open goes: the window's path, its space, the page's name for the activity entry, and
+/// the item Follow lights there (the space's tab, always shown).
 #[derive(Debug, PartialEq)]
 struct PageTarget {
 	path: String,
 	space_id: Option<String>,
 	name: String,
 	target: Json,
-	note: Option<&'static str>,
 }
-
-const NOT_MADE: &str = "Its cheat sheet isn't made yet; the page shows that, and making one starts from there.";
-const BESIDE_LESSON: &str = "It opens beside the learner's lesson on that deadline.";
 
 /// The space page's path and name.
 fn space_page(page: &str) -> Option<(&'static str, &'static str)> {
@@ -52,7 +46,7 @@ fn space_target(space_id: Option<&str>) -> Json {
 fn page_for(app: &App, args: &Json) -> Result<PageTarget, String> {
 	let page = args["page"].str_or_empty();
 	if page == "home" {
-		return Ok(PageTarget { path: "/".to_owned(), space_id: None, name: "Home".to_owned(), target: Json::Null, note: None });
+		return Ok(PageTarget { path: "/".to_owned(), space_id: None, name: "Home".to_owned(), target: Json::Null });
 	}
 	if let Some((path, name)) = space_page(page) {
 		let space_id = args["space_id"].as_str().filter(|id| *id != "none");
@@ -60,57 +54,41 @@ fn page_for(app: &App, args: &Json) -> Result<PageTarget, String> {
 			if matches!(page, "files" | "deadlines") {
 				return Err(format!("{name} needs a space_id."));
 			}
-			return Ok(PageTarget { path: path.to_owned(), space_id: None, name: format!("No space's {name}"), target: Json::Null, note: None });
+			return Ok(PageTarget { path: path.to_owned(), space_id: None, name: format!("No space's {name}"), target: Json::Null });
 		};
 		let space = app.stores.spaces.get_space(space_id).ok_or_else(|| no_space_text(space_id))?;
 		if space["closed"].truthy() {
 			return Err(CLOSED_SPACE.to_owned());
 		}
 		let name = format!("{}'s {name}", space["name"].str_or_empty());
-		return Ok(PageTarget { path: path.to_owned(), space_id: Some(space_id.to_owned()), name, target: space_target(Some(space_id)), note: None });
+		return Ok(PageTarget { path: path.to_owned(), space_id: Some(space_id.to_owned()), name, target: space_target(Some(space_id)) });
 	}
 	if page == "lesson" {
 		let Some(lesson_id) = args["lesson_id"].as_str() else { return Err("lesson needs a lesson_id.".to_owned()) };
 		let lesson = app.stores.chats.get_chat(lesson_id).ok_or_else(|| format!("No lesson \"{lesson_id}\". Use list_lessons."))?;
 		let space_id = lesson["spaceId"].as_str().map(str::to_owned);
 		let name = lesson["title"].str_or_empty().to_owned();
-		return Ok(PageTarget { path: format!("/chat/{lesson_id}"), target: space_target(space_id.as_deref()), space_id, name, note: None });
+		return Ok(PageTarget { path: format!("/chat/{lesson_id}"), target: space_target(space_id.as_deref()), space_id, name });
 	}
-	let Some(deadline_id) = args["deadline_id"].as_str() else { return Err(format!("{page} needs a deadline_id.")) };
+	if page != "deadline" {
+		return Err(format!("There is no {page} page. Pick one of {}.", OPEN_PAGES.join(", ")));
+	}
+	let Some(deadline_id) = args["deadline_id"].as_str() else { return Err("deadline needs a deadline_id.".to_owned()) };
 	let found = deadline_with_space(app, deadline_id).ok_or_else(|| format!("No deadline \"{deadline_id}\". Use read_space."))?;
 	let space_id = found["spaceId"].str_or_empty().to_owned();
 	if app.stores.spaces.get_space(&space_id).is_some_and(|s| s["closed"].truthy()) {
 		return Err(CLOSED_SPACE.to_owned());
 	}
-	let deadline = &found["deadline"];
-	let name = deadline["name"].str_or_empty();
-	let target = space_target(Some(&space_id));
-	if page == "deadline" {
-		return Ok(PageTarget { path: format!("/space/deadline/{deadline_id}"), space_id: Some(space_id), name: name.to_owned(), target, note: None });
-	}
-	if deadline["kind"].as_str() == Some("interview") {
-		return Err(format!("{name} is an interview, and interviews have no cheat sheet."));
-	}
-	let made = app.stores.cheat_sheets.read_cheat_sheet(&space_id, deadline_id)?.is_some_and(|sheet| match sheet {
-		ParsedSheet::Sheet(sheet) => !sheet["versions"].items().is_empty(),
-		ParsedSheet::Newer => true,
-	});
-	let note = (!made).then_some(NOT_MADE);
-	Ok(PageTarget { path: format!("/space/deadline/{deadline_id}/cheat-sheet"), space_id: Some(space_id), name: format!("{name}'s cheat sheet"), target, note })
+	let name = found["deadline"]["name"].str_or_empty().to_owned();
+	Ok(PageTarget { path: format!("/space/deadline/{deadline_id}"), target: space_target(Some(&space_id)), space_id: Some(space_id), name })
 }
 
 /// The pages that show the window's own space.
 const SPACE_PAGES: [&str; 4] = ["/space", "/space/files", "/space/deadlines", "/graph"];
 
-/// What the agent hears when the window shows this page already, or a lesson on the cheat
-/// sheet's deadline (the sheet then opens beside it).
-fn already_there(app: &App, page: &PageTarget, here: Option<&WindowPage>) -> Option<&'static str> {
+/// What the agent hears when the window shows this page already.
+fn already_there(page: &PageTarget, here: Option<&WindowPage>) -> Option<&'static str> {
 	let here = here?;
-	let sheet_of = page.path.strip_prefix("/space/deadline/").and_then(|p| p.strip_suffix("/cheat-sheet"));
-	if let (Some(lesson_id), Some(deadline_id)) = (here.path.strip_prefix("/chat/"), sheet_of) {
-		let lesson = app.stores.chats.get_chat(lesson_id)?;
-		return (lesson["deadlineId"].as_str() == Some(deadline_id)).then_some(BESIDE_LESSON);
-	}
 	let same_space = !SPACE_PAGES.contains(&page.path.as_str()) || here.space_id == page.space_id;
 	(here.path == page.path && same_space).then_some("The learner is already on that page, so nothing moved.")
 }
@@ -131,21 +109,17 @@ pub(crate) fn open_page(app: &App, caller: Option<&str>, args: &Json) -> ToolOut
 		Err(refused) => return ToolOutcome::Err(refused),
 	};
 	let here = window_page(app);
-	let there = already_there(app, &page, here.as_ref());
+	let there = already_there(&page, here.as_ref());
 	let action = json!({ "label": format!("Opening {}", page.name), "spaceId": page.space_id, "target": page.target, "page": page.path, "open": true });
 	note_agent_action(app, caller, &action);
 	if let Some(shell) = &app.shell {
 		shell.send(gs_shell_rpc::ToShell::ShowWindow { page: with_space(&page) });
 	}
 	let said = there.unwrap_or("Sent to the godspeed window; it may offer Go to instead if the learner is typing.");
-	let text = match page.note {
-		Some(note) => format!("{said} {note}"),
-		None => said.to_owned(),
-	};
-	ToolOutcome::Ok { value: json!({ "page": page.name, "note": text }), changes: Vec::new() }
+	ToolOutcome::Ok { value: json!({ "page": page.name, "note": said }), changes: Vec::new() }
 }
 
-/// open_page for a lesson's teacher or the cheat sheet's agent, named as the teacher.
+/// open_page for a lesson's teacher, named as the teacher.
 pub(crate) fn agent_open_page(app: &Arc<App>) -> OpenPage {
 	let app = app.clone();
 	Arc::new(move |args| match open_page(&app, Some(&teacher_name(&app)), args) {
@@ -189,7 +163,6 @@ mod tests {
 			(json!({ "page": "deadlines", "space_id": space_id }), "/space/deadlines", Some(&space_id), "CSE 21's Deadlines", tab.clone()),
 			(json!({ "page": "graph", "space_id": space_id }), "/graph", Some(&space_id), "CSE 21's Graph", tab.clone()),
 			(json!({ "page": "deadline", "deadline_id": deadline_id }), &format!("/space/deadline/{deadline_id}"), Some(&space_id), "HW6", tab.clone()),
-			(json!({ "page": "cheat_sheet", "deadline_id": deadline_id }), &format!("/space/deadline/{deadline_id}/cheat-sheet"), Some(&space_id), "HW6's cheat sheet", tab.clone()),
 			(json!({ "page": "lesson", "lesson_id": lesson_id }), &format!("/chat/{lesson_id}"), Some(&space_id), "Sums", tab),
 		];
 		for (args, path, space, name, target) in cases {
@@ -206,15 +179,14 @@ mod tests {
 		let root = scratch_dir("open-page-refusals");
 		let app = test_app(&root);
 		let space_id = app.stores.spaces.create_space(&json!({ "name": "CSE 21" })).unwrap()["id"].str_or_empty().to_owned();
-		let interview = app.stores.spaces.add_deadline(&space_id, &json!({ "name": "Onsite", "kind": "interview", "date": "2099-01-15" })).unwrap()["id"].str_or_empty().to_owned();
 		assert_eq!(refused(&app, json!({ "page": "progress", "space_id": "spc_gone" })), "No space \"spc_gone\". Use list_spaces.");
 		assert_eq!(refused(&app, json!({ "page": "files" })), "Files needs a space_id.");
 		assert_eq!(refused(&app, json!({ "page": "deadlines", "space_id": "none" })), "Deadlines needs a space_id.");
 		assert_eq!(refused(&app, json!({ "page": "deadline", "deadline_id": "ddl_gone" })), "No deadline \"ddl_gone\". Use read_space.");
-		assert_eq!(refused(&app, json!({ "page": "cheat_sheet" })), "cheat_sheet needs a deadline_id.");
+		assert_eq!(refused(&app, json!({ "page": "deadline" })), "deadline needs a deadline_id.");
+		assert_eq!(refused(&app, json!({ "page": "cheat_sheet", "deadline_id": "ddl_x" })), "There is no cheat_sheet page. Pick one of home, progress, files, deadlines, graph, deadline, lesson.");
 		assert_eq!(refused(&app, json!({ "page": "lesson" })), "lesson needs a lesson_id.");
 		assert_eq!(refused(&app, json!({ "page": "lesson", "lesson_id": "chat_gone" })), "No lesson \"chat_gone\". Use list_lessons.");
-		assert_eq!(refused(&app, json!({ "page": "cheat_sheet", "deadline_id": interview })), "Onsite is an interview, and interviews have no cheat sheet.");
 		app.stores.spaces.update_space(&space_id, &json!({ "closed": true })).unwrap();
 		assert_eq!(refused(&app, json!({ "page": "files", "space_id": space_id })), CLOSED_SPACE);
 		assert!(recent_agent_actions(&app).is_empty(), "nothing refused is opened");
@@ -230,10 +202,10 @@ mod tests {
 		let app = test_app(&root);
 		let space_id = app.stores.spaces.create_space(&json!({ "name": "CSE 21" })).unwrap()["id"].str_or_empty().to_owned();
 		let deadline_id = app.stores.spaces.add_deadline(&space_id, &json!({ "name": "Midterm", "kind": "exam", "date": "2099-01-15" })).unwrap()["id"].str_or_empty().to_owned();
-		let sheet = json!({ "page": "cheat_sheet", "deadline_id": deadline_id });
-		assert_eq!(note(open_page(&app, Some("Claude Code"), &sheet)), format!("Sent to the godspeed window; it may offer Go to instead if the learner is typing. {NOT_MADE}"));
-		note(open_page(&app, Some("Claude Code"), &sheet));
-		let opens: Vec<Json> = recent_agent_actions(&app).into_iter().filter(|a| a["label"].as_str() == Some("Opening Midterm's cheat sheet")).collect();
+		let deadline = json!({ "page": "deadline", "deadline_id": deadline_id });
+		assert_eq!(note(open_page(&app, Some("Claude Code"), &deadline)), "Sent to the godspeed window; it may offer Go to instead if the learner is typing.");
+		note(open_page(&app, Some("Claude Code"), &deadline));
+		let opens: Vec<Json> = recent_agent_actions(&app).into_iter().filter(|a| a["label"].as_str() == Some("Opening Midterm")).collect();
 		assert_eq!(opens.len(), 2);
 		assert_eq!(opens[0]["open"], json!(true));
 
@@ -242,9 +214,5 @@ mod tests {
 		assert!(note(open_page(&app, None, &files)).starts_with("Sent to"), "another space's Files");
 		set_window(&app, Some(WindowPage { path: "/space/files".to_owned(), space_id: Some(space_id.clone()) }));
 		assert_eq!(note(open_page(&app, None, &files)), "The learner is already on that page, so nothing moved.");
-
-		let lesson_id = app.stores.chats.create_chat("Study for Midterm", Some("study"), Some(&space_id), Some(&deadline_id), &[]).unwrap()["id"].str_or_empty().to_owned();
-		set_window(&app, Some(WindowPage { path: format!("/chat/{lesson_id}"), space_id: Some(space_id.clone()) }));
-		assert!(note(open_page(&app, None, &sheet)).starts_with(BESIDE_LESSON));
 	}
 }

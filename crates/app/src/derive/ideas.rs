@@ -97,7 +97,6 @@ pub(crate) fn everything(facts: &IdeaFacts) -> Vec<IdeaGroup> {
 	let deadlines = near(facts);
 	let first_deadline = deadlines.first().map(|d| d.name.as_ref());
 	let homework = deadlines.iter().find(|d| matches!(d.kind.as_ref(), "homework" | "project")).map(|d| d.name.as_ref());
-	let sheet = deadlines.iter().find(|d| d.kind.as_ref() != "interview").map(|d| d.name.as_ref());
 	let mock = deadlines.iter().find(|d| matches!(d.kind.as_ref(), "exam" | "quiz" | "interview")).map(|d| d.name.as_ref());
 	let space = facts.space.as_ref();
 
@@ -132,7 +131,6 @@ pub(crate) fn everything(facts: &IdeaFacts) -> Vec<IdeaGroup> {
 				if facts.spaces > 0 { can(ADD_DEADLINE) } else { needs(ADD_DEADLINE, "needs a space") },
 				with_named(first_deadline, |name| format!("Get me ready for {name}"), "Get me ready for a deadline", "needs a deadline"),
 				with_named(homework, |name| format!("Help me with {name}"), "Help me with my homework", "needs a homework deadline"),
-				with_named(sheet, |name| format!("Make a cheat sheet for {name}"), "Make a cheat sheet", "needs a deadline"),
 				with_named(mock, |name| format!("Write a mock exam for {name}"), "Write a mock exam", "needs an exam or quiz deadline"),
 			],
 		},
@@ -184,8 +182,7 @@ mod tests {
 		assert_eq!(groups[0].ideas[3].needs.as_deref(), Some("needs Obsidian or a notes folder"));
 		assert_eq!(groups[1].ideas[2], can("Get me ready for Midterm"));
 		assert_eq!(groups[1].ideas[3], can("Help me with HW 4"));
-		assert_eq!(groups[1].ideas[4], can("Make a cheat sheet for Midterm"));
-		assert_eq!(groups[1].ideas[5], can("Write a mock exam for Midterm"));
+		assert_eq!(groups[1].ideas[4], can("Write a mock exam for Midterm"));
 		assert_eq!(groups[2].ideas[0], can("Update Probability"));
 		assert_eq!(groups[2].ideas[2], can(FIND));
 		assert_eq!(groups[3].ideas[1], can("What do I know in Probability?"));

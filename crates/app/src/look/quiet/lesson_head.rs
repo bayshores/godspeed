@@ -1,8 +1,7 @@
 //! The lesson's Top Bar crumb and right-side page words:
 //! - Crumb (`lesson_bar_crumb`): live lesson title on the lit space color block (click or `F2`
 //!   turns it into an inline field `ctl:head:rename-field`).
-//! - Actions (`lesson_bar_actions`): `Document` / `Cheat sheet` dock toggles, installed lesson
-//!   plugin words, and `Find` (which replaces the other lesson words while open).
+//! - Actions (`lesson_bar_actions`): the `Document` dock toggle, installed lesson plugin words, and `Find` (which replaces the other lesson words while open).
 
 use std::rc::Rc;
 
@@ -12,7 +11,6 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Hsla, MouseButton, SharedString, Window, div, px};
 
 use super::bar_find::{BarFind, Found, OnBar, bar_find};
-use crate::derive::lesson_dock::DockPanelKind;
 use crate::kit::{bar_tile, ctl};
 use crate::kit::field;
 use crate::kit::keys::{Key, KeyKind};
@@ -76,8 +74,8 @@ fn session_bar_crumb(
 }
 
 /// Draws the lesson's right-side Top Bar words (optional Space `Graph`, plugins, `Document` when
-/// not in a wide Space workspace where `File` lives in the right switcher, `Cheat sheet`, and
-/// `Find`). When Find is open, its field replaces the rest.
+/// not in a wide Space workspace where `File` lives in the right switcher, and `Find`). When Find
+/// is open, its field replaces the rest.
 pub(super) fn lesson_bar_actions(
 	lesson: &Entity<LessonPage>,
 	plugins: Option<&Entity<LessonBar>>,
@@ -86,13 +84,12 @@ pub(super) fn lesson_bar_actions(
 	narrow: bool,
 	cx: &mut App,
 ) -> AnyElement {
-	let (finding, has_docs, has_sheets, active_dock, has_space) = {
+	let (finding, has_docs, document_open, has_space) = {
 		let state = lesson.read(cx);
 		(
 			state.find.as_ref().map(|find| (find.field.clone(), find.places.len(), find.at)),
 			state.panels.has_documents(),
-			state.panels.has_sheets(),
-			state.panels.active_dock(),
+			state.panels.document_open(),
 			state.space.is_some(),
 		)
 	};
@@ -104,14 +101,8 @@ pub(super) fn lesson_bar_actions(
 	let doc_key = show_doc.then(|| {
 		let page = lesson.clone();
 		bar_tile::words("head", "document", "Document", cx)
-			.aria_expanded(active_dock == Some(DockPanelKind::Document))
-			.on_click(move |_, _, cx| page.update(cx, |p, cx| p.toggle_dock(DockPanelKind::Document, cx)))
-	});
-	let sheet_key = has_sheets.then(|| {
-		let page = lesson.clone();
-		bar_tile::words("head", "cheat-sheet", "Cheat sheet", cx)
-			.aria_expanded(active_dock == Some(DockPanelKind::Sheet))
-			.on_click(move |_, _, cx| page.update(cx, |p, cx| p.toggle_dock(DockPanelKind::Sheet, cx)))
+			.aria_expanded(document_open)
+			.on_click(move |_, _, cx| page.update(cx, |p, cx| p.toggle_document(cx)))
 	});
 	let plugin_el = plugins.map(|plugins| plugin_words(plugins, cx));
 	h_flex()
@@ -121,7 +112,6 @@ pub(super) fn lesson_bar_actions(
 		.children(graph_word)
 		.children(plugin_el)
 		.children(doc_key)
-		.children(sheet_key)
 		.child(find)
 		.into_any_element()
 }

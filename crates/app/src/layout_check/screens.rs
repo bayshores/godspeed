@@ -22,7 +22,7 @@ use gs_base::clock;
 
 use super::lesson_fixture::CHAT_ID;
 use super::lesson_views::{LESSON_ARMS, LESSON_STATES, LessonShows, lesson_screen, lesson_screens};
-use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, predicted_page, progress_views, screens_activity, screens_approvals, screens_ask, screens_calc, screens_cheat_sheet, screens_deadlines, screens_diagrams, screens_fields, screens_files, screens_first_run, screens_graph, screens_graph_facts, screens_graph_shapes, screens_graph_spaces, screens_home_live, screens_lesson_layout, screens_lesson_panels, screens_live_lesson, screens_mock, screens_one_window, screens_os_menus, screens_plugins_demos, screens_popups, screens_questions, screens_reading, screens_settings, screens_settings_agent, screens_sound, screens_space_dialogs, screens_state, screens_study, screens_sync, settle, shortcuts, tab_order, teacher_key, views};
+use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, predicted_page, progress_views, screens_activity, screens_approvals, screens_ask, screens_calc, screens_deadlines, screens_diagrams, screens_fields, screens_files, screens_first_run, screens_graph, screens_graph_facts, screens_graph_shapes, screens_graph_spaces, screens_home_live, screens_lesson_layout, screens_lesson_panels, screens_live_lesson, screens_mock, screens_one_window, screens_os_menus, screens_plugins_demos, screens_popups, screens_questions, screens_reading, screens_settings, screens_settings_agent, screens_sound, screens_space_dialogs, screens_state, screens_study, screens_sync, settle, shortcuts, tab_order, teacher_key, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::look::ActiveLook as _;
@@ -38,7 +38,7 @@ use crate::records::feed::Snapshot;
 use crate::records::lesson::QuestionKind;
 
 const SHARDS: usize = 16;
-const PLACE_ARMS: usize = 11;
+const PLACE_ARMS: usize = 10;
 const HOME_ARMS: usize = 5;
 const PROGRESS_ARMS: usize = 5;
 
@@ -85,7 +85,6 @@ pub(super) const NAMED: &[(&str, fn())] = &[
 	("approvals:all", screens_approvals::approval_and_start_screens_pass_at_all_four_widths),
 	("ask:all", screens_ask::ask_screens_and_interactions_pass_at_all_four_widths),
 	("calc:all", screens_calc::inline_calculator_passes_layout_tab_keep_and_esc_at_all_four_widths),
-	("cheat-sheet:all", screens_cheat_sheet::cheat_sheet_studio_screens_and_interactions_pass_at_all_four_widths),
 	("deadlines:all", screens_deadlines::deadlines_tab_dialog_and_detail_pass_at_all_four_widths),
 	("diagrams:all", screens_diagrams::mermaid_diagrams_enlarge_and_error_fallback_pass_at_all_four_widths),
 	("fields:all", screens_fields::all_fields_pass_layout_at_the_four_widths),
@@ -132,7 +131,7 @@ fn places() -> [Place; PLACE_ARMS] {
 		sp(SpacePage::Progress), sp(SpacePage::Graph),
 		Place::Plugin { space: "spc_prob".into(), plugin: "probe".into() },
 		Place::Graph,
-		Place::Deadline("dl_mid".into()), Place::CheatSheet("dl_mid".into()),
+		Place::Deadline("dl_mid".into()),
 		Place::Mock { space: "spc_prob".into(), mock: "mock_1".into() },
 		Place::SavedLesson(CHAT_ID.into()), Place::Gone("/missing".into()),
 	]
@@ -171,20 +170,9 @@ fn screens_for(place: &Place) -> (usize, Vec<Screen>) {
 			}],
 		),
 		Place::Deadline(_) => (6, vec![Screen { name: "deadline", place: Place::Deadline("dl_mid".into()), data: with_data, prepare: screens_deadlines::prepare_deadline_detail, animating: false, lesson: false }]),
-		Place::CheatSheet(_) => (
-			7,
-			vec![Screen {
-				name: "cheat-sheet",
-				place: Place::CheatSheet("dl_mid".into()),
-				data: with_data,
-				prepare: screens_cheat_sheet::prepare_studio,
-				animating: false,
-				lesson: false,
-			}],
-		),
-		Place::Mock { .. } => (8, screens_mock::mock_screens()),
-		Place::SavedLesson(_) => (9, lesson_screens()),
-		Place::Gone(_) => (10, one("gone", Place::Gone("/missing".into()))),
+		Place::Mock { .. } => (7, screens_mock::mock_screens()),
+		Place::SavedLesson(_) => (8, lesson_screens()),
+		Place::Gone(_) => (9, one("gone", Place::Gone("/missing".into()))),
 	}
 }
 

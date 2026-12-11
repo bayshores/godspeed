@@ -15,13 +15,12 @@ use crate::records::deadlines::Deadline;
 pub(crate) const OVERDUE_ASK_DAYS: i64 = 7;
 
 /// Whether corner upkeep cards wait on `place` (focused writing/exam/canvas pages whose pinned
-/// bottom controls would sit behind a corner card: lessons, mocks, cheat sheets, and Graph).
+/// bottom controls would sit behind a corner card: lessons, mocks, and Graph).
 pub(crate) fn corner_cards_held(place: &Place) -> bool {
 	matches!(
 		place,
 		Place::SavedLesson(_)
 			| Place::Mock { .. }
-			| Place::CheatSheet(_)
 			| Place::Space { page: SpacePage::Graph, .. }
 			| Place::Graph
 	)
@@ -137,10 +136,9 @@ mod tests {
 		assert_eq!(gap_to_show(&gaps, &own_plugin, &open, &none).map(|g| g.key.as_str()), Some("spc_21:hw6:1"));
 		// Pages of no space show none.
 		assert_eq!(gap_to_show(&gaps, &Place::Settings, &open, &none), None);
-		// Focused pages (lessons, mocks, cheat sheets, Graph) hold corner cards back.
+		// Focused pages (lessons, mocks, Graph) hold corner cards back.
 		assert_eq!(gap_to_show(&gaps, &Place::SavedLesson("chat_1".into()), &open, &none), None);
 		assert_eq!(gap_to_show(&gaps, &Place::Mock { space: "spc_21".into(), mock: "m1".into() }, &open, &none), None);
-		assert_eq!(gap_to_show(&gaps, &Place::CheatSheet("dl_1".into()), &open, &none), None);
 		assert_eq!(gap_to_show(&gaps, &Place::Space { id: "spc_21".into(), page: SpacePage::Graph }, &open, &none), None);
 		assert_eq!(gap_to_show(&gaps, &Place::Graph, &open, &none), None);
 		// Gaps already handed to the teacher stay hidden for this run.

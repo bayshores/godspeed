@@ -5,7 +5,7 @@
 
 use std::fmt;
 use std::future::Future;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
@@ -42,8 +42,6 @@ type OnUsage = Arc<dyn Fn(Usage) + Send + Sync>;
 /// Called before a godspeed tool runs, with its name and arguments. An `Err` ends the job with
 /// that failure before the tool runs.
 pub type OnToolStart = Arc<dyn Fn(&str, &Json) -> Result<(), String> + Send + Sync>;
-/// Called when one of the agent's own tools starts, with its name and input.
-type OnOwnTool = Arc<dyn Fn(&str, &Json) + Send + Sync>;
 /// The learner's answer to one of the agent's permission questions.
 pub type Approve = Arc<dyn Fn(Ask) -> BoxFuture<'static, Verdict> + Send + Sync>;
 /// Asked once, when the first turn ends, with its last text and whether it hit `max_calls`:
@@ -55,15 +53,11 @@ pub struct OneOff {
 	pub instructions: String,
 	pub input: Vec<Part>,
 	pub host: ToolHost,
-	/// The folder the agent works in; None is a folder of the job's own, which the job agent
-	/// makes (`run_once` is given the folder to use).
-	pub cwd: Option<PathBuf>,
 	/// Model calls allowed. Past it the agent is stopped, and the text so far is the result.
 	pub max_calls: usize,
 	pub abort: Abort,
 	pub on_usage: Option<OnUsage>,
 	pub on_tool_start: Option<OnToolStart>,
-	pub on_own_tool: Option<OnOwnTool>,
 	/// None refuses every permission question.
 	pub approve: Option<Approve>,
 	pub follow_up: Option<FollowUp>,
@@ -77,12 +71,10 @@ impl OneOff {
 			instructions,
 			input,
 			host,
-			cwd: None,
 			max_calls,
 			abort,
 			on_usage: None,
 			on_tool_start: None,
-			on_own_tool: None,
 			approve: None,
 			follow_up: None,
 			builtin_tools: Vec::new(),
@@ -180,11 +172,6 @@ impl Run {
 			let Some(event) = event else { return Err(RunError::Failed("the agent stopped".to_owned())) };
 			match event {
 				SessionEvent::TextDone(text) if !self.capped => self.text = text,
-				SessionEvent::OwnTool { name, input, done: false, .. } => {
-					if let Some(on_own_tool) = &self.job.on_own_tool {
-						on_own_tool(&name, &input);
-					}
-				}
 				SessionEvent::ToolCall { call, reply } if !self.capped => {
 					let answer = self.call(session, call).await?;
 					let _ = reply.send(answer);

@@ -1,5 +1,5 @@
-//! Search over one space's files for the lesson and cheat-sheet agents (searchSpaceFiles and
-//! readPassage in search-index.ts): the space record is read at call time, so new files count.
+//! Search over one space's files for a lesson's teacher (searchSpaceFiles and readPassage in
+//! search-index.ts): the space record is read at call time, so new files count.
 
 use std::collections::HashSet;
 use std::path::Path;

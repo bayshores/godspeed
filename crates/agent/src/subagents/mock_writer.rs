@@ -111,7 +111,7 @@ pub async fn write_mock_questions(agent: &dyn JobAgent, input: MockRequest, form
 		"Send every question of the mock, in order.",
 		questions_schema(),
 		MOCK_QUESTIONS_INSTRUCTIONS.to_owned(),
-		Json::from(input.prompt),
+		input.prompt,
 		"the agent never sent the questions",
 	);
 	opts.fill = Some(Box::new(|raw: Json| raw["questions"].clone()));
@@ -144,7 +144,7 @@ pub async fn grade_mock(agent: &dyn JobAgent, input: MockRequest, mock: &Json) -
 		"Send the grade of every answered question.",
 		grades_schema(),
 		GRADE_MOCK_INSTRUCTIONS.to_owned(),
-		Json::from(input.prompt),
+		input.prompt,
 		"the agent never sent the grades",
 	);
 	opts.fill = Some(Box::new(|raw: Json| raw["grades"].clone()));

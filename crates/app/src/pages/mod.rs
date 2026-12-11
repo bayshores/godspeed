@@ -5,9 +5,6 @@ pub(crate) mod ask;
 pub(crate) mod ask_actions;
 pub(crate) mod ask_model;
 pub(crate) mod ask_quick_check;
-pub(crate) mod cheat_sheet;
-mod cheat_sheet_actions;
-pub(crate) mod cheat_sheet_canvas;
 pub(crate) mod deadline_detail;
 pub(crate) mod deadline_dialog_state;
 pub(crate) mod file_tree;
@@ -64,8 +61,6 @@ pub(crate) enum Place {
 	Graph,
 	/// A deadline's own page, by its id.
 	Deadline(SharedString),
-	/// A deadline's cheat sheet, by the deadline's id.
-	CheatSheet(SharedString),
 	/// A mock exam, by its space and its own id.
 	Mock { space: SharedString, mock: SharedString },
 	/// A lesson inside the Study hub, by its chat id.

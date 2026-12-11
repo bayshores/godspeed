@@ -943,7 +943,7 @@
 	{
 		"name": "open_page",
 		"title": "Open a page",
-		"description": "Open a page in the learner's godspeed window when they ask to see something (\"open my cheat sheet\"), even with Follow off; brings the window forward. Never jumps away from unsent lesson text, a running mock or an open dialog: then the window offers Go to instead.",
+		"description": "Open a page in the learner's godspeed window when they ask to see something (\"open Midterm 2\"), even with Follow off; brings the window forward. Never jumps away from unsent lesson text, a running mock or an open dialog: then the window offers Go to instead.",
 		"inputSchema": {
 			"type": "object",
 			"$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -957,10 +957,9 @@
 						"deadlines",
 						"graph",
 						"deadline",
-						"cheat_sheet",
 						"lesson"
 					],
-					"description": "home, a space's progress, files, deadlines or graph, a deadline, its cheat_sheet, or a lesson."
+					"description": "home, a space's progress, files, deadlines or graph, a deadline, or a lesson."
 				},
 				"space_id": {
 					"type": "string",
@@ -968,7 +967,7 @@
 				},
 				"deadline_id": {
 					"type": "string",
-					"description": "With deadline or cheat_sheet: the deadline's id from read_space."
+					"description": "With deadline: the deadline's id from read_space."
 				},
 				"lesson_id": {
 					"type": "string",

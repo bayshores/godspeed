@@ -241,6 +241,10 @@ pub fn read_space_record(parsed: &Json, now: i64, fresh_color: impl FnOnce() -> 
 	if !removed.is_empty() {
 		out.insert("removedFiles", Json::Arr(removed));
 	}
+	let moved: Vec<Json> = parsed["movedSheets"].items().iter().filter(|key| key.as_str().is_some()).cloned().collect();
+	if !moved.is_empty() {
+		out.insert("movedSheets", Json::Arr(moved));
+	}
 	if let Some(deadlines) = deadlines {
 		out.insert("deadlines", Json::Arr(deadlines));
 	}
@@ -508,6 +512,13 @@ mod tests {
 		});
 		let record = read_space_record(&parsed, now, || 3).unwrap();
 		assert_eq!(stringify(&record["removedFiles"]), r#"[{"id":"a","name":"a","at":"2026-11-01T00:00:00.000Z"}]"#);
+	}
+
+	#[test]
+	fn the_moved_sheets_keep_only_their_keys() {
+		let parsed = json!({ "id": "cls_a", "name": "n", "createdAt": "c", "updatedAt": "u", "movedSheets": ["cls_a/ddl_b", 3] });
+		assert_eq!(stringify(&read_space_record(&parsed, 0, || 3).unwrap()["movedSheets"]), r#"["cls_a/ddl_b"]"#);
+		assert!(read_space_record(&json!({ "id": "cls_a", "name": "n", "createdAt": "c", "updatedAt": "u" }), 0, || 3).unwrap().get("movedSheets").is_none());
 	}
 
 	#[test]

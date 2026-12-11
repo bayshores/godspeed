@@ -286,11 +286,17 @@ pub fn remove_dir_if_present(dir: &Path) -> Result<(), String> {
 	}
 }
 
+/// `err` worded as Node words it, naming the path it failed on, with its kind kept: a log of a
+/// failed copy then says which file.
+pub fn with_path(err: io::Error, syscall: &str, path: &Path) -> io::Error {
+	io::Error::new(err.kind(), node_error_message(&err, syscall, path))
+}
+
 /// Copies everything under `from` into the new folder `to`.
 pub fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
-	std::fs::create_dir(to)?;
-	for entry in std::fs::read_dir(from)? {
-		let entry = entry?;
+	std::fs::create_dir(to).map_err(|err| with_path(err, "mkdir", to))?;
+	for entry in std::fs::read_dir(from).map_err(|err| with_path(err, "scandir", from))? {
+		let entry = entry.map_err(|err| with_path(err, "scandir", from))?;
 		copy_entry(&entry, &to.join(entry.file_name()))?;
 	}
 	Ok(())
@@ -299,9 +305,9 @@ pub fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
 /// Copies one entry of a folder to `target`: a folder whole, a file flushed, a link as a link
 /// (never followed). A socket or pipe holds no data and is left out.
 pub fn copy_entry(entry: &std::fs::DirEntry, target: &Path) -> io::Result<()> {
-	let kind = entry.file_type()?;
+	let kind = entry.file_type().map_err(|err| with_path(err, "lstat", &entry.path()))?;
 	if kind.is_symlink() {
-		copy_link(&entry.path(), target)
+		copy_link(&entry.path(), target).map_err(|err| with_path(err, "symlink", &entry.path()))
 	} else if kind.is_dir() {
 		copy_dir(&entry.path(), target)
 	} else if kind.is_file() {
@@ -324,8 +330,8 @@ fn copy_link(source: &Path, target: &Path) -> io::Result<()> {
 
 /// A copy that is on the disk before anything renames it into place.
 pub fn copy_synced(from: &Path, to: &Path) -> io::Result<()> {
-	std::fs::copy(from, to)?;
-	flush(to)
+	std::fs::copy(from, to).map_err(|err| io::Error::new(err.kind(), format!("{} -> '{}'", node_error_message(&err, "copyfile", from), to.display())))?;
+	flush(to).map_err(|err| with_path(err, "fsync", to))
 }
 
 #[cfg(unix)]
@@ -478,6 +484,21 @@ mod tests {
 		assert!(std::fs::metadata(d.join("to/sub/object")).unwrap().permissions().readonly(), "still read-only");
 		#[cfg(unix)]
 		assert_eq!(std::fs::read_link(d.join("to/link")).unwrap(), Path::new("b.txt"), "a link stays a link");
+		std::fs::remove_dir_all(d).unwrap();
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_failed_copy_names_the_file_it_failed_on() {
+		use std::os::unix::fs::PermissionsExt;
+		let d = dir("copy-fails");
+		let locked = d.join("from/sub/pic.png");
+		write_text_atomic(&locked, "png").unwrap();
+		std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+		let err = copy_dir(&d.join("from"), &d.join("to")).unwrap_err();
+		std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o644)).unwrap();
+		assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+		assert_eq!(err.to_string(), format!("EACCES: permission denied, copyfile '{}' -> '{}'", locked.display(), d.join("to/sub/pic.png").display()));
 		std::fs::remove_dir_all(d).unwrap();
 	}
 

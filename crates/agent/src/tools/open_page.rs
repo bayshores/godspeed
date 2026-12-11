@@ -1,5 +1,5 @@
-//! open_page: a lesson's teacher, or the cheat sheet's agent, opens a page in the learner's
-//! window when they ask to see something, like the Ask page chat's tool of the same name.
+//! open_page: a lesson's teacher opens a page in the learner's window when they ask to see
+//! something, like the Ask page chat's tool of the same name.
 
 use std::sync::Arc;
 
@@ -12,7 +12,7 @@ use super::fn_tool::FnTool;
 /// Opens the page the arguments name: what the agent hears, or the refusal.
 pub type OpenPage = Arc<dyn Fn(&Json) -> Result<String, String> + Send + Sync>;
 
-pub fn open_page_tool(open: OpenPage) -> FnTool {
+pub(crate) fn open_page_tool(open: OpenPage) -> FnTool {
 	let t = &*SPACE_ARG_TEXT;
 	let parameters = object(
 		&["page"],

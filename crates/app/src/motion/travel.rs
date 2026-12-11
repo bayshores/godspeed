@@ -1,6 +1,6 @@
 //! Directional 420 ms Page Travel (`.lh-travel`).
 //! Pages at depth 0 sit side by side in top-bar order (Home, open spaces with their chats,
-//! Settings); deeper sheets (Graph and Deadline at depth 1; Mock and CheatSheet at depth 2) slide
+//! Settings); deeper sheets (Graph and Deadline at depth 1; Mock at depth 2) slide
 //! up over the stationary lower page and back down when leaving.
 
 use std::rc::Rc;
@@ -71,7 +71,6 @@ fn shares_page_entity(a: &Place, b: &Place) -> bool {
 		(Place::Settings, Place::Settings)
 			| (Place::SavedLesson(_), Place::SavedLesson(_))
 			| (Place::Deadline(_), Place::Deadline(_))
-			| (Place::CheatSheet(_), Place::CheatSheet(_))
 			| (Place::Mock { .. }, Place::Mock { .. })
 			| (Place::Plugin { .. }, Place::Plugin { .. })
 			| (Place::Graph, Place::Graph)
@@ -193,10 +192,10 @@ fn space_tab_offset(page: SpacePage) -> usize {
 }
 
 /// Depth of `place` in the sheet stack (0 for top-bar workspaces and in-workspace chats, 1 for
-/// whole-window sheets Graph and Deadline, 2 for Mock and CheatSheet).
+/// whole-window sheets Graph and Deadline, 2 for Mock).
 pub(crate) fn place_depth(place: &Place) -> u8 {
 	match place {
-		Place::Mock { .. } | Place::CheatSheet(_) => 2,
+		Place::Mock { .. } => 2,
 		Place::Deadline(_) | Place::Space { page: SpacePage::Graph, .. } | Place::Graph => 1,
 		_ => 0,
 	}
@@ -244,11 +243,6 @@ pub(crate) fn place_coord(place: &Place, open_spaces: &[Space], active_space: Op
 			key: format!("mock:{space}:{mock}").into(),
 			depth,
 			column: space_col(space.as_ref()),
-		},
-		Place::CheatSheet(id) => TravelCoord {
-			key: format!("sheet:{id}").into(),
-			depth,
-			column: active_space.map_or((2 + open_spaces.len()) * SPACE_STRIDE, space_col),
 		},
 		Place::Gone(path) => TravelCoord {
 			key: format!("gone:{path}").into(),
@@ -409,14 +403,12 @@ mod tests {
 		let lesson_a2 = coord(&Place::SavedLesson("chat_a2".into()), Some("spc_a"));
 		let lesson_b = coord(&Place::SavedLesson("chat_b".into()), Some("spc_b"));
 		let mock = coord(&Place::Mock { space: "spc_a".into(), mock: "mock_1".into() }, Some("spc_a"));
-		let sheet = coord(&Place::CheatSheet("dl_1".into()), Some("spc_a"));
 
 		assert_eq!(lesson_a1.depth, 0);
 		assert_eq!(home_chat_1.depth, 0);
 		assert_eq!(home_chat_1.column, home.column);
 		assert_eq!(lesson_a1.column, spc_a_prog.column);
 		assert_eq!(mock.depth, 2);
-		assert_eq!(sheet.depth, 2);
 
 		// Same-workspace transitions return None so zero 420 ms PageTravel fires.
 		assert_eq!(way_between(&home, &home), None);
@@ -438,7 +430,7 @@ mod tests {
 		assert_eq!(way_between(&spc_b_prog, &settings), Some(TravelWay::Right));
 		assert_eq!(way_between(&settings, &home), Some(TravelWay::Left));
 
-		// Deeper sheets (depth 1 Graph/Deadline, depth 2 Mock/CheatSheet) slide Up and Down.
+		// Deeper sheets (depth 1 Graph/Deadline, depth 2 Mock) slide Up and Down.
 		assert_eq!(way_between(&spc_a_prog, &graph), Some(TravelWay::Up));
 		assert_eq!(way_between(&graph, &spc_a_prog), Some(TravelWay::Down));
 		assert_eq!(way_between(&spc_a_prog, &deadline), Some(TravelWay::Up));

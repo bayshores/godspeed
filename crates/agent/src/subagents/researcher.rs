@@ -8,7 +8,6 @@ use std::sync::Arc;
 use gs_engine::turn::abort::Abort;
 use gs_engine::turn::job_session::{Approve, OnToolStart, RunError};
 use gs_engine::turn::tool::Tool;
-use gs_json::Json;
 use gs_pdf::Pdf;
 
 use super::job_agent::{JobAgent, Priority};
@@ -103,7 +102,7 @@ fn research_tools(pdf: &Pdf, pdf_dir: &Path, search_key: Option<String>) -> Vec<
 pub(crate) async fn run_researcher_agent(agent: &dyn JobAgent, prompt: &str, opts: ResearcherRunOptions<'_>) -> Result<String, RunError> {
 	let system_prompt = instructions(opts.search_key.is_some());
 	let tools = research_tools(opts.pdf, opts.pdf_dir, opts.search_key);
-	let mut run = SubagentRunOptions::new(opts.label, &system_prompt, Json::from(prompt), MAX_TURNS);
+	let mut run = SubagentRunOptions::new(opts.label, &system_prompt, prompt.to_owned(), MAX_TURNS);
 	run.abort_signal = opts.abort_signal;
 	run.on_usage = opts.on_usage;
 	run.on_tool_start = opts.on_tool_start;

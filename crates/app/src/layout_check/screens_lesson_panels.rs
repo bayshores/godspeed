@@ -1,6 +1,6 @@
 //! Headless Mac checks for the lesson head, inline rename, Lesson More menu, Lesson stats card,
-//! Move/Delete/Skip/Discard dialogs, docked Document panel (with citation jump + width resize),
-//! and docked Cheat sheet panel across all four widths.
+//! Move/Delete/Skip/Discard dialogs, and the docked Document panel (with citation jump + width
+//! resize) across all four widths.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -13,14 +13,14 @@ use super::lesson_fixture::{CHAT_ID, PAGE_BYTES};
 use super::lesson_views::load_arrival;
 use super::reach::click_in_sight;
 use super::{HEIGHT, WIDTHS, check_dialog_rules, check_frame_rules, frames_asked_at_rest, open_in, settle, tab_to, views};
-use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY, DockPanelKind, LessonDocument};
+use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY, LessonDocument};
 use crate::headless;
 use crate::kit::one_window::TWO_COL_AT;
 use crate::kit::{ctl, reg};
 use crate::pages::Place;
 use crate::pages::lesson::{Block, Waits};
 use crate::reading::SourceOpened;
-use crate::records::lesson_panels::{LessonStatsData, SheetDeadline, SheetSection, SheetViewData};
+use crate::records::lesson_panels::LessonStatsData;
 use crate::records::lesson_sheets::{OpenProblem, ProblemPiece};
 use crate::view_state::RightTab;
 
@@ -56,38 +56,6 @@ fn sample_pages() -> HashMap<(SharedString, usize), Arc<[u8]>> {
 	])
 }
 
-fn sample_sheet_deadlines() -> Vec<SheetDeadline> {
-	vec![
-		SheetDeadline { id: SharedString::from("dl_mid"), name: SharedString::from("Midterm 1") },
-		SheetDeadline { id: SharedString::from("dl_final"), name: SharedString::from("Final exam") },
-	]
-}
-
-fn sample_sheet_view() -> SheetViewData {
-	SheetViewData {
-		deadline_id: SharedString::from("dl_mid"),
-		deadline_name: SharedString::from("Midterm 1"),
-		date: Some(SharedString::from("2026-12-10")),
-		version_count: 2,
-		rules: vec![
-			SharedString::from("Include Bayes' rule and law of total probability with one screening example."),
-			SharedString::from("Keep formulas compact in two columns with clear conditional notation."),
-		],
-		sections: vec![
-			SheetSection {
-				heading: SharedString::from("Bayes' rule"),
-				body: SharedString::from("Flip conditionals with $P(D \\mid +) = \\frac{P(+ \\mid D)P(D)}{P(+)}$ where $P(+) = P(+ \\mid D)P(D) + P(+ \\mid \\neg D)P(\\neg D)$."),
-			},
-			SheetSection {
-				heading: SharedString::from("Base-rate check"),
-				body: SharedString::from("When the disease rate is $1\\%$ and sensitivity/specificity are $99\\%$, a positive test still yields $P(D \\mid +) \\approx 50\\%$."),
-			},
-		],
-		running: false,
-		error: None,
-	}
-}
-
 fn sample_stats() -> LessonStatsData {
 	LessonStatsData {
 		replies: 6,
@@ -104,7 +72,7 @@ fn seed_panels(cx: &mut HeadlessAppContext, frame: &gpui_kit::Entity<crate::fram
 	let page = load_arrival(cx, frame);
 	cx.update(|cx| {
 		page.update(cx, |page, cx| {
-			page.set_fixture_panels(sample_documents(), sample_pages(), sample_sheet_deadlines(), Some(sample_sheet_view()), sample_stats(), cx);
+			page.set_fixture_panels(sample_documents(), sample_pages(), sample_stats(), cx);
 		});
 	});
 	page
@@ -269,7 +237,7 @@ fn check_docks_citation_jump_and_resize_across_widths() {
 		settle(&mut cx, window);
 
 		if window_width < TWO_COL_AT {
-			// Narrow (< 960 pt): Document and Cheat sheet open in the docked lesson panel.
+			// Narrow (< 960 pt): Document opens in the docked lesson panel.
 			click_in_sight(&mut cx, window, ctl("head", "document"));
 			settle(&mut cx, window);
 			assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("doc-panel", "close")).is_some()).unwrap(), "Document panel missing at {window_width}");
@@ -287,18 +255,6 @@ fn check_docks_citation_jump_and_resize_across_widths() {
 				assert!(saved.is_some(), "resizing lesson dock did not persist width in view_state");
 			}
 
-			// Swap directly to Cheat sheet panel (closes Document).
-			click_in_sight(&mut cx, window, ctl("head", "cheat-sheet"));
-			settle(&mut cx, window);
-			assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("sheet-panel", "close")).is_some()).unwrap(), "Cheat sheet panel missing at {window_width}");
-			assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("doc-panel", "close")).is_none()).unwrap(), "Document panel stayed open after swapping to Cheat sheet");
-			let sheet_breaches = check_frame_rules(&mut cx, window, expected_width, false);
-			assert!(sheet_breaches.is_empty(), "Cheat sheet panel breaches at {window_width}:\n{}", sheet_breaches.join("\n"));
-			assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Cheat sheet panel asks frames at rest ({window_width})");
-			if (window_width - 880.).abs() < 1. {
-				headless::picture(&mut cx, window, "lesson-cheat-sheet-dock-880");
-			}
-
 			// Emitting SourceOpened from a TeacherText passage opens Document panel on the cited page.
 			cx.update(|cx| {
 				let passage = page.read(cx).blocks.iter().find_map(|b| if let Block::Passage { text, .. } = b { Some(text.clone()) } else { None });
@@ -307,11 +263,11 @@ fn check_docks_citation_jump_and_resize_across_widths() {
 				}
 			});
 			settle(&mut cx, window);
-			let (active_dock, doc_page) = cx.update(|cx| {
+			let (document_open, doc_page) = cx.update(|cx| {
 				let p = page.read(cx);
-				(p.panels.active_dock(), p.panels.doc_page)
+				(p.panels.document_open(), p.panels.doc_page)
 			});
-			assert_eq!(active_dock, Some(DockPanelKind::Document), "citation click did not open Document panel at {window_width}");
+			assert!(document_open, "citation click did not open Document panel at {window_width}");
 			assert_eq!(doc_page, 2, "citation click did not jump to cited page 2 at {window_width}");
 		} else {
 			// Wide (>= 960 pt) Space chat: top-bar Document word is omitted because File lives in
@@ -441,7 +397,7 @@ fn homework_pdf_problem_doc_panel_and_folded_strip_render_cleanly() {
 	};
 	cx.update(|cx| {
 		page.update(cx, |page, cx| {
-			page.set_fixture_panels(docs, pages, sample_sheet_deadlines(), Some(sample_sheet_view()), sample_stats(), cx);
+			page.set_fixture_panels(docs, pages, sample_stats(), cx);
 			page.set_fixture_waits(Waits::Nothing(None), cx);
 			page.set_fixture_open_problem(Some(make_problem(false)), cx);
 		});
@@ -478,7 +434,7 @@ fn homework_pdf_problem_doc_panel_and_folded_strip_render_cleanly() {
 	]);
 	cx_d.update(|cx| {
 		page_d.update(cx, |page, cx| {
-			page.set_fixture_panels(docs_d, pages_d, sample_sheet_deadlines(), Some(sample_sheet_view()), sample_stats(), cx);
+			page.set_fixture_panels(docs_d, pages_d, sample_stats(), cx);
 			page.set_fixture_waits(Waits::Nothing(None), cx);
 			page.set_fixture_open_problem(Some(make_problem(false)), cx);
 		});

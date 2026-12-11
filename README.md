@@ -32,7 +32,7 @@ So godspeed keeps all of that outside the chat. Your lessons, your answers, how 
 
 Each thing you study gets its own space with your slides, PDFs, notes and lecture recordings, so the teacher works from your actual class and not from whatever it thinks the topic is. It starts by working out where your understanding stops and builds up from there one step at a time. You guess before it explains and say how sure you are, which is how it catches the stuff you think you know but don't. Old questions come back when they're due, and godspeed grades those itself so they don't cost you any tokens.
 
-Homework mode gives hints but won't hand you the answer, and there are mock exams and cheat sheets too.
+Homework mode gives hints but won't hand you the answer, and there are mock exams too.
 
 <table>
   <tr>

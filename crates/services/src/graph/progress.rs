@@ -216,7 +216,7 @@ fn mistake_id(chat_id: &str, call_id: &str) -> String {
 }
 
 /// The space's mistakes: answers given wrong and problems solved only with hints, each with an
-/// id and the topics its facts are in (the cheat sheet's Watch out block, and the vault notes).
+/// id and the topics its facts are in (for the vault notes).
 pub(crate) fn space_mistakes(app: &App, space_id: &str, progress: &Json) -> Result<Vec<Json>, String> {
 	let lookup = topic_lookup(app, space_id, progress)?;
 	let mut out = Vec::new();

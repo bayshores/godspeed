@@ -1,5 +1,5 @@
-//! Service reads and typed projections for Lesson stats, Document panel files, Cheat sheet views,
-//! and problem dismissal (`dismiss_problem`).
+//! Service reads and typed projections for Lesson stats, Document panel files and problem
+//! dismissal (`dismiss_problem`).
 
 use std::sync::Arc;
 
@@ -8,9 +8,8 @@ use gs_core::graph::graph_deletion::ChatDeleteMode;
 use gs_core::messages::input_events::{ChatInput, DismissInput};
 use gs_core::session::compaction::lesson_tokens;
 use gs_core::session::prices::session_cost;
-use gs_json::{Json, json};
+use gs_json::json;
 use gs_services::app::reading_pages::PieceQuery;
-use gs_services::cheat_sheets::space_sheets_view;
 use gs_services::spaces::citations::cited_page;
 use gs_services::turns::chats::{delete_chat_session, session_coverage};
 use gs_services::turns::compaction::agent_summarize_at_tokens;
@@ -33,40 +32,11 @@ pub(crate) struct LessonStatsData {
 	pub(crate) extracting: bool,
 }
 
-/// One deadline in the lesson's space that can be viewed in the Cheat sheet dock.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct SheetDeadline {
-	pub(crate) id: SharedString,
-	pub(crate) name: SharedString,
-}
-
-/// One card/section rendered inside the docked Cheat sheet panel.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct SheetSection {
-	pub(crate) heading: SharedString,
-	pub(crate) body: SharedString,
-}
-
-/// Loaded Cheat sheet view for the docked Cheat sheet panel.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct SheetViewData {
-	pub(crate) deadline_id: SharedString,
-	pub(crate) deadline_name: SharedString,
-	pub(crate) date: Option<SharedString>,
-	pub(crate) version_count: usize,
-	pub(crate) rules: Vec<SharedString>,
-	pub(crate) sections: Vec<SheetSection>,
-	pub(crate) running: bool,
-	pub(crate) error: Option<SharedString>,
-}
-
 /// Combined panel metadata read for an open lesson.
 pub(crate) struct PanelsSnapshot {
 	pub(crate) stats: LessonStatsData,
 	pub(crate) documents: Vec<LessonDocument>,
 	pub(crate) list_file_id: Option<SharedString>,
-	pub(crate) sheet_deadlines: Vec<SheetDeadline>,
-	pub(crate) default_deadline_id: Option<SharedString>,
 }
 
 /// Renders one full PDF page as PNG bytes for the docked Document panel.
@@ -119,16 +89,7 @@ pub(crate) fn build_skip_input(question: &PendingQuestion) -> ChatInput {
 	}
 }
 
-/// Parses `space_sheets_view`'s `{ cards }` (`sheet_cards` emits `deadlineId` + `name`).
-pub(crate) fn parse_sheet_deadlines(view: &Json) -> Vec<SheetDeadline> {
-	view["cards"]
-		.items()
-		.iter()
-		.filter_map(|card| Some(SheetDeadline { id: card["deadlineId"].opt_shared()?, name: card["name"].opt_shared()? }))
-		.collect()
-}
-
-/// Reads Lesson stats, Document list and Cheat sheet deadlines for `chat_id`.
+/// Reads Lesson stats and the Document list for `chat_id`.
 pub(crate) async fn read_panels_snapshot(app: &Arc<gs_services::App>, chat_id: &str) -> Option<PanelsSnapshot> {
 	let chat = app.stores.chats.get_chat(chat_id)?;
 	let cost = session_cost(&chat);
@@ -173,90 +134,12 @@ pub(crate) async fn read_panels_snapshot(app: &Arc<gs_services::App>, chat_id: &
 		})
 		.collect();
 	let list_file_id = docs_json["listFileId"].as_str().map(|s| SharedString::from(s.to_owned()));
-	let sheet_deadlines = chat["spaceId"]
-		.non_empty()
-		.and_then(|space_id| match space_sheets_view(app, space_id) {
-			Ok(view) => Some(view),
-			Err(err) => {
-				eprintln!("[lesson-panels] could not load cheat sheets for space {space_id}: {err:?}");
-				None
-			}
-		})
-		.map(|view| parse_sheet_deadlines(&view))
-		.unwrap_or_default();
-	let default_deadline_id = chat["deadlineId"].opt_shared();
-	Some(PanelsSnapshot { stats, documents, list_file_id, sheet_deadlines, default_deadline_id })
-}
-
-/// Projects `cheat_sheet_view`'s JSON into `SheetViewData`.
-pub(crate) fn parse_sheet_view(deadline_id: &SharedString, view: &Json) -> SheetViewData {
-	let sheet = &view["sheet"];
-	let rules = sheet["rules"].items().iter().filter_map(|r| r["text"].as_str().filter(|s| !s.trim().is_empty()).map(|s| SharedString::from(s.to_owned()))).collect();
-	let sections = sheet["messages"]
-		.items()
-		.iter()
-		.filter(|m| matches!(m["role"].as_str(), Some("agent" | "assistant")))
-		.filter_map(|m| {
-			let body = m["text"].as_str().or_else(|| m["content"].as_str())?.trim();
-			(!body.is_empty()).then(|| SheetSection { heading: SharedString::from("Cheat sheet update"), body: SharedString::from(body.to_owned()) })
-		})
-		.collect();
-	SheetViewData {
-		deadline_id: deadline_id.clone(),
-		deadline_name: view["deadlineName"].shared(),
-		date: view["date"].as_str().map(|s| SharedString::from(s.to_owned())),
-		version_count: sheet["versions"].items().len(),
-		rules,
-		sections,
-		running: view["running"].as_obj().is_some(),
-		error: view["error"]["text"].as_str().map(|s| SharedString::from(s.to_owned())),
-	}
+	Some(PanelsSnapshot { stats, documents, list_file_id })
 }
 
 #[cfg(test)]
 mod tests {
-	use gs_core::study::cheat_sheet::sheet_cards;
-
 	use super::*;
-
-	#[test]
-	fn parse_sheet_deadlines_reads_real_sheet_cards_payload() {
-		let deadlines = [
-			json!({ "id": "dl_mid", "name": "Midterm 1", "kind": "exam", "date": "2026-12-10" }),
-			json!({ "id": "dl_fin", "name": "Final exam", "kind": "exam", "date": "2026-12-20" }),
-		];
-		let cards = sheet_cards(&deadlines, |_| None, |_| false, "2026-12-01");
-		let parsed = parse_sheet_deadlines(&json!({ "spaceName": "Prob", "cards": cards }));
-		assert_eq!(parsed.len(), 2);
-		assert_eq!(parsed[0].id.as_ref(), "dl_mid");
-		assert_eq!(parsed[0].name.as_ref(), "Midterm 1");
-		assert_eq!(parsed[1].id.as_ref(), "dl_fin");
-		assert_eq!(parsed[1].name.as_ref(), "Final exam");
-	}
-
-	#[test]
-	fn parse_sheet_view_reads_agent_role_messages_and_rules() {
-		let view = json!({
-			"deadlineName": "Midterm 1",
-			"date": "2026-12-10",
-			"sheet": {
-				"versions": [{ "n": 1 }],
-				"rules": [{ "text": "Keep Bayes concise." }],
-				"messages": [
-					{ "id": "m1", "role": "user", "text": "Add Bayes" },
-					{ "id": "m2", "role": "agent", "text": "Added Bayes' rule and screening table." },
-				],
-			},
-			"running": null,
-			"error": null,
-		});
-		let parsed = parse_sheet_view(&SharedString::from("dl_mid"), &view);
-		assert_eq!(parsed.version_count, 1);
-		assert_eq!(parsed.rules, vec![SharedString::from("Keep Bayes concise.")]);
-		assert_eq!(parsed.sections.len(), 1);
-		assert_eq!(parsed.sections[0].body.as_ref(), "Added Bayes' rule and screening table.");
-		assert!(!parsed.running);
-	}
 
 	#[test]
 	fn build_skip_input_dismisses_pending_questions_and_openers() {

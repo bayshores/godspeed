@@ -21,7 +21,7 @@ use crate::records::Read;
 use crate::records::deadlines_page::{
 	DeadlineDetailData, create_mock_now, delete_mock_now, read_deadline_detail, request_deadline_now, update_deadline_now,
 };
-use crate::records::files_ops::{resolved_file_path, reveal_or_open_path};
+use crate::records::files_ops::{reveal_or_open_path, space_file_place};
 
 const DETAIL_EVENTS: &[EventKind] = &[
 	EventKind::SpacesChanged,
@@ -30,7 +30,6 @@ const DETAIL_EVENTS: &[EventKind] = &[
 	EventKind::RecordChanged,
 	EventKind::DeadlineRequestChanged,
 	EventKind::MocksChanged,
-	EventKind::CheatSheetChanged,
 ];
 
 pub(crate) struct DeadlineDetailPage {
@@ -223,7 +222,7 @@ impl DeadlineDetailPage {
 	pub(crate) fn open_assignment_file(&mut self, cx: &mut Context<Self>) {
 		let Some(detail) = self.detail() else { return };
 		let Some(file_id) = detail.deadline.assignment_file_id.as_deref() else { return };
-		let Some(path) = self.app.as_ref().and_then(|app| resolved_file_path(app, &detail.space_id, file_id)) else {
+		let Some((path, _)) = self.app.as_ref().and_then(|app| space_file_place(app, &detail.space_id, file_id)) else {
 			self.save_error = Some("Can't find that assignment file on your computer.".into());
 			cx.notify();
 			return;

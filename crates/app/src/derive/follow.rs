@@ -70,7 +70,6 @@ pub(crate) fn is_focused_page(path: &str) -> bool {
 		|| path == "/ask"
 		|| path.starts_with("/ask/")
 		|| path.starts_with("/space/mock/")
-		|| sheet_deadline(path).is_some()
 }
 
 /// Window stays put on a mock or a lesson with unsent text.
@@ -83,7 +82,7 @@ pub(crate) fn open_waits(path: &str, lesson_draft: bool, dialog: bool) -> bool {
 	dialog || follow_held(path, lesson_draft)
 }
 
-/// An automatic Follow move also waits on focused pages (lessons, mocks, cheat sheets, Ask).
+/// An automatic Follow move also waits on focused pages (lessons, mocks, Ask).
 pub(crate) fn move_waits(path: &str, lesson_draft: bool, dialog: bool, opened: bool) -> bool {
 	open_waits(path, lesson_draft, dialog) || (!opened && is_focused_page(path))
 }
@@ -101,19 +100,10 @@ pub(crate) fn safe_page(page: &str) -> Option<&str> {
 	if let Some(id) = page.strip_prefix("/chat/") {
 		return is_file_id(id).then_some(page);
 	}
-	if let Some(rest) = page.strip_prefix("/space/deadline/") {
-		if let Some(id) = rest.strip_suffix("/cheat-sheet") {
-			return is_file_id(id).then_some(page);
-		}
-		return is_file_id(rest).then_some(page);
+	if let Some(id) = page.strip_prefix("/space/deadline/") {
+		return is_file_id(id).then_some(page);
 	}
 	None
-}
-
-/// Extracts the deadline id from `/space/deadline/<id>/cheat-sheet`, if any.
-pub(crate) fn sheet_deadline(page: &str) -> Option<&str> {
-	let id = page.strip_prefix("/space/deadline/")?.strip_suffix("/cheat-sheet")?;
-	is_file_id(id).then_some(id)
 }
 
 /// True while a held offer has not yet been reached and is younger than `GO_OFFER_MS`.
@@ -143,7 +133,7 @@ pub(crate) fn page_name(page: &str) -> &'static str {
 		return "Study";
 	}
 	if page.starts_with("/space/deadline/") {
-		return if page.ends_with("/cheat-sheet") { "cheat sheet" } else { "deadline" };
+		return "deadline";
 	}
 	match page {
 		"/" => "Home",
@@ -175,7 +165,6 @@ fn is_deadline_item(a: &AgentActionRecord) -> bool {
 		&& a.space_id.is_some()
 		&& a.target.as_ref().is_some_and(|t| t.kind.as_ref() == "deadline")
 		&& a.page.starts_with("/space/deadline/")
-		&& sheet_deadline(&a.page).is_none()
 }
 
 fn burst_destination(actions: &[AgentActionRecord]) -> (SharedString, Option<SharedString>) {

@@ -71,7 +71,6 @@ fn active_space_id(parts: &FrameParts) -> Option<&str> {
 			Head::Lesson { space: Some(s), .. } => Some(s.id.as_ref()),
 			Head::Mock { space: Some(s), .. } => Some(s.id.as_ref()),
 			Head::Deadline(info) => info.space.as_ref().map(|s| s.id.as_ref()),
-			Head::CheatSheet { space: Some(s), .. } => Some(s.id.as_ref()),
 			_ => None,
 		},
 	}
@@ -87,7 +86,6 @@ fn action_fade_key(parts: &FrameParts) -> SharedString {
 		Head::Space { .. } => "space-other".into(),
 		Head::Mock { .. } => "mock".into(),
 		Head::Deadline(_) => "deadline".into(),
-		Head::CheatSheet { .. } => "sheet".into(),
 		Head::Named => "named".into(),
 	}
 }
@@ -96,7 +94,6 @@ fn crumb_fade_key(parts: &FrameParts) -> SharedString {
 	match &parts.place {
 		Place::SavedLesson(id) => format!("lesson:{id}").into(),
 		Place::Deadline(id) => format!("deadline:{id}").into(),
-		Place::CheatSheet(id) => format!("sheet:{id}").into(),
 		Place::Mock { space, mock } => format!("mock:{space}:{mock}").into(),
 		_ => "none".into(),
 	}
@@ -114,10 +111,9 @@ pub(crate) fn top_bar_is_two_lines(viewport: Pixels, head: &Head, bar_page: Opti
 			let state = lesson.read(cx);
 			state.find.is_some()
 				|| state.panels.has_documents()
-				|| state.panels.has_sheets()
 				|| plugins.as_ref().is_some_and(|p| p.read(cx).plugins().and_then(|listed| listed.as_ref().ok()).is_some_and(|list| !list.is_empty()))
 		}
-		Head::CheatSheet { .. } | Head::Mock { .. } | Head::Deadline(_) | Head::Space { page: None, .. } => true,
+		Head::Mock { .. } | Head::Deadline(_) | Head::Space { page: None, .. } => true,
 		Head::Space { page: Some(SpacePage::Graph), .. } | Head::Named => {
 			matches!(bar_page, Some(BarPage::Graph(g)) if g.read(cx).find_open)
 		}
@@ -228,7 +224,7 @@ fn nav_tabs(parts: &FrameParts, compact: bool, crumb_op: f32, window: &mut Windo
 	let space_crumb = open_space.is_some()
 		&& match &parts.head {
 			Head::Lesson { .. } => show_lesson_crumb,
-			Head::Deadline(_) | Head::CheatSheet { .. } | Head::Mock { .. } => true,
+			Head::Deadline(_) | Head::Mock { .. } => true,
 			_ => false,
 		};
 	let session_crumb = show_lesson_crumb && lesson_head && (home_crumb || open_space.is_some());

@@ -12,7 +12,6 @@ use crate::look::compose::{DeadlineHead, Head};
 use crate::look::quiet::{self, DeadlineDetailModel, PluginTabModel, SettingsModel};
 use crate::motion::travel::PageRenderer;
 use crate::pages::ask::AskModel;
-use crate::pages::cheat_sheet::CheatSheetModel;
 use crate::pages::graph::GraphModel;
 use crate::pages::home::HomeModel;
 use crate::pages::lesson::{CitationOpened, LessonModel};
@@ -71,7 +70,6 @@ impl Frame {
 			cx.observe(&self.file_tree, |_, _, cx| cx.notify()),
 			Self::observe_page(&self.mock, |_| {}, |p| matches!(p, Place::Mock { .. }), cx),
 			Self::observe_page(&self.deadline_detail, |c| c.deadline_detail += 1, |p| matches!(p, Place::Deadline(_)), cx),
-			Self::observe_page(&self.cheat_sheet, |c| c.cheat_sheet += 1, |p| matches!(p, Place::CheatSheet(_) | Place::Space { page: Sp::Progress, .. }), cx),
 			Self::observe_page(&self.graph, |c| c.graph += 1, |p| matches!(p, Place::Space { page: Sp::Graph, .. } | Place::Graph), cx),
 			Self::observe_page(&self.settings, |c| c.settings += 1, |p| matches!(p, Place::Settings), cx),
 		]
@@ -132,23 +130,6 @@ impl Frame {
 				}),
 				None => Head::Named,
 			},
-			Place::CheatSheet(_) => {
-				let (deadline_id, deadline_name, can_export, printing) = self.cheat_sheet.read(cx).head_info();
-				let space = gs_core::study::cheat_sheet::space_id_from_sheet_key(&deadline_id)
-					.and_then(|sid| spaces.iter().find(|s| s.id.as_ref() == sid).cloned())
-					.or_else(|| {
-						self.feed.read(cx).data().deadlines.ready().and_then(|lists| {
-							lists
-								.open
-								.iter()
-								.chain(&lists.done_today)
-								.find(|d| d.id == deadline_id)
-								.and_then(|d| spaces.iter().find(|s| s.id == d.space_id))
-								.cloned()
-						})
-					});
-				Head::CheatSheet { space, deadline_id, deadline_name, can_export, printing, page: self.cheat_sheet.clone() }
-			}
 			_ => Head::Named,
 		}
 	}
@@ -169,7 +150,6 @@ impl Frame {
 	/// during the 420 ms directional Page Travel window without entity duplication.
 	fn page_renderer(&mut self, place: &Place, frame: &Entity<Frame>, cx: &App) -> PageRenderer {
 		let (feed, changes) = (self.feed.read(cx), self.changes);
-		let fv = changes.feed;
 		match place {
 			Place::Home => self.home_page(frame, cx),
 			Place::SavedLesson(id) => self.lesson_page(id, frame, cx),
@@ -181,11 +161,6 @@ impl Frame {
 			Place::Deadline(id) => self.deadline_detail_page(id, frame, cx),
 			Place::Space { id, page: SpacePage::Graph } => self.graph_page(Some(id), frame, cx),
 			Place::Graph => self.graph_page(None, frame, cx),
-			Place::CheatSheet(deadline_id) => {
-				let sheet = self.cheat_sheet.clone();
-				let model = self.models.cheat_sheet.of((fv.teacher, changes.cheat_sheet, deadline_id.clone()), || CheatSheetModel::new(feed, sheet, cx));
-				Rc::new(move |room, window, cx| quiet::cheat_sheet(&model, room, window, cx))
-			}
 			Place::Settings => {
 				let text_size = self.view_state.state().text_size;
 				let size_key = (text_size * 100.0).round() as i32;
@@ -268,7 +243,6 @@ pub(super) struct Changes {
 	pub(super) ask: u64,
 	pub(super) files: u64,
 	pub(super) deadline_detail: u64,
-	pub(super) cheat_sheet: u64,
 	pub(super) graph: u64,
 	pub(super) settings: u64,
 }
@@ -282,7 +256,6 @@ type ProgressKey = (OverviewFeed, u64, i64, SharedString, ProgressExtraKey);
 type LessonKey = (SpaceTeacherFeed, u64, u64, Option<SharedString>, bool, Option<i32>);
 type AskKey = (OverviewFeed, u64, u64, Option<SharedString>, u64);
 type DeadlineDetailKey = (SpaceTeacherFeed, u64, i64, SharedString);
-type CheatSheetKey = (u64, u64, SharedString);
 type GraphKey = (SpaceTeacherFeed, u64, Option<SharedString>);
 
 /// The pages' models, each kept with what it was built from: the changes counted, the time and
@@ -295,7 +268,6 @@ pub(super) struct Models {
 	pub(super) lesson: Kept<LessonKey, LessonModel>,
 	ask: Kept<AskKey, AskModel>,
 	deadline_detail: Kept<DeadlineDetailKey, DeadlineDetailModel>,
-	pub(super) cheat_sheet: Kept<CheatSheetKey, CheatSheetModel>,
 	graph: Kept<GraphKey, GraphModel>,
 	settings: Kept<(u64, i32), SettingsModel>,
 }

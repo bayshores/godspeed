@@ -7,7 +7,7 @@ use gpui_kit::SharedString;
 use gs_services::app::reading_pages::ReadingError;
 use gs_services::outcome::Stop;
 use gs_services::spaces::proposals::build_file_facts;
-use gs_services::spaces::space_card::space_file_path;
+use gs_services::spaces::space_card::{space_file_folder, space_file_path};
 use gs_services::spaces::{
 	SpaceFailure, add_copied_file, create_tree_folder, link_folder, move_tree_entry, space_tree, trash_tree_entry, tree_file_preview, tree_pdf_page,
 };
@@ -66,11 +66,12 @@ pub(crate) fn trash_entry_now(app: &Arc<gs_services::App>, space_id: &str, rel_p
 	trash_tree_entry(app, space_id, rel_path).map_err(failure_text)
 }
 
-/// Resolves the full on-disk path for a space file.
-pub(crate) fn resolved_file_path(app: &Arc<gs_services::App>, space_id: &str, file_id: &str) -> Option<String> {
+/// Where a space file is on this computer: its full path, and the folder it belongs in (the
+/// space's own files, or its linked folder). None when the space, the file or that folder is gone.
+pub(crate) fn space_file_place(app: &gs_services::App, space_id: &str, file_id: &str) -> Option<(String, PathBuf)> {
 	let record = app.stores.spaces.get_space(space_id)?;
 	let file = record["files"].items().iter().find(|f| f["id"].as_str() == Some(file_id))?;
-	space_file_path(app, &record, file)
+	Some((space_file_path(app, &record, file)?, space_file_folder(app, &record, file)?))
 }
 
 /// Opens `path` with the OS default handler, or reveals it in Finder/File Explorer when `reveal`.

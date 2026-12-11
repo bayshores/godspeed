@@ -11,7 +11,6 @@ use gpui_kit::SharedString;
 use gs_json::Json;
 
 use crate::derive::lesson::letter;
-use crate::derive::talk_floor::{TALK_MIN_H, piece_cap};
 
 /// The most lines of the current part a folded strip shows.
 const FOLD_LINES: usize = 4;
@@ -19,6 +18,8 @@ const FOLD_LINES: usize = 4;
 pub(crate) const OPEN_MIN: f32 = 96.0;
 /// The strip, open, takes at most this share of the sheet's height.
 const STRIP_SHARE: f32 = 0.6;
+/// The least height the conversation keeps beside the strip above it.
+const TALK_MIN_H: f32 = 160.0;
 
 /// Where the turn's task stands on the single-column lesson page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,7 +40,7 @@ pub(crate) fn turn_place(problem_open: bool) -> TurnPlace {
 /// tall that the conversation under it keeps less than `TALK_MIN_H` above its foot `foot_h` (with
 /// `chrome` for the paddings and gap around them). Never below `OPEN_MIN`.
 pub(crate) fn strip_open_cap(area_h: f32, foot_h: f32, chrome: f32) -> f32 {
-	piece_cap(area_h, STRIP_SHARE, area_h - foot_h - chrome).max(OPEN_MIN)
+	(area_h * STRIP_SHARE).min(area_h - foot_h - chrome - TALK_MIN_H).max(OPEN_MIN)
 }
 
 /// How many whole lines `line_h` tall the folded strip shows: up to `FOLD_LINES`, fewer as the room

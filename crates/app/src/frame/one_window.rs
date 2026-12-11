@@ -247,7 +247,7 @@ impl Frame {
 	}
 
 	/// Workspace key (`"home"` or owning space id) for the active workspace shell, or `None` on
-	/// non-workspace pages (Graph, Deadline, Mock, CheatSheet, Settings).
+	/// non-workspace pages (Graph, Deadline, Mock, Settings).
 	pub(crate) fn workspace_key_for_place(&self, cx: &App) -> Option<SharedString> {
 		match self.place.shown() {
 			Place::Home => Some(SharedString::from(HOME_WORKSPACE_KEY)),

@@ -5,8 +5,8 @@
 //!    chats shows the rail's empty state. Both pass the frame rules.
 //! 2. A space at `1440x1050`, `900x900`, `1440x900` at 125% zoom and `720x600`: a long file name
 //!    stays within two lines, root files sit above folder groups, the left column's toggle is pressed
-//!    but never lit while the sheet is open and unlit while it is closed, Take a mock is a filled tile, the overdue notice covers neither Take a
-//!    mock nor Cheat sheet, and at `720x600` the bar stays 48 px, unlit tabs fold to their squares
+//!    but never lit while the sheet is open and unlit while it is closed, Take a mock is a filled tile, the overdue notice does not cover Take a
+//!    mock, and at `720x600` the bar stays 48 px, unlit tabs fold to their squares
 //!    and the notice reserves its corner room.
 //! 3. Travel between Home, CSE 29 and CSE 21 at frame 0 and at 90 ms: no blank frame, the bar's
 //!    right-side actions stay, the departing marker never covers the arriving tab, the squares keep
