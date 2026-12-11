@@ -13,8 +13,11 @@ mod theme;
 pub(crate) mod tint;
 pub(crate) mod tokens;
 
+use std::time::Duration;
+
 use gpui_kit::{App, Global, Hsla, Rgba, Window};
 
+use crate::motion::moment::Moment;
 use crate::motion::{self, Travel};
 
 use self::derive_theme::{AppearanceSpec, derive_quiet_tokens};
@@ -28,6 +31,24 @@ pub(crate) struct Look {
 	pub(crate) moves: Moves,
 	/// The background the window draws behind its glass (`kit::backdrop`).
 	pub(crate) backdrop: Backdrop,
+	/// The background the window is fading out of, while it does.
+	pub(crate) leaving: Option<Leaving>,
+}
+
+/// A background on its way out: the window draws it fading over the next one, or under it.
+#[derive(Clone)]
+pub(crate) struct Leaving {
+	pub(crate) backdrop: Backdrop,
+	pub(crate) ground: Ground,
+	since: Moment,
+}
+
+impl Leaving {
+	/// How far the fade to the next background is, 0 to 1. While it runs the window is asked for
+	/// the next frame.
+	pub(crate) fn share(&self, window: &mut Window, cx: &App) -> f32 {
+		self.since.at(cx.look().moves.backdrop, Duration::ZERO, Travel::Tone, window, cx)
+	}
 }
 
 impl Global for Look {}
@@ -49,7 +70,7 @@ pub(crate) fn start(cx: &mut App) -> Result<(), String> {
 	crate::reading::install_cpp_highlights();
 	let tokens = quiet::tokens();
 	theme::apply(&tokens, cx);
-	cx.set_global(Look { tokens, moves: quiet::moves(), backdrop: Backdrop::Fog });
+	cx.set_global(Look { tokens, moves: quiet::moves(), backdrop: Backdrop::Fog, leaving: None });
 	Ok(())
 }
 
@@ -63,23 +84,29 @@ pub(crate) fn apply_appearance(spec: &AppearanceSpec, cx: &mut App) {
 	let mut tokens = derive_quiet_tokens(spec);
 	// The tint and the second ink belong to the open space, and the background is shown apart
 	// (`show_backdrop`), so a change of text size or face keeps them.
-	let (tint, spot, ground, backdrop) = (cx.look().tokens.tint, cx.look().tokens.active_spot, cx.look().tokens.ground, cx.look().backdrop.clone());
+	let (tint, spot, ground, backdrop, leaving) = (cx.look().tokens.tint, cx.look().tokens.active_spot, cx.look().tokens.ground, cx.look().backdrop.clone(), cx.look().leaving.clone());
 	tokens.ground = ground;
 	tokens.follow_tint(tint);
 	tokens.active_spot = spot;
 	theme::apply(&tokens, cx);
-	cx.set_global(Look { tokens, moves: quiet::moves(), backdrop });
+	cx.set_global(Look { tokens, moves: quiet::moves(), backdrop, leaving });
 }
 
 /// Draws `backdrop` under a dark layer of `dark_layer` from the next frame, and judges the words
-/// and the Kit's pop-ups against it.
-pub(crate) fn show_backdrop(backdrop: Backdrop, dark_layer: f32, cx: &mut App) {
+/// and the Kit's pop-ups against it. With `fade`, a change to another kind of background, or to
+/// another picture, fades from the one shown; a new value of the same kind (a color or a dark layer
+/// being dragged) is there at once.
+pub(crate) fn show_backdrop(backdrop: Backdrop, dark_layer: f32, fade: bool, cx: &mut App) {
 	let ground = Ground::of(&backdrop, dark_layer);
 	let look = cx.look();
 	if look.tokens.ground == ground && look.backdrop.same(&backdrop) {
 		return;
 	}
+	let leaving = (fade && !look.backdrop.same_kind(&backdrop)).then(|| Leaving { backdrop: look.backdrop.clone(), ground: look.tokens.ground, since: Moment::now(cx) });
 	let look = cx.global_mut::<Look>();
+	if leaving.is_some() {
+		look.leaving = leaving;
+	}
 	look.tokens.ground = ground;
 	look.tokens.follow_tint(look.tokens.tint);
 	look.backdrop = backdrop;
@@ -87,6 +114,16 @@ pub(crate) fn show_backdrop(backdrop: Backdrop, dark_layer: f32, cx: &mut App) {
 	let (words, lit, tint, panel) = (tokens.text, tokens.glass.lit.fill, tokens.tint, tokens.panel());
 	theme::follow_tint(words, lit, tint, panel, cx);
 	cx.refresh_windows();
+}
+
+/// Ends a background's fade once it has run, and says whether one still runs. Call it once per
+/// frame, before the page is drawn.
+pub(crate) fn follow_leaving(window: &mut Window, cx: &mut App) -> bool {
+	let Some(share) = cx.look().leaving.as_ref().map(|leaving| leaving.share(window, cx)) else { return false };
+	if share >= 1. {
+		cx.global_mut::<Look>().leaving = None;
+	}
+	share < 1.
 }
 
 /// Follows the open page's space color `color`: its second ink at once, and the window's tint,

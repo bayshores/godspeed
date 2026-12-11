@@ -274,6 +274,7 @@ pub(crate) fn moves() -> Moves {
 		pop: PopMoves { enter: Move::ms(160, out), travel: px(4.), leave: Move::ms(110, leave) },
 		dialog: DialogMoves { enter: Move::ms(220, out), rise: px(8.), dim: Move::ms(160, out), leave: Move::ms(110, leave) },
 		tint: Move::ms(600, ease),
+		backdrop: Move::ms(420, ease),
 		bar_lines: Move::ms(220, ease),
 	}
 }

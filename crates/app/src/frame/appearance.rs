@@ -48,7 +48,17 @@ impl Frame {
 
 	/// Applies saved appearance choices alongside the current `view_state.text_size` to Quiet's look.
 	pub(crate) fn apply_appearance(&mut self, appearance: AppearanceSettingsRecord, cx: &mut Context<Self>) {
-		let (background, dark_layer) = (appearance.background.clone(), appearance.dark_layer);
+		let (background, dark_layer) = (appearance.background(), appearance.dark_layer);
+		if self.appearance.picture != appearance.picture {
+			// Another picture, or none: what the read of the old one found says nothing about it.
+			self.background.failed = None;
+			self.background.problem = None;
+			if appearance.picture.is_none() {
+				self.background.reading = None;
+				self.background._read = Task::ready(());
+				self.background.retired.extend(self.background.picture.take().map(|(_, old)| old));
+			}
+		}
 		self.appearance = appearance;
 		let spec = self.appearance.to_spec(self.view_state.state().text_size);
 		crate::look::apply_appearance(&spec, cx);
@@ -58,7 +68,8 @@ impl Frame {
 
 	/// Draws `background` under the dark layer `dark_layer`: what Appearance saved, or a value the
 	/// learner is still dragging. A picture is read and decoded off the window's thread first, and
-	/// the window keeps the background it has until then, so it never shows an empty frame.
+	/// the window keeps the background it has until then, so it never shows an empty frame. A change
+	/// to another kind of background fades; the window's first background is simply there.
 	pub(crate) fn show_background(&mut self, background: &Background, dark_layer: f32, cx: &mut Context<Self>) {
 		let shown = match background {
 			Background::Fog => Backdrop::Fog,
@@ -66,25 +77,40 @@ impl Frame {
 			// Only the Mac blurs the desktop; elsewhere a saved see-through draws the fog.
 			Background::SeeThrough => Backdrop::Fog,
 			Background::Color(rgb) => Backdrop::Color(plain(*rgb)),
-			Background::Picture(name) => match &self.background.picture {
-				Some((read, picture)) if read == name => Backdrop::Picture(picture.clone()),
-				_ if self.background.reading.as_deref() == Some(name.as_str()) => cx.look().backdrop.clone(),
-				_ if self.background.failed.as_deref() == Some(name.as_str()) => Backdrop::Fog,
-				_ => {
-					self.read_picture(name.clone(), cx);
-					cx.look().backdrop.clone()
-				}
+			Background::Picture(name) => match self.want_picture(name, cx) {
+				Some(picture) => Backdrop::Picture(picture),
+				None if self.background.failed.as_deref() == Some(name.as_str()) => Backdrop::Fog,
+				None => cx.look().backdrop.clone(),
 			},
 		};
-		if !matches!(background, Background::Picture(name) if self.background.failed.as_ref() == Some(name)) {
-			self.background.failed = None;
+		crate::look::show_backdrop(shown, dark_layer, self.background.shown, cx);
+	}
+
+	/// The learner's picture `name`, decoded, or None while it is read (a read starts if none has)
+	/// and when its read failed.
+	fn want_picture(&mut self, name: &str, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
+		if let Some((read, picture)) = &self.background.picture
+			&& read == name
+		{
+			return Some(picture.clone());
 		}
-		if !matches!(background, Background::Picture(_)) {
-			self.background.reading = None;
-			self.background._read = Task::ready(());
-			self.background.problem = None;
+		if self.background.reading.as_deref() != Some(name) && self.background.failed.as_deref() != Some(name) {
+			self.read_picture(name.to_owned(), cx);
 		}
-		crate::look::show_backdrop(shown, dark_layer, cx);
+		None
+	}
+
+	/// Reads the picture the learner keeps, so Appearance can show it on its tile while another
+	/// background is picked.
+	pub(crate) fn read_kept_picture(&mut self, cx: &mut Context<Self>) {
+		if let Some(name) = self.appearance.picture.clone() {
+			self.want_picture(&name, cx);
+		}
+	}
+
+	/// The picture the learner keeps, once it is read.
+	pub(crate) fn kept_picture(&self) -> Option<Arc<RenderImage>> {
+		self.background.picture.as_ref().filter(|(read, _)| self.appearance.picture.as_ref() == Some(read)).map(|(_, picture)| picture.clone())
 	}
 
 	fn read_picture(&mut self, name: String, cx: &mut Context<Self>) {
@@ -94,6 +120,10 @@ impl Frame {
 		let read = move || background_picture(&app, &wanted).and_then(|path| crate::kit::backdrop::load_picture(&path).map_err(|err| (None, err)));
 		self.background._read = crate::bridge::read(cx, "background-picture", read, move |frame, result, cx| {
 			frame.background.reading = None;
+			// The learner chose another picture or removed this one while it was read.
+			if frame.appearance.picture.as_ref() != Some(&name) {
+				return;
+			}
 			let picture = match result {
 				Ok(Ok(picture)) => {
 					frame.background.problem = None;
@@ -114,22 +144,26 @@ impl Frame {
 			}
 			frame.background.failed = picture.is_none().then(|| name.clone());
 			frame.background.picture = picture.map(|picture| (name.clone(), picture));
-			let (background, dark_layer) = (frame.appearance.background.clone(), frame.appearance.dark_layer);
-			if background == Background::Picture(name) {
-				let shown = frame.background.picture.as_ref().map_or(Backdrop::Fog, |(_, picture)| Backdrop::Picture(picture.clone()));
-				crate::look::show_backdrop(shown, dark_layer, cx);
-			}
-			cx.notify();
+			let (background, dark_layer) = (frame.appearance.background(), frame.appearance.dark_layer);
+			frame.show_background(&background, dark_layer, cx);
+			// Appearance's tile shows the picture whichever background is picked.
+			cx.refresh_windows();
 		});
 	}
 
 	/// Tells the window whether it is see-through, and lets go of pictures no longer drawn. Runs
-	/// each frame, before the page is drawn.
+	/// each frame, before the page is drawn. While one background fades into another the window is
+	/// see-through if either is, and the one that leaves is still drawn.
 	pub(super) fn follow_background(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		let see_through = matches!(cx.look().backdrop, Backdrop::SeeThrough);
+		self.background.shown = true;
+		let fading = crate::look::follow_leaving(window, cx);
+		let see_through = matches!(cx.look().backdrop, Backdrop::SeeThrough) || cx.look().leaving.as_ref().is_some_and(|leaving| matches!(leaving.backdrop, Backdrop::SeeThrough));
 		if see_through != self.background.see_through {
 			self.background.see_through = see_through;
 			window.set_background_appearance(if see_through { WindowBackgroundAppearance::Blurred } else { WindowBackgroundAppearance::Opaque });
+		}
+		if fading {
+			return;
 		}
 		for picture in self.background.retired.drain(..) {
 			if let Err(err) = window.drop_image(picture) {
@@ -142,15 +176,12 @@ impl Frame {
 	/// decoded, or the fog with `problem` when it was not.
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn show_read_picture(&mut self, name: &str, picture: Option<Arc<RenderImage>>, problem: Option<&'static str>, cx: &mut Context<Self>) {
-		let read = picture.is_some();
+		let failed = picture.is_none().then(|| name.to_owned());
 		self.background.picture = picture.map(|picture| (name.to_owned(), picture));
-		self.background.problem = problem.map(SharedString::from);
-		let appearance = AppearanceSettingsRecord { background: Background::Picture(name.to_owned()), ..self.appearance.clone() };
-		let dark_layer = appearance.dark_layer;
-		self.apply_appearance(appearance, cx);
-		if !read {
-			crate::look::show_backdrop(Backdrop::Fog, dark_layer, cx);
-		}
+		self.apply_appearance(self.appearance.clone().showing(Background::Picture(name.to_owned())), cx);
+		(self.background.failed, self.background.problem) = (failed, problem.map(SharedString::from));
+		let dark_layer = self.appearance.dark_layer;
+		self.show_background(&Background::Picture(name.to_owned()), dark_layer, cx);
 	}
 
 	/// Reads the learner's picture again at the next look change, after the learner chose one.
@@ -162,6 +193,11 @@ impl Frame {
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn reading_picture(&self) -> bool {
 		self.background.reading.is_some()
+	}
+
+	/// Whether the picture the learner keeps could not be read.
+	pub(crate) fn picture_failed(&self) -> bool {
+		self.background.failed.is_some() && self.background.failed == self.appearance.picture
 	}
 
 	/// Why the learner's picture shows as the fog, the services' sentence, while it does.
@@ -255,24 +291,25 @@ impl Frame {
 
 /// The learner's picture as read for the window, and whether the window is see-through.
 pub(super) struct BackgroundState {
-	/// The picture decoded last, by its file name, so a change of dark layer or text size does not
-	/// read it again.
+	/// The picture decoded last, by its file name, so a change of dark layer, text size or
+	/// background does not read it again.
 	picture: Option<(String, Arc<RenderImage>)>,
 	/// The picture being read now.
 	reading: Option<String>,
-	/// The picture whose read failed, not read again until the background changes or the learner
-	/// chooses a picture again.
+	/// The picture whose read failed, not read again until the learner chooses a picture again.
 	failed: Option<String>,
 	/// The services' sentence for a missing or damaged picture, which Appearance shows.
 	problem: Option<SharedString>,
 	/// Pictures replaced since the last frame, which the window lets go of.
 	retired: Vec<Arc<RenderImage>>,
 	see_through: bool,
+	/// The window has drawn a frame, so the next change to another kind of background fades.
+	shown: bool,
 	_read: Task<()>,
 }
 
 impl Default for BackgroundState {
 	fn default() -> Self {
-		Self { picture: None, reading: None, failed: None, problem: None, retired: Vec::new(), see_through: false, _read: Task::ready(()) }
+		Self { picture: None, reading: None, failed: None, problem: None, retired: Vec::new(), see_through: false, shown: false, _read: Task::ready(()) }
 	}
 }

@@ -44,6 +44,7 @@ pub(crate) mod ideas_card;
 mod key_ranks;
 pub(crate) mod keymap;
 pub(crate) mod keys;
+pub(crate) mod knob;
 pub(crate) mod lesson;
 pub(crate) mod marks;
 pub(crate) mod measured;

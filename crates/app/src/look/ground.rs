@@ -29,6 +29,15 @@ impl Backdrop {
 		matches!(self, Backdrop::Fog | Backdrop::SeeThrough)
 	}
 
+	/// Whether `other` is the same kind of background, and for a picture the same picture: a change
+	/// between two that are not fades.
+	pub(crate) fn same_kind(&self, other: &Backdrop) -> bool {
+		match (self, other) {
+			(Backdrop::Picture(a), Backdrop::Picture(b)) => Arc::ptr_eq(a, b),
+			_ => std::mem::discriminant(self) == std::mem::discriminant(other),
+		}
+	}
+
 	/// Whether `other` draws the same background, a picture judged by the decoded copy it holds.
 	pub(crate) fn same(&self, other: &Backdrop) -> bool {
 		match (self, other) {

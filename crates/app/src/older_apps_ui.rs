@@ -47,7 +47,7 @@ impl Render for BackupView {
 		v_flex()
 			.relative()
 			.size_full()
-			.child(crate::look::quiet::window_background(cx))
+			.child(crate::look::quiet::window_background())
 			.p(px(24.))
 			.justify_center()
 			.gap(px(12.))

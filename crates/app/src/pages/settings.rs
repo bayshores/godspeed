@@ -86,6 +86,8 @@ pub(crate) struct SettingsPage {
 	pub(crate) font_search_input: Entity<InputState>,
 	pub(crate) font_query: String,
 	pub(crate) font_menu_open: bool,
+	/// The Text size slider's stop while its knob is dragged; the app keeps its size until it is let go.
+	pub(crate) size_draft: Option<usize>,
 	pub(crate) teacher: Entity<SettingsTeacherPage>,
 	pub(crate) teaching: Entity<SettingsTeachingPage>,
 	pub(crate) plugins: Entity<SettingsPluginsPage>,
@@ -150,6 +152,7 @@ impl SettingsPage {
 			font_search_input,
 			font_query: String::new(),
 			font_menu_open: false,
+			size_draft: None,
 			teacher,
 			teaching,
 			plugins,
@@ -212,7 +215,11 @@ impl SettingsPage {
 		let Some(app) = self.app.clone() else { return };
 		self._read = bridge::read(cx, "read-settings", move || read_settings_snapshot(&app), |page, result, cx| {
 			match result.and_then(|r| r) {
-				Ok(snap) => page.record = Read::Ready(snap),
+				Ok(snap) => {
+					page.record = Read::Ready(snap);
+					// Appearance shows the kept picture on its tile whichever background is picked.
+					let _ = page.frame.update(cx, |frame, cx| frame.read_kept_picture(cx));
+				}
 				Err(why) => {
 					eprintln!("[settings] couldn't read settings: {why}");
 					page.record = Read::Failed(why);
@@ -340,7 +347,15 @@ impl SettingsPage {
 		self.save_appearance(next, cx);
 	}
 
+	/// The Text size slider's stop while its knob is dragged: only the number follows.
+	pub(crate) fn slide_text_size(&mut self, stop: usize, cx: &mut Context<Self>) {
+		self.size_draft = Some(stop);
+		cx.notify();
+	}
+
+	/// The whole app takes `size`: the knob was let go, clicked or stepped with a key.
 	pub(crate) fn set_text_size(&mut self, size: f32, cx: &mut Context<Self>) {
+		self.size_draft = None;
 		let _ = self.frame.update(cx, |frame, cx| frame.set_text_size(size, cx));
 		cx.notify();
 	}

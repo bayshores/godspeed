@@ -95,14 +95,14 @@ pub(super) fn check_stages(cx: &mut HeadlessAppContext, window: AnyWindowHandle,
 fn every_move_kind_in_moves_is_named(moves: &Moves) -> usize {
 	let Moves {
 		hover, press, page, next, placeholder, fill, column_open, meter, done, glide, focus, arrive,
-		rise, turn, lesson, pop, dialog, column_close, tint, bar_lines,
+		rise, turn, lesson, pop, dialog, column_close, tint, backdrop, bar_lines,
 	} = moves;
 	[
 		hover.enter.length, hover.leave.length, press.down.length, page.enter.length, next.enter.length,
 		placeholder.reveal.length, fill.length, column_open.length,
 		meter.first.length, done.check.length, glide.length, focus.length, arrive.length, rise.enter.length,
 		turn.length, lesson.wait.length, pop.enter.length, dialog.enter.length, column_close.length, tint.length,
-		bar_lines.length,
+		backdrop.length, bar_lines.length,
 	]
 	.len()
 }
@@ -156,6 +156,37 @@ fn the_tint_glides_between_spaces_and_fades_under_reduced_motion() {
 			let bars = gpui_kit::base::Theme::global(cx).scrollbar.mode();
 			assert!(matches!(bars, gpui_kit::base::ScrollbarMode::Always), "the scroll bars stay the app's, always shown");
 		});
+	}
+}
+
+/// Covers `backdrop`: a change to another kind of background fades from the old one, a new value
+/// of the same kind is there at once, and under Reduce Motion the fade is a 0.1 s one.
+#[test]
+fn the_background_fades_to_another_kind_and_follows_a_drag_at_once() {
+	use crate::look::ground::Backdrop;
+	use crate::records::settings_page::{AppearanceSettingsRecord, Background};
+
+	for reduced in [false, true] {
+		let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Home);
+		cx.update(|cx| cx.set_reduce_motion(reduced));
+		settle(&mut cx, window);
+		let leaving = |cx: &mut HeadlessAppContext| cx.update(|cx| cx.look().leaving.as_ref().map(|leaving| leaving.backdrop.clone()));
+		assert!(leaving(&mut cx).is_none(), "the window's first background is simply there");
+		let show = |cx: &mut HeadlessAppContext, record: AppearanceSettingsRecord| cx.update(|cx| frame.update(cx, |frame, cx| frame.apply_appearance(record, cx)));
+
+		show(&mut cx, AppearanceSettingsRecord::default().showing(Background::Color(0x1d2a3f)));
+		draw(&mut cx, window);
+		assert!(matches!(leaving(&mut cx), Some(Backdrop::Fog)), "reduced {reduced}: the fog fades out over the plain color");
+		step_draw(&mut cx, window, if reduced { 50 } else { 200 });
+		assert!(leaving(&mut cx).is_some(), "reduced {reduced}: still fading in the middle");
+		check_stages(&mut cx, window, if reduced { 30 } else { 100 }, 500, "background fade", check_drawn);
+		assert!(leaving(&mut cx).is_none(), "reduced {reduced}: the fade ends and lets the old background go");
+
+		// Another color and another dark layer, as a strip or the slider being dragged sends them.
+		show(&mut cx, AppearanceSettingsRecord { dark_layer: 0.5, ..AppearanceSettingsRecord::default() }.showing(Background::Color(0x3f1d2a)));
+		draw(&mut cx, window);
+		assert!(leaving(&mut cx).is_none(), "reduced {reduced}: a new value of the same kind is there at once");
+		assert_eq!(frames_asked_at_rest(&mut cx, window), 0);
 	}
 }
 

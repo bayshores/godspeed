@@ -1,29 +1,40 @@
-//! Settings, Appearance, Background: the four backgrounds as glass tiles with the lit tile on the
-//! one picked, what the picked one needs under them (the picture's keys, or the plain color's
-//! strips), the dark layer's slider, and the one line saying the look does not follow the
-//! computer's light or dark mode.
+//! Settings, Appearance, Background: the four backgrounds as glass tiles, each holding a small
+//! picture of its background with its name under it and the lit glass behind the one picked; what
+//! the picked one needs under them (the picture's keys, or the plain color's strips); and the dark
+//! layer's slider.
 
 use std::rc::Rc;
 
+use gpui_kit::base::Selectable as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, Role as A11yRole, SharedString, Toggled, Window, div, px};
 use gs_core::records::settings_look::{DARK_LAYER_LEAST, DARK_LAYER_MAX, DARK_LAYER_START};
 
-use super::{PAGE, settings_group, tab_key};
+use super::appearance::slider_row;
+use super::{PAGE, settings_group};
 use crate::frame::Frame;
+use crate::kit::backdrop;
 use crate::kit::color_part::{ColorPartSpec, color_part, strip_reach};
-use crate::kit::keys;
+use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::slider::{self, DiscreteSliderSpec, Ticks};
 use crate::kit::words::{Role, Words};
+use crate::kit::{ctl, sheet};
 use crate::look::ActiveLook as _;
-use crate::look::ground::plain_pick;
+use crate::look::ground::{Backdrop, plain, plain_pick};
 use crate::motion::{self, glide::glide};
 use crate::pages::settings::SettingsPage;
-use crate::records::settings_page::{AppearanceSettingsRecord, Background, BackgroundKind};
+use crate::records::settings_page::{AppearanceSettingsRecord, BackgroundKind};
 
-/// A tile's width: two side by side fill the 340 wide controls column inside its card.
-const TILE_W: f32 = 143.;
+/// The least a tile is wide: two side by side fill the 340 wide controls column inside its card,
+/// and all four share a wider card's one row.
+const TILE_MIN_W: f32 = 120.;
+/// A tile's picture, and the room around it and between it and the tile's name.
+const PICTURE_H: f32 = 56.;
+const TILE_ROOM: f32 = 8.;
+/// The least a tile is high: its picture, its name on one line and the room around them.
+const TILE_MIN_H: f32 = 96.;
 /// The dark layer's slider marks its least and its start, as stops from the least.
 const DARK_MARKS: [usize; 2] = [0, percent(DARK_LAYER_START) - percent(DARK_LAYER_LEAST)];
 
@@ -47,27 +58,35 @@ fn slug(kind: BackgroundKind) -> &'static str {
 }
 
 pub(crate) fn background_card(page: &Entity<SettingsPage>, frame: &Entity<Frame>, appearance: &AppearanceSettingsRecord, window: &mut Window, cx: &mut App) -> AnyElement {
-	let picked = appearance.background.kind();
+	let picked = appearance.kind;
+	let (choosing, refused, dark_draft, plain_draft) = {
+		let look = &page.read(cx).look;
+		(look.choosing, look.picture_error.clone(), look.dark_draft, look.plain_draft)
+	};
+	// The picture the learner keeps, shown on its tile whichever background is picked.
+	let kept = frame.read(cx).kept_picture();
 	let tiles: Vec<AnyElement> = kinds()
 		.map(|kind| {
+			let shown = match kind {
+				BackgroundKind::Fog => Some(Backdrop::Fog),
+				BackgroundKind::SeeThrough => Some(Backdrop::SeeThrough),
+				BackgroundKind::Picture => kept.clone().map(Backdrop::Picture),
+				BackgroundKind::Color => appearance.color.map(|rgb| Backdrop::Color(plain_draft.map_or_else(|| plain(rgb), |pick| plain(gs_core::contracts::oklch::rgb_of(pick))))),
+			};
 			let p = page.clone();
-			tab_key(PAGE, slug(kind), kind.label(), kind == picked, cx).w(px(TILE_W)).on_click(move |_, window, cx| p.update(cx, |p, cx| p.pick_background(kind, window, cx))).into_any_element()
+			tile(kind, shown, kind == picked, cx).pending(kind == BackgroundKind::Picture && choosing).on_click(move |_, window, cx| p.update(cx, |p, cx| p.pick_background(kind, window, cx))).into_any_element()
 		})
 		.collect();
 	let at = kinds().position(|kind| kind == picked);
 	let lit = cx.look().tokens.glass.lit;
 	let list = h_flex().relative().w_full().flex_wrap().gap(px(6.)).children(tiles);
 	let row = motion::fill::sliding_glass("settings-background", list, at, lit, window, cx);
-	let (choosing, refused, dark_draft, plain_draft) = {
-		let look = &page.read(cx).look;
-		(look.choosing, look.picture_error.clone(), look.dark_draft, look.plain_draft)
-	};
 	let tokens = &cx.look().tokens;
 	let refused = refused.map(|why| Words::new(why, Role::Ui, tokens.status.wrong).named(PAGE, "bg-refused").wraps().into_any_element());
-	let detail = match &appearance.background {
-		Background::Picture(_) => Some(picture_keys(page, frame.read(cx).picture_problem(), choosing, cx)),
-		Background::Color(rgb) => Some(plain_strips(page, plain_draft.unwrap_or_else(|| plain_pick(*rgb)), window, cx)),
-		Background::Fog | Background::SeeThrough => None,
+	let detail = match picked {
+		BackgroundKind::Picture if appearance.picture.is_some() => Some(picture_keys(page, frame.read(cx).picture_problem(), choosing, cx)),
+		BackgroundKind::Color => appearance.color.map(|rgb| plain_strips(page, plain_draft.unwrap_or_else(|| plain_pick(rgb)), window, cx)),
+		_ => None,
 	};
 	// The plain color's last strip is pressed a little below its own room. The detail's glide clips,
 	// so it holds that room under the detail and gives it back to the row under it: the page keeps
@@ -75,17 +94,41 @@ pub(crate) fn background_card(page: &Entity<SettingsPage>, frame: &Entity<Frame>
 	let reach = strip_reach(cx);
 	let detail = glide("settings:background-detail", v_flex().w_full().pb(px(reach)).children(detail.map(|el| div().w_full().pt(px(16.)).child(el))), window, cx);
 	let detail = div().w_full().mb(px(-reach)).child(detail).into_any_element();
-	let line = Words::new("The look stays dark whatever your computer's light or dark mode.", Role::Ui, cx.look().tokens.text.two).named(PAGE, "bg-mode").wraps();
-	let rows = vec![
-		v_flex().w_full().gap(px(12.)).child(row).children(refused).into_any_element(),
-		detail,
-		dark_layer(page, dark_draft.unwrap_or(appearance.dark_layer), window, cx),
-		div().w_full().pt(px(16.)).child(line).into_any_element(),
-	];
+	let rows = vec![v_flex().w_full().gap(px(12.)).child(row).children(refused).into_any_element(), detail, dark_layer(page, dark_draft.unwrap_or(appearance.dark_layer), window, cx)];
 	settings_group("background", "Background", rows, cx)
 }
 
-/// Under Your picture: the services' sentence when the picture cannot be drawn, and its two keys.
+/// One background as a tile: a small picture of it as the window would draw it now, and its name.
+/// With nothing to show yet (no picture chosen, no color picked) the picture's place holds a plus.
+fn tile(kind: BackgroundKind, shown: Option<Backdrop>, picked: bool, cx: &App) -> Key {
+	let tokens = &cx.look().tokens;
+	let corner = tokens.radius.mark_key;
+	let picture = match shown {
+		Some(backdrop) => div().w_full().h(px(PICTURE_H)).child(backdrop::small(backdrop, corner)),
+		None => sheet::inset(cx).w_full().h(px(PICTURE_H)).flex().items_center().justify_center().child(PixelIcon::new(PixelGlyph::Plus).size(px(16.)).color(tokens.text.two)),
+	};
+	let ink = if picked { tokens.text.one } else { tokens.text.two };
+	Key::new(ctl(PAGE, slug(kind)), KeyKind::Tile)
+		.role(A11yRole::RadioButton)
+		.aria_label(kind.label())
+		.aria_toggled(if picked { Toggled::True } else { Toggled::False })
+		.selected(picked)
+		.slid(picked)
+		.flex_1()
+		.min_w(px(TILE_MIN_W))
+		.h_auto()
+		.min_h(px(TILE_MIN_H))
+		.p(px(TILE_ROOM))
+		.flex_col()
+		.items_start()
+		.gap(px(TILE_ROOM))
+		.corner(tokens.radius.key)
+		.child(picture)
+		.child(Words::new(kind.label(), Role::Ui, ink).upright().named(PAGE, slug(kind)))
+}
+
+/// Under Your picture: the services' sentence when the picture cannot be drawn, and its two keys at
+/// the row's end.
 fn picture_keys(page: &Entity<SettingsPage>, problem: Option<SharedString>, choosing: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let problem = problem.map(|why| Words::new(why, Role::Ui, tokens.status.wrong).named(PAGE, "bg-missing").wraps());
@@ -93,9 +136,10 @@ fn picture_keys(page: &Entity<SettingsPage>, problem: Option<SharedString>, choo
 	let keys = h_flex()
 		.w_full()
 		.flex_wrap()
+		.justify_end()
 		.gap(px(8.))
-		.child(keys::plain(PAGE, "bg-choose", "Choose another", cx).flex_1().justify_center().disabled(choosing).on_click(move |_, window, cx| choose.update(cx, |p, cx| p.choose_picture(window, cx))))
-		.child(keys::plain(PAGE, "bg-remove", "Remove picture", cx).flex_1().justify_center().disabled(choosing).on_click(move |_, _, cx| remove.update(cx, SettingsPage::remove_picture)));
+		.child(keys::plain(PAGE, "bg-choose", "Choose another", cx).disabled(choosing).on_click(move |_, window, cx| choose.update(cx, |p, cx| p.choose_picture(window, cx))))
+		.child(keys::plain(PAGE, "bg-remove", "Remove picture", cx).disabled(choosing).on_click(move |_, _, cx| remove.update(cx, SettingsPage::remove_picture)));
 	v_flex().w_full().gap(px(12.)).children(problem).child(keys).into_any_element()
 }
 
@@ -151,18 +195,5 @@ fn dark_layer(page: &Entity<SettingsPage>, dark: f32, window: &mut Window, cx: &
 		window,
 		cx,
 	));
-	v_flex()
-		.w_full()
-		.pt(px(16.))
-		.gap(px(8.))
-		.child(Words::new("Dark layer", Role::Section, text_one).named(PAGE, "dark-lbl"))
-		.child(
-			h_flex()
-				.w_full()
-				.items_center()
-				.gap(px(14.))
-				.child(track)
-				.child(div().w(px(56.)).flex_none().flex().justify_end().child(Words::new(pct, Role::Count, text_one).named(PAGE, "dark-val"))),
-		)
-		.into_any_element()
+	div().w_full().pt(px(16.)).child(slider_row("Dark layer", "dark", pct, track, text_one)).into_any_element()
 }

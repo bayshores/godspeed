@@ -78,7 +78,8 @@ pub fn merge_changes(fields: &mut Obj, changes: &Obj) {
 }
 
 /// The settings record with `section` set to `parsed`, saved. The learner's own picture goes once
-/// the saved background no longer names it.
+/// the saved background no longer keeps its name: when another picture replaces it, or when it is
+/// removed. Picking another background keeps it.
 fn store_section(app: &App, section: &str, parsed: Json) -> Result<Json, String> {
 	// Every other section is written back as read, so no other save may land in between.
 	let _held = app.locks.lock(LockKey::AppFile("settings.json"));
@@ -230,14 +231,21 @@ mod tests {
 		patch_settings_section(&app, "look", &json!({ "backdrop": { "kind": "color", "color": "#10141a" }, "darkLayer": 0.45 })).unwrap();
 		let saved = patch_settings_section(&app, "look", &json!({ "darkLayer": 0.35 })).unwrap();
 		assert_eq!(stringify(&saved["look"]), r##"{"backdrop":{"kind":"color","color":"#10141a"},"darkLayer":0.35}"##);
-		// A new kind drops the fields the old one used.
+		// A new kind keeps the color, so going back to a plain color finds it.
 		let saved = patch_settings_section(&app, "look", &json!({ "backdrop": { "kind": "fog" } })).unwrap();
-		assert_eq!(stringify(&saved["look"]["backdrop"]), r#"{"kind":"fog"}"#);
+		assert_eq!(stringify(&saved["look"]["backdrop"]), r##"{"kind":"fog","color":"#10141a"}"##);
+		let saved = patch_settings_section(&app, "look", &json!({ "backdrop": { "kind": "color" } })).unwrap();
+		assert_eq!(stringify(&saved["look"]["backdrop"]), r##"{"kind":"color","color":"#10141a"}"##);
+		// A kind that has nothing of its own kept is refused.
+		assert_eq!(
+			patch_settings_section(&app, "look", &json!({ "backdrop": { "kind": "picture" } })),
+			Err(Stop::Refuse("backdrop.picture must be a picture's file name like bg-0a1b2c3d.jpg".to_owned()))
+		);
 		assert_eq!(patch_settings_section(&app, "look", &json!({ "darkLayer": 0.9 })), Err(Stop::Refuse("darkLayer must be a number from 0.03 to 0.6".to_owned())));
 	}
 
 	#[test]
-	fn the_old_picture_goes_only_after_a_save_that_no_longer_names_it() {
+	fn the_picture_stays_under_another_background_and_goes_when_replaced_or_removed() {
 		let root = scratch_dir("patch-look-picture");
 		let app = test_app(&root);
 		let first = app.stores.backgrounds.save(b"first").unwrap();
@@ -252,7 +260,13 @@ mod tests {
 		assert!(app.stores.backgrounds.read(&first).unwrap().is_some());
 		patch_settings_section(&app, "look", &picture(&second)).unwrap();
 		assert!(app.stores.backgrounds.read(&first).unwrap().is_none());
+		// Another background keeps the picture, and one press goes back to it.
 		patch_settings_section(&app, "look", &json!({ "backdrop": { "kind": "fog" } })).unwrap();
+		assert!(app.stores.backgrounds.read(&second).unwrap().is_some(), "kept under the fog");
+		let saved = patch_settings_section(&app, "look", &json!({ "backdrop": { "kind": "picture" } })).unwrap();
+		assert_eq!(saved["look"]["backdrop"]["picture"].as_str(), Some(second.as_str()));
+		// Remove picture: the fog, and the picture's name taken away.
+		patch_settings_section(&app, "look", &json!({ "backdrop": { "kind": "fog", "picture": null } })).unwrap();
 		assert!(app.stores.backgrounds.read(&second).unwrap().is_none());
 	}
 

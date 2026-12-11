@@ -1,5 +1,5 @@
-//! Settings -> Appearance: the window's Background (`background`), the Reading font picker, the
-//! Text size slider (`75%..=200%`) and a live lesson Preview card.
+//! Settings, Appearance: the window's Background (`background`), the Reading font picker, the Text
+//! size slider (75% to 200%) and a lesson Preview card.
 
 use std::rc::Rc;
 
@@ -180,14 +180,18 @@ const FONT_MENU_W: f32 = 288.;
 /// How tall the fonts under the search field grow before they scroll (`max-h-72`).
 const FONT_LIST_H: f32 = 288.;
 
+/// Text size: a stop for each size, the knob gliding to a click or a key's stop. While the knob is
+/// dragged only its number follows; the whole app takes the size when it is let go, so the page
+/// never moves under the pointer.
 fn text_size_block(page: &Entity<SettingsPage>, text_size: f32, window: &mut Window, cx: &mut App) -> AnyElement {
 	let active_idx = text_size_index(text_size);
-	let pct = format!("{}%", (TEXT_SIZES[active_idx] * 100.0).round() as u32);
+	let shown = page.read(cx).size_draft.unwrap_or(active_idx).min(TEXT_SIZES.len() - 1);
+	let pct = format!("{}%", (TEXT_SIZES[shown] * 100.0).round() as u32);
 	let (filled, empty, text_one) = {
 		let tokens = &cx.look().tokens;
 		(tokens.text.one, tokens.surface.edge, tokens.text.one)
 	};
-	let p_pick = page.clone();
+	let (p_pick, p_slide) = (page.clone(), page.clone());
 	let track = div().flex_1().min_w(px(140.)).child(slider::discrete_slider(
 		DiscreteSliderSpec {
 			id: "settings:text-size".into(),
@@ -200,7 +204,7 @@ fn text_size_block(page: &Entity<SettingsPage>, text_size: f32, window: &mut Win
 			active_idx,
 			filled,
 			empty,
-			ticks: Ticks::None,
+			ticks: Ticks::Every,
 			focusable: true,
 			reset_gen: 0,
 			on_pick: Rc::new(move |idx, _, cx| {
@@ -208,26 +212,30 @@ fn text_size_block(page: &Entity<SettingsPage>, text_size: f32, window: &mut Win
 					p_pick.update(cx, |p, cx| p.set_text_size(stop, cx));
 				}
 			}),
-			on_slide: None,
+			on_slide: Some(Rc::new(move |idx, _, cx| p_slide.update(cx, |p, cx| p.slide_text_size(idx, cx)))),
 		},
 		window,
 		cx,
 	));
+	slider_row("Text size", "size", pct, track, text_one)
+}
+
+/// A slider under its name, with its value at the row's end.
+pub(super) fn slider_row(name: &'static str, thing: &str, value: String, track: gpui_kit::Div, ink: gpui_kit::Hsla) -> AnyElement {
 	v_flex()
 		.w_full()
 		.gap(px(8.))
-		.child(Words::new("Text size", Role::Section, text_one).named(PAGE, "size-lbl"))
+		.child(Words::new(name, Role::Section, ink).named(PAGE, &format!("{thing}-lbl")))
 		.child(
 			h_flex()
 				.w_full()
 				.items_center()
 				.gap(px(14.))
 				.child(track)
-				.child(div().w(px(56.)).flex_none().flex().justify_end().child(Words::new(pct, Role::Count, text_one).named(PAGE, "size-val"))),
+				.child(div().w(px(56.)).flex_none().flex().justify_end().child(Words::new(value, Role::Count, ink).named(PAGE, &format!("{thing}-val")))),
 		)
 		.into_any_element()
 }
-
 
 fn live_preview_card(page: &Entity<SettingsPage>, cx: &App) -> AnyElement {
 	let body = in_role(Role::Reading, cx.look().tokens.text.body, cx)

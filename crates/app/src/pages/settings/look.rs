@@ -10,6 +10,7 @@ use gs_core::contracts::oklch::{Oklch, oklch_of, rgb_of};
 use gs_core::contracts::space::SPACE_VIVID;
 use gs_core::records::settings_look::BACKGROUND_MAX_LIGHTNESS;
 use gs_json::{Json, json};
+use gs_services::app::merge_changes;
 
 use super::SettingsPage;
 use crate::bridge::{self, SaveLine, SaveWork};
@@ -50,11 +51,11 @@ const LOOK_JOBS: SaveWork<SettingsPage, LookJob, Option<AppearanceSettingsRecord
 	},
 	// One waiting save of the look holds every field picked since, each at its newest value.
 	fold: |waiting, job| match (waiting, job) {
+		// Merged as the services merge a patch, so one save equals the picks made in turn: a kept
+		// picture or color, and a picture taken away, survive a later pick of another background.
 		(LookJob::Save(_, fields), LookJob::Save(_, patch)) => {
 			if let (Some(fields), Some(newer)) = (fields.as_obj_mut(), patch.as_obj()) {
-				for (key, value) in newer {
-					fields.insert(key.clone(), value.clone());
-				}
+				merge_changes(fields, newer);
 			}
 			None
 		}
@@ -115,19 +116,32 @@ impl SettingsPage {
 		self.record.ready().map(|snap| snap.appearance.clone()).unwrap_or_default()
 	}
 
-	/// A tap on a Background tile. Your picture opens the file chooser; the others save at once.
+	/// A tap on a Background tile: the kind is saved at once, and the picture or the color kept from
+	/// before comes back with it. Your picture with none kept opens the file chooser, and Plain color
+	/// with none kept starts from blue.
 	pub(crate) fn pick_background(&mut self, kind: BackgroundKind, window: &mut Window, cx: &mut Context<Self>) {
 		let now = self.appearance_now();
-		if now.background.kind() == kind {
+		if now.kind == kind {
 			return;
 		}
-		let background = match kind {
-			BackgroundKind::Fog => Background::Fog,
-			BackgroundKind::SeeThrough => Background::SeeThrough,
-			BackgroundKind::Color => Background::Color(plain_start()),
-			BackgroundKind::Picture => return self.choose_picture(window, cx),
+		self.look.picture_error = None;
+		let color = match kind {
+			BackgroundKind::Picture if now.picture.is_none() || self.picture_missing(cx) => return self.choose_picture(window, cx),
+			BackgroundKind::Color if now.color.is_none() => Some(plain_start()),
+			_ => None,
 		};
-		self.save_background(background, cx);
+		let mut patch = json!({ "kind": kind.stored() });
+		let mut next = AppearanceSettingsRecord { kind, ..now };
+		if let (Some(rgb), Some(fields)) = (color, patch.as_obj_mut()) {
+			fields.insert("color", format!("#{rgb:06x}"));
+			next.color = color;
+		}
+		self.save_look(next, json!({ "backdrop": patch }), cx);
+	}
+
+	/// Whether the picture the learner keeps could not be read, so its tile offers to choose one.
+	pub(crate) fn picture_missing(&self, cx: &gpui_kit::App) -> bool {
+		self.frame.read_with(cx, |frame, _| frame.picture_failed()).unwrap_or(false)
 	}
 
 	/// Opens the file chooser; the chosen picture is softened and saved by the services.
@@ -152,39 +166,29 @@ impl SettingsPage {
 		self.look.choosing = true;
 		self.look.picture_error = None;
 		cx.notify();
-		let reread = app.clone();
-		self.look._choose = bridge::run(
-			cx,
-			"choose-background-picture",
-			async move {
-				choose_background_picture_now(&app, path).await?;
-				read_settings_snapshot(&reread)
-			},
-			|page, result, cx| {
-				page.look.choosing = false;
-				match result.and_then(|chosen| chosen) {
-					Ok(snap) => {
-						let appearance = snap.appearance.clone();
-						page.record = Read::Ready(snap);
-						let _ = page.frame.update(cx, |frame, cx| {
-							frame.read_picture_again();
-							frame.apply_appearance(appearance, cx);
-						});
-					}
-					Err(why) => {
-						eprintln!("[settings] the background picture was not used: {why}");
-						page.look.picture_error = Some(why.into());
-					}
+		self.look._choose = bridge::run(cx, "choose-background-picture", async move { choose_background_picture_now(&app, path).await }, |page, result, cx| {
+			page.look.choosing = false;
+			match result.and_then(|chosen| chosen) {
+				// The saved look is read on the saves' own line, after any pick still waiting there.
+				Ok(()) => {
+					let _ = page.frame.update(cx, |frame, _| frame.read_picture_again());
+					page.look.read_back = true;
+					page.read_back_when_settled(false, cx);
 				}
-				cx.notify();
-			},
-		);
+				Err(why) => {
+					eprintln!("[settings] the background picture was not used: {why}");
+					page.look.picture_error = Some(why.into());
+				}
+			}
+			cx.notify();
+		});
 	}
 
-	/// Remove picture: the fog takes its place, and the services remove the file.
+	/// Remove picture: the fog takes its place, and the services remove the kept file.
 	pub(crate) fn remove_picture(&mut self, cx: &mut Context<Self>) {
 		self.look.picture_error = None;
-		self.save_background(Background::Fog, cx);
+		let next = AppearanceSettingsRecord { kind: BackgroundKind::Fog, picture: None, ..self.appearance_now() };
+		self.save_look(next, json!({ "backdrop": { "kind": BackgroundKind::Fog.stored(), "picture": null } }), cx);
 	}
 
 	/// The window follows a plain color strip being dragged.
@@ -197,13 +201,13 @@ impl SettingsPage {
 
 	pub(crate) fn pick_plain(&mut self, pick: Oklch, cx: &mut Context<Self>) {
 		self.look.plain_draft = None;
-		self.save_background(Background::Color(rgb_of(pick)), cx);
+		self.save_color(rgb_of(pick), cx);
 	}
 
 	/// The window follows the dark layer's slider while it is dragged.
 	pub(crate) fn slide_dark_layer(&mut self, dark: f32, cx: &mut Context<Self>) {
 		self.look.dark_draft = Some(dark);
-		let background = self.appearance_now().background;
+		let background = self.appearance_now().background();
 		let _ = self.frame.update(cx, |frame, cx| frame.show_background(&background, dark, cx));
 		cx.notify();
 	}
@@ -216,11 +220,9 @@ impl SettingsPage {
 		self.save_look(next, dark_layer_patch(stop), cx);
 	}
 
-	fn save_background(&mut self, background: Background, cx: &mut Context<Self>) {
-		let mut next = self.appearance_now();
-		let patch = json!({ "backdrop": background.to_json() });
-		next.background = background;
-		self.save_look(next, patch, cx);
+	fn save_color(&mut self, rgb: u32, cx: &mut Context<Self>) {
+		let next = self.appearance_now().showing(Background::Color(rgb));
+		self.save_look(next, json!({ "backdrop": { "kind": BackgroundKind::Color.stored(), "color": format!("#{rgb:06x}") } }), cx);
 	}
 
 	/// Shows `next` at once and saves the one field in `patch` after any job still on the line. A

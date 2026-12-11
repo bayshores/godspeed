@@ -589,7 +589,7 @@ impl Render for Frame {
 			crate::kit::dialog::set_top_bar(false, false, cx);
 			crate::look::follow_space(None, false, window, cx);
 			self.follow_background(window, cx);
-			return div().relative().size_full().track_focus(&self.focus).child(quiet::window_background(cx)).child(onboarding);
+			return div().relative().size_full().track_focus(&self.focus).child(quiet::window_background()).child(onboarding);
 		}
 		let frame = cx.entity();
 		let pages::SpaceLists { all: all_spaces, open: spaces, closed: closed_spaces } = self.space_lists(cx);

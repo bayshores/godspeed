@@ -44,10 +44,10 @@ pub fn is_background_picture_name(name: &str) -> bool {
 	SHAPE.test(name)
 }
 
-/// The picture `look.backdrop` names, if it is the learner's own picture.
+/// The learner's own picture `look.backdrop` keeps, whichever background is picked: it stays while
+/// the fog, the desktop or a plain color is shown, so going back to it is one press.
 pub fn backdrop_picture(look: &Json) -> Option<&str> {
-	let backdrop = &look["backdrop"];
-	(backdrop["kind"].as_str() == Some("picture")).then(|| backdrop["picture"].as_str()).flatten()
+	look["backdrop"]["picture"].as_str()
 }
 
 /// `value` checked as the `look` key `key`: Ok with what is kept, Err with the message for a bad
@@ -82,8 +82,10 @@ fn number_in(value: &Json, least: f64, max: f64) -> Option<Json> {
 	value.as_f64().filter(|n| n.is_finite() && (least..=max).contains(n)).map(|_| value.clone())
 }
 
-/// A background of a known kind rebuilt from the fields its kind uses; one of an unknown kind kept
-/// whole.
+/// A background of a known kind rebuilt from its kind, the learner's picture and their plain color;
+/// one of an unknown kind kept whole. The picture and the color are kept whichever kind is picked,
+/// so a learner who tries another background finds theirs again. The kind picked must have its
+/// own; a bad one the kind does not use is dropped.
 fn check_backdrop(raw: &Json) -> Result<Json, String> {
 	if raw.as_obj().is_none() {
 		return Err("backdrop must be an object".to_owned());
@@ -92,18 +94,21 @@ fn check_backdrop(raw: &Json) -> Result<Json, String> {
 	if !BACKDROP_KINDS.contains(&kind) {
 		return Ok(raw.clone());
 	}
+	let picture = raw["picture"].as_str().filter(|p| is_background_picture_name(p));
+	let color = raw["color"].as_str().filter(|c| c.len() == 7 && parse_hex(c).is_some());
+	if kind == "picture" && picture.is_none() {
+		return Err("backdrop.picture must be a picture's file name like bg-0a1b2c3d.jpg".to_owned());
+	}
+	if kind == "color" && color.is_none() {
+		return Err("backdrop.color must be a #rrggbb color".to_owned());
+	}
 	let mut out = Obj::new();
 	out.insert("kind", kind);
-	match kind {
-		"picture" => {
-			let picture = raw["picture"].as_str().filter(|p| is_background_picture_name(p)).ok_or("backdrop.picture must be a picture's file name like bg-0a1b2c3d.jpg")?;
-			out.insert("picture", picture);
-		}
-		"color" => {
-			let color = raw["color"].as_str().filter(|c| c.len() == 7 && parse_hex(c).is_some()).ok_or("backdrop.color must be a #rrggbb color")?;
-			out.insert("color", color);
-		}
-		_ => {}
+	if let Some(picture) = picture {
+		out.insert("picture", picture);
+	}
+	if let Some(color) = color {
+		out.insert("color", color);
 	}
 	Ok(Json::Obj(out))
 }
@@ -155,11 +160,22 @@ mod tests {
 	}
 
 	#[test]
-	fn a_backdrop_keeps_the_fields_its_kind_uses() {
-		assert_eq!(clean(r##"{"backdrop":{"kind":"color","color":"#10141a","picture":"bg-0a1b2c3d.jpg","drift":true}}"##), r##"{"backdrop":{"kind":"color","color":"#10141a"}}"##);
-		assert_eq!(clean(r#"{"backdrop":{"kind":"picture","picture":"bg-0a1b2c3d.jpg"}}"#), r#"{"backdrop":{"kind":"picture","picture":"bg-0a1b2c3d.jpg"}}"#);
-		assert_eq!(clean(r##"{"backdrop":{"kind":"desktop","color":"#000000"}}"##), r#"{"backdrop":{"kind":"desktop"}}"#);
+	fn a_backdrop_keeps_the_picture_and_the_color_whichever_kind_is_picked() {
+		let both = r##""picture":"bg-0a1b2c3d.jpg","color":"#10141a""##;
+		for kind in ["fog", "desktop", "picture", "color"] {
+			assert_eq!(clean(&format!(r#"{{"backdrop":{{"kind":"{kind}",{both},"drift":true}}}}"#)), format!(r#"{{"backdrop":{{"kind":"{kind}",{both}}}}}"#), "{kind}");
+		}
 		assert_eq!(clean(r#"{"backdrop":{"kind":"fog"}}"#), r#"{"backdrop":{"kind":"fog"}}"#);
+		// A bad one the kind does not use is dropped, and the background stays.
+		assert_eq!(clean(r##"{"backdrop":{"kind":"color","color":"#10141a","picture":"../x.jpg"}}"##), r##"{"backdrop":{"kind":"color","color":"#10141a"}}"##);
+		assert_eq!(clean(r#"{"backdrop":{"kind":"desktop","color":"red"}}"#), r#"{"backdrop":{"kind":"desktop"}}"#);
+	}
+
+	#[test]
+	fn the_kept_picture_is_named_whichever_kind_is_picked() {
+		let look = parse(r#"{"backdrop":{"kind":"fog","picture":"bg-0a1b2c3d.jpg"}}"#).unwrap();
+		assert_eq!(backdrop_picture(&look), Some("bg-0a1b2c3d.jpg"));
+		assert_eq!(backdrop_picture(&parse(r#"{"backdrop":{"kind":"fog"}}"#).unwrap()), None);
 	}
 
 	#[test]
@@ -170,8 +186,10 @@ mod tests {
 			r##"{"color":"#000000"}"##,
 			r##"{"kind":"color","color":"#abc"}"##,
 			r#"{"kind":"color","color":"red"}"#,
+			r#"{"kind":"color","picture":"bg-0a1b2c3d.jpg"}"#,
 			r#"{"kind":"picture","picture":"../x.jpg"}"#,
 			r#"{"kind":"picture","picture":"bg-0A1B2C3D.jpg"}"#,
+			r##"{"kind":"picture","color":"#10141a"}"##,
 		] {
 			assert_eq!(clean(&format!(r#"{{"backdrop":{bad}}}"#)), "{}", "{bad}");
 		}

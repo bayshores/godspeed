@@ -40,6 +40,8 @@ pub(crate) struct Moves {
 	pub(crate) dialog: DialogMoves,
 	/// The window's tint gliding to the next space's color.
 	pub(crate) tint: Move,
+	/// The window's background fading into another kind of background.
+	pub(crate) backdrop: Move,
 	/// Each half of the top bar's move between its one line and its two: the drop, then the slide.
 	pub(crate) bar_lines: Move,
 }

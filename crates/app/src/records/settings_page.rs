@@ -57,14 +57,21 @@ impl GeneralSettingsRecord {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct AppearanceSettingsRecord {
 	pub(crate) font_family: Option<String>,
-	pub(crate) background: Background,
+	/// The background picked.
+	pub(crate) kind: BackgroundKind,
+	/// The learner's own picture, the softened copy's file name under the data folder's
+	/// `backgrounds/`. It is kept whichever background is picked.
+	pub(crate) picture: Option<String>,
+	/// The learner's plain color, `0xrrggbb` as picked, kept the same way.
+	pub(crate) color: Option<u32>,
 	/// Black over the background at this alpha, 0 to 0.6.
 	pub(crate) dark_layer: f32,
 }
 
 /// The kinds of background Settings offers, in the order its tiles show them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum BackgroundKind {
+	#[default]
 	Fog,
 	SeeThrough,
 	Picture,
@@ -75,7 +82,7 @@ impl BackgroundKind {
 	pub(crate) const ALL: [BackgroundKind; 4] = [BackgroundKind::Fog, BackgroundKind::SeeThrough, BackgroundKind::Picture, BackgroundKind::Color];
 
 	/// The kind as `look.backdrop.kind` names it.
-	fn stored(self) -> &'static str {
+	pub(crate) fn stored(self) -> &'static str {
 		match self {
 			BackgroundKind::Fog => "fog",
 			BackgroundKind::SeeThrough => "desktop",
@@ -94,57 +101,59 @@ impl BackgroundKind {
 	}
 }
 
-/// The window's background as `look.backdrop` holds it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// The background the window draws.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Background {
-	#[default]
 	Fog,
 	SeeThrough,
-	/// The softened copy's file name under the data folder's `backgrounds/`.
 	Picture(String),
-	/// `0xrrggbb`, as the learner picked it.
 	Color(u32),
 }
 
-impl Background {
-	/// Reads `look.backdrop` as the services resolved it; a kind this build cannot draw is the fog.
-	fn from_look(look: &Json) -> Background {
-		let backdrop = &look["backdrop"];
-		match backdrop["kind"].str_or_empty() {
-			"desktop" => Background::SeeThrough,
-			"picture" => backdrop["picture"].as_str().map_or(Background::Fog, |name| Background::Picture(name.to_owned())),
-			"color" => backdrop["color"].as_str().and_then(parse_hex).map_or(Background::Fog, Background::Color),
-			_ => Background::Fog,
-		}
-	}
-
-	pub(crate) fn kind(&self) -> BackgroundKind {
-		match self {
-			Background::Fog => BackgroundKind::Fog,
-			Background::SeeThrough => BackgroundKind::SeeThrough,
-			Background::Picture(_) => BackgroundKind::Picture,
-			Background::Color(_) => BackgroundKind::Color,
-		}
-	}
-
-	/// The `look.backdrop` that saves it.
-	pub(crate) fn to_json(&self) -> Json {
-		let kind = self.kind().stored();
-		match self {
-			Background::Picture(name) => json!({ "kind": kind, "picture": name.as_str() }),
-			Background::Color(rgb) => json!({ "kind": kind, "color": format!("#{rgb:06x}") }),
-			Background::Fog | Background::SeeThrough => json!({ "kind": kind }),
-		}
+impl BackgroundKind {
+	/// Reads `look.backdrop.kind` as the services resolved it; a kind this build cannot draw is
+	/// the fog.
+	fn from_look(look: &Json) -> BackgroundKind {
+		let stored = look["backdrop"]["kind"].str_or_empty();
+		BackgroundKind::ALL.into_iter().find(|kind| kind.stored() == stored).unwrap_or_default()
 	}
 }
 
 impl Default for AppearanceSettingsRecord {
 	fn default() -> Self {
-		Self { font_family: None, background: Background::Fog, dark_layer: DARK_LAYER_START as f32 }
+		Self { font_family: None, kind: BackgroundKind::Fog, picture: None, color: None, dark_layer: DARK_LAYER_START as f32 }
 	}
 }
 
 impl AppearanceSettingsRecord {
+	/// The background the window draws: the kind picked with what it shows. A kind whose picture or
+	/// color is not kept draws the fog.
+	pub(crate) fn background(&self) -> Background {
+		match self.kind {
+			BackgroundKind::Fog => Background::Fog,
+			BackgroundKind::SeeThrough => Background::SeeThrough,
+			BackgroundKind::Picture => self.picture.clone().map_or(Background::Fog, Background::Picture),
+			BackgroundKind::Color => self.color.map_or(Background::Fog, Background::Color),
+		}
+	}
+
+	/// The record with `background` picked, its picture or color kept in place of the one before.
+	pub(crate) fn showing(mut self, background: Background) -> Self {
+		self.kind = match background {
+			Background::Fog => BackgroundKind::Fog,
+			Background::SeeThrough => BackgroundKind::SeeThrough,
+			Background::Picture(name) => {
+				self.picture = Some(name);
+				BackgroundKind::Picture
+			}
+			Background::Color(rgb) => {
+				self.color = Some(rgb);
+				BackgroundKind::Color
+			}
+		};
+		self
+	}
+
 	pub(crate) fn to_spec(&self, text_size: f32) -> AppearanceSpec {
 		AppearanceSpec { font_family: self.font_family.clone(), text_size }
 	}
@@ -186,7 +195,9 @@ pub(crate) fn parse_general(effective: &Json) -> GeneralSettingsRecord {
 pub(crate) fn parse_appearance(appearance: &Json, look: &Json) -> AppearanceSettingsRecord {
 	AppearanceSettingsRecord {
 		font_family: appearance["fontFamily"].as_str().map(str::to_owned),
-		background: Background::from_look(look),
+		kind: BackgroundKind::from_look(look),
+		picture: look["backdrop"]["picture"].as_str().map(str::to_owned),
+		color: look["backdrop"]["color"].as_str().and_then(parse_hex),
 		// A look that could not be read starts as a new learner's does.
 		dark_layer: look["darkLayer"].as_f64().unwrap_or(DARK_LAYER_START) as f32,
 	}
@@ -330,7 +341,7 @@ mod tests {
 	#[test]
 	fn an_unread_look_starts_on_the_fog_at_the_start_dark_layer() {
 		let start = parse_appearance(&gs_json::Json::Null, &gs_json::Json::Null);
-		assert_eq!((start.background, start.dark_layer), (Background::Fog, DARK_LAYER_START as f32));
+		assert_eq!((start.background(), start.dark_layer), (Background::Fog, DARK_LAYER_START as f32));
 	}
 
 	fn scratch_dir(label: &str) -> PathBuf {
@@ -348,7 +359,7 @@ mod tests {
 		patch_general_now(&app, &general_bool_patch("menuBarCountdown", false)).unwrap();
 		let next = AppearanceSettingsRecord { font_family: Some("Georgia".to_owned()), ..Default::default() };
 		put_appearance_now(&app, &next).unwrap();
-		patch_look_now(&app, &json!({ "backdrop": Background::Color(0x10141a).to_json() })).unwrap();
+		patch_look_now(&app, &json!({ "backdrop": { "kind": "color", "color": "#10141a" } })).unwrap();
 		patch_look_now(&app, &json!({ "darkLayer": 0.45 })).unwrap();
 
 		let vault_dir = root.join("Notes");
@@ -362,7 +373,7 @@ mod tests {
 		let snap = read_settings_snapshot(&app).unwrap();
 		assert!(!snap.general.sounds);
 		assert!(!snap.general.menu_bar_countdown);
-		assert_eq!((&snap.appearance.background, snap.appearance.dark_layer), (&Background::Color(0x10141a), 0.45));
+		assert_eq!((snap.appearance.background(), snap.appearance.dark_layer), (Background::Color(0x10141a), 0.45));
 		assert_eq!(snap.appearance.font_family.as_deref(), Some("Georgia"));
 		assert_eq!(snap.vault.as_ref().map(|v| v.notes), Some(1));
 

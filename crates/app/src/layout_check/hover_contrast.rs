@@ -69,7 +69,7 @@ use crate::records::activity::ActivitySnapshot;
 use crate::records::deadlines::Deadlines;
 use crate::records::feed::Snapshot;
 use crate::records::lesson_items::{AnsweredRecord, ConcludedRecord, RecordItem};
-use crate::records::settings_page::{AppearanceSettingsRecord, Background};
+use crate::records::settings_page::AppearanceSettingsRecord;
 
 /// The darkest of the eight space colors, and Green the lightest.
 const CORAL_INDEX: usize = 3;
@@ -1292,7 +1292,7 @@ fn the_lessons_bright_key_keeps_its_words_on_its_own_fill_in_a_light_and_a_dark_
 fn check_red_words(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &gpui_kit::Entity<crate::frame::Frame>, ids: &[&str]) {
 	use gs_core::records::settings_look::DARK_LAYER_LEAST;
 
-	let least = AppearanceSettingsRecord { background: Background::Fog, dark_layer: DARK_LAYER_LEAST as f32, ..AppearanceSettingsRecord::default() };
+	let least = AppearanceSettingsRecord { dark_layer: DARK_LAYER_LEAST as f32, ..AppearanceSettingsRecord::default() };
 	for (layer, appearance) in [("start", AppearanceSettingsRecord::default()), ("least", least)] {
 		cx.update(|cx| frame.update(cx, |f, cx| f.apply_appearance(appearance, cx)));
 		settle(cx, window);

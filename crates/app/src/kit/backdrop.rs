@@ -12,7 +12,7 @@ use gpui_kit::{App, BorderStyle, Bounds, Corners, Hsla, Pixels, RenderImage, Win
 use image::{Frame, RgbaImage};
 
 use crate::look::ActiveLook as _;
-use crate::look::ground::Backdrop;
+use crate::look::ground::{Backdrop, Ground};
 
 /// The fog, already gray: the tint alone decides the window's color. A soft picture keeps its look
 /// at 1920 pixels wide once dark and tinted, at a small part of the original's size.
@@ -72,8 +72,13 @@ pub(crate) fn drawn(cx: &App) -> Drawn {
 
 /// Paints the window's background inside `part` with `radius` corners, lined up with the window.
 pub(crate) fn paint(part: Bounds<Pixels>, radius: Pixels, drawn: &Drawn, window: &mut Window) {
-	let corners = Corners::all(radius);
 	let whole = Bounds::new(point(px(0.), px(0.)), window.viewport_size());
+	paint_over(part, whole, radius, drawn, window);
+}
+
+/// Paints the background inside `part`, its picture laid to cover `room`.
+fn paint_over(part: Bounds<Pixels>, room: Bounds<Pixels>, radius: Pixels, drawn: &Drawn, window: &mut Window) {
+	let corners = Corners::all(radius);
 	let picture = match &drawn.backdrop {
 		Backdrop::SeeThrough if drawn.window => None,
 		// Contrast on see-through is judged on the fog, so a part over words draws the fog.
@@ -86,7 +91,7 @@ pub(crate) fn paint(part: Bounds<Pixels>, radius: Pixels, drawn: &Drawn, window:
 	};
 	if let Some(picture) = picture {
 		// A picture that cannot reach the atlas leaves the dark layer and the tint, which still read.
-		if let Err(err) = window.paint_image(part, cover(whole, picture), corners, picture.clone(), 0, false) {
+		if let Err(err) = window.paint_image(part, cover(room, picture), corners, picture.clone(), 0, false) {
 			eprintln!("[backdrop] the background picture could not be drawn: {err}");
 		}
 	}
@@ -95,10 +100,50 @@ pub(crate) fn paint(part: Bounds<Pixels>, radius: Pixels, drawn: &Drawn, window:
 	}
 }
 
-/// The window's own background as an element that fills its parent.
-pub(crate) fn backdrop(radius: Pixels, cx: &App) -> impl IntoElement {
-	let drawn = Drawn { window: true, ..drawn(cx) };
-	canvas(|_, _, _| {}, move |bounds, _, window, _| paint(bounds, radius, &drawn, window)).absolute().inset_0()
+/// The window's own background as an element that fills its parent. While one background fades
+/// into another both are drawn, the one that covers the window on top: the old one fading out over
+/// the new, or, leaving the see-through window, the new one fading in over the desktop.
+pub(crate) fn backdrop(radius: Pixels) -> impl IntoElement {
+	canvas(
+		|_, _, _| {},
+		move |bounds, _, window, cx| {
+			let next = Drawn { window: true, ..drawn(cx) };
+			let Some(leaving) = cx.look().leaving.clone() else { return paint(bounds, radius, &next, window) };
+			let share = leaving.share(window, cx);
+			let last = Drawn { dark_layer: leaving.ground.dark_layer, tint: leaving.ground.tint(cx.look().tokens.tint), backdrop: leaving.backdrop, window: true };
+			let (under, over, opacity) = if matches!(last.backdrop, Backdrop::SeeThrough) { (last, next, share) } else { (next, last, 1. - share) };
+			paint(bounds, radius, &under, window);
+			window.with_element_opacity(Some(opacity), |window| paint(bounds, radius, &over, window));
+		},
+	)
+	.absolute()
+	.inset_0()
+}
+
+/// What the See-through tile shows in place of the desktop, which a tile cannot show: two soft
+/// colors blended across it, as a blurred desktop looks.
+const DESKTOP_STAND_IN: [u32; 2] = [0x7f9cc0, 0xc9a58c];
+
+/// A small picture of `backdrop` as the window draws it now, for a tile that offers it: the whole
+/// picture fitted to the tile under the dark layer, and under the tint where the background takes it.
+pub(crate) fn small(backdrop: Backdrop, radius: Pixels) -> impl IntoElement {
+	canvas(
+		|_, _, _| {},
+		move |bounds, _, window, cx| {
+			let look = cx.look();
+			let ground = Ground::of(&backdrop, look.tokens.ground.dark_layer);
+			let (dark_layer, tint) = (ground.dark_layer, ground.tint(look.tokens.tint));
+			// The desktop's stand-in lies under the dark layer and the tint alone, as the desktop does.
+			let stand_in = matches!(backdrop, Backdrop::SeeThrough);
+			if stand_in {
+				let [from, to] = DESKTOP_STAND_IN.map(|color| Hsla::from(gpui_kit::rgb(color)));
+				let blend = gpui_kit::linear_gradient(115., gpui_kit::linear_color_stop(from, 0.), gpui_kit::linear_color_stop(to, 1.));
+				window.paint_quad(gpui_kit::fill(bounds, blend).corner_radii(radius));
+			}
+			paint_over(bounds, bounds, radius, &Drawn { backdrop: backdrop.clone(), dark_layer, tint, window: stand_in }, window);
+		},
+	)
+	.size_full()
 }
 
 /// How much of the window's background a dialog lays over the page below the top bar: 65%, which

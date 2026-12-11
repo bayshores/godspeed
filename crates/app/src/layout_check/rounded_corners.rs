@@ -84,7 +84,7 @@ fn the_corner_check_sees_a_square_glass_box() {
 					div().absolute().left(px(left)).top(px(y)).w(px(PROBE_BOX.0)).h(px(PROBE_BOX.1)).child(glass::backdrop(look))
 				})
 			});
-			div().relative().size_full().child(backdrop::backdrop(px(0.), cx)).children(boxes)
+			div().relative().size_full().child(backdrop::backdrop(px(0.))).children(boxes)
 		}
 	}
 	let mut cx = headless::context();

@@ -48,7 +48,7 @@ fn show(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Fra
 	cx.update_window(window, |_, _, cx| {
 		let page = frame.read(cx).settings().clone();
 		let mut snap = sample_settings();
-		snap.appearance = AppearanceSettingsRecord { background: background.clone(), ..snap.appearance };
+		snap.appearance = snap.appearance.showing(background.clone());
 		page.update(cx, |p, cx| p.set_fixture(snap.clone(), SettingsSection::Appearance, cx));
 		frame.update(cx, |f, cx| match background {
 			Background::Picture(name) if missing => f.show_read_picture(name, None, Some(MISSING), cx),
@@ -172,7 +172,7 @@ fn appearance_pictures() {
 			settle(&mut cx, window);
 		}
 		cx.update(|cx| frame.update(cx, |f, cx| f.open_at(Place::Space { id: "spc_prob".into(), page: SpacePage::Progress }, cx)));
-		let least = AppearanceSettingsRecord { background: Background::Fog, dark_layer: gs_core::records::settings_look::DARK_LAYER_LEAST as f32, ..AppearanceSettingsRecord::default() };
+		let least = AppearanceSettingsRecord { dark_layer: gs_core::records::settings_look::DARK_LAYER_LEAST as f32, ..AppearanceSettingsRecord::default() };
 		cx.update(|cx| frame.update(cx, |f, cx| f.apply_appearance(least, cx)));
 		settle(&mut cx, window);
 		headless::picture(&mut cx, window, &format!("space-fog-least-{w}x{h}"));
@@ -359,7 +359,7 @@ fn a_dialog_and_a_menu_cover_the_page_on_see_through() {
 	let now = clock::now_ms();
 	let place = Place::Space { id: "spc_prob".into(), page: SpacePage::Progress };
 	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), move |_| views::with_data(now), place);
-	cx.update(|cx| frame.update(cx, |f, cx| f.apply_appearance(AppearanceSettingsRecord { background: Background::SeeThrough, dark_layer: 0., ..AppearanceSettingsRecord::default() }, cx)));
+	cx.update(|cx| frame.update(cx, |f, cx| f.apply_appearance(AppearanceSettingsRecord { dark_layer: 0., ..AppearanceSettingsRecord::default() }.showing(Background::SeeThrough), cx)));
 	settle(&mut cx, window);
 	click_and_settle(&mut cx, window, ctl("nav", "space-more-spc_prob"));
 	// Each band, as shares of the part's width and height, holds none of the part's own words.
@@ -389,7 +389,7 @@ fn a_missing_picture_is_read_once() {
 	use std::time::Duration;
 
 	let (_scratch, _app, mut cx, window, frame) = with_services();
-	let missing = AppearanceSettingsRecord { background: Background::Picture(PICTURE.into()), ..AppearanceSettingsRecord::default() };
+	let missing = AppearanceSettingsRecord::default().showing(Background::Picture(PICTURE.into()));
 	cx.update(|cx| frame.update(cx, |f, cx| f.apply_appearance(missing.clone(), cx)));
 	for _ in 0..200 {
 		settle(&mut cx, window);
@@ -513,15 +513,15 @@ fn shown_and_saved(cx: &mut HeadlessAppContext, frame: &Entity<Frame>, app: &Arc
 	let file = crate::records::settings_page::read_settings_snapshot(app).unwrap().appearance;
 	cx.update(|cx| {
 		let page = match &frame.read(cx).settings().read(cx).record {
-			Read::Ready(snap) => snap.appearance.background == file.background && snap.appearance.dark_layer == file.dark_layer,
+			Read::Ready(snap) => snap.appearance.background() == file.background() && snap.appearance.dark_layer == file.dark_layer,
 			_ => false,
 		};
-		let drawn = match &file.background {
-			Background::Color(rgb) => Backdrop::Color(plain(*rgb)),
+		let drawn = match file.background() {
+			Background::Color(rgb) => Backdrop::Color(plain(rgb)),
 			_ => Backdrop::Fog,
 		};
 		let window = cx.look().backdrop.same(&drawn) && cx.look().tokens.ground.dark_layer == file.dark_layer;
-		(page, window, file.background.clone(), file.dark_layer)
+		(page, window, file.background(), file.dark_layer)
 	})
 }
 

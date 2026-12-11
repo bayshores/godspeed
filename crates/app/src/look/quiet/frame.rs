@@ -188,12 +188,12 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 		let full_w = parts.file_tree_width.unwrap_or(DRAWER_BOUNDS.initial).clamp(DRAWER_BOUNDS.min, DRAWER_BOUNDS.max);
 		body = attach_drawer_resize(body, full_w, &parts.frame, window, cx);
 	}
-	v_flex().relative().size_full().child(window_background(cx)).children(row).child(bar).child(body).into_any_element()
+	v_flex().relative().size_full().child(window_background()).children(row).child(bar).child(body).into_any_element()
 }
 
 /// The window's own background, painted once behind everything: the fog, the dark layer, the tint.
-pub(crate) fn window_background(cx: &App) -> impl IntoElement {
-	div().id(reg_fills("window-background", "the window's background covers the whole window")).absolute().inset_0().child(backdrop(px(0.), cx))
+pub(crate) fn window_background() -> impl IntoElement {
+	div().id(reg_fills("window-background", "the window's background covers the whole window")).absolute().inset_0().child(backdrop(px(0.)))
 }
 
 fn build_left_drawer(parts: &FrameParts, open: bool, takes_page: bool, shown: f32, window: &mut Window, cx: &mut App) -> Option<AnyElement> {

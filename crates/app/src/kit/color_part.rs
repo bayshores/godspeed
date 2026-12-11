@@ -1,4 +1,4 @@
-//! The color part: a Hue strip and a Strength strip that pick any color at a lightness the app
+//! The color part: a Hue strip and a Strength strip, each under its name, that pick any color at a lightness the app
 //! holds, so the words stay readable on every hue, and for a space the eight space colors as quick
 //! picks. Used for a space's own color (from the space tab's menu) and for a plain background
 //! (Settings, Appearance). While a strip is dragged the window follows on the same frame; the pick
@@ -11,15 +11,18 @@ use gpui_kit::base::Selectable as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-	AnyElement, App, Bounds, Corners, ElementId, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Role as A11yRole, TestSupportExt as _,
-	Toggled, Window, canvas, div, fill, linear_color_stop, linear_gradient, point, px, rgb, size,
+	AnyElement, App, Bounds, Corners, ElementId, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Role as A11yRole, TestSupportExt as _, Toggled, Window, canvas, div, fill,
+	linear_color_stop, linear_gradient, point, px, rgb, size,
 };
 use gs_core::contracts::oklch::{Oklch, rgb_of};
 
 use crate::kit::keys::{Key, KeyKind};
+use crate::kit::knob::{self, OnDrag, OnLost};
 use crate::kit::slider::OnStop;
+use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, focus, reg};
 use crate::look::ActiveLook as _;
+use crate::motion::{self, Travel};
 
 /// The strips, top to bottom.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -90,6 +93,8 @@ const PICK_SIDE: f32 = 40.;
 /// The square of color inside a quick pick.
 const CHIP: f32 = 18.;
 const PART_GAP: f32 = 16.;
+/// Between a strip's name and the strip.
+const LABEL_GAP: f32 = 8.;
 
 /// Handles a pick.
 pub(crate) type OnPick = Rc<dyn Fn(Oklch, &mut Window, &mut App)>;
@@ -150,9 +155,15 @@ fn swatch(id: ElementId, color: Hsla, picked: bool, cx: &App) -> Key {
 		.child(div().size(px(CHIP)).rounded(tokens.radius.mark_key).bg(color))
 }
 
-/// Which strip is being dragged, per part.
+/// What the pointer does to a part's strips.
 #[derive(Clone, Copy, Default)]
-struct Drag(Option<Strip>);
+struct Drag {
+	/// The strip being dragged, and how far from its knob's center the knob was grabbed (zero after
+	/// a press on the strip itself).
+	held: Option<(Strip, f32)>,
+	/// The strip under the pointer.
+	over: Option<Strip>,
+}
 
 fn strip_control(spec: &ColorPartSpec, strip: Strip, window: &mut Window, cx: &mut App) -> AnyElement {
 	let pick = spec.pick;
@@ -161,27 +172,62 @@ fn strip_control(spec: &ColorPartSpec, strip: Strip, window: &mut Window, cx: &m
 	let bounds = window.use_keyed_state(ElementId::Name(format!("color-part-strip:{key}:{}", strip.slug()).into()), cx, |_, _| Rc::new(Cell::new(Bounds::<Pixels>::default()))).read(cx).clone();
 	let stops: Vec<Hsla> = (0..=PIECES).map(|i| drawn(strip.moved(pick, i as f64 / PIECES as f64))).collect();
 	let at = strip.place(pick) as f32;
-	let knob = drawn(pick);
-	let at_x = move |bounds: Bounds<Pixels>, x: Pixels| {
+	let tone = drawn(pick);
+	let state = *drag.read(cx);
+	let held = state.held.is_some_and(|(held, _)| held == strip);
+	let (hover, press) = window.with_element_namespace(ElementId::Name(format!("color-part-motion:{key}:{}", strip.slug()).into()), |window| {
+		let moves = &cx.look().moves;
+		let (enter, press) = (moves.hover.enter, moves.press);
+		(motion::to("hover", if held || state.over == Some(strip) { 1. } else { 0. }, enter, Travel::Tone, window, cx), motion::pressed(held, &press, window, cx))
+	});
+	// The pointer's place along the strip, 0 to 1, for a knob grabbed `grab` points off its center.
+	let at_x = move |bounds: Bounds<Pixels>, x: Pixels, grab: f32| {
 		let span = inner(bounds);
-		f64::from(f32::from(x - span.left()) / f32::from(span.size.width).max(1.))
+		f64::from((f32::from(x - span.left()) - grab) / f32::from(span.size.width).max(1.))
 	};
 	let (on_slide, on_pick) = (spec.on_slide.clone(), spec.on_pick.clone());
 	let parent = window.current_view();
+	// A drag is followed wherever the pointer goes, and ends where it is let go with the color the
+	// knob shows there. One whose release was lost ends with the color shown.
+	let let_go = {
+		let (bounds, drag, on_pick) = (bounds.clone(), drag.clone(), on_pick);
+		Rc::new(move |at: Option<Pixels>, window: &mut Window, cx: &mut App| {
+			let Some((_, grab)) = drag.read(cx).held.filter(|(held, _)| *held == strip) else { return };
+			drag.update(cx, |drag, _| drag.held = None);
+			on_pick(at.map_or(pick, |x| strip.moved(pick, at_x(bounds.get(), x, grab))), window, cx);
+			cx.notify(parent);
+		})
+	};
+	let follow = state.held.filter(|_| held).map(|(_, grab)| {
+		let (move_bounds, up, lost) = (bounds.clone(), let_go.clone(), let_go.clone());
+		let on_move: OnDrag = Rc::new(move |at, window, cx| on_slide(strip.moved(pick, at_x(move_bounds.get(), at.x, grab)), window, cx));
+		let on_up: OnDrag = Rc::new(move |at, window, cx| up(Some(at.x), window, cx));
+		let on_lost: OnLost = Rc::new(move |window, cx| lost(None, window, cx));
+		(on_move, on_up, on_lost)
+	});
 	let painted = {
 		let bounds = bounds.clone();
 		// Drawn its own height, in the middle of a hit area a key high.
-		div().relative().w_full().h(px(STRIP_H)).child(canvas(move |laid, _, _| bounds.set(laid), move |laid, _, window, _| paint_strip(&stops, at, knob, laid, window)).absolute().inset_0())
+		div().relative().w_full().h(px(STRIP_H)).child(
+			canvas(
+				move |laid, _, _| bounds.set(laid),
+				move |laid, _, window, _| {
+					if let Some((on_move, on_up, on_lost)) = follow {
+						knob::follow_drag(on_move, on_up, on_lost, window);
+					}
+					paint_strip(&stops, laid, window);
+					let span = inner(laid);
+					knob::paint(point(span.left() + span.size.width * at, laid.center().y), KNOB, tone, hover, press, window);
+				},
+			)
+			.absolute()
+			.inset_0(),
+		)
 	};
 	let id = ctl(spec.page, &format!("{}-{}", spec.name, strip.slug()));
 	// The hit area reaches over the room above and below the strip, so the part keeps its layout.
 	let reach = strip_reach(cx);
-	let (key_pick, down_drag, down_slide, down_bounds) = (on_pick.clone(), drag.clone(), on_slide.clone(), bounds.clone());
-	let (move_drag, move_bounds, move_pick) = (drag.clone(), bounds.clone(), on_pick.clone());
-	let (up_drag, up_pick, up_bounds) = (drag.clone(), on_pick.clone(), bounds.clone());
-	let (out_drag, out_pick) = (drag, on_pick);
-	// A drag ends where it is let go, on the strip or off it, and the color there is picked. A move
-	// with the button no longer held (its release was missed) ends it with the color shown.
+	let (key_pick, down_drag, down_slide, down_bounds, over_drag, up, up_out) = (spec.on_pick.clone(), drag.clone(), spec.on_slide.clone(), bounds, drag, let_go.clone(), let_go);
 	let control = div()
 		.id(id.clone())
 		.relative()
@@ -198,37 +244,29 @@ fn strip_control(spec: &ColorPartSpec, strip: Strip, window: &mut Window, cx: &m
 		.aria_max_numeric_value(1.)
 		.child(painted)
 		.test_support()
+		.on_hover(move |over, _, cx| {
+			let now = over_drag.read(cx).over;
+			let next = if *over { Some(strip) } else if now == Some(strip) { None } else { now };
+			if next != now {
+				over_drag.update(cx, |drag, _| drag.over = next);
+				cx.notify(parent);
+			}
+		})
 		.on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, window, cx| {
-			down_drag.update(cx, |drag, _| drag.0 = Some(strip));
-			down_slide(strip.moved(pick, at_x(down_bounds.get(), event.position.x)), window, cx);
+			window.prevent_default();
+			let span = inner(down_bounds.get());
+			let from_knob = f32::from(event.position.x - span.left()) - f32::from(span.size.width) * at;
+			// A press on the knob holds it where it was grabbed; a press on the strip brings it there.
+			let grab = if from_knob.abs() <= KNOB / 2. { from_knob } else { 0. };
+			down_drag.update(cx, |drag, _| drag.held = Some((strip, grab)));
+			if grab == 0. {
+				down_slide(strip.moved(pick, at_x(down_bounds.get(), event.position.x, 0.)), window, cx);
+			}
 			cx.notify(parent);
 		})
-		.on_mouse_move(move |event: &MouseMoveEvent, window, cx| {
-			if move_drag.read(cx).0 != Some(strip) {
-				return;
-			}
-			if event.pressed_button != Some(MouseButton::Left) {
-				move_drag.update(cx, |drag, _| drag.0 = None);
-				move_pick(pick, window, cx);
-				cx.notify(parent);
-				return;
-			}
-			on_slide(strip.moved(pick, at_x(move_bounds.get(), event.position.x)), window, cx);
-		})
-		.on_mouse_up(MouseButton::Left, move |event: &MouseUpEvent, window, cx| {
-			if up_drag.read(cx).0 == Some(strip) {
-				up_drag.update(cx, |drag, _| drag.0 = None);
-				up_pick(strip.moved(pick, at_x(up_bounds.get(), event.position.x)), window, cx);
-				cx.notify(parent);
-			}
-		})
-		.on_mouse_up_out(MouseButton::Left, move |event: &MouseUpEvent, window, cx| {
-			if out_drag.read(cx).0 == Some(strip) {
-				out_drag.update(cx, |drag, _| drag.0 = None);
-				out_pick(strip.moved(pick, at_x(bounds.get(), event.position.x)), window, cx);
-				cx.notify(parent);
-			}
-		})
+		// A press let go before a frame was painted: the drag's own listeners are not there yet.
+		.on_mouse_up(MouseButton::Left, move |event: &MouseUpEvent, window, cx| up(Some(event.position.x), window, cx))
+		.on_mouse_up_out(MouseButton::Left, move |event: &MouseUpEvent, window, cx| up_out(Some(event.position.x), window, cx))
 		.on_key_down(move |event: &KeyDownEvent, window, cx| {
 			if event.keystroke.modifiers.modified() {
 				return;
@@ -244,7 +282,8 @@ fn strip_control(spec: &ColorPartSpec, strip: Strip, window: &mut Window, cx: &m
 			cx.stop_propagation();
 			key_pick(strip.moved(pick, next), window, cx);
 		});
-	focus::take(control, &id, px(STRIP_RADIUS), window, cx).into_any_element()
+	let name = Words::new(strip.name(), Role::Ui, cx.look().tokens.text.one).named(spec.page, &format!("{}-{}-lbl", spec.name, strip.slug()));
+	v_flex().w_full().gap(px(LABEL_GAP)).child(name).child(focus::take(control, &id, px(STRIP_RADIUS), window, cx)).into_any_element()
 }
 
 /// The strip's span between the knob's two farthest centers.
@@ -253,9 +292,8 @@ fn inner(bounds: Bounds<Pixels>) -> Bounds<Pixels> {
 	Bounds::new(point(bounds.left() + half, bounds.top()), size(bounds.size.width - half * 2., bounds.size.height))
 }
 
-/// A strip of short two-stop pieces, its ends rounded, with a round knob in the chosen color
-/// inside a white ring at `at`.
-fn paint_strip(stops: &[Hsla], at: f32, knob: Hsla, bounds: Bounds<Pixels>, window: &mut Window) {
+/// A strip of short two-stop pieces, its ends rounded.
+fn paint_strip(stops: &[Hsla], bounds: Bounds<Pixels>, window: &mut Window) {
 	let piece = bounds.size.width / PIECES as f32;
 	let radius = px(STRIP_RADIUS);
 	for (i, pair) in stops.windows(2).enumerate() {
@@ -271,10 +309,6 @@ fn paint_strip(stops: &[Hsla], at: f32, knob: Hsla, bounds: Bounds<Pixels>, wind
 		let gradient = linear_gradient(90., linear_color_stop(pair[0], 0.), linear_color_stop(pair[1], 1.));
 		window.paint_quad(fill(Bounds::new(origin, size(width, bounds.size.height)), gradient).corner_radii(corners));
 	}
-	let span = inner(bounds);
-	let center = point(span.left() + span.size.width * at, bounds.center().y);
-	let knob_at = Bounds::new(point(center.x - px(KNOB / 2.), center.y - px(KNOB / 2.)), size(px(KNOB), px(KNOB)));
-	window.paint_quad(fill(knob_at, knob).corner_radii(px(KNOB / 2.)).border_widths(px(2.)).border_color(gpui_kit::white().opacity(0.95)));
 }
 
 #[cfg(test)]
