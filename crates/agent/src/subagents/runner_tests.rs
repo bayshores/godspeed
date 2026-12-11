@@ -6,11 +6,11 @@ use gs_base::events::Events;
 use gs_base::locks::Locks;
 use gs_runtime::fake::{FakeAgent, FakeStep};
 use gs_runtime::{Ask, Usage, Verdict};
+use gs_shell_rpc::DemoResult;
 use gs_store::jobs::CreateJobInit;
 
 use super::*;
 use crate::subagents::aborts::{fire_job_abort, is_job_live};
-use crate::subagents::headless::DemoRunResult;
 use crate::subagents::test_support::{FakeHeadless, on, says, tool};
 
 struct Host {
@@ -82,7 +82,7 @@ impl Drop for Host {
 	}
 }
 
-fn setup(name: &str, turns: Vec<Vec<FakeStep>>, demo: Result<DemoRunResult, String>) -> Arc<Host> {
+fn setup(name: &str, turns: Vec<Vec<FakeStep>>, demo: Result<DemoResult, String>) -> Arc<Host> {
 	let dir = std::env::temp_dir().join(format!("gs-runner-{name}-{}", std::process::id()));
 	let _ = std::fs::remove_dir_all(&dir);
 	let tmp = dir.join("tmp");
@@ -116,7 +116,7 @@ async fn run(host: &Arc<Host>, id: &str) -> Json {
 	(*host.jobs.get_job(id).unwrap()).clone()
 }
 
-fn no_demo() -> Result<DemoRunResult, String> {
+fn no_demo() -> Result<DemoResult, String> {
 	Err("no browser".to_owned())
 }
 
@@ -126,7 +126,7 @@ const USED: Usage = Usage { input: 900, cached: 700, written: 0, output: 60 };
 async fn a_demo_job_saves_its_result_usage_and_pending_delivery() {
 	let curl = FakeStep::Approval { tool: "Bash".to_owned(), input: json!({ "command": "curl https://cdn.example/plot.js" }) };
 	let turn = vec![FakeStep::Usage(USED), curl, FakeStep::Calls(vec![("write_demo".to_owned(), json!({ "html": "<p/>" })), ("run_demo".to_owned(), json!({}))]), FakeStep::Usage(USED), says("A dot.")];
-	let host = setup("demo-done", vec![turn], Ok(DemoRunResult { ok: true, ..Default::default() }));
+	let host = setup("demo-done", vec![turn], Ok(DemoResult { ok: true, ..Default::default() }));
 	let id = job(&host, "demo", Some(json!({ "title": "Dot", "brief": "A dot." })));
 	let record = run(&host, &id).await;
 	assert_eq!(record["status"], Json::from("done"));

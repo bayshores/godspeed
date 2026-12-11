@@ -1,16 +1,19 @@
 //! Typed messages passed in-process between the services and the desktop app.
 
 use gs_json::Json;
+use tokio::sync::oneshot;
 
-/// Services to desktop shell.
-#[derive(Debug, Clone, PartialEq)]
+/// Services to desktop shell. Request variants carry their own typed reply channel so replies
+/// pair at compile time and dropped requests wake the caller immediately.
+#[derive(Debug)]
 pub enum ToShell {
 	/// Run a demo's HTML and report what went wrong in it.
-	Demo { id: u64, html: String, probe: Option<String> },
+	Demo { html: String, probe: Option<String>, reply: oneshot::Sender<Result<DemoResult, String>> },
 	/// Snapshot an SVG resvg could not draw, as a PNG of exactly `width` × `height` px.
-	Svg { id: u64, svg: String, width: u32, height: u32 },
+	Svg { svg: String, width: u32, height: u32, reply: oneshot::Sender<Result<String, String>> },
 	/// Show a system notification (a deadline reminder) unless the window has the focus.
-	Notify { id: u64, title: String, body: String },
+	/// Answers whether the notification went to the system.
+	Notify { title: String, body: String, reply: oneshot::Sender<bool> },
 	/// The agent opened a page: bring the window forward, and send a window made again (or still
 	/// loading) to `page`, an app path with its `?space=`.
 	ShowWindow { page: String },
@@ -28,36 +31,17 @@ pub struct CountdownRow {
 	pub page: String,
 }
 
-/// Desktop shell to services.
-#[derive(Debug, Clone, PartialEq)]
-pub enum ToServer {
-	DemoDone { id: u64, outcome: DemoOutcome },
-	SvgDone { id: u64, outcome: SvgOutcome },
-	/// Whether the notification went to the system.
-	NotifyDone { id: u64, shown: bool },
-}
-
-/// Result or error text from running a demo check.
-#[derive(Debug, Clone, PartialEq)]
-pub enum DemoOutcome {
-	Result(DemoResult),
-	Error(String),
-}
-
-/// Base64 PNG or error text from rendering an SVG fallback.
-#[derive(Debug, Clone, PartialEq)]
-pub enum SvgOutcome {
-	Png(String),
-	Error(String),
-}
-
-/// What one demo run saw, as the services' demo checks read it.
+/// What one headless demo run saw, as the services' demo checks read it.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct DemoResult {
+	/// Console messages of type "error".
 	pub console_errors: Vec<String>,
+	/// Uncaught exceptions (window.onerror, unhandled rejections).
 	pub page_errors: Vec<String>,
+	/// Requests that failed (CDN scripts that did not load).
 	pub failed_requests: Vec<String>,
 	/// Absent when no probe ran; a probe that gave `null` is `Some(Json::Null)`.
 	pub probe_result: Option<Json>,
+	/// True when nothing above recorded anything.
 	pub ok: bool,
 }

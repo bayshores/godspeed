@@ -135,7 +135,7 @@ pub(crate) fn open_page(app: &App, caller: Option<&str>, args: &Json) -> ToolOut
 	let action = json!({ "label": format!("Opening {}", page.name), "spaceId": page.space_id, "target": page.target, "page": page.path, "open": true });
 	note_agent_action(app, caller, &action);
 	if let Some(shell) = &app.shell {
-		shell.send(&gs_shell_rpc::ToShell::ShowWindow { page: with_space(&page) });
+		shell.send(gs_shell_rpc::ToShell::ShowWindow { page: with_space(&page) });
 	}
 	let said = there.unwrap_or("Sent to the godspeed window; it may offer Go to instead if the learner is typing.");
 	let text = match page.note {

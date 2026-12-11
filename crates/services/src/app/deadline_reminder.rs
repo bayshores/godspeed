@@ -107,7 +107,7 @@ fn ready_of(app: &App, deadline: &Json) -> Option<f64> {
 #[cfg(test)]
 mod tests {
 	use gs_json::json;
-	use gs_shell_rpc::{ToServer, ToShell};
+	use gs_shell_rpc::ToShell;
 	use tokio::sync::mpsc;
 
 	use super::*;
@@ -199,8 +199,8 @@ mod tests {
 		});
 		tokio::select! {
 			msg = messages.recv() => {
-				let Some(ToShell::Notify { id, title, body }) = msg else { panic!("a notify request") };
-				app.shell.as_ref().unwrap().receive(ToServer::NotifyDone { id, shown });
+				let Some(ToShell::Notify { title, body, reply }) = msg else { panic!("a notify request") };
+				let _ = reply.send(shown);
 				task.await.unwrap();
 				Some((title, body))
 			}

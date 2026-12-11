@@ -37,10 +37,10 @@ async fn run(app: Arc<App>, shell: ShellLink, mut events: UnboundedReceiver<Even
 	let mut last_sent = None;
 	loop {
 		let now = clock::now_ms();
-		let message = if on { countdown(&deadlines, now) } else { ToShell::MenuBarCountdownOff };
-		if last_sent.as_ref() != Some(&message) {
-			shell.send(&message);
-			last_sent = Some(message);
+		let next = if on { countdown(&deadlines, now) } else { Countdown::Off };
+		if last_sent.as_ref() != Some(&next) {
+			shell.send(next.to_shell());
+			last_sent = Some(next);
 		}
 		tokio::select! {
 			event = events.recv() => {
@@ -60,9 +60,24 @@ async fn run(app: Arc<App>, shell: ShellLink, mut events: UnboundedReceiver<Even
 	}
 }
 
-fn countdown(deadlines: &[Json], now_ms: i64) -> ToShell {
+#[derive(PartialEq)]
+enum Countdown {
+	On { title: Option<String>, rows: Vec<CountdownRow> },
+	Off,
+}
+
+impl Countdown {
+	fn to_shell(&self) -> ToShell {
+		match self {
+			Countdown::On { title, rows } => ToShell::MenuBarCountdown { title: title.clone(), rows: rows.clone() },
+			Countdown::Off => ToShell::MenuBarCountdownOff,
+		}
+	}
+}
+
+fn countdown(deadlines: &[Json], now_ms: i64) -> Countdown {
 	let rows = countdown_rows(deadlines, now_ms).into_iter().map(|(text, page)| CountdownRow { text, page }).collect();
-	ToShell::MenuBarCountdown { title: countdown_title(deadlines, now_ms), rows }
+	Countdown::On { title: countdown_title(deadlines, now_ms), rows }
 }
 
 #[cfg(test)]
@@ -83,8 +98,8 @@ mod tests {
 		clock::within(300, messages.recv()).await?
 	}
 
-	fn logo_alone() -> Option<ToShell> {
-		Some(ToShell::MenuBarCountdown { title: None, rows: vec![] })
+	fn is_logo_alone(msg: Option<ToShell>) -> bool {
+		matches!(msg, Some(ToShell::MenuBarCountdown { title: None, rows }) if rows.is_empty())
 	}
 
 	#[tokio::test]
@@ -94,7 +109,7 @@ mod tests {
 		let space = app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap();
 		let space_id = space["id"].as_str().unwrap().to_owned();
 		gs_base::tasks::spawn("test", run(app.clone(), app.shell.clone().unwrap(), app.events.subscribe()));
-		assert_eq!(next(&mut lines).await, logo_alone(), "no deadline yet");
+		assert!(is_logo_alone(next(&mut lines).await), "no deadline yet");
 
 		let in_two_days = local_day(clock::now_ms() + 2 * DAY_MS);
 		let added = add_space_deadline(&app, &space_id, &json!({ "kind": "quiz", "name": "Quiz 2", "date": in_two_days })).unwrap();
@@ -104,7 +119,7 @@ mod tests {
 
 		app.events.emit(EventKind::ChatsChanged, json!({}));
 		app.events.emit(EventKind::SpacesChanged, json!({}));
-		assert_eq!(next(&mut lines).await, None, "the same words are not sent again");
+		assert!(next(&mut lines).await.is_none(), "the same words are not sent again");
 	}
 
 	#[tokio::test]
@@ -112,14 +127,14 @@ mod tests {
 		let root = scratch_dir("countdown-off");
 		let (app, mut lines) = test_app_with_shell(&root);
 		gs_base::tasks::spawn("test", run(app.clone(), app.shell.clone().unwrap(), app.events.subscribe()));
-		assert_eq!(next(&mut lines).await, logo_alone());
+		assert!(is_logo_alone(next(&mut lines).await));
 
 		patch_settings_section(&app, "general", &json!({ "menuBarCountdown": false })).unwrap();
-		assert_eq!(next(&mut lines).await, Some(ToShell::MenuBarCountdownOff));
+		assert!(matches!(next(&mut lines).await, Some(ToShell::MenuBarCountdownOff)));
 		patch_settings_section(&app, "general", &json!({ "sounds": false })).unwrap();
-		assert_eq!(next(&mut lines).await, None, "off is sent once");
+		assert!(next(&mut lines).await.is_none(), "off is sent once");
 
 		patch_settings_section(&app, "general", &json!({ "menuBarCountdown": true })).unwrap();
-		assert_eq!(next(&mut lines).await, logo_alone());
+		assert!(is_logo_alone(next(&mut lines).await));
 	}
 }

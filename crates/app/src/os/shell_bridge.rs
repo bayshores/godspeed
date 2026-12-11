@@ -2,11 +2,10 @@
 //! (menu bar countdown, deadline reminders, teacher-opened pages, and demo/svg requests) directly
 //! to GPUI and platform OS integrations without spawning a child server process.
 
-use std::sync::Arc;
-
 use gpui_kit::App;
-use gs_shell_rpc::{DemoOutcome, ShellLink, SvgOutcome, ToServer, ToShell};
+use gs_shell_rpc::{DemoResult, ShellLink, ToShell};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
+use tokio::sync::oneshot;
 
 use super::menus::EnsureWindow;
 use super::notify;
@@ -30,14 +29,13 @@ pub(crate) fn parse_shell_page(raw: &str) -> Place {
 }
 
 enum ProbeJob {
-	Demo { id: u64, html: String, probe: Option<String> },
-	Svg { id: u64, svg: String, width: u32, height: u32 },
+	Demo { html: String, probe: Option<String>, reply: oneshot::Sender<Result<DemoResult, String>> },
+	Svg { svg: String, width: u32, height: u32, reply: oneshot::Sender<Result<String, String>> },
 }
 
 /// Spawns the GPUI task that reads incoming `ToShell` messages from `rx` and routes them to the
 /// window, notifications, headless Wry probes, and macOS menu bar countdown.
-pub(crate) fn start(app: Arc<gs_services::App>, mut rx: UnboundedReceiver<ToShell>, ensure_window: EnsureWindow, cx: &mut App) {
-	let Some(shell) = app.shell.clone() else { return };
+pub(crate) fn start(mut rx: UnboundedReceiver<ToShell>, ensure_window: EnsureWindow, cx: &mut App) {
 	#[cfg(target_os = "macos")]
 	let (action_tx, mut action_rx) = mpsc::unbounded_channel::<super::mac::countdown::CountdownAction>();
 	#[cfg(target_os = "macos")]
@@ -54,23 +52,16 @@ pub(crate) fn start(app: Arc<gs_services::App>, mut rx: UnboundedReceiver<ToShel
 	// Run headless Wry demo/SVG probes sequentially on a dedicated task so they never block
 	// notifications, window navigation, or menu bar countdown updates.
 	let (probe_tx, mut probe_rx) = mpsc::unbounded_channel::<ProbeJob>();
-	let probe_shell = shell.clone();
 	cx.spawn(async move |cx| {
 		while let Some(job) = probe_rx.recv().await {
 			match job {
-				ProbeJob::Demo { id, html, probe } => {
-					let outcome = match crate::browser::headless_probe::run_demo(html, probe, cx).await {
-						Ok(result) => DemoOutcome::Result(result),
-						Err(err) => DemoOutcome::Error(err),
-					};
-					probe_shell.receive(ToServer::DemoDone { id, outcome });
+				ProbeJob::Demo { html, probe, reply } => {
+					let outcome = crate::browser::headless_probe::run_demo(html, probe, cx).await;
+					let _ = reply.send(outcome);
 				}
-				ProbeJob::Svg { id, svg, width, height } => {
-					let outcome = match crate::browser::headless_probe::render_svg(svg, width, height, cx).await {
-						Ok(png) => SvgOutcome::Png(png),
-						Err(err) => SvgOutcome::Error(err),
-					};
-					probe_shell.receive(ToServer::SvgDone { id, outcome });
+				ProbeJob::Svg { svg, width, height, reply } => {
+					let outcome = crate::browser::headless_probe::render_svg(svg, width, height, cx).await;
+					let _ = reply.send(outcome);
 				}
 			}
 		}
@@ -79,14 +70,11 @@ pub(crate) fn start(app: Arc<gs_services::App>, mut rx: UnboundedReceiver<ToShel
 
 	cx.spawn(async move |cx| {
 		while let Some(msg) = rx.recv().await {
-			#[cfg(target_os = "macos")]
-			let tx = action_tx.clone();
-			let probes = probe_tx.clone();
 			cx.update(|cx| {
 				#[cfg(target_os = "macos")]
-				dispatch_message(msg, &shell, &ensure_window, &probes, Some(tx), cx);
+				dispatch_mac(msg, &ensure_window, &probe_tx, &action_tx, cx);
 				#[cfg(not(target_os = "macos"))]
-				dispatch_message(msg, &shell, &ensure_window, &probes, cx);
+				dispatch_common(msg, &ensure_window, &probe_tx, cx);
 			});
 		}
 	})
@@ -114,57 +102,46 @@ fn open_page_in_window(page: &str, ensure_window: &EnsureWindow, cx: &mut App) {
 }
 
 #[cfg(target_os = "macos")]
-fn dispatch_message(
+fn dispatch_mac(
 	msg: ToShell,
-	shell: &ShellLink,
 	ensure_window: &EnsureWindow,
 	probes: &UnboundedSender<ProbeJob>,
-	countdown_tx: Option<UnboundedSender<super::mac::countdown::CountdownAction>>,
+	countdown_tx: &UnboundedSender<super::mac::countdown::CountdownAction>,
 	cx: &mut App,
 ) {
 	match msg {
 		ToShell::MenuBarCountdown { title, rows } => {
-			if let Some(tx) = countdown_tx {
-				super::mac::countdown::show(title.as_deref(), &rows, move |action| {
-					let _ = tx.send(action);
-				});
-			}
+			let tx = countdown_tx.clone();
+			super::mac::countdown::show(title.as_deref(), &rows, move |action| {
+				let _ = tx.send(action);
+			});
 		}
 		ToShell::MenuBarCountdownOff => super::mac::countdown::remove(),
-		other => dispatch_common(other, shell, ensure_window, probes, cx),
+		other => dispatch_common(other, ensure_window, probes, cx),
 	}
 }
 
-#[cfg(not(target_os = "macos"))]
-fn dispatch_message(msg: ToShell, shell: &ShellLink, ensure_window: &EnsureWindow, probes: &UnboundedSender<ProbeJob>, cx: &mut App) {
+fn dispatch_common(msg: ToShell, ensure_window: &EnsureWindow, probes: &UnboundedSender<ProbeJob>, cx: &mut App) {
 	match msg {
-		ToShell::MenuBarCountdown { .. } | ToShell::MenuBarCountdownOff => {}
-		other => dispatch_common(other, shell, ensure_window, probes, cx),
-	}
-}
-
-fn dispatch_common(msg: ToShell, shell: &ShellLink, ensure_window: &EnsureWindow, probes: &UnboundedSender<ProbeJob>, cx: &mut App) {
-	match msg {
-		ToShell::Notify { id, title, body } => {
+		ToShell::Notify { title, body, reply } => {
 			// Suppress notifications while the app window is already focused in front of the learner.
 			if cx.active_window().is_some() {
-				shell.receive(ToServer::NotifyDone { id, shown: false });
+				let _ = reply.send(false);
 				return;
 			}
-			let reply = shell.clone();
 			notify::show(title, body, move |shown| {
-				reply.receive(ToServer::NotifyDone { id, shown });
+				let _ = reply.send(shown);
 			});
 		}
 		ToShell::ShowWindow { page } => open_page_in_window(&page, ensure_window, cx),
-		ToShell::Demo { id, html, probe } => {
-			if probes.send(ProbeJob::Demo { id, html, probe }).is_err() {
-				shell.receive(ToServer::DemoDone { id, outcome: DemoOutcome::Error("headless demo runner stopped".to_owned()) });
+		ToShell::Demo { html, probe, reply } => {
+			if let Err(mpsc::error::SendError(ProbeJob::Demo { reply, .. })) = probes.send(ProbeJob::Demo { html, probe, reply }) {
+				let _ = reply.send(Err("headless demo runner stopped".to_owned()));
 			}
 		}
-		ToShell::Svg { id, svg, width, height } => {
-			if probes.send(ProbeJob::Svg { id, svg, width, height }).is_err() {
-				shell.receive(ToServer::SvgDone { id, outcome: SvgOutcome::Error("headless svg runner stopped".to_owned()) });
+		ToShell::Svg { svg, width, height, reply } => {
+			if let Err(mpsc::error::SendError(ProbeJob::Svg { reply, .. })) = probes.send(ProbeJob::Svg { svg, width, height, reply }) {
+				let _ = reply.send(Err("headless svg runner stopped".to_owned()));
 			}
 		}
 		ToShell::MenuBarCountdown { .. } | ToShell::MenuBarCountdownOff => {}
@@ -201,25 +178,25 @@ mod tests {
 
 			// 1. MenuBarCountdown & MenuBarCountdownOff travel verbatim across the channel.
 			let row = CountdownRow { text: "Quiz 2 is tomorrow".into(), page: "/space/deadline/dl_1?space=spc_1".into() };
-			shell.send(&ToShell::MenuBarCountdown { title: Some("1d".into()), rows: vec![row.clone()] });
-			shell.send(&ToShell::MenuBarCountdownOff);
-			shell.send(&ToShell::ShowWindow { page: "/space/files?space=spc_1".into() });
+			shell.send(ToShell::MenuBarCountdown { title: Some("1d".into()), rows: vec![row.clone()] });
+			shell.send(ToShell::MenuBarCountdownOff);
+			shell.send(ToShell::ShowWindow { page: "/space/files?space=spc_1".into() });
 
-			let first = rx.recv().await.expect("countdown message");
-			assert_eq!(first, ToShell::MenuBarCountdown { title: Some("1d".into()), rows: vec![row] });
-			let second = rx.recv().await.expect("countdown off message");
-			assert_eq!(second, ToShell::MenuBarCountdownOff);
-			let third = rx.recv().await.expect("show window message");
-			assert_eq!(third, ToShell::ShowWindow { page: "/space/files?space=spc_1".into() });
+			let ToShell::MenuBarCountdown { title, rows } = rx.recv().await.expect("countdown message") else { panic!("expected MenuBarCountdown") };
+			assert_eq!(title.as_deref(), Some("1d"));
+			assert_eq!(rows, vec![row]);
+			assert!(matches!(rx.recv().await.expect("countdown off message"), ToShell::MenuBarCountdownOff));
+			let ToShell::ShowWindow { page } = rx.recv().await.expect("show window message") else { panic!("expected ShowWindow") };
+			assert_eq!(page, "/space/files?space=spc_1");
 
-			// 2. Notify -> NotifyDone round-trip resolves `shell.notify(...)`.
+			// 2. Notify round-trip resolves `shell.notify(...)`.
 			let caller = shell.clone();
 			let pending = gs_base::tasks::spawn("shell-bridge-notify", async move { caller.notify("Quiz 2 is tomorrow", "Algebra.").await });
 			match rx.recv().await.expect("notify message") {
-				ToShell::Notify { id, title, body } => {
+				ToShell::Notify { title, body, reply } => {
 					assert_eq!(title, "Quiz 2 is tomorrow");
 					assert_eq!(body, "Algebra.");
-					shell.receive(ToServer::NotifyDone { id, shown: true });
+					reply.send(true).expect("notify waiter alive");
 				}
 				other => panic!("expected Notify, got {other:?}"),
 			}

@@ -8,9 +8,10 @@ use gs_engine::turn::job_session::{Finished, OneOff, RunError, run_once};
 use gs_json::Json;
 use gs_pdf::RenderedPdfPage;
 use gs_runtime::fake::{FakeAgent, FakeStep};
+use gs_shell_rpc::DemoResult;
 use parking_lot::Mutex;
 
-use super::headless::{DemoRunResult, HeadlessApi};
+use super::headless::HeadlessApi;
 use super::job_agent::{JobAgent, Priority};
 use super::pi_run::JobAgentOptions;
 
@@ -56,24 +57,20 @@ pub fn result_texts(fake: &FakeAgent) -> Vec<String> {
 
 /// A headless stand-in: SVGs with "broken" in them fail to render, demos answer `demo`.
 pub struct FakeHeadless {
-	pub unavailable: Option<String>,
-	pub demo: Result<DemoRunResult, String>,
+	pub demo: Result<DemoResult, String>,
 	pub demo_runs: Mutex<Vec<(String, Option<String>)>>,
 }
 
 impl FakeHeadless {
-	pub fn new(demo: Result<DemoRunResult, String>) -> Arc<FakeHeadless> {
-		Arc::new(FakeHeadless { unavailable: None, demo, demo_runs: Mutex::new(Vec::new()) })
+	pub fn new(demo: Result<DemoResult, String>) -> Arc<FakeHeadless> {
+		Arc::new(FakeHeadless { demo, demo_runs: Mutex::new(Vec::new()) })
 	}
 }
 
 pub const FAKE_PNG: &[u8] = b"\x89PNG fake";
 
 impl HeadlessApi for FakeHeadless {
-	fn unavailable_reason(&self) -> Option<String> {
-		self.unavailable.clone()
-	}
-	fn run_demo<'a>(&'a self, html: &'a str, probe: Option<&'a str>) -> BoxFuture<'a, Result<DemoRunResult, String>> {
+	fn run_demo<'a>(&'a self, html: &'a str, probe: Option<&'a str>) -> BoxFuture<'a, Result<DemoResult, String>> {
 		self.demo_runs.lock().push((html.to_owned(), probe.map(str::to_owned)));
 		Box::pin(async { self.demo.clone() })
 	}

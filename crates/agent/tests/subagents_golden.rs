@@ -9,13 +9,14 @@ use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
 use gs_agent::subagents::demo_builder::run_demo_builder;
-use gs_agent::subagents::headless::{DemoRunResult, HeadlessApi};
+use gs_agent::subagents::headless::HeadlessApi;
 use gs_agent::subagents::job_agent::{JobAgent, Priority};
 use gs_agent::subagents::pi_run::JobAgentOptions;
 use gs_engine::turn::job_session::{Finished, OneOff, RunError, run_once};
 use gs_json::{Json, json, parse, stringify_pretty};
 use gs_pdf::RenderedPdfPage;
 use gs_runtime::fake::{FakeAgent, FakeStep};
+use gs_shell_rpc::DemoResult;
 use parking_lot::Mutex;
 
 const GOLDEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/subagents.json");
@@ -31,7 +32,6 @@ impl JobAgent for StandIn {
 
 /// The golden's stand-in: demo runs answer in turn.
 struct Stand {
-	unavailable: Option<String>,
 	demo: Vec<Json>,
 	calls: Mutex<usize>,
 }
@@ -41,10 +41,7 @@ fn strings(v: &Json) -> Vec<String> {
 }
 
 impl HeadlessApi for Stand {
-	fn unavailable_reason(&self) -> Option<String> {
-		self.unavailable.clone()
-	}
-	fn run_demo<'a>(&'a self, _html: &'a str, _probe: Option<&'a str>) -> BoxFuture<'a, Result<DemoRunResult, String>> {
+	fn run_demo<'a>(&'a self, _html: &'a str, _probe: Option<&'a str>) -> BoxFuture<'a, Result<DemoResult, String>> {
 		let n = {
 			let mut calls = self.calls.lock();
 			*calls += 1;
@@ -56,7 +53,7 @@ impl HeadlessApi for Stand {
 				return Err(message.to_owned());
 			}
 			let r = &next["result"];
-			Ok(DemoRunResult {
+			Ok(DemoResult {
 				console_errors: strings(&r["consoleErrors"]),
 				page_errors: strings(&r["pageErrors"]),
 				failed_requests: strings(&r["failedRequests"]),
@@ -103,7 +100,7 @@ async fn the_demo_builder_plays_as_recorded() {
 		let config = case["output"]["config"].clone();
 		let agent = script(&config["steps"]);
 		let activity = Arc::new(Mutex::new(Vec::<String>::new()));
-		let stand = Stand { unavailable: config["unavailable"].as_str().map(str::to_owned), demo: config["demo"].as_arr().cloned().unwrap_or_default(), calls: Mutex::new(0) };
+		let stand = Stand { demo: config["demo"].as_arr().cloned().unwrap_or_default(), calls: Mutex::new(0) };
 		let opts = JobAgentOptions {
 			agent: Arc::new(StandIn(agent.clone())),
 			headless: Arc::new(stand),

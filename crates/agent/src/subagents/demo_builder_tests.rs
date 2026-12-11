@@ -10,8 +10,8 @@ use super::*;
 use crate::subagents::headless::{NO_CHROME_MESSAGE, get_headless};
 use crate::subagents::test_support::{FakeHeadless, job_agent_options, result_texts, says, tool};
 
-fn clean() -> Result<DemoRunResult, String> {
-	Ok(DemoRunResult { ok: true, ..Default::default() })
+fn clean() -> Result<DemoResult, String> {
+	Ok(DemoResult { ok: true, ..Default::default() })
 }
 
 #[tokio::test]
@@ -49,10 +49,10 @@ async fn a_tested_demo_is_delivered_with_notes() {
 
 #[tokio::test]
 async fn failed_runs_list_their_errors() {
-	let failing = DemoRunResult { console_errors: vec!["boom".to_owned()], page_errors: vec!["x".to_owned(), "y".to_owned()], failed_requests: vec![], probe_result: None, ok: false };
+	let failing = DemoResult { console_errors: vec!["boom".to_owned()], page_errors: vec!["x".to_owned(), "y".to_owned()], failed_requests: vec![], probe_result: None, ok: false };
 	assert_eq!(format_run_result(&failing), "FAILED: 1 console error, 2 page errors.\nConsole errors:\n- boom\nUncaught errors:\n- x\n- y\nFix the document (write_demo) and re-test (run_demo).");
 	assert_eq!(failure_summary(&failing), "1 console error, 2 page errors: boom | x | y");
-	assert_eq!(summarize_counts(&DemoRunResult::default()), "ok");
+	assert_eq!(summarize_counts(&DemoResult::default()), "ok");
 
 	let fake = FakeHeadless::new(Ok(failing));
 	let (opts, _, lines) = job_agent_options(vec![vec![tool("write_demo", json!({ "html": "<p>hi</p>" })), says("Done.")]], fake.clone());
@@ -72,17 +72,12 @@ async fn without_a_browser_every_run_fails() {
 }
 
 #[tokio::test]
-async fn nothing_written_unavailable_and_crashes_fail() {
+async fn nothing_written_and_crashes_fail() {
 	let (opts, _, _) = job_agent_options(vec![vec![says("Nothing could be built.")]], FakeHeadless::new(clean()));
 	assert_eq!(run_demo_builder("T", "b", &opts).await["notes"], Json::from("FAILED: the builder never wrote a demo. (Nothing could be built.)"));
 
 	let (opts, _, _) = job_agent_options(vec![vec![tool("run_demo", json!({}))]], FakeHeadless::new(clean()));
 	assert_eq!(run_demo_builder("T", "b", &opts).await["notes"], Json::from("FAILED: the builder never wrote a demo."));
-
-	let fake = FakeHeadless { unavailable: Some("no browser".to_owned()), demo: clean(), demo_runs: Mutex::new(Vec::new()) };
-	let (opts, agent, _) = job_agent_options(Vec::new(), Arc::new(fake));
-	assert_eq!(run_demo_builder("T", "b", &opts).await, json!({ "title": "T", "html": "", "tested": true, "notes": "FAILED: no browser" }));
-	assert!(agent.sent().is_empty(), "no session without a browser");
 
 	let (opts, _, _) = job_agent_options(vec![vec![FakeStep::Fail("overloaded".to_owned())]], FakeHeadless::new(clean()));
 	assert_eq!(run_demo_builder("T", "b", &opts).await["notes"], Json::from("FAILED: the builder crashed: overloaded"));

@@ -178,7 +178,7 @@ On Mac and Linux, an advisory lock on the data folder itself (no lock file) keep
 
 ### The hidden web view
 
-`App::shell` holds the `ShellLink` of `gs-shell-rpc`. `get_headless` sends demo runs and the SVGs resvg cannot draw through it and waits at most 60 s (`demo check timed out`). The app answers them in its hidden web view (`crates/app/src/os/shell_bridge.rs`). Without a link they answer the no-browser error.
+`App::shell` holds the `ShellLink` of `gs-shell-rpc`. `get_headless` sends demo runs and the SVGs resvg cannot draw through it, each carrying its own reply channel, and waits at most 60 s (`demo check timed out` / `svg render timed out`). The app answers them in its hidden web view (`crates/app/src/os/shell_bridge.rs`). Without a link they answer the no-browser error.
 
 ## Known gaps and decisions
 

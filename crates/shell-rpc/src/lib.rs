@@ -6,4 +6,4 @@ mod link;
 mod messages;
 
 pub use link::ShellLink;
-pub use messages::{CountdownRow, DemoOutcome, DemoResult, SvgOutcome, ToServer, ToShell};
+pub use messages::{CountdownRow, DemoResult, ToShell};

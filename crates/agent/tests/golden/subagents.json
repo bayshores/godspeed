@@ -355,26 +355,6 @@
 		}
 	},
 	{
-		"name": "demo: no engine",
-		"output": {
-			"config": {
-				"kind": "demo",
-				"title": "T",
-				"brief": "b",
-				"steps": [],
-				"unavailable": "no browser"
-			},
-			"result": {
-				"title": "T",
-				"html": "",
-				"tested": true,
-				"notes": "FAILED: no browser"
-			},
-			"shown": [],
-			"activity": []
-		}
-	},
-	{
 		"name": "demo: the agent fails",
 		"output": {
 			"config": {

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
-use gs_agent::subagents::headless::{DemoRunResult, HeadlessApi};
+use gs_agent::subagents::headless::HeadlessApi;
 use gs_agent::teacher::prompt_segments::{AgentKind, all_segment_paths};
 use gs_agent::teacher::teacher_agent::{AgentBuildOptions, LessonSetup, chat_setup, compose_instructions, homework_setup, practice_setup, prober_setup, teacher_setup};
 use gs_agent::tools::space::{SpaceSearch, SpaceToolContext};
@@ -36,6 +36,7 @@ use gs_engine::turn::tool::{ExecutionMode, Tool, ToolContext};
 use gs_json::{Json, Obj, json, parse, stringify};
 use gs_pdf::RenderedPdfPage;
 use gs_search::index::PassageRef;
+use gs_shell_rpc::DemoResult;
 use gs_store::prompt_overrides::PromptOverrides;
 use parking_lot::Mutex;
 
@@ -56,10 +57,7 @@ fn no_pages() -> Arc<dyn ProblemPages> {
 struct Drawing;
 
 impl HeadlessApi for Drawing {
-	fn unavailable_reason(&self) -> Option<String> {
-		None
-	}
-	fn run_demo<'a>(&'a self, _html: &'a str, _probe: Option<&'a str>) -> BoxFuture<'a, Result<DemoRunResult, String>> {
+	fn run_demo<'a>(&'a self, _html: &'a str, _probe: Option<&'a str>) -> BoxFuture<'a, Result<DemoResult, String>> {
 		Box::pin(async { Err("no demos here".to_owned()) })
 	}
 	fn render_svg<'a>(&'a self, _svg: &'a str) -> BoxFuture<'a, Result<Vec<u8>, String>> {

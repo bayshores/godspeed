@@ -18,8 +18,9 @@ use gs_json::{Json, json, stringify};
 use parking_lot::Mutex;
 
 use gs_engine::turn::job_session::OnToolStart;
+use gs_shell_rpc::DemoResult;
 
-use super::headless::{DemoRunResult, HeadlessApi};
+use super::headless::HeadlessApi;
 use super::job_agent::Priority;
 use super::pi_run::{JobAgentOptions, OnActivity, SubagentRunOptions, report_activity, run_subagent};
 
@@ -60,7 +61,7 @@ struct BuilderState {
 	html: Option<String>,
 	/// The HTML the last run_demo tested.
 	tested_html: Option<String>,
-	last_result: Option<DemoRunResult>,
+	last_result: Option<DemoResult>,
 }
 
 #[derive(Clone, Copy)]
@@ -91,9 +92,6 @@ impl DemoTool {
 
 	async fn run_demo(&self, args: &Json) -> String {
 		let Some(html) = self.state.lock().html.clone() else { return "ERROR: nothing to run — call write_demo first.".to_owned() };
-		if let Some(reason) = self.headless.unavailable_reason() {
-			return format!("HEADLESS UNAVAILABLE: {reason}");
-		}
 		let probe = args["probe"].as_str().filter(|p| !p.is_empty());
 		let result = match self.headless.run_demo(&html, probe).await {
 			Ok(result) => result,
@@ -160,12 +158,12 @@ fn counted(n: usize, what: &str) -> Option<String> {
 	(n > 0).then(|| format!("{n} {what}{}", if n == 1 { "" } else { "s" }))
 }
 
-fn summarize_counts(result: &DemoRunResult) -> String {
+fn summarize_counts(result: &DemoResult) -> String {
 	let counts: Vec<String> = [counted(result.console_errors.len(), "console error"), counted(result.page_errors.len(), "page error"), counted(result.failed_requests.len(), "failed request")].into_iter().flatten().collect();
 	if counts.is_empty() { "ok".to_owned() } else { counts.join(", ") }
 }
 
-fn format_run_result(result: &DemoRunResult) -> String {
+fn format_run_result(result: &DemoResult) -> String {
 	if result.ok {
 		// `JSON.stringify(x) ?? "undefined"`: a value JSON cannot write reads "undefined".
 		let probe = result.probe_result.as_ref().map_or_else(String::new, |p| format!(" Probe result: {}.", stringify(p)));
@@ -181,7 +179,7 @@ fn format_run_result(result: &DemoRunResult) -> String {
 }
 
 /// A run's short summary for failure notes.
-fn failure_summary(result: &DemoRunResult) -> String {
+fn failure_summary(result: &DemoResult) -> String {
 	let details: Vec<&str> = result.console_errors.iter().chain(&result.page_errors).chain(&result.failed_requests).take(5).map(String::as_str).collect();
 	if details.is_empty() { summarize_counts(result) } else { format!("{}: {}", summarize_counts(result), details.join(" | ")) }
 }
@@ -200,9 +198,6 @@ pub async fn run_demo_builder(title: &str, brief: &str, opts: &JobAgentOptions) 
 		"" => "(no brief)",
 		b => b,
 	};
-	if let Some(reason) = opts.headless.unavailable_reason() {
-		return failed(title, &reason);
-	}
 	let state = Arc::new(Mutex::new(BuilderState::default()));
 	let prompt = [&format!("Demo title: {title}"), "Brief (all you know about the lesson — this comes from the teacher, verbatim):", brief, "", "Build the demo, test it with run_demo, iterate until PASSED, then finish with your notes."].join("\n");
 

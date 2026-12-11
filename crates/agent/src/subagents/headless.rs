@@ -10,32 +10,14 @@ use std::path::Path;
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
-use gs_json::Json;
 use gs_media::png::provider_safe_png;
 use gs_media::svg::{RenderSvgOptions, render_svg, svg_viewport};
 use gs_pdf::{Pdf, RenderedPdfPage};
 use gs_shell_rpc::{DemoResult, ShellLink};
 
-/// What one headless demo run saw.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct DemoRunResult {
-	/// Console messages of type "error".
-	pub console_errors: Vec<String>,
-	/// Uncaught exceptions (window.onerror, unhandled rejections).
-	pub page_errors: Vec<String>,
-	/// Requests that failed (CDN scripts that did not load).
-	pub failed_requests: Vec<String>,
-	/// The probe expression's value, when one was asked for and it ran (None: undefined).
-	pub probe_result: Option<Json>,
-	/// True when nothing above recorded anything.
-	pub ok: bool,
-}
-
 pub trait HeadlessApi: Send + Sync {
-	/// Why nothing can run here, for error messages; None when the checks can run.
-	fn unavailable_reason(&self) -> Option<String>;
 	/// Runs the HTML in a browser, records its errors and evaluates `probe` after it settles.
-	fn run_demo<'a>(&'a self, html: &'a str, probe: Option<&'a str>) -> BoxFuture<'a, Result<DemoRunResult, String>>;
+	fn run_demo<'a>(&'a self, html: &'a str, probe: Option<&'a str>) -> BoxFuture<'a, Result<DemoResult, String>>;
 	/// The SVG as a PNG (for verify-by-looking).
 	fn render_svg<'a>(&'a self, svg: &'a str) -> BoxFuture<'a, Result<Vec<u8>, String>>;
 	/// PDF pages as PNGs (the pdf reader's eyes); pages outside the document are skipped.
@@ -62,28 +44,9 @@ impl RealHeadless {
 	}
 }
 
-impl From<DemoResult> for DemoRunResult {
-	fn from(r: DemoResult) -> DemoRunResult {
-		DemoRunResult {
-			console_errors: r.console_errors,
-			page_errors: r.page_errors,
-			failed_requests: r.failed_requests,
-			// serde_json writes valid JSON, so the parse cannot fail.
-			probe_result: r.probe_result,
-			ok: r.ok,
-		}
-	}
-}
-
 impl HeadlessApi for RealHeadless {
-	fn unavailable_reason(&self) -> Option<String> {
-		None
-	}
-
-	fn run_demo<'a>(&'a self, html: &'a str, probe: Option<&'a str>) -> BoxFuture<'a, Result<DemoRunResult, String>> {
-		Box::pin(async move {
-			Ok(self.browser()?.demo(html, probe).await?.into())
-		})
+	fn run_demo<'a>(&'a self, html: &'a str, probe: Option<&'a str>) -> BoxFuture<'a, Result<DemoResult, String>> {
+		Box::pin(async move { self.browser()?.demo(html, probe).await })
 	}
 
 	fn render_svg<'a>(&'a self, svg: &'a str) -> BoxFuture<'a, Result<Vec<u8>, String>> {
@@ -107,6 +70,7 @@ impl HeadlessApi for RealHeadless {
 
 #[cfg(test)]
 mod tests {
+	use gs_json::Json;
 	use gs_shell_rpc::ToShell;
 
 	use super::*;
@@ -118,7 +82,6 @@ mod tests {
 	#[tokio::test]
 	async fn demos_answer_the_no_browser_error() {
 		let h = headless();
-		assert_eq!(h.unavailable_reason(), None);
 		assert_eq!(h.run_demo("<p>hi</p>", Some("1")).await, Err(NO_CHROME_MESSAGE.to_owned()));
 	}
 
@@ -130,32 +93,37 @@ mod tests {
 		assert_eq!(h.render_svg(r#"<svg xmlns="http://www.w3.org/2000/svg"><rect x="1""#).await, Err(NO_CHROME_MESSAGE.to_owned()));
 	}
 
+	#[derive(Debug)]
+	enum Seen {
+		Demo { html: String, probe: Option<String> },
+		Svg { width: u32, height: u32 },
+	}
+
 	/// A shell that answers every demo with one console error and the probe's text, and every
 	/// SVG with `png`; it keeps the requests it saw.
-	fn fake_shell(png: Vec<u8>) -> (ShellLink, Arc<parking_lot::Mutex<Vec<ToShell>>>) {
+	fn fake_shell(png: Vec<u8>) -> (ShellLink, Arc<parking_lot::Mutex<Vec<Seen>>>) {
 		let (link, mut rx) = ShellLink::channel();
 		let seen = Arc::new(parking_lot::Mutex::new(Vec::new()));
 		gs_base::tasks::spawn("test", {
-			let (link, seen) = (link.clone(), seen.clone());
+			let seen = seen.clone();
 			async move {
 				while let Some(msg) = rx.recv().await {
-					let answer = match &msg {
-						ToShell::Demo { id, probe, .. } => gs_shell_rpc::ToServer::DemoDone {
-							id: *id,
-							outcome: gs_shell_rpc::DemoOutcome::Result(DemoResult {
+					match msg {
+						ToShell::Demo { html, probe, reply } => {
+							let result = DemoResult {
 								console_errors: vec!["boom".to_owned()],
 								probe_result: probe.clone().map(Json::Str),
 								..DemoResult::default()
-							}),
-						},
-						ToShell::Svg { id, .. } => gs_shell_rpc::ToServer::SvgDone {
-							id: *id,
-							outcome: gs_shell_rpc::SvgOutcome::Png(gs_base::base64::encode(&png)),
-						},
-						_ => continue,
-					};
-					seen.lock().push(msg);
-					link.receive(answer);
+							};
+							seen.lock().push(Seen::Demo { html, probe });
+							let _ = reply.send(Ok(result));
+						}
+						ToShell::Svg { width, height, reply, .. } => {
+							seen.lock().push(Seen::Svg { width, height });
+							let _ = reply.send(Ok(gs_base::base64::encode(&png)));
+						}
+						_ => {}
+					}
 				}
 			}
 		});
@@ -169,12 +137,12 @@ mod tests {
 		let h = get_headless(&Pdf::new(Path::new("/nonexistent")), Some(&link));
 
 		let probed = h.run_demo("<p>hi</p>", Some("1 + 1")).await.unwrap();
-		assert_eq!(probed, DemoRunResult { console_errors: vec!["boom".into()], probe_result: Some(Json::Str("1 + 1".into())), ..DemoRunResult::default() });
+		assert_eq!(probed, DemoResult { console_errors: vec!["boom".into()], probe_result: Some(Json::Str("1 + 1".into())), ..DemoResult::default() });
 		assert_eq!(h.run_demo("<p>hi</p>", None).await.unwrap().probe_result, None);
 
 		assert_eq!(h.render_svg(r#"<svg xmlns="http://www.w3.org/2000/svg"><rect x="1""#).await, Ok(png));
 		let seen = seen.lock();
-		assert!(matches!(&seen[0], ToShell::Demo { html, probe: Some(p), .. } if html == "<p>hi</p>" && p == "1 + 1"));
-		assert!(matches!(&seen[2], ToShell::Svg { width: 900, height: 700, .. }), "{:?}", seen[2]);
+		assert!(matches!(&seen[0], Seen::Demo { html, probe: Some(p) } if html == "<p>hi</p>" && p == "1 + 1"));
+		assert!(matches!(&seen[2], Seen::Svg { width: 900, height: 700 }), "{:?}", seen[2]);
 	}
 }

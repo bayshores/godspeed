@@ -65,7 +65,7 @@ impl Drop for Scratch {
 	}
 }
 
-fn no_demo() -> Result<crate::subagents::headless::DemoRunResult, String> {
+fn no_demo() -> Result<gs_shell_rpc::DemoResult, String> {
 	Err("unused".to_owned())
 }
 
@@ -424,11 +424,7 @@ async fn pdf_reader_disallows_builtin_shell_and_file_tools() {
 struct HangingHeadless;
 
 impl HeadlessApi for HangingHeadless {
-	fn unavailable_reason(&self) -> Option<String> {
-		None
-	}
-
-	fn run_demo<'a>(&'a self, _html: &'a str, _probe: Option<&'a str>) -> BoxFuture<'a, Result<crate::subagents::headless::DemoRunResult, String>> {
+	fn run_demo<'a>(&'a self, _html: &'a str, _probe: Option<&'a str>) -> BoxFuture<'a, Result<gs_shell_rpc::DemoResult, String>> {
 		Box::pin(std::future::pending())
 	}
 

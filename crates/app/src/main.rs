@@ -164,7 +164,7 @@ fn install_shown_services(
 	let ensure_window: os::menus::EnsureWindow = Rc::new(move |cx| bring_or_open_window(&menu_app, &menu_updater, cx));
 	os::menus::install(app.clone(), ensure_window.clone(), cx);
 	if let Some(rx) = shell_rx.take() {
-		os::shell_bridge::start(app.clone(), rx, ensure_window, cx);
+		os::shell_bridge::start(rx, ensure_window, cx);
 	}
 	watch_single_instance(app.clone(), updater.clone(), locks, cx);
 	let quit_app = app.clone();

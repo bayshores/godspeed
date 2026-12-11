@@ -120,7 +120,7 @@ unsafe_code = "deny"
 
 [workspace.lints.clippy]
 dbg_macro = "deny"
-# stdout is the line protocol to the desktop shell (gs-shell-rpc).
+# Log diagnostics to stderr, never stdout.
 print_stdout = "deny"
 # An exception to a lint says why, and fails once nothing needs it any more.
 allow_attributes = "deny"
