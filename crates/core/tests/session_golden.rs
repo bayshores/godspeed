@@ -2,8 +2,6 @@
 //! the answer; the real-chat case recomputes everything from tests/fixtures/session_chats.json.
 //! Ids and clock stamps the constructors make are masked the same way on both sides.
 
-use std::collections::HashMap;
-
 use gs_base::text;
 use gs_core::session::argument_heal::heal_encoded_arguments;
 use gs_core::session::code_question::{fenced_code, write_code_input_problems, write_code_input_schema};
@@ -11,7 +9,7 @@ use gs_core::session::compaction::{
 	KEEP_RECENT_TOKENS, build_compaction_prompt, compaction_cut_index, compaction_span, effective_threshold_tokens, estimate_message_tokens, estimate_tokens, local_summary, new_compaction_marker, plan_tree_to_text, serialize_for_summary,
 };
 use gs_core::session::jobs::{accumulate_job_usage, build_abort_steer, build_subagent_steer, is_subagent_failure, pi_usage_to_step, steer_delivered};
-use gs_core::session::plan::{derive_plan_statuses_lh, derived_node_status, step_position};
+use gs_core::session::plan::{LessonPlanState, derived_node_status, step_position};
 use gs_core::session::plan_tree::create_tree;
 use gs_core::session::practice_outcomes::practice_outcomes;
 use gs_core::session::prices::session_cost;
@@ -118,7 +116,7 @@ fn check_chat(chat: &Json, want: &Json) {
 	check("markdown", session_markdown(messages, None).into());
 	check("markdownTitled", text::slice16(&session_markdown(messages, chat["title"].as_str()), 0, Some(200)).into());
 	check("outcomes", practice_outcomes(messages).into());
-	let statuses = tree.map(|t| derive_plan_statuses_lh(t, messages, &HashMap::new()));
+	let statuses = tree.map(|t| LessonPlanState::derive_parts(messages, Some(t)).statuses);
 	check("current", statuses.as_ref().and_then(|st| st.current.clone()).into());
 	let node_statuses = match (tree, &statuses) {
 		(Some(t), Some(st)) => arr(&t["nodes"]).iter().map(|n| derived_node_status(st, n["id"].str_or_empty())).collect(),
@@ -213,7 +211,7 @@ fn plan_statuses_and_step_bar_match_node() {
 	let tree = &case["tree"];
 	each(&case["runs"], "statuses", |i| {
 		let messages = arr(i);
-		let statuses = derive_plan_statuses_lh(tree, messages, &HashMap::new());
+		let statuses = LessonPlanState::derive_parts(messages, Some(tree)).statuses;
 		object(vec![
 			("current", statuses.current.clone().into()),
 			("statuses", arr(&tree["nodes"]).iter().map(|n| derived_node_status(&statuses, s(&n["id"]))).collect()),

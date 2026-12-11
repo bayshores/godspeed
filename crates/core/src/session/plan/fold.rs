@@ -18,8 +18,20 @@ pub(crate) struct StopRecord<'a> {
 	pub stop_of: &'a str,
 	pub stop: &'a Json,
 	pub node_id: Option<String>,
-	/// The index of the result that carries it.
-	pub index: usize,
+}
+
+/// Formats one stop payload (`kind`, `at`, `nodeId`, `stopOf`, `next`, `activeMinutes`,
+/// `keptGoing`) shared by Study plan stops and homework stops.
+pub(crate) fn stop_json(stop: &StopRecord<'_>, kind: &str, next: Json, kept_going: bool) -> Json {
+	json!({
+		"kind": kind,
+		"at": stop.stop["at"].clone(),
+		"nodeId": stop.node_id.clone(),
+		"stopOf": stop.stop_of,
+		"next": next,
+		"activeMinutes": stop.stop["activeMinutes"].clone(),
+		"keptGoing": kept_going,
+	})
 }
 
 /// A stored `topic_done` result with an opener, and the stop that opener waits on.
@@ -43,7 +55,8 @@ pub(crate) fn stop_in(result: &Json) -> Option<&Json> {
 	}
 }
 
-/// Single-pass accumulator of tool calls, stops, `keep-going` markers, and openers over a slice.
+/// Single-pass accumulator of tool calls, stops, `keep-going` markers, move-past tagging calls,
+/// and openers over a slice.
 #[derive(Default)]
 pub(crate) struct RecordScan<'a> {
 	pub calls: HashMap<&'a str, &'a Json>,
@@ -51,6 +64,8 @@ pub(crate) struct RecordScan<'a> {
 	pub stops: Vec<StopRecord<'a>>,
 	last_topic_stop_by_node: HashMap<&'a str, &'a str>,
 	pub kept: HashSet<&'a str>,
+	tags_after_last_stop: Vec<(Option<&'a str>, &'a str)>,
+	refused_after_last_stop: HashSet<&'a str>,
 	pub stored_openers: Vec<StoredOpener<'a>>,
 	first_opener_answers: HashMap<&'a str, (&'a Json, &'a Json)>,
 }
@@ -59,8 +74,8 @@ impl<'a> RecordScan<'a> {
 	/// Scans `messages` in one linear pass.
 	pub(crate) fn scan(messages: &'a [Json]) -> Self {
 		let mut acc = Self::default();
-		for (index, m) in messages.iter().enumerate() {
-			acc.feed(index, m);
+		for m in messages {
+			acc.feed(m);
 		}
 		acc
 	}
@@ -71,20 +86,37 @@ impl<'a> RecordScan<'a> {
 		self.stops.clear();
 		self.last_topic_stop_by_node.clear();
 		self.kept.clear();
+		self.tags_after_last_stop.clear();
+		self.refused_after_last_stop.clear();
 		self.stored_openers.clear();
 		self.first_opener_answers.clear();
 	}
 
-	/// Feeds one message at `index`. Returns `(added_stop, newly_shown_opener_node)`.
-	fn feed(&mut self, index: usize, m: &'a Json) -> (bool, Option<(&'a str, &'a str)>) {
+	/// Feeds one message. Returns `(added_stop, newly_shown_opener_node, refused_after_stop)`.
+	fn feed(&mut self, m: &'a Json) -> (bool, Option<(&'a str, &'a str)>, bool) {
 		match Role::of(m) {
 			Some(Role::Assistant) => {
 				for block in tool_calls(m) {
 					self.calls.insert(block["id"].str_or_empty(), &block["arguments"]);
+					if !self.stops.is_empty()
+						&& block["name"].as_str().is_some_and(|n| TAGGING_TOOLS.contains(&n))
+						&& let Some(node_id) = block["arguments"]["nodeId"].as_str()
+					{
+						self.tags_after_last_stop.push((block["id"].as_str(), node_id));
+					}
 				}
-				(false, None)
+				(false, None, false)
 			}
-			Some(Role::ToolResult) if is_ok_tool_result(m) => self.feed_tool_result(index, m),
+			Some(Role::ToolResult) => {
+				if m["isError"].truthy() {
+					let refused = !self.stops.is_empty()
+						&& m["toolCallId"].as_str().is_some_and(|id| self.refused_after_last_stop.insert(id));
+					(false, None, refused)
+				} else {
+					let (added, opener) = self.feed_tool_result(m);
+					(added, opener, false)
+				}
+			}
 			Some(Role::Custom) => {
 				if is_custom(m, "keep-going") {
 					if let Some(stop_of) = m["details"]["stopOf"].as_str() {
@@ -95,13 +127,13 @@ impl<'a> RecordScan<'a> {
 				{
 					self.first_opener_answers.entry(id).or_insert((&m["details"]["answer"], &m["timestamp"]));
 				}
-				(false, None)
+				(false, None, false)
 			}
-			_ => (false, None),
+			_ => (false, None, false),
 		}
 	}
 
-	fn feed_tool_result(&mut self, index: usize, m: &'a Json) -> (bool, Option<(&'a str, &'a str)>) {
+	fn feed_tool_result(&mut self, m: &'a Json) -> (bool, Option<(&'a str, &'a str)>) {
 		let id = m["toolCallId"].str_or_empty();
 		match m["toolName"].as_str() {
 			Some(PRACTICE_PROBLEM_TOOL) => {
@@ -112,7 +144,7 @@ impl<'a> RecordScan<'a> {
 			_ => return (false, None),
 		}
 		// Check stored opener BEFORE inserting `m`'s own stop so `last_topic_stop_by_node`
-		// strictly reflects stops with `s.index < index`.
+		// strictly reflects stops earlier in the transcript.
 		let mut shown_opener = None;
 		if m["toolName"].as_str() == Some(TOPIC_DONE_TOOL) {
 			let details = &m["details"];
@@ -141,13 +173,28 @@ impl<'a> RecordScan<'a> {
 			if is_topic && let Some(node) = stop["nodeId"].as_str() {
 				self.last_topic_stop_by_node.insert(node, id);
 			}
-			self.stops.push(StopRecord { stop_of: id, stop, node_id, index });
+			self.stops.push(StopRecord { stop_of: id, stop, node_id });
+			self.tags_after_last_stop.clear();
+			self.refused_after_last_stop.clear();
 			added_stop = true;
 		}
 		if m["toolName"].as_str() == Some(PRACTICE_CONCLUDE_TOOL) {
 			self.problem_node = None;
 		}
 		(added_stop, shown_opener)
+	}
+
+	/// Whether the newest stop was kept going directly or passed by a later non-refused tagging
+	/// call on another topic.
+	pub(crate) fn is_last_stop_kept_going(&self) -> bool {
+		let Some(last) = self.stops.last() else { return false };
+		if self.kept.contains(last.stop_of) {
+			return true;
+		}
+		let Some(stop_node) = last.node_id.as_deref() else { return false };
+		self.tags_after_last_stop
+			.iter()
+			.any(|(id, node)| *node != stop_node && !id.is_some_and(|id| self.refused_after_last_stop.contains(id)))
 	}
 
 	/// Materializes `{ topicDoneCallId -> { topicDoneCallId, lead?, quiz, answer? } }` for every
@@ -201,8 +248,6 @@ struct ActivePlan<'a> {
 	tag_entries: Vec<TagEntry<'a>>,
 	stays: Vec<&'a str>,
 	visited: HashSet<&'a str>,
-	tags_after_last_stop: Vec<(Option<&'a str>, &'a str)>,
-	refused_after_last_stop: HashSet<&'a str>,
 	tree_index: Option<TreeIndex<'a>>,
 }
 
@@ -216,8 +261,6 @@ impl<'a> ActivePlan<'a> {
 			tag_entries: Vec::new(),
 			stays: Vec::new(),
 			visited: HashSet::new(),
-			tags_after_last_stop: Vec::new(),
-			refused_after_last_stop: HashSet::new(),
 			tree_index: tree.filter(|t| !t["nodes"].items().is_empty()).map(TreeIndex::new),
 		}
 	}
@@ -230,8 +273,6 @@ impl<'a> ActivePlan<'a> {
 		self.tag_entries.clear();
 		self.stays.clear();
 		self.visited.clear();
-		self.tags_after_last_stop.clear();
-		self.refused_after_last_stop.clear();
 		self.set_tree(tree);
 	}
 
@@ -279,17 +320,17 @@ impl<'a> ActivePlan<'a> {
 	}
 
 	/// Feeds one message into the active plan; returns true if end-stop state may have changed.
-	fn feed(&mut self, index: usize, m: &'a Json) -> bool {
+	fn feed(&mut self, m: &'a Json) -> bool {
 		match Role::of(m) {
-			Some(Role::Assistant) => self.feed_assistant(index, m),
-			Some(Role::ToolResult) => self.feed_tool_result(index, m),
-			Some(Role::Custom) if is_custom(m, "keep-going") => self.feed_keep_going(index, m),
+			Some(Role::Assistant) => self.feed_assistant(m),
+			Some(Role::ToolResult) => self.feed_tool_result(m),
+			Some(Role::Custom) if is_custom(m, "keep-going") => self.feed_keep_going(m),
 			_ => false,
 		}
 	}
 
-	fn feed_assistant(&mut self, index: usize, m: &'a Json) -> bool {
-		self.scan.feed(index, m);
+	fn feed_assistant(&mut self, m: &'a Json) -> bool {
+		self.scan.feed(m);
 		let mut check_end = false;
 		for block in tool_calls(m) {
 			if block["name"].as_str().is_some_and(|n| TAGGING_TOOLS.contains(&n)) {
@@ -297,9 +338,6 @@ impl<'a> ActivePlan<'a> {
 				self.tag_entries.push(TagEntry::Direct(node_id));
 				if self.push_stay(node_id) {
 					check_end = true;
-				}
-				if !self.scan.stops.is_empty() {
-					self.tags_after_last_stop.push((block["id"].as_str(), node_id));
 				}
 			} else if let Some(id) = block["id"].as_str() {
 				self.tag_entries.push(TagEntry::Opener(id));
@@ -313,13 +351,12 @@ impl<'a> ActivePlan<'a> {
 		check_end
 	}
 
-	fn feed_tool_result(&mut self, index: usize, m: &'a Json) -> bool {
-		if m["isError"].truthy() {
-			return !self.scan.stops.is_empty()
-				&& m["toolCallId"].as_str().is_some_and(|id| self.refused_after_last_stop.insert(id));
+	fn feed_tool_result(&mut self, m: &'a Json) -> bool {
+		let (added_stop, shown_opener, refused_after_stop) = self.scan.feed(m);
+		if refused_after_stop {
+			return true;
 		}
 		let mut check_end = false;
-		let (added_stop, shown_opener) = self.scan.feed(index, m);
 		if let Some((id, node)) = shown_opener
 			&& self.opener_nodes.insert(id, node).is_none()
 		{
@@ -333,15 +370,13 @@ impl<'a> ActivePlan<'a> {
 			{
 				self.ended_topic_nodes.insert(node);
 			}
-			self.tags_after_last_stop.clear();
-			self.refused_after_last_stop.clear();
 			check_end = true;
 		}
 		check_end
 	}
 
-	fn feed_keep_going(&mut self, index: usize, m: &'a Json) -> bool {
-		self.scan.feed(index, m);
+	fn feed_keep_going(&mut self, m: &'a Json) -> bool {
+		self.scan.feed(m);
 		let Some(stop_of) = m["details"]["stopOf"].as_str() else { return false };
 		let mut added_opener = false;
 		for o in &self.scan.stored_openers {
@@ -358,17 +393,6 @@ impl<'a> ActivePlan<'a> {
 		added_opener
 	}
 
-	fn is_last_stop_kept_going(&self) -> bool {
-		let Some(last) = self.scan.stops.last() else { return false };
-		if self.scan.kept.contains(last.stop_of) {
-			return true;
-		}
-		let Some(stop_node) = last.node_id.as_deref() else { return false };
-		self.tags_after_last_stop
-			.iter()
-			.any(|(id, node)| *node != stop_node && !id.is_some_and(|id| self.refused_after_last_stop.contains(id)))
-	}
-
 	fn has_uncontinued_end_stop(&self) -> bool {
 		let Some(tree) = &self.tree_index else { return false };
 		let Some(last) = self.scan.stops.last() else { return false };
@@ -376,7 +400,7 @@ impl<'a> ActivePlan<'a> {
 			return false;
 		}
 		let Some(node_id) = last.stop["nodeId"].as_str() else { return false };
-		if self.is_last_stop_kept_going() {
+		if self.scan.is_last_stop_kept_going() {
 			return false;
 		}
 		next_topic_title(tree, node_id, &self.ended_topic_nodes, self.current_node(), &self.visited).is_none()
@@ -389,22 +413,14 @@ impl<'a> ActivePlan<'a> {
 		}
 	}
 
-	fn build_stop(&self, tree: Option<&Json>) -> Option<Json> {
+	fn build_stop(&self, fallback_tree: Option<&Json>) -> Option<Json> {
 		let last = self.scan.stops.last()?;
 		let mut kind = last.stop["kind"].str_or_empty();
 		let mut next = Json::Null;
-		if let Some(tree) = tree.filter(|t| !t["nodes"].items().is_empty()) {
+		if let (Some(tree), Some(idx)) = (fallback_tree, &self.tree_index) {
 			let current = self.current_node();
 			let node_id = last.stop["nodeId"].as_str();
 			if let (Some(node_id), "topic") = (node_id, kind) {
-				let owned;
-				let idx = match self.tree_index.as_ref().filter(|idx| std::ptr::eq(idx.ptr, tree)) {
-					Some(idx) => idx,
-					None => {
-						owned = TreeIndex::new(tree);
-						&owned
-					}
-				};
 				match next_topic_title(idx, node_id, &self.ended_topic_nodes, current, &self.visited) {
 					Some(title) => next = title,
 					None => kind = "end",
@@ -417,15 +433,7 @@ impl<'a> ActivePlan<'a> {
 					.map_or(Json::Null, |n| n["title"].clone());
 			}
 		}
-		Some(json!({
-			"kind": kind,
-			"at": last.stop["at"].clone(),
-			"nodeId": last.node_id.clone(),
-			"stopOf": last.stop_of,
-			"next": next,
-			"activeMinutes": last.stop["activeMinutes"].clone(),
-			"keptGoing": self.is_last_stop_kept_going(),
-		}))
+		Some(stop_json(last, kind, next, self.scan.is_last_stop_kept_going()))
 	}
 }
 
@@ -554,8 +562,8 @@ pub(super) fn fold_plan_state(messages: &[Json], fallback_tree: Option<&Json>) -
 			running_at.push(false);
 			continue;
 		}
-		full.feed(i, m);
-		let active_changed = active.feed(i, m);
+		full.feed(m);
+		let active_changed = active.feed(m);
 		if running && (tree_changed || active_changed) && active.has_uncontinued_end_stop() {
 			running = false;
 		}
@@ -570,7 +578,10 @@ pub(super) fn fold_plan_state(messages: &[Json], fallback_tree: Option<&Json>) -
 	}
 	let statuses = if fallback_tree.is_some() { active.to_statuses() } else { PlanStatuses::default() };
 	let stop = active.build_stop(fallback_tree);
-	let finished = stop.as_ref().and_then(|s| s["nodeId"].as_str());
+	let finished = stop
+		.as_ref()
+		.filter(|s| s["kind"].as_str() != Some("problem") && !s["keptGoing"].truthy())
+		.and_then(|s| s["nodeId"].as_str());
 	let step_bar: Option<StepBar> = fallback_tree.map(|t| step_bar_from_statuses(t, &statuses, finished));
 	LessonPlanState {
 		running,

@@ -11,7 +11,7 @@ use gs_base::locks::LockKey;
 use gs_core::contracts::chat::TALK_CHAT_ID;
 use gs_core::graph::coverage::coverage_of;
 use gs_core::graph::graph_deletion::ChatDeleteMode;
-use gs_core::messages::input_events::{ChatInput, input_appends};
+use gs_core::messages::input_events::{ChatInput, dismissed_answer_payload, input_appends};
 use gs_core::messages::lesson_markers::new_plan_ended_marker;
 use gs_core::messages::native_messages::{dangling_question_of, new_answer_result};
 use gs_core::messages::pending::tool_question_kind;
@@ -189,13 +189,7 @@ pub fn end_chat_plan(app: &Arc<App>, chat_id: &str) -> Result<(), String> {
 			if pending.tool_call_id.is_empty() {
 				break;
 			}
-			let dismissed = json!({
-				"kind": tool_question_kind(&pending.tool),
-				"questionText": pending.input["question"].str_or_empty(),
-				"dismissed": true,
-				"dontKnow": false,
-				"answers": [],
-			});
+			let dismissed = dismissed_answer_payload(tool_question_kind(&pending.tool), pending.input["question"].str_or_empty());
 			messages.push(new_answer_result(&pending.tool_call_id, &pending.tool, &dismissed, Some(&pending.input), &[]));
 		}
 		let pending_openers: Vec<String> = shown_openers(&messages)

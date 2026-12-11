@@ -64,7 +64,7 @@ fn lesson_readout(app: &App, chat_id: &str) -> Option<Arc<Readout>> {
 	let tree_node_ids = record["tree"]["nodes"].items().iter().map(|node| node["id"].str_or_empty().to_owned()).collect();
 	let plan = has_plan.then(|| {
 		let state = LessonPlanState::derive(&record);
-		plan_state(&record["tree"], &state)
+		plan_state(&state)
 	});
 	let readout = Arc::new(Readout {
 		version,
@@ -95,21 +95,24 @@ pub(crate) fn lesson_ended(app: &App, chat_id: &str) -> bool {
 /// step's number (`step`, the steps visited while none is current), the stop it waits at until he
 /// keeps going (`stop`: `{at, next}`), when it reached its end (`endedAt`), and otherwise the topic
 /// it is in the middle of (`inTopic`, the current step's title).
-fn plan_state(tree: &Json, state: &LessonPlanState) -> Obj {
+fn plan_state(state: &LessonPlanState) -> Obj {
 	let stop = state.stop.as_ref();
-	// The step bar ticks the current step at its topic's stop, as stepsRow does.
-	let finished = stop
-		.filter(|s| s["kind"].as_str() != Some("problem") && !s["keptGoing"].truthy())
-		.and_then(|s| s["nodeId"].as_str());
-	let bar = state.step_bar_for(tree, finished);
 	let mut out = Obj::new();
-	out.insert("done", bar.done as f64);
-	out.insert("total", bar.total as f64);
-	out.insert("step", bar.step as f64);
+	let current_title = if let Some(bar) = state.step_bar.as_ref() {
+		out.insert("done", bar.done as f64);
+		out.insert("total", bar.total as f64);
+		out.insert("step", bar.step as f64);
+		bar.current_title.clone()
+	} else {
+		out.insert("done", 0.0);
+		out.insert("total", 0.0);
+		out.insert("step", 0.0);
+		None
+	};
 	let (key, value) = match stop {
 		Some(stop) if stop["kind"].as_str() == Some("end") => ("endedAt", Some(stop["at"].clone())),
 		Some(stop) if !stop["keptGoing"].truthy() => ("stop", Some(json!({ "at": stop["at"], "next": stop["next"] }))),
-		_ => ("inTopic", bar.current_title),
+		_ => ("inTopic", current_title),
 	};
 	if let Some(value) = value {
 		out.insert(key, value);

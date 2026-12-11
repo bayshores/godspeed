@@ -30,14 +30,15 @@ mod tests {
 	use gs_json::json;
 
 	use super::*;
-	use crate::session::plan::{StepBar, step_position};
+	use crate::session::plan::{StepBar, step_bar_from_statuses, step_position};
 
 	fn call(node: &str) -> Json {
 		json!({ "role": "assistant", "content": [{ "type": "toolCall", "name": "quiz", "arguments": { "nodeId": node } }] })
 	}
 
 	fn step_bar(tree: &Json, messages: &[Json], finished: Option<&str>) -> StepBar {
-		LessonPlanState::derive_parts(messages, Some(tree)).step_bar_for(tree, finished)
+		let state = LessonPlanState::derive_parts(messages, Some(tree));
+		step_bar_from_statuses(tree, &state.statuses, finished)
 	}
 
 	#[test]

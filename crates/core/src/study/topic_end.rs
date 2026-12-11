@@ -15,7 +15,7 @@ use crate::messages::native_messages::{ActiveProblem, PRACTICE_CONCLUDE_TOOL, PR
 use crate::messages::pending::is_open_graded_tool;
 use crate::messages::role::{Role, is_custom, is_ok_tool_result};
 use crate::messages::tool_calls;
-use crate::session::plan::{LessonPlanState, RecordScan, StopRecord, TAGGING_TOOLS, stop_in};
+use crate::session::plan::{LessonPlanState, RecordScan, stop_in, stop_json};
 use crate::session::practice_outcomes::Outcome;
 use crate::session::question_core::{QUIZ_TOOL, normalize_quiz_type};
 
@@ -119,33 +119,7 @@ fn homework_stop(messages: &[Json], homework: &[Json]) -> Option<Json> {
 	let last = scan.stops.last()?;
 	let open = homework.iter().find(|p| !p["done"].truthy())?;
 	let next = Json::from(format!("problem {}", js_string(open.get("number"))));
-	let kept_going = scan.kept.contains(last.stop_of) || moved_past(messages, last);
-	Some(json!({
-		"kind": last.stop["kind"].str_or_empty(),
-		"at": last.stop["at"].clone(),
-		"nodeId": last.node_id.clone(),
-		"stopOf": last.stop_of,
-		"next": next,
-		"activeMinutes": last.stop["activeMinutes"].clone(),
-		"keptGoing": kept_going,
-	}))
-}
-
-/// Whether the teacher went on past a stop with no Keep going: a later tagging call, not refused,
-/// names another topic.
-fn moved_past(messages: &[Json], stop: &StopRecord<'_>) -> bool {
-	let Some(node_id) = stop.node_id.as_deref() else { return false };
-	let after = &messages[stop.index + 1..];
-	let refused: HashSet<&str> = after
-		.iter()
-		.filter(|m| Role::ToolResult.is(m) && m["isError"].truthy())
-		.filter_map(|m| m["toolCallId"].as_str())
-		.collect();
-	after.iter().filter(|m| Role::Assistant.is(m)).flat_map(tool_calls).any(|b| {
-		b["name"].as_str().is_some_and(|name| TAGGING_TOOLS.contains(&name))
-			&& !b["id"].as_str().is_some_and(|id| refused.contains(id))
-			&& b["arguments"]["nodeId"].as_str().is_some_and(|n| n != node_id)
-	})
+	Some(stop_json(last, last.stop["kind"].str_or_empty(), next, scan.is_last_stop_kept_going()))
 }
 
 /// The topics the record finished, the newest last, each with whether a quiz finished it. A topic

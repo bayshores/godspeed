@@ -5,13 +5,12 @@
 
 mod fold;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use gs_json::{Json, Obj};
 
-pub(crate) use fold::{RecordScan, StopRecord, stop_in};
+pub(crate) use fold::{RecordScan, stop_in, stop_json};
 use crate::messages::role::Role;
-use crate::messages::tool_calls;
 use crate::session::plan_tree::ordered_plan_ids;
 
 /// The tools whose calls tag position.
@@ -51,7 +50,8 @@ pub struct LessonPlanState {
 	pub stop: Option<Json>,
 	/// Every shown next-topic opener in the full record, keyed by `topicDoneCallId`.
 	pub shown_openers: Obj,
-	/// Step bar for the active plan, ticking visited steps plus the current stop's node.
+	/// Step bar for the active plan, ticking visited steps plus the current topic's stop when not
+	/// kept going.
 	pub step_bar: Option<StepBar>,
 	/// Running flag after each message index `0..messages.len()`.
 	running_at: Vec<bool>,
@@ -65,7 +65,7 @@ impl LessonPlanState {
 	}
 
 	/// Derives the plan state from separate `messages` and optional `tree` references in one pass.
-	pub(crate) fn derive_parts(messages: &[Json], tree: Option<&Json>) -> Self {
+	pub fn derive_parts(messages: &[Json], tree: Option<&Json>) -> Self {
 		fold::fold_plan_state(messages, tree)
 	}
 
@@ -76,12 +76,6 @@ impl LessonPlanState {
 		} else {
 			self.running_at[message_index.min(self.running_at.len() - 1)]
 		}
-	}
-
-	/// Computes a `StepBar` over `tree` from this state's derived statuses with an explicit
-	/// `finished` node id (the topic of the stop the lesson waits at or ended on).
-	pub fn step_bar_for(&self, tree: &Json, finished: Option<&str>) -> StepBar {
-		step_bar_from_statuses(tree, &self.statuses, finished)
 	}
 }
 
@@ -141,32 +135,6 @@ pub fn plan_running_now(record: &Json) -> bool {
 	LessonPlanState::derive(record).running
 }
 
-/// Statuses from the native record's tagging calls in the active plan, in any state. A tag
-/// that is not a node of the tree moves nothing, and consecutive repeats count as one stay.
-/// `opener_nodes` maps each `topic_done` whose opener is shown to the opener question's node: that
-/// call tags it, as the opener's question does in the window.
-pub fn derive_plan_statuses_lh(tree: &Json, messages: &[Json], opener_nodes: &HashMap<String, String>) -> PlanStatuses {
-	let start = LessonPlanState::derive_parts(messages, Some(tree)).active_start;
-	let ids: HashSet<&str> = tree["nodes"].items().iter().filter_map(|n| n["id"].as_str()).collect();
-	let mut stays: Vec<&str> = Vec::new();
-	for m in messages[start..].iter().filter(|m| Role::Assistant.is(m)) {
-		for block in tool_calls(m) {
-			let tag = if block["name"].as_str().is_some_and(|n| TAGGING_TOOLS.contains(&n)) {
-				block["arguments"]["nodeId"].as_str()
-			} else {
-				block["id"].as_str().and_then(|id| opener_nodes.get(id)).map(String::as_str)
-			};
-			let Some(node_id) = tag.filter(|id| ids.contains(id)) else { continue };
-			if stays.last() != Some(&node_id) {
-				stays.push(node_id);
-			}
-		}
-	}
-	let current = stays.last().map(|s| (*s).to_owned());
-	let visited = stays[..stays.len().saturating_sub(1)].iter().map(|s| (*s).to_owned()).collect();
-	PlanStatuses { current, visited }
-}
-
 #[cfg(test)]
 mod tests {
 	use gs_json::json;
@@ -178,6 +146,10 @@ mod tests {
 		LessonPlanState::derive(record).running_at(message_index)
 	}
 
+	fn statuses_of(tree: &Json, messages: &[Json]) -> PlanStatuses {
+		LessonPlanState::derive_parts(messages, Some(tree)).statuses
+	}
+
 	fn call(name: &str, node: &str) -> Json {
 		json!({ "role": "assistant", "content": [{ "type": "toolCall", "name": name, "arguments": { "nodeId": node } }] })
 	}
@@ -186,12 +158,12 @@ mod tests {
 	fn latest_tag_is_current_and_earlier_ones_visited() {
 		let tree = json!({ "nodes": [{ "id": "a" }, { "id": "b" }, { "id": "c" }], "edges": [] });
 		let messages = [call("quiz", "a"), call("quiz", "a"), call("explain", "b"), call("quiz", "zzz"), call("read", "c"), call("problem", "a")];
-		let s = derive_plan_statuses_lh(&tree, &messages, &HashMap::new());
+		let s = statuses_of(&tree, &messages);
 		assert_eq!(s.current.as_deref(), Some("a"));
 		assert_eq!(derived_node_status(&s, "a"), "current");
 		assert_eq!(derived_node_status(&s, "b"), "visited");
 		assert_eq!(derived_node_status(&s, "c"), "upcoming");
-		assert!(derive_plan_statuses_lh(&tree, &[], &HashMap::new()).current.is_none());
+		assert!(statuses_of(&tree, &[]).current.is_none());
 	}
 
 	fn plan_call(id: &str) -> Json {
@@ -363,7 +335,7 @@ mod tests {
 			assert_eq!(plan_running_at(&second_without_end_marker, idx), want, "second_without_end_marker at {idx}");
 		}
 		assert!(plan_running_now(&second_without_end_marker));
-		let statuses_p2 = derive_plan_statuses_lh(&one_node, second_without_end_marker["messages"].items(), &HashMap::new());
+		let statuses_p2 = statuses_of(&one_node, second_without_end_marker["messages"].items());
 		assert_eq!((statuses_p2.current.as_deref(), statuses_p2.visited.is_empty()), (None, true), "Plan 2 does not inherit Plan 1 tags");
 
 		let reused_two = json!({ "nodes": [{ "id": "a", "title": "Sets" }, { "id": "b", "title": "Maps" }], "edges": [] });
@@ -387,7 +359,7 @@ mod tests {
 			assert_eq!(plan_running_at(&second_plan, idx), want, "second_plan at {idx}");
 		}
 		assert!(plan_running_now(&second_plan), "Plan 2 still has node a left even though Plan 1 finished a");
-		let statuses = derive_plan_statuses_lh(&reused_two, second_plan["messages"].items(), &HashMap::new());
+		let statuses = statuses_of(&reused_two, second_plan["messages"].items());
 		assert_eq!((statuses.current.as_deref(), derived_node_status(&statuses, "a")), (Some("b"), "upcoming"));
 	}
 
@@ -425,7 +397,7 @@ mod tests {
 		];
 		let mid_record = json!({ "kind": "study", "tree": tree2.clone(), "messages": msgs.clone() });
 		assert!(plan_running_now(&mid_record));
-		let statuses = derive_plan_statuses_lh(&tree2, &msgs, &HashMap::new());
+		let statuses = statuses_of(&tree2, &msgs);
 		assert_eq!(derived_node_status(&statuses, "n1"), "visited", "mid-plan rewrite keeps n1 visited");
 		assert_eq!(derived_node_status(&statuses, "n2"), "current", "mid-plan rewrite keeps n2 current");
 		assert_eq!(crate::session::plan_step_bar::skipped_node(&tree2, &msgs, "n2b"), None, "PlanOrder allows n2b after n1 and n2");
@@ -455,7 +427,7 @@ mod tests {
 			plan_call("p2"),
 			plan_result("p2", true, Some(tree_three.clone())),
 		];
-		let rewrite_statuses = derive_plan_statuses_lh(&tree_three, &rewrite_msgs, &HashMap::new());
+		let rewrite_statuses = statuses_of(&tree_three, &rewrite_msgs);
 		assert_eq!(derived_node_status(&rewrite_statuses, "n1"), "current");
 		assert_eq!(crate::session::plan_step_bar::skipped_node(&tree_three, &rewrite_msgs, "n2"), None);
 
@@ -472,19 +444,8 @@ mod tests {
 		let restart_record = json!({ "kind": "study", "tree": tree_two.clone(), "messages": restart_msgs.clone() });
 		assert!(plan_running_now(&restart_record));
 		assert_eq!(crate::study::topic_end::lesson_stop(&restart_msgs, Some(&tree_two), None), None);
-		let restart_statuses = derive_plan_statuses_lh(&tree_two, &restart_msgs, &HashMap::new());
+		let restart_statuses = statuses_of(&tree_two, &restart_msgs);
 		assert_eq!(derived_node_status(&restart_statuses, "n1"), "upcoming");
-	}
-
-	#[test]
-	fn a_shown_opener_tags_its_question_node() {
-		let tree = json!({ "nodes": [{ "id": "a" }, { "id": "b" }], "edges": [] });
-		let done = json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "t1", "name": "topic_done", "arguments": { "nodeId": "a" } }] });
-		let messages = [call("quiz", "a"), done];
-		assert_eq!(derive_plan_statuses_lh(&tree, &messages, &HashMap::new()).current.as_deref(), Some("a"));
-		let shown = HashMap::from([("t1".to_owned(), "b".to_owned())]);
-		let s = derive_plan_statuses_lh(&tree, &messages, &shown);
-		assert_eq!((s.current.as_deref(), derived_node_status(&s, "a")), (Some("b"), "visited"));
 	}
 
 	#[test]

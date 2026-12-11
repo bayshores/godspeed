@@ -14,7 +14,7 @@ use super::native_messages::{
 };
 use super::app_notes::opener_answer_text;
 use super::lesson_markers::new_opener_answer_marker;
-use super::pending::answer_takes_files;
+use super::pending::{answer_takes_files, tool_question_kind};
 use crate::contracts::chat::ChatKind;
 use crate::contracts::ideas::{IdeaOn, IdeaPick};
 use crate::spaces::problem_list::lesson_list_owner;
@@ -176,9 +176,9 @@ pub fn input_appends(record: &Json, input: &ChatInput, attachments: &[Json]) -> 
 	}
 }
 
-/// The dismissed answer payload shared by skipping a waiting question and typing past an
-/// ignorable check.
-pub(crate) fn dismissed_answer_payload(kind_name: &str, question: &str) -> Json {
+/// The dismissed answer payload shared by skipping a waiting question, ending a plan, and typing
+/// past an ignorable check.
+pub fn dismissed_answer_payload(kind_name: &str, question: &str) -> Json {
 	json!({
 		"kind": kind_name,
 		"questionText": question,
@@ -190,8 +190,7 @@ pub(crate) fn dismissed_answer_payload(kind_name: &str, question: &str) -> Json 
 
 /// The result that sets aside a waiting question the learner went past.
 fn dismissed(pending: &DanglingQuestion) -> Json {
-	let kind = if pending.tool == "ask_user_question" { "ask" } else { "quiz" };
-	let answer = dismissed_answer_payload(kind, pending.input["question"].str_or_empty());
+	let answer = dismissed_answer_payload(tool_question_kind(&pending.tool), pending.input["question"].str_or_empty());
 	new_answer_result(&pending.tool_call_id, &pending.tool, &answer, Some(&pending.input), &[])
 }
 

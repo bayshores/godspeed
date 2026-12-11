@@ -12,14 +12,12 @@
 //!
 //! `active_compaction_of` and `kept_index_for` live in `messages::compaction_marks`.
 
-use std::collections::HashMap;
-
 use gs_base::{clock, text};
 use gs_json::{Json, Obj, stringify};
 
 use gs_json::js_text::{field_text, js_string, or_empty};
 use crate::messages::role::{Role, is_custom};
-use super::plan::{PlanStatuses, derive_plan_statuses_lh, derived_node_status};
+use super::plan::{LessonPlanState, PlanStatuses, derived_node_status};
 use crate::contracts::chat::COMPACTED_HISTORY_HEADER;
 use crate::messages::attachments::content_text;
 use crate::messages::compaction_marks::{active_compaction_of, kept_index_for};
@@ -377,7 +375,7 @@ pub fn plan_tree_to_text(tree: Option<&Json>, messages: &[Json]) -> Option<Strin
 	if nodes.is_empty() {
 		return None;
 	}
-	let statuses: PlanStatuses = derive_plan_statuses_lh(tree, messages, &HashMap::new());
+	let statuses: PlanStatuses = LessonPlanState::derive_parts(messages, Some(tree)).statuses;
 	let mut lines: Vec<String> = Vec::new();
 	for node in nodes {
 		let id = node["id"].str_or_empty();
