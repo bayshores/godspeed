@@ -366,6 +366,57 @@ mod tests {
 		json!({ "kind": "study", "messages": messages, "tree": { "nodes": [{ "id": "reg", "title": "Regularization" }, { "id": "cv", "title": "Cross-validation" }], "edges": [] } })
 	}
 
+	/// The learner is never locked in: under a question they must answer first, no input is refused
+	/// for it. Each one answers it, skips it, goes beside it, or leaves it waiting. The match names
+	/// every input, so a new one must say which.
+	#[test]
+	fn no_input_is_refused_because_a_question_waits() {
+		#[derive(Debug, PartialEq)]
+		enum Under {
+			Answers,
+			Skips,
+			Beside,
+			LeavesIt,
+		}
+		let quiz = json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "q1", "name": "quiz", "arguments": { "question": "?" } }] });
+		// A homework lesson with a problem list and a shown opener, so each input's own needs are met.
+		let (messages, tree) = ([kept(), vec![quiz]].concat(), study(vec![])["tree"].clone());
+		let record = json!({ "kind": "homework", "deadlineId": "ddl_1", "messages": messages, "tree": tree });
+		assert!(must_answer_first(&record));
+		let on = IdeaOn::Chat("Sets".into());
+		let text = |about| ChatInput::Text { text: "Why?".into(), attachments: None, about };
+		let inputs = [
+			text(None),
+			text(Some(About::Opener("t1".into()))),
+			text(Some(About::Review { of: json!({ "chatId": "c", "toolCallId": "t" }), picked: vec![] })),
+			ChatInput::Answer { tool_call_id: "q1".into(), answer: json!({ "kind": "quiz", "correct": true }), attachments: None },
+			ChatInput::Continue,
+			ChatInput::Side { text: "Why?".into(), attachments: None },
+			ChatInput::Next,
+			ChatInput::Open { number: "2".into() },
+			ChatInput::OpenerAnswer { topic_done_call_id: "t1".into(), answer: None },
+			ChatInput::Idea { pick: IdeaPick::QuizMe, on: on.clone() },
+			ChatInput::Idea { pick: IdeaPick::TeachMe, on },
+		];
+		for input in inputs {
+			let expected = match &input {
+				ChatInput::Answer { .. } => Under::Answers,
+				ChatInput::Open { .. } => Under::Skips,
+				ChatInput::Idea { pick, .. } if pick.asks_question() => Under::Skips,
+				ChatInput::Idea { .. } | ChatInput::Text { .. } | ChatInput::Side { .. } => Under::Beside,
+				ChatInput::Continue | ChatInput::Next | ChatInput::OpenerAnswer { .. } => Under::LeavesIt,
+			};
+			let appends = input_appends(&record, &input, &[]).unwrap_or_else(|err| panic!("{input:?} was refused while a question waits: {err}"));
+			let got = match appends.iter().find(|m| m["toolCallId"].as_str() == Some("q1")) {
+				Some(result) if result["details"]["dismissed"].truthy() => Under::Skips,
+				Some(_) => Under::Answers,
+				None if appends.iter().any(|m| m["side"].truthy()) => Under::Beside,
+				None => Under::LeavesIt,
+			};
+			assert_eq!(got, expected, "{input:?}");
+		}
+	}
+
 	#[test]
 	fn an_opener_answer_writes_its_marker_stamped_with_the_server_clock() {
 		let answer = json!({ "kind": "quiz", "dontKnow": false, "answers": [{ "index": 2, "label": "Barely", "value": "Barely" }], "confidence": 80, "answeredAt": "2020-01-01T00:00:00.000Z" });

@@ -120,8 +120,8 @@ pub(crate) const DONE_FOR_TODAY: &str = "Done for today";
 /// The go-ahead key's words in Your turn, or None. Once the
 /// teacher has spoken, a lesson with a problem list starts its first problem not done, a running
 /// plan continues, and practice asks for the next problem once one was posed. A plain chat has no
-/// Continue key. An open problem has none: the server refuses to move on until it is answered or
-/// discarded.
+/// Continue key. An open problem has none: the learner moves on by asking for another problem,
+/// discarding it, or picking one from the problem list.
 pub(crate) fn go_ahead(
 	kind: ChatKind,
 	plan_running: bool,
