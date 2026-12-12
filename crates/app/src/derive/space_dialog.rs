@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::SharedString;
-use gs_core::contracts::space::{SIGNATURE_MAX, clean_signature, is_space_icon};
+use gs_core::contracts::space::{Replies, SIGNATURE_MAX, clean_signature, is_space_icon};
 use gs_core::records::teaching_areas::{RULE_MAX_CHARS, RULES_MAX, clean_line};
 use gs_core::spaces::work_weight::WeightTier;
 use gs_json::{Json, Obj, json};
@@ -93,6 +93,7 @@ pub(crate) struct SpaceFields {
 	pub(crate) signature: Option<SpaceSignatureDraft>,
 	pub(crate) icon: Option<String>,
 	pub(crate) rules: Vec<String>,
+	pub(crate) replies: Replies,
 }
 
 impl SpaceFields {
@@ -110,7 +111,7 @@ impl SpaceFields {
 		});
 		let icon = is_space_icon(&record["icon"]).then(|| record["icon"].str_or_empty().to_owned());
 		let rules = record["rules"].items().iter().filter_map(|r| r.as_str().map(str::to_owned)).collect();
-		Self { name, description, signature, icon, rules }
+		Self { name, description, signature, icon, rules, replies: Replies::of(record) }
 	}
 }
 
@@ -161,6 +162,9 @@ pub(crate) fn changed_fields(seed: &SpaceFields, now: &SpaceFields) -> Obj {
 	}
 	if now.rules != seed.rules {
 		patch.insert("rules", now.rules.clone());
+	}
+	if now.replies != seed.replies {
+		patch.insert("replies", now.replies.as_str());
 	}
 	patch
 }
@@ -301,6 +305,7 @@ mod tests {
 			signature: Some(SpaceSignatureDraft { kind: SignatureKind::Math, value: "P(A|B)".to_owned() }),
 			icon: Some("sigma".to_owned()),
 			rules: vec!["Show steps".to_owned()],
+			replies: Replies::Short,
 		}
 	}
 
@@ -331,6 +336,11 @@ mod tests {
 		assert_eq!(patch.get("name").and_then(Json::as_str), Some("Probability II"));
 		assert_eq!(patch.get("signature"), Some(&Json::Null));
 		assert!(has_unsaved_edit(&seed, &edited));
+
+		let longer = SpaceFields { replies: Replies::Longer, ..seed.clone() };
+		assert_eq!(gs_json::stringify(&Json::Obj(changed_fields(&seed, &longer))), r#"{"replies":"longer"}"#, "a reply length change sends only that field");
+		assert_eq!(SpaceFields::from_record(&json!({ "name": "Spanish", "replies": "longer" })).replies, Replies::Longer);
+		assert_eq!(SpaceFields::from_record(&json!({ "name": "Spanish" })).replies, Replies::Short, "a space without the field reads as Short");
 	}
 
 	#[test]

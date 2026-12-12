@@ -227,7 +227,7 @@ async fn propose_plan(call: &ToolCall<'_>, args: &Json) -> Json {
 #[cfg(test)]
 mod tests {
 	use gs_core::contracts::ideas::{IdeaOn, IdeaPick};
-	use gs_core::contracts::space::{MAX_PATH_TOPICS, NOTE_MAX, PATH_GOAL_MAX};
+	use gs_core::contracts::space::{MAX_PATH_TOPICS, NOTE_MAX, PATH_GOAL_MAX, Replies};
 	use gs_core::messages::input_events::{ChatInput, TurnInput};
 	use gs_core::records::agent_notes::NOTE_MAX_CHARS;
 	use gs_core::session::teacher_steps::{StepNames, round_call};
@@ -309,6 +309,8 @@ mod tests {
 			assert_eq!(covers["description"].as_str(), Some(SPACE_ARG_TEXT.path_covers), "{tool}");
 			assert_eq!(covers["maxLength"].as_f64(), Some(PATH_COVERS_MAX as f64), "{tool}");
 		}
+		let replies: Vec<&str> = input_schema("update_space").unwrap()["properties"]["replies"]["enum"].items().iter().filter_map(Json::as_str).collect();
+		assert_eq!(replies, Replies::ALL.map(Replies::as_str), "update_space takes every reply length by its saved name");
 		assert_eq!(input_schema("remember").unwrap()["properties"]["text"]["maxLength"].as_f64(), Some(NOTE_MAX_CHARS as f64));
 		assert_eq!(input_schema("set_space_note").unwrap()["properties"]["text"]["maxLength"].as_f64(), Some(NOTE_MAX as f64));
 		for tool in ["add_space_deadline", "update_space_deadline"] {

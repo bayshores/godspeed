@@ -12,7 +12,7 @@ use super::problem_list::move_lists_to_files;
 use super::space_path::read_path;
 use super::space_deadlines::{id_list, squash, with_files};
 use super::space_work::is_waiting_file;
-use crate::contracts::space::{CURRENT_SPACE_VERSION, clean_signature, clean_space_tint, compare_deadlines, due_at, is_deadline_kind, is_space_color, is_space_icon};
+use crate::contracts::space::{CURRENT_SPACE_VERSION, Replies, clean_signature, clean_space_tint, compare_deadlines, due_at, is_deadline_kind, is_space_color, is_space_icon};
 use crate::study::homework::has_problems;
 use gs_base::text::cmp16;
 use gs_base::time;
@@ -292,6 +292,9 @@ pub fn read_space_record(parsed: &Json, now: i64, fresh_color: impl FnOnce() -> 
 	if !rules.is_empty() {
 		out.insert("rules", rules);
 	}
+	if Replies::of(parsed) == Replies::Longer {
+		out.insert("replies", Replies::Longer.as_str());
+	}
 	if let Some(work) = read_work(&parsed["lastWork"]) {
 		out.insert("lastWork", work);
 	}
@@ -391,6 +394,15 @@ mod tests {
 
 	fn file(id: &str, origin: &str, added: &str) -> Json {
 		json!({ "id": id, "origin": origin, "name": format!("{id}.pdf"), "path": id, "kind": "study", "contentFp": "x", "status": "ready", "addedAt": added })
+	}
+
+	#[test]
+	fn a_record_keeps_longer_replies_and_drops_anything_else() {
+		let read = |replies: Json| read_space_record(&json!({ "id": "spc_a", "name": "n", "createdAt": "c", "updatedAt": "u", "version": 13, "files": [], "replies": replies }), 0, || 1).unwrap();
+		assert_eq!(read(json!("longer"))["replies"].as_str(), Some("longer"));
+		for other in [json!("short"), json!("huge"), json!(null)] {
+			assert!(read(other.clone()).get("replies").is_none(), "{other:?}");
+		}
 	}
 
 	#[test]

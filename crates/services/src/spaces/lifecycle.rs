@@ -28,7 +28,7 @@ const IMPORT_WIND_DOWN_MS: i64 = 10_000;
 
 /// `patch` may hold `name`, `description`, `closed`, `signature` (null clears it), `icon`,
 /// `color`, `tint` (a free color, `{ hue, chroma, lightness }` in Oklch; null takes it away, and
-/// a `color` alone does too) and `rules`.
+/// a `color` alone does too), `rules` and `replies` (`Replies`).
 pub fn update_space(app: &App, id: &str, patch: &Json) -> SpaceOutcome<Json> {
 	if app.stores.spaces.get_space(id).is_none() {
 		return no_space();

@@ -22,6 +22,7 @@ use gs_agent::tools::side::LessonSide;
 use gs_agent::tools::space_actions::{LessonDeadlines, SpaceActions};
 use gs_base::{text, time};
 use gs_core::contracts::chat::ChatKind;
+use gs_core::contracts::space::Replies;
 use gs_core::spaces::space_tools::ToolOutcome;
 use gs_core::records::settings_resolution::graph_tools_enabled;
 use gs_core::records::teaching_areas::{every_turn_rules, learner_rules_section};
@@ -65,17 +66,13 @@ pub(super) struct LessonTurn {
 	pub learner_asks: bool,
 }
 
-/// The lesson's space name and rules, for the learner's-rules section.
-fn lesson_space_rules(app: &App, space_id: Option<&str>) -> Option<(String, Vec<String>)> {
-	let cls = app.stores.spaces.get_space(space_id?)?;
-	let rules = cls["rules"].items().iter().filter_map(|r| r.as_str().map(str::to_owned)).collect();
-	Some((cls["name"].str_or_empty().to_owned(), rules))
-}
-
 /// The learner's rules and his lesson's space rules, as both rule texts take them.
-fn with_lesson_rules<T>(app: &App, effective: &Json, space_id: Option<&str>, text: impl FnOnce(&Json, Option<(&str, &[String])>) -> T) -> T {
-	let space_rules = lesson_space_rules(app, space_id);
-	text(&effective["agent"]["rules"], space_rules.as_ref().map(|(name, rules)| (name.as_str(), rules.as_slice())))
+fn with_lesson_rules<T>(effective: &Json, space: Option<&Json>, text: impl FnOnce(&Json, Option<(&str, &[String])>) -> T) -> T {
+	let space_rules = space.map(|cls| {
+		let rules: Vec<String> = cls["rules"].items().iter().filter_map(|r| r.as_str().map(str::to_owned)).collect();
+		(cls["name"].str_or_empty(), rules)
+	});
+	text(&effective["agent"]["rules"], space_rules.as_ref().map(|(name, rules)| (*name, rules.as_slice())))
 }
 
 /// Whether the turn's teacher has the figure tool.
@@ -99,9 +96,12 @@ pub fn ideas_picks(app: &Arc<App>, record: &Json) -> Result<Vec<IdeaPick>, Strin
 }
 
 /// The rules block a lesson's later turns end with (`every_turn_rules`). It names the figure
-/// tool only with `figures`, which is whether the turn's teacher has it (`draws_figures`).
+/// tool only with `figures`, which is whether the turn's teacher has it (`draws_figures`), and
+/// sizes replies by the lesson's space.
 pub fn every_turn_rules_for(app: &App, lesson: &Json, effective: &Json, figures: bool) -> String {
-	with_lesson_rules(app, effective, lesson["spaceId"].as_str(), |rules, space| every_turn_rules(rules, space, figures))
+	let space = lesson["spaceId"].as_str().and_then(|id| app.stores.spaces.get_space(id));
+	let replies = space.as_ref().map_or_else(Replies::default, Replies::of);
+	with_lesson_rules(effective, space.as_ref(), |rules, space_rules| every_turn_rules(rules, space_rules, figures, replies))
 }
 
 /// search_graph over the lesson's own graph only, a few facts and chains at a time.
@@ -179,7 +179,7 @@ pub(super) fn lesson_setup(app: &Arc<App>, record: &Json, effective: &Json, turn
 	let opts = AgentBuildOptions {
 		tool_toggles: toggles,
 		folder_chat_note: folder.map(|folder| folder_chat_note(&folder.path.to_string_lossy(), &agent_folder(app), folder.free_writes)),
-		learner_rules: Some(with_lesson_rules(app, effective, lesson_scope, learner_rules_section)),
+		learner_rules: Some(with_lesson_rules(effective, lesson_scope.and_then(|id| app.stores.spaces.get_space(id)).as_ref(), learner_rules_section)),
 		side_turn,
 		..AgentBuildOptions::new(&app.stores.prompt_overrides)
 	};
@@ -284,6 +284,23 @@ mod tests {
 		for name in &names {
 			assert!(lesson_call(name, &json!({}), Some(&space_id), &AppStepNames(&app)).is_some(), "{name}");
 		}
+	}
+
+	#[test]
+	fn a_space_with_longer_replies_drops_the_four_line_shape_from_its_lessons() {
+		let root = scratch_dir("lesson-replies");
+		let app = test_app(&root);
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "Constitutional law" })).unwrap()["id"].as_str().unwrap().to_owned();
+		app.stores.spaces.update_space(&space_id, &json!({ "rules": ["Cite the case."] })).unwrap();
+		let effective = app.stores.settings.effective_settings().unwrap();
+		let lesson = json!({ "id": "chat_a", "kind": "study", "spaceId": space_id, "messages": [] });
+		let short = every_turn_rules_for(&app, &lesson, &effective, false);
+		assert!(short.contains("at most four short lines") && short.contains("- Cite the case."), "{short}");
+		app.stores.spaces.update_space(&space_id, &json!({ "replies": "longer" })).unwrap();
+		let longer = every_turn_rules_for(&app, &lesson, &effective, false);
+		assert!(!longer.contains("four short lines") && longer.contains("- Cite the case.") && longer.contains("Never narrate setup"), "{longer}");
+		let loose = every_turn_rules_for(&app, &json!({ "id": "chat_b", "kind": "study", "messages": [] }), &effective, false);
+		assert!(loose.contains("at most four short lines"), "a chat in no space keeps Short");
 	}
 
 	fn tool_names(app: &Arc<App>, kind: &str) -> Vec<String> {

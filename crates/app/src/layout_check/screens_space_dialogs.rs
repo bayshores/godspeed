@@ -13,6 +13,7 @@ use gs_base::clock;
 use gs_base::config::Paths;
 use gs_base::fsx::write_atomic;
 use gs_base::ids;
+use gs_core::contracts::space::Replies;
 use gs_core::spaces::work_weight::WeightTier;
 use gs_json::json;
 use gs_services::spaces::update_space;
@@ -118,6 +119,7 @@ fn check_add_and_edit_space_dialogs() {
 		icon: Some("sigma".to_owned()),
 		// A rule as long as a learner really writes, so its "Saved by" and × are tried beside wrapped words.
 		rules: vec![LONG_RULE.to_owned(), "Keep hints concise".to_owned()],
+		replies: Replies::Longer,
 	};
 	let mut saved = HashMap::new();
 	saved.insert(LONG_RULE.to_owned(), "2026-11-25T10:00:00Z".to_owned());
@@ -130,6 +132,13 @@ fn check_add_and_edit_space_dialogs() {
 
 	// Edit space saves with its main key, so its head has no × and Cancel sits left of Save.
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("space-dialog", "close")).is_none()).unwrap(), "Edit space has Cancel, so it shows no ×");
+	// Replies is a segmented pick beside the other settings, seeded from the record; picking Short is an unsaved change.
+	assert_eq!(cx.update(|cx| dialog.read(cx).replies), Replies::Longer);
+	click_and_settle(&mut cx, window, ctl("space-dialog", "replies-short"));
+	assert!(cx.update(|cx| dialog.read(cx).has_unsaved(cx)), "picking Short should be an unsaved change");
+	click_and_settle(&mut cx, window, ctl("space-dialog", "replies-longer"));
+	assert!(!cx.update(|cx| dialog.read(cx).has_unsaved(cx)), "picking Longer again leaves nothing to save");
+
 	// Dirtying a field and pressing Cancel asks "Discard your changes?" before closing (Esc is the motion test's).
 	click_and_settle(&mut cx, window, ctl("space-dialog", "icon-cpu"));
 	click_and_settle(&mut cx, window, ctl("space-dialog", "cancel"));

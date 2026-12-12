@@ -1,6 +1,6 @@
 //! The tools that read, make, edit and link a space.
 
-use gs_core::contracts::space::clean_signature;
+use gs_core::contracts::space::{Replies, clean_signature};
 use gs_core::spaces::space_path::{CleanPath, clean_path};
 use gs_core::spaces::space_tools::ToolOutcome;
 use gs_json::{Json, Obj, json};
@@ -145,7 +145,7 @@ impl SpaceActions {
 			Err(problem) => return ToolOutcome::Err(problem),
 		};
 		let mut patch = Obj::new();
-		for key in ["name", "description", "closed"] {
+		for key in ["name", "description", "closed", "replies"] {
 			if given(args, key) {
 				patch.insert(key, args[key].clone());
 			}
@@ -174,6 +174,9 @@ impl SpaceActions {
 			if was_given && let Some(value) = space.get(key) {
 				changed.insert(key, value.clone());
 			}
+		}
+		if given(args, "replies") {
+			changed.insert("replies", Replies::of(&space).as_str());
 		}
 		if let Some(path) = &path {
 			changed.insert("path", path_answer(path));
@@ -221,6 +224,21 @@ mod tests {
 			let action = recent_agent_actions(&app).into_iter().find(|a| a["label"].as_str() == Some(&format!("Creating {name}"))).unwrap();
 			assert_eq!((action["open"].as_bool(), action["background"].as_bool()), (open, background), "{name}");
 		}
+	}
+
+	#[test]
+	fn the_teacher_sets_a_space_s_replies_and_only_that_field_changes() {
+		let root = scratch_dir("space-actions-replies");
+		let app = test_app(&root);
+		let made = app.stores.spaces.create_space(&json!({ "name": "Spanish", "description": "B1, reading novels" })).unwrap();
+		let id = made["id"].as_str().unwrap();
+		let (answer, _) = value(actions(&app).update_space(&json!({ "space_id": id, "replies": "longer" })));
+		assert_eq!(gs_json::stringify(&answer["changed"]), r#"{"replies":"longer"}"#);
+		let saved = app.stores.spaces.get_space(id).unwrap();
+		assert_eq!((saved["replies"].as_str(), saved["description"].as_str()), (Some("longer"), Some("B1, reading novels")));
+		let (answer, _) = value(actions(&app).update_space(&json!({ "space_id": id, "replies": "short" })));
+		assert_eq!(answer["changed"]["replies"].as_str(), Some("short"));
+		assert!(app.stores.spaces.get_space(id).unwrap().get("replies").is_none());
 	}
 
 	#[tokio::test]

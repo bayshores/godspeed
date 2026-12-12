@@ -7,6 +7,7 @@ use std::sync::Arc;
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window};
+use gs_core::contracts::space::Replies;
 use gs_json::{Json, Obj};
 
 use crate::later::update_later;
@@ -46,6 +47,7 @@ pub(crate) struct SpaceDialogState {
 	pub(crate) rules: Vec<String>,
 	pub(crate) rule_input: Entity<InputState>,
 	pub(crate) saved_rules: HashMap<String, String>,
+	pub(crate) replies: Replies,
 	pub(crate) saving: bool,
 	pub(crate) error: Option<SharedString>,
 	pub(crate) asking: Option<SpaceDialogAsk>,
@@ -65,11 +67,11 @@ impl SpaceDialogState {
 		window: &mut Window,
 		cx: &mut Context<Self>,
 	) -> Self {
-		let name_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example MATH 20C, Calculus III"));
+		let name_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example Spanish, Calculus or Guitar"));
 		let desc_input = cx.new(|cx| {
 			TextareaState::new(window, cx)
 				.auto_grow(3, 6)
-				.placeholder("Your level, the book or source you follow, what you are working toward (a course's exams, a job interview). The teacher reads this.")
+				.placeholder("Your level, the book or source you follow, what you are working toward (an exam, a trip, a job interview). The teacher reads this.")
 		});
 		let sig_input = cx.new(|cx| InputState::new(window, cx).placeholder(SignatureKind::Math.placeholder()));
 		let rule_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add a rule"));
@@ -117,6 +119,7 @@ impl SpaceDialogState {
 			rules: Vec::new(),
 			rule_input,
 			saved_rules: HashMap::new(),
+			replies: Replies::Short,
 			saving: false,
 			error: None,
 			asking: None,
@@ -144,6 +147,7 @@ impl SpaceDialogState {
 					signature: None,
 					icon: None,
 					rules: Vec::new(),
+					replies: Replies::Short,
 				};
 				self.apply_seed(fields, HashMap::new(), window, cx);
 				return;
@@ -205,6 +209,7 @@ impl SpaceDialogState {
 		}
 		self.icon = fields.icon.clone().map(SharedString::from);
 		self.rules = fields.rules.clone();
+		self.replies = fields.replies;
 		self.seeded = Some(fields);
 		cx.notify();
 	}
@@ -214,7 +219,7 @@ impl SpaceDialogState {
 		let description = self.desc_input.read(cx).value().to_string();
 		let sig_val = self.sig_input.read(cx).value().to_string();
 		let signature = (!sig_val.trim().is_empty()).then_some(SpaceSignatureDraft { kind: self.sig_kind, value: sig_val });
-		SpaceFields { name, description, signature, icon: self.icon.as_ref().map(ToString::to_string), rules: self.rules.clone() }
+		SpaceFields { name, description, signature, icon: self.icon.as_ref().map(ToString::to_string), rules: self.rules.clone(), replies: self.replies }
 	}
 
 	pub(crate) fn has_unsaved(&self, cx: &App) -> bool {
@@ -254,6 +259,14 @@ impl SpaceDialogState {
 		self.sig_kind = kind;
 		self.sig_input.update(cx, |input, cx| input.set_placeholder(kind.placeholder(), window, cx));
 		self.error = None;
+		cx.notify();
+	}
+
+	pub(crate) fn set_replies(&mut self, replies: Replies, cx: &mut Context<Self>) {
+		if self.saving {
+			return;
+		}
+		self.replies = replies;
 		cx.notify();
 	}
 

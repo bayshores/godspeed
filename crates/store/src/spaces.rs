@@ -327,9 +327,10 @@ impl SpaceStore {
 		self.list_space_records().iter().map(|r| summarize(r, now)).collect()
 	}
 
-	/// Merges a patch (`name`, `description`, `closed`, `rules`, `linkedFolder`, `signature`,
-	/// `icon`, `color`, `tint`, `note`, a cleaned `path`; `null` unlinks the folder, clears the
-	/// signature and takes the free color away) and bumps `updatedAt`. Err for a bad `tint`.
+	/// Merges a patch (`name`, `description`, `closed`, `rules`, `replies`, `linkedFolder`,
+	/// `signature`, `icon`, `color`, `tint`, `note`, a cleaned `path`; `null` unlinks the folder,
+	/// clears the signature and takes the free color away) and bumps `updatedAt`. Err for a bad
+	/// `tint` or `replies`.
 	pub fn update_space(&self, id: &str, patch: &Json) -> Result<Json, String> {
 		self.mutate_space(id, true, |record| {
 			apply_space_patch(record, patch, &time::iso_now())?;

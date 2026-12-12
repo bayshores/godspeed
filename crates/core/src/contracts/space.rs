@@ -106,6 +106,35 @@ pub fn clean_signature(raw: &Json) -> Option<Json> {
 	(!value.is_empty() && text::len16(value) <= SIGNATURE_MAX).then(|| json!({ "kind": kind, "value": value }))
 }
 
+/// How long the teacher's replies are in a space. Longer leaves out every turn's four-line shape
+/// and the wall note on long replies. Saved as `replies` only when Longer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Replies {
+	#[default]
+	Short,
+	Longer,
+}
+
+impl Replies {
+	pub const ALL: [Replies; 2] = [Replies::Short, Replies::Longer];
+
+	pub fn as_str(self) -> &'static str {
+		match self {
+			Replies::Short => "short",
+			Replies::Longer => "longer",
+		}
+	}
+
+	pub(crate) fn parse(raw: &Json) -> Option<Replies> {
+		Replies::ALL.into_iter().find(|replies| raw.as_str() == Some(replies.as_str()))
+	}
+
+	/// A space record's reply length: Short when it has none.
+	pub fn of(space: &Json) -> Replies {
+		Replies::parse(&space["replies"]).unwrap_or_default()
+	}
+}
+
 /// The error a deadline edit is refused with: `code` is what the routes answer.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpaceDeadlineError {
@@ -288,6 +317,14 @@ mod tests {
 		let a = json!({ "date": "2026-11-09", "name": "B" });
 		let b = json!({ "date": "2026-11-09", "time": "10:00", "name": "A" });
 		assert_eq!(compare_deadlines(&a, &b), Ordering::Greater);
+	}
+
+	#[test]
+	fn a_space_without_replies_reads_as_short() {
+		assert_eq!(Replies::of(&json!({ "name": "Spanish" })), Replies::Short);
+		assert_eq!(Replies::of(&json!({ "replies": "longer" })), Replies::Longer);
+		assert_eq!(Replies::of(&json!({ "replies": "Longer" })), Replies::Short);
+		assert_eq!(Replies::of(&json!({ "replies": true })), Replies::Short);
 	}
 
 	#[test]

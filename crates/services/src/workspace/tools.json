@@ -472,6 +472,14 @@
 				"description": {
 					"type": "string"
 				},
+				"replies": {
+					"type": "string",
+					"enum": [
+						"short",
+						"longer"
+					],
+					"description": "How long your replies are in this space: short (the default) keeps one idea in at most four short lines; longer drops that limit."
+				},
 				"signature": {
 					"description": "Space's signature: ONE line summing up the subject, shown huge on the space's cover. kind \"math\" = LaTeX without $ (math, physics, chemistry, economics), \"code\" = a line of code (programming spaces), \"text\" = anything else (a line from a primary source, a sequence, a date). Max 60 characters. Pick something iconic; ask the learner when unsure.",
 					"type": "object",

@@ -1,9 +1,11 @@
 //! Study's reply nudges (`core::study::reply_nudges`). A reply's own words were already shown, so
 //! their nudges and the wall of prose become notes the teacher reads before its next reply. Each
-//! nudge is raised once a topic; the wall once a learner input, logged with what came next. What
-//! was raised lives in memory; after a restart a topic or input may get one more.
+//! nudge is raised once a topic; the wall once a learner input, logged with what came next, and
+//! never in a space whose replies are Longer. What was raised lives in memory; after a restart a
+//! topic or input may get one more.
 
 use gs_core::contracts::chat::ChatKind;
+use gs_core::contracts::space::Replies;
 use gs_core::messages::native_messages::active_problem_of;
 use gs_core::study::reply_nudges::{LAST_REPLY_LEAD, Nudge, OPEN_PROBLEM_NOTE, WALL_WORDS, prose_words, reply_nudges, short_reply_input, wall_note};
 use gs_core::study::topic_parts::{first_topic, reply_topic};
@@ -37,7 +39,10 @@ pub fn reply_notes(app: &App, chat_id: &str, reply: &Json, text: &str) -> Vec<St
 	let problem_open = active_problem_of(messages).is_some();
 	let note = |n: Nudge| if problem_open { format!("{} {OPEN_PROBLEM_NOTE}", n.note()) } else { n.note().to_owned() };
 	let mut lines: Vec<String> = nudges.into_iter().filter(|n| first_time(app, chat_id, topic.clone().unwrap_or_default(), *n)).map(note).collect();
-	lines.extend(wall_line(app, chat_id, messages, text));
+	let longer = lesson["spaceId"].as_str().and_then(|id| app.stores.spaces.get_space(id)).is_some_and(|space| Replies::of(&space) == Replies::Longer);
+	if !longer {
+		lines.extend(wall_line(app, chat_id, messages, text));
+	}
 	lines
 }
 

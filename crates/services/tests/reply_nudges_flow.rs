@@ -1,7 +1,7 @@
 //! Study's reply nudges against a stored lesson. A reply's words are shown as they come, so their
 //! nudges become notes for the next reply, each once a topic: a new topic gets its own. Only a
 //! Study lesson gets any. A wall of prose after his own message or a miss is noted once a learner
-//! input.
+//! input, unless the lesson's space asks for longer replies.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -119,6 +119,21 @@ fn a_wall_after_his_own_message_is_noted_once_that_input() {
 	assert_eq!(notes(&fx, &chat_id, &wall(200), &[]), [wall_note(200)], "his next message gets its own");
 	let both = format!("{}\n\n{QUESTIONS}", wall(200));
 	assert_eq!(notes(&fx, &chat_id, &both, &[]), [note(Nudge::QuestionList)], "the next reply for that input passes the wall; the question list still stands");
+}
+
+#[test]
+fn a_wall_in_a_space_with_longer_replies_is_not_noted() {
+	let fx = Fixture::new();
+	let space = fx.app.stores.spaces.create_space(&json!({ "name": "Constitutional law" })).unwrap();
+	let space_id = space["id"].as_str().unwrap();
+	let chat_id = fx.app.stores.chats.create_chat("Read the argument", Some("study"), Some(space_id), None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+	let typed = |id: &str| json!({ "id": id, "role": "user", "content": "Why?", "timestamp": 1 });
+	fx.record(&chat_id, &[typed("m0"), json!({ "id": "a0", "role": "assistant", "content": [{ "type": "text", "text": "Because." }] }), typed("m1")]);
+	assert_eq!(notes(&fx, &chat_id, &wall(200), &[]), [wall_note(200)], "Short replies, the default, note the wall");
+	fx.record(&chat_id, &[typed("m0"), json!({ "id": "a0", "role": "assistant", "content": [{ "type": "text", "text": "Because." }] }), typed("m1"), json!({ "id": "a1", "role": "assistant", "content": [{ "type": "text", "text": "So." }] }), typed("m2")]);
+	fx.app.stores.spaces.update_space(space_id, &json!({ "replies": "longer" })).unwrap();
+	assert!(notes(&fx, &chat_id, &wall(200), &[]).is_empty(), "Longer replies leave the wall out");
+	assert_eq!(notes(&fx, &chat_id, &format!("{}\n\n{QUESTIONS}", wall(200)), &[]), [note(Nudge::QuestionList)], "the question list still stands");
 }
 
 #[test]

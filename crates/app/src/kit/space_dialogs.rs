@@ -8,7 +8,7 @@ use gpui_kit::component::input::{InputState, Textarea};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Focusable as _, SharedString, TestSupportExt as _, Window, div, px};
-use gs_core::contracts::space::SPACE_ICONS;
+use gs_core::contracts::space::{Replies, SPACE_ICONS};
 use gs_core::records::teaching_areas::RULES_MAX;
 
 use super::chips::{item_chip, remove_key, saved_by};
@@ -88,6 +88,7 @@ fn dialog_form(dialog_entity: &Entity<SpaceDialogState>, mode: &SpaceDialogMode,
 	let sig_kind = state.sig_kind;
 	let sig_input = state.sig_input.clone();
 	let picked_icon = state.icon.clone();
+	let replies = state.replies;
 
 	let name_block = v_flex()
 		.w_full()
@@ -122,6 +123,7 @@ fn dialog_form(dialog_entity: &Entity<SpaceDialogState>, mode: &SpaceDialogMode,
 		stack = stack
 			.child(icon_field(dialog_entity, picked_icon.as_deref(), teacher, busy, cx))
 			.child(signature_field(dialog_entity, sig_kind, &sig_input, window, cx))
+			.child(replies_field(dialog_entity, replies, teacher, window, cx))
 			.child(rules_field(dialog_entity, teacher, window, cx));
 	}
 	stack.into_any_element()
@@ -193,6 +195,33 @@ fn signature_field(dialog_entity: &Entity<SpaceDialogState>, kind: SignatureKind
 		.child(Words::new("Signature", Role::Ui, bar.muted).named(PAGE, "sig-label"))
 		.child(h_flex().w_full().items_center().gap(px(8.)).child(selector).child(div().flex_1().min_w_0().child(input)))
 		.children(preview)
+		.into_any_element()
+}
+
+/// Short or Longer replies in this space, on the same segmented pick as the signature's kind.
+fn replies_field(dialog_entity: &Entity<SpaceDialogState>, picked: Replies, teacher: &SharedString, window: &mut Window, cx: &mut App) -> AnyElement {
+	let label = |replies: Replies| match replies {
+		Replies::Short => "Short",
+		Replies::Longer => "Longer",
+	};
+	let options: Vec<ChoiceOption> = Replies::ALL.iter().map(|r| ChoiceOption { id: SharedString::from(format!("replies-{}", r.as_str())), label: SharedString::from(label(*r)) }).collect();
+	let entity = dialog_entity.clone();
+	let selector = segmented(
+		"space-replies",
+		PAGE,
+		options,
+		Replies::ALL.iter().position(|r| *r == picked).unwrap_or_default(),
+		Rc::new(move |idx, _, cx| entity.update(cx, |s, cx| s.set_replies(Replies::ALL.get(idx).copied().unwrap_or_default(), cx))),
+		window,
+		cx,
+	);
+	let bar = cx.look().tokens.bar;
+	v_flex()
+		.w_full()
+		.gap(px(6.))
+		.child(Words::new("Replies", Role::Ui, bar.muted).named(PAGE, "replies-label"))
+		.child(h_flex().child(selector))
+		.child(Words::new(format!("Longer lets {teacher} explain more in one reply."), Role::Ui, bar.muted).named(PAGE, "replies-hint").wraps())
 		.into_any_element()
 }
 

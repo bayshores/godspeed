@@ -6,7 +6,7 @@ use super::problem_list::{ListOwner, hand_list_to_file, with_problem_list};
 use super::space_deadlines::{changed_deadline, checked_problems, file_ids_of, new_deadline};
 use super::space_record::clean_name;
 use super::space_work::{work_after_deadline, work_after_files};
-use crate::contracts::space::{SpaceDeadlineError, clean_space_tint, compare_deadlines, nearest_space_color};
+use crate::contracts::space::{Replies, SpaceDeadlineError, clean_space_tint, compare_deadlines, nearest_space_color};
 use crate::records::teaching_areas::sanitize_rules;
 
 /// Builds a new space record from `init` (`name`, optional `description`, `signature`, `icon`,
@@ -29,9 +29,9 @@ pub fn new_space_record(id: &str, init: &Json, color: i64, now: &str) -> Json {
 	Json::Obj(record)
 }
 
-/// Applies a space patch (`name`, `description`, `closed`, `rules`, `linkedFolder`, `signature`,
-/// `icon`, `color`, `tint`, `note`, `path`, reminder prefs) and bumps `updatedAt` when the patch
-/// changes any list-ordering field. Err for an invalid `tint`.
+/// Applies a space patch (`name`, `description`, `closed`, `rules`, `replies`, `linkedFolder`,
+/// `signature`, `icon`, `color`, `tint`, `note`, `path`, reminder prefs) and bumps `updatedAt` when
+/// the patch changes any list-ordering field. Err for an invalid `tint` or `replies`.
 pub fn apply_space_patch(record: &mut Json, patch: &Json, now: &str) -> Result<(), String> {
 	let obj = record.as_obj_mut().ok_or_else(|| "Space record must be a JSON object".to_owned())?;
 	if let Some(name) = patch["name"].as_str() {
@@ -49,6 +49,16 @@ pub fn apply_space_patch(record: &mut Json, patch: &Json, now: &str) -> Result<(
 			obj.remove("rules");
 		} else {
 			obj.insert("rules", rules);
+		}
+	}
+	if let Some(raw) = patch.get("replies") {
+		match Replies::parse(raw).ok_or("A space's replies are \"short\" or \"longer\"")? {
+			Replies::Short => {
+				obj.remove("replies");
+			}
+			Replies::Longer => {
+				obj.insert("replies", Replies::Longer.as_str());
+			}
 		}
 	}
 	for key in ["linkedFolder", "signature", "fileCheckSnoozedUntil"] {
@@ -256,6 +266,16 @@ mod tests {
 		assert_eq!(record["color"], json!(5));
 		assert!(record.get("tint").is_none());
 		assert!(apply_space_patch(&mut record, &json!({ "tint": { "hue": 10, "chroma": 0.9, "lightness": 0.5 } }), "t").is_err());
+	}
+
+	#[test]
+	fn replies_are_saved_only_when_longer() {
+		let mut record = new_space_record("spc_1", &json!({ "name": "Spanish" }), 1, "t0");
+		apply_space_patch(&mut record, &json!({ "replies": "longer" }), "t1").unwrap();
+		assert_eq!((record["replies"].as_str(), record["name"].as_str()), (Some("longer"), Some("Spanish")), "only the field changes");
+		apply_space_patch(&mut record, &json!({ "replies": "short" }), "t2").unwrap();
+		assert!(record.get("replies").is_none(), "Short is the default, so the field goes");
+		assert!(apply_space_patch(&mut record, &json!({ "replies": "long" }), "t3").is_err());
 	}
 
 	#[test]
