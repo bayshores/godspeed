@@ -1,28 +1,26 @@
 //! The `chat` command: the learner's terminal as a keyboard and a screen for the app already
-//! running. It starts the app when none runs, says which folder it is in, sends each typed line and
-//! each Ctrl-C, and prints what the app sends. It opens no data file and runs no service.
+//! running. It starts the app when none runs, says which folder it is in, and hands the chat to the
+//! terminal's loop (`live`), or to plain lines (`plain`) for a pipe or a terminal that cannot move
+//! its cursor. It opens no data file and runs no service.
 
-use std::io::Write as _;
+use std::ffi::OsStr;
+use std::io::IsTerminal as _;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::Duration;
 
 use gs_base::config::env_path;
-use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::net::UnixStream;
-use tokio::net::unix::OwnedWriteHalf;
-use tokio::signal::unix::{SignalKind, signal};
 
-use super::wire::{FromTerminal, printed};
+use super::wire::{FromTerminal, broken};
+use super::{live, plain};
 use crate::os::single_instance::{ChatStream, connect_chat};
 use crate::start;
 
 /// How long a started app gets to answer.
 const START_WAIT: Duration = Duration::from_secs(30);
 const START_POLL: Duration = Duration::from_millis(250);
-/// The shell's exit code for a command ended by Ctrl-C.
-const INTERRUPTED: u8 = 130;
 
 /// Runs the folder's chat in this terminal, or a `new` one, until the learner leaves or the app
 /// closes it.
@@ -47,13 +45,25 @@ pub(crate) fn run(new: bool) -> ExitCode {
 			return ExitCode::FAILURE;
 		}
 	};
-	let ended = runtime.block_on(talk(stream, FromTerminal::Hello { folder, new }));
-	// The read of the keyboard never returns, so its thread is not waited for.
+	let hello = FromTerminal::Hello { folder, new };
+	let ended = runtime.block_on(async {
+		stream.set_nonblocking(true).map_err(broken)?;
+		let stream = UnixStream::from_std(stream).map_err(broken)?;
+		let term = std::env::var_os("TERM");
+		if draws_itself(std::io::stdin().is_terminal(), rustix::stdio::stdout().is_terminal(), term.as_deref()) { live::talk(stream, hello).await } else { plain::talk(stream, hello).await }
+	});
+	// The plain read of the keyboard never returns, so its thread is not waited for.
 	runtime.shutdown_background();
 	ended.unwrap_or_else(|err| {
 		eprintln!("godspeed's chat ended: {err}");
 		ExitCode::FAILURE
 	})
+}
+
+/// The chat draws its own input only when the keyboard and the screen are a terminal that can move
+/// its cursor.
+fn draws_itself(keyboard: bool, screen: bool, term: Option<&OsStr>) -> bool {
+	keyboard && screen && term.is_none_or(|term| term != "dumb")
 }
 
 /// The folder the command was typed in. An AppImage starts its program inside its own mount and
@@ -83,7 +93,7 @@ fn connect(data: &Path, installed: bool) -> Option<ChatStream> {
 
 /// Starts the app without bringing it forward. On the Mac its bundle is opened hidden and in the
 /// background. Elsewhere the program starts in a process group of its own, so the terminal's
-/// Ctrl-C never reaches it.
+/// Ctrl+C never reaches it.
 fn start_app() -> bool {
 	let Ok(exe) = std::env::current_exe().and_then(|exe| gs_base::fsx::try_real_path(&exe)) else { return false };
 	let quiet = |command: &mut Command| {
@@ -105,57 +115,17 @@ fn start_app() -> bool {
 	app.spawn().is_ok()
 }
 
-async fn talk(stream: ChatStream, hello: FromTerminal) -> Result<ExitCode, String> {
-	stream.set_nonblocking(true).map_err(broken)?;
-	let (from_app, mut to_app) = UnixStream::from_std(stream).map_err(broken)?.into_split();
-	let mut from_app = BufReader::new(from_app).lines();
-	let mut keyboard = BufReader::new(tokio::io::stdin()).lines();
-	let mut interrupts = signal(SignalKind::interrupt()).map_err(broken)?;
-	send(&mut to_app, &hello).await?;
-	// A Ctrl-C the app has not answered yet: a second one leaves at once.
-	let mut unanswered = false;
-	// How many of the app's prints are on screen; each typed line says so.
-	let mut shown: u64 = 0;
-	loop {
-		tokio::select! {
-			// A typed line goes out before a print that came with it, so its count leaves out what
-			// was not on screen when Enter was pressed.
-			biased;
-			line = keyboard.next_line() => match line.map_err(broken)? {
-				Some(text) => send(&mut to_app, &FromTerminal::Line { text, shown }).await?,
-				// Ctrl-D leaves. The chat stays in the app.
-				None => return Ok(ExitCode::SUCCESS),
-			},
-			line = from_app.next_line() => {
-				let Some(line) = line.map_err(broken)? else { return Ok(ExitCode::SUCCESS) };
-				unanswered = false;
-				if let Some(text) = printed(&line) {
-					print(&text);
-					shown += 1;
-				}
-			}
-			_ = interrupts.recv() => {
-				if unanswered {
-					return Ok(ExitCode::from(INTERRUPTED));
-				}
-				unanswered = true;
-				send(&mut to_app, &FromTerminal::Interrupt).await?;
-			}
-		}
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_pipe_or_a_dumb_terminal_gets_plain_lines() {
+		let xterm = Some(OsStr::new("xterm-256color"));
+		assert!(draws_itself(true, true, xterm), "a terminal on both sides draws the chat itself");
+		assert!(draws_itself(true, true, None), "a terminal that names no kind still moves its cursor");
+		assert!(!draws_itself(false, true, xterm), "keys from a pipe get plain lines");
+		assert!(!draws_itself(true, false, xterm), "a screen that is a pipe or a file gets plain lines");
+		assert!(!draws_itself(true, true, Some(OsStr::new("dumb"))), "a terminal that cannot move its cursor gets plain lines");
 	}
-}
-
-async fn send(to_app: &mut OwnedWriteHalf, message: &FromTerminal) -> Result<(), String> {
-	to_app.write_all(message.to_line().as_bytes()).await.map_err(broken)
-}
-
-#[expect(clippy::disallowed_methods, reason = "the chat, or the usage, is what the command was run to print")]
-pub(crate) fn print(text: &str) {
-	let mut out = std::io::stdout().lock();
-	// A closed terminal has nowhere to print; the next read of the keyboard ends the run.
-	let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());
-}
-
-fn broken(err: std::io::Error) -> String {
-	format!("the connection to godspeed broke: {err}")
 }

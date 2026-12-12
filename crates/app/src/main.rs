@@ -305,7 +305,7 @@ fn main() -> ExitCode {
 		Ok(Run::Chat { new }) => return terminal::client::run(new),
 		#[cfg(unix)]
 		Ok(Run::Help) => {
-			terminal::client::print(&format!("{}\n", start::USAGE));
+			terminal::out::print(&format!("{}\n", start::USAGE));
 			return ExitCode::SUCCESS;
 		}
 		Err(usage) => {

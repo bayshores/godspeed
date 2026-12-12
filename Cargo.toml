@@ -47,6 +47,8 @@ gs-services = { path = "crates/services" }
 gs-shell-rpc = { path = "crates/shell-rpc" }
 
 block2 = "=0.6.2"
+# The terminal command's keys one by one, whole pastes and the window's size (`crates/app/src/terminal`).
+crossterm = { version = "0.29", features = ["event-stream"] }
 dom_smoothie = "0.19"
 file-id = { version = "0.2.3", default-features = false }
 futures-util = "0.3.34"
@@ -99,6 +101,8 @@ serde_json = { version = "1.0.154", features = ["preserve_order", "float_roundtr
 sha2 = "0.10.9"
 tokenizers = { version = "0.22.2", default-features = false, features = ["fancy-regex"] }
 trash = "5.2"
+# How many columns a character takes in a terminal; the version gpui-component already brings.
+unicode-width = "0.2.3"
 url = "2.5.8"
 tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "time", "sync", "signal", "io-util", "io-std", "net", "process", "fs"] }
 win32job = "2.1.0"

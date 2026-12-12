@@ -31,7 +31,7 @@ use tokio::net::unix::OwnedWriteHalf;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::text::{answered_text, approval_text, is_streamed, item_text, opening_text, problem_text, question_text, sent_text, stream_step, test_run_text, unwatched_text};
-use super::wire::{FromTerminal, print_line};
+use super::wire::{FromTerminal, PROMPT, print_line};
 use crate::derive::learner_files::learner_said;
 use crate::derive::lesson::Verdict;
 use crate::os::single_instance::ChatStream;
@@ -40,8 +40,6 @@ use crate::records::lesson_approvals::parse_approval;
 use crate::records::lesson_items::RecordItem;
 use crate::records::spaces::Space;
 
-/// Where the learner types.
-const PROMPT: &str = "> ";
 const ASK_TOPIC: &str = "What do you want to work on?";
 /// Names no program: the learner may have typed the command with its folder.
 const HOW_TO_BEGIN_ANOTHER: &str = "For a new chat here, add \"new\" to the command.";

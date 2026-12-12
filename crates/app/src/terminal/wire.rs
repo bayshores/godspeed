@@ -1,8 +1,10 @@
 //! The lines a terminal and the app send each other once a chat is open: one JSON object a line.
-//! The terminal says where it is, sends each typed line and each Ctrl-C. The app sends text to
+//! The terminal says where it is, sends each typed line and each Ctrl+C. The app sends text to
 //! print as it is.
 
 use gs_json::{Json, json, parse, stringify};
+use tokio::io::AsyncWriteExt as _;
+use tokio::net::unix::OwnedWriteHalf;
 
 /// What the terminal sends.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -12,7 +14,7 @@ pub(super) enum FromTerminal {
 	/// A line the learner typed, and how many of the app's prints the terminal had shown when Enter
 	/// was pressed: a permission card takes only a line typed once the card was on screen.
 	Line { text: String, shown: u64 },
-	/// Ctrl-C.
+	/// Ctrl+C.
 	Interrupt,
 }
 
@@ -38,6 +40,10 @@ impl FromTerminal {
 	}
 }
 
+/// Where the learner types: the app prints it when the line is the learner's again. The terminal's
+/// own input keeps it out of the chat.
+pub(super) const PROMPT: &str = "> ";
+
 /// The app's line that prints `text`.
 pub(super) fn print_line(text: &str) -> String {
 	framed(&json!({ "type": "print", "text": text }))
@@ -50,6 +56,15 @@ pub(super) fn printed(line: &str) -> Option<String> {
 	let message = parse(line).ok()?;
 	let text = (message["type"].as_str() == Some("print")).then(|| message["text"].as_str()).flatten()?;
 	Some(text.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect())
+}
+
+/// Sends the app one message.
+pub(super) async fn send(to_app: &mut OwnedWriteHalf, message: &FromTerminal) -> Result<(), String> {
+	to_app.write_all(message.to_line().as_bytes()).await.map_err(broken)
+}
+
+pub(super) fn broken(err: std::io::Error) -> String {
+	format!("the connection to godspeed broke: {err}")
 }
 
 fn framed(message: &Json) -> String {

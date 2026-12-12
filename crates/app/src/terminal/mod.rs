@@ -4,6 +4,10 @@
 //! the window shows.
 
 pub(crate) mod client;
+mod live;
+pub(crate) mod out;
+mod plain;
 pub(crate) mod server;
 mod text;
+mod tui;
 mod wire;

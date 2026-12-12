@@ -25,7 +25,8 @@ pub(crate) const USAGE: &str = "usage: godspeed chat [new]
   /test      In a chat, runs the open coding problem's test, then again at each save.
   /open      In a chat, brings the godspeed window forward on it.
   /answer    In a chat, answers the waiting question in the words you type after it.
-  ?          In a chat, says you don't know the answer to the waiting question.";
+  ?          In a chat, says you don't know the answer to the waiting question.
+  Ctrl+J     In a chat, starts a new line in your message.";
 #[cfg(not(unix))]
 pub(crate) const USAGE: &str = "usage: godspeed-app [--self-test | --measure]";
 
