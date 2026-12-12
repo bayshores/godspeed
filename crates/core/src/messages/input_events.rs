@@ -69,6 +69,18 @@ pub enum ChatInput {
 	Idea { pick: IdeaPick, on: IdeaOn },
 }
 
+impl ChatInput {
+	/// Whether the input skips even a waiting question the learner must answer first: another
+	/// problem opened, or a pick that asks a question itself, since the teacher asks one at a time.
+	pub fn skips_any_question(&self) -> bool {
+		match self {
+			ChatInput::Open { .. } => true,
+			ChatInput::Idea { pick, .. } => pick.asks_question(),
+			_ => false,
+		}
+	}
+}
+
 /// Every input a turn accepts: a client event, or the wake pipeline's queued steers.
 #[derive(Clone, Debug, PartialEq)]
 pub enum TurnInput {
@@ -109,10 +121,9 @@ pub fn input_appends(record: &Json, input: &ChatInput, attachments: &[Json]) -> 
 			Ok(past_waiting_question(messages, new_user_message(text, attachments)))
 		}
 		// As a typed line: it passes a check the learner may ignore, and goes as a side question
-		// around one the learner must answer. A pick that asks something passes either, since the
-		// teacher asks one question at a time.
+		// around one the learner must answer, unless it skips any question.
 		ChatInput::Idea { pick, on } => {
-			if must_answer_first(record) && !pick.asks_question() {
+			if must_answer_first(record) && !input.skips_any_question() {
 				return Ok(vec![new_idea_message(*pick, on, true)]);
 			}
 			Ok(past_waiting_question(messages, new_idea_message(*pick, on, false)))
@@ -147,7 +158,8 @@ pub fn input_appends(record: &Json, input: &ChatInput, attachments: &[Json]) -> 
 			if active_problem_of(messages).is_some_and(|open| open.input["number"].as_str() == Some(number.as_str())) {
 				return refuse("that problem is already open");
 			}
-			// The learner never has to answer a waiting question before moving to another problem.
+			// It skips any question (`skips_any_question`): the learner never has to answer one
+			// before moving to another problem.
 			Ok(past_waiting_question(messages, new_open_problem_message(number)))
 		}
 		ChatInput::OpenerAnswer { topic_done_call_id, answer } => {

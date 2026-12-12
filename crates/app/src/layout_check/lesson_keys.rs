@@ -549,7 +549,7 @@ fn continue_ideas_and_done_for_today_work_as_labeled() {
 	lesson.press_on("menu", "lesson-ideas-target-1");
 	assert!(shown(&mut lesson, "lesson-ideas-row-0") && shown(&mut lesson, "lesson-ideas-target"), "a target did not show its rows under its name");
 	lesson.press("ideas");
-	// Under a question the learner must answer first, Ideas stays: a pick goes beside it.
+	// Under a question the learner must answer first, Ideas stays: a pick goes beside it, or skips it when the pick asks.
 	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.set_fixture_waits(Waits::Asking(Box::new(Asking::new(lesson_fixture::typed_question()))), cx)));
 	lesson.play(300);
 	let ideas_off = lesson.cx.update_window(lesson.window, |_, window, _| window.try_find(ctl("lesson", "ideas")).map(|key| key.disabled() == Some(true))).unwrap();
