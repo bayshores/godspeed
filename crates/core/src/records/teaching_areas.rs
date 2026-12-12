@@ -6,6 +6,8 @@ use gs_base::re::{Re, collapse_spaces};
 use gs_base::text;
 use gs_json::{Json, Obj};
 
+use crate::contracts::space::Replies;
+
 /// Longest rule, in characters (code points).
 pub const RULE_MAX_CHARS: usize = 200;
 /// Most rules in one list.
@@ -95,19 +97,26 @@ pub fn learner_rules_section(rules: &Json, lesson_space: Option<(&str, &[String]
 	intro.iter().map(|s| (*s).to_owned()).chain(blocks).collect::<Vec<_>>().join("\n\n")
 }
 
+/// The reply's length, said first in the shape; left out in a space whose replies are Longer.
+const EVERY_TURN_LENGTH: &str = "One idea per reply, at most four short lines (under 120 words), then their move.";
+
 /// The reply's shape, said again on every lesson item: a line read once in long instructions fades.
-const EVERY_TURN_SHAPE: &str = "One idea per reply, at most four short lines (under 120 words), then their move. Never narrate setup or tool calls. After a wrong check, your first sentence names what their chosen answer got wrong. A worked example: one short line per step.";
+const EVERY_TURN_SHAPE: &str = "Never narrate setup or tool calls. After a wrong check, your first sentence names what their chosen answer got wrong. A worked example: one short line per step.";
 
 /// Said with the shape while the lesson's teacher can draw: a teacher that read the figure
 /// tool's description once draws once and then goes back to words.
 const EVERY_TURN_FIGURE: &str = "Your answer has a layout (a grid, a graph, a curve, forces, a structure, a tree): this reply carries a `visual`. Never describe what a figure would show.";
 
 /// The block a lesson's later turns repeat: the same rules as `learner_rules_section`, one
-/// line each, then the reply's shape and, with `figures`, the line on drawing; no rules, no
-/// rules head.
-pub fn every_turn_rules(rules: &Json, lesson_space: Option<(&str, &[String])>, figures: bool) -> String {
+/// line each, then the reply's shape (its length only with Short `replies`) and, with `figures`,
+/// the line on drawing; no rules, no rules head.
+pub fn every_turn_rules(rules: &Json, lesson_space: Option<(&str, &[String])>, figures: bool, replies: Replies) -> String {
 	let lines: Vec<&str> = rule_lists(rules, lesson_space).into_iter().flat_map(|(_, list)| list).collect();
-	let shape = if figures { format!("{EVERY_TURN_SHAPE}\n{EVERY_TURN_FIGURE}") } else { EVERY_TURN_SHAPE.to_owned() };
+	let shape = match replies {
+		Replies::Short => format!("{EVERY_TURN_LENGTH} {EVERY_TURN_SHAPE}"),
+		Replies::Longer => EVERY_TURN_SHAPE.to_owned(),
+	};
+	let shape = if figures { format!("{shape}\n{EVERY_TURN_FIGURE}") } else { shape };
 	if lines.is_empty() {
 		return shape;
 	}
@@ -146,17 +155,26 @@ mod tests {
 		let rules = json!({ "voice": ["Short."], "files": ["No tables."] });
 		let space_rules = ["Use Python.".to_owned()];
 		assert_eq!(
-			every_turn_rules(&rules, Some(("CSE 21", &space_rules)), false),
+			every_turn_rules(&rules, Some(("CSE 21", &space_rules)), false, Replies::Short),
 			"Their rules, every turn (they win):\n- Short.\n- No tables.\n- Use Python.\nOne idea per reply, at most four short lines (under 120 words), then their move. Never narrate setup or tool calls. After a wrong check, your first sentence names what their chosen answer got wrong. A worked example: one short line per step."
 		);
 		assert_eq!(
-			every_turn_rules(&json!({}), Some(("CSE 21", &[])), false),
+			every_turn_rules(&json!({}), Some(("CSE 21", &[])), false, Replies::Short),
 			"One idea per reply, at most four short lines (under 120 words), then their move. Never narrate setup or tool calls. After a wrong check, your first sentence names what their chosen answer got wrong. A worked example: one short line per step."
 		);
 		assert_eq!(
-			every_turn_rules(&rules, None, true).lines().last(),
+			every_turn_rules(&rules, None, true, Replies::Short).lines().last(),
 			Some("Your answer has a layout (a grid, a graph, a curve, forces, a structure, a tree): this reply carries a `visual`. Never describe what a figure would show."),
 			"a lesson whose teacher can draw is told so last"
+		);
+	}
+
+	#[test]
+	fn longer_replies_leave_out_the_length_and_keep_the_rest() {
+		let rules = json!({ "voice": ["Short."] });
+		assert_eq!(
+			every_turn_rules(&rules, None, true, Replies::Longer),
+			"Their rules, every turn (they win):\n- Short.\nNever narrate setup or tool calls. After a wrong check, your first sentence names what their chosen answer got wrong. A worked example: one short line per step.\nYour answer has a layout (a grid, a graph, a curve, forces, a structure, a tree): this reply carries a `visual`. Never describe what a figure would show."
 		);
 	}
 }
