@@ -74,7 +74,7 @@ impl Tokens {
 	/// The window's page at its lightest for this frame's tint, as seen: the floor contrast is
 	/// judged on.
 	pub(crate) fn page(&self) -> Hsla {
-		self.ground.page(self.tint)
+		self.ground.page()
 	}
 
 	/// The panel as seen over the page, opaque (`look::ground::panel`).

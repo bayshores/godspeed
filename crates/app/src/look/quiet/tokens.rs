@@ -69,7 +69,7 @@ pub(crate) fn tokens() -> Tokens {
 		dialog: DialogLook { fill: black(0.20), width: px(560.), padding: px(24.), margin: px(16.) },
 		menu: MenuLook { fill: black(0.20), padding: px(6.), row: px(40.), side: px(12.), row_hover: white(0.10), width: px(250.) },
 		card: CardLook { fill: black(0.20), radius: px(22.), padding: px(16.), width: px(320.) },
-		notice: NoticeLook { height: px(40.), radius: px(13.), square: px(8.) },
+		notice: NoticeLook { fill: black(0.26), height: px(40.), radius: px(13.), square: px(8.) },
 		field: FieldLook {
 			height: px(40.),
 			fill: black(0.20),
@@ -146,8 +146,9 @@ pub(crate) fn words_on(color: Hsla, page: Hsla) -> TextTiers {
 		if ratio(*tier) < WORDS_FLOOR {
 			// A hair over the floor, so storing the color in f32 does not take it under.
 			let lifted = ensure_contrast(*tier, &[page], WORDS_FLOOR + 0.01, page);
-			// Never past full words, so the quiet tier stays the quieter one.
-			*tier = if ratio(lifted) > ratio(full) { full } else { lifted };
+			// Never past full words, so the quiet tier stays the quieter one; and full words where the
+			// lift still falls short, which keep the floor from the least darkness up.
+			*tier = if ratio(lifted) > ratio(full) || ratio(lifted) < WORDS_FLOOR { full } else { lifted };
 		}
 	}
 	tiers

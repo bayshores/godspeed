@@ -1,6 +1,6 @@
 //! The window's own background: the fog, the learner's picture, a plain color or nothing (the Mac
-//! blurs the desktop behind a see-through window), the darkness over it and, on the fog and
-//! see-through, the open space's tint. It is painted once behind the whole window, and again
+//! blurs the desktop behind a see-through window), the darkness over it and, on the fog, the wash
+//! of the fog's own color. It is painted once behind the whole window, and again
 //! inside a part that opens over words, lined up with the window, so nothing beneath that part
 //! shows through it.
 
@@ -14,14 +14,14 @@ use image::{Frame, RgbaImage};
 use crate::look::ActiveLook as _;
 use crate::look::ground::{Backdrop, Ground};
 
-/// The fog, already gray: the tint alone decides the window's color. A soft picture keeps its look
-/// at 1920 pixels wide once dark and tinted, at a small part of the original's size.
+/// The fog, already gray: its wash alone decides the window's color. A soft picture keeps its look
+/// at 1920 pixels wide once dark and washed, at a small part of the original's size.
 const FOG_JPEG: &[u8] = include_bytes!("../../assets/fog.jpg");
 
 static FOG: LazyLock<Option<Arc<RenderImage>>> = LazyLock::new(|| match decode(FOG_JPEG) {
 	Ok(fog) => Some(fog),
 	Err(err) => {
-		eprintln!("[backdrop] the fog picture did not decode, so the window shows the darkness and the tint alone: {err}");
+		eprintln!("[backdrop] the fog picture did not decode, so the window shows the darkness and the wash alone: {err}");
 		None
 	}
 });
@@ -57,8 +57,8 @@ fn cover(window: Bounds<Pixels>, picture: &RenderImage) -> Bounds<Pixels> {
 pub(crate) struct Drawn {
 	backdrop: Backdrop,
 	darkness: f32,
-	/// The open space's tint, where the background takes it.
-	tint: Option<Hsla>,
+	/// The fog's wash, where the background is the fog.
+	wash: Option<Hsla>,
 	/// Whether this is the window's own background, which alone lets the desktop show through.
 	/// A part over words draws the fog in its place, so the page never shows through it.
 	window: bool,
@@ -67,7 +67,7 @@ pub(crate) struct Drawn {
 /// The background the look holds now.
 pub(crate) fn drawn(cx: &App) -> Drawn {
 	let look = cx.look();
-	Drawn { backdrop: look.backdrop.clone(), darkness: look.tokens.ground.darkness, tint: look.tokens.ground.tint(look.tokens.tint), window: false }
+	Drawn { backdrop: look.backdrop.clone(), darkness: look.tokens.ground.darkness, wash: look.tokens.ground.wash(), window: false }
 }
 
 /// Paints the window's background inside `part` with `radius` corners, lined up with the window.
@@ -82,7 +82,7 @@ fn paint_over(part: Bounds<Pixels>, room: Bounds<Pixels>, radius: Pixels, drawn:
 	let picture = match &drawn.backdrop {
 		Backdrop::SeeThrough if drawn.window => None,
 		// Contrast on see-through is judged on the fog, so a part over words draws the fog.
-		Backdrop::Fog | Backdrop::SeeThrough => FOG.as_ref(),
+		Backdrop::Fog(_) | Backdrop::SeeThrough => FOG.as_ref(),
 		Backdrop::Picture(picture) => Some(picture),
 		Backdrop::Color(color) => {
 			window.paint_quad(quad(part, corners, *color, px(0.), transparent_black(), BorderStyle::Solid));
@@ -90,12 +90,12 @@ fn paint_over(part: Bounds<Pixels>, room: Bounds<Pixels>, radius: Pixels, drawn:
 		}
 	};
 	if let Some(picture) = picture {
-		// A picture that cannot reach the atlas leaves the darkness and the tint, which still read.
+		// A picture that cannot reach the atlas leaves the darkness and the wash, which still read.
 		if let Err(err) = window.paint_image(part, cover(room, picture), corners, picture.clone(), 0, false) {
 			eprintln!("[backdrop] the background picture could not be drawn: {err}");
 		}
 	}
-	for layer in std::iter::once(gpui_kit::black().opacity(drawn.darkness)).chain(drawn.tint) {
+	for layer in std::iter::once(gpui_kit::black().opacity(drawn.darkness)).chain(drawn.wash) {
 		window.paint_quad(quad(part, corners, layer, px(0.), transparent_black(), BorderStyle::Solid));
 	}
 }
@@ -110,7 +110,7 @@ pub(crate) fn backdrop(radius: Pixels) -> impl IntoElement {
 			let next = Drawn { window: true, ..drawn(cx) };
 			let Some(leaving) = cx.look().leaving.clone() else { return paint(bounds, radius, &next, window) };
 			let share = leaving.share;
-			let last = Drawn { darkness: leaving.ground.darkness, tint: leaving.ground.tint(cx.look().tokens.tint), backdrop: leaving.backdrop, window: true };
+			let last = Drawn { darkness: leaving.ground.darkness, wash: leaving.ground.wash(), backdrop: leaving.backdrop, window: true };
 			let (under, over, opacity) = if matches!(last.backdrop, Backdrop::SeeThrough) { (last, next, share) } else { (next, last, 1. - share) };
 			paint(bounds, radius, &under, window);
 			window.with_element_opacity(Some(opacity), |window| paint(bounds, radius, &over, window));
@@ -125,22 +125,22 @@ pub(crate) fn backdrop(radius: Pixels) -> impl IntoElement {
 const DESKTOP_STAND_IN: [u32; 2] = [0x7f9cc0, 0xc9a58c];
 
 /// A small picture of `backdrop` as the window draws it now, for a tile that offers it: the whole
-/// picture fitted to the tile under the darkness, and under the tint where the background takes it.
+/// picture fitted to the tile under the darkness, and for the fog under its wash.
 pub(crate) fn small(backdrop: Backdrop, radius: Pixels) -> impl IntoElement {
 	canvas(
 		|_, _, _| {},
 		move |bounds, _, window, cx| {
 			let look = cx.look();
 			let ground = Ground::of(&backdrop, look.tokens.ground.darkness);
-			let (darkness, tint) = (ground.darkness, ground.tint(look.tokens.tint));
-			// The desktop's stand-in lies under the darkness and the tint alone, as the desktop does.
+			let (darkness, wash) = (ground.darkness, ground.wash());
+			// The desktop's stand-in lies under the darkness alone, as the desktop does.
 			let stand_in = matches!(backdrop, Backdrop::SeeThrough);
 			if stand_in {
 				let [from, to] = DESKTOP_STAND_IN.map(|color| Hsla::from(gpui_kit::rgb(color)));
 				let blend = gpui_kit::linear_gradient(115., gpui_kit::linear_color_stop(from, 0.), gpui_kit::linear_color_stop(to, 1.));
 				window.paint_quad(gpui_kit::fill(bounds, blend).corner_radii(radius));
 			}
-			paint_over(bounds, bounds, radius, &Drawn { backdrop: backdrop.clone(), darkness, tint, window: stand_in }, window);
+			paint_over(bounds, bounds, radius, &Drawn { backdrop: backdrop.clone(), darkness, wash, window: stand_in }, window);
 		},
 	)
 	.size_full()

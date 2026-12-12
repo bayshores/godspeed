@@ -251,7 +251,7 @@ mod tests {
 			r##"{"backdrop":{"kind":"color","color":"#10141a"},"darkLayer":0.45}"##
 		);
 		assert_eq!(run("look", r#"{"backdrop":{"kind":"aurora","speed":2}}"#).unwrap(), r#"{"backdrop":{"kind":"aurora","speed":2}}"#);
-		assert_eq!(run("look", r#"{"darkLayer":0.9}"#).unwrap_err(), "darkLayer must be a number from 0.03 to 0.6");
+		assert_eq!(run("look", r#"{"darkLayer":0.9}"#).unwrap_err(), "darkLayer must be a number from 0.06 to 0.6");
 		assert_eq!(run("look", r#"{"backdrop":{"kind":"picture","picture":"me.png"}}"#).unwrap_err(), "backdrop.picture must be a picture's file name like bg-0a1b2c3d.jpg");
 		assert_eq!(run("look", "[]").unwrap_err(), "Invalid JSON body");
 	}

@@ -7,6 +7,7 @@ use std::sync::Arc;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, RenderImage, px, size};
 use gs_base::clock;
+use gs_core::records::settings_look::FOG_COLOR_START;
 use image::{Frame as ImageFrame, RgbaImage};
 
 use super::screens_settings::{prepare_settings, sample_settings};
@@ -30,7 +31,7 @@ const PLAIN: u32 = 0x1d2a3f;
 
 /// The backgrounds a learner can pick here, with the name each check reports.
 fn backgrounds() -> Vec<(&'static str, Background)> {
-	let mut all = vec![("fog", Background::Fog), ("picture", Background::Picture(PICTURE.into())), ("color", Background::Color(PLAIN))];
+	let mut all = vec![("fog", Background::Fog(FOG_COLOR_START)), ("picture", Background::Picture(PICTURE.into())), ("color", Background::Color(PLAIN))];
 	if cfg!(target_os = "macos") {
 		all.insert(1, ("see-through", Background::SeeThrough));
 	}
@@ -91,10 +92,11 @@ fn appearance_holds_each_background_at_all_four_widths() {
 			let picture = matches!(background, Background::Picture(_));
 			assert_eq!(shows(&mut cx, window, ctl(PAGE, "bg-choose")), picture, "{name}: Choose another shows only for a picture");
 			assert_eq!(shows(&mut cx, window, ctl(PAGE, "bg-remove")), picture, "{name}: Remove shows only for a picture");
-			assert_eq!(shows(&mut cx, window, ctl(PAGE, "plain-hue")), matches!(background, Background::Color(_)), "{name}: the strips show only for a plain color");
+			assert_eq!(shows(&mut cx, window, ctl(PAGE, "plain-hue")), matches!(background, Background::Color(_)), "{name}: the plain color's strips show only for a plain color");
+			assert_eq!(shows(&mut cx, window, ctl(PAGE, "fog-hue")), matches!(background, Background::Fog(_)), "{name}: the fog's strips show only for the fog");
 			assert_eq!(shows(&mut cx, window, "txt:settings:bg-missing".into()), missing, "{name}: the missing sentence");
-			let fog = cx.update(|cx| matches!(cx.look().backdrop, Backdrop::Fog));
-			assert_eq!(fog, matches!(background, Background::Fog) || missing, "{name}: the window draws the fog: {fog}");
+			let fog = cx.update(|cx| matches!(cx.look().backdrop, Backdrop::Fog(_)));
+			assert_eq!(fog, matches!(background, Background::Fog(_)) || missing, "{name}: the window draws the fog: {fog}");
 		}
 	}
 }
@@ -186,14 +188,17 @@ fn appearance_pictures() {
 fn judged_backdrops() -> Vec<(&'static str, Backdrop)> {
 	use crate::look::ground::plain;
 
-	vec![
-		("fog", Backdrop::Fog),
+	// The fog in every color its strips can give it: the words' color is the open space's, so each
+	// is judged on each.
+	let mut all: Vec<(&'static str, Backdrop)> = judged_colors().into_iter().map(|color| ("fog", Backdrop::Fog(color))).collect();
+	all.extend([
 		("see-through", Backdrop::SeeThrough),
 		("picture", Backdrop::Picture(sample_picture())),
 		("plain white", Backdrop::Color(plain(0xffffff))),
 		("plain green", Backdrop::Color(plain(0x00ff00))),
 		("plain yellow", Backdrop::Color(plain(0xffee00))),
-	]
+	]);
+	all
 }
 
 /// The eight space colors and a spread of free ones.
@@ -228,7 +233,7 @@ fn floor_misses(dark: f32) -> Vec<String> {
 	for (name, backdrop) in &judged_backdrops() {
 		let ground = Ground::of(backdrop, dark);
 		for color in &colors {
-			let page = ground.page(*color);
+			let page = ground.page();
 			let words = crate::look::quiet::words_on(*color, page);
 			for (tier, ink, floor, under) in [("full", words.one, WORDS_FLOOR, page), ("quiet", words.two, WORDS_FLOOR, page), ("full on a panel", words.one, PANEL_WORDS_FLOOR, panel(page))] {
 				let ratio = contrast_ratio(rgb(seen(ink, under)), rgb(under));
@@ -264,10 +269,11 @@ fn words_hold_their_floors_from_the_least_darkness_up() {
 }
 
 /// An error notice's words, through the floor guard a menu's danger row takes, keep the panel's
-/// floor on the menu's glass over the fog's lightest gray and see-through's, under the least and
-/// the start darkness, for every space color and a fine sweep of free hues.
+/// floor on the notice's glass over the fog's lightest gray in every judged color and over
+/// see-through's, under the least and the start darkness, for every space color and a fine sweep of
+/// free hues.
 #[test]
-fn an_error_notices_words_keep_the_panels_floor_on_every_wash_and_darkness() {
+fn an_error_notices_words_keep_the_panels_floor_on_every_fog_and_darkness() {
 	use crate::kit::notice::words_color;
 	use crate::look::derive_theme::contrast_ratio;
 	use crate::look::ground::Ground;
@@ -290,11 +296,11 @@ fn an_error_notices_words_keep_the_panels_floor_on_every_wash_and_darkness() {
 	let mut tokens = crate::look::quiet::tokens();
 	let mut misses = Vec::new();
 	for dark in [DARKNESS_LEAST, DARKNESS_START] {
-		for (name, backdrop) in [("fog", Backdrop::Fog), ("see-through", Backdrop::SeeThrough)] {
+		for (name, backdrop) in judged_colors().into_iter().map(|fog| ("fog", Backdrop::Fog(fog))).chain([("see-through", Backdrop::SeeThrough)]) {
 			tokens.ground = Ground::of(&backdrop, dark as f32);
 			for color in &colors {
 				tokens.follow_tint(*color);
-				let under = seen(tokens.menu.fill, tokens.page());
+				let under = seen(tokens.notice.fill, tokens.page());
 				let ratio = contrast_ratio(rgb(seen(words_color(true, &tokens), under)), rgb(under));
 				if ratio < PANEL_WORDS_FLOOR {
 					misses.push(format!("{name} at dark {dark}, color {:?}: {ratio:.2}", color.to_rgb()));
@@ -317,7 +323,7 @@ fn from_the_start_darkness_up_the_words_are_unchanged() {
 		for (name, backdrop) in &judged_backdrops() {
 			let ground = Ground::of(backdrop, stop as f32 / 100.);
 			for color in judged_colors() {
-				assert_eq!(tiers(words_on(color, ground.page(color))), tiers(words(color)), "{name} at {stop}%, color {:?}", color.to_rgb());
+				assert_eq!(tiers(words_on(color, ground.page())), tiers(words(color)), "{name} at {stop}%, color {:?}", color.to_rgb());
 			}
 		}
 	}
@@ -386,18 +392,10 @@ fn a_dialog_and_a_menu_cover_the_page_on_see_through() {
 /// drag, a text size change) draw the fog without going to the disk again.
 #[test]
 fn a_missing_picture_is_read_once() {
-	use std::time::Duration;
-
 	let (_scratch, _app, mut cx, window, frame) = with_services();
 	let missing = AppearanceSettingsRecord::default().showing(Background::Picture(PICTURE.into()));
 	cx.update(|cx| frame.update(cx, |f, cx| f.apply_appearance(missing.clone(), cx)));
-	for _ in 0..200 {
-		settle(&mut cx, window);
-		if cx.update(|cx| frame.read(cx).picture_problem().is_some()) {
-			break;
-		}
-		std::thread::sleep(Duration::from_millis(10));
-	}
+	settle_until(&mut cx, window, |cx| cx.update(|cx| frame.read(cx).picture_problem().is_some()));
 	assert!(cx.update(|cx| frame.read(cx).picture_problem().is_some()), "the missing picture was never reported");
 	for dark in [0.3, 0.4, 0.5] {
 		cx.update(|cx| frame.update(cx, |f, cx| f.apply_appearance(AppearanceSettingsRecord { darkness: dark, ..missing.clone() }, cx)));
@@ -416,7 +414,7 @@ fn a_darkness_drag_that_loses_its_release_picks_its_stop() {
 	let now = clock::now_ms();
 	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), move |_| views::with_data(now), Place::Settings);
 	prepare_settings(&mut cx, window, &frame);
-	show(&mut cx, window, &frame, &Background::Fog, false);
+	show(&mut cx, window, &frame, &Background::Fog(FOG_COLOR_START), false);
 	let track = cx.update_window(window, |_, window, _| window.find(reg("settings:darkness-slider")).bounds()).unwrap();
 	let along = |share: f32| point(track.left() + track.size.width * share, track.center().y);
 	cx.update_window(window, |_, window, cx| {
@@ -450,7 +448,7 @@ fn a_drag_follows_the_pointer_off_the_control() {
 	prepare_settings(&mut cx, window, &frame);
 	show(&mut cx, window, &frame, &Background::Color(PLAIN), false);
 	let page = cx.update(|cx| frame.read(cx).settings().clone());
-	let drafts = |cx: &mut HeadlessAppContext| cx.update(|cx| (page.read(cx).look.dark_draft, page.read(cx).look.plain_draft));
+	let drafts = |cx: &mut HeadlessAppContext| cx.update(|cx| (page.read(cx).look.dark_draft, page.read(cx).look.color_draft));
 	for (what, id) in [("the darkness slider", reg("settings:darkness-slider")), ("the Hue strip", ctl(PAGE, "plain-hue"))] {
 		let track = cx.update_window(window, |_, window, _| window.find(id).bounds()).unwrap();
 		let on = point(track.left() + track.size.width * 0.3, track.center().y);
@@ -481,7 +479,7 @@ fn text_size_takes_the_app_when_the_knob_is_let_go() {
 	let now = clock::now_ms();
 	let (mut cx, window, frame) = open_in(size(px(1500.), px(1400.)), move |_| views::with_data(now), Place::Settings);
 	prepare_settings(&mut cx, window, &frame);
-	show(&mut cx, window, &frame, &Background::Fog, false);
+	show(&mut cx, window, &frame, &Background::Fog(FOG_COLOR_START), false);
 	let size_now = |cx: &mut HeadlessAppContext| cx.update(|cx| frame.read(cx).view_state().text_size);
 	let before = size_now(&mut cx);
 	let track = cx.update_window(window, |_, window, _| window.find(reg("settings:text-size-slider")).bounds()).unwrap();
@@ -509,9 +507,11 @@ fn with_services() -> (crate::records::feed::tests::Scratch, Arc<gs_services::Ap
 	(scratch, app, cx, window, frame)
 }
 
-/// Settles the window until `done` holds on the services, for at most two seconds.
+/// Settles the window until `done` holds on the services.
 fn settle_until(cx: &mut HeadlessAppContext, window: AnyWindowHandle, done: impl Fn(&mut HeadlessAppContext) -> bool) {
-	for _ in 0..200 {
+	// The work waited for runs on another thread, so this ends when it does. The count only stops a
+	// hang, and is long enough for a Mac busy with other builds.
+	for _ in 0..3000 {
 		if done(cx) {
 			return;
 		}
@@ -530,8 +530,8 @@ fn quick_picks_of_different_fields_are_all_saved() {
 	let page = cx.update(|cx| frame.read(cx).settings().clone());
 	cx.update(|cx| {
 		page.update(cx, |page, cx| {
-			page.pick_plain(oklch_of(0x101820), cx);
-			page.pick_plain(oklch_of(PLAIN), cx);
+			page.pick_color(Background::Color, oklch_of(0x101820), cx);
+			page.pick_color(Background::Color, oklch_of(PLAIN), cx);
 			page.pick_darkness(40, cx);
 		})
 	});
@@ -539,6 +539,49 @@ fn quick_picks_of_different_fields_are_all_saved() {
 	let want = format!(r##"{{"backdrop":{{"kind":"color","color":"#{PLAIN:06x}"}},"darkLayer":0.4}}"##);
 	settle_until(&mut cx, window, |_| saved().as_deref() == Some(want.as_str()));
 	assert_eq!(saved().as_deref(), Some(want.as_str()));
+}
+
+/// The fog's color is saved, and kept when another background is picked after it.
+#[test]
+fn the_fogs_color_is_saved_and_kept_under_another_background() {
+	use gs_core::contracts::oklch::{oklch_of, rgb_of};
+
+	let (_scratch, app, mut cx, window, frame) = with_services();
+	let page = cx.update(|cx| frame.read(cx).settings().clone());
+	let fog = rgb_of(oklch_of(0x4fae6b));
+	cx.update(|cx| {
+		page.update(cx, |page, cx| {
+			page.pick_color(Background::Fog, oklch_of(fog), cx);
+			page.pick_color(Background::Color, oklch_of(PLAIN), cx);
+		})
+	});
+	let saved = || crate::records::settings_page::read_settings_snapshot(&app).ok().map(|snap| (snap.appearance.background(), snap.appearance.fog));
+	let want = Some((Background::Color(PLAIN), fog));
+	settle_until(&mut cx, window, |_| saved() == want);
+	assert_eq!(saved(), want);
+}
+
+/// Another space opening changes the words' color and leaves the window's background as it was.
+#[test]
+fn the_background_stays_when_another_space_opens() {
+	let (_scratch, app, mut cx, window, frame) = with_services();
+	let ids: Vec<String> = [("Calculus", 2), ("Spanish", 6)].map(|(name, color)| app.stores.spaces.create_space(&gs_json::json!({ "name": name, "color": color })).unwrap()["id"].as_str().unwrap().to_owned()).into();
+	settle_until(&mut cx, window, |cx| cx.update(|cx| frame.read(cx).feed().read(cx).data().spaces.ready().map(Vec::len)) == Some(2));
+	let seen = |cx: &mut HeadlessAppContext| cx.update(|cx| (cx.look().tokens.tint, cx.look().backdrop.clone(), cx.look().tokens.ground.page()));
+	let at_rest = |id: &str, cx: &mut HeadlessAppContext| {
+		cx.update(|cx| frame.update(cx, |f, cx| f.open_at(Place::Space { id: id.to_owned().into(), page: SpacePage::Progress }, cx)));
+		settle_until(cx, window, |cx| {
+			let before = seen(cx).0;
+			std::thread::sleep(std::time::Duration::from_millis(50));
+			settle(cx, window);
+			seen(cx).0 == before
+		});
+		seen(cx)
+	};
+	let (first_words, first_backdrop, first_page) = at_rest(&ids[0], &mut cx);
+	let (second_words, second_backdrop, second_page) = at_rest(&ids[1], &mut cx);
+	assert_ne!(first_words, second_words, "the words take the open space's color");
+	assert!(first_backdrop.same(&second_backdrop) && first_page == second_page, "the background changed with the space");
 }
 
 /// Three spaces' colors picked one after another, faster than the first save lands: all are saved,
@@ -577,7 +620,7 @@ fn shown_and_saved(cx: &mut HeadlessAppContext, frame: &Entity<Frame>, app: &Arc
 		};
 		let drawn = match file.background() {
 			Background::Color(rgb) => Backdrop::Color(plain(rgb)),
-			_ => Backdrop::Fog,
+			_ => Backdrop::fog_start(),
 		};
 		let window = cx.look().backdrop.same(&drawn) && cx.look().tokens.ground.darkness == file.darkness;
 		(page, window, file.background(), file.darkness)
@@ -602,7 +645,7 @@ fn a_refused_look_save_is_put_right_after_a_later_one_lands() {
 		page.update(cx, |page, cx| {
 			// Under the least, so the services refuse it.
 			page.pick_darkness(2, cx);
-			page.pick_plain(gs_core::contracts::oklch::oklch_of(PLAIN), cx);
+			page.pick_color(Background::Color, gs_core::contracts::oklch::oklch_of(PLAIN), cx);
 		})
 	});
 	let agree = |cx: &mut HeadlessAppContext| {

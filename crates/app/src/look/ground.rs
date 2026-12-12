@@ -1,20 +1,21 @@
 //! What the window draws behind its glass, and the page as seen where words are hardest to read
-//! for that background: every contrast floor is judged there. On the fog and see-through the open
-//! space's tint lies over the darkness; on the learner's picture and a plain color the
-//! background stays as chosen, so no tint lies over it.
+//! for that background: every contrast floor is judged there. The fog is washed in the one color the
+//! learner picked for it; the desktop, the learner's picture and a plain color stay as they are.
+//! No background follows the open space.
 
 use std::sync::Arc;
 
 use gpui_kit::{Hsla, RenderImage, rgb};
 use gs_core::contracts::oklch::{Oklch, oklch_of, rgb_of};
-use gs_core::records::settings_look::{BACKGROUND_MAX_LIGHTNESS, DARKNESS_START, FOG_LIGHTEST_GRAY};
+use gs_core::records::settings_look::{BACKGROUND_MAX_LIGHTNESS, DARKNESS_START, FOG_COLOR_START, FOG_LIGHTEST_GRAY};
 
 use super::tint::{layer, seen};
 
 /// The background as drawn.
 #[derive(Clone)]
 pub(crate) enum Backdrop {
-	Fog,
+	/// The gray fog picture, washed in this color (`tint::layer`).
+	Fog(Hsla),
 	/// The Mac's blurred desktop behind a see-through window.
 	SeeThrough,
 	/// The learner's softened picture, decoded.
@@ -24,9 +25,15 @@ pub(crate) enum Backdrop {
 }
 
 impl Backdrop {
-	/// Whether the open space's tint lies over this background.
-	pub(crate) fn tinted(&self) -> bool {
-		matches!(self, Backdrop::Fog | Backdrop::SeeThrough)
+	/// The fog in the color a new learner starts with.
+	pub(crate) fn fog_start() -> Backdrop {
+		Backdrop::fog(FOG_COLOR_START)
+	}
+
+	/// The fog in the saved color `rgb`, held at the lightness its strips give, so a color no strip
+	/// could save is drawn as one they could.
+	pub(crate) fn fog(rgb: u32) -> Backdrop {
+		Backdrop::Fog(super::tint::free_color(gs_core::contracts::oklch::oklch_of(rgb)))
 	}
 
 	/// Whether `other` is the same kind of background, and for a picture the same picture: a change
@@ -41,7 +48,7 @@ impl Backdrop {
 	/// Whether `other` draws the same background, a picture judged by the decoded copy it holds.
 	pub(crate) fn same(&self, other: &Backdrop) -> bool {
 		match (self, other) {
-			(Backdrop::Color(a), Backdrop::Color(b)) => a == b,
+			(Backdrop::Color(a), Backdrop::Color(b)) | (Backdrop::Fog(a), Backdrop::Fog(b)) => a == b,
 			_ => self.same_kind(other),
 		}
 	}
@@ -70,34 +77,38 @@ pub(crate) struct Ground {
 	under: Hsla,
 	/// Black over it at this alpha.
 	pub(crate) darkness: f32,
-	/// Whether the space's tint lies over the darkness.
-	tinted: bool,
+	/// The fog's color washed over the darkness, where the background is the fog.
+	wash: Option<Hsla>,
 }
 
 impl Ground {
 	pub(crate) fn of(backdrop: &Backdrop, darkness: f32) -> Ground {
 		let under = match backdrop {
 			Backdrop::Color(color) => *color,
-			Backdrop::Fog | Backdrop::SeeThrough | Backdrop::Picture(_) => gpui_kit::hsla(0., 0., FOG_LIGHTEST, 1.),
+			Backdrop::Fog(_) | Backdrop::SeeThrough | Backdrop::Picture(_) => gpui_kit::hsla(0., 0., FOG_LIGHTEST, 1.),
 		};
-		Ground { under, darkness, tinted: backdrop.tinted() }
+		let wash = match backdrop {
+			Backdrop::Fog(color) => Some(layer(*color)),
+			_ => None,
+		};
+		Ground { under, darkness, wash }
 	}
 
 	/// The fog at the darkness a new learner starts with.
 	pub(crate) fn start() -> Ground {
-		Ground::of(&Backdrop::Fog, DARKNESS_START as f32)
+		Ground::of(&Backdrop::fog_start(), DARKNESS_START as f32)
 	}
 
-	/// The window's page for the space color `color`, as seen: the background under the darkness,
-	/// and the tint over that where the background takes it. Opaque.
-	pub(crate) fn page(self, color: Hsla) -> Hsla {
+	/// The window's page as seen: the background under the darkness, and the fog's wash over that.
+	/// Opaque.
+	pub(crate) fn page(self) -> Hsla {
 		let dark = seen(gpui_kit::black().opacity(self.darkness), self.under);
-		if self.tinted { seen(layer(color), dark) } else { dark }
+		self.wash.map_or(dark, |wash| seen(wash, dark))
 	}
 
-	/// The tint over the window for `color`, or None where the background takes no tint.
-	pub(crate) fn tint(self, color: Hsla) -> Option<Hsla> {
-		self.tinted.then(|| layer(color))
+	/// The fog's wash over the window, or None for a background that has none.
+	pub(crate) fn wash(self) -> Option<Hsla> {
+		self.wash
 	}
 }
 
@@ -127,19 +138,17 @@ mod tests {
 	}
 
 	#[test]
-	fn the_page_is_the_dark_fog_under_the_tint() {
-		assert_eq!(bytes(Ground::start().page(space_color(None))), [91, 117, 144]);
+	fn the_page_is_the_dark_fog_under_its_wash() {
+		assert_eq!(bytes(Ground::start().page()), [91, 117, 144]);
 	}
 
 	#[test]
-	fn a_plain_color_and_a_picture_take_no_tint_and_a_light_color_is_held_dark() {
-		let blue = space_color(None);
+	fn only_the_fog_is_washed_and_a_light_color_is_held_dark() {
 		let color = Ground::of(&Backdrop::Color(plain(0x10141a)), 0.);
-		assert_eq!(color.page(blue), color.page(space_color(Some(3))), "no tint lies over a plain color");
-		assert_eq!(bytes(color.page(blue)), [0x10, 0x14, 0x1a]);
+		assert_eq!(bytes(color.page()), [0x10, 0x14, 0x1a]);
 		assert!(oklch_of(rgb_hex(plain(0xf0f0f0))).lightness <= BACKGROUND_MAX_LIGHTNESS + 0.005);
-		let picture = Ground::of(&Backdrop::Fog, 0.3);
-		assert!(picture.tint(blue).is_some() && color.tint(blue).is_none());
+		let (fog, desktop) = (Ground::of(&Backdrop::Fog(space_color(Some(3))), 0.3), Ground::of(&Backdrop::SeeThrough, 0.3));
+		assert!(fog.wash().is_some() && desktop.wash().is_none() && color.wash().is_none(), "only the fog is washed");
 	}
 
 	fn rgb_hex(color: Hsla) -> u32 {

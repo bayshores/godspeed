@@ -14,7 +14,7 @@ use gpui_kit::{
 	AnyElement, App, Bounds, Corners, ElementId, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Role as A11yRole, TestSupportExt as _, Toggled, Window, canvas, div, fill,
 	linear_color_stop, linear_gradient, point, px, rgb, size,
 };
-use gs_core::contracts::oklch::{Oklch, rgb_of};
+use gs_core::contracts::oklch::{Oklch, most_chroma, rgb_of};
 
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::knob::{self, OnDrag, OnLost};
@@ -22,6 +22,7 @@ use crate::kit::slider::OnStop;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, focus, reg};
 use crate::look::ActiveLook as _;
+use crate::look::tint::held_lightness;
 use crate::motion::{self, Travel};
 
 /// The strips, top to bottom.
@@ -48,11 +49,12 @@ impl Strip {
 		}
 	}
 
-	/// Where on the strip `pick` sits, 0 at its left end to 1 at its right.
+	/// Where on the strip `pick` sits, 0 at its left end to 1 at its right. The Strength strip runs
+	/// from gray to the strongest color a screen shows at that hue, so its whole length is of use.
 	fn place(self, pick: Oklch) -> f64 {
 		match self {
 			Strip::Hue => pick.hue / 360.,
-			Strip::Strength => (pick.chroma / MOST_CHROMA).clamp(0., 1.),
+			Strip::Strength => (pick.chroma / most_chroma(pick.lightness, pick.hue).max(1e-6)).clamp(0., 1.),
 		}
 	}
 
@@ -61,8 +63,12 @@ impl Strip {
 		let at = at.clamp(0., 1.);
 		match self {
 			// The right end is the left end's hue again, so it holds just short of 360.
-			Strip::Hue => Oklch { hue: (at * 360.).min(359.9), ..pick },
-			Strip::Strength => Oklch { chroma: at * MOST_CHROMA, ..pick },
+			// The strength keeps its place on its own strip, whatever the new hue can show.
+			Strip::Hue => {
+				let hue = (at * 360.).min(359.9);
+				Oklch { hue, chroma: Strip::Strength.place(pick) * most_chroma(pick.lightness, hue), ..pick }
+			}
+			Strip::Strength => Oklch { chroma: at * most_chroma(pick.lightness, pick.hue), ..pick },
 		}
 	}
 
@@ -70,13 +76,11 @@ impl Strip {
 	fn step(self) -> f64 {
 		match self {
 			Strip::Hue => 3. / 360.,
-			Strip::Strength => 0.01 / MOST_CHROMA,
+			Strip::Strength => 0.02,
 		}
 	}
 }
 
-/// Chroma at the Strength strip's right end; sRGB lowers it where it cannot show it.
-const MOST_CHROMA: f64 = 0.25;
 const STRIP_H: f32 = 28.;
 
 /// How far a strip's press reaches past its drawn height, above and below, so it answers across a
@@ -121,6 +125,13 @@ pub(crate) struct ColorPartSpec {
 /// A color as the part draws it.
 fn drawn(pick: Oklch) -> Hsla {
 	rgb(rgb_of(pick)).into()
+}
+
+/// `pick` as a strip shows it: its hue and its place on the Strength strip at the lightness the
+/// space colors are held at, so the strips of a color held dark (a plain background) still read.
+fn bright(pick: Oklch) -> Hsla {
+	let lightness = held_lightness();
+	drawn(Oklch { lightness, chroma: Strip::Strength.place(pick) * most_chroma(lightness, pick.hue), hue: pick.hue })
 }
 
 /// The strips and the quick picks, as wide as their parent.
@@ -203,7 +214,7 @@ fn strip_control(spec: &ColorPartSpec, strip: Strip, window: &mut Window, cx: &m
 	let key = format!("{}:{}", spec.page, spec.name);
 	let drag = window.use_keyed_state(ElementId::Name(format!("color-part-drag:{key}").into()), cx, |_, _| Drag::default());
 	let bounds = window.use_keyed_state(ElementId::Name(format!("color-part-strip:{key}:{}", strip.slug()).into()), cx, |_, _| Rc::new(Cell::new(Bounds::<Pixels>::default()))).read(cx).clone();
-	let stops: Vec<Hsla> = (0..=PIECES).map(|i| drawn(strip.moved(pick, i as f64 / PIECES as f64))).collect();
+	let stops: Vec<Hsla> = (0..=PIECES).map(|i| bright(strip.moved(pick, i as f64 / PIECES as f64))).collect();
 	let at = strip.place(pick) as f32;
 	let tone = drawn(pick);
 	let state = *drag.read(cx);
@@ -334,5 +345,24 @@ mod tests {
 		}
 		assert_eq!(Strip::Strength.moved(pick, 0.).chroma, 0., "the left end is gray");
 		assert_eq!(Strip::Hue.moved(pick, 0.5).lightness, pick.lightness, "a strip keeps the held lightness");
+	}
+
+	/// The whole Strength strip is of use on a color held dark, where a screen shows little
+	/// strength: a saved pick reads back where it was let go, and the knob keeps its place as the
+	/// hue changes.
+	#[test]
+	fn strength_runs_to_what_the_screen_shows_and_keeps_its_place_across_hues() {
+		use gs_core::contracts::oklch::oklch_of;
+
+		for hue in [30., 140., 260., 330.] {
+			let dark = Oklch { lightness: 0.28, chroma: 0., hue };
+			for at in [0.5, 1.] {
+				let picked = Strip::Strength.moved(dark, at);
+				let saved = Oklch { lightness: dark.lightness, ..oklch_of(rgb_of(picked)) };
+				assert!((Strip::Strength.place(saved) - at).abs() < 0.06, "hue {hue}: let go at {at}, read back at {}", Strip::Strength.place(saved));
+				let turned = Strip::Hue.moved(picked, 0.7);
+				assert!((Strip::Strength.place(turned) - at).abs() < 1e-6, "hue {hue}: the knob moved from {at} when the hue changed");
+			}
+		}
 	}
 }

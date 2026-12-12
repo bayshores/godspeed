@@ -1,4 +1,4 @@
-//! The `look` settings section: the window's background, its darkness and the space's tint.
+//! The `look` settings section: the window's background and its darkness.
 //!
 //! One check per key serves both the read side (a bad value drops) and the strict body parser (a
 //! bad value is the 400's message). A background kind from a newer app is kept as stored and drawn
@@ -19,7 +19,7 @@ pub const DARKNESS_MAX: f64 = 0.6;
 /// the fog, the desktop and a picture for every space color, measured by the app's layout gate
 /// (`words_hold_their_floors_from_the_least_darkness_up`). Quiet words are lifted where they
 /// would miss it.
-pub const DARKNESS_LEAST: f64 = 0.03;
+pub const DARKNESS_LEAST: f64 = 0.06;
 /// The darkness when the learner never set it.
 pub const DARKNESS_START: f64 = 0.3;
 
@@ -32,6 +32,8 @@ pub const BACKGROUND_MAX_LIGHTNESS: f64 = 0.30;
 /// part is no lighter, so words are judged against this gray on the fog, the desktop and a picture.
 /// The services aim a few grays under it, so the saved JPEG's rounding lands at or under it.
 pub const FOG_LIGHTEST_GRAY: u8 = 141;
+/// The fog's color when the learner never picked one (`look.backdrop.fog`): the first space color.
+pub const FOG_COLOR_START: u32 = crate::contracts::space::SPACE_VIVID[0];
 
 /// Every key's value when the learner never set it.
 pub(crate) fn look_defaults() -> Json {
@@ -82,8 +84,14 @@ fn number_in(value: &Json, least: f64, max: f64) -> Option<Json> {
 	value.as_f64().filter(|n| n.is_finite() && (least..=max).contains(n)).map(|_| value.clone())
 }
 
-/// A background of a known kind rebuilt from its kind, the learner's picture and their plain color;
-/// one of an unknown kind kept whole. The picture and the color are kept whichever kind is picked,
+/// `value` when it is a `#rrggbb` color.
+fn hex(value: &Json) -> Option<&str> {
+	value.as_str().filter(|c| c.len() == 7 && parse_hex(c).is_some())
+}
+
+/// A background of a known kind rebuilt from its kind, the learner's picture, their plain color and
+/// the fog's color;
+/// one of an unknown kind kept whole. All three are kept whichever kind is picked,
 /// so a learner who tries another background finds theirs again. The kind picked must have its
 /// own; a bad one the kind does not use is dropped.
 fn check_backdrop(raw: &Json) -> Result<Json, String> {
@@ -95,7 +103,7 @@ fn check_backdrop(raw: &Json) -> Result<Json, String> {
 		return Ok(raw.clone());
 	}
 	let picture = raw["picture"].as_str().filter(|p| is_background_picture_name(p));
-	let color = raw["color"].as_str().filter(|c| c.len() == 7 && parse_hex(c).is_some());
+	let color = hex(&raw["color"]);
 	if kind == "picture" && picture.is_none() {
 		return Err("backdrop.picture must be a picture's file name like bg-0a1b2c3d.jpg".to_owned());
 	}
@@ -109,6 +117,9 @@ fn check_backdrop(raw: &Json) -> Result<Json, String> {
 	}
 	if let Some(color) = color {
 		out.insert("color", color);
+	}
+	if let Some(fog) = hex(&raw["fog"]) {
+		out.insert("fog", fog);
 	}
 	Ok(Json::Obj(out))
 }
@@ -169,6 +180,9 @@ mod tests {
 		// A bad one the kind does not use is dropped, and the background stays.
 		assert_eq!(clean(r##"{"backdrop":{"kind":"color","color":"#10141a","picture":"../x.jpg"}}"##), r##"{"backdrop":{"kind":"color","color":"#10141a"}}"##);
 		assert_eq!(clean(r#"{"backdrop":{"kind":"desktop","color":"red"}}"#), r#"{"backdrop":{"kind":"desktop"}}"#);
+		// The fog's color is kept the same way.
+		assert_eq!(clean(r##"{"backdrop":{"kind":"color","color":"#10141a","fog":"#3fb37f"}}"##), r##"{"backdrop":{"kind":"color","color":"#10141a","fog":"#3fb37f"}}"##);
+		assert_eq!(clean(r#"{"backdrop":{"kind":"fog","fog":"green"}}"#), r#"{"backdrop":{"kind":"fog"}}"#);
 	}
 
 	#[test]
@@ -210,8 +224,8 @@ mod tests {
 	#[test]
 	fn the_darkness_is_never_under_its_least() {
 		let check = |raw: &str| check_look_field("darkLayer", &parse(raw).unwrap());
-		assert_eq!(check("0.02"), Some(Err(format!("darkLayer must be a number from {DARKNESS_LEAST} to {DARKNESS_MAX}"))));
-		assert_eq!(check("0.03"), Some(Ok(json!(0.03))));
+		assert_eq!(check("0.05"), Some(Err(format!("darkLayer must be a number from {DARKNESS_LEAST} to {DARKNESS_MAX}"))));
+		assert_eq!(check("0.06"), Some(Ok(json!(0.06))));
 		assert_eq!(clean(r#"{"darkLayer":0.01}"#), format!(r#"{{"darkLayer":{DARKNESS_LEAST}}}"#), "a stored lower value is lifted on read");
 		assert_eq!(clean(r#"{"darkLayer":0}"#), format!(r#"{{"darkLayer":{DARKNESS_LEAST}}}"#));
 	}
@@ -219,7 +233,7 @@ mod tests {
 	#[test]
 	fn the_strict_check_names_the_bad_value() {
 		let check = |key: &str, raw: &str| check_look_field(key, &parse(raw).unwrap());
-		assert_eq!(check("darkLayer", "0.7"), Some(Err("darkLayer must be a number from 0.03 to 0.6".to_owned())));
+		assert_eq!(check("darkLayer", "0.7"), Some(Err("darkLayer must be a number from 0.06 to 0.6".to_owned())));
 		assert_eq!(check("backdrop", "null"), Some(Err("backdrop must be an object".to_owned())));
 		assert_eq!(check("motion", r#""zen""#), None);
 		assert_eq!(check("grain", "true"), None);

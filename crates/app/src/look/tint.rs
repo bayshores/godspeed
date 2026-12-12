@@ -1,6 +1,6 @@
-//! The window's tint, after the Zen browser's recipe: the fog drawn gray, a black layer over
-//! it, then the open space's color mixed with Zen's dark base at a middle alpha. The words take a
-//! trace of the same color.
+//! Color in the window, after the Zen browser's recipe: the fog drawn gray, a black layer over it,
+//! then the fog's own color mixed with Zen's dark base at a middle alpha. The words take a trace
+//! of the open space's color.
 
 use gpui_kit::{Hsla, Rgba, rgb};
 use gs_core::contracts::oklch::{Oklch, oklch_of, rgb_of};
@@ -49,7 +49,7 @@ pub(crate) fn mix(a: Hsla, b: Hsla, t: f32) -> Hsla {
 	Rgba { r: lerp(a.r, b.r), g: lerp(a.g, b.g), b: lerp(a.b, b.b), a: lerp(a.a, b.a) }.into()
 }
 
-/// The tint laid over the whole window for the space color `color`.
+/// The wash laid over the fog for its color `color`.
 pub(crate) fn layer(color: Hsla) -> Hsla {
 	mix(color, rgb(BASE).into(), BASE_SHARE).opacity(TINT_ALPHA)
 }

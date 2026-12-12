@@ -174,8 +174,8 @@ mod tests {
 	use crate::look::quiet::{WORDS_FLOOR, tokens, words_on};
 	use crate::look::tint::{seen, space_color};
 
-	/// Every line of a fact's mark keeps the words' floor on the fog at its lightest (the least dark
-	/// layer) in each space's color, on the page and on a panel.
+	/// Every line of a fact's mark keeps the words' floor on the fog at its lightest (the least
+	/// darkness) in each space's color, on the page and on a panel.
 	#[test]
 	fn the_marks_lines_keep_the_floor_on_the_lightest_fog() {
 		let rgb = |color: gpui_kit::Hsla| {
@@ -183,10 +183,9 @@ mod tests {
 			[f64::from(c.r), f64::from(c.g), f64::from(c.b)]
 		};
 		let ramp = tokens().status.ramp;
-		let ground = Ground::of(&Backdrop::Fog, DARKNESS_LEAST as f32);
 		for index in 0..8 {
 			let color = space_color(Some(index));
-			let page = ground.page(color);
+			let page = Ground::of(&Backdrop::Fog(color), DARKNESS_LEAST as f32).page();
 			let inks = MoonInks::on(&words_on(color, page), &ramp, page, panel(page));
 			let lines = [inks.right, inks.hinted, inks.wrong, inks.dont_know, inks.in_lessons, inks.unstudied, inks.unlit];
 			for under in [page, panel(page)] {

@@ -71,15 +71,16 @@ impl Frame {
 	/// the window keeps the background it has until then, so it never shows an empty frame. A change
 	/// to another kind of background fades; the background of the window's first frame is simply there.
 	pub(crate) fn show_background(&mut self, background: &Background, darkness: f32, cx: &mut Context<Self>) {
+		let fog = Backdrop::fog(self.appearance.fog);
 		let shown = match background {
-			Background::Fog => Backdrop::Fog,
+			Background::Fog(color) => Backdrop::fog(*color),
 			Background::SeeThrough if cfg!(target_os = "macos") => Backdrop::SeeThrough,
 			// Only the Mac blurs the desktop; elsewhere a saved see-through draws the fog.
-			Background::SeeThrough => Backdrop::Fog,
+			Background::SeeThrough => fog,
 			Background::Color(rgb) => Backdrop::Color(plain(*rgb)),
 			Background::Picture(name) => match self.want_picture(name, cx) {
 				Some(picture) => Backdrop::Picture(picture),
-				None if self.background.failed.as_deref() == Some(name.as_str()) => Backdrop::Fog,
+				None if self.background.failed.as_deref() == Some(name.as_str()) => fog,
 				None => cx.look().backdrop.clone(),
 			},
 		};

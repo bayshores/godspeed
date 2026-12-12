@@ -286,7 +286,7 @@ mod tests {
 
 		let mut cx = headless::context();
 		let now = cx.background_executor.now();
-		let (window, frame) = headless::open(&mut cx, size(px(1500.), px(900.)), |window, cx| {
+		let (window, frame) = headless::open(&mut cx, size(px(1500.), px(1200.)), |window, cx| {
 			cx.new(|cx| {
 				let mut frame = Frame::fixed(Snapshot::waiting(now), window, cx);
 				frame.open_at(Place::Settings, cx);

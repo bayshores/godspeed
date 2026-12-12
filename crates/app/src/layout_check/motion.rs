@@ -176,7 +176,7 @@ fn the_background_fades_to_another_kind_and_follows_a_drag_at_once() {
 
 		show(&mut cx, AppearanceSettingsRecord::default().showing(Background::Color(0x1d2a3f)));
 		draw(&mut cx, window);
-		assert!(matches!(leaving(&mut cx), Some(Backdrop::Fog)), "reduced {reduced}: the fog fades out over the plain color");
+		assert!(matches!(leaving(&mut cx), Some(Backdrop::Fog(_))), "reduced {reduced}: the fog fades out over the plain color");
 		step_draw(&mut cx, window, if reduced { 50 } else { 200 });
 		assert!(leaving(&mut cx).is_some(), "reduced {reduced}: still fading in the middle");
 		check_stages(&mut cx, window, if reduced { 30 } else { 100 }, 500, "background fade", check_drawn);

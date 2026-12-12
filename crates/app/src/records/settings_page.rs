@@ -8,7 +8,7 @@ use gpui_kit::SharedString;
 use gs_base::config::VERSION;
 use gs_core::contracts::oklch::parse_hex;
 use gs_core::records::settings::DEFAULT_TEACHER_NAME;
-use gs_core::records::settings_look::DARKNESS_START;
+use gs_core::records::settings_look::{DARKNESS_START, FOG_COLOR_START};
 use gs_core::spaces::agent_folder::short_folder;
 use gs_json::{Json, Obj, json};
 use gs_services::app::background_picture::{background_picture_path, choose_background_picture};
@@ -64,6 +64,8 @@ pub(crate) struct AppearanceSettingsRecord {
 	pub(crate) picture: Option<String>,
 	/// The learner's plain color, `0xrrggbb` as picked, kept the same way.
 	pub(crate) color: Option<u32>,
+	/// The color the fog is washed in, `0xrrggbb`, kept the same way.
+	pub(crate) fog: u32,
 	/// Black over the background at this alpha, 0 to 0.6.
 	pub(crate) darkness: f32,
 }
@@ -104,7 +106,8 @@ impl BackgroundKind {
 /// The background the window draws.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Background {
-	Fog,
+	/// The fog, washed in this color.
+	Fog(u32),
 	SeeThrough,
 	Picture(String),
 	Color(u32),
@@ -121,7 +124,7 @@ impl BackgroundKind {
 
 impl Default for AppearanceSettingsRecord {
 	fn default() -> Self {
-		Self { font_family: None, kind: BackgroundKind::Fog, picture: None, color: None, darkness: DARKNESS_START as f32 }
+		Self { font_family: None, kind: BackgroundKind::Fog, picture: None, color: None, fog: FOG_COLOR_START, darkness: DARKNESS_START as f32 }
 	}
 }
 
@@ -130,17 +133,20 @@ impl AppearanceSettingsRecord {
 	/// color is not kept draws the fog.
 	pub(crate) fn background(&self) -> Background {
 		match self.kind {
-			BackgroundKind::Fog => Background::Fog,
+			BackgroundKind::Fog => Background::Fog(self.fog),
 			BackgroundKind::SeeThrough => Background::SeeThrough,
-			BackgroundKind::Picture => self.picture.clone().map_or(Background::Fog, Background::Picture),
-			BackgroundKind::Color => self.color.map_or(Background::Fog, Background::Color),
+			BackgroundKind::Picture => self.picture.clone().map_or(Background::Fog(self.fog), Background::Picture),
+			BackgroundKind::Color => self.color.map_or(Background::Fog(self.fog), Background::Color),
 		}
 	}
 
 	/// The record with `background` picked, its picture or color kept in place of the one before.
 	pub(crate) fn showing(mut self, background: Background) -> Self {
 		self.kind = match background {
-			Background::Fog => BackgroundKind::Fog,
+			Background::Fog(rgb) => {
+				self.fog = rgb;
+				BackgroundKind::Fog
+			}
 			Background::SeeThrough => BackgroundKind::SeeThrough,
 			Background::Picture(name) => {
 				self.picture = Some(name);
@@ -198,6 +204,7 @@ pub(crate) fn parse_appearance(appearance: &Json, look: &Json) -> AppearanceSett
 		kind: BackgroundKind::from_look(look),
 		picture: look["backdrop"]["picture"].as_str().map(str::to_owned),
 		color: look["backdrop"]["color"].as_str().and_then(parse_hex),
+		fog: look["backdrop"]["fog"].as_str().and_then(parse_hex).unwrap_or(FOG_COLOR_START),
 		// A look that could not be read starts as a new learner's does.
 		darkness: look["darkLayer"].as_f64().unwrap_or(DARKNESS_START) as f32,
 	}
@@ -341,7 +348,7 @@ mod tests {
 	#[test]
 	fn an_unread_look_starts_on_the_fog_at_the_start_darkness() {
 		let start = parse_appearance(&gs_json::Json::Null, &gs_json::Json::Null);
-		assert_eq!((start.background(), start.darkness), (Background::Fog, DARKNESS_START as f32));
+		assert_eq!((start.background(), start.darkness), (Background::Fog(FOG_COLOR_START), DARKNESS_START as f32));
 	}
 
 	fn scratch_dir(label: &str) -> PathBuf {

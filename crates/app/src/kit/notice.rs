@@ -181,7 +181,7 @@ fn draw_entry(entry: &Entry, max_w: gpui_kit::Pixels, dismiss: &OnDismiss, windo
 		.items_center()
 		.rounded(look.radius)
 		.opacity(opacity)
-		.child(pixel::popup_backdrop(tokens.menu.fill, cx))
+		.child(pixel::popup_backdrop(look.fill, cx))
 		.children(mark)
 		.child(words)
 		.children(undo)

@@ -46,19 +46,29 @@ fn linear_of(color: Oklch) -> [f64; 3] {
 	]
 }
 
+/// `color`'s chroma, lowered (lightness and hue kept) until sRGB can show it.
+fn shown_chroma(color: Oklch) -> f64 {
+	let shows = |chroma: f64| linear_of(Oklch { chroma, ..color }).iter().all(|c| (-1e-9..=1.0 + 1e-9).contains(c));
+	let chroma = color.chroma.max(0.0);
+	if shows(chroma) {
+		return chroma;
+	}
+	let (mut low, mut high) = (0.0, chroma);
+	for _ in 0..30 {
+		let mid = (low + high) / 2.0;
+		if shows(mid) { low = mid } else { high = mid }
+	}
+	low
+}
+
+/// The most chroma sRGB can show at `lightness` and `hue`: where a strength strip ends.
+pub fn most_chroma(lightness: f64, hue: f64) -> f64 {
+	shown_chroma(Oklch { lightness, chroma: 0.4, hue })
+}
+
 /// `color` as `0xrrggbb`, its chroma lowered (lightness and hue kept) until sRGB can show it.
 pub fn rgb_of(color: Oklch) -> u32 {
-	let shows = |chroma: f64| linear_of(Oklch { chroma, ..color }).iter().all(|c| (-1e-9..=1.0 + 1e-9).contains(c));
-	let mut chroma = color.chroma.max(0.0);
-	if !shows(chroma) {
-		let (mut low, mut high) = (0.0, chroma);
-		for _ in 0..30 {
-			let mid = (low + high) / 2.0;
-			if shows(mid) { low = mid } else { high = mid }
-		}
-		chroma = low;
-	}
-	let [r, g, b] = linear_of(Oklch { chroma, ..color }).map(|c| u32::from(to_srgb(c.clamp(0.0, 1.0))));
+	let [r, g, b] = linear_of(Oklch { chroma: shown_chroma(color), ..color }).map(|c| u32::from(to_srgb(c.clamp(0.0, 1.0))));
 	(r << 16) | (g << 8) | b
 }
 

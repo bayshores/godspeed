@@ -183,7 +183,7 @@ pub(super) fn settings_general_appearance_and_whats_new_pass_at_all_four_widths(
 /// `a_floating_menu_opens_above_its_key_without_room_under_it` covers the other side).
 #[test]
 fn the_font_list_opens_under_its_key() {
-	let (mut cx, window, frame) = open_in(size(px(1500.), px(1200.)), |_| views::with_data(clock::now_ms()), Place::Settings);
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(1400.)), |_| views::with_data(clock::now_ms()), Place::Settings);
 	prepare_settings(&mut cx, window, &frame);
 	cx.update_window(window, |_, window, cx| window.click(ctl(PAGE, "nav-appearance"), cx)).unwrap();
 	settle(&mut cx, window);

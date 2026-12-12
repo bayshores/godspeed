@@ -127,7 +127,7 @@ To add a row:
 | Updates | Settings, General | `ctl:settings:update-check` | `screens_settings.rs` | learner |  |
 | Release notes | Settings, General | `ctl:settings:release-notes` | `screens_settings.rs` | learner |  |
 | Report a bug | Settings, General, Mac Help menu | `ctl:settings:report-bug` | `screens_settings.rs` | learner |  |
-| Background: Fog, See-through (Mac only), Your picture or Plain color, each a tile with a small picture of it, under a darkness from 3 to 60% | Settings, Appearance | `ctl:settings:bg-fog` | `screens_appearance.rs` | learner |  |
+| Background: Fog, See-through (Mac only), Your picture or Plain color, each a tile with a small picture of it, under a darkness from 6 to 60%. The fog's color is picked under its tile, and no background follows the open space | Settings, Appearance | `ctl:settings:bg-fog` | `screens_appearance.rs` | learner |  |
 | Your picture as the background, chosen, changed or removed. The picture and the plain color are kept while another background is picked | Settings, Appearance | `ctl:settings:bg-picture` | `screens_appearance.rs` | learner |  |
 | A space's own color: any hue and strength, or one of the eight. With a free color, the space's small details (menu squares, meters, check boxes) use the nearest of the eight. | Space tab menu, Color | `ctl:menu:space-color` | `screens_appearance.rs` | learner |  |
 | Reading font | Settings, Appearance | `ctl:settings:font-trigger` | `screens_settings.rs` | learner |  |

@@ -22,8 +22,8 @@ use crate::records::settings_page::{AppearanceSettingsRecord, Background, Backgr
 pub(crate) struct LookState {
 	/// The darkness while its slider is dragged.
 	pub(crate) dark_draft: Option<f32>,
-	/// The plain color while a strip is dragged.
-	pub(crate) plain_draft: Option<Oklch>,
+	/// The fog's color or the plain color, whichever is picked, while a strip is dragged.
+	pub(crate) color_draft: Option<Oklch>,
 	/// Why the last picture chosen was not used: the services' sentence.
 	pub(crate) picture_error: Option<SharedString>,
 	/// A picture is being softened and saved.
@@ -95,7 +95,7 @@ const LOOK_JOBS: SaveWork<SettingsPage, LookJob, Option<AppearanceSettingsRecord
 
 impl Default for LookState {
 	fn default() -> Self {
-		Self { dark_draft: None, plain_draft: None, picture_error: None, choosing: false, jobs: SaveLine::default(), read_back: false, _choose: Task::ready(()) }
+		Self { dark_draft: None, color_draft: None, picture_error: None, choosing: false, jobs: SaveLine::default(), read_back: false, _choose: Task::ready(()) }
 	}
 }
 
@@ -191,17 +191,25 @@ impl SettingsPage {
 		self.save_look(next, json!({ "backdrop": { "kind": BackgroundKind::Fog.stored(), "picture": null } }), cx);
 	}
 
-	/// The window follows a plain color strip being dragged.
-	pub(crate) fn slide_plain(&mut self, pick: Oklch, cx: &mut Context<Self>) {
-		self.look.plain_draft = Some(pick);
+	/// The window follows a strip being dragged: the fog's color or the plain color, as `of` makes it.
+	pub(crate) fn slide_color(&mut self, of: fn(u32) -> Background, pick: Oklch, cx: &mut Context<Self>) {
+		self.look.color_draft = Some(pick);
 		let dark = self.appearance_now().darkness;
-		let _ = self.frame.update(cx, |frame, cx| frame.show_background(&Background::Color(rgb_of(pick)), dark, cx));
+		let _ = self.frame.update(cx, |frame, cx| frame.show_background(&of(rgb_of(pick)), dark, cx));
 		cx.notify();
 	}
 
-	pub(crate) fn pick_plain(&mut self, pick: Oklch, cx: &mut Context<Self>) {
-		self.look.plain_draft = None;
-		self.save_color(rgb_of(pick), cx);
+	/// Saves the color a strip was let go at, with its background as the one picked.
+	pub(crate) fn pick_color(&mut self, of: fn(u32) -> Background, pick: Oklch, cx: &mut Context<Self>) {
+		self.look.color_draft = None;
+		let rgb = rgb_of(pick);
+		let next = self.appearance_now().showing(of(rgb));
+		let field = if next.kind == BackgroundKind::Fog { "fog" } else { "color" };
+		let mut backdrop = json!({ "kind": next.kind.stored() });
+		if let Some(fields) = backdrop.as_obj_mut() {
+			fields.insert(field, format!("#{rgb:06x}"));
+		}
+		self.save_look(next, json!({ "backdrop": backdrop }), cx);
 	}
 
 	/// The window follows the darkness slider while it is dragged.
@@ -218,11 +226,6 @@ impl SettingsPage {
 		let mut next = self.appearance_now();
 		next.darkness = stop as f32 / 100.;
 		self.save_look(next, darkness_patch(stop), cx);
-	}
-
-	fn save_color(&mut self, rgb: u32, cx: &mut Context<Self>) {
-		let next = self.appearance_now().showing(Background::Color(rgb));
-		self.save_look(next, json!({ "backdrop": { "kind": BackgroundKind::Color.stored(), "color": format!("#{rgb:06x}") } }), cx);
 	}
 
 	/// Shows `next` at once and saves the one field in `patch` after any job still on the line. A
@@ -259,7 +262,7 @@ mod tests {
 	fn every_darkness_stop_is_saved_exactly() {
 		let root = std::env::temp_dir().join(format!("gs-darkness-{}-{}", std::process::id(), gs_base::clock::now_ms()));
 		let app = gs_services::App::new(gs_base::config::Paths::new(root.join("data"), root.join("home"), root.join("tmp"), root.clone()), None);
-		for stop in [60, 3] {
+		for stop in [60, 6] {
 			patch_look_now(&app, &darkness_patch(stop)).unwrap_or_else(|why| panic!("stop {stop} was refused: {why}"));
 			let saved = app.stores.settings.read_settings().unwrap().expect("saved settings")["look"]["darkLayer"].as_f64();
 			assert_eq!(saved, Some(stop as f64 / 100.), "stop {stop}");

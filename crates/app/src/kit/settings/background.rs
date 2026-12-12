@@ -23,9 +23,11 @@ use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, sheet};
 use crate::look::ActiveLook as _;
 use crate::look::ground::{Backdrop, plain, plain_pick};
+use crate::look::tint::{free_color, held_lightness};
+use gs_core::contracts::oklch::{Oklch, oklch_of};
 use crate::motion::glide::glide;
 use crate::pages::settings::SettingsPage;
-use crate::records::settings_page::{AppearanceSettingsRecord, BackgroundKind};
+use crate::records::settings_page::{AppearanceSettingsRecord, Background, BackgroundKind};
 
 /// The least a tile is wide: two side by side fill the 340 wide controls column inside its card,
 /// and all four share a wider card's one row.
@@ -59,19 +61,21 @@ fn slug(kind: BackgroundKind) -> &'static str {
 
 pub(crate) fn background_card(page: &Entity<SettingsPage>, frame: &Entity<Frame>, appearance: &AppearanceSettingsRecord, window: &mut Window, cx: &mut App) -> AnyElement {
 	let picked = appearance.kind;
-	let (choosing, refused, dark_draft, plain_draft) = {
+	let (choosing, refused, dark_draft, color_draft) = {
 		let look = &page.read(cx).look;
-		(look.choosing, look.picture_error.clone(), look.dark_draft, look.plain_draft)
+		(look.choosing, look.picture_error.clone(), look.dark_draft, look.color_draft)
 	};
 	// The picture the learner keeps, shown on its tile whichever background is picked.
 	let kept = frame.read(cx).kept_picture();
+	// A strip being dragged belongs to the background picked.
+	let draft = |kind: BackgroundKind| color_draft.filter(|_| kind == picked);
 	let tiles: Vec<AnyElement> = kinds()
 		.map(|kind| {
 			let shown = match kind {
-				BackgroundKind::Fog => Some(Backdrop::Fog),
+				BackgroundKind::Fog => Some(draft(kind).map_or_else(|| Backdrop::fog(appearance.fog), |pick| Backdrop::Fog(free_color(pick)))),
 				BackgroundKind::SeeThrough => Some(Backdrop::SeeThrough),
 				BackgroundKind::Picture => kept.clone().map(Backdrop::Picture),
-				BackgroundKind::Color => appearance.color.map(|rgb| Backdrop::Color(plain_draft.map_or_else(|| plain(rgb), |pick| plain(gs_core::contracts::oklch::rgb_of(pick))))),
+				BackgroundKind::Color => appearance.color.map(|rgb| Backdrop::Color(draft(kind).map_or_else(|| plain(rgb), |pick| plain(gs_core::contracts::oklch::rgb_of(pick))))),
 			};
 			let p = page.clone();
 			tile(kind, shown, kind == picked, cx).pending(kind == BackgroundKind::Picture && choosing).on_click(move |_, window, cx| p.update(cx, |p, cx| p.pick_background(kind, window, cx))).into_any_element()
@@ -82,7 +86,8 @@ pub(crate) fn background_card(page: &Entity<SettingsPage>, frame: &Entity<Frame>
 	let refused = refused.map(|why| Words::new(why, Role::Ui, tokens.status.wrong).named(PAGE, "bg-refused").wraps().into_any_element());
 	let detail = match picked {
 		BackgroundKind::Picture if appearance.picture.is_some() => Some(picture_keys(page, frame.read(cx).picture_problem(), choosing, cx)),
-		BackgroundKind::Color => appearance.color.map(|rgb| plain_strips(page, plain_draft.unwrap_or_else(|| plain_pick(rgb)), window, cx)),
+		BackgroundKind::Fog => Some(strips(page, "fog", color_draft.unwrap_or_else(|| fog_pick(appearance.fog)), Background::Fog, window, cx)),
+		BackgroundKind::Color => appearance.color.map(|rgb| strips(page, "plain", color_draft.unwrap_or_else(|| plain_pick(rgb)), Background::Color, window, cx)),
 		_ => None,
 	};
 	// The plain color's last strip is pressed a little below its own room. The detail's glide clips,
@@ -141,17 +146,23 @@ fn picture_keys(page: &Entity<SettingsPage>, problem: Option<SharedString>, choo
 	v_flex().w_full().gap(px(12.)).children(problem).child(keys).into_any_element()
 }
 
-/// Under Plain color: the color part, its strips held dark enough to read.
-fn plain_strips(page: &Entity<SettingsPage>, pick: gs_core::contracts::oklch::Oklch, window: &mut Window, cx: &mut App) -> AnyElement {
-	let (slide, end) = (page.clone(), page.clone());
+/// The fog's saved color as its strips hold it: its hue and strength at the lightness the space
+/// colors are held at.
+fn fog_pick(rgb: u32) -> Oklch {
+	Oklch { lightness: held_lightness(), ..oklch_of(rgb) }
+}
+
+/// Under the Fog and under Plain color: the color part with no quick picks, named `name`.
+fn strips(page: &Entity<SettingsPage>, name: &'static str, pick: Oklch, of: fn(u32) -> Background, window: &mut Window, cx: &mut App) -> AnyElement {
+	let (sliding, ending) = (page.clone(), page.clone());
 	color_part(
 		ColorPartSpec {
 			page: PAGE,
-			name: "plain",
+			name,
 			pick,
 			quick: None,
-			on_slide: Rc::new(move |pick, _, cx| slide.update(cx, |p, cx| p.slide_plain(pick, cx))),
-			on_pick: Rc::new(move |pick, _, cx| end.update(cx, |p, cx| p.pick_plain(pick, cx))),
+			on_slide: Rc::new(move |pick, _, cx| sliding.update(cx, |p, cx| p.slide_color(of, pick, cx))),
+			on_pick: Rc::new(move |pick, _, cx| ending.update(cx, |p, cx| p.pick_color(of, pick, cx))),
 		},
 		window,
 		cx,

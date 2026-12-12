@@ -150,7 +150,11 @@ fn check_m4_skip_fold(now: i64) {
 		let px_y = ((f32::from(card_b.top()) + 6.) * pic.scale).round() as u32;
 		let [r, g, b, _] = pic.image.get_pixel(px_x.min(pic.image.width() - 1), px_y.min(pic.image.height() - 1)).0;
 		let chroma = r.max(g).max(b) - r.min(g).min(b);
-		assert!(chroma <= 24, "Skipped card flashed chromatic color rgb({r},{g},{b}) at t=0ms");
+		// The fog's own color shows through the card's glass, so the card is judged against the page
+		// at the window's edge beside it.
+		let [pr, pg, pb, _] = pic.image.get_pixel(2, px_y.min(pic.image.height() - 1)).0;
+		let page = pr.max(pg).max(pb) - pr.min(pg).min(pb);
+		assert!(chroma <= page + 24, "Skipped card flashed chromatic color rgb({r},{g},{b}) at t=0ms, over the page's rgb({pr},{pg},{pb})");
 	}
 	advance_and_render(&mut cx, window, 110);
 	let h_110ms = bounds_of(&mut cx, window, glide_id()).map(|b| f32::from(b.size.height)).unwrap_or(0.);

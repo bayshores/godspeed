@@ -1,5 +1,5 @@
 //! Headless pointer-hover, pressed, focus, and open-state pixel contrast checks over the glass look
-//! (the fog under the darkness, tinted in the open space's color).
+//! (the fog under the darkness and its wash).
 //!
 //! Moves a real pointer over interactive controls (and holds mouse-down / Tab focus for press and
 //! focus checks), advances the motion clock past the 110 ms transition, captures rendered frames

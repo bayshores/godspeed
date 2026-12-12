@@ -64,7 +64,7 @@ pub(crate) fn start(cx: &mut App) -> Result<(), String> {
 	crate::reading::install_cpp_highlights();
 	let tokens = quiet::tokens();
 	theme::apply(&tokens, cx);
-	cx.set_global(Look { tokens, moves: quiet::moves(), backdrop: Backdrop::Fog, leaving: None });
+	cx.set_global(Look { tokens, moves: quiet::moves(), backdrop: Backdrop::fog_start(), leaving: None });
 	Ok(())
 }
 

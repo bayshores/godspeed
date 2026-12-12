@@ -29,6 +29,9 @@ pub(crate) struct CardLook {
 
 /// The slim notice row at the window's foot, with its space's square.
 pub(crate) struct NoticeLook {
+	/// Darker than a menu's: a notice floats over any part of the page, the fog's lightest too, and
+	/// its close key keeps the panel's floor under the pointer there at the start darkness.
+	pub(crate) fill: Hsla,
 	pub(crate) height: Pixels,
 	pub(crate) radius: Pixels,
 	pub(crate) square: Pixels,
