@@ -77,20 +77,26 @@ function taken(lock: string) {
 
 const groupOf = (lock: string) => JSON.parse(fs.readlinkSync(lock)).group as number | undefined;
 
+/** Runs a real job holding `lock` around `command` with `env`, resolving with its exit code and stderr. */
+function runJob(lock: string, command: string, env: NodeJS.ProcessEnv) {
+	const code = `import { holdAndRun } from ${JSON.stringify(SCRIPT)}; await holdAndRun(${JSON.stringify(lock)}, ${JSON.stringify(command)});`;
+	const child = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["ignore", "ignore", "pipe"], env });
+	started.push(child);
+	let printed = "";
+	child.stderr?.on("data", (chunk) => (printed += chunk));
+	// "close", not "exit": the job's last words may still be on their way after it exits.
+	return new Promise<{ code: number | null; printed: string }>((resolve) => child.on("close", (code) => resolve({ code, printed })));
+}
+
 /**
  * Runs a real job holding `lock` around `command` with the idle limit `minutes` and `tmp` as its
  * temporary folder (a fresh one beside the lock unless given), and resolves with its exit code and
  * what it printed.
  */
-function idleRun(lock: string, command: string, minutes: string, tmp = path.join(path.dirname(lock), "tmp")) {
+async function idleRun(lock: string, command: string, minutes: string, tmp = path.join(path.dirname(lock), "tmp")) {
 	if (!fs.existsSync(tmp)) fs.mkdirSync(tmp, { recursive: true });
-	const code = `import { holdAndRun } from ${JSON.stringify(SCRIPT)}; await holdAndRun(${JSON.stringify(lock)}, ${JSON.stringify(command)});`;
-	const child = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, HEAVY_IDLE_MINUTES: minutes, TMPDIR: tmp } });
-	started.push(child);
-	let printed = "";
-	child.stderr?.on("data", (chunk) => (printed += chunk));
-	// "close", not "exit": the job's last words may still be on their way after it exits.
-	return new Promise<{ code: number | null; printed: string; tmp: string }>((resolve) => child.on("close", (code) => resolve({ code, printed, tmp })));
+	const result = await runJob(lock, command, { ...process.env, HEAVY_IDLE_MINUTES: minutes, TMPDIR: tmp });
+	return { ...result, tmp };
 }
 
 /**
@@ -306,5 +312,75 @@ describe("heavy idle limit", () => {
 		assert.doesNotMatch(printed, /counts as not run/);
 		assert.equal(taken(lock), false);
 		assert.equal(outlived, false);
+	});
+});
+
+/** A shell command that writes the job's niceness and cargo worker variables to `out`. */
+function envProbe(out: string) {
+	return `${JSON.stringify(process.execPath)} -e ${JSON.stringify(
+		`import("node:os").then(async (os) => { const fs = await import("node:fs"); fs.writeFileSync(${JSON.stringify(out)}, JSON.stringify({ nice: os.getPriority(), buildJobs: process.env.CARGO_BUILD_JOBS ?? null, testThreads: process.env.RUST_TEST_THREADS ?? null })); });`,
+	)}`;
+}
+
+/** Runs `command` under `holdAndRun(lock, command)` with `env` and reads the probe output written to `out`. */
+async function runEnv(lock: string, command: string, out: string, env: NodeJS.ProcessEnv) {
+	const { code, printed } = await runJob(lock, command, env);
+	const data = fs.existsSync(out) ? JSON.parse(fs.readFileSync(out, "utf8")) : { nice: Number.NaN, buildJobs: null, testThreads: null };
+	return { code, printed, ...(data as { nice: number; buildJobs: string | null; testThreads: string | null }) };
+}
+
+function cleanEnv(extra: NodeJS.ProcessEnv = {}) {
+	const env: NodeJS.ProcessEnv = { ...process.env };
+	delete env.CI;
+	delete env.CARGO_BUILD_JOBS;
+	delete env.RUST_TEST_THREADS;
+	delete env.GODSPEED_HEAVY_HELD;
+	return { ...env, ...extra };
+}
+
+describe("heavy local throttle", () => {
+	const maxNice = process.platform === "darwin" ? 20 : 19;
+
+	it("runs local jobs at lower priority with default build and test thread limits", async () => {
+		const lock = freshLock();
+		const out = path.join(path.dirname(lock), "env.json");
+		const baseNice = os.getPriority();
+		const result = await runEnv(lock, envProbe(out), out, cleanEnv());
+		assert.equal(result.code, 0, result.printed);
+		assert.equal(result.buildJobs, "6");
+		assert.equal(result.testThreads, "6");
+		assert.equal(result.nice, Math.min(maxNice, baseNice + 10));
+	});
+
+	it("keeps explicit CARGO_BUILD_JOBS and RUST_TEST_THREADS values", async () => {
+		const lock = freshLock();
+		const out = path.join(path.dirname(lock), "env.json");
+		const result = await runEnv(lock, envProbe(out), out, cleanEnv({ CARGO_BUILD_JOBS: "2", RUST_TEST_THREADS: "3" }));
+		assert.equal(result.code, 0, result.printed);
+		assert.equal(result.buildJobs, "2");
+		assert.equal(result.testThreads, "3");
+	});
+
+	it("does not lower priority a second time for a nested job", async () => {
+		const lock = freshLock();
+		const out = path.join(path.dirname(lock), "env.json");
+		const baseNice = os.getPriority();
+		// Outer stays at baseNice (CI=1) while the nested job runs with CI unset, so a double-nice
+		// regression is caught even when this test itself runs under heavy.mjs at nice 10.
+		const nested = `env -u CI ${JSON.stringify(process.execPath)} --input-type=module -e ${JSON.stringify(`import { holdAndRun } from ${JSON.stringify(SCRIPT)}; await holdAndRun(${JSON.stringify(lock)}, ${JSON.stringify(envProbe(out))});`)}`;
+		const result = await runEnv(lock, nested, out, cleanEnv({ CI: "1" }));
+		assert.equal(result.code, 0, result.printed);
+		assert.equal(result.nice, baseNice);
+	});
+
+	it("leaves priority and thread limits untouched in CI", async () => {
+		const lock = freshLock();
+		const out = path.join(path.dirname(lock), "env.json");
+		const baseNice = os.getPriority();
+		const result = await runEnv(lock, envProbe(out), out, cleanEnv({ CI: "1" }));
+		assert.equal(result.code, 0, result.printed);
+		assert.equal(result.buildJobs, null);
+		assert.equal(result.testThreads, null);
+		assert.equal(result.nice, baseNice);
 	});
 });

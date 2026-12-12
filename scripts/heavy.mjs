@@ -20,6 +20,9 @@
  *
  * A job that uses next to no CPU for `HEAVY_IDLE_MINUTES` (10 unless set; 0 turns this off), with
  * no process of it started or ended, is stuck: it is sampled, stopped, and the lock is freed.
+ *
+ * Outside CI, a job runs at lower CPU priority (`nice -n 10`) and defaults `CARGO_BUILD_JOBS` and
+ * `RUST_TEST_THREADS` to 6 unless already set, leaving room for the rest of the Mac.
  */
 import { spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
@@ -42,6 +45,9 @@ const IDLE_MINUTES = 10;
 const IDLE_CPU_SECONDS = 1;
 /** The exit code of a stopped stuck job, as `timeout` gives. */
 const STUCK_EXIT = 124;
+/** Outside CI, jobs run at lower priority and cap build and test threads so the Mac stays usable. */
+const NICE = 10;
+const DEFAULT_JOBS = "6";
 
 /** @typedef {{ pid: number, group?: number, folder: string, command: string, since: number }} Owner */
 
@@ -285,7 +291,18 @@ function stopStuck(group, limit, leftover) {
  */
 function run(command, own, idle, started, done) {
 	const held = own ? String(process.pid) : process.env[HELD];
-	const child = spawn("/bin/sh", ["-c", command], { stdio: "inherit", detached: own, env: { ...process.env, [HELD]: held } });
+	const env = { ...process.env, [HELD]: held };
+	const throttle = !process.env.CI;
+	if (throttle) {
+		if (!env.CARGO_BUILD_JOBS) env.CARGO_BUILD_JOBS = DEFAULT_JOBS;
+		if (!env.RUST_TEST_THREADS) env.RUST_TEST_THREADS = DEFAULT_JOBS;
+	}
+	const lower = own && throttle;
+	const child = spawn(
+		lower ? "nice" : "/bin/sh",
+		lower ? ["-n", String(NICE), "/bin/sh", "-c", command] : ["-c", command],
+		{ stdio: "inherit", detached: own, env },
+	);
 	const group = own && child.pid ? child.pid : 0;
 	if (group) {
 		try {
