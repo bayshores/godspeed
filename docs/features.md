@@ -32,7 +32,7 @@ To add a row:
 | Edit a space's name and description | Space tab menu | `ctl:menu:edit-space` | `screens_space_dialogs.rs` | learner | `update_space` |
 | A space's signature and icon | Edit space | `ctl:space-dialog:icon-<id>` | `screens_space_dialogs.rs` | learner |  |
 | Rules for one space | Edit space; Settings, Teaching | `ctl:settings-teaching:area-space-rules` | `screens_settings_agent.rs` | learner |  |
-| Replies for one space, Short or Longer (Longer leaves out the four-line limit on each reply and the note after a long one; the teacher sets it when asked in a chat) | Edit space | `ctl:space-dialog:replies-short` | `screens_space_dialogs.rs` | learner |  |
+| Replies for one space, Short or Longer (Longer drops the four-line limit on teaching replies and the note after a long one, while help when stuck stays short; the teacher sets it when asked in a chat) | Edit space | `ctl:space-dialog:replies-short` | `screens_space_dialogs.rs` | learner |  |
 | Close a space | Edit space | `ctl:space-dialog:close-space` | `screens_space_dialogs.rs` | learner | `update_space` |
 | Reopen a closed space | Top bar, plus list | `ctl:menu:reopen-<id>` | `screens_space_dialogs.rs` | learner | `update_space` |
 | Delete a space | Space tab menu | `ctl:menu:delete-space` | `screens_popups.rs` | learner |  |

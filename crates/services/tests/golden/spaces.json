@@ -379,6 +379,7 @@
 						"signature": null,
 						"icon": null,
 						"closed": false,
+						"replies": "short",
 						"linkedFolder": "<root>/linked/la",
 						"fileCounts": {
 							"done": 6,
@@ -408,6 +409,7 @@
 						"signature": null,
 						"icon": null,
 						"closed": false,
+						"replies": "short",
 						"linkedFolder": null,
 						"fileCounts": {},
 						"failedFiles": [],

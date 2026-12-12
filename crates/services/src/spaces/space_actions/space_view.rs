@@ -1,6 +1,7 @@
 //! How a space looks to an agent: summary, file counts, topics, deadlines and lessons.
 
 use gs_base::clock;
+use gs_core::contracts::space::Replies;
 use gs_core::messages::native_messages::format_space_files;
 use gs_core::spaces::file_state::FileStatus;
 use gs_engine::turn::tool_execute::TOOL_RESULT_MAX_CHARS;
@@ -125,6 +126,7 @@ impl SpaceActions {
 		view.insert("signature", or_null("signature"));
 		view.insert("icon", or_null("icon"));
 		view.insert("closed", record["closed"].clone());
+		view.insert("replies", Replies::of(&record).as_str());
 		view.insert("linkedFolder", or_null("linkedFolder"));
 		view.insert("fileCounts", counts);
 		if let Some(name) = record["waitingDeadline"]["name"].as_str() {

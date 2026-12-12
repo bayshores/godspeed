@@ -24,6 +24,11 @@ fn study_lesson(app: &App, chat_id: &str) -> Option<Json> {
 	app.stores.chats.get_chat(chat_id).filter(|c| ChatKind::of(c) == ChatKind::Chat)
 }
 
+/// How long the replies of `chat` are: its space's choice, Short in no space.
+pub(super) fn chat_replies(app: &App, chat: &Json) -> Replies {
+	chat["spaceId"].as_str().and_then(|id| app.stores.spaces.get_space(id)).map_or_else(Replies::default, |space| Replies::of(&space))
+}
+
 /// Raised once per lesson, topic and nudge: true the first time.
 fn first_time(app: &App, chat_id: &str, topic: String, nudge: Nudge) -> bool {
 	app.turns.nudged.lock().insert((chat_id.to_owned(), topic, nudge))
@@ -39,8 +44,7 @@ pub fn reply_notes(app: &App, chat_id: &str, reply: &Json, text: &str) -> Vec<St
 	let problem_open = active_problem_of(messages).is_some();
 	let note = |n: Nudge| if problem_open { format!("{} {OPEN_PROBLEM_NOTE}", n.note()) } else { n.note().to_owned() };
 	let mut lines: Vec<String> = nudges.into_iter().filter(|n| first_time(app, chat_id, topic.clone().unwrap_or_default(), *n)).map(note).collect();
-	let longer = lesson["spaceId"].as_str().and_then(|id| app.stores.spaces.get_space(id)).is_some_and(|space| Replies::of(&space) == Replies::Longer);
-	if !longer {
+	if chat_replies(app, &lesson) == Replies::Short {
 		lines.extend(wall_line(app, chat_id, messages, text));
 	}
 	lines

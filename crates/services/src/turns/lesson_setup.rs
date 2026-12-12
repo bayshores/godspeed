@@ -22,7 +22,6 @@ use gs_agent::tools::side::LessonSide;
 use gs_agent::tools::space_actions::{LessonDeadlines, SpaceActions};
 use gs_base::{text, time};
 use gs_core::contracts::chat::ChatKind;
-use gs_core::contracts::space::Replies;
 use gs_core::spaces::space_tools::ToolOutcome;
 use gs_core::records::settings_resolution::graph_tools_enabled;
 use gs_core::records::teaching_areas::{every_turn_rules, learner_rules_section};
@@ -37,6 +36,7 @@ use super::folder_chats::{ChatFolder, chat_folder};
 use super::lesson_problems::lesson_problem_list;
 use super::job_host::run_job;
 use super::problem_pages::problem_pages;
+use super::reply_nudges::chat_replies;
 use crate::App;
 use crate::app::agent_folder::{agent_folder, folder_agent};
 use crate::graph::graph::search_graph;
@@ -100,8 +100,7 @@ pub fn ideas_picks(app: &Arc<App>, record: &Json) -> Result<Vec<IdeaPick>, Strin
 /// sizes replies by the lesson's space.
 pub fn every_turn_rules_for(app: &App, lesson: &Json, effective: &Json, figures: bool) -> String {
 	let space = lesson["spaceId"].as_str().and_then(|id| app.stores.spaces.get_space(id));
-	let replies = space.as_ref().map_or_else(Replies::default, Replies::of);
-	with_lesson_rules(effective, space.as_ref(), |rules, space_rules| every_turn_rules(rules, space_rules, figures, replies))
+	with_lesson_rules(effective, space.as_ref(), |rules, space_rules| every_turn_rules(rules, space_rules, figures, chat_replies(app, lesson)))
 }
 
 /// search_graph over the lesson's own graph only, a few facts and chains at a time.
