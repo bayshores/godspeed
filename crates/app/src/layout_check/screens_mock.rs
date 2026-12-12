@@ -29,7 +29,7 @@ use crate::records::mock::{ExampleRunRecord, MockGrade, MockQuestion, MockRecord
 const SPACE_ID: &str = "spc_prob";
 const MOCK_ID: &str = "mock_11223344";
 
-fn mock_place() -> Place {
+pub(super) fn mock_place() -> Place {
 	Place::Mock { space: SPACE_ID.into(), mock: MOCK_ID.into() }
 }
 
@@ -186,6 +186,15 @@ pub(super) fn prepare_results(cx: &mut HeadlessAppContext, window: AnyWindowHand
 	settle(cx, window);
 }
 
+/// A mock whose questions were not written: the server's error shows under its title.
+pub(super) fn prepare_failed_write(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
+	let mut failed_write = base_view(MockState::Writing);
+	failed_write.working = false;
+	failed_write.error = Some("The teacher stopped before saving questions.".into());
+	set_mock_fixture(cx, frame, failed_write, 0, Vec::new(), true);
+	settle(cx, window);
+}
+
 fn prepare_failed(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
 	cx.update(|cx| {
 		let mock = frame.read(cx).mock().clone();
@@ -274,11 +283,7 @@ fn check_waiting_and_end_dialog_across_widths() {
 			assert!(breaches.is_empty(), "mock {state:?} at {width}:\n{}", breaches.join("\n"));
 		}
 		// Failed write shows Try again + inline Remove confirmation and settles cleanly.
-		let mut failed_write = base_view(MockState::Writing);
-		failed_write.working = false;
-		failed_write.error = Some("The teacher stopped before saving questions.".into());
-		set_mock_fixture(&mut cx, &frame, failed_write, 0, Vec::new(), true);
-		settle(&mut cx, window);
+		prepare_failed_write(&mut cx, window, &frame);
 		click_and_settle(&mut cx, window, ctl("mock", "remove"));
 		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("mock", "remove-yes")).is_some()).unwrap());
 		let breaches = [check_frame_rules(&mut cx, window, class), tab_order::check_reach(&mut cx, window, &frame)].concat();

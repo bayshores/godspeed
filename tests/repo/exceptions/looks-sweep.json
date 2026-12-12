@@ -1,0 +1,16 @@
+{
+	"calc:all": "Its preview waits on a real JavaScript worker. The lesson it opens in is swept as c-lesson-*.",
+	"fields:all": "It draws each field in a harness of its own. The fields show in the dialogs and Settings swept here.",
+	"graph-facts:one-owner": "It checks that one delete question shows at a time, which no look changes. The All facts sheet is swept as graph-all-facts.",
+	"graph-shapes:short": "It checks short windows, which no look changes. A fact's card is swept as graph-fact.",
+	"graph-spaces:not-kept": "It checks that All spaces is not kept past the Graph, which no look changes.",
+	"graph-spaces:travel": "It checks that All spaces widens and narrows without a jump, which no look changes. The Graph is swept as space-graph and no-space-graph.",
+	"live-lesson:all": "It runs a lesson end to end through the services. The lesson's screens are swept as c-lesson-*.",
+	"os-menus:all": "The Mac's own menu bar, which the app does not draw.",
+	"reading:all": "It draws in a harness of its own. Its formulas and code block show in the lesson screens.",
+	"tab-order:home": "It checks the order Tab walks, which no look changes. Its screen is swept as home.",
+	"tab-order:lesson": "It checks the order Tab walks, which no look changes. Its screens are swept as c-lesson-*.",
+	"tab-order:progress": "It checks the order Tab walks, which no look changes. Its screen is swept as progress.",
+	"tab-order:ring": "It checks when the focus ring shows, which no look changes.",
+	"tab-order:settings": "It checks the order Tab walks, which no look changes. Its screen is swept as settings."
+}

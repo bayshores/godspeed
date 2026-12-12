@@ -64,7 +64,7 @@ pub(crate) fn draw(dialog_entity: &Entity<SpaceDialogState>, teacher: &SharedStr
 		dialog_form(dialog_entity, &mode, teacher, busy, window, cx)
 	};
 
-	let err_el = error.map(|msg| Words::new(msg, Role::Ui, cx.look().tokens.bar.wrong).named(PAGE, "error").wraps());
+	let err_el = error.map(|msg| Words::new(msg, Role::Ui, cx.look().tokens.error_ink()).named(PAGE, "error").wraps());
 	let foot = dialog_foot(dialog_entity, &mode, asking, (busy, loading || load_failed), window, cx);
 	let scroll = dialog_entity.read(cx).scroll.clone();
 	let max_body_h = (window.viewport_size().height - px(220.)).max(px(200.));

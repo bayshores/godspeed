@@ -97,7 +97,7 @@ fn with_quiet_space_gap(now: i64, close: bool) -> Snapshot {
 
 /// Non-Home snapshot with no gaps and a long space name on the overdue deadline so the floating
 /// corner OverdueCard renders.
-fn floating_overdue_snapshot(now: i64, multi: bool) -> Snapshot {
+pub(super) fn floating_overdue_snapshot(now: i64, multi: bool) -> Snapshot {
 	let mut data = if multi { multi_overdue_and_continue(now) } else { views::with_data(now) };
 	if let Read::Ready(lists) = &mut data.deadlines {
 		lists.gaps.clear();

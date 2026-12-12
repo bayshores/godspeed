@@ -129,7 +129,7 @@ fn error_banner(title: &str, msg: &SharedString, at: usize, can_send: bool, on_s
 				.flex_1()
 				.min_w_0()
 				.gap(px(2.))
-				.child(Words::new("This demo threw an error", Role::Ui, tokens.status.wrong).named("lesson", &format!("demo-err-head-{at}")))
+				.child(Words::new("This demo threw an error", Role::Ui, tokens.error_ink()).named("lesson", &format!("demo-err-head-{at}")))
 				.child(Words::new(msg.clone(), Role::Ui, tokens.text.two).named("lesson", &format!("demo-err-msg-{at}")).wraps()),
 		)
 		.children(send_btn)

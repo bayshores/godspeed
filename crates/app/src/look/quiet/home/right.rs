@@ -140,7 +140,7 @@ fn deadlines_card(model: &HomeModel, window: &mut Window, cx: &mut App) -> AnyEl
 
 fn featured_deadline_well(dl: &HomeDeadline, frame: &Entity<Frame>, window: &mut Window, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let due_color = if dl.late { tokens.status.wrong } else { tokens.text.two };
+	let due_color = if dl.late { tokens.error_ink() } else { tokens.text.two };
 
 	let open_btn = Key::new(ctl(PAGE, "featured-deadline"), KeyKind::Row)
 		.flex_1()
@@ -191,7 +191,7 @@ fn featured_deadline_well(dl: &HomeDeadline, frame: &Entity<Frame>, window: &mut
 
 fn later_deadline_row(dl: &HomeDeadline, frame: &Entity<Frame>, window: &mut Window, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let due_color = if dl.late { tokens.status.wrong } else { tokens.text.two };
+	let due_color = if dl.late { tokens.error_ink() } else { tokens.text.two };
 
 	Key::new(ctl(PAGE, &format!("deadline-{}", dl.id)), KeyKind::Row)
 		.list_row()

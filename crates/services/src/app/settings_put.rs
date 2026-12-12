@@ -241,7 +241,7 @@ mod tests {
 			patch_settings_section(&app, "look", &json!({ "backdrop": { "kind": "picture" } })),
 			Err(Stop::Refuse("backdrop.picture must be a picture's file name like bg-0a1b2c3d.jpg".to_owned()))
 		);
-		assert_eq!(patch_settings_section(&app, "look", &json!({ "darkLayer": 0.9 })), Err(Stop::Refuse("darkLayer must be a number from 0.06 to 0.6".to_owned())));
+		assert_eq!(patch_settings_section(&app, "look", &json!({ "darkLayer": 0.9 })), Err(Stop::Refuse("darkLayer must be a number from 0.08 to 0.6".to_owned())));
 	}
 
 	#[test]

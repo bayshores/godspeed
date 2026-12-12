@@ -113,6 +113,10 @@ pub(crate) fn paint_moon(fact: &GraphFactRecord, center: Point<Pixels>, diameter
 	}
 	.opacity(alpha);
 	window.paint_quad(quad(disc, Corners::all(px(r)), inks.dark.opacity(alpha), Edges::all(px(ring)), rim, BorderStyle::Solid));
+	#[cfg(all(test, target_os = "macos"))]
+	if alpha >= 1. {
+		crate::kit::marks::note("fact", disc, rim, window);
+	}
 	match (asked, fact.moon_phase.min(4)) {
 		(false, _) if fact.in_lessons => {
 			let dot = diameter / 9.;

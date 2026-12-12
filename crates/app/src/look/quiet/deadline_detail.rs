@@ -150,7 +150,7 @@ fn ready_detail(model: &DeadlineDetailModel, detail: &DeadlineDetailData, snap: 
 	let save_err_el = snap
 		.save_error
 		.as_ref()
-		.map(|msg| Words::new(msg.clone(), Role::Ui, cx.look().tokens.status.wrong).named(DETAIL_PAGE, "save-error").wraps());
+		.map(|msg| Words::new(msg.clone(), Role::Ui, cx.look().tokens.error_ink()).named(DETAIL_PAGE, "save-error").wraps());
 
 	let narrow = matches!(room.width, Width::Narrow);
 	let head = deadline_head(model, detail, past, narrow, cx);
@@ -256,7 +256,7 @@ fn countdown_tile(detail: &DeadlineDetailData, now_ms: i64, past: bool, cx: &App
 	let (glass, fg, big, small): (_, _, String, Option<String>) = if detail.deadline.done {
 		(tokens.glass.tile, tokens.status.right, "Done".to_owned(), None)
 	} else if past {
-		(tokens.glass.tile, tokens.status.wrong, "Late".to_owned(), None)
+		(tokens.glass.tile, tokens.error_ink(), "Late".to_owned(), None)
 	} else if let Some(due_ms) = detail.deadline.due_ms {
 		let (num, unit) = count_block_parts(due_ms, now_ms);
 		(tokens.glass.lit, tokens.text.one, num, (!unit.is_empty()).then_some(unit))

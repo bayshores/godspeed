@@ -35,7 +35,7 @@ pub(crate) fn gap_card(model: GapCardModel, max_w: Pixels, cx: &App) -> AnyEleme
 	let width = max_w.min(px(CORNER_WIDTH));
 	let head = Words::new(model.gap.title.clone(), Role::Section, bar.ink).named("gap-notice", "title").wraps();
 	let line = Words::new(model.gap.line.clone(), Role::Ui, tokens.text.two).named("gap-notice", "line").wraps();
-	let error = model.error.clone().map(|err| Words::new(err, Role::Ui, tokens.status.wrong).named("gap-notice", "error").wraps());
+	let error = model.error.clone().map(|err| Words::new(err, Role::Ui, tokens.error_ink()).named("gap-notice", "error").wraps());
 	let busy = model.busy;
 	let main_key = if model.gap.close {
 		let (frame, gap_key, space_id, space_name, color) =

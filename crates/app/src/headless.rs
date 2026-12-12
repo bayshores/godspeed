@@ -43,19 +43,24 @@ pub(crate) struct Picture {
 	pub(crate) scale: f32,
 }
 
-/// Draws `window` and keeps the picture as `<name>.png` in `gs-app-pictures/<checkout>` in the
-/// temporary folder, so a person can look at it. Each checkout has its own folder, so worktrees
-/// testing at once never mix their pictures.
+/// Draws `window` and keeps the picture (`keep`).
 pub(crate) fn picture(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) -> Picture {
 	let width = cx.update_window(window, |_, window, _| window.viewport_size().width).unwrap();
 	let image = cx.capture_screenshot(window).unwrap();
+	keep(&image, name);
+	let scale = image.width() as f32 / f32::from(width);
+	Picture { image, scale }
+}
+
+/// Keeps `image` as `<name>.png` in `gs-app-pictures/<checkout>` in the temporary folder, so a
+/// person can look at it. Each checkout has its own folder, so worktrees testing at once never mix
+/// their pictures.
+pub(crate) fn keep(image: &RgbaImage, name: &str) {
 	let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).and_then(Path::file_name).unwrap();
 	let folder = std::env::temp_dir().join("gs-app-pictures").join(checkout);
 	std::fs::create_dir_all(&folder).unwrap();
 	let file: PathBuf = folder.join(format!("{name}.png"));
 	image.save(&file).unwrap();
-	let scale = image.width() as f32 / f32::from(width);
-	Picture { image, scale }
 }
 
 /// How many pixels inside `bounds` differ from the picture's top left corner, its background.

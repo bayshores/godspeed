@@ -107,7 +107,7 @@ pub(crate) fn settings(model: &SettingsModel, room: Room, window: &mut Window, c
 					.border_l_2()
 					.border_color(tokens.status.wrong)
 					.bg(tokens.surface.sheet)
-					.child(Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "save-error").wraps())
+					.child(Words::new(msg, Role::Ui, tokens.error_ink()).named(PAGE, "save-error").wraps())
 			});
 			v_flex().w_full().gap(px(16.)).children(err_el).child(section_body).into_any_element()
 		}

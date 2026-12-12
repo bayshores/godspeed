@@ -1,17 +1,54 @@
 //! Small indicators: a space's color square, a check box, the on and off mark, and step progress
-//! blocks.
+//! blocks. Those that carry meaning are noted in tests where they are painted, for the looks
+//! sweep's marks floor.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Div, Hsla, div, px};
+#[cfg(all(test, target_os = "macos"))]
+use gpui_kit::{Bounds, Pixels, Window};
 
 use crate::derive::all_facts::TickMark;
 use crate::look::ActiveLook as _;
 
+/// A mark that carries meaning, as painted: its kind, where it is painted, the part of that the
+/// content mask shows, and its own color.
+#[cfg(all(test, target_os = "macos"))]
+#[derive(Clone, Copy)]
+pub(crate) struct Noted {
+	pub(crate) name: &'static str,
+	pub(crate) bounds: Bounds<Pixels>,
+	pub(crate) shown: Bounds<Pixels>,
+	pub(crate) ink: Hsla,
+}
+
+#[cfg(all(test, target_os = "macos"))]
+thread_local! {
+	/// The marks painted since the last `take_noted`: the looks sweep holds them to the marks floor.
+	static NOTED: std::cell::RefCell<Vec<Noted>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) fn take_noted() -> Vec<Noted> {
+	NOTED.take()
+}
+
+/// Notes that the mark `name`, which carries meaning, was painted over `bounds` in `ink`.
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) fn note(name: &'static str, bounds: Bounds<Pixels>, ink: Hsla, window: &Window) {
+	NOTED.with_borrow_mut(|noted| noted.push(Noted { name, bounds, shown: bounds.intersect(&window.content_mask().bounds), ink }));
+}
+
+/// `mark`, which carries meaning in `ink`, noted where it is painted (`note`).
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) fn noted(mark: Div, name: &'static str, ink: Hsla) -> Div {
+	mark.child(gpui_kit::canvas(|_, _, _| {}, move |bounds, (), window, _| note(name, bounds, ink, window)).absolute().inset_0())
+}
+
 /// A 16 pt check box: `on` with a check in `mark` once checked, else `off`.
 pub(crate) fn check_box(checked: bool, (on, off, mark): (Hsla, Hsla, Hsla), cx: &App) -> Div {
-	div()
+	let check_box = div()
 		.size(px(16.))
 		.flex_none()
 		.rounded(cx.look().tokens.radius.mark_key)
@@ -19,7 +56,10 @@ pub(crate) fn check_box(checked: bool, (on, off, mark): (Hsla, Hsla, Hsla), cx: 
 		.flex()
 		.items_center()
 		.justify_center()
-		.children(checked.then(|| Icon::new(IconName::Check).size(px(11.)).text_color(mark)))
+		.children(checked.then(|| Icon::new(IconName::Check).size(px(11.)).text_color(mark)));
+	#[cfg(all(test, target_os = "macos"))]
+	let check_box = noted(check_box, "check-box", if checked { on } else { off });
+	check_box
 }
 
 /// The mark that carries on or off, never a fill: a check when on, a 16 pt empty ring in its
@@ -27,11 +67,16 @@ pub(crate) fn check_box(checked: bool, (on, off, mark): (Hsla, Hsla, Hsla), cx: 
 pub(crate) fn on_off(tick: TickMark, cx: &App) -> Div {
 	let tokens = &cx.look().tokens;
 	let mark = div().size(px(16.)).flex_none().flex().items_center().justify_center();
-	match tick {
-		TickMark::Checked => mark.child(Icon::new(IconName::Check).size(px(16.)).text_color(tokens.text.one)),
-		TickMark::Empty => mark.rounded_full().border_2().border_color(tokens.text.four),
-		TickMark::Mixed => mark.rounded_full().border_2().border_color(tokens.text.two).child(div().w(px(8.)).h(px(2.)).rounded(tokens.radius.mark_key).bg(tokens.text.one)),
-	}
+	let (mark, ink) = match tick {
+		TickMark::Checked => (mark.child(Icon::new(IconName::Check).size(px(16.)).text_color(tokens.text.one)), tokens.text.one),
+		TickMark::Empty => (mark.rounded_full().border_2().border_color(tokens.text.four), tokens.text.four),
+		TickMark::Mixed => (mark.rounded_full().border_2().border_color(tokens.text.two).child(div().w(px(8.)).h(px(2.)).rounded(tokens.radius.mark_key).bg(tokens.text.one)), tokens.text.two),
+	};
+	#[cfg(all(test, target_os = "macos"))]
+	let mark = noted(mark, "on-off", ink);
+	#[cfg(not(all(test, target_os = "macos")))]
+	let _ = ink;
+	mark
 }
 
 /// The 10 pt square in the space color `color`, 0 to 7.
@@ -53,6 +98,9 @@ pub(crate) fn step_blocks(done: u32, total: u32, cx: &App) -> Div {
 	let tokens = &cx.look().tokens;
 	h_flex().flex_wrap().gap(px(3.)).children((0..total).map(|at| {
 		let fill = if at < done { tokens.text.one } else { tokens.surface.border };
-		div().size(px(12.)).flex_none().bg(fill)
+		let block = div().size(px(12.)).flex_none().bg(fill);
+		#[cfg(all(test, target_os = "macos"))]
+		let block = noted(block, "step", fill);
+		block
 	}))
 }

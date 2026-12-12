@@ -34,7 +34,7 @@ pub(crate) fn draw_web_search(page: &Entity<SettingsTeachingPage>, window: &mut 
 	let record = match search {
 		Read::Ready(r) => r,
 		Read::Waiting { .. } => return Words::new("Checking web search...", Role::Ui, tokens.text.three).named(PAGE, "tavily-loading").into_any_element(),
-		Read::Failed(msg) => return Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "tavily-failed").wraps().into_any_element(),
+		Read::Failed(msg) => return Words::new(msg, Role::Ui, tokens.error_ink()).named(PAGE, "tavily-failed").wraps().into_any_element(),
 	};
 	let key_card = draw_tavily_key_card(page, &record, &tavily_input, (changing, busy), error, window, cx);
 	let usage_card = draw_tavily_usage_card(&record, cx);
@@ -165,7 +165,7 @@ pub(crate) fn draw_remembered(page: &Entity<SettingsTeachingPage>, teacher: &str
 	let tokens = &cx.look().tokens;
 	let body: AnyElement = match notes {
 		Read::Waiting { .. } => Words::new("Loading notes...", Role::Body, tokens.text.two).named(PAGE, "notes-loading").into_any_element(),
-		Read::Failed(err) => Words::new(err, Role::Ui, tokens.status.wrong).named(PAGE, "notes-error").wraps().into_any_element(),
+		Read::Failed(err) => Words::new(err, Role::Ui, tokens.error_ink()).named(PAGE, "notes-error").wraps().into_any_element(),
 		Read::Ready(items) if items.is_empty() => Words::new(format!("{teacher} hasn't saved any notes about you yet."), Role::Body, tokens.text.three).named(PAGE, "notes-empty").wraps().into_any_element(),
 		Read::Ready(items) => {
 			let rows: Vec<AnyElement> = items
@@ -176,7 +176,7 @@ pub(crate) fn draw_remembered(page: &Entity<SettingsTeachingPage>, teacher: &str
 			v_flex().w_full().gap(px(8.)).children(rows).into_any_element()
 		}
 	};
-	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "notes-action-error").wraps());
+	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.error_ink()).named(PAGE, "notes-action-error").wraps());
 	sheet(cx)
 		.id(reg("settings-teaching:remembered"))
 		.flex()
@@ -330,7 +330,7 @@ pub(crate) fn draw_instructions(page: &Entity<SettingsTeachingPage>, area_id: &'
 		.test_support();
 
 	let footer = draw_instructions_footer(page, has_override, dirty, ask, busy, cx);
-	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "instructions-error").wraps());
+	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.error_ink()).named(PAGE, "instructions-error").wraps());
 	let narrow = room.size.width < px(900.);
 	let page_max_w = tokens.size.page_max_w;
 	let editor_sheet = sheet(cx)

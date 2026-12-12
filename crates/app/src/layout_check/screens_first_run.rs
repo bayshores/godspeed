@@ -52,13 +52,7 @@ pub(super) fn unready_health() -> AgentHealthView {
 fn check_window_rules(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str, width: f32) {
 	settle(cx, window);
 	let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
-	let breaches = [
-		rules::inside_the_window(&found, viewport),
-		rules::not_covered(&found),
-		rules::no_text_cut_off(&found),
-		rules::hollow_boxes(&found),
-	]
-	.concat();
+	let breaches = super::window_breaches(&found, viewport);
 	assert!(breaches.is_empty(), "{label} at {width}x{HEIGHT} broke rules:\n{}", breaches.join("\n"));
 	let asked = frames_asked_at_rest(cx, window);
 	assert_eq!(asked, 0, "{label} at {width}x{HEIGHT} kept asking for {asked} frames at rest");
@@ -68,12 +62,12 @@ fn check_restart_dialog_rules(cx: &mut HeadlessAppContext, window: AnyWindowHand
 	settle(cx, window);
 	let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
 	let card = rules::within(found, "reg:dialog:restart-update");
-	let mut breaches = [rules::inside_the_window(&card, viewport), rules::not_covered(&card), rules::no_text_cut_off(&card), rules::hollow_boxes(&card)].concat();
+	let mut breaches = super::window_breaches(&card, viewport);
 	breaches.extend(tab_order::check_dialog_reach(cx, window, "reg:dialog:restart-update"));
 	assert!(breaches.is_empty(), "restart-update dialog at {width}x{HEIGHT}:\n{}", breaches.join("\n"));
 }
 
-fn seed_all_five_settings_tabs(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
+pub(super) fn seed_all_five_settings_tabs(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
 	screens_settings::prepare_settings(cx, window, frame);
 	let (t_settings, t_segments, t_notes, t_search) = screens_settings_agent::sample_teaching_fixture();
 	let (installed, listed) = screens_settings_agent::sample_plugins_fixture();

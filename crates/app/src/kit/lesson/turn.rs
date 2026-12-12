@@ -60,7 +60,7 @@ pub(super) fn typed_answer(answer: &Answer, verdict: Option<Verdict>, typed_righ
 		let color = match verdict {
 			Verdict::Right => tokens.status.right,
 			Verdict::Partial => tokens.status.soon,
-			Verdict::Wrong => tokens.status.wrong,
+			Verdict::Wrong => tokens.error_ink(),
 			Verdict::DidntKnow | Verdict::Skipped => tokens.text.two,
 		};
 		Words::new(verdict.word(), Role::Key, color).named("lesson", "typed-verdict")

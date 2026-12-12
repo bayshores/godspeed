@@ -162,12 +162,17 @@ fn weakest_first_rows(plan: &[Json], color_index: usize, tallies: &HashMap<Share
 					)
 					.child(div().size(px(8.)).flex_none().rounded(tokens.radius.square).bg(dot_color))
 					.child(div().flex_1().min_w_0().child(Words::new(tname, Role::Ui, tokens.text.one).named(DETAIL_PAGE, &format!("ramp-t-{tid}")).wraps()))
-					.child(div().flex_none().child(Words::new(tally_text, Role::Ui, tokens.text.two).named(DETAIL_PAGE, &format!("ramp-r-{tid}"))))
+					.child(rate_words(tally_text, tid, cx))
 					.into_any_element(),
 			);
 		}
 	}
 	v_flex().w_full().gap(px(2.)).children(rows).into_any_element()
+}
+
+/// A topic's rate at a row's end: its own width while the row has room, wrapped when it has not.
+fn rate_words(tally: String, tid: &str, cx: &App) -> AnyElement {
+	div().min_w_0().child(Words::new(tally, Role::Ui, cx.look().tokens.text.two).wraps().named(DETAIL_PAGE, &format!("ramp-r-{tid}"))).into_any_element()
 }
 
 fn flat_topic_rows(topics: &[Json], tallies: &HashMap<SharedString, TopicTallyRecord>, cx: &App) -> AnyElement {
@@ -193,7 +198,7 @@ fn flat_topic_rows(topics: &[Json], tallies: &HashMap<SharedString, TopicTallyRe
 				.gap(px(12.))
 				.child(div().size(px(8.)).flex_none().rounded(tokens.radius.square).bg(dot_color))
 				.child(div().flex_1().min_w_0().child(Words::new(tname, Role::Ui, tokens.text.one).named(DETAIL_PAGE, &format!("ramp-t-{tid}")).wraps()))
-				.child(div().flex_none().child(Words::new(tally_text, Role::Ui, tokens.text.two).named(DETAIL_PAGE, &format!("ramp-r-{tid}"))))
+				.child(rate_words(tally_text, tid, cx))
 				.into_any_element()
 		})
 		.collect();
@@ -215,7 +220,7 @@ pub(crate) fn mocks_panel(spec: &PathSpec<'_>, window: &mut Window, cx: &mut App
 	});
 	let rows: Vec<AnyElement> = spec.mocks.iter().map(|m| mock_row(spec, m, removing.as_ref() == Some(&m.id), busy, window, cx)).collect();
 	let err_el = (!box_open)
-		.then(|| error.map(|msg| Words::new(msg, Role::Ui, cx.look().tokens.status.wrong).named(DETAIL_PAGE, "mocks-error").wraps()))
+		.then(|| error.map(|msg| Words::new(msg, Role::Ui, cx.look().tokens.error_ink()).named(DETAIL_PAGE, "mocks-error").wraps()))
 		.flatten();
 	let failed = spec.mocks_failed.then(|| read_failed(spec.page, ("Couldn't read your mocks for this deadline.", "mocks-failed", "retry-mocks"), cx));
 
@@ -310,7 +315,7 @@ fn mock_box_card(page: &Entity<DeadlineDetailPage>, state: MockBoxState<'_>, win
 		.child(Words::new("Cancel", Role::Key, tokens.text.one).named(DETAIL_PAGE, "mock-cancel"))
 		.on_click(move |_, _, cx| p_cancel.update(cx, DeadlineDetailPage::close_mock_box));
 
-	let err_el = error.map(|msg| Words::new(msg.clone(), Role::Ui, tokens.status.wrong).named(DETAIL_PAGE, "mock-box-err").wraps());
+	let err_el = error.map(|msg| Words::new(msg.clone(), Role::Ui, tokens.error_ink()).named(DETAIL_PAGE, "mock-box-err").wraps());
 	v_flex()
 		.id(reg("deadline:mock-box"))
 		.w_full()

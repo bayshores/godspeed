@@ -56,7 +56,7 @@ pub(crate) fn overdue_notice(model: OverdueModel, max_w: Pixels, cx: &App) -> Op
 			.collect();
 		v_flex().id(reg("overdue-notice-list")).w_full().gap(px(4.)).children(rows).test_support()
 	});
-	let error = model.error.clone().map(|err| Words::new(err, Role::Ui, tokens.status.wrong).named("overdue-notice", "error").wraps());
+	let error = model.error.clone().map(|err| Words::new(err, Role::Ui, tokens.error_ink()).named("overdue-notice", "error").wraps());
 	let actions = overdue_actions(&model, first, multi, &active_ticked, &unticked, cx);
 	let width = max_w.min(px(312.));
 	let card = v_flex()

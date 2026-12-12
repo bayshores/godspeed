@@ -75,7 +75,7 @@ pub(crate) fn graph(model: &GraphModel, room: Room, window: &mut Window, cx: &mu
 				.px(pad_x)
 				.py(px(24.))
 				.gap(px(12.))
-				.child(Words::new("Couldn't load your graph.", Role::Body, tokens.status.wrong).named(PAGE, "load-failed").wraps())
+				.child(Words::new("Couldn't load your graph.", Role::Body, tokens.error_ink()).named(PAGE, "load-failed").wraps())
 				.child(Words::new(why.clone(), Role::Ui, tokens.text.two).named(PAGE, "load-failed-detail").wraps())
 				.child(h_flex().child(retry))
 				.test_support()

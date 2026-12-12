@@ -95,7 +95,7 @@ pub(crate) fn visual_figure(page: &Entity<LessonPage>, fig: &VisualFigure, name:
 			.gap(px(4.))
 			.rounded(tokens.radius.row)
 			.bg(tokens.surface.raised)
-			.child(Words::new("Figure could not be drawn", Role::Ui, tokens.status.wrong).named("lesson", &format!("{name}-failed-head")))
+			.child(Words::new("Figure could not be drawn", Role::Ui, tokens.error_ink()).named("lesson", &format!("{name}-failed-head")))
 			.child(Words::new(reason.clone(), Role::Body, tokens.text.two).named("lesson", &format!("{name}-failed-body")).wraps())
 			.test_support()
 			.into_any_element();

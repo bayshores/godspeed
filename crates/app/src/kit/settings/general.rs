@@ -148,7 +148,7 @@ fn notes_folder_group(page: &Entity<SettingsPage>, snap: &SettingsSnapshot, ui: 
 		if !snap.vault_read_failed {
 			return None;
 		}
-		let err = Words::new("The notes folder could not be read.", Role::Ui, cx.look().tokens.status.wrong).named(PAGE, "vault-read-err").wraps().into_any_element();
+		let err = Words::new("The notes folder could not be read.", Role::Ui, cx.look().tokens.error_ink()).named(PAGE, "vault-read-err").wraps().into_any_element();
 		return Some(settings_group("vault", "Notes folder", vec![err], cx));
 	};
 	let folder_el = vault_folder_block(page, status, ui, window, cx);
@@ -163,7 +163,7 @@ fn vault_folder_block(page: &Entity<SettingsPage>, status: &VaultStatus, ui: &Va
 	let tokens = &cx.look().tokens;
 
 	let body: AnyElement = if let Some(folder) = &status.folder {
-		let line_color = if problem { tokens.status.wrong } else { tokens.text.two };
+		let line_color = if problem { tokens.error_ink() } else { tokens.text.two };
 		let actions: Vec<AnyElement> = if problem {
 			let (p_retry, p_pick) = (page.clone(), page.clone());
 			let mut retry = keys::plain(PAGE, "vault-retry", "Try again", cx);
@@ -241,7 +241,7 @@ fn vault_folder_block(page: &Entity<SettingsPage>, status: &VaultStatus, ui: &Va
 		let cancel = keys::quiet(PAGE, "vault-path-cancel", "Cancel", cx).on_click(move |_, _, cx| p_cancel.update(cx, SettingsPage::cancel_vault_field));
 		h_flex().w_full().items_center().gap(px(8.)).child(div().flex_1().min_w_0().child(input_el)).child(cancel).child(go)
 	});
-	let err_el = error.map(|msg| Words::new(msg.clone(), Role::Ui, cx.look().tokens.status.wrong).named(PAGE, "vault-error").wraps());
+	let err_el = error.map(|msg| Words::new(msg.clone(), Role::Ui, cx.look().tokens.error_ink()).named(PAGE, "vault-error").wraps());
 
 	v_flex().w_full().gap(px(10.)).py(px(14.)).child(body).children(typing_row).children(err_el).into_any_element()
 }

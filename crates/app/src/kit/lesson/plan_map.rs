@@ -126,7 +126,7 @@ pub(crate) fn plan_dialog(
 	let card_w = dialog::width(px(1080.), window, cx);
 	let (muted, wrong, well, ui_size, ui_line, bar_edge) = {
 		let tokens = &cx.look().tokens;
-		(tokens.bar.muted, tokens.bar.wrong, tokens.bar.card, f32::from(tokens.type_.ui.size), f32::from(tokens.type_.ui.line), tokens.bar.edge)
+		(tokens.bar.muted, tokens.error_ink(), tokens.bar.card, f32::from(tokens.type_.ui.size), f32::from(tokens.type_.ui.line), tokens.bar.edge)
 	};
 	let shown: AnyElement = if steps.titles.is_empty() {
 		Words::new("No plan in this lesson yet.", Role::Ui, muted).named("plan-popup", "empty").into_any_element()

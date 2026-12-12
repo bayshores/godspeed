@@ -43,7 +43,7 @@ pub(crate) fn error_lines(model: &GraphModel, pad_x: gpui_kit::Pixels, cx: &App)
 		return None;
 	}
 	let tokens = &cx.look().tokens;
-	let errs = model.errors.iter().enumerate().map(|(i, err)| Words::new(err.clone(), Role::Ui, tokens.status.wrong).named(PAGE, &format!("error-{i}")).wraps());
+	let errs = model.errors.iter().enumerate().map(|(i, err)| Words::new(err.clone(), Role::Ui, tokens.error_ink()).named(PAGE, &format!("error-{i}")).wraps());
 	Some(v_flex().id(reg("graph:errors")).w_full().max_w(tokens.size.page_max_w).mx_auto().px(pad_x).pt(px(12.)).gap(px(2.)).children(errs).test_support().into_any_element())
 }
 

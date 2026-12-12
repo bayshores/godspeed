@@ -16,10 +16,11 @@ const BACKDROP_KINDS: [&str; 4] = ["fog", "desktop", "picture", "color"];
 /// The darkest the darkness goes (black at this alpha).
 pub const DARKNESS_MAX: f64 = 0.6;
 /// The least darkness: the lowest whole percent at which full words keep their contrast floor on
-/// the fog, the desktop and a picture for every space color, measured by the app's layout gate
+/// the fog in every color, the desktop and a picture for every space color the strips can give,
+/// measured by the app's layout gate
 /// (`words_hold_their_floors_from_the_least_darkness_up`). Quiet words are lifted where they
 /// would miss it.
-pub const DARKNESS_LEAST: f64 = 0.06;
+pub const DARKNESS_LEAST: f64 = 0.08;
 /// The darkness when the learner never set it.
 pub const DARKNESS_START: f64 = 0.3;
 
@@ -224,8 +225,8 @@ mod tests {
 	#[test]
 	fn the_darkness_is_never_under_its_least() {
 		let check = |raw: &str| check_look_field("darkLayer", &parse(raw).unwrap());
-		assert_eq!(check("0.05"), Some(Err(format!("darkLayer must be a number from {DARKNESS_LEAST} to {DARKNESS_MAX}"))));
-		assert_eq!(check("0.06"), Some(Ok(json!(0.06))));
+		assert_eq!(check("0.07"), Some(Err(format!("darkLayer must be a number from {DARKNESS_LEAST} to {DARKNESS_MAX}"))));
+		assert_eq!(check("0.08"), Some(Ok(json!(0.08))));
 		assert_eq!(clean(r#"{"darkLayer":0.01}"#), format!(r#"{{"darkLayer":{DARKNESS_LEAST}}}"#), "a stored lower value is lifted on read");
 		assert_eq!(clean(r#"{"darkLayer":0}"#), format!(r#"{{"darkLayer":{DARKNESS_LEAST}}}"#));
 	}
@@ -233,7 +234,7 @@ mod tests {
 	#[test]
 	fn the_strict_check_names_the_bad_value() {
 		let check = |key: &str, raw: &str| check_look_field(key, &parse(raw).unwrap());
-		assert_eq!(check("darkLayer", "0.7"), Some(Err("darkLayer must be a number from 0.06 to 0.6".to_owned())));
+		assert_eq!(check("darkLayer", "0.7"), Some(Err("darkLayer must be a number from 0.08 to 0.6".to_owned())));
 		assert_eq!(check("backdrop", "null"), Some(Err("backdrop must be an object".to_owned())));
 		assert_eq!(check("motion", r#""zen""#), None);
 		assert_eq!(check("grain", "true"), None);

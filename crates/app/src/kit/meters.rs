@@ -64,7 +64,10 @@ pub(crate) fn meter(id: &str, parts: &[(f32, Hsla)], filled: f32, height: Option
 			.map(|(at, (weight, color))| {
 				let share = motion::to(at, weight / total * filled, moves.glide, Travel::Place, window, cx);
 				let first = shown.at(moves.first, moves.apart * u32::try_from(at).unwrap_or(0), Travel::Place, window, cx);
-				div().h_full().flex_none().w(relative(share * first)).bg(*color).into_any_element()
+				let part = div().h_full().flex_none().w(relative(share * first)).bg(*color);
+				#[cfg(all(test, target_os = "macos"))]
+				let part = super::marks::noted(part, "meter", *color);
+				part.into_any_element()
 			})
 			.collect()
 	});

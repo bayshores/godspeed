@@ -30,7 +30,7 @@ use crate::pages::lesson::Waits;
 use crate::derive::lesson_box::BoxAction;
 use crate::records::lesson::{BackgroundJob, LessonRecord, LiveWork, WorkStep, read_lesson};
 
-fn sample_models() -> Vec<Model> {
+pub(super) fn sample_models() -> Vec<Model> {
 	vec![
 		// Claude Code's list as the runtime reads it: its own default row, named for the model it
 		// runs, then its alias rows.

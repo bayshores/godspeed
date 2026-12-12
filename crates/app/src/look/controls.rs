@@ -46,7 +46,6 @@ pub(crate) struct FieldLook {
 	pub(crate) radius: Pixels,
 	/// Its empty sides around what is typed.
 	pub(crate) side: Pixels,
-	pub(crate) error: Hsla,
 	/// Between the field and its error line.
 	pub(crate) error_gap: Pixels,
 }

@@ -25,7 +25,7 @@ pub(crate) fn delete_question(page: &Entity<GraphPage>, ask: &DeleteAsk, chains:
 		.enumerate()
 		.map(|(i, line)| Words::new(line, Role::Ui, tokens.text.one).named(PAGE, &format!("delete-name-{i}")).wraps());
 	let what = if n == 1 { "This permanently deletes it and every link that names it. This cannot be undone." } else { "This permanently deletes them and every link that names them. This cannot be undone." };
-	let error = ask.error.clone().map(|why| Words::new(why, Role::Ui, tokens.status.wrong).named(PAGE, "delete-error").wraps());
+	let error = ask.error.clone().map(|why| Words::new(why, Role::Ui, tokens.error_ink()).named(PAGE, "delete-error").wraps());
 	let (cancel_page, go_page) = (page.clone(), page.clone());
 	let mut cancel = keys::plain(PAGE, "delete-cancel", "Cancel", cx).disabled(ask.busy);
 	let mut go = keys::danger(PAGE, "delete-confirm", if ask.busy { "Deleting" } else { "Delete" }, cx).pending(ask.busy);

@@ -24,7 +24,7 @@ use crate::view_state::ViewStateStore;
 
 const SHOT_DIR_ENV: &str = "GS_QUESTIONS_SHOTS";
 
-fn multi_choice_question() -> PendingQuestion {
+pub(super) fn multi_choice_question() -> PendingQuestion {
 	build_pending_question(
 		"call_multi_1",
 		None,
@@ -45,7 +45,7 @@ fn multi_choice_question() -> PendingQuestion {
 	)
 }
 
-fn code_question() -> PendingQuestion {
+pub(super) fn code_question() -> PendingQuestion {
 	build_pending_question(
 		"call_code_1",
 		None,

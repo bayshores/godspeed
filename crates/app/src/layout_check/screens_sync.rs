@@ -21,7 +21,7 @@ use crate::kit::{ctl, reg};
 use crate::pages::Place;
 use crate::records::feed::tests::RUNTIME;
 
-fn mixed_sync_overview() -> Vec<SpaceSyncStatus> {
+pub(super) fn mixed_sync_overview() -> Vec<SpaceSyncStatus> {
 	vec![
 		SpaceSyncStatus {
 			space_id: "spc_cse29".into(),
@@ -111,7 +111,7 @@ fn check_overlay(cx: &mut HeadlessAppContext, window: AnyWindowHandle, region: &
 	assert!(breaches.is_empty(), "{label}:\n{}", breaches.join("\n"));
 }
 
-fn seed_overview(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, overview: Vec<SpaceSyncStatus>) {
+pub(super) fn seed_overview(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, overview: Vec<SpaceSyncStatus>) {
 	cx.update(|cx| {
 		let feed = frame.read(cx).feed().clone();
 		feed.update(cx, |feed, cx| feed.set_sync_overview(overview, cx));
@@ -133,7 +133,7 @@ pub(super) fn global_file_sync_home_and_dialog_pass_at_all_widths_and_themes() {
 	check_live_sync_service_round_trip();
 }
 
-fn open_sync_from_space_menu(cx: &mut HeadlessAppContext, window: AnyWindowHandle, space_id: &str) {
+pub(super) fn open_sync_from_space_menu(cx: &mut HeadlessAppContext, window: AnyWindowHandle, space_id: &str) {
 	click_and_settle(cx, window, ctl("nav", &format!("space-more-{space_id}")));
 	cx.update_window(window, |_, window, cx| window.click(ctl("menu", "sync-space-files"), cx)).unwrap();
 }

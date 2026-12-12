@@ -204,33 +204,70 @@ fn judged_backdrops() -> Vec<(&'static str, Backdrop)> {
 /// The eight space colors and a spread of free ones.
 fn judged_colors() -> Vec<gpui_kit::Hsla> {
 	use crate::look::tint::{free_color, held_lightness, space_color};
-	use gs_core::contracts::oklch::Oklch;
+	use gs_core::contracts::oklch::{Oklch, most_chroma};
 
 	let mut colors: Vec<gpui_kit::Hsla> = (0..8).map(|index| space_color(Some(index))).collect();
-	for hue in (0..360).step_by(30) {
-		for chroma in [0.05, 0.15, 0.25] {
-			colors.push(free_color(Oklch { lightness: held_lightness(), chroma, hue: f64::from(hue) }));
+	for hue in (0..360).step_by(30).map(f64::from) {
+		for share in [0.2, 0.6, 1.] {
+			colors.push(free_color(Oklch { lightness: held_lightness(), chroma: share * most_chroma(held_lightness(), hue), hue }));
 		}
 	}
 	colors
 }
 
 /// The words, as the window gives them (quiet ones lifted where needed), that miss a floor at the
-/// darkness `dark` on the page as seen, for every judged background and color.
+/// darkness `dark` on the page as seen, for every judged background and color. The strips' ends,
+/// which a sample of hues misses, are judged too: the fog whose page is the lightest at `dark`, and
+/// the darkest and the lightest space color.
+///
+/// On the fog, the marks drawn in the words' tiers (the on and off mark, a done step) keep the
+/// marks' floor wherever they can. Where they cannot, which is the owner's call on their colors,
+/// no pair measures under what the sweep's own fog looks measure for that mark, so the sweep's
+/// list of faults holds every pair a learner can set. The quiet tier on the page is not judged as a
+/// mark: the quiet words' floor in the same loop holds it at `WORDS_FLOOR` for every pair, where
+/// `words_on` keeps it by lifting it or leaving it, so its spread at that floor is only rounding.
 fn floor_misses(dark: f32) -> Vec<String> {
 	use crate::look::derive_theme::contrast_ratio;
 	use crate::look::ground::{Ground, panel};
-	use crate::look::tint::seen;
+	use crate::look::tint::{free_color, seen};
 
-	use super::hover_contrast::{PANEL_WORDS_FLOOR, WORDS_FLOOR};
+	use super::hover_contrast::{MARKS_FLOOR, PANEL_WORDS_FLOOR, WORDS_FLOOR};
+	use super::looks::{self, Behind, fog_page_end, strongest};
+	use super::looks_sweep::SAME_MEASURE;
 
 	let rgb = |color: gpui_kit::Hsla| {
 		let c = color.to_rgb();
 		[f64::from(c.r), f64::from(c.g), f64::from(c.b)]
 	};
-	let colors = judged_colors();
+	// The marks of the space colored `color` on `page`, by tier and surface, and how each measures.
+	let marks = |color, page| {
+		let words = crate::look::quiet::words_on(color, page);
+		let ratio = |ink, under| contrast_ratio(rgb(seen(ink, under)), rgb(under));
+		let on_panel = panel(page);
+		[
+			("full", ratio(words.one, page)),
+			("faint", ratio(words.four, page)),
+			("full on a panel", ratio(words.one, on_panel)),
+			("quiet on a panel", ratio(words.two, on_panel)),
+			("faint on a panel", ratio(words.four, on_panel)),
+		]
+	};
+	// Each mark's least on the fog looks the sweep renders, as they are drawn.
+	let mut rendered = [f64::INFINITY; 5];
+	for look in looks::all() {
+		if let Behind::Fog(fog) = look.behind {
+			let page = Ground::of(&Backdrop::fog(fog), look.darkness).page();
+			for (least, (_, ratio)) in rendered.iter_mut().zip(marks(look.space_color(), page)) {
+				*least = least.min(ratio);
+			}
+		}
+	}
+	let mut colors = judged_colors();
+	colors.extend([true, false].map(|lightest| free_color(strongest(lightest))));
+	let mut backdrops = judged_backdrops();
+	backdrops.push(("the lightest fog", Backdrop::fog(fog_page_end(true, dark))));
 	let mut misses = Vec::new();
-	for (name, backdrop) in &judged_backdrops() {
+	for (name, backdrop) in &backdrops {
 		let ground = Ground::of(backdrop, dark);
 		for color in &colors {
 			let page = ground.page();
@@ -239,6 +276,13 @@ fn floor_misses(dark: f32) -> Vec<String> {
 				let ratio = contrast_ratio(rgb(seen(ink, under)), rgb(under));
 				if ratio < floor {
 					misses.push(format!("{name} at dark {dark}, color {:?}: {tier} words {ratio:.2} under {floor}", color.to_rgb()));
+				}
+			}
+			if matches!(backdrop, Backdrop::Fog(_)) {
+				for ((tier, ratio), least) in marks(*color, page).into_iter().zip(rendered) {
+					if ratio < MARKS_FLOOR && ratio < least - SAME_MEASURE {
+						misses.push(format!("{name} at dark {dark}, color {:?}: {tier} mark {ratio:.2} under {MARKS_FLOOR} and under the sweep's fog looks' {least:.2}", color.to_rgb()));
+					}
 				}
 			}
 			// Quiet words stay quieter than full words, however far they are lifted.

@@ -170,7 +170,7 @@ fn topic_pane_actions(
 			.child(Words::new(label, Role::Key, tokens.text.one).named(PAGE, "topic-note-open"))
 			.on_click(move |_, _, cx| note_page.update(cx, |g, cx| g.open_topic_note(path.clone(), obsidian, cx)))
 	});
-	let note_err = model.source_error.clone().map(|err| Words::new(err, Role::Ui, tokens.status.wrong).named(PAGE, "topic-note-err").wraps());
+	let note_err = model.source_error.clone().map(|err| Words::new(err, Role::Ui, tokens.error_ink()).named(PAGE, "topic-note-err").wraps());
 	let build_key = (!buildable_ids.is_empty()).then(|| {
 		let build_page = model.page.clone();
 		let build_topic = topic.id.clone();
@@ -234,7 +234,7 @@ pub(crate) fn fact_pane(
 	}
 
 	let source_key = fact_source_key(model, data, fact, cx);
-	let source_err = model.source_error.clone().map(|err| Words::new(err, Role::Ui, tokens.status.wrong).named(PAGE, "fact-source-err").wraps());
+	let source_err = model.source_error.clone().map(|err| Words::new(err, Role::Ui, tokens.error_ink()).named(PAGE, "fact-source-err").wraps());
 
 	let del_page = model.page.clone();
 	let (del_id, del_name) = (fact.id.to_string(), fact.name.to_string());

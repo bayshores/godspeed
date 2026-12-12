@@ -257,12 +257,14 @@ mod tests {
 	use super::*;
 	use crate::records::settings_page::patch_look_now;
 
-	/// Every stop of the darkness, the top one too, is saved as the exact percent.
+	/// Every stop of the darkness, the top one and the least too, is saved as the exact percent.
 	#[test]
 	fn every_darkness_stop_is_saved_exactly() {
+		use gs_core::records::settings_look::DARKNESS_LEAST;
+
 		let root = std::env::temp_dir().join(format!("gs-darkness-{}-{}", std::process::id(), gs_base::clock::now_ms()));
 		let app = gs_services::App::new(gs_base::config::Paths::new(root.join("data"), root.join("home"), root.join("tmp"), root.clone()), None);
-		for stop in [60, 6] {
+		for stop in [60, (DARKNESS_LEAST * 100.).round() as usize] {
 			patch_look_now(&app, &darkness_patch(stop)).unwrap_or_else(|why| panic!("stop {stop} was refused: {why}"));
 			let saved = app.stores.settings.read_settings().unwrap().expect("saved settings")["look"]["darkLayer"].as_f64();
 			assert_eq!(saved, Some(stop as f64 / 100.), "stop {stop}");

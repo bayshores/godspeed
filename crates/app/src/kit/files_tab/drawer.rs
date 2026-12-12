@@ -282,7 +282,7 @@ fn drawer_body(drawer: &Entity<FileTreeDrawerPage>, has_space: bool, selected: O
 	};
 	match &tree_read {
 		Read::Waiting { .. } => div().flex_1().px(px(14.)).py(px(8.)).child(Words::new("Loading files...", Role::Ui, bar.muted).named(DRAWER_PAGE, "loading")).into_any_element(),
-		Read::Failed(why) => div().flex_1().px(px(14.)).py(px(8.)).child(Words::new(why.clone(), Role::Ui, bar.wrong).named(DRAWER_PAGE, "failed").wraps()).into_any_element(),
+		Read::Failed(why) => div().flex_1().px(px(14.)).py(px(8.)).child(Words::new(why.clone(), Role::Ui, cx.look().tokens.error_ink()).named(DRAWER_PAGE, "failed").wraps()).into_any_element(),
 		Read::Ready(tree) => {
 			let selected_key = selected.map(tree_node_key);
 			let cb = drawer_tree_callbacks(drawer);

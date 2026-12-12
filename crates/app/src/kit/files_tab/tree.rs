@@ -111,7 +111,7 @@ fn file_tree_inner(
 		let label = if parsed.trim().is_empty() { root.trim() } else { parsed.as_str() };
 		tree_root_bar(spec.page, label, has_dirs, any_expanded, &cb, cx)
 	});
-	let err_el = spec.error.map(|msg| Words::new(msg.clone(), Role::Ui, cx.look().tokens.status.wrong).named(spec.page, "tree-error").wraps());
+	let err_el = spec.error.map(|msg| Words::new(msg.clone(), Role::Ui, cx.look().tokens.error_ink()).named(spec.page, "tree-error").wraps());
 	let env = TreeRowEnv { page: spec.page, linked_root: spec.tree.linked_root.as_ref(), busy: spec.busy, cb: &cb };
 	let (picked_tone, picked_radius) = (cx.look().tokens.choice.picked, cx.look().tokens.radius.key);
 
@@ -245,7 +245,7 @@ fn build_linked_items(spec: &TreeViewSpec<'_>, linked_rows: &[FlatTreeRow], env:
 	if linked_rows.is_empty() && spec.creating_in.is_none() {
 		let tokens = &cx.look().tokens;
 		let msg = if let Some(err) = &spec.tree.read_error {
-			Words::new(err.clone(), Role::Ui, tokens.status.wrong).named(spec.page, "tree-empty").wraps()
+			Words::new(err.clone(), Role::Ui, tokens.error_ink()).named(spec.page, "tree-empty").wraps()
 		} else if !spec.filter_query.trim().is_empty() {
 			Words::new(format!("No matches for \"{}\".", spec.filter_query.trim()), Role::Ui, tokens.text.two).named(spec.page, "tree-empty").wraps()
 		} else {

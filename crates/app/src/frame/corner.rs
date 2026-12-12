@@ -220,6 +220,13 @@ impl Frame {
 		cx.notify();
 	}
 
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn set_overdue_error_fixture(&mut self, why: &str, cx: &mut Context<Self>) {
+		self.corner.overdue_error = Some(why.to_owned().into());
+		self.corner.version += 1;
+		cx.notify();
+	}
+
 	/// Drops `ids` from the multi-item overdue selection once they are marked done.
 	pub(crate) fn clear_overdue_ticks(&mut self, ids: &[SharedString], cx: &mut Context<Self>) {
 		for id in ids {

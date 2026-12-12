@@ -86,7 +86,7 @@ pub(crate) fn old_setup_notice(model: OldSetupNoticeModel, max_w: Pixels, cx: &A
 		.enumerate()
 		.map(|(i, line)| Words::new(line, Role::Ui, bar.muted).named(PAGE, &format!("body-{i}")).wraps().into_any_element())
 		.collect();
-	let err_el = model.error.map(|msg| Words::new(msg, Role::Ui, bar.wrong).named(PAGE, "error").wraps());
+	let err_el = model.error.map(|msg| Words::new(msg, Role::Ui, cx.look().tokens.error_ink()).named(PAGE, "error").wraps());
 
 	let actions = if model.removed.is_some() {
 		let on_dismiss = model.on_dismiss;

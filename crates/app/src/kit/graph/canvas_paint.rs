@@ -248,6 +248,10 @@ fn paint_cluster_stars(st: &PaintState, k: &Cluster, ctx: StarCtx<'_>, window: &
 			}
 			let rect = Bounds::new(center - point(px(half), px(half)), size(px(star_side), px(star_side)));
 			window.paint_quad(fill(rect, tone));
+			#[cfg(all(test, target_os = "macos"))]
+			if alpha >= 1. {
+				crate::kit::marks::note("star", rect, tone, window);
+			}
 		}
 	}
 }
@@ -348,6 +352,10 @@ fn paint_cluster_names(st: &PaintState, bounds: Bounds<Pixels>, window: &mut Win
 			let mark_y = y0 + (line_h - 8.) / 2.;
 			let sq = Bounds::new(bounds.origin + point(px(mark_x), px(mark_y)), size(px(8.), px(8.)));
 			window.paint_quad(fill(sq, topic_hsla(k.status, k.rate, cx).opacity(alpha)));
+			#[cfg(all(test, target_os = "macos"))]
+			if alpha >= 1. {
+				crate::kit::marks::note("topic", sq, topic_hsla(k.status, k.rate, cx), window);
+			}
 		}
 		for (idx, line) in shaped.into_iter().enumerate() {
 			let mark_off = if idx == 0 && has_mark { MARK_W } else { 0. };

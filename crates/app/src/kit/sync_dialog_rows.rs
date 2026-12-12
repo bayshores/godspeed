@@ -132,7 +132,7 @@ fn linked_space_row(space: &SpaceSyncStatus, view: &SyncDialogView<'_>, window: 
 	}
 
 	let (mode_text, mode_color): (SharedString, _) = if let Some(problem) = &space.folder_problem {
-		(problem_short(problem).into(), bar.wrong)
+		(problem_short(problem).into(), cx.look().tokens.error_ink())
 	} else {
 		(source_label.into(), bar.muted)
 	};
@@ -337,7 +337,7 @@ fn file_row(space_id: &str, item: &SyncFileItem, has_size_col: bool, view: &Sync
 	let (tag_text, tag_color) = match item.kind {
 		SyncItemKind::FailedRead => {
 			let timed_out = item.error.as_deref().is_some_and(|e| e.to_ascii_lowercase().contains("timed out"));
-			(if timed_out { "Timed out, retry" } else { "Read failed, retry" }, bar.wrong)
+			(if timed_out { "Timed out, retry" } else { "Read failed, retry" }, cx.look().tokens.error_ink())
 		}
 		SyncItemKind::WaitingApproval => ("Waiting for facts", bar.muted),
 	};

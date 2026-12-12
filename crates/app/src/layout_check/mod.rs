@@ -11,8 +11,12 @@ mod hover_contrast;
 mod lesson_fixture;
 mod lesson_keys;
 mod lesson_views;
+mod looks;
+mod looks_screens;
+mod looks_sweep;
 mod motion;
 mod motion_qa;
+mod pixels;
 mod progress_keys;
 mod progress_views;
 mod reach;
@@ -83,9 +87,10 @@ use std::time::{Duration, Instant};
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, AppContext as _, ElementId, Entity, HeadlessAppContext, Pixels, Size, px, size};
 
+use self::pixels::{differing_from, max_channel_diff, sample_pixel};
 use self::rules::Found;
 use crate::frame::Frame;
-use crate::headless::{self, Picture};
+use crate::headless;
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::compose::Width;
@@ -213,6 +218,23 @@ fn frames_asked_at_rest(cx: &mut HeadlessAppContext, window: AnyWindowHandle) ->
 	.unwrap()
 }
 
+/// The rules a screen with no page keeps (the first-run window, a dialog alone): inside the
+/// window, nothing covered, no text cut and no hollow box.
+fn window_breaches(found: &[Found], viewport: Size<Pixels>) -> Vec<String> {
+	[rules::inside_the_window(found, viewport), rules::not_covered(found), rules::no_text_cut_off(found), rules::hollow_boxes(found)].concat()
+}
+
+/// The rules an overlay keeps, read on `region` alone since it covers the page on purpose: inside
+/// the window, nothing covered, no text cut, and a pop-up hanging from its key in sight.
+fn overlay_breaches(found: Vec<Found>, viewport: Size<Pixels>, region: &str) -> Vec<String> {
+	let hanging = [rules::hanging(&found, viewport), rules::key_in_sight(&found)].concat();
+	let part = rules::within(found, region);
+	if part.is_empty() {
+		return vec![format!("the region {region} is not drawn")];
+	}
+	[rules::inside_the_window(&part, viewport), rules::not_covered(&part), rules::no_text_cut_off(&part), hanging].concat()
+}
+
 /// The frame's elements, read into what the rules check; that no view lights two keys, no corner
 /// card holds a lit key and no key is a pill; and the least heights of a key and of a top bar tile.
 fn read_frame(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> (Vec<Found>, Vec<String>, Size<Pixels>, rules::KeyHeights) {
@@ -284,7 +306,7 @@ fn check_dialog_rules(cx: &mut HeadlessAppContext, window: AnyWindowHandle, regi
 	let viewport = cx.update_window(window, |_, window, _| window.viewport_size()).unwrap();
 	let card = rules::within(found, region);
 	assert!(!card.is_empty(), "{region} did not draw");
-	let mut breaches = [rules::inside_the_window(&card, viewport), rules::not_covered(&card), rules::no_text_cut_off(&card), rules::hollow_boxes(&card)].concat();
+	let mut breaches = window_breaches(&card, viewport);
 	breaches.extend(tab_order::check_dialog_reach(cx, window, region));
 	assert!(breaches.is_empty(), "{region} breaches:\n{}", breaches.join("\n"));
 }
@@ -322,27 +344,5 @@ fn placeholders_show_only_once_a_read_has_waited_150_ms() {
 	// solid placeholder blocks fill a much larger area.
 	assert!(unseen < 5_000, "unexpected placeholder blocks drawn before 150 ms ({unseen} pixels differ)");
 	assert!(shown > unseen + 20_000, "placeholder blocks were not drawn after 150 ms (unseen={unseen}, shown={shown})");
-}
-
-/// How many pixels inside `bounds` differ between two pictures of one window by more than `by`
-/// levels in some channel.
-pub(super) fn differing_from(a: &Picture, b: &Picture, bounds: gpui_kit::Bounds<Pixels>, by: u8) -> usize {
-	let to_pixel = |at: Pixels| (f32::from(at) * a.scale).round() as u32;
-	let (left, top) = (to_pixel(bounds.left()), to_pixel(bounds.top()));
-	let right = to_pixel(bounds.right()).min(a.image.width()).min(b.image.width());
-	let bottom = to_pixel(bounds.bottom()).min(a.image.height()).min(b.image.height());
-	(top..bottom).flat_map(|y| (left..right).map(move |x| (x, y))).filter(|&(x, y)| a.image.get_pixel(x, y).0.iter().zip(b.image.get_pixel(x, y).0).any(|(p, q)| p.abs_diff(q) > by)).count()
-}
-
-/// Largest per-channel RGB difference between two RGBA pixels.
-pub(super) fn max_channel_diff(a: image::Rgba<u8>, b: image::Rgba<u8>) -> u8 {
-	a.0.iter().zip(b.0).take(3).map(|(x, y)| x.abs_diff(y)).max().unwrap_or(0)
-}
-
-/// Samples a rendered headless `Picture` at logical point `(x, y)`.
-pub(super) fn sample_pixel(picture: &Picture, x: Pixels, y: Pixels) -> image::Rgba<u8> {
-	let px_x = (f32::from(x) * picture.scale).round().clamp(0., (picture.image.width().saturating_sub(1)) as f32) as u32;
-	let px_y = (f32::from(y) * picture.scale).round().clamp(0., (picture.image.height().saturating_sub(1)) as f32) as u32;
-	*picture.image.get_pixel(px_x, px_y)
 }
 

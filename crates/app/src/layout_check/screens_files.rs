@@ -24,7 +24,7 @@ use crate::records::settings_page::AppearanceSettingsRecord;
 
 pub(super) const SPACE_ID: &str = "spc_prob";
 
-fn sample_tree_data() -> SpaceTreeData {
+pub(super) fn sample_tree_data() -> SpaceTreeData {
 	SpaceTreeData {
 		linked_root: Some("/Users/learner/Courses/MATH180".into()),
 		tree: vec![
@@ -139,7 +139,7 @@ fn check_quick_file_tree_drawer_across_widths() {
 /// Runs the geometric rules, the height rule (rule 17), one lit key per view and no pills while the
 /// Quick File Tree drawer is open (either taking the page at narrow widths or docked beside it at
 /// wider widths, where `reg:page` composes for its docked width).
-fn check_drawer_rules(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Vec<String> {
+pub(super) fn check_drawer_rules(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Vec<String> {
 	let (found, lit, viewport, least) = read_frame(cx, window);
 	let page_width = cx.update_window(window, |_, window, _| window.try_find(reg("page")).map(|el| el.bounds().size.width)).unwrap();
 	let mut breaches = [

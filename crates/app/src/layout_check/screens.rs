@@ -69,7 +69,7 @@ impl Screen {
 }
 
 fn noop(_: &mut HeadlessAppContext, _: AnyWindowHandle, _: &Entity<Frame>) {}
-fn with_data(_: Instant) -> Snapshot { views::with_data(clock::now_ms()) }
+pub(super) fn with_data(_: Instant) -> Snapshot { views::with_data(clock::now_ms()) }
 fn waiting_data(now: Instant) -> Snapshot { Snapshot::waiting(now - Duration::from_secs(1)) }
 fn no_deadlines_data(_: Instant) -> Snapshot { views::no_deadlines(clock::now_ms()) }
 fn progress_place(id: &str) -> Place { Place::Space { id: id.into(), page: SpacePage::Progress } }

@@ -140,7 +140,7 @@ fn draw_foot(
 	let cmd_block = draw_start_command_row(page, command_input, changing_command, start_command, busy, window, cx);
 	let tokens = &cx.look().tokens;
 	let folder_label = if folder_short.is_empty() { "Not set" } else { folder_short };
-	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "error").wraps());
+	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.error_ink()).named(PAGE, "error").wraps());
 
 	// Settings rows: the folder's path in the quiet ink, the command in code.
 	let folder_value = h_flex().min_w_0().items_center().gap(px(12.)).child(div().min_w_0().child(Words::new(folder_label.to_owned(), Role::Ui, tokens.text.two).named(PAGE, "folder-path").wraps())).child(change_folder);

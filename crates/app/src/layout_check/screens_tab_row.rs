@@ -42,7 +42,7 @@ fn space_id(at: usize) -> String {
 }
 
 /// The usual data with `count` spaces, long names among them.
-fn with_spaces(count: usize, now: i64) -> Snapshot {
+pub(super) fn with_spaces(count: usize, now: i64) -> Snapshot {
 	let mut snap = views::with_data(now);
 	let list: Vec<Space> = (0..count).map(|at| Space::from_summary(&json!({ "id": space_id(at), "name": NAMES[at % NAMES.len()], "color": at % 8 }))).collect();
 	snap.progress = list.iter().map(|space| (space.id.clone(), Read::Ready(SpaceProgress::default()))).collect();

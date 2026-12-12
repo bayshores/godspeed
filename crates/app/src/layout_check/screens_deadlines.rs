@@ -141,7 +141,7 @@ fn sample_deadlines_list(now_ms: i64) -> Vec<SpaceDeadlineRecord> {
 	]
 }
 
-fn sample_exam_detail(now_ms: i64) -> DeadlineDetailData {
+pub(super) fn sample_exam_detail(now_ms: i64) -> DeadlineDetailData {
 	let deadlines = sample_deadlines_list(now_ms);
 	let deadline = deadlines[0].clone();
 	let topics = vec![

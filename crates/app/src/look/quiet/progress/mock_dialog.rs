@@ -64,7 +64,7 @@ pub(super) fn draw_new_mock_dialog(model: &ProgressModel, view: &NewMockDialogVi
 					.child(dialog::quiet_key(PAGE, "mock-m-inc", "+", cx).disabled(busy || minutes >= MINUTES_RANGE.max).on_click(move |_, _, cx| p_mp.update(cx, |p, cx| p.step_mock_minutes(1, cx)))),
 			)
 	});
-	let err_el = view.error.clone().map(|msg| Words::new(msg, Role::Ui, bar.wrong).named(PAGE, "mock-err").wraps());
+	let err_el = view.error.clone().map(|msg| Words::new(msg, Role::Ui, cx.look().tokens.error_ink()).named(PAGE, "mock-err").wraps());
 	let foot = h_flex()
 		.w_full()
 		.items_center()

@@ -63,7 +63,7 @@ fn sample_action(id: &str, at_ms: i64, label: &str, page: &str, space: Option<&s
 	}
 }
 
-fn rich_activity_snapshot(now: i64) -> ActivitySnapshot {
+pub(super) fn rich_activity_snapshot(now: i64) -> ActivitySnapshot {
 	ActivitySnapshot {
 		feed: ActivityFeedData {
 			blobs: vec![
@@ -127,7 +127,7 @@ fn rich_activity_snapshot(now: i64) -> ActivitySnapshot {
 	}
 }
 
-fn no_gaps_snapshot(now: i64) -> Snapshot {
+pub(super) fn no_gaps_snapshot(now: i64) -> Snapshot {
 	let mut data = views::with_data(now);
 	if let crate::records::Read::Ready(lists) = &mut data.deadlines {
 		lists.gaps.clear();

@@ -74,7 +74,7 @@ pub(crate) fn draw_space_rules(page: &Entity<SettingsTeachingPage>, view: &Teach
 	};
 
 	let tokens = &cx.look().tokens;
-	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "space-rules-error").wraps());
+	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.error_ink()).named(PAGE, "space-rules-error").wraps());
 	sheet(cx)
 		.id(reg("settings-teaching:space-rules"))
 		.flex()

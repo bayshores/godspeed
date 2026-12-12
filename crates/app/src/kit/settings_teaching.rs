@@ -149,7 +149,7 @@ fn draw_area_sheet(
 
 	let error = page.read(cx).error.clone();
 	let tokens = &cx.look().tokens;
-	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "error").wraps());
+	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.error_ink()).named(PAGE, "error").wraps());
 
 	// A settings card: its head, the area's line, then its rows close together.
 	let full_hint = format!("What {} reads before every lesson.{}", view.teacher_name, if edited { " You changed these." } else { "" });

@@ -32,7 +32,7 @@ pub(crate) fn mock_waiting(page: &Entity<MockPage>, view: &MockViewRecord, teach
 		MockState::Grading => working_or_failed_body(page, view, teacher, (false, busy, confirm_remove), cx),
 		_ => Vec::new(),
 	};
-	let err = action_error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named("mock", "waiting-error").wraps());
+	let err = action_error.map(|msg| Words::new(msg, Role::Ui, tokens.error_ink()).named("mock", "waiting-error").wraps());
 	sheet(cx)
 		.id(reg("mock:waiting"))
 		.w_full()
@@ -116,7 +116,7 @@ fn working_or_failed_body(
 	let heading_text = if writing { format!("Mock {} wasn't finished", mock.n) } else { format!("Mock {} wasn't graded", mock.n) };
 	let mut out = vec![Words::new(heading_text, Role::Title, tokens.text.one).named("mock", "failed-title").wraps().into_any_element()];
 	if let Some(error) = &view.error {
-		out.push(Words::new(error.clone(), Role::Body, tokens.status.wrong).named("mock", "server-error").wraps().into_any_element());
+		out.push(Words::new(error.clone(), Role::Body, tokens.error_ink()).named("mock", "server-error").wraps().into_any_element());
 	}
 	let retry_page = page.clone();
 	let mut retry_key = keys::main("mock", "retry", if busy { "Retrying..." } else { "Try again" }, cx).px(px(20.));

@@ -75,8 +75,7 @@ fn dialog_body(entity: &Entity<DeadlineDialogState>, window: &mut Window, cx: &m
 	let files_el = files_section(entity, window, cx);
 	let done_el = is_edit.then(|| done_checkbox(entity, done, busy, cx));
 	let foot_el = dialog_footer(entity, window, cx);
-	let bar = cx.look().tokens.bar;
-	let err_el = error.map(|msg| Words::new(msg, Role::Ui, bar.wrong).named(DIALOG_PAGE, "error").wraps());
+	let err_el = error.map(|msg| Words::new(msg, Role::Ui, cx.look().tokens.error_ink()).named(DIALOG_PAGE, "error").wraps());
 
 	let max_body_h = (window.viewport_size().height - px(220.)).max(px(200.));
 	let fields = v_flex()

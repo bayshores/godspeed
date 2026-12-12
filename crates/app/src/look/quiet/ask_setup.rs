@@ -122,7 +122,7 @@ pub(crate) fn setup_foot(model: &AskModel, window: &mut Window, cx: &mut App) ->
 			.gap(px(8.))
 			.child(Words::new(title, Role::Section, tokens.text.one).named(PAGE, "setup-title").wraps())
 			.children(detail_line.map(|line| Words::new(line, Role::Ui, tokens.text.two).named(PAGE, "setup-detail").wraps()))
-			.children(error_line.map(|err| Words::new(err, Role::Ui, tokens.status.wrong).named(PAGE, "setup-error").wraps()))
+			.children(error_line.map(|err| Words::new(err, Role::Ui, tokens.error_ink()).named(PAGE, "setup-error").wraps()))
 			.children(code_row)
 			.child(actions)
 			.test_support()

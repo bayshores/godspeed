@@ -203,7 +203,7 @@ fn quick_check_foot(model: &AskModel, pos: usize, total: usize, multi: bool, cx:
 		let next_btn = keys::main(PAGE, "quick-next", next_label, cx)
 			.disabled(busy)
 			.on_click(move |_, _, cx| ask_next.update(cx, AskPage::advance_quick_check));
-		let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "quick-err").wraps());
+		let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.error_ink()).named(PAGE, "quick-err").wraps());
 		v_flex()
 			.w_full()
 			.gap(px(10.))

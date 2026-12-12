@@ -61,3 +61,10 @@ describe("the packaged Claude helper binary", () => {
 		}
 	});
 });
+
+describe("the looks sweep's list script", () => {
+	it("names the text-size passes as the sweep does", () => {
+		const sweep = read("crates/app/src/layout_check/looks_sweep.rs");
+		assert.deepEqual(strings(read("scripts/looks-sweep-list.mjs"), "TEXT_SIZES"), [...strings(sweep, "SMALLEST"), ...strings(sweep, "LARGEST")]);
+	});
+});

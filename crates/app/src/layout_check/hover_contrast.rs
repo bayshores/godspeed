@@ -45,6 +45,7 @@ use image::{Rgba, RgbaImage};
 
 use super::lesson_fixture::{self, CHAT_ID};
 use super::lesson_views;
+use super::pixels::{pixel_contrast, pixel_luminance, rgb_of};
 use super::{
 	HEIGHT, click_and_settle, max_channel_diff, open_in, rules, sample_pixel, screens_graph, screens_mock, screens_one_window, screens_settings, screens_settings_agent, settle, tab_to,
 	teacher_key, views,
@@ -59,7 +60,7 @@ use crate::kit::notice::NoticeSpec;
 use crate::kit::writing_row::{RowKey, space_row_key};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
-use crate::look::derive_theme::{contrast_ratio, luminance};
+use crate::look::derive_theme::contrast_ratio;
 use crate::motion::moment::Moment;
 use crate::pages::lesson::{LessonPage, Work};
 use crate::pages::settings::SettingsSection;
@@ -71,6 +72,8 @@ use crate::records::feed::Snapshot;
 use crate::records::lesson_items::{AnsweredRecord, ConcludedRecord, RecordItem};
 use crate::records::settings_page::AppearanceSettingsRecord;
 
+mod red_words;
+
 /// The darkest of the eight space colors, and Green the lightest.
 const CORAL_INDEX: usize = 3;
 const GREEN_INDEX: usize = 2;
@@ -81,18 +84,12 @@ pub(super) use crate::look::quiet::WORDS_FLOOR;
 /// The least contrast words keep on a glass panel: a panel, a sheet, a menu, a pop-up, a dialog or a notice. They
 /// darken the fog under them, so they keep the usual 4.5 whatever the fog's lightest patch does to words laid straight on it.
 pub(super) const PANEL_WORDS_FLOOR: f64 = 4.5;
-
-fn rgb_of(pixel: Rgba<u8>) -> [f64; 3] {
-	[f64::from(pixel.0[0]) / 255.0, f64::from(pixel.0[1]) / 255.0, f64::from(pixel.0[2]) / 255.0]
-}
-
-fn pixel_luminance(pixel: Rgba<u8>) -> f64 {
-	luminance(rgb_of(pixel))
-}
-
-fn pixel_contrast(a: Rgba<u8>, b: Rgba<u8>) -> f64 {
-	contrast_ratio(rgb_of(a), rgb_of(b))
-}
+/// The least contrast a mark or a meter that carries meaning keeps against what is under it
+/// (WCAG 1.4.11).
+pub(super) const MARKS_FLOOR: f64 = 3.;
+/// The least contrast the words of a key that cannot be pressed now keep: the key shows 45% of
+/// itself on purpose, yet must still read as a key with words.
+pub(super) const DISABLED_WORDS_FLOOR: f64 = 1.5;
 
 /// Scans rendered pixels inside `bounds` (inset by `inset` logical px) and returns the peak WCAG
 /// contrast ratio against `bg_px`, catching real rendered glyph/icon contrast regressions.
@@ -129,7 +126,7 @@ fn step_clock(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 	}
 }
 
-fn hover_at(cx: &mut HeadlessAppContext, window: AnyWindowHandle, position: Point<Pixels>) {
+pub(super) fn hover_at(cx: &mut HeadlessAppContext, window: AnyWindowHandle, position: Point<Pixels>) {
 	cx.update_window(window, |_, window, cx| {
 		window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position, ..Default::default() }), cx);
 	})
@@ -137,7 +134,7 @@ fn hover_at(cx: &mut HeadlessAppContext, window: AnyWindowHandle, position: Poin
 	step_clock(cx, window);
 }
 
-fn press_at(cx: &mut HeadlessAppContext, window: AnyWindowHandle, position: Point<Pixels>) {
+pub(super) fn press_at(cx: &mut HeadlessAppContext, window: AnyWindowHandle, position: Point<Pixels>) {
 	cx.update_window(window, |_, window, cx| {
 		window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position, click_count: 1, ..Default::default() }), cx);
 	})
@@ -145,7 +142,7 @@ fn press_at(cx: &mut HeadlessAppContext, window: AnyWindowHandle, position: Poin
 	step_clock(cx, window);
 }
 
-fn release_at(cx: &mut HeadlessAppContext, window: AnyWindowHandle, position: Point<Pixels>) {
+pub(super) fn release_at(cx: &mut HeadlessAppContext, window: AnyWindowHandle, position: Point<Pixels>) {
 	cx.update_window(window, |_, window, cx| {
 		window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position, click_count: 1, ..Default::default() }), cx);
 	})
@@ -1285,50 +1282,4 @@ fn the_lessons_bright_key_keeps_its_words_on_its_own_fill_in_a_light_and_a_dark_
 		let pic = headless::picture(&mut cx, window, &format!("bright-key-{name}"));
 		assert_rendered_fg(&pic, words, bg_pixel(&pic, key), 0.0, PANEL_WORDS_FLOOR, &format!("the lesson's bright Send key in the {name} space"));
 	}
-}
-
-/// Judges each of the red words `ids` against the panel just left of them, at the start darkness
-/// and the least.
-fn check_red_words(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &gpui_kit::Entity<crate::frame::Frame>, ids: &[&str]) {
-	use gs_core::records::settings_look::DARKNESS_LEAST;
-
-	let least = AppearanceSettingsRecord { darkness: DARKNESS_LEAST as f32, ..AppearanceSettingsRecord::default() };
-	for (layer, appearance) in [("start", AppearanceSettingsRecord::default()), ("least", least)] {
-		cx.update(|cx| frame.update(cx, |f, cx| f.apply_appearance(appearance, cx)));
-		settle(cx, window);
-		unhover(cx, window);
-		let pic = headless::picture(cx, window, &format!("red-words-{layer}"));
-		for id in ids {
-			let words = bounds_of(cx, window, ElementId::Name((*id).to_owned().into()));
-			let panel = sample_pixel(&pic, words.left() - px(6.), words.center().y);
-			assert_rendered_fg(&pic, words, panel, 0.0, PANEL_WORDS_FLOOR, &format!("{id} at the {layer} darkness"));
-		}
-	}
-}
-
-/// An error's red words keep the panel's floor where they show: a mock's Partly verdict and its
-/// go-over error on its results, a failed chat's line on the teacher's sheet, and the top bar's
-/// field error pill.
-#[test]
-fn an_errors_red_words_keep_the_panels_floor_on_a_mocks_results_the_teachers_sheet_and_a_field_pill() {
-	let now = clock::now_ms();
-	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Mock { space: "spc_prob".into(), mock: "mock_11223344".into() });
-	screens_mock::prepare_results(&mut cx, window, &frame);
-	cx.update(|cx| frame.update(cx, |f, cx| f.fail_lesson_start_fixture("Couldn't start the lesson.", cx)));
-	check_red_words(&mut cx, window, &frame, &["txt:mock:verdict-q2", "txt:mock:go-over-error"]);
-
-	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Home);
-	let failed = TalkSummary { id: "talk_failed".into(), title: "Summarize lecture 9".into(), running: false, answered: false, failed: true, in_terminal: false };
-	cx.update(|cx| frame.update(cx, |frame, cx| frame.set_activity_fixture(ActivitySnapshot { talks: vec![failed], ..ActivitySnapshot::default() }, Vec::new(), Vec::new(), Vec::new(), cx)));
-	settle(&mut cx, window);
-	click_and_settle(&mut cx, window, teacher_key());
-	check_red_words(&mut cx, window, &frame, &["txt:teacher:failed-chat-talk_failed-says"]);
-
-	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::SavedLesson(CHAT_ID.into()));
-	let page = cx.update(|cx| frame.read(cx).lesson().clone());
-	cx.update(|cx| page.update(cx, |p, cx| p.apply_record(lesson_fixture::arrival_record(), false, cx)));
-	settle(&mut cx, window);
-	click_and_settle(&mut cx, window, ctl("head", "title"));
-	cx.update(|cx| page.update(cx, |p, cx| p.set_fixture_rename_error("Couldn't rename this lesson.", cx)));
-	check_red_words(&mut cx, window, &frame, &["txt:head:rename-field-error"]);
 }

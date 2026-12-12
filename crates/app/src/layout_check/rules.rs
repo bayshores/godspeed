@@ -146,6 +146,93 @@ pub(super) fn within(found: Vec<Found>, name: &str) -> Vec<Found> {
 	found.into_iter().filter(|element| element.path.starts_with(&region)).collect()
 }
 
+/// The part of the scroll region `region` its edge does not fade: all of it but a band at each end
+/// it scrolls toward.
+fn unfaded_part(region: &Found) -> Bounds<Pixels> {
+	let (b, band) = (region.shown, px(DITHER_BAND));
+	if region.is(&["reg:sideways:"]) {
+		Bounds::from_corners(point(b.left() + band, b.top()), point(b.right() - band, b.bottom()))
+	} else {
+		Bounds::from_corners(point(b.left(), b.top() + band), point(b.right(), b.bottom() - band))
+	}
+}
+
+fn fades(element: &Found) -> bool {
+	element.is(&["reg:scroll:", "reg:sideways:"])
+}
+
+/// Whether a scroll region's edge fades any of `shown`, which lies over that region, on purpose:
+/// for a mark, which carries no path of regions around it.
+pub(super) fn in_a_fade(found: &[Found], shown: Bounds<Pixels>) -> bool {
+	found.iter().filter(|region| fades(region) && region.shown.contains(&shown.center())).any(|region| shown.intersect(&unfaded_part(region)) != shown)
+}
+
+/// The words the looks sweep judges, each with the part of it that shows and whether a key that
+/// cannot be pressed now holds them (WCAG 1.4.3 leaves those out, so they keep a floor of their
+/// own). Left out are words the frame does not draw, words a scroll region's edge fades on
+/// purpose, wholly or in part, and words a part floats over (`not_covered` lets one) or an open
+/// menu or pop-up lies over. With a dialog or a sheet open, only its words, since the page behind
+/// it recedes on purpose.
+pub(super) fn judged_words(found: &[Found]) -> Vec<(&str, Bounds<Pixels>, bool)> {
+	let sheet = sheet(found).map(|id| format!("reg:hang:{id}"));
+	let dialogs: Vec<&Found> = found.iter().filter(|element| element.region_base().starts_with("reg:dialog:") || sheet.as_deref() == Some(element.region_base())).collect();
+	let disabled: Vec<&Found> = found.iter().filter(|element| element.disabled).collect();
+	let fading: Vec<&Found> = found.iter().filter(|element| fades(element)).collect();
+	let unfaded = |words: &Found| fading.iter().filter(|region| words.inside(region)).all(|region| words.shown.intersect(&unfaded_part(region)) == words.shown);
+	let open = overlay(found).and_then(|name| found.iter().find(|element| element.region_base() == name));
+	let floating: Vec<&Found> = found.iter().filter(|element| element.is(REGIONS) && floats_in(element).is_some()).collect();
+	let under = |words: &Found, part: &Found| !words.inside(part) && overlap(words.shown, part.shown);
+	let covered = |words: &Found| open.is_some_and(|open| under(words, open)) || (floats_in(words).is_none() && floating.iter().any(|part| under(words, part)));
+	found
+		.iter()
+		.filter(|element| element.is(&["txt:", "cut:"]) && element.visible)
+		.filter(|words| dialogs.is_empty() || dialogs.iter().any(|dialog| words.inside(dialog)))
+		.filter(|words| unfaded(words) && !covered(words))
+		.map(|words| (words.name.as_str(), words.shown, words.disabled || disabled.iter().any(|control| words.inside(control))))
+		.collect()
+}
+
+/// The region of what lies open over the page on purpose (a dialog, else a menu or a pop-up card),
+/// whose rules are read on it alone, as the dialog and pop-up tests read them.
+pub(super) fn overlay(found: &[Found]) -> Option<String> {
+	["reg:dialog:", "reg:menu:", "reg:card:"].iter().find_map(|kind| found.iter().map(Found::region_base).find(|name| name.starts_with(kind)).map(str::to_owned))
+}
+
+/// The sheet hanging from the top bar (Search, the teacher's), by its id, when one is open with no
+/// overlay (`overlay`) over it: the page under it recedes on purpose.
+pub(super) fn sheet(found: &[Found]) -> Option<String> {
+	if overlay(found).is_some() {
+		return None;
+	}
+	found.iter().find_map(|element| element.region_base().strip_prefix("reg:hang:")).map(str::to_owned)
+}
+
+/// Where what lies open in front of the page shows, if anything does: an overlay, else a sheet.
+pub(super) fn front_shown(found: &[Found]) -> Option<Bounds<Pixels>> {
+	let name = overlay(found).or_else(|| sheet(found).map(|id| format!("reg:hang:{id}")))?;
+	found.iter().find(|element| element.region_base() == name).map(|region| region.shown)
+}
+
+/// Whether the region `name` is drawn.
+pub(super) fn has_region(found: &[Found], name: &str) -> bool {
+	found.iter().any(|element| element.region_base() == name)
+}
+
+/// A key by its name, the part of it that shows, and its words' boxes.
+pub(super) type KeyWithWords<'a> = (&'a str, Bounds<Pixels>, Vec<Bounds<Pixels>>);
+
+/// The enabled controls that hold words: the keys the looks sweep hovers and presses.
+pub(super) fn keys_with_words(found: &[Found]) -> Vec<KeyWithWords<'_>> {
+	found
+		.iter()
+		.filter(|element| element.is(&["ctl:"]) && !element.disabled)
+		.filter_map(|key| {
+			let words: Vec<Bounds<Pixels>> = found.iter().filter(|words| words.is(&["txt:", "cut:"]) && words.inside(key)).map(|words| words.shown).collect();
+			(!words.is_empty()).then_some((key.name.as_str(), key.shown, words))
+		})
+		.collect()
+}
+
 /// The ids of `found`, in its order.
 pub(super) fn names(found: &[Found]) -> Vec<String> {
 	found.iter().map(|element| element.name.clone()).collect()

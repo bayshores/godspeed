@@ -121,7 +121,7 @@ pub(crate) fn teacher_question_card(page: &'static str, data: &RightGapData, fra
 	let tokens = &cx.look().tokens;
 	let head = Words::new(data.gap.title.clone(), Role::Section, tokens.text.one).named(page, "gap-title").wraps();
 	let line = Words::new(data.gap.line.clone(), Role::Ui, tokens.text.two).named(page, "gap-line").wraps();
-	let error = data.error.clone().map(|err| Words::new(err, Role::Ui, tokens.status.wrong).named(page, "gap-error").wraps());
+	let error = data.error.clone().map(|err| Words::new(err, Role::Ui, tokens.error_ink()).named(page, "gap-error").wraps());
 
 	let primary_btn = if data.gap.close {
 		let (f, key, sp_id, sp_name, color) = (
@@ -204,7 +204,7 @@ fn featured_deadline_well(
 ) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let spot = tokens.spaces[dl.color_index % tokens.spaces.len()].spot;
-	let due_color = if dl.late { tokens.status.wrong } else { spot };
+	let due_color = if dl.late { tokens.error_ink() } else { spot };
 
 	let title_row = h_flex()
 		.w_full()

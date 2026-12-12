@@ -77,7 +77,7 @@ pub(crate) fn move_lesson_dialog(view: MoveLesson<'_>, acts: MoveActions, window
 	if !(busy || unchanged) {
 		move_key = move_key.on_click(move |_, window, cx| confirm(window, cx));
 	}
-	let error = error.map(|why| Words::new(why, Role::Ui, bar.wrong).named(NAME, "error").wraps());
+	let error = error.map(|why| Words::new(why, Role::Ui, cx.look().tokens.error_ink()).named(NAME, "error").wraps());
 	let body = v_flex()
 		.w_full()
 		.gap(px(14.))

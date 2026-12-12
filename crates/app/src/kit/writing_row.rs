@@ -145,7 +145,7 @@ fn error_well(page: &str, failure: Failure, window: &mut Window, cx: &mut App) -
 		.px(px(14.))
 		.py(px(10.))
 		.child(pixel::notched_backdrop(tokens.surface.hover, None))
-		.child(div().flex_1().min_w_0().child(Words::new(failure.sentence, Role::Ui, tokens.status.wrong).named(page, "error").wraps()))
+		.child(div().flex_1().min_w_0().child(Words::new(failure.sentence, Role::Ui, tokens.error_ink()).named(page, "error").wraps()))
 		.children(retry)
 		.test_support()
 		.into_any_element()

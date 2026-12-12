@@ -83,7 +83,7 @@ pub(crate) fn background_card(page: &Entity<SettingsPage>, frame: &Entity<Frame>
 		.collect();
 	let row = h_flex().w_full().flex_wrap().gap(px(6.)).children(tiles);
 	let tokens = &cx.look().tokens;
-	let refused = refused.map(|why| Words::new(why, Role::Ui, tokens.status.wrong).named(PAGE, "bg-refused").wraps().into_any_element());
+	let refused = refused.map(|why| Words::new(why, Role::Ui, tokens.error_ink()).named(PAGE, "bg-refused").wraps().into_any_element());
 	let detail = match picked {
 		BackgroundKind::Picture if appearance.picture.is_some() => Some(picture_keys(page, frame.read(cx).picture_problem(), choosing, cx)),
 		BackgroundKind::Fog => Some(strips(page, "fog", color_draft.unwrap_or_else(|| fog_pick(appearance.fog)), Background::Fog, window, cx)),
@@ -127,14 +127,15 @@ fn tile(kind: BackgroundKind, shown: Option<Backdrop>, picked: bool, cx: &App) -
 		.gap(px(TILE_ROOM))
 		.corner(tokens.radius.key)
 		.child(picture)
-		.child(Words::new(kind.label(), Role::Ui, ink).upright().named(PAGE, slug(kind)))
+		// At the largest text a name wraps inside its tile instead of running into the next.
+		.child(Words::new(kind.label(), Role::Ui, ink).upright().wraps().named(PAGE, slug(kind)))
 }
 
 /// Under Your picture: the services' sentence when the picture cannot be drawn, and its two keys at
 /// the row's end.
 fn picture_keys(page: &Entity<SettingsPage>, problem: Option<SharedString>, choosing: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let problem = problem.map(|why| Words::new(why, Role::Ui, tokens.status.wrong).named(PAGE, "bg-missing").wraps());
+	let problem = problem.map(|why| Words::new(why, Role::Ui, tokens.error_ink()).named(PAGE, "bg-missing").wraps());
 	let (choose, remove) = (page.clone(), page.clone());
 	let keys = h_flex()
 		.w_full()

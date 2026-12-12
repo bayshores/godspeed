@@ -21,7 +21,7 @@ pub(crate) fn tokens() -> Tokens {
 	let wrong = hex(0xff9d90);
 	let soon = hex(0xe9c75c);
 	let highlight = hex(0xd8c25a).opacity(0.28);
-	let bar = bar(&text, highlight, (right, wrong, soon));
+	let bar = bar(&text, highlight, (right, soon));
 	let base_type = type_scale();
 	Tokens {
 		surface: Surfaces {
@@ -77,7 +77,6 @@ pub(crate) fn tokens() -> Tokens {
 			focus_border: white(0.32),
 			radius: px(10.),
 			side: px(12.),
-			error: wrong,
 			error_gap: px(6.),
 		},
 		switch: SwitchLook {
@@ -99,7 +98,7 @@ pub(crate) fn tokens() -> Tokens {
 }
 
 /// The tones of the bar and of what is made like it (pop-ups, the Follow slip).
-fn bar(text: &TextTiers, highlight: Hsla, (right, wrong, soon): (Hsla, Hsla, Hsla)) -> BarTones {
+fn bar(text: &TextTiers, highlight: Hsla, (right, soon): (Hsla, Hsla)) -> BarTones {
 	BarTones {
 		fill: black(0.20),
 		ink: text.one,
@@ -112,7 +111,6 @@ fn bar(text: &TextTiers, highlight: Hsla, (right, wrong, soon): (Hsla, Hsla, Hsl
 		rim: white(0.18),
 		highlight,
 		right,
-		wrong,
 		soon,
 	}
 }

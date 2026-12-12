@@ -90,7 +90,7 @@ pub(crate) fn right_file_view(
 			.w_full()
 			.px(px(14.))
 			.pb(px(6.))
-			.child(Words::new(msg, Role::Ui, cx.look().tokens.status.wrong).named(PAGE, "action-error").wraps())
+			.child(Words::new(msg, Role::Ui, cx.look().tokens.error_ink()).named(PAGE, "action-error").wraps())
 	});
 
 	let content = preview_body(file, &snap, space_color, window, cx);
@@ -280,7 +280,7 @@ fn preview_body(
 				.flex()
 				.flex_col()
 				.gap(px(10.))
-				.child(Words::new(why.clone(), Role::Ui, tokens.status.wrong).named(PAGE, "error").wraps())
+				.child(Words::new(why.clone(), Role::Ui, tokens.error_ink()).named(PAGE, "error").wraps())
 				.child(h_flex().child(retry))
 				.into_any_element()
 		}
@@ -397,7 +397,7 @@ fn warm_paper_page_card(
 		div()
 			.w_full()
 			.p(px(14.))
-			.child(Words::new(err.to_owned(), Role::Ui, tokens.status.wrong).named(PAGE, "pdf-error").wraps())
+			.child(Words::new(err.to_owned(), Role::Ui, tokens.error_ink()).named(PAGE, "pdf-error").wraps())
 			.into_any_element()
 	} else {
 		div()

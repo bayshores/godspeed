@@ -65,8 +65,9 @@ impl Tokens {
 		super::derive_theme::ensure_contrast(ink, &[fill, lifted], 4.5, self.page())
 	}
 
-	/// The red of an error's words on a panel, a sheet, a menu or a notice: made only as light as the
-	/// panel's 4.5 needs, at rest and under the pointer.
+	/// The red of words on glass (an error, a late date, a failed or broken thing, a wrong verdict): made
+	/// only as light as a panel's 4.5 needs, at rest and under the pointer. Marks and a word on its own
+	/// red wash keep `status.wrong`.
 	pub(crate) fn error_ink(&self) -> Hsla {
 		self.panel_ink(self.status.wrong, self.menu.fill, self.menu.row_hover)
 	}
@@ -116,7 +117,6 @@ pub(crate) struct BarTones {
 	pub(crate) rim: Hsla,
 	pub(crate) highlight: Hsla,
 	pub(crate) right: Hsla,
-	pub(crate) wrong: Hsla,
 	pub(crate) soon: Hsla,
 }
 

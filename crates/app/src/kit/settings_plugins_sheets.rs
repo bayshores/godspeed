@@ -96,7 +96,7 @@ pub(super) fn draw_broken_sheet(
 		});
 		h_flex().w_full().justify_end().gap(px(8.)).child(show_btn).child(rm_btn).into_any_element()
 	};
-	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "broken-action-error").wraps());
+	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.error_ink()).named(PAGE, "broken-action-error").wraps());
 	sheet(cx)
 		.id(reg("settings-plugins:broken"))
 		.flex()
@@ -107,7 +107,7 @@ pub(super) fn draw_broken_sheet(
 		.pb(px(24.))
 		.gap(px(14.))
 		.child(Words::new(plugin.id.clone(), Role::Display, tokens.text.one).named(PAGE, "broken-title"))
-		.child(Words::new("This plugin couldn't load.", Role::Body, tokens.status.wrong).named(PAGE, "broken-label"))
+		.child(Words::new("This plugin couldn't load.", Role::Body, tokens.error_ink()).named(PAGE, "broken-label"))
 		.child(Words::new(load_err.to_owned(), Role::Code, tokens.text.two).named(PAGE, "broken-reason").wraps())
 		.children(err_el)
 		.child(foot)
@@ -174,7 +174,7 @@ pub(super) fn draw_add_sheet(
 	} else {
 		choose_btn = choose_btn.on_click(move |_, _, cx| folder_page.update(cx, SettingsPluginsPage::pick_folder_dialog));
 	}
-	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "add-error").wraps());
+	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.error_ink()).named(PAGE, "add-error").wraps());
 
 	sheet(cx)
 		.id(reg("settings-plugins:add"))

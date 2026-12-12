@@ -49,7 +49,7 @@ pub(crate) fn mock_paused(page: &Entity<MockPage>, view: &MockViewRecord, cx: &A
 	} else {
 		resume = resume.on_click(move |_, _, cx| resume_page.update(cx, MockPage::toggle_pause));
 	}
-	let err = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named("mock", "paused-error").wraps());
+	let err = error.map(|msg| Words::new(msg, Role::Ui, tokens.error_ink()).named("mock", "paused-error").wraps());
 	sheet(cx)
 		.id(reg("mock:paused"))
 		.w_full()
@@ -366,7 +366,7 @@ fn examples_panel(
 			.py(px(8.))
 			.relative()
 			.child(pixel::notched_backdrop(tokens.surface.well, None))
-			.child(Words::new(msg.clone(), Role::Code, tokens.status.wrong).named("mock", "run-error").wraps())
+			.child(Words::new(msg.clone(), Role::Code, tokens.error_ink()).named("mock", "run-error").wraps())
 	});
 	let rows: Vec<AnyElement> = outcome
 		.map(|o| {
@@ -376,7 +376,7 @@ fn examples_panel(
 				.map(|(i, ex)| {
 					let expected = examples.get(i).map_or("", |e| e.expected.as_str());
 					let detail = example_line(ex.returned.as_deref(), ex.error.as_deref(), ex.passed, expected);
-					let status_color = if ex.passed { tokens.status.right } else { tokens.status.wrong };
+					let status_color = if ex.passed { tokens.status.right } else { tokens.error_ink() };
 					let status_word = if ex.passed { "passed" } else { "not right yet" };
 					h_flex()
 						.w_full()
@@ -434,7 +434,7 @@ fn answer_footer(
 	let quiet_line = Words::new(format!("{teacher} stays quiet until the mock ends."), Role::Ui, tokens.text.three)
 		.named("mock", "quiet-note")
 		.wraps();
-	let err = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named("mock", "run-action-error").wraps());
+	let err = error.map(|msg| Words::new(msg, Role::Ui, tokens.error_ink()).named("mock", "run-action-error").wraps());
 	let left = v_flex().flex_1().min_w(px(180.)).gap(px(4.)).child(quiet_line).children(err);
 
 	let skip = (total_questions > 1).then(|| {
