@@ -2,8 +2,11 @@
 //! drawing kept.
 
 use std::future::Future;
+use std::process::Stdio;
+use std::sync::mpsc::RecvTimeoutError;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use rustix::process::{Pid, Signal, kill_process};
 use tokio::io::{AsyncWriteExt as _, Lines};
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
@@ -29,6 +32,11 @@ fn hello() -> FromTerminal {
 /// A chat on a screen 40 columns wide and 12 rows high, not started until it is awaited.
 fn rig() -> (impl Future<Output = Result<ExitCode, String>>, Rig) {
 	let (terminal, app) = UnixStream::pair().unwrap();
+	rig_on(terminal, app)
+}
+
+/// The same, over the terminal's and the app's ends of a socket pair the test made.
+fn rig_on(terminal: UnixStream, app: UnixStream) -> (impl Future<Output = Result<ExitCode, String>>, Rig) {
 	let (typing, mut typed) = mpsc::unbounded_channel();
 	let (stopping, mut stopped) = mpsc::unbounded_channel();
 	let (drawing, drawn) = mpsc::unbounded_channel::<String>();
@@ -75,6 +83,12 @@ impl Rig {
 		FromTerminal::parse(&line.unwrap().unwrap()).unwrap()
 	}
 
+	/// Once the terminal's next line has begun to reach the app, which reads none of it.
+	async fn arriving(&mut self) {
+		let from_terminal = self.app.as_mut().unwrap().0.get_ref().get_ref();
+		gs_base::clock::within(WAIT_MS, from_terminal.readable()).await.expect("the line reached the app in time").unwrap();
+	}
+
 	async fn drawn_until(&mut self, words: &str) {
 		let drawn = &mut self.drawn;
 		gs_base::clock::within(WAIT_MS, async { while !drawn.recv().await.unwrap().contains(words) {} }).await.expect("the words were drawn in time");
@@ -117,11 +131,11 @@ fn a_line_typed_after_a_print_counts_it() {
 #[test]
 fn a_key_goes_before_a_print_that_came_with_it() {
 	runtime().block_on(async {
-		let (chat, mut rig) = rig();
-		// The card and the answer are both waiting before the chat reads either. The yield lets the
-		// runtime see the card arrive, as it has when a print and a key come together.
-		rig.print("Allow it? Type y or n.\n> ").await;
-		tokio::task::yield_now().await;
+		// The card and the answer are both waiting before the chat reads either.
+		let (terminal, mut app) = UnixStream::pair().unwrap();
+		app.write_all(print_line("Allow it? Type y or n.\n> ").as_bytes()).await.unwrap();
+		terminal.readable().await.unwrap();
+		let (chat, mut rig) = rig_on(terminal, app);
 		rig.type_words("yes please");
 		rig.type_keys([KeyCode::Enter]);
 		let script = async {
@@ -164,6 +178,99 @@ fn a_signal_leaves_with_128_and_its_number_and_takes_the_input_away() {
 		assert_eq!(ended, Ok(ExitCode::from(143)), "SIGTERM is 15, so the shell sees 143");
 		assert!(rig.last_drawn().ends_with("\u{1b}[JA pointer holds\r\n\u{1b}[?2026l"), "the input went away before the command left");
 	});
+}
+
+#[test]
+fn a_signal_leaves_while_a_long_line_waits_for_the_app_to_read_it() {
+	runtime().block_on(async {
+		let (chat, mut rig) = rig();
+		let script = async {
+			assert_eq!(rig.heard().await, hello());
+			// The app reads nothing more, and the paste is far more than the socket holds.
+			rig.keyboard().send(Ok(Event::Paste("x".repeat(1 << 20)))).unwrap();
+			rig.type_keys([KeyCode::Enter]);
+			rig.arriving().await;
+			rig.stopping.send(SignalKind::terminate()).unwrap();
+		};
+		let ended = gs_base::clock::within(WAIT_MS, async { tokio::join!(chat, script).0 }).await;
+		assert_eq!(ended, Some(Ok(ExitCode::from(143))), "the signal ended the chat while the line still waited for the app");
+	});
+}
+
+/// Set for the child process the test below starts.
+const SIGNALED_CHILD: &str = "GODSPEED_TEST_SIGNALED_CHILD";
+
+#[test]
+fn a_stop_signal_ends_the_chat_with_its_code_and_gives_the_terminal_back() {
+	// Each signal goes to a process of its own, so the handlers the chat sets never stay in this
+	// test run, which kill and Ctrl+C must still stop.
+	let wait = std::time::Duration::from_millis(WAIT_MS.unsigned_abs());
+	for (sent, code) in [(Signal::TERM, 143), (Signal::HUP, 129), (Signal::INT, 130), (Signal::QUIT, 131)] {
+		let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+			.args(["--exact", "terminal::live::tests::a_chat_in_a_child_process_until_a_signal_comes"])
+			.env(SIGNALED_CHILD, "1")
+			.stdin(Stdio::null())
+			.stdout(Stdio::piped())
+			.stderr(Stdio::null())
+			.spawn()
+			.unwrap();
+		let output = read_on_a_thread(child.stdout.take().unwrap());
+		let mut shown = Vec::new();
+		// The chat listens for the signals before it first draws.
+		while !String::from_utf8_lossy(&shown).contains('─') {
+			shown.extend(output.recv_timeout(wait).expect("the child drew the chat in time"));
+		}
+		kill_process(Pid::from_child(&child), sent).unwrap();
+		let ended = loop {
+			match output.recv_timeout(wait) {
+				Ok(more) => shown.extend(more),
+				Err(RecvTimeoutError::Disconnected) => break child.wait().unwrap().code(),
+				Err(RecvTimeoutError::Timeout) => {
+					child.kill().unwrap();
+					child.wait().unwrap();
+					break None;
+				}
+			}
+		};
+		let shown = String::from_utf8_lossy(&shown);
+		assert_eq!(ended, Some(code), "signal {} ends the chat with 128 and its number", sent.as_raw());
+		assert!(shown.ends_with("\u{1b}[J\u{1b}[?2026l\u{1b}[<1u\u{1b}[?2004l"), "the input went, then the key flags were popped and pastes turned off: {shown:?}");
+	}
+}
+
+/// What a child process writes, read on a thread of its own, so no wait for it is endless.
+fn read_on_a_thread(mut from: impl std::io::Read + Send + 'static) -> std::sync::mpsc::Receiver<Vec<u8>> {
+	let (sending, received) = std::sync::mpsc::channel();
+	std::thread::spawn(move || {
+		let mut chunk = [0; 4096];
+		while let Ok(read @ 1..) = from.read(&mut chunk) {
+			if sending.send(chunk[..read].to_vec()).is_err() {
+				return;
+			}
+		}
+	});
+	received
+}
+
+/// The child process of the test above: a chat with the terminal taken, until a signal comes. In
+/// any other test run it does nothing.
+#[test]
+fn a_chat_in_a_child_process_until_a_signal_comes() {
+	if std::env::var_os(SIGNALED_CHILD).is_none() {
+		return;
+	}
+	let ended = runtime().block_on(async {
+		let stops = stop_signals().unwrap();
+		let (terminal, _app) = UnixStream::pair().unwrap();
+		// Taken as `talk` takes it, without raw mode, which needs a real terminal. Dropped after the
+		// chat, it gives the terminal back all the same.
+		let _taken = RawTerminal { keyboard: true };
+		talk_with(terminal, hello(), futures_util::stream::pending(), stops, (40, 12), print).await
+	});
+	let code = ended.unwrap();
+	// Rust has no stable way to read an exit code's number back.
+	let number = (0..=u8::MAX).find(|&number| ExitCode::from(number) == code).unwrap();
+	crate::leave(i32::from(number));
 }
 
 #[test]

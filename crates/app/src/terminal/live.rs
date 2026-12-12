@@ -67,7 +67,13 @@ async fn talk_with(stream: UnixStream, hello: FromTerminal, mut keys: impl Strea
 		};
 		match then {
 			Then::Stay => {}
-			Then::Send(message) => send(&mut to_app, &message).await?,
+			// A long paste can wait here while the app is busy writing to the terminal, so the signals
+			// are heard during the send too.
+			Then::Send(message) => tokio::select! {
+				biased;
+				Some(signal) = stops.next() => return Ok(stopped_by(signal)),
+				sent = send(&mut to_app, &message) => sent?,
+			},
 			// The chat stays in the app.
 			Then::Leave(code) => return Ok(code),
 		}

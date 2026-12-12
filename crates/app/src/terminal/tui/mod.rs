@@ -15,7 +15,7 @@ use tokio::signal::unix::SignalKind;
 
 use super::out::stopped_by;
 use super::wire::{FromTerminal, PROMPT, printed};
-use dock::{input_area, line_rows, sent_rows, typed_rows};
+use dock::{input_area, layout_input, line_rows, sent_rows};
 use editor::{Edit, Editor, Key};
 use keys::editor_key;
 use screen::Screen;
@@ -31,8 +31,10 @@ pub(super) enum Then {
 /// The rows drawn under the chat, and the cursor's place in them.
 type Frame = (Vec<String>, (usize, usize));
 
-/// The smallest window, columns and rows, that the input's rows fit in. In a smaller one they would
-/// wrap or scroll and leave copies behind on every key, so only the chat prints.
+/// The smallest window, columns and rows, that the input's rows fit in, so a smaller one prints only
+/// the chat. Under 5 columns the rows can no longer stop a column short of the edge, so the cursor
+/// after a full row has no column left, and under 4 they wrap and leave copies behind on every key.
+/// Under 3 rows the rules and a row of words do not fit, and each key scrolls a rule away.
 const SMALLEST: (usize, usize) = (5, 3);
 
 pub(super) struct Tui {
@@ -162,7 +164,7 @@ impl Tui {
 			text.push('\n');
 		}
 		if !self.editor.chars.is_empty() {
-			for row in typed_rows(&self.editor.chars, self.size.0) {
+			for row in layout_input(&self.editor.chars, self.size.0).0 {
 				text.push_str(&row);
 				text.push('\n');
 			}

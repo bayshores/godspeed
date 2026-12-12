@@ -92,6 +92,10 @@ gpui-kit = { workspace = true, features = ["test-support"] }
 gs-runtime = { workspace = true, features = ["fake"] }
 gs-services = { workspace = true, features = ["stand-in"] }
 
+# The terminal command's tests send signals to child processes they start.
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { workspace = true, features = ["process"] }
+
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 gpui_apple = { workspace = true, features = ["font-kit"] }
 objc2-app-kit = { workspace = true, features = ["NSPDFInfo"] }

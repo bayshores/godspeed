@@ -1266,3 +1266,32 @@ fn a_fast_turn_that_ended_before_attach_still_holds_unwatched_until_settled() {
 	let shown = screen.read_to(PROMPT);
 	assert_eq!(shown, format!("\nI fixed the test.\n\n  {teacher} may have changed files here. Type /test to run the test again.\n> "));
 }
+
+#[test]
+fn a_line_whose_enter_came_before_the_teachers_last_words_leaves_them_unended() {
+	let desk = Desk::new("in-flight");
+	let mut screen = desk.terminal();
+	screen.read_to(PROMPT);
+	desk.agent.push(vec![says("Let me look"), FakeStep::Silence]);
+	screen.type_line("Show me main.c");
+	screen.read_to("Let me look");
+	let chat_id = folder_chat(&desk.app, &desk.code.to_string_lossy()).unwrap()["id"].str_or_empty().to_owned();
+
+	let printed_stream = RUNTIME.block_on(async {
+		let (mine, apps) = UnixStream::pair().unwrap();
+		let (_from_screen, write) = apps.into_split();
+		let mut terminal = Terminal::new(desk.app.clone(), write, desk.code.to_string_lossy().into_owned());
+		terminal.show_chat(&chat_id);
+		terminal.say("Let me look").await.unwrap();
+		// Enter was pressed while those words were on their way: the terminal ended its line, then
+		// showed them on a row of their own. A blank line prints nothing while the teacher works.
+		terminal.typed("", terminal.prints - 1).await.unwrap();
+		terminal.say_apart("  Read main.c\n").await.unwrap();
+		drop(terminal);
+		mine
+	});
+
+	assert!(abort_turn(&desk.app, &chat_id));
+	screen.read_to(PROMPT);
+	assert_eq!(all_printed(printed_stream), "Let me look\n  Read main.c\n", "the words printed after Enter left the line open, so the step starts a row of its own");
+}

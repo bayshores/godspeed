@@ -75,9 +75,11 @@ impl Terminal {
 	/// question, a line that says it is the answer goes to `submit_answer` instead.
 	/// `shown`: how many prints the terminal had shown when Enter was pressed.
 	pub(super) async fn typed(&mut self, line: &str, shown: u64) -> Result<(), String> {
-		// Enter moved the terminal to a new line.
-		let before = (self.line_ended, self.prompted);
-		(self.line_ended, self.prompted) = (true, false);
+		// Enter moved the terminal to a new line. A print that went out after Enter shows under it, so
+		// then the last print's own ending is where the terminal is.
+		if shown >= self.prints {
+			(self.line_ended, self.prompted) = (true, false);
+		}
 		// An empty line sends again, as what it was, the line the teacher could not take; a new
 		// line takes its place, unless all it does is bring up a card.
 		let words = line.trim();
@@ -118,7 +120,7 @@ impl Terminal {
 				}
 				// Typed before the card printed, so the card and its prompt are under the line.
 				Some(&printed_at) if shown < printed_at => {
-					(self.held, (self.line_ended, self.prompted)) = (held, before);
+					self.held = held;
 					return Ok(());
 				}
 				Some(_) => {}

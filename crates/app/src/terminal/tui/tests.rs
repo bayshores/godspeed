@@ -27,6 +27,13 @@ impl FakeTerminal {
 		FakeTerminal { size: Some((columns, rows)), ..FakeTerminal::default() }
 	}
 
+	/// The window takes a new number of rows. The rows written stay where they are, and the cursor
+	/// with them.
+	fn resize_rows(&mut self, rows: usize) {
+		let (columns, _) = self.size.unwrap();
+		self.size = Some((columns, rows));
+	}
+
 	/// Writes `out`: text, and the cursor moves, the erase and the synchronized updates the chat uses.
 	fn write(&mut self, out: &str) {
 		let mut rest = out;
@@ -323,25 +330,40 @@ fn a_window_2_rows_high_prints_only_the_chat_and_leaves_no_copies() {
 }
 
 #[test]
-fn a_window_4_columns_wide_prints_only_the_chat_and_leaves_no_copies() {
-	let (mut tui, mut terminal) = (Tui::new((4, 12)), FakeTerminal::sized(4, 12));
+fn a_window_3_columns_wide_prints_only_the_chat_and_leaves_no_copies() {
+	let (mut tui, mut terminal) = (Tui::new((3, 12)), FakeTerminal::sized(3, 12));
 	terminal.write(&tui.draw());
 	type_drawn(&mut tui, &mut terminal, "abcdef");
 	assert_eq!(sent(press(&mut tui, KeyCode::Enter)), FromTerminal::Line { text: "abcdef".to_owned(), shown: 0 }, "typing still works");
 	terminal.write(&tui.draw());
-	assert_eq!(terminal.shows().0, ["▌ ab", "▌ cd", "▌ ef"], "no rule or input row is left in the scrollback");
+	// The terminal wraps the sent rows, as it wraps any line of the chat wider than the window.
+	assert_eq!(terminal.shows().0, ["▌ a", "b", "▌ c", "d", "▌ e", "f"], "no rule or input row is left in the scrollback");
 }
 
 #[test]
-fn from_5_columns_and_3_rows_every_row_drawn_fits_the_window() {
-	for (columns, rows) in (5..=12).flat_map(|columns| (3..=8).map(move |rows| (columns, rows))) {
+fn a_small_window_grown_back_shows_the_words_typed_in_it_and_leaves_nothing_behind() {
+	let (mut tui, mut terminal) = (Tui::new((20, 2)), FakeTerminal::sized(20, 2));
+	tui.app(&print_line("Which file?\n"));
+	terminal.write(&tui.draw());
+	type_drawn(&mut tui, &mut terminal, "main");
+	tui.event(Event::Resize(20, 12));
+	terminal.resize_rows(12);
+	terminal.write(&tui.draw());
+	assert_eq!(terminal.shows(), (vec!["Which file?", RULE, "> main", RULE], (2, 6)), "the input shows under the chat with the words typed while it was hidden");
+}
+
+#[test]
+fn every_row_drawn_fits_the_window_with_the_cursor_inside_it() {
+	// A window under the smallest gets no rows, so this holds at every size.
+	for (columns, rows) in (1..=12).flat_map(|columns| (1..=8).map(move |rows| (columns, rows))) {
 		let mut tui = Tui::new((columns, rows));
 		tui.app(&print_line(&"teacher ".repeat(20)));
-		tui.event(Event::Paste("a long line of words\nb\nc\nd\ne\nf".to_owned()));
+		// The last row of the words fills the input's width at 5 columns, so the cursor goes after it.
+		tui.event(Event::Paste("a long line of words\nb\nc\nd\ne\nef".to_owned()));
 		tui.draw();
 		let (lines, (row, col)) = tui.drawn.clone().unwrap();
 		assert!(lines.len() <= usize::from(rows), "{columns} by {rows}: {} rows drawn", lines.len());
 		assert!(lines.iter().all(|line| line.chars().count() <= usize::from(columns)), "{columns} by {rows}: a row wider than the window: {lines:?}");
-		assert!(row < lines.len() && col < usize::from(columns), "{columns} by {rows}: the cursor is outside the rows at {row}, {col}");
+		assert!(lines.is_empty() || (row < lines.len() && col < usize::from(columns)), "{columns} by {rows}: the cursor is outside the window at {row}, {col}");
 	}
 }

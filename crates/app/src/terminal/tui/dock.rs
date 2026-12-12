@@ -23,7 +23,7 @@ pub(super) struct Area {
 
 /// Where a character of the input is drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Spot {
+pub(super) struct Spot {
 	row: usize,
 	col: usize,
 }
@@ -48,12 +48,6 @@ pub(super) fn input_area(chars: &[char], cursor: usize, (width, height): (usize,
 pub(super) fn sent_rows(text: &str, width: usize) -> Vec<String> {
 	let chars: Vec<char> = text.chars().collect();
 	layout_input(&chars, width).0.iter().map(|row| format!("{SENT}{}", &row[PROMPT.len()..])).collect()
-}
-
-/// The words typed, as the input shows them without its rules: what stays on the screen when the
-/// chat ends before they are sent.
-pub(super) fn typed_rows(chars: &[char], width: usize) -> Vec<String> {
-	layout_input(chars, width).0
 }
 
 /// A line of the chat in rows cut where the terminal itself would wrap it, so it does not move once
@@ -85,7 +79,7 @@ pub(super) fn line_rows(line: &str, width: usize) -> Vec<String> {
 
 /// The input as rows after the prompt, wrapped between words, and the place of every character
 /// and of the place after the last.
-fn layout_input(chars: &[char], width: usize) -> (Vec<String>, Vec<Spot>) {
+pub(super) fn layout_input(chars: &[char], width: usize) -> (Vec<String>, Vec<Spot>) {
 	let room = width.saturating_sub(1).max(4);
 	let mut rows = vec![PROMPT.to_owned()];
 	let mut spots: Vec<Spot> = Vec::with_capacity(chars.len() + 1);

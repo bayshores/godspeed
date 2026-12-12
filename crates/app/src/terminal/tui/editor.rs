@@ -228,7 +228,7 @@ mod tests {
 	}
 
 	#[test]
-	fn typing_puts_characters_at_the_cursor_and_an_emoji_is_one_step() {
+	fn typing_puts_characters_at_the_cursor_and_a_one_character_emoji_is_one_step() {
 		let mut editor = typed("héllo 🌊");
 		assert_eq!((editor.text(), editor.cursor), ("héllo 🌊".to_owned(), 7));
 		press(&mut editor, Press::Backspace);
