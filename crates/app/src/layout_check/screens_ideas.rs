@@ -7,14 +7,13 @@
 //! mock with nothing sent to the teacher, or goes on with the deadline's unfinished mock, as the
 //! deadline page's own key does; when the mocks cannot be read, both say so and offer no new one.
 //! While a question waits that the learner must answer first, a
-//! chat's list has no pick that asks something, and has it again once the question is answered.
+//! chat's list still has the pick that asks something, which skips the waiting question.
 
 use std::sync::Arc;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, ElementId, Entity, HeadlessAppContext, Pixels, SharedString, px, size};
 use gs_base::clock;
-use gs_base::events::EventKind;
 use gs_json::{Json, json};
 use gs_core::contracts::ideas::IdeaPick;
 use gs_core::session::turn_cause::TurnCause;
@@ -484,30 +483,20 @@ fn chat_rows(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Vec<String
 }
 
 #[test]
-fn a_pick_that_asks_is_left_out_while_a_question_must_be_answered_and_back_once_it_is() {
+fn a_pick_that_asks_stays_listed_while_a_question_must_be_answered() {
 	let (_scratch, app) = silent_scratch_app();
 	let space = app.stores.spaces.create_space(&json!({ "name": "Algorithms" })).unwrap()["id"].str_or_empty().to_owned();
 	let chat = app.stores.chats.create_chat("Hashing", Some("study"), Some(&space), None, &[]).unwrap()["id"].str_or_empty().to_owned();
 	let line = json!({ "role": "user", "id": "u1", "content": "Teach me hashing.", "timestamp": 1 });
 	// An explain is never a question the learner may pass, so it must be answered first.
 	let asked = json!({ "role": "assistant", "id": "m1", "content": [{ "type": "toolCall", "id": "e1", "name": "explain", "arguments": { "question": "Why does hash lookup stay O(1)?" } }], "timestamp": 2 });
-	app.stores.chats.save_messages(&chat, &[line.clone(), asked.clone()]).unwrap();
+	app.stores.chats.save_messages(&chat, &[line, asked]).unwrap();
 	let (mut cx, window, frame) = open_live(app.clone(), 1440., Place::SavedLesson(chat.clone().into()));
 	let page = cx.update(|cx| frame.read(cx).lesson().clone());
 	wait_until(&mut cx, window, "the question the learner must answer", |cx| cx.update(|cx| matches!(page.read(cx).waits, Waits::Asking(_))));
+	wait_until(&mut cx, window, "the services' picks", |cx| cx.update(|cx| page.read(cx).ideas.contains(&IdeaPick::QuizMe)));
 	settle(&mut cx, window);
 	let waiting = chat_rows(&mut cx, window);
 	assert!(waiting.iter().any(|words| words == "Teach me"), "the list under the question lost its other rows: {waiting:?}");
-	assert!(!waiting.iter().any(|words| words == "Quiz me"), "the list offers Quiz me while a question must be answered: {waiting:?}");
-
-	let answer = json!({ "role": "toolResult", "toolCallId": "e1", "toolName": "explain", "details": { "kind": "explain", "answer": "Buckets are indexed directly.", "confidence": 80, "answeredAt": "2026-11-10T10:00:00.000Z" } });
-	app.stores.chats.save_messages(&chat, &[line, asked, answer]).unwrap();
-	// The services say so after they write a chat's record, and the open page reads it again.
-	app.events.emit(EventKind::RecordChanged, json!({ "chatId": chat }));
-	// The answer waits for its grade, so the page still shows the question: the reload is seen in
-	// the services' picks.
-	wait_until(&mut cx, window, "the picks read after the answer", |cx| cx.update(|cx| page.read(cx).ideas.contains(&IdeaPick::QuizMe)));
-	settle(&mut cx, window);
-	let answered = chat_rows(&mut cx, window);
-	assert!(answered.iter().any(|words| words == "Quiz me"), "Quiz me did not come back once the question was answered: {answered:?}");
+	assert!(waiting.iter().any(|words| words == "Quiz me"), "the list hides Quiz me while a question must be answered: {waiting:?}");
 }

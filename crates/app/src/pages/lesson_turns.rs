@@ -236,7 +236,7 @@ impl LessonPage {
 		let attachments = attachments_of(&drafts);
 		let files = draft_files(attachments.as_deref().unwrap_or_default());
 		let input = learner_message_input(&self.waits, self.plan_running, words.to_string(), attachments);
-		let (dismissed_waits, pushed_skipped) = self.pass_check(cx);
+		let (dismissed_waits, pushed_skipped) = self.pass_check(false, cx);
 		let pushed_plate = !words.is_empty() || !files.is_empty();
 		if pushed_plate {
 			Rc::make_mut(&mut self.blocks).push(Block::Plate(words.clone(), files));
@@ -246,7 +246,8 @@ impl LessonPage {
 	}
 
 	/// Sends a pick from Ideas, which the learner's side of the chat never shows. Under a question
-	/// the learner must answer first, the server sends it beside that question, as typed words go.
+	/// the learner must answer first, the server sends it beside that question, as typed words go,
+	/// unless the pick asks a question itself: then it skips the waiting one.
 	pub(crate) fn send_idea(&mut self, pick: IdeaPick, on: IdeaOn, cx: &mut Context<Self>) {
 		// Ideas is inactive while the teacher works, so only a press that raced it lands here.
 		if self.busy() || self.sending {
@@ -254,21 +255,22 @@ impl LessonPage {
 			cx.notify();
 			return;
 		}
-		let (dismissed_waits, pushed_skipped) = self.pass_check(cx);
+		let (dismissed_waits, pushed_skipped) = self.pass_check(pick.asks_question(), cx);
 		let rollback = TurnRollback { dismissed_waits, pushed_skipped, pick: Some((pick, on.clone())), ..TurnRollback::default() };
 		self.dispatch_turn_input(ChatInput::Idea { pick, on }, rollback, TurnCause::Message, cx);
 	}
 
 	/// Sets aside a waiting check the learner went past without answering, as the server does when
-	/// the learner's line arrives; gives back what puts it back if the send fails. Whether the
-	/// record's question may be passed is the record's word (`must_answer_first`).
-	fn pass_check(&mut self, cx: &mut Context<Self>) -> (Option<Waits>, Option<SharedString>) {
+	/// the learner's line arrives; gives back what puts it back if the send fails. Whether a line
+	/// may pass the record's question is the record's word (`must_answer_first`); `skips_any` is
+	/// for an input that skips even that one (a problem opened, a pick that asks).
+	pub(super) fn pass_check(&mut self, skips_any: bool, cx: &mut Context<Self>) -> (Option<Waits>, Option<SharedString>) {
 		if !self.plan_running {
 			self.dismiss_idle_review(cx);
 		}
 		let Waits::Asking(asking) = &self.waits else { return (None, None) };
 		// A next-topic opener and a From earlier card are the app's, not the record's question.
-		if self.must_answer_first || asking.sent.is_some() || asking.question.opener_call_id.is_some() || asking.question.is_review() {
+		if (self.must_answer_first && !skips_any) || asking.sent.is_some() || asking.question.opener_call_id.is_some() || asking.question.is_review() {
 			return (None, None);
 		}
 		let call_id = asking.question.tool_call_id.clone();

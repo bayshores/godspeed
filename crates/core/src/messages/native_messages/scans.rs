@@ -232,7 +232,7 @@ pub fn must_answer_first_with(record: &Json, plan: &LessonPlanState) -> bool {
 
 /// Whether a question waits that the learner must answer first, so a line or a pick sent now goes
 /// as a side question.
-pub fn must_answer_first(record: &Json) -> bool {
+pub(crate) fn must_answer_first(record: &Json) -> bool {
 	dangling_question_at(record["messages"].items()).is_some_and(|(mi, q)| !is_ignorable_question(record, mi, &q))
 }
 

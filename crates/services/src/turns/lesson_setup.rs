@@ -28,7 +28,7 @@ use gs_core::records::teaching_areas::{every_turn_rules, learner_rules_section};
 use gs_core::session::folder_chat_note::folder_chat_note;
 use gs_core::session::tool_switches::{VISUAL_TOOL, switched_off};
 use gs_core::contracts::ideas::IdeaPick;
-use gs_core::messages::native_messages::{has_probe_done, must_answer_first};
+use gs_core::messages::native_messages::has_probe_done;
 use gs_json::{Json, json};
 use gs_store::graph::Ledger;
 
@@ -85,17 +85,15 @@ pub(super) fn draws_figures(setup: &LessonSetup) -> bool {
 
 /// The picks from Ideas the teacher of the chat `record` can carry out on its next turn, read
 /// without writing the record. A pick whose tool the turn's own setup lacks is left out: switched
-/// off in Settings, no notes folder, or a chat begun in a folder. Under a question the learner
-/// must answer, a pick goes as a side question, whose turn can ask nothing, so a pick that asks
-/// the learner something is left out too.
+/// off in Settings, no notes folder, or a chat begun in a folder. A waiting question hides none:
+/// a pick goes beside it or skips it (`input_appends`).
 pub fn ideas_picks(app: &Arc<App>, record: &Json) -> Result<Vec<IdeaPick>, String> {
 	let effective = app.stores.settings.effective_settings()?;
 	let folder = chat_folder(record, &app.paths.home, Path::new(&agent_folder(app)));
-	let aside = must_answer_first(record);
-	let turn = LessonTurn { chat_id: record["id"].str_or_empty().to_owned(), teaching: has_probe_done(record["messages"].items()), side_turn: aside, folder, look: true, learner_asks: false };
+	let turn = LessonTurn { chat_id: record["id"].str_or_empty().to_owned(), teaching: has_probe_done(record["messages"].items()), side_turn: false, folder, look: true, learner_asks: false };
 	let setup = lesson_setup(app, record, &effective, turn);
 	let has: HashSet<&str> = setup.host.tool_names().collect();
-	Ok(IdeaPick::ALL.into_iter().filter(|pick| pick.tool().is_none_or(|tool| has.contains(tool)) && !(aside && pick.asks_question())).collect())
+	Ok(IdeaPick::ALL.into_iter().filter(|pick| pick.tool().is_none_or(|tool| has.contains(tool))).collect())
 }
 
 /// The rules block a lesson's later turns end with (`every_turn_rules`). It names the figure
@@ -388,7 +386,7 @@ mod tests {
 	}
 
 	#[test]
-	fn ideas_reads_without_writing_lists_note_this_with_a_notes_folder_and_leaves_out_quiz_me_under_a_question_to_answer() {
+	fn ideas_reads_without_writing_lists_note_this_with_a_notes_folder_and_keeps_quiz_me_under_a_question_to_answer() {
 		let fx = crate::vault::test_support::Fixture::new(&[]);
 		let chat_id = fx.app.stores.chats.create_chat("Sets", Some("study"), Some(&fx.space_id), None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
 		let file = fx.app.paths.chats.join(format!("{chat_id}.json"));
@@ -399,12 +397,11 @@ mod tests {
 		assert_eq!(std::fs::read(&file).unwrap(), before, "reading the picks wrote the chat");
 		// Its first turn stamped it with the folder picked then.
 		fx.app.stores.chats.set_vault_picked(&chat_id, true).unwrap();
-		// `explain` is never a question the learner may pass, so a pick now goes as a side question.
+		// `explain` is never a question the learner may pass; Quiz me skips it rather than waiting.
 		let asked = json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "q1", "name": "explain", "arguments": {} }] });
 		fx.app.stores.chats.save_messages(&chat_id, &[asked]).unwrap();
-		let aside = picks(&fx);
-		assert!(!aside.contains(&IdeaPick::QuizMe), "a side turn cannot quiz: {aside:?}");
-		assert!(aside.contains(&IdeaPick::TeachMe) && aside.contains(&IdeaPick::NoteThis), "{aside:?}");
+		let waiting = picks(&fx);
+		assert!([IdeaPick::QuizMe, IdeaPick::TeachMe, IdeaPick::NoteThis].iter().all(|pick| waiting.contains(pick)), "a waiting question hides no pick: {waiting:?}");
 	}
 
 	#[test]
