@@ -94,7 +94,7 @@ Read only what the task needs. One topic per file; a README in each docs folder 
 | Task | Read |
 |---|---|
 | Any screen, control, pop-up or label | `docs/ui-rules.md` |
-| Any page, part of a page, lesson flow or teacher prompt (what the learner may do, what a page is for) | `docs/learner-first.md` |
+| Any page, part of a page or lesson flow (what the learner may do, what a page is for) | `docs/learner-first.md` |
 | Adding, moving or removing a feature | `docs/features.md` |
 | Commands, file layout, testing | `docs/development.md` |
 | Landing a branch on `main`, adding a check or an exception | `docs/checks.md` |
