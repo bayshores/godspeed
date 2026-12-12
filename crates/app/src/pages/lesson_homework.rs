@@ -224,19 +224,14 @@ impl LessonPage {
 		);
 	}
 
-	/// Why no problem can open from the problem list yet, in the lesson's words, or None.
+	/// Why no problem can open from the problem list yet, in the lesson's words, or None. A waiting
+	/// question is no reason: opening another problem skips it.
 	pub(crate) fn problem_blocked(&self) -> Option<&'static str> {
-		if self.busy() || self.sending {
-			Some("The teacher is writing.")
-		} else if self.waiting_question() {
-			Some("Answer the question first.")
-		} else {
-			None
-		}
+		(self.busy() || self.sending).then_some("The teacher is writing.")
 	}
 
 	/// A pick from the problem list: the open one takes the learner to the writing box, any other
-	/// opens, unless the teacher is writing or a question waits.
+	/// opens, skipping a waiting question, unless the teacher is writing.
 	pub(crate) fn pick_problem(&mut self, number: SharedString, window: &mut Window, cx: &mut Context<Self>) {
 		if self.homework.open_problem.as_ref().and_then(|p| p.number.as_ref()) == Some(&number) {
 			self.writing.update(cx, |writing, cx| writing.focus(window, cx));
@@ -245,7 +240,9 @@ impl LessonPage {
 		if self.problem_blocked().is_some() {
 			return;
 		}
-		self.dispatch_turn_input(ChatInput::Open { number: number.to_string() }, TurnRollback::default(), TurnCause::OpenProblem, cx);
+		let (dismissed_waits, pushed_skipped) = self.pass_check(true, cx);
+		let rollback = TurnRollback { dismissed_waits, pushed_skipped, ..TurnRollback::default() };
+		self.dispatch_turn_input(ChatInput::Open { number: number.to_string() }, rollback, TurnCause::OpenProblem, cx);
 	}
 
 	/// Toggles "Whole problem" / "Less" for a pinned problem on narrow windows.

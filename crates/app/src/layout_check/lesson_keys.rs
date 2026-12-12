@@ -698,21 +698,39 @@ fn a_kept_pick_goes_once_its_step_or_problem_is_gone() {
 }
 
 #[test]
-fn a_line_or_a_pick_sent_under_a_check_the_learner_must_answer_leaves_the_card() {
-	for kind in [ChatKind::Practice, ChatKind::Homework] {
+fn a_line_or_a_pick_sent_under_a_check_the_learner_must_answer_leaves_the_card_and_a_pick_that_asks_or_a_problem_skips_it() {
+	let set_aside = |lesson: &mut Opened| lesson.read(|page| !matches!(page.waits, Waits::Asking(_)) || page.blocks.iter().any(|block| matches!(block, Block::Answered(done) if done.verdict == Some(Verdict::Skipped))));
+	let under_check = |kind: ChatKind, problems: &[(&str, bool)]| {
 		let mut lesson = Opened::at(WIDE);
 		let mut record = lesson_fixture::plain_chat_record(CHAT_ID, "Bayes' rule", Some(SPACE), false);
 		(record.kind, record.pending, record.must_answer_first) = (kind, Some(lesson_fixture::choice_question()), true);
-		lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.apply_record(record, false, cx)));
+		lesson.cx.update(|cx| {
+			lesson.page.update(cx, |page, cx| {
+				if !problems.is_empty() {
+					page.set_fixture_problems(homework(problems), cx);
+				}
+				page.apply_record(record, false, cx);
+			})
+		});
 		lesson.play(300);
-		let set_aside = |lesson: &mut Opened| lesson.read(|page| !matches!(page.waits, Waits::Asking(_)) || page.blocks.iter().any(|block| matches!(block, Block::Answered(done) if done.verdict == Some(Verdict::Skipped))));
+		assert!(lesson.read(|page| matches!(page.waits, Waits::Asking(_))), "{kind:?}: no check waits");
+		lesson
+	};
+	for kind in [ChatKind::Practice, ChatKind::Homework] {
+		let mut lesson = under_check(kind, &[]);
 		type_in(&mut lesson.cx, lesson.window, &lesson.page, "Can we try another example?");
 		lesson.press("send");
 		assert!(!set_aside(&mut lesson), "{kind:?}: a typed line set aside a check the server keeps open");
 		lesson.press("stop");
 		lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.send_idea(IdeaPick::TeachMe, IdeaOn::Chat("Bayes' rule".into()), cx)));
 		assert!(!set_aside(&mut lesson), "{kind:?}: a pick set aside a check the server keeps open");
+		lesson.press("stop");
+		lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.send_idea(IdeaPick::QuizMe, IdeaOn::Chat("Bayes' rule".into()), cx)));
+		assert!(set_aside(&mut lesson), "{kind:?}: Quiz me waited for the check instead of skipping it");
 	}
+	let mut lesson = under_check(ChatKind::Homework, &[("1", false), ("2", false)]);
+	lesson.press("problem-2");
+	assert!(set_aside(&mut lesson) && lesson.busy(), "a problem picked under the check did not skip it and open");
 }
 
 #[test]
