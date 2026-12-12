@@ -240,9 +240,10 @@ impl LessonPage {
 		if self.problem_blocked().is_some() {
 			return;
 		}
-		let (dismissed_waits, pushed_skipped) = self.pass_check(true, cx);
+		let input = ChatInput::Open { number: number.to_string() };
+		let (dismissed_waits, pushed_skipped) = self.pass_check(&input, cx);
 		let rollback = TurnRollback { dismissed_waits, pushed_skipped, ..TurnRollback::default() };
-		self.dispatch_turn_input(ChatInput::Open { number: number.to_string() }, rollback, TurnCause::OpenProblem, cx);
+		self.dispatch_turn_input(input, rollback, TurnCause::OpenProblem, cx);
 	}
 
 	/// Toggles "Whole problem" / "Less" for a pinned problem on narrow windows.

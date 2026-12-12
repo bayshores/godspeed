@@ -55,8 +55,8 @@ impl IdeaPick {
 		}
 	}
 
-	/// The pick asks the learner something. A side turn can ask nothing (its question tools and
-	/// `problem` are refused), so under a question the learner must answer it is not listed.
+	/// The pick asks the learner something, so it skips a waiting question rather than going
+	/// beside it as a side turn, which can ask nothing (its question tools and `problem` are refused).
 	pub const fn asks_question(self) -> bool {
 		matches!(self, IdeaPick::QuizMe)
 	}
