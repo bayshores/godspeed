@@ -464,7 +464,7 @@ impl MockPage {
 
 	/// Syncs the active GPUI input widget's live text into `self.works` so programmatic edits,
 	/// pastes, or IME commits are never missed on save, switch, pause, end, or Run examples.
-	pub(crate) fn sync_open_widget_into_work(&mut self, cx: &App) {
+	pub(super) fn sync_open_widget_into_work(&mut self, cx: &App) {
 		let Some(q) = self.current_question().cloned() else { return };
 		let Some(work) = self.works.get_mut(&q.id) else { return };
 		match &q.body {

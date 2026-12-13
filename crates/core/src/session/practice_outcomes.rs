@@ -8,7 +8,10 @@ use gs_base::time;
 use gs_json::{Json, Obj};
 
 use gs_json::js_text::js_string;
+use crate::contracts::chat::TOPIC_DONE_TOOL;
+use crate::messages::lesson_markers::PLAN_ENDED;
 use crate::messages::native_messages::{PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL, problem_input_for_conclude};
+use crate::messages::pending::is_question_tool;
 use crate::messages::role::{Role, is_custom, is_ok_tool_result};
 use crate::messages::tool_calls;
 use super::question_core::posed_statement;
@@ -86,7 +89,7 @@ impl Outcome {
 }
 
 /// Whether the lesson waits for the learner's go-ahead: the newest problem was given up or
-/// discarded, so its solution is read first, and none was posed since.
+/// discarded, so its solution is read first, and the lesson has not moved on since.
 pub fn waits_after_give_up(messages: &[Json]) -> bool {
 	let mut args: HashMap<&str, &Json> = HashMap::new();
 	for m in messages.iter().filter(|m| Role::Assistant.is(m)) {
@@ -98,11 +101,15 @@ pub fn waits_after_give_up(messages: &[Json]) -> bool {
 		if is_custom(m, "problem-dismissed") {
 			return true;
 		}
+		if is_custom(m, "practice-next") || is_custom(m, PLAN_ENDED) || is_custom(m, "opener-answer") {
+			return false;
+		}
 		if !is_ok_tool_result(m) {
 			continue;
 		}
 		match m["toolName"].as_str() {
-			Some(PRACTICE_PROBLEM_TOOL) => return false,
+			Some(PRACTICE_PROBLEM_TOOL | TOPIC_DONE_TOOL | "plan_init") => return false,
+			Some(name) if is_question_tool(name) => return false,
 			Some(PRACTICE_CONCLUDE_TOOL) => {
 				let outcome = args.get(m["toolCallId"].str_or_empty()).map_or(&m["details"]["outcome"], |a| &a["outcome"]);
 				return outcome.as_str().and_then(Outcome::parse).is_some_and(Outcome::gave_up);
@@ -277,6 +284,35 @@ mod tests {
 		assert!(waits_after_give_up(&discarded), "a discard waits before its conclude arrives");
 		let posed_again = [ended("surrendered"), vec![assistant("m3", json!([{ "type": "toolCall", "id": "p2", "name": "problem", "arguments": {} }])), named("p2", "problem")]].concat();
 		assert!(!waits_after_give_up(&posed_again), "the next problem was posed");
+		let clarified = [
+			ended("surrendered"),
+			vec![
+				json!({ "role": "user", "content": "Why did step 2 work?" }),
+				assistant("m3", json!([{ "type": "text", "text": "Because the denominator stays positive." }])),
+			],
+		]
+		.concat();
+		assert!(waits_after_give_up(&clarified), "clarification Q&A keeps the pause waiting");
+		let wrapped = [
+			ended("surrendered"),
+			vec![
+				json!({ "role": "custom", "customType": "practice-next", "content": "[NEXT PROBLEM]" }),
+				assistant("m3", json!([{ "type": "text", "text": "That wraps up this practice arc." }])),
+			],
+		]
+		.concat();
+		assert!(!waits_after_give_up(&wrapped), "practice wrap-up after Next problem clears the pause");
+		for (label, next) in [
+			("quiz", vec![named("q1", "quiz")]),
+			("ask_user_question", vec![named("a1", "ask_user_question")]),
+			("topic_done", vec![named("t1", TOPIC_DONE_TOOL)]),
+			("plan_init", vec![named("pi1", "plan_init")]),
+			("plan-ended", vec![json!({ "role": "custom", "customType": PLAN_ENDED, "content": "[Plan ended]" })]),
+			("opener-answer", vec![json!({ "role": "custom", "customType": "opener-answer", "content": "[Opener]" })]),
+		] {
+			let moved = [ended("surrendered"), next].concat();
+			assert!(!waits_after_give_up(&moved), "{label} clears the pause");
+		}
 		assert!(!waits_after_give_up(&[]));
 	}
 

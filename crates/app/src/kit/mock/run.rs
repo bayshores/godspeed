@@ -75,8 +75,6 @@ pub(crate) fn mock_paused(page: &Entity<MockPage>, view: &MockViewRecord, cx: &A
 /// Draws a running mock exam in a clean centered single column (`760 px` max width).
 pub(crate) fn mock_run(page: &Entity<MockPage>, view: &MockViewRecord, teacher: &str, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	let side = cx.look().tokens.space.page_side.at(room.width);
-	// A paste or an edit made in code may not have raised a change yet, and what counts as answered reads the box.
-	page.update(cx, |state, cx| state.sync_open_widget_into_work(cx));
 	let (question, work, scroll, all_answered) = {
 		let state = page.read(cx);
 		(state.current_question().cloned(), state.current_work().cloned(), state.page_scroll.clone(), state.all_answered(cx))

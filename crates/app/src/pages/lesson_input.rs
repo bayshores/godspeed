@@ -259,8 +259,8 @@ impl LessonPage {
 		self.send_stop(cx);
 	}
 
-	/// Enter away from a text field: presses the writing row's next key ("Next problem", "Start
-	/// again") when one shows and no problem is open. False when there was none.
+	/// Enter away from a text field: presses the writing row's next key ("Continue", "Next
+	/// problem", "Start again") when one shows and no problem is open. False when there was none.
 	pub(crate) fn enter_away(&mut self, cx: &mut Context<Self>) -> bool {
 		let shown = matches!(self.waits, Waits::Nothing(Some(_))) && self.homework.open_problem.is_none() && !self.busy() && !self.sending;
 		if shown {
