@@ -520,6 +520,21 @@ fn a_swept_screen_draws_the_same_on_any_day() {
 	assert!(on("2026-03-02T09:00:00Z") == on("2027-07-19T21:30:00Z"), "the deadline page draws differently on another day");
 }
 
+/// With the thread's clock held still, a screen whose deadline sits on an exact minute boundary
+/// (`next_wake == now + 1`) does not spin the frame's clock timer while the test clock advances.
+#[test]
+fn a_held_clock_never_re_arms_the_frames_timer() {
+	let (screen, must_show) = swept().into_iter().find(|(swept, _)| swept.name == PROBED).unwrap_or_else(|| panic!("{PROBED} is not a swept screen"));
+	let (_clock, mut cx, _window, frame) = open_as(&screen, &looks::all()[0], size(px(WIDE), px(HEIGHT)), AS_SET, must_show);
+	assert!(!cx.update(|cx| frame.read(cx).clock_armed()), "Frame::tick armed a timer while the clock was held still");
+	let ticks = std::rc::Rc::new(std::cell::Cell::new(0usize));
+	let seen = ticks.clone();
+	let _watch = cx.update(|cx| cx.observe(&frame, move |_, _| seen.set(seen.get() + 1)));
+	cx.background_executor.advance_clock(std::time::Duration::from_secs(1));
+	assert!(!cx.update(|cx| frame.read(cx).clock_armed()), "Frame::tick re-armed a timer while the clock was held still");
+	assert_eq!(ticks.get(), 0, "Frame::tick fired {} times while the clock was held still", ticks.get());
+}
+
 /// A made-up look, the start one with every words color and the step blocks' colors made
 /// see-through, so words and marks are painted in their own ground's color: the sweep reports
 /// them, even as faint as under 1.25, where a box looks empty, and holds a notice's words to the

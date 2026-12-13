@@ -182,7 +182,7 @@ pub(crate) struct Frame {
 	_bar_subs: Vec<Subscription>,
 	_feed: Subscription,
 	_pages: Vec<Subscription>,
-	_clock: Task<()>,
+	_clock: Option<Task<()>>,
 	_boot: Task<()>,
 	/// The save of the active space, newest first: a newer one replaces it.
 	_active_space_save: Task<()>,
@@ -355,7 +355,7 @@ impl Frame {
 			_bar_subs,
 			_feed,
 			_pages: Vec::new(),
-			_clock: Task::ready(()),
+			_clock: None,
 			_boot: Task::ready(()),
 			_active_space_save: Task::ready(()),
 			_watching: Task::ready(()),
@@ -432,19 +432,28 @@ impl Frame {
 	/// Moves the time on, and sets the clock for the next change of any words the pages count.
 	fn tick(&mut self, cx: &mut Context<Self>) {
 		self.now = clock::now_ms();
+		// A held clock never moves; waiting on it would re-arm a 1 ms timer in a tight loop.
+		#[cfg(test)]
+		if clock::held() {
+			self._clock = None;
+			return;
+		}
 		let dues: Vec<i64> = self.feed.read(cx).data().deadlines.ready().map(|deadlines| deadlines.open.iter().filter_map(|deadline| deadline.due_ms).collect()).unwrap_or_default();
 		// The next change is always after now, so the wait is at least 1 ms.
 		let wait = Duration::from_millis(u64::try_from(next_wake(&dues, self.now) - self.now).unwrap_or(1));
-		self._clock = cx.spawn(async move |frame, cx| {
+		self._clock = Some(cx.spawn(async move |frame, cx| {
 			cx.background_executor().timer(wait).await;
 			// The frame is gone only once its window has closed, and then nothing is left to draw.
 			frame
 				.update(cx, |frame, cx| {
+					let prev = frame.now;
 					frame.tick(cx);
-					cx.notify();
+					if frame.now != prev {
+						cx.notify();
+					}
 				})
 				.unwrap_or_default();
-		});
+		}));
 	}
 
 	pub(crate) fn feed(&self) -> &Entity<Feed> {
@@ -555,8 +564,14 @@ impl Frame {
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn freeze_clock(&mut self, now: i64, cx: &mut Context<Self>) {
 		self.now = now;
-		self._clock = Task::ready(());
+		self._clock = None;
 		cx.notify();
+	}
+
+	/// Whether `Frame::tick` currently holds an armed clock timer.
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn clock_armed(&self) -> bool {
+		self._clock.is_some()
 	}
 
 	/// Opens the configured godspeed folder in the OS file manager when running with live services.

@@ -58,9 +58,9 @@ pub fn hold_on_this_thread(at: i64) -> HeldClock {
 	HeldClock(HELD.with(|held| held.replace(Some(at))))
 }
 
-/// Whether this thread's clock is held, so its local time is read in UTC.
+/// Whether this thread's clock is held, so its local time is read in UTC and frame timers stay still.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn held() -> bool {
+pub fn held() -> bool {
 	HELD.with(std::cell::Cell::get).is_some()
 }
 
