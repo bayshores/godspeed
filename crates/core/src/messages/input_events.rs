@@ -385,7 +385,7 @@ mod tests {
 		assert!(must_answer_first(&record));
 		let on = IdeaOn::Chat("Sets".into());
 		let text = |about| ChatInput::Text { text: "Why?".into(), attachments: None, about };
-		let inputs = [
+		let mut inputs = vec![
 			text(None),
 			text(Some(About::Opener("t1".into()))),
 			text(Some(About::Review { of: json!({ "chatId": "c", "toolCallId": "t" }), picked: vec![] })),
@@ -395,9 +395,8 @@ mod tests {
 			ChatInput::Next,
 			ChatInput::Open { number: "2".into() },
 			ChatInput::OpenerAnswer { topic_done_call_id: "t1".into(), answer: None },
-			ChatInput::Idea { pick: IdeaPick::QuizMe, on: on.clone() },
-			ChatInput::Idea { pick: IdeaPick::TeachMe, on },
 		];
+		inputs.extend(IdeaPick::ALL.into_iter().map(|pick| ChatInput::Idea { pick, on: on.clone() }));
 		for input in inputs {
 			let expected = match &input {
 				ChatInput::Answer { .. } => Under::Answers,
