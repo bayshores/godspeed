@@ -404,7 +404,7 @@ fn tree_row_menu(env: TreeRowEnv<'_>, safe_id: &SharedString, node: &TreeNode, w
 		SharedString::from(format!("tree-menu:{page}:{safe_id}")),
 		trigger,
 		Anchor::TopRight,
-		move || {
+		move |_| {
 			let full = full_path.as_ref().map(|s| s.to_string()).unwrap_or_else(|| full_path_for(linked_root.as_deref(), &rel_path));
 			let mut items = Vec::with_capacity(8);
 			{

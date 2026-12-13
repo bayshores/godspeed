@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use gs_core::spaces::today_note::local_day;
 use gs_core::study::Tally;
 
-use crate::derive::home::{month_day, weekday};
+use crate::derive::dates::{month_day, weekday};
 use crate::derive::progress::right_words;
 use crate::derive::search::fuzzy_score;
 use crate::records::graph::{GraphChainRecord, GraphFactRecord, GraphTopicLink, GraphTopicRecord};

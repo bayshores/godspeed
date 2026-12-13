@@ -7,7 +7,7 @@
 //! never against a token, since a surface is see-through:
 //! - All 8 space colors in lit top-bar tabs, crumbs, `⋮` triggers (hovered, open-menu `selected`,
 //!   and keyboard-focused inset rings) lift cleanly, stay full bar height, and hold `WORDS_FLOOR`.
-//! - Lit Home unspaced crumbs lift with the pointer and suppress tooltips when titles fit uncut.
+//! - An unsorted chat's crumb lifts with the pointer and suppresses tooltips when its title fits uncut.
 //! - Truncated bar titles show a borderless clamped `bar-tip:card` tooltip strictly below the top
 //!   bar from BOTH center and top-left padding edges (at 1440 px and 720 px), and uncut `Earlier`
 //!   session rows show no tooltip.
@@ -539,13 +539,14 @@ fn all_eight_space_colors_in_top_bar_lift_cleanly_at_hover_and_open() {
 	}
 }
 
-fn check_home_unspaced_crumb() {
+fn check_unsorted_chat_crumb() {
 	let now = clock::now_ms();
-	// 1. Narrow 720 px: lit Home tab + unspaced chat crumb in top bar (surface.page + text.one).
-	{
-		let (mut cx, window, frame) = open_in(size(px(720.), px(HEIGHT)), move |_| space_snapshot(now, CORAL_INDEX, false), Place::SavedLesson("talk_loose".into()));
+	// A chat in no space shows its title and More on a lit glass tile at the start of the bar at
+	// every width.
+	for (width, tag) in [(720., "narrow"), (1440., "wide")] {
+		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), move |_| space_snapshot(now, CORAL_INDEX, false), Place::SavedLesson("talk_loose".into()));
 		let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
-		// A short title, whole at 720 beside the bar's keys, so it shows no tip.
+		// A short title, whole beside the bar's keys, so it shows no tip.
 		let record = lesson_fixture::plain_chat_record("talk_loose", "Finals week", None, false);
 		cx.update(|cx| lesson.update(cx, |p, cx| p.apply_record(record, false, cx)));
 		settle(&mut cx, window);
@@ -553,70 +554,38 @@ fn check_home_unspaced_crumb() {
 
 		let ink_px = cx.update(|cx| headless::pixel_of(cx.look().tokens.text.one));
 		let check_tone = |rest: Rgba<u8>, active: Rgba<u8>, label: &str| assert_lit_contrast(rest, active, ink_px, 12, WORDS_FLOOR, label);
-		let rest_pic = headless::picture(&mut cx, window, "hover-home-crumb-rest");
-		let (home_b, title_b, more_b) = (
-			bounds_of(&mut cx, window, ctl("nav", "home")),
-			bounds_of(&mut cx, window, ctl("head", "title")),
-			bounds_of(&mut cx, window, ctl("head", "more")),
-		);
-		let (home_rest, title_rest, more_rest) = (bg_pixel(&rest_pic, home_b), bg_pixel(&rest_pic, title_b), bg_pixel(&rest_pic, more_b));
-
-		hover_at(&mut cx, window, home_b.center());
-		let home_pic = headless::picture(&mut cx, window, "hover-home-crumb-tab");
-		check_tone(home_rest, bg_pixel(&home_pic, home_b), "narrow home crumb tab hover");
+		let rest_pic = headless::picture(&mut cx, window, &format!("hover-{tag}-crumb-rest"));
+		let (bar_b, title_b, more_b) = (bounds_of(&mut cx, window, reg("top-bar")), bounds_of(&mut cx, window, ctl("head", "title")), bounds_of(&mut cx, window, ctl("head", "more")));
+		assert!(title_b.bottom() <= bar_b.bottom(), "{tag}: an unsorted chat's title is not in the top bar");
+		let (title_rest, more_rest) = (bg_pixel(&rest_pic, title_b), bg_pixel(&rest_pic, more_b));
 
 		hover_at(&mut cx, window, title_b.center());
 		cx.background_executor.advance_clock(Duration::from_secs(2));
 		cx.run_until_parked();
 		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
 		let tip_present = cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("bar-tip:card".into())).is_some()).unwrap();
-		assert!(!tip_present, "uncut Home crumb title unexpectedly showed a bar-tip:card tooltip");
-		let title_pic = headless::picture(&mut cx, window, "hover-home-crumb-title");
-		check_tone(title_rest, bg_pixel(&title_pic, title_b), "narrow home crumb title hover");
-		save_shot(&title_pic, "08-home-crumb-title-hover", Some(top_bar_crop(620., 76.)));
+		assert!(!tip_present, "{tag}: an uncut crumb title showed a bar-tip:card tooltip");
+		let title_pic = headless::picture(&mut cx, window, &format!("hover-{tag}-crumb-title"));
+		check_tone(title_rest, bg_pixel(&title_pic, title_b), &format!("{tag} crumb title hover"));
 
 		hover_at(&mut cx, window, more_b.center());
-		let more_hover_pic = headless::picture(&mut cx, window, "hover-home-crumb-more-hover");
-		check_tone(more_rest, bg_pixel(&more_hover_pic, more_b), "narrow home crumb more hover");
+		let more_hover_pic = headless::picture(&mut cx, window, &format!("hover-{tag}-crumb-more-hover"));
+		check_tone(more_rest, bg_pixel(&more_hover_pic, more_b), &format!("{tag} crumb more hover"));
 
 		click_and_settle(&mut cx, window, ctl("head", "more"));
 		unhover(&mut cx, window);
-		let more_open_pic = headless::picture(&mut cx, window, "hover-home-crumb-more-open");
-		check_tone(more_rest, bg_pixel(&more_open_pic, more_b), "narrow home crumb more open");
-		save_shot(&more_open_pic, "09-home-crumb-more-open", Some(top_bar_crop(620., 240.)));
-	}
-
-	// 2. Wide 1440 px: Home tab uses surface.page + text.one (>= 7:1), no crumb in top bar, sheet header hosts title + More.
-	{
-		let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| space_snapshot(now, CORAL_INDEX, false), Place::SavedLesson("talk_loose".into()));
-		let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
-		let record = lesson_fixture::plain_chat_record("talk_loose", "Plan my finals week", None, false);
-		cx.update(|cx| lesson.update(cx, |p, cx| p.apply_record(record, false, cx)));
-		settle(&mut cx, window);
-		unhover(&mut cx, window);
-
-		let (bar_b, home_b, home_txt_b, title_b) = cx
-			.update_window(window, |_, window, _| {
-				(
-					window.find(reg("top-bar")).bounds(),
-					window.find(ctl("nav", "home")).bounds(),
-					window.find(ElementId::Name("txt:nav:home".into())).bounds(),
-					window.find(ctl("head", "title")).bounds(),
-				)
-			})
-			.unwrap();
-		assert!(title_b.top() >= bar_b.bottom(), "wide unspaced Home chat title must sit in sheet-head, not top bar");
-		let pic = headless::picture(&mut cx, window, "hover-wide-home-tab");
-		let home_bg = bg_pixel(&pic, home_b);
-		let beside_home = sample_pixel(&pic, home_b.right() + px(3.), home_b.center().y);
-		assert!(pixel_luminance(home_bg) > pixel_luminance(beside_home), "lit Home tab did not light ({home_bg:?} beside {beside_home:?})");
-		assert_rendered_fg(&pic, home_txt_b, home_bg, 0.0, WORDS_FLOOR, "wide lit Home tab text");
+		let more_open_pic = headless::picture(&mut cx, window, &format!("hover-{tag}-crumb-more-open"));
+		check_tone(more_rest, bg_pixel(&more_open_pic, more_b), &format!("{tag} crumb more open"));
+		if tag == "narrow" {
+			save_shot(&title_pic, "08-unsorted-crumb-title-hover", Some(top_bar_crop(620., 76.)));
+			save_shot(&more_open_pic, "09-unsorted-crumb-more-open", Some(top_bar_crop(620., 240.)));
+		}
 	}
 }
 
 #[test]
-fn lit_home_unspaced_crumbs_keep_contrast_and_skip_uncut_tooltips() {
-	check_home_unspaced_crumb();
+fn an_unsorted_chats_crumb_keeps_contrast_and_skips_uncut_tooltips() {
+	check_unsorted_chat_crumb();
 }
 
 fn check_unspaced_mock_pill_and_segmented() {
@@ -959,7 +928,7 @@ fn check_palette_and_pressed_states() {
 fn check_onboarding_approval_verdicts_and_row_keys() {
 	let now = clock::now_ms();
 	{
-		let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| space_snapshot(now, CORAL_INDEX, false), Place::Home);
+		let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| space_snapshot(now, CORAL_INDEX, false), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 		let _ = cx.update_window(window, |_, window, cx| frame.update(cx, |f, cx| f.open_onboarding_fixture(window, cx))).unwrap();
 		settle(&mut cx, window);
 		click_and_settle(&mut cx, window, ctl("onboarding", "start"));
@@ -1250,15 +1219,16 @@ fn words_on_a_glass_panel_keep_the_panel_floor() {
 }
 
 /// A tab's tags (its new files and its days left) at the quiet tone keep the words floor on an
-/// unlit tab and on the open tab's lit glass, at rest and under the pointer.
+/// unlit tab and on the open tab's lit glass, at rest and under the pointer. The window is wide
+/// enough that the space page's bar shows every tab in its wide look, which shows the tags.
 #[test]
 fn a_tabs_tags_keep_contrast_on_an_unlit_tab_and_on_the_lit_glass() {
 	let now = clock::now_ms();
-	// On Home every space's tab is unlit; with a space open, its tab is lit. Opening a space marks
-	// its new files seen, so its "2 New" is read on Home.
-	let checks = [(Place::Home, vec![("space-spc_prob", "work-spc_prob"), ("space-spc_prob", "days-spc_prob"), ("space-spc_span", "days-spc_span")]), (Place::Space { id: "spc_lin".into(), page: SpacePage::Progress }, vec![("space-spc_lin", "days-spc_lin")])];
+	// On Settings every space's tab is unlit; with a space open, its tab is lit. Opening a space
+	// marks its new files seen, so its "2 New" is read on Settings.
+	let checks = [(Place::Settings, vec![("space-spc_prob", "work-spc_prob"), ("space-spc_prob", "days-spc_prob"), ("space-spc_span", "days-spc_span")]), (Place::Space { id: "spc_lin".into(), page: SpacePage::Progress }, vec![("space-spc_lin", "days-spc_lin")])];
 	for (place, tags) in checks {
-		let (mut cx, window, _) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), place);
+		let (mut cx, window, _) = open_in(size(px(1600.), px(HEIGHT)), move |_| views::with_data(now), place);
 		settle(&mut cx, window);
 		for (tab, tag) in tags {
 			let (key_b, tag_b) = (bounds_of(&mut cx, window, ctl("nav", tab)), bounds_of(&mut cx, window, ElementId::Name(format!("txt:nav:{tag}").into())));
@@ -1317,7 +1287,7 @@ fn an_errors_red_words_keep_the_panels_floor_on_a_mocks_results_the_teachers_she
 	cx.update(|cx| frame.update(cx, |f, cx| f.fail_lesson_start_fixture("Couldn't start the lesson.", cx)));
 	check_red_words(&mut cx, window, &frame, &["txt:mock:verdict-q2", "txt:mock:go-over-error"]);
 
-	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Home);
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	let failed = TalkSummary { id: "talk_failed".into(), title: "Summarize lecture 9".into(), running: false, answered: false, failed: true, in_terminal: false };
 	cx.update(|cx| frame.update(cx, |frame, cx| frame.set_activity_fixture(ActivitySnapshot { talks: vec![failed], ..ActivitySnapshot::default() }, Vec::new(), Vec::new(), Vec::new(), cx)));
 	settle(&mut cx, window);

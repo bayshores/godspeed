@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use gs_agent::tools::open_page::OpenPage;
+use gs_core::contracts::space::UNSORTED;
 use gs_core::spaces::space_tools::{OPEN_PAGES, ToolOutcome};
 use gs_json::{Json, json};
 
@@ -45,16 +46,14 @@ fn space_target(space_id: Option<&str>) -> Json {
 /// holds the refusal.
 fn page_for(app: &App, args: &Json) -> Result<PageTarget, String> {
 	let page = args["page"].str_or_empty();
-	if page == "home" {
-		return Ok(PageTarget { path: "/".to_owned(), space_id: None, name: "Home".to_owned(), target: Json::Null });
-	}
 	if let Some((path, name)) = space_page(page) {
 		let space_id = args["space_id"].as_str().filter(|id| *id != "none");
 		let Some(space_id) = space_id else {
-			if matches!(page, "files" | "deadlines") {
+			// The facts in no space have a graph of their own, and nothing else.
+			if page != "graph" {
 				return Err(format!("{name} needs a space_id."));
 			}
-			return Ok(PageTarget { path: path.to_owned(), space_id: None, name: format!("No space's {name}"), target: Json::Null });
+			return Ok(PageTarget { path: path.to_owned(), space_id: None, name: format!("{UNSORTED}'s {name}"), target: Json::Null });
 		};
 		let space = app.stores.spaces.get_space(space_id).ok_or_else(|| no_space_text(space_id))?;
 		if space["closed"].truthy() {
@@ -96,9 +95,6 @@ fn already_there(page: &PageTarget, here: Option<&WindowPage>) -> Option<&'stati
 /// The page as the shell sends a window it made again there: with its space, so the window
 /// switches to it first.
 fn with_space(page: &PageTarget) -> String {
-	if page.path == "/" {
-		return page.path.clone();
-	}
 	format!("{}?space={}", page.path, page.space_id.as_deref().unwrap_or("none"))
 }
 
@@ -166,7 +162,7 @@ mod tests {
 		let lesson_id = app.stores.chats.create_chat("Sums", Some("study"), Some(&space_id), None, &[]).unwrap()["id"].str_or_empty().to_owned();
 		let tab = json!({ "kind": "space", "id": space_id });
 		let cases = [
-			(json!({ "page": "home" }), "/", None, "Home", Json::Null),
+			(json!({ "page": "graph" }), "/graph", None, "Unsorted's Graph", Json::Null),
 			(json!({ "page": "progress", "space_id": space_id }), "/space", Some(&space_id), "CSE 21's Progress", tab.clone()),
 			(json!({ "page": "files", "space_id": space_id }), "/space/files", Some(&space_id), "CSE 21's Files", tab.clone()),
 			(json!({ "page": "deadlines", "space_id": space_id }), "/space/deadlines", Some(&space_id), "CSE 21's Deadlines", tab.clone()),
@@ -180,7 +176,7 @@ mod tests {
 		}
 		let page = page_for(&app, &json!({ "page": "files", "space_id": space_id })).unwrap();
 		assert_eq!(with_space(&page), format!("/space/files?space={space_id}"));
-		assert_eq!(with_space(&page_for(&app, &json!({ "page": "home" })).unwrap()), "/");
+		assert_eq!(with_space(&page_for(&app, &json!({ "page": "graph" })).unwrap()), "/graph?space=none");
 	}
 
 	#[test]
@@ -190,10 +186,12 @@ mod tests {
 		let space_id = app.stores.spaces.create_space(&json!({ "name": "CSE 21" })).unwrap()["id"].str_or_empty().to_owned();
 		assert_eq!(refused(&app, json!({ "page": "progress", "space_id": "spc_gone" })), "No space \"spc_gone\". Use list_spaces.");
 		assert_eq!(refused(&app, json!({ "page": "files" })), "Files needs a space_id.");
+		assert_eq!(refused(&app, json!({ "page": "progress" })), "Progress needs a space_id.", "every page but the graph of the facts in no space is a space's");
+		assert_eq!(refused(&app, json!({ "page": "home" })), "There is no home page. Pick one of progress, files, deadlines, graph, deadline, lesson.", "Home is gone");
 		assert_eq!(refused(&app, json!({ "page": "deadlines", "space_id": "none" })), "Deadlines needs a space_id.");
 		assert_eq!(refused(&app, json!({ "page": "deadline", "deadline_id": "ddl_gone" })), "No deadline \"ddl_gone\". Use read_space.");
 		assert_eq!(refused(&app, json!({ "page": "deadline" })), "deadline needs a deadline_id.");
-		assert_eq!(refused(&app, json!({ "page": "cheat_sheet", "deadline_id": "ddl_x" })), "There is no cheat_sheet page. Pick one of home, progress, files, deadlines, graph, deadline, lesson.");
+		assert_eq!(refused(&app, json!({ "page": "cheat_sheet", "deadline_id": "ddl_x" })), "There is no cheat_sheet page. Pick one of progress, files, deadlines, graph, deadline, lesson.");
 		assert_eq!(refused(&app, json!({ "page": "lesson" })), "lesson needs a lesson_id.");
 		assert_eq!(refused(&app, json!({ "page": "lesson", "lesson_id": "chat_gone" })), "No lesson \"chat_gone\". Use list_lessons.");
 		app.stores.spaces.update_space(&space_id, &json!({ "closed": true })).unwrap();

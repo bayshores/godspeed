@@ -152,7 +152,8 @@ fn topic_done_args() -> Json {
 
 /// A Study lesson on Regularization then Cross-validation with Regularization's problem posed.
 async fn study_lesson(fx: &Fixture) -> String {
-	let chat_id = fx.app.stores.chats.create_chat("Study for Midterm", Some("study"), None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+	let space = fx.app.stores.spaces.create_space(&json!({ "name": "Machine Learning" })).unwrap();
+	let chat_id = fx.app.stores.chats.create_chat("Study for Midterm", Some("study"), space["id"].as_str(), None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
 	fx.app.stores.chats.save_tree(&chat_id, &tree()).unwrap();
 	let problem = json!({ "statement": "Why does an L2 penalty shrink the weights?", "mode": "recall", "modelSolution": "The penalty grows with each weight, so smaller weights lower the loss.", "nodeId": "reg" });
 	fx.agent.push(vec![call("problem", problem)]);
@@ -290,7 +291,8 @@ async fn concluded(fx: &Fixture, chat_id: &str, conclude: Json) -> Json {
 async fn a_practice_problem_of_25_active_minutes_ends_on_a_problem_stop() {
 	let _one = ONE_AT_A_TIME.lock().await;
 	let fx = Fixture::new();
-	let chat_id = fx.app.stores.chats.create_chat("Practice ridge regression", Some("practice"), None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+	let space = fx.app.stores.spaces.create_space(&json!({ "name": "Machine Learning" })).unwrap();
+	let chat_id = fx.app.stores.chats.create_chat("Practice ridge regression", Some("practice"), space["id"].as_str(), None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
 	let problem = json!({ "statement": "Pick lambda for a model that overfits.", "mode": "composition", "modelSolution": "Raise lambda until the validation error stops falling." });
 	fx.agent.push(vec![call("problem", problem)]);
 	fx.send(&chat_id, text("Give me a problem.")).await;

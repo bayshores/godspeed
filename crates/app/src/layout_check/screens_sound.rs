@@ -8,12 +8,12 @@ use gs_base::clock;
 use super::reach::click_in_sight;
 use super::{WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, lesson_fixture, lesson_views, open, screens_settings_agent, settle, tab_order, views};
 use crate::kit::ctl;
-use crate::pages::Place;
+use crate::pages::{Place, SpacePage};
 use crate::sound::{Sound, SoundSettings};
 
 #[test]
 fn sidebar_noise_key_tracks_sounds_setting_and_playing_state() {
-	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
+	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
 
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("nav", "noise")).is_none()).unwrap(), "Noise chip stays hidden while Noise is off");
@@ -52,7 +52,7 @@ fn sidebar_noise_key_tracks_sounds_setting_and_playing_state() {
 pub(super) fn sound_screens_pass_layout_at_the_four_widths() {
 	let mut failures: Vec<String> = Vec::new();
 	for (width, class) in WIDTHS {
-		let (mut cx, window, frame) = open(width, |_| views::with_data(clock::now_ms()), Place::Home);
+		let (mut cx, window, frame) = open(width, |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 		settle(&mut cx, window);
 
 		// Sounds on, Noise playing.
@@ -142,7 +142,7 @@ fn lesson_verdict_cues_play_once_for_right_and_wrong_and_respect_sounds_setting(
 
 #[test]
 fn onboarding_plays_connected_cue_once_when_teacher_becomes_ready() {
-	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
+	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	let onboarding = cx.update_window(window, |_, window, cx| frame.update(cx, |f, cx| f.open_onboarding_fixture(window, cx))).unwrap();
 	settle(&mut cx, window);
 	cx.update(|cx| frame.update(cx, |frame, _| frame.clear_played_cues()));

@@ -20,12 +20,13 @@ To add a row:
 
 | Feature | Page | Home | Shown by | Made by | Covers |
 |---|---|---|---|---|---|
-| Home | Home | `ctl:nav:home` | `reach.rs` | learner |  |
-| Featured next deadline and later deadlines | Home | `ctl:home:featured-deadline` | `screens_one_window.rs` | learner |  |
-| Unified Home and Space chat composer ("Ask anything", one Send key, opens in place on `Place::SavedLesson`; a chat started on Home has no space, one started on a Space is in that space) | Home; Space | `ctl:study:ask` | `screens_one_window.rs` | learner | `new-session` |
-| Start a guided study plan from any chat (typing a topic in "Ask anything", before the first space too, or "Teach me" in a chat's Ideas) | Home; Space; Lesson | `ctl:study:ask` | `screens_study.rs` | learner |  |
+| The "+" page: while no space is open, the window says "There is no space yet." with a key that adds one; while every space is closed it lists them to reopen instead; it shows the sign-in card a space's Ask box shows, and Unsorted chats while a chat is in no space | "+" page | `ctl:new-space:add-space` | `screens_plus_page.rs` | learner |  |
+| Unsorted chats: the chats from before every chat had a space, listed from the Menu or the "+" page and found by Search; one opens read-only (its writing keys show switched off, Esc and the More menu offer no Discard problem, and the services start no turn and take no Keep going, Discard problem or plan end in it), and "Move to a space" at its foot or in its More menu carries it into a space to go on; the Graph's Unsorted group offers no Study | Menu; "+" page; Search; Lesson | `ctl:menu:unsorted-chats` | `screens_search.rs` | learner |  |
+| Featured next deadline and later deadlines | Beside a space's chat | `ctl:progress:featured-deadline` | `screens_chat_first_shots.rs` | learner |  |
+| A space's chat composer ("Ask anything", one Send key, opens in place on `Place::SavedLesson`; every chat started there is in that space) | Space | `ctl:study:ask` | `screens_one_window.rs` | learner | `new-session` |
+| Start a guided study plan from any chat (typing a topic in "Ask anything", or "Teach me" in a chat's Ideas) | Space; Lesson | `ctl:study:ask` | `screens_study.rs` | learner |  |
 | Ideas: what the teacher can do with one named thing (the open problem, the plan's current step, the chat, one of the nearest deadlines, the open file, or the space), at most six rows under the thing's name, only those the chat's teacher has the tools for, whose name row switches the thing in place; a press does it at once with nothing posted on the learner's side, and Try again sends a pick that did not go through, a row ending in "…" puts the start of the sentence in the box or opens a dialog ("Take a mock…" opens the mock's own), and "Find in my files…" asks the teacher to look until search finds words in files | Space; Lesson | `ctl:lesson:ideas` | `lesson_keys.rs` | learner |  |
-| Add a space | Top bar, plus list; a new learner's Home | `ctl:nav:add-space` | `screens_space_dialogs.rs` | learner | `create_space` |
+| Add a space | Top bar, plus list; the "+" page | `ctl:nav:add-space` | `screens_space_dialogs.rs` | learner | `create_space` |
 | Switch between spaces | Top bar | `ctl:nav:space-<id>` | `reach.rs` | learner |  |
 | Days left to a space's nearest deadline, on its tab ("today", "tomorrow", "3 days"; the open tab leaves them out while its page says that deadline in large words, and its name for screen readers still says them) | Top bar | `ctl:nav:space-<id>` | `screens_tab_row.rs` | learner |  |
 | Open a space whose tab folded for lack of room ("N more", a row per folded space with its days left) | Top bar | `ctl:nav:more-spaces` | `screens_tab_row.rs` | learner |  |
@@ -33,24 +34,24 @@ To add a row:
 | A space's signature and icon | Edit space | `ctl:space-dialog:icon-<id>` | `screens_space_dialogs.rs` | learner |  |
 | Rules for one space | Edit space; Settings, Teaching | `ctl:settings-teaching:area-space-rules` | `screens_settings_agent.rs` | learner |  |
 | Close a space | Edit space | `ctl:space-dialog:close-space` | `screens_space_dialogs.rs` | learner | `update_space` |
-| Reopen a closed space | Top bar, plus list | `ctl:menu:reopen-<id>` | `screens_space_dialogs.rs` | learner | `update_space` |
+| Reopen a closed space | Top bar, plus list; the "+" page while every space is closed; the terminal command's space question while every space is closed | `ctl:menu:reopen-<id>` | `screens_space_dialogs.rs` | learner | `update_space` |
 | Delete a space | Space tab menu | `ctl:menu:delete-space` | `screens_popups.rs` | learner |  |
 | A space's page (its nearest deadline and its day in large words on the left, ending in an arrow tile that opens it, how ready you are and the teacher's note on one line, a longer note unfolding in place from a chevron tile at the line's end, then up to three more deadlines and "N more"; on the right one panel with the lesson to go on with, the Ask box and Chats and files; one column under 1200 points; a space with no deadline shows its name and the teacher's note or else when it was last worked in, in a lesson or a chat, and an empty space asks what you are working toward) | Space | `ctl:nav:space-<id>` | `screens_one_window.rs` | learner | `SpacePage::Progress` |
 | Take a mock for a whole space | A space's page or chat, Ideas on the space, Take a mock… | `ctl:progress:ideas` | `screens_ideas.rs` | learner |  |
 | Open a deadline from the space's page (the nearest one by its words or its arrow tile, a later one, or the "N more" tile to show the rest) | Space | `ctl:progress:nearest` | `space_page_looks.rs` | learner |  |
 | Start an empty space with Add a deadline or Add files | Space | `ctl:progress:add-files` | `progress_keys.rs` | learner |  |
 | Chats and files sheet (rises over the space's page with Back, its name and Find across its top, its keys a key high and Add files a word tile; it ends above the corner cards; Esc or a press outside closes it; the bar's left key and ⌘B open it too) | Space | `ctl:progress:chats-and-files` | `progress_keys.rs` | learner |  |
-| Chats list with "All N chats" (Find in the top bar filters it; each chat is listed once: a Space lists its own chats, Home lists only the chats with no space; the chats of a closed space come back when it is reopened; Search finds them, and opening one reopens its space; an empty rail says "No chats yet.", on Home too) | Space, Chats and files; a space's chat; Home | `ctl:ow-files:all-sessions` | `screens_one_window.rs` | learner | `Place::SavedLesson` |
-| Go on with the newest unfinished lesson (the lesson tile on a space's page; Home's Continue) | Space; Home | `ctl:progress:lesson` | `screens_space_dialogs.rs` | learner |  |
+| Chats list with "All N chats" (Find in the top bar filters it; each chat is listed once, by its own space; the chats of a closed space come back when it is reopened; Search finds them, and opening one reopens its space; an empty rail says "No chats yet.") | Space, Chats and files; a space's chat | `ctl:ow-files:all-sessions` | `screens_one_window.rs` | learner | `Place::SavedLesson` |
+| Go on with the newest unfinished lesson (the lesson tile on a space's page) | Space | `ctl:progress:lesson` | `screens_space_dialogs.rs` | learner |  |
 | Teacher's note on a space (one quiet line under the large words: under how ready you are when the space has a deadline, else in place of when it was last worked in; cut to one line, with the whole note in its tip) | Space | none: drawn once the teacher wrote a note | `screens_one_window.rs` | teacher | `set_space_note` |
 | Path to a goal (its next topic is the lesson tile's lesson) | Space (no folder) | `ctl:progress:lesson` | `screens_space_dialogs.rs` | teacher |  |
 | Files list with collapsible groups and Add files (+) | Space, Chats and files; a space's chat | `ctl:ow-files:add` | `screens_one_window.rs` | learner | `add_space_file` |
 | Made: the files the teacher made (an older godspeed's cheat sheets are such files), listed there and not under Files, each opening beside the page or the chat as a Files row does | Space, Chats and files; a space's chat | `ctl:progress:chats-and-files` | `screens_one_window.rs` | teacher |  |
 | File opened beside the page (warm-paper PDF preview, page stepper, Enlarge, Print for a PDF, Show in Finder and close key; on a space's page in a pane at the window's right when the page is 992 points wide or wider, and on a narrower page a pane that covers the whole page, holds the keys and closes with Esc; beside a chat in the right column's File tab, with the citation hover tether) | Space; Lesson | `reg:ow-file:view` | `screens_one_window_p2.rs`, `space_page_motion.rs` | learner |  |
-| Add or link a folder to a folderless space or new learner Home | Top bar; New learner Home | `ctl:head:add-folder` | `screens_one_window.rs` | learner | `link_space_folder` |
+| Add or link a folder to a folderless space | Top bar | `ctl:head:add-folder` | `screens_one_window.rs` | learner | `link_space_folder` |
 | Quick File Tree drawer (browse, copy paths and mention files from any page; on a space's page the same key opens Chats and files) | Top bar | `ctl:head:file-tree` | `screens_files.rs` | learner | `toggle-file-tree` |
 | Show or hide right column | Top bar | `ctl:head:right-col` | `screens_one_window.rs` | learner | `toggle-right-column` |
-| Right column Plan, File and Deadlines switcher | Home; Lesson | `reg:ow-right:switcher` | `screens_chat_first_shots.rs` | learner |  |
+| Right column Plan, File and Deadlines switcher | Beside a space's chat | `reg:ow-right:switcher` | `screens_chat_first_shots.rs` | learner |  |
 | End plan | Lesson | `ctl:lesson:end-plan` | `screens_chat_first_shots.rs` | learner |  |
 | Sync files across all spaces (pick spaces and files to keep searchable at 0 tokens or build facts, retry timed-out reads, rescan linked folders, or add, snooze or mute manual spaces) | Space tab menu | `ctl:menu:sync-space-files` | `screens_sync.rs` | learner |  |
 | Local topic and related-file links (linked searchable files with Build facts in Graph topic panels) | Graph | `ctl:graph:topic-build-facts` | `screens_graph.rs` | learner |  |
@@ -68,9 +69,9 @@ To add a row:
 | A diagram close up: Enlarge opens it fitted, a drag pans, a scroll or pinch zooms about the pointer, and Zoom out, Fit and Zoom in sit along its foot | Lesson | `ctl:reading:mermaid-expand-<key>` | `screens_diagrams.rs` | learner |  |
 | A figure close up, the same way: Enlarge above the figure the teacher drew | Lesson | `ctl:lesson:visual-<n>-open` | `screens_pan_zoom.rs` | learner |  |
 | The plan map: a branching plan's unfolded step row carries a small map, and a click opens The plan, every step boxed with the current one lit, which pans and zooms the same way | Lesson | `ctl:lesson:plan-map-open` | `lesson_keys.rs` | learner |  |
-| Deadlines | Space; Home | `ctl:progress:add-deadline` | `reach.rs` | learner |  |
-| Add a deadline | Home; Space | `ctl:home:add-deadline` | `screens_deadlines.rs` | learner | `add_space_deadline` |
-| A card when a space looks to be missing a deadline | Home; corner on the space's page and its plugin tabs | `reg:home:teacher-gap` | `screens_one_window.rs` | learner |  |
+| Deadlines | Space | `ctl:progress:add-deadline` | `reach.rs` | learner |  |
+| Add a deadline | Space | `ctl:progress:add-deadline` | `screens_deadlines.rs` | learner | `add_space_deadline` |
+| A card when a space looks to be missing a deadline | Corner on the space's page and its plugin tabs | `reg:gap-notice` | `screens_corner_cards.rs` | learner |  |
 | A card that offers a check of a space, with its reasons: Run check has the teacher check it, Skip drops the offer, and a check that changed something shows what changed with Undo | The corner of every page that shows corner cards | `ctl:space-notice:run` | `screens_space_dialogs.rs` | learner |  |
 | A deadline's page | Deadline | `ctl:progress:deadline-<id>` | `screens_deadlines.rs` | learner | `Place::Deadline` |
 | Edit a deadline | Deadline | `ctl:head:edit-deadline` | `screens_deadlines.rs` | learner | `update_space_deadline` |
@@ -98,15 +99,15 @@ To add a row:
 | Session menu (`reg:menu:lesson-more`): discard the open problem, export, move, stats, delete (skip sits directly on the in-stream check card) | Lesson | `ctl:head:more` | `screens_lesson_panels.rs` | learner |  |
 | Find in a lesson | Lesson | `ctl:head:find` | `lesson_keys.rs` | learner | `find` |
 | Document panel (narrow chat overlay; wide chats open PDFs in the right-column File tab) | Lesson | `ctl:head:document` | `screens_lesson_panels.rs` | learner |  |
-| Attach pictures or PDFs (the `+` first among the writing row's keys) | Lesson; Home; Space | `ctl:lesson:attach` | `screens_questions.rs` | learner |  |
+| Attach pictures or PDFs (the `+` first among the writing row's keys) | Lesson; Space | `ctl:lesson:attach` | `screens_questions.rs` | learner |  |
 | Your thinking in a lesson | Lesson | none: ⌘T shows or hides all of it; a single row's own key shows only on that row | `screens_questions.rs` | learner | `toggle-user-thinking` |
 | Search chats (every chat by title, lessons too, grouped by space with each one's day, all opening on `Place::SavedLesson`), a sheet under the top bar's magnifier | Top bar's magnifier (its tip names ⌘⇧F) | `ctl:nav:search` | `screens_popups.rs` | learner | `chats-search` |
 | Calculator | Any writing box | `ctl:menu:keyboard-shortcuts` | `shortcuts.rs` | learner | `calculator-keep` |
 | A plugin's lesson word and space tab | Lesson, space tabs | `ctl:settings-plugins:add-tab` | `screens_settings_agent.rs` | learner | `Place::Plugin` |
 | The teacher's key, whose tip says what the teacher is doing, and which opens and closes the teacher's sheet; while the teacher waits on you it grows from its icon into a tile reading "Needs you", and the tabs fold to give it room | Top bar | `ctl:nav:teacher` | `screens_teacher.rs`, `screens_tab_row.rs` | learner |  |
-| Chat with the teacher on `LessonPage` inside the Space or Home workspace: in-stream check cards (Answer, Skip, Stuck?), always-chat foot composer, steps and Allow cards on the desk, Stop by Send | Home; Space; Lesson | `ctl:study:ask` | `screens_ask.rs` | learner |  |
-| A session's model and effort in the overview composer | Home; Space | `ctl:study:model` | `screens_ask.rs` | learner |  |
-| Inline Quick check for due spaced-repetition questions (on a space's page, a row under the Ask box while questions are due) | Home; Space | `ctl:progress:quick-check` | `screens_study.rs` | learner |  |
+| Chat with the teacher on `LessonPage` inside a space's workspace: in-stream check cards (Answer, Skip, Stuck?), always-chat foot composer, steps and Allow cards on the desk, Stop by Send | Space; Lesson | `ctl:study:ask` | `screens_ask.rs` | learner |  |
+| A session's model and effort in the overview composer | Space | `ctl:study:model` | `screens_ask.rs` | learner |  |
+| Inline Quick check for due spaced-repetition questions (on a space's page, a row under the Ask box while questions are due) | Space | `ctl:progress:quick-check` | `screens_study.rs` | learner |  |
 | The teacher's sheet, which drops from the teacher's key and floats over the page: what the teacher needs from you, what it is doing now and what it did, with Follow at its foot, never a chat or a box; Esc or a press outside closes it | Top bar's teacher key | `ctl:nav:teacher` | `screens_teacher.rs` | learner |  |
 | What the teacher works on: each chat a page key handed it, with its steps while it works and Stop, Answer once it needs you and a row once it has replied; each job in the background, with how long it has run, Stop, and a fold with what it runs on | Teacher's sheet | `ctl:nav:teacher` | `screens_teacher.rs` | learner |  |
 | Follow: while the teacher's sheet is closed, Follow's slip at the page's foot saying what the teacher does and listing its steps (whether Follow is on or off), with inline Follow, Back, Stop and Read controls, full-border highlights cleared on click/focus, grouped multi-deadline visits, pressable recent rows in the teacher's sheet, and Follow holding automatic moves on lessons and mocks | Teacher's sheet; the slip on every page but a lesson and a mock | `ctl:teacher:follow` | `screens_teacher.rs` | learner | `open_page` |
@@ -116,7 +117,7 @@ To add a row:
 | Add a remembered note | Settings, Teaching | none: only the teacher adds one; you can only delete | `screens_settings_agent.rs` | teacher | `remember` |
 | Settings | Menu | `ctl:menu:settings` | `reach.rs` | learner | `Place::Settings`, `open-settings` |
 | Pick the teacher's agent, and see whether it can teach | Settings, Teacher; onboarding | `reg:agent:card` | `screens_settings_agent.rs` | learner |  |
-| While the agent can't run, the overview composer shows why above its writing row, with the key that fixes it and the other agent | Home; Space | `reg:study:setup-foot` | `screens_ask.rs` | learner |  |
+| While the agent can't run, the overview composer shows why above its writing row, with the key that fixes it and the other agent | Space | `reg:study:setup-foot` | `screens_ask.rs` | learner |  |
 | Log in to the agent | Settings, Teacher, and the card wherever it shows | `ctl:agent:account-key-0` | `screens_settings_agent.rs` | learner |  |
 | Update the agent | Settings, Teacher, and the card wherever it shows | `ctl:agent:version-key-0` | `screens_settings_agent.rs` | learner |  |
 | Teacher name | Settings, Teacher | `ctl:settings-teacher:name` | `screens_settings_agent.rs` | learner |  |
@@ -138,14 +139,14 @@ To add a row:
 | Web search key | Settings, Teaching | `ctl:settings-teaching:tavily-save` | `screens_settings_agent.rs` | learner |  |
 | Teacher folder and start command | Settings, Teacher | `ctl:settings-teacher:change-folder` | `screens_settings_agent.rs` | learner |  |
 | Agent's own skills, plugins and MCP servers | Settings, Teacher | `ctl:settings-teacher:own-tools` | `screens_settings_agent.rs` | learner |  |
-| Terminal command (`godspeed chat`, a folder's chat in the code editor's terminal, and `godspeed chat new` for another chat in that folder; the input stays under the chat with its own line editing, this run's earlier lines on the up arrow, Shift+Enter or Ctrl+J for a new line, and a paste as one message; there `/test` runs a coding problem's test, and then each save of the file does, and `/open` brings the window forward on the chat; a new chat in a space's linked folder takes that space, and a folder with no chat may go on with one of its space's newest chats; the window shows the test and its latest run under the problem, and names the chat's folder under its title; `godspeed help` lists them) | Settings, Teacher | `ctl:settings-teacher:install-terminal` | `screens_settings_agent.rs` | learner |  |
+| Terminal command (`godspeed chat`, a folder's chat in the code editor's terminal, and `godspeed chat new` for another chat in that folder; the input stays under the chat with its own line editing, this run's earlier lines on the up arrow, Shift+Enter or Ctrl+J for a new line, and a paste as one message; there `/test` runs a coding problem's test, and then each save of the file does, and `/open` brings the window forward on the chat; a new chat in a space's linked folder takes that space, any other asks which space it is for (or, with no space at all, a name for a new one; while every space is closed, it lists them, and a number reopens one), and a folder with no chat may go on with one of its space's newest chats; a folder's chat from before every chat had a space asks the same and moves there before it goes on; a space closed in the window meanwhile, or that old chat deleted there, is said in a plain sentence and the question goes on; the window shows the test and its latest run under the problem, and names the chat's folder under its title; `godspeed help` lists them) | Settings, Teacher | `ctl:settings-teacher:install-terminal` | `screens_settings_agent.rs` | learner |  |
 | Copy the installed terminal command, to paste in a code editor's terminal | Settings, Teacher | `ctl:settings-teacher:copy-terminal` | `screens_settings_agent.rs` | learner |  |
 | Onboarding | First launch | `ctl:onboarding:start` | `screens_first_run.rs` | learner |  |
 | Page magnifier | Any page | `ctl:menu:keyboard-shortcuts` | `shortcuts.rs` | learner | `page-magnify` |
 | Keyboard shortcuts list | Menu | `ctl:menu:keyboard-shortcuts` | `shortcuts.rs` | learner | `shortcuts` |
 | Back and Forward | Mac Go menu | none: the Mac menu and ⌘[ and ⌘] only | `reach.rs` | learner |  |
 | Open godspeed Folder | Menu; Mac File menu | `ctl:menu:open-godspeed-folder` | `screens_popups.rs` | learner |  |
-| A page that is gone | Any address | `ctl:page:go-home` | `screens.rs` | learner | `Place::Gone` |
+| A page that is gone | Any address | `ctl:page:leave` | `screens.rs` | learner | `Place::Gone` |
 | The agent's own tools | None | none: not a learner feature |  | teacher | `list_lessons`, `read_lesson`, `list_spaces`, `read_space`, `read_passage`, `search_graph`, `search_space_files`, `set_space_file_kind`, `unlink_space_folder` |
 
 ## Upgrade code

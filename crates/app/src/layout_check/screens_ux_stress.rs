@@ -1,14 +1,12 @@
 //! Stress checks on crowded real-world screens, in the glass look:
-//! 1. Home at `1440x1050`: the Chats rail lists only chats with no space, the Resume Strip's
-//!    `Continue` sits right of its title inside the middle sheet, the composer has no space picker,
-//!    the Model picker opens without covering its key and the Ideas card opens; a Home with no
-//!    chats shows the rail's empty state. Both pass the frame rules.
+//! 1. A space page at `1440x1050` passes the frame rules, and its Model picker opens without
+//!    covering its key.
 //! 2. A space at `1440x1050`, `900x900`, `1440x900` at 125% zoom and `720x600`: a long file name
 //!    stays within two lines, root files sit above folder groups, the left column's toggle is pressed
 //!    but never lit while the sheet is open and unlit while it is closed, Take a mock is a filled tile, the overdue notice does not cover Take a
 //!    mock, and at `720x600` the bar stays 48 px, unlit tabs fold to their squares
 //!    and the notice reserves its corner room.
-//! 3. Travel between Home, CSE 29 and CSE 21 at frame 0 and at 90 ms: no blank frame, the bar's
+//! 3. Travel between a chat in no space, CSE 29 and CSE 21 at frame 0 and at 90 ms: no blank frame, the bar's
 //!    right-side actions stay, the departing marker never covers the arriving tab, the squares keep
 //!    their space colors, and nothing asks for frames at rest.
 //! 4. A plain chat at `1440`: its More key sits in the sheet head, not the top bar; the teacher's
@@ -20,7 +18,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{Bounds, ElementId, MouseMoveEvent, Pixels, PlatformInput, SharedString, px, size};
+use gpui_kit::{Bounds, MouseMoveEvent, Pixels, PlatformInput, SharedString, px, size};
 use gs_base::clock;
 use gs_base::time::{DAY_MS, HOUR_MS, iso};
 use gs_core::contracts::chat::ChatKind;
@@ -289,22 +287,11 @@ fn stress_snapshot(now: i64, with_overdue: bool) -> Snapshot {
 		spaces: Read::Ready(spaces),
 		deadlines: Read::Ready(deadlines),
 		progress,
-		no_space: Read::Ready(SpaceProgress::default()),
 		teacher: Read::Ready("Quigley".into()),
 		sounds: SoundSettings::default(),
 		lessons: Read::Ready(lessons),
 		models: views::sample_agent_models(),
 	}
-}
-
-fn zero_session_snapshot(now: i64) -> Snapshot {
-	let mut snap = stress_snapshot(now, false);
-	snap.lessons = Read::Ready(Vec::new());
-	snap.progress = HashMap::from([
-		(SharedString::from(CSE29), Read::Ready(SpaceProgress::default())),
-		(SharedString::from(CSE21), Read::Ready(SpaceProgress::default())),
-	]);
-	snap
 }
 
 /// The picture's pixel 3 points left of `bounds`, level with its middle: what the window shows
@@ -335,64 +322,22 @@ fn assert_toggle_pressed(sheet_open: &headless::Picture, hovered: &headless::Pic
 }
 
 #[test]
-fn stress_01_home_tall_zero_session_and_popups() {
+fn stress_01_a_tall_space_page_and_its_model_picker() {
 	let now = clock::now_ms();
+	// A tall space page (1440x1050) passes the frame rules, and its Model picker opens without
+	// covering its key.
+	let (mut cx, window, _frame) = open_in(size(px(1440.), px(1050.)), move |_| stress_snapshot(now, false), Place::Space { id: CSE29.into(), page: SpacePage::Progress });
+	settle(&mut cx, window);
+	let breaches = check_frame_rules(&mut cx, window, Width::Wide);
+	assert!(breaches.is_empty(), "stress-01 tall space page rules failed:\n{}", breaches.join("\n"));
+	headless::picture(&mut cx, window, "stress-01-space-tall-1440x1050");
 
-	// 1. Tall Home (1440x1050): 3-column workspace with the Chats left rail of chats with no space,
-	// centered Resume Strip + Ask anything composer, Model picker, and Ideas card.
-	{
-		let (mut cx, window, _frame) = open_in(size(px(1440.), px(1050.)), move |_| stress_snapshot(now, false), Place::Home);
-		settle(&mut cx, window);
-		let (sheet_b, has_left, cont_b, title_b, has_loose, has_spaced) = cx
-			.update_window(window, |_, window, _| {
-				let sheet = window
-					.elements()
-					.into_iter()
-					.find(|el| el.path().last().is_some_and(|id| rules::is_region(id, "reg:home:sheet")))
-					.expect("reg:home:sheet missing")
-					.bounds();
-				(
-					sheet,
-					window.try_find(reg_fills("ow:home:left", "left column fills window height beside the center sheet")).is_some(),
-					window.find(ctl("home", "continue")).bounds(),
-					window.find(ElementId::Name("cut:home:continue-title".into())).bounds(),
-					window.try_find(ctl("home", "chat-chat_loose")).is_some(),
-					window.try_find(ctl("home", "chat-chat_valgrind")).is_some(),
-				)
-			})
-			.unwrap();
-		assert!(has_left, "Home must render its left Chats rail at 1440");
-		assert!(has_loose, "A chat with no space is missing from Home's left rail");
-		assert!(!has_spaced, "A chat of a space must be listed only in its space, not on Home");
-		assert!(cont_b.left() > title_b.left(), "Continue button must sit right of its title in Resume Strip");
-		assert!(title_b.top() >= sheet_b.top(), "Resume Strip must sit inside Home's middle sheet");
-		assert!(check_frame_rules(&mut cx, window, Width::Wide).is_empty(), "stress-01 base Home rules failed");
-
-		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("home", "space")).is_none()).unwrap(), "Home's composer must have no space picker");
-		headless::picture(&mut cx, window, "stress-01-home-tall-1440x1050");
-
-		// Open Model picker: verify it renders cleanly without covering its trigger.
-		click_and_settle(&mut cx, window, ctl("study", "model"));
-		let (model_trig, model_menu) = cx
-			.update_window(window, |_, window, _| (window.find(ctl("study", "model")).bounds(), window.find(reg("scroll:study:model-list")).bounds()))
-			.unwrap();
-		assert!(model_menu.top() >= model_trig.bottom() - px(4.) || model_menu.bottom() <= model_trig.top() + px(4.), "Model picker covered its trigger: {model_menu:?} vs {model_trig:?}");
-		headless::picture(&mut cx, window, "stress-03-home-model-picker-1440");
-
-		// Home is about no one thing, so its box has no Ideas.
-		cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
-		settle(&mut cx, window);
-		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("home", "ideas")).is_none()).unwrap(), "Home has nothing to aim Ideas at");
-	}
-
-	// 2. Zero-session Home (1440x1050): centered Ask anything workspace with empty left rail passes all rules cleanly.
-	{
-		let (mut cx, window, _frame) = open_in(size(px(1440.), px(1050.)), move |_| zero_session_snapshot(now), Place::Home);
-		settle(&mut cx, window);
-		assert!(cx.update_window(window, |_, window, _| window.try_find("txt:home:empty-chats").is_some()).unwrap(), "Zero-session Home left rail missing empty state");
-		assert!(check_frame_rules(&mut cx, window, Width::Wide).is_empty(), "stress-02 zero-session Home rules failed");
-		headless::picture(&mut cx, window, "stress-02-home-zero-session-1440");
-	}
+	click_and_settle(&mut cx, window, ctl("study", "model"));
+	let (model_trig, model_menu) = cx
+		.update_window(window, |_, window, _| (window.find(ctl("study", "model")).bounds(), window.find(reg("scroll:study:model-list")).bounds()))
+		.unwrap();
+	assert!(model_menu.top() >= model_trig.bottom() - px(4.) || model_menu.bottom() <= model_trig.top() + px(4.), "Model picker covered its trigger: {model_menu:?} vs {model_trig:?}");
+	headless::picture(&mut cx, window, "stress-03-space-model-picker-1440");
 }
 
 #[test]
@@ -490,22 +435,19 @@ fn stress_02_space_long_files_narrow_toggle_and_overdue_125_zoom() {
 #[test]
 fn stress_02b_space_720x600_split_view_tabs_and_overdue_foot() {
 	let now = clock::now_ms();
-	// 720x600 Split View Space with 3 spaces and overdue deadline: 48 px bar, the tabs that do not
+	// 720x600 Split View Space with 5 spaces and overdue deadline: 48 px bar, the tabs that do not
 	// fit folded into "N more" with the open one shown, and corner_room::foot reserved inside
 	// stacked_shell.
 	let (mut cx, window, _frame) = open_in(
 		size(px(720.), px(600.)),
 		move |_| {
 			let mut snap = stress_snapshot(now, true);
-			if let Read::Ready(ref mut spaces) = snap.spaces {
-				spaces.push(Space::from_summary(&json!({
-					"id": "spc_math18",
-					"name": "MATH 18",
-					"color": 3,
-					"linkedFolder": "/Users/learner/Courses/MATH18"
-				})));
+			for (id, name) in [("spc_math18", "MATH 18"), ("spc_math20", "MATH 20C"), ("spc_phys2", "PHYS 2A")] {
+				if let Read::Ready(ref mut spaces) = snap.spaces {
+					spaces.push(Space::from_summary(&json!({ "id": id, "name": name, "color": 3, "linkedFolder": format!("/Users/learner/Courses/{id}") })));
+				}
+				snap.progress.insert(SharedString::from(id), Read::Ready(SpaceProgress::default()));
 			}
-			snap.progress.insert(SharedString::from("spc_math18"), Read::Ready(SpaceProgress::default()));
 			snap
 		},
 		Place::Space { id: CSE29.into(), page: SpacePage::Progress },
@@ -523,7 +465,7 @@ fn stress_02b_space_720x600_split_view_tabs_and_overdue_foot() {
 		})
 		.unwrap();
 	assert!((bar_h - 48.).abs() <= 0.5, "720x600 Space bar must stay 48 px, got {bar_h}");
-	assert!(open_shown && more_shown, "720px with 3 spaces must show the open tab and fold the rest into N more");
+	assert!(open_shown && more_shown, "720px with 5 spaces must show the open tab and fold the rest into N more");
 	assert!(has_notice && corner_h > 32., "720x600 overdue-notice must register corner_room height ({corner_h:.1} px) for stacked scroll clearance");
 	headless::picture(&mut cx, window, "stress-07b-space-720x600-split");
 }
@@ -531,13 +473,42 @@ fn stress_02b_space_720x600_split_view_tabs_and_overdue_foot() {
 #[test]
 fn stress_03_travel_frame_zero_tab_ink_and_top_bar_continuity() {
 	let now = clock::now_ms();
-	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), move |_| stress_snapshot(now, false), Place::Home);
+	// A chat in no space sits first in the row, before every space, and shares one page with the
+	// spaces' pages, so each move here is a short slide.
+	let loose = Place::SavedLesson("chat_loose".into());
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), move |_| stress_snapshot(now, false), loose.clone());
+	let record = LessonRecord {
+		id: SharedString::from("chat_loose"),
+		title: SharedString::from("How should I split my week between two exams and a project?"),
+		space_id: None,
+		deadline_id: None,
+		kind: ChatKind::Chat,
+		plan_running: false,
+		must_answer_first: false,
+		plan: LessonPlan::default(),
+		items: vec![
+			RecordItem::Learner(SharedString::from("How should I split my week between two exams and a project?"), Vec::new()),
+			RecordItem::Teacher(SharedString::from("Put the nearer exam first each morning, and the project in the afternoons.")),
+		],
+		kept: Vec::new(),
+		pending: None,
+		stop: None,
+		unstarted: false,
+		teacher_spoke: true,
+		posed_problem: false,
+		open_problem: false,
+		sheet_labels: HashMap::new(),
+	};
+	cx.update(|cx| {
+		let page = frame.read(cx).lesson().clone();
+		page.update(cx, |p, cx| p.apply_record(record, false, cx));
+	});
 	settle(&mut cx, window);
 
 	let destinations = [
-		("home-to-cse29", Place::Space { id: CSE29.into(), page: SpacePage::Progress }, true),
+		("loose-chat-to-cse29", Place::Space { id: CSE29.into(), page: SpacePage::Progress }, true),
 		("cse29-to-cse21", Place::Space { id: CSE21.into(), page: SpacePage::Progress }, true),
-		("cse21-to-home", Place::Home, false),
+		("cse21-to-loose-chat", loose, false),
 	];
 
 	for (slug, target, expect_space_actions) in destinations {
@@ -614,7 +585,7 @@ fn stress_04_quick_chat_more_in_sheet_and_quigley() {
 	headless::picture(&mut cx, window, "stress-10-quick-chat-1440");
 
 	// Open the teacher's sheet: Follow's row is not near-white.
-	let (mut cx2, window2, _frame2) = open_in(size(px(1440.), px(900.)), move |_| stress_snapshot(now, false), Place::Home);
+	let (mut cx2, window2, _frame2) = open_in(size(px(1440.), px(900.)), move |_| stress_snapshot(now, false), Place::Space { id: CSE29.into(), page: SpacePage::Progress });
 	settle(&mut cx2, window2);
 	click_and_settle(&mut cx2, window2, ctl("nav", "teacher"));
 	let follow_b = cx2.update_window(window2, |_, window, _| window.find(ctl("teacher", "follow")).bounds()).unwrap();

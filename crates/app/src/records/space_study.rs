@@ -1,4 +1,4 @@
-//! What a space's Progress page reads beyond Home's needs: each answer's outcome, the path, the
+//! What a space's Progress page reads beyond the feed: each answer's outcome, the path, the
 //! facts with their answers, the confidence levels, the teacher's note and the notes pages.
 
 use gpui_kit::SharedString;

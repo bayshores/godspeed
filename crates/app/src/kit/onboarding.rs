@@ -27,6 +27,8 @@ use crate::motion::moment::Moment;
 use crate::pages::onboarding::{OnboardingPage, OnboardingStep, picked_summary};
 
 const PAGE: &str = "onboarding";
+/// The last screen's line for a learner who skipped the space.
+const ADD_A_SPACE_TO_START: &str = "Add a space to start.";
 const OB_EASE_OUT: Curve = Curve::Bezier(0.2, 0., 0., 1.);
 /// Constellation sky intro timing milestones.
 const OB_FIRST_DOT_MS: u64 = 600;
@@ -547,17 +549,18 @@ fn draw_space_step(page: &Entity<OnboardingPage>, waiting: bool, window: &mut Wi
 }
 
 fn draw_done_step(page: &Entity<OnboardingPage>, teacher: &SharedString, ready: bool, waiting: bool, window: &mut Window, cx: &mut App) -> AnyElement {
-	let (setup, busy, save_failed) = {
+	let (setup, busy, save_failed, has_space) = {
 		let s = page.read(cx);
-		(s.agent_setup.clone(), s.busy, s.save_failed)
+		(s.agent_setup.clone(), s.busy, s.save_failed, s.made_space_id.is_some())
 	};
 	let compact = (!ready).then(|| draw_agent_compact(&setup, window, cx)).flatten();
 	let tokens = &cx.look().tokens;
 	let heading = if ready { "You’re all set." } else { "You’re almost set." };
+	// A learner who skipped the space has nowhere to type yet: the "+" page waits with Add a space.
 	let ready_line = ready.then(|| {
-		Words::new(format!("Ask {teacher} to teach you anything, or type a topic in godspeed."), Role::Section, tokens.text.two)
-			.named(PAGE, "done-sub")
-			.wraps()
+		let (line, name): (SharedString, _) =
+			if has_space { (format!("Ask {teacher} to teach you anything, or type a topic in godspeed.").into(), "done-sub") } else { (ADD_A_SPACE_TO_START.into(), "done-add-space") };
+		Words::new(line, Role::Section, tokens.text.two).named(PAGE, name).wraps()
 	});
 	let err_el = save_failed.then(|| Words::new("Couldn't save your setup.", Role::Ui, tokens.status.wrong).named(PAGE, "save-error").wraps());
 
@@ -647,7 +650,7 @@ mod tests {
 		let (window, frame) = headless::open(&mut cx, size(px(1500.), px(900.)), |window, cx| {
 			cx.new(|cx| {
 				let mut frame = Frame::fixed(Snapshot::waiting(now), window, cx);
-				frame.open_at(Place::Home, cx);
+				frame.open_at(Place::NewSpace, cx);
 				frame
 			})
 		});

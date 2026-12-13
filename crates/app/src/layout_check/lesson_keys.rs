@@ -578,7 +578,7 @@ fn continue_ideas_and_done_for_today_work_as_labeled() {
 	});
 	lesson.play(300);
 	lesson.press("next");
-	assert_eq!(lesson.place(), Place::Home, "Done for today did not go Home");
+	assert_eq!(lesson.place(), Place::Space { id: lesson_fixture::SPACE.into(), page: SpacePage::Progress }, "Done for today did not go to the lesson's space");
 }
 
 #[test]
@@ -731,6 +731,71 @@ fn the_docked_turn_folds_to_its_well_and_opens_again() {
 	headless::picture(&mut lesson.cx, lesson.window, "c-lesson-keys-folded-720");
 	lesson.press("jump-end");
 	assert!(lesson.shows(ctl("lesson", "choice-0")), "Latest did not return to the in-stream check card");
+}
+
+/// A chat in no space is read-only: the keys that write to it show switched off, in the look they
+/// have while the teacher works, and neither a press nor a key sends anything.
+#[test]
+fn a_read_only_chats_writing_keys_show_switched_off_and_send_nothing() {
+	let mut lesson = Opened::at(WIDE);
+	lesson.cx.update(|cx| {
+		lesson.page.update(cx, |page, cx| {
+			// A page with no app keeps its space when a record has none, so the space goes here.
+			page.space = None;
+			cx.notify();
+		});
+	});
+	lesson.play(300);
+	let off = |lesson: &mut Opened, thing: &str| lesson.cx.update_window(lesson.window, |_, window, _| window.try_find(ctl("lesson", thing)).and_then(|key| key.disabled())).unwrap() == Some(true);
+	// A choice rests as it does while the teacher works: a row with no press.
+	let resting = lesson.cx.update_window(lesson.window, |_, window, _| (window.try_find(ctl("lesson", "choice-1")).is_none(), window.try_find(reg("lesson:choice-1")).is_some())).unwrap();
+	assert_eq!(resting, (true, true), "choice-1 can be pressed in a read-only chat");
+	for thing in ["skip", "hint", "end-plan"] {
+		assert!(off(&mut lesson, thing), "{thing} is not switched off in a read-only chat");
+	}
+	for key in ["2", "enter"] {
+		lesson.cx.update_window(lesson.window, |_, window, cx| window.press(key, cx)).unwrap();
+		settle(&mut lesson.cx, lesson.window);
+	}
+	assert_eq!((lesson.busy(), lesson.sent()), (false, None), "a key sent an answer in a read-only chat");
+	// Answer stays off even with a pick in hand.
+	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.pick(0, cx)));
+	lesson.play(300);
+	assert!(off(&mut lesson, "answer"), "answer is not switched off in a read-only chat");
+
+	// A checkpoint's Continue.
+	lesson.cx.update(|cx| {
+		lesson.page.update(cx, |page, cx| {
+			page.set_fixture_waits(Waits::Nothing(None), cx);
+			std::rc::Rc::make_mut(&mut page.blocks).push(Block::Checkpoint { stop_of: "c1".into(), next_title: Some("Base rates".into()) });
+			cx.notify();
+		});
+	});
+	settle(&mut lesson.cx, lesson.window);
+	assert!(off(&mut lesson, "next"), "Continue is not switched off in a read-only chat");
+	lesson.cx.update(|cx| lesson.page.update(cx, LessonPage::end_plan));
+	assert!(lesson.read(|page| page.plan_running), "End plan ended the plan of a read-only chat");
+
+	// A pinned problem's choice rows, and Return.
+	let problem = OpenProblem {
+		tool_call_id: "p1".into(),
+		number: Some("2".into()),
+		statement: "Which is larger?".into(),
+		part: None,
+		piece: None,
+		choices: Some(ProblemChoices { labels: vec!["1/2".into(), "2/3".into()], multi_select: false }),
+		figure: None,
+		sent_after_open: false,
+		test: None,
+	};
+	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.set_fixture_open_problem(Some(problem), cx)));
+	lesson.play(300);
+	assert!(off(&mut lesson, "problem-choice-0"), "a problem's choice is not switched off in a read-only chat");
+	for key in ["1", "enter"] {
+		lesson.cx.update_window(lesson.window, |_, window, cx| window.press(key, cx)).unwrap();
+		settle(&mut lesson.cx, lesson.window);
+	}
+	assert_eq!((lesson.busy(), lesson.read(|page| page.homework.problem_picked.clone())), (false, Vec::new()), "a key picked or sent a problem's choice in a read-only chat");
 }
 
 #[test]
@@ -1035,7 +1100,8 @@ fn live_frame_propagates_sticky_picks_between_ask_and_lessons_and_refreshes_on_a
 	let claude = FakeAgent::new(Vec::new());
 	set_folder_agent(&app, FolderAgent::Claude).unwrap();
 	use_runtime(&app, claude.runtime());
-	let created = app.stores.chats.create_chat("Bayes' rule", Some("study"), None, None, &[]).unwrap();
+	let space_id = app.stores.spaces.create_space(&json!({ "name": "Probability" })).unwrap()["id"].str_or_empty().to_owned();
+	let created = app.stores.chats.create_chat("Bayes' rule", Some("study"), Some(&space_id), None, &[]).unwrap();
 	let lesson_id = SharedString::from(created["id"].str_or_empty().to_owned());
 
 	let mut cx = headless::context();
@@ -1080,8 +1146,8 @@ fn live_frame_propagates_sticky_picks_between_ask_and_lessons_and_refreshes_on_a
 		(Some("sonnet".into()), Some("high".into()))
 	);
 
-	// Navigate to Home composer -> inherits sticky defaults; resetting to Default clears disk and Feed.
-	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Home, cx)));
+	// Navigate to the space's composer -> inherits sticky defaults; resetting to Default clears disk and Feed.
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Space { id: space_id.clone().into(), page: SpacePage::Progress }, cx)));
 	settle(&mut cx, window);
 	cx.update(|cx| frame.read(cx).ask_page().clone().update(cx, |ask, cx| ask.pick_model(None, cx)));
 	wait_until(&mut cx, "Default model reset cleared in agent-folder.json", &|_cx| agent_folder_view(&app)["model"]["claude"].is_null());

@@ -1,6 +1,6 @@
 //! A swap: when what a place shows becomes another thing, the old one fades out, then the new one
-//! fades in as it travels into place. The page area swaps when the place changes, and Home's
-//! starter rows when the next thing changes.
+//! fades in as it travels into place. A lesson's foot and end notes swap when what they show
+//! changes.
 
 use std::time::Duration;
 

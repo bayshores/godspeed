@@ -17,6 +17,7 @@ use super::wake::{QueuedSteer, Wake, complete_entry, hand_off_eligible, held_by,
 use crate::App;
 use crate::turns::TurnStartOutcome;
 use crate::turns::active_turns::{is_turn_running, live_agent};
+use crate::turns::chat_handler::read_only;
 
 pub(super) const POLL_MS: i64 = 400;
 
@@ -35,22 +36,37 @@ pub(super) fn chat_id_of(app: &App, steer: &Json) -> String {
 	}
 }
 
-/// Starts the chat's pump unless one runs. The pump clears dead weight, then hands every
+/// Releases `chat_id` from `pumping` and reports whether another pass must start: when the pump did
+/// not park or a repump was requested while it ran, and eligible work remains.
+pub(super) fn finish_pump(app: &App, chat_id: &str, parked: bool) -> bool {
+	let mut wake = app.jobs.wake.lock();
+	wake.pumping.remove(chat_id);
+	let requested = wake.repump.remove(chat_id);
+	// A marker that arrived after the last check, or a repump asked while this pump was parking.
+	// Handed markers are settlement's to revive.
+	let has_work = wake.queue(chat_id).iter().any(|e| e.handed_to.is_none() && !e.waking && !e.deferred);
+	(requested || !parked) && has_work
+}
+
+/// Starts the chat's pump unless one runs. When one already runs, records a repump so an exiting or
+/// parking pump restarts if pending work remains. The pump clears dead weight, then hands every
 /// eligible marker to a live turn, or waits for idle and fires one wake turn.
 pub(super) fn pump(app: &Arc<App>, chat_id: String) {
-	if chat_id.is_empty() || !app.jobs.wake.lock().pumping.insert(chat_id.clone()) {
+	if chat_id.is_empty() {
 		return;
+	}
+	{
+		let mut wake = app.jobs.wake.lock();
+		if !wake.pumping.insert(chat_id.clone()) {
+			wake.repump.insert(chat_id);
+			return;
+		}
+		wake.repump.remove(&chat_id);
 	}
 	let app = app.clone();
 	detach("jobs", async move {
 		let parked = run_pump(&app, &chat_id).await;
-		let restart = {
-			let mut wake = app.jobs.wake.lock();
-			wake.pumping.remove(&chat_id);
-			// A marker that arrived after the last check. Handed markers are settlement's to revive.
-			!parked && wake.queue(&chat_id).iter().any(|e| e.handed_to.is_none() && !e.waking && !e.deferred)
-		};
-		if restart {
+		if finish_pump(&app, &chat_id, parked) {
 			pump(&app, chat_id);
 		}
 	});
@@ -101,6 +117,11 @@ async fn run_pump(app: &Arc<App>, chat_id: &str) -> bool {
 		note_steers_durable(app, chat_id, record["messages"].items());
 		let still_pending: Vec<u64> = app.jobs.wake.lock().queue(chat_id).iter().filter(|e| !e.waking && !e.deferred).map(|e| e.seq).collect();
 		if still_pending.is_empty() {
+			return true;
+		}
+		// A chat in no space takes nothing: park the pump without polling until it moves into a
+		// space, which restarts it.
+		if read_only(&record).is_some() {
 			return true;
 		}
 
@@ -290,6 +311,11 @@ fn show_held_artifacts(app: &App, chat_id: &str) -> bool {
 			return false;
 		}
 		let Some(record) = app.stores.chats.get_chat(chat_id) else { return false };
+		// A chat in no space takes nothing; the pump parks until the chat moves into a space, where
+		// a held demo shows at once and an unheld one rides a wake turn.
+		if read_only(&record).is_some() {
+			return false;
+		}
 		let mut messages = record["messages"].items().to_vec();
 		if !open_question_held(&messages) {
 			return false;

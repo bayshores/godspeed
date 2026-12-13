@@ -14,7 +14,7 @@ use gs_json::Json;
 use gs_runtime::Ask;
 use gs_store::chats::FolderRefused;
 
-use super::lessons::create_chat_in;
+use super::lessons::{NotFound, create_chat_in};
 use super::test_watch;
 use crate::App;
 
@@ -22,14 +22,14 @@ const NOT_A_FOLDER: &str = "That folder is not there.";
 /// Said when the picked chat took another folder meanwhile.
 const IN_ANOTHER_FOLDER: &str = "That chat works in another folder now.";
 /// Said when the picked chat was deleted meanwhile.
-const CHAT_GONE: &str = "That chat was deleted.";
+pub const CHAT_GONE: &str = "That chat was deleted.";
 /// Said when the picked chat's folder could not be written.
 const NOT_SAVED: &str = "That chat could not be saved. Please try again.";
 /// How many of a space's chats a new folder chat offers to go on with instead.
 const CHATS_TO_GO_ON_WITH: usize = 5;
 
-/// Creates a plain chat that works in `folder`, inside `space_id` when given (`create_chat`).
-pub fn create_folder_chat(app: &App, text: &str, space_id: Option<&str>, folder: &str) -> Result<Json, String> {
+/// Creates a plain chat that works in `folder`, inside `space_id`, which it needs (`create_chat`).
+pub fn create_folder_chat(app: &App, text: &str, space_id: Option<&str>, folder: &str) -> Result<Result<Json, NotFound>, String> {
 	checked_folder(folder)?;
 	create_chat_in(app, text, space_id, Some(folder))
 }
@@ -166,14 +166,15 @@ mod tests {
 		std::fs::create_dir_all(&other).unwrap();
 		let folder = code.to_string_lossy().into_owned();
 		assert_eq!(folder_chat(&app, &folder), None);
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "C" })).unwrap()["id"].str_or_empty().to_owned();
 
-		let made = create_folder_chat(&app, "Pointers", None, &folder).unwrap();
+		let made = create_folder_chat(&app, "Pointers", Some(&space_id), &folder).unwrap().unwrap();
 		assert_eq!(made["folder"], json!(folder));
 		let (home, godspeed) = (root.join("home"), root.join("home/godspeed"));
 		assert_eq!(chat_folder(&made, &home, &godspeed), Some(ChatFolder { path: code.clone(), free_writes: true }));
 		assert_eq!(chat_folder(&made, &code, &godspeed), Some(ChatFolder { path: code.clone(), free_writes: false }), "the learner's home");
-		create_folder_chat(&app, "Structs", None, &other.to_string_lossy()).unwrap();
-		create_chat(&app, "No folder", None).unwrap();
+		create_folder_chat(&app, "Structs", Some(&space_id), &other.to_string_lossy()).unwrap().unwrap();
+		create_chat(&app, "No folder", Some(&space_id)).unwrap().unwrap();
 		assert_eq!(folder_chat(&app, &folder).unwrap()["id"], made["id"]);
 
 		assert_eq!(create_folder_chat(&app, "Hi", None, &root.join("gone").to_string_lossy()), Err(NOT_A_FOLDER.to_owned()));
@@ -223,7 +224,7 @@ mod tests {
 		chat("Homework 3", "homework");
 		let planned = chat("Study for the midterm", "study");
 		app.stores.chats.save_tree(&planned, &json!({ "nodes": [{ "id": "n1", "title": "Pointers" }], "edges": [] })).unwrap();
-		create_folder_chat(&app, "Elsewhere", Some(&space_id), &other.to_string_lossy()).unwrap();
+		create_folder_chat(&app, "Elsewhere", Some(&space_id), &other.to_string_lossy()).unwrap().unwrap();
 		assert_eq!(titles(chats_to_go_on_with(&app, &space_id)), ["Chat 6", "Chat 5", "Chat 4", "Chat 3", "Chat 2"], "the five newest plain chats in no folder");
 
 		let picked = chats_to_go_on_with(&app, &space_id)[1]["id"].str_or_empty().to_owned();

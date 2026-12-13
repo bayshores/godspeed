@@ -1,5 +1,6 @@
 //! Which of the top bar's tabs show and where each tile of the row sits. Tabs show in their order
 //! while they fit, the open one always; the rest fold into one "N more" tile, and "+" ends the row.
+//! A tile that leaves the row rides out behind the tile it followed.
 
 /// What the row is laid out from, in points.
 pub(crate) struct RowIn<'a> {
@@ -35,34 +36,68 @@ pub(crate) struct Row {
 	pub(crate) tiles: Vec<(Tile, f32)>,
 }
 
-/// The row for `row_in`.
-pub(crate) fn lay_out(row_in: &RowIn<'_>) -> Row {
-	let RowIn { tabs, drawn, open, more, plus, gap, room } = *row_in;
-	let all: f32 = tabs.iter().map(|w| w + gap).sum::<f32>() + plus;
-	let shown: Vec<usize> = if all <= room {
-		(0..tabs.len()).collect()
-	} else {
-		// The widest "N more" there could be, so what is decided here still fits once counted.
-		let folded_most = tabs.len() - usize::from(open.is_some());
-		// Each tab counts its own gap, as "N more" does; "+" ends the row.
-		let mut left = room - plus - more(folded_most) - gap - open.map_or(0., |at| tabs[at] + gap);
-		let mut shown = Vec::new();
-		for (at, width) in tabs.iter().enumerate() {
-			if Some(at) == open {
-				shown.push(at);
-				continue;
-			}
-			if width + gap > left {
+/// How many tabs a room shows: from each room in `steps`, narrowest first, the count beside it,
+/// and under the first only the open tab.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Shows {
+	least: usize,
+	steps: Vec<(f32, usize)>,
+}
+
+impl Shows {
+	/// The counts for `tabs`, each tab's width as the fold counts it, with `open` the tab that always
+	/// shows, `more` the "N more" tile's width for a count, `plus` the "+" tile's and `gap` the room
+	/// after each tile.
+	pub(crate) fn of(tabs: &[f32], open: Option<usize>, more: &dyn Fn(usize) -> f32, plus: f32, gap: f32) -> Shows {
+		let least = usize::from(open.is_some());
+		let every_tab: f32 = tabs.iter().map(|w| w + gap).sum::<f32>() + plus;
+		// The widest "N more" there could be, so what is decided here still fits once counted. Each tab
+		// counts its own gap, as "N more" does; "+" ends the row.
+		let mut from = plus + more(tabs.len() - least) + gap + open.map_or(0., |at| tabs[at] + gap);
+		let mut steps = Vec::new();
+		for (count, width) in tabs.iter().enumerate().filter(|(at, _)| Some(*at) != open).map(|(_, width)| width).enumerate() {
+			if from >= every_tab {
 				break;
 			}
-			left -= width + gap;
-			shown.push(at);
+			steps.push((from, least + count));
+			from += width + gap;
 		}
-		if let Some(at) = open.filter(|at| !shown.contains(at)) {
-			shown.push(at);
-		}
-		shown
-	};
+		steps.push((every_tab, tabs.len()));
+		Shows { least, steps }
+	}
+
+	/// How many tabs show in `room`.
+	pub(crate) fn count(&self, room: f32) -> usize {
+		self.steps.iter().rev().find(|(from, _)| *from <= room).map_or(self.least, |&(_, count)| count)
+	}
+
+	/// The rooms from which more tabs show, narrowest first.
+	pub(crate) fn rooms(&self) -> impl Iterator<Item = f32> + '_ {
+		self.steps.iter().map(|&(from, _)| from)
+	}
+
+	/// The room every tab takes.
+	pub(crate) fn every_tab(&self) -> f32 {
+		self.steps.last().map_or(0., |&(from, _)| from)
+	}
+}
+
+/// The row for `row_in`: the tabs in their order while they fit, the open one always; the rest
+/// fold into "N more" from the first that does not fit.
+pub(crate) fn lay_out(row_in: &RowIn<'_>) -> Row {
+	let RowIn { tabs, drawn, open, more, plus, gap, room } = *row_in;
+	let count = Shows::of(tabs, open, more, plus, gap).count(room);
+	// The tabs before the first that does not fit, and the open one.
+	let mut before = count - usize::from(open.is_some());
+	let shown: Vec<usize> = (0..tabs.len())
+		.filter(|&at| {
+			let shows = count == tabs.len() || Some(at) == open || before > 0;
+			if Some(at) != open && before > 0 {
+				before -= 1;
+			}
+			shows
+		})
+		.collect();
 	let hidden: Vec<usize> = (0..tabs.len()).filter(|at| !shown.contains(at)).collect();
 	let mut tiles = Vec::new();
 	let mut x = 0.;
@@ -78,6 +113,23 @@ pub(crate) fn lay_out(row_in: &RowIn<'_>) -> Row {
 	}
 	place(Tile::Plus, plus);
 	Row { hidden, tiles }
+}
+
+/// The row's tiles in the order they are drawn: each of `shown`, and after it, marked as riding
+/// out, each tile of `drawn_before` (the order drawn on the frame before) that no longer shows and
+/// followed it there, before any tile that joins after it. Tiles that left before the first shown
+/// one ride out at the row's start.
+pub(crate) fn riding_out<K: Clone + PartialEq>(drawn_before: &[K], shown: &[K]) -> Vec<(K, bool)> {
+	let gone = |key: &&K| !shown.contains(key);
+	let riders_after = |at: Option<usize>| drawn_before.iter().skip(at.map_or(0, |at| at + 1)).take_while(gone).map(|key| (key.clone(), true));
+	let mut order: Vec<(K, bool)> = riders_after(None).collect();
+	for key in shown {
+		order.push((key.clone(), false));
+		if let Some(at) = drawn_before.iter().position(|before| before == key) {
+			order.extend(riders_after(Some(at)));
+		}
+	}
+	order
 }
 
 #[cfg(test)]
@@ -135,6 +187,35 @@ mod tests {
 		let laid = lay_out(&RowIn { tabs: &[60., 100.], drawn: &[60., 150.], open: Some(1), more: &more, plus: 36., gap: 4., room: 400. });
 		assert!(laid.hidden.is_empty());
 		assert_eq!(laid.tiles[2], (Tile::Plus, 64. + 154.));
+	}
+
+	#[test]
+	fn the_counts_step_up_where_the_fold_shows_one_more_tab() {
+		let tabs = [60., 60., 60., 100., 60.];
+		let shows = Shows::of(&tabs, Some(3), &more, 36., 4.);
+		// The open tab with "N more" and "+", then each tab before it, then all five at once.
+		assert_eq!(shows.rooms().collect::<Vec<_>>(), vec![214., 278., 342., 396.]);
+		assert_eq!(shows.every_tab(), 396.);
+		for room in (150..=420).map(|room| room as f32) {
+			let shown = tabs.len() - row(&tabs, Some(3), room).hidden.len();
+			assert_eq!(shows.count(room), shown, "at {room}");
+		}
+		assert_eq!(Shows::of(&[60., 80.], None, &more, 36., 4.).count(10.), 0, "with no tab open, none");
+	}
+
+	#[test]
+	fn a_tile_that_left_rides_out_after_the_tile_it_followed_and_before_one_that_joined() {
+		// Wider: the last tab joins and "N more" leaves.
+		assert_eq!(riding_out(&["a", "b", "more", "plus"], &["a", "b", "c", "plus"]), vec![("a", false), ("b", false), ("more", true), ("c", false), ("plus", false)]);
+		// Narrower: two tabs fold at once and "N more" joins.
+		assert_eq!(riding_out(&["a", "b", "c", "plus"], &["a", "more", "plus"]), vec![("a", false), ("b", true), ("c", true), ("more", false), ("plus", false)]);
+	}
+
+	#[test]
+	fn tiles_that_left_before_the_first_shown_one_ride_out_at_the_start_and_one_back_rides_no_more() {
+		assert_eq!(riding_out(&["a", "b", "open", "plus"], &["open", "more", "plus"]), vec![("a", true), ("b", true), ("open", false), ("more", false), ("plus", false)]);
+		assert_eq!(riding_out(&["a", "b", "more", "plus"], &["a", "b", "more", "plus"]), vec![("a", false), ("b", false), ("more", false), ("plus", false)], "nothing left");
+		assert_eq!(riding_out(&["a", "more", "b", "plus"], &["a", "b", "plus"]), vec![("a", false), ("more", true), ("b", false), ("plus", false)], "b, riding before, is back");
 	}
 
 	#[test]

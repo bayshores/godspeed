@@ -4,6 +4,7 @@
 pub(crate) mod activity;
 pub(crate) mod all_facts;
 pub(crate) mod bar_lines;
+pub(crate) mod bar_look;
 pub(crate) mod bar_tabs;
 pub(crate) mod deadline_keys;
 pub(crate) mod effort;
@@ -14,7 +15,7 @@ pub(crate) mod graph_drag;
 pub(crate) mod graph_figures;
 pub(crate) mod graph_foot;
 pub(crate) mod graph_layout;
-pub(crate) mod home;
+pub(crate) mod dates;
 pub(crate) mod ideas;
 pub(crate) mod learner_files;
 pub(crate) mod lesson;

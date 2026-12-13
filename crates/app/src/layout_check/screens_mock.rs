@@ -390,8 +390,8 @@ fn check_live_services_exam_and_go_over() {
 	wait_until(&mut cx, window, "Grading state", |cx| cx.update(|cx| frame.read(cx).mock().read(cx).view.ready().is_some_and(|v| v.mock.state == MockState::Grading)));
 	assert!(cx.update(|cx| frame.read(cx).mock().read(cx).action_error.is_none()), "ending mock should not leave action_error");
 
-	// Leave Mock to Home and return to the same mock: MocksChanged must re-subscribe cleanly.
-	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Home, cx)));
+	// Leave Mock to Settings and return to the same mock: MocksChanged must re-subscribe cleanly.
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Settings, cx)));
 	settle(&mut cx, window);
 	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Mock { space: space_id.clone().into(), mock: mock_id.clone().into() }, cx)));
 	settle(&mut cx, window);

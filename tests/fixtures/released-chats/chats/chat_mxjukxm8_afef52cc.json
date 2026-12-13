@@ -1,0 +1,16 @@
+{
+	"id": "chat_mxjukxm8_afef52cc",
+	"title": "Logarithms",
+	"createdAt": "2026-12-12T03:20:49.712Z",
+	"updatedAt": "2026-12-12T03:20:49.725Z",
+	"messages": [
+		{
+			"id": "msg_mxjukxml_a36cf018",
+			"role": "user",
+			"content": "Why is log of a product a sum?",
+			"timestamp": 1797045649725
+		}
+	],
+	"kind": "study",
+	"version": 3
+}

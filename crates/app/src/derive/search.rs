@@ -4,6 +4,7 @@
 use std::ops::Range;
 
 use gpui_kit::SharedString;
+use gs_core::contracts::space::UNSORTED;
 use gs_json::Json;
 
 use crate::derive::progress::day_word;
@@ -41,7 +42,7 @@ pub(crate) struct MatchedLesson {
 	pub(crate) day: SharedString,
 }
 
-/// Matching chats grouped under their space's name, or "No space".
+/// Matching chats grouped under their space's name, or Unsorted.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SearchGroup {
 	pub(crate) space_id: Option<SharedString>,
@@ -124,9 +125,14 @@ pub(crate) fn match_ranges(query: &str, title: &str) -> Vec<Range<usize>> {
 }
 
 /// Filters `lessons` by `query` (keeping scored order, ties in services' order) and groups them by
-/// space in the order each space first appears among the matches.
-pub(crate) fn search_groups(lessons: &[LessonSummary], spaces: &[Space], query: &str, now_ms: i64) -> Vec<SearchGroup> {
-	let mut scored: Vec<(i32, &LessonSummary)> = lessons.iter().filter_map(|lesson| fuzzy_score(query, &lesson.title).map(|score| (score, lesson))).collect();
+/// space in the order each space first appears among the matches, Unsorted last. `only_unsorted`
+/// keeps only the chats in no space, as the Menu's Unsorted chats opens Search.
+pub(crate) fn search_groups(lessons: &[LessonSummary], spaces: &[Space], (query, only_unsorted): (&str, bool), now_ms: i64) -> Vec<SearchGroup> {
+	let mut scored: Vec<(i32, &LessonSummary)> = lessons
+		.iter()
+		.filter(|lesson| !only_unsorted || lesson.space_id.is_none())
+		.filter_map(|lesson| fuzzy_score(query, &lesson.title).map(|score| (score, lesson)))
+		.collect();
 	if !query.trim().is_empty() {
 		// Stable sort preserves the services' newest-first order on equal scores.
 		scored.sort_by_key(|a| std::cmp::Reverse(a.0));
@@ -144,11 +150,13 @@ pub(crate) fn search_groups(lessons: &[LessonSummary], spaces: &[Space], query: 
 			continue;
 		}
 		let space_name = match &lesson.space_id {
-			None => SharedString::from("No space"),
+			None => SharedString::from(UNSORTED),
 			Some(id) => spaces.iter().find(|space| &space.id == id).map_or_else(|| SharedString::from("Unknown space"), |space| space.name.clone()),
 		};
 		groups.push(SearchGroup { space_id: lesson.space_id.clone(), space_name, lessons: vec![matched] });
 	}
+	// Stable: the spaces keep their order.
+	groups.sort_by_key(|group| group.space_id.is_none());
 	groups
 }
 
@@ -191,7 +199,7 @@ mod tests {
 			sample("c3", "Bayes' rule", Some("s1")),
 			sample("c4", "Logarithms", None),
 		];
-		let groups = search_groups(&lessons, &spaces, "bayes", 0);
+		let groups = search_groups(&lessons, &spaces, ("bayes", false), 0);
 		// Exact match "Bayes" in s2 ranks first, so Algebra comes first; inside Probability,
 		// prefix "Bayes' rule" beats buried "Intro to Bayes".
 		assert_eq!(groups.len(), 2);
@@ -199,6 +207,18 @@ mod tests {
 		assert_eq!(groups[0].lessons.iter().map(|l| l.id.as_ref()).collect::<Vec<_>>(), vec!["c2"]);
 		assert_eq!(groups[1].space_name, "Probability");
 		assert_eq!(groups[1].lessons.iter().map(|l| l.id.as_ref()).collect::<Vec<_>>(), vec!["c3", "c1"]);
+	}
+
+	#[test]
+	fn chats_in_no_space_group_last_under_unsorted_as_on_the_graph() {
+		let spaces = vec![Space::from_summary(&json!({ "id": "s1", "name": "Probability", "color": 1 }))];
+		let lessons = vec![sample("c1", "Bayes", None), sample("c2", "Intro to Bayes", Some("s1")), sample("c3", "Logarithms", None)];
+		let groups = search_groups(&lessons, &spaces, ("", false), 0);
+		assert_eq!(groups.iter().map(|g| g.space_name.as_ref()).collect::<Vec<_>>(), vec!["Probability", "Unsorted"], "Unsorted comes last though its chat ranked first");
+		assert_eq!(groups[1].lessons.iter().map(|l| l.id.as_ref()).collect::<Vec<_>>(), vec!["c1", "c3"]);
+		let only = search_groups(&lessons, &spaces, ("", true), 0);
+		assert_eq!(only.iter().map(|g| g.space_name.as_ref()).collect::<Vec<_>>(), vec!["Unsorted"], "opened from the Menu, Search holds only the unsorted chats");
+		assert_eq!(search_groups(&lessons, &spaces, ("log", true), 0)[0].lessons.iter().map(|l| l.id.as_ref()).collect::<Vec<_>>(), vec!["c3"]);
 	}
 
 	#[test]

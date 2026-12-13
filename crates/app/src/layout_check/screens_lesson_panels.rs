@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, Bounds, HeadlessAppContext, SharedString, point, px, size};
+use gpui_kit::{AnyWindowHandle, Bounds, Entity, HeadlessAppContext, SharedString, point, px, size};
 use gs_base::clock;
 
 use super::lesson_fixture::{CHAT_ID, PAGE_BYTES};
@@ -18,7 +18,7 @@ use crate::headless;
 use crate::kit::one_window::TWO_COL_AT;
 use crate::kit::{ctl, reg};
 use crate::pages::Place;
-use crate::pages::lesson::{Block, Waits};
+use crate::pages::lesson::{Block, LessonPage, Waits};
 use crate::reading::SourceOpened;
 use crate::records::lesson_panels::LessonStatsData;
 use crate::records::lesson_sheets::{OpenProblem, ProblemPiece};
@@ -79,14 +79,16 @@ fn seed_panels(cx: &mut HeadlessAppContext, frame: &gpui_kit::Entity<crate::fram
 }
 
 /// Move holds until another space is picked. Tab reaches the group at its picked row, and Up moves
-/// the pick round to "No space", the last row, as in a radio group.
-fn pick_no_space_from_the_keys(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+/// the pick round to the last space, as in a radio group. Every row is a space: a chat is never
+/// moved out of every space.
+fn pick_the_last_space_from_the_keys(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 	let group = cx.update_window(window, |_, window, _| {
 		let group = window.find(gpui_kit::ElementId::Name("move-lesson:spaces".into()));
 		(group.role(), group.label().map(str::to_owned))
 	});
 	assert_eq!(group.unwrap(), (Some(gpui_kit::Role::RadioGroup), Some("Space".to_owned())), "the rows are not one radio group named Space");
 	let rows = cx.update_window(window, |_, window, _| (0..).take_while(|at| window.try_find(ctl("move-lesson", &format!("space-{at}"))).is_some()).count()).unwrap();
+	assert_eq!(rows, 3, "one row for each of the fixture's three spaces, and none for no space");
 	let picked = cx.update_window(window, |_, window, _| (0..rows).find(|at| window.find(ctl("move-lesson", &format!("space-{at}"))).checked() == Some(true))).unwrap().expect("no row is picked");
 	tab_to(cx, window, &ctl("move-lesson", &format!("space-{picked}")));
 	cx.update_window(window, |_, window, cx| window.press("up", cx)).unwrap();
@@ -168,7 +170,7 @@ fn check_inline_rename_and_more_dialogs() {
 	settle(&mut cx, window);
 	click_in_sight(&mut cx, window, ctl("menu", "lesson-move"));
 	settle(&mut cx, window);
-	pick_no_space_from_the_keys(&mut cx, window);
+	pick_the_last_space_from_the_keys(&mut cx, window);
 	check_dialog_rules(&mut cx, window, "reg:dialog:move-lesson");
 	click_in_sight(&mut cx, window, ctl("move-lesson", "cancel"));
 	settle(&mut cx, window);
@@ -221,6 +223,30 @@ fn check_inline_rename_and_more_dialogs() {
 	check_dialog_rules(&mut cx, window, "reg:dialog:lesson-discard");
 	click_in_sight(&mut cx, window, ctl("lesson-discard", "cancel"));
 	settle(&mut cx, window);
+	check_a_read_only_chat_keeps_its_problem(&mut cx, window, &page);
+}
+
+/// A read-only chat keeps its open problem and plan: neither its More menu nor Esc offers to
+/// discard the problem, its Move row says what its foot says, and End plan is switched off.
+fn check_a_read_only_chat_keeps_its_problem(cx: &mut HeadlessAppContext, window: AnyWindowHandle, page: &Entity<LessonPage>) {
+	cx.update(|cx| {
+		page.update(cx, |page, cx| {
+			page.space = None;
+			cx.notify();
+		});
+	});
+	settle(cx, window);
+	assert!(cx.update(|cx| page.read(cx).unsorted()), "the chat is not read-only");
+	assert_eq!(
+		cx.update_window(window, |_, window, _| window.find(ctl("lesson", "end-plan")).disabled()).unwrap(),
+		Some(true),
+		"End plan is lit in a read-only chat"
+	);
+	let rows = cx.update(|cx| crate::kit::lesson::more::lesson_more_items(page, cx).into_iter().map(|item| (item.id.to_string(), item.label.to_string())).collect::<Vec<_>>());
+	assert!(!rows.iter().any(|(id, _)| id == "lesson-discard"), "a read-only chat's More menu offers Discard problem: {rows:?}");
+	assert!(rows.iter().any(|row| *row == ("lesson-move".to_owned(), "Move to a space".to_owned())), "a read-only chat's Move row: {rows:?}");
+	cx.update_window(window, |_, window, cx| page.update(cx, |page, cx| page.escape(window, cx))).unwrap();
+	assert!(cx.update(|cx| page.read(cx).panels.dialog.is_none()), "Esc offered to discard a read-only chat's problem");
 }
 
 fn check_docks_citation_jump_and_resize_across_widths() {

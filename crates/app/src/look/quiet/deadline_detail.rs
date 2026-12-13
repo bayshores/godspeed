@@ -19,7 +19,7 @@ use gs_core::spaces::deadline_requests::RequestKind;
 use gs_core::study::homework::has_problems;
 use gs_core::study::progress::topic_status;
 
-use crate::frame::{Frame, go_to};
+use crate::frame::{Frame, act};
 use crate::kit::corner_room;
 use crate::kit::deadlines::cards::{deadline_lessons_card, homework_card};
 use crate::kit::deadlines::covers::{CoversSpec, covers_sheet};
@@ -29,6 +29,7 @@ use crate::kit::deadlines::model::{
 use crate::derive::deadline_keys::{can_study, can_work_on};
 use crate::kit::deadlines::path_mocks::{PathSpec, mocks_panel, read_failed, what_to_study_section};
 use crate::kit::glass;
+use crate::kit::gone::LEAVE;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::step_blocks;
 use crate::kit::meters::{meter, tested_parts};
@@ -37,7 +38,6 @@ use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::look::compose::{Room, Width};
-use crate::pages::Place;
 use crate::pages::deadline_detail::DeadlineDetailPage;
 use crate::records::Read;
 use crate::records::deadlines_page::{DeadlineDetailData, open_mock};
@@ -102,7 +102,7 @@ pub(crate) fn deadline_detail(model: &DeadlineDetailModel, room: Room, window: &
 				.w_full()
 				.gap(px(12.))
 				.child(Words::new("This deadline was removed.", Role::Body, text_two).named(DETAIL_PAGE, "removed"))
-				.child(h_flex().child(keys::plain(DETAIL_PAGE, "back-home", "Back to Home", cx).on_click(go_to(&model.frame, Place::Home, window))))
+				.child(h_flex().child(keys::plain(DETAIL_PAGE, "leave", LEAVE, cx).on_click(act(&model.frame, window, Frame::go_start))))
 				.into_any_element()
 		}
 		Read::Ready(Some(detail)) => ready_detail(model, detail, &snap, room, window, cx),

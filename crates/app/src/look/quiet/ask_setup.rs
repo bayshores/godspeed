@@ -10,12 +10,12 @@ use gs_core::spaces::agent_folder::FolderAgent;
 use crate::derive::settings_agent::{SetupFix, agent_label};
 use crate::kit::ask::PAGE;
 use crate::kit::field::field;
-use crate::kit::keys::{Key, KeyKind};
+use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
-use crate::pages::ask::AskModel;
+use crate::pages::ask::SetupCard;
 
 fn other_agent(agent: FolderAgent) -> (&'static str, &'static str) {
 	match agent {
@@ -26,14 +26,14 @@ fn other_agent(agent: FolderAgent) -> (&'static str, &'static str) {
 
 /// Renders the setup card when the picked agent is unhealthy or running sign-in/update; `None` when
 /// ready and quiet.
-pub(crate) fn setup_foot(model: &AskModel, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+pub(crate) fn setup_foot(model: &SetupCard, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let health = &model.health;
 	let show = !health.askable
 		|| health.login_url.is_some()
 		|| health.updating
 		|| health.login_failed.is_some()
 		|| health.update_failed.is_some()
-		|| model.setup_error.is_some();
+		|| model.error.is_some();
 	if !show {
 		return None;
 	}
@@ -51,14 +51,14 @@ pub(crate) fn setup_foot(model: &AskModel, window: &mut Window, cx: &mut App) ->
 	};
 
 	let error_line = model
-		.setup_error
+		.error
 		.clone()
 		.or_else(|| health.login_failed.clone())
 		.or_else(|| health.update_failed.clone());
 	let detail_line = health.update_line.clone().or_else(|| health.detail.clone());
 
 	let code_row = health.login_takes_code.then(|| {
-		let input = field(PAGE, "login-code", &model.login_code_input, None, window, cx);
+		let input = field(PAGE, "login-code", &model.code_input, None, window, cx);
 		let ask_submit = model.ask.clone();
 		let ask_cancel = model.ask.clone();
 		let tokens = &cx.look().tokens;
@@ -72,17 +72,11 @@ pub(crate) fn setup_foot(model: &AskModel, window: &mut Window, cx: &mut App) ->
 				Key::new(ctl(PAGE, "login-submit"), KeyKind::Tile)
 					.h(tokens.size.key)
 					.px(tokens.space.key_side)
-					.when(model.setup_busy, |el| el.opacity(0.6))
+					.when(model.busy, |el| el.opacity(0.6))
 					.child(Words::new("Submit code", Role::MainKey, tokens.text.on_main).named(PAGE, "login-submit"))
 					.on_click(move |_, window, cx| ask_submit.update(cx, |page, cx| page.submit_login_code(window, cx))),
 			)
-			.child(
-				Key::new(ctl(PAGE, "login-cancel"), KeyKind::Row)
-					.h(tokens.size.key)
-					.px(tokens.space.key_side)
-					.child(Words::new("Cancel", Role::Key, tokens.text.two).named(PAGE, "login-cancel"))
-					.on_click(move |_, _, cx| ask_cancel.update(cx, |page, cx| page.cancel_setup_login(cx))),
-			)
+			.child(keys::quiet(PAGE, "login-cancel", "Cancel", cx).on_click(move |_, _, cx| ask_cancel.update(cx, |page, cx| page.cancel_setup_login(cx))))
 	});
 
 	let fix_key = if health.login_url.is_some() && !health.login_takes_code {
@@ -102,12 +96,9 @@ pub(crate) fn setup_foot(model: &AskModel, window: &mut Window, cx: &mut App) ->
 	};
 
 	let ask_switch = model.ask.clone();
-	let tokens = &cx.look().tokens;
-	let switch_key = Key::new(ctl(PAGE, "setup-switch"), KeyKind::Row)
-		.h(tokens.size.key)
-		.px(tokens.space.key_side)
-		.child(Words::new(format!("Use {other_label}"), Role::Key, tokens.text.two).named(PAGE, "setup-switch"))
+	let switch_key = keys::quiet(PAGE, "setup-switch", format!("Use {other_label}"), cx)
 		.on_click(move |_, _, cx| ask_switch.update(cx, |page, cx| page.switch_agent(other_id, cx)));
+	let tokens = &cx.look().tokens;
 
 	let actions = h_flex().w_full().flex_wrap().items_center().gap(px(8.)).children(fix_key).child(switch_key);
 
@@ -130,7 +121,7 @@ pub(crate) fn setup_foot(model: &AskModel, window: &mut Window, cx: &mut App) ->
 	)
 }
 
-fn fix_button(model: &AskModel, fix: &SetupFix, cx: &App) -> Key {
+fn fix_button(model: &SetupCard, fix: &SetupFix, cx: &App) -> Key {
 	let ask = model.ask.clone();
 	let tokens = &cx.look().tokens;
 	match fix {

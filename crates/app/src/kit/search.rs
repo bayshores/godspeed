@@ -1,5 +1,6 @@
 //! Search: the sheet under the top bar's magnifier. A field, then the chats whose titles match,
-//! grouped under their space's name, each with its day at the row's end. One row is lit at a time,
+//! grouped under their space's name, each with its day at the row's end. The Menu's Unsorted chats
+//! opens it holding only the chats in no space. One row is lit at a time,
 //! by the pointer or by Up and Down, with the menu's cursor and row; Return opens it. The field
 //! keeps the keys, so the rows are not stops of the Tab order. The chats are ranked once each time
 //! the typed words or the chat list change, never while the sheet draws.
@@ -10,12 +11,12 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, ElementId, Entity, Focusable as _, FontWeight, HighlightStyle, KeyDownEvent, MouseButton, Pixels, Role as A11yRole, ScrollHandle, SharedString, Subscription, TestSupportExt as _, Window, div, point, px};
+use gpui_kit::{AnyElement, App, Context, ElementId, Entity, Focusable as _, FontWeight, Global, HighlightStyle, KeyDownEvent, MouseButton, Pixels, Role as A11yRole, ScrollHandle, SharedString, Subscription, TestSupportExt as _, Window, div, point, px};
 
 use super::field::{WellSpec, well};
 use super::menu::{MenuCursor, row_frame, walked};
 use super::placeholder::{block, part};
-use super::popup::{PopupControl, PopupPhase};
+use super::popup::{self, PopupControl, PopupPhase};
 use super::words::{Role, TipPlace, Words};
 use super::{bar_sheet, bar_tile, ctl, keys, reg};
 use crate::derive::search::{MatchedLesson, SearchGroup, search_groups};
@@ -34,6 +35,10 @@ pub(crate) const SHEET: &str = "search";
 const NAME: &str = "search";
 /// The key's tip and the field's placeholder.
 const TITLE: &str = "Search chats";
+/// The field's placeholder when it opened on the chats in no space.
+const UNSORTED_TITLE: &str = "Search unsorted chats";
+/// The Menu's row and the "+" page's key that open it on the chats in no space.
+pub(crate) const UNSORTED_CHATS: &str = "Unsorted chats";
 const NO_MATCHES: &str = "No chats match.";
 const NO_CHATS: &str = "No chats yet.";
 const LOAD_FAILED: &str = "Couldn't load your chats.";
@@ -42,11 +47,29 @@ const SHORTCUT: &str = "chats-search";
 /// As wide as the approved board's sheet.
 const WIDTH: f32 = 560.;
 
+/// The next open holds only the chats in no space: set by Unsorted chats, taken by the open.
+#[derive(Default)]
+struct UnsortedNext(bool);
+
+impl Global for UnsortedNext {}
+
+/// Opens the sheet on the chats in no space, from the control named `from`. The sheet hangs from
+/// Search's key in the top bar, so it opens only while that key is drawn; else it says so in the log.
+pub(crate) fn open_unsorted(from: &str, window: &mut Window, cx: &mut App) {
+	cx.set_global(UnsortedNext(true));
+	if !popup::open(SHEET, window, cx) {
+		cx.set_global(UnsortedNext(false));
+		eprintln!("[{from}] Unsorted chats did not open: Search's key in the top bar is not drawn");
+	}
+}
+
 /// What the sheet holds while it is drawn: its field, the chats ranked for the field's words, the
 /// lit row and the list's scroll.
 struct SearchState {
 	feed: Entity<Feed>,
 	field: Entity<InputState>,
+	/// Opened from the Menu's Unsorted chats: only the chats in no space.
+	only_unsorted: bool,
 	groups: Vec<SearchGroup>,
 	/// The feed's chat list and space list versions the groups were ranked from.
 	ranked_from: (u64, u64),
@@ -72,7 +95,8 @@ impl SearchState {
 				cx.notify();
 			}
 		});
-		let mut state = SearchState { feed: feed.clone(), field, groups: Vec::new(), ranked_from: (0, 0), now_ms, cursor: MenuCursor::default(), scroll: ScrollHandle::new(), _subs: [typed, read] };
+		let mut state =
+			SearchState { feed: feed.clone(), field, only_unsorted: false, groups: Vec::new(), ranked_from: (0, 0), now_ms, cursor: MenuCursor::default(), scroll: ScrollHandle::new(), _subs: [typed, read] };
 		state.rank(cx);
 		state
 	}
@@ -85,7 +109,7 @@ impl SearchState {
 		let data = feed.data();
 		let query = self.field.read(cx).value().to_string();
 		let spaces = data.spaces.ready().map(Vec::as_slice).unwrap_or(&[]);
-		self.groups = data.lessons.ready().map(|lessons| search_groups(lessons, spaces, &query, self.now_ms)).unwrap_or_default();
+		self.groups = data.lessons.ready().map(|lessons| search_groups(lessons, spaces, (&query, self.only_unsorted), self.now_ms)).unwrap_or_default();
 		self.ranked_from = (versions.lessons, versions.spaces);
 		self.cursor.lit = (self.count() > 0).then_some(0);
 		self.cursor.keyed = true;
@@ -114,16 +138,10 @@ impl SearchState {
 		self.groups.iter().flat_map(|group| group.lessons.iter().map(|lesson| lesson.id.clone())).collect()
 	}
 
-	/// The list's child that holds row `at`: rows sit under their group's head.
+	/// The list's child that holds row `at`: rows sit under their group's head, except in
+	/// unsorted-only mode where no redundant group head is drawn.
 	fn child_of(&self, at: usize) -> usize {
-		let mut rows = 0;
-		for (heads, group) in self.groups.iter().enumerate() {
-			if at < rows + group.lessons.len() {
-				return at + heads + 1;
-			}
-			rows += group.lessons.len();
-		}
-		at
+		child_of_row(&self.groups, self.only_unsorted, at)
 	}
 
 	/// Scrolls the list so the lit row is whole in view; every head and row is `row_h` tall.
@@ -154,12 +172,15 @@ fn body((frame, feed, now_ms): (&Entity<Frame>, &Entity<Feed>, i64), on_pick: On
 	let state = window.use_keyed_state(ElementId::Name("search:state".into()), cx, |window, cx| SearchState::new(feed, now_ms, window, cx));
 	if phase.open && state.read(cx).cursor.open_gen != phase.open_gen {
 		// Opened again before the last open's state was dropped: it starts empty all the same.
+		let only_unsorted = std::mem::take(&mut cx.default_global::<UnsortedNext>().0);
 		let field = state.read(cx).field.clone();
 		field.update(cx, |field, cx| {
 			field.set_value("", window, cx);
+			field.set_placeholder(if only_unsorted { UNSORTED_TITLE } else { TITLE }, window, cx);
 			field.focus(window, cx);
 		});
 		state.update(cx, |state, cx| {
+			state.only_unsorted = only_unsorted;
 			state.now_ms = now_ms;
 			state.rank(cx);
 			state.cursor.open_gen = phase.open_gen;
@@ -226,6 +247,20 @@ fn body((frame, feed, now_ms): (&Entity<Frame>, &Entity<Feed>, i64), on_pick: On
 		.into_any_element()
 }
 
+fn child_of_row(groups: &[SearchGroup], only_unsorted: bool, at: usize) -> usize {
+	if only_unsorted {
+		return at;
+	}
+	let mut rows = 0;
+	for (heads, group) in groups.iter().enumerate() {
+		if at < rows + group.lessons.len() {
+			return at + heads + 1;
+		}
+		rows += group.lessons.len();
+	}
+	at
+}
+
 /// The chat of the lit row, which Return opens. None when no row is lit, or when the lit row is
 /// past the list's end.
 fn lit_id(ids: &[SharedString], lit: Option<usize>) -> Option<SharedString> {
@@ -243,10 +278,10 @@ fn waiting_rows(row_h: Pixels, cx: &App) -> gpui_kit::Div {
 fn list(state: &Entity<SearchState>, (control, on_pick): (&PopupControl, &OnPick), window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let (ink, quiet, row_hover, side) = (tokens.text.one, tokens.text.two, tokens.menu.row_hover, tokens.menu.side);
-	let (groups, lit, empty_words) = {
+	let (groups, only_unsorted, lit, empty_words) = {
 		let state = state.read(cx);
 		let empty = if state.field.read(cx).value().trim().is_empty() { NO_CHATS } else { NO_MATCHES };
-		(state.groups.clone(), state.cursor.lit, empty)
+		(state.groups.clone(), state.only_unsorted, state.cursor.lit, empty)
 	};
 	if groups.is_empty() {
 		return div().px(side).py(px(8.)).child(Words::new(empty_words, Role::Ui, quiet).named(NAME, "empty")).into_any_element();
@@ -256,7 +291,9 @@ fn list(state: &Entity<SearchState>, (control, on_pick): (&PopupControl, &OnPick
 	let mut index = 0_usize;
 	let mut children: Vec<AnyElement> = Vec::new();
 	for (group_at, group) in groups.into_iter().enumerate() {
-		children.push(row_frame(cx).child(Words::new(group.space_name, Role::Ui, ink).named(NAME, &format!("group-{group_at}")).cut()).into_any_element());
+		if !only_unsorted {
+			children.push(row_frame(cx).child(Words::new(group.space_name, Role::Ui, ink).named(NAME, &format!("group-{group_at}")).cut()).into_any_element());
+		}
 		for lesson in group.lessons {
 			children.push(chat_row(lesson, (index, lit == Some(index)), (state, parent), (control, on_pick), cx));
 			index += 1;
@@ -309,7 +346,7 @@ fn chat_row(lesson: MatchedLesson, (index, lit): (usize, bool), (state, parent):
 mod tests {
 	use gpui_kit::SharedString;
 
-	use super::lit_id;
+	use super::{MatchedLesson, SearchGroup, child_of_row, lit_id};
 
 	#[test]
 	fn return_opens_nothing_when_the_lit_row_is_past_a_shortened_list() {
@@ -317,5 +354,16 @@ mod tests {
 		assert_eq!(lit_id(&ids, Some(8)), None, "a row lit in the longer list opens nothing in the shorter one");
 		assert_eq!(lit_id(&ids, Some(2)), Some("c".into()), "the last row opens its chat");
 		assert_eq!(lit_id(&ids, None), None, "with no row lit Return opens nothing");
+	}
+
+	#[test]
+	fn child_of_row_skips_group_heads_only_when_all_chats_are_grouped() {
+		let row = |id: &str| MatchedLesson { id: id.to_owned().into(), title: id.to_owned().into(), day: SharedString::default(), highlights: Vec::new() };
+		let groups = vec![
+			SearchGroup { space_id: Some("spc_prob".into()), space_name: "Probability".into(), lessons: vec![row("a"), row("b")] },
+			SearchGroup { space_id: None, space_name: "Unsorted".into(), lessons: vec![row("c")] },
+		];
+		assert_eq!([0, 1, 2].map(|at| child_of_row(&groups, false, at)), [1, 2, 4]);
+		assert_eq!([0, 1, 2].map(|at| child_of_row(&groups, true, at)), [0, 1, 2]);
 	}
 }

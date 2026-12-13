@@ -136,7 +136,7 @@ pub(crate) fn page_name(page: &str) -> &'static str {
 		return "deadline";
 	}
 	match page {
-		"/" => "Home",
+		"/" => "the start page",
 		"/space" => "Progress",
 		"/space/files" => "Files",
 		"/space/deadlines" => "Deadlines",

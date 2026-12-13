@@ -1,0 +1,16 @@
+{
+	"id": "chat_mxjukxmc_163d0f97",
+	"title": "A question about limits",
+	"createdAt": "2026-12-12T03:20:49.716Z",
+	"updatedAt": "2026-12-12T03:20:49.729Z",
+	"messages": [
+		{
+			"id": "msg_mxjukxmp_a9bedd84",
+			"role": "user",
+			"content": "What is the limit of sin x over x?",
+			"timestamp": 1797045649729
+		}
+	],
+	"kind": "chat",
+	"version": 3
+}

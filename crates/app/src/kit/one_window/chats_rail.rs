@@ -27,8 +27,8 @@ use crate::pages::{EarlierState, Place};
 use crate::kit::pencil::stepped_list;
 
 /// Inputs for a left `Chats` rail section (`Chats` header + `+ New chat` + `Find chats` +
-/// filtered recent chats + `All N chats` toggle), a space's or Home's. `page` names the ids and
-/// `spot` is the space's color, or a neutral one for Home.
+/// filtered recent chats + `All N chats` toggle) of a space. `page` names the ids and `spot` is
+/// the space's color.
 pub(crate) struct ChatsRailSpec<'a> {
 	pub(crate) page: &'static str,
 	pub(crate) spot: Hsla,
@@ -44,7 +44,7 @@ pub(crate) struct ChatsRailSpec<'a> {
 	pub(crate) on_clear_chat_filter: OnPress,
 	pub(crate) on_open_chat: KeyCallback,
 	pub(crate) on_toggle_all_chats: OnPress,
-	/// Its keys have a key's sides, as a sheet asks; beside a chat and on Home their sides are snug.
+	/// Its keys have a key's sides, as a sheet asks; beside a chat their sides are snug.
 	pub(crate) full_keys: bool,
 }
 
@@ -160,7 +160,7 @@ pub(crate) fn chats_section(spec: ChatsRailSpec<'_>, window: &mut Window, cx: &m
 /// Page name of the ids of a space's chat lists, the wide rail and the narrow `Earlier` section.
 pub(crate) const SPACE_LISTS: &str = PAGE;
 
-/// Opens a saved chat from a chat list, a space's or Home's.
+/// Opens a saved chat from a space's chat list.
 pub(crate) fn open_chat(frame: &Entity<Frame>) -> KeyCallback {
 	let frame = frame.clone();
 	Rc::new(move |chat_id: SharedString, _: &mut Window, cx: &mut App| frame.update(cx, |f, cx| f.go(Place::SavedLesson(chat_id), cx)))
@@ -178,8 +178,7 @@ pub(crate) fn toggle_all_chats<P: 'static>(page: &Entity<P>, earlier: fn(&mut P)
 	})
 }
 
-/// The `All N chats` / `Show fewer` key at the foot of a chat list, shown by both rails and by
-/// Home's short list under its composer.
+/// The `All N chats` / `Show fewer` key at the foot of a chat list, shown by both rails.
 pub(crate) fn all_chats_key(page: &'static str, (total, expanded): (usize, bool), snug: bool, on_toggle: OnPress, cx: &App) -> Key {
 	let label: SharedString = if expanded { "Show fewer".into() } else { format!("All {total} chats").into() };
 	let key = keys::plain(page, "all-sessions", label, cx);
@@ -197,7 +196,7 @@ pub(crate) fn clear_chat_filter(query: &mut String, input: &Entity<InputState>, 
 pub(crate) const CHAT_ROW: f32 = 34.;
 pub(crate) const UNDER_HEAD: f32 = 6.;
 
-/// What a rail's Find field says, on Home and beside a chat: it finds only chats.
+/// What a rail's Find field says beside a chat: it finds only chats.
 const FIND_CHATS: &str = "Find chats";
 
 /// Where a field's own text starts inside it: the kit's side padding for a field of its size.
@@ -247,7 +246,7 @@ pub(crate) fn chat_filter_well(page: &str, region_name: &str, input: &Entity<Inp
 		.into_any_element()
 }
 
-/// One chat row of a rail or of Home's short list.
+/// One chat row of a rail.
 pub(crate) fn chat_row(page: &'static str, row: &LeftChatRow, active: bool, spot: Hsla, on_open: &KeyCallback, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let chat_id = row.id.clone();

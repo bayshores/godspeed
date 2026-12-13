@@ -18,9 +18,8 @@ use crate::pages::{Place, SpacePage};
 
 /// The controls that take no keys, each for its reason: a fact square is reached on the Graph,
 /// since a grid of hundreds of squares as Tab stops would make the page's other keys far off; the
-/// studied days and a space's meter on Home only show a tooltip, which the pointer alone opens,
-/// and take no press.
-pub(super) const TAKE_NO_KEYS: [&str; 3] = [":fact-", "ctl:head:studied", "-meter"];
+/// studied days only show a tooltip, which the pointer alone opens, and take no press.
+pub(super) const TAKE_NO_KEYS: [&str; 2] = [":fact-", "ctl:head:studied"];
 
 /// The controls that walk their own parts while they keep the keys, so back-to-back presses in one
 /// are one stop: Tab in the deadline's time field walks its hour and then its minute, as Chrome's
@@ -351,8 +350,9 @@ fn region(name: &str) -> &str {
 }
 
 #[test]
-pub(super) fn tab_reaches_every_control_of_home_once_in_order() {
-	walks(1100., views::with_data, Place::Home, |_, _, _| {});
+pub(super) fn tab_reaches_every_control_of_the_plus_page_once_in_order() {
+	let reached = walks(1100., |_| views::new_learner(), Place::NewSpace, |_, _, _| {});
+	assert!(reached.iter().any(|id| id == "ctl:new-space:add-space"), "Tab on the \"+\" page skipped Add a space; reached {reached:?}");
 }
 
 #[test]
@@ -395,20 +395,20 @@ fn ring_pixels(cx: &mut HeadlessAppContext, window: AnyWindowHandle, key: &Eleme
 
 #[test]
 pub(super) fn the_ring_shows_after_tab_and_not_after_a_click() {
-	let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Home);
+	let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
-	let key = ctl("nav", "home");
+	let (key, name) = (ctl("nav", "space-spc_prob"), "ctl:nav:space-spc_prob");
 	click_and_settle(&mut cx, window, key.clone());
-	assert_ne!(focused(&mut cx, window).as_deref(), Some("ctl:nav:home"), "a click gave the key the keys");
+	assert_ne!(focused(&mut cx, window).as_deref(), Some(name), "a click gave the key the keys");
 	assert_eq!(ring_pixels(&mut cx, window, &key, "ring-after-click"), 0, "the ring shows after a click");
 	cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.take_keys(window, cx))).unwrap();
 	for _ in 0..20 {
-		if focused(&mut cx, window).as_deref() == Some("ctl:nav:home") {
+		if focused(&mut cx, window).as_deref() == Some(name) {
 			break;
 		}
 		press(&mut cx, window, "tab");
 	}
-	assert_eq!(focused(&mut cx, window).as_deref(), Some("ctl:nav:home"), "Tab did not reach Home");
+	assert_eq!(focused(&mut cx, window).as_deref(), Some(name), "Tab did not reach the space's tab");
 	settle(&mut cx, window);
 	assert!(ring_pixels(&mut cx, window, &key, "ring-after-tab") > 0, "no ring after Tab");
 }

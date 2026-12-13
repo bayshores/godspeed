@@ -65,6 +65,15 @@ pub const REVIEW_NOT_OPEN: &str = "That question from earlier is not open";
 
 /// What a message to the old Talk chat answers.
 const TALK_REPLACED: &str = "Talk was replaced by chats.";
+/// Said for a chat from before every chat had a space, which reads only until it is moved into one.
+pub(crate) const IN_NO_SPACE: &str = "Move this chat into a space to go on with it.";
+
+/// Why `chat` takes no turn and no write from the learner, or None when it does: a chat in no
+/// space reads only until it is moved into one. A turn, Keep going, Discard problem, ending a plan
+/// and showing a held demo each ask this; a turn's own writes come after its ask.
+pub(crate) fn read_only(chat: &Json) -> Option<&'static str> {
+	chat["spaceId"].as_str().is_none_or(str::is_empty).then_some(IN_NO_SPACE)
+}
 /// Refusal returned immediately when a job-woken turn asks the learner for permission.
 const JOB_ASK_REFUSAL: &str = "The learner did not start this turn; say in your reply what you want to run.";
 
@@ -110,8 +119,11 @@ async fn run(app: &Arc<App>, chat_id: &str, input: TurnInput, from: Option<SentF
 	if chat_id == TALK_CHAT_ID {
 		return TurnStartOutcome::Refused(TALK_REPLACED.to_owned());
 	}
-	if app.stores.chats.get_chat(chat_id).is_none() {
+	let Some(chat) = app.stores.chats.get_chat(chat_id) else {
 		return TurnStartOutcome::Refused(UNKNOWN_CHAT.to_owned());
+	};
+	if let Some(why) = read_only(&chat) {
+		return TurnStartOutcome::ForLearner(why.to_owned());
 	}
 
 	// The learner's files first: nothing may run between the record read below and the
@@ -541,7 +553,8 @@ mod tests {
 	use crate::turns::approvals::answer_approval;
 
 	fn lesson(app: &App) -> String {
-		app.stores.chats.create_chat("Sets", None, None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned()
+		let space_id = app.stores.spaces.create_space(&gs_json::json!({ "name": "Math" })).unwrap()["id"].str_or_empty().to_owned();
+		app.stores.chats.create_chat("Sets", None, Some(&space_id), None, &[]).unwrap()["id"].as_str().unwrap().to_owned()
 	}
 
 	fn text(text: &str) -> TurnInput {
@@ -568,6 +581,47 @@ mod tests {
 		assert_eq!(bad_file, TurnStartOutcome::ForLearner("b.pdf is not a PDF.".to_owned()));
 		let unknown = handle_chat_input(&app, "no-such-chat", text("Hi"), Some(SentFrom::Window)).await;
 		assert_eq!(unknown, TurnStartOutcome::Refused(UNKNOWN_CHAT.to_owned()));
+	}
+
+	/// A chat in no space is read-only: no turn starts in it, its words are not saved, and the
+	/// learner is told how to go on with it.
+	#[tokio::test(flavor = "multi_thread")]
+	async fn a_chat_in_no_space_takes_no_turn_and_says_how_to_go_on() {
+		let root = scratch_dir("chat-no-space");
+		let app = test_app(&root);
+		let chat_id = app.stores.chats.create_chat("Logarithms", None, None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+		let sent = handle_chat_input(&app, &chat_id, text("What is a log?"), Some(SentFrom::Window)).await;
+		assert_eq!(sent, TurnStartOutcome::ForLearner("Move this chat into a space to go on with it.".to_owned()), "a turn began in a chat in no space");
+		assert!(!saved(&app, &chat_id, "What is a log?"), "the words were saved in a read-only chat");
+		assert!(!is_turn_running(&app, &chat_id));
+	}
+
+	/// The other writers of a chat's messages keep the same rule: Keep going, Discard problem and
+	/// End plan leave a chat in no space as it was, and say how to go on with it.
+	#[test]
+	fn a_chat_in_no_space_takes_no_keep_going_discard_or_plan_end() {
+		use gs_core::messages::input_events::DismissInput;
+
+		use crate::turns::chats::end_chat_plan;
+		use crate::turns::lesson_events::{DismissOutcome, KeepGoing, dismiss_problem, keep_going};
+
+		let root = scratch_dir("chat-no-space-writers");
+		let app = test_app(&root);
+		let chat_id = app.stores.chats.create_chat("Logarithms", Some("study"), None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+		let stop = json!({ "kind": "topic", "nodeId": "log", "activeMinutes": 30, "at": "2026-11-18T21:48:00.000Z" });
+		let messages = [
+			json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "c1", "name": "conclude", "arguments": { "outcome": "solved" } }], "timestamp": 1 }),
+			json!({ "role": "toolResult", "toolCallId": "c1", "toolName": "conclude", "details": { "stop": stop }, "isError": false, "timestamp": 1 }),
+			json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "p1", "name": "problem", "arguments": { "number": "1", "question": "Solve log x = 2." } }], "timestamp": 2 }),
+			json!({ "role": "toolResult", "toolCallId": "p1", "toolName": "problem", "details": { "part": "problem" }, "isError": false, "timestamp": 2 }),
+		];
+		app.stores.chats.save_tree(&chat_id, &json!({ "nodes": [{ "id": "log", "title": "Logarithms" }], "edges": [] })).unwrap();
+		app.stores.chats.save_messages(&chat_id, &messages).unwrap();
+		let before = app.stores.chats.get_chat(&chat_id).unwrap()["messages"].clone();
+		let outcomes = (keep_going(&app, &chat_id, "c1"), dismiss_problem(&app, &chat_id, DismissInput { problem_call_id: "p1".to_owned() }), end_chat_plan(&app, &chat_id));
+		let refused = (Ok(KeepGoing::InNoSpace(IN_NO_SPACE)), Ok(DismissOutcome::Refused(IN_NO_SPACE.to_owned())), Err(IN_NO_SPACE.to_owned()));
+		assert_eq!(outcomes, refused, "a writer took a chat in no space");
+		assert_eq!(app.stores.chats.get_chat(&chat_id).unwrap()["messages"], before, "a writer changed a chat in no space");
 	}
 
 	#[tokio::test(flavor = "multi_thread")]

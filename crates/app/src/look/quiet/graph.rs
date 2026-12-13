@@ -291,7 +291,7 @@ fn empty_graph(model: &GraphModel, pad_x: gpui_kit::Pixels, window: &Window, cx:
 	let (message, keys) = if let Some(space_id) = &model.scope {
 		let (chat_frame, chat_space) = (model.frame.clone(), space_id.clone());
 		let new_chat = keys::plain(PAGE, "empty-new-chat", "New chat", cx).on_click(move |_, window, cx| {
-			chat_frame.update(cx, |f, cx| f.go_new_chat(Some(chat_space.clone()), true, window, cx));
+			chat_frame.update(cx, |f, cx| f.go_new_chat(chat_space.clone(), true, window, cx));
 		});
 		let target = Place::Space { id: space_id.clone(), page: SpacePage::Progress };
 		let add_files = keys::plain(PAGE, "empty-add-files", "Add files", cx).on_click(go_to(&model.frame, target, window));

@@ -16,7 +16,7 @@ use crate::bridge;
 use crate::derive::lesson_dock::{LessonDocument, PieceBox, ProblemPlace, document_choices, parse_source_citation, problem_place, scroll_target, shown_document};
 use crate::frame::keep_later;
 use crate::kit::dialog::Open;
-use crate::view_state::{OpenRightFile, dock_key, workspace_key};
+use crate::view_state::{OpenRightFile, dock_key};
 use gs_json::{Json, Obj};
 use crate::records::lesson_panels::{LessonStatsData, fetch_doc_page_png, read_documents_from};
 
@@ -318,10 +318,9 @@ impl LessonPage {
 	/// right column's `File` tab instead.
 	pub(crate) fn toggle_document(&mut self, cx: &mut Context<Self>) {
 		if self.in_wide_workspace.get()
-			&& self.space.is_some()
+			&& let Some(key) = self.space.clone()
 			&& let Some(doc) = self.panels.shown_doc().cloned()
 		{
-			let key = SharedString::from(workspace_key(self.space.as_deref()).to_owned());
 			let page = self.panels.doc_page.max(1);
 			cx.emit(CitationOpened {
 				workspace_key: key,
@@ -408,16 +407,15 @@ impl LessonPage {
 
 	/// Routes a clicked file/slide citation chip: on wide workspace Space chats emits
 	/// `CitationOpened` to open the right-column `File` tab at page `N`; on narrow windows or
-	/// unspaced Home chats opens the chat's Document dock at page `N`, falling back to the owning
+	/// unsorted chats opens the chat's Document dock at page `N`, falling back to the owning
 	/// space page if unresolved.
 	pub(crate) fn open_source(&mut self, source: &str, cx: &mut Context<Self>) {
 		if self.in_wide_workspace.get()
-			&& self.space.is_some()
+			&& let Some(key) = self.space.clone()
 			&& let Some((file_id, page_num)) = self.resolve_citation_file(source, cx)
 		{
 			self.panels.picked_doc_id = Some(file_id.clone());
 			self.panels.doc_page = page_num;
-			let key = SharedString::from(workspace_key(self.space.as_deref()).to_owned());
 			cx.emit(CitationOpened {
 				workspace_key: key,
 				file: OpenRightFile { file_id, page: page_num, opened_from_chat: true },

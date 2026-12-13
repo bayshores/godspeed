@@ -130,9 +130,9 @@ fn seed_temp_space(app: &Arc<gs_services::App>) -> Result<SeededSelfTest, String
 
 async fn cleanup_temp_space(window: AnyWindowHandle, frame: &Entity<Frame>, services: &Arc<gs_services::App>, seeded: SeededSelfTest, cx: &mut AsyncApp) {
 	cx.update(|cx| {
-		frame.update(cx, |frame, cx| frame.open_at(Place::Home, cx));
+		frame.update(cx, |frame, cx| frame.open_at(Place::NewSpace, cx));
 		if let Err(why) = draw_now(window, cx) {
-			eprintln!("[self-test] return Home draw failed: {why}");
+			eprintln!("[self-test] the draw on leaving the space failed: {why}");
 		}
 	});
 	if let Err(err) = gs_services::spaces::delete_space(services, &seeded.space_id).await {
@@ -169,7 +169,7 @@ pub(super) async fn check(window: AnyWindowHandle, frame: &Entity<Frame>, servic
 	let mock_result = check_deadline_write_mock(window, frame, &seeded, cx).await;
 	report(run, DEADLINE_MOCK, mock_result);
 	let graph_result = check_graph_pick_topic(window, frame, &seeded, cx).await;
-	// Clean up before reporting the final check, because `report` exits the process once `waiting` empties.
+	// Clean up before reporting, so the run's last check finds the folder as the run found it.
 	cleanup_temp_space(window, frame, services, seeded, cx).await;
 	report(run, GRAPH_PICK, graph_result);
 }

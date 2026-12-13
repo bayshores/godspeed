@@ -211,14 +211,10 @@ mod tests {
 	use crate::records::feed::tests::{RUNTIME, scratch_app};
 
 	#[test]
-	fn typed_start_works_with_and_without_a_space_and_deadlines_create_then_continue() {
+	fn a_typed_start_needs_a_space_and_deadlines_create_then_continue() {
 		let (_scratch, app) = scratch_app();
-		let no_space = RUNTIME
-			.block_on(run_start(app.clone(), LessonStartRequest::Typed { space_id: None, title: "Bayes' rule".to_owned(), picks: Vec::new() }))
-			.unwrap();
-		assert_eq!(no_space.space_id, None);
-		assert!(!no_space.chat_id.is_empty());
-		assert_eq!(no_space.first_line, Some(FirstLine::Typed("Bayes' rule".to_owned())));
+		let no_space = RUNTIME.block_on(run_start(app.clone(), LessonStartRequest::Typed { space_id: None, title: "Bayes' rule".to_owned(), picks: Vec::new() }));
+		assert!(no_space.is_err(), "a lesson started with no space");
 
 		let space_id: SharedString = app.stores.spaces.create_space(&json!({ "name": "Probability" })).unwrap()["id"].str_or_empty().to_owned().into();
 		let in_space = RUNTIME

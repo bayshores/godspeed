@@ -6,7 +6,7 @@ use gs_base::time::parse_date;
 use gs_core::spaces::today_note::local_day;
 use gs_core::study::Tally;
 
-use super::home::long_month_day;
+use super::dates::long_month_day;
 use super::time_left::calendar_days;
 use crate::records::deadlines::Deadline;
 

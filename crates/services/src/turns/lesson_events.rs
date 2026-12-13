@@ -11,6 +11,7 @@ use gs_core::study::topic_end::{has_opener, has_stop};
 use gs_json::json;
 
 use super::active_turns::{is_turn_running, park_dismissal};
+use super::chat_handler::read_only;
 use crate::App;
 
 /// How Keep going landed.
@@ -22,6 +23,8 @@ pub enum KeepGoing {
 	UnknownLesson,
 	/// No turn runs and the record holds no stop on that call.
 	NoStop,
+	/// The chat is in no space, so it reads only; the text says how to go on with it.
+	InNoSpace(&'static str),
 }
 
 /// Keep going at the stop the call `stop_of` carries. During a turn the stop may exist only in the
@@ -31,6 +34,9 @@ pub fn keep_going(app: &App, chat_id: &str, stop_of: &str) -> Result<KeepGoing, 
 	let kept = {
 		let _guard = app.locks.lock(LockKey::Chat(chat_id));
 		let Some(record) = app.stores.chats.get_chat(chat_id) else { return Ok(KeepGoing::UnknownLesson) };
+		if let Some(why) = read_only(&record) {
+			return Ok(KeepGoing::InNoSpace(why));
+		}
 		let mut messages = record["messages"].as_arr().cloned().unwrap_or_default();
 		let running = is_turn_running(app, chat_id);
 		if !running && !has_stop(&messages, stop_of) {
@@ -61,6 +67,9 @@ pub fn dismiss_problem(app: &App, chat_id: &str, input: DismissInput) -> Result<
 	{
 		let _guard = app.locks.lock(LockKey::Chat(chat_id));
 		let Some(chat) = app.stores.chats.get_chat(chat_id) else { return Ok(DismissOutcome::UnknownLesson) };
+		if let Some(why) = read_only(&chat) {
+			return Ok(DismissOutcome::Refused(why.to_owned()));
+		}
 		let input = match park_dismissal(app, chat_id, input) {
 			Ok(()) => return Ok(DismissOutcome::Parked),
 			Err(input) => input,
@@ -101,8 +110,10 @@ mod tests {
 		messages
 	}
 
+	/// A lesson in a space of its own, since a chat in no space takes no write.
 	fn lesson(app: &App, messages: &[Json]) -> String {
-		let id = app.stores.chats.create_chat("Midterm", Some("study"), None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+		let space = app.stores.spaces.create_space(&json!({ "name": "Midterm" })).unwrap();
+		let id = app.stores.chats.create_chat("Midterm", Some("study"), space["id"].as_str(), None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
 		app.stores.chats.save_messages(&id, messages).unwrap();
 		id
 	}

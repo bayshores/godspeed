@@ -265,8 +265,8 @@ mod tests {
 		assert_eq!(resolve_bounds(Some(SavedWindow { mode: WindowMode::Windowed, x: 100., y: 100., width: 1000., height: 700. }), &[]), None);
 	}
 
-	/// Unless the app owns the title bar drag, the Mac moves the window from the strip under the Home
-	/// and Ask tabs, so a click there that slides a pixel moves it.
+	/// Unless the app owns the title bar drag, the Mac moves the window from the strip under the
+	/// tabs, so a click there that slides a pixel moves it.
 	#[test]
 	fn the_app_owns_the_title_bar_drag() {
 		let options = main_window_options(WindowBounds::Windowed(display(0., 0., 1280., 820.)), false);

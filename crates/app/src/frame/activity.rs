@@ -209,6 +209,16 @@ impl Frame {
 		}
 	}
 
+	/// The ask `line` was refused for a reason Try again cannot mend, said in a notice: what was
+	/// asked leaves the sheet.
+	pub(super) fn asked_refused(&mut self, line: &SharedString, cx: &mut Context<Self>) {
+		if self.watched.iter().any(|(_, row)| matches!(row, ActivityRow::Asked { line: asked, .. } if asked == line)) {
+			self.watched.clear();
+			self._watching = Task::ready(());
+			cx.notify();
+		}
+	}
+
 	/// The ask `line` made the chat `chat_id`: what was asked gives way to it once the sheet lists it.
 	pub(crate) fn asked_chat_made(&mut self, line: &SharedString, chat_id: SharedString, cx: &mut Context<Self>) {
 		for (_, row) in &mut self.watched {
@@ -254,7 +264,7 @@ impl Frame {
 	}
 
 	/// Records a failed `ask_teacher` send in the teacher's sheet so the learner can press Try again.
-	pub(super) fn note_unsent_ask(&mut self, line: SharedString, space_id: Option<SharedString>, cx: &mut Context<Self>) {
+	pub(super) fn note_unsent_ask(&mut self, line: SharedString, space_id: SharedString, cx: &mut Context<Self>) {
 		if !self.activity_live.unsent_asks.iter().any(|existing| existing.line == line && existing.space_id == space_id) {
 			self.activity_live.unsent_asks.insert(0, UnsentAsk { line, space_id });
 			self.asked_gives_way();
@@ -264,8 +274,8 @@ impl Frame {
 
 	/// Drops the ask `line` in `space_id` that did not go through: the learner waved it off, or sent
 	/// it again.
-	pub(crate) fn forget_unsent_ask(&mut self, line: &str, space_id: Option<&str>, cx: &mut Context<Self>) {
-		self.activity_live.unsent_asks.retain(|ask| !(ask.line.as_ref() == line && ask.space_id.as_deref() == space_id));
+	pub(crate) fn forget_unsent_ask(&mut self, line: &str, space_id: &str, cx: &mut Context<Self>) {
+		self.activity_live.unsent_asks.retain(|ask| !(ask.line.as_ref() == line && ask.space_id.as_ref() == space_id));
 		cx.notify();
 	}
 
@@ -505,16 +515,14 @@ impl Frame {
 		snapshot: ActivitySnapshot,
 		replied: Vec<SharedString>,
 		ready: Vec<ReadyLesson>,
-		unsent: Vec<SharedString>,
+		unsent: Vec<UnsentAsk>,
 		cx: &mut Context<Self>,
 	) {
 		let prev_live = self.activity_live.snapshot.round.live;
 		self.activity_live.snapshot = snapshot;
 		self.activity_live.replied_talks = replied;
 		self.activity_live.ready_lessons = ready;
-		// As a real failed ask does, each keeps the space a new chat would go to.
-		let space_id = self.new_chat_space_id(cx).map(SharedString::from);
-		self.activity_live.unsent_asks = unsent.into_iter().map(|line| UnsentAsk { line, space_id: space_id.clone() }).collect();
+		self.activity_live.unsent_asks = unsent;
 		self.activity_live.elapsed_now = self.now;
 		self.asked_gives_way();
 		self.sync_round_lifecycle(prev_live, cx);

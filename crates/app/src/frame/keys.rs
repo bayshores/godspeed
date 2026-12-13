@@ -19,7 +19,7 @@ use crate::kit::{bar_sheet, shortcuts};
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::os::bug_report;
-use crate::os::menus::{self, AboutApp, CheckForUpdates, CloseWindow, GoHome, GoProgress, MinimizeWindow, OpenGodspeedFolder, ReportBug, ToggleFullScreen, ZoomIn, ZoomOut, ZoomReset, ZoomWindow};
+use crate::os::menus::{self, AboutApp, CheckForUpdates, CloseWindow, GoProgress, MinimizeWindow, OpenGodspeedFolder, ReportBug, ToggleFullScreen, ZoomIn, ZoomOut, ZoomReset, ZoomWindow};
 use crate::pages::{Place, SpacePage};
 
 impl Frame {
@@ -37,7 +37,7 @@ impl Frame {
 			.on_action(cx.listener(|frame, _: &GoToGraph, _, cx| {
 				match frame.place.shown().clone() {
 					Place::Space { id, page: SpacePage::Graph } => frame.go(Place::Space { id, page: SpacePage::Progress }, cx),
-					Place::Graph => frame.go(Place::Home, cx),
+					Place::Graph => frame.go_start(cx),
 					_ => frame.go_space_page(SpacePage::Graph, cx),
 				}
 			}))
@@ -49,8 +49,6 @@ impl Frame {
 					frame.lesson.update(cx, |lesson, cx| lesson.toggle_find(window, cx));
 				} else if matches!(frame.place.shown(), Place::Space { page: SpacePage::Progress, .. }) {
 					frame.open_one_window_find(window, cx);
-				} else if *frame.place.shown() == Place::Home {
-					frame.open_home_find(window, cx);
 				} else if frame.in_graph() {
 					frame.graph.update(cx, |graph, cx| graph.toggle_find(window, cx));
 				}
@@ -81,7 +79,6 @@ impl Frame {
 			.on_action(cx.listener(|_, _: &MinimizeWindow, window, _| window.minimize_window()))
 			.on_action(cx.listener(|_, _: &ZoomWindow, window, _| super::window::zoom(window)))
 			.on_action(cx.listener(|frame, _: &CloseWindow, window, cx| frame.close_window(window, cx)))
-			.on_action(cx.listener(|frame, _: &GoHome, _, cx| frame.go(Place::Home, cx)))
 			.on_action(cx.listener(|frame, _: &GoProgress, _, cx| frame.go_space_page(SpacePage::Progress, cx)))
 			.on_action(cx.listener(|frame, _: &Back, _, cx| frame.back(cx)))
 			.on_action(cx.listener(|frame, _: &Forward, _, cx| frame.forward(cx)))
@@ -148,29 +145,23 @@ impl Frame {
 		(!self.gone(&Place::Space { id: space.clone(), page: SpacePage::Progress }, cx)).then(|| space.clone())
 	}
 
-	/// Opens `page` in the active space when one is open; otherwise opens the unspaced Graph for
-	/// `Graph`, or Home for `Progress`.
+	/// Opens `page` in the active space when one is open; otherwise opens the Graph of all spaces
+	/// for `Graph`, or the start place for `Progress`.
 	pub(crate) fn go_space_page(&mut self, page: SpacePage, cx: &mut Context<Self>) {
-		let place = match self.active_space(cx) {
-			Some(id) => Place::Space { id, page },
-			None => match page {
-				SpacePage::Graph => Place::Graph,
-				SpacePage::Progress => Place::Home,
-			},
-		};
-		self.go(place, cx);
+		match (self.active_space(cx), page) {
+			(Some(id), page) => self.go(Place::Space { id, page }, cx),
+			(None, SpacePage::Graph) => self.go(Place::Graph, cx),
+			(None, SpacePage::Progress) => self.go_start(cx),
+		}
 	}
 
-	/// Opens the target overview (`Home` or `Space`) for a new chat, closing the Chats and files
-	/// sheet, and the space's open file where it would cover the page, as Esc does, whatever page it
-	/// starts from, and focusing the composer without letting `arrive()` steal focus back. When
-	/// `clear_if_already_there` is true and the learner is already on that overview, clears any
+	/// Opens `space`'s page for a new chat, closing the Chats and files sheet, and the space's open
+	/// file where it would cover the page, as Esc does, whatever page it starts from, and focusing
+	/// the composer without letting `arrive()` steal focus back. When `clear_if_already_there` is
+	/// true and the learner is already on that page, clears any
 	/// draft text before focusing.
-	pub(crate) fn go_new_chat(&mut self, space: Option<SharedString>, clear_if_already_there: bool, window: &mut Window, cx: &mut Context<Self>) {
-		let target = match space {
-			Some(id) => Place::Space { id, page: SpacePage::Progress },
-			None => Place::Home,
-		};
+	pub(crate) fn go_new_chat(&mut self, space: SharedString, clear_if_already_there: bool, window: &mut Window, cx: &mut Context<Self>) {
+		let target = Place::Space { id: space, page: SpacePage::Progress };
 		let already_there = *self.place.shown() == target;
 		if !already_there {
 			self.skip_arrive_focus = true;
@@ -196,11 +187,13 @@ impl Frame {
 		});
 	}
 
-	/// Focuses the composer in the active space (or Home when no space is active), closing the
-	/// Chats and files sheet first.
+	/// Focuses the composer in the active space, else in the start place's space, closing the
+	/// Chats and files sheet first. With no space open it goes to the "+" page.
 	pub(crate) fn go_study(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		let space = self.active_space(cx);
-		self.go_new_chat(space, false, window, cx);
+		match self.active_space(cx).or_else(|| self.start_place(cx).space().cloned()) {
+			Some(space) => self.go_new_chat(space, false, window, cx),
+			None => self.go(Place::NewSpace, cx),
+		}
 	}
 
 	pub(super) fn in_lesson(&self) -> bool {

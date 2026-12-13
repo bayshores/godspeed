@@ -25,13 +25,15 @@ use crate::App;
 use crate::turns::TurnStartOutcome;
 use crate::app::test_support::{scratch_dir, test_app};
 use crate::turns::active_turns::{StartingTurn, begin_turn, finish_turn_logged, is_turn_running};
+use crate::turns::chat_handler::IN_NO_SPACE;
 use crate::turns::learner_sent::SentFrom;
 
 const CHAT: &str = "chat_jobtest1_00000001";
 
 fn write_chat(app: &App, id: &str, messages: Vec<Json>) {
 	std::fs::create_dir_all(&app.paths.chats).unwrap();
-	let record = json!({ "id": id, "title": "Test", "createdAt": "2030-01-01T00:00:00.000Z", "updatedAt": "2030-01-01T00:00:00.000Z", "messages": messages, "kind": "study", "version": 1 });
+	// In a space, since a chat in no space takes nothing.
+	let record = json!({ "id": id, "title": "Test", "createdAt": "2030-01-01T00:00:00.000Z", "updatedAt": "2030-01-01T00:00:00.000Z", "messages": messages, "kind": "study", "spaceId": "spc_jobs", "version": 1 });
 	fsx::write_text_atomic(&app.paths.chats.join(format!("{id}.json")), &stringify_pretty(&record, "\t")).unwrap();
 }
 
@@ -490,6 +492,67 @@ async fn a_demo_shows_at_once_and_a_research_brief_wakes_while_question_is_side_
 	assert_eq!(dangling_question_of(app.stores.chats.get_chat(CHAT).unwrap()["messages"].items()).unwrap().tool_call_id, "q1");
 }
 
+/// A chat in no space takes nothing: a finished demo waits and the pump parks instead of polling,
+/// then moving the chat into a space shows the waiting demo.
+#[tokio::test]
+async fn a_demo_waits_while_its_chat_is_in_no_space() {
+	let root = scratch_dir("jobs-no-space");
+	let app = test_app(&root);
+	write_chat(&app, CHAT, side_question_record());
+	app.stores.chats.set_chat_space(CHAT, None).unwrap();
+	write_job(&app, "job_d", json!({ "kind": "demo", "status": "done", "activity": "finished", "result": { "title": "Slider", "html": "<p>x</p>", "notes": "n" }, "delivery": { "kind": "result", "status": "pending" } }));
+	saving_runner(&app, TurnStartOutcome::ForLearner(IN_NO_SPACE.to_owned()));
+	deliver_job_result(&app, steer_for(&app, "job_d"));
+	clock::sleep(GRACE_MS + POLL_MS + 250).await;
+	assert_eq!(ids_on_disk(&app), ["msg_q", "msg_s", "msg_r", "msg_a"], "a demo was written into a chat in no space");
+	assert_ne!(delivery_status(&app, "job_d"), "delivered");
+	assert!(!app.jobs.wake.lock().pumping.contains(CHAT), "the pump kept polling a read-only chat");
+
+	let space = app.stores.spaces.create_space(&json!({ "name": "Probability" })).unwrap();
+	crate::spaces::move_chat_to_space(&app, CHAT, space["id"].as_str().unwrap()).await.unwrap();
+	clock::sleep(POLL_MS).await;
+	let after = ids_on_disk(&app);
+	assert_eq!(after.last().map(String::as_str), Some("steer_job_d"), "moving into a space did not show the waiting demo: {after:?}");
+	assert_eq!(delivery_status(&app, "job_d"), "delivered");
+	assert!(queued(&app, None).is_empty() && !app.jobs.wake.lock().pumping.contains(CHAT));
+}
+
+/// Moving a read-only chat into a space while its pump is still in `pumping` on its way to parking
+/// records a repump so the exiting pump restarts and delivers the waiting demo instead of stranding
+/// it.
+#[tokio::test]
+async fn resume_while_parking_pump_is_still_in_pumping_restarts_and_delivers() {
+	let root = scratch_dir("jobs-repump-race");
+	let app = test_app(&root);
+	write_chat(&app, CHAT, side_question_record());
+	app.stores.chats.set_chat_space(CHAT, None).unwrap();
+	write_job(&app, "job_d", json!({ "kind": "demo", "status": "done", "activity": "finished", "result": { "title": "Slider", "html": "<p>x</p>", "notes": "n" }, "delivery": { "kind": "result", "status": "pending" } }));
+	saving_runner(&app, TurnStartOutcome::Accepted);
+
+	// Hold `CHAT` in `pumping` to simulate `run_pump` having seen `read_only` and being about to
+	// exit with `parked = true`, while `deliver_job_result` queued the demo.
+	app.jobs.wake.lock().pumping.insert(CHAT.to_owned());
+	super::wake::queue_steer(&app, CHAT, steer_for(&app, "job_d"));
+	// Without a repump request, parking leaves it parked.
+	assert!(!super::pump::finish_pump(&app, CHAT, true));
+
+	// Re-enter the window: `move_chat_to_space` -> `resume_moved_chat` -> `pump` arrives while the
+	// old pump still holds `CHAT` in `pumping`.
+	app.jobs.wake.lock().pumping.insert(CHAT.to_owned());
+	let space = app.stores.spaces.create_space(&json!({ "name": "Probability" })).unwrap();
+	crate::spaces::move_chat_to_space(&app, CHAT, space["id"].as_str().unwrap()).await.unwrap();
+	assert!(app.jobs.wake.lock().repump.contains(CHAT), "resume_moved_chat did not record a repump while pumping was held");
+
+	assert!(super::pump::finish_pump(&app, CHAT, true), "parking pump did not restart for a pending repump");
+	super::pump::pump(&app, CHAT.to_owned());
+	clock::sleep(POLL_MS).await;
+	let after = ids_on_disk(&app);
+	assert_eq!(after.last().map(String::as_str), Some("steer_job_d"), "repump after move did not show the waiting demo: {after:?}");
+	assert_eq!(delivery_status(&app, "job_d"), "delivered");
+	let wake = app.jobs.wake.lock();
+	assert!(wake.queue(CHAT).is_empty() && !wake.pumping.contains(CHAT) && !wake.repump.contains(CHAT));
+}
+
 #[tokio::test]
 async fn a_finished_pdf_brief_delivers_as_a_side_turn_and_keeps_the_open_quiz() {
 	use gs_core::messages::input_events::{ChatInput, TurnInput};
@@ -519,6 +582,9 @@ async fn a_finished_pdf_brief_delivers_as_a_side_turn_and_keeps_the_open_quiz() 
 		json!({ "id": "msg_a", "role": "toolResult", "toolCallId": "call_pdf", "toolName": "pdf", "isError": false }),
 		json!({ "id": "msg_t", "role": "assistant", "content": [{ "type": "text", "text": "Reading the guide." }] }),
 	]);
+	// A turn runs only in a chat in a space.
+	let space = app.stores.spaces.create_space(&json!({ "name": "CSE 29" })).unwrap();
+	app.stores.chats.set_chat_space(CHAT, space["id"].as_str()).unwrap();
 	write_job(&app, "job_pdf", json!({
 		"kind": "pdf",
 		"input": { "path": "/Users/a/CSE29 Guide.pdf", "question": "PS5?" },

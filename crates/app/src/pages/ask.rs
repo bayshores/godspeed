@@ -1,4 +1,4 @@
-//! Overview composer state shared by Home and Space landing: `WritingBox` with draft persistence,
+//! A space page's composer state: `WritingBox` with draft persistence,
 //! model/effort selection, inline file context, inline Quick check, and agent setup
 //! health.
 
@@ -10,7 +10,7 @@ use gs_core::spaces::agent_folder::FolderAgent;
 #[cfg(all(test, target_os = "macos"))]
 use gs_services::app::agent_models::Model;
 
-pub(crate) use super::ask_model::{AskModel, new_chat_space};
+pub(crate) use super::ask_model::{AskModel, SetupCard, new_chat_space};
 use super::ask_quick_check::AskQuickCheck;
 use crate::bridge;
 use crate::derive::settings_agent::{AgentHealthSummary, agent_health_summary};
@@ -99,7 +99,7 @@ impl AskPage {
 		}
 	}
 
-	/// Opens the overview composer on Home or Space landing, restoring any saved draft on entry.
+	/// Opens a space page's composer, restoring any saved draft on entry.
 	pub(crate) fn open_place(&mut self, saved_draft: Option<LessonDraft>, resolved_space: Option<SharedString>, cx: &mut Context<Self>) {
 		let was_active = self.active;
 		self.active = true;
@@ -280,6 +280,11 @@ impl AskPage {
 
 	pub(crate) fn focus_writing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		self.writing.update(cx, |box_, cx| box_.focus(window, cx));
+	}
+
+	/// The failed send's line the box shows, if any.
+	pub(crate) fn failed_line(&self) -> Option<SharedString> {
+		self.send_error.clone()
 	}
 
 	/// Shows `why` as a failed send's line, for a check of what clears it.

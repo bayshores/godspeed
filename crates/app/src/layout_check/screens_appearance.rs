@@ -497,7 +497,7 @@ fn text_size_takes_the_app_when_the_knob_is_let_go() {
 }
 
 /// The window on real services over a scratch data folder, kept until the `Scratch` goes.
-fn with_services() -> (crate::records::feed::tests::Scratch, Arc<gs_services::App>, HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
+pub(super) fn with_services() -> (crate::records::feed::tests::Scratch, Arc<gs_services::App>, HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
 	use gpui_kit::AppContext as _;
 
 	let (scratch, app) = crate::records::feed::tests::scratch_app();
@@ -508,7 +508,7 @@ fn with_services() -> (crate::records::feed::tests::Scratch, Arc<gs_services::Ap
 }
 
 /// Settles the window until `done` holds on the services.
-fn settle_until(cx: &mut HeadlessAppContext, window: AnyWindowHandle, done: impl Fn(&mut HeadlessAppContext) -> bool) {
+pub(super) fn settle_until(cx: &mut HeadlessAppContext, window: AnyWindowHandle, done: impl Fn(&mut HeadlessAppContext) -> bool) {
 	// The work waited for runs on another thread, so this ends when it does. The count only stops a
 	// hang, and is long enough for a Mac busy with other builds.
 	for _ in 0..3000 {

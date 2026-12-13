@@ -1,5 +1,5 @@
 //! Headless scroll performance measurement across heavy pages (a space's Chats and files sheet
-//! with 33 chats, then with 251 files, Home, Settings, and the Graph's All facts with 538 facts).
+//! with 33 chats, then with 251 files, Unsorted chats, Settings, and the Graph's All facts with 538 facts).
 //! Prints per-frame `window.draw` latency
 //! (avg and p95 in ms), quad counts (`window.painted_quads().len()`), and how many scroll steps
 //! left the window dirty for an extra redundant redraw.
@@ -223,10 +223,10 @@ fn heavy_progress_snapshot(now_ms: i64) -> crate::records::feed::Snapshot {
 		}
 	}
 	if let Read::Ready(lessons) = &mut data.lessons {
-		// The first twelve are the space's chats; the rest have no space, and fill Home's list.
+		// The first twelve are the space's chats; the rest have no space, and fill Unsorted chats.
 		for extra in 0..52 {
 			lessons.push(LessonSummary {
-				id: format!("chat_home_bench_{extra}").into(),
+				id: format!("chat_bench_{extra}").into(),
 				title: format!("Study chat {}", extra + 1).into(),
 				space_id: (extra < 12).then(|| FULL.into()),
 				updated_at: gs_base::time::iso(now_ms - (10 + extra as i64) * 86_400_000).into(),
@@ -294,14 +294,13 @@ fn scroll_perf_baseline() {
 		results.push((stats, PerfBudget { max_quads: 500, max_elements: 450, max_avg_ms: 35.0 }));
 	}
 
-	// 3. Home (control baseline, expanded Chats left rail).
+	// 3. The Menu's Unsorted chats: Search on the 40 chats in no space.
 	{
-		let (mut cx, window, _frame) = open_in(size(px(WIDE), px(HEIGHT)), move |_| heavy_progress_snapshot(now_ms), Place::Home);
-		if cx.update_window(window, |_, w, _| w.try_find(crate::kit::ctl("home", "all-sessions")).is_some()).unwrap() {
-			super::click_and_settle(&mut cx, window, crate::kit::ctl("home", "all-sessions"));
-		}
-		let stats = measure_scroll(&mut cx, window, "Home (control)", "reg:scroll:ow-home-left", "ctl:home:chat-");
-		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Home asked for frames at rest after scroll");
+		let (mut cx, window, _frame) = open_in(size(px(WIDE), px(HEIGHT)), move |_| heavy_progress_snapshot(now_ms), Place::Space { id: FULL.into(), page: SpacePage::Progress });
+		super::click_and_settle(&mut cx, window, crate::kit::ctl("nav", "app"));
+		super::click_and_settle(&mut cx, window, crate::kit::ctl("menu", "unsorted-chats"));
+		let stats = measure_scroll(&mut cx, window, "Unsorted (40 chats)", "reg:scroll:search", "ctl:search:lesson-");
+		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Unsorted chats asked for frames at rest after scroll");
 		results.push((stats, PerfBudget { max_quads: 500, max_elements: 450, max_avg_ms: 15.0 }));
 	}
 

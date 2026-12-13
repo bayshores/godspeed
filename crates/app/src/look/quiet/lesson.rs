@@ -56,36 +56,11 @@ pub(crate) fn lesson(model: &LessonModel, room: Room, window: &mut Window, cx: &
 	div().relative().size_full().child(lesson).children(over).into_any_element()
 }
 
-/// The elevated middle chat sheet (`reg_fills("lesson:sheet", ...)`), ready to mount directly
-/// inside `three_column_shell`'s middle slot. Renders an unspaced Home chat's `Document` dock when
-/// opened; a space chat opens its documents in the right column instead.
+/// The elevated middle chat sheet (`reg_fills("lesson:sheet", ...)`) of a chat in a space, ready to
+/// mount directly inside `three_column_shell`'s middle slot. The chat opens its documents in the
+/// right column.
 pub(crate) fn lesson_middle_sheet(model: &LessonModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	model.page.read(cx).in_wide_workspace.set(true);
-	if model.space.is_none() && model.page.read(cx).panels.document_open() {
-		let color = cx.look().tokens.text.one;
-		let room_w = f32::from(room.size.width);
-		let dock = doc_panel(DocPanelView { frame: &model.frame, page: &model.page, accent: color, saved_width: model.dock_width, window_w: room_w }, window, cx);
-		if let Some(dock) = dock {
-			let host_id = reg_fills("lesson:dock-host", "holds the chat's docked panel inside the workspace");
-			if room.size.width < px(820.) {
-				return h_flex().id(host_id).size_full().justify_center().child(dock).test_support().into_any_element();
-			}
-			let default_w = DOCUMENT_DEFAULT_W.min(dock_max_width(room_w)).max(DOCK_DEFAULT_W);
-			let used = dock_width(model.dock_width.unwrap_or(default_w), room_w).min((room_w - 480. - 12.).max(260.)) + 12.;
-			let mut inner_size = room.size;
-			inner_size.width = (room.size.width - px(used)).max(px(480.));
-			let body = lesson_sheet_element(model, Room::of(inner_size), false, window, cx);
-			return h_flex()
-				.id(host_id)
-				.size_full()
-				.min_w_0()
-				.gap(px(12.))
-				.child(div().flex_1().min_w_0().h_full().child(body))
-				.child(div().flex_none().h_full().child(dock))
-				.test_support()
-				.into_any_element();
-		}
-	}
 	lesson_sheet_element(model, room, false, window, cx)
 }
 
@@ -263,17 +238,17 @@ fn folder_row(folder: &SharedString, cx: &App) -> AnyElement {
 fn reading_sheet(parts: &Parts<'_>, strip: AnyElement, window: &mut Window, cx: &mut App) -> Div {
 	let seen = parts.seen;
 	let centered = |content: AnyElement| div().w_full().max_w(px(MEASURE)).mx_auto().child(content).into_any_element();
-	// Synchronized with `top_bar.rs` (`show_lesson_crumb = viewport_w < TWO_COL_AT`) so `head:title`
-	// and `head:more` mount in exactly one place at every viewport width.
+	// Synchronized with `top_bar.rs` (`show_lesson_crumb`) so `head:title` and `head:more` mount in
+	// exactly one place at every viewport width: a chat in no space keeps them in the bar.
 	let viewport_w = window.viewport_size().width;
-	let show_sheet_head = viewport_w >= px(TWO_COL_AT);
+	let show_sheet_head = viewport_w >= px(TWO_COL_AT) && parts.space_color.is_some();
 	let head_el = show_sheet_head.then(|| sheet_header(parts.model, seen, window, cx));
 	let folder_el = seen.folder.as_ref().map(|folder| folder_row(folder, cx));
 	// Narrow (< 960 pt) has no right workspace column, so a compact 1-line plan bar sits pinned
 	// above the scrolling chat when a study plan or homework problem list is active.
 	let narrow_plan = parts
 		.show_narrow_plan
-		.then(|| narrow_plan_bar(&parts.model.page, seen.plan_at(), seen.plan_running, seen.view.busy, parts.accent, window, cx))
+		.then(|| narrow_plan_bar(&parts.model.page, seen.plan_at(), seen.plan_running, seen.keys_rest(), parts.accent, window, cx))
 		.flatten()
 		.map(|bar| div().w_full().max_w(px(MEASURE)).mx_auto().flex_none().pb(px(8.)).child(bar));
 

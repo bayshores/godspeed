@@ -1,4 +1,4 @@
-//! Reusable right-column `Deadlines + Made` hug-content cards (shared by Space and Home):
+//! A space's right-column `Deadlines + Made` hug-content cards:
 //! 1. Teacher question card (`glide_open`) when a gap exists.
 //! 2. Compact hug-content `Deadlines` card: featured next-due well + `30 px` `Study` key + later
 //!    deadline rows + `+ Add a deadline` plate.
@@ -15,7 +15,6 @@ use crate::frame::{Frame, go_to};
 use crate::kit::glass;
 use crate::kit::one_window::files_column::KeyCallback;
 use crate::kit::keys::{Key, KeyKind};
-use crate::kit::marks::square;
 use crate::kit::meters::status_color;
 use crate::kit::sheet::{inset, sheet};
 use crate::kit::words::{Role, Words};
@@ -38,8 +37,6 @@ pub(crate) struct RightGapData {
 /// Parameters for rendering the shared right-column `Deadlines + Made` body.
 pub(crate) struct RightColumnSpec<'a> {
 	pub(crate) page: &'static str,
-	/// Active space color on Space (`Some`), or `None` on Home (shows space squares on rows).
-	pub(crate) space_color: Option<usize>,
 	pub(crate) gap: Option<&'a RightGapData>,
 	pub(crate) featured_deadline: Option<&'a FeaturedDeadline>,
 	pub(crate) later_deadlines: &'a [LaterDeadline],
@@ -56,8 +53,6 @@ pub(crate) struct RightColumnSpec<'a> {
 /// Renders the hug-content `Deadlines + Made` cards without an outer scroll container (for plugging
 /// directly into `right_workspace_column`).
 pub(crate) fn right_deadlines_body(spec: RightColumnSpec<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let show_space_square = spec.space_color.is_none();
-
 	let has_deadlines_card = spec.featured_deadline.is_some() || !spec.later_deadlines.is_empty() || spec.add_deadline_btn.is_some();
 	let has_made_card = !spec.made.is_empty();
 	let has_below = has_deadlines_card || has_made_card;
@@ -79,12 +74,12 @@ pub(crate) fn right_deadlines_body(spec: RightColumnSpec<'_>, window: &mut Windo
 	let deadlines_card = has_deadlines_card.then(|| {
 		let featured = spec
 			.featured_deadline
-			.map(|dl| featured_deadline_well(spec.page, dl, show_space_square, spec.horizontal_featured, spec.frame, window, cx));
+			.map(|dl| featured_deadline_well(spec.page, dl, spec.horizontal_featured, spec.frame, window, cx));
 		let later = (!spec.later_deadlines.is_empty()).then(|| {
 			let rows: Vec<AnyElement> = spec
 				.later_deadlines
 				.iter()
-				.map(|dl| later_deadline_row(spec.page, dl, show_space_square, spec.frame, window, cx))
+				.map(|dl| later_deadline_row(spec.page, dl, spec.frame, window, cx))
 				.collect();
 			v_flex().w_full().gap(px(2.)).children(rows)
 		});
@@ -196,7 +191,6 @@ pub(crate) fn teacher_question_card(page: &'static str, data: &RightGapData, fra
 fn featured_deadline_well(
 	page: &'static str,
 	dl: &FeaturedDeadline,
-	show_space_square: bool,
 	horizontal: bool,
 	frame: &Entity<Frame>,
 	window: &mut Window,
@@ -210,7 +204,6 @@ fn featured_deadline_well(
 		.w_full()
 		.items_center()
 		.gap(px(8.))
-		.children(show_space_square.then(|| square(dl.color_index, cx)))
 		.child(div().flex_1().min_w_0().child(Words::new(dl.title.clone(), Role::Ui, tokens.text.one).medium().named(page, "feat-dl-title").wraps()));
 
 	let squares = (!dl.statuses.is_empty()).then(|| {
@@ -266,14 +259,12 @@ fn featured_deadline_well(
 fn later_deadline_row(
 	page: &'static str,
 	dl: &LaterDeadline,
-	show_space_square: bool,
 	frame: &Entity<Frame>,
 	window: &mut Window,
 	cx: &App,
 ) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let spot = tokens.spaces[dl.color_index % tokens.spaces.len()].spot;
-	let date_color = if show_space_square { tokens.text.two } else { spot };
 	let late_chip = dl.late.then(|| {
 		div()
 			.flex_none()
@@ -301,7 +292,6 @@ fn later_deadline_row(
 				.min_w_0()
 				.items_center()
 				.gap(px(8.))
-				.children(show_space_square.then(|| square(dl.color_index, cx)))
 				.child(div().flex_1().min_w_0().child(Words::new(dl.title.clone(), Role::Ui, tokens.text.one).named(page, &format!("dl-{}", dl.id)).wraps())),
 		)
 		.child(
@@ -310,7 +300,7 @@ fn later_deadline_row(
 				.items_center()
 				.gap(px(8.))
 				.children(late_chip)
-				.child(Words::new(dl.date_label.clone(), Role::Count, date_color).named(page, &format!("dl-date-{}", dl.id))),
+				.child(Words::new(dl.date_label.clone(), Role::Count, spot).named(page, &format!("dl-date-{}", dl.id))),
 		)
 		.on_click(go_to(frame, Place::Deadline(dl.id.clone()), window))
 		.into_any_element()
@@ -325,7 +315,7 @@ fn made_section(
 	cx: &App,
 ) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let item_rows: Vec<AnyElement> = items.iter().map(|item| made_row(page, item, Some(open_file), frame, window, cx)).collect();
+	let item_rows: Vec<AnyElement> = items.iter().map(|item| made_row(page, item, open_file, frame, window, cx)).collect();
 	sheet(cx)
 		.id(reg(&format!("{page}:made")))
 		.w_full()
@@ -339,12 +329,11 @@ fn made_section(
 		.into_any_element()
 }
 
-/// One row under `Made`. A file opens with `open_file`, as the Files rows of its space open one;
-/// None on Home, which lists several spaces' files, opens it on its space's page.
+/// One row under `Made`. A file opens with `open_file`, as the Files rows of its space open one.
 pub(crate) fn made_row(
 	page: &'static str,
 	item: &MadeItem,
-	open_file: Option<&KeyCallback>,
+	open_file: &KeyCallback,
 	frame: &Entity<Frame>,
 	window: &mut Window,
 	cx: &App,
@@ -380,18 +369,9 @@ pub(crate) fn made_row(
 		});
 
 	match &item.kind {
-		MadeKind::File { space_id, file_id } => {
-			let fid = file_id.clone();
-			key = match open_file {
-				Some(open) => {
-					let open = open.clone();
-					key.on_click(move |_, window, cx| open(fid.clone(), window, cx))
-				}
-				None => {
-					let (f, sp) = (frame.clone(), space_id.clone());
-					key.on_click(move |_, _, cx| f.update(cx, |frame, cx| frame.open_space_file(sp.clone(), fid.clone(), cx)))
-				}
-			};
+		MadeKind::File { file_id } => {
+			let (fid, open) = (file_id.clone(), open_file.clone());
+			key = key.on_click(move |_, window, cx| open(fid.clone(), window, cx));
 		}
 		MadeKind::Mock { space_id, mock_id } => {
 			key = key.on_click(go_to(frame, Place::Mock { space: space_id.clone(), mock: mock_id.clone() }, window));

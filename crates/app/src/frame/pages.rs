@@ -9,11 +9,10 @@ use gpui_kit::{AnyElement, App, Context, ElementId, Entity, SharedString, Subscr
 use super::Frame;
 use crate::kit::gone;
 use crate::look::compose::{DeadlineHead, Head};
-use crate::look::quiet::{self, DeadlineDetailModel, PluginTabModel, SettingsModel};
+use crate::look::quiet::{self, DeadlineDetailModel, NewSpaceModel, PluginTabModel, SettingsModel};
 use crate::motion::travel::PageRenderer;
-use crate::pages::ask::AskModel;
+use crate::pages::ask::{AskModel, SetupCard};
 use crate::pages::graph::GraphModel;
-use crate::pages::home::HomeModel;
 use crate::pages::lesson::{CitationOpened, LessonModel};
 use crate::pages::progress::ProgressModel;
 use crate::pages::{Place, SpacePage};
@@ -48,7 +47,6 @@ impl Frame {
 	pub(super) fn observe_pages(&self, cx: &mut Context<Self>) -> Vec<Subscription> {
 		use crate::pages::SpacePage as Sp;
 		vec![
-			Self::observe_page(&self.home, |c| c.home += 1, |p| matches!(p, Place::Home | Place::SavedLesson(_)), cx),
 			Self::observe_page(&self.progress, |c| c.progress += 1, |p| matches!(p, Place::Space { page: Sp::Progress, .. } | Place::SavedLesson(_)), cx),
 			cx.observe(&self.lesson, |frame, _, cx| {
 				frame.changes.lesson += 1;
@@ -60,12 +58,7 @@ impl Frame {
 			cx.subscribe(&self.lesson, |frame, _, event: &CitationOpened, cx| {
 				frame.open_right_file(event.workspace_key.clone(), event.file.file_id.clone(), event.file.page, event.file.opened_from_chat, cx);
 			}),
-			Self::observe_page(
-				&self.ask_page,
-				|c| c.ask += 1,
-				|p| matches!(p, Place::Home | Place::Space { page: Sp::Progress, .. }),
-				cx,
-			),
+			Self::observe_page(&self.ask_page, |c| c.ask += 1, |p| matches!(p, Place::Space { page: Sp::Progress, .. } | Place::NewSpace), cx),
 			Self::observe_page(&self.files, |c| c.files += 1, |p| matches!(p, Place::Space { page: Sp::Progress, .. } | Place::SavedLesson(_)), cx),
 			cx.observe(&self.file_tree, |_, _, cx| cx.notify()),
 			Self::observe_page(&self.mock, |_| {}, |p| matches!(p, Place::Mock { .. }), cx),
@@ -92,7 +85,7 @@ impl Frame {
 	pub(super) fn head(&mut self, spaces: &[Space], cx: &App) -> Head {
 		let place = self.place.shown().clone();
 		match &place {
-			Place::Home => Head::Home,
+			Place::NewSpace => Head::NewSpace,
 			Place::Space { id, page } => match spaces.iter().find(|space| &space.id == id) {
 				Some(space) => {
 					let plugins = self.bar.as_ref().map(|b| b.read(cx).space_plugins().to_vec()).unwrap_or_default();
@@ -134,7 +127,7 @@ impl Frame {
 		}
 	}
 
-	pub(super) fn cached_ask_model(&mut self, space: Option<SharedString>, cx: &App) -> Rc<AskModel> {
+	pub(super) fn cached_ask_model(&mut self, space: SharedString, cx: &App) -> Rc<AskModel> {
 		let (feed, changes) = (self.feed.read(cx), self.changes);
 		let fv = changes.feed;
 		let overview = (fv.spaces, fv.deadlines, fv.progress, fv.teacher);
@@ -142,7 +135,7 @@ impl Frame {
 		let start_state = &self.lesson_start;
 		let space_ref = space.clone();
 		self.models.ask.of((overview, fv.models, changes.ask, space, start_state.version), || {
-			AskModel::new(feed, ask, space_ref.as_ref(), start_state, cx)
+			AskModel::new(feed, ask, &space_ref, start_state, cx)
 		})
 	}
 
@@ -151,7 +144,19 @@ impl Frame {
 	fn page_renderer(&mut self, place: &Place, frame: &Entity<Frame>, cx: &App) -> PageRenderer {
 		let (feed, changes) = (self.feed.read(cx), self.changes);
 		match place {
-			Place::Home => self.home_page(frame, cx),
+			Place::NewSpace => {
+				let setup = SetupCard::of(self.ask_page.clone(), cx);
+				let closed = self.space_lists(cx).closed;
+				let (frame_ref, opening, fv) = (frame.clone(), self.opening, changes.feed);
+				let model = self.models.new_space.of((opening, fv.spaces, fv.lessons), || NewSpaceModel {
+					frame: frame_ref,
+					opening,
+					spaces: feed.data().spaces.clone(),
+					closed,
+					unsorted: feed.data().has_unsorted_chats(),
+				});
+				Rc::new(move |room, window, cx| quiet::new_space(&model, &setup, room, window, cx))
+			}
 			Place::SavedLesson(id) => self.lesson_page(id, frame, cx),
 			Place::Mock { .. } => {
 				let (mock, frame_ref) = (self.mock.clone(), frame.clone());
@@ -237,7 +242,6 @@ impl Frame {
 #[derive(Clone, Copy, Default)]
 pub(super) struct Changes {
 	pub(super) feed: FeedVersions,
-	pub(super) home: u64,
 	pub(super) progress: u64,
 	pub(super) lesson: u64,
 	pub(super) ask: u64,
@@ -249,15 +253,13 @@ pub(super) struct Changes {
 
 type OverviewFeed = (u64, u64, u64, u64);
 type SpaceTeacherFeed = (u64, u64);
-type HomeExtraKey = (u64, u64, u64, u64, bool, bool);
 type ProgressExtraKey = (u64, u64, u64, u64, u64, u64);
-type HomeKey = (OverviewFeed, u64, i64, u64, HomeExtraKey);
 type ProgressKey = (OverviewFeed, u64, i64, SharedString, ProgressExtraKey);
 /// What Ideas in a lesson reads beyond the lesson: the deadlines and progress versions, and the
 /// open file.
 type LessonIdeasKey = (u64, u64, Option<SharedString>);
 type LessonKey = (SpaceTeacherFeed, u64, u64, Option<SharedString>, Option<i32>, LessonIdeasKey);
-type AskKey = (OverviewFeed, u64, u64, Option<SharedString>, u64);
+type AskKey = (OverviewFeed, u64, u64, SharedString, u64);
 type DeadlineDetailKey = (SpaceTeacherFeed, u64, i64, SharedString);
 type GraphKey = (SpaceTeacherFeed, u64, Option<SharedString>);
 
@@ -266,10 +268,11 @@ type GraphKey = (SpaceTeacherFeed, u64, Option<SharedString>);
 #[derive(Default)]
 pub(super) struct Models {
 	spaces: CachedSpaces,
-	pub(super) home: Kept<HomeKey, HomeModel>,
 	pub(super) progress: Kept<ProgressKey, ProgressModel>,
 	pub(super) lesson: Kept<LessonKey, LessonModel>,
 	ask: Kept<AskKey, AskModel>,
+	/// Kept by whether the window still opens, and the spaces' and the chats' changes.
+	new_space: Kept<(bool, u64, u64), NewSpaceModel>,
 	deadline_detail: Kept<DeadlineDetailKey, DeadlineDetailModel>,
 	graph: Kept<GraphKey, GraphModel>,
 	settings: Kept<(u64, i32), SettingsModel>,

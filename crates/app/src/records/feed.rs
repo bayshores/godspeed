@@ -18,7 +18,7 @@ use gs_core::spaces::sync_overview::SpaceSyncStatus;
 use super::Read;
 use super::agent_models::{AgentModels, ModelsCache};
 use super::deadlines::Deadlines;
-use super::feed_read::{failed, no_space_progress, progress_read, read_sound_settings, space_progress, spaces_with_found};
+use super::feed_read::{failed, progress_read, read_sound_settings, space_progress, spaces_with_found};
 use super::files_ops::{NotesFolder, notes_folder};
 use super::progress::SpaceProgress;
 use super::spaces::Space;
@@ -59,8 +59,6 @@ pub(crate) struct Snapshot {
 	pub(crate) deadlines: Read<Deadlines>,
 	/// Each open space's progress, by space id.
 	pub(crate) progress: HashMap<SharedString, Read<SpaceProgress>>,
-	/// The lessons with no space, whose answers count on Home too.
-	pub(crate) no_space: Read<SpaceProgress>,
 	/// The teacher's name, as the learner set it.
 	pub(crate) teacher: Read<SharedString>,
 	/// Settings -> General's sound switches (`sounds` and `startupSound`).
@@ -78,7 +76,6 @@ impl Snapshot {
 			spaces: Read::Waiting { since },
 			deadlines: Read::Waiting { since },
 			progress: HashMap::new(),
-			no_space: Read::Waiting { since },
 			teacher: Read::Waiting { since },
 			sounds: SoundSettings::default(),
 			lessons: Read::Waiting { since },
@@ -89,6 +86,11 @@ impl Snapshot {
 	/// The teacher's name; the services' usual one while it is read, so no line names nobody.
 	pub(crate) fn teacher_name(&self) -> SharedString {
 		self.teacher.ready().cloned().unwrap_or_else(|| DEFAULT_TEACHER_NAME.into())
+	}
+
+	/// True while a chat is in no space, one from before every chat had a space.
+	pub(crate) fn has_unsorted_chats(&self) -> bool {
+		self.lessons.ready().is_some_and(|lessons| lessons.iter().any(|lesson| lesson.space_id.is_none()))
 	}
 
 	/// The name of the space's file `file_id`; its id while the space's files are being read.
@@ -140,10 +142,8 @@ pub(crate) struct Feed {
 	reading_lessons: Task<()>,
 	reading_progress_batch: Task<()>,
 	reading_progress: HashMap<SharedString, Task<()>>,
-	reading_no_space: Task<()>,
 	progress_seq: u64,
 	space_seq: HashMap<SharedString, u64>,
-	no_space_seq: u64,
 	pub(super) sync_overview: Vec<SpaceSyncStatus>,
 	pub(super) reading_sync: Task<()>,
 	_changes: Task<()>,
@@ -203,10 +203,8 @@ impl Feed {
 			reading_lessons: idle(),
 			reading_progress_batch: idle(),
 			reading_progress: HashMap::new(),
-			reading_no_space: idle(),
 			progress_seq: 0,
 			space_seq: HashMap::new(),
-			no_space_seq: 0,
 			sync_overview: Vec::new(),
 			reading_sync: idle(),
 			_changes: changes,
@@ -368,7 +366,7 @@ impl Feed {
 			self.read_lessons(cx);
 		}
 		let mut progress_failed = false;
-		for read in self.data.progress.values_mut().chain([&mut self.data.no_space]).filter(|read| matches!(read, Read::Failed(_))) {
+		for read in self.data.progress.values_mut().filter(|read| matches!(read, Read::Failed(_))) {
 			*read = Read::Waiting { since };
 			progress_failed = true;
 		}
@@ -394,13 +392,12 @@ impl Feed {
 			EventKind::RecordChanged => {
 				if let Some(chat_id) = event.payload["chatId"].as_str().filter(|id| !id.is_empty()) {
 					self.read_lessons(cx);
-					if let Some(summary) = self.data.lessons.ready().and_then(|list| list.iter().find(|item| item.id.as_ref() == chat_id)) {
-						match summary.space_id.clone() {
-							Some(space) => self.read_space_progress(space, cx),
-							None => self.read_no_space_progress(cx),
-						}
-					} else {
-						self.read_progress(cx);
+					let listed = self.data.lessons.ready().and_then(|list| list.iter().find(|item| item.id.as_ref() == chat_id));
+					match listed.map(|summary| summary.space_id.clone()) {
+						Some(Some(space)) => self.read_space_progress(space, cx),
+						// No page shows the progress of a chat in no space.
+						Some(None) => {}
+						None => self.read_progress(cx),
 					}
 				} else {
 					self.read_spaces(false, cx);
@@ -578,42 +575,22 @@ impl Feed {
 		self.reading_progress.insert(id, task);
 	}
 
-	/// Reads only the progress of lessons with no space.
-	fn read_no_space_progress(&mut self, cx: &mut Context<Self>) {
-		let Some(app) = self.app.clone() else { return };
-		self.progress_seq += 1;
-		let seq = self.progress_seq;
-		self.no_space_seq = seq;
-		self.reading_no_space = bridge::read(cx, "progress", move || no_space_progress(&app), move |feed, read, cx| {
-			if feed.no_space_seq != seq {
-				return;
-			}
-			feed.data.no_space = progress_read("the lessons with no space", read);
-			bump(&mut feed.versions.progress);
-			cx.notify();
-		});
-	}
-
-	/// Reads each open space's progress and the lessons' with no space concurrently, landing the
-	/// whole batch in one notification so `Frame` repaints once instead of N + 1 times.
+	/// Reads each open space's progress concurrently, landing the whole batch in one notification
+	/// so `Frame` repaints once instead of once a space.
 	fn read_progress(&mut self, cx: &mut Context<Self>) {
 		let (Some(app), Read::Ready(spaces)) = (self.app.clone(), &self.data.spaces) else { return };
 		let open: Vec<SharedString> = spaces.iter().filter(|space| !space.closed).map(|space| space.id.clone()).collect();
 		self.data.progress.retain(|id, _| open.contains(id));
 		self.space_seq.retain(|id, _| open.contains(id));
 		self.reading_progress.clear();
-		self.reading_no_space = Task::ready(());
 		self.progress_seq += 1;
 		let batch_seq = self.progress_seq;
-		self.no_space_seq = batch_seq;
 		let since = cx.background_executor().now();
 		for id in &open {
 			self.space_seq.insert(id.clone(), batch_seq);
 			self.data.progress.entry(id.clone()).or_insert(Read::Waiting { since });
 		}
 		let batch = async move {
-			let no_space_app = app.clone();
-			let no_space_task = tasks::spawn_blocking("progress", move || no_space_progress(&no_space_app));
 			// One read of the notes folder serves every open space: it scans the folder.
 			let notes = if open.is_empty() {
 				NotesFolder::default()
@@ -633,17 +610,12 @@ impl Feed {
 					(id, read)
 				}
 			});
-			let (no_space_res, spaces_res) = futures_util::future::join(no_space_task, join_all(space_tasks)).await;
-			(no_space_res.map_err(|err| format!("[progress] {err}")), spaces_res)
+			join_all(space_tasks).await
 		};
 		self.reading_progress_batch = bridge::run(cx, "progress-batch", batch, move |feed, read, cx| {
 			let mut updated = false;
 			match read {
-				Ok((no_space_res, spaces_res)) => {
-					if feed.no_space_seq == batch_seq {
-						feed.data.no_space = progress_read("the lessons with no space", no_space_res);
-						updated = true;
-					}
+				Ok(spaces_res) => {
 					for (id, space_res) in spaces_res {
 						if feed.space_seq.get(&id).copied() == Some(batch_seq) {
 							feed.data.progress.insert(id.clone(), progress_read(&format!("the progress of space {id}"), space_res));
@@ -651,11 +623,13 @@ impl Feed {
 						}
 					}
 				}
-				Err(err) if feed.no_space_seq == batch_seq => {
-					feed.data.no_space = failed("the lessons with no space", err);
-					updated = true;
+				// The batch itself failed: each space it was reading says so.
+				Err(err) => {
+					for (id, read) in feed.data.progress.iter_mut().filter(|(id, _)| feed.space_seq.get(*id).copied() == Some(batch_seq)) {
+						*read = failed(&format!("the progress of space {id}"), err.clone());
+						updated = true;
+					}
 				}
-				Err(_) => {}
 			}
 			if updated {
 				bump(&mut feed.versions.progress);
@@ -743,6 +717,22 @@ pub(crate) mod tests {
 		cx.condition(&feed, |feed, _| listed(feed) == Some(1)).await;
 		app.stores.spaces.create_space(&json!({ "name": "Spanish" })).unwrap();
 		cx.condition(&feed, |feed, _| listed(feed) == Some(2)).await;
+	}
+
+	/// A change to a chat in no space reads no progress: no page shows the progress of a chat in
+	/// no space, and a released learner may have a year of them.
+	#[gpui_kit::test]
+	async fn a_change_to_a_chat_in_no_space_reads_no_progress(cx: &mut TestAppContext) {
+		let (_scratch, app) = app_with_spaces(&["Calculus"]);
+		let loose = app.stores.chats.create_chat("Logarithms", Some("study"), None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+		cx.executor().allow_parking();
+		let feed = cx.new(|cx| Feed::new(app.clone(), cx));
+		let listed = |feed: &Feed| feed.data().lessons.ready().is_some_and(|list| list.iter().any(|lesson| lesson.id.as_ref() == loose));
+		cx.condition(&feed, |feed, _| listed(feed) && feed.data().progress.len() == 1 && feed.data().progress.values().all(|read| read.ready().is_some())).await;
+		let before = feed.read_with(cx, |feed, _| feed.progress_seq);
+		let change = Event { kind: EventKind::RecordChanged, payload: json!({ "chatId": loose }) };
+		feed.update(cx, |feed, cx| feed.changed(&change, cx));
+		assert_eq!(feed.read_with(cx, |feed, _| feed.progress_seq), before, "a change to a chat in no space read progress");
 	}
 
 	#[gpui_kit::test]

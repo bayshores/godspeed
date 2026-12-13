@@ -1,9 +1,9 @@
 //! `godspeed-app --self-test`: the app as it starts on its data folder, with its window opened
-//! hidden (no Dock icon and no menu bar on the Mac). Home reads the folder's spaces through the
-//! services, a lesson runs on the stand-in teacher and lays out its text, the lesson's first
+//! hidden (no Dock icon and no menu bar on the Mac). The window reads the folder's spaces through
+//! the services, a lesson runs on the stand-in teacher and lays out its text, the lesson's first
 //! plugin and its demo each open in a hidden browser window, then the window draws a frame after
-//! each move between places, and last a key of the app's list pressed in the window leads where it
-//! goes. One line on stderr
+//! each move between places, a key of the app's list pressed in the window leads where it goes, and
+//! last the data folder holds the spaces and chats it held when the run began. One line on stderr
 //! says how each check went, with how long the frames it drew took, which no check holds to a
 //! limit, and the exit code is 0 when all passed, else 1. `measure` is the hidden measure run,
 //! which shares its window and its way of waiting.
@@ -17,13 +17,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::{AnyWindowHandle, App, Entity, Keystroke, SharedString};
+use gpui_kit::{AnyWindowHandle, App, AsyncApp, Entity, Keystroke, SharedString};
+use gs_json::json;
 
 use crate::frame::Frame;
 use crate::kit::lesson::more::{LESSON_MORE_POPUP, LESSON_STATS_POPUP};
 use crate::kit::{keymap, popup, search};
+use crate::pages::Place;
 use crate::pages::lesson::Waits;
-use crate::pages::{Place, SpacePage};
 use crate::records::Read;
 
 /// How long the checks may take, from the window's opening. The browser checks run first and the
@@ -32,12 +33,13 @@ const RUN_LIMIT: Duration = Duration::from_secs(40);
 /// Topic played by `scripts/layout-helper.mjs` with inline math formulas.
 const SELF_TEST_TOPIC: &str = "Two-step equations";
 
-const SPACES: &str = "Home reads the data folder's spaces";
+const SPACES: &str = "the window reads the data folder's spaces";
 const LESSON: &str = "the hidden window lays out the lesson text";
 const MOVES: &str = "the window draws a frame after each move between places";
 const LESSON_UI: &str = "the lesson opens its More menu, stats card, and picks a choice";
-const KEYS: &str = "Open Settings' key, pressed on Home, opens Settings";
+const KEYS: &str = "Open Settings' key, pressed on the start page, opens Settings";
 const POPUPS: &str = "the app menu and Search chats open in the hidden window";
+const LEFT: &str = "the run leaves the data folder's spaces and chats as it found them";
 
 /// The checks without a result yet, and whether one has failed.
 struct Run {
@@ -46,21 +48,33 @@ struct Run {
 	lesson_chat: Option<SharedString>,
 	/// Whether the lesson laid out its text: without it no question comes to answer.
 	lesson_ran: bool,
+	/// The space the lesson plays in, deleted before the run ends.
+	lesson_space: Option<SharedString>,
+	/// The data folder's spaces and chats when the run began.
+	found: Vec<String>,
 }
 
 /// Ends the run once every check answered, or with a failure for each still waiting after RUN_LIMIT.
 pub(crate) fn watch(window: AnyWindowHandle, frame: &Entity<Frame>, services: &Arc<gs_services::App>, cx: &mut App) {
 	let started = Instant::now();
 	let run = Rc::new(RefCell::new(Run {
-		waiting: vec![SPACES, LESSON, browser::PLUGIN, browser::DEMO, MOVES, LESSON_UI, KEYS, POPUPS, journeys::DEADLINE_MOCK, journeys::GRAPH_PICK],
+		waiting: vec![SPACES, LESSON, browser::PLUGIN, browser::DEMO, MOVES, LESSON_UI, KEYS, POPUPS, journeys::DEADLINE_MOCK, journeys::GRAPH_PICK, LEFT],
 		failed: false,
 		lesson_chat: None,
 		lesson_ran: false,
+		lesson_space: None,
+		found: held(services),
 	}));
 	// A lesson plays only on the stand-in teacher: a self-test must not reach the account's agent.
-	let plays_lesson = gs_services::app::agents::plays_on_stand_in(services);
-	if plays_lesson {
-		frame.update(cx, |frame, cx| frame.study_topic(None, SELF_TEST_TOPIC.to_owned(), cx));
+	// Every lesson is in a space, and the self-test's folder starts with none, so it makes one.
+	let lesson = if gs_services::app::agents::plays_on_stand_in(services) {
+		services.stores.spaces.create_space(&json!({ "name": "Self-test lesson" })).map(|space| SharedString::from(space["id"].str_or_empty().to_owned()))
+	} else {
+		Err("no stand-in teacher, so no lesson played".to_owned())
+	};
+	if let Ok(space) = &lesson {
+		run.borrow_mut().lesson_space = Some(space.clone());
+		frame.update(cx, |frame, cx| frame.study_topic(Some(space.clone()), SELF_TEST_TOPIC.to_owned(), cx));
 	}
 	let (feed, lesson_entity, bar) = {
 		let frame = frame.read(cx);
@@ -75,10 +89,9 @@ pub(crate) fn watch(window: AnyWindowHandle, frame: &Entity<Frame>, services: &A
 		}
 	})
 	.detach();
-	if plays_lesson {
-		watch_lesson(window, frame.clone(), lesson_entity, run.clone(), cx);
-	} else {
-		report(&run, LESSON, Err("no stand-in teacher, so no lesson played".to_owned()));
+	match lesson {
+		Ok(_) => watch_lesson(window, frame.clone(), lesson_entity, run.clone(), cx),
+		Err(why) => report(&run, LESSON, Err(why)),
 	}
 	moves(window, frame.clone(), services.clone(), run.clone(), cx);
 	match bar {
@@ -129,20 +142,19 @@ fn watch_lesson(window: AnyWindowHandle, frame: Entity<Frame>, lesson: Entity<cr
 	.detach();
 }
 
-/// Once every other check has answered, so none of them is drawn away from, goes Home, to the
-/// first open space's Progress, to Settings, and back to the lesson, with no change of page in
-/// motion. Then Home again, where its field has the keys, and Open Settings' key.
+/// Once every other check has answered, so none of them is drawn away from, goes to the start page
+/// (the first open space's Progress, or the "+" page with none), to Settings, and back to the
+/// lesson, with no change of page in motion. Then the start page again, where the frame has the
+/// keys, and Open Settings' key.
 fn moves(window: AnyWindowHandle, frame: Entity<Frame>, services: Arc<gs_services::App>, run: Rc<RefCell<Run>>, cx: &mut App) {
 	cx.spawn(async move |cx| {
-		let alone = |run: &Rc<RefCell<Run>>| run.borrow().waiting == [MOVES, LESSON_UI, KEYS, POPUPS, journeys::DEADLINE_MOCK, journeys::GRAPH_PICK];
+		let alone = |run: &Rc<RefCell<Run>>| run.borrow().waiting == [MOVES, LESSON_UI, KEYS, POPUPS, journeys::DEADLINE_MOCK, journeys::GRAPH_PICK, LEFT];
 		if let Err(why) = browser::until(cx, "the other checks", RUN_LIMIT, |_| alone(&run).then_some(())).await {
 			return report(&run, MOVES, Err(why));
 		}
-		let space = cx.update(|cx| frame.read(cx).feed().read(cx).data().spaces.ready().and_then(|spaces| spaces.iter().find(|space| !space.closed).cloned()));
+		let start = cx.update(|cx| frame.read(cx).start_place(cx));
 		let chat = run.borrow().lesson_chat.clone().unwrap_or_else(|| SharedString::from("chat_self_test"));
-		let mut places = vec![("Home".to_owned(), Place::Home)];
-		places.extend(space.map(|space| (format!("{}'s Progress", space.name), Place::Space { id: space.id, page: SpacePage::Progress })));
-		places.extend([("Settings".to_owned(), Place::Settings), ("the lesson".to_owned(), Place::SavedLesson(chat))]);
+		let places = [("the start page".to_owned(), start.clone()), ("Settings".to_owned(), Place::Settings), ("the lesson".to_owned(), Place::SavedLesson(chat))];
 		let mut drawn = Vec::new();
 		for (name, place) in places {
 			let took = cx.update(|cx| {
@@ -168,18 +180,51 @@ fn moves(window: AnyWindowHandle, frame: Entity<Frame>, services: Arc<gs_service
 			Err("the lesson did not lay out its text, so no question came".to_owned())
 		};
 		report(&run, LESSON_UI, lesson_ui);
-		// Home's field takes the keys once the move is over, as it does for a learner.
-		let home = cx.update(|cx| {
-			frame.update(cx, |frame, cx| frame.open_at(Place::Home, cx));
+		// The frame takes the keys once the move is over, as it does for a learner.
+		let moved = cx.update(|cx| {
+			frame.update(cx, |frame, cx| frame.open_at(start, cx));
 			draw_now(window, cx)
 		});
-		let pressed = home.and_then(|_| cx.update(|cx| press_open_settings(window, &frame, cx)));
+		let pressed = moved.and_then(|_| cx.update(|cx| press_open_settings(window, &frame, cx)));
 		report(&run, KEYS, pressed);
 		let popups = cx.update(|cx| open_menu_and_search(window, &frame, cx));
 		report(&run, POPUPS, popups);
 		journeys::check(window, &frame, &services, &run, cx).await;
+		let left = leave_as_found(&services, &run, cx).await;
+		report(&run, LEFT, left);
 	})
 	.detach();
+}
+
+/// The ids of the data folder's spaces and chats, sorted.
+fn held(services: &gs_services::App) -> Vec<String> {
+	let spaces = services.stores.spaces.list_spaces().into_iter().map(|space| format!("space {}", space["id"].str_or_empty()));
+	let chats = services.stores.chats.list_chats().into_iter().map(|chat| format!("chat {}", chat["id"].str_or_empty()));
+	let mut held: Vec<String> = spaces.chain(chats).collect();
+	held.sort();
+	held
+}
+
+/// Deletes the lesson's space, waiting out a turn its last answer may still have running, then
+/// compares the data folder's spaces and chats with those it held when the run began.
+async fn leave_as_found(services: &Arc<gs_services::App>, run: &Rc<RefCell<Run>>, cx: &mut AsyncApp) -> Result<String, String> {
+	let space = run.borrow().lesson_space.clone();
+	if let Some(space) = space {
+		let until = Instant::now() + browser::STEP;
+		while let Err(err) = gs_services::spaces::delete_space(services, &space).await {
+			if Instant::now() >= until {
+				return Err(format!("the lesson's space {space} was not deleted: {}", err.error));
+			}
+			cx.background_executor().timer(Duration::from_millis(100)).await;
+		}
+	}
+	let (found, now) = (run.borrow().found.clone(), held(services));
+	if now == found {
+		return Ok(format!("{} as found", found.len()));
+	}
+	let added: Vec<&String> = now.iter().filter(|id| !found.contains(id)).collect();
+	let lost: Vec<&String> = found.iter().filter(|id| !now.contains(id)).collect();
+	Err(format!("left behind {added:?}, lost {lost:?}"))
 }
 
 /// Exercises lesson controls in the hidden window: opens the More menu, opens the Lesson stats
@@ -220,7 +265,7 @@ fn check_lesson_ui(window: AnyWindowHandle, frame: &Entity<Frame>, cx: &mut App)
 /// Opens the app menu, draws a frame, then presses Search chats' key and draws a frame in the
 /// hidden window.
 fn open_menu_and_search(window: AnyWindowHandle, frame: &Entity<Frame>, cx: &mut App) -> Result<String, String> {
-	frame.update(cx, |frame, cx| frame.open_at(Place::Home, cx));
+	frame.update(cx, |frame, cx| frame.open_at(Place::NewSpace, cx));
 	draw_now(window, cx)?;
 	let opened = window
 		.update(cx, |_, window, cx| popup::open("app-menu", window, cx) && popup::is_shown("app-menu", cx))

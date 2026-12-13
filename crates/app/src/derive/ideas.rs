@@ -70,7 +70,7 @@ impl ChatFact {
 /// open chat comes separately, since it changes every frame and the rest does not.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct IdeaFacts {
-	/// None on Home.
+	/// None off a space, as in an unsorted chat.
 	pub(crate) space: Option<SpaceFact>,
 	/// The space's open deadlines.
 	pub(crate) deadlines: Vec<DeadlineFact>,
@@ -78,7 +78,7 @@ pub(crate) struct IdeaFacts {
 }
 
 impl IdeaFacts {
-	/// The facts of the open space `space_id` (None: Home) from the feed.
+	/// The facts of the open space `space_id` (None: no space) from the feed.
 	pub(crate) fn of_space(data: &Snapshot, space_id: Option<&SharedString>, file: Option<FileFact>) -> IdeaFacts {
 		let space = space_id.and_then(|id| data.spaces.ready()?.iter().find(|space| &space.id == id && !space.closed));
 		let progress = space.and_then(|space| data.progress.get(&space.id)?.ready());
@@ -181,7 +181,7 @@ const FIND_START: &str = "Find in my files ";
 /// Every target of the page, the first one first: in a chat the open problem, else the running
 /// step, else the chat; on a space's page the deadline its large words name (with every one
 /// missed, the first of them), else the open file, else the space. Other past deadlines come after
-/// the space. Home has none.
+/// the space. With no space and no chat there are none.
 pub(crate) fn targets(facts: &IdeaFacts, chat: Option<&ChatFact>, now_ms: i64) -> Vec<Target> {
 	let target = |name: SharedString, aim: Aim| Target { name, aim, square: None };
 	let mut list = Vec::new();
@@ -347,7 +347,7 @@ mod tests {
 	}
 
 	#[test]
-	fn home_with_no_space_and_no_chat_has_no_target() {
+	fn no_space_and_no_chat_have_no_target() {
 		assert!(targets(&IdeaFacts::default(), None, NOW).is_empty());
 		assert!(!has_targets(&IdeaFacts::default(), false));
 	}

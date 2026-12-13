@@ -18,10 +18,6 @@ use super::spaces::Space;
 use crate::bridge;
 use crate::sound::SoundSettings;
 
-pub(super) fn no_space_progress(app: &gs_services::App) -> Result<Option<SpaceProgress>, String> {
-	gs_services::graph::progress::progress_for(app, None, None).map(|payload| payload.map(|payload| SpaceProgress::from_payload(&payload)))
-}
-
 /// Reads Settings -> General's `sounds` and `startupSound` switches, defaulting both to `true`.
 pub(super) fn read_sound_settings(app: &gs_services::App) -> SoundSettings {
 	let settings = match app.stores.settings.effective_settings() {

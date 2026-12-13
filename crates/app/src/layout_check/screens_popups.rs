@@ -27,7 +27,7 @@ use crate::kit::notice::{NOTICE_FOR, NoticeSpec};
 use crate::kit::one_window::TWO_COL_AT;
 use crate::kit::popup;
 use crate::kit::{ctl, reg, reg_fills};
-use crate::pages::Place;
+use crate::pages::{Place, SpacePage};
 use crate::records::Read;
 use crate::records::feed::tests::RUNTIME;
 use crate::records::spaces::Space;
@@ -69,7 +69,7 @@ fn focused_handle(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Optio
 
 #[test]
 fn app_menu_opens_walks_with_arrows_closes_on_esc_and_outside_and_restores_focus() {
-	let (mut cx, window, _frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
+	let (mut cx, window, _frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
 	let before = focused_handle(&mut cx, window);
 	click_and_settle(&mut cx, window, ctl("nav", "app"));
@@ -117,7 +117,7 @@ fn app_menu_opens_walks_with_arrows_closes_on_esc_and_outside_and_restores_focus
 /// is lit when the menu opens; Down lights the first.
 #[test]
 fn menu_rows_are_tauris_size_and_none_is_lit_until_a_key_or_the_pointer_lights_one() {
-	let (mut cx, window, _frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
+	let (mut cx, window, _frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
 	click_and_settle(&mut cx, window, ctl("nav", "app"));
 	let (rows, label) = cx
@@ -183,7 +183,7 @@ fn popup_card_opens_closes_on_esc_and_outside_and_restores_focus() {
 
 #[test]
 fn menu_and_card_move_in_and_out_and_only_fade_under_reduced_motion() {
-	let (mut cx, window, _frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
+	let (mut cx, window, _frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
 	cx.update_window(window, |_, window, cx| window.click(ctl("nav", "app"), cx)).unwrap();
 	let height_of = |cx: &mut HeadlessAppContext| {
@@ -290,7 +290,7 @@ fn esc_closes_a_menu_over_a_dialog_before_the_dialog_and_restores_focus() {
 #[test]
 fn ask_first_cancel_and_single_send_guard_and_real_close_and_delete() {
 	// 1. Single-send guard & Cancel on fixed frame.
-	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
+	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
 	let before = focused_handle(&mut cx, window);
 	assert!(cx.update_window(window, |_, window, cx| crate::kit::popup::open("space-more:spc_span", window, cx)).unwrap());
@@ -348,7 +348,7 @@ fn ask_first_cancel_and_single_send_guard_and_real_close_and_delete() {
 
 #[test]
 fn notice_rises_stacks_undoes_and_leaves_by_itself() {
-	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
+	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
 	let undone = Rc::new(Cell::new(false));
 	let undo_cb: crate::kit::popup::OnAction = Rc::new({
@@ -383,7 +383,7 @@ fn notice_rises_stacks_undoes_and_leaves_by_itself() {
 pub(super) fn all_popups_pass_layout_at_the_four_widths() {
 	for (width, _) in WIDTHS {
 		// 1. App menu at 4 widths.
-		let (mut cx, window, _frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Home);
+		let (mut cx, window, _frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 		settle(&mut cx, window);
 		click_and_settle(&mut cx, window, ctl("nav", "app"));
 		check_overlay(&mut cx, window, "reg:menu:app-menu", &format!("app menu at {width}"));
@@ -398,7 +398,7 @@ pub(super) fn all_popups_pass_layout_at_the_four_widths() {
 				}
 				snap
 			},
-			Place::Home,
+			Place::Space { id: "spc_prob".into(), page: SpacePage::Progress },
 		);
 		settle(&mut cx, window);
 		click_and_settle(&mut cx, window, ctl("nav", "add-space"));
@@ -433,14 +433,14 @@ pub(super) fn all_popups_pass_layout_at_the_four_widths() {
 		check_overlay(&mut cx, window, "reg:card:lesson-stats", &format!("Lesson stats at {width}"));
 
 		// 2. Ask first dialog (Delete space) at 4 widths.
-		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Home);
+		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 		settle(&mut cx, window);
 		cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.ask_delete_space("spc_span".into(), "Spanish".into(), window, cx))).unwrap();
 		settle(&mut cx, window);
 		check_overlay(&mut cx, window, "reg:dialog:ask-space", &format!("Ask first at {width}"));
 
 		// 4. Notice at 4 widths.
-		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Home);
+		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 		settle(&mut cx, window);
 		let undo: crate::kit::popup::OnAction = Rc::new(|_, _| {});
 		cx.update(|cx| frame.update(cx, |frame, cx| frame.notify_notice(NoticeSpec { space_color: Some(2), words: "Closed Spanish.".into(), error: false, undo: Some(undo) }, cx)));
@@ -448,7 +448,7 @@ pub(super) fn all_popups_pass_layout_at_the_four_widths() {
 		check_overlay(&mut cx, window, "reg:notices", &format!("notice at {width}"));
 
 		// 5. Search chats at 4 widths.
-		let (mut cx, window, _frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Home);
+		let (mut cx, window, _frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 		settle(&mut cx, window);
 		press(&mut cx, window, "secondary-shift-f");
 		settle(&mut cx, window);

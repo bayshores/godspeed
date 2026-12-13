@@ -8,6 +8,7 @@ use gs_core::mocks::mock::MockState;
 
 use crate::kit::corner_room;
 use super::sparse;
+use super::top_bar::between_looks;
 use crate::derive::mock::clock_text;
 use crate::frame::{Frame, go_to};
 use crate::kit::{bar_tile, ctl};
@@ -30,7 +31,7 @@ pub(super) fn mock_bar_crumb(
 	frame: &Entity<Frame>,
 	page: &Entity<MockPage>,
 	ink: Hsla,
-	narrow: bool,
+	wide: f32,
 	window: &Window,
 	cx: &App,
 ) -> (AnyElement, f32) {
@@ -46,7 +47,7 @@ pub(super) fn mock_bar_crumb(
 		let link = Key::new(ctl("head", "mock-deadline"), KeyKind::Bar)
 			.flex_shrink(1.)
 			.min_w_0()
-			.max_w(px(if narrow { 110. } else { 180. }))
+			.max_w(px(between_looks(110., 180., wide)))
 			.h(word_h)
 			.px(px(8.))
 			.corner(cx.look().tokens.radius.key)

@@ -66,19 +66,18 @@ impl Frame {
 		view.kept(&files_seen_key(space_id)).and_then(Json::as_str).map(str::to_owned)
 	}
 
-	/// How many files are new in `space`, as its tab and Home's card count them.
+	/// How many files are new in `space`, as its tab counts them.
 	pub(super) fn new_file_count(&self, space: &Space) -> usize {
 		new_files(&space.found, Frame::files_seen(self.view_state.state(), &space.id).as_deref(), self.now).len()
 	}
 
 	/// While a space's landing page (`SpacePage::Progress`) shows, its found files count as seen,
-	/// so its tab and Home's line stop calling them new.
+	/// so its tab stops calling them new.
 	pub(super) fn see_files(&mut self, spaces: &[Space]) {
 		let Place::Space { id, page: SpacePage::Progress } = self.place.shown() else { return };
 		let Some(newest) = spaces.iter().find(|space| &space.id == id).and_then(|space| space.found.iter().max()) else { return };
 		if Frame::files_seen(self.view_state.state(), id).is_none_or(|seen| newest.as_str() > seen.as_str()) {
 			self.view_state.set_kept(files_seen_key(id), Some(Json::from(newest)));
-			self.changes.home += 1;
 		}
 	}
 

@@ -299,6 +299,7 @@ mod tests {
 		let create = &input_schema("create_space").unwrap()["properties"];
 		assert_eq!(create["signature"]["description"].as_str(), Some(SPACE_ARG_TEXT.signature.as_str()));
 		assert_eq!(create["icon"]["description"].as_str(), Some(SPACE_ARG_TEXT.icon.as_str()));
+		assert_eq!(input_schema("open_page").unwrap()["properties"]["page"]["description"].as_str(), Some(SPACE_ARG_TEXT.page), "the Ask chat's open_page");
 		for tool in ["create_space", "update_space"] {
 			let path = &input_schema(tool).unwrap()["properties"]["path"];
 			assert_eq!(path["description"].as_str(), Some(SPACE_ARG_TEXT.path), "{tool}");

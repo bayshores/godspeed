@@ -45,7 +45,7 @@ pub(crate) enum Role {
 	Count,
 	/// The teacher's note, in italic.
 	Note,
-	/// Home's wordmark, in the display face; `narrow` on a narrow page.
+	/// The wordmark, in the display face; `narrow` on a narrow page.
 	Mark { narrow: bool },
 	/// The teacher's text in a lesson.
 	Reading,

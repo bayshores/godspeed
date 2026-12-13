@@ -1,5 +1,5 @@
 //! The keys of the app's one list, pressed as a learner would: where each goes, the shortcuts list
-//! on `?` at the four widths with every key once, `?` typing in Home's box, Esc closing one thing
+//! on `?` at the four widths with every key once, `?` typing in a space's box, Esc closing one thing
 //! per press, and the list's way in and out.
 
 use std::time::Duration;
@@ -73,14 +73,14 @@ fn each_key_goes_where_todays_key_goes() {
 	// Rename lesson belongs to an active session, and does nothing on Space landing.
 	press(&mut cx, window, "f2");
 	assert_eq!(place(&mut cx, &frame), progress(SpacePage::Progress), "Rename session moved away from Space");
-	let (mut cx, window, frame) = open(1100., |_| views::new_learner(), Place::Home);
+	let (mut cx, window, frame) = open(1100., |_| views::new_learner(), Place::NewSpace);
 	press(&mut cx, window, "secondary-g");
 	assert_eq!(place(&mut cx, &frame), Place::Graph, "with no space, Go to Graph opens the unspaced Graph");
 }
 
 #[test]
 fn a_question_mark_in_studys_box_types_and_opens_nothing() {
-	let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Home);
+	let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
 	cx.update_window(window, |_, window, cx| frame.read(cx).ask_page().clone().update(cx, |ask, cx| ask.focus_writing(window, cx))).unwrap();
 	cx.update_window(window, |_, window, cx| window.input("?", cx)).unwrap();
@@ -145,7 +145,7 @@ fn the_list_rises_in_and_leaves() {
 pub(super) fn the_shortcuts_list_shows_every_key_once_at_the_four_widths() {
 	let shown: Vec<_> = ACTIONS.iter().filter(|action| action.here()).collect();
 	for (width, _) in WIDTHS {
-		let (mut cx, window, _frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Home);
+		let (mut cx, window, _frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 		settle(&mut cx, window);
 		press(&mut cx, window, "escape");
 		press(&mut cx, window, "?");

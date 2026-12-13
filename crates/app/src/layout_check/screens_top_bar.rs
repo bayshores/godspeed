@@ -244,12 +244,12 @@ fn assert_bar_invariant_across_zoom(cx: &mut HeadlessAppContext, window: AnyWind
 fn top_bar_stays_at_one_scale_across_zoom_steps() {
 	let now = clock::now_ms();
 
-	// 1. Wide Home (single-line bar): Home, Study, spaces with work tags, +, Sync, Files ⌘B, Menu.
-	let (mut cx, window, frame) = open(1440., move |_| views::with_data(now), Place::Home);
+	// 1. A wide space page (single-line bar): spaces with work tags, +, Files ⌘B, Menu.
+	let (mut cx, window, frame) = open(1440., move |_| views::with_data(now), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
 	cx.update(|cx| frame.update(cx, |frame, cx| frame.freeze_clock(now, cx)));
 	settle(&mut cx, window);
-	assert_bar_invariant_across_zoom(&mut cx, window, "top-bar-zoom-home-1440");
+	assert_bar_invariant_across_zoom(&mut cx, window, "top-bar-zoom-space-1440");
 	// With the Windows/Linux menu row visible above the top bar, both bars stay cleanly on the capped bar scale.
 	cx.update(|cx| frame.update(cx, crate::frame::Frame::show_menu_row));
 	settle(&mut cx, window);
@@ -351,7 +351,7 @@ fn space_tab_more_and_zoom_chip_work_from_the_top_bar() {
 }
 
 /// Whether `name`, gone from the bar, belongs to a tab that folded into "N more" (or to "N more"
-/// itself, any of its parts): Home's or a space's tab, its name, or the tags of a space whose tab
+/// itself, any of its parts): a space's tab, its name, or the tags of a space whose tab
 /// is gone. Menu, "+" and Noise never count.
 fn folded_tab_part(name: &str, shown: &BoxMap) -> bool {
 	if name.contains(":more-spaces") {
@@ -365,6 +365,6 @@ fn folded_tab_part(name: &str, shown: &BoxMap) -> bool {
 	let tag_of = ["work-", "days-"].iter().find_map(|tag| thing.strip_prefix(tag));
 	match tag_of {
 		Some(id) => !shown.contains_key(&format!("ctl:nav:space-{id}")),
-		None => thing == "home" || (thing.starts_with("space-") && !thing.starts_with("space-more-")),
+		None => thing.starts_with("space-") && !thing.starts_with("space-more-"),
 	}
 }

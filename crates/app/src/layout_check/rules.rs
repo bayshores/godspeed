@@ -36,11 +36,11 @@ pub(super) struct Found {
 	path: Vec<ElementId>,
 	pub(super) bounds: Bounds<Pixels>,
 	/// The part of it the clipping regions around it (`reg:scroll:`, `reg:pan:`, `reg:sideways:`,
-	/// `reg:clip:`, `glide:`) show: all of it outside one.
+	/// `reg:clip:`, `glide:`) and the tab row's cut show: all of it outside one.
 	shown: Bounds<Pixels>,
-	/// The part of it the clips that hold what they show in place (`reg:clip:`, `glide:`) show: where
-	/// a press reaches it, since a hit test stops at a clip. A clip that scrolls or pans moves the
-	/// rest into reach.
+	/// The part of it the clips that hold what they show in place (`reg:clip:`, `glide:`, the tab
+	/// row's cut) show: where a press reaches it, since a hit test stops at a clip. A clip that
+	/// scrolls or pans moves the rest into reach.
 	answers: Bounds<Pixels>,
 	/// True when the element sits inside a height `glide:`, a pan surface or a moving tab row.
 	clipped_move: bool,
@@ -51,7 +51,7 @@ pub(super) struct Found {
 	/// True when the element sits strictly inside an ancestor `Role::Slider` (pointer-only stop cell).
 	in_slider: bool,
 	/// True when the frame painted it: not hidden, not clear, not clipped away.
-	visible: bool,
+	pub(super) visible: bool,
 	/// True for a row in a list (`Key::list_row`), which is not a key.
 	list_row: bool,
 }
@@ -59,6 +59,26 @@ pub(super) struct Found {
 fn clips_region(id: &ElementId) -> bool {
 	let ElementId::Name(name) = id else { return false };
 	["reg:scroll:", "reg:pan:", "reg:sideways:", "reg:clip:", "glide:"].iter().any(|kind| name.starts_with(kind))
+}
+
+/// The span a moving tab row draws of the tile an element sits in, where the row marks one: the
+/// row draws a tile only up to the next one (`tab-shown:<key>` beside `tab-tile:<key>`), and cuts
+/// its press the same. A pop-up opened from a tile is a view of its own and is not cut.
+fn tab_cuts(elements: &[ElementSnapshot]) -> impl Fn(&[ElementId]) -> Option<Bounds<Pixels>> + '_ {
+	let spans: Vec<(&str, Bounds<Pixels>)> = elements
+		.iter()
+		.filter_map(|element| match element.path().last() {
+			Some(ElementId::Name(name)) => name.strip_prefix("tab-shown:").map(|key| (key, element.bounds())),
+			_ => None,
+		})
+		.collect();
+	move |path| {
+		let at = path.iter().position(|id| matches!(id, ElementId::Name(name) if name.starts_with("tab-tile:")))?;
+		let ElementId::Name(tile) = &path[at] else { return None };
+		let in_view = path[at..].iter().any(|id| matches!(id, ElementId::Name(name) if VIEWS.iter().any(|view| name.starts_with(view))));
+		let key = tile.strip_prefix("tab-tile:")?;
+		spans.iter().find(|(span, _)| *span == key).filter(|_| !in_view).map(|(_, bounds)| *bounds)
+	}
 }
 
 /// A clip that does not scroll or pan, so what it cuts off cannot be brought into reach.
@@ -79,6 +99,7 @@ impl Found {
 			elements.iter().filter(|element| element.role() == Some(gpui_kit::Role::Slider)).map(|element| element.path()).collect();
 		let row_paths: Vec<&[ElementId]> =
 			elements.iter().map(ElementSnapshot::path).filter(|path| matches!(path.last(), Some(ElementId::Name(name)) if name.as_ref() == ROW_MARK)).collect();
+		let tab_cut = tab_cuts(elements);
 		elements
 			.iter()
 			.filter_map(|element| {
@@ -88,6 +109,10 @@ impl Found {
 				let around_clips: Vec<&&ElementSnapshot> = clipping.iter().filter(|region| path.len() > region.path().len() && path.starts_with(region.path())).collect();
 				let shown = around_clips.iter().fold(drawn(element), |shown, region| shown.intersect(&drawn(region)));
 				let answers = around_clips.iter().filter(|region| region.path().last().is_some_and(clips_in_place)).fold(drawn(element), |answers, region| answers.intersect(&drawn(region)));
+				let (shown, answers) = match tab_cut(&path) {
+					Some(span) => (shown.intersect(&span), answers.intersect(&span)),
+					None => (shown, answers),
+				};
 				// A pan surface or horizontal scroll strip moves what it holds, so only its shown part
 				// counts; a tab row's tile is drawn moved from its place while it travels.
 				let clipped_move = around.iter().any(|id| {
@@ -107,11 +132,11 @@ impl Found {
 		kinds.iter().any(|kind| self.name.starts_with(kind))
 	}
 
-	fn inside(&self, other: &Found) -> bool {
+	pub(super) fn inside(&self, other: &Found) -> bool {
 		self.path.len() > other.path.len() && self.path.starts_with(&other.path)
 	}
 
-	fn scrolls(&self) -> bool {
+	pub(super) fn scrolls(&self) -> bool {
 		self.around.iter().any(|name| name.starts_with("reg:scroll:"))
 	}
 
@@ -745,8 +770,7 @@ fn exempt_from_hit_target(name: &str) -> bool {
 	name.ends_with("resize") || super::tab_order::TAKE_NO_KEYS.iter().any(|part| name.contains(part))
 }
 
-/// Only drag grips, heatmap cells, and the studied-days tooltip are exempt from exposing a role;
-/// meters (`-meter`) must still expose an AccessKit role (`Role::Meter`).
+/// Only drag grips, heatmap cells, and the studied-days tooltip are exempt from exposing a role.
 fn exempt_from_a11y_role(name: &str) -> bool {
 	name.ends_with("resize") || name.contains(":fact-") || name == "ctl:head:studied"
 }
@@ -1196,6 +1220,53 @@ mod tests {
 	}
 
 	#[test]
+	fn a_part_of_a_tab_tile_is_covered_only_within_the_span_the_row_draws_and_a_pop_up_from_it_is_not_cut() {
+		use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+		use gpui_kit::{AnyElement, AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, TestSupportExt as _, Window, div};
+
+		use crate::kit::ctl;
+		use crate::kit::keys::{Key, KeyKind};
+		use crate::look::ActiveLook as _;
+
+		struct Probe;
+		impl Render for Probe {
+			fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+				let tokens = &cx.look().tokens;
+				let named = |name: &str| ElementId::Name(name.to_owned().into());
+				let key = |thing: &str| Key::new(ctl("probe", thing), KeyKind::Tile).h(tokens.size.key).w(px(120.));
+				// A tile laid out 120 wide and drawn over its first 80, as a row draws a tile whose
+				// end lies under the next one, and another key from `other_left`.
+				let row = |top: f32, tile: &str, inner: AnyElement, other: &str, other_left: f32| {
+					div()
+						.absolute()
+						.top(px(top))
+						.left(px(16.))
+						.w(px(300.))
+						.h(tokens.size.key)
+						.child(div().id(named(&format!("tab-shown:{tile}"))).absolute().left_0().top_0().w(px(80.)).h_full().test_support())
+						.child(div().id(named(&format!("tab-tile:{tile}"))).absolute().left_0().top_0().child(inner).test_support())
+						.child(div().absolute().left(px(other_left)).top_0().child(key(other)))
+				};
+				div()
+					.size_full()
+					.child(row(16., "drawn", key("in-drawn").into_any_element(), "over-drawn", 60.))
+					.child(row(80., "cut", key("in-cut").into_any_element(), "over-cut", 90.))
+					.child(row(144., "menu", div().id(named("reg:popup:probe")).child(key("in-popup")).test_support().into_any_element(), "over-popup", 90.))
+			}
+		}
+		let mut cx = crate::headless::context();
+		let (window, _) = crate::headless::open(&mut cx, size(px(480.), px(220.)), |_, cx| cx.new(|_| Probe));
+		let breaches = cx
+			.update_window(window, |_, window, cx| {
+				window.render_frame(cx);
+				not_covered(&Found::all(&window.elements()))
+			})
+			.unwrap();
+		let covered: Vec<&str> = ["drawn", "cut", "popup"].into_iter().filter(|thing| breaches.iter().any(|breach| breach.contains(&format!("ctl:probe:in-{thing} ")) && breach.contains(&format!("ctl:probe:over-{thing} ")))).collect();
+		assert_eq!(covered, ["drawn", "popup"], "a key over a tile's drawn span is covered, one over only its cut-away end is not, and a pop-up from a tile is not cut: {breaches:?}");
+	}
+
+	#[test]
 	fn a_view_lights_one_key_and_a_pop_up_or_dialog_is_a_view_of_its_own() {
 		let path = |names: &[&str]| -> Vec<ElementId> { names.iter().map(|name| ElementId::Name((*name).to_owned().into())).collect() };
 		let send = path(&["reg:page", "ctl:ask:send", LIT_MARK]);
@@ -1229,11 +1300,7 @@ mod tests {
 		let resize = vec![found_item("ctl:file-drawer:resize", &["ctl:file-drawer:resize"], (300., 0., 8., 600.))];
 		assert!(accessibility(&resize, high()).is_empty(), "resize drag grips are exempt from 24x24 target size");
 
-		let meter_with_role = vec![found_item("ctl:home:space-0-meter", &["ctl:home:space-0-meter"], (10., 10., 120., 8.))];
-		assert!(accessibility(&meter_with_role, high()).is_empty(), "a meter with an AccessKit role is exempt from 24x24 size");
-
-		let mut meter_no_role = found_item("ctl:home:space-0-meter", &["ctl:home:space-0-meter"], (10., 10., 120., 8.));
-		meter_no_role.has_a11y_role = false;
-		assert_eq!(accessibility(&[meter_no_role], high()).len(), 1, "a meter without an AccessKit role fails rule 17");
+		let fact_square = vec![found_item("ctl:graph:fact-0", &["ctl:graph:fact-0"], (10., 10., 8., 8.))];
+		assert!(accessibility(&fact_square, high()).is_empty(), "a fact square, reached on the Graph, is exempt from 24x24 size");
 	}
 }

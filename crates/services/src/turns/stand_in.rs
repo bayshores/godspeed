@@ -58,7 +58,8 @@ pub(crate) fn lesson_in(app: Arc<App>, root: Scratch, kind: Option<&str>, turns:
 	let runtime = runtime(&agent);
 	set_folder_agent(&app, runtime.agent()).unwrap();
 	use_runtime(&app, runtime);
-	let chat_id = app.stores.chats.create_chat("Sets", kind, None, None, &[]).unwrap()["id"].str_or_empty().to_owned();
+	let space = app.stores.spaces.create_space(&json!({ "name": "Math" })).unwrap();
+	let chat_id = app.stores.chats.create_chat("Sets", kind, space["id"].as_str(), None, &[]).unwrap()["id"].str_or_empty().to_owned();
 	Lesson { app, agent, chat_id, _root: root }
 }
 

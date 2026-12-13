@@ -288,6 +288,11 @@ impl LessonPage {
 		self.record_loaded
 	}
 
+	/// A chat in no space, from before every chat had one: read-only until it is moved into one.
+	pub(crate) fn unsorted(&self) -> bool {
+		self.chat_id.is_some() && self.record_loaded && self.space.is_none()
+	}
+
 	pub(crate) fn has_active_plan(&self) -> bool {
 		self.has_problem_list() || (self.plan_running && !self.plan_steps.is_empty())
 	}
@@ -594,7 +599,7 @@ pub(crate) struct LessonModel {
 	pub(crate) frame: Entity<Frame>,
 	pub(crate) page: Entity<LessonPage>,
 	pub(crate) teacher: SharedString,
-	pub(crate) space: Option<crate::pages::home::SpaceRef>,
+	pub(crate) space: Option<crate::records::spaces::SpaceRef>,
 	pub(crate) dock_width: Option<f32>,
 	pub(crate) agent_models: AgentModels,
 	/// What Ideas aims at besides the chat itself: its space, deadlines and open file.

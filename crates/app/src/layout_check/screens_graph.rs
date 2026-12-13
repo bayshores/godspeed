@@ -262,6 +262,27 @@ pub(super) fn graph_screens_and_interactions_pass_at_all_four_widths() {
 	}
 }
 
+/// A lesson needs a space, so the Graph's Unsorted group starts none: its topic and fact panels
+/// have no Study key.
+#[test]
+fn the_unsorted_groups_panels_have_no_study_key() {
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Graph);
+	let graph = cx.update(|cx| frame.read(cx).graph().clone());
+	cx.update(|cx| graph.update(cx, |g, cx| g.set_fixture(None, GraphData { scope: None, ..populated_graph_fixture() }, cx)));
+	settle(&mut cx, window);
+	let shows = |cx: &mut HeadlessAppContext, thing: &str| cx.update_window(window, |_, window, _| window.try_find(ctl("graph", thing)).is_some()).unwrap();
+	cx.update(|cx| graph.update(cx, |g, cx| g.pick_topic(Some("t_bayes".into()), cx)));
+	settle(&mut cx, window);
+	assert!(shows(&mut cx, "topic-close"), "the Unsorted topic's panel did not open");
+	assert!(!shows(&mut cx, "study-topic"), "a topic in Unsorted offers Study");
+	cx.update(|cx| graph.update(cx, |g, cx| g.pick_fact("f_bayes".into(), cx)));
+	settle(&mut cx, window);
+	assert!(shows(&mut cx, "close-fact"), "the Unsorted fact's panel did not open");
+	assert!(!shows(&mut cx, "study-fact"), "a fact in Unsorted offers Study");
+	let breaches = check_frame_rules(&mut cx, window, crate::look::compose::Width::Wide);
+	assert!(breaches.is_empty(), "the Unsorted fact's panel: {breaches:?}");
+}
+
 #[test]
 fn tab_reaches_the_picture_the_arrows_move_between_topics_and_enter_opens_one() {
 	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };

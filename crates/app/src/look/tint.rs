@@ -22,7 +22,7 @@ pub(crate) fn seen(fill: Hsla, under: Hsla) -> Hsla {
 	Hsla { a: 1., ..mix(Hsla { a: 1., ..under }, Hsla { a: 1., ..fill }, fill.a) }
 }
 
-/// The color of the space at `index`; Home, which has no space, takes the first.
+/// The color of the space at `index`; a page with no space takes the first.
 pub(crate) fn space_color(index: Option<usize>) -> Hsla {
 	rgb(SPACE_VIVID[index.unwrap_or(0) % SPACE_VIVID.len()]).into()
 }

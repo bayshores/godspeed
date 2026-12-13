@@ -400,7 +400,7 @@ mod tests {
 
 		patch_general_now(&app, &general_bool_patch("onboarded", true)).unwrap();
 		let second = read_boot_launch(&app);
-		assert!(!second.onboarding, "onboarded learner should boot straight to Home");
+		assert!(!second.onboarding, "onboarded learner should boot straight to its start page");
 		assert_eq!(second.active_space, None);
 		let space = app.stores.spaces.create_space(&json!({ "name": "Calculus" })).unwrap()["id"].str_or_empty().to_owned();
 		patch_general_now(&app, &json!({ "activeSpace": space })).unwrap();

@@ -2,11 +2,9 @@
 //! system in four windows whose pages land in the four width classes, with the rules of `rules`
 //! (including hollow box) and `tab_order` (Tab reach) checked on each frame. Set `GS_LAYOUT_PICTURES` to also save each screen's frame as a picture in the
 //! tests' temporary folder. Rule 7, every place reached from a control, is walked in `reach`;
-//! Home's keys are pressed in `home_keys`, Progress's in `progress_keys` and the lesson's in
-//! `lesson_keys`. `motion` checks every move kind's start, middle and end and zero frames at rest;
+//! a space page's keys are pressed in `progress_keys` and the lesson's in `lesson_keys`. `motion` checks every move kind's start, middle and end and zero frames at rest;
 //! `reduced_motion` walks every screen and interactive flow with Reduce motion on.
 
-mod home_keys;
 mod hover_contrast;
 mod lesson_fixture;
 mod lesson_keys;
@@ -17,6 +15,7 @@ mod progress_keys;
 mod progress_views;
 mod reach;
 mod reduced_motion;
+mod resize_sweep;
 mod rounded_corners;
 mod rules;
 mod screens;
@@ -26,6 +25,7 @@ mod screens_ask;
 mod screens_bar_lines;
 mod screens_calc;
 mod screens_chat_first_shots;
+mod screens_corner_cards;
 mod screens_deadlines;
 mod screens_diagrams;
 mod screens_fields;
@@ -36,7 +36,6 @@ mod screens_graph;
 mod screens_graph_facts;
 mod screens_graph_shapes;
 mod screens_graph_spaces;
-mod screens_home_live;
 mod screens_journey;
 mod screens_lesson_close;
 mod screens_lesson_layout;
@@ -53,6 +52,7 @@ mod screens_phase3_regressions;
 mod screens_os_menus;
 mod screens_pan_zoom;
 mod screens_plugins_demos;
+mod screens_plus_page;
 mod screens_popups;
 mod screens_search;
 mod screens_questions;
@@ -69,6 +69,7 @@ mod screens_sync;
 mod screens_tab_row;
 mod screens_teacher;
 mod screens_top_bar;
+mod screens_unsorted;
 mod screens_ux_stress;
 mod scroll_perf;
 mod shortcuts;
@@ -89,7 +90,7 @@ use crate::headless::{self, Picture};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::compose::Width;
-use crate::pages::Place;
+use crate::pages::{Place, SpacePage};
 use crate::records::Read;
 use crate::records::feed::Snapshot;
 
@@ -132,12 +133,9 @@ fn click_and_settle(cx: &mut HeadlessAppContext, window: AnyWindowHandle, contro
 /// reaches it, by opening that menu and taking its row.
 fn reach_tab(cx: &mut HeadlessAppContext, window: AnyWindowHandle, control: ElementId) -> ElementId {
 	let ElementId::Name(name) = &control else { return control };
-	let key = match name.as_ref() {
-		"ctl:nav:home" => "home".to_owned(),
-		other => match other.strip_prefix("ctl:nav:space-") {
-			Some(id) if !id.starts_with("more-") => format!("space-{id}"),
-			_ => return control,
-		},
+	let key = match name.strip_prefix("ctl:nav:space-") {
+		Some(id) if !id.starts_with("more-") => format!("space-{id}"),
+		_ => return control,
 	};
 	if cx.update_window(window, |_, window, _| window.try_find(control.clone()).is_some()).unwrap() {
 		return control;
@@ -289,13 +287,14 @@ fn check_dialog_rules(cx: &mut HeadlessAppContext, window: AnyWindowHandle, regi
 	assert!(breaches.is_empty(), "{region} breaches:\n{}", breaches.join("\n"));
 }
 
-/// The key reaches the feed: both failed reads wait again. That the feed then reads and lands is
-/// shown on a real folder by `try_again_reads_the_space_again`, since a folder cannot make Home's
-/// reads fail.
+/// The key reaches the feed: both failed reads wait again. A failed read of the spaces shows on the
+/// "+" page, which must not say there is no space while it cannot tell.
 #[test]
-fn try_again_on_home_asks_for_the_failed_reads_again() {
-	let (mut cx, window, frame) = open(1100., |_| views::failed(), Place::Home);
-	cx.update_window(window, |_, window, cx| window.click(ctl("home", "starters-failed-retry"), cx)).unwrap();
+fn try_again_on_the_plus_page_asks_for_the_failed_reads_again() {
+	let (mut cx, window, frame) = open(1100., |_| views::failed(), Place::NewSpace);
+	let line = cx.update_window(window, |_, window, _| (window.try_find(ElementId::Name("txt:new-space:line".into())).is_some(), window.try_find(ElementId::Name("txt:new-space:spaces-failed".into())).is_some())).unwrap();
+	assert_eq!(line, (false, true), "the \"+\" page did not say the spaces could not be read, or said there is no space");
+	cx.update_window(window, |_, window, cx| window.click(ctl("new-space", "spaces-failed-retry"), cx)).unwrap();
 	let waiting = cx.update(|cx| {
 		let data = frame.read(cx).feed().read(cx).data();
 		(matches!(data.spaces, Read::Waiting { .. }), matches!(data.deadlines, Read::Waiting { .. }))
@@ -309,8 +308,8 @@ fn placeholders_show_only_once_a_read_has_waited_150_ms() {
 	// The window is fog, not one color, so each picture is held against one of a read that has just
 	// begun, which draws no blocks.
 	let sample = |waited: Duration, name: &str| {
-		let (mut cx, window, _frame) = open(1500., |now| Snapshot::waiting(now - waited), Place::Home);
-		let part = cx.update_window(window, |_, window, _| window.find(reg("home:starters")).bounds()).unwrap();
+		let (mut cx, window, _frame) = open(1500., |now| Snapshot::waiting(now - waited), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
+		let part = cx.update_window(window, |_, window, _| window.find(reg("progress:wide")).bounds()).unwrap();
 		(headless::picture(&mut cx, window, name), part)
 	};
 	let (bare, part) = sample(Duration::ZERO, "placeholders-bare");
@@ -318,8 +317,7 @@ fn placeholders_show_only_once_a_read_has_waited_150_ms() {
 	let (shown_pic, _) = sample(Duration::from_millis(200), "placeholders-shown");
 	let unseen = differing_from(&unseen_pic, &bare, part, 4);
 	let shown = differing_from(&shown_pic, &bare, part, 4);
-	// At 100 ms only the faint 16×24 dot grid sits inside the empty starter region; at 200 ms the
-	// solid placeholder blocks fill a much larger area.
+	// At 100 ms the space page's blocks are kept unseen; at 200 ms they fill a much larger area.
 	assert!(unseen < 5_000, "unexpected placeholder blocks drawn before 150 ms ({unseen} pixels differ)");
 	assert!(shown > unseen + 20_000, "placeholder blocks were not drawn after 150 ms (unseen={unseen}, shown={shown})");
 }

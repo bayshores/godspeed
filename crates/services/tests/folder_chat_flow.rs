@@ -9,13 +9,13 @@ use std::sync::Arc;
 use gs_base::clock;
 use gs_base::config::Paths;
 use gs_base::ids;
+use gs_core::contracts::chat::ChatKind;
 use gs_core::messages::input_events::{ChatInput, TurnInput};
 use gs_json::{Json, json};
 use gs_runtime::fake::{FakeAgent, FakeStep};
 use gs_services::App;
 use gs_services::app::agents::use_runtime;
 use gs_services::turns::folder_chats::create_folder_chat;
-use gs_services::turns::lessons::create_chat;
 use gs_services::turns::learner_sent::SentFrom;
 use gs_services::turns::turn_work::lesson_work;
 use gs_services::turns::{answer_approval, TurnStartOutcome, handle_chat_input, is_turn_running};
@@ -37,6 +37,11 @@ impl Fixture {
 		let agent = FakeAgent::default();
 		use_runtime(&app, agent.runtime());
 		Fixture { app, agent, dir: dir.canonicalize().unwrap() }
+	}
+
+	/// A new space's id: every chat is in one.
+	fn space(&self) -> String {
+		self.app.stores.spaces.create_space(&json!({ "name": "CSE 29" })).unwrap()["id"].str_or_empty().to_owned()
 	}
 
 	async fn send(&self, chat_id: &str, words: &str) {
@@ -84,7 +89,7 @@ async fn a_folder_chat_works_in_its_folder_and_changes_its_files_without_asking(
 	let fx = Fixture::new();
 	let (code, other) = (fx.dir.join("code"), fx.dir.join("other"));
 	let folder = code.to_string_lossy().into_owned();
-	let chat_id = create_folder_chat(&fx.app, "Pointers", None, &folder).unwrap()["id"].str_or_empty().to_owned();
+	let chat_id = create_folder_chat(&fx.app, "Pointers", Some(&fx.space()), &folder).unwrap().unwrap()["id"].str_or_empty().to_owned();
 
 	fx.agent.push(vec![writes(&code.join("swap.c")), says("Your starter file is swap.c.")]);
 	fx.send(&chat_id, "Give me a problem").await;
@@ -111,7 +116,7 @@ async fn a_folder_chat_works_in_its_folder_and_changes_its_files_without_asking(
 #[tokio::test(flavor = "multi_thread")]
 async fn a_chat_with_no_folder_stays_in_godspeeds_and_asks_before_every_file_change() {
 	let fx = Fixture::new();
-	let chat_id = create_chat(&fx.app, "Pointers", None).unwrap()["id"].str_or_empty().to_owned();
+	let chat_id = fx.app.stores.chats.create_chat("Pointers", Some(ChatKind::Chat.name()), Some(&fx.space()), None, &[]).unwrap()["id"].str_or_empty().to_owned();
 
 	fx.agent.push(vec![writes(&fx.dir.join("code/swap.c")), says("Done.")]);
 	fx.send(&chat_id, "Write a file").await;

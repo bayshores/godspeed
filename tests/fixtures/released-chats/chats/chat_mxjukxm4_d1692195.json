@@ -1,0 +1,17 @@
+{
+	"id": "chat_mxjukxm4_d1692195",
+	"title": "Eigenvalues",
+	"createdAt": "2026-12-12T03:20:49.708Z",
+	"updatedAt": "2026-12-12T03:20:49.721Z",
+	"messages": [
+		{
+			"id": "msg_mxjukxmh_9af5bdad",
+			"role": "user",
+			"content": "What is an eigenvalue?",
+			"timestamp": 1797045649721
+		}
+	],
+	"kind": "study",
+	"spaceId": "spc_mxjukxlq_bf804814",
+	"version": 3
+}

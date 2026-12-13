@@ -1,10 +1,9 @@
 //! Headless regression tests for workspace chat edge cases:
-//! narrow-window citation/Document routing, unspaced Home PDF dock routing, 0-space learner
-//! left-rail toggle, synchronous draft persistence on rapid chat switch, Space-switch filter
+//! narrow-window citation/Document routing, an unsorted chat's PDF dock routing, synchronous draft
+//! persistence on rapid chat switch, Space-switch filter
 //! clearing + whitespace Clear button, + New chat / Cmd+N composer focus, optimistic Skipped check
 //! glide continuity, single BrightKey with inline Quick check, and FilesPage cleanup on leave.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui_kit::Focusable as _;
@@ -13,12 +12,11 @@ use gpui_kit::{px, size};
 use gs_base::clock;
 
 use super::lesson_fixture::{CHAT_ID, PAGE_BYTES, choice_question, plain_chat_record, typed_question};
-use super::screens_chat_first_shots::{SLIDE_FILE, bounds_of, has_ancestor, open_space_chat, region_bounds};
+use super::screens_chat_first_shots::{SLIDE_FILE, bounds_of, has_ancestor, open_space_chat};
 use super::screens_one_window::{OS, PROB, one_window_snapshot, shows};
 use super::{click_and_settle, open_in, settle};
 use crate::derive::lesson::Verdict;
 use crate::derive::lesson_dock::LessonDocument;
-use crate::derive::search::LessonSummary;
 use crate::headless;
 use crate::kit::{ctl, reg};
 use crate::pages::lesson::Block;
@@ -55,17 +53,19 @@ fn quick_check_question(multi: bool) -> PendingQuestion {
 	}
 }
 
-/// How much lighter than the window beside it a control's face is, in levels: the lit tile of a
-/// view's bright key is lighter than a plain tile.
-fn button_lift(cx: &mut gpui_kit::HeadlessAppContext, window: gpui_kit::AnyWindowHandle, id: gpui_kit::ElementId, tag: &str) -> i32 {
-	let bounds = bounds_of(cx, window, id).expect("expected control bounds");
+/// How much lighter than its panel beside it the lesson tile's face is, in levels: at rest it wears
+/// the lesson glass, quieted a plain tile's. The panel is read halfway across its padding, as the
+/// padding is narrower than the room a ring takes.
+fn tile_lift(cx: &mut gpui_kit::HeadlessAppContext, window: gpui_kit::AnyWindowHandle, tag: &str) -> i32 {
+	let bounds = bounds_of(cx, window, ctl("progress", "lesson")).expect("the lesson tile is drawn");
+	let panel = bounds_of(cx, window, reg("progress:panel")).expect("the space's panel is drawn");
 	let pic = headless::picture(cx, window, tag);
 	let level = |x: f32, y: f32| {
 		let [r, g, b, _] = pic.image.get_pixel(((x * pic.scale).round() as u32).min(pic.image.width() - 1), ((y * pic.scale).round() as u32).min(pic.image.height() - 1)).0;
 		(i32::from(r) + i32::from(g) + i32::from(b)) / 3
 	};
 	let y = f32::from(bounds.center().y);
-	level(f32::from(bounds.left()) + 6., y) - level(f32::from(bounds.left()) - 8., y)
+	level(f32::from(bounds.left()) + 6., y) - level(f32::from(panel.left() + bounds.left()) / 2., y)
 }
 
 #[test]
@@ -101,7 +101,7 @@ fn a_narrow_window_routes_citations_and_document_to_dock() {
 }
 
 #[test]
-fn unspaced_home_chat_with_pdfs_opens_document_dock_not_broken_right_file() {
+fn an_unsorted_chat_with_pdfs_opens_the_document_dock_not_a_broken_right_file() {
 	let now = clock::now_ms();
 	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| one_window_snapshot(now, 2, false, false), Place::SavedLesson("chat_loose".into()));
 	let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
@@ -109,57 +109,25 @@ fn unspaced_home_chat_with_pdfs_opens_document_dock_not_broken_right_file() {
 		lesson.update(cx, |p, cx| {
 			p.apply_record(plain_chat_record("chat_loose", "PDF study chat", None, true), false, cx);
 			p.panels.documents = vec![LessonDocument {
-				id: "doc_home".into(),
+				id: "doc_loose".into(),
 				name: "Reading notes.pdf".into(),
 				path: None,
 				pdf: true,
 				pages: Some(4),
 				aspect: Some(0.77),
 			}];
-			p.panels.doc_pages.insert(("doc_home".into(), 2), Arc::from(PAGE_BYTES));
+			p.panels.doc_pages.insert(("doc_loose".into(), 2), Arc::from(PAGE_BYTES));
 			cx.notify();
 		});
 	});
 	settle(&mut cx, window);
-	assert!(shows(&mut cx, window, ctl("head", "document")), "unspaced Home chat with PDFs must keep Document top-bar button");
+	assert!(shows(&mut cx, window, ctl("head", "document")), "an unsorted chat with PDFs must keep the Document top-bar button");
 
 	cx.update(|cx| lesson.update(cx, |p, cx| p.open_source("Reading notes.pdf, p. 2", cx)));
 	settle(&mut cx, window);
-	assert!(cx.update(|cx| lesson.read(cx).panels.document_open()), "Home chat citation must open Document dock");
+	assert!(cx.update(|cx| lesson.read(cx).panels.document_open()), "an unsorted chat's citation must open the Document dock");
 	assert_eq!(cx.update(|cx| lesson.read(cx).panels.doc_page), 2);
-	assert!(!shows(&mut cx, window, reg("ow-file:view")), "Home chat must never open a broken right File tab");
-}
-
-#[test]
-fn zero_space_learner_with_unspaced_chat_toggles_inline_left_rail() {
-	let now = clock::now_ms();
-	let (mut cx, window, _) = open_in(
-		size(px(1440.), px(900.)),
-		|_| {
-			let mut snap = one_window_snapshot(now, 0, false, false);
-			snap.spaces = Read::Ready(Vec::new());
-			snap.deadlines = Read::Ready(crate::records::deadlines::Deadlines::from_lists(&[], &[], &[]));
-			snap.progress = HashMap::new();
-			snap.lessons = Read::Ready(vec![LessonSummary {
-				id: "chat_solo".into(),
-				title: "First question".into(),
-				space_id: None,
-				updated_at: gs_base::time::iso(now - 60_000).into(),
-				folder: None,
-			}]);
-			snap
-		},
-		Place::Home,
-	);
-	settle(&mut cx, window);
-	assert!(region_bounds(&mut cx, window, "home:left-rail").is_some(), "0-space learner with 1 chat mounts inline left rail");
-	assert!(shows(&mut cx, window, ctl("head", "file-tree")), "0-space learner with 1 chat shows left toggle");
-
-	// Cmd+B toggles the inline left rail instead of opening the overlay drawer beside it.
-	cx.update_window(window, |_, window, cx| window.press("secondary-b", cx)).unwrap();
-	settle(&mut cx, window);
-	assert!(region_bounds(&mut cx, window, "home:left-rail").is_none(), "Cmd+B must collapse inline Home left rail");
-	assert!(!shows(&mut cx, window, reg("file-tree:drawer")), "Cmd+B must not open overlay drawer when toggling inline rail");
+	assert!(!shows(&mut cx, window, reg("ow-file:view")), "an unsorted chat must never open a broken right File tab");
 }
 
 #[test]
@@ -250,18 +218,6 @@ fn new_chat_button_and_cmd_n_focus_overview_composer() {
 		})
 		.unwrap();
 	assert!(focused_cmd_n, "Cmd+N must leave focus inside the overview composer");
-
-	// On Home overview, "+ New chat" stays enabled and focuses the composer.
-	cx.update(|cx| frame.update(cx, |f, cx| f.go(Place::Home, cx)));
-	settle(&mut cx, window);
-	click_and_settle(&mut cx, window, ctl("home", "new-chat"));
-	let focused_home = cx
-		.update_window(window, |_, window, cx| {
-			let input = frame.read(cx).ask_page().read(cx).writing().read(cx).input().clone();
-			input.focus_handle(cx).is_focused(window)
-		})
-		.unwrap();
-	assert!(focused_home, "Home + New chat must stay enabled and focus the composer");
 }
 
 #[test]
@@ -307,19 +263,19 @@ fn skip_and_ignorable_check_typing_keep_check_glide_mounted() {
 }
 
 #[test]
-fn inline_quick_check_keeps_single_bright_key_on_home_and_space() {
+fn inline_quick_check_keeps_a_single_bright_key_on_a_space_page() {
 	let now = clock::now_ms();
-	// 1. Home overview: Resume Strip Continue + Send must BOTH quiet while Quick check is open.
-	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| one_window_snapshot(now, 4, false, false), Place::Home);
+	// 1. Multi-select Quick check: the lesson tile + Send must BOTH quiet while it is open.
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| one_window_snapshot(now, 4, false, false), Place::Space { id: PROB.into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
-	let bright = button_lift(&mut cx, window, ctl("home", "continue"), "home-cont-bright");
-	assert!(bright > 12, "Home Continue should start lit ({bright})");
+	let rest = tile_lift(&mut cx, window, "space-lesson-rest");
+	assert!(rest > 12, "the space's lesson tile should stand out from its panel at rest ({rest})");
 	let ask = cx.update(|cx| frame.read(cx).ask_page().clone());
 	cx.update(|cx| ask.update(cx, |p, cx| p.set_quick_check_fixture(vec![quick_check_question(true)], true, cx)));
 	settle(&mut cx, window);
 	assert!(shows(&mut cx, window, ctl("study", "quick-submit")), "multi-select Quick check should show Check key");
-	let quiet = button_lift(&mut cx, window, ctl("home", "continue"), "home-cont-quiet");
-	assert!(quiet + 6 < bright, "Home Continue must quiet when Quick check is open (lit {bright}, now {quiet})");
+	let quiet = tile_lift(&mut cx, window, "space-lesson-quiet-multi");
+	assert!(quiet + 6 < rest, "the space's lesson tile must quiet when Quick check is open (at rest {rest}, now {quiet})");
 	// Typing into composer while Quick check is open must keep Send quiet (plate, not tile).
 	cx.update_window(window, |_, window, cx| {
 		let input = ask.read(cx).writing().read(cx).input().clone();
@@ -330,7 +286,7 @@ fn inline_quick_check_keeps_single_bright_key_on_home_and_space() {
 	settle(&mut cx, window);
 	assert!(has_ancestor(&mut cx, window, ctl("study", "ask"), "plate"), "composer Send must stay quiet while Quick check is open");
 
-	// 2. A space's page: the lesson tile + Send must BOTH quiet while graded Quick check shows Next/Done.
+	// 2. Graded Quick check: the lesson tile + Send must BOTH quiet while it shows Next/Done.
 	let (mut cx2, window2, frame2) = open_in(
 		size(px(1440.), px(900.)),
 		|_| one_window_snapshot(now, 4, false, false),
@@ -342,8 +298,8 @@ fn inline_quick_check_keeps_single_bright_key_on_home_and_space() {
 	settle(&mut cx2, window2);
 	click_and_settle(&mut cx2, window2, ctl("study", "quick-choice-0"));
 	assert!(shows(&mut cx2, window2, ctl("study", "quick-next")), "graded Quick check should show Next/Done key");
-	let space_quiet = button_lift(&mut cx2, window2, ctl("progress", "lesson"), "space-lesson-quiet");
-	assert!(space_quiet + 6 < bright, "the space's lesson tile must quiet while Quick check is open (lit {bright}, now {space_quiet})");
+	let space_quiet = tile_lift(&mut cx2, window2, "space-lesson-quiet");
+	assert!(space_quiet + 6 < rest, "the space's lesson tile must quiet while Quick check is open (at rest {rest}, now {space_quiet})");
 	cx2.update_window(window2, |_, window, cx| {
 		let input = ask2.read(cx).writing().read(cx).input().clone();
 		input.update(cx, |f, cx| f.focus(window, cx));

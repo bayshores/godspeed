@@ -30,7 +30,7 @@ use crate::look::ActiveLook as _;
 use crate::look::compose::is_short;
 use crate::motion::{self, Travel};
 use crate::pages::lesson::{Asking, LessonPage};
-use crate::derive::lesson_box::{BoxView, BrightKey};
+use crate::derive::lesson_box::BrightKey;
 use crate::reading::math_line;
 
 const CARD_PAD: f32 = 20.;
@@ -50,7 +50,7 @@ pub(crate) fn check_card(
 		page.update(cx, |p, cx| p.flush_pending_written(window, cx));
 	}
 
-	let (written_input, view) = (&seen.written_input, &seen.view);
+	let written_input = &seen.written_input;
 	// A chat begun in a terminal writes its math as plain characters.
 	let math_band = seen.folder.is_none();
 	let is_code = asking.question.is_code();
@@ -89,9 +89,9 @@ pub(crate) fn check_card(
 
 	let mut body: Vec<AnyElement> = Vec::new();
 	if is_code {
-		body.push(code_question::draw(page, asking, view.busy, cx));
+		body.push(code_question::draw(page, asking, seen.keys_rest(), cx));
 	} else if is_choice {
-		body.push(choices(page, asking, view.busy, inner_width, space_color, window, cx));
+		body.push(choices(page, asking, seen.keys_rest(), inner_width, space_color, window, cx));
 		if asking.question.allow_other() && asking.sent.is_none() && asking.review_row.is_none() {
 			body.push(written_answer_box(page, written_input, true, math_band, window, cx));
 		}
@@ -107,7 +107,7 @@ pub(crate) fn check_card(
 		}
 	}
 
-	let foot = (asking.sent.is_none() && asking.review_row.is_none()).then(|| check_foot(page, asking, view, inner_width, window, cx));
+	let foot = (asking.sent.is_none() && asking.review_row.is_none()).then(|| check_foot(page, asking, seen, inner_width, window, cx));
 
 	let (moves, card) = {
 		let look = cx.look();
@@ -196,13 +196,13 @@ fn written_answer_box(
 fn check_foot(
 	page: &Entity<LessonPage>,
 	asking: &Asking,
-	view: &BoxView,
+	seen: &LessonSeen,
 	inner_width: Pixels,
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
-	let is_review = asking.question.is_review();
-	let locked = view.busy && !is_review;
+	let (is_review, view) = (asking.question.is_review(), &seen.view);
+	let locked = (view.busy && !is_review) || seen.unsorted;
 	let is_choice = asking.question.is_choice() && !asking.question.is_code();
 	let show_sure = is_choice && asking.question.show_confidence() && !asking.picked_all.is_empty();
 	let left_el = if show_sure {
@@ -261,7 +261,7 @@ fn stuck_menu_key(page: &Entity<LessonPage>, locked: bool, window: &mut Window, 
 		STUCK_POPUP,
 		trigger,
 		Anchor::TopLeft,
-		move || {
+		move |_| {
 			let dont_know_page = menu_page.clone();
 			let hint_page = menu_page.clone();
 			let simpler_page = menu_page.clone();

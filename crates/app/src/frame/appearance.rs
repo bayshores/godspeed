@@ -22,10 +22,12 @@ use crate::records::spaces::Space;
 
 impl Frame {
 	pub(super) fn finish_boot(&mut self, result: Result<BootLaunch, String>, cx: &mut Context<Self>) {
+		self.booted = true;
 		let boot = match result {
 			Ok(data) => data,
 			Err(why) => {
 				eprintln!("[frame] boot launch read failed: {why}");
+				self.land(cx);
 				return;
 			}
 		};
@@ -35,6 +37,7 @@ impl Frame {
 		if self.last_space.is_none() {
 			self.last_space = boot.active_space.clone();
 		}
+		self.land(cx);
 		if boot.onboarding && self.first_run.allow_onboarding {
 			return;
 		}

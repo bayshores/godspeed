@@ -33,7 +33,7 @@ struct OldSetupState {
 /// Window-scoped state for first-run Onboarding, Old-setup notice, and auto-updater UI.
 pub(super) struct FirstRunState {
 	/// True only in shown interactive runs (`Mode::Shown`), keeping hidden `--self-test`/`--measure`
-	/// and scratch test frames unobstructed on Home.
+	/// and scratch test frames unobstructed.
 	pub(super) allow_onboarding: bool,
 	pub(super) onboarding: Option<Entity<OnboardingPage>>,
 	_onboarding_sub: Option<Subscription>,
@@ -156,7 +156,7 @@ impl Frame {
 	}
 
 	/// Closes first-run Onboarding after `general.onboarded = true` saves, landing on the newly
-	/// created space (if any) or Home.
+	/// created space (if any) or the start place.
 	pub(crate) fn complete_onboarding(&mut self, space_id: Option<SharedString>, cx: &mut Context<Self>) {
 		self.first_run.onboarding = None;
 		self.first_run._onboarding_sub = None;
@@ -165,7 +165,7 @@ impl Frame {
 		{
 			self.open_when_space_ready(id, cx);
 		} else {
-			self.go(Place::Home, cx);
+			self.go_start(cx);
 		}
 		cx.notify();
 	}

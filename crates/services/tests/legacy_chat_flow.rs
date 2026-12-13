@@ -11,11 +11,10 @@ use gs_core::messages::input_events::{ChatInput, TurnInput};
 use gs_services::turns::learner_sent::SentFrom;
 use gs_core::messages::role::Role;
 use gs_core::session::plan::plan_running_now;
-use gs_json::{Json, json};
+use gs_json::json;
 use gs_runtime::fake::{FakeAgent, FakeStep};
 use gs_services::App;
 use gs_services::app::agents::use_runtime;
-use gs_services::turns::lessons::create_chat;
 use gs_services::turns::{TurnStartOutcome, handle_chat_input, is_turn_running};
 use gs_services::workspace::all_sessions;
 
@@ -155,7 +154,7 @@ async fn legacy_talk_record_opens_and_runs_turns_cleanly() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn legacy_study_and_no_space_chats_run_turns_cleanly() {
+async fn a_legacy_study_chat_runs_turns_cleanly() {
 	let fx = Fixture::new();
 	let space_id = fx.app.stores.spaces.create_space(&json!({ "name": "Algorithms" })).unwrap()["id"].str_or_empty().to_owned();
 
@@ -195,21 +194,4 @@ async fn legacy_study_and_no_space_chats_run_turns_cleanly() {
 		assert!(study_tools.iter().any(|t| t == expected), "missing {expected} in {study_tools:?}");
 	}
 	assert_eq!(fx.app.stores.spaces.get_space(&space_id).unwrap()["note"]["text"], json!("Covered BFS layers. Shortest paths next."));
-
-	// 3. No-space plain chat created via create_chat runs cleanly and refuses space-scoped tools without space_id.
-	let loose = create_chat(&fx.app, "Quick question", None).unwrap();
-	let loose_id = loose["id"].str_or_empty().to_owned();
-	fx.run_text(
-		&loose_id,
-		"Save a space note",
-		vec![
-			FakeStep::Tool { name: "set_space_note".to_owned(), args: json!({ "text": "Hi." }) },
-			FakeStep::Text("Which space should I put that note on?".to_owned()),
-		],
-	)
-	.await;
-	let loose_record = fx.app.stores.chats.get_chat(&loose_id).unwrap();
-	let tool_res = loose_record["messages"].items().iter().find(|m| Role::ToolResult.is(m) && m["toolName"].as_str() == Some("set_space_note")).unwrap();
-	assert_eq!(tool_res["isError"], Json::Bool(true));
-	assert!(gs_json::stringify(tool_res).contains("Give space_id (this chat is in No space; use list_spaces)."));
 }

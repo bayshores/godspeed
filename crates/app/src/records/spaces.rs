@@ -67,6 +67,25 @@ pub(crate) fn save_space_color(app: &gs_services::App, id: &str, pick: SpaceColo
 	gs_services::spaces::update_space(app, id, &patch).map(|_| ()).map_err(|failure| failure.error)
 }
 
+/// A space's id, name and color, as a list of spaces names it.
+#[derive(Clone)]
+pub(crate) struct SpaceRef {
+	pub(crate) id: SharedString,
+	pub(crate) name: SharedString,
+	pub(crate) color_index: usize,
+}
+
+impl SpaceRef {
+	pub(crate) fn of(space: &Space) -> SpaceRef {
+		SpaceRef { id: space.id.clone(), name: space.name.clone(), color_index: space.color_index }
+	}
+}
+
+/// The open spaces, in the order the learner keeps them.
+pub(crate) fn open_refs(data: &super::feed::Snapshot) -> Vec<SpaceRef> {
+	data.spaces.ready().into_iter().flatten().filter(|space| !space.closed).map(SpaceRef::of).collect()
+}
+
 #[cfg(test)]
 mod tests {
 	use gs_json::json;

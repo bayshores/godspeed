@@ -1,4 +1,4 @@
-//! Headless Mac checks of the page magnifier at 2x and 4x on Home: the page is drawn through the
+//! Headless Mac checks of the page magnifier at 2x and 4x on a space page: the page is drawn through the
 //! camera while the top bar stays as at 100%, its text is redrawn sharp, and a
 //! click, typing, a drag-select, hover, a scroll and the mini-map act on what is drawn under the
 //! pointer. Element bounds from the test queries are where the page lays things out; the camera
@@ -16,7 +16,8 @@ use crate::frame::Frame;
 use crate::headless::{self, Picture};
 use crate::kit::{ctl, reg};
 use crate::magnifier::{self, Camera, Room};
-use crate::pages::Place;
+use crate::pages::{Place, SpacePage};
+use crate::records::settings_page::{AppearanceSettingsRecord, Background};
 
 const ZOOMS: [f32; 2] = [2., 4.];
 const WIDTH: f32 = 1500.;
@@ -154,6 +155,10 @@ fn soft_share(picture: &Picture, bounds: Bounds<Pixels>) -> f32 {
 	soft as f32 / (soft + solid).max(1) as f32
 }
 
+fn probability() -> Place {
+	Place::Space { id: "spc_prob".into(), page: SpacePage::Progress }
+}
+
 /// The window at `place` with its clock pinned, so a minute passing mid-test never changes a due
 /// time between two pictures.
 fn open_still(place: Place) -> (HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
@@ -165,11 +170,16 @@ fn open_still(place: Place) -> (HeadlessAppContext, AnyWindowHandle, Entity<Fram
 
 #[test]
 fn the_page_draws_magnified_while_the_bar_stays() {
-	let (mut cx, window, frame) = open_still(Place::Home);
+	let (mut cx, window, frame) = open_still(probability());
+	// A plain background, so ink is told from one tone: a space's color washes the fog brighter
+	// toward the window's middle, where the camera draws the words.
+	let flat = AppearanceSettingsRecord::default().showing(Background::Color(0x1d2a3f));
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.apply_appearance(flat, cx)));
 	settle(&mut cx, window);
 	let page = page_area(&mut cx, window);
 	let bar = region(&mut cx, window, "reg:top-bar");
-	let mark = bounds_of(&mut cx, window, ElementId::Name("txt:home:continue".into()));
+	// A key's words at the key size, as a page's small key draws them.
+	let mark = bounds_of(&mut cx, window, ElementId::Name("txt:progress:add-deadline".into()));
 	let plain = headless::picture(&mut cx, window, "magnified-1x");
 	// The bar changes only where it shows the page's size word.
 	let moving = [ctl("head", "zoom")];
@@ -192,12 +202,12 @@ fn the_page_draws_magnified_while_the_bar_stays() {
 		let changes = changed_outside(&plain, &shown, bar, &skip);
 		assert!(changes.is_empty(), "the top bar changed outside its size word at {zoom}x: {}", where_changed(&mut cx, window, &changes));
 		let drawn = magnifier::transform(cam, page.origin).apply_bounds(mark);
-		assert!(page.contains(&drawn.origin) && page.contains(&drawn.bottom_right()), "the wordmark is outside the page at {zoom}x: {drawn:?}");
+		assert!(page.contains(&drawn.origin) && page.contains(&drawn.bottom_right()), "the key's words are outside the page at {zoom}x: {drawn:?}");
 		let ink = headless::ink_in(&shown, drawn) as f32;
 		let grown = ink / (plain_ink as f32 * zoom * zoom);
-		assert!((0.6..1.4).contains(&grown), "the wordmark's ink at {zoom}x is {grown} of its 100% ink grown by the zoom squared");
+		assert!((0.6..1.4).contains(&grown), "the key's ink at {zoom}x is {grown} of its 100% ink grown by the zoom squared");
 		let soft = soft_share(&shown, drawn);
-		assert!(soft < plain_soft * 0.75, "the wordmark at {zoom}x has a soft edge share of {soft}, against {plain_soft} at 100%: it is stretched, not redrawn");
+		assert!(soft < plain_soft * 0.75, "the key's words at {zoom}x have a soft edge share of {soft}, against {plain_soft} at 100%: it is stretched, not redrawn");
 		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("magnifier:mini-map")).is_some()).unwrap(), "no mini-map at {zoom}x");
 	}
 	magnify(&mut cx, window, &frame, magnifier::UNMAGNIFIED);
@@ -216,7 +226,7 @@ fn drag_across(cx: &mut HeadlessAppContext, window: AnyWindowHandle, field: Boun
 
 #[test]
 fn a_click_typing_a_drag_select_and_hover_land_on_what_is_drawn() {
-	let (mut cx, window, frame) = open_still(Place::Home);
+	let (mut cx, window, frame) = open_still(probability());
 	settle(&mut cx, window);
 	let ask = cx.update(|cx| frame.read(cx).ask_page().clone());
 	let page = page_area(&mut cx, window);
@@ -244,7 +254,13 @@ fn a_click_typing_a_drag_select_and_hover_land_on_what_is_drawn() {
 		let laid_out = point(field.left() + px(8.), field.center().y);
 		if !page.contains(&laid_out) || !t.apply_bounds(field).contains(&laid_out) {
 			send(&mut cx, window, [down(laid_out), up(laid_out)]);
+			settle(&mut cx, window);
 			assert!(!focus(&mut cx).0, "a click where the field is laid out, not drawn, focused it at {zoom}x");
+			// The click goes to what is drawn there, and the row of a chat drawn there opens it.
+			if cx.update(|cx| frame.read(cx).place()) != probability() {
+				cx.update(|cx| frame.update(cx, |f, cx| f.go(probability(), cx)));
+				magnify(&mut cx, window, &frame, cam);
+			}
 		}
 		let drawn = t.apply(point(field.left() + px(8.), field.center().y));
 		send(&mut cx, window, [down(drawn), up(drawn)]);
@@ -265,29 +281,25 @@ fn a_click_typing_a_drag_select_and_hover_land_on_what_is_drawn() {
 		assert_eq!(focus(&mut cx).1, plain_range, "a drag across the field selected another range at {zoom}x");
 	}
 
-	let (mut cx, window, frame) = open_still(Place::Home);
+	let (mut cx, window, frame) = open_still(probability());
 	settle(&mut cx, window);
 	let page = page_area(&mut cx, window);
-	let deadline_card = bounds_of(&mut cx, window, ctl("home", "featured-deadline"));
+	let deadline_card = bounds_of(&mut cx, window, ctl("progress", "nearest"));
 	for zoom in ZOOMS {
 		let cam = camera_on(zoom, deadline_card.center(), page);
 		magnify(&mut cx, window, &frame, cam);
 		let drawn = magnifier::transform(cam, page.origin).apply(deadline_card.center());
 		send(&mut cx, window, [down(drawn), up(drawn)]);
 		settle(&mut cx, window);
-		assert_eq!(
-			cx.update(|cx| frame.read(cx).place()),
-			Place::Deadline("dl_quiz".into()),
-			"clicking the magnified featured deadline did not open it at {zoom}x"
-		);
-		cx.update(|cx| frame.update(cx, |f, cx| f.go(Place::Home, cx)));
+		assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Deadline("dl_mid".into()), "clicking the magnified nearest deadline did not open it at {zoom}x");
+		cx.update(|cx| frame.update(cx, |f, cx| f.go(probability(), cx)));
 		settle(&mut cx, window);
 	}
 }
 
 #[test]
 fn a_scroll_pans_until_the_edge_the_mini_map_moves_the_part_and_a_pinch_over_the_bar_does_nothing() {
-	let (mut cx, window, frame) = open_still(Place::Home);
+	let (mut cx, window, frame) = open_still(probability());
 	settle(&mut cx, window);
 	let page = page_area(&mut cx, window);
 	let bar = region(&mut cx, window, "reg:top-bar");

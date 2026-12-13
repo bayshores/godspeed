@@ -1,5 +1,5 @@
 //! Layout, interaction, and live-service checks for the unified plain-chat flow (`Place::SavedLesson`
-//! without a running plan) and the Home overview composer (`Ask` + `Study` keys, model/effort
+//! without a running plan) and a space page's composer (`Ask` + `Study` keys, model/effort
 //! picker with Effort slider, unhealthy setup card, skipped ignorable check card, active tools +
 //! background helpers, and real `gs_services` `create_chat` + `all_sessions` + `set_chat_model`
 //! round-trip).
@@ -17,6 +17,7 @@ use gs_services::turns::lessons::create_chat;
 use gs_services::workspace::{all_sessions, set_chat_model};
 
 use super::lesson_fixture;
+use super::screens_appearance::{settle_until, with_services};
 use super::rules::{self, Found};
 use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, tab_order, views};
 use crate::derive::settings_agent::{AgentHealthSummary, SetupFix};
@@ -30,7 +31,7 @@ use crate::pages::lesson::Waits;
 use crate::derive::lesson_box::BoxAction;
 use crate::records::lesson::{BackgroundJob, LessonRecord, LiveWork, WorkStep, read_lesson};
 
-fn sample_models() -> Vec<Model> {
+pub(super) fn sample_models() -> Vec<Model> {
 	vec![
 		// Claude Code's list as the runtime reads it: its own default row, named for the model it
 		// runs, then its alias rows.
@@ -40,7 +41,29 @@ fn sample_models() -> Vec<Model> {
 	]
 }
 
-fn unhealthy_setup() -> AgentHealthSummary {
+/// A space closed after its page was drawn refuses the chat its Ask box starts: the box says why in
+/// the services' own words, and no chat is made.
+#[test]
+fn an_ask_in_a_space_closed_meanwhile_says_why() {
+	let (_scratch, app, mut cx, window, frame) = with_services();
+	let space = app.stores.spaces.create_space(&gs_json::json!({ "name": "Calculus" })).unwrap()["id"].as_str().unwrap().to_owned();
+	settle_until(&mut cx, window, |cx| cx.update(|cx| frame.read(cx).feed().read(cx).data().spaces.ready().map(Vec::len)) == Some(1));
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Space { id: space.clone().into(), page: SpacePage::Progress }, cx)));
+	settle(&mut cx, window);
+	let ask = cx.update(|cx| frame.read(cx).ask_page().clone());
+	let ready = AgentHealthSummary { askable: true, title: None, detail: None, fix: None, ..unhealthy_setup() };
+	cx.update(|cx| ask.update(cx, |page, cx| page.set_fixture(AskFixture { models: sample_models(), health: ready }, cx)));
+	let writing = cx.update(|cx| ask.read(cx).writing().clone());
+	cx.update(|cx| writing.update(cx, |box_, cx| box_.set_text("What is a limit?".to_owned(), cx)));
+	// Closed in the services before the page hears of it.
+	app.stores.spaces.update_space(&space, &gs_json::json!({ "closed": true })).unwrap();
+	cx.update(|cx| ask.update(cx, |page, cx| page.submit_box(cx)));
+	settle_until(&mut cx, window, |cx| cx.update(|cx| ask.read(cx).failed_line()).is_some());
+	assert_eq!(cx.update(|cx| ask.read(cx).failed_line()), Some("That space was closed or deleted.".into()), "the box does not say why the space took no chat");
+	assert!(app.stores.chats.list_chats().is_empty(), "a chat was made in a closed space");
+}
+
+pub(super) fn unhealthy_setup() -> AgentHealthSummary {
 	AgentHealthSummary {
 		agent: "claude".into(),
 		checking: false,
@@ -57,9 +80,9 @@ fn unhealthy_setup() -> AgentHealthSummary {
 	}
 }
 
-fn open_home_with_fixture(width: f32, fixture: AskFixture) -> (HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
+fn open_space_with_fixture(width: f32, fixture: AskFixture) -> (HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
 	let now = clock::now_ms();
-	let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), move |_| views::with_data(now), Place::Home);
+	let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), move |_| views::with_data(now), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	cx.update(|cx| {
 		let ask = frame.read(cx).ask_page().clone();
 		ask.update(cx, |page, cx| page.set_fixture(fixture, cx));
@@ -82,9 +105,9 @@ fn open_plain_chat(width: f32, record: LessonRecord) -> (HeadlessAppContext, Any
 	(cx, window, frame)
 }
 
-fn check_home_fixture_across_widths(label: &str, make_fixture: impl Fn() -> AskFixture) {
+fn check_space_fixture_across_widths(label: &str, make_fixture: impl Fn() -> AskFixture) {
 	for (width, class) in WIDTHS {
-		let (mut cx, window, frame) = open_home_with_fixture(width, make_fixture());
+		let (mut cx, window, frame) = open_space_with_fixture(width, make_fixture());
 		let mut breaches = check_frame_rules(&mut cx, window, class);
 		breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 		cx.background_executor.advance_clock(Duration::from_secs(4));
@@ -171,7 +194,7 @@ fn study_model_popover_renders_compact_with_effort_slider() {
 	{
 		let tag = "study-model-popover-dark-1440";
 		let fixture = AskFixture { models: five_claude_models(), health: AgentHealthSummary::default() };
-		let (mut cx, window, frame) = open_home_with_fixture(1440., fixture);
+		let (mut cx, window, frame) = open_space_with_fixture(1440., fixture);
 		cx.update(|cx| {
 			let ask = frame.read(cx).ask_page().clone();
 			ask.update(cx, |page, cx| page.pick_effort(Some("high".into()), cx));
@@ -236,7 +259,7 @@ fn study_effort_slider_glides_monotonically_snaps_under_reduced_motion_and_never
 		Model { id: "haiku".into(), name: "Haiku 5.5".into(), default: false, efforts: Vec::new(), default_effort: None },
 	];
 	let fixture = AskFixture { models, health: AgentHealthSummary::default() };
-	let (mut cx, window, _frame) = open_home_with_fixture(1440., fixture);
+	let (mut cx, window, _frame) = open_space_with_fixture(1440., fixture);
 	click_and_settle(&mut cx, window, ctl("study", "model"));
 	let track = cx.update_window(window, |_, window, _| window.find(reg("study:effort-slider")).bounds()).unwrap();
 
@@ -303,7 +326,7 @@ fn study_effort_slider_glides_monotonically_snaps_under_reduced_motion_and_never
 
 	// 5. Boundary click near the inner edge of stop 0 on a 4-stop slider never double-jumps.
 	let fixture4 = AskFixture { models: sample_models(), health: AgentHealthSummary::default() };
-	let (mut cx4, window4, frame4) = open_home_with_fixture(1440., fixture4);
+	let (mut cx4, window4, frame4) = open_space_with_fixture(1440., fixture4);
 	click_and_settle(&mut cx4, window4, ctl("study", "model"));
 	let track4 = cx4.update_window(window4, |_, window, _| window.find(reg("study:effort-slider")).bounds()).unwrap();
 	let boundary_pt = point(track4.left() + px(48.), track4.center().y);
@@ -348,20 +371,20 @@ pub(super) fn ask_screens_and_interactions_pass_at_all_four_widths() {
 		}
 	}
 
-	// 2. Home overview composer with unhealthy setup card across all four widths.
-	check_home_fixture_across_widths("home-unhealthy-setup", || AskFixture { models: sample_models(), health: unhealthy_setup() });
-	let (mut cx, window, _) = open_home_with_fixture(1440., AskFixture { models: sample_models(), health: unhealthy_setup() });
-	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("study:setup-foot")).is_some()).unwrap(), "setup card missing on Home when agent is unhealthy");
+	// 2. A space page's composer with unhealthy setup card across all four widths.
+	check_space_fixture_across_widths("space-unhealthy-setup", || AskFixture { models: sample_models(), health: unhealthy_setup() });
+	let (mut cx, window, _) = open_space_with_fixture(1440., AskFixture { models: sample_models(), health: unhealthy_setup() });
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("study:setup-foot")).is_some()).unwrap(), "setup card missing on a space page when agent is unhealthy");
 
 	// 3. Interactive checks: Model/Effort menu, typing + clicking Ask, and a pick from Ideas.
 	check_composer_interactions();
 }
 
 fn check_composer_interactions() {
-	let (mut cx, window, frame) = open_home_with_fixture(1440., AskFixture { models: sample_models(), health: AgentHealthSummary::default() });
+	let (mut cx, window, frame) = open_space_with_fixture(1440., AskFixture { models: sample_models(), health: AgentHealthSummary::default() });
 	check_effort_menu(&mut cx, window, &frame);
 
-	// Typing in the Home composer and clicking Ask opens a plain chat on Place::SavedLesson.
+	// Typing in the space's composer and clicking Ask opens a plain chat on Place::SavedLesson.
 	cx.update_window(window, |_, window, cx| {
 		let ask = frame.read(cx).ask_page().clone();
 		ask.update(cx, |page, cx| page.focus_writing(window, cx));
@@ -444,7 +467,8 @@ fn plain_chat_service_round_trips_create_model_and_unified_sessions_read() {
 		.expect("save lesson plan tree");
 	app.stores.chats.set_agent_session(&lesson_id, &gs_json::json!({ "agent": "codex", "id": "t_codex" })).expect("set codex agent session");
 
-	let created = create_chat(&app, "Help me review Bayes' rule", None).expect("create plain chat");
+	let space = app.stores.spaces.create_space(&gs_json::json!({ "name": "Probability" })).expect("create space")["id"].str_or_empty().to_owned();
+	let created = create_chat(&app, "Help me review Bayes' rule", Some(&space)).expect("the chat was made").expect("create plain chat");
 	let id = created["id"].str_or_empty().to_owned();
 	assert!(!id.is_empty());
 

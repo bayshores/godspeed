@@ -317,7 +317,7 @@ impl SpaceDialogState {
 		}
 	}
 
-	/// Validates and saves any edits before closing the space and navigating Home with an Undo notice.
+	/// Validates and saves any edits before closing the space and leaving it with an Undo notice.
 	pub(crate) fn close_space(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		if self.saving || self.loading || self.load_failed || self.open.closing() {
 			return;

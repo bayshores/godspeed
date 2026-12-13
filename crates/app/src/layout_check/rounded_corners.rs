@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::prelude::*;
-use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Bounds, Context, Pixels, Render, Window, div, point, px, size};
 use gs_base::clock;
 use gs_core::session::turn_cause::TurnCause;
@@ -34,7 +34,7 @@ const OUTSIDE: f32 = 3.;
 /// Samples pixels strictly outside all four rounded corners of `bounds` (at `1.0 pt` inside the
 /// bounding box corner, which is outside the circular arc of any radius from 4 up) and asserts every
 /// sample matches the picture `OUTSIDE` points beyond the same corner within `OUTSIDE_TOLERANCE`.
-fn assert_corners_clean(picture: &Picture, bounds: Bounds<Pixels>, label: &str) {
+pub(super) fn assert_corners_clean(picture: &Picture, bounds: Bounds<Pixels>, label: &str) {
 	let breaches = corner_breaches(picture, bounds, label);
 	assert!(breaches.is_empty(), "{}", breaches.join("\n"));
 }
@@ -120,44 +120,6 @@ fn the_space_panel_and_its_sheet_have_crisp_rounded_corners() {
 	let picture = headless::picture(&mut cx, window, &format!("{tag}-sheet"));
 	let sheet = cx.update_window(window, |_, window, _| window.find(reg("chats-files:sheet")).bounds()).unwrap();
 	assert_corners_clean(&picture, sheet, &format!("{tag} Chats and files sheet"));
-}
-
-#[test]
-fn home_cards_have_crisp_rounded_corners() {
-	let now_ms = clock::now_ms();
-	for (width, tag) in [(1440., "corners-home-1440"), (640., "corners-home-640")] {
-		let (mut cx, window, _frame) = open_in(size(px(width), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Home);
-		let picture = headless::picture(&mut cx, window, tag);
-		let (viewport_h, sheet_card, deadlines_card, gap_card) = cx
-			.update_window(window, |_, window, _| {
-				let vh = window.viewport_size().height;
-				let sheet = window
-					.elements()
-					.into_iter()
-					.find(|el| el.path().last().is_some_and(|id| super::rules::is_region(id, "reg:home:sheet")))
-					.expect("reg:home:sheet missing")
-					.bounds();
-				let deadlines = window.try_find(reg("home:deadlines")).map(|el| el.bounds());
-				let gap = window.try_find(reg("home:teacher-gap")).map(|el| el.bounds());
-				(vh, sheet, deadlines, gap)
-			})
-			.unwrap();
-		if sheet_card.top() >= px(0.) && sheet_card.bottom() <= viewport_h {
-			assert_corners_clean(&picture, sheet_card, &format!("{tag} middle sheet"));
-		}
-		if let Some(deadlines) = deadlines_card
-			&& deadlines.top() >= px(0.)
-			&& deadlines.bottom() <= viewport_h
-		{
-			assert_corners_clean(&picture, deadlines, &format!("{tag} Deadlines card"));
-		}
-		if let Some(gap) = gap_card
-			&& gap.top() >= px(0.)
-			&& gap.bottom() <= viewport_h
-		{
-			assert_corners_clean(&picture, gap, &format!("{tag} teacher question card"));
-		}
-	}
 }
 
 #[test]

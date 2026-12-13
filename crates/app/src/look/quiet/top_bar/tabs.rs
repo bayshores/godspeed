@@ -1,17 +1,18 @@
-//! The top bar's tabs: Home and each open space, a glass tile as wide as its name with room kept for
-//! the name in Medium, so opening a tab never moves the others. A space's tile also says, in its
+//! The top bar's tabs: each open space, a glass tile as wide as its name with room kept for the
+//! name in Medium, so opening a tab never moves the others. A space's tile also says, in its
 //! own size at the quiet tone, how many files are new and how many days are left to its nearest
 //! deadline. The open tab holds the crumb or its `⋮` on the lit glass.
 
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Entity, Hsla, MouseButton, Pixels, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Div, ElementId, Entity, Hsla, MouseButton, Pixels, SharedString, TestSupportExt as _, Window, div, px};
 
+use super::between_looks;
 use super::lit::lit_glass;
 use super::menus::space_more_control;
 use super::super::lesson_head::lesson_bar_crumb;
 use super::super::mock::mock_bar_crumb;
-use crate::frame::{Frame, go_to};
+use crate::frame::Frame;
 use crate::kit::bar_tile::{self, INSIDE_GAP, PAD_X};
 use crate::kit::popup;
 use crate::kit::words::{Role, TipPlace, Words, bar_width_of};
@@ -23,10 +24,10 @@ use crate::records::spaces::Space;
 
 /// One tab of the bar.
 pub(super) struct Tab {
-	/// Its key among the row's tiles: "home" or "space:<id>".
+	/// Its key among the row's tiles: "space:<id>".
 	pub(super) key: SharedString,
-	/// The space it opens; none for Home.
-	pub(super) space: Option<Space>,
+	/// The space it opens.
+	pub(super) space: Space,
 	pub(super) open: bool,
 	/// The open tab holds the crumb of where the learner is inside it.
 	pub(super) crumb: bool,
@@ -49,16 +50,16 @@ pub(super) struct Tag {
 
 impl Tab {
 	pub(super) fn name(&self) -> SharedString {
-		self.space.as_ref().map_or_else(|| SharedString::from("Home"), |space| space.name.clone())
+		self.space.name.clone()
 	}
 
 	fn thing(&self) -> String {
-		self.space.as_ref().map_or_else(|| "home".to_owned(), |space| format!("space-{}", space.id))
+		format!("space-{}", self.space.id)
 	}
 
 	/// The open space's tab shows its `⋮` while it holds no crumb.
 	pub(super) fn has_more(&self) -> bool {
-		self.open && !self.crumb && self.space.is_some()
+		self.open && !self.crumb
 	}
 }
 
@@ -70,7 +71,8 @@ pub(super) struct TabLook {
 	pub(super) session_crumb: bool,
 }
 
-/// The most a tab's name takes before it is cut, as today's bar capped a tab.
+/// The most a tab's name takes before it is cut, as today's bar capped a tab. It changes at once
+/// with the look, so the row folds once for the new look and its tiles travel there.
 fn name_cap(open: bool, look: TabLook) -> f32 {
 	let tab = match (look.compact, look.session_crumb, open) {
 		(true, true, true) => 180.,
@@ -82,10 +84,9 @@ fn name_cap(open: bool, look: TabLook) -> f32 {
 	tab - 2. * PAD_X
 }
 
-/// The tabs in the bar's order: Home, then each open space.
-pub(super) fn tabs(parts: &FrameParts, (open_space, home_open): (Option<&str>, bool), (crumb_in_space, crumb_in_home): (bool, bool), look: TabLook) -> Vec<Tab> {
-	let home = Tab { key: "home".into(), space: None, open: home_open, crumb: crumb_in_home, tags: Vec::new(), more: 0. };
-	let spaces = parts.spaces.iter().map(|space| {
+/// The tabs in the bar's order: each open space.
+pub(super) fn tabs(parts: &FrameParts, open_space: Option<&str>, crumb_in_space: bool, look: TabLook) -> Vec<Tab> {
+	parts.spaces.iter().map(|space| {
 		let open = open_space == Some(space.id.as_ref());
 		let crumb = open && crumb_in_space;
 		let shows_tags = !look.compact && !crumb && (!look.session_crumb || open);
@@ -98,9 +99,9 @@ pub(super) fn tabs(parts: &FrameParts, (open_space, home_open): (Option<&str>, b
 			let said = parts.days_said.as_ref() == Some(&days.deadline);
 			tags.push(Tag { thing: format!("days-{}", space.id), words: days.words.clone(), said, shown: 1. });
 		}
-		Tab { key: format!("space:{}", space.id).into(), space: Some(space.clone()), open, crumb, tags, more: 0. }
-	});
-	std::iter::once(home).chain(spaces).collect()
+		Tab { key: format!("space:{}", space.id).into(), space: space.clone(), open, crumb, tags, more: 0. }
+	})
+	.collect()
 }
 
 /// The room a tab's name keeps: its width in Medium, up to its cap. It is rounded up a point, so
@@ -116,9 +117,9 @@ fn crumb_room(look: TabLook) -> f32 {
 }
 
 /// A tab's width as the fold counts it: its name's room, the part of its tags and `⋮` that shows,
-/// and the room kept for a crumb.
-pub(super) fn width(tab: &Tab, look: TabLook, window: &Window, cx: &App) -> f32 {
-	width_with(tab, look, crumb_room(look), false, window, cx)
+/// or `at_rest` that will show, and the room kept for a crumb.
+pub(super) fn width(tab: &Tab, look: TabLook, at_rest: bool, window: &Window, cx: &App) -> f32 {
+	width_with(tab, look, crumb_room(look), at_rest, window, cx)
 }
 
 /// A tab's width once its tags and `⋮` are at rest, with `crumb` points for its crumb when it holds
@@ -144,52 +145,69 @@ pub(super) fn tail_width(tab: &Tab, at_rest: bool, window: &Window, cx: &App) ->
 
 /// A tab's tile, moved `offset` from its place while it travels, holding `crumb` when it is open.
 /// The open tab at rest carries the lit glass; `along` is how far the lit glass's glide to it has
-/// come, which its `⋮` fades in by.
-pub(super) fn tab_tile(frame: &Entity<Frame>, tab: &Tab, crumb: Option<AnyElement>, (look, along, lit_here): (TabLook, f32, bool), offset: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
+/// come, which its `⋮` fades in by. When `frame` is `None` (a tab riding out of the row), the tile
+/// is drawn without its click or menu.
+pub(super) fn tab_tile(frame: Option<&Entity<Frame>>, tab: &Tab, crumb: Option<AnyElement>, (look, along, lit_here): (TabLook, f32, bool), offset: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let (ink, quiet, tile_h) = (tokens.bar.ink, tokens.bar.muted, tokens.size.bar_tile_h());
 	let thing = tab.thing();
 	let name_w = px(name_room(tab, look, window, cx));
 	let name = Words::new(tab.name(), Role::Ui, ink).fixed().named("nav", &thing);
-	let name = if tab.space.is_some() { name.cut().publish_cut() } else { name };
+	let name = name.cut().publish_cut();
 	let name = if tab.open { name.medium() } else { name };
-	let tags = tab.tags.iter().filter(|tag| tag.shown > 0.).map(|tag| {
-		let words = Words::new(tag.words.clone(), Role::Ui, quiet).fixed().named("nav", &tag.thing);
-		if tag.shown >= 1. {
-			return words.into_any_element();
-		}
-		// On its way, the tag and the gap before it take their share of their room.
-		let room = f32::from(bar_width_of(&tag.words, Role::Ui, false, window, cx));
-		div().flex_none().ml(px(-INSIDE_GAP * (1. - tag.shown))).w(px(room * tag.shown)).overflow_hidden().opacity(tag.shown).child(words).into_any_element()
-	});
-	let tags: Vec<AnyElement> = tags.collect();
+	let tags: Vec<AnyElement> = tab
+		.tags
+		.iter()
+		.filter(|tag| tag.shown > 0.)
+		.map(|tag| {
+			let words = Words::new(tag.words.clone(), Role::Ui, quiet).fixed().named("nav", &tag.thing);
+			if tag.shown >= 1. {
+				return words.into_any_element();
+			}
+			bar_tile::sharing(words, &tag.thing, f32::from(bar_width_of(&tag.words, Role::Ui, false, window, cx)), tag.shown)
+		})
+		.collect();
+	let name_box = div().w(name_w).min_w_0().flex_shrink(1.).flex().child(name);
+	let Some(frame) = frame else {
+		let tile = bar_tile::still(cx).child(name_box).children(tags);
+		let more = (tab.more > 0.).then(|| div().flex_none().w(px(BAR_MORE_W * tab.more)));
+		return h_flex()
+			.id(ElementId::Name(format!("tab-tile:{}", tab.key).into()))
+			.relative()
+			.left(offset)
+			.h(tile_h)
+			.items_center()
+			.flex_none()
+			.child(tile)
+			.children(more)
+			.test_support()
+			.into_any_element();
+	};
 	// Its name for screen readers says its tags, also one the page says for it.
 	let label = std::iter::once(tab.name().to_string()).chain(tab.tags.iter().map(|tag| tag.words.to_string())).collect::<Vec<_>>().join(", ");
 	let mut key = bar_tile::tile("nav", &thing, cx)
 		.aria_label(label)
 		.pr(px(if tab.crumb { INSIDE_GAP } else { PAD_X }))
-		.child(div().w(name_w).min_w_0().flex_shrink(1.).flex().child(name))
+		.child(name_box)
 		.children(tags)
-		.on_click(on_tab_click(frame, tab, window));
-	if let Some(space) = &tab.space {
-		key = key.min_w_0().flex_shrink(1.).cut_tip(space.name.clone(), format!("nav:{thing}"), TipPlace::BelowBarAuto);
-	}
+		.on_click(on_tab_click(frame, tab))
+		.min_w_0()
+		.flex_shrink(1.)
+		.cut_tip(tab.space.name.clone(), format!("nav:{thing}"), TipPlace::BelowBarAuto);
 	if tab.open {
 		// The lit glass under it is its fill.
 		key = key.slid(lit_here);
 	}
-	let more = tab.space.as_ref().map(|space| {
-		let menu_id = format!("space-more:{}", space.id);
-		// A right-click on another tab opens the menu from an anchor of no width, so no tab moves.
-		let control = space_more_control(frame, space, &menu_id, (tab.has_more(), ink, more_opacity(along)), window, cx);
-		// At rest it is the `⋮` whole, or on another tab the menu's anchor of no width.
-		if tab.more >= 1. || (tab.more <= 0. && !tab.has_more()) {
-			return control;
-		}
-		// On its way its room takes its share, so the tabs after it make the tags' one move.
+	let menu_id = format!("space-more:{}", tab.space.id);
+	// A right-click on another tab opens the menu from an anchor of no width, so no tab moves.
+	let control = space_more_control(frame, &tab.space, &menu_id, (tab.has_more(), ink, more_opacity(along)), window, cx);
+	// At rest it is the `⋮` whole, or on another tab the menu's anchor of no width; on its way its
+	// room takes its share, so the tabs after it make the tags' one move.
+	let more = if tab.more >= 1. || (tab.more <= 0. && !tab.has_more()) {
+		control
+	} else {
 		div().flex_none().w(px(BAR_MORE_W * tab.more)).overflow_hidden().child(control).into_any_element()
-	});
-	let right_menu = tab.space.as_ref().map(|space| format!("space-more:{}", space.id));
+	};
 	h_flex()
 		.id(ElementId::Name(format!("tab-tile:{}", tab.key).into()))
 		.relative()
@@ -199,35 +217,29 @@ pub(super) fn tab_tile(frame: &Entity<Frame>, tab: &Tab, crumb: Option<AnyElemen
 		.when(tab.open, |el| el.min_w_0().flex_shrink(1.))
 		.when(!tab.open, |el| el.flex_none())
 		.when(tab.open && lit_here, |el| el.child(div().absolute().inset_0().child(lit_glass(cx))))
-		.when_some(right_menu, |el, menu_id| {
-			el.on_mouse_down(MouseButton::Right, move |_, window, cx| {
-				cx.stop_propagation();
-				let _ = popup::open(&menu_id, window, cx);
-			})
+		.on_mouse_down(MouseButton::Right, move |_, window, cx| {
+			cx.stop_propagation();
+			let _ = popup::open(&menu_id, window, cx);
 		})
 		.child(key)
 		.children(crumb)
-		.children(more)
+		.child(more)
 		.test_support()
 		.into_any_element()
 }
 
-/// A space's tab opens its page, or closes its Chats and files sheet when its page is already open;
-/// Home's opens Home.
-fn on_tab_click(frame: &Entity<Frame>, tab: &Tab, window: &mut Window) -> impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static {
-	let target = tab.space.as_ref().map(|space| Place::Space { id: space.id.clone(), page: SpacePage::Progress });
-	let home = target.is_none().then(|| go_to(frame, Place::Home, window));
+/// A space's tab opens its page, or closes its Chats and files sheet when its page is already open.
+fn on_tab_click(frame: &Entity<Frame>, tab: &Tab) -> impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static {
+	let target = Place::Space { id: tab.space.id.clone(), page: SpacePage::Progress };
 	let frame = frame.clone();
-	move |event, window, cx| match (&target, &home) {
-		(Some(target), _) => frame.update(cx, |f, cx| {
-			if f.place() == *target {
+	move |_, window, cx| {
+		frame.update(cx, |f, cx| {
+			if f.place() == target {
 				f.progress().update(cx, |p, cx| p.close_sheet(window, cx));
 			} else {
 				f.go(target.clone(), cx);
 			}
-		}),
-		(None, Some(home)) => home(event, window, cx),
-		(None, None) => {}
+		});
 	}
 }
 
@@ -243,26 +255,29 @@ const CRUMB_GAP: f32 = 6.;
 /// The least width of a crumb's link, as of every control.
 const LINK_FLOOR: f32 = 24.;
 
-/// The open tab's crumb, and the least room it keeps: the parts that cannot shrink, its link at
-/// its floor and its padding.
-pub(super) fn active_crumb(parts: &FrameParts, ink: Hsla, opacity: f32, (narrow, show_lesson_crumb): (bool, bool), window: &mut Window, cx: &mut App) -> Option<(AnyElement, f32)> {
+/// The open tab's crumb, after a "›" when `in_tab` (or on its own lit glass tile when not, for a
+/// chat in no space), and the least room it keeps: the parts that cannot shrink, its link at its
+/// floor and its padding. `wide` is how far its room has traveled from the compact look's to the
+/// wide look's, so what stands after it moves there and never jumps.
+pub(super) fn active_crumb(parts: &FrameParts, ink: Hsla, opacity: f32, (wide, show_lesson_crumb, in_tab): (f32, bool, bool), window: &mut Window, cx: &mut App) -> Option<(Div, f32)> {
 	let has_more = show_lesson_crumb && matches!(parts.head, Head::Lesson { .. });
 	// The crumb's name gives way first, but never past the parts that cannot shrink, or they would
 	// spill out over the tile after the tab.
-	let sep_w = f32::from(bar_width_of("›", Role::Ui, false, window, cx)) + CRUMB_GAP;
+	let sep_w = if in_tab { f32::from(bar_width_of("›", Role::Ui, false, window, cx)) + CRUMB_GAP } else { 0. };
 	let fixed = sep_w
 		+ match &parts.head {
 			Head::Lesson { .. } if has_more => BAR_MORE_W,
 			_ => 0.,
 		};
 	let (inner, inner_fixed) = match &parts.head {
-		Head::Lesson { lesson, .. } if show_lesson_crumb => (lesson_bar_crumb(lesson, ink, narrow, window, cx), 0.),
-		Head::Deadline(info) => (deadline_crumb(info, ink, narrow), 0.),
-		Head::Mock { mock, .. } => mock_bar_crumb(&parts.frame, mock, ink, narrow, window, cx),
+		Head::Lesson { lesson, .. } if show_lesson_crumb => (lesson_bar_crumb(lesson, ink, wide, in_tab, window, cx), if in_tab { 0. } else { PAD_X - 8. }),
+		Head::Deadline(info) => (deadline_crumb(info, ink, wide), 0.),
+		Head::Mock { mock, .. } => mock_bar_crumb(&parts.frame, mock, ink, wide, window, cx),
 		_ => return None,
 	};
 	let fixed = fixed + inner_fixed;
-	let pad = if has_more { 0. } else if narrow { 8. } else { PAD_X };
+	let pad = if has_more { 0. } else { between_looks(8., PAD_X, wide) };
+	let tile_h = cx.look().tokens.size.bar_tile_h();
 	let crumb = h_flex()
 		.min_w(px(fixed.ceil()))
 		// The crumb gives way before the space's own name does.
@@ -271,15 +286,15 @@ pub(super) fn active_crumb(parts: &FrameParts, ink: Hsla, opacity: f32, (narrow,
 		.gap(px(CRUMB_GAP))
 		.pr(px(pad))
 		.opacity(opacity)
-		.child(div().flex_none().child(Words::new("›", Role::Ui, ink).fixed().named("top-bar", "crumb-sep")))
-		.child(inner)
-		.into_any_element();
+		.when(!in_tab, |crumb| crumb.relative().h(tile_h).child(div().absolute().inset_0().child(lit_glass(cx))))
+		.when(in_tab, |crumb| crumb.child(div().flex_none().child(Words::new("›", Role::Ui, ink).fixed().named("top-bar", "crumb-sep"))))
+		.child(inner);
 	Some((crumb, fixed + LINK_FLOOR + pad))
 }
 
-fn deadline_crumb(info: &DeadlineHead, ink: Hsla, narrow: bool) -> AnyElement {
+fn deadline_crumb(info: &DeadlineHead, ink: Hsla, wide: f32) -> AnyElement {
 	div()
-		.max_w(px(if narrow { 130. } else { 480. }))
+		.max_w(px(between_looks(130., 480., wide)))
 		.min_w_0()
 		.pl(px(8.))
 		.child(Words::new(info.title.clone(), Role::Ui, ink).fixed().named("head", "where").medium().cut().in_bar())

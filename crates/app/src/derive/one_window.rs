@@ -1,4 +1,4 @@
-//! Pure view derivations shared by a space's page, its chats and Home: what the lesson tile goes on
+//! Pure view derivations shared by a space's page and its chats: what the lesson tile goes on
 //! with, the right column's deadlines, the Made list (the teacher's files, mocks, Obsidian or
 //! Notes), and the files grouped and found.
 
@@ -11,10 +11,10 @@ use gs_core::study::homework::has_problems;
 use gs_core::study::progress::TopicStatus;
 use gs_json::Json;
 
-use super::home::{month_day, weekday};
+use super::dates::{month_day, weekday};
 use super::search::LessonSummary;
 use super::time_left::{self, calendar_days};
-use crate::pages::home::SpaceRef;
+use crate::records::spaces::SpaceRef;
 use crate::records::deadlines::Deadline;
 use crate::records::files::SpaceFile;
 use crate::records::progress::{Count, DeadlineProgress, LessonRow, SpaceProgress};
@@ -31,7 +31,7 @@ pub(crate) enum ContinueTarget {
 	PathTopic { space_id: SharedString, topic_id: String },
 }
 
-/// What a space's lesson tile, or Home's resume strip, goes on with.
+/// What a space's lesson tile goes on with.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ContinueHero {
 	pub(crate) button_label: &'static str,
@@ -45,7 +45,7 @@ pub(crate) struct ContinueHero {
 /// What clicking a row in the right-column `Made` list opens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum MadeKind {
-	File { space_id: SharedString, file_id: SharedString },
+	File { file_id: SharedString },
 	Mock { space_id: SharedString, mock_id: SharedString },
 	Note { space_id: SharedString, path: Option<SharedString>, obsidian: bool },
 }
@@ -82,7 +82,7 @@ pub(crate) struct FeaturedDeadline {
 	pub(crate) late: bool,
 }
 
-/// One chat row in a left `Chats` rail: a space's, or Home's (the chats with no space).
+/// One chat row in a space's left `Chats` rail.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LeftChatRow {
 	pub(crate) id: SharedString,
@@ -185,20 +185,11 @@ pub(crate) fn space_continue_hero(
 	})
 }
 
-/// Builds unified `Made` entries (the teacher's files newest first, mocks, Obsidian/Notes) for one
-/// Space or across all open spaces on Home.
-pub(crate) fn made_rows(
-	spaces: &[SpaceRef],
-	progress_by_space: &HashMap<SharedString, &SpaceProgress>,
-	space_filter: Option<&str>,
-) -> Vec<MadeItem> {
+/// Builds unified `Made` entries (the teacher's files newest first, mocks, Obsidian/Notes) for
+/// each of `spaces`.
+pub(crate) fn made_rows(spaces: &[SpaceRef], progress_by_space: &HashMap<SharedString, &SpaceProgress>) -> Vec<MadeItem> {
 	let mut items = Vec::new();
 	for space in spaces {
-		if let Some(target) = space_filter
-			&& space.id.as_ref() != target
-		{
-			continue;
-		}
 		let Some(prog) = progress_by_space.get(&space.id) else { continue };
 		let mut written: Vec<&SpaceFile> = prog.space_files.iter().filter(|f| f.written).collect();
 		written.sort_by(|a, b| b.added_at.cmp(&a.added_at));
@@ -207,7 +198,7 @@ pub(crate) fn made_rows(
 				id: format!("file:{}:{}", space.id, file.id).into(),
 				title: file.name.clone(),
 				meta: SharedString::default(),
-				kind: MadeKind::File { space_id: space.id.clone(), file_id: file.id.clone() },
+				kind: MadeKind::File { file_id: file.id.clone() },
 			});
 		}
 		for mock in &prog.made_mocks {
@@ -360,13 +351,12 @@ pub(crate) fn urgent_deadline_badge(open_deadlines: &[&Deadline], now_ms: i64) -
 	has_late.then(|| SharedString::from("late"))
 }
 
-/// Merges the saved sessions and progress lesson rows of one space (`None` is the chats with no
-/// space, which Home lists) for a left `Chats` rail, sorted newest-first, live-filtered by
-/// `filter`, and capped to `limit` when not filtering.
+/// Merges the saved sessions and progress lesson rows of one space for a left `Chats` rail, sorted
+/// newest-first, live-filtered by `filter`, and capped to `limit` when not filtering.
 pub(crate) fn left_chats(
 	sessions: &[LessonSummary],
 	progress_lessons: &[&LessonRow],
-	space_id: Option<&str>,
+	space_id: &str,
 	filter: &str,
 	limit: Option<usize>,
 ) -> (Vec<LeftChatRow>, usize) {
@@ -382,7 +372,7 @@ pub(crate) fn left_chats(
 	};
 
 	for item in sessions {
-		if item.space_id.as_deref() != space_id {
+		if item.space_id.as_deref() != Some(space_id) {
 			continue;
 		}
 		seen.insert(item.id.as_ref());
@@ -534,7 +524,7 @@ mod tests {
 		map.insert(SharedString::from("spc_1"), &p1);
 		map.insert(SharedString::from("spc_2"), &p2);
 
-		let all = made_rows(&spaces, &map, None);
+		let all = made_rows(&spaces, &map);
 		let rows: Vec<(&str, &str)> = all.iter().map(|item| (item.title.as_ref(), item.meta.as_ref())).collect();
 		assert_eq!(
 			rows,
@@ -546,7 +536,7 @@ mod tests {
 				("Preterite verbs notes", "Notes")
 			]
 		);
-		assert_eq!(all[0].kind, MadeKind::File { space_id: "spc_1".into(), file_id: "f_new".into() });
+		assert_eq!(all[0].kind, MadeKind::File { file_id: "f_new".into() });
 		// The teacher's files are listed under Made only, never again under Files.
 		let listed = space_file_groups(&p1.space_files, "", &HashSet::new());
 		let names: Vec<&str> = listed.groups.iter().flat_map(|g| &g.files).chain(&listed.root_files).map(|f| f.name.as_ref()).collect();
@@ -617,17 +607,17 @@ mod tests {
 			answers: Vec::new(),
 			deadline_id: None,
 		};
-		let (all, total) = left_chats(&sessions, &[&active], Some("spc_1"), "", Some(1));
+		let (all, total) = left_chats(&sessions, &[&active], "spc_1", "", Some(1));
 		assert_eq!((all.len(), total), (1, 2));
 		assert_eq!((all[0].id.as_ref(), all[0].steps_done, all[0].steps_total), ("c1", 2, 5));
 
-		let (filtered, f_total) = left_chats(&sessions, &[&active], Some("spc_1"), "count", Some(1));
+		let (filtered, f_total) = left_chats(&sessions, &[&active], "spc_1", "count", Some(1));
 		assert_eq!((filtered.len(), f_total), (1, 1));
 		assert_eq!(filtered[0].id.as_ref(), "c3");
 	}
 
 	#[test]
-	fn a_chat_is_listed_once_in_its_spaces_rail_and_never_in_homes_rail() {
+	fn a_chat_is_listed_only_in_its_own_spaces_rail() {
 		let chat = |id: &str, title: &str, space: Option<&str>, at: &str| LessonSummary {
 			id: id.into(),
 			title: title.into(),
@@ -642,14 +632,12 @@ mod tests {
 		];
 		let ids = |rows: &[LeftChatRow]| rows.iter().map(|row| row.id.to_string()).collect::<Vec<_>>();
 
-		let (home, home_total) = left_chats(&sessions, &[], None, "", None);
-		assert_eq!((ids(&home), home_total), (vec!["c_loose".to_owned()], 1));
-		let (space, _) = left_chats(&sessions, &[], Some("spc_1"), "", None);
-		assert_eq!(ids(&space), vec!["c_space".to_owned()]);
+		let (space, total) = left_chats(&sessions, &[], "spc_1", "", None);
+		assert_eq!((ids(&space), total), (vec!["c_space".to_owned()], 1));
 
-		let (found, _) = left_chats(&sessions, &[], None, "bayes", None);
-		assert!(found.is_empty(), "Home's filter searches only its own chats");
-		let (found, _) = left_chats(&sessions, &[], None, "habits", None);
-		assert_eq!(ids(&found), vec!["c_loose".to_owned()]);
+		let (found, _) = left_chats(&sessions, &[], "spc_1", "habits", None);
+		assert!(found.is_empty(), "a space's filter searches only its own chats");
+		let (found, _) = left_chats(&sessions, &[], "spc_1", "bayes", None);
+		assert_eq!(ids(&found), vec!["c_space".to_owned()]);
 	}
 }

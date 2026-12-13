@@ -15,11 +15,10 @@ use crate::kit::one_window::{fits_three_columns, fits_two_columns};
 use crate::look::quiet;
 use crate::motion::travel::PageRenderer;
 use crate::pages::deadline_dialog_state::{DeadlineDialogInit, DeadlineDialogState};
-use crate::pages::home::HomeModel;
 use crate::pages::progress::ProgressModel;
 use crate::pages::{Place, SpacePage};
 use crate::records::files_ops::{copy_paths_into_space, link_folder_now};
-use crate::view_state::{HOME_WORKSPACE_KEY, OpenRightFile, RightTab, workspace_key};
+use crate::view_state::{OpenRightFile, RightTab};
 
 /// Background native picker and file/folder I/O tasks owned by `Frame`.
 pub(super) struct OneWindowTasks {
@@ -34,35 +33,15 @@ impl Default for OneWindowTasks {
 }
 
 impl Frame {
-	pub(super) fn build_home_model(&mut self, frame: &Entity<Frame>, cx: &App) -> Rc<HomeModel> {
-		let ask_model = self.cached_ask_model(None, cx);
-		let has_left = self.home_has_left(cx);
-		let has_right = self.home_has_right(cx);
-		let (feed, corner, changes, now, view) = (self.feed.read(cx), &self.corner, self.changes, self.now, self.view_state.state());
-		let fv = changes.feed;
-		let overview = (fv.spaces, fv.deadlines, fv.progress, fv.teacher);
-		let entities = (frame.clone(), self.home.clone());
-		let extra = (fv.lessons, fv.models, changes.ask, self.lesson_start.version, has_left, has_right);
-		self.models.home.of((overview, changes.home, now, corner.version, extra), || {
-			let right_gap = super::corner::right_column_gap(feed, corner, None);
-			HomeModel::new((feed, view), now, entities, ask_model, right_gap, (has_left, has_right), cx)
-		})
-	}
-
-	pub(super) fn home_page(&mut self, frame: &Entity<Frame>, cx: &App) -> PageRenderer {
-		let model = self.build_home_model(frame, cx);
-		Rc::new(move |room, window, cx| quiet::home(&model, room, window, cx))
-	}
-
 	pub(super) fn build_progress_model(&mut self, id: &SharedString, frame: &Entity<Frame>, cx: &App) -> Rc<ProgressModel> {
-		let ask_model = self.cached_ask_model(Some(id.clone()), cx);
+		let ask_model = self.cached_ask_model(id.clone(), cx);
 		let (feed, corner, changes, now, view) = (self.feed.read(cx), &self.corner, self.changes, self.now, self.view_state.state());
 		let fv = changes.feed;
 		let overview = (fv.spaces, fv.deadlines, fv.progress, fv.teacher);
 		let entities = (frame.clone(), self.progress.clone(), self.files.clone());
 		let extra = (fv.lessons, fv.models, changes.ask, changes.files, corner.version, self.lesson_start.version);
 		self.models.progress.of((overview, changes.progress, now, id.clone(), extra), || {
-			let right_gap = super::corner::right_column_gap(feed, corner, Some(id.as_ref()));
+			let right_gap = super::corner::right_column_gap(feed, corner, id);
 			ProgressModel::new((feed, view), id, now, entities, ask_model, right_gap, cx)
 		})
 	}
@@ -94,12 +73,9 @@ impl Frame {
 		self.view_state.set_open_right_file(&workspace_key, Some(OpenRightFile { file_id: file_id.clone(), page, opened_from_chat }));
 		self.view_state.set_right_tab(&workspace_key, RightTab::File);
 		self.view_state.set_right_open(&workspace_key, true);
-		if workspace_key.as_ref() != HOME_WORKSPACE_KEY {
-			self.files.update(cx, |files, cx| files.preview_space_file_at(&workspace_key, file_id.clone(), page, cx));
-			let name = self.space_file_name(&workspace_key, &file_id, cx);
-			self.ask_page.update(cx, |ask, cx| ask.set_inline_file(Some((file_id, name)), cx));
-		}
-		self.changes.home += 1;
+		self.files.update(cx, |files, cx| files.preview_space_file_at(&workspace_key, file_id.clone(), page, cx));
+		let name = self.space_file_name(&workspace_key, &file_id, cx);
+		self.ask_page.update(cx, |ask, cx| ask.set_inline_file(Some((file_id, name)), cx));
 		self.changes.progress += 1;
 		self.changes.lesson += 1;
 		cx.notify();
@@ -120,10 +96,7 @@ impl Frame {
 	pub(crate) fn close_right_file(&mut self, workspace_key: SharedString, has_active_plan: bool, cx: &mut Context<Self>) {
 		self.view_state.set_open_right_file(&workspace_key, None);
 		self.view_state.set_right_tab(&workspace_key, if has_active_plan { RightTab::Plan } else { RightTab::Deadlines });
-		if workspace_key.as_ref() != HOME_WORKSPACE_KEY {
-			self.ask_page.update(cx, |ask, cx| ask.set_inline_file(None, cx));
-		}
-		self.changes.home += 1;
+		self.ask_page.update(cx, |ask, cx| ask.set_inline_file(None, cx));
 		self.changes.progress += 1;
 		self.changes.lesson += 1;
 		cx.notify();
@@ -132,7 +105,6 @@ impl Frame {
 	/// Switches the active right-column mode (`Plan`, `File`, or `Deadlines`) for `workspace_key`.
 	pub(crate) fn select_right_tab(&mut self, workspace_key: SharedString, tab: RightTab, cx: &mut Context<Self>) {
 		self.view_state.set_right_tab(&workspace_key, tab);
-		self.changes.home += 1;
 		self.changes.progress += 1;
 		self.changes.lesson += 1;
 		cx.notify();
@@ -146,13 +118,12 @@ impl Frame {
 			self.view_state.set_open_right_file(&workspace_key, Some(open));
 		}
 		self.files.update(cx, |files, cx| files.set_preview_pdf_page(page, cx));
-		self.changes.home += 1;
 		self.changes.progress += 1;
 		self.changes.lesson += 1;
 		cx.notify();
 	}
 
-	/// Opens the Add a deadline dialog directly over Home or Space for `space_id`.
+	/// Opens the Add a deadline dialog directly over `space_id`'s page.
 	pub(crate) fn open_add_deadline(&mut self, space_id: SharedString, seed: Option<DeadlineSeed>, window: &mut Window, cx: &mut Context<Self>) {
 		let files = self
 			.feed
@@ -187,7 +158,7 @@ impl Frame {
 		self.feed.read(cx).data().space_has_folder_or_files(id)
 	}
 
-	/// Resolves the owning space id of a saved chat/lesson, or `None` for an unspaced Home chat.
+	/// Resolves the owning space id of a saved chat/lesson, or `None` for a chat in no space.
 	pub(super) fn lesson_space_id(&self, lesson_id: &SharedString, cx: &App) -> Option<SharedString> {
 		let lesson = self.lesson.read(cx);
 		if lesson.chat_id.as_ref() == Some(lesson_id) {
@@ -208,66 +179,26 @@ impl Frame {
 	/// Resolves the owning space id used by `motion::travel::place_coord` for `place`.
 	pub(super) fn travel_space_for(&self, place: &Place, cx: &App) -> Option<SharedString> {
 		match place {
-			Place::Home => None,
+			Place::NewSpace => None,
 			Place::SavedLesson(id) => self.lesson_space_id(id, cx),
 			_ => place.space().cloned().or_else(|| self.last_space.clone()),
 		}
 	}
 
-	/// True when at least one non-closed space exists (false on the empty New Learner view).
-	pub(crate) fn has_open_spaces(&self, cx: &App) -> bool {
-		self.feed.read(cx).data().spaces.ready().is_some_and(|spaces| spaces.iter().any(|s| !s.closed))
-	}
-
-	/// True when Home mounts its left `Chats` rail (at least one open space, any saved chat, or
-	/// an active Home chat filter query).
-	pub(crate) fn home_has_left(&self, cx: &App) -> bool {
-		self.has_open_spaces(cx)
-			|| self.feed.read(cx).data().lessons.ready().is_some_and(|rows| !rows.is_empty())
-			|| !self.home.read(cx).chat_filter_query.is_empty()
-	}
-
-	/// True when Home's right column has content (at least one open space, an open deadline, or a
-	/// teacher question card).
-	pub(crate) fn home_has_right(&self, cx: &App) -> bool {
-		if self.has_open_spaces(cx) {
-			return true;
-		}
-		let feed = self.feed.read(cx);
-		let has_deadline = feed.data().deadlines.ready().is_some_and(|d| !d.open.is_empty());
-		let has_gap = super::corner::right_column_gap(feed, &self.corner, None).is_some();
-		has_deadline || has_gap
-	}
-
-	/// Workspace key (`"home"` or owning space id) for the active workspace shell, or `None` on
-	/// non-workspace pages (Graph, Deadline, Mock, Settings).
+	/// The space whose page or chat the window shows with side columns, or `None` on pages without
+	/// them (Graph, Deadline, Mock, Settings, the "+" page, and a chat in no space).
 	pub(crate) fn workspace_key_for_place(&self, cx: &App) -> Option<SharedString> {
 		match self.place.shown() {
-			Place::Home => Some(SharedString::from(HOME_WORKSPACE_KEY)),
 			Place::Space { id, page: SpacePage::Progress } => Some(id.clone()),
-			Place::SavedLesson(id) => Some(SharedString::from(workspace_key(self.lesson_space_id(id, cx).as_deref()).to_owned())),
+			Place::SavedLesson(id) => self.lesson_space_id(id, cx),
 			_ => None,
 		}
 	}
 
-	/// True when the current screen displays a collapsible right column (`>= TWO_COL_AT` on Home
-	/// with right content, or any chat with right content).
+	/// True when the current screen displays a collapsible right column: a chat in a space, at
+	/// `>= TWO_COL_AT`.
 	pub(crate) fn has_right_column(&self, window: &Window, cx: &App) -> bool {
-		let page_w = window.viewport_size().width;
-		if !fits_two_columns(page_w) {
-			return false;
-		}
-		match self.place.shown() {
-			Place::Home => self.home_has_right(cx),
-			Place::SavedLesson(id) => {
-				if self.lesson_space_id(id, cx).is_some() {
-					return true;
-				}
-				let lesson = self.lesson.read(cx);
-				lesson.has_active_plan() || !lesson.kept.is_empty() || self.home_has_right(cx)
-			}
-			_ => false,
-		}
+		fits_two_columns(window.viewport_size().width) && matches!(self.place.shown(), Place::SavedLesson(id) if self.lesson_space_id(id, cx).is_some())
 	}
 
 	/// Whether the current workspace's right column is open in `ViewState`.
@@ -276,8 +207,8 @@ impl Frame {
 	}
 
 	/// Whether the leading `[◧]` toggle reads as open: the Chats and files sheet on a space's page,
-	/// the inline left column at `>= THREE_COL_AT` on Home and chats, or the overlay `Chats and files`
-	/// drawer otherwise.
+	/// the inline left column at `>= THREE_COL_AT` in a space's chat, or the overlay `Chats and
+	/// files` drawer otherwise.
 	pub(crate) fn left_column_open(&self, window: &Window, cx: &App) -> bool {
 		if matches!(self.place.shown(), Place::Space { page: SpacePage::Progress, .. }) {
 			return self.progress.read(cx).sheet_open();
@@ -297,7 +228,6 @@ impl Frame {
 			return;
 		};
 		self.view_state.toggle_right_open(&key);
-		self.changes.home += 1;
 		self.changes.progress += 1;
 		self.changes.lesson += 1;
 		cx.notify();
@@ -309,18 +239,14 @@ impl Frame {
 			return None;
 		}
 		match self.place.shown() {
-			Place::Home if self.home_has_left(cx) => Some(SharedString::from(HOME_WORKSPACE_KEY)),
-			Place::SavedLesson(id) => {
-				let sp = self.lesson_space_id(id, cx);
-				Some(SharedString::from(workspace_key(sp.as_deref()).to_owned()))
-			}
+			Place::SavedLesson(id) => self.lesson_space_id(id, cx),
 			_ => None,
 		}
 	}
 
 	/// Opens or closes the Chats and files sheet on a space's page; toggles the inline left column
-	/// (`ow-left`) on Home and `SavedLesson` at `>= THREE_COL_AT`, or the overlay `Chats and files`
-	/// drawer at `< THREE_COL_AT` and on other pages.
+	/// (`ow-left`) in a space's chat at `>= THREE_COL_AT`, or the overlay `Chats and files` drawer at
+	/// `< THREE_COL_AT` and on other pages.
 	pub(crate) fn toggle_file_tree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		if matches!(self.place.shown(), Place::Space { page: SpacePage::Progress, .. }) {
 			self.progress.update(cx, |p, cx| if p.sheet_open() { p.close_sheet(window, cx) } else { p.open_sheet(false, window, cx) });
@@ -331,7 +257,6 @@ impl Frame {
 			if self.file_tree.read(cx).open {
 				self.file_tree.update(cx, |drawer, cx| drawer.close(cx));
 			}
-			self.changes.home += 1;
 			self.changes.progress += 1;
 			self.changes.lesson += 1;
 			cx.notify();
@@ -343,27 +268,12 @@ impl Frame {
 		cx.notify();
 	}
 
-	/// Opens the Chats and files sheet with its Find field on a space's page, Home's `Find chats` on
-	/// Home, or the Search sheet otherwise.
+	/// Opens the Chats and files sheet with its Find field on a space's page, or the Search sheet
+	/// otherwise.
 	pub(crate) fn open_one_window_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		match self.place.shown() {
-			Place::Home => self.open_home_find(window, cx),
 			Place::Space { page: SpacePage::Progress, .. } => self.progress.update(cx, |p, cx| p.open_sheet(true, window, cx)),
 			_ => self.show_search(window, cx),
-		}
-	}
-
-	/// Opens Home's left column if hidden and focuses Home's inline `Find chats` field on wide
-	/// windows, or opens the Search sheet when the inline rail is not mounted.
-	pub(crate) fn open_home_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		let page_w = window.viewport_size().width;
-		if fits_three_columns(page_w) && self.home_has_left(cx) {
-			self.view_state.set_left_open(HOME_WORKSPACE_KEY, true);
-			self.changes.home += 1;
-			self.home.update(cx, |p, cx| p.focus_chat_filter(window, cx));
-			cx.notify();
-		} else {
-			self.show_search(window, cx);
 		}
 	}
 

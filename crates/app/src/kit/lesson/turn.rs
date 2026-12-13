@@ -46,6 +46,8 @@ pub(crate) struct TurnParts<'a> {
 	/// What Ideas aims at beside the chat, and the chat itself.
 	pub(crate) ideas: (&'a Rc<IdeaFacts>, &'a ChatFact),
 	pub(crate) frame: &'a WeakEntity<Frame>,
+	/// A chat in no space: its foot asks for a space in place of the writing row.
+	pub(crate) unsorted: bool,
 }
 
 /// A typed answer as it was sent, drawn on a notched well, with the verdict beside it once given

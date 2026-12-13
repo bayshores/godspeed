@@ -10,6 +10,7 @@ use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, MouseButton, TestSupportExt as _, Window, div, px};
 
+use super::top_bar::between_looks;
 use crate::kit::{bar_tile, field};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, pixel};
@@ -33,7 +34,8 @@ pub(super) struct BarFind<'a> {
 	pub(super) found: Option<Found>,
 	pub(super) on_open: OnBar,
 	pub(super) on_close: OnBar,
-	pub(super) narrow: bool,
+	/// How far the field's room has traveled from the compact look's to the wide look's.
+	pub(super) wide: f32,
 }
 
 pub(super) fn bar_find(find: BarFind<'_>, cx: &App) -> AnyElement {
@@ -48,7 +50,7 @@ pub(super) fn bar_find(find: BarFind<'_>, cx: &App) -> AnyElement {
 	let well = div()
 		.id(ctl("head", "find-field"))
 		.relative()
-		.w(if find.narrow { px(150.) } else { px(220.) })
+		.w(px(between_looks(150., 220., find.wide)))
 		.h(tokens.size.bar_tile_h())
 		.px(px(12.))
 		.flex()

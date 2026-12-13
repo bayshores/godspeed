@@ -85,7 +85,7 @@ impl Frame {
 	/// Shared post-close cleanup across the sidebar menu, gap card, and Edit space dialog.
 	pub(crate) fn finish_closed_space(&mut self, space_id: SharedString, name: SharedString, color: usize, cx: &mut Context<Self>) {
 		if self.place.shown().space() == Some(&space_id) {
-			self.go(Place::Home, cx);
+			self.go_start(cx);
 		}
 		let frame = cx.entity();
 		let reopen_id = space_id;
@@ -101,7 +101,7 @@ impl Frame {
 		self.drop_lesson_drafts(lesson_ids, cx);
 		self.drop_space_views(&space_id);
 		if self.place.shown().space() == Some(&space_id) {
-			self.go(Place::Home, cx);
+			self.go_start(cx);
 		}
 	}
 
@@ -240,6 +240,12 @@ impl Frame {
 		};
 		let confirm = move |_: &mut Window, cx: &mut App| frame.update(cx, Frame::confirm_ask);
 		Some(dialog::ask_first(&modal.open, ask, cancel, confirm, window, cx))
+	}
+
+	/// The words of the notices on screen or leaving.
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn notice_words(&self) -> Vec<SharedString> {
+		self.notices.words()
 	}
 
 	/// Raises a notice at the window's foot and schedules its automatic leave.

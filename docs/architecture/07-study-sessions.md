@@ -4,9 +4,9 @@ Every new chat and study session is one unified record kind: `ChatKind::Chat`, s
 
 Started from:
 
-- The unified 1-button `"Ask anything"` composer on Home and in a space's panel (`crates/app/src/kit/one_window/middle_sheet.rs` and `crates/app/src/look/quiet/home/middle.rs`): press **Send** (or Enter) to create a chat (`create_chat`) that opens in place on `LessonPage` inside the Space or Home 3-column workspace, with no space on Home and the space's own on a space's page, and optional attachments or picked graph facts. Asking the teacher to teach a topic, or picking **"Teach me"** in a chat's Ideas outside a running plan, starts a study plan inside the same chat via `plan_init`; on the running plan's current step, "Teach me" goes on inside that plan
-- The left `Chats` rail and "All N sessions" on Home, or the Chats and files sheet on a space's page
-- Study or Continue on Home's Resume Strip and Deadlines cards, the lesson tile on a space's page, or Study on a deadline page
+- The unified 1-button `"Ask anything"` composer in a space's panel (`crates/app/src/kit/one_window/middle_sheet.rs`): press **Send** (or Enter) to create a chat (`create_chat`) in that space, which opens in place on `LessonPage` inside the space's 3-column workspace, with optional attachments or picked graph facts. The services refuse a new chat or lesson with no space (`NEEDS_A_SPACE`). Asking the teacher to teach a topic, or picking **"Teach me"** in a chat's Ideas outside a running plan, starts a study plan inside the same chat via `plan_init`; on the running plan's current step, "Teach me" goes on inside that plan
+- The Chats and files sheet on a space's page; the chats from before every chat had a space are listed under Unsorted chats (the Menu, the "+" page, and Search), where one opens read-only and "Move to a space" carries it into a space to go on
+- The lesson tile on a space's page, or Study on a deadline page
 - Study in a topic's or a fact's panel on the Graph tab, or Study on a Space page
 - "Go over it with {teacher}" on a mock's results
 - Study on a space's path (§6.3)
@@ -34,7 +34,7 @@ Lessons on files, the Document panel and homework sessions are in [7.2](07.2-les
 
 ### Unfinished lessons
 
-Each lesson row in the progress read carries `step` (`{ done, total }`, the steps the lesson's step bar ticks, only when the lesson has a plan: a visited step, and the current one while the lesson waits at its topic's stop or ended there, `steps_done_lh`), `problems` (`{ done, total }` of a homework lesson's deadline's list or a lesson on files' first file's, only when one is listed; its blocks show instead of the steps), `unfinished` (set only when true), on an unfinished row where its plan stopped (`stop`: `{ at, next }` while it waits at a stop, else `inTopic`: the topic it is in the middle of, `insert_stopping_place`) and `deadlineId` (the deadline it was started from). The app decides `unfinished` (`derive_progress::lesson_rows`, with `plan_finished` from `core::study::continue_study`), and Progress (the unfinished lessons in its Continue card; the finished ones in its Lessons sheet, never both), Home's Continue card and the Study page's Continue row all read it. Each of a deadline's lessons is unfinished on its own. A lesson is unfinished when:
+Each lesson row in the progress read carries `step` (`{ done, total }`, the steps the lesson's step bar ticks, only when the lesson has a plan: a visited step, and the current one while the lesson waits at its topic's stop or ended there, `steps_done_lh`), `problems` (`{ done, total }` of a homework lesson's deadline's list or a lesson on files' first file's, only when one is listed; its blocks show instead of the steps), `unfinished` (set only when true), on an unfinished row where its plan stopped (`stop`: `{ at, next }` while it waits at a stop, else `inTopic`: the topic it is in the middle of, `insert_stopping_place`) and `deadlineId` (the deadline it was started from). The app decides `unfinished` (`derive_progress::lesson_rows`, with `plan_finished` from `core::study::continue_study`), and Progress (the unfinished lessons in its Continue card; the finished ones in its Lessons sheet, never both) and the Study page's Continue row read it. Each of a deadline's lessons is unfinished on its own. A lesson is unfinished when:
 
 1. It is a homework lesson, it is its deadline's latest homework lesson, the deadline is not done and not every problem is done. A deadline with no problems posted counts as not every problem done.
 2. It is a lesson on files with problems listed, and one is not done.
@@ -43,13 +43,13 @@ Each lesson row in the progress read carries `step` (`{ done, total }`, the step
 
 ### The Continue hero
 
-The top action row of the One Window middle sheet (`crates/app/src/kit/one_window/middle_sheet.rs`) on both Space landing and Home across open spaces.
+The top action row of the One Window middle sheet (`crates/app/src/kit/one_window/middle_sheet.rs`) on a space's page.
 
 | Part | Rule |
 |---|---|
-| Top lesson | The unfinished one last worked in: its title (a link) across the card's width, when it was left and where it stopped (`leftWhen`: "2 hours ago, in the middle of Free list"), its blocks with their count, then More and the key Continue, or Work on it for homework. On Home each row also shows its space's colored square and name |
+| Top lesson | The unfinished one last worked in: its title (a link) across the card's width, when it was left and where it stopped (`leftWhen`: "2 hours ago, in the middle of Free list"), its blocks with their count, then More and the key Continue, or Work on it for homework. |
 | Rows under it | The older unfinished lessons, newest first, up to three lessons in all until "Show all N". A deadline's Lessons card draws its rows with the same list (`LessonList`) |
-| Bright keys | On Progress the card's key is the column's only one: the next deadline's keys, the path's key and an interview's Add the date are then plain, and a deadline key that would open the same lesson is left out. On Home the card's key is bright only when Home's next card has no bright key of its own |
+| Bright keys | On Progress the card's key is the column's only one: the next deadline's keys, the path's key and an interview's Add the date are then plain, and a deadline key that would open the same lesson is left out. |
 | Motion | It is at rest when the page loads. It folds open with the first unfinished lesson and folds away with the last. Another lesson at the top redraws that block, and rows slide to a new order. Reduced motion changes it at once |
 
 ### The chat and study agent

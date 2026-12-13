@@ -126,7 +126,7 @@ pub(crate) fn follow_leaving(window: &mut Window, cx: &mut App) -> bool {
 /// Follows the open page's space color `color`: its second ink at once, and the window's tint,
 /// which glides to it in sRGB, straight (a short fade under Reduce Motion), or follows at once while
 /// `at_once` (a color strip being dragged). The words and the traces of color on the glass take the
-/// tint as it goes. Home, which has no space, is tinted the first space's color. Call it once per
+/// tint as it goes. A page with no space is tinted the first space's color. Call it once per
 /// frame, before the page is drawn.
 pub(crate) fn follow_space(color: Option<Hsla>, at_once: bool, window: &mut Window, cx: &mut App) {
 	let spot = color.map_or(cx.look().tokens.text.one, |color| tint::mix(gpui_kit::white(), color, quiet::SPOT_SHARE));

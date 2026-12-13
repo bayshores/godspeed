@@ -62,6 +62,8 @@ pub(crate) struct LessonSeen {
 	pub(crate) ideas: Rc<IdeaFacts>,
 	pub(crate) chat: ChatFact,
 	pub(crate) frame: WeakEntity<Frame>,
+	/// A chat in no space, from before every chat had one: read only until it is moved into one.
+	pub(crate) unsorted: bool,
 }
 
 impl LessonSeen {
@@ -108,7 +110,14 @@ impl LessonSeen {
 			ideas: model.ideas.clone(),
 			chat,
 			frame: model.frame.downgrade(),
+			unsorted: page.unsorted(),
 		}
+	}
+
+	/// The keys that write into the chat rest, as while the teacher works: it works, or the chat is
+	/// read-only.
+	pub(crate) fn keys_rest(&self) -> bool {
+		self.view.busy || self.unsorted
 	}
 
 	/// The plan as the narrow bar and map button read it.
@@ -142,6 +151,7 @@ impl LessonSeen {
 			current_effort: self.chat_effort.as_deref(),
 			ideas: (&self.ideas, &self.chat),
 			frame: &self.frame,
+			unsorted: self.unsorted,
 		}
 	}
 }

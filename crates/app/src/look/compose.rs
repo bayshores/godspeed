@@ -84,8 +84,8 @@ pub(crate) struct DeadlineHead {
 
 /// What the top bar and page sub-head show about where you are.
 pub(crate) enum Head {
-	/// Home page.
-	Home,
+	/// The "+" page, where a space is made.
+	NewSpace,
 	/// A space's pages: Progress, Graph, or an enabled Space plugin tab.
 	Space { space: Space, page: Option<SpacePage>, active_plugin: Option<SharedString>, plugins: Vec<ShownPlugin> },
 	/// An active session: the space it belongs to, its own title and tools, and lesson plugins.
@@ -105,7 +105,7 @@ impl Head {
 			Head::Space { space, .. } => Some(space),
 			Head::Lesson { space, .. } | Head::Mock { space, .. } => space.as_ref(),
 			Head::Deadline(head) => head.space.as_ref(),
-			Head::Home | Head::Named => None,
+			Head::NewSpace | Head::Named => None,
 		}
 	}
 
@@ -163,8 +163,6 @@ pub(crate) struct FrameParts {
 	pub(crate) left_col_open: bool,
 	/// Whether the active workspace mounts an inline left column (`>= THREE_COL_AT`).
 	pub(crate) has_inline_left: bool,
-	/// Whether Home has a left `Chats` rail (open spaces, saved chats, or active chat filter).
-	pub(crate) home_has_left: bool,
 	/// Whether the active screen shows a collapsible right column (`>= TWO_COL_AT` workspace).
 	pub(crate) has_right_column: bool,
 	/// Whether the active workspace's right column is open (`⌘⌥B`).

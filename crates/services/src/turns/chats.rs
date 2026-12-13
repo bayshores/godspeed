@@ -21,6 +21,7 @@ use gs_json::{Json, json};
 use gs_store::graph::Ledger;
 
 use super::active_turns::{clear_turn_failure, is_turn_running};
+use super::chat_handler::read_only;
 use crate::App;
 use crate::graph::extraction_runs::{abort_extraction, extraction_statuses, runs};
 use crate::graph::graph::{delete_chat_from_graph, graph_revision};
@@ -155,6 +156,9 @@ pub fn end_chat_plan(app: &Arc<App>, chat_id: &str) -> Result<(), String> {
 		let Some(mut record) = app.stores.chats.get_chat(chat_id) else {
 			return Err("Chat not found.".to_owned());
 		};
+		if let Some(why) = read_only(&record) {
+			return Err(why.to_owned());
+		}
 		if !plan_running_now(&record) {
 			return Ok(());
 		}
@@ -320,6 +324,12 @@ mod tests {
 		assert_eq!(refused.code, "talk_kept");
 	}
 
+	/// A study chat in a space of its own, since a chat in no space takes no write.
+	fn study_chat(app: &App, title: &str) -> String {
+		let space = app.stores.spaces.create_space(&json!({ "name": title })).unwrap();
+		app.stores.chats.create_chat(title, Some("study"), space["id"].as_str(), None, &[]).unwrap()["id"].as_str().unwrap().to_owned()
+	}
+
 	#[test]
 	fn end_chat_plan_clears_active_plan_and_stop_at_checkpoint() {
 		use gs_core::messages::role::is_custom;
@@ -328,7 +338,7 @@ mod tests {
 		let plan_ended = new_plan_ended_marker()["customType"].str_or_empty().to_owned();
 		let root = scratch_dir("end-plan-stop");
 		let app = test_app(&root);
-		let chat_id = app.stores.chats.create_chat("Bayes", Some("study"), None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+		let chat_id = study_chat(&app, "Bayes");
 		let tree = json!({ "nodes": [{ "id": "reg", "title": "Regularization" }, { "id": "cv", "title": "Cross-validation" }], "edges": [] });
 		app.stores.chats.save_tree(&chat_id, &tree).unwrap();
 		app.stores.chats
@@ -367,7 +377,7 @@ mod tests {
 		let tree = json!({ "nodes": [{ "id": "reg", "title": "Regularization" }, { "id": "cv", "title": "Cross-validation" }], "edges": [] });
 
 		// 1. Open plan quiz check is dismissed before plan-ended.
-		let quiz_chat = app.stores.chats.create_chat("Quiz", Some("study"), None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+		let quiz_chat = study_chat(&app, "Quiz");
 		app.stores.chats.save_tree(&quiz_chat, &tree).unwrap();
 		app.stores.chats
 			.save_messages(
@@ -391,7 +401,7 @@ mod tests {
 		assert_eq!(msgs[dismissed_idx]["isError"], json!(false));
 
 		// 2. Shown unanswered opener is skipped before plan-ended.
-		let opener_chat = app.stores.chats.create_chat("Opener", Some("study"), None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+		let opener_chat = study_chat(&app, "Opener");
 		app.stores.chats.save_tree(&opener_chat, &tree).unwrap();
 		app.stores.chats
 			.save_messages(
@@ -426,7 +436,7 @@ mod tests {
 		let tree = json!({ "nodes": [{ "id": "reg", "title": "Regularization" }], "edges": [] });
 
 		// 1. No running plan: clean idempotent no-op.
-		let plain_id = app.stores.chats.create_chat("Plain", Some("study"), None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+		let plain_id = study_chat(&app, "Plain");
 		app.stores.chats.save_messages(&plain_id, &[json!({ "role": "user", "content": "Hello", "timestamp": 1 })]).unwrap();
 		let mut events = app.events.subscribe();
 		assert_eq!(end_chat_plan(&app, &plain_id), Ok(()));
@@ -434,7 +444,7 @@ mod tests {
 		assert!(events.try_recv().is_err(), "no-op emits no RecordChanged");
 
 		// 2. Active turn refuses and leaves messages unchanged.
-		let plan_id = app.stores.chats.create_chat("Planned", Some("study"), None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+		let plan_id = study_chat(&app, "Planned");
 		app.stores.chats.save_tree(&plan_id, &tree).unwrap();
 		let keep = json!({ "text": "Lambda prices large weights; it does not cap them.", "phrase": "Price, not cap" });
 		app.stores.chats

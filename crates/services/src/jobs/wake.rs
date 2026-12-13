@@ -63,6 +63,9 @@ pub(crate) struct Wake {
 	pub(super) user_steers: HashMap<String, Vec<UserSteer>>,
 	/// Chats whose pump runs (one per chat).
 	pub(super) pumping: HashSet<String>,
+	/// Chats asked to pump again while their pump was already running (for example, moved into a
+	/// space while the pump was parking), so an exiting pump restarts instead of stranding work.
+	pub(super) repump: HashSet<String>,
 	pub(super) last_sweep_at: i64,
 	next_seq: u64,
 }
@@ -147,6 +150,7 @@ pub(crate) fn discard_chat_deliveries(app: &App, chat_id: &str) {
 	let mut wake = app.jobs.wake.lock();
 	wake.queues.remove(chat_id);
 	wake.user_steers.remove(chat_id);
+	wake.repump.remove(chat_id);
 }
 
 pub(super) fn finalize_steer(app: &App, steer: &Json) {
@@ -161,6 +165,28 @@ pub(crate) fn deliver_job_result(app: &Arc<App>, steer: Json) {
 	let chat_id = chat_id_of(app, &steer);
 	queue_steer(app, &chat_id, steer);
 	pump(app, chat_id);
+}
+
+/// After a chat moves out of no space into a space, restores any pending deliveries from disk,
+/// clears deferred flags and starts the pump so waiting demos or jobs deliver.
+pub(crate) fn resume_moved_chat(app: &Arc<App>, chat_id: &str) {
+	if let Err(err) = restore_pending_deliveries(app, chat_id) {
+		eprintln!("[jobs] restore after move failed for {chat_id}: {err}");
+	}
+	let has_pending = {
+		let mut wake = app.jobs.wake.lock();
+		if let Some(queue) = wake.queues.get_mut(chat_id) {
+			for entry in queue.iter_mut() {
+				entry.deferred = false;
+			}
+			!queue.is_empty()
+		} else {
+			false
+		}
+	};
+	if has_pending {
+		pump(app, chat_id.to_owned());
+	}
 }
 
 /// True while the marker `id` waits to be delivered in the chat.

@@ -1,4 +1,4 @@
-//! Headless layout and live-service checks for the embedded Home and Space composer:
+//! Headless layout and live-service checks for a space page's composer and the "+" page:
 //! - Blank composer with both `Study` and `Ask` keys, attachments (PNG accept, HEIC refusal),
 //!   and the layout rules on plain chat and an active Lesson
 //! - Inline Quick check card inside Space and live due-review persistence.
@@ -61,14 +61,14 @@ fn check_composer_layout() {
 }
 
 fn check_study_attachments_and_zero_spaces() {
-	// 1. Zero-space new learner Home screen passes all rules cleanly at 1440, 1100, 640.
+	// 1. A new learner's "+" page passes all rules cleanly at 1440, 1100, 640.
 	for (width, class) in [(1440., crate::look::compose::Width::Wide), (1100., crate::look::compose::Width::Medium), (640., crate::look::compose::Width::Narrow)] {
-		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| views::new_learner(), Place::Home);
+		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| views::new_learner(), Place::NewSpace);
 		settle(&mut cx, window);
-		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "zero-space Home asked frames at rest ({width})");
+		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the \"+\" page asked frames at rest ({width})");
 		let mut breaches = check_frame_rules(&mut cx, window, class);
 		breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
-		assert!(breaches.is_empty(), "zero-space Home breaches at {width}:\n{}", breaches.join("\n"));
+		assert!(breaches.is_empty(), "the \"+\" page breaches at {width}:\n{}", breaches.join("\n"));
 	}
 
 	// 2. Attach valid PNG and unsupported HEIC -> chip + refusal line appear cleanly.

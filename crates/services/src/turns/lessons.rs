@@ -86,6 +86,12 @@ pub struct NotFound {
 }
 
 const NO_DEADLINE: NotFound = NotFound { code: "deadline_not_found", error: "No such deadline" };
+/// Every new chat is in a space; the chats in none are older ones, which the learner moves into one
+/// to go on.
+const NEEDS_A_SPACE: &str = "A chat needs a space. Pick one or make one first.";
+const NO_SPACE: NotFound = NotFound { code: "space_not_found", error: NEEDS_A_SPACE };
+/// Said for a new chat whose space was closed or deleted after it was picked.
+const SPACE_GONE: NotFound = NotFound { code: "space_not_found", error: "That space was closed or deleted." };
 
 struct Start {
 	title: String,
@@ -97,50 +103,41 @@ struct Start {
 	note: Option<String>,
 }
 
-/// Creates a new plain chat named by the first line of `text`, inside `space_id` when given.
-/// In-space chats open with their space card (no `study-context`, no `tree`).
-pub fn create_chat(app: &App, text: &str, space_id: Option<&str>) -> Result<Json, String> {
+/// Creates a new plain chat named by the first line of `text`, inside `space_id`, which it needs.
+/// It opens with its space card (no `study-context`, no `tree`). The inner Err says to the learner
+/// why the space did not take it; the outer Err is a chat that could not be saved.
+pub fn create_chat(app: &App, text: &str, space_id: Option<&str>) -> Result<Result<Json, NotFound>, String> {
 	create_chat_in(app, text, space_id, None)
 }
 
-/// `create_chat`, for a chat whose agent works in `folder` when one is given.
-pub(super) fn create_chat_in(app: &App, text: &str, space_id: Option<&str>, folder: Option<&str>) -> Result<Json, String> {
-	let space_id = space_id.filter(|id| !id.is_empty());
-	let _space = space_id.map(|id| app.locks.lock(LockKey::Space(id)));
-	let cls = match space_id {
-		Some(id) => match app.stores.spaces.get_space(id) {
-			Some(space) if !space["closed"].truthy() => Some(space),
-			_ => return Err(format!("no open space {id}")),
-		},
-		None => None,
+/// `create_chat`, for a chat whose agent works in `folder` when one is given. Every new chat needs
+/// a space, the terminal's too.
+pub(super) fn create_chat_in(app: &App, text: &str, space_id: Option<&str>, folder: Option<&str>) -> Result<Result<Json, NotFound>, String> {
+	let Some(space_id) = space_id.filter(|id| !id.is_empty()) else { return Ok(Err(NO_SPACE)) };
+	let _space = app.locks.lock(LockKey::Space(space_id));
+	let cls = match app.stores.spaces.get_space(space_id) {
+		Some(space) if !space["closed"].truthy() => space,
+		_ => return Ok(Err(SPACE_GONE)),
 	};
 	let (name, kind) = (crate::workspace::name::chat_name(text), ChatKind::Chat.name());
 	let chat = match folder {
-		Some(folder) => app.stores.chats.create_folder_chat(&name, kind, space_id, folder)?,
-		None => app.stores.chats.create_chat(&name, Some(kind), space_id, None, &[])?,
+		Some(folder) => app.stores.chats.create_folder_chat(&name, kind, Some(space_id), folder)?,
+		None => app.stores.chats.create_chat(&name, Some(kind), Some(space_id), None, &[])?,
 	};
-	if let Some(cls) = cls {
-		let chat_id = chat["id"].str_or_empty().to_owned();
-		app.stores.chats.save_messages(&chat_id, &[new_space_context_message(&space_card_for(app, &cls)?)])?;
-		return Ok(app.stores.chats.get_chat(&chat_id).unwrap_or(chat));
-	}
-	Ok(chat)
+	let chat_id = chat["id"].str_or_empty().to_owned();
+	app.stores.chats.save_messages(&chat_id, &[new_space_context_message(&space_card_for(app, &cls)?)])?;
+	Ok(Ok(app.stores.chats.get_chat(&chat_id).unwrap_or(chat)))
 }
 
 pub fn create_lesson(app: &Arc<App>, input: CreateLessonInput) -> Result<Result<Created, NotFound>, String> {
-	let scope = input.space_id.as_deref();
+	let Some(id) = input.space_id.as_deref().filter(|id| !id.is_empty()) else { return Ok(Err(NO_SPACE)) };
+	let scope = Some(id);
 	// Held from the space check to the finished lesson: a space delete takes this lock too, so it
 	// sees the new lesson, never a lesson born into a space it already removed.
-	let _space = scope.map(|id| app.locks.lock(LockKey::Space(id)));
-	let cls = match scope {
-		None => None,
-		Some(id) => match app.stores.spaces.get_space(id) {
-			Some(cls) => Some(cls),
-			None => return Ok(Err(NotFound { code: "space_not_found", error: "No such space" })),
-		},
-	};
-	if let Some(id) = &input.for_deadline
-		&& !cls.as_ref().is_some_and(|c| c["deadlines"].items().iter().any(|d| d["id"].as_str() == Some(id)))
+	let _space = app.locks.lock(LockKey::Space(id));
+	let Some(cls) = app.stores.spaces.get_space(id) else { return Ok(Err(NotFound { code: "space_not_found", error: "No such space" })) };
+	if let Some(deadline) = &input.for_deadline
+		&& !cls["deadlines"].items().iter().any(|d| d["id"].as_str() == Some(deadline))
 	{
 		return Ok(Err(NO_DEADLINE));
 	}
@@ -152,17 +149,13 @@ pub fn create_lesson(app: &Arc<App>, input: CreateLessonInput) -> Result<Result<
 		LessonStart::Deadline(id) => Some(id.as_str()),
 		_ => input.for_deadline.as_deref(),
 	};
-	let space_id = cls.as_ref().and_then(|c| c["id"].as_str());
 	let file_ids = match &input.start {
 		LessonStart::Files { file_ids, .. } => file_ids.as_slice(),
 		_ => &[],
 	};
-	let chat = app.stores.chats.create_chat(&title_from_prompt(&start.title), Some(ChatKind::Chat.name()), space_id, deadline_id, file_ids)?;
+	let chat = app.stores.chats.create_chat(&title_from_prompt(&start.title), Some(ChatKind::Chat.name()), scope, deadline_id, file_ids)?;
 	let chat_id = chat["id"].str_or_empty().to_owned();
-	let mut messages = Vec::new();
-	if let Some(cls) = &cls {
-		messages.push(new_space_context_message(&space_card_for(app, cls)?));
-	}
+	let mut messages = vec![new_space_context_message(&space_card_for(app, &cls)?)];
 	if !start.picks.is_empty() {
 		// The picks carry what the learner saw; the chains come from the lesson's own space graph.
 		let graph = graph_of(app, scope)?;
@@ -456,26 +449,42 @@ mod tests {
 	}
 
 	#[test]
-	fn create_chat_opens_with_space_card_when_in_a_space_and_rejects_closed_or_missing_space() {
+	fn create_chat_opens_with_its_space_card_and_rejects_no_space_or_a_closed_or_missing_one() {
 		let root = scratch_dir("create-chat");
 		let app = test_app(&root);
 		let space_id = app.stores.spaces.create_space(&gs_json::json!({ "name": "Algebra" })).unwrap()["id"].str_or_empty().to_owned();
 
-		let loose = create_chat(&app, "What is a group?", Some("")).unwrap();
-		assert_eq!((loose["kind"].as_str(), loose["title"].as_str()), (Some("study"), Some("What is a group?")));
-		assert!(loose["spaceId"].is_null());
-		assert!(loose["tree"].is_null());
-		assert!(loose["messages"].items().is_empty());
+		assert_eq!(create_chat(&app, "What is a group?", Some("")), Ok(Err(NO_SPACE)), "every new chat is in a space");
+		assert_eq!(create_chat(&app, "What is a group?", None), Ok(Err(NO_SPACE)));
+		let unstarted = CreateLessonInput { space_id: None, start: LessonStart::Typed { title: "Sets".to_owned(), picks: Vec::new(), nearest: Vec::new() }, for_deadline: None };
+		assert_eq!(create_lesson(&app, unstarted).unwrap().map(drop), Err(NO_SPACE), "every new lesson is in a space");
+		assert!(app.stores.chats.list_chats().is_empty());
 
-		let in_space = create_chat(&app, "What is a ring?", Some(&space_id)).unwrap();
-		assert_eq!((in_space["kind"].as_str(), in_space["spaceId"].as_str()), (Some("study"), Some(space_id.as_str())));
+		let in_space = create_chat(&app, "What is a ring?", Some(&space_id)).unwrap().unwrap();
+		assert_eq!((in_space["kind"].as_str(), in_space["title"].as_str(), in_space["spaceId"].as_str()), (Some("study"), Some("What is a ring?"), Some(space_id.as_str())));
 		assert!(in_space["tree"].is_null());
 		assert_eq!(in_space["messages"].items().len(), 1);
 		assert!(is_custom(&in_space["messages"][0], "space-context"));
 
-		assert!(create_chat(&app, "Hi", Some("spc_missing")).is_err());
+		assert_eq!(create_chat(&app, "Hi", Some("spc_missing")), Ok(Err(SPACE_GONE)));
 		app.stores.spaces.update_space(&space_id, &gs_json::json!({ "closed": true })).unwrap();
-		assert!(create_chat(&app, "Hi", Some(&space_id)).is_err());
+		assert_eq!(create_chat(&app, "Hi", Some(&space_id)), Ok(Err(SPACE_GONE)), "the learner reads why, with no space id in it");
+	}
+
+	/// Both ways to make a chat ask `create_chat_in`, which never makes one with no space: not from
+	/// the window, and not in a terminal's folder.
+	#[test]
+	fn no_chat_is_ever_made_with_no_space() {
+		let root = scratch_dir("needs-a-space");
+		let app = test_app(&root);
+		let folder = root.join("code");
+		std::fs::create_dir_all(&folder).unwrap();
+		let folder = folder.to_string_lossy();
+
+		assert_eq!(create_chat(&app, "Loops", None), Ok(Err(NO_SPACE)), "a chat from the window needs a space");
+		assert_eq!(create_chat_in(&app, "Loops", Some(""), None), Ok(Err(NO_SPACE)), "an empty space is no space");
+		assert_eq!(create_chat_in(&app, "Loops", None, Some(&folder)), Ok(Err(NO_SPACE)), "a terminal's chat in a folder needs a space too");
+		assert!(app.stores.chats.list_chats().is_empty());
 	}
 
 	#[test]

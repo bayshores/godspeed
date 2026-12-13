@@ -9,7 +9,7 @@ use crate::pages::{Place, SpacePage};
 /// What an address leads to.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Route {
-	Home,
+	NewSpace,
 	Study,
 	AskAlias,
 	NewAlias,
@@ -24,10 +24,11 @@ enum Route {
 	Lesson,
 }
 
-/// Every address of the window, including legacy `/ask` and `/new` aliases into Study. A part that
-/// starts with `:` stands for any one part, and one that ends with `?` may be left out.
+/// Every address of the window, including legacy `/ask` and `/new` aliases into Study. "/" is the
+/// "+" page. A part that starts with `:` stands for any one part, and one that ends with `?` may be
+/// left out.
 const ROUTES: [(&str, Route); 13] = [
-	("/", Route::Home),
+	("/", Route::NewSpace),
 	("/study/:id?", Route::Study),
 	("/ask/:id?", Route::AskAlias),
 	("/new", Route::NewAlias),
@@ -76,12 +77,11 @@ fn parts(pattern: &str, path: &str) -> Option<Vec<SharedString>> {
 fn place(route: Route, parts: &[SharedString], space: Option<SharedString>) -> Option<Place> {
 	let part = |at: usize| parts.get(at).cloned();
 	match route {
-		Route::Home => Some(Place::Home),
-		Route::Study | Route::AskAlias => Some(part(0).map_or(Place::Home, Place::SavedLesson)),
-		Route::NewAlias => Some(Place::Home),
+		Route::NewSpace | Route::NewAlias => Some(Place::NewSpace),
+		Route::Study | Route::AskAlias => Some(part(0).map_or(Place::NewSpace, Place::SavedLesson)),
 		Route::Settings => Some(Place::Settings),
 		Route::Graph => Some(space.map_or(Place::Graph, |id| Place::Space { id, page: SpacePage::Graph })),
-		Route::Progress => Some(space.map_or(Place::Home, |id| Place::Space { id, page: SpacePage::Progress })),
+		Route::Progress => Some(space.map_or(Place::NewSpace, |id| Place::Space { id, page: SpacePage::Progress })),
 		Route::Files | Route::Deadlines => space.map(|id| Place::Space { id, page: SpacePage::Progress }),
 		Route::Plugin => Some(Place::Plugin { space: space?, plugin: part(0)? }),
 		Route::Deadline => Some(Place::Deadline(part(0)?)),
@@ -97,7 +97,7 @@ pub(crate) fn path_of(place: &Place) -> (String, Option<SharedString>) {
 		SpacePage::Graph => Route::Graph,
 	};
 	match place {
-		Place::Home => (fill(Route::Home, &[]), None),
+		Place::NewSpace => (fill(Route::NewSpace, &[]), None),
 		Place::Settings => (fill(Route::Settings, &[]), None),
 		Place::Space { id, page: tab } => (fill(page(*tab), &[]), Some(id.clone())),
 		Place::Graph => (fill(Route::Graph, &[]), None),
@@ -137,7 +137,7 @@ mod tests {
 	fn every_address_leads_to_its_place_and_back() {
 		let id = |text: &str| SharedString::from(text.to_owned());
 		let places = [
-			Place::Home,
+			Place::NewSpace,
 			Place::Settings,
 			Place::Space { id: id("s1"), page: SpacePage::Progress },
 			Place::Space { id: id("s1"), page: SpacePage::Graph },
@@ -156,15 +156,15 @@ mod tests {
 		assert_eq!(place_of("/space/deadline/dl1/cheat-sheet", None), Place::Gone(id("/space/deadline/dl1/cheat-sheet")), "the cheat sheet's old address");
 		assert_eq!(path_of(&Place::SavedLesson(id("chat_1"))).0, "/chat/chat_1");
 		assert_eq!(place_of("/study/chat_1", None), Place::SavedLesson(id("chat_1")));
-		assert_eq!(place_of("/study", None), Place::Home);
-		assert_eq!(place_of("/ask", None), Place::Home);
+		assert_eq!(place_of("/study", None), Place::NewSpace);
+		assert_eq!(place_of("/ask", None), Place::NewSpace);
 		assert_eq!(place_of("/ask/chat_1", None), Place::SavedLesson(id("chat_1")));
 	}
 
 	#[test]
-	fn legacy_aliases_route_to_home_or_space_and_a_space_page_needs_its_space() {
-		assert_eq!(place_of("/new", None), Place::Home);
-		assert_eq!(place_of("/space", None), Place::Home);
+	fn legacy_aliases_route_to_the_plus_page_or_a_space_and_a_space_page_needs_its_space() {
+		assert_eq!(place_of("/new", None), Place::NewSpace);
+		assert_eq!(place_of("/space", None), Place::NewSpace);
 		assert_eq!(place_of("/space?space=s1", Some("s1")), Place::Space { id: "s1".into(), page: SpacePage::Progress });
 		assert_eq!(place_of("/space/files", Some("s1")), Place::Space { id: "s1".into(), page: SpacePage::Progress });
 		assert_eq!(place_of("/space/deadlines", Some("s1")), Place::Space { id: "s1".into(), page: SpacePage::Progress });
@@ -179,7 +179,7 @@ mod tests {
 		for gone in ["/chat", "/chat/", "/space/deadline", "/nowhere", "/space/mock/s1", "/chat/a/b", "/ask/a/b", "/study/a/b"] {
 			assert!(matches!(place_of(gone, None), Place::Gone(_)), "{gone}");
 		}
-		assert_eq!(place_of("/", None), Place::Home);
-		assert_eq!(place_of("", None), Place::Home);
+		assert_eq!(place_of("/", None), Place::NewSpace, "Home's old address");
+		assert_eq!(place_of("", None), Place::NewSpace);
 	}
 }

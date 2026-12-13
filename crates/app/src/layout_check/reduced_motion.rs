@@ -1,4 +1,4 @@
-//! Reduce motion, walked: with the system's Reduce motion on, Home, a space's Progress and the
+//! Reduce motion, walked: with the system's Reduce motion on, Settings, a space's Progress and the
 //! lesson's scripted turn are driven as a learner would, then the shortcuts list is opened and
 //! closed, and after each cause the frame drawn with no time passed is already at rest: no control,
 //! text or region in it moves or changes size after. A glide or a sliding fill measures on one
@@ -72,7 +72,7 @@ fn press(cx: &mut HeadlessAppContext, window: AnyWindowHandle, page: &str, thing
 
 #[test]
 fn under_reduce_motion_each_frame_after_a_cause_is_at_rest() {
-	let (mut cx, window, frame) = open(1500., |_| progress_full(clock::now_ms()), Place::Home);
+	let (mut cx, window, frame) = open(1500., |_| progress_full(clock::now_ms()), Place::Settings);
 	cx.update(|cx| cx.set_reduce_motion(true));
 	settle(&mut cx, window);
 	let walk = [
@@ -107,8 +107,8 @@ fn under_reduce_motion_each_frame_after_a_cause_is_at_rest() {
 	still(&mut cx, window, false, "streamed reply");
 	cx.update(|cx| lesson.update(cx, |page, cx| page.apply_fixture_verdict(Verdict::Wrong, Some(1), cx)));
 	at_rest(&mut cx, window, "lesson verdict");
-	press(&mut cx, window, "nav", "home");
-	at_rest(&mut cx, window, "Home in the sidebar");
+	press(&mut cx, window, "nav", &format!("space-{FULL}"));
+	at_rest(&mut cx, window, "the space's tab back from the lesson");
 	// The shortcuts list comes and goes with a fade alone.
 	cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.show_shortcuts(window, cx))).unwrap();
 	at_rest(&mut cx, window, "the shortcuts list opening");

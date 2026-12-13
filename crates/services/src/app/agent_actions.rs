@@ -179,7 +179,8 @@ pub fn record_answer(app: &App, lesson: &Json, answer: &Json) {
 }
 
 /// A deadline the learner saved in the app, with the verbs the agent's entries use: "Added Test
-/// 2", "Moved Test 2", "Marked Test 2 done". `change` is "added" or the saved patch.
+/// 2", "Moved Test 2", "Marked Test 2 done". `change` is "added" or the saved patch. Its page is
+/// the space's, which lists its deadlines.
 pub fn record_deadline_change(app: &App, space_id: &str, deadline: &Json, change: &Json) {
 	let name = deadline["name"].str_or_empty();
 	let label = match change.as_obj() {
@@ -191,7 +192,7 @@ pub fn record_deadline_change(app: &App, space_id: &str, deadline: &Json, change
 		}
 	};
 	let target = json!({ "kind": "deadline", "id": deadline["id"] });
-	record_agent_action(app, Some(LEARNER_SOURCE), &json!({ "label": label, "spaceId": space_id, "target": target, "page": "/" }), clock::now_ms());
+	record_agent_action(app, Some(LEARNER_SOURCE), &json!({ "label": label, "spaceId": space_id, "target": target, "page": "/space" }), clock::now_ms());
 }
 
 /// The learner undid what a space check changed: "Undid the check of CSE 21".

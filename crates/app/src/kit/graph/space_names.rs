@@ -4,6 +4,7 @@
 //! picture widens and narrows.
 
 use gpui_kit::{App, Bounds, Hsla, Pixels, SharedString, TextAlign, TruncateFrom, Window, fill, outline, point, px, size};
+use gs_core::contracts::space::UNSORTED;
 
 use super::canvas_paint::PaintState;
 use crate::kit::words::shape_single_line;
@@ -26,7 +27,7 @@ pub(crate) fn space_names(blocks: &[Option<SharedString>], feed: &Feed) -> Vec<S
 	blocks
 		.iter()
 		.filter_map(|block| match block {
-			None => Some(SpaceName { space: None, name: "Unsorted".into(), color: None }),
+			None => Some(SpaceName { space: None, name: UNSORTED.into(), color: None }),
 			Some(id) => spaces?.iter().find(|space| &space.id == id).map(|space| SpaceName { space: Some(id.clone()), name: space.name.clone(), color: Some(of_space(space)) }),
 		})
 		.collect()

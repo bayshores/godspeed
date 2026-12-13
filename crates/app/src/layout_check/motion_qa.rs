@@ -114,9 +114,10 @@ fn film_steps(cx: &mut HeadlessAppContext, w: AnyWindowHandle, crop: Option<(f32
 /// 1. Page travel (`travel.rs`) and tab sliding markers (`fill.rs` on top bar & space tabs).
 #[test]
 fn page_travel_and_tab_slide_wake_progress_and_rest() {
-	let (mut cx, window, frame) = open_in(size(px(1200.), px(720.)), |_| progress_full(clock::now_ms()), Place::Home);
+	let linear = Place::Space { id: "spc_lin".into(), page: SpacePage::Progress };
+	let (mut cx, window, frame) = open_in(size(px(1200.), px(720.)), |_| progress_full(clock::now_ms()), linear.clone());
 	settle(&mut cx, window);
-	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Home must open at rest");
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "a space's page must open at rest");
 
 	cx.update(|cx| frame.update(cx, |f, cx| f.go(Place::Space { id: FULL.into(), page: SpacePage::Progress }, cx)));
 	draw_now(&mut cx, window);
@@ -145,7 +146,7 @@ fn page_travel_and_tab_slide_wake_progress_and_rest() {
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "returning from Settings must rest at 0 frames");
 
 	cx.update(|cx| cx.set_reduce_motion(true));
-	cx.update(|cx| frame.update(cx, |f, cx| f.go(Place::Home, cx)));
+	cx.update(|cx| frame.update(cx, |f, cx| f.go(linear, cx)));
 	draw_now(&mut cx, window);
 	step_requested(&mut cx, window, 150);
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "reduced motion page switch must ask 0 frames");
@@ -349,7 +350,8 @@ fn stepped_list_and_error_line_wake_rise_fade_and_rest() {
 ///    never squishes while it drops.
 #[test]
 fn popup_menu_and_teachers_sheet_enter_exit_inert_and_no_squish() {
-	let (mut cx, window, frame) = open_in(size(px(1100.), px(640.)), |_| views::with_data(clock::now_ms()), Place::Home);
+	let probability = Place::Space { id: "spc_prob".into(), page: SpacePage::Progress };
+	let (mut cx, window, frame) = open_in(size(px(1100.), px(640.)), |_| views::with_data(clock::now_ms()), probability.clone());
 	settle(&mut cx, window);
 	cx.update_window(window, |_, w, cx| w.click(ctl("nav", "app"), cx)).unwrap();
 	draw_now(&mut cx, window);
@@ -361,7 +363,7 @@ fn popup_menu_and_teachers_sheet_enter_exit_inert_and_no_squish() {
 	step_requested(&mut cx, window, 32);
 	if cx.update_window(window, |_, w, _| w.try_find(ctl("menu", "settings")).is_some()).unwrap() {
 		cx.update_window(window, |_, w, cx| w.click(ctl("menu", "settings"), cx)).unwrap();
-		assert_eq!(cx.update(|cx| frame.read(cx).place().clone()), Place::Home, "exiting menu must NOT accept clicks");
+		assert_eq!(cx.update(|cx| frame.read(cx).place().clone()), probability, "exiting menu must NOT accept clicks");
 	}
 	step_requested(&mut cx, window, 250);
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0);

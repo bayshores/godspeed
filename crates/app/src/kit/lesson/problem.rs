@@ -290,10 +290,11 @@ fn matches_part_prefix(paragraph: &str, part: &str) -> bool {
 fn problem_choices(page: &Entity<LessonPage>, choices: &ProblemChoices, (picked, walked): (&[usize], Option<usize>), cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let hint = choices.multi_select.then(|| Words::new("Select all that apply", Role::Ui, tokens.text.two).named("lesson", "problem-multi-hint"));
-	// While a question waits the box answers it, so the problem's choices rest until it is answered.
+	// While a question waits the box answers it, so the problem's choices rest until it is answered;
+	// in a read-only chat they always rest.
 	let resting = {
 		let page = page.read(cx);
-		!page.homework.has_pinned_problem(&page.waits)
+		!page.homework.has_pinned_problem(&page.waits) || page.unsorted()
 	};
 	let rows = choices.labels.iter().enumerate().map(|(at, label)| {
 		let selected = picked.contains(&at);

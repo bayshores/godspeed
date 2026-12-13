@@ -16,20 +16,22 @@ use crate::pages::{Place, SpacePage};
 /// Each step's clicks, and the place they land at.
 fn steps() -> Vec<(Vec<ElementId>, Place)> {
 	let space = |id: &str, page| Place::Space { id: id.into(), page };
+	let linear = space("spc_lin", SpacePage::Progress);
 	let mut steps = vec![
-		(vec![ctl("home", "continue")], Place::SavedLesson("chat_trees".into())),
 		(vec![ctl("nav", "space-spc_prob")], space("spc_prob", SpacePage::Progress)),
 		(vec![ctl("head", "space-graph")], space("spc_prob", SpacePage::Graph)),
 		(vec![ctl("head", "space-graph")], space("spc_prob", SpacePage::Progress)),
 		(vec![ctl("progress", "add-deadline")], space("spc_prob", SpacePage::Progress)),
 		(vec![ctl("nav", "space-more-spc_prob"), ctl("menu", "edit-space")], space("spc_prob", SpacePage::Progress)),
 		(vec![ctl("nav", "add-space")], space("spc_prob", SpacePage::Progress)),
-		(vec![ctl("nav", "home"), ctl("nav", "space-spc_lin")], space("spc_lin", SpacePage::Progress)),
+		(vec![ctl("nav", "space-spc_lin")], linear.clone()),
 	];
-	for (thing, place) in [("settings", Place::Settings), ("keyboard-shortcuts", Place::Home), ("release-notes", Place::Home), ("report-a-bug", Place::Home)] {
-		steps.push((vec![ctl("nav", "home"), ctl("nav", "app"), ctl("menu", thing)], place));
+	for (thing, place) in [("settings", Place::Settings), ("keyboard-shortcuts", linear.clone()), ("release-notes", linear.clone()), ("report-a-bug", linear.clone())] {
+		steps.push((vec![ctl("nav", "space-spc_lin"), ctl("nav", "app"), ctl("menu", thing)], place));
 	}
-	steps.push((vec![ctl("nav", "home"), ctl("nav", "search")], Place::Home));
+	steps.push((vec![ctl("nav", "space-spc_lin"), ctl("nav", "search")], linear));
+	// A chat in no space is found from the Menu's Unsorted chats.
+	steps.push((vec![ctl("nav", "app"), ctl("menu", "unsorted-chats"), ctl("search", "lesson-chat_loose")], Place::SavedLesson("chat_loose".into())));
 	steps
 }
 
@@ -120,7 +122,7 @@ pub(super) fn sized_up(window: &Window, control: &ElementId) -> Option<Bounds<Pi
 
 /// Walks every step in a window `width` wide.
 fn walk(width: f32) -> (HeadlessAppContext, AnyWindowHandle) {
-	let (mut cx, window, frame) = open(width, |_| views::with_data(clock::now_ms()), Place::Home);
+	let (mut cx, window, frame) = open(width, |_| views::with_data(clock::now_ms()), Place::Settings);
 	for (clicks, place) in steps() {
 		for control in &clicks {
 			scroll_to(&mut cx, window, control);
@@ -138,7 +140,7 @@ fn walk(width: f32) -> (HeadlessAppContext, AnyWindowHandle) {
 /// also from a page where no field holds the keys.
 #[test]
 fn back_and_forward_keys_walk_the_places_visited() {
-	let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Home);
+	let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Settings);
 	let space = |id: &str| Place::Space { id: id.into(), page: SpacePage::Progress };
 	click_and_settle(&mut cx, window, ctl("nav", "space-spc_span"));
 	// A space closed since its page was visited.
@@ -146,7 +148,7 @@ fn back_and_forward_keys_walk_the_places_visited() {
 	// The row settles before the next click, as a learner sees a tab before clicking it.
 	settle(&mut cx, window);
 	click_and_settle(&mut cx, window, ctl("nav", "space-spc_prob"));
-	for (key, to) in [("cmd-[", space("spc_span")), ("cmd-[", Place::Home), ("cmd-]", space("spc_span")), ("cmd-]", space("spc_prob"))] {
+	for (key, to) in [("cmd-[", space("spc_span")), ("cmd-[", Place::Settings), ("cmd-]", space("spc_span")), ("cmd-]", space("spc_prob"))] {
 		cx.update_window(window, |_, window, cx| window.press(key, cx)).unwrap();
 		settle(&mut cx, window);
 		assert_eq!(cx.update(|cx| frame.read(cx).place()), to, "after {key}");
@@ -178,7 +180,7 @@ fn every_place_is_reachable_at_narrow_width() {
 #[test]
 fn the_top_bar_holds_its_height_across_widths() {
 	for width in [720., 900., 1100., 1500., 2200.] {
-		let (mut cx, window, _frame) = open(width, |_| views::with_data(clock::now_ms()), Place::Home);
+		let (mut cx, window, _frame) = open(width, |_| views::with_data(clock::now_ms()), Place::Settings);
 		settle(&mut cx, window);
 		let bar_h = cx.update_window(window, |_, window, _| f32::from(region_bounds(window, "reg:top-bar").expect("top-bar region").size.height)).unwrap();
 		assert!((bar_h - 48.).abs() <= 1., "top bar at {width} was {bar_h}, expected 48");

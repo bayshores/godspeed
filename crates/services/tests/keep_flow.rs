@@ -149,7 +149,8 @@ fn right(tool_call_id: &str) -> ChatInput {
 
 /// A Study lesson on Regularization whose learner asked to start, and the teacher's first turn.
 async fn study_lesson(fx: &Fixture, first: Vec<FakeStep>) -> String {
-	let chat_id = fx.app.stores.chats.create_chat("Study for Midterm", Some("study"), None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+	let space = fx.app.stores.spaces.create_space(&json!({ "name": "Machine Learning" })).unwrap();
+	let chat_id = fx.app.stores.chats.create_chat("Study for Midterm", Some("study"), space["id"].as_str(), None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
 	let tree = json!({ "nodes": [{ "id": "reg", "title": "Regularization" }], "edges": [] });
 	fx.app.stores.chats.save_tree(&chat_id, &tree).unwrap();
 	fx.turn(&chat_id, text("Teach me Regularization."), first).await;

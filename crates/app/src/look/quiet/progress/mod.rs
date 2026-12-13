@@ -236,7 +236,7 @@ fn sheet_of(model: &ProgressModel, shown: &Shown, open: &Open, room: Room, windo
 	let (chats, files) = sheet_lists(&spec, window, cx);
 	let tokens = &cx.look().tokens;
 	let made = (!shown.made.is_empty()).then(|| {
-		let rows: Vec<AnyElement> = shown.made.iter().map(|item| made_row(PAGE, item, Some(&spec.on_open_file), &model.frame, window, cx)).collect();
+		let rows: Vec<AnyElement> = shown.made.iter().map(|item| made_row(PAGE, item, &spec.on_open_file, &model.frame, window, cx)).collect();
 		v_flex()
 			.id(reg(&format!("{PAGE}:made")))
 			.w_full()
@@ -298,7 +298,7 @@ fn left_spec<'a>(
 	let new_frame = model.frame.clone();
 	let new_space = sp_id.clone();
 	let on_new_chat = Rc::new(move |window: &mut Window, cx: &mut App| {
-		new_frame.update(cx, |f, cx| f.go_new_chat(Some(new_space.clone()), true, window, cx));
+		new_frame.update(cx, |f, cx| f.go_new_chat(new_space.clone(), true, window, cx));
 	});
 
 	let page_clear_chats = model.page.clone();
@@ -385,7 +385,6 @@ pub(crate) fn space_right_deadlines_body(
 	right_deadlines_body(
 		RightColumnSpec {
 			page: PAGE,
-			space_color: Some(model.space.color_index),
 			gap: model.right_gap.as_ref(),
 			featured_deadline: shown.featured_deadline.as_ref(),
 			later_deadlines: &shown.later_deadlines,

@@ -60,7 +60,7 @@ pub(super) fn apply(tokens: &Tokens, cx: &mut App) {
 /// date picker's calendar). Those draw no background inside themselves, so their fill is the
 /// panel as seen over the page, opaque. In the calendar the chosen day is the lit tile as seen
 /// there (never a solid white tile) in the words' full color, and today has no fill and its number
-/// in the space's second ink (Home's too, so it is always told apart).
+/// in the space's second ink (with no space too, so it is always told apart).
 fn set_tinted(theme: &mut Theme, text: TextTiers, lit: Hsla, tint: Hsla, popover: Hsla) {
 	theme.foreground = text.one;
 	theme.muted_foreground = text.two;

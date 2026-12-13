@@ -36,7 +36,7 @@ pub(crate) enum ActivityRow {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct UnsentAsk {
 	pub(crate) line: SharedString,
-	pub(crate) space_id: Option<SharedString>,
+	pub(crate) space_id: SharedString,
 }
 
 /// What waits on the learner, the teacher's sheet's first rows: asks that did not go through, the

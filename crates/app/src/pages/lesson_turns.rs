@@ -109,7 +109,7 @@ impl LessonPage {
 	/// text). Never reads from or clears the foot chat composer (`self.writing`).
 	pub(crate) fn submit_answer(&mut self, cx: &mut Context<Self>) {
 		let Waits::Asking(asking) = &self.waits else { return };
-		if asking.sent.is_some() {
+		if asking.sent.is_some() || self.unsorted() {
 			return;
 		}
 		let written_text = self.written_text(cx).trim().to_owned();
@@ -385,6 +385,10 @@ impl LessonPage {
 							page.reload_chat(chat_id, cx);
 							cx.notify();
 						}
+						Ok(Ok(KeepGoing::InNoSpace(why))) => {
+							page.failure = Some(Failed::line(why));
+							cx.notify();
+						}
 						Ok(Err(why)) | Err(why) => {
 							page.failure = Some(Failed::line(why));
 							cx.notify();
@@ -406,7 +410,7 @@ impl LessonPage {
 		}
 	}
 
-	/// Sends the opening prompt (and any draft attachments added on Home or Space) owed by a newly
+	/// Sends the opening prompt (and any draft attachments added on a space page) owed by a newly
 	/// created session so Turn 1 starts immediately, showing the learner's opening plate at once.
 	pub(super) fn start_initial_turn(&mut self, first: FirstLine, drafts: Vec<DraftAttachment>, cx: &mut Context<Self>) {
 		let prompt = match first {

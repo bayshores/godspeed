@@ -13,7 +13,7 @@ flowchart TB
     LEARNER["the learner"]
 
     subgraph STAGE["Stage: the app's screens (write nothing)"]
-        UI["Home, Ask page, space pages, lesson screen, Graph page, teacher panel"]
+        UI["The + page, space pages, lesson screen, Graph page, teacher panel"]
     end
 
     subgraph CLASSROOM["Classroom: writes data/chats"]

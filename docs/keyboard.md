@@ -42,12 +42,12 @@ An entry with no action (`listed` in the registry) is a key one surface owns, li
 | Open Settings | ⌘, | `frame/keys.rs`, goes to Settings |
 | Search chats | ⌘⇧F | `frame/keys.rs` opens the Search sheet (`crates/app/src/kit/search.rs`) on every page with the top bar; first-run setup, which has no bar, does not bind it |
 | Go to Graph | ⌘G | `frame/keys.rs`, goes to the Graph page |
-| New chat | ⌘N | `frame/keys.rs`, focuses the Home or Space "Ask anything" composer |
+| New chat | ⌘N | `frame/keys.rs`, focuses the open space's "Ask anything" composer, else the start space's; with no space open it goes to the "+" page |
 | Show or hide left column or File Tree | ⌘B | `frame/keys.rs` (`toggle_file_tree`): opens or closes the Chats and files sheet on a space's page, toggles the inline left rail at 1340 pt and up, or opens the File Tree drawer on narrower windows and other pages |
-| Show or hide right column | ⌥⌘B | `frame/keys.rs` (`toggle_right_column`): smoothly glides the 368 pt right Plan, File and Deadlines column open or closed on Home and beside a chat, at 960 pt and up. A space's page has no right column: a file opened there shows in a pane at the window's right, which its own Close key closes |
+| Show or hide right column | ⌥⌘B | `frame/keys.rs` (`toggle_right_column`): smoothly glides the 368 pt right Plan, File and Deadlines column open or closed beside a space's chat, at 960 pt and up. A space's page has no right column: a file opened there shows in a pane at the window's right, which its own Close key closes |
 | Rename session | F2 | `frame/keys.rs`, the open lesson or chat (`start_rename`) |
 | Show or hide all your thinking | ⌘T | `frame/keys.rs`, the open lesson (`toggle_thinking`) |
-| Find | ⌘F | the open page: the inline Chats and Files filter on Home, the Chats and files sheet with its Find field on a space's page, Find in the top bar of Graph or Files (`crates/app/src/look/quiet/bar_find.rs`), or text Find in a lesson (`crates/app/src/pages/lesson_find.rs`) |
+| Find | ⌘F | the open page: the Chats and files sheet with its Find field on a space's page, Find in the top bar of Graph or Files (`crates/app/src/look/quiet/bar_find.rs`), or text Find in a lesson (`crates/app/src/pages/lesson_find.rs`) |
 | Show keyboard shortcuts | ? | `frame/keys.rs` opens the list, which the top bar's Menu line and the Help menu open too |
 
 On the Mac the menu bar owns ⌘, (godspeed, Settings…), ⌘N (File, Study), ⌘⇧F (File, Search Chats), ⌘G (Go, Graph), ⌘[ (Go, Back) and ⌘] (Go, Forward) (`crates/app/src/os/menus.rs`). Help, Keyboard Shortcuts has no key: a bare `?` would take it from the field being typed in. It opens the same list as the `?` key, on every system.
@@ -80,7 +80,7 @@ The Graph page's picture (`crates/app/src/pages/graph_keys.rs`) is one Tab stop:
 
 ## Question rows
 
-While a question is open, the lesson's question card owns these keys (`crates/app/src/kit/lesson/choice_keys.rs`). The rows of a choice problem use the same keys; there Enter sends and Tab moves to the field in the lesson's writing row. They work only when focus is not in a text field, and never with a modifier held.
+While a question is open, the lesson's question card owns these keys (`crates/app/src/kit/lesson/choice_keys.rs`). The rows of a choice problem use the same keys; there Enter sends and Tab moves to the field in the lesson's writing row. They work only when focus is not in a text field, never with a modifier held, and never in a read-only chat (one in no space), whose keys show switched off.
 
 | Key | What it does |
 |---|---|
@@ -95,4 +95,4 @@ From the written check field, Tab moves on as usual to Stuck?, Skip, and Answer.
 
 ## The writing row and next keys
 
-With no question or problem open, Enter away from a text field presses the next key ("Continue" on a checkpoint card or in the foot row, "Next problem", "Start problem N", "Done for today", or "Start again"). Enter in the foot "Ask anything" box always sends a chat message (or steers a running reply) via `Send` (`crates/app/src/kit/lesson/foot.rs`) and never grades an open check card; Shift+Enter makes a new line.
+With no question or problem open, Enter away from a text field presses the next key ("Continue" on a checkpoint card or in the foot row, "Next problem", "Start problem N", "Done for today", or "Start again"), except in a read-only chat. Enter in the foot "Ask anything" box always sends a chat message (or steers a running reply) via `Send` (`crates/app/src/kit/lesson/foot.rs`) and never grades an open check card; Shift+Enter makes a new line.

@@ -1,5 +1,5 @@
 //! Headless Mac layout, interaction, theme, and live-service checks for global multi-space file
-//! sync (Top Bar `Sync` word, Home sync band, and the Sync files dialog).
+//! sync (no `Sync` word in the top bar, and the Sync files dialog).
 
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock};
@@ -18,7 +18,7 @@ use super::{HEIGHT, click_and_settle, frames_asked_at_rest, open_in, settle, vie
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
-use crate::pages::Place;
+use crate::pages::{Place, SpacePage};
 use crate::records::feed::tests::RUNTIME;
 
 fn mixed_sync_overview() -> Vec<SpaceSyncStatus> {
@@ -128,7 +128,7 @@ fn press_escape(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 #[test]
 pub(super) fn global_file_sync_home_and_dialog_pass_at_all_widths_and_themes() {
 	LazyLock::force(&RUNTIME);
-	check_home_sync_band_and_dismissal();
+	check_no_sync_word_in_the_bar();
 	check_sync_dialog_widths_themes_and_selection();
 	check_live_sync_service_round_trip();
 }
@@ -138,14 +138,13 @@ fn open_sync_from_space_menu(cx: &mut HeadlessAppContext, window: AnyWindowHandl
 	cx.update_window(window, |_, window, cx| window.click(ctl("menu", "sync-space-files"), cx)).unwrap();
 }
 
-fn check_home_sync_band_and_dismissal() {
+fn check_no_sync_word_in_the_bar() {
 	let now = clock::now_ms();
 
-	// One Window hides the top-bar Sync word and Home sync band; Sync is reached from the
-	// active space tab's `...` menu (`Sync files now`).
-	let (mut cx, window, _) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Home);
+	// The top bar has no Sync word; Sync is reached from the active space tab's `...` menu
+	// (`Sync files now`).
+	let (mut cx, window, _) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
-	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("home:sync-band")).is_none()).unwrap());
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("head", "sync-files")).is_none()).unwrap());
 }
 

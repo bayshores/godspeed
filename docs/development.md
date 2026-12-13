@@ -113,7 +113,7 @@ To import notes while testing, use the app: a space's linked folder or Files pag
 |---|---|
 | `tests/desktop/` | The release, packaging and build-folder scripts, and the Claude helper. |
 | `tests/repo/` | Checks of the repo itself ([checks.md](checks.md)), with their lists of exceptions in `exceptions/`. |
-| `tests/fixtures/` | Fixtures. `golden-data/` is a real data folder, never edited by hand. |
+| `tests/fixtures/` | Fixtures. `golden-data/` is a real data folder, never edited by hand. `released-chats/` holds chats and a space as release 0.6.87 saved them; its README says how to make it again. |
 | `tests/skills/` | The skill's Python tests. |
 
 ### scripts

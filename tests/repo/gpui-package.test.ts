@@ -218,7 +218,7 @@ describe("standalone GPUI packaging templates and naming", () => {
 	});
 
 	it("passes a self-test only when nothing but the excused checks failed, and the run exited for that", () => {
-		const pass = "self-test: pass: Home reads the data folder's spaces (0 read)";
+		const pass = "self-test: pass: the window reads the data folder's spaces (0 read)";
 		const lessonFailed = [pass, `self-test: FAIL: ${LESSON_CHECKS[0]}: Not logged in`, `self-test: FAIL: ${LESSON_CHECKS[1]}: no question came`].join("\n");
 		const smoke = (stderr: string, code: number) => selfTestVerdict(stderr, code, { allowed: LESSON_CHECKS });
 		assert.equal(smoke(pass, 0), null);

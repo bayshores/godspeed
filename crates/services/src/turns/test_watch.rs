@@ -491,7 +491,8 @@ mod tests {
 	fn posed(app: &App, root: &std::path::Path, command: &str) -> (String, PathBuf) {
 		let folder = root.join("code");
 		std::fs::create_dir_all(&folder).unwrap();
-		let chat = create_folder_chat(app, "Two sum", None, &folder.to_string_lossy()).unwrap();
+		let space = app.stores.spaces.create_space(&json!({ "name": "Code" })).unwrap();
+		let chat = create_folder_chat(app, "Two sum", space["id"].as_str(), &folder.to_string_lossy()).unwrap().unwrap();
 		let chat_id = chat["id"].as_str().unwrap().to_owned();
 		let pose = json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "p1", "name": "problem", "arguments": { "statement": "s", "file": "answer.txt", "test": command } }] });
 		let went_through = json!({ "role": "toolResult", "toolCallId": "p1", "toolName": "problem", "isError": false });
@@ -669,7 +670,8 @@ mod tests {
 		// A tool started in another chat that works in the same folder reaches this chat's watch.
 		let _again = start_test(&app, &chat_id).unwrap();
 		while next_run(&mut events, &chat_id).await.is_none() {}
-		let other = create_folder_chat(&app, "Other", None, &folder.to_string_lossy()).unwrap()["id"].as_str().unwrap().to_owned();
+		let space = app.stores.chats.get_chat(&chat_id).unwrap()["spaceId"].clone();
+		let other = create_folder_chat(&app, "Other", space.as_str(), &folder.to_string_lossy()).unwrap().unwrap()["id"].as_str().unwrap().to_owned();
 		assert_eq!(handle_chat_input(&app, &other, text("Run it."), Some(SentFrom::Window)).await, TurnStartOutcome::Accepted);
 		record_with(&app, &other, "I ran a command.").await;
 		assert_eq!(next_told(&mut events, &chat_id).await, TestRunEvent::Unwatched { problem_call_id: "p1".to_owned() });

@@ -951,7 +951,6 @@
 				"page": {
 					"type": "string",
 					"enum": [
-						"home",
 						"progress",
 						"files",
 						"deadlines",
@@ -959,11 +958,11 @@
 						"deadline",
 						"lesson"
 					],
-					"description": "home, a space's progress, files, deadlines or graph, a deadline, or a lesson."
+					"description": "A space's progress, files, deadlines or graph, the graph of the facts in no space, a deadline, or a lesson."
 				},
 				"space_id": {
 					"type": "string",
-					"description": "With progress, files, deadlines or graph: defaults to this chat's space when omitted; pass a space_id from list_spaces or \"none\" for no space (not for files or deadlines)."
+					"description": "With progress, files, deadlines or graph: defaults to this chat's space when omitted; pass a space_id from list_spaces, or \"none\" for the graph of the facts in no space."
 				},
 				"deadline_id": {
 					"type": "string",

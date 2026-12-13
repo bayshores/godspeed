@@ -1,5 +1,5 @@
 //! Headless Mac tests for native OS menus and menu-driven actions (`os::menus`):
-//! verifies menu bar routing (`GoHome`, `Study`, `GoProgress`,
+//! verifies menu bar routing (`Study`, `GoProgress`,
 //! `GoToGraph`, `CheckForUpdates`, `SearchChats`, `ShowShortcuts`, `AboutApp`), zoom ladder
 //! shortcuts (`⌘=`, `⌘-`, `⌘0`) including magnifier reset, No-space Go routing, and About dialog
 //! layout rules and `Esc` dismissal.
@@ -20,7 +20,7 @@ use crate::headless;
 use crate::kit::keymap::{GoToGraph, OpenSettings, SearchChats, ShowShortcuts, Study};
 use crate::kit::reg;
 use crate::magnifier::Camera;
-use crate::os::menus::{AboutApp, CheckForUpdates, EnsureWindow, GoHome, GoProgress, ZoomIn, ZoomOut, ZoomReset, register_reopen_handlers};
+use crate::os::menus::{AboutApp, CheckForUpdates, EnsureWindow, GoProgress, ZoomIn, ZoomOut, ZoomReset, register_reopen_handlers};
 use crate::pages::{Place, SpacePage};
 
 fn dispatch(cx: &mut HeadlessAppContext, window: AnyWindowHandle, action: impl Action) {
@@ -68,8 +68,6 @@ pub(super) fn os_menu_actions_route_places_zoom_and_about_dialog_cleanly() {
 	assert_eq!(place(&mut cx, &frame), space(SpacePage::Progress));
 	dispatch(&mut cx, window, Study);
 	assert_eq!(place(&mut cx, &frame), space(SpacePage::Progress), "Study focuses the composer in the active Space");
-	dispatch(&mut cx, window, GoHome);
-	assert_eq!(place(&mut cx, &frame), Place::Home);
 	dispatch(&mut cx, window, CheckForUpdates);
 	assert_eq!(place(&mut cx, &frame), Place::Settings);
 
@@ -108,11 +106,11 @@ pub(super) fn os_menu_actions_route_places_zoom_and_about_dialog_cleanly() {
 	assert!((size_of(&mut cx) - 1.0).abs() < 1e-4);
 	assert!((cx.update(|cx| frame.read(cx).magnifier().zoom) - 1.0).abs() < 1e-4, "Actual Size did not reset page magnifier");
 
-	// 4. With no open spaces, Go menu routes Graph to Place::Graph and Progress to Home.
-	let (mut cx, window, frame) = open(1100., |_| views::new_learner(), Place::Home);
+	// 4. With no open spaces, Go menu routes Graph to Place::Graph and Progress to the "+" page.
+	let (mut cx, window, frame) = open(1100., |_| views::new_learner(), Place::NewSpace);
 	settle(&mut cx, window);
 	dispatch(&mut cx, window, GoProgress);
-	assert_eq!(place(&mut cx, &frame), Place::Home);
+	assert_eq!(place(&mut cx, &frame), Place::NewSpace);
 	dispatch(&mut cx, window, GoToGraph);
 	assert_eq!(place(&mut cx, &frame), Place::Graph);
 

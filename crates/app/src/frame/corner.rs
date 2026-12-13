@@ -19,8 +19,8 @@ use super::check_offer::OfferAnswer;
 use crate::bridge;
 use crate::derive::gap_card::{corner_cards_held, gap_to_show, overdue_to_ask, update_line};
 use crate::derive::space_dialog::{SpaceCheckCard, SpaceCheckOffer, add_check, undone_words};
-use crate::kit::home_gap::{GapCardModel, gap_card};
-use crate::kit::home_overdue::{OverdueModel, overdue_notice};
+use crate::kit::gap_notice::{GapCardModel, gap_card};
+use crate::kit::overdue_notice::{OverdueModel, overdue_notice};
 use crate::kit::notice::NoticeSpec;
 use crate::kit::one_window::right_column::RightGapData;
 use crate::kit::space_check::{SpaceCheckMode, SpaceCheckOfferView, SpaceCheckView, space_check_card, space_check_offer_card};
@@ -48,7 +48,7 @@ pub(super) struct CornerState {
 	pub(super) offer_busy: bool,
 	/// Why the last Run check or Skip was refused, with the space it was for.
 	pub(super) offer_error: Option<(SharedString, SharedString)>,
-	/// Monotonic change count so cached Home models rebuild when overdue state changes.
+	/// Monotonic change count so cached page models rebuild when overdue state changes.
 	pub(super) version: u64,
 	_gap_save: Task<()>,
 	_overdue_save: Task<()>,
@@ -88,17 +88,16 @@ impl Default for CornerState {
 
 impl Frame {
 	/// Hands `line` to the teacher: opens the teacher's sheet to watch at once, and when live services
-	/// are attached creates a real chat (scoped to `space_id` when given, otherwise the current
-	/// default space) and dispatches the turn. The same ask left from a failure gives way to it; a
-	/// new failure lists it again.
-	pub(crate) fn ask_teacher(&mut self, line: SharedString, space_id: Option<SharedString>, cx: &mut Context<Self>) {
-		let space = space_id.filter(|id| !id.is_empty()).or_else(|| self.new_chat_space_id(cx).map(SharedString::from));
-		self.forget_unsent_ask(&line, space.as_deref(), cx);
+	/// are attached creates a real chat in `space_id` and dispatches the turn. The same ask left from
+	/// a failure gives way to it; a new failure lists it again, for Try again. A space closed or
+	/// deleted meanwhile is said in the services' words and not listed, since Try again would be
+	/// refused the same way.
+	pub(crate) fn ask_teacher(&mut self, line: SharedString, space_id: SharedString, cx: &mut Context<Self>) {
+		self.forget_unsent_ask(&line, &space_id, cx);
 		self.stay_and_watch(line.clone(), cx);
 		let Some(app) = self.app.clone() else { return };
 		let prompt = line.to_string();
-		let failed_space = space.clone();
-		let space = space.map(|id| id.to_string());
+		let space = space_id.to_string();
 		self.corner.next_ask = self.corner.next_ask.wrapping_add(1);
 		let ask_id = self.corner.next_ask;
 		let task = bridge::run(
@@ -107,22 +106,31 @@ impl Frame {
 			async move {
 				let app_create = app.clone();
 				let prompt_create = prompt.clone();
-				let chat = gs_base::tasks::spawn_blocking("create chat", move || create_chat(&app_create, &prompt_create, space.as_deref()))
+				let made = gs_base::tasks::spawn_blocking("create chat", move || create_chat(&app_create, &prompt_create, Some(&space)))
 					.await
 					.map_err(|err| err.to_string())??;
+				let chat = match made {
+					Ok(chat) => chat,
+					Err(refused) => return Ok(Err(refused.error)),
+				};
 				let chat_id = chat["id"].str_or_empty().to_owned();
-				send_input(&app, &chat_id, ChatInput::Text { text: prompt, attachments: None, about: None }, SentFrom::Window).await.map(|()| chat_id).map_err(|not_sent| not_sent.sentence)
+				send_input(&app, &chat_id, ChatInput::Text { text: prompt, attachments: None, about: None }, SentFrom::Window).await.map(|()| Ok(chat_id)).map_err(|not_sent| not_sent.sentence)
 			},
 			move |frame, result, cx| {
 				frame.corner.asks.remove(&ask_id);
 				match result {
-					Ok(Ok(chat_id)) => {
+					Ok(Ok(Ok(chat_id))) => {
 						frame.asked_chat_made(&line, chat_id.into(), cx);
 						frame.reload_activity(cx);
 					}
+					Ok(Ok(Err(refused))) => {
+						eprintln!("[ask] the space {space_id} took no chat: {refused}");
+						frame.asked_refused(&line, cx);
+						frame.notify_notice(NoticeSpec { space_color: None, words: refused.into(), error: true, undo: None }, cx);
+					}
 					Ok(Err(why)) | Err(why) => {
 						eprintln!("[ask] couldn't ask the teacher: {why}");
-						frame.note_unsent_ask(line, failed_space, cx);
+						frame.note_unsent_ask(line, space_id, cx);
 						frame.notify_notice(NoticeSpec { space_color: None, words: "Couldn't reach the teacher. Try again.".into(), error: true, undo: None }, cx);
 					}
 				}
@@ -137,7 +145,7 @@ impl Frame {
 		self.corner.gap_updated.insert(key);
 		self.corner.gap_error = None;
 		self.corner.version += 1;
-		self.ask_teacher(update_line(&space_name).into(), Some(space_id), cx);
+		self.ask_teacher(update_line(&space_name).into(), space_id, cx);
 		cx.notify();
 	}
 
@@ -184,7 +192,7 @@ impl Frame {
 		self.corner.version += 1;
 		let Some(app) = self.app.clone() else {
 			if self.place.shown().space() == Some(&space_id) {
-				self.go(Place::Home, cx);
+				self.go_start(cx);
 			}
 			self.notify_notice(NoticeSpec { space_color: Some(color), words: format!("Closed {name}.").into(), error: false, undo: None }, cx);
 			return;
@@ -364,11 +372,8 @@ impl Frame {
 		cx.notify();
 	}
 
-	/// Returns the inline right-column teacher question card data for One Window Home (`None`) or
-	/// a Space (`Some(space_id)`), including rhythm gaps so they appear cleanly at the top of the
-	/// right column instead of floating in the bottom corner.
-	/// Builds at most one persistent corner upkeep card (`SpaceCheck`, the gap card, or `OverdueCard`
-	/// on non-Home pages) stacked directly above `NoticeStack`.
+	/// Builds at most one persistent corner upkeep card (`SpaceCheck`, the gap card, or
+	/// `OverdueCard`) stacked directly above `NoticeStack`.
 	pub(super) fn corner_cards_drawn(&self, window: &Window, cx: &Context<Self>) -> Vec<AnyElement> {
 		let place = self.place.shown();
 		if corner_cards_held(place) {
@@ -437,42 +442,39 @@ impl Frame {
 				cx,
 			)];
 		}
-		// On Home the right column lists late deadlines inline; on other pages overdue deadlines
-		// wait here.
-		if *place != Place::Home {
-			let overdue: Vec<_> = overdue_to_ask(&deadlines.open, &deadlines.overdue_asked, self.now)
-				.into_iter()
-				.map(|d| (d.clone(), color_of(&d.space_id)))
-				.collect();
-			if !overdue.is_empty()
-				&& let Some(card) = overdue_notice(
-					OverdueModel {
-						frame: cx.entity(),
-						deadlines: overdue,
-						ticked: self.corner.overdue_ticked.clone(),
-						busy: self.corner.overdue_busy,
-						error: self.corner.overdue_error.clone(),
-					},
-					max_w,
-					cx,
-				)
-			{
-				return vec![card];
-			}
+		// Overdue deadlines wait in the corner on every page that holds corner cards.
+		let overdue: Vec<_> = overdue_to_ask(&deadlines.open, &deadlines.overdue_asked, self.now)
+			.into_iter()
+			.map(|d| (d.clone(), color_of(&d.space_id)))
+			.collect();
+		if !overdue.is_empty()
+			&& let Some(card) = overdue_notice(
+				OverdueModel {
+					frame: cx.entity(),
+					deadlines: overdue,
+					ticked: self.corner.overdue_ticked.clone(),
+					busy: self.corner.overdue_busy,
+					error: self.corner.overdue_error.clone(),
+				},
+				max_w,
+				cx,
+			)
+		{
+			return vec![card];
 		}
 		Vec::new()
 	}
 }
 
-/// Derives the top right-column teacher question card for Home (`None`) or a specific Space (`Some`).
-pub(super) fn right_column_gap(feed: &Feed, corner: &CornerState, space_filter: Option<&str>) -> Option<RightGapData> {
+/// Derives the top right-column teacher question card for `space`'s page.
+pub(super) fn right_column_gap(feed: &Feed, corner: &CornerState, space: &str) -> Option<RightGapData> {
 	let data = feed.data();
 	let (spaces, deadlines) = (data.spaces.ready()?, data.deadlines.ready()?);
 	let open_ids: HashSet<&str> = spaces.iter().filter(|s| !s.closed).map(|s| s.id.as_ref()).collect();
 	let gap = deadlines.gaps.iter().find(|gap| {
 		open_ids.contains(gap.space_id.as_str())
 			&& !corner.gap_updated.contains(gap.key.as_str())
-			&& space_filter.is_none_or(|target| gap.space_id.as_str() == target)
+			&& gap.space_id.as_str() == space
 	})?;
 	let space = spaces.iter().find(|s| !s.closed && s.id.as_ref() == gap.space_id.as_str());
 	Some(RightGapData {

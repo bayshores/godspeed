@@ -207,8 +207,9 @@ fn check_live_send_and_approval_steering() {
 	set_folder_agent(&app, runtime.agent()).unwrap();
 	use_runtime(&app, runtime);
 
-	// Create an empty chat (zero user/assistant messages) and open it in Frame.
-	let chat = app.stores.chats.create_chat("Bayes review", Some("study"), None, None, &[]).unwrap();
+	// Create an empty chat (zero user/assistant messages) in a space and open it in Frame.
+	let space = app.stores.spaces.create_space(&json!({ "name": "Probability" })).unwrap()["id"].str_or_empty().to_owned();
+	let chat = app.stores.chats.create_chat("Bayes review", Some("study"), Some(&space), None, &[]).unwrap();
 	let chat_id = SharedString::from(chat["id"].str_or_empty().to_owned());
 
 	let mut cx = headless::context();

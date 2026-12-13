@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, Context, ElementId, HeadlessAppContext, MouseButton, Render, SharedString, TestSupportExt as _, Window, div, point, px, size};
+use gpui_kit::{AnyWindowHandle, Context, ElementId, HeadlessAppContext, MouseButton, Pixels, Render, SharedString, Size, TestSupportExt as _, Window, div, point, px, size};
 use gs_base::clock;
 
 use super::lesson_fixture::{CHAT_ID, REPLY_STREAM, choice_right};
@@ -51,10 +51,16 @@ fn press_key(cx: &mut HeadlessAppContext, window: AnyWindowHandle, key: &str) {
 	cx.update_window(window, |_, window, cx| window.press(key, cx)).unwrap();
 }
 
+/// Rules 1, 2, 3, 8 and hollow boxes, read from one frame's elements: what holds on every frame of
+/// a move, its middle too.
+pub(super) fn drawn_breaches(found: &[Found], viewport: Size<Pixels>) -> Vec<String> {
+	[rules::inside_the_window(found, viewport), rules::not_covered(found), rules::no_text_cut_off(found), rules::choice_tiles_level(found), rules::hollow_boxes(found)].concat()
+}
+
 /// Checks rules 1, 2, 3, 8 and hollow boxes on the current frame.
 fn check_drawn(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
 	let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
-	let breaches = [rules::inside_the_window(&found, viewport), rules::not_covered(&found), rules::no_text_cut_off(&found), rules::choice_tiles_level(&found), rules::hollow_boxes(&found)].concat();
+	let breaches = drawn_breaches(&found, viewport);
 	assert!(breaches.is_empty(), "{label}:\n{}", breaches.join("\n"));
 }
 
@@ -107,13 +113,13 @@ fn every_move_kind_in_moves_is_named(moves: &Moves) -> usize {
 	.len()
 }
 
-/// Covers `hover`, `press` and `focus` on Home.
+/// Covers `hover`, `press` and `focus` on a space's page, on its own open tab.
 #[test]
 fn hover_press_and_focus_break_no_rule_and_rest_quietly() {
-	let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Home);
+	let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	assert_eq!(cx.update(|cx| every_move_kind_in_moves_is_named(&cx.look().moves)), 22);
 	settle(&mut cx, window);
-	let center = cx.update_window(window, |_, window, _| window.find(ctl("nav", "home")).bounds().center()).unwrap();
+	let center = cx.update_window(window, |_, window, _| window.find(ctl("nav", "space-spc_prob")).bounds().center()).unwrap();
 	cx.update_window(window, |_, window, cx| window.pointer_move(center, None, cx)).unwrap();
 	check_stages(&mut cx, window, 40, 200, "hover enter", check_drawn);
 	cx.update_window(window, |_, window, cx| window.pointer_move(point(px(1.), px(1.)), None, cx)).unwrap();
@@ -127,25 +133,26 @@ fn hover_press_and_focus_break_no_rule_and_rest_quietly() {
 	check_stages(&mut cx, window, 60, 200, "focus ring", check_drawn);
 }
 
-/// Covers `tint`: the window's tint glides from Home's color to a space's through a middle of its
-/// own, and the words follow it; under Reduce Motion it is a 0.1 s fade.
+/// Covers `tint`: the window's tint glides from one space's color to another's through a middle of
+/// its own, and the words follow it; under Reduce Motion it is a 0.1 s fade.
 #[test]
 fn the_tint_glides_between_spaces_and_fades_under_reduced_motion() {
 	for reduced in [false, true] {
-		let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Home);
+		// A chat in no space has the tint of no space.
+		let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::SavedLesson("chat_loose".into()));
 		cx.update(|cx| cx.set_reduce_motion(reduced));
 		settle(&mut cx, window);
-		let home = cx.update(|cx| cx.look().tokens.tint);
-		assert_eq!(home, crate::look::tint::space_color(None));
+		let from = cx.update(|cx| cx.look().tokens.tint);
+		assert_eq!(from, crate::look::tint::space_color(None));
 		cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Space { id: "spc_span".into(), page: SpacePage::Progress }, cx)));
 		cx.run_until_parked();
 		draw(&mut cx, window);
 		// Spanish is stored as color 6.
 		let target = crate::look::tint::space_color(Some(5));
-		assert_ne!(home, target, "the fixture's space must have its own color");
+		assert_ne!(from, target, "the fixture's space must have its own color");
 		step_draw(&mut cx, window, if reduced { 50 } else { 300 });
 		let middle = cx.update(|cx| cx.look().tokens.tint);
-		assert!(middle != home && middle != target, "reduced {reduced}: the tint is between the two colors in the middle");
+		assert!(middle != from && middle != target, "reduced {reduced}: the tint is between the two colors in the middle");
 		check_stages(&mut cx, window, 150, 700, "tint glide", check_drawn);
 		let (end, words) = cx.update(|cx| (cx.look().tokens.tint, cx.look().tokens.text.max));
 		assert_eq!(end, target);
@@ -167,7 +174,7 @@ fn the_background_fades_to_another_kind_and_follows_a_drag_at_once() {
 	use crate::records::settings_page::{AppearanceSettingsRecord, Background};
 
 	for reduced in [false, true] {
-		let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Home);
+		let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 		cx.update(|cx| cx.set_reduce_motion(reduced));
 		settle(&mut cx, window);
 		let leaving = |cx: &mut HeadlessAppContext| cx.update(|cx| cx.look().leaving.as_ref().map(|leaving| leaving.backdrop.clone()));
@@ -209,7 +216,7 @@ fn the_background_fades_to_another_kind_and_follows_a_drag_at_once() {
 /// Covers `page`, `fill`, `slide`, the teacher's sheet dropping from its key, and `arrive`.
 #[test]
 fn frame_page_fill_slide_teachers_sheet_and_arrive_break_no_rule_and_rest_quietly() {
-	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
+	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
 	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Space { id: "spc_span".into(), page: SpacePage::Progress }, cx)));
 	// During the 420 ms directional Page Travel, outgoing and incoming pages slide across the
@@ -235,27 +242,33 @@ fn frame_page_fill_slide_teachers_sheet_and_arrive_break_no_rule_and_rest_quietl
 	};
 	click(&mut cx, window, ctl("nav", "teacher"));
 	check_stages(&mut cx, window, 120, 400, "the teacher's sheet drops", check_drop);
-	let (mut cx, window, _frame) = open(720., |_| views::with_data(clock::now_ms()), Place::Home);
+	let (mut cx, window, _frame) = open(720., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
 	click(&mut cx, window, ctl("nav", "teacher"));
 	check_stages(&mut cx, window, 140, 400, "the teacher's sheet drops at 720", check_drop);
-	let (mut cx, window, _frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
+	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
 	click(&mut cx, window, ctl("gap-notice", "update"));
 	// The key opens the teacher's sheet over the page to watch its rows arrive.
 	check_stages(&mut cx, window, 60, 3500, "the watched rows arrive", check_drop);
 	let arrived = cx.update_window(window, |_, window, _| ["txt:teacher:row-0", "txt:teacher:row-1"].map(|row| window.try_find(ElementId::Name(row.into())).is_some())).unwrap();
 	assert_eq!(arrived, [true, true], "the sheet does not list what was asked and the teacher's step");
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress }, "asking from the gap card left the space's page");
 }
 
-/// Covers Home strength-ramp `meter`, the space page's Chats and files sheet (`Files ⌘B`) and its
-/// Find (`⌘F`), `Earlier` expansion, and Sync checkbox `done.check`.
+/// Covers a deadline's strength-ramp `meter`, the space page's Chats and files sheet (`Files ⌘B`)
+/// and its Find (`⌘F`), `Earlier` expansion, and Sync checkbox `done.check`.
 #[test]
 fn progress_meter_done_glide_and_turn_break_no_rule_and_rest_quietly() {
-	// Home spaces strength-ramp meters animate cleanly on first draw.
+	// A deadline's topic meter fills cleanly on its first draw.
 	{
-		let (mut cx, window, _frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
-		check_stages(&mut cx, window, 150, 500, "home spaces meter", check_drawn);
+		let detail = super::screens_deadlines::sample_exam_detail(clock::now_ms());
+		let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Deadline(detail.deadline.id.clone()));
+		cx.update(|cx| {
+			let page = frame.read(cx).deadline_detail().clone();
+			page.update(cx, |p, cx| p.set_fixture(detail, cx));
+		});
+		check_stages(&mut cx, window, 150, 500, "a deadline's meter", check_drawn);
 	}
 	// A space's page: Files ⌘B raises and lowers the Chats and files sheet, ⌘F finds in it, and Earlier expands.
 	let (mut cx, window, frame) = open(1500., |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
@@ -511,7 +524,7 @@ impl Render for RevealProbe {
 /// Covers `placeholder` (pulse and reveal).
 #[test]
 fn placeholder_reveal_breaks_no_rule_and_rests_quietly() {
-	let (mut cx, _home_window, frame) = open(400., |_| views::with_data(clock::now_ms()), Place::Home);
+	let (mut cx, _page_window, frame) = open(400., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	let since = cx.background_executor.now() - Duration::from_secs(1);
 	let (window, probe) = headless::open(&mut cx, size(px(400.), px(120.)), |_, cx| cx.new(|_| RevealProbe { frame: frame.clone(), read: Read::Waiting { since } }));
 	draw(&mut cx, window);
@@ -533,9 +546,9 @@ fn placeholder_reveal_breaks_no_rule_and_rests_quietly() {
 fn wave_p2_chrome_layouts_and_hanging_popups() {
 	let pictures = std::env::var_os(super::GS_LAYOUT_PICTURES).is_some();
 
-	// 1. Home at 1500x900 and 1100x800: unified top bar (Study tab, no Ask tab) & .lh-dots backdrop.
-	for (w, h, tag) in [(1500., 900., "p2-home-1500"), (1100., 800., "p2-home-1100")] {
-		let (mut cx, window, _) = super::open_in(size(px(w), px(h)), |_| views::with_data(clock::now_ms()), Place::Home);
+	// 1. A space's page at 1500x900 and 1100x800: unified top bar (no Study or Ask tab) & backdrop.
+	for (w, h, tag) in [(1500., 900., "p2-space-1500"), (1100., 800., "p2-space-1100")] {
+		let (mut cx, window, _) = super::open_in(size(px(w), px(h)), |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 		settle(&mut cx, window);
 		let (has_study_tab, has_ask_tab) = cx
 			.update_window(window, |_, window, _| (window.try_find(ctl("nav", "study")).is_some(), window.try_find(ctl("nav", "ask")).is_some()))
@@ -589,7 +602,7 @@ fn wave_p2_chrome_layouts_and_hanging_popups() {
 
 	// 4. The hanging dialog.
 	{
-		let (mut cx, window, _) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
+		let (mut cx, window, _) = open(1500., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 		settle(&mut cx, window);
 		press_key(&mut cx, window, "escape");
 		press_key(&mut cx, window, "?");

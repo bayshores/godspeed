@@ -36,7 +36,6 @@ gpui_kit::actions!(
 		BringAllToFront,
 		HideApp,
 		HideOthers,
-		GoHome,
 		GoProgress,
 		Quit,
 	]
@@ -157,7 +156,6 @@ fn build_go_menu() -> Menu {
 		MenuItem::action("Back", Back),
 		MenuItem::action("Forward", Forward),
 		MenuItem::separator(),
-		MenuItem::action("Home", GoHome),
 		MenuItem::action("Study", Study),
 		MenuItem::action("Graph", GoToGraph),
 		MenuItem::action("Progress", GoProgress),
@@ -217,7 +215,6 @@ pub(crate) fn register_reopen_handlers(ensure_window: &EnsureWindow, cx: &mut Ap
 	reopen_and_run::<Study>(ensure_window, |frame, window, cx| frame.go_study(window, cx), cx);
 	reopen_and_run::<SearchChats>(ensure_window, Frame::show_search, cx);
 	reopen_and_run::<GoToGraph>(ensure_window, |frame, _, cx| frame.go_space_page(SpacePage::Graph, cx), cx);
-	reopen_and_run::<GoHome>(ensure_window, |frame, _, cx| frame.go(Place::Home, cx), cx);
 	reopen_and_run::<GoProgress>(ensure_window, |frame, _, cx| frame.go_space_page(SpacePage::Progress, cx), cx);
 	reopen_and_run::<ShowShortcuts>(ensure_window, Frame::show_shortcuts, cx);
 }

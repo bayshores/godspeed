@@ -29,7 +29,6 @@ use crate::kit::{ctl, reg};
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
 use crate::records::feed::tests::RUNTIME;
-use crate::records::progress::SpaceProgress;
 use crate::records::spaces::Space;
 
 const LONG_RULE: &str = "Briefly explain any math term (e.g. invariant, inductive step) in plain words the first time it comes up.";
@@ -89,11 +88,7 @@ fn check_add_and_edit_space_dialogs() {
 	// Add a space opens directly when no closed spaces exist (no button behind a button).
 	let (mut cx, window, frame) = open_in(
 		size(px(1500.), px(HEIGHT)),
-		|_| {
-			let mut snap = progress_full(clock::now_ms());
-			snap.no_space = Read::Ready(SpaceProgress::default());
-			snap
-		},
+		|_| progress_full(clock::now_ms()),
 		Place::Space { id: FULL.into(), page: SpacePage::Progress },
 	);
 	settle(&mut cx, window);
@@ -150,7 +145,7 @@ fn check_add_space_menu_with_closed_spaces() {
 			}
 			snap
 		},
-		Place::Home,
+		Place::Space { id: FULL.into(), page: SpacePage::Progress },
 	);
 	settle(&mut cx, window);
 
@@ -317,9 +312,6 @@ fn check_live_space_and_lesson_services() {
 	env.until("closed space to load in Feed", |cx, frame| {
 		cx.update(|cx| frame.read(cx).feed().read(cx).data().spaces.ready().is_some_and(|s| s.iter().any(|sp| sp.id == closed_id && sp.closed)))
 	});
-
-	// A chat of a closed space is on no list: Home does not show it.
-	env.cx.update_window(env.window, |_, window, _| assert!(window.try_find(ctl("home", &format!("chat-{kept_id}"))).is_none(), "Home listed the chat of a closed space")).unwrap();
 
 	// Follow moving the learner to a chat of a closed space must not reopen it: only the learner's
 	// own actions do. Checked right after the move settles, and again after the learner's own reopen.

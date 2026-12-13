@@ -1,5 +1,5 @@
 //! Off-screen Dark and Paper layout gate, PNG screenshot exporter, and slowed-clock motion frame
-//! verifier for 3-column Spaces, Home, in-stream checks, and the right column switcher.
+//! verifier for 3-column Spaces, an unsorted chat, in-stream checks, and the right column switcher.
 //! Always asserts geometric `check_frame_rules` on every state; when `GS_CHAT_FIRST_SHOTS_DIR` is
 //! set, also exports PNGs off-screen via `headless::picture` with zero OS windows or sound.
 
@@ -346,6 +346,15 @@ fn space_chat_plan_file_and_checks() {
 	assert!(!shows(&mut cx, window, ctl("lesson", "end-plan")), "End plan key must vanish after ending plan");
 	assert_clean(&mut cx, window, 1440., "after-end-plan");
 
+	// With the plan ended the right column holds the space's deadlines alone, with no switcher.
+	assert!(!shows(&mut cx, window, reg("ow-right:switcher")), "a lone Deadlines tab still has a switcher");
+	assert!(shows(&mut cx, window, ctl("progress", "featured-deadline")), "the next deadline is missing beside the space's chat");
+	assert!(shows(&mut cx, window, ctl("progress", "add-deadline")), "Add a deadline is missing beside the space's chat");
+	assert_clean(&mut cx, window, 1440., "space-chat-deadlines");
+	let picture = headless::picture(&mut cx, window, "corners-space-chat-deadlines-1440");
+	let card = cx.update_window(window, |_, window, _| window.find(reg("progress:deadlines-card")).bounds()).unwrap();
+	super::rounded_corners::assert_corners_clean(&picture, card, "the space chat's Deadlines card");
+
 	// 04: Short 1440x720 window with written check card + "Your answer" visible.
 	let (mut cx, window, _) = open_space_chat(1440., 720., now, Some(typed_question()));
 	let input_b = bounds_of(&mut cx, window, ctl("lesson", "check-input")).expect("written check-input missing");
@@ -354,23 +363,19 @@ fn space_chat_plan_file_and_checks() {
 	export_shot(&mut cx, window, "04-space-chat-check-written-1440x720-dark");
 }
 
+/// A chat in no space reads alone at a wide window, with no side columns, and its foot offers
+/// Move to a space in place of the writing box.
 #[test]
-fn home_overview_and_unspaced_chat() {
+fn an_unsorted_chat_reads_alone_with_its_move_foot() {
 	let now = clock::now_ms();
-	let (mut cx, window, _) = open_in(size(px(1440.), px(900.)), |_| one_window_snapshot(now, 4, true, false), Place::Home);
-	settle(&mut cx, window);
-	assert!(region_bounds(&mut cx, window, "home:left-rail").is_some(), "Home left Chats rail missing");
-	assert!(region_bounds(&mut cx, window, "home:sheet").is_some(), "Home middle sheet missing");
-	assert!(shows(&mut cx, window, ElementId::Name("cut:home:continue-next".into())), "Home Resume Strip should show Next step");
-	assert!(shows(&mut cx, window, reg("home:deadlines")), "Home right Deadlines card missing");
-	assert!(shows(&mut cx, window, ctl("home", "quick-check")), "Home Quick check card missing");
-	assert!(shows(&mut cx, window, reg("home:made")), "Home Made card missing");
-	assert!(shows(&mut cx, window, ctl("study", "ask")), "Home Ask anything Send key missing");
-	assert_clean(&mut cx, window, 1440., "05-home-overview-dark");
-	export_shot(&mut cx, window, "05-home-overview-1440-dark");
+	for width in [720., 1440.] {
+		unsorted_chat_at(now, width);
+	}
+}
 
+fn unsorted_chat_at(now: i64, width: f32) {
 	let (mut cx, window, frame) = open_in(
-		size(px(1440.), px(900.)),
+		size(px(width), px(900.)),
 		|_| {
 			let mut snap = one_window_snapshot(now, 4, true, false);
 			if let Read::Ready(lessons) = &mut snap.lessons {
@@ -416,12 +421,12 @@ fn home_overview_and_unspaced_chat() {
 	};
 	cx.update(|cx| lesson.update(cx, |p, cx| p.apply_record(log_record, false, cx)));
 	settle(&mut cx, window);
-	assert!(region_bounds(&mut cx, window, "home:left-rail").is_some(), "Home left rail missing on unspaced chat");
-	assert!(shows(&mut cx, window, ctl("home", "chat-chat_loose")), "active unspaced chat missing from Home left rail");
-	assert!(shows(&mut cx, window, reg("home:deadlines")), "Home right Deadlines missing on unspaced chat");
-	assert!(shows(&mut cx, window, ctl("lesson", "send")), "unspaced chat foot Send missing");
-	assert_clean(&mut cx, window, 1440., "06-home-unspaced-chat-dark");
-	export_shot(&mut cx, window, "06-home-unspaced-chat-1440-dark");
+	assert!(!cx.update_window(window, |_, window, cx| frame.read(cx).has_right_column(window, cx)).unwrap(), "an unsorted chat has a right column");
+	assert!(shows(&mut cx, window, ctl("lesson", "move-to-space")), "an unsorted chat's foot has no Move to a space");
+	assert!(!shows(&mut cx, window, ctl("lesson", "send")), "an unsorted chat's foot has a writing box");
+	assert_clean(&mut cx, window, width, "06-unsorted-chat-dark");
+	export_shot(&mut cx, window, &format!("06-unsorted-chat-{width}-dark"));
+	headless::picture(&mut cx, window, &format!("after-update-unsorted-chat-{width}"));
 }
 
 #[test]

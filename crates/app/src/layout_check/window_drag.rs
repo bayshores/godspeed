@@ -138,9 +138,9 @@ fn assert_band_drag_coverage(cx: &mut HeadlessAppContext, window: AnyWindowHandl
 #[test]
 fn every_non_control_point_of_the_top_bar_drags_the_window_across_screens_and_widths() {
 	let cases: [(&str, f32, Place); 7] = [
-		("home-wide", 1440., Place::Home),
-		("home-900-one-line", 900., Place::Home),
-		("home-narrow-two-lines", 800., Place::Home),
+		("space-wide", 1440., Place::Space { id: "spc_prob".into(), page: SpacePage::Progress }),
+		("space-900-one-line", 900., Place::Space { id: "spc_prob".into(), page: SpacePage::Progress }),
+		("space-narrow-two-lines", 800., Place::Space { id: "spc_prob".into(), page: SpacePage::Progress }),
 		("space-crowded", 1100., Place::Space { id: "spc_prob".into(), page: SpacePage::Progress }),
 		("deadline-crumb", 1440., Place::Deadline("dl_mid".into())),
 		("plain-chat", 1440., Place::SavedLesson("talk_1".into())),
@@ -167,7 +167,7 @@ fn lesson_top_bar_with_find_open_drags_from_every_non_control_point_and_not_from
 
 #[test]
 fn top_bar_drags_while_a_menu_is_open_and_honors_modifiers_and_double_click() {
-	let (mut cx, window, _) = open(1440., |_| views::with_data(clock::now_ms()), Place::Home);
+	let (mut cx, window, _) = open(1440., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
 
 	click_and_settle(&mut cx, window, ctl("nav", "app"));
@@ -202,7 +202,7 @@ fn top_bar_drags_while_a_menu_is_open_and_honors_modifiers_and_double_click() {
 
 #[test]
 fn menu_row_drags_from_every_non_control_point_and_not_from_its_words() {
-	let (mut cx, window, frame) = open(1440., |_| views::with_data(clock::now_ms()), Place::Home);
+	let (mut cx, window, frame) = open(1440., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
 	cx.update(|cx| frame.update(cx, crate::frame::Frame::show_menu_row));
 	settle(&mut cx, window);
@@ -211,7 +211,7 @@ fn menu_row_drags_from_every_non_control_point_and_not_from_its_words() {
 
 #[test]
 fn the_first_run_screen_keeps_a_strip_that_moves_the_window_with_nothing_under_it() {
-	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
+	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	cx.update_window(window, |_, window, cx| frame.update(cx, |f, cx| f.open_onboarding_fixture(window, cx))).unwrap();
 	settle(&mut cx, window);
 	let strip = strip(&mut cx, window).expect("the first-run screen has a strip that moves the window");
@@ -236,8 +236,9 @@ fn the_first_run_screen_keeps_a_strip_that_moves_the_window_with_nothing_under_i
 
 #[test]
 fn a_dialog_keeps_a_full_bar_drag_strip_that_moves_on_mouse_down_and_blocks_clicks_behind_it() {
-	for (width, expected_h) in [(1500., 48.), (900., 48.), (800., 48.)] {
-		let (mut cx, window, frame) = open(width, |_| views::with_data(clock::now_ms()), Place::Home);
+	// At 800 a space's bar has two lines, so the strip covering it is twice as tall.
+	for (width, expected_h) in [(1500., 48.), (900., 48.), (800., 96.)] {
+		let (mut cx, window, frame) = open(width, |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 		settle(&mut cx, window);
 		cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
 		cx.update_window(window, |_, window, cx| window.press("?", cx)).unwrap();
@@ -255,7 +256,7 @@ fn a_dialog_keeps_a_full_bar_drag_strip_that_moves_on_mouse_down_and_blocks_clic
 		release_at(&mut cx, window, ask_spot);
 		settle(&mut cx, window);
 		assert!(shortcuts_open(&mut cx, window), "{width}: pressing the dialog strip must keep the dialog open");
-		assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Home, "{width}: dialog strip must not click through to tabs behind it");
+		assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress }, "{width}: dialog strip must not click through to tabs behind it");
 
 		// Double-clicking the strip runs the title-bar double-click action.
 		let _ = take_titlebar_double_clicks();

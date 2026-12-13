@@ -1,10 +1,11 @@
 //! The lesson's foot: the always-chat writing row with Ideas at its left,
 //! model picker, Stop while the teacher works, optional non-checkpoint Next key, and ONE Send key
 //! (`ctl:lesson:send`) that always emits `ChatInput::Text` (or mid-turn steer) and never grades a
-//! check card.
+//! check card. A chat in no space has, in its place, the key that moves it into one.
 
 use std::rc::Rc;
 
+use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, SharedString, Window, div, px};
 use gs_core::contracts::ideas::{IdeaOn, IdeaPick};
@@ -18,13 +19,21 @@ use crate::kit::writing_row::{Failure, RowKey, WritingRow, space_row_key, writin
 use crate::look::ActiveLook as _;
 use crate::motion::swap::Swap;
 use crate::pages::lesson::{LessonPage, Waits};
+use crate::pages::lesson_state::LessonDialogKind;
 use crate::pages::lesson_next::NextKey;
 use crate::derive::lesson_box::{BoxAction, BrightKey};
 
 const PAGE: &str = "lesson";
+/// Said at the foot of a chat in no space, beside the key that moves it.
+const READ_ONLY_LINE: &str = "This chat is read-only.";
+/// The key that moves a chat in no space into one, in its foot and its More menu.
+pub(super) const MOVE_TO_A_SPACE: &str = "Move to a space";
 
 /// The writing row at the lesson's foot.
 pub(crate) fn foot(parts: &TurnParts, window: &mut Window, cx: &mut App) -> AnyElement {
+	if parts.unsorted {
+		return unsorted_foot(parts, window, cx);
+	}
 	let next = match parts.waits {
 		Waits::Nothing(next) if !parts.has_checkpoint => next.as_ref(),
 		_ => None,
@@ -109,6 +118,26 @@ pub(crate) fn foot(parts: &TurnParts, window: &mut Window, cx: &mut App) -> AnyE
 		window,
 		cx,
 	)
+}
+
+/// A chat in no space reads as it was; to go on with it the learner first moves it into a space.
+fn unsorted_foot(parts: &TurnParts, window: &mut Window, cx: &mut App) -> AnyElement {
+	let page = parts.page.clone();
+	let move_key = RowKey {
+		thing: "move-to-space",
+		words: MOVE_TO_A_SPACE.into(),
+		bright: true,
+		off: false,
+		on_press: Rc::new(move |window, cx| page.update(cx, |page, cx| page.open_dialog(LessonDialogKind::MoveSpace { picked: None }, window, cx))),
+	};
+	let line = Words::new(READ_ONLY_LINE, Role::Ui, cx.look().tokens.text.two).named(PAGE, "read-only-line").wraps();
+	h_flex()
+		.w_full()
+		.gap(px(12.))
+		.items_center()
+		.child(div().flex_1().min_w_0().child(line))
+		.child(div().flex_none().child(space_row_key(PAGE, move_key, parts.space_color, window, cx)))
+		.into_any_element()
 }
 
 fn foot_model_key(parts: &TurnParts, window: &mut Window, cx: &mut App) -> Option<AnyElement> {

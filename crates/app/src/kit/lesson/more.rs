@@ -8,6 +8,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Entity, SharedString, Window, div, px};
 
+use super::foot::MOVE_TO_A_SPACE;
 use crate::derive::lesson_dock::{lesson_size_label, pages_label, plan_cost_label};
 use crate::kit::dialog::{self, AskFirst};
 use crate::kit::keys;
@@ -103,9 +104,9 @@ pub(crate) fn lesson_sheet_more(lesson: &Entity<LessonPage>, window: &mut Window
 }
 
 pub(crate) fn lesson_more_items(lesson: &Entity<LessonPage>, cx: &App) -> Vec<MenuItem> {
-	let (waiting_question, has_open_problem) = {
+	let (waiting_question, has_open_problem, unsorted) = {
 		let state = lesson.read(cx);
-		(state.waiting_question(), state.homework.open_problem.is_some())
+		(state.waiting_question(), state.homework.open_problem.is_some(), state.unsorted())
 	};
 	let mut items = Vec::new();
 	items.push(MenuItem {
@@ -133,7 +134,7 @@ pub(crate) fn lesson_more_items(lesson: &Entity<LessonPage>, cx: &App) -> Vec<Me
 	items.push(MenuItem {
 		id: "lesson-move".into(),
 		square: None,
-		label: "Move to another space".into(),
+		label: if unsorted { MOVE_TO_A_SPACE } else { "Move to another space" }.into(),
 		end: None,
 		danger: false,
 		on_pick: Rc::new({
@@ -155,7 +156,8 @@ pub(crate) fn lesson_more_items(lesson: &Entity<LessonPage>, cx: &App) -> Vec<Me
 		}),
 	});
 	// The two rows that throw work away sit together at the foot, where a stray pick is least likely.
-	if !waiting_question && has_open_problem {
+	// A read-only chat keeps its problem.
+	if !unsorted && !waiting_question && has_open_problem {
 		let page = lesson.clone();
 		items.push(MenuItem {
 			id: "lesson-discard".into(),

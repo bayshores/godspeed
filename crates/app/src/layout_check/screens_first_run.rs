@@ -1,7 +1,7 @@
 //! Headless Mac layout & interaction checks across all four `WIDTHS` for first-run Onboarding,
 //! full 5-tab Settings, retired old-setup notice, and the auto-updater banner:
 //! - First-run Onboarding (`intro` -> `1 Your teacher` reusing the agent card -> `2 Add your first space`
-//!   -> `You're all set` / `You're almost set` -> Home).
+//!   -> `You're all set` / `You're almost set` -> the start page).
 //! - Full 5-tab Settings shell (`General` with live updater status, `Appearance`, `Teacher`,
 //!   `Teaching`, `Plugins`) with zero placeholder slots remaining.
 //! - Retired old-setup corner banner (`Remove old setup` -> confirmation -> `OK`, and `Dismiss`).
@@ -21,7 +21,7 @@ use crate::frame::Frame;
 use crate::headless;
 use crate::kit::settings::PAGE as SETTINGS_PAGE;
 use crate::kit::{ctl, reg};
-use crate::pages::Place;
+use crate::pages::{Place, SpacePage};
 use crate::pages::onboarding::{OnboardingPicked, OnboardingStep};
 use crate::records::activity::ActivitySnapshot;
 use crate::records::settings_agent::{AgentCheckRow, AgentFailure, AgentHealthView};
@@ -101,11 +101,39 @@ pub(super) fn first_run_onboarding_settings_and_banners_pass_at_all_four_widths(
 	let pictures = std::env::var_os(super::GS_LAYOUT_PICTURES).is_some();
 
 	for (width, class) in WIDTHS {
-		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Home);
+		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 		check_onboarding_flow(&mut cx, window, &frame, width, pictures);
 		check_old_setup_and_update_banners(&mut cx, window, &frame, width, class, pictures);
 		check_five_settings_tabs(&mut cx, window, &frame, width, class, pictures);
 	}
+}
+
+/// A learner who skips the space on the first launch has nowhere to type a topic yet, so the last
+/// screen tells them to add a space instead.
+#[test]
+fn the_last_first_launch_screen_after_skip_says_to_add_a_space() {
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| views::new_learner(), Place::NewSpace);
+	let onboarding = cx.update_window(window, |_, window, cx| frame.update(cx, |f, cx| f.open_onboarding_fixture(window, cx))).unwrap();
+	let ready = |cx: &mut HeadlessAppContext| {
+		cx.update(|cx| {
+			let setup = onboarding.read(cx).agent_setup.clone();
+			setup.update(cx, |s, cx| s.set_fixture(Some(screens_settings_agent::ready_health()), Some(screens_settings_agent::sample_folder()), None, cx));
+		});
+	};
+	cx.update_window(window, |_, window, cx| window.click(ctl("onboarding", "start"), cx)).unwrap();
+	ready(&mut cx);
+	settle(&mut cx, window);
+	for key in ["agent-continue", "skip"] {
+		cx.update_window(window, |_, window, cx| window.click(ctl("onboarding", key), cx)).unwrap();
+		settle(&mut cx, window);
+	}
+	assert_eq!(cx.update(|cx| onboarding.read(cx).step), OnboardingStep::Done);
+	ready(&mut cx);
+	settle(&mut cx, window);
+	let words = |cx: &mut HeadlessAppContext, thing: &str| cx.update_window(window, |_, window, _| window.try_find(gpui_kit::ElementId::Name(format!("txt:onboarding:{thing}").into())).is_some()).unwrap();
+	assert!(!words(&mut cx, "done-sub"), "the last screen tells a learner with no space to type a topic");
+	assert!(words(&mut cx, "done-add-space"), "the last screen does not tell a learner with no space to add one");
+	check_window_rules(&mut cx, window, "onboarding-done-skipped", 1440.);
 }
 
 fn check_onboarding_flow(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, width: f32, pictures: bool) {

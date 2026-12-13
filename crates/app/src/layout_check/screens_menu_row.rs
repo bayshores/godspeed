@@ -12,7 +12,7 @@ use super::{WIDTHS, click_and_settle, open, settle, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
-use crate::pages::Place;
+use crate::pages::{Place, SpacePage};
 
 fn press(cx: &mut HeadlessAppContext, window: AnyWindowHandle, key: &str) {
 	cx.update_window(window, |_, window, cx| window.press(key, cx)).unwrap();
@@ -40,7 +40,7 @@ fn check_region(cx: &mut HeadlessAppContext, window: AnyWindowHandle, region: &s
 #[test]
 fn menu_row_sits_above_the_top_bar_opens_its_menus_and_hides_on_esc_and_a_pick() {
 	for (width, _) in WIDTHS {
-		let (mut cx, window, frame) = open(width, |_| views::with_data(clock::now_ms()), Place::Home);
+		let (mut cx, window, frame) = open(width, |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 		settle(&mut cx, window);
 		assert!(!shows(&mut cx, window, reg("menu-row")), "{width}: the row shows before a lone Alt");
 		show_row(&mut cx, window, &frame);

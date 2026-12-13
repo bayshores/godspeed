@@ -17,7 +17,6 @@ pub(crate) mod graph_keys;
 mod graph_actions;
 mod graph_all_facts;
 pub(crate) mod graph_spaces;
-pub(crate) mod home;
 pub(crate) mod lesson;
 mod lesson_actions;
 mod lesson_approvals;
@@ -51,7 +50,8 @@ use gpui_kit::SharedString;
 /// first launch's Welcome and Onboarding, which today's app shows over every page.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Place {
-	Home,
+	/// The "+" page, where a space is made: where the window is while no space is open.
+	NewSpace,
 	Settings,
 	/// One of a space's pages.
 	Space { id: SharedString, page: SpacePage },
@@ -95,7 +95,7 @@ impl SpacePage {
 	}
 }
 
-/// Shared expand/collapse state for the `Earlier` session list on Home and Space pages.
+/// Shared expand/collapse state for a space's `Earlier` chats list.
 #[derive(Default)]
 pub(crate) struct EarlierState {
 	pub(crate) expanded: bool,

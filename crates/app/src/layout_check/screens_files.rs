@@ -1,6 +1,6 @@
 //! Headless Mac layout checks for the global Quick File Tree drawer (`⌘B` / `toggle-file-tree`),
 //! long-filename truncation, drag-resizing, top-bar `Files ⌘B` hover tooltip and click hits, and
-//! zoomed Home layout across widths and themes.
+//! a zoomed space page across widths and themes.
 
 use std::time::Duration;
 
@@ -425,7 +425,7 @@ fn top_bar_sync_and_files_tooltips_open_below_bar_and_files_clicks_toggle_drawer
 }
 
 #[test]
-fn home_layout_has_zero_clipping_at_118_and_125_zoom_with_drawer_open_and_closed() {
+fn a_space_page_has_zero_clipping_at_118_and_125_zoom_with_drawer_open_and_closed() {
 	let now_ms = clock::now_ms();
 	let setups = [
 		("1440-118-closed", 1440., 900., 1.18, false),
@@ -437,13 +437,9 @@ fn home_layout_has_zero_clipping_at_118_and_125_zoom_with_drawer_open_and_closed
 		("1280-125-closed", 1280., 800., 1.25, false),
 		("1280-125-drawer", 1280., 800., 1.25, true),
 	];
-	let check_ids = [
-		ctl("home", "continue"),
-		ctl("home", "add-deadline"),
-		ctl("home", "featured-deadline"),
-	];
+	let check_ids = [ctl("progress", "lesson"), ctl("progress", "add-deadline"), ctl("progress", "nearest"), ctl("study", "ask"), ctl("progress", "chats-and-files")];
 	for (label, w, h, zoom, drawer_open) in setups {
-		let (mut cx, window, frame) = open_in(size(px(w), px(h)), |_| views::with_data(now_ms), Place::Home);
+		let (mut cx, window, frame) = open_in(size(px(w), px(h)), |_| views::with_data(now_ms), Place::Space { id: SPACE_ID.into(), page: SpacePage::Progress });
 		cx.update(|cx| {
 			apply_zoom_view(&frame, zoom, cx);
 			if drawer_open {
@@ -459,7 +455,7 @@ fn home_layout_has_zero_clipping_at_118_and_125_zoom_with_drawer_open_and_closed
 		settle(&mut cx, window);
 
 		let breaches = check_drawer_rules(&mut cx, window);
-		assert!(breaches.is_empty(), "{label}: Home layout breaches:\n{}", breaches.join("\n"));
+		assert!(breaches.is_empty(), "{label}: space page layout breaches:\n{}", breaches.join("\n"));
 
 		let (page_bounds, items) = cx
 			.update_window(window, |_, window, _| {
@@ -475,11 +471,11 @@ fn home_layout_has_zero_clipping_at_118_and_125_zoom_with_drawer_open_and_closed
 				(page, items)
 			})
 			.unwrap();
-		assert!(!items.is_empty(), "{label}: expected Home controls inside page");
+		assert!(!items.is_empty(), "{label}: expected the space page's controls inside page");
 		for (name, bounds) in items {
 			assert!(
 				bounds.left() >= page_bounds.left() - px(0.5) && bounds.right() <= page_bounds.right() + px(0.5),
-				"{label}: Home element {name} ({bounds:?}) overflowed page bounds ({page_bounds:?})"
+				"{label}: space page element {name} ({bounds:?}) overflowed page bounds ({page_bounds:?})"
 			);
 		}
 	}

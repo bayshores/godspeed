@@ -1,7 +1,7 @@
-//! What a line typed in the terminal does: it picks the new chat's space, begins the chat or goes
-//! on with a chat of that space, answers a permission card or the waiting question, runs the test,
-//! brings the window forward on the chat, steers the running turn, or is a message, and what it
-//! does when the teacher cannot take it.
+//! What a line typed in the terminal does: it picks or names the chat's space, begins the chat or
+//! goes on with a chat of that space, answers a permission card or the waiting question, runs the
+//! test, brings the window forward on the chat, steers the running turn, or is a message, and what
+//! it does when the teacher cannot take it.
 
 use std::path::Path;
 
@@ -12,19 +12,19 @@ use gs_json::Json;
 use gs_services::app::open_page::bring_chat_forward;
 use gs_services::turns::active_turns::turns_begun;
 use gs_services::turns::chats::awaits_reply;
-use gs_services::turns::folder_chats::{chats_to_go_on_with, create_folder_chat, go_on_in_folder};
+use gs_services::turns::folder_chats::{create_folder_chat, go_on_in_folder};
 use gs_services::turns::learner_sent::SentFrom;
 use gs_services::turns::test_watch::{NO_TEST, start_test};
 use gs_services::turns::turn_work::live_turn_work;
 use gs_services::turns::{TurnStartOutcome, answer_approval, is_turn_running};
 
-use super::{ASK_TOPIC, PROMPT, Terminal, blocking, chat_space, due_in};
+use super::{PROMPT, Terminal, blocking, chat_space};
 use crate::derive::settings_agent::agent_health_summary;
 use crate::records::lesson::{LessonLoad, PendingQuestion};
 use crate::records::lesson_approvals::parse_approval;
 use crate::records::send::{NotSent, send_input, steer};
 use crate::records::settings_agent::read_agent_health;
-use crate::terminal::text::{SEND_AGAIN, TRY_AGAIN, Typed, asks_for_test, asks_to_open, due_text, not_ready_text, typed_under, unseen_saves_text, yes_or_no};
+use crate::terminal::text::{SEND_AGAIN, TRY_AGAIN, Typed, asks_for_test, asks_to_open, not_ready_text, typed_under, unseen_saves_text, yes_or_no};
 
 /// The largest file of code a typed file name sends as an answer.
 const CODE_FILE_BYTES: u64 = 200_000;
@@ -70,7 +70,7 @@ pub(super) struct GivenAnswer {
 }
 
 impl Terminal {
-	/// What a typed line does, by what waits: it picks the new chat's space, begins the chat,
+	/// What a typed line does, by what waits: it picks or names the chat's space, begins the chat,
 	/// answers a permission card, steers the running turn, or is a message. Under a waiting
 	/// question, a line that says it is the answer goes to `submit_answer` instead.
 	/// `shown`: how many prints the terminal had shown when Enter was pressed.
@@ -89,8 +89,8 @@ impl Terminal {
 			return self.resend(held).await;
 		}
 		let held = self.held.take();
-		if !self.picking.is_empty() {
-			return self.pick_space(words).await;
+		if self.naming || !self.picking.is_empty() {
+			return self.answer_space(words).await;
 		}
 		if asks_to_open(words) {
 			return self.open_window().await;
@@ -247,22 +247,6 @@ impl Terminal {
 		Ok(())
 	}
 
-	async fn pick_space(&mut self, words: &str) -> Result<(), String> {
-		let picked = match words.parse::<usize>() {
-			Ok(0) => None,
-			Ok(number) if number <= self.picking.len() => Some(self.picking[number - 1].clone()),
-			_ => return self.say(&format!("Type a number from 0 to {}.\n{PROMPT}", self.picking.len())).await,
-		};
-		self.picking.clear();
-		let Some(space) = picked else { return self.say(&format!("{ASK_TOPIC}\n{PROMPT}")).await };
-		self.space_id = Some(space.id.to_string());
-		let (app, space_id) = (self.app.clone(), space.id.clone());
-		let (due, go_on) = blocking("terminal command space", move || (due_in(&app, &space_id), chats_to_go_on_with(&app, &space_id))).await?;
-		let mut lines: Vec<String> = due_text(due, &space.name).into_iter().collect();
-		lines.extend(self.topic_lines(&go_on));
-		self.say(&format!("{}\n{PROMPT}", lines.join("\n"))).await
-	}
-
 	/// The listed chat whose number `words` is.
 	fn listed_chat(&self, words: &str) -> Option<String> {
 		self.going_on.get(words.parse::<usize>().ok()?.checked_sub(1)?).cloned()
@@ -307,11 +291,16 @@ impl Terminal {
 		self.say(&format!("{why}\n{PROMPT}")).await
 	}
 
-	/// The folder's chat begins with the learner's first words, which name it.
+	/// The folder's chat begins with the learner's first words, which name it. When the window
+	/// closed or deleted its space meanwhile, the learner picks one again.
 	async fn begin(&mut self, words: &str) -> Result<(), String> {
 		let (app, text, space_id, folder) = (self.app.clone(), words.to_owned(), self.space_id.clone(), self.folder.clone());
 		let chat = match blocking("terminal command create", move || create_folder_chat(&app, &text, space_id.as_deref(), &folder)).await? {
-			Ok(chat) => chat,
+			Ok(Ok(chat)) => chat,
+			Ok(Err(refused)) => {
+				self.space_id = None;
+				return self.ask_again(refused.error).await;
+			}
 			Err(why) => return self.say(&format!("{why}\n{PROMPT}")).await,
 		};
 		let chat_id = chat["id"].str_or_empty().to_owned();

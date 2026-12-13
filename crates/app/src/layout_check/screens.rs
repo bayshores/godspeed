@@ -21,10 +21,9 @@ use gs_base::clock;
 
 use super::lesson_fixture::CHAT_ID;
 use super::lesson_views::{LESSON_ARMS, LESSON_STATES, LessonShows, lesson_screen, lesson_screens};
-use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, progress_views, screens_approvals, screens_ask, screens_calc, screens_deadlines, screens_diagrams, screens_fields, screens_files, screens_first_run, screens_graph, screens_graph_facts, screens_graph_shapes, screens_graph_spaces, screens_home_live, screens_lesson_layout, screens_lesson_panels, screens_live_lesson, screens_mock, screens_one_window, screens_os_menus, screens_plugins_demos, screens_popups, screens_questions, screens_reading, screens_settings, screens_settings_agent, screens_sound, screens_space_dialogs, screens_state, screens_study, screens_sync, screens_teacher, settle, shortcuts, tab_order, views};
+use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, progress_views, screens_approvals, screens_ask, screens_calc, screens_deadlines, screens_diagrams, screens_fields, screens_files, screens_first_run, screens_graph, screens_graph_facts, screens_graph_shapes, screens_graph_spaces, screens_corner_cards, screens_lesson_layout, screens_lesson_panels, screens_live_lesson, screens_mock, screens_one_window, screens_os_menus, screens_plugins_demos, screens_popups, screens_questions, screens_reading, screens_settings, screens_settings_agent, screens_sound, screens_space_dialogs, screens_state, screens_study, screens_sync, screens_teacher, settle, shortcuts, tab_order, views};
 use crate::frame::Frame;
 use crate::headless;
-use crate::pages::home::HomeForm;
 use crate::pages::lesson::{Waits};
 use crate::pages::lesson_next::NextKey;
 use crate::derive::space_page::Large;
@@ -36,8 +35,8 @@ use crate::records::lesson::QuestionKind;
 
 const SHARDS: usize = 16;
 const PLACE_ARMS: usize = 10;
-const HOME_ARMS: usize = 5;
 const PROGRESS_ARMS: usize = 5;
+const NEW_SPACE_ARMS: usize = 3;
 
 /// Drives an opened screen into the state its layout check tests.
 pub(super) type Prepare = fn(&mut HeadlessAppContext, AnyWindowHandle, &Entity<Frame>);
@@ -94,7 +93,7 @@ pub(super) const NAMED: &[(&str, fn())] = &[
 	("graph-facts:one-owner", screens_graph_facts::the_delete_question_has_one_owner),
 	("graph-spaces:travel", screens_graph_spaces::all_spaces_widens_and_narrows_without_a_jump_at_every_shape),
 	("graph-spaces:not-kept", screens_graph_spaces::all_spaces_is_not_kept_past_the_graph),
-	("home-live:all", screens_home_live::home_live_screens_pass_layout_at_all_four_widths),
+	("corner-cards:all", screens_corner_cards::corner_cards_pass_layout_at_all_four_widths),
 	("lesson-layout:all", screens_lesson_layout::lesson_layout_screens_pass_at_all_four_widths),
 	("lesson-panels:all", screens_lesson_panels::lesson_panels_head_more_and_docks_pass_at_all_four_widths),
 	("live-lesson:all", screens_live_lesson::live_lesson_turn_stream_approvals_stop_and_exit_work_end_to_end),
@@ -114,7 +113,7 @@ pub(super) const NAMED: &[(&str, fn())] = &[
 	("sync:all", screens_sync::global_file_sync_home_and_dialog_pass_at_all_widths_and_themes),
 	("teacher:all", screens_teacher::the_teachers_sheet_passes_layout_at_the_four_sizes),
 	("shortcuts:dialog", shortcuts::the_shortcuts_list_shows_every_key_once_at_the_four_widths),
-	("tab-order:home", tab_order::tab_reaches_every_control_of_home_once_in_order),
+	("tab-order:new-space", tab_order::tab_reaches_every_control_of_the_plus_page_once_in_order),
 	("tab-order:progress", tab_order::tab_reaches_every_control_of_progress_once_in_order),
 	("tab-order:lesson", tab_order::tab_reaches_every_control_of_a_lesson_once_in_order),
 	("tab-order:settings", tab_order::tab_reaches_every_control_of_settings_once_in_order),
@@ -124,7 +123,7 @@ pub(super) const NAMED: &[(&str, fn())] = &[
 fn places() -> [Place; PLACE_ARMS] {
 	let sp = |page| Place::Space { id: "spc_prob".into(), page };
 	[
-		Place::Home, Place::Settings,
+		Place::NewSpace, Place::Settings,
 		sp(SpacePage::Progress), sp(SpacePage::Graph),
 		Place::Plugin { space: "spc_prob".into(), plugin: "probe".into() },
 		Place::Graph,
@@ -138,7 +137,8 @@ fn places() -> [Place; PLACE_ARMS] {
 fn screens_for(place: &Place) -> (usize, Vec<Screen>) {
 	let sp = |page| Place::Space { id: "spc_prob".into(), page };
 	match place {
-		Place::Home => (0, home_screens()),
+		// The "+" page shows while no space is open.
+		Place::NewSpace => (0, new_space_screens()),
 		Place::Settings => (1, vec![Screen { name: "settings", place: Place::Settings, data: with_data, prepare: screens_settings::prepare_settings, animating: false, lesson: false }]),
 		Place::Space { page, .. } => match page {
 			SpacePage::Progress => (2, progress_screens()),
@@ -173,23 +173,20 @@ fn screens_for(place: &Place) -> (usize, Vec<Screen>) {
 	}
 }
 
-fn home_states() -> [Read<HomeForm>; HOME_ARMS] {
-	[Read::Waiting { since: Instant::now() }, Read::Failed(String::new()), Read::Ready(HomeForm::WithData), Read::Ready(HomeForm::NewLearner), Read::Ready(HomeForm::NoDeadlines)]
+/// The "+" page by the read of the spaces: it says there is none only once they are read.
+fn new_space_states() -> [Read<()>; NEW_SPACE_ARMS] {
+	[Read::Waiting { since: Instant::now() }, Read::Failed(String::new()), Read::Ready(())]
 }
 
-fn home_screens() -> Vec<Screen> {
-	home_states().into_iter().map(|state| home_screen(state).1).collect()
+fn new_space_screens() -> Vec<Screen> {
+	new_space_states().into_iter().map(|state| new_space_screen(state).1).collect()
 }
 
-fn home_screen(state: Read<HomeForm>) -> (usize, Screen) {
+fn new_space_screen(state: Read<()>) -> (usize, Screen) {
 	match state {
-		Read::Waiting { .. } => (0, Screen::animating("home-waiting", Place::Home, waiting_data)),
-		Read::Failed(_) => (1, Screen::plain("home-failed", Place::Home, |_| views::failed())),
-		Read::Ready(form) => match form {
-			HomeForm::WithData => (2, Screen::plain("home", Place::Home, with_data)),
-			HomeForm::NewLearner => (3, Screen::plain("home-new-learner", Place::Home, |_| views::new_learner())),
-			HomeForm::NoDeadlines => (4, Screen::plain("home-no-deadlines", Place::Home, no_deadlines_data)),
-		},
+		Read::Waiting { .. } => (0, Screen::animating("new-space-waiting", Place::NewSpace, waiting_data)),
+		Read::Failed(_) => (1, Screen::plain("new-space-failed", Place::NewSpace, |_| views::failed())),
+		Read::Ready(()) => (2, Screen::plain("new-space", Place::NewSpace, |_| views::new_learner())),
 	}
 }
 
@@ -322,7 +319,7 @@ fn lesson_in_a_short_window() {
 #[test]
 fn every_screen_in_the_list_is_named_once_and_covers_its_states() {
 	assert_all_arms(places().iter().map(|place| screens_for(place).0), PLACE_ARMS, "Place");
-	assert_all_arms(home_states().into_iter().map(|state| home_screen(state).0), HOME_ARMS, "Home");
+	assert_all_arms(new_space_states().into_iter().map(|state| new_space_screen(state).0), NEW_SPACE_ARMS, "The \"+\" page");
 	assert_all_arms(progress_states().into_iter().map(|state| progress_read_screens(state).0), PROGRESS_ARMS, "Progress");
 	assert_all_arms(LESSON_STATES.into_iter().map(|state| lesson_screen(state).0), LESSON_ARMS, "Lesson");
 	let mut seen = HashSet::new();
@@ -347,7 +344,7 @@ fn every_screen_in_the_list_is_named_once_and_covers_its_states() {
 			let files = frame.read(cx).files().clone();
 			let space_id = gpui_kit::SharedString::from(space);
 			let start = crate::records::lesson_start::LessonStartState::default();
-			let ask_model = std::rc::Rc::new(crate::pages::ask::AskModel::new(feed, frame.read(cx).ask_page().clone(), Some(&space_id), &start, cx));
+			let ask_model = std::rc::Rc::new(crate::pages::ask::AskModel::new(feed, frame.read(cx).ask_page().clone(), &space_id, &start, cx));
 			let view = frame.read(cx).view_state();
 			let model = crate::pages::progress::ProgressModel::new((feed, view), &space_id, now_ms, (frame.clone(), progress, files), ask_model, None, cx);
 			model.shown.ready().map(|shown| large_screen_name(&shown.words.large))

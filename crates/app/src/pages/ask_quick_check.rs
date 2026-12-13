@@ -112,7 +112,7 @@ impl AskPage {
 		);
 	}
 
-	/// Opens Quick check directly when jumping from Home or Space.
+	/// Opens Quick check directly when jumping from a space page.
 	pub(crate) fn open_quick_check_for_space(&mut self, space: SharedString, cx: &mut Context<Self>) {
 		self.quick_check.pending_open = self.app.is_some();
 		self.quick_check.open = self.app.is_none();

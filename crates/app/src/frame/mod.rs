@@ -66,7 +66,6 @@ use crate::pages::deadline_dialog_state::DeadlineDialogState;
 use crate::pages::file_tree::FileTreeDrawerPage;
 use crate::pages::files::FilesPage;
 use crate::pages::graph::GraphPage;
-use crate::pages::home::{HomePage, open_refs};
 use crate::pages::lesson::LessonPage;
 use crate::pages::mock::MockPage;
 use crate::pages::progress::ProgressPage;
@@ -77,6 +76,7 @@ use crate::records::feed::Feed;
 use crate::records::feed::Snapshot;
 use crate::records::lesson_start::{FirstLine, LessonStartState};
 use crate::records::settings_page::{AppearanceSettingsRecord, read_boot_launch};
+use crate::records::spaces::open_refs;
 use crate::sound::Audio;
 use crate::updater::UpdaterHandle;
 use crate::view_state::ViewStateStore;
@@ -113,7 +113,7 @@ pub(crate) struct Frame {
 	lesson_first_line: Option<FirstLine>,
 	/// Draft attachments added on Study that ride with the first message of a newly created session.
 	lesson_initial_drafts: Vec<crate::writing::attachments::DraftAttachment>,
-	/// The window the frame fills, which Home's field is focused in.
+	/// The window the frame fills, which a page's field is focused in.
 	window: AnyWindowHandle,
 	/// Takes the keys on a page with no field of its own, so the keys of the list reach the frame
 	/// there.
@@ -124,12 +124,12 @@ pub(crate) struct Frame {
 	about: Option<Open>,
 	/// The "Ask first" dialog for closing or deleting a space, while open or leaving.
 	ask: Option<AskModal>,
-	/// Global Sync files dialog and Home band state.
+	/// Global Sync files dialog state.
 	sync: SyncState,
 	/// The Add space / Edit space dialog, while open or leaving.
 	space_dialog: Option<Entity<SpaceDialogState>>,
 	_space_dialog_sub: Option<Subscription>,
-	/// The Add a deadline dialog opened from Home or Space, while open or leaving.
+	/// The Add a deadline dialog opened from a space page, while open or leaving.
 	deadline_dialog: Option<Entity<DeadlineDialogState>>,
 	_deadline_dialog_sub: Option<Subscription>,
 	/// The "What's new" release notes dialog, while open or leaving.
@@ -167,7 +167,6 @@ pub(crate) struct Frame {
 	/// changed, which a kept model is checked against.
 	models: Models,
 	changes: Changes,
-	home: Entity<HomePage>,
 	progress: Entity<ProgressPage>,
 	lesson: Entity<LessonPage>,
 	ask_page: Entity<AskPage>,
@@ -208,6 +207,10 @@ pub(crate) struct Frame {
 	audio: Audio,
 	/// Plays the startup cue once the first async settings read lands in `Feed`.
 	startup_due: bool,
+	/// A window that just opened waits on the "+" page, drawn blank, until the launch settings
+	/// (`booted`) and the spaces are read, then goes to its first place: see `Frame::land`.
+	opening: bool,
+	booted: bool,
 	/// Teacher reply settlement listener for the done sound.
 	_settled: Task<()>,
 	/// Upkeep check event listener (`EventKind::SpaceChecked`) for the corner Undo card.
@@ -217,7 +220,7 @@ pub(crate) struct Frame {
 }
 
 impl Frame {
-	/// Opens on Home with the services' data and `view_state`.
+	/// Opens with the services' data and `view_state`, in the space it was last in.
 	pub(crate) fn launch(
 		app: Arc<gs_services::App>,
 		view_state: ViewStateStore,
@@ -239,6 +242,7 @@ impl Frame {
 		let audio = if live_shown { Audio::live() } else { Audio::silent() };
 		let mut frame = Frame::holding(Some(app.clone()), feed, Some(bar), view_state, audio, window, cx);
 		frame.startup_due = live_shown;
+		frame.opening = true;
 		frame.first_run.allow_onboarding = live_shown;
 		if let Some(updater) = updater {
 			frame.attach_updater(updater, cx);
@@ -252,7 +256,7 @@ impl Frame {
 		frame
 	}
 
-	/// Opens on Home with the services' data and an in-memory view state, for tests.
+	/// Opens with the services' data and an in-memory view state, for tests.
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn new(app: Arc<gs_services::App>, window: &mut Window, cx: &mut Context<Self>) -> Self {
 		Frame::launch(app, ViewStateStore::in_memory(), false, None, window, cx)
@@ -284,7 +288,6 @@ impl Frame {
 		let _feed = Frame::watch(&feed, cx);
 		let _activation = cx.observe_window_activation(window, Frame::window_switched);
 		let this = cx.weak_entity();
-		let home = cx.new(|cx| HomePage::new(window, cx));
 		let progress = cx.new(|cx| ProgressPage::new(this.clone(), app.clone(), window, cx));
 		let lesson = cx.new(|cx| LessonPage::new(this.clone(), feed.clone(), app.clone(), window, cx));
 		let ask_page = cx.new(|cx| AskPage::new(this.clone(), feed.clone(), app.clone(), window, cx));
@@ -296,11 +299,11 @@ impl Frame {
 		let settings = cx.new(|cx| SettingsPage::new(this, app.clone(), window, cx));
 		let _bar_subs = bar.as_ref().map_or_else(Vec::new, |bar| Self::watch_bar(bar, cx));
 		let mut history = History::new();
-		history.push(Place::Home);
+		history.push(Place::NewSpace);
 		let mut frame = Frame {
 			app,
 			feed,
-			place: PlaceSlot::new(Place::Home),
+			place: PlaceSlot::new(Place::NewSpace),
 			history,
 			now: clock::now_ms(),
 			watched: Vec::new(),
@@ -338,7 +341,6 @@ impl Frame {
 			unlisted: None,
 			models: Models::default(),
 			changes: Changes::default(),
-			home,
 			progress,
 			lesson,
 			ask_page,
@@ -368,6 +370,8 @@ impl Frame {
 			page_bounds: Rc::new(Cell::new(Bounds::default())),
 			audio,
 			startup_due: false,
+			opening: false,
+			booted: false,
 			_settled: Task::ready(()),
 			_space_checked: Task::ready(()),
 			menu_row: menu_row::MenuRow::default(),
@@ -386,8 +390,8 @@ impl Frame {
 		self.tick(cx);
 	}
 
-	/// Draws again when the feed changes. A page in a space that is no longer open goes Home, and
-	/// a failed tick save surfaces as a notice at the window's foot.
+	/// Draws again when the feed changes. A window that just opened goes to its first place, and a
+	/// failed tick save surfaces as a notice at the window's foot.
 	fn watch(feed: &Entity<Feed>, cx: &mut Context<Self>) -> Subscription {
 		cx.observe(feed, |frame, feed, cx| {
 			let prev_deadlines = frame.changes.feed.deadlines;
@@ -411,8 +415,11 @@ impl Frame {
 				frame.pending_space = None;
 				frame.go(Place::Space { id: pending, page: crate::pages::SpacePage::Progress }, cx);
 			}
-			if frame.shown_gone(cx) {
-				frame.go(Place::Home, cx);
+			frame.land(cx);
+			// A page of a space that closed, or the "+" page once a space is open again, goes to
+			// the start place.
+			if frame.shown_gone(cx) || (!frame.opening && *frame.place.shown() == Place::NewSpace && frame.start_place(cx) != Place::NewSpace) {
+				frame.go_start(cx);
 			}
 			if versions.deadlines != prev_deadlines {
 				frame.tick(cx);
@@ -521,14 +528,11 @@ impl Frame {
 		self.last_space.as_ref()
 	}
 
-	/// The id of the open space a new chat is about: `None` on Home, or else the open space's
-	/// page / last space.
+	/// The id of the open space a new chat is about: the shown page's space, or else the last
+	/// space, while it is open.
 	pub(crate) fn new_chat_space_id(&self, cx: &App) -> Option<String> {
 		let open = open_refs(self.feed().read(cx).data());
-		let default_space = match self.place.shown() {
-			Place::Home => None,
-			place => place.space().or_else(|| self.last_space()),
-		};
+		let default_space = self.place.shown().space().or_else(|| self.last_space());
 		new_chat_space(default_space, &open).map(|space| space.id.to_string())
 	}
 
@@ -651,7 +655,6 @@ impl Render for Frame {
 			file_tree: self.file_tree.clone(),
 			left_col_open: self.left_column_open(window, cx),
 			has_inline_left: self.inline_left_workspace(window, cx).is_some(),
-			home_has_left: self.home_has_left(cx),
 			has_right_column: self.has_right_column(window, cx),
 			right_col_open: self.right_column_open(cx),
 			space_has_files,

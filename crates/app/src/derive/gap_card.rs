@@ -33,15 +33,14 @@ pub(crate) fn update_line(space_name: &str) -> String {
 
 /// The one missing-deadline gap whose floating corner card shows on `place`: the first of `gaps`
 /// whose space is in `open_spaces`, not already handed to the teacher (`updated`), and at home on
-/// `place`: that space's page or one of its plugin tabs. Home draws teacher gaps inline in its
-/// right column, so it returns `None` here.
+/// `place`: that space's page or one of its plugin tabs.
 pub(crate) fn gap_to_show<'a>(
 	gaps: &'a [Gap],
 	place: &Place,
 	open_spaces: &HashSet<&str>,
 	updated: &HashSet<SharedString>,
 ) -> Option<&'a Gap> {
-	if corner_cards_held(place) || *place == Place::Home {
+	if corner_cards_held(place) {
 		return None;
 	}
 	let at_home = |gap: &Gap| match place {
@@ -120,12 +119,12 @@ mod tests {
 	}
 
 	#[test]
-	fn a_gap_shows_on_its_spaces_page_and_plugin_tabs_and_defers_to_homes_right_column() {
+	fn a_gap_shows_on_its_spaces_page_and_plugin_tabs_only() {
 		let open: HashSet<&str> = ["spc_21", "spc_29"].into_iter().collect();
 		let none = HashSet::new();
 		let gaps = [rhythm("spc_21", "spc_21:hw6:1"), quiet_space("spc_29", "spc_29:t2:recent", false)];
-		// Home draws teacher gaps inline in its right column, never in the corner.
-		assert_eq!(gap_to_show(&gaps, &Place::Home, &open, &none), None);
+		// The "+" page is in no space, so no gap shows there.
+		assert_eq!(gap_to_show(&gaps, &Place::NewSpace, &open, &none), None);
 		// A space's page shows its own space's gap in the corner.
 		assert_eq!(gap_to_show(&gaps, &Place::Space { id: "spc_21".into(), page: SpacePage::Progress }, &open, &none).map(|g| g.key.as_str()), Some("spc_21:hw6:1"));
 		assert_eq!(gap_to_show(&gaps, &Place::Space { id: "spc_29".into(), page: SpacePage::Progress }, &open, &none).map(|g| g.key.as_str()), Some("spc_29:t2:recent"));

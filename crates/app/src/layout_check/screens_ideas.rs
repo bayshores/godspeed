@@ -118,11 +118,6 @@ fn ideas_opens_on_each_kind_of_target_at_each_window_shape() {
 			look(&mut cx, window, "progress", "file");
 		}
 
-		// Home is about no one thing, so it has no Ideas.
-		let (mut cx, window, _) = open_in(shape, |_| one_window_snapshot(clock::now_ms(), 0, false, false), Place::Home);
-		settle(&mut cx, window);
-		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("home", "ideas")).is_none()).unwrap(), "Home has nothing to aim Ideas at");
-
 		// A chat aims at its open problem first, then the plan's step, then itself.
 		let (mut cx, window, frame) = open_in(shape, |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
 		let page = load_arrival(&mut cx, &frame);

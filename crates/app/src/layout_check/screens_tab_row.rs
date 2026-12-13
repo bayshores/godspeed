@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, Pixels, px, size};
+use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, Pixels, point, px, size};
 use gs_base::clock;
 use gs_json::json;
 
@@ -17,7 +17,7 @@ use crate::derive::activity::TalkSummary;
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::bar_tile::PAD_X;
-use crate::kit::{ctl, reg};
+use crate::kit::{ctl, popup, reg};
 use crate::look::compose::Width;
 use crate::look::derive_theme::luminance;
 use crate::pages::{Place, SpacePage};
@@ -42,7 +42,7 @@ fn space_id(at: usize) -> String {
 }
 
 /// The usual data with `count` spaces, long names among them.
-fn with_spaces(count: usize, now: i64) -> Snapshot {
+pub(super) fn with_spaces(count: usize, now: i64) -> Snapshot {
 	let mut snap = views::with_data(now);
 	let list: Vec<Space> = (0..count).map(|at| Space::from_summary(&json!({ "id": space_id(at), "name": NAMES[at % NAMES.len()], "color": at % 8 }))).collect();
 	snap.progress = list.iter().map(|space| (space.id.clone(), Read::Ready(SpaceProgress::default()))).collect();
@@ -69,9 +69,9 @@ pub(super) fn found(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Vec
 	cx.update_window(window, |_, window, _| Found::all(&window.elements())).unwrap()
 }
 
-/// A tab's key: Home's or a space's, never a space's `⋮`.
+/// A tab's key: a space's, never a space's `⋮`.
 fn is_tab(name: &str) -> bool {
-	name == "ctl:nav:home" || (name.starts_with("ctl:nav:space-") && !name.starts_with("ctl:nav:space-more-"))
+	name.starts_with("ctl:nav:space-") && !name.starts_with("ctl:nav:space-more-")
 }
 
 /// How many tabs "N more" holds, read from its menu's rows; none without it.
@@ -86,11 +86,11 @@ fn folded(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> usize {
 	rows
 }
 
-/// Every 20 points from 720 to 1500 and 2200, on Home and with the first and last space open.
+/// Every 20 points from 720 to 1500 and 2200, with the first and last space open.
 fn sweep(count: usize) {
 	let now = clock::now_ms();
 	let mut breaches = Vec::new();
-	for (place, open_tab) in [(Place::Home, "ctl:nav:home".to_owned()), (space(0), format!("ctl:nav:space-{}", space_id(0))), (space(count - 1), format!("ctl:nav:space-{}", space_id(count - 1)))] {
+	for (place, open_tab) in [(space(0), format!("ctl:nav:space-{}", space_id(0))), (space(count - 1), format!("ctl:nav:space-{}", space_id(count - 1)))] {
 		let (mut cx, window, _) = open(720., move |_| with_spaces(count, now), place.clone());
 		for width in (720..=1500).step_by(20).chain([2200]) {
 			resize(&mut cx, window, width as f32);
@@ -111,8 +111,8 @@ fn sweep(count: usize) {
 			}
 			let shown = bar.iter().filter(|el| is_tab(&el.name)).count();
 			let hidden = folded(&mut cx, window);
-			if shown + hidden != count + 1 {
-				breaches.push(format!("{at}: {shown} tabs shown and {hidden} in N more, not {}", count + 1));
+			if shown + hidden != count {
+				breaches.push(format!("{at}: {shown} tabs shown and {hidden} in N more, not {count}"));
 			}
 		}
 	}
@@ -139,7 +139,7 @@ fn the_tab_row_holds_at_every_width_with_twelve_spaces() {
 	sweep(12);
 }
 
-fn bounds_named(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) -> Option<Bounds<Pixels>> {
+pub(super) fn bounds_named(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) -> Option<Bounds<Pixels>> {
 	cx.update_window(window, |_, window, _| window.try_find(ElementId::Name(name.to_owned().into())).map(|el| el.bounds())).unwrap()
 }
 
@@ -202,7 +202,7 @@ fn lit_glide(count: usize, width: f32, from: Place, to: usize, slug: &str) {
 
 #[test]
 fn the_lit_glass_glides_one_way_never_past_its_tab_and_rests_within_six_tenths_of_a_second() {
-	lit_glide(3, 1440., Place::Home, 2, "home");
+	lit_glide(3, 1440., space(0), 2, "first");
 }
 
 /// From the open space just before it, short and with no days, whose `⋮` leaves on the way and
@@ -216,7 +216,7 @@ fn from_the_space_before_it_the_lit_glass_glides_one_way_too() {
 #[test]
 fn under_reduce_motion_the_lit_glass_is_on_its_tab_on_the_first_frame() {
 	let now = clock::now_ms();
-	let (mut cx, window, frame) = open(1440., move |_| with_spaces(3, now), Place::Home);
+	let (mut cx, window, frame) = open(1440., move |_| with_spaces(3, now), space(0));
 	cx.update(|cx| cx.set_reduce_motion(true));
 	settle(&mut cx, window);
 	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(space(2), cx)));
@@ -226,7 +226,7 @@ fn under_reduce_motion_the_lit_glass_is_on_its_tab_on_the_first_frame() {
 }
 
 /// Each tab row tile's key and the span it is drawn over, in the row's order.
-fn tiles(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Vec<(String, Bounds<Pixels>)> {
+pub(super) fn tiles(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Vec<(String, Bounds<Pixels>)> {
 	let mut tiles: Vec<(String, Bounds<Pixels>)> = cx
 		.update_window(window, |_, window, _| {
 			window
@@ -349,7 +349,7 @@ fn tiles_travel_to_their_new_places_without_a_jump_or_an_overlap() {
 	let mut breaches = Vec::new();
 
 	// The last space is folded; opening it brings it into the row and folds another.
-	let (mut cx, window, frame) = open(1100., move |_| with_spaces(6, now), Place::Home);
+	let (mut cx, window, frame) = open(1100., move |_| with_spaces(6, now), Place::Settings);
 	settle(&mut cx, window);
 	assert!(folded(&mut cx, window) > 0, "six spaces fold at 1100");
 	let go = |place: Place| move |cx: &mut HeadlessAppContext| cx.update(|cx| frame.update(cx, |frame, cx| frame.go(place, cx)));
@@ -362,7 +362,7 @@ fn tiles_travel_to_their_new_places_without_a_jump_or_an_overlap() {
 	breaches.extend(film_travel(&mut cx, window, go(space(3))).into_iter().map(|breach| format!("opening a wider space: {breach}")));
 
 	// Widening the window across a fold point brings a tab out of "N more".
-	let (mut cx, window, _) = open(1100., move |_| with_spaces(6, now), Place::Home);
+	let (mut cx, window, _) = open(1100., move |_| with_spaces(6, now), Place::Settings);
 	settle(&mut cx, window);
 	let folded_before = folded(&mut cx, window);
 	breaches.extend(
@@ -372,7 +372,130 @@ fn tiles_travel_to_their_new_places_without_a_jump_or_an_overlap() {
 	);
 	assert!(folded(&mut cx, window) < folded_before, "widening to 1500 brought a tab out of N more");
 
+	// Leaving a chat in no space takes its name away from before the tabs, so the row's edge moves
+	// left; each tile travels from where it was on screen.
+	let (mut cx, window, frame) = open(1100., move |_| views::with_data(now), Place::SavedLesson("chat_loose".into()));
+	settle(&mut cx, window);
+	let go = |place: Place| move |cx: &mut HeadlessAppContext| cx.update(|cx| frame.update(cx, |frame, cx| frame.go(place, cx)));
+	breaches.extend(film_travel(&mut cx, window, go(space(1))).into_iter().map(|breach| format!("leaving a chat in no space: {breach}")));
+
 	assert!(breaches.is_empty(), "{}", breaches.join("\n"));
+}
+
+/// A width at which going to the second space folds a tab into "N more" while that space's tab grows
+/// its `⋮`, from a chat in no space or from the first space.
+const FOLDS_AT: f32 = 890.;
+
+/// While the row moves, the end of a tile that lies under the next tile is cut away, and the span
+/// the row marks as drawn (`tab-shown:<key>`, which the layout rules read) is where its paint
+/// ends: the tile's glass shows just inside the span, and the bar shows bare just past it, before
+/// the next tile drawn, "N more" or a tab riding out, as it does just past "N more". No part of the
+/// tile lies outside the span on its other sides, where the cut still paints.
+#[test]
+fn a_tiles_cut_end_is_not_drawn_past_its_marked_span() {
+	let (mut cx, window, frame) = open(FOLDS_AT, |_| views::with_data(clock::now_ms()), Place::SavedLesson("chat_loose".into()));
+	settle(&mut cx, window);
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(space(1), cx)));
+	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+	let mut cut = None;
+	for _ in 0..72 {
+		next_frame(&mut cx, window);
+		let parts = ["tab-shown:space:spc_span", "tab-tile:space:spc_span", "tab-shown:more"].map(|name| bounds_named(&mut cx, window, name));
+		if let [Some(span), Some(tile), Some(more)] = parts
+			&& f32::from(tile.right() - span.right()) > 6.
+		{
+			cut = Some((span, tile, more));
+			break;
+		}
+	}
+	let (span, tile, more) = cut.expect("the row cut more than 6 points off the opened tab's end on some frame");
+	let picture = headless::picture(&mut cx, window, "tab-row-cut-end");
+	// Above the words and the `⋮`, where only the tile's glass is drawn.
+	let y = tile.top() + px(6.);
+	let level = |x: Pixels| {
+		let at = |v: Pixels, most: u32| ((f32::from(v) * picture.scale).round() as u32).min(most - 1);
+		let [r, g, b, _] = picture.image.get_pixel(at(x, picture.image.width()), at(y, picture.image.height())).0;
+		(i32::from(r) + i32::from(g) + i32::from(b)) / 3
+	};
+	// The nearest tile drawn after the tab.
+	let next = cx
+		.update_window(window, |_, window, _| {
+			window
+				.elements()
+				.iter()
+				.filter(|el| matches!(el.path().last(), Some(ElementId::Name(name)) if name.starts_with("tab-shown:")))
+				.map(|el| el.bounds().left())
+				.filter(|left| *left >= span.right())
+				.fold(more.left(), Pixels::min)
+		})
+		.unwrap();
+	// The bare bar just past "N more", before the tile after it.
+	let (inside, past, bare) = (level(span.right() - px(3.)), level((span.right() + next) / 2.), level(more.right() + px(2.)));
+	let hidden = f32::from(tile.right() - span.right());
+	assert!(inside - bare > 10, "the tab's glass is not drawn up to its marked span ({inside} just inside, the bare bar {bare}; {hidden:.1} points cut)");
+	assert!((past - bare).abs() <= 4, "the tab is drawn past its marked span ({past} just past it, the bare bar {bare}; {hidden:.1} points cut)");
+	// The cut keeps 8 points of room around the tile's other sides, which the span does not: a part
+	// of the tile there would be drawn where the layout rules, reading the span, do not see it.
+	let outside: Vec<String> = cx
+		.update_window(window, |_, window, _| {
+			window
+				.elements()
+				.iter()
+				.filter(|el| el.path().iter().any(|id| matches!(id, ElementId::Name(name) if name.as_ref() == "tab-tile:space:spc_span")))
+				.filter_map(|el| {
+					let Some(ElementId::Name(name)) = el.path().last() else { return None };
+					let part = ["ctl:", "txt:", "cut:", "reg:"].iter().any(|kind| name.starts_with(kind));
+					let at = el.bounds();
+					(part && (at.left() < span.left() - px(0.5) || at.top() < span.top() - px(0.5) || at.bottom() > span.bottom() + px(0.5)))
+						.then(|| format!("{name} at x {} to {}, y {} to {}", f32::from(at.left()), f32::from(at.right()), f32::from(at.top()), f32::from(at.bottom())))
+				})
+				.collect()
+		})
+		.unwrap();
+	assert!(outside.is_empty(), "a part of the cut tab lies outside its marked span on the left, top or bottom (span x {} to {}, y {} to {}): {outside:?}", f32::from(span.left()), f32::from(span.right()), f32::from(span.top()), f32::from(span.bottom()));
+}
+
+/// While the open tab's `⋮` grows under "N more", the end the row cuts away takes no press. Where
+/// it lies under the bare bar, a press opens nothing; only the cut keeps it off the `⋮` there.
+/// Where "N more" lies over it, a press opens "N more" and the tab's menu stays shut.
+#[test]
+fn a_press_on_the_hidden_end_of_a_growing_tab_goes_to_the_tile_over_it() {
+	let now = clock::now_ms();
+	let mut pressed = Vec::new();
+	for (from, name) in [(Place::SavedLesson("chat_loose".into()), "a chat in no space"), (space(0), "Probability")] {
+		let (mut cx, window, frame) = open(FOLDS_AT, move |_| views::with_data(now), from);
+		settle(&mut cx, window);
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.go(space(1), cx)));
+		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+		let (tile_name, dots_name) = (format!("tab-tile:space:{}", space_id(1)), format!("ctl:nav:space-more-{}", space_id(1)));
+		let mut cut = None;
+		for _ in 0..72 {
+			next_frame(&mut cx, window);
+			let parts = [format!("tab-shown:space:{}", space_id(1)), tile_name.clone(), dots_name.clone(), "ctl:nav:more-spaces".to_owned()].map(|name| bounds_named(&mut cx, window, &name));
+			if let [Some(span), Some(tile), Some(dots), Some(more)] = parts {
+				// The `⋮` in the tile's cut-away end: first under the bare bar, then under "N more".
+				let hidden = dots.intersect(&tile);
+				let bare = Bounds::from_corners(point(span.right().max(hidden.left()), hidden.top()), point(more.left().min(hidden.right()), hidden.bottom()));
+				let under = hidden.intersect(&more);
+				let wide = |part: &Bounds<Pixels>| part.size.width >= px(2.) && part.size.height >= px(2.);
+				if wide(&bare) && wide(&under) {
+					let edges = format!("span x to {:.1}, tile x to {:.1}, `⋮` x {:.1} to {:.1}, \"N more\" x from {:.1}", f32::from(span.right()), f32::from(tile.right()), f32::from(dots.left()), f32::from(dots.right()), f32::from(more.left()));
+					cut = Some((tile, bare, more, under, edges));
+					break;
+				}
+			}
+		}
+		let Some((tile, bare, more, under, edges)) = cut else { continue };
+		let opened = |cx: &mut HeadlessAppContext| cx.update(|cx| (popup::is_open("more-spaces-menu", cx), popup::is_open(&format!("space-more:{}", space_id(1)), cx)));
+		cx.update_window(window, |_, window, cx| window.click_at(ElementId::Name(tile_name.clone().into()), bare.center() - tile.origin, cx)).unwrap();
+		let on_bare = opened(&mut cx);
+		assert_eq!(on_bare, (false, false), "from {name}, a press at x {:.1}, on the bare bar over the tab's cut-away `⋮` ({edges}), opened (\"N more\"'s menu, the tab's menu) = {on_bare:?}", f32::from(bare.center().x));
+		cx.update_window(window, |_, window, cx| window.click_at(ElementId::Name("ctl:nav:more-spaces".into()), under.center() - more.origin, cx)).unwrap();
+		let on_more = opened(&mut cx);
+		assert_eq!(on_more, (true, false), "from {name}, a press at x {:.1}, on \"N more\" over the tab's cut-away `⋮` ({edges}), opened (\"N more\"'s menu, the tab's menu) = {on_more:?}", f32::from(under.center().x));
+		pressed.push(name);
+	}
+	assert!(pressed.contains(&"a chat in no space"), "the tab's `⋮` never lay in its cut-away end under both the bare bar and \"N more\"; pressed from {pressed:?}");
 }
 
 /// The teacher's key and its words while the teacher waits on the learner: its width and whether
@@ -416,7 +539,7 @@ fn at_720_on_a_space_page_needs_you_rests_with_its_sheet_shut() {
 #[test]
 fn at_720_the_tabs_fold_for_needs_you_without_crossing_and_unfold_after() {
 	let now = clock::now_ms();
-	let (mut cx, window, frame) = open(720., move |_| with_spaces(6, now), Place::Home);
+	let (mut cx, window, frame) = open(720., move |_| with_spaces(6, now), Place::Settings);
 	settle(&mut cx, window);
 	let folded_before = folded(&mut cx, window);
 	assert_eq!(teacher_key_now(&mut cx, window), (36., false), "the teacher's key is its icon while nothing waits");
@@ -430,7 +553,7 @@ fn at_720_the_tabs_fold_for_needs_you_without_crossing_and_unfold_after() {
 	breaches.extend(check_frame_rules(&mut cx, window, Width::of(px(720.))));
 	headless::picture(&mut cx, window, "top-bar-needs-you-720");
 	let (shown, folded_now) = (bar.iter().filter(|el| is_tab(&el.name)).count(), folded(&mut cx, window));
-	assert_eq!(shown + folded_now, 7, "{shown} tabs shown and {folded_now} in N more with the key grown");
+	assert_eq!(shown + folded_now, 6, "{shown} tabs shown and {folded_now} in N more with the key grown");
 	assert!(folded_now > folded_before, "no tab folded for \"Needs you\" at 720 ({folded_before} before, {folded_now} after)");
 
 	breaches.extend(film_travel_within_the_row(&mut cx, window, wait_on_the_learner(&frame, false)).into_iter().map(|breach| format!("shrinking: {breach}")));
@@ -439,7 +562,7 @@ fn at_720_the_tabs_fold_for_needs_you_without_crossing_and_unfold_after() {
 	assert!(breaches.is_empty(), "{}", breaches.join("\n"));
 
 	// Under Reduce Motion the key holds its words on the first frame.
-	let (mut cx, window, frame) = open(720., move |_| with_spaces(6, now), Place::Home);
+	let (mut cx, window, frame) = open(720., move |_| with_spaces(6, now), Place::Settings);
 	cx.update(|cx| cx.set_reduce_motion(true));
 	settle(&mut cx, window);
 	wait_on_the_learner(&frame, true)(&mut cx);
@@ -534,7 +657,7 @@ fn tab_width(cx: &mut HeadlessAppContext, window: AnyWindowHandle, at: usize) ->
 #[test]
 fn the_open_tab_hides_its_days_while_its_page_says_the_deadline() {
 	let now = clock::now_ms();
-	let (mut cx, window, frame) = open(1440., move |_| with_spaces(3, now), Place::Home);
+	let (mut cx, window, frame) = open(1440., move |_| with_spaces(3, now), Place::Settings);
 	settle(&mut cx, window);
 	let tag = |cx: &mut HeadlessAppContext, at: usize| bounds_named(cx, window, &format!("txt:nav:days-{}", space_id(at))).is_some();
 	assert!(tag(&mut cx, 0) && tag(&mut cx, 2), "the spaces' tabs show their days");
@@ -599,7 +722,7 @@ fn the_keyboard_reaches_every_tile_of_the_bar() {
 #[test]
 fn a_right_click_on_a_tab_that_is_not_open_opens_its_menu_and_moves_no_tile() {
 	let now = clock::now_ms();
-	let (mut cx, window, _) = open(1440., move |_| with_spaces(3, now), Place::Home);
+	let (mut cx, window, _) = open(1440., move |_| with_spaces(3, now), Place::Settings);
 	settle(&mut cx, window);
 	let before = tiles(&mut cx, window);
 	let tab = ctl("nav", &format!("space-{}", space_id(1)));
@@ -609,3 +732,4 @@ fn a_right_click_on_a_tab_that_is_not_open_opens_its_menu_and_moves_no_tile() {
 	assert!(menu, "the right-click opened the tab's menu");
 	assert_eq!(tiles(&mut cx, window), before, "no tile moved or grew");
 }
+

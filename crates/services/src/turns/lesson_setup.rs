@@ -383,7 +383,8 @@ mod tests {
 		crate::app::patch_settings_section(&app, "agent", &json!({ "tools": { "demo": false } })).unwrap();
 		assert!(!picks(&chat).contains(&IdeaPick::ShowDemo), "switched off in Settings");
 		std::fs::create_dir_all(root.join("code")).unwrap();
-		let in_folder = super::super::folder_chats::create_folder_chat(&app, "Linked lists", None, &root.join("code").to_string_lossy()).unwrap();
+		let space = app.stores.spaces.create_space(&json!({ "name": "Code" })).unwrap();
+		let in_folder = super::super::folder_chats::create_folder_chat(&app, "Linked lists", space["id"].as_str(), &root.join("code").to_string_lossy()).unwrap().unwrap();
 		assert!(!picks(&in_folder).contains(&IdeaPick::DrawIt), "a chat begun in a folder draws nothing");
 	}
 

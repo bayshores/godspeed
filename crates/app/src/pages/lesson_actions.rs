@@ -11,7 +11,6 @@ use gs_services::spaces::move_chat_to_space;
 
 use super::lesson::{Block, Enlarged, LessonPage, Waits};
 use super::lesson_panels::{LessonDialogKind, LessonDialogModal};
-use super::{Place, SpacePage};
 use crate::later::update_later;
 use crate::bridge;
 use crate::derive::lesson::{EscTarget, Verdict, esc_target};
@@ -35,10 +34,11 @@ impl LessonPage {
 	}
 
 	/// Esc with nothing open: stops the running reply, or asks before skipping the waiting
-	/// question or discarding the open problem.
+	/// question or discarding the open problem. A read-only chat takes neither.
 	pub(crate) fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		match esc_target(self.waiting_question(), self.homework.open_problem.is_some(), self.busy()) {
 			Some(EscTarget::StopReply) => self.stop(cx),
+			Some(_) if self.unsorted() => {}
 			Some(EscTarget::SkipQuestion) => self.open_dialog(LessonDialogKind::SkipQuestion, window, cx),
 			Some(EscTarget::DiscardProblem) => self.open_dialog(LessonDialogKind::DiscardProblem, window, cx),
 			None => {}
@@ -190,11 +190,11 @@ impl LessonPage {
 		}
 	}
 
-	pub(crate) fn set_move_target(&mut self, space_id: Option<SharedString>, cx: &mut Context<Self>) {
+	pub(crate) fn set_move_target(&mut self, space_id: SharedString, cx: &mut Context<Self>) {
 		if let Some(modal) = &mut self.panels.dialog
 			&& let LessonDialogKind::MoveSpace { picked } = &mut modal.kind
 		{
-			*picked = space_id;
+			*picked = Some(space_id);
 			cx.notify();
 		}
 	}
@@ -218,8 +218,9 @@ impl LessonPage {
 				self.discard_open_problem(cx);
 			}
 			LessonDialogKind::MoveSpace { picked } => {
-				let target = picked.clone();
-				self.run_move_space(target, window, cx);
+				if let Some(target) = picked.clone() {
+					self.run_move_space(target, window, cx);
+				}
 			}
 			LessonDialogKind::DeleteLesson => self.run_delete_lesson(window, cx),
 		}
@@ -258,15 +259,15 @@ impl LessonPage {
 		.detach();
 	}
 
-	fn run_move_space(&mut self, target: Option<SharedString>, window: &mut Window, cx: &mut Context<Self>) {
+	fn run_move_space(&mut self, target: SharedString, window: &mut Window, cx: &mut Context<Self>) {
 		let Some(modal) = &mut self.panels.dialog else { return };
-		if target == self.space {
+		if Some(&target) == self.space.as_ref() {
 			modal.open.close(window, cx);
 			cx.notify();
 			return;
 		}
 		let Some(app) = self.app.clone() else {
-			self.space = target;
+			self.space = Some(target);
 			modal.open.close(window, cx);
 			cx.notify();
 			return;
@@ -274,14 +275,14 @@ impl LessonPage {
 		let Some(chat_id) = self.chat_id.clone() else { return };
 		modal.busy = true;
 		modal.error = None;
-		let (id, dst, window_handle) = (chat_id.to_string(), target.as_ref().map(ToString::to_string), window.window_handle());
+		let (id, dst, window_handle) = (chat_id.to_string(), target.to_string(), window.window_handle());
 		let task = bridge::run(
 			cx,
 			"lesson-move-space",
-			async move { move_chat_to_space(&app, &id, dst.as_deref()).await.map_err(|f| f.error) },
+			async move { move_chat_to_space(&app, &id, &dst).await.map_err(|f| f.error) },
 			move |page, result, cx| match result.and_then(|r| r) {
-				Ok(moved_space) => {
-					page.space = moved_space.map(SharedString::from);
+				Ok(()) => {
+					page.space = Some(target);
 					if let Some(modal) = &mut page.panels.dialog {
 						modal.busy = false;
 						let _ = window_handle.update(cx, |_, window, cx| modal.open.close(window, cx));
@@ -307,11 +308,11 @@ impl LessonPage {
 
 	fn run_delete_lesson(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		let Some(modal) = &mut self.panels.dialog else { return };
-		let return_place = self.space.clone().map_or(Place::Home, |id| Place::Space { id, page: SpacePage::Progress });
+		let return_space = self.space.clone();
 		let Some(app) = self.app.clone() else {
 			modal.open.close(window, cx);
 			if let Some(frame) = self.frame.upgrade() {
-				cx.defer(move |cx| frame.update(cx, |frame, cx| frame.go(return_place, cx)));
+				cx.defer(move |cx| frame.update(cx, |frame, cx| frame.go_space_or_start(return_space, cx)));
 			}
 			cx.notify();
 			return;
@@ -332,7 +333,7 @@ impl LessonPage {
 					}
 					page.feed.update(cx, |feed, cx| feed.read_lessons(cx));
 					if let Some(frame) = page.frame.upgrade() {
-						cx.defer(move |cx| frame.update(cx, |frame, cx| frame.go(return_place, cx)));
+						cx.defer(move |cx| frame.update(cx, |frame, cx| frame.go_space_or_start(return_space, cx)));
 					}
 					cx.notify();
 				}

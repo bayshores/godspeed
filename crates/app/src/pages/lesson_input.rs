@@ -8,7 +8,6 @@ use gs_core::messages::attachments::ChatAttachment;
 use gs_core::messages::input_events::{About, ChatInput};
 use gs_core::session::turn_cause::{HINT_LINE, SIMPLER_LINE, TurnCause};
 
-use super::Place;
 use super::lesson::{Block, LessonPage, Waits};
 use super::lesson_next::NextKey;
 use crate::derive::lesson_box::{BoxAction, BoxView, lesson_box};
@@ -83,6 +82,9 @@ impl LessonPage {
 	/// Handles keyboard choice-list walking (`1`-`9`, Up/Down, Space, Enter, Tab, Left/Right).
 	/// The open problem's choices take the same keys when no question waits; Enter sends the picks.
 	pub(crate) fn handle_choice_key(&mut self, input: ChoiceKeyInput, in_rows: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+		if self.unsorted() {
+			return false;
+		}
 		let problem_choices = self.homework.has_pinned_problem(&self.waits).then(|| self.homework.open_problem.as_ref().and_then(|p| p.choices.as_ref()).map(|c| c.labels.len())).flatten();
 		let (count, walked, show_conf, has_pick, sure, can_submit, problem) = match (&self.waits, problem_choices) {
 			(Waits::Asking(asking), _) if asking.sent.is_none() && !asking.question.is_code() && asking.review_row.is_none() => {
@@ -269,7 +271,7 @@ impl LessonPage {
 	}
 
 	pub(crate) fn press_next(&mut self, cx: &mut Context<Self>) {
-		if self.busy() || self.sending {
+		if self.busy() || self.sending || self.unsorted() {
 			return;
 		}
 		let next = match &self.waits {
@@ -279,13 +281,8 @@ impl LessonPage {
 		match next {
 			NextKey::DoneForToday => {
 				if let Some(frame) = self.frame.upgrade() {
-					let deadline_id = self.deadline_id.clone();
-					cx.defer(move |cx| {
-						frame.update(cx, |frame, cx| match deadline_id {
-							Some(id) => frame.light_home_deadline(id, cx),
-							None => frame.go(Place::Home, cx),
-						});
-					});
+					let space = self.space.clone();
+					cx.defer(move |cx| frame.update(cx, |frame, cx| frame.go_space_or_start(space, cx)));
 				}
 			}
 			NextKey::StartAgain => self.send_retry(cx),
@@ -307,7 +304,7 @@ impl LessonPage {
 
 	/// Ends the active study plan silently without starting an agent turn.
 	pub(crate) fn end_plan(&mut self, cx: &mut Context<Self>) {
-		if self.busy() || self.sending || self.ending_plan || !self.plan_running {
+		if self.busy() || self.sending || self.ending_plan || !self.plan_running || self.unsorted() {
 			return;
 		}
 		// Going on drops what failed, and a pick kept for Try again with it, as Keep going does.

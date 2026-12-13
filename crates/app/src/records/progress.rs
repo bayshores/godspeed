@@ -1,4 +1,4 @@
-//! A space's progress as Home and its Progress page show it, from the services' progress payload,
+//! A space's progress as its Progress page shows it, from the services' progress payload,
 //! with the space's note and notes pages read beside it.
 
 use std::collections::HashMap;

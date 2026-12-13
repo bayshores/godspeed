@@ -142,27 +142,22 @@ pub(crate) fn space_topics(app: &App, space_id: &str) -> Result<Vec<Json>, Strin
 	Ok(resolve_topics(snapshot.as_ref(), &fact_ids).iter().map(|t| json!({ "id": t["id"], "name": t["name"], "facts": t["members"].as_arr().map_or(0, Vec::len) })).collect())
 }
 
-/// Puts (or replaces, or removes) a lesson's space card: the first space-context marker is
-/// swapped for the new space's card; with no space it is dropped; a lesson without one gets it as
-/// its first message. Under the lesson's lock, so a message saved meanwhile is not written over.
-pub(crate) fn apply_space_card(app: &App, chat_id: &str, record: Option<&Json>) -> Result<(), String> {
+/// Puts (or replaces) a lesson's space card: the first space-context marker is swapped for the
+/// new space's card; a lesson without one gets it as its first message. Under the lesson's lock,
+/// so a message saved meanwhile is not written over.
+pub(crate) fn apply_space_card(app: &App, chat_id: &str, record: &Json) -> Result<(), String> {
 	let _held = app.locks.lock(LockKey::Chat(chat_id));
 	let Some(chat) = app.stores.chats.get_chat(chat_id) else { return Ok(()) };
 	let mut messages = chat["messages"].as_arr().cloned().unwrap_or_default();
-	let at = messages.iter().position(|m| is_custom(m, "space-context"));
-	let card = record.map(|r| space_card_for(app, r).map(|card| new_space_context_message(&card))).transpose()?;
-	match (at, card) {
-		(Some(at), Some(mut card)) => {
+	let mut card = new_space_context_message(&space_card_for(app, record)?);
+	match messages.iter().position(|m| is_custom(m, "space-context")) {
+		Some(at) => {
 			if let Some(obj) = card.as_obj_mut() {
 				obj.insert("id", messages[at]["id"].clone());
 			}
 			messages[at] = card;
 		}
-		(Some(at), None) => {
-			messages.remove(at);
-		}
-		(None, Some(card)) => messages.insert(0, card),
-		(None, None) => return Ok(()),
+		None => messages.insert(0, card),
 	}
 	app.stores.chats.save_messages(chat_id, &messages)
 }

@@ -55,7 +55,7 @@ pub(crate) fn writing_row(model: &AskModel, leading: Option<AnyElement>, framed:
 		cx,
 	));
 	writing_row::writing_row(
-		WritingRow { page: PAGE, writing: model.writing.clone(), leading, trailing, failure, dim: !model.health.askable, allow_one_row: false, framed },
+		WritingRow { page: PAGE, writing: model.writing.clone(), leading, trailing, failure, dim: !model.setup.health.askable, allow_one_row: false, framed },
 		window,
 		cx,
 	)

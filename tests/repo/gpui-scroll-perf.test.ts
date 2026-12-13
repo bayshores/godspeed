@@ -35,7 +35,7 @@ const ROW_MENU_FILES = new Set([
 ]);
 
 const STEPPED_PENCIL_IMPLS = ["impl RenderOnce for PencilLine", "impl RenderOnce for BrailleSpinner"];
-const SCROLL_PERF_PAGES = ["Progress", "Files", "Home", "Settings", "All facts"];
+const SCROLL_PERF_PAGES = ["Progress", "Files", "Unsorted", "Settings", "All facts"];
 
 type Span = readonly [from: number, to: number];
 
@@ -573,7 +573,7 @@ describe("gpui scroll-perf guardrail readers", () => {
 			"fn scroll_perf_baseline() {",
 			'\tmeasure_scroll(&mut cx, window, "Progress (578 facts)", "a", "b");',
 			'\tmeasure_scroll(&mut cx, window, "Files (251 files)", "a", "b");',
-			'\tmeasure_scroll(&mut cx, window, "Home (control)", "a", "b");',
+			'\tmeasure_scroll(&mut cx, window, "Unsorted (40 chats)", "a", "b");',
 			'\tmeasure_scroll(&mut cx, window, "Settings (General)", "a", "b");',
 			'\tmeasure_scroll(&mut cx, window, "All facts (538 facts)", "a", "b");',
 			"}",

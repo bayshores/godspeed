@@ -1,4 +1,4 @@
-//! The feeds the layout check draws a space's Progress page from: Home's feed with the
+//! The feeds the layout check draws a space's Progress page from: the shared feed with the
 //! probability space given a full record (deadlines, lessons over many days, facts, confidence, a
 //! path, the teacher's note, notes pages and a lecture file), and the sparse forms of the linear
 //! algebra space: no fact studied, no topic yet, and a new space with nothing in it.
@@ -17,7 +17,7 @@ use crate::records::progress::{SpaceProgress, SpaceProgressExtras};
 
 /// The probability space, with everything its Progress page shows.
 pub(super) const FULL: &str = "spc_prob";
-/// The space the sparse forms are drawn in, which has one deadline in Home's feed.
+/// The space the sparse forms are drawn in, which has one deadline in the shared feed.
 pub(super) const SPARSE: &str = "spc_lin";
 /// The space on a path, with no files, in the feed with no deadlines.
 pub(super) const ON_A_PATH: &str = "spc_span";
@@ -114,7 +114,7 @@ fn full(now: i64) -> SpaceProgress {
 	SpaceProgress::from_payload(&payload).with_record(Some(&record), Some(&notes), SpaceProgressExtras { due_reviews: 2, space_files: vec![lecture], ..Default::default() })
 }
 
-/// Home's feed with the probability space's full record, and a quiz after its midterm, so "Next"
+/// The shared feed with the probability space's full record, and a quiz after its midterm, so "Next"
 /// has somewhere to go.
 pub(super) fn progress_full(now: i64) -> Snapshot {
 	let mut data = with_data(now);
@@ -160,7 +160,7 @@ pub(super) fn two_full(now: i64) -> Snapshot {
 	data
 }
 
-/// Home's feed with the linear algebra space's `progress` and its deadline taken away.
+/// The shared feed with the linear algebra space's `progress` and its deadline taken away.
 fn sparse(now: i64, progress: SpaceProgress) -> Snapshot {
 	let mut data = with_data(now);
 	data.progress.insert(SharedString::from(SPARSE), Read::Ready(progress));

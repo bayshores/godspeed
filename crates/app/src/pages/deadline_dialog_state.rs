@@ -1,5 +1,5 @@
 //! Shared GPUI entity state for the Add / Edit deadline dialog, reused by both `Frame`
-//! (opened from Home or Space) and `DeadlineDetailPage` (Deadline detail).
+//! (opened from a space page) and `DeadlineDetailPage` (Deadline detail).
 
 use std::rc::Rc;
 use std::sync::Arc;

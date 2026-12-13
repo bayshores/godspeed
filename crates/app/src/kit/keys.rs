@@ -13,7 +13,7 @@ use gpui_kit::{AnyElement, App, Bounds, ClickEvent, Div, ElementId, FocusHandle,
 use super::glass::scaled;
 use super::key_ranks::{RankInput, animate_key, lit_at_rest, press_scale};
 use super::pixel_icon::{PixelGlyph, PixelIcon};
-use super::words::{Role, TipPlace, Words};
+use super::words::{Role, TipPlace, Words, bar_width_of};
 use super::{ctl, focus, keymap};
 use crate::look::ActiveLook as _;
 
@@ -500,6 +500,14 @@ pub(crate) fn bar_keycap(id: &str, ink: Hsla, page: &str, thing: &str) -> Option
 	Some(cap_with(hint(id)?, ink, true, page, thing))
 }
 
+/// The room a keycap of the action `id` takes in the bar: its key's words and the cap's padding.
+pub(crate) fn bar_keycap_width(id: &str, window: &Window, cx: &App) -> f32 {
+	hint(id).map_or(0., |words| f32::from(bar_width_of(&words, Role::Small, false, window, cx)) + 2. * CAP_PAD)
+}
+
+/// A keycap's room left and right of its words.
+const CAP_PAD: f32 = 5.;
+
 /// One keycap (`KEYCAP`): a smooth rounded block of `ink` at 14 % with `words` in `ink` at 13 px.
 pub(crate) fn cap(words: impl Into<SharedString>, ink: Hsla, page: &str, thing: &str) -> AnyElement {
 	cap_with(words, ink, false, page, thing)
@@ -513,7 +521,7 @@ fn cap_with(words: impl Into<SharedString>, ink: Hsla, fixed: bool, page: &str, 
 		.flex_none()
 		.flex()
 		.items_center()
-		.px(px(5.))
+		.px(px(CAP_PAD))
 		.child(super::pixel::notched_backdrop(ink.opacity(0.14), None))
 		.child(label)
 		.into_any_element()

@@ -193,7 +193,7 @@ fn render_lesson_block(
 		Block::Thinking { id, text } => (None, thinking_row(&model.page, id, &format!("thinking-{at}"), text, (true, false), window, cx), BLOCKS_APART),
 		Block::Checkpoint { stop_of, next_title } => (
 			None,
-			checkpoint_card(&model.page, (stop_of, next_title.as_ref()), (seen.view.bright, seen.view.busy), window, cx),
+			checkpoint_card(&model.page, (stop_of, next_title.as_ref()), (seen.view.bright, seen.keys_rest()), window, cx),
 			BLOCKS_APART,
 		),
 	};

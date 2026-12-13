@@ -110,7 +110,8 @@ fn quiz_step() -> FakeStep {
 #[test]
 fn a_new_lesson_is_named_while_its_first_reply_is_written() {
 	let mut h = LiveHarness::open(vec![vec![FakeStep::Silence]]);
-	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.study_topic(None, "Linear equations".to_owned(), cx)));
+	let space = h.app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap()["id"].str_or_empty().to_owned();
+	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.study_topic(Some(space.into()), "Linear equations".to_owned(), cx)));
 	h.until("the lesson to open with its first reply running", |cx, frame| {
 		cx.update(|cx| {
 			let lesson = frame.read(cx).lesson().read(cx);
@@ -143,9 +144,11 @@ pub(super) fn live_lesson_turn_stream_approvals_stop_and_exit_work_end_to_end() 
 	];
 
 	let mut h = LiveHarness::open(turns);
+	let space = h.app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap();
+	let space_id = space["id"].str_or_empty().to_owned();
 
-	// 1. Create a real lesson from Home's study box -> streams text -> settles with quiz waiting.
-	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.study_topic(None, "Linear equations".to_owned(), cx)));
+	// 1. Create a real lesson from the space's study box -> streams text -> settles with quiz waiting.
+	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.study_topic(Some(space_id.clone().into()), "Linear equations".to_owned(), cx)));
 	h.until("lesson to open and settle with quiz", |cx, frame| {
 		cx.update(|cx| {
 			let lesson = frame.read(cx).lesson().read(cx);
@@ -205,12 +208,10 @@ pub(super) fn live_lesson_turn_stream_approvals_stop_and_exit_work_end_to_end() 
 	});
 
 	// 5. Navigate away from the lesson -> window page updates (calling lesson_left in services).
-	h.press("nav", "home");
-	h.until("window page to leave /chat/", |_, _| window_page(&app).is_some_and(|p| p.path == "/"));
+	h.press("nav", &format!("space-{space_id}"));
+	h.until("window page to be the space's page", |_, _| window_page(&app).is_some_and(|p| p.path == "/space" && p.space_id.as_deref() == Some(space_id.as_str())));
 
 	// 6. Verify deadline_lesson and files_lesson entry points create real lessons via Frame.
-	let space = h.app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap();
-	let space_id = space["id"].str_or_empty().to_owned();
 	let deadline = h.app.stores.spaces.add_deadline(&space_id, &json!({ "name": "Midterm 1", "kind": "exam", "date": "2099-02-01" })).unwrap();
 	let deadline_id = deadline["id"].str_or_empty().to_owned();
 	h.app

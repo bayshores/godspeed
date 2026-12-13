@@ -83,7 +83,7 @@ impl Frame {
 	/// The words of the notices on screen, and the error the open color part shows.
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn space_color_errors(&self) -> (Vec<SharedString>, Option<SharedString>) {
-		(self.notices.words(), self.space_color.as_ref().and_then(|part| part.error.clone()))
+		(self.notice_words(), self.space_color.as_ref().and_then(|part| part.error.clone()))
 	}
 
 	/// Opens the color part for the space `id`, starting from its color now.

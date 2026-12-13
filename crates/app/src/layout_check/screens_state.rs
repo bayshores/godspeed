@@ -40,7 +40,7 @@ pub(super) fn pinch_event(position: Point<Pixels>, delta: f32, phase: TouchPhase
 
 #[test]
 fn pinch_and_mod_scroll_over_page_zoom_and_sidebar_ignores_and_reset_returns_to_100() {
-	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
+	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
 
 	let (page_bounds, bar_center) = cx
@@ -167,7 +167,7 @@ fn close_window_runs_the_close_hook_then_closes() {
 pub(super) fn window_state_screens_pass_layout_at_the_four_widths() {
 	let mut failures: Vec<String> = Vec::new();
 	for (width, class) in WIDTHS {
-		let (mut cx, window, frame) = open(width, |_| views::with_data(clock::now_ms()), Place::Home);
+		let (mut cx, window, frame) = open(width, |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 		cx.update(|cx| frame.update(cx, |frame, cx| frame.set_magnifier(Camera { x: -100., y: -60., zoom: 1.5 }, cx)));
 		settle(&mut cx, window);
 		let label = format!("state-magnified at {width} ({class:?})");

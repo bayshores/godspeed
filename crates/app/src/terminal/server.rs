@@ -31,6 +31,7 @@ use tokio::net::unix::OwnedWriteHalf;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::text::{answered_text, approval_text, is_streamed, item_text, opening_text, problem_text, question_text, sent_text, stream_step, test_run_text, unwatched_text};
+use self::space_pick::open_and_closed;
 use super::wire::{FromTerminal, PROMPT, print_line};
 use crate::derive::learner_files::learner_said;
 use crate::derive::lesson::Verdict;
@@ -175,8 +176,13 @@ struct Terminal {
 	/// The folder's chat, once it has one, held while this terminal shows it: its leave ends the
 	/// sitting.
 	view: Option<TerminalView>,
-	/// The spaces a new chat may go in, until the learner picked.
+	/// The spaces the space question lists by number, until the learner answered: the open ones, or
+	/// the closed ones while none is open.
 	picking: Vec<Space>,
+	/// No space is open: the learner types a name for a new one.
+	naming: bool,
+	/// The folder's chat from before every chat had a space, until it is in the space picked for it.
+	homing: Option<Json>,
 	space_id: Option<String>,
 	/// The chats of the new chat's space it may go on with here instead, by number.
 	going_on: Vec<String>,
@@ -216,7 +222,7 @@ struct Terminal {
 
 impl Terminal {
 	fn new(app: Arc<gs_services::App>, out: OwnedWriteHalf, folder: String) -> Terminal {
-		Terminal { app, out, folder, view: None, picking: Vec::new(), space_id: None, going_on: Vec::new(), shown: 0, seen: HashSet::new(), cards: HashMap::new(), prints: 0, streaming: String::new(), streamed: false, awaiting_settle: false, joins_turn: false, line_ended: true, prompted: false, gone: false, held: None, tests: None, held_run: None, unwatched: None, sent_meanwhile: Vec::new() }
+		Terminal { app, out, folder, view: None, picking: Vec::new(), naming: false, homing: None, space_id: None, going_on: Vec::new(), shown: 0, seen: HashSet::new(), cards: HashMap::new(), prints: 0, streaming: String::new(), streamed: false, awaiting_settle: false, joins_turn: false, line_ended: true, prompted: false, gone: false, held: None, tests: None, held_run: None, unwatched: None, sent_meanwhile: Vec::new() }
 	}
 
 	async fn say(&mut self, text: &str) -> Result<(), String> {
@@ -249,11 +255,11 @@ impl Terminal {
 
 	/// The folder's chat with what waits in it, or the questions that begin a new one: in a folder
 	/// that has none, and when the learner asked for a `new` one. A new chat takes without asking
-	/// the space whose linked folder holds this one.
+	/// the space whose linked folder holds this one. A folder's chat in no space asks for one first.
 	async fn open(&mut self, new: bool) -> Result<(), String> {
 		let (app, folder) = (self.app.clone(), self.folder.clone());
 		let (found, spaces, space, go_on) = blocking("terminal command open", move || {
-			let spaces: Vec<Space> = app.stores.spaces.list_spaces().iter().map(Space::from_summary).filter(|space| !space.closed).collect();
+			let spaces = open_and_closed(&app);
 			let found = if new { None } else { folder_chat(&app, &folder) };
 			let space = match &found {
 				Some(chat) => chat_space(&app, chat),
@@ -266,22 +272,25 @@ impl Terminal {
 			(found, spaces, space, go_on)
 		})
 		.await?;
+		let teacher = teacher_name(&self.app);
 		if let Some(chat) = found {
 			self.say("godspeed\n").await?;
-			return self.come_back(&chat, space).await;
+			if space.is_some() {
+				return self.come_back(&chat, space).await;
+			}
+			// It goes on only once it is in a space; nothing in it changes until the learner picks.
+			let opening = opening_text(&teacher, Some(chat["title"].str_or_empty()), None);
+			let question = self.space_question(spaces);
+			self.homing = Some(chat);
+			return self.say(&format!("{opening}\n{question}\n{PROMPT}")).await;
 		}
 		let named = space.as_ref().map(|(due, space)| (space.name.as_ref(), *due));
-		let mut lines = vec![format!("godspeed\n{}", opening_text(&teacher_name(&self.app), None, named))];
+		let mut lines = vec![format!("godspeed\n{}", opening_text(&teacher, None, named))];
 		if let Some((_, space)) = &space {
 			self.space_id = Some(space.id.to_string());
 			lines.extend(self.topic_lines(&go_on));
-		} else if spaces.is_empty() {
-			lines.push(ASK_TOPIC.to_owned());
 		} else {
-			lines.push("Which space is it for?".to_owned());
-			lines.extend(spaces.iter().enumerate().map(|(at, space)| format!("  {}. {}", at + 1, space.name)));
-			lines.push("  0. No space".to_owned());
-			self.picking = spaces;
+			lines.push(self.space_question(spaces));
 		}
 		self.say(&format!("{}\n{PROMPT}", lines.join("\n"))).await
 	}
@@ -641,6 +650,7 @@ async fn blocking<T: Send + 'static>(label: &'static str, work: impl FnOnce() ->
 	tasks::spawn_blocking(label, work).await.map_err(|err| format!("{label} stopped: {err}"))
 }
 
+mod space_pick;
 mod typed;
 
 #[cfg(test)]

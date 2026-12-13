@@ -14,7 +14,7 @@ use crate::derive::search::{LessonSummary, search_groups};
 use crate::headless;
 use crate::kit::words::{Role, bar_width_of};
 use crate::kit::{ctl, reg, search};
-use crate::pages::Place;
+use crate::pages::{Place, SpacePage};
 use crate::records::Read;
 use crate::records::feed::Snapshot;
 use crate::records::spaces::Space;
@@ -57,14 +57,18 @@ fn with_chats(count: usize) -> impl FnOnce(Instant) -> Snapshot {
 }
 
 /// The chat ids an empty Search lists for `snap`, in its order.
+fn probability() -> Place {
+	Place::Space { id: "spc_prob".into(), page: SpacePage::Progress }
+}
+
 fn listed(snap: &Snapshot) -> Vec<String> {
 	let (Some(lessons), Some(spaces)) = (snap.lessons.ready(), snap.spaces.ready()) else { return Vec::new() };
-	search_groups(lessons, spaces, "", clock::now_ms()).into_iter().flat_map(|group| group.lessons.into_iter().map(|lesson| lesson.id.to_string())).collect()
+	search_groups(lessons, spaces, ("", false), clock::now_ms()).into_iter().flat_map(|group| group.lessons.into_iter().map(|lesson| lesson.id.to_string())).collect()
 }
 
 #[test]
 fn search_chats_matches_in_order_groups_by_space_and_enter_opens_place() {
-	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
+	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), probability());
 	settle(&mut cx, window);
 	let before = focused_handle(&mut cx, window);
 	click_and_settle(&mut cx, window, ctl("nav", "search"));
@@ -99,6 +103,49 @@ fn search_chats_matches_in_order_groups_by_space_and_enter_opens_place() {
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson("chat_bayes".into()), "Down + Enter did not open the second lesson");
 }
 
+/// The Menu's Unsorted chats shows while a chat is in no space and opens Search on those chats
+/// alone without a redundant Unsorted group head; the magnifier then opens on every chat again,
+/// grouped under their spaces with Unsorted last. With no such chat the row is gone.
+#[test]
+fn unsorted_chats_in_the_menu_opens_search_on_the_chats_in_no_space() {
+	let probability = Place::Space { id: "spc_prob".into(), page: crate::pages::SpacePage::Progress };
+	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), probability.clone());
+	settle(&mut cx, window);
+	click_and_settle(&mut cx, window, ctl("nav", "app"));
+	assert!(shows(&mut cx, window, ctl("menu", "unsorted-chats")), "the Menu has no Unsorted chats row though a chat is in no space");
+	click_and_settle(&mut cx, window, ctl("menu", "unsorted-chats"));
+	assert!(shows(&mut cx, window, reg("sheet:search")), "Unsorted chats did not open Search");
+	assert!(shows(&mut cx, window, row("chat_loose")), "the chat in no space is not listed");
+	assert!(!shows(&mut cx, window, row("chat_bayes")), "a chat in a space is listed with the unsorted ones");
+	let group = |at: usize| ElementId::Name(format!("cut:search:group-{at}").into());
+	assert!(!shows(&mut cx, window, group(0)), "unsorted-only Search showed a redundant Unsorted group head");
+	headless::picture(&mut cx, window, "popups-search-unsorted-1500");
+	press(&mut cx, window, "enter");
+	settle(&mut cx, window);
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson("chat_loose".into()), "Return did not open the unsorted chat");
+
+	click_and_settle(&mut cx, window, ctl("nav", "search"));
+	assert!(shows(&mut cx, window, row("chat_bayes")) && shows(&mut cx, window, row("chat_loose")), "the magnifier did not open on every chat again");
+	assert!(shows(&mut cx, window, group(0)), "all-chats Search did not show its group headers");
+	press(&mut cx, window, "escape");
+	settle(&mut cx, window);
+
+	let (mut cx, window, _) = open(
+		1500.,
+		|_| {
+			let mut snap = views::with_data(clock::now_ms());
+			if let Read::Ready(lessons) = &mut snap.lessons {
+				lessons.retain(|lesson| lesson.space_id.is_some());
+			}
+			snap
+		},
+		probability,
+	);
+	settle(&mut cx, window);
+	click_and_settle(&mut cx, window, ctl("nav", "app"));
+	assert!(!shows(&mut cx, window, ctl("menu", "unsorted-chats")), "Unsorted chats stays in the Menu with no chat in no space");
+}
+
 /// A chat of a closed space is on no rail, but Search still finds it under its space's name, and
 /// opening it shows the chat.
 #[test]
@@ -115,10 +162,9 @@ fn search_finds_a_chat_of_a_closed_space_and_opens_it() {
 			}
 			snap
 		},
-		Place::Home,
+		probability(),
 	);
 	settle(&mut cx, window);
-	assert!(!shows(&mut cx, window, ctl("home", "chat-chat_rome")), "a chat of a closed space must not be listed on Home");
 	press(&mut cx, window, "secondary-shift-f");
 	settle(&mut cx, window);
 	cx.update_window(window, |_, window, cx| window.input("rome", cx)).unwrap();
@@ -127,7 +173,7 @@ fn search_finds_a_chat_of_a_closed_space_and_opens_it() {
 	press(&mut cx, window, "enter");
 	settle(&mut cx, window);
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson("chat_rome".into()), "Enter did not open the chat of a closed space");
-	assert!(!shows(&mut cx, window, ctl("page", "go-home")), "the chat of a closed space opened as a page that is gone");
+	assert!(!shows(&mut cx, window, ctl("page", "leave")), "the chat of a closed space opened as a page that is gone");
 	assert!(shows(&mut cx, window, ctl("lesson", "send")), "the chat of a closed space did not draw its foot");
 	headless::picture(&mut cx, window, "popups-closed-space-chat-1500");
 }
@@ -136,12 +182,12 @@ fn search_finds_a_chat_of_a_closed_space_and_opens_it() {
 /// chat of the receded page only closes it and hands the keys back.
 #[test]
 fn the_magnifier_opens_search_under_it_and_a_press_outside_closes_it() {
-	let (mut cx, window, frame) = open(1440., |_| views::with_data(clock::now_ms()), Place::Home);
+	let (mut cx, window, frame) = open(1440., |_| views::with_data(clock::now_ms()), probability());
 	settle(&mut cx, window);
 	let before = focused_handle(&mut cx, window);
-	// Continue opens Recursion trees, so a press that reached it would change the place.
-	let under = ctl("home", "continue");
-	assert!(shows(&mut cx, window, under.clone()), "Home has no Continue to press under the sheet");
+	// The nearest deadline opens its page, so a press that reached it would change the place.
+	let under = ctl("progress", "nearest");
+	assert!(shows(&mut cx, window, under.clone()), "the space's page has no nearest deadline to press under the sheet");
 	click_and_settle(&mut cx, window, ctl("nav", "search"));
 	assert!(shows(&mut cx, window, reg("sheet:search")), "the magnifier did not open Search");
 	assert!(shows(&mut cx, window, row("chat_trees")), "Search does not list Recursion trees before typing");
@@ -149,11 +195,11 @@ fn the_magnifier_opens_search_under_it_and_a_press_outside_closes_it() {
 	settle(&mut cx, window);
 	assert!(!shows(&mut cx, window, row("chat_trees")), "typing did not reach Search's field");
 	let pressed_at = bounds(&mut cx, window, under.clone()).origin + point(px(12.), px(12.));
-	assert!(!bounds(&mut cx, window, reg("sheet:search")).contains(&pressed_at), "Continue lies under the sheet, so the press would not reach the veil");
+	assert!(!bounds(&mut cx, window, reg("sheet:search")).contains(&pressed_at), "the nearest deadline lies under the sheet, so the press would not reach the veil");
 	cx.update_window(window, |_, window, cx| window.click_at(under, point(px(12.), px(12.)), cx)).unwrap();
 	settle(&mut cx, window);
 	assert!(!shows(&mut cx, window, reg("sheet:search")), "a press on the page did not close Search");
-	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Home, "the press that closed Search also pressed Continue under it");
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), probability(), "the press that closed Search also pressed the deadline under it");
 	assert_eq!(focused_handle(&mut cx, window), before, "closing Search did not hand the keys back");
 	click_and_settle(&mut cx, window, ctl("nav", "search"));
 	click_and_settle(&mut cx, window, ctl("nav", "search"));
@@ -166,7 +212,7 @@ fn the_magnifier_opens_search_under_it_and_a_press_outside_closes_it() {
 fn the_search_sheet_passes_layout_with_results_and_with_none_at_the_four_sizes() {
 	for (typed, shows_now, what) in [("bayes", row("chat_bayes"), "results"), ("zzqx", ElementId::Name("txt:search:empty".into()), "empty")] {
 		for (width, height) in SHEET_SIZES {
-			let (mut cx, window, frame) = open_in(size(px(width), px(height)), |_| views::with_data(clock::now_ms()), Place::Home);
+			let (mut cx, window, frame) = open_in(size(px(width), px(height)), |_| views::with_data(clock::now_ms()), probability());
 			settle(&mut cx, window);
 			click_and_settle(&mut cx, window, ctl("nav", "search"));
 			cx.update_window(window, |_, window, cx| window.input(typed, cx)).unwrap();
@@ -187,15 +233,15 @@ fn the_search_sheet_passes_layout_with_results_and_with_none_at_the_four_sizes()
 /// and leave only square dark corners.
 #[test]
 fn the_search_sheet_casts_its_shadow_past_its_foot() {
-	let (mut cx, window, _) = open_in(size(px(1440.), px(900.)), |_| views::with_data(clock::now_ms()), Place::Home);
+	let (mut cx, window, _) = open_in(size(px(1440.), px(900.)), |_| views::new_learner(), Place::NewSpace);
 	settle(&mut cx, window);
 	click_and_settle(&mut cx, window, ctl("nav", "search"));
 	cx.update_window(window, |_, window, cx| window.input("bayes", cx)).unwrap();
 	settle(&mut cx, window);
 	let sheet = bounds(&mut cx, window, reg("sheet:search"));
 	let picture = headless::picture(&mut cx, window, "search-shadow-1440x900");
-	// Under the sheet's left half lies the page's empty middle column, whose fog grows lighter
-	// downward: measured 49 levels apart with the shadow and 16 with the glass clipped.
+	// Under the sheet's left half lies the "+" page's empty top, whose fog grows lighter downward:
+	// measured 49 levels apart with the shadow and 16 with the glass clipped.
 	let light = |below: f32| {
 		let at = |step: usize| sample_pixel(&picture, sheet.left() + sheet.size.width * (0.25 + 0.025 * step as f32), sheet.bottom() + px(below));
 		(0..9).map(|step| at(step).0.iter().take(3).map(|channel| u32::from(*channel)).sum::<u32>()).sum::<u32>() / 9
@@ -210,7 +256,7 @@ fn the_search_sheet_casts_its_shadow_past_its_foot() {
 #[test]
 fn the_arrow_keys_keep_the_lit_row_in_view_and_return_opens_it() {
 	let ids = listed(&with_chats(40)(Instant::now()));
-	let (mut cx, window, frame) = open_in(size(px(720.), px(560.)), with_chats(40), Place::Home);
+	let (mut cx, window, frame) = open_in(size(px(720.), px(560.)), with_chats(40), probability());
 	settle(&mut cx, window);
 	press(&mut cx, window, "secondary-shift-f");
 	settle(&mut cx, window);
@@ -246,7 +292,7 @@ fn the_arrow_keys_keep_the_lit_row_in_view_and_return_opens_it() {
 fn a_changed_chat_list_keeps_the_lit_chat_and_its_place() {
 	let snap = with_chats(40)(Instant::now());
 	let ids = listed(&snap);
-	let (mut cx, window, frame) = open_in(size(px(720.), px(560.)), with_chats(40), Place::Home);
+	let (mut cx, window, frame) = open_in(size(px(720.), px(560.)), with_chats(40), probability());
 	settle(&mut cx, window);
 	press(&mut cx, window, "secondary-shift-f");
 	settle(&mut cx, window);
@@ -277,7 +323,7 @@ fn a_changed_chat_list_keeps_the_lit_chat_and_its_place() {
 fn a_hover_from_before_the_list_shortened_cannot_send_return_past_its_end() {
 	let snap = with_chats(40)(Instant::now());
 	let ids = listed(&snap);
-	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), with_chats(40), Place::Home);
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), with_chats(40), probability());
 	settle(&mut cx, window);
 	press(&mut cx, window, "secondary-shift-f");
 	settle(&mut cx, window);
@@ -298,7 +344,7 @@ fn a_hover_from_before_the_list_shortened_cannot_send_return_past_its_end() {
 #[test]
 fn a_long_list_scrolls_inside_the_sheet_and_cuts_a_long_title_in_short_and_large_windows() {
 	for (width, height) in [(720., 560.), (1440., 900.)] {
-		let (mut cx, window, _frame) = open_in(size(px(width), px(height)), with_chats(200), Place::Home);
+		let (mut cx, window, _frame) = open_in(size(px(width), px(height)), with_chats(200), probability());
 		settle(&mut cx, window);
 		press(&mut cx, window, "secondary-shift-f");
 		settle(&mut cx, window);
@@ -346,7 +392,7 @@ fn page_light(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> u32 {
 /// soon as it is measured.
 #[test]
 fn search_drops_and_leaves_while_the_page_recedes_and_comes_back() {
-	let (mut cx, window, _frame) = open(1440., |_| views::with_data(clock::now_ms()), Place::Home);
+	let (mut cx, window, _frame) = open(1440., |_| views::with_data(clock::now_ms()), probability());
 	settle(&mut cx, window);
 	let sheet_h = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| window.try_find(reg("sheet:search")).map(|sheet| f32::from(sheet.bounds().size.height))).unwrap();
 	let rest = page_light(&mut cx, window);

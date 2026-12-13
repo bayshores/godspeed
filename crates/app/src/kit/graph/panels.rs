@@ -183,11 +183,12 @@ fn topic_pane_actions(
 			.child(Words::new(label, Role::Key, tokens.text.one).named(PAGE, "topic-build-facts"))
 			.on_click(move |_, _, cx| build_page.update(cx, |g, cx| g.build_topic_files(&build_topic, ids.clone(), cx)))
 	});
-	let study_page = model.page.clone();
-	let tid = topic.id.to_string();
-	let study_key = crate::kit::keys::main(PAGE, "study-topic", "Study", cx).px(px(20.))
-		.on_click(move |_, _, cx| study_page.update(cx, |g, cx| g.study_topic(tid.clone(), cx)));
-	let action_row = h_flex().flex_none().flex_wrap().items_center().gap(px(8.)).children(note_key).children(build_key).child(study_key);
+	// A topic in no space (the Unsorted group) has no space for a lesson to start in.
+	let study_key = data.home(&topic.id).is_some().then(|| {
+		let (study_page, tid) = (model.page.clone(), topic.id.to_string());
+		crate::kit::keys::main(PAGE, "study-topic", "Study", cx).px(px(20.)).on_click(move |_, _, cx| study_page.update(cx, |g, cx| g.study_topic(tid.clone(), cx)))
+	});
+	let action_row = h_flex().flex_none().flex_wrap().items_center().gap(px(8.)).children(note_key).children(build_key).children(study_key);
 	(close_key, action_row, note_err)
 }
 
@@ -249,15 +250,17 @@ pub(crate) fn fact_pane(
 		.child(Words::new("Delete", Role::Key, tokens.text.one).named(PAGE, "delete-fact-label"))
 		.on_click(move |_, _, cx| del_page.update(cx, |g, cx| g.ask_delete(vec![(del_id.clone(), del_name.clone())], AskedFrom::Panel, cx)));
 
-	let study_page = model.page.clone();
-	let (fid, fname, fstmt) = (fact.id.to_string(), fact.name.to_string(), fact.statement.to_string());
-	let study_key = crate::kit::keys::main(PAGE, "study-fact", "Study", cx).px(px(20.))
-		.on_click(move |_, _, cx| study_page.update(cx, |g, cx| g.study_fact(fid.clone(), fname.clone(), fstmt.clone(), cx)));
+	// A fact in no space (the Unsorted group) has no space for a lesson to start in.
+	let study_key = data.home(&fact.id).is_some().then(|| {
+		let study_page = model.page.clone();
+		let (fid, fname, fstmt) = (fact.id.to_string(), fact.name.to_string(), fact.statement.to_string());
+		crate::kit::keys::main(PAGE, "study-fact", "Study", cx).px(px(20.)).on_click(move |_, _, cx| study_page.update(cx, |g, cx| g.study_fact(fid.clone(), fname.clone(), fstmt.clone(), cx)))
+	});
 
 	let close_page = model.page.clone();
 	let close_key = crate::kit::keys::close(PAGE, "close-fact", cx).on_click(move |_, _, cx| close_page.update(cx, |g, cx| g.close_panel(cx)));
 
-	let actions = v_flex().items_end().gap(px(8.)).children(source_key).children(source_err).child(h_flex().items_center().gap(px(8.)).child(delete_key).child(study_key));
+	let actions = v_flex().items_end().gap(px(8.)).children(source_key).children(source_err).child(h_flex().items_center().gap(px(8.)).child(delete_key).children(study_key));
 
 	let inner = if stacked {
 		v_flex()

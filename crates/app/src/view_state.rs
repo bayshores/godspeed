@@ -76,14 +76,6 @@ impl QuestionDraft {
 	}
 }
 
-/// Workspace key used in `ViewState` for Home and unspaced chats.
-pub(crate) const HOME_WORKSPACE_KEY: &str = "home";
-
-/// Returns `space_id` for a space workspace or `"home"` for Home and unspaced chats.
-pub(crate) fn workspace_key(space_id: Option<&str>) -> &str {
-	space_id.unwrap_or(HOME_WORKSPACE_KEY)
-}
-
 /// Active tab inside a workspace's right column (`Plan`, `File`, or `Deadlines`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum RightTab {
@@ -126,9 +118,9 @@ pub(crate) struct ViewState {
 	/// Views the learner picked, under the keys below: a space's Files view and open folders, a
 	/// lesson's panel, the plan row open, and the mock code language.
 	pub(crate) kept: BTreeMap<String, Json>,
-	/// Active right-column tab per workspace key (`"home"` or space id).
+	/// Active right-column tab per space, by its id.
 	right_tabs: BTreeMap<String, RightTab>,
-	/// File currently open in the right-column `File` tab per workspace key.
+	/// File currently open in the right-column `File` tab per space, by its id.
 	open_right_files: BTreeMap<String, OpenRightFile>,
 }
 
@@ -688,17 +680,16 @@ mod tests {
 		let q_old = store.state().drafts.get("chat_legacy").and_then(|d| d.questions.get("q_old"));
 		assert_eq!(q_old, Some(&QuestionDraft { selected: vec![0], confidence_index: Some(1), code: None, written: None }));
 
-		// Workspace defaults: left and right open, Deadlines tab, no open right file.
-		let home_key = workspace_key(None);
-		let space_key = workspace_key(Some("spc_prob"));
-		assert_eq!(home_key, "home");
-		assert!(store.state().left_open(home_key));
-		assert!(store.state().right_open(home_key));
+		// Workspace defaults: left and right open, Deadlines tab, no open right file. Each space keeps
+		// its own.
+		let (space_key, other_key) = ("spc_prob", "spc_lin");
+		assert!(store.state().left_open(other_key) && store.state().right_open(other_key));
+		assert!(store.state().left_open(space_key));
 		assert!(store.state().right_open(space_key));
 		assert_eq!(store.state().right_tab(space_key), RightTab::Deadlines);
 		assert_eq!(store.state().open_right_file(space_key), None);
 
-		assert!(!store.toggle_left_open(home_key));
+		assert!(!store.toggle_left_open(other_key));
 		assert!(!store.toggle_right_open(space_key));
 		store.set_right_tab(space_key, RightTab::Plan);
 		assert_eq!(store.state().right_tab(space_key), RightTab::Plan);
@@ -712,8 +703,8 @@ mod tests {
 
 		// Reload from disk and verify left/right open flags persisted.
 		let reloaded = ViewStateStore::load(path);
-		assert!(!reloaded.state().left_open(home_key));
-		assert!(reloaded.state().right_open(home_key));
+		assert!(!reloaded.state().left_open(other_key));
+		assert!(reloaded.state().right_open(other_key));
 		assert!(!reloaded.state().right_open(space_key));
 		assert!(reloaded.state().left_open(space_key));
 	}

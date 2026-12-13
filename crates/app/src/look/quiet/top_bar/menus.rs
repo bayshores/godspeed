@@ -13,6 +13,7 @@ use gpui_kit::{Anchor, AnyElement, App, Entity, Hsla, SharedString, Window, div,
 use super::super::bar_find::{BarFind, bar_find};
 use super::super::lesson_head::lesson_bar_actions;
 use super::super::mock::mock_bar_actions;
+use super::super::new_space::REOPEN;
 use super::fade_on_change;
 use crate::frame::{Frame, act, go_to};
 use crate::kit::bar_tile;
@@ -29,6 +30,7 @@ use crate::look::tokens::BAR_MORE_W;
 use crate::magnifier;
 use crate::pages::graph::GraphPage;
 use crate::pages::{Place, SpacePage};
+use crate::records::feed::Feed;
 use crate::records::spaces::Space;
 
 const APP_MENU: [(&str, Option<&str>); 5] = [
@@ -153,7 +155,7 @@ pub(super) fn plus_tab(parts: &FrameParts, window: &mut Window, cx: &mut App) ->
 			id: format!("reopen-{}", closed.id).into(),
 			square: Some(closed.color_index),
 			label: closed.name.clone(),
-			end: Some(MenuEnd::Word("Reopen".into())),
+			end: Some(MenuEnd::Word(REOPEN.into())),
 			danger: false,
 			on_pick: Rc::new(move |_, cx| frame.update(cx, |frame, cx| frame.reopen_and_open_space(id.clone(), cx))),
 		});
@@ -161,14 +163,16 @@ pub(super) fn plus_tab(parts: &FrameParts, window: &mut Window, cx: &mut App) ->
 	menu::hanging("add-space-menu", trigger, Anchor::TopLeft, items, window, cx)
 }
 
-pub(super) fn page_actions(parts: &FrameParts, narrow: bool, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+/// The page's words, with `wide` how far their room has traveled from the compact look's to the wide
+/// look's.
+pub(super) fn page_actions(parts: &FrameParts, wide: f32, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let page_words = match &parts.bar_page {
-		Some(BarPage::Graph(graph)) => graph_bar_words(graph, narrow, cx),
+		Some(BarPage::Graph(graph)) => graph_bar_words(graph, wide, cx),
 		None => None,
 	};
 	match &parts.head {
-		Head::Space { space, page: Some(SpacePage::Progress), .. } => Some(space_progress_bar_actions(parts, &space.id, narrow, window, cx)),
-		Head::Space { space, page: Some(SpacePage::Graph), .. } => Some(space_graph_bar_actions(parts, &space.id, page_words, narrow, window, cx)),
+		Head::Space { space, page: Some(SpacePage::Progress), .. } => Some(space_progress_bar_actions(parts, &space.id, wide, window, cx)),
+		Head::Space { space, page: Some(SpacePage::Graph), .. } => Some(space_graph_bar_actions(parts, &space.id, page_words, wide, window, cx)),
 		Head::Space { space, .. } => {
 			let edit_frame = parts.frame.clone();
 			let edit_id = space.id.clone();
@@ -181,8 +185,8 @@ pub(super) fn page_actions(parts: &FrameParts, narrow: bool, window: &mut Window
 			Some(edit.into_any_element())
 		}
 		Head::Lesson { space, lesson, plugins } => {
-			let graph = space.as_ref().map(|sp| graph_word(&parts.frame, &sp.id, (false, narrow), window, cx).into_any_element());
-			Some(lesson_bar_actions(lesson, plugins.as_ref(), graph, parts.has_right_column, narrow, cx))
+			let graph = space.as_ref().map(|sp| graph_word(&parts.frame, &sp.id, (false, wide), window, cx).into_any_element());
+			Some(lesson_bar_actions(lesson, plugins.as_ref(), graph, parts.has_right_column, wide, cx))
 		}
 		Head::Mock { mock, .. } => mock_bar_actions(mock, cx),
 		Head::Deadline(info) => {
@@ -192,15 +196,16 @@ pub(super) fn page_actions(parts: &FrameParts, narrow: bool, window: &mut Window
 			Some(edit_btn.into_any_element())
 		}
 		Head::Named => page_words.map(|(words, _)| words),
-		Head::Home => None,
+		Head::NewSpace => None,
 	}
 }
 
-/// The left column's toggle (`ctl:head:file-tree`, `⌘B`): on every screen but a mock and the empty
-/// New Learner screen. It is never lit; its column shows whether it is open, and on a space's page,
-/// where it opens the Chats and files sheet, it shows pressed while the sheet is open.
+/// The left column's toggle (`ctl:head:file-tree`, `⌘B`): on every screen but a mock, the "+"
+/// page, and a chat in no space (which has no space or left rail). It is never lit; its column
+/// shows whether it is open, and on a space's page, where it opens the Chats and files sheet, it
+/// shows pressed while the sheet is open.
 pub(super) fn left_column_toggle(parts: &FrameParts, cx: &App) -> Option<AnyElement> {
-	if matches!(parts.place, Place::Mock { .. }) || (parts.place == Place::Home && !parts.home_has_left) {
+	if matches!(parts.place, Place::Mock { .. } | Place::NewSpace) || matches!(parts.head, Head::Lesson { space: None, .. }) {
 		return None;
 	}
 	let tip = if parts.spaces.is_empty() { "Chats" } else { "Chats and files" };
@@ -225,21 +230,22 @@ pub(super) fn right_column_toggle(parts: &FrameParts, cx: &App) -> Option<AnyEle
 	Some(key.into_any_element())
 }
 
-/// Graph with its key cap, as a tile; on the Graph page it goes back to the space.
-fn graph_word(frame: &Entity<Frame>, space_id: &SharedString, (on_graph, narrow): (bool, bool), window: &mut Window, cx: &App) -> Key {
+/// Graph with its key cap, as a tile; on the Graph page it goes back to the space. The cap shows in
+/// the wide look, `wide` how far it has come in.
+fn graph_word(frame: &Entity<Frame>, space_id: &SharedString, (on_graph, wide): (bool, f32), window: &mut Window, cx: &App) -> Key {
 	let ink = cx.look().tokens.bar.ink;
-	let hint = (!narrow).then(|| keys::bar_keycap("jump-graph", ink, "head", "graph-key")).flatten();
+	let hint = (wide > 0.).then(|| keys::bar_keycap("jump-graph", ink, "head", "graph-key")).flatten().map(|cap| if wide >= 1. { cap } else { bar_tile::sharing(cap, "graph-key", keys::bar_keycap_width("jump-graph", window, cx), wide) });
 	let (tip, page) = if on_graph { ("Back to space", SpacePage::Progress) } else { ("Graph", SpacePage::Graph) };
 	bar_tile::words("head", "space-graph", "Graph", cx).tip(tip).children(hint).on_click(go_to(frame, Place::Space { id: space_id.clone(), page }, window))
 }
 
-fn space_progress_bar_actions(parts: &FrameParts, space_id: &SharedString, narrow: bool, window: &mut Window, cx: &App) -> AnyElement {
+fn space_progress_bar_actions(parts: &FrameParts, space_id: &SharedString, wide: f32, window: &mut Window, cx: &App) -> AnyElement {
 	let add_folder = (!parts.space_has_files).then(|| {
 		let link_frame = parts.frame.clone();
 		let link_id = space_id.clone();
 		bar_tile::words("head", "add-folder", "Add a folder", cx).on_click(move |_, _, cx| link_frame.update(cx, |frame, cx| frame.link_folder_to_space(link_id.clone(), cx)))
 	});
-	let graph = graph_word(&parts.frame, space_id, (false, narrow), window, cx);
+	let graph = graph_word(&parts.frame, space_id, (false, wide), window, cx);
 	h_flex().flex_none().items_center().gap(px(bar_tile::GAP)).children(add_folder).child(graph).into_any_element()
 }
 
@@ -247,7 +253,7 @@ fn space_graph_bar_actions(
 	parts: &FrameParts,
 	space_id: &SharedString,
 	page_words: Option<(AnyElement, bool)>,
-	narrow: bool,
+	wide: f32,
 	window: &mut Window,
 	cx: &App,
 ) -> AnyElement {
@@ -255,7 +261,7 @@ fn space_graph_bar_actions(
 		Some((words, finding)) => (Some(words), finding),
 		None => (None, false),
 	};
-	let graph_word = (!finding).then(|| graph_word(&parts.frame, space_id, (true, narrow), window, cx));
+	let graph_word = (!finding).then(|| graph_word(&parts.frame, space_id, (true, wide), window, cx));
 	h_flex().flex_none().items_center().gap(px(bar_tile::GAP)).children(graph_word).children(find_el).into_any_element()
 }
 
@@ -300,12 +306,19 @@ pub(super) fn teacher_key(parts: &FrameParts, width: f32, window: &mut Window, c
 
 pub(super) fn app_menu(parts: &FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
 	let trigger = bar_tile::words("nav", "app", "Menu", cx);
+	let (frame, feed, noise) = (parts.frame.clone(), parts.feed.clone(), parts.sounds_on.then_some(parts.noise_playing));
+	// Its rows are built only while it shows, so a closed Menu reads no chat on a draw.
+	menu::hanging_lazy("app-menu", trigger, Anchor::TopRight, move |cx| app_menu_items(&frame, &feed, noise, cx), window, cx)
+}
+
+/// The Menu's rows; `noise` is whether Noise plays, while sounds are on.
+fn app_menu_items(frame: &Entity<Frame>, feed: &Entity<Feed>, noise: Option<bool>, cx: &App) -> Vec<MenuItem> {
 	let mut items: Vec<MenuItem> = APP_MENU
 		.into_iter()
 		.map(|(name, id)| {
 			let thing = menu::slug(name);
 			let fired = id.and_then(keymap::action).and_then(|action| action.fired());
-			let frame = parts.frame.clone();
+			let frame = frame.clone();
 			MenuItem {
 				id: thing.into(),
 				square: None,
@@ -326,12 +339,25 @@ pub(super) fn app_menu(parts: &FrameParts, window: &mut Window, cx: &mut App) ->
 			}
 		})
 		.collect();
-	if parts.sounds_on {
-		let frame = parts.frame.clone();
-		let status = if parts.noise_playing { "On" } else { "Off" };
+	// The chats from before every chat had a space, while there are any, after the rows every
+	// learner has, so those keep their places.
+	if feed.read(cx).data().has_unsorted_chats() {
+		items.push(MenuItem {
+			id: "unsorted-chats".into(),
+			square: None,
+			label: search::UNSORTED_CHATS.into(),
+			end: None,
+			danger: false,
+			on_pick: Rc::new(|window, cx| search::open_unsorted("menu", window, cx)),
+		});
+	}
+	if let Some(playing) = noise {
+		let frame = frame.clone();
+		let status = if playing { "On" } else { "Off" };
 		// After Keyboard shortcuts.
+		let after_shortcuts = items.iter().position(|item| item.id.as_ref() == "keyboard-shortcuts").map_or(items.len(), |at| at + 1);
 		items.insert(
-			2,
+			after_shortcuts,
 			MenuItem {
 				id: "noise".into(),
 				square: None,
@@ -342,12 +368,12 @@ pub(super) fn app_menu(parts: &FrameParts, window: &mut Window, cx: &mut App) ->
 			},
 		);
 	}
-	menu::hanging("app-menu", trigger, Anchor::TopRight, items, window, cx)
+	items
 }
 
 /// The Graph page's words: Find while it has facts, and with no space Add files,
 /// which gives way while Find is open.
-fn graph_bar_words(graph: &Entity<GraphPage>, narrow: bool, cx: &App) -> Option<(AnyElement, bool)> {
+fn graph_bar_words(graph: &Entity<GraphPage>, wide: f32, cx: &App) -> Option<(AnyElement, bool)> {
 	let page = graph.read(cx);
 	let has_facts = page.data.ready().is_some_and(|data| !data.facts.is_empty());
 	let (finding, field) = (page.find_open, page.find_input.clone());
@@ -365,7 +391,7 @@ fn graph_bar_words(graph: &Entity<GraphPage>, narrow: bool, cx: &App) -> Option<
 				found: None,
 				on_open: Rc::new(move |window, cx| open.update(cx, |graph, cx| graph.toggle_find(window, cx))),
 				on_close: Rc::new(move |window, cx| close.update(cx, |graph, cx| graph.close_find(window, cx))),
-				narrow,
+				wide,
 			},
 			cx,
 		)

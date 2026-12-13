@@ -1,8 +1,8 @@
 //! `godspeed-app --measure`: the app opened hidden as for the self-test, on its data folder,
 //! walking by itself through what a learner does, for whoever reads its memory
 //! from outside at each line it prints. It says when its first frame was drawn, waits 20 s, opens
-//! a lesson ten times with one answer sent from "Your turn", opens the first space's
-//! Progress for 5 s, goes Home, says it is idle, says 10 s later how quiet it stayed, and stays
+//! a lesson ten times in the first open space with one answer sent from "Your turn", opens that
+//! space's page for 5 s, says it is idle, says 10 s later how quiet it stayed, and stays
 //! open until it is killed. Each line goes to stdout at once with the milliseconds since the
 //! program started. The walk saves nothing in the data folder: only the services' start writes
 //! there, as on every start.
@@ -32,13 +32,13 @@ use crate::pages::{Place, SpacePage};
 const FRAME: Duration = Duration::from_micros(16_667);
 const FRESH: Duration = Duration::from_secs(20);
 const LESSONS: usize = 10;
-/// How long Home shows after a lesson, and at the end, before the line is written.
-const ON_HOME: Duration = Duration::from_secs(1);
+/// How long the space's page shows after a lesson before the line is written.
+const AFTER_LESSON: Duration = Duration::from_secs(1);
 const ON_PROGRESS: Duration = Duration::from_secs(5);
 const QUIET: Duration = Duration::from_secs(10);
 /// A turn that has not ended by this stops the walk.
 const TURN: Duration = Duration::from_secs(60);
-/// Typed in Home's box before "Study".
+/// Typed in the space's box before "Study".
 const TOPIC: &str = "Two-step equations";
 
 /// What the drawing has done, which the lines report.
@@ -78,9 +78,11 @@ pub(crate) fn run(window: AnyWindowHandle, frame: &Entity<Frame>, started: Insta
 async fn steps(walk: &Walk, cx: &mut AsyncApp) -> Result<(), String> {
 	cx.background_executor().timer(FRESH).await;
 	cx.update(|cx| walk.mark("fresh", cx));
+	let space = cx.update(|cx| first_space(&walk.frame, cx)).ok_or("there is no open space")?;
+	let space_page = Place::Space { id: space.clone(), page: SpacePage::Progress };
 	let lesson = cx.update(|cx| walk.frame.read(cx).lesson().clone());
 	for number in 1..=LESSONS {
-		cx.update(|cx| walk.frame.update(cx, |frame, cx| frame.study_topic(None, TOPIC.to_owned(), cx)));
+		cx.update(|cx| walk.frame.update(cx, |frame, cx| frame.study_topic(Some(space.clone()), TOPIC.to_owned(), cx)));
 		until(cx, "end of the lesson's first turn", TURN, |cx| asks_choice(&lesson, cx).then_some(())).await?;
 		// The keys of "Your turn": pick the first choice, then "Submit answer".
 		cx.update(|cx| {
@@ -90,13 +92,11 @@ async fn steps(walk: &Walk, cx: &mut AsyncApp) -> Result<(), String> {
 			});
 		});
 		until(cx, "end of the reply to the answer", TURN, |cx| (!lesson.read(cx).busy()).then_some(())).await?;
-		go(walk, Place::Home, ON_HOME, cx).await;
+		go(walk, space_page.clone(), AFTER_LESSON, cx).await;
 		cx.update(|cx| walk.mark(&format!("lesson {number} done"), cx));
 	}
 	cx.update(|cx| walk.mark("lessons done", cx));
-	let space = cx.update(|cx| first_space(&walk.frame, cx)).ok_or("there is no open space")?;
-	go(walk, Place::Space { id: space, page: SpacePage::Progress }, ON_PROGRESS, cx).await;
-	go(walk, Place::Home, ON_HOME, cx).await;
+	go(walk, space_page, ON_PROGRESS, cx).await;
 	cx.update(|cx| walk.mark("idle", cx));
 	let drawn = walk.drawing.frames.get();
 	walk.drawing.idle.set(true);

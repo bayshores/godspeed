@@ -16,7 +16,7 @@ use gpui_kit::{App, Context, Entity, FocusHandle, ScrollHandle, SharedString, Su
 use super::EarlierState;
 use super::ask::AskModel;
 use super::files::FilesPage;
-use super::home::SpaceRef;
+use crate::records::spaces::SpaceRef;
 use super::progress_parts::{EnlargedRightFile, NewMockModal};
 pub(crate) use super::progress_parts::NewMockDialogView;
 use super::space_page::SpaceMotion;
@@ -441,14 +441,14 @@ fn shown_space(
 	let continue_hero = space_continue_hero(space, progress, &open);
 	let lesson_refs: Vec<&LessonRow> = progress.lessons.iter().collect();
 	let left_limit = (!earlier_expanded).then_some(SPACE_LEFT_CHATS_LIMIT);
-	let (left_chats, total_space_chats) = left_chats(sessions, &lesson_refs, Some(id.as_ref()), chat_query, left_limit);
+	let (left_chats, total_space_chats) = left_chats(sessions, &lesson_refs, id.as_ref(), chat_query, left_limit);
 	let dl_prog: HashMap<&str, &DeadlineProgress> = progress.deadlines.iter().map(|d| (d.id.as_ref(), d)).collect();
 	let space_slice = [space.clone()];
 	let (featured_deadline, later_deadlines) = right_deadlines(&open, &space_slice, &dl_prog, now_ms);
 	let urgent_deadline_badge = urgent_deadline_badge(&open, now_ms);
 	let mut prog_map = HashMap::new();
 	prog_map.insert(id.clone(), progress);
-	let made = made_rows(&space_slice, &prog_map, Some(id.as_ref()));
+	let made = made_rows(&space_slice, &prog_map);
 	let held = Held {
 		// A plain chat counts as working in the space, as a lesson does.
 		last: progress.lessons.iter().map(|lesson| lesson.updated_at.as_str()).chain(sessions.iter().filter(|chat| chat.space_id.as_ref() == Some(id)).map(|chat| chat.updated_at.as_ref())).max(),

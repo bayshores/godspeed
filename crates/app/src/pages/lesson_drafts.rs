@@ -170,7 +170,7 @@ impl LessonPage {
 
 impl LessonModel {
 	pub(crate) fn new(data: &Snapshot, space: Option<&SharedString>, frame: Entity<Frame>, page: Entity<LessonPage>, dock_width: Option<f32>, ideas: IdeaFacts) -> LessonModel {
-		let space = space.and_then(|id| data.spaces.ready()?.iter().find(|each| &each.id == id)).map(crate::pages::home::SpaceRef::of);
+		let space = space.and_then(|id| data.spaces.ready()?.iter().find(|each| &each.id == id)).map(crate::records::spaces::SpaceRef::of);
 		LessonModel { frame, page, teacher: data.teacher_name(), space, dock_width, agent_models: data.models.clone(), ideas: Rc::new(ideas) }
 	}
 
@@ -197,7 +197,7 @@ impl LessonModel {
 			is_homework,
 			problems: if is_homework { page.homework.problem_list.clone() } else { Vec::new() },
 			open_problem_number: page.homework.open_problem.as_ref().and_then(|p| p.number.clone()),
-			busy: page.busy() || page.sending,
+			busy: page.busy() || page.sending || page.unsorted(),
 		})
 	}
 

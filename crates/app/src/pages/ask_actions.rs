@@ -90,7 +90,13 @@ impl AskPage {
 			move || create_chat(&app, &title_seed, space.as_deref()),
 			move |page, result, cx| {
 				page.sending = false;
-				match result.and_then(|r| r) {
+				let made = match result.and_then(|r| r) {
+					Ok(Ok(chat)) => Ok(chat),
+					// The space was closed or deleted meanwhile: the learner reads why.
+					Ok(Err(refused)) => Err((refused.error.to_owned(), SharedString::from(refused.error))),
+					Err(why) => Err((why, NOT_SENT.into())),
+				};
+				match made {
 					Ok(chat) => {
 						let chat_id = chat["id"].str_or_empty().to_owned();
 						if chat_id.is_empty() {
@@ -111,12 +117,12 @@ impl AskPage {
 							});
 						}
 					}
-					Err(why) => {
+					Err((why, shown)) => {
 						eprintln!("[ask] couldn't create chat: {why}");
 						if !drafts.is_empty() {
 							page.writing.update(cx, |box_, cx| box_.restore_drafts(drafts, cx));
 						}
-						page.send_error = Some(NOT_SENT.into());
+						page.send_error = Some(shown);
 					}
 				}
 				cx.notify();

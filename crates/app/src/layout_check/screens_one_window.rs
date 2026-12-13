@@ -1,5 +1,5 @@
 //! One Window layout gate, interaction checks, 118% text zoom checks, the space page's ⌘B sheet
-//! toggle, and visual verification screenshots for every Space and Home state.
+//! toggle, and visual verification screenshots for every space state and the "+" page.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -211,7 +211,7 @@ fn os_and_span_progress_fixtures(now: i64) -> (SpaceProgress, SpaceProgress) {
 	(os_progress, span_progress)
 }
 
-/// Rich One Window fixture covering Space at rest, Home, a space with no deadline, Quick check due, and
+/// Rich One Window fixture covering Space at rest, a space with no deadline, Quick check due, and
 /// right-column teacher questions.
 pub(super) fn one_window_snapshot(now: i64, due_reviews: usize, include_gap: bool, overdue_os: bool) -> Snapshot {
 	let day = |offset: i64| local_day(now + offset * DAY_MS);
@@ -277,7 +277,6 @@ pub(super) fn one_window_snapshot(now: i64, due_reviews: usize, include_gap: boo
 		spaces: Read::Ready(spaces),
 		deadlines: Read::Ready(Deadlines::from_lists(&open_deadlines, &[], &gaps)),
 		progress,
-		no_space: Read::Ready(SpaceProgress::default()),
 		teacher: Read::Ready("Quigley".into()),
 		sounds: SoundSettings::default(),
 		lessons: Read::Ready(lessons),
@@ -330,8 +329,7 @@ fn check_and_capture(
 pub(super) fn one_window_phase_1_screens_zoom_and_motion_pass_and_capture_shots() {
 	let now = clock::now_ms();
 	check_space_screens(now);
-	check_space_menu_and_home_screens(now);
-	check_home_chat_list(now);
+	check_space_menu_and_new_space_screens(now);
 	check_left_key_opens_the_sheet(now);
 	check_made_file_beside_a_chat(now);
 	check_empty_made_space_and_actions(now);
@@ -426,7 +424,7 @@ fn check_space_screens(now: i64) {
 	}
 }
 
-fn check_space_menu_and_home_screens(now: i64) {
+fn check_space_menu_and_new_space_screens(now: i64) {
 	let prob_place = Place::Space { id: PROB.into(), page: SpacePage::Progress };
 
 	// 6. Space tab `...` menu open (Edit space, Sync files now, Show in Finder, Delete space — no Close space).
@@ -448,30 +446,7 @@ fn check_space_menu_and_home_screens(now: i64) {
 		headless::picture(&mut cx, window, "ow-06-space-menu-1440");
 	}
 
-	// 7. Home with data (1440x900, 118% zoom, 1100x800, 640x800).
-	for (dims, zoom, shot) in [
-		((1440., 900.), None, Some("ow-07-home-1440")),
-		((1440., 900.), Some(1.18), Some("ow-07-home-118zoom")),
-		((1100., 800.), None, None),
-		((640., 800.), None, None),
-	] {
-		check_and_capture(
-			"home-with-data",
-			dims,
-			zoom,
-			|_| one_window_snapshot(now, 0, true, true),
-			Place::Home,
-			|cx, window, _| {
-				assert!(shows(cx, window, reg("home:teacher-gap")), "Right-column teacher question card missing on Home");
-				assert!(!shows(cx, window, reg("gap-notice")), "Floating corner gap card must be suppressed on Home");
-				assert!(shows(cx, window, ctl("study", "ask")), "Home composer missing its Send key");
-				assert!(!shows(cx, window, ctl("home", "space")), "Home's composer must have no space picker, a chat started there has no space");
-			},
-			shot,
-		);
-	}
-
-	// 8. New learner (0 spaces) at 1440x900, 118% zoom, and 640x800.
+	// 8. A new learner's "+" page (0 spaces) at 1440x900, 118% zoom, and 640x800.
 	for (dims, zoom, shot) in [
 		((1440., 900.), None, Some("ow-08-new-learner-1440")),
 		((1440., 900.), Some(1.18), Some("ow-08-new-learner-118zoom")),
@@ -481,65 +456,15 @@ fn check_space_menu_and_home_screens(now: i64) {
 			"new-learner",
 			dims,
 			zoom,
-			|_| {
-				let mut snap = views::new_learner();
-				snap.models = views::sample_agent_models();
-				snap
-			},
-			Place::Home,
+			|_| views::new_learner(),
+			Place::NewSpace,
 			|cx, window, _| {
-				assert!(shows(cx, window, "txt:home:new-welcome".into()), "Welcome line missing on New Learner");
-				assert!(shows(cx, window, ctl("nav", "add-space")), "Top-bar + missing on New Learner");
-				assert!(shows(cx, window, ctl("study", "model")), "Model picker missing on New Learner composer");
-				assert!(shows(cx, window, ctl("study", "ask")), "Unified Send key missing on New Learner composer");
+				assert!(shows(cx, window, "txt:new-space:line".into()), "the \"+\" page's line is missing");
+				assert!(shows(cx, window, ctl("nav", "add-space")), "Top-bar + missing on the \"+\" page");
+				assert!(shows(cx, window, ctl("new-space", "add-space")), "Add a space missing on the \"+\" page");
 			},
 			shot,
 		);
-	}
-}
-
-fn check_home_chat_list(now: i64) {
-	// 7b. Clicking "All N chats" on Home must redraw and reveal older chats with no space.
-	{
-		let (mut cx, window, _frame) = open_in(
-			size(px(1440.), px(900.)),
-			|_| {
-				let mut snap = one_window_snapshot(now, 0, false, false);
-				if let Read::Ready(lessons) = &mut snap.lessons {
-					for n in 1..=8 {
-						lessons.push(LessonSummary { id: format!("chat_extra_{n}").into(), title: format!("Extra older chat {n}").into(), space_id: None, updated_at: iso(now - (8 + n) * DAY_MS).into(), folder: None });
-					}
-				}
-				snap
-			},
-			Place::Home,
-		);
-		settle(&mut cx, window);
-		headless::picture(&mut cx, window, "ow-07b-home-chats-1440");
-		assert!(shows(&mut cx, window, ctl("home", "all-sessions")), "Home All N chats button missing when more chats than the preview exist");
-		assert!(!shows(&mut cx, window, ctl("home", "chat-chat_extra_8")), "9th chat should start hidden on Home");
-		assert!(!shows(&mut cx, window, ctl("home", "chat-chat_bayes")), "a chat of a space must not be listed on Home");
-		click_and_settle(&mut cx, window, ctl("home", "all-sessions"));
-		assert!(shows(&mut cx, window, ctl("home", "chat-chat_extra_8")), "Clicking Home All N chats must redraw and reveal all chats");
-	}
-
-	// 7c. With every chat in a space, Home keeps its left column (stable columns) and says no chat is loose.
-	{
-		let (mut cx, window, _frame) = open_in(
-			size(px(1440.), px(900.)),
-			|_| {
-				let mut snap = one_window_snapshot(now, 0, false, false);
-				if let Read::Ready(lessons) = &mut snap.lessons {
-					lessons.retain(|chat| chat.space_id.is_some());
-				}
-				snap
-			},
-			Place::Home,
-		);
-		settle(&mut cx, window);
-		assert!(shows(&mut cx, window, ctl("home", "new-chat")), "Home's left column must stay when no chat is without a space");
-		assert!(shows(&mut cx, window, "txt:home:empty-chats".into()), "Home's empty list must say there are no chats");
-		assert!(!shows(&mut cx, window, ctl("home", "chat-chat_bayes")), "a chat of a space must not be listed on Home");
 	}
 }
 
@@ -667,7 +592,7 @@ fn check_empty_made_space_and_actions(now: i64) {
 		None,
 	);
 
-	// 10b. A space with files and no chats says so in its sheet, in Home's words.
+	// 10b. A space with files and no chats says so in its sheet.
 	for (dims, shot) in [((1440., 900.), "ow-10b-space-no-chats-1440"), ((1000., 800.), "ow-10b-space-no-chats-1000")] {
 		check_and_capture(
 			"space-no-chats",

@@ -663,7 +663,7 @@
 						"kind": "deadline",
 						"id": "ddl_gold00000002"
 					},
-					"page": "/"
+					"page": "/space"
 				},
 				{
 					"id": "<id>",
@@ -675,7 +675,7 @@
 						"kind": "deadline",
 						"id": "ddl_gold00000002"
 					},
-					"page": "/"
+					"page": "/space"
 				},
 				{
 					"id": "<id>",
@@ -687,7 +687,7 @@
 						"kind": "deadline",
 						"id": "ddl_gold00000002"
 					},
-					"page": "/"
+					"page": "/space"
 				},
 				{
 					"id": "<id>",
@@ -699,7 +699,7 @@
 						"kind": "deadline",
 						"id": "ddl_gold00000002"
 					},
-					"page": "/"
+					"page": "/space"
 				},
 				{
 					"id": "<id>",
@@ -923,7 +923,7 @@
 						"kind": "deadline",
 						"id": "ddl_gold00000002"
 					},
-					"page": "/"
+					"page": "/space"
 				},
 				{
 					"id": "<id>",
@@ -935,7 +935,7 @@
 						"kind": "deadline",
 						"id": "ddl_gold00000002"
 					},
-					"page": "/"
+					"page": "/space"
 				},
 				{
 					"id": "<id>",
@@ -947,7 +947,7 @@
 						"kind": "deadline",
 						"id": "ddl_gold00000002"
 					},
-					"page": "/"
+					"page": "/space"
 				},
 				{
 					"id": "<id>",
@@ -959,7 +959,7 @@
 						"kind": "deadline",
 						"id": "ddl_gold00000002"
 					},
-					"page": "/"
+					"page": "/space"
 				}
 			]
 		}

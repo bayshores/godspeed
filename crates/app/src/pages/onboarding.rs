@@ -1,6 +1,6 @@
 //! First-run Onboarding state (`intro -> 1 Your teacher -> 2 Add your first space -> You're all set`).
 //! Shown instead of the app shell only when `boot_info().onboarding == true`; returning learners
-//! always open straight on Home.
+//! always open straight on their start page.
 
 use std::path::PathBuf;
 use std::rc::Rc;

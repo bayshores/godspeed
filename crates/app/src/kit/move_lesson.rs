@@ -17,15 +17,21 @@ use super::pixel;
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::popup::OnAction;
 use super::words::{Role, Words};
+use crate::derive::space_dialog::ALL_CLOSED;
 use crate::look::ActiveLook as _;
 use crate::records::spaces::Space;
 
 const NAME: &str = "move-lesson";
 const LESSON_NOTE: &str = "Its facts leave the current space's graph (facts another lesson or file also taught stay) and are rebuilt in the new space's graph. Rebuilding is done by your agent.";
 const TALK_NOTE: &str = "This chat moves to the new space's session list. Your Knowledge Graph is not changed.";
+/// In place of the rows while there is no open space to move to.
+const NO_SPACES: &str = "There is no space yet. Make one with + in the top bar.";
+/// After `ALL_CLOSED` while every space is closed.
+const REOPEN_ONE: &str = "Reopen one with + in the top bar.";
 
 /// What the dialog shows. `spaces` is every space, closed ones too: a closed space is offered only
-/// while the session is in it. `None` is "No space".
+/// while the session is in it. `from` is None for an unsorted chat, and `target` None until a space
+/// is picked.
 pub(crate) struct MoveLesson<'a> {
 	pub(crate) open: &'a Open,
 	pub(crate) title: SharedString,
@@ -37,8 +43,8 @@ pub(crate) struct MoveLesson<'a> {
 	pub(crate) error: Option<SharedString>,
 }
 
-/// Picks a space for the lesson, `None` being "No space".
-type OnPickSpace = Rc<dyn Fn(Option<SharedString>, &mut Window, &mut App)>;
+/// Picks a space for the lesson.
+type OnPickSpace = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
 
 /// What the dialog's rows and keys do, run by the page that owns the move.
 pub(crate) struct MoveActions {
@@ -50,29 +56,36 @@ pub(crate) struct MoveActions {
 pub(crate) fn move_lesson_dialog(view: MoveLesson<'_>, acts: MoveActions, window: &mut Window, cx: &mut App) -> AnyElement {
 	let MoveLesson { open, title, is_lesson, spaces, from, target, busy, error } = view;
 	let MoveActions { pick, cancel, confirm } = acts;
-	let options: Vec<(Option<SharedString>, SharedString)> =
-		spaces.iter().filter(|space| !space.closed || from.as_ref() == Some(&space.id)).map(|space| (Some(space.id.clone()), space.name.clone())).chain([(None, SharedString::from("No space"))]).collect();
+	let options: Vec<(SharedString, SharedString)> =
+		spaces.iter().filter(|space| !space.closed || from.as_ref() == Some(&space.id)).map(|space| (space.id.clone(), space.name.clone())).collect();
 	// The rows' one Tab stop is the picked row, or the first when none is; the arrows move the pick.
-	let picked_at = options.iter().position(|(id, _)| *id == target).unwrap_or(0);
+	let picked_at = options.iter().position(|(id, _)| Some(id) == target.as_ref()).unwrap_or(0);
 	let handles: Vec<FocusHandle> = (0..options.len()).map(|at| focus::handle(&ctl(NAME, &format!("space-{at}")), window, cx).tab_stop(at == picked_at)).collect();
-	let (ids, arrow_pick): (Vec<Option<SharedString>>, OnPickSpace) = (options.iter().map(|(id, _)| id.clone()).collect(), pick.clone());
+	let (ids, arrow_pick): (Vec<SharedString>, OnPickSpace) = (options.iter().map(|(id, _)| id.clone()).collect(), pick.clone());
 	let on_index: OnPickIndex = Rc::new(move |at, window, cx| {
 		if let Some(id) = ids.get(at) {
 			arrow_pick(id.clone(), window, cx);
 		}
 	});
 	let arrows = arrow_picks(handles.clone(), picked_at, (&["up", "left"], &["down", "right"]), on_index);
-	let rows: Vec<AnyElement> =
-		options.into_iter().enumerate().map(|(at, (id, name))| space_row(at, (target == id, from == id), name, busy, (id, pick.clone(), handles[at].clone()), window, cx)).collect();
+	let rows: Vec<AnyElement> = options
+		.into_iter()
+		.enumerate()
+		.map(|(at, (id, name))| space_row(at, (target.as_ref() == Some(&id), from.as_ref() == Some(&id)), name, busy, (id, pick.clone(), handles[at].clone()), window, cx))
+		.collect();
 	let tokens = &cx.look().tokens;
 	let bar = tokens.bar;
+	let no_spaces = rows.is_empty().then(|| {
+		let (line, name): (SharedString, _) = if spaces.is_empty() { (NO_SPACES.into(), "no-spaces") } else { (format!("{ALL_CLOSED} {REOPEN_ONE}").into(), "all-closed") };
+		Words::new(line, Role::Ui, bar.muted).named(NAME, name).wraps()
+	});
 
 	let on_cancel = cancel.clone();
 	let mut cancel_key = keys::plain(NAME, "cancel", CANCEL, cx).disabled(busy);
 	if !busy {
 		cancel_key = cancel_key.on_click(move |_, window, cx| on_cancel(window, cx));
 	}
-	let unchanged = target == from;
+	let unchanged = target.is_none() || target == from;
 	let mut move_key = keys::main(NAME, "confirm", "Move", cx).disabled(busy || unchanged);
 	if !(busy || unchanged) {
 		move_key = move_key.on_click(move |_, window, cx| confirm(window, cx));
@@ -89,6 +102,7 @@ pub(crate) fn move_lesson_dialog(view: MoveLesson<'_>, acts: MoveActions, window
 				.aria_label("Space")
 				.w_full()
 				.children(rows)
+				.children(no_spaces)
 				.when(!busy, |group| group.on_key_down(arrows))
 				.test_support(),
 		)
@@ -104,7 +118,7 @@ pub(crate) fn move_lesson_dialog(view: MoveLesson<'_>, acts: MoveActions, window
 /// One pick of the radio group: the drawn box, the space's name and,
 /// for the space the lesson is in, "current" at the right. The row has no fill of its own; from the
 /// keyboard the box wears a ring in the ink and drops its cut corners.
-fn space_row(at: usize, (picked, current): (bool, bool), name: SharedString, busy: bool, (id, pick, keys): (Option<SharedString>, OnPickSpace, FocusHandle), window: &mut Window, cx: &mut App) -> AnyElement {
+fn space_row(at: usize, (picked, current): (bool, bool), name: SharedString, busy: bool, (id, pick, keys): (SharedString, OnPickSpace, FocusHandle), window: &mut Window, cx: &mut App) -> AnyElement {
 	let bar = cx.look().tokens.bar;
 	let thing = format!("space-{at}");
 	let control = ctl(NAME, &thing);

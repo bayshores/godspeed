@@ -112,26 +112,27 @@ fn space_of(lesson: &Json) -> Option<&str> {
 	lesson["spaceId"].as_str().filter(|c| !c.is_empty())
 }
 
-/// Moves a lesson to another space (or No space): its facts leave the old graph (a fact another
-/// lesson or file also produced stays there) and are rebuilt in the new one by extraction over
-/// the whole lesson. The lesson's space card follows. The space it is in now.
-pub async fn move_chat_to_space(app: &Arc<App>, chat_id: &str, target: Option<&str>) -> SpaceOutcome<Option<String>> {
+/// Moves a lesson into a space (every chat is in one; a chat in none, an unsorted one, is moved
+/// into one to go on): its facts leave the old graph (a fact another lesson or file also produced
+/// stays there) and are rebuilt in the new one by extraction over the whole lesson. The lesson's
+/// space card follows.
+pub async fn move_chat_to_space(app: &Arc<App>, chat_id: &str, target: &str) -> SpaceOutcome<()> {
 	// On its own task, like a space delete: once the wind-down has aborted the lesson's extraction,
 	// the move finishes even if its request goes away.
-	let (app, chat_id, target) = (app.clone(), chat_id.to_owned(), target.map(str::to_owned));
-	gs_base::tasks::spawn("space", async move { run_move(&app, &chat_id, target.as_deref()).await }).await.unwrap_or_else(|err| Err(SpaceFailure::thrown(err.to_string())))
+	let (app, chat_id, target) = (app.clone(), chat_id.to_owned(), target.to_owned());
+	gs_base::tasks::spawn("space", async move { run_move(&app, &chat_id, &target).await }).await.unwrap_or_else(|err| Err(SpaceFailure::thrown(err.to_string())))
 }
 
-async fn run_move(app: &Arc<App>, chat_id: &str, target: Option<&str>) -> SpaceOutcome<Option<String>> {
+async fn run_move(app: &Arc<App>, chat_id: &str, target: &str) -> SpaceOutcome<()> {
 	if chat_id == TALK_CHAT_ID {
 		return fail("talk_kept", "The archived Talk chat cannot be moved");
 	}
 	let Some(record) = app.stores.chats.get_chat(chat_id) else { return fail("not_found", "No such lesson") };
-	if target.is_some_and(|id| app.stores.spaces.get_space(id).is_none()) {
+	if app.stores.spaces.get_space(target).is_none() {
 		return fail("space_not_found", "No such space");
 	}
-	if space_of(&record) == target {
-		return Ok(target.map(str::to_owned));
+	if space_of(&record) == Some(target) {
+		return Ok(());
 	}
 	if let Some(blocker) = quiesce_chat_for_rewrite(app, chat_id).await {
 		return fail(blocker.code, blocker.error);
@@ -140,28 +141,29 @@ async fn run_move(app: &Arc<App>, chat_id: &str, target: Option<&str>) -> SpaceO
 	// until the lesson is in it (the delete then sees it); the lesson's lock keeps a turn from
 	// starting (or saving into the record) during the move. Both records are read again: the space
 	// may have been deleted, or another move finished, during the wind-down.
-	let _space = target.map(|id| app.locks.lock(LockKey::Space(id)));
-	let _lesson = app.locks.lock(LockKey::Chat(chat_id));
-	let target_space = match target {
-		Some(id) => match app.stores.spaces.get_space(id) {
-			Some(cls) => Some(cls),
-			None => return fail("space_not_found", "No such space"),
-		},
-		None => None,
+	let (was_unsorted, rebuild_facts) = {
+		let _space = app.locks.lock(LockKey::Space(target));
+		let _lesson = app.locks.lock(LockKey::Chat(chat_id));
+		let Some(target_space) = app.stores.spaces.get_space(target) else { return fail("space_not_found", "No such space") };
+		if let Some(blocker) = rewrite_blocker(app, chat_id) {
+			return fail(blocker.code, blocker.error);
+		}
+		let Some(record) = app.stores.chats.get_chat(chat_id) else { return fail("not_found", "No such lesson") };
+		let from = space_of(&record);
+		if from == Some(target) {
+			return Ok(());
+		}
+		delete_chat_from_graph(app, from, chat_id, ChatDeleteMode::DeleteNodes).map_err(SpaceFailure::thrown)?;
+		app.stores.chats.set_chat_space(chat_id, Some(target)).map_err(SpaceFailure::thrown)?;
+		apply_space_card(app, chat_id, &target_space).map_err(SpaceFailure::thrown)?;
+		// Settings only for a chat that extracts facts, as in Node: a read can save an old file anew.
+		let rebuild = extracts_facts(&record) && app.stores.settings.effective_settings().is_ok_and(|s| s["graph"]["enabled"].truthy());
+		(from.is_none(), rebuild)
 	};
-	if let Some(blocker) = rewrite_blocker(app, chat_id) {
-		return fail(blocker.code, blocker.error);
+	if was_unsorted {
+		crate::jobs::resume_moved_chat(app, chat_id);
 	}
-	let Some(record) = app.stores.chats.get_chat(chat_id) else { return fail("not_found", "No such lesson") };
-	let from = space_of(&record);
-	if from == target {
-		return Ok(target.map(str::to_owned));
-	}
-	delete_chat_from_graph(app, from, chat_id, ChatDeleteMode::DeleteNodes).map_err(SpaceFailure::thrown)?;
-	app.stores.chats.set_chat_space(chat_id, target).map_err(SpaceFailure::thrown)?;
-	apply_space_card(app, chat_id, target_space.as_ref()).map_err(SpaceFailure::thrown)?;
-	// Settings only for a chat that extracts facts, as in Node: a read can save an old file anew.
-	if extracts_facts(&record) && app.stores.settings.effective_settings().is_ok_and(|s| s["graph"]["enabled"].truthy()) {
+	if rebuild_facts {
 		let (app, chat_id) = (app.clone(), chat_id.to_owned());
 		detach("spaces", async move {
 			if let Err(err) = extraction(&app).run_extraction(&chat_id).await {
@@ -169,7 +171,7 @@ async fn run_move(app: &Arc<App>, chat_id: &str, target: Option<&str>) -> SpaceO
 			}
 		});
 	}
-	Ok(target.map(str::to_owned))
+	Ok(())
 }
 
 #[cfg(test)]
@@ -190,7 +192,7 @@ mod tests {
 		let (moving, lesson, target) = (app.clone(), chat_id.clone(), space_id.clone());
 		let moved = std::thread::spawn(move || {
 			let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-			runtime.block_on(move_chat_to_space(&moving, &lesson, Some(&target))).map_err(|failure| failure.code)
+			runtime.block_on(move_chat_to_space(&moving, &lesson, &target)).map_err(|failure| failure.code)
 		});
 		std::thread::sleep(std::time::Duration::from_millis(100));
 		let _turn = begin_turn(&app, &chat_id, TurnCause::First).unwrap();
@@ -210,7 +212,7 @@ mod tests {
 		let (moving, lesson, target) = (app.clone(), chat_id.clone(), space_id.clone());
 		let moved = std::thread::spawn(move || {
 			let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-			runtime.block_on(move_chat_to_space(&moving, &lesson, Some(&target))).map_err(|failure| failure.code)
+			runtime.block_on(move_chat_to_space(&moving, &lesson, &target)).map_err(|failure| failure.code)
 		});
 		std::thread::sleep(std::time::Duration::from_millis(100));
 		app.stores.spaces.delete_space(&space_id).unwrap();
@@ -221,27 +223,34 @@ mod tests {
 	}
 
 	#[tokio::test]
-	async fn chat_moves_between_spaces_and_no_space_with_its_space_card() {
+	async fn an_unsorted_chat_moves_into_a_space_and_between_spaces_with_its_space_card() {
 		let root = scratch_dir("move-talk");
 		let app = test_app(&root);
-		let space_id = app.stores.spaces.create_space(&gs_json::json!({ "name": "Algebra" })).unwrap()["id"].as_str().unwrap().to_owned();
+		let space = |name: &str| app.stores.spaces.create_space(&gs_json::json!({ "name": name })).unwrap()["id"].as_str().unwrap().to_owned();
+		let (algebra, sets) = (space("Algebra"), space("Sets"));
 		let talk = app.stores.chats.create_chat("Quick check", Some("talk"), None, None, &[]).unwrap();
 		let talk_id = talk["id"].as_str().unwrap().to_owned();
+		let cards = |app: &App| {
+			let record = app.stores.chats.get_chat(&talk_id).unwrap();
+			let cards: Vec<String> = record["messages"].items().iter().filter(|m| m["customType"].as_str() == Some("space-context")).map(gs_json::stringify).collect();
+			(record["spaceId"].as_str().map(str::to_owned), cards)
+		};
 
-		let moved = move_chat_to_space(&app, &talk_id, Some(&space_id)).await.unwrap();
-		assert_eq!(moved.as_deref(), Some(space_id.as_str()));
-		let record = app.stores.chats.get_chat(&talk_id).unwrap();
-		assert_eq!(record["spaceId"].as_str(), Some(space_id.as_str()));
-		assert!(record["messages"].items().iter().any(|m| m["customType"].as_str() == Some("space-context")), "moving into a space adds its space card");
+		move_chat_to_space(&app, &talk_id, &algebra).await.unwrap();
+		let (space_id, first) = cards(&app);
+		assert_eq!(space_id.as_deref(), Some(algebra.as_str()));
+		assert_eq!(first.len(), 1, "moving into a space adds its space card");
+		assert!(first[0].contains("Algebra"));
 
-		let unspaced = move_chat_to_space(&app, &talk_id, None).await.unwrap();
-		assert!(unspaced.is_none());
-		let record = app.stores.chats.get_chat(&talk_id).unwrap();
-		assert!(record["spaceId"].is_null());
-		assert!(record["messages"].items().is_empty(), "moving to No space removes the space card");
+		move_chat_to_space(&app, &talk_id, &sets).await.unwrap();
+		let (space_id, second) = cards(&app);
+		assert_eq!(space_id.as_deref(), Some(sets.as_str()));
+		assert_eq!(second.len(), 1, "the card is swapped, never added twice");
+		assert!(second[0].contains("Sets"));
 
+		assert_eq!(move_chat_to_space(&app, &talk_id, "spc_gone").await.unwrap_err().code, "space_not_found");
 		// Archived chat_talk is never moved.
-		let err = move_chat_to_space(&app, TALK_CHAT_ID, Some(&space_id)).await.unwrap_err();
+		let err = move_chat_to_space(&app, TALK_CHAT_ID, &algebra).await.unwrap_err();
 		assert_eq!(err.code, "talk_kept");
 	}
 }

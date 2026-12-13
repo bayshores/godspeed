@@ -390,7 +390,8 @@ pub(crate) fn keep_ready(ready: &[ReadyLesson], chats: &[ReadyLesson], add: Opti
 	ids.into_iter().filter_map(|id| chats.iter().find(|c| c.id.as_ref() == id).cloned()).collect()
 }
 
-/// Soonest open deadline within its last 24 hours, hidden on Home and on its own deadline page.
+/// Soonest open deadline within its last 24 hours, hidden on the "+" page and on its own deadline
+/// page.
 pub(crate) fn due_soon<'a>(deadlines: &'a [Deadline], now_ms: i64, path: &str) -> Option<&'a Deadline> {
 	if path == "/" {
 		return None;

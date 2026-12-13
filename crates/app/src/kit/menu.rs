@@ -21,7 +21,6 @@ use super::popup::{self, HostSpec, OnAction, OnKey, PopupControl, PopupPhase, Su
 use super::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::motion::fill;
-use crate::pages::home::SpaceRef;
 
 /// What a row shows after its words.
 pub(crate) enum MenuEnd {
@@ -88,7 +87,7 @@ pub(crate) fn cursor_key(id: &str) -> ElementId {
 
 /// A menu named `id` floating off `trigger` with `items`.
 pub(crate) fn menu<T: Trigger>(id: impl Into<SharedString>, trigger: T, anchor: Anchor, items: Vec<MenuItem>, window: &mut Window, cx: &mut App) -> AnyElement {
-	menu_with_lazy(id.into(), trigger, anchor, move || items, MenuKind::Plain, window, cx)
+	menu_with_lazy(id.into(), trigger, anchor, move |_| items, MenuKind::Plain, window, cx)
 }
 
 /// A menu named `id` floating off `trigger` whose items are built only while the menu is open or
@@ -97,7 +96,7 @@ pub(crate) fn menu_lazy<T: Trigger>(
 	id: impl Into<SharedString>,
 	trigger: T,
 	anchor: Anchor,
-	build_items: impl FnOnce() -> Vec<MenuItem>,
+	build_items: impl FnOnce(&App) -> Vec<MenuItem>,
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
@@ -106,7 +105,19 @@ pub(crate) fn menu_lazy<T: Trigger>(
 
 /// A menu hanging from a key in a bar, its rows arriving after it, top first.
 pub(crate) fn hanging<T: Trigger>(id: impl Into<SharedString>, trigger: T, anchor: Anchor, items: Vec<MenuItem>, window: &mut Window, cx: &mut App) -> AnyElement {
-	menu_with_lazy(id.into(), trigger, anchor, move || items, MenuKind::Hanging, window, cx)
+	menu_with_lazy(id.into(), trigger, anchor, move |_| items, MenuKind::Hanging, window, cx)
+}
+
+/// `hanging`, its items built only while the menu shows, as `menu_lazy`.
+pub(crate) fn hanging_lazy<T: Trigger>(
+	id: impl Into<SharedString>,
+	trigger: T,
+	anchor: Anchor,
+	build_items: impl FnOnce(&App) -> Vec<MenuItem>,
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyElement {
+	menu_with_lazy(id.into(), trigger, anchor, build_items, MenuKind::Hanging, window, cx)
 }
 
 /// What the arrow keys do to the lit row of `count` rows: down from none lights the first, up from
@@ -125,7 +136,7 @@ fn menu_with_lazy<T: Trigger>(
 	id: SharedString,
 	trigger: T,
 	anchor: Anchor,
-	build_items: impl FnOnce() -> Vec<MenuItem>,
+	build_items: impl FnOnce(&App) -> Vec<MenuItem>,
 	kind: MenuKind,
 	window: &mut Window,
 	cx: &mut App,
@@ -142,7 +153,7 @@ fn menu_with_lazy<T: Trigger>(
 			cx,
 		);
 	}
-	let items = build_items();
+	let items = build_items(cx);
 	let cursor = window.use_keyed_state(cursor_key(&id), cx, |_, _| MenuCursor::default());
 	let count = items.len();
 	let actions: Vec<OnAction> = items.iter().map(|item| item.on_pick.clone()).collect();
@@ -304,31 +315,6 @@ pub(crate) fn head(id: &str, color: Option<usize>, label: SharedString, cx: &App
 	let ink = cx.look().tokens.bar.ink;
 	let words = Words::new(label, Role::Ui, ink).named("menu", id).cut().medium();
 	row_frame(cx).child(row_line().children(color.map(|color_index| square(color_index, cx))).child(div().flex_1().min_w_0().flex().child(words))).into_any_element()
-}
-
-/// A menu of the open spaces floating off `trigger`.
-pub(crate) fn spaces<T: Trigger>(id: &str, trigger: T, spaces: &[SpaceRef], pick: impl Fn(SharedString, &mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) -> AnyElement {
-	let items = space_items(id, spaces, pick);
-	menu(SharedString::from(format!("spaces:{id}")), trigger, Anchor::TopLeft, items, window, cx)
-}
-
-/// One row per space, each with its color square, handing `pick` the space's id.
-pub(crate) fn space_items(id: &str, spaces: &[SpaceRef], pick: impl Fn(SharedString, &mut Window, &mut App) + 'static) -> Vec<MenuItem> {
-	let pick = Rc::new(pick);
-	spaces
-		.iter()
-		.map(|space| {
-			let (pick, space_id) = (pick.clone(), space.id.clone());
-			MenuItem {
-				id: format!("{id}-{}", space.id).into(),
-				square: Some(space.color_index),
-				label: space.name.clone(),
-				end: None,
-				danger: false,
-				on_pick: Rc::new(move |window, cx| pick(space_id.clone(), window, cx)),
-			}
-		})
-		.collect()
 }
 
 #[cfg(test)]

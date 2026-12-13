@@ -1,6 +1,5 @@
-//! Layout and live integration tests for Home's Continue card under deadlines, single and
-//! deadlines, single and multi-item overdue deadline notices, the persistent Gap corner card
-//! stacked directly above `NoticeStack`, and live lesson/gap/overdue wiring against `gs_services`.
+//! The corner cards: single and multi-item overdue deadline notices, a space's question card, the
+//! notices stacked above it, and their live wiring against `gs_services`.
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -41,7 +40,7 @@ fn shows(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: ElementId) ->
 	cx.update_window(window, |_, window, _| window.try_find(id).is_some()).unwrap()
 }
 
-/// Home with two overdue deadlines and two unfinished lessons for the Continue card.
+/// Two overdue deadlines and two unfinished lessons.
 fn multi_overdue_and_continue(now: i64) -> Snapshot {
 	let mut data = views::with_data(now);
 	if let Read::Ready(lists) = &mut data.deadlines {
@@ -73,7 +72,7 @@ fn multi_overdue_and_continue(now: i64) -> Snapshot {
 	data
 }
 
-/// Home with a non-rhythm "Nothing coming up" gap so the corner card shows on Home too.
+/// A non-rhythm "Nothing coming up" gap in Linear algebra, whose corner card shows on its pages.
 fn with_quiet_space_gap(now: i64, close: bool) -> Snapshot {
 	let mut data = views::with_data(now);
 	if let Read::Ready(lists) = &mut data.deadlines {
@@ -95,7 +94,7 @@ fn with_quiet_space_gap(now: i64, close: bool) -> Snapshot {
 	data
 }
 
-/// Non-Home snapshot with no gaps and a long space name on the overdue deadline so the floating
+/// A snapshot with no gaps and a long space name on the overdue deadline so the floating
 /// corner OverdueCard renders.
 fn floating_overdue_snapshot(now: i64, multi: bool) -> Snapshot {
 	let mut data = if multi { multi_overdue_and_continue(now) } else { views::with_data(now) };
@@ -111,41 +110,9 @@ fn floating_overdue_snapshot(now: i64, multi: bool) -> Snapshot {
 }
 
 #[test]
-pub(super) fn home_live_screens_pass_layout_at_all_four_widths() {
+pub(super) fn corner_cards_pass_layout_at_all_four_widths() {
 	let now = clock::now_ms();
-	// 1. Home with an overdue deadline shows the inline Continue hero and suppresses floating overdue & gap corner cards.
-	for (width, class) in WIDTHS {
-		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(now), Place::Home);
-		settle(&mut cx, window);
-		assert!(!shows(&mut cx, window, reg("overdue-notice")), "Home showed the overdue notice at {width}");
-		assert!(!shows(&mut cx, window, reg("gap-notice")), "Home showed the floating corner gap card at {width}; it belongs in the right column");
-		assert!(shows(&mut cx, window, ctl("home", "continue")), "Continue button missing on Home at {width}");
-		let mut breaches = check_frame_rules(&mut cx, window, class);
-		breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
-		assert!(breaches.is_empty(), "Home overdue + Continue at {width}:\n{}", breaches.join("\n"));
-		if (width - 1500.).abs() < 1. {
-			headless::picture(&mut cx, window, "home-continue-with-overdue-1500");
-		}
-		cx.background_executor.advance_clock(Duration::from_secs(4));
-		cx.run_until_parked();
-		settle(&mut cx, window);
-		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Home asked for frames at rest at {width}");
-	}
-
-	// 2. Home with several overdue deadlines and multiple unfinished lessons across widths.
-	for (width, class) in WIDTHS {
-		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| multi_overdue_and_continue(now), Place::Home);
-		settle(&mut cx, window);
-		assert!(!shows(&mut cx, window, reg("overdue-notice-list")), "Home showed the overdue list at {width}");
-		let mut breaches = check_frame_rules(&mut cx, window, class);
-		breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
-		assert!(breaches.is_empty(), "Home multi-overdue + Continue at {width}:\n{}", breaches.join("\n"));
-		if (width - 1500.).abs() < 1. {
-			headless::picture(&mut cx, window, "home-multi-overdue-and-continue-1500");
-		}
-	}
-
-	// 3. The notices stack directly above the Gap corner card on a Plugin tab, and the card stays where
+	// The notices stack directly above the Gap corner card on a Plugin tab, and the card stays where
 	// it stood before the notice came.
 	for (width, class) in WIDTHS {
 		let (mut cx, window, frame) = open_in(
@@ -171,23 +138,23 @@ pub(super) fn home_live_screens_pass_layout_at_all_four_widths() {
 		breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 		assert!(breaches.is_empty(), "NoticeStack above the Gap corner card at {width}:\n{}", breaches.join("\n"));
 		if (width - 1500.).abs() < 1. {
-			headless::picture(&mut cx, window, "notice-stack-above-gap-card-1500");
+			let picture = headless::picture(&mut cx, window, "notice-stack-above-gap-card-1500");
+			super::rounded_corners::assert_corners_clean(&picture, gap, "the teacher's question card");
 		}
 	}
 
-	// 4. "Is <space> over?" teacher question card in Home's right column with Close space + Still going passes at all widths.
+	// "Is <space> over?" with Close space and Still going, in the corner of the space's own page.
 	for (width, class) in WIDTHS {
-		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| with_quiet_space_gap(now, true), Place::Home);
+		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| with_quiet_space_gap(now, true), Place::Space { id: "spc_lin".into(), page: SpacePage::Progress });
 		settle(&mut cx, window);
-		assert!(shows(&mut cx, window, reg("home:teacher-gap")), "Right-column teacher question card missing at {width}");
-		assert!(shows(&mut cx, window, ctl("home", "gap-primary")), "Close space key missing at {width}");
-		assert!(!shows(&mut cx, window, reg("gap-notice")), "Floating corner gap card must not duplicate right-column card at {width}");
+		assert!(shows(&mut cx, window, reg("gap-notice")), "the question card is missing at {width}");
+		assert!(shows(&mut cx, window, ctl("gap-notice", "close-space")), "Close space key missing at {width}");
 		let mut breaches = check_frame_rules(&mut cx, window, class);
 		breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 		assert!(breaches.is_empty(), "Close-space gap card at {width}:\n{}", breaches.join("\n"));
 	}
 
-	// 5. Floating single & multi OverdueCard with a long space name on a non-Home page across widths.
+	// Floating single & multi OverdueCard with a long space name on a space's page across widths.
 	for multi in [false, true] {
 		for (width, class) in WIDTHS {
 			let (mut cx, window, frame) = open_in(
@@ -223,7 +190,7 @@ fn every_page_key_scrolls_clear_of_the_corner_cards() {
 	}
 }
 
-struct LiveHomeHarness {
+struct LiveHarness {
 	root: PathBuf,
 	app: Arc<gs_services::App>,
 	cx: HeadlessAppContext,
@@ -231,15 +198,15 @@ struct LiveHomeHarness {
 	frame: Entity<Frame>,
 }
 
-impl Drop for LiveHomeHarness {
+impl Drop for LiveHarness {
 	fn drop(&mut self) {
 		let _ = std::fs::remove_dir_all(&self.root);
 	}
 }
 
-impl LiveHomeHarness {
+impl LiveHarness {
 	fn open(turns: Vec<Vec<FakeStep>>, seed: impl FnOnce(&Arc<gs_services::App>)) -> Self {
-		let made = std::env::temp_dir().join(format!("gs-home-live-{}", ids::uuid()));
+		let made = std::env::temp_dir().join(format!("gs-corner-live-{}", ids::uuid()));
 		for folder in ["data", "home", "tmp"] {
 			std::fs::create_dir_all(made.join(folder)).unwrap();
 		}
@@ -275,18 +242,18 @@ impl LiveHomeHarness {
 }
 
 #[test]
-fn home_live_wiring_creates_real_lessons_answers_gaps_and_handles_overdue() {
+fn corner_cards_live_wiring_answers_gaps_handles_overdue_and_starts_real_chats() {
 	let now = clock::now_ms();
 	let day = |offset: i64| local_day(now + offset * DAY_MS);
 	let turns = vec![
-		// Turn 1: typed lesson with no space or picked space.
-		vec![FakeStep::Text("Let's study conditional probability.".to_owned())],
-		// Turn 2: Ask teacher from Gap corner card ("Update CSE 29").
+		// Turn 1: Ask teacher from Gap corner card ("Update CSE 29").
 		vec![FakeStep::Text("I checked CSE 29 for new deadlines.".to_owned())],
+		// Turn 2: a chat typed on Probability's page.
+		vec![FakeStep::Text("Let's study conditional probability.".to_owned())],
 	];
 
 	let mut ids_out = (String::new(), String::new(), String::new(), String::new(), String::new());
-	let mut h = LiveHomeHarness::open(turns, |app| {
+	let mut h = LiveHarness::open(turns, |app| {
 		let prob = app.stores.spaces.create_space(&json!({ "name": "Probability" })).unwrap()["id"].str_or_empty().to_owned();
 		let ps4 = app.stores.spaces.add_deadline(&prob, &json!({ "name": "PS4", "kind": "homework", "date": day(-2) })).unwrap()["id"].str_or_empty().to_owned();
 		let lab2 = app.stores.spaces.add_deadline(&prob, &json!({ "name": "Lab 2", "kind": "project", "date": day(-1) })).unwrap()["id"].str_or_empty().to_owned();
@@ -303,37 +270,26 @@ fn home_live_wiring_creates_real_lessons_answers_gaps_and_handles_overdue() {
 	});
 	let (prob_id, ps4_id, lab2_id, cse29_id, hist_id) = ids_out;
 
-	// On Home the teacher question card lives in the right column (never floating in the corner).
-	h.until("Home feed and right-column teacher question card to load", |cx, window, _| shows(cx, window, reg("home:teacher-gap")));
-	assert!(!shows(&mut h.cx, h.window, reg("overdue-notice")), "Home showed the overdue notice");
-	assert!(!shows(&mut h.cx, h.window, reg("gap-notice")), "Home showed the floating corner gap card");
-
-	// Seed a different active space (`Probability`) so the CSE 29 gap card proves it scopes to its own space.
-	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.set_active_space(Some(prob_id.clone().into()), cx)));
-	settle(&mut h.cx, h.window);
+	// The window opens on a space's page; each space's question card waits in its own space's corner.
+	let space_page = |id: &str| Place::Space { id: id.to_owned().into(), page: SpacePage::Progress };
+	h.until("the window to open on a space", |cx, _, frame| cx.update(|cx| matches!(frame.read(cx).place(), Place::Space { .. })));
 
 	let app = h.app.clone();
-	// 1. Handle both Gap cards in whichever order `deadlines_snapshot` returns them:
-	//    - "Is History over?" (`close: true`): wave off via `answer_gap` ("Still going")
-	//    - "Nothing coming up in CSE 29": click "Ask Teacher" -> creates a plain chat & opens the teacher's sheet
 	let live_gaps = |app: &Arc<gs_services::App>| deadlines_snapshot(app, clock::now_ms()).gaps;
 	let has_plain_chat = |app: &Arc<gs_services::App>| all_sessions(app).iter().any(|c| !c["hasPlan"].truthy() && ChatKind::of(c) == ChatKind::Chat);
-	for _ in 0..2 {
-		if live_gaps(&app).first().is_some_and(|g| g.space_id == hist_id) {
-			click_in_sight(&mut h.cx, h.window, ctl("home", "gap-wave"));
-			h.until("History gap answered via answer_gap", |_, _, _| {
-				!live_gaps(&app).iter().any(|g| g.space_id == hist_id)
-			});
-		} else {
-			click_in_sight(&mut h.cx, h.window, ctl("home", "gap-primary"));
-			h.until("plain chat created and the teacher's sheet opened", |cx, _, _| {
-				cx.update(|cx| popup::is_open(teacher_sheet::SHEET, cx)) && has_plain_chat(&app)
-			});
-		}
-		settle(&mut h.cx, h.window);
-	}
-	h.until("both gap cards handled", |cx, window, _| !shows(cx, window, reg("home:teacher-gap")));
-	assert!(!live_gaps(&app).iter().any(|g| g.space_id == hist_id));
+	// 1. "Is History over?" (`close: true`) on History's page: its answer waves it off via `answer_gap`.
+	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go(space_page(&hist_id), cx)));
+	h.until("History's question card", |cx, window, _| shows(cx, window, ctl("gap-notice", "close-space")));
+	click_in_sight(&mut h.cx, h.window, ctl("gap-notice", "answer"));
+	h.until("History gap answered via answer_gap", |_, _, _| !live_gaps(&app).iter().any(|g| g.space_id == hist_id));
+	h.until("History's answered card to leave", |cx, window, _| !shows(cx, window, reg("gap-notice")));
+
+	// 2. "Nothing coming up in CSE 29" on CSE 29's page: its key asks the teacher in a plain chat of
+	// CSE 29 and opens the teacher's sheet.
+	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go(space_page(&cse29_id), cx)));
+	h.until("CSE 29's question card", |cx, window, _| shows(cx, window, ctl("gap-notice", "update")));
+	click_in_sight(&mut h.cx, h.window, ctl("gap-notice", "update"));
+	h.until("plain chat created and the teacher's sheet opened", |cx, _, _| cx.update(|cx| popup::is_open(teacher_sheet::SHEET, cx)) && has_plain_chat(&app));
 	let cse_chat = all_sessions(&app)
 		.into_iter()
 		.find(|c| !c["hasPlan"].truthy() && ChatKind::of(c) == ChatKind::Chat)
@@ -345,7 +301,8 @@ fn home_live_wiring_creates_real_lessons_answers_gaps_and_handles_overdue() {
 		h.cx.update_window(h.window, |_, window, cx| window.press("escape", cx)).unwrap();
 		settle(&mut h.cx, h.window);
 	}
-	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go(Place::Space { id: prob_id.clone().into(), page: SpacePage::Progress }, cx)));
+	h.until("CSE 29's asked card to leave", |cx, window, _| !shows(cx, window, reg("gap-notice")));
+	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go(space_page(&prob_id), cx)));
 	h.until("the multi-overdue notice on the space's page", |cx, window, _| shows(cx, window, reg("overdue-notice-list")));
 
 	// 2. Multi-overdue notice: tick PS4 -> Mark done -> PS4 saved done, notice drops to single Lab 2 -> Not yet persists.
@@ -360,12 +317,10 @@ fn home_live_wiring_creates_real_lessons_answers_gaps_and_handles_overdue() {
 	h.until("Lab 2 saved as Not yet and overdue notice dismissed", |cx, window, _| {
 		overdue_asked(&app).contains(&lab2_check) && !shows(cx, window, reg("overdue-notice"))
 	});
-	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go(Place::Home, cx)));
 	settle(&mut h.cx, h.window);
 
-	// 3. Typing a topic on Home and pressing Send creates a real chat and opens Place::SavedLesson(id).
-	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go(Place::Home, cx)));
-	settle(&mut h.cx, h.window);
+	// 3. Typing a topic on the space's page and pressing Send creates a real chat of the space and
+	// opens it.
 	h.cx.update_window(h.window, |_, window, cx| {
 		let ask = h.frame.read(cx).ask_page().clone();
 		ask.update(cx, |ask, cx| ask.focus_writing(window, cx));
@@ -374,16 +329,20 @@ fn home_live_wiring_creates_real_lessons_answers_gaps_and_handles_overdue() {
 	.unwrap();
 	settle(&mut h.cx, h.window);
 	click_in_sight(&mut h.cx, h.window, ctl("study", "ask"));
-	h.until("typed Home message to open a real SavedLesson", |cx, _, frame| {
+	h.until("the typed message to open a real SavedLesson", |cx, _, frame| {
 		cx.update(|cx| matches!(frame.read(cx).place(), Place::SavedLesson(_)))
 	});
+	assert!(
+		all_sessions(&app).iter().any(|c| c["title"].as_str() == Some("Conditional probability") && c["spaceId"].as_str() == Some(prob_id.as_str())),
+		"the typed chat is not in the space it was typed in"
+	);
 
-	// 4. Returning via light_home_deadline opens Home and settles with 0 frames at rest.
-	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.light_home_deadline("dl_mid".into(), cx)));
+	// 4. Leaving the chat as Done for today goes back to its space and settles with 0 frames at rest.
+	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go_space_or_start(Some(prob_id.clone().into()), cx)));
 	h.cx.background_executor.advance_clock(Duration::from_secs(4));
 	h.cx.run_until_parked();
 	settle(&mut h.cx, h.window);
-	assert_eq!(h.cx.update(|cx| h.frame.read(cx).place()), Place::Home);
+	assert_eq!(h.cx.update(|cx| h.frame.read(cx).place()), space_page(&prob_id));
 	assert_eq!(frames_asked_at_rest(&mut h.cx, h.window), 0);
 
 	// 5. Verify Deadlines::default() cleanly hides both overdue and gap cards.

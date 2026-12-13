@@ -535,7 +535,8 @@ mod tests {
 			let rt = agent.runtime();
 			gs_services::app::agent_folder::set_folder_agent(&app, rt.agent()).unwrap();
 			gs_services::app::agents::use_runtime(&app, rt);
-			let chat = app.stores.chats.create_chat("Limits", Some("study"), None, None, &[]).unwrap();
+			let space = app.stores.spaces.create_space(&gs_json::json!({ "name": "Calculus" })).unwrap();
+			let chat = app.stores.chats.create_chat("Limits", Some("study"), space["id"].as_str(), None, &[]).unwrap();
 			let chat_id = chat["id"].str_or_empty().to_owned();
 			let input = gs_core::messages::input_events::TurnInput::Chat(gs_core::messages::input_events::ChatInput::Text { text: "Check limits".to_owned(), attachments: None, about: None });
 			let reply = gs_services::turns::handle_chat_input(&app, &chat_id, input, Some(SentFrom::Window)).await;
@@ -575,7 +576,7 @@ mod tests {
 			let space = app.stores.spaces.create_space(&gs_json::json!({ "name": "CSE 21" })).unwrap()["id"].str_or_empty().to_owned();
 			let plain = app.stores.chats.create_chat("Limits", Some("study"), Some(&space), None, &[]).unwrap()["id"].str_or_empty().to_owned();
 			let code = root.join("code").to_string_lossy().into_owned();
-			let in_folder = gs_services::turns::folder_chats::create_folder_chat(&app, "Linked lists", None, &code).unwrap()["id"].str_or_empty().to_owned();
+			let in_folder = gs_services::turns::folder_chats::create_folder_chat(&app, "Linked lists", Some(&space), &code).unwrap().unwrap()["id"].str_or_empty().to_owned();
 			let file = app.paths.chats.join(format!("{plain}.json"));
 			let before = std::fs::read(&file).unwrap();
 			let loaded = read_lesson_page(&app, &plain);
@@ -603,7 +604,8 @@ mod tests {
 			let rt = agent.runtime();
 			gs_services::app::agent_folder::set_folder_agent(&app, rt.agent()).unwrap();
 			gs_services::app::agents::use_runtime(&app, rt);
-			let chat = app.stores.chats.create_chat("Fractions", Some("study"), None, None, &[]).unwrap();
+			let space = app.stores.spaces.create_space(&gs_json::json!({ "name": "Algebra" })).unwrap();
+			let chat = app.stores.chats.create_chat("Fractions", Some("study"), space["id"].as_str(), None, &[]).unwrap();
 			let chat_id = chat["id"].str_or_empty().to_owned();
 			let input = gs_core::messages::input_events::TurnInput::Chat(gs_core::messages::input_events::ChatInput::Text { text: "Help with x/2 = 5".to_owned(), attachments: None, about: None });
 			let reply = gs_services::turns::handle_chat_input(&app, &chat_id, input, Some(SentFrom::Window)).await;

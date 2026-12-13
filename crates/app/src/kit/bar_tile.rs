@@ -5,12 +5,14 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, SharedString, px};
+use gpui_kit::{AnyElement, App, Div, SharedString, TestSupportExt as _, div, px};
 
-use super::ctl;
+use super::glass;
+use super::{clipping, ctl};
 use super::keys::{Key, KeyKind};
 use super::words::{Role, Words};
 use crate::look::ActiveLook as _;
+use crate::look::glass::Glass;
 
 /// Between two tiles.
 pub(crate) const GAP: f32 = 4.;
@@ -21,10 +23,24 @@ pub(crate) const INSIDE_GAP: f32 = 8.;
 /// An icon on a square tile.
 pub(crate) const ICON: f32 = 18.;
 
+/// A part of a tile on its way in or out, as a tab's tag or a word's key cap, by its `name`: it and
+/// the gap before it take `shown` of their `room`, and it fades with them. The box clips the part
+/// on purpose while it is on its way.
+pub(crate) fn sharing(part: impl IntoElement, name: &str, room: f32, shown: f32) -> AnyElement {
+	clipping(div(), &format!("bar-share:{name}")).flex_none().ml(px(-INSIDE_GAP * (1. - shown))).w(px(room * shown)).opacity(shown).child(part).test_support().into_any_element()
+}
+
 /// A bare tile, for a caller that fills it.
 pub(crate) fn tile(page: &str, thing: &str, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
 	Key::new(ctl(page, thing), KeyKind::BarTile).h(tokens.size.bar_tile_h()).px(px(PAD_X)).gap(px(INSIDE_GAP)).corner(tokens.radius.key)
+}
+
+/// A bare tile that takes no click or focus, for a tile riding out of the row.
+pub(crate) fn still(cx: &App) -> Div {
+	let tokens = &cx.look().tokens;
+	let glass = Glass { radius: tokens.radius.key, ..tokens.glass.tile };
+	div().relative().flex().items_center().flex_none().h(tokens.size.bar_tile_h()).px(px(PAD_X)).gap(px(INSIDE_GAP)).child(glass::backdrop(glass))
 }
 
 /// A tile with words: a page's action, Noise, Menu.

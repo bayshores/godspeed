@@ -40,9 +40,9 @@ pub(super) fn needs_you(frame: &Entity<Frame>, teacher: &SharedString, model: &T
 		};
 		let dismiss = {
 			let frame = frame.clone();
-			keys::close(NAME, &format!("dismiss-{at}"), cx).on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.forget_unsent_ask(&line, space.as_deref(), cx)))
+			keys::close(NAME, &format!("dismiss-{at}"), cx).on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.forget_unsent_ask(&line, &space, cx)))
 		};
-		let key = format!("unsent:{}:{}", ask.space_id.as_deref().unwrap_or_default(), ask.line);
+		let key = format!("unsent:{}:{}", ask.space_id, ask.line);
 		rows.push((key.into(), asking_tile(&format!("unsent-{at}"), (ask.line.clone(), NOT_SENT.into(), wrong), vec![again, dismiss], cx)));
 	}
 	for (id, title) in &model.waiting.failed {

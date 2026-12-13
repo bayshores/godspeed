@@ -61,11 +61,7 @@ fn lesson(id: &str, title: &str, now: i64, days: &[i64], step: Option<(u32, u32)
 	lesson
 }
 
-fn progress(spaces: [(&str, Read<SpaceProgress>); 3], no_space: Read<SpaceProgress>) -> (HashMap<SharedString, Read<SpaceProgress>>, Read<SpaceProgress>) {
-	(spaces.into_iter().map(|(id, read)| (id.into(), read)).collect(), no_space)
-}
-
-/// Home with data: three spaces (one with a name too long for its row and new files, one with no
+/// A learner with data: three spaces (one with a name too long for its row and new files, one with no
 /// files on a path, one whose progress failed), a late deadline, one due today, one done today,
 /// one stopped yesterday, one with no day, a missing one's outline, and unfinished lessons.
 pub(crate) fn with_data(now: i64) -> Snapshot {
@@ -98,15 +94,14 @@ pub(crate) fn with_data(now: i64) -> Snapshot {
 		"lessons": [lesson("chat_trees", "Recursion trees", now, &[0, 1, 3], Some((2, 5)))],
 	});
 	let spanish = json!({ "overall": { "counts": {} }, "files": [], "path": { "nextId": "t_pret", "topics": [{ "id": "t_pret", "name": "Preterite verbs" }] } });
-	let no_space = json!({ "lessons": [lesson("chat_loose", "Logarithms", now, &[0, 5], None)] });
-	let (progress, no_space) = progress(
-		[
-			("spc_prob", Read::Ready(SpaceProgress::from_payload(&probability))),
-			("spc_span", Read::Ready(SpaceProgress::from_payload(&spanish))),
-			("spc_lin", Read::Failed("the record could not be read".to_owned())),
-		],
-		Read::Ready(SpaceProgress::from_payload(&no_space)),
-	);
+	let progress = [
+		("spc_prob", Read::Ready(SpaceProgress::from_payload(&probability))),
+		("spc_span", Read::Ready(SpaceProgress::from_payload(&spanish))),
+		("spc_lin", Read::Failed("the record could not be read".to_owned())),
+	]
+	.into_iter()
+	.map(|(id, read)| (id.into(), read))
+	.collect();
 	let lessons = vec![
 		LessonSummary { id: "chat_trees".into(), title: "Recursion trees".into(), space_id: Some("spc_prob".into()), updated_at: iso(now - HOUR_MS).into(), folder: None },
 		LessonSummary { id: "chat_bayes".into(), title: "Bayes' rule with a medical test".into(), space_id: Some("spc_prob".into()), updated_at: iso(now - DAY_MS).into(), folder: None },
@@ -119,7 +114,6 @@ pub(crate) fn with_data(now: i64) -> Snapshot {
 		spaces: Read::Ready(spaces(now)),
 		deadlines: Read::Ready(Deadlines::from_lists(&open, &done, &[gap])),
 		progress,
-		no_space,
 		teacher: Read::Ready(TEACHER.into()),
 		sounds: SoundSettings::default(),
 		lessons: Read::Ready(lessons),
@@ -129,15 +123,27 @@ pub(crate) fn with_data(now: i64) -> Snapshot {
 
 /// A new learner: no space, no deadline, nothing studied.
 pub(crate) fn new_learner() -> Snapshot {
-	let empty = || Read::Ready(SpaceProgress::default());
 	Snapshot {
 		spaces: Read::Ready(Vec::new()),
 		deadlines: Read::Ready(Deadlines::default()),
 		progress: HashMap::new(),
-		no_space: empty(),
 		teacher: Read::Ready(TEACHER.into()),
 		sounds: SoundSettings::default(),
 		lessons: Read::Ready(Vec::new()),
+		models: AgentModels::default(),
+	}
+}
+
+/// The spaces and the deadlines could not be read.
+pub(crate) fn failed() -> Snapshot {
+	let why = || "the folder could not be read".to_owned();
+	Snapshot {
+		spaces: Read::Failed(why()),
+		deadlines: Read::Failed(why()),
+		progress: HashMap::new(),
+		teacher: Read::Ready(TEACHER.into()),
+		sounds: SoundSettings::default(),
+		lessons: Read::Failed(why()),
 		models: AgentModels::default(),
 	}
 }
@@ -150,24 +156,9 @@ pub(crate) fn no_deadlines(now: i64) -> Snapshot {
 	data
 }
 
-/// The spaces and the deadlines could not be read.
-pub(crate) fn failed() -> Snapshot {
-	let why = || "the folder could not be read".to_owned();
-	Snapshot {
-		spaces: Read::Failed(why()),
-		deadlines: Read::Failed(why()),
-		progress: HashMap::new(),
-		no_space: Read::Failed(why()),
-		teacher: Read::Ready(TEACHER.into()),
-		sounds: SoundSettings::default(),
-		lessons: Read::Failed(why()),
-		models: AgentModels::default(),
-	}
-}
-
 /// Every record above is one the services could send.
 #[test]
-fn the_records_read_as_home_needs_them() {
+fn the_records_read_as_the_pages_need_them() {
 	let data = with_data(gs_base::clock::now_ms());
 	let deadlines = data.deadlines.ready().map(|deadlines| deadlines.open.iter().map(|deadline| deadline.due_ms.is_some()).collect::<Vec<_>>());
 	assert_eq!(deadlines, Some(vec![true, true, true, true]));

@@ -11,7 +11,7 @@ use super::ask::AskPage;
 use crate::derive::ideas::{FileFact, IdeaFacts};
 use crate::derive::settings_agent::AgentHealthSummary;
 use crate::frame::Frame;
-use crate::pages::home::{SpaceRef, open_refs};
+use crate::records::spaces::{SpaceRef, open_refs};
 use crate::records::feed::Feed;
 use crate::records::lesson_start::LessonStartState;
 use crate::writing::WritingBox;
@@ -33,12 +33,28 @@ pub(crate) struct AskModel {
 	pub(crate) ideas: Rc<IdeaFacts>,
 	/// A chat is being started: Ideas waits, inactive in its place.
 	pub(crate) ideas_off: bool,
-	pub(crate) health: AgentHealthSummary,
-	pub(crate) setup_busy: bool,
-	pub(crate) setup_error: Option<SharedString>,
-	pub(crate) login_code_input: Entity<InputState>,
-	/// The space a new chat is about: the open Space page's, or None ("No space") on Home.
+	pub(crate) setup: SetupCard,
+	/// The space a new chat is about: the open space page's, while that space is open.
 	pub(crate) space: Option<SpaceRef>,
+}
+
+/// What the sign-in card above an Ask box shows: also all the "+" page, which has no Ask box,
+/// needs of the Ask page.
+pub(crate) struct SetupCard {
+	pub(crate) ask: Entity<AskPage>,
+	pub(crate) health: AgentHealthSummary,
+	pub(crate) busy: bool,
+	pub(crate) error: Option<SharedString>,
+	pub(crate) code_input: Entity<InputState>,
+}
+
+impl SetupCard {
+	pub(crate) fn of(ask: Entity<AskPage>, cx: &App) -> SetupCard {
+		let page = ask.read(cx);
+		let setup = page.setup.read(cx);
+		let (health, busy, error, code_input) = (page.health.clone(), setup.busy, setup.error.clone(), setup.code_input.clone());
+		SetupCard { ask, health, busy, error, code_input }
+	}
 }
 
 impl AskModel {
@@ -46,14 +62,14 @@ impl AskModel {
 	pub(crate) fn new(
 		feed: &Feed,
 		ask: Entity<AskPage>,
-		active_space: Option<&SharedString>,
+		active_space: &SharedString,
 		start: &LessonStartState,
 		cx: &App,
 	) -> AskModel {
 		let page = ask.read(cx);
 		let data = feed.data();
 		let open = open_refs(data);
-		let space = new_chat_space(active_space, &open).cloned();
+		let space = new_chat_space(Some(active_space), &open).cloned();
 		let file = page.inline_file.clone().map(|(id, name)| FileFact { id, name });
 		let ideas = Rc::new(IdeaFacts::of_space(data, space.as_ref().map(|space| &space.id), file));
 
@@ -71,9 +87,9 @@ impl AskModel {
 		let can_send = !loading_files && page.health.askable && !page.sending && !lesson_busy && (has_text || has_file_target);
 		let study_file_only = !has_text && has_file_target;
 
-		let setup = page.setup.read(cx);
 		AskModel {
 			frame: page.frame.clone(),
+			setup: SetupCard::of(ask.clone(), cx),
 			ask,
 			send_error: page.send_error.clone(),
 			lesson_error,
@@ -86,16 +102,12 @@ impl AskModel {
 			quick_check_open: page.quick_check.open && page.quick_check.current().is_some(),
 			ideas,
 			ideas_off: page.sending || lesson_busy,
-			health: page.health.clone(),
-			setup_busy: setup.busy,
-			setup_error: setup.error.clone(),
-			login_code_input: setup.code_input.clone(),
 			space,
 		}
 	}
 }
 
-/// The space a new chat is about: `active_space` when on a Space, or `None` ("No space") on Home.
+/// The space a new chat is about: `active_space` while it is open.
 pub(crate) fn new_chat_space<'a>(active_space: Option<&SharedString>, open: &'a [SpaceRef]) -> Option<&'a SpaceRef> {
 	active_space.and_then(|id| open.iter().find(|space| &space.id == id))
 }
@@ -109,11 +121,11 @@ mod tests {
 	}
 
 	#[test]
-	fn a_new_chat_defaults_to_no_space_on_home_and_to_active_space_in_a_space() {
+	fn a_new_chat_is_about_the_active_space_while_it_is_open() {
 		let open = [space("a"), space("b")];
 		let (a, gone) = (SharedString::from("a"), SharedString::from("gone"));
 		let id = |found: Option<&SpaceRef>| found.map(|space| space.id.to_string());
-		assert_eq!(id(new_chat_space(None, &open)), None, "Home defaults to No space");
+		assert_eq!(id(new_chat_space(None, &open)), None);
 		assert_eq!(id(new_chat_space(Some(&a), &open)), Some("a".to_owned()), "Space defaults to itself");
 		assert_eq!(id(new_chat_space(Some(&gone), &open)), None);
 	}

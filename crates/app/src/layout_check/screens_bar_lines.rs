@@ -11,16 +11,19 @@ use gs_base::clock;
 use super::rules::{self, Found};
 use super::screens_deadlines::prepare_deadline_detail;
 use super::screens_one_window::{PROB, SPAN, one_window_snapshot};
-use super::screens_tab_row::{found, next_frame, resize, resize_now, teacher_key_now, wait_on_the_learner};
+use super::screens_tab_row::{bounds_named, found, next_frame, resize, resize_now, teacher_key_now, tiles, wait_on_the_learner, with_spaces};
 use super::{frames_asked_at_rest, open, settle};
 use crate::derive::bar_lines::DEAD_BAND;
 use crate::headless;
 use crate::kit::words::{Role, bar_width_of};
 use crate::look::ActiveLook as _;
+use crate::os::menus::{ZoomIn, ZoomOut};
 use crate::pages::{Place, SpacePage};
 
 /// The widths the bar's two forms are checked at.
 const WIDTHS: [f32; 7] = [640., 719., 720., 860., 1100., 1440., 2200.];
+/// A window wide enough that one line shows every tab of these pages.
+const WIDEST: f32 = 2200.;
 
 fn space_page(id: &str) -> Place {
 	Place::Space { id: id.into(), page: SpacePage::Progress }
@@ -48,7 +51,13 @@ fn is_two_lines(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> bool {
 /// The width at which the bar, at rest on one line at 1000 points, goes to two lines as the window
 /// narrows: ten points at a time, then a point at a time. One line holds a point wider.
 pub(super) fn narrows_to_two_lines_at(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> f32 {
-	let mut held = 1000.;
+	narrows_to_two_lines_from(cx, window, 1000.)
+}
+
+/// The width at which the bar, starting on one line at `start`, goes to two lines as the window
+/// narrows: ten points at a time, then a point at a time. One line holds a point wider.
+fn narrows_to_two_lines_from(cx: &mut HeadlessAppContext, window: AnyWindowHandle, start: f32) -> f32 {
+	let mut held = start;
 	resize(cx, window, held);
 	assert!(!is_two_lines(cx, window), "the bar is two lines at {held}");
 	while held > 600. {
@@ -58,8 +67,8 @@ pub(super) fn narrows_to_two_lines_at(cx: &mut HeadlessAppContext, window: AnyWi
 		}
 		held -= 10.;
 	}
-	// Back on one line, with room past the dead band, then down a point at a time.
-	resize(cx, window, held + 2. * DEAD_BAND);
+	// Back on one line, wider than where it shows every tab, then down a point at a time.
+	resize(cx, window, WIDEST);
 	let mut width = held;
 	loop {
 		resize(cx, window, width);
@@ -69,6 +78,23 @@ pub(super) fn narrows_to_two_lines_at(cx: &mut HeadlessAppContext, window: AnyWi
 		assert!(width > held - 10., "the bar stays one line under {held}, where it was two lines");
 		width -= 1.;
 	}
+}
+
+/// The width at which the bar, on two lines from `at`, goes back to one as the window widens, to a
+/// point between `at` and the widest window. Each try starts again on two lines at `at`.
+fn widens_to_one_line_at(cx: &mut HeadlessAppContext, window: AnyWindowHandle, at: f32) -> f32 {
+	let (mut two, mut one) = (at, WIDEST);
+	while one - two > 1. {
+		let width = ((two + one) / 2.).floor();
+		resize(cx, window, at);
+		resize(cx, window, width);
+		if is_two_lines(cx, window) {
+			two = width;
+		} else {
+			one = width;
+		}
+	}
+	one
 }
 
 /// A page the sweep opens: its name in the pictures, its place, and its open tab's space and that
@@ -233,19 +259,99 @@ fn the_bar_moves_between_its_forms_without_a_jump_or_a_crossing() {
 			wait_on_the_learner(&frame, needs_you)(&mut cx);
 			settle(&mut cx, window);
 			let at = narrows_to_two_lines_at(&mut cx, window);
-			// One line again past the dead band, then a point wider than the switch.
-			resize(&mut cx, window, at + 1. + DEAD_BAND);
+			// One line again, wider than where it shows every tab, then a point wider than the switch.
+			resize(&mut cx, window, WIDEST);
 			resize(&mut cx, window, at + 1.);
 			assert!(!is_two_lines(&mut cx, window), "{name}: two lines at {}, where one line held on the way down", at + 1.);
 			let to_two = film_the_switch(&mut cx, window, at);
 			assert!(to_two.is_empty(), "{name} to two lines at {at}, teacher waiting {needs_you}:\n{}", to_two.join("\n"));
 			assert!(is_two_lines(&mut cx, window), "{name}: one line at {at}, where it was two lines on the way down");
-			// Inside the dead band the bar keeps its two lines; past it, it goes back to one.
-			resize(&mut cx, window, at + DEAD_BAND);
-			assert!(is_two_lines(&mut cx, window), "{name}: back to one line at {}, inside the dead band", at + DEAD_BAND);
-			let to_one = film_the_switch(&mut cx, window, at + 1. + DEAD_BAND);
-			assert!(to_one.is_empty(), "{name} to one line at {}, teacher waiting {needs_you}:\n{}", at + 1. + DEAD_BAND, to_one.join("\n"));
-			assert!(!is_two_lines(&mut cx, window), "{name}: two lines at {}, past the dead band", at + 1. + DEAD_BAND);
+			// Widening, the bar keeps its two lines past the dead band, until one line shows every tab
+			// two lines show; there it goes back to one.
+			let back = widens_to_one_line_at(&mut cx, window, at);
+			assert!(back > at + DEAD_BAND, "{name}: back to one line at {back}, inside the dead band");
+			resize(&mut cx, window, at);
+			resize(&mut cx, window, back - 1.);
+			assert!(is_two_lines(&mut cx, window), "{name}: one line at {}, a point under where it went back", back - 1.);
+			let to_one = film_the_switch(&mut cx, window, back);
+			assert!(to_one.is_empty(), "{name} to one line at {back}, teacher waiting {needs_you}:\n{}", to_one.join("\n"));
+			assert!(!is_two_lines(&mut cx, window), "{name}: two lines at {back}, where it went back to one");
+		}
+	}
+}
+
+/// The tab row's left edge.
+fn row_left(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> f32 {
+	found(cx, window).into_iter().find(|el| rules::region_base(&el.name) == "reg:tab-row").map_or(0., |el| f32::from(el.bounds.left()))
+}
+
+/// Each tab and its left edge from the row's left edge.
+fn in_row(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Vec<(String, f32)> {
+	let left = row_left(cx, window);
+	tiles(cx, window).into_iter().map(|(name, span)| (name, f32::from(span.left()) - left)).collect()
+}
+
+/// Films the bar frame by frame while the window crosses a line to `width`. Names every frame where
+/// a tab of `kept` is more than a point from its place in the row, a tab overlaps a key of the bar
+/// outside the row, or the gliding lit glass is off every tab; and gives the largest distance seen.
+fn film_tabs(cx: &mut HeadlessAppContext, window: AnyWindowHandle, width: f32, kept: &[(String, f32)]) -> (Vec<String>, f32) {
+	resize_now(cx, window, width);
+	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+	let (mut breaches, mut most) = (Vec::new(), 0_f32);
+	for at in 0..=72 {
+		if at > 0 {
+			next_frame(cx, window);
+		}
+		let left = row_left(cx, window);
+		let tabs = tiles(cx, window);
+		for (name, place) in kept {
+			let Some((_, span)) = tabs.iter().find(|(tab, _)| tab == name) else {
+				breaches.push(format!("frame {at}: {name} is not drawn"));
+				continue;
+			};
+			let off = (f32::from(span.left()) - left - place).abs();
+			most = most.max(off);
+			if off > 1. {
+				breaches.push(format!("frame {at}: {name} is {off:.1} points from its place in the row"));
+			}
+		}
+		for (other, other_box) in parts(cx, window).iter().filter(|(name, _)| name != "reg:tab-row") {
+			for (name, span) in &tabs {
+				let overlap = span.intersect(other_box);
+				if overlap.size.width > px(0.5) && overlap.size.height > px(0.5) {
+					breaches.push(format!("frame {at}: {name} overlaps {other}"));
+				}
+			}
+		}
+		if let Some(glide) = bounds_named(cx, window, "top-bar:lit-glide")
+			&& !tabs.iter().any(|(_, span)| (f32::from(span.left()) - f32::from(glide.left())).abs() <= 1.)
+		{
+			breaches.push(format!("frame {at}: the gliding lit glass at x {} is off every tab", f32::from(glide.left())));
+		}
+	}
+	settle(cx, window);
+	(breaches, most)
+}
+
+/// Between the bar's forms the tabs ride with the row: the row's line slides, and each tab keeps
+/// its place in the row, overlaps no key of the bar and keeps the lit glass on it. With one space
+/// the row holds the same tabs in both forms, so a tab's place in the row never changes.
+#[test]
+fn the_tabs_ride_with_the_row_between_the_bars_forms() {
+	let now = clock::now_ms();
+	for (name, place) in [("space", space_page(PROB)), ("chat", Place::SavedLesson("chat_bayes".into()))] {
+		let (mut cx, window, _) = open(1000., move |_| with_spaces(1, now), place);
+		settle(&mut cx, window);
+		let at = narrows_to_two_lines_at(&mut cx, window);
+		let two = in_row(&mut cx, window);
+		resize(&mut cx, window, at + 1. + DEAD_BAND);
+		let one = in_row(&mut cx, window);
+		// A tab whose place in the row both forms share; a tab the row lays out anew travels.
+		let kept: Vec<(String, f32)> = one.iter().filter(|(tab, place)| two.iter().any(|(other, at)| other == tab && (at - place).abs() < 0.5)).cloned().collect();
+		assert!(kept.iter().any(|(_, place)| place.abs() < 0.5), "{name}: no tab keeps its place in the row in both forms: one line {one:?}, two lines {two:?}");
+		for (form, width) in [("to two lines", at), ("to one line", at + 1. + DEAD_BAND)] {
+			let (breaches, most) = film_tabs(&mut cx, window, width, &kept);
+			assert!(breaches.is_empty(), "{name} {form}: a tab was up to {most:.1} points from its place in the row; {} breaches, first: {:?}", breaches.len(), &breaches[..breaches.len().min(10)]);
 		}
 	}
 }
@@ -261,3 +367,82 @@ fn under_reduce_motion_the_bar_is_in_its_new_form_on_the_first_frame() {
 	let (height, _, two) = heights(&mut cx, window);
 	assert!((height - two).abs() < 0.5, "under Reduce Motion the bar is {height} tall on the first frame, not two lines");
 }
+
+/// A bar that went to two lines keeps them as the window widens while one line would fold tabs;
+/// opening another space's page there takes the form one line would, and so does a new window.
+#[test]
+fn a_two_line_bar_waits_for_the_tabs_until_another_page_opens() {
+	let now = clock::now_ms();
+	let (mut cx, window, frame) = open(1100., move |_| with_spaces(5, now), space_page(PROB));
+	settle(&mut cx, window);
+	assert!(!is_two_lines(&mut cx, window), "a new window at 1100 takes one line, as one line would");
+	resize(&mut cx, window, 640.);
+	assert!(is_two_lines(&mut cx, window), "two lines at 640");
+	resize(&mut cx, window, 1100.);
+	assert!(is_two_lines(&mut cx, window), "widened back to 1100, the bar keeps two lines while one line would fold tabs");
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(space_page(SPAN), cx)));
+	settle(&mut cx, window);
+	assert!(!is_two_lines(&mut cx, window), "another space's page at 1100 takes one line, as one line would");
+}
+
+/// Changing Text size measures the bar's groups at the new size before choosing its form: zooming
+/// out from two lines (1.1 to 1.0) where 1.0 holds one line moves to one line in a single change of
+/// height, and zooming in (1.0 to 1.1) while two lines wait for the tabs never moves toward one.
+#[test]
+fn changing_text_size_chooses_from_the_new_sizes_widths() {
+	let now = clock::now_ms();
+	let (mut cx, window, _) = open(1100., move |_| with_spaces(5, now), space_page(PROB));
+	settle(&mut cx, window);
+	let at_10 = narrows_to_two_lines_from(&mut cx, window, 1440.);
+	cx.update_window(window, |_, window, cx| window.dispatch_action(Box::new(ZoomIn), cx)).unwrap();
+	settle(&mut cx, window);
+	resize(&mut cx, window, WIDEST);
+	let at_11 = narrows_to_two_lines_from(&mut cx, window, 1440.);
+	assert!(at_11 > at_10, "text size 1.1 needs more room than 1.0 ({at_11} vs {at_10})");
+	assert!(is_two_lines(&mut cx, window), "two lines at {at_11} and text size 1.1");
+
+	// Zoom out from 1.1 to 1.0: one line holds at `at_11`, and the bar changes height once.
+	cx.update_window(window, |_, window, cx| {
+		window.dispatch_action(Box::new(ZoomOut), cx);
+		window.render_frame(cx);
+	})
+	.unwrap();
+	let mut frames = vec![heights(&mut cx, window)];
+	for _ in 1..=72 {
+		next_frame(&mut cx, window);
+		frames.push(heights(&mut cx, window));
+	}
+	settle(&mut cx, window);
+	assert!(!is_two_lines(&mut cx, window), "zooming out to 1.0 at {at_11} stayed on two lines");
+	let shares: Vec<f32> = frames.iter().map(|(shown, one, two)| ((shown - one) / (two - one)).clamp(0., 1.)).collect();
+	assert!(shares[0] > 0.99 && shares.last().copied().unwrap_or(1.) < 0.01, "expected a move from two lines to one: first {:.2}, last {:?}", shares[0], shares.last());
+	let crosses = shares.windows(2).filter(|pair| (pair[0] > 0.5) != (pair[1] > 0.5)).count();
+	assert_eq!(crosses, 1, "zooming out changed the bar's form {crosses} times: {shares:?}");
+	assert!(shares.windows(2).all(|pair| pair[1] <= pair[0] + 0.01), "zooming out turned the bar's height back: {shares:?}");
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "zooming out asks frames at rest");
+
+	// Zoom in from 1.0 to 1.1 while two lines wait for the tabs: the bar never moves toward one.
+	resize(&mut cx, window, 640.);
+	assert!(is_two_lines(&mut cx, window), "two lines at 640");
+	resize(&mut cx, window, at_11);
+	assert!(is_two_lines(&mut cx, window), "widened to {at_11} at 1.0, two lines wait for the tabs");
+	cx.update_window(window, |_, window, cx| {
+		window.dispatch_action(Box::new(ZoomIn), cx);
+		window.render_frame(cx);
+	})
+	.unwrap();
+	let mut zoom_in = vec![heights(&mut cx, window)];
+	for _ in 1..=72 {
+		next_frame(&mut cx, window);
+		zoom_in.push(heights(&mut cx, window));
+	}
+	settle(&mut cx, window);
+	assert!(
+		zoom_in.iter().all(|(shown, _, two)| (shown - two).abs() < 0.5),
+		"zooming in moved the bar toward one line: {:?}",
+		zoom_in.iter().enumerate().filter(|(_, (shown, _, two))| (shown - two).abs() >= 0.5).collect::<Vec<_>>()
+	);
+	assert!(is_two_lines(&mut cx, window), "zooming in stayed on two lines");
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "zooming in asks frames at rest");
+}
+

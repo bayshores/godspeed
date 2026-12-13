@@ -1,4 +1,4 @@
-//! Reusable right workspace column (`368 px` wide, shared by Space and Home):
+//! A space's right workspace column (`368 px` wide):
 //! stationary `40 px` `Plan / File / Deadlines` mode switcher (omitted when only `Deadlines` is
 //! active) with `motion::fill::sliding`, status-colored badges, smooth non-blanking tab body
 //! entrance settle (`0.45 -> 1.0`, `4 -> 0 pt`), and fading `motion::inert` `Plan` tab on `End plan`.
@@ -30,8 +30,7 @@ const PAGE: &str = "ow-right";
 /// Callback invoked when the learner picks a tab in the right-column mode switcher.
 pub(crate) type OnSelectRightTab = Rc<dyn Fn(RightTab, &mut Window, &mut App)>;
 
-/// Inputs for the reusable right workspace column (used on Space and Home, both overview and
-/// active chat).
+/// Inputs for a space's right workspace column, on its page and beside its chats.
 pub(crate) struct RightWorkspaceModel<'a> {
 	pub(crate) workspace_key: SharedString,
 	pub(crate) space_color: Option<usize>,

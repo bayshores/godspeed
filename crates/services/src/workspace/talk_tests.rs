@@ -30,6 +30,11 @@ fn opens(fx: &Lesson) -> Vec<Json> {
 	fx.sent("open")
 }
 
+/// A new space for the chats a test makes: every new chat is in one.
+fn space(fx: &Lesson) -> String {
+	fx.app.stores.spaces.create_space(&json!({ "name": "Sets" })).unwrap()["id"].str_or_empty().to_owned()
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_chat_answers_with_workspace_tools_and_omits_vault_tools_without_a_vault() {
 	let fx = chat("chat-workspace-tools", vec![vec![tool("create_space", json!({ "name": "Botany", "icon": "dna" })), text("I made Botany.")], vec![text("Glad to help.")]]);
@@ -52,11 +57,12 @@ async fn a_chat_answers_with_workspace_tools_and_omits_vault_tools_without_a_vau
 #[tokio::test(flavor = "multi_thread")]
 async fn a_chat_is_named_by_its_first_line() {
 	let fx = chat("chat-name", Vec::new());
-	let made = create_chat(&fx.app, &format!("\n  What is due {}?\nand more", "this week ".repeat(8)), None).unwrap();
+	let space = space(&fx);
+	let made = create_chat(&fx.app, &format!("\n  What is due {}?\nand more", "this week ".repeat(8)), Some(&space)).unwrap().unwrap();
 	let title = made["title"].str_or_empty();
 	assert_eq!(title.chars().count(), 60);
 	assert!(title.starts_with("What is due this week this week"));
-	assert_eq!(create_chat(&fx.app, "", None).unwrap()["title"], json!("A chat"), "a picture alone");
+	assert_eq!(create_chat(&fx.app, "", Some(&space)).unwrap().unwrap()["title"], json!("A chat"), "a picture alone");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -120,7 +126,7 @@ async fn a_chat_lists_the_model_its_next_reply_runs_on() {
 	assert_eq!(listed(&fx.chat_id), Json::Null, "the agent's own default");
 	set_agent_models(&fx.app, &json!({ "claude": "claude-sonnet-5-5" })).unwrap();
 	assert_eq!(listed(&fx.chat_id), json!("claude-sonnet-5-5"), "the setup card's model");
-	let picked = create_chat(&fx.app, "Hi", None).unwrap()["id"].str_or_empty().to_owned();
+	let picked = create_chat(&fx.app, "Hi", Some(&space(&fx))).unwrap().unwrap()["id"].str_or_empty().to_owned();
 	set_chat_model(&fx.app, &picked, Some("claude-opus-5-5")).unwrap();
 	assert_eq!(listed(&picked), json!("claude-opus-5-5"), "the chat's own model pick");
 	assert!(set_chat_model(&fx.app, &picked, Some("two\nlines")).is_err());
@@ -154,7 +160,7 @@ async fn a_chat_sends_an_effort_only_its_model_offers_and_its_own_pick_holds_for
 	assert_eq!(opens(&fx).len(), 1, "every change went to the open session");
 	assert!(set_chat_effort(&fx.app, &fx.chat_id, Some("two words")).is_err());
 
-	let inherited = create_chat(&fx.app, "Hi", None).unwrap();
+	let inherited = create_chat(&fx.app, "Hi", Some(&space(&fx))).unwrap().unwrap();
 	assert_eq!(chat_effort_view(&fx.app, &inherited).as_deref(), Some("max"), "a new chat inherits the sticky effort");
 	let own_id = inherited["id"].str_or_empty().to_owned();
 	set_chat_effort(&fx.app, &own_id, Some("low")).unwrap();
@@ -188,7 +194,7 @@ async fn a_chat_runs_beside_a_lesson_turn() {
 	let fx = lesson("chat-beside-lesson", None, vec![vec![FakeStep::Silence]]);
 	fx.agent.push_for("propose_plan", vec![text("Here is your week.")]);
 	fx.say("Teach me sets").await;
-	let chat_id = create_chat(&fx.app, "Week", None).unwrap()["id"].str_or_empty().to_owned();
+	let chat_id = create_chat(&fx.app, "Week", Some(&space(&fx))).unwrap().unwrap()["id"].str_or_empty().to_owned();
 	let sent = handle_chat_input(&fx.app, &chat_id, TurnInput::Chat(ChatInput::Text { text: "What is due?".to_owned(), attachments: None, about: None }), Some(SentFrom::Window)).await;
 	assert_eq!(sent, TurnStartOutcome::Accepted);
 	for _ in 0..500 {
@@ -308,6 +314,8 @@ async fn a_chat_from_the_terminal_goes_on_with_its_session() {
 	let fields = json!({ "agentSession": { "agent": "claude", "id": A, "promptHash": null, "seen": null }, "terminalChat": A });
 	let old = fx.app.stores.chats.import_talk_chat("Limits proof", "2026-11-01T10:00:00.000Z", &fields).unwrap();
 	let old_id = old["id"].str_or_empty().to_owned();
+	// Moved into a space, as a chat from before every chat had one must be to go on.
+	fx.app.stores.chats.set_chat_space(&old_id, fx.record()["spaceId"].as_str()).unwrap();
 	let folder: String = agent_folder(&fx.app).chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
 	let session_file = fx.app.paths.home.join(".claude/projects").join(folder).join(format!("{A}.jsonl"));
 	let said = [
@@ -335,15 +343,15 @@ async fn a_chat_is_about_the_open_space_the_learner_picked() {
 	let fx = chat("chat-space", Vec::new());
 	let space = fx.app.stores.spaces.create_space(&json!({ "name": "Botany" })).unwrap();
 	let id = space["id"].str_or_empty().to_owned();
-	let made = create_chat(&fx.app, "Hi", Some(&id)).unwrap();
+	let made = create_chat(&fx.app, "Hi", Some(&id)).unwrap().unwrap();
 	assert_eq!(made["spaceId"], json!(id));
 	assert!(made["tree"].is_null());
 	assert_eq!(made["messages"].items().len(), 1);
 	assert_eq!(made["messages"][0]["customType"], json!("space-context"));
 	assert!(all_sessions(&fx.app).iter().any(|chat| chat["id"] == made["id"] && chat["spaceId"] == json!(id)), "the list says its space");
-	assert!(create_chat(&fx.app, "Hi", Some("sp_missing")).is_err(), "no such space");
+	assert!(matches!(create_chat(&fx.app, "Hi", Some("sp_missing")), Ok(Err(_))), "no such space");
 	fx.app.stores.spaces.update_space(&id, &json!({ "closed": true })).unwrap();
-	assert!(create_chat(&fx.app, "Hi", Some(&id)).is_err(), "a closed space takes no new chat");
+	assert!(matches!(create_chat(&fx.app, "Hi", Some(&id)), Ok(Err(_))), "a closed space takes no new chat");
 }
 
 #[tokio::test(flavor = "multi_thread")]

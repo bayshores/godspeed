@@ -1,6 +1,7 @@
-//! Wide (`>= 960 pt`) 3-column chat workspace composer for `Place::SavedLesson(_)`, combining
-//! `quiet::lesson_middle_sheet` with Space or Home left/right workspace columns, a right-column
-//! mode switcher (`Plan / File / Deadlines`), enlarged overlays, and plan-start auto-reveal.
+//! Wide (`>= 960 pt`) 3-column chat workspace composer for a chat in a space, combining
+//! `quiet::lesson_middle_sheet` with the space's left/right workspace columns, a right-column mode
+//! switcher (`Plan / File / Deadlines`), enlarged overlays, and plan-start auto-reveal. A chat in
+//! no space is drawn alone, at every width.
 
 use std::rc::Rc;
 
@@ -20,11 +21,9 @@ use crate::look::compose::Room;
 use crate::look::quiet;
 use crate::motion::travel::PageRenderer;
 use crate::pages::Place;
-use crate::pages::home::HomeModel;
 use crate::pages::lesson::{Enlarged, LessonModel, LessonPage, LessonPlanSnapshot};
 use crate::pages::progress::ProgressModel;
-use crate::records::Read;
-use crate::view_state::{HOME_WORKSPACE_KEY, RightTab, workspace_key};
+use crate::view_state::RightTab;
 
 impl Frame {
 	/// Auto-reveals the right column on `RightTab::Plan` when an open chat transitions from having
@@ -40,18 +39,18 @@ impl Frame {
 			let page = self.lesson.read(cx);
 			(page.chat_id.clone(), page.has_active_plan())
 		};
-		let space_id = self.lesson_space_id(&place_chat_id, cx);
-		if let Some(sp_id) = &space_id {
-			self.progress.update(cx, |progress, _| progress.open(sp_id));
-		}
-		let ws_key = SharedString::from(workspace_key(space_id.as_deref()).to_owned());
+		// A chat in no space has no right column to show its plan in.
+		let Some(ws_key) = self.lesson_space_id(&place_chat_id, cx) else {
+			self.lesson_plan_active = (None, None, false);
+			return;
+		};
+		self.progress.update(cx, |progress, _| progress.open(&ws_key));
 		let (prev_chat, prev_ws, prev_active) = &self.lesson_plan_active;
 		let same_chat = prev_chat.as_ref() == chat_id.as_ref();
 		let same_ws = prev_ws.as_ref() == Some(&ws_key);
 		if has_active_plan && (!same_chat || !same_ws || !*prev_active) {
 			self.view_state.set_right_open(&ws_key, true);
 			self.view_state.set_right_tab(&ws_key, RightTab::Plan);
-			self.changes.home += 1;
 			self.changes.progress += 1;
 			self.changes.lesson += 1;
 			cx.notify();
@@ -62,7 +61,6 @@ impl Frame {
 				RightTab::Deadlines
 			};
 			self.view_state.set_right_tab(&ws_key, fallback);
-			self.changes.home += 1;
 			self.changes.progress += 1;
 			self.changes.lesson += 1;
 			cx.notify();
@@ -70,9 +68,9 @@ impl Frame {
 		self.lesson_plan_active = (chat_id, Some(ws_key), has_active_plan);
 	}
 
-	/// Builds the renderer closure for `Place::SavedLesson(id)`: wide (`>= TWO_COL_AT`) uses
-	/// `three_column_shell` with the owning Space or Home side columns; narrow (`< TWO_COL_AT`)
-	/// falls back to the standalone fixed-height flex chat sheet with the compact top plan bar.
+	/// Builds the renderer closure for `Place::SavedLesson(id)`: a chat in a space at `>= TWO_COL_AT`
+	/// uses `three_column_shell` with the space's side columns; a narrower window, or a chat in no
+	/// space, has the standalone fixed-height flex chat sheet with the compact top plan bar.
 	pub(super) fn lesson_page(&mut self, id: &SharedString, frame: &Entity<Frame>, cx: &App) -> PageRenderer {
 		let space = self.lesson_space_id(id, cx);
 		let lesson_model = {
@@ -92,24 +90,16 @@ impl Frame {
 			})
 		};
 
-		if let Some(sp_id) = space {
-			let progress_model = self.build_progress_model(&sp_id, frame, cx);
-			let ns = ElementId::Name(format!("space:{sp_id}").into());
-			return Rc::new(move |room, window, cx| {
-				if room.size.width < px(TWO_COL_AT) {
-					return quiet::lesson(&lesson_model, room, window, cx);
-				}
-				window.with_element_namespace(ns.clone(), |window| render_space_chat(&lesson_model, &progress_model, room, window, cx))
-			});
-		}
-
-		let home_model = self.build_home_model(frame, cx);
-		let home_right_tab = self.view_state.state().right_tab(HOME_WORKSPACE_KEY);
+		let Some(sp_id) = space else {
+			return Rc::new(move |room, window, cx| quiet::lesson(&lesson_model, room, window, cx));
+		};
+		let progress_model = self.build_progress_model(&sp_id, frame, cx);
+		let ns = ElementId::Name(format!("space:{sp_id}").into());
 		Rc::new(move |room, window, cx| {
 			if room.size.width < px(TWO_COL_AT) {
 				return quiet::lesson(&lesson_model, room, window, cx);
 			}
-			render_home_chat(&lesson_model, &home_model, home_right_tab, room, window, cx)
+			window.with_element_namespace(ns.clone(), |window| render_space_chat(&lesson_model, &progress_model, room, window, cx))
 		})
 	}
 }
@@ -208,73 +198,6 @@ fn render_space_chat(
 	let lesson_over = lesson_model.page.update(cx, |page, cx| page.enlarged_over(room.size.height, window, cx));
 	let progress_over = quiet::progress_overlays(progress_model, room.size.height, window, cx);
 	wrap_lesson_workspace(room, shell, lesson_over, progress_over)
-}
-
-fn render_home_chat(
-	lesson_model: &LessonModel,
-	home_model: &HomeModel,
-	active_tab: RightTab,
-	room: Room,
-	window: &mut Window,
-	cx: &mut App,
-) -> AnyElement {
-	let three_col = fits_three_columns(room.size.width);
-	let chat_id = lesson_model.chat_id(cx);
-	let kept_items = lesson_model.kept_items(cx);
-	let plan_data = lesson_model.plan_for_right(cx).map(|snap| build_right_plan(snap, &lesson_model.page, cx));
-
-	let ready = matches!(home_model.ready, Read::Ready(()));
-	let left = (three_col && ready && home_model.has_left).then(|| quiet::home_left_column(home_model, chat_id.as_ref(), window, cx));
-
-	let show_right = plan_data.is_some() || !kept_items.is_empty() || (ready && home_model.has_right);
-
-	let right = show_right.then(|| {
-		let deadlines_body = if ready {
-			quiet::home_right_deadlines_body(home_model, window, cx)
-		} else {
-			div().into_any_element()
-		};
-		let urgent_deadline_badge = ready.then(|| home_model.urgent_deadline_badge.clone()).flatten();
-		let tab_frame = home_model.frame.clone();
-		let on_select_tab = Rc::new(move |tab: RightTab, _: &mut Window, cx: &mut App| {
-			tab_frame.update(cx, |f, cx| f.select_right_tab(SharedString::from(HOME_WORKSPACE_KEY), tab, cx));
-		});
-		right_workspace_column(
-			RightWorkspaceModel {
-				workspace_key: SharedString::from(HOME_WORKSPACE_KEY),
-				space_color: None,
-				active_tab,
-				plan: plan_data,
-				kept: &kept_items,
-				open_file: None,
-				deadlines_body,
-				urgent_deadline_badge,
-				on_select_tab,
-				scroll: &home_model.right_scroll,
-				scrollable: true,
-			},
-			window,
-			cx,
-		)
-	});
-
-	let middle = middle_chat_for_shell(lesson_model, room, home_model.left_open && left.is_some(), home_model.right_open && right.is_some(), window, cx);
-	let shell = three_column_shell(
-		ThreeColSpec {
-			id: "lesson",
-			room,
-			max_w: None,
-			left_open: home_model.left_open,
-			right_open: home_model.right_open,
-			left,
-			middle,
-			right,
-		},
-		window,
-		cx,
-	);
-	let lesson_over = lesson_model.page.update(cx, |page, cx| page.enlarged_over(room.size.height, window, cx));
-	wrap_lesson_workspace(room, shell, lesson_over, Vec::new())
 }
 
 fn middle_chat_for_shell(
@@ -393,7 +316,7 @@ mod tests {
 	use std::time::Duration;
 
 	use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-	use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, Focusable as _, HeadlessAppContext, SharedString, px, size};
+	use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, HeadlessAppContext, SharedString, px, size};
 	use gs_base::clock;
 	use gs_base::time::{DAY_MS, HOUR_MS, iso};
 	use gs_core::contracts::chat::ChatKind;
@@ -403,9 +326,9 @@ mod tests {
 	use crate::derive::search::LessonSummary;
 	use crate::frame::Frame;
 	use crate::headless;
-	use crate::kit::{ctl, reg};
+	use crate::kit::reg;
 	use crate::pages::lesson::CitationOpened;
-	use crate::pages::{Place, SpacePage};
+	use crate::pages::Place;
 	use crate::records::Read;
 	use crate::records::agent_models::AgentModels;
 	use crate::records::deadlines::Deadlines;
@@ -416,7 +339,7 @@ mod tests {
 	use crate::records::progress::{SpaceProgress, SpaceProgressExtras};
 	use crate::records::spaces::Space;
 	use crate::sound::SoundSettings;
-	use crate::view_state::{HOME_WORKSPACE_KEY, OpenRightFile, RightTab};
+	use crate::view_state::{OpenRightFile, RightTab};
 
 	fn sample_snapshot() -> Snapshot {
 		let now = clock::now_ms();
@@ -441,13 +364,12 @@ mod tests {
 		progress.insert(SharedString::from("spc_os"), Read::Ready(SpaceProgress::default()));
 		let lessons = vec![
 			LessonSummary { id: "chat_sp".into(), title: "Bayes rule check".into(), space_id: Some("spc_prob".into()), updated_at: iso(now - HOUR_MS).into(), folder: None },
-			LessonSummary { id: "chat_home".into(), title: "General study plan".into(), space_id: None, updated_at: iso(now - 2 * HOUR_MS).into(), folder: None },
+			LessonSummary { id: "chat_loose".into(), title: "General study plan".into(), space_id: None, updated_at: iso(now - 2 * HOUR_MS).into(), folder: None },
 		];
 		Snapshot {
 			spaces: Read::Ready(spaces),
 			deadlines: Read::Ready(Deadlines::from_lists(&open_dl, &[], &[])),
 			progress,
-			no_space: Read::Ready(SpaceProgress::default()),
 			teacher: Read::Ready("Quigley".into()),
 			sounds: SoundSettings::default(),
 			lessons: Read::Ready(lessons),
@@ -534,23 +456,7 @@ mod tests {
 	}
 
 	#[test]
-	fn home_defaults_to_no_space_and_focuses_find_chats() {
-		let (mut cx, window, frame) = open_frame(1440., 900., Place::Space { id: "spc_os".into(), page: SpacePage::Progress });
-
-		// Navigate Home after visiting a Space: the composer space must reset to No space.
-		cx.update(|cx| frame.update(cx, |f, cx| f.go(Place::Home, cx)));
-		settle(&mut cx, window);
-		assert_eq!(cx.update(|cx| frame.read(cx).new_chat_space_id(cx)), None, "Home defaults to No space");
-
-		// Cmd+F on Home opens left column and focuses Home's inline Find chats input.
-		cx.update_window(window, |_, window, cx| frame.update(cx, |f, cx| f.open_home_find(window, cx))).unwrap();
-		settle(&mut cx, window);
-		let filter_focused = cx.update_window(window, |_, window, cx| frame.read(cx).home.read(cx).chat_filter.read(cx).focus_handle(cx).is_focused(window)).unwrap();
-		assert!(filter_focused, "open_home_find focuses Home's inline Find chats field");
-	}
-
-	#[test]
-	fn chat_workspace_wires_plan_auto_reveal_citation_open_end_plan_and_home_and_narrow_layouts() {
+	fn chat_workspace_wires_plan_auto_reveal_citation_open_end_plan_and_no_space_and_narrow_layouts() {
 		let (mut cx, window, frame) = open_frame(1440., 900., Place::SavedLesson("chat_sp".into()));
 		cx.update(|cx| {
 			let lesson = frame.read(cx).lesson().clone();
@@ -633,20 +539,22 @@ mod tests {
 		settle(&mut cx, window);
 		assert_eq!(cx.update(|cx| frame.read(cx).view_state().right_tab("spc_prob")), RightTab::Deadlines);
 
-		// Unspaced Home chat with active plan at 1440 uses Home left rail + right Plan switcher.
-		let (mut cx_h, win_h, frame_h) = open_frame(1440., 900., Place::SavedLesson("chat_home".into()));
+		// A chat in no space with a plan at 1440 is drawn alone: no side columns, its plan in the bar
+		// over the chat.
+		let (mut cx_h, win_h, frame_h) = open_frame(1440., 900., Place::SavedLesson("chat_loose".into()));
 		cx_h.update(|cx| {
 			let lesson = frame_h.read(cx).lesson().clone();
 			lesson.update(cx, |p, cx| {
-				p.apply_record(chat_record("chat_home", "General study plan", None, true), false, cx);
+				p.apply_record(chat_record("chat_loose", "General study plan", None, true), false, cx);
 				cx.notify();
 			});
 		});
 		settle(&mut cx_h, win_h);
-		assert_eq!(cx_h.update(|cx| frame_h.read(cx).view_state().right_tab(HOME_WORKSPACE_KEY)), RightTab::Plan);
-		assert!(cx_h.update_window(win_h, |_, window, _| window.try_find(reg("ow-right:plan")).is_some()).unwrap());
-		assert!(cx_h.update_window(win_h, |_, window, _| window.try_find(ctl("home", "new-chat")).is_some()).unwrap());
-		headless::picture(&mut cx_h, win_h, "p3-w2-home-chat-plan-1440");
+		assert!(cx_h.update_window(win_h, |_, window, _| window.try_find(reg("lesson:narrow-plan-bar")).is_some()).unwrap());
+		assert!(region_w(&mut cx_h, win_h, "reg:ow:lesson:left|").is_none());
+		assert!(region_w(&mut cx_h, win_h, "reg:ow:lesson:right|").is_none());
+		assert!(!cx_h.update_window(win_h, |_, window, cx| frame_h.read(cx).has_right_column(window, cx)).unwrap());
+		headless::picture(&mut cx_h, win_h, "p3-w2-unsorted-chat-plan-1440");
 
 		// Narrow (< 960) chat renders standalone sheet with narrow_plan_bar and no right column.
 		let (mut cx_n, win_n, frame_n) = open_frame(720., 800., Place::SavedLesson("chat_sp".into()));
@@ -664,7 +572,7 @@ mod tests {
 	}
 
 	#[test]
-	fn moving_open_planned_home_chat_to_space_reveals_target_plan_tab() {
+	fn moving_an_open_planned_chat_in_no_space_into_a_space_reveals_its_plan_tab() {
 		let (mut cx, window, frame) = open_frame(1440., 900., Place::SavedLesson("chat_move".into()));
 		// Pre-set target space's right column closed on Deadlines so only Move-to-space triggers Plan.
 		cx.update(|cx| {
@@ -680,10 +588,9 @@ mod tests {
 			});
 		});
 		settle(&mut cx, window);
-		assert_eq!(cx.update(|cx| frame.read(cx).view_state().right_tab(HOME_WORKSPACE_KEY)), RightTab::Plan);
 		assert!(!cx.update(|cx| frame.read(cx).view_state().right_open("spc_prob")));
 
-		// Move the open planned chat from Home to Space `spc_prob`.
+		// Move the open planned chat from no space into `spc_prob`.
 		cx.update(|cx| {
 			let lesson = frame.read(cx).lesson().clone();
 			lesson.update(cx, |p, cx| {

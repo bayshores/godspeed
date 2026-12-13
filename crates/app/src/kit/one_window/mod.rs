@@ -1,4 +1,4 @@
-//! Shared One Window layout shell and column widgets used by both Space and Home:
+//! Shared One Window layout shell and column widgets of a space's chats:
 //! 3-column layout (`296 px` collapsible left column, elevated `flex_1` middle sheet with `2 px`
 //! space bottom accent line on dark, `368 px` collapsible right column), 2-column layout (`>= 960 px`
 //! with the left column folded into the drawer and right column kept at `368 px`), plus single-column
@@ -23,7 +23,7 @@ use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
 use crate::motion::{self, Travel};
 
-/// Left column width (`Chats and files` on Space and Home).
+/// Left column width (`Chats and files` beside a space's chat).
 pub(crate) const LEFT_COL_W: f32 = 296.;
 /// Right column width in both 3-column (`>= 1340 px`) and 2-column (`960..1339 px`) rooms so
 /// `Plan`, `File`, and `Deadlines` sheets never re-wrap across breakpoints.
@@ -267,13 +267,12 @@ mod tests {
 		progress.insert(SharedString::from("spc_os"), Read::Ready(SpaceProgress::default()));
 		let lessons = vec![
 			LessonSummary { id: "chat_sp".into(), title: "Bayes rule check".into(), space_id: Some("spc_prob".into()), updated_at: iso(now - HOUR_MS).into(), folder: None },
-			LessonSummary { id: "chat_home".into(), title: "General study plan".into(), space_id: None, updated_at: iso(now - 2 * HOUR_MS).into(), folder: None },
+			LessonSummary { id: "chat_loose".into(), title: "General study plan".into(), space_id: None, updated_at: iso(now - 2 * HOUR_MS).into(), folder: None },
 		];
 		Snapshot {
 			spaces: Read::Ready(spaces),
 			deadlines: Read::Ready(Deadlines::from_lists(&open_dl, &[], &[])),
 			progress,
-			no_space: Read::Ready(SpaceProgress::default()),
 			teacher: Read::Ready("Quigley".into()),
 			sounds: SoundSettings::default(),
 			lessons: Read::Ready(lessons),
@@ -401,13 +400,19 @@ mod tests {
 	}
 
 	#[test]
-	fn top_bar_handles_home_graph_hiding_and_wide_vs_narrow_chat_crumbs() {
-		// Home at 1440: leading [◧] and trailing [◨] present, Graph hidden.
-		let (mut cx, window, _) = open_frame(1440., 900., Place::Home);
-		assert!(shows(&mut cx, window, ctl("head", "file-tree")));
-		assert!(shows(&mut cx, window, ctl("head", "right-col")));
-		assert!(!shows(&mut cx, window, ctl("head", "space-graph")), "Graph must hide on Home");
-		headless::picture(&mut cx, window, "p3-2a-home-1440");
+	fn top_bar_handles_the_plus_page_graph_hiding_and_wide_vs_narrow_chat_crumbs() {
+		// The "+" page at 1440, which shows only while no space is open: no column toggles and no
+		// Graph.
+		let mut cx = headless::context();
+		let no_space = Snapshot { spaces: Read::Ready(Vec::new()), ..sample_snapshot() };
+		let (window, frame) = headless::open(&mut cx, size(px(1440.), px(900.)), |window, cx| cx.new(|cx| Frame::fixed(no_space, window, cx)));
+		cx.update(|cx| frame.update(cx, |f, cx| f.open_at(Place::NewSpace, cx)));
+		settle(&mut cx, window);
+		assert!(!shows(&mut cx, window, ctl("head", "file-tree")));
+		assert!(!shows(&mut cx, window, ctl("head", "right-col")));
+		assert!(!shows(&mut cx, window, ctl("head", "space-graph")), "Graph must hide on the \"+\" page");
+		assert!(shows(&mut cx, window, ctl("new-space", "add-space")));
+		headless::picture(&mut cx, window, "p3-2a-new-space-1440");
 
 		// Spaced chat at 1440 (wide): Space tab lit with ⋮, no chat crumb, Graph shown.
 		let (mut cx, window, _) = open_spaced_chat(1440., 900.);
@@ -428,17 +433,20 @@ mod tests {
 		assert!(shows(&mut cx, window, ctl("head", "more")), "wide chat mounts More in sheet header");
 		headless::picture(&mut cx, window, "p3-2a-lesson-wide-spaced-1440");
 
-		// Unspaced Home chat at 1440 (wide): Home tab lit, no chat crumb in top bar, Graph hidden.
-		let (mut cx, window, frame) = open_frame(1440., 900., Place::SavedLesson("chat_home".into()));
+		// A chat in no space at 1440: no tab, its title and More in the top bar as on a narrow window,
+		// no Graph and no right column.
+		let (mut cx, window, frame) = open_frame(1440., 900., Place::SavedLesson("chat_loose".into()));
 		cx.update(|cx| {
 			let lesson = frame.read(cx).lesson().clone();
-			lesson.update(cx, |p, cx| p.apply_record(sample_chat_record("chat_home", "General study plan", None), false, cx));
+			lesson.update(cx, |p, cx| p.apply_record(sample_chat_record("chat_loose", "General study plan", None), false, cx));
 		});
 		settle(&mut cx, window);
-		assert!(!shows(&mut cx, window, ctl("head", "space-graph")), "Graph must hide on an unspaced Home chat");
-		assert!(!in_top_bar(&mut cx, window, ctl("head", "title")), "wide Home chat must not cram title crumb into top bar");
-		assert!(shows(&mut cx, window, ctl("head", "right-col")));
-		headless::picture(&mut cx, window, "p3-2a-lesson-wide-home-1440");
+		assert!(!shows(&mut cx, window, ctl("head", "space-graph")), "Graph must hide on a chat in no space");
+		assert!(in_top_bar(&mut cx, window, ctl("head", "title")), "a chat in no space keeps its title in the top bar");
+		assert!(in_top_bar(&mut cx, window, ctl("head", "more")), "a chat in no space keeps its More in the top bar");
+		assert!(!shows(&mut cx, window, ctl("head", "right-col")));
+		assert!(!shows(&mut cx, window, ElementId::Name("txt:top-bar:crumb-sep".into())), "with no tab before it, the crumb has no \"›\"");
+		headless::picture(&mut cx, window, "p3-2a-lesson-wide-unsorted-1440");
 
 		// Narrow spaced chat at 720 (< 960): chat title crumb + lesson More shown, right-col hidden.
 		let (mut cx, window, _) = open_spaced_chat(720., 800.);

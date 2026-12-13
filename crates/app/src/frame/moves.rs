@@ -25,6 +25,8 @@ impl Frame {
 	/// Opens at `place` with no change of page drawn, for a window that gets no frames to draw one
 	/// in: the self-test's and the tests'.
 	pub(crate) fn open_at(&mut self, place: Place, cx: &mut Context<Self>) {
+		self.opening = false;
+		let place = self.or_start(place, cx);
 		self.arrive(&place, cx);
 		self.history.replace_current(place.clone());
 		self.place.set_instant(place);
@@ -34,10 +36,51 @@ impl Frame {
 
 	/// Goes to `place`: the page there comes in with the look's page change.
 	pub(crate) fn go(&mut self, place: Place, cx: &mut Context<Self>) {
+		let place = self.or_start(place, cx);
 		if self.history.current() != Some(&place) {
 			self.history.push(place.clone());
 		}
 		self.travel(place, cx);
+	}
+
+	/// Where the window goes when it has nowhere else to be: the space it was last in while that
+	/// is open, else the first open space, else the "+" page.
+	pub(crate) fn start_place(&self, cx: &App) -> Place {
+		let first_open = || self.feed.read(cx).data().spaces.ready()?.iter().find(|space| !space.closed).map(|space| space.id.clone());
+		let space = self.last_space.clone().filter(|id| self.space_is_open(id, cx)).or_else(first_open);
+		space.map_or(Place::NewSpace, |id| Place::Space { id, page: SpacePage::Progress })
+	}
+
+	/// The "+" page stands only while no space is open; asked for while one is, it is the start
+	/// place.
+	fn or_start(&self, place: Place, cx: &App) -> Place {
+		if place == Place::NewSpace { self.start_place(cx) } else { place }
+	}
+
+	/// Goes to the start place.
+	pub(crate) fn go_start(&mut self, cx: &mut Context<Self>) {
+		let place = self.start_place(cx);
+		self.go(place, cx);
+	}
+
+	/// Goes to `space`'s page while it is open, or else to the start place.
+	pub(crate) fn go_space_or_start(&mut self, space: Option<SharedString>, cx: &mut Context<Self>) {
+		match space.filter(|id| self.space_is_open(id, cx)) {
+			Some(id) => self.go(Place::Space { id, page: SpacePage::Progress }, cx),
+			None => self.go_start(cx),
+		}
+	}
+
+	/// Takes a window that just opened to the start place once the launch settings and the spaces
+	/// are read, so it never shows a space it would leave at once. A move the learner made first
+	/// stands.
+	pub(super) fn land(&mut self, cx: &mut Context<Self>) {
+		let spaces_read = !matches!(self.feed.read(cx).data().spaces, Read::Waiting { .. });
+		if self.opening && self.booted && spaces_read {
+			let place = self.start_place(cx);
+			self.open_at(place, cx);
+			cx.notify();
+		}
 	}
 
 	/// Navigates to `space_id`'s Progress once `Feed` lists it open, so the space's tab is in the
@@ -87,8 +130,11 @@ impl Frame {
 	}
 
 	fn travel(&mut self, place: Place, cx: &mut Context<Self>) {
-		// Any move, Back and Forward too, drops a space still waiting to open.
+		// Any move, Back and Forward too, drops a space still waiting to open and the first place
+		// still to come.
 		self.pending_space = None;
+		self.opening = false;
+		let place = self.or_start(place, cx);
 		let changing = place != *self.place.shown();
 		let from_space = self.travel_space_for(self.place.shown(), cx);
 		if changing {
@@ -96,7 +142,7 @@ impl Frame {
 		}
 		self.arrive(&place, cx);
 		// A page reached before the list has its space open waits for a newer list before it
-		// counts as gone: an older list would send it Home.
+		// counts as gone: an older list would send it away.
 		self.unlisted = None;
 		if self.gone(&place, cx) {
 			self.unlisted = self.feed.update(cx, |feed, cx| feed.reread_spaces(cx));
@@ -156,17 +202,15 @@ impl Frame {
 			Place::Mock { .. } => self.mock.update(cx, MockPage::leave),
 			Place::Space { page: SpacePage::Graph, .. } | Place::Graph => self.graph.update(cx, |graph, _| graph.leave_graph()),
 			Place::Deadline(_) => self.deadline_detail.update(cx, |detail, _| detail.leave_detail()),
-			Place::Home | Place::Space { page: SpacePage::Progress, .. } => {
-				if matches!(self.place.shown(), Place::Space { page: SpacePage::Progress, .. }) {
-					self.ask_page.update(cx, |ask, cx| ask.set_inline_file(None, cx));
-					if !matches!(next, Place::SavedLesson(_)) {
-						self.files.update(cx, |files, _| files.leave());
-					}
-					if let Some(space) = self.progress.update(cx, |p, _| p.leave_page()) {
-						self.close_right_file(space, false, cx);
-					}
+			Place::Space { page: SpacePage::Progress, .. } => {
+				self.ask_page.update(cx, |ask, cx| ask.set_inline_file(None, cx));
+				if !matches!(next, Place::SavedLesson(_)) {
+					self.files.update(cx, |files, _| files.leave());
 				}
-				if !matches!(next, Place::Home | Place::Space { page: SpacePage::Progress, .. }) {
+				if let Some(space) = self.progress.update(cx, |p, _| p.leave_page()) {
+					self.close_right_file(space, false, cx);
+				}
+				if !matches!(next, Place::Space { page: SpacePage::Progress, .. }) {
 					self.ask_page.update(cx, crate::pages::ask::AskPage::leave_ask);
 				}
 			}
@@ -176,7 +220,7 @@ impl Frame {
 	}
 
 	/// What a page needs as it is reached: the keys for the frame, then a space's page its space,
-	/// Home its field's keys once Home is drawn, and a lesson its record load and live stream.
+	/// and a lesson its record load and live stream.
 	fn arrive(&mut self, place: &Place, cx: &mut Context<Self>) {
 		self.magnifier = crate::magnifier::UNMAGNIFIED;
 		// A sheet under its key keeps the keys while Follow moves the page behind it.
@@ -189,13 +233,6 @@ impl Frame {
 		}
 		self.leave_previous(place, cx);
 		match place {
-			Place::Home => {
-				self.feed.update(cx, |feed, cx| feed.ensure_agent_models(cx));
-				let saved = self.lesson_draft(&ask_draft_key());
-				self.ask_page.update(cx, |ask, cx| {
-					ask.open_place(saved, None, cx);
-				});
-			}
 			Place::Space { id, page } => {
 				self.set_active_space(Some(id.clone()), cx);
 				// Words slide only from one space's page to another's.
@@ -298,7 +335,7 @@ impl Frame {
 		self.lesson_start.busy_on.is_some()
 	}
 
-	/// Clears any inline lesson-start error once the learner edits Home's study field.
+	/// Clears any inline lesson-start error once the learner edits the Ask box.
 	pub(crate) fn clear_lesson_start_error(&mut self, cx: &mut Context<Self>) {
 		if self.lesson_start.error.is_some() {
 			self.lesson_start.clear_error();
@@ -346,11 +383,6 @@ impl Frame {
 	/// Starts a review lesson on one question of a graded mock in `space`.
 	pub(crate) fn start_mock_review_lesson(&mut self, space: SharedString, mock_id: String, question_id: String, cx: &mut Context<Self>) {
 		self.dispatch_lesson_start(LessonStartRequest::MockQuestion { space_id: space, mock_id, question_id }, Vec::new(), cx);
-	}
-
-	/// Returns Home when finishing a lesson's Done for today.
-	pub(crate) fn light_home_deadline(&mut self, _deadline_id: SharedString, cx: &mut Context<Self>) {
-		self.go(Place::Home, cx);
 	}
 
 	fn dispatch_lesson_start(
@@ -428,8 +460,8 @@ impl Frame {
 	fn lesson_start_failed(&mut self, space: Option<&SharedString>, why: String, cx: &mut Context<Self>) {
 		eprintln!("[frame] couldn't start lesson: {why}");
 		let words: SharedString = why.into();
-		// On Home, Space landing, and Mock Results, the page already renders the lesson-start error inline; avoid saying it twice.
-		if matches!(*self.place.shown(), Place::Home | Place::Space { page: SpacePage::Progress, .. } | Place::Mock { .. }) {
+		// A space's page and Mock Results already show the lesson-start error inline; avoid saying it twice.
+		if matches!(*self.place.shown(), Place::Space { page: SpacePage::Progress, .. } | Place::Mock { .. }) {
 			cx.notify();
 			return;
 		}
@@ -455,7 +487,7 @@ impl Frame {
 		cx.notify();
 	}
 
-	/// Opens the inline Quick check card in place on Home or Space for `space`.
+	/// Opens the inline Quick check card in place on `space`'s page.
 	pub(crate) fn open_quick_check(&mut self, space: SharedString, cx: &mut Context<Self>) {
 		self.set_active_space(Some(space.clone()), cx);
 		self.ask_page.update(cx, |ask, cx| ask.open_quick_check_for_space(space, cx));
@@ -477,6 +509,6 @@ mod tests {
 	#[test]
 	fn every_place_including_saved_lessons_reports_its_window_page() {
 		assert_eq!(told(&Place::SavedLesson("chat_a".into())).map(|page| page.path).as_deref(), Some("/chat/chat_a"));
-		assert_eq!(told(&Place::Home).map(|page| page.path).as_deref(), Some("/"));
+		assert_eq!(told(&Place::NewSpace).map(|page| page.path).as_deref(), Some("/"));
 	}
 }

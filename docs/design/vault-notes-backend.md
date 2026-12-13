@@ -6,7 +6,6 @@ Where the feature touches the app, the teacher's block and what it costs, the to
 
 | Part | What exists | What changed |
 |---|---|---|
-| Home | Spaces, the week, Unfinished | Nothing |
 | Progress | Next deadline, path, Most needed, Facts, Lessons | A card of note pages after the teacher's note |
 | Graph | The topic panel | One row, "Open in Obsidian", at the end of its list |
 | Files | The real record of the space's files | Nothing. The linked folder scan skips godspeed's notes |
