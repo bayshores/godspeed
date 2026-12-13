@@ -18,6 +18,7 @@ use super::field::field;
 use super::keys::{self, Key, KeyKind};
 use super::pixel;
 use super::pixel_icon::{PixelGlyph, PixelIcon};
+use super::scroll_edges::{SCROLL_GUTTER, with_edge_fades};
 use super::words::{Role, Words, in_role};
 use super::{ctl, reg};
 use crate::derive::space_dialog::SignatureKind;
@@ -67,6 +68,7 @@ pub(crate) fn draw(dialog_entity: &Entity<SpaceDialogState>, teacher: &SharedStr
 	let err_el = error.map(|msg| Words::new(msg, Role::Ui, cx.look().tokens.error_ink()).named(PAGE, "error").wraps());
 	let foot = dialog_foot(dialog_entity, &mode, asking, (busy, loading || load_failed), window, cx);
 	let scroll = dialog_entity.read(cx).scroll.clone();
+	let dialog_fill = cx.look().tokens.dialog.fill;
 	let max_body_h = (window.viewport_size().height - px(220.)).max(px(200.));
 	let scrollable = div()
 		.id(reg("scroll:space-dialog"))
@@ -76,7 +78,8 @@ pub(crate) fn draw(dialog_entity: &Entity<SpaceDialogState>, teacher: &SharedStr
 		.track_scroll(&scroll)
 		.child(v_flex().w_full().gap(px(14.)).child(body).children(err_el))
 		.test_support();
-	let content = v_flex().w_full().gap(px(16.)).child(scrollable).child(foot).into_any_element();
+	let scrolled = with_edge_fades(scrollable, &scroll, dialog_fill).mr(px(-SCROLL_GUTTER));
+	let content = v_flex().w_full().gap(px(16.)).child(scrolled).child(foot).into_any_element();
 	let card = Card { name: PAGE, title, width: dialog::width(px(DIALOG_WIDTH), window, cx), body: content, has_cancel: true };
 	dialog::draw(&open, card, on_close, window, cx)
 }
@@ -116,9 +119,9 @@ fn dialog_form(dialog_entity: &Entity<SpaceDialogState>, mode: &SpaceDialogMode,
 		.w_full()
 		.gap(px(6.))
 		.child(Words::new("Description", Role::Ui, tokens.bar.muted).named(PAGE, "desc-label"))
-		.child(div().id(ctl(PAGE, "description")).w_full().min_h(px(80.)).px(px(10.)).py(px(8.)).rounded(radius).bg(desc_fill).child(desc_area).test_support());
+		.child(div().id(ctl(PAGE, "description")).w_full().min_h(px(60.)).px(px(10.)).py(px(8.)).rounded(radius).bg(desc_fill).child(desc_area).test_support());
 
-	let mut stack = v_flex().w_full().gap(px(14.)).child(name_block).child(desc_block);
+	let mut stack = v_flex().w_full().gap(px(12.)).child(name_block).child(desc_block);
 	if matches!(mode, SpaceDialogMode::Edit { .. }) {
 		stack = stack
 			.child(icon_field(dialog_entity, picked_icon.as_deref(), teacher, busy, cx))
@@ -216,12 +219,13 @@ fn replies_field(dialog_entity: &Entity<SpaceDialogState>, picked: Replies, teac
 		cx,
 	);
 	let bar = cx.look().tokens.bar;
-	v_flex()
+	h_flex()
 		.w_full()
-		.gap(px(6.))
+		.items_center()
+		.gap(px(10.))
 		.child(Words::new("Replies", Role::Ui, bar.muted).named(PAGE, "replies-label"))
-		.child(h_flex().child(selector))
-		.child(Words::new(format!("Longer lets {teacher} explain more in one reply."), Role::Ui, bar.muted).named(PAGE, "replies-hint").wraps())
+		.child(selector)
+		.child(div().flex_1().min_w_0().child(Words::new(format!("Longer lets {teacher} explain more in one reply."), Role::Ui, bar.muted).named(PAGE, "replies-hint").wraps()))
 		.into_any_element()
 }
 
@@ -264,7 +268,7 @@ fn rules_field(dialog_entity: &Entity<SpaceDialogState>, teacher: &SharedString,
 		.gap(px(6.))
 		.child(Words::new("Rules for this space", Role::Ui, bar.muted).named(PAGE, "rules-label"))
 		.child(Words::new(subtitle, Role::Ui, bar.muted).named(PAGE, "rules-hint").wraps())
-		.children((!chips.is_empty()).then(|| h_flex().w_full().flex_wrap().gap(px(6.)).children(chips)))
+		.children((!chips.is_empty()).then(|| h_flex().w_full().pt(px(2.)).flex_wrap().gap(px(6.)).children(chips)))
 		.children(add_input)
 		.into_any_element()
 }

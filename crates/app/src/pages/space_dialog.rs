@@ -70,8 +70,8 @@ impl SpaceDialogState {
 		let name_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example Spanish, Calculus or Guitar"));
 		let desc_input = cx.new(|cx| {
 			TextareaState::new(window, cx)
-				.auto_grow(3, 6)
-				.placeholder("Your level, the book or source you follow, what you are working toward (an exam, a trip, a job interview). The teacher reads this.")
+				.auto_grow(2, 6)
+				.placeholder("Your level, source, and what you are working toward")
 		});
 		let sig_input = cx.new(|cx| InputState::new(window, cx).placeholder(SignatureKind::Math.placeholder()));
 		let rule_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add a rule"));
