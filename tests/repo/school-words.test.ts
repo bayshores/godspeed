@@ -38,10 +38,16 @@ function filesUnder(dir: string): string[] {
 	});
 }
 
+/** Whether `file` sits in `scope` (a folder ending in `/` or one file path). */
+function matchesScope(file: string, scope: string): boolean {
+	return scope.endsWith("/") ? file.startsWith(scope) : file === scope;
+}
+
 describe("school words", () => {
 	const allowed = JSON.parse(readFileSync(path.join(root, "tests/repo/exceptions/school-words.json"), "utf-8")) as Record<string, string>;
-	const inRust = appSources()
-		.filter(({ file }) => RUST_SCOPES.some((scope) => (scope.endsWith("/") ? file.startsWith(scope) : file === scope)))
+	const sources = appSources();
+	const inRust = sources
+		.filter(({ file }) => RUST_SCOPES.some((scope) => matchesScope(file, scope)))
 		.flatMap(({ file, text, code }) => appStrings(text, code).map(({ line, literal }) => ({ where: `${file}:${line}`, name: `${file}: ${literal}` })));
 	const inText = [...TEXT_DIRS.flatMap((dir) => filesUnder(dir)), ...TEXT_FILES].flatMap((file) =>
 		readFileSync(path.join(root, file), "utf-8")
@@ -49,6 +55,11 @@ describe("school words", () => {
 			.flatMap((text, at) => schoolWords(text).map((word) => ({ where: `${file}:${at + 1}`, name: `${file}: ${word}` }))),
 	);
 	const found = [...inRust, ...inText];
+
+	it("checks every listed Rust scope", () => {
+		const missing = RUST_SCOPES.filter((scope) => !sources.some(({ file }) => matchesScope(file, scope)));
+		assert.deepEqual(missing, [], `These listed Rust scopes matched no file in appSources():\n${missing.join("\n")}`);
+	});
 
 	it("are in no checked Rust string, prompt or tool text, outside the listed needs", () => {
 		const said = found.filter(({ name }) => !(name in allowed)).map(({ where, name }) => `${where} ${name.slice(name.indexOf(": ") + 2)}`);
