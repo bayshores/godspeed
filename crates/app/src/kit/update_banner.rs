@@ -4,19 +4,17 @@
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Pixels, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Window, div, px, relative};
 
+use super::corner_card::{self, Drawn};
 use super::dialog::{self, Card, Open};
 use super::keys;
-use super::pixel;
 use super::popup::OnAction;
 use super::words::{Role, Words};
-use super::reg;
 use crate::look::ActiveLook as _;
 use crate::updater::{UpdateSnapshot, UpdateStatus};
 
 const PAGE: &str = "update-banner";
-pub(crate) const BANNER_WIDTH: f32 = 324.;
 
 /// Human-readable status line shared by Settings -> General and update checks.
 pub(crate) fn update_status_text(snap: &UpdateSnapshot) -> Option<String> {
@@ -40,14 +38,16 @@ pub(crate) fn update_status_text(snap: &UpdateSnapshot) -> Option<String> {
 }
 
 /// Callbacks and state rendered by the floating update corner banner.
+#[derive(Clone)]
 pub(crate) struct UpdateBannerModel {
 	pub(crate) snapshot: UpdateSnapshot,
 	pub(crate) on_later: OnAction,
 	pub(crate) on_restart: OnAction,
 }
 
-/// Draws the update corner pop-up card while downloading or once downloaded and ready.
-pub(crate) fn update_banner(model: UpdateBannerModel, max_w: Pixels, cx: &App) -> Option<AnyElement> {
+/// Draws the update corner pop-up card while downloading or once downloaded and ready. When
+/// `on_close` is given (a card grown from its title row), the head includes the `×` close key.
+pub(crate) fn update_banner(model: UpdateBannerModel, on_close: Option<OnAction>, cx: &App) -> Option<Drawn> {
 	let ready = match model.snapshot.status {
 		UpdateStatus::Downloaded => true,
 		UpdateStatus::Downloading => false,
@@ -55,12 +55,11 @@ pub(crate) fn update_banner(model: UpdateBannerModel, max_w: Pixels, cx: &App) -
 	};
 	let tokens = &cx.look().tokens;
 	let bar = &tokens.bar;
-	let width = max_w.min(px(BANNER_WIDTH));
 	let name = match &model.snapshot.version {
 		Some(v) => format!("godspeed {v}"),
 		None => "A new godspeed".to_owned(),
 	};
-	let title = if ready { format!("{name} is ready") } else { format!("{name} is downloading") };
+	let title = SharedString::from(if ready { format!("{name} is ready") } else { format!("{name} is downloading") });
 	let body = if ready {
 		"Restart now to finish installing, or it installs the next time you quit."
 	} else {
@@ -69,43 +68,31 @@ pub(crate) fn update_banner(model: UpdateBannerModel, max_w: Pixels, cx: &App) -
 
 	let progress = (!ready).then(|| {
 		let pct = model.snapshot.percent.unwrap_or(0).min(100);
-		let track_w = (width - px(36.)).max(px(120.));
-		let fill_w = track_w * (f32::from(pct) / 100.0);
 		let pct_label = format!("{pct}%");
 		v_flex()
 			.w_full()
 			.gap(px(4.))
 			.pt(px(2.))
-			.child(div().w(track_w).h(px(6.)).bg(bar.border).child(div().w(fill_w).h(px(6.)).bg(bar.ink)))
+			.child(div().w_full().h(px(6.)).bg(bar.border).child(div().w(relative(f32::from(pct) / 100.)).h(px(6.)).bg(bar.ink)))
 			.child(Words::new(pct_label, Role::Count, tokens.text.two).named(PAGE, "percent"))
 	});
 
 	let actions = ready.then(|| {
 		let on_later = model.on_later;
 		let on_restart = model.on_restart;
-		let later = keys::plain(PAGE, "later", "Later", cx).on_click(move |_, window, cx| on_later(window, cx));
+		let later = corner_card::key(PAGE, "later", "Later", cx).on_click(move |_, window, cx| on_later(window, cx));
 		// A notice comes to the learner, so the page under it keeps the one lit key.
-		let restart = keys::plain(PAGE, "restart", "Restart to update", cx).on_click(move |_, window, cx| on_restart(window, cx));
-		h_flex().w_full().justify_end().gap(px(8.)).pt(px(4.)).child(later).child(restart)
+		let restart = corner_card::fit_key(PAGE, "restart", "Restart to update", cx).on_click(move |_, window, cx| on_restart(window, cx));
+		corner_card::keys([later, restart])
 	});
 
-	Some(
-		v_flex()
-			.id(reg("update-banner"))
-			.relative()
-			.w(width)
-			.px(px(18.))
-			.py(px(16.))
-			.gap(px(8.))
-			.occlude()
-			.child(pixel::popup_backdrop(tokens.menu.fill, cx))
-			.child(Words::new(title, Role::Section, bar.ink).named(PAGE, "title").wraps())
-			.child(Words::new(body, Role::Ui, tokens.text.two).named(PAGE, "body").wraps())
-			.children(progress)
-			.children(actions)
-			.test_support()
-			.into_any_element(),
-	)
+	let card = corner_card::card("update-banner", cx)
+		.child(corner_card::head(PAGE, title.clone(), on_close, cx))
+		.child(Words::new(body, Role::Ui, tokens.text.two).named(PAGE, "body").wraps())
+		.children(progress)
+		.children(actions)
+		.test_support();
+	Some(Drawn { title, card: card.into_any_element() })
 }
 
 /// Confirmation dialog shown when the learner clicks Restart while a teacher turn runs.

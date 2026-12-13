@@ -7,6 +7,7 @@ mod activity;
 mod appearance;
 mod check_offer;
 mod corner;
+mod corner_spot;
 mod first_run;
 mod follow;
 mod ideas;
@@ -143,7 +144,7 @@ pub(crate) struct Frame {
 	background: appearance::BackgroundState,
 	/// Notices stacked at the window's foot.
 	notices: NoticeStack,
-	/// Persistent corner cards (missing-deadline gap and overdue check) stacked above notices.
+	/// The corner card and what its keys do (`corner_spot.rs`, `corner.rs`).
 	corner: CornerState,
 	/// First-run onboarding, retired old-setup notice, and auto-updater UI state.
 	first_run: FirstRunState,

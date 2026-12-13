@@ -148,6 +148,13 @@ pub(crate) fn failed() -> Snapshot {
 	}
 }
 
+/// Answers "Not yet" for every open deadline, so no overdue card wants the corner.
+pub(crate) fn nothing_overdue(data: &mut Snapshot) {
+	if let Read::Ready(lists) = &mut data.deadlines {
+		lists.overdue_asked = lists.open.iter().map(|deadline| deadline.id.clone()).collect();
+	}
+}
+
 /// Spaces with files and lessons, and no deadline or outline in any of them.
 pub(crate) fn no_deadlines(now: i64) -> Snapshot {
 	let mut data = with_data(now);

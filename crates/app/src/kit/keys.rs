@@ -44,8 +44,9 @@ impl KeyKind {
 	}
 }
 
-/// A key that cannot be pressed now shows this much of itself.
-const DISABLED: f32 = 0.45;
+/// A key that cannot be pressed now shows this much of itself: quiet enough to read as inactive,
+/// strong enough to stay legible over dark panel glass.
+const DISABLED: f32 = 0.62;
 
 /// Where the pointer is, kept for each key between frames.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]

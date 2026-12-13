@@ -5,17 +5,24 @@
 use gpui_kit::test::ElementSnapshot;
 use gpui_kit::{Bounds, ElementId, Pixels, Point, Size, point, px};
 
+use crate::kit::corner_card::{ROW_REACH, TITLE_RIGHT_RESERVE, TITLE_ROW_H};
 use crate::kit::keys::{CORNER_MARK, LIT_MARK, ROW_MARK};
 use crate::kit::pixel::DITHER_BAND;
 use crate::kit::popup::{Bar, POPUP_EDGE};
 use crate::kit::scroll_edges::{SCROLL_TRACK, SCROLLBAR_W};
 use crate::look::compose::Width;
 
-/// The one shell every corner card is drawn in (`kit/notice.rs`), above the stack of notices that
-/// leave by themselves.
+/// The shell in the window's bottom right corner (`kit/notice.rs`) that holds the corner card, and
+/// over it the notices that leave by themselves where they would reach it centered at the foot.
 const CORNER_SLOT: &str = "reg:corner-slot";
+/// The corner card's place in the shell, which holds one card at a time.
+const CORNER_CARD: &str = "reg:corner-card";
+/// A corner card resting as its title alone.
+const TITLE_ROW: &str = "reg:corner-title";
 /// The notices that leave by themselves.
 pub(super) const NOTICES: &str = "reg:notices";
+/// The bar across the window's top.
+const TOP_BAR: &str = "reg:top-bar";
 
 /// Less than this is taken as touching, not as a breach.
 const SLACK: f32 = 0.5;
@@ -190,12 +197,12 @@ fn lit_paths(elements: &[ElementSnapshot]) -> impl Iterator<Item = &[ElementId]>
 /// one too.
 const VIEWS: [&str; 3] = ["reg:popup:", "reg:hang:", "reg:dialog:"];
 
-/// The corner card `path` is in, or is: the first region inside the corner slot, unless that is the
-/// notices' stack. A card stays until answered.
+/// The corner card `path` is in, or is: the first region inside the corner slot. A card stays until
+/// answered.
 pub(super) fn corner_card(path: &[ElementId]) -> Option<String> {
 	let slot = path.iter().position(|id| is_region(id, CORNER_SLOT))?;
 	let card = path[slot + 1..].iter().filter_map(kit_name).find(|name| name.starts_with("reg:"))?;
-	(region_base(&card) != NOTICES).then(|| region_base(&card).to_owned())
+	Some(region_base(&card).to_owned())
 }
 
 /// The view a lit key is in: its corner card, else the innermost pop-up or dialog around it, else
@@ -287,12 +294,13 @@ pub(super) fn inside_the_window(found: &[Found], window: Size<Pixels>) -> Vec<St
 		.collect()
 }
 
-/// Regions drawn floating over the page on purpose: the bottom corner slot, on a deferred overlay
-/// layer, the magnifier's mini-map, the Chats and files sheet over a space's page, the open file's
+/// Regions drawn floating over the page on purpose: the bottom corner slot and the notices centered
+/// at the window's foot, on a deferred overlay layer, the magnifier's mini-map, the Chats and files sheet over a space's page, the open file's
 /// pane on a space's page, which `covers_hide_the_page` checks, and the Graph's panel at the picture's
 /// left.
 const FLOATING: &[&str] = &[
 	"reg:corner-slot",
+	NOTICES,
 	"reg:magnifier:mini-map",
 	"reg:chats-files:sheet",
 	COVERS[0],
@@ -303,9 +311,9 @@ const FLOATING: &[&str] = &[
 /// beside a page 992 points wide or wider and covers a narrower one whole.
 const COVERS: &[&str] = &["reg:progress:file-pane"];
 
-/// Floating regions that must still never overlap each other: the sheet ends above the corner cards
-/// that stay. A notice that leaves by itself floats over the sheet like any pop-up.
-const FLOATING_APART: &[(&str, &str)] = &[("reg:chats-files:sheet", "reg:corner-cards")];
+/// Floating regions that must still never overlap each other: the sheet ends above the corner card
+/// that stays. A notice that leaves by itself floats over the sheet like any pop-up.
+const FLOATING_APART: &[(&str, &str)] = &[("reg:chats-files:sheet", "reg:corner-card")];
 
 /// A space page's parts are drawn one size up about their corner from 1600 wide, while a frame
 /// records each element where it was laid out, before the size up.
@@ -341,6 +349,11 @@ fn is_in(element: &Found, region: &str) -> bool {
 	element.region_base() == region || element.around.iter().any(|name| region_base(name) == region)
 }
 
+/// The keys shown inside the region `region`.
+pub(super) fn keys_in<'a>(found: &'a [Found], region: &'a str) -> impl Iterator<Item = &'a Found> {
+	found.iter().filter(move |part| part.visible && part.is(&["ctl:"]) && is_in(part, region))
+}
+
 /// Whether two elements of different floating regions are still kept apart (`FLOATING_APART`).
 fn kept_apart(one: &Found, other: &Found) -> bool {
 	FLOATING_APART.iter().any(|&(a, b)| (is_in(one, a) && is_in(other, b)) || (is_in(one, b) && is_in(other, a)))
@@ -348,7 +361,7 @@ fn kept_apart(one: &Found, other: &Found) -> bool {
 
 /// Rule 2: no two regions overlap, nor two controls or texts, unless one holds the other. Inside a
 /// scrolling region only the part it shows is compared. Elements in a floating region are compared
-/// only against others in the same one, so corner cards never collide with notices or each other,
+/// only against others in the same one, so the corner card never collides with the notices,
 /// without treating intentional floating over the page as a breach.
 pub(super) fn not_covered(found: &[Found]) -> Vec<String> {
 	let mut breaches = Vec::new();
@@ -380,15 +393,144 @@ pub(super) fn covers_hide_the_page(found: &[Found]) -> Vec<String> {
 	breaches
 }
 
-/// The lasting corner cards lie over no key the learner may press: the page keeps the room above
-/// them. A notice above the cards leaves by itself, so it is not asked.
-pub(super) fn cards_clear_of_keys(found: &[Found]) -> Vec<String> {
-	let Some(cards) = found.iter().find(|element| element.region_base() == "reg:corner-cards") else { return Vec::new() };
+/// The lasting corner card lies over no part of the page of the `kinds` given (`"ctl:"` for its
+/// keys, `"txt:"` and `"cut:"` for its words). The card's own keys and words are not asked.
+pub(super) fn card_clear_of(found: &[Found], kinds: &[&str]) -> Vec<String> {
+	let Some(card) = found.iter().find(|element| element.region_base() == CORNER_CARD) else { return Vec::new() };
 	found
 		.iter()
-		.filter(|key| key.visible && key.is(&["ctl:"]) && !is_in(key, "reg:corner-slot") && overlap(key.shown, cards.shown))
-		.map(|key| format!("a corner card covers a key: {} under {}", key.shows(), cards.shows()))
+		.filter(|part| part.visible && part.is(kinds) && !is_in(part, CORNER_SLOT) && overlap(part.shown, card.shown))
+		.map(|part| format!("a corner card covers the page: {} under {}", part.shows(), card.shows()))
 		.collect()
+}
+
+/// The lasting corner card covers neither the top bar nor a pop-up or dialog.
+pub(super) fn card_clear_of_the_bar_and_pop_ups(found: &[Found]) -> Vec<String> {
+	let Some(card) = found.iter().find(|element| element.region_base() == CORNER_CARD) else { return Vec::new() };
+	found
+		.iter()
+		.filter(|part| part.visible && (part.region_base() == TOP_BAR || VIEWS.iter().any(|view| part.name.starts_with(view))) && overlap(part.shown, card.shown))
+		.map(|part| format!("a corner card covers {}: {}", part.shows(), card.shows()))
+		.collect()
+}
+
+/// The page runs on past the lasting corner card to its own foot, and the card floats over it. So a
+/// part of the page (a control, a text or a region, outside the corner slot and whatever else
+/// floats) that is drawn and laid out across the card's top edge is shown below that edge too: no
+/// clip around it ends at that edge, as the page's scroll did when it ended at the cards.
+pub(super) fn cut_at_the_cards(found: &[Found]) -> Vec<String> {
+	let Some(card) = found.iter().find(|element| element.region_base() == CORNER_CARD) else { return Vec::new() };
+	let edge = f32::from(card.bounds.top());
+	found
+		.iter()
+		.filter(|part| part.visible && floats_in(part).is_none())
+		.filter(|part| f32::from(part.bounds.top()) < edge - SLACK && f32::from(part.bounds.bottom()) > edge + SLACK)
+		.filter(|part| (f32::from(part.shown.bottom()) - edge).abs() <= SLACK)
+		.map(|part| format!("cut at the corner card's top edge {edge:.1}: {} shows only above it", part.shows()))
+		.collect()
+}
+
+/// The cards drawn in the corner card's place: one at most.
+pub(super) fn corner_cards(found: &[Found]) -> Vec<&Found> {
+	found.iter().filter(|card| card.is(REGIONS) && card.around.last().is_some_and(|holder| region_base(holder) == CORNER_CARD)).collect()
+}
+
+/// Every corner card is made one way. Its title (its first line of own words, its texts outside its
+/// keys) stands on the lines of the section size, `title_line` apart. Its title, its row of keys and
+/// what its rows hold start at one left edge, its two sides are equally wide, no key reaches past a
+/// side, and every key of its bottom row sits on one line (never stretched full width to push its
+/// neighbor onto a second row). A row (a control marked a list row, or one holding more than one
+/// text, which no key does) reaches out past both sides by the same reach, so what it holds starts
+/// at that edge. The row of keys is the keys under all its words; a card whose only key stands
+/// beside its title, a ×, has no row of keys.
+pub(super) fn cards_made_one_way(found: &[Found], title_line: f32, body_line: f32, padding: f32) -> Vec<String> {
+	let mut breaches = Vec::new();
+	let cards = corner_cards(found);
+	for card in cards {
+		if card.region_base() == TITLE_ROW {
+			breaches.extend(title_row_made_one_way(found, card, body_line, padding));
+			continue;
+		}
+		let own = |part: &&Found| part.inside(card) && !part.around[card.around.len() + 1..].iter().any(|name| name.starts_with("ctl:"));
+		let words: Vec<&Found> = found.iter().filter(|part| part.is(&["txt:", "cut:"])).filter(own).collect();
+		let is_row = |control: &&Found| control.list_row || found.iter().filter(|text| text.is(&["txt:", "cut:"]) && text.inside(control)).count() > 1;
+		let (rows, keys): (Vec<&Found>, Vec<&Found>) = found.iter().filter(|part| part.is(&["ctl:"])).filter(own).partition(is_row);
+		let Some(title) = words.iter().min_by(|a, b| f32::from(a.bounds.top()).total_cmp(&f32::from(b.bounds.top()))) else { continue };
+		let lines = f32::from(title.bounds.size.height) / title_line;
+		if lines < 0.5 || (lines - lines.round()).abs() > 0.05 {
+			breaches.push(format!("a corner card's title is not on lines {title_line:.0} apart, the section size's: {} in {}", title.shows(), card.shows()));
+		}
+		let left = f32::from(title.bounds.left());
+		let side = left - f32::from(card.bounds.left());
+		let inner_right = f32::from(card.bounds.right()) - side;
+		let right = words.iter().chain(&keys).map(|part| f32::from(part.bounds.right())).fold(left, f32::max);
+		if (right - inner_right).abs() > SLACK {
+			breaches.push(format!("a corner card's sides differ, {side:.1} at the left and {:.1} at the right: {}", f32::from(card.bounds.right()) - right, card.shows()));
+		}
+		for key in keys.iter().filter(|key| f32::from(key.bounds.left()) < left - SLACK || f32::from(key.bounds.right()) > inner_right + SLACK) {
+			breaches.push(format!("a key reaches past its corner card's side: {} in {}", key.shows(), card.shows()));
+		}
+		let under_words = words.iter().map(|word| f32::from(word.bounds.bottom())).fold(f32::MIN, f32::max);
+		let row: Vec<&&Found> = keys.iter().filter(|key| f32::from(key.bounds.top()) >= under_words - SLACK).collect();
+		let foot = row.iter().map(|key| f32::from(key.bounds.bottom())).fold(f32::MIN, f32::max);
+		if let Some(first) = row.iter().filter(|key| (f32::from(key.bounds.bottom()) - foot).abs() <= SLACK).min_by(|a, b| f32::from(a.bounds.left()).total_cmp(&f32::from(b.bounds.left())))
+			&& (f32::from(first.bounds.left()) - left).abs() > SLACK
+		{
+			breaches.push(format!("a corner card's keys start {:.1} right of its title's left edge {left:.1}: {} in {}", f32::from(first.bounds.left()) - left, first.shows(), card.shows()));
+		}
+		for key in &row {
+			if (f32::from(key.bounds.bottom()) - foot).abs() > SLACK {
+				breaches.push(format!("a corner card's keys wrapped onto a second row: {} in {}", key.shows(), card.shows()));
+			}
+		}
+		let reach = f32::from(ROW_REACH);
+		for row in rows {
+			let (out_left, out_right) = (left - f32::from(row.bounds.left()), f32::from(row.bounds.right()) - inner_right);
+			if (out_left - reach).abs() > SLACK || (out_right - reach).abs() > SLACK {
+				breaches.push(format!("a corner card's row reaches {out_left:.1} past its title's left edge and {out_right:.1} past its right side, not {reach:.0} past each: {} in {}", row.shows(), card.shows()));
+			}
+		}
+	}
+	breaches
+}
+
+/// A card resting as its title is made the one way too: its one key is its whole face, matching
+/// the foot notice pill's height (`TITLE_ROW_H`), its title stays on one single line (`body_line`),
+/// starts `padding` in from its left edge, is vertically centered, and stays clear of the trailing
+/// expand chevron on its right.
+fn title_row_made_one_way(found: &[Found], card: &Found, body_line: f32, padding: f32) -> Vec<String> {
+	let inside = |kinds: &[&str]| found.iter().filter(|part| part.is(kinds) && part.inside(card)).collect::<Vec<_>>();
+	let (keys, words) = (inside(&["ctl:"]), inside(&["txt:", "cut:"]));
+	let ([face], [title]) = (&keys[..], &words[..]) else {
+		return vec![format!("a corner card's title row holds {} keys and {} texts, not its face and its title: {}", keys.len(), words.len(), card.shows())];
+	};
+	let mut breaches = Vec::new();
+	let edges = |b: Bounds<Pixels>| [b.left(), b.top(), b.right(), b.bottom()].map(f32::from);
+	if edges(face.bounds).iter().zip(edges(card.bounds)).any(|(face, card)| (face - card).abs() > SLACK) {
+		breaches.push(format!("a corner card's title row is not one key across its face: {} in {}", face.shows(), card.shows()));
+	}
+	let expected_h = f32::from(TITLE_ROW_H);
+	let card_h = f32::from(card.bounds.size.height);
+	if (card_h - expected_h).abs() > SLACK {
+		breaches.push(format!("a corner card's title row is {card_h:.1} tall, not {expected_h:.0}: {}", card.shows()));
+	}
+	let title_h = f32::from(title.bounds.size.height);
+	if (title_h - body_line).abs() > SLACK {
+		breaches.push(format!("a corner card's title row is not one single line ({body_line:.0}): {title_h:.1} in {}", title.shows()));
+	}
+	let [left, top, right, bottom] = edges(card.bounds);
+	let [t_left, t_top, t_right, t_bottom] = edges(title.bounds);
+	if (t_left - left - padding).abs() > SLACK {
+		breaches.push(format!("a corner card's title row has {:.1} at its left, not the card's padding {padding:.0}: {}", t_left - left, title.shows()));
+	}
+	let (top_room, bottom_room) = (t_top - top, bottom - t_bottom);
+	if (top_room - bottom_room).abs() > SLACK {
+		breaches.push(format!("a corner card's title row is off-center vertically ({top_room:.1} top, {bottom_room:.1} bottom): {}", title.shows()));
+	}
+	if right - t_right < TITLE_RIGHT_RESERVE - SLACK {
+		breaches.push(format!("a corner card's title row's title runs {:.1} from its right edge, inside its chevron reserve {TITLE_RIGHT_RESERVE:.0}: {}", right - t_right, title.shows()));
+	}
+	breaches
 }
 
 fn overlap(a: Bounds<Pixels>, b: Bounds<Pixels>) -> bool {
@@ -1275,7 +1417,7 @@ mod tests {
 		let saved = path(&["reg:dialog:space", "ctl:space:save", LIT_MARK]);
 		let restart = path(&["reg:corner-slot", "reg:update-banner", "ctl:settings:update-restart", LIT_MARK]);
 		assert_eq!(corner_card(&restart).as_deref(), Some("reg:update-banner"), "a card is the first region in the corner slot");
-		assert_eq!(corner_card(&path(&["reg:corner-slot", "reg:notices", "ctl:notice:undo"])), None, "a notice that leaves by itself is not a card");
+		assert_eq!(corner_card(&path(&["reg:notices", "ctl:notice:undo"])), None, "a notice that leaves by itself stands outside the corner slot and is not a card");
 		assert!(lit_per_view([send.as_slice(), model.as_slice(), saved.as_slice()].into_iter()).is_empty(), "the page, a pop-up and a dialog each light one");
 		assert_eq!(lit_per_view([send.as_slice(), other.as_slice()].into_iter()), ["two lit keys in one view, the page: ctl:ask:send, ctl:ask:keep"]);
 	}

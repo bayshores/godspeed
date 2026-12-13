@@ -62,7 +62,7 @@ fn inside(cx: &mut HeadlessAppContext, window: AnyWindowHandle, page: &str, name
 	let (list, view, found) = cx.update_window(window, |_, window, _| (window.try_find(reg(&format!("menu:{page}-ideas"))).map(|el| el.bounds()), window.viewport_size(), Found::all(&window.elements()))).unwrap();
 	let list = list.unwrap_or_else(|| panic!("Ideas is not open on {page} for {name} at {view:?}"));
 	assert!(list.left() >= px(0.) && list.top() >= px(0.) && list.right() <= view.width && list.bottom() <= view.height, "the Ideas list for {name} runs out of the window: {list:?} in {view:?}");
-	let breaches = [rules::key_in_sight(&found), rules::bars_in_sight(&found), rules::cards_clear_of_keys(&found)].concat();
+	let breaches = [rules::key_in_sight(&found), rules::bars_in_sight(&found), rules::card_clear_of(&found, &["ctl:"])].concat();
 	assert!(breaches.is_empty(), "the Ideas list for {name} at {view:?}:\n{}", breaches.join("\n"));
 	let (width, height) = (f32::from(view.width), f32::from(view.height));
 	headless::picture(cx, window, &format!("ideas-{name}-{width}x{height}"));

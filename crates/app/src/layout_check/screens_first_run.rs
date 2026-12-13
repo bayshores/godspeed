@@ -15,6 +15,7 @@ use gpui_kit::{AnyWindowHandle, Entity, ExternalPaths, FileDropEvent, HeadlessAp
 use gs_base::clock;
 use gs_core::spaces::agent_folder::FolderAgent;
 
+use super::reach::open_the_corner_card;
 use super::rules::{self, Found};
 use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, reach, screens_settings, screens_settings_agent, settle, tab_order, views};
 use crate::frame::Frame;
@@ -23,6 +24,7 @@ use crate::kit::settings::PAGE as SETTINGS_PAGE;
 use crate::kit::{ctl, reg};
 use crate::pages::{Place, SpacePage};
 use crate::pages::onboarding::{OnboardingPicked, OnboardingStep};
+use crate::records::Read;
 use crate::records::activity::ActivitySnapshot;
 use crate::records::settings_agent::{AgentCheckRow, AgentFailure, AgentHealthView};
 use crate::updater::{UpdateSnapshot, UpdateStatus};
@@ -100,8 +102,17 @@ pub(super) fn first_run_onboarding_settings_and_banners_pass_at_all_four_widths(
 	let now_ms = clock::now_ms();
 	let pictures = std::env::var_os(super::GS_LAYOUT_PICTURES).is_some();
 
+	// Nothing overdue and no gap, so the old setup's card and the update's take the corner in turn.
+	let data = move |_| {
+		let mut data = views::with_data(now_ms);
+		views::nothing_overdue(&mut data);
+		if let Read::Ready(lists) = &mut data.deadlines {
+			lists.gaps.clear();
+		}
+		data
+	};
 	for (width, class) in WIDTHS {
-		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
+		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), data, Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 		check_onboarding_flow(&mut cx, window, &frame, width, pictures);
 		check_old_setup_and_update_banners(&mut cx, window, &frame, width, class, pictures);
 		check_five_settings_tabs(&mut cx, window, &frame, width, class, pictures);
@@ -229,6 +240,9 @@ fn check_old_setup_and_update_banners(
 	let away = gpui_kit::MouseMoveEvent { position: gpui_kit::point(gpui_kit::px(2.), gpui_kit::px(2.)), ..Default::default() };
 	cx.update_window(window, |_, window, cx| window.dispatch_event(gpui_kit::PlatformInput::MouseMove(away), cx)).unwrap();
 	settle(cx, window);
+	let title_breaches = check_frame_rules(cx, window, class);
+	assert!(title_breaches.is_empty(), "old-setup notice as its title at {width}:\n{}", title_breaches.join("\n"));
+	open_the_corner_card(cx, window);
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("old-setup-notice")).is_some()).unwrap());
 	let old_breaches = check_frame_rules(cx, window, class);
 	assert!(old_breaches.is_empty(), "old-setup notice at {width}:\n{}", old_breaches.join("\n"));
@@ -249,6 +263,7 @@ fn check_old_setup_and_update_banners(
 	})
 	.unwrap();
 	settle(cx, window);
+	open_the_corner_card(cx, window);
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("update-banner")).is_some()).unwrap());
 	let dl_breaches = check_frame_rules(cx, window, class);
 	assert!(dl_breaches.is_empty(), "update banner downloading at {width}:\n{}", dl_breaches.join("\n"));
@@ -290,6 +305,8 @@ fn check_old_setup_and_update_banners(
 		frame.update(cx, |f, cx| f.set_activity_fixture(ActivitySnapshot::default(), Vec::new(), Vec::new(), Vec::new(), cx));
 	})
 	.unwrap();
+	// The press in the dialog closed the card back to its title.
+	open_the_corner_card(cx, window);
 	cx.update_window(window, |_, window, cx| window.click(ctl("update-banner", "later"), cx)).unwrap();
 	settle(cx, window);
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("update-banner")).is_none()).unwrap());

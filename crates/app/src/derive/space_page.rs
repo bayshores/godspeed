@@ -137,7 +137,7 @@ pub(crate) struct Layout {
 /// sideways late, so they never cross. `hang` of the words' height is the teacher's note unfolded
 /// below its line: the page is centered without it, so the words above it never move as it
 /// unfolds, and only what is under it travels down.
-pub(crate) fn layout(w: f32, h: f32, (words_h, panel_h, hang): (f32, f32, f32), stacked: f32) -> Layout {
+fn layout(w: f32, h: f32, (words_h, panel_h, hang): (f32, f32, f32), stacked: f32) -> Layout {
 	let middle = |part: f32| ((h - part) / 2.).max(END_ROOM);
 	let folded = words_h - hang;
 	// Side by side. A window too narrow for it (only ever on the way to one column) narrows the
@@ -179,13 +179,14 @@ pub(crate) fn fits_beside(room: f32, pane_w: f32) -> bool {
 /// Where the file pane stands in a room `w` by `h` under the top bar, and how wide the page beside
 /// it is. `open` goes from gone (0) to open (1): it comes in from the window's right edge. `cover`
 /// goes from beside the page (0), `pane_w` wide at the right, to over the whole page (1), with the
-/// page's own margins. Either way it ends above `corner`, the corner cards' room. A spring's
-/// overshoot of `cover` is held, so the page never grows past the window.
+/// page's own margins. Either way it keeps the room at its foot above `corner`, the corner card's
+/// room, as it keeps it above the window's foot. A spring's overshoot of `cover` is held, so the page
+/// never grows past the window.
 pub(crate) fn file_pane((w, h): (f32, f32), pane_w: f32, (open, cover): (f32, f32), corner: f32) -> (Rect, f32) {
 	let cover = cover.clamp(0., 1.);
 	let mix = |beside: f32, over: f32| beside + (over - beside) * cover;
 	let (width, right) = (mix(pane_w, (w - 2. * COLUMN_SIDE).max(0.)), mix(PANE_SIDE, COLUMN_SIDE));
-	let (top, bottom) = (mix(PANE_TOP, END_ROOM), mix(PANE_SIDE, END_ROOM).max(corner));
+	let (top, bottom) = (mix(PANE_TOP, END_ROOM), mix(PANE_SIDE, END_ROOM) + corner);
 	let pane = Rect { x: w - (width + right) * open, y: top, w: width, h: (h - top - bottom).max(0.) };
 	(pane, w - (pane_w + PANE_SIDE) * open * (1. - cover))
 }
@@ -195,10 +196,25 @@ pub(crate) fn stacked_at(w: f32) -> f32 {
 	if w < NARROW { 1. } else { 0. }
 }
 
+/// The page in a room `w` by `h` as drawn: where its parts sit at one size, and how much larger a very
+/// wide window draws them about the page's top left corner.
+pub(crate) fn drawn(w: f32, h: f32, (words_h, panel_h, hang): (f32, f32, f32), stacked: f32) -> (Layout, f32) {
+	// An unfolding note grows the page no size, so nothing above it moves.
+	let up = size_up(w, h, (words_h - hang).max(panel_h));
+	(layout(w / up, h / up, (words_h, panel_h, hang), stacked), up)
+}
+
+impl Rect {
+	/// The box drawn `up` times larger about the room's top left corner.
+	pub(crate) fn scaled(self, up: f32) -> Rect {
+		Rect { x: self.x * up, y: self.y * up, w: self.w * up, h: self.h * up }
+	}
+}
+
 /// How much larger a very wide window draws the page: from 1 at 1600 wide to about 1.17 at 2000,
 /// and only as far as the window's height leaves room for the taller of the page's two parts
 /// (`tallest`, at 1).
-pub(crate) fn size_up(w: f32, h: f32, tallest: f32) -> f32 {
+fn size_up(w: f32, h: f32, tallest: f32) -> f32 {
 	const FROM: f32 = 1600.;
 	const TO: f32 = 2000.;
 	const MOST: f32 = 1.17;
@@ -239,7 +255,9 @@ mod tests {
 			assert!(half.x > file_pane((720., 800.), 368., (1., cover), 0.).0.x && half.x < 720., "half open, the pane is on its way: {half:?}");
 		}
 		let (above, _) = file_pane((720., 800.), 368., (1., 1.), 200.);
-		assert_eq!(above.y + above.h, 600., "the pane ends above 200 of corner cards");
+		assert_eq!(above.y + above.h, 576., "over the page, the pane ends its 24 of room above 200 of corner card");
+		let (beside, _) = file_pane((1440., 800.), 368., (1., 0.), 200.);
+		assert_eq!(beside.y + beside.h, 584., "beside the page, the pane ends its 16 of room above 200 of corner card");
 	}
 
 	#[test]

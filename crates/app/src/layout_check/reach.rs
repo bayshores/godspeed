@@ -4,13 +4,13 @@
 
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, Bounds, ElementId, HeadlessAppContext, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, Pixels, PlatformInput, ScrollDelta, Window, point, px};
+use gpui_kit::{AnyWindowHandle, Bounds, ElementId, HeadlessAppContext, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, Pixels, PlatformInput, ScrollDelta, ScrollEvent, Window, point, px};
 use gs_base::clock;
 
 use super::rules;
 use super::{click_and_settle, open, settle, views};
 use crate::headless;
-use crate::kit::ctl;
+use crate::kit::{ctl, reg};
 use crate::pages::{Place, SpacePage};
 
 /// Each step's clicks, and the place they land at.
@@ -36,9 +36,11 @@ fn steps() -> Vec<(Vec<ElementId>, Place)> {
 }
 
 /// Scrolls the region `control` is in until the control is wholly in sight (and clear of any
-/// floating corner card), as a learner scrolls a long page. A click lands on a control's middle,
-/// which a half-shown control may not show. A control its region cannot scroll out from under a
-/// corner card is a breach: the page's scroll lacks `corner_room::foot`.
+/// floating corner card), as a learner scrolls a long page: with the pointer on the page clear of the
+/// card, which takes the wheel itself, to the middle of the region's room above the card when it
+/// stands across its column, else to the region's middle. A click lands on a control's middle, which
+/// a half-shown control may not show. A control its region cannot scroll out from under a corner
+/// card is a breach: the page's scroll lacks `corner_room::foot`.
 pub(super) fn scroll_to(cx: &mut HeadlessAppContext, window: AnyWindowHandle, control: &ElementId) {
 	let still_covered = cx
 		.update_window(window, |_, window, cx| {
@@ -53,17 +55,24 @@ pub(super) fn scroll_to(cx: &mut HeadlessAppContext, window: AnyWindowHandle, co
 			for tries in 0..=4 {
 				let found = window.try_find(control.clone())?;
 				let region = found.path().iter().rev().find(|id| matches!(id, ElementId::Name(name) if name.starts_with("reg:scroll:"))).cloned()?;
-				let (shown, wanted) = (window.find(region.clone()).bounds(), found.bounds());
+				let scroll = window.find(region.clone());
+				assert!(scroll.visible(), "{control:?} is in {region:?}, which is not shown");
+				let (shown, wanted) = (scroll.bounds(), found.bounds());
+				let card = window.try_find(reg("corner-card")).map(|card| card.bounds());
+				// The foot of the room the region shows above the card where it stands across `left..right`.
+				let clear_bottom = |left: Pixels, right: Pixels| card.filter(|card| card.left() < right && card.right() > left).map_or(shown.bottom(), |card| shown.bottom().min(card.top()).max(shown.top()));
+				let clear_mid = |left: Pixels, right: Pixels| shown.top() + (clear_bottom(left, right) - shown.top()) / 2.;
 				if found.visible() && wanted.top() >= shown.top() && wanted.bottom() <= shown.bottom() && !under(window, found.path(), wanted, true) {
 					return None;
 				}
 				if tries == 4 {
 					return under(window, found.path(), wanted, false).then(|| format!("{control:?}"));
 				}
-				let shown_mid = shown.top() + shown.size.height / 2.;
-				let wanted_mid = wanted.top() + wanted.size.height / 2.;
-				let delta = shown_mid - wanted_mid;
-				window.scroll(region, ScrollDelta::Pixels(point(px(0.), delta)), cx);
+				let delta = clear_mid(wanted.left(), wanted.right()) - (wanted.top() + wanted.size.height / 2.);
+				let x = shown.center().x;
+				let position = point(x, clear_mid(x, x + px(1.)));
+				window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position, ..Default::default() }), cx);
+				window.dispatch_event(PlatformInput::Scroll(ScrollEvent { position, delta: ScrollDelta::Pixels(point(px(0.), delta)), ..Default::default() }), cx);
 				window.render_frame(cx);
 				window.render_frame(cx);
 			}
@@ -75,22 +84,35 @@ pub(super) fn scroll_to(cx: &mut HeadlessAppContext, window: AnyWindowHandle, co
 	}
 }
 
-/// Scrolls every key inside a page's scroll into sight, so `scroll_to` fails on any key its page
-/// leaves under a corner card.
+/// Scrolls every key inside a shown page's scroll into sight, so `scroll_to` fails on any key its
+/// page leaves under a corner card. A scroll hidden whole, as the space page under a file open over a
+/// narrow window, draws no key.
 pub(super) fn every_key_clears_the_corner(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 	let keys: Vec<ElementId> = cx
 		.update_window(window, |_, window, _| {
-			let in_scroll = |path: &[ElementId]| path.iter().any(|id| matches!(id, ElementId::Name(name) if name.starts_with("reg:scroll:")));
+			let shown_scroll = |path: &[ElementId]| {
+				path.iter().rev().find(|id| matches!(id, ElementId::Name(name) if name.starts_with("reg:scroll:"))).is_some_and(|region| window.try_find(region.clone()).is_some_and(|region| region.visible()))
+			};
 			window
 				.elements()
 				.iter()
-				.filter(|el| in_scroll(el.path()) && el.path().last().is_some_and(|id| matches!(id, ElementId::Name(name) if name.starts_with("ctl:"))))
+				.filter(|el| el.path().last().is_some_and(|id| matches!(id, ElementId::Name(name) if name.starts_with("ctl:"))) && shown_scroll(el.path()))
 				.filter_map(|el| el.path().last().cloned())
 				.collect()
 		})
 		.unwrap();
 	for key in &keys {
 		scroll_to(cx, window, key);
+	}
+}
+
+/// Opens the corner card from its title where it rests as one, as a learner presses the title row,
+/// and lets it grow; a card resting whole is left as it is.
+pub(super) fn open_the_corner_card(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+	let title = ctl("corner-title", "open");
+	if cx.update_window(window, |_, window, _| window.try_find(title.clone()).is_some()).unwrap() {
+		click_in_sight(cx, window, title);
+		settle(cx, window);
 	}
 }
 

@@ -7,7 +7,7 @@ use gs_core::contracts::ideas::{IdeaOn, IdeaPick};
 use gs_core::study::homework::has_problems;
 
 use crate::derive::deadline_keys::{can_study, can_work_on};
-use crate::derive::gap_card::update_line;
+use crate::derive::corner_card::update_line;
 use crate::derive::lesson::open_problem_name;
 use crate::derive::progress::{due_passed, upcoming};
 use crate::derive::time_left;

@@ -2,15 +2,12 @@
 //! the old Codex MCP config entry) with `Remove old setup` and `Dismiss` actions. Its words use
 //! `tokens.bar.*` over the card's glass.
 
-use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Pixels, SharedString, TestSupportExt as _, px};
+use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _};
 
-use super::keys;
+use super::corner_card::{self, Drawn};
 use super::popup::OnAction;
-use super::update_banner::BANNER_WIDTH;
 use super::words::{Role, Words};
-use super::reg;
 use crate::look::ActiveLook as _;
 
 const PAGE: &str = "old-setup";
@@ -46,6 +43,7 @@ fn split_sentence(text: &str) -> (&str, &str) {
 }
 
 /// State and callbacks needed to draw the old-setup corner notice.
+#[derive(Clone)]
 pub(crate) struct OldSetupNoticeModel {
 	pub(crate) plugin: bool,
 	pub(crate) codex: bool,
@@ -57,15 +55,14 @@ pub(crate) struct OldSetupNoticeModel {
 	pub(crate) on_dismiss: OnAction,
 }
 
-/// Draws the corner pop-up card when a retired setup was detected (or just removed).
-pub(crate) fn old_setup_notice(model: OldSetupNoticeModel, max_w: Pixels, cx: &App) -> Option<AnyElement> {
+/// Draws the corner pop-up card when a retired setup was detected (or just removed). When
+/// `on_close` is given (a card grown from its title row), the head includes the `×` close key.
+pub(crate) fn old_setup_notice(model: OldSetupNoticeModel, on_close: Option<OnAction>, cx: &App) -> Option<Drawn> {
 	let lines = old_setup_lines(model.plugin, model.codex, model.short.as_ref());
 	if lines.is_empty() && model.removed.is_none() {
 		return None;
 	}
-	let tokens = &cx.look().tokens;
-	let bar = &tokens.bar;
-	let width = max_w.min(px(BANNER_WIDTH));
+	let bar = &cx.look().tokens.bar;
 
 	let (title, body_lines): (String, Vec<String>) = if let Some((p, c)) = model.removed {
 		(removed_note(p, c), Vec::new())
@@ -90,40 +87,29 @@ pub(crate) fn old_setup_notice(model: OldSetupNoticeModel, max_w: Pixels, cx: &A
 
 	let actions = if model.removed.is_some() {
 		let on_dismiss = model.on_dismiss;
-		let ok_btn = keys::plain(PAGE, "ok", "OK", cx).on_click(move |_, window, cx| on_dismiss(window, cx));
-		h_flex().w_full().justify_end().pt(px(4.)).child(ok_btn)
+		let ok_btn = corner_card::key(PAGE, "ok", "OK", cx).on_click(move |_, window, cx| on_dismiss(window, cx));
+		corner_card::keys([ok_btn])
 	} else {
 		let on_dismiss = model.on_dismiss;
 		let on_remove = model.on_remove;
-		let dismiss = keys::plain(PAGE, "dismiss", "Dismiss", cx).on_click(move |_, window, cx| on_dismiss(window, cx));
-		let mut remove = keys::plain(PAGE, "remove", if model.busy { "Removing…" } else { "Remove old setup" }, cx);
+		let dismiss = corner_card::key(PAGE, "dismiss", "Dismiss", cx).on_click(move |_, window, cx| on_dismiss(window, cx));
+		let mut remove = corner_card::fit_key(PAGE, "remove", if model.busy { "Removing…" } else { "Remove old setup" }, cx);
 		if model.busy {
 			remove = remove.disabled(true);
 		} else {
 			remove = remove.on_click(move |_, window, cx| on_remove(window, cx));
 		}
-		h_flex().w_full().justify_end().gap(px(8.)).pt(px(4.)).child(dismiss).child(remove)
+		corner_card::keys([dismiss, remove])
 	};
 
-	Some(
-		v_flex()
-			.id(reg("old-setup-notice"))
-			.w(width)
-			.px(px(18.))
-			.py(px(16.))
-			.gap(px(8.))
-			.bg(bar.fill)
-			.border_2()
-			.border_color(bar.rim)
-			.rounded(tokens.card.radius)
-			.occlude()
-			.child(Words::new(title, Role::Section, bar.ink).named(PAGE, "title").wraps())
-			.children(body_els)
-			.children(err_el)
-			.child(actions)
-			.test_support()
-			.into_any_element(),
-	)
+	let title = SharedString::from(title);
+	let card = corner_card::card("old-setup-notice", cx)
+		.child(corner_card::head(PAGE, title.clone(), on_close, cx))
+		.children(body_els)
+		.children(err_el)
+		.child(actions)
+		.test_support();
+	Some(Drawn { title, card: card.into_any_element() })
 }
 
 #[cfg(test)]

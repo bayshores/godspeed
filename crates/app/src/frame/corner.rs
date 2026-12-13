@@ -1,11 +1,11 @@
-//! Corner upkeep cards (the gap card and `OverdueCard`) and live `ask_teacher`: owns the per-window
-//! dismissed-gap set, multi-overdue tick selection, single-send save guards, and error lines.
+//! What the corner upkeep cards (the gap card and `OverdueCard`) do, and live `ask_teacher`: owns the
+//! per-window dismissed-gap set, multi-overdue tick selection, single-send save guards, and error
+//! lines. Which card shows, and how: `corner_spot.rs`.
 
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
 use std::time::Duration;
 
-use gpui_kit::{AnyElement, Context, SharedString, Task, Window, px};
+use gpui_kit::{Context, SharedString, Task};
 use gs_core::messages::input_events::ChatInput;
 use gs_services::outcome::Stop;
 use gs_services::spaces::deadline_requests::not_yet;
@@ -15,23 +15,22 @@ use gs_services::turns::lessons::create_chat;
 use gs_services::turns::learner_sent::SentFrom;
 
 use super::Frame;
-use super::check_offer::OfferAnswer;
+use super::corner_spot::Spot;
 use crate::bridge;
-use crate::derive::gap_card::{corner_cards_held, gap_to_show, overdue_to_ask, update_line};
+use crate::derive::corner_card::update_line;
 use crate::derive::space_dialog::{SpaceCheckCard, SpaceCheckOffer, add_check, undone_words};
-use crate::kit::gap_notice::{GapCardModel, gap_card};
-use crate::kit::overdue_notice::{OverdueModel, overdue_notice};
 use crate::kit::notice::NoticeSpec;
 use crate::kit::one_window::right_column::RightGapData;
-use crate::kit::space_check::{SpaceCheckMode, SpaceCheckOfferView, SpaceCheckView, space_check_card, space_check_offer_card};
-use crate::pages::{Place, SpacePage};
+use crate::kit::space_check::SpaceCheckMode;
 use crate::records::feed::Feed;
 use crate::records::send::send_input;
 
 const CHECK_UNDONE_LEAVE: Duration = Duration::from_secs(3);
 
-/// Window-scoped state for the persistent corner cards above `NoticeStack`.
+/// Window-scoped state for the corner card under `NoticeStack`.
 pub(super) struct CornerState {
+	/// The corner card shown and the one leaving, as last drawn.
+	pub(super) spot: Spot,
 	/// Missing-deadline gap keys handed to the teacher during this run of the window.
 	pub(super) gap_updated: HashSet<SharedString>,
 	pub(super) gap_busy: bool,
@@ -63,6 +62,7 @@ pub(super) struct CornerState {
 impl Default for CornerState {
 	fn default() -> Self {
 		Self {
+			spot: Spot::default(),
 			gap_updated: HashSet::new(),
 			gap_busy: false,
 			gap_error: None,
@@ -370,99 +370,6 @@ impl Frame {
 		);
 		self.corner._check_undo.insert(run, task);
 		cx.notify();
-	}
-
-	/// Builds at most one persistent corner upkeep card (`SpaceCheck`, the gap card, or
-	/// `OverdueCard`) stacked directly above `NoticeStack`.
-	pub(super) fn corner_cards_drawn(&self, window: &Window, cx: &Context<Self>) -> Vec<AnyElement> {
-		let place = self.place.shown();
-		if corner_cards_held(place) {
-			return Vec::new();
-		}
-		let data = self.feed.read(cx).data();
-		if let Some((check, mode)) = self.corner.space_checks.first() {
-			let space_name = data
-				.spaces
-				.ready()
-				.and_then(|spaces| spaces.iter().find(|s| s.id == check.space_id))
-				.map_or_else(|| SharedString::from("a space"), |s| s.name.clone());
-			let (open_frame, open_space) = (cx.entity(), check.space_id.clone());
-			let (undo_frame, undo_space, undo_run) = (cx.entity(), check.space_id.clone(), check.run.clone());
-			let (close_frame, close_run) = (cx.entity(), check.run.clone());
-			return vec![space_check_card(
-				SpaceCheckView {
-					check: check.clone(),
-					teacher: data.teacher_name(),
-					space_name,
-					mode: mode.clone(),
-					on_open: Rc::new(move |_, cx| {
-						open_frame.update(cx, |frame, cx| frame.go(Place::Space { id: open_space.clone(), page: SpacePage::Progress }, cx));
-					}),
-					on_undo: Rc::new(move |_, cx| undo_frame.update(cx, |frame, cx| frame.undo_space_check(undo_space.clone(), undo_run.clone(), cx))),
-					on_close: Rc::new(move |_, cx| close_frame.update(cx, |frame, cx| frame.dismiss_space_check(&close_run, cx))),
-				},
-				cx,
-			)];
-		}
-		if let Some(offer) = self.corner.check_offers.first() {
-			let (skip_frame, run_frame, space) = (cx.entity(), cx.entity(), offer.space_id.clone());
-			let skip_space = space.clone();
-			return vec![space_check_offer_card(
-				SpaceCheckOfferView {
-					offer: offer.clone(),
-					busy: self.corner.offer_busy,
-					error: self.corner.offer_error.as_ref().filter(|(of, _)| of == &offer.space_id).map(|(_, why)| why.clone()),
-					on_skip: Rc::new(move |_, cx| skip_frame.update(cx, |frame, cx| frame.answer_check_offer(skip_space.clone(), OfferAnswer::Skip, cx))),
-					on_run: Rc::new(move |_, cx| run_frame.update(cx, |frame, cx| frame.answer_check_offer(space.clone(), OfferAnswer::Run, cx))),
-				},
-				cx,
-			)];
-		}
-		let (Some(spaces), Some(deadlines)) = (data.spaces.ready(), data.deadlines.ready()) else {
-			return Vec::new();
-		};
-		let max_w = (window.viewport_size().width - px(32.)).max(px(200.)).min(px(560.));
-		let color_of = |space_id: &str| spaces.iter().find(|s| !s.closed && s.id.as_ref() == space_id).map_or(0, |s| s.color_index);
-		let open_ids: HashSet<&str> = spaces.iter().filter(|s| !s.closed).map(|s| s.id.as_ref()).collect();
-		if let Some(gap) = gap_to_show(&deadlines.gaps, place, &open_ids, &self.corner.gap_updated) {
-			let space = spaces.iter().find(|s| !s.closed && s.id.as_ref() == gap.space_id.as_str());
-			let space_name = space.map(|s| s.name.clone()).unwrap_or_default();
-			let space_color = space.map_or(0, |s| s.color_index);
-			return vec![gap_card(
-				GapCardModel {
-					frame: cx.entity(),
-					gap: gap.clone(),
-					space_name,
-					space_color,
-					teacher: data.teacher_name(),
-					busy: self.corner.gap_busy,
-					error: self.corner.gap_error.as_ref().filter(|(k, _)| k.as_ref() == gap.key.as_str()).map(|(_, msg)| msg.clone()),
-				},
-				max_w,
-				cx,
-			)];
-		}
-		// Overdue deadlines wait in the corner on every page that holds corner cards.
-		let overdue: Vec<_> = overdue_to_ask(&deadlines.open, &deadlines.overdue_asked, self.now)
-			.into_iter()
-			.map(|d| (d.clone(), color_of(&d.space_id)))
-			.collect();
-		if !overdue.is_empty()
-			&& let Some(card) = overdue_notice(
-				OverdueModel {
-					frame: cx.entity(),
-					deadlines: overdue,
-					ticked: self.corner.overdue_ticked.clone(),
-					busy: self.corner.overdue_busy,
-					error: self.corner.overdue_error.clone(),
-				},
-				max_w,
-				cx,
-			)
-		{
-			return vec![card];
-		}
-		Vec::new()
 	}
 }
 

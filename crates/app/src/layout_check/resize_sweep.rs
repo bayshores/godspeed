@@ -133,9 +133,13 @@ fn parts(found: &[Found]) -> Vec<(String, (String, Bounds<Pixels>))> {
 }
 
 /// The area of a part, where a menu's anchor (`reg:pop-key:`) is in the area of the key it holds,
-/// since it is drawn as that key, and a box that clips part of a key (`reg:clip:`), as a tab's tag
-/// that comes and goes, in the area of the innermost key it is in, since it moves with that key.
+/// since it is drawn as that key, a box that clips part of a key (`reg:clip:`), as a tab's tag
+/// that comes and goes, in the area of the innermost key it is in, since it moves with that key,
+/// and anything drawn inside `reg:corner-card` in `corner-card`, since it rides the card's glass.
 fn area_of(part: &Found, found: &[Found]) -> String {
+	if found.iter().any(|other| other.name == "reg:corner-card" && part.inside(other)) {
+		return "corner-card".to_owned();
+	}
 	let key = if part.name.starts_with("reg:pop-key:") {
 		found.iter().find(|other| other.name.starts_with("ctl:") && other.inside(part))
 	} else if part.name.starts_with("reg:clip:") {

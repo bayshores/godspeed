@@ -15,8 +15,8 @@ use self::mock_dialog::draw_new_mock_dialog;
 use crate::derive::space_page::{Large, Rect, file_pane, fits_beside};
 use crate::kit::ask::quick_check::quick_check_card;
 use crate::kit::chats_files_sheet::{ChatsFilesSheet, chats_files_sheet, two_columns};
+use crate::kit::corner_room::{self, PageParts};
 use crate::kit::dialog::Open;
-use crate::kit::{corner_room, glass, keys};
 use crate::kit::one_window::chats_rail::{chat_filter_well, clear_chat_filter, open_chat, toggle_all_chats};
 use crate::kit::one_window::files_column::{KeyCallback, SpaceLeftColumnSpec, below_chats, sheet_lists, space_left_column};
 use crate::kit::one_window::middle_sheet::{one_window_composer, run_continue_target};
@@ -25,7 +25,7 @@ use crate::kit::one_window::RIGHT_COL_W;
 use crate::kit::one_window::right_file::{RightFileData, right_file_view};
 use crate::kit::one_window::right_switcher::resolve_right_tab;
 use crate::kit::placeholder::{block, part};
-use crate::kit::{reg, reg_fills};
+use crate::kit::{glass, keys, reg, reg_fills};
 use crate::kit::space_page::{OnDeadline, PAGE, Panel, SpacePage, WordKeys, space_page, with_the_words};
 use crate::kit::words::{Role, Words};
 use crate::kit::writing_row::OnPress;
@@ -42,6 +42,7 @@ use crate::view_state::RightTab;
 pub(crate) fn progress(model: &ProgressModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	model.page.update(cx, |p, cx| p.flush_pending_filter_clears(window, cx));
 	if !matches!(model.shown, Read::Ready(_)) {
+		corner_room::tell(PageParts { space: model.space.id.clone(), window: window.viewport_size(), whole: corner_room::whole(cx), room: room.size, parts: None, file: None, title_obstacles: Vec::new() }, window, cx);
 		let body = part(
 			(PAGE, "page"),
 			&model.shown,
@@ -105,7 +106,7 @@ fn page_of(model: &ProgressModel, shown: &Shown, room: Room, window: &mut Window
 		let frame = model.frame.clone();
 		cx.defer(move |cx| frame.update(cx, |f, cx| f.close_right_file(space, false, cx)));
 	}
-	// The room above the lasting corner cards glides on a resting page and moves with a tab switch's
+	// The room above the lasting corner card glides on a resting page and moves with a tab switch's
 	// words, as the panel's parts do.
 	let corner = with_the_words("corner", cards, &words, window, cx);
 	let (at, page_w) = file_pane((width, height), RIGHT_COL_W, (pane, cover), corner);
@@ -119,17 +120,49 @@ fn page_of(model: &ProgressModel, shown: &Shown, room: Room, window: &mut Window
 	} else {
 		Under::Covered
 	};
+	let file_open = file.is_some();
 	let open_file = file.map(|file| file_pane_box(model, file, at, (pane, cover, closing), cover_keys, window, cx));
-	// The page takes the room above the lasting corner cards, so no card lies over its keys, and its
-	// parts travel with the room as a card comes or goes.
-	let page = space_page(
-		SpacePage { room: size(px(page_w), room.size.height - px(corner)), words, stacked, measured: &measured, scroll: &model.scroll, keys: word_keys(model), panel: panel_of(model, shown, window, cx) },
+	// The page lays out in the room above the corner card as it rests, so a page that fits there has
+	// no key under it, and its parts travel with the room as a card comes or goes. A taller page runs
+	// on under the card to the window's foot, never cut at its edge.
+	let whole = corner_room::whole(cx);
+	let (rest_open, rest_cover) = (if file_open { 1. } else { 0. }, if beside { 0. } else { 1. });
+	// Measure an open file pane at its full natural height (without shrinking for a whole card), so
+	// opening a file never squashes the preview into a tall void under a 3-row card.
+	let (rest_pane, rest_page_w) = file_pane((width, height), RIGHT_COL_W, (rest_open, rest_cover), 0.);
+	let (page, parts) = space_page(
+		SpacePage {
+			room: size(px(page_w), room.size.height - px(corner)),
+			foot: px(corner),
+			whole,
+			rest_width: px(rest_page_w),
+			words,
+			stacked,
+			measured: &measured,
+			scroll: &model.scroll,
+			keys: word_keys(model),
+			panel: panel_of(model, shown, window, cx),
+		},
 		window,
 		cx,
 	);
+	// The corner rests its card whole only where it would lie over none of this: the page's parts as
+	// they would lie at rest with the whole card under them, unless the open file hides them, and the
+	// open file pane at its natural height.
+	let (shows, title_obstacles) = if file_open && !beside { (&[][..], Vec::new()) } else { (&parts.under_whole[..], parts.title_obstacles.to_vec()) };
+	let told = PageParts {
+		space: model.space.id.clone(),
+		window: window.viewport_size(),
+		whole,
+		room: room.size,
+		parts: Some(shows.to_vec()),
+		file: file_open.then_some(rest_pane),
+		title_obstacles,
+	};
+	corner_room::tell(told, window, cx);
 	// The page's box has no id of its own, so hiding it keeps every key's path, and with it the focus
 	// a closing file gives back.
-	let room_box = div().absolute().left_0().top_0().bottom(px(corner)).w(px(page_w)).child(page);
+	let room_box = div().absolute().left_0().top_0().bottom_0().w(px(page_w)).child(page);
 	let page = match under {
 		Under::Clear => room_box,
 		Under::Covered => inert(room_box),

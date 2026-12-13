@@ -1,14 +1,15 @@
 //! How a space's page and its Chats and files sheet look, in the drawn window: the one bright key
 //! while the learner writes, "N more" as a tile, the arrow tile at the end of the large words, the
 //! teacher's note on one line and unfolding in place from its tile, the sheet's full-size keys and
-//! its foot above the corner cards, and a Made row's count level with its name.
+//! its foot above the corner card, one corner card at a time, and a Made row's count level with its
+//! name.
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, Bounds, ElementId, HeadlessAppContext, Pixels, px, size};
 use gs_base::clock;
 
 use super::progress_views::{FULL, SPARSE, many_deadlines, new_space, progress_full};
-use super::reach::{click_in_sight, sized_up};
+use super::reach::{click_in_sight, every_key_clears_the_corner, sized_up};
 use super::space_page_motion::next_frame;
 use super::{HEIGHT, check_frame_rules, frames_asked_at_rest, max_channel_diff, open_in, sample_pixel, settle, tab_to};
 use crate::headless;
@@ -204,28 +205,27 @@ fn the_sheets_keys_are_full_size() {
 	assert!(shows(&mut cx, window, "txt:ow-files:add"), "the sheet's Add files key has no words");
 }
 
-/// In the shortest, narrowest window, with a notice in the corner, the sheet ends above the corner
-/// cards, so none of its rows is ever under them, and the gate sees the two.
+/// In the shortest, narrowest window, with the teacher's card in the corner, the sheet ends above
+/// it, so none of its rows is ever under it, and the gate sees the two.
 #[test]
-fn the_sheet_ends_above_the_corner_cards() {
+fn the_sheet_ends_above_the_corner_card() {
 	let (mut cx, window, _) = open_in(size(px(720.), px(600.)), |_| progress_full(clock::now_ms()), space(FULL));
 	settle(&mut cx, window);
 	click_in_sight(&mut cx, window, ctl("progress", "chats-and-files"));
 	settle(&mut cx, window);
 	let (sheet, corner) = (drawn(&mut cx, window, reg("chats-files:sheet")), drawn(&mut cx, window, reg("corner-slot")));
-	assert!(sheet.bottom() <= corner.top(), "the sheet {sheet:?} reaches under the corner cards {corner:?}");
+	assert!(sheet.bottom() <= corner.top(), "the sheet {sheet:?} reaches under the corner card {corner:?}");
 	let breaches = check_frame_rules(&mut cx, window, Width::Narrow);
 	assert!(breaches.is_empty(), "the sheet over a corner card breaks the rules: {breaches:#?}");
 }
 
-/// In a window 600 tall with three corner cards up, the sheet still shows its head and the chats'
-/// head and two rows whole, however little room the cards leave.
+/// In a window 600 tall with three corner cards wanting the corner, the sheet still shows its head
+/// and the chats' head and two rows whole above the one that shows.
 #[test]
-fn the_sheet_keeps_its_head_and_two_rows_under_three_corner_cards() {
+fn the_sheet_keeps_its_head_and_two_rows_while_three_corner_cards_want_the_corner() {
 	let (mut cx, window, frame) = open_in(size(px(720.), px(600.)), |_| progress_full(clock::now_ms()), space(FULL));
 	cx.update(|cx| frame.update(cx, two_more_cards));
 	settle(&mut cx, window);
-	// The three cards cover the whole page at this size, so the sheet opens from the keys.
 	cx.update_window(window, |_, window, cx| window.press("secondary-b", cx)).unwrap();
 	settle(&mut cx, window);
 	let lists = drawn(&mut cx, window, reg("scroll:chats-files"));
@@ -245,20 +245,68 @@ fn the_sheet_keeps_its_head_and_two_rows_under_three_corner_cards() {
 	assert!(rows[1].bottom() <= lists.bottom() + px(0.5), "the sheet's lists {lists:?} end before its second chat row {:?}", rows[1]);
 }
 
-/// Puts the old-setup and update cards in the corner beside the teacher's, three cards in all.
+/// Makes the old-setup and update cards want the corner beside the teacher's, three cards in all.
 fn two_more_cards(frame: &mut crate::frame::Frame, cx: &mut gpui_kit::Context<crate::frame::Frame>) {
 	frame.set_old_setup_fixture(true, true, "~/godspeed", cx);
 	frame.set_update_snapshot_fixture(Some(UpdateSnapshot { status: UpdateStatus::Downloading, version: Some("0.7.0".to_owned()), percent: Some(42), revision: 1 }), cx);
 }
 
-/// The page keeps the room above the lasting corner cards, so no card lies over a key of the page or
-/// of the file open beside it: with the teacher's card alone and with three cards, at 720, 1020 and
-/// 1440 wide, with and without a file open. At 720 by 600 three cards cover the window whole, which
-/// is the corner stack's own fault, so that size is asked with the teacher's card alone.
+/// A corner card drawn in `window`: its name, where it is drawn, and whether it is leaving the corner.
+struct Drawn {
+	name: String,
+	bounds: Bounds<Pixels>,
+	leaving: bool,
+}
+
+/// The corner cards drawn in `window`: the one that shows, and any leaving the corner.
+fn corner_cards(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Vec<Drawn> {
+	cx.update_window(window, |_, window, _| {
+		window
+			.elements()
+			.iter()
+			.filter_map(|element| {
+				let [.., ElementId::Name(holder), ElementId::Name(card)] = element.path() else { return None };
+				let leaving = match holder.as_ref() {
+					"reg:corner-card" => false,
+					"reg:corner-card-leaving" => true,
+					_ => return None,
+				};
+				card.starts_with("reg:").then(|| Drawn { name: card.to_string(), bounds: element.bounds(), leaving })
+			})
+			.collect()
+	})
+	.unwrap()
+}
+
+fn names(cards: &[Drawn]) -> Vec<&str> {
+	cards.iter().map(|card| card.name.as_str()).collect()
+}
+
+/// The corner card rests whole only where it would lie over nothing of the space page, and as its
+/// title elsewhere, decided from the page's own boxes (its large words, its panel and an open file)
+/// by `room_beside` and `form_at_rest`. Where it rests whole, no key and no words of the page lie
+/// under it, the boxes the page told the corner are the ones drawn, and the same rule on the drawn
+/// boxes finds room. Where it rests as its title, no key of the Ask box lies under the title row, and
+/// every key of the page scrolls wholly clear of it. It never covers the top bar or a pop-up. Each
+/// window is asked with the teacher's card alone and with three wanting the corner, with and without
+/// a file open. Windows the owner names must rest as they do, so a change of layout cannot quietly
+/// make every window one form.
 #[test]
-fn the_corner_cards_lie_over_no_key_of_the_page() {
-	for (w, h, cards) in [(720., 600., &[false][..]), (720., 900., &[false, true]), (1020., 800., &[false, true]), (1440., 900., &[false, true])] {
-		for &three in cards {
+fn the_corner_card_rests_whole_only_clear_of_the_page_and_as_its_title_elsewhere() {
+	use crate::derive::corner_card::room_beside;
+	use crate::derive::space_page::Rect;
+	use crate::kit::space_page::PAGE;
+
+	const WINDOWS: [(f32, f32); 9] = [(720., 600.), (720., 900.), (760., 560.), (900., 600.), (1020., 800.), (1440., 900.), (1720., 1000.), (2200., 1200.), (2560., 1440.)];
+	// Without a file: the page leaves the card room at 1440 by 900 (the panel ends about 450 down, the
+	// card starts about 605) and in the very wide windows; it does not in the shortest one.
+	const WHOLE: [(f32, f32); 3] = [(1440., 900.), (2200., 1200.), (2560., 1440.)];
+	const TITLE: [(f32, f32); 1] = [(720., 600.)];
+	let boxes = [format!("reg:{PAGE}:words"), format!("reg:{PAGE}:panel"), format!("reg:{PAGE}:file-pane")];
+	let rect = |b: Bounds<Pixels>| Rect { x: f32::from(b.left()), y: f32::from(b.top()), w: f32::from(b.size.width), h: f32::from(b.size.height) };
+	let mut breaches = Vec::new();
+	for (w, h) in WINDOWS {
+		for three in [false, true] {
 			for file in [false, true] {
 				let (mut cx, window, frame) = open_in(size(px(w), px(h)), |_| progress_full(clock::now_ms()), space(FULL));
 				if three {
@@ -271,11 +319,105 @@ fn the_corner_cards_lie_over_no_key_of_the_page() {
 				settle(&mut cx, window);
 				let shot = format!("sp-cards-{}-{}{w}x{h}", if three { 3 } else { 1 }, if file { "file-" } else { "" });
 				headless::picture(&mut cx, window, &shot);
+				let cards = corner_cards(&mut cx, window);
 				let found = cx.update_window(window, |_, window, _| super::rules::Found::all(&window.elements())).unwrap();
-				let cards = found.iter().filter(|element| element.name.starts_with("reg:corner-cards")).count();
-				assert_eq!(cards, 1, "{shot}: the corner cards are not drawn");
-				let breaches = super::rules::cards_clear_of_keys(&found);
-				assert!(breaches.is_empty(), "{shot}: {breaches:#?}");
+				let whole = match names(&cards)[..] {
+					["reg:gap-notice"] => true,
+					["reg:corner-title"] => false,
+					ref other => panic!("{shot}: the teacher's card does not rest alone, whole or as its title: {other:?}"),
+				};
+				if !file && WHOLE.contains(&(w, h)) && !whole {
+					breaches.push(format!("{shot}: the card rests as its title where the page leaves it room"));
+				}
+				if !file && TITLE.contains(&(w, h)) && whole {
+					breaches.push(format!("{shot}: the card rests whole where the page leaves it no room"));
+				}
+				let covered = super::rules::card_clear_of_the_bar_and_pop_ups(&found);
+				assert!(covered.is_empty(), "{shot}: {}", covered.join("\n"));
+				if whole {
+					breaches.extend(super::rules::card_clear_of(&found, &["ctl:", "txt:", "cut:"]).into_iter().map(|breach| format!("{shot}, resting whole: {breach}")));
+					let drawn: Vec<Rect> = found.iter().filter(|part| part.visible && boxes.iter().any(|name| name == super::rules::region_base(&part.name))).map(|part| rect(part.bounds)).collect();
+					let told = cx.update(|cx| crate::kit::corner_room::told(cx)).and_then(|told| told.in_window()).unwrap_or_default();
+					let near = |a: &Rect, b: &Rect| [(a.x, b.x), (a.y, b.y), (a.w, b.w), (a.h, b.h)].iter().all(|(p, q)| (p - q).abs() <= 1.);
+					if told.is_empty() || !told.iter().all(|told| drawn.iter().any(|drawn| near(told, drawn))) {
+						breaches.push(format!("{shot}: the page told the corner {told:?}, not its drawn boxes {drawn:?}"));
+					}
+					let room = room_beside(rect(cards[0].bounds), &drawn);
+					if room < 0. {
+						breaches.push(format!("{shot}: resting whole {room:.1} into the drawn page, where the corner's rule would rest it as its title"));
+					}
+				} else {
+					let title = cards[0].bounds;
+					breaches.extend(super::rules::keys_in(&found, "reg:study:writing").filter(|key| key.bounds.intersects(&title)).map(|key| format!("{shot}: the title row {title:?} lies over the Ask box's {} at {:?}", key.name, key.bounds)));
+				}
+				every_key_clears_the_corner(&mut cx, window);
+			}
+		}
+	}
+	assert!(breaches.is_empty(), "the corner card rests in the wrong form:\n{}", breaches.join("\n"));
+}
+
+/// One corner card at a time: with the teacher's card, an overdue deadline, a ready update and an old
+/// setup all wanting the corner, answering the card that shows brings the next, then the one after,
+/// in that order, and two are never up at rest. The card answered stays while it leaves, taking no
+/// press, and only then does the next come in, rising into its place with the look's pop move. Under
+/// reduced motion the next fades in at once over the one fading out, from the same corner and with
+/// no move, and it takes a press while they dissolve: the old setup's card, answered then, leaves too.
+/// The window is one where every card rests whole, so each is seen by its name.
+#[test]
+fn answering_the_corner_card_brings_the_next_once_it_has_left() {
+	for reduced in [false, true] {
+		let (mut cx, window, frame) = open_in(size(px(2560.), px(1440.)), |_| progress_full(clock::now_ms()), space(FULL));
+		cx.update(|cx| cx.set_reduce_motion(reduced));
+		cx.update(|cx| {
+			frame.update(cx, |frame, cx| {
+				frame.set_old_setup_fixture(true, true, "~/godspeed", cx);
+				frame.set_update_snapshot_fixture(Some(UpdateSnapshot { status: UpdateStatus::Downloaded, version: Some("0.7.0".to_owned()), percent: None, revision: 1 }), cx);
+			});
+		});
+		settle(&mut cx, window);
+		let done = |cx: &mut HeadlessAppContext| {
+			cx.update(|cx| frame.read(cx).feed().read(cx).data().deadlines.ready().is_some_and(|lists| lists.open.iter().chain(&lists.done_today).any(|deadline| deadline.id == "dl_ps4" && deadline.done_at.is_some())))
+		};
+		let mut at_rest = corner_cards(&mut cx, window);
+		for (answer, next) in [(ctl("gap-notice", "answer"), "reg:overdue-notice"), (ctl("overdue-notice", "not-yet"), "reg:update-banner"), (ctl("update-banner", "later"), "reg:old-setup-notice")] {
+			let what = format!("reduced motion {reduced}, {answer:?}");
+			let [answered] = <[_; 1]>::try_from(names(&at_rest).into_iter().map(str::to_owned).collect::<Vec<_>>()).unwrap_or_else(|cards| panic!("{what}: not one corner card at rest: {cards:?}"));
+			let pressed_in_the_dissolve = reduced && next == "reg:old-setup-notice";
+			click_in_sight(&mut cx, window, answer);
+			let mut seen = Vec::new();
+			for _ in 0..12 {
+				next_frame(&mut cx, window);
+				seen.push(corner_cards(&mut cx, window));
+				if seen.len() == 1 && !reduced && next == "reg:update-banner" {
+					click_in_sight(&mut cx, window, ctl("overdue-notice", "done"));
+					assert!(!done(&mut cx), "{what}: the overdue card took a press while it left");
+				}
+				if seen.len() == 1 && pressed_in_the_dissolve {
+					click_in_sight(&mut cx, window, ctl("old-setup", "dismiss"));
+				}
+			}
+			settle(&mut cx, window);
+			at_rest = corner_cards(&mut cx, window);
+			let rest: &[&str] = if pressed_in_the_dissolve { &[] } else { &[next] };
+			assert_eq!(names(&at_rest), rest, "{what}: the next card does not take its place, or was not answered while it faded in");
+			if reduced {
+				let [one, two] = &seen[0][..] else { panic!("{what}: the next card did not fade in over the answered one: {:?}", names(&seen[0])) };
+				let (leaving, coming) = if one.leaving { (one, two) } else { (two, one) };
+				assert!(leaving.name == answered && leaving.leaving && coming.name == next && !coming.leaving, "{what}: the answered card is not the one fading out under the next: {:?}", names(&seen[0]));
+				assert!(
+					leaving.bounds.right() == coming.bounds.right() && leaving.bounds.bottom() == coming.bounds.bottom(),
+					"{what}: the two cards are not drawn still from the same corner: {:?} and {:?}",
+					leaving.bounds,
+					coming.bounds
+				);
+				assert!(seen.iter().all(|cards| cards.len() <= 2) && seen[4..].iter().all(|cards| cards.iter().all(|card| !card.leaving)), "{what}: the answered card did not fade out in 120 ms");
+			} else {
+				assert!(seen.iter().all(|cards| cards.len() <= 1), "{what}: two corner cards at once");
+				let came = seen.iter().position(|cards| cards.iter().any(|card| card.name == next)).unwrap_or_else(|| panic!("{what}: the next card did not come in while the frames ran"));
+				assert!(came > 0 && seen[..came].iter().flatten().all(|card| card.name == answered), "{what}: the answered card did not stay while it left");
+				let rise = f32::from(seen[came][0].bounds.top() - at_rest[0].bounds.top());
+				assert!(rise > 1., "{what}: the next card did not rise into its place, it came {rise} below it");
 			}
 		}
 	}

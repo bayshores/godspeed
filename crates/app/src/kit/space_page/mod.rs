@@ -14,7 +14,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Bounds, ElementId, Pixels, ScrollHandle, SharedString, Size, TestSupportExt as _, Window, div, px};
 
 pub(crate) use self::panel::Panel;
-use crate::derive::space_page::{Layout, SpaceWords, layout, size_up};
+use crate::derive::space_page::{Layout, Rect, SpaceWords, drawn, stacked_at};
 use crate::kit::glass::scaled_from_corner;
 use crate::kit::reg_fills;
 use crate::kit::writing_row::OnPress;
@@ -36,8 +36,16 @@ pub(crate) type OnDeadline = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
 pub(crate) type Measured = Rc<Cell<(f32, f32, f32)>>;
 
 pub(crate) struct SpacePage<'a> {
-	/// The room under the top bar.
+	/// The room under the top bar and above the lasting corner card, which the page lays out in.
 	pub(crate) room: Size<Pixels>,
+	/// The room the corner card stands in under `room`. The page's scroll runs on through it to the
+	/// window's foot, so the card floats over the page and its last part scrolls out from under it.
+	pub(crate) foot: Pixels,
+	/// The room the whole corner card would take under the page, to tell where the parts would lie then.
+	pub(crate) whole: Pixels,
+	/// The page's width at rest (after any file pane opens or closes), so the corner card's form does
+	/// not bounce while the page travels between layouts.
+	pub(crate) rest_width: Pixels,
 	/// The words now, with the words they replace while a tab switch slides them.
 	pub(crate) words: Vec<Layer<Rc<SpaceWords>>>,
 	/// From side by side (0) to one column (1).
@@ -69,14 +77,25 @@ pub(crate) fn with_the_words<T>(name: &str, target: f32, layers: &[Layer<T>], wi
 	mixed.update(cx, |mixed, _| mixed.at(layers, own))
 }
 
-pub(crate) fn space_page(page: SpacePage<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
+/// Where a space page's words and panel lie for corner-card placement: `under_whole` gives their
+/// bounds at rest with the whole corner card under the page (to choose whole vs title form), and
+/// `title_obstacles` gives the actual drawn words and panel active-controls bounds for the current
+/// resting-title layout (to yield the collapsed title row sideways).
+pub(crate) struct SpaceParts {
+	pub(crate) under_whole: [Rect; 2],
+	pub(crate) title_obstacles: [Rect; 2],
+}
+
+/// The page, and where its words and panel lie for corner-card placement.
+pub(crate) fn space_page(page: SpacePage<'_>, window: &mut Window, cx: &mut App) -> (AnyElement, SpaceParts) {
 	let (w, page_h) = (f32::from(page.room.width), f32::from(page.room.height));
 	let (words_h, panel_rest, hang) = page.measured.get();
+	let framed = page.panel.framed;
 	let (panel, moving) = panel::panel(page.panel, page.words.clone(), window, cx);
-	let panel_h = panel_rest + moving;
-	// An unfolding note grows the page no size, so nothing above it moves.
-	let up = size_up(w, page_h, (words_h - hang).max(panel_h));
-	let at: Layout = layout(w / up, page_h / up, (words_h, panel_h, hang), page.stacked);
+	let heights = (words_h, panel_rest + moving, hang);
+	let (at, up) = drawn(w, page_h, heights, page.stacked);
+	let rest_w = f32::from(page.rest_width);
+	let (under_whole, whole_up) = drawn(rest_w, page_h + f32::from(page.foot - page.whole), heights, stacked_at(rest_w));
 
 	// The note's row measures how far it hangs below its line this frame, before the words do.
 	let hanging = Rc::new(Cell::new(0.));
@@ -105,12 +124,30 @@ pub(crate) fn space_page(page: SpacePage<'_>, window: &mut Window, cx: &mut App)
 		.child(place(at.words.x - words::ROW_SIDE, at.words.y, at.words.w + words::ROW_SIDE).child(words).on_prepaint(keep(0)))
 		.child(place(at.panel.x, at.panel.y, at.panel.w).child(panel).on_prepaint(keep(1)))
 		.test_support();
-	div()
+	let page_el = div()
 		.id(reg_fills(&format!("scroll:{PAGE}"), "The space page fills the room beside any open file, its parts placed in it"))
 		.size_full()
 		.overflow_y_scroll()
 		.track_scroll(page.scroll)
 		.child(scaled_from_corner(parts, up))
+		.child(div().h(page.foot))
 		.test_support()
-		.into_any_element()
+		.into_any_element();
+	(page_el, SpaceParts { under_whole: drawn_parts(&under_whole, whole_up), title_obstacles: drawn_controls(&at, up, framed) })
+}
+
+/// The words' and the panel's boxes as drawn `up` times larger: the words reach out by their rows' side.
+fn drawn_parts(at: &Layout, up: f32) -> [Rect; 2] {
+	let words = Rect { x: at.words.x - words::ROW_SIDE, w: at.words.w + words::ROW_SIDE, ..at.words };
+	[words.scaled(up), at.panel.scaled(up)]
+}
+
+/// The actual drawn words box and panel active-controls box as drawn `up` times larger: words keep
+/// their full right edge, while the panel insets by its outer frame padding plus the composer's
+/// 16 pt horizontal padding so the collapsed title row yields to real controls.
+fn drawn_controls(at: &Layout, up: f32, framed: f32) -> [Rect; 2] {
+	let words = Rect { x: at.words.x - words::ROW_SIDE, w: at.words.w + words::ROW_SIDE, ..at.words };
+	let panel_inset = framed * panel::PAD + 16.;
+	let panel = Rect { w: (at.panel.w - panel_inset).max(0.), ..at.panel };
+	[words.scaled(up), panel.scaled(up)]
 }

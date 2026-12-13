@@ -424,7 +424,8 @@ fn stress_02_space_long_files_narrow_toggle_and_overdue_125_zoom() {
 		);
 		settle(&mut cx, window);
 		apply_zoom(&mut cx, window, 1.25);
-		let (notice_b, panel_b) = cx.update_window(window, |_, window, _| (window.find(reg("overdue-notice")).bounds(), window.find(reg("progress:panel")).bounds())).unwrap();
+		// The overdue card, as it rests, whole or as its title.
+		let (notice_b, panel_b) = cx.update_window(window, |_, window, _| (window.find(reg("corner-card")).bounds(), window.find(reg("progress:panel")).bounds())).unwrap();
 		let overlaps = |a: Bounds<Pixels>, b: Bounds<Pixels>| a.left() < b.right() && a.right() > b.left() && a.top() < b.bottom() && a.bottom() > b.top();
 		assert!(!overlaps(notice_b, panel_b), "overdue-notice {notice_b:?} covered the space's panel {panel_b:?} at 125% zoom");
 		headless::picture(&mut cx, window, "stress-07-space-overdue-125-zoom-1440");
@@ -460,7 +461,7 @@ fn stress_02b_space_720x600_split_view_tabs_and_overdue_foot() {
 				window.try_find(ctl("nav", &format!("space-{CSE29}"))).is_some(),
 				window.try_find(ctl("nav", "more-spaces")).is_some(),
 				f32::from(crate::kit::corner_room::height(cx)),
-				window.try_find(reg("overdue-notice")).is_some(),
+				window.try_find(reg("corner-card")).is_some(),
 			)
 		})
 		.unwrap();

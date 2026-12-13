@@ -1,20 +1,19 @@
-//! Missing-deadline corner pop-up card (`gap-notice`): sits in its dedicated Frame slot directly
-//! above `NoticeStack` so auto-dismissing notices never crowd or dismiss it. Its words use
-//! `tokens.bar.*` over the pop-up's glass.
+//! Missing-deadline corner card (`gap-notice`): the teacher's question when a space looks to be
+//! missing a deadline. It stands under the notices that leave by themselves, which never crowd or
+//! dismiss it. Its words use `tokens.bar.*` over the pop-up's glass.
 
-use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Pixels, SharedString, TestSupportExt as _, px};
+use gpui_kit::{App, Entity, SharedString, TestSupportExt as _};
 use gs_core::spaces::space_gaps::Gap;
 
-use super::keys;
-use super::pixel;
+use super::corner_card::{self, Drawn};
+use super::popup::OnAction;
 use super::words::{Role, Words};
-use super::reg;
 use crate::frame::Frame;
 use crate::look::ActiveLook as _;
 
 /// What the corner card needs to draw one missing-deadline gap.
+#[derive(Clone)]
 pub(crate) struct GapCardModel {
 	pub(crate) frame: Entity<Frame>,
 	pub(crate) gap: Gap,
@@ -25,22 +24,19 @@ pub(crate) struct GapCardModel {
 	pub(crate) error: Option<SharedString>,
 }
 
-/// Maximum width of a floating corner card so it stays unobtrusive in the bottom-right corner.
-const CORNER_WIDTH: f32 = 312.;
-
-/// Draws the corner pop-up card for `model` inside `max_w`.
-pub(crate) fn gap_card(model: GapCardModel, max_w: Pixels, cx: &App) -> AnyElement {
+/// Draws the corner pop-up card for `model`, with a `×` close key in its head when `on_close` is
+/// given (a card grown from its title row).
+pub(crate) fn gap_card(model: GapCardModel, on_close: Option<OnAction>, cx: &App) -> Drawn {
 	let tokens = &cx.look().tokens;
-	let bar = &tokens.bar;
-	let width = max_w.min(px(CORNER_WIDTH));
-	let head = Words::new(model.gap.title.clone(), Role::Section, bar.ink).named("gap-notice", "title").wraps();
+	let title = SharedString::from(model.gap.title.clone());
+	let head = corner_card::head("gap-notice", title.clone(), on_close, cx);
 	let line = Words::new(model.gap.line.clone(), Role::Ui, tokens.text.two).named("gap-notice", "line").wraps();
 	let error = model.error.clone().map(|err| Words::new(err, Role::Ui, tokens.status.wrong).named("gap-notice", "error").wraps());
 	let busy = model.busy;
 	let main_key = if model.gap.close {
 		let (frame, gap_key, space_id, space_name, color) =
 			(model.frame.clone(), SharedString::from(model.gap.key.clone()), SharedString::from(model.gap.space_id.clone()), model.space_name.clone(), model.space_color);
-		let mut key = keys::plain("gap-notice", "close-space", "Close space", cx);
+		let mut key = corner_card::fit_key("gap-notice", "close-space", "Close space", cx);
 		if busy {
 			key = key.disabled(true);
 		} else {
@@ -51,7 +47,7 @@ pub(crate) fn gap_card(model: GapCardModel, max_w: Pixels, cx: &App) -> AnyEleme
 		let (frame, key_id, space_id, space_name) =
 			(model.frame.clone(), SharedString::from(model.gap.key.clone()), SharedString::from(model.gap.space_id.clone()), model.space_name.clone());
 		let label = format!("Ask {}", model.teacher);
-		let mut key = keys::plain("gap-notice", "update", label, cx);
+		let mut key = corner_card::fit_key("gap-notice", "update", label, cx);
 		if busy {
 			key = key.disabled(true);
 		} else {
@@ -61,7 +57,7 @@ pub(crate) fn gap_card(model: GapCardModel, max_w: Pixels, cx: &App) -> AnyEleme
 	};
 	let answer_key = {
 		let (frame, space_id, key_id) = (model.frame.clone(), SharedString::from(model.gap.space_id.clone()), SharedString::from(model.gap.key.clone()));
-		let mut key = keys::plain("gap-notice", "answer", model.gap.answer.clone(), cx);
+		let mut key = corner_card::key("gap-notice", "answer", model.gap.answer.clone(), cx);
 		if busy {
 			key = key.disabled(true);
 		} else {
@@ -69,21 +65,6 @@ pub(crate) fn gap_card(model: GapCardModel, max_w: Pixels, cx: &App) -> AnyEleme
 		}
 		key
 	};
-	let actions = h_flex().w_full().justify_end().gap(px(8.)).pt(px(4.)).child(main_key).child(answer_key);
-	v_flex()
-		.id(reg("gap-notice"))
-		.relative()
-		.w(width)
-		.pl(px(18.))
-		.pr(px(16.))
-		.py(px(14.))
-		.gap(px(8.))
-		.occlude()
-		.child(pixel::popup_backdrop(tokens.menu.fill, cx))
-		.child(head)
-		.child(line)
-		.children(error)
-		.child(actions)
-		.test_support()
-		.into_any_element()
+	let card = corner_card::card("gap-notice", cx).child(head).child(line).children(error).child(corner_card::keys([main_key, answer_key])).test_support();
+	Drawn { title, card: card.into_any_element() }
 }

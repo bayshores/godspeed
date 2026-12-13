@@ -26,6 +26,8 @@ mod screens_bar_lines;
 mod screens_calc;
 mod screens_chat_first_shots;
 mod screens_corner_cards;
+mod screens_corner_fit;
+mod screens_corner_title;
 mod screens_deadlines;
 mod screens_diagrams;
 mod screens_fields;

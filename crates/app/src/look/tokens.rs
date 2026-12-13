@@ -307,8 +307,6 @@ pub(crate) struct Radii {
 	pub(crate) key: Pixels,
 	/// A space's color marker (3 px).
 	pub(crate) square: Pixels,
-	/// Menus and pop-ups (18 px: a 12 px row inside 6 px of padding).
-	pub(crate) menu: Pixels,
 	/// Fields and wells (10 px).
 	pub(crate) field: Pixels,
 	/// A block in the week, a chip (10 px).

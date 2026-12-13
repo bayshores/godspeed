@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, SharedString, Task, Window, px};
+use gpui_kit::{AnyElement, App, Context, SharedString, Task, Window};
 
 use super::Frame;
 use crate::later::update_later;
@@ -275,11 +275,9 @@ impl Frame {
 	}
 
 	pub(super) fn notices_drawn(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-		let max_w = (window.viewport_size().width - px(32.)).max(px(200.)).min(px(560.));
-		let mut cards = self.first_run_corner_cards(max_w, cx);
-		cards.extend(self.corner_cards_drawn(window, cx));
+		let corner = self.corner_drawn(window, cx);
 		let frame = cx.entity();
-		self.notices.draw_with_cards(cards, move |id, cx| frame.update(cx, |frame, cx| frame.dismiss_notice(id, cx)), window, cx)
+		self.notices.draw_with_card(corner, move |id, cx| frame.update(cx, |frame, cx| frame.dismiss_notice(id, cx)), window, cx)
 	}
 
 	/// Whether an "Ask first" save is currently in flight, for tests.

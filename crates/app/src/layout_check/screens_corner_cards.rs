@@ -1,5 +1,5 @@
 //! The corner cards: single and multi-item overdue deadline notices, a space's question card, the
-//! notices stacked above it, and their live wiring against `gs_services`.
+//! notices beside it, and their live wiring against `gs_services`.
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -7,7 +7,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, AppContext as _, ElementId, Entity, HeadlessAppContext, px, size};
+use gpui_kit::{AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, HeadlessAppContext, Pixels, px, size};
 use gs_base::clock;
 use gs_base::config::Paths;
 use gs_base::ids;
@@ -23,7 +23,8 @@ use gs_services::spaces::deadline_requests::overdue_asked;
 use gs_services::spaces::deadlines_snapshot;
 use gs_services::workspace::all_sessions;
 
-use super::reach::{click_in_sight, every_key_clears_the_corner};
+use super::reach::{click_in_sight, every_key_clears_the_corner, open_the_corner_card};
+use super::space_page_motion::next_frame;
 use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, settle, tab_order, views};
 use crate::frame::Frame;
 use crate::headless;
@@ -112,8 +113,9 @@ fn floating_overdue_snapshot(now: i64, multi: bool) -> Snapshot {
 #[test]
 pub(super) fn corner_cards_pass_layout_at_all_four_widths() {
 	let now = clock::now_ms();
-	// The notices stack directly above the Gap corner card on a Plugin tab, and the card stays where
-	// it stood before the notice came.
+	// A notice stands centered at the window's foot where it clears the Gap corner card on a Plugin
+	// tab, and stacks over the card in the corner where it would reach it, in a window under 1248
+	// wide (`notices_over_the_card`). The card stays where it stood before the notice came.
 	for (width, class) in WIDTHS {
 		let (mut cx, window, frame) = open_in(
 			size(px(width), px(HEIGHT)),
@@ -121,7 +123,8 @@ pub(super) fn corner_cards_pass_layout_at_all_four_widths() {
 			Place::Plugin { space: "spc_lin".into(), plugin: "probe".into() },
 		);
 		settle(&mut cx, window);
-		let gap_before = cx.update_window(window, |_, window, _| window.find(reg("gap-notice")).bounds()).unwrap();
+		// On a plugin tab the card rests as its title.
+		let gap_before = cx.update_window(window, |_, window, _| window.find(reg("corner-card")).bounds()).unwrap();
 		let undo: crate::kit::popup::OnAction = Rc::new(|_, _| {});
 		cx.update(|cx| {
 			frame.update(cx, |frame, cx| {
@@ -129,24 +132,36 @@ pub(super) fn corner_cards_pass_layout_at_all_four_widths() {
 			});
 		});
 		settle(&mut cx, window);
-		assert!(shows(&mut cx, window, reg("gap-notice")), "Gap corner card missing on Space at {width}");
-		assert!(shows(&mut cx, window, reg("notices")), "NoticeStack missing above the Gap card at {width}");
-		let (gap, notices) = cx.update_window(window, |_, window, _| (window.find(reg("gap-notice")).bounds(), window.find(reg("notices")).bounds())).unwrap();
-		assert!(notices.bottom() < gap.top(), "NoticeStack must sit strictly above the Gap corner card at {width}");
+		assert!(shows(&mut cx, window, reg("corner-title")), "Gap corner card missing as its title on a plugin tab at {width}");
+		assert!(shows(&mut cx, window, reg("notices")), "NoticeStack missing beside the Gap card at {width}");
+		let (gap, notices) = cx.update_window(window, |_, window, _| (window.find(reg("corner-card")).bounds(), window.find(reg("notices")).bounds())).unwrap();
+		if width < 1248. {
+			assert!(notices.bottom() < gap.top() && notices.right() == gap.right(), "NoticeStack must stack over the Gap corner card in the corner at {width}: {notices:?} over {gap:?}");
+		} else {
+			let middle = f32::from(notices.left() + notices.right()) / 2.;
+			assert!((middle - width / 2.).abs() <= 0.5 && notices.right() < gap.left(), "NoticeStack must stand centered at the foot, clear of the Gap corner card, at {width}: {notices:?} beside {gap:?}");
+			assert!((f32::from(gap.size.height - notices.size.height)).abs() <= 0.5 && (f32::from(gap.bottom() - notices.bottom())).abs() <= 0.5, "the corner title row must match the foot notice pill's height and bottom edge at {width}: {gap:?} vs {notices:?}");
+		}
 		assert_eq!(gap, gap_before, "the Gap corner card moved for a notice at {width}");
 		let mut breaches = check_frame_rules(&mut cx, window, class);
 		breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
-		assert!(breaches.is_empty(), "NoticeStack above the Gap corner card at {width}:\n{}", breaches.join("\n"));
+		assert!(breaches.is_empty(), "NoticeStack beside the Gap corner card at {width}:\n{}", breaches.join("\n"));
 		if (width - 1500.).abs() < 1. {
-			let picture = headless::picture(&mut cx, window, "notice-stack-above-gap-card-1500");
-			super::rounded_corners::assert_corners_clean(&picture, gap, "the teacher's question card");
+			let picture = headless::picture(&mut cx, window, "notice-beside-gap-card-1500");
+			super::rounded_corners::assert_corners_clean(&picture, gap, "the teacher's question card's title");
 		}
+		open_the_corner_card(&mut cx, window);
+		assert!(shows(&mut cx, window, reg("gap-notice")), "the Gap corner card's title did not open it at {width}");
+		let mut breaches = check_frame_rules(&mut cx, window, class);
+		breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
+		assert!(breaches.is_empty(), "the Gap corner card opened at {width}:\n{}", breaches.join("\n"));
 	}
 
 	// "Is <space> over?" with Close space and Still going, in the corner of the space's own page.
 	for (width, class) in WIDTHS {
 		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| with_quiet_space_gap(now, true), Place::Space { id: "spc_lin".into(), page: SpacePage::Progress });
 		settle(&mut cx, window);
+		open_the_corner_card(&mut cx, window);
 		assert!(shows(&mut cx, window, reg("gap-notice")), "the question card is missing at {width}");
 		assert!(shows(&mut cx, window, ctl("gap-notice", "close-space")), "Close space key missing at {width}");
 		let mut breaches = check_frame_rules(&mut cx, window, class);
@@ -163,6 +178,7 @@ pub(super) fn corner_cards_pass_layout_at_all_four_widths() {
 				Place::Space { id: "spc_span".into(), page: SpacePage::Progress },
 			);
 			settle(&mut cx, window);
+			open_the_corner_card(&mut cx, window);
 			assert!(shows(&mut cx, window, reg("overdue-notice")), "floating OverdueCard (multi={multi}) missing at {width}");
 			if multi {
 				click_in_sight(&mut cx, window, ctl("overdue-notice", "check-dl_ps4"));
@@ -175,16 +191,101 @@ pub(super) fn corner_cards_pass_layout_at_all_four_widths() {
 	}
 }
 
-/// With corner cards up, every key in a page's scroll can be scrolled out from under them.
+/// Where the notices' stack is drawn, if any is up.
+fn stack_at(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Option<Bounds<Pixels>> {
+	cx.update_window(window, |_, window, _| window.try_find(reg("notices")).map(|stack| stack.bounds())).unwrap()
+}
+
+/// The stack's place on each of `frames` frames.
+fn stack_path(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frames: usize) -> Vec<Bounds<Pixels>> {
+	(0..frames)
+		.map(|_| {
+			next_frame(cx, window);
+			stack_at(cx, window).expect("the notice is up")
+		})
+		.collect()
+}
+
+/// The stack went from `from` to `to` on `path` without a jump: it came nearer on every frame and
+/// stood between the two on at least three frames.
+fn assert_travels(path: &[Bounds<Pixels>], from: Bounds<Pixels>, to: Bounds<Pixels>, when: &str) {
+	let far = |at: &Bounds<Pixels>| f32::from((at.right() - to.right()).abs() + (at.bottom() - to.bottom()).abs());
+	assert_eq!(path.last(), Some(&to), "{when}: the notices did not end at their place");
+	let between = path.iter().filter(|at| **at != from && **at != to).count();
+	assert!(between >= 3, "{when}: the notices jumped from {from:?} to {to:?}, standing between on {between} frames");
+	assert!(path.windows(2).all(|pair| far(&pair[1]) <= far(&pair[0]) + 0.01), "{when}: the notices turned back on the way: {path:?}");
+}
+
+/// In a window where the notices stack over the corner card, a notice already up travels to its new
+/// place as a card comes or leaves under it, never jumping: up over a card that comes once it is
+/// measured, and down to the foot once a card leaving for good is gone, waiting over it while it
+/// leaves. A notice that comes while a card leaves for good comes in at the foot and stays there.
 #[test]
-fn every_page_key_scrolls_clear_of_the_corner_cards() {
+fn notices_travel_as_a_corner_card_comes_or_leaves_under_them() {
+	let now = clock::now_ms();
+	let (w, h) = (900., 600.);
+	let quiet = move |_| {
+		let mut data = views::with_data(now);
+		views::nothing_overdue(&mut data);
+		if let Read::Ready(lists) = &mut data.deadlines {
+			lists.gaps.clear();
+		}
+		data
+	};
+	let place = || Place::Plugin { space: "spc_lin".into(), plugin: "probe".into() };
+	let notice = |frame: &Entity<Frame>, cx: &mut HeadlessAppContext| {
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.notify_notice(NoticeSpec { space_color: Some(5), words: "Closed Spanish.".into(), error: false, undo: None }, cx)));
+	};
+	let old_setup = |frame: &Entity<Frame>, cx: &mut HeadlessAppContext, up: bool| cx.update(|cx| frame.update(cx, |frame, cx| frame.set_old_setup_fixture(up, up, "~/godspeed", cx)));
+	let card = |cx: &mut HeadlessAppContext, window| cx.update_window(window, |_, window, _| window.find(reg("corner-card")).bounds()).unwrap();
+
+	let (mut cx, window, frame) = open_in(size(px(w), px(h)), quiet, place());
+	settle(&mut cx, window);
+	assert!(!shows(&mut cx, window, reg("corner-slot")), "a corner card is up before one was asked for");
+	notice(&frame, &mut cx);
+	let foot = *stack_path(&mut cx, window, 8).last().expect("frames were drawn");
+	let middle = f32::from(foot.left() + foot.right()) / 2.;
+	assert!((middle - w / 2.).abs() <= 0.5 && (f32::from(foot.bottom()) - (h - 16.)).abs() <= 0.5, "the notice is not centered at the foot with no card up: {foot:?}");
+
+	old_setup(&frame, &mut cx, true);
+	let path = stack_path(&mut cx, window, 14);
+	let (card_at, over) = (card(&mut cx, window), *path.last().expect("frames were drawn"));
+	assert!(over.right() == card_at.right() && (f32::from(card_at.top() - over.bottom()) - 8.).abs() <= 0.5, "the notice does not stand over the card that came: {over:?} over {card_at:?}");
+	assert_travels(&path, foot, over, "as the card came");
+
+	old_setup(&frame, &mut cx, false);
+	let mut held = 0;
+	loop {
+		next_frame(&mut cx, window);
+		if !shows(&mut cx, window, reg("corner-card-leaving")) {
+			break;
+		}
+		assert_eq!(stack_at(&mut cx, window), Some(over), "the notice moved while the card under it was leaving");
+		held += 1;
+	}
+	assert!(held >= 2, "the card left in {held} frames, too few to see the notice wait");
+	let path = stack_path(&mut cx, window, 14);
+	assert_travels(&path, over, foot, "once the card was gone");
+
+	let (mut cx, window, frame) = open_in(size(px(w), px(h)), quiet, place());
+	old_setup(&frame, &mut cx, true);
+	settle(&mut cx, window);
+	old_setup(&frame, &mut cx, false);
+	notice(&frame, &mut cx);
+	let path = stack_path(&mut cx, window, 12);
+	assert!(path.iter().all(|at| *at == foot), "a notice that came while the card left did not come in at the foot and stay: {path:?}");
+}
+
+/// With a corner card up, every key in a page's scroll can be scrolled out from under it.
+#[test]
+fn every_page_key_scrolls_clear_of_the_corner_card() {
 	let now = clock::now_ms();
 	let space = |page| Place::Space { id: "spc_span".into(), page };
 	for place in [space(SpacePage::Progress), Place::Settings] {
 		for (width, _) in WIDTHS {
 			let (mut cx, window, _) = open_in(size(px(width), px(HEIGHT)), |_| floating_overdue_snapshot(now, true), place.clone());
 			settle(&mut cx, window);
-			assert!(shows(&mut cx, window, reg("overdue-notice")), "{place:?} at {width}: no corner card to scroll clear of");
+			assert!(shows(&mut cx, window, reg("corner-card")), "{place:?} at {width}: no corner card to scroll clear of");
 			every_key_clears_the_corner(&mut cx, window);
 		}
 	}
@@ -239,6 +340,13 @@ impl LiveHarness {
 		}
 		panic!("waited 6 s for {what}");
 	}
+
+	/// Waits for the corner card that holds `part`, opening it from its title where it rests as one.
+	fn open_until(&mut self, what: &str, part: ElementId) {
+		self.until(what, |cx, window, _| shows(cx, window, part.clone()) || shows(cx, window, reg("corner-title")));
+		open_the_corner_card(&mut self.cx, self.window);
+		self.until(what, |cx, window, _| shows(cx, window, part.clone()));
+	}
 }
 
 #[test]
@@ -279,7 +387,7 @@ fn corner_cards_live_wiring_answers_gaps_handles_overdue_and_starts_real_chats()
 	let has_plain_chat = |app: &Arc<gs_services::App>| all_sessions(app).iter().any(|c| !c["hasPlan"].truthy() && ChatKind::of(c) == ChatKind::Chat);
 	// 1. "Is History over?" (`close: true`) on History's page: its answer waves it off via `answer_gap`.
 	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go(space_page(&hist_id), cx)));
-	h.until("History's question card", |cx, window, _| shows(cx, window, ctl("gap-notice", "close-space")));
+	h.open_until("History's question card", ctl("gap-notice", "close-space"));
 	click_in_sight(&mut h.cx, h.window, ctl("gap-notice", "answer"));
 	h.until("History gap answered via answer_gap", |_, _, _| !live_gaps(&app).iter().any(|g| g.space_id == hist_id));
 	h.until("History's answered card to leave", |cx, window, _| !shows(cx, window, reg("gap-notice")));
@@ -287,7 +395,7 @@ fn corner_cards_live_wiring_answers_gaps_handles_overdue_and_starts_real_chats()
 	// 2. "Nothing coming up in CSE 29" on CSE 29's page: its key asks the teacher in a plain chat of
 	// CSE 29 and opens the teacher's sheet.
 	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go(space_page(&cse29_id), cx)));
-	h.until("CSE 29's question card", |cx, window, _| shows(cx, window, ctl("gap-notice", "update")));
+	h.open_until("CSE 29's question card", ctl("gap-notice", "update"));
 	click_in_sight(&mut h.cx, h.window, ctl("gap-notice", "update"));
 	h.until("plain chat created and the teacher's sheet opened", |cx, _, _| cx.update(|cx| popup::is_open(teacher_sheet::SHEET, cx)) && has_plain_chat(&app));
 	let cse_chat = all_sessions(&app)
@@ -303,7 +411,7 @@ fn corner_cards_live_wiring_answers_gaps_handles_overdue_and_starts_real_chats()
 	}
 	h.until("CSE 29's asked card to leave", |cx, window, _| !shows(cx, window, reg("gap-notice")));
 	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go(space_page(&prob_id), cx)));
-	h.until("the multi-overdue notice on the space's page", |cx, window, _| shows(cx, window, reg("overdue-notice-list")));
+	h.open_until("the multi-overdue notice on the space's page", reg("overdue-notice-list"));
 
 	// 2. Multi-overdue notice: tick PS4 -> Mark done -> PS4 saved done, notice drops to single Lab 2 -> Not yet persists.
 	click_in_sight(&mut h.cx, h.window, ctl("overdue-notice", &format!("check-{ps4_id}")));

@@ -4,14 +4,15 @@
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Entity, Pixels, SharedString, Subscription, Task, Window};
+use gpui_kit::{AnyElement, Context, Entity, SharedString, Subscription, Task, Window};
 
 use super::Frame;
+use super::corner_spot::CardModel;
 use crate::later::update_later;
 use crate::bridge;
 use crate::kit::dialog::Open;
-use crate::kit::old_setup_notice::{OldSetupNoticeModel, old_setup_notice};
-use crate::kit::update_banner::{UpdateBannerModel, restart_confirm_dialog, update_banner};
+use crate::kit::old_setup_notice::OldSetupNoticeModel;
+use crate::kit::update_banner::{UpdateBannerModel, restart_confirm_dialog};
 use crate::pages::Place;
 use crate::pages::onboarding::OnboardingPage;
 use crate::pages::settings::SettingsSection;
@@ -254,51 +255,34 @@ impl Frame {
 		}
 	}
 
-	/// Builds the floating update banner and old-setup notice cards to stack above `NoticeStack`.
-	pub(super) fn first_run_corner_cards(&self, max_w: Pixels, cx: &Context<Self>) -> Vec<AnyElement> {
-		if self.first_run.onboarding.is_some() {
-			return Vec::new();
-		}
+	/// The app's own cards that want the corner: the update on its way or ready, and an old setup
+	/// found on the computer.
+	pub(super) fn app_cards(&self, cx: &Context<Self>) -> Vec<CardModel> {
 		let mut cards = Vec::new();
-		if let Some(snap) = &self.first_run.update_snapshot {
-			let show = snap.status == UpdateStatus::Downloading || (snap.status == UpdateStatus::Downloaded && !self.first_run.update_later);
-			if show {
-				let f_later = cx.entity();
-				let f_restart = cx.entity();
-				if let Some(card) = update_banner(
-					UpdateBannerModel {
-						snapshot: snap.clone(),
-						on_later: Rc::new(move |_, cx| f_later.update(cx, Frame::dismiss_update_banner)),
-						on_restart: Rc::new(move |window, cx| f_restart.update(cx, |frame, cx| frame.request_restart_to_update(window, cx))),
-					},
-					max_w,
-					cx,
-				) {
-					cards.push(card);
-				}
-			}
+		if let Some(snap) = &self.first_run.update_snapshot
+			&& (snap.status == UpdateStatus::Downloading || (snap.status == UpdateStatus::Downloaded && !self.first_run.update_later))
+		{
+			let (f_later, f_restart) = (cx.entity(), cx.entity());
+			cards.push(CardModel::Update(UpdateBannerModel {
+				snapshot: snap.clone(),
+				on_later: Rc::new(move |_, cx| f_later.update(cx, Frame::dismiss_update_banner)),
+				on_restart: Rc::new(move |window, cx| f_restart.update(cx, |frame, cx| frame.request_restart_to_update(window, cx))),
+			}));
 		}
 		if let Some(old) = &self.first_run.old_setup
 			&& !old.dismissed
 		{
-			let f_remove = cx.entity();
-			let f_dismiss = cx.entity();
-			if let Some(card) = old_setup_notice(
-				OldSetupNoticeModel {
-					plugin: old.plugin,
-					codex: old.codex,
-					short: old.short.clone(),
-					removed: old.removed,
-					busy: old.busy,
-					error: old.error.clone(),
-					on_remove: Rc::new(move |_, cx| f_remove.update(cx, Frame::remove_old_setup)),
-					on_dismiss: Rc::new(move |_, cx| f_dismiss.update(cx, Frame::dismiss_old_setup)),
-				},
-				max_w,
-				cx,
-			) {
-				cards.push(card);
-			}
+			let (f_remove, f_dismiss) = (cx.entity(), cx.entity());
+			cards.push(CardModel::OldSetup(OldSetupNoticeModel {
+				plugin: old.plugin,
+				codex: old.codex,
+				short: old.short.clone(),
+				removed: old.removed,
+				busy: old.busy,
+				error: old.error.clone(),
+				on_remove: Rc::new(move |_, cx| f_remove.update(cx, Frame::remove_old_setup)),
+				on_dismiss: Rc::new(move |_, cx| f_dismiss.update(cx, Frame::dismiss_old_setup)),
+			}));
 		}
 		cards
 	}

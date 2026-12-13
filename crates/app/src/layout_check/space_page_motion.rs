@@ -411,7 +411,7 @@ fn film_a_switch((data, parts): SwitchData, (from, to): (&str, &str)) -> (Vec<f3
 	let what = format!("{parts}, {from} to {to}");
 	let (mut cx, window, _) = open_in(size(px(1440.), px(HEIGHT)), move |_| data(clock::now_ms()), Place::Space { id: from.into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
-	let card = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| region_bounds(window, "reg:corner-cards").is_some()).unwrap();
+	let card = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| region_bounds(window, "reg:corner-card").is_some()).unwrap();
 	let tops = |cx: &mut HeadlessAppContext| (f32::from(bounds(cx, window, reg("progress:panel")).top()), f32::from(bounds(cx, window, ctl("study", "attach")).top()));
 	let had_card = card(&mut cx);
 	let (mut panel, mut plus) = (Vec::new(), Vec::new());

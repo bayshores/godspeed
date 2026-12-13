@@ -202,12 +202,17 @@ fn the_font_list_opens_under_its_key() {
 
 /// A view lights one key, the one that finishes what the learner is doing (`keys::main`, found by
 /// the mark a lit key carries). On General, Restart now, or Use folder while a path is typed; the
-/// update's corner notice over it keeps a plain tile. On Teacher, Save, or Send while the sign-in
-/// asks for its code.
+/// update's corner card over it, with no overdue deadline ahead of it, keeps a plain tile. On
+/// Teacher, Save, or Send while the sign-in asks for its code.
 #[test]
 fn settings_lights_one_key_while_an_update_waits_a_path_is_typed_or_a_code_is_asked() {
 	let lit = |cx: &mut HeadlessAppContext, window: AnyWindowHandle| cx.update_window(window, |_, window, _| rules::lit_keys(&window.elements())).unwrap();
-	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Settings);
+	let data = |_| {
+		let mut data = views::with_data(clock::now_ms());
+		views::nothing_overdue(&mut data);
+		data
+	};
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), data, Place::Settings);
 	prepare_settings(&mut cx, window, &frame);
 	cx.update_window(window, |_, _, cx| {
 		let ready = UpdateSnapshot { status: UpdateStatus::Downloaded, version: Some("0.7.0".to_owned()), percent: None, revision: 2 };
@@ -215,6 +220,7 @@ fn settings_lights_one_key_while_an_update_waits_a_path_is_typed_or_a_code_is_as
 	})
 	.unwrap();
 	settle(&mut cx, window);
+	super::reach::open_the_corner_card(&mut cx, window);
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("update-banner")).is_some()).unwrap(), "the update's notice is not shown");
 	assert_eq!(lit(&mut cx, window), ["ctl:settings:update-restart"]);
 	cx.update_window(window, |_, window, cx| {

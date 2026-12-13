@@ -22,7 +22,6 @@ pub(crate) struct MenuLook {
 /// A card that pops up from a thing on the page.
 pub(crate) struct CardLook {
 	pub(crate) fill: Hsla,
-	pub(crate) radius: Pixels,
 	pub(crate) padding: Pixels,
 	pub(crate) width: Pixels,
 }

@@ -23,7 +23,7 @@ use crate::motion::glide::glide_unless;
 use crate::motion::inert;
 use crate::motion::words::Layer;
 
-const PAD: f32 = 7.;
+pub(super) const PAD: f32 = 7.;
 const GAP: f32 = 8.;
 /// Between a tile's or a row's words and what stands at its end.
 const INSIDE: f32 = 12.;

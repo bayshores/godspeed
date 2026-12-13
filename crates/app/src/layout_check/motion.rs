@@ -248,6 +248,7 @@ fn frame_page_fill_slide_teachers_sheet_and_arrive_break_no_rule_and_rest_quietl
 	check_stages(&mut cx, window, 140, 400, "the teacher's sheet drops at 720", check_drop);
 	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
+	super::reach::open_the_corner_card(&mut cx, window);
 	click(&mut cx, window, ctl("gap-notice", "update"));
 	// The key opens the teacher's sheet over the page to watch its rows arrive.
 	check_stages(&mut cx, window, 60, 3500, "the watched rows arrive", check_drop);

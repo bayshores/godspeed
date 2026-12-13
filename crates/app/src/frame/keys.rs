@@ -302,6 +302,10 @@ impl Frame {
 			self.progress.update(cx, |p, cx| p.close_sheet(window, cx));
 			return;
 		}
+		if self.corner.spot.close() {
+			cx.notify();
+			return;
+		}
 		if matches!(self.place.shown(), Place::Space { page: SpacePage::Progress, .. }) && self.progress.read(cx).file_covering() {
 			self.progress.update(cx, |p, cx| p.close_file(window, cx));
 			return;

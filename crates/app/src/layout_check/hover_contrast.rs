@@ -81,6 +81,9 @@ pub(super) use crate::look::quiet::WORDS_FLOOR;
 /// The least contrast words keep on a glass panel: a panel, a sheet, a menu, a pop-up, a dialog or a notice. They
 /// darken the fog under them, so they keep the usual 4.5 whatever the fog's lightest patch does to words laid straight on it.
 pub(super) const PANEL_WORDS_FLOOR: f64 = 4.5;
+/// The least contrast a mark or a meter that carries meaning keeps against what is under it
+/// (WCAG 1.4.11).
+pub(super) const MARKS_FLOOR: f64 = 3.;
 
 fn rgb_of(pixel: Rgba<u8>) -> [f64; 3] {
 	[f64::from(pixel.0[0]) / 255.0, f64::from(pixel.0[1]) / 255.0, f64::from(pixel.0[2]) / 255.0]
@@ -681,6 +684,7 @@ fn check_floating_popups() {
 			frame.update(cx, |f, cx| f.notify_notice(NoticeSpec { space_color: Some(CORAL_INDEX), words: "Couldn't sync CSE 29 files.".into(), error: true, undo: None }, cx));
 		});
 		settle(&mut cx, window);
+		super::reach::open_the_corner_card(&mut cx, window);
 		unhover(&mut cx, window);
 		let ink_px = cx.update(|cx| headless::pixel_of(cx.look().tokens.bar.ink));
 
@@ -731,6 +735,7 @@ fn check_space_check_offer_buttons() {
 	};
 	cx.update(|cx| frame.update(cx, |f, cx| f.set_check_offers(vec![coral_offer], cx)));
 	settle(&mut cx, window);
+	super::reach::open_the_corner_card(&mut cx, window);
 	unhover(&mut cx, window);
 	// No screen the frame rules read shows this card, so its lit keys are read here.
 	let lit = cx.update_window(window, |_, window, _| rules::lit_breaches(&window.elements())).unwrap();
@@ -774,6 +779,7 @@ fn check_space_check_offer_buttons() {
 	};
 	cx.update(|cx| frame.update(cx, |f, cx| f.set_check_offers(vec![unspaced_offer], cx)));
 	settle(&mut cx, window);
+	super::reach::open_the_corner_card(&mut cx, window);
 	unhover(&mut cx, window);
 	let (skip_b, run_b, run_txt_b) = (
 		bounds_of(&mut cx, window, ctl("space-notice", "skip")),

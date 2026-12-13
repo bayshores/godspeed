@@ -311,6 +311,52 @@ fn an_error_notices_words_keep_the_panels_floor_on_every_fog_and_darkness() {
 	assert!(misses.is_empty(), "an error notice's words miss the panel's floor {} times:\n{}", misses.len(), misses.join("\n"));
 }
 
+/// The overdue card's empty check box keeps the marks' floor, 3 to 1, with its ring on the card's
+/// glass, at rest and with its row under the pointer, over the fog's lightest gray in every judged
+/// color and over see-through's, under the least and the start darkness, for every space color and
+/// a fine sweep of free hues.
+#[test]
+fn the_overdue_cards_empty_check_box_keeps_the_marks_floor_on_every_fog_and_darkness() {
+	use crate::kit::overdue_notice::empty_box_ring;
+	use crate::look::derive_theme::contrast_ratio;
+	use crate::look::ground::Ground;
+	use crate::look::tint::{free_color, held_lightness, seen, space_color};
+	use gs_core::contracts::oklch::Oklch;
+	use gs_core::records::settings_look::{DARKNESS_LEAST, DARKNESS_START};
+
+	use super::hover_contrast::MARKS_FLOOR;
+
+	let rgb = |color: gpui_kit::Hsla| {
+		let c = color.to_rgb();
+		[f64::from(c.r), f64::from(c.g), f64::from(c.b)]
+	};
+	let mut colors: Vec<gpui_kit::Hsla> = (0..8).map(|index| space_color(Some(index))).collect();
+	for hue in (0..360).step_by(3) {
+		for chroma in [0.1, 0.2, 0.37] {
+			colors.push(free_color(Oklch { lightness: held_lightness(), chroma, hue: f64::from(hue) }));
+		}
+	}
+	let mut tokens = crate::look::quiet::tokens();
+	let (mut least, mut misses) = (f64::MAX, Vec::new());
+	for dark in [DARKNESS_LEAST, DARKNESS_START] {
+		for (name, backdrop) in judged_colors().into_iter().map(|fog| ("fog", Backdrop::Fog(fog))).chain([("see-through", Backdrop::SeeThrough)]) {
+			tokens.ground = Ground::of(&backdrop, dark as f32);
+			for color in &colors {
+				tokens.follow_tint(*color);
+				let glass = seen(tokens.menu.fill, tokens.page());
+				for (state, under) in [("at rest", glass), ("under the pointer", seen(tokens.menu.row_hover, glass))] {
+					let ratio = contrast_ratio(rgb(seen(empty_box_ring(&tokens), under)), rgb(under));
+					least = least.min(ratio);
+					if ratio < MARKS_FLOOR {
+						misses.push(format!("{name} at dark {dark}, color {:?}, {state}: {ratio:.2}", color.to_rgb()));
+					}
+				}
+			}
+		}
+	}
+	assert!(misses.is_empty(), "the overdue card's empty check box misses the marks' floor {} times (least {least:.2}):\n{}", misses.len(), misses.join("\n"));
+}
+
 /// From the start darkness up, the quiet words are not lifted: every tier is exactly `words`.
 #[test]
 fn from_the_start_darkness_up_the_words_are_unchanged() {

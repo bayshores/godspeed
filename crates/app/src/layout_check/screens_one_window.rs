@@ -352,7 +352,7 @@ fn check_space_screens(now: i64) {
 				assert!(!shows(cx, window, ctl("progress", "quick-check")), "Quick check must hide when due_reviews == 0");
 				assert!(shows(cx, window, ctl("progress", "chats-and-files")), "Chats and files row missing");
 				assert!(!shows(cx, window, ctl("head", "right-col")), "A space's page has no right column to toggle");
-				assert!(!shows(cx, window, reg("gap-notice")), "No teacher question waits in this feed");
+				assert!(!shows(cx, window, reg("corner-card")), "No teacher question waits in this feed");
 			},
 			shot,
 		);
@@ -399,7 +399,7 @@ fn check_space_screens(now: i64) {
 		None,
 		|_| one_window_snapshot(now, 0, true, false),
 		prob_place,
-		|cx, window, _| assert!(shows(cx, window, reg("gap-notice")), "The space's teacher question must wait in the corner"),
+		|cx, window, _| assert!(shows(cx, window, reg("gap-notice")) || shows(cx, window, reg("corner-title")), "The space's teacher question must wait in the corner, whole or as its title"),
 		Some("ow-04-space-teacher-asks-1440"),
 	);
 

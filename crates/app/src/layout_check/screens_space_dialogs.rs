@@ -18,7 +18,7 @@ use gs_json::json;
 use gs_services::spaces::update_space;
 
 use super::progress_views::{FULL, progress_full};
-use super::reach::click_in_sight;
+use super::reach::{click_in_sight, open_the_corner_card};
 use super::rules::{self, Found};
 use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, tab_order};
 use crate::derive::activity::AgentActionRecord;
@@ -185,6 +185,7 @@ fn check_space_check_offer() {
 		cx.update(|cx| frame.update(cx, |frame, cx| frame.set_check_offers(offers, cx)));
 		settle(&mut cx, window);
 		let shows = |cx: &mut HeadlessAppContext, id| cx.update_window(window, |_, window, _| window.try_find(id).is_some()).unwrap();
+		open_the_corner_card(&mut cx, window);
 		assert!(shows(&mut cx, reg("space-notice")), "the check offer is missing at {width}");
 		assert!(shows(&mut cx, ctl("space-notice", "skip")), "the offer has no Skip key at {width}");
 		if width == 1500. {
@@ -194,6 +195,7 @@ fn check_space_check_offer() {
 		assert!(breaches.is_empty(), "check offer breaches at {width}:\n{}", breaches.join("\n"));
 
 		click_and_settle(&mut cx, window, ctl("space-notice", "skip"));
+		open_the_corner_card(&mut cx, window);
 		assert!(shows(&mut cx, ctl("space-notice", "run")), "the second offer did not show after Skip at {width}");
 		click_and_settle(&mut cx, window, ctl("space-notice", "run"));
 		assert!(!shows(&mut cx, reg("space-notice")), "the offer stayed after Run check at {width}");
@@ -237,6 +239,7 @@ fn check_space_check_corner_card_and_note_preview() {
 		});
 	});
 	settle(&mut cx, window);
+	open_the_corner_card(&mut cx, window);
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("space-notice")).is_some()).unwrap(), "SpaceCheck card did not render");
 	click_and_settle(&mut cx, window, ctl("space-notice", "undo"));
 	click_and_settle(&mut cx, window, ctl("space-notice", "close"));
