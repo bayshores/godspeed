@@ -331,7 +331,7 @@
 	{
 		"name": "create_space",
 		"title": "Create a space",
-		"description": "Create a space for one thing the learner studies (university course, certification, language). Description is shown to the teacher in every lesson of the space: level, book or source they follow, its notation, what they work toward (a course's exams, an interview). Add deadlines with add_space_deadline. A goal with no syllabus (a job, a skill): send path, the topics toward it in order, leaving out what the learner already knows.",
+		"description": "Create a space for one thing the learner learns (a course, a language, interview prep, a hobby). Description is shown to the teacher in every lesson of the space: level, book or source they follow, its notation, what they work toward (an exam, a trip, an interview). Add deadlines with add_space_deadline. A goal with no syllabus (a job, a skill): send path, the topics toward it in order, leaving out what the learner already knows.",
 		"inputSchema": {
 			"type": "object",
 			"$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -339,7 +339,7 @@
 				"name": {
 					"type": "string",
 					"minLength": 1,
-					"description": "The space's name, e.g. \"MATH 20C – Calculus III\" or \"Conversational Spanish\"."
+					"description": "The space's name, e.g. \"Spanish\", \"Calculus\" or \"Guitar\"."
 				},
 				"description": {
 					"description": "What the teacher should know about the space, in the learner's terms.",
@@ -1163,7 +1163,7 @@
 					"type": "string",
 					"minLength": 1,
 					"maxLength": 100,
-					"description": "Short plain title, e.g. \"Update CSE 21 deadlines\"."
+					"description": "Short plain title, e.g. \"Update Calculus deadlines\"."
 				},
 				"summary": {
 					"type": "string",
