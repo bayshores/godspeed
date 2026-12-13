@@ -274,6 +274,14 @@ fn with_every_space_closed_a_number_reopens_that_space_and_other_words_name_a_ne
 	let desk = Desk::bare("closed");
 	let teacher = teacher_name(&desk.app);
 	let [algebra, physics] = ["Algebra", "Physics"].map(|name| closed_space(&desk.app, name));
+	// Two spaces closed in the same millisecond tie on updatedAt and sort by random id.
+	for (id, at) in [(&algebra, "2026-01-01T00:00:00.000Z"), (&physics, "2026-01-02T00:00:00.000Z")] {
+		desk.app.stores.spaces.rewrite_space(id, |space| {
+			let mut space = space.clone();
+			space.try_set("updatedAt", at).unwrap();
+			space
+		}).unwrap();
+	}
 	let mut screen = desk.terminal();
 	assert_eq!(screen.read_to(PROMPT), format!("godspeed\nA new chat with {teacher} in this folder.\nEvery space is closed.\n  1. Physics\n  2. Algebra\nType a number to reopen one, or a name for a new space.\n> "));
 	screen.type_line("3");
