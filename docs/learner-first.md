@@ -6,7 +6,7 @@ Read before designing or changing a page, a part of a page or a lesson flow: wha
 
 The learner may answer, skip, ask something else, open another problem or leave at any moment, from any place.
 
-- Nothing waits for an answer before it lets the learner do something else. Opening another problem or pressing an Ideas row while a question waits skips that question, records the skip so the teacher knows, and goes ahead. It is never refused.
+- Nothing waits for an answer before it lets the learner do something else. While a question waits, opening another problem or pressing an Ideas row that asks something skips that question, records the skip so the teacher knows, and goes ahead; other Ideas rows go beside it. Neither is refused.
 - Words typed while a lesson question waits are answered beside it, and the question keeps waiting. In a plain chat, typing on skips the check.
 - A right answer counts wherever it was given.
 - Before calling a change finished, list every action the screen offers and try each one while a question waits, a problem is open and the teacher is working. Each one works, or says in one line why not.
