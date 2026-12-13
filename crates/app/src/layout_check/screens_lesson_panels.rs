@@ -68,7 +68,7 @@ fn sample_stats() -> LessonStatsData {
 	}
 }
 
-fn seed_panels(cx: &mut HeadlessAppContext, frame: &gpui_kit::Entity<crate::frame::Frame>) -> gpui_kit::Entity<crate::pages::lesson::LessonPage> {
+pub(super) fn seed_panels(cx: &mut HeadlessAppContext, frame: &gpui_kit::Entity<crate::frame::Frame>) -> gpui_kit::Entity<crate::pages::lesson::LessonPage> {
 	let page = load_arrival(cx, frame);
 	cx.update(|cx| {
 		page.update(cx, |page, cx| {

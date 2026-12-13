@@ -202,7 +202,7 @@ fn render_error_card(key: &str, source: &SharedString, error: SharedString, wind
 	let tokens = &cx.look().tokens;
 	let (hover, wrong, text_one, text_two, radius, mono, body_size, body_line) = (
 		tokens.glass.card.fill,
-		tokens.status.wrong,
+		tokens.error_ink(),
 		tokens.text.one,
 		tokens.text.two,
 		tokens.radius.row,
@@ -278,7 +278,7 @@ pub(crate) fn enlarged_diagram((source, view): (&SharedString, &Entity<FitView>)
 	let palette = DiagramPalette::from_tokens(&cx.look().tokens);
 	let (well, wrong) = {
 		let tokens = &cx.look().tokens;
-		(tokens.surface.well, tokens.bar.wrong)
+		(tokens.surface.well, tokens.error_ink())
 	};
 	match request_diagram(source, palette, true, window, cx) {
 		DiagramState::Pending => div().w_full().h(height).flex().items_center().justify_center().child(block(px(640.), px(220.), cx)).into_any_element(),

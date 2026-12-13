@@ -169,7 +169,7 @@ impl Frame {
 			on_slide: std::rc::Rc::new(move |pick, _, cx| slide.update(cx, |frame, cx| frame.slide_space_color(pick, cx))),
 			on_pick: std::rc::Rc::new(move |pick, _, cx| end.update(cx, |frame, cx| frame.pick_space_color(SpaceColorPick::Free(pick), cx))),
 		};
-		let error = part.error.clone().map(|why| Words::new(why, Role::Ui, cx.look().tokens.bar.wrong).named(PAGE, "error").wraps());
+		let error = part.error.clone().map(|why| Words::new(why, Role::Ui, cx.look().tokens.error_ink()).named(PAGE, "error").wraps());
 		let body = gpui_kit::component::v_flex().w_full().gap(px(16.)).child(color_part(spec, window, cx)).children(error).into_any_element();
 		let card = Card { name: PAGE, title: "Color".into(), width: dialog::width(px(WIDTH), window, cx), body, has_cancel: false };
 		let open = part.open.clone();

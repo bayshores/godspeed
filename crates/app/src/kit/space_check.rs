@@ -68,7 +68,7 @@ pub(crate) fn space_check_card(view: SpaceCheckView, cx: &App) -> Drawn {
 
 	let (shown, more) = card_lines(&view.check.lines);
 	let muted = tokens.text.two;
-	let wrong = tokens.status.wrong;
+	let wrong = tokens.error_ink();
 	let line_els = shown.iter().enumerate().map(|(at, line)| Words::new(line.clone(), Role::Ui, muted).named("space-notice", &format!("line-{at}")).wraps());
 	let more_el = (more > 0).then(|| Words::new(format!("and {more} more"), Role::Ui, muted).named("space-notice", "more"));
 	let said_el = view.check.said.as_ref().map(|said| Words::new(said.clone(), Role::Ui, muted).named("space-notice", "said").clamped(2));
@@ -112,7 +112,7 @@ pub(crate) struct SpaceCheckOfferView {
 pub(crate) fn space_check_offer_card(view: SpaceCheckOfferView, on_close: Option<OnAction>, cx: &App) -> Drawn {
 	let tokens = &cx.look().tokens;
 	let bar = tokens.bar;
-	let (muted, wrong) = (tokens.text.two, tokens.status.wrong);
+	let (muted, wrong) = (tokens.text.two, tokens.error_ink());
 	let tier_ink = if view.offer.tier == WeightTier::Heavy { wrong } else { muted };
 	let weight = Words::new(weight_title(view.offer.tier), Role::Key, tier_ink).named("space-notice", "weight");
 	let (head, meta) = if on_close.is_some() {

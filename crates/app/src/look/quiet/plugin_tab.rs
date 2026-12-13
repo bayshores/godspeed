@@ -50,7 +50,7 @@ pub(crate) fn plugin_tab(model: &PluginTabModel, room: Room, cx: &mut App) -> An
 		PluginWindowStatus::Closed => (SharedString::from("Opens in its own window so the browser uses no memory until needed."), tokens.text.two),
 		PluginWindowStatus::Opening => (SharedString::from("Opening plugin window..."), tokens.text.two),
 		PluginWindowStatus::Open => (SharedString::from("Open in its own window."), tokens.status.right),
-		PluginWindowStatus::Failed(why) => (SharedString::from(format!("{} didn't load: {why}", shown.name)), tokens.status.wrong),
+		PluginWindowStatus::Failed(why) => (SharedString::from(format!("{} didn't load: {why}", shown.name)), tokens.error_ink()),
 	};
 
 	let uses_chips: Vec<AnyElement> = shown

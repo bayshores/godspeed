@@ -27,7 +27,7 @@ static FOG: LazyLock<Option<Arc<RenderImage>>> = LazyLock::new(|| match decode(F
 });
 
 /// A JPEG as the BGRA picture gpui draws.
-fn decode(bytes: &[u8]) -> Result<Arc<RenderImage>, String> {
+pub(crate) fn decode(bytes: &[u8]) -> Result<Arc<RenderImage>, String> {
 	let rgb = image::load_from_memory_with_format(bytes, image::ImageFormat::Jpeg).map_err(|err| err.to_string())?.into_rgb8();
 	let (w, h) = rgb.dimensions();
 	let bgra = rgb.pixels().flat_map(|p| [p.0[2], p.0[1], p.0[0], 255]).collect();
@@ -73,6 +73,13 @@ pub(crate) fn drawn(cx: &App) -> Drawn {
 /// Paints the window's background inside `part` with `radius` corners, lined up with the window.
 pub(crate) fn paint(part: Bounds<Pixels>, radius: Pixels, drawn: &Drawn, window: &mut Window) {
 	let whole = Bounds::new(point(px(0.), px(0.)), window.viewport_size());
+	#[cfg(all(test, target_os = "macos"))]
+	if drawn.window
+		&& matches!(drawn.backdrop, Backdrop::SeeThrough)
+		&& let Some(desktop) = DESKTOP.get()
+	{
+		window.paint_quad(quad(part, Corners::all(radius), desktop, px(0.), transparent_black(), BorderStyle::Solid));
+	}
 	paint_over(part, whole, radius, drawn, window);
 }
 
@@ -98,6 +105,13 @@ fn paint_over(part: Bounds<Pixels>, room: Bounds<Pixels>, radius: Pixels, drawn:
 	for layer in std::iter::once(gpui_kit::black().opacity(drawn.darkness)).chain(drawn.wash) {
 		window.paint_quad(quad(part, corners, layer, px(0.), transparent_black(), BorderStyle::Solid));
 	}
+}
+
+#[cfg(all(test, target_os = "macos"))]
+thread_local! {
+	/// A test's stand-in for the desktop a see-through window shows, which a test window lacks:
+	/// the looks sweep judges words over the lightest desktop the floors allow.
+	pub(crate) static DESKTOP: std::cell::Cell<Option<Hsla>> = const { std::cell::Cell::new(None) };
 }
 
 /// The window's own background as an element that fills its parent. While one background fades

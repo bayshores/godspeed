@@ -19,6 +19,26 @@ pub(crate) struct Glass {
 	pub(crate) radius: Pixels,
 	/// The panel's one soft shadow lies under it.
 	pub(crate) shadow: bool,
+	/// Whether this glass belongs to the panel family (held to 4.5 in the looks sweep, whatever
+	/// fill opacity a dialog, menu, notice or overlay gives it).
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) panel: bool,
+}
+
+impl Glass {
+	pub(crate) const fn new(fill: Hsla, tint: Option<Hsla>, rim: Option<Rim>, radius: Pixels, shadow: bool) -> Self {
+		#[cfg(all(test, target_os = "macos"))]
+		return Self { fill, tint, rim, radius, shadow, panel: false };
+		#[cfg(not(all(test, target_os = "macos")))]
+		Self { fill, tint, rim, radius, shadow }
+	}
+
+	pub(crate) const fn panel(fill: Hsla, tint: Option<Hsla>, rim: Option<Rim>, radius: Pixels) -> Self {
+		#[cfg(all(test, target_os = "macos"))]
+		return Self { fill, tint, rim, radius, shadow: true, panel: true };
+		#[cfg(not(all(test, target_os = "macos")))]
+		Self { fill, tint, rim, radius, shadow: true }
+	}
 }
 
 /// What a part gains under the pointer and pressed: white over its fill, its rim brightening, and

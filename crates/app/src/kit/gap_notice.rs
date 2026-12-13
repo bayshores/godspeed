@@ -31,7 +31,7 @@ pub(crate) fn gap_card(model: GapCardModel, on_close: Option<OnAction>, cx: &App
 	let title = SharedString::from(model.gap.title.clone());
 	let head = corner_card::head("gap-notice", title.clone(), on_close, cx);
 	let line = Words::new(model.gap.line.clone(), Role::Ui, tokens.text.two).named("gap-notice", "line").wraps();
-	let error = model.error.clone().map(|err| Words::new(err, Role::Ui, tokens.status.wrong).named("gap-notice", "error").wraps());
+	let error = model.error.clone().map(|err| Words::new(err, Role::Ui, tokens.error_ink()).named("gap-notice", "error").wraps());
 	let busy = model.busy;
 	let main_key = if model.gap.close {
 		let (frame, gap_key, space_id, space_name, color) =

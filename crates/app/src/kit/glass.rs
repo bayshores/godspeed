@@ -99,6 +99,18 @@ fn lit_from_above(fill: Hsla) -> Background {
 	linear_gradient(180., linear_color_stop(at(lighter), 0.), linear_color_stop(at(-lighter), 1.))
 }
 
+#[cfg(all(test, target_os = "macos"))]
+thread_local! {
+	/// The glass parts painted since the last `take_painted`, each where it was painted: the looks
+	/// sweep holds words to the floor of the glass they lie on.
+	static PAINTED: std::cell::RefCell<Vec<(Bounds<Pixels>, Glass)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) fn take_painted() -> Vec<(Bounds<Pixels>, Glass)> {
+	PAINTED.take()
+}
+
 /// Paints `glass` over `bounds`: its fill and tint as one quad, the panel's shadow as it shows
 /// inside the panel, and its rim. A part with no fill and no rim paints nothing.
 pub(crate) fn paint(glass: &Glass, bounds: Bounds<Pixels>, window: &mut Window) {
@@ -107,6 +119,8 @@ pub(crate) fn paint(glass: &Glass, bounds: Bounds<Pixels>, window: &mut Window) 
 		window.paint_quad(quad(bounds, corners, shadow_inside(bounds), px(0.), transparent_black(), BorderStyle::Solid));
 	}
 	let fill = as_drawn(*glass);
+	#[cfg(all(test, target_os = "macos"))]
+	PAINTED.with_borrow_mut(|painted| painted.push((bounds, *glass)));
 	match glass.rim {
 		Some(rim) => paint_rim(rim, lit_from_above(fill), bounds, glass.radius, window),
 		None if fill.a > 0. => window.paint_quad(quad(bounds, corners, lit_from_above(fill), px(0.), transparent_black(), BorderStyle::Solid)),

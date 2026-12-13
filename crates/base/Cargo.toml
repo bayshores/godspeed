@@ -19,6 +19,8 @@ tokio.workspace = true
 
 [features]
 lock-order-check = []
+# The held clock of `clock::hold_on_this_thread`, for tests in other crates.
+test-support = []
 
 [lints]
 workspace = true

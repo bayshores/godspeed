@@ -64,6 +64,7 @@ Several agent panes share one Mac, and two heavy jobs at once have crashed it. `
 | With less than 20 GB free, a job first runs `prune-builds.mjs` (`npm run prune`). | The disk filled once and killed a check. |
 | Outside CI, `heavy.mjs` runs each job at lower CPU priority (`nice -n 10`) and defaults `CARGO_BUILD_JOBS` and `RUST_TEST_THREADS` to `6` unless already set. | Heavy builds and GPU tests otherwise take every core at normal priority and make other apps on the Mac sluggish. |
 | Test pictures of `gs-app` are in `$TMPDIR/gs-app-pictures/<checkout>`. | Each worktree has its own folder, so pictures from two branches never mix. |
+| To judge one look on every screen, run its test alone: `cargo test -p gs-app looks_sweep::look_fog_lightest_least_darkest` (the looks are listed in `crates/app/src/layout_check/looks.rs`). It always writes `look-<look>-<screen>-1440.png` for four screens (the space page, an open chat, the Graph with a fact card, Settings Appearance), and one for every screen with a fault, listed or not, when `GS_LAYOUT_PICTURES` is set, with `look-<look>-progress-<key>-<hovered or pressed>-1440.png` for a key that fails hovered or pressed. | The whole sweep is 12 looks; one is enough while changing a color. The layout rules run only in the first look, `look_fog_start_blue`. |
 
 Release builds run on the target OS, not as cross-builds from macOS. See [desktop-release.md](desktop-release.md) for Windows and Linux packages and the release flow.
 

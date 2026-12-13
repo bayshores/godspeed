@@ -17,6 +17,8 @@ pub(crate) struct Tokens {
 	pub(crate) text: TextTiers,
 	pub(crate) bar: BarTones,
 	pub(crate) status: Status,
+	/// Cached readable red of words on glass (`error_ink`), kept in step with `ground` by `follow_tint`.
+	pub(super) error_ink: Hsla,
 	/// The eight space colors (and their readable second-ink spot colors), in stored order
 	/// (Blue, Plum, Green, Red, Yellow, Teal, Olive, Clay).
 	pub(crate) spaces: [SpaceColors; 8],
@@ -65,10 +67,11 @@ impl Tokens {
 		super::derive_theme::ensure_contrast(ink, &[fill, lifted], 4.5, self.page())
 	}
 
-	/// The red of an error's words on a panel, a sheet, a menu or a notice: made only as light as the
-	/// panel's 4.5 needs, at rest and under the pointer.
+	/// The red of words on glass (an error, a late date, a failed or broken thing, a wrong verdict): made
+	/// only as light as a panel's 4.5 needs, at rest and under the pointer. Marks and a word on its own
+	/// red wash keep `status.wrong`.
 	pub(crate) fn error_ink(&self) -> Hsla {
-		self.panel_ink(self.status.wrong, self.menu.fill, self.menu.row_hover)
+		self.error_ink
 	}
 
 	/// The window's page at its lightest for this frame's tint, as seen: the floor contrast is
@@ -95,6 +98,7 @@ impl Tokens {
 		self.switch.on = self.text.one;
 		self.switch.knob_off = self.text.two;
 		self.drop.words = self.text.two;
+		self.error_ink = self.panel_ink(self.status.wrong, self.menu.fill, self.menu.row_hover);
 		let trace = Some(color.opacity(super::quiet::TRACE));
 		self.glass.lit.tint = trace;
 		self.glass.lesson.tint = trace;
@@ -116,7 +120,6 @@ pub(crate) struct BarTones {
 	pub(crate) rim: Hsla,
 	pub(crate) highlight: Hsla,
 	pub(crate) right: Hsla,
-	pub(crate) wrong: Hsla,
 	pub(crate) soon: Hsla,
 }
 

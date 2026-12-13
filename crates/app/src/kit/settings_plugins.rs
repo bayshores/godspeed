@@ -122,7 +122,7 @@ fn draw_plugin_list(page: &Entity<SettingsPluginsPage>, installed: &[InstalledPl
 			let click_page = page.clone();
 			let id = plugin.id.clone();
 			let badge = if matches!(plugin.state, InstalledPluginState::Broken { .. }) {
-				Some(("Broken", if active { active_ink } else { tokens.status.wrong }))
+				Some(("Broken", if active { active_ink } else { tokens.error_ink() }))
 			} else if plugin.is_disabled() {
 				Some(("Off", if active { active_ink } else { tokens.text.two }))
 			} else {
@@ -205,7 +205,7 @@ fn draw_plugin_sheet(
 	let has_update = update_for_plugin(plugin, listed).is_some();
 	let foot = draw_plugin_footer(page, plugin, (&loaded.version, &loaded.author), has_update, asking_remove, busy, cx);
 	let tokens = &cx.look().tokens;
-	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "sheet-error").wraps());
+	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.error_ink()).named(PAGE, "sheet-error").wraps());
 
 	sheet(cx)
 		.id(reg("settings-plugins:sheet"))

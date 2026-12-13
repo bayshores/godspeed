@@ -203,6 +203,22 @@ mod tests {
 	}
 
 	#[test]
+	fn a_darkness_saved_under_the_least_reads_as_the_least_and_the_file_waits_for_a_save() {
+		use gs_core::records::settings_look::DARKNESS_LEAST;
+
+		let dir = std::env::temp_dir().join(format!("gs-settings-least-{}", gs_base::ids::uuid()));
+		let paths = Paths::new(dir.clone(), dir.clone(), dir.clone(), dir.clone());
+		let store = SettingsStore::new(&paths, &Locks::new());
+		for old in ["0.06", "0.07"] {
+			let saved = format!(r#"{{"version":4,"look":{{"darkLayer":{old}}}}}"#);
+			fsx::write_text_atomic(&paths.settings_file, &saved).unwrap();
+			assert_eq!(store.read_settings().unwrap().unwrap()["look"]["darkLayer"], Json::from(DARKNESS_LEAST));
+			assert_eq!(std::fs::read_to_string(&paths.settings_file).unwrap(), saved, "the file keeps {old} until the next save");
+		}
+		let _ = std::fs::remove_dir_all(&dir);
+	}
+
+	#[test]
 	fn cache_invalidates_on_same_size_writes_and_external_edits() {
 		let dir = std::env::temp_dir().join(format!("gs-settings-cache-{}", gs_base::ids::uuid()));
 		let paths = Paths::new(dir.clone(), dir.clone(), dir.clone(), dir.clone());

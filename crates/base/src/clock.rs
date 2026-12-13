@@ -8,6 +8,9 @@
 //!
 //! Use `sleep`/`sleep_until` instead of tokio's timers and `now_ms` instead of `SystemTime`
 //! (clippy.toml refuses the others), or a jump would not reach that timer.
+//!
+//! A test that must draw the same on any day and any Mac holds its own thread's clock still, in
+//! UTC (`hold_on_this_thread`), so the tests beside it keep the real one.
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -36,7 +39,40 @@ fn real_ms() -> i64 {
 
 /// `Date.now()`.
 pub fn now_ms() -> i64 {
+	#[cfg(any(test, feature = "test-support"))]
+	if let Some(held) = HELD.with(std::cell::Cell::get) {
+		return held;
+	}
 	real_ms() + CLOCK.offset.load(Ordering::SeqCst)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+	/// The time `now_ms` gives on this thread while a test holds it.
+	static HELD: std::cell::Cell<Option<i64>> = const { std::cell::Cell::new(None) };
+}
+
+/// Holds this thread's clock at `at`, read in UTC (`time::local`), until the returned hold drops.
+#[cfg(any(test, feature = "test-support"))]
+pub fn hold_on_this_thread(at: i64) -> HeldClock {
+	HeldClock(HELD.with(|held| held.replace(Some(at))))
+}
+
+/// Whether this thread's clock is held, so its local time is read in UTC.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn held() -> bool {
+	HELD.with(std::cell::Cell::get).is_some()
+}
+
+/// A held clock; dropped, it gives the thread back the clock it had.
+#[cfg(any(test, feature = "test-support"))]
+pub struct HeldClock(Option<i64>);
+
+#[cfg(any(test, feature = "test-support"))]
+impl Drop for HeldClock {
+	fn drop(&mut self) {
+		HELD.with(|held| held.set(self.0));
+	}
 }
 
 /// Reads `GODSPEED_CONTRACT_NOW` and starts watching `GODSPEED_CONTRACT_CLOCK_FILE`. Called once
@@ -151,5 +187,19 @@ mod tests {
 		}
 		assert_eq!(*order.lock(), ["a", "b", "late"]);
 		assert!(CLOCK.sleepers.lock().is_empty());
+	}
+
+	#[test]
+	fn a_held_clock_stays_on_its_thread_reads_in_utc_and_lets_go_when_dropped() {
+		let at = crate::time::parse_date("2026-12-11T23:20:00Z").unwrap();
+		{
+			let _held = hold_on_this_thread(at);
+			assert_eq!(now_ms(), at);
+			assert_eq!(crate::time::local(at).hour(), 23, "a held clock reads its local time in UTC");
+			let other = std::thread::spawn(now_ms).join().unwrap();
+			assert_ne!(other, at, "another thread kept the real clock");
+		}
+		assert_ne!(now_ms(), at, "the thread has its real clock back");
+		assert!(!held());
 	}
 }

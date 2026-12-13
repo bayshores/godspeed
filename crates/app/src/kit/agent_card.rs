@@ -52,7 +52,7 @@ pub(crate) fn draw_agent_card(state: &Entity<AgentSetupState>, window: &mut Wind
 
 	let drawn_rows: Vec<AnyElement> = rows.into_iter().map(|row| draw_card_row(state, row, busy, copied, window, cx)).collect();
 	let tokens = &cx.look().tokens;
-	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "error").wraps());
+	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.error_ink()).named(PAGE, "error").wraps());
 	// Its parts 16 px apart, the rows close with their own room.
 	v_flex()
 		.id(reg("agent:card"))
@@ -88,7 +88,7 @@ pub(crate) fn draw_agent_compact(state: &Entity<AgentSetupState>, window: &mut W
 	let cmd_el = row.run_command.map(|cmd| draw_run_command(state, "compact", cmd, copied, cx));
 	let tokens = &cx.look().tokens;
 	let tip_el = row.tip.map(|tip| Words::new(tip, Role::Ui, tokens.text.three).named(PAGE, "compact-tip").wraps());
-	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "compact-error").wraps());
+	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.error_ink()).named(PAGE, "compact-error").wraps());
 
 	Some(
 		sheet(cx)

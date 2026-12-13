@@ -513,7 +513,7 @@ fn draw_space_step(page: &Entity<OnboardingPage>, waiting: bool, window: &mut Wi
 			cx,
 		));
 
-	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "space-error").wraps().into_any_element());
+	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.error_ink()).named(PAGE, "space-error").wraps().into_any_element());
 
 	let skip_btn = made_id.is_none().then(|| {
 		let p_skip = page.clone();
@@ -562,7 +562,7 @@ fn draw_done_step(page: &Entity<OnboardingPage>, teacher: &SharedString, ready: 
 			if has_space { (format!("Ask {teacher} to teach you anything, or type a topic in godspeed.").into(), "done-sub") } else { (ADD_A_SPACE_TO_START.into(), "done-add-space") };
 		Words::new(line, Role::Section, tokens.text.two).named(PAGE, name).wraps()
 	});
-	let err_el = save_failed.then(|| Words::new("Couldn't save your setup.", Role::Ui, tokens.status.wrong).named(PAGE, "save-error").wraps());
+	let err_el = save_failed.then(|| Words::new("Couldn't save your setup.", Role::Ui, tokens.error_ink()).named(PAGE, "save-error").wraps());
 
 	let p_finish = page.clone();
 	let finish_btn = keys::main(PAGE, "finish", if save_failed { "Try again" } else { "Start learning" }, cx)

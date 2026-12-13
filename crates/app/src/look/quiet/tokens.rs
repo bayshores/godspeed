@@ -21,9 +21,9 @@ pub(crate) fn tokens() -> Tokens {
 	let wrong = hex(0xff9d90);
 	let soon = hex(0xe9c75c);
 	let highlight = hex(0xd8c25a).opacity(0.28);
-	let bar = bar(&text, highlight, (right, wrong, soon));
+	let bar = bar(&text, highlight, (right, soon));
 	let base_type = type_scale();
-	Tokens {
+	let mut tokens = Tokens {
 		surface: Surfaces {
 			bar: white(0.),
 			page: white(0.),
@@ -50,6 +50,7 @@ pub(crate) fn tokens() -> Tokens {
 			right_wash: right.opacity(0.16),
 			wrong_wash: wrong.opacity(0.16),
 		},
+		error_ink: wrong,
 		spaces: std::array::from_fn(|i| {
 			let fill = tint::space_color(Some(i));
 			SpaceColors { fill, spot: tint::mix(gpui_kit::white(), fill, SPOT_SHARE) }
@@ -77,7 +78,6 @@ pub(crate) fn tokens() -> Tokens {
 			focus_border: white(0.32),
 			radius: px(10.),
 			side: px(12.),
-			error: wrong,
 			error_gap: px(6.),
 		},
 		switch: SwitchLook {
@@ -95,11 +95,13 @@ pub(crate) fn tokens() -> Tokens {
 		fold: FoldLook { fill: white(0.07), radius: px(10.) },
 		pane_edge: PaneEdgeLook { grab: px(6.), rest: white(0.), hover: white(0.12) },
 		drop: DropLook { fill: white(0.10), words: text.two },
-	}
+	};
+	tokens.error_ink = tokens.panel_ink(tokens.status.wrong, tokens.menu.fill, tokens.menu.row_hover);
+	tokens
 }
 
 /// The tones of the bar and of what is made like it (pop-ups, the Follow slip).
-fn bar(text: &TextTiers, highlight: Hsla, (right, wrong, soon): (Hsla, Hsla, Hsla)) -> BarTones {
+fn bar(text: &TextTiers, highlight: Hsla, (right, soon): (Hsla, Hsla)) -> BarTones {
 	BarTones {
 		fill: black(0.20),
 		ink: text.one,
@@ -112,7 +114,6 @@ fn bar(text: &TextTiers, highlight: Hsla, (right, wrong, soon): (Hsla, Hsla, Hsl
 		rim: white(0.18),
 		highlight,
 		right,
-		wrong,
 		soon,
 	}
 }
@@ -175,7 +176,7 @@ pub(crate) fn words(color: Hsla) -> TextTiers {
 fn glass_looks(color: Hsla) -> GlassLooks {
 	let rim = |top: f32, bottom: f32| Some(Rim { top: white(top), bottom: white(bottom) });
 	let trace = Some(color.opacity(TRACE));
-	let part = |fill: Hsla, tint: Option<Hsla>, rim: Option<Rim>, radius: f32| Glass { fill, tint, rim, radius: px(radius), shadow: false };
+	let part = |fill: Hsla, tint: Option<Hsla>, rim: Option<Rim>, radius: f32| Glass::new(fill, tint, rim, px(radius), false);
 	let tile = part(white(0.07), None, rim(0.12, 0.03), 10.);
 	GlassLooks {
 		tile,
@@ -185,7 +186,7 @@ fn glass_looks(color: Hsla) -> GlassLooks {
 		well_focus: part(black(0.30), None, rim(0.32, 0.10), 13.),
 		card: part(white(0.07), None, None, 12.),
 		list_row: part(white(0.), None, None, 12.),
-		panel: Glass { shadow: true, ..part(black(0.20), None, rim(0.18, 0.05), 22.) },
+		panel: Glass::panel(black(0.20), None, rim(0.18, 0.05), px(22.)),
 		danger: Glass { fill: hex(0xa83232).opacity(0.40), ..tile },
 		push: Push { hover: 0.10, press: 0.18, rim: Rim { top: white(0.18), bottom: white(0.05) }, tile_scale: 0.985 },
 	}

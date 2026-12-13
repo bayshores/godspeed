@@ -246,7 +246,7 @@ pub(crate) fn draw_tray(tray: &AttachmentTray, on_remove: impl Fn(u64, &mut App)
 		.collect();
 
 	let chip_row = (!chips.is_empty()).then(|| h_flex().w_full().flex_wrap().gap(px(8.)).children(chips));
-	let err_line = tray.error().map(|err| Words::new(err.clone(), Role::Ui, tokens.status.wrong).named("lesson", "attachment-error").wraps());
+	let err_line = tray.error().map(|err| Words::new(err.clone(), Role::Ui, tokens.error_ink()).named("lesson", "attachment-error").wraps());
 
 	Some(
 		v_flex()

@@ -94,7 +94,7 @@ fn well_with(spec: WellSpec<'_>, rest_fill: gpui_kit::Hsla, fixed: bool, inner: 
 		let look = cx.look();
 		let f = &look.tokens.field;
 		let height = if fixed { bar_field_height(look.tokens.size.bar_h) } else { f.height };
-		(look.moves.focus, look.tokens.glass.well_focus, f.radius, height, f.side, f.error, f.error_gap)
+		(look.moves.focus, look.tokens.glass.well_focus, f.radius, height, f.side, look.tokens.error_ink(), f.error_gap)
 	};
 	let ring_alpha = window.with_element_namespace(id.clone(), |window| {
 		motion::to("ring", if spec.focused { 1. } else { 0. }, move_focus, Travel::Tone, window, cx).clamp(0., 1.)

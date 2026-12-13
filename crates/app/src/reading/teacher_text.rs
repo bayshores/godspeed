@@ -422,6 +422,10 @@ impl Render for TeacherText {
 				.opacity(if lit { 1. } else { 0. })
 				.test_support()
 		});
-		div().w_full().min_w_0().child(width_sensor(self.width.clone(), cx.weak_entity())).child(view).children(cursor)
+		let prose = div().w_full().min_w_0().child(width_sensor(self.width.clone(), cx.weak_entity())).child(view).children(cursor);
+		// The layout gate reads a passage as words by this id; a release build draws it with none.
+		#[cfg(all(test, target_os = "macos"))]
+		let prose = prose.id(gpui_kit::ElementId::Name("txt:reading:prose".into())).test_support();
+		prose
 	}
 }

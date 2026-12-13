@@ -89,6 +89,8 @@ gtk.workspace = true
 # The updater's tests build archives on every platform.
 tar = "0.4.46"
 gpui-kit = { workspace = true, features = ["test-support"] }
+# The looks sweep holds its thread's clock still.
+gs-base = { workspace = true, features = ["test-support"] }
 gs-runtime = { workspace = true, features = ["fake"] }
 gs-services = { workspace = true, features = ["stand-in"] }
 

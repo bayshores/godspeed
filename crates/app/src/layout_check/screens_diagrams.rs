@@ -54,16 +54,21 @@ pub(super) fn mermaid_diagrams_enlarge_and_error_fallback_pass_at_all_four_width
 
 pub(super) fn open_lesson_with_passage(width: f32, passage: &str) -> (HeadlessAppContext, AnyWindowHandle, gpui_kit::Entity<crate::frame::Frame>) {
 	let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	show_passage(&mut cx, window, &frame, passage);
+	(cx, window, frame)
+}
+
+/// The open lesson with the teacher's `passage` as its one item, its diagrams drawn.
+pub(super) fn show_passage(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &gpui_kit::Entity<crate::frame::Frame>, passage: &str) {
 	let page = cx.update(|cx| frame.read(cx).lesson().clone());
 	let mut record = lesson_fixture::arrival_record();
 	record.items = vec![RecordItem::Teacher(SharedString::from(passage.to_owned()))];
 	cx.update(|cx| page.update(cx, |page, cx| page.apply_record(record, false, cx)));
-	settle(&mut cx, window);
+	settle(cx, window);
 	// Second settle ensures TextView's async markdown parse + MermaidDiagram plugin render land.
 	cx.background_executor.advance_clock(Duration::from_millis(200));
 	cx.run_until_parked();
-	settle(&mut cx, window);
-	(cx, window, frame)
+	settle(cx, window);
 }
 
 pub(super) fn find_by_prefix(cx: &mut HeadlessAppContext, window: AnyWindowHandle, prefix: &str) -> Vec<ElementId> {

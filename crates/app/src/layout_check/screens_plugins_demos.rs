@@ -52,7 +52,7 @@ fn sample_plugins_json() -> gs_json::Json {
 	])
 }
 
-fn seed_fixture_bar(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) -> Entity<LessonBar> {
+pub(super) fn seed_fixture_bar(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) -> Entity<LessonBar> {
 	let listed = sample_plugins_json();
 	let lesson_views = listed.items().to_vec();
 	let space_plugins = plugins_at(&listed, PluginSlot::Space);
@@ -72,7 +72,7 @@ pub(super) fn prepare_space_plugin(cx: &mut HeadlessAppContext, window: AnyWindo
 	settle(cx, window);
 }
 
-fn lesson_record_with_demos() -> crate::records::lesson::LessonRecord {
+pub(super) fn lesson_record_with_demos() -> crate::records::lesson::LessonRecord {
 	let mut record = lesson_fixture::after_choice_record();
 	record.items.push(RecordItem::Demo(DemoArtifact {
 		id: SharedString::from("steer_wave_1"),

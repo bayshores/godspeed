@@ -120,7 +120,7 @@ fn dialog_body(view: &SyncDialogView<'_>, window: &mut Window, cx: &mut App) -> 
 
 	let (selected_count, selected_waiting, selected_tokens, selected_spaces) = selection_stats(view.overview, view.unchecked);
 	let foot = dialog_footer(selected_count, selected_waiting, selected_tokens, selected_spaces, view, cx);
-	let err = view.error.map(|msg| Words::new(msg.clone(), Role::Ui, bar.wrong).named(PAGE, "error").wraps());
+	let err = view.error.map(|msg| Words::new(msg.clone(), Role::Ui, cx.look().tokens.error_ink()).named(PAGE, "error").wraps());
 
 	v_flex()
 		.w_full()

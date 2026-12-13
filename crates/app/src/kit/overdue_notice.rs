@@ -59,7 +59,7 @@ pub(crate) fn overdue_notice(model: OverdueModel, on_close: Option<OnAction>, cx
 			.collect();
 		v_flex().id(reg("overdue-notice-list")).w_full().gap(px(4.)).children(rows).test_support()
 	});
-	let error = model.error.clone().map(|err| Words::new(err, Role::Ui, tokens.status.wrong).named("overdue-notice", "error").wraps());
+	let error = model.error.clone().map(|err| Words::new(err, Role::Ui, tokens.error_ink()).named("overdue-notice", "error").wraps());
 	let actions = overdue_actions(&model, first, multi, &active_ticked, &unticked, cx);
 	let card = corner_card::card("overdue-notice", cx).child(head).children(list).children(error).child(actions).test_support();
 	Some(Drawn { title, card: card.into_any_element() })
@@ -115,7 +115,10 @@ pub(crate) fn empty_box_ring(tokens: &Tokens) -> Hsla {
 fn check_row(frame: &Entity<Frame>, deadline: &Deadline, color_index: usize, checked: bool, busy: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let (main_ink, quiet_ink, check_fg) = (tokens.bar.ink, tokens.text.two, tokens.text.on_space);
-	let check_box = check_box(checked, (tokens.spaces[color_index].fill, transparent_black(), check_fg), cx).when(!checked, |empty| empty.border_2().border_color(empty_box_ring(tokens)));
+	let ring = empty_box_ring(tokens);
+	let check_box = check_box(checked, (tokens.spaces[color_index].fill, transparent_black(), check_fg), cx).when(!checked, |empty| empty.border_2().border_color(ring));
+	#[cfg(all(test, target_os = "macos"))]
+	let check_box = if checked { check_box } else { crate::kit::marks::noted(check_box, "check-box", ring) };
 	let thing = format!("check-{}", deadline.id);
 	let name_words = Words::new(deadline.name.clone(), Role::Body, main_ink).named("overdue-notice", &format!("name-{}", deadline.id)).cut();
 	let space_words = Words::new(deadline.space_name.clone(), Role::Ui, quiet_ink).named("overdue-notice", &format!("space-{}", deadline.id)).cut();

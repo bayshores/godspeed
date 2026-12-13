@@ -148,17 +148,26 @@ impl Cursor<'_> {
 fn local_wall_to_utc(wall: i64) -> Option<i64> {
 	let ts = Timestamp::from_millisecond(wall).ok()?;
 	let civil: DateTime = ts.to_zoned(TimeZone::UTC).datetime();
-	Some(civil.to_zoned(TimeZone::system()).ok()?.timestamp().as_millisecond())
+	Some(civil.to_zoned(zone()).ok()?.timestamp().as_millisecond())
+}
+
+/// The `TZ` zone, or UTC on a thread whose clock a test holds (`clock::hold_on_this_thread`).
+fn zone() -> TimeZone {
+	#[cfg(any(test, feature = "test-support"))]
+	if clock::held() {
+		return TimeZone::UTC;
+	}
+	TimeZone::system()
 }
 
 /// The local date and time of an instant, in the `TZ` zone (`getHours()`, `getDate()`, …).
 pub fn local(ms: i64) -> Zoned {
-	Timestamp::from_millisecond(ms).unwrap_or(Timestamp::UNIX_EPOCH).to_zoned(TimeZone::system())
+	Timestamp::from_millisecond(ms).unwrap_or(Timestamp::UNIX_EPOCH).to_zoned(zone())
 }
 
 /// `Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"`.
 pub fn tz_name() -> String {
-	TimeZone::system().iana_name().unwrap_or("UTC").to_owned()
+	zone().iana_name().unwrap_or("UTC").to_owned()
 }
 
 /// Days since 1970-01-01 of a proleptic Gregorian date (month 1..=12).

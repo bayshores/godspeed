@@ -26,9 +26,23 @@ function listCounts(list: string, text: string): Counts {
 	);
 }
 
-/** Lists that are a check's own cases, counted from its source. */
+/**
+ * The looks sweep's faults, each counted by how far its listed contrast is under 21, the most there
+ * is, in hundredths: a lowered contrast lets a worse fault through, so it counts as grown.
+ */
+function looseness(text: string): Counts {
+	return Object.fromEntries(
+		Object.entries(JSON.parse(text) as Record<string, string>).map(([name, why]) => {
+			const listed = /^Finding \d+, ([0-9.]+):/.exec(why)?.[1];
+			return [name, listed === undefined ? 1 : Math.round((21 - Number(listed)) * 100)];
+		}),
+	);
+}
+
+/** Lists that are counted another way: a check's own cases, counted from its source, and the looks sweep's faults. */
 const COUNTED: Record<string, { file: string; counts: (text: string) => Counts }> = {
 	"rust-twins": { file: "tests/repo/rust-twins.test.ts", counts: (text) => ({ cases: text.match(/^\s*it\(/gm)?.length ?? 0 }) },
+	"looks-sweep-faults": { file: "tests/repo/exceptions/looks-sweep-faults.json", counts: looseness },
 };
 
 /** The names that are new, or higher than they were. */
@@ -100,6 +114,12 @@ describe("the ratchet reads its lists", () => {
 	it("finds a new name and a raised count, and nothing in a list that shrank", () => {
 		assert.deepEqual(grown({ a: 1, b: 4 }, { a: 1, b: 5, c: 1 }), ["b", "c"]);
 		assert.deepEqual(grown({ a: 1, b: 4 }, { b: 3 }), []);
+	});
+
+	it("counts a looks sweep fault's lowered contrast as grown", () => {
+		const counts = (why: string) => COUNTED["looks-sweep-faults"]!.counts(JSON.stringify({ "fog-start-blue home words txt:a at": why }));
+		assert.deepEqual(grown(counts("Finding 1, 2.50: under 2.8"), counts("Finding 1, 2.40: under 2.8")), ["fog-start-blue home words txt:a at"]);
+		assert.deepEqual(grown(counts("Finding 1, 2.50: under 2.8"), counts("Finding 1, 2.60: under 2.8")), []);
 	});
 
 	it("counts the cases of a check that is its own list", () => {

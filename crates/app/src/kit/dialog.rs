@@ -209,7 +209,7 @@ pub(crate) fn foot_question(q: FootQuestion, keep: impl Fn(&mut Window, &mut App
 	let bar = cx.look().tokens.bar;
 	let (keep_thing, go_thing) = (format!("{}-keep", q.ask), format!("{}-go", q.ask));
 	let mut keep_key = super::keys::plain(q.page, &keep_thing, q.keep, cx).disabled(q.busy);
-	let go_key = if q.quiet { quiet_key_in(q.page, &go_thing, q.go, bar.wrong, cx) } else { super::keys::danger(q.page, &go_thing, q.go, cx) };
+	let go_key = if q.quiet { quiet_key_in(q.page, &go_thing, q.go, cx.look().tokens.error_ink(), cx) } else { super::keys::danger(q.page, &go_thing, q.go, cx) };
 	let mut go_key = go_key.disabled(q.busy);
 	if !q.busy {
 		keep_key = keep_key.on_click(move |_, window, cx| keep(window, cx));
@@ -270,7 +270,7 @@ pub(crate) fn ask_first(
 	if !ask.busy {
 		action_key = action_key.on_click(move |_, window, cx| confirm(window, cx));
 	}
-	let error = ask.error.map(|err| Words::new(err, Role::Ui, tokens.bar.wrong).named(ask.name, "error").wraps());
+	let error = ask.error.map(|err| Words::new(err, Role::Ui, tokens.error_ink()).named(ask.name, "error").wraps());
 	let foot = h_flex().w_full().justify_end().gap(px(8.)).pt(px(8.)).child(cancel_key).child(action_key);
 	let body = v_flex()
 		.w_full()
