@@ -5,7 +5,7 @@
 use std::future::Future;
 
 use gs_base::clock;
-use gs_core::contracts::chat::{CONCLUDE_ACK_TEXT, FOLDER_CONCLUDE_ACK_TEXT, STUDY_TOPIC_END_ACK_TEXT};
+use gs_core::contracts::chat::{STUDY_TOPIC_END_ACK_TEXT, conclude_ack_text};
 use gs_json::{Json, json, stringify};
 use gs_runtime::Part;
 
@@ -226,26 +226,20 @@ pub fn problem_result(arrives: &str) -> Json {
 	})
 }
 
-/// The conclude ack: not terminating, so the agent can add closing words. A place to stop rides
-/// `details` when there is one.
-pub fn conclude_result(stop: Option<Json>) -> Json {
-	json!({ "content": [text_block(CONCLUDE_ACK_TEXT)], "details": stop_details(stop) })
+/// The conclude ack for the call's `outcome`: not terminating, so the agent can add closing words
+/// and go on, unless the learner gave the problem up.
+pub fn conclude_result(outcome: &Json) -> Json {
+	json!({ "content": [text_block(conclude_ack_text(outcome, false))], "details": null })
 }
 
-/// The study conclude's ack: a topic end gets its own text, so the agent never reads "END YOUR
-/// TURN" and "call topic_done" in one result. A folder chat's (`in_folder`) says where its
-/// terminal shows the solution.
-pub fn study_conclude_result(stop: Option<Json>, in_folder: bool) -> Json {
-	let ack = match &stop {
-		Some(stop) if stop["kind"].as_str() == Some("topic") => STUDY_TOPIC_END_ACK_TEXT,
-		_ if in_folder => FOLDER_CONCLUDE_ACK_TEXT,
-		_ => CONCLUDE_ACK_TEXT,
-	};
-	json!({ "content": [text_block(ack)], "details": stop_details(stop) })
-}
-
-fn stop_details(stop: Option<Json>) -> Json {
-	stop.map_or(Json::Null, |stop| json!({ "stop": stop }))
+/// The study conclude's ack: a topic end (`topic_stop`, which rides `details`) gets its own
+/// text, so the agent never reads "END YOUR TURN" and "call topic_done" in one result. A folder
+/// chat's (`in_folder`) says where its terminal shows the solution.
+pub fn study_conclude_result(topic_stop: Option<Json>, outcome: &Json, in_folder: bool) -> Json {
+	match topic_stop {
+		Some(stop) => json!({ "content": [text_block(STUDY_TOPIC_END_ACK_TEXT)], "details": { "stop": stop } }),
+		None => json!({ "content": [text_block(conclude_ack_text(outcome, in_folder))], "details": null }),
+	}
 }
 
 #[cfg(test)]

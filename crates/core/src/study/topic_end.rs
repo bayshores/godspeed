@@ -1,21 +1,22 @@
-//! Places to stop: the end of a Study topic and the end of a long problem. A stop rides the result
-//! details of the call that made it (a conclude or `topic_done`); Keep going is a UI-only marker
-//! naming that call; the next topic's opener rides `topic_done`. Everything here is derived from
-//! the record through the single-pass `LessonPlanState` / `RecordScan` folds.
+//! The end of a Study topic. Its stop rides the result details of the call that made it (a
+//! conclude or `topic_done`); the next topic's opener rides `topic_done` and shows at once. Keep
+//! going is a UI-only marker naming that call, saved with the learner's next input, so a sitting
+//! is counted from it. Everything here is derived from the record through the single-pass
+//! `LessonPlanState` / `RecordScan` folds.
 
 use std::collections::{HashMap, HashSet};
 
 use gs_base::time;
-use gs_json::js_text::js_string;
 use gs_json::{Json, Obj, json};
 
 use super::progress::answer_outcome;
 use crate::contracts::chat::{GRADE_ANSWER_TOOL, TOPIC_DONE_TOOL};
 use crate::messages::native_messages::{ActiveProblem, PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL, is_learner_pick};
 use crate::messages::pending::is_open_graded_tool;
+use crate::messages::lesson_markers::new_keep_going_marker;
 use crate::messages::role::{Role, is_custom, is_ok_tool_result};
 use crate::messages::tool_calls;
-use crate::session::plan::{LessonPlanState, RecordScan, stop_in, stop_json};
+use crate::session::plan::{LessonPlanState, RecordScan, stop_in};
 use crate::session::practice_outcomes::Outcome;
 use crate::session::question_core::{QUIZ_TOOL, normalize_quiz_type};
 
@@ -24,9 +25,6 @@ const MINUTE_MS: f64 = time::MINUTE_MS as f64;
 const GAP_CAP_MS: f64 = 5.0 * MINUTE_MS;
 /// A gap this long or longer starts a new sitting.
 pub const SITTING_GAP_MS: f64 = 30.0 * MINUTE_MS;
-
-/// A problem that took this many active minutes ends on a stop.
-const LONG_PROBLEM_MINUTES: i64 = 25;
 
 /// Active minutes over lesson event times (ms) up to `now_ms`: each gap counts at most 5 minutes,
 /// and a gap of 30 minutes or more starts a new sitting, which counts from zero. The caller passes
@@ -59,7 +57,7 @@ pub fn sitting_start(timestamps: &[f64], now_ms: f64) -> f64 {
 	start
 }
 
-/// Whether Keep going came in a later sitting than its stop: a gap of 30 minutes or more somewhere
+/// Whether Keep going (the learner's next input) came in a later sitting than its stop: a gap of 30 minutes or more somewhere
 /// between the two (all times in ms).
 fn resumed_after_stop(stop_at: f64, keep_going_at: f64, timestamps: &[f64]) -> bool {
 	let mut between: Vec<f64> = timestamps.iter().copied().filter(|t| *t > stop_at && *t < keep_going_at).collect();
@@ -71,13 +69,6 @@ fn resumed_after_stop(stop_at: f64, keep_going_at: f64, timestamps: &[f64]) -> b
 /// The stop a finished topic makes at `now_ms`: `{kind: "topic", nodeId, activeMinutes, at}`.
 pub fn topic_stop(messages: &[Json], node_id: &str, now_ms: i64) -> Json {
 	json!({ "kind": "topic", "nodeId": node_id, "activeMinutes": minutes_since_stop(messages, now_ms), "at": time::iso(now_ms) })
-}
-
-/// The stop a concluded problem makes when it ended no topic: `{kind: "problem", activeMinutes,
-/// at}` once it took LONG_PROBLEM_MINUTES or more, else none.
-pub fn long_problem_stop(messages: &[Json], now_ms: i64) -> Option<Json> {
-	let minutes = minutes_since_stop(messages, now_ms);
-	(minutes >= LONG_PROBLEM_MINUTES).then(|| json!({ "kind": "problem", "activeMinutes": minutes, "at": time::iso(now_ms) }))
 }
 
 /// Active minutes up to `now_ms` over the lesson's times since its newest stop.
@@ -100,26 +91,25 @@ pub fn ends_topic(conclude_args: &Json, open_problem: Option<&ActiveProblem>) ->
 	ends.then(|| node_id.to_owned())
 }
 
-/// The lesson's stop, or none when it never stopped (every lesson from before stops existed):
-/// `{kind, at, nodeId, stopOf, next, activeMinutes, keptGoing}`. `kind` "end" is a topic stop with
-/// no topic left: each one ended or is ticked on the step bar (a shown opener's question counts,
-/// as there). `next` is the next topic's title (Study topic stop), the current plan step's
-/// title (Study problem stop), "problem {n}" (homework) or null (practice). `tree` is a Study
-/// lesson's plan; `homework` is a homework lesson's problems (`{number, done}`), and with none
-/// left undone there is no stop (the done bar shows instead).
-pub fn lesson_stop(messages: &[Json], tree: Option<&Json>, homework: Option<&[Json]>) -> Option<Json> {
-	if let Some(homework) = homework {
-		return homework_stop(messages, homework);
-	}
+/// The lesson's stop, or none when it never stopped: `{kind, at, nodeId, stopOf, next,
+/// activeMinutes, keptGoing}`. `kind` "end" is a topic stop with no topic left: each one ended or
+/// is ticked on the step bar (a shown opener's question counts, as there). `next` is the next
+/// topic's title. `tree` is the lesson's plan.
+pub fn lesson_stop(messages: &[Json], tree: Option<&Json>) -> Option<Json> {
 	LessonPlanState::derive_parts(messages, tree).stop
 }
 
-fn homework_stop(messages: &[Json], homework: &[Json]) -> Option<Json> {
-	let scan = RecordScan::scan(messages);
-	let last = scan.stops.last()?;
-	let open = homework.iter().find(|p| !p["done"].truthy())?;
-	let next = Json::from(format!("problem {}", js_string(open.get("number"))));
-	Some(stop_json(last, last.stop["kind"].str_or_empty(), next, scan.is_last_stop_kept_going()))
+/// The Keep going marker the learner's next input saves first, when the newest stop waits for
+/// one: answering the opener, or typing anything, goes on from it.
+pub fn pass_stop(messages: &[Json]) -> Option<Json> {
+	let stop = lesson_stop(messages, None).filter(|s| !s["keptGoing"].truthy())?;
+	Some(new_keep_going_marker(stop["stopOf"].as_str()?))
+}
+
+/// Whether a topic of the plan `tree` is still open once `done` ends, so its `topic_done` must
+/// carry the next topic's opener.
+pub fn topic_left_after(messages: &[Json], tree: &Json, done: &str) -> bool {
+	crate::session::plan::topic_left_after(messages, tree, done)
 }
 
 /// The topics the record finished, the newest last, each with whether a quiz finished it. A topic
@@ -229,7 +219,7 @@ pub(crate) fn resume_due(messages: &[Json]) -> bool {
 }
 
 /// Every shown opener, by its `topic_done` call id: `{topicDoneCallId, lead?, quiz, answer?}`. An
-/// opener shows once its `topic_done` is stored and its stop was kept going; `lead` is the lead as
+/// opener shows once its `topic_done` is stored after a topic stop; `lead` is the lead as
 /// `topic_done`'s result stored it (marks checked), `quiz` the opener question's arguments, and
 /// `answer` (`{answer, timestamp}`, a null answer is a skip) the first opener-answer for it.
 pub fn shown_openers(messages: &[Json]) -> Obj {
@@ -254,16 +244,6 @@ pub fn topic_stop_times(messages: &[Json]) -> Vec<(String, String)> {
 		.filter(|s| s.stop["kind"].as_str() == Some("topic"))
 		.filter_map(|s| Some((s.node_id?, s.stop["at"].as_str()?.to_owned())))
 		.collect()
-}
-
-/// Whether the record holds a stop carried by the call `call_id`.
-pub fn has_stop(messages: &[Json], call_id: &str) -> bool {
-	RecordScan::scan(messages).stops.iter().any(|s| s.stop_of == call_id)
-}
-
-/// Whether a stored opener waits on the stop carried by `stop_of`, so Keep going there shows it.
-pub fn has_opener(messages: &[Json], stop_of: &str) -> bool {
-	RecordScan::scan(messages).stored_openers.iter().any(|o| o.stop_of == Some(stop_of))
 }
 
 #[cfg(test)]
@@ -371,12 +351,15 @@ mod tests {
 	fn a_new_stop_counts_from_the_newest_stop() {
 		let topic = topic_stop(&regularization_ends(), "cv", at(60.0) as i64);
 		assert_eq!(topic, json!({ "kind": "topic", "nodeId": "cv", "activeMinutes": 6, "at": iso(60.0) }), "1 minute to 49, then 5 of the 11");
-		let problem = || json!({ "role": "user", "content": "x", "timestamp": at(0.0) });
-		let worked: Vec<Json> = (0..6).map(|i| json!({ "role": "user", "content": "x", "timestamp": at(f64::from(i) * 5.0) })).collect();
-		assert_eq!(long_problem_stop(&worked, at(25.0) as i64), Some(json!({ "kind": "problem", "activeMinutes": 25, "at": iso(25.0) })));
-		assert_eq!(long_problem_stop(&worked, at(24.0) as i64), None);
-		assert_eq!(long_problem_stop(&[problem()], at(40.0) as i64), None, "a gap of 30 minutes starts a new sitting");
-		assert_eq!(long_problem_stop(&regularization_ends(), at(60.0) as i64), None, "counted from the stop at 48");
+	}
+
+	#[test]
+	fn a_long_problems_stop_in_an_older_record_is_passed() {
+		let mut old = regularization_ends()[..2].to_vec();
+		old.push(json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "c0", "name": "conclude", "arguments": { "outcome": "movedOn" } }], "timestamp": at(29.0) }));
+		old.push(json!({ "role": "toolResult", "toolCallId": "c0", "toolName": "conclude", "details": { "stop": { "kind": "problem", "activeMinutes": 29, "at": iso(29.0) } }, "isError": false, "timestamp": at(29.0) }));
+		assert_eq!(lesson_stop(&old, None), None);
+		assert_eq!(pass_stop(&old), None);
 	}
 
 	fn quiz(id: &str, node: &str, kind: &str, correct: bool, minutes: f64) -> Vec<Json> {
@@ -413,31 +396,39 @@ mod tests {
 	}
 
 	#[test]
-	fn keep_going_finds_its_stop_and_the_opener_waiting_on_it() {
+	fn his_next_input_passes_the_stop_once() {
 		let ended = regularization_ends();
-		assert!(has_stop(&ended, "c1"));
-		assert!(!has_stop(&ended, "t1") && !has_stop(&ended, "p1"), "neither carries a stop");
-		assert!(has_opener(&ended, "c1"), "shown or not, it waits on the conclude's stop");
-		assert!(!has_opener(&ended[..4], "c1"), "no topic_done yet");
+		let marker = pass_stop(&ended).unwrap();
+		assert_eq!((marker["customType"].as_str(), marker["details"]["stopOf"].as_str()), (Some("keep-going"), Some("c1")));
+		assert_eq!(pass_stop(&[ended.clone(), vec![keep_going(50.0)]].concat()), None, "kept going already");
+		assert_eq!(pass_stop(&ended[..2]), None, "no stop");
 		let by_quiz = [quiz("q1", "cv", "check", true, 50.0), vec![
 			json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "t2", "name": "topic_done", "arguments": { "nodeId": "cv", "opener": { "lead": "Next.", "quiz": { "type": "predict", "nodeId": "ms" } } } }], "timestamp": at(51.0) }),
 			json!({ "role": "toolResult", "toolCallId": "t2", "toolName": "topic_done", "details": { "part": "topic_done", "v": 1, "stop": { "kind": "topic", "nodeId": "cv", "activeMinutes": 3, "at": iso(51.0) } }, "isError": false, "timestamp": at(51.0) }),
 		]]
 		.concat();
-		assert!(has_stop(&by_quiz, "t2") && has_opener(&by_quiz, "t2"), "a quiz-ended topic's stop rides its topic_done");
+		assert_eq!(pass_stop(&by_quiz).unwrap()["details"]["stopOf"].as_str(), Some("t2"), "a quiz-ended topic's stop rides its topic_done");
 	}
 
 	#[test]
-	fn a_shown_openers_question_tags_its_node() {
+	fn an_opener_shows_as_soon_as_it_is_stored_and_tags_its_node() {
 		let tree = json!({ "nodes": [{ "id": "reg", "title": "Regularization" }, { "id": "cv", "title": "Cross-validation" }], "edges": [] });
-		let before = LessonPlanState::derive_parts(&regularization_ends(), Some(&tree));
-		assert!(before.shown_openers.is_empty());
+		let before = LessonPlanState::derive_parts(&regularization_ends()[..4], Some(&tree));
+		assert!(before.shown_openers.is_empty(), "no topic_done yet");
 		assert_eq!(before.statuses.current.as_deref(), Some("reg"));
-		let kept = [regularization_ends(), vec![keep_going(50.0)]].concat();
-		let after = LessonPlanState::derive_parts(&kept, Some(&tree));
+		let after = LessonPlanState::derive_parts(&regularization_ends(), Some(&tree));
 		assert_eq!(after.shown_openers.get("t1").and_then(|o| o["quiz"]["nodeId"].as_str()), Some("cv"));
 		assert_eq!(after.statuses.current.as_deref(), Some("cv"));
 		assert!(after.statuses.visited.contains("reg"));
+		let stop = after.stop.unwrap();
+		assert_eq!((stop["kind"].as_str(), stop["next"].as_str(), stop["keptGoing"].as_bool()), (Some("topic"), Some("Cross-validation"), Some(false)), "the stop waits for his input");
+	}
+
+	#[test]
+	fn a_topic_is_left_while_an_open_node_follows() {
+		let tree = json!({ "nodes": [{ "id": "reg", "title": "Regularization" }, { "id": "cv", "title": "Cross-validation" }], "edges": [] });
+		assert!(topic_left_after(&regularization_ends()[..2], &tree, "reg"));
+		assert!(!topic_left_after(&regularization_ends(), &tree, "cv"), "reg ended at its stop");
 	}
 
 	#[test]
@@ -462,12 +453,10 @@ mod tests {
 
 		let tree = json!({ "nodes": [{ "id": "reg", "title": "Regularization" }], "edges": [] });
 		let stopped = regularization_ends();
-		assert_eq!(lesson_stop(&stopped, Some(&tree), None).as_ref().and_then(|s| s["kind"].as_str()), Some("end"));
+		assert_eq!(lesson_stop(&stopped, Some(&tree)).as_ref().and_then(|s| s["kind"].as_str()), Some("end"));
 		let mut after_end = stopped.clone();
 		after_end.push(marker(PLAN_ENDED, 50.0));
-		assert_eq!(lesson_stop(&after_end, Some(&tree), None), None, "plan-ended clears the prior stop");
-		let hw = [json!({ "number": "1", "done": false })];
-		assert!(lesson_stop(&after_end, None, Some(&hw)).is_some(), "homework stops are unaffected by plan-ended");
+		assert_eq!(lesson_stop(&after_end, Some(&tree)), None, "plan-ended clears the prior stop");
 		after_end.push(json!({
 			"role": "toolResult",
 			"toolCallId": "c2",
@@ -476,7 +465,7 @@ mod tests {
 			"isError": false,
 			"timestamp": at(60.0),
 		}));
-		assert!(lesson_stop(&after_end, Some(&tree), None).is_some(), "a stop after plan-ended still shows");
+		assert!(lesson_stop(&after_end, Some(&tree)).is_some(), "a stop after plan-ended still shows");
 
 		let two_nodes = json!({ "nodes": [{ "id": "reg", "title": "Regularization" }, { "id": "cv", "title": "Cross-validation" }], "edges": [] });
 		let mut second_plan = vec![json!({
@@ -488,7 +477,7 @@ mod tests {
 		second_plan.extend(stopped);
 		second_plan.push(json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "p2", "name": "plan_init", "arguments": {} }], "timestamp": at(55.0) }));
 		second_plan.push(json!({ "role": "toolResult", "toolCallId": "p2", "toolName": "plan_init", "details": { "ok": true, "tree": two_nodes.clone() }, "isError": false, "timestamp": at(55.0) }));
-		assert_eq!(lesson_stop(&second_plan, Some(&two_nodes), None), None, "a newer succeeded plan_init clears Plan 1 stops");
+		assert_eq!(lesson_stop(&second_plan, Some(&two_nodes)), None, "a newer succeeded plan_init clears Plan 1 stops");
 		second_plan.push(json!({
 			"role": "toolResult",
 			"toolCallId": "t2",
@@ -497,7 +486,7 @@ mod tests {
 			"isError": false,
 			"timestamp": at(60.0),
 		}));
-		let stop = lesson_stop(&second_plan, Some(&two_nodes), None).unwrap();
+		let stop = lesson_stop(&second_plan, Some(&two_nodes)).unwrap();
 		assert_eq!((stop["kind"].as_str(), stop["next"].as_str()), (Some("topic"), Some("Regularization")), "Plan 2 does not treat Plan 1's reg as ended");
 	}
 

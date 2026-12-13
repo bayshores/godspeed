@@ -9,7 +9,6 @@ use gs_core::session::turn_cause::TurnCause;
 
 use super::lesson::{LessonPage, Waits};
 use super::lesson_turns::TurnRollback;
-use super::lesson_next::NextKey;
 use crate::bridge;
 use crate::derive::lesson_layout::problem_folded;
 use crate::motion::moment::Moment;
@@ -107,12 +106,11 @@ impl LessonHomework {
 
 	/// The vault notes strip shown right now, or None while dismissed or mid-lesson with older
 	/// already-saved notes from an earlier visit.
-	pub(crate) fn visible_end_notes(&self, waits: &Waits) -> Option<&EndNotesData> {
+	pub(crate) fn visible_end_notes(&self, at_lesson_end: bool) -> Option<&EndNotesData> {
 		if self.notes_dismissed {
 			return None;
 		}
 		let notes = self.end_notes.as_ref().filter(|n| !n.pages.is_empty())?;
-		let at_lesson_end = matches!(waits, Waits::Nothing(Some(NextKey::DoneForToday)));
 		let saving = notes.pages.iter().any(|p| p.saving);
 		(at_lesson_end || saving || self.notes_live).then_some(notes)
 	}
@@ -164,7 +162,7 @@ impl LessonPage {
 			return;
 		}
 		if live_vault_update && notes != self.homework.end_notes {
-			let was_visible = self.homework.visible_end_notes(&self.waits).is_some();
+			let was_visible = self.homework.visible_end_notes(self.at_end).is_some();
 			let has_notes = notes.as_ref().is_some_and(|n| !n.pages.is_empty());
 			self.homework.end_notes = notes;
 			if has_notes {
@@ -380,19 +378,15 @@ mod tests {
 		}
 	}
 
-	fn mid_lesson_waits() -> Waits {
-		Waits::Nothing(Some(NextKey::Continue { stop_of: None, words: "Continue".into(), line: None }))
-	}
-
 	#[test]
 	fn old_saved_notes_stay_hidden_mid_lesson_and_show_at_end_or_while_saving() {
 		let mut hw = LessonHomework::new();
 		hw.end_notes = Some(sample_notes(false));
-		assert!(hw.visible_end_notes(&mid_lesson_waits()).is_none(), "reopening mid-lesson must not show earlier saved notes");
-		assert!(hw.visible_end_notes(&Waits::Nothing(Some(NextKey::DoneForToday))).is_some(), "lesson end shows saved notes");
+		assert!(hw.visible_end_notes(false).is_none(), "reopening mid-lesson must not show earlier saved notes");
+		assert!(hw.visible_end_notes(true).is_some(), "lesson end shows saved notes");
 
 		hw.end_notes = Some(sample_notes(true));
-		assert!(hw.visible_end_notes(&mid_lesson_waits()).is_some(), "actively saving notes show mid-lesson");
+		assert!(hw.visible_end_notes(false).is_some(), "actively saving notes show mid-lesson");
 	}
 
 	#[test]
@@ -400,10 +394,10 @@ mod tests {
 		let mut hw = LessonHomework::new();
 		hw.end_notes = Some(sample_notes(false));
 		hw.notes_live = true;
-		assert!(hw.visible_end_notes(&mid_lesson_waits()).is_some(), "live saved notes show until next message");
+		assert!(hw.visible_end_notes(false).is_some(), "live saved notes show until next message");
 
 		hw.dismiss_notes_on_send();
-		assert!(hw.visible_end_notes(&mid_lesson_waits()).is_none(), "sending a message hides the strip");
-		assert!(hw.visible_end_notes(&Waits::Nothing(Some(NextKey::DoneForToday))).is_none(), "follow-up message at lesson end also keeps the strip dismissed");
+		assert!(hw.visible_end_notes(false).is_none(), "sending a message hides the strip");
+		assert!(hw.visible_end_notes(true).is_none(), "follow-up message at lesson end also keeps the strip dismissed");
 	}
 }

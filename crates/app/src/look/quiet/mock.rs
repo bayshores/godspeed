@@ -85,12 +85,13 @@ pub(super) fn mock_bar_crumb(
 }
 
 /// The mock's own words in the bar while it runs or is paused: the time left, Pause or Resume when it
-/// is timed, and End mock.
+/// is timed, and End mock while paused or while a question is still empty. Once every question has an
+/// answer, the foot's lit `End mock` is the one key, so the bar does not repeat it.
 pub(super) fn mock_bar_words(page: &Entity<MockPage>, window: &Window, cx: &App) -> Vec<BarWord> {
-	let (clock_left, state, timed, busy) = {
+	let (clock_left, state, timed, busy, all_answered) = {
 		let s = page.read(cx);
 		let ready = s.view.ready();
-		(s.clock_left, ready.map(|v| v.mock.state), ready.is_some_and(|v| v.mock.format_minutes.is_some()), s.action_busy)
+		(s.clock_left, ready.map(|v| v.mock.state), ready.is_some_and(|v| v.mock.format_minutes.is_some()), s.action_busy, s.all_answered(cx))
 	};
 	let is_running = state == Some(MockState::Running);
 	let is_paused = state == Some(MockState::Paused);
@@ -125,7 +126,7 @@ pub(super) fn mock_bar_words(page: &Entity<MockPage>, window: &Window, cx: &App)
 		let (thing, label) = if is_paused { ("resume-bar", "Resume") } else { ("pause", "Pause") };
 		key(thing, label, |page, _, cx| page.update(cx, MockPage::toggle_pause))
 	});
-	let end = (is_running || is_paused).then(|| key("end", "End mock", |page, window, cx| page.update(cx, |m, cx| m.open_end_confirm(window, cx))));
+	let end = (is_paused || (is_running && !all_answered)).then(|| key("end", "End mock", |page, window, cx| page.update(cx, |m, cx| m.end_or_ask(window, cx))));
 	clock.into_iter().chain(pause).chain(end).collect()
 }
 
@@ -142,33 +143,22 @@ pub(crate) fn mock(page: &Entity<MockPage>, frame: &Entity<Frame>, room: Room, w
 	};
 	let view = page.read(cx).view.clone();
 	match view {
-		Read::Waiting { .. } => {
-			let side = cx.look().tokens.space.page_side.at(room.width);
-			let blocks = v_flex()
-				.id(reg("mock:waiting-blocks"))
-				.w_full()
-				.max_w(px(520.))
-				.gap(px(14.))
-				.child(block(px(220.), px(24.), cx))
-				.child(block(px(360.), px(16.), cx))
-				.child(block(px(160.), px(36.), cx))
-				.test_support();
-			sparse(v_flex().size_full().items_center().px(side), blocks, px(24.), cx)
-				.id(reg_fills(&format!("mock:{}", room.width.name()), "waiting placeholders fill the mock page"))
-				.test_support()
-				.into_any_element()
-		}
+		Read::Waiting { .. } => placeholders(room, cx),
 		Read::Failed(_) => {
-			let side = cx.look().tokens.space.page_side.at(room.width);
 			let retry_page = page.clone();
-			let err = error_line("mock", "load", "This mock couldn't load.", move |_, cx| retry_page.update(cx, MockPage::reload), window, cx);
-			sparse(v_flex().size_full().items_center().px(side), err, px(24.), cx)
-				.id(reg_fills(&format!("mock:{}", room.width.name()), "load error fills the mock page"))
-				.test_support()
-				.into_any_element()
+			error_page(room, "load", "This mock couldn't load.", move |_, cx| retry_page.update(cx, MockPage::reload), window, cx)
 		}
 		Read::Ready(ready) => {
 			match ready.mock.state {
+				// An untimed mock starts as it opens, with no ready page: this shows only until it has, or says it hasn't.
+				MockState::Ready if ready.mock.format_minutes.is_none() => {
+					if page.read(cx).action_error.is_none() {
+						placeholders(room, cx)
+					} else {
+						let retry_page = page.clone();
+						error_page(room, "start", "This mock didn't start.", move |_, cx| retry_page.update(cx, MockPage::start_mock), window, cx)
+					}
+				}
 				MockState::Writing | MockState::Ready | MockState::Grading => centered_scroll(page, room, mock_waiting(page, &ready, &teacher, cx), cx),
 				MockState::Paused => centered_scroll(page, room, mock_paused(page, &ready, cx), cx),
 				MockState::Running => mock_run(page, &ready, &teacher, room, window, cx),
@@ -176,6 +166,34 @@ pub(crate) fn mock(page: &Entity<MockPage>, frame: &Entity<Frame>, room: Room, w
 			}
 		}
 	}
+}
+
+/// The loading blocks, before the mock's record has been read.
+fn placeholders(room: Room, cx: &App) -> AnyElement {
+	let side = cx.look().tokens.space.page_side.at(room.width);
+	let blocks = v_flex()
+		.id(reg("mock:waiting-blocks"))
+		.w_full()
+		.max_w(px(520.))
+		.gap(px(14.))
+		.child(block(px(220.), px(24.), cx))
+		.child(block(px(360.), px(16.), cx))
+		.child(block(px(160.), px(36.), cx))
+		.test_support();
+	sparse(v_flex().size_full().items_center().px(side), blocks, px(24.), cx)
+		.id(reg_fills(&format!("mock:{}", room.width.name()), "waiting placeholders fill the mock page"))
+		.test_support()
+		.into_any_element()
+}
+
+/// One error line with its Try again key, centered on the page.
+fn error_page(room: Room, thing: &str, words: &'static str, retry: impl Fn(&mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) -> AnyElement {
+	let side = cx.look().tokens.space.page_side.at(room.width);
+	let err = error_line("mock", thing, words, retry, window, cx);
+	sparse(v_flex().size_full().items_center().px(side), err, px(24.), cx)
+		.id(reg_fills(&format!("mock:{}", room.width.name()), "the error line fills the mock page"))
+		.test_support()
+		.into_any_element()
 }
 
 fn centered_scroll(page: &Entity<MockPage>, room: Room, card: AnyElement, cx: &App) -> AnyElement {

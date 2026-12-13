@@ -108,42 +108,21 @@ pub(crate) fn answer_was(right: &[(usize, &str)]) -> Option<String> {
 	Some(format!("The answer was {}, {}.", letters.join(" and "), labels.join(" and ")))
 }
 
-/// What a topic stop says is next: "Base rates is next."
-pub(crate) fn stop_line(next: &str) -> String {
-	format!("{next} is next.")
-}
-
-/// The line at the last topic's stop, with "Done for today" as its key.
+/// The line at the last topic's stop, the lesson's end mark.
 pub(crate) const LAST_TOPIC: &str = "That was the last topic.";
-pub(crate) const DONE_FOR_TODAY: &str = "Done for today";
 
-/// The go-ahead key's words in Your turn, or None. Once the
-/// teacher has spoken, a lesson with a problem list starts its first problem not done, a running
-/// plan continues, and practice asks for the next problem once one was posed. A plain chat has no
-/// Continue key. An open problem has none: the learner moves on by asking for another problem,
-/// discarding it, or picking one from the problem list.
-pub(crate) fn go_ahead(
-	kind: ChatKind,
-	plan_running: bool,
-	(problem_list, next_problem): (bool, Option<&str>),
-	teacher_spoke: bool,
-	(posed_problem, problem_open): (bool, bool),
-) -> Option<String> {
-	if problem_open {
+/// The go-ahead key's words in Your turn, or None. The lesson waits only after a problem the
+/// learner gave up or discarded, while they read its solution: a running plan continues, and
+/// practice asks for the next problem. A lesson with a problem list has none, since its rows
+/// open the next problem, and neither has a plain chat or an open problem.
+pub(crate) fn go_ahead(kind: ChatKind, plan_running: bool, problem_list: bool, (after_give_up, problem_open): (bool, bool)) -> Option<&'static str> {
+	if problem_open || problem_list || !after_give_up {
 		return None;
 	}
-	if problem_list {
-		return next_problem.filter(|_| teacher_spoke).map(start_problem);
+	match kind {
+		ChatKind::Chat => plan_running.then_some("Continue"),
+		_ => Some("Next problem"),
 	}
-	if kind == ChatKind::Chat {
-		return (plan_running && teacher_spoke).then(|| "Continue".to_owned());
-	}
-	posed_problem.then(|| "Next problem".to_owned())
-}
-
-/// "Start problem 3", or "Start Ex. 4" when the assignment names it so.
-pub(crate) fn start_problem(number: &str) -> String {
-	format!("Start {}", problem_name(number))
 }
 
 /// What one Esc does in a lesson when nothing is open.
@@ -215,25 +194,19 @@ mod tests {
 	}
 
 	#[test]
-	fn verdicts_and_stops_use_todays_words() {
+	fn verdicts_use_todays_words() {
 		assert_eq!([Verdict::Right.word(), Verdict::Wrong.word(), Verdict::DidntKnow.word(), Verdict::Skipped.word()], ["Right", "Wrong", "Didn't know", "Skipped"]);
-		assert_eq!(stop_line("Base rates"), "Base rates is next.");
 	}
 
 	#[test]
-	fn the_go_ahead_starts_the_next_problem_continues_a_running_plan_or_asks_for_the_next_problem() {
-		assert_eq!(go_ahead(ChatKind::Homework, false, (true, Some("3")), true, (false, false)).as_deref(), Some("Start problem 3"));
-		assert_eq!(go_ahead(ChatKind::Homework, false, (true, Some("Ex. 4")), true, (false, false)).as_deref(), Some("Start Ex. 4"));
-		assert_eq!(go_ahead(ChatKind::Homework, false, (true, None), true, (true, false)), None, "every problem done");
-		assert_eq!(go_ahead(ChatKind::Homework, false, (true, Some("1")), false, (false, false)), None, "before the teacher spoke");
-		assert_eq!(go_ahead(ChatKind::Chat, true, (false, None), true, (false, false)).as_deref(), Some("Continue"));
-		assert_eq!(go_ahead(ChatKind::Chat, false, (false, None), true, (false, false)), None, "plain chat never shows Continue");
-		assert_eq!(go_ahead(ChatKind::Chat, false, (false, None), true, (true, false)), None, "plain chat never shows Next problem");
-		assert_eq!(go_ahead(ChatKind::Practice, false, (false, None), true, (true, false)).as_deref(), Some("Next problem"));
-		assert_eq!(go_ahead(ChatKind::Practice, false, (false, None), true, (false, false)), None);
-		assert_eq!(go_ahead(ChatKind::Homework, false, (true, Some("1")), true, (true, true)), None, "problem 1 is open");
-		assert_eq!(go_ahead(ChatKind::Chat, true, (false, None), true, (true, true)), None, "a lesson's problem is open");
-		assert_eq!(go_ahead(ChatKind::Practice, false, (false, None), true, (true, true)), None, "a practice problem is open");
+	fn the_go_ahead_waits_only_after_a_problem_given_up() {
+		assert_eq!(go_ahead(ChatKind::Practice, false, false, (true, false)), Some("Next problem"));
+		assert_eq!(go_ahead(ChatKind::Chat, true, false, (true, false)), Some("Continue"));
+		assert_eq!(go_ahead(ChatKind::Practice, false, false, (false, false)), None, "a solved problem goes on in the same reply");
+		assert_eq!(go_ahead(ChatKind::Chat, true, false, (false, false)), None, "a running plan goes on by itself");
+		assert_eq!(go_ahead(ChatKind::Chat, false, false, (true, false)), None, "plain chat never shows Next problem");
+		assert_eq!(go_ahead(ChatKind::Homework, false, true, (true, false)), None, "the problem list's rows open the next one");
+		assert_eq!(go_ahead(ChatKind::Practice, false, false, (true, true)), None, "a problem is open");
 	}
 
 	#[test]

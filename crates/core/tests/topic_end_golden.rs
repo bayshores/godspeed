@@ -14,7 +14,7 @@ fn stops_and_openers_match_the_window() {
 		let messages = args["messages"].as_arr().unwrap();
 		let got = if name.starts_with("lesson_stop:") {
 			let tree = Some(&args["tree"]).filter(|t| !t.is_null());
-			lesson_stop(messages, tree, args["homework"].as_arr().map(Vec::as_slice)).unwrap_or(Json::Null)
+			lesson_stop(messages, tree).unwrap_or(Json::Null)
 		} else {
 			Json::Obj(shown_openers(messages))
 		};

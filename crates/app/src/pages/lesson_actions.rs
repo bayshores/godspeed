@@ -228,7 +228,7 @@ impl LessonPage {
 
 	fn discard_open_problem(&mut self, cx: &mut Context<Self>) {
 		let Some(problem) = self.homework.open_problem.clone() else { return };
-		// Going on drops what failed, and a pick kept for Try again with it, as Keep going does.
+		// Going on drops what failed, and a pick kept for Try again with it, as the go-ahead does.
 		self.failure = None;
 		let Some(app) = self.app.clone() else {
 			self.homework.open_problem = None;

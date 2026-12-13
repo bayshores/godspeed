@@ -2,9 +2,10 @@
 //! - Centered single column (`760 px` max width) with question number pills (`1 ✓`, the active
 //!   one lit), serif question title, statement (`TeacherText` with tables/math),
 //!   rounded answer writing well (or code editor + language switcher + Run examples), and foot
-//!   with `"<Teacher> stays quiet until the mock ends."`, a plain `Next question` tile, and
-//!   `Submit answer` as the lit tile.
-//! - Top bar holds `<MM:SS> left`, `Pause`/`Resume`, and `End mock` (no secondary exam bar).
+//!   with `"<Teacher> stays quiet until the mock ends."` and one `Next question` tile, lit until
+//!   every question has something written, when `End mock` is the lit tile instead.
+//! - Top bar holds `<MM:SS> left`, `Pause`/`Resume`, and `End mock` until the foot's lit one
+//!   shows (no secondary exam bar).
 
 use std::rc::Rc;
 
@@ -17,6 +18,7 @@ use gs_core::mocks::mock::MockLanguage;
 use gs_core::mocks::mock_run::run_file;
 
 use crate::derive::mock::{CodeFn, MockExample, example_call, example_line};
+use crate::kit::rise_in::rise_in;
 use crate::kit::choice::{ChoiceOption, segmented};
 use crate::kit::corner_room;
 use crate::kit::glass;
@@ -73,9 +75,11 @@ pub(crate) fn mock_paused(page: &Entity<MockPage>, view: &MockViewRecord, cx: &A
 /// Draws a running mock exam in a clean centered single column (`760 px` max width).
 pub(crate) fn mock_run(page: &Entity<MockPage>, view: &MockViewRecord, teacher: &str, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	let side = cx.look().tokens.space.page_side.at(room.width);
-	let (question, work, scroll) = {
+	// A paste or an edit made in code may not have raised a change yet, and what counts as answered reads the box.
+	page.update(cx, |state, cx| state.sync_open_widget_into_work(cx));
+	let (question, work, scroll, all_answered) = {
 		let state = page.read(cx);
-		(state.current_question().cloned(), state.current_work().cloned(), state.page_scroll.clone())
+		(state.current_question().cloned(), state.current_work().cloned(), state.page_scroll.clone(), state.all_answered(cx))
 	};
 	let Some((question, work)) = question.zip(work) else {
 		return div().size_full().into_any_element();
@@ -87,7 +91,7 @@ pub(crate) fn mock_run(page: &Entity<MockPage>, view: &MockViewRecord, teacher: 
 		QuestionBody::Code { examples, .. } => code_answer(page, (&question, examples), (work.language, teacher), window, cx),
 		QuestionBody::Text => text_answer(page, window, cx),
 	};
-	let foot = answer_footer(page, view.mock.questions.len(), work.submitted, teacher, cx);
+	let foot = answer_footer(page, view.mock.questions.len(), all_answered, teacher, cx);
 
 	let column = v_flex()
 		.id(reg("mock:column"))
@@ -100,6 +104,7 @@ pub(crate) fn mock_run(page: &Entity<MockPage>, view: &MockViewRecord, teacher: 
 		.child(a_block)
 		.child(foot)
 		.test_support();
+	let column = rise_in(column, "mock:run", window, cx);
 
 	v_flex()
 		.id(reg(&format!("scroll:mock:{}", room.width.name())))
@@ -115,19 +120,19 @@ pub(crate) fn mock_run(page: &Entity<MockPage>, view: &MockViewRecord, teacher: 
 		.into_any_element()
 }
 
-/// The question numbers, glass tiles with a check once submitted. The one shown is a pick in a set,
+/// The question numbers, glass tiles with a check once something is written. The one shown is a pick in a set,
 /// so it sits on the set's sliding picked fill, as a segmented pick's does, never lit.
 fn question_pills(page: &Entity<MockPage>, view: &MockViewRecord, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let (picked_tone, radius) = (tokens.choice.picked, tokens.radius.key);
-	let (at, submitted_flags) = {
+	let (at, answered_flags) = {
 		let state = page.read(cx);
-		let flags: Vec<bool> = view.mock.questions.iter().map(|q| state.works.get(&q.id).is_some_and(|w| w.submitted)).collect();
+		let flags: Vec<bool> = view.mock.questions.iter().map(|q| state.is_answered(q, cx)).collect();
 		(state.at, flags)
 	};
 	let pills: Vec<AnyElement> = view.mock.questions.iter().enumerate().map(|(i, q)| {
 		let picked = i == at;
-		let done = submitted_flags.get(i).copied().unwrap_or(false);
+		let done = answered_flags.get(i).copied().unwrap_or(false);
 		let nav_page = page.clone();
 		let kind = KeyKind::Tile;
 		let check = done.then(|| Icon::new(IconName::Check).size(px(11.)).text_color(if picked { tokens.text.one } else { tokens.status.right }));
@@ -422,43 +427,28 @@ fn examples_panel(
 		.into_any_element()
 }
 
-fn answer_footer(
-	page: &Entity<MockPage>,
-	total_questions: usize,
-	submitted: bool,
-	teacher: &str,
-	cx: &App,
-) -> AnyElement {
+fn answer_footer(page: &Entity<MockPage>, total_questions: usize, all_answered: bool, teacher: &str, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let error = page.read(cx).action_error.clone();
+	let (error, busy) = {
+		let state = page.read(cx);
+		(state.action_error.clone(), state.action_busy)
+	};
 	let quiet_line = Words::new(format!("{teacher} stays quiet until the mock ends."), Role::Ui, tokens.text.three)
 		.named("mock", "quiet-note")
 		.wraps();
 	let err = error.map(|msg| Words::new(msg, Role::Ui, tokens.error_ink()).named("mock", "run-action-error").wraps());
 	let left = v_flex().flex_1().min_w(px(180.)).gap(px(4.)).child(quiet_line).children(err);
 
-	let skip = (total_questions > 1).then(|| {
-		let skip_page = page.clone();
-		Key::new(ctl("mock", "skip"), KeyKind::Tile)
-			.h(px(48.))
-			.px(px(18.))
-			.child(Words::new("Next question", Role::Key, tokens.text.one).named("mock", "skip"))
-			.on_click(move |_, _, cx| skip_page.update(cx, MockPage::skip_question))
+	let next = (total_questions > 1).then(|| {
+		let next_page = page.clone();
+		let key = if all_answered { keys::big(KeyKind::Tile, "mock", "next", "Next question", cx) } else { keys::big_main("mock", "next", "Next question", cx) };
+		key.on_click(move |_, _, cx| next_page.update(cx, MockPage::next_question))
 	});
 
-	let submit_page = page.clone();
-	let mut submit = if submitted {
-		Key::new(ctl("mock", "submit"), KeyKind::Tile)
-			.h(px(48.))
-			.px(px(22.))
-			.disabled(true)
-			.child(Words::new("Submitted", Role::Key, tokens.text.two).named("mock", "submit"))
-	} else {
-		keys::big_main("mock", "submit", "Submit answer", cx)
-	};
-	if !submitted {
-		submit = submit.on_click(move |_, window, cx| submit_page.update(cx, |m, cx| m.submit_current(window, cx)));
-	}
+	let end = all_answered.then(|| {
+		let end_page = page.clone();
+		keys::big_main("mock", "end-now", "End mock", cx).disabled(busy).on_click(move |_, _, cx| end_page.update(cx, MockPage::end_mock))
+	});
 
 	h_flex()
 		.id(reg("mock:actions"))
@@ -469,8 +459,7 @@ fn answer_footer(
 		.justify_between()
 		.gap(px(12.))
 		.child(left)
-		.child(h_flex().flex_none().flex_wrap().items_center().gap(px(10.)).children(skip).child(submit))
+		.child(h_flex().flex_none().flex_wrap().items_center().gap(px(10.)).children(next).children(end))
 		.test_support()
 		.into_any_element()
 }
-

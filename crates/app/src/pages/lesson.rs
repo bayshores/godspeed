@@ -18,7 +18,7 @@ use super::activity::Doing;
 use super::lesson_approvals::ApprovalUi;
 use super::lesson_find::{Find, Reveal};
 use super::lesson_homework::LessonHomework;
-use super::lesson_next::{NextKey, derive_waits};
+use super::lesson_next::derive_waits;
 use super::lesson_turns::Failed;
 pub(crate) use super::lesson_panels::LessonPanels;
 pub(crate) use super::lesson_state::{Answer, AnsweredBlock, Asking, CitationOpened, HoveredCitation, LessonPlanSnapshot, Waits};
@@ -32,7 +32,7 @@ use crate::motion::moment::Moment;
 use crate::reading::TeacherText;
 use crate::records::agent_models::AgentModels;
 use crate::records::feed::Feed;
-use crate::records::lesson::{ApprovalItem, BackgroundJob, KeptItem, LessonLoad, LessonRecord, StepJump, StopKind};
+use crate::records::lesson::{ApprovalItem, BackgroundJob, KeptItem, LessonLoad, LessonRecord, StepJump};
 use crate::records::lesson_items::{ConcludedRecord, FigureData};
 use crate::records::lesson_start::FirstLine;
 use crate::records::lesson_sheets::VisualFigure;
@@ -54,8 +54,8 @@ pub(crate) enum Block {
 	/// A quiet line of what happened to the lesson itself: "Problem 3 discarded", "Stopped".
 	Aside(SharedString),
 	Thinking { id: SharedString, text: SharedString },
-	/// In-stream topic checkpoint card with one `Continue` key.
-	Checkpoint { stop_of: SharedString, next_title: Option<SharedString> },
+	/// The next topic's title above its opener; `arrived` is when it came during this visit.
+	UpNext { title: SharedString, arrived: Option<Moment> },
 }
 
 /// What the wait shows while the teacher or a background helper works.
@@ -96,7 +96,10 @@ pub(crate) struct LessonPage {
 	pub(super) teacher_spoke: bool,
 	/// The record holds no learner line or pick yet.
 	pub(super) unstarted: bool,
-	pub(super) posed_problem: bool,
+	/// The newest problem was given up or discarded, so the go-ahead waits while its solution is read.
+	pub(super) after_give_up: bool,
+	/// The lesson rests at its last topic's stop.
+	pub(crate) at_end: bool,
 	pub(crate) plan_steps: Vec<SharedString>,
 	pub(crate) plan_jumps: Vec<Option<StepJump>>,
 	/// Which steps the teacher asked about before the current one, and the plan's links, for its map.
@@ -183,12 +186,11 @@ impl LessonPage {
 		let written_math = cx.new(|cx| MathBand::new(&written_input, cx));
 		let _written_math = cx.observe(&written_math, |_, _, cx| cx.notify());
 		let code_editor = cx.new(|cx| CodeEditorBox::new(window, cx));
-		let _code_editor = cx.subscribe(&code_editor, |page, _, event: &CodeEvent, cx| match event {
-			CodeEvent::Changed => {
-				page.sync_writing_box(cx);
-				page.persist_draft(cx);
-				cx.notify();
-			}
+		// Its one event is a change.
+		let _code_editor = cx.subscribe(&code_editor, |page, _, _: &CodeEvent, cx| {
+			page.sync_writing_box(cx);
+			page.persist_draft(cx);
+			cx.notify();
 		});
 		Self {
 			frame,
@@ -207,7 +209,8 @@ impl LessonPage {
 			must_answer_first: false,
 			teacher_spoke: false,
 			unstarted: true,
-			posed_problem: false,
+			after_give_up: false,
+			at_end: false,
 			plan_steps: Vec::new(),
 			plan_jumps: Vec::new(),
 			plan_visited: Vec::new(),
@@ -327,10 +330,6 @@ impl LessonPage {
 		}
 	}
 
-	pub(crate) fn has_checkpoint(&self) -> bool {
-		self.blocks.iter().any(|b| matches!(b, Block::Checkpoint { .. }))
-	}
-
 	/// Opens a real saved lesson `chat_id` (or resets in fixed-snapshot mode when `app` is None).
 	pub(crate) fn open_chat(
 		&mut self,
@@ -404,7 +403,7 @@ impl LessonPage {
 		self.plan_running = false;
 		self.teacher_spoke = false;
 		self.unstarted = true;
-		self.posed_problem = false;
+		(self.after_give_up, self.at_end) = (false, false);
 		self.plan_steps.clear();
 		self.plan_jumps.clear();
 		self.plan_visited.clear();
@@ -479,7 +478,7 @@ impl LessonPage {
 
 	pub(crate) fn apply_record(&mut self, record: LessonRecord, running: bool, cx: &mut Context<Self>) {
 		let first_load = !self.record_loaded;
-		let was_end = matches!(&self.waits, Waits::Nothing(Some(NextKey::DoneForToday)));
+		let was_end = self.at_end;
 		let prev_done = self.done;
 		let prev_turn = self.in_turn_id().cloned();
 		self.title = record.title;
@@ -487,7 +486,8 @@ impl LessonPage {
 			self.space = record.space_id;
 		}
 		self.deadline_id = record.deadline_id;
-		(self.kind, self.plan_running, self.teacher_spoke, self.posed_problem, self.unstarted) = (record.kind, record.plan_running, record.teacher_spoke, record.posed_problem, record.unstarted);
+		(self.kind, self.plan_running, self.teacher_spoke, self.after_give_up, self.unstarted) = (record.kind, record.plan_running, record.teacher_spoke, record.after_give_up, record.unstarted);
+		self.at_end = record.at_end && record.pending.is_none();
 		self.must_answer_first = record.must_answer_first;
 		self.plan_visited = record.plan.steps.iter().map(|s| s.visited).collect();
 		self.plan_links = record.plan.links;
@@ -498,17 +498,9 @@ impl LessonPage {
 			self.lit = Some((self.done - 1, Moment::now(cx)));
 		}
 		self.kept = record.kept;
-		let checkpoint = record
-			.stop
-			.as_ref()
-			.filter(|s| s.kind == StopKind::Topic && !s.kept_going && record.pending.is_none() && !running)
-			.map(|s| (s.stop_of.clone(), s.next_title.clone()));
 		self.rebuild_blocks(record.items, &record.sheet_labels, running, cx);
-		if let Some((stop_of, next_title)) = checkpoint {
-			Rc::make_mut(&mut self.blocks).push(Block::Checkpoint { stop_of, next_title });
-		}
 		self.record_loaded = true;
-		let mut next_waits = derive_waits(record.pending, record.stop, record.unstarted, record.teacher_spoke, running, self.failure.is_some());
+		let mut next_waits = derive_waits(record.pending, record.unstarted, record.teacher_spoke, running, self.failure.is_some());
 		let same_question = match (&self.waits, &next_waits) {
 			(Waits::Asking(a), Waits::Asking(b)) => a.question.tool_call_id == b.question.tool_call_id,
 			_ => false,
@@ -534,8 +526,9 @@ impl LessonPage {
 			}
 		}
 		self.refresh_go();
-		let is_end = matches!(&self.waits, Waits::Nothing(Some(NextKey::DoneForToday)));
-		if !first_load && !was_end && is_end {
+		if !first_load && !was_end && self.at_end {
+			// The end line prints in from now.
+			self.waits_changed = Some(Moment::now(cx));
 			self.homework.reveal_end_notes_at_finish(cx);
 			self.rested_at_end.set(false);
 		}

@@ -1,6 +1,6 @@
 //! Mock waiting states (`Writing`, `Ready`, `Grading`): Quiet centered cards with a spinner while
-//! the teacher writes or grades, "Start the mock" when ready, and "Try again" / "Remove this mock"
-//! when writing or grading stopped with an error.
+//! the teacher writes or grades, "Start the mock" when a timed mock is ready (its clock starts
+//! only then), and "Try again" / "Remove this mock" when writing or grading stopped with an error.
 
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Sizable as _, h_flex};
@@ -52,12 +52,7 @@ fn ready_body(page: &Entity<MockPage>, view: &MockViewRecord, teacher: &str, bus
 	let mock = &view.mock;
 	let title = Words::new(format!("Mock {} is ready", mock.n), Role::Display, tokens.text.one).named("mock", "ready-title").wraps();
 	let format = Words::new(format_line(mock.questions.len(), mock.format_minutes), Role::Body, tokens.text.two).named("mock", "ready-format").wraps();
-	let rule_text = if mock.format_minutes.is_some() {
-		format!("You can pause while it runs. {teacher} stays quiet until it ends.")
-	} else {
-		format!("No time limit. {teacher} stays quiet until it ends.")
-	};
-	let rule = Words::new(rule_text, Role::Body, tokens.text.two).named("mock", "ready-rule").wraps();
+	let rule = Words::new(format!("You can pause while it runs. {teacher} stays quiet until it ends."), Role::Body, tokens.text.two).named("mock", "ready-rule").wraps();
 	let from_about = mock.from_about.then(|| {
 		Words::new("Written from what this deadline is like, without study notes.", Role::Ui, tokens.text.three)
 			.named("mock", "from-about")

@@ -394,15 +394,15 @@ fn lesson_moves_break_no_rule_and_rest_quietly() {
 	let asked = frames_asked_at_rest(&mut cx_s, win_s);
 	assert_eq!(asked, 0, "lesson check skip at rest still asked for {asked} frames");
 
-	// The foot's go-ahead key and its line swap their words (`next`) when Continue becomes Next problem.
+	// The foot's go-ahead key swaps its words (`next`) when Continue becomes Next problem.
 	let (mut cx_n, win_n, frame_n) = open(1500., |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
 	let lesson_n = load_arrival(&mut cx_n, &frame_n);
-	let go_ahead = |words: &str, line: &str| NextKey::Continue { stop_of: None, words: words.to_owned().into(), line: Some(line.to_owned().into()) };
-	cx_n.update(|cx| lesson_n.update(cx, |page, cx| page.set_fixture_waits(Waits::Nothing(Some(go_ahead("Continue", "Base rates is next."))), cx)));
+	let go_ahead = |words: &str| NextKey::Go(words.to_owned().into());
+	cx_n.update(|cx| lesson_n.update(cx, |page, cx| page.set_fixture_waits(Waits::Nothing(Some(go_ahead("Continue"))), cx)));
 	play_for(&mut cx_n, win_n, 400);
-	cx_n.update(|cx| lesson_n.update(cx, |page, cx| page.set_fixture_waits(Waits::Nothing(Some(go_ahead("Next problem", "Problem 3 is next."))), cx)));
-	// While the old line leaves and the new one arrives they share the foot's row, so the full rules
-	// run once the swap has settled.
+	cx_n.update(|cx| lesson_n.update(cx, |page, cx| page.set_fixture_waits(Waits::Nothing(Some(go_ahead("Next problem"))), cx)));
+	// While the old words leave and the new ones arrive they share the key, so the full rules run
+	// once the swap has settled.
 	check_stages(&mut cx_n, win_n, 80, 300, "lesson go-ahead next", |cx, w, label| {
 		if label.ends_with("(end)") {
 			check_drawn(cx, w, label);

@@ -9,7 +9,7 @@ use std::collections::HashSet;
 
 use gs_json::{Json, Obj};
 
-pub(crate) use fold::{RecordScan, stop_in, stop_json};
+pub(crate) use fold::{RecordScan, stop_in, topic_left_after};
 use crate::messages::role::Role;
 use crate::session::plan_tree::ordered_plan_ids;
 
@@ -404,7 +404,7 @@ mod tests {
 		assert_eq!(crate::session::plan_step_bar::skipped_node(&tree2, &msgs, "n3").as_deref(), Some("n2b"));
 
 		msgs.extend([end_stop("t2", "n2"), call("quiz", "n2b"), end_stop("t2b", "n2b"), call("quiz", "n3"), end_stop("t3", "n3")]);
-		let end = crate::study::topic_end::lesson_stop(&msgs, Some(&tree2), None).unwrap();
+		let end = crate::study::topic_end::lesson_stop(&msgs, Some(&tree2)).unwrap();
 		assert_eq!(end["kind"], json!("end"), "n1's stop from before the rewrite still counts toward completion");
 		let done_record = json!({ "kind": "study", "tree": tree2, "messages": msgs });
 		assert!(!plan_running_now(&done_record));
@@ -443,7 +443,7 @@ mod tests {
 		];
 		let restart_record = json!({ "kind": "study", "tree": tree_two.clone(), "messages": restart_msgs.clone() });
 		assert!(plan_running_now(&restart_record));
-		assert_eq!(crate::study::topic_end::lesson_stop(&restart_msgs, Some(&tree_two), None), None);
+		assert_eq!(crate::study::topic_end::lesson_stop(&restart_msgs, Some(&tree_two)), None);
 		let restart_statuses = statuses_of(&tree_two, &restart_msgs);
 		assert_eq!(derived_node_status(&restart_statuses, "n1"), "upcoming");
 	}

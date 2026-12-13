@@ -9,6 +9,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Hsla, Pixels, SharedString, Window, div, px};
 
 use super::keys;
+use super::rise_in::rise_in;
 use super::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::motion::Travel;
@@ -23,21 +24,13 @@ pub(crate) fn error_line(
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
-	let key = ElementId::Name(format!("error-line:{page}:{thing}").into());
-	let shown = Moment::first_drawn(key, window, cx);
-	let rise = cx.look().moves.rise;
-	let offset = rise.by * (1. - shown.at(rise.enter, Duration::ZERO, Travel::Place, window, cx));
-	let opacity = shown.at(rise.enter, Duration::ZERO, Travel::Tone, window, cx);
 	let tokens = &cx.look().tokens;
-	v_flex()
-		.relative()
-		.top(offset)
-		.opacity(opacity)
+	let line = v_flex()
 		.items_center()
 		.gap(px(12.))
 		.child(Words::new(words, Role::Body, tokens.text.two).named(page, thing))
-		.child(keys::plain(page, &format!("{thing}-retry"), "Try again", cx).on_click(move |_, window, cx| retry(window, cx)))
-		.into_any_element()
+		.child(keys::plain(page, &format!("{thing}-retry"), "Try again", cx).on_click(move |_, window, cx| retry(window, cx)));
+	rise_in(line, &format!("error-line:{page}:{thing}"), window, cx).into_any_element()
 }
 
 struct FieldErrorState {

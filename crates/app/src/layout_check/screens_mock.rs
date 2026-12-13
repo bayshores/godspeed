@@ -79,7 +79,6 @@ fn base_view(state: MockState) -> MockViewRecord {
 				js_code: None,
 				py_code: None,
 				seconds: 190.0,
-				submitted: true,
 			},
 		);
 		answers.insert(
@@ -90,7 +89,6 @@ fn base_view(state: MockState) -> MockViewRecord {
 				js_code: Some("function twoSum(nums, target) {\n\tconst seen = new Map();\n\tfor (let i = 0; i < nums.length; i++) {\n\t\tconst need = target - nums[i];\n\t\tif (seen.has(need)) return [seen.get(need), i];\n\t\tseen.set(nums[i], i);\n\t}\n\treturn [];\n}\n".to_owned()),
 				py_code: Some("def twoSum(nums, target):\n    seen = {}\n    for i, x in enumerate(nums):\n        if target - x in seen:\n            return [seen[target - x], i]\n        seen[x] = i\n    return []\n".to_owned()),
 				seconds: 260.0,
-				submitted: state != MockState::Running,
 			},
 		);
 	}
@@ -250,6 +248,7 @@ pub(super) fn mock_screens_and_live_flows_pass_at_all_four_widths() {
 	check_waiting_and_end_dialog_across_widths();
 	check_live_countdown_timer_ticks_only_while_running();
 	check_live_services_exam_and_go_over();
+	check_live_untimed_mock_starts_as_it_opens_and_ends_without_asking();
 	capture_review_screenshots();
 }
 
@@ -318,8 +317,19 @@ fn check_live_countdown_timer_ticks_only_while_running() {
 	assert_eq!(cx.update(|cx| frame.read(cx).mock().read(cx).clock_left), paused_left, "paused clock must stand still");
 }
 
-fn check_live_services_exam_and_go_over() {
-	let (_scratch, app) = scratch_app();
+/// A scratch app holding one mock of `format` with `questions`, opened on its page.
+struct LiveMock {
+	_scratch: Scratch,
+	app: Arc<gs_services::App>,
+	space_id: String,
+	mock_id: String,
+	cx: HeadlessAppContext,
+	window: AnyWindowHandle,
+	frame: Entity<Frame>,
+}
+
+fn open_live_mock(format: gs_json::Json, questions: gs_json::Json) -> LiveMock {
+	let (scratch, app) = scratch_app();
 	let space_id = app.stores.spaces.create_space(&json!({ "name": "Probability" })).unwrap()["id"].str_or_empty().to_owned();
 	let deadline_id = app
 		.stores
@@ -334,22 +344,9 @@ fn check_live_services_exam_and_go_over() {
 		"id": mock_id,
 		"deadlineId": deadline_id,
 		"n": 1,
-		"format": { "questions": 2, "minutes": 30 },
+		"format": format,
 		"createdAt": "2026-04-10T10:00:00.000Z",
-		"questions": [
-			{ "id": "q1", "title": "Bayes' rule", "statement": "Compute $P(A \\mid B)$.", "kind": "text" },
-			{
-				"id": "q2",
-				"title": "Add two numbers",
-				"statement": "Return `a + b`.",
-				"kind": "code",
-				"fn": { "name": "add", "params": ["a", "b"] },
-				"examples": [
-					{ "args": "[1,2]", "expected": "3" },
-					{ "args": "[5,7]", "expected": "12" }
-				]
-			}
-		],
+		"questions": questions,
 		"answers": {},
 		"pauses": []
 	});
@@ -364,22 +361,41 @@ fn check_live_services_exam_and_go_over() {
 			frame
 		})
 	});
+	LiveMock { _scratch: scratch, app, space_id, mock_id, cx, window, frame }
+}
+
+fn check_live_services_exam_and_go_over() {
+	let questions = json!([
+		{ "id": "q1", "title": "Bayes' rule", "statement": "Compute $P(A \\mid B)$.", "kind": "text" },
+		{
+			"id": "q2",
+			"title": "Add two numbers",
+			"statement": "Return `a + b`.",
+			"kind": "code",
+			"fn": { "name": "add", "params": ["a", "b"] },
+			"examples": [
+				{ "args": "[1,2]", "expected": "3" },
+				{ "args": "[5,7]", "expected": "12" }
+			]
+		}
+	]);
+	let LiveMock { _scratch, app, space_id, mock_id, mut cx, window, frame } = open_live_mock(json!({ "questions": 2, "minutes": 30 }), questions);
 	wait_until(&mut cx, window, "Ready state", |cx| cx.update(|cx| frame.read(cx).mock().read(cx).view.ready().is_some_and(|v| v.mock.state == MockState::Ready)));
 
 	// Start the mock through the live UI key.
 	click_and_settle(&mut cx, window, ctl("mock", "start"));
 	wait_until(&mut cx, window, "Running state", |cx| cx.update(|cx| frame.read(cx).mock().read(cx).view.ready().is_some_and(|v| v.mock.state == MockState::Running)));
 
-	// Write and submit an answer to q1 so ending transitions to Grading (not instant empty Graded).
+	// Write an answer to q1 so ending transitions to Grading (not instant empty Graded).
 	cx.update_window(window, |_, window, cx| {
 		let input = frame.read(cx).mock().read(cx).text_input.clone();
 		input.update(cx, |s, cx| s.set_value("By Bayes' rule, P(A|B) = P(B|A)P(A)/P(B).", window, cx));
 	})
 	.unwrap();
 	settle(&mut cx, window);
-	click_and_settle(&mut cx, window, ctl("mock", "submit"));
-	// Submitting q1 automatically advances to the next open question (q2, code question)!
-	assert_eq!(cx.update(|cx| frame.read(cx).mock().read(cx).at), 1, "submitting q1 advances to q2");
+	click_and_settle(&mut cx, window, ctl("mock", "next"));
+	// Next question saves q1 and moves to the next one with nothing written (q2, the code question).
+	assert_eq!(cx.update(|cx| frame.read(cx).mock().read(cx).at), 1, "Next question moves to q2");
 	click_and_settle(&mut cx, window, ctl("mock", "lang-python"));
 	assert_eq!(cx.update(|cx| frame.read(cx).mock().read(cx).current_work().map(|w| w.language)), Some(MockLanguage::Python));
 
@@ -412,6 +428,30 @@ fn check_live_services_exam_and_go_over() {
 
 	click_and_settle(&mut cx, window, ctl("mock", "go-over-q1"));
 	wait_until(&mut cx, window, "SavedLesson navigation", |cx| cx.update(|cx| matches!(frame.read(cx).place(), Place::SavedLesson(_))));
+}
+
+/// An untimed mock has no ready page: it starts as it opens. With every question written, End mock
+/// is the foot's lit key, shown once, and ends the mock at once, with no dialog.
+fn check_live_untimed_mock_starts_as_it_opens_and_ends_without_asking() {
+	let questions = json!([{ "id": "q1", "title": "Bayes' rule", "statement": "Compute $P(A \\mid B)$.", "kind": "text" }]);
+	let LiveMock { _scratch, mut cx, window, frame, .. } = open_live_mock(json!({ "questions": 1 }), questions);
+	wait_until(&mut cx, window, "Running state", |cx| cx.update(|cx| frame.read(cx).mock().read(cx).view.ready().is_some_and(|v| v.mock.state == MockState::Running)));
+	let shown = |cx: &mut HeadlessAppContext, id| cx.update_window(window, |_, window, _| window.try_find(id).is_some()).unwrap();
+	assert!(!shown(&mut cx, ctl("mock", "start")), "an untimed mock has no Start key");
+	assert!(!shown(&mut cx, ctl("mock", "end-now")), "End mock is not the foot's key while a question is empty");
+	assert!(shown(&mut cx, ctl("mock", "end")), "the top bar holds End mock while a question is empty");
+
+	cx.update_window(window, |_, window, cx| {
+		let input = frame.read(cx).mock().read(cx).text_input.clone();
+		input.update(cx, |s, cx| s.set_value("By Bayes' rule.", window, cx));
+	})
+	.unwrap();
+	settle(&mut cx, window);
+	assert!(shown(&mut cx, ctl("mock", "end-now")), "End mock is the lit key once every question has something written");
+	assert!(!shown(&mut cx, ctl("mock", "end")), "the top bar does not repeat the foot's End mock");
+	click_and_settle(&mut cx, window, ctl("mock", "end-now"));
+	wait_until(&mut cx, window, "Grading state", |cx| cx.update(|cx| frame.read(cx).mock().read(cx).view.ready().is_some_and(|v| v.mock.state == MockState::Grading)));
+	assert!(!shown(&mut cx, reg("dialog:mock-end")), "ending with every question written asks nothing");
 }
 
 fn capture_review_screenshots() {

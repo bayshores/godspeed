@@ -13,7 +13,7 @@ use gs_core::contracts::space::is_upcoming;
 use gs_core::study::homework::has_problems;
 use gs_json::Json;
 
-use super::deadline_lesson::{DeadlineLesson, continued, created, deadline_lesson, keep_going_at_stop};
+use super::deadline_lesson::{DeadlineLesson, continued, created, deadline_lesson};
 use super::lessons::{CreateLessonInput, LessonStart, create_lesson};
 use crate::App;
 use crate::graph::progress::progress_for;
@@ -48,7 +48,6 @@ pub fn files_lesson(app: &Arc<App>, space_id: Option<&str>, file_ids: &[String],
 		return Ok(deadline_lesson(app, &space_id, deadline["id"].str_or_empty(), true)?.map(|lesson| (space_id, lesson)));
 	}
 	if let Some(chat_id) = unfinished_on(app, &space_id, first)? {
-		keep_going_at_stop(app, &chat_id);
 		return Ok(Ok((space_id, continued(app, &chat_id))));
 	}
 	let tie = deadline_id.map(str::to_owned).or_else(|| {

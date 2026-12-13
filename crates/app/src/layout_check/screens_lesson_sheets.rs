@@ -191,7 +191,7 @@ fn a_homework_lesson_keeps_the_conversation_readable_at_720_and_1100() {
 			page.update(cx, |page, cx| {
 				page.apply_record(record, false, cx);
 				page.set_fixture_open_problem(Some(owners_problem()), cx);
-				page.set_fixture_waits(Waits::Nothing(Some(NextKey::Continue { stop_of: None, words: SharedString::from("Continue"), line: None })), cx);
+				page.set_fixture_waits(Waits::Nothing(Some(NextKey::Go(SharedString::from("Continue")))), cx);
 			});
 		});
 		settle(&mut cx, window);

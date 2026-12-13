@@ -207,11 +207,11 @@ pub fn stamped_quiz_answer(answer: &Json) -> Option<Json> {
 	Some(stamped)
 }
 
-/// The 400s of an input about an opener: it must be on screen (its stop kept going) and not
+/// The 400s of an input about an opener: it must be on screen (its topic_done stored it) and not
 /// answered yet.
 fn open_opener(messages: &[Json], topic_done_call_id: &str) -> Result<(), ChatInputError> {
 	let openers = shown_openers(messages);
-	let Some(opener) = openers.get(topic_done_call_id) else { return refuse("no opener is shown for that topic_done (no Keep going at its stop)") };
+	let Some(opener) = openers.get(topic_done_call_id) else { return refuse("no opener is shown for that topic_done (none was stored)") };
 	if opener.get("answer").is_some() {
 		return refuse("that opener was already answered");
 	}
@@ -351,14 +351,13 @@ mod tests {
 		assert_eq!(error_of(input_appends(&lesson("homework", &[pose("2b"), posed.clone(), question]), &pick("2b"), &[])), "that problem is already open", "its own problem keeps the question");
 	}
 
-	/// Regularization ends on a conclude, topic_done stores the opener, and the learner kept going.
-	fn kept() -> Vec<Json> {
+	/// Regularization ends on a conclude and topic_done stores the next topic's opener.
+	fn stored() -> Vec<Json> {
 		vec![
 			json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "c1", "name": "conclude", "arguments": {} }], "timestamp": 0 }),
 			json!({ "role": "toolResult", "toolCallId": "c1", "toolName": "conclude", "details": { "stop": { "kind": "topic", "nodeId": "reg", "activeMinutes": 30, "at": "2026-11-18T21:48:00.000Z" } }, "isError": false, "timestamp": 0 }),
 			json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "t1", "name": "topic_done", "arguments": { "nodeId": "reg", "opener": { "lead": "Next.", "quiz": { "question": "?", "type": "predict", "nodeId": "cv" } } } }], "timestamp": 0 }),
 			json!({ "role": "toolResult", "toolCallId": "t1", "toolName": "topic_done", "details": { "part": "topic_done", "v": 1 }, "isError": false, "timestamp": 0 }),
-			json!({ "role": "custom", "customType": "keep-going", "content": "", "details": { "stopOf": "c1", "at": "2026-11-18T21:50:00.000Z" }, "timestamp": 0 }),
 		]
 	}
 
@@ -420,34 +419,34 @@ mod tests {
 	fn an_opener_answer_writes_its_marker_stamped_with_the_server_clock() {
 		let answer = json!({ "kind": "quiz", "dontKnow": false, "answers": [{ "index": 2, "label": "Barely", "value": "Barely" }], "confidence": 80, "answeredAt": "2020-01-01T00:00:00.000Z" });
 		let input = ChatInput::OpenerAnswer { topic_done_call_id: "t1".into(), answer: Some(answer) };
-		let appends = input_appends(&study(kept()), &input, &[]).unwrap();
+		let appends = input_appends(&study(stored()), &input, &[]).unwrap();
 		assert_eq!(appends.len(), 1);
 		assert_eq!((appends[0]["customType"].as_str(), appends[0]["content"].as_str()), (Some("opener-answer"), Some("[Opener] Cross-validation: he picked B, Barely, sure 4 of 5.")));
 		assert_eq!(appends[0]["details"]["topicDoneCallId"], json!("t1"));
 		let stamped = appends[0]["details"]["answer"]["answeredAt"].as_str().and_then(time::parse_date).unwrap();
 		assert!((clock::now_ms() - stamped).abs() < 60_000, "stamped with the server's clock");
-		let skipped = input_appends(&study(kept()), &ChatInput::OpenerAnswer { topic_done_call_id: "t1".into(), answer: None }, &[]).unwrap();
+		let skipped = input_appends(&study(stored()), &ChatInput::OpenerAnswer { topic_done_call_id: "t1".into(), answer: None }, &[]).unwrap();
 		assert_eq!(skipped[0]["details"], json!({ "topicDoneCallId": "t1", "answer": null }));
 	}
 
 	#[test]
 	fn the_opener_400s() {
 		let skip = ChatInput::OpenerAnswer { topic_done_call_id: "t1".into(), answer: None };
-		let mut not_kept = kept();
-		not_kept.pop();
-		assert_eq!(error_of(input_appends(&study(not_kept.clone()), &skip, &[])), "no opener is shown for that topic_done (no Keep going at its stop)");
-		let mut answered = kept();
+		// The topic ended, but no topic_done stored its opener.
+		let no_opener = stored()[..2].to_vec();
+		assert_eq!(error_of(input_appends(&study(no_opener.clone()), &skip, &[])), "no opener is shown for that topic_done (none was stored)");
+		let mut answered = stored();
 		answered.push(json!({ "role": "custom", "customType": "opener-answer", "content": "x", "details": { "topicDoneCallId": "t1", "answer": null }, "timestamp": 0 }));
 		assert_eq!(error_of(input_appends(&study(answered), &skip, &[])), "that opener was already answered");
 		for answer in [json!({ "kind": "quiz", "dontKnow": false, "answers": [] }), json!({ "kind": "ask", "dontKnow": true })] {
 			let input = ChatInput::OpenerAnswer { topic_done_call_id: "t1".into(), answer: Some(answer) };
-			assert_eq!(error_of(input_appends(&study(kept()), &input, &[])), "an opener answer is a quiz answer with a pick, or I don't know");
+			assert_eq!(error_of(input_appends(&study(stored()), &input, &[])), "an opener answer is a quiz answer with a pick, or I don't know");
 		}
 		let ask = ChatInput::Text { text: "What is a fold?".into(), attachments: None, about: Some(About::Opener("t1".into())) };
-		assert_eq!(error_of(input_appends(&study(not_kept), &ask, &[])), "no opener is shown for that topic_done (no Keep going at its stop)");
-		let appends = input_appends(&study(kept()), &ask, &[]).unwrap();
+		assert_eq!(error_of(input_appends(&study(no_opener), &ask, &[])), "no opener is shown for that topic_done (none was stored)");
+		let appends = input_appends(&study(stored()), &ask, &[]).unwrap();
 		assert_eq!(appends[0]["role"], json!("user"));
-		let asked = [kept(), appends].concat();
+		let asked = [stored(), appends].concat();
 		assert!(input_appends(&study(asked), &skip, &[]).is_ok(), "the opener stays open after Ask Teacher");
 	}
 

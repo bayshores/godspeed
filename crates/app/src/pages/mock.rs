@@ -14,7 +14,7 @@ use gs_base::events::EventKind;
 use gs_core::mocks::mock::{MockLanguage, MockState};
 
 use crate::bridge;
-use crate::derive::mock::{Work, answer_json, work_of};
+use crate::derive::mock::{Work, answer_json, is_answered, starter_code, work_of};
 use crate::frame::Frame;
 use gs_json::Json;
 use crate::kit::dialog::Open;
@@ -38,7 +38,7 @@ pub(crate) struct MockPage {
 	loaded_mock: Option<SharedString>,
 	pub(super) preferred_lang: MockLanguage,
 	pub(super) dirty: bool,
-	/// Question ids whose latest local edits or submission have not yet been acknowledged by the server.
+	/// Question ids whose latest local edits have not yet been acknowledged by the server.
 	pub(super) unsaved: HashSet<String>,
 	pub(super) opened_at_ms: i64,
 	pub(crate) clock_left: Option<u64>,
@@ -80,7 +80,7 @@ impl MockPage {
 				let text = state.read(cx).value().to_string();
 				this.on_text_change(text, cx);
 			}
-			InputEvent::Blur if !this.loading_inputs && this.dirty => this.save_current_answer(None, cx),
+			InputEvent::Blur if !this.loading_inputs && this.dirty => this.save_current_answer(cx),
 			_ => {}
 		});
 		let sub_code = cx.subscribe(&code_editor, |this, state, event: &InputEvent, cx| match event {
@@ -88,7 +88,7 @@ impl MockPage {
 				let code = state.read(cx).value().to_string();
 				this.on_code_change(code, cx);
 			}
-			InputEvent::Blur if !this.loading_inputs && this.dirty => this.save_current_answer(None, cx),
+			InputEvent::Blur if !this.loading_inputs && this.dirty => this.save_current_answer(cx),
 			_ => {}
 		});
 		Self {
@@ -200,7 +200,7 @@ impl MockPage {
 	pub(crate) fn leave(&mut self, cx: &mut Context<Self>) {
 		self.active = false;
 		if self.dirty && self.is_running() {
-			self.save_current_answer(None, cx);
+			self.save_current_answer(cx);
 		}
 		self._timer = Task::ready(());
 		self._autosave = Task::ready(());
@@ -247,7 +247,7 @@ impl MockPage {
 				.iter()
 				.map(|q| (q.id.clone(), work_of(q.code_fn(), view.mock.answers.get(&q.id), self.preferred_lang)))
 				.collect();
-			self.at = view.mock.questions.iter().position(|q| !view.mock.answers.get(&q.id).is_some_and(|a| a.submitted)).unwrap_or(0);
+			self.at = view.mock.questions.iter().position(|q| !self.works.get(&q.id).is_some_and(|w| is_answered(q.code_fn(), w))).unwrap_or(0);
 			self.opened_at_ms = clock::now_ms();
 		} else {
 			for q in &view.mock.questions {
@@ -267,9 +267,14 @@ impl MockPage {
 			self.confirm_end = None;
 		}
 		self.rebuild_text_caches(&view, cx);
+		let untimed_ready = next_state == MockState::Ready && view.mock.format_minutes.is_none();
 		self.view = Read::Ready(view);
 		if is_new_load || prev_state != Some(next_state) {
 			self.queue_current_inputs();
+		}
+		// Only a timed mock waits for the learner: with no clock, the questions show as soon as they are written.
+		if untimed_ready && !self.action_busy && self.action_error.is_none() {
+			self.start_mock(cx);
 		}
 		self.sync_loops(cx);
 	}
@@ -343,7 +348,7 @@ impl MockPage {
 			return false;
 		}
 		if self.dirty {
-			self.save_current_answer(None, cx);
+			self.save_current_answer(cx);
 		}
 		true
 	}
@@ -367,6 +372,36 @@ impl MockPage {
 
 	pub(crate) fn current_question(&self) -> Option<&MockQuestion> {
 		self.view.ready()?.mock.questions.get(self.at)
+	}
+
+	/// Whether something is written for `question`, reading the open widget directly when it is on screen.
+	pub(crate) fn is_answered(&self, question: &MockQuestion, cx: &App) -> bool {
+		let Some(work) = self.works.get(&question.id) else { return false };
+		if self.current_question().is_some_and(|q| q.id == question.id) {
+			match &question.body {
+				QuestionBody::Text if self.pending_text_load.is_none() => {
+					return !self.text_input.read(cx).value().trim().is_empty();
+				}
+				QuestionBody::Code { fn_spec, .. } if self.pending_code_load.is_none() => {
+					let live = self.code_editor.read(cx).value();
+					let trimmed = live.trim();
+					if !trimmed.is_empty() && trimmed != starter_code(fn_spec, work.language).trim() {
+						return true;
+					}
+					return MockLanguage::ALL.iter().filter(|&&lang| lang != work.language).any(|&lang| {
+						let written = work.code_for(lang).trim();
+						!written.is_empty() && written != starter_code(fn_spec, lang).trim()
+					});
+				}
+				_ => {}
+			}
+		}
+		is_answered(question.code_fn(), work)
+	}
+
+	/// Whether every question has something written.
+	pub(crate) fn all_answered(&self, cx: &App) -> bool {
+		self.view.ready().is_some_and(|v| !v.mock.questions.is_empty() && v.mock.questions.iter().all(|q| self.is_answered(q, cx)))
 	}
 
 	pub(crate) fn current_work(&self) -> Option<&Work> {
@@ -429,7 +464,7 @@ impl MockPage {
 
 	/// Syncs the active GPUI input widget's live text into `self.works` so programmatic edits,
 	/// pastes, or IME commits are never missed on save, switch, pause, end, or Run examples.
-	pub(super) fn sync_open_widget_into_work(&mut self, cx: &App) {
+	pub(crate) fn sync_open_widget_into_work(&mut self, cx: &App) {
 		let Some(q) = self.current_question().cloned() else { return };
 		let Some(work) = self.works.get_mut(&q.id) else { return };
 		match &q.body {
@@ -444,7 +479,7 @@ impl MockPage {
 		}
 	}
 
-	pub(super) fn snapshot_current_for_save(&mut self, set_submitted: Option<bool>, cx: &App) -> Option<(String, gs_json::Json)> {
+	pub(super) fn snapshot_current_for_save(&mut self, cx: &App) -> Option<(String, gs_json::Json)> {
 		self.sync_open_widget_into_work(cx);
 		let q = self.current_question()?.clone();
 		let now = clock::now_ms();
@@ -452,18 +487,15 @@ impl MockPage {
 		self.opened_at_ms = now;
 		let work = self.works.get_mut(&q.id)?;
 		work.seconds += elapsed;
-		if let Some(submitted) = set_submitted {
-			work.submitted = submitted;
-		}
 		self.dirty = false;
 		self.unsaved.insert(q.id.clone());
 		Some((q.id.clone(), answer_json(q.code_fn(), work)))
 	}
 
 	/// Snapshots every unacknowledged question plus the currently open question so `Pause` and
-	/// `End` flush all local edits and submissions before changing mock state.
+	/// `End` flush all local edits before changing mock state.
 	pub(super) fn snapshot_all_pending_saves(&mut self, cx: &App) -> Vec<(String, gs_json::Json)> {
-		let _ = self.snapshot_current_for_save(None, cx);
+		let _ = self.snapshot_current_for_save(cx);
 		let Some(view) = self.view.ready() else {
 			return Vec::new();
 		};

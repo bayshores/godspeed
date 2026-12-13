@@ -8,10 +8,8 @@ use gs_base::clock;
 use gs_core::contracts::ideas::{IdeaOn, IdeaPick};
 use gs_core::contracts::space::due_at;
 use gs_core::study::homework::has_problems;
-use gs_core::study::topic_end::lesson_stop;
 
 use super::homework::create_homework;
-use super::lesson_events::keep_going;
 use super::lessons::{CreateLessonInput, Created, LessonStart, NotFound, create_lesson};
 use crate::App;
 use crate::graph::progress::progress_for;
@@ -49,9 +47,6 @@ pub fn deadline_lesson(app: &Arc<App>, space_id: &str, deadline_id: &str, homewo
 		return Ok(Err(format!("{name} is past its due time, so it has no Study session. Start a lesson with a topic instead.")));
 	}
 	if let Some(chat_id) = deadline["continueStudy"]["chatId"].as_str() {
-		if deadline["continueStudy"]["stop"].truthy() {
-			keep_going_at_stop(app, chat_id);
-		}
 		return Ok(Ok(continued(app, chat_id)));
 	}
 	let made = create_lesson(app, CreateLessonInput { space_id: Some(space_id.to_owned()), start: LessonStart::Deadline(deadline_id.to_owned()), for_deadline: None })?;
@@ -71,19 +66,8 @@ pub(super) fn created(made: Result<Created, NotFound>, opening: (IdeaPick, IdeaO
 	made.map(|c| DeadlineLesson::New { chat_id: c.chat["id"].str_or_empty().to_owned(), opening }).map_err(|not_found| not_found.error.to_owned())
 }
 
-/// Keep going is stored first, as the window does, so the next topic's opener shows. One that
-/// can't be stored leaves the lesson at its stop, where its card offers Keep going again.
-pub(super) fn keep_going_at_stop(app: &App, chat_id: &str) {
-	let Some(record) = app.stores.chats.get_chat(chat_id) else { return };
-	let Some(stop) = lesson_stop(record["messages"].items(), None, None).filter(|s| !s["keptGoing"].truthy()) else { return };
-	if let Err(err) = keep_going(app, chat_id, stop["stopOf"].str_or_empty()) {
-		eprintln!("[deadline_lesson] keep going at {chat_id}'s stop failed: {err}");
-	}
-}
-
 #[cfg(test)]
 mod tests {
-	use gs_base::time;
 	use gs_json::json;
 
 	use super::*;
@@ -114,27 +98,6 @@ mod tests {
 		assert_eq!(app.stores.chats.get_chat(id(&first)).unwrap()["title"], json!("Study for HW6"));
 		let again = deadline_lesson(&app, &space_id, &deadline_id, false).unwrap().unwrap();
 		assert_eq!(again, DeadlineLesson::Continued { chat_id: id(&first).to_owned(), title: "Study for HW6".to_owned() });
-	}
-
-	#[test]
-	fn continuing_at_a_stop_stores_keep_going_first() {
-		let root = scratch_dir("deadline-lesson-stop");
-		let app = test_app(&root);
-		let space_id = space(&app);
-		let deadline_id = deadline(&app, &space_id, "exam", "2099-01-15");
-		let chat_id = id(&deadline_lesson(&app, &space_id, &deadline_id, false).unwrap().unwrap()).to_owned();
-		app.stores.chats.save_tree(&chat_id, &json!({ "nodes": [{ "id": "reg", "title": "Regularization" }, { "id": "cv", "title": "Cross-validation" }], "edges": [] })).unwrap();
-		let stop = json!({ "kind": "topic", "nodeId": "reg", "activeMinutes": 30, "at": time::iso(clock::now_ms()) });
-		let stopped = vec![
-			json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "c1", "name": "conclude", "arguments": { "outcome": "solved" } }], "timestamp": clock::now_ms() }),
-			json!({ "role": "toolResult", "toolCallId": "c1", "toolName": "conclude", "details": { "stop": stop }, "isError": false, "timestamp": clock::now_ms() }),
-		];
-		app.stores.chats.save_messages(&chat_id, &stopped).unwrap();
-		let again = deadline_lesson(&app, &space_id, &deadline_id, false).unwrap().unwrap();
-		assert_eq!(id(&again), chat_id);
-		let messages = app.stores.chats.get_chat(&chat_id).unwrap()["messages"].items().to_vec();
-		assert_eq!(messages.last().unwrap()["customType"], json!("keep-going"));
-		assert_eq!(messages.last().unwrap()["details"]["stopOf"], json!("c1"));
 	}
 
 	#[test]

@@ -7,7 +7,7 @@ use gs_json::{Json, Obj, json};
 use super::{LessonPlanState, PlanStatuses, StepBar, TAGGING_TOOLS, is_plan_written, step_bar_from_statuses};
 use crate::contracts::chat::TOPIC_DONE_TOOL;
 use crate::messages::lesson_markers::PLAN_ENDED;
-use crate::messages::native_messages::{PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL};
+use crate::messages::native_messages::PRACTICE_CONCLUDE_TOOL;
 use crate::messages::role::{Role, is_custom, is_ok_tool_result};
 use crate::messages::tool_calls;
 use crate::session::plan_tree::ordered_plan_ids;
@@ -21,8 +21,8 @@ pub(crate) struct StopRecord<'a> {
 }
 
 /// Formats one stop payload (`kind`, `at`, `nodeId`, `stopOf`, `next`, `activeMinutes`,
-/// `keptGoing`) shared by Study plan stops and homework stops.
-pub(crate) fn stop_json(stop: &StopRecord<'_>, kind: &str, next: Json, kept_going: bool) -> Json {
+/// `keptGoing`).
+fn stop_json(stop: &StopRecord<'_>, kind: &str, next: Json, kept_going: bool) -> Json {
 	json!({
 		"kind": kind,
 		"at": stop.stop["at"].clone(),
@@ -34,7 +34,7 @@ pub(crate) fn stop_json(stop: &StopRecord<'_>, kind: &str, next: Json, kept_goin
 	})
 }
 
-/// A stored `topic_done` result with an opener, and the stop that opener waits on.
+/// A stored `topic_done` result with an opener, and the topic stop it follows.
 pub(crate) struct StoredOpener<'a> {
 	pub id: &'a str,
 	pub details: &'a Json,
@@ -42,17 +42,12 @@ pub(crate) struct StoredOpener<'a> {
 	pub stop_of: Option<&'a str>,
 }
 
-/// The stop a result's details carry, when well formed.
+/// The topic stop a result's details carry, when well formed. A long problem's stop in an older
+/// record is no stop any more: the lesson goes on past it.
 pub(crate) fn stop_in(result: &Json) -> Option<&Json> {
 	let stop = &result["details"]["stop"];
-	if stop.as_obj().is_none() || stop["at"].as_str().is_none() || stop["activeMinutes"].as_f64().is_none() {
-		return None;
-	}
-	match stop["kind"].as_str() {
-		Some("problem") => Some(stop),
-		Some("topic") if stop["nodeId"].as_str().is_some() => Some(stop),
-		_ => None,
-	}
+	let formed = stop["at"].as_str().is_some() && stop["activeMinutes"].as_f64().is_some() && stop["nodeId"].as_str().is_some();
+	(formed && stop["kind"].as_str() == Some("topic")).then_some(stop)
 }
 
 /// Single-pass accumulator of tool calls, stops, `keep-going` markers, move-past tagging calls,
@@ -60,13 +55,12 @@ pub(crate) fn stop_in(result: &Json) -> Option<&Json> {
 #[derive(Default)]
 pub(crate) struct RecordScan<'a> {
 	pub calls: HashMap<&'a str, &'a Json>,
-	problem_node: Option<String>,
 	pub stops: Vec<StopRecord<'a>>,
 	last_topic_stop_by_node: HashMap<&'a str, &'a str>,
 	pub kept: HashSet<&'a str>,
 	tags_after_last_stop: Vec<(Option<&'a str>, &'a str)>,
 	refused_after_last_stop: HashSet<&'a str>,
-	pub stored_openers: Vec<StoredOpener<'a>>,
+	stored_openers: Vec<StoredOpener<'a>>,
 	first_opener_answers: HashMap<&'a str, (&'a Json, &'a Json)>,
 }
 
@@ -82,7 +76,6 @@ impl<'a> RecordScan<'a> {
 
 	fn clear(&mut self) {
 		self.calls.clear();
-		self.problem_node = None;
 		self.stops.clear();
 		self.last_topic_stop_by_node.clear();
 		self.kept.clear();
@@ -135,13 +128,8 @@ impl<'a> RecordScan<'a> {
 
 	fn feed_tool_result(&mut self, m: &'a Json) -> (bool, Option<(&'a str, &'a str)>) {
 		let id = m["toolCallId"].str_or_empty();
-		match m["toolName"].as_str() {
-			Some(PRACTICE_PROBLEM_TOOL) => {
-				self.problem_node = self.calls.get(id).and_then(|args| args["nodeId"].as_str()).map(str::to_owned);
-				return (false, None);
-			}
-			Some(PRACTICE_CONCLUDE_TOOL | TOPIC_DONE_TOOL) => {}
-			_ => return (false, None),
+		if !matches!(m["toolName"].as_str(), Some(PRACTICE_CONCLUDE_TOOL | TOPIC_DONE_TOOL)) {
+			return (false, None);
 		}
 		// Check stored opener BEFORE inserting `m`'s own stop so `last_topic_stop_by_node`
 		// strictly reflects stops earlier in the transcript.
@@ -157,7 +145,8 @@ impl<'a> RecordScan<'a> {
 					} else {
 						args["nodeId"].as_str().and_then(|n| self.last_topic_stop_by_node.get(n).copied())
 					};
-					if stop_of.is_some_and(|s| self.kept.contains(s))
+					// It shows as soon as it is stored: the learner answers it to go on.
+					if stop_of.is_some()
 						&& let Some(node) = quiz["nodeId"].as_str()
 					{
 						shown_opener = Some((id, node));
@@ -168,18 +157,12 @@ impl<'a> RecordScan<'a> {
 		}
 		let mut added_stop = false;
 		if let Some(stop) = stop_in(m) {
-			let is_topic = stop["kind"].as_str() == Some("topic");
-			let node_id = if is_topic { stop["nodeId"].as_str().map(str::to_owned) } else { self.problem_node.clone() };
-			if is_topic && let Some(node) = stop["nodeId"].as_str() {
-				self.last_topic_stop_by_node.insert(node, id);
-			}
-			self.stops.push(StopRecord { stop_of: id, stop, node_id });
+			let node = stop["nodeId"].str_or_empty();
+			self.last_topic_stop_by_node.insert(node, id);
+			self.stops.push(StopRecord { stop_of: id, stop, node_id: Some(node.to_owned()) });
 			self.tags_after_last_stop.clear();
 			self.refused_after_last_stop.clear();
 			added_stop = true;
-		}
-		if m["toolName"].as_str() == Some(PRACTICE_CONCLUDE_TOOL) {
-			self.problem_node = None;
 		}
 		(added_stop, shown_opener)
 	}
@@ -198,10 +181,10 @@ impl<'a> RecordScan<'a> {
 	}
 
 	/// Materializes `{ topicDoneCallId -> { topicDoneCallId, lead?, quiz, answer? } }` for every
-	/// stored opener whose stop was kept going.
+	/// stored opener that follows a topic stop.
 	pub(crate) fn shown_openers(&self) -> Obj {
 		let mut out = Obj::new();
-		for stored in self.stored_openers.iter().filter(|o| o.stop_of.is_some_and(|s| self.kept.contains(s))) {
+		for stored in self.stored_openers.iter().filter(|o| o.stop_of.is_some()) {
 			let mut opener = Obj::new();
 			opener.insert("topicDoneCallId", stored.id);
 			if let Some(lead) = stored.details["lead"].as_str() {
@@ -324,7 +307,11 @@ impl<'a> ActivePlan<'a> {
 		match Role::of(m) {
 			Some(Role::Assistant) => self.feed_assistant(m),
 			Some(Role::ToolResult) => self.feed_tool_result(m),
-			Some(Role::Custom) if is_custom(m, "keep-going") => self.feed_keep_going(m),
+			// Keep going only passes the stop; its opener is shown already.
+			Some(Role::Custom) if is_custom(m, "keep-going") => {
+				self.scan.feed(m);
+				false
+			}
 			_ => false,
 		}
 	}
@@ -375,24 +362,6 @@ impl<'a> ActivePlan<'a> {
 		check_end
 	}
 
-	fn feed_keep_going(&mut self, m: &'a Json) -> bool {
-		self.scan.feed(m);
-		let Some(stop_of) = m["details"]["stopOf"].as_str() else { return false };
-		let mut added_opener = false;
-		for o in &self.scan.stored_openers {
-			if o.stop_of == Some(stop_of)
-				&& let Some(node) = o.quiz["nodeId"].as_str()
-				&& self.opener_nodes.insert(o.id, node).is_none()
-			{
-				added_opener = true;
-			}
-		}
-		if added_opener {
-			self.rebuild_stays();
-		}
-		added_opener
-	}
-
 	fn has_uncontinued_end_stop(&self) -> bool {
 		let Some(tree) = &self.tree_index else { return false };
 		let Some(last) = self.scan.stops.last() else { return false };
@@ -417,24 +386,25 @@ impl<'a> ActivePlan<'a> {
 		let last = self.scan.stops.last()?;
 		let mut kind = last.stop["kind"].str_or_empty();
 		let mut next = Json::Null;
-		if let (Some(tree), Some(idx)) = (fallback_tree, &self.tree_index) {
-			let current = self.current_node();
-			let node_id = last.stop["nodeId"].as_str();
-			if let (Some(node_id), "topic") = (node_id, kind) {
-				match next_topic_title(idx, node_id, &self.ended_topic_nodes, current, &self.visited) {
-					Some(title) => next = title,
-					None => kind = "end",
-				}
-			} else {
-				next = tree["nodes"]
-					.items()
-					.iter()
-					.find(|n| n["id"].as_str().is_some_and(|id| current == Some(id)))
-					.map_or(Json::Null, |n| n["title"].clone());
+		if fallback_tree.is_some()
+			&& let (Some(idx), Some(node_id)) = (&self.tree_index, last.node_id.as_deref())
+		{
+			match next_topic_title(idx, node_id, &self.ended_topic_nodes, self.current_node(), &self.visited) {
+				Some(title) => next = title,
+				None => kind = "end",
 			}
 		}
 		Some(stop_json(last, kind, next, self.scan.is_last_stop_kept_going()))
 	}
+}
+
+/// Whether a topic of `tree` is still open once `done` ends, counted as the stop's "next" is.
+pub(crate) fn topic_left_after(messages: &[Json], tree: &Json, done: &str) -> bool {
+	let state = fold_plan_state(messages, Some(tree));
+	let scan = RecordScan::scan(&messages[state.active_start..]);
+	let ended: HashSet<&str> = scan.stops.iter().filter_map(|s| s.node_id.as_deref()).collect();
+	let visited: HashSet<&str> = state.statuses.visited.iter().map(String::as_str).collect();
+	next_topic_title(&TreeIndex::new(tree), done, &ended, state.statuses.current.as_deref(), &visited).is_some()
 }
 
 /// First open topic after `node_id` in learning order (wrapping before `node_id`), or none.
@@ -580,7 +550,7 @@ pub(super) fn fold_plan_state(messages: &[Json], fallback_tree: Option<&Json>) -
 	let stop = active.build_stop(fallback_tree);
 	let finished = stop
 		.as_ref()
-		.filter(|s| s["kind"].as_str() != Some("problem") && !s["keptGoing"].truthy())
+		.filter(|s| !s["keptGoing"].truthy())
 		.and_then(|s| s["nodeId"].as_str());
 	let step_bar: Option<StepBar> = fallback_tree.map(|t| step_bar_from_statuses(t, &statuses, finished));
 	LessonPlanState {

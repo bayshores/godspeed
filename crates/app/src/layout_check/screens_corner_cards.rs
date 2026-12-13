@@ -445,7 +445,7 @@ fn corner_cards_live_wiring_answers_gaps_handles_overdue_and_starts_real_chats()
 		"the typed chat is not in the space it was typed in"
 	);
 
-	// 4. Leaving the chat as Done for today goes back to its space and settles with 0 frames at rest.
+	// 4. Leaving the chat goes back to its space and settles with 0 frames at rest.
 	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go_space_or_start(Some(prob_id.clone().into()), cx)));
 	h.cx.background_executor.advance_clock(Duration::from_secs(4));
 	h.cx.run_until_parked();

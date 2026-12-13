@@ -12,7 +12,7 @@ use gs_json::{Json, Obj, json, stringify};
 use crate::messages::role::Role;
 use super::citations::cites_in_words;
 use super::message_id::new_message_id;
-use crate::contracts::chat::{CONCLUDE_ACK_TEXT, HANDOFF_TEXT, NEXT_PROBLEM_TEXT, WRONG_ANSWER_NOTE, open_problem_text};
+use crate::contracts::chat::{HANDOFF_TEXT, conclude_ack_text, NEXT_PROBLEM_TEXT, WRONG_ANSWER_NOTE, open_problem_text};
 use crate::contracts::ideas::{IdeaOn, IdeaPick, idea_text};
 use crate::session::question_core::{coerce_correct_answer, compact_answer_for_model, normalize_quiz_type};
 use crate::study::progress::answer_outcome;
@@ -314,7 +314,7 @@ pub fn concluded_by_dismissal_pair(problem_call_id: &str) -> [Json; 2] {
 		"role": Role::ToolResult.as_str(),
 		"toolCallId": call_id,
 		"toolName": PRACTICE_CONCLUDE_TOOL,
-		"content": [{ "type": "text", "text": CONCLUDE_ACK_TEXT }],
+		"content": [{ "type": "text", "text": conclude_ack_text(&Json::from("dismissed"), false) }],
 		"details": { "outcome": "dismissed", "problemCallId": problem_call_id },
 		"isError": false,
 		"timestamp": at,

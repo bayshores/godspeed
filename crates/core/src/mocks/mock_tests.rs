@@ -137,7 +137,7 @@ fn a_paused_mock_keeps_its_time_left_however_late_it_is_read_and_resumes_with_it
 	assert!(paused.get("endsAt").is_none());
 	let a_day_later = at("2026-11-12T10:20:00.000Z");
 	assert_eq!(seconds_left(&paused, a_day_later as f64), Some(3000.0), "past its old end time it still has 50 minutes");
-	assert_eq!(with_answer(&paused, "q2", &json!({ "text": "x", "seconds": 1, "submitted": true })), paused, "no answers while paused");
+	assert_eq!(with_answer(&paused, "q2", &json!({ "text": "x", "seconds": 1 })), paused, "no answers while paused");
 	assert_eq!(pause_mock(&paused, a_day_later), paused, "paused once");
 	let resumed = resume_mock(&paused, a_day_later);
 	assert_eq!(mock_state(&resumed), MockState::Running);
@@ -154,19 +154,19 @@ fn a_paused_mock_keeps_its_time_left_however_late_it_is_read_and_resumes_with_it
 fn answers_are_saved_only_while_it_runs_and_the_language_and_code_only_on_code() {
 	let live = running();
 	let code = json!({ "python": "py", "javascript": "js" });
-	let first = with_answer(&live, "q1", &json!({ "text": "ignored", "language": "python", "code": code, "seconds": 61.4, "submitted": true }));
-	let saved = with_answer(&first, "q2", &json!({ "text": "words", "language": "python", "code": code, "seconds": 5, "submitted": false }));
-	assert_eq!(saved["answers"]["q1"], json!({ "text": "py", "language": "python", "code": code, "seconds": 61, "submitted": true }), "the text is the picked language's code");
+	let first = with_answer(&live, "q1", &json!({ "text": "ignored", "language": "python", "code": code, "seconds": 61.4 }));
+	let saved = with_answer(&first, "q2", &json!({ "text": "words", "language": "python", "code": code, "seconds": 5 }));
+	assert_eq!(saved["answers"]["q1"], json!({ "text": "py", "language": "python", "code": code, "seconds": 61 }), "the text is the picked language's code");
 	assert_eq!(
-		with_answer(&live, "q1", &json!({ "text": "x", "language": "javascript", "code": { "python": "py" }, "seconds": 1, "submitted": false }))["answers"]["q1"],
-		json!({ "text": "py", "language": "python", "code": { "python": "py" }, "seconds": 1, "submitted": false }),
+		with_answer(&live, "q1", &json!({ "text": "x", "language": "javascript", "code": { "python": "py" }, "seconds": 1 }))["answers"]["q1"],
+		json!({ "text": "py", "language": "python", "code": { "python": "py" }, "seconds": 1 }),
 		"nothing is written in the picked language: the written one is graded",
 	);
-	assert_eq!(with_answer(&live, "q1", &json!({ "text": "x", "language": "javascript", "code": {}, "seconds": 1, "submitted": false }))["answers"]["q1"]["text"], Json::from(""), "nothing written at all");
-	assert_eq!(stringify(&saved["answers"]["q2"]), r#"{"text":"words","seconds":5,"submitted":false}"#);
-	assert_eq!(with_answer(&live, "q9", &json!({ "text": "x", "seconds": 1, "submitted": true })), live, "no such question");
+	assert_eq!(with_answer(&live, "q1", &json!({ "text": "x", "language": "javascript", "code": {}, "seconds": 1 }))["answers"]["q1"]["text"], Json::from(""), "nothing written at all");
+	assert_eq!(stringify(&saved["answers"]["q2"]), r#"{"text":"words","seconds":5}"#);
+	assert_eq!(with_answer(&live, "q9", &json!({ "text": "x", "seconds": 1 })), live, "no such question");
 	let over = end_mock(&saved, at("2026-11-11T10:30:00.000Z"));
-	assert_eq!(with_answer(&over, "q1", &json!({ "text": "late", "seconds": 1, "submitted": true })), over, "the mock is over");
+	assert_eq!(with_answer(&over, "q1", &json!({ "text": "late", "seconds": 1 })), over, "the mock is over");
 }
 
 #[test]
@@ -181,7 +181,7 @@ fn code_is_kept_only_in_known_languages_and_cut_to_the_longest_answer() {
 #[test]
 fn every_answered_question_needs_a_grade_and_counts_for_the_facts_it_tests() {
 	let live = running();
-	let answer = |text: &str| json!({ "text": text, "language": "javascript", "code": { "javascript": text }, "seconds": 30, "submitted": true });
+	let answer = |text: &str| json!({ "text": text, "language": "javascript", "code": { "javascript": text }, "seconds": 30 });
 	let answered = with_answer(&with_answer(&with_answer(&live, "q1", &answer("a")), "q2", &answer("b")), "q3", &answer("  "));
 	let over = end_mock(&answered, at("2026-11-11T10:30:00.000Z"));
 	assert_eq!(with_grades(&over, &[json!({ "question": "q1", "verdict": "right", "feedback": "Good." })]).unwrap_err(), "No grade for q2: grade every answered question.");
@@ -219,7 +219,7 @@ fn a_summary_carries_only_what_the_mock_has() {
 #[test]
 fn a_mock_reads_back_the_same_and_a_newer_builds_record_is_refused() {
 	let live = running();
-	let answered = with_answer(&live, "q1", &json!({ "text": "a", "language": "javascript", "code": { "javascript": "a", "python": "b" }, "seconds": 30, "submitted": true }));
+	let answered = with_answer(&live, "q1", &json!({ "text": "a", "language": "javascript", "code": { "javascript": "a", "python": "b" }, "seconds": 30 }));
 	let paused = pause_mock(&answered, at("2026-11-11T10:10:00.000Z"));
 	let stamped = |m: &Json| parse(&stringify(&changed(json!({ "version": 2 }), m.clone()))).unwrap();
 	assert_eq!(parse_mock(&stamped(&paused)), Some(ParsedMock::Mock(paused.clone())));
@@ -237,7 +237,7 @@ fn v1(started: Option<&str>, ended: Option<&str>) -> Json {
 	let mut mock = json!({
 		"version": 1, "id": "mock_0a1b2c3d", "n": 2, "format": { "questions": 1, "minutes": 30 }, "createdAt": "2026-11-11T09:00:00.000Z",
 		"questions": [{ "id": "q1", "topicId": "pt_a", "title": "Event loop", "statement": "Explain it.", "kind": "text" }],
-		"answers": { "q1": { "text": "A queue.", "seconds": 60, "submitted": true } },
+		"answers": { "q1": { "text": "A queue.", "seconds": 60 } },
 	});
 	let obj = mock.as_obj_mut().unwrap();
 	if let Some(started) = started {

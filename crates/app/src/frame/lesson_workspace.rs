@@ -226,35 +226,19 @@ fn wrap_lesson_workspace(room: Room, shell: AnyElement, lesson_over: Option<AnyE
 }
 
 fn build_right_plan(snap: LessonPlanSnapshot, lesson_page: &Entity<LessonPage>, cx: &App) -> RightPlanData {
-	let next_up_idx = snap
-		.checkpoint
-		.then(|| {
-			snap.next_title
-				.as_ref()
-				.and_then(|nt| snap.steps.iter().position(|t| t == nt))
-				.or_else(|| {
-					(0..snap.steps.len()).find(|&i| {
-						snap.current != Some(i) && !snap.visited.get(i).copied().unwrap_or(false) && i >= snap.done
-					})
-				})
-		})
-		.flatten();
-
 	let steps: Vec<RightPlanStep> = snap
 		.steps
 		.iter()
 		.enumerate()
 		.map(|(idx, title)| {
-			let next_up = next_up_idx == Some(idx);
-			let current = snap.current == Some(idx) && !next_up;
-			let done = !current && !next_up && (snap.visited.get(idx).copied().unwrap_or(false) || idx < snap.done);
+			let current = snap.current == Some(idx);
+			let done = !current && (snap.visited.get(idx).copied().unwrap_or(false) || idx < snap.done);
 			let jump = snap.jumps.get(idx).and_then(|j| j.as_ref());
 			RightPlanStep {
 				id: SharedString::from(format!("step-{idx}")),
 				title: title.clone(),
 				done,
 				current,
-				next_up,
 				jump_to: jump.map(|j| j.to.clone()),
 				graded_right: jump.and_then(|j| j.right),
 			}
@@ -297,7 +281,6 @@ fn build_right_plan(snap: LessonPlanSnapshot, lesson_page: &Entity<LessonPage>, 
 		done: snap.done,
 		total: snap.steps.len(),
 		current: snap.current,
-		at_checkpoint: snap.checkpoint,
 		is_homework: snap.is_homework,
 		problems,
 		problems_blocked: lesson_page.read(cx).problem_blocked(),
@@ -446,10 +429,10 @@ mod tests {
 				Vec::new()
 			},
 			pending: None,
-			stop: None,
+			at_end: false,
 			unstarted: false,
 			teacher_spoke: true,
-			posed_problem: false,
+			after_give_up: false,
 			open_problem: false,
 			sheet_labels: HashMap::new(),
 		}

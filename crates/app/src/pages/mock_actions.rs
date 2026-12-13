@@ -1,4 +1,4 @@
-//! Interactive actions on `MockPage`: saving answers, stepping/submitting questions, switching
+//! Interactive actions on `MockPage`: saving answers, stepping between questions, switching
 //! code languages, running local examples, starting/pausing/resuming/ending/removing mocks, and
 //! opening a graded question in a review lesson.
 
@@ -9,7 +9,7 @@ use gs_services::mocks::mocks::MockAction;
 
 use super::mock::MockPage;
 use crate::bridge;
-use crate::derive::mock::{next_open, starter_code};
+use crate::derive::mock::{next_question, starter_code};
 use crate::frame::keep_later;
 use crate::kit::dialog::Open;
 use crate::view_state::MOCK_LANGUAGE_KEY;
@@ -18,11 +18,11 @@ use crate::records::deadlines_page::delete_mock_now;
 use crate::records::mock::{RunOutcomeRecord, change_mock_now, run_mock_examples_now};
 
 impl MockPage {
-	pub(super) fn save_current_answer(&mut self, set_submitted: Option<bool>, cx: &mut Context<Self>) {
+	pub(super) fn save_current_answer(&mut self, cx: &mut Context<Self>) {
 		if !self.is_running() {
 			return;
 		}
-		let Some((question_id, answer)) = self.snapshot_current_for_save(set_submitted, cx) else { return };
+		let Some((question_id, answer)) = self.snapshot_current_for_save(cx) else { return };
 		let Some(app) = self.app.clone() else { return };
 		let (expected_space, expected_mock) = (self.space_id.clone(), self.mock_id.clone());
 		let (space_id, mock_id) = (expected_space.to_string(), expected_mock.to_string());
@@ -52,7 +52,7 @@ impl MockPage {
 		if index >= total || index == self.at {
 			return;
 		}
-		self.save_current_answer(None, cx);
+		self.save_current_answer(cx);
 		self.at = index;
 		self.opened_at_ms = clock::now_ms();
 		self.confirm_start_over = false;
@@ -60,41 +60,15 @@ impl MockPage {
 		cx.notify();
 	}
 
-	/// Skips to the next unsubmitted question, or wraps to the next question when already submitted.
-	pub(crate) fn skip_question(&mut self, cx: &mut Context<Self>) {
+	/// Saves the open answer and moves to the next question with nothing written, or to the one
+	/// after it when every question has something.
+	pub(crate) fn next_question(&mut self, cx: &mut Context<Self>) {
 		let Some(view) = self.view.ready() else { return };
-		let total = view.mock.questions.len();
-		if total <= 1 {
+		if view.mock.questions.len() <= 1 {
 			return;
 		}
-		let submitted: Vec<bool> = view.mock.questions.iter().map(|q| self.works.get(&q.id).is_some_and(|w| w.submitted)).collect();
-		let next = next_open(&submitted, self.at).unwrap_or((self.at + 1) % total);
-		self.select_question(next, cx);
-	}
-
-	/// Marks the open question submitted, saves it, and advances to the next open question or opens
-	/// the End mock confirmation dialog when all questions are submitted.
-	pub(crate) fn submit_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		let Some(view) = self.view.ready() else { return };
-		if view.mock.state != MockState::Running {
-			return;
-		}
-		let total = view.mock.questions.len();
-		let mut submitted: Vec<bool> = view.mock.questions.iter().map(|q| self.works.get(&q.id).is_some_and(|w| w.submitted)).collect();
-		if let Some(slot) = submitted.get_mut(self.at) {
-			*slot = true;
-		}
-		self.save_current_answer(Some(true), cx);
-		match next_open(&submitted, self.at) {
-			Some(next) if next < total => {
-				self.at = next;
-				self.opened_at_ms = clock::now_ms();
-				self.confirm_start_over = false;
-				self.queue_current_inputs();
-			}
-			_ => self.open_end_confirm(window, cx),
-		}
-		cx.notify();
+		let answered: Vec<bool> = view.mock.questions.iter().map(|q| self.is_answered(q, cx)).collect();
+		self.select_question(next_question(&answered, self.at), cx);
 	}
 
 	/// Switches the active code language for the open code question without losing the other buffer.
@@ -222,8 +196,18 @@ impl MockPage {
 		);
 	}
 
+	/// Ends the mock at once when every question has something written. With a question still
+	/// empty it asks first, because grading cannot be undone.
+	pub(crate) fn end_or_ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		if self.all_answered(cx) {
+			self.end_mock(cx);
+		} else {
+			self.open_end_confirm(window, cx);
+		}
+	}
+
 	/// Opens the `kit::dialog::ask_first` confirmation dialog for ending the mock.
-	pub(crate) fn open_end_confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+	fn open_end_confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		if self.confirm_end.as_ref().is_some_and(|open| !open.closing()) {
 			return;
 		}

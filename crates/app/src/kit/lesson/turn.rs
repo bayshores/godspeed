@@ -33,8 +33,8 @@ pub(crate) struct TurnParts<'a> {
 	pub(crate) space_color: Option<usize>,
 	pub(crate) view: BoxView,
 	pub(crate) writing: &'a Entity<WritingBox>,
-	/// True when an in-stream `Block::Checkpoint` card already owns the `Continue` action.
-	pub(crate) has_checkpoint: bool,
+	/// The lesson rests at its last topic's stop: the foot says so.
+	pub(crate) at_end: bool,
 	/// When what waits last changed.
 	pub(crate) changed: Option<Moment>,
 	/// Available content width for responsive controls.

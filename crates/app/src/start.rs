@@ -333,7 +333,7 @@ mod tests {
 			"format": { "questions": 1, "minutes": 30 },
 			"createdAt": "2026-04-10T10:00:00.000Z",
 			"questions": [{ "id": "q1", "title": "Closures", "statement": "What is a closure?", "kind": "text" }],
-			"answers": { "q1": { "text": "A function with its scope.", "seconds": 30, "submitted": true } },
+			"answers": { "q1": { "text": "A function with its scope.", "seconds": 30 } },
 			"pauses": [],
 			"startedAt": "2026-04-10T10:01:00.000Z",
 			"endsAt": "2026-04-10T10:31:00.000Z",

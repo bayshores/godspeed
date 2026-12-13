@@ -244,7 +244,7 @@ fn panel_of(model: &ProgressModel, shown: &Shown, window: &mut Window, cx: &mut 
 	let page = model.page.clone();
 	let on_chats = (shown.words.large != Large::Empty).then(|| Rc::new(move |window: &mut Window, cx: &mut App| page.update(cx, |p, cx| p.open_sheet(false, window, cx))) as OnPress);
 	// An open Quick check stands over the Ask box it is answered in.
-	let quick_card = quick_check_card(&model.ask_model, cx);
+	let quick_card = quick_check_card(&model.ask_model, window, cx);
 	// With the Ask box the panel's only part, the panel's glass is the box's frame.
 	let alone = on_lesson.is_none() && quick_check.is_none() && on_chats.is_none() && quick_card.is_none();
 	let framed = motion::to("progress-ask-framed", if alone { 0. } else { 1. }, cx.look().moves.glide, Travel::Place, window, cx);

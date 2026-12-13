@@ -147,8 +147,6 @@ pub(crate) struct LessonPlanSnapshot {
 	pub(crate) visited: Vec<bool>,
 	pub(crate) done: usize,
 	pub(crate) current: Option<usize>,
-	pub(crate) checkpoint: bool,
-	pub(crate) next_title: Option<SharedString>,
 	pub(crate) is_homework: bool,
 	pub(crate) problems: Vec<ProblemListItem>,
 	pub(crate) open_problem_number: Option<SharedString>,

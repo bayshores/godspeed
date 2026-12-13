@@ -129,7 +129,7 @@ fn question_block(mock: &Json, q: &Json, run: Option<&Json>, facts: &HashMap<Str
 	}
 	let language = if code { MockLanguage::parse(&answer["language"]) } else { None };
 	let spent = minutes(answer["seconds"].as_f64().unwrap_or(f64::NAN));
-	block.push(format!("Their answer ({}{spent}{}):", language.map_or(String::new(), |l| format!("{}, ", l.label())), if answer["submitted"].truthy() { "" } else { ", never submitted" }));
+	block.push(format!("Their answer ({}{spent}):", language.map_or(String::new(), |l| format!("{}, ", l.label()))));
 	block.push(format!("```{}", language.map_or("", MockLanguage::as_str)));
 	block.push(answer["text"].str_or_empty().to_owned());
 	block.push("```".to_owned());
@@ -223,7 +223,7 @@ mod tests {
 		fresh.as_obj_mut().unwrap().insert("questions", questions);
 		let mut mock = start_mock(&fresh, at("2026-11-11T10:00:00.000Z"));
 		let code = "function longestRun(nums) { return 2; }";
-		mock = with_answer(&mock, "q1", &json!({ "text": code, "language": "javascript", "code": { "javascript": code }, "seconds": 600, "submitted": true }));
+		mock = with_answer(&mock, "q1", &json!({ "text": code, "language": "javascript", "code": { "javascript": code }, "seconds": 600 }));
 		end_mock(&mock, at("2026-11-11T10:30:00.000Z"))
 	}
 
@@ -273,11 +273,10 @@ mod tests {
 	}
 
 	#[test]
-	fn the_grades_request_says_when_the_code_never_ran_threw_or_was_never_submitted() {
-		let mut mock = ended();
-		mock.get_mut("answers").and_then(|a| a.get_mut("q1")).unwrap().as_obj_mut().unwrap().insert("submitted", false);
+	fn the_grades_request_says_when_the_code_never_ran_or_threw() {
+		let mock = ended();
 		let text = grade_request_text(&deadline(), &mock, &json!({ "q1": { "examples": [], "error": "SyntaxError: bad" } }), &facts());
-		assert!(text.contains("10 min, never submitted)"));
+		assert!(text.contains("Their answer (JavaScript, 10 min):"));
 		assert!(text.contains("It did not run on the examples here: SyntaxError: bad"));
 		let threw = grade_request_text(&deadline(), &mock, &json!({ "q1": { "examples": [{ "error": "TypeError: x", "passed": false }, { "returned": "1", "passed": false }] } }), &facts());
 		assert!(threw.contains("example 1 threw TypeError: x, example 2 returned 1."));

@@ -19,14 +19,14 @@ pub(crate) enum BrightKey {
 /// 1. `approval_waiting` -> `Allow`
 /// 2. `composer_can_send` -> `Send` (including mid-turn steering while `busy`)
 /// 3. `answer_ready && !busy` -> `Answer`
-/// 4. `checkpoint_waiting && !busy` -> `Continue`
+/// 4. `next_waiting && !busy` -> `Continue` (the go-ahead after a shown solution)
 /// 5. `failed && !busy` -> `Retry`
 /// 6. otherwise -> `None`
 pub(crate) fn derive_bright_key(
 	approval_waiting: bool,
 	composer_can_send: bool,
 	answer_ready: bool,
-	checkpoint_waiting: bool,
+	next_waiting: bool,
 	failed: bool,
 	busy: bool,
 ) -> BrightKey {
@@ -36,7 +36,7 @@ pub(crate) fn derive_bright_key(
 		BrightKey::Send
 	} else if answer_ready && !busy {
 		BrightKey::Answer
-	} else if checkpoint_waiting && !busy {
+	} else if next_waiting && !busy {
 		BrightKey::Continue
 	} else if failed && !busy {
 		BrightKey::Retry
@@ -50,7 +50,7 @@ pub(crate) fn derive_bright_key(
 pub(crate) enum BoxAction {
 	/// Sends the box's words or attachments as a chat message, or steers a running reply.
 	Send,
-	/// Moves a non-checkpoint lesson on (`Next problem`, `Start problem N`, `Done for today`, `Start again`).
+	/// Moves the lesson on (`Next problem`, `Continue`, `Start again`).
 	Next,
 }
 
@@ -79,12 +79,12 @@ pub(crate) fn lesson_box(
 	typed: bool,
 	has_files: bool,
 	answer_ready: bool,
-	checkpoint_waiting: bool,
+	next_waiting: bool,
 	failed: bool,
 ) -> BoxView {
 	// A line sent while the teacher writes steers the reply, and a steer carries no files.
 	let can_send = if busy { typed && !has_files } else { typed || has_files };
-	let bright = derive_bright_key(approval_waiting, can_send, answer_ready, checkpoint_waiting, failed, busy);
+	let bright = derive_bright_key(approval_waiting, can_send, answer_ready, next_waiting, failed, busy);
 	BoxView {
 		placeholder: COMPOSER_PLACEHOLDER.to_owned(),
 		can_send,
@@ -107,10 +107,10 @@ mod tests {
 			let approval = (bits & 1) != 0;
 			let composer = (bits & 2) != 0;
 			let answer = (bits & 4) != 0;
-			let checkpoint = (bits & 8) != 0;
+			let next = (bits & 8) != 0;
 			let failed = (bits & 16) != 0;
 			let busy = (bits & 32) != 0;
-			let got = derive_bright_key(approval, composer, answer, checkpoint, failed, busy);
+			let got = derive_bright_key(approval, composer, answer, next, failed, busy);
 
 			let expected = if approval {
 				BrightKey::Allow
@@ -118,7 +118,7 @@ mod tests {
 				BrightKey::Send
 			} else if answer && !busy {
 				BrightKey::Answer
-			} else if checkpoint && !busy {
+			} else if next && !busy {
 				BrightKey::Continue
 			} else if failed && !busy {
 				BrightKey::Retry
@@ -172,9 +172,9 @@ mod tests {
 		assert!(!steer_with_files.can_send, "steers carry no files");
 		assert_eq!(steer_with_files.enter, None);
 
-		let checkpoint = lesson_box(false, false, false, false, false, true, false);
-		assert_eq!(checkpoint.bright, BrightKey::Continue);
-		assert_eq!(checkpoint.enter, None);
+		let next = lesson_box(false, false, false, false, false, true, false);
+		assert_eq!(next.bright, BrightKey::Continue);
+		assert_eq!(next.enter, None);
 
 		let failed = lesson_box(false, false, false, false, false, false, true);
 		assert_eq!(failed.bright, BrightKey::Retry);

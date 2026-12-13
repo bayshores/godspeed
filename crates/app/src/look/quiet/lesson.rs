@@ -1,7 +1,7 @@
 //! Quiet's Chat-first lesson sheet: elevated `668 pt` middle sheet with wide (`>= 960 pt`) chat
 //! header (`ctl:head:title` / `ctl:head:rename-field` + `ctl:head:more`), narrow (`< 960 pt`)
 //! fixed-height flex chat with compact 1-line `Plan` bar (`Step N of M`, title, `Map`, `End plan`),
-//! in-stream active checks & checkpoints, and pinned always-chat foot composer.
+//! in-stream active checks and Up next cards, and pinned always-chat foot composer.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;

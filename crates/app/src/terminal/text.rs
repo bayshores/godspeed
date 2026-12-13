@@ -40,6 +40,7 @@ pub(super) const TRY_AGAIN: &str = "Press Enter here to try again.";
 pub(super) fn item_text(item: &RecordItem) -> Option<String> {
 	let text = match item {
 		RecordItem::Teacher(text) | RecordItem::Lead(text) | RecordItem::Aside(text) => text.to_string(),
+		RecordItem::UpNext(title) => format!("Up next: {title}"),
 		RecordItem::Concluded(done) => concluded_text(done),
 		RecordItem::Figure(_) | RecordItem::Visual(_) | RecordItem::Demo(_) => figure_text(),
 		RecordItem::Answered(_) | RecordItem::Learner(..) | RecordItem::Thinking { .. } => return None,
@@ -438,6 +439,7 @@ mod tests {
 	fn the_record_prints_the_teachers_side_and_leaves_out_the_learners() {
 		assert_eq!(item_text(&RecordItem::Teacher("A pointer holds an address.".into())), Some("A pointer holds an address.".to_owned()));
 		assert_eq!(item_text(&RecordItem::Aside("Stopped".into())), Some("Stopped".to_owned()));
+		assert_eq!(item_text(&RecordItem::UpNext("Base rates".into())), Some("Up next: Base rates".to_owned()));
 		assert_eq!(item_text(&RecordItem::Teacher("int x;\n```\n\n".into())), Some("int x;\n```".to_owned()), "its last line breaks are the terminal's to print");
 		assert_eq!(item_text(&RecordItem::Learner("ok".into(), Vec::new())), None);
 		assert_eq!(item_text(&RecordItem::Thinking { id: "t".into(), text: "hm".into() }), None);

@@ -2302,553 +2302,7 @@
 		}
 	},
 	{
-		"name": "lesson_stop: a Study problem stop names the plan row's current step",
-		"output": {
-			"args": {
-				"messages": [
-					{
-						"id": "m_p1",
-						"role": "assistant",
-						"content": [
-							{
-								"type": "toolCall",
-								"id": "p1",
-								"name": "problem",
-								"arguments": {
-									"statement": "x",
-									"nodeId": "reg"
-								}
-							}
-						],
-						"api": "faux",
-						"provider": "faux",
-						"model": "faux",
-						"usage": {
-							"input": 0,
-							"output": 0,
-							"cacheRead": 0,
-							"cacheWrite": 0,
-							"totalTokens": 0,
-							"cost": {
-								"input": 0,
-								"output": 0,
-								"cacheRead": 0,
-								"cacheWrite": 0,
-								"total": 0
-							}
-						},
-						"stopReason": "toolUse",
-						"timestamp": 1795035600000
-					},
-					{
-						"id": "r_p1",
-						"role": "toolResult",
-						"toolCallId": "p1",
-						"toolName": "problem",
-						"content": [
-							{
-								"type": "text",
-								"text": "ok"
-							}
-						],
-						"details": null,
-						"isError": false,
-						"timestamp": 1795035600000
-					},
-					{
-						"id": "m_c1",
-						"role": "assistant",
-						"content": [
-							{
-								"type": "toolCall",
-								"id": "c1",
-								"name": "conclude",
-								"arguments": {
-									"outcome": "movedOn",
-									"verdict": "Right.",
-									"rung": null,
-									"missClass": null,
-									"retest": false
-								}
-							}
-						],
-						"api": "faux",
-						"provider": "faux",
-						"model": "faux",
-						"usage": {
-							"input": 0,
-							"output": 0,
-							"cacheRead": 0,
-							"cacheWrite": 0,
-							"totalTokens": 0,
-							"cost": {
-								"input": 0,
-								"output": 0,
-								"cacheRead": 0,
-								"cacheWrite": 0,
-								"total": 0
-							}
-						},
-						"stopReason": "toolUse",
-						"timestamp": 1795037400000
-					},
-					{
-						"id": "r_c1",
-						"role": "toolResult",
-						"toolCallId": "c1",
-						"toolName": "conclude",
-						"content": [
-							{
-								"type": "text",
-								"text": "ok"
-							}
-						],
-						"details": {
-							"stop": {
-								"kind": "problem",
-								"activeMinutes": 26,
-								"at": "2026-11-18T21:30:00.000Z"
-							}
-						},
-						"isError": false,
-						"timestamp": 1795037400000
-					}
-				],
-				"tree": {
-					"nodes": [
-						{
-							"id": "reg",
-							"title": "Regularization"
-						},
-						{
-							"id": "cv",
-							"title": "Cross-validation"
-						},
-						{
-							"id": "ms",
-							"title": "Model selection"
-						}
-					],
-					"edges": [
-						{
-							"from": "reg",
-							"to": "cv"
-						},
-						{
-							"from": "cv",
-							"to": "ms"
-						}
-					]
-				}
-			},
-			"result": {
-				"kind": "problem",
-				"at": "2026-11-18T21:30:00.000Z",
-				"nodeId": "reg",
-				"stopOf": "c1",
-				"next": "Regularization",
-				"activeMinutes": 26,
-				"keptGoing": false
-			}
-		}
-	},
-	{
-		"name": "lesson_stop: a practice problem stop has no second line",
-		"output": {
-			"args": {
-				"messages": [
-					{
-						"id": "m_p1",
-						"role": "assistant",
-						"content": [
-							{
-								"type": "toolCall",
-								"id": "p1",
-								"name": "problem",
-								"arguments": {
-									"statement": "x"
-								}
-							}
-						],
-						"api": "faux",
-						"provider": "faux",
-						"model": "faux",
-						"usage": {
-							"input": 0,
-							"output": 0,
-							"cacheRead": 0,
-							"cacheWrite": 0,
-							"totalTokens": 0,
-							"cost": {
-								"input": 0,
-								"output": 0,
-								"cacheRead": 0,
-								"cacheWrite": 0,
-								"total": 0
-							}
-						},
-						"stopReason": "toolUse",
-						"timestamp": 1795035600000
-					},
-					{
-						"id": "r_p1",
-						"role": "toolResult",
-						"toolCallId": "p1",
-						"toolName": "problem",
-						"content": [
-							{
-								"type": "text",
-								"text": "ok"
-							}
-						],
-						"details": null,
-						"isError": false,
-						"timestamp": 1795035600000
-					},
-					{
-						"id": "m_c1",
-						"role": "assistant",
-						"content": [
-							{
-								"type": "toolCall",
-								"id": "c1",
-								"name": "conclude",
-								"arguments": {
-									"outcome": "solved",
-									"verdict": "Right.",
-									"rung": null,
-									"missClass": null,
-									"retest": false
-								}
-							}
-						],
-						"api": "faux",
-						"provider": "faux",
-						"model": "faux",
-						"usage": {
-							"input": 0,
-							"output": 0,
-							"cacheRead": 0,
-							"cacheWrite": 0,
-							"totalTokens": 0,
-							"cost": {
-								"input": 0,
-								"output": 0,
-								"cacheRead": 0,
-								"cacheWrite": 0,
-								"total": 0
-							}
-						},
-						"stopReason": "toolUse",
-						"timestamp": 1795037400000
-					},
-					{
-						"id": "r_c1",
-						"role": "toolResult",
-						"toolCallId": "c1",
-						"toolName": "conclude",
-						"content": [
-							{
-								"type": "text",
-								"text": "ok"
-							}
-						],
-						"details": {
-							"stop": {
-								"kind": "problem",
-								"activeMinutes": 26,
-								"at": "2026-11-18T21:30:00.000Z"
-							}
-						},
-						"isError": false,
-						"timestamp": 1795037400000
-					}
-				],
-				"tree": null
-			},
-			"result": {
-				"kind": "problem",
-				"at": "2026-11-18T21:30:00.000Z",
-				"nodeId": null,
-				"stopOf": "c1",
-				"next": null,
-				"activeMinutes": 26,
-				"keptGoing": false
-			}
-		}
-	},
-	{
-		"name": "lesson_stop: a homework problem stop names the first problem not done",
-		"output": {
-			"args": {
-				"messages": [
-					{
-						"id": "m_p1",
-						"role": "assistant",
-						"content": [
-							{
-								"type": "toolCall",
-								"id": "p1",
-								"name": "problem",
-								"arguments": {
-									"number": "2"
-								}
-							}
-						],
-						"api": "faux",
-						"provider": "faux",
-						"model": "faux",
-						"usage": {
-							"input": 0,
-							"output": 0,
-							"cacheRead": 0,
-							"cacheWrite": 0,
-							"totalTokens": 0,
-							"cost": {
-								"input": 0,
-								"output": 0,
-								"cacheRead": 0,
-								"cacheWrite": 0,
-								"total": 0
-							}
-						},
-						"stopReason": "toolUse",
-						"timestamp": 1795035600000
-					},
-					{
-						"id": "r_p1",
-						"role": "toolResult",
-						"toolCallId": "p1",
-						"toolName": "problem",
-						"content": [
-							{
-								"type": "text",
-								"text": "ok"
-							}
-						],
-						"details": null,
-						"isError": false,
-						"timestamp": 1795035600000
-					},
-					{
-						"id": "m_c1",
-						"role": "assistant",
-						"content": [
-							{
-								"type": "toolCall",
-								"id": "c1",
-								"name": "conclude",
-								"arguments": {
-									"outcome": "solved",
-									"verdict": "Right.",
-									"rung": null,
-									"missClass": null,
-									"retest": false
-								}
-							}
-						],
-						"api": "faux",
-						"provider": "faux",
-						"model": "faux",
-						"usage": {
-							"input": 0,
-							"output": 0,
-							"cacheRead": 0,
-							"cacheWrite": 0,
-							"totalTokens": 0,
-							"cost": {
-								"input": 0,
-								"output": 0,
-								"cacheRead": 0,
-								"cacheWrite": 0,
-								"total": 0
-							}
-						},
-						"stopReason": "toolUse",
-						"timestamp": 1795037400000
-					},
-					{
-						"id": "r_c1",
-						"role": "toolResult",
-						"toolCallId": "c1",
-						"toolName": "conclude",
-						"content": [
-							{
-								"type": "text",
-								"text": "ok"
-							}
-						],
-						"details": {
-							"stop": {
-								"kind": "problem",
-								"activeMinutes": 26,
-								"at": "2026-11-18T21:30:00.000Z"
-							}
-						},
-						"isError": false,
-						"timestamp": 1795037400000
-					}
-				],
-				"tree": null,
-				"homework": [
-					{
-						"number": "1",
-						"done": true
-					},
-					{
-						"number": "2",
-						"done": true
-					},
-					{
-						"number": "3",
-						"done": false
-					}
-				]
-			},
-			"result": {
-				"kind": "problem",
-				"at": "2026-11-18T21:30:00.000Z",
-				"nodeId": null,
-				"stopOf": "c1",
-				"next": "problem 3",
-				"activeMinutes": 26,
-				"keptGoing": false
-			}
-		}
-	},
-	{
-		"name": "lesson_stop: a homework problem stop with no problem left is no stop",
-		"output": {
-			"args": {
-				"messages": [
-					{
-						"id": "m_p1",
-						"role": "assistant",
-						"content": [
-							{
-								"type": "toolCall",
-								"id": "p1",
-								"name": "problem",
-								"arguments": {
-									"number": "2"
-								}
-							}
-						],
-						"api": "faux",
-						"provider": "faux",
-						"model": "faux",
-						"usage": {
-							"input": 0,
-							"output": 0,
-							"cacheRead": 0,
-							"cacheWrite": 0,
-							"totalTokens": 0,
-							"cost": {
-								"input": 0,
-								"output": 0,
-								"cacheRead": 0,
-								"cacheWrite": 0,
-								"total": 0
-							}
-						},
-						"stopReason": "toolUse",
-						"timestamp": 1795035600000
-					},
-					{
-						"id": "r_p1",
-						"role": "toolResult",
-						"toolCallId": "p1",
-						"toolName": "problem",
-						"content": [
-							{
-								"type": "text",
-								"text": "ok"
-							}
-						],
-						"details": null,
-						"isError": false,
-						"timestamp": 1795035600000
-					},
-					{
-						"id": "m_c1",
-						"role": "assistant",
-						"content": [
-							{
-								"type": "toolCall",
-								"id": "c1",
-								"name": "conclude",
-								"arguments": {
-									"outcome": "solved",
-									"verdict": "Right.",
-									"rung": null,
-									"missClass": null,
-									"retest": false
-								}
-							}
-						],
-						"api": "faux",
-						"provider": "faux",
-						"model": "faux",
-						"usage": {
-							"input": 0,
-							"output": 0,
-							"cacheRead": 0,
-							"cacheWrite": 0,
-							"totalTokens": 0,
-							"cost": {
-								"input": 0,
-								"output": 0,
-								"cacheRead": 0,
-								"cacheWrite": 0,
-								"total": 0
-							}
-						},
-						"stopReason": "toolUse",
-						"timestamp": 1795037400000
-					},
-					{
-						"id": "r_c1",
-						"role": "toolResult",
-						"toolCallId": "c1",
-						"toolName": "conclude",
-						"content": [
-							{
-								"type": "text",
-								"text": "ok"
-							}
-						],
-						"details": {
-							"stop": {
-								"kind": "problem",
-								"activeMinutes": 26,
-								"at": "2026-11-18T21:30:00.000Z"
-							}
-						},
-						"isError": false,
-						"timestamp": 1795037400000
-					}
-				],
-				"tree": null,
-				"homework": [
-					{
-						"number": "1",
-						"done": true
-					},
-					{
-						"number": "2",
-						"done": true
-					},
-					{
-						"number": "3",
-						"done": true
-					}
-				]
-			},
-			"result": null
-		}
-	},
-	{
-		"name": "shown_openers: not before Keep going",
+		"name": "shown_openers: shown as soon as it is stored",
 		"output": {
 			"args": {
 				"messages": [
@@ -3032,7 +2486,27 @@
 					}
 				]
 			},
-			"result": {}
+			"result": {
+				"t1": {
+					"topicDoneCallId": "t1",
+					"lead": "Now split the data.",
+					"quiz": {
+						"question": "With 5 folds, how much does the score move between splits?",
+						"options": [
+							{
+								"label": "It can move a lot"
+							},
+							{
+								"label": "Barely"
+							}
+						],
+						"correctAnswer": "It can move a lot",
+						"explanation": "Small folds are noisy.",
+						"type": "predict",
+						"nodeId": "cv"
+					}
+				}
+			}
 		}
 	},
 	{
@@ -5023,7 +4497,7 @@
 		}
 	},
 	{
-		"name": "shown_openers: a stop passed with no Keep going never shows its opener",
+		"name": "shown_openers: a stop passed with no Keep going still shows its opener",
 		"output": {
 			"args": {
 				"messages": [
@@ -5258,7 +4732,27 @@
 					}
 				]
 			},
-			"result": {}
+			"result": {
+				"t1": {
+					"topicDoneCallId": "t1",
+					"lead": "Now split the data.",
+					"quiz": {
+						"question": "With 5 folds, how much does the score move between splits?",
+						"options": [
+							{
+								"label": "It can move a lot"
+							},
+							{
+								"label": "Barely"
+							}
+						],
+						"correctAnswer": "It can move a lot",
+						"explanation": "Small folds are noisy.",
+						"type": "predict",
+						"nodeId": "cv"
+					}
+				}
+			}
 		}
 	},
 	{

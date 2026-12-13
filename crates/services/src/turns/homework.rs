@@ -38,7 +38,7 @@ pub(crate) fn due_today_line_for(app: &App, lesson: &Json) -> Option<String> {
 
 /// Starts a homework session on one homework or project deadline. It opens on the Work on it
 /// pick (`deadline_lesson`).
-pub fn create_homework(app: &Arc<App>, space_id: &str, deadline_id: &str) -> Result<Result<Created, NotFound>, String> {
+pub(crate) fn create_homework(app: &Arc<App>, space_id: &str, deadline_id: &str) -> Result<Result<Created, NotFound>, String> {
 	// Held from the space check to the finished lesson, as in `create_lesson`.
 	let _guard = app.locks.lock(LockKey::Space(space_id));
 	let Some(space) = app.stores.spaces.get_space(space_id) else {

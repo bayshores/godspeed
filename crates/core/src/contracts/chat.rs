@@ -7,6 +7,7 @@ use gs_json::Json;
 use crate::messages::role::Role;
 use crate::messages::tool_calls;
 use crate::session::plan::has_plan;
+use crate::session::practice_outcomes::Outcome;
 
 /// The fixed id of the Talk chat older builds kept (only read now).
 pub const TALK_CHAT_ID: &str = "chat_talk";
@@ -80,24 +81,53 @@ pub(crate) const HANDOFF_TEXT: &str = concat!(
 	"Apply the teaching methodology in your system prompt, and find the optimal way to teach me this. ",
 	"Find the unconditional truths, plan the motivated derivations/discoveries, so every reasoning step has to land as obviously true. ",
 	"Take your time here and really think this through. ",
-	"When it's genuinely reasoned out, call plan_init and present the plan; I'll accept it or ask for changes."
+	"When it's genuinely reasoned out, call plan_init, present the plan, and start its first node; I'll ask for changes if I want them."
 );
 
-/// What a concluded problem's result says after where the learner sees it.
-macro_rules! after_conclude {
+/// Where a window lesson's learner sees a concluded problem.
+macro_rules! seen_in_window {
 	() => {
-		"Say your closing words about the learner's work if useful, then END YOUR TURN — no further tool calls. The next problem waits for the learner's explicit go-ahead (a *Next problem* message, or their own words asking for the next one). The one exception: when the learner asked for a different problem or part, that ask is the go-ahead, so pose it now. Between problems, answer their questions about the concluded one."
+		"Problem concluded. The learner sees your verdict on a card under their answer, the model solution folded under *Show solution*; never say it shows anywhere else. "
 	};
 }
 
-pub const CONCLUDE_ACK_TEXT: &str = concat!("Problem concluded. The learner sees your verdict on a card under their answer, the model solution folded under *Show solution*; never say it shows anywhere else. ", after_conclude!());
+/// A folder chat's: its learner may read it in their terminal, where the model solution prints in
+/// full.
+macro_rules! seen_in_folder {
+	() => {
+		"Problem concluded. The learner sees your verdict under their answer, with the model solution: folded under *Show solution* in the app, printed in full in their terminal. "
+	};
+}
 
-/// A folder chat's, in place of CONCLUDE_ACK_TEXT: its learner may read it in their terminal, where
-/// the model solution prints in full.
-pub const FOLDER_CONCLUDE_ACK_TEXT: &str = concat!(
-	"Problem concluded. The learner sees your verdict under their answer, with the model solution: folded under *Show solution* in the app, printed in full in their terminal. ",
-	after_conclude!()
-);
+/// After a problem they got there on, or moved on from: the lesson goes on in the same reply.
+macro_rules! go_on {
+	() => {
+		"Say your closing words about the learner's work in a line or two if useful, then go on in this same reply with the next step: the problem they asked for, the next problem, or the plan's next move. Never wait for a go-ahead."
+	};
+}
+
+/// After a problem they gave up or discarded: they read its solution first.
+macro_rules! wait_after_give_up {
+	() => {
+		"They gave this one up, so they read its solution first: say your closing words if useful, then END YOUR TURN — no further tool calls. The next problem waits for their go-ahead (a *Next problem* message, or their own words asking for the next one). Until then, answer their questions about this one."
+	};
+}
+
+const CONCLUDE_ACK_TEXT: &str = concat!(seen_in_window!(), go_on!());
+const GIVEN_UP_ACK_TEXT: &str = concat!(seen_in_window!(), wait_after_give_up!());
+const FOLDER_CONCLUDE_ACK_TEXT: &str = concat!(seen_in_folder!(), go_on!());
+const FOLDER_GIVEN_UP_ACK_TEXT: &str = concat!(seen_in_folder!(), wait_after_give_up!());
+
+/// The conclude's result text for its `outcome` (as the call names it), in a folder chat or not.
+pub fn conclude_ack_text(outcome: &Json, in_folder: bool) -> &'static str {
+	let gave_up = outcome.as_str().and_then(Outcome::parse).is_some_and(Outcome::gave_up);
+	match (gave_up, in_folder) {
+		(false, false) => CONCLUDE_ACK_TEXT,
+		(true, false) => GIVEN_UP_ACK_TEXT,
+		(false, true) => FOLDER_CONCLUDE_ACK_TEXT,
+		(true, true) => FOLDER_GIVEN_UP_ACK_TEXT,
+	}
+}
 
 /// The study conclude's result when it finishes a topic, in place of CONCLUDE_ACK_TEXT, so the
 /// agent never gets "END YOUR TURN" and "call topic_done" in one text.
@@ -112,10 +142,10 @@ pub const TOPIC_DONE_TOOL: &str = "topic_done";
 pub const GRADE_ANSWER_TOOL: &str = "grade_answer";
 
 /// topic_done's result text when it carries the next topic's opener.
-pub const TOPIC_DONE_STORED_TEXT: &str = "Stored. The learner sees the stop now; the opener shows when they go on.";
+pub const TOPIC_DONE_STORED_TEXT: &str = "Stored. The learner sees the next topic's opener now.";
 
-/// topic_done's result text when it carries no opener, as after the lesson's last topic.
-pub const TOPIC_DONE_NO_OPENER_TEXT: &str = "Stored. The learner sees the stop now.";
+/// topic_done's result text after the plan's last topic, which carries no opener.
+pub const TOPIC_DONE_NO_OPENER_TEXT: &str = "Stored. That was the plan's last topic; the learner sees so now.";
 
 /// Said with a wrong graded answer, where the teacher decides its reply, so the reply names the
 /// learner's specific mistake before repairing or guiding the next step.

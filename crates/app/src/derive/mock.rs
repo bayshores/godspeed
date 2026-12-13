@@ -55,7 +55,6 @@ pub(crate) struct SavedAnswer {
 	pub(crate) js_code: Option<String>,
 	pub(crate) py_code: Option<String>,
 	pub(crate) seconds: f64,
-	pub(crate) submitted: bool,
 }
 
 /// What the mock page keeps for one question while it runs: text answers use `text`, and code
@@ -67,7 +66,6 @@ pub(crate) struct Work {
 	pub(crate) js_code: String,
 	pub(crate) py_code: String,
 	pub(crate) seconds: f64,
-	pub(crate) submitted: bool,
 }
 
 impl Work {
@@ -178,38 +176,39 @@ pub(crate) fn example_line(returned: Option<&str>, error: Option<&str>, passed: 
 	}
 }
 
-/// The next unsubmitted question after `after` (wrapping around), or `None` when all are submitted.
-pub(crate) fn next_open(submitted: &[bool], after: usize) -> Option<usize> {
-	let len = submitted.len();
-	if len == 0 {
-		return None;
-	}
-	for step in 1..=len {
-		let idx = (after + step) % len;
-		if !submitted[idx] {
-			return Some(idx);
-		}
-	}
-	None
+/// The next question after `after` (wrapping around) with nothing written, else the one right
+/// after it. `answered` holds at least one question.
+pub(crate) fn next_question(answered: &[bool], after: usize) -> usize {
+	let len = answered.len();
+	(1..len).map(|step| (after + step) % len).find(|idx| !answered[*idx]).unwrap_or((after + 1) % len)
 }
 
-/// Confirmation sentence shown before ending a mock.
-pub(crate) fn submitted_line(total: usize, not_submitted: usize) -> String {
-	if not_submitted == 0 {
-		"All questions submitted.".to_owned()
-	} else if not_submitted == total {
-		"You haven't submitted any answers yet.".to_owned()
-	} else if not_submitted == 1 {
-		"1 question isn't submitted yet.".to_owned()
+/// Whether something is written for the question: untouched starter code is not an answer.
+pub(crate) fn is_answered(fn_spec: Option<&CodeFn>, work: &Work) -> bool {
+	match fn_spec {
+		None => !work.text.trim().is_empty(),
+		Some(fn_spec) => MockLanguage::ALL.iter().any(|lang| {
+			let written = work.code_for(*lang).trim();
+			!written.is_empty() && written != starter_code(fn_spec, *lang).trim()
+		}),
+	}
+}
+
+/// The sentence in the End mock dialog: how many of the questions have nothing written. Only
+/// shown when at least one has none.
+pub(crate) fn empty_line(total: usize, empty: usize) -> String {
+	if empty == total {
+		"You haven't answered any question yet.".to_owned()
+	} else if empty == 1 {
+		"1 question is still empty.".to_owned()
 	} else {
-		format!("{not_submitted} questions aren't submitted yet.")
+		format!("{empty} questions are still empty.")
 	}
 }
 
 /// Builds a question's working state from any saved server answer and the preferred language.
 pub(crate) fn work_of(fn_spec: Option<&CodeFn>, saved: Option<&SavedAnswer>, preferred: MockLanguage) -> Work {
 	let seconds = saved.map_or(0.0, |a| a.seconds);
-	let submitted = saved.is_some_and(|a| a.submitted);
 	let Some(fn_spec) = fn_spec else {
 		return Work {
 			text: saved.map_or_else(String::new, |a| a.text.clone()),
@@ -217,7 +216,6 @@ pub(crate) fn work_of(fn_spec: Option<&CodeFn>, saved: Option<&SavedAnswer>, pre
 			js_code: String::new(),
 			py_code: String::new(),
 			seconds,
-			submitted,
 		};
 	};
 	let language = saved.and_then(|a| a.language).unwrap_or(preferred);
@@ -229,7 +227,7 @@ pub(crate) fn work_of(fn_spec: Option<&CodeFn>, saved: Option<&SavedAnswer>, pre
 		.and_then(|a| a.py_code.as_ref().filter(|c| !c.is_empty()).cloned())
 		.or_else(|| saved.filter(|a| a.language == Some(MockLanguage::Python) && !a.text.is_empty()).map(|a| a.text.clone()))
 		.unwrap_or_else(|| starter_code(fn_spec, MockLanguage::Python));
-	Work { text: String::new(), language, js_code, py_code, seconds, submitted }
+	Work { text: String::new(), language, js_code, py_code, seconds }
 }
 
 /// Builds the JSON payload passed to `MockAction::Answer`, leaving out untouched starter code so
@@ -240,7 +238,6 @@ pub(crate) fn answer_json(fn_spec: Option<&CodeFn>, work: &Work) -> Json {
 		return json!({
 			"text": work.text,
 			"seconds": seconds,
-			"submitted": work.submitted,
 		});
 	};
 	let mut code = Obj::new();
@@ -256,7 +253,6 @@ pub(crate) fn answer_json(fn_spec: Option<&CodeFn>, work: &Work) -> Json {
 	out.insert("language", work.language.as_str());
 	out.insert("code", Json::Obj(code));
 	out.insert("seconds", seconds);
-	out.insert("submitted", work.submitted);
 	Json::Obj(out)
 }
 
@@ -280,7 +276,7 @@ mod tests {
 	}
 
 	#[test]
-	fn format_used_pause_and_submitted_lines_match_plain_words() {
+	fn format_used_pause_and_empty_lines_match_plain_words() {
 		assert_eq!(format_line(1, None), "1 question, no time limit");
 		assert_eq!(format_line(4, Some(45)), "4 questions, 45 minutes");
 		assert_eq!(used_line(34, Some(45)), "34 of 45 minutes");
@@ -290,22 +286,37 @@ mod tests {
 		assert_eq!(pause_line(1, 120).as_deref(), Some("Paused once, for 2 minutes"));
 		assert_eq!(pause_line(2, 40).as_deref(), Some("Paused twice, for under a minute"));
 		assert_eq!(pause_line(3, 180).as_deref(), Some("Paused 3 times, for 3 minutes"));
-		assert_eq!(submitted_line(3, 0), "All questions submitted.");
-		assert_eq!(submitted_line(3, 3), "You haven't submitted any answers yet.");
-		assert_eq!(submitted_line(3, 1), "1 question isn't submitted yet.");
-		assert_eq!(submitted_line(3, 2), "2 questions aren't submitted yet.");
+		assert_eq!(empty_line(3, 3), "You haven't answered any question yet.");
+		assert_eq!(empty_line(3, 1), "1 question is still empty.");
+		assert_eq!(empty_line(3, 2), "2 questions are still empty.");
 	}
 
 	#[test]
-	fn example_call_and_line_and_next_open_behave_as_expected() {
+	fn example_call_and_line_and_next_question_behave_as_expected() {
 		let f = two_sum();
 		assert_eq!(example_call(&f, "[[2,7,11], 9]"), "twoSum([2,7,11], 9)");
 		assert_eq!(example_line(Some("[0,1]"), None, true, "[0,1]"), "returned [0,1]");
 		assert_eq!(example_line(Some("[1,0]"), None, false, "[0,1]"), "returned [1,0], expected [0,1]");
 		assert_eq!(example_line(None, Some("TypeError: bad"), false, "[0,1]"), "TypeError: bad");
-		assert_eq!(next_open(&[true, false, true], 0), Some(1));
-		assert_eq!(next_open(&[false, true, true], 1), Some(0));
-		assert_eq!(next_open(&[true, true], 0), None);
+		assert_eq!(next_question(&[true, false, true], 0), 1);
+		assert_eq!(next_question(&[false, true, true], 1), 0);
+		assert_eq!(next_question(&[true, false, true], 1), 2);
+		assert_eq!(next_question(&[true, true, true], 0), 1);
+		assert_eq!(next_question(&[true, true, true], 2), 0);
+	}
+
+	#[test]
+	fn an_answer_is_written_words_or_edited_code_never_the_starter() {
+		let f = two_sum();
+		let mut code = work_of(Some(&f), None, MockLanguage::Javascript);
+		assert!(!is_answered(Some(&f), &code));
+		code.set_code(MockLanguage::Python, "def twoSum(nums, target):\n    return [0, 1]\n".to_owned());
+		assert!(is_answered(Some(&f), &code));
+		let mut text = work_of(None, None, MockLanguage::Javascript);
+		text.text = "  \n".to_owned();
+		assert!(!is_answered(None, &text));
+		text.text = "A queue.".to_owned();
+		assert!(is_answered(None, &text));
 	}
 
 	#[test]
@@ -320,12 +331,10 @@ mod tests {
 
 		work.set_code(MockLanguage::Python, "def twoSum(nums, target):\n    return [0, 1]\n".to_owned());
 		work.language = MockLanguage::Python;
-		work.submitted = true;
 		let saved = answer_json(Some(&f), &work);
 		assert_eq!(saved["language"].as_str(), Some("python"));
 		assert_eq!(saved["text"].as_str(), Some("def twoSum(nums, target):\n    return [0, 1]\n"));
 		assert!(saved["code"]["javascript"].is_null());
-		assert_eq!(saved["submitted"], Json::Bool(true));
 	}
 
 	#[test]

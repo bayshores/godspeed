@@ -11,11 +11,19 @@ use crate::derive::lesson::Verdict;
 use crate::records::lesson::{PendingQuestion, QuestionKind};
 use crate::records::lesson_questions::{build_choice_answer, review_pending_question};
 
-/// One graded outcome shown inline before moving to the next due question.
+/// One graded outcome, shown inline under the question it grades.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct QuickCheckResult {
 	pub(crate) verdict: Verdict,
 	pub(crate) explanation: Option<SharedString>,
+}
+
+/// A question the learner answered: it stays in the card with its picks and verdict until the card closes.
+#[derive(Clone)]
+pub(crate) struct QuickAnswered {
+	pub(crate) question: PendingQuestion,
+	pub(crate) picked: Vec<usize>,
+	pub(crate) result: QuickCheckResult,
 }
 
 /// Inline Quick check state owned by `AskPage`.
@@ -26,7 +34,7 @@ pub(crate) struct AskQuickCheck {
 	pub(crate) items: Vec<PendingQuestion>,
 	pub(crate) index: usize,
 	pub(crate) picked: Vec<usize>,
-	pub(crate) result: Option<QuickCheckResult>,
+	pub(crate) answered: Vec<QuickAnswered>,
 	pub(crate) busy: bool,
 	pub(crate) error: Option<SharedString>,
 	pub(crate) _load: Task<()>,
@@ -42,7 +50,7 @@ impl Default for AskQuickCheck {
 			items: Vec::new(),
 			index: 0,
 			picked: Vec::new(),
-			result: None,
+			answered: Vec::new(),
 			busy: false,
 			error: None,
 			_load: Task::ready(()),
@@ -52,6 +60,11 @@ impl Default for AskQuickCheck {
 }
 
 impl AskQuickCheck {
+	/// The card is drawn: open, with questions. It stays drawn after the last answer, with its verdict.
+	pub(crate) fn shown(&self) -> bool {
+		self.open && !self.items.is_empty()
+	}
+
 	pub(crate) fn current(&self) -> Option<&PendingQuestion> {
 		self.items.get(self.index)
 	}
@@ -67,7 +80,7 @@ impl AskPage {
 			self.quick_check.items.clear();
 			self.quick_check.index = 0;
 			self.quick_check.picked.clear();
-			self.quick_check.result = None;
+			self.quick_check.answered.clear();
 			self.quick_check.error = None;
 			self.quick_check.busy = false;
 			if self.app.is_some() {
@@ -92,7 +105,7 @@ impl AskPage {
 							page.quick_check.items = raw_items.iter().filter_map(review_pending_question).collect();
 							page.quick_check.index = 0;
 							page.quick_check.picked.clear();
-							page.quick_check.result = None;
+							page.quick_check.answered.clear();
 							page.quick_check.error = None;
 							if open_after {
 								page.quick_check.open = !page.quick_check.items.is_empty();
@@ -118,7 +131,7 @@ impl AskPage {
 		self.quick_check.open = self.app.is_none();
 		self.quick_check.index = 0;
 		self.quick_check.picked.clear();
-		self.quick_check.result = None;
+		self.quick_check.answered.clear();
 		self.quick_check.error = None;
 		self.reload_quick_check(Some(space), cx);
 	}
@@ -127,7 +140,7 @@ impl AskPage {
 		self.quick_check.open = false;
 		self.quick_check.pending_open = false;
 		self.quick_check.picked.clear();
-		self.quick_check.result = None;
+		self.quick_check.answered.clear();
 		self.quick_check.error = None;
 		let space = self.quick_check.loaded_space.clone();
 		self.reload_quick_check(space, cx);
@@ -136,7 +149,7 @@ impl AskPage {
 
 	/// Picks choice `at`; for single-select questions, grades immediately on click.
 	pub(crate) fn pick_quick_choice(&mut self, at: usize, cx: &mut Context<Self>) {
-		if self.quick_check.busy || self.quick_check.result.is_some() {
+		if self.quick_check.busy {
 			return;
 		}
 		let Some(question) = self.quick_check.current().cloned() else { return };
@@ -153,9 +166,10 @@ impl AskPage {
 		}
 	}
 
-	/// Submits picked multi-select choices or `"I don't know"`.
+	/// Submits picked multi-select choices or `"I don't know"`, keeps the graded question with its
+	/// verdict in the card, and brings up the next one at once.
 	pub(crate) fn submit_quick_answer(&mut self, dont_know: bool, cx: &mut Context<Self>) {
-		if self.quick_check.busy || self.quick_check.result.is_some() {
+		if self.quick_check.busy {
 			return;
 		}
 		let Some(question) = self.quick_check.current().cloned() else { return };
@@ -167,7 +181,9 @@ impl AskPage {
 			QuestionKind::MultiChoice(spec) => spec.explanation.clone(),
 			_ => None,
 		};
-		self.quick_check.result = Some(QuickCheckResult { verdict: verdict.unwrap_or(Verdict::Wrong), explanation });
+		let result = QuickCheckResult { verdict: verdict.unwrap_or(Verdict::Wrong), explanation };
+		self.quick_check.answered.push(QuickAnswered { question: question.clone(), picked: std::mem::take(&mut self.quick_check.picked), result });
+		self.quick_check.index += 1;
 		self.quick_check.error = None;
 
 		let Some(app) = self.app.clone() else {
@@ -202,13 +218,12 @@ impl AskPage {
 		);
 	}
 
-	/// Advances to the next due question, or closes once all due items are done.
+	/// Skips to the next due question, or closes when it was the last one.
 	pub(crate) fn advance_quick_check(&mut self, cx: &mut Context<Self>) {
 		if self.quick_check.busy {
 			return;
 		}
 		self.quick_check.picked.clear();
-		self.quick_check.result = None;
 		self.quick_check.error = None;
 		if self.quick_check.index + 1 < self.quick_check.items.len() {
 			self.quick_check.index += 1;
@@ -224,7 +239,7 @@ impl AskPage {
 		self.quick_check.open = open;
 		self.quick_check.index = 0;
 		self.quick_check.picked.clear();
-		self.quick_check.result = None;
+		self.quick_check.answered.clear();
 		self.quick_check.error = None;
 		cx.notify();
 	}

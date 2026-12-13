@@ -261,7 +261,8 @@ fn check_end_notes_strip_in_scroll() {
 					page.done = 4;
 					page.current = None;
 					page.following = true;
-					page.set_fixture_waits(Waits::Nothing(Some(NextKey::DoneForToday)), cx);
+					page.at_end = true;
+					page.set_fixture_waits(Waits::Nothing(None), cx);
 					page.set_fixture_end_notes(Some(sample_end_notes()), cx);
 				});
 			});
@@ -335,7 +336,7 @@ fn check_end_notes_lifecycle_and_motion() {
 		cx.update(|cx| {
 			page.update(cx, |page, cx| {
 				page.following = true;
-				page.set_fixture_waits(Waits::Nothing(Some(NextKey::Continue { stop_of: None, words: "Continue".into(), line: None })), cx);
+				page.set_fixture_waits(Waits::Nothing(Some(NextKey::Go("Continue".into()))), cx);
 				page.set_fixture_end_notes(Some(sample_saved_end_notes()), cx);
 			});
 		});

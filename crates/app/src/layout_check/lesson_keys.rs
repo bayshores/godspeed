@@ -409,7 +409,7 @@ fn enter_on_the_page_presses_continue_and_enter_in_the_box_does_not() {
 	let mut lesson = Opened::at(WIDE);
 	lesson.cx.update(|cx| {
 		lesson.page.update(cx, |page, cx| {
-			page.set_fixture_waits(Waits::Nothing(Some(NextKey::Continue { stop_of: Some("c1".into()), words: "Continue".into(), line: Some("Base rates is next.".into()) })), cx);
+			page.set_fixture_waits(Waits::Nothing(Some(NextKey::Go("Continue".into()))), cx);
 		});
 	});
 	lesson.play(300);
@@ -428,22 +428,17 @@ fn homework(numbers: &[(&str, bool)]) -> Vec<ProblemListItem> {
 }
 
 #[test]
-fn a_homework_lesson_offers_its_next_problem_and_its_row_opens_any_problem() {
+fn a_homework_lesson_has_no_go_ahead_and_its_row_opens_any_problem() {
 	let mut lesson = Opened::at(WIDE);
 	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.set_fixture_problems(homework(&[("1", true), ("2", false), ("3", false)]), cx)));
 	lesson.play(300);
-	let words = lesson.read(|page| match &page.waits {
-		Waits::Nothing(Some(next)) => Some(next.words().to_string()),
-		_ => None,
-	});
-	assert_eq!(words.as_deref(), Some("Start problem 2"), "the go-ahead does not start the first problem not done");
+	assert!(lesson.read(|page| matches!(page.waits, Waits::Nothing(None))), "a lesson with a problem list showed a key to go on");
+	assert!(!lesson.shows(ctl("lesson", "next")), "a lesson with a problem list showed a key to go on");
 	assert!(lesson.shows(reg("ow-right:plan")), "wide homework lesson does not show its right-column Plan card");
 	assert!(lesson.shows(ctl("lesson", "problem-3")), "the right-column plan does not show each problem");
 	lesson.press("problem-3");
 	assert!(lesson.busy(), "picking a problem did not open it");
 	lesson.press("stop");
-	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.set_fixture_problems(homework(&[("1", true), ("2", true)]), cx)));
-	assert!(lesson.read(|page| matches!(page.waits, Waits::Nothing(None))), "a go-ahead shows with every problem done");
 	// Narrow (< 960 pt) names the next problem inside the compact 1-line plan bar.
 	let mut narrow = Opened::at(720.);
 	narrow.cx.update(|cx| narrow.page.update(cx, |page, cx| page.set_fixture_problems(homework(&[("1", true), ("2", false), ("3", false)]), cx)));
@@ -503,11 +498,11 @@ fn the_plan_row_and_a_lessons_panel_are_there_when_a_lesson_opens_again() {
 }
 
 #[test]
-fn continue_ideas_and_done_for_today_work_as_labeled() {
+fn continue_ideas_and_up_next_work_as_labeled() {
 	let mut lesson = Opened::at(WIDE);
 	lesson.cx.update(|cx| {
 		lesson.page.update(cx, |page, cx| {
-			page.set_fixture_waits(Waits::Nothing(Some(NextKey::Continue { stop_of: Some("c1".into()), words: "Continue".into(), line: Some("Base rates is next.".into()) })), cx);
+			page.set_fixture_waits(Waits::Nothing(Some(NextKey::Go("Continue".into()))), cx);
 		});
 	});
 	lesson.play(300);
@@ -554,31 +549,31 @@ fn continue_ideas_and_done_for_today_work_as_labeled() {
 	lesson.play(300);
 	let ideas_off = lesson.cx.update_window(lesson.window, |_, window, _| window.try_find(ctl("lesson", "ideas")).map(|key| key.disabled() == Some(true))).unwrap();
 	assert_eq!(ideas_off, Some(false), "Ideas went away or went inactive under a question that must be answered");
-	// In-stream Block::Checkpoint card renders ONE Continue key (`ctl:lesson:next`) and advances cleanly.
+	// A topic's end shows Up next in the column with no key to press; the lesson's end shows its
+	// line in the foot, again with no key.
 	lesson.cx.update(|cx| {
 		lesson.page.update(cx, |page, cx| {
 			page.set_fixture_open_problem(None, cx);
 			page.set_fixture_waits(Waits::Nothing(None), cx);
-			std::rc::Rc::make_mut(&mut page.blocks).push(Block::Checkpoint { stop_of: "c1".into(), next_title: Some("Base rates".into()) });
+			std::rc::Rc::make_mut(&mut page.blocks).push(Block::UpNext { title: "Base rates".into(), arrived: Some(Moment::now(cx)) });
 			page.following = true;
 			cx.notify();
-		});
+		})
 	});
 	lesson.play(300);
-	assert!(lesson.shows(reg("lesson:checkpoint")), "in-stream checkpoint card did not render");
-	lesson.press("next");
-	assert!(lesson.busy(), "checkpoint Continue did not start the next turn");
-	lesson.press("stop");
+	let at = lesson.read(|page| page.blocks.len() - 1);
+	assert!(lesson.shows(reg(&format!("lesson:up-next-{at}"))), "the Up next card did not render");
+	assert!(!lesson.shows(ctl("lesson", "next")), "a topic's end showed a key to press");
 	lesson.cx.update(|cx| {
 		lesson.page.update(cx, |page, cx| {
-			std::rc::Rc::make_mut(&mut page.blocks).retain(|b| !matches!(b, Block::Checkpoint { .. }));
 			page.done = 4;
-			page.set_fixture_waits(Waits::Nothing(Some(NextKey::DoneForToday)), cx);
+			page.at_end = true;
+			page.set_fixture_waits(Waits::Nothing(None), cx);
 		});
 	});
-	lesson.play(300);
-	lesson.press("next");
-	assert_eq!(lesson.place(), Place::Space { id: lesson_fixture::SPACE.into(), page: SpacePage::Progress }, "Done for today did not go to the lesson's space");
+	lesson.play(600);
+	assert!(lesson.shows(ElementId::Name("txt:lesson:end-line".into())), "the lesson's end line did not show");
+	assert!(!lesson.shows(ctl("lesson", "next")), "the lesson's end showed a key to press");
 }
 
 #[test]
@@ -638,8 +633,8 @@ fn a_pick_kept_for_try_again_lives_and_goes_with_its_line() {
 	assert_eq!(lesson.keep_failure(&kept, &|page, cx| page.apply_load(reload(None, None), cx)), Some(kept.clone()), "a reload parted the pick from its line");
 	assert_eq!(lesson.keep_failure(&kept, &|page, cx| page.apply_load(reload(None, Some("Turn failed")), cx)), Some(kept.clone()), "an older saved failure took the pick's place");
 
-	// Keep going drops both.
-	assert_eq!(lesson.keep_failure(&kept, &|page, cx| page.send_continue(None, cx)), None, "Keep going left the kept pick");
+	// The go-ahead drops both.
+	assert_eq!(lesson.keep_failure(&kept, &|page, cx| page.send_go_ahead(cx)), None, "the go-ahead left the kept pick");
 	lesson.press("stop");
 
 	// A turn begun elsewhere, a job's result waking the teacher or a line typed in the terminal,
@@ -818,15 +813,9 @@ fn a_read_only_chats_writing_keys_show_switched_off_and_send_nothing() {
 
 #[test]
 fn end_plan_ends_active_plan_cleanly_and_disables_while_busy() {
-	// 1. Wide (1440): End plan lives in the right Plan card, disables while busy, and ends plan + checkpoint cleanly.
+	// 1. Wide (1440): End plan lives in the right Plan card, disables while busy, and ends the plan cleanly.
 	let mut lesson = Opened::at(1440.);
-	lesson.cx.update(|cx| {
-		lesson.page.update(cx, |page, cx| {
-			page.set_fixture_waits(Waits::Nothing(None), cx);
-			std::rc::Rc::make_mut(&mut page.blocks).push(Block::Checkpoint { stop_of: "c1".into(), next_title: Some("Base rates".into()) });
-			cx.notify();
-		});
-	});
+	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.set_fixture_waits(Waits::Nothing(Some(NextKey::Go("Continue".into()))), cx)));
 	settle(&mut lesson.cx, lesson.window);
 	assert!(lesson.shows(reg("ow-right:plan")), "active plan must show right-column Plan card");
 	assert!(lesson.shows(ctl("lesson", "end-plan")), "End plan key missing in right-column Plan card");
@@ -835,20 +824,20 @@ fn end_plan_ends_active_plan_cleanly_and_disables_while_busy() {
 
 	// Start a turn -> End plan disables and clicking it must not end the plan.
 	lesson.press("next");
-	assert!(lesson.busy(), "checkpoint Continue did not start turn");
+	assert!(lesson.busy(), "Continue did not start turn");
 	let disabled_busy = lesson.cx.update_window(lesson.window, |_, window, _| window.find(ctl("lesson", "end-plan")).disabled()).unwrap();
 	assert_eq!(disabled_busy, Some(true), "End plan must disable while teacher is busy");
 	lesson.cx.update(|cx| lesson.page.update(cx, LessonPage::end_plan));
 	settle(&mut lesson.cx, lesson.window);
 	assert!(lesson.read(|p| p.plan_running), "calling end_plan while busy must not end the plan");
 
-	// Stop turn -> End plan re-enables and clicking it ends the plan, clears checkpoints, and switches right tab.
+	// Stop turn -> End plan re-enables and clicking it ends the plan and switches right tab.
 	lesson.press("stop");
 	assert!(!lesson.busy());
 	lesson.press("end-plan");
 	lesson.play(350);
 	settle(&mut lesson.cx, lesson.window);
-	assert!(lesson.read(|p| !p.plan_running && p.plan_steps.is_empty() && !p.has_checkpoint()), "End plan did not clear plan state and checkpoints");
+	assert!(lesson.read(|p| !p.plan_running && p.plan_steps.is_empty()), "End plan did not clear plan state");
 	assert_eq!(lesson.cx.update(|cx| lesson.frame.read(cx).view_state().right_tab(SPACE)), RightTab::Deadlines, "End plan did not fall back to Deadlines");
 	let breaches = check_frame_rules(&mut lesson.cx, lesson.window, Width::Wide);
 	assert!(breaches.is_empty(), "after End plan breaches at 1440:\n{}", breaches.join("\n"));
@@ -975,7 +964,7 @@ fn check_lesson_model_at_width(width: f32, class: Width) {
 	let mut lesson = Opened::at(width);
 	lesson.cx.update(|cx| {
 		lesson.page.update(cx, |page, cx| {
-			page.set_fixture_waits(Waits::Nothing(Some(NextKey::Continue { stop_of: Some("c1".into()), words: "Continue".into(), line: Some("Base rates is next.".into()) })), cx);
+			page.set_fixture_waits(Waits::Nothing(Some(NextKey::Go("Continue".into()))), cx);
 		});
 	});
 	lesson.play(300);
@@ -1073,23 +1062,25 @@ fn open_book_your_turn_and_done_for_today_and_short_windows_fit_with_model_key()
 		lesson.press("stop");
 	}
 
-	// 2. DoneForToday at 720 and 640 wide keeps model key crisp with no stacked next_line.
+	// 2. The lesson's end at 720 and 640 wide keeps model key crisp with its line beside the keys.
 	for width in [720., 640.] {
 		let mut lesson = Opened::at(width);
-		lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.set_fixture_waits(Waits::Nothing(Some(NextKey::DoneForToday)), cx)));
+		lesson.cx.update(|cx| {
+			lesson.page.update(cx, |page, cx| {
+				page.at_end = true;
+				page.set_fixture_waits(Waits::Nothing(None), cx);
+			})
+		});
 		lesson.play(300);
 		settle(&mut lesson.cx, lesson.window);
 		headless::picture(&mut lesson.cx, lesson.window, &format!("lesson-done-{}", width as u32));
-		assert!(lesson.shows(ctl("lesson", "model")), "DoneForToday must show model key at {width}");
-		// The line shows only where it fits beside the keys, never on a line of its own.
-		let line = ElementId::Name("txt:lesson:next-line".into());
-		if lesson.shows(line.clone()) {
-			let (line, key) = (lesson.bounds(line), lesson.bounds(ctl("lesson", "model")));
-			assert!(line.center().y > key.top() && line.center().y < key.bottom(), "narrow DoneForToday stacks next_line at {width}: {line:?}, model key {key:?}");
-		}
+		assert!(lesson.shows(ctl("lesson", "model")), "the lesson's end must show model key at {width}");
+		// The line sits beside the keys, never on a line of its own.
+		let (line, key) = (lesson.bounds(ElementId::Name("txt:lesson:end-line".into())), lesson.bounds(ctl("lesson", "model")));
+		assert!(line.center().y > key.top() && line.center().y < key.bottom(), "the end line stacks at {width}: {line:?}, model key {key:?}");
 		let breaches = check_frame_rules(&mut lesson.cx, lesson.window, Width::Narrow);
-		assert!(breaches.is_empty(), "DoneForToday breaches at {width}:\n{}", breaches.join("\n"));
-		assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "DoneForToday asked for frames at {width}");
+		assert!(breaches.is_empty(), "the lesson's end breaches at {width}:\n{}", breaches.join("\n"));
+		assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "the lesson's end asked for frames at {width}");
 	}
 
 	// 3. Short narrow 640x560 falls back cleanly to 2-row writing well so placeholder stays readable.

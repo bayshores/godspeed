@@ -268,6 +268,14 @@ impl LessonPage {
 	pub(super) fn rebuild_blocks(&mut self, items: Vec<RecordItem>, sheet_labels: &HashMap<usize, SharedString>, running: bool, cx: &mut Context<Self>) {
 		let live_stream_id = running.then(|| self.stream_passage.as_ref().map(|(text, _)| text.entity_id())).flatten();
 		let mut reusable: HashMap<String, VecDeque<Entity<TeacherText>>> = HashMap::new();
+		let shown_up_next: HashMap<SharedString, Option<Moment>> = self
+			.blocks
+			.iter()
+			.filter_map(|block| match block {
+				Block::UpNext { title, arrived } => Some((title.clone(), *arrived)),
+				_ => None,
+			})
+			.collect();
 		for block in std::mem::take(Rc::make_mut(&mut self.blocks)) {
 			if let Block::Passage { text, .. } = block
 				&& Some(text.entity_id()) != live_stream_id
@@ -291,6 +299,11 @@ impl LessonPage {
 				RecordItem::Lead(text) => {
 					let passage = self.reuse_or_new_passage(&mut reusable, &text, &mut added_passage, cx);
 					next_blocks.push(Block::Passage { label: None, text: passage });
+				}
+				// One that comes while the lesson is open rises in; one read with the lesson is there.
+				RecordItem::UpNext(title) => {
+					let arrived = shown_up_next.get(&title).copied().unwrap_or_else(|| self.record_loaded.then(|| Moment::now(cx)));
+					next_blocks.push(Block::UpNext { title, arrived });
 				}
 				RecordItem::Learner(text, files) => next_blocks.push(Block::Plate(text, files)),
 				RecordItem::Concluded(concluded) => next_blocks.push(Block::Concluded(concluded)),

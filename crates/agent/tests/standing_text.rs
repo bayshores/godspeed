@@ -16,9 +16,9 @@ use AgentKind::{Chat, ChatFiles, Homework, Practice, Prober, Teacher};
 const EVERY: [AgentKind; 6] = [Prober, Teacher, Practice, Chat, ChatFiles, Homework];
 
 /// S, the place to stop.
-const S: &str = "godspeed offers a stop at the end of each topic and long problem; stopping there costs them nothing.";
+const S: &str = "Each topic's end is a stop: godspeed shows the next topic's opener at once; leaving there costs them nothing.";
 /// F, how a topic ends.
-const F: &str = "After a `conclude` not finishing the topic: closing words, end turn. Finishes topic: its `verdict` is your closing words, no other prose; then read what next topic needs, call `topic_done` in its own reply. Right quiz finishes topic: no prose; read what next topic needs, call `topic_done`.";
+const F: &str = "After a `conclude` not finishing the topic: closing words, then go on in same reply: another problem on this topic if needed, else the topic's next move. Outcome surrendered or dismissed: closing words, end turn; they read its solution, and the next step waits for go-ahead ([NEXT PROBLEM] message or their own words). Until then answer their questions about it; each answer ends its turn: no new problem, variation or question at its end. Finishes topic: its `verdict` is your closing words, no other prose; then read what next topic needs, call `topic_done` in its own reply. Right quiz finishes topic: no prose; read what next topic needs, call `topic_done`. On go-ahead continue plan: another problem on this topic if needed, else start next topic with its move.";
 /// F, the verdict at a topic end.
 const F_VERDICT: &str = "At a topic end, the verdict says what is now solid, in exact terms, and gives one exact credit: a move they made that you saw in the transcript or a tool result (an answer, a line of their work). Never credit what you did not see. Do not name the next topic; godspeed shows it. Never ask whether they want to go on, and never mention time, tiredness or breaks.";
 /// F, the [Resumed] line.
@@ -55,7 +55,7 @@ const NEVER_LEARNED: &str = "They say they never learned a topic, or miss its fi
 const FIRST_OPENER: &str = "\"First\" topic's opener in `topic_done`: lead = its worked example; quiz = a prediction that example makes guessable.";
 const NO_MATERIAL: &str = "- **No material named**: first: one short worked example (space files when they have one; a picture when it is a layout or flow), no prediction before it; then one problem";
 const TYPED: &str = "What their deadline makes them produce from memory (command, code, syntax, definition, steps): `problem` with no `options`, their answer typed. `quiz` and choice problems only for quick checks of an idea. Beats the method's quizzing-tool lines.";
-const ONE_THING: &str = "Between problems, answer their questions about the last one; each answer ends its turn: no new problem, variation or question at its end.";
+const ONE_THING: &str = "Until then answer their questions about it; each answer ends its turn: no new problem, variation or question at its end.";
 const SHOW_ME: &str = "Asks to be shown, or for an example: one worked example on another case in chat, their problem's answer still hidden; a hint rung, not a new problem.";
 const MISJUDGED: &str = "Misjudged their answer: say so in one line, grade again; the problem stays open.";
 const TERMS: &str = "- Any term, symbol, abbreviation or number, the first time: say in plain words what it is (a number: what it counts and its unit, 'tag: 2 bytes'). Then use it.";

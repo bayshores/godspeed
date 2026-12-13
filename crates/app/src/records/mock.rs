@@ -151,7 +151,6 @@ fn parse_mock_record(raw: &Json) -> MockRecord {
 				js_code,
 				py_code,
 				seconds: entry["seconds"].as_f64().filter(|s| s.is_finite() && *s >= 0.0).unwrap_or(0.0),
-				submitted: entry["submitted"] == Json::Bool(true),
 			},
 		);
 	}
@@ -328,10 +327,10 @@ mod tests {
 		assert_eq!(running.mock.state, MockState::Running);
 		assert!(running.mock.seconds_left(gs_base::clock::now_ms()).is_some_and(|s| s > 0));
 
-		let answer = MockAction::Answer { question_id: "q2".to_owned(), answer: json!({ "text": "Target lies in [lo, hi].", "seconds": 42, "submitted": true }) };
+		let answer = MockAction::Answer { question_id: "q2".to_owned(), answer: json!({ "text": "Target lies in [lo, hi].", "seconds": 42 }) };
 		change_mock_now(&app, &space_id, &mock_id, answer).unwrap();
 		let answered = read_mock_view(&app, &space_id, &mock_id).unwrap();
-		assert_eq!(answered.mock.answers.get("q2").map(|a| a.submitted), Some(true));
+		assert_eq!(answered.mock.answers.get("q2").map(|a| a.text.as_str()), Some("Target lies in [lo, hi]."));
 
 		change_mock_now(&app, &space_id, &mock_id, MockAction::Pause).unwrap();
 		let paused = read_mock_view(&app, &space_id, &mock_id).unwrap();

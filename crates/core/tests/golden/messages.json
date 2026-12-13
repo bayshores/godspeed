@@ -2386,7 +2386,7 @@
 						"content": [
 							{
 								"type": "text",
-								"text": "Problem concluded. The learner sees your verdict on a card under their answer, the model solution folded under *Show solution*; never say it shows anywhere else. Say your closing words about the learner's work if useful, then END YOUR TURN — no further tool calls. The next problem waits for the learner's explicit go-ahead (a *Next problem* message, or their own words asking for the next one). The one exception: when the learner asked for a different problem or part, that ask is the go-ahead, so pose it now. Between problems, answer their questions about the concluded one."
+								"text": "Problem concluded. The learner sees your verdict on a card under their answer, the model solution folded under *Show solution*; never say it shows anywhere else. They gave this one up, so they read its solution first: say your closing words if useful, then END YOUR TURN — no further tool calls. The next problem waits for their go-ahead (a *Next problem* message, or their own words asking for the next one). Until then, answer their questions about this one."
 							}
 						],
 						"details": {
@@ -2489,7 +2489,7 @@
 						"content": [
 							{
 								"type": "text",
-								"text": "Problem concluded. The learner sees your verdict on a card under their answer, the model solution folded under *Show solution*; never say it shows anywhere else. Say your closing words about the learner's work if useful, then END YOUR TURN — no further tool calls. The next problem waits for the learner's explicit go-ahead (a *Next problem* message, or their own words asking for the next one). The one exception: when the learner asked for a different problem or part, that ask is the go-ahead, so pose it now. Between problems, answer their questions about the concluded one."
+								"text": "Problem concluded. The learner sees your verdict on a card under their answer, the model solution folded under *Show solution*; never say it shows anywhere else. They gave this one up, so they read its solution first: say your closing words if useful, then END YOUR TURN — no further tool calls. The next problem waits for their go-ahead (a *Next problem* message, or their own words asking for the next one). Until then, answer their questions about this one."
 							}
 						],
 						"details": {
@@ -4662,7 +4662,7 @@
 					"id": "steer_probe_chat_abc",
 					"role": "custom",
 					"customType": "probe-handoff",
-					"content": "Next: plan the full teaching arc from my current understanding to the goal understanding. Apply the teaching methodology in your system prompt, and find the optimal way to teach me this. Find the unconditional truths, plan the motivated derivations/discoveries, so every reasoning step has to land as obviously true. Take your time here and really think this through. When it's genuinely reasoned out, call plan_init and present the plan; I'll accept it or ask for changes.",
+					"content": "Next: plan the full teaching arc from my current understanding to the goal understanding. Apply the teaching methodology in your system prompt, and find the optimal way to teach me this. Find the unconditional truths, plan the motivated derivations/discoveries, so every reasoning step has to land as obviously true. Take your time here and really think this through. When it's genuinely reasoned out, call plan_init, present the plan, and start its first node; I'll ask for changes if I want them.",
 					"display": true,
 					"details": {
 						"chatId": "chat_abc"
@@ -4754,7 +4754,7 @@
 						"content": [
 							{
 								"type": "text",
-								"text": "Problem concluded. The learner sees your verdict on a card under their answer, the model solution folded under *Show solution*; never say it shows anywhere else. Say your closing words about the learner's work if useful, then END YOUR TURN — no further tool calls. The next problem waits for the learner's explicit go-ahead (a *Next problem* message, or their own words asking for the next one). The one exception: when the learner asked for a different problem or part, that ask is the go-ahead, so pose it now. Between problems, answer their questions about the concluded one."
+								"text": "Problem concluded. The learner sees your verdict on a card under their answer, the model solution folded under *Show solution*; never say it shows anywhere else. They gave this one up, so they read its solution first: say your closing words if useful, then END YOUR TURN — no further tool calls. The next problem waits for their go-ahead (a *Next problem* message, or their own words asking for the next one). Until then, answer their questions about this one."
 							}
 						],
 						"details": {
@@ -6556,7 +6556,7 @@
 							"content": [
 								{
 									"type": "text",
-									"text": "Problem concluded. The learner sees your verdict on a card under their answer, the model solution folded under *Show solution*; never say it shows anywhere else. Say your closing words about the learner's work if useful, then END YOUR TURN — no further tool calls. The next problem waits for the learner's explicit go-ahead (a *Next problem* message, or their own words asking for the next one). The one exception: when the learner asked for a different problem or part, that ask is the go-ahead, so pose it now. Between problems, answer their questions about the concluded one."
+									"text": "Problem concluded. The learner sees your verdict on a card under their answer, the model solution folded under *Show solution*; never say it shows anywhere else. They gave this one up, so they read its solution first: say your closing words if useful, then END YOUR TURN — no further tool calls. The next problem waits for their go-ahead (a *Next problem* message, or their own words asking for the next one). Until then, answer their questions about this one."
 								}
 							],
 							"details": {
@@ -6635,7 +6635,7 @@
 							"content": [
 								{
 									"type": "text",
-									"text": "Problem concluded. The learner sees your verdict on a card under their answer, the model solution folded under *Show solution*; never say it shows anywhere else. Say your closing words about the learner's work if useful, then END YOUR TURN — no further tool calls. The next problem waits for the learner's explicit go-ahead (a *Next problem* message, or their own words asking for the next one). The one exception: when the learner asked for a different problem or part, that ask is the go-ahead, so pose it now. Between problems, answer their questions about the concluded one."
+									"text": "Problem concluded. The learner sees your verdict on a card under their answer, the model solution folded under *Show solution*; never say it shows anywhere else. They gave this one up, so they read its solution first: say your closing words if useful, then END YOUR TURN — no further tool calls. The next problem waits for their go-ahead (a *Next problem* message, or their own words asking for the next one). Until then, answer their questions about this one."
 								}
 							],
 							"details": {
@@ -6742,7 +6742,7 @@
 							"content": [
 								{
 									"type": "text",
-									"text": "Problem concluded. The learner sees your verdict on a card under their answer, the model solution folded under *Show solution*; never say it shows anywhere else. Say your closing words about the learner's work if useful, then END YOUR TURN — no further tool calls. The next problem waits for the learner's explicit go-ahead (a *Next problem* message, or their own words asking for the next one). The one exception: when the learner asked for a different problem or part, that ask is the go-ahead, so pose it now. Between problems, answer their questions about the concluded one."
+									"text": "Problem concluded. The learner sees your verdict on a card under their answer, the model solution folded under *Show solution*; never say it shows anywhere else. They gave this one up, so they read its solution first: say your closing words if useful, then END YOUR TURN — no further tool calls. The next problem waits for their go-ahead (a *Next problem* message, or their own words asking for the next one). Until then, answer their questions about this one."
 								}
 							],
 							"details": {
@@ -6803,7 +6803,7 @@
 							"content": [
 								{
 									"type": "text",
-									"text": "Problem concluded. The learner sees your verdict on a card under their answer, the model solution folded under *Show solution*; never say it shows anywhere else. Say your closing words about the learner's work if useful, then END YOUR TURN — no further tool calls. The next problem waits for the learner's explicit go-ahead (a *Next problem* message, or their own words asking for the next one). The one exception: when the learner asked for a different problem or part, that ask is the go-ahead, so pose it now. Between problems, answer their questions about the concluded one."
+									"text": "Problem concluded. The learner sees your verdict on a card under their answer, the model solution folded under *Show solution*; never say it shows anywhere else. They gave this one up, so they read its solution first: say your closing words if useful, then END YOUR TURN — no further tool calls. The next problem waits for their go-ahead (a *Next problem* message, or their own words asking for the next one). Until then, answer their questions about this one."
 								}
 							],
 							"details": {
@@ -6893,7 +6893,7 @@
 							"content": [
 								{
 									"type": "text",
-									"text": "Problem concluded. The learner sees your verdict on a card under their answer, the model solution folded under *Show solution*; never say it shows anywhere else. Say your closing words about the learner's work if useful, then END YOUR TURN — no further tool calls. The next problem waits for the learner's explicit go-ahead (a *Next problem* message, or their own words asking for the next one). The one exception: when the learner asked for a different problem or part, that ask is the go-ahead, so pose it now. Between problems, answer their questions about the concluded one."
+									"text": "Problem concluded. The learner sees your verdict on a card under their answer, the model solution folded under *Show solution*; never say it shows anywhere else. They gave this one up, so they read its solution first: say your closing words if useful, then END YOUR TURN — no further tool calls. The next problem waits for their go-ahead (a *Next problem* message, or their own words asking for the next one). Until then, answer their questions about this one."
 								}
 							],
 							"details": {

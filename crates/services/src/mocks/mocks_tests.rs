@@ -105,7 +105,7 @@ async fn ready_mock(app: &Arc<App>, agent: &FakeAgent, space_id: &str, deadline_
 }
 
 fn answer(text: &str, code: Json, seconds: f64) -> MockAction {
-	let mut answer = json!({ "text": text, "language": "javascript", "seconds": seconds, "submitted": true });
+	let mut answer = json!({ "text": text, "language": "javascript", "seconds": seconds });
 	answer.as_obj_mut().unwrap().insert("code", parse_mock_code(&code));
 	MockAction::Answer { question_id: "q1".to_owned(), answer }
 }
@@ -161,7 +161,7 @@ async fn a_mock_is_written_from_its_deadline_taken_with_no_agent_and_graded() {
 	change_mock(&app, &space_id, &mock_id, MockAction::Start).unwrap();
 	assert_eq!(refusal(change_mock(&app, &space_id, &mock_id, MockAction::Start)), "This mock can't be started.");
 	change_mock(&app, &space_id, &mock_id, answer(CODE, both.clone(), 61.4)).unwrap();
-	assert_eq!(view(&app, &space_id, &mock_id)["mock"]["answers"]["q1"], json!({ "text": CODE, "language": "javascript", "code": both, "seconds": 61, "submitted": true }));
+	assert_eq!(view(&app, &space_id, &mock_id)["mock"]["answers"]["q1"], json!({ "text": CODE, "language": "javascript", "code": both, "seconds": 61 }));
 	let ran = run_mock_examples(&app, &space_id, &mock_id, "q1", CODE, &Json::from("javascript")).await.unwrap();
 	assert_eq!(ran["examples"], json!([{ "returned": "2", "passed": true }, { "returned": "0", "passed": true }]));
 	assert_eq!(refusal(run_mock_examples(&app, &space_id, &mock_id, "q2", CODE, &Json::from("javascript")).await), "No such code question");
@@ -390,7 +390,7 @@ async fn a_deadline_takes_a_mock_with_an_unfinished_one_or_something_to_write_fr
 async fn a_mock_left_waiting_for_grades_by_a_restart_asks_for_them_once_at_the_next_start() {
 	let root = scratch_dir("mocks-restart");
 	let before = test_app(&root);
-	let text = || MockAction::Answer { question_id: "q2".to_owned(), answer: json!({ "text": "A function with the scope it was made in.", "seconds": 30, "submitted": true }) };
+	let text = || MockAction::Answer { question_id: "q2".to_owned(), answer: json!({ "text": "A function with the scope it was made in.", "seconds": 30 }) };
 	let first = stand_in(&before);
 	let (ended_space, onsite, _) = interview_space(&before);
 	let ended = ready_mock(&before, &first, &ended_space, &onsite, Some(30)).await;
@@ -482,7 +482,7 @@ async fn a_space_level_mock_runs_without_any_deadline_from_path_topics() {
 	assert_eq!(state(&app, &space_id, &mock_id), "ready");
 
 	change_mock(&app, &space_id, &mock_id, MockAction::Start).unwrap();
-	change_mock(&app, &space_id, &mock_id, MockAction::Answer { question_id: "q2".to_owned(), answer: json!({ "text": "Closures capture scope.", "seconds": 25, "submitted": true }) }).unwrap();
+	change_mock(&app, &space_id, &mock_id, MockAction::Answer { question_id: "q2".to_owned(), answer: json!({ "text": "Closures capture scope.", "seconds": 25 }) }).unwrap();
 	will(&agent, Some(("grade_mock", json!({ "grades": [{ "question": "q2", "verdict": "right", "feedback": "Clear." }] }))));
 	change_mock(&app, &space_id, &mock_id, MockAction::End).unwrap();
 	settled(&app, &space_id, &mock_id).await;

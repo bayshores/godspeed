@@ -635,3 +635,16 @@ export function namesFromCrate(code: string, lib: string): Map<string, Set<strin
 export function exportedMacros(code: string): string[] {
 	return [...code.matchAll(/#\[macro_export\]\s*(?:#\[[^\]]*\]\s*)*macro_rules!\s*\w+\s*\{/g)].map((match) => code.slice(match.index, closing(code, match.index + match[0].length - 1)));
 }
+
+/** A string or char token's value, its escapes read as the characters they make. */
+export function stringValue(token: string): string {
+	const raw = /^b?r(#*)"([\s\S]*)"\1$/.exec(token);
+	if (raw) return raw[2]!;
+	const body = token.replace(/^b?(["'])([\s\S]*)\1$/, "$2");
+	return body.replace(/\\(u\{([0-9a-fA-F]+)\}|x([0-9a-fA-F]{2})|\n\s*|.)/g, (_, whole: string, hex?: string, byte?: string) => {
+		if (hex) return String.fromCodePoint(Number.parseInt(hex, 16));
+		if (byte) return String.fromCharCode(Number.parseInt(byte, 16));
+		if (whole.startsWith("\n")) return "";
+		return ({ n: "\n", t: "\t", r: "\r", "0": "\0" } as Record<string, string>)[whole] ?? whole;
+	});
+}

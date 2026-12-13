@@ -312,7 +312,7 @@ mod tests {
 				{ "id": "q2", "factIds": ["f_closures"], "title": "Explain closures", "statement": "What is one?", "kind": "text" },
 				{ "id": "q3", "title": "Big O of a loop", "statement": "How fast?", "kind": "text" },
 			],
-			"answers": { "q1": { "text": "Five", "seconds": 60, "submitted": true }, "q3": { "text": "n squared", "seconds": 60, "submitted": true } },
+			"answers": { "q1": { "text": "Five", "seconds": 60 }, "q3": { "text": "n squared", "seconds": 60 } },
 			"startedAt": "2026-11-11T10:00:00.000Z", "endedAt": "2026-11-11T10:20:00.000Z", "pauses": [],
 			"grades": { "q1": { "verdict": "right", "feedback": "Correct." }, "q3": { "verdict": "wrong", "feedback": "It is linear." } },
 		});

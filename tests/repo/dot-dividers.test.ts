@@ -16,7 +16,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
-import { appSources, readAppCode, rustTokens } from "./rust-source.ts";
+import { appSources, readAppCode, rustTokens, stringValue } from "./rust-source.ts";
 
 const root = path.resolve(import.meta.dirname, "../..");
 const CHANGELOG = "crates/core/src/records/changelog.json";
@@ -26,22 +26,9 @@ const EM_DASH = "—";
 const EN_DASH_DIVIDES = /\s–(\s|$)|(^|\s)–\s|\}–\{/;
 const APP = "crates/app/";
 
-/** A string or char token's value, its escapes read as the characters they make. */
-function valueOf(token: string): string {
-	const raw = /^b?r(#*)"([\s\S]*)"\1$/.exec(token);
-	if (raw) return raw[2]!;
-	const body = token.replace(/^b?(["'])([\s\S]*)\1$/, "$2");
-	return body.replace(/\\(u\{([0-9a-fA-F]+)\}|x([0-9a-fA-F]{2})|\n\s*|.)/g, (_, whole: string, hex?: string, byte?: string) => {
-		if (hex) return String.fromCodePoint(Number.parseInt(hex, 16));
-		if (byte) return String.fromCharCode(Number.parseInt(byte, 16));
-		if (whole.startsWith("\n")) return "";
-		return ({ n: "\n", t: "\t", r: "\r", "0": "\0" } as Record<string, string>)[whole] ?? whole;
-	});
-}
-
 /** Whether a string or char token's value divides with a dot: a char that is a dot, or a dot beside a space or at the edge. */
 function divides(token: string): boolean {
-	const value = valueOf(token);
+	const value = stringValue(token);
 	return token.replace(/^b/, "").startsWith("'") ? DOTS.includes(value) : DIVIDES.test(value);
 }
 
@@ -64,7 +51,7 @@ function dividers(text: string, code = readAppCode(text).code): { line: number; 
 function dashLines(text: string, code = readAppCode(text).code): number[] {
 	return rustTokens(text, code)
 		.filter((token) => /^(?:b|r#*|br#*)?["']/.test(token.text))
-		.filter((token) => valueOf(token.text).includes(EM_DASH) || EN_DASH_DIVIDES.test(valueOf(token.text)))
+		.filter((token) => stringValue(token.text).includes(EM_DASH) || EN_DASH_DIVIDES.test(stringValue(token.text)))
 		.map((token) => text.slice(0, token.at).split("\n").length);
 }
 

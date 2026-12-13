@@ -13,6 +13,7 @@ use gs_core::session::practice_outcomes::{Outcome, conclusion_of};
 use gs_json::{Json, Obj};
 
 use super::JsonExt as _;
+use super::lesson::PlanStep;
 use super::lesson_questions::{choice_options_descriptions_and_right, right_answer_text};
 use super::lesson_sheets::{VisualFigure, extract_visual_result};
 use super::plugins_runtime::{DemoArtifact, extract_demo_steer};
@@ -56,6 +57,8 @@ pub(crate) struct FigureData {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum RecordItem {
 	Teacher(SharedString),
+	/// The next topic's title, above its opener: the lesson goes on with no stop to press.
+	UpNext(SharedString),
 	/// The teacher's lead-in to a new topic's opening question: words with no step of their own.
 	Lead(SharedString),
 	Answered(AnsweredRecord),
@@ -71,8 +74,9 @@ pub(crate) enum RecordItem {
 	Demo(DemoArtifact),
 }
 
-/// The reading column's items, and whether the teacher wrote any words.
-pub(super) fn project_items(messages: &[Json], failed: &HashSet<String>, openers: &Obj) -> (Vec<RecordItem>, bool) {
+/// The reading column's items, and whether the teacher wrote any words. `steps` names an
+/// opener's topic.
+pub(super) fn project_items(messages: &[Json], failed: &HashSet<String>, (openers, steps): (&Obj, &[PlanStep])) -> (Vec<RecordItem>, bool) {
 	let mut calls: HashMap<&str, (&str, &Json)> = HashMap::new();
 	let mut grades: HashMap<&str, Verdict> = HashMap::new();
 	for msg in messages {
@@ -131,8 +135,10 @@ pub(super) fn project_items(messages: &[Json], failed: &HashSet<String>, openers
 					items.push(RecordItem::Answered(project_answered(call_id, tool_name, args, &msg["details"], grades.get(call_id).copied())));
 				} else if tool_name == PRACTICE_CONCLUDE_TOOL {
 					items.extend(project_concluded(messages, call_id, args).map(RecordItem::Concluded));
-				} else if tool_name == TOPIC_DONE_TOOL {
-					items.extend(openers.get(call_id).and_then(|opener| opener["lead"].trimmed_shared()).map(RecordItem::Lead));
+				} else if let Some(opener) = openers.get(call_id).filter(|_| tool_name == TOPIC_DONE_TOOL) {
+					let node = opener["quiz"]["nodeId"].str_or_empty();
+					items.extend(steps.iter().find(|step| step.id.as_ref() == node).map(|step| RecordItem::UpNext(step.title.clone())));
+					items.extend(opener["lead"].trimmed_shared().map(RecordItem::Lead));
 				} else if let Some(visual) = extract_visual_result(msg) {
 					items.push(RecordItem::Visual(visual));
 				}
@@ -276,11 +282,12 @@ mod tests {
 	}
 
 	#[test]
-	fn an_opener_shows_its_lead_and_its_answer_stays_in_the_column() {
-		let quiz = json!({ "type": "predict", "question": "Which grows faster?", "options": [{ "label": "2^n", "value": "a" }, { "label": "n!", "value": "b" }], "correctAnswer": "b" });
+	fn an_opener_shows_up_next_and_its_lead_and_its_answer_stays_in_the_column() {
+		let quiz = json!({ "type": "predict", "nodeId": "b", "question": "Which grows faster?", "options": [{ "label": "2^n", "value": "a" }, { "label": "n!", "value": "b" }], "correctAnswer": "b" });
 		let chat = json!({
 			"id": "chat_opener",
 			"kind": "study",
+			"tree": { "nodes": [{ "id": "a", "title": "Powers" }, { "id": "b", "title": "Factorials" }], "edges": [] },
 			"messages": [
 				{ "role": "assistant", "content": [{ "type": "toolCall", "id": "td1", "name": "topic_done", "arguments": { "nodeId": "a", "opener": { "lead": "Next, factorials.", "quiz": quiz } } }], "timestamp": 1 },
 				{ "role": "toolResult", "toolCallId": "td1", "toolName": "topic_done", "isError": false, "content": [], "details": { "part": "topic_done", "v": 1, "lead": "Next, factorials.", "stop": { "kind": "topic" } }, "timestamp": 2 },
@@ -289,8 +296,8 @@ mod tests {
 			]
 		});
 		let record = project_chat(&chat);
-		assert_eq!(record.items.first(), Some(&RecordItem::Lead("Next, factorials.".into())));
-		let Some(RecordItem::Answered(answered)) = record.items.get(1) else { panic!("the opener's answer is a row: {:?}", record.items) };
+		assert_eq!(record.items[..2], [RecordItem::UpNext("Factorials".into()), RecordItem::Lead("Next, factorials.".into())]);
+		let Some(RecordItem::Answered(answered)) = record.items.get(2) else { panic!("the opener's answer is a row: {:?}", record.items) };
 		assert_eq!((answered.verdict, answered.given_text.as_deref(), answered.right_text.as_deref()), (Some(Verdict::Wrong), Some("2^n"), Some("n!")));
 		assert!(record.pending.is_none(), "an answered opener waits no more");
 	}

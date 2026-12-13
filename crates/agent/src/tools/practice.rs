@@ -1,8 +1,7 @@
 //! The practice tools: the session runs on `problem` (pose:
-//! ends the turn, the commitment rides the call's arguments) and `conclude` (ends the problem, so
-//! closing words may follow; the next pose waits for the learner's go-ahead, which asking for
-//! another problem or part is). An agent cannot pose while a problem is active and cannot conclude
-//! with nothing active.
+//! ends the turn, the commitment rides the call's arguments) and `conclude` (ends the problem;
+//! closing words and the next pose follow in the same reply, unless the learner gave it up). An
+//! agent cannot pose while a problem is active and cannot conclude with nothing active.
 
 use std::sync::Arc;
 
@@ -12,7 +11,7 @@ use gs_core::messages::native_messages::active_problem_of;
 use gs_core::session::argument_heal::heal_encoded_arguments;
 use gs_core::session::problem_testing::{problem_test, problem_test_fields};
 use gs_core::session::question_core::{problem_choice_fields, problem_choice_problems};
-use gs_core::study::topic_end::{ends_topic, long_problem_stop, topic_stop};
+use gs_core::study::topic_end::{ends_topic, topic_stop};
 use gs_engine::turn::tool_execute::{conclude_result, invalid_input_result, problem_result, study_conclude_result};
 use gs_core::study::homework::conclude_marks_done;
 use gs_json::{Json, json, quote, stringify};
@@ -349,10 +348,8 @@ fn conclude_parameters() -> Json {
 fn conclude_description(after_result: &str) -> String {
 	format!(
 		"Conclude the active problem: records the outcome + verdict, reveals the committed solution, and frees \
-		the learner's composer. {after_result} The next problem waits for the learner's explicit go-ahead (a \
-		*Next problem* message, or their own words asking for the next one). The one exception: when the learner \
-		asked for a different problem or part, that ask is the go-ahead, so pose it right after this result. \
-		Between problems, answer their questions about the concluded one. Never conclude while parts you will still \
+		the learner's composer. {after_result} When the learner asked for a different problem or part, pose it \
+		right after this result. Never conclude while parts you will still \
 		ask remain: concluding shows the solution at once, giving their answers away, so ask them first and conclude \
 		after the last part. Nothing may conclude unless a problem is active."
 	)
@@ -375,22 +372,16 @@ fn gated_conclude(description: String, gate: &Arc<TurnGate>, record: PlanContext
 	.sequential()
 }
 
-/// Practice's conclude: a problem that took long ends on a stop; the text is unchanged.
+/// Practice's conclude: the next problem follows in the same reply unless the learner gave this
+/// one up.
 fn conclude_tool(gate: &Arc<TurnGate>, record: PlanContext) -> FnTool {
-	gated_conclude(
-		conclude_description("After the result, say your closing words about the learner's work if useful, then END YOUR TURN \u{2014} no further tool calls."),
-		gate,
-		record,
-		|_, messages| conclude_result(long_problem_stop(messages, clock::now_ms())),
-	)
+	gated_conclude(conclude_description("Follow the tool result."), gate, record, |args, _| conclude_result(&args["outcome"]))
 }
 
 /// Study's conclude: one that finishes its problem's topic ends on that topic's stop and tells the
 /// agent to call topic_done; otherwise it is practice's. A listed problem solved is marked done.
 fn study_conclude_tool(gate: &Arc<TurnGate>, record: PlanContext, list: Option<Arc<dyn ProblemList>>, in_folder: bool) -> FnTool {
-	let description = conclude_description(
-		"Follow the tool result: if the topic continues, say your closing words if useful and end your turn; if the topic is finished, write no prose and call topic_done as the result instructs.",
-	);
+	let description = conclude_description("Follow the tool result: if the topic is finished, write no prose and call topic_done as it instructs.");
 	let ended = gate.clone();
 	gated_conclude(description, gate, record, move |args, messages| {
 		let now = clock::now_ms();
@@ -400,14 +391,11 @@ fn study_conclude_tool(gate: &Arc<TurnGate>, record: PlanContext, list: Option<A
 		{
 			list.mark_done(number);
 		}
-		let stop = match ends_topic(args, active.as_ref()) {
-			Some(node_id) => {
-				ended.set_topic_ended(&node_id, false, false);
-				Some(topic_stop(messages, &node_id, now))
-			}
-			None => long_problem_stop(messages, now),
-		};
-		study_conclude_result(stop, in_folder)
+		let stop = ends_topic(args, active.as_ref()).map(|node_id| {
+			ended.set_topic_ended(&node_id, false, false);
+			topic_stop(messages, &node_id, now)
+		});
+		study_conclude_result(stop, &args["outcome"], in_folder)
 	})
 }
 
@@ -451,7 +439,7 @@ pub(crate) fn practice_side_tools(jobs: Option<&JobToolContext>, side: &LessonSi
 
 #[cfg(test)]
 mod tests {
-	use gs_core::contracts::chat::{CONCLUDE_ACK_TEXT, FOLDER_CONCLUDE_ACK_TEXT, STUDY_TOPIC_END_ACK_TEXT};
+	use gs_core::contracts::chat::{STUDY_TOPIC_END_ACK_TEXT, conclude_ack_text};
 	use gs_engine::turn::abort::Abort;
 	use gs_engine::turn::tool::{Tool, ToolContext};
 
@@ -515,9 +503,9 @@ mod tests {
 		let folder = PoseExtras { figures: None, folder_file: Some(file) };
 		let (tool, _) = study_conclude_with(26, folder);
 		let out = conclude(&tool, "solvedWithHints", json!("R3")).await;
-		assert_eq!(out["content"][0]["text"].as_str(), Some(FOLDER_CONCLUDE_ACK_TEXT));
+		assert_eq!(out["content"][0]["text"].as_str(), Some(conclude_ack_text(&json!("solved"), true)));
 		let (tool, _) = study_conclude(26);
-		assert_eq!(conclude(&tool, "solvedWithHints", json!("R3")).await["content"][0]["text"].as_str(), Some(CONCLUDE_ACK_TEXT), "a window lesson's folds it");
+		assert_eq!(conclude(&tool, "solvedWithHints", json!("R3")).await["content"][0]["text"].as_str(), Some(conclude_ack_text(&json!("solved"), false)), "a window lesson's folds it");
 	}
 
 	#[tokio::test]
@@ -531,22 +519,21 @@ mod tests {
 	}
 
 	#[tokio::test]
-	async fn a_long_problem_stops_on_the_shipped_text() {
+	async fn a_conclude_goes_on_unless_the_learner_gave_the_problem_up() {
 		let (tool, gate) = study_conclude(26);
 		let out = conclude(&tool, "solvedWithHints", json!("R3")).await;
-		assert_eq!(out["content"][0]["text"].as_str(), Some(CONCLUDE_ACK_TEXT));
-		assert_eq!((out["details"]["stop"]["kind"].as_str(), out["details"]["stop"]["activeMinutes"].as_f64()), (Some("problem"), Some(26.0)));
+		assert_eq!((out["content"][0]["text"].as_str(), &out["details"]), (Some(conclude_ack_text(&json!("solved"), false)), &Json::Null), "a long problem makes no stop");
 		assert!(gate.topic_ended().is_none());
+		assert!(conclude_ack_text(&json!("solved"), false).contains("go on in this same reply"));
 
-		let practice = |minutes| {
-			let PlanContext { chat_id, chat_store, .. } = record(worked(minutes));
-			let protected = Arc::new(Protected::new(&std::env::temp_dir().join("gs-practice-home"), &std::env::temp_dir().join("gs-practice-data")));
-			let ctx = PracticeToolContext { chat_id, chat_store, graph_nodes: None, jobs: None, side: LessonSide::default(), pages: no_pages(), protected };
-			practice_tools(&ctx, None).into_iter().find(|t| t.name() == "conclude").unwrap()
-		};
-		let out = conclude(&practice(26), "solved", Json::Null).await;
-		assert_eq!((out["content"][0]["text"].as_str(), out["details"]["stop"]["kind"].as_str()), (Some(CONCLUDE_ACK_TEXT), Some("problem")));
-		assert_eq!(conclude(&practice(20), "solved", Json::Null).await, conclude_result(None), "under 25 minutes: no stop");
+		let PlanContext { chat_id, chat_store, .. } = record(worked(8));
+		let protected = Arc::new(Protected::new(&std::env::temp_dir().join("gs-practice-home"), &std::env::temp_dir().join("gs-practice-data")));
+		let ctx = PracticeToolContext { chat_id, chat_store, graph_nodes: None, jobs: None, side: LessonSide::default(), pages: no_pages(), protected };
+		let practice = practice_tools(&ctx, None).into_iter().find(|t| t.name() == "conclude").unwrap();
+		assert_eq!(conclude(&practice, "solved", Json::Null).await, conclude_result(&json!("solved")));
+		let given_up = conclude_ack_text(&json!("surrendered"), false);
+		assert!(given_up.contains("END YOUR TURN") && !given_up.contains("go on in this same reply"), "the learner reads the solution first");
+		assert_eq!(conclude_ack_text(&json!("dismissed"), false), given_up);
 	}
 
 	/// Practice's problem tool with figures drawn (unless `enabled` switches them off).

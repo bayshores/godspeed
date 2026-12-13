@@ -75,7 +75,7 @@ mod tests {
 		let mock = json!({
 			"version": 1, "id": "mock_0000abcd", "n": 1, "format": { "questions": 1, "minutes": 30 }, "createdAt": "2026-11-01T10:00:00.000Z",
 			"questions": [{ "id": "q1", "topicId": "pt_a", "title": "A limiter", "statement": "Sketch one.", "kind": "text" }],
-			"answers": { "q1": { "text": "A token bucket.", "seconds": 300, "submitted": true } },
+			"answers": { "q1": { "text": "A token bucket.", "seconds": 300 } },
 			"startedAt": "2026-11-01T10:01:00.000Z", "endedAt": "2026-11-01T10:20:00.000Z",
 			"grades": { "q1": { "verdict": "right", "feedback": "Yes." } },
 		});

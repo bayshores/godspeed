@@ -29,7 +29,7 @@ use crate::look::compose::Width;
 use crate::pages::Place;
 use crate::records::Read;
 use crate::records::files::FilePreviewData;
-use crate::records::lesson::{KeptItem, LessonPlan, LessonRecord, LessonStop, PendingQuestion, PlanStep, StepJump, StopKind};
+use crate::records::lesson::{KeptItem, LessonPlan, LessonRecord, PendingQuestion, PlanStep, StepJump};
 use crate::records::lesson_items::{AnsweredRecord, RecordItem};
 
 const SHOTS_ENV: &str = "GS_CHAT_FIRST_SHOTS_DIR";
@@ -88,9 +88,9 @@ pub(super) fn advance_and_render(cx: &mut HeadlessAppContext, window: AnyWindowH
 	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
 }
 
-fn five_step_plan(at_checkpoint: bool) -> LessonPlan {
+fn five_step_plan(at_topic_end: bool) -> LessonPlan {
 	let titles = ["Base rates and priors", "False positives", "Bayes' rule", "Updating twice", "Medical screening"];
-	let done = if at_checkpoint { 2 } else { 1 };
+	let done = if at_topic_end { 2 } else { 1 };
 	let steps = titles
 		.into_iter()
 		.enumerate()
@@ -124,7 +124,7 @@ fn kept_takeaways() -> Vec<KeptItem> {
 }
 
 pub(super) fn space_chat_record(pending: Option<PendingQuestion>, extra_answered: Option<AnsweredRecord>) -> LessonRecord {
-	let at_checkpoint = pending.is_none() && extra_answered.is_none();
+	let at_topic_end = pending.is_none() && extra_answered.is_none();
 	let mut items = vec![
 		RecordItem::Learner("Walk me through Bayes' rule with the rare disease test.".into(), Vec::new()),
 		RecordItem::Teacher(CHAT_STEP_ONE.into()),
@@ -132,6 +132,9 @@ pub(super) fn space_chat_record(pending: Option<PendingQuestion>, extra_answered
 	];
 	if let Some(ans) = extra_answered {
 		items.push(RecordItem::Answered(ans));
+	}
+	if at_topic_end {
+		items.push(RecordItem::UpNext("Bayes' rule".into()));
 	}
 	LessonRecord {
 		id: CHAT_ID.into(),
@@ -141,19 +144,14 @@ pub(super) fn space_chat_record(pending: Option<PendingQuestion>, extra_answered
 		kind: ChatKind::Chat,
 		plan_running: true,
 		must_answer_first: pending.is_some(),
-		plan: five_step_plan(at_checkpoint),
+		plan: five_step_plan(at_topic_end),
 		items,
 		kept: kept_takeaways(),
 		pending,
-		stop: at_checkpoint.then(|| LessonStop {
-			kind: StopKind::Topic,
-			stop_of: "step_1".into(),
-			next_title: Some("Bayes' rule".into()),
-			kept_going: false,
-		}),
+		at_end: false,
 		unstarted: false,
 		teacher_spoke: true,
-		posed_problem: false,
+		after_give_up: false,
 		open_problem: false,
 		sheet_labels: HashMap::from([(0, SharedString::from("1")), (1, SharedString::from("2"))]),
 	}
@@ -296,13 +294,13 @@ fn space_chat_plan_file_and_checks() {
 	let now = clock::now_ms();
 	let (mut cx, window, frame) = open_space_chat(1440., 900., now, None);
 
-	// 01: 3-column Space around the chat (Checkpoint + Plan 2/5 + Kept + Slide 12 chip).
+	// 01: 3-column Space around the chat (Up next + Plan 2/5 + Kept + Slide 12 chip).
 	assert!(shows(&mut cx, window, ctl("ow-files", "overview")), "left Space overview key missing");
 	assert!(shows(&mut cx, window, reg("ow-right:switcher")), "right mode switcher missing");
 	assert!(shows(&mut cx, window, reg("ow-right:plan")), "right Plan card missing");
 	assert!(shows(&mut cx, window, reg("ow-right:kept")), "right Kept card missing");
-	assert!(shows(&mut cx, window, reg("lesson:checkpoint")), "in-stream Checkpoint card missing");
-	assert!(has_ancestor(&mut cx, window, ctl("lesson", "next"), "reg:lesson:checkpoint"), "Continue should live on the in-stream checkpoint card, not inside the composer");
+	assert!(shows(&mut cx, window, reg("lesson:up-next-3")), "in-stream Up next card missing");
+	assert!(!shows(&mut cx, window, ctl("lesson", "next")), "a topic's end has no key to press");
 	assert!(!shows(&mut cx, window, ctl("head", "document")), "wide Space chat should omit top-bar Document word");
 	assert!(shows(&mut cx, window, ctl("lesson", "end-plan")), "End plan key missing");
 	assert!(shows(&mut cx, window, ctl("lesson", "send")), "foot Send key missing");
@@ -412,10 +410,10 @@ fn unsorted_chat_at(now: i64, width: f32) {
 		],
 		kept: Vec::new(),
 		pending: None,
-		stop: None,
+		at_end: false,
 		unstarted: false,
 		teacher_spoke: true,
-		posed_problem: false,
+		after_give_up: false,
 		open_problem: false,
 		sheet_labels: HashMap::new(),
 	};

@@ -354,7 +354,7 @@ mod tests {
 
 		let before = app.stores.chats.get_chat(&chat_id).unwrap();
 		assert!(plan_running_now(&before));
-		assert!(lesson_stop(before["messages"].items(), Some(&tree), None).is_some());
+		assert!(lesson_stop(before["messages"].items(), Some(&tree)).is_some());
 
 		let mut events = app.events.subscribe();
 		end_chat_plan(&app, &chat_id).unwrap();
@@ -363,7 +363,7 @@ mod tests {
 
 		let after = app.stores.chats.get_chat(&chat_id).unwrap();
 		assert!(!plan_running_now(&after));
-		assert_eq!(lesson_stop(after["messages"].items(), Some(&tree), None), None);
+		assert_eq!(lesson_stop(after["messages"].items(), Some(&tree)), None);
 		assert!(is_custom(after["messages"].items().last().unwrap(), &plan_ended));
 	}
 

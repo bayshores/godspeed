@@ -23,6 +23,7 @@ use gs_core::messages::role::Role;
 use gs_core::session::jobs::steer_delivered;
 use gs_core::session::prices::CallUsage;
 use gs_core::session::turn_cause::{TurnCause, learner_asks, turn_cause};
+use gs_core::study::topic_end::pass_stop;
 use gs_engine::turn::messages::{agent_model, agent_model_id};
 use gs_engine::turn::record::collect_tool_call_ids;
 use gs_engine::turn::events::AgentEvent;
@@ -191,7 +192,16 @@ struct Landed {
 /// turn (refusals, the deferred answer, a busy chat).
 fn write_ahead(app: &Arc<App>, chat_id: &str, input: &TurnInput, attachments: &[Json], from: Option<SentFrom>) -> Result<Landed, TurnStartOutcome> {
 	let _guard = app.locks.lock(LockKey::Chat(chat_id));
-	let Some(record) = app.stores.chats.get_chat(chat_id) else { return Err(TurnStartOutcome::Refused(UNKNOWN_CHAT.to_owned())) };
+	let Some(mut record) = app.stores.chats.get_chat(chat_id) else { return Err(TurnStartOutcome::Refused(UNKNOWN_CHAT.to_owned())) };
+	// His own input goes on from a stop that waits: Keep going is saved first, so the sitting and
+	// the [Resumed] line count from it. Try again is no input of his.
+	if let TurnInput::Chat(chat) = input
+		&& !matches!(chat, ChatInput::Continue)
+		&& let Some(kept) = pass_stop(record["messages"].items())
+		&& let Some(list) = record.get_mut("messages").and_then(Json::as_arr_mut)
+	{
+		list.push(kept);
+	}
 	let messages = record["messages"].as_arr().cloned().unwrap_or_default();
 
 	// Ask Teacher on a question from earlier: it must still be askable, and its note carries it whole.
@@ -687,7 +697,7 @@ mod tests {
 		let (day_ago, hour_ago) = (clock::now_ms() - 24 * 3_600_000, clock::now_ms() - 3_600_000);
 		let mut messages = vec![
 			json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "c1", "name": "conclude", "arguments": { "outcome": "solved" } }], "timestamp": day_ago }),
-			json!({ "role": "toolResult", "toolCallId": "c1", "toolName": "conclude", "details": { "stop": { "kind": "problem", "activeMinutes": 30, "at": time::iso(day_ago) } }, "isError": false, "timestamp": day_ago }),
+			json!({ "role": "toolResult", "toolCallId": "c1", "toolName": "conclude", "details": { "stop": { "kind": "topic", "nodeId": "reg", "activeMinutes": 30, "at": time::iso(day_ago) } }, "isError": false, "timestamp": day_ago }),
 			json!({ "role": "custom", "customType": "keep-going", "content": "", "details": { "stopOf": "c1", "at": time::iso(hour_ago) }, "timestamp": hour_ago }),
 		];
 		messages.extend(tail);
@@ -717,6 +727,28 @@ mod tests {
 		assert_eq!(types[types.len() - 2..], ["toolResult", "app-note"]);
 		let record = app.stores.chats.get_chat(&answered).unwrap();
 		assert_eq!(record["messages"].as_arr().unwrap().last().unwrap()["content"], json!("[Resumed] He came back to this session after a stop."));
+	}
+
+	#[test]
+	fn his_message_at_a_stop_saves_keep_going_first_and_try_again_does_not() {
+		let root = scratch_dir("chat-pass-stop");
+		let app = test_app(&root);
+		let day_ago = clock::now_ms() - 24 * 3_600_000;
+		let stopped = vec![
+			json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "c1", "name": "conclude", "arguments": { "outcome": "solved" } }], "timestamp": day_ago }),
+			json!({ "role": "toolResult", "toolCallId": "c1", "toolName": "conclude", "details": { "stop": { "kind": "topic", "nodeId": "reg", "activeMinutes": 30, "at": time::iso(day_ago) } }, "isError": false, "timestamp": day_ago }),
+		];
+		let chat_id = lesson(&app);
+		app.stores.chats.save_messages(&chat_id, &stopped).unwrap();
+		assert!(write_ahead(&app, &chat_id, &TurnInput::Chat(ChatInput::Continue), &[], None).is_ok());
+		assert!(!custom_types(&app, &chat_id).iter().any(|t| t == "keep-going"), "Try again is no input of his");
+		assert!(write_ahead(&app, &chat_id, &text("Where were we?"), &[], None).is_ok());
+		let types = custom_types(&app, &chat_id);
+		let kept = types.iter().position(|t| t == "keep-going").unwrap();
+		assert_eq!(types[kept..], ["keep-going", "today-context", "app-note", "user"]);
+		let record = app.stores.chats.get_chat(&chat_id).unwrap();
+		let note = record["messages"].items().iter().find(|m| m["customType"] == json!("app-note")).unwrap();
+		assert!(note["content"].str_or_empty().starts_with("[Resumed]"), "a later sitting: {note:?}");
 	}
 
 	#[test]

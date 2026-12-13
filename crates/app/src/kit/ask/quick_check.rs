@@ -5,7 +5,7 @@
 use gpui_kit::base::Selectable as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Toggled, div, px};
+use gpui_kit::{AnyElement, App, Div, SharedString, TestSupportExt as _, Toggled, Window, div, px};
 
 use super::PAGE;
 use crate::derive::lesson::{Verdict, letter};
@@ -13,29 +13,30 @@ use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::pixel;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::reg;
+use crate::kit::rise_in::rise_in;
 use crate::kit::sheet::inset;
 use crate::kit::words::{Role, Words, in_role};
 use crate::look::ActiveLook as _;
 use crate::pages::ask::{AskModel, AskPage};
+use crate::pages::ask_quick_check::{QuickAnswered, QuickCheckResult};
+use crate::records::lesson::PendingQuestion;
 use crate::reading::{has_math, math_line};
 
-/// Renders the inline Quick check card when open and at least one due question is available.
-pub(crate) fn quick_check_card(model: &AskModel, cx: &App) -> Option<AnyElement> {
+/// Renders the inline Quick check card when open and at least one due question is available. Each
+/// answered question stays in it with its verdict and explanation, and the next question shows
+/// right under them.
+pub(crate) fn quick_check_card(model: &AskModel, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let page = model.ask.read(cx);
 	let qc = &page.quick_check;
-	if !qc.open {
+	if !qc.shown() {
 		return None;
 	}
-	let question = qc.current()?;
 	let total = qc.items.len();
-	let pos = qc.index + 1;
-	let topic = question.review_topic().cloned().unwrap_or_else(|| SharedString::from("Quick check"));
-	let choices = question.choices();
-	let multi = question.is_multi();
-	let right = question.right_indices();
-	let graded = qc.result.is_some();
-	let picked = qc.picked.clone();
-	let busy = qc.busy;
+	let shown = qc.items.get(qc.index.min(total - 1))?;
+	let topic = shown.review_topic().cloned().unwrap_or_else(|| SharedString::from("Quick check"));
+	let pos = (qc.index + 1).min(total);
+	let (answered, current, picked, busy, error) = (qc.answered.clone(), qc.current().cloned(), qc.picked.clone(), qc.busy, qc.error.clone());
+	let index = qc.index;
 
 	let tokens = &cx.look().tokens;
 	let ask_close = model.ask.clone();
@@ -59,20 +60,12 @@ pub(crate) fn quick_check_card(model: &AskModel, cx: &App) -> Option<AnyElement>
 		)
 		.child(close);
 
-	let q_el: AnyElement = if has_math(&question.question) {
-		in_role(Role::Question, tokens.text.one, cx)
-			.w_full()
-			.child(math_line("study:quick-q", question.question.clone()))
-			.into_any_element()
-	} else {
-		Words::new(question.question.clone(), Role::Question, tokens.text.one)
-			.named(PAGE, "quick-q")
-			.wraps()
-			.into_any_element()
-	};
-
-	let rows = choice_rows(model, choices, &picked, right, graded, busy, cx);
-	let foot = quick_check_foot(model, pos, total, multi, cx);
+	let done: Vec<AnyElement> = answered.iter().enumerate().map(|(at, entry)| answered_block(model, entry, &format!("a{at}-"), cx)).collect();
+	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.error_ink()).named(PAGE, "quick-err").wraps());
+	let next = current.map(|question| {
+		let block = open_block(model, &question, &picked, busy, cx);
+		if index == 0 { block.into_any_element() } else { rise_in(block, &format!("quick-q:{index}"), window, cx).into_any_element() }
+	});
 
 	Some(
 		inset(cx)
@@ -81,22 +74,57 @@ pub(crate) fn quick_check_card(model: &AskModel, cx: &App) -> Option<AnyElement>
 			.flex()
 			.flex_col()
 			.p(px(14.))
-			.gap(px(10.))
+			.gap(px(14.))
 			.child(head)
-			.child(q_el)
-			.child(v_flex().w_full().gap(px(6.)).children(rows))
-			.child(foot)
+			.children(done)
+			.children(err_el)
+			.children(next)
 			.test_support()
 			.into_any_element(),
 	)
 }
 
+/// The words of `question`, as a line of math when it holds some. `scope` keeps the names of an
+/// answered question's parts apart from the open question's (`""`).
+fn question_words(question: &PendingQuestion, scope: &str, cx: &App) -> AnyElement {
+	let ink = cx.look().tokens.text.one;
+	if has_math(&question.question) {
+		in_role(Role::Question, ink, cx).w_full().child(math_line(SharedString::from(format!("study:quick-{scope}q")), question.question.clone())).into_any_element()
+	} else {
+		Words::new(question.question.clone(), Role::Question, ink).named(PAGE, &format!("quick-{scope}q")).wraps().into_any_element()
+	}
+}
+
+/// An answered question: its choices marked right and wrong, its verdict and its explanation.
+fn answered_block(model: &AskModel, entry: &QuickAnswered, scope: &str, cx: &App) -> AnyElement {
+	let question = &entry.question;
+	let rows = choice_rows(model, question.choices(), (&entry.picked, question.right_indices()), (scope, true), false, cx);
+	v_flex()
+		.w_full()
+		.gap(px(10.))
+		.child(question_words(question, scope, cx))
+		.child(v_flex().w_full().gap(px(6.)).children(rows))
+		.child(verdict_lines(&entry.result, scope, cx))
+		.into_any_element()
+}
+
+/// The open question: its choices to pick from, and Skip, I don't know and, for several right
+/// answers, Check.
+fn open_block(model: &AskModel, question: &PendingQuestion, picked: &[usize], busy: bool, cx: &App) -> Div {
+	let rows = choice_rows(model, question.choices(), (picked, question.right_indices()), ("", false), busy, cx);
+	v_flex()
+		.w_full()
+		.gap(px(10.))
+		.child(question_words(question, "", cx))
+		.child(v_flex().w_full().gap(px(6.)).children(rows))
+		.child(open_foot(model, picked, question.is_multi(), busy, cx))
+}
+
 fn choice_rows(
 	model: &AskModel,
 	choices: &[crate::records::lesson::ChoiceOption],
-	picked: &[usize],
-	right: &[usize],
-	graded: bool,
+	(picked, right): (&[usize], &[usize]),
+	(scope, graded): (&str, bool),
 	busy: bool,
 	cx: &App,
 ) -> Vec<AnyElement> {
@@ -117,18 +145,18 @@ fn choice_rows(
 				in_role(Role::Body, ink, cx)
 					.flex_1()
 					.min_w_0()
-					.child(math_line(SharedString::from(format!("study:quick-opt-{at}")), opt.label.clone()))
+					.child(math_line(SharedString::from(format!("study:quick-{scope}opt-{at}")), opt.label.clone()))
 					.into_any_element()
 			} else {
 				div()
 					.flex_1()
 					.min_w_0()
-					.child(Words::new(opt.label.clone(), Role::Body, ink).named(PAGE, &format!("quick-opt-{at}")).wraps())
+					.child(Words::new(opt.label.clone(), Role::Body, ink).named(PAGE, &format!("quick-{scope}opt-{at}")).wraps())
 					.into_any_element()
 			};
-			let id = crate::kit::ctl(PAGE, &format!("quick-choice-{at}"));
+			let id = crate::kit::ctl(PAGE, &format!("quick-{scope}choice-{at}"));
 			let letter_color = if !graded && is_picked { tokens.text.one } else { tokens.text.two };
-			let letter_el = Words::new(letter(at).to_string(), Role::Count, letter_color).named(PAGE, &format!("quick-letter-{at}"));
+			let letter_el = Words::new(letter(at).to_string(), Role::Count, letter_color).named(PAGE, &format!("quick-{scope}letter-{at}"));
 			if graded {
 				h_flex()
 					.id(id)
@@ -174,63 +202,37 @@ fn choice_rows(
 		.collect()
 }
 
-fn quick_check_foot(model: &AskModel, pos: usize, total: usize, multi: bool, cx: &App) -> AnyElement {
-	let (picked, result, busy, error) = {
-		let qc = &model.ask.read(cx).quick_check;
-		(qc.picked.clone(), qc.result.clone(), qc.busy, qc.error.clone())
-	};
+/// The verdict and, when the question has one, its explanation.
+fn verdict_lines(res: &QuickCheckResult, scope: &str, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	if let Some(res) = result.as_ref() {
-		let (tone, wash) = match res.verdict {
-			Verdict::Right => (tokens.status.right, tokens.status.right_wash),
-			Verdict::Partial => (tokens.status.soon, tokens.status.soon.opacity(0.16)),
-			Verdict::Wrong => (tokens.status.wrong, tokens.status.wrong_wash),
-			Verdict::DidntKnow | Verdict::Skipped => (tokens.text.two, tokens.surface.track),
-		};
-		let badge = div()
-			.h(tokens.size.chip)
-			.px(px(8.))
-			.rounded(tokens.radius.block)
-			.bg(wash)
-			.flex()
-			.items_center()
-			.child(Words::new(res.verdict.word(), Role::Small, tone).medium().named(PAGE, "quick-verdict"));
-		let explain = res.explanation.as_ref().map(|text| {
-			Words::new(text.clone(), Role::Body, tokens.text.two).named(PAGE, "quick-explain").wraps()
-		});
-		let ask_next = model.ask.clone();
-		let next_label = if pos < total { "Next question" } else { "Done" };
-		let next_btn = keys::main(PAGE, "quick-next", next_label, cx)
-			.disabled(busy)
-			.on_click(move |_, _, cx| ask_next.update(cx, AskPage::advance_quick_check));
-		let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.error_ink()).named(PAGE, "quick-err").wraps());
-		v_flex()
-			.w_full()
-			.gap(px(10.))
-			.child(h_flex().w_full().items_center().justify_between().gap(px(8.)).child(badge).child(next_btn))
-			.children(explain)
-			.children(err_el)
-			.into_any_element()
-	} else {
-		let ask_skip = model.ask.clone();
-		let ask_idk = model.ask.clone();
-		let skip = keys::quiet(PAGE, "quick-skip", "Skip", cx)
-			.on_click(move |_, _, cx| ask_skip.update(cx, AskPage::advance_quick_check));
-		let idk = keys::quiet(PAGE, "quick-idk", "I don't know", cx)
-			.on_click(move |_, _, cx| ask_idk.update(cx, |p, cx| p.submit_quick_answer(true, cx)));
-		let check = multi.then(|| {
-			let ask_sub = model.ask.clone();
-			keys::main(PAGE, "quick-submit", "Check", cx)
-				.disabled(picked.is_empty() || busy)
-				.on_click(move |_, _, cx| ask_sub.update(cx, |p, cx| p.submit_quick_answer(false, cx)))
-		});
-		h_flex()
-			.w_full()
-			.items_center()
-			.justify_between()
-			.gap(px(8.))
-			.child(h_flex().items_center().gap(px(6.)).child(idk).child(skip))
-			.children(check)
-			.into_any_element()
-	}
+	let (tone, wash) = match res.verdict {
+		Verdict::Right => (tokens.status.right, tokens.status.right_wash),
+		Verdict::Partial => (tokens.status.soon, tokens.status.soon.opacity(0.16)),
+		Verdict::Wrong => (tokens.status.wrong, tokens.status.wrong_wash),
+		Verdict::DidntKnow | Verdict::Skipped => (tokens.text.two, tokens.surface.track),
+	};
+	let badge = div()
+		.h(tokens.size.chip)
+		.px(px(8.))
+		.rounded(tokens.radius.block)
+		.bg(wash)
+		.flex()
+		.items_center()
+		.child(Words::new(res.verdict.word(), Role::Small, tone).medium().named(PAGE, &format!("quick-{scope}verdict")));
+	let explain = res.explanation.as_ref().map(|text| Words::new(text.clone(), Role::Body, tokens.text.two).named(PAGE, &format!("quick-{scope}explain")).wraps());
+	v_flex().w_full().gap(px(10.)).child(h_flex().w_full().items_center().child(badge)).children(explain).into_any_element()
+}
+
+fn open_foot(model: &AskModel, picked: &[usize], multi: bool, busy: bool, cx: &App) -> AnyElement {
+	let ask_skip = model.ask.clone();
+	let ask_idk = model.ask.clone();
+	let skip = keys::quiet(PAGE, "quick-skip", "Skip", cx).on_click(move |_, _, cx| ask_skip.update(cx, AskPage::advance_quick_check));
+	let idk = keys::quiet(PAGE, "quick-idk", "I don't know", cx).on_click(move |_, _, cx| ask_idk.update(cx, |p, cx| p.submit_quick_answer(true, cx)));
+	let check = multi.then(|| {
+		let ask_sub = model.ask.clone();
+		keys::main(PAGE, "quick-submit", "Check", cx)
+			.disabled(picked.is_empty() || busy)
+			.on_click(move |_, _, cx| ask_sub.update(cx, |p, cx| p.submit_quick_answer(false, cx)))
+	});
+	h_flex().w_full().items_center().justify_between().gap(px(8.)).child(h_flex().items_center().gap(px(6.)).child(idk).child(skip)).children(check).into_any_element()
 }

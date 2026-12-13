@@ -272,16 +272,16 @@ fn large_screen_name(large: &Large) -> &'static str {
 	}
 }
 
-fn lesson_state_screen(waits: &Waits) -> &'static str {
+fn lesson_state_screen(waits: &Waits, at_end: bool) -> &'static str {
 	match waits {
 		Waits::Asking(asking) => match asking.question.kind {
 			QuestionKind::MultiChoice(_) | QuestionKind::Code(_) => "c-lesson-arrival",
 			QuestionKind::Written(_) => "c-lesson-typed-band",
 		},
 		Waits::Nothing(next) => match next {
-			Some(NextKey::Continue { .. }) => "c-lesson-continue",
-			Some(NextKey::DoneForToday) => "c-lesson-end",
+			Some(NextKey::Go(_)) => "c-lesson-continue",
 			Some(NextKey::StartAgain) => "c-lesson-start-again",
+			None if at_end => "c-lesson-end",
 			None => "c-lesson-first",
 		},
 	}
@@ -362,7 +362,10 @@ fn every_screen_in_the_list_is_named_once_and_covers_its_states() {
 	for (state, wanted) in lesson_cases {
 		let (_, screen) = lesson_screen(state);
 		let (mut cx, window, frame) = open_screen(&screen, 1500., HEIGHT);
-		let mapped = cx.update(|cx| lesson_state_screen(&frame.read(cx).lesson().read(cx).waits));
+		let mapped = cx.update(|cx| {
+			let page = frame.read(cx).lesson().read(cx);
+			lesson_state_screen(&page.waits, page.at_end)
+		});
 		assert_eq!(mapped, wanted, "lesson screen {wanted} mapped to {mapped}");
 		drop((cx, window, frame));
 	}

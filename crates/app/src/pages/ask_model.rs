@@ -99,7 +99,7 @@ impl AskModel {
 			models: agent_models.models.clone(),
 			current_model_id,
 			current_effort,
-			quick_check_open: page.quick_check.open && page.quick_check.current().is_some(),
+			quick_check_open: page.quick_check.shown(),
 			ideas,
 			ideas_off: page.sending || lesson_busy,
 			space,

@@ -95,4 +95,4 @@ From the written check field, Tab moves on as usual to Stuck?, Skip, and Answer.
 
 ## The writing row and next keys
 
-With no question or problem open, Enter away from a text field presses the next key ("Continue" on a checkpoint card or in the foot row, "Next problem", "Start problem N", "Done for today", or "Start again"), except in a read-only chat. Enter in the foot "Ask anything" box always sends a chat message (or steers a running reply) via `Send` (`crates/app/src/kit/lesson/foot.rs`) and never grades an open check card; Shift+Enter makes a new line.
+With no question or problem open, Enter away from a text field presses the next key, when one shows: "Continue" or "Next problem" after a problem given up, once its solution is read, or "Start again", except in a read-only chat. Enter in the foot "Ask anything" box always sends a chat message (or steers a running reply) via `Send` (`crates/app/src/kit/lesson/foot.rs`) and never grades an open check card; Shift+Enter makes a new line.

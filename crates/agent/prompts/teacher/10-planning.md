@@ -41,4 +41,4 @@ Two parts:
 
 **Stress-test roots before presenting.** Each node treated as foundational: genuinely unconditional truth *for them*, or disguised theorem deriving from something simpler they'd accept at face value? Derives → push down, extend map. Never found lesson on a mid-level fact. Wrong root corrupts everything hung off it; roots far easier to audit in a drawn map than mid-flow.
 
-**Presenting ends your turn.** Ask them to confirm plan before teaching. They want changes → revise map (`plan_init` again), present again. They're on board → begin first node. Never teach in presenting turn. Mid-lesson rewrites (`plan_init` again) carry on without re-presenting.
+**Present, then teach.** No confirmation: after presenting, begin first node in same reply. They want changes → revise map (`plan_init` again) and carry on. Mid-lesson rewrites (`plan_init` again) carry on without re-presenting.

@@ -1,6 +1,7 @@
 //! topic_done, Study's call after a finished topic: it stores the topic's review question and the
-//! next topic's opener (its lead and first prediction), shown when the learner goes on, and ends
-//! the turn. Every field is checked before validation, so a refused call lists all its problems at
+//! next topic's opener (its lead and first prediction), shown at once, and ends the turn. The
+//! opener is required while a topic of the plan is still open, so the lesson never waits on a
+//! press between topics. Every field is checked before validation, so a refused call lists all its problems at
 //! once and never gets its arguments echoed back.
 
 use std::sync::Arc;
@@ -13,7 +14,7 @@ use gs_core::messages::quote_find::QuoteMiss;
 use gs_core::session::argument_heal::heal_encoded_arguments;
 use gs_core::session::question_core::{quiz_input_object, quiz_input_problems};
 use gs_core::session::schema::{described, object, string};
-use gs_core::study::topic_end::{finished_topics, topic_done_stored, topic_stop};
+use gs_core::study::topic_end::{finished_topics, topic_done_stored, topic_left_after, topic_stop};
 use gs_engine::turn::messages::text_block;
 use gs_engine::turn::tool::{ExecutionMode, Tool, ToolContext};
 use gs_engine::turn::tool_execute::invalid_input_result;
@@ -23,7 +24,7 @@ use gs_json::{Json, Obj, json, stringify};
 use super::fn_tool::FnTool;
 use super::plan::{PlanContext, plan_is_running};
 use super::questions::node_id_problem;
-use super::practice::{PlanNodes, TurnGate, record_messages};
+use super::practice::{PlanNodes, TurnGate};
 
 /// Checks the source marks in a text: the text with its marks in stored form, each mark that
 /// points at no passage (taken out of the text) and each quote that does not hold.
@@ -33,6 +34,9 @@ const LEAD_MAX: usize = 700;
 
 /// The refusal when no topic awaits its topic_done.
 const NOTHING_FINISHED: &str = "No topic is finished since the last topic_done: `conclude` on a problem, a right `quiz`, or a `grade_answer` with outcome `right` tagged with its node ends one. Don't pose a question only to close it: go on with the plan.";
+
+/// The refusal of a topic_done with no opener while a topic is still open.
+const OPENER_NEEDED: &str = "opener: required while a topic of the plan is still open. Give the next topic's lead and its first prediction; it shows at once.";
 
 const DESCRIPTION_START: &str = "Call after a conclude, right quiz, or right grade_answer that finishes a topic.";
 
@@ -95,7 +99,7 @@ fn parameters(checked: bool) -> Json {
 		vec![
 			("nodeId", string("the topic just finished (concluded, or ended by a right quiz or grade_answer)")),
 			("review", quiz("One standalone check on this topic, stored and asked weeks later, never shown now.")),
-			("opener", described(opener, "The next topic's start, shown when they go on, before you reply.")),
+			("opener", described(opener, "The next topic's start, shown at once, before you reply. Required unless this was the plan's last open topic.")),
 		],
 	)
 }
@@ -177,11 +181,12 @@ impl TopicDone {
 		if !plan_is_running(&self.record) {
 			return Ok(invalid_input_result(TOPIC_DONE_TOOL, &["No plan is running in this chat. Start a plan with plan_init before calling topic_done.".to_owned()]));
 		}
-		let messages = record_messages(&self.record.chat_store, &self.record.chat_id);
+		let record = self.record.chat_store.get_chat(&self.record.chat_id).unwrap_or(Json::Null);
+		let messages = record["messages"].items();
 		let node_id = args["nodeId"].str_or_empty();
 		// Every finished topic whose topic_done is not stored, the newest last: the record's, then
 		// the one this turn's conclude finished (the record holds this turn only once it ends).
-		let mut waiting: Vec<(String, bool)> = finished_topics(&messages).into_iter().filter(|(done, _)| !topic_done_stored(&messages, done)).collect();
+		let mut waiting: Vec<(String, bool)> = finished_topics(messages).into_iter().filter(|(done, _)| !topic_done_stored(messages, done)).collect();
 		if let Some(turn) = self.gate.topic_ended() {
 			waiting.retain(|(done, _)| *done != turn.node_id);
 			if !turn.stored {
@@ -194,6 +199,9 @@ impl TopicDone {
 			None => problems.push(NOTHING_FINISHED.to_owned()),
 			Some((done, _)) if finished.is_none() => problems.push(format!("nodeId: \"{node_id}\" is not the topic you just finished (\"{done}\").")),
 			Some(_) => {}
+		}
+		if args["opener"].as_obj().is_none() && record.get("tree").is_some_and(|tree| topic_left_after(messages, tree, node_id)) {
+			problems.push(OPENER_NEEDED.to_owned());
 		}
 		let lead = args["opener"]["lead"].as_str().map(|lead| {
 			let checked = (self.check_marks)(lead);
@@ -215,7 +223,7 @@ impl TopicDone {
 		// A topic a conclude finished has its stop on that conclude; a quiz or grade_answer needs
 		// its stop written here.
 		if needs_stop {
-			details.insert("stop", topic_stop(&messages, &done, clock::now_ms()));
+			details.insert("stop", topic_stop(messages, &done, clock::now_ms()));
 		}
 		let text = if args["opener"].as_obj().is_some() { TOPIC_DONE_STORED_TEXT } else { TOPIC_DONE_NO_OPENER_TEXT };
 		Ok(json!({ "content": [text_block(text)], "details": Json::Obj(details), "terminate": true }))
@@ -465,11 +473,17 @@ mod tests {
 	}
 
 	#[tokio::test]
-	async fn with_no_opener_the_result_names_none() {
-		let (tool, gate) = tool_on(Vec::new());
-		concluded_now(&gate);
+	async fn the_opener_is_required_until_the_plans_last_open_topic() {
 		let last = json!({ "nodeId": "n3", "review": quiz("check", "n3") });
-		assert_eq!(call(&tool, last).await.unwrap()["content"], json!([{ "type": "text", "text": TOPIC_DONE_NO_OPENER_TEXT }]));
+		let titled = json!({ "nodes": [{ "id": "n3", "title": "Fit" }, { "id": "n4", "title": "Split" }, { "id": "n5", "title": "Pick" }], "edges": [] });
+		let gate = TurnGate::new(false);
+		let tool = topic_done_tool(planned_record(titled, Vec::new()), &gate, check_marks(), plan_nodes());
+		concluded_now(&gate);
+		assert_eq!(call(&tool, last.clone()).await, Err(OPENER_NEEDED.to_owned()), "n4 and n5 are still open");
+		let gate = TurnGate::new(false);
+		let only = topic_done_tool(planned_record(json!({ "nodes": [{ "id": "n3" }], "edges": [] }), Vec::new()), &gate, check_marks(), plan_nodes());
+		concluded_now(&gate);
+		assert_eq!(call(&only, last).await.unwrap()["content"], json!([{ "type": "text", "text": TOPIC_DONE_NO_OPENER_TEXT }]));
 	}
 
 	#[test]

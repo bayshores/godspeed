@@ -82,7 +82,7 @@ fn answers_match() {
 		same(&with_answer(&case["mock"], case["id"].as_str().unwrap(), &case["answer"]), &case["output"], &stringify(&case["answer"]));
 	}
 	for case in golden("answers refused").items() {
-		same(&with_answer(&case["mock"], "q1", &json!({ "text": "a", "seconds": 1, "submitted": true })), &case["output"], "refused");
+		same(&with_answer(&case["mock"], "q1", &json!({ "text": "a", "seconds": 1 })), &case["output"], "refused");
 	}
 }
 

@@ -294,15 +294,15 @@ mod tests {
 		let answer = json!({ "kind": "quiz", "dontKnow": false, "answers": [{ "index": 1, "label": "A lot" }], "correct": true, "thinking": "small folds" });
 		let answered = custom("opener-answer", "[Opener] Cross-validation: he picked A, A lot.", json!({ "topicDoneCallId": "t1", "answer": answer }));
 		let note = custom("app-note", "[Resumed] He came back to this session after a stop.", json!({}));
-		let text = session_markdown(&[opener_stored(), vec![kept.clone(), note, answered.clone()]].concat(), None);
+		let text = session_markdown(&[opener_stored(), vec![kept.clone(), note, answered]].concat(), None);
 		assert!(
 			text.ends_with("### Tool\n\n*topic_done result delivered*\n\n### Teacher\n\nNow split the data.\n\n### Quiz\n\n**Q:** How much can the score move?\n\n### Learner\n\nThe learner answered correctly.\n\n*(his thinking: small folds)*"),
 			"{text}"
 		);
 		let skipped = custom("opener-answer", "[Opener] Cross-validation: he skipped it.", json!({ "topicDoneCallId": "t1", "answer": null }));
 		assert!(session_markdown(&[opener_stored(), vec![kept, skipped]].concat(), None).ends_with("### Quiz\n\n**Q:** How much can the score move?\n\n### Learner\n\nThe learner skipped this check."));
-		let not_shown = session_markdown(&[opener_stored(), vec![answered]].concat(), None);
-		assert!(not_shown.ends_with("### Tool\n\n*topic_done result delivered*"), "no Keep going, no opener: {not_shown}");
+		let waiting = session_markdown(&opener_stored(), None);
+		assert!(waiting.ends_with("### Teacher\n\nNow split the data.\n\n### Quiz\n\n**Q:** How much can the score move?"), "the opener shows as soon as it is stored: {waiting}");
 	}
 
 	#[test]

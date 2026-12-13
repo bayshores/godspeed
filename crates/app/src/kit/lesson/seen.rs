@@ -31,8 +31,8 @@ pub(crate) struct LessonSeen {
 	pub(crate) plan_done: usize,
 	pub(crate) plan_current: Option<usize>,
 	pub(crate) plan_lit: Option<(usize, Moment)>,
-	/// Whether an in-stream `Block::Checkpoint` card currently holds the `Continue` action.
-	pub(crate) has_checkpoint: bool,
+	/// The lesson rests at its last topic's stop.
+	pub(crate) at_end: bool,
 	/// The problem list, when the lesson works through one.
 	pub(crate) problem_list: Option<Vec<ProblemListItem>>,
 	pub(crate) failure: Option<SharedString>,
@@ -69,7 +69,6 @@ pub(crate) struct LessonSeen {
 impl LessonSeen {
 	pub(crate) fn of(model: &LessonModel, cx: &App) -> Self {
 		let page = model.page.read(cx);
-		let has_checkpoint = page.blocks.iter().any(|block| matches!(block, Block::Checkpoint { .. }));
 		let chat = page.chat_fact();
 		Self {
 			blocks: Rc::clone(&page.blocks),
@@ -83,7 +82,7 @@ impl LessonSeen {
 			plan_done: page.done,
 			plan_current: page.current,
 			plan_lit: page.lit,
-			has_checkpoint,
+			at_end: page.at_end,
 			problem_list: page.has_problem_list().then(|| page.homework.problem_list.clone()),
 			failure: page.failure.as_ref().map(|failed| failed.line.clone()),
 			printed: page.printed,
@@ -92,7 +91,7 @@ impl LessonSeen {
 			problem_picked: page.homework.problem_picked.clone(),
 			problem_walked: page.homework.problem_walked,
 			problem_scroll: page.homework.problem_scroll.clone(),
-			end_notes: page.homework.visible_end_notes(&page.waits).cloned(),
+			end_notes: page.homework.visible_end_notes(page.at_end).cloned(),
 			end_notes_arrived: page.homework.notes_arrived,
 			in_turn_id: page.in_turn_id().cloned(),
 			filed_moments: page.homework.filed_moments.clone(),
@@ -143,7 +142,7 @@ impl LessonSeen {
 			space_color,
 			view: self.view.clone(),
 			writing: &self.writing,
-			has_checkpoint: self.has_checkpoint,
+			at_end: self.at_end,
 			changed,
 			width,
 			models: &self.models,

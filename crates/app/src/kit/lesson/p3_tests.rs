@@ -115,10 +115,10 @@ fn sample_record_with_choice() -> LessonRecord {
 		kept: Vec::new(),
 		sheet_labels: std::collections::HashMap::from([(0, SharedString::from("1"))]),
 		pending: Some(sample_question()),
-		stop: None,
+		at_end: false,
 		unstarted: false,
 		teacher_spoke: true,
-		posed_problem: true,
+		after_give_up: false,
 		open_problem: false,
 	}
 }

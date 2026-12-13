@@ -286,7 +286,7 @@ fn inline_quick_check_keeps_a_single_bright_key_on_a_space_page() {
 	settle(&mut cx, window);
 	assert!(has_ancestor(&mut cx, window, ctl("study", "ask"), "plate"), "composer Send must stay quiet while Quick check is open");
 
-	// 2. Graded Quick check: the lesson tile + Send must BOTH quiet while it shows Next/Done.
+	// 2. A space's page: the lesson tile + Send must BOTH quiet while a graded Quick check is open.
 	let (mut cx2, window2, frame2) = open_in(
 		size(px(1440.), px(900.)),
 		|_| one_window_snapshot(now, 4, false, false),
@@ -297,7 +297,7 @@ fn inline_quick_check_keeps_a_single_bright_key_on_a_space_page() {
 	cx2.update(|cx| ask2.update(cx, |p, cx| p.set_quick_check_fixture(vec![quick_check_question(false)], true, cx)));
 	settle(&mut cx2, window2);
 	click_and_settle(&mut cx2, window2, ctl("study", "quick-choice-0"));
-	assert!(shows(&mut cx2, window2, ctl("study", "quick-next")), "graded Quick check should show Next/Done key");
+	assert!(shows(&mut cx2, window2, "txt:study:quick-a0-verdict".into()), "graded Quick check should keep its verdict in the card");
 	let space_quiet = tile_lift(&mut cx2, window2, "space-lesson-quiet");
 	assert!(space_quiet + 6 < rest, "the space's lesson tile must quiet while Quick check is open (at rest {rest}, now {space_quiet})");
 	cx2.update_window(window2, |_, window, cx| {

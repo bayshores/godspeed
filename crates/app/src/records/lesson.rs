@@ -13,6 +13,7 @@ use gs_core::messages::pending::is_open_graded_tool;
 use gs_core::messages::role::{Role, is_custom, is_ok_tool_result};
 use gs_core::session::plan::LessonPlanState;
 use gs_core::session::plan_tree::ordered_plan_ids;
+use gs_core::session::practice_outcomes::waits_after_give_up;
 use gs_core::session::turn_cause::TurnCause;
 use gs_core::study::kept::kept_sentences;
 use gs_json::{Json, Obj};
@@ -82,23 +83,6 @@ pub(crate) struct PendingQuestion {
 	pub(crate) kind: QuestionKind,
 }
 
-/// The kind of stop the lesson reached.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum StopKind {
-	Topic,
-	Problem,
-	End,
-}
-
-/// A stop the lesson is resting at.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct LessonStop {
-	pub(crate) kind: StopKind,
-	pub(crate) stop_of: SharedString,
-	pub(crate) next_title: Option<SharedString>,
-	pub(crate) kept_going: bool,
-}
-
 /// One kept takeaway sentence earned from a right Study quiz answer in this lesson.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct KeptItem {
@@ -125,13 +109,15 @@ pub(crate) struct LessonRecord {
 	pub(crate) items: Vec<RecordItem>,
 	pub(crate) kept: Vec<KeptItem>,
 	pub(crate) pending: Option<PendingQuestion>,
-	pub(crate) stop: Option<LessonStop>,
+	/// The lesson rests at its last topic's stop: nothing is planned after it.
+	pub(crate) at_end: bool,
 	/// True when no user or assistant message has landed yet (only hidden context markers, if any).
 	pub(crate) unstarted: bool,
 	/// The teacher wrote to the learner, or has a problem open for them.
 	pub(crate) teacher_spoke: bool,
-	/// The teacher has posed a problem in this lesson.
-	pub(crate) posed_problem: bool,
+	/// The newest problem was given up or discarded: the lesson waits for the go-ahead while the
+	/// learner reads its solution.
+	pub(crate) after_give_up: bool,
 	pub(crate) open_problem: bool,
 	/// Hanging step or problem labels keyed by teacher-passage index (empty when <=1 sheet).
 	pub(crate) sheet_labels: HashMap<usize, SharedString>,
@@ -269,11 +255,11 @@ pub(crate) fn project_chat(raw: &Json) -> LessonRecord {
 	let messages = raw["messages"].items();
 	let tree = raw.get("tree").filter(|t| !t.is_null());
 	let plan = project_plan(tree, messages, &plan_state);
-	let stop = plan_state.stop.as_ref().and_then(parse_stop);
+	let at_end = plan_state.stop.as_ref().is_some_and(|stop| stop["kind"].as_str() == Some("end") && !stop["keptGoing"].truthy());
 	let failed = failed_output_call_ids(messages);
 	// A lesson a key opened on a pick has started as surely as one opened on words.
 	let unstarted = !messages.iter().any(|m| Role::User.is(m) || Role::Assistant.is(m) || is_learner_pick(m));
-	let (items, wrote) = project_items(messages, &failed, &plan_state.shown_openers);
+	let (items, wrote) = project_items(messages, &failed, (&plan_state.shown_openers, &plan.steps));
 	let kept = kept_sentences(&id, messages)
 		.into_iter()
 		.map(|entry| KeptItem {
@@ -288,7 +274,7 @@ pub(crate) fn project_chat(raw: &Json) -> LessonRecord {
 	let open_problem = active_problem_of(messages).is_some();
 	// A turn that only poses a problem has spoken: the problem is on the page.
 	let teacher_spoke = wrote || open_problem;
-	let posed_problem = messages.iter().filter(|m| Role::Assistant.is(m)).any(|m| m["content"].items().iter().any(|b| b["type"].as_str() == Some("toolCall") && b["name"].as_str() == Some("problem")));
+	let after_give_up = waits_after_give_up(messages);
 	let sheet_labels = derive_sheet_labels(messages, &plan, &failed);
 	LessonRecord {
 		id,
@@ -302,10 +288,10 @@ pub(crate) fn project_chat(raw: &Json) -> LessonRecord {
 		items,
 		kept,
 		pending,
-		stop,
+		at_end,
 		unstarted,
 		teacher_spoke,
-		posed_problem,
+		after_give_up,
 		open_problem,
 		sheet_labels,
 	}
@@ -332,19 +318,6 @@ fn project_plan(tree: Option<&Json>, messages: &[Json], plan_state: &LessonPlanS
 	let place = |id: Option<&str>| steps.iter().position(|step| Some(step.id.as_ref()) == id);
 	let links = tree["edges"].items().iter().filter_map(|e| Some((place(e["from"].as_str())?, place(e["to"].as_str())?))).collect();
 	LessonPlan { steps, done, current, links }
-}
-
-fn parse_stop(stop: &Json) -> Option<LessonStop> {
-	let kind = match stop["kind"].as_str()? {
-		"topic" => StopKind::Topic,
-		"problem" => StopKind::Problem,
-		"end" => StopKind::End,
-		_ => return None,
-	};
-	let stop_of = stop["stopOf"].shared();
-	let next_title = stop["next"].opt_shared();
-	let kept_going = stop["keptGoing"].truthy();
-	Some(LessonStop { kind, stop_of, next_title, kept_going })
 }
 
 /// Each plan step's answered questions in order:

@@ -427,7 +427,7 @@ mod tests {
 		assert!(asked_brings_it_back(&typed).await, "a typed line");
 		let note_this = TurnInput::Chat(ChatInput::Idea { pick: IdeaPick::NoteThis, on: IdeaOn::Chat("Sets".to_owned()) });
 		assert!(asked_brings_it_back(&note_this).await, "Note this");
-		assert!(!asked_brings_it_back(&TurnInput::Chat(ChatInput::Next)).await, "Keep going");
+		assert!(!asked_brings_it_back(&TurnInput::Chat(ChatInput::Next)).await, "the go-ahead");
 		let job = TurnInput::Steers(vec![json!({ "id": "steer_job_1", "role": "custom", "customType": "subagent-steer" })]);
 		assert!(!asked_brings_it_back(&job).await, "a job's result");
 	}

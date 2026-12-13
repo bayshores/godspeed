@@ -8,8 +8,8 @@ use gs_base::time;
 use gs_json::{Json, Obj};
 
 use gs_json::js_text::js_string;
-use crate::messages::native_messages::problem_input_for_conclude;
-use crate::messages::role::{Role, is_ok_tool_result};
+use crate::messages::native_messages::{PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL, problem_input_for_conclude};
+use crate::messages::role::{Role, is_custom, is_ok_tool_result};
 use crate::messages::tool_calls;
 use super::question_core::posed_statement;
 
@@ -62,6 +62,12 @@ impl Outcome {
 		}
 	}
 
+	/// Whether the learner gave it up (surrendered, or discarded it): the lesson then waits while
+	/// they read its solution.
+	pub fn gave_up(self) -> bool {
+		matches!(self, Outcome::Surrendered | Outcome::Dismissed)
+	}
+
 	/// Whether this outcome records a missed attempt (moved on or gave up).
 	pub(crate) fn counts_as_struggle(self) -> bool {
 		matches!(self, Outcome::MovedOn | Outcome::Surrendered)
@@ -77,6 +83,34 @@ impl Outcome {
 			Outcome::Dismissed => None,
 		}
 	}
+}
+
+/// Whether the lesson waits for the learner's go-ahead: the newest problem was given up or
+/// discarded, so its solution is read first, and none was posed since.
+pub fn waits_after_give_up(messages: &[Json]) -> bool {
+	let mut args: HashMap<&str, &Json> = HashMap::new();
+	for m in messages.iter().filter(|m| Role::Assistant.is(m)) {
+		for call in tool_calls(m) {
+			args.insert(call["id"].str_or_empty(), &call["arguments"]);
+		}
+	}
+	for m in messages.iter().rev() {
+		if is_custom(m, "problem-dismissed") {
+			return true;
+		}
+		if !is_ok_tool_result(m) {
+			continue;
+		}
+		match m["toolName"].as_str() {
+			Some(PRACTICE_PROBLEM_TOOL) => return false,
+			Some(PRACTICE_CONCLUDE_TOOL) => {
+				let outcome = args.get(m["toolCallId"].str_or_empty()).map_or(&m["details"]["outcome"], |a| &a["outcome"]);
+				return outcome.as_str().and_then(Outcome::parse).is_some_and(Outcome::gave_up);
+			}
+			_ => {}
+		}
+	}
+	false
 }
 
 /// What one `conclude` call says: its outcome, the teacher's verdict, and the model solution
@@ -223,6 +257,27 @@ mod tests {
 		];
 		let ended = conclusion_of(&messages, "c1", &messages[2]["content"][0]["arguments"]);
 		assert_eq!((ended.outcome, ended.verdict, ended.solution.as_deref()), (Some(Outcome::MovedOn), None, Some("x = 2")));
+	}
+
+	#[test]
+	fn the_lesson_waits_only_after_a_problem_given_up_or_discarded() {
+		let named = |call: &str, name: &str| json!({ "role": "toolResult", "toolCallId": call, "toolName": name, "isError": false });
+		let ended = |outcome: &str| {
+			vec![
+				assistant("m1", json!([{ "type": "toolCall", "id": "p1", "name": "problem", "arguments": { "statement": "S" } }])),
+				named("p1", "problem"),
+				assistant("m2", json!([{ "type": "toolCall", "id": "c1", "name": "conclude", "arguments": { "outcome": outcome } }])),
+				named("c1", "conclude"),
+			]
+		};
+		for (outcome, waits) in [("surrendered", true), ("dismissed", true), ("solved", false), ("solvedWithHints", false), ("movedOn", false)] {
+			assert_eq!(waits_after_give_up(&ended(outcome)), waits, "{outcome}");
+		}
+		let discarded = [ended("solved")[..2].to_vec(), vec![json!({ "role": "custom", "customType": "problem-dismissed", "details": { "problemCallId": "p1" } })]].concat();
+		assert!(waits_after_give_up(&discarded), "a discard waits before its conclude arrives");
+		let posed_again = [ended("surrendered"), vec![assistant("m3", json!([{ "type": "toolCall", "id": "p2", "name": "problem", "arguments": {} }])), named("p2", "problem")]].concat();
+		assert!(!waits_after_give_up(&posed_again), "the next problem was posed");
+		assert!(!waits_after_give_up(&[]));
 	}
 
 	#[test]

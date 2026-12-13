@@ -9,7 +9,7 @@
 //! to }], endedAt?, grades? }`: `n` counts per deadline, `minutes` absent is no time limit,
 //! `endsAt` is set while a timed one runs and `paused.left` (seconds) while it is paused. A
 //! question is `{ id, factIds?, title, statement, kind, fn?, examples? }`; an answer `{ text,
-//! language?, code?, seconds, submitted }`; a grade `{ verdict, feedback }`. Format 1 (a prep's
+//! language?, code?, seconds }`; a grade `{ verdict, feedback }`. Format 1 (a prep's
 //! mock, always timed, with `topicId`s) reads as format 2.
 
 use std::collections::HashSet;
@@ -387,7 +387,6 @@ pub fn with_answer(mock: &Json, question_id: &str, answer: &Json) -> Json {
 	let question = mock["questions"].items().iter().find(|q| q["id"].as_str() == Some(question_id));
 	let Some(question) = question.filter(|_| mock_state(mock) == MockState::Running) else { return mock.clone() };
 	let seconds = at_least(0.0, num::math_round(answer["seconds"].as_f64().unwrap_or(f64::NAN)));
-	let submitted = answer["submitted"].clone();
 	let kept = if question["kind"].as_str() == Some("code") {
 		let code = parse_mock_code(&answer["code"]);
 		let written = |l: Option<MockLanguage>| l.is_some_and(|l| !text::trim(code[l.as_str()].str_or_empty()).is_empty());
@@ -400,10 +399,9 @@ pub fn with_answer(mock: &Json, question_id: &str, answer: &Json) -> Json {
 		}
 		kept.insert("code", code);
 		kept.insert("seconds", seconds);
-		kept.insert("submitted", submitted);
 		Json::Obj(kept)
 	} else {
-		json!({ "text": text::slice16(answer["text"].str_or_empty(), 0, Some(ANSWER_MAX as i64)), "seconds": seconds, "submitted": submitted })
+		json!({ "text": text::slice16(answer["text"].str_or_empty(), 0, Some(ANSWER_MAX as i64)), "seconds": seconds })
 	};
 	let mut answers = mock["answers"].as_obj().cloned().unwrap_or_default();
 	answers.insert(question_id, kept);

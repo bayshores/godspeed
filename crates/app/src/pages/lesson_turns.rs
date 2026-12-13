@@ -9,7 +9,6 @@ use gs_core::contracts::ideas::{IdeaOn, IdeaPick};
 use gs_core::messages::input_events::ChatInput;
 use gs_core::session::question_core::question_answer_input;
 use gs_core::session::turn_cause::TurnCause;
-use gs_services::turns::lesson_events::{KeepGoing, keep_going};
 use gs_services::turns::clear_turn_failure;
 use gs_services::turns::learner_sent::SentFrom;
 
@@ -23,7 +22,6 @@ use crate::derive::learner_files::draft_files;
 use crate::derive::lesson::Verdict;
 use crate::motion::moment::Moment;
 use crate::records::lesson_questions::{build_choice_answer, build_code_answer, build_dont_know_answer, build_written_answer};
-use crate::records::lesson_sheets::next_problem;
 use crate::records::lesson_start::FirstLine;
 use crate::records::send::{NOT_SENT, send_input, steer};
 use crate::sound::Sound;
@@ -355,62 +353,16 @@ impl LessonPage {
 		cx.notify();
 	}
 
-	pub(crate) fn send_continue(&mut self, stop_of: Option<SharedString>, cx: &mut Context<Self>) {
+	/// The go-ahead after a problem given up asks for the next step.
+	pub(crate) fn send_go_ahead(&mut self, cx: &mut Context<Self>) {
 		// Going on drops what failed, and a pick kept for Try again with it.
 		self.failure = None;
 		self.homework.dismiss_notes_on_send();
-		let Some(app) = self.app.clone() else {
+		if self.app.is_none() {
 			self.begin_local_work(TurnCause::Next, cx);
 			return;
-		};
-		let Some(chat_id) = self.chat_id.clone() else { return };
-		if let Some(stop_id) = stop_of {
-			self.sending = true;
-			let (chat, stop) = (chat_id.to_string(), stop_id.to_string());
-			let app_next = app.clone();
-			self._send = bridge::read(
-				cx,
-				"lesson-keep-going",
-				move || keep_going(&app_next, &chat, &stop),
-				move |page, result, cx| {
-					page.sending = false;
-					match result {
-						Ok(Ok(KeepGoing::Kept { opener: true, .. })) | Ok(Ok(KeepGoing::Kept { running: true, .. })) => {
-							page.reload_chat(chat_id, cx);
-						}
-						Ok(Ok(KeepGoing::Kept { opener: false, running: false })) => page.send_go_ahead(cx),
-						Ok(Ok(KeepGoing::UnknownLesson)) => {
-							page.failure = Some(Failed::line("Couldn't find this lesson."));
-							cx.notify();
-						}
-						Ok(Ok(KeepGoing::NoStop)) => {
-							page.failure = Some(Failed::line("Nothing is waiting to continue."));
-							page.reload_chat(chat_id, cx);
-							cx.notify();
-						}
-						Ok(Ok(KeepGoing::InNoSpace(why))) => {
-							page.failure = Some(Failed::line(why));
-							cx.notify();
-						}
-						Ok(Err(why)) | Err(why) => {
-							page.failure = Some(Failed::line(why));
-							cx.notify();
-						}
-					}
-				},
-			);
-			return;
 		}
-		self.send_go_ahead(cx);
-	}
-
-	/// The go-ahead does what its key says: in a lesson with a problem list it opens the next
-	/// problem ("Start problem 3"), never a warm-up in its place; otherwise it asks for the next step.
-	fn send_go_ahead(&mut self, cx: &mut Context<Self>) {
-		match next_problem(&self.homework.problem_list).map(|problem| problem.number.to_string()) {
-			Some(number) => self.dispatch_turn_input(ChatInput::Open { number }, TurnRollback::default(), TurnCause::OpenProblem, cx),
-			None => self.dispatch_turn_input(ChatInput::Next, TurnRollback::default(), TurnCause::Next, cx),
-		}
+		self.dispatch_turn_input(ChatInput::Next, TurnRollback::default(), TurnCause::Next, cx);
 	}
 
 	/// Sends the opening prompt (and any draft attachments added on a space page) owed by a newly

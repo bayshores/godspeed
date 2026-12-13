@@ -297,7 +297,7 @@ fn stuck_menu_key(page: &Entity<LessonPage>, locked: bool, window: &mut Window, 
 	)
 }
 
-/// Primary card action key (`Answer` on check cards, `Continue` on checkpoint cards) that smoothly
+/// The check card's `Answer` key, which smoothly
 /// cross-fades in `110 ms` between bright `KeyKind::Tile` and quiet `KeyKind::Tile` so only
 /// the active `BrightKey` stays bright across the workspace.
 pub(super) fn card_bright_key(

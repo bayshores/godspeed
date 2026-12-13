@@ -157,7 +157,7 @@ fn study_composer_typed_plain_chat_and_lesson_pass_layout() {
 }
 
 #[test]
-fn quick_check_chip_opens_inline_and_grades_in_space() {
+fn quick_check_chip_opens_inline_and_grades_in_space_with_the_next_question_under_the_verdict() {
 	let (mut cx, window, frame) = open_space_composer(1440., true);
 	let item = crate::records::lesson_questions::review_pending_question(&json!({
 		"of": { "chatId": "chat_1", "messageId": "m1", "toolCallId": "q1" },
@@ -177,7 +177,7 @@ fn quick_check_chip_opens_inline_and_grades_in_space() {
 	.expect("valid review question");
 	cx.update(|cx| {
 		let ask = frame.read(cx).ask_page().clone();
-		ask.update(cx, |ask, cx| ask.set_quick_check_fixture(vec![item], false, cx));
+		ask.update(cx, |ask, cx| ask.set_quick_check_fixture(vec![item.clone(), item], false, cx));
 	});
 	settle(&mut cx, window);
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("progress", "quick-check")).is_some()).unwrap(), "Quick check row should show when reviews are due");
@@ -186,7 +186,15 @@ fn quick_check_chip_opens_inline_and_grades_in_space() {
 	let breaches = check_frame_rules(&mut cx, window, crate::look::compose::Width::Wide);
 	assert!(breaches.is_empty(), "Space inline quick check breaches:\n{}", breaches.join("\n"));
 	click_and_settle(&mut cx, window, ctl("study", "quick-choice-0"));
-	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("study", "quick-next")).is_some()).unwrap(), "Picking a choice grades inline and shows Done/Next");
+	let shown = |cx: &mut HeadlessAppContext, id: &'static str| cx.update_window(window, |_, window, _| window.try_find(id).is_some()).unwrap();
+	assert!(shown(&mut cx, "txt:study:quick-a0-verdict"), "Picking a choice grades inline and keeps the verdict in the card");
+	assert!(shown(&mut cx, "txt:study:quick-q"), "the next question shows at once, under the verdict");
+	let breaches = check_frame_rules(&mut cx, window, crate::look::compose::Width::Wide);
+	assert!(breaches.is_empty(), "Quick check with a verdict and the next question breaches:\n{}", breaches.join("\n"));
+	click_and_settle(&mut cx, window, ctl("study", "quick-choice-0"));
+	assert!(shown(&mut cx, "txt:study:quick-a1-verdict"), "the last verdict stays too");
+	assert!(!shown(&mut cx, "txt:study:quick-q"), "no question is left to open");
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("study", "quick-close")).is_some()).unwrap(), "Close is the one key that ends the card");
 }
 
 #[test]
@@ -260,10 +268,10 @@ fn progress_quick_check_opens_and_loads_inline_in_live_space() {
 	});
 
 	click_in_sight(&mut env.cx, env.window, ctl("study", "quick-choice-0"));
-	env.until("Quick check answer to save and show Done", |cx, frame| {
+	env.until("Quick check answer to save and show its verdict", |cx, frame| {
 		let not_busy = cx.update(|cx| !frame.read(cx).ask_page().read(cx).quick_check.busy);
-		let has_done = cx.update_window(window, |_, window, _| window.try_find(ctl("study", "quick-next")).is_some()).unwrap();
-		not_busy && has_done
+		let has_verdict = cx.update_window(window, |_, window, _| window.try_find("txt:study:quick-a0-verdict").is_some()).unwrap();
+		not_busy && has_verdict
 	});
 	assert!(gs_services::turns::review::due_reviews_for(&env.app, Some(space_id.as_ref())).unwrap().is_empty(), "answered due review should persist and no longer be due");
 }

@@ -1722,7 +1722,7 @@
 		}
 	},
 	{
-		"name": "an opener never shown is not the page",
+		"name": "an opener shows as soon as it is stored, so its lead is the page",
 		"output": {
 			"args": {
 				"messages": [
@@ -2050,12 +2050,12 @@
 				{
 					"nodeId": "cv",
 					"page": {
-						"messageId": "m_r2",
-						"leadOf": null,
+						"messageId": null,
+						"leadOf": "t1",
 						"fileId": "f_1a2b3c4d5e6f",
 						"range": "p. 3",
 						"name": "Lecture 7.pdf",
-						"quote": "Split 2"
+						"quote": "a different 12"
 					}
 				}
 			]

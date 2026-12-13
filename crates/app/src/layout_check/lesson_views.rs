@@ -98,7 +98,7 @@ pub(super) enum LessonShows {
 	Continue,
 	/// "Continue" with words typed in the box, so the ask key is the bright one.
 	ContinueTyped,
-	/// The last step written: "Done for today".
+	/// The last step written: "That was the last topic."
 	End,
 	/// A failed turn showing its error line and "Try again" key.
 	Error,
@@ -231,7 +231,7 @@ pub(super) fn prepare(shows: LessonShows, cx: &mut HeadlessAppContext, window: A
 			cx.update(|cx| {
 				page.update(cx, |page, cx| {
 					page.apply_record(lesson_fixture::after_choice_record(), false, cx);
-					page.set_fixture_waits(Waits::Nothing(Some(NextKey::Continue { stop_of: Some("c1".into()), words: "Continue".into(), line: Some("Base rates is next.".into()) })), cx);
+					page.set_fixture_waits(Waits::Nothing(Some(NextKey::Go("Continue".into()))), cx);
 				});
 			});
 			if matches!(shows, LessonShows::ContinueTyped) {
@@ -245,7 +245,8 @@ pub(super) fn prepare(shows: LessonShows, cx: &mut HeadlessAppContext, window: A
 					page.apply_record(lesson_fixture::after_choice_record(), false, cx);
 					page.done = 4;
 					page.current = None;
-					page.set_fixture_waits(Waits::Nothing(Some(NextKey::DoneForToday)), cx);
+					page.at_end = true;
+					page.set_fixture_waits(Waits::Nothing(None), cx);
 				});
 			});
 			play_for(cx, window, QUIET);

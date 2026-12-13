@@ -74,7 +74,7 @@ pub fn prose_words(text: &str) -> usize {
 
 /// The learner input a reply must stay short after, by its message id: his newest input when it
 /// is a message he typed, or an answer graded wrong or "I don't know" (a prediction is never
-/// graded). A go-ahead or Keep going click, a right answer or no input since the last reply: none.
+/// graded). A go-ahead, a right answer or no input since the last reply: none.
 /// So is the goal that opens the lesson: the first reply to it may hold the worked example.
 pub fn short_reply_input(messages: &[Json]) -> Option<String> {
 	let missed = |answer: &Json| matches!(answer_outcome(answer), Some("wrong" | "dontKnow"));

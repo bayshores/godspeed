@@ -1,14 +1,13 @@
 //! Choice picking, confidence rating, keyboard walking, writing-box actions, and message input
 //! routing for `LessonPage`.
 
-use std::rc::Rc;
 
 use gpui_kit::{App, Context, SharedString, Window};
 use gs_core::messages::attachments::ChatAttachment;
 use gs_core::messages::input_events::{About, ChatInput};
 use gs_core::session::turn_cause::{HINT_LINE, SIMPLER_LINE, TurnCause};
 
-use super::lesson::{Block, LessonPage, Waits};
+use super::lesson::{LessonPage, Waits};
 use super::lesson_next::NextKey;
 use crate::derive::lesson_box::{BoxAction, BoxView, lesson_box};
 use super::lesson_turns::TurnRollback;
@@ -165,7 +164,7 @@ impl LessonPage {
 			}
 			_ => false,
 		};
-		let checkpoint_waiting = self.has_checkpoint() || matches!(&self.waits, Waits::Nothing(Some(_)));
+		let next_waiting = matches!(&self.waits, Waits::Nothing(Some(_)));
 		let writing = self.writing.read(cx);
 		let has_problem_picks = self.homework.has_pinned_problem(&self.waits) && !self.homework.problem_picked.is_empty();
 		let typed = writing.has_text(cx) || has_problem_picks;
@@ -177,7 +176,7 @@ impl LessonPage {
 			typed,
 			has_files,
 			answer_ready,
-			checkpoint_waiting,
+			next_waiting,
 			self.failure.is_some(),
 		)
 	}
@@ -189,7 +188,7 @@ impl LessonPage {
 	}
 
 	/// Presses a key of the foot writing row: Send always emits `ChatInput::Text` (or mid-turn
-	/// steer); Next moves a non-checkpoint lesson on.
+	/// steer); Next moves the lesson on.
 	pub(crate) fn press(&mut self, action: BoxAction, cx: &mut Context<Self>) {
 		if self.sending || self.writing.read(cx).is_loading_files() {
 			return;
@@ -260,8 +259,8 @@ impl LessonPage {
 		self.send_stop(cx);
 	}
 
-	/// Enter away from a text field: presses the writing row's next key ("Continue", "Done for
-	/// today", "Start again") when one shows and no problem is open. False when there was none.
+	/// Enter away from a text field: presses the writing row's next key ("Next problem", "Start
+	/// again") when one shows and no problem is open. False when there was none.
 	pub(crate) fn enter_away(&mut self, cx: &mut Context<Self>) -> bool {
 		let shown = matches!(self.waits, Waits::Nothing(Some(_))) && self.homework.open_problem.is_none() && !self.busy() && !self.sending;
 		if shown {
@@ -279,14 +278,8 @@ impl LessonPage {
 			_ => return,
 		};
 		match next {
-			NextKey::DoneForToday => {
-				if let Some(frame) = self.frame.upgrade() {
-					let space = self.space.clone();
-					cx.defer(move |cx| frame.update(cx, |frame, cx| frame.go_space_or_start(space, cx)));
-				}
-			}
 			NextKey::StartAgain => self.send_retry(cx),
-			NextKey::Continue { stop_of, .. } => self.send_continue(stop_of, cx),
+			NextKey::Go(_) => self.send_go_ahead(cx),
 		}
 	}
 
@@ -307,7 +300,7 @@ impl LessonPage {
 		if self.busy() || self.sending || self.ending_plan || !self.plan_running || self.unsorted() {
 			return;
 		}
-		// Going on drops what failed, and a pick kept for Try again with it, as Keep going does.
+		// Going on drops what failed, and a pick kept for Try again with it, as the go-ahead does.
 		self.failure = None;
 		let Some(app) = self.app.clone() else {
 			self.plan_running = false;
@@ -317,8 +310,7 @@ impl LessonPage {
 			self.plan_links.clear();
 			self.done = 0;
 			self.current = None;
-			Rc::make_mut(&mut self.blocks).retain(|block| !matches!(block, Block::Checkpoint { .. }));
-			if matches!(&self.waits, Waits::Asking(_) | Waits::Nothing(Some(NextKey::Continue { .. }))) {
+			if matches!(&self.waits, Waits::Asking(_) | Waits::Nothing(Some(NextKey::Go(_)))) {
 				let prev = std::mem::replace(&mut self.waits, Waits::Nothing(None));
 				if let Waits::Asking(asking) = prev {
 					self.push_optimistic_skipped(&asking);
@@ -467,7 +459,7 @@ mod tests {
 			learner_message_input(&Waits::Nothing(None), false, "Next topic?".to_owned(), None),
 			ChatInput::Text { text: "Next topic?".to_owned(), attachments: None, about: None }
 		);
-		let continue_waits = Waits::Nothing(Some(NextKey::Continue { stop_of: None, words: "Continue".into(), line: None }));
+		let continue_waits = Waits::Nothing(Some(NextKey::Go("Continue".into())));
 		assert_eq!(
 			learner_message_input(&continue_waits, true, "Wait, clarify that".to_owned(), None),
 			ChatInput::Text { text: "Wait, clarify that".to_owned(), attachments: None, about: None }
@@ -506,11 +498,6 @@ mod tests {
 			learner_message_input(&Waits::Nothing(Some(NextKey::StartAgain)), true, "Try another angle".to_owned(), None),
 			ChatInput::Text { text: "Try another angle".to_owned(), attachments: None, about: None },
 			"stopped/failed state sends plain text"
-		);
-		assert_eq!(
-			learner_message_input(&Waits::Nothing(Some(NextKey::DoneForToday)), true, "One more question".to_owned(), None),
-			ChatInput::Text { text: "One more question".to_owned(), attachments: None, about: None },
-			"done state sends plain text"
 		);
 
 		let file = vec![ChatAttachment { name: "notes.png".to_owned(), mime_type: "image/png".to_owned(), data: "AA==".to_owned() }];

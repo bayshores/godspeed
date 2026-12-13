@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use gpui_kit::{App, Context, Entity, SharedString, Window};
 
-use super::lesson::{Asking, Block, LessonModel, LessonPage, LessonPlanSnapshot, Waits};
+use super::lesson::{Asking, LessonModel, LessonPage, LessonPlanSnapshot, Waits};
 use crate::derive::ideas::IdeaFacts;
 use crate::frame::Frame;
 use crate::records::feed::Snapshot;
@@ -181,10 +181,6 @@ impl LessonModel {
 		if !is_homework && (!page.plan_running || page.plan_steps.is_empty()) {
 			return None;
 		}
-		let next_title = page.blocks.iter().rev().find_map(|block| match block {
-			Block::Checkpoint { next_title, .. } => Some(next_title.clone()),
-			_ => None,
-		});
 		Some(LessonPlanSnapshot {
 			steps: page.plan_steps.clone(),
 			jumps: page.plan_jumps.clone(),
@@ -192,8 +188,6 @@ impl LessonModel {
 			visited: page.plan_visited.clone(),
 			done: page.done,
 			current: page.current,
-			checkpoint: next_title.is_some(),
-			next_title: next_title.flatten(),
 			is_homework,
 			problems: if is_homework { page.homework.problem_list.clone() } else { Vec::new() },
 			open_problem_number: page.homework.open_problem.as_ref().and_then(|p| p.number.clone()),

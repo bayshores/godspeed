@@ -288,7 +288,7 @@ pub fn mock_view(app: &Arc<App>, space_id: &str, mock_id: &str) -> Outcome<Json>
 /// What the learner does on a mock's page.
 pub enum MockAction {
 	Start,
-	/// `answer` is `{ text, language?, code, seconds, submitted }`.
+	/// `answer` is `{ text, language?, code, seconds }`.
 	Answer { question_id: String, answer: Json },
 	Pause,
 	Resume,

@@ -12,7 +12,7 @@ use super::native_messages::marker;
 /// Markers the agent never sees: the model view, both compaction paths and every other view of
 /// the lesson for the agent skip them. A plan block is a marker from lessons saved when the app still drew one; a problem
 /// dismissal reaches the agent as the synthesized conclude pair; Keep going reaches it as the
-/// opener's answer or the go-ahead; a question from earlier reaches it as one [From earlier] line;
+/// learner's next input; a question from earlier reaches it as one [From earlier] line;
 /// a keep's verdict as its note after his answer; a dropped analogy as one [Analogy dropped] line.
 pub const UI_ONLY_MARKERS: [&str; 7] = ["plan-block", "problem-dismissed", "keep-going", "review", KEEP_CHECK, ANALOGY_DROP, PHRASE_DROP];
 
@@ -31,8 +31,8 @@ pub fn is_ui_only(custom_type: Option<&str>) -> bool {
 	custom_type.is_some_and(|t| UI_ONLY_MARKERS.contains(&t))
 }
 
-/// The learner pressed Keep going at the stop carried by the call `stop_of`.
-pub fn new_keep_going_marker(stop_of: &str) -> Json {
+/// The learner's first input after the stop carried by the call `stop_of` passed it.
+pub(crate) fn new_keep_going_marker(stop_of: &str) -> Json {
 	let now = clock::now_ms();
 	let mut m = marker(new_message_id(), "keep-going", "", true, json!({ "stopOf": stop_of, "at": time::iso(now) }));
 	m.insert("timestamp", now);

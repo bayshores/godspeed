@@ -2,10 +2,10 @@
 //! FakeAgent) and the app clock. Wednesday evening: three questions from earlier while the first
 //! reply is written, a reply opening on his lecture page with quoted words, his prediction quiz,
 //! a kept sentence with its analogy and memory phrase, Drop this analogy, a problem with one hint,
-//! the topic's stop and Stop here. Saturday: Continue shows the stored opener with no agent, three
-//! questions from earlier (one bringing back his sentence), the [Resumed], [Opener] and [From
-//! earlier] lines in that order, a topic ended by a conclude, Keep going, and the last topic ended
-//! by a right quiz. At every step it checks the stored record and what the agent was sent. The
+//! the topic's stop with its opener shown at once, and leaving there. Saturday: the opener waits
+//! from disk with no agent, three questions from earlier (one bringing back his sentence), his
+//! answer saving Keep going with the [Resumed], [Opener] and [From earlier] lines in that order, a
+//! topic ended by a conclude, and the last topic ended by a right quiz. At every step it checks the stored record and what the agent was sent. The
 //! window's half of the story (what the screen draws from this record) is the TypeScript side's.
 //! The app clock is moved, so this file holds one test and no other file shares its process.
 
@@ -27,7 +27,6 @@ use gs_services::App;
 use gs_services::app::agents::use_runtime;
 use gs_services::graph::progress::progress_for;
 use gs_services::spaces::source_id_for;
-use gs_services::turns::lesson_events::{KeepGoing, keep_going};
 use gs_services::turns::review::{ReviewReply, answer_review, next_review};
 use gs_services::turns::learner_sent::SentFrom;
 use gs_services::turns::turn_work::lesson_work;
@@ -360,19 +359,18 @@ async fn two_days_of_study_for_the_midterm() {
 	assert_eq!(done_reg["arguments"], opener_cv, "stored as sent");
 	let stored_lead = format!("One split of the data can mislead you [[{LECTURE_7}/p. 3/Lecture 7.pdf|a different 12]].");
 	assert_eq!(result_of(&record, &id_of(&done_reg))["details"], json!({ "part": "topic_done", "v": 1, "lead": stored_lead }));
-	let at_stop = lesson_stop(&record, Some(&plan), None).unwrap();
+	let at_stop = lesson_stop(&record, Some(&plan)).unwrap();
 	assert_eq!((at_stop["kind"].as_str(), at_stop["next"].as_str(), at_stop["keptGoing"].as_bool()), (Some("topic"), Some("Cross-validation"), Some(false)));
-	assert!(shown_openers(&record).is_empty(), "the opener waits for Keep going");
+	assert!(shown_openers(&record).contains_key(&id_of(&done_reg)), "the opener shows at once");
 
 	// Stop here stores nothing; Home reads Continue studying for Midterm.
 	let today = midterm(app, &space_id, &deadline_id);
 	assert_eq!(today["continueStudy"]["stop"], json!({ "at": stop["at"], "next": "Cross-validation" }));
 	assert_eq!(today.get("studyEndedToday"), None);
 
-	// Saturday 20:40. Continue: the opener shows from disk with no agent teaching.
+	// Saturday 20:40. The opener waits from disk with no agent teaching.
 	clock_to(local(&saturday, "20:40"));
 	assert!(!is_turn_running(app, chat), "no turn runs");
-	assert_eq!(keep_going(app, chat, &conclude_reg), Ok(KeepGoing::Kept { opener: true, running: false }));
 	let record = fx.messages(chat);
 	let done_reg_id = id_of(&done_reg);
 	assert!(shown_openers(&record).contains_key(&done_reg_id));
@@ -380,7 +378,7 @@ async fn two_days_of_study_for_the_midterm() {
 	assert_eq!(pages.iter().map(|t| (t["nodeId"].as_str().unwrap(), t["page"]["quote"].as_str())).collect::<Vec<_>>(), [("reg", Some("degree 12")), ("cv", Some("a different 12"))]);
 	assert_eq!(pages[0]["page"]["messageId"], opening_id, "Regularization's page stays in the opening reply, which named no topic");
 	assert_eq!(pages[1]["page"]["leadOf"], json!(done_reg_id), "the next topic's page is its opener's lead");
-	assert_eq!(midterm(app, &space_id, &deadline_id)["continueStudy"]["inTopic"], json!("Cross-validation"));
+	assert_eq!(midterm(app, &space_id, &deadline_id)["continueStudy"]["stop"]["next"], json!("Cross-validation"), "until his answer passes the stop");
 
 	// His answer to the opener, then three questions from earlier while the teacher writes.
 	thinks();
@@ -475,11 +473,10 @@ async fn cross_validation_to_the_end(fx: &Fixture, chat: &str, plan: &Json) {
 	assert!(order[0] < order[1] && order[1] < order[2], "{lines:?}");
 	assert_eq!(lines[order[2]], "[From earlier] Bayes' rule right, sure 4 of 5. Gradient descent right, sure 4 of 5. Regularization right, sure 4 of 5.");
 	let record = fx.messages(chat);
-	let conclude_cv = id_of(&last_call(&record, "conclude"));
 	let done_cv = id_of(&last_call(&record, "topic_done"));
 	assert_eq!(result_of(&record, &done_cv)["content"], json!([{ "type": "text", "text": TOPIC_DONE_STORED_TEXT }]));
-	thinks();
-	assert_eq!(keep_going(app, chat, &conclude_cv), Ok(KeepGoing::Kept { opener: true, running: false }));
+	let kept = record.iter().find(|m| is_custom(m, "keep-going")).expect("his answer passed the stop");
+	assert_eq!(result_of(&record, kept["details"]["stopOf"].as_str().unwrap_or_default())["details"]["stop"]["nodeId"], json!("reg"), "Regularization's stop");
 	thinks();
 	let ms_check = quiz("check", "ms", "Two models score 0.81 and 0.80 averaged over five splits. What decides between them?", &["The spread over the splits", "The first split", "The training score"]);
 	fx.send(chat, ChatInput::OpenerAnswer { topic_done_call_id: done_cv, answer: Some(picked(1, "The one that wins on average", "The one that wins on average", true, 80)) }, vec![call("quiz", ms_check)]).await;
@@ -498,7 +495,7 @@ async fn cross_validation_to_the_end(fx: &Fixture, chat: &str, plan: &Json) {
 	assert_eq!(done_ms["content"], json!([{ "type": "text", "text": TOPIC_DONE_NO_OPENER_TEXT }]), "no opener comes after the last topic");
 	let stop = &done_ms["details"]["stop"];
 	assert_eq!((stop["kind"].as_str(), stop["nodeId"].as_str()), (Some("topic"), Some("ms")));
-	assert_eq!(lesson_stop(&record, Some(plan), None).unwrap()["kind"], json!("end"), "nothing more is planned today");
+	assert_eq!(lesson_stop(&record, Some(plan)).unwrap()["kind"], json!("end"), "nothing more is planned today");
 }
 
 /// The id of the assistant message holding the call `call_id`.

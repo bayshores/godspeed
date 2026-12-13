@@ -22,8 +22,6 @@ pub(crate) struct RightPlanStep {
 	pub(crate) title: SharedString,
 	pub(crate) done: bool,
 	pub(crate) current: bool,
-	/// True on the upcoming step while the chat is paused at a topic checkpoint.
-	pub(crate) next_up: bool,
 	pub(crate) jump_to: Option<SharedString>,
 	pub(crate) graded_right: Option<(usize, usize)>,
 }
@@ -44,7 +42,6 @@ pub(crate) struct RightPlanData {
 	pub(crate) done: usize,
 	pub(crate) total: usize,
 	pub(crate) current: Option<usize>,
-	pub(crate) at_checkpoint: bool,
 	pub(crate) is_homework: bool,
 	pub(crate) problems: Vec<RightHomeworkItem>,
 	pub(crate) problems_blocked: Option<&'static str>,
@@ -68,7 +65,7 @@ impl RightPlanData {
 		(total > 0).then(|| SharedString::from(format!("{done}/{total}")))
 	}
 
-	/// Header word inside the `Plan` card (`Step N`, `Checkpoint`, or `Problems`), never
+	/// Header word inside the `Plan` card (`Step N`, or the problem list's), never
 	/// repeating `Plan` or the `done/total` count shown in the switcher tab above.
 	fn header_label(&self) -> SharedString {
 		if self.is_homework && !self.problems.is_empty() {
@@ -77,9 +74,6 @@ impl RightPlanData {
 			} else {
 				SharedString::from("Problems")
 			};
-		}
-		if self.at_checkpoint {
-			return SharedString::from("Checkpoint");
 		}
 		let step_n = self.current.map(|i| i + 1).unwrap_or_else(|| (self.done + 1).min(self.total.max(1)));
 		SharedString::from(format!("Step {step_n}"))
@@ -97,12 +91,11 @@ pub(crate) fn right_plan_tab_body(plan: &RightPlanData, kept: &[KeptItem], space
 		.into_any_element()
 }
 
-/// Renders the hug-content `Plan` card (`Step N` or `Checkpoint` header, optional `Plan map`,
+/// Renders the hug-content `Plan` card (`Step N` header, optional `Plan map`,
 /// permanent `End plan`, and aligned vertical step or homework problem rows).
 pub(crate) fn right_plan_card(plan: &RightPlanData, space_color: Option<usize>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let space_fill = space_color.map_or(tokens.text.one, |i| tokens.spaces[i % tokens.spaces.len()].fill);
-	let spot = tokens.spot(space_color);
 
 	let map_btn = (!plan.is_homework && plan.show_map)
 		.then(|| {
@@ -150,7 +143,7 @@ pub(crate) fn right_plan_card(plan: &RightPlanData, space_color: Option<usize>, 
 		plan.steps
 			.iter()
 			.enumerate()
-			.map(|(idx, step)| plan_step_row(idx, step, space_fill, spot, plan.on_jump_step.as_ref(), cx))
+			.map(|(idx, step)| plan_step_row(idx, step, space_fill, plan.on_jump_step.as_ref(), cx))
 			.collect()
 	};
 
@@ -171,7 +164,6 @@ fn plan_step_row(
 	idx: usize,
 	step: &RightPlanStep,
 	space_fill: Hsla,
-	spot: Hsla,
 	on_jump: Option<&KeyCallback>,
 	cx: &App,
 ) -> AnyElement {
@@ -181,27 +173,13 @@ fn plan_step_row(
 	} else if step.current {
 		div().size(px(8.)).flex_none().rounded_full().bg(space_fill).into_any_element()
 	} else {
-		let dot_bg = if step.next_up { spot } else { tokens.surface.edge };
-		div().size(px(8.)).flex_none().rounded_full().bg(dot_bg).into_any_element()
+		div().size(px(8.)).flex_none().rounded_full().bg(tokens.surface.edge).into_any_element()
 	};
 	let marker_slot = div().w(px(16.)).h(px(24.)).flex_none().flex().items_center().justify_center().child(marker);
 
-	let active = step.current || step.next_up;
-	let ink = if active || (step.done && step.jump_to.is_some()) { tokens.text.one } else { tokens.text.two };
+	let ink = if step.current || (step.done && step.jump_to.is_some()) { tokens.text.one } else { tokens.text.two };
 	let title = Words::new(step.title.clone(), Role::Ui, ink).named("lesson", &format!("plan-{idx}")).wraps();
-	let title = if active { title.medium() } else { title };
-
-	let next_badge = step.next_up.then(|| {
-		div()
-			.flex_none()
-			.h(px(22.))
-			.px(px(7.))
-			.rounded(tokens.radius.mark_key)
-			.bg(tokens.surface.selected)
-			.flex()
-			.items_center()
-			.child(Words::new("Next", Role::Small, spot).named("lesson", &format!("plan-{idx}-next")))
-	});
+	let title = if step.current { title.medium() } else { title };
 
 	let row = h_flex()
 		.id(reg(&format!("lesson:plan-{idx}-cell")))
@@ -215,7 +193,6 @@ fn plan_step_row(
 		.when(step.current, |d| d.bg(tokens.surface.well))
 		.child(marker_slot)
 		.child(div().flex_1().min_w_0().child(title))
-		.children(next_badge)
 		.test_support();
 
 	if step.done

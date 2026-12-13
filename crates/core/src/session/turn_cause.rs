@@ -154,7 +154,7 @@ mod tests {
 		assert!(learner_asks(&idea(IdeaPick::NoteThis)), "Note this");
 		assert!(!learner_asks(&idea(IdeaPick::QuizMe)), "another pick");
 		assert!(!learner_asks(&text(HINT_LINE)) && !learner_asks(&text(DONT_KNOW)), "a key's line");
-		assert!(!learner_asks(&TurnInput::Chat(ChatInput::Next)), "Keep going");
+		assert!(!learner_asks(&TurnInput::Chat(ChatInput::Next)), "the go-ahead");
 		assert!(!learner_asks(&TurnInput::Chat(ChatInput::Continue)), "Try again");
 		assert!(!learner_asks(&TurnInput::Chat(ChatInput::Answer { tool_call_id: "q1".to_owned(), answer: json!({}), attachments: None })), "an answer");
 		assert!(!learner_asks(&TurnInput::Steers(vec![json!({ "id": "steer_job_1", "role": "custom", "customType": "subagent-steer" })])), "a job's result");

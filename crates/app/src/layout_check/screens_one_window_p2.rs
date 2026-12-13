@@ -198,7 +198,7 @@ fn check_mock_exam_whole_window(now: i64) {
 	let mock_place = Place::Mock { space: PROB.into(), mock: "mock_11223344".into() };
 	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| one_window_snapshot(now, 4, false, false), mock_place);
 	prepare_running_text(&mut cx, window, &frame);
-	// Step to question 2 or unsubmitted question 3 so Submit answer is active (Pick A space color).
+	// Step to question 3, which has nothing written, so Next question is the lit key (Pick A space color).
 	click_and_settle(&mut cx, window, ctl("mock", "q-3"));
 	settle(&mut cx, window);
 
@@ -207,8 +207,7 @@ fn check_mock_exam_whole_window(now: i64) {
 	assert!(shows(&mut cx, window, ctl("mock", "pause")), "Pause bar word missing in top bar");
 	assert!(shows(&mut cx, window, ctl("mock", "end")), "End mock bar word missing in top bar");
 	assert!(shows(&mut cx, window, reg("mock:pills")), "Question number pills missing");
-	assert!(shows(&mut cx, window, ctl("mock", "skip")), "Next question plate missing");
-	assert!(shows(&mut cx, window, ctl("mock", "submit")), "Submit answer button missing");
+	assert!(shows(&mut cx, window, ctl("mock", "next")), "Next question key missing");
 	assert_clean(&mut cx, window, &frame, "ow2-mock-exam-1440");
 	headless::picture(&mut cx, window, "ow2-05-mock-exam-1440");
 

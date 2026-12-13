@@ -57,7 +57,6 @@ fn parse_answers(raw: &Json) -> Json {
 			answer.insert("code", parse_mock_code(&a["code"]));
 		}
 		answer.insert("seconds", a["seconds"].as_f64().filter(|s| *s >= 0.0).unwrap_or(0.0));
-		answer.insert("submitted", a["submitted"] == Json::Bool(true));
 		out.insert(id.as_str(), answer);
 	}
 	Json::Obj(out)

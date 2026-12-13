@@ -86,7 +86,7 @@ pub(super) fn lesson_tree_node_ids(app: &App, chat_id: &str) -> Vec<String> {
 	lesson_readout(app, chat_id).map(|r| r.tree_node_ids.clone()).unwrap_or_default()
 }
 
-/// Whether the lesson's plan reached its end ("Done for today").
+/// Whether the lesson's plan reached its end ("That was the last topic.").
 pub(crate) fn lesson_ended(app: &App, chat_id: &str) -> bool {
 	lesson_readout(app, chat_id).and_then(|r| r.plan.as_ref().map(|plan| plan.contains_key("endedAt"))).unwrap_or(false)
 }

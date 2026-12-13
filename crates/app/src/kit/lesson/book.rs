@@ -1,5 +1,5 @@
 //! The lesson's reading column scroll, block rendering (including in-stream active check cards and
-//! checkpoint cards), cull-pinning, shared height glide, and foot turn panel.
+//! Up next cards), cull-pinning, shared height glide, and foot turn panel.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -10,7 +10,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Hsla, Pixels, ScrollEvent, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::check_card::check_card;
-use super::checkpoint::checkpoint_card;
+use super::up_next::up_next_card;
 use super::end_notes::end_notes_block;
 use super::figure::{figure, visual_figure};
 use super::foot::foot;
@@ -146,7 +146,7 @@ fn estimated_block_height(block: &Block) -> f32 {
 	match block {
 		Block::Passage { .. } => 180.0,
 		Block::Figure(_) | Block::Visual(_) | Block::Demo(_) => 260.0,
-		Block::Checkpoint { .. } => 84.0,
+		Block::UpNext { .. } => 64.0,
 		Block::Plate(_, _) | Block::Answered(_) | Block::Concluded(_) | Block::Aside(_) | Block::Thinking { .. } => 72.0,
 	}
 }
@@ -191,11 +191,7 @@ fn render_lesson_block(
 		Block::Concluded(block) => (None, concluded(&model.page, block, at, window, cx), BLOCKS_APART),
 		Block::Aside(line) => (None, aside(line, at, cx), BLOCKS_APART),
 		Block::Thinking { id, text } => (None, thinking_row(&model.page, id, &format!("thinking-{at}"), text, (true, false), window, cx), BLOCKS_APART),
-		Block::Checkpoint { stop_of, next_title } => (
-			None,
-			checkpoint_card(&model.page, (stop_of, next_title.as_ref()), (seen.view.bright, seen.keys_rest()), window, cx),
-			BLOCKS_APART,
-		),
+		Block::UpNext { title, arrived } => (None, up_next_card(title, at, *arrived, window, cx), STEPS_APART),
 	};
 	let apart = if is_first { 0. } else { apart };
 	let head_label = show_step_heads.then_some(label).flatten();

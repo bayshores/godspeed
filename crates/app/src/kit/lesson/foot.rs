@@ -1,7 +1,8 @@
 //! The lesson's foot: the always-chat writing row with Ideas at its left,
-//! model picker, Stop while the teacher works, optional non-checkpoint Next key, and ONE Send key
-//! (`ctl:lesson:send`) that always emits `ChatInput::Text` (or mid-turn steer) and never grades a
-//! check card. A chat in no space has, in its place, the key that moves it into one.
+//! model picker, Stop while the teacher works, the line that marks the lesson's end, the Next key
+//! after a problem given up or a failed start, and ONE Send key (`ctl:lesson:send`) that always
+//! emits `ChatInput::Text` (or mid-turn steer) and never grades a check card. A chat in no space
+//! has, in its place, the key that moves it into one.
 
 use std::rc::Rc;
 
@@ -19,8 +20,8 @@ use crate::kit::writing_row::{Failure, RowKey, WritingRow, space_row_key, writin
 use crate::look::ActiveLook as _;
 use crate::motion::swap::Swap;
 use crate::pages::lesson::{LessonPage, Waits};
+use crate::derive::lesson::LAST_TOPIC;
 use crate::pages::lesson_state::LessonDialogKind;
-use crate::pages::lesson_next::NextKey;
 use crate::derive::lesson_box::{BoxAction, BrightKey};
 
 const PAGE: &str = "lesson";
@@ -35,7 +36,7 @@ pub(crate) fn foot(parts: &TurnParts, window: &mut Window, cx: &mut App) -> AnyE
 		return unsorted_foot(parts, window, cx);
 	}
 	let next = match parts.waits {
-		Waits::Nothing(next) if !parts.has_checkpoint => next.as_ref(),
+		Waits::Nothing(next) => next.as_ref(),
 		_ => None,
 	};
 	let ideas = {
@@ -46,7 +47,7 @@ pub(crate) fn foot(parts: &TurnParts, window: &mut Window, cx: &mut App) -> AnyE
 		ideas_card(spec, window, cx)
 	};
 
-	// Continue becoming Next problem swaps its words, and the line with them.
+	// A key that changes its words swaps them.
 	let shown = next.filter(|_| !parts.view.busy).cloned();
 	let swap = window.use_keyed_state("lesson:next-swap", cx, |_, _| Swap::new(shown.clone()));
 	let moves = cx.look().moves.next;
@@ -60,8 +61,8 @@ pub(crate) fn foot(parts: &TurnParts, window: &mut Window, cx: &mut App) -> AnyE
 	});
 
 	let mut trailing = Vec::new();
-	if let Some(next) = &drawn.content {
-		trailing.extend(next_line(next, parts, window, cx).map(|line| div().relative().left(drawn.off.0).top(drawn.off.1).opacity(drawn.opacity).flex_shrink(1.).min_w_0().child(line).into_any_element()));
+	if parts.at_end && !parts.view.busy {
+		trailing.push(end_line(parts, window, cx));
 	}
 	trailing.extend(foot_model_key(parts, window, cx));
 	if parts.view.busy {
@@ -157,17 +158,8 @@ fn foot_model_key(parts: &TurnParts, window: &mut Window, cx: &mut App) -> Optio
 	)
 }
 
-/// The line of what comes next, beside the keys: shown only when the turn sheet has room beside
-/// Ideas, the model key and the action keys, so narrow sheets never stack it vertically.
-fn next_line(next: &NextKey, parts: &TurnParts, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-	if parts.width < px(640.) {
-		return None;
-	}
-	let line = next.line()?;
-	let ink = cx.look().tokens.text.two;
-	if matches!(next, NextKey::DoneForToday) {
-		let words = Words::new(line, Role::Ui, ink).named(PAGE, "next-line").wraps().into_any_element();
-		return Some(print_reveal("lesson:complete-line", parts.changed, 0, words, window, cx));
-	}
-	Some(div().w_full().min_w(px(0.)).flex().justify_end().child(Words::new(line, Role::Ui, ink).named(PAGE, "next-line").cut()).into_any_element())
+/// The line that marks the lesson's end, beside the keys. It prints in when the end arrives.
+fn end_line(parts: &TurnParts, window: &mut Window, cx: &mut App) -> AnyElement {
+	let words = Words::new(LAST_TOPIC, Role::Ui, cx.look().tokens.text.two).named(PAGE, "end-line").wraps().into_any_element();
+	div().flex_shrink(1.).min_w_0().child(print_reveal("lesson:complete-line", parts.changed, 0, words, window, cx)).into_any_element()
 }

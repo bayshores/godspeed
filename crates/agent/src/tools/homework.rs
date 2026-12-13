@@ -9,9 +9,7 @@ use std::sync::Arc;
 use gs_core::contracts::space::MAX_FILE_PROBLEMS;
 use gs_core::messages::native_messages::{HOMEWORK_PART_TOOL, active_problem_of};
 use gs_core::session::question_core::{problem_choice_fields, problem_choice_problems};
-use gs_base::clock;
-use gs_core::study::homework::{conclude_marks_done, picked_problem};
-use gs_core::study::topic_end::long_problem_stop;
+use gs_core::study::homework::conclude_marks_done;
 use gs_engine::turn::messages::text_block;
 use gs_engine::turn::tool_execute::{conclude_result, invalid_input_result, problem_result};
 use gs_json::{Json, js_number, json, quote};
@@ -21,7 +19,7 @@ use super::fn_tool::FnTool;
 use super::heal::heal_tool_record;
 use super::jobs::JobToolContext;
 use super::ports::{ChatPort, ProblemPages};
-use super::practice::{practice_side_tools, record_messages};
+use super::practice::practice_side_tools;
 use super::problem_piece::{NO_STATEMENT, source_field, typed, with_piece};
 use gs_core::session::schema::{object, one_of_literals, string};
 use super::side::LessonSide;
@@ -237,7 +235,7 @@ fn part_tool(homework: Arc<dyn ProblemList>, open: &Arc<Mutex<Option<String>>>) 
 }
 
 fn conclude_tool(ctx: &HomeworkToolContext, open: &Arc<Mutex<Option<String>>>) -> FnTool {
-	let (open, homework, chat_id, chat_store) = (open.clone(), ctx.homework.clone(), ctx.chat_id.clone(), ctx.chat_store.clone());
+	let (open, homework) = (open.clone(), ctx.homework.clone());
 	let parameters = object(
 		&["outcome", "verdict"],
 		vec![
@@ -251,7 +249,7 @@ fn conclude_tool(ctx: &HomeworkToolContext, open: &Arc<Mutex<Option<String>>>) -
 			("verdict", string("REQUIRED \u{2014} what was right in the learner's work, or where it still breaks. Never the answer.")),
 		],
 	);
-	let description = "Close the open problem with the outcome and verdict; solved and solvedWithHints mark it done. Then say your closing words and END YOUR TURN: the next problem waits for the learner's go-ahead. When they asked for a different problem, that ask is the go-ahead: open it right after this result. Never conclude while parts you will still ask remain: ask them first and conclude after the last part.";
+	let description = "Close the open problem with the outcome and verdict; solved and solvedWithHints mark it done. Then say your closing words and open the next problem in the same reply: the one they asked for, else the first one not done. Never conclude while parts you will still ask remain: ask them first and conclude after the last part.";
 	FnTool::immediate("conclude", description, parameters, move |args| {
 		let mut open = open.lock();
 		let Some(number) = open.take() else {
@@ -260,12 +258,7 @@ fn conclude_tool(ctx: &HomeworkToolContext, open: &Arc<Mutex<Option<String>>>) -
 		if conclude_marks_done(&args["outcome"]) {
 			homework.mark_done(&number);
 		}
-		// With every problem done, the done bar shows instead of a stop; a problem left for a picked
-		// one makes none either.
-		let left = homework.problems().iter().any(|p| !p["done"].truthy());
-		let messages = record_messages(&chat_store, &chat_id);
-		let picked = args["outcome"].as_str() == Some("movedOn") && picked_problem(&messages).is_some();
-		conclude_result((left && !picked).then(|| long_problem_stop(&messages, clock::now_ms())).flatten())
+		conclude_result(&args["outcome"])
 	})
 	.sequential()
 }
@@ -284,8 +277,11 @@ mod tests {
 	use gs_engine::turn::tool::{Tool, ToolContext};
 
 	use super::*;
+	use gs_base::clock;
+	use gs_core::contracts::chat::conclude_ack_text;
+
 	use crate::tools::plan::PlanContext;
-	use crate::tools::test_record::{FakePages, learner_at, record};
+	use crate::tools::test_record::{FakePages, record};
 
 	struct Deadline(Mutex<Vec<Json>>);
 
@@ -311,13 +307,11 @@ mod tests {
 		Arc::new(Protected::new(&std::env::temp_dir().join("gs-homework-home"), &std::env::temp_dir().join("gs-homework-data")))
 	}
 
-	/// Problem 1 open for 26 active minutes, with problem 2 after it; `then` is the learner's
-	/// newest input.
-	async fn conclude_one(outcome: &str, problems: Json, then: Option<Json>) -> Json {
-		let posed = json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "h1", "name": "problem", "arguments": { "number": "1", "statement": "s" } }], "timestamp": clock::now_ms() - 26 * 60_000 });
-		let result = json!({ "role": "toolResult", "toolCallId": "h1", "toolName": "problem", "details": null, "isError": false, "timestamp": clock::now_ms() - 26 * 60_000 });
-		let worked: Vec<Json> = (0..6).map(|i| learner_at(22 - 4 * i)).collect();
-		let PlanContext { chat_id, chat_store, .. } = record([vec![posed, result], worked, then.into_iter().collect()].concat());
+	/// Problem 1 open, with `problems` in the list.
+	async fn conclude_one(outcome: &str, problems: Json) -> Json {
+		let posed = json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "h1", "name": "problem", "arguments": { "number": "1", "statement": "s" } }], "timestamp": clock::now_ms() });
+		let result = json!({ "role": "toolResult", "toolCallId": "h1", "toolName": "problem", "details": null, "isError": false, "timestamp": clock::now_ms() });
+		let PlanContext { chat_id, chat_store, .. } = record(vec![posed, result]);
 		let homework = Arc::new(Deadline(Mutex::new(problems.as_arr().unwrap().clone())));
 		let ctx = HomeworkToolContext { chat_id, chat_store, homework, jobs: None, side: LessonSide::default(), pages: FakePages::new(Err(String::new())), protected: test_protected() };
 		let tool = homework_tools(&ctx, None).into_iter().find(|t| t.name() == "conclude").unwrap();
@@ -337,15 +331,12 @@ mod tests {
 	}
 
 	#[tokio::test]
-	async fn a_long_problem_stops_unless_none_is_left() {
+	async fn a_conclude_goes_on_to_the_next_problem_with_no_stop() {
 		let two = json!([{ "number": "1" }, { "number": "2" }]);
-		let stop = &conclude_one("solved", two.clone(), None).await["details"]["stop"];
-		assert_eq!((stop["kind"].as_str(), stop["activeMinutes"].as_f64()), (Some("problem"), Some(26.0)));
-		assert_eq!(conclude_one("solved", json!([{ "number": "1" }, { "number": "2", "done": true }]), None).await["details"], Json::Null, "the done bar shows instead");
-		assert_eq!(conclude_one("movedOn", json!([{ "number": "1" }]), None).await["details"]["stop"]["kind"].as_str(), Some("problem"), "problem 1 is still undone");
-		let pick = json!({ "role": "custom", "customType": "practice-next", "details": { "number": "2" }, "timestamp": clock::now_ms() });
-		assert_eq!(conclude_one("movedOn", two.clone(), Some(pick.clone())).await["details"], Json::Null, "he picked problem 2: no break before it");
-		assert_eq!(conclude_one("solved", two, Some(pick)).await["details"]["stop"]["kind"].as_str(), Some("problem"), "solved on the way still stops");
+		for outcome in ["solved", "movedOn"] {
+			let out = conclude_one(outcome, two.clone()).await;
+			assert_eq!((&out["details"], out["content"][0]["text"].as_str()), (&Json::Null, Some(conclude_ack_text(&json!(outcome), false))), "{outcome}");
+		}
 	}
 
 	#[tokio::test]
