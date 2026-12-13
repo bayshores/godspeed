@@ -493,10 +493,10 @@ fn stress_03_travel_frame_zero_tab_ink_and_top_bar_continuity() {
 		],
 		kept: Vec::new(),
 		pending: None,
-		stop: None,
+		at_end: false,
 		unstarted: false,
 		teacher_spoke: true,
-		posed_problem: false,
+		after_give_up: false,
 		open_problem: false,
 		sheet_labels: HashMap::new(),
 	};

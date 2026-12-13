@@ -35,7 +35,7 @@ use parking_lot::Mutex;
 use super::active_turns::{StartingTurn, begin_turn, finish_turn, finish_turn_logged, remember_turn_failure, turn_started};
 use super::approvals;
 use super::attachments::{AttachmentError, store_attachments};
-use super::compaction::{CompactionDeps, ensure_compacted, kick_compaction, summarize_at_tokens};
+use super::compaction::{compaction_deps, ensure_compacted, kick_chat_compaction};
 use super::folder_chats::{chat_folder, free_changes};
 use super::homework::due_today_line_for;
 use super::lesson_problems::problems_view;
@@ -70,7 +70,7 @@ const TALK_REPLACED: &str = "Talk was replaced by chats.";
 pub(crate) const IN_NO_SPACE: &str = "Move this chat into a space to go on with it.";
 
 /// Why `chat` takes no turn and no write from the learner, or None when it does: a chat in no
-/// space reads only until it is moved into one. A turn, Keep going, Discard problem, ending a plan
+/// space reads only until it is moved into one. A turn, Discard problem, ending a plan
 /// and showing a held demo each ask this; a turn's own writes come after its ask.
 pub(crate) fn read_only(chat: &Json) -> Option<&'static str> {
 	chat["spaceId"].as_str().is_none_or(str::is_empty).then_some(IN_NO_SPACE)
@@ -513,7 +513,7 @@ impl Settle {
 		if lesson_ended(app, chat_id) {
 			crate::vault::queue_lesson(app, chat_id);
 		}
-		kick(app, chat_id);
+		kick_chat_compaction(app, chat_id);
 		Ok(())
 	}
 
@@ -531,25 +531,6 @@ impl Settle {
 		}
 		let _ = self.complete(&app, &persisted, turn.as_ref(), Some(&notice));
 	}
-}
-
-/// The settle kick: a lesson now over the threshold is shortened at once, and the quiet wait for
-/// the model's summary starts again.
-fn kick(app: &Arc<App>, chat_id: &str) {
-	let weak = Arc::downgrade(app);
-	let id = chat_id.to_owned();
-	let build = Arc::new(move || {
-		let app = weak.upgrade()?;
-		app.stores.chats.get_chat(&id)?;
-		let effective = app.stores.settings.effective_settings().ok()?;
-		Some(compaction_deps(&effective))
-	});
-	kick_compaction(app, build, chat_id);
-}
-
-/// The compaction settings for a lesson, shared by the turn-start gate and the settle kick.
-fn compaction_deps(effective: &Json) -> CompactionDeps {
-	CompactionDeps { model_id: agent_model_id(), threshold_tokens: summarize_at_tokens(effective, &agent_model()) }
 }
 
 #[cfg(test)]
@@ -606,30 +587,27 @@ mod tests {
 		assert!(!is_turn_running(&app, &chat_id));
 	}
 
-	/// The other writers of a chat's messages keep the same rule: Keep going, Discard problem and
+	/// The other writers of a chat's messages keep the same rule: Discard problem and
 	/// End plan leave a chat in no space as it was, and say how to go on with it.
 	#[test]
-	fn a_chat_in_no_space_takes_no_keep_going_discard_or_plan_end() {
+	fn a_chat_in_no_space_takes_no_discard_or_plan_end() {
 		use gs_core::messages::input_events::DismissInput;
 
 		use crate::turns::chats::end_chat_plan;
-		use crate::turns::lesson_events::{DismissOutcome, KeepGoing, dismiss_problem, keep_going};
+		use crate::turns::lesson_events::{DismissOutcome, dismiss_problem};
 
 		let root = scratch_dir("chat-no-space-writers");
 		let app = test_app(&root);
 		let chat_id = app.stores.chats.create_chat("Logarithms", Some("study"), None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
-		let stop = json!({ "kind": "topic", "nodeId": "log", "activeMinutes": 30, "at": "2026-11-18T21:48:00.000Z" });
 		let messages = [
-			json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "c1", "name": "conclude", "arguments": { "outcome": "solved" } }], "timestamp": 1 }),
-			json!({ "role": "toolResult", "toolCallId": "c1", "toolName": "conclude", "details": { "stop": stop }, "isError": false, "timestamp": 1 }),
 			json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "p1", "name": "problem", "arguments": { "number": "1", "question": "Solve log x = 2." } }], "timestamp": 2 }),
 			json!({ "role": "toolResult", "toolCallId": "p1", "toolName": "problem", "details": { "part": "problem" }, "isError": false, "timestamp": 2 }),
 		];
 		app.stores.chats.save_tree(&chat_id, &json!({ "nodes": [{ "id": "log", "title": "Logarithms" }], "edges": [] })).unwrap();
 		app.stores.chats.save_messages(&chat_id, &messages).unwrap();
 		let before = app.stores.chats.get_chat(&chat_id).unwrap()["messages"].clone();
-		let outcomes = (keep_going(&app, &chat_id, "c1"), dismiss_problem(&app, &chat_id, DismissInput { problem_call_id: "p1".to_owned() }), end_chat_plan(&app, &chat_id));
-		let refused = (Ok(KeepGoing::InNoSpace(IN_NO_SPACE)), Ok(DismissOutcome::Refused(IN_NO_SPACE.to_owned())), Err(IN_NO_SPACE.to_owned()));
+		let outcomes = (dismiss_problem(&app, &chat_id, DismissInput { problem_call_id: "p1".to_owned() }), end_chat_plan(&app, &chat_id));
+		let refused = (Ok(DismissOutcome::Refused(IN_NO_SPACE.to_owned())), Err(IN_NO_SPACE.to_owned()));
 		assert_eq!(outcomes, refused, "a writer took a chat in no space");
 		assert_eq!(app.stores.chats.get_chat(&chat_id).unwrap()["messages"], before, "a writer changed a chat in no space");
 	}

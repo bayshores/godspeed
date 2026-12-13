@@ -379,7 +379,7 @@ mod tests {
 		}
 		let quiz = json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "q1", "name": "quiz", "arguments": { "question": "?" } }] });
 		// A homework lesson with a problem list and a shown opener, so each input's own needs are met.
-		let (messages, tree) = ([kept(), vec![quiz]].concat(), study(vec![])["tree"].clone());
+		let (messages, tree) = ([stored(), vec![quiz]].concat(), study(vec![])["tree"].clone());
 		let record = json!({ "kind": "homework", "deadlineId": "ddl_1", "messages": messages, "tree": tree });
 		assert!(must_answer_first(&record));
 		let on = IdeaOn::Chat("Sets".into());

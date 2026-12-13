@@ -19,6 +19,7 @@ use gs_base::tasks::detach;
 use gs_base::{clock, ids, text, time};
 use gs_core::messages::compaction_marks::active_compaction_of;
 use gs_core::session::prices::CallUsage;
+use gs_engine::turn::messages::{agent_model, agent_model_id};
 use gs_core::session::compaction::{
 	KEEP_RECENT_TOKENS, build_compaction_prompt, compaction_cut_index, compaction_span, effective_threshold_tokens, lesson_tokens, local_summary, new_compaction_marker, plan_tree_to_text,
 	serialize_for_summary,
@@ -112,12 +113,30 @@ pub(crate) fn ensure_compacted(app: &App, deps: &CompactionDeps, chat_id: &str) 
 	shorten_logged(app, deps, chat_id);
 }
 
+/// The compaction settings for a lesson, shared by the turn-start gate and the settle kick.
+pub(crate) fn compaction_deps(effective: &Json) -> CompactionDeps {
+	CompactionDeps { model_id: agent_model_id(), threshold_tokens: summarize_at_tokens(effective, &agent_model()) }
+}
+
 /// The settle kick: shortens now if the turn pushed the lesson over, and (re)starts the quiet wait
 /// for the real summary.
 pub(crate) fn kick_compaction(app: &Arc<App>, build_deps: BuildDeps, chat_id: &str) {
 	let Some(deps) = build_deps() else { return };
 	shorten_logged(app, &deps, chat_id);
 	refine_when_quiet(app, build_deps, chat_id, REFINE_QUIET_MS);
+}
+
+/// The settle kick for `chat_id`, reading the chat and its settings lazily on each check.
+pub(crate) fn kick_chat_compaction(app: &Arc<App>, chat_id: &str) {
+	let weak = Arc::downgrade(app);
+	let id = chat_id.to_owned();
+	let build = Arc::new(move || {
+		let app = weak.upgrade()?;
+		app.stores.chats.get_chat(&id)?;
+		let effective = app.stores.settings.effective_settings().ok()?;
+		Some(compaction_deps(&effective))
+	});
+	kick_compaction(app, build, chat_id);
 }
 
 /// Refines after `delay_ms` on the app clock; a later call starts the wait again, and a turn

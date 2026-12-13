@@ -776,16 +776,7 @@ fn a_read_only_chats_writing_keys_show_switched_off_and_send_nothing() {
 	lesson.play(300);
 	assert!(off(&mut lesson, "answer"), "answer is not switched off in a read-only chat");
 
-	// A checkpoint's Continue.
-	lesson.cx.update(|cx| {
-		lesson.page.update(cx, |page, cx| {
-			page.set_fixture_waits(Waits::Nothing(None), cx);
-			std::rc::Rc::make_mut(&mut page.blocks).push(Block::Checkpoint { stop_of: "c1".into(), next_title: Some("Base rates".into()) });
-			cx.notify();
-		});
-	});
-	settle(&mut lesson.cx, lesson.window);
-	assert!(off(&mut lesson, "next"), "Continue is not switched off in a read-only chat");
+	// End plan stays off in a read-only chat.
 	lesson.cx.update(|cx| lesson.page.update(cx, LessonPage::end_plan));
 	assert!(lesson.read(|page| page.plan_running), "End plan ended the plan of a read-only chat");
 

@@ -6,8 +6,7 @@
 	"crates/core/src/contracts/chat.rs: Never wait for a go-ahead.": "Tells the teacher the opposite: go on in the same reply.",
 	"crates/app/src/derive/lesson.rs: \"Continue\"": "The go-ahead in a plan lesson after a problem given up, once its solution is read.",
 	"crates/app/src/derive/lesson.rs: \"Next problem\"": "The go-ahead in practice after a problem given up, once its solution is read.",
-	"crates/app/src/derive/one_window.rs: \"Continue\"": "The Continue hero on Home reopens an unfinished lesson; not a key inside a lesson.",
+	"crates/app/src/derive/one_window.rs: \"Continue\"": "The Continue hero on a space's page reopens an unfinished lesson; not a key inside a lesson.",
 	"crates/app/src/kit/onboarding.rs: \"Continue\"": "A first-launch setup step, not a lesson.",
-	"crates/app/src/look/quiet/deadline_detail.rs: \"Continue\"": "Reopens the deadline's unfinished study lesson; not a key inside a lesson.",
-	"crates/app/src/look/quiet/home/middle.rs: \"Continue\"": "Reopens an unfinished lesson from Home; not a key inside a lesson."
+	"crates/app/src/look/quiet/deadline_detail.rs: \"Continue\"": "Reopens the deadline's unfinished study lesson; not a key inside a lesson."
 }
