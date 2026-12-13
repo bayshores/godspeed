@@ -21,7 +21,7 @@ use gpui_kit::{AnyElement, App, ElementId, Pixels, TestSupportExt as _, Window, 
 use super::housing::{gutter_width, traffic_gutter};
 use super::RIGHT_PAD;
 use crate::derive::bar_lines;
-use crate::derive::bar_tabs::Shows;
+use crate::derive::bar_tabs::Fill;
 use crate::frame::window::drags;
 use crate::kit::bar_tile::GAP;
 use crate::kit::popup::{self, Bar};
@@ -65,10 +65,10 @@ pub(super) struct Beside {
 }
 
 /// The tab row as the bar's form counts it, at rest: the least room it takes with the crumb before
-/// it, how many tabs a room shows, and the room the crumb before it takes as drawn.
+/// it, what a room shows of it, and the room the crumb before it takes as drawn.
 pub(super) struct Fold {
 	pub(super) least: f32,
-	pub(super) shows: Shows,
+	pub(super) fill: Fill,
 	pub(super) before: f32,
 }
 
@@ -101,7 +101,7 @@ impl Groups {
 		let on_one = self.on_one(beside);
 		let need = on_one + fold.least;
 		let extra = (beside.teacher - beside.square).max(0.);
-		let from = bar_lines::one_line_from(need, (on_one + fold.before, self.on_two(beside) + fold.before), extra, &fold.shows);
+		let from = bar_lines::one_line_from(need, (on_one + fold.before, self.on_two(beside) + fold.before), extra, &fold.fill);
 		bar_lines::two_lines(waits, (need, from), room)
 	}
 }
@@ -111,9 +111,9 @@ impl Groups {
 struct Kept {
 	/// The groups as drawn on the frame before.
 	groups: Cell<Option<Groups>>,
-	/// The place, the words' look and the text size (as bits) the groups were drawn for; words
-	/// drawn for another are not this page's.
-	drawn_for: RefCell<Option<(Place, bool, u32)>>,
+	/// The place, the words' look, whether the right column's toggle shows, and the text size (as
+	/// bits) the groups were drawn for; words drawn for another are not this page's.
+	drawn_for: RefCell<Option<(Place, bool, bool, u32)>>,
 	/// Whether the page's words were at rest in their look when the groups were drawn.
 	words_still: Cell<bool>,
 	/// Whether the bar is two lines, once the groups have said.
@@ -137,28 +137,22 @@ pub(super) struct Measures {
 }
 
 /// The groups as drawn on the frame before, for a bar drawn now for `drawn_for`: the place,
-/// whether the page's words are compact, and the text size's bits; `words_still` is whether the
-/// words are at rest in their look this frame, which the next frame's choice reads. A new window
-/// starts with none, so its bar takes its form as one line would.
-pub(super) fn measures(drawn_for: (Place, bool, u32), words_still: bool, window: &mut Window, cx: &mut App) -> Measures {
+/// whether the page's words are compact, whether the right column's toggle shows, and the text
+/// size's bits; `words_still` is whether the words are at rest in their look this frame, which the
+/// next frame's choice reads. A new window starts with none, so its bar takes its form as one line
+/// would.
+pub(super) fn measures(drawn_for: (Place, bool, bool, u32), words_still: bool, window: &mut Window, cx: &mut App) -> Measures {
 	let kept = window.use_keyed_state(ElementId::Name("top-bar:lines".into()), cx, |_, _| Rc::new(Kept::default())).read(cx).clone();
 	let last = kept.groups.replace(None);
-	let page = (drawn_for.0.clone(), drawn_for.2);
+	let page = (drawn_for.0.clone(), drawn_for.3);
 	let fresh = kept.drawn_for.replace(Some(drawn_for.clone())).as_ref() == Some(&drawn_for);
 	let words_still = kept.words_still.replace(words_still);
 	Measures { kept, last, fresh, page, words_still }
 }
 
 impl Measures {
-	/// The room the bar leaves the tab row and the crumb before it in `room` points, in the form it
-	/// is in, from the groups drawn on the frame before; none before the first or for another page.
-	pub(super) fn nav_room(&self, beside: &Beside, room: f32) -> Option<f32> {
-		let groups = self.last.filter(|_| self.fresh)?;
-		Some(room - if self.kept.two.get() == Some(true) { groups.on_two(beside) } else { groups.on_one(beside) })
-	}
-
 	/// `group` in a box that keeps its drawn width for the next frame's choice and moves.
-	pub(super) fn measured(&self, group: Group, content: impl IntoElement) -> AnyElement {
+	fn measured(&self, group: Group, content: impl IntoElement) -> AnyElement {
 		let kept = self.kept.clone();
 		div()
 			.flex_none()
@@ -183,10 +177,11 @@ impl Measures {
 	/// from them is there at once.
 	pub(super) fn lines(self, beside: &Beside, fold: &Fold, room: f32, window: &mut Window, cx: &mut App) -> Lines {
 		let was = self.kept.two.get();
+		let holding_words = self.last.filter(|_| self.fresh).is_some() && was == Some(true) && !self.words_still;
 		let chosen = match self.last.filter(|_| self.fresh) {
 			// While the page's words travel between their looks they measure narrower or wider than at
 			// rest, so two lines hold until the words rest.
-			Some(_) if was == Some(true) && !self.words_still => was,
+			Some(_) if holding_words => was,
 			Some(groups) => {
 				let waiting_on = self.kept.waiting_on.borrow().clone();
 				// Two lines taken on another page or text size, or while the words traveled, are
@@ -216,7 +211,7 @@ impl Measures {
 		let settled = self.last.is_none() || (shift - end).abs() < REST;
 		let ease = motion::easing(half_move.curve);
 		let half = |from: f32| ease.sample(((shift - from) * 2.).clamp(0., 1.));
-		Lines { drop: half(0.), slide: half(0.5), settled, two, measures: self }
+		Lines { drop: half(0.), slide: half(0.5), settled, two, holding_words, measures: self }
 	}
 }
 
@@ -227,6 +222,8 @@ pub(super) struct Lines {
 	slide: f32,
 	settled: bool,
 	two: bool,
+	/// Holding two lines while the page's words travel between their looks, before choosing anew.
+	holding_words: bool,
 	measures: Measures,
 }
 
@@ -239,6 +236,14 @@ impl Lines {
 	/// Two lines, or on the way to them.
 	pub(super) fn two(&self) -> bool {
 		self.two
+	}
+
+	/// The room the bar leaves the tab row and the crumb before it in `room` points, in the form it
+	/// chose this frame, from the groups drawn on the frame before; none before the first, for
+	/// another page, or while two lines hold until the page's words rest.
+	pub(super) fn nav_room(&self, beside: &Beside, room: f32) -> Option<f32> {
+		let groups = self.measures.last.filter(|_| self.measures.fresh && !self.holding_words)?;
+		Some(room - if self.two { groups.on_two(beside) } else { groups.on_one(beside) })
 	}
 
 	pub(super) fn measured(&self, group: Group, content: impl IntoElement) -> AnyElement {

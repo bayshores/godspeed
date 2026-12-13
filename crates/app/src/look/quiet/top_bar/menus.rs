@@ -218,16 +218,37 @@ pub(super) fn left_column_toggle(parts: &FrameParts, cx: &App) -> Option<AnyElem
 }
 
 /// The right column's toggle (`ctl:head:right-col`, `⌥⌘B`), on a workspace with a right column
-/// (`>= TWO_COL_AT`). It is never lit; its column shows whether it is open.
-pub(super) fn right_column_toggle(parts: &FrameParts, cx: &App) -> Option<AnyElement> {
-	if !parts.has_right_column {
+/// (`>= TWO_COL_AT`). It is never lit; its column shows whether it is open. While `shown` glides
+/// between 0 and 1 across `TWO_COL_AT`, it is drawn clipped and non-interactive so the words beside
+/// it travel smoothly instead of jumping.
+pub(super) fn right_column_toggle(parts: &FrameParts, shown: f32, cx: &App) -> Option<AnyElement> {
+	if shown <= 0. {
 		return None;
 	}
-	let toggle_frame = parts.frame.clone();
-	let key = bar_tile::icon("head", "right-col", IconName::PanelRight, "Panels", cx)
-		.aria_expanded(parts.right_col_open)
-		.on_click(move |_, window, cx| toggle_frame.update(cx, |frame, cx| frame.toggle_right_column(window, cx)));
-	Some(key.into_any_element())
+	if parts.has_right_column && shown >= 1. {
+		let toggle_frame = parts.frame.clone();
+		let key = bar_tile::icon("head", "right-col", IconName::PanelRight, "Panels", cx)
+			.aria_expanded(parts.right_col_open)
+			.on_click(move |_, window, cx| toggle_frame.update(cx, |frame, cx| frame.toggle_right_column(window, cx)));
+		return Some(key.into_any_element());
+	}
+	let tokens = &cx.look().tokens;
+	let tile_h = tokens.size.bar_tile_h();
+	let tile = bar_tile::still(cx)
+		.w(tile_h)
+		.px(px(0.))
+		.justify_center()
+		.child(gpui_kit::component::Icon::new(IconName::PanelRight).size(px(bar_tile::ICON)).text_color(tokens.bar.ink));
+	let shown = shown.clamp(0., 1.);
+	Some(
+		crate::kit::clipping(div(), "bar-right-col")
+			.flex_none()
+			.ml(px(-bar_tile::GAP * (1. - shown)))
+			.w(px(f32::from(tile_h) * shown))
+			.opacity(shown)
+			.child(tile)
+			.into_any_element(),
+	)
 }
 
 /// Graph with its key cap, as a tile; on the Graph page it goes back to the space. The cap shows in

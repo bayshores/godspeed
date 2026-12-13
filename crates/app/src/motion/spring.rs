@@ -72,6 +72,14 @@ impl Channel {
 		self.spring = spring;
 	}
 
+	/// Moves the value and its target `by` as much at `now`, as what it is measured against moves:
+	/// at rest it is at its new place at once, and on its way it keeps its way and its speed.
+	pub(crate) fn slide(&mut self, by: f64, now: f64) {
+		self.advance(now);
+		self.value += by;
+		self.target += by;
+	}
+
 	/// The value at `now`.
 	pub(crate) fn advance(&mut self, now: f64) -> f64 {
 		let gap = (now - self.last).max(0.);

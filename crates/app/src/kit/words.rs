@@ -10,8 +10,9 @@ use std::sync::{Arc, LazyLock};
 
 use gpui_kit::base::{ElementExt as _, SelectableText};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, AnyView, App, Bounds, Context, Div, ElementId, Font, FontFeatures, FontStyle, Global, HighlightStyle, Hsla, Pixels, ShapedLine, SharedString, StyledText, TestSupportExt as _, TextRun, Window, WindowId, div, font, point, px};
+use gpui_kit::{AnyElement, AnyView, App, Bounds, Context, Div, ElementId, Font, FontFeatures, FontStyle, Global, HighlightStyle, Hsla, Pixels, ShapedLine, SharedString, StyledText, TestSupportExt as _, TextRun, Window, WindowId, div, font, point, px, transparent_black};
 
+use super::fade_end::fading;
 use crate::look::ActiveLook as _;
 use crate::look::glass::Glass;
 use crate::look::tokens::{Tokens, TypeRole, TypeScale};
@@ -171,6 +172,8 @@ enum Fit {
 	Own,
 	/// One line, cut with an ellipsis where the room ends.
 	Cut,
+	/// One line that fades out where the room ends, in place of an ellipsis (`kit::fade_end`).
+	Fades,
 	/// As many lines as the room needs, as wide as its parent.
 	Wraps,
 	/// Wrapped onto at most this many lines, the last cut with an ellipsis.
@@ -210,6 +213,12 @@ impl Words {
 	/// Cut with an ellipsis where the room ends, instead of taking its own width.
 	pub(crate) fn cut(mut self) -> Words {
 		self.fit = Fit::Cut;
+		self
+	}
+
+	/// Fades out where the room ends, instead of taking its own width.
+	pub(crate) fn fades(mut self) -> Words {
+		self.fit = Fit::Fades;
 		self
 	}
 
@@ -426,12 +435,14 @@ impl RenderOnce for Words {
 		let line = match self.fit {
 			Fit::Own => line.whitespace_nowrap().flex_none(),
 			Fit::Cut => line.whitespace_nowrap().min_w_0().max_w_full().overflow_hidden().text_ellipsis(),
+			// Its own words are clear, for the layout; the fade draws them.
+			Fit::Fades => line.relative().whitespace_nowrap().min_w_0().max_w_full().overflow_hidden().text_color(transparent_black()).child(fading(self.text.clone(), color)),
 			// Words that wrap give way in a row, so the parts beside them keep their room.
 			Fit::Wraps => line.whitespace_normal().w_full().min_w_0(),
 			Fit::Clamped(lines) => line.whitespace_normal().w_full().min_w_0().line_clamp(lines).text_ellipsis(),
 		};
 		let line = if italic { line.italic() } else { line };
-		let kind = if matches!(self.fit, Fit::Cut | Fit::Clamped(_)) { "cut" } else { "txt" };
+		let kind = if matches!(self.fit, Fit::Cut | Fit::Fades | Fit::Clamped(_)) { "cut" } else { "txt" };
 		let full = self.text.clone();
 		let text: AnyElement = match (&self.name, self.selectable) {
 			(Some(name), true) => SelectableText::new(ElementId::Name(format!("sel:{name}").into()), self.text).into_any_element(),
@@ -442,7 +453,7 @@ impl RenderOnce for Words {
 			Some(name) => {
 				let line = line.id(ElementId::Name(format!("{kind}:{name}").into())).child(text);
 				let lines = match self.fit {
-					Fit::Cut => Some(1),
+					Fit::Cut | Fit::Fades => Some(1),
 					Fit::Clamped(lines) => Some(lines),
 					Fit::Own | Fit::Wraps => None,
 				};

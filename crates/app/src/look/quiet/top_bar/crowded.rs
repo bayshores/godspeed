@@ -1,7 +1,7 @@
 //! Which look the bar takes on this page (`derive/bar_look.rs`): the wide look only while it shows
-//! every tab in the room its row has. A chat in no space has its crumb before the tabs, and the
-//! crumb grows into the wide look, so the choice counts the crumb as drawn on the frame before with
-//! the room its title has still to grow.
+//! every tab, with every name at its least, in the room its row has. A chat in no space has its
+//! crumb before the tabs, and the crumb grows into the wide look, so the choice counts the crumb as
+//! drawn on the frame before with the room its title has still to grow.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -11,9 +11,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, ElementId, Window};
 
 use super::super::lesson_head::TITLE_ROOM;
-use super::lines::{Beside, Measures};
-use super::row;
-use super::tabs::{Tab, TabLook};
+use super::lines::{Beside, Lines};
 use crate::derive::bar_look;
 use crate::kit::bar_tile::GAP;
 
@@ -31,14 +29,18 @@ fn kept(window: &mut Window, cx: &mut App) -> Rc<Kept> {
 	window.use_keyed_state(ElementId::Name("top-bar:look".into()), cx, |_, _| Rc::new(Kept::default())).read(cx).clone()
 }
 
-/// Whether the bar takes its wide look in `width` points, with `tabs` its tabs drawn in the wide
-/// `look`, and `loose` when a chat's crumb stands before them.
-pub(super) fn wide(tabs: &[Tab], look: TabLook, loose: bool, (measures, beside): (&Measures, &Beside), width: f32, window: &mut Window, cx: &mut App) -> bool {
+/// How much wider a chat's crumb before the tabs can still grow as it travels to the wide look.
+pub(super) fn crumb_to_come(toward: f32) -> f32 {
+	(TITLE_ROOM.1 - TITLE_ROOM.0) * (1. - toward)
+}
+
+/// Whether the bar takes its wide look in `width` points, where its tabs take `every_tab` points
+/// with every name at its least, and `loose` when a chat's crumb stands before them.
+pub(super) fn wide(every_tab: f32, loose: bool, (lines, beside): (&Lines, &Beside), width: f32, window: &mut Window, cx: &mut App) -> bool {
 	let kept = kept(window, cx);
-	let every_tab = row::shows(tabs, look, window, cx).every_tab();
 	// The most the crumb takes in the wide look; the rename field grows less than the title.
-	let crumb = if loose { kept.crumb.get().map(|(drawn, toward)| drawn + (TITLE_ROOM.1 - TITLE_ROOM.0) * (1. - toward) + GAP) } else { Some(0.) };
-	let room = measures.nav_room(beside, width).zip(crumb).map(|(room, crumb)| room - crumb);
+	let crumb = if loose { kept.crumb.get().map(|(drawn, toward)| drawn + crumb_to_come(toward) + GAP) } else { Some(0.) };
+	let room = lines.nav_room(beside, width).zip(crumb).map(|(room, crumb)| room - crumb);
 	let wide = bar_look::wide(kept.wide.get(), width, every_tab, room);
 	kept.wide.set(Some(wide));
 	wide

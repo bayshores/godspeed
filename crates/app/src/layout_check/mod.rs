@@ -66,6 +66,7 @@ mod screens_space_dialogs;
 mod screens_state;
 mod screens_study;
 mod screens_sync;
+mod screens_tab_names;
 mod screens_tab_row;
 mod screens_teacher;
 mod screens_top_bar;

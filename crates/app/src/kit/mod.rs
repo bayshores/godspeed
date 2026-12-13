@@ -25,6 +25,7 @@ pub(crate) mod deadlines;
 pub(crate) mod demo_card;
 pub(crate) mod dialog;
 pub(crate) mod error_line;
+mod fade_end;
 pub(crate) mod field;
 pub(crate) mod figure_sheet;
 pub(crate) mod files_in;

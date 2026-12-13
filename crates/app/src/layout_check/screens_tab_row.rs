@@ -455,13 +455,13 @@ fn a_tiles_cut_end_is_not_drawn_past_its_marked_span() {
 	assert!(outside.is_empty(), "a part of the cut tab lies outside its marked span on the left, top or bottom (span x {} to {}, y {} to {}): {outside:?}", f32::from(span.left()), f32::from(span.right()), f32::from(span.top()), f32::from(span.bottom()));
 }
 
-/// While the open tab's `⋮` grows under "N more", the end the row cuts away takes no press. Where
-/// it lies under the bare bar, a press opens nothing; only the cut keeps it off the `⋮` there.
-/// Where "N more" lies over it, a press opens "N more" and the tab's menu stays shut.
+/// While the open tab's `⋮` grows, the end the row cuts away takes no press: where it lies under the
+/// bare bar, a press opens nothing, since only the cut keeps it off the `⋮` there. "N more" travels
+/// with the tiles before it as they grow, so it never lies over the tab.
 #[test]
-fn a_press_on_the_hidden_end_of_a_growing_tab_goes_to_the_tile_over_it() {
+fn a_press_on_the_hidden_end_of_a_growing_tab_opens_nothing_and_n_more_never_covers_it() {
 	let now = clock::now_ms();
-	let mut pressed = Vec::new();
+	let (mut pressed, mut covered) = (Vec::new(), Vec::new());
 	for (from, name) in [(Place::SavedLesson("chat_loose".into()), "a chat in no space"), (space(0), "Probability")] {
 		let (mut cx, window, frame) = open(FOLDS_AT, move |_| views::with_data(now), from);
 		settle(&mut cx, window);
@@ -469,33 +469,32 @@ fn a_press_on_the_hidden_end_of_a_growing_tab_goes_to_the_tile_over_it() {
 		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
 		let (tile_name, dots_name) = (format!("tab-tile:space:{}", space_id(1)), format!("ctl:nav:space-more-{}", space_id(1)));
 		let mut cut = None;
-		for _ in 0..72 {
+		for at in 1..=72 {
 			next_frame(&mut cx, window);
 			let parts = [format!("tab-shown:space:{}", space_id(1)), tile_name.clone(), dots_name.clone(), "ctl:nav:more-spaces".to_owned()].map(|name| bounds_named(&mut cx, window, &name));
 			if let [Some(span), Some(tile), Some(dots), Some(more)] = parts {
-				// The `⋮` in the tile's cut-away end: first under the bare bar, then under "N more".
+				if more.left() < tile.right() - px(0.5) {
+					covered.push(format!("from {name}, frame {at}: \"N more\" from x {:.1} lies over the tab, which ends at x {:.1}", f32::from(more.left()), f32::from(tile.right())));
+				}
+				// The `⋮` in the tile's cut-away end, under the bare bar.
 				let hidden = dots.intersect(&tile);
 				let bare = Bounds::from_corners(point(span.right().max(hidden.left()), hidden.top()), point(more.left().min(hidden.right()), hidden.bottom()));
-				let under = hidden.intersect(&more);
-				let wide = |part: &Bounds<Pixels>| part.size.width >= px(2.) && part.size.height >= px(2.);
-				if wide(&bare) && wide(&under) {
+				if bare.size.width >= px(2.) && bare.size.height >= px(2.) {
 					let edges = format!("span x to {:.1}, tile x to {:.1}, `⋮` x {:.1} to {:.1}, \"N more\" x from {:.1}", f32::from(span.right()), f32::from(tile.right()), f32::from(dots.left()), f32::from(dots.right()), f32::from(more.left()));
-					cut = Some((tile, bare, more, under, edges));
+					cut = Some((tile, bare, edges));
 					break;
 				}
 			}
 		}
-		let Some((tile, bare, more, under, edges)) = cut else { continue };
+		let Some((tile, bare, edges)) = cut else { continue };
 		let opened = |cx: &mut HeadlessAppContext| cx.update(|cx| (popup::is_open("more-spaces-menu", cx), popup::is_open(&format!("space-more:{}", space_id(1)), cx)));
 		cx.update_window(window, |_, window, cx| window.click_at(ElementId::Name(tile_name.clone().into()), bare.center() - tile.origin, cx)).unwrap();
 		let on_bare = opened(&mut cx);
 		assert_eq!(on_bare, (false, false), "from {name}, a press at x {:.1}, on the bare bar over the tab's cut-away `⋮` ({edges}), opened (\"N more\"'s menu, the tab's menu) = {on_bare:?}", f32::from(bare.center().x));
-		cx.update_window(window, |_, window, cx| window.click_at(ElementId::Name("ctl:nav:more-spaces".into()), under.center() - more.origin, cx)).unwrap();
-		let on_more = opened(&mut cx);
-		assert_eq!(on_more, (true, false), "from {name}, a press at x {:.1}, on \"N more\" over the tab's cut-away `⋮` ({edges}), opened (\"N more\"'s menu, the tab's menu) = {on_more:?}", f32::from(under.center().x));
 		pressed.push(name);
 	}
-	assert!(pressed.contains(&"a chat in no space"), "the tab's `⋮` never lay in its cut-away end under both the bare bar and \"N more\"; pressed from {pressed:?}");
+	assert!(covered.is_empty(), "{}", covered.join("\n"));
+	assert!(pressed.contains(&"a chat in no space"), "the tab's `⋮` never lay in its cut-away end under the bare bar; pressed from {pressed:?}");
 }
 
 /// The teacher's key and its words while the teacher waits on the learner: its width and whether

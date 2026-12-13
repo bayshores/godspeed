@@ -1,13 +1,14 @@
 //! A drag of the window's edge, ten points a frame from 640 to 2200 and back, over each page that
 //! took Home's place: the "+" page with no space, with closed spaces to reopen and with chats in no
-//! space; the Unsorted chats list; a read-only chat with its foot beside eight open spaces; and a
-//! space's page beside seven others. On every frame nothing is outside the window, covered, cut off
+//! space; the Unsorted chats list; a read-only chat with its foot beside eight open spaces; a
+//! space's page beside seven others; and a space's page beside four others under real class names.
+//! On every frame nothing is outside the window, covered, cut off
 //! or a hollow box. No part changes place in one frame: a part may follow the window's edge, a point
 //! for a point, and any move beyond that travels over frames, none carrying more than half of it,
 //! each edge one way. A part that arrives on its way may, on its first frame, move with the parts of
 //! its area already drawn, never more; after that it is held to the same rule. No part blinks out
-//! for a frame or two. Getting wider, a wider window never shows fewer tabs; getting narrower, the
-//! bar may show more tabs where it takes two lines. Each way, the bar changes between one line and
+//! for a frame or two. Getting wider, a wider window never shows fewer tabs or tags, nor any tab's
+//! name shorter; getting narrower, the bar may show more where it takes two lines. Each way, the bar changes between one line and
 //! two at most once (`derive::bar_lines::two_lines`). At both ends, at rest, the page keeps every
 //! layout rule and asks for no frame.
 
@@ -25,6 +26,7 @@ use super::motion::drawn_breaches;
 use super::reach::click_in_sight;
 use super::rules::{self, Found};
 use super::screens_ask::{sample_models, unhealthy_setup};
+use super::screens_tab_names::{first_space, long_named};
 use super::screens_tab_row::{resize_now, with_spaces};
 use super::space_page_motion::next_frame;
 use super::{check_frame_rules, frames_asked_at_rest, open, settle, views};
@@ -130,13 +132,14 @@ fn parts(found: &[Found]) -> Vec<(String, (String, Bounds<Pixels>))> {
 	told_apart(drawn.filter(|(name, _)| ["ctl:", "reg:", "txt:", "cut:"].iter().any(|kind| name.starts_with(kind))))
 }
 
-/// The area of a part, where a menu's anchor (`reg:pop-key:`) is in the area of the key it holds
-/// and a bar-tile share clip (`reg:clip:bar-share:`) is in the area of the key that holds it.
+/// The area of a part, where a menu's anchor (`reg:pop-key:`) is in the area of the key it holds,
+/// since it is drawn as that key, and a box that clips part of a key (`reg:clip:`), as a tab's tag
+/// that comes and goes, in the area of the innermost key it is in, since it moves with that key.
 fn area_of(part: &Found, found: &[Found]) -> String {
 	let key = if part.name.starts_with("reg:pop-key:") {
 		found.iter().find(|other| other.name.starts_with("ctl:") && other.inside(part))
-	} else if part.name.starts_with("reg:clip:bar-share:") {
-		found.iter().find(|other| other.name.starts_with("ctl:") && part.inside(other))
+	} else if part.name.starts_with("reg:clip:") {
+		found.iter().rfind(|other| other.name.starts_with("ctl:") && part.inside(other))
 	} else {
 		None
 	};
@@ -251,10 +254,12 @@ struct Moved {
 }
 
 /// What the bar showed on one frame of a drag: the window's width, how many spaces' tabs it drew,
-/// and its height.
+/// how many of their tags, each tab's name by the width of its box, and its height.
 struct BarFrame {
 	width: f32,
 	tabs: usize,
+	tags: usize,
+	names: Vec<(String, f32)>,
 	height: f32,
 }
 
@@ -332,9 +337,9 @@ impl Drag {
 	}
 
 	/// Over one way of a drag, from the bar at rest before it and on each frame: getting wider, a
-	/// frame that shows fewer tabs than the one before; and a bar that changes between one line and
-	/// two more than once. Past the middle of the heights of `one` line and `two`, the bar counts as
-	/// two lines.
+	/// frame that shows fewer tabs or tags than the one before, or a tab's name shorter; and a bar
+	/// that changes between one line and two more than once. Past the middle of the heights of `one`
+	/// line and `two`, the bar counts as two lines.
 	fn bar(&mut self, page: &str, way: &str, frames: &[BarFrame], (one, two): (f32, f32)) {
 		for frame in frames {
 			if frame.height <= 0. {
@@ -344,8 +349,22 @@ impl Drag {
 			}
 			self.min_tabs = Some(self.min_tabs.map_or(frame.tabs, |min| min.min(frame.tabs)));
 		}
-		for pair in frames.windows(2).filter(|pair| pair[1].width > pair[0].width && pair[1].tabs < pair[0].tabs) {
-			self.breaches.push(format!("{page}, getting {way}: {} tabs shown at {} but {} at {}, a wider window", pair[0].tabs, pair[0].width, pair[1].tabs, pair[1].width));
+		for pair in frames.windows(2).filter(|pair| pair[1].width > pair[0].width) {
+			let (narrow, wide) = (&pair[0], &pair[1]);
+			let fewer = |what: &str, (was, now): (usize, usize)| format!("{page}, getting {way}: {was} {what} shown at {} but {now} at {}, a wider window", narrow.width, wide.width);
+			if wide.tabs < narrow.tabs {
+				self.breaches.push(fewer("tabs", (narrow.tabs, wide.tabs)));
+			}
+			if wide.tags < narrow.tags {
+				self.breaches.push(fewer("tags", (narrow.tags, wide.tags)));
+			}
+			for (name, was) in &narrow.names {
+				if let Some((_, now)) = wide.names.iter().find(|(other, _)| other == name)
+					&& *now < was - WAY
+				{
+					self.breaches.push(format!("{page}, getting {way}: {name} is {was:.1} wide at {} but {now:.1} at {}, a wider window", narrow.width, wide.width));
+				}
+			}
 		}
 		let middle = (one + two) / 2.;
 		let changes: Vec<String> = frames.windows(2).filter(|pair| (pair[0].height > middle) != (pair[1].height > middle)).map(|pair| pair[1].width.to_string()).collect();
@@ -487,7 +506,13 @@ fn bar_frame(cx: &mut HeadlessAppContext, window: AnyWindowHandle, width: f32) -
 	cx.update_window(window, |_, window, _| {
 		let elements = window.elements();
 		let height = window.try_find(reg("top-bar")).map_or(0., |bar| f32::from(bar.bounds().size.height));
-		BarFrame { width, tabs: tabs_shown(&elements), height }
+		let named = |el: &&ElementSnapshot| match el.path().last() {
+			Some(ElementId::Name(name)) => Some(name.to_string()),
+			_ => None,
+		};
+		let tags = elements.iter().filter_map(|el| named(&el)).filter(|name| name.starts_with("txt:nav:work-") || name.starts_with("txt:nav:days-")).count();
+		let names = elements.iter().filter_map(|el| named(&el).filter(|name| name.starts_with("cut:nav:space-")).map(|name| (name, f32::from(el.bounds().size.width)))).collect();
+		BarFrame { width, tabs: tabs_shown(&elements), tags, names, height }
 	})
 	.unwrap()
 }
@@ -558,6 +583,14 @@ fn a_read_only_chat_holds_through_a_drag() {
 	settle(&mut cx, window);
 	assert!(shows(&mut cx, window, words("lesson", "read-only-line")) && shows(&mut cx, window, ctl("lesson", "move-to-space")), "the read-only chat with its foot");
 	holds(&drag(&mut cx, window, "a read-only chat", None), "a read-only chat", 30);
+}
+
+#[test]
+fn a_space_page_among_five_with_real_class_names_holds_through_a_drag() {
+	let now = clock::now_ms();
+	let (mut cx, window, _) = open(NARROWEST, move |_| long_named(5, now), first_space());
+	settle(&mut cx, window);
+	holds(&drag(&mut cx, window, "a space's page among five with real class names", None), "a space's page among five with real class names", 40);
 }
 
 #[test]
@@ -676,7 +709,7 @@ fn a_slow_turn_back_across_a_pause_breaches() {
 /// and shows more tabs does not breach, and one that changes twice does.
 #[test]
 fn fewer_tabs_on_a_wider_window_and_a_second_change_of_form_breach() {
-	let frame = |width: f32, tabs: usize, height: f32| BarFrame { width, tabs, height };
+	let frame = |width: f32, tabs: usize, height: f32| BarFrame { width, tabs, tags: 0, names: Vec::new(), height };
 	let mut drag = Drag::default();
 	drag.bar("once", "wider", &[frame(1060., 2, 96.), frame(1070., 3, 72.), frame(1080., 3, 48.), frame(1090., 4, 48.)], (48., 96.));
 	assert!(drag.breaches.is_empty(), "{:?}", drag.breaches);
@@ -692,5 +725,17 @@ fn fewer_tabs_on_a_wider_window_and_a_second_change_of_form_breach() {
 	assert_eq!(narrower.breaches, ["back, getting narrower: the bar changed between one line and two 2 times, by 1080, 1070"]);
 }
 
-
-
+/// Getting wider, a frame that shows fewer tags or a tab's name shorter breaches; a name that grows,
+/// more tags, and a name that leaves with its tab do not. Getting narrower, both may.
+#[test]
+fn fewer_tags_or_a_shorter_name_on_a_wider_window_breach() {
+	let frame = |width: f32, tags: usize, names: &[(&str, f32)]| BarFrame { width, tabs: 3, tags, names: names.iter().map(|(name, width)| ((*name).to_owned(), *width)).collect(), height: 48. };
+	let mut drag = Drag::default();
+	drag.bar("growing", "wider", &[frame(1300., 2, &[("a", 140.), ("b", 140.)]), frame(1310., 3, &[("a", 145.), ("b", 140.)]), frame(1320., 3, &[("a", 150.)])], (48., 96.));
+	assert!(drag.breaches.is_empty(), "{:?}", drag.breaches);
+	drag.bar("shrinking", "wider", &[frame(1300., 3, &[("a", 150.)]), frame(1310., 2, &[("a", 140.)])], (48., 96.));
+	assert_eq!(drag.breaches, ["shrinking, getting wider: 3 tags shown at 1300 but 2 at 1310, a wider window", "shrinking, getting wider: a is 150.0 wide at 1300 but 140.0 at 1310, a wider window"]);
+	let mut narrower = Drag::default();
+	narrower.bar("narrowing", "narrower", &[frame(1310., 3, &[("a", 150.)]), frame(1300., 2, &[("a", 140.)])], (48., 96.));
+	assert!(narrower.breaches.is_empty(), "{:?}", narrower.breaches);
+}

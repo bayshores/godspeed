@@ -1,5 +1,6 @@
 //! The top bar's look: the wide look, with the tabs' tags, their long names and the wider crumbs,
-//! or the compact one. Crowded, the bar takes the compact look before any tab folds.
+//! or the compact one. Crowded, the wide look shortens its names first; the bar takes the compact
+//! look once they are at their least, and before any tab folds (`bar_tabs`).
 
 use super::bar_lines::DEAD_BAND;
 
@@ -7,7 +8,8 @@ use super::bar_lines::DEAD_BAND;
 pub(crate) const WIDE_FROM: f32 = 1080.;
 
 /// Whether the bar takes its wide look at `width`: from `WIDE_FROM`, while the wide look shows
-/// every tab, which takes `every_tab` points, in the `room` its row has. A compact bar takes it
+/// every tab, which takes `every_tab` points with every name at its least, in the `room` its row
+/// has. A compact bar takes it
 /// only with a dead band to spare, so a bar at the limit keeps its look. With no room known yet the
 /// bar keeps the look it `was` in, or takes the wide one from `WIDE_FROM`.
 pub(crate) fn wide(was: Option<bool>, width: f32, every_tab: f32, room: Option<f32>) -> bool {

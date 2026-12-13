@@ -1,7 +1,8 @@
 //! The tab row: the tabs that fit in their order, the open one always, "N more" for the rest and
 //! "+". When the row changes (a tab folds or unfolds, a tab grows its `⋮`), each tile travels from
 //! where it was to its new place on the Zen spring; its place in the layout is where it ends, and
-//! while it travels it is drawn moved from there. Every tile starts its trip together on the same
+//! while it travels it is drawn moved from there, carried along as the names, tags and `⋮` before
+//! it glide, so it never turns back. Every tile starts its trip together on the same
 //! spring, so two tiles never cross. A tile new to the row rides in from the end of the tile before
 //! it, and a tile is drawn only up to the next one and the row's end, so one that joins the row is
 //! uncovered as the row moves out of its way, and one that the row's end overtakes, as a window
@@ -9,10 +10,14 @@
 //! rides out the same way: it goes to where the tile before it ends, and the tiles after it cover
 //! it. While the bar moves to two lines, its row's line keeps its one-line room until it has
 //! dropped, so the row keeps the tabs it showed before the move and cuts what does not fit yet at
-//! its end, rather than fold a tab the second line shows again. Under Reduce Motion tiles and the
-//! lit glass are there at once.
+//! its end, rather than fold a tab the second line shows again. The names share a crowded row's
+//! room, less the room the bar keeps for the teacher's key to read "Needs you", as the bar's look
+//! counts it (`derive::bar_tabs::names_in`): they follow the window's edge as it is dragged, and
+//! travel on the tiles' spring when their room changes otherwise, cut at the row's end while they
+//! are longer than it leaves them. Under Reduce Motion tiles, names and the lit glass are there at
+//! once.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Instant;
@@ -20,14 +25,13 @@ use std::time::Instant;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{
-	Anchor, AnyElement, App, Bounds, ContentMask, ElementId, Entity, GlobalElementId, InspectorElementId, LayoutId, Pixels, SharedString, TestSupportExt as _, Window, container_query, div, point, px,
-};
+use gpui_kit::{Anchor, AnyElement, App, Bounds, ElementId, Entity, Pixels, SharedString, TestSupportExt as _, Window, container_query, div, px};
 
+use super::cut::{Placed, cut_end, drawn_spans, under_next};
 use super::lit::{Glide, LitNow, lit_glass};
 use super::menus::plus_tab;
-use super::tabs::{Tab, TabLook, rest_width, tab_tile, tail_width, width};
-use crate::derive::bar_tabs::{Row, RowIn, Shows, Tile, lay_out, riding_out};
+use super::tabs::{Tab, TabLook, grows, rest_width, tab_tile, width};
+use crate::derive::bar_tabs::{Fill, Row, RowIn, Shows, Tile, lay_out, names_in, riding_out};
 use crate::derive::time_left::NearestDays;
 use crate::frame::Frame;
 use crate::kit::bar_tile::{self, GAP, PAD_X};
@@ -48,8 +52,9 @@ const TAG_REST: f64 = 0.001;
 struct RowState {
 	/// The moment its springs count their seconds from.
 	epoch: Instant,
-	/// The open tab's key and its width as last drawn, crumb and all.
-	open_drawn: Option<(SharedString, f32)>,
+	/// The open tab's key, its width as last drawn (crumb and all), and the room its name, tags and
+	/// `⋮` took when it was drawn, kept together so they never disagree.
+	open_drawn: Option<(SharedString, f32, f32)>,
 	/// Each shown tile's left edge, by its key.
 	places: HashMap<SharedString, Channel>,
 	/// The shown tiles' keys in order, and the open tab's: tiles travel only when these change.
@@ -62,8 +67,11 @@ struct RowState {
 	lit: Option<(SharedString, Glide)>,
 	/// How much of each tag, and of each tab's `⋮` room, shows, by its name.
 	tags: HashMap<String, Channel>,
-	/// The room the open tab's tags and `⋮` took when it was last drawn.
-	open_tail: f32,
+	/// Each tab's name room, by the tab's key.
+	names: HashMap<SharedString, Channel>,
+	/// The window's width, the tabs' look and whether the bar was in one of its forms when the
+	/// names were last sent.
+	names_sent: Option<(f32, TabLook, bool)>,
 	/// The row's left edge on screen this frame, read before its tiles are placed.
 	left: Option<f32>,
 	/// The left edge the tiles' places counted from when they were last placed.
@@ -101,23 +109,49 @@ struct RowParts {
 	before: Option<(SharedString, bool)>,
 	plus: AnyElement,
 	space_days: HashMap<SharedString, NearestDays>,
-	/// The room the teacher's key will still take as it grows, so the row lays out for then.
-	key_to_come: f32,
+	/// The room the teacher's key will still take as it grows, so the row lays out for then; and the
+	/// room past that the bar keeps for it to read "Needs you", which the names leave alone, so they
+	/// never change as the teacher starts or stops waiting.
+	key: (f32, f32),
 	/// Where the bar is between its forms this frame.
-	form: Rc<Cell<BarForm>>,
+	form: BarForm,
+}
+
+/// What stands beside the row's tabs: the open tab's crumb, what a chat's crumb before the row
+/// shows, and the teacher key's growing and reserved widths.
+pub(super) struct RowBeside {
+	pub(super) crumb: Option<AnyElement>,
+	pub(super) before: Option<(SharedString, bool)>,
+	pub(super) key: (f32, f32),
 }
 
 /// The row: `tabs` in the room the bar leaves them, with the drag band's free room after them.
 /// The tiles are chosen once the row's room is known, in the same frame, so a page whose keys take
 /// more or less of the bar never shows a frame laid out for the old room.
-pub(super) fn tab_row(parts: &FrameParts, tabs: Vec<Tab>, (crumb, before, key_to_come): (Option<AnyElement>, Option<(SharedString, bool)>, f32), look: TabLook, form: Rc<Cell<BarForm>>, window: &mut Window, cx: &mut App) -> AnyElement {
+pub(super) fn tab_row(parts: &FrameParts, tabs: Vec<Tab>, beside: RowBeside, look: TabLook, form: BarForm, window: &mut Window, cx: &mut App) -> AnyElement {
+	let RowBeside { crumb, before, key } = beside;
 	let state = window
 		.use_keyed_state(ElementId::Name("top-bar:row".into()), cx, |_, cx| {
-			Rc::new(RefCell::new(RowState { epoch: cx.background_executor().now(), open_drawn: None, places: HashMap::new(), arranged: (Vec::new(), None), drawn_order: Vec::new(), more_held: Vec::new(), lit: None, tags: HashMap::new(), open_tail: 0., left: None, placed_from: None, before: None, settled_room: None }))
+			Rc::new(RefCell::new(RowState {
+				epoch: cx.background_executor().now(),
+				open_drawn: None,
+				places: HashMap::new(),
+				arranged: (Vec::new(), None),
+				drawn_order: Vec::new(),
+				more_held: Vec::new(),
+				lit: None,
+				tags: HashMap::new(),
+				names: HashMap::new(),
+				names_sent: None,
+				left: None,
+				placed_from: None,
+				before: None,
+				settled_room: None,
+			}))
 		})
 		.read(cx)
 		.clone();
-	let row = RowParts { frame: parts.frame.clone(), tabs, look, crumb, before, plus: plus_tab(parts, window, cx), space_days: parts.space_days.clone(), key_to_come, form };
+	let row = RowParts { frame: parts.frame.clone(), tabs, look, crumb, before, plus: plus_tab(parts, window, cx), space_days: parts.space_days.clone(), key, form };
 	let edge = state.clone();
 	div()
 		.id(reg_fills("tab-row", "the free room after the tabs is the bar's drag band"))
@@ -131,22 +165,29 @@ pub(super) fn tab_row(parts: &FrameParts, tabs: Vec<Tab>, (crumb, before, key_to
 		.into_any_element()
 }
 
-/// The least room the row takes with the open tab's name whole and its crumb at `crumb_least`:
-/// every tab in its place, or the open tab with "N more" for the rest, then "+".
-pub(super) fn least(tabs: &[Tab], look: TabLook, crumb_least: f32, window: &Window, cx: &App) -> f32 {
+/// The least room the row takes with every name at its least and the open tab's crumb at
+/// `crumb_least`: every tab in its place, or the open tab with "N more" for the rest, then "+".
+pub(super) fn least(tabs: &[Tab], crumb_least: f32, window: &Window, cx: &App) -> f32 {
 	let plus = f32::from(cx.look().tokens.size.bar_tile_h());
-	let open = tabs.iter().find(|tab| tab.open).map_or(0., |tab| rest_width(tab, look, crumb_least, window, cx) + GAP);
-	let others: Vec<f32> = tabs.iter().filter(|tab| !tab.open).map(|tab| rest_width(tab, look, 0., window, cx) + GAP).collect();
+	let open = tabs.iter().find(|tab| tab.open).map_or(0., |tab| rest_width(tab, crumb_least, window, cx) + GAP);
+	let others: Vec<f32> = tabs.iter().filter(|tab| !tab.open).map(|tab| rest_width(tab, 0., window, cx) + GAP).collect();
 	let folded = if others.is_empty() { 0. } else { more_width(others.len(), window, cx) + GAP };
 	open + others.iter().sum::<f32>().min(folded) + plus
 }
 
-/// How many of `tabs` a room shows, each with its tags and `⋮` at rest, as the bar's form and
-/// look count them.
-pub(super) fn shows(tabs: &[Tab], look: TabLook, window: &Window, cx: &App) -> Shows {
-	let widths: Vec<f32> = tabs.iter().map(|tab| width(tab, look, true, window, cx)).collect();
+/// How many of `tabs` in `look` a room shows, each with its name `name` points and its tags and
+/// `⋮` at rest, as the bar's form, its look and the names count them.
+fn shows(tabs: &[Tab], look: TabLook, name: impl Fn(&Tab) -> f32, window: &Window, cx: &App) -> Shows {
+	let widths: Vec<f32> = tabs.iter().map(|tab| width(tab, look, name(tab), true, window, cx)).collect();
 	let more = |count: usize| more_width(count, window, cx);
 	Shows::of(&widths, tabs.iter().position(|tab| tab.open), &more, f32::from(cx.look().tokens.size.bar_tile_h()), GAP)
+}
+
+/// What a room shows of the row (`derive::bar_tabs::Fill`), from its tabs in each look, the wide
+/// look's rooms with the room its names leave free.
+pub(super) fn fill((compact, compact_look): (&[Tab], TabLook), (wide, wide_look): (&[Tab], TabLook), window: &Window, cx: &App) -> Fill {
+	let every_tab = |name: fn(&Tab) -> f32| shows(wide, wide_look, name, window, cx).every_tab() + spare(wide);
+	Fill { compact: shows(compact, compact_look, |tab| tab.name_rooms.1, window, cx), wide: (every_tab(|tab| tab.name_rooms.1), every_tab(|tab| tab.name_rooms.0)) }
 }
 
 /// Places count from the row's left edge. When the edge moves with the bar at rest because a
@@ -170,49 +211,60 @@ fn follow_the_edge(kept: &mut RowState, settled: bool, before: Option<(SharedStr
 }
 
 fn row_in(row: RowParts, state: &Rc<RefCell<RowState>>, room: f32, window: &mut Window, cx: &mut App) -> AnyElement {
-	let RowParts { frame, mut tabs, look, mut crumb, before, plus, space_days, key_to_come, form } = row;
+	let RowParts { frame, mut tabs, look, mut crumb, before, plus, space_days, key: (key_to_come, key_keeps), form } = row;
 	let end = room;
 	let room = room - key_to_come;
 	let now = cx.background_executor().now().saturating_duration_since(state.borrow().epoch).as_secs_f64();
 	let spring = (!cx.reduce_motion()).then_some(ZEN);
 	let tags_moving = share_tags(state, &mut tabs, spring, now);
 	let open = tabs.iter().position(|tab| tab.open);
-	let widths: Vec<f32> = tabs.iter().map(|tab| width(tab, look, false, window, cx)).collect();
-	// The open tab as last drawn, since its crumb takes the room left over, with what its tags and
-	// `⋮` gained or lost since, so the tiles after it are placed where it ends this frame.
+	let fold_room = room_to_fold_in(state, form, open.map(|at| tabs[at].key.clone()), room);
+	let (names, names_moving) = share_names(state, &mut tabs, (look, fold_room - key_keeps, form), (spring, now), window, cx);
+	// The fold counts each tab at its width at rest (its target name, tags and `⋮`), so no tab
+	// folds while names or tags travel out, and the fold agrees with the lit glass's target.
+	let widths: Vec<f32> = tabs.iter().zip(&names).map(|(tab, name)| width(tab, look, *name, true, window, cx)).collect();
+	// Drop a measured open tab once another tab or no space is open, so returning never reuses it.
+	if state.borrow().open_drawn.as_ref().is_some_and(|(key, _, _)| open.is_none_or(|at| tabs[at].key != *key)) {
+		state.borrow_mut().open_drawn = None;
+	}
+	// The open tab as last drawn, since its crumb takes the room left over, with what its name, tags
+	// and `⋮` gained or lost since, so the tiles after it are placed where it ends this frame.
+	let open_grows = open.map_or(0., |at| grows(&tabs[at], tabs[at].name_w, false, window, cx));
 	let drawn: Vec<f32> = tabs
 		.iter()
-		.zip(&widths)
-		.map(|(tab, width)| match &state.borrow().open_drawn {
-			Some((key, drawn)) if tab.open && *key == tab.key => *drawn - state.borrow().open_tail + tail_width(tab, false, window, cx),
-			_ => *width,
+		.map(|tab| match &state.borrow().open_drawn {
+			Some((key, drawn, was_grows)) if tab.open && *key == tab.key => *drawn - *was_grows + open_grows,
+			_ => width(tab, look, tab.name_w, false, window, cx),
 		})
 		.collect();
-	state.borrow_mut().open_tail = open.map_or(0., |at| tail_width(&tabs[at], false, window, cx));
 	let more = |count: usize| more_width(count, window, cx);
 	let plus_w = f32::from(cx.look().tokens.size.bar_tile_h());
-	let fold_room = room_to_fold_in(state, form.get(), open.map(|at| tabs[at].key.clone()), room);
-	let holding = fold_room > room;
+	// Names or leaving tags longer than the room leaves them, on their way out, are cut at the row's end.
+	let shrinking = tabs.iter().zip(&names).any(|(tab, name)| tab.name_w > name + 0.01) || tabs.iter().any(|tab| tab.tags.iter().any(|tag| tag.leaves() && tag.shown > 0.));
+	let holding = fold_room > room || shrinking;
 	let laid = lay_out(&RowIn { tabs: &widths, drawn: &drawn, open, more: &more, plus: plus_w, gap: GAP, room: fold_room });
-	// The lit glass glides to the open tab's place and width at rest, with every tab's tags and `⋮`
-	// where they are going, so it never turns back as they change.
-	let at_rest = |widths: &[f32]| -> Vec<f32> { tabs.iter().zip(widths).map(|(tab, width)| width - tail_width(tab, false, window, cx) + tail_width(tab, true, window, cx)).collect() };
-	let rest_drawn = at_rest(&drawn);
-	let rest = lay_out(&RowIn { tabs: &at_rest(&widths), drawn: &rest_drawn, open, more: &more, plus: plus_w, gap: GAP, room: fold_room });
+	// The lit glass glides to the open tab's place and width at rest, with every tab's name, tags and
+	// `⋮` where they are going, so it never turns back as they change.
+	let rest_drawn: Vec<f32> = tabs
+		.iter()
+		.zip(&drawn)
+		.zip(&names)
+		.map(|((tab, drawn), name)| drawn - grows(tab, tab.name_w, false, window, cx) + grows(tab, *name, true, window, cx))
+		.collect();
+	let rest = lay_out(&RowIn { tabs: &widths, drawn: &rest_drawn, open, more: &more, plus: plus_w, gap: GAP, room: fold_room });
 
 	let tile_width = |tile: Tile| match tile {
 		Tile::Tab(at) => drawn[at],
 		Tile::More => more(laid.hidden.len()),
 		Tile::Plus => plus_w,
 	};
-	let (placed, held, mut moving) = place_tiles(state, &tabs, &laid, (&tile_width, &more), (form.get() == BarForm::Settled, before), (spring, now, tags_moving));
+	let (placed, held, mut moving) = place_tiles(state, &tabs, &laid, (&tile_width, &more), (form == BarForm::Settled, before), (spring, now, tags_moving || names_moving));
 	let offsets: HashMap<SharedString, Pixels> = placed.iter().filter(|tile| !tile.riding).map(|tile| (tile.key.clone(), px(tile.left - tile.rest))).collect();
 	let hidden_end = under_next(&placed, end, holding);
 	let shown_spans = drawn_spans(&placed, &hidden_end);
 
-	// The lit glass, on its way to the open tab's place at rest.
-	let open_span = open.and_then(|at| Some((tabs[at].key.clone(), rest.tiles.iter().find(|(tile, _)| *tile == Tile::Tab(at))?.1, rest_drawn[at])));
-	let lit_now = glide_lit(state, open_span, spring, now);
+	// The lit glass, on its way to a newly opened tab's place at rest, or riding with the open tab.
+	let lit_now = glide_lit(state, lit_target(open, &tabs, &rest, &rest_drawn, &placed), spring, now);
 	moving |= lit_now.is_some_and(|lit| lit.moving);
 	if moving {
 		window.request_animation_frame();
@@ -234,9 +286,9 @@ fn row_in(row: RowParts, state: &Rc<RefCell<RowState>>, room: f32, window: &mut 
 		let el = match tile {
 			Tile::Tab(at) => {
 				let tab = &tabs[at];
-				let tile = tab_tile(Some(&frame), tab, if tab.open { crumb.take() } else { None }, (look, along, lit_at_rest), offset(&tab.key), window, cx);
+				let tile = tab_tile(Some(&frame), tab, if tab.open { crumb.take() } else { None }, (along, lit_at_rest), offset(&tab.key), window, cx);
 				let tile = cut_end(tile, hide);
-				if tab.open { measure_open(state, tab.key.clone(), tile) } else { tile }
+				if tab.open { measure_open(state, tab.key.clone(), open_grows, tile) } else { tile }
 			}
 			Tile::More => {
 				let hidden: Vec<&Tab> = laid.hidden.iter().map(|&at| &tabs[at]).collect();
@@ -250,9 +302,9 @@ fn row_in(row: RowParts, state: &Rc<RefCell<RowState>>, room: f32, window: &mut 
 	let mut riders: Vec<AnyElement> = Vec::new();
 	for tile in placed.iter().filter(|tile| tile.riding) {
 		let drawn = match tabs.iter().position(|tab| tab.key == tile.key) {
-			Some(at) => tab_tile(None, &tabs[at], None, (look, along, lit_at_rest), px(0.), window, cx),
+			Some(at) => tab_tile(None, &tabs[at], None, (along, lit_at_rest), px(0.), window, cx),
 			None => {
-				let words = Words::new(more_words(held.len()), Role::Ui, cx.look().tokens.bar.ink).fixed().named("nav", "more-spaces");
+				let words = Words::new(more_words(held.len()), Role::Ui, cx.look().tokens.bar.ink).fixed();
 				traveling("more", px(0.), bar_tile::still(cx).child(words).into_any_element())
 			}
 		};
@@ -311,8 +363,9 @@ fn place_tiles(
 		riding_out(&kept.drawn_order, &keys).into_iter().filter(|(key, riding)| !riding || tab_at(key).is_some() || (*key == more_key && !held.is_empty())).collect();
 	kept.places.retain(|key, _| order.iter().any(|(drawn, _)| drawn == key));
 	let arranged = (keys, tabs.iter().find(|tab| tab.open).map(|tab| tab.key.clone()));
-	// A place that changes only because the open tab was measured anew is taken at once by a tile at
-	// rest; a tile on its way just aims at it.
+	// Tiles travel when the row's order or its open tab changes. A place that changes otherwise, as
+	// the names, tags and `⋮` before it glide or the open tab is measured anew, carries its tile
+	// along: one at rest is there at once, and one on its way keeps its way, so it never turns back.
 	let rearranged = kept.arranged != arranged;
 	kept.arranged = arranged;
 	let mut placed: Vec<Placed> = Vec::new();
@@ -320,18 +373,21 @@ fn place_tiles(
 	// Where the last tile that stays ends at rest, which a tile riding out after it goes to.
 	let mut stays_end = 0.;
 	for (key, riding) in order {
-		let (rest, width, travel) = if riding {
-			(stays_end, tab_at(&key).map_or_else(|| more(held.len()), |at| tile_width(Tile::Tab(at))), spring)
+		let (rest, width, travels) = if riding {
+			(stays_end, tab_at(&key).map_or_else(|| more(held.len()), |at| tile_width(Tile::Tab(at))), true)
 		} else {
 			let Some(&(tile, x)) = staying.next() else { break };
 			stays_end = x + tile_width(tile) + GAP;
-			let on_its_way = kept.places.get(&key).is_some_and(Channel::moving);
-			(x, tile_width(tile), if rearranged || on_its_way { spring } else { None })
+			(x, tile_width(tile), rearranged)
 		};
 		// A tile new to the row rides in from where the tile before it that stays ends this frame.
 		let from = placed.iter().rfind(|tile| !tile.riding).map_or(rest, |tile| tile.left + tile.width + GAP);
 		let place = kept.places.entry(key.clone()).or_insert_with(|| Channel::at(f64::from(from), REST, now));
-		place.to(f64::from(rest), travel, now);
+		if travels {
+			place.to(f64::from(rest), spring, now);
+		} else {
+			place.slide(f64::from(rest) - place.target(), now);
+		}
 		let left = place.advance(now) as f32;
 		moving |= place.moving();
 		placed.push(Placed { key, rest, left, width, riding });
@@ -341,6 +397,45 @@ fn place_tiles(
 	kept.places.retain(|key, _| !gone.contains(key));
 	kept.drawn_order = placed.iter().map(|tile| tile.key.clone()).collect();
 	(placed, held, moving)
+}
+
+/// The room the names leave free, so they come to whole points without taking the row past its room
+/// or folding a tab: half a point, and a point for each tag, whose words the layout rounds up to a
+/// whole point.
+fn spare(tabs: &[Tab]) -> f32 {
+	0.5 + tabs.iter().flat_map(|tab| &tab.tags).filter(|tag| !tag.leaves()).count() as f32
+}
+
+/// Each tab's name room in `room`, the row's room less what the bar keeps for the teacher's key
+/// (`derive::bar_tabs::names_in`), and each name sent toward
+/// it: while the row only follows the window's edge, with the window's width changed and the look
+/// and the bar's form not, a name slides with its room, so one at rest is there at once and one on
+/// its way keeps its way; otherwise it travels on the spring the tiles travel on, so a change of the
+/// look, the form, the page or the open tab never changes a name's width in one frame. Gives the
+/// rooms and whether a name still moves.
+fn share_names(state: &Rc<RefCell<RowState>>, tabs: &mut [Tab], (look, room, form): (TabLook, f32, BarForm), (spring, now): (Option<Spring>, f64), window: &Window, cx: &App) -> (Vec<f32>, bool) {
+	let open = tabs.iter().position(|tab| tab.open);
+	let whole: Vec<f32> = tabs.iter().map(|tab| width(tab, look, tab.name_rooms.0, true, window, cx)).collect();
+	let more = |count: usize| more_width(count, window, cx);
+	let short = Shows::of(&whole, open, &more, f32::from(cx.look().tokens.size.bar_tile_h()), GAP).every_tab() - room;
+	let rooms: Vec<(f32, f32)> = tabs.iter().map(|tab| tab.name_rooms).collect();
+	let names: Vec<f32> = names_in(&rooms, open, short + spare(tabs)).into_iter().map(f32::floor).collect();
+	let mut kept = state.borrow_mut();
+	let sent = (f32::from(window.viewport_size().width), look, form == BarForm::Settled);
+	let follows = kept.names_sent.replace(sent).is_some_and(|(width, was_look, settled)| width != sent.0 && was_look == sent.1 && settled && sent.2);
+	kept.names.retain(|key, _| tabs.iter().any(|tab| tab.key == *key));
+	let mut moving = false;
+	for (tab, name) in tabs.iter_mut().zip(&names) {
+		let channel = kept.names.entry(tab.key.clone()).or_insert_with(|| Channel::at(f64::from(*name), REST, now));
+		if follows {
+			channel.slide(f64::from(*name) - channel.target(), now);
+		} else {
+			channel.to(f64::from(*name), spring, now);
+		}
+		tab.name_w = channel.advance(now) as f32;
+		moving |= channel.moving();
+	}
+	(names, moving)
 }
 
 /// Sends each tag toward showing, or toward leaving while the page says its words, and each tab's
@@ -362,135 +457,65 @@ fn share_tags(state: &Rc<RefCell<RowState>>, tabs: &mut [Tab], spring: Option<Sp
 	for tab in tabs.iter_mut() {
 		tab.more = share(more_of(tab), tab.has_more());
 		for tag in &mut tab.tags {
-			tag.shown = share(tag.thing.clone(), !tag.said);
+			tag.shown = share(tag.thing.clone(), !tag.leaves());
 		}
 	}
 	moving
 }
 
-/// Sends the lit glass to the open tab's key, left edge and width, and gives where it is at `now`;
-/// none, and forgotten, with no tab open.
-fn glide_lit(state: &Rc<RefCell<RowState>>, open: Option<(SharedString, f32, f32)>, spring: Option<Spring>, now: f64) -> Option<LitNow> {
+struct LitTarget {
+	key: SharedString,
+	rest: (f32, f32),
+	drawn: (f32, f32),
+}
+
+fn lit_target(open: Option<usize>, tabs: &[Tab], rest: &Row, rest_drawn: &[f32], placed: &[Placed]) -> Option<LitTarget> {
+	let at = open?;
+	let key = tabs[at].key.clone();
+	let rest_x = rest.tiles.iter().find(|(tile, _)| *tile == Tile::Tab(at))?.1;
+	let drawn = placed.iter().find(|tile| !tile.riding && tile.key == key).map_or((rest_x, rest_drawn[at]), |tile| (tile.left, tile.width));
+	Some(LitTarget { key, rest: (rest_x, rest_drawn[at]), drawn })
+}
+
+/// Sends the lit glass to a newly opened tab's place and width at rest, and gives where it is at
+/// `now`; none, and forgotten, with no tab open. While the same tab stays open and the glass is at
+/// rest on it, it stays part of the tab so resizing or folding never detaches it.
+fn glide_lit(state: &Rc<RefCell<RowState>>, open: Option<LitTarget>, spring: Option<Spring>, now: f64) -> Option<LitNow> {
 	let mut kept = state.borrow_mut();
-	let Some((key, left, width)) = open else {
+	let Some(LitTarget { key, rest: (rest_left, rest_width), drawn: (drawn_left, drawn_width) }) = open else {
 		kept.lit = None;
 		return None;
 	};
-	let (left, width) = (f64::from(left), f64::from(width));
 	match &mut kept.lit {
+		Some((on, glide)) if *on == key && !glide.moving() => *glide = Glide::at(f64::from(drawn_left), f64::from(drawn_width), now),
 		Some((on, glide)) => {
-			glide.go(left, width, spring, now);
+			glide.go(f64::from(rest_left), f64::from(rest_width), spring, now);
 			*on = key;
 		}
-		None => kept.lit = Some((key, Glide::at(left, width, now))),
+		None => kept.lit = Some((key, Glide::at(f64::from(drawn_left), f64::from(drawn_width), now))),
 	}
 	kept.lit.as_mut().map(|(_, glide)| glide.advance(now))
 }
 
-/// A tile as drawn this frame: its key, its place at rest, its left edge and width as drawn, and
-/// whether it rides out of the row.
-struct Placed {
-	key: SharedString,
-	rest: f32,
-	left: f32,
-	width: f32,
-	riding: bool,
-}
-
-/// How much of each tile's right end lies under the tiles after it, or past the row's `end` while
-/// it travels or the row is `holding` its tabs, and is not drawn. Two tabs that join the row
-/// together ride in from the same place, so a tile is cut at the nearest of all the tiles after it,
-/// not only the next. Otherwise a tile at rest is never cut at the end, as the open tab whose name
-/// gives way in too little room.
-fn under_next(placed: &[Placed], end: f32, holding: bool) -> HashMap<SharedString, f32> {
-	let mut cuts = HashMap::new();
-	let mut nearest_after = f32::INFINITY;
-	for tile in placed.iter().rev() {
-		let past_the_end = tile.left + tile.width - if holding { end } else { end.max(tile.rest + tile.width) };
-		cuts.insert(tile.key.clone(), (tile.left + tile.width + GAP - nearest_after).max(past_the_end).clamp(0., tile.width));
-		nearest_after = nearest_after.min(tile.left);
-	}
-	cuts
-}
-
-/// For the layout checks, each tile's span as it is drawn: none outside tests.
-fn drawn_spans(placed: &[Placed], hidden_end: &HashMap<SharedString, f32>) -> Vec<AnyElement> {
-	if !cfg!(test) {
-		return Vec::new();
-	}
-	placed
-		.iter()
-		.map(|Placed { key, left, width, .. }| {
-			let width = width - hidden_end.get(key).copied().unwrap_or(0.);
-			div().id(ElementId::Name(format!("tab-shown:{key}").into())).absolute().left(px(*left)).top_0().w(px(width)).h_full().test_support().into_any_element()
-		})
-		.collect()
-}
-
 /// The open tab, measured as drawn, since its crumb's width is known only then.
-fn measure_open(state: &Rc<RefCell<RowState>>, key: SharedString, tile: AnyElement) -> AnyElement {
+fn measure_open(state: &Rc<RefCell<RowState>>, key: SharedString, grows: f32, tile: AnyElement) -> AnyElement {
 	let state = state.clone();
 	div()
 		.flex()
 		.min_w_0()
 		.flex_shrink(1.)
 		.on_prepaint(move |bounds: Bounds<Pixels>, window, _| {
-			let drawn = Some((key.clone(), f32::from(bounds.size.width)));
+			let width = f32::from(bounds.size.width);
 			let mut kept = state.borrow_mut();
+			let changed = kept.open_drawn.as_ref().is_none_or(|(was, w, _)| *was != key || *w != width);
+			kept.open_drawn = Some((key.clone(), width, grows));
 			// The next frame places the tiles after it by this width.
-			if kept.open_drawn != drawn {
-				kept.open_drawn = drawn;
+			if changed {
 				crate::motion::redraw_next_frame(window);
 			}
 		})
 		.child(tile)
 		.into_any_element()
-}
-
-/// `tile` drawn without its last `hide` points, which lie under the next tile while the row moves.
-/// Its layout, and so the open tab's measure, stays whole.
-fn cut_end(tile: AnyElement, hide: f32) -> AnyElement {
-	if hide <= 0. { tile } else { CutEnd { child: tile, hide }.into_any_element() }
-}
-
-struct CutEnd {
-	child: AnyElement,
-	hide: f32,
-}
-
-impl CutEnd {
-	/// The part drawn: all but the end, with room above, below and before for a ring or a squeeze.
-	fn shown(&self, bounds: Bounds<Pixels>) -> ContentMask<Pixels> {
-		let room = px(8.);
-		ContentMask { bounds: Bounds::from_corners(point(bounds.left() - room, bounds.top() - room), point(bounds.right() - px(self.hide), bounds.bottom() + room)) }
-	}
-}
-
-impl Element for CutEnd {
-	type RequestLayoutState = ();
-	type PrepaintState = ();
-
-	fn id(&self) -> Option<ElementId> {
-		None
-	}
-
-	fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-		None
-	}
-
-	fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, ()) {
-		(self.child.request_layout(window, cx), ())
-	}
-
-	fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) {
-		let mask = self.shown(bounds);
-		window.with_content_mask(Some(mask), |window| self.child.prepaint(window, cx));
-	}
-
-	fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), _: &mut (), window: &mut Window, cx: &mut App) {
-		let mask = self.shown(bounds);
-		window.with_content_mask(Some(mask), |window| self.child.paint(window, cx));
-	}
 }
 
 /// A tile that is not a tab, moved `offset` from its place while it travels.

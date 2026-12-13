@@ -1,6 +1,10 @@
-//! Which of the top bar's tabs show and where each tile of the row sits. Tabs show in their order
-//! while they fit, the open one always; the rest fold into one "N more" tile, and "+" ends the row.
-//! A tile that leaves the row rides out behind the tile it followed.
+//! Which of the top bar's tabs show, how long their names are and where each tile of the row sits.
+//! A crowded row gives way in one order: in the wide look its names shorten, the open tab's last
+//! (`names_in`); then it takes the compact look, which has no tags; then, in their order, tabs fold
+//! into one "N more" tile, the open one never. "+" ends the row. A tile that leaves the row rides
+//! out behind the tile it followed.
+
+use super::bar_look::WIDE_FROM;
 
 /// What the row is laid out from, in points.
 pub(crate) struct RowIn<'a> {
@@ -79,6 +83,49 @@ impl Shows {
 	/// The room every tab takes.
 	pub(crate) fn every_tab(&self) -> f32 {
 		self.steps.last().map_or(0., |&(from, _)| from)
+	}
+}
+
+/// Each tab's name room in a row `short` points short of every tab with its name whole, from each
+/// name's room whole and at its least. The names longer than their least give the room up in
+/// proportion to how far they are over it, so the longest gives the most, and the open tab's gives
+/// only once the others are at their least. None goes under its least.
+pub(crate) fn names_in(names: &[(f32, f32)], open: Option<usize>, short: f32) -> Vec<f32> {
+	let over = |at: usize| (names[at].0 - names[at].1).max(0.);
+	let share = |room: f32, of: f32| if of > 0. { (room / of).clamp(0., 1.) } else { 0. };
+	let others_over: f32 = (0..names.len()).filter(|&at| Some(at) != open).map(over).sum();
+	let (others, open_gives) = (share(short, others_over), open.map_or(0., |at| share(short - others_over, over(at))));
+	(0..names.len()).map(|at| names[at].0 - over(at) * if Some(at) == open { open_gives } else { others }).collect()
+}
+
+/// What a room shows of the row, from least to most: the compact look's tabs, one more from each
+/// of its rooms (`compact`); then, in a window at least `WIDE_FROM` wide and from the room every tab
+/// takes in the wide look with its name at its least, every tab and its tags, the names growing
+/// with the room until every one is whole (`wide`, those two rooms).
+pub(crate) struct Fill {
+	pub(crate) compact: Shows,
+	pub(crate) wide: (f32, f32),
+}
+
+/// How much of the row a room shows, in `Fill`'s order.
+#[derive(PartialEq, PartialOrd)]
+pub(crate) enum Level {
+	/// The compact look, with this many tabs.
+	Compact(usize),
+	/// The wide look, with its names as long as this much room makes them.
+	Wide(f32),
+}
+
+impl Fill {
+	/// How much of the row `room` shows in a window `width` wide.
+	pub(crate) fn level(&self, room: f32, width: f32) -> Level {
+		if width >= WIDE_FROM && room >= self.wide.0 { Level::Wide(room.min(self.wide.1)) } else { Level::Compact(self.compact.count(room)) }
+	}
+
+	/// The rooms from which more shows and stays the same up to the next, narrowest first: from the
+	/// last, every name is whole.
+	pub(crate) fn rooms(&self) -> impl Iterator<Item = f32> + '_ {
+		self.compact.rooms().chain(std::iter::once(self.wide.1))
 	}
 }
 
@@ -201,6 +248,31 @@ mod tests {
 			assert_eq!(shows.count(room), shown, "at {room}");
 		}
 		assert_eq!(Shows::of(&[60., 80.], None, &more, 36., 4.).count(10.), 0, "with no tab open, none");
+	}
+
+	#[test]
+	fn names_over_their_least_give_way_by_how_far_over_and_the_open_one_last() {
+		// Whole and least: 300 over 136 by 164, 200 by 64, 150 by 14, and the open 340 over 172 by 168.
+		let names = [(300., 136.), (200., 136.), (150., 136.), (340., 172.)];
+		assert_eq!(names_in(&names, Some(3), 0.), [300., 200., 150., 340.], "a row with room keeps every name whole");
+		assert_eq!(names_in(&names, Some(3), -20.), [300., 200., 150., 340.], "and room to spare changes nothing");
+		// 121 of the others' 242 over: each gives half of its own.
+		assert_eq!(names_in(&names, Some(3), 121.), [218., 168., 143., 340.]);
+		assert_eq!(names_in(&names, Some(3), 242.), [136., 136., 136., 340.], "the others reach their least together");
+		assert_eq!(names_in(&names, Some(3), 326.), [136., 136., 136., 256.], "then the open name gives way");
+		assert_eq!(names_in(&names, Some(3), 1000.), [136., 136., 136., 172.], "and none goes under its least");
+		assert_eq!(names_in(&names, None, 205.), [218., 168., 143., 256.], "with no tab open, all give way together");
+	}
+
+	#[test]
+	fn a_room_shows_tabs_then_tags_then_longer_names() {
+		let fill = Fill { compact: Shows::of(&[60.; 5], Some(0), &|_| 70., 36., 4.), wide: (500., 900.) };
+		assert!(fill.level(200., 1200.) < fill.level(400., 1200.), "more tabs in the compact look");
+		assert!(fill.level(400., 1200.) < fill.level(500., 1200.), "then the wide look with every tag");
+		assert!(fill.level(500., 1200.) < fill.level(600., 1200.), "then longer names");
+		assert!(fill.level(900., 1200.) == fill.level(2000., 1200.), "until every name is whole");
+		assert!(fill.level(600., 1000.) == fill.level(800., 1000.), "a window under 1080 keeps the compact look");
+		assert_eq!(fill.rooms().collect::<Vec<_>>(), [174., 238., 302., 356., 900.]);
 	}
 
 	#[test]

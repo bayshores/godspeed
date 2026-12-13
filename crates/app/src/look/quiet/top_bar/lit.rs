@@ -53,6 +53,11 @@ impl Glide {
 		self.width.to(width, spring, now);
 	}
 
+	/// Whether the glass is still gliding to a tab.
+	pub(super) fn moving(&self) -> bool {
+		self.center.moving() || self.width.moving()
+	}
+
 	pub(super) fn advance(&mut self, now: f64) -> LitNow {
 		let (center, width) = (self.center.advance(now), self.width.advance(now));
 		let moving = self.center.moving() || self.width.moving();
