@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PinchEvent, ScrollEvent, TestSupportExt as _, Window, canvas, div, px};
+use gpui_kit::{AnyElement, App, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PinchEvent, ScrollEvent, TestSupportExt as _, Window, canvas, div, px};
 
 use super::PAGE;
 use super::canvas_paint::{PaintState, paint_constellation};
@@ -12,18 +12,45 @@ use super::reveal::ConstellationReveal;
 use crate::derive::graph::{Cam, MOON_PITCH, is_near, pitch_of, project};
 use crate::derive::graph_figures::{EdgeSeg, route_topic_link};
 use crate::kit::{ctl, focus, reg_fills};
+use crate::look::ActiveLook as _;
+use crate::motion::{self, Travel};
 use crate::pages::graph::{CachedScene, GraphModel};
 use crate::pages::graph_keys::stop;
 use crate::records::graph::GraphData;
 
-fn build_paint_state(model: &GraphModel, data: &GraphData, scene: Rc<CachedScene>, cam: Cam, (note, reveal, others): (Option<String>, ConstellationReveal, f32), keys_in: bool) -> PaintState {
+/// How far the picture dims around the topic the pointer or the keys are on, on the hover tone, and
+/// that topic, kept while the dim fades after they leave it.
+fn hover_dim(hovered: Option<&str>, window: &mut Window, cx: &mut App) -> (f32, Option<String>) {
+	let tone = cx.look().moves.hover;
+	let mv = if hovered.is_some() { tone.enter } else { tone.leave };
+	let share = motion::to("graph:hover-dim", if hovered.is_some() { 1. } else { 0. }, mv, Travel::Tone, window, cx).clamp(0., 1.);
+	let kept = window.use_keyed_state("graph:hover-dim-topic", cx, |_, _| None::<String>);
+	if let Some(topic) = hovered
+		&& kept.read(cx).as_deref() != Some(topic)
+	{
+		kept.update(cx, |kept, _| *kept = Some(topic.to_owned()));
+	}
+	let lead = (share > 0.).then(|| kept.read(cx).clone()).flatten();
+	(share, lead)
+}
+
+/// The topic the pointer is on; while the keys are in the picture, their stop, lit as the pointer
+/// lights a topic.
+fn hovered_topic(model: &GraphModel, scene: &CachedScene, keys: &FocusHandle, window: &Window, cx: &App) -> Option<String> {
+	model.hovered_topic.as_deref().map(str::to_owned).or_else(|| {
+		focus::within(keys, window, cx).then(|| stop(&scene.sky, model.keyed_topic.as_deref(), model.selected_topic.as_deref()).map(|k| k.topic_id.clone())).flatten()
+	})
+}
+
+/// The topic the pointer is on, and how far the picture dims for it with the topic it dims for.
+type Hover = (Option<String>, (f32, Option<String>));
+
+fn build_paint_state(model: &GraphModel, data: &GraphData, scene: Rc<CachedScene>, cam: Cam, (note, reveal, others): (Option<String>, ConstellationReveal, f32), (hovered_topic, (dim, dim_lead)): Hover) -> PaintState {
 	let pitch = pitch_of(cam, scene.frame, scene.nn);
 	let near = is_near(pitch, cam.z);
 	let moons = near && pitch >= MOON_PITCH;
 	let proj = project(cam, scene.frame);
-	// While the keys are in the picture, their stop is lit as the pointer lights a topic.
-	let hovered_topic = model.hovered_topic.as_deref().map(str::to_owned).or_else(|| keys_in.then(|| stop(&scene.sky, model.keyed_topic.as_deref(), model.selected_topic.as_deref()).map(|k| k.topic_id.clone())).flatten());
-	let lead_topic = hovered_topic.as_deref().or(model.selected_topic.as_deref());
+	let lead_topic = dim_lead.as_deref().or(model.selected_topic.as_deref());
 	let lit_edges: Vec<EdgeSeg> = if near {
 		Vec::new()
 	} else if let Some(tid) = lead_topic {
@@ -44,6 +71,8 @@ fn build_paint_state(model: &GraphModel, data: &GraphData, scene: Rc<CachedScene
 		selected_topic: model.selected_topic.as_ref().map(|s| s.to_string()),
 		selected_fact: model.selected_fact.as_ref().map(|s| s.to_string()),
 		hovered_topic,
+		dim,
+		dim_lead,
 		hovered_fact: model.hovered_fact.as_ref().map(|s| s.to_string()),
 		matches: model.matches.clone(),
 		note,
@@ -61,11 +90,13 @@ pub(crate) fn constellation_canvas(
 	scene: Rc<CachedScene>,
 	cam: Cam,
 	looks: (Option<String>, ConstellationReveal, f32),
-	window: &Window,
-	cx: &App,
+	window: &mut Window,
+	cx: &mut App,
 ) -> AnyElement {
 	let keys = model.page.read(cx).keys.clone();
-	let paint_state = build_paint_state(model, data, scene, cam, looks, focus::within(&keys, window, cx));
+	let hovered = hovered_topic(model, &scene, &keys, window, cx);
+	let dim = hover_dim(hovered.as_deref(), window, cx);
+	let paint_state = build_paint_state(model, data, scene, cam, looks, (hovered, dim));
 
 	let bounds_cell = model.page.read(cx).last_canvas_bounds.clone();
 	let page_wheel = model.page.clone();

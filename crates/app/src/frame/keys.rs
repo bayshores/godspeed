@@ -318,9 +318,14 @@ impl Frame {
 			self.lesson.update(cx, |lesson, cx| lesson.close_approval_steer(window, cx));
 			return;
 		}
-		if self.in_graph() && self.graph.update(cx, |graph, cx| graph.escape(window, cx)) {
-			window.focus(&self.focus, cx);
-			return;
+		if self.in_graph() {
+			let was_finding = self.graph.read(cx).find_open;
+			if self.graph.update(cx, |graph, cx| graph.escape(window, cx)) {
+				if !was_finding {
+					window.focus(&self.focus, cx);
+				}
+				return;
+			}
 		}
 		if window.context_stack().iter().any(|context| context.contains("Input") || context.contains("TimeField")) {
 			window.focus(&self.focus, cx);

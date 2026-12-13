@@ -3,8 +3,9 @@
 //! the left; then the tabs, "N more" and "+"; the drag band's free room; and the bar's keys, ending
 //! 16 from the right, with the window's own keys after them on Windows and Linux. The open tab is
 //! the one lit thing. Where one line cannot hold them, a page's own words go on a line above the
-//! tabs (`lines.rs`), and the bar moves between its two forms rather than jumping. Crowded, the
-//! tabs shorten their names, then take their compact look, before any folds (`crowded.rs`).
+//! tabs (`lines.rs`), and the bar moves between its two forms rather than jumping. Between two
+//! pages the words both have glide and the others fade (`page_words.rs`). Crowded, the tabs
+//! shorten their names, then take their compact look, before any folds (`crowded.rs`).
 
 mod crowded;
 mod cut;
@@ -13,6 +14,7 @@ mod housing;
 mod lines;
 mod lit;
 mod menus;
+mod page_words;
 mod row;
 mod tabs;
 mod window_keys;
@@ -36,11 +38,12 @@ use crate::look::compose::{FrameParts, Head};
 use crate::motion::{self, Travel};
 use crate::motion::moment::Moment;
 use crate::pages::activity::Doing;
-use crate::pages::{Place, SpacePage};
+use crate::pages::Place;
 use grow::Grow;
 use housing::traffic_gutter;
 use lines::{Beside, Fold, Group, Lines, Measures};
-use menus::{app_menu, left_column_toggle, noise_word, page_actions, right_column_toggle, search_key, teacher_key, zoom_word};
+use menus::{app_menu, noise_word, page_words, search_key, teacher_key, zoom_word};
+pub(super) use page_words::BarWord;
 use row::{BarForm, RowBeside};
 use tabs::{TabLook, active_crumb, crumb_least, tabs};
 use window_keys::window_keys;
@@ -48,14 +51,14 @@ use window_keys::window_keys;
 /// From the bar's right edge to its last key.
 const RIGHT_PAD: f32 = 16.;
 
-/// Tracks the last seen key and when it changed so bar actions and crumb animate.
+/// Tracks the last seen key and when it changed so the crumb and the size word animate.
 struct KeyClock {
 	key: SharedString,
 	changed: Option<Moment>,
 }
 
-/// Minimum opacity on frame 0 when the top bar's action set or crumb changes so controls never
-/// blank out completely during route switches.
+/// Minimum opacity on frame 0 when the crumb changes so it never blanks out completely during route
+/// switches.
 const ACTION_FADE_FLOOR: f32 = 0.72;
 
 fn fade_on_change(slot_id: &str, key: SharedString, window: &mut Window, cx: &mut App) -> f32 {
@@ -87,20 +90,6 @@ fn active_space_id(parts: &FrameParts) -> Option<&str> {
 	}
 }
 
-/// Keys right-side top-bar actions by action-set kind (not space/lesson IDs) so switching between
-/// spaces or lessons with the same actions keeps them continuously visible at full opacity.
-fn action_fade_key(parts: &FrameParts) -> SharedString {
-	match &parts.head {
-		Head::NewSpace | Head::Lesson { space: None, .. } => "no-space".into(),
-		Head::Space { page: Some(SpacePage::Progress), .. } | Head::Lesson { space: Some(_), .. } => "space-progress".into(),
-		Head::Space { page: Some(SpacePage::Graph), .. } => "space-graph".into(),
-		Head::Space { .. } => "space-other".into(),
-		Head::Mock { .. } => "mock".into(),
-		Head::Deadline(_) => "deadline".into(),
-		Head::Named => "named".into(),
-	}
-}
-
 fn crumb_fade_key(parts: &FrameParts) -> SharedString {
 	match &parts.place {
 		Place::SavedLesson(id) => format!("lesson:{id}").into(),
@@ -120,31 +109,25 @@ fn keys_row() -> gpui_kit::Div {
 pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
 	let viewport = window.viewport_size().width;
 	// The page's words keep their compact look under this width, however crowded the tabs are; their
-	// room travels between the two looks. On a chat in a space, the right column's toggle travels in
-	// and out across `TWO_COL_AT` on the same glide so the words beside it never jump.
+	// room travels between the two looks.
 	let words_look = if viewport < px(WIDE_FROM) { 0. } else { 1. };
 	let words_wide = motion::to("top-bar:words-room", words_look, cx.look().moves.glide, Travel::Place, window, cx);
-	let spaced_lesson = matches!(parts.head, Head::Lesson { space: Some(_), .. });
-	let two_col_look = if viewport < px(TWO_COL_AT) { 0. } else { 1. };
-	let two_col = motion::to("top-bar:two-col", two_col_look, cx.look().moves.glide, Travel::Place, window, cx);
 	let (row_h, narrow_h) = {
 		let tokens = &cx.look().tokens;
 		(tokens.size.bar_h, tokens.size.bar_h_narrow)
 	};
 
-	let action_op = fade_on_change("actions", action_fade_key(parts), window, cx);
 	let crumb_op = fade_on_change("crumb", crumb_fade_key(parts), window, cx);
 	let grow = grow::teacher_key_width(parts.doing == Doing::NeedsYou, window, cx);
-	let words_still = (words_wide - words_look).abs() < 1e-3 && (!spaced_lesson || (two_col - two_col_look).abs() < 1e-3);
-	let measures = lines::measures((parts.place.clone(), viewport < px(WIDE_FROM), parts.has_right_column, parts.text_size.to_bits()), words_still, window, cx);
-	let left_toggle = left_column_toggle(parts, cx);
-	let right_toggle = right_column_toggle(parts, if spaced_lesson { two_col } else { 0. }, cx);
+	let words_still = (words_wide - words_look).abs() < 1e-3;
+	// The page's words with the column toggles.
+	let words = page_words::gather(page_words(parts, words_wide, window, cx), window, cx);
+	let measures = lines::measures(parts.place.clone(), (parts.text_size.to_bits(), words.rest, words_still), window, cx);
 	let window_buttons = window_keys(window, cx);
 	// The bar's keys end 16 from the right, or 4 before the window's own keys.
 	let end_pad = px(if window_buttons.is_none() { RIGHT_PAD } else { GAP });
 	let beside = Beside { teacher: grow::needs_you_width(window, cx), square: f32::from(cx.look().tokens.size.bar_tile_h()), end_pad: f32::from(end_pad) };
 	let (nav, lines) = nav_tabs(parts, (measures, &beside), crumb_op, grow, window, cx);
-	let actions = page_actions(parts, words_wide, window, cx).map(|el| div().flex_none().flex().items_center().opacity(action_op).child(el));
 	let zoom = zoom_word(parts, window, cx);
 	let noise = noise_word(parts, window, cx);
 	let search = search_key(parts, window, cx);
@@ -152,14 +135,12 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 	let menu = app_menu(parts, window, cx);
 	let two_lines = lines.two();
 	dialog::set_top_bar(true, two_lines, cx);
-	// The page's words with the column toggles.
-	let words = (left_toggle.is_some() || actions.is_some() || right_toggle.is_some()).then(|| keys_row().children(left_toggle).children(actions).children(right_toggle).into_any_element());
+	let (words, words_width) = words.draw(lines.slid(), window, cx);
 	let keys = keys_row().children(noise).child(search).child(teacher).child(menu).into_any_element();
 	if !lines.settled() {
-		let parts = lines::Parts { nav, zoom, words, keys, window_buttons };
+		let parts = lines::Parts { nav, zoom, words, words_width, keys, window_buttons };
 		return lines::between(&lines, parts, (row_h, narrow_h), end_pad, window, cx);
 	}
-	let words = words.map(|words| lines.measured(Group::Words, words));
 	let zoom = zoom.map(|zoom| lines.measured(Group::Zoom, zoom));
 	let keys = lines.measured(Group::Keys, keys);
 	let window_buttons = window_buttons.map(|buttons| lines.measured(Group::Window, buttons));

@@ -1,22 +1,25 @@
-//! Graph page's failed-import lines and pinned foot (topic and fact counts, All facts, All spaces,
-//! Find match status, in-view counts and Whole space, Reset layout, and the zoom capsule). The foot's
-//! lines depend on its width alone (`derive/graph_foot.rs`).
+//! Graph page's failed-import lines and pinned foot (topic and fact counts, All facts, Find,
+//! All spaces, Reset layout, Whole space, and the zoom capsule). The foot's lines depend on its
+//! width alone (`derive/graph_foot.rs`), and Find grows in place using the hidden keys' room.
+
+use std::rc::Rc;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, ElementId, Hsla, Pixels, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, ElementId, Hsla, Pixels, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::PAGE;
+use super::foot_slots::{FootPart, render_lines};
 use crate::derive::all_facts::TickMark;
 use crate::derive::graph::{Cam, InView, zoomed};
-use crate::derive::graph_foot::{FootLines, PART_GAP, foot_lines, foot_xs};
-use crate::kit::keys::{Key, KeyKind};
+use crate::derive::graph_foot::{FIND_CLOSE_GAP, FIND_FIELD_MIN, FootLines, PART_GAP, find_field_width, foot_lines};
+use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::on_off;
 use crate::kit::words::{Role, Words, width_of};
 use crate::kit::zoom_strip::{ZoomStrip, zoom_strip};
-use crate::kit::{ctl, reg};
+use crate::kit::{clipping, ctl, field, reg};
 use crate::look::ActiveLook as _;
-use crate::motion::{self, Travel};
+use crate::motion::{self, SlotDraw, Travel};
 use crate::pages::graph::GraphModel;
 
 /// The foot's room over its first line and under its last, above the window's edge, and between lines.
@@ -52,26 +55,41 @@ pub(crate) fn error_lines(model: &GraphModel, pad_x: gpui_kit::Pixels, cx: &App)
 enum Part {
 	Counts,
 	AllFacts,
+	Find,
 	AllSpaces,
 	Reset,
 	Whole,
 }
 
-const PARTS: [Part; 5] = [Part::Counts, Part::AllFacts, Part::AllSpaces, Part::Reset, Part::Whole];
+const PARTS: [Part; 6] = [Part::Counts, Part::AllFacts, Part::Find, Part::AllSpaces, Part::Reset, Part::Whole];
+const FIND_INDEX: usize = 2;
 
 impl Part {
+	/// Stable slot key for motion state.
+	fn key(self) -> &'static str {
+		match self {
+			Part::Counts => "Counts",
+			Part::AllFacts => "AllFacts",
+			Part::Find => "Find",
+			Part::AllSpaces => "AllSpaces",
+			Part::Reset => "Reset",
+			Part::Whole => "Whole",
+		}
+	}
+
 	/// The key's words; the counts have none.
 	fn label(self) -> &'static str {
 		match self {
 			Part::Counts => "",
 			Part::AllFacts => "All facts",
+			Part::Find => "Find",
 			Part::AllSpaces => "All spaces",
 			Part::Reset => "Reset layout",
 			Part::Whole => "Whole space",
 		}
 	}
 
-	/// How wide the part is drawn, the counts saying `counts`.
+	/// How wide the part is drawn at rest, the counts saying `counts`.
 	fn width(self, counts: &[Run], window: &Window, cx: &App) -> f32 {
 		match self {
 			Part::Counts => runs_width(counts, window, cx),
@@ -82,18 +100,26 @@ impl Part {
 	}
 }
 
-/// The foot at one width: the line of each part, from the widest each part gets.
+/// The foot at one width: the line of each part, from the widest each part gets, and the open Find
+/// field's width for this room.
 pub(crate) struct FootLayout {
 	lines: FootLines,
+	find_field_w: f32,
 }
 
 impl FootLayout {
 	/// The foot for a page `room_w` wide with `pad_x` at each side.
 	pub(crate) fn of(room_w: f32, pad_x: Pixels, window: &Window, cx: &App) -> FootLayout {
-		let widest = PARTS.map(|part| if part == Part::Counts { widest_counts(window, cx) } else { part.width(&[], window, cx) });
+		let counts_widest = widest_counts(window, cx);
+		let widest = PARTS.map(|part| if part == Part::Counts { counts_widest } else { part.width(&[], window, cx) });
 		let tokens = &cx.look().tokens;
-		let zoom = 2. * f32::from(tokens.size.key) + (16. + text_width("9999%", Role::Count, window, cx)).max(60.);
-		FootLayout { lines: foot_lines(&widest, zoom, room_w - 2. * f32::from(pad_x)) }
+		let key_w = f32::from(tokens.size.key);
+		let zoom = 2. * key_w + (16. + text_width("9999%", Role::Count, window, cx)).max(60.);
+		let room = room_w - 2. * f32::from(pad_x);
+		let min_find_open = FIND_FIELD_MIN + FIND_CLOSE_GAP + key_w;
+		let lines = foot_lines(&widest, Some((FIND_INDEX, min_find_open)), zoom, room);
+		let find_field_w = find_field_width(&lines, FIND_INDEX, counts_widest, zoom, key_w, room);
+		FootLayout { lines, find_field_w }
 	}
 
 	/// The foot's height, the same whatever its parts show.
@@ -103,48 +129,76 @@ impl FootLayout {
 	}
 }
 
-/// Pinned foot at the bottom of the Graph page: the counts, All facts, All spaces, Reset layout
-/// and Whole space on the lines `layout` gives them, and the zoom keys at the right of the last.
-/// A part whose place changes glides there.
+/// Pinned foot at the bottom of the Graph page: the counts, All facts, Find, All spaces, Reset
+/// layout and Whole space on the lines `layout` gives them, and the zoom keys at the right of the
+/// last. Opening Find hides the other action keys and grows the field into their room without
+/// changing the foot's height.
 pub(crate) fn foot_bar(model: &GraphModel, info: FootInfo<'_>, layout: &FootLayout, pad_x: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
 	let has_facts = info.fact_count > 0;
-	let keys = has_facts && model.matches.is_none();
+	let action_keys = has_facts && !model.find_open;
 	let counts = counts_runs(model, &info, cx);
-	let shown = PARTS.map(|part| match part {
-		Part::Counts => !counts.is_empty(),
-		Part::AllFacts => keys && info.can_list_facts,
-		Part::AllSpaces => keys,
-		Part::Reset => keys && model.has_custom_layout,
-		Part::Whole => keys && info.in_view.is_some(),
-	});
-	let widths: Vec<Option<f32>> = PARTS.iter().zip(shown).map(|(part, shown)| shown.then(|| part.width(&counts, window, cx))).collect();
-	let xs = foot_xs(&layout.lines.parts, &widths);
-	let line_h = f32::from(cx.look().tokens.size.key) + LINE_GAP;
-	let mut rows: Vec<Vec<AnyElement>> = (0..layout.lines.count()).map(|_| Vec::new()).collect();
-	let mut counts = Some(counts);
-	for (at, part) in PARTS.iter().enumerate() {
-		let Some(width) = widths[at] else { continue };
-		let line = layout.lines.parts[at];
-		let el = match part {
-			Part::Counts => runs_element(counts.take().unwrap_or_default()),
-			Part::AllFacts => all_facts_key(model, cx),
-			Part::AllSpaces => all_spaces_key(model, cx),
-			Part::Reset => reset_key(model, cx),
-			Part::Whole => whole_key(model, cx),
-		};
-		// Each part takes the width the lines were worked out with, so it is drawn where they say.
-		rows[line].push(travelling(&format!("{part:?}"), (xs[at], line as f32 * line_h), el, window, cx).w(px(width)).into_any_element());
-	}
-	if let Some((cam, max_zoom)) = info.zoom.filter(|_| has_facts) {
-		// At the right of its line, so only its line changes.
-		let line = layout.lines.zoom;
-		rows[line].push(travelling("zoom", (0., line as f32 * line_h), zoom_group(model, cam, max_zoom, cx), window, cx).ml_auto().into_any_element());
-	}
 	let key_h = cx.look().tokens.size.key;
+	let open_find_w = layout.find_field_w + FIND_CLOSE_GAP + f32::from(key_h);
+	let line_h = f32::from(key_h) + LINE_GAP;
+	let mut counts = Some(counts);
+	let counts_w = counts.as_deref().map_or(0., |runs| runs_width(runs, window, cx));
+
+	let parts: Vec<FootPart> = PARTS
+		.iter()
+		.enumerate()
+		.map(|(at, &part)| {
+			let line = layout.lines.parts[at];
+			let (shown, width, grown, draw): (bool, f32, Option<bool>, SlotDraw) = match part {
+				Part::Counts => {
+					let runs = counts.take().unwrap_or_default();
+					let shown = !runs.is_empty();
+					let runs = Rc::new(runs);
+					(shown, counts_w, None, Rc::new(move |_, _, _| runs_element(&runs)))
+				}
+				Part::AllFacts => {
+					let m = model.clone();
+					(action_keys && info.can_list_facts, part.width(&[], window, cx), None, Rc::new(move |_, _, cx| all_facts_key(&m, cx)))
+				}
+				Part::Find => {
+					let m = model.clone();
+					let closed_w = part.width(&[], window, cx);
+					let field_w = layout.find_field_w;
+					let w = if model.find_open { open_find_w } else { closed_w };
+					let draw: SlotDraw = if model.find_open {
+						Rc::new(move |shown_w, window, cx| find_open_box(&m, (closed_w, field_w, open_find_w), shown_w, window, cx))
+					} else {
+						Rc::new(move |_, _, cx| find_key(&m, cx))
+					};
+					(has_facts, w, Some(model.find_open), draw)
+				}
+				Part::AllSpaces => {
+					let m = model.clone();
+					(action_keys, part.width(&[], window, cx), None, Rc::new(move |_, _, cx| all_spaces_key(&m, cx)))
+				}
+				Part::Reset => {
+					let m = model.clone();
+					(action_keys && model.has_custom_layout, part.width(&[], window, cx), None, Rc::new(move |_, _, cx| reset_key(&m, cx)))
+				}
+				Part::Whole => {
+					let m = model.clone();
+					(action_keys && info.in_view.is_some(), part.width(&[], window, cx), None, Rc::new(move |_, _, cx| whole_key(&m, cx)))
+				}
+			};
+			FootPart { key: part.key(), line, width, shown, grown, draw }
+		})
+		.collect();
+
+	let mut rows = render_lines(parts, layout.lines.count(), line_h, key_h, window, cx);
+	let mv = cx.look().moves.glide;
+	if let Some((cam, max_zoom)) = info.zoom.filter(|_| has_facts) {
+		let line = layout.lines.zoom;
+		let y_target = line as f32 * line_h;
+		let y = window.with_element_namespace(ElementId::Name("graph:foot:zoom".into()), |window| motion::to("y", y_target, mv, Travel::Place, window, cx));
+		rows[line].push(div().flex_none().relative().top(px(y - y_target)).ml_auto().child(zoom_group(model, cam, max_zoom, cx)).into_any_element());
+	}
 	let lines = rows.into_iter().map(|row| h_flex().w_full().h(key_h).items_center().gap_x(px(PART_GAP)).children(row));
 	// The height eases with the same move as the parts, so a key travelling to a new last line
 	// stays the same height above the window's edge all the way.
-	let mv = cx.look().moves.glide;
 	let height = window.with_element_namespace(ElementId::Name("graph:foot".into()), |window| motion::to("height", layout.height(cx), mv, Travel::Place, window, cx));
 	div()
 		.id(reg("graph:foot"))
@@ -157,18 +211,51 @@ pub(crate) fn foot_bar(model: &GraphModel, info: FootInfo<'_>, layout: &FootLayo
 		.into_any_element()
 }
 
-/// `el` drawn where its row puts it, `at` being that place worked out ahead: when `at` changes,
-/// it starts where it was and glides to its new place.
-fn travelling(name: &str, at: (f32, f32), el: AnyElement, window: &mut Window, cx: &mut App) -> Div {
-	let mv = cx.look().moves.glide;
-	let (x, y) = window.with_element_namespace(ElementId::Name(format!("graph:foot:{name}").into()), |window| {
-		(motion::to("x", at.0, mv, Travel::Place, window, cx), motion::to("y", at.1, mv, Travel::Place, window, cx))
-	});
-	div().flex_none().relative().left(px(x - at.0)).top(px(y - at.1)).child(el)
-}
-
 fn text_width(text: &str, role: Role, window: &Window, cx: &App) -> f32 {
 	f32::from(width_of(text, role, window, cx)).ceil() + 1.
+}
+
+fn find_key(model: &GraphModel, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let page = model.page.clone();
+	Key::new(ctl(PAGE, "find"), KeyKind::Tile)
+		.w_full()
+		.h(tokens.size.key)
+		.px(px(16.))
+		.with_focus(model.find_key_focus.clone())
+		.tip("Find a topic or fact")
+		.child(Words::new(Part::Find.label(), Role::Key, tokens.text.one).named(PAGE, "find-label"))
+		.on_click(move |_, window, cx| page.update(cx, |g, cx| g.toggle_find(window, cx)))
+		.into_any_element()
+}
+
+fn find_open_box(model: &GraphModel, (closed_w, field_w, open_w): (f32, f32, f32), shown_w: Option<f32>, window: &mut Window, cx: &mut App) -> AnyElement {
+	let page = model.page.clone();
+	let key_h = cx.look().tokens.size.key;
+	let growing = shown_w.filter(|&w| w < open_w - 0.5);
+	let well_w = growing.map_or(field_w, |w| w.min(field_w).max(closed_w.min(w)));
+	let tail_room = growing.map_or(open_w - field_w, |w| (w - well_w).max(0.));
+	let find_op = growing.map_or(0., |_| (1. - (well_w - closed_w) / 28.).clamp(0., 1.));
+	let input_start = (field_w - 26.).max(124.);
+	let input_op = growing.map_or(1., |_| ((well_w - input_start) / (field_w - input_start).max(1.)).clamp(0., 1.));
+	let input = field::field_faded(PAGE, "find-field", &model.find_input, input_op, window, cx);
+	let fading_label = (find_op > 0.01).then(|| {
+		let ink = cx.look().tokens.text.one;
+		div().absolute().inset_0().px(px(16.)).flex().items_center().opacity(find_op).child(Words::new(Part::Find.label(), Role::Key, ink))
+	});
+	let field_box = div().relative().flex_none().w(px(well_w)).child(input).children(fading_label);
+	if growing.is_some() && tail_room <= 0.5 {
+		return h_flex().flex_none().items_center().child(field_box).into_any_element();
+	}
+	let close = keys::close(PAGE, "find-close", cx).tip("Close find").on_click(move |_, window, cx| page.update(cx, |g, cx| g.close_find(window, cx)));
+	if growing.is_none() {
+		return h_flex().flex_none().items_center().gap(px(FIND_CLOSE_GAP)).child(field_box).child(close).into_any_element();
+	}
+	let close_w = f32::from(key_h);
+	let close_op = ((tail_room - close_w * 0.72) / (close_w * 0.28).max(1.)).clamp(0., 1.);
+	let tail_inner = h_flex().absolute().right_0().top_0().bottom_0().items_center().pl(px(FIND_CLOSE_GAP)).opacity(close_op).child(close);
+	let tail = clipping(div(), "graph-find-tail").relative().flex_none().w(px(tail_room)).h(key_h).child(tail_inner).test_support();
+	h_flex().flex_none().items_center().child(field_box).child(tail).into_any_element()
 }
 
 fn whole_key(model: &GraphModel, cx: &App) -> AnyElement {
@@ -317,12 +404,12 @@ fn widest_counts(window: &Window, cx: &App) -> f32 {
 	in_view.max(whole)
 }
 
-fn runs_element(runs: Vec<Run>) -> AnyElement {
+fn runs_element(runs: &[Run]) -> AnyElement {
 	h_flex()
 		.flex_none()
 		.items_center()
-		.children(runs.into_iter().map(|run| {
-			let words = Words::new(run.words, run.role, run.ink).named(PAGE, &run.name);
+		.children(runs.iter().map(|run| {
+			let words = Words::new(run.words.clone(), run.role, run.ink).named(PAGE, &run.name);
 			let part = if run.capped { div().min_w_0().max_w(px(NAME_CAP)).child(words.cut()) } else { div().flex_none().child(words) };
 			part.ml(px(run.before))
 		}))

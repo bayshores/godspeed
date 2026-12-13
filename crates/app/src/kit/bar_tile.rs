@@ -5,12 +5,12 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, SharedString, TestSupportExt as _, div, px};
+use gpui_kit::{AnyElement, App, Div, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::glass;
 use super::{clipping, ctl};
 use super::keys::{Key, KeyKind};
-use super::words::{Role, Words};
+use super::words::{Role, Words, bar_width_of};
 use crate::look::ActiveLook as _;
 use crate::look::glass::Glass;
 
@@ -49,6 +49,11 @@ pub(crate) fn still(cx: &App) -> Div {
 pub(crate) fn words(page: &str, thing: &str, label: impl Into<SharedString>, cx: &App) -> Key {
 	let ink = cx.look().tokens.bar.ink;
 	tile(page, thing, cx).child(Words::new(label, Role::Ui, ink).fixed().named(page, thing))
+}
+
+/// How wide a tile with words is at rest.
+pub(crate) fn words_width(label: &str, window: &Window, cx: &App) -> f32 {
+	2. * PAD_X + f32::from(bar_width_of(label, Role::Ui, false, window, cx))
 }
 
 /// A square tile with an icon, which its tip names.

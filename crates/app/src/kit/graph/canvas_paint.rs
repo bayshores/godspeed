@@ -28,6 +28,9 @@ pub(super) struct PaintState {
 	pub(super) selected_topic: Option<String>,
 	pub(super) selected_fact: Option<String>,
 	pub(super) hovered_topic: Option<String>,
+	/// How far the picture has dimmed around `dim_lead`, the topic the pointer is on or just left.
+	pub(super) dim: f32,
+	pub(super) dim_lead: Option<String>,
 	pub(super) hovered_fact: Option<String>,
 	pub(super) matches: Option<FindMatches>,
 	pub(super) note: Option<String>,
@@ -36,6 +39,16 @@ pub(super) struct PaintState {
 	pub(super) scope: Option<String>,
 	pub(super) others: f32,
 	pub(super) space_names: Vec<SpaceName>,
+}
+
+/// A topic away from the one the pointer is on, fully dimmed.
+const DIMMED: f32 = 0.35;
+
+impl PaintState {
+	/// How far the lit lines have come in: with the dim when the pointer lit them, whole for a pick.
+	fn lit_share(&self) -> f32 {
+		if self.dim_lead.is_some() { self.dim } else { 1. }
+	}
 }
 
 /// Smoothstep opacity (`0..=1`) for resting topic labels driven by live effective scale `proj.k`.
@@ -98,27 +111,28 @@ fn cluster_alpha(st: &PaintState, k: &Cluster) -> f32 {
 			return 0.16;
 		}
 	}
-	if let Some(lead) = st.hovered_topic.as_deref()
+	let rest = if k.muted { 0.72 } else { 1.0 };
+	if let Some(lead) = st.dim_lead.as_deref()
 		&& !st.near
 		&& lead != k.topic_id
 		&& !st.lit_edges.iter().any(|e| e.from == k.topic_id || e.to == k.topic_id)
 	{
-		return 0.35;
+		return rest + (DIMMED - rest) * st.dim;
 	}
-	if k.muted { 0.72 } else { 1.0 }
+	rest
 }
 
 fn paint_topic_edges(st: &PaintState, origin: Point<Pixels>, window: &mut Window, cx: &App) {
 	let tokens = &cx.look().tokens;
-	let has_lit = !st.lit_edges.is_empty();
-	let rest_color = tokens.text.four.opacity(if has_lit { 0.12 } else { 0.32 });
+	let lit = if st.lit_edges.is_empty() { 0. } else { st.lit_share() };
+	let rest_color = tokens.text.four.opacity(0.32 + (0.12 - 0.32) * lit);
 	for seg in &st.scene.rest_edges {
 		let progress = st.reveal.edge_progress(&seg.from, &seg.to);
 		if progress > 0.005 {
 			stroke_polyline_partial(&seg.pts, st.proj, origin, progress, px(1.1), rest_color.opacity(st.shown(&seg.from)), window);
 		}
 	}
-	let lit_color = tokens.text.two.opacity(0.85);
+	let lit_color = tokens.text.two.opacity(0.85 * lit);
 	for seg in &st.lit_edges {
 		let progress = st.reveal.edge_progress(&seg.from, &seg.to);
 		if progress > 0.005 {

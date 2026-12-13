@@ -138,7 +138,7 @@ fn ready_graph(
 	let (cam, scene) = model.page.update(cx, |g, cx| g.current_cam(&base_scene, &data.topic_links, now, window, cx));
 	let max_zoom = scene.top_zoom();
 	let in_view = if alone || model.page.read(cx).changing_spaces(now, cx) { None } else { model.page.read(cx).in_view(&scene.sky, scene.frame, cam, scene.nn, &scene.figures) };
-	let reveal = constellation_reveal(model.scope.as_ref(), &scene.sky, now, window, cx);
+	let reveal = constellation_reveal(&model.page.read(cx).reveal, &scene.sky, now, window, cx);
 
 	let note = (nothing_grouped(&data.topics) && !data.grouping).then(|| sorts_next_line(&model.teacher, data.facts.len(), data.min_facts_for_topics));
 

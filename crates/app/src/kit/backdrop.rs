@@ -151,13 +151,21 @@ pub(crate) fn small(backdrop: Backdrop, radius: Pixels) -> impl IntoElement {
 pub(crate) const RECEDE: f32 = 0.65;
 
 /// The window's background at `opacity` over whatever its parent covers: the page receding behind
-/// a dialog, or nearly hidden behind a picture shown full size.
+/// a dialog, nearly hidden behind a picture shown full size, or fully covered (`1.0`) under a
+/// rising or falling page sheet.
 pub(crate) fn veil(opacity: f32) -> impl IntoElement {
 	canvas(
 		|_, _, _| {},
 		move |bounds, _, window, cx| {
+			if opacity <= 0. {
+				return;
+			}
 			let drawn = drawn(cx);
-			window.with_element_opacity(Some(opacity), |window| paint(bounds, px(0.), &drawn, window));
+			if opacity >= 1. {
+				paint(bounds, px(0.), &drawn, window);
+			} else {
+				window.with_element_opacity(Some(opacity), |window| paint(bounds, px(0.), &drawn, window));
+			}
 		},
 	)
 	.absolute()

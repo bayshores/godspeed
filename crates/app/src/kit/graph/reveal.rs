@@ -1,6 +1,7 @@
 //! Pure timing and stateful animation helpers for the Knowledge Graph's constellation reveal
 //! and detail slip travel.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -135,36 +136,26 @@ impl ConstellationReveal {
 	}
 }
 
-#[derive(Clone)]
-struct RevealState {
-	scope: Option<SharedString>,
-	began: Instant,
+/// When the open Graph's picture was first drawn, and its clusters' delays from then. The Graph page
+/// keeps it for each opening, so a copy of the picture drawn under another name, as the page that
+/// leaves is, reads the same clock and shows the picture as it was left.
+#[derive(Default)]
+pub(crate) struct RevealClock {
+	began: Option<Instant>,
 	delays: Option<HashMap<String, u64>>,
 }
 
-/// Tracks the one-shot opening constellation reveal for the current Graph scope.
-pub(crate) fn constellation_reveal(scope: Option<&SharedString>, sky: &Sky, now: Instant, window: &mut Window, cx: &mut App) -> ConstellationReveal {
+/// The opening reveal of the Graph's picture at `now`, on the page's `clock`: the clock starts on
+/// its first draw, and the delays are kept from the first draw with clusters.
+pub(crate) fn constellation_reveal(clock: &RefCell<RevealClock>, sky: &Sky, now: Instant, window: &mut Window, cx: &App) -> ConstellationReveal {
 	let reduced = cx.reduce_motion();
-	let state = window.use_keyed_state("graph:constellation-reveal", cx, |_, _| RevealState {
-		scope: scope.cloned(),
-		began: now,
-		delays: None,
-	});
-	let switched = state.read(cx).scope.as_ref() != scope;
-	if switched {
-		state.update(cx, |st, _| {
-			st.scope = scope.cloned();
-			st.began = now;
-			st.delays = None;
-		});
-	}
-	if state.read(cx).delays.is_none() && !sky.clusters.is_empty() {
-		let frozen = cluster_delays(sky);
-		state.update(cx, |st, _| st.delays = Some(frozen));
-	}
 	let (began, delays) = {
-		let st = state.read(cx);
-		(st.began, st.delays.clone().unwrap_or_default())
+		let mut clock = clock.borrow_mut();
+		let began = *clock.began.get_or_insert(now);
+		if clock.delays.is_none() && !sky.clusters.is_empty() {
+			clock.delays = Some(cluster_delays(sky));
+		}
+		(began, clock.delays.clone().unwrap_or_default())
 	};
 	let elapsed_ms = now.saturating_duration_since(began).as_secs_f32() * 1000.;
 	if !reduced && elapsed_ms < REVEAL_MS as f32 {
@@ -318,8 +309,8 @@ mod tests {
 	use crate::derive::graph_layout::{Cluster, Sky};
 	use gs_core::study::progress::TopicStatus;
 
-	fn sample_sky() -> Sky {
-		let cluster = |id: &str, cx: f32| Cluster {
+	fn cluster(id: &str, cx: f32) -> Cluster {
+		Cluster {
 			topic_id: id.to_owned(),
 			name: id.to_owned(),
 			column: 0,
@@ -333,16 +324,89 @@ mod tests {
 			text_w: 40.,
 			text: vec![id.to_owned()],
 			stars: Vec::new(),
-		};
-		Sky {
-			blocks: Vec::new(),
-			width: 400.,
-			height: 200.,
-			s: 8.,
-			clusters: vec![cluster("left", 50.), cluster("mid", 200.), cluster("right", 350.)],
-			by_topic: HashMap::new(),
-			star_to_cluster: HashMap::new(),
 		}
+	}
+
+	fn sky_of(clusters: Vec<Cluster>, width: f32) -> Sky {
+		Sky { blocks: Vec::new(), width, height: 200., s: 8., clusters, by_topic: HashMap::new(), star_to_cluster: HashMap::new() }
+	}
+
+	fn sample_sky() -> Sky {
+		sky_of(vec![cluster("left", 50.), cluster("mid", 200.), cluster("right", 350.)], 400.)
+	}
+
+	/// The topics of a space with over 400 facts, spread across a picture 1264 points wide.
+	#[cfg(target_os = "macos")]
+	fn wide_sky() -> Sky {
+		let topics = [
+			"Sample spaces, events and the axioms of probability",
+			"Counting arrangements with and without repetition",
+			"Conditional probability and Bayes' rule",
+			"Independence of events and of random variables",
+			"Discrete random variables and their distributions",
+			"Expectation, variance and linearity",
+			"Binomial, geometric and Poisson distributions",
+			"Continuous random variables and densities",
+			"The normal distribution and standardizing",
+			"Joint distributions and covariance",
+			"Markov and Chebyshev inequalities",
+			"The law of large numbers",
+			"The central limit theorem",
+			"Generating functions",
+			"Recurrence relations and their closed forms",
+			"Graphs, trees and their traversals",
+		];
+		let step = 1264. / topics.len() as f32;
+		sky_of(topics.iter().enumerate().map(|(i, name)| cluster(name, step * (i as f32 + 0.5))).collect(), 1264.)
+	}
+
+	/// The page leaving is a new copy of the Graph, drawn under another name (`travel-out`). Opened
+	/// two seconds ago, its picture is whole, so the copy draws every cluster, name and line inked.
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn a_new_copy_of_a_graph_opened_two_seconds_ago_draws_every_cluster_fully_inked() {
+		use std::rc::Rc;
+
+		use gpui_kit::test::TestWindowExt as _;
+		use gpui_kit::{AppContext as _, Context, IntoElement, Render, div, size};
+
+		struct Probe {
+			copy: Rc<RefCell<&'static str>>,
+			seen: Rc<RefCell<Option<ConstellationReveal>>>,
+			sky: Rc<Sky>,
+			clock: RefCell<RevealClock>,
+		}
+		impl Render for Probe {
+			fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+				let now = cx.background_executor().now();
+				let copy = *self.copy.borrow();
+				let reveal = window.with_element_namespace(copy, |window| constellation_reveal(&self.clock, &self.sky, now, window, cx));
+				*self.seen.borrow_mut() = Some(reveal);
+				div()
+			}
+		}
+		let sky = Rc::new(wide_sky());
+		let copy = Rc::new(RefCell::new("travel-in"));
+		let seen = Rc::new(RefCell::new(None));
+		let mut cx = crate::headless::context();
+		let probe = Probe { copy: copy.clone(), seen: seen.clone(), sky: sky.clone(), clock: RefCell::default() };
+		let (window, _) = crate::headless::open(&mut cx, size(px(1264.), px(800.)), |_, cx| cx.new(|_| probe));
+		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+		cx.background_executor.advance_clock(Duration::from_secs(2));
+		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+		*copy.borrow_mut() = "travel-out";
+		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+		let reveal = seen.borrow_mut().take().unwrap();
+		let pale: Vec<String> = sky
+			.clusters
+			.iter()
+			.filter(|k| reveal.cluster_alpha(&k.topic_id) < 1. || reveal.name_alpha(&k.topic_id) < 1.)
+			.map(|k| format!("{} at {:.2}", k.topic_id, reveal.cluster_alpha(&k.topic_id)))
+			.collect();
+		assert!(pale.is_empty(), "a copy of a Graph opened 2 s ago inks its clusters in again: {}", pale.join(", "));
+		let first = &sky.clusters[0].topic_id;
+		let last = &sky.clusters[sky.clusters.len() - 1].topic_id;
+		assert_eq!(reveal.edge_progress(first, last), 1., "a copy of a Graph opened 2 s ago draws its lines again");
 	}
 
 	#[test]

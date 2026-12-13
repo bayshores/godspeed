@@ -6,6 +6,7 @@ pub(crate) mod bar;
 pub(crate) mod canvas;
 mod canvas_paint;
 mod delete_ask;
+mod foot_slots;
 mod panel_cache;
 mod panel_links;
 pub(crate) mod panels;

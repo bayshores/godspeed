@@ -147,6 +147,11 @@ impl Found {
 		self.around.iter().any(|name| name.starts_with("reg:scroll:"))
 	}
 
+	/// The part of it the clipping regions around it show.
+	pub(super) fn shown(&self) -> Bounds<Pixels> {
+		self.shown
+	}
+
 	fn region_base(&self) -> &str {
 		region_base(&self.name)
 	}

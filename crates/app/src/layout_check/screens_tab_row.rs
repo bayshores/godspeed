@@ -614,14 +614,18 @@ fn the_bars_screens_pass_the_layout_gate() {
 	breaches.extend(menu_breaches);
 	assert!(breaches.is_empty(), "{}", breaches.join("\n"));
 
-	// The two-line bar's tabs are compact: the probability space, open on its Graph with Find open,
-	// shows no "3 days" and no tab shows its tags.
-	let (mut cx, window, frame) = open(800., move |_| with_spaces(3, now), Place::Space { id: space_id(0).into(), page: SpacePage::Graph });
-	super::screens_graph::prepare_space_graph(&mut cx, window, &frame);
-	cx.update_window(window, |_, window, cx| window.press("secondary-f", cx)).unwrap();
+	// The two-line bar's tabs are compact: on a chat with Find open at 800, no tab shows its tags.
+	let (mut cx, window, frame) = open(800., move |_| with_spaces(3, now), Place::SavedLesson(CHAT_ID.into()));
+	let page = cx.update(|cx| frame.read(cx).lesson().clone());
+	cx.update(|cx| page.update(cx, |page, cx| page.apply_record(lesson_fixture::arrival_record(), false, cx)));
+	cx.update_window(window, |_, window, cx| {
+		page.update(cx, |page, cx| page.toggle_find(window, cx));
+		frame.update(cx, |frame, cx| frame.take_keys(window, cx));
+	})
+	.unwrap();
 	settle(&mut cx, window);
 	let bar_h = bounds_named(&mut cx, window, "reg:top-bar").map(|b| f32::from(b.size.height));
-	assert!(bar_h.is_some_and(|h| h > 90.), "the Graph's bar with Find open at 800 is not two lines ({bar_h:?})");
+	assert!(bar_h.is_some_and(|h| h > 90.), "the chat's bar with Find open at 800 is not two lines ({bar_h:?})");
 	let tags: Vec<String> = cx
 		.update_window(window, |_, window, _| {
 			window

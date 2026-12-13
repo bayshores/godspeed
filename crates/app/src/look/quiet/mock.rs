@@ -8,7 +8,7 @@ use gs_core::mocks::mock::MockState;
 
 use crate::kit::corner_room;
 use super::sparse;
-use super::top_bar::between_looks;
+use super::top_bar::{BarWord, between_looks};
 use crate::derive::mock::clock_text;
 use crate::frame::{Frame, go_to};
 use crate::kit::{bar_tile, ctl};
@@ -84,9 +84,9 @@ pub(super) fn mock_bar_crumb(
 	h_flex().min_w_0().items_center().gap(px(6.)).children(crumb).child(div().flex_none().pl(px(8.)).child(title)).into_any_element()
 }
 
-/// Mock exam Top Bar actions: live `<MM:SS> left` clock (when timed), and the `Pause`/`Resume` and
-/// `End mock` tiles while running or paused.
-pub(super) fn mock_bar_actions(page: &Entity<MockPage>, cx: &App) -> Option<AnyElement> {
+/// The mock's own words in the bar while it runs or is paused: the time left, Pause or Resume when it
+/// is timed, and End mock.
+pub(super) fn mock_bar_words(page: &Entity<MockPage>, window: &Window, cx: &App) -> Vec<BarWord> {
 	let (clock_left, state, timed, busy) = {
 		let s = page.read(cx);
 		let ready = s.view.ready();
@@ -95,49 +95,42 @@ pub(super) fn mock_bar_actions(page: &Entity<MockPage>, cx: &App) -> Option<AnyE
 	let is_running = state == Some(MockState::Running);
 	let is_paused = state == Some(MockState::Paused);
 	if clock_left.is_none() && !is_running && !is_paused {
-		return None;
+		return Vec::new();
 	}
-	let tokens = &cx.look().tokens;
-	let bar = tokens.bar;
-	let word_h = tokens.size.bar_tile_h();
-
-	let clock_el = clock_left.map(|secs| {
-		let color = if is_running && secs < 300 { bar.soon } else { bar.ink };
-		div()
-			.flex_none()
-			.h(word_h)
-			.px(px(10.))
-			.flex()
-			.items_center()
-			.child(Words::new(format!("{} left", clock_text(secs)), Role::Count, color).fixed().named("head", "mock-clock"))
+	let clock = clock_left.map(|secs| {
+		let said = format!("{} left", clock_text(secs));
+		let width = 2. * CLOCK_PAD + f32::from(bar_width_of(&said, Role::Count, false, window, cx));
+		BarWord::new("head:mock-clock", width, move |_, cx| {
+			let bar = cx.look().tokens.bar;
+			let color = if is_running && secs < 300 { bar.soon } else { bar.ink };
+			div()
+				.flex_none()
+				.h(cx.look().tokens.size.bar_tile_h())
+				.px(px(CLOCK_PAD))
+				.flex()
+				.items_center()
+				.child(Words::new(said.clone(), Role::Count, color).fixed().named("head", "mock-clock"))
+				.into_any_element()
+		})
 	});
-
-	let pause_el = (timed && (is_running || is_paused)).then(|| {
-		let pause_page = page.clone();
-		let thing = if is_paused { "resume-bar" } else { "pause" };
-		let label = if is_paused { "Resume" } else { "Pause" };
-		let mut key = bar_tile::words("mock", thing, label, cx);
-		if busy {
-			key = key.disabled(true);
-		} else {
-			key = key.on_click(move |_, _, cx| pause_page.update(cx, MockPage::toggle_pause));
-		}
-		key
+	let key = |thing: &'static str, label: &'static str, act: fn(&Entity<MockPage>, &mut Window, &mut App)| {
+		let page = page.clone();
+		BarWord::new(&format!("mock:{thing}"), bar_tile::words_width(label, window, cx), move |_, cx| {
+			let key = bar_tile::words("mock", thing, label, cx);
+			let page = page.clone();
+			if busy { key.disabled(true) } else { key.on_click(move |_, window, cx| act(&page, window, cx)) }.into_any_element()
+		})
+	};
+	let pause = (timed && (is_running || is_paused)).then(|| {
+		let (thing, label) = if is_paused { ("resume-bar", "Resume") } else { ("pause", "Pause") };
+		key(thing, label, |page, _, cx| page.update(cx, MockPage::toggle_pause))
 	});
-
-	let end_el = (is_running || is_paused).then(|| {
-		let end_page = page.clone();
-		let mut key = bar_tile::words("mock", "end", "End mock", cx);
-		if busy {
-			key = key.disabled(true);
-		} else {
-			key = key.on_click(move |_, window, cx| end_page.update(cx, |m, cx| m.open_end_confirm(window, cx)));
-		}
-		key
-	});
-
-	Some(h_flex().flex_none().items_center().gap(px(bar_tile::GAP)).children(clock_el).children(pause_el).children(end_el).into_any_element())
+	let end = (is_running || is_paused).then(|| key("end", "End mock", |page, window, cx| page.update(cx, |m, cx| m.open_end_confirm(window, cx))));
+	clock.into_iter().chain(pause).chain(end).collect()
 }
+
+/// The room each side of the mock's clock in the bar.
+const CLOCK_PAD: f32 = 10.;
 
 /// Composes the Mock Exam page for `room`.
 pub(crate) fn mock(page: &Entity<MockPage>, frame: &Entity<Frame>, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {

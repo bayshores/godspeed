@@ -2,23 +2,29 @@
 //! with its crumb and the teacher's key reading "Needs you", the words go on a line above the tabs;
 //! elsewhere the bar is one line, the same whatever the teacher is doing. Between the two each part
 //! moves along one axis at a time: it never jumps and never crosses another, and a bar a few points
-//! from its limit keeps its form.
+//! from its limit keeps its form. A page change takes the new page's form on its first frame, and
+//! moves no part of the bar in one frame.
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, Bounds, HeadlessAppContext, Pixels, px};
+use gpui_kit::{AnyWindowHandle, Bounds, Entity, HeadlessAppContext, Pixels, px};
 use gs_base::clock;
 
 use super::rules::{self, Found};
 use super::screens_deadlines::prepare_deadline_detail;
+use super::screens_graph::large_space_graph_fixture;
 use super::screens_one_window::{PROB, SPAN, one_window_snapshot};
 use super::screens_tab_row::{bounds_named, found, next_frame, resize, resize_now, teacher_key_now, tiles, wait_on_the_learner, with_spaces};
 use super::{frames_asked_at_rest, open, settle};
 use crate::derive::bar_lines::DEAD_BAND;
+use crate::frame::Frame;
 use crate::headless;
+use crate::kit::dialog;
 use crate::kit::words::{Role, bar_width_of};
 use crate::look::ActiveLook as _;
 use crate::os::menus::{ZoomIn, ZoomOut};
 use crate::pages::{Place, SpacePage};
+use crate::records::Read;
+use crate::records::feed::Snapshot;
 
 /// The widths the bar's two forms are checked at.
 const WIDTHS: [f32; 7] = [640., 719., 720., 860., 1100., 1440., 2200.];
@@ -446,3 +452,196 @@ fn changing_text_size_chooses_from_the_new_sizes_widths() {
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "zooming in asks frames at rest");
 }
 
+/// The three spaces of the one-window data with long real names; Probability with its folder and
+/// files, or with `files` false, none.
+fn long_named_spaces(now: i64, files: bool) -> Snapshot {
+	let mut snap = one_window_snapshot(now, 0, false, false);
+	if let Read::Ready(spaces) = &mut snap.spaces {
+		for space in spaces.iter_mut() {
+			space.name = match space.id.as_ref() {
+				PROB => "Introduction to probability and statistical inference",
+				SPAN => "Spanish conversation for heritage speakers",
+				_ => "Operating systems and systems programming",
+			}
+			.into();
+			if space.id.as_ref() == PROB && !files {
+				(space.linked_folder, space.file_count) = (None, 0);
+			}
+		}
+	}
+	if let Some(Read::Ready(progress)) = snap.progress.get_mut(PROB)
+		&& !files
+	{
+		(progress.files, progress.space_files) = (0, Vec::new());
+	}
+	snap
+}
+
+/// The height of the form the bar is in or on its way to.
+fn form_height(cx: &mut HeadlessAppContext) -> f32 {
+	cx.update(|cx| f32::from(dialog::bar_height(cx)))
+}
+
+/// The bar's controls outside the tab row, and the tab row as one box, each with the part of it
+/// that its clips show; none that shows nothing.
+fn shown_parts(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Vec<(String, Bounds<Pixels>)> {
+	let in_row = rules::names(&rules::within(bar(cx, window), "reg:tab-row"));
+	bar(cx, window)
+		.into_iter()
+		.filter(|el| (el.name.starts_with("ctl:") && !in_row.contains(&el.name)) || rules::region_base(&el.name) == "reg:tab-row")
+		.map(|el| (rules::region_base(&el.name).to_owned(), el.shown()))
+		.filter(|(_, shown)| shown.size.width > px(0.5) && shown.size.height > px(0.5))
+		.collect()
+}
+
+/// How many tabs the row shows.
+fn tabs_shown(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> usize {
+	tiles(cx, window).iter().filter(|(name, span)| name.starts_with("tab-shown:space:") && span.size.width > px(0.5)).count()
+}
+
+/// The bar filmed through a change: its parts on each frame, the visible clipped bounds of each
+/// part on each frame, every frame where two of them overlap, and its other breaches.
+pub(super) struct Film {
+	pub(super) frames: Vec<Vec<(String, Bounds<Pixels>)>>,
+	pub(super) shown: Vec<Vec<(String, Bounds<Pixels>)>>,
+	pub(super) overlaps: Vec<String>,
+	pub(super) breaches: Vec<String>,
+}
+
+/// Films the bar frame by frame from what it shows through `act`, saving pictures under `shot`:
+/// every frame where two of its parts overlap; and a part that jumps, a tab count that falls and
+/// then rises, a first frame once `act` has `arrived` whose form is not the one the bar rests in,
+/// and a bar that asks frames once at rest.
+pub(super) fn film_the_bar(
+	cx: &mut HeadlessAppContext,
+	window: AnyWindowHandle,
+	act: impl FnOnce(&mut HeadlessAppContext),
+	arrived: impl Fn(&mut HeadlessAppContext) -> bool,
+	shot: Option<&str>,
+) -> Film {
+	let before = parts(cx, window);
+	act(cx);
+	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+	let (mut frames, mut shown, mut tabs, mut first_form) = (Vec::new(), Vec::new(), Vec::new(), None);
+	// 0.75 s at 120 frames a second.
+	for at in 0..=90 {
+		if at > 0 {
+			next_frame(cx, window);
+		}
+		if let Some(slug) = shot
+			&& [0, 6, 13, 26, 53].contains(&at)
+		{
+			headless::picture(cx, window, &format!("{slug}-{}ms", at * 25 / 3));
+		}
+		frames.push(parts(cx, window));
+		shown.push(shown_parts(cx, window));
+		tabs.push(tabs_shown(cx, window));
+		if first_form.is_none() && arrived(cx) {
+			first_form = Some(form_height(cx));
+		}
+	}
+	settle(cx, window);
+	if let Some(slug) = shot {
+		headless::picture(cx, window, &format!("{slug}-rest"));
+	}
+	let after = parts(cx, window);
+	let rest_form = form_height(cx);
+	let (mut overlaps, mut breaches) = (Vec::new(), Vec::new());
+	match first_form {
+		None => breaches.push("the change never showed".to_owned()),
+		Some(first) if (first - rest_form).abs() > 0.5 => breaches.push(format!("the first frame takes a {first:.0} point bar, which then rests at {rest_form:.0}")),
+		Some(_) => {}
+	}
+	for (at, parts) in shown.iter().enumerate() {
+		for (i, (a, a_box)) in parts.iter().enumerate() {
+			for (b, b_box) in &parts[i + 1..] {
+				let overlap = a_box.intersect(b_box);
+				if overlap.size.width > px(0.5) && overlap.size.height > px(0.5) {
+					overlaps.push(format!("frame {at}: {a} overlaps {b}"));
+				}
+			}
+		}
+	}
+	let place = |parts: &[(String, Bounds<Pixels>)], name: &str| parts.iter().find(|(n, _)| n == name).map(|(_, b)| (f32::from(b.left()), f32::from(b.top())));
+	let apart = |a: (f32, f32), b: (f32, f32)| ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt();
+	for (name, start) in &before {
+		let start = (f32::from(start.left()), f32::from(start.top()));
+		let (Some(first), Some(end)) = (place(&frames[0], name), place(&after, name)) else { continue };
+		if apart(first, start) > 1.5 {
+			breaches.push(format!("{name} jumped from {start:?} to {first:?} on the first frame"));
+		}
+		let trip = apart(start, end);
+		for (at, pair) in frames.windows(2).enumerate() {
+			if let (Some(a), Some(b)) = (place(&pair[0], name), place(&pair[1], name))
+				&& apart(a, b) > trip * 0.12 + 1.5
+			{
+				breaches.push(format!("{name} jumped {:.1} of a {trip:.1} trip at frame {}", apart(a, b), at + 1));
+			}
+		}
+	}
+	let mut fell = false;
+	for (at, pair) in tabs.windows(2).enumerate() {
+		fell |= pair[1] < pair[0];
+		if fell && pair[1] > pair[0] {
+			breaches.push(format!("the row showed {:?} tabs frame by frame: it fell and rose again at frame {}", tabs, at + 1));
+			break;
+		}
+	}
+	if frames_asked_at_rest(cx, window) > 0 {
+		breaches.push("the bar asks frames once at rest".to_owned());
+	}
+	Film { frames, shown, overlaps, breaches }
+}
+
+/// A window with three spaces of long names, `files` or none in the open space, `width` wide on the
+/// open space's Graph with 538 facts, then on the space's page.
+fn open_on_the_space_page(width: f32, files: bool, now: i64) -> (HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
+	let (mut cx, window, frame) = open(width, move |_| long_named_spaces(now, files), Place::Space { id: PROB.into(), page: SpacePage::Graph });
+	cx.update(|cx| {
+		let page = frame.read(cx).graph().clone();
+		page.update(cx, |page, cx| page.set_fixture(Some(PROB.into()), large_space_graph_fixture(), cx));
+	});
+	settle(&mut cx, window);
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(space_page(PROB), cx)));
+	settle(&mut cx, window);
+	(cx, window, frame)
+}
+
+/// Halfway between the widths where the space's page and `other` go to two lines, so one of them
+/// is one line there and the other two. With files, the space's page and its Graph share the same
+/// bar words, so this pairs the space's page with a chat; without files, with its Graph.
+fn between_the_pages_forms(files: bool, now: i64) -> f32 {
+	let (mut cx, window, frame) = open_on_the_space_page(1000., files, now);
+	let on_space = narrows_to_two_lines_at(&mut cx, window);
+	resize(&mut cx, window, 1000.);
+	let other = if files { Place::SavedLesson("chat_bayes".into()) } else { Place::Space { id: PROB.into(), page: SpacePage::Graph } };
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(other, cx)));
+	settle(&mut cx, window);
+	let on_other = narrows_to_two_lines_at(&mut cx, window);
+	assert!((on_space - on_other).abs() > 2. * DEAD_BAND, "the space's page goes to two lines at {on_space} and the other page at {on_other}, too close to film a change of form");
+	((on_space + on_other) / 2.).round()
+}
+
+/// From a space's page to its Graph and back, and to one of its chats, with three spaces of long
+/// names, with files in the space and without, at four widths and where one of the pages is one
+/// line and the other two: the bar takes the new page's form on its first frame, and no part of it
+/// jumps, overlaps another, or folds a tab that shows again.
+#[test]
+fn a_page_change_moves_no_bar_part_in_one_frame() {
+	let now = clock::now_ms();
+	let mut breaches = Vec::new();
+	for (has_files, files) in [(true, "with files"), (false, "without files")] {
+		for width in [640., 720., 1100., 1264., between_the_pages_forms(has_files, now)] {
+			let (mut cx, window, frame) = open_on_the_space_page(width, has_files, now);
+			let graph = Place::Space { id: PROB.into(), page: SpacePage::Graph };
+			for (name, slug, to) in [("space to Graph", "space-graph", graph), ("Graph to space", "graph-space", space_page(PROB)), ("space to chat", "space-chat", Place::SavedLesson("chat_bayes".into()))] {
+				let shot = (has_files && ![640., 1100.].contains(&width)).then(|| format!("page-change-{slug}-{width}"));
+				let go = |cx: &mut HeadlessAppContext| cx.update(|cx| frame.update(cx, |frame, cx| frame.go(to.clone(), cx)));
+				let film = film_the_bar(&mut cx, window, go, |cx| cx.update(|cx| frame.read(cx).place()) == to, shot.as_deref());
+				breaches.extend(film.overlaps.into_iter().chain(film.breaches).map(|breach| format!("{name}, {files}, {width} pt: {breach}")));
+			}
+		}
+	}
+	let shown: Vec<&String> = breaches.iter().take(40).collect();
+	assert!(breaches.is_empty(), "a page change moved a bar part in one frame, {} times; the first {}:\n{}", breaches.len(), shown.len(), shown.iter().map(|b| b.as_str()).collect::<Vec<_>>().join("\n"));
+}

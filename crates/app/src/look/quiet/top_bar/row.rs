@@ -34,10 +34,10 @@ use super::tabs::{Tab, TabLook, grows, rest_width, tab_tile, width};
 use crate::derive::bar_tabs::{Fill, Row, RowIn, Shows, Tile, lay_out, names_in, riding_out};
 use crate::derive::time_left::NearestDays;
 use crate::frame::Frame;
-use crate::kit::bar_tile::{self, GAP, PAD_X};
+use crate::kit::bar_tile::{self, GAP};
 use crate::kit::menu::{self, MenuEnd, MenuItem};
 use crate::kit::reg_fills;
-use crate::kit::words::{Role, Words, bar_width_of};
+use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::look::compose::FrameParts;
 use crate::motion::spring::{Channel, Spring, ZEN};
@@ -528,7 +528,7 @@ fn more_words(count: usize) -> String {
 }
 
 fn more_width(count: usize, window: &Window, cx: &App) -> f32 {
-	2. * PAD_X + f32::from(bar_width_of(&more_words(count), Role::Ui, false, window, cx))
+	bar_tile::words_width(&more_words(count), window, cx)
 }
 
 /// "N more": a menu of the folded tabs, each a space's name with its days left at the quiet tone.

@@ -17,8 +17,8 @@ use super::progress_views::{FULL, progress_full};
 use super::reach::click_in_sight;
 use super::rules::{self, Found};
 use super::screens_one_window::{SPAN, one_window_snapshot};
-use super::screens_bar_lines::narrows_to_two_lines_at;
-use super::screens_tab_row::{resize, resize_now};
+use super::screens_bar_lines::{film_the_bar, narrows_to_two_lines_at};
+use super::screens_tab_row::{bounds_named, resize, resize_now, with_spaces};
 use super::{check_sheet, frames_asked_at_rest, open, press_from_keys, settle, views};
 use crate::derive::bar_lines::DEAD_BAND;
 use crate::derive::lesson::Verdict;
@@ -615,4 +615,233 @@ fn wave_p2_chrome_layouts_and_hanging_popups() {
 			headless::picture(&mut cx, window, "p2-hanging-dialog-1500");
 		}
 	}
+}
+
+/// Summed per-channel difference between two pictures of one window inside `bounds`.
+fn summed_difference(a: &headless::Picture, b: &headless::Picture, bounds: gpui_kit::Bounds<Pixels>) -> u64 {
+	let to_pixel = |at: Pixels| (f32::from(at) * a.scale).round().max(0.) as u32;
+	let (left, top) = (to_pixel(bounds.left()), to_pixel(bounds.top()));
+	let right = to_pixel(bounds.right()).min(a.image.width());
+	let bottom = to_pixel(bounds.bottom()).min(a.image.height());
+	(top..bottom)
+		.flat_map(|y| (left..right).map(move |x| (x, y)))
+		.map(|(x, y)| a.image.get_pixel(x, y).0.iter().zip(b.image.get_pixel(x, y).0).take(3).map(|(p, q)| u64::from(p.abs_diff(q))).sum::<u64>())
+		.sum()
+}
+
+/// The Graph dims for the topic under the pointer on the 100 ms hover tone (a space with 538 facts,
+/// 1264 by 800): nothing yet on the frame the pointer comes onto a topic, part of the way at 50 ms,
+/// all of it by 100; still all of it from one topic to the next; none within 100 ms of the pointer
+/// leaving the topics. The dim is read off a far topic's stars, every 10 ms.
+#[test]
+fn graph_hover_dims_over_the_hover_tone() {
+	use super::screens_graph::large_space_graph_fixture;
+	use super::screens_graph_shapes::topic_on_screen;
+
+	let place = Place::Space { id: "spc_prob".into(), page: SpacePage::Graph };
+	let (mut cx, window, frame) = super::open_in(size(px(1264.), px(800.)), |_| views::with_data(clock::now_ms()), place);
+	cx.update(|cx| {
+		let graph = frame.read(cx).graph().clone();
+		graph.update(cx, |g, cx| g.set_fixture(Some("spc_prob".into()), large_space_graph_fixture(), cx));
+	});
+	settle(&mut cx, window);
+	// Topics 39 to 44 have no links, so pointing at one lights no line toward another.
+	let spot = |cx: &mut HeadlessAppContext, at: usize| topic_on_screen(cx, &frame, &format!("t_{at:02}")).0;
+	let (lead, next) = (spot(&mut cx, 39), spot(&mut cx, 41));
+	let far_at = [40, 42, 43, 44].into_iter().max_by_key(|&at| {
+		let p = spot(&mut cx, at);
+		(f32::from(p.x - lead.x).hypot(f32::from(p.y - lead.y)).min(f32::from(p.x - next.x).hypot(f32::from(p.y - next.y)))) as i64
+	});
+	let far = spot(&mut cx, far_at.unwrap());
+	let far_box = gpui_kit::Bounds::new(far - point(px(28.), px(28.)), size(px(56.), px(56.)));
+	// The pointer leaves the topics for the picture's emptiest spot, the farthest from every topic.
+	let topics: Vec<_> = (0..45).map(|at| spot(&mut cx, at)).collect();
+	let canvas = cx.update(|cx| frame.read(cx).graph().read(cx).last_canvas_bounds.get());
+	let grid = (0..40).flat_map(|i| (0..40).map(move |j| (i, j))).map(|(i, j)| canvas.origin + point(canvas.size.width * ((i as f32 + 0.5) / 40.), canvas.size.height * ((j as f32 + 0.5) / 40.)));
+	let clearance = |p: gpui_kit::Point<Pixels>| topics.iter().map(|t| f32::from(t.x - p.x).hypot(f32::from(t.y - p.y))).fold(f32::INFINITY, f32::min);
+	let empty = grid.max_by(|a, b| clearance(*a).total_cmp(&clearance(*b))).unwrap();
+	draw(&mut cx, window);
+	let rest = headless::picture(&mut cx, window, "graph-hover-rest-1264");
+
+	// Each frame's dim, as the far topic's difference from rest; scaled to the full dim at the end.
+	// Only the frames worth looking at are kept as pictures.
+	let film = |cx: &mut HeadlessAppContext, t: u64, name: &str| {
+		draw(cx, window);
+		let shot = if [0, 50, 150].contains(&t) { headless::picture(cx, window, &format!("graph-hover-{name}-{t}ms-1264")) } else { headless::Picture { image: cx.capture_screenshot(window).unwrap(), scale: rest.scale } };
+		(t, summed_difference(&shot, &rest, far_box))
+	};
+	let mut frames: Vec<(u64, u64)> = Vec::new();
+	cx.update_window(window, |_, window, cx| window.pointer_move(lead, None, cx)).unwrap();
+	frames.push(film(&mut cx, 0, "enter"));
+	for t in (10..=150).step_by(10) {
+		step_draw(&mut cx, window, 10);
+		frames.push(film(&mut cx, t, "enter"));
+	}
+	let full = frames.last().unwrap().1 as f32;
+	assert!(full > 2_000., "pointing at a topic does not dim a far topic at all (difference {full})");
+	let share = |d: u64| d as f32 / full;
+	let shares: Vec<(u64, f32)> = frames.iter().map(|&(t, d)| (t, share(d))).collect();
+	let shown = shares.iter().map(|(t, s)| format!("{t} ms {s:.2}")).collect::<Vec<_>>().join(", ");
+	assert!(shares[0].1 < 0.05, "the picture dims on the frame the pointer comes onto a topic: {shown}");
+	for pair in shares.windows(2) {
+		assert!(pair[1].1 >= pair[0].1 - 0.03, "the dim turns back as it comes in: {shown}");
+	}
+	let at = |t: u64| shares.iter().find(|(at, _)| *at == t).unwrap().1;
+	assert!((0.15..=0.85).contains(&at(50)), "the dim is not part of the way at 50 ms: {shown}");
+	assert!(shares.iter().filter(|(t, _)| *t >= 100).all(|(_, s)| *s > 0.95), "the dim is not whole by 100 ms: {shown}");
+
+	// From one topic to the next the picture stays dimmed on every frame.
+	frames.clear();
+	cx.update_window(window, |_, window, cx| window.pointer_move(next, None, cx)).unwrap();
+	frames.push(film(&mut cx, 0, "next"));
+	for t in (10..=100).step_by(10) {
+		step_draw(&mut cx, window, 10);
+		frames.push(film(&mut cx, t, "next"));
+	}
+	let next_shares: Vec<String> = frames.iter().map(|&(t, d)| format!("{t} ms {:.2}", share(d))).collect();
+	assert!(frames.iter().all(|&(_, d)| share(d) > 0.95), "the dim lifts between two topics: {}", next_shares.join(", "));
+
+	// Leaving the topics, the dim goes in 100 ms, one way.
+	frames.clear();
+	cx.update_window(window, |_, window, cx| window.pointer_move(empty, None, cx)).unwrap();
+	frames.push(film(&mut cx, 0, "leave"));
+	for t in (10..=150).step_by(10) {
+		step_draw(&mut cx, window, 10);
+		frames.push(film(&mut cx, t, "leave"));
+	}
+	let leave: Vec<(u64, f32)> = frames.iter().map(|&(t, d)| (t, share(d))).collect();
+	let shown = leave.iter().map(|(t, s)| format!("{t} ms {s:.2}")).collect::<Vec<_>>().join(", ");
+	assert!(leave[0].1 > 0.95, "the dim is gone on the frame the pointer leaves the topics: {shown}");
+	for pair in leave.windows(2) {
+		assert!(pair[1].1 <= pair[0].1 + 0.03, "the dim turns back as it goes: {shown}");
+	}
+	assert!(leave.iter().filter(|(t, _)| *t >= 100).all(|(_, s)| *s < 0.05), "the dim is not gone within 100 ms: {shown}");
+	settle(&mut cx, window);
+	let asked = frames_asked_at_rest(&mut cx, window);
+	assert_eq!(asked, 0, "the Graph at rest after a hover still asked for {asked} frames");
+}
+
+
+/// Where the field of a chat's Find starts on each frame of `film` it shows on.
+fn field_starts(film: &super::screens_bar_lines::Film) -> Vec<f32> {
+	film.frames.iter().filter_map(|parts| parts.iter().find(|(name, _)| name == "ctl:head:find-field").map(|(_, at)| f32::from(at.left()))).collect()
+}
+
+/// Whether `starts` move one way, toward `way` (-1 left, 1 right), never back by more than a
+/// quarter point.
+fn one_way(starts: &[f32], way: f32) -> bool {
+	starts.windows(2).all(|pair| (pair[1] - pair[0]) * way > -0.25)
+}
+
+/// Checks that `ctl:head:find-field` is never clipped narrower than its own laid-out rounded box on
+/// any frame of `film`.
+fn find_field_clip_breaches(film: &super::screens_bar_lines::Film) -> Vec<String> {
+	let mut breaches = Vec::new();
+	for (at, (laid, shown)) in film.frames.iter().zip(&film.shown).enumerate() {
+		let Some((_, box_)) = laid.iter().find(|(name, _)| name == "ctl:head:find-field") else { continue };
+		let vis = shown.iter().find(|(name, _)| name == "ctl:head:find-field").map_or(px(0.), |(_, b)| b.size.width);
+		if (box_.size.width - vis).abs() > px(0.5) {
+			breaches.push(format!("frame {at}: find-field laid out {:.1} wide but clipped to {:.1}", f32::from(box_.size.width), f32::from(vis)));
+		}
+	}
+	breaches
+}
+
+/// Find in a chat grows out of its key into its field and shrinks back into it, with eight spaces
+/// of long names and a teacher's name 40 letters long, at 720 and 1264 points: no bar part jumps
+/// or overlaps another, the field's rounded box is never clipped narrower than its layout, its
+/// start moves one way as it opens and back as it closes, and the key is where it was; under Reduce
+/// Motion the field is whole on the first frame and the key back in its place on the first frame
+/// after Close.
+#[test]
+fn find_grows_out_of_its_key_and_back() {
+	let now = clock::now_ms();
+	let mut breaches = Vec::new();
+	for width in [720., 1264.] {
+		for reduced in [false, true] {
+			let (mut cx, window, frame) = open(
+				width,
+				move |_| {
+					let mut snap = with_spaces(8, now);
+					snap.teacher = Read::Ready("Dr. Wilhelmina Featherstonehaugh-Bramble".into());
+					snap
+				},
+				Place::SavedLesson(CHAT_ID.into()),
+			);
+			let page = load_arrival(&mut cx, &frame);
+			settle(&mut cx, window);
+			cx.update(|cx| cx.set_reduce_motion(reduced));
+			let case = format!("{width} pt{}", if reduced { ", Reduce Motion" } else { "" });
+			let finding = |cx: &mut HeadlessAppContext| cx.update(|cx| page.read(cx).find.is_some());
+			let key = bounds_named(&mut cx, window, "ctl:head:find").expect("the chat's bar has Find");
+			let shot = |end: &str| (!reduced).then(|| format!("find-{end}-{width}"));
+			let opened = film_the_bar(&mut cx, window, |cx| click(cx, window, ctl("head", "find")), finding, shot("opens").as_deref());
+			let field = bounds_named(&mut cx, window, "ctl:head:find-field").expect("Find opened its field");
+			let closed = film_the_bar(&mut cx, window, |cx| click(cx, window, ctl("head", "find-close")), |cx| !finding(cx), shot("closes").as_deref());
+			let key_after = bounds_named(&mut cx, window, "ctl:head:find");
+			for (film, end) in [(&opened, "opening"), (&closed, "closing")] {
+				breaches.extend(film.overlaps.iter().map(|breach| format!("{case}, {end}: {breach}")));
+				breaches.extend(find_field_clip_breaches(film).into_iter().map(|breach| format!("{case}, {end}: {breach}")));
+				if !reduced {
+					breaches.extend(film.breaches.iter().map(|breach| format!("{case}, {end}: {breach}")));
+				}
+			}
+			let (opening, closing) = (field_starts(&opened), field_starts(&closed));
+			if !reduced && !(one_way(&opening, -1.) && one_way(&closing, 1.)) {
+				breaches.push(format!("{case}: the field's start went {opening:?} opening and {closing:?} closing"));
+			}
+			if key_after.is_none_or(|after| (after.left() - key.left()).abs() > px(1.) || (after.top() - key.top()).abs() > px(1.)) {
+				breaches.push(format!("{case}: Find's key was at {:?} and came back at {key_after:?}", key.origin));
+			}
+			if reduced {
+				let first = opened.frames.first().and_then(|parts| parts.iter().find(|(name, _)| name == "ctl:head:find-field")).map(|(_, at)| at.size.width);
+				if first.is_none_or(|first| (first - field.size.width).abs() > px(0.5)) {
+					breaches.push(format!("{case}: the field was {first:?} wide on the first frame and rests {:?} wide", field.size.width));
+				}
+				let first_key = closed.frames.first().and_then(|parts| parts.iter().find(|(name, _)| name == "ctl:head:find")).map(|(_, at)| at.origin);
+				if first_key.is_none_or(|first| key_after.is_none_or(|after| (first.x - after.left()).abs() > px(0.5))) {
+					breaches.push(format!("{case}: on the first frame after Close the key was at {first_key:?}, and rests at {:?}", key_after.map(|after| after.origin)));
+				}
+			}
+		}
+	}
+	let shown: Vec<&String> = breaches.iter().take(40).collect();
+	assert!(breaches.is_empty(), "Find did not grow out of its key and back, {} times; the first {}:\n{}", breaches.len(), shown.len(), shown.iter().map(|b| b.as_str()).collect::<Vec<_>>().join("\n"));
+}
+
+/// On a depth transition (`Space -> Graph`), the rising sheet draws the window's backdrop inside
+/// itself so the Space page's cards and text never bleed through behind the rising Graph.
+#[test]
+fn rising_sheet_covers_lower_page_without_bleed_through() {
+	let now = clock::now_ms();
+	let (mut cx, window, frame) = open(840., move |_| one_window_snapshot(now, 0, false, false), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
+	settle(&mut cx, window);
+	// Locate the Space page's glass panel, which sits in the lower half of the 840 pt view.
+	let panel = bounds_named(&mut cx, window, "reg:progress:panel").expect("Space page has its glass panel");
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Space { id: "spc_prob".into(), page: SpacePage::Graph }, cx)));
+	super::screens_graph::prepare_empty_graph(&mut cx, window, &frame, Some("spc_prob"));
+	// Go back to Space, settle, then navigate to the now-empty Graph so the rising sheet is clean
+	// fog where the Space page's panel stood underneath.
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Space { id: "spc_prob".into(), page: SpacePage::Progress }, cx)));
+	settle(&mut cx, window);
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Space { id: "spc_prob".into(), page: SpacePage::Graph }, cx)));
+	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+	cx.background_executor.advance_clock(Duration::from_millis(108));
+	cx.run_until_parked();
+	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+	let rising = bounds_named(&mut cx, window, "travel-in").expect("rising Graph sheet present at 108 ms");
+	let covered = panel.intersect(&rising);
+	assert!(covered.size.width > px(20.) && covered.size.height > px(20.), "rising sheet ({rising:?}) did not reach Space panel ({panel:?}) at 108 ms");
+	let mid = headless::picture(&mut cx, window, "page-change-cover-840-108ms");
+	settle(&mut cx, window);
+	let settled = headless::picture(&mut cx, window, "page-change-cover-840-rest");
+	// Sample inside the covered region where the Space panel was: because the rising sheet paints
+	// the window's backdrop aligned to the viewport, its pixels match the settled empty Graph fog
+	// rather than bleeding the Space panel through.
+	let sx = (f32::from(covered.left() + px(16.)) * mid.scale).round() as u32;
+	let sy = (f32::from(covered.bottom() - px(12.)) * mid.scale).round() as u32;
+	let (a, b) = (mid.image.get_pixel(sx, sy), settled.image.get_pixel(sx, sy));
+	let diff = a.0.iter().zip(b.0).map(|(x, y)| x.abs_diff(y)).max().unwrap_or(0);
+	assert!(diff <= 6, "Space page bled through the rising Graph sheet at ({sx}, {sy}): mid={a:?}, settled_fog={b:?} (diff={diff})");
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "asked frames at rest after Space -> Graph travel");
 }

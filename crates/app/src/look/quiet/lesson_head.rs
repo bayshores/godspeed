@@ -1,7 +1,7 @@
 //! The lesson's Top Bar crumb and right-side page words:
 //! - Crumb (`lesson_bar_crumb`): live lesson title on the lit space color block (click or `F2`
 //!   turns it into an inline field `ctl:head:rename-field`).
-//! - Actions (`lesson_bar_actions`): the `Document` dock toggle, installed lesson plugin words, and `Find` (which replaces the other lesson words while open).
+//! - Words (`lesson_bar_words`): the `Document` dock toggle, installed lesson plugin words, and `Find` (which replaces the other lesson words while open).
 
 use std::rc::Rc;
 
@@ -11,12 +11,12 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Hsla, MouseButton, SharedString, Window, div, px};
 
 use super::bar_find::{BarFind, Found, OnBar, bar_find};
-use super::top_bar::between_looks;
+use super::top_bar::{BarWord, between_looks};
 use crate::kit::{bar_tile, ctl};
 use crate::kit::field;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::lesson::more::lesson_more;
-use crate::kit::words::{Role, TipPlace, Words};
+use crate::kit::words::{Role, TipPlace, Words, bar_width_of};
 use crate::lesson_bar::LessonBar;
 use crate::look::ActiveLook as _;
 use crate::pages::lesson::LessonPage;
@@ -79,17 +79,18 @@ fn session_bar_crumb(
 		.into_any_element()
 }
 
-/// Draws the lesson's right-side Top Bar words (optional Space `Graph`, plugins, `Document` when
-/// not in a wide Space workspace where `File` lives in the right switcher, and `Find`). When Find
-/// is open, its field replaces the rest.
-pub(super) fn lesson_bar_actions(
+/// The lesson's own words in the Top Bar (optional Space `Graph`, plugins, `Document` when not in a
+/// wide Space workspace where `File` lives in the right switcher, and `Find`). When Find is open,
+/// its field replaces the rest.
+pub(super) fn lesson_bar_words(
 	lesson: &Entity<LessonPage>,
 	plugins: Option<&Entity<LessonBar>>,
-	graph_word: Option<AnyElement>,
+	graph_word: Option<BarWord>,
 	wide_workspace: bool,
 	wide: f32,
-	cx: &mut App,
-) -> AnyElement {
+	window: &Window,
+	cx: &App,
+) -> Vec<BarWord> {
 	let (finding, has_docs, document_open, has_space) = {
 		let state = lesson.read(cx);
 		(
@@ -99,31 +100,24 @@ pub(super) fn lesson_bar_actions(
 			state.space.is_some(),
 		)
 	};
-	let find = lesson_find(lesson, finding.as_ref().map(|(field, count, at)| (field, *count, *at)), wide, cx);
+	let find = lesson_find(lesson, finding.as_ref().map(|(field, count, at)| (field, *count, *at)), wide, window, cx);
 	if finding.is_some() {
-		return find;
+		return vec![find];
 	}
 	let show_doc = has_docs && !(wide_workspace && has_space);
 	let doc_key = show_doc.then(|| {
 		let page = lesson.clone();
-		bar_tile::words("head", "document", "Document", cx)
-			.aria_expanded(document_open)
-			.on_click(move |_, _, cx| page.update(cx, |p, cx| p.toggle_document(cx)))
+		BarWord::new("head:document", bar_tile::words_width("Document", window, cx), move |_, cx| {
+			let page = page.clone();
+			bar_tile::words("head", "document", "Document", cx).aria_expanded(document_open).on_click(move |_, _, cx| page.update(cx, |p, cx| p.toggle_document(cx))).into_any_element()
+		})
 	});
-	let plugin_el = plugins.map(|plugins| plugin_words(plugins, cx));
-	h_flex()
-		.flex_none()
-		.items_center()
-		.gap(px(bar_tile::GAP))
-		.children(graph_word)
-		.children(plugin_el)
-		.children(doc_key)
-		.child(find)
-		.into_any_element()
+	let plugin_words = plugins.map(|plugins| plugin_words(plugins, window, cx)).unwrap_or_default();
+	graph_word.into_iter().chain(plugin_words).chain(doc_key).chain([find]).collect()
 }
 
 /// Find in the lesson's text: the glass, or the field with how many places it found.
-fn lesson_find(lesson: &Entity<LessonPage>, finding: Option<(&Entity<InputState>, usize, Option<usize>)>, wide: f32, cx: &App) -> AnyElement {
+fn lesson_find(lesson: &Entity<LessonPage>, finding: Option<(&Entity<InputState>, usize, Option<usize>)>, wide: f32, window: &Window, cx: &App) -> BarWord {
 	let toggle = |lesson: &Entity<LessonPage>| -> OnBar {
 		let lesson = lesson.clone();
 		Rc::new(move |window, cx| lesson.update(cx, |lesson, cx| lesson.toggle_find(window, cx)))
@@ -139,16 +133,21 @@ fn lesson_find(lesson: &Entity<LessonPage>, finding: Option<(&Entity<InputState>
 		let lesson = lesson.clone();
 		Found { said, step: Rc::new(move |forward, _, cx| lesson.update(cx, |lesson, cx| lesson.find_step(forward, cx))) }
 	});
-	bar_find(BarFind { label: "Find in lesson", field: finding.map(|(field, _, _)| field), found, on_open: toggle(lesson), on_close: toggle(lesson), wide }, cx)
+	bar_find(BarFind { label: "Find in lesson", field: finding.map(|(field, _, _)| field.clone()), found, on_open: toggle(lesson), on_close: toggle(lesson), wide }, window, cx)
 }
 
-/// Installed lesson plugin words in the Top Bar; lit while their plugin window is open.
-fn plugin_words(plugins: &Entity<LessonBar>, cx: &App) -> AnyElement {
+/// Installed lesson plugin words in the Top Bar, after a line naming one that did not load; each
+/// says its window is open while it is.
+fn plugin_words(plugins: &Entity<LessonBar>, window: &Window, cx: &App) -> Vec<BarWord> {
 	let bar = plugins.read(cx);
 	let listed = bar.plugins().and_then(|listed| listed.as_ref().ok()).map_or(&[][..], Vec::as_slice);
 	let open = bar.open_plugin();
-	let bar_t = cx.look().tokens.bar;
-	let failed = bar.failed().map(|failed| Words::new(format!("{} didn't load.", failed.name), Role::Small, bar_t.muted).fixed().named("head", "plugin-failed"));
+	let failed = bar.failed().map(|failed| {
+		let said = format!("{} didn't load.", failed.name);
+		BarWord::new("head:plugin-failed", f32::from(bar_width_of(&said, Role::Small, false, window, cx)), move |_, cx| {
+			Words::new(said.clone(), Role::Small, cx.look().tokens.bar.muted).fixed().named("head", "plugin-failed").into_any_element()
+		})
+	});
 	let words = listed.iter().enumerate().map(|(at, view)| {
 		let thing = format!("plugin-{at}");
 		let label = view["manifest"]["lesson"]["label"]
@@ -159,9 +158,13 @@ fn plugin_words(plugins: &Entity<LessonBar>, cx: &App) -> AnyElement {
 			.unwrap_or_default()
 			.to_owned();
 		let plugins = plugins.clone();
-		bar_tile::words("head", &thing, label, cx).aria_expanded(open == Some(at)).on_click(move |_, _, cx| {
-			plugins.update(cx, |bar, cx| bar.toggle_plugin(at, true, cx));
+		BarWord::new(&format!("head:{thing}"), bar_tile::words_width(&label, window, cx), move |_, cx| {
+			let plugins = plugins.clone();
+			bar_tile::words("head", &thing, label.clone(), cx).aria_expanded(open == Some(at)).on_click(move |_, _, cx| {
+				plugins.update(cx, |bar, cx| bar.toggle_plugin(at, true, cx));
+			})
+			.into_any_element()
 		})
 	});
-	h_flex().flex_none().items_center().gap(px(bar_tile::GAP)).children(failed).children(words).into_any_element()
+	failed.into_iter().chain(words).collect()
 }

@@ -47,7 +47,7 @@ An entry with no action (`listed` in the registry) is a key one surface owns, li
 | Show or hide right column | ⌥⌘B | `frame/keys.rs` (`toggle_right_column`): smoothly glides the 368 pt right Plan, File and Deadlines column open or closed beside a space's chat, at 960 pt and up. A space's page has no right column: a file opened there shows in a pane at the window's right, which its own Close key closes |
 | Rename session | F2 | `frame/keys.rs`, the open lesson or chat (`start_rename`) |
 | Show or hide all your thinking | ⌘T | `frame/keys.rs`, the open lesson (`toggle_thinking`) |
-| Find | ⌘F | the open page: the Chats and files sheet with its Find field on a space's page, Find in the top bar of Graph or Files (`crates/app/src/look/quiet/bar_find.rs`), or text Find in a lesson (`crates/app/src/pages/lesson_find.rs`) |
+| Find | ⌘F | the open page: the Chats and files sheet with its Find field on a space's page, Find in the Graph's foot row (`crates/app/src/kit/graph/bar.rs`), Find in the top bar of Files (`crates/app/src/look/quiet/bar_find.rs`), or text Find in a lesson (`crates/app/src/pages/lesson_find.rs`) |
 | Show keyboard shortcuts | ? | `frame/keys.rs` opens the list, which the top bar's Menu line and the Help menu open too |
 
 On the Mac the menu bar owns ⌘, (godspeed, Settings…), ⌘N (File, Study), ⌘⇧F (File, Search Chats), ⌘G (Go, Graph), ⌘[ (Go, Back) and ⌘] (Go, Forward) (`crates/app/src/os/menus.rs`). Help, Keyboard Shortcuts has no key: a bare `?` would take it from the field being typed in. It opens the same list as the `?` key, on every system.
@@ -75,7 +75,7 @@ The Graph page's picture (`crates/app/src/pages/graph_keys.rs`) is one Tab stop:
 | Tab | Moves focus into the picture, on one topic, and out again. |
 | ← → ↑ ↓ | Moves to the nearest topic in that direction; zoomed in, one outside the view comes into it. |
 | Enter or Space | Picks the topic and opens its panel. Pressed on the picked topic, closes it. |
-| Esc | In Find's field in the top bar, clears and closes Find and keeps any open panel. Otherwise, in this order: takes back All facts' delete question, closes All facts, takes back the panel's delete question, closes the open fact, then the open topic, then flies a zoomed-in picture back to the whole space. A question whose delete is running stays. |
+| Esc | In Find's field in the foot row, clears and closes Find, returns focus to the Find key, and keeps any open panel. Otherwise, in this order: takes back All facts' delete question, closes All facts, takes back the panel's delete question, closes the open fact, then the open topic, then flies a zoomed-in picture back to the whole space. A question whose delete is running stays. |
 | + or =, -, 0 | Zoom in, zoom out, and back to the whole space (`crates/app/src/pages/graph_keys.rs`). They pause while All facts is open, while a panel takes the picture's place, and while typing in Find. |
 
 ## Question rows

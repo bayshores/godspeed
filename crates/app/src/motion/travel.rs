@@ -307,7 +307,6 @@ fn compose_travel(
 		super::inert(div().size_full().child(el)).into_any_element()
 	});
 	let in_el = incoming(room, window, cx);
-	let page_bg = cx.look().tokens.surface.page;
 	let host = div().relative().size_full().overflow_hidden();
 	let Some(out_el) = out_el else {
 		let (dx, dy, opacity) = solo_arrive(way, progress);
@@ -342,6 +341,8 @@ fn compose_travel(
 				.into_any_element()
 		}
 		TravelWay::Up => {
+			// Surfaces are see-through in the glass look, so the rising sheet draws the window's
+			// background inside itself and hides everything beneath it instead of painting over it.
 			let sheet = div()
 				.id("travel-in")
 				.absolute()
@@ -349,11 +350,13 @@ fn compose_travel(
 				.left_0()
 				.w(size.width)
 				.h(size.height)
-				.bg(page_bg)
+				.overflow_hidden()
+				.child(crate::kit::backdrop::veil(1.))
 				.child(in_el)
 				.test_support();
 			host
 				.child(div().absolute().inset_0().child(out_el))
+				.child(crate::kit::backdrop::veil(crate::kit::backdrop::RECEDE * progress))
 				.child(sheet)
 				.into_any_element()
 		}
@@ -364,10 +367,12 @@ fn compose_travel(
 				.left_0()
 				.w(size.width)
 				.h(size.height)
-				.bg(page_bg)
+				.overflow_hidden()
+				.child(crate::kit::backdrop::veil(1.))
 				.child(div().relative().size_full().child(out_el));
 			host
 				.child(div().id("travel-in").absolute().inset_0().child(in_el).test_support())
+				.child(crate::kit::backdrop::veil(crate::kit::backdrop::RECEDE * (1. - progress)))
 				.child(sheet)
 				.into_any_element()
 		}

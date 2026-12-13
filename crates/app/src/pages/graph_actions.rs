@@ -20,7 +20,7 @@ use crate::records::graph::GraphData;
 use crate::records::graph::{import_notes_files, resolve_fact_file, show_file_on_disk};
 
 impl GraphPage {
-	/// Opens or focuses the top-bar Find field (`⌘F` or clicking Find).
+	/// Opens or focuses the foot's Find field (`⌘F` or clicking Find).
 	pub(crate) fn toggle_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		let has_facts = self.data.ready().is_some_and(|d| !d.facts.is_empty());
 		if !has_facts || self.all_facts_open() {
@@ -34,11 +34,12 @@ impl GraphPage {
 		cx.notify();
 	}
 
-	/// Clears the Find query and closes the Find field.
+	/// Clears the Find query, closes the foot's Find field, and returns focus to the Find key.
 	pub(crate) fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		self.find_open = false;
 		self.find_query.clear();
 		self.find_input.update(cx, |input, cx| input.set_value("", window, cx));
+		self.find_key_focus.focus(window, cx);
 		cx.notify();
 	}
 

@@ -23,7 +23,7 @@ export const TOP_BAR_FILES = [
 
 /** Mixed files that also draw non-bar dialogs/cards: only these named functions draw in the top bar. */
 export const TOP_BAR_MIXED_FUNCTIONS = new Map<string, readonly string[]>([
-	["crates/app/src/look/quiet/mock.rs", ["mock_bar_crumb", "mock_bar_actions"]],
+	["crates/app/src/look/quiet/mock.rs", ["mock_bar_crumb", "mock_bar_words"]],
 	["crates/app/src/kit/lesson/more.rs", ["lesson_more"]],
 ]);
 

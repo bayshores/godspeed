@@ -58,7 +58,7 @@ To add a row:
 | Find a file by name | Space, Chats and files | none: ⌘F opens the Chats and files sheet with its Find field, which filters its chats and files | `screens_one_window.rs` | learner |  |
 | A "new" badge on newly scanned files in the Files column | Space | `ctl:head:file-tree` | `screens_one_window.rs` | learner |  |
 | Graph | Top bar; Graph | `ctl:head:space-graph` | `reach.rs` | learner | `SpacePage::Graph`, `Place::Graph`, `jump-graph` |
-| Find on the Graph | Graph | `ctl:head:find` | `screens_graph.rs` | learner |  |
+| Find on the Graph | Graph | `ctl:graph:find` | `screens_graph.rs` | learner |  |
 | Topic and fact panels | Graph | `reg:scroll:graph:topic-pane` | `screens_graph.rs` | learner |  |
 | All facts (every fact once, under the chat or file it was born in, with search and sorts) | Graph | `ctl:graph:all-facts` | `screens_graph_facts.rs` | learner |  |
 | All spaces (the Graph widened to every open space, with the facts in no space as Unsorted last, and back) | Graph | `ctl:graph:all-spaces` | `screens_graph_spaces.rs` | learner |  |

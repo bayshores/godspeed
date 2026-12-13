@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, px, size};
+use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, px, size};
 use gs_base::clock;
 use gs_core::study::progress::TopicStatus;
 
@@ -572,4 +572,208 @@ fn assert_picked_topic_framed(cx: &mut HeadlessAppContext, frame: &Entity<Frame>
 		let in_view = crate::derive::graph_figures::count_in_view(&s.sky, crate::derive::graph::view_rect(cam, s.frame, 0.), &by_id, fig_places);
 		assert!(in_view.topics >= 1 && in_view.facts >= 1, "{label}: picked cluster {topic_id} had empty in_view {in_view:?}");
 	});
+}
+
+/// Top bar controls `(name, bounds)` on `window`.
+fn bar_controls(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Vec<(String, gpui_kit::Bounds<gpui_kit::Pixels>)> {
+	let found = super::screens_tab_row::found(cx, window);
+	let mut controls: Vec<_> = super::rules::within(found, "reg:top-bar")
+		.into_iter()
+		.filter(|el| el.name.starts_with("ctl:"))
+		.map(|el| (el.name.clone(), el.shown()))
+		.filter(|(_, b)| b.size.width > px(0.5) && b.size.height > px(0.5))
+		.collect();
+	controls.sort_by(|a, b| a.0.cmp(&b.0));
+	controls
+}
+
+/// Visible controls inside `reg:graph:foot` as `(name, shown_bounds)`.
+fn foot_controls(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Vec<(String, gpui_kit::Bounds<gpui_kit::Pixels>)> {
+	let found = super::screens_tab_row::found(cx, window);
+	super::rules::within(found, "reg:graph:foot")
+		.into_iter()
+		.filter(|el| el.name.starts_with("ctl:"))
+		.map(|el| (el.name.clone(), el.shown()))
+		.filter(|(_, b)| b.size.width > px(0.5) && b.size.height > px(0.5))
+		.collect()
+}
+
+/// At 720 and 1264 points, the Graph's top bar keys match the space page's in place and size, and
+/// ⌘F opens the field in the foot row rather than the top bar.
+#[test]
+fn graph_bar_matches_space_page_and_find_lives_in_the_foot() {
+	let now = clock::now_ms();
+	for width in [720., 1264.] {
+		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), move |_| views::with_data(now), Place::Space { id: SPACE_ID.into(), page: SpacePage::Progress });
+		settle(&mut cx, window);
+		let on_space = bar_controls(&mut cx, window);
+
+		cx.update(|cx| frame.update(cx, |f, cx| f.go(Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph }, cx)));
+		prepare_space_graph(&mut cx, window, &frame);
+		let on_graph = bar_controls(&mut cx, window);
+
+		assert!(!on_graph.iter().any(|(name, _)| name == "ctl:head:find"), "{width} pt: Find still sits in the Graph's top bar");
+		let names = |list: &[(String, gpui_kit::Bounds<gpui_kit::Pixels>)]| -> Vec<String> { list.iter().map(|(n, _)| n.clone()).collect() };
+		assert_eq!(names(&on_graph), names(&on_space), "{width} pt: Graph bar keys differ from the space page's");
+		for ((name, g), (_, s)) in on_graph.iter().zip(&on_space) {
+			assert!(
+				(g.left() - s.left()).abs() <= px(0.5)
+					&& (g.top() - s.top()).abs() <= px(0.5)
+					&& (g.size.width - s.size.width).abs() <= px(0.5)
+					&& (g.size.height - s.size.height).abs() <= px(0.5),
+				"{width} pt: bar key {name} moved from {s:?} on space page to {g:?} on Graph"
+			);
+		}
+
+		// Closed Find sits in the foot row right after All facts and before All spaces.
+		let foot = cx.update_window(window, |_, window, _| window.find(crate::kit::reg("graph:foot")).bounds()).unwrap();
+		let all_facts = cx.update_window(window, |_, window, _| window.find(ctl("graph", "all-facts")).bounds()).unwrap();
+		let find_key = cx.update_window(window, |_, window, _| window.find(ctl("graph", "find")).bounds()).unwrap();
+		let all_spaces = cx.update_window(window, |_, window, _| window.find(ctl("graph", "all-spaces")).bounds()).unwrap();
+		assert!(foot.contains(&find_key.center()), "{width} pt: Find key is not in the foot");
+		assert!(find_key.left() >= all_facts.right() - px(0.5), "{width} pt: Find must sit after All facts ({all_facts:?} vs {find_key:?})");
+		if (find_key.top() - all_spaces.top()).abs() <= px(1.) {
+			assert!(all_spaces.left() >= find_key.right() - px(0.5), "{width} pt: All spaces must sit after Find");
+		}
+
+		// ⌘F opens the field in the foot row, leaving the top bar unchanged.
+		cx.update_window(window, |_, window, cx| window.press("secondary-f", cx)).unwrap();
+		settle(&mut cx, window);
+		let field = cx.update_window(window, |_, window, _| window.find(ctl("graph", "find-field")).bounds()).unwrap();
+		assert!(foot.contains(&field.center()), "{width} pt: ⌘F did not open the field in the foot ({field:?} vs {foot:?})");
+		let on_graph_finding = bar_controls(&mut cx, window);
+		assert_eq!(names(&on_graph_finding), names(&on_space), "{width} pt: opening Find changed the Graph's top bar");
+	}
+}
+
+/// Steps `frames` at 120 Hz, checking that `reg:graph:foot` keeps `rest_foot_h` and no two foot
+/// controls overlap on any frame; optionally captures pictures and tests that leaving `All facts`
+/// takes no clicks. Returns `(leaving_or_returning_frames)`.
+fn film_foot_transition(
+	cx: &mut HeadlessAppContext,
+	window: AnyWindowHandle,
+	frame: &Entity<Frame>,
+	(width, phase, rest_foot_h, test_inert, pictures): (f32, &str, gpui_kit::Pixels, bool, bool),
+) -> usize {
+	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+	let mut overlap_frames = 0usize;
+	let mut tested_inert = false;
+	for frame_idx in 0..=90 {
+		if frame_idx > 0 {
+			cx.background_executor.advance_clock(Duration::from_micros(8_333));
+			cx.run_until_parked();
+			cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+		}
+		let foot_h = cx.update_window(window, |_, window, _| window.find(crate::kit::reg("graph:foot")).bounds().size.height).unwrap();
+		assert!((foot_h - rest_foot_h).abs() <= px(0.5), "{width} pt {phase} frame {frame_idx}: foot height changed from {rest_foot_h:?} to {foot_h:?}");
+		let parts = foot_controls(cx, window);
+		for (i, (a, ab)) in parts.iter().enumerate() {
+			for (b, bb) in &parts[i + 1..] {
+				let hit = ab.intersect(bb);
+				assert!(hit.size.width <= px(0.5) || hit.size.height <= px(0.5), "{width} pt {phase} frame {frame_idx}: {a} ({ab:?}) overlaps {b} ({bb:?})");
+			}
+		}
+		if test_inert {
+			if let Some((_, af)) = parts.iter().find(|(n, _)| n == "ctl:graph:all-facts") {
+				overlap_frames += 1;
+				if !tested_inert && frame_idx >= 2 && af.size.width > px(8.) {
+					tested_inert = true;
+					cx.update_window(window, |_, window, cx| {
+						let position = af.center();
+						window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position, ..Default::default() }), cx);
+						window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position, click_count: 1, ..Default::default() }), cx);
+						window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position, click_count: 1, ..Default::default() }), cx);
+					})
+					.unwrap();
+					assert!(cx.update(|cx| !frame.read(cx).graph().read(cx).all_facts_open()), "{width} pt: leaving All facts took a click");
+				}
+			}
+		} else if parts.iter().any(|(n, _)| n == "ctl:graph:all-facts") && parts.iter().any(|(n, _)| n == "ctl:graph:find-field") {
+			overlap_frames += 1;
+		}
+		if pictures && [0, 6, 13].contains(&frame_idx) {
+			let _ = headless::picture(cx, window, &format!("graph-foot-find-{phase}-{width}-{}ms", frame_idx * 25 / 3));
+		}
+	}
+	overlap_frames
+}
+
+/// Checks Graph foot Find at one `width`: height stays fixed, action keys glide out inert and back
+/// without overlap, counts stay while empty, and Escape / Close return focus to the Find key.
+fn check_graph_foot_find_at_width(width: f32, index: usize, now: i64, fixture: &GraphData) {
+	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
+	let pictures = [720., 1440.].contains(&width);
+	let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), move |_| views::with_data(now), place);
+	cx.update(|cx| {
+		let graph = frame.read(cx).graph().clone();
+		graph.update(cx, |g, cx| g.set_fixture(Some(SPACE_ID.into()), fixture.clone(), cx));
+	});
+	settle(&mut cx, window);
+	if pictures {
+		let _ = headless::picture(&mut cx, window, &format!("graph-foot-find-closed-{width}"));
+	}
+	let rest_foot_h = cx.update_window(window, |_, window, _| window.find(crate::kit::reg("graph:foot")).bounds().size.height).unwrap();
+	let rest_canvas_h = cx.update(|cx| frame.read(cx).graph().read(cx).last_canvas_bounds.get().size.height);
+
+	if index.is_multiple_of(2) {
+		cx.update_window(window, |_, window, cx| window.click(ctl("graph", "find"), cx)).unwrap();
+	} else {
+		cx.update_window(window, |_, window, cx| window.press("secondary-f", cx)).unwrap();
+	}
+	let leaving = film_foot_transition(&mut cx, window, &frame, (width, "open", rest_foot_h, true, pictures));
+	assert!(leaving > 1, "{width} pt: leaving keys vanished in {leaving} frame");
+	settle(&mut cx, window);
+
+	let open_foot_h = cx.update_window(window, |_, window, _| window.find(crate::kit::reg("graph:foot")).bounds().size.height).unwrap();
+	let open_canvas_h = cx.update(|cx| frame.read(cx).graph().read(cx).last_canvas_bounds.get().size.height);
+	assert!((open_foot_h - rest_foot_h).abs() <= px(0.5), "{width} pt open: foot height drifted ({rest_foot_h:?} -> {open_foot_h:?})");
+	assert!((open_canvas_h - rest_canvas_h).abs() <= px(0.5), "{width} pt open: canvas height drifted ({rest_canvas_h:?} -> {open_canvas_h:?})");
+	let field_w = f32::from(cx.update_window(window, |_, window, _| window.find(ctl("graph", "find-field")).bounds().size.width).unwrap());
+	assert!((150. ..=320.).contains(&field_w), "{width} pt: Find field width {field_w} outside 150..=320");
+	let has_counts = cx.update_window(window, |_, window, _| window.try_find(gpui_kit::ElementId::Name("txt:graph:facts-count-n".into())).is_some()).unwrap();
+	assert!(has_counts, "{width} pt: counts disappeared while Find is open with nothing typed");
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("graph", "all-facts")).is_none()).unwrap(), "{width} pt: All facts still drawn while Find is open");
+	if pictures {
+		let _ = headless::picture(&mut cx, window, &format!("graph-foot-find-open-{width}"));
+	}
+	check_settled(&mut cx, window, &frame, crate::look::compose::Width::of(px(width)), &format!("graph-foot-find-open-{width}"));
+
+	cx.update_window(window, |_, window, cx| {
+		window.click(ctl("graph", "find-field"), cx);
+		window.input("Pointers", cx);
+	})
+	.unwrap();
+	settle(&mut cx, window);
+	assert_eq!(cx.update(|cx| frame.read(cx).graph().read(cx).find_query.clone()), "Pointers", "{width} pt: Find field did not receive typed text");
+	let typed_foot_h = cx.update_window(window, |_, window, _| window.find(crate::kit::reg("graph:foot")).bounds().size.height).unwrap();
+	assert!((typed_foot_h - rest_foot_h).abs() <= px(0.5), "{width} pt typed: foot height drifted");
+	if pictures {
+		let _ = headless::picture(&mut cx, window, &format!("graph-foot-find-typed-{width}"));
+	}
+	check_settled(&mut cx, window, &frame, crate::look::compose::Width::of(px(width)), &format!("graph-foot-find-typed-{width}"));
+
+	if index.is_multiple_of(2) {
+		cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
+	} else {
+		cx.update_window(window, |_, window, cx| window.click(ctl("graph", "find-close"), cx)).unwrap();
+	}
+	let returning = film_foot_transition(&mut cx, window, &frame, (width, "close", rest_foot_h, false, pictures));
+	assert!(returning > 1, "{width} pt: keys snapped back without gliding ({returning} frames)");
+	settle(&mut cx, window);
+	let focused = cx.update_window(window, |_, window, cx| frame.read(cx).graph().read(cx).find_key_focus.is_focused(window)).unwrap();
+	assert!(focused, "{width} pt: closing Find did not focus the Find key");
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "{width} pt: foot still asked frames at rest after closing Find");
+}
+
+/// Across 640, 720, 1100, 1264, 1440 and 2200 points, opening Find in the Graph's foot keeps the
+/// foot's height unchanged (closed, open and typed in), hides the other keys smoothly without
+/// overlap or letting leaving keys take clicks, keeps counts while empty, sizes the field within
+/// 150..=320, and returns keys and focus to Find on Escape and Close.
+#[test]
+fn graph_foot_find_keeps_height_glides_without_overlap_and_returns_focus() {
+	let now = clock::now_ms();
+	let fixture = large_space_graph_fixture();
+	for (index, width) in [640., 720., 1100., 1264., 1440., 2200.].into_iter().enumerate() {
+		check_graph_foot_find_at_width(width, index, now, &fixture);
+	}
 }

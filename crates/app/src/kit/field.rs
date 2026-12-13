@@ -141,12 +141,17 @@ enum FieldPlace {
 
 /// A one-line field nested inside a `.lh-sheet`, stepping down to `tokens.surface.well`.
 pub(crate) fn field(page: &str, thing: &str, state: &Entity<InputState>, error: Option<SharedString>, window: &mut Window, cx: &mut App) -> AnyElement {
-	field_with(page, thing, state, error, FieldPlace::Sheet, window, cx)
+	field_with((page, thing), state, error, FieldPlace::Sheet, 1., window, cx)
+}
+
+/// As `field`, fading its inner input text to `inner_opacity` while its rounded well grows open.
+pub(crate) fn field_faded(page: &str, thing: &str, state: &Entity<InputState>, inner_opacity: f32, window: &mut Window, cx: &mut App) -> AnyElement {
+	field_with((page, thing), state, None, FieldPlace::Sheet, inner_opacity, window, cx)
 }
 
 /// A one-line field inside the top bar (follows the capped `1.0×..=1.25×` bar text scale).
 pub(crate) fn in_bar(page: &str, thing: &str, state: &Entity<InputState>, error: Option<SharedString>, window: &mut Window, cx: &mut App) -> AnyElement {
-	field_with(page, thing, state, error, FieldPlace::Bar, window, cx)
+	field_with((page, thing), state, error, FieldPlace::Bar, 1., window, cx)
 }
 
 /// A single-line `Input` on the top bar's gently capped `1.0×..=1.25×` scale (`Role::fixed`).
@@ -166,7 +171,7 @@ pub(crate) fn bar_input(state: &Entity<InputState>, role: Role, color: Hsla, hei
 	)
 }
 
-fn field_with(page: &str, thing: &str, state: &Entity<InputState>, error: Option<SharedString>, place: FieldPlace, window: &mut Window, cx: &mut App) -> AnyElement {
+fn field_with((page, thing): (&str, &str), state: &Entity<InputState>, error: Option<SharedString>, place: FieldPlace, inner_opacity: f32, window: &mut Window, cx: &mut App) -> AnyElement {
 	let focused = state.read(cx).focus_handle(cx).is_focused(window);
 	let tokens = &cx.look().tokens;
 	let fixed = matches!(place, FieldPlace::Bar);
@@ -186,5 +191,6 @@ fn field_with(page: &str, thing: &str, state: &Entity<InputState>, error: Option
 			.text_color(tokens.text.one)
 			.px(px(0.))
 	};
-	well_with(WellSpec { page, thing, focused, full_width: true, error }, fill, fixed, div().flex_1().min_w_0().child(input), window, cx)
+	let inner = div().flex_1().min_w_0().when(inner_opacity < 1., |el| el.overflow_hidden().opacity(inner_opacity)).child(input);
+	well_with(WellSpec { page, thing, focused, full_width: true, error }, fill, fixed, inner, window, cx)
 }

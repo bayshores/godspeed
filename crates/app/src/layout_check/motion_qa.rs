@@ -138,7 +138,8 @@ fn page_travel_and_tab_slide_wake_progress_and_rest() {
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "tab slide must rest at 0 frames");
 
 	cx.update(|cx| frame.update(cx, |f, cx| f.go(Place::Settings, cx)));
-	step_requested(&mut cx, window, 500);
+	// Allow the 420 ms page travel and leaving top-bar page words on the Zen spring to settle.
+	step_requested(&mut cx, window, 600);
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Settings must rest at 0 frames");
 	cx.update(|cx| frame.update(cx, |f, cx| f.go(Place::Space { id: FULL.into(), page: SpacePage::Progress }, cx)));
 	// The window's tint glides to the space's color for 600 ms.
@@ -413,6 +414,8 @@ fn graph_slip_enters_swaps_blocks_exiting_clicks_and_rests() {
 	cx.update(|cx| graph.update(cx, |g, cx| g.pick_topic(Some(tid), cx)));
 	draw_now(&mut cx, window);
 	film_steps(&mut cx, window, Some((0., 360., 1160., 400.)), [112, 112, 160], "filmstrip-graph-slip");
+	// Allow the foot's Whole space key entering on the Zen spring to settle too.
+	step_requested(&mut cx, window, 220);
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0);
 
 	cx.update(|cx| graph.update(cx, |g, cx| g.pick_fact(fid, cx)));
@@ -432,6 +435,7 @@ fn graph_slip_enters_swaps_blocks_exiting_clicks_and_rests() {
 	cx.update_window(window, |_, w, cx| w.click(ctl("graph", "study-fact"), cx)).unwrap();
 	assert!(matches!(cx.update(|cx| frame.read(cx).place()), Place::Space { page: SpacePage::Graph, .. }), "exiting Graph slip must NOT accept clicks");
 	assert_eq!(cx.update(|cx| graph.read(cx).flight.as_ref().map(|f| f.to)), camera_bound, "a click on the leaving slip must not move the picture under it");
-	step_requested(&mut cx, window, 300);
+	// Allow the 300 ms camera flight back to whole space plus the foot's Whole space key leaving on the Zen spring (<= 600 ms) to settle.
+	step_requested(&mut cx, window, 900);
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0);
 }

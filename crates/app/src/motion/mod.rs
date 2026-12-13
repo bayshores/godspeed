@@ -10,16 +10,21 @@ pub(crate) mod swap;
 pub(crate) mod travel;
 pub(crate) mod words;
 
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::base::{Easing, Interpolate, ReducedMotion, Transition, TransitionId, transition};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Div, Window};
+use gpui_kit::{AnyElement, App, Div, Window};
 
 use crate::look::moves::{Curve, Move, Press};
 
 /// Under reduced motion a tone still fades, this long at most.
 const REDUCED_FADE: Duration = Duration::from_millis(100);
+
+/// Draws an animated slot's content, passing its current width on screen while a growing control
+/// travels (`None` at rest).
+pub(crate) type SlotDraw = Rc<dyn Fn(Option<f32>, &mut Window, &mut App) -> AnyElement>;
 
 /// Seconds from `epoch` to now on the app's clock, which tests drive: the time a spring or a slide
 /// reads.

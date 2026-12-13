@@ -6,17 +6,15 @@ use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::Selectable;
-use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Entity, Hsla, SharedString, Window, div, px};
 
-use super::super::bar_find::{BarFind, bar_find};
-use super::super::lesson_head::lesson_bar_actions;
-use super::super::mock::mock_bar_actions;
+use super::super::lesson_head::lesson_bar_words;
+use super::super::mock::mock_bar_words;
 use super::super::new_space::REOPEN;
-use super::fade_on_change;
+use super::{BarWord, fade_on_change};
 use crate::frame::{Frame, act, go_to};
-use crate::kit::bar_tile;
+use crate::kit::bar_tile::{self, INSIDE_GAP};
 use crate::kit::keymap;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::menu::{self, MenuEnd, MenuItem};
@@ -163,40 +161,48 @@ pub(super) fn plus_tab(parts: &FrameParts, window: &mut Window, cx: &mut App) ->
 	menu::hanging("add-space-menu", trigger, Anchor::TopLeft, items, window, cx)
 }
 
-/// The page's words, with `wide` how far their room has traveled from the compact look's to the wide
-/// look's.
-pub(super) fn page_actions(parts: &FrameParts, wide: f32, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+/// The page's words with the column toggles, with `wide` how far their room has traveled from the
+/// compact look's to the wide look's.
+pub(super) fn page_words(parts: &FrameParts, wide: f32, window: &mut Window, cx: &mut App) -> Vec<BarWord> {
+	let mut words: Vec<BarWord> = left_column_toggle(parts, cx).into_iter().collect();
+	words.extend(page_actions(parts, wide, window, cx));
+	words.extend(right_column_toggle(parts, cx));
+	words
+}
+
+/// The page's own words.
+fn page_actions(parts: &FrameParts, wide: f32, window: &mut Window, cx: &mut App) -> Vec<BarWord> {
 	let page_words = match &parts.bar_page {
-		Some(BarPage::Graph(graph)) => graph_bar_words(graph, wide, cx),
-		None => None,
+		Some(BarPage::Graph(graph)) => graph_bar_words(graph, window, cx),
+		None => Vec::new(),
 	};
 	match &parts.head {
-		Head::Space { space, page: Some(SpacePage::Progress), .. } => Some(space_progress_bar_actions(parts, &space.id, wide, window, cx)),
-		Head::Space { space, page: Some(SpacePage::Graph), .. } => Some(space_graph_bar_actions(parts, &space.id, page_words, wide, window, cx)),
+		Head::Space { space, page: Some(SpacePage::Progress), .. } => space_progress_bar_words(parts, &space.id, wide, window, cx),
+		Head::Space { space, page: Some(SpacePage::Graph), .. } => {
+			std::iter::once(graph_word(&parts.frame, &space.id, (true, wide), window, cx)).chain(page_words).collect()
+		}
 		Head::Space { space, .. } => {
-			let edit_frame = parts.frame.clone();
-			let edit_id = space.id.clone();
-			let edit = bar_tile::words("head", "edit-space", "Edit space", cx)
-				.on_click(move |_, window, cx| edit_frame.update(cx, |frame, cx| frame.open_edit_space(edit_id.clone(), window, cx)));
-			if let Some((words, finding)) = page_words {
-				// Open, Find takes the place of the page's other words.
-				return Some(h_flex().flex_none().items_center().gap(px(bar_tile::GAP)).child(words).when(!finding, |el| el.child(edit)).into_any_element());
-			}
-			Some(edit.into_any_element())
+			let (frame, id) = (parts.frame.clone(), space.id.clone());
+			let edit = BarWord::new("head:edit-space", bar_tile::words_width("Edit space", window, cx), move |_, cx| {
+				let (frame, id) = (frame.clone(), id.clone());
+				bar_tile::words("head", "edit-space", "Edit space", cx).on_click(move |_, window, cx| frame.update(cx, |frame, cx| frame.open_edit_space(id.clone(), window, cx))).into_any_element()
+			});
+			page_words.into_iter().chain([edit]).collect()
 		}
 		Head::Lesson { space, lesson, plugins } => {
-			let graph = space.as_ref().map(|sp| graph_word(&parts.frame, &sp.id, (false, wide), window, cx).into_any_element());
-			Some(lesson_bar_actions(lesson, plugins.as_ref(), graph, parts.has_right_column, wide, cx))
+			let graph = space.as_ref().map(|sp| graph_word(&parts.frame, &sp.id, (false, wide), window, cx));
+			lesson_bar_words(lesson, plugins.as_ref(), graph, parts.has_right_column, wide, window, cx)
 		}
-		Head::Mock { mock, .. } => mock_bar_actions(mock, cx),
+		Head::Mock { mock, .. } => mock_bar_words(mock, window, cx),
 		Head::Deadline(info) => {
-			let d_edit = info.detail.clone();
-			let edit_btn = bar_tile::words("head", "edit-deadline", "Edit deadline", cx)
-				.on_click(move |_, window, cx| d_edit.update(cx, |d, cx| d.open_edit(window, cx)));
-			Some(edit_btn.into_any_element())
+			let detail = info.detail.clone();
+			vec![BarWord::new("head:edit-deadline", bar_tile::words_width("Edit deadline", window, cx), move |_, cx| {
+				let detail = detail.clone();
+				bar_tile::words("head", "edit-deadline", "Edit deadline", cx).on_click(move |_, window, cx| detail.update(cx, |d, cx| d.open_edit(window, cx))).into_any_element()
+			})]
 		}
-		Head::Named => page_words.map(|(words, _)| words),
-		Head::NewSpace => None,
+		Head::Named => page_words,
+		Head::NewSpace => Vec::new(),
 	}
 }
 
@@ -204,86 +210,62 @@ pub(super) fn page_actions(parts: &FrameParts, wide: f32, window: &mut Window, c
 /// page, and a chat in no space (which has no space or left rail). It is never lit; its column
 /// shows whether it is open, and on a space's page, where it opens the Chats and files sheet, it
 /// shows pressed while the sheet is open.
-pub(super) fn left_column_toggle(parts: &FrameParts, cx: &App) -> Option<AnyElement> {
+fn left_column_toggle(parts: &FrameParts, cx: &App) -> Option<BarWord> {
 	if matches!(parts.place, Place::Mock { .. } | Place::NewSpace) || matches!(parts.head, Head::Lesson { space: None, .. }) {
 		return None;
 	}
 	let tip = if parts.spaces.is_empty() { "Chats" } else { "Chats and files" };
-	let toggle_frame = parts.frame.clone();
-	let key = bar_tile::icon("head", "file-tree", IconName::PanelLeft, tip, cx)
-		.aria_expanded(parts.left_col_open)
-		.pending(parts.left_col_open && matches!(parts.place, Place::Space { page: SpacePage::Progress, .. }))
-		.on_click(move |_, window, cx| toggle_frame.update(cx, |frame, cx| frame.toggle_file_tree(window, cx)));
-	Some(key.into_any_element())
+	let (frame, open) = (parts.frame.clone(), parts.left_col_open);
+	let pending = open && matches!(parts.place, Place::Space { page: SpacePage::Progress, .. });
+	Some(BarWord::new("head:file-tree", f32::from(cx.look().tokens.size.bar_tile_h()), move |_, cx| {
+		let frame = frame.clone();
+		bar_tile::icon("head", "file-tree", IconName::PanelLeft, tip, cx)
+			.aria_expanded(open)
+			.pending(pending)
+			.on_click(move |_, window, cx| frame.update(cx, |frame, cx| frame.toggle_file_tree(window, cx)))
+			.into_any_element()
+	}))
 }
 
 /// The right column's toggle (`ctl:head:right-col`, `⌥⌘B`), on a workspace with a right column
-/// (`>= TWO_COL_AT`). It is never lit; its column shows whether it is open. While `shown` glides
-/// between 0 and 1 across `TWO_COL_AT`, it is drawn clipped and non-interactive so the words beside
-/// it travel smoothly instead of jumping.
-pub(super) fn right_column_toggle(parts: &FrameParts, shown: f32, cx: &App) -> Option<AnyElement> {
-	if shown <= 0. {
+/// (`>= TWO_COL_AT`). It is never lit; its column shows whether it is open.
+fn right_column_toggle(parts: &FrameParts, cx: &App) -> Option<BarWord> {
+	if !parts.has_right_column {
 		return None;
 	}
-	if parts.has_right_column && shown >= 1. {
-		let toggle_frame = parts.frame.clone();
-		let key = bar_tile::icon("head", "right-col", IconName::PanelRight, "Panels", cx)
-			.aria_expanded(parts.right_col_open)
-			.on_click(move |_, window, cx| toggle_frame.update(cx, |frame, cx| frame.toggle_right_column(window, cx)));
-		return Some(key.into_any_element());
-	}
-	let tokens = &cx.look().tokens;
-	let tile_h = tokens.size.bar_tile_h();
-	let tile = bar_tile::still(cx)
-		.w(tile_h)
-		.px(px(0.))
-		.justify_center()
-		.child(gpui_kit::component::Icon::new(IconName::PanelRight).size(px(bar_tile::ICON)).text_color(tokens.bar.ink));
-	let shown = shown.clamp(0., 1.);
-	Some(
-		crate::kit::clipping(div(), "bar-right-col")
-			.flex_none()
-			.ml(px(-bar_tile::GAP * (1. - shown)))
-			.w(px(f32::from(tile_h) * shown))
-			.opacity(shown)
-			.child(tile)
-			.into_any_element(),
-	)
+	let (frame, open) = (parts.frame.clone(), parts.right_col_open);
+	Some(BarWord::new("head:right-col", f32::from(cx.look().tokens.size.bar_tile_h()), move |_, cx| {
+		let frame = frame.clone();
+		bar_tile::icon("head", "right-col", IconName::PanelRight, "Panels", cx)
+			.aria_expanded(open)
+			.on_click(move |_, window, cx| frame.update(cx, |frame, cx| frame.toggle_right_column(window, cx)))
+			.into_any_element()
+	}))
 }
 
 /// Graph with its key cap, as a tile; on the Graph page it goes back to the space. The cap shows in
 /// the wide look, `wide` how far it has come in.
-fn graph_word(frame: &Entity<Frame>, space_id: &SharedString, (on_graph, wide): (bool, f32), window: &mut Window, cx: &App) -> Key {
-	let ink = cx.look().tokens.bar.ink;
-	let hint = (wide > 0.).then(|| keys::bar_keycap("jump-graph", ink, "head", "graph-key")).flatten().map(|cap| if wide >= 1. { cap } else { bar_tile::sharing(cap, "graph-key", keys::bar_keycap_width("jump-graph", window, cx), wide) });
-	let (tip, page) = if on_graph { ("Back to space", SpacePage::Progress) } else { ("Graph", SpacePage::Graph) };
-	bar_tile::words("head", "space-graph", "Graph", cx).tip(tip).children(hint).on_click(go_to(frame, Place::Space { id: space_id.clone(), page }, window))
+fn graph_word(frame: &Entity<Frame>, space_id: &SharedString, (on_graph, wide): (bool, f32), window: &Window, cx: &App) -> BarWord {
+	let cap = keys::hint("jump-graph").map(|_| keys::bar_keycap_width("jump-graph", window, cx));
+	let width = bar_tile::words_width("Graph", window, cx) + cap.map_or(0., |cap| (INSIDE_GAP + cap) * wide.clamp(0., 1.));
+	let (frame, space_id) = (frame.clone(), space_id.clone());
+	BarWord::new("head:space-graph", width, move |window, cx| {
+		let ink = cx.look().tokens.bar.ink;
+		let hint = (wide > 0.).then(|| keys::bar_keycap("jump-graph", ink, "head", "graph-key")).flatten().map(|cap| if wide >= 1. { cap } else { bar_tile::sharing(cap, "graph-key", keys::bar_keycap_width("jump-graph", window, cx), wide) });
+		let (tip, page) = if on_graph { ("Back to space", SpacePage::Progress) } else { ("Graph", SpacePage::Graph) };
+		bar_tile::words("head", "space-graph", "Graph", cx).tip(tip).children(hint).on_click(go_to(&frame, Place::Space { id: space_id.clone(), page }, window)).into_any_element()
+	})
 }
 
-fn space_progress_bar_actions(parts: &FrameParts, space_id: &SharedString, wide: f32, window: &mut Window, cx: &App) -> AnyElement {
+fn space_progress_bar_words(parts: &FrameParts, space_id: &SharedString, wide: f32, window: &Window, cx: &App) -> Vec<BarWord> {
 	let add_folder = (!parts.space_has_files).then(|| {
-		let link_frame = parts.frame.clone();
-		let link_id = space_id.clone();
-		bar_tile::words("head", "add-folder", "Add a folder", cx).on_click(move |_, _, cx| link_frame.update(cx, |frame, cx| frame.link_folder_to_space(link_id.clone(), cx)))
+		let (frame, id) = (parts.frame.clone(), space_id.clone());
+		BarWord::new("head:add-folder", bar_tile::words_width("Add a folder", window, cx), move |_, cx| {
+			let (frame, id) = (frame.clone(), id.clone());
+			bar_tile::words("head", "add-folder", "Add a folder", cx).on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.link_folder_to_space(id.clone(), cx))).into_any_element()
+		})
 	});
-	let graph = graph_word(&parts.frame, space_id, (false, wide), window, cx);
-	h_flex().flex_none().items_center().gap(px(bar_tile::GAP)).children(add_folder).child(graph).into_any_element()
-}
-
-fn space_graph_bar_actions(
-	parts: &FrameParts,
-	space_id: &SharedString,
-	page_words: Option<(AnyElement, bool)>,
-	wide: f32,
-	window: &mut Window,
-	cx: &App,
-) -> AnyElement {
-	let (find_el, finding) = match page_words {
-		Some((words, finding)) => (Some(words), finding),
-		None => (None, false),
-	};
-	let graph_word = (!finding).then(|| graph_word(&parts.frame, space_id, (true, wide), window, cx));
-	h_flex().flex_none().items_center().gap(px(bar_tile::GAP)).children(graph_word).children(find_el).into_any_element()
+	add_folder.into_iter().chain([graph_word(&parts.frame, space_id, (false, wide), window, cx)]).collect()
 }
 
 pub(super) fn zoom_word(parts: &FrameParts, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
@@ -392,30 +374,17 @@ fn app_menu_items(frame: &Entity<Frame>, feed: &Entity<Feed>, noise: Option<bool
 	items
 }
 
-/// The Graph page's words: Find while it has facts, and with no space Add files,
-/// which gives way while Find is open.
-fn graph_bar_words(graph: &Entity<GraphPage>, wide: f32, cx: &App) -> Option<(AnyElement, bool)> {
+/// The Graph page's top-bar words: only Add files on the Unsorted graph (Find lives in the foot).
+fn graph_bar_words(graph: &Entity<GraphPage>, window: &Window, cx: &App) -> Vec<BarWord> {
 	let page = graph.read(cx);
-	let has_facts = page.data.ready().is_some_and(|data| !data.facts.is_empty());
-	let (finding, field) = (page.find_open, page.find_input.clone());
-	let import = (page.scope.is_none() && !finding).then(|| {
-		let key = bar_tile::words("graph", "import-notes", if page.importing { "Adding…" } else { "Add files" }, cx);
-		let graph = graph.clone();
-		if page.importing { key.disabled(true) } else { key.on_click(move |_, _, cx| graph.update(cx, GraphPage::pick_import_notes)) }
+	let import = page.scope.is_none().then(|| {
+		let label = if page.importing { "Adding…" } else { "Add files" };
+		let (graph, importing) = (graph.clone(), page.importing);
+		BarWord::new("graph:import-notes", bar_tile::words_width(label, window, cx), move |_, cx| {
+			let key = bar_tile::words("graph", "import-notes", label, cx);
+			let graph = graph.clone();
+			if importing { key.disabled(true) } else { key.on_click(move |_, _, cx| graph.update(cx, GraphPage::pick_import_notes)) }.into_any_element()
+		})
 	});
-	let (open, close) = (graph.clone(), graph.clone());
-	let find = has_facts.then(|| {
-		bar_find(
-			BarFind {
-				label: "Find a topic or fact",
-				field: finding.then_some(&field),
-				found: None,
-				on_open: Rc::new(move |window, cx| open.update(cx, |graph, cx| graph.toggle_find(window, cx))),
-				on_close: Rc::new(move |window, cx| close.update(cx, |graph, cx| graph.close_find(window, cx))),
-				wide,
-			},
-			cx,
-		)
-	});
-	(find.is_some() || import.is_some()).then(|| (h_flex().flex_none().items_center().gap(px(bar_tile::GAP)).children(find).children(import).into_any_element(), finding))
+	import.into_iter().collect()
 }

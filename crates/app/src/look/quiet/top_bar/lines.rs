@@ -1,8 +1,9 @@
 //! The bar's form and the frames between its forms. One line must hold the page's words, the open
 //! tab's whole name with its crumb, and the teacher's key reading "Needs you", which is always kept
 //! room for so the bar's height never changes with what the teacher is doing; when the two switch
-//! points are is `bar_lines::two_lines`. The widths come from the groups as drawn on the frame
-//! before, so the choice takes no second layout.
+//! points are is `bar_lines::two_lines`. The page's words count at their width at rest, worked out
+//! from their words and tiles (`page_words.rs`), so a new page's form is known on its first frame;
+//! the other groups count as drawn on the frame before. The choice takes no second layout.
 //!
 //! Going to two lines the bar grows, and the tabs and the keys after them drop to the new line;
 //! then the page's words slide right into the room the keys left, while the tabs reach left to the
@@ -34,12 +35,10 @@ use crate::pages::Place;
 /// Closer than this share of the way, the bar is in its form.
 const REST: f32 = 0.0001;
 
-/// How wide the bar's groups were when last drawn: the page's words with the column toggles, the
-/// size word, the keys that end the bar, the teacher's key among them, and the window's own
-/// buttons.
+/// How wide the bar's groups were when last drawn: the size word, the keys that end the bar, the
+/// teacher's key among them, and the window's own buttons.
 #[derive(Clone, Copy, Default)]
 struct Groups {
-	words: f32,
 	zoom: f32,
 	keys: f32,
 	teacher: f32,
@@ -49,7 +48,6 @@ struct Groups {
 /// One of the groups `Groups` measures.
 #[derive(Clone, Copy)]
 pub(super) enum Group {
-	Words,
 	Zoom,
 	Keys,
 	Teacher,
@@ -82,9 +80,9 @@ impl Groups {
 		self.keys - self.teacher + beside.teacher.max(self.teacher)
 	}
 
-	/// What one line takes besides the tab row and the crumb before it.
-	fn on_one(&self, beside: &Beside) -> f32 {
-		f32::from(gutter_width()) + GAP + GAP + after(self.zoom) + after(self.words) + self.keys(beside) + beside.end_pad + self.window
+	/// What one line takes besides the tab row and the crumb before it, with `words` the page's words.
+	fn on_one(&self, beside: &Beside, words: f32) -> f32 {
+		f32::from(gutter_width()) + GAP + GAP + after(self.zoom) + after(words) + self.keys(beside) + beside.end_pad + self.window
 	}
 
 	/// What the second of two lines takes besides the tab row and the crumb before it.
@@ -92,13 +90,13 @@ impl Groups {
 		2. * RIGHT_PAD + GAP + after(self.zoom) + self.keys(beside)
 	}
 
-	/// Whether the bar is two lines in `room` points, from whether a bar on two lines `waits` for
-	/// the tabs. A page with no words of its own keeps one line.
-	fn two_lines(&self, beside: &Beside, fold: &Fold, waits: bool, room: f32) -> bool {
-		if self.words <= 0. {
+	/// Whether the bar is two lines in `room` points with `words` the page's words, from whether a
+	/// bar on two lines `waits` for the tabs. A page with no words of its own keeps one line.
+	fn two_lines(&self, (beside, words): (&Beside, f32), fold: &Fold, waits: bool, room: f32) -> bool {
+		if words <= 0. {
 			return false;
 		}
-		let on_one = self.on_one(beside);
+		let on_one = self.on_one(beside, words);
 		let need = on_one + fold.least;
 		let extra = (beside.teacher - beside.square).max(0.);
 		let from = bar_lines::one_line_from(need, (on_one + fold.before, self.on_two(beside) + fold.before), extra, &fold.fill);
@@ -111,11 +109,9 @@ impl Groups {
 struct Kept {
 	/// The groups as drawn on the frame before.
 	groups: Cell<Option<Groups>>,
-	/// The place, the words' look, whether the right column's toggle shows, and the text size (as
-	/// bits) the groups were drawn for; words drawn for another are not this page's.
-	drawn_for: RefCell<Option<(Place, bool, bool, u32)>>,
-	/// Whether the page's words were at rest in their look when the groups were drawn.
-	words_still: Cell<bool>,
+	/// The text size (as bits) the groups were drawn for; keys drawn at another text size are
+	/// re-measured before choosing the form.
+	drawn_text_size: Cell<Option<u32>>,
 	/// Whether the bar is two lines, once the groups have said.
 	two: Cell<Option<bool>>,
 	/// The page and text size (as bits) whose two lines wait for the tabs: two lines the bar took,
@@ -126,28 +122,26 @@ struct Kept {
 }
 
 /// The bar's measures this frame: the groups as drawn on the frame before, none before the first,
-/// whether they were drawn for this page, look and text size, the page and text size now, and
-/// whether the words were at rest in their look when the groups were drawn.
+/// whether they were drawn at this text size, the page's words at rest, the page and text size
+/// now, and whether the words are at rest in their look.
 pub(super) struct Measures {
 	kept: Rc<Kept>,
 	last: Option<Groups>,
 	fresh: bool,
+	words: f32,
 	page: (Place, u32),
 	words_still: bool,
 }
 
-/// The groups as drawn on the frame before, for a bar drawn now for `drawn_for`: the place,
-/// whether the page's words are compact, whether the right column's toggle shows, and the text
-/// size's bits; `words_still` is whether the words are at rest in their look this frame, which the
-/// next frame's choice reads. A new window starts with none, so its bar takes its form as one line
+/// The groups as drawn on the frame before, for a bar drawn now on `page` with `words` the page's
+/// words at rest; `text_bits` is the text size's bits, and `words_still` whether the words are at
+/// rest in their look. A new window starts with no groups, so its bar takes its form as one line
 /// would.
-pub(super) fn measures(drawn_for: (Place, bool, bool, u32), words_still: bool, window: &mut Window, cx: &mut App) -> Measures {
+pub(super) fn measures(page: Place, (text_bits, words, words_still): (u32, f32, bool), window: &mut Window, cx: &mut App) -> Measures {
 	let kept = window.use_keyed_state(ElementId::Name("top-bar:lines".into()), cx, |_, _| Rc::new(Kept::default())).read(cx).clone();
 	let last = kept.groups.replace(None);
-	let page = (drawn_for.0.clone(), drawn_for.3);
-	let fresh = kept.drawn_for.replace(Some(drawn_for.clone())).as_ref() == Some(&drawn_for);
-	let words_still = kept.words_still.replace(words_still);
-	Measures { kept, last, fresh, page, words_still }
+	let fresh = kept.drawn_text_size.replace(Some(text_bits)) == Some(text_bits);
+	Measures { kept, last, fresh, words, page: (page, text_bits), words_still }
 }
 
 impl Measures {
@@ -161,7 +155,6 @@ impl Measures {
 				let mut groups = kept.groups.get().unwrap_or_default();
 				let width = f32::from(bounds.size.width);
 				match group {
-					Group::Words => groups.words = width,
 					Group::Zoom => groups.zoom = width,
 					Group::Keys => groups.keys = width,
 					Group::Teacher => groups.teacher = width,
@@ -173,8 +166,7 @@ impl Measures {
 	}
 
 	/// Chooses one line or two for `room` points, and sends the bar toward it. With groups drawn
-	/// for another page, look, or text size it keeps its form a frame, and the first form it takes
-	/// from them is there at once.
+	/// at another text size it keeps its form a frame, and the first form it takes is there at once.
 	pub(super) fn lines(self, beside: &Beside, fold: &Fold, room: f32, window: &mut Window, cx: &mut App) -> Lines {
 		let was = self.kept.two.get();
 		let holding_words = self.last.filter(|_| self.fresh).is_some() && was == Some(true) && !self.words_still;
@@ -187,7 +179,7 @@ impl Measures {
 				// Two lines taken on another page or text size, or while the words traveled, are
 				// chosen again as one line would.
 				let waits = was == Some(true) && waiting_on.as_ref() == Some(&self.page);
-				let two = groups.two_lines(beside, fold, waits, room);
+				let two = groups.two_lines((beside, self.words), fold, waits, room);
 				if !(two && waits) {
 					*self.kept.waiting_on.borrow_mut() = (two && self.words_still).then(|| self.page.clone());
 				}
@@ -239,11 +231,17 @@ impl Lines {
 	}
 
 	/// The room the bar leaves the tab row and the crumb before it in `room` points, in the form it
-	/// chose this frame, from the groups drawn on the frame before; none before the first, for
-	/// another page, or while two lines hold until the page's words rest.
+	/// chose this frame, from the groups drawn on the frame before; none before the first, at
+	/// another text size, or while two lines hold until the page's words rest.
 	pub(super) fn nav_room(&self, beside: &Beside, room: f32) -> Option<f32> {
 		let groups = self.measures.last.filter(|_| self.measures.fresh && !self.holding_words)?;
-		Some(room - if self.two { groups.on_two(beside) } else { groups.on_one(beside) })
+		Some(room - if self.two { groups.on_two(beside) } else { groups.on_one(beside, self.measures.words) })
+	}
+
+	/// While the bar moves between its forms: whether to two lines, and how far the words have slid
+	/// toward that form.
+	pub(super) fn slid(&self) -> Option<(bool, f32)> {
+		(!self.settled).then_some((self.two, if self.two { self.slide } else { 1. - self.slide }))
 	}
 
 	pub(super) fn measured(&self, group: Group, content: impl IntoElement) -> AnyElement {
@@ -251,11 +249,12 @@ impl Lines {
 	}
 }
 
-/// The bar's parts for the frames between its forms.
+/// The bar's parts for the frames between its forms, with the words' width as drawn.
 pub(super) struct Parts {
 	pub(super) nav: AnyElement,
 	pub(super) zoom: Option<AnyElement>,
 	pub(super) words: Option<AnyElement>,
+	pub(super) words_width: f32,
 	pub(super) keys: AnyElement,
 	pub(super) window_buttons: Option<AnyElement>,
 }
@@ -263,17 +262,20 @@ pub(super) struct Parts {
 /// The bar between its forms: the words on the first line, kept beside the keys' place by the
 /// share not yet slid; the tabs, the size word and the keys on a line that drops from the first to
 /// the second, its ends moving from the one-line places to the two-line ones as the words slide.
+/// The keys keep room for the words as they are drawn, so words that come and go on the way take
+/// it as they grow and shrink.
 pub(super) fn between(lines: &Lines, parts: Parts, (row_h, narrow_h): (Pixels, Pixels), end_pad: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
 	let groups = lines.measures.last.unwrap_or_default();
+	let words_now = parts.words_width;
 	let (drop, unslid) = (lines.drop, 1. - lines.slide);
 	// One line ends before the window's buttons; the second line runs to the bar's end.
 	let one_line_end = groups.window + f32::from(end_pad);
 	let start = RIGHT_PAD + (f32::from(gutter_width()) + GAP - RIGHT_PAD) * unslid;
 	let end = RIGHT_PAD + (one_line_end - RIGHT_PAD) * unslid;
 	// The margins sit outside the measured boxes, so they are not measured as the groups' widths.
-	let words = parts.words.map(|words| div().flex_none().mr(px(after(groups.keys) * unslid)).child(lines.measured(Group::Words, words)));
+	let words = parts.words.map(|words| div().flex_none().mr(px(after(groups.keys) * unslid)).child(words));
 	let zoom = parts.zoom.map(|zoom| lines.measured(Group::Zoom, zoom));
-	let keys = div().flex_none().ml(px(after(groups.words) * unslid)).child(lines.measured(Group::Keys, parts.keys));
+	let keys = div().flex_none().ml(px(after(words_now) * unslid)).child(lines.measured(Group::Keys, parts.keys));
 	let window_buttons = parts.window_buttons.map(|buttons| lines.measured(Group::Window, buttons));
 	let first = h_flex()
 		.absolute()

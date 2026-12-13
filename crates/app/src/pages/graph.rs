@@ -23,6 +23,7 @@ use crate::derive::graph_figures::{EdgeSeg, Figures};
 use crate::derive::graph_layout::Sky;
 use crate::frame::Frame;
 use crate::kit::dialog;
+use crate::kit::graph::reveal::RevealClock;
 use crate::kit::graph::space_names::{SpaceName, space_names};
 use crate::reading::TeacherText;
 use crate::records::Read;
@@ -83,6 +84,7 @@ pub(crate) struct GraphPage {
 	pub(crate) data_version: u64,
 	pub(crate) find_open: bool,
 	pub(crate) find_input: Entity<InputState>,
+	pub(crate) find_key_focus: FocusHandle,
 	pub(crate) find_query: String,
 	pub(crate) selected_topic: Option<SharedString>,
 	pub(crate) selected_fact: Option<SharedString>,
@@ -99,6 +101,8 @@ pub(crate) struct GraphPage {
 	pub(crate) flight: Option<CameraFlight>,
 	pub(crate) pending_flight: Option<PendingFlight>,
 	pub(crate) last_canvas_bounds: Rc<Cell<Bounds<Pixels>>>,
+	/// The picture's reveal for this opening, which the page leaving reads too.
+	pub(crate) reveal: RefCell<RevealClock>,
 	pub(crate) last_scene: Rc<RefCell<Option<Rc<CachedScene>>>>,
 	pub(crate) scene_cache: SceneCache,
 	pub(crate) drag: Option<DragState>,
@@ -143,6 +147,9 @@ pub(crate) struct GraphModel {
 	pub(crate) scope: Option<SharedString>,
 	pub(crate) teacher: SharedString,
 	pub(crate) data: Read<Rc<GraphData>>,
+	pub(crate) find_open: bool,
+	pub(crate) find_input: Entity<InputState>,
+	pub(crate) find_key_focus: FocusHandle,
 	pub(crate) matches: Option<FindMatches>,
 	pub(crate) selected_topic: Option<SharedString>,
 	pub(crate) selected_fact: Option<SharedString>,
@@ -170,6 +177,9 @@ impl GraphModel {
 			scope: g.scope.clone(),
 			teacher: feed.data().teacher_name(),
 			data: g.data.clone(),
+			find_open: g.find_open,
+			find_input: g.find_input.clone(),
+			find_key_focus: g.find_key_focus.clone(),
 			matches,
 			selected_topic: g.selected_topic.clone(),
 			selected_fact: g.selected_fact.clone(),
@@ -185,6 +195,32 @@ impl GraphModel {
 			space_names: g.data.ready().map(|data| space_names(&data.blocks, feed)).unwrap_or_default(),
 		}
 	}
+}
+
+fn subscribe_graph_events(app: Option<&Arc<gs_services::App>>, cx: &mut Context<GraphPage>) -> Task<()> {
+	app.map_or_else(
+		|| Task::ready(()),
+		|app| {
+			bridge::on_event(
+				&app.events,
+				&[
+					EventKind::RecordChanged,
+					EventKind::SpacesChanged,
+					EventKind::ActivityChanged,
+					EventKind::ChatsChanged,
+					EventKind::FilesAdded,
+					EventKind::FilesRemoved,
+					EventKind::VaultNotesChanged,
+				],
+				cx,
+				|page: &mut GraphPage, _, cx| {
+					if page.active {
+						page.reload(cx);
+					}
+				},
+			)
+		},
+	)
 }
 
 impl GraphPage {
@@ -212,29 +248,7 @@ impl GraphPage {
 				}
 			}
 		});
-		let events = app.as_ref().map_or_else(
-			|| Task::ready(()),
-			|app| {
-				bridge::on_event(
-					&app.events,
-					&[
-						EventKind::RecordChanged,
-						EventKind::SpacesChanged,
-						EventKind::ActivityChanged,
-						EventKind::ChatsChanged,
-						EventKind::FilesAdded,
-						EventKind::FilesRemoved,
-						EventKind::VaultNotesChanged,
-					],
-					cx,
-					|page: &mut GraphPage, _, cx| {
-						if page.active {
-							page.reload(cx);
-						}
-					},
-				)
-			},
-		);
+		let events = subscribe_graph_events(app.as_ref(), cx);
 		GraphPage {
 			frame,
 			app,
@@ -244,6 +258,7 @@ impl GraphPage {
 			data_version: 0,
 			find_open: false,
 			find_input,
+			find_key_focus: cx.focus_handle().tab_stop(true),
 			find_query: String::new(),
 			selected_topic: None,
 			selected_fact: None,
@@ -259,6 +274,7 @@ impl GraphPage {
 			flight: None,
 			pending_flight: None,
 			last_canvas_bounds: Rc::new(Cell::new(Bounds::default())),
+			reveal: RefCell::default(),
 			last_scene: Rc::new(RefCell::new(None)),
 			scene_cache: Rc::new(RefCell::new(None)),
 			drag: None,
@@ -294,6 +310,10 @@ impl GraphPage {
 	pub(crate) fn open_scope(&mut self, scope: Option<SharedString>, cx: &mut Context<Self>) {
 		// All spaces is not kept: coming back to the Graph shows the open space alone.
 		let switched = self.scope != scope || self.shows_all();
+		// The picture inks in once each time the Graph opens, and again for another space's.
+		if !self.active || self.scope != scope {
+			self.reveal = RefCell::default();
+		}
 		self.active = true;
 		if switched {
 			self.scope = scope;
