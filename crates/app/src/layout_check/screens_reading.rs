@@ -164,7 +164,7 @@ pub(super) fn reading_screens_pass_layout_at_the_four_widths() {
 			failures.push(format!("reading at {width}: asked for {asked} frames at rest"));
 		}
 		if (width - 1500.).abs() < 1. {
-			headless::picture(&mut cx, window, "reading-math-cpp-1500");
+			headless::save_picture(&mut cx, window, "reading-math-cpp-1500");
 		}
 	}
 	assert!(failures.is_empty(), "reading layout breaches:\n{}", failures.join("\n"));
@@ -194,7 +194,7 @@ fn code_block_copy_key_copies_flips_settles_and_rests() {
 	assert_eq!(copied.as_deref(), Some(CPP_CODE), "clipboard did not match fenced code block");
 
 	assert!(has(&mut cx, copied_label.clone()), "Copy key did not flip to Copied");
-	headless::picture(&mut cx, window, "reading-copied-1500");
+	headless::save_picture(&mut cx, window, "reading-copied-1500");
 
 	// Advance past the 1.5 s confirmation window and confirm the label resets and rests quietly.
 	cx.background_executor.advance_clock(Duration::from_millis(1600));

@@ -110,7 +110,7 @@ pub(super) fn all_spaces_widens_and_narrows_without_a_jump_at_every_shape() {
 		let blocks = cx.update(|cx| frame.read(cx).graph().read(cx).last_scene.borrow().as_ref().map(|scene| scene.sky.blocks.iter().map(|block| block.space.clone()).collect::<Vec<_>>()));
 		let open_first_unsorted_last = Some(vec![Some(SPACE_ID.to_owned()), Some("spc_span".to_owned()), Some("spc_lin".to_owned()), None]);
 		assert_eq!(blocks, open_first_unsorted_last, "the open space first, then Spanish and Linear algebra as in the tabs, then Unsorted ({tag})");
-		let _ = headless::picture(&mut cx, window, &format!("graph-all-spaces-{tag}"));
+		headless::save_picture(&mut cx, window, &format!("graph-all-spaces-{tag}"));
 
 		click_and_settle(&mut cx, window, ctl("graph", "all-spaces"));
 		wait(&mut cx, window);
@@ -243,7 +243,7 @@ fn an_open_space_with_no_facts_yet_is_named_in_all_spaces() {
 	});
 	assert_eq!(names, ["Introduction to probability and statistical inference", "Spanish", "Linear algebra", "Unsorted"].map(str::to_owned), "every open space is named in the tabs' order");
 	assert_eq!(spanish, Some(true), "Spanish has a place of its own, with no topics in it");
-	let _ = headless::picture(&mut cx, window, "graph-all-spaces-empty-space-1440x900");
+	headless::save_picture(&mut cx, window, "graph-all-spaces-empty-space-1440x900");
 }
 
 /// The read after a delete took the open space's last fact while All spaces was on: the other
@@ -268,7 +268,7 @@ fn the_open_space_emptied_while_all_spaces_is_on_leaves_the_others_as_they_are()
 		let (r, alone_r) = (scene.sky.clusters[scene.sky.by_topic[id]].r, without.clusters[without.by_topic[id]].r);
 		assert!((r - alone_r).abs() < 1e-3, "{id} is drawn {r} across beside the emptied open space and {alone_r} without it");
 	}
-	let _ = headless::picture(&mut cx, window, "graph-all-spaces-open-emptied-1440x900");
+	headless::save_picture(&mut cx, window, "graph-all-spaces-open-emptied-1440x900");
 }
 
 /// The first line over the picture, if any, as the page draws it.

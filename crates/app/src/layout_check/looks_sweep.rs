@@ -404,7 +404,7 @@ fn sweep(name: &str) {
 		let faulty = !misses.is_empty();
 		misses.retain(|miss| !is_excused(&excused, name, screen.name, miss));
 		if PICTURED.contains(&screen.name) || (faulty && std::env::var_os(GS_LAYOUT_PICTURES).is_some()) {
-			headless::picture(&mut cx, window, &format!("look-{name}-{}-{WIDE}", screen.name));
+			headless::keep(&drawn.picture.image, &format!("look-{name}-{}-{WIDE}", screen.name));
 		}
 		faults.extend(misses.into_iter().map(|miss| format!("{}: {miss}", screen.name)));
 	}
@@ -430,7 +430,7 @@ fn lay_out(name: &str, readings: &[Reading]) {
 			let faulty = !misses.is_empty();
 			misses.retain(|miss| !is_excused(&excused, name, screen.name, miss));
 			if faulty && std::env::var_os(GS_LAYOUT_PICTURES).is_some() {
-				headless::picture(&mut cx, window, &format!("text-{}-{font}-{}-{NARROW}", reading.size, screen.name));
+				headless::save_picture(&mut cx, window, &format!("text-{}-{font}-{}-{NARROW}", reading.size, screen.name));
 			}
 			faults.extend(misses.into_iter().map(|miss| format!("{}: {miss} (in {font})", screen.name)));
 		}

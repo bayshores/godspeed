@@ -337,7 +337,7 @@ pub(super) fn deadlines_tab_dialog_and_detail_pass_at_all_four_widths() {
 		assert!(cx.update_window(window, |_, window, _| window.try_find(gpui_kit::ElementId::Name("txt:deadline-dialog:error".into())).is_some()).unwrap(), "empty name should show error");
 
 		if pictures {
-			headless::picture(&mut cx, window, &format!("deadline-dialog-{width}"));
+			headless::save_picture(&mut cx, window, &format!("deadline-dialog-{width}"));
 		}
 		// Mutate draft via kind click -> Cancel asks "Discard your changes?".
 		if (width - 1500.).abs() < 1. {
@@ -347,7 +347,7 @@ pub(super) fn deadlines_tab_dialog_and_detail_pass_at_all_four_widths() {
 			settle(&mut cx, window);
 			assert!(cx.update_window(window, |_, window, _| window.try_find(reg("deadline-dialog:discard")).is_some()).unwrap(), "closing edited dialog must ask Discard");
 			if pictures {
-				headless::picture(&mut cx, window, "deadline-discard-foot-1500");
+				headless::save_picture(&mut cx, window, "deadline-discard-foot-1500");
 			}
 		} else {
 			cx.update_window(window, |_, window, cx| window.click(ctl("deadline-dialog", "cancel"), cx)).unwrap();
@@ -375,7 +375,7 @@ pub(super) fn deadlines_tab_dialog_and_detail_pass_at_all_four_widths() {
 			let mock_breaches = check_frame_rules(&mut cx, window, class);
 			assert!(mock_breaches.is_empty(), "deadline detail with MockBox at 1500:\n{}", mock_breaches.join("\n"));
 			if pictures {
-				headless::picture(&mut cx, window, "deadline-detail-1500");
+				headless::save_picture(&mut cx, window, "deadline-detail-1500");
 			}
 			// A second press of Take a mock closes the box, as its Cancel key does.
 			cx.update_window(window, |_, window, cx| window.click(ctl(DETAIL_PAGE, "mock-take"), cx)).unwrap();
@@ -390,7 +390,7 @@ pub(super) fn deadlines_tab_dialog_and_detail_pass_at_all_four_widths() {
 			let remove_breaches = check_dialog_rules(&mut cx, window);
 			assert!(remove_breaches.is_empty(), "remove question at 1500:\n{}", remove_breaches.join("\n"));
 			if pictures {
-				headless::picture(&mut cx, window, "deadline-remove-foot-1500");
+				headless::save_picture(&mut cx, window, "deadline-remove-foot-1500");
 			}
 			cx.update_window(window, |_, window, cx| window.click(ctl("deadline-dialog", "remove-keep"), cx)).unwrap();
 			settle(&mut cx, window);
@@ -435,7 +435,7 @@ fn says_when_its_mocks_could_not_be_read(now_ms: i64, pictures: bool) {
 	assert!(found(&mut cx, gpui_kit::ElementId::Name(format!("txt:{DETAIL_PAGE}:mocks-failed").into())), "no word that the mocks could not be read");
 	assert!(found(&mut cx, ctl(DETAIL_PAGE, "retry-mocks")), "no way to try again");
 	if pictures {
-		headless::picture(&mut cx, window, "deadline-detail-no-mocks-1500");
+		headless::save_picture(&mut cx, window, "deadline-detail-no-mocks-1500");
 	}
 }
 
@@ -461,7 +461,7 @@ fn says_when_its_progress_could_not_be_read(now_ms: i64, pictures: bool) {
 	assert!(found(&mut cx, ctl(DETAIL_PAGE, "retry-progress")), "no way to try again");
 	assert!(!found(&mut cx, ctl(DETAIL_PAGE, "mock-take")), "a mock offered without the progress");
 	if pictures {
-		headless::picture(&mut cx, window, "deadline-detail-no-progress-1500");
+		headless::save_picture(&mut cx, window, "deadline-detail-no-progress-1500");
 	}
 }
 

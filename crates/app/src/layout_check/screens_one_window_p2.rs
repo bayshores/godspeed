@@ -108,7 +108,7 @@ fn check_file_pane_screen_and_flows(now: i64) {
 	assert!(shows(&mut cx, window, ctl("ow-right", "file-close")), "Close button missing");
 	assert!(shows(&mut cx, window, ctl("study", "ask")), "The space's Ask box missing beside the file");
 	assert_clean(&mut cx, window, &frame, "ow2-file-opened-1440");
-	headless::picture(&mut cx, window, "ow2-01-file-opened-1440");
+	headless::save_picture(&mut cx, window, "ow2-01-file-opened-1440");
 
 	// Step PDF page forward and back.
 	click_and_settle(&mut cx, window, ctl("ow-file", "next-page"));
@@ -119,7 +119,7 @@ fn check_file_pane_screen_and_flows(now: i64) {
 	// Check 118% text zoom.
 	apply_zoom(&mut cx, window, 1.18);
 	assert_clean(&mut cx, window, &frame, "ow2-file-opened-118");
-	headless::picture(&mut cx, window, "ow2-01-file-opened-118");
+	headless::save_picture(&mut cx, window, "ow2-01-file-opened-118");
 	apply_zoom(&mut cx, window, 1.0);
 
 	// Closing by × gives the page its room back: the pane leaves first, still showing its file.
@@ -152,7 +152,7 @@ fn check_graph_whole_window_and_file_chip(now: i64) {
 	assert!(shows(&mut cx, window, ctl("graph", "all-facts")), "All facts control missing in Graph status bar while zoomed");
 	assert!(shows(&mut cx, window, ctl("graph", "whole-space")), "Whole space control missing in Graph status bar");
 	assert_clean(&mut cx, window, &frame, "ow2-graph-1440");
-	headless::picture(&mut cx, window, "ow2-03-graph-1440");
+	headless::save_picture(&mut cx, window, "ow2-03-graph-1440");
 
 	// Clicking a file chip on the Graph slip opens that file in the pane beside the space's page.
 	click_and_settle(&mut cx, window, ctl("graph", "topic-file-chip-0"));
@@ -182,11 +182,11 @@ fn check_deadline_whole_window(now: i64) {
 	assert!(shows(&mut cx, window, ctl("deadline", "head-mark-done")), "Mark done plate missing on Deadline");
 	assert!(shows(&mut cx, window, ctl("deadline", "covers-pick")), "Pick files plate missing on Deadline");
 	assert_clean(&mut cx, window, &frame, "ow2-deadline-1440");
-	headless::picture(&mut cx, window, "ow2-04-deadline-1440");
+	headless::save_picture(&mut cx, window, "ow2-04-deadline-1440");
 
 	apply_zoom(&mut cx, window, 1.18);
 	assert_clean(&mut cx, window, &frame, "ow2-deadline-118");
-	headless::picture(&mut cx, window, "ow2-04-deadline-118");
+	headless::save_picture(&mut cx, window, "ow2-04-deadline-118");
 	apply_zoom(&mut cx, window, 1.0);
 
 	// The way back: the space's name, lit in the bar before the deadline's name, opens its page.
@@ -209,11 +209,11 @@ fn check_mock_exam_whole_window(now: i64) {
 	assert!(shows(&mut cx, window, reg("mock:pills")), "Question number pills missing");
 	assert!(shows(&mut cx, window, ctl("mock", "next")), "Next question key missing");
 	assert_clean(&mut cx, window, &frame, "ow2-mock-exam-1440");
-	headless::picture(&mut cx, window, "ow2-05-mock-exam-1440");
+	headless::save_picture(&mut cx, window, "ow2-05-mock-exam-1440");
 
 	apply_zoom(&mut cx, window, 1.18);
 	assert_clean(&mut cx, window, &frame, "ow2-mock-exam-118");
-	headless::picture(&mut cx, window, "ow2-05-mock-exam-118");
+	headless::save_picture(&mut cx, window, "ow2-05-mock-exam-118");
 }
 
 fn sheet_open(cx: &mut HeadlessAppContext, frame: &Entity<Frame>) -> bool {
@@ -254,7 +254,7 @@ fn check_1280_file_pane_and_leave_reset(now: i64) {
 	settle(&mut cx, window);
 	assert!(shows(&mut cx, window, ctl("ow-file", "print")), "a PDF in the pane has no Print key");
 	assert_clean(&mut cx, window, &frame, "ow2-file-opened-1280");
-	headless::picture(&mut cx, window, "ow2-06-file-opened-1280");
+	headless::save_picture(&mut cx, window, "ow2-06-file-opened-1280");
 	click_and_settle(&mut cx, window, ctl("ow-right", "file-close"));
 
 	// The sheet open when the learner leaves for the Graph is closed on the way back.

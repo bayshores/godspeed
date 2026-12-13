@@ -316,7 +316,7 @@ fn space_tab_more_and_zoom_chip_work_from_the_top_bar() {
 		settle(&mut cx, window);
 		let (bar_bounds, _) = bar_boxes(&mut cx, window);
 		assert!((f32::from(bar_bounds.size.height) - expected_h).abs() <= 0.5, "{width} px top bar height was {:?}, expected {expected_h}", bar_bounds.size.height);
-		let _ = headless::picture(&mut cx, window, pic);
+		headless::save_picture(&mut cx, window, pic);
 	}
 
 	let (mut cx, window, frame) = open(1100., move |_| two_full(now), Place::Space { id: FULL.into(), page: SpacePage::Progress });
@@ -333,13 +333,13 @@ fn space_tab_more_and_zoom_chip_work_from_the_top_bar() {
 		cx.update_window(window, |_, window, _| window.try_find(reg(&format!("menu:space-more:{FULL}"))).is_some()).unwrap(),
 		"clicking space More must open Close/Delete space menu"
 	);
-	let _ = headless::picture(&mut cx, window, "shell-top-bar-1100-more");
+	headless::save_picture(&mut cx, window, "shell-top-bar-1100-more");
 
 	// Zooming text size + magnifier shows zoom_word, and clicking it resets both to 100%.
 	cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
 	settle(&mut cx, window);
 	step_zoom(&mut cx, window, 2);
-	let _ = headless::picture(&mut cx, window, "shell-top-bar-zoom-125");
+	headless::save_picture(&mut cx, window, "shell-top-bar-zoom-125");
 	cx.update(|cx| frame.update(cx, |frame, cx| frame.set_magnifier(Camera { x: 0., y: 0., zoom: 1.5 }, cx)));
 	settle(&mut cx, window);
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("head", "zoom")).is_some()).unwrap(), "zoom chip must appear when zoomed");

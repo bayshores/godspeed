@@ -76,7 +76,7 @@ fn search_chats_matches_in_order_groups_by_space_and_enter_opens_place() {
 	// Type "bayes" to match the lesson in Probability.
 	cx.update_window(window, |_, window, cx| window.input("bayes", cx)).unwrap();
 	settle(&mut cx, window);
-	headless::picture(&mut cx, window, "popups-search-1500");
+	headless::save_picture(&mut cx, window, "popups-search-1500");
 	assert!(shows(&mut cx, window, row("chat_bayes")), "matching lesson not shown");
 	assert!(!shows(&mut cx, window, row("chat_loose")), "non-matching lesson still shown");
 	// Esc closes and restores focus.
@@ -119,7 +119,7 @@ fn unsorted_chats_in_the_menu_opens_search_on_the_chats_in_no_space() {
 	assert!(!shows(&mut cx, window, row("chat_bayes")), "a chat in a space is listed with the unsorted ones");
 	let group = |at: usize| ElementId::Name(format!("cut:search:group-{at}").into());
 	assert!(!shows(&mut cx, window, group(0)), "unsorted-only Search showed a redundant Unsorted group head");
-	headless::picture(&mut cx, window, "popups-search-unsorted-1500");
+	headless::save_picture(&mut cx, window, "popups-search-unsorted-1500");
 	press(&mut cx, window, "enter");
 	settle(&mut cx, window);
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson("chat_loose".into()), "Return did not open the unsorted chat");
@@ -175,7 +175,7 @@ fn search_finds_a_chat_of_a_closed_space_and_opens_it() {
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson("chat_rome".into()), "Enter did not open the chat of a closed space");
 	assert!(!shows(&mut cx, window, ctl("page", "leave")), "the chat of a closed space opened as a page that is gone");
 	assert!(shows(&mut cx, window, ctl("lesson", "send")), "the chat of a closed space did not draw its foot");
-	headless::picture(&mut cx, window, "popups-closed-space-chat-1500");
+	headless::save_picture(&mut cx, window, "popups-closed-space-chat-1500");
 }
 
 /// The magnifier opens Search as a sheet under it with the keys in its field, and a press on a
@@ -219,7 +219,7 @@ fn the_search_sheet_passes_layout_with_results_and_with_none_at_the_four_sizes()
 			settle(&mut cx, window);
 			let at = format!("Search {what} at {width}x{height}");
 			assert!(shows(&mut cx, window, shows_now.clone()), "{at}: {shows_now:?} missing");
-			headless::picture(&mut cx, window, &format!("search-{what}-{width}x{height}"));
+			headless::save_picture(&mut cx, window, &format!("search-{what}-{width}x{height}"));
 			let mut breaches = check_sheet(&mut cx, window, search::SHEET);
 			breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 			assert!(breaches.is_empty(), "{at}:\n{}", breaches.join("\n"));
@@ -280,7 +280,7 @@ fn the_arrow_keys_keep_the_lit_row_in_view_and_return_opens_it() {
 	press(&mut cx, window, "up");
 	settle(&mut cx, window);
 	in_view(&mut cx, ids.len() - 1, "Up from the first row");
-	headless::picture(&mut cx, window, "search-at-the-end-720x560");
+	headless::save_picture(&mut cx, window, "search-at-the-end-720x560");
 	press(&mut cx, window, "enter");
 	settle(&mut cx, window);
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson(ids[ids.len() - 1].clone().into()), "Return did not open the lit row");
@@ -373,7 +373,7 @@ fn a_long_list_scrolls_inside_the_sheet_and_cuts_a_long_title_in_short_and_large
 			assert!(breaches.is_empty(), "{at}, {where_}:\n{}", breaches.join("\n"));
 			assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "{at}, {where_}: asked for frames at rest");
 		}
-		headless::picture(&mut cx, window, &format!("search-200-at-the-end-{width}x{height}"));
+		headless::save_picture(&mut cx, window, &format!("search-200-at-the-end-{width}x{height}"));
 	}
 }
 

@@ -39,12 +39,12 @@ fn one_window_lesson_single_column_working_and_zoom_pass() {
 	assert!(shows(&mut cx, window, reg("ow-right:plan")), "wide planned lesson should show right-column Plan card");
 	assert!(!shows(&mut cx, window, ctl("head", "sessions")), "legacy Sessions button must be removed");
 	assert_clean(&mut cx, window, &frame, "ow3-01 lesson 1440");
-	headless::picture(&mut cx, window, "ow3-01-lesson-1440");
+	headless::save_picture(&mut cx, window, "ow3-01-lesson-1440");
 
 	// 118% text zoom keeps lesson sheet and controls clean and unclipped.
 	apply_zoom(&mut cx, window, 1.18);
 	assert_clean(&mut cx, window, &frame, "ow3-03 lesson 118%");
-	headless::picture(&mut cx, window, "ow3-03-lesson-118");
+	headless::save_picture(&mut cx, window, "ow3-03-lesson-118");
 	apply_zoom(&mut cx, window, 1.0);
 
 	// Teacher working state: in-stream check card stays in stream (locked), live steps show, Stop appears.
@@ -75,7 +75,7 @@ fn one_window_lesson_single_column_working_and_zoom_pass() {
 	assert!(shows(&mut cx, window, ctl("lesson", "stop")), "Stop key missing while teacher is working");
 	let breaches = check_frame_rules(&mut cx, window, Width::Wide);
 	assert!(breaches.is_empty(), "ow3-02 lesson working 1440:\n{}", breaches.join("\n"));
-	headless::picture(&mut cx, window, "ow3-02-lesson-working-1440");
+	headless::save_picture(&mut cx, window, "ow3-02-lesson-working-1440");
 }
 
 #[test]
@@ -95,7 +95,7 @@ fn one_window_responsive_900_640_paper_and_pick_a_dialog_pass() {
 		let mut breaches = check_frame_rules(&mut cx, window, Width::Medium);
 		breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 		assert!(breaches.is_empty(), "ow5-01 space 900:\n{}", breaches.join("\n"));
-		headless::picture(&mut cx, window, "ow5-01-space-900");
+		headless::save_picture(&mut cx, window, "ow5-01-space-900");
 
 		// Under Reduce motion, Files ⌘B opens the Chats and files sheet at 900 px.
 		cx.update(|cx| cx.set_reduce_motion(true));
@@ -114,7 +114,7 @@ fn one_window_responsive_900_640_paper_and_pick_a_dialog_pass() {
 		let mut breaches = check_frame_rules(&mut cx, window, Width::Narrow);
 		breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 		assert!(breaches.is_empty(), "ow5-02 space 640:\n{}", breaches.join("\n"));
-		headless::picture(&mut cx, window, "ow5-02-space-640");
+		headless::save_picture(&mut cx, window, "ow5-02-space-640");
 	}
 
 
@@ -139,6 +139,6 @@ fn one_window_responsive_900_640_paper_and_pick_a_dialog_pass() {
 		assert!(shows(&mut cx, window, ctl("space-dialog", "save")), "Edit space Save button missing");
 		assert!(shows(&mut cx, window, ctl("space-dialog", "close-space")), "Edit space Close space button missing");
 		assert!(breaches.is_empty(), "ow5-06 edit space dialog:\n{}", breaches.join("\n"));
-		headless::picture(&mut cx, window, "ow5-06-edit-space-dialog-1440");
+		headless::save_picture(&mut cx, window, "ow5-06-edit-space-dialog-1440");
 	}
 }

@@ -191,7 +191,7 @@ fn back_and_forward_keys_walk_the_places_visited() {
 fn every_place_is_reachable() {
 	let (mut cx, window) = walk(1100.);
 	click_and_settle(&mut cx, window, ctl("nav", "app"));
-	headless::picture(&mut cx, window, "app-menu");
+	headless::save_picture(&mut cx, window, "app-menu");
 }
 
 #[test]

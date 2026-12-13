@@ -387,7 +387,7 @@ fn long_saved_rules_stay_inside_their_rows_at_every_width() {
 		.unwrap();
 		check_harness_rules(&mut cx, window, "settings-teaching-long-rules", width);
 		if width == 850. {
-			headless::picture(&mut cx, window, "settings-teaching-long-rules-850");
+			headless::save_picture(&mut cx, window, "settings-teaching-long-rules-850");
 		}
 		cx.update_window(window, |_, _, cx| {
 			harness.update(cx, |h, cx| {
@@ -417,7 +417,7 @@ fn check_teacher_and_compact(cx: &mut HeadlessAppContext, window: AnyWindowHandl
 	.unwrap();
 	check_harness_rules(cx, window, "settings-teacher-ready", width);
 	if width == 1500. {
-		headless::picture(cx, window, "settings-teacher-1500");
+		headless::save_picture(cx, window, "settings-teacher-1500");
 	}
 	check_teacher_has_no_model_or_effort_rows(cx, window, width);
 
@@ -482,7 +482,7 @@ fn check_teaching_and_plugins(cx: &mut HeadlessAppContext, window: AnyWindowHand
 	.unwrap();
 	check_harness_rules(cx, window, "settings-teaching-facts", width);
 	if width == 1500. {
-		headless::picture(cx, window, "settings-teaching-1500");
+		headless::save_picture(cx, window, "settings-teaching-1500");
 	}
 
 	cx.update_window(window, |_, _, cx| {
@@ -496,7 +496,7 @@ fn check_teaching_and_plugins(cx: &mut HeadlessAppContext, window: AnyWindowHand
 	.unwrap();
 	check_harness_rules(cx, window, "settings-teaching-space-rules", width);
 	if width == 1500. {
-		headless::picture(cx, window, "w1b-settings-space-rules-1500");
+		headless::save_picture(cx, window, "w1b-settings-space-rules-1500");
 	}
 	cx.update_window(window, |_, _, cx| {
 		harness.update(cx, |h, cx| {
@@ -539,7 +539,7 @@ fn check_teaching_and_plugins(cx: &mut HeadlessAppContext, window: AnyWindowHand
 	.unwrap();
 	check_harness_rules(cx, window, "settings-plugins-sheet", width);
 	if width == 1500. {
-		headless::picture(cx, window, "settings-plugins-1500");
+		headless::save_picture(cx, window, "settings-plugins-1500");
 	}
 
 	for (name, picked, add, ask_rm) in [

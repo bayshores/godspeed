@@ -120,7 +120,7 @@ fn the_page_beside_a_corner_card_is_never_cut_at_its_top_edge() {
 				cx.update(|cx| frame.update(cx, |frame, cx| frame.open_right_file(CSE21.into(), "f_hw7".into(), 1, false, cx)));
 			}
 			settle(&mut cx, window);
-			headless::picture(&mut cx, window, &format!("corner-fit-{what}-{w}x{h}"));
+			headless::save_picture(&mut cx, window, &format!("corner-fit-{what}-{w}x{h}"));
 			if what == "file" {
 				assert!(shows(&mut cx, window, reg("corner-title")), "file at {w}x{h}: an open file must keep the corner card in its title row");
 			} else {
@@ -156,7 +156,7 @@ fn the_corner_card_stands_in_the_bottom_right_corner_as_the_window_is_resized() 
 			breaches.extend(off_the_corner(&mut cx, window, (w, h), "in the first frame at its new size"));
 			settle(&mut cx, window);
 		}
-		headless::picture(&mut cx, window, &format!("corner-card-in-the-corner-{w}x{h}"));
+		headless::save_picture(&mut cx, window, &format!("corner-card-in-the-corner-{w}x{h}"));
 		breaches.extend(off_the_corner(&mut cx, window, (w, h), "at rest"));
 	}
 	assert!(breaches.is_empty(), "the corner card is not in the window's bottom right corner:\n{}", breaches.join("\n"));
@@ -234,7 +234,7 @@ fn every_corner_cards_keys_and_rows_start_at_its_titles_left_edge_inside_equal_s
 				if form == "opened" {
 					open_the_corner_card(&mut cx, window);
 				}
-				headless::picture(&mut cx, window, &format!("corner-card-{what}-{}{w}x{h}", if form == "opened" { "opened-" } else { "" }));
+				headless::save_picture(&mut cx, window, &format!("corner-card-{what}-{}{w}x{h}", if form == "opened" { "opened-" } else { "" }));
 				let found = found(&mut cx, window);
 				breaches.extend(rules::cards_made_one_way(&found, title_line, body_line, padding).into_iter().map(|breach| format!("{what} {form} at {w}x{h}: {breach}")));
 				breaches.extend(rules::no_text_cut_off(&rules::within(found, "reg:corner-card")).into_iter().map(|breach| format!("{what} {form} at {w}x{h}: {breach}")));
@@ -293,7 +293,7 @@ fn zoomed_opened_corner_cards_keep_single_row_keys_and_wrapped_scope() {
 			(f32::from(tokens.type_.section.line), f32::from(tokens.type_.body.line), f32::from(tokens.card.padding))
 		});
 		open_the_corner_card(&mut cx, window);
-		headless::picture(&mut cx, window, &format!("corner-card-zoom-150-{what}-900x600"));
+		headless::save_picture(&mut cx, window, &format!("corner-card-zoom-150-{what}-900x600"));
 		let found = found(&mut cx, window);
 		assert!(shows(&mut cx, window, reg(card)), "{what} at 150% zoom: {card} is not up once opened");
 		breaches.extend(rules::cards_made_one_way(&found, title_line, body_line, padding).into_iter().map(|breach| format!("{what} at 150% zoom: {breach}")));

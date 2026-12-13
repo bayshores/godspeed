@@ -161,7 +161,7 @@ fn check_sync_dialog_widths_themes_and_selection() {
 		cx.background_executor.advance_clock(Duration::from_millis(120));
 		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
 		let mid_h = cx.update_window(window, |_, window, _| window.find(reg("dialog:sync-files")).bounds().size.height).unwrap();
-		headless::picture(&mut cx, window, "sync-dialog-mid-open-1440");
+		headless::save_picture(&mut cx, window, "sync-dialog-mid-open-1440");
 		settle(&mut cx, window);
 		let full_h = cx.update_window(window, |_, window, _| window.find(reg("dialog:sync-files")).bounds().size.height).unwrap();
 		assert!(mid_h > px(20.) && mid_h < full_h - px(20.), "expected mid-open height strictly between 0 and settled ({mid_h:?} vs {full_h:?})");
@@ -189,7 +189,7 @@ fn check_sync_dialog_widths_themes_and_selection() {
 		check_overlay(&mut cx, window, "reg:dialog:sync-files", &format!("Sync files dialog at {width}"));
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Sync files dialog asks frames at rest ({width})");
 		if let Some(name) = tag {
-			headless::picture(&mut cx, window, name);
+			headless::save_picture(&mut cx, window, name);
 		}
 		press_escape(&mut cx, window);
 		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("dialog:sync-files")).is_none()).unwrap(), "Esc did not close Sync files dialog at {width}");

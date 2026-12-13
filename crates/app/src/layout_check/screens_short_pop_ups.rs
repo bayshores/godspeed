@@ -32,7 +32,7 @@ fn under_the_bars(cx: &mut HeadlessAppContext, window: AnyWindowHandle, region: 
 	assert!(shown.left() >= px(0.) && shown.top() >= px(0.) && shown.right() <= view.width && shown.bottom() <= view.height, "{name} runs out of the window: {shown:?} in {view:?}");
 	let breaches = [rules::key_in_sight(&found), rules::bars_in_sight(&found)].concat();
 	assert!(breaches.is_empty(), "{name} at {view:?}:\n{}", breaches.join("\n"));
-	headless::picture(cx, window, &format!("short-{name}-{}x{}", f32::from(view.width), f32::from(view.height)));
+	headless::save_picture(cx, window, &format!("short-{name}-{}x{}", f32::from(view.width), f32::from(view.height)));
 }
 
 #[test]

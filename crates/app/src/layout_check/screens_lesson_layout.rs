@@ -213,7 +213,7 @@ fn check_printed_problem_visual_jump() {
 		let breaches = check_frame_rules(&mut cx, window, expected_width);
 		assert!(breaches.is_empty(), "problem figure breaches at {window_width}:\n{}", breaches.join("\n"));
 		if window_width == 1500. {
-			headless::picture(&mut cx, window, "problem-figure-1500");
+			headless::save_picture(&mut cx, window, "problem-figure-1500");
 		}
 	}
 
@@ -240,7 +240,7 @@ fn check_printed_problem_visual_jump() {
 		let breaches = check_frame_rules(&mut cx, window, expected_width);
 		assert!(breaches.is_empty(), "visual + jump-end breaches at {window_width}:\n{}", breaches.join("\n"));
 		if window_width == 1500. {
-			headless::picture(&mut cx, window, "visual-figure-1500");
+			headless::save_picture(&mut cx, window, "visual-figure-1500");
 		}
 		click_in_sight(&mut cx, window, ctl("lesson", "jump-end"));
 		settle(&mut cx, window);
@@ -301,7 +301,7 @@ fn check_end_notes_strip_in_scroll() {
 			assert!(breaches.is_empty(), "end-notes breaches at {window_width} (reduce={reduce_motion}):\n{}", breaches.join("\n"));
 			assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "end-notes screen asks frames at rest");
 			if !reduce_motion && (window_width == 1500. || window_width == 720.) {
-				headless::picture(&mut cx, window, &format!("end-notes-{window_width:.0}"));
+				headless::save_picture(&mut cx, window, &format!("end-notes-{window_width:.0}"));
 			}
 			// Scrolling back up moves the strip out of the viewport cleanly with zero pinned space.
 			if !reduce_motion && window_width == 1500. {
@@ -368,7 +368,7 @@ fn check_end_notes_lifecycle_and_motion() {
 		);
 		let breaches = check_frame_rules(&mut cx, window, Width::Wide);
 		assert!(breaches.is_empty(), "live saved end-notes breaches:\n{}", breaches.join("\n"));
-		headless::picture(&mut cx, window, "end-notes-saved-1500");
+		headless::save_picture(&mut cx, window, "end-notes-saved-1500");
 
 		click_in_sight(&mut cx, window, ctl("lesson", "notes-dismiss"));
 		play_for(&mut cx, window, 90);

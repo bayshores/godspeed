@@ -154,13 +154,13 @@ fn check_inline_rename_and_more_dialogs() {
 	})
 	.unwrap();
 	settle(&mut cx, window);
-	headless::picture(&mut cx, window, "lesson-more-menu-1500");
+	headless::save_picture(&mut cx, window, "lesson-more-menu-1500");
 
 	// 4. Lesson stats pop-up card.
 	click_in_sight(&mut cx, window, ctl("menu", "lesson-stats"));
 	settle(&mut cx, window);
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("card:lesson-stats")).is_some()).unwrap(), "Lesson stats card missing");
-	headless::picture(&mut cx, window, "lesson-stats-card-1500");
+	headless::save_picture(&mut cx, window, "lesson-stats-card-1500");
 	cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
 	settle(&mut cx, window);
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("card:lesson-stats")).is_none()).unwrap(), "Esc did not close stats card");
@@ -271,7 +271,7 @@ fn check_docks_citation_jump_and_resize_across_widths() {
 			assert!(breaches.is_empty(), "Document panel breaches at {window_width}:\n{}", breaches.join("\n"));
 			assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Document panel asks frames at rest ({window_width})");
 			if (window_width - 880.).abs() < 1. {
-				headless::picture(&mut cx, window, "lesson-document-dock-880");
+				headless::save_picture(&mut cx, window, "lesson-document-dock-880");
 				// Tab to the pane handle and narrow it with Right arrow; verify persistence in view_state.
 				cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.take_keys(window, cx))).unwrap();
 				tab_to(&mut cx, window, &ctl("doc-panel", "resize"));
@@ -312,7 +312,7 @@ fn check_docks_citation_jump_and_resize_across_widths() {
 			assert!(breaches.is_empty(), "right File tab breaches at {window_width}:\n{}", breaches.join("\n"));
 			assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "right File tab asks frames at rest ({window_width})");
 			if (window_width - 1500.).abs() < 1. {
-				headless::picture(&mut cx, window, "lesson-right-file-1500");
+				headless::save_picture(&mut cx, window, "lesson-right-file-1500");
 			}
 
 			// Emitting SourceOpened from a TeacherText passage jumps the right-column File tab to page 2.
@@ -355,7 +355,7 @@ fn whole_problem_shows_when_the_drawn_part_is_taller_than_the_folded_excerpt() {
 				(window.find(reg("lesson:problem-strip")).bounds(), window.find(reg("clip:lesson:problem-excerpt")).bounds(), window.try_find(ctl("lesson", "turn-whole")).is_some())
 			})
 			.unwrap();
-		headless::picture(&mut cx, window, &format!("strip-part-{}-beside-document", part.len()));
+		headless::save_picture(&mut cx, window, &format!("strip-part-{}-beside-document", part.len()));
 		assert!(strip.size.width < px(480.), "the lesson room is at its narrowest beside the Document panel: the strip is {:?} wide", strip.size.width);
 		assert_eq!(key, cut, "a part of {} characters in an excerpt {:?} tall: \"Whole problem\" shows only when the excerpt cuts it", part.len(), excerpt.size.height);
 		let breaches = check_frame_rules(&mut cx, window, crate::look::compose::Width::of(px(width)));
@@ -540,7 +540,7 @@ fn collapsed_answered_matrix_and_svg_right_edge_render_unclipped() {
 			(row, clip, fig, maths)
 		})
 		.unwrap();
-	let _ = headless::picture(&mut cx, window, "matrix-and-svg-unclipped-1500");
+	headless::save_picture(&mut cx, window, "matrix-and-svg-unclipped-1500");
 	assert!(!math_boxes.is_empty(), "expected at least one inline math box in collapsed answered row");
 	for mb in &math_boxes {
 		assert!(mb.top() >= clip_b.top() - px(1.) && mb.bottom() <= clip_b.bottom() + px(1.), "collapsed matrix {mb:?} clipped vertically by {clip_b:?}");

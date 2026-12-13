@@ -270,7 +270,7 @@ fn date_and_time_open_calendar_pick_date_edit_time_and_esc_restores_focus() {
 	settle(&mut cx, window);
 	press(&mut cx, window, "enter");
 	settle(&mut cx, window);
-	headless::picture(&mut cx, window, "fields-date-open-1500");
+	headless::save_picture(&mut cx, window, "fields-date-open-1500");
 	cx.update_window(window, |_, window, cx| {
 		let picker = view.read(cx).date_picker.clone();
 		picker.update(cx, |s, cx| s.set_date_time(Date::constant(2026, 12, 3).to_datetime(Time::constant(15, 45, 0, 0)), window, cx));
@@ -334,7 +334,7 @@ fn select_opens_menu_picks_by_arrows_and_enter_and_esc_restores_focus() {
 	let before = focused_handle(&mut cx, window);
 	click_and_settle(&mut cx, window, ctl(PAGE, "model"));
 	assert!(shows(&mut cx, window, reg("menu:model-select")));
-	headless::picture(&mut cx, window, "fields-select-open-1500");
+	headless::save_picture(&mut cx, window, "fields-select-open-1500");
 	press(&mut cx, window, "escape");
 	settle(&mut cx, window);
 	assert!(!shows(&mut cx, window, reg("menu:model-select")));
@@ -434,7 +434,7 @@ pub(super) fn all_fields_pass_layout_at_the_four_widths() {
 	for (width, _) in WIDTHS {
 		let (mut cx, window, _view) = open_fields(width);
 		if (width - 1500.).abs() < 1. {
-			headless::picture(&mut cx, window, "fields-overview-1500");
+			headless::save_picture(&mut cx, window, "fields-overview-1500");
 		}
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "fields at {width} asked for frames at rest");
 		check_harness(&mut cx, window, &format!("fields closed at {width}"));

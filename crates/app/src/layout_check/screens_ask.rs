@@ -157,7 +157,7 @@ fn check_effort_menu(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame
 	let effort_top = cx.update_window(window, |_, window, _| window.find(ctl("menu", "study-effort-0")).bounds().top()).unwrap();
 	let model_top = cx.update_window(window, |_, window, _| window.find(ctl("menu", "study-model-2")).bounds().top()).unwrap();
 	assert!(heading(cx).is_some_and(|top| top > model_top && top < effort_top), "the Effort label sits between the models and the slider");
-	headless::picture(cx, window, "study-model-menu-1500");
+	headless::save_picture(cx, window, "study-model-menu-1500");
 	click_and_settle(cx, window, ctl("menu", "study-effort-3"));
 	assert!(open(cx), "picking effort on the slider keeps the popover open");
 	assert_eq!(
@@ -216,7 +216,7 @@ fn study_model_popover_renders_compact_with_effort_slider() {
 		let breaches = [rules::inside_the_window(&part, viewport), rules::not_covered(&part), rules::no_text_cut_off(&part)].concat();
 		assert!(breaches.is_empty(), "{tag} breaches:\n{}", breaches.join("\n"));
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "{tag}: asked for frames at rest");
-		headless::picture(&mut cx, window, tag);
+		headless::save_picture(&mut cx, window, tag);
 
 		// Click Extra high on the slider -> updates live without closing.
 		click_and_settle(&mut cx, window, ctl("menu", "study-effort-4"));
@@ -367,7 +367,7 @@ pub(super) fn ask_screens_and_interactions_pass_at_all_four_widths() {
 		}
 		assert!(breaches.is_empty(), "plain-chat-skipped in {width}x{HEIGHT}:\n{}", breaches.join("\n"));
 		if (width - 1500.).abs() < 1. {
-			headless::picture(&mut cx, window, "plain-chat-skipped-1500");
+			headless::save_picture(&mut cx, window, "plain-chat-skipped-1500");
 		}
 	}
 
@@ -537,7 +537,7 @@ fn plain_chat_shows_active_tools_and_background_helpers_at_all_widths() {
 		let breaches = check_frame_rules(&mut cx, window, class);
 		assert!(breaches.is_empty(), "plain chat active tools + bg helper breaches at {width}:\n{}", breaches.join("\n"));
 		if (width - 1440.).abs() < 1. {
-			headless::picture(&mut cx, window, "plain-chat-bg-helper-dark-1440");
+			headless::save_picture(&mut cx, window, "plain-chat-bg-helper-dark-1440");
 		}
 		click_and_settle(&mut cx, window, ctl("lesson", "stop-job-job_plain_pdf"));
 		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("lesson:bg-jobs")).is_none()).unwrap(), "Stop did not clear background helper at {width}");

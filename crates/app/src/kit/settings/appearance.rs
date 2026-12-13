@@ -311,8 +311,8 @@ mod tests {
 		.unwrap();
 		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
 		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
-		if std::env::var_os("GS_LAYOUT_PICTURES").is_some() {
-			headless::picture(&mut cx, window, "p4-settings-appearance-1500");
+		if std::env::var_os(crate::headless::GS_LAYOUT_PICTURES).is_some() {
+			headless::save_picture(&mut cx, window, "p4-settings-appearance-1500");
 		}
 
 		// Click the 125% stop on the Text Size slider and verify live state update.

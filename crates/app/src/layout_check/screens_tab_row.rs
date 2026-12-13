@@ -550,7 +550,7 @@ fn at_720_the_tabs_fold_for_needs_you_without_crossing_and_unfold_after() {
 	let bar = rules::within(found(&mut cx, window), "reg:top-bar");
 	breaches.extend([rules::inside_the_window(&bar, viewport), rules::not_covered(&bar), rules::tabs_in_row(&bar)].concat());
 	breaches.extend(check_frame_rules(&mut cx, window, Width::of(px(720.))));
-	headless::picture(&mut cx, window, "top-bar-needs-you-720");
+	headless::save_picture(&mut cx, window, "top-bar-needs-you-720");
 	let (shown, folded_now) = (bar.iter().filter(|el| is_tab(&el.name)).count(), folded(&mut cx, window));
 	assert_eq!(shown + folded_now, 6, "{shown} tabs shown and {folded_now} in N more with the key grown");
 	assert!(folded_now > folded_before, "no tab folded for \"Needs you\" at 720 ({folded_before} before, {folded_now} after)");

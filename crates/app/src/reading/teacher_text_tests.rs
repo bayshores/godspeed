@@ -144,7 +144,7 @@ fn find_marks_every_place_and_scrolls_the_column_to_one_below_the_fold() {
 	settle(&mut cx, window);
 	settle(&mut cx, window);
 	assert!(scroll.offset().y < px(-4000.), "the column stayed near the top, at {:?}", scroll.offset().y);
-	headless::picture(&mut cx, window, "find");
+	headless::save_picture(&mut cx, window, "find");
 }
 
 const MARKED: &str = "Bayes' rule [[f_0123456789ab/p. 12/Week 6 slides.pdf]]. Again [[f_0123456789ab/p. 12/Week 6 slides.pdf]].";

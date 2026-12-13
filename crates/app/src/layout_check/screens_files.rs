@@ -119,7 +119,7 @@ fn check_quick_file_tree_drawer_across_widths() {
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Quick File Tree drawer asks frames at rest at {window_width}");
 
 		if window_width == 1500. {
-			headless::picture(&mut cx, window, "files-quick-drawer-1500");
+			headless::save_picture(&mut cx, window, "files-quick-drawer-1500");
 			// Resize drawer handle with Left arrow -> persists in view_state["file-tree"].
 			cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.take_keys(window, cx))).unwrap();
 			tab_to(&mut cx, window, &ctl("file-drawer", "resize"));
@@ -283,7 +283,7 @@ fn files_drawer_and_tab_truncate_long_names_and_show_root_folder_across_zooms() 
 			assert!(more.right() <= resize_box.left(), "{}: More button {safe} ({more:?}) collided with resize handle ({resize_box:?})", case.label);
 		}
 		if let Some(pic_name) = case.pic {
-			let _ = headless::picture(&mut cx, window, pic_name);
+			headless::save_picture(&mut cx, window, pic_name);
 		}
 
 		let (first_lbl, first_more) = cx

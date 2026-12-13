@@ -270,7 +270,7 @@ fn check_waiting_and_end_dialog_across_widths() {
 			.unwrap();
 		assert!(!has_vim, "mock code question must never render a Vim switch");
 		let breaches = check_frame_rules(&mut cx, window, class);
-		headless::picture(&mut cx, window, &format!("mock-running-code-{width}"));
+		headless::save_picture(&mut cx, window, &format!("mock-running-code-{width}"));
 		assert!(breaches.is_empty(), "mock-running-code at {width}:\n{}", breaches.join("\n"));
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "mock-running-code asked for frames at rest at {width}");
 
@@ -457,12 +457,12 @@ fn check_live_untimed_mock_starts_as_it_opens_and_ends_without_asking() {
 fn capture_review_screenshots() {
 	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), with_data, mock_place());
 	prepare_running_text(&mut cx, window, &frame);
-	headless::picture(&mut cx, window, "mock-running-1500");
+	headless::save_picture(&mut cx, window, "mock-running-1500");
 
 	prepare_running_code(&mut cx, window, &frame);
-	headless::picture(&mut cx, window, "mock-code-examples-1500");
+	headless::save_picture(&mut cx, window, "mock-code-examples-1500");
 
 	prepare_results(&mut cx, window, &frame);
 	click_and_settle(&mut cx, window, ctl("mock", "wrote-q1"));
-	headless::picture(&mut cx, window, "mock-results-1500");
+	headless::save_picture(&mut cx, window, "mock-results-1500");
 }

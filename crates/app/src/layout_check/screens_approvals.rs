@@ -68,7 +68,7 @@ fn check_plan_card_layout_and_toggles() {
 			click_in_sight(&mut cx, window, ctl("lesson", "plan-item-slides"));
 			settle(&mut cx, window);
 			if !reduce_motion && width == 1500. {
-				headless::picture(&mut cx, window, "lesson-plan-approval-1500");
+				headless::save_picture(&mut cx, window, "lesson-plan-approval-1500");
 			}
 			let after_toggle = check_frame_rules(&mut cx, window, class);
 			assert!(after_toggle.is_empty(), "plan card toggled breaches at {width}:\n{}", after_toggle.join("\n"));
@@ -113,7 +113,7 @@ fn check_permission_steering_and_escape() {
 			cx.update_window(window, |_, window, cx| window.input("Use the textbook slides instead", cx)).unwrap();
 			settle(&mut cx, window);
 			if !reduce_motion && width == 1500. {
-				headless::picture(&mut cx, window, "lesson-approval-steer-1500");
+				headless::save_picture(&mut cx, window, "lesson-approval-steer-1500");
 			}
 			let breaches = check_frame_rules(&mut cx, window, class);
 			assert!(breaches.is_empty(), "approval steering breaches at {width} (reduce={reduce_motion}):\n{}", breaches.join("\n"));
@@ -156,7 +156,7 @@ fn check_empty_chat_composer_ready() {
 		settle(&mut cx, window);
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "empty chat asks frames at rest ({width})");
 		if width == 1500. {
-			headless::picture(&mut cx, window, "lesson-empty-composer-1500");
+			headless::save_picture(&mut cx, window, "lesson-empty-composer-1500");
 		}
 	}
 }
@@ -344,7 +344,7 @@ fn check_live_turn_with_bg_helper(
 	let live_breaches = check_frame_rules(cx, window, class);
 	assert!(live_breaches.is_empty(), "live turn + background helper breaches at {width}:\n{}", live_breaches.join("\n"));
 	if (width - 1440.).abs() < 1. {
-		headless::picture(cx, window, "lesson-bg-live-dark-1440");
+		headless::save_picture(cx, window, "lesson-bg-live-dark-1440");
 	}
 }
 
@@ -381,7 +381,7 @@ fn check_idle_bg_helper_and_sheet(
 		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("teacher", "blob-job_pdf_1")).is_some()).unwrap(), "the teacher's sheet has no row for the background job");
 		let sheet_breaches = check_sheet(cx, window, teacher_sheet::SHEET);
 		assert!(sheet_breaches.is_empty(), "the teacher's sheet with a background job breaches at 1440:\n{}", sheet_breaches.join("\n"));
-		headless::picture(cx, window, "lesson-bg-helper-sheet-1440");
+		headless::save_picture(cx, window, "lesson-bg-helper-sheet-1440");
 		cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
 		play_for(cx, window, QUIET);
 	}

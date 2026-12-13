@@ -39,7 +39,7 @@ fn the_problem_strip_rests_folded_and_open_in_a_narrow_window_at_three_heights()
 		let page = load_arrival(&mut cx, &frame);
 		cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_open_problem(Some(long_homework_problem()), cx)));
 		settle(&mut cx, window);
-		headless::picture(&mut cx, window, &format!("strip-folded-720x{height}"));
+		headless::save_picture(&mut cx, window, &format!("strip-folded-720x{height}"));
 		let folded = check_frame_rules(&mut cx, window, Width::Narrow);
 		assert!(folded.is_empty(), "folded strip at 720 by {height}:\n{}", folded.join("\n"));
 		// The folded strip always shows the problem itself, not only its key.
@@ -50,7 +50,7 @@ fn the_problem_strip_rests_folded_and_open_in_a_narrow_window_at_three_heights()
 		play_for(&mut cx, window, 400);
 		settle(&mut cx, window);
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the strip still moves after opening at 720 by {height}");
-		headless::picture(&mut cx, window, &format!("strip-open-720x{height}"));
+		headless::save_picture(&mut cx, window, &format!("strip-open-720x{height}"));
 		let open = check_frame_rules(&mut cx, window, Width::Narrow);
 		assert!(open.is_empty(), "open strip at 720 by {height}:\n{}", open.join("\n"));
 	}
@@ -98,7 +98,7 @@ fn a_coding_problems_test_and_its_failed_run_show_under_its_statement() {
 		settle(&mut cx, window);
 		let shown = |cx: &mut HeadlessAppContext, id: &str| cx.update_window(window, |_, window, _| window.try_find(reg(id)).is_some()).unwrap();
 		assert!(shown(&mut cx, "lesson:problem-test"), "the test shows under the statement at {width}");
-		headless::picture(&mut cx, window, &format!("problem-test-failed-{width}"));
+		headless::save_picture(&mut cx, window, &format!("problem-test-failed-{width}"));
 		let breaches = check_frame_rules(&mut cx, window, class);
 		assert!(breaches.is_empty(), "a coding problem's failed test at {width}:\n{}", breaches.join("\n"));
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "a coding problem's test asks frames at rest at {width}");
@@ -166,7 +166,7 @@ fn a_chat_begun_in_a_terminal_names_its_folder_under_its_title_and_draws_no_math
 			let title = cx.update_window(window, |_, window, _| window.find(ctl("head", "title")).bounds()).unwrap();
 			assert!(line.top() >= title.bottom() && line.left() >= title.left(), "the folder line sits under the title at {width}: {line:?}, title {title:?}");
 		}
-		headless::picture(&mut cx, window, &format!("folder-chat-{width}"));
+		headless::save_picture(&mut cx, window, &format!("folder-chat-{width}"));
 		let breaches = check_frame_rules(&mut cx, window, class);
 		assert!(breaches.is_empty(), "a folder chat at {width}:\n{}", breaches.join("\n"));
 	}
@@ -206,7 +206,7 @@ fn a_homework_lesson_keeps_the_conversation_readable_at_720_and_1100() {
 		let breaches = check_frame_rules(&mut cx, window, class);
 		assert!(breaches.is_empty(), "homework lesson at {width}:\n{}", breaches.join("\n"));
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "homework lesson asks frames at rest at {width}");
-		headless::picture(&mut cx, window, &format!("homework-owner-{width}"));
+		headless::save_picture(&mut cx, window, &format!("homework-owner-{width}"));
 		// It keeps the end when the window grows, stops following when scrolled up, and follows
 		// again once scrolled back down to the end.
 		resize(&mut cx, window, size(px(width), px(1100.)));
@@ -267,7 +267,7 @@ fn an_open_problem_keeps_its_card_while_a_question_waits_at_the_sheets_foot() {
 		let shows = |cx: &mut HeadlessAppContext, id: gpui_kit::ElementId| cx.update_window(window, |_, window, _| window.try_find(id).is_some()).unwrap();
 		assert!(shows(&mut cx, reg("lesson:problem-strip")), "the problem left the page when a question came at {width}");
 		assert!(shows(&mut cx, ctl("lesson", "choice-0")), "the question's choices are not drawn at {width}");
-		headless::picture(&mut cx, window, &format!("problem-and-question-{width}"));
+		headless::save_picture(&mut cx, window, &format!("problem-and-question-{width}"));
 		let breaches = check_frame_rules(&mut cx, window, class);
 		assert!(breaches.is_empty(), "a problem with a question waiting at {width}:\n{}", breaches.join("\n"));
 	}
@@ -285,7 +285,7 @@ fn an_empty_lesson_keeps_its_writing_row_at_the_sheets_foot_and_rests_cleanly() 
 			assert!(cx.update(|cx| matches!(page.read(cx).waits, Waits::Nothing(None))), "an empty lesson waits for composer input");
 			assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "empty lesson asks frames at rest at {width}");
 			if !reduce_motion {
-				headless::picture(&mut cx, window, &format!("empty-lesson-{width}"));
+				headless::save_picture(&mut cx, window, &format!("empty-lesson-{width}"));
 			}
 			let breaches = check_frame_rules(&mut cx, window, class);
 			assert!(breaches.is_empty(), "empty lesson at {width}:\n{}", breaches.join("\n"));
@@ -345,7 +345,7 @@ fn a_question_in_a_short_window_keeps_its_first_choice_in_view() {
 	record.pending = Some(question);
 	cx.update(|cx| page.update(cx, |page, cx| page.apply_record(record, false, cx)));
 	settle(&mut cx, window);
-	headless::picture(&mut cx, window, "question-720x560");
+	headless::save_picture(&mut cx, window, "question-720x560");
 	let (prompt, choice, room, send) = cx
 		.update_window(window, |_, window, _| {
 			(
@@ -380,7 +380,7 @@ fn a_question_under_a_pinned_problem_in_a_short_window_keeps_its_first_choice_in
 		play_for(&mut cx, window, 400);
 		settle(&mut cx, window);
 		let name = if opened { "question-pinned-open-720x560" } else { "question-pinned-720x560" };
-		headless::picture(&mut cx, window, name);
+		headless::save_picture(&mut cx, window, name);
 		let (prompt, choice, room, send) = cx
 			.update_window(window, |_, window, _| {
 				(
@@ -437,7 +437,7 @@ fn pinned_problem_strip_glides_aside_for_choice_quiz_and_back_at_720x560() {
 	drive_glide_frames(&mut cx, window);
 	settle(&mut cx, window);
 	assert!(strip_glide_height(&mut cx, window) < 1., "problem strip must step aside to 0 pt while choice quiz waits");
-	headless::picture(&mut cx, window, "question-pinned-long-720x560");
+	headless::save_picture(&mut cx, window, "question-pinned-long-720x560");
 	let (prompt, choice0, send, room) = cx
 		.update_window(window, |_, window, _| {
 			(
@@ -482,7 +482,7 @@ fn pinned_problem_strip_glides_aside_for_choice_quiz_and_back_at_720x560() {
 	cx_w.update(|cx| page_w.update(cx, |page, cx| page.set_fixture_waits(Waits::Asking(Box::new(Asking::new(lesson_fixture::choice_question()))), cx)));
 	play_for(&mut cx_w, win_w, 400);
 	settle(&mut cx_w, win_w);
-	headless::picture(&mut cx_w, win_w, "question-pinned-wide-1500x900");
+	headless::save_picture(&mut cx_w, win_w, "question-pinned-wide-1500x900");
 	let wide_breaches = check_frame_rules(&mut cx_w, win_w, Width::Wide);
 	assert!(wide_breaches.is_empty(), "question-pinned-wide-1500x900:\n{}", wide_breaches.join("\n"));
 }
@@ -499,7 +499,7 @@ fn a_written_question_under_a_pinned_problem_in_a_short_window_keeps_the_problem
 	cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_waits(Waits::Asking(Box::new(question)), cx)));
 	play_for(&mut cx, window, 400);
 	settle(&mut cx, window);
-	headless::picture(&mut cx, window, "written-question-pinned-720x560");
+	headless::save_picture(&mut cx, window, "written-question-pinned-720x560");
 	let strip = cx.update_window(window, |_, window, _| window.try_find(reg("lesson:problem-strip")).is_some()).unwrap();
 	assert!(strip, "a written question hid the problem strip");
 	let breaches = check_frame_rules(&mut cx, window, Width::Narrow);

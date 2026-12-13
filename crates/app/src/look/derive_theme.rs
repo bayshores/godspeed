@@ -41,7 +41,7 @@ fn rgb_to_hsla(c: RgbF) -> Hsla {
 	rgb(rgb_to_u32(c)).into()
 }
 
-fn to_linear(c: f64) -> f64 {
+pub(crate) fn to_linear(c: f64) -> f64 {
 	if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
 }
 
@@ -72,15 +72,22 @@ fn from_oklch(ok: Oklch) -> RgbF {
 	]
 }
 
+pub(crate) fn luminance_of_linear(linear: RgbF) -> f64 {
+	0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+}
+
 pub(crate) fn luminance(c: RgbF) -> f64 {
-	0.2126 * to_linear(c[0]) + 0.7152 * to_linear(c[1]) + 0.0722 * to_linear(c[2])
+	luminance_of_linear([to_linear(c[0]), to_linear(c[1]), to_linear(c[2])])
+}
+
+pub(crate) fn contrast_of_luminance(la: f64, lb: f64) -> f64 {
+	let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+	(hi + 0.05) / (lo + 0.05)
 }
 
 /// WCAG contrast ratio between two RGB colors (`1.0..=21.0`).
 pub(crate) fn contrast_ratio(a: RgbF, b: RgbF) -> f64 {
-	let (la, lb) = (luminance(a), luminance(b));
-	let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
-	(hi + 0.05) / (lo + 0.05)
+	contrast_of_luminance(luminance(a), luminance(b))
 }
 
 fn reach(color: RgbF, surfaces: &[RgbF], min_contrast: f64) -> RgbF {

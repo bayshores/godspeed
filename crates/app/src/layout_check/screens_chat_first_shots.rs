@@ -424,7 +424,7 @@ fn unsorted_chat_at(now: i64, width: f32) {
 	assert!(!shows(&mut cx, window, ctl("lesson", "send")), "an unsorted chat's foot has a writing box");
 	assert_clean(&mut cx, window, width, "06-unsorted-chat-dark");
 	export_shot(&mut cx, window, &format!("06-unsorted-chat-{width}-dark"));
-	headless::picture(&mut cx, window, &format!("after-update-unsorted-chat-{width}"));
+	headless::save_picture(&mut cx, window, &format!("after-update-unsorted-chat-{width}"));
 }
 
 #[test]

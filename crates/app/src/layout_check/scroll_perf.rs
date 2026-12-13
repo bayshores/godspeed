@@ -277,7 +277,7 @@ fn scroll_perf_baseline() {
 		let stats = measure_scroll(&mut cx, window, "Progress (33 chats)", "reg:scroll:chats-files", "ctl:ow-files:chat-");
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Progress asked for frames at rest after scroll");
 		if pictures {
-			headless::picture(&mut cx, window, "scroll-perf-progress");
+			headless::save_picture(&mut cx, window, "scroll-perf-progress");
 		}
 		results.push((stats, PerfBudget { max_quads: 1100, max_elements: 450, max_avg_ms: 25.0 }));
 	}
@@ -289,7 +289,7 @@ fn scroll_perf_baseline() {
 		let stats = measure_scroll(&mut cx, window, "Files (251 files)", "reg:scroll:chats-files", "ctl:ow-files:file-f_000");
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Files asked for frames at rest after scroll");
 		if pictures {
-			headless::picture(&mut cx, window, "scroll-perf-files");
+			headless::save_picture(&mut cx, window, "scroll-perf-files");
 		}
 		results.push((stats, PerfBudget { max_quads: 500, max_elements: 450, max_avg_ms: 35.0 }));
 	}
@@ -330,7 +330,7 @@ fn scroll_perf_baseline() {
 		let stats = measure_scroll(&mut cx, window, "All facts (538 facts)", "reg:scroll:graph:all-facts", "ctl:graph:pick-group-0");
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "All facts asked for frames at rest after scroll");
 		if pictures {
-			headless::picture(&mut cx, window, "scroll-perf-all-facts");
+			headless::save_picture(&mut cx, window, "scroll-perf-all-facts");
 		}
 		// Most of the quads are the Graph's stars behind the sheet; only the rows in sight are built.
 		results.push((stats, PerfBudget { max_quads: 1000, max_elements: 250, max_avg_ms: 15.0 }));

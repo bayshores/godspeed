@@ -161,15 +161,15 @@ fn appearance_pictures() {
 		prepare_settings(&mut cx, window, &frame);
 		for (name, background) in backgrounds() {
 			show(&mut cx, window, &frame, &background, false);
-			headless::picture(&mut cx, window, &format!("appearance-{name}-{w}x{h}"));
+			headless::save_picture(&mut cx, window, &format!("appearance-{name}-{w}x{h}"));
 		}
 		show(&mut cx, window, &frame, &Background::Picture(PICTURE.into()), true);
-		headless::picture(&mut cx, window, &format!("appearance-picture-missing-{w}x{h}"));
+		headless::save_picture(&mut cx, window, &format!("appearance-picture-missing-{w}x{h}"));
 		for (name, background) in [("picture", Background::Picture(PICTURE.into())), ("color", Background::Color(PLAIN))] {
 			show(&mut cx, window, &frame, &background, false);
 			cx.update(|cx| frame.update(cx, |f, cx| f.open_at(Place::Space { id: "spc_prob".into(), page: SpacePage::Progress }, cx)));
 			settle(&mut cx, window);
-			headless::picture(&mut cx, window, &format!("space-{name}-{w}x{h}"));
+			headless::save_picture(&mut cx, window, &format!("space-{name}-{w}x{h}"));
 			cx.update(|cx| frame.update(cx, |f, cx| f.open_at(Place::Settings, cx)));
 			settle(&mut cx, window);
 		}
@@ -177,10 +177,10 @@ fn appearance_pictures() {
 		let least = AppearanceSettingsRecord { darkness: gs_core::records::settings_look::DARKNESS_LEAST as f32, ..AppearanceSettingsRecord::default() };
 		cx.update(|cx| frame.update(cx, |f, cx| f.apply_appearance(least, cx)));
 		settle(&mut cx, window);
-		headless::picture(&mut cx, window, &format!("space-fog-least-{w}x{h}"));
+		headless::save_picture(&mut cx, window, &format!("space-fog-least-{w}x{h}"));
 		click_and_settle(&mut cx, window, ctl("nav", "space-more-spc_prob"));
 		click_and_settle(&mut cx, window, ctl("menu", "space-color"));
-		headless::picture(&mut cx, window, &format!("space-color-part-{w}x{h}"));
+		headless::save_picture(&mut cx, window, &format!("space-color-part-{w}x{h}"));
 	}
 }
 

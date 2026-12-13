@@ -141,7 +141,7 @@ fn a_page_puts_its_words_above_the_tabs_where_one_line_cannot_hold_them_at_every
 			for width in WIDTHS {
 				resize(&mut cx, window, width);
 				if [640., 720., 1100., 1440., 2200.].contains(&width) {
-					headless::picture(&mut cx, window, &format!("bar-lines-{}-{width}{}", page.name, if needs_you { "-needs-you" } else { "" }));
+					headless::save_picture(&mut cx, window, &format!("bar-lines-{}-{width}{}", page.name, if needs_you { "-needs-you" } else { "" }));
 				}
 				let at = format!("{}, teacher {}, {width} pt", page.name, if needs_you { "waiting" } else { "idle" });
 				let viewport = cx.update_window(window, |_, window, _| window.viewport_size()).unwrap();
@@ -531,7 +531,7 @@ pub(super) fn film_the_bar(
 		if let Some(slug) = shot
 			&& [0, 6, 13, 26, 53].contains(&at)
 		{
-			headless::picture(cx, window, &format!("{slug}-{}ms", at * 25 / 3));
+			headless::save_picture(cx, window, &format!("{slug}-{}ms", at * 25 / 3));
 		}
 		frames.push(parts(cx, window));
 		shown.push(shown_parts(cx, window));
@@ -542,7 +542,7 @@ pub(super) fn film_the_bar(
 	}
 	settle(cx, window);
 	if let Some(slug) = shot {
-		headless::picture(cx, window, &format!("{slug}-rest"));
+		headless::save_picture(cx, window, &format!("{slug}-rest"));
 	}
 	let after = parts(cx, window);
 	let rest_form = form_height(cx);

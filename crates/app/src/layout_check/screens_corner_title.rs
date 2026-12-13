@@ -88,7 +88,7 @@ fn the_title_row_opens_the_whole_card_in_place_and_a_press_outside_or_esc_closes
 	let (w, h) = (900., 600.);
 	let (mut cx, window, _) = open_in(size(px(w), px(h)), |_| progress_full(clock::now_ms()), space());
 	settle(&mut cx, window);
-	headless::picture(&mut cx, window, "corner-title-900x600");
+	headless::save_picture(&mut cx, window, "corner-title-900x600");
 	let rest = seen(&mut cx, window);
 	assert!(rest.title_row && !rest.whole, "the teacher's card does not rest as its title at {w}x{h}: {rest:?}");
 	let (label, expanded) = cx
@@ -111,7 +111,7 @@ fn the_title_row_opens_the_whole_card_in_place_and_a_press_outside_or_esc_closes
 	let grown = opening.iter().position(|frame| (f32::from(frame.holder.size.height) - whole_h).abs() <= 0.5).unwrap_or(opening.len());
 	assert!(opening[..grown].iter().all(|frame| !frame.whole), "the whole card's words and keys came in before its glass had grown: {opening:?}");
 	settle(&mut cx, window);
-	headless::picture(&mut cx, window, "corner-title-opened-900x600");
+	headless::save_picture(&mut cx, window, "corner-title-opened-900x600");
 	let open = seen(&mut cx, window);
 	assert!(open.whole && !open.title_row, "the card did not open whole: {open:?}");
 	let kept = cx.update(|cx| f32::from(corner_room::height(cx)));

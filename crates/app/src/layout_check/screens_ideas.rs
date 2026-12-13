@@ -64,7 +64,7 @@ fn inside(cx: &mut HeadlessAppContext, window: AnyWindowHandle, page: &str, name
 	let breaches = [rules::key_in_sight(&found), rules::bars_in_sight(&found), rules::card_clear_of(&found, &["ctl:"])].concat();
 	assert!(breaches.is_empty(), "the Ideas list for {name} at {view:?}:\n{}", breaches.join("\n"));
 	let (width, height) = (f32::from(view.width), f32::from(view.height));
-	headless::picture(cx, window, &format!("ideas-{name}-{width}x{height}"));
+	headless::save_picture(cx, window, &format!("ideas-{name}-{width}x{height}"));
 }
 
 /// As `inside`, with the list showing a target's rows.

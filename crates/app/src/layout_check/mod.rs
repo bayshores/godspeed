@@ -94,7 +94,7 @@ use gpui_kit::{AnyWindowHandle, AppContext as _, ElementId, Entity, HeadlessAppC
 use self::pixels::{differing_from, max_channel_diff, sample_pixel};
 use self::rules::Found;
 use crate::frame::Frame;
-use crate::headless;
+use crate::headless::{self, GS_LAYOUT_PICTURES};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::compose::Width;
@@ -106,8 +106,6 @@ const HEIGHT: f32 = 900.;
 const WIDTHS: [(f32, Width); 4] = [(720., Width::Narrow), (1100., Width::Medium), (1500., Width::Wide), (2200., Width::VeryWide)];
 /// The four window sizes a sheet under the top bar is drawn and pictured at.
 const SHEET_SIZES: [(f32, f32); 4] = [(720., 900.), (1100., 800.), (1440., 900.), (2200., 1100.)];
-/// When set in the environment, each checked screen also writes a PNG to the temporary folder.
-const GS_LAYOUT_PICTURES: &str = "GS_LAYOUT_PICTURES";
 
 /// A frame `width` wide drawing `data` at `place`, with no change of page in motion. The records are
 /// made with the time on the test's clock, which moves only when the test moves it.

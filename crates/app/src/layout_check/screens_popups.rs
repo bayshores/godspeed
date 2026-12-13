@@ -71,7 +71,7 @@ fn app_menu_opens_walks_with_arrows_closes_on_esc_and_outside_and_restores_focus
 	let before = focused_handle(&mut cx, window);
 	click_and_settle(&mut cx, window, ctl("nav", "app"));
 	assert!(shows(&mut cx, window, reg("menu:app-menu")), "app menu did not open");
-	headless::picture(&mut cx, window, "popups-app-menu-1500");
+	headless::save_picture(&mut cx, window, "popups-app-menu-1500");
 	press(&mut cx, window, "escape");
 	settle(&mut cx, window);
 	assert!(!shows(&mut cx, window, reg("menu:app-menu")), "Esc did not close app menu");
@@ -294,7 +294,7 @@ fn ask_first_cancel_and_single_send_guard_and_real_close_and_delete() {
 	settle(&mut cx, window);
 	click_and_settle(&mut cx, window, ctl("menu", "delete-space"));
 	assert!(shows(&mut cx, window, reg("dialog:ask-space")), "Delete space Ask first dialog did not open");
-	headless::picture(&mut cx, window, "popups-ask-delete-1500");
+	headless::save_picture(&mut cx, window, "popups-ask-delete-1500");
 	click_and_settle(&mut cx, window, ctl("ask-space", "cancel"));
 	assert!(!shows(&mut cx, window, reg("dialog:ask-space")), "Cancel did not close Ask first dialog");
 	assert_eq!(focused_handle(&mut cx, window), before, "Cancel did not restore focus");
@@ -363,7 +363,7 @@ fn notice_rises_stacks_undoes_and_leaves_by_itself() {
 	assert!(shows(&mut cx, window, reg(&format!("notice:{first}"))), "first notice not drawn");
 	assert!(shows(&mut cx, window, reg(&format!("notice:{second}"))), "second stacked notice not drawn");
 	assert!(shows(&mut cx, window, ElementId::Name(format!("txt:notice:words-{first}").into())), "notice is not readable by words");
-	headless::picture(&mut cx, window, "popups-notice-1500");
+	headless::save_picture(&mut cx, window, "popups-notice-1500");
 	// Pressing Undo invokes the callback and dismisses the first notice.
 	click_and_settle(&mut cx, window, ctl("notice", &format!("undo-{first}")));
 	assert!(undone.get(), "Undo key did not run");
@@ -406,7 +406,7 @@ pub(super) fn all_popups_pass_layout_at_the_four_widths() {
 		settle(&mut cx, window);
 		check_overlay(&mut cx, window, "reg:menu:space-more:spc_prob", &format!("a space tab's menu at {width}"));
 		if width == 1500. {
-			headless::picture(&mut cx, window, "space-tab-menu-1500");
+			headless::save_picture(&mut cx, window, "space-tab-menu-1500");
 		}
 		let (mut cx, window, _frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson("chat_bayes".into()));
 		settle(&mut cx, window);

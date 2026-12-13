@@ -59,7 +59,7 @@ fn each_key_goes_where_todays_key_goes() {
 	assert_eq!(place(&mut cx, &frame), progress(SpacePage::Graph), "Go to Graph from Settings goes to the space open last");
 	press(&mut cx, window, "secondary-n");
 	assert_eq!(place(&mut cx, &frame), progress(SpacePage::Progress), "Study returns to the open Space composer");
-	headless::picture(&mut cx, window, "study-key-chip");
+	headless::save_picture(&mut cx, window, "study-key-chip");
 	// Pressed at once, while the page left fades out, and again once the composer has the keys: a
 	// key with a modifier is the app's in a field too.
 	for when in ["while the page changes", "in Space's box"] {
@@ -106,7 +106,7 @@ fn esc_closes_a_dialog_then_a_menu_then_the_file_drawer_one_per_press() {
 	settle(&mut cx, window);
 	let open = |cx: &mut HeadlessAppContext| [shows(cx, window, list()), shows(cx, window, ctl("menu", "settings")), cx.update(|cx| frame.read(cx).file_tree().read(cx).open)];
 	assert_eq!(open(&mut cx), [true, true, true], "the list, the menu and the File drawer are not all open");
-	headless::picture(&mut cx, window, "esc-dialog-menu-sessions");
+	headless::save_picture(&mut cx, window, "esc-dialog-menu-sessions");
 	for left in [[false, true, true], [false, false, true], [false, false, false]] {
 		press(&mut cx, window, "escape");
 		settle(&mut cx, window);
@@ -169,6 +169,6 @@ pub(super) fn the_shortcuts_list_shows_every_key_once_at_the_four_widths() {
 		let mut breaches = [rules::inside_the_window(&card, viewport), rules::not_covered(&card), rules::no_text_cut_off(&card), rules::hollow_boxes(&card)].concat();
 		breaches.extend(tab_order::check_dialog_reach(&mut cx, window, "reg:dialog:shortcuts"));
 		assert!(breaches.is_empty(), "the shortcuts list at {width}:\n{}", breaches.join("\n"));
-		headless::picture(&mut cx, window, &format!("shortcuts-{width}"));
+		headless::save_picture(&mut cx, window, &format!("shortcuts-{width}"));
 	}
 }

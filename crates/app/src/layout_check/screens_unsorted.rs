@@ -61,21 +61,21 @@ fn the_first_screens_after_the_update_at_720_and_1440() {
 		assert!(cx.update(|cx| matches!(frame.read(cx).place(), Place::Space { .. })), "with spaces the window did not open on one at {width}");
 		let breaches = check_frame_rules(&mut cx, window, class);
 		assert!(breaches.is_empty(), "the first screen at {width}: {breaches:?}");
-		headless::picture(&mut cx, window, &format!("after-update-first-screen-{width}"));
+		headless::save_picture(&mut cx, window, &format!("after-update-first-screen-{width}"));
 
 		click_and_settle(&mut cx, window, ctl("nav", "app"));
 		assert!(shows(&mut cx, window, ctl("menu", "unsorted-chats")), "the Menu has no Unsorted chats row at {width}");
-		headless::picture(&mut cx, window, &format!("after-update-menu-{width}"));
+		headless::save_picture(&mut cx, window, &format!("after-update-menu-{width}"));
 		click_and_settle(&mut cx, window, ctl("menu", "unsorted-chats"));
 		assert!(shows(&mut cx, window, reg("sheet:search")) && shows(&mut cx, window, ctl("search", "lesson-chat_loose")), "the Unsorted chats list did not open at {width}");
-		headless::picture(&mut cx, window, &format!("after-update-unsorted-list-{width}"));
+		headless::save_picture(&mut cx, window, &format!("after-update-unsorted-list-{width}"));
 
 		let (mut cx, window, _) = open(width, |_| views::new_learner(), Place::NewSpace);
 		settle(&mut cx, window);
 		assert!(shows(&mut cx, window, ctl("new-space", "add-space")), "the \"+\" page has no Add a space key at {width}");
 		let breaches = check_frame_rules(&mut cx, window, class);
 		assert!(breaches.is_empty(), "the \"+\" page at {width}: {breaches:?}");
-		headless::picture(&mut cx, window, &format!("after-update-plus-page-{width}"));
+		headless::save_picture(&mut cx, window, &format!("after-update-plus-page-{width}"));
 		click_and_settle(&mut cx, window, ctl("new-space", "add-space"));
 		assert!(shows(&mut cx, window, reg("dialog:space-dialog")), "Add a space on the \"+\" page did not open the Add a space dialog at {width}");
 	}
@@ -123,7 +123,7 @@ fn an_unsorted_chat_reads_and_its_foot_moves_it_into_a_space() {
 	assert!(shows(&mut cx, window, ElementId::Name("txt:lesson:read-only-line".into())), "the foot does not say the chat is read-only");
 	let breaches = check_frame_rules(&mut cx, window, Width::Wide);
 	assert!(breaches.is_empty(), "the unsorted chat breaks the layout rules: {breaches:?}");
-	headless::picture(&mut cx, window, "lesson-unsorted-1500");
+	headless::save_picture(&mut cx, window, "lesson-unsorted-1500");
 	let (menu_key, menu_open, unsorted_row) = (ctl("nav", "app"), ctl("menu", "settings"), ctl("menu", "unsorted-chats"));
 	click_in_sight(&mut cx, window, menu_key.clone());
 	settle(&mut cx, window);

@@ -238,7 +238,7 @@ fn check_screen_at(screen: &Screen, height: f32) {
 		breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 		if std::env::var_os(GS_LAYOUT_PICTURES).is_some() {
 			let short = if height < HEIGHT { "-short" } else { "" };
-			headless::picture(&mut cx, window, &format!("{}{short}-{width}", screen.name));
+			headless::save_picture(&mut cx, window, &format!("{}{short}-{width}", screen.name));
 		}
 		if !screen.animating {
 			// Wait past the longest finite hold and fade (a done plan step's 2 s hold and 1 s

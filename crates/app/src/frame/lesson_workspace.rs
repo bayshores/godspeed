@@ -465,7 +465,7 @@ mod tests {
 		assert_eq!(cx.update(|cx| frame.read(cx).view_state().right_tab("spc_prob")), RightTab::Plan);
 		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("ow-right:switcher")).is_some()).unwrap());
 		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("ow-right:plan")).is_some()).unwrap());
-		headless::picture(&mut cx, window, "p3-w2-space-chat-plan-1440");
+		headless::save_picture(&mut cx, window, "p3-w2-space-chat-plan-1440");
 
 		// Manually switch to Deadlines while plan runs; next turn must NOT fight the user.
 		cx.update(|cx| frame.update(cx, |f, cx| f.select_right_tab("spc_prob".into(), RightTab::Deadlines, cx)));
@@ -507,7 +507,7 @@ mod tests {
 		assert_eq!(cx.update(|cx| frame.read(cx).view_state().right_tab("spc_prob")), RightTab::File);
 		assert_eq!(cx.update(|cx| frame.read(cx).view_state().open_right_file("spc_prob").map(|f| f.page)), Some(4));
 		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("ow-file:view")).is_some()).unwrap());
-		headless::picture(&mut cx, window, "p3-w2-space-chat-file-1440");
+		headless::save_picture(&mut cx, window, "p3-w2-space-chat-file-1440");
 
 		// End plan with open file -> switches to File; closing file returns to Deadlines.
 		cx.update(|cx| frame.update(cx, |f, cx| f.select_right_tab("spc_prob".into(), RightTab::Plan, cx)));
@@ -537,7 +537,7 @@ mod tests {
 		assert!(region_w(&mut cx_h, win_h, "reg:ow:lesson:left|").is_none());
 		assert!(region_w(&mut cx_h, win_h, "reg:ow:lesson:right|").is_none());
 		assert!(!cx_h.update_window(win_h, |_, window, cx| frame_h.read(cx).has_right_column(window, cx)).unwrap());
-		headless::picture(&mut cx_h, win_h, "p3-w2-unsorted-chat-plan-1440");
+		headless::save_picture(&mut cx_h, win_h, "p3-w2-unsorted-chat-plan-1440");
 
 		// Narrow (< 960) chat renders standalone sheet with narrow_plan_bar and no right column.
 		let (mut cx_n, win_n, frame_n) = open_frame(720., 800., Place::SavedLesson("chat_sp".into()));
@@ -551,7 +551,7 @@ mod tests {
 		settle(&mut cx_n, win_n);
 		assert!(cx_n.update_window(win_n, |_, window, _| window.try_find(reg("lesson:narrow-plan-bar")).is_some()).unwrap());
 		assert!(region_w(&mut cx_n, win_n, "reg:ow:lesson:right|").is_none());
-		headless::picture(&mut cx_n, win_n, "p3-w2-space-chat-narrow-720");
+		headless::save_picture(&mut cx_n, win_n, "p3-w2-space-chat-narrow-720");
 	}
 
 	#[test]

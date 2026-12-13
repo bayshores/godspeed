@@ -365,7 +365,7 @@ mod tests {
 		assert!(mid_close > 15. && mid_close < RIGHT_COL_W - 15., "right column did not glide mid-close: {mid_close}");
 		settle(&mut cx, window);
 		assert!(region_w(&mut cx, window, "reg:ow:lesson:right|").is_none(), "right column should be omitted once closed");
-		headless::picture(&mut cx, window, "p3-2a-chat-1440-right-closed");
+		headless::save_picture(&mut cx, window, "p3-2a-chat-1440-right-closed");
 
 		// Reopen via ToggleRightColumn shortcut (secondary-alt-b) and verify mid-open glide.
 		cx.update_window(window, |_, window, cx| window.press("secondary-alt-b", cx)).unwrap();
@@ -384,7 +384,7 @@ mod tests {
 		assert!((rw2 - RIGHT_COL_W).abs() < 1.5, "2-col right width must stay {RIGHT_COL_W}, got {rw2}");
 		assert!(shows(&mut cx2, win2, ctl("head", "file-tree")));
 		assert!(shows(&mut cx2, win2, ctl("head", "right-col")));
-		headless::picture(&mut cx2, win2, "p3-2a-chat-1100-twocol");
+		headless::save_picture(&mut cx2, win2, "p3-2a-chat-1100-twocol");
 	}
 
 	/// A space's page has no side columns: the bar's left key opens its Chats and files sheet, and
@@ -412,7 +412,7 @@ mod tests {
 		assert!(!shows(&mut cx, window, ctl("head", "right-col")));
 		assert!(!shows(&mut cx, window, ctl("head", "space-graph")), "Graph must hide on the \"+\" page");
 		assert!(shows(&mut cx, window, ctl("new-space", "add-space")));
-		headless::picture(&mut cx, window, "p3-2a-new-space-1440");
+		headless::save_picture(&mut cx, window, "p3-2a-new-space-1440");
 
 		// Spaced chat at 1440 (wide): Space tab lit with ⋮, no chat crumb, Graph shown.
 		let (mut cx, window, _) = open_spaced_chat(1440., 900.);
@@ -431,7 +431,7 @@ mod tests {
 		assert!(!in_top_bar(&mut cx, window, ctl("head", "more")), "wide chat must not cram lesson more into top bar");
 		assert!(shows(&mut cx, window, ctl("head", "title")), "wide chat mounts title in sheet header");
 		assert!(shows(&mut cx, window, ctl("head", "more")), "wide chat mounts More in sheet header");
-		headless::picture(&mut cx, window, "p3-2a-lesson-wide-spaced-1440");
+		headless::save_picture(&mut cx, window, "p3-2a-lesson-wide-spaced-1440");
 
 		// A chat in no space at 1440: no tab, its title and More in the top bar as on a narrow window,
 		// no Graph and no right column.
@@ -446,13 +446,13 @@ mod tests {
 		assert!(in_top_bar(&mut cx, window, ctl("head", "more")), "a chat in no space keeps its More in the top bar");
 		assert!(!shows(&mut cx, window, ctl("head", "right-col")));
 		assert!(!shows(&mut cx, window, ElementId::Name("txt:top-bar:crumb-sep".into())), "with no tab before it, the crumb has no \"›\"");
-		headless::picture(&mut cx, window, "p3-2a-lesson-wide-unsorted-1440");
+		headless::save_picture(&mut cx, window, "p3-2a-lesson-wide-unsorted-1440");
 
 		// Narrow spaced chat at 720 (< 960): chat title crumb + lesson More shown, right-col hidden.
 		let (mut cx, window, _) = open_spaced_chat(720., 800.);
 		assert!(shows(&mut cx, window, ctl("head", "title")), "narrow chat must keep title crumb in top bar");
 		assert!(shows(&mut cx, window, ctl("head", "more")), "narrow chat must keep lesson More in top bar");
 		assert!(!shows(&mut cx, window, ctl("head", "right-col")), "right-col toggle must hide under TWO_COL_AT");
-		headless::picture(&mut cx, window, "p3-2a-lesson-narrow-720");
+		headless::save_picture(&mut cx, window, "p3-2a-lesson-narrow-720");
 	}
 }

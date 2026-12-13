@@ -100,7 +100,7 @@ pub(super) fn settings_general_appearance_and_whats_new_pass_at_all_four_widths(
 		breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 		assert!(breaches.is_empty(), "settings general at {width}:\n{}", breaches.join("\n"));
 		if pictures {
-			headless::picture(&mut cx, window, &format!("settings-general-{width}"));
+			headless::save_picture(&mut cx, window, &format!("settings-general-{width}"));
 		}
 
 		// 2. Settings -> Appearance
@@ -114,7 +114,7 @@ pub(super) fn settings_general_appearance_and_whats_new_pass_at_all_four_widths(
 		app_breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 		assert!(app_breaches.is_empty(), "settings appearance at {width}:\n{}", app_breaches.join("\n"));
 		if pictures {
-			headless::picture(&mut cx, window, &format!("settings-appearance-{width}"));
+			headless::save_picture(&mut cx, window, &format!("settings-appearance-{width}"));
 		}
 
 		// 3. The reading font picker and the text size ladder, at the wide width.
@@ -157,7 +157,7 @@ pub(super) fn settings_general_appearance_and_whats_new_pass_at_all_four_widths(
 		if pictures && (width - 1500.).abs() < 1. {
 			reach::click_in_sight(&mut cx, window, ctl(PAGE, "font-trigger"));
 			settle(&mut cx, window);
-			headless::picture(&mut cx, window, "settings-font-list-1500");
+			headless::save_picture(&mut cx, window, "settings-font-list-1500");
 			cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
 			settle(&mut cx, window);
 		}
@@ -171,7 +171,7 @@ pub(super) fn settings_general_appearance_and_whats_new_pass_at_all_four_widths(
 		let wn_breaches = check_whats_new_rules(&mut cx, window);
 		assert!(wn_breaches.is_empty(), "whats-new dialog at {width}:\n{}", wn_breaches.join("\n"));
 		if pictures && (width - 1500.).abs() < 1. {
-			headless::picture(&mut cx, window, "whats-new-dialog-1500");
+			headless::save_picture(&mut cx, window, "whats-new-dialog-1500");
 		}
 		cx.update_window(window, |_, window, cx| window.click(ctl("whats-new", "done"), cx)).unwrap();
 		settle(&mut cx, window);
@@ -197,7 +197,7 @@ fn the_font_list_opens_under_its_key() {
 		.unwrap();
 	assert!(breaches.is_empty(), "{}", breaches.join("\n"));
 	assert!((f32::from(list.top() - key.bottom()) - 4.).abs() < 0.5, "the list is not 4 pt under its key: {list:?} {key:?}");
-	headless::picture(&mut cx, window, "settings-font-list-1500");
+	headless::save_picture(&mut cx, window, "settings-font-list-1500");
 }
 
 /// A view lights one key, the one that finishes what the learner is doing (`keys::main`, found by

@@ -96,5 +96,5 @@ fn the_enlarged_diagram_pans_zooms_about_the_pointer_and_fits_again() {
 	assert!(near(before.0, after.0) && near(before.1, after.1), "Zoom in did not keep the middle still");
 	click_and_settle(&mut cx, window, ctl("mermaid-focus", "zoom-out"));
 	assert_eq!(aim(&mut cx), fit, "Zoom out from one step in did not land on the fit");
-	crate::headless::picture(&mut cx, window, "pan-zoom-diagram-fitted-1500");
+	crate::headless::save_picture(&mut cx, window, "pan-zoom-diagram-fitted-1500");
 }

@@ -510,7 +510,7 @@ fn film_a_change(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &g
 		tops.push(f32::from(bounds(cx, window, attach()).top()));
 		lacking.push(lacks(cx, window, part.0, part.1));
 		if at <= 1 {
-			headless::picture(cx, window, &format!("{shot}-{at}"));
+			headless::save_picture(cx, window, &format!("{shot}-{at}"));
 		}
 	}
 	settle(cx, window);

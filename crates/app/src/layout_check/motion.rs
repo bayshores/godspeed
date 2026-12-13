@@ -557,7 +557,7 @@ fn wave_p2_chrome_layouts_and_hanging_popups() {
 		assert!(!has_study_tab && !has_ask_tab, "One Window top bar hides Study and Ask tabs at {w}x{h}");
 		check_drawn(&mut cx, window, tag);
 		if pictures {
-			headless::picture(&mut cx, window, tag);
+			headless::save_picture(&mut cx, window, tag);
 		}
 	}
 
@@ -582,7 +582,7 @@ fn wave_p2_chrome_layouts_and_hanging_popups() {
 			.unwrap();
 		assert!(drawer_left.abs() < 1., "Quick File Tree drawer must dock on the LEFT edge, got x={drawer_left}");
 		if pictures {
-			headless::picture(&mut cx, window, "p2-files-left-drawer-1500");
+			headless::save_picture(&mut cx, window, "p2-files-left-drawer-1500");
 		}
 	}
 
@@ -592,12 +592,12 @@ fn wave_p2_chrome_layouts_and_hanging_popups() {
 		settle(&mut cx, window);
 		check_drawn(&mut cx, window, "p2-space-progress-1500");
 		if pictures {
-			headless::picture(&mut cx, window, "p2-space-progress-1500");
+			headless::save_picture(&mut cx, window, "p2-space-progress-1500");
 		}
 		press_from_keys(&mut cx, window, ctl("nav", "teacher"));
 		check_overlay(&mut cx, window, Some("reg:sheet:teacher"), "p2-space-progress-teacher-1500");
 		if pictures {
-			headless::picture(&mut cx, window, "p2-space-progress-teacher-1500");
+			headless::save_picture(&mut cx, window, "p2-space-progress-teacher-1500");
 		}
 	}
 
@@ -612,7 +612,7 @@ fn wave_p2_chrome_layouts_and_hanging_popups() {
 		assert!((top - 48.).abs() < 0.5, "the hanging dialog must pin at y=48, got {top}");
 		check_overlay(&mut cx, window, Some("reg:dialog:shortcuts"), "p2-hanging-dialog-1500");
 		if pictures {
-			headless::picture(&mut cx, window, "p2-hanging-dialog-1500");
+			headless::save_picture(&mut cx, window, "p2-hanging-dialog-1500");
 		}
 	}
 }

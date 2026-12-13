@@ -173,6 +173,35 @@ opt-level = 3
 [profile.dev.package.taffy]
 opt-level = 3
 
+# Headless window tests decode JPEG/GIF assets and save Retina PNGs hundreds of times;
+# unoptimized, these image and compression crates dominate Mac test time.
+[profile.dev.package.image]
+opt-level = 3
+
+[profile.dev.package.png]
+opt-level = 3
+
+[profile.dev.package.gif]
+opt-level = 3
+
+[profile.dev.package.weezl]
+opt-level = 3
+
+[profile.dev.package.fdeflate]
+opt-level = 3
+
+[profile.dev.package.flate2]
+opt-level = 3
+
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+
+[profile.dev.package.crc32fast]
+opt-level = 3
+
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+
 # Thin LTO over 16 units: fat LTO in one unit needs about 8 GB to link gs-app, more than GitHub's
 # 7 GB Mac runners have, and builds several times slower.
 [profile.release]

@@ -330,14 +330,14 @@ fn stress_01_a_tall_space_page_and_its_model_picker() {
 	settle(&mut cx, window);
 	let breaches = check_frame_rules(&mut cx, window, Width::Wide);
 	assert!(breaches.is_empty(), "stress-01 tall space page rules failed:\n{}", breaches.join("\n"));
-	headless::picture(&mut cx, window, "stress-01-space-tall-1440x1050");
+	headless::save_picture(&mut cx, window, "stress-01-space-tall-1440x1050");
 
 	click_and_settle(&mut cx, window, ctl("study", "model"));
 	let (model_trig, model_menu) = cx
 		.update_window(window, |_, window, _| (window.find(ctl("study", "model")).bounds(), window.find(reg("scroll:study:model-list")).bounds()))
 		.unwrap();
 	assert!(model_menu.top() >= model_trig.bottom() - px(4.) || model_menu.bottom() <= model_trig.top() + px(4.), "Model picker covered its trigger: {model_menu:?} vs {model_trig:?}");
-	headless::picture(&mut cx, window, "stress-03-space-model-picker-1440");
+	headless::save_picture(&mut cx, window, "stress-03-space-model-picker-1440");
 }
 
 #[test]
@@ -428,7 +428,7 @@ fn stress_02_space_long_files_narrow_toggle_and_overdue_125_zoom() {
 		let (notice_b, panel_b) = cx.update_window(window, |_, window, _| (window.find(reg("corner-card")).bounds(), window.find(reg("progress:panel")).bounds())).unwrap();
 		let overlaps = |a: Bounds<Pixels>, b: Bounds<Pixels>| a.left() < b.right() && a.right() > b.left() && a.top() < b.bottom() && a.bottom() > b.top();
 		assert!(!overlaps(notice_b, panel_b), "overdue-notice {notice_b:?} covered the space's panel {panel_b:?} at 125% zoom");
-		headless::picture(&mut cx, window, "stress-07-space-overdue-125-zoom-1440");
+		headless::save_picture(&mut cx, window, "stress-07-space-overdue-125-zoom-1440");
 		apply_zoom(&mut cx, window, 1.0);
 	}
 }
@@ -468,7 +468,7 @@ fn stress_02b_space_720x600_split_view_tabs_and_overdue_foot() {
 	assert!((bar_h - 48.).abs() <= 0.5, "720x600 Space bar must stay 48 px, got {bar_h}");
 	assert!(open_shown && more_shown, "720px with 5 spaces must show the open tab and fold the rest into N more");
 	assert!(has_notice && corner_h > 32., "720x600 overdue-notice must register corner_room height ({corner_h:.1} px) for stacked scroll clearance");
-	headless::picture(&mut cx, window, "stress-07b-space-720x600-split");
+	headless::save_picture(&mut cx, window, "stress-07b-space-720x600-split");
 }
 
 #[test]
@@ -583,7 +583,7 @@ fn stress_04_quick_chat_more_in_sheet_and_quigley() {
 	// Wide More sits in the sheet header (not the top bar).
 	let (more_b, bar_b) = cx.update_window(window, |_, window, _| (window.find(ctl("head", "more")).bounds(), window.find(reg("top-bar")).bounds())).unwrap();
 	assert!(more_b.top() >= bar_b.bottom(), "Wide chat More leaked into top bar: more={more_b:?}, bar={bar_b:?}");
-	headless::picture(&mut cx, window, "stress-10-quick-chat-1440");
+	headless::save_picture(&mut cx, window, "stress-10-quick-chat-1440");
 
 	// Open the teacher's sheet: Follow's row is not near-white.
 	let (mut cx2, window2, _frame2) = open_in(size(px(1440.), px(900.)), move |_| stress_snapshot(now, false), Place::Space { id: CSE29.into(), page: SpacePage::Progress });

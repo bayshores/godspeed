@@ -41,7 +41,7 @@ fn the_plus_page_shows_the_sign_in_card() {
 		assert!(!shows(&mut cx, window, ctl("new-space", "unsorted-chats")), "Unsorted chats shows with no chat in no space at {width}");
 		let breaches = check_frame_rules(&mut cx, window, Width::of(gpui_kit::px(width)));
 		assert!(breaches.is_empty(), "the \"+\" page with the sign-in card at {width}: {breaches:?}");
-		headless::picture(&mut cx, window, &format!("plus-page-sign-in-{width}"));
+		headless::save_picture(&mut cx, window, &format!("plus-page-sign-in-{width}"));
 	}
 }
 
@@ -59,7 +59,7 @@ fn a_folder_with_only_chats_in_no_space_opens_on_the_plus_page_with_unsorted_cha
 	assert!(shows(&mut cx, window, ctl("new-space", "unsorted-chats")), "the \"+\" page has no Unsorted chats key while chats are in no space");
 	let breaches = check_frame_rules(&mut cx, window, Width::Wide);
 	assert!(breaches.is_empty(), "the \"+\" page with Unsorted chats: {breaches:?}");
-	headless::picture(&mut cx, window, "plus-page-unsorted-chats-1440");
+	headless::save_picture(&mut cx, window, "plus-page-unsorted-chats-1440");
 
 	click_in_sight(&mut cx, window, ctl("new-space", "unsorted-chats"));
 	let row = |id: &str| ctl("search", &format!("lesson-{id}"));
@@ -86,7 +86,7 @@ fn the_plus_page_lists_the_closed_spaces_to_reopen() {
 		assert!(shows(&mut cx, window, ctl("new-space", "reopen-spc_prob")), "a closed space is not listed to reopen at {width}");
 		let breaches = check_frame_rules(&mut cx, window, Width::of(gpui_kit::px(width)));
 		assert!(breaches.is_empty(), "the \"+\" page with closed spaces at {width}: {breaches:?}");
-		headless::picture(&mut cx, window, &format!("plus-page-closed-spaces-{width}"));
+		headless::save_picture(&mut cx, window, &format!("plus-page-closed-spaces-{width}"));
 	}
 }
 

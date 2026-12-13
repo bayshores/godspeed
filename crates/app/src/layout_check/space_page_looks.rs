@@ -318,7 +318,7 @@ fn the_corner_card_rests_whole_only_clear_of_the_page_and_as_its_title_elsewhere
 				}
 				settle(&mut cx, window);
 				let shot = format!("sp-cards-{}-{}{w}x{h}", if three { 3 } else { 1 }, if file { "file-" } else { "" });
-				headless::picture(&mut cx, window, &shot);
+				headless::save_picture(&mut cx, window, &shot);
 				let cards = corner_cards(&mut cx, window);
 				let found = cx.update_window(window, |_, window, _| super::rules::Found::all(&window.elements())).unwrap();
 				let whole = match names(&cards)[..] {

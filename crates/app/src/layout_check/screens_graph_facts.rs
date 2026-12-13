@@ -96,14 +96,14 @@ pub(super) fn all_facts_picks_only_what_was_pressed_and_asks_by_name_at_four_sha
 		let (_, cond) = row_of("f_cond");
 		assert!(shown(&mut cx, window, gpui_kit::ElementId::Name(format!("txt:graph:fact-built-on-{gi}-{cond}").into())), "the fact a picked fact builds on does not say so ({tag})");
 		check_sheet(&mut cx, window, &format!("graph-all-facts {tag}"));
-		let _ = headless::picture(&mut cx, window, &format!("graph-all-facts-{tag}"));
+		headless::save_picture(&mut cx, window, &format!("graph-all-facts-{tag}"));
 
 		// Delete asks in the foot and names the fact; Esc takes the question back, not the sheet.
 		click_and_settle(&mut cx, window, ctl("graph", "picked-delete"));
 		assert!(shown(&mut cx, window, reg("graph:delete-ask")), "Delete did not ask ({tag})");
 		assert!(shown(&mut cx, window, gpui_kit::ElementId::Name("txt:graph:delete-name-0".into())), "the question does not name the fact ({tag})");
 		check_sheet(&mut cx, window, &format!("graph-delete-ask {tag}"));
-		let _ = headless::picture(&mut cx, window, &format!("graph-delete-ask-{tag}"));
+		headless::save_picture(&mut cx, window, &format!("graph-delete-ask-{tag}"));
 		cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
 		settle(&mut cx, window);
 		assert!(cx.update(|cx| frame.read(cx).graph().read(cx).delete_ask.is_none()), "Esc kept the question ({tag})");
@@ -135,7 +135,7 @@ pub(super) fn all_facts_picks_only_what_was_pressed_and_asks_by_name_at_four_sha
 		click_and_settle(&mut cx, window, ctl("graph", "delete-fact"));
 		assert!(shown(&mut cx, window, reg("graph:delete-ask")), "the panel's Delete did not ask ({tag})");
 		check_settled(&mut cx, window, &frame, class, "graph-fact-delete-ask");
-		let _ = headless::picture(&mut cx, window, &format!("graph-fact-delete-ask-{tag}"));
+		headless::save_picture(&mut cx, window, &format!("graph-fact-delete-ask-{tag}"));
 		let before = fact_ids(&mut cx, &frame);
 		click_and_settle(&mut cx, window, ctl("graph", "delete-confirm"));
 		wait(&mut cx, window);

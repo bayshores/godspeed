@@ -215,7 +215,7 @@ pub(super) fn the_teachers_sheet_passes_layout_at_the_four_sizes() {
 			for row in rows_of(shows_now) {
 				assert!(shows(&mut cx, window, row.clone()), "{row:?} missing ({at})");
 			}
-			headless::picture(&mut cx, window, &format!("teacher-{}-{width}x{height}", format!("{shows_now:?}").to_lowercase()));
+			headless::save_picture(&mut cx, window, &format!("teacher-{}-{width}x{height}", format!("{shows_now:?}").to_lowercase()));
 			let mut breaches = check_sheet(&mut cx, window, teacher_sheet::SHEET);
 			breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 			assert!(breaches.is_empty(), "the teacher's sheet ({at}):\n{}", breaches.join("\n"));
@@ -295,7 +295,7 @@ fn the_follow_slip_passes_layout_at_the_four_widths() {
 			breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 			assert!(breaches.is_empty(), "Follow slip (follow={follow_on}) at {width}:\n{}", breaches.join("\n"));
 			if !follow_on && (width - 1500.).abs() < 1. {
-				headless::picture(&mut cx, window, "follow-slip-inline-controls-1500");
+				headless::save_picture(&mut cx, window, "follow-slip-inline-controls-1500");
 			}
 		}
 	}
@@ -512,7 +512,7 @@ fn a_cut_title_shows_whole_above_its_row_and_leaves_stop_clear() {
 	cx.run_until_parked();
 	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
 	let tip = cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("cut-tip:card".into())).map(|e| e.bounds())).unwrap().expect("the cut title showed no tip");
-	headless::picture(&mut cx, window, "teacher-cut-title-tip-1440");
+	headless::save_picture(&mut cx, window, "teacher-cut-title-tip-1440");
 	assert!(!tip.intersects(&stop), "the tip {tip:?} covers Stop {stop:?}");
 	assert!(tip.bottom() <= title.top() + px(1.), "the tip {tip:?} is not above the title {title:?}");
 }
@@ -755,5 +755,5 @@ fn thirty_rows_at_720_by_560_scroll_without_squeezing_the_head_or_follow() {
 	assert!(list.bottom() <= says.top(), "the list runs over Follow");
 	let breaches = check_sheet(&mut cx, window, teacher_sheet::SHEET);
 	assert!(breaches.is_empty(), "{}", breaches.join("\n"));
-	headless::picture(&mut cx, window, "teacher-30-rows-720x560");
+	headless::save_picture(&mut cx, window, "teacher-30-rows-720x560");
 }

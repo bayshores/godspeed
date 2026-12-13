@@ -43,7 +43,17 @@ pub(crate) struct Picture {
 	pub(crate) scale: f32,
 }
 
+/// Environment variable that enables optional layout screenshots (and forces writing PNGs in CI).
+pub(crate) const GS_LAYOUT_PICTURES: &str = "GS_LAYOUT_PICTURES";
+
+/// Whether test pictures should be written to disk. Local runs always keep them for inspection;
+/// CI skips writing unless `GS_LAYOUT_PICTURES` is explicitly set.
+fn saving_pictures() -> bool {
+	std::env::var_os("CI").is_none() || std::env::var_os(GS_LAYOUT_PICTURES).is_some()
+}
+
 /// Draws `window` and keeps the picture (`keep`).
+#[must_use = "use save_picture when the test only saves a PNG and does not inspect pixels"]
 pub(crate) fn picture(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) -> Picture {
 	let width = cx.update_window(window, |_, window, _| window.viewport_size().width).unwrap();
 	let image = cx.capture_screenshot(window).unwrap();
@@ -52,10 +62,21 @@ pub(crate) fn picture(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name
 	Picture { image, scale }
 }
 
+/// Draws `window` and keeps the picture (`keep`) when pictures are being saved; skipped in CI
+/// unless `GS_LAYOUT_PICTURES` is set, so tests that only save a PNG avoid capturing a frame too.
+pub(crate) fn save_picture(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) {
+	if saving_pictures() {
+		let _ = picture(cx, window, name);
+	}
+}
+
 /// Keeps `image` as `<name>.png` in `gs-app-pictures/<checkout>` in the temporary folder, so a
 /// person can look at it. Each checkout has its own folder, so worktrees testing at once never mix
-/// their pictures.
+/// their pictures. Skipped in CI unless `GS_LAYOUT_PICTURES` is set.
 pub(crate) fn keep(image: &RgbaImage, name: &str) {
+	if !saving_pictures() {
+		return;
+	}
 	let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).and_then(Path::file_name).unwrap();
 	let folder = std::env::temp_dir().join("gs-app-pictures").join(checkout);
 	std::fs::create_dir_all(&folder).unwrap();

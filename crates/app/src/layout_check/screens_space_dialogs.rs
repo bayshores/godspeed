@@ -71,7 +71,7 @@ fn check_progress_continue_and_more_menu() {
 			assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("progress", "lesson")).is_some()).unwrap(), "the lesson tile is missing at {width}");
 			assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("progress", "chats-and-files")).is_some()).unwrap(), "Chats and files is missing at {width}");
 			if !reduce_motion && width == 1500. {
-				headless::picture(&mut cx, window, "progress-lesson-1500");
+				headless::save_picture(&mut cx, window, "progress-lesson-1500");
 			}
 
 			let mut breaches = check_frame_rules(&mut cx, window, class);
@@ -123,7 +123,7 @@ fn check_add_and_edit_space_dialogs() {
 	check_overlay(&mut cx, window, "reg:dialog:space-dialog", "Edit space dialog");
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("space-dialog", "close-space")).is_some()).unwrap(), "Close space must live in Edit space dialog");
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("space-dialog", "delete-space")).is_none()).unwrap(), "Delete space must live only in the Space tab menu");
-	headless::picture(&mut cx, window, "space-edit-dialog-1500");
+	headless::save_picture(&mut cx, window, "space-edit-dialog-1500");
 
 	// Edit space saves with its main key, so its head has no × and Cancel sits left of Save.
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("space-dialog", "close")).is_none()).unwrap(), "Edit space has Cancel, so it shows no ×");
@@ -138,7 +138,7 @@ fn check_add_and_edit_space_dialogs() {
 	click_and_settle(&mut cx, window, ctl("space-dialog", "icon-cpu"));
 	click_and_settle(&mut cx, window, ctl("space-dialog", "cancel"));
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("space-dialog:discard")).is_some()).unwrap(), "Cancel with unsaved edits should ask Discard");
-	headless::picture(&mut cx, window, "space-discard-foot-1500");
+	headless::save_picture(&mut cx, window, "space-discard-foot-1500");
 	click_and_settle(&mut cx, window, ctl("space-dialog", "discard-go"));
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("dialog:space-dialog")).is_none()).unwrap(), "Discard did not close Edit space");
 }
@@ -166,7 +166,7 @@ fn check_add_space_menu_with_closed_spaces() {
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("menu", "reopen-spc_hist")).is_some()).unwrap());
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("menu", "no-space-lessons")).is_none()).unwrap());
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("menu", "study-new")).is_none()).unwrap());
-	headless::picture(&mut cx, window, "add-space-menu-1500");
+	headless::save_picture(&mut cx, window, "add-space-menu-1500");
 
 	click_and_settle(&mut cx, window, ctl("menu", "new-space"));
 	check_overlay(&mut cx, window, "reg:dialog:space-dialog", "Add a space dialog from + menu");
@@ -198,7 +198,7 @@ fn check_space_check_offer() {
 		assert!(shows(&mut cx, reg("space-notice")), "the check offer is missing at {width}");
 		assert!(shows(&mut cx, ctl("space-notice", "skip")), "the offer has no Skip key at {width}");
 		if width == 1500. {
-			headless::picture(&mut cx, window, "space-check-offer-1500");
+			headless::save_picture(&mut cx, window, "space-check-offer-1500");
 		}
 		let breaches = check_frame_rules(&mut cx, window, class);
 		assert!(breaches.is_empty(), "check offer breaches at {width}:\n{}", breaches.join("\n"));
@@ -370,7 +370,7 @@ fn check_live_space_and_lesson_services() {
 		cx.update_window(window, |_, window, _| window.try_find(tab.clone()).is_some() && window.try_find(row.clone()).is_some()).unwrap()
 	});
 	assert_eq!(env.app.stores.spaces.get_space(rome_id.as_ref()).unwrap()["closed"].as_bool(), Some(false));
-	headless::picture(&mut env.cx, window, "closed-space-chat-from-search-1440");
+	headless::save_picture(&mut env.cx, window, "closed-space-chat-from-search-1440");
 	// Checked again once the reopen the learner asked for has landed.
 	assert!(latin_is_closed(&mut env), "Follow's space was reopened once the learner's own reopen had landed");
 

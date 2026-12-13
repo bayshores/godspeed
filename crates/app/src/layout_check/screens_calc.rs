@@ -74,7 +74,7 @@ pub(super) fn inline_calculator_passes_layout_tab_keep_and_esc_at_all_four_width
 		}
 		assert!(breaches.is_empty(), "calc preview at {width}:\n{}", breaches.join("\n"));
 		if pictures && (width - 1500.).abs() < 1. {
-			headless::picture(&mut cx, window, "calc-preview-1500");
+			headless::save_picture(&mut cx, window, "calc-preview-1500");
 		}
 
 		// 2. Press Tab to keep the answer cleanly into the writing box.
@@ -85,7 +85,7 @@ pub(super) fn inline_calculator_passes_layout_tab_keep_and_esc_at_all_four_width
 		let kept_breaches = check_frame_rules(&mut cx, window, class);
 		assert!(kept_breaches.is_empty(), "calc kept at {width}:\n{}", kept_breaches.join("\n"));
 		if pictures && (width - 1500.).abs() < 1. {
-			headless::picture(&mut cx, window, "calc-kept-1500");
+			headless::save_picture(&mut cx, window, "calc-kept-1500");
 		}
 
 		// 3. Test Esc dismiss and symbolic solve + prior-line variable definition at 1500 wide.
@@ -131,7 +131,7 @@ pub(super) fn inline_calculator_passes_layout_tab_keep_and_esc_at_all_four_width
 			let solve_breaches = check_frame_rules(&mut cx, window, class);
 			assert!(solve_breaches.is_empty(), "calc solve preview at {width}:\n{}", solve_breaches.join("\n"));
 			if pictures {
-				headless::picture(&mut cx, window, "calc-solve-1500");
+				headless::save_picture(&mut cx, window, "calc-solve-1500");
 			}
 			cx.update_window(window, |_, window, cx| window.click(ctl("lesson", "calc-keep"), cx)).unwrap();
 			settle(&mut cx, window);

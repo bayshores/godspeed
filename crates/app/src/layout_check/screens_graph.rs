@@ -217,11 +217,11 @@ pub(super) fn graph_screens_and_interactions_pass_at_all_four_widths() {
 		assert!(has_file_chip, "topic pane with linked files must render topic-file-chip-0 ({class:?})");
 		assert!(has_build_btn, "topic pane with searchable linked files must render topic-build-facts ({class:?})");
 		if (width - 1500.).abs() < 1. {
-			let _ = headless::picture(&mut cx, window, "graph-topic-pane-1500");
+			headless::save_picture(&mut cx, window, "graph-topic-pane-1500");
 			assert_picked_topic_framed(&mut cx, &frame, "t_bayes", "small-graph-1500");
 		}
 		if (width - 720.).abs() < 1. {
-			let _ = headless::picture(&mut cx, window, "graph-topic-pane-narrow-720");
+			headless::save_picture(&mut cx, window, "graph-topic-pane-narrow-720");
 		}
 
 		// Open Fact pane from topic moon.
@@ -232,7 +232,7 @@ pub(super) fn graph_screens_and_interactions_pass_at_all_four_widths() {
 		check_settled(&mut cx, window, &frame, class, "graph-fact-pane");
 
 		if (width - 1500.).abs() < 1. {
-			let _ = headless::picture(&mut cx, window, "graph-constellation-detail-1500");
+			headless::save_picture(&mut cx, window, "graph-constellation-detail-1500");
 		}
 	}
 
@@ -248,7 +248,7 @@ pub(super) fn graph_screens_and_interactions_pass_at_all_four_widths() {
 	check_settled(&mut cx, window, &frame, crate::look::compose::Width::Wide, "graph-find-bayes");
 	let find_query = cx.update(|cx| frame.read(cx).graph().read(cx).find_query.clone());
 	assert_eq!(find_query, "Bayes", "typing in Find did not update find_query");
-	let _ = headless::picture(&mut cx, window, "graph-find-1500");
+	headless::save_picture(&mut cx, window, "graph-find-1500");
 
 	cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
 	settle(&mut cx, window);
@@ -425,7 +425,7 @@ fn graph_zoom_controls_step_and_reset_cleanly() {
 	assert!(zoom_is_disabled(&mut cx, window, "zoom-reset"), "zoom-reset must be disabled at 100%");
 	assert!(!zoom_is_disabled(&mut cx, window, "zoom-in"), "zoom-in must be enabled at 100%");
 	if pictures {
-		let _ = headless::picture(&mut cx, window, "graph-small-load-1500");
+		headless::save_picture(&mut cx, window, "graph-small-load-1500");
 	}
 
 	click_and_settle(&mut cx, window, ctl("graph", "zoom-in"));
@@ -441,7 +441,7 @@ fn graph_zoom_controls_step_and_reset_cleanly() {
 	let z2 = cx.update(|cx| frame.read(cx).graph().read(cx).cam.map_or(1., |c| c.z));
 	assert!(z2 > z1 + 0.1, "second zoom-in did not increase zoom: z1={z1}, z2={z2}");
 	if pictures {
-		let _ = headless::picture(&mut cx, window, "graph-small-zoomed-1500");
+		headless::save_picture(&mut cx, window, "graph-small-zoomed-1500");
 	}
 
 	click_and_settle(&mut cx, window, ctl("graph", "zoom-out"));
@@ -505,7 +505,7 @@ fn graph_large_space_is_compact_and_renders_cleanly() {
 	assert!(scale >= 0.45, "45-topic graph initial scale {scale:.3} is too small");
 	assert!(avg_diam >= 22., "45-topic graph average cluster diameter {avg_diam:.1}px is too small");
 	if pictures {
-		let _ = headless::picture(&mut cx, window, "graph-large-45-load-1500");
+		headless::save_picture(&mut cx, window, "graph-large-45-load-1500");
 	}
 
 	click_and_settle(&mut cx, window, ctl("graph", "zoom-in"));
@@ -514,7 +514,7 @@ fn graph_large_space_is_compact_and_renders_cleanly() {
 	settle_flight(&mut cx, window);
 	check_settled(&mut cx, window, &frame, crate::look::compose::Width::Wide, "graph-large-45-zoomed");
 	if pictures {
-		let _ = headless::picture(&mut cx, window, "graph-large-45-zoomed-1500");
+		headless::save_picture(&mut cx, window, "graph-large-45-zoomed-1500");
 	}
 
 	// Picking a topic on the 45-topic graph must frame that cluster in the room beside the floating
@@ -526,7 +526,7 @@ fn graph_large_space_is_compact_and_renders_cleanly() {
 	settle_flight(&mut cx, window);
 	check_settled(&mut cx, window, &frame, crate::look::compose::Width::Wide, "graph-large-45-pick-topic");
 	assert_picked_topic_framed(&mut cx, &frame, "t_03", "large-45-graph-1500");
-	let _ = headless::picture(&mut cx, window, "graph-large-45-pick-topic-1500");
+	headless::save_picture(&mut cx, window, "graph-large-45-pick-topic-1500");
 
 	// Narrow 640px check ensures foot bar counts and zoom controls never overlap or clip.
 	let (mut cx_n, window_n, frame_n) = open_in(size(px(640.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), place);
@@ -536,7 +536,7 @@ fn graph_large_space_is_compact_and_renders_cleanly() {
 	});
 	check_settled(&mut cx_n, window_n, &frame_n, crate::look::compose::Width::Narrow, "graph-large-45-narrow");
 	if pictures {
-		let _ = headless::picture(&mut cx_n, window_n, "graph-large-45-narrow-640");
+		headless::save_picture(&mut cx_n, window_n, "graph-large-45-narrow-640");
 	}
 }
 
@@ -692,7 +692,7 @@ fn film_foot_transition(
 			overlap_frames += 1;
 		}
 		if pictures && [0, 6, 13].contains(&frame_idx) {
-			let _ = headless::picture(cx, window, &format!("graph-foot-find-{phase}-{width}-{}ms", frame_idx * 25 / 3));
+			headless::save_picture(cx, window, &format!("graph-foot-find-{phase}-{width}-{}ms", frame_idx * 25 / 3));
 		}
 	}
 	overlap_frames
@@ -710,7 +710,7 @@ fn check_graph_foot_find_at_width(width: f32, index: usize, now: i64, fixture: &
 	});
 	settle(&mut cx, window);
 	if pictures {
-		let _ = headless::picture(&mut cx, window, &format!("graph-foot-find-closed-{width}"));
+		headless::save_picture(&mut cx, window, &format!("graph-foot-find-closed-{width}"));
 	}
 	let rest_foot_h = cx.update_window(window, |_, window, _| window.find(crate::kit::reg("graph:foot")).bounds().size.height).unwrap();
 	let rest_canvas_h = cx.update(|cx| frame.read(cx).graph().read(cx).last_canvas_bounds.get().size.height);
@@ -734,7 +734,7 @@ fn check_graph_foot_find_at_width(width: f32, index: usize, now: i64, fixture: &
 	assert!(has_counts, "{width} pt: counts disappeared while Find is open with nothing typed");
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("graph", "all-facts")).is_none()).unwrap(), "{width} pt: All facts still drawn while Find is open");
 	if pictures {
-		let _ = headless::picture(&mut cx, window, &format!("graph-foot-find-open-{width}"));
+		headless::save_picture(&mut cx, window, &format!("graph-foot-find-open-{width}"));
 	}
 	check_settled(&mut cx, window, &frame, crate::look::compose::Width::of(px(width)), &format!("graph-foot-find-open-{width}"));
 
@@ -748,7 +748,7 @@ fn check_graph_foot_find_at_width(width: f32, index: usize, now: i64, fixture: &
 	let typed_foot_h = cx.update_window(window, |_, window, _| window.find(crate::kit::reg("graph:foot")).bounds().size.height).unwrap();
 	assert!((typed_foot_h - rest_foot_h).abs() <= px(0.5), "{width} pt typed: foot height drifted");
 	if pictures {
-		let _ = headless::picture(&mut cx, window, &format!("graph-foot-find-typed-{width}"));
+		headless::save_picture(&mut cx, window, &format!("graph-foot-find-typed-{width}"));
 	}
 	check_settled(&mut cx, window, &frame, crate::look::compose::Width::of(px(width)), &format!("graph-foot-find-typed-{width}"));
 

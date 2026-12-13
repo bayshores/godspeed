@@ -315,7 +315,7 @@ fn check_and_capture(
 	let class = Width::of(px(w));
 	let mut breaches = check_frame_rules(&mut cx, window, class);
 	if let Some(name) = shot_name {
-		headless::picture(&mut cx, window, name);
+		headless::save_picture(&mut cx, window, name);
 	}
 	breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 	cx.background_executor.advance_clock(Duration::from_secs(4));
@@ -443,7 +443,7 @@ fn check_space_menu_and_new_space_screens(now: i64) {
 		assert!(!part.is_empty(), "space-tab-menu: overlay menu not drawn");
 		let breaches = [super::rules::inside_the_window(&part, viewport), super::rules::not_covered(&part), super::rules::no_text_cut_off(&part), hanging].concat();
 		assert!(breaches.is_empty(), "space-tab-menu overlay:\n{}", breaches.join("\n"));
-		headless::picture(&mut cx, window, "ow-06-space-menu-1440");
+		headless::save_picture(&mut cx, window, "ow-06-space-menu-1440");
 	}
 
 	// 8. A new learner's "+" page (0 spaces) at 1440x900, 118% zoom, and 640x800.
@@ -477,7 +477,7 @@ fn check_left_key_opens_the_sheet(now: i64) {
 	click_and_settle(&mut cx, window, ctl("head", "file-tree"));
 	assert!(open(&mut cx), "the bar's left key did not open the sheet");
 	assert!(shows(&mut cx, window, reg("chats-files:sheet")), "the sheet is not drawn");
-	headless::picture(&mut cx, window, "ow-09-sheet-open-1440");
+	headless::save_picture(&mut cx, window, "ow-09-sheet-open-1440");
 	// A file the teacher made is under Made only, and opens beside the page as a file does.
 	let made_file = ctl("progress", "made-file:spc_prob:f_w1");
 	assert!(shows(&mut cx, window, made_file.clone()), "the teacher's file is not under Made");

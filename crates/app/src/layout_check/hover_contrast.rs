@@ -45,7 +45,7 @@ use image::{Rgba, RgbaImage};
 
 use super::lesson_fixture::{self, CHAT_ID};
 use super::lesson_views;
-use super::pixels::{pixel_contrast, pixel_luminance, rgb_of};
+use super::pixels::{pixel_contrast, pixel_luminance};
 use super::{
 	HEIGHT, click_and_settle, max_channel_diff, open_in, rules, sample_pixel, screens_graph, screens_mock, screens_one_window, screens_settings, screens_settings_agent, settle, tab_to,
 	teacher_key, views,
@@ -60,7 +60,6 @@ use crate::kit::notice::NoticeSpec;
 use crate::kit::writing_row::{RowKey, space_row_key};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
-use crate::look::derive_theme::contrast_ratio;
 use crate::motion::moment::Moment;
 use crate::pages::lesson::{LessonPage, Work};
 use crate::pages::settings::SettingsSection;
@@ -94,7 +93,6 @@ pub(super) const DISABLED_WORDS_FLOOR: f64 = 1.5;
 /// Scans rendered pixels inside `bounds` (inset by `inset` logical px) and returns the peak WCAG
 /// contrast ratio against `bg_px`, catching real rendered glyph/icon contrast regressions.
 fn fg_contrast_in(picture: &Picture, bounds: Bounds<Pixels>, bg_px: Rgba<u8>, inset: f32) -> f64 {
-	let bg = rgb_of(bg_px);
 	let x0 = (f32::from(bounds.left()) + inset).ceil() as i32;
 	let x1 = (f32::from(bounds.right()) - inset).floor() as i32;
 	let y0 = (f32::from(bounds.top()) + inset).ceil() as i32;
@@ -102,7 +100,7 @@ fn fg_contrast_in(picture: &Picture, bounds: Bounds<Pixels>, bg_px: Rgba<u8>, in
 	let mut peak = 0.0_f64;
 	for y in y0..=y1 {
 		for x in x0..=x1 {
-			let r = contrast_ratio(rgb_of(sample_pixel(picture, px(x as f32), px(y as f32))), bg);
+			let r = pixel_contrast(sample_pixel(picture, px(x as f32), px(y as f32)), bg_px);
 			if r > peak {
 				peak = r;
 			}
@@ -471,14 +469,13 @@ fn lit_coral_space_lesson_and_chat_crumbs_keep_contrast_and_clamped_tooltip() {
 
 /// Checks peak contrast along the 2 px inner edge of `bounds` to verify the lit-tab inset focus ring.
 fn inset_ring_contrast(picture: &Picture, bounds: Bounds<Pixels>, fill_px: Rgba<u8>) -> f64 {
-	let bg = rgb_of(fill_px);
 	let x0 = (f32::from(bounds.left()) + 2.).ceil() as i32;
 	let x1 = (f32::from(bounds.right()) - 2.).floor() as i32;
 	let ys = [f32::from(bounds.top()) + 1., f32::from(bounds.bottom()) - 1.];
 	let mut peak = 0.0_f64;
 	for y in ys {
 		for x in x0..=x1 {
-			let r = contrast_ratio(rgb_of(sample_pixel(picture, px(x as f32), px(y))), bg);
+			let r = pixel_contrast(sample_pixel(picture, px(x as f32), px(y)), fill_px);
 			if r > peak {
 				peak = r;
 			}

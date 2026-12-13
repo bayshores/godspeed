@@ -187,7 +187,7 @@ fn check_error_fallback_and_source_toggle() {
 		assert!(breaches.is_empty(), "mermaid error fallback breaches at {width}:\n{}", breaches.join("\n"));
 
 		if width == 1500. {
-			headless::picture(&mut cx, window, "diagrams-error-1500");
+			headless::save_picture(&mut cx, window, "diagrams-error-1500");
 		}
 
 		let retry_keys = find_by_prefix(&mut cx, window, "ctl:reading:mermaid-retry-");

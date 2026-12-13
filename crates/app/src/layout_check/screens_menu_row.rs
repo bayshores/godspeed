@@ -52,7 +52,7 @@ fn menu_row_sits_above_the_top_bar_opens_its_menus_and_hides_on_esc_and_a_pick()
 		click_and_settle(&mut cx, window, ctl("menu-row", "view"));
 		assert!(shows(&mut cx, window, reg("menu:menu-row-view")), "{width}: View did not open");
 		check_region(&mut cx, window, "reg:menu:menu-row-view", &format!("View menu at {width}"));
-		headless::picture(&mut cx, window, &format!("menu-row-view-{width}"));
+		headless::save_picture(&mut cx, window, &format!("menu-row-view-{width}"));
 		press(&mut cx, window, "escape");
 		assert!(!shows(&mut cx, window, reg("menu:menu-row-view")), "{width}: Esc did not close View");
 		assert!(shows(&mut cx, window, reg("menu-row")), "{width}: the first Esc hid the row, not the menu");

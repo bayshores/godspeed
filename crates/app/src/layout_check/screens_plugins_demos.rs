@@ -123,7 +123,7 @@ pub(super) fn plugins_and_demos_pass_at_all_four_widths() {
 		}
 		assert!(breaches.is_empty(), "lesson plugins/demo at {width}:\n{}", breaches.join("\n"));
 		if pictures && (width - 1500.).abs() < 1. {
-			headless::picture(&mut cx, window, "lesson-plugins-demo-1500");
+			headless::save_picture(&mut cx, window, "lesson-plugins-demo-1500");
 		}
 
 		// Windowless open/close clicks on DemoCard and LessonBar plugin word (never pops an OS window).
@@ -146,7 +146,7 @@ pub(super) fn plugins_and_demos_pass_at_all_four_widths() {
 		let err_breaches = check_frame_rules(&mut cx, window, class);
 		assert!(err_breaches.is_empty(), "lesson demo error at {width}:\n{}", err_breaches.join("\n"));
 		if pictures && (width - 1500.).abs() < 1. {
-			headless::picture(&mut cx, window, "lesson-demo-error-1500");
+			headless::save_picture(&mut cx, window, "lesson-demo-error-1500");
 		}
 
 		// 3. Space plugin tab host view (`Place::Plugin`) with Space header plugin tab selected.
@@ -166,7 +166,7 @@ pub(super) fn plugins_and_demos_pass_at_all_four_widths() {
 		sp_breaches.extend(tab_order::check_reach(&mut cx_sp, window_sp, &frame_sp));
 		assert!(sp_breaches.is_empty(), "space plugin tab at {width}:\n{}", sp_breaches.join("\n"));
 		if pictures && (width - 1500.).abs() < 1. {
-			headless::picture(&mut cx_sp, window_sp, "space-plugin-tab-1500");
+			headless::save_picture(&mut cx_sp, window_sp, "space-plugin-tab-1500");
 		}
 
 		// Windowless Close/Open clicks on the Space plugin host card.

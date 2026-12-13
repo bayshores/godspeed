@@ -164,13 +164,13 @@ fn check_onboarding_flow(cx: &mut HeadlessAppContext, window: AnyWindowHandle, f
 		"Onboarding step 1 must show agent switcher without Model or Effort at {width}"
 	);
 	if (width - 1500.).abs() < 1. {
-		headless::picture(cx, window, "first-run-onboarding-teacher-1500");
+		headless::save_picture(cx, window, "first-run-onboarding-teacher-1500");
 	}
 
 	cx.update_window(window, |_, window, cx| window.click(ctl("onboarding", "agent-continue"), cx)).unwrap();
 	settle(cx, window);
 	if (width - 1500.).abs() < 1. {
-		headless::picture(cx, window, "w1b-onboarding-space-1500");
+		headless::save_picture(cx, window, "w1b-onboarding-space-1500");
 	}
 	// A folder dropped with files is linked; files alone are added.
 	let folder = std::env::temp_dir();
@@ -194,7 +194,7 @@ fn check_onboarding_flow(cx: &mut HeadlessAppContext, window: AnyWindowHandle, f
 	.unwrap();
 	check_window_rules(cx, window, "onboarding-space", width);
 	if pictures && (width - 1500.).abs() < 1. {
-		headless::picture(cx, window, "first-run-onboarding-space-1500");
+		headless::save_picture(cx, window, "first-run-onboarding-space-1500");
 	}
 
 	cx.update_window(window, |_, window, cx| window.click(ctl("onboarding", "space-continue"), cx)).unwrap();
@@ -275,7 +275,7 @@ fn check_old_setup_and_update_banners(
 	let ready_breaches = check_frame_rules(cx, window, class);
 	assert!(ready_breaches.is_empty(), "update banner downloaded at {width}:\n{}", ready_breaches.join("\n"));
 	if pictures && (width - 1500.).abs() < 1. {
-		headless::picture(cx, window, "first-run-update-banner-home-1500");
+		headless::save_picture(cx, window, "first-run-update-banner-home-1500");
 	}
 
 	cx.update_window(window, |_, _, cx| {
@@ -333,7 +333,7 @@ fn check_five_settings_tabs(
 		assert!(tab_breaches.is_empty(), "Settings {tab_id} at {width}:\n{}", tab_breaches.join("\n"));
 		if tab_id == "nav-teacher" {
 			if pictures && (width - 1500.).abs() < 1. {
-				headless::picture(cx, window, "first-run-settings-teacher-1500");
+				headless::save_picture(cx, window, "first-run-settings-teacher-1500");
 			}
 			// Verify AgentSetupState updates propagate through SettingsTeacherPage -> SettingsPage -> Frame.
 			cx.update_window(window, |_, _, cx| {

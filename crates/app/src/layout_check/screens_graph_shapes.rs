@@ -62,7 +62,7 @@ pub(super) fn the_graph_frames_a_picked_topic_beside_its_panel_at_four_shapes() 
 		let (mut cx, window, frame) = open_in(size(px(width), px(height)), |_| views::with_data(clock::now_ms()), place.clone());
 		prepare_space_graph(&mut cx, window, &frame);
 		check_settled(&mut cx, window, &frame, class, "graph-space");
-		let _ = headless::picture(&mut cx, window, &format!("graph-space-{tag}"));
+		headless::save_picture(&mut cx, window, &format!("graph-space-{tag}"));
 
 		cx.update(|cx| {
 			let graph = frame.read(cx).graph().clone();
@@ -79,7 +79,7 @@ pub(super) fn the_graph_frames_a_picked_topic_beside_its_panel_at_four_shapes() 
 		if width >= 1100. {
 			assert!(panel.origin.x + panel.size.width < spot.x, "the panel does not float at the picture's left ({tag})");
 		}
-		let _ = headless::picture(&mut cx, window, &format!("graph-topic-{tag}"));
+		headless::save_picture(&mut cx, window, &format!("graph-topic-{tag}"));
 
 		// A fact's card: its strength mark, and the marks in its Builds on row.
 		cx.update(|cx| {
@@ -92,7 +92,7 @@ pub(super) fn the_graph_frames_a_picked_topic_beside_its_panel_at_four_shapes() 
 		let back = cx.update_window(window, |_, window, _| window.find(ctl("graph", "topic-tab")).bounds()).unwrap();
 		let key_h = cx.update(|cx| cx.look().tokens.size.key);
 		assert_eq!(back.size.height, key_h, "the key back to the topic is {:?} high ({tag})", back.size.height);
-		let _ = headless::picture(&mut cx, window, &format!("graph-fact-{tag}"));
+		headless::save_picture(&mut cx, window, &format!("graph-fact-{tag}"));
 	}
 }
 
@@ -108,7 +108,7 @@ pub(super) fn an_empty_graph_offers_a_new_chat_and_files_at_four_shapes() {
 		for key in ["empty-new-chat", "empty-add-files"] {
 			assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("graph", key)).is_some()).unwrap(), "the empty graph has no {key} ({tag})");
 		}
-		let _ = headless::picture(&mut cx, window, &format!("graph-empty-{tag}"));
+		headless::save_picture(&mut cx, window, &format!("graph-empty-{tag}"));
 	}
 }
 
@@ -147,7 +147,7 @@ pub(super) fn a_fact_and_its_question_stay_whole_in_short_rooms() {
 		// In the picture's place the question takes the card's place; elsewhere the card stays.
 		let card_shown = cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("txt:graph:fact-name".into())).is_some()).unwrap();
 		assert_eq!(card_shown, panel_place != PanelPlace::Alone, "the fact's card is {} under its question ({tag})", if card_shown { "squeezed" } else { "gone" });
-		let _ = headless::picture(&mut cx, window, &format!("graph-short-ask-{tag}"));
+		headless::save_picture(&mut cx, window, &format!("graph-short-ask-{tag}"));
 	}
 }
 
@@ -169,7 +169,7 @@ fn a_picked_topic_keeps_the_rules_in_short_rooms() {
 		check_settled(&mut cx, window, &frame, Width::of(px(width)), "graph-short-topic");
 		let moons = cx.update_window(window, |_, window, _| window.try_find(ctl("graph", "topic-moon-0")).is_some()).unwrap();
 		assert!(moons, "the picked topic's slip shows no moon ({tag})");
-		let _ = headless::picture(&mut cx, window, &format!("graph-short-topic-{tag}"));
+		headless::save_picture(&mut cx, window, &format!("graph-short-topic-{tag}"));
 	}
 }
 
@@ -231,7 +231,7 @@ fn the_foot_keeps_its_height_as_the_view_changes_on_narrow_windows() {
 		if width < 800. {
 			assert!(f32::from(rest.0) > 2. * key_h, "the foot of a narrow window holds its keys on more than one line ({tag})");
 		}
-		let _ = headless::picture(&mut cx, window, &format!("graph-foot-{tag}"));
+		headless::save_picture(&mut cx, window, &format!("graph-foot-{tag}"));
 	}
 }
 
@@ -264,7 +264,7 @@ fn the_foot_grows_a_line_with_an_ease_when_the_window_narrows() {
 	for zoom in [zoom_mid, zoom_end] {
 		assert!((zoom.top() - zoom_wide.top()).abs() <= px(1.), "the zoom keys left the window's foot on the way: {zoom:?}, first {zoom_wide:?}");
 	}
-	let _ = headless::picture(&mut cx, window, "graph-foot-narrowed-720x900");
+	headless::save_picture(&mut cx, window, "graph-foot-narrowed-720x900");
 }
 
 /// The sky is laid out again for a new window shape, so a view zoomed in by hand keeps the topic it
@@ -280,5 +280,5 @@ fn zoomed_in_the_camera_keeps_its_topic_when_the_window_narrows() {
 	let (spot, _) = topic_on_screen(&mut cx, &frame, "t_bayes");
 	let canvas = cx.update(|cx| frame.read(cx).graph().read(cx).last_canvas_bounds.get());
 	assert!(canvas.contains(&spot), "the topic the camera was in on left the view when the window narrowed: at {spot:?}, the picture {canvas:?}");
-	let _ = headless::picture(&mut cx, window, "graph-zoomed-narrowed-720x900");
+	headless::save_picture(&mut cx, window, "graph-zoomed-narrowed-720x900");
 }

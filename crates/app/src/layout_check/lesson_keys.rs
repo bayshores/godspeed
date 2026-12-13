@@ -148,7 +148,7 @@ fn the_heads_keys_go_where_they_say_and_find_steps_through_the_text() {
 	lesson.cx.run_until_parked();
 	let found = lesson.read(|page| page.find.as_ref().map(|find| (find.places.len(), find.at)));
 	assert!(matches!(found, Some((count, Some(0))) if count > 2), "find marked {found:?}");
-	headless::picture(&mut lesson.cx, lesson.window, "c-lesson-keys-find");
+	headless::save_picture(&mut lesson.cx, lesson.window, "c-lesson-keys-find");
 	lesson.press_on("head", "find-after");
 	assert_eq!(lesson.read(|page| page.find.as_ref().and_then(|find| find.at)), Some(1));
 	lesson.press_on("head", "find-before");
@@ -207,7 +207,7 @@ fn plan_toggle_wakes_next_frame_and_glides_without_extra_input() {
 	let close_frames = drive_requested(&mut lesson);
 	assert!(close_frames > 0, "hiding the right column must wake next frames on its own");
 	assert!(!lesson.shows(reg("ow-right:plan")), "right column Plan stayed visible after gliding closed");
-	headless::picture(&mut lesson.cx, lesson.window, "c-plan-folded-wakeup");
+	headless::save_picture(&mut lesson.cx, lesson.window, "c-plan-folded-wakeup");
 	assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "hidden right column must rest at 0 frames");
 
 	// Click again to reopen; right column must glide back to full 368 pt width with zero leftover frames.
@@ -218,7 +218,7 @@ fn plan_toggle_wakes_next_frame_and_glides_without_extra_input() {
 	let reopened_w = f32::from(lesson.bounds(right_id).size.width);
 	assert!((reopened_w - RIGHT_COL_W).abs() <= 2., "reopened right column width was {reopened_w}, expected {RIGHT_COL_W}");
 	assert!(lesson.shows(reg("ow-right:plan")), "reopened right column did not show Plan card");
-	headless::picture(&mut lesson.cx, lesson.window, "c-plan-unfolded-wakeup");
+	headless::save_picture(&mut lesson.cx, lesson.window, "c-plan-unfolded-wakeup");
 	assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "reopened right column must rest at 0 frames");
 }
 
@@ -344,7 +344,7 @@ fn a_sent_picture_shows_under_the_words_opens_full_size_and_esc_closes_only_it()
 	lesson.press(&format!("msg-picture-{at}-0"));
 	lesson.play(400);
 	assert!(drawn(&mut lesson, "picture-overlay".into()), "a click did not show the picture full size");
-	headless::picture(&mut lesson.cx, lesson.window, "lesson-picture-full-size");
+	headless::save_picture(&mut lesson.cx, lesson.window, "lesson-picture-full-size");
 	lesson.cx.update_window(lesson.window, |_, window, cx| window.press("escape", cx)).unwrap();
 	lesson.play(400);
 	assert!(!drawn(&mut lesson, "picture-overlay".into()), "Esc did not close the picture");
@@ -367,7 +367,7 @@ fn a_figure_enlarges_and_esc_closes_it() {
 	lesson.play(400);
 	assert!(lesson.read(|page| matches!(page.enlarged, Some((Enlarged::Figure(..), _, _)))), "Enlarge did not enlarge the figure");
 	assert!(lesson.shows(view_id("figure-focus")), "the enlarged figure is not drawn");
-	headless::picture(&mut lesson.cx, lesson.window, "lesson-figure-fullscreen");
+	headless::save_picture(&mut lesson.cx, lesson.window, "lesson-figure-fullscreen");
 	lesson.cx.update_window(lesson.window, |_, window, cx| window.press("escape", cx)).unwrap();
 	lesson.play(400);
 	assert!(lesson.read(|page| page.enlarged.is_none()), "Esc did not close the enlarged figure");
@@ -512,7 +512,7 @@ fn continue_ideas_and_up_next_work_as_labeled() {
 	let card = lesson.cx.update_window(lesson.window, |_, window, _| window.try_find(reg("menu:lesson-ideas")).map(|card| card.bounds())).unwrap();
 	let row = lesson.cx.update_window(lesson.window, |_, window, _| window.find(reg("lesson:writing")).bounds()).unwrap();
 	assert!(card.is_some_and(|card| card.bottom() <= row.bottom()), "the Ideas list did not open upward from the writing row");
-	headless::picture(&mut lesson.cx, lesson.window, "c-lesson-ideas-1500");
+	headless::save_picture(&mut lesson.cx, lesson.window, "c-lesson-ideas-1500");
 	// The teacher's working mark is drawn on the first frame after the press.
 	let (marked, ideas_off) = lesson
 		.cx
@@ -741,7 +741,7 @@ fn the_docked_turn_folds_to_its_well_and_opens_again() {
 	settle(&mut lesson.cx, lesson.window);
 	assert!(lesson.shows(ctl("lesson", "jump-end")), "scrolling past the in-stream check did not offer Latest");
 	assert!(lesson.shows(ctl("lesson", "writing")), "scrolling up hid the pinned foot composer");
-	headless::picture(&mut lesson.cx, lesson.window, "c-lesson-keys-folded-720");
+	headless::save_picture(&mut lesson.cx, lesson.window, "c-lesson-keys-folded-720");
 	lesson.press("jump-end");
 	assert!(lesson.shows(ctl("lesson", "choice-0")), "Latest did not return to the in-stream check card");
 }
@@ -935,7 +935,7 @@ fn unfolded_eight_step_branching_plan_aligns_scrolls_and_renders_cleanly() {
 		let breaches = check_frame_rules(&mut lesson.cx, lesson.window, class);
 		assert!(breaches.is_empty(), "8-step plan at {width} failed layout rules:\n{}", breaches.join("\n"));
 		assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "8-step plan at {width} asked for frames at rest");
-		headless::picture(&mut lesson.cx, lesson.window, &format!("plan-strip-8step-{}", width as u32));
+		headless::save_picture(&mut lesson.cx, lesson.window, &format!("plan-strip-8step-{}", width as u32));
 	}
 	// Verify 125% text zoom renders the plan modal cleanly without clipped text.
 	let mut zoomed = Opened::at(1440.);
@@ -948,7 +948,7 @@ fn unfolded_eight_step_branching_plan_aligns_scrolls_and_renders_cleanly() {
 	zoomed.play(400);
 	settle(&mut zoomed.cx, zoomed.window);
 	assert!(zoomed.read(|page| matches!(page.enlarged, Some((Enlarged::Plan, _, _)))), "zoomed plan modal did not open");
-	headless::picture(&mut zoomed.cx, zoomed.window, "plan-modal-8step-zoom125");
+	headless::save_picture(&mut zoomed.cx, zoomed.window, "plan-modal-8step-zoom125");
 }
 
 fn check_lesson_model_at_width(width: f32, class: Width) {
@@ -963,7 +963,7 @@ fn check_lesson_model_at_width(width: f32, class: Width) {
 	let rest_breaches = check_frame_rules(&mut lesson.cx, lesson.window, class);
 	assert!(rest_breaches.is_empty(), "lesson model at rest in {width}:\n{}", rest_breaches.join("\n"));
 	assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "lesson model at rest in {width} asked for frames");
-	headless::picture(&mut lesson.cx, lesson.window, &format!("lesson-model-rest-{}", width as u32));
+	headless::save_picture(&mut lesson.cx, lesson.window, &format!("lesson-model-rest-{}", width as u32));
 	let reach_breaches = tab_order::check_reach(&mut lesson.cx, lesson.window, &lesson.frame);
 	assert!(reach_breaches.is_empty(), "lesson model reach in {width}:\n{}", reach_breaches.join("\n"));
 	settle(&mut lesson.cx, lesson.window);
@@ -977,7 +977,7 @@ fn check_lesson_model_at_width(width: f32, class: Width) {
 	let open_breaches = [rules::inside_the_window(&part, viewport), rules::not_covered(&part), rules::no_text_cut_off(&part), hanging].concat();
 	assert!(open_breaches.is_empty(), "lesson model menu open in {width}:\n{}", open_breaches.join("\n"));
 	assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "lesson model menu open in {width} asked for frames");
-	headless::picture(&mut lesson.cx, lesson.window, &format!("lesson-model-open-{}", width as u32));
+	headless::save_picture(&mut lesson.cx, lesson.window, &format!("lesson-model-open-{}", width as u32));
 	lesson.press("model");
 
 	// Also verify busy state (Stop + Send + model key) fits without crowding at every width.
@@ -1042,14 +1042,14 @@ fn open_book_your_turn_and_done_for_today_and_short_windows_fit_with_model_key()
 		let idle = check_frame_rules(&mut lesson.cx, lesson.window, class);
 		assert!(idle.is_empty(), "Your Turn idle breaches at {width}:\n{}", idle.join("\n"));
 		assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "Your Turn idle asked for frames at {width}");
-		headless::picture(&mut lesson.cx, lesson.window, &format!("lesson-your-turn-idle-{}", width as u32));
+		headless::save_picture(&mut lesson.cx, lesson.window, &format!("lesson-your-turn-idle-{}", width as u32));
 
 		lesson.stuck("lesson-hint");
 		lesson.play(100);
 		assert!(lesson.shows(ctl("lesson", "stop")) && lesson.shows(ctl("lesson", "model")), "Busy foot composer shows Stop and model key cleanly at {width}");
 		let busy = check_frame_rules(&mut lesson.cx, lesson.window, class);
 		assert!(busy.is_empty(), "Your Turn busy breaches at {width}:\n{}", busy.join("\n"));
-		headless::picture(&mut lesson.cx, lesson.window, &format!("lesson-your-turn-busy-{}", width as u32));
+		headless::save_picture(&mut lesson.cx, lesson.window, &format!("lesson-your-turn-busy-{}", width as u32));
 		lesson.press("stop");
 	}
 
@@ -1064,7 +1064,7 @@ fn open_book_your_turn_and_done_for_today_and_short_windows_fit_with_model_key()
 		});
 		lesson.play(300);
 		settle(&mut lesson.cx, lesson.window);
-		headless::picture(&mut lesson.cx, lesson.window, &format!("lesson-done-{}", width as u32));
+		headless::save_picture(&mut lesson.cx, lesson.window, &format!("lesson-done-{}", width as u32));
 		assert!(lesson.shows(ctl("lesson", "model")), "the lesson's end must show model key at {width}");
 		// The line sits beside the keys, never on a line of its own.
 		let (line, key) = (lesson.bounds(ElementId::Name("txt:lesson:end-line".into())), lesson.bounds(ctl("lesson", "model")));
@@ -1084,7 +1084,7 @@ fn open_book_your_turn_and_done_for_today_and_short_windows_fit_with_model_key()
 	let breaches = check_frame_rules(&mut cx, window, Width::Narrow);
 	assert!(breaches.is_empty(), "640x560 written question breaches:\n{}", breaches.join("\n"));
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "640x560 written question asked for frames");
-	headless::picture(&mut cx, window, "lesson-short-written-640x560");
+	headless::save_picture(&mut cx, window, "lesson-short-written-640x560");
 }
 
 #[test]
