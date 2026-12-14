@@ -10,7 +10,7 @@ use super::PAGE;
 use super::canvas_paint::{PaintState, paint_constellation};
 use super::reveal::ConstellationReveal;
 use crate::derive::graph::{Cam, MOON_PITCH, is_near, pitch_of, project};
-use crate::derive::graph_figures::{EdgeSeg, route_topic_link};
+use crate::derive::graph_figures::{EdgeSeg, route_topic_link, route_topic_link_with_bow};
 use crate::kit::{ctl, focus, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::motion::{self, Travel};
@@ -45,19 +45,50 @@ fn hovered_topic(model: &GraphModel, scene: &CachedScene, keys: &FocusHandle, wi
 /// The topic the pointer is on, and how far the picture dims for it with the topic it dims for.
 type Hover = (Option<String>, (f32, Option<String>));
 
-fn build_paint_state(model: &GraphModel, data: &GraphData, scene: Rc<CachedScene>, cam: Cam, (note, reveal, others): (Option<String>, ConstellationReveal, f32), (hovered_topic, (dim, dim_lead)): Hover) -> PaintState {
+fn build_paint_state(
+	model: &GraphModel,
+	data: &GraphData,
+	scene: Rc<CachedScene>,
+	cam: Cam,
+	(note, reveal, others): (Option<String>, ConstellationReveal, f32),
+	(hovered_topic, (dim, dim_lead)): Hover,
+	cx: &App,
+) -> PaintState {
+	let now = cx.background_executor().now();
 	let pitch = pitch_of(cam, scene.frame, scene.nn);
 	let near = is_near(pitch, cam.z);
 	let moons = near && pitch >= MOON_PITCH;
 	let proj = project(cam, scene.frame);
 	let lead_topic = dim_lead.as_deref().or(model.selected_topic.as_deref());
+	let page = model.page.read(cx);
+	let dragged_topic = page.drag.as_ref().filter(|d| d.moved).and_then(|d| d.cluster.as_ref()).map(|c| c.topic_id.clone());
+	let labels = Rc::clone(&page.labels);
 	let lit_edges: Vec<EdgeSeg> = if near {
 		Vec::new()
 	} else if let Some(tid) = lead_topic {
+		let sky_size = (scene.sky.width.round() as u32, scene.sky.height.round() as u32);
+		let mut signs_guard = page.lit_bow_signs.borrow_mut();
+		if signs_guard.0 != sky_size {
+			signs_guard.0 = sky_size;
+			signs_guard.1.clear();
+		}
+		let signs = &mut signs_guard.1;
 		data.topic_links
 			.iter()
 			.filter(|l| l.from.as_ref() == tid || l.to.as_ref() == tid)
-			.filter_map(|l| route_topic_link(&scene.sky, &l.from, &l.to))
+			.filter_map(|l| {
+				if let Some(rest) = scene.rest_edges.iter().find(|e| e.from == l.from.as_ref() && e.to == l.to.as_ref()) {
+					return Some(rest.clone());
+				}
+				let key = (l.from.to_string(), l.to.to_string());
+				if let Some(&bow_sign) = signs.get(&key) {
+					route_topic_link_with_bow(&scene.sky, &l.from, &l.to, bow_sign)
+				} else {
+					let seg = route_topic_link(&scene.sky, &l.from, &l.to)?;
+					signs.insert(key, seg.bow_sign);
+					Some(seg)
+				}
+			})
 			.collect()
 	} else {
 		Vec::new()
@@ -71,6 +102,7 @@ fn build_paint_state(model: &GraphModel, data: &GraphData, scene: Rc<CachedScene
 		selected_topic: model.selected_topic.as_ref().map(|s| s.to_string()),
 		selected_fact: model.selected_fact.as_ref().map(|s| s.to_string()),
 		hovered_topic,
+		dragged_topic,
 		dim,
 		dim_lead,
 		hovered_fact: model.hovered_fact.as_ref().map(|s| s.to_string()),
@@ -80,6 +112,8 @@ fn build_paint_state(model: &GraphModel, data: &GraphData, scene: Rc<CachedScene
 		scope: model.scope.as_ref().map(|s| s.to_string()),
 		others,
 		space_names: model.space_names.clone(),
+		now,
+		labels,
 	}
 }
 
@@ -96,7 +130,7 @@ pub(crate) fn constellation_canvas(
 	let keys = model.page.read(cx).keys.clone();
 	let hovered = hovered_topic(model, &scene, &keys, window, cx);
 	let dim = hover_dim(hovered.as_deref(), window, cx);
-	let paint_state = build_paint_state(model, data, scene, cam, looks, (hovered, dim));
+	let paint_state = build_paint_state(model, data, scene, cam, looks, (hovered, dim), cx);
 
 	let bounds_cell = model.page.read(cx).last_canvas_bounds.clone();
 	let page_wheel = model.page.clone();

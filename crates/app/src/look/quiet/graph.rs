@@ -135,7 +135,7 @@ fn ready_graph(
 	let base_scene = cached_scene(model, data, (canvas_w, canvas_h), free, cx);
 	// The clock is read once per draw: the flight, the fade and the way back all go by this time.
 	let now = cx.background_executor().now();
-	let (cam, scene) = model.page.update(cx, |g, cx| g.current_cam(&base_scene, &data.topic_links, now, window, cx));
+	let (cam, scene) = model.page.update(cx, |g, cx| g.current_cam(&base_scene, now, window, cx));
 	let max_zoom = scene.top_zoom();
 	let in_view = if alone || model.page.read(cx).changing_spaces(now, cx) { None } else { model.page.read(cx).in_view(&scene.sky, scene.frame, cam, scene.nn, &scene.figures) };
 	let reveal = constellation_reveal(&model.page.read(cx).reveal, &scene.sky, now, window, cx);

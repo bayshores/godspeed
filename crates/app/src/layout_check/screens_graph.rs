@@ -777,3 +777,92 @@ fn graph_foot_find_keeps_height_glides_without_overlap_and_returns_focus() {
 		check_graph_foot_find_at_width(width, index, now, &fixture);
 	}
 }
+
+/// Dragging a topic across a neighboring topic in a 45-topic graph keeps the dragged cluster locked
+/// to the cursor, glides neighbors smoothly without single-frame teleports, keeps edge curve signs
+/// steady, and asks for zero frames once springs settle.
+#[test]
+fn graph_cluster_drag_glides_neighbors_without_jumps_and_settles_at_rest() {
+	let now = clock::now_ms();
+	let fixture = large_space_graph_fixture();
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph });
+	cx.update(|cx| {
+		let graph = frame.read(cx).graph().clone();
+		graph.update(cx, |g, cx| g.set_fixture(Some(SPACE_ID.into()), fixture, cx));
+	});
+	settle(&mut cx, window);
+
+	let (bounds, dragged_id, start_screen, target_screen, base_signs) = cx.update(|cx| {
+		let g = frame.read(cx).graph().read(cx);
+		let b = g.last_canvas_bounds.get();
+		let scene = g.last_scene.borrow().as_ref().unwrap().clone();
+		let cam = g.cam.unwrap_or_else(|| crate::derive::graph::home_cam(scene.frame));
+		let proj = crate::derive::graph::project(cam, scene.frame);
+		let dragged = &scene.sky.clusters[0];
+		let neighbor = &scene.sky.clusters[1];
+		let (sx0, sy0) = proj.screen(dragged.cx, dragged.cy);
+		let (sx1, sy1) = proj.screen(neighbor.cx + 24., neighbor.cy + 6.);
+		let signs: HashMap<(String, String), f32> = scene.rest_edges.iter().map(|e| ((e.from.clone(), e.to.clone()), e.bow_sign)).collect();
+		(b, dragged.topic_id.clone(), (sx0, sy0), (sx1, sy1), signs)
+	});
+
+	let to_win = |sx: f32, sy: f32| gpui_kit::point(bounds.origin.x + px(sx), bounds.origin.y + px(sy));
+	cx.update_window(window, |_, window, cx| {
+		window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: to_win(start_screen.0, start_screen.1), click_count: 1, ..Default::default() }), cx);
+	})
+	.unwrap();
+
+	let mut prev_pos: HashMap<String, (f32, f32)> = cx.update(|cx| {
+		frame.read(cx).graph().read(cx).last_scene.borrow().as_ref().unwrap().sky.clusters.iter().map(|k| (k.topic_id.clone(), (k.cx, k.cy))).collect()
+	});
+	let steps = 24;
+	let mut worst_neighbor_step = 0.0f32;
+
+	for step in 1..=steps {
+		let t = step as f32 / steps as f32;
+		let sx = start_screen.0 + (target_screen.0 - start_screen.0) * t;
+		let sy = start_screen.1 + (target_screen.1 - start_screen.1) * t;
+		cx.update_window(window, |_, window, cx| {
+			window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position: to_win(sx, sy), pressed_button: Some(MouseButton::Left), ..Default::default() }), cx);
+		})
+		.unwrap();
+		cx.background_executor().advance_clock(Duration::from_micros(8_333));
+		cx.update_window(window, |_, window, cx| {
+			window.simulate_next_frame(cx);
+			window.draw(cx).clear(cx);
+		})
+		.unwrap();
+
+		let (cur_pos, cur_signs, cursor_layout) = cx.update(|cx| {
+			let g = frame.read(cx).graph().read(cx);
+			let scene = g.last_scene.borrow().as_ref().unwrap().clone();
+			let cam = g.cam.unwrap_or_else(|| crate::derive::graph::home_cam(scene.frame));
+			let pos: HashMap<String, (f32, f32)> = scene.sky.clusters.iter().map(|k| (k.topic_id.clone(), (k.cx, k.cy))).collect();
+			let signs: HashMap<(String, String), f32> = scene.rest_edges.iter().map(|e| ((e.from.clone(), e.to.clone()), e.bow_sign)).collect();
+			(pos, signs, crate::derive::graph::project(cam, scene.frame).layout(sx, sy))
+		});
+		let &(dx, dy) = cur_pos.get(&dragged_id).unwrap();
+		if (sx - start_screen.0).hypot(sy - start_screen.1) >= 4. {
+			assert!((dx - cursor_layout.0).hypot(dy - cursor_layout.1) < 2.0, "step {step}: dragged cluster lagged cursor");
+		}
+		for (pair, &sign) in &cur_signs {
+			assert_eq!(base_signs.get(pair).copied(), Some(sign), "step {step}: rest edge {pair:?} changed bow_sign");
+		}
+		for (id, &(nx, ny)) in &cur_pos {
+			if id != &dragged_id {
+				let &(px_old, py_old) = prev_pos.get(id).unwrap();
+				worst_neighbor_step = worst_neighbor_step.max((nx - px_old).hypot(ny - py_old));
+			}
+		}
+		prev_pos = cur_pos;
+	}
+
+	cx.update_window(window, |_, window, cx| {
+		window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: to_win(target_screen.0, target_screen.1), click_count: 1, ..Default::default() }), cx);
+	})
+	.unwrap();
+	settle(&mut cx, window);
+	assert!(worst_neighbor_step > 0.5, "expected neighbors to glide aside, got {worst_neighbor_step:.2}");
+	assert!(worst_neighbor_step < 18., "neighbor jumped {worst_neighbor_step:.1} layout units in one 120 Hz drag frame");
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "graph still asked frames at rest after drag settled");
+}

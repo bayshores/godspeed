@@ -3,9 +3,84 @@
 
 use std::collections::HashMap;
 
-use super::graph_layout::{Cluster, NAME_GAP, NAME_LINE, PAD_BOTTOM, PAD_SIDE, PAD_TOP, Sky, separate_pair};
+use super::graph_layout::{CLEAR, Cluster, GOLD, NAME_GAP, NAME_LINE, PAD_BOTTOM, PAD_SIDE, PAD_TOP, Sky};
 
-const NUDGE_PASSES: usize = 14;
+const NUDGE_PASSES: usize = 12;
+const RESTORE_PULL: f32 = 0.20;
+const ELLIPSE_RELAX: f32 = 0.65;
+
+/// Visual clearance footprint of one cluster for smooth live nudging.
+#[derive(Clone, Copy)]
+struct Footprint {
+	r: f32,
+	rx: f32,
+	ry: f32,
+	y_off: f32,
+}
+
+impl Footprint {
+	fn of(k: &Cluster) -> Self {
+		let label_h = if k.muted { 0. } else { NAME_GAP + k.text.len() as f32 * NAME_LINE };
+		Self {
+			r: k.r,
+			rx: k.r.max(k.text_w * 0.50) + CLEAR * 0.5,
+			ry: k.r + label_h * 0.55 + CLEAR * 0.4,
+			y_off: label_h * 0.30,
+		}
+	}
+}
+
+/// Deterministic fallback unit vector when two cluster centers coincide.
+fn fallback_dir(orig_a: (f32, f32), orig_b: (f32, f32), seed: usize) -> (f32, f32) {
+	let dx = orig_b.0 - orig_a.0;
+	let dy = orig_b.1 - orig_a.1;
+	let dist = dx.hypot(dy);
+	if dist > 1e-3 {
+		(dx / dist, dy / dist)
+	} else {
+		let angle = (seed as f32) * GOLD;
+		(angle.cos(), angle.sin())
+	}
+}
+
+/// Continuously pushes two overlapping clusters apart along their radial/elliptical vector,
+/// avoiding the discontinuous horizontal/vertical axis flips of AABB separation.
+fn separate_smooth(a: &mut (f32, f32), b: &mut (f32, f32), fa: Footprint, fb: Footprint, weights: (f32, f32), fallback: (f32, f32)) {
+	let (wi, wj) = weights;
+
+	// 1. Smooth radial disc-vs-disc clearance.
+	let dx = b.0 - a.0;
+	let dy = b.1 - a.1;
+	let dist = dx.hypot(dy);
+	let min_disc = fa.r + fb.r + CLEAR;
+	if dist < min_disc {
+		let (ux, uy) = if dist > 1e-3 { (dx / dist, dy / dist) } else { fallback };
+		let push = min_disc - dist;
+		a.0 -= ux * push * wi;
+		a.1 -= uy * push * wi;
+		b.0 += ux * push * wj;
+		b.1 += uy * push * wj;
+	}
+
+	// 2. Smooth elliptical (disc + label) clearance.
+	let vx = b.0 - a.0;
+	let vy = (b.1 + fb.y_off) - (a.1 + fa.y_off);
+	let sum_rx = (fa.rx + fb.rx).max(1.);
+	let sum_ry = (fa.ry + fb.ry).max(1.);
+	let ed = (vx / sum_rx).hypot(vy / sum_ry);
+	if ed < 1.0 {
+		let (px, py) = if ed > 1e-3 {
+			let scale = (1.0 - ed) / ed;
+			(vx * scale, vy * scale)
+		} else {
+			(fallback.0 * sum_rx, fallback.1 * sum_ry)
+		};
+		a.0 -= px * ELLIPSE_RELAX * wi;
+		a.1 -= py * ELLIPSE_RELAX * wi;
+		b.0 += px * ELLIPSE_RELAX * wj;
+		b.1 += py * ELLIPSE_RELAX * wj;
+	}
+}
 
 /// Clamps a cluster center `(cx, cy)` inside `sky`'s bounds so its disc and label stay visible.
 fn clamp_cluster_center(k: &Cluster, cx: f32, cy: f32, sky_w: f32, sky_h: f32) -> (f32, f32) {
@@ -55,28 +130,60 @@ pub(crate) fn apply_cluster_positions(base: &Sky, overrides: &HashMap<String, (f
 	next
 }
 
-/// Computes live cluster positions while `dragged_id` is pinned at `(target_cx, target_cy)`,
-/// softly sliding neighboring clusters aside so discs and labels never collide.
-pub(crate) fn nudge_around_drag(base: &Sky, dragged_id: &str, target_cx: f32, target_cy: f32) -> HashMap<String, (f32, f32)> {
+/// If the dragged cluster sits directly between a displaced neighbor and its resting home,
+/// nudges the neighbor gently sideways so it rolls around instead of snowplowing forever.
+fn roll_around_dragged(pos: &mut (f32, f32), orig: (f32, f32), dragged: (f32, f32), reach: f32) {
+	let to_orig_x = orig.0 - pos.0;
+	let to_orig_y = orig.1 - pos.1;
+	let away = to_orig_x.hypot(to_orig_y);
+	if away <= reach * 0.8 {
+		return;
+	}
+	let to_drag_x = dragged.0 - pos.0;
+	let to_drag_y = dragged.1 - pos.1;
+	let drag_dist = to_drag_x.hypot(to_drag_y);
+	if drag_dist <= 1e-3 || drag_dist >= reach * 1.4 {
+		return;
+	}
+	let (ox, oy) = (to_orig_x / away, to_orig_y / away);
+	let (dx, dy) = (to_drag_x / drag_dist, to_drag_y / drag_dist);
+	let align = ox * dx + oy * dy;
+	let cross = ox * dy - oy * dx;
+	if align > 0.85 && cross.abs() < 0.35 {
+		let side = if cross >= 0. { -1. } else { 1. };
+		pos.0 += -oy * side * 3.0;
+		pos.1 += ox * side * 3.0;
+	}
+}
+
+/// Computes live cluster targets while `dragged_id` is pinned at `(target_cx, target_cy)`,
+/// starting from `current` positions so neighboring clusters glide smoothly around the dragged
+/// cluster instead of snapping across axes from frame to frame.
+pub(crate) fn nudge_around_drag(
+	base: &Sky,
+	current: &HashMap<String, (f32, f32)>,
+	dragged_id: &str,
+	target_cx: f32,
+	target_cy: f32,
+) -> HashMap<String, (f32, f32)> {
 	let Some(&drag_idx) = base.by_topic.get(dragged_id) else {
 		return HashMap::new();
 	};
 	let n = base.clusters.len();
 	let orig: Vec<(f32, f32)> = base.clusters.iter().map(|k| (k.cx, k.cy)).collect();
-	let mut pos = orig.clone();
+	let mut pos: Vec<(f32, f32)> = base.clusters.iter().enumerate().map(|(i, k)| current.get(&k.topic_id).copied().unwrap_or(orig[i])).collect();
 	pos[drag_idx] = clamp_cluster_center(&base.clusters[drag_idx], target_cx, target_cy, base.width, base.height);
-
-	let half_w: Vec<f32> = base.clusters.iter().map(|k| k.r.max(k.text_w / 2.)).collect();
-	let bot_ext: Vec<f32> = base.clusters.iter().map(|k| k.r + if k.muted { 0. } else { NAME_GAP + k.text.len() as f32 * NAME_LINE }).collect();
-	let aspect = (base.width / base.height.max(1.)).clamp(0.55, 2.8);
+	let feet: Vec<Footprint> = base.clusters.iter().map(Footprint::of).collect();
 
 	for _ in 0..NUDGE_PASSES {
+		let dragged_pos = pos[drag_idx];
 		for i in 0..n {
 			if i == drag_idx {
 				continue;
 			}
-			pos[i].0 += (orig[i].0 - pos[i].0) * 0.22;
-			pos[i].1 += (orig[i].1 - pos[i].1) * 0.22;
+			pos[i].0 += (orig[i].0 - pos[i].0) * RESTORE_PULL;
+			pos[i].1 += (orig[i].1 - pos[i].1) * RESTORE_PULL;
+			roll_around_dragged(&mut pos[i], orig[i], dragged_pos, feet[i].rx + feet[drag_idx].rx);
 		}
 		for i in 0..n {
 			for j in (i + 1)..n {
@@ -89,9 +196,8 @@ pub(crate) fn nudge_around_drag(base: &Sky, dragged_id: &str, target_cx: f32, ta
 				};
 				let mut pa = pos[i];
 				let mut pb = pos[j];
-				let ea = (base.clusters[i].r, half_w[i], bot_ext[i]);
-				let eb = (base.clusters[j].r, half_w[j], bot_ext[j]);
-				separate_pair(&mut pa, &mut pb, (ea, eb), weights, aspect, i * 29 + j * 13);
+				let fb = fallback_dir(orig[i], orig[j], i * 29 + j * 13);
+				separate_smooth(&mut pa, &mut pb, feet[i], feet[j], weights, fb);
 				pos[i] = pa;
 				pos[j] = pb;
 			}
@@ -115,12 +221,11 @@ mod tests {
 	use crate::records::graph::{GraphAnswer, GraphFactRecord, GraphTopicLink, GraphTopicRecord};
 	use crate::records::space_study::Outcome;
 
-	#[test]
-	fn nudge_around_drag_pins_dragged_cluster_and_clears_neighbors() {
+	fn sample_sky(count: usize) -> Sky {
 		let mut topics = Vec::new();
 		let mut links = Vec::new();
 		let mut facts = Vec::new();
-		for i in 0..12 {
+		for i in 0..count {
 			let tid = format!("t_{i:02}");
 			let fid = format!("f_{i:02}");
 			facts.push(GraphFactRecord {
@@ -140,10 +245,10 @@ mod tests {
 			});
 			topics.push(GraphTopicRecord {
 				id: tid.into(),
-				name: format!("Topic {i}").into(),
+				name: format!("Topic {i} with a realistic name").into(),
 				members: vec![fid.into()],
 				ungrouped: false,
-				column: i % 3,
+				column: (i % 3) as i32,
 				status: TopicStatus::Shaky,
 				rate: Some(0.7),
 				right: 2,
@@ -155,10 +260,15 @@ mod tests {
 				links.push(GraphTopicLink { from: format!("t_{:02}", i - 1).into(), to: format!("t_{i:02}").into(), weight: 2 });
 			}
 		}
-		let (sky, _) = fit_picture(&topics, &links, &facts, 1200., 700.);
+		fit_picture(&topics, &links, &facts, 1200., 700.).0
+	}
+
+	#[test]
+	fn nudge_around_drag_pins_dragged_cluster_and_clears_neighbors() {
+		let sky = sample_sky(12);
 		let target = &sky.clusters[1];
 		let dragged = &sky.clusters[0];
-		let overrides = nudge_around_drag(&sky, &dragged.topic_id, target.cx, target.cy);
+		let overrides = nudge_around_drag(&sky, &HashMap::new(), &dragged.topic_id, target.cx, target.cy);
 		let moved = apply_cluster_positions(&sky, &overrides);
 		let after_drag = moved.cluster(&dragged.topic_id).unwrap();
 		let after_neighbor = moved.cluster(&target.topic_id).unwrap();
@@ -166,5 +276,56 @@ mod tests {
 		assert!((after_drag.cy - target.cy).abs() < 1.0);
 		let dist = (after_drag.cx - after_neighbor.cx).hypot(after_drag.cy - after_neighbor.cy);
 		assert!(dist >= after_drag.r + after_neighbor.r, "neighbor should slide aside: dist={dist}");
+	}
+
+	#[test]
+	fn dragging_across_neighbor_center_never_teleports_neighbors() {
+		let sky = sample_sky(16);
+		let dragged = &sky.clusters[0];
+		let neighbor = &sky.clusters[1];
+		let start_x = neighbor.cx - 120.;
+		let end_x = neighbor.cx + 120.;
+		let drag_y = neighbor.cy + 6.;
+		let mut prev = nudge_around_drag(&sky, &HashMap::new(), &dragged.topic_id, start_x, drag_y);
+		let mut worst_jump = 0.0f32;
+		let steps = 120;
+		for step in 1..=steps {
+			let x = start_x + (end_x - start_x) * (step as f32 / steps as f32);
+			let next = nudge_around_drag(&sky, &prev, &dragged.topic_id, x, drag_y);
+			for (id, &(nx, ny)) in &next {
+				if id == &dragged.topic_id {
+					continue;
+				}
+				let &(px, py) = prev.get(id).unwrap();
+				let jump = (nx - px).hypot(ny - py);
+				worst_jump = worst_jump.max(jump);
+			}
+			prev = next;
+		}
+		assert!(worst_jump < 28., "neighbor jumped {worst_jump:.1}px on a 2px drag step");
+	}
+
+	#[test]
+	fn saved_edge_positions_round_trip_without_post_drop_snap() {
+		let sky = sample_sky(12);
+		let dragged = &sky.clusters[0];
+		let overrides = nudge_around_drag(&sky, &HashMap::new(), &dragged.topic_id, 0.0, 0.0);
+		let &(cx, cy) = overrides.get(&dragged.topic_id).unwrap();
+		let saved = HashMap::from([(dragged.topic_id.clone(), [(cx / sky.width).clamp(0., 1.), (cy / sky.height).clamp(0., 1.)])]);
+		let resolved = resolve_custom_positions(&sky, &saved);
+		let &(rx, ry) = resolved.get(&dragged.topic_id).unwrap();
+		assert!((rx - cx).abs() < 0.01 && (ry - cy).abs() < 0.01, "edge position drifted: ({cx}, {cy}) -> ({rx}, {ry})");
+	}
+
+	#[test]
+	fn cleared_neighbor_returns_near_resting_home() {
+		let sky = sample_sky(12);
+		let dragged = &sky.clusters[0];
+		let neighbor = &sky.clusters[1];
+		let pushed = nudge_around_drag(&sky, &HashMap::new(), &dragged.topic_id, neighbor.cx, neighbor.cy);
+		let moved_away = nudge_around_drag(&sky, &pushed, &dragged.topic_id, dragged.cx, dragged.cy);
+		let &(nx, ny) = moved_away.get(&neighbor.topic_id).unwrap();
+		let home_err = (nx - neighbor.cx).hypot(ny - neighbor.cy);
+		assert!(home_err < 12., "neighbor failed to return near home once cleared: err={home_err:.1}");
 	}
 }

@@ -7,12 +7,10 @@ use std::time::Instant;
 use gpui_kit::{Context, SharedString, Window};
 
 use super::graph::{CachedScene, GraphPage};
-use super::graph_drag::apply_scene_overrides;
 use super::graph_spaces::anchor_origin;
 use crate::derive::graph::{Cam, CamFrame, InView, ZOOM_STEP, between_cam, cam_on_topic, clamp_cam, ease_out_cubic, home_cam, is_near, kept_view, pitch_of, view_rect, zoom_centered, zoomed};
 use crate::derive::graph_figures::{Figures, count_in_view};
 use crate::derive::graph_layout::{Cluster, Sky};
-use crate::records::graph::GraphTopicLink;
 
 /// Duration of an automatic camera flight between views.
 pub(crate) const FLIGHT_MS: u64 = 300;
@@ -36,10 +34,9 @@ pub(crate) enum PendingFlight {
 impl GraphPage {
 	/// Evaluates the effective scene (applying any custom/dragged/gliding cluster positions) and
 	/// current camera for `frame`, storing the effective scene in `last_scene` and requesting
-	/// another animation frame while a flight or cluster glide is in progress.
-	pub(crate) fn current_cam(&mut self, scene: &Rc<CachedScene>, topic_links: &[GraphTopicLink], now: Instant, window: &mut Window, cx: &mut Context<Self>) -> (Cam, Rc<CachedScene>) {
-		let overrides = self.active_cluster_overrides(&scene.sky, now, window, cx);
-		let effective = apply_scene_overrides(scene, topic_links, &overrides);
+	/// another animation frame while a flight or cluster spring is in progress.
+	pub(crate) fn current_cam(&mut self, scene: &Rc<CachedScene>, now: Instant, window: &mut Window, cx: &mut Context<Self>) -> (Cam, Rc<CachedScene>) {
+		let effective = self.effective_scene(scene, now, window, cx);
 		let before = self.last_scene.borrow_mut().replace(Rc::clone(&effective));
 
 		let frame = effective.frame;

@@ -16,7 +16,7 @@ use pack::{arrange_components, split_components};
 pub(crate) use spaces::{fit_spaces, open_space_fit, open_space_top};
 
 /// Golden angle for sunflower star spirals.
-const GOLD: f32 = std::f32::consts::PI * 0.763_932;
+pub(super) const GOLD: f32 = std::f32::consts::PI * 0.763_932;
 pub(crate) const NAME_LINE: f32 = 17.;
 pub(crate) const NAME_GAP: f32 = 7.;
 pub(crate) const NAME_PX: f32 = 13.;
@@ -267,7 +267,7 @@ fn make_node<'a>(t: &'a GraphTopicRecord, radius: f32, name_max: f32, col_u: f32
 
 /// Pushes two cluster centers apart if their discs or full `(disc + label)` boxes overlap.
 /// `weights = (wi, wj)` controls each side's share of the separation (e.g. `(0.52, 0.52)` or `(0.0, 1.0)`).
-pub(super) fn separate_pair(
+fn separate_pair(
 	a: &mut (f32, f32),
 	b: &mut (f32, f32),
 	exts: ((f32, f32, f32), (f32, f32, f32)),

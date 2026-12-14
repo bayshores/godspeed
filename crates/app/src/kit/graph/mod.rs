@@ -7,6 +7,8 @@ pub(crate) mod canvas;
 mod canvas_paint;
 mod delete_ask;
 mod foot_slots;
+mod labels;
+pub(crate) use labels::LabelCache;
 mod panel_cache;
 mod panel_links;
 pub(crate) mod panels;

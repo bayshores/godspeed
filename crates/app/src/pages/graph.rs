@@ -15,7 +15,7 @@ use gpui_kit::{App, Bounds, Context, Entity, FocusHandle, Pixels, SharedString, 
 use gs_base::events::EventKind;
 
 use super::graph_camera::{CameraFlight, PendingFlight};
-use super::graph_drag::{ClusterGlide, DragState};
+use super::graph_drag::{ClusterSprings, DragState};
 use crate::bridge;
 use crate::derive::graph::{Cam, CamFrame, FindMatches, find_matches, top_zoom};
 use crate::derive::all_facts::{AskedFact, FactSort};
@@ -23,6 +23,7 @@ use crate::derive::graph_figures::{EdgeSeg, Figures};
 use crate::derive::graph_layout::Sky;
 use crate::frame::Frame;
 use crate::kit::dialog;
+use crate::kit::graph::LabelCache;
 use crate::kit::graph::reveal::RevealClock;
 use crate::kit::graph::space_names::{SpaceName, space_names};
 use crate::reading::TeacherText;
@@ -56,6 +57,9 @@ impl CachedScene {
 
 /// Cached constellation scene keyed by `(data_version, canvas_width_px, canvas_height_px)`.
 pub(crate) type SceneCache = Rc<RefCell<Option<((u64, u32, u32), Rc<CachedScene>)>>>;
+
+/// Preserved curve directions per `(from, to)` lit topic link, tied to the sky size they came from.
+pub(crate) type BowSignCache = ((u32, u32), HashMap<(String, String), f32>);
 
 /// The question asked before facts are deleted, in the foot of All facts or of the fact's panel.
 #[derive(Clone)]
@@ -107,8 +111,13 @@ pub(crate) struct GraphPage {
 	pub(crate) scene_cache: SceneCache,
 	pub(crate) drag: Option<DragState>,
 	pub(crate) custom_positions: HashMap<String, [f32; 2]>,
-	pub(crate) drag_overrides: Option<HashMap<String, (f32, f32)>>,
-	pub(crate) cluster_glide: Option<ClusterGlide>,
+	pub(crate) cluster_springs: Option<ClusterSprings>,
+	/// Cached `(base_scene, effective_scene)` at rest so hovering skips re-cloning and re-routing.
+	pub(crate) settled_scene: Option<(Rc<CachedScene>, Rc<CachedScene>)>,
+	/// Preserved curve direction per `(from, to)` lit topic link, tied to the sky size it came from.
+	pub(crate) lit_bow_signs: RefCell<BowSignCache>,
+	/// Per-topic label visibility fades and cached line widths for blink-free dragging.
+	pub(crate) labels: Rc<RefCell<LabelCache>>,
 	/// The All facts sheet, from its opening to the end of its leave.
 	pub(crate) all_facts: Option<dialog::Open>,
 	pub(crate) facts_search: Entity<InputState>,
@@ -279,8 +288,10 @@ impl GraphPage {
 			scene_cache: Rc::new(RefCell::new(None)),
 			drag: None,
 			custom_positions: HashMap::new(),
-			drag_overrides: None,
-			cluster_glide: None,
+			cluster_springs: None,
+			settled_scene: None,
+			lit_bow_signs: RefCell::new(((0, 0), HashMap::new())),
+			labels: Rc::new(RefCell::new(LabelCache::default())),
 			all_facts: None,
 			facts_search,
 			facts_query: String::new(),
@@ -332,7 +343,7 @@ impl GraphPage {
 		self.hovered_topic = None;
 		self.hovered_fact = None;
 		self.drag = None;
-		self.drag_overrides = None;
+		self.cluster_springs = None;
 	}
 
 	pub(super) fn reset_view_state(&mut self) {
@@ -351,8 +362,10 @@ impl GraphPage {
 		self.pending_flight = None;
 		self.drag = None;
 		self.custom_positions.clear();
-		self.drag_overrides = None;
-		self.cluster_glide = None;
+		self.cluster_springs = None;
+		self.settled_scene = None;
+		self.lit_bow_signs.borrow_mut().1.clear();
+		self.labels.borrow_mut().clear();
 		self.all_facts = None;
 		self.facts_query.clear();
 		self.picked_facts = Rc::default();
@@ -403,6 +416,7 @@ impl GraphPage {
 								.into_iter()
 								.filter(|(id, _)| topic_ids.contains(id.as_str()))
 								.collect();
+							page.settled_scene = None;
 						}
 						page.landed(data, unread, cx);
 					}
@@ -463,6 +477,12 @@ impl GraphPage {
 		self.data = Read::Ready(Rc::new(data));
 		self.data_version = self.data_version.wrapping_add(1);
 		*self.scene_cache.borrow_mut() = None;
+		self.settled_scene = None;
+		if self.drag.is_none() {
+			self.cluster_springs = None;
+		}
+		self.lit_bow_signs.borrow_mut().1.clear();
+		self.labels.borrow_mut().clear();
 		cx.notify();
 	}
 }

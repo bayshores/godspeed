@@ -7,7 +7,7 @@ use super::graph::{InView, Proj, Rect, fact_is_lit};
 use super::graph_layout::{Cluster, Sky, Star, name_box, stable_hash};
 use crate::records::graph::{GraphChainRecord, GraphFactRecord, GraphTopicLink};
 
-/// A routed edge as sampled `(x, y)` points plus arrival unit direction `(ux, uy)`.
+/// A routed edge as sampled `(x, y)` points, arrival unit direction `(ux, uy)`, and curve sign.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct EdgeSeg {
 	pub(crate) from: String,
@@ -15,58 +15,114 @@ pub(crate) struct EdgeSeg {
 	pub(crate) pts: Vec<(f32, f32)>,
 	pub(crate) ux: f32,
 	pub(crate) uy: f32,
+	pub(crate) bow_sign: f32,
+}
+
+/// Shared geometry for a quadratic arc trimmed to two clusters' disc boundaries.
+#[derive(Clone, Copy)]
+struct ArcGeom {
+	a: (f32, f32),
+	z: (f32, f32),
+	trim: (f32, f32),
+	nx: f32,
+	ny: f32,
+	bow: f32,
+	dist: f32,
+}
+
+impl ArcGeom {
+	fn between(a: &Cluster, z: &Cluster) -> Option<Self> {
+		let dx = z.cx - a.cx;
+		let dy = z.cy - a.cy;
+		let dist = dx.hypot(dy);
+		let ga = a.r + 5.;
+		let gz = z.r + 7.;
+		if dist <= ga + gz + 2. {
+			return None;
+		}
+		Some(Self { a: (a.cx, a.cy), z: (z.cx, z.cy), trim: (ga, gz), nx: -dy / dist, ny: dx / dist, bow: (dist * 0.12).min(36.), dist })
+	}
+
+	fn sample(self, bow_sign: f32) -> Vec<(f32, f32)> {
+		let mx = (self.a.0 + self.z.0) / 2. + self.nx * self.bow * bow_sign;
+		let my = (self.a.1 + self.z.1) / 2. + self.ny * self.bow * bow_sign;
+		let steps = ((self.dist / 8.).ceil() as usize).clamp(8, 32);
+		let mut pts = Vec::with_capacity(steps + 1);
+		for i in 0..=steps {
+			let t = i as f32 / steps as f32;
+			let u = 1. - t;
+			let x = u * u * self.a.0 + 2. * u * t * mx + t * t * self.z.0;
+			let y = u * u * self.a.1 + 2. * u * t * my + t * t * self.z.1;
+			if (x - self.a.0).hypot(y - self.a.1) < self.trim.0 || (x - self.z.0).hypot(y - self.z.1) < self.trim.1 {
+				continue;
+			}
+			pts.push((x, y));
+		}
+		pts
+	}
+}
+
+/// Samples a single smooth quadratic arc between `from` and `to` using a fixed `bow_sign`,
+/// avoiding obstacle-scanning and discrete curve-direction flips during live dragging.
+pub(crate) fn route_topic_link_with_bow(sky: &Sky, from: &str, to: &str, bow_sign: f32) -> Option<EdgeSeg> {
+	let geom = ArcGeom::between(sky.cluster(from)?, sky.cluster(to)?)?;
+	build_edge_seg(from, to, geom.sample(bow_sign), bow_sign)
+}
+
+/// Updates resting edges after clusters move, keeping the same link set and curve signs while
+/// resampling only edges whose endpoints actually shifted.
+pub(crate) fn update_rest_edges(base: &Sky, moved: &Sky, base_edges: &[EdgeSeg]) -> Vec<EdgeSeg> {
+	let mut out = Vec::with_capacity(base_edges.len());
+	for seg in base_edges {
+		let moved_end = |id: &str| match (base.cluster(id), moved.cluster(id)) {
+			(Some(a), Some(b)) => (a.cx - b.cx).abs() > 0.05 || (a.cy - b.cy).abs() > 0.05,
+			_ => true,
+		};
+		if !moved_end(&seg.from) && !moved_end(&seg.to) {
+			out.push(seg.clone());
+		} else if let Some(next) = route_topic_link_with_bow(moved, &seg.from, &seg.to, seg.bow_sign) {
+			out.push(next);
+		}
+	}
+	out
 }
 
 /// Routes a smooth curved edge between two clusters, trimmed to their disc boundaries.
 pub(crate) fn route_topic_link(sky: &Sky, from: &str, to: &str) -> Option<EdgeSeg> {
 	let a = sky.cluster(from)?;
 	let z = sky.cluster(to)?;
-	let dx = z.cx - a.cx;
-	let dy = z.cy - a.cy;
-	let dist = dx.hypot(dy);
-	let ga = a.r + 5.;
-	let gz = z.r + 7.;
-	if dist <= ga + gz + 2. {
-		return None;
-	}
-	let nx = -dy / dist;
-	let ny = dx / dist;
-	let bow = (dist * 0.12).min(36.);
+	let geom = ArcGeom::between(a, z)?;
 	let mut best_pts = Vec::new();
 	let mut best_cost = f32::INFINITY;
+	let mut best_sign = 0.0f32;
 	for sign in [0.0f32, 1., -1., 1.8, -1.8] {
-		let mx = (a.cx + z.cx) / 2. + nx * bow * sign;
-		let my = (a.cy + z.cy) / 2. + ny * bow * sign;
-		let (pts, cost) = sample_arc(sky, (a, z), (mx, my), (ga, gz), dist, sign.abs() * 2.);
+		let pts = geom.sample(sign);
+		let cost = score_arc(sky, (a, z), &pts, sign.abs() * 2.);
 		if pts.len() >= 2 && cost < best_cost {
 			best_cost = cost;
 			best_pts = pts;
+			best_sign = sign;
 		}
 	}
-	if best_pts.len() < 2 {
+	build_edge_seg(from, to, best_pts, best_sign)
+}
+
+fn build_edge_seg(from: &str, to: &str, pts: Vec<(f32, f32)>, bow_sign: f32) -> Option<EdgeSeg> {
+	if pts.len() < 2 {
 		return None;
 	}
-	let last = best_pts[best_pts.len() - 1];
-	let prev = best_pts[best_pts.len().saturating_sub(2)];
+	let last = pts[pts.len() - 1];
+	let prev = pts[pts.len().saturating_sub(2)];
 	let ex = last.0 - prev.0;
 	let ey = last.1 - prev.1;
 	let len = ex.hypot(ey).max(1e-4);
-	Some(EdgeSeg { from: from.to_owned(), to: to.to_owned(), pts: best_pts, ux: ex / len, uy: ey / len })
+	Some(EdgeSeg { from: from.to_owned(), to: to.to_owned(), pts, ux: ex / len, uy: ey / len, bow_sign })
 }
 
-fn sample_arc(sky: &Sky, ends: (&Cluster, &Cluster), mid: (f32, f32), trim: (f32, f32), dist: f32, base_cost: f32) -> (Vec<(f32, f32)>, f32) {
+fn score_arc(sky: &Sky, ends: (&Cluster, &Cluster), pts: &[(f32, f32)], base_cost: f32) -> f32 {
 	let (a, z) = ends;
-	let steps = ((dist / 8.).ceil() as usize).clamp(8, 32);
-	let mut pts = Vec::with_capacity(steps + 1);
 	let mut cost = base_cost;
-	for i in 0..=steps {
-		let t = i as f32 / steps as f32;
-		let u = 1. - t;
-		let x = u * u * a.cx + 2. * u * t * mid.0 + t * t * z.cx;
-		let y = u * u * a.cy + 2. * u * t * mid.1 + t * t * z.cy;
-		if (x - a.cx).hypot(y - a.cy) < trim.0 || (x - z.cx).hypot(y - z.cy) < trim.1 {
-			continue;
-		}
+	for &(x, y) in pts {
 		for other in &sky.clusters {
 			if other.topic_id == a.topic_id || other.topic_id == z.topic_id {
 				continue;
@@ -79,9 +135,8 @@ fn sample_arc(sky: &Sky, ends: (&Cluster, &Cluster), mid: (f32, f32), trim: (f32
 				cost += 60.;
 			}
 		}
-		pts.push((x, y));
 	}
-	(pts, cost)
+	cost
 }
 
 fn gap_len(sky: &Sky, l: &GraphTopicLink) -> f32 {
@@ -417,5 +472,25 @@ mod tests {
 		let k = sky1.cluster("t_prob").unwrap();
 		let (sx, sy) = proj.screen(k.cx, k.cy);
 		assert_eq!(hit_test(&sky1, proj, false, &figs.places, sx, sy), Some(CanvasHit::Topic("t_prob".to_owned())));
+	}
+
+	#[test]
+	fn update_rest_edges_keeps_bow_signs_and_skips_unmoved_links() {
+		let (topics, links, facts, _) = mk_fixture();
+		let (sky, _) = fit_picture(&topics, &links, &facts, 1000., 600.);
+		let mut base_edges = rest_lines(&sky, &links);
+		base_edges[0].bow_sign = 1.0;
+
+		let unmoved = update_rest_edges(&sky, &sky, &base_edges);
+		assert_eq!(unmoved, base_edges);
+
+		let moved = crate::derive::graph_drag::apply_cluster_positions(
+			&sky,
+			&HashMap::from([("t_bayes".to_owned(), (sky.cluster("t_bayes").unwrap().cx + 90., sky.cluster("t_bayes").unwrap().cy - 40.))]),
+		);
+		let updated = update_rest_edges(&sky, &moved, &base_edges);
+		assert_eq!(updated.len(), 1);
+		assert_eq!(updated[0].bow_sign, 1.0, "bow_sign should stay fixed while dragging");
+		assert_ne!(updated[0].pts, base_edges[0].pts, "moved endpoint must resample the curve");
 	}
 }
