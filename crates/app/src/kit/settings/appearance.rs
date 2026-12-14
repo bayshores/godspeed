@@ -88,10 +88,7 @@ fn reading_font_block(page: &Entity<SettingsPage>, appearance: &AppearanceSettin
 			anchor: Anchor::TopLeft,
 			hang: false,
 			on_open: Some(Rc::new(move |window, cx| {
-				p_open.update(cx, |p, cx| {
-					p.font_menu_open = false;
-					p.toggle_font_menu(window, cx);
-				});
+				p_open.update(cx, |p, cx| p.open_font_menu(window, cx));
 			})),
 			on_key: None,
 			tallest: None,

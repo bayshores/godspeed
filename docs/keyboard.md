@@ -32,6 +32,7 @@ An entry with no action (`listed` in the registry) is a key one surface owns, li
 - Tab moves focus as usual, through buttons and links too. An open question claims Tab from its rows (see below).
 - In a text field only shortcuts with a modifier fire, like ⌘B. Bare keys, `?` included, type normally.
 - One Esc does one thing. The top open layer handles it first: a dialog, a menu or pop-up, the focused field's own action, then the page's own.
+- In Settings, Esc closes any open inline editor, confirmation, or full-page instructions view in the active tab first; with nothing open inside Settings, Esc leaves Settings for the previous page (or the start space when there is no earlier page).
 - With nothing open, Esc stops the running reply at once (`esc_target`, `crates/app/src/derive/lesson.rs`), like the Stop button, and what it wrote stays. On a waiting question or an open problem, Esc asks first (Skip question or Discard problem); an active in-stream check card also has its own Skip key directly on the card.
 - The focus ring shows after Tab and never after a click (`crates/app/src/kit/focus.rs`).
 

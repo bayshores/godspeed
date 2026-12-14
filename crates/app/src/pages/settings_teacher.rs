@@ -231,6 +231,15 @@ impl SettingsTeacherPage {
 		cx.notify();
 	}
 
+	/// Closes the inline custom start command editor if it is open.
+	pub(crate) fn escape(&mut self, cx: &mut Context<Self>) -> bool {
+		if !self.changing_command {
+			return false;
+		}
+		self.close_command_editor(cx);
+		true
+	}
+
 	/// Saves the typed custom start command for the active agent (or clears it when blank).
 	pub(crate) fn save_command(&mut self, command_override: Option<String>, cx: &mut Context<Self>) {
 		if self.busy {

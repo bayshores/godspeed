@@ -85,7 +85,6 @@ pub(crate) struct SettingsPage {
 	pub(crate) vault_path_input: Entity<InputState>,
 	pub(crate) font_search_input: Entity<InputState>,
 	pub(crate) font_query: String,
-	pub(crate) font_menu_open: bool,
 	/// The Text size slider's stop while its knob is dragged; the app keeps its size until it is let go.
 	pub(crate) size_draft: Option<usize>,
 	pub(crate) teacher: Entity<SettingsTeacherPage>,
@@ -151,7 +150,6 @@ impl SettingsPage {
 			vault_path_input,
 			font_search_input,
 			font_query: String::new(),
-			font_menu_open: false,
 			size_draft: None,
 			teacher,
 			teaching,
@@ -171,7 +169,6 @@ impl SettingsPage {
 		self.active = true;
 		self.error = None;
 		self.vault_error = None;
-		self.font_menu_open = false;
 		let teacher_active = self.section == SettingsSection::Teacher;
 		self.teacher.update(cx, |t, cx| t.set_active(teacher_active, cx));
 		if self.app.is_some() {
@@ -234,7 +231,6 @@ impl SettingsPage {
 			return;
 		}
 		self.section = section;
-		self.font_menu_open = false;
 		self.error = None;
 		let teacher_active = self.active && section == SettingsSection::Teacher;
 		self.teacher.update(cx, |t, cx| t.set_active(teacher_active, cx));
@@ -328,20 +324,16 @@ impl SettingsPage {
 		});
 	}
 
-	pub(crate) fn toggle_font_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		self.font_menu_open = !self.font_menu_open;
-		if self.font_menu_open {
-			self.font_query.clear();
-			self.font_search_input.update(cx, |input, cx| {
-				input.set_value(String::new(), window, cx);
-				input.focus(window, cx);
-			});
-		}
+	pub(crate) fn open_font_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		self.font_query.clear();
+		self.font_search_input.update(cx, |input, cx| {
+			input.set_value(String::new(), window, cx);
+			input.focus(window, cx);
+		});
 		cx.notify();
 	}
 
 	pub(crate) fn pick_font(&mut self, family: Option<String>, cx: &mut Context<Self>) {
-		self.font_menu_open = false;
 		let mut next = self.record.ready().map(|s| s.appearance.clone()).unwrap_or_default();
 		next.font_family = family.map(|f| f.trim().to_owned()).filter(|f| !f.is_empty());
 		self.save_appearance(next, cx);
@@ -513,19 +505,19 @@ impl SettingsPage {
 		crate::os::bug_report::open();
 	}
 
-	pub(crate) fn close_popovers(&mut self, cx: &mut Context<Self>) -> bool {
-		if self.font_menu_open {
-			self.font_menu_open = false;
-			cx.notify();
-			return true;
+	/// Closes the top open inline editor, confirmation, or sub-view inside the active Settings tab.
+	/// Returns `false` when nothing inside Settings is open so Esc leaves Settings.
+	pub(crate) fn escape(&mut self, cx: &mut Context<Self>) -> bool {
+		match self.section {
+			SettingsSection::General if self.vault_typing => {
+				self.cancel_vault_field(cx);
+				true
+			}
+			SettingsSection::General | SettingsSection::Appearance => false,
+			SettingsSection::Teaching => self.teaching.update(cx, SettingsTeachingPage::escape),
+			SettingsSection::Teacher => self.teacher.update(cx, SettingsTeacherPage::escape),
+			SettingsSection::Plugins => self.plugins.update(cx, SettingsPluginsPage::escape),
 		}
-		if self.vault_typing {
-			self.vault_typing = false;
-			self.vault_error = None;
-			cx.notify();
-			return true;
-		}
-		false
 	}
 
 	/// Seeds deterministic Settings state for Mac headless layout checks and screenshots.
@@ -538,7 +530,6 @@ impl SettingsPage {
 		self.vault_busy = false;
 		self.vault_error = None;
 		self.vault_typing = false;
-		self.font_menu_open = false;
 		cx.notify();
 	}
 }

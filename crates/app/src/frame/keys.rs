@@ -271,8 +271,8 @@ impl Frame {
 		Some(dialog::draw(open, card, close, window, cx))
 	}
 	/// Esc that no dialog, menu or pop-up took: it hides the menu row, leaves a field, or else
-	/// closes the page's own thing, Progress's picked lesson, or in a lesson stops the reply or
-	/// asks to skip or discard.
+	/// closes the page's own thing, leaves Settings, or in a lesson stops the reply or asks to
+	/// skip or discard.
 	fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		if let Some(dialog) = self.space_dialog.clone()
 			&& !dialog.read(cx).open.closing()
@@ -355,14 +355,22 @@ impl Frame {
 				}
 			}),
 			Place::Settings => {
-				self.settings.update(cx, |page, cx| {
-					let _ = page.close_popovers(cx);
-				});
+				if !self.settings.update(cx, crate::pages::settings::SettingsPage::escape) {
+					self.leave_settings(cx);
+				}
 			}
 			Place::SavedLesson(_) if !self.lesson.read(cx).has_open_modal() => {
 				self.lesson.update(cx, |lesson, cx| lesson.escape(window, cx));
 			}
 			_ => {}
+		}
+	}
+
+	/// Leaves Settings for the place visited before it, or the start place when there is none.
+	fn leave_settings(&mut self, cx: &mut Context<Self>) {
+		self.back(cx);
+		if matches!(self.place.shown(), Place::Settings) {
+			self.go_start(cx);
 		}
 	}
 }

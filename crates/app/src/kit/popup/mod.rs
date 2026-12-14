@@ -104,15 +104,15 @@ impl PopupState {
 		if self.open {
 			return;
 		}
-		if let Some(hook) = self.on_open.clone() {
-			hook(window, cx);
-		}
 		self.back_to = window.focused(cx);
 		self.open = true;
 		self.open_gen = self.open_gen.wrapping_add(1);
 		self.opened = Some(Moment::now(cx));
 		self.closing = None;
 		window.focus(&self.focus, cx);
+		if let Some(hook) = self.on_open.clone() {
+			hook(window, cx);
+		}
 		cx.notify();
 	}
 

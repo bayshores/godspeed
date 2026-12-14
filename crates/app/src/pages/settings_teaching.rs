@@ -199,6 +199,8 @@ impl SettingsTeachingPage {
 	pub(crate) fn select_item(&mut self, id: &str, cx: &mut Context<Self>) {
 		self.pick = id.to_owned();
 		self.editing_rule = None;
+		self.changing_tavily = false;
+		self.tavily_error = None;
 		self.asking_note_delete = None;
 		self.error = None;
 		cx.notify();
@@ -363,6 +365,10 @@ impl SettingsTeachingPage {
 	}
 
 	pub(crate) fn toggle_tool(&mut self, id: &str, on: bool, cx: &mut Context<Self>) {
+		if id == "research" && !on && !self.busy {
+			self.changing_tavily = false;
+			self.tavily_error = None;
+		}
 		self.commit_agent(tool_patch(id, on), CommitAfter::None, cx);
 	}
 
@@ -566,6 +572,35 @@ impl SettingsTeachingPage {
 				cx.notify();
 			},
 		));
+	}
+
+	/// Closes the top open confirmation, inline editor, or full-page instructions view in Teaching.
+	pub(crate) fn escape(&mut self, cx: &mut Context<Self>) -> bool {
+		if self.open_instructions_area.is_some() {
+			if self.instructions_ask.is_some() {
+				self.instructions_ask = None;
+				cx.notify();
+			} else {
+				self.request_close_instructions(cx);
+			}
+			return true;
+		}
+		if self.asking_note_delete.is_some() {
+			self.asking_note_delete = None;
+			cx.notify();
+			return true;
+		}
+		if self.editing_rule.is_some() {
+			self.cancel_edit_rule(cx);
+			return true;
+		}
+		if self.changing_tavily && self.pick == "facts" && self.settings.ready().is_some_and(|v| v.tool_on("research")) {
+			self.changing_tavily = false;
+			self.tavily_error = None;
+			cx.notify();
+			return true;
+		}
+		false
 	}
 
 	#[cfg(all(test, target_os = "macos"))]

@@ -359,6 +359,16 @@ impl SettingsPluginsPage {
 		));
 	}
 
+	/// Cancels an open plugin removal confirmation if one is showing.
+	pub(crate) fn escape(&mut self, cx: &mut Context<Self>) -> bool {
+		if !self.asking_remove {
+			return false;
+		}
+		self.asking_remove = false;
+		cx.notify();
+		true
+	}
+
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn current_plugin(&self) -> Option<&InstalledPluginRecord> {
 		let items = self.plugins.ready()?;

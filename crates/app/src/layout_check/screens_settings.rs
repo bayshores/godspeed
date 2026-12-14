@@ -14,8 +14,9 @@ use crate::kit::settings::PAGE;
 use crate::kit::{ctl, reg};
 use crate::layout_check::Found;
 use crate::look::ActiveLook as _;
-use crate::pages::Place;
 use crate::pages::settings::SettingsSection;
+use crate::pages::settings_teaching::InstructionsAsk;
+use crate::pages::{Place, SpacePage};
 use crate::records::settings_agent::{AgentHealthView, AgentLoginState};
 use crate::records::settings_page::{AppearanceSettingsRecord, GeneralSettingsRecord, SettingsSnapshot};
 use crate::updater::{UpdateSnapshot, UpdateStatus};
@@ -248,4 +249,127 @@ fn settings_lights_one_key_while_an_update_waits_a_path_is_typed_or_a_code_is_as
 	assert_eq!(lit(&mut cx, window), ["ctl:agent:account-send-code"]);
 	set_login(&mut cx, None);
 	assert_eq!(lit(&mut cx, window), ["ctl:settings-teacher:save-command"]);
+}
+
+fn press_escape(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+	cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
+	settle(cx, window);
+}
+
+fn open_settings_tab(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, section: SettingsSection) {
+	cx.update(|cx| {
+		frame.update(cx, |f, cx| f.go(Place::Settings, cx));
+		let page = frame.read(cx).settings().clone();
+		let (teaching_view, segments, notes, web_search) = screens_settings_agent::sample_teaching_fixture();
+		let (plugins, listed) = screens_settings_agent::sample_plugins_fixture();
+		let picked = plugins.first().map(|p| p.id.clone());
+		page.update(cx, |s, cx| {
+			s.set_fixture(sample_settings(), section, cx);
+			s.teaching.update(cx, |t, cx| t.set_fixture("facts", teaching_view, segments, notes, web_search, cx));
+			s.plugins.update(cx, |p, cx| p.set_fixture(plugins, listed, picked.as_deref(), false, false, cx));
+		});
+	});
+	settle(cx, window);
+}
+
+/// Esc in Settings closes the font menu or inline vault field first, then leaves Settings back to
+/// the previous page (or to the start place when there is no earlier history).
+#[test]
+fn escape_closes_settings_layers_then_leaves_settings() {
+	let now = clock::now_ms();
+	let origin = Place::Space { id: "spc_lin".into(), page: SpacePage::Progress };
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), origin.clone());
+
+	// Opening and closing the Reading font dropdown never eats the next Esc that leaves Settings.
+	open_settings_tab(&mut cx, window, &frame, SettingsSection::Appearance);
+	reach::click_in_sight(&mut cx, window, ctl(PAGE, "font-trigger"));
+	settle(&mut cx, window);
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("settings:font-menu")).is_some()).unwrap());
+	press_escape(&mut cx, window);
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("settings:font-menu")).is_none()).unwrap());
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Settings, "first Esc only closes the font menu");
+	press_escape(&mut cx, window);
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), origin, "second Esc leaves Settings back to the previous page");
+
+	// General's inline vault path box blurs on Esc, closes on Esc, then leaves Settings on Esc.
+	open_settings_tab(&mut cx, window, &frame, SettingsSection::General);
+	cx.update_window(window, |_, window, cx| {
+		let page = frame.read(cx).settings().clone();
+		page.update(cx, |s, cx| s.open_vault_field(window, cx));
+	})
+	.unwrap();
+	settle(&mut cx, window);
+	press_escape(&mut cx, window);
+	assert!(cx.update(|cx| frame.read(cx).settings().read(cx).vault_typing), "first Esc only leaves the focused path input");
+	press_escape(&mut cx, window);
+	assert!(!cx.update(|cx| frame.read(cx).settings().read(cx).vault_typing), "second Esc closes the inline path editor");
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Settings);
+	press_escape(&mut cx, window);
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), origin);
+
+	// With no history before Settings, Esc still leaves Settings to the start place.
+	let (mut cx2, window2, frame2) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Settings);
+	prepare_settings(&mut cx2, window2, &frame2);
+	press_escape(&mut cx2, window2);
+	assert_ne!(cx2.update(|cx| frame2.read(cx).place()), Place::Settings, "Esc must leave Settings even with no prior history");
+}
+
+/// Esc in Teaching, Teacher, and Plugins closes open confirmations, editors, and full-page
+/// instructions views one layer at a time before leaving Settings.
+#[test]
+fn escape_closes_settings_agent_sublayers_then_leaves_settings() {
+	let now = clock::now_ms();
+	let origin = Place::Space { id: "spc_lin".into(), page: SpacePage::Progress };
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), origin.clone());
+
+	// Teaching: confirmation -> full-page instructions -> leave Settings.
+	open_settings_tab(&mut cx, window, &frame, SettingsSection::Teaching);
+	cx.update_window(window, |_, window, cx| {
+		let teaching = frame.read(cx).settings().read(cx).teaching.clone();
+		teaching.update(cx, |t, cx| {
+			t.open_instructions("facts", window, cx);
+			t.instructions_ask = Some(InstructionsAsk::Reset);
+			cx.notify();
+		});
+	})
+	.unwrap();
+	settle(&mut cx, window);
+	press_escape(&mut cx, window);
+	assert!(cx.update(|cx| frame.read(cx).settings().read(cx).teaching.read(cx).instructions_ask.is_none()));
+	assert!(cx.update(|cx| frame.read(cx).settings().read(cx).teaching.read(cx).open_instructions_area.is_some()));
+	press_escape(&mut cx, window);
+	assert!(cx.update(|cx| frame.read(cx).settings().read(cx).teaching.read(cx).open_instructions_area.is_none()));
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Settings);
+	press_escape(&mut cx, window);
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), origin);
+
+	// Teacher: custom start command editor -> leave Settings.
+	open_settings_tab(&mut cx, window, &frame, SettingsSection::Teacher);
+	cx.update_window(window, |_, window, cx| {
+		let teacher = frame.read(cx).settings().read(cx).teacher.clone();
+		teacher.update(cx, |t, cx| t.set_command_editor_open(true, "claude", window, cx));
+	})
+	.unwrap();
+	settle(&mut cx, window);
+	press_escape(&mut cx, window);
+	assert!(!cx.update(|cx| frame.read(cx).settings().read(cx).teacher.read(cx).changing_command));
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Settings);
+	press_escape(&mut cx, window);
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), origin);
+
+	// Plugins: remove confirmation -> leave Settings.
+	open_settings_tab(&mut cx, window, &frame, SettingsSection::Plugins);
+	cx.update(|cx| {
+		let plugins = frame.read(cx).settings().read(cx).plugins.clone();
+		plugins.update(cx, |p, cx| {
+			p.asking_remove = true;
+			cx.notify();
+		});
+	});
+	settle(&mut cx, window);
+	press_escape(&mut cx, window);
+	assert!(!cx.update(|cx| frame.read(cx).settings().read(cx).plugins.read(cx).asking_remove));
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Settings);
+	press_escape(&mut cx, window);
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), origin);
 }
