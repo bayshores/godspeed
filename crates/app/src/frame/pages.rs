@@ -155,12 +155,12 @@ impl Frame {
 					closed,
 					unsorted: feed.data().has_unsorted_chats(),
 				});
-				Rc::new(move |room, window, cx| quiet::new_space(&model, &setup, room, window, cx))
+				Rc::new(move |room, _, window, cx| quiet::new_space(&model, &setup, room, window, cx))
 			}
 			Place::SavedLesson(id) => self.lesson_page(id, frame, cx),
 			Place::Mock { .. } => {
 				let (mock, frame_ref) = (self.mock.clone(), frame.clone());
-				Rc::new(move |room, window, cx| quiet::mock(&mock, &frame_ref, room, window, cx))
+				Rc::new(move |room, _, window, cx| quiet::mock(&mock, &frame_ref, room, window, cx))
 			}
 			Place::Space { id, page: SpacePage::Progress } => self.progress_page(id, frame, cx),
 			Place::Deadline(id) => self.deadline_detail_page(id, frame, cx),
@@ -171,7 +171,7 @@ impl Frame {
 				let size_key = (text_size * 100.0).round() as i32;
 				let (frame_ref, page_ref, update_snapshot) = (frame.clone(), self.settings.clone(), self.update_snapshot());
 				let model = self.models.settings.of((changes.settings, size_key), || SettingsModel { frame: frame_ref, page: page_ref, text_size, update_snapshot });
-				Rc::new(move |room, window, cx| quiet::settings(&model, room, window, cx))
+				Rc::new(move |room, _, window, cx| quiet::settings(&model, room, window, cx))
 			}
 			Place::Plugin { space, plugin } => {
 				let space_name = feed
@@ -188,11 +188,11 @@ impl Frame {
 					space_name,
 					plugin_id: plugin.clone(),
 				});
-				Rc::new(move |room, _, cx| quiet::plugin_tab(&model, room, cx))
+				Rc::new(move |room, _, _, cx| quiet::plugin_tab(&model, room, cx))
 			}
 			Place::Gone(_) => {
 				let frame_ref = frame.clone();
-				Rc::new(move |_, _, _| gone::gone(&frame_ref))
+				Rc::new(move |_, _, _, _| gone::gone(&frame_ref))
 			}
 		}
 	}
@@ -202,7 +202,7 @@ impl Frame {
 		let (frame_ref, graph) = (frame.clone(), self.graph.clone());
 		let space_teacher = (changes.feed.spaces, changes.feed.teacher);
 		let model = self.models.graph.of((space_teacher, changes.graph, id.cloned()), || GraphModel::new(feed, frame_ref, graph, cx));
-		Rc::new(move |room, window, cx| quiet::graph(&model, room, window, cx))
+		Rc::new(move |room, _, window, cx| quiet::graph(&model, room, window, cx))
 	}
 
 	fn deadline_detail_page(&mut self, id: &SharedString, frame: &Entity<Frame>, cx: &App) -> PageRenderer {
@@ -224,7 +224,7 @@ impl Frame {
 			now_ms: now,
 		});
 		let ns = ElementId::Name(format!("deadline-detail:{id}").into());
-		Rc::new(move |room, window, cx| window.with_element_namespace(ns.clone(), |window| quiet::deadline_detail(&model, room, window, cx)))
+		Rc::new(move |room, _, window, cx| window.with_element_namespace(ns.clone(), |window| quiet::deadline_detail(&model, room, window, cx)))
 	}
 
 	/// The page area: renders the current page live and, during the 420 ms directional Page Travel

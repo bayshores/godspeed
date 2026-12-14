@@ -50,7 +50,7 @@ impl Frame {
 	/// panel keep their glides from one space's tab to the next.
 	pub(super) fn progress_page(&mut self, id: &SharedString, frame: &Entity<Frame>, cx: &App) -> PageRenderer {
 		let model = self.build_progress_model(id, frame, cx);
-		Rc::new(move |room, window, cx| quiet::progress(&model, room, window, cx))
+		Rc::new(move |room, outgoing, window, cx| quiet::progress(&model, room, outgoing, window, cx))
 	}
 
 	/// Resolves a space file's display name from `Feed`, falling back to `file_id`.

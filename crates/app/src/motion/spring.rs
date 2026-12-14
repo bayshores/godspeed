@@ -1,6 +1,8 @@
 //! A value that springs toward a target. A new target is taken from where the value is and at the
 //! speed it has, so an interrupted move never snaps. Time is in seconds, as the caller counts it.
 
+use std::time::Duration;
+
 /// A spring as SwiftUI names it: `response` is the seconds of one swing; `damping` 1 settles
 /// without overshoot.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -12,6 +14,8 @@ pub(crate) struct Spring {
 /// The Zen browser's spring: critically damped, one swing in 0.30 s, so a move is about done in a
 /// quarter second. The top bar's lit glass glides on it and its tiles travel on it.
 pub(crate) const ZEN: Spring = Spring { response: 0.30, damping: 1. };
+/// The Zen spring is within 1% of its target after 330 ms.
+pub(crate) const ZEN_SETTLE: Duration = Duration::from_millis(330);
 
 impl Spring {
 	/// How far a move from rest has come `elapsed` seconds after it began, 0 to 1, for a move that

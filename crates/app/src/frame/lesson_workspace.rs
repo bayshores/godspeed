@@ -91,15 +91,15 @@ impl Frame {
 		};
 
 		let Some(sp_id) = space else {
-			return Rc::new(move |room, window, cx| quiet::lesson(&lesson_model, room, window, cx));
+			return Rc::new(move |room, _, window, cx| quiet::lesson(&lesson_model, room, window, cx));
 		};
 		let progress_model = self.build_progress_model(&sp_id, frame, cx);
 		let ns = ElementId::Name(format!("space:{sp_id}").into());
-		Rc::new(move |room, window, cx| {
+		Rc::new(move |room, outgoing, window, cx| {
 			if room.size.width < px(TWO_COL_AT) {
 				return quiet::lesson(&lesson_model, room, window, cx);
 			}
-			window.with_element_namespace(ns.clone(), |window| render_space_chat(&lesson_model, &progress_model, room, window, cx))
+			window.with_element_namespace(ns.clone(), |window| render_space_chat(&lesson_model, &progress_model, room, outgoing, window, cx))
 		})
 	}
 }
@@ -108,6 +108,7 @@ fn render_space_chat(
 	lesson_model: &LessonModel,
 	progress_model: &ProgressModel,
 	room: Room,
+	outgoing: bool,
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
@@ -121,7 +122,7 @@ fn render_space_chat(
 	let (left, right) = match progress_model.shown.ready() {
 		Some(shown) => {
 			let left = three_col.then(|| {
-				quiet::space_left_from_progress(progress_model, shown, chat_id.as_ref(), reading_file_id.as_ref(), window, cx)
+				quiet::space_left_from_progress(progress_model, shown, chat_id.as_ref(), reading_file_id.as_ref(), outgoing, window, cx)
 			});
 			let open_file_id = progress_model.open_right_file.as_ref().map(|f| &f.file_id);
 			let hovered_page = lesson_model.hovered_citation_page(open_file_id, cx);
@@ -195,8 +196,8 @@ fn render_space_chat(
 		window,
 		cx,
 	);
-	let lesson_over = lesson_model.page.update(cx, |page, cx| page.enlarged_over(room.size.height, window, cx));
-	let progress_over = quiet::progress_overlays(progress_model, room.size.height, window, cx);
+	let lesson_over = (!outgoing).then(|| lesson_model.page.update(cx, |page, cx| page.enlarged_over(room.size.height, window, cx))).flatten();
+	let progress_over = if outgoing { Vec::new() } else { quiet::progress_overlays(progress_model, room.size.height, window, cx) };
 	wrap_lesson_workspace(room, shell, lesson_over, progress_over)
 }
 

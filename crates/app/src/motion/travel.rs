@@ -25,11 +25,14 @@ const SOLO_ARRIVE_OFFSET: f32 = 24.;
 const SOLO_ARRIVE_MIN_OPACITY: f32 = 0.85;
 /// Bare dotted-ground gap between two pages sliding horizontally side by side.
 pub(crate) const TRAVEL_GAP: f32 = 40.;
+/// Vertical lift/settle distance for stepping between a space overview and a chat inside it.
+const STEP_OFFSET: f32 = 18.;
 /// Stride separating top-bar columns so sub-tabs within a space sit between adjacent spaces.
 const SPACE_STRIDE: usize = 16;
 
-/// Frozen renderer closure capturing a page's snapshot model for the 420 ms travel window.
-pub(crate) type PageRenderer = Rc<dyn Fn(Room, &mut Window, &mut App) -> AnyElement>;
+/// Frozen renderer closure capturing a page's snapshot model for the travel window.
+/// `outgoing` is true when painting the inert leaving snapshot behind/beside the live page.
+pub(crate) type PageRenderer = Rc<dyn Fn(Room, bool, &mut Window, &mut App) -> AnyElement>;
 
 /// Which way the window travels from one page to the next.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,14 +45,20 @@ pub(crate) enum TravelWay {
 	Up,
 	/// Target is shallower: outgoing deeper sheet slides down uncovering the stationary lower page.
 	Down,
+	/// Stepping from a space overview into a chat inside that same space: gentle lift + cross-fade.
+	StepIn,
+	/// Stepping from a chat back out to its space overview: gentle settle + cross-fade.
+	StepOut,
 }
 
-/// Where a page sits in the window's sheet stack: its identity key, sheet depth, and left-to-right column.
+/// Where a page sits in the window's sheet stack: its identity key, sheet depth, left-to-right
+/// column, and whether it is a chat inside that column.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct TravelCoord {
 	pub(crate) key: SharedString,
 	pub(crate) depth: u8,
 	pub(crate) column: usize,
+	pub(crate) in_chat: bool,
 }
 
 /// Active directional travel holding the frozen outgoing page until the 420 ms slide completes.
@@ -59,12 +68,19 @@ pub(crate) struct PageTravel {
 	began: Moment,
 }
 
-/// Whether two `Place`s share a singleton page entity/scroll handle in `Frame` (so both cannot be
-/// painted simultaneously in the same GPUI frame without colliding on inline elements).
-fn shares_page_entity(a: &Place, b: &Place) -> bool {
-	let uses_workspace = |p: &Place| matches!(p, Place::Space { page: SpacePage::Progress, .. } | Place::SavedLesson(_));
-	if uses_workspace(a) && uses_workspace(b) {
-		return true;
+/// Whether `a` and `b` share a singleton page entity so they use `solo_arrive` instead of painting
+/// both layers simultaneously in one GPUI frame. A space overview and a space chat both read the
+/// singleton `ProgressPage`, so cross-space jumps keep `solo_arrive` (since `arrive()` already
+/// switched `ProgressPage` to the destination space). Stepping within the same space (`StepIn` /
+/// `StepOut`) keeps `ProgressPage` on the same space and can cross-fade both layers unless a
+/// right-side file (`FilesPage` / `file_body_scroll`) is visible on both.
+fn shares_page_entity(a: &Place, b: &Place, way: TravelWay, right_file_open: bool) -> bool {
+	if matches!(
+		(a, b),
+		(Place::Space { page: SpacePage::Progress, .. }, Place::SavedLesson(_))
+			| (Place::SavedLesson(_), Place::Space { page: SpacePage::Progress, .. })
+	) {
+		return !matches!(way, TravelWay::StepIn | TravelWay::StepOut) || right_file_open;
 	}
 	matches!(
 		(a, b),
@@ -107,14 +123,15 @@ impl PlaceSlot {
 		self.last = None;
 	}
 
-	/// Transitions to `next`, starting a 420 ms directional travel from the last rendered page
-	/// snapshot whenever the coordinate changes and reduced motion is off.
+	/// Transitions to `next`, starting a directional travel from the last rendered page snapshot
+	/// whenever the coordinate changes and reduced motion is off.
 	pub(crate) fn travel_to(
 		&mut self,
 		next: Place,
 		open_spaces: &[Space],
 		from_space: Option<&str>,
 		to_space: Option<&str>,
+		right_file_open: bool,
 		cx: &App,
 	) {
 		let from = place_coord(&self.shown, open_spaces, from_space);
@@ -124,7 +141,7 @@ impl PlaceSlot {
 		let way = way_between(&from, &to).filter(|_| !space_pages);
 		let prev = std::mem::replace(&mut self.shown, next);
 		self.travel = way.and_then(|way| {
-			let outgoing = if shares_page_entity(&prev, &self.shown) {
+			let outgoing = if shares_page_entity(&prev, &self.shown, way, right_file_open) {
 				None
 			} else {
 				let (saved_place, renderer) = self.last.as_ref()?;
@@ -142,7 +159,7 @@ impl PlaceSlot {
 		self.last = Some((place, renderer));
 	}
 
-	/// Draws the current page, sliding simultaneously with any frozen outgoing page for 420 ms.
+	/// Draws the current page, animating simultaneously with any frozen outgoing page while in flight.
 	pub(crate) fn draw(&mut self, incoming: PageRenderer, window: &mut Window, cx: &App) -> AnyElement {
 		PageTravel::render(&mut self.travel, incoming, window, cx)
 	}
@@ -158,7 +175,7 @@ impl PageTravel {
 	}
 
 	/// Renders either the live incoming page alone (at rest or once travel finishes) or both the
-	/// frozen outgoing page and the live incoming page sliding simultaneously for 420 ms.
+	/// frozen outgoing page and the live incoming page animating simultaneously until settled.
 	pub(crate) fn render(
 		active: &mut Option<PageTravel>,
 		incoming: PageRenderer,
@@ -166,9 +183,13 @@ impl PageTravel {
 		cx: &App,
 	) -> AnyElement {
 		let state = active.as_ref().and_then(|travel| {
-			let page_enter = cx.look().moves.page.enter;
-			let mv = if travel.outgoing.is_some() { Move { length: PAGE_TRAVEL.length, curve: page_enter.curve } } else { page_enter };
-			let progress = travel.began.at(mv, Duration::ZERO, Travel::Place, window, cx);
+			let progress = if matches!(travel.way, TravelWay::StepIn | TravelWay::StepOut) {
+				travel.began.zen(window, cx)
+			} else {
+				let page_enter = cx.look().moves.page.enter;
+				let mv = if travel.outgoing.is_some() { Move { length: PAGE_TRAVEL.length, curve: page_enter.curve } } else { page_enter };
+				travel.began.at(mv, Duration::ZERO, Travel::Place, window, cx)
+			};
 			(progress < 1.).then(|| (travel.way, progress, travel.outgoing.clone()))
 		});
 		if state.is_none() {
@@ -213,49 +234,55 @@ pub(crate) fn place_coord(place: &Place, open_spaces: &[Space], active_space: Op
 	};
 	match place {
 		// The "+" page sits where its key does: after the spaces' tabs.
-		Place::NewSpace => TravelCoord { key: "new-space".into(), depth, column: (2 + open_spaces.len()) * SPACE_STRIDE },
+		Place::NewSpace => TravelCoord { key: "new-space".into(), depth, column: (2 + open_spaces.len()) * SPACE_STRIDE, in_chat: false },
 		Place::Space { id, page } => TravelCoord {
 			key: format!("space:{id}:{}", page.name()).into(),
 			depth,
 			column: space_col(id.as_ref()) + space_tab_offset(*page),
+			in_chat: false,
 		},
 		Place::Plugin { space, plugin } => TravelCoord {
 			key: format!("plugin:{space}:{plugin}").into(),
 			depth,
 			column: space_col(space.as_ref()) + 4,
+			in_chat: false,
 		},
 		Place::Graph => TravelCoord {
 			key: "graph".into(),
 			depth,
 			column: (2 + open_spaces.len()) * SPACE_STRIDE + space_tab_offset(SpacePage::Graph),
+			in_chat: false,
 		},
-		Place::Settings => TravelCoord { key: "settings".into(), depth, column: (3 + open_spaces.len()) * SPACE_STRIDE },
+		Place::Settings => TravelCoord { key: "settings".into(), depth, column: (3 + open_spaces.len()) * SPACE_STRIDE, in_chat: false },
 		Place::Deadline(id) => TravelCoord {
 			key: format!("deadline:{id}").into(),
 			depth,
 			column: active_space.map_or((2 + open_spaces.len()) * SPACE_STRIDE, space_col),
+			in_chat: false,
 		},
 		Place::SavedLesson(id) => TravelCoord {
 			key: format!("lesson:{id}").into(),
 			depth,
 			column: active_space.map_or(0, space_col),
+			in_chat: true,
 		},
 		Place::Mock { space, mock } => TravelCoord {
 			key: format!("mock:{space}:{mock}").into(),
 			depth,
 			column: space_col(space.as_ref()),
+			in_chat: false,
 		},
 		Place::Gone(path) => TravelCoord {
 			key: format!("gone:{path}").into(),
 			depth,
 			column: (3 + open_spaces.len()) * SPACE_STRIDE,
+			in_chat: false,
 		},
 	}
 }
 
-/// Direction to travel from `from` to `to`, or `None` when both coordinates sit in the same
-/// workspace column at the same depth (so switching between a workspace overview and its chats
-/// uses the fast middle-sheet swap instead of a 420 ms full-window slide).
+/// Direction to travel from `from` to `to`: sideways across top-bar columns, up/down across sheet
+/// depths, and `StepIn`/`StepOut` between a space overview and a chat in the same column.
 pub(crate) fn way_between(from: &TravelCoord, to: &TravelCoord) -> Option<TravelWay> {
 	if from.key == to.key {
 		return None;
@@ -264,6 +291,9 @@ pub(crate) fn way_between(from: &TravelCoord, to: &TravelCoord) -> Option<Travel
 		return Some(if to.depth > from.depth { TravelWay::Up } else { TravelWay::Down });
 	}
 	if from.column == to.column {
+		if from.in_chat != to.in_chat {
+			return Some(if to.in_chat { TravelWay::StepIn } else { TravelWay::StepOut });
+		}
 		return None;
 	}
 	Some(if to.column < from.column { TravelWay::Left } else { TravelWay::Right })
@@ -272,7 +302,7 @@ pub(crate) fn way_between(from: &TravelCoord, to: &TravelCoord) -> Option<Travel
 /// Keeps the incoming page under one stable `ElementId` (`"travel-in"`) both during and after
 /// travel so keyed `RenderOnce` states (keys, spinners, meters) do not reset at `progress >= 1.0`.
 fn at_rest(size: Size<Pixels>, incoming: PageRenderer, window: &mut Window, cx: &mut App) -> AnyElement {
-	let in_el = incoming(Room::of(size), window, cx);
+	let in_el = incoming(Room::of(size), false, window, cx);
 	div().relative().size_full().overflow_hidden().child(div().id("travel-in").size_full().child(in_el).test_support()).into_any_element()
 }
 
@@ -288,6 +318,8 @@ fn solo_arrive(way: TravelWay, progress: f32) -> (f32, f32, f32) {
 		TravelWay::Left => (-SOLO_ARRIVE_OFFSET * rem, 0., opacity),
 		TravelWay::Up => (0., SOLO_ARRIVE_OFFSET * rem, opacity),
 		TravelWay::Down => (0., -16. * rem, opacity),
+		TravelWay::StepIn => (0., STEP_OFFSET * rem, opacity),
+		TravelWay::StepOut => (0., -STEP_OFFSET * rem, opacity),
 	}
 }
 
@@ -303,10 +335,10 @@ fn compose_travel(
 	let room = Room::of(size);
 	let (w, h) = (f32::from(size.width), f32::from(size.height));
 	let out_el = outgoing.map(|render| {
-		let el = window.with_element_namespace("travel-out", |window| render(room, window, cx));
+		let el = window.with_element_namespace("travel-out", |window| render(room, true, window, cx));
 		super::inert(div().size_full().child(el)).into_any_element()
 	});
-	let in_el = incoming(room, window, cx);
+	let in_el = incoming(room, false, window, cx);
 	let host = div().relative().size_full().overflow_hidden();
 	let Some(out_el) = out_el else {
 		let (dx, dy, opacity) = solo_arrive(way, progress);
@@ -376,7 +408,31 @@ fn compose_travel(
 				.child(sheet)
 				.into_any_element()
 		}
+		TravelWay::StepIn | TravelWay::StepOut => compose_step(host, size, way, progress, out_el, in_el),
 	}
+}
+
+fn compose_step(
+	host: gpui_kit::Div,
+	size: Size<Pixels>,
+	way: TravelWay,
+	progress: f32,
+	out_el: AnyElement,
+	in_el: AnyElement,
+) -> AnyElement {
+	let t = progress.clamp(0., 1.);
+	let dir = if way == TravelWay::StepIn { 1. } else { -1. };
+	// Fade the outgoing layer out ahead of the spring's slow tail so it never ghosts behind the
+	// incoming page while keeping total opacity balanced across every frame.
+	let out_opacity = (1. - t).powi(2);
+	let in_opacity = 1. - out_opacity;
+	let layer = |id: &'static str, dy: f32, opacity: f32, child: AnyElement| {
+		div().id(id).absolute().left_0().top(px(dy)).w(size.width).h(size.height).opacity(opacity).child(child).test_support()
+	};
+	host
+		.child(layer("travel-out", -STEP_OFFSET * dir * t, out_opacity, out_el))
+		.child(layer("travel-in", STEP_OFFSET * dir * (1. - t), in_opacity, in_el))
+		.into_any_element()
 }
 
 #[cfg(test)]
@@ -416,11 +472,11 @@ mod tests {
 		assert_eq!(lesson_a1.column, spc_a_prog.column);
 		assert_eq!(mock.depth, 2);
 
-		// Same-workspace transitions return None so zero 420 ms PageTravel fires.
+		// Same-place and chat-to-chat transitions stay instant; space overview <-> chat steps in/out.
 		assert_eq!(way_between(&new_space, &new_space), None);
 		assert_eq!(way_between(&loose_chat_1, &loose_chat_2), None);
-		assert_eq!(way_between(&spc_a_prog, &lesson_a1), None);
-		assert_eq!(way_between(&lesson_a1, &spc_a_prog), None);
+		assert_eq!(way_between(&spc_a_prog, &lesson_a1), Some(TravelWay::StepIn));
+		assert_eq!(way_between(&lesson_a1, &spc_a_prog), Some(TravelWay::StepOut));
 		assert_eq!(way_between(&lesson_a1, &lesson_a2), None);
 
 		// Cross-workspace transitions slide horizontally in top-bar order.
@@ -444,13 +500,16 @@ mod tests {
 		assert_eq!(way_between(&lesson_a1, &mock), Some(TravelWay::Up));
 		assert_eq!(way_between(&mock, &lesson_a1), Some(TravelWay::Down));
 		assert_eq!(way_between(&deadline, &new_space), Some(TravelWay::Down));
-		assert!(!shares_page_entity(&Place::NewSpace, &Place::SavedLesson("chat_a1".into())));
-		assert!(shares_page_entity(&Place::Space { id: "spc_a".into(), page: SpacePage::Progress }, &Place::SavedLesson("chat_a1".into())));
+		assert!(!shares_page_entity(&Place::NewSpace, &Place::SavedLesson("chat_a1".into()), TravelWay::Left, false));
+		assert!(!shares_page_entity(&Place::Space { id: "spc_a".into(), page: SpacePage::Progress }, &Place::SavedLesson("chat_a1".into()), TravelWay::StepIn, false));
+		assert!(shares_page_entity(&Place::Space { id: "spc_a".into(), page: SpacePage::Progress }, &Place::SavedLesson("chat_a1".into()), TravelWay::StepIn, true));
+		assert!(shares_page_entity(&Place::Space { id: "spc_a".into(), page: SpacePage::Progress }, &Place::SavedLesson("chat_b1".into()), TravelWay::Right, false));
+		assert!(shares_page_entity(&Place::SavedLesson("chat_a1".into()), &Place::SavedLesson("chat_a2".into()), TravelWay::Right, false));
 	}
 
 	#[test]
 	fn solo_arrive_never_starts_off_screen_or_blank_black() {
-		for way in [TravelWay::Left, TravelWay::Right, TravelWay::Up, TravelWay::Down] {
+		for way in [TravelWay::Left, TravelWay::Right, TravelWay::Up, TravelWay::Down, TravelWay::StepIn, TravelWay::StepOut] {
 			let (dx0, dy0, op0) = solo_arrive(way, 0.0);
 			assert!(dx0.abs() <= 32. && dy0.abs() <= 32., "{way:?} frame 0 shifted too far: ({dx0}, {dy0})");
 			assert!(op0 >= 0.8, "{way:?} frame 0 opacity too low: {op0}");
@@ -461,7 +520,7 @@ mod tests {
 
 	#[gpui_kit::test]
 	fn reduced_motion_skips_page_travel_immediately(cx: &mut TestAppContext) {
-		let dummy: PageRenderer = Rc::new(|_, _, _| div().into_any_element());
+		let dummy: PageRenderer = Rc::new(|_, _, _, _| div().into_any_element());
 		cx.update(|cx| {
 			cx.set_reduce_motion(true);
 			assert!(PageTravel::start(Some(dummy.clone()), TravelWay::Right, cx).is_none());

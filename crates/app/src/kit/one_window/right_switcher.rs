@@ -83,6 +83,12 @@ pub(crate) fn resolve_right_tab(active: RightTab, has_live_plan: bool, has_file:
 	}
 }
 
+/// Whether the right-side file viewer is visible (`right_open`, a file is open, and the resolved
+/// tab is `File`).
+pub(crate) fn shows_right_file(right_open: bool, right_tab: RightTab, has_file: bool) -> bool {
+	right_open && has_file && resolve_right_tab(right_tab, false, has_file) == RightTab::File
+}
+
 /// Renders the right workspace column: stationary `40 px` switcher (only when >= 2 modes exist)
 /// above the smoothly entering body (`Plan` + `Kept`, warm-paper `File`, or `Deadlines`). Never
 /// blanks the column to an empty background frame during tab switches.

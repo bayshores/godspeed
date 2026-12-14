@@ -48,6 +48,20 @@ impl Moment {
 		}
 		share
 	}
+
+	/// How far the Zen spring has come since the moment (0 to 1), settling after `ZEN_SETTLE`.
+	/// Under reduced motion it returns `1.` at once and requests no frame.
+	pub(crate) fn zen(&self, window: &mut Window, cx: &App) -> f32 {
+		if cx.reduce_motion() {
+			return 1.;
+		}
+		let elapsed = cx.background_executor().now().saturating_duration_since(self.began);
+		if elapsed >= super::spring::ZEN_SETTLE {
+			return 1.;
+		}
+		window.request_animation_frame();
+		super::spring::ZEN.share(elapsed.as_secs_f64()) as f32
+	}
 }
 
 /// Where a move is against its delay and its length.

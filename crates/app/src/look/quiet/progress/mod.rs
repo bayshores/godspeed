@@ -23,7 +23,7 @@ use crate::kit::one_window::middle_sheet::{one_window_composer, run_continue_tar
 use crate::kit::one_window::right_column::{RightColumnSpec, made_row, right_deadlines_body};
 use crate::kit::one_window::RIGHT_COL_W;
 use crate::kit::one_window::right_file::{RightFileData, right_file_view};
-use crate::kit::one_window::right_switcher::resolve_right_tab;
+use crate::kit::one_window::right_switcher::shows_right_file;
 use crate::kit::placeholder::{block, part};
 use crate::kit::{glass, keys, reg, reg_fills};
 use crate::kit::space_page::{OnDeadline, PAGE, Panel, SpacePage, WordKeys, space_page, with_the_words};
@@ -36,13 +36,16 @@ use crate::pages::progress::{ProgressModel, Shown};
 use crate::pages::{Place, SpacePage as SpacePlace};
 use crate::records::Read;
 use crate::records::files::FilePreviewData;
-use crate::view_state::RightTab;
 
 
-pub(crate) fn progress(model: &ProgressModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
-	model.page.update(cx, |p, cx| p.flush_pending_filter_clears(window, cx));
+pub(crate) fn progress(model: &ProgressModel, room: Room, outgoing: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+	if !outgoing {
+		model.page.update(cx, |p, cx| p.flush_pending_filter_clears(window, cx));
+	}
 	if !matches!(model.shown, Read::Ready(_)) {
-		corner_room::tell(PageParts { space: model.space.id.clone(), window: window.viewport_size(), whole: corner_room::whole(cx), room: room.size, parts: None, file: None, title_obstacles: Vec::new() }, window, cx);
+		if !outgoing {
+			corner_room::tell(PageParts { space: model.space.id.clone(), window: window.viewport_size(), whole: corner_room::whole(cx), room: room.size, parts: None, file: None, title_obstacles: Vec::new() }, window, cx);
+		}
 		let body = part(
 			(PAGE, "page"),
 			&model.shown,
@@ -68,25 +71,29 @@ pub(crate) fn progress(model: &ProgressModel, room: Room, window: &mut Window, c
 			.into_any_element();
 	}
 
-	model.page.update(cx, |p, cx| p.prune_sheet(window, cx));
+	if !outgoing {
+		model.page.update(cx, |p, cx| p.prune_sheet(window, cx));
+	}
 	// The model holds its own copy of the sheet, built before the prune, so a sheet that has
 	// finished leaving is left out here too: no later draw may come to drop it.
-	let open = model.sheet.as_ref().filter(|open| !open.gone(window, cx));
-	let body = model.shown.ready().map(|shown| page_of(model, shown, room, window, cx));
+	let open = (!outgoing).then(|| model.sheet.as_ref().filter(|open| !open.gone(window, cx))).flatten();
+	let body = model.shown.ready().map(|shown| page_of(model, shown, room, outgoing, window, cx));
 	let sheet = model.shown.ready().zip(open).map(|(shown, open)| sheet_of(model, shown, open, room, window, cx));
-	let overlays = progress_overlays(model, room.size.height, window, cx);
+	let overlays = (!outgoing).then(|| progress_overlays(model, room.size.height, window, cx));
 
-	div().size_full().relative().children(body).children(sheet).children(overlays).into_any_element()
+	div().size_full().relative().children(body).children(sheet).children(overlays.into_iter().flatten()).into_any_element()
 }
 
 /// The large words and the panel, their motion read from the page, and the file pane while a file
 /// is open. Where the panel fits beside the pane, the pane stands at the window's right and the
 /// page lays out in the room it leaves; elsewhere the open file covers the page, which then takes
 /// no press, and is hidden while it is covered whole, so Tab reaches none of its keys.
-fn page_of(model: &ProgressModel, shown: &Shown, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
+fn page_of(model: &ProgressModel, shown: &Shown, room: Room, outgoing: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	// The page shows the file by the rule the column beside a chat shows it by, with no plan here: the
 	// right side open, on its File tab (or a Plan tab, which falls back to File).
-	let file = model.right_open.then(|| space_right_file_data(model, shown, false, None)).flatten().filter(|_| resolve_right_tab(model.right_tab, false, true) == RightTab::File);
+	let file = shows_right_file(model.right_open, model.right_tab, model.open_right_file.is_some())
+		.then(|| space_right_file_data(model, shown, false, None))
+		.flatten();
 	let (width, height) = (f32::from(room.size.width), f32::from(room.size.height));
 	let beside = fits_beside(width, RIGHT_COL_W);
 	let cards = f32::from(corner_room::height(cx));
@@ -94,17 +101,19 @@ fn page_of(model: &ProgressModel, shown: &Shown, room: Room, window: &mut Window
 		let pane = p.motion.pane(file.is_some(), cx);
 		let cover = p.motion.cover(beside, cx);
 		let closing = p.motion.pane_closing();
-		let cover_keys = p.keep_file_cover(file.is_some() && !beside && !closing, window, cx);
+		let cover_keys = (!outgoing).then(|| p.keep_file_cover(file.is_some() && !beside && !closing, window, cx)).flatten();
 		let (_, page_w) = file_pane((width, height), RIGHT_COL_W, (pane.0, cover.0), cards);
 		let words = p.motion.words(&model.space.id, model.tab, shown.words.clone(), cx);
 		(words, pane, cover, cover_keys, p.motion.stacked(page_w, cx), p.motion.measured.clone(), closing)
 	});
-	if sliding || opening || crossing || traveling {
-		window.request_animation_frame();
-	}
-	if let Some(space) = closed {
-		let frame = model.frame.clone();
-		cx.defer(move |cx| frame.update(cx, |f, cx| f.close_right_file(space, false, cx)));
+	if !outgoing {
+		if sliding || opening || crossing || traveling {
+			window.request_animation_frame();
+		}
+		if let Some(space) = closed {
+			let frame = model.frame.clone();
+			cx.defer(move |cx| frame.update(cx, |f, cx| f.close_right_file(space, false, cx)));
+		}
 	}
 	// The room above the lasting corner card glides on a resting page and moves with a tab switch's
 	// words, as the panel's parts do.
@@ -149,17 +158,19 @@ fn page_of(model: &ProgressModel, shown: &Shown, room: Room, window: &mut Window
 	// The corner rests its card whole only where it would lie over none of this: the page's parts as
 	// they would lie at rest with the whole card under them, unless the open file hides them, and the
 	// open file pane at its natural height.
-	let (shows, title_obstacles) = if file_open && !beside { (&[][..], Vec::new()) } else { (&parts.under_whole[..], parts.title_obstacles.to_vec()) };
-	let told = PageParts {
-		space: model.space.id.clone(),
-		window: window.viewport_size(),
-		whole,
-		room: room.size,
-		parts: Some(shows.to_vec()),
-		file: file_open.then_some(rest_pane),
-		title_obstacles,
-	};
-	corner_room::tell(told, window, cx);
+	if !outgoing {
+		let (shows, title_obstacles) = if file_open && !beside { (&[][..], Vec::new()) } else { (&parts.under_whole[..], parts.title_obstacles.to_vec()) };
+		let told = PageParts {
+			space: model.space.id.clone(),
+			window: window.viewport_size(),
+			whole,
+			room: room.size,
+			parts: Some(shows.to_vec()),
+			file: file_open.then_some(rest_pane),
+			title_obstacles,
+		};
+		corner_room::tell(told, window, cx);
+	}
 	// The page's box has no id of its own, so hiding it keeps every key's path, and with it the focus
 	// a closing file gives back.
 	let room_box = div().absolute().left_0().top_0().bottom_0().w(px(page_w)).child(page);
@@ -307,10 +318,13 @@ pub(crate) fn space_left_from_progress(
 	shown: &Shown,
 	active_chat_id: Option<&SharedString>,
 	reading_file_id: Option<&SharedString>,
+	outgoing: bool,
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
-	model.page.update(cx, |p, cx| p.flush_pending_filter_clears(window, cx));
+	if !outgoing {
+		model.page.update(cx, |p, cx| p.flush_pending_filter_clears(window, cx));
+	}
 	space_left_column(left_spec(model, shown, active_chat_id, reading_file_id, below_chats(shown.left_chats.len())), window, cx)
 }
 

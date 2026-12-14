@@ -4,12 +4,10 @@
 //! of the change, so no frame is empty, and a switch while one runs carries each layer on from where
 //! it was drawn. Parts the same on both pages are not words here and hold still.
 
-use super::spring::ZEN;
+use super::spring::{ZEN, ZEN_SETTLE};
 
 /// How far the words travel, in points.
 pub(crate) const SLIDE_DISTANCE: f32 = 24.;
-/// The Zen spring is within 1% of its end this long after it starts.
-const SLIDE: f64 = 0.33;
 const REDUCED_CROSS: f64 = 0.1;
 
 /// One set of words at a moment: whose, how opaque, how far from its place along the change's way,
@@ -79,7 +77,7 @@ pub(crate) struct WordsChange<T> {
 }
 
 fn seconds(reduced: bool) -> f64 {
-	if reduced { REDUCED_CROSS } else { SLIDE }
+	if reduced { REDUCED_CROSS } else { ZEN_SETTLE.as_secs_f64() }
 }
 
 /// How far along a change that began `t` ago is, 0 to 1.

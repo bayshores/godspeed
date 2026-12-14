@@ -845,3 +845,65 @@ fn rising_sheet_covers_lower_page_without_bleed_through() {
 	assert!(diff <= 6, "Space page bled through the rising Graph sheet at ({sx}, {sy}): mid={a:?}, settled_fog={b:?} (diff={diff})");
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "asked frames at rest after Space -> Graph travel");
 }
+
+/// Stepping between a space overview and a chat inside that space cross-fades both layers on the
+/// Zen spring: overview -> chat lifts gently up, chat -> overview settles gently down, neither
+/// passes through an empty frame, reduced motion cuts cleanly, and both rest at 0 frames.
+#[test]
+fn space_overview_and_chat_cross_fade_with_lift_and_settle() {
+	let now = clock::now_ms();
+	let space_place = Place::Space { id: FULL.into(), page: SpacePage::Progress };
+	let chat_place = Place::SavedLesson(CHAT_ID.into());
+	let (mut cx, window, frame) = open(1440., move |_| progress_full(now), space_place.clone());
+	settle(&mut cx, window);
+	let rest_top = bounds_named(&mut cx, window, "travel-in").expect("rest travel-in").top();
+	headless::save_picture(&mut cx, window, "space-chat-00-overview");
+
+	// Overview -> Chat (`StepIn`): incoming lifts from below while outgoing drifts gently up.
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(chat_place.clone(), cx)));
+	step_draw(&mut cx, window, 40);
+	let early_in = bounds_named(&mut cx, window, "travel-in").expect("StepIn travel-in at 40 ms").top();
+	let early_out = bounds_named(&mut cx, window, "travel-out").expect("StepIn travel-out at 40 ms").top();
+	assert!(early_in > rest_top + px(1.), "StepIn incoming did not lift from below: {early_in:?} vs rest {rest_top:?}");
+	assert!(early_out < rest_top - px(1.), "StepIn outgoing did not drift upward: {early_out:?} vs rest {rest_top:?}");
+	headless::save_picture(&mut cx, window, "space-chat-01-step-in-40ms");
+
+	step_draw(&mut cx, window, 40);
+	let mid_in = bounds_named(&mut cx, window, "travel-in").expect("StepIn travel-in at 80 ms").top();
+	assert!(mid_in < early_in && mid_in > rest_top, "StepIn did not move monotonically toward rest: {early_in:?} -> {mid_in:?} -> {rest_top:?}");
+	let mid_pic = headless::picture(&mut cx, window, "space-chat-02-step-in-80ms");
+	let body_bounds = gpui_kit::Bounds::new(point(px(60.), px(80.)), size(px(1320.), px(760.)));
+	assert!(headless::ink_in(&mid_pic, body_bounds) > 500, "StepIn mid-transition frame looked empty");
+
+	settle(&mut cx, window);
+	assert!(bounds_named(&mut cx, window, "travel-out").is_none(), "StepIn travel-out did not clear at rest");
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "asked frames at rest after StepIn");
+	headless::save_picture(&mut cx, window, "space-chat-03-chat");
+
+	// Chat -> Overview (`StepOut`): incoming settles from above while outgoing drifts gently down.
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(space_place.clone(), cx)));
+	step_draw(&mut cx, window, 40);
+	let out_in = bounds_named(&mut cx, window, "travel-in").expect("StepOut travel-in at 40 ms").top();
+	let out_out = bounds_named(&mut cx, window, "travel-out").expect("StepOut travel-out at 40 ms").top();
+	assert!(out_in < rest_top - px(1.), "StepOut incoming did not settle from above: {out_in:?} vs rest {rest_top:?}");
+	assert!(out_out > rest_top + px(1.), "StepOut outgoing did not drift downward: {out_out:?} vs rest {rest_top:?}");
+	headless::save_picture(&mut cx, window, "space-chat-04-step-out-40ms");
+
+	step_draw(&mut cx, window, 40);
+	let out_mid_pic = headless::picture(&mut cx, window, "space-chat-05-step-out-80ms");
+	assert!(headless::ink_in(&out_mid_pic, body_bounds) > 500, "StepOut mid-transition frame looked empty");
+
+	settle(&mut cx, window);
+	assert!(bounds_named(&mut cx, window, "travel-out").is_none(), "StepOut travel-out did not clear at rest");
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "asked frames at rest after StepOut");
+
+	// Reduce Motion: switches cleanly on frame 0 with no travel-out layer, then rests quietly once
+	// the top bar's 100 ms reduced-motion opacity fade finishes.
+	cx.update(|cx| cx.set_reduce_motion(true));
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(chat_place, cx)));
+	draw(&mut cx, window);
+	assert!(bounds_named(&mut cx, window, "travel-out").is_none(), "Reduce Motion must not draw travel-out on StepIn");
+	assert_eq!(bounds_named(&mut cx, window, "travel-in").expect("reduced travel-in").top(), rest_top);
+	step_draw(&mut cx, window, 150);
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "asked frames at rest under Reduce Motion");
+}
