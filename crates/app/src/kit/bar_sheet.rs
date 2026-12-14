@@ -12,13 +12,17 @@ use super::dialog;
 use super::keys::Key;
 use super::popup::{self, HostSpec, OnAction, PopupControl, PopupPhase, Size, Surface, sheet_surface};
 use crate::look::ActiveLook as _;
+use crate::look::compose::is_short;
 
 /// Over the page and its notices (5), under a dialog (10) and the pop-ups themselves (100).
 const LAYER: usize = 8;
 /// From the sheet's edge to its rows, which keep their own room inside.
 const PAD: f32 = 8.;
-/// Room kept between the sheet's foot and the window's.
-const FOOT: f32 = 16.;
+/// Room kept between the sheet's foot and the window's on tall windows, leaving space for bottom
+/// controls like the graph zoom bar.
+const FOOT: f32 = 84.;
+/// Room kept on short windows where vertical space is tight.
+const FOOT_SHORT: f32 = 16.;
 /// Every sheet under its key, as each was first drawn, for the page that recedes behind whichever
 /// is open and the frame's keys that wait while one is.
 #[derive(Default)]
@@ -65,9 +69,10 @@ pub(crate) fn sheet(
 	)
 }
 
-/// The tallest a sheet's body may be: down to `FOOT` above the window's foot.
+/// The tallest a sheet's body may be: leaves room above bottom bars on tall windows.
 pub(crate) fn most_height(window: &Window, cx: &App) -> Pixels {
-	(window.viewport_size().height - dialog::bar_height(cx) - px(FOOT + 2. * PAD)).max(px(120.))
+	let foot = if is_short(window) { FOOT_SHORT } else { FOOT };
+	(window.viewport_size().height - dialog::bar_height(cx) - px(foot + 2. * PAD)).max(px(120.))
 }
 
 /// The page under the top bar at 35% while a sheet under its key is open, and coming back as it

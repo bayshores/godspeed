@@ -122,7 +122,7 @@ fn red_words_keep_their_floor_in_a_well_on_a_tile_and_on_a_mocks_page() {
 		let page = frame.read(cx).deadline_detail().clone();
 		page.update(cx, |p, cx| p.set_fixture(late, cx));
 	});
-	check_red_words(&mut cx, window, &frame, WORDS_FLOOR, &["txt:deadline:tile-num"]);
+	check_red_words(&mut cx, window, &frame, WORDS_FLOOR, &["txt:deadline:status"]);
 
 	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), move |_| views::with_data(now), screens_mock::mock_place());
 	screens_mock::prepare_failed_write(&mut cx, window, &frame);

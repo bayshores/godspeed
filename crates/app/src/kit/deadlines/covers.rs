@@ -1,8 +1,8 @@
-//! One Window `"What's on it"` section on the Deadline detail page:
-//! - Header row: serif `"What's on it"` left + `Pick files` plate right.
-//! - Clean checklist rows with space-colored check squares (clicking toggles file inclusion),
-//!   plus `"Not on it, but before ..."` suggestions, collapsible `"N left out"`, and
-//!   `Ask <teacher> to check` plate.
+//! One Window `"What's on it"` glass panel on the Deadline detail page:
+//! - Header row: `"What's on it"` left + `Pick files` key right (or both actions below when empty).
+//! - Clean checklist rows with check squares (clicking toggles file inclusion), plus recessed
+//!   `"Not on it, but before ..."` suggestions, collapsible `"N left out"`, and
+//!   `Ask <teacher> to check`.
 
 use std::collections::HashMap;
 
@@ -16,9 +16,9 @@ use super::material::{DeadlineMaterial, MaterialDay};
 use super::model::{DETAIL_PAGE, month_day};
 use crate::frame::Frame;
 use crate::kit::ctl;
-use crate::kit::glass;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::reg;
+use crate::kit::sheet::{inset, sheet};
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::pages::deadline_detail::DeadlineDetailPage;
@@ -41,7 +41,7 @@ pub(crate) struct CoversSpec<'a> {
 	pub(crate) request_line: Option<String>,
 }
 
-/// Draws the `"What's on it"` section directly in the centered Deadline column.
+/// Draws the `"What's on it"` glass panel for the Deadline detail page.
 pub(crate) fn covers_sheet(spec: CoversSpec<'_>, cx: &mut App) -> AnyElement {
 	if spec.deadline.file_ids.is_empty() {
 		return empty_covers_section(&spec, cx);
@@ -97,17 +97,21 @@ pub(crate) fn covers_sheet(spec: CoversSpec<'_>, cx: &mut App) -> AnyElement {
 		.request_line
 		.map(|line| Words::new(line, Role::Ui, tokens.text.two).named(DETAIL_PAGE, "covers-req-line").wraps());
 
-	v_flex()
+	sheet(cx)
 		.id(reg("deadline:covers"))
+		.flex()
+		.flex_col()
 		.w_full()
-		.gap(px(12.))
+		.px(px(22.))
+		.py(px(20.))
+		.gap(px(14.))
 		.child(
 			h_flex()
 				.w_full()
 				.items_center()
 				.justify_between()
 				.gap(px(12.))
-				.child(Words::new("What's on it", Role::Display, tokens.text.one).named(DETAIL_PAGE, "covers-title"))
+				.child(Words::new("What's on it", Role::Section, tokens.text.one).medium().named(DETAIL_PAGE, "covers-title"))
 				.child(pick_btn),
 		)
 		.child(v_flex().w_full().gap(px(2.)).children(checklist_rows))
@@ -126,6 +130,7 @@ fn file_checklist_row(spec: &CoversSpec<'_>, file: &SpaceFile, cx: &App) -> AnyE
 		let fid = file.id.clone();
 		let saving = spec.saving;
 		let mut btn = Key::new(ctl(DETAIL_PAGE, &format!("cov-toggle-{}", file.id)), KeyKind::Row)
+			.ml(px(-11.))
 			.size(tokens.size.key)
 			.justify_center()
 			.tip("Leave out of deadline")
@@ -200,21 +205,17 @@ fn empty_covers_section(spec: &CoversSpec<'_>, cx: &App) -> AnyElement {
 	}
 	let pick_btn = keys::plain(DETAIL_PAGE, "covers-pick", "Pick files", cx)
 		.on_click(move |_, window, cx| p_pick.update(cx, |p, cx| p.open_edit(window, cx)));
-	v_flex()
+	sheet(cx)
 		.id(reg("deadline:covers"))
+		.flex()
+		.flex_col()
 		.w_full()
-		.gap(px(12.))
-		.child(
-			h_flex()
-				.w_full()
-				.items_center()
-				.justify_between()
-				.gap(px(12.))
-				.child(Words::new("What's on it", Role::Display, tokens.text.one).named(DETAIL_PAGE, "covers-title"))
-				.child(pick_btn),
-		)
+		.px(px(22.))
+		.py(px(20.))
+		.gap(px(14.))
+		.child(Words::new("What's on it", Role::Section, tokens.text.one).medium().named(DETAIL_PAGE, "covers-title"))
 		.children(message)
-		.child(h_flex().flex_wrap().gap(px(8.)).child(ask_btn))
+		.child(h_flex().flex_wrap().items_center().gap(px(8.)).child(ask_btn).child(pick_btn))
 		.test_support()
 		.into_any_element()
 }
@@ -250,13 +251,13 @@ fn not_included_box(page: &Entity<DeadlineDetailPage>, days: &[MaterialDay], bef
 			day_suggestion_row(day, Some(actions), cx)
 		})
 		.collect();
-	v_flex()
+	inset(cx)
 		.id(reg("deadline:not-included"))
+		.flex()
+		.flex_col()
 		.w_full()
 		.p(px(14.))
 		.gap(px(8.))
-		.relative()
-		.child(glass::backdrop(tokens.glass.panel))
 		.child(
 			h_flex()
 				.w_full()

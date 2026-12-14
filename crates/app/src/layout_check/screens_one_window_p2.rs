@@ -178,7 +178,7 @@ fn check_deadline_whole_window(now: i64) {
 
 	assert!(shows(&mut cx, window, ctl("head", "edit-deadline")), "Edit deadline word missing in top bar");
 	assert!(shows(&mut cx, window, ctl("deadline", "study")), "Study button missing on Deadline");
-	assert!(shows(&mut cx, window, ctl("deadline", "mock-take")), "Take a mock plate missing on Deadline");
+	assert!(!shows(&mut cx, window, ctl("deadline", "mock-take")), "Take a mock button should not show on Deadline");
 	assert!(shows(&mut cx, window, ctl("deadline", "head-mark-done")), "Mark done plate missing on Deadline");
 	assert!(shows(&mut cx, window, ctl("deadline", "covers-pick")), "Pick files plate missing on Deadline");
 	assert_clean(&mut cx, window, &frame, "ow2-deadline-1440");

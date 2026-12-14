@@ -12,11 +12,10 @@ use gs_core::spaces::today_note::{clock_label, day_label, local_day};
 use gs_json::{Json, Obj};
 
 use crate::derive::progress::due_passed;
-use crate::derive::time_left::count_left;
+use crate::derive::time_left;
 use crate::kit::date::parse_time;
 use crate::records::deadlines_page::{DeadlineRequestView, MockSummaryRecord, SpaceDeadlineRecord};
 use crate::records::files::SpaceFile;
-use crate::records::progress::DeadlineProgress;
 
 pub(crate) const DETAIL_PAGE: &str = "deadline";
 
@@ -247,14 +246,6 @@ pub(crate) fn is_overdue(d: &SpaceDeadlineRecord, now_ms: i64) -> bool {
 	due_passed(d.due_ms, now_ms)
 }
 
-/// Progress summary words for Deadline detail head.
-pub(crate) fn progress_words(progress: &DeadlineProgress) -> Option<String> {
-	if let Some(p) = progress.problems {
-		return Some(format!("{} of {} problems done", p.done, p.total));
-	}
-	progress.ready.map(|r| format!("{}% ready", (r * 100.0).round() as u32))
-}
-
 /// Head date line on Deadline detail: "Exam, Tuesday Dec 8, 11:59 PM".
 pub(crate) fn when_line(d: &SpaceDeadlineRecord) -> String {
 	let mut parts = vec![kind_label(&d.kind).to_owned(), long_day(&d.date)];
@@ -264,9 +255,20 @@ pub(crate) fn when_line(d: &SpaceDeadlineRecord) -> String {
 	parts.join(", ")
 }
 
-/// Count block text: `("3", "days")` or `("5", "hours")`.
-pub(crate) fn count_block_parts(due_ms: i64, now_ms: i64) -> (String, String) {
-	count_left(due_ms, now_ms)
+/// Timing status line for the Deadline detail head: "Done", "In 3 days", "In 12 min", "6 days late", or "Soon".
+pub(crate) fn status_line(d: &SpaceDeadlineRecord, now_ms: i64) -> String {
+	if d.done {
+		return "Done".to_owned();
+	}
+	if let Some(due_ms) = d.due_ms {
+		let raw = time_left::long(due_ms, now_ms);
+		let mut chars = raw.chars();
+		return match chars.next() {
+			Some(first) => format!("{}{}", first.to_ascii_uppercase(), chars.as_str()),
+			None => raw,
+		};
+	}
+	"Soon".to_owned()
 }
 
 /// Note shown under "Remove {deadline}?" when the deadline has mocks.
@@ -305,17 +307,6 @@ pub(crate) fn request_failed_line(state: &DeadlineRequestView, ask_error: Option
 		Some(format!("{teacher}: {said}"))
 	} else {
 		Some(format!("{teacher} couldn't finish: {}", failed.error.as_deref().unwrap_or("it changed nothing")))
-	}
-}
-
-/// Label for the unfinished mock CTA button.
-pub(crate) fn open_mock_label(mock: &MockSummaryRecord) -> String {
-	match mock.state {
-		MockState::Writing => format!("Mock {} is being written", mock.n),
-		MockState::Ready => format!("Start Mock {}", mock.n),
-		MockState::Running | MockState::Paused => format!("Continue Mock {}", mock.n),
-		MockState::Grading => format!("Mock {} is being graded", mock.n),
-		MockState::Graded => format!("Open Mock {}", mock.n),
 	}
 }
 
@@ -400,5 +391,11 @@ mod tests {
 		assert_eq!(request_failed_line(&state, None, RequestKind::Coverage, "Quigley").as_deref(), Some("Quigley: Couldn't find a syllabus."));
 		assert_eq!(request_failed_line(&state, None, RequestKind::Guide, "Quigley"), None);
 		assert_eq!(when_line(&sample_deadline("d1", "exam", "2026-12-08", false)), "Exam, Tuesday Dec 8");
+		let done_dl = sample_deadline("d1", "exam", "2026-12-08", true);
+		assert_eq!(status_line(&done_dl, 0), "Done");
+		let open_dl = sample_deadline("d2", "exam", "2026-12-08", false);
+		let due = open_dl.due_ms.unwrap();
+		assert_eq!(status_line(&open_dl, due - 3 * gs_base::time::DAY_MS), "In 3 days");
+		assert_eq!(status_line(&open_dl, due + 2 * gs_base::time::DAY_MS), "2 days late");
 	}
 }

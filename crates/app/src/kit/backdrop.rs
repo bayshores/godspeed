@@ -85,25 +85,44 @@ pub(crate) fn paint(part: Bounds<Pixels>, radius: Pixels, drawn: &Drawn, window:
 
 /// Paints the background inside `part`, its picture laid to cover `room`.
 fn paint_over(part: Bounds<Pixels>, room: Bounds<Pixels>, radius: Pixels, drawn: &Drawn, window: &mut Window) {
+	paint_layers(part, room, radius, drawn, (1., drawn.darkness, drawn.wash.map_or(0., |w| w.a)), window);
+}
+
+/// Paints the background's base, darkness, and wash layers with `(base_a, dark_a, wash_a)` alphas.
+fn paint_layers(part: Bounds<Pixels>, room: Bounds<Pixels>, radius: Pixels, drawn: &Drawn, (base_a, dark_a, wash_a): (f32, f32, f32), window: &mut Window) {
 	let corners = Corners::all(radius);
-	let picture = match &drawn.backdrop {
-		Backdrop::SeeThrough if drawn.window => None,
-		// Contrast on see-through is judged on the fog, so a part over words draws the fog.
-		Backdrop::Fog(_) | Backdrop::SeeThrough => FOG.as_ref(),
-		Backdrop::Picture(picture) => Some(picture),
-		Backdrop::Color(color) => {
-			window.paint_quad(quad(part, corners, *color, px(0.), transparent_black(), BorderStyle::Solid));
-			None
-		}
-	};
-	if let Some(picture) = picture {
-		// A picture that cannot reach the atlas leaves the darkness and the wash, which still read.
-		if let Err(err) = window.paint_image(part, cover(room, picture), corners, picture.clone(), 0, false) {
-			eprintln!("[backdrop] the background picture could not be drawn: {err}");
+	if base_a > 0. {
+		let picture = match &drawn.backdrop {
+			Backdrop::SeeThrough if drawn.window => None,
+			// Contrast on see-through is judged on the fog, so a part over words draws the fog.
+			Backdrop::Fog(_) | Backdrop::SeeThrough => FOG.as_ref(),
+			Backdrop::Picture(picture) => Some(picture),
+			Backdrop::Color(color) => {
+				window.paint_quad(quad(part, corners, Hsla { a: base_a, ..*color }, px(0.), transparent_black(), BorderStyle::Solid));
+				None
+			}
+		};
+		if let Some(picture) = picture {
+			let draw = |window: &mut Window| {
+				// A picture that cannot reach the atlas leaves the darkness and the wash, which still read.
+				if let Err(err) = window.paint_image(part, cover(room, picture), corners, picture.clone(), 0, false) {
+					eprintln!("[backdrop] the background picture could not be drawn: {err}");
+				}
+			};
+			if base_a >= 1. {
+				draw(window);
+			} else {
+				window.with_element_opacity(Some(base_a), draw);
+			}
 		}
 	}
-	for layer in std::iter::once(gpui_kit::black().opacity(drawn.darkness)).chain(drawn.wash) {
-		window.paint_quad(quad(part, corners, layer, px(0.), transparent_black(), BorderStyle::Solid));
+	if dark_a > 0. {
+		window.paint_quad(quad(part, corners, gpui_kit::black().opacity(dark_a), px(0.), transparent_black(), BorderStyle::Solid));
+	}
+	if let Some(wash) = drawn.wash
+		&& wash_a > 0.
+	{
+		window.paint_quad(quad(part, corners, Hsla { a: wash_a, ..wash }, px(0.), transparent_black(), BorderStyle::Solid));
 	}
 }
 
@@ -164,6 +183,41 @@ pub(crate) fn small(backdrop: Backdrop, radius: Pixels) -> impl IntoElement {
 /// draws the page at 35% of itself, since the page's glass lies over that same background.
 pub(crate) const RECEDE: f32 = 0.65;
 
+/// How dark a full veil sits over a see-through window: dark enough to hide a sliding page cleanly
+/// without painting the fog picture over the blurred desktop.
+const SEE_THROUGH_VEIL: f32 = 0.80;
+
+/// Layer alphas `(base, darkness, wash)` that mix the three background layers onto an already
+/// painted surface by `opacity`, so bare background pixels stay identical while foreground items
+/// recede evenly toward the background.
+fn veil_alphas(opacity: f32, darkness: f32, wash: f32) -> (f32, f32, f32) {
+	let t = opacity.clamp(0., 1.);
+	let d = darkness.clamp(0., 1.);
+	let w = wash.clamp(0., 1.);
+	let k = (1. - w) * (1. - d);
+	let wash_a = t * w;
+	let dark_a = if 1. - wash_a > 0. { (t * d * (1. - w)) / (1. - wash_a) } else { 0. };
+	let base_denom = (1. - t) + t * k;
+	let base_a = if base_denom > 0. { (t * k) / base_denom } else { 0. };
+	(base_a, dark_a, wash_a)
+}
+
+/// Paints the veil at `opacity` (`0..=1`) inside `part`, aligned to the window.
+fn paint_veil(part: Bounds<Pixels>, drawn: &Drawn, opacity: f32, window: &mut Window) {
+	let t = opacity.clamp(0., 1.);
+	if matches!(drawn.backdrop, Backdrop::SeeThrough) {
+		window.paint_quad(quad(part, Corners::all(px(0.)), gpui_kit::black().opacity(t * SEE_THROUGH_VEIL), px(0.), transparent_black(), BorderStyle::Solid));
+		return;
+	}
+	if t >= 1. {
+		paint(part, px(0.), drawn, window);
+		return;
+	}
+	let whole = Bounds::new(point(px(0.), px(0.)), window.viewport_size());
+	let alphas = veil_alphas(t, drawn.darkness, drawn.wash.map_or(0., |w| w.a));
+	paint_layers(part, whole, px(0.), drawn, alphas, window);
+}
+
 /// The window's background at `opacity` over whatever its parent covers: the page receding behind
 /// a dialog, nearly hidden behind a picture shown full size, or fully covered (`1.0`) under a
 /// rising or falling page sheet.
@@ -175,11 +229,7 @@ pub(crate) fn veil(opacity: f32) -> impl IntoElement {
 				return;
 			}
 			let drawn = drawn(cx);
-			if opacity >= 1. {
-				paint(bounds, px(0.), &drawn, window);
-			} else {
-				window.with_element_opacity(Some(opacity), |window| paint(bounds, px(0.), &drawn, window));
-			}
+			paint_veil(bounds, &drawn, opacity, window);
 		},
 	)
 	.absolute()
@@ -200,6 +250,27 @@ mod tests {
 			let laid = cover(room, &fog);
 			assert!(laid.size.width >= room.size.width && laid.size.height >= room.size.height);
 			assert!((f32::from(laid.center().x) - w / 2.).abs() < 0.01 && (f32::from(laid.center().y) - h / 2.).abs() < 0.01);
+		}
+	}
+
+	#[test]
+	fn veil_alphas_leave_bare_background_unchanged_and_recede_foreground_linearly() {
+		let over = |src: f32, alpha: f32, dst: f32| src * alpha + dst * (1. - alpha);
+		for darkness in [0., 0.35, 0.72, 0.92] {
+			for wash_a in [0., 0.18, 0.42] {
+				let (base_c, wash_c) = (0.62_f32, 0.28_f32);
+				let background = over(wash_c, wash_a, over(0., darkness, base_c));
+				for t in [0., 0.25, RECEDE, 0.95, 1.] {
+					let (a1, a2, a3) = veil_alphas(t, darkness, wash_a);
+					for pixel in [background, 0.95_f32, 0.08_f32] {
+						let p1 = over(base_c, a1, pixel);
+						let p2 = over(0., a2, p1);
+						let got = over(wash_c, a3, p2);
+						let expected = pixel * (1. - t) + background * t;
+						assert!((got - expected).abs() < 1e-5, "t={t} d={darkness} w={wash_a} pixel={pixel}: got {got}, expected {expected}");
+					}
+				}
+			}
 		}
 	}
 }

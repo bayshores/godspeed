@@ -96,6 +96,9 @@ fn drawn(name: &str, look: Surface, hang: Option<(PopupPhase, Leave)>, body: Any
 	// beside the clip that cuts the rows, not in it, so its shadow falls outside the edge.
 	let mv = cx.look().moves.glide;
 	let height = measured.map(|h| window.with_element_namespace(ElementId::Name(format!("popup-glide:{name}").into()), |window| to("height", h, mv, Travel::Place, window, cx)));
+	// Fade the clipped rows gently as the sheet opens so bottom rows soften into place while
+	// keeping every child at its exact resting position (never squeezed or shifted).
+	let clip = div().size_full().overflow_hidden().opacity(reveal).child(content);
 	div()
 		.id(reg_id)
 		.relative()
@@ -103,7 +106,7 @@ fn drawn(name: &str, look: Surface, hang: Option<(PopupPhase, Leave)>, body: Any
 		.h(height.unwrap_or(px(0.)) * reveal)
 		.opacity(fade_opacity)
 		.child(pixel::popup_backdrop(look.fill, cx))
-		.child(div().size_full().overflow_hidden().child(content))
+		.child(clip)
 		.test_support()
 		.into_any_element()
 }

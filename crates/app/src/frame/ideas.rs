@@ -1,6 +1,5 @@
 //! A picked Ideas row that starts what a page's own key starts: a deadline's or a file's lesson, or
-//! a mock, through the same calls those keys make. A deadline's mock keys call `take_deadline_mock`
-//! here too.
+//! a mock.
 
 use gpui_kit::{Context, SharedString, Window};
 
@@ -17,7 +16,7 @@ impl Frame {
 		match start {
 			Start::Study { space, deadline, homework } => self.start_deadline_lesson(space, deadline, homework, cx),
 			Start::StudyFile { space, file } => self.start_files_lesson(space, vec![file.to_string()], None, cx),
-			Start::Mock { space, deadline: Some(deadline) } => self.take_deadline_mock(space, deadline, None, cx),
+			Start::Mock { space, deadline: Some(deadline) } => self.take_deadline_mock(space, deadline, cx),
 			// The space's page holds the space's mock dialog, and goes on with its unfinished mock.
 			Start::Mock { space, deadline: None } => {
 				self.go(Place::Space { id: space, page: SpacePage::Progress }, cx);
@@ -26,15 +25,10 @@ impl Frame {
 		}
 	}
 
-	/// A deadline's mock, from its page's key or an Ideas row: the deadline's unfinished mock when
-	/// there is one, else the mock's choices on the deadline's page. `open` is that unfinished mock
-	/// when the caller already holds the deadline's mocks, as its page does (`Some(None)`: none
-	/// waits). With `None` the mocks are read first, and when they cannot be read, no new one is
-	/// offered over one that may wait.
-	pub(crate) fn take_deadline_mock(&mut self, space: SharedString, deadline: SharedString, open: Option<Option<SharedString>>, cx: &mut Context<Self>) {
-		if let Some(open) = open {
-			return self.go_on_with_mock(space, deadline, open, cx);
-		}
+	/// A deadline's mock, from an Ideas row: reads the deadline's mocks first and opens the
+	/// unfinished mock when there is one, else opens the mock choices on the deadline's page. When
+	/// the mocks cannot be read, no new one is offered over one that may wait.
+	fn take_deadline_mock(&mut self, space: SharedString, deadline: SharedString, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return self.open_mock_choices(deadline, cx) };
 		let (space_id, deadline_id) = (space.to_string(), deadline.to_string());
 		bridge::read(cx, "deadline-mock", move || open_mock_id(&app, &space_id, Some(&deadline_id)), move |frame, result, cx| match result.and_then(|read| read) {
@@ -61,7 +55,6 @@ impl Frame {
 	}
 
 	fn open_mock_choices(&mut self, deadline: SharedString, cx: &mut Context<Self>) {
-		// On the deadline's own page the key keeps its focus.
 		let page = Place::Deadline(deadline);
 		if *self.place.shown() != page {
 			self.go(page, cx);

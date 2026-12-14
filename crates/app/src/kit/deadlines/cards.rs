@@ -1,10 +1,11 @@
 //! Cards for the Deadline detail page:
-//! - `homework_card`: Problems list with numbered status chips, Mark done, and Assignment file picker.
+//! - `homework_card`: Problems list with numbered glass badges and Assignment file picker.
 //! - `deadline_lessons_card`: Lessons linked to a deadline (shown once there are 2+).
 
 use std::rc::Rc;
 
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
@@ -12,9 +13,8 @@ use super::model::DETAIL_PAGE;
 use crate::frame::{Frame, go_to};
 use crate::kit::choice::{ChoiceOption, SelectSpec, select};
 use crate::kit::keys::{Key, KeyKind};
+use crate::kit::marks::step_blocks;
 use crate::kit::meters::{meter, problem_color};
-use crate::kit::pixel;
-use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::popup;
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
@@ -24,28 +24,17 @@ use crate::pages::Place;
 use crate::pages::deadline_detail::DeadlineDetailPage;
 use crate::records::deadlines_page::{FileProblemRecord, SpaceDeadlineRecord};
 use crate::records::files::SpaceFile;
-use crate::records::progress::LessonRow;
+use crate::records::progress::{DeadlineProgress, LessonRow};
 
-/// Homework / project problems card with numbered chips, Mark done, and Assignment file selector.
+/// Homework / project problems card with progress steps, numbered badges, and Assignment file selector.
 pub(crate) fn homework_card(
 	page: &Entity<DeadlineDetailPage>,
 	deadline: &SpaceDeadlineRecord,
+	progress: &DeadlineProgress,
 	files: &[SpaceFile],
-	saving: bool,
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
-	let p_done = page.clone();
-	let next_done = !deadline.done;
-	let tokens = &cx.look().tokens;
-	let mut done_btn = Key::new(ctl(DETAIL_PAGE, "hw-mark-done"), KeyKind::Tile)
-		.h(tokens.size.key)
-		.px(px(14.))
-		.child(Words::new(if deadline.done { "Mark not done" } else { "Mark done" }, Role::Key, tokens.text.one).named(DETAIL_PAGE, "hw-mark-done"));
-	if !saving {
-		done_btn = done_btn.on_click(move |_, _, cx| p_done.update(cx, |p, cx| p.toggle_done(next_done, cx)));
-	}
-
 	let next_num = (!deadline.done).then(|| deadline.problems.iter().find(|p| !p.done).map(|p| p.number.clone())).flatten();
 	let problems_el: AnyElement = if deadline.problems.is_empty() {
 		let msg = if deadline.assignment_file_id.is_some() {
@@ -105,26 +94,33 @@ pub(crate) fn homework_card(
 			.on_click(move |_, _, cx| p.update(cx, DeadlineDetailPage::open_assignment_file))
 	});
 
+	let progress_row = progress.problems.map(|p| {
+		let steps = step_blocks(p.done, p.total, cx);
+		let ink_two = cx.look().tokens.text.two;
+		let label = Words::new(format!("{} of {} problems done", p.done, p.total), Role::Ui, ink_two).named(DETAIL_PAGE, "hw-progress");
+		h_flex()
+			.id(reg("deadline:hw-progress"))
+			.w_full()
+			.flex_wrap()
+			.items_center()
+			.gap(px(12.))
+			.child(steps)
+			.child(label)
+			.test_support()
+			.into_any_element()
+	});
+
 	let tokens = &cx.look().tokens;
 	sheet(cx)
 		.id(reg("deadline:homework"))
 		.flex()
 		.flex_col()
 		.w_full()
-		.px(px(24.))
-		.pt(px(20.))
-		.pb(px(24.))
+		.px(px(22.))
+		.py(px(20.))
 		.gap(px(14.))
-		.child(
-			h_flex()
-				.w_full()
-				.min_h(px(48.))
-				.items_center()
-				.justify_between()
-				.gap(px(8.))
-				.child(Words::new("Problems", Role::Display, tokens.text.one).named(DETAIL_PAGE, "hw-title"))
-				.child(done_btn),
-		)
+		.child(Words::new("Problems", Role::Section, tokens.text.one).medium().named(DETAIL_PAGE, "hw-title"))
+		.children(progress_row)
 		.child(problems_el)
 		.child(
 			h_flex()
@@ -142,8 +138,8 @@ pub(crate) fn homework_card(
 
 fn problem_row(problem: &FileProblemRecord, is_next: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	// A done problem's check beside its number says so; its number is on the lit fill, and the next
-	// one on the highlight.
+	// A done problem's check beside its title says so; its number is on the selected fill, and the
+	// next one on the highlight.
 	let badge_bg = if problem.done {
 		tokens.surface.selected
 	} else if is_next {
@@ -152,7 +148,7 @@ fn problem_row(problem: &FileProblemRecord, is_next: bool, cx: &App) -> AnyEleme
 		tokens.surface.well
 	};
 	let title_fg = if problem.done { tokens.text.two } else { tokens.text.one };
-	let check = problem.done.then(|| PixelIcon::new(PixelGlyph::Check).size(px(10.)).color(tokens.text.one));
+	let check = problem.done.then(|| Icon::new(IconName::Check).size(px(14.)).text_color(tokens.status.right));
 	h_flex()
 		.w_full()
 		.min_w_0()
@@ -161,17 +157,18 @@ fn problem_row(problem: &FileProblemRecord, is_next: bool, cx: &App) -> AnyEleme
 		.py(px(4.))
 		.child(
 			div()
-				.relative()
-				.h(px(32.))
-				.w(px(44.))
+				.h(px(30.))
+				.min_w(px(38.))
+				.px(px(8.))
 				.flex_none()
 				.flex()
 				.items_center()
 				.justify_center()
-				.child(pixel::notched_backdrop(badge_bg, None))
+				.rounded(tokens.radius.mark_key)
+				.bg(badge_bg)
 				.child(Words::new(problem.number.clone(), Role::Count, tokens.text.one).named(DETAIL_PAGE, &format!("hw-num-{}", problem.number))),
 		)
-		.child(div().flex_1().min_w_0().child(Words::new(problem.title.clone(), Role::Section, title_fg).named(DETAIL_PAGE, &format!("hw-prob-{}", problem.number)).cut()))
+		.child(div().flex_1().min_w_0().child(Words::new(problem.title.clone(), Role::Ui, title_fg).named(DETAIL_PAGE, &format!("hw-prob-{}", problem.number)).cut()))
 		.children(check)
 		.into_any_element()
 }
@@ -191,7 +188,7 @@ pub(crate) fn deadline_lessons_card(frame: &Entity<Frame>, lessons: &[LessonRow]
 			let tokens = &cx.look().tokens;
 			let tag = lesson.unfinished.then(|| Words::new("In progress", Role::Ui, tokens.text.three).named(DETAIL_PAGE, &format!("lsn-st-{}", lesson.chat_id)));
 			Key::new(ctl(DETAIL_PAGE, &format!("lesson-{}", lesson.chat_id)), KeyKind::Row)
-				.w_full()
+				.mx(px(-8.))
 				.h(tokens.size.key)
 				.px(px(8.))
 				.gap(px(8.))
@@ -209,11 +206,10 @@ pub(crate) fn deadline_lessons_card(frame: &Entity<Frame>, lessons: &[LessonRow]
 			.flex()
 			.flex_col()
 			.w_full()
-			.px(px(24.))
-			.pt(px(20.))
-			.pb(px(24.))
+			.px(px(22.))
+			.py(px(20.))
 			.gap(px(12.))
-			.child(Words::new("Lessons", Role::Display, tokens.text.one).named(DETAIL_PAGE, "lessons-title"))
+			.child(Words::new("Lessons", Role::Section, tokens.text.one).medium().named(DETAIL_PAGE, "lessons-title"))
 			.children(rows)
 			.test_support()
 			.into_any_element(),

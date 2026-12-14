@@ -105,7 +105,7 @@ fn blank_square(cx: &App) -> Div {
 pub(crate) fn step_blocks(done: u32, total: u32, cx: &App) -> Div {
 	let tokens = &cx.look().tokens;
 	h_flex().flex_wrap().gap(px(3.)).children((0..total).map(|at| {
-		let fill = if at < done { tokens.text.one } else { tokens.surface.border };
+		let fill = if at < done { tokens.text.one } else { tokens.text.four };
 		let block = div().size(px(12.)).flex_none().bg(fill);
 		#[cfg(all(test, target_os = "macos"))]
 		let block = noted(block, "step", fill);

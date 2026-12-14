@@ -387,8 +387,7 @@ fn take_a_mock_opens_the_mock_dialog_and_makes_one_mock_with_nothing_sent_to_the
 	assert_eq!(list_mocks(&app, &space, None).unwrap().len(), 1, "Write the mock should make exactly one mock");
 	assert_eq!(app.stores.chats.list_chats().len(), chats, "a mock from Ideas started a chat, so a line went to the teacher");
 
-	// With the deadline's mock unfinished, its row goes on with that mock, as the deadline page's
-	// Continue mock key does, and makes none.
+	// With the deadline's mock unfinished, its Ideas row goes on with that mock and makes none.
 	let unfinished = create_mock_now(&app, &space, &deadline, 5, None).unwrap();
 	let (mut cx, window, frame) = live_space(&app, &space);
 	press_in_sight(&mut cx, window, ctl("progress", "ideas"));
@@ -396,12 +395,13 @@ fn take_a_mock_opens_the_mock_dialog_and_makes_one_mock_with_nothing_sent_to_the
 	wait_until(&mut cx, window, "the deadline's unfinished mock", |cx| cx.update(|cx| matches!(frame.read(cx).place(), Place::Mock { ref mock, .. } if *mock == unfinished)));
 	assert_eq!(list_mocks(&app, &space, None).unwrap().len(), 2, "going on with a mock made another");
 
-	// The deadline page's own mock key makes the same call and goes on with the same mock.
+	// The deadline page's Mocks panel lists the unfinished mock and opens it directly.
 	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Deadline(deadline.clone().into()), cx)));
-	wait_until(&mut cx, window, "the deadline page's Continue mock key", |cx| cx.update_window(window, |_, window, _| window.try_find(ctl("deadline", "mock-continue")).is_some()).unwrap());
-	click_and_settle(&mut cx, window, ctl("deadline", "mock-continue"));
-	wait_until(&mut cx, window, "the unfinished mock from the deadline's key", |cx| cx.update(|cx| matches!(frame.read(cx).place(), Place::Mock { ref mock, .. } if *mock == unfinished)));
-	assert_eq!(list_mocks(&app, &space, None).unwrap().len(), 2, "the deadline's key made a mock");
+	let row = ctl("deadline", &format!("mock-{unfinished}"));
+	wait_until(&mut cx, window, "the deadline page's mock row", |cx| cx.update_window(window, |_, window, _| window.try_find(row.clone()).is_some()).unwrap());
+	click_and_settle(&mut cx, window, row);
+	wait_until(&mut cx, window, "the unfinished mock from the deadline's Mocks panel", |cx| cx.update(|cx| matches!(frame.read(cx).place(), Place::Mock { ref mock, .. } if *mock == unfinished)));
+	assert_eq!(list_mocks(&app, &space, None).unwrap().len(), 2, "opening the unfinished mock made another");
 }
 
 /// Waits for the notice that the mocks could not be read, and checks it is drawn.
@@ -413,8 +413,8 @@ fn mocks_unread_said(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame
 }
 
 /// With the mocks folder's read permission taken away (its write kept), the deadline page says its
-/// mocks could not be read, and its Take a mock key and the Ideas row read them first and say so in
-/// a notice, never offering a new mock beside the unfinished one.
+/// mocks could not be read, and the Ideas row reads them first and says so in a notice, never
+/// offering a new mock beside the unfinished one.
 #[test]
 fn take_a_mock_says_so_when_the_mocks_cannot_be_read() {
 	use std::os::unix::fs::PermissionsExt;
@@ -428,9 +428,8 @@ fn take_a_mock_says_so_when_the_mocks_cannot_be_read() {
 	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Deadline(deadline.clone().into()), cx)));
 	let line = ElementId::Name("txt:deadline:mocks-failed".into());
 	wait_until(&mut cx, window, "the page's line that its mocks could not be read", |cx| cx.update_window(window, |_, window, _| window.try_find(line.clone()).is_some()).unwrap());
-	click_and_settle(&mut cx, window, ctl("deadline", "mock-take"));
-	mocks_unread_said(&mut cx, window, &frame);
-	assert!(!mock_box(&mut cx, window), "the page's key offered a new mock beside one that may wait");
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("deadline", "mock-take")).is_none()).unwrap(), "Take a mock button should not show on Deadline");
+	assert!(!mock_box(&mut cx, window), "the page offered a new mock beside one that may wait");
 
 	let (mut cx, window, frame) = live_space(&app, &space);
 	press_in_sight(&mut cx, window, ctl("progress", "ideas"));

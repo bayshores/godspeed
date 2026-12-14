@@ -1158,8 +1158,6 @@
 	"see-through-least-gray deadline words txt:deadline:plan-day-1-0 at": "Finding 1, 2.55: under 2.8 (words [161, 224, 190] on [130, 130, 130])",
 	"see-through-least-gray deadline words txt:deadline:plan-day-2-0 at": "Finding 1, 2.55: under 2.8 (words [161, 224, 190] on [130, 130, 130])",
 	"see-through-least-gray deadline words txt:deadline:study at": "Finding 1, 2.51: under 2.8 (words [235, 235, 235] on [149, 149, 149])",
-	"see-through-least-gray deadline words txt:deadline:tile-num at": "Finding 1, 2.48: under 2.8 (words [235, 235, 235] on [150, 150, 150])",
-	"see-through-least-gray deadline words txt:deadline:tile-unit at": "Finding 1, 2.54: under 2.8 (words [235, 235, 235] on [148, 148, 148])",
 	"see-through-least-gray deadline words txt:deadline:when at": "Finding 1, 2.55: under 2.8 (words [161, 224, 190] on [130, 130, 130])",
 	"see-through-least-gray deadline words txt:nav:days-spc_lin at": "Finding 1, 2.56: under 2.8 (words [223, 223, 223] on [139, 139, 139])",
 	"see-through-least-gray deadline words txt:nav:days-spc_span at": "Finding 1, 2.52: under 2.8 (words [223, 223, 223] on [140, 140, 140])",

@@ -377,13 +377,29 @@ fn a_long_list_scrolls_inside_the_sheet_and_cuts_a_long_title_in_short_and_large
 	}
 }
 
-/// How bright the page is at its foot's left, far from the sheet: the receded page is darker. The
-/// veil is the window's background drawn at a share of its opacity, and its layers do not mix in
-/// step with that share, so only "receding", "at rest" and "receded" are read from it; one function
-/// gives the sheet and the veil their share.
+/// How bright the page's left-side "Add a deadline" glass button is, far from the right-side
+/// sheet: under the veil the bright button recedes toward the dark background.
 fn page_light(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> u32 {
-	let at = cx.update_window(window, |_, window, _| window.viewport_size()).unwrap();
+	let key = bounds(cx, window, ctl("progress", "add-deadline"));
 	let picture = headless::picture(cx, window, "search-recede-sample");
+	let mut best = 0u32;
+	let x0 = f32::from(key.origin.x) + 4.;
+	let x1 = f32::from(key.right()) - 4.;
+	let y = key.center().y;
+	let mut x = x0;
+	while x <= x1 {
+		let sum: u32 = sample_pixel(&picture, px(x), y).0.iter().take(3).map(|channel| u32::from(*channel)).sum();
+		best = best.max(sum);
+		x += 3.;
+	}
+	best
+}
+
+/// How bright bare fog is at the foot's left, away from any page content: the veil leaves bare
+/// background pixels steady so no seam appears where the veil begins.
+fn bare_fog_light(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> u32 {
+	let at = cx.update_window(window, |_, window, _| window.viewport_size()).unwrap();
+	let picture = headless::picture(cx, window, "search-recede-fog");
 	sample_pixel(&picture, px(40.), at.height - px(40.)).0.iter().take(3).map(|channel| u32::from(*channel)).sum()
 }
 
@@ -396,9 +412,12 @@ fn search_drops_and_leaves_while_the_page_recedes_and_comes_back() {
 	settle(&mut cx, window);
 	let sheet_h = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| window.try_find(reg("sheet:search")).map(|sheet| f32::from(sheet.bounds().size.height))).unwrap();
 	let rest = page_light(&mut cx, window);
+	let fog_rest = bare_fog_light(&mut cx, window);
 	click_and_settle(&mut cx, window, ctl("nav", "search"));
 	let (full, receded) = (sheet_h(&mut cx).expect("Search did not open"), page_light(&mut cx, window));
+	let fog_receded = bare_fog_light(&mut cx, window);
 	assert!(receded + 6 < rest, "the page did not recede under the open sheet ({receded} against {rest})");
+	assert!(fog_receded.abs_diff(fog_rest) <= 4, "the veil shifted bare fog ({fog_receded} against {fog_rest}), which creates a visible seam");
 	press(&mut cx, window, "escape");
 	settle(&mut cx, window);
 	cx.update_window(window, |_, window, cx| window.click(ctl("nav", "search"), cx)).unwrap();

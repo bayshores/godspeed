@@ -1,14 +1,14 @@
-//! One Window Deadline sections:
-//! - `what_to_study_section`: `"What to study, weakest first"` serif heading + clean topic rows
-//!   (mono planned day in spot ink, 8 px status square, topic title, muted right stats), plus
-//!   interview study-guide button when needed.
-//! - `mocks_panel`: inline `MockBox` (Questions stepper, Time limit toggle, Minutes stepper,
-//!   Pick A space-colored `Write the mock`) and taken mocks list with inline `Remove it?`.
+//! One Window Deadline glass panels:
+//! - `what_to_study_section`: `"What to study"` glass panel with topic rows (planned day, 8 px
+//!   status square, topic title, muted right stats), plus interview study-guide button when needed.
+//! - `mocks_panel`: `"Mocks"` glass panel with taken mocks list (inline `Remove it?`) and inline
+//!   `MockBox` when opened.
 
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
 use gs_core::mocks::mock::MockState;
@@ -25,11 +25,10 @@ use crate::derive::deadline_keys::kind_takes_mocks;
 use crate::derive::progress::right_words;
 use crate::frame::{Frame, go_to};
 use crate::kit::choice::{ChoiceOption, segmented};
-use crate::kit::glass;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::step_blocks;
-use crate::kit::meters::status_color;
-use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
+use crate::kit::meters::{meter, status_color, tested_parts};
+use crate::kit::sheet::{inset, sheet};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -57,8 +56,8 @@ pub(crate) struct PathSpec<'a> {
 	pub(crate) mocks_failed: bool,
 }
 
-/// Draws the `"What to study, weakest first"` section directly in the centered Deadline column.
-pub(crate) fn what_to_study_section(spec: &PathSpec<'_>, cx: &App) -> Option<AnyElement> {
+/// Draws the `"What to study"` glass panel with readiness meter (when topics exist) and topic rows.
+pub(crate) fn what_to_study_section(spec: &PathSpec<'_>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let ahead = !spec.deadline.done && !spec.past;
 	let plan = plan_days(spec.today, &spec.deadline.date, &spec.progress.topics);
 	let all_strong = plan.is_empty() && !spec.progress.topics.is_empty() && spec.progress.topics.iter().all(|t| topic_status(t["rate"].as_f64()) == TopicStatus::Strong);
@@ -86,6 +85,23 @@ pub(crate) fn what_to_study_section(spec: &PathSpec<'_>, cx: &App) -> Option<Any
 		return None;
 	}
 
+	let readiness = (!spec.progress.topics.is_empty()).then(|| {
+		let shares: Vec<_> = spec.progress.topics.iter().map(|t| (topic_status(t["rate"].as_f64()), 1.)).collect();
+		let (shares, filled) = tested_parts(shares, cx);
+		let bar = meter(&format!("dl-head-topics:{}", spec.deadline.id), &shares, filled, Some(px(8.)), window, cx);
+		let ink_two = cx.look().tokens.text.two;
+		let label = spec.progress.ready.map(|r| Words::new(format!("{}% ready", (r * 100.0).round() as u32), Role::Ui, ink_two).named(DETAIL_PAGE, "path-readiness"));
+		h_flex()
+			.id(reg("deadline:readiness"))
+			.w_full()
+			.items_center()
+			.gap(px(12.))
+			.child(div().flex_1().min_w(px(120.)).child(bar))
+			.children(label)
+			.test_support()
+			.into_any_element()
+	});
+
 	let tokens = &cx.look().tokens;
 	let guide_btn = needs_guide.then(|| {
 		let p = spec.page.clone();
@@ -100,11 +116,16 @@ pub(crate) fn what_to_study_section(spec: &PathSpec<'_>, cx: &App) -> Option<Any
 	});
 
 	Some(
-		v_flex()
+		sheet(cx)
 			.id(reg("deadline:path"))
+			.flex()
+			.flex_col()
 			.w_full()
+			.px(px(22.))
+			.py(px(20.))
 			.gap(px(14.))
-			.child(Words::new("What to study, weakest first", Role::Display, tokens.text.one).named(DETAIL_PAGE, "path-title").wraps())
+			.child(Words::new("What to study", Role::Section, tokens.text.one).medium().named(DETAIL_PAGE, "path-title"))
+			.children(readiness)
 			.children(note_text.map(|line| Words::new(line, Role::Ui, tokens.text.two).named(DETAIL_PAGE, "path-note").wraps()))
 			.children(guide_btn)
 			.children(guide_err)
@@ -205,7 +226,7 @@ fn flat_topic_rows(topics: &[Json], tallies: &HashMap<SharedString, TopicTallyRe
 	v_flex().w_full().gap(px(2.)).children(rows).into_any_element()
 }
 
-/// Draws the inline `MockBox` (when open) and taken mocks list directly under the Deadline actions.
+/// Draws the `"Mocks"` glass panel with taken mocks and inline `MockBox` (when open).
 pub(crate) fn mocks_panel(spec: &PathSpec<'_>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	if !kind_takes_mocks(&spec.deadline.kind) {
 		return None;
@@ -228,11 +249,17 @@ pub(crate) fn mocks_panel(spec: &PathSpec<'_>, window: &mut Window, cx: &mut App
 		return None;
 	}
 
+	let tokens = &cx.look().tokens;
 	Some(
-		v_flex()
+		sheet(cx)
 			.id(reg("deadline:mocks"))
+			.flex()
+			.flex_col()
 			.w_full()
-			.gap(px(10.))
+			.px(px(22.))
+			.py(px(20.))
+			.gap(px(12.))
+			.child(Words::new("Mocks", Role::Section, tokens.text.one).medium().named(DETAIL_PAGE, "mocks-title"))
 			.children(box_el)
 			.children(failed)
 			.children(rows)
@@ -316,13 +343,13 @@ fn mock_box_card(page: &Entity<DeadlineDetailPage>, state: MockBoxState<'_>, win
 		.on_click(move |_, _, cx| p_cancel.update(cx, DeadlineDetailPage::close_mock_box));
 
 	let err_el = error.map(|msg| Words::new(msg.clone(), Role::Ui, tokens.error_ink()).named(DETAIL_PAGE, "mock-box-err").wraps());
-	v_flex()
+	inset(cx)
 		.id(reg("deadline:mock-box"))
+		.flex()
+		.flex_col()
 		.w_full()
-		.p(px(18.))
+		.p(px(16.))
 		.gap(px(12.))
-		.relative()
-		.child(glass::backdrop(tokens.glass.panel))
 		.child(q_stepper)
 		.child(h_flex().w_full().flex_wrap().items_center().justify_between().gap(px(8.)).child(Words::new("Time", Role::Ui, tokens.text.two).named(DETAIL_PAGE, "mock-time-lbl")).child(time_seg))
 		.children(m_stepper)
@@ -395,6 +422,7 @@ fn mock_row(spec: &PathSpec<'_>, mock: &MockSummaryRecord, asking: bool, busy: b
 	let day = mock_day_label(mock.ended_at.as_deref().unwrap_or(&mock.created_at));
 	let tokens = &cx.look().tokens;
 	let open_key = Key::new(ctl(DETAIL_PAGE, &format!("mock-{}", mock.id)), KeyKind::Row)
+		.ml(px(-8.))
 		.flex_1()
 		.min_w_0()
 		.h(tokens.size.key)
@@ -404,7 +432,7 @@ fn mock_row(spec: &PathSpec<'_>, mock: &MockSummaryRecord, asking: bool, busy: b
 		.child(div().flex_1().min_w_0().child(Words::new(day, Role::Count, tokens.text.two).named(DETAIL_PAGE, &format!("mock-d-{}", mock.id)).cut()))
 		.children(score_meter)
 		.child(Words::new(mock_row_line(mock), Role::Count, tokens.text.one).named(DETAIL_PAGE, &format!("mock-s-{}", mock.id)))
-		.child(PixelIcon::new(PixelGlyph::Chevron).color(tokens.text.three))
+		.child(Icon::new(IconName::ChevronRight).size(px(14.)).text_color(tokens.text.three))
 		.on_click(go_to(spec.frame, Place::Mock { space: spec.space_id.clone(), mock: mock.id.clone() }, window));
 	let (p_rm, mid) = (spec.page.clone(), mock.id.clone());
 	let remove = format!("Remove Mock {}", mock.n);

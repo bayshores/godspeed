@@ -20,6 +20,7 @@ use crate::headless;
 use crate::kit::deadlines::model::DETAIL_PAGE;
 use crate::kit::{ctl, reg};
 use crate::layout_check::Found;
+use crate::pages::deadline_detail::DeadlineDetailPage;
 use crate::pages::{Place, SpacePage};
 use crate::records::deadlines_page::{
 	DeadlineAboutData, DeadlineDetailData, DeadlineRequestView, FileProblemRecord, MockSummaryRecord, SpaceDeadlineRecord, TopicTallyRecord,
@@ -250,6 +251,70 @@ fn sample_exam_lessons(now_ms: i64, deadline_id: &SharedString) -> Vec<LessonRow
 	]
 }
 
+fn sample_empty_late_detail(now_ms: i64) -> DeadlineDetailData {
+	let (d_final, ms_final) = day_offset(now_ms, -6);
+	let deadline = SpaceDeadlineRecord {
+		id: "dl_final".into(),
+		kind: "exam".into(),
+		name: "Final".into(),
+		date: d_final,
+		time: Some("17:30".to_owned()),
+		due_ms: Some(ms_final),
+		file_ids: Vec::new(),
+		left_out_ids: Vec::new(),
+		source: None,
+		assignment_file_id: None,
+		about_file_id: None,
+		done: false,
+		problems: Vec::new(),
+	};
+	let progress = DeadlineProgress {
+		id: deadline.id.clone(),
+		date: deadline.date.clone(),
+		days_until: -6,
+		done: false,
+		has_files: false,
+		can_take_mock: false,
+		topics: Vec::new(),
+		ready: None,
+		problems: None,
+		continue_study: None,
+		continue_study_chat_id: None,
+		continue_homework: None,
+		continue_next: None,
+		continue_in: None,
+		study_ended_today: false,
+		work_on_next: Vec::new(),
+	};
+	DeadlineDetailData {
+		space_id: SPACE_ID.into(),
+		space_name: "CSE 21".into(),
+		deadline: deadline.clone(),
+		all_deadlines: vec![deadline],
+		files: sample_files(now_ms),
+		progress,
+		today: local_day(now_ms),
+		topic_tallies: HashMap::new(),
+		coverage: HashMap::new(),
+		lessons: Vec::new(),
+		about: None,
+		request: DeadlineRequestView::default(),
+		mocks: Vec::new(),
+		progress_failed: false,
+		mocks_failed: false,
+	}
+}
+
+pub(super) fn prepare_empty_late_deadline(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
+	let detail = sample_empty_late_detail(clock::now_ms());
+	cx.update_window(window, |_, _, cx| {
+		let page = frame.read(cx).deadline_detail().clone();
+		page.update(cx, |p, cx| p.set_fixture(detail, cx));
+	})
+	.unwrap();
+	settle(cx, window);
+}
+
 fn sample_homework_detail(now_ms: i64) -> DeadlineDetailData {
 	let deadlines = sample_deadlines_list(now_ms);
 	let files = sample_files(now_ms);
@@ -367,20 +432,25 @@ pub(super) fn deadlines_tab_dialog_and_detail_pass_at_all_four_widths() {
 		breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 		assert!(breaches.is_empty(), "deadline detail at {width}:\n{}", breaches.join("\n"));
 
+		if pictures {
+			headless::save_picture(&mut cx, window, &format!("deadline-detail-{}", width as i32));
+		}
+
 		if (width - 1500.).abs() < 1. {
-			// Open inline MockBox via "Take a mock" and capture the rich 1500px detail screenshot.
-			cx.update_window(window, |_, window, cx| window.click(ctl(DETAIL_PAGE, "mock-take"), cx)).unwrap();
+			// Take a mock button is intentionally removed from Deadline detail; MockBox opens via Ideas.
+			assert!(cx.update_window(window, |_, window, _| window.try_find(ctl(DETAIL_PAGE, "mock-take")).is_none()).unwrap(), "Take a mock button should not show on Deadline");
+			cx.update_window(window, |_, _, cx| frame.read(cx).deadline_detail().clone().update(cx, DeadlineDetailPage::open_mock_box)).unwrap();
 			settle(&mut cx, window);
 			assert!(cx.update_window(window, |_, window, _| window.try_find(reg("deadline:mock-box")).is_some()).unwrap(), "MockBox should open");
 			let mock_breaches = check_frame_rules(&mut cx, window, class);
 			assert!(mock_breaches.is_empty(), "deadline detail with MockBox at 1500:\n{}", mock_breaches.join("\n"));
 			if pictures {
-				headless::save_picture(&mut cx, window, "deadline-detail-1500");
+				headless::save_picture(&mut cx, window, "deadline-detail-mockbox-1500");
 			}
-			// A second press of Take a mock closes the box, as its Cancel key does.
-			cx.update_window(window, |_, window, cx| window.click(ctl(DETAIL_PAGE, "mock-take"), cx)).unwrap();
+			// Cancel closes the MockBox.
+			cx.update_window(window, |_, window, cx| window.click(ctl(DETAIL_PAGE, "mock-cancel"), cx)).unwrap();
 			settle(&mut cx, window);
-			assert!(cx.update_window(window, |_, window, _| window.try_find(reg("deadline:mock-box")).is_none()).unwrap(), "a second Take a mock left the MockBox open");
+			assert!(cx.update_window(window, |_, window, _| window.try_find(reg("deadline:mock-box")).is_none()).unwrap(), "Cancel left the MockBox open");
 			// Remove deadline in the edit dialog asks first, with Cancel as the way back.
 			cx.update_window(window, |_, window, cx| frame.read(cx).deadline_detail().clone().update(cx, |p, cx| p.open_edit(window, cx))).unwrap();
 			settle(&mut cx, window);
@@ -398,23 +468,47 @@ pub(super) fn deadlines_tab_dialog_and_detail_pass_at_all_four_widths() {
 		}
 	}
 
-	// 3. Homework deadline detail (Problems card + assignment file selector + Study & Work on it keys).
-	{
-		let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Deadline("dl_hw4".into()));
-		let hw = sample_homework_detail(now_ms);
-		cx.update_window(window, |_, _, cx| {
-			let page = frame.read(cx).deadline_detail().clone();
-			page.update(cx, |p, cx| p.set_fixture(hw, cx));
-		})
-		.unwrap();
-		settle(&mut cx, window);
-		let breaches = check_frame_rules(&mut cx, window, crate::look::compose::Width::Wide);
-		assert!(breaches.is_empty(), "homework deadline detail at 1500:\n{}", breaches.join("\n"));
-		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("deadline:homework")).is_some()).unwrap(), "HomeworkCard should show");
-	}
-
+	check_sparse_overdue_detail(now_ms, pictures);
+	check_homework_detail(now_ms, pictures);
 	says_when_its_progress_could_not_be_read(now_ms, pictures);
 	says_when_its_mocks_could_not_be_read(now_ms, pictures);
+}
+
+/// Sparse overdue deadline (no files, no topics, no mocks, no about) passes layout and Tab reach at all four widths.
+fn check_sparse_overdue_detail(now_ms: i64, pictures: bool) {
+	for (width, class) in WIDTHS {
+		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Deadline("dl_final".into()));
+		prepare_empty_late_deadline(&mut cx, window, &frame);
+		let mut breaches = check_frame_rules(&mut cx, window, class);
+		let asked = frames_asked_at_rest(&mut cx, window);
+		if asked > 0 {
+			breaches.push(format!("sparse overdue deadline asked for {asked} frames at rest"));
+		}
+		breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
+		assert!(breaches.is_empty(), "sparse overdue deadline at {width}:\n{}", breaches.join("\n"));
+		if pictures {
+			headless::save_picture(&mut cx, window, &format!("deadline-empty-late-{}", width as i32));
+		}
+	}
+}
+
+/// Homework deadline detail (Problems card + assignment file selector + Study & Work on it keys).
+fn check_homework_detail(now_ms: i64, pictures: bool) {
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Deadline("dl_hw4".into()));
+	let hw = sample_homework_detail(now_ms);
+	cx.update_window(window, |_, _, cx| {
+		let page = frame.read(cx).deadline_detail().clone();
+		page.update(cx, |p, cx| p.set_fixture(hw, cx));
+	})
+	.unwrap();
+	settle(&mut cx, window);
+	let breaches = check_frame_rules(&mut cx, window, crate::look::compose::Width::Wide);
+	assert!(breaches.is_empty(), "homework deadline detail at 1500:\n{}", breaches.join("\n"));
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("deadline:homework")).is_some()).unwrap(), "HomeworkCard should show");
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl(DETAIL_PAGE, "hw-mark-done")).is_none()).unwrap(), "Duplicate Mark done button should not show in Problems");
+	if pictures {
+		headless::save_picture(&mut cx, window, "deadline-homework-1500");
+	}
 }
 
 /// A deadline page whose mocks could not be read says so with Try again where they would show.
@@ -465,8 +559,8 @@ fn says_when_its_progress_could_not_be_read(now_ms: i64, pictures: bool) {
 	}
 }
 
-/// In its last hour the countdown tile counts minutes, and its digits keep one width, so the
-/// number holds still as a "1" comes or goes.
+/// In its last hour the status line counts minutes, and its digits keep one width, so the line
+/// holds still as a "1" comes or goes.
 #[test]
 fn the_countdown_tile_holds_still_as_its_minutes_change() {
 	use gs_base::time::MINUTE_MS;
@@ -481,9 +575,9 @@ fn the_countdown_tile_holds_still_as_its_minutes_change() {
 		})
 		.unwrap();
 		settle(&mut cx, window);
-		let tile = cx.update_window(window, |_, window, _| window.find(gpui_kit::ElementId::Name("txt:deadline:tile-num".into())).bounds()).unwrap();
-		tile.size.width
+		let status = cx.update_window(window, |_, window, _| window.find(gpui_kit::ElementId::Name("txt:deadline:status".into())).bounds()).unwrap();
+		status.size.width
 	};
 	let (ones, eights) = (width_at(10.5), width_at(47.5));
-	assert!((ones - eights).abs() < px(0.5), "the tile's 11 is {ones:?} wide and its 48 is {eights:?}: its digits are not tabular");
+	assert!((ones - eights).abs() < px(0.5), "the status line's 11 is {ones:?} wide and its 48 is {eights:?}: its digits are not tabular");
 }
