@@ -30,9 +30,9 @@ So godspeed keeps all of that outside the chat. Your lessons, your answers, how 
 
 ## How it teaches
 
-Each thing you study gets its own space with your slides, PDFs, notes and lecture recordings, so the teacher works from your actual class and not from whatever it thinks the topic is. It starts by working out where your understanding stops and builds up from there one step at a time. You guess before it explains and say how sure you are, which is how it catches the stuff you think you know but don't. Old questions come back when they're due, and godspeed grades those itself so they don't cost you any tokens.
+Each thing you study gets its own space with your slides, PDFs, notes and lecture recordings, so the teacher works from your actual material and not from whatever it thinks the topic is. It starts by working out where your understanding stops and builds up from there one step at a time. You guess before it explains and say how sure you are, which is how it catches the stuff you think you know but don't. Old questions come back when they're due, and godspeed grades those itself so they don't cost you any tokens.
 
-Homework mode gives hints but won't hand you the answer, and there are mock exams too. When you're not sure what to ask, Ideas shows what the teacher can do with the thing you're looking at, like the problem you're on, a file or a deadline, and most of them start with one press.
+Homework mode gives hints but won't hand you the answer, and there are mock exams too. You're never stuck on a check either, so you can answer it, skip it, or just keep talking. When you're not sure what to ask, Ideas shows what the teacher can do with the thing you're looking at, like the problem you're on, a file or a deadline, and most of them start with one press. On a Mac or Linux, you can also run `godspeed chat` in a code folder to work beside your own editor while the same chat stays live in the app, and `/test` runs a coding problem's tests whenever you save.
 
 <table>
   <tr>
@@ -40,7 +40,7 @@ Homework mode gives hints but won't hand you the answer, and there are mock exam
     <td width="50%"><img src="docs/assets/chats-and-files.png" alt="The Chats and files sheet over a space's page, with the space's chats on one side and its files and what the teacher made on the other"></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/assets/deadline.png" alt="A deadline's page, with the days left, how ready you are, Study and Take a mock, what to study weakest first, the files it covers and its lessons"></td>
+    <td width="50%"><img src="docs/assets/deadline.png" alt="A deadline's page in glass panels, with the days left, Study and Mark done, mocks, what to study weakest first with readiness, the files it covers and its lessons"></td>
     <td width="50%"><img src="docs/assets/graph.png" alt="The Graph with All spaces on, showing the topics and facts of every space at once"></td>
   </tr>
 </table>
@@ -51,7 +51,7 @@ Homework mode gives hints but won't hand you the answer, and there are mock exam
 
 You need Claude Code 2.1.331+ or Codex 0.169.0+, and on a Mac, macOS 14 or newer and an Apple chip. Windows will warn you that the app isn't signed yet (More info, then Run anyway), and Linux also has a [.deb](https://github.com/bayshores/godspeed/releases/latest/download/godspeed-linux-x64.deb).
 
-godspeed runs your agent in its own `~/godspeed` folder without your plugins and MCP servers, so lessons stay out of your normal chats and don't drag extra tokens along. It isn't offline though, since your agent still talks to Claude or OpenAI like it normally does.
+godspeed runs your agent in its own `~/godspeed` folder so lessons stay out of your normal chats. Your agent's installed skills, plugins and MCP servers are available during lessons by default, and you can turn Own skills and tools off in Settings if you'd rather not drag extra tokens along. It isn't offline though, since your agent still talks to Claude or OpenAI like it normally does.
 
 ## Where it came from
 

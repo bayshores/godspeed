@@ -1,5 +1,22 @@
 [
 	{
+		"version": "0.6.88",
+		"date": "2026-12-13",
+		"changes": [
+			"godspeed now has a frosted glass look over a soft tinted fog that matches the open space's color, with a new app icon and custom color choices for every space.",
+			"Settings, Appearance lets you pick between Fog, See-through on a Mac, your own picture, or a plain color, plus a Darkness slider, reading font, and text size.",
+			"Home is gone so everything stays inside your spaces. When no spaces are open, godspeed opens on the + page to start a space, and older loose chats stay available in Unsorted chats under Menu and search until you move them into a space.",
+			"Each space puts its nearest deadline, readiness, Ask anything box, Quick check, and Chats and files sheet in one calm layout, with open files sitting cleanly beside the page or beside a chat.",
+			"The Deadline page now uses matching glass panels for progress, weak topics, linked files, mocks, and lessons, and fixes a subtle backdrop seam and narrow-window sheet clipping.",
+			"You are never locked into a waiting question or forced to click Continue. You can answer a check, send a message, switch tasks, or pick an Ideas action right away, and skipped checks do not count wrong.",
+			"Run godspeed chat from any code folder on Mac or Linux to study beside your own editor while the same chat stays live in the window, with /test running coding problem tests automatically on save without extra tokens.",
+			"You can choose Short or Longer teacher replies per space in Edit space, and prompts and dialogs now fit any learner rather than only school courses.",
+			"Transitions between a space overview and a chat inside it now lift and fade smoothly, Knowledge Graph cluster dragging glides without neighbor jumps or label flicker, crowded tab names fade softly before folding, and Esc leaves Settings cleanly.",
+			"Cheat sheets are no longer a separate mode. Any cheat sheets you already made stay as regular PDFs in their space, and your teacher can still create study documents whenever you ask.",
+			"Your agent's installed skills, plugins, and MCP servers are now available in lessons and chats, with an Own skills and tools switch in Settings, Teacher if you want to turn them off, plus faster startup, smoother scrolling, and cleaner math and code wrapping."
+		]
+	},
+	{
 		"version": "0.6.87",
 		"date": "2026-12-04",
 		"changes": [
