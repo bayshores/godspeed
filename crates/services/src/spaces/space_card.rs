@@ -13,6 +13,7 @@ use gs_core::messages::role::is_custom;
 use gs_core::contracts::space::is_recording_file;
 use gs_core::graph::topics::resolve_topics;
 use gs_core::messages::native_messages::new_space_context_message;
+use gs_core::spaces::space_record::is_unnamed;
 use gs_json::{Json, Obj, json};
 
 use crate::App;
@@ -123,6 +124,9 @@ pub fn space_card_for(app: &App, record: &Json) -> Result<Json, String> {
 	let mut card = Obj::new();
 	card.insert("spaceId", record["id"].clone());
 	card.insert("name", record["name"].clone());
+	if is_unnamed(record) {
+		card.insert("unnamed", true);
+	}
 	card.insert("description", record["description"].clone());
 	if let Some(folder) = record["linkedFolder"].as_str().filter(|f| !f.is_empty()) {
 		card.insert("linkedFolder", folder);

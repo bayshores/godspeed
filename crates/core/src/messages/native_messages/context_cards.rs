@@ -37,10 +37,19 @@ pub fn new_study_context_message(text: &str, custom_type: &str) -> Json {
 	Json::Obj(marker(new_message_id(), custom_type, text, false, Json::Null))
 }
 
-/// The model-facing space card text. `card` is `{spaceId, name, description, files, topics?}`.
-/// It counts the files; read_space lists them when asked (`space_files_text`).
+/// What the card of a space nobody has named asks of the teacher.
+const NAME_THE_SPACE: &str = "The learner just made this space and nobody has named it. In your first reply, after your words to the learner, call update_space once: \
+	a name of two to four words for what they are working on, and a description only of what they told you (their level, their source, what they work toward). \
+	Do not mention the naming.";
+
+/// The model-facing space card text. `card` is `{spaceId, name, description, files, topics?}`,
+/// with `unnamed` while nobody has named the space. It counts the files; read_space lists them
+/// when asked (`space_files_text`).
 pub fn space_card_text(card: &Json) -> String {
 	let mut lines = vec!["[Space context] — this lesson belongs to one of the learner's spaces:".to_owned(), String::new(), format!("Space: {}", js_string(card.get("name")))];
+	if card["unnamed"].as_bool() == Some(true) {
+		lines.push(NAME_THE_SPACE.to_owned());
+	}
 	let description = text::trim(card["description"].str_or_empty());
 	if !description.is_empty() {
 		lines.extend(["".to_owned(), "About the space (the learner's own words):".to_owned(), description.to_owned()]);
@@ -204,6 +213,8 @@ mod tests {
 		assert_eq!(space_files_text(&card, Some("hw9")), "No space files match \"hw9\" (2 files in space).");
 		let bare = json!({ "name": "X", "description": "", "files": [], "topics": [] });
 		assert_eq!(space_card_text(&bare), "[Space context] — this lesson belongs to one of the learner's spaces:\n\nSpace: X");
+		let unnamed = space_card_text(&json!({ "spaceId": "c", "name": "New space", "unnamed": true, "description": "", "files": [] }));
+		assert!(unnamed.ends_with(&format!("Space: New space\n{NAME_THE_SPACE}")), "{unnamed}");
 		assert_eq!(space_files_text(&bare, None), "");
 		assert_eq!(new_space_context_message(&bare)["details"], bare);
 		assert_eq!(new_study_context_message("t", "homework-context")["display"], json!(false));

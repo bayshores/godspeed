@@ -249,6 +249,9 @@ pub fn read_space_record(parsed: &Json, now: i64, fresh_color: impl FnOnce() -> 
 	out.insert("updatedAt", updated_at);
 	// A space closed before the rename was saved as `archived`.
 	out.insert("closed", parsed["closed"].as_bool() == Some(true) || parsed["archived"].as_bool() == Some(true));
+	if parsed["unnamed"].as_bool() == Some(true) {
+		out.insert("unnamed", true);
+	}
 	if is_str(&parsed["linkedFolder"]) {
 		out.insert("linkedFolder", parsed["linkedFolder"].clone());
 	}
@@ -350,6 +353,22 @@ fn note_passed(record: &Json, now_ms: i64) -> bool {
 	})
 }
 
+/// Whether nobody has named the space yet (`new_space_record`).
+pub fn is_unnamed(record: &Json) -> bool {
+	record["unnamed"].as_bool() == Some(true)
+}
+
+/// Whether the record is as a new, unnamed space was made: nothing typed, added or picked in it.
+/// Its chats are not in the record; the caller counts them.
+pub fn is_untouched(record: &Json) -> bool {
+	let unset = ["linkedFolder", "waitingDeadline", "signature", "icon", "note", "rules", "replies", "path"];
+	is_unnamed(record)
+		&& record["description"].str_or_empty().is_empty()
+		&& record["files"].items().is_empty()
+		&& record["deadlines"].items().is_empty()
+		&& unset.iter().all(|key| record.get(key).is_none())
+}
+
 /// A space's line in the space list.
 pub fn summarize(record: &Json, now_ms: i64) -> Json {
 	let files = record["files"].items();
@@ -403,6 +422,13 @@ mod tests {
 		for other in [json!("short"), json!("huge"), json!(null)] {
 			assert!(read(other.clone()).get("replies").is_none(), "{other:?}");
 		}
+	}
+
+	#[test]
+	fn an_unnamed_space_is_still_unnamed_when_read_back() {
+		let read = |unnamed: Json| read_space_record(&json!({ "id": "spc_a", "name": "New space", "createdAt": "c", "updatedAt": "u", "version": 13, "files": [], "unnamed": unnamed }), 0, || 1).unwrap();
+		assert!(is_untouched(&read(json!(true))));
+		assert!(read(json!(false)).get("unnamed").is_none());
 	}
 
 	#[test]

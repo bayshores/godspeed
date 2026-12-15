@@ -118,7 +118,7 @@ pub(super) fn more_screens() -> Vec<(&'static str, &'static str, Screen)> {
 				settle(cx, window);
 			}),
 		),
-		("space_dialogs:all", "reg:dialog:space-dialog", Screen { data: |_| progress_views::progress_full(clock::now_ms()), ..screen("add-space", progress(), add_space) }),
+		("space_dialogs:all", "reg:dialog:space-dialog", Screen { data: |_| progress_views::progress_full(clock::now_ms()), ..screen("edit-space", progress(), edit_space) }),
 		(
 			"state:all",
 			"ctl:head:zoom",
@@ -266,10 +266,14 @@ fn ask_question(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &En
 	settle(cx, window);
 }
 
-fn add_space(cx: &mut HeadlessAppContext, window: AnyWindowHandle, _: &Entity<Frame>) {
-	click_in_sight(cx, window, ctl("nav", "add-space"));
+fn edit_space(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
+	click_in_sight(cx, window, ctl("nav", &format!("space-more-{}", progress_views::FULL)));
+	settle(cx, window);
+	click_in_sight(cx, window, ctl("menu", "edit-space"));
 	settle(cx, window);
 	// Saving with no name shows the dialog's error line.
+	let dialog = cx.update(|cx| frame.read(cx).space_dialog().cloned()).expect("Edit space did not open");
+	cx.update_window(window, |_, window, cx| dialog.update(cx, |state, cx| state.name_input.update(cx, |input, cx| input.set_value("", window, cx)))).unwrap();
 	click_in_sight(cx, window, ctl("space-dialog", "save"));
 	settle(cx, window);
 }

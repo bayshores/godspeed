@@ -14,7 +14,7 @@ use crate::kit::notice::{NOTICE_FOR, NoticeSpec};
 use crate::kit::popup::{self, OnAction};
 use crate::kit::search;
 use crate::kit::space_dialogs;
-use crate::pages::space_dialog::{SpaceDialogMode, SpaceDialogState};
+use crate::pages::space_dialog::SpaceDialogState;
 use crate::pages::{Place, SpacePage};
 
 /// Which destructive action an "Ask first" dialog is asking about.
@@ -126,7 +126,7 @@ impl Frame {
 		self.run_reopen_space(space_id, false, cx);
 	}
 
-	/// Reopens a closed space from the sidebar "+ Add a space" menu and navigates straight to it.
+	/// Reopens a closed space from the Menu or the "+" page and navigates straight to it.
 	pub(crate) fn reopen_and_open_space(&mut self, space_id: SharedString, cx: &mut Context<Self>) {
 		self.run_reopen_space(space_id, true, cx);
 	}
@@ -157,33 +157,59 @@ impl Frame {
 		);
 	}
 
-	/// Opens the "Add a space" dialog from the sidebar "+ Add a space" control.
-	pub(crate) fn open_add_space(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		self.open_space_dialog(SpaceDialogMode::Create, window, cx);
+	/// The "+" key: makes a space with no name yet and goes to it, so the learner types at once.
+	/// The teacher names it in its first chat.
+	pub(crate) fn add_new_space(&mut self, cx: &mut Context<Self>) {
+		let Some(app) = self.app.clone() else { return };
+		self._add_space = bridge::read(
+			cx,
+			"add space",
+			move || gs_services::spaces::add_new_space(&app).map_err(|failure| failure.error),
+			|frame, result, cx| match result.and_then(|made| made) {
+				Ok(space) => {
+					let id = SharedString::from(space["id"].str_or_empty().to_owned());
+					frame.new_space = Some(id.clone());
+					frame.open_when_space_ready(id, cx);
+				}
+				Err(err) => {
+					eprintln!("[space] couldn't add a space: {err}");
+					frame.notify_notice(NoticeSpec { space_color: None, words: "Couldn't add a space. Try again.".into(), error: true, undo: None }, cx);
+				}
+			},
+		);
 	}
 
-	/// Opens the "Edit space" dialog from a space header's pencil button.
+	/// Removes each new space the learner left as it was made, but `keep`, the one now shown.
+	pub(super) fn drop_untouched_spaces(&self, keep: Option<SharedString>, cx: &mut Context<Self>) {
+		let Some(app) = self.app.clone() else { return };
+		bridge::read(
+			cx,
+			"drop untouched spaces",
+			move || gs_services::spaces::drop_untouched_spaces(&app, keep.as_deref()),
+			|_, result, _| {
+				if let Err(err) = result.and_then(|dropped| dropped) {
+					eprintln!("[space] couldn't remove an untouched new space: {err}");
+				}
+			},
+		)
+		.detach();
+	}
+
+	/// Opens the "Edit space" dialog from a space tab's menu.
 	pub(crate) fn open_edit_space(&mut self, space_id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
-		self.open_space_dialog(SpaceDialogMode::Edit { space_id }, window, cx);
-	}
-
-	fn open_space_dialog(&mut self, mode: SpaceDialogMode, window: &mut Window, cx: &mut Context<Self>) {
 		let back_to = window.focused(cx).unwrap_or_else(|| self.focus.clone());
 		let open = Open::new(back_to, window, cx);
 		let this = cx.weak_entity();
 		let app = self.app.clone();
-		let fallback = match &mode {
-			SpaceDialogMode::Edit { space_id } => self.feed.read(cx).data().spaces.ready().and_then(|spaces| spaces.iter().find(|s| &s.id == space_id).cloned()),
-			SpaceDialogMode::Create => None,
-		};
-		let entity = cx.new(|cx| SpaceDialogState::new(this, app, mode, fallback, open, window, cx));
+		let fallback = self.feed.read(cx).data().spaces.ready().and_then(|spaces| spaces.iter().find(|s| s.id == space_id).cloned());
+		let entity = cx.new(|cx| SpaceDialogState::new(this, app, space_id, fallback, open, window, cx));
 		let sub = cx.observe(&entity, |_, _, cx| cx.notify());
 		self.space_dialog = Some(entity);
 		self._space_dialog_sub = Some(sub);
 		cx.notify();
 	}
 
-	/// Renders the open Add space / Edit space dialog, dropping it once its leave finishes.
+	/// Renders the open Edit space dialog, dropping it once its leave finishes.
 	pub(super) fn space_dialog_drawn(&mut self, teacher: &SharedString, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
 		if self.space_dialog.as_ref().is_some_and(|d| d.read(cx).open.gone(window, cx)) {
 			self.space_dialog = None;

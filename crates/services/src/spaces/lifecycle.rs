@@ -8,7 +8,8 @@ use gs_base::clock;
 use gs_base::tasks::detach;
 use gs_core::contracts::chat::{TALK_CHAT_ID, extracts_facts};
 use gs_core::graph::graph_deletion::ChatDeleteMode;
-use gs_json::Json;
+use gs_core::spaces::space_record::is_untouched;
+use gs_json::{Json, Obj};
 
 use super::space_card::apply_space_card;
 use super::files::{source_id_for};
@@ -99,13 +100,42 @@ async fn run_delete_space(app: &Arc<App>, id: &str) -> SpaceOutcome<Vec<String>>
 		}
 		app.stores.spaces.delete_space(id).map_err(SpaceFailure::thrown)?;
 	}
+	forget_space(app, id);
+	Ok(lesson_ids)
+}
+
+/// Drops what the services keep in memory of a space whose folder is gone.
+fn forget_space(app: &Arc<App>, id: &str) {
 	app.stores.graphs.forget_graph_store(id);
 	app.search.forget_space_search(id);
 	app.spaces.folder_scans.lock().remove(id);
 	app.spaces.seen_files.lock().remove(id);
 	app.spaces.file_links.lock().remove(id);
 	super::folder_watch::sync_folder_watchers(app);
-	Ok(lesson_ids)
+}
+
+/// A new space with no name yet, as the "+" key makes it. Its space card asks the teacher to
+/// name it.
+pub fn add_new_space(app: &App) -> SpaceOutcome<Json> {
+	app.stores.spaces.create_space(&Json::Obj(Obj::new())).map_err(SpaceFailure::thrown)
+}
+
+/// Removes each new space left as it was made: no name, no chat, nothing added (`is_untouched`).
+/// `keep` is the one the window shows. A chat is created under the space's lock, so a space is
+/// never removed with a chat just born in it.
+pub fn drop_untouched_spaces(app: &Arc<App>, keep: Option<&str>) -> Result<(), String> {
+	for record in app.stores.spaces.list_space_records() {
+		let id = record["id"].str_or_empty();
+		if Some(id) == keep || !is_untouched(&record) {
+			continue;
+		}
+		let _space = app.locks.lock(LockKey::Space(id));
+		let still = app.stores.spaces.get_space(id).is_some_and(|now| is_untouched(&now)) && app.stores.chats.list_space_chats(id).is_empty();
+		if still && app.stores.spaces.delete_space(id)? {
+			forget_space(app, id);
+		}
+	}
+	Ok(())
 }
 
 fn space_of(lesson: &Json) -> Option<&str> {
@@ -253,4 +283,28 @@ mod tests {
 		let err = move_chat_to_space(&app, TALK_CHAT_ID, &algebra).await.unwrap_err();
 		assert_eq!(err.code, "talk_kept");
 	}
+	#[test]
+	fn a_new_space_left_as_made_is_removed_and_one_with_a_chat_or_the_one_shown_stays() {
+		let root = scratch_dir("untouched-spaces");
+		let app = test_app(&root);
+		let named = app.stores.spaces.create_space(&gs_json::json!({ "name": "Algebra" })).unwrap()["id"].str_or_empty().to_owned();
+		let new_space = || add_new_space(&app).unwrap()["id"].str_or_empty().to_owned();
+		let (left, shown, used) = (new_space(), new_space(), new_space());
+		crate::turns::lessons::create_chat(&app, "What is a group?", Some(&used)).unwrap().unwrap();
+		let card = app.stores.chats.list_space_chats(&used)[0]["id"].str_or_empty().to_owned();
+		let card = gs_json::stringify(&app.stores.chats.get_chat(&card).unwrap()["messages"]);
+		assert!(card.contains("nobody has named it"), "the first chat's space card does not ask for a name: {card}");
+
+		drop_untouched_spaces(&app, Some(&shown)).unwrap();
+		let there = |id: &str| app.stores.spaces.get_space(id).is_some();
+		assert!(!there(&left), "a new space left as made stayed");
+		assert!(there(&shown) && there(&used) && there(&named), "a space that is shown, used or named was removed");
+
+		// Named by the teacher, it is a space like any other.
+		update_space(&app, &shown, &gs_json::json!({ "name": "Group theory" })).unwrap();
+		drop_untouched_spaces(&app, None).unwrap();
+		assert!(there(&shown));
+		assert_eq!(app.stores.spaces.get_space(&shown).unwrap().get("unnamed"), None);
+	}
+
 }

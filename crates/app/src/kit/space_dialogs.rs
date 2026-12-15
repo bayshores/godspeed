@@ -1,4 +1,4 @@
-//! Quiet's Add space and Edit space dialogs, built on `kit::dialog`,
+//! Quiet's Edit space dialog, built on `kit::dialog`,
 //! `kit::field`, and `kit::choice::segmented`.
 
 use std::rc::Rc;
@@ -24,7 +24,7 @@ use super::{ctl, reg};
 use crate::derive::space_dialog::SignatureKind;
 use crate::look::ActiveLook as _;
 use crate::motion::{self, Travel};
-use crate::pages::space_dialog::{SpaceDialogAsk, SpaceDialogMode, SpaceDialogState};
+use crate::pages::space_dialog::{SpaceDialogAsk, SpaceDialogState};
 use crate::reading::math_line;
 
 const PAGE: &str = "space-dialog";
@@ -33,11 +33,10 @@ const DIALOG_WIDTH: f32 = 540.;
 const ICON_TILE: f32 = 44.;
 const ICON: f32 = 22.;
 
-/// Renders the active Add space or Edit space dialog over the window.
+/// Renders the Edit space dialog over the window.
 pub(crate) fn draw(dialog_entity: &Entity<SpaceDialogState>, teacher: &SharedString, window: &mut Window, cx: &mut App) -> AnyElement {
 	let state = dialog_entity.read(cx);
 	let open = state.open.clone();
-	let mode = state.mode.clone();
 	let loading = state.loading;
 	let load_failed = state.load_failed;
 	let busy = state.saving;
@@ -46,10 +45,7 @@ pub(crate) fn draw(dialog_entity: &Entity<SpaceDialogState>, teacher: &SharedStr
 	let close_entity = dialog_entity.clone();
 	let on_close = move |window: &mut Window, cx: &mut App| close_entity.update(cx, |s, cx| s.request_close(window, cx));
 
-	let title = match mode {
-		SpaceDialogMode::Create => SharedString::from("Add a space"),
-		SpaceDialogMode::Edit { .. } => SharedString::from("Edit space"),
-	};
+	let title = SharedString::from("Edit space");
 
 	let body: AnyElement = if load_failed {
 		let retry_entity = dialog_entity.clone();
@@ -62,28 +58,30 @@ pub(crate) fn draw(dialog_entity: &Entity<SpaceDialogState>, teacher: &SharedStr
 	} else if loading {
 		div().h(px(280.)).flex().items_center().justify_center().child(Words::new("Loading space...", Role::Body, cx.look().tokens.bar.muted).named(PAGE, "loading")).into_any_element()
 	} else {
-		dialog_form(dialog_entity, &mode, teacher, busy, window, cx)
+		dialog_form(dialog_entity, teacher, busy, window, cx)
 	};
 
 	let err_el = error.map(|msg| Words::new(msg, Role::Ui, cx.look().tokens.error_ink()).named(PAGE, "error").wraps());
-	let foot = dialog_foot(dialog_entity, &mode, asking, (busy, loading || load_failed), window, cx);
+	let foot = dialog_foot(dialog_entity, asking, (busy, loading || load_failed), window, cx);
 	let scroll = dialog_entity.read(cx).scroll.clone();
-	let max_body_h = (window.viewport_size().height - px(220.)).max(px(200.));
+	// The fields are as tall as they are, and shrink to scroll once the card meets the window's
+	// foot, so the foot's keys stay in reach at every text size.
 	let scrollable = div()
 		.id(reg("scroll:space-dialog"))
 		.w_full()
-		.max_h(max_body_h)
+		.flex_shrink(1.)
+		.min_h_0()
 		.overflow_y_scroll()
 		.track_scroll(&scroll)
 		.child(v_flex().w_full().gap(px(14.)).child(body).children(err_el))
 		.test_support();
 	let scrolled = with_panel_fades(scrollable, &scroll).mr(px(-SCROLL_GUTTER));
-	let content = v_flex().w_full().gap(px(16.)).child(scrolled).child(foot).into_any_element();
+	let content = v_flex().w_full().max_h(dialog::body_room(window, cx)).gap(px(16.)).child(scrolled).child(div().w_full().flex_none().child(foot)).into_any_element();
 	let card = Card { name: PAGE, title, width: dialog::width(px(DIALOG_WIDTH), window, cx), body: content, has_cancel: true };
 	dialog::draw(&open, card, on_close, window, cx)
 }
 
-fn dialog_form(dialog_entity: &Entity<SpaceDialogState>, mode: &SpaceDialogMode, teacher: &SharedString, busy: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+fn dialog_form(dialog_entity: &Entity<SpaceDialogState>, teacher: &SharedString, busy: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let state = dialog_entity.read(cx);
 	let name_input = state.name_input.clone();
 	let desc_input = state.desc_input.clone();
@@ -120,15 +118,16 @@ fn dialog_form(dialog_entity: &Entity<SpaceDialogState>, mode: &SpaceDialogMode,
 		.child(Words::new("Description", Role::Ui, tokens.bar.muted).named(PAGE, "desc-label"))
 		.child(div().id(ctl(PAGE, "description")).w_full().min_h(px(60.)).px(px(10.)).py(px(8.)).rounded(radius).bg(desc_fill).child(desc_area).test_support());
 
-	let mut stack = v_flex().w_full().gap(px(12.)).child(name_block).child(desc_block);
-	if matches!(mode, SpaceDialogMode::Edit { .. }) {
-		stack = stack
-			.child(icon_field(dialog_entity, picked_icon.as_deref(), teacher, busy, cx))
-			.child(signature_field(dialog_entity, sig_kind, &sig_input, window, cx))
-			.child(replies_field(dialog_entity, replies, teacher, window, cx))
-			.child(rules_field(dialog_entity, teacher, window, cx));
-	}
-	stack.into_any_element()
+	v_flex()
+		.w_full()
+		.gap(px(12.))
+		.child(name_block)
+		.child(desc_block)
+		.child(icon_field(dialog_entity, picked_icon.as_deref(), teacher, busy, cx))
+		.child(signature_field(dialog_entity, sig_kind, &sig_input, window, cx))
+		.child(replies_field(dialog_entity, replies, teacher, window, cx))
+		.child(rules_field(dialog_entity, teacher, window, cx))
+		.into_any_element()
 }
 
 /// Each space icon on its own notched tile, the picked one in the highlighter's yellow; the icon
@@ -272,12 +271,9 @@ fn rules_field(dialog_entity: &Entity<SpaceDialogState>, teacher: &SharedString,
 		.into_any_element()
 }
 
-fn dialog_foot(dialog_entity: &Entity<SpaceDialogState>, mode: &SpaceDialogMode, asking: Option<SpaceDialogAsk>, (busy, disabled): (bool, bool), window: &mut Window, cx: &mut App) -> AnyElement {
+fn dialog_foot(dialog_entity: &Entity<SpaceDialogState>, asking: Option<SpaceDialogAsk>, (busy, disabled): (bool, bool), window: &mut Window, cx: &mut App) -> AnyElement {
 	if asking == Some(SpaceDialogAsk::Discard) {
-		let note = match mode {
-			SpaceDialogMode::Create => "What you typed here hasn't been saved.",
-			SpaceDialogMode::Edit { .. } => "What you changed here hasn't been saved.",
-		};
+		let note = "What you changed here hasn't been saved.";
 		let (keep_entity, go_entity) = (dialog_entity.clone(), dialog_entity.clone());
 		let ask = FootQuestion { page: PAGE, ask: "discard", line: "Discard your changes?".into(), note: Some(note.into()), keep: "Keep editing", go: "Discard", quiet: true, busy };
 		return dialog::foot_question(
@@ -289,28 +285,22 @@ fn dialog_foot(dialog_entity: &Entity<SpaceDialogState>, mode: &SpaceDialogMode,
 		);
 	}
 
-	let edit_left = matches!(mode, SpaceDialogMode::Edit { .. }).then(|| {
-		let close_entity = dialog_entity.clone();
-		let mut close_btn = keys::plain(PAGE, "close-space", "Close space", cx).disabled(busy || disabled);
-		if !(busy || disabled) {
-			close_btn = close_btn.on_click(move |_, window, cx| close_entity.update(cx, |s, cx| s.close_space(window, cx)));
-		}
-		close_btn
-	});
-
-	let save_label = match mode {
-		SpaceDialogMode::Create => "Add space",
-		SpaceDialogMode::Edit { .. } => "Save",
-	};
+	let close_entity = dialog_entity.clone();
+	let mut close_btn = keys::plain(PAGE, "close-space", "Close space", cx).disabled(busy || disabled);
+	if !(busy || disabled) {
+		close_btn = close_btn.on_click(move |_, window, cx| close_entity.update(cx, |s, cx| s.close_space(window, cx)));
+	}
 	let cancel_entity = dialog_entity.clone();
 	let mut cancel_btn = keys::plain(PAGE, "cancel", dialog::CANCEL, cx).disabled(busy);
 	if !busy {
 		cancel_btn = cancel_btn.on_click(move |_, window, cx| cancel_entity.update(cx, |s, cx| s.request_close(window, cx)));
 	}
 	let save_entity = dialog_entity.clone();
-	let mut save_btn = crate::kit::keys::main(PAGE, "save", save_label, cx).disabled(busy || disabled);
+	let mut save_btn = crate::kit::keys::main(PAGE, "save", "Save", cx).disabled(busy || disabled);
 	if !(busy || disabled) {
 		save_btn = save_btn.on_click(move |_, window, cx| save_entity.update(cx, |s, cx| s.save(window, cx)));
 	}
-	h_flex().w_full().items_center().justify_between().gap(px(8.)).children(edit_left).child(div().flex_1()).child(cancel_btn).child(save_btn).into_any_element()
+	// Cancel and Save go under Close space, still at the right, where one line cannot hold all three.
+	let right = h_flex().ml_auto().items_center().gap(px(8.)).child(cancel_btn).child(save_btn);
+	h_flex().w_full().flex_wrap().items_center().gap(px(8.)).child(close_btn).child(right).into_any_element()
 }

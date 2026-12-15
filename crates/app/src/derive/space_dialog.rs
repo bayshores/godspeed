@@ -1,4 +1,4 @@
-//! Pure rules for Add/Edit space dialogs and SpaceCheck corner cards: changed-field diffing,
+//! Pure rules for the Edit space dialog and SpaceCheck corner cards: changed-field diffing,
 //! name validation, rule normalization, icon lookup, saved-rule timestamps, and upkeep check
 //! lines/undo wording. Also the line the "+" page, the terminal and the Move dialog say while
 //! every space is closed.
@@ -171,10 +171,6 @@ pub(crate) fn changed_fields(seed: &SpaceFields, now: &SpaceFields) -> Obj {
 		patch.insert("replies", now.replies.as_str());
 	}
 	patch
-}
-
-pub(crate) fn has_unsaved_create(name: &str, description: &str) -> bool {
-	!name.trim().is_empty() || !description.trim().is_empty()
 }
 
 pub(crate) fn has_unsaved_edit(seed: &SpaceFields, now: &SpaceFields) -> bool {

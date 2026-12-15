@@ -398,8 +398,8 @@ pub(super) fn all_popups_pass_layout_at_the_four_widths() {
 			Place::Space { id: "spc_prob".into(), page: SpacePage::Progress },
 		);
 		settle(&mut cx, window);
-		click_and_settle(&mut cx, window, ctl("nav", "add-space"));
-		check_overlay(&mut cx, window, "reg:menu:add-space-menu", &format!("+ list at {width}"));
+		click_and_settle(&mut cx, window, ctl("nav", "app"));
+		check_overlay(&mut cx, window, "reg:menu:app-menu", &format!("the Menu with a closed space at {width}"));
 		press(&mut cx, window, "escape");
 		settle(&mut cx, window);
 		assert!(cx.update_window(window, |_, window, cx| popup::open("space-more:spc_prob", window, cx)).unwrap());

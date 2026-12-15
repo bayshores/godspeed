@@ -129,36 +129,10 @@ pub(super) fn space_more_control(
 	menu::hanging(id, trigger, Anchor::TopRight, items, window, cx)
 }
 
-/// The `+` tab (`ctl:nav:add-space`): opens Add a space directly when no closed spaces exist, or
-/// opens the hanging `add-space-menu` offering Add a space and any closed spaces to reopen.
-pub(super) fn plus_tab(parts: &FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
-	let tip = if parts.closed_spaces.is_empty() { "Add a space" } else { "Add a space or reopen a closed one" };
-	let trigger = bar_tile::icon("nav", "add-space", IconName::Plus, tip, cx);
-	let new_frame = parts.frame.clone();
-	if parts.closed_spaces.is_empty() {
-		return trigger.on_click(move |_, window, cx| new_frame.update(cx, |frame, cx| frame.open_add_space(window, cx))).into_any_element();
-	}
-	let mut items = vec![MenuItem {
-		id: "new-space".into(),
-		square: None,
-		label: "Add a space".into(),
-		end: None,
-		danger: false,
-		on_pick: Rc::new(move |window, cx| new_frame.update(cx, |frame, cx| frame.open_add_space(window, cx))),
-	}];
-	for closed in parts.closed_spaces.iter() {
-		let frame = parts.frame.clone();
-		let id = closed.id.clone();
-		items.push(MenuItem {
-			id: format!("reopen-{}", closed.id).into(),
-			square: Some(closed.color_index),
-			label: closed.name.clone(),
-			end: Some(MenuEnd::Word(REOPEN.into())),
-			danger: false,
-			on_pick: Rc::new(move |_, cx| frame.update(cx, |frame, cx| frame.reopen_and_open_space(id.clone(), cx))),
-		});
-	}
-	menu::hanging("add-space-menu", trigger, Anchor::TopLeft, items, window, cx)
+/// The `+` tab (`ctl:nav:add-space`): makes a new space and goes to it.
+pub(super) fn plus_tab(parts: &FrameParts, cx: &mut App) -> AnyElement {
+	let frame = parts.frame.clone();
+	bar_tile::icon("nav", "add-space", IconName::Plus, "New space", cx).on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.add_new_space(cx))).into_any_element()
 }
 
 /// The page's words with the column toggles, with `wide` how far their room has traveled from the
@@ -347,6 +321,18 @@ fn app_menu_items(frame: &Entity<Frame>, feed: &Entity<Feed>, noise: Option<bool
 			end: None,
 			danger: false,
 			on_pick: Rc::new(|window, cx| search::open_unsorted("menu", window, cx)),
+		});
+	}
+	// Each closed space, to reopen and go to.
+	for closed in feed.read(cx).data().spaces.ready().into_iter().flatten().filter(|space| space.closed) {
+		let (frame, id) = (frame.clone(), closed.id.clone());
+		items.push(MenuItem {
+			id: format!("reopen-{}", closed.id).into(),
+			square: Some(closed.color_index),
+			label: closed.name.clone(),
+			end: Some(MenuEnd::Word(REOPEN.into())),
+			danger: false,
+			on_pick: Rc::new(move |_, cx| frame.update(cx, |frame, cx| frame.reopen_and_open_space(id.clone(), cx))),
 		});
 	}
 	if let Some(playing) = noise {

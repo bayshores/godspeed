@@ -476,10 +476,12 @@ fn pop_and_dialog_moves_break_no_rule_and_rest_quietly() {
 fn rise_breaks_no_rule_rests_quietly_and_is_skipped_under_reduced_motion() {
 	let (mut cx, window, _frame) = open(1500., |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
-	click_in_sight(&mut cx, window, ctl("nav", "add-space"));
+	click_in_sight(&mut cx, window, ctl("nav", &format!("space-more-{FULL}")));
+	settle(&mut cx, window);
+	click_in_sight(&mut cx, window, ctl("menu", "edit-space"));
 	settle(&mut cx, window);
 	let foot_top = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| f32::from(window.find(reg("space-dialog:discard")).bounds().top())).unwrap();
-	// A typed name is what Add a space asks about before it closes.
+	// A changed name is what Edit space asks about before it closes.
 	click(&mut cx, window, ctl("space-dialog", "name"));
 	cx.update_window(window, |_, window, cx| window.input("Bayes", cx)).unwrap();
 	settle(&mut cx, window);

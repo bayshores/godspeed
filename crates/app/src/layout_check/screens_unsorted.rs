@@ -76,8 +76,6 @@ fn the_first_screens_after_the_update_at_720_and_1440() {
 		let breaches = check_frame_rules(&mut cx, window, class);
 		assert!(breaches.is_empty(), "the \"+\" page at {width}: {breaches:?}");
 		headless::save_picture(&mut cx, window, &format!("after-update-plus-page-{width}"));
-		click_and_settle(&mut cx, window, ctl("new-space", "add-space"));
-		assert!(shows(&mut cx, window, reg("dialog:space-dialog")), "Add a space on the \"+\" page did not open the Add a space dialog at {width}");
 	}
 }
 

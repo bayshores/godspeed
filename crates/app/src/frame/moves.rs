@@ -155,6 +155,9 @@ impl Frame {
 			let vs = self.view_state.state();
 			let shows_file = |id: &SharedString| crate::kit::one_window::right_switcher::shows_right_file(vs.right_open(id), vs.right_tab(id), vs.open_right_file(id).is_some());
 			let right_file_open = from_space.as_ref().is_some_and(shows_file) && to_space.as_ref().is_some_and(shows_file);
+			if from_space != to_space {
+				self.drop_untouched_spaces(to_space.clone(), cx);
+			}
 			self.place.travel_to(place, &open_spaces, from_space.as_deref(), to_space.as_deref(), right_file_open, cx);
 			self.sync_lesson_plan_right_column(cx);
 			self.follow_on_navigate();
@@ -240,8 +243,16 @@ impl Frame {
 	/// and a lesson its record load and live stream.
 	fn arrive(&mut self, place: &Place, cx: &mut Context<Self>) {
 		self.magnifier = crate::magnifier::UNMAGNIFIED;
+		let skip_focus = std::mem::take(&mut self.skip_arrive_focus);
+		let new_space = self.new_space.take().is_some_and(|new| matches!(place, Place::Space { id, page: SpacePage::Progress } if *id == new));
+		if new_space {
+			// The learner pressed "+" to type: the Ask box takes the keys.
+			let (ask, window) = (self.ask_page.clone(), self.window);
+			cx.defer(move |cx| {
+				window.update(cx, |_, window, cx| ask.update(cx, |ask, cx| ask.focus_field(window, cx))).unwrap_or_default();
+			});
 		// A sheet under its key keeps the keys while Follow moves the page behind it.
-		if !std::mem::take(&mut self.skip_arrive_focus) && !bar_sheet::any_open(cx) {
+		} else if !skip_focus && !bar_sheet::any_open(cx) {
 			let (focus, window) = (self.focus.clone(), self.window);
 			cx.defer(move |cx| {
 				// An error means the window has closed, and nothing is left to focus.

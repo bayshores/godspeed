@@ -159,6 +159,11 @@ pub(crate) struct Frame {
 	lesson_start: LessonStartState,
 	/// A reopen save started from a Close space notice's Undo key.
 	_reopen: Task<()>,
+	/// The "+" key's new space being made.
+	_add_space: Task<()>,
+	/// The space the "+" key made, until the window next arrives anywhere: arriving at it puts
+	/// the keys in its Ask box.
+	new_space: Option<SharedString>,
 	/// A newly created or reopened space waiting for `Feed` to list it open before navigating, so
 	/// its tab is in the bar as the window arrives.
 	pending_space: Option<SharedString>,
@@ -340,6 +345,8 @@ impl Frame {
 			follow: FollowEngine::default(),
 			lesson_start: LessonStartState::default(),
 			_reopen: Task::ready(()),
+			_add_space: Task::ready(()),
+			new_space: None,
 			pending_space: None,
 			unlisted: None,
 			sidebar_over: None,
@@ -611,7 +618,7 @@ impl Render for Frame {
 			return div().relative().size_full().track_focus(&self.focus).child(quiet::window_background()).child(onboarding);
 		}
 		let frame = cx.entity();
-		let pages::SpaceLists { all: all_spaces, open: spaces, closed: closed_spaces } = self.space_lists(cx);
+		let pages::SpaceLists { all: all_spaces, open: spaces, .. } = self.space_lists(cx);
 		self.see_files(&spaces);
 		let head = self.head(&spaces, cx);
 		let bar_page = match self.place.shown() {
@@ -656,7 +663,6 @@ impl Render for Frame {
 			space_days: self.feed.read(cx).data().deadlines.ready().map(|lists| nearest_days(&lists.open, self.now)).unwrap_or_default(),
 			days_said,
 			spaces,
-			closed_spaces,
 			head,
 			page,
 			teacher,

@@ -151,7 +151,7 @@ pub(super) fn tab_row(parts: &FrameParts, tabs: Vec<Tab>, beside: RowBeside, loo
 		})
 		.read(cx)
 		.clone();
-	let row = RowParts { frame: parts.frame.clone(), tabs, look, crumb, before, plus: plus_tab(parts, window, cx), space_days: parts.space_days.clone(), key, form };
+	let row = RowParts { frame: parts.frame.clone(), tabs, look, crumb, before, plus: plus_tab(parts, cx), space_days: parts.space_days.clone(), key, form };
 	let edge = state.clone();
 	div()
 		.id(reg_fills("tab-row", "the free room after the tabs is the bar's drag band"))

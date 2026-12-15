@@ -1,5 +1,5 @@
-//! Headless Mac layout & interaction checks for Add/Edit/Reopen space dialogs, sidebar
-//! "+ Add a space" menu, Progress Continue card (one-bright-key rule), Progress lesson More menu,
+//! Headless Mac layout & interaction checks for the Edit space dialog, the Menu's closed
+//! spaces, Progress Continue card (one-bright-key rule), Progress lesson More menu,
 //! Vault note preview, SpaceCheck undo card, and live `gs_services` round-trips.
 
 use std::collections::HashMap;
@@ -8,7 +8,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, HeadlessAppContext, Keystroke, SharedString, px, size};
+use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, HeadlessAppContext, SharedString, px, size};
 use gs_base::clock;
 use gs_base::config::Paths;
 use gs_base::fsx::write_atomic;
@@ -38,8 +38,8 @@ const LONG_RULE: &str = "Briefly explain any math term (e.g. invariant, inductiv
 pub(super) fn space_dialogs_and_progress_completion_pass_at_all_four_widths() {
 	LazyLock::force(&RUNTIME);
 	check_progress_continue_and_more_menu();
-	check_add_and_edit_space_dialogs();
-	check_add_space_menu_with_closed_spaces();
+	check_edit_space_dialog();
+	check_menu_lists_closed_spaces();
 	check_space_check_corner_card_and_note_preview();
 	check_space_check_offer();
 	check_live_space_and_lesson_services();
@@ -51,12 +51,6 @@ fn check_overlay(cx: &mut HeadlessAppContext, window: AnyWindowHandle, region: &
 	assert!(!part.is_empty(), "{label}: region {region} not drawn");
 	let breaches = [rules::inside_the_window(&part, viewport), rules::not_covered(&part), rules::no_text_cut_off(&part)].concat();
 	assert!(breaches.is_empty(), "{label}:\n{}", breaches.join("\n"));
-}
-
-fn press_key(cx: &mut HeadlessAppContext, window: AnyWindowHandle, key: &'static str) {
-	let stroke = Keystroke::parse(key).unwrap();
-	cx.update_window(window, |_, window, cx| window.dispatch_keystroke(stroke, cx)).unwrap();
-	settle(cx, window);
 }
 
 fn check_progress_continue_and_more_menu() {
@@ -85,22 +79,13 @@ fn check_progress_continue_and_more_menu() {
 	}
 }
 
-fn check_add_and_edit_space_dialogs() {
-	// Add a space opens directly when no closed spaces exist (no button behind a button).
+fn check_edit_space_dialog() {
 	let (mut cx, window, frame) = open_in(
 		size(px(1500.), px(HEIGHT)),
 		|_| progress_full(clock::now_ms()),
 		Place::Space { id: FULL.into(), page: SpacePage::Progress },
 	);
 	settle(&mut cx, window);
-	click_in_sight(&mut cx, window, ctl("nav", "add-space"));
-	settle(&mut cx, window);
-	check_overlay(&mut cx, window, "reg:dialog:space-dialog", "Add a space dialog");
-
-	// Saving with an empty name shows inline validation error.
-	click_and_settle(&mut cx, window, ctl("space-dialog", "save"));
-	assert!(cx.update_window(window, |_, window, _| window.try_find("txt:space-dialog:error").is_some()).unwrap(), "empty name should show error");
-	press_key(&mut cx, window, "escape");
 
 	// Edit space dialog opened from Space tab `...` menu, seeded with full fields + saved rule.
 	click_in_sight(&mut cx, window, ctl("nav", &format!("space-more-{FULL}")));
@@ -143,7 +128,7 @@ fn check_add_and_edit_space_dialogs() {
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("dialog:space-dialog")).is_none()).unwrap(), "Discard did not close Edit space");
 }
 
-fn check_add_space_menu_with_closed_spaces() {
+fn check_menu_lists_closed_spaces() {
 	let (mut cx, window, _frame) = open_in(
 		size(px(1500.), px(HEIGHT)),
 		|_| {
@@ -158,18 +143,17 @@ fn check_add_space_menu_with_closed_spaces() {
 	);
 	settle(&mut cx, window);
 
-	// Clicking "+" with closed spaces opens the menu with Add a space and closed spaces only.
+	// The "+" key makes a space at once, so it opens no list: the Menu has a row per closed space.
 	click_in_sight(&mut cx, window, ctl("nav", "add-space"));
 	settle(&mut cx, window);
-	check_overlay(&mut cx, window, "reg:menu:add-space-menu", "Add a space menu");
-	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("menu", "new-space")).is_some()).unwrap());
-	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("menu", "reopen-spc_hist")).is_some()).unwrap());
-	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("menu", "no-space-lessons")).is_none()).unwrap());
-	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("menu", "study-new")).is_none()).unwrap());
-	headless::save_picture(&mut cx, window, "add-space-menu-1500");
-
-	click_and_settle(&mut cx, window, ctl("menu", "new-space"));
-	check_overlay(&mut cx, window, "reg:dialog:space-dialog", "Add a space dialog from + menu");
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("menu:add-space-menu")).is_none() && window.try_find(reg("dialog:space-dialog")).is_none()).unwrap(), "the \"+\" key opened a list or a dialog");
+	click_in_sight(&mut cx, window, ctl("nav", "app"));
+	settle(&mut cx, window);
+	check_overlay(&mut cx, window, "reg:menu:app-menu", "the Menu with closed spaces");
+	for closed in ["spc_hist", "spc_bio"] {
+		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("menu", &format!("reopen-{closed}"))).is_some()).unwrap(), "the Menu has no row to reopen {closed}");
+	}
+	headless::save_picture(&mut cx, window, "menu-closed-spaces-1500");
 }
 
 /// The corner offers a space check with more reasons than it lists; Skip takes the offer away and
@@ -374,8 +358,8 @@ fn check_live_space_and_lesson_services() {
 	// Checked again once the reopen the learner asked for has landed.
 	assert!(latin_is_closed(&mut env), "Follow's space was reopened once the learner's own reopen had landed");
 
-	// Reopen closed space from "+ Add a space" menu -> navigates straight to its Progress.
-	click_in_sight(&mut env.cx, env.window, ctl("nav", "add-space"));
+	// Reopen a closed space from the Menu -> navigates straight to its Progress.
+	click_in_sight(&mut env.cx, env.window, ctl("nav", "app"));
 	settle(&mut env.cx, env.window);
 	click_and_settle(&mut env.cx, env.window, ctl("menu", &format!("reopen-{closed_id}")));
 	let target_id = closed_id.clone();

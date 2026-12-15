@@ -63,7 +63,7 @@ impl Terminal {
 		self.go_in(space).await
 	}
 
-	/// Adds the space the learner named, as the Add a space dialog does, and it takes the chat.
+	/// Adds the space the learner named, and it takes the chat.
 	async fn name_space(&mut self, words: &str) -> Result<(), String> {
 		if let Err(why) = validate_space_name(words) {
 			return self.say(&format!("{why}\n{PROMPT}")).await;

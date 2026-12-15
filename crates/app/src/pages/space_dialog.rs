@@ -1,4 +1,4 @@
-//! State and service calls for the Add space and Edit space dialogs,
+//! State and service calls for the Edit space dialog,
 //! owned by `Frame` while open or leaving.
 
 use std::collections::HashMap;
@@ -8,22 +8,16 @@ use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window};
 use gs_core::contracts::space::Replies;
-use gs_json::{Json, Obj};
+use gs_json::Json;
 
 use crate::later::update_later;
 use crate::bridge;
 use crate::derive::space_dialog::{
-	SignatureKind, SpaceFields, SpaceSignatureDraft, add_rule, changed_fields, has_unsaved_create, has_unsaved_edit, saved_rule_times, validate_signature, validate_space_name,
+	SignatureKind, SpaceFields, SpaceSignatureDraft, add_rule, changed_fields, has_unsaved_edit, saved_rule_times, validate_signature, validate_space_name,
 };
 use crate::frame::Frame;
 use crate::kit::dialog::Open;
 use crate::records::spaces::Space;
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum SpaceDialogMode {
-	Create,
-	Edit { space_id: SharedString },
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SpaceDialogAsk {
@@ -35,7 +29,7 @@ pub(crate) struct SpaceDialogState {
 	app: Option<Arc<gs_services::App>>,
 	fallback: Option<Space>,
 	pub(crate) open: Open,
-	pub(crate) mode: SpaceDialogMode,
+	space_id: SharedString,
 	pub(crate) loading: bool,
 	pub(crate) load_failed: bool,
 	pub(crate) seeded: Option<SpaceFields>,
@@ -61,7 +55,7 @@ impl SpaceDialogState {
 	pub(crate) fn new(
 		frame: WeakEntity<Frame>,
 		app: Option<Arc<gs_services::App>>,
-		mode: SpaceDialogMode,
+		space_id: SharedString,
 		fallback: Option<Space>,
 		open: Open,
 		window: &mut Window,
@@ -99,7 +93,6 @@ impl SpaceDialogState {
 			_ => {}
 		});
 
-		let is_edit = matches!(mode, SpaceDialogMode::Edit { .. });
 		name_input.update(cx, |input, cx| input.focus(window, cx));
 
 		let mut state = Self {
@@ -107,8 +100,8 @@ impl SpaceDialogState {
 			app,
 			fallback,
 			open,
-			mode,
-			loading: is_edit,
+			space_id,
+			loading: true,
 			load_failed: false,
 			seeded: None,
 			name_input,
@@ -128,16 +121,13 @@ impl SpaceDialogState {
 			_save: Task::ready(()),
 			_subs: vec![sub_name, sub_desc, sub_sig, sub_rule],
 		};
-		if is_edit {
-			state.reload_edit(window, cx);
-		}
+		state.reload_edit(window, cx);
 		state
 	}
 
-	/// Loads the full space record and agent-saved rule marks for Edit mode.
+	/// Loads the full space record and agent-saved rule marks.
 	pub(crate) fn reload_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		let SpaceDialogMode::Edit { space_id } = &self.mode else { return };
-		let space_id = space_id.clone();
+		let space_id = self.space_id.clone();
 		let Some(app) = self.app.clone() else {
 			// Fixed-snapshot frame: seed basic fields from the space summary captured on open.
 			if let Some(space) = self.fallback.clone() {
@@ -223,10 +213,7 @@ impl SpaceDialogState {
 	}
 
 	pub(crate) fn has_unsaved(&self, cx: &App) -> bool {
-		match self.mode {
-			SpaceDialogMode::Create => has_unsaved_create(&self.name_input.read(cx).value(), &self.desc_input.read(cx).value()),
-			SpaceDialogMode::Edit { .. } => self.seeded.as_ref().is_some_and(|seed| has_unsaved_edit(seed, &self.current_fields(cx))),
-		}
+		self.seeded.as_ref().is_some_and(|seed| has_unsaved_edit(seed, &self.current_fields(cx)))
 	}
 
 	/// Close button, Esc, or outside dim press: stays open while saving, backs out of Discard/Delete
@@ -307,7 +294,7 @@ impl SpaceDialogState {
 		cx.notify();
 	}
 
-	/// Creates a new space or saves only the changed fields of an edited space.
+	/// Saves only the changed fields of the space.
 	pub(crate) fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		if self.saving || self.loading || self.load_failed || self.open.closing() {
 			return;
@@ -324,10 +311,7 @@ impl SpaceDialogState {
 			cx.notify();
 			return;
 		}
-		match self.mode.clone() {
-			SpaceDialogMode::Create => self.run_create(fields, window, cx),
-			SpaceDialogMode::Edit { space_id } => self.run_edit(space_id, fields, false, window, cx),
-		}
+		self.run_edit(fields, false, window, cx);
 	}
 
 	/// Validates and saves any edits before closing the space and leaving it with an Undo notice.
@@ -335,7 +319,6 @@ impl SpaceDialogState {
 		if self.saving || self.loading || self.load_failed || self.open.closing() {
 			return;
 		}
-		let SpaceDialogMode::Edit { space_id } = self.mode.clone() else { return };
 		self.commit_rule(window, cx);
 		let fields = self.current_fields(cx);
 		if let Err(msg) = validate_space_name(&fields.name) {
@@ -348,51 +331,11 @@ impl SpaceDialogState {
 			cx.notify();
 			return;
 		}
-		self.run_edit(space_id, fields, true, window, cx);
+		self.run_edit(fields, true, window, cx);
 	}
 
-	fn run_create(&mut self, fields: SpaceFields, window: &mut Window, cx: &mut Context<Self>) {
-		let Some(app) = self.app.clone() else {
-			self.close_now(window, cx);
-			return;
-		};
-		self.saving = true;
-		self.error = None;
-		let mut init = Obj::new();
-		init.insert("name", fields.name.trim());
-		if !fields.description.is_empty() {
-			init.insert("description", fields.description.as_str());
-		}
-		let win = window.window_handle();
-		self._save = bridge::read(
-			cx,
-			"create-space",
-			move || app.stores.spaces.create_space(&Json::Obj(init)),
-			move |state, result, cx| {
-				state.saving = false;
-				match result.and_then(|saved| saved) {
-					Ok(space) => {
-						let new_id = SharedString::from(space["id"].str_or_empty().to_owned());
-						let entity = cx.entity();
-						update_later(win, entity, cx, SpaceDialogState::close_now);
-						if !new_id.is_empty()
-							&& let Some(frame) = state.frame.upgrade()
-						{
-							cx.defer(move |cx| frame.update(cx, |frame, cx| frame.open_when_space_ready(new_id, cx)));
-						}
-					}
-					Err(why) => {
-						eprintln!("[space-dialog] couldn't create space: {why}");
-						state.error = Some(SharedString::from(why));
-						cx.notify();
-					}
-				}
-			},
-		);
-		cx.notify();
-	}
-
-	fn run_edit(&mut self, space_id: SharedString, fields: SpaceFields, also_close: bool, window: &mut Window, cx: &mut Context<Self>) {
+	fn run_edit(&mut self, fields: SpaceFields, also_close: bool, window: &mut Window, cx: &mut Context<Self>) {
+		let space_id = self.space_id.clone();
 		let Some(seed) = self.seeded.clone() else { return };
 		let mut patch = changed_fields(&seed, &fields);
 		if also_close {

@@ -90,7 +90,7 @@ fn the_plus_page_lists_the_closed_spaces_to_reopen() {
 	}
 }
 
-/// A closed space's row on the "+" page reopens it and opens it, as the "+" tab's menu does, and
+/// A closed space's row on the "+" page reopens it and opens it, as the Menu's row does, and
 /// the Move to a space dialog of a chat in no space says every space is closed, not that there is
 /// none.
 #[test]
@@ -115,4 +115,38 @@ fn a_closed_space_reopens_from_the_plus_page_and_the_move_dialog_says_it_is_clos
 	let opened = Place::Space { id: space_id.clone().into(), page: SpacePage::Progress };
 	wait_until(&mut cx, window, "the reopened space", |cx| cx.update(|cx| frame.read(cx).place()) == opened);
 	assert!(!app.stores.spaces.get_space(&space_id).unwrap()["closed"].truthy(), "the space opened but stayed closed");
+}
+
+/// The "+" key makes a space with no name and the window goes to it with no dialog; left as it
+/// was made it is removed, and one with a chat in it stays.
+#[test]
+fn the_plus_key_makes_a_space_to_type_in_and_an_untouched_one_goes_when_left() {
+	let (_scratch, app) = silent_scratch_app();
+	let algebra = app.stores.spaces.create_space(&json!({ "name": "Linear Algebra" })).unwrap()["id"].as_str().unwrap().to_owned();
+	let (mut cx, window, frame) = open_live(app.clone(), 1440., Place::Space { id: algebra.clone().into(), page: SpacePage::Progress });
+	let algebra_tab = ctl("nav", &format!("space-{algebra}"));
+	wait_until(&mut cx, window, "the first space's tab", |cx| shows(cx, window, algebra_tab.clone()));
+	let new_space = |app: &gs_services::App| app.stores.spaces.list_spaces().iter().find(|space| space["id"].as_str() != Some(&algebra)).map(|space| space["id"].str_or_empty().to_owned());
+	let press_plus = |cx: &mut HeadlessAppContext| {
+		click_in_sight(cx, window, ctl("nav", "add-space"));
+		wait_until(cx, window, "the new space's page", |cx| new_space(&app).is_some_and(|id| cx.update(|cx| frame.read(cx).place()) == Place::Space { id: id.into(), page: SpacePage::Progress }));
+		new_space(&app).unwrap()
+	};
+
+	let left = press_plus(&mut cx);
+	assert!(!shows(&mut cx, window, reg("dialog:space-dialog")), "the \"+\" key opened a dialog");
+	assert_eq!(app.stores.spaces.get_space(&left).unwrap()["name"].as_str(), Some("New space"));
+	wait_until(&mut cx, window, "the new space's empty page", |cx| shows(cx, window, ctl("progress", "add-files")));
+	headless::save_picture(&mut cx, window, "plus-new-space-1440");
+	let typing = cx.update_window(window, |_, window, cx| frame.read(cx).ask_page().read(cx).field_focus(window, cx).0).unwrap();
+	assert!(typing, "the new space's Ask box does not hold the keys");
+	click_in_sight(&mut cx, window, algebra_tab.clone());
+	wait_until(&mut cx, window, "the untouched new space to go", |_| app.stores.spaces.get_space(&left).is_none());
+
+	let used = press_plus(&mut cx);
+	gs_services::turns::lessons::create_chat(&app, "What is a vector space?", Some(&used)).unwrap().unwrap();
+	click_in_sight(&mut cx, window, algebra_tab);
+	wait_until(&mut cx, window, "the first space's page", |cx| cx.update(|cx| frame.read(cx).place()) == Place::Space { id: algebra.clone().into(), page: SpacePage::Progress });
+	settle(&mut cx, window);
+	assert!(app.stores.spaces.get_space(&used).is_some(), "a new space with a chat in it was removed");
 }

@@ -9,12 +9,20 @@ use super::space_work::{work_after_deadline, work_after_files};
 use crate::contracts::space::{Replies, SpaceDeadlineError, clean_space_tint, compare_deadlines, nearest_space_color};
 use crate::records::teaching_areas::sanitize_rules;
 
+/// What a space is called until it is named.
+const NEW_SPACE_NAME: &str = "New space";
+
 /// Builds a new space record from `init` (`name`, optional `description`, `signature`, `icon`,
-/// `path`) with its assigned `id`, `color`, and timestamp `now`.
+/// `path`) with its assigned `id`, `color`, and timestamp `now`. With no `name` the space is
+/// `unnamed`: it is called `NEW_SPACE_NAME` until a patch names it.
 pub fn new_space_record(id: &str, init: &Json, color: i64, now: &str) -> Json {
 	let mut record = Obj::new();
 	record.insert("id", id);
-	record.insert("name", clean_name(init["name"].str_or_empty()));
+	let name = init["name"].as_str();
+	record.insert("name", name.map_or_else(|| NEW_SPACE_NAME.to_owned(), clean_name));
+	if name.is_none() {
+		record.insert("unnamed", true);
+	}
 	record.insert("description", gs_base::text::trim(init["description"].str_or_empty()));
 	record.insert("createdAt", now);
 	record.insert("updatedAt", now);
@@ -36,6 +44,7 @@ pub fn apply_space_patch(record: &mut Json, patch: &Json, now: &str) -> Result<(
 	let obj = record.as_obj_mut().ok_or_else(|| "Space record must be a JSON object".to_owned())?;
 	if let Some(name) = patch["name"].as_str() {
 		obj.insert("name", clean_name(name));
+		obj.remove("unnamed");
 	}
 	if let Some(description) = patch["description"].as_str() {
 		obj.insert("description", gs_base::text::trim(description));
@@ -248,6 +257,7 @@ pub fn apply_restore_deadline(record: &mut Json, deadline_id: &str, expected: &J
 mod tests {
 	use gs_json::json;
 
+	use super::super::space_record::{is_unnamed, is_untouched};
 	use super::*;
 
 	#[test]
@@ -266,6 +276,23 @@ mod tests {
 		assert_eq!(record["color"], json!(5));
 		assert!(record.get("tint").is_none());
 		assert!(apply_space_patch(&mut record, &json!({ "tint": { "hue": 10, "chroma": 0.9, "lightness": 0.5 } }), "t").is_err());
+	}
+
+	#[test]
+	fn a_space_made_without_a_name_is_unnamed_until_a_patch_names_it() {
+		let named = new_space_record("spc_1", &json!({ "name": "Spanish" }), 1, "t0");
+		assert!(!is_unnamed(&named) && !is_untouched(&named), "a name given at the start is a name");
+
+		let mut record = new_space_record("spc_2", &json!({}), 1, "t0");
+		assert_eq!(record["name"], json!(NEW_SPACE_NAME));
+		assert!(is_unnamed(&record) && is_untouched(&record));
+		apply_space_patch(&mut record, &json!({ "color": 3 }), "t1").unwrap();
+		assert!(is_untouched(&record), "a color alone leaves it as made");
+		apply_space_patch(&mut record, &json!({ "description": "For my exam" }), "t2").unwrap();
+		assert!(is_unnamed(&record) && !is_untouched(&record), "words typed in it are kept");
+		apply_space_patch(&mut record, &json!({ "name": "CSE 21 final" }), "t3").unwrap();
+		assert!(!is_unnamed(&record));
+		assert_eq!(record["name"], json!("CSE 21 final"));
 	}
 
 	#[test]

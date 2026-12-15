@@ -28,7 +28,7 @@ use crate::records::spaces::Space;
 const PAGE: &str = "new-space";
 const LINE: &str = "There is no space yet.";
 const ADD: &str = "Add a space";
-/// The end word of a closed space's row, here and in the "+" tab's menu.
+/// The end word of a closed space's row, here and in the Menu.
 pub(super) const REOPEN: &str = "Reopen";
 const FAILED: &str = "Couldn't load your spaces.";
 /// As wide as the page's group grows: its setup card and its rows.
@@ -56,7 +56,7 @@ pub(crate) fn new_space(model: &NewSpaceModel, setup: &SetupCard, room: Room, wi
 		(tokens.text.one, tokens.space.page_side.at(room.width))
 	};
 	let frame = &model.frame;
-	let add = keys::main(PAGE, "add-space", ADD, cx).on_click(window.listener_for(frame, |frame, _: &ClickEvent, window, cx| frame.open_add_space(window, cx)));
+	let add = keys::main(PAGE, "add-space", ADD, cx).on_click(window.listener_for(frame, |frame, _: &ClickEvent, _, cx| frame.add_new_space(cx)));
 	let unsorted = model.unsorted.then(|| keys::plain(PAGE, "unsorted-chats", search::UNSORTED_CHATS, cx).on_click(|_, window, cx| search::open_unsorted(PAGE, window, cx)));
 	let rows: Vec<AnyElement> = model.closed.iter().map(|space| reopen_row(frame, space, cx)).collect();
 	let none = if rows.is_empty() {
@@ -94,7 +94,7 @@ pub(crate) fn new_space(model: &NewSpaceModel, setup: &SetupCard, room: Room, wi
 }
 
 /// A closed space's row inside the closed-spaces panel: its color square, its name and a "Reopen"
-/// key at the row's end, which reopens it and opens it, as the "+" tab's menu does.
+/// key at the row's end, which reopens it and opens it, as the Menu's row does.
 fn reopen_row(frame: &Entity<Frame>, space: &Space, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let (frame, id) = (frame.clone(), space.id.clone());
