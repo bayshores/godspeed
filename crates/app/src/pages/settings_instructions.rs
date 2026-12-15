@@ -1,10 +1,11 @@
-//! Full-instructions prompt-segment editor panel actions for `SettingsTeachingPage`.
+//! The full instructions editor's actions for `SettingsTeachingPage`: the texts the teacher reads
+//! before every lesson, one open at a time.
 
 use gpui_kit::{App, Context, Window};
 
 use super::settings_teaching::SettingsTeachingPage;
 use crate::bridge;
-use crate::derive::settings_agent::{area_parts, teaching_areas};
+use crate::derive::settings_agent::instruction_parts;
 use crate::records::Read;
 use crate::records::settings_agent::{read_prompt_segments, reset_prompt_override, save_prompt_override};
 
@@ -16,18 +17,15 @@ pub(crate) enum InstructionsAsk {
 }
 
 impl SettingsTeachingPage {
-	pub(crate) fn open_instructions(&mut self, area_id: &'static str, window: &mut Window, cx: &mut Context<Self>) {
-		let areas = teaching_areas();
-		let Some(area) = areas.iter().find(|a| a.id == area_id) else { return };
-		let parts = self.segments.ready().map(|s| area_parts(area, s)).unwrap_or_default();
-		let first_path = parts.first().map(|p| p.path.clone()).unwrap_or_default();
-		let first_text = parts.first().map(|p| p.override_text.as_deref().unwrap_or(&p.source_text).to_owned()).unwrap_or_default();
-		self.open_instructions_area = Some(area_id);
-		self.active_part = first_path;
+	/// Opens the editor on the first text.
+	pub(crate) fn open_instructions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		let first = self.segments.ready().and_then(|segs| instruction_parts(segs).first().map(|part| part.path.clone())).unwrap_or_default();
+		self.active_part.clear();
 		self.part_drafts.clear();
+		self.instructions_open = true;
 		self.instructions_ask = None;
 		self.instructions_error = None;
-		self.instructions_input.update(cx, |input, cx| input.set_value(first_text, window, cx));
+		self.switch_part(first, window, cx);
 		cx.notify();
 	}
 
@@ -91,7 +89,7 @@ impl SettingsTeachingPage {
 	}
 
 	pub(crate) fn close_instructions_now(&mut self, cx: &mut Context<Self>) {
-		self.open_instructions_area = None;
+		self.instructions_open = false;
 		self.part_drafts.clear();
 		self.instructions_ask = None;
 		self.instructions_error = None;

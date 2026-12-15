@@ -34,7 +34,7 @@ To add a row:
 | Open a space whose tab folded for lack of room ("N more", a row per folded space with its days left) | Top bar | `ctl:nav:more-spaces` | `screens_tab_row.rs` | learner |  |
 | Edit a space's name and description | Space tab menu | `ctl:menu:edit-space` | `screens_space_dialogs.rs` | learner | `update_space` |
 | A space's signature and icon | Edit space | `ctl:space-dialog:icon-<id>` | `screens_space_dialogs.rs` | learner |  |
-| Rules for one space | Edit space; Settings, Teaching | `ctl:settings-teaching:area-space-rules` | `screens_settings_agent.rs` | learner |  |
+| Rules for one space | Edit space | `ctl:space-dialog:rule-add` | `screens_space_dialogs.rs` | learner |  |
 | Replies for one space, Short or Longer (Longer drops the four-line limit on teaching replies and the note after a long one, while help when stuck stays short; the teacher sets it when asked in a chat) | Edit space | `ctl:space-dialog:replies-short` | `screens_space_dialogs.rs` | learner |  |
 | Close a space | Edit space | `ctl:space-dialog:close-space` | `screens_space_dialogs.rs` | learner | `update_space` |
 | Reopen a closed space | Menu, a row per closed space; the "+" page while every space is closed; the terminal command's space question while every space is closed | `ctl:menu:reopen-<id>` | `screens_space_dialogs.rs` | learner | `update_space` |
@@ -115,10 +115,10 @@ To add a row:
 | The teacher's sheet, which drops from the teacher's key and floats over the page: what the teacher needs from you, what it is doing now and what it did, with Follow at its foot, never a chat or a box; Esc or a press outside closes it | Top bar's teacher key | `ctl:nav:teacher` | `screens_teacher.rs` | learner |  |
 | What the teacher works on: each chat a page key handed it, with its steps while it works and Stop, Answer once it needs you and a row once it has replied; each job in the background, with how long it has run, Stop, and a fold with what it runs on | Teacher's sheet | `ctl:nav:teacher` | `screens_teacher.rs` | learner |  |
 | Follow: while the teacher's sheet is closed, Follow's slip at the page's foot saying what the teacher does and listing its steps (whether Follow is on or off), with inline Follow, Back, Stop and Read controls, full-border highlights cleared on click/focus, grouped multi-deadline visits, pressable recent rows in the teacher's sheet, and Follow holding automatic moves on lessons and mocks | Teacher's sheet; the slip on every page but a lesson and a mock | `ctl:teacher:follow` | `screens_teacher.rs` | learner | `open_page` |
-| Saved rules | Settings, Teaching | `ctl:settings-teaching:area-<id>` | `screens_settings_agent.rs` | learner | `save_rule` |
-| Delete a remembered note | Settings, Teaching | `ctl:settings-teaching:area-remembered` | `screens_settings_agent.rs` | learner | `forget` |
+| Rules for every lesson, yours and the ones the teacher saved, as one list | Settings, Teacher | `ctl:settings-teaching:rule-add-input` | `screens_settings_agent.rs` | learner | `save_rule` |
+| Delete a remembered note | Settings, Teacher | `ctl:settings-teaching:note-delete-<n>` | `screens_settings_agent.rs` | learner | `forget` |
 | Notes in Obsidian or a notes folder: in every chat once a folder is picked, and in a lesson begun while one is; in a chat, the teacher writes one only when the learner asks or presses Note this | Settings, General; Progress; lesson end; Graph; Ideas | `ctl:settings:vault-other` | `screens_settings.rs` | teacher | `write_vault_note`, `search_vault` |
-| Add a remembered note | Settings, Teaching | none: only the teacher adds one; you can only delete | `screens_settings_agent.rs` | teacher | `remember` |
+| Add a remembered note | Settings, Teacher | none: only the teacher adds one; you can only delete | `screens_settings_agent.rs` | teacher | `remember` |
 | Settings | Menu | `ctl:menu:settings` | `reach.rs` | learner | `Place::Settings`, `open-settings` |
 | Pick the teacher's agent, and see whether it can teach | Settings, Teacher; onboarding | `reg:agent:card` | `screens_settings_agent.rs` | learner |  |
 | While the agent can't run, the overview composer shows why above its writing row, with the key that fixes it and the other agent | Space | `reg:study:setup-foot` | `screens_ask.rs` | learner |  |
@@ -137,12 +137,12 @@ To add a row:
 | A space's own color: any hue and strength, or one of the eight. With a free color, the space's small details (menu squares, meters, check boxes) use the nearest of the eight. | Space tab menu, Color | `ctl:menu:space-color` | `screens_appearance.rs` | learner |  |
 | Reading font | Settings, Appearance | `ctl:settings:font-trigger` | `screens_settings.rs` | learner |  |
 | Text size | Settings, Appearance | `reg:settings:text-size-slider` | `screens_settings.rs` | learner |  |
-| Teaching areas and switches | Settings, Teaching | `ctl:settings-teaching:area-<id>` | `screens_settings_agent.rs` | learner |  |
-| Quiz style | Settings, Teaching | `ctl:settings-teaching:quiz-mc` | `screens_settings_agent.rs` | learner |  |
-| Edit full instructions | Settings, Teaching | `ctl:settings-teaching:edit-instructions` | `screens_settings_agent.rs` | learner |  |
-| Web search key | Settings, Teaching | `ctl:settings-teaching:tavily-save` | `screens_settings_agent.rs` | learner |  |
-| Teacher folder and start command | Settings, Teacher | `ctl:settings-teacher:change-folder` | `screens_settings_agent.rs` | learner |  |
-| Agent's own skills, plugins and MCP servers | Settings, Teacher | `ctl:settings-teacher:own-tools` | `screens_settings_agent.rs` | learner |  |
+| Web search and Graph switches (the Graph switch is one: on, lessons add to the graph and the teacher reads it) | Settings, Teacher | `ctl:settings-teaching:tool-research` | `screens_settings_agent.rs` | learner |  |
+| Quiz style | Settings, Teacher | `ctl:settings-teaching:quiz-mc` | `screens_settings_agent.rs` | learner |  |
+| Edit full instructions (the 21 texts the teacher reads before every lesson, in one list) | Settings, Teacher, under Setup | `ctl:settings-teacher:edit-instructions` | `screens_settings_agent.rs` | learner |  |
+| Web search key | Settings, Teacher, under Web search | `ctl:settings-teaching:tavily-save` | `screens_settings_agent.rs` | learner |  |
+| Teacher folder and start command | Settings, Teacher, under Setup | `ctl:settings-teacher:change-folder` | `screens_settings_agent.rs` | learner |  |
+| Agent's own skills, plugins and MCP servers | Settings, Teacher | `ctl:settings-teaching:own-tools` | `screens_settings_agent.rs` | learner |  |
 | Terminal command (`godspeed chat`, a folder's chat in the code editor's terminal, and `godspeed chat new` for another chat in that folder; the input stays under the chat with its own line editing, this run's earlier lines on the up arrow, Shift+Enter or Ctrl+J for a new line, and a paste as one message; there `/test` runs a coding problem's test, and then each save of the file does, and `/open` brings the window forward on the chat; a new chat in a space's linked folder takes that space, any other asks which space it is for, by number, the last number a new space that the teacher names (with no space at all it asks nothing and goes in a new one; while every space is closed, it lists them, and a number reopens one), and a folder with no chat may go on with one of its space's newest chats; a folder's chat from before every chat had a space asks the same and moves there before it goes on; a space closed in the window meanwhile, or that old chat deleted there, is said in a plain sentence and the question goes on; the window shows the test and its latest run under the problem, and names the chat's folder under its title; `godspeed help` lists them) | Settings, Teacher | `ctl:settings-teacher:install-terminal` | `screens_settings_agent.rs` | learner |  |
 | Copy the installed terminal command, to paste in a code editor's terminal | Settings, Teacher | `ctl:settings-teacher:copy-terminal` | `screens_settings_agent.rs` | learner |  |
 | Onboarding | First launch | `ctl:onboarding:start` | `screens_first_run.rs` | learner |  |

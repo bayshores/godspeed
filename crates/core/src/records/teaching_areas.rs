@@ -28,6 +28,9 @@ pub const TEACHING_AREAS: [TeachingArea; 6] = [
 	TeachingArea { id: "files", label: "Your files and formatting" },
 ];
 
+/// The area a rule joins when none is named: the teacher's own default, and a rule typed in Settings.
+pub const DEFAULT_RULE_AREA: &str = "teaching";
+
 /// One line of at most `max` code points: control, format and line-separator characters become
 /// spaces, runs of whitespace one space, trimmed.
 pub fn clean_line(raw: &str, max: usize) -> String {

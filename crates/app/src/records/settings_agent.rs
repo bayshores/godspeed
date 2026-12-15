@@ -1,10 +1,12 @@
 //! Typed records and direct `gs_services` calls for Agent setup (the agent card), Settings → Teacher,
-//! and Settings → Teaching (rules, tool switches, prompt segments, remembered notes, web search).
+//! and its teaching cards (rules, switches, prompt segments, remembered notes, web search).
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use gs_base::tasks;
+use gs_core::records::settings::use_own_tools_enabled;
+use gs_core::records::teaching_areas::TEACHING_AREAS;
 use gs_core::spaces::agent_folder::FolderAgent;
 use gs_json::{Json, json};
 use gs_services::app::agent_folder::{SetUpError, agent_folder_view, set_active_agent_effort, set_active_agent_model, set_folder_agent, set_start_command, set_up_agent_folder};
@@ -241,21 +243,12 @@ pub(crate) fn save_teacher_name(app: &Arc<gs_services::App>, name: Option<&str>)
 
 // ─── Teaching settings, prompt segments, remembered notes, web search ────────
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct SpaceRulesRecord {
-	pub(crate) space_id: String,
-	pub(crate) name: String,
-	pub(crate) color_index: usize,
-	pub(crate) rules: Vec<String>,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct TeachingSettingsView {
 	pub(crate) teacher_name: String,
 	pub(crate) agent_raw: Json,
 	pub(crate) graph_enabled: bool,
 	pub(crate) saved_rule_times: HashMap<(String, String), String>,
-	pub(crate) space_rules: Vec<SpaceRulesRecord>,
 }
 
 impl TeachingSettingsView {
@@ -267,12 +260,17 @@ impl TeachingSettingsView {
 		self.agent_raw["tools"]["explain"] == Json::Bool(true)
 	}
 
-	pub(crate) fn graph_tools_on(&self) -> bool {
-		self.agent_raw["graphTools"]["enabled"].as_bool().unwrap_or(true)
+	pub(crate) fn own_tools_on(&self) -> bool {
+		use_own_tools_enabled(Some(&json!({ "agent": self.agent_raw.clone() })))
 	}
 
 	pub(crate) fn rules_for(&self, area_id: &str) -> Vec<String> {
 		self.agent_raw["rules"][area_id].items().iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()
+	}
+
+	/// Every rule for every lesson as one list, each with the area it is kept under.
+	pub(crate) fn rules(&self) -> Vec<(&'static str, String)> {
+		TEACHING_AREAS.iter().flat_map(|area| self.rules_for(area.id).into_iter().map(|rule| (area.id, rule))).collect()
 	}
 }
 
@@ -310,35 +308,15 @@ pub(crate) fn read_teaching_settings(app: &Arc<gs_services::App>) -> Result<Teac
 			Vec::new()
 		}
 	};
-	let space_rules: Vec<SpaceRulesRecord> = app
-		.stores
-		.spaces
-		.list_space_records()
-		.into_iter()
-		.filter(|r| !r["closed"].truthy())
-		.map(|r| SpaceRulesRecord {
-			space_id: r["id"].str_or_empty().to_owned(),
-			name: r["name"].str_or_empty().to_owned(),
-			color_index: r["color"].as_f64().map_or(0, |n| n.max(0.0) as usize),
-			rules: r["rules"].items().iter().filter_map(|v| v.as_str().map(str::to_owned)).collect(),
-		})
-		.collect();
 	Ok(TeachingSettingsView {
 		teacher_name: teacher_name(app),
 		agent_raw,
 		graph_enabled: effective["graph"]["enabled"].as_bool().unwrap_or(true),
 		saved_rule_times: saved_rule_times_map(&saved),
-		space_rules,
 	})
 }
 
-/// Replaces one space's custom rules list via `gs_services::spaces::update_space`.
-pub(crate) fn save_space_rules(app: &Arc<gs_services::App>, space_id: &str, rules: &[String]) -> Result<TeachingSettingsView, String> {
-	gs_services::spaces::update_space(app, space_id, &json!({ "rules": rules })).map_err(|f| f.error)?;
-	read_teaching_settings(app)
-}
-
-/// Saves only the Teaching fields `patch` names; the services merge it under their lock.
+/// Saves only the `agent` fields `patch` names; the services merge it under their lock.
 pub(crate) fn save_agent_patch(app: &Arc<gs_services::App>, patch: &Json) -> Result<(), String> {
 	patch_settings_section(app, "agent", patch).map(drop).map_err(stop_text)
 }

@@ -23,10 +23,9 @@ use gs_agent::tools::space_actions::{LessonDeadlines, SpaceActions};
 use gs_base::{text, time};
 use gs_core::contracts::chat::ChatKind;
 use gs_core::spaces::space_tools::ToolOutcome;
-use gs_core::records::settings_resolution::graph_tools_enabled;
-use gs_core::records::teaching_areas::{every_turn_rules, learner_rules_section};
+use gs_core::records::teaching_areas::{DEFAULT_RULE_AREA, every_turn_rules, learner_rules_section};
 use gs_core::session::folder_chat_note::folder_chat_note;
-use gs_core::session::tool_switches::{VISUAL_TOOL, switched_off};
+use gs_core::session::tool_switches::VISUAL_TOOL;
 use gs_core::contracts::ideas::IdeaPick;
 use gs_core::messages::native_messages::has_probe_done;
 use gs_json::{Json, json};
@@ -116,9 +115,8 @@ fn graph_nodes(app: &Arc<App>, scope: Option<&str>) -> GraphNodes {
 	Arc::new(move || graphs.read(scope.as_deref(), Ledger::Nodes).map(|n| (*n).clone()).unwrap_or_default())
 }
 
-/// read_space, set_space_note and the space-file search: lessons in a space only. The search's
-/// broken-formula line names the pdf tool, so it comes only while that tool is on.
-fn space_tools(app: &Arc<App>, space_id: &str, pdf_on: bool) -> SpaceToolContext {
+/// read_space, set_space_note and the space-file search: lessons in a space only.
+fn space_tools(app: &Arc<App>, space_id: &str) -> SpaceToolContext {
 	let (card_app, card_id) = (app.clone(), space_id.to_owned());
 	let (today_app, today_id) = (app.clone(), space_id.to_owned());
 	let (note_app, note_id) = (app.clone(), space_id.to_owned());
@@ -126,7 +124,7 @@ fn space_tools(app: &Arc<App>, space_id: &str, pdf_on: bool) -> SpaceToolContext
 	SpaceToolContext {
 		space_card: Arc::new(move || card_app.stores.spaces.get_space(&card_id).map(|cls| space_card_for(&card_app, &cls)).transpose()),
 		today_note: Some(Arc::new(move || current_today_note(&today_app, Some(&today_id)))),
-		search: Some(Arc::new(space_search(app, space_id, pdf_on))),
+		search: Some(Arc::new(space_search(app, space_id))),
 		set_note: Some(Arc::new(move |note: &str| {
 			if note_app.stores.spaces.get_space(&note_id).is_none() {
 				return "This lesson's space no longer exists.".to_owned();
@@ -148,7 +146,7 @@ fn save_rule(app: &Arc<App>, lesson_scope: Option<&str>) -> SaveRule {
 		let place = match (this_space, &lesson_scope) {
 			(true, None) => return Json::from("This lesson isn't in a space. Save the rule for every lesson instead."),
 			(true, Some(space_id)) => json!({ "spaceId": space_id }),
-			(false, _) => json!({ "area": area.unwrap_or("teaching") }),
+			(false, _) => json!({ "area": area.unwrap_or(DEFAULT_RULE_AREA) }),
 		};
 		match save_rule_by_agent(&app, rule, &place, None) {
 			Ok(saved) => json!({ "saved": true, "rule": saved["rule"], "for": saved["for"], "where": place, "note": "Saved. The learner sees it in the chat and can undo or edit it." }),
@@ -171,7 +169,6 @@ pub(super) fn lesson_setup(app: &Arc<App>, record: &Json, effective: &Json, turn
 	let LessonTurn { chat_id, teaching, side_turn, folder, look, learner_asks } = turn;
 	let lesson_scope = record["spaceId"].as_str();
 	let toggles = Some(&effective["agent"]["tools"]).filter(|t| !t.is_null()).cloned();
-	let pdf_on = !switched_off(toggles.as_ref(), "pdf");
 	let folder_file = folder.clone().map(|folder| -> FolderFile { Arc::new(move |raw| folder.holds_file(raw)) });
 	let opts = AgentBuildOptions {
 		tool_toggles: toggles,
@@ -190,8 +187,8 @@ pub(super) fn lesson_setup(app: &Arc<App>, record: &Json, effective: &Json, turn
 	};
 	let jobs = JobToolContext { chat_id: chat_id.clone(), job_store: app.stores.jobs.clone(), spawn };
 	let side = LessonSide {
-		space: lesson_scope.map(|id| space_tools(app, id, pdf_on)),
-		search_graph: graph_tools_enabled(effective).then(|| lesson_graph_search(app, lesson_scope)),
+		space: lesson_scope.map(|id| space_tools(app, id)),
+		search_graph: effective["graph"]["enabled"].truthy().then(|| lesson_graph_search(app, lesson_scope)),
 		save_rule: Some(save_rule(app, lesson_scope)),
 		deadlines: Some(LessonDeadlines::Any(agent_space_actions(app, Mark::Started))),
 		open_page: Some(agent_open_page(app)),
@@ -380,9 +377,6 @@ mod tests {
 		assert!(!named("lesson", false, &effective), "a prober has no figure tool");
 		assert!(!named("homework", false, &effective), "homework with no problem list starts on the prober");
 		assert!(named("homework", true, &effective), "and goes on with the teacher");
-		let mut off = effective.clone();
-		off.get_mut("agent").and_then(Json::as_obj_mut).unwrap().insert("tools", json!({ "visual": false }));
-		assert!(!named("study", false, &off), "switched off");
 	}
 
 	#[test]
@@ -394,8 +388,8 @@ mod tests {
 		let all = picks(&chat);
 		assert!([IdeaPick::DrawIt, IdeaPick::ShowDemo, IdeaPick::LookItUp].iter().all(|pick| all.contains(pick)), "{all:?}");
 		assert!(!all.contains(&IdeaPick::NoteThis), "no notes folder is set");
-		crate::app::patch_settings_section(&app, "agent", &json!({ "tools": { "demo": false } })).unwrap();
-		assert!(!picks(&chat).contains(&IdeaPick::ShowDemo), "switched off in Settings");
+		crate::app::patch_settings_section(&app, "agent", &json!({ "tools": { "research": false } })).unwrap();
+		assert!(!picks(&chat).contains(&IdeaPick::LookItUp), "switched off in Settings");
 		std::fs::create_dir_all(root.join("code")).unwrap();
 		let space = app.stores.spaces.create_space(&json!({ "name": "Code" })).unwrap();
 		let in_folder = super::super::folder_chats::create_folder_chat(&app, "Linked lists", space["id"].as_str(), &root.join("code").to_string_lossy()).unwrap().unwrap();

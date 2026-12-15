@@ -73,7 +73,7 @@ To import notes while testing, use the app: a space's linked folder or the sideb
 ## Environment
 
 - No model keys. The agent runs on the learner's own plan; Settings → Teacher picks the agent and its setup card signs it in, while the space page's Ask box sets the default model and reasoning effort and each chat picks its own.
-- The one optional key is the learner's own Tavily key, entered in Settings → Teaching → Facts and research and kept in `data/search-key` (mode 0600, never in `settings.json`). With it the research job gets a `web_search` tool; without it the agent may use its own web search.
+- The one optional key is the learner's own Tavily key, entered in Settings → Teacher, under Web search, and kept in `data/search-key` (mode 0600, never in `settings.json`). With it the research job gets a `web_search` tool; without it the agent may use its own web search.
 - Extraction batch size is fixed at 4096 tokens (`graph.extractionChunkTokens` in `factory_settings`). It is not a setting; a value in an old `settings.json` is ignored.
 - The app's environment variables are in [rust-server.md](rust-server.md).
 

@@ -350,10 +350,6 @@
 				"output": {
 					"version": 4,
 					"agent": {
-						"tools": {
-							"a": true,
-							"c": false
-						},
 						"rules": {
 							"voice": [
 								"a"
@@ -376,9 +372,7 @@
 				},
 				"output": {
 					"version": 4,
-					"agent": {
-						"graphTools": {}
-					}
+					"agent": {}
 				}
 			},
 			{
@@ -391,11 +385,7 @@
 				},
 				"output": {
 					"version": 4,
-					"agent": {
-						"graphTools": {
-							"enabled": false
-						}
-					}
+					"agent": {}
 				}
 			},
 			{
@@ -452,11 +442,7 @@
 				},
 				"output": {
 					"version": 4,
-					"agent": {
-						"tools": {
-							"a": false
-						}
-					},
+					"agent": {},
 					"y": 2
 				}
 			}
@@ -479,8 +465,7 @@
 					},
 					"agent": {
 						"tools": {},
-						"rules": {},
-						"graphTools": {}
+						"rules": {}
 					},
 					"appearance": {
 						"fontFamily": null
@@ -498,8 +483,7 @@
 					"compaction": {
 						"thresholdTokens": 40000
 					}
-				},
-				"graphTools": true
+				}
 			},
 			{
 				"input": {},
@@ -515,8 +499,7 @@
 					},
 					"agent": {
 						"tools": {},
-						"rules": {},
-						"graphTools": {}
+						"rules": {}
 					},
 					"appearance": {
 						"fontFamily": null
@@ -534,8 +517,7 @@
 					"compaction": {
 						"thresholdTokens": 40000
 					}
-				},
-				"graphTools": true
+				}
 			},
 			{
 				"input": {
@@ -560,8 +542,7 @@
 					},
 					"agent": {
 						"tools": {},
-						"rules": {},
-						"graphTools": {}
+						"rules": {}
 					},
 					"appearance": {
 						"fontFamily": null
@@ -579,8 +560,7 @@
 					"compaction": {
 						"thresholdTokens": 40000
 					}
-				},
-				"graphTools": true
+				}
 			},
 			{
 				"input": {
@@ -600,8 +580,7 @@
 					},
 					"agent": {
 						"tools": {},
-						"rules": {},
-						"graphTools": {}
+						"rules": {}
 					},
 					"appearance": {
 						"fontFamily": null
@@ -619,8 +598,7 @@
 					"compaction": {
 						"thresholdTokens": 40000
 					}
-				},
-				"graphTools": true
+				}
 			},
 			{
 				"input": {
@@ -647,8 +625,7 @@
 					},
 					"agent": {
 						"tools": {},
-						"rules": {},
-						"graphTools": {}
+						"rules": {}
 					},
 					"appearance": {
 						"fontFamily": "Inter"
@@ -666,8 +643,7 @@
 					"compaction": {
 						"thresholdTokens": 40000
 					}
-				},
-				"graphTools": true
+				}
 			},
 			{
 				"input": {
@@ -691,8 +667,7 @@
 					},
 					"agent": {
 						"tools": {},
-						"rules": {},
-						"graphTools": {}
+						"rules": {}
 					},
 					"appearance": {
 						"fontFamily": null
@@ -710,8 +685,7 @@
 					"compaction": {
 						"thresholdTokens": 40000
 					}
-				},
-				"graphTools": false
+				}
 			},
 			{
 				"input": {
@@ -747,9 +721,6 @@
 							"voice": [
 								"Short."
 							]
-						},
-						"graphTools": {
-							"enabled": false
 						}
 					},
 					"appearance": {
@@ -768,8 +739,7 @@
 					"compaction": {
 						"thresholdTokens": 40000
 					}
-				},
-				"graphTools": false
+				}
 			},
 			{
 				"input": {
@@ -789,8 +759,7 @@
 					},
 					"agent": {
 						"tools": {},
-						"rules": {},
-						"graphTools": {}
+						"rules": {}
 					},
 					"appearance": {
 						"fontFamily": null
@@ -808,8 +777,7 @@
 					"compaction": {
 						"thresholdTokens": 40000
 					}
-				},
-				"graphTools": true
+				}
 			},
 			{
 				"input": {
@@ -829,8 +797,7 @@
 					},
 					"agent": {
 						"tools": {},
-						"rules": {},
-						"graphTools": {}
+						"rules": {}
 					},
 					"appearance": {
 						"fontFamily": null
@@ -848,8 +815,7 @@
 					"compaction": {
 						"thresholdTokens": 40000
 					}
-				},
-				"graphTools": true
+				}
 			}
 		]
 	},
@@ -870,8 +836,7 @@
 					},
 					"agent": {
 						"tools": {},
-						"rules": {},
-						"graphTools": {}
+						"rules": {}
 					},
 					"appearance": {
 						"fontFamily": null
@@ -889,8 +854,7 @@
 					"compaction": {
 						"thresholdTokens": 40000
 					}
-				},
-				"graphTools": true
+				}
 			},
 			{
 				"input": {
@@ -908,8 +872,7 @@
 					},
 					"agent": {
 						"tools": {},
-						"rules": {},
-						"graphTools": {}
+						"rules": {}
 					},
 					"appearance": {
 						"fontFamily": null
@@ -927,8 +890,7 @@
 					"compaction": {
 						"thresholdTokens": 40000
 					}
-				},
-				"graphTools": true
+				}
 			},
 			{
 				"input": {
@@ -946,8 +908,7 @@
 					},
 					"agent": {
 						"tools": {},
-						"rules": {},
-						"graphTools": {}
+						"rules": {}
 					},
 					"appearance": {
 						"fontFamily": null
@@ -965,8 +926,7 @@
 					"compaction": {
 						"thresholdTokens": 40000
 					}
-				},
-				"graphTools": true
+				}
 			},
 			{
 				"input": {
@@ -984,8 +944,7 @@
 					},
 					"agent": {
 						"tools": {},
-						"rules": {},
-						"graphTools": {}
+						"rules": {}
 					},
 					"appearance": {
 						"fontFamily": null
@@ -1003,8 +962,7 @@
 					"compaction": {
 						"thresholdTokens": 40000
 					}
-				},
-				"graphTools": true
+				}
 			},
 			{
 				"input": {
@@ -1022,8 +980,7 @@
 					},
 					"agent": {
 						"tools": {},
-						"rules": {},
-						"graphTools": {}
+						"rules": {}
 					},
 					"appearance": {
 						"fontFamily": null
@@ -1041,8 +998,7 @@
 					"compaction": {
 						"thresholdTokens": 40000
 					}
-				},
-				"graphTools": true
+				}
 			},
 			{
 				"input": {
@@ -1067,8 +1023,7 @@
 					},
 					"agent": {
 						"tools": {},
-						"rules": {},
-						"graphTools": {}
+						"rules": {}
 					},
 					"appearance": {
 						"fontFamily": null
@@ -1086,8 +1041,7 @@
 					"compaction": {
 						"thresholdTokens": 40000
 					}
-				},
-				"graphTools": true
+				}
 			},
 			{
 				"input": {
@@ -1111,8 +1065,7 @@
 					},
 					"agent": {
 						"tools": {},
-						"rules": {},
-						"graphTools": {}
+						"rules": {}
 					},
 					"appearance": {
 						"fontFamily": null
@@ -1130,8 +1083,7 @@
 					"compaction": {
 						"thresholdTokens": 40000
 					}
-				},
-				"graphTools": true
+				}
 			},
 			{
 				"input": {
@@ -1153,8 +1105,7 @@
 					},
 					"agent": {
 						"tools": {},
-						"rules": {},
-						"graphTools": {}
+						"rules": {}
 					},
 					"appearance": {
 						"fontFamily": null
@@ -1172,8 +1123,7 @@
 					"compaction": {
 						"thresholdTokens": 40000
 					}
-				},
-				"graphTools": true
+				}
 			},
 			{
 				"input": {
@@ -1194,8 +1144,7 @@
 					},
 					"agent": {
 						"tools": {},
-						"rules": {},
-						"graphTools": {}
+						"rules": {}
 					},
 					"appearance": {
 						"fontFamily": null
@@ -1213,8 +1162,7 @@
 					"compaction": {
 						"thresholdTokens": 40000
 					}
-				},
-				"graphTools": true
+				}
 			},
 			{
 				"input": {
@@ -1247,8 +1195,7 @@
 					},
 					"agent": {
 						"tools": {},
-						"rules": {},
-						"graphTools": {}
+						"rules": {}
 					},
 					"appearance": {
 						"fontFamily": null
@@ -1266,8 +1213,7 @@
 					"compaction": {
 						"thresholdTokens": 40000
 					}
-				},
-				"graphTools": true
+				}
 			},
 			{
 				"input": {
@@ -1294,8 +1240,7 @@
 					},
 					"agent": {
 						"tools": {},
-						"rules": {},
-						"graphTools": {}
+						"rules": {}
 					},
 					"appearance": {
 						"fontFamily": null
@@ -1313,8 +1258,7 @@
 					"compaction": {
 						"thresholdTokens": 40000
 					}
-				},
-				"graphTools": true
+				}
 			},
 			{
 				"input": {
@@ -1334,8 +1278,7 @@
 					},
 					"agent": {
 						"tools": {},
-						"rules": {},
-						"graphTools": {}
+						"rules": {}
 					},
 					"appearance": {
 						"fontFamily": null
@@ -1353,8 +1296,7 @@
 					"compaction": {
 						"thresholdTokens": 40000
 					}
-				},
-				"graphTools": true
+				}
 			},
 			{
 				"input": {
@@ -1381,8 +1323,7 @@
 					},
 					"agent": {
 						"tools": {},
-						"rules": {},
-						"graphTools": {}
+						"rules": {}
 					},
 					"appearance": {
 						"fontFamily": "Inter"
@@ -1400,8 +1341,7 @@
 					"compaction": {
 						"thresholdTokens": 40000
 					}
-				},
-				"graphTools": true
+				}
 			},
 			{
 				"input": {
@@ -1424,8 +1364,7 @@
 					},
 					"agent": {
 						"tools": {},
-						"rules": {},
-						"graphTools": {}
+						"rules": {}
 					},
 					"appearance": {
 						"fontFamily": null
@@ -1443,8 +1382,7 @@
 					"compaction": {
 						"thresholdTokens": 40000
 					}
-				},
-				"graphTools": true
+				}
 			},
 			{
 				"input": {
@@ -1466,8 +1404,7 @@
 					},
 					"agent": {
 						"tools": {},
-						"rules": {},
-						"graphTools": {}
+						"rules": {}
 					},
 					"appearance": {
 						"fontFamily": null
@@ -1485,8 +1422,7 @@
 					"compaction": {
 						"thresholdTokens": 40000
 					}
-				},
-				"graphTools": true
+				}
 			},
 			{
 				"input": {
@@ -1507,8 +1443,7 @@
 					},
 					"agent": {
 						"tools": {},
-						"rules": {},
-						"graphTools": {}
+						"rules": {}
 					},
 					"appearance": {
 						"fontFamily": null
@@ -1526,8 +1461,7 @@
 					"compaction": {
 						"thresholdTokens": 40000
 					}
-				},
-				"graphTools": true
+				}
 			},
 			{
 				"input": {
@@ -1548,8 +1482,7 @@
 					},
 					"agent": {
 						"tools": {},
-						"rules": {},
-						"graphTools": {}
+						"rules": {}
 					},
 					"appearance": {
 						"fontFamily": null
@@ -1567,8 +1500,7 @@
 					"compaction": {
 						"thresholdTokens": 40000
 					}
-				},
-				"graphTools": true
+				}
 			},
 			{
 				"input": {
@@ -1588,8 +1520,7 @@
 					},
 					"agent": {
 						"tools": {},
-						"rules": {},
-						"graphTools": {}
+						"rules": {}
 					},
 					"appearance": {
 						"fontFamily": null
@@ -1607,8 +1538,7 @@
 					"compaction": {
 						"thresholdTokens": 40000
 					}
-				},
-				"graphTools": true
+				}
 			},
 			{
 				"input": {
@@ -1628,8 +1558,7 @@
 					},
 					"agent": {
 						"tools": {},
-						"rules": {},
-						"graphTools": {}
+						"rules": {}
 					},
 					"appearance": {
 						"fontFamily": null
@@ -1647,8 +1576,7 @@
 					"compaction": {
 						"thresholdTokens": 40000
 					}
-				},
-				"graphTools": true
+				}
 			},
 			{
 				"input": {
@@ -1668,8 +1596,7 @@
 					},
 					"agent": {
 						"tools": {},
-						"rules": {},
-						"graphTools": {}
+						"rules": {}
 					},
 					"appearance": {
 						"fontFamily": null
@@ -1687,8 +1614,7 @@
 					"compaction": {
 						"thresholdTokens": 40000
 					}
-				},
-				"graphTools": true
+				}
 			},
 			{
 				"input": {
@@ -1708,8 +1634,7 @@
 					},
 					"agent": {
 						"tools": {},
-						"rules": {},
-						"graphTools": {}
+						"rules": {}
 					},
 					"appearance": {
 						"fontFamily": null
@@ -1727,8 +1652,7 @@
 					"compaction": {
 						"thresholdTokens": 40000
 					}
-				},
-				"graphTools": true
+				}
 			},
 			{
 				"input": {
@@ -1764,16 +1688,12 @@
 						"menuBarCountdown": true
 					},
 					"agent": {
-						"tools": {
-							"a": true,
-							"c": false
-						},
+						"tools": {},
 						"rules": {
 							"voice": [
 								"a"
 							]
-						},
-						"graphTools": {}
+						}
 					},
 					"appearance": {
 						"fontFamily": null
@@ -1791,8 +1711,7 @@
 					"compaction": {
 						"thresholdTokens": 40000
 					}
-				},
-				"graphTools": true
+				}
 			},
 			{
 				"input": {
@@ -1818,8 +1737,7 @@
 					},
 					"agent": {
 						"tools": {},
-						"rules": {},
-						"graphTools": {}
+						"rules": {}
 					},
 					"appearance": {
 						"fontFamily": null
@@ -1837,8 +1755,7 @@
 					"compaction": {
 						"thresholdTokens": 40000
 					}
-				},
-				"graphTools": true
+				}
 			},
 			{
 				"input": {
@@ -1860,10 +1777,7 @@
 					},
 					"agent": {
 						"tools": {},
-						"rules": {},
-						"graphTools": {
-							"enabled": false
-						}
+						"rules": {}
 					},
 					"appearance": {
 						"fontFamily": null
@@ -1881,8 +1795,7 @@
 					"compaction": {
 						"thresholdTokens": 40000
 					}
-				},
-				"graphTools": false
+				}
 			},
 			{
 				"input": {
@@ -1902,8 +1815,7 @@
 					},
 					"agent": {
 						"tools": {},
-						"rules": {},
-						"graphTools": {}
+						"rules": {}
 					},
 					"appearance": {
 						"fontFamily": null
@@ -1921,8 +1833,7 @@
 					"compaction": {
 						"thresholdTokens": 40000
 					}
-				},
-				"graphTools": true
+				}
 			},
 			{
 				"input": {
@@ -1945,8 +1856,7 @@
 					},
 					"agent": {
 						"tools": {},
-						"rules": {},
-						"graphTools": {}
+						"rules": {}
 					},
 					"appearance": {
 						"fontFamily": null
@@ -1964,8 +1874,7 @@
 					"compaction": {
 						"thresholdTokens": 40000
 					}
-				},
-				"graphTools": true
+				}
 			},
 			{
 				"input": {
@@ -1988,8 +1897,7 @@
 					},
 					"agent": {
 						"tools": {},
-						"rules": {},
-						"graphTools": {}
+						"rules": {}
 					},
 					"appearance": {
 						"fontFamily": null
@@ -2007,8 +1915,7 @@
 					"compaction": {
 						"thresholdTokens": 40000
 					}
-				},
-				"graphTools": true
+				}
 			},
 			{
 				"input": {
@@ -2034,11 +1941,8 @@
 						"menuBarCountdown": true
 					},
 					"agent": {
-						"tools": {
-							"a": false
-						},
-						"rules": {},
-						"graphTools": {}
+						"tools": {},
+						"rules": {}
 					},
 					"appearance": {
 						"fontFamily": null
@@ -2056,8 +1960,7 @@
 					"compaction": {
 						"thresholdTokens": 40000
 					}
-				},
-				"graphTools": true
+				}
 			}
 		]
 	},
@@ -2894,7 +2797,7 @@
 					},
 					"name": null,
 					"ruleFor": "every lesson",
-					"whereLabel": "Every lesson, under Voice"
+					"whereLabel": "Every lesson"
 				},
 				{
 					"where": {
@@ -2902,7 +2805,7 @@
 					},
 					"name": "CSE 21",
 					"ruleFor": "every lesson",
-					"whereLabel": "Every lesson, under Voice"
+					"whereLabel": "Every lesson"
 				},
 				{
 					"where": {
@@ -2910,7 +2813,7 @@
 					},
 					"name": null,
 					"ruleFor": "every lesson",
-					"whereLabel": "Every lesson, under Voice"
+					"whereLabel": "Every lesson"
 				},
 				{
 					"where": {
@@ -2918,7 +2821,7 @@
 					},
 					"name": "CSE 21",
 					"ruleFor": "every lesson",
-					"whereLabel": "Every lesson, under Voice"
+					"whereLabel": "Every lesson"
 				},
 				{
 					"where": {
@@ -2974,7 +2877,7 @@
 					},
 					"name": null,
 					"ruleFor": "every lesson",
-					"whereLabel": "Every lesson, under Your files and formatting"
+					"whereLabel": "Every lesson"
 				},
 				{
 					"where": {
@@ -2982,7 +2885,7 @@
 					},
 					"name": "CSE 21",
 					"ruleFor": "every lesson",
-					"whereLabel": "Every lesson, under Your files and formatting"
+					"whereLabel": "Every lesson"
 				}
 			],
 			"saved": [

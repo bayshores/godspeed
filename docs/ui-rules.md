@@ -154,7 +154,7 @@ Every page, the lesson page included, uses one column and one set of spacing, so
 | Card title | 28, light | Every card, section, dialog and pop-up title |
 | Heading inside a card | 17, regular | A group's name over its rows in a card, a panel or a dialog, and one choice's or one result's name. A heading takes one of the three title sizes, never a size of its own |
 | Dialog | The dialog shell (`crates/app/src/kit/dialog.rs`): the card title, the × alone on a glass tile at the head's right end (`keys::close`), unless the dialog has its own Cancel key (a dialog that saves with its main key, or one that asks to confirm); Cancel sits left of the main key, one padding, the page dimmed under it; 560 wide, or 780 for a list or a document | Every dialog; a picture shown full size covers the page in paper instead |
-| Tabs | 17-point words; the lit one on the lit glass (`motion::fill`) | A space's pages, Settings' sections, the parts of an area's full instructions |
+| Tabs | 17-point words; the lit one on the lit glass (`motion::fill`) | A space's pages, Settings' sections |
 | End of a page | 64 under the last card | Every page that scrolls |
 | Line length | 75 characters | Sentences and paragraphs outside lesson text |
 | Keys | 40 high, the × alone on its tile too (`keys::close`); 48 for a page's main action and the key beside it (`crates/app/src/kit/keys.rs`). No key is smaller, outside the top bar's 36-point tiles. A row in a list (`Key::list_row`) is not a key: it runs its list's full width and keeps its height, at least 30, by the owner's decision. An item chip's words and ×, and a file row's More key, count as rows, as tall as what holds them (`crates/app/src/kit/chips.rs`, `crates/app/src/kit/one_window/file_row.rs`). A control inside a row or a field is as tall as what holds it and 40 wide, the glyph unchanged (`Key::held`). A key that sets no height is a key high, and `tests/repo/key-height.test.ts` reads the code for one set smaller | Every key |
@@ -196,7 +196,7 @@ Every page, the lesson page included, uses one column and one set of spacing, so
   - Its edge drags from 260 to 520 points wide, starting at 296, while it stands beside the page.
 - Only screens that are one centered box (onboarding, dialogs, Not found) stay centered.
 - The layout gate reports the lesson's writing row outside the lesson's window at any width, and two neighboring sheets in a page's column at the wrong gap. What the learner pans may be partly out of view without being reported as hidden.
-- A page works in a window 480 points wide. No column has a fixed width that starves its neighbor: it gives way, or the columns go one over the other (Settings' list of picks over its sheet under 760). A panel beside a lesson (the Document panel) covers the lesson where the lesson would keep under 480 points beside it, and Close brings the lesson back as it was.
+- A page works in a window 480 points wide. No column has a fixed width that starves its neighbor: it gives way, or the columns go one over the other (Settings' Plugins list over its sheet under 760, the Teacher tab's two columns of cards as one under 1000). A panel beside a lesson (the Document panel) covers the lesson where the lesson would keep under 480 points beside it, and Close brings the lesson back as it was.
 - A row of words with keys at its end (a session row, the Files head) drops the keys under the words where the words would be squeezed, never shortening a name to make room for a key.
 - A tab row stays on one line: too narrow for its tabs, they scroll sideways with the lit tab kept in view and a cut end dissolved in the dither, so the page under them never moves down. The top bar's tabs fold into "N more" instead, as its section says.
 - The learner types to the teacher in the overview composer on a space's page, or in a session's own box, and nowhere else. The teacher's sheet is never a box. A key on another page that asks the teacher opens the teacher's sheet over that page, so the learner watches the steps, and the sheet's row for the chat it made (Answer while it waits, its reply once it came, Open if its turn did not go through) opens that chat on `LessonPage` ([8.1.8](architecture/08.1.8-the-ask-pages-chat.md)).
@@ -221,7 +221,7 @@ The app moves in one register, quick and quiet. The moves are in `moves()` of `c
   | To a deeper page (a deadline's page or the start page, then a lesson or a mock) | The deeper page is laid on top from the bottom edge |
   | Back from a deeper page | That sheet is taken off, downward |
   | Settings sections, a mock's questions, a mock's screens (waiting, answering, results) | Sideways, in their order |
-  | An area's full instructions in Settings | Laid on top from the bottom edge, and taken off downward |
+  | The teacher's full instructions in Settings | Laid on top from the bottom edge, and taken off downward |
 
 - A new page takes its place in `crates/app/src/motion/travel.rs` (its depth and its column). A page never animates its own arrival.
 - A page that has to be read before it shows keeps the old page until it is read, so the click is answered at once, and a key that starts or reopens a lesson stays busy until the page shows.

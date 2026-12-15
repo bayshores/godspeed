@@ -19,7 +19,7 @@ use gs_core::session::question_core::{
 	parse_options_if_string, probe_quiz_input_schema, quiz_input_object, quiz_input_problems,
 };
 use gs_core::session::session_markdown::session_markdown;
-use gs_core::session::tool_switches::{TOGGLEABLE_TOOLS, WRITABLE_TOOL_KEYS, filter_enabled_tools, switched_off_tools_note};
+use gs_core::session::tool_switches::{WRITABLE_TOOL_KEYS, filter_enabled_tools, switched_off_tools_note};
 use gs_core::session::work_pages::{WORK_PAGE_BYTES, split_pages};
 use gs_json::{Json, Obj, json, parse, stringify};
 
@@ -319,12 +319,8 @@ fn prices_match_node() {
 #[test]
 fn tool_switches_match_node() {
 	let case = golden("tool switches");
-	same(&TOGGLEABLE_TOOLS.iter().copied().collect(), &case["toggleable"], "toggleable");
 	same(&WRITABLE_TOOL_KEYS.iter().copied().collect(), &case["writable"], "writable");
 	let tools = || ["research", "demo", "visual", "pdf", "quiz", "explain"].iter().zip(1_i64..).map(|(name, n)| ((*name).to_owned(), n)).collect::<Vec<_>>();
 	each(&case["filtered"], "filter tools", |i| Json::Obj(filter_enabled_tools(tools(), present(i)).into_iter().collect::<Obj>()));
-	each(&case["notes"], "switched off note", |i| {
-		let carried = strs(&i["carried"]);
-		switched_off_tools_note(i.get("enabled").and_then(present), &carried.iter().map(String::as_str).collect::<Vec<_>>()).into()
-	});
+	each(&case["notes"], "switched off note", |i| switched_off_tools_note(i.get("enabled").and_then(present)).into());
 }

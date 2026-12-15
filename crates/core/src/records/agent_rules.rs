@@ -49,13 +49,13 @@ pub fn rule_for(place: &Json, space_name: Option<&str>) -> String {
 	if place.get("spaceId").is_some() { space_name.unwrap_or("this space").to_owned() } else { "every lesson".to_owned() }
 }
 
-/// Where a rule lives, in words: "Every lesson, under Lesson flow" or "Lessons in Algebra".
+/// Where a rule lives, in words: "Every lesson" or "Lessons in Algebra". The area a rule for every
+/// lesson is kept under is not named: the learner sees those rules as one list.
 pub fn where_label(place: &Json, space_name: Option<&str>) -> String {
-	if place.get("spaceId").is_some() {
-		return format!("Lessons in {}", space_name.unwrap_or("this space"));
+	match place.get("spaceId") {
+		Some(_) => format!("Lessons in {}", space_name.unwrap_or("this space")),
+		None => "Every lesson".to_owned(),
 	}
-	let label = TEACHING_AREAS.iter().find(|a| place["area"].as_str() == Some(a.id)).map_or("Teaching", |a| a.label);
-	format!("Every lesson, under {label}")
 }
 
 #[cfg(test)]
@@ -85,7 +85,7 @@ mod tests {
 		assert_eq!(rule_for(&area, None), "every lesson");
 		assert_eq!(rule_for(&space, Some("Algebra")), "Algebra");
 		assert_eq!(rule_for(&space, None), "this space");
-		assert_eq!(where_label(&area, None), "Every lesson, under Lesson flow");
+		assert_eq!(where_label(&area, None), "Every lesson");
 		assert_eq!(where_label(&space, Some("Algebra")), "Lessons in Algebra");
 	}
 }

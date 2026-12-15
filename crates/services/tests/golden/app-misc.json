@@ -208,7 +208,7 @@
 				},
 				"result": {
 					"ok": false,
-					"error": "unknown tool \"nope\" (supported: research, demo, visual, pdf, explain)"
+					"error": "unknown tool \"nope\" (supported: research, explain)"
 				}
 			},
 			{
@@ -304,57 +304,6 @@
 				"result": {
 					"ok": false,
 					"error": "rules must be an object"
-				}
-			},
-			{
-				"section": "agent",
-				"body": {
-					"graphTools": {}
-				},
-				"result": {
-					"ok": true,
-					"settings": {
-						"graphTools": {}
-					}
-				}
-			},
-			{
-				"section": "agent",
-				"body": {
-					"graphTools": {
-						"enabled": false,
-						"other": 1
-					}
-				},
-				"result": {
-					"ok": true,
-					"settings": {
-						"graphTools": {
-							"enabled": false
-						}
-					}
-				}
-			},
-			{
-				"section": "agent",
-				"body": {
-					"graphTools": {
-						"enabled": "no"
-					}
-				},
-				"result": {
-					"ok": false,
-					"error": "graphTools.enabled must be a boolean"
-				}
-			},
-			{
-				"section": "agent",
-				"body": {
-					"graphTools": null
-				},
-				"result": {
-					"ok": false,
-					"error": "graphTools must be an object"
 				}
 			},
 			{
@@ -974,7 +923,7 @@
 						"ok": true,
 						"rule": "Be brief",
 						"for": "every lesson",
-						"where": "Every lesson, under Voice"
+						"where": "Every lesson"
 					}
 				},
 				{
@@ -983,7 +932,7 @@
 						"ok": true,
 						"rule": "Be brief",
 						"for": "every lesson",
-						"where": "Every lesson, under Voice"
+						"where": "Every lesson"
 					}
 				},
 				{
@@ -992,7 +941,7 @@
 						"ok": true,
 						"rule": "Use one line",
 						"for": "every lesson",
-						"where": "Every lesson, under Voice"
+						"where": "Every lesson"
 					}
 				},
 				{
@@ -1008,7 +957,7 @@
 						"ok": true,
 						"rule": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
 						"for": "every lesson",
-						"where": "Every lesson, under Voice"
+						"where": "Every lesson"
 					}
 				},
 				{

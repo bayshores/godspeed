@@ -6,7 +6,7 @@ use gs_core::records::agent_rules::{parse_saved_rules, parse_where, rule_for, sa
 use gs_core::records::changelog::{changelog, compare_versions, is_version};
 use gs_core::records::prompt_segments::is_valid_segment_path;
 use gs_core::records::settings::{sanitize_teacher_name, sanitize_user_settings};
-use gs_core::records::settings_resolution::{graph_tools_enabled, resolve_settings};
+use gs_core::records::settings_resolution::resolve_settings;
 use gs_core::records::teaching_areas::{learner_rules_section, clean_line, sanitize_area_rules, sanitize_rules};
 use gs_json::{Json, parse, stringify};
 
@@ -41,13 +41,11 @@ fn resolved_settings_match_node() {
 	for row in rows("resolveSettings") {
 		let got = resolve_settings(Some(&row["input"]).filter(|i| !i.is_null()));
 		same(&stringify(&row["input"]), &got, &row["output"]);
-		assert_eq!(graph_tools_enabled(&got), row["graphTools"].as_bool().unwrap());
 	}
 	for row in rows("resolveSettings of sanitized") {
 		let record = sanitize_user_settings(&row["input"]);
 		let got = resolve_settings(record.as_ref());
 		same(&stringify(&row["input"]), &got, &row["output"]);
-		assert_eq!(graph_tools_enabled(&got), row["graphTools"].as_bool().unwrap());
 	}
 }
 

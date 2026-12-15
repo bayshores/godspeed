@@ -1,8 +1,8 @@
 //! Settings page (`Place::Settings`):
 //! - `64 px` (`44 px` narrow) Literata Light `"Settings"` page title + horizontal tabs bar
-//!   (`General`, `Appearance`, `Teaching`, `Plugins`, `Teacher`) on a `2 px` bottom rule.
-//! - Scrolling body rendering sheet cards for General, Appearance, Teaching (including the
-//!   full-page Instructions editor), Plugins, and Teacher.
+//!   (`General`, `Appearance`, `Teacher`, `Plugins`) on a `2 px` bottom rule.
+//! - Scrolling body rendering sheet cards for General, Appearance, Teacher (whose full
+//!   instructions editor takes the whole page) and Plugins.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -16,9 +16,9 @@ use crate::kit::placeholder::block;
 use crate::kit::settings::appearance::appearance_section;
 use crate::kit::settings::general::general_section;
 use crate::kit::settings::{PAGE, page_title, tab_key, tab_row_sliding};
+use crate::kit::settings_instructions;
 use crate::kit::settings_plugins;
 use crate::kit::settings_teacher;
-use crate::kit::settings_teaching;
 use crate::kit::words::{Role, Words};
 use crate::kit::{reg, reg_fills};
 use crate::look::ActiveLook as _;
@@ -26,12 +26,6 @@ use crate::look::compose::Room;
 use crate::pages::settings::{SettingsPage, SettingsSection};
 use crate::records::Read;
 use crate::updater::UpdateSnapshot;
-
-/// Horizontal tab order for the Settings sections.
-fn settings_tabs() -> [SettingsSection; 5] {
-	let [general, appearance, teacher, teaching, plugins] = SettingsSection::ALL;
-	[general, appearance, teaching, plugins, teacher]
-}
 
 /// Everything needed to render Settings for a room.
 pub(crate) struct SettingsModel {
@@ -47,8 +41,8 @@ pub(crate) fn settings(model: &SettingsModel, room: Room, window: &mut Window, c
 		let s = model.page.read(cx);
 		(s.section, s.record.clone(), s.error.clone(), s.teacher.clone(), s.teaching.clone(), s.plugins.clone())
 	};
-	if section == SettingsSection::Teaching && teaching.read(cx).open_instructions_area.is_some() {
-		return settings_teaching::draw(&teaching, room, window, cx);
+	if section == SettingsSection::Teacher && teaching.read(cx).instructions_open {
+		return settings_instructions::draw(&teaching, room, window, cx);
 	}
 	let tokens = &cx.look().tokens;
 	let side = tokens.space.page_side.at(room.width);
@@ -59,7 +53,7 @@ pub(crate) fn settings(model: &SettingsModel, room: Room, window: &mut Window, c
 	let wide_two_col = room_w >= SETTINGS_TWO_COL_MIN;
 
 	let title = page_title(PAGE, "title", "Settings", narrow, cx);
-	let sections = settings_tabs();
+	let sections = SettingsSection::ALL;
 	let picked_idx = sections.iter().position(|&sec| sec == section);
 	let tabs: Vec<AnyElement> = sections
 		.into_iter()
@@ -94,8 +88,7 @@ pub(crate) fn settings(model: &SettingsModel, room: Room, window: &mut Window, c
 			let section_body = match section {
 				SettingsSection::General => general_section(&model.page, snap, model.update_snapshot.as_ref(), room_w, window, cx),
 				SettingsSection::Appearance => appearance_section(&model.page, &model.frame, snap, model.text_size, wide_appearance, window, cx),
-				SettingsSection::Teacher => settings_teacher::draw_section(&teacher, room_w >= settings_teacher::TEACHER_TWO_COL_AT, window, cx),
-				SettingsSection::Teaching => settings_teaching::draw_section(&teaching, wide_two_col, window, cx),
+				SettingsSection::Teacher => settings_teacher::draw_section(&teacher, &teaching, room_w >= settings_teacher::TEACHER_TWO_COL_AT, window, cx),
 				SettingsSection::Plugins => settings_plugins::draw_section(&plugins, wide_two_col, window, cx),
 			};
 			let tokens = &cx.look().tokens;

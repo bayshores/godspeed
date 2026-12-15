@@ -16,7 +16,6 @@ use std::sync::{Arc, LazyLock};
 
 use gs_agent::tools::fn_tool::FnTool;
 use gs_core::contracts::space::parse_space_scope;
-use gs_core::records::settings_resolution::graph_tools_enabled;
 use gs_core::session::lesson_steps::SPACE_DEFAULT_TOOLS;
 use gs_core::spaces::agent_folder::FolderAgent;
 use gs_json::Json;
@@ -64,7 +63,7 @@ pub(crate) fn workspace_fn_tools(app: &Arc<App>, agent: FolderAgent, chat_id: &s
 	let caller = agent.label();
 	let chat_id = chat_id.to_owned();
 	let in_space = own_space(app, &chat_id).is_some();
-	let has_graph = graph_tools_enabled(effective);
+	let has_graph = effective["graph"]["enabled"].truthy();
 	tool_list()
 		.items()
 		.iter()

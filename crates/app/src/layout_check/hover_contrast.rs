@@ -997,18 +997,23 @@ fn check_settings_highlight_row() {
 	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| space_snapshot(now, CORAL_INDEX, false), Place::Settings);
 	let (view, segs, notes, search) = screens_settings_agent::sample_teaching_fixture();
 	screens_settings::prepare_settings(&mut cx, window, &frame);
-	cx.update(|cx| {
+	// The picked text in the full instructions is Settings' lit row.
+	cx.update_window(window, |_, window, cx| {
 		let settings = frame.read(cx).settings().clone();
 		settings.update(cx, |s, cx| {
-			s.select_section(SettingsSection::Teaching, cx);
-			s.teaching.update(cx, |t, cx| t.set_fixture("facts", view, segs, notes, search, cx));
+			s.select_section(SettingsSection::Teacher, cx);
+			s.teaching.update(cx, |t, cx| {
+				t.set_fixture(view, segs, notes, search, cx);
+				t.open_instructions(window, cx);
+			});
 		});
-	});
+	})
+	.unwrap();
 	settle(&mut cx, window);
 	unhover(&mut cx, window);
 
-	let row_b = bounds_of(&mut cx, window, ctl("settings-teaching", "area-facts"));
-	let row_txt_b = bounds_of(&mut cx, window, ElementId::Name("cut:settings-teaching:area-label-facts".into()));
+	let row_b = bounds_of(&mut cx, window, ctl("settings-teaching", "part-0"));
+	let row_txt_b = bounds_of(&mut cx, window, ElementId::Name("cut:settings-teaching:part-label-0".into()));
 	let rest_pic = headless::picture(&mut cx, window, "hover-settings-hl-rest");
 	let rest_bg = bg_pixel(&rest_pic, row_b);
 	assert_rendered_fg(&rest_pic, row_txt_b, rest_bg, 0.0, PANEL_WORDS_FLOOR, "Settings highlight row rest");

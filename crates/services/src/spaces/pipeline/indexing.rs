@@ -171,12 +171,11 @@ mod tests {
 		let before = page_two();
 		let record = app.stores.spaces.get_space(&space_id).unwrap();
 		let abs = space_file_path(&app, &record, file_in(&record, &file_id).unwrap()).unwrap();
-		// A lesson reading a page whose formula lost a glyph has it looked at first; a lesson whose
-		// pdf tool the learner switched off gets no line.
-		let read = |range: &str, lesson: bool| (space_search(&app, &space_id, lesson).read_passage)(PassageRef::Place { file_id: file_id.clone(), range: range.into() });
+		// A lesson reading a page whose formula lost a glyph has it looked at first.
+		let read = |range: &str| (space_search(&app, &space_id).read_passage)(PassageRef::Place { file_id: file_id.clone(), range: range.into() });
 		let note = format!("\n\nFormulas on p. 2 of Lecture 1.pdf may read broken here. Before you teach from them, have the page looked at with `pdf` (path: {abs}).");
-		assert!(read("p. 2", true).ends_with(&note));
-		assert!(!read("p. 2", false).contains("Formulas on") && !read("p. 1", true).contains("Formulas on"));
+		assert!(read("p. 2").ends_with(&note));
+		assert!(!read("p. 1").contains("Formulas on"));
 
 		let kept = kept_pages_at(&app, Path::new(&abs)).await.unwrap();
 		assert!(kept.pages.is_empty());
@@ -190,7 +189,7 @@ mod tests {
 		wait_indexed(&app, &space_id, &file_id, &kept_fp).await;
 		let after = page_two();
 		assert_eq!((&after["id"], after["text"].as_str()), (&before["id"], Some("Force is $F = ma$.")));
-		assert!(!read("p. 2", true).contains("Formulas on"), "a kept page");
+		assert!(!read("p. 2").contains("Formulas on"), "a kept page");
 		assert_eq!(kept_pages_at(&app, Path::new(&abs)).await.unwrap().pages.into_iter().collect::<Vec<_>>(), [(2, "Force is $F = ma$.".to_owned())]);
 		// The next scan finds that index and leaves the table alone.
 		let table = app.paths.data.join("spaces").join(&space_id).join("search/passages.json");

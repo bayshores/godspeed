@@ -36,6 +36,10 @@ const GONE: { words: RegExp; say: string }[] = [
 	{ words: /\b(?:bar_key|small_key|icon_key)\b/, say: "size.key, keys::icon or keys::close (the smaller key sizes and the dialog's own icon key are deleted)" },
 	{ words: /\bdefault button\b|\bDefaultButton\b/i, say: "the lit key, which the layout gate finds by its mark (the default-button role is deleted)" },
 	{ words: /\bpressed_while_open\b/, say: "nothing (every key whose pop-up is open shows pressed)" },
+	{
+		words: /\bSettings(?:,| →| >) Teaching\b|\bTeaching (?:tab|section)\b|\bgraph_tools\w*|\b(?:TOGGLEABLE_TOOLS|tool_switch_label|SpaceRulesRecord|settings_space_rules|select_space_filter|TeachingAreaMeta|area_parts)\b/,
+		say: "Settings, Teacher (the Teaching tab, its Space rules page, the Demos, Figures and PDF reading switches and the separate graph tools switch are gone)",
+	},
 ];
 
 /** The lines of `text` that name a removed thing, each as "<line number>: say <what>". */
@@ -135,6 +139,11 @@ describe("a removed thing", () => {
 			"Find it as the view's default button.",
 			"Give it the DefaultButton role.",
 			"Call .pressed_while_open() on the trigger.",
+			"Save the key in Settings → Teaching.",
+			"The Teaching tab lists its areas.",
+			"Patch it with graph_tools_patch.",
+			"Filter by TOGGLEABLE_TOOLS.",
+			"Its rules show in Settings, Teacher, on the Teaching card.",
 		];
 		assert.deepEqual(goneIn(lines.join("\n")), [
 			`1: say ${GONE[0]!.say}`,
@@ -206,6 +215,10 @@ describe("a removed thing", () => {
 			`79: say ${GONE[17]!.say}`,
 			`80: say ${GONE[17]!.say}`,
 			`81: say ${GONE[18]!.say}`,
+			`82: say ${GONE[19]!.say}`,
+			`83: say ${GONE[19]!.say}`,
+			`84: say ${GONE[19]!.say}`,
+			`85: say ${GONE[19]!.say}`,
 		]);
 	});
 });

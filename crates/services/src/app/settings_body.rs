@@ -130,18 +130,6 @@ fn parse_agent(body: &Json) -> Parsed {
 		}
 		out.insert("rules", sanitize_area_rules(rules));
 	}
-	if let Some(graph_tools) = raw.get("graphTools") {
-		let Some(graph_tools) = graph_tools.as_obj() else { return Err(type_error("graphTools", "an object")) };
-		let mut kept = Obj::new();
-		match graph_tools.get("enabled") {
-			None => {}
-			Some(Json::Bool(b)) => {
-				kept.insert("enabled", *b);
-			}
-			Some(_) => return Err("graphTools.enabled must be a boolean".to_owned()),
-		}
-		out.insert("graphTools", Json::Obj(kept));
-	}
 	if let Some(v) = boolean(raw, "useOwnTools")? {
 		out.insert("useOwnTools", v);
 	}
@@ -213,16 +201,13 @@ mod tests {
 	}
 
 	#[test]
-	fn agent_checks_tools_rules_and_graph_tools() {
-		assert_eq!(run("agent", r#"{"tools":{"pdf":false}}"#).unwrap(), r#"{"tools":{"pdf":false}}"#);
-		assert_eq!(run("agent", r#"{"tools":{"x":true}}"#).unwrap_err(), "unknown tool \"x\" (supported: research, demo, visual, pdf, explain)");
-		assert_eq!(run("agent", r#"{"tools":{"pdf":1}}"#).unwrap_err(), "tools.pdf must be a boolean");
+	fn agent_checks_tools_and_rules() {
+		assert_eq!(run("agent", r#"{"tools":{"research":false}}"#).unwrap(), r#"{"tools":{"research":false}}"#);
+		assert_eq!(run("agent", r#"{"tools":{"pdf":true}}"#).unwrap_err(), "unknown tool \"pdf\" (supported: research, explain)");
+		assert_eq!(run("agent", r#"{"tools":{"research":1}}"#).unwrap_err(), "tools.research must be a boolean");
 		assert_eq!(run("agent", r#"{"rules":{"nope":[]}}"#).unwrap_err(), "unknown area \"nope\" (supported: voice, teaching, questions, facts, demos, files)");
 		assert_eq!(run("agent", r#"{"rules":{"voice":[1]}}"#).unwrap_err(), "rules.voice must be a list of strings");
 		assert_eq!(run("agent", r#"{"rules":{"voice":[" a ","a"]}}"#).unwrap(), r#"{"rules":{"voice":["a"]}}"#);
-		assert_eq!(run("agent", r#"{"graphTools":{"enabled":false,"z":1}}"#).unwrap(), r#"{"graphTools":{"enabled":false}}"#);
-		assert_eq!(run("agent", r#"{"graphTools":{}}"#).unwrap(), r#"{"graphTools":{}}"#);
-		assert_eq!(run("agent", r#"{"graphTools":{"enabled":"y"}}"#).unwrap_err(), "graphTools.enabled must be a boolean");
 		assert_eq!(run("agent", r#"{"useOwnTools":false}"#).unwrap(), r#"{"useOwnTools":false}"#);
 		assert_eq!(run("agent", r#"{"useOwnTools":true}"#).unwrap(), r#"{"useOwnTools":true}"#);
 		assert_eq!(run("agent", r#"{"useOwnTools":"on"}"#).unwrap_err(), "useOwnTools must be a boolean");

@@ -16,7 +16,6 @@ pub(crate) enum PixelGlyph {
 	Check,
 	Close,
 	Pages,
-	Key,
 	File,
 	Copy,
 	Branch,
@@ -89,7 +88,6 @@ impl PixelGlyph {
 			PixelGlyph::Check => IconName::Check,
 			PixelGlyph::Close => IconName::Close,
 			PixelGlyph::Pages => IconName::FileText,
-			PixelGlyph::Key => IconName::KeyRound,
 			PixelGlyph::File => IconName::File,
 			PixelGlyph::Copy => IconName::Copy,
 			PixelGlyph::Branch => IconName::GitBranch,
@@ -174,7 +172,7 @@ mod tests {
 	use super::*;
 	use crate::kit::icons::AppAssets;
 
-	const ALL: [PixelGlyph; 16] = [
+	const ALL: [PixelGlyph; 15] = [
 		PixelGlyph::Chevron,
 		PixelGlyph::More,
 		PixelGlyph::Plus,
@@ -182,7 +180,6 @@ mod tests {
 		PixelGlyph::Check,
 		PixelGlyph::Close,
 		PixelGlyph::Pages,
-		PixelGlyph::Key,
 		PixelGlyph::File,
 		PixelGlyph::Copy,
 		PixelGlyph::Branch,

@@ -69,7 +69,7 @@ fn check_restart_dialog_rules(cx: &mut HeadlessAppContext, window: AnyWindowHand
 	assert!(breaches.is_empty(), "restart-update dialog at {width}x{HEIGHT}:\n{}", breaches.join("\n"));
 }
 
-pub(super) fn seed_all_five_settings_tabs(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
+pub(super) fn seed_all_settings_tabs(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
 	screens_settings::prepare_settings(cx, window, frame);
 	let (t_settings, t_segments, t_notes, t_search) = screens_settings_agent::sample_teaching_fixture();
 	let (installed, listed) = screens_settings_agent::sample_plugins_fixture();
@@ -84,7 +84,7 @@ pub(super) fn seed_all_five_settings_tabs(cx: &mut HeadlessAppContext, window: A
 			s.set_fixture(Some(screens_settings_agent::ready_health()), Some(screens_settings_agent::sample_folder()), None, cx);
 		});
 		teacher.update(cx, |t, cx| t.set_command_editor_open(false, "", window, cx));
-		teaching.update(cx, |p, cx| p.set_fixture("facts", t_settings, t_segments, t_notes, t_search, cx));
+		teaching.update(cx, |p, cx| p.set_fixture(t_settings, t_segments, t_notes, t_search, cx));
 		plugins.update(cx, |p, cx| p.set_fixture(installed, listed, Some("flashcards"), false, false, cx));
 	})
 	.unwrap();
@@ -112,7 +112,7 @@ pub(super) fn first_run_onboarding_settings_and_banners_pass_at_all_four_widths(
 		// window's whole width.
 		super::hide_sidebar(&mut cx, window);
 		check_old_setup_and_update_banners(&mut cx, window, &frame, width, class, pictures);
-		check_five_settings_tabs(&mut cx, window, &frame, width, class, pictures);
+		check_settings_tabs(&mut cx, window, &frame, width, class, pictures);
 	}
 }
 
@@ -311,7 +311,7 @@ fn check_old_setup_and_update_banners(
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("update-banner")).is_none()).unwrap());
 }
 
-fn check_five_settings_tabs(
+fn check_settings_tabs(
 	cx: &mut HeadlessAppContext,
 	window: AnyWindowHandle,
 	frame: &Entity<Frame>,
@@ -320,12 +320,11 @@ fn check_five_settings_tabs(
 	pictures: bool,
 ) {
 	cx.update_window(window, |_, _, cx| frame.update(cx, |f, cx| f.go(Place::Settings, cx))).unwrap();
-	seed_all_five_settings_tabs(cx, window, frame);
+	seed_all_settings_tabs(cx, window, frame);
 	for (tab_id, expected_reg) in [
 		("nav-general", "settings:group-updates"),
 		("nav-appearance", "settings:card-reading"),
-		("nav-teacher", "settings-teacher:card"),
-		("nav-teaching", "settings-teaching:sheet"),
+		("nav-teacher", "settings-teaching:teaching"),
 		("nav-plugins", "settings-plugins:sheet"),
 	] {
 		reach::click_in_sight(cx, window, ctl(SETTINGS_PAGE, tab_id));

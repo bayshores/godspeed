@@ -75,9 +75,10 @@ fn red_words_keep_the_panels_floor_on_a_settings_card_under_a_field_in_a_dialog_
 	cx.update(|cx| {
 		let settings = frame.read(cx).settings().clone();
 		settings.update(cx, |s, cx| {
-			s.select_section(SettingsSection::Teaching, cx);
+			s.select_section(SettingsSection::Teacher, cx);
 			s.teaching.update(cx, |t, cx| {
-				t.set_fixture("facts", view, segs, notes, search, cx);
+				t.set_fixture(view, segs, notes, search, cx);
+				t.changing_tavily = true;
 				t.tavily_error = Some("Tavily did not take that key.".into());
 			});
 		});

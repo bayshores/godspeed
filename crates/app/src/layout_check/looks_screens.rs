@@ -73,7 +73,6 @@ pub(super) fn more_screens() -> Vec<(&'static str, &'static str, Screen)> {
 		("first-run:all", "reg:onboarding:root", screen("onboarding", progress(), onboarding)),
 		("settings:all", "reg:settings:card-reading", screen("settings-appearance", Place::Settings, settings_appearance)),
 		("settings-agent:all", "reg:settings-teacher:card", screen("settings-teacher", Place::Settings, |cx, window, frame| settings_tab(cx, window, frame, SettingsSection::Teacher))),
-		("settings-agent:all", "reg:settings-teaching:grid", screen("settings-teaching", Place::Settings, |cx, window, frame| settings_tab(cx, window, frame, SettingsSection::Teaching))),
 		("settings-agent:all", "reg:settings-plugins:grid", screen("settings-plugins", Place::Settings, |cx, window, frame| settings_tab(cx, window, frame, SettingsSection::Plugins))),
 		("approvals:all", "reg:lesson:allow", Screen { lesson: true, ..screen("plan-approval", lesson(), plan_approval) }),
 		("ask:all", "reg:scroll:study:model-list", screen("model-menu", progress(), model_menu)),
@@ -199,7 +198,7 @@ fn settings_appearance(cx: &mut HeadlessAppContext, window: AnyWindowHandle, fra
 /// Opens Settings at `tab` as its key does. Whether the key can be seen is judged on the Settings
 /// screen itself, so a large text size that hides it does not stop the tab being swept.
 fn settings_tab(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, tab: SettingsSection) {
-	screens_first_run::seed_all_five_settings_tabs(cx, window, frame);
+	screens_first_run::seed_all_settings_tabs(cx, window, frame);
 	cx.update(|cx| {
 		let page = frame.read(cx).settings().clone();
 		page.update(cx, |page, cx| page.select_section(tab, cx));

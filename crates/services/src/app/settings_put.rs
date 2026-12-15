@@ -192,15 +192,15 @@ mod tests {
 	fn an_agent_patch_changes_one_nested_field_and_keeps_the_rest() {
 		let root = scratch_dir("patch-agent");
 		let app = test_app(&root);
-		put_settings_section(&app, "agent", &json!({ "tools": { "demo": true, "explain": false }, "rules": { "voice": ["Keep answers short."] } })).unwrap();
-		let saved = patch_settings_section(&app, "agent", &json!({ "tools": { "demo": false } })).unwrap();
+		put_settings_section(&app, "agent", &json!({ "tools": { "research": true, "explain": false }, "rules": { "voice": ["Keep answers short."] } })).unwrap();
+		let saved = patch_settings_section(&app, "agent", &json!({ "tools": { "research": false } })).unwrap();
 		let agent = &saved["agent"];
-		assert_eq!(stringify(&agent["tools"]), r#"{"demo":false,"explain":false}"#);
+		assert_eq!(stringify(&agent["tools"]), r#"{"research":false,"explain":false}"#);
 		assert_eq!(stringify(&agent["rules"]), r#"{"voice":["Keep answers short."]}"#);
-		let saved = patch_settings_section(&app, "agent", &json!({ "rules": { "voice": Json::Null }, "graphTools": { "enabled": false } })).unwrap();
+		let saved = patch_settings_section(&app, "agent", &json!({ "rules": { "voice": Json::Null }, "useOwnTools": false })).unwrap();
 		let agent = &saved["agent"];
 		assert!(agent["rules"]["voice"].is_null(), "{agent:?}");
-		assert_eq!(stringify(&agent["graphTools"]), r#"{"enabled":false}"#);
+		assert_eq!(agent["useOwnTools"], json!(false));
 	}
 
 	#[test]
@@ -274,10 +274,10 @@ mod tests {
 	fn use_own_tools_defaults_on_and_round_trips_through_agent_patch() {
 		let root = scratch_dir("patch-own-tools");
 		let app = test_app(&root);
-		assert!(crate::app::agent_use_own_tools(&app), "defaults on when unset");
+		assert!(crate::app::settings_record::agent_use_own_tools(&app), "defaults on when unset");
 		patch_settings_section(&app, "agent", &json!({ "useOwnTools": false })).unwrap();
-		assert!(!crate::app::agent_use_own_tools(&app));
+		assert!(!crate::app::settings_record::agent_use_own_tools(&app));
 		patch_settings_section(&app, "agent", &json!({ "useOwnTools": true })).unwrap();
-		assert!(crate::app::agent_use_own_tools(&app));
+		assert!(crate::app::settings_record::agent_use_own_tools(&app));
 	}
 }

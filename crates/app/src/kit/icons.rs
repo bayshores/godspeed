@@ -30,7 +30,6 @@ icon_assets!(
 		Globe,
 		GraduationCap,
 		House,
-		KeyRound,
 		Keyboard,
 		Landmark,
 		Languages,

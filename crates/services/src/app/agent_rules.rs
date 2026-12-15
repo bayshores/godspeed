@@ -1,5 +1,5 @@
 //! Teaching rules an agent saves on its own. The rule goes into the same list the learner edits
-//! (Settings, Teaching for every lesson; Edit space for one space); agent-rules.json only marks
+//! (Settings, Teacher for every lesson; Edit space for one space); agent-rules.json only marks
 //! it as the agent's. The learner can undo or edit it from the chat, the notice or Settings.
 
 use gs_base::events::EventKind;
@@ -197,13 +197,13 @@ mod tests {
 		let app = test_app(&root);
 		let mut events = app.events.subscribe();
 		let saved = save_rule_by_agent(&app, "  Keep   it short ", &area(), Some("Codex")).unwrap();
-		assert_eq!(stringify(&saved), r#"{"ok":true,"rule":"Keep it short","for":"every lesson","where":"Every lesson, under Lesson flow"}"#);
+		assert_eq!(stringify(&saved), r#"{"ok":true,"rule":"Keep it short","for":"every lesson","where":"Every lesson"}"#);
 		assert_eq!(stringify(&rules_in_settings(&app)), r#"{"teaching":["Keep it short"]}"#);
 		let marks = agent_saved_rules(&app).unwrap();
 		assert_eq!((marks.len(), marks[0]["text"].as_str()), (1, Some("Keep it short")));
 		assert_eq!(
 			stringify(&events.try_recv().unwrap().payload),
-			r#"{"saved":{"text":"Keep it short","where":{"area":"teaching"},"label":"Every lesson, under Lesson flow","agent":"Codex"}}"#
+			r#"{"saved":{"text":"Keep it short","where":{"area":"teaching"},"label":"Every lesson","agent":"Codex"}}"#
 		);
 		save_rule_by_agent(&app, "Keep it short", &area(), None).unwrap();
 		assert_eq!(saved_marks(&app).len(), 1);
@@ -245,7 +245,7 @@ mod tests {
 		}
 		assert_eq!(
 			save_rule_by_agent(&app, "One more", &area(), None).unwrap_err(),
-			"Every lesson, under Lesson flow already has 20 rules, the most it can hold. Tell the learner, and ask which one to remove in Settings."
+			"Every lesson already has 20 rules, the most it can hold. Tell the learner, and ask which one to remove in Settings."
 		);
 	}
 

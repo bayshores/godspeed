@@ -1,5 +1,5 @@
 //! Layout gate screens, 4-width geometric checks, 1500x900 dark Quiet screenshots, and live
-//! `gs_services::App` integration tests for the agent card, Settings → Teacher, Teaching, and Plugins.
+//! `gs_services::App` integration tests for the agent card, Settings → Teacher and Plugins.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -21,9 +21,9 @@ use super::{HEIGHT, WIDTHS, frames_asked_at_rest, settle};
 use crate::headless;
 use crate::kit::agent_card::{AgentSetupState, draw_agent_compact};
 use crate::kit::keys::{Key, KeyKind};
+use crate::kit::settings_instructions as instructions_kit;
 use crate::kit::settings_plugins as plugins_kit;
 use crate::kit::settings_teacher as teacher_kit;
-use crate::kit::settings_teaching as teaching_kit;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
@@ -34,15 +34,14 @@ use crate::pages::settings_teacher::SettingsTeacherPage;
 use crate::pages::settings_teaching::SettingsTeachingPage;
 use crate::records::feed::tests::RUNTIME;
 use crate::records::settings_agent::{
-	AgentCheckRow, AgentFailure, AgentFolderView, AgentHealthView, AgentLoginState, AgentUpdateState, PromptSegmentRecord, RememberedNoteRecord,
-	SpaceRulesRecord, TeachingSettingsView, WebSearchRecord,
+	AgentCheckRow, AgentFailure, AgentFolderView, AgentHealthView, AgentLoginState, AgentUpdateState, PromptSegmentRecord, RememberedNoteRecord, TeachingSettingsView,
+	WebSearchRecord,
 };
 use crate::records::settings_plugins::{InstalledPluginRecord, InstalledPluginState, ListedPluginRecord, LoadedPlugin, PluginSettingKind, PluginSettingSpec, PluginSourceRecord};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
 	Teacher,
-	Teaching,
 	Plugins,
 	Compact,
 }
@@ -74,8 +73,24 @@ impl Render for SettingsHarness {
 
 		let tab_bar = draw_tab_bar(self.tab, cx);
 		let body: AnyElement = match self.tab {
-			Tab::Teacher => teacher_kit::draw(&self.teacher, room, window, cx),
-			Tab::Teaching => teaching_kit::draw(&self.teaching, room, window, cx),
+			Tab::Teacher if self.teaching.read(cx).instructions_open => instructions_kit::draw(&self.teaching, room, window, cx),
+			Tab::Teacher => {
+				let tokens = &cx.look().tokens;
+				let (side, max_w) = (tokens.space.page_side.at(room.width), tokens.size.page_max_w);
+				let cards = teacher_kit::draw_section(&self.teacher, &self.teaching, f32::from(page_w) >= teacher_kit::TEACHER_TWO_COL_AT, window, cx);
+				v_flex()
+					.id(reg(&format!("scroll:settings-teacher:{}", room.width.name())))
+					.flex_1()
+					.min_h_0()
+					.w_full()
+					.overflow_y_scroll()
+					.px(side)
+					.py(px(24.))
+					.items_center()
+					.child(div().w_full().max_w(max_w).child(cards))
+					.test_support()
+					.into_any_element()
+			}
 			Tab::Plugins => plugins_kit::draw(&self.plugins, room, window, cx),
 			Tab::Compact => {
 				let card = draw_agent_compact(&self.compact_agent, window, cx);
@@ -113,9 +128,8 @@ fn draw_tab_bar(active: Tab, cx: &gpui_kit::App) -> AnyElement {
 	let tabs = [
 		("General", false),
 		("Appearance", false),
-		("Teaching", active == Tab::Teaching),
-		("Plugins", active == Tab::Plugins),
 		("Teacher", active == Tab::Teacher),
+		("Plugins", active == Tab::Plugins),
 	];
 	let pills: Vec<AnyElement> = tabs
 		.into_iter()
@@ -169,8 +183,7 @@ pub(super) fn sample_teaching_fixture() -> (TeachingSettingsView, Vec<PromptSegm
 	let settings = TeachingSettingsView {
 		teacher_name: "Quigley".to_owned(),
 		agent_raw: json!({
-			"tools": { "research": true, "demo": true, "visual": true, "pdf": true, "explain": false },
-			"graphTools": { "enabled": true },
+			"tools": { "research": true, "explain": false },
 			"rules": {
 				"facts": [
 					"Always cite the textbook section or lecture page when verifying a theorem.",
@@ -185,28 +198,7 @@ pub(super) fn sample_teaching_fixture() -> (TeachingSettingsView, Vec<PromptSegm
 				("facts".to_owned(), "Show exact counterexamples before stating the general condition.".to_owned()),
 				"2026-11-24T15:30:00Z".to_owned(),
 			),
-			(
-				("spc_sys".to_owned(), "Use realistic latency and throughput numbers.".to_owned()),
-				"2026-11-25T10:15:00Z".to_owned(),
-			),
 		]),
-		space_rules: vec![
-			SpaceRulesRecord {
-				space_id: "spc_sys".to_owned(),
-				name: "System Design".to_owned(),
-				color_index: 1,
-				rules: vec![
-					"Use realistic latency and throughput numbers.".to_owned(),
-					"Ask me to sketch bottlenecks before naming a pattern.".to_owned(),
-				],
-			},
-			SpaceRulesRecord {
-				space_id: "spc_py".to_owned(),
-				name: "Python".to_owned(),
-				color_index: 2,
-				rules: vec!["Prefer standard-library examples over third-party packages.".to_owned()],
-			},
-		],
 	};
 	let segments = vec![
 		PromptSegmentRecord {
@@ -349,8 +341,29 @@ pub(super) fn settings_agent_screens_pass_at_all_four_widths() {
 		let mut cx = headless::context();
 		let (window, harness) = headless::open(&mut cx, size(px(width), px(HEIGHT)), |window, cx| cx.new(|cx| SettingsHarness::new(None, window, cx)));
 		check_teacher_and_compact(&mut cx, window, &harness, width);
-		check_teaching_and_plugins(&mut cx, window, &harness, width);
+		check_plugins(&mut cx, window, &harness, width);
 	}
+}
+
+/// Shows the Teacher tab with a ready agent, the terminal command not installed, and `teaching`.
+fn show_teacher(
+	cx: &mut HeadlessAppContext,
+	window: AnyWindowHandle,
+	harness: &Entity<SettingsHarness>,
+	(settings, segments, notes, search): (TeachingSettingsView, Vec<PromptSegmentRecord>, Vec<RememberedNoteRecord>, WebSearchRecord),
+) {
+	cx.update_window(window, |_, window, cx| {
+		harness.update(cx, |h, cx| {
+			h.tab = Tab::Teacher;
+			let setup = h.teacher.read(cx).agent_setup.clone();
+			setup.update(cx, |s, cx| s.set_fixture(Some(ready_health()), Some(sample_folder()), None, cx));
+			h.teacher.update(cx, |t, cx| t.set_command_editor_open(false, "", window, cx));
+			h.teacher.update(cx, |t, cx| t.set_terminal_command(CommandState::Missing, cx));
+			h.teaching.update(cx, |p, cx| p.set_fixture(settings, segments, notes, search, cx));
+			cx.notify();
+		});
+	})
+	.unwrap();
 }
 
 /// A rule as long as a learner really writes keeps its "Saved by" words and its × inside the
@@ -363,64 +376,29 @@ fn long_saved_rules_stay_inside_their_rows_at_every_width() {
 		"Lead with the direct answer or command; skip background, caveats and explanations unless asked.",
 	];
 	let (mut settings, segments, notes, search) = sample_teaching_fixture();
-	settings.agent_raw = json!({
-		"tools": { "research": true, "demo": true, "visual": true, "pdf": true, "explain": false },
-		"graphTools": { "enabled": true },
-		"rules": { "voice": long }
-	});
+	settings.agent_raw = json!({ "tools": { "research": true, "explain": false }, "rules": { "voice": long } });
 	settings.saved_rule_times.insert(("voice".to_owned(), long[0].to_owned()), "2026-11-24T15:30:00Z".to_owned());
 	settings.saved_rule_times.insert(("voice".to_owned(), long[1].to_owned()), "2026-11-24T15:30:00Z".to_owned());
-	settings.space_rules[0].rules = long.iter().map(|r| (*r).to_owned()).collect();
-	settings.saved_rule_times.insert(("spc_sys".to_owned(), long[0].to_owned()), "2026-11-25T10:15:00Z".to_owned());
-	settings.saved_rule_times.insert(("spc_sys".to_owned(), long[1].to_owned()), "2026-11-25T10:15:00Z".to_owned());
 	let mut width = 720.;
 	while width <= 1500. {
 		let mut cx = headless::context();
 		let (window, harness) = headless::open(&mut cx, size(px(width), px(HEIGHT)), |window, cx| cx.new(|cx| SettingsHarness::new(None, window, cx)));
-		cx.update_window(window, |_, _, cx| {
-			harness.update(cx, |h, cx| {
-				h.tab = Tab::Teaching;
-				h.teaching.update(cx, |p, cx| p.set_fixture("voice", settings.clone(), segments.clone(), notes.clone(), search.clone(), cx));
-				cx.notify();
-			});
-		})
-		.unwrap();
-		check_harness_rules(&mut cx, window, "settings-teaching-long-rules", width);
+		show_teacher(&mut cx, window, &harness, (settings.clone(), segments.clone(), notes.clone(), search.clone()));
+		check_harness_rules(&mut cx, window, "settings-teacher-long-rules", width);
 		if width == 850. {
-			headless::save_picture(&mut cx, window, "settings-teaching-long-rules-850");
+			headless::save_picture(&mut cx, window, "settings-teacher-long-rules-850");
 		}
-		cx.update_window(window, |_, _, cx| {
-			harness.update(cx, |h, cx| {
-				h.teaching.update(cx, |p, cx| {
-					p.select_item("space-rules", cx);
-					cx.notify();
-				});
-			});
-		})
-		.unwrap();
-		check_harness_rules(&mut cx, window, "settings-teaching-long-space-rules", width);
 		width += 65.;
 	}
 }
 
 fn check_teacher_and_compact(cx: &mut HeadlessAppContext, window: AnyWindowHandle, harness: &Entity<SettingsHarness>, width: f32) {
-	cx.update_window(window, |_, window, cx| {
-		harness.update(cx, |h, cx| {
-			h.tab = Tab::Teacher;
-			let setup = h.teacher.read(cx).agent_setup.clone();
-			setup.update(cx, |s, cx| s.set_fixture(Some(ready_health()), Some(sample_folder()), None, cx));
-			h.teacher.update(cx, |t, cx| t.set_command_editor_open(false, "", window, cx));
-			h.teacher.update(cx, |t, cx| t.set_terminal_command(CommandState::Missing, cx));
-			cx.notify();
-		});
-	})
-	.unwrap();
+	show_teacher(cx, window, harness, sample_teaching_fixture());
 	check_harness_rules(cx, window, "settings-teacher-ready", width);
-	if width == 1500. {
-		headless::save_picture(cx, window, "settings-teacher-1500");
-	}
-	check_teacher_has_no_model_or_effort_rows(cx, window, width);
+	headless::save_picture(cx, window, &format!("settings-teacher-{width}"));
+	check_teacher_rows(cx, window, harness, width);
 
+	// Setup unfolded: the sign-in asking for its code beside the open start command editor.
 	cx.update_window(window, |_, window, cx| {
 		harness.update(cx, |h, cx| {
 			let setup = h.teacher.read(cx).agent_setup.clone();
@@ -436,10 +414,42 @@ fn check_teacher_and_compact(cx: &mut HeadlessAppContext, window: AnyWindowHandl
 	})
 	.unwrap();
 	check_harness_rules(cx, window, "settings-teacher-login-and-cmd", width);
+	headless::save_picture(cx, window, &format!("settings-teacher-setup-{width}"));
 	let shows_install = cx.update_window(window, |_, window, _| window.try_find(ctl("settings-teacher", "install-terminal")).is_some()).unwrap();
 	assert!(!shows_install, "an installed terminal command shows what to type, not its Install key, at {width}");
 	let copy = cx.update_window(window, |_, window, _| (window.try_find(ctl("settings-teacher", "copy-terminal")).map(|key| key.bounds()), window.viewport_size())).unwrap();
 	assert!(copy.0.is_some_and(|key| key.right() <= copy.1.width), "the installed command's Copy key shows in the window at {width}: {copy:?}");
+
+	// Every inline editor open at once: the search key, a rule, and a note asking before its delete.
+	cx.update_window(window, |_, window, cx| {
+		harness.update(cx, |h, cx| {
+			h.teaching.update(cx, |p, cx| {
+				p.changing_tavily = true;
+				p.asking_note_delete = Some("note_1".to_owned());
+				p.begin_edit_rule("voice", "Keep explanations under four sentences unless I ask for more.".to_owned(), window, cx);
+			});
+		});
+	})
+	.unwrap();
+	check_harness_rules(cx, window, "settings-teacher-editing", width);
+	headless::save_picture(cx, window, &format!("settings-teacher-editing-{width}"));
+
+	// Web search on with no key saved, then off: the key row leaves with the switch.
+	let (mut settings, segments, _, _) = sample_teaching_fixture();
+	let no_key = WebSearchRecord { key_end: None, used: None, limit: None, error: None };
+	show_teacher(cx, window, harness, (settings.clone(), segments.clone(), Vec::new(), no_key.clone()));
+	check_harness_rules(cx, window, "settings-teacher-no-key", width);
+	assert!(shows(cx, window, ctl("settings-teaching", "tavily-add")), "no saved key offers to add one at {width}");
+	settings.agent_raw = json!({ "tools": { "research": false } });
+	show_teacher(cx, window, harness, (settings, segments, Vec::new(), no_key));
+	check_harness_rules(cx, window, "settings-teacher-search-off", width);
+	assert!(!shows(cx, window, ctl("settings-teaching", "tavily-add")), "web search off hides its key row at {width}");
+
+	show_teacher(cx, window, harness, sample_teaching_fixture());
+	cx.update_window(window, |_, window, cx| harness.update(cx, |h, cx| h.teaching.update(cx, |p, cx| p.open_instructions(window, cx)))).unwrap();
+	check_harness_rules(cx, window, "settings-teacher-instructions", width);
+	headless::save_picture(cx, window, &format!("settings-teacher-instructions-{width}"));
+	cx.update_window(window, |_, _, cx| harness.update(cx, |h, cx| h.teaching.update(cx, SettingsTeachingPage::close_instructions_now))).unwrap();
 
 	cx.update_window(window, |_, _, cx| {
 		harness.update(cx, |h, cx| {
@@ -456,78 +466,40 @@ fn check_teacher_and_compact(cx: &mut HeadlessAppContext, window: AnyWindowHandl
 	check_harness_rules(cx, window, "agent-compact-failed-update", width);
 }
 
-/// Settings › Teacher keeps agent selection, health checks, teacher name, folder, and start
-/// command, while Model and Effort live in Ask and lessons instead.
-fn check_teacher_has_no_model_or_effort_rows(cx: &mut HeadlessAppContext, window: AnyWindowHandle, width: f32) {
-	let shows = |cx: &mut HeadlessAppContext, id: gpui_kit::ElementId| cx.update_window(window, |_, window, _| window.try_find(id).is_some()).unwrap();
-	assert!(shows(cx, ctl("agent", "pick-claude")), "Claude Code switcher shows at {width}");
-	assert!(shows(cx, ctl("agent", "pick-codex")), "Codex switcher shows at {width}");
-	assert!(shows(cx, ctl("settings-teacher", "name")), "Teacher name shows at {width}");
-	assert!(shows(cx, ctl("settings-teacher", "change-folder")), "godspeed folder shows at {width}");
-	assert!(shows(cx, ctl("settings-teacher", "own-tools")), "Own skills and tools switch shows at {width}");
-	assert!(shows(cx, ctl("settings-teacher", "install-terminal")), "Terminal command's Install shows at {width}");
-	assert!(!shows(cx, ctl("agent", "model")), "Settings › Teacher must not show Model at {width}");
-	assert!(!shows(cx, ctl("agent", "effort")), "Settings › Teacher must not show Effort at {width}");
+fn shows(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: gpui_kit::ElementId) -> bool {
+	cx.update_window(window, |_, window, _| window.try_find(id).is_some()).unwrap()
 }
 
-fn check_teaching_and_plugins(cx: &mut HeadlessAppContext, window: AnyWindowHandle, harness: &Entity<SettingsHarness>, width: f32) {
-	let (t_settings, t_segments, t_notes, t_search) = sample_teaching_fixture();
-	cx.update_window(window, |_, _, cx| {
-		harness.update(cx, |h, cx| {
-			h.tab = Tab::Teaching;
-			h.teaching.update(cx, |p, cx| p.set_fixture("facts", t_settings.clone(), t_segments.clone(), t_notes.clone(), t_search.clone(), cx));
-			cx.notify();
-		});
-	})
-	.unwrap();
-	check_harness_rules(cx, window, "settings-teaching-facts", width);
-	if width == 1500. {
-		headless::save_picture(cx, window, "settings-teaching-1500");
+/// The tab shows the teacher, the four teaching choices and the two lists at once, with Setup's
+/// rows out of sight until its head is pressed. Model and Effort live in Ask and lessons instead.
+fn check_teacher_rows(cx: &mut HeadlessAppContext, window: AnyWindowHandle, harness: &Entity<SettingsHarness>, width: f32) {
+	for (page, thing) in [
+		("agent", "pick-claude"),
+		("agent", "pick-codex"),
+		("settings-teacher", "name"),
+		("settings-teaching", "quiz-mc"),
+		("settings-teaching", "tool-research"),
+		("settings-teaching", "tavily-change"),
+		("settings-teaching", "graph-enabled"),
+		("settings-teaching", "own-tools"),
+		("settings-teaching", "rule-chip-0"),
+		("settings-teaching", "rule-add-input"),
+		("settings-teaching", "note-delete-0"),
+		("settings-teacher", "setup"),
+	] {
+		assert!(shows(cx, window, ctl(page, thing)), "{page}:{thing} shows at {width}");
 	}
-
-	cx.update_window(window, |_, _, cx| {
-		harness.update(cx, |h, cx| {
-			h.teaching.update(cx, |p, cx| {
-				p.select_item("space-rules", cx);
-				cx.notify();
-			});
-		});
-	})
-	.unwrap();
-	check_harness_rules(cx, window, "settings-teaching-space-rules", width);
-	if width == 1500. {
-		headless::save_picture(cx, window, "w1b-settings-space-rules-1500");
+	for (page, thing) in [("agent", "model"), ("agent", "effort"), ("settings-teacher", "change-folder"), ("settings-teacher", "edit-instructions")] {
+		assert!(!shows(cx, window, ctl(page, thing)), "{page}:{thing} stays out of sight at {width}");
 	}
-	cx.update_window(window, |_, _, cx| {
-		harness.update(cx, |h, cx| {
-			h.teaching.update(cx, |p, cx| {
-				p.select_space_filter(Some("spc_sys".to_owned()), cx);
-			});
-		});
-	})
-	.unwrap();
-	check_harness_rules(cx, window, "settings-teaching-space-rules-filtered", width);
+	cx.update_window(window, |_, _, cx| harness.update(cx, |h, cx| h.teacher.update(cx, SettingsTeacherPage::toggle_setup))).unwrap();
+	settle(cx, window);
+	for thing in ["change-folder", "edit-command", "install-terminal", "edit-instructions"] {
+		assert!(shows(cx, window, ctl("settings-teacher", thing)), "Setup unfolded shows {thing} at {width}");
+	}
+}
 
-	cx.update_window(window, |_, _, cx| {
-		harness.update(cx, |h, cx| {
-			h.teaching.update(cx, |p, cx| {
-				p.select_item("remembered", cx);
-				p.asking_note_delete = Some("note_1".to_owned());
-				cx.notify();
-			});
-		});
-	})
-	.unwrap();
-	check_harness_rules(cx, window, "settings-teaching-remembered", width);
-
-	cx.update_window(window, |_, window, cx| {
-		harness.update(cx, |h, cx| {
-			h.teaching.update(cx, |p, cx| p.open_instructions("facts", window, cx));
-		});
-	})
-	.unwrap();
-	check_harness_rules(cx, window, "settings-teaching-instructions", width);
-
+fn check_plugins(cx: &mut HeadlessAppContext, window: AnyWindowHandle, harness: &Entity<SettingsHarness>, width: f32) {
 	let (installed, listed) = sample_plugins_fixture();
 	cx.update_window(window, |_, _, cx| {
 		harness.update(cx, |h, cx| {
@@ -577,7 +549,7 @@ fn drain_live(cx: &mut HeadlessAppContext) {
 }
 
 #[test]
-fn live_settings_teacher_teaching_and_plugins_round_trip() {
+fn live_settings_teacher_and_plugins_round_trip() {
 	let (dir, app) = temp_app("live");
 	let mut cx = headless::context();
 	cx.allow_parking();
@@ -624,23 +596,6 @@ fn exercise_live_teacher(cx: &mut HeadlessAppContext, window: AnyWindowHandle, h
 		let agent = setup.current_agent();
 		assert_eq!(setup.folder.as_ref().and_then(|f| f.start_command(agent)), Some("claude --verbose"));
 	});
-	// Own skills and tools toggle round-trips through settings.json (default on -> off -> on).
-	assert!(gs_services::app::agent_use_own_tools(app), "useOwnTools should default on");
-	cx.update_window(window, |_, _, cx| {
-		let teacher = harness.read(cx).teacher.clone();
-		teacher.update(cx, |t, cx| t.toggle_own_tools(false, cx));
-	})
-	.unwrap();
-	drain_live(cx);
-	assert!(!gs_services::app::agent_use_own_tools(app), "toggling off should persist useOwnTools=false");
-	cx.update_window(window, |_, _, cx| {
-		let teacher = harness.read(cx).teacher.clone();
-		teacher.update(cx, |t, cx| t.toggle_own_tools(true, cx));
-	})
-	.unwrap();
-	drain_live(cx);
-	assert!(gs_services::app::agent_use_own_tools(app), "toggling back on should persist useOwnTools=true");
-
 	// Emitting EventKind::AgentHealth with empty `{}` payload re-reads live health without wiping checks.
 	app.events.emit(gs_base::events::EventKind::AgentHealth, json!({}));
 	drain_live(cx);
@@ -651,7 +606,7 @@ fn exercise_live_teacher(cx: &mut HeadlessAppContext, window: AnyWindowHandle, h
 }
 
 fn exercise_live_teaching(cx: &mut HeadlessAppContext, window: AnyWindowHandle, harness: &Entity<SettingsHarness>, app: &Arc<gs_services::App>) {
-	// Teaching does not eagerly hit disk/Tavily at app launch; reload runs when the tab opens.
+	// The teaching cards do not eagerly hit disk or Tavily at app launch; reload runs when the tab opens.
 	cx.update(|cx| {
 		let teaching = harness.read(cx).teaching.clone();
 		assert!(teaching.read(cx).settings.ready().is_none(), "teaching stays idle until opened");
@@ -660,7 +615,7 @@ fn exercise_live_teaching(cx: &mut HeadlessAppContext, window: AnyWindowHandle, 
 	drain_live(cx);
 	cx.update_window(window, |_, window, cx| {
 		let teaching = harness.read(cx).teaching.clone();
-		teaching.update(cx, |p, cx| p.toggle_tool("demo", false, cx));
+		teaching.update(cx, |p, cx| p.toggle_web_search(false, cx));
 		let rule_input = teaching.read(cx).rule_input.clone();
 		rule_input.update(cx, |i, cx| i.set_value("Always prove base cases first.".to_owned(), window, cx));
 	})
@@ -668,15 +623,23 @@ fn exercise_live_teaching(cx: &mut HeadlessAppContext, window: AnyWindowHandle, 
 	drain_live(cx);
 	cx.update_window(window, |_, window, cx| {
 		let teaching = harness.read(cx).teaching.clone();
-		teaching.update(cx, |p, cx| p.add_rule("voice", window, cx));
+		teaching.update(cx, |p, cx| p.add_rule(window, cx));
 	})
 	.unwrap();
 	drain_live(cx);
 	cx.update(|cx| {
 		let view = harness.read(cx).teaching.read(cx).settings.ready().expect("teaching settings ready");
-		assert!(!view.tool_on("demo"));
-		assert_eq!(view.rules_for("voice"), vec!["Always prove base cases first.".to_owned()]);
+		assert!(!view.tool_on("research"));
+		assert_eq!(view.rules(), vec![("teaching", "Always prove base cases first.".to_owned())]);
+		assert!(view.own_tools_on(), "own skills and tools default on");
 	});
+	// Own skills and tools round-trips through settings.json (on, off, on).
+	for on in [false, true] {
+		cx.update(|cx| harness.read(cx).teaching.clone().update(cx, |p, cx| p.toggle_own_tools(on, cx)));
+		drain_live(cx);
+		cx.update(|cx| assert_eq!(harness.read(cx).teaching.read(cx).settings.ready().map(TeachingSettingsView::own_tools_on), Some(on)));
+		assert_eq!(app.stores.settings.read_settings().unwrap().unwrap()["agent"]["useOwnTools"].as_bool(), Some(on));
+	}
 	cx.update_window(window, |_, window, cx| {
 		let teaching = harness.read(cx).teaching.clone();
 		teaching.update(cx, |p, cx| p.save_tavily(window, cx));
@@ -689,7 +652,7 @@ fn exercise_live_teaching(cx: &mut HeadlessAppContext, window: AnyWindowHandle, 
 	cx.update_window(window, |_, window, cx| {
 		let teaching = harness.read(cx).teaching.clone();
 		teaching.update(cx, |p, cx| {
-			p.open_instructions("voice", window, cx);
+			p.open_instructions(window, cx);
 			p.instructions_input.update(cx, |i, cx| i.set_value("Custom concise voice instructions.".to_owned(), window, cx));
 			p.save_active_part(cx);
 		});

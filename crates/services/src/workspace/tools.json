@@ -123,7 +123,7 @@
 	{
 		"name": "remember",
 		"title": "Remember a note",
-		"description": "Save a short note about the learner so later sessions remember it. Save facts the learner shares that matter next time: an exam that is over, what they plan to study next, or how they like to learn. One fact per note, max 200 characters. Never passwords or private details. The learner can see and delete notes in Settings → Teaching → Remembered.",
+		"description": "Save a short note about the learner so later sessions remember it. Save facts the learner shares that matter next time: an exam that is over, what they plan to study next, or how they like to learn. One fact per note, max 200 characters. Never passwords or private details. The learner can see and delete notes in Settings → Teacher → Remembered.",
 		"inputSchema": {
 			"type": "object",
 			"$schema": "https://json-schema.org/draft/2020-12/schema",

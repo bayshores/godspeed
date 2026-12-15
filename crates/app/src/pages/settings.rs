@@ -1,5 +1,5 @@
-//! State and service actions for Settings (`Place::Settings`): General, Appearance, Teacher,
-//! Teaching, and Plugins section routing.
+//! State and service actions for Settings (`Place::Settings`): General, Appearance, Teacher and
+//! Plugins section routing.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -34,25 +34,17 @@ pub(crate) enum SettingsSection {
 	General,
 	Appearance,
 	Teacher,
-	Teaching,
 	Plugins,
 }
 
 impl SettingsSection {
-	pub(crate) const ALL: [SettingsSection; 5] = [
-		SettingsSection::General,
-		SettingsSection::Appearance,
-		SettingsSection::Teacher,
-		SettingsSection::Teaching,
-		SettingsSection::Plugins,
-	];
+	pub(crate) const ALL: [SettingsSection; 4] = [SettingsSection::General, SettingsSection::Appearance, SettingsSection::Teacher, SettingsSection::Plugins];
 
 	pub(crate) fn id(self) -> &'static str {
 		match self {
 			SettingsSection::General => "general",
 			SettingsSection::Appearance => "appearance",
 			SettingsSection::Teacher => "teacher",
-			SettingsSection::Teaching => "teaching",
 			SettingsSection::Plugins => "plugins",
 		}
 	}
@@ -62,7 +54,6 @@ impl SettingsSection {
 			SettingsSection::General => "General",
 			SettingsSection::Appearance => "Appearance",
 			SettingsSection::Teacher => "Teacher",
-			SettingsSection::Teaching => "Teaching",
 			SettingsSection::Plugins => "Plugins",
 		}
 	}
@@ -176,7 +167,9 @@ impl SettingsPage {
 				self.record = Read::Waiting { since: cx.background_executor().now() };
 			}
 			self.reload(cx);
-			if !teacher_active {
+			if teacher_active {
+				self.teaching.update(cx, SettingsTeachingPage::reload);
+			} else {
 				self.reload_section(self.section, true, cx);
 			}
 		}
@@ -198,10 +191,11 @@ impl SettingsPage {
 	fn reload_section(&mut self, section: SettingsSection, include_remote: bool, cx: &mut Context<Self>) {
 		match section {
 			SettingsSection::General | SettingsSection::Appearance => {}
-			SettingsSection::Teacher => self.teacher.update(cx, SettingsTeacherPage::reload),
-			SettingsSection::Teaching => self.teaching.update(cx, |t, cx| {
-				if include_remote { t.reload(cx) } else { t.reload_local(cx) }
-			}),
+			// The tab's opening starts its own reads, the web search's among them.
+			SettingsSection::Teacher => {
+				self.teacher.update(cx, SettingsTeacherPage::reload);
+				self.teaching.update(cx, SettingsTeachingPage::reload_local);
+			}
 			SettingsSection::Plugins => self.plugins.update(cx, |p, cx| {
 				if include_remote { p.reload(cx) } else { p.reload_installed(cx) }
 			}),
@@ -237,7 +231,9 @@ impl SettingsPage {
 		if self.active && self.app.is_some() {
 			if matches!(section, SettingsSection::General | SettingsSection::Appearance) {
 				self.reload(cx);
-			} else if !teacher_active {
+			} else if teacher_active {
+				self.teaching.update(cx, SettingsTeachingPage::reload);
+			} else {
 				self.reload_section(section, true, cx);
 			}
 		}
@@ -514,8 +510,7 @@ impl SettingsPage {
 				true
 			}
 			SettingsSection::General | SettingsSection::Appearance => false,
-			SettingsSection::Teaching => self.teaching.update(cx, SettingsTeachingPage::escape),
-			SettingsSection::Teacher => self.teacher.update(cx, SettingsTeacherPage::escape),
+			SettingsSection::Teacher => self.teaching.update(cx, SettingsTeachingPage::escape) || self.teacher.update(cx, SettingsTeacherPage::escape),
 			SettingsSection::Plugins => self.plugins.update(cx, SettingsPluginsPage::escape),
 		}
 	}

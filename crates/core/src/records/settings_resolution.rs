@@ -37,7 +37,6 @@ pub fn resolve_settings(record: Option<&Json>) -> Json {
 		"agent": {
 			"tools": or(&record["agent"]["tools"], &json!({})),
 			"rules": or(&record["agent"]["rules"], &json!({})),
-			"graphTools": or(&record["agent"]["graphTools"], &json!({})),
 		},
 		"appearance": {
 			"fontFamily": or(&appearance["fontFamily"], &factory["appearance"]["fontFamily"]),
@@ -51,12 +50,6 @@ pub fn resolve_settings(record: Option<&Json>) -> Json {
 	})
 }
 
-/// The prober's graph tools run only when the graph itself does and the toggle is not off.
-pub fn graph_tools_enabled(effective: &Json) -> bool {
-	let toggle = &effective["agent"]["graphTools"]["enabled"];
-	effective["graph"]["enabled"].truthy() && (if toggle.is_null() { true } else { toggle.truthy() })
-}
-
 #[cfg(test)]
 mod tests {
 	use gs_json::stringify;
@@ -68,14 +61,12 @@ mod tests {
 		let first_boot = resolve_settings(None);
 		assert_eq!(first_boot["general"]["teacherName"].as_str(), Some("Teacher"));
 		assert_eq!(first_boot["graph"]["extractionChunkTokens"].as_i64(), Some(4096));
-		let record = json!({ "version": 2, "general": { "teacherName": "Zed" }, "appearance": { "proseFontSize": 20, "background": "#123456", "mdRendering": { "boldColor": "#fff" } }, "agent": { "graphTools": { "enabled": false } } });
+		let record = json!({ "version": 2, "general": { "teacherName": "Zed" }, "appearance": { "proseFontSize": 20, "background": "#123456", "mdRendering": { "boldColor": "#fff" } } });
 		let resolved = resolve_settings(Some(&record));
 		assert_eq!(resolved["general"]["teacherName"].as_str(), Some("Zed"));
 		assert_eq!(stringify(&resolved["appearance"]), r#"{"fontFamily":null}"#);
 		assert_eq!(stringify(&resolved["look"]), r#"{"backdrop":{"kind":"fog"},"darkLayer":0.3}"#);
-		assert_eq!(stringify(&resolved["agent"]), r#"{"tools":{},"rules":{},"graphTools":{"enabled":false}}"#);
-		assert!(graph_tools_enabled(&first_boot));
-		assert!(!graph_tools_enabled(&resolved));
+		assert_eq!(stringify(&resolved["agent"]), r#"{"tools":{},"rules":{}}"#);
 	}
 
 	#[test]

@@ -1,11 +1,11 @@
-//! Pure view models for agent setup (the agent card and Ask's setup card) and Teaching.
+//! Pure view models for agent setup (the agent card and Ask's setup card) and Settings → Teacher.
 
 use std::collections::HashMap;
 
 use gpui_kit::SharedString;
 
 use gs_base::time;
-use gs_core::records::teaching_areas::{RULE_MAX_CHARS, RULES_MAX, TEACHING_AREAS, clean_line};
+use gs_core::records::teaching_areas::{RULE_MAX_CHARS, RULES_MAX, clean_line};
 use gs_core::spaces::agent_folder::FolderAgent;
 use gs_json::{Json, Obj, json};
 
@@ -14,7 +14,7 @@ use crate::records::settings_agent::{AgentFailure, AgentHealthView, AgentLoginSt
 /// A choice of this many options or fewer sits side by side; more open as a select list.
 pub(crate) const SEGMENTED_MAX: usize = 4;
 
-/// Minimum content width in logical pixels for Settings two-column sections (Teaching, Plugins).
+/// Minimum content width in logical pixels for Settings → Plugins' two columns.
 pub(crate) const SETTINGS_TWO_COL_MIN: f32 = 760.;
 
 /// Plain label for a folder agent.
@@ -427,47 +427,34 @@ pub(crate) fn agent_health_summary(view: &AgentHealthView, update: Option<&Agent
 
 // ─── Teaching model ──────────────────────────────────────────────────────────
 
-/// Metadata for one of the six teaching areas, aligned with `TEACHING_AREAS`.
-#[derive(Clone, Copy)]
-pub(crate) struct TeachingAreaMeta {
-	pub(crate) id: &'static str,
-	pub(crate) label: &'static str,
-	pub(crate) about: &'static str,
-	pub(crate) parts: &'static [&'static str],
-}
+/// The texts the teacher reads before every lesson, in the order the full instructions list them.
+const INSTRUCTION_PARTS: [&str; 21] = [
+	"shared/10-voice.md",
+	"shared/11-learner-first.md",
+	"system-prompt.md",
+	"teacher/05-method.md",
+	"teacher/10-planning.md",
+	"teacher/20-teaching.md",
+	"teacher/28-predictions.md",
+	"shared/16-mental-model.md",
+	"shared/35-work-plan.md",
+	"teacher/30-question-principles.md",
+	"shared/20-question-tools.md",
+	"shared/25-confidence.md",
+	"prober/10-probe-doctrine.md",
+	"shared/15-accuracy.md",
+	"teacher/40-jobs.md",
+	"teacher/50-demos.md",
+	"shared/30-learner-files.md",
+	"shared/40-formatting.md",
+	"shared/12-space-context.md",
+	"shared/14-deadline-changes.md",
+	"shared/13-source-marks.md",
+];
 
-pub(crate) fn teaching_areas() -> Vec<TeachingAreaMeta> {
-	TEACHING_AREAS
-		.iter()
-		.map(|area| {
-			let (about, parts): (&'static str, &'static [&'static str]) = match area.id {
-				"voice" => ("How {teacher} talks: plain, direct, no praise", &["shared/10-voice.md", "shared/11-learner-first.md"]),
-				"teaching" => (
-					"Planning the lesson, one step at a time, predict then check",
-					&[
-						"system-prompt.md",
-						"teacher/05-method.md",
-						"teacher/10-planning.md",
-						"teacher/20-teaching.md",
-						"teacher/28-predictions.md",
-						"shared/16-mental-model.md",
-						"shared/35-work-plan.md",
-					],
-				),
-				"questions" => (
-					"How {teacher} checks what you know",
-					&["teacher/30-question-principles.md", "shared/20-question-tools.md", "shared/25-confidence.md", "prober/10-probe-doctrine.md"],
-				),
-				"facts" => ("Never guessing, checking on the web and in what you learned before", &["shared/15-accuracy.md", "teacher/40-jobs.md"]),
-				"demos" => ("Interactive demos and exact diagrams", &["teacher/50-demos.md"]),
-				_ => (
-					"Reading your PDFs and laying out answers",
-					&["shared/30-learner-files.md", "shared/40-formatting.md", "shared/12-space-context.md", "shared/14-deadline-changes.md", "shared/13-source-marks.md"],
-				),
-			};
-			TeachingAreaMeta { id: area.id, label: area.label, about, parts }
-		})
-		.collect()
+/// The prompt segments the full instructions list, in their order.
+pub(crate) fn instruction_parts(segments: &[PromptSegmentRecord]) -> Vec<&PromptSegmentRecord> {
+	INSTRUCTION_PARTS.iter().filter_map(|path| segments.iter().find(|s| s.path == *path)).collect()
 }
 
 pub(crate) fn part_display_name(path: &str) -> &str {
@@ -497,17 +484,7 @@ pub(crate) fn part_display_name(path: &str) -> &str {
 	}
 }
 
-pub(crate) fn tool_switch_label(id: &str) -> &'static str {
-	match id {
-		"research" => "Web search",
-		"demo" => "Demos",
-		"visual" => "Figures",
-		"pdf" => "PDF reading",
-		_ => "Tool",
-	}
-}
-
-/// The Teaching patch that turns one tool on or off. A patch names only its own field, so a rule
+/// The patch that turns one tool on or off. A patch names only its own field, so a rule
 /// the teacher saved meanwhile is kept.
 pub(crate) fn tool_patch(id: &str, on: bool) -> Json {
 	let mut tools = Obj::new();
@@ -518,10 +495,6 @@ pub(crate) fn tool_patch(id: &str, on: bool) -> Json {
 /// Multiple choice (`false`) or Free recall (`true`), kept as `agent.tools.explain`.
 pub(crate) fn quiz_style_patch(free_recall: bool) -> Json {
 	tool_patch("explain", free_recall)
-}
-
-pub(crate) fn graph_tools_patch(on: bool) -> Json {
-	json!({ "graphTools": { "enabled": on } })
 }
 
 /// `area_id`'s whole rule list; an empty list removes the area.
@@ -541,21 +514,11 @@ pub(crate) fn add_rule_line(existing: &[String], raw: &str) -> Result<Vec<String
 		return Err("You already have that rule.");
 	}
 	if existing.len() >= RULES_MAX {
-		return Err("You can keep up to 20 rules in one area.");
+		return Err("You can add up to 20 rules here.");
 	}
 	let mut next = existing.to_vec();
 	next.push(cleaned);
 	Ok(next)
-}
-
-/// Returns the prompt segments belonging to `area`, in panel order.
-pub(crate) fn area_parts<'a>(area: &TeachingAreaMeta, segments: &'a [PromptSegmentRecord]) -> Vec<&'a PromptSegmentRecord> {
-	area.parts.iter().filter_map(|path| segments.iter().find(|s| s.path == *path)).collect()
-}
-
-/// True when any part of `area` has a learner-saved override.
-pub(crate) fn area_edited(area: &TeachingAreaMeta, segments: &[PromptSegmentRecord]) -> bool {
-	area_parts(area, segments).iter().any(|s| s.override_text.is_some())
 }
 
 /// Short local date label for a saved rule or remembered note ("Apr 12").
@@ -742,9 +705,8 @@ mod tests {
 
 	#[test]
 	fn teaching_patches_and_rule_limits_work_cleanly() {
-		assert_eq!(stringify(&tool_patch("demo", false)), r#"{"tools":{"demo":false}}"#);
+		assert_eq!(stringify(&tool_patch("research", false)), r#"{"tools":{"research":false}}"#);
 		assert_eq!(stringify(&quiz_style_patch(true)), r#"{"tools":{"explain":true}}"#);
-		assert_eq!(stringify(&graph_tools_patch(false)), r#"{"graphTools":{"enabled":false}}"#);
 		assert_eq!(stringify(&rules_patch("voice", &["Keep answers short.".to_owned()])), r#"{"rules":{"voice":["Keep answers short."]}}"#);
 		assert_eq!(stringify(&rules_patch("voice", &[])), r#"{"rules":{"voice":null}}"#);
 		assert_eq!(tavily_usage_line(Some(1000)), "of 1,000 searches used this month");

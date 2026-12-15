@@ -1,166 +1,118 @@
-//! Sub-panels for Settings → Teaching: Tavily 2-card WebSearch panel, Remembered notes list with
-//! inline delete confirmation, and the full-page Instructions editor (`← Teaching`).
+//! Parts of Settings → Teacher's teaching cards: the search key row under Web search, and the
+//! "Remembered" card of saved notes with its inline delete confirmation.
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::input::Textarea;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Focusable as _, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, TestSupportExt as _, Window, div, px};
 
-use super::corner_room;
-use crate::derive::settings_agent::{area_parts, comma_number, part_display_name, saved_day_label, tavily_usage_line, teaching_areas};
+use super::settings_teaching::{PAGE, card, card_error};
+use crate::derive::settings_agent::{comma_number, saved_day_label, tavily_usage_line};
 use crate::kit::field::field;
-use crate::kit::keys::{self, Key, KeyKind};
-use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
-use crate::kit::settings::{page_title, tab_key, tab_row_sliding};
-use crate::kit::sheet::sheet;
+use crate::kit::keys;
+use crate::kit::settings::settings_row;
 use crate::kit::words::{Role, Words};
-use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
-use crate::look::compose::Room;
-use crate::pages::settings_teaching::{InstructionsAsk, SettingsTeachingPage};
+use crate::pages::settings_teaching::{SettingsTeachingPage, TeachingCard};
 use crate::records::Read;
+use crate::records::settings_agent::WebSearchRecord;
 
-use super::settings_teaching::PAGE;
 const TAVILY_SIGNUP_URL: &str = "https://app.tavily.com/home";
 
-/// Draws the 2-card Tavily WebSearch widget under `Facts and research` when Web search is on.
-pub(crate) fn draw_web_search(page: &Entity<SettingsTeachingPage>, window: &mut Window, cx: &mut App) -> AnyElement {
+/// The optional Tavily key under Web search, set in a well: the saved key's end and this month's
+/// use, or the way to add one. While it is typed it is a field with Save and Cancel.
+pub(super) fn draw_search_key(page: &Entity<SettingsTeachingPage>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let (search, tavily_input, changing, busy, error) = {
 		let s = page.read(cx);
 		(s.web_search.clone(), s.tavily_input.clone(), s.changing_tavily, s.busy, s.tavily_error.clone())
 	};
-	let tokens = &cx.look().tokens;
-	let record = match search {
-		Read::Ready(r) => r,
-		Read::Waiting { .. } => return Words::new("Checking web search...", Role::Ui, tokens.text.three).named(PAGE, "tavily-loading").into_any_element(),
-		Read::Failed(msg) => return Words::new(msg, Role::Ui, tokens.error_ink()).named(PAGE, "tavily-failed").wraps().into_any_element(),
+	let inner: AnyElement = match search {
+		Read::Waiting { .. } => Words::new("Checking web search...", Role::Ui, cx.look().tokens.text.two).named(PAGE, "tavily-loading").into_any_element(),
+		Read::Failed(msg) => Words::new(msg, Role::Ui, cx.look().tokens.error_ink()).named(PAGE, "tavily-failed").wraps().into_any_element(),
+		Read::Ready(_) if changing => draw_key_editor(page, &tavily_input, busy, error, window, cx),
+		Read::Ready(record) => draw_key_row(page, &record, busy, error, cx),
 	};
-	let key_card = draw_tavily_key_card(page, &record, &tavily_input, (changing, busy), error, window, cx);
-	let usage_card = draw_tavily_usage_card(&record, cx);
-	h_flex().w_full().items_stretch().gap(px(10.)).child(key_card).child(usage_card).into_any_element()
+	let tokens = &cx.look().tokens;
+	div().w_full().pb(px(14.)).child(div().w_full().px(px(14.)).rounded(tokens.radius.block).bg(tokens.surface.well).child(inner)).into_any_element()
 }
 
-fn draw_tavily_key_card(
+fn draw_key_row(page: &Entity<SettingsTeachingPage>, record: &WebSearchRecord, busy: bool, error: Option<gpui_kit::SharedString>, cx: &App) -> AnyElement {
+	let change_page = page.clone();
+	let open_editor = move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
+		change_page.update(cx, |p, cx| {
+			p.changing_tavily = true;
+			p.tavily_error = None;
+			cx.notify();
+		});
+	};
+	let tokens = &cx.look().tokens;
+	let (hint, control) = match &record.key_end {
+		Some(end) => {
+			let rm_page = page.clone();
+			let remove = keys::quiet(PAGE, "tavily-remove", "Remove", cx).disabled(busy).on_click(move |_, _, cx| rm_page.update(cx, SettingsTeachingPage::remove_tavily));
+			let hint = match (record.used, &record.error) {
+				(Some(used), _) => format!("{} {}", comma_number(used), tavily_usage_line(record.limit)),
+				(None, Some(why)) => why.clone(),
+				(None, None) => "Its use shows after your next search.".to_owned(),
+			};
+			let value = h_flex()
+				.min_w_0()
+				.items_center()
+				.gap(px(8.))
+				.child(Words::new(format!("tvly-...{end}"), Role::Code, tokens.text.two).named(PAGE, "tavily-key-end"))
+				.child(keys::quiet(PAGE, "tavily-change", "Change", cx).on_click(open_editor))
+				.child(remove);
+			(hint, value.into_any_element())
+		}
+		None => (
+			"Optional. A free Tavily key includes 1,000 searches each month.".to_owned(),
+			keys::quiet(PAGE, "tavily-add", "Add a key", cx).on_click(open_editor).into_any_element(),
+		),
+	};
+	v_flex()
+		.w_full()
+		.child(settings_row("search-key", "Search key", Some(hint.into()), control, cx))
+		.children(error.map(|msg| div().pb(px(14.)).child(Words::new(msg, Role::Ui, tokens.error_ink()).named(PAGE, "tavily-error").wraps())))
+		.into_any_element()
+}
+
+fn draw_key_editor(
 	page: &Entity<SettingsTeachingPage>,
-	record: &crate::records::settings_agent::WebSearchRecord,
 	tavily_input: &Entity<gpui_kit::component::input::InputState>,
-	(changing, busy): (bool, bool),
+	busy: bool,
 	error: Option<gpui_kit::SharedString>,
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
-	if let Some(end) = &record.key_end
-		&& !changing
-	{
-		let change_page = page.clone();
-		let rm_page = page.clone();
-		let change_btn = keys::quiet(PAGE, "tavily-change", "Change", cx).on_click(move |_, _, cx| {
-			change_page.update(cx, |p, cx| {
-				p.changing_tavily = true;
-				p.tavily_error = None;
-				cx.notify();
-			});
-		});
-		let mut rm_btn = keys::quiet(PAGE, "tavily-remove", "Remove", cx);
-		if busy {
-			rm_btn = rm_btn.disabled(true);
-		} else {
-			rm_btn = rm_btn.on_click(move |_, _, cx| rm_page.update(cx, SettingsTeachingPage::remove_tavily));
-		}
-		let tokens = &cx.look().tokens;
-		return v_flex()
-			.flex_1()
-			.min_w_0()
-			.p(px(14.))
-			.gap(px(8.))
-			.rounded(tokens.radius.block)
-			.bg(tokens.surface.well)
-			.child(Words::new("Tavily key", Role::Ui, tokens.text.three).named(PAGE, "tavily-key-title"))
-			.child(Words::new(format!("tvly-...{end}"), Role::Code, tokens.text.one).named(PAGE, "tavily-key-end"))
-			.child(h_flex().gap(px(8.)).child(change_btn).child(rm_btn))
-			.into_any_element();
-	}
 	let input_el = field(PAGE, "tavily-input", tavily_input, error, window, cx);
 	let save_page = page.clone();
-	let mut save_btn = keys::main(PAGE, "tavily-save", "Save key", cx);
-	if busy {
-		save_btn = save_btn.disabled(true);
-	} else {
-		save_btn = save_btn.on_click(move |_, window, cx| save_page.update(cx, |p, cx| p.save_tavily(window, cx)));
-	}
-	let cancel_btn = changing.then(|| {
-		let cancel_page = page.clone();
-		keys::quiet(PAGE, "tavily-cancel", "Cancel", cx).on_click(move |_, _, cx| {
-			cancel_page.update(cx, |p, cx| {
-				p.changing_tavily = false;
-				p.tavily_error = None;
-				cx.notify();
-			});
-		})
+	let save_btn = keys::main(PAGE, "tavily-save", "Save key", cx).disabled(busy).on_click(move |_, window, cx| save_page.update(cx, |p, cx| p.save_tavily(window, cx)));
+	let cancel_page = page.clone();
+	let cancel_btn = keys::quiet(PAGE, "tavily-cancel", "Cancel", cx).on_click(move |_, _, cx| {
+		cancel_page.update(cx, |p, cx| {
+			p.changing_tavily = false;
+			p.tavily_error = None;
+			cx.notify();
+		});
 	});
 	let signup_page = page.clone();
-	let get_btn = keys::quiet(PAGE, "tavily-get-key", "Get free key", cx)
-		.on_click(move |_, _, cx| signup_page.update(cx, |p, cx| p.open_tavily_signup(TAVILY_SIGNUP_URL, cx)));
+	let get_btn = keys::quiet(PAGE, "tavily-get-key", "Get free key", cx).on_click(move |_, _, cx| signup_page.update(cx, |p, cx| p.open_tavily_signup(TAVILY_SIGNUP_URL, cx)));
 	let tokens = &cx.look().tokens;
 	v_flex()
-		.flex_1()
-		.min_w_0()
-		.p(px(14.))
+		.w_full()
 		.gap(px(8.))
-		.rounded(tokens.radius.block)
-		.bg(tokens.surface.well)
-		.child(
-			h_flex()
-				.items_center()
-				.gap(px(6.))
-				.child(PixelIcon::new(PixelGlyph::Key).size(px(10.)).color(tokens.text.one))
-				.child(Words::new("Tavily API key", Role::Ui, tokens.text.two).named(PAGE, "tavily-key-title")),
-		)
+		.py(px(14.))
+		// The row keeps its name's look while it is changed, as every row in Settings names itself.
+		.child(Words::new("Search key", Role::Section, tokens.text.one).named(PAGE, "tavily-key-title"))
 		.child(input_el)
-		.child(h_flex().items_center().gap(px(8.)).child(save_btn).children(cancel_btn).child(get_btn))
+		.child(h_flex().w_full().items_center().justify_between().gap(px(8.)).child(get_btn).child(h_flex().gap(px(8.)).child(cancel_btn).child(save_btn)))
 		.into_any_element()
 }
 
-fn draw_tavily_usage_card(record: &crate::records::settings_agent::WebSearchRecord, cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	if let Some(used) = record.used {
-		return v_flex()
-			.flex_1()
-			.min_w_0()
-			.p(px(14.))
-			.gap(px(4.))
-			.rounded(tokens.radius.block)
-			.bg(tokens.surface.well)
-			.child(Words::new("Monthly usage", Role::Ui, tokens.text.three).named(PAGE, "tavily-usage-title"))
-			.child(Words::new(comma_number(used), Role::Count, tokens.text.one).named(PAGE, "tavily-used"))
-			.child(Words::new(tavily_usage_line(record.limit), Role::Ui, tokens.text.two).named(PAGE, "tavily-usage-line").wraps())
-			.into_any_element();
-	}
-	let note = record.error.clone().unwrap_or_else(|| {
-		if record.key_end.is_some() {
-			"Usage updates after your next search.".to_owned()
-		} else {
-			"Free Tavily keys include 1,000 searches each month.".to_owned()
-		}
-	});
-	v_flex()
-		.flex_1()
-		.min_w_0()
-		.p(px(14.))
-		.gap(px(4.))
-		.rounded(tokens.radius.block)
-		.bg(tokens.surface.well)
-		.child(Words::new("Monthly usage", Role::Ui, tokens.text.three).named(PAGE, "tavily-usage-title"))
-		.child(Words::new(note, Role::Ui, tokens.text.two).named(PAGE, "tavily-usage-note").wraps())
-		.into_any_element()
-}
-
-/// Draws the `Remembered` notes detail sheet with inline delete confirmation.
+/// "Remembered": the notes the teacher saved about the learner, each with its Delete.
 pub(crate) fn draw_remembered(page: &Entity<SettingsTeachingPage>, teacher: &str, cx: &App) -> AnyElement {
-	let (notes, asking, busy, error) = {
+	let (notes, asking, busy) = {
 		let s = page.read(cx);
-		(s.notes.clone(), s.asking_note_delete.clone(), s.busy, s.error.clone())
+		(s.notes.clone(), s.asking_note_delete.clone(), s.busy)
 	};
 	let tokens = &cx.look().tokens;
 	let body: AnyElement = match notes {
@@ -176,25 +128,10 @@ pub(crate) fn draw_remembered(page: &Entity<SettingsTeachingPage>, teacher: &str
 			v_flex().w_full().gap(px(8.)).children(rows).into_any_element()
 		}
 	};
-	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.error_ink()).named(PAGE, "notes-action-error").wraps());
-	sheet(cx)
-		.id(reg("settings-teaching:remembered"))
-		.flex()
-		.flex_col()
-		.w_full()
-		.px(px(24.))
-		.pt(px(20.))
-		.pb(px(24.))
-		.gap(px(16.))
-		.child(
-			v_flex()
-				.w_full()
-				.gap(px(4.))
-				.child(Words::new("Remembered", Role::Display, tokens.text.one).named(PAGE, "remembered-title"))
-				.child(Words::new(format!("Things {teacher} remembered about how you learn."), Role::Ui, tokens.text.two).named(PAGE, "remembered-about").wraps()),
-		)
+	card("remembered", "Remembered", cx)
+		.child(Words::new(format!("Things {teacher} remembered about how you learn."), Role::Ui, tokens.text.two).named(PAGE, "remembered-about").wraps())
 		.child(body)
-		.children(err_el)
+		.children(card_error(page, TeachingCard::Remembered, "notes-action-error", cx))
 		.test_support()
 		.into_any_element()
 }
@@ -267,193 +204,5 @@ fn draw_remembered_row(
 				.child(meta_row),
 		)
 		.child(controls)
-		.into_any_element()
-}
-
-/// Draws the full-page instructions panel (`← Teaching`, part tabs, Quiet `Textarea`, Save/Reset).
-pub(crate) fn draw_instructions(page: &Entity<SettingsTeachingPage>, area_id: &'static str, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
-	let areas = teaching_areas();
-	let area = areas.iter().find(|a| a.id == area_id).unwrap_or(&areas[0]);
-	let (segs, active_part, input, dirty, ask, busy, error, scroll) = {
-		let s = page.read(cx);
-		(
-			s.segments.ready().cloned().unwrap_or_default(),
-			s.active_part.clone(),
-			s.instructions_input.clone(),
-			s.active_part_dirty(cx),
-			s.instructions_ask,
-			s.busy,
-			s.instructions_error.clone(),
-			s.instructions_scroll.clone(),
-		)
-	};
-	let parts = area_parts(area, &segs);
-	let active_seg = parts.iter().find(|p| p.path == active_part);
-	let has_override = active_seg.is_some_and(|p| p.override_text.is_some());
-	let focused = input.read(cx).focus_handle(cx).is_focused(window);
-	let side = cx.look().tokens.space.page_side.at(room.width);
-
-	let back_page = page.clone();
-	let text_two = cx.look().tokens.text.two;
-	let back_btn = Key::new(ctl(PAGE, "instructions-back"), KeyKind::Row)
-		.aria_label("Back to Teaching")
-		.h(cx.look().tokens.size.key)
-		.px(px(8.))
-		.gap(px(6.))
-		.child(Icon::new(IconName::ArrowLeft).size(px(14.)).text_color(text_two))
-		.child(Words::new("Teaching", Role::Key, text_two).named(PAGE, "instructions-back-label"))
-		.on_click(move |_, _, cx| back_page.update(cx, SettingsTeachingPage::request_close_instructions));
-
-	let tabs = draw_part_tabs(page, &parts, &active_part, cx);
-	let picked_idx = parts.iter().position(|part| part.path == active_part);
-	let tab_bar = tab_row_sliding((reg("settings-teaching:parts"), "settings-teaching:parts"), tabs, picked_idx, window, cx);
-	let tokens = &cx.look().tokens;
-
-	let editor = div()
-		.id(ctl(PAGE, "instructions-editor"))
-		.w_full()
-		.h(px(360.))
-		.p(px(12.))
-		.rounded(tokens.radius.field)
-		.border_2()
-		.border_color(if focused { tokens.ring.color } else { tokens.surface.well })
-		.bg(if focused { tokens.field.focused } else { tokens.surface.well })
-		.child(
-			Textarea::new(&input)
-				.appearance(false)
-				.h_full()
-				.font_family(tokens.fonts.mono)
-				.text_size(tokens.type_.ui.size)
-				.line_height(tokens.type_.body.line)
-				.text_color(tokens.text.one),
-		)
-		.test_support();
-
-	let footer = draw_instructions_footer(page, has_override, dirty, ask, busy, cx);
-	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.error_ink()).named(PAGE, "instructions-error").wraps());
-	let narrow = room.size.width < px(900.);
-	let page_max_w = tokens.size.page_max_w;
-	let editor_sheet = sheet(cx)
-		.flex()
-		.flex_col()
-		.w_full()
-		.px(px(24.))
-		.pt(px(20.))
-		.pb(px(24.))
-		.gap(px(16.))
-		.child(editor)
-		.children(err_el)
-		.child(footer);
-
-	v_flex()
-		.id(reg(&format!("scroll:settings-instructions:{}", room.width.name())))
-		.flex_1()
-		.min_h_0()
-		.w_full()
-		.overflow_y_scroll()
-		.track_scroll(&scroll)
-		.px(side)
-		.pt(px(40.))
-		.pb(px(64.))
-		.items_center()
-		.child(
-			v_flex()
-				.w_full()
-				.max_w(page_max_w)
-				.gap(px(20.))
-				.child(h_flex().w_full().items_center().justify_between().child(back_btn))
-				.child(page_title(PAGE, "instructions-title", area.label, narrow, cx))
-				.child(tab_bar)
-				.child(editor_sheet),
-		)
-		.child(corner_room::foot(cx))
-		.test_support()
-		.into_any_element()
-}
-
-fn draw_part_tabs(
-	page: &Entity<SettingsTeachingPage>,
-	parts: &[&crate::records::settings_agent::PromptSegmentRecord],
-	active_part: &str,
-	cx: &App,
-) -> Vec<AnyElement> {
-	parts
-		.iter()
-		.enumerate()
-		.map(|(i, part)| {
-			let selected = part.path == active_part;
-			let path = part.path.clone();
-			let switch_page = page.clone();
-			let label = if part.override_text.is_some() {
-				format!("{} *", part_display_name(&part.path))
-			} else {
-				part_display_name(&part.path).to_owned()
-			};
-			tab_key(PAGE, &format!("part-tab-{i}"), label, selected, cx)
-				.on_click(move |_, window, cx| switch_page.update(cx, |p, cx| p.switch_part(path.clone(), window, cx)))
-				.into_any_element()
-		})
-		.collect()
-}
-
-fn draw_instructions_footer(page: &Entity<SettingsTeachingPage>, has_override: bool, dirty: bool, ask: Option<InstructionsAsk>, busy: bool, cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	if let Some(kind) = ask {
-		let cancel_page = page.clone();
-		let confirm_page = page.clone();
-		let (question, confirm_label) = match kind {
-			InstructionsAsk::Reset => ("Reset this part to godspeed's original text?", "Reset"),
-			InstructionsAsk::Discard => ("Discard your unsaved changes?", "Discard"),
-		};
-		let cancel = keys::quiet(PAGE, "instructions-ask-cancel", "Keep editing", cx).on_click(move |_, _, cx| {
-			cancel_page.update(cx, |p, cx| {
-				p.instructions_ask = None;
-				cx.notify();
-			});
-		});
-		let confirm = keys::danger(PAGE, "instructions-ask-confirm", confirm_label, cx).on_click(move |_, window, cx| match kind {
-			InstructionsAsk::Reset => confirm_page.update(cx, |p, cx| p.reset_active_part(window, cx)),
-			InstructionsAsk::Discard => confirm_page.update(cx, SettingsTeachingPage::close_instructions_now),
-		});
-		return h_flex()
-			.w_full()
-			.items_center()
-			.justify_between()
-			.gap(px(12.))
-			.child(Words::new(question, Role::Body, tokens.text.one).named(PAGE, "instructions-ask-question").wraps())
-			.child(h_flex().flex_none().gap(px(8.)).child(cancel).child(confirm))
-			.into_any_element();
-	}
-
-	let status_text = if dirty {
-		"Unsaved changes"
-	} else if has_override {
-		"Using your version"
-	} else {
-		"Using original"
-	};
-	let reset_btn = has_override.then(|| {
-		let p = page.clone();
-		keys::quiet(PAGE, "instructions-reset", "Reset to original", cx).on_click(move |_, _, cx| {
-			p.update(cx, |page, cx| {
-				page.instructions_ask = Some(InstructionsAsk::Reset);
-				cx.notify();
-			});
-		})
-	});
-	let save_page = page.clone();
-	let mut save_btn = keys::main(PAGE, "instructions-save", if busy { "Saving..." } else { "Save" }, cx);
-	if busy || !dirty {
-		save_btn = save_btn.disabled(true);
-	} else {
-		save_btn = save_btn.on_click(move |_, _, cx| save_page.update(cx, SettingsTeachingPage::save_active_part));
-	}
-	h_flex()
-		.w_full()
-		.items_center()
-		.justify_between()
-		.gap(px(12.))
-		.child(Words::new(status_text, Role::Ui, tokens.text.three).named(PAGE, "instructions-status"))
-		.child(h_flex().flex_none().items_center().gap(px(8.)).children(reset_btn).child(save_btn))
 		.into_any_element()
 }

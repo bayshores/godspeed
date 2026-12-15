@@ -43,9 +43,8 @@ pub(crate) fn read_space_passage(app: &App, space_id: &str, files: &[Json], at: 
 	app.search.read_passage(space_id, files, at)
 }
 
-/// With `formula_notes` (a lesson's with the `pdf` tool on) a result that shows a PDF page whose
-/// formulas may read broken says so.
-pub(crate) fn space_search(app: &Arc<App>, space_id: &str, formula_notes: bool) -> SpaceSearch {
+/// A result that shows a PDF page whose formulas may read broken says so.
+pub(crate) fn space_search(app: &Arc<App>, space_id: &str) -> SpaceSearch {
 	let (search_app, search_space) = (app.clone(), space_id.to_owned());
 	let (read_app, read_space) = (app.clone(), space_id.to_owned());
 	SpaceSearch {
@@ -53,14 +52,14 @@ pub(crate) fn space_search(app: &Arc<App>, space_id: &str, formula_notes: bool) 
 			let (app, space_id) = (search_app.clone(), search_space.clone());
 			Box::pin(async move {
 				let (found, hits) = app.search.search_space_files(&space_id, &space_files(&app, &space_id), &query, limit).await?;
-				Ok(if formula_notes { with_formula_notes(&app, &space_id, found, &hits) } else { found })
+				Ok(with_formula_notes(&app, &space_id, found, &hits))
 			})
 		}),
 		read_passage: Box::new(move |at| {
 			let files = space_files(&read_app, &read_space);
 			let in_space = requested_file_id(&at).is_none_or(|id| files.iter().any(|f| f["id"].as_str() == Some(id)));
 			let text = read_space_passage(&read_app, &read_space, &files, &at);
-			if formula_notes && in_space { with_formula_notes(&read_app, &read_space, text, &read_app.search.passages_at(&read_space, &at)) } else { text }
+			if in_space { with_formula_notes(&read_app, &read_space, text, &read_app.search.passages_at(&read_space, &at)) } else { text }
 		}),
 	}
 }

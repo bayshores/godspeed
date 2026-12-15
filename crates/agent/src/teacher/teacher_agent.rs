@@ -11,8 +11,7 @@ use gs_core::contracts::chat::TOPIC_DONE_TOOL;
 use gs_core::messages::native_messages::{PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL};
 use gs_core::messages::pending::is_question_tool;
 use gs_core::session::folder_chat_note::WINDOW_ONLY_TOOLS;
-use gs_core::session::jobs::JobKind;
-use gs_core::session::tool_switches::{TOGGLEABLE_TOOLS, VISUAL_TOOL, switched_off_tools_note};
+use gs_core::session::tool_switches::switched_off_tools_note;
 use gs_engine::turn::tool::Tool;
 use gs_engine::turn::tool_host::ToolHost;
 use gs_json::Json;
@@ -29,19 +28,6 @@ use super::prompt_segments::{AgentKind, effective_prompt_segments};
 const SEPARATOR: &str = "\n\n---\n\n";
 
 const SIDE_TURN_REFUSAL: &str = "A question is already waiting for the learner. Answer the side question in text instead.";
-
-const PROBER_SWITCHES: [&str; 2] = [JobKind::Research.name(), JobKind::Pdf.name()];
-const PRACTICE_SWITCHES: [&str; 3] = [JobKind::Research.name(), VISUAL_TOOL, JobKind::Pdf.name()];
-
-/// The switchable tools each agent's registry carries: demos are teacher-only, and the prober
-/// draws nothing.
-fn switches(kind: AgentKind) -> &'static [&'static str] {
-	match kind {
-		AgentKind::Prober => &PROBER_SWITCHES,
-		AgentKind::Practice | AgentKind::Homework => &PRACTICE_SWITCHES,
-		AgentKind::Teacher | AgentKind::Chat | AgentKind::ChatFiles => &TOGGLEABLE_TOOLS,
-	}
-}
 
 /// What the model gets as instructions: the agent's parts in order, a part the learner saved their
 /// own version of composing that version.
@@ -98,7 +84,7 @@ fn side_turn_refused(tools: &[FnTool]) -> Vec<String> {
 
 fn build_setup(kind: AgentKind, opts: AgentBuildOptions, tools: Vec<FnTool>) -> LessonSetup {
 	// The doctrine still mentions switched-off tools; the note tells the model they are gone.
-	let note = switched_off_tools_note(opts.tool_toggles.as_ref(), switches(kind));
+	let note = switched_off_tools_note(opts.tool_toggles.as_ref()).to_owned();
 	let parts = [compose_instructions(kind, opts.prompts), note, opts.folder_chat_note.unwrap_or_default(), opts.learner_rules.unwrap_or_default()];
 	let prompt = parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(SEPARATOR);
 	let stops = stop_tools(kind, &tools);

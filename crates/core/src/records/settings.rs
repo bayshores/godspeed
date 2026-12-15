@@ -10,6 +10,7 @@ use super::plugin_settings::sanitize_plugin_settings;
 use super::settings_look::{look_defaults, sanitize_look};
 use super::teaching_areas::{clean_line, sanitize_area_rules};
 use crate::contracts::space::is_space_id;
+use crate::session::tool_switches::WRITABLE_TOOL_KEYS;
 
 /// v3: `general.activeSpace`. v4: `look`, read once from the retired `appearance.background`.
 pub const CURRENT_SETTINGS_VERSION: i64 = 4;
@@ -88,33 +89,21 @@ fn sanitize_general(raw: &Json) -> Json {
 	Json::Obj(out)
 }
 
-/// The boolean entries of an object, or None when there are none. A `__proto__` entry is lost,
-/// as in JS, where assigning it sets the prototype instead of a key.
-fn sanitize_boolean_map(raw: &Json) -> Option<Json> {
-	let map: Obj = raw.as_obj()?.iter().filter(|(k, v)| v.as_bool().is_some() && *k != "__proto__").map(|(k, v)| (k.clone(), v.clone())).collect();
+/// The tool switches Settings has, or None when none is set. A switch Settings no longer has is
+/// dropped, so its tool is on again.
+fn sanitize_tool_switches(raw: &Json) -> Option<Json> {
+	let map: Obj = raw.as_obj()?.iter().filter(|(k, v)| v.as_bool().is_some() && WRITABLE_TOOL_KEYS.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
 	(!map.is_empty()).then_some(Json::Obj(map))
 }
 
 fn sanitize_agent(raw: &Json) -> Json {
 	let mut out = Obj::new();
-	if let Some(tools) = sanitize_boolean_map(&raw["tools"]) {
+	if let Some(tools) = sanitize_tool_switches(&raw["tools"]) {
 		out.insert("tools", tools);
 	}
 	let rules = sanitize_area_rules(&raw["rules"]);
 	if rules.as_obj().is_some_and(|r| !r.is_empty()) {
 		out.insert("rules", rules);
-	}
-	// Lenient read side: a bad shape drops the key and the default (on) resumes.
-	if raw["graphTools"].as_obj().is_some() {
-		match raw["graphTools"].get("enabled") {
-			None => {
-				out.insert("graphTools", Json::Obj(Obj::new()));
-			}
-			Some(Json::Bool(enabled)) => {
-				out.insert("graphTools", json!({ "enabled": *enabled }));
-			}
-			Some(_) => {}
-		}
 	}
 	if let Some(use_own_tools) = raw["useOwnTools"].as_bool() {
 		out.insert("useOwnTools", use_own_tools);
@@ -214,10 +203,10 @@ mod tests {
 
 	#[test]
 	fn clamps_drops_and_keeps_unknown_keys() {
-		let messy = r##"{"version":7,"general":{"teacherName":5,"sounds":"x","activeSpace":"zzz","autoUpdate":true,"keep":1},"chat":{},"future":{"a":[1]},"appearance":{"background":"#FFFFFF","proseFontSize":18,"fontFamily":"  ","mdRendering":{"headingWeight":5000.4,"boldColor":"zzz","italicColor":null}},"graph":{"extractionChunkTokens":10,"enabled":"y"},"compaction":{"thresholdTokens":-5},"agent":{"tools":{"a":true,"b":"x"},"graphTools":{"enabled":"x"},"rules":{"voice":[" a ","a",3],"nope":["x"]}}}"##;
+		let messy = r##"{"version":7,"general":{"teacherName":5,"sounds":"x","activeSpace":"zzz","autoUpdate":true,"keep":1},"chat":{},"future":{"a":[1]},"appearance":{"background":"#FFFFFF","proseFontSize":18,"fontFamily":"  ","mdRendering":{"headingWeight":5000.4,"boldColor":"zzz","italicColor":null}},"graph":{"extractionChunkTokens":10,"enabled":"y"},"compaction":{"thresholdTokens":-5},"agent":{"tools":{"a":true,"research":false,"demo":false,"explain":"x"},"graphTools":{"enabled":false},"rules":{"voice":[" a ","a",3],"nope":["x"]}}}"##;
 		assert_eq!(
 			clean(messy),
-			r##"{"version":7,"general":{"autoUpdate":true},"agent":{"tools":{"a":true},"rules":{"voice":["a"]}},"appearance":{"background":"#FFFFFF","fontFamily":null,"mdRendering":{"headingWeight":5000.4,"boldColor":"zzz","italicColor":null}},"graph":{"extractionChunkTokens":10},"future":{"a":[1]},"compaction":{"thresholdTokens":-5}}"##
+			r##"{"version":7,"general":{"autoUpdate":true},"agent":{"tools":{"research":false},"rules":{"voice":["a"]}},"appearance":{"background":"#FFFFFF","fontFamily":null,"mdRendering":{"headingWeight":5000.4,"boldColor":"zzz","italicColor":null}},"graph":{"extractionChunkTokens":10},"future":{"a":[1]},"compaction":{"thresholdTokens":-5}}"##
 		);
 	}
 
@@ -248,9 +237,7 @@ mod tests {
 		assert_eq!(clean(r#"{"version":"2","general":[],"constructor":1,"x":2}"#), r#"{"version":4,"general":[],"x":2}"#);
 		assert!(sanitize_user_settings(&parse("[1]").unwrap()).is_none());
 		assert!(sanitize_user_settings(&Json::Null).is_none());
-		assert_eq!(clean(r#"{"agent":{"graphTools":{}}}"#), r#"{"version":4,"agent":{"graphTools":{}}}"#);
 		assert_eq!(clean(r#"{"plugins":{"memes":{"enabled":false},"Bad Id":{}}}"#), r#"{"version":4,"plugins":{"memes":{"enabled":false}}}"#);
-		assert_eq!(clean(r#"{"agent":{"graphTools":{"enabled":false}}}"#), r#"{"version":4,"agent":{"graphTools":{"enabled":false}}}"#);
 	}
 
 	#[test]

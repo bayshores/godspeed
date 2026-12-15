@@ -265,7 +265,7 @@ fn open_settings_tab(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame
 		let picked = plugins.first().map(|p| p.id.clone());
 		page.update(cx, |s, cx| {
 			s.set_fixture(sample_settings(), section, cx);
-			s.teaching.update(cx, |t, cx| t.set_fixture("facts", teaching_view, segments, notes, web_search, cx));
+			s.teaching.update(cx, |t, cx| t.set_fixture(teaching_view, segments, notes, web_search, cx));
 			s.plugins.update(cx, |p, cx| p.set_fixture(plugins, listed, picked.as_deref(), false, false, cx));
 		});
 	});
@@ -322,12 +322,12 @@ fn escape_closes_settings_agent_sublayers_then_leaves_settings() {
 	let origin = Place::Space { id: "spc_lin".into(), page: SpacePage::Progress };
 	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), origin.clone());
 
-	// Teaching: confirmation -> full-page instructions -> leave Settings.
-	open_settings_tab(&mut cx, window, &frame, SettingsSection::Teaching);
+	// Teacher: confirmation -> full-page instructions -> leave Settings.
+	open_settings_tab(&mut cx, window, &frame, SettingsSection::Teacher);
 	cx.update_window(window, |_, window, cx| {
 		let teaching = frame.read(cx).settings().read(cx).teaching.clone();
 		teaching.update(cx, |t, cx| {
-			t.open_instructions("facts", window, cx);
+			t.open_instructions(window, cx);
 			t.instructions_ask = Some(InstructionsAsk::Reset);
 			cx.notify();
 		});
@@ -336,9 +336,9 @@ fn escape_closes_settings_agent_sublayers_then_leaves_settings() {
 	settle(&mut cx, window);
 	press_escape(&mut cx, window);
 	assert!(cx.update(|cx| frame.read(cx).settings().read(cx).teaching.read(cx).instructions_ask.is_none()));
-	assert!(cx.update(|cx| frame.read(cx).settings().read(cx).teaching.read(cx).open_instructions_area.is_some()));
+	assert!(cx.update(|cx| frame.read(cx).settings().read(cx).teaching.read(cx).instructions_open));
 	press_escape(&mut cx, window);
-	assert!(cx.update(|cx| frame.read(cx).settings().read(cx).teaching.read(cx).open_instructions_area.is_none()));
+	assert!(!cx.update(|cx| frame.read(cx).settings().read(cx).teaching.read(cx).instructions_open));
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Settings);
 	press_escape(&mut cx, window);
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), origin);

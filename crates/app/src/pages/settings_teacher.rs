@@ -1,5 +1,6 @@
-//! Settings → Teacher page state: wraps the shared `AgentSetupState` with teacher name,
-//! godspeed folder picker, per-agent custom start command editor, and the terminal command.
+//! State for who the teacher is and how it starts, on Settings → Teacher: wraps the shared
+//! `AgentSetupState` with the teacher's name, the godspeed folder picker, the per-agent custom
+//! start command editor and the terminal command.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -7,22 +8,22 @@ use std::sync::Arc;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{AnyWindowHandle, AppContext as _, Context, Entity, SharedString, Subscription, Task, Window};
 use gs_core::records::settings::DEFAULT_TEACHER_NAME;
-use gs_json::json;
-use gs_services::app::{agent_use_own_tools, teacher_name};
+use gs_services::app::teacher_name;
 
 use crate::bridge;
 use crate::kit::agent_card::AgentSetupState;
 use crate::kit::files_in::{PickOptions, pick_paths};
 use crate::os::terminal_command::CommandState;
-use crate::records::settings_agent::{change_agent_folder, install_terminal_command, read_terminal_command, save_agent_patch, save_start_command, save_teacher_name};
+use crate::records::settings_agent::{change_agent_folder, install_terminal_command, read_terminal_command, save_start_command, save_teacher_name};
 
-/// Live state for Settings → Teacher.
+/// Live state for the teacher's own half of Settings → Teacher.
 pub(crate) struct SettingsTeacherPage {
 	app: Option<Arc<gs_services::App>>,
 	window: AnyWindowHandle,
 	pub(crate) agent_setup: Entity<AgentSetupState>,
 	pub(crate) teacher_name: SharedString,
-	pub(crate) use_own_tools: bool,
+	/// The Setup card is unfolded. Not kept: the tab opens with it folded.
+	pub(crate) setup_open: bool,
 	pub(crate) name_input: Entity<InputState>,
 	pub(crate) command_input: Entity<InputState>,
 	pub(crate) changing_command: bool,
@@ -31,6 +32,9 @@ pub(crate) struct SettingsTeacherPage {
 	/// The terminal command was copied since the page was opened.
 	pub(crate) terminal_copied: bool,
 	pub(crate) busy: bool,
+	/// Why the typed name was not kept.
+	pub(crate) name_error: Option<SharedString>,
+	/// Why a Setup row's change was not kept.
 	pub(crate) error: Option<SharedString>,
 	_read: Option<Task<()>>,
 	_command: Option<Task<()>>,
@@ -63,13 +67,14 @@ impl SettingsTeacherPage {
 			window: window.window_handle(),
 			agent_setup,
 			teacher_name: initial_name.into(),
-			use_own_tools: true,
+			setup_open: false,
 			name_input,
 			command_input,
 			changing_command: false,
 			terminal_command: CommandState::Unavailable,
 			terminal_copied: false,
 			busy: false,
+			name_error: None,
 			error: None,
 			_read: None,
 			_command: None,
@@ -109,13 +114,12 @@ impl SettingsTeacherPage {
 			"read teacher settings",
 			{
 				let app = app.clone();
-				move || (teacher_name(&app), agent_use_own_tools(&app))
+				move || teacher_name(&app)
 			},
 			move |this, res, cx| {
-				if let Ok((name, use_own_tools)) = res {
+				if let Ok(name) = res {
 					let prev = this.teacher_name.clone();
 					this.teacher_name = name.clone().into();
-					this.use_own_tools = use_own_tools;
 					if this.name_input.read(cx).value().trim() == prev.as_ref() {
 						let _ = window_handle.update(cx, |_, window, cx| {
 							this.name_input.update(cx, |input, cx| input.set_value(name, window, cx));
@@ -135,25 +139,12 @@ impl SettingsTeacherPage {
 		}));
 	}
 
-	/// Toggles loading the learner's own agent skills, plugins, and MCP servers in lessons and chats.
-	pub(crate) fn toggle_own_tools(&mut self, on: bool, cx: &mut Context<Self>) {
-		let prev = self.use_own_tools;
-		self.use_own_tools = on;
-		self.error = None;
+	pub(crate) fn toggle_setup(&mut self, cx: &mut Context<Self>) {
+		self.setup_open = !self.setup_open;
+		if !self.setup_open {
+			self.changing_command = false;
+		}
 		cx.notify();
-		let Some(app) = self.app.clone() else { return };
-		self._action = Some(bridge::read(
-			cx,
-			"save own tools setting",
-			move || save_agent_patch(&app, &json!({ "useOwnTools": on })),
-			move |this, res, cx| {
-				if let Ok(Err(err)) | Err(err) = res {
-					this.use_own_tools = prev;
-					this.error = Some(err.into());
-					cx.notify();
-				}
-			},
-		));
 	}
 
 	/// Puts the terminal command on the learner's command path.
@@ -189,7 +180,7 @@ impl SettingsTeacherPage {
 		let raw = self.name_input.read(cx).value().trim().to_owned();
 		let next = (!raw.is_empty()).then_some(raw);
 		self.busy = true;
-		self.error = None;
+		self.name_error = None;
 		cx.notify();
 		let window_handle = window.window_handle();
 		self._action = Some(bridge::read(
@@ -206,7 +197,7 @@ impl SettingsTeacherPage {
 							this.name_input.update(cx, |input, cx| input.set_value(display, window, cx));
 						});
 					}
-					Ok(Err(err)) | Err(err) => this.error = Some(err.into()),
+					Ok(Err(err)) | Err(err) => this.name_error = Some(err.into()),
 				}
 				cx.notify();
 			},
@@ -319,6 +310,7 @@ impl SettingsTeacherPage {
 
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn set_command_editor_open(&mut self, open: bool, draft: &str, window: &mut Window, cx: &mut Context<Self>) {
+		self.setup_open |= open;
 		self.changing_command = open;
 		self.command_input.update(cx, |input, cx| input.set_value(draft.to_owned(), window, cx));
 		cx.notify();

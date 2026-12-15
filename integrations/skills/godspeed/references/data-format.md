@@ -13,7 +13,7 @@ Paths below are relative to the selected **data** directory:
 ```text
 chats/<session-id>.json    Full session: messages, optional plan, usage metadata
 chats/<session-id>/        PDFs the learner attached to that session (messages name their path)
-agent-notes.json          Short notes agents saved about the learner (remember/forget); the learner sees them in Settings → Teaching → Remembered
+agent-notes.json          Short notes agents saved about the learner (remember/forget); the learner sees them in Settings → Teacher → Remembered
 agent-rules.json          Which rules an agent saved: {version: 1, rules: [{where: {area} | {spaceId}, text, at}]}. A rule whose text no longer matches was edited and counts as the learner's
 graph/nodes.jsonl          Proposition assertions; IDs can repeat
 graph/chains.jsonl         Reasoning-chain assertions; logical chains can repeat
