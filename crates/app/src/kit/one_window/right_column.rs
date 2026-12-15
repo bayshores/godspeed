@@ -13,6 +13,7 @@ use gs_core::spaces::space_gaps::Gap;
 use crate::derive::one_window::{FeaturedDeadline, LaterDeadline, MadeItem, MadeKind};
 use crate::frame::{Frame, go_to};
 use crate::kit::glass;
+use crate::kit::one_window::chats_rail::{CHAT_ROW, ROW_SIDE};
 use crate::kit::one_window::files_column::KeyCallback;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::meters::status_color;
@@ -348,8 +349,8 @@ pub(crate) fn made_row(
 		.list_row()
 		.w_full()
 		.min_w_0()
-		.min_h(px(34.))
-		.px(px(6.))
+		.min_h(px(CHAT_ROW))
+		.px(px(ROW_SIDE))
 		.py(px(5.))
 		.gap(px(10.))
 		.items_start()

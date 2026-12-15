@@ -12,7 +12,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Hsla, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 
-use super::chats_rail::{ChatsRailSpec, SPACE_LISTS, chats_section, space_overview_row};
+use super::chats_rail::{CHAT_ROW, ChatsRailSpec, HEAD_ROOM, ROW_SIDE, SPACE_LISTS, chats_section, space_overview_row};
 use crate::derive::one_window::{LeftChatRow, LeftFileGroup, LeftFileRow, LeftFilesView};
 use crate::kit::cull::{ViewportBand, ViewportSlot, plan_viewport};
 use crate::kit::keys::{self, Key, KeyKind};
@@ -21,7 +21,7 @@ use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::scroll_edges::{EndRoom, with_edge_fades_past};
 use crate::kit::words::{Role, Words};
 use crate::kit::writing_row::OnPress;
-use crate::kit::{ctl, reg};
+use crate::kit::{ROW_GAP, ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::motion::fill::sliding;
 use crate::motion::moment::Moment;
@@ -29,8 +29,6 @@ use crate::motion::moment::Moment;
 pub(crate) type KeyCallback = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
 
 pub(crate) const PAGE: &str = "ow-files";
-/// Vertical gap between rows in the left `Files` list (shared with viewport culling).
-const LIST_GAP: f32 = 3.;
 /// Milliseconds per discrete opacity step for the calm `reading_file_id` pulse (`4 * 300 = 1200 ms`).
 const READING_PULSE_STEP_MS: u64 = 300;
 const READING_PULSE_ALPHAS: [f32; 4] = [0.10, 0.18, 0.26, 0.18];
@@ -107,7 +105,7 @@ fn chats_of(spec: &SpaceLeftColumnSpec<'_>, in_sheet: bool, window: &mut Window,
 			on_clear_chat_filter: spec.on_clear_chat_filter.clone(),
 			on_open_chat: spec.on_open_chat.clone(),
 			on_toggle_all_chats: spec.on_toggle_all_chats.clone(),
-			full_keys: in_sheet,
+			in_sheet,
 		},
 		window,
 		cx,
@@ -166,7 +164,8 @@ fn files_section(spec: &SpaceLeftColumnSpec<'_>, in_sheet: bool, window: &mut Wi
 				h_flex()
 					.id(reg("ow-files:head"))
 					.w_full()
-					.py(px(4.))
+					.py(px(HEAD_ROOM))
+					.pl(px(ROW_SIDE))
 					.items_center()
 					.justify_between()
 					.gap(px(8.))
@@ -190,7 +189,8 @@ fn files_section(spec: &SpaceLeftColumnSpec<'_>, in_sheet: bool, window: &mut Wi
 		.id(reg("ow-files:head"))
 		.w_full()
 		.flex_none()
-		.py(px(4.))
+		.py(px(HEAD_ROOM))
+		.pl(px(ROW_SIDE))
 		.items_center()
 		.justify_between()
 		.gap(px(8.))
@@ -202,7 +202,7 @@ fn files_section(spec: &SpaceLeftColumnSpec<'_>, in_sheet: bool, window: &mut Wi
 	let (picked_tone, radius) = (tokens.choice.picked, tokens.radius.key);
 	let empty_msg = (spec.files_view.is_empty() && filtering).then(|| {
 		div()
-			.px(px(10.))
+			.px(px(ROW_SIDE))
 			.py(px(8.))
 			.child(Words::new("No matching files.", Role::Ui, tokens.text.three).named(PAGE, "empty-filter"))
 	});
@@ -212,7 +212,7 @@ fn files_section(spec: &SpaceLeftColumnSpec<'_>, in_sheet: bool, window: &mut Wi
 		.w_full()
 		.gap(px(6.))
 		.child(header)
-		.child(sliding("ow-files-files", v_flex().w_full().gap(px(LIST_GAP)).children(rows).children(empty_msg), picked, picked_tone, radius, window, cx))
+		.child(sliding("ow-files-files", v_flex().w_full().gap(px(ROW_GAP)).children(rows).children(empty_msg), picked, picked_tone, radius, window, cx))
 		.test_support()
 		.into_any_element()
 }
@@ -291,7 +291,7 @@ fn build_file_rows(
 	if flat.len() > CULL_MIN {
 		let raw = ViewportBand::from_scroll(spec.scroll, OVERSCAN_PX).unwrap_or(ViewportBand { top: 0., bottom: 1200. });
 		let band = ViewportBand { top: (raw.top - spec.files_from).max(0.), bottom: (raw.bottom - spec.files_from).max(600.) };
-		let slots = plan_viewport(flat.len(), LIST_GAP, band, |idx| match &flat[idx] {
+		let slots = plan_viewport(flat.len(), ROW_GAP, band, |idx| match &flat[idx] {
 			FlatItem::Group(_, _, _) => (GROUP_ROW_H, idx == 0),
 			FlatItem::File(file, _) => (
 				FILE_ROW_H,
@@ -320,9 +320,9 @@ fn group_header(group: &LeftFileGroup, expanded: bool, on_toggle: &KeyCallback, 
 	Key::new(ctl(PAGE, &format!("group-{}", group.key)), KeyKind::Row)
 		.list_row()
 		.w_full()
-		.min_h(px(32.))
-		.px(px(6.))
-		.py(px(4.))
+		.min_h(px(CHAT_ROW))
+		.px(px(ROW_SIDE))
+		.py(px(5.))
 		.gap(px(8.))
 		.aria_expanded(expanded)
 		.child(chevron)
@@ -361,9 +361,11 @@ fn file_row(
 		.w_full()
 		.min_w_0()
 		.items_start()
-		.pl(if indented { px(24.) } else { px(10.) })
-		.pr(px(8.))
-		.py(px(4.))
+		.min_h(px(CHAT_ROW))
+		// A file in a group starts under its group's name, past the chevron.
+		.pl(px(if indented { ROW_SIDE + 20. } else { ROW_SIDE }))
+		.pr(px(ROW_SIDE))
+		.py(px(5.))
 		.gap(px(8.))
 		.child(div().flex_1().min_w_0().child(Words::new(file.name.clone(), Role::Ui, tokens.text.one).named(PAGE, &format!("file-{}", file.id)).clamped(2)))
 		.children(new_badge)

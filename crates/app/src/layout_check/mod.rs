@@ -79,6 +79,7 @@ mod screens_top_bar;
 mod screens_unsorted;
 mod screens_ux_stress;
 mod scroll_perf;
+mod see_through_parts;
 mod shortcuts;
 mod space_page_looks;
 mod space_page_motion;

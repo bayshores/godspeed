@@ -8,9 +8,10 @@ use std::rc::Rc;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Entity, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, ElementId, Entity, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::popup::{OnAction, PopupControl};
+use super::scroll_edges::under_panel_fades;
 use super::teacher_sheet_rows::{did, needs_you, running};
 use super::words::{Role, Words};
 use super::{bar_sheet, bar_tile, choice, reg};
@@ -89,11 +90,13 @@ fn body(frame: &Entity<Frame>, teacher: &SharedString, model: &TeacherSheetModel
 	let drawn = window.use_keyed_state(ElementId::Name("teacher:rows-drawn".into()), cx, |_, _| None::<HashSet<SharedString>>);
 	let before = drawn.update(cx, |drawn, _| drawn.replace(rows.iter().map(|(key, _)| key.clone()).collect()));
 	let rows: Vec<AnyElement> = rows.into_iter().map(|(key, row)| glide_in(&format!("teacher-row:{key}"), before.as_ref().is_some_and(|keys| !keys.contains(&key)), row, window, cx)).collect();
+	let scroll = window.use_keyed_state("teacher:scroll", cx, |_, _| ScrollHandle::new()).read(cx).clone();
 	let list = div()
 		.id(reg("scroll:teacher"))
 		.flex_shrink_1()
 		.min_h_0()
 		.overflow_y_scroll()
+		.track_scroll(&scroll)
 		.child(v_flex().id(reg("teacher:list")).w_full().gap(px(4.)).children(rows).test_support())
 		.test_support();
 	v_flex()
@@ -101,7 +104,7 @@ fn body(frame: &Entity<Frame>, teacher: &SharedString, model: &TeacherSheetModel
 		.max_h(bar_sheet::most_height(window, cx))
 		.gap(px(4.))
 		.child(head)
-		.child(list)
+		.child(under_panel_fades(list, &scroll).flex_initial())
 		.child(follow_row(frame, teacher, model.follow, window, cx))
 		.into_any_element()
 }

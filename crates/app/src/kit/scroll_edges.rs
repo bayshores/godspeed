@@ -1,12 +1,12 @@
-//! A scrolling region whose clipped edges fade into an opaque surface behind it, and end hard over
-//! glass. A vertical
+//! A scrolling region whose clipped edges fade into an opaque surface behind it, or into the
+//! panel's glass of a part over words, and end hard over any other glass. A vertical
 //! one keeps a gutter beside it for its thin 8 px scrollbar, so the bar never lies on what it scrolls.
 
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Div, Hsla, Pixels, Point, ScrollHandle, TestSupportExt as _, canvas, div, px};
 
-use super::pixel::{DitherEdge, paint_dither};
+use super::pixel::{DitherEdge, paint_dither, paint_panel_fade};
 use super::reg;
 
 /// The scrollbar's width, which the theme gives every bar.
@@ -38,14 +38,43 @@ pub(crate) fn with_edge_fades(scrolling: impl IntoElement, handle: &ScrollHandle
 /// `with_edge_fades` for a region whose content keeps `room` at its top and foot.
 #[track_caller]
 pub(crate) fn with_edge_fades_past(scrolling: impl IntoElement, handle: &ScrollHandle, surface: Hsla, room: EndRoom) -> Div {
-	let shown = div().relative().flex().flex_col().flex_1().min_w_0().min_h_0().child(scrolling).child(fades(handle, surface, room));
+	faded(scrolling, handle, Behind::Surface(surface), room)
+}
+
+/// `with_edge_fades` for a region in a part over words (a dialog, a sheet over the page, a
+/// pop-up), whose edges fade into that part's own glass.
+#[track_caller]
+pub(crate) fn with_panel_fades(scrolling: impl IntoElement, handle: &ScrollHandle) -> Div {
+	faded(scrolling, handle, Behind::Panel, EndRoom::default())
+}
+
+/// The region `scrolling` in a part over words with its fades alone, for a part whose padding
+/// leaves no room for a scrollbar clear of its edge.
+pub(crate) fn under_panel_fades(scrolling: impl IntoElement, handle: &ScrollHandle) -> Div {
+	shown(scrolling, handle, Behind::Panel, EndRoom::default())
+}
+
+/// What a region's clipped edges fade into.
+#[derive(Clone, Copy)]
+enum Behind {
+	Surface(Hsla),
+	Panel,
+}
+
+#[track_caller]
+fn faded(scrolling: impl IntoElement, handle: &ScrollHandle, behind: Behind, room: EndRoom) -> Div {
+	let shown = shown(scrolling, handle, behind, room);
 	let gutter = div().id(reg(SCROLL_TRACK)).relative().flex_none().w(px(SCROLL_GUTTER)).vertical_scrollbar(handle).test_support();
 	div().flex().flex_row().min_h_0().child(shown).child(gutter)
 }
 
-/// A dither band in `surface` on each edge of the region tracked by `handle` that has content
-/// clipped beyond it, laid over the region (absolute, filling its holder).
-fn fades(handle: &ScrollHandle, surface: Hsla, room: EndRoom) -> AnyElement {
+fn shown(scrolling: impl IntoElement, handle: &ScrollHandle, behind: Behind, room: EndRoom) -> Div {
+	div().relative().flex().flex_col().flex_1().min_w_0().min_h_0().child(scrolling).child(fades(handle, behind, room))
+}
+
+/// A band of `behind` on each edge of the region tracked by `handle` that has content clipped
+/// beyond it, laid over the region (absolute, filling its holder).
+fn fades(handle: &ScrollHandle, behind: Behind, room: EndRoom) -> AnyElement {
 	let handle = handle.clone();
 	canvas(
 		|_, _, _| {},
@@ -53,7 +82,10 @@ fn fades(handle: &ScrollHandle, surface: Hsla, room: EndRoom) -> AnyElement {
 			// Read while painting, after this frame's layout has set them, so a band is never a frame late.
 			for (edge, clipped) in cut_edges(handle.offset(), handle.max_offset(), room) {
 				if clipped {
-					paint_dither(bounds, edge, surface, window, cx);
+					match behind {
+						Behind::Surface(surface) => paint_dither(bounds, edge, surface, window),
+						Behind::Panel => paint_panel_fade(bounds, edge, window, cx),
+					}
 				}
 			}
 		},

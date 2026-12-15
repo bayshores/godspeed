@@ -17,6 +17,7 @@ use super::field::{WellSpec, well};
 use super::menu::{MenuCursor, row_frame, walked};
 use super::placeholder::{block, part};
 use super::popup::{self, PopupControl, PopupPhase};
+use super::scroll_edges::under_panel_fades;
 use super::words::{Role, TipPlace, Words};
 use super::{bar_sheet, bar_tile, ctl, keys, reg};
 use crate::derive::search::{MatchedLesson, SearchGroup, search_groups};
@@ -243,7 +244,7 @@ fn body((frame, feed, now_ms): (&Entity<Frame>, &Entity<Feed>, i64), on_pick: On
 			cx.notify(parent);
 		})
 		.child(div().flex_none().child(field_row))
-		.child(results)
+		.child(under_panel_fades(results, &scroll).flex_initial())
 		.into_any_element()
 }
 

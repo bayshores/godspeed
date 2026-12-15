@@ -17,7 +17,7 @@ use crate::kit::ask::quick_check::quick_check_card;
 use crate::kit::chats_files_sheet::{ChatsFilesSheet, chats_files_sheet, two_columns};
 use crate::kit::corner_room::{self, PageParts};
 use crate::kit::dialog::Open;
-use crate::kit::one_window::chats_rail::{chat_filter_well, clear_chat_filter, open_chat, toggle_all_chats};
+use crate::kit::one_window::chats_rail::{CHAT_ROW, ROW_SIDE, chat_filter_well, clear_chat_filter, open_chat, toggle_all_chats};
 use crate::kit::one_window::files_column::{KeyCallback, SpaceLeftColumnSpec, below_chats, sheet_lists, space_left_column};
 use crate::kit::one_window::middle_sheet::{one_window_composer, run_continue_target};
 use crate::kit::one_window::right_column::{RightColumnSpec, made_row, right_deadlines_body};
@@ -285,7 +285,7 @@ fn sheet_of(model: &ProgressModel, shown: &Shown, open: &Open, room: Room, windo
 			.id(reg(&format!("{PAGE}:made")))
 			.w_full()
 			.gap(px(2.))
-			.child(div().h(px(34.)).flex().items_center().child(Words::new("Made", Role::Body, tokens.text.one).named(PAGE, "made-head")))
+			.child(div().h(px(CHAT_ROW)).pl(px(ROW_SIDE)).flex().items_center().child(Words::new("Made", Role::Body, tokens.text.one).named(PAGE, "made-head")))
 			.children(rows)
 			.test_support()
 	});

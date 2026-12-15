@@ -15,6 +15,7 @@ use crate::kit::glass;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::one_window::chats_rail::{CHAT_ROW, UNDER_HEAD};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
+use crate::kit::scroll_edges::under_panel_fades;
 use crate::kit::words::{Role, Words};
 use crate::kit::writing_row::OnPress;
 use crate::kit::{ROW_GAP, ctl, reg};
@@ -32,6 +33,8 @@ const TWO_COLUMNS: f32 = 720.;
 const PAD: f32 = 12.;
 /// Between the sheet's head and its lists.
 const UNDER_SHEET_HEAD: f32 = 14.;
+/// The most the Find field is wide: a field's size, at the end of the head.
+const FIND_MOST: f32 = 320.;
 
 pub(crate) struct ChatsFilesSheet<'a> {
 	pub(crate) open: &'a Open,
@@ -85,14 +88,14 @@ pub(crate) fn chats_files_sheet(sheet: ChatsFilesSheet<'_>, window: &mut Window,
 		.gap(px(12.))
 		.child(back)
 		.child(div().flex_none().child(Words::new("Chats and files", Role::Section, tokens.text.one).named(PAGE, "name")))
-		.child(div().flex_1().min_w_0().child(sheet.find));
+		.child(div().flex_1().min_w_0().flex().justify_end().child(div().w_full().max_w(px(FIND_MOST)).child(sheet.find)));
 
 	let columns = if two_columns(sheet.room) {
 		h_flex().w_full().items_start().gap(px(24.)).child(div().flex_1().min_w_0().child(sheet.chats)).child(div().flex_1().min_w_0().child(sheet.files))
 	} else {
 		v_flex().w_full().gap(px(18.)).child(sheet.chats).child(sheet.files)
 	};
-	let body = div()
+	let scroller = div()
 		.id(reg(&format!("scroll:{PAGE}")))
 		.flex_1()
 		.min_h_0()
@@ -101,6 +104,7 @@ pub(crate) fn chats_files_sheet(sheet: ChatsFilesSheet<'_>, window: &mut Window,
 		.track_scroll(sheet.scroll)
 		.child(columns)
 		.test_support();
+	let body = under_panel_fades(scroller, sheet.scroll);
 
 	let on_esc = sheet.on_close.clone();
 	let card = v_flex()

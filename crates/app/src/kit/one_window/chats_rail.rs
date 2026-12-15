@@ -44,8 +44,9 @@ pub(crate) struct ChatsRailSpec<'a> {
 	pub(crate) on_clear_chat_filter: OnPress,
 	pub(crate) on_open_chat: KeyCallback,
 	pub(crate) on_toggle_all_chats: OnPress,
-	/// Its keys have a key's sides, as a sheet asks; beside a chat their sides are snug.
-	pub(crate) full_keys: bool,
+	/// In the Chats and files sheet: its keys have a key's sides, where beside a chat they are
+	/// snug, and every chat's name is in full ink, since none of them is the open one.
+	pub(crate) in_sheet: bool,
 }
 
 /// Top `Space overview` navigation row (`36 px` tall, `surface.raised` active pill when on Space
@@ -86,7 +87,7 @@ pub(crate) fn chats_section(spec: ChatsRailSpec<'_>, window: &mut Window, cx: &m
 	let (page, spot) = (spec.page, spec.spot);
 
 	let on_new = spec.on_new_chat.clone();
-	let new_btn = if spec.full_keys {
+	let new_btn = if spec.in_sheet {
 		keys::plain_plus(page, "new-chat", "New chat", cx)
 	} else {
 		Key::new(ctl(page, "new-chat"), KeyKind::Tile)
@@ -100,10 +101,11 @@ pub(crate) fn chats_section(spec: ChatsRailSpec<'_>, window: &mut Window, cx: &m
 	let header = h_flex()
 		.w_full()
 		.flex_none()
-		.h(tokens.size.key)
+		.py(px(HEAD_ROOM))
 		.items_center()
 		.justify_between()
 		.gap(px(8.))
+		.pl(px(ROW_SIDE))
 		.child(Words::new("Chats", Role::Body, tokens.text.one).named(page, "chats-head"))
 		.child(new_btn);
 
@@ -117,12 +119,12 @@ pub(crate) fn chats_section(spec: ChatsRailSpec<'_>, window: &mut Window, cx: &m
 		.chats
 		.iter()
 		.enumerate()
-		.map(|(idx, row)| chat_row(page, row, active_idx == Some(idx), spot, &spec.on_open_chat, cx))
+		.map(|(idx, row)| chat_row(page, row, (active_idx == Some(idx), spec.in_sheet), spot, &spec.on_open_chat, cx))
 		.collect();
 
 	let body: AnyElement = if spec.chats.is_empty() {
 		let (tag, words) = if filtering { ("empty-chats-filter", "No matching chats.") } else { ("empty-chats", "No chats yet.") };
-		div().w_full().px(px(10.)).py(px(8.)).child(Words::new(words, Role::Ui, tokens.text.three).named(page, tag)).into_any_element()
+		div().w_full().px(px(ROW_SIDE)).py(px(8.)).child(Words::new(words, Role::Ui, tokens.text.three).named(page, tag)).into_any_element()
 	} else {
 		let displayed = if !filtering && spec.chats_expanded && spec.chats_expanded_at.is_some() {
 			stepped_list(spec.chats_expanded_at, rows, window, cx)
@@ -141,7 +143,7 @@ pub(crate) fn chats_section(spec: ChatsRailSpec<'_>, window: &mut Window, cx: &m
 
 	let show_toggle = !filtering && (spec.total_chats > spec.chats.len() || spec.chats_expanded);
 	let toggle_row = show_toggle.then(|| {
-		h_flex().w_full().pt(px(2.)).child(all_chats_key(page, (spec.total_chats, spec.chats_expanded), !spec.full_keys, spec.on_toggle_all_chats.clone(), cx))
+		h_flex().w_full().pt(px(2.)).child(all_chats_key(page, (spec.total_chats, spec.chats_expanded), !spec.in_sheet, spec.on_toggle_all_chats.clone(), cx))
 	});
 
 	v_flex()
@@ -195,6 +197,11 @@ pub(crate) fn clear_chat_filter(query: &mut String, input: &Entity<InputState>, 
 /// A chat row's least height, and the gap under the chats' head.
 pub(crate) const CHAT_ROW: f32 = 34.;
 pub(crate) const UNDER_HEAD: f32 = 6.;
+/// From a list row's edge to its words, and to its head's words, so the two start on one line.
+pub(crate) const ROW_SIDE: f32 = 10.;
+
+/// Above and below the key in a list's head, so the heads of two lists side by side are one height.
+pub(crate) const HEAD_ROOM: f32 = 4.;
 
 /// What a rail's Find field says beside a chat: it finds only chats.
 const FIND_CHATS: &str = "Find chats";
@@ -246,12 +253,12 @@ pub(crate) fn chat_filter_well(page: &str, region_name: &str, input: &Entity<Inp
 		.into_any_element()
 }
 
-/// One chat row of a rail.
-pub(crate) fn chat_row(page: &'static str, row: &LeftChatRow, active: bool, spot: Hsla, on_open: &KeyCallback, cx: &App) -> AnyElement {
+/// One chat row of a rail. `full_ink` draws its name in full ink while it is not the open one.
+fn chat_row(page: &'static str, row: &LeftChatRow, (active, full_ink): (bool, bool), spot: Hsla, on_open: &KeyCallback, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let chat_id = row.id.clone();
 	let open = on_open.clone();
-	let title_ink = if active { tokens.text.one } else { tokens.text.two };
+	let title_ink = if active || full_ink { tokens.text.one } else { tokens.text.two };
 	let title = Words::new(row.title.clone(), Role::Ui, title_ink).named(page, &format!("chat-{}", row.id)).cut().publish_cut();
 	let title = if active { title.medium() } else { title };
 	let steps = (row.steps_total > 0).then(|| {
@@ -264,7 +271,7 @@ pub(crate) fn chat_row(page: &'static str, row: &LeftChatRow, active: bool, spot
 		.w_full()
 		.min_w_0()
 		.min_h(px(CHAT_ROW))
-		.px(px(10.))
+		.px(px(ROW_SIDE))
 		.py(px(5.))
 		.gap(px(8.))
 		.justify_between()

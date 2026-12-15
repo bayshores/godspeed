@@ -448,8 +448,8 @@ fn a_quick_click_on_a_strip_picks_and_ends_the_drag() {
 	assert_eq!(picked, cx.update(|cx| cx.look().tokens.tint), "the strip kept dragging with no button held");
 }
 
-/// On See-through with no darkness, a dialog and a menu that open over the page's words draw the
-/// fog inside, so no word of the page shows through them: a blank band of each stays even.
+/// On See-through with no darkness, a dialog and a menu that open over the page's words draw an
+/// even plate inside, so no word of the page shows through them: a blank band of each stays even.
 #[test]
 fn a_dialog_and_a_menu_cover_the_page_on_see_through() {
 	let now = clock::now_ms();
@@ -471,8 +471,8 @@ fn a_dialog_and_a_menu_cover_the_page_on_see_through() {
 		};
 		let steps = 60;
 		let samples: Vec<u16> = (0..steps).flat_map(|i| (0..steps).map(move |j| (i, j))).map(|(i, j)| light(x0 + (x1 - x0) * i as f32 / steps as f32, y0 + (y1 - y0) * j as f32 / steps as f32)).collect();
-		// The fog's own shading spreads a band by up to about 25; words showing through spread it
-		// by 45 and more.
+		// The panel's own light at its top spreads a band by up to about 25; words showing through
+		// spread it by 45 and more.
 		let spread = samples.iter().max().unwrap() - samples.iter().min().unwrap();
 		assert!(spread < 32, "page words show through the {what} on See-through: its blank band spreads by {spread}");
 	}

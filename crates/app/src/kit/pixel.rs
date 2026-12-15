@@ -63,14 +63,30 @@ fn fade_alpha(index: usize, strips: usize) -> f32 {
 
 /// Paints a smooth alpha gradient fade in an opaque `surface` along `edge` of `bounds`,
 /// `DITHER_BAND` deep or as deep as `bounds` allows.
-pub(crate) fn paint_dither(bounds: Bounds<Pixels>, edge: DitherEdge, surface: Hsla, window: &mut Window, _cx: &mut App) {
+pub(crate) fn paint_dither(bounds: Bounds<Pixels>, edge: DitherEdge, surface: Hsla, window: &mut Window) {
+	// Strips of a see-through glass fill would stack into a darker band, so a scroller over glass
+	// ends hard; only one over an opaque surface (a printed page) fades.
+	if surface.a < 1. {
+		return;
+	}
+	fade_strips(bounds, edge, |strip, share| window.paint_quad(fill(strip, Hsla { a: share, ..surface })));
+}
+
+/// Fades `edge` of `bounds` into the panel's glass as a part over words draws it. Each strip is
+/// that surface again at its share, so none stacks into a band.
+pub(crate) fn paint_panel_fade(bounds: Bounds<Pixels>, edge: DitherEdge, window: &mut Window, cx: &App) {
+	let drawn = super::backdrop::drawn(cx);
+	fade_strips(bounds, edge, |strip, share| super::backdrop::paint_panel_seen(strip, &drawn, share, window));
+}
+
+/// The strips of a fade along `edge` of `bounds`, each with its share of the surface, the outer
+/// one first.
+fn fade_strips(bounds: Bounds<Pixels>, edge: DitherEdge, mut paint: impl FnMut(Bounds<Pixels>, f32)) {
 	let upright = matches!(edge, DitherEdge::Left | DitherEdge::Right);
 	let far = matches!(edge, DitherEdge::Bottom | DitherEdge::Right);
 	let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
 	let (depth_px, along_px) = if upright { (w.min(DITHER_BAND), h) } else { (h.min(DITHER_BAND), w) };
-	// Strips of a see-through glass fill would stack into a darker band, so a scroller over glass
-	// ends hard; only one over an opaque surface (a printed page) fades.
-	if depth_px <= 0. || along_px <= 0. || surface.a < 1. {
+	if depth_px <= 0. || along_px <= 0. {
 		return;
 	}
 	let origin = match edge {
@@ -80,18 +96,17 @@ pub(crate) fn paint_dither(bounds: Bounds<Pixels>, edge: DitherEdge, surface: Hs
 	};
 	let step = depth_px / FADE_STRIPS as f32;
 	for i in 0..FADE_STRIPS {
-		let alpha = surface.a * fade_alpha(i, FADE_STRIPS);
-		if alpha <= 0.002 {
+		let share = fade_alpha(i, FADE_STRIPS);
+		if share <= 0.002 {
 			continue;
 		}
-		let color = Hsla { a: alpha, ..surface };
 		let offset = if far { depth_px - ((i + 1) as f32) * step } else { (i as f32) * step };
 		let rect = if upright {
 			Bounds::new(origin + point(px(offset), px(0.)), size(px(step + 0.5), px(along_px)))
 		} else {
 			Bounds::new(origin + point(px(0.), px(offset)), size(px(along_px), px(step + 0.5)))
 		};
-		window.paint_quad(fill(rect, color));
+		paint(rect, share);
 	}
 }
 

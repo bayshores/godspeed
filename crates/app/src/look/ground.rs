@@ -70,6 +70,13 @@ pub(crate) fn plain_pick(color: u32) -> Oklch {
 /// desktop is unknown and is judged as the fog.
 const FOG_LIGHTEST: f32 = FOG_LIGHTEST_GRAY as f32 / 255.;
 
+/// The gray a part over words is on a see-through window, evenly: the desktop cannot be drawn
+/// inside it. Lighter, and the words of a key in a menu fall under their floor at the least
+/// darkness.
+pub(crate) fn plate_gray() -> Hsla {
+	gpui_kit::hsla(0., 0., 0.40, 1.)
+}
+
 /// What lies under the glass at its lightest, for the background being drawn.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct Ground {
@@ -113,7 +120,7 @@ impl Ground {
 }
 
 /// How dark the panel reads inside, its own shadow under its fill: black 40% as seen.
-const PANEL_SEEN: f32 = 0.40;
+pub(crate) const PANEL_SEEN: f32 = 0.40;
 
 /// The panel as seen over `page`, opaque: the fill for a part that cannot draw the window's
 /// background inside itself (GPUI Kit's own pop-ups, the page map).

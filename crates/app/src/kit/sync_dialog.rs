@@ -10,7 +10,7 @@ use gs_core::spaces::sync_overview::{SpaceSyncMode, SpaceSyncStatus, SyncItemKin
 use super::dialog::{self, Open};
 use super::keys::{self, Key};
 use super::reg;
-use super::scroll_edges::{SCROLL_GUTTER, with_edge_fades};
+use super::scroll_edges::{SCROLL_GUTTER, with_panel_fades};
 use super::sync_dialog_rows::space_row;
 use super::words::{Role, Words};
 use crate::frame::Frame;
@@ -62,10 +62,7 @@ pub(super) fn small_plate_key(thing: &str, words: impl Into<SharedString>, cx: &
 }
 
 fn dialog_body(view: &SyncDialogView<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let (bar, dialog_fill) = {
-		let tokens = &cx.look().tokens;
-		(tokens.bar, tokens.dialog.fill)
-	};
+	let bar = cx.look().tokens.bar;
 
 	let total_items: usize = view.overview.iter().map(SpaceSyncStatus::attention_count).sum();
 	let spaces_needing: usize = view.overview.iter().filter(|s| s.attention_count() > 0).count();
@@ -116,7 +113,7 @@ fn dialog_body(view: &SyncDialogView<'_>, window: &mut Window, cx: &mut App) -> 
 		.track_scroll(&scroll)
 		.child(v_flex().w_full().gap(px(10.)).children(rows))
 		.test_support();
-	let list_el = with_edge_fades(list, &scroll, dialog_fill).mr(px(-SCROLL_GUTTER));
+	let list_el = with_panel_fades(list, &scroll).mr(px(-SCROLL_GUTTER));
 
 	let (selected_count, selected_waiting, selected_tokens, selected_spaces) = selection_stats(view.overview, view.unchecked);
 	let foot = dialog_footer(selected_count, selected_waiting, selected_tokens, selected_spaces, view, cx);

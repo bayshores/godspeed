@@ -18,7 +18,7 @@ use super::field::field;
 use super::keys::{self, Key, KeyKind};
 use super::pixel;
 use super::pixel_icon::{PixelGlyph, PixelIcon};
-use super::scroll_edges::{SCROLL_GUTTER, with_edge_fades};
+use super::scroll_edges::{SCROLL_GUTTER, with_panel_fades};
 use super::words::{Role, Words, in_role};
 use super::{ctl, reg};
 use crate::derive::space_dialog::SignatureKind;
@@ -68,7 +68,6 @@ pub(crate) fn draw(dialog_entity: &Entity<SpaceDialogState>, teacher: &SharedStr
 	let err_el = error.map(|msg| Words::new(msg, Role::Ui, cx.look().tokens.error_ink()).named(PAGE, "error").wraps());
 	let foot = dialog_foot(dialog_entity, &mode, asking, (busy, loading || load_failed), window, cx);
 	let scroll = dialog_entity.read(cx).scroll.clone();
-	let dialog_fill = cx.look().tokens.dialog.fill;
 	let max_body_h = (window.viewport_size().height - px(220.)).max(px(200.));
 	let scrollable = div()
 		.id(reg("scroll:space-dialog"))
@@ -78,7 +77,7 @@ pub(crate) fn draw(dialog_entity: &Entity<SpaceDialogState>, teacher: &SharedStr
 		.track_scroll(&scroll)
 		.child(v_flex().w_full().gap(px(14.)).child(body).children(err_el))
 		.test_support();
-	let scrolled = with_edge_fades(scrollable, &scroll, dialog_fill).mr(px(-SCROLL_GUTTER));
+	let scrolled = with_panel_fades(scrollable, &scroll).mr(px(-SCROLL_GUTTER));
 	let content = v_flex().w_full().gap(px(16.)).child(scrolled).child(foot).into_any_element();
 	let card = Card { name: PAGE, title, width: dialog::width(px(DIALOG_WIDTH), window, cx), body: content, has_cancel: true };
 	dialog::draw(&open, card, on_close, window, cx)

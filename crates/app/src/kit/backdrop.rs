@@ -12,7 +12,7 @@ use gpui_kit::{App, BorderStyle, Bounds, Corners, Hsla, Pixels, RenderImage, Win
 use image::{Frame, RgbaImage};
 
 use crate::look::ActiveLook as _;
-use crate::look::ground::{Backdrop, Ground};
+use crate::look::ground::{Backdrop, Ground, PANEL_SEEN, plate_gray};
 
 /// The fog, already gray: its wash alone decides the window's color. A soft picture keeps its look
 /// at 1920 pixels wide once dark and washed, at a small part of the original's size.
@@ -94,9 +94,14 @@ fn paint_layers(part: Bounds<Pixels>, room: Bounds<Pixels>, radius: Pixels, draw
 	if base_a > 0. {
 		let picture = match &drawn.backdrop {
 			Backdrop::SeeThrough if drawn.window => None,
-			// Contrast on see-through is judged on the fog, so a part over words draws the fog.
-			Backdrop::Fog(_) | Backdrop::SeeThrough => FOG.as_ref(),
+			Backdrop::Fog(_) => FOG.as_ref(),
 			Backdrop::Picture(picture) => Some(picture),
+			// The desktop cannot be drawn inside a part over words, and the fog's picture there is
+			// a gray box that fades to black: it is an even plate.
+			Backdrop::SeeThrough => {
+				window.paint_quad(quad(part, corners, Hsla { a: base_a, ..plate_gray() }, px(0.), transparent_black(), BorderStyle::Solid));
+				None
+			}
 			Backdrop::Color(color) => {
 				window.paint_quad(quad(part, corners, Hsla { a: base_a, ..*color }, px(0.), transparent_black(), BorderStyle::Solid));
 				None
@@ -216,6 +221,17 @@ fn paint_veil(part: Bounds<Pixels>, drawn: &Drawn, opacity: f32, window: &mut Wi
 	let whole = Bounds::new(point(px(0.), px(0.)), window.viewport_size());
 	let alphas = veil_alphas(t, drawn.darkness, drawn.wash.map_or(0., |w| w.a));
 	paint_layers(part, whole, px(0.), drawn, alphas, window);
+}
+
+/// Paints the panel as a part over words shows it, the window's background under the panel's
+/// black as seen, at `opacity` inside `part`: what a scroll edge in that part fades into. The
+/// panel's black is folded into the darkness and the wash, so the layers mix as one surface.
+pub(crate) fn paint_panel_seen(part: Bounds<Pixels>, drawn: &Drawn, opacity: f32, window: &mut Window) {
+	let whole = Bounds::new(point(px(0.), px(0.)), window.viewport_size());
+	let washed = drawn.wash.map_or(0., |w| w.a);
+	let wash = washed * (1. - PANEL_SEEN);
+	let darkness = 1. - (1. - drawn.darkness) * (1. - washed) * (1. - PANEL_SEEN) / (1. - wash);
+	paint_layers(part, whole, px(0.), drawn, veil_alphas(opacity, darkness, wash), window);
 }
 
 /// The window's background at `opacity` over whatever its parent covers: the page receding behind
