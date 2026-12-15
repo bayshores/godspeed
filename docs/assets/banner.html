@@ -1,0 +1,111 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>godspeed, in alpha</title>
+<!-- Source of banner.png. Render from the repo's root:
+"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --hide-scrollbars --allow-file-access-from-files --virtual-time-budget=5000 --default-background-color=00000000 --window-size=640,160 --force-device-scale-factor=2 --screenshot=docs/assets/banner.png "file://$PWD/docs/assets/banner.html" -->
+<style>
+@font-face { font-family: "Geist"; src: url(../../crates/app/fonts/geist/Geist-Light.ttf); font-weight: 300; }
+@font-face { font-family: "Geist"; src: url(../../crates/app/fonts/geist/Geist-Regular.ttf); font-weight: 400; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  width: 640px;
+  height: 160px;
+  background: transparent;
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+.card {
+  position: relative;
+  width: 640px;
+  height: 160px;
+  border-radius: 22px;
+  overflow: hidden;
+  background: #0c1826;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.fog {
+  position: absolute;
+  inset: -40px;
+  background: url(../../crates/app/assets/fog.jpg) center 42% / cover no-repeat;
+  filter: blur(8px) saturate(1.1);
+  transform: scale(1.08);
+}
+.tint {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(65% 110% at 32% 18%, rgba(92, 154, 224, 0.34), transparent 72%),
+    radial-gradient(60% 100% at 78% 82%, rgba(132, 92, 168, 0.22), transparent 70%),
+    rgba(28, 58, 92, 0.62);
+}
+.rim {
+  position: relative;
+}
+.rim::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: 1px;
+  border-radius: inherit;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.06));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+.lockup {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+.icon {
+  width: 72px;
+  height: 72px;
+  border-radius: 17px;
+  filter: drop-shadow(0 8px 20px rgba(0, 0, 0, 0.38));
+  flex: none;
+}
+.word-wrap {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.word {
+  font-family: "Geist", system-ui, sans-serif;
+  font-weight: 300;
+  font-size: 56px;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  color: rgba(235, 245, 255, 0.96);
+  text-shadow: 0 2px 18px rgba(8, 18, 30, 0.35);
+}
+.alpha {
+  font-family: "Geist", system-ui, sans-serif;
+  font-weight: 400;
+  font-size: 13px;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  color: rgba(235, 245, 255, 0.72);
+  padding: 6px 11px 6px;
+  border-radius: 999px;
+  background: rgba(235, 245, 255, 0.08);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  transform: translateY(3px);
+}
+</style>
+<div class="card rim">
+  <div class="fog"></div>
+  <div class="tint"></div>
+  <div class="lockup">
+    <img class="icon" src="../../crates/app/package/icons/icon.png" alt="">
+    <div class="word-wrap">
+      <span class="word">godspeed</span>
+      <span class="alpha rim">alpha</span>
+    </div>
+  </div>
+</div>

@@ -5,9 +5,9 @@
 <p align="center">A free study app where the AI agent you already pay for (Claude Code or Codex) teaches you, and godspeed remembers what you got stuck on. It's in alpha, so things still change a lot between updates.</p>
 
 <p align="center">
-  <a href="https://github.com/bayshores/godspeed/releases/latest/download/godspeed-mac-apple-silicon.dmg"><img src="https://img.shields.io/badge/Mac_(Apple_chip)-2a2a2a?style=for-the-badge" alt="Download for Mac with an Apple chip"></a>
-  <a href="https://github.com/bayshores/godspeed/releases/latest/download/godspeed-windows-x64-setup.exe"><img src="https://img.shields.io/badge/Windows-2a2a2a?style=for-the-badge" alt="Download for Windows"></a>
-  <a href="https://github.com/bayshores/godspeed/releases/latest/download/godspeed-linux-x64.AppImage"><img src="https://img.shields.io/badge/Linux-2a2a2a?style=for-the-badge" alt="Download for Linux"></a>
+  <a href="https://github.com/bayshores/godspeed/releases/latest/download/godspeed-mac-apple-silicon.dmg"><img src="https://img.shields.io/badge/Mac_(Apple_chip)-1b324b?style=for-the-badge" alt="Download for Mac with an Apple chip"></a>
+  <a href="https://github.com/bayshores/godspeed/releases/latest/download/godspeed-windows-x64-setup.exe"><img src="https://img.shields.io/badge/Windows-1b324b?style=for-the-badge" alt="Download for Windows"></a>
+  <a href="https://github.com/bayshores/godspeed/releases/latest/download/godspeed-linux-x64.AppImage"><img src="https://img.shields.io/badge/Linux-1b324b?style=for-the-badge" alt="Download for Linux"></a>
 </p>
 
 <p align="center">
@@ -17,10 +17,10 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/lesson.gif" alt="One topic of a godspeed lesson, where a deadline is picked, the teacher reads and quotes the lecture notes, checks a prediction and a follow-up question, and the lesson stops at the end of the topic" width="1000">
+  <img src="docs/assets/lesson.gif" alt="Opening a Bayes' rule chat from the Probability space in godspeed, viewing the cited Lecture 04 slide beside the formula, picking an answer and confidence on a check, and seeing the feedback" width="1000">
 </p>
 
-<p align="center"><sub>A made-up machine learning class. The teacher's replies are scripted here, a real agent is a bit slower.</sub></p>
+<p align="center"><sub>A made-up probability space. Captured from the app on fixed replies, a real agent is a bit slower.</sub></p>
 
 ## Why I made this
 
@@ -62,6 +62,7 @@ It also got rebuilt twice along the way. LearnHarness is an Electron app, and go
 ## Working on it
 
 ```bash
+npm install                    # once, installs check tools, git hooks and script packages
 node scripts/fetch-model.mjs   # once, gets the small local search model
 cargo run -p gs-app            # runs the app on a data folder in the repo
 npm run check                  # everything CI runs
