@@ -4,6 +4,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Bounds, Hsla, Pixels, Window, div, fill, point, px, size};
 
+use super::backdrop::Drawn;
 use crate::look::ActiveLook as _;
 use crate::look::glass::Glass;
 
@@ -74,9 +75,8 @@ pub(crate) fn paint_dither(bounds: Bounds<Pixels>, edge: DitherEdge, surface: Hs
 
 /// Fades `edge` of `bounds` into the panel's glass as a part over words draws it. Each strip is
 /// that surface again at its share, so none stacks into a band.
-pub(crate) fn paint_panel_fade(bounds: Bounds<Pixels>, edge: DitherEdge, window: &mut Window, cx: &App) {
-	let drawn = super::backdrop::drawn(cx);
-	fade_strips(bounds, edge, |strip, share| super::backdrop::paint_panel_seen(strip, &drawn, share, window));
+pub(crate) fn paint_panel_fade(bounds: Bounds<Pixels>, edge: DitherEdge, drawn: &Drawn, window: &mut Window) {
+	fade_strips(bounds, edge, |strip, share| super::backdrop::paint_panel_seen(strip, drawn, share, window));
 }
 
 /// The strips of a fade along `edge` of `bounds`, each with its share of the surface, the outer

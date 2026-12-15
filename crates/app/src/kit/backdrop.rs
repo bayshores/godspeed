@@ -60,7 +60,7 @@ pub(crate) struct Drawn {
 	/// The fog's wash, where the background is the fog.
 	wash: Option<Hsla>,
 	/// Whether this is the window's own background, which alone lets the desktop show through.
-	/// A part over words draws the fog in its place, so the page never shows through it.
+	/// A part over words draws an even plate in its place, so the page never shows through it.
 	window: bool,
 }
 

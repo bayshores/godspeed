@@ -112,6 +112,8 @@ pub(crate) fn chats_section(spec: ChatsRailSpec<'_>, window: &mut Window, cx: &m
 	let filtering = !spec.chat_filter_query.trim().is_empty();
 	let filter = spec.chat_filter_input.map(|input| chat_filter_well(page, &format!("{page}:chat-filter"), input, FIND_CHATS, !spec.chat_filter_query.is_empty(), spec.on_clear_chat_filter.clone(), cx));
 
+	// In the sheet no chat is the open one, so none is quieter than another.
+	let rest_ink = if spec.in_sheet { tokens.text.one } else { tokens.text.two };
 	let active_idx = spec
 		.active_chat_id
 		.and_then(|active_id| spec.chats.iter().position(|row| &row.id == active_id));
@@ -119,7 +121,7 @@ pub(crate) fn chats_section(spec: ChatsRailSpec<'_>, window: &mut Window, cx: &m
 		.chats
 		.iter()
 		.enumerate()
-		.map(|(idx, row)| chat_row(page, row, (active_idx == Some(idx), spec.in_sheet), spot, &spec.on_open_chat, cx))
+		.map(|(idx, row)| chat_row(page, row, active_idx == Some(idx), rest_ink, spot, &spec.on_open_chat, cx))
 		.collect();
 
 	let body: AnyElement = if spec.chats.is_empty() {
@@ -253,12 +255,12 @@ pub(crate) fn chat_filter_well(page: &str, region_name: &str, input: &Entity<Inp
 		.into_any_element()
 }
 
-/// One chat row of a rail. `full_ink` draws its name in full ink while it is not the open one.
-fn chat_row(page: &'static str, row: &LeftChatRow, (active, full_ink): (bool, bool), spot: Hsla, on_open: &KeyCallback, cx: &App) -> AnyElement {
+/// One chat row of a rail, its name in `rest_ink` while it is not the open one.
+fn chat_row(page: &'static str, row: &LeftChatRow, active: bool, rest_ink: Hsla, spot: Hsla, on_open: &KeyCallback, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let chat_id = row.id.clone();
 	let open = on_open.clone();
-	let title_ink = if active || full_ink { tokens.text.one } else { tokens.text.two };
+	let title_ink = if active { tokens.text.one } else { rest_ink };
 	let title = Words::new(row.title.clone(), Role::Ui, title_ink).named(page, &format!("chat-{}", row.id)).cut().publish_cut();
 	let title = if active { title.medium() } else { title };
 	let steps = (row.steps_total > 0).then(|| {

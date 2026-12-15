@@ -15,6 +15,7 @@ use gpui_kit::{Bounds, Context, Pixels, Render, Window, div, point, px, size};
 use gs_base::clock;
 use gs_core::session::turn_cause::TurnCause;
 
+use super::screens_one_window::{PROB, one_window_snapshot};
 use super::{HEIGHT, click_and_settle, lesson_fixture, lesson_views, max_channel_diff, open_in, sample_pixel, views};
 use crate::headless::{self, Picture};
 use crate::kit::{backdrop, ctl, glass, reg};
@@ -110,7 +111,9 @@ fn the_corner_check_sees_a_square_glass_box() {
 fn the_space_panel_and_its_sheet_have_crisp_rounded_corners() {
 	let now_ms = clock::now_ms();
 	let tag = "corners-space-1500";
-	let (mut cx, window, _frame) = open_in(size(px(1500.), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
+	// A space with files: its sheet ends under the page's words, so what lies outside the sheet's
+	// corners is the bare background and no letter.
+	let (mut cx, window, _frame) = open_in(size(px(1500.), px(HEIGHT)), move |_| one_window_snapshot(now_ms, 0, false, false), Place::Space { id: PROB.into(), page: SpacePage::Progress });
 	let picture = headless::picture(&mut cx, window, tag);
 	let panel = cx.update_window(window, |_, window, _| window.find(reg("progress:panel")).bounds()).unwrap();
 	assert_corners_clean(&picture, panel, &format!("{tag} space panel"));

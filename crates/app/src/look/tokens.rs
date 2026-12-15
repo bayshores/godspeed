@@ -80,9 +80,9 @@ impl Tokens {
 		self.ground.page()
 	}
 
-	/// The panel as seen over the page, opaque (`look::ground::panel`).
+	/// The panel as seen inside a part over words, opaque (`look::ground::panel`).
 	pub(crate) fn panel(&self) -> Hsla {
-		ground::panel(self.page())
+		ground::panel(self.ground.in_part())
 	}
 
 	/// Takes the window's tint as drawn this frame: the words, the keyboard's ring and the traces of

@@ -312,18 +312,22 @@ fn build_file_rows(
 	}
 }
 
+/// A group's chevron and the gap to its name: a file in the group starts under that name.
+const CHEVRON: f32 = 12.;
+const AFTER_CHEVRON: f32 = 8.;
+
 fn group_header(group: &LeftFileGroup, expanded: bool, on_toggle: &KeyCallback, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let key = group.key.clone();
 	let toggle = on_toggle.clone();
-	let chevron = PixelIcon::new(PixelGlyph::Chevron).rotate(if expanded { 90 } else { 0 }).size(px(12.)).color(tokens.text.three);
+	let chevron = PixelIcon::new(PixelGlyph::Chevron).rotate(if expanded { 90 } else { 0 }).size(px(CHEVRON)).color(tokens.text.three);
 	Key::new(ctl(PAGE, &format!("group-{}", group.key)), KeyKind::Row)
 		.list_row()
 		.w_full()
 		.min_h(px(CHAT_ROW))
 		.px(px(ROW_SIDE))
 		.py(px(5.))
-		.gap(px(8.))
+		.gap(px(AFTER_CHEVRON))
 		.aria_expanded(expanded)
 		.child(chevron)
 		.child(div().flex_1().min_w_0().child(Words::new(group.label.clone(), Role::Ui, tokens.text.two).named(PAGE, &format!("group-{}", group.key)).cut()))
@@ -362,8 +366,7 @@ fn file_row(
 		.min_w_0()
 		.items_start()
 		.min_h(px(CHAT_ROW))
-		// A file in a group starts under its group's name, past the chevron.
-		.pl(px(if indented { ROW_SIDE + 20. } else { ROW_SIDE }))
+		.pl(px(if indented { ROW_SIDE + CHEVRON + AFTER_CHEVRON } else { ROW_SIDE }))
 		.pr(px(ROW_SIDE))
 		.py(px(5.))
 		.gap(px(8.))

@@ -72,7 +72,8 @@ const FOG_LIGHTEST: f32 = FOG_LIGHTEST_GRAY as f32 / 255.;
 
 /// The gray a part over words is on a see-through window, evenly: the desktop cannot be drawn
 /// inside it. Lighter, and the words of a key in a menu fall under their floor at the least
-/// darkness.
+/// darkness. The page itself stays judged as the fog's lightest gray, since the desktop behind it
+/// is unknown.
 pub(crate) fn plate_gray() -> Hsla {
 	gpui_kit::hsla(0., 0., 0.40, 1.)
 }
@@ -82,6 +83,9 @@ pub(crate) fn plate_gray() -> Hsla {
 pub(crate) struct Ground {
 	/// The background itself, opaque.
 	under: Hsla,
+	/// The background as a part over words holds it, opaque: itself, or the plate where it is
+	/// the desktop.
+	in_part: Hsla,
 	/// Black over it at this alpha.
 	pub(crate) darkness: f32,
 	/// The fog's color washed over the darkness, where the background is the fog.
@@ -98,7 +102,8 @@ impl Ground {
 			Backdrop::Fog(color) => Some(layer(*color)),
 			_ => None,
 		};
-		Ground { under, darkness, wash }
+		let in_part = if matches!(backdrop, Backdrop::SeeThrough) { plate_gray() } else { under };
+		Ground { under, in_part, darkness, wash }
 	}
 
 	/// The fog at the darkness a new learner starts with.
@@ -109,7 +114,17 @@ impl Ground {
 	/// The window's page as seen: the background under the darkness, and the fog's wash over that.
 	/// Opaque.
 	pub(crate) fn page(self) -> Hsla {
-		let dark = seen(gpui_kit::black().opacity(self.darkness), self.under);
+		self.seen(self.under)
+	}
+
+	/// The background inside a part over words as seen, opaque: the page, or on a see-through
+	/// window the plate under the darkness.
+	pub(crate) fn in_part(self) -> Hsla {
+		self.seen(self.in_part)
+	}
+
+	fn seen(self, under: Hsla) -> Hsla {
+		let dark = seen(gpui_kit::black().opacity(self.darkness), under);
 		self.wash.map_or(dark, |wash| seen(wash, dark))
 	}
 
@@ -122,10 +137,10 @@ impl Ground {
 /// How dark the panel reads inside, its own shadow under its fill: black 40% as seen.
 pub(crate) const PANEL_SEEN: f32 = 0.40;
 
-/// The panel as seen over `page`, opaque: the fill for a part that cannot draw the window's
+/// The panel as seen over `under`, opaque: the fill for a part that cannot draw the window's
 /// background inside itself (GPUI Kit's own pop-ups, the page map).
-pub(crate) fn panel(page: Hsla) -> Hsla {
-	seen(gpui_kit::black().opacity(PANEL_SEEN), page)
+pub(crate) fn panel(under: Hsla) -> Hsla {
+	seen(gpui_kit::black().opacity(PANEL_SEEN), under)
 }
 
 #[cfg(test)]
