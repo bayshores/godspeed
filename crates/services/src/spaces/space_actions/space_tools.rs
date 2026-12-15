@@ -2,6 +2,7 @@
 
 use gs_core::contracts::space::{Replies, clean_signature};
 use gs_core::spaces::space_path::{CleanPath, clean_path};
+use gs_core::spaces::space_record::is_unnamed;
 use gs_core::spaces::space_tools::ToolOutcome;
 use gs_json::{Json, Obj, json};
 use gs_search::index::PassageRef;
@@ -139,6 +140,11 @@ impl SpaceActions {
 	pub fn update_space(&self, args: &Json) -> ToolOutcome {
 		let space_id = args["space_id"].str_or_empty();
 		let Some(record) = self.app.stores.spaces.get_space(space_id) else { return no_space(space_id) };
+		// The ask to name a new space stays in its chat, so it may be followed after the learner
+		// named the space, or a second time. The name they have is kept.
+		if args["only_if_unnamed"].as_bool() == Some(true) && !is_unnamed(&record) {
+			return self.done(json!({ "spaceId": space_id, "changed": {}, "note": "The space already has a name. Nothing changed." }), Vec::new());
+		}
 		let Ok(sig) = signature_arg(args) else { return bad_signature() };
 		let path = match path_arg(args, record.get("path")) {
 			Ok(path) => path,

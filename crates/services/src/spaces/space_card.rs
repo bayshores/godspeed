@@ -124,9 +124,6 @@ pub fn space_card_for(app: &App, record: &Json) -> Result<Json, String> {
 	let mut card = Obj::new();
 	card.insert("spaceId", record["id"].clone());
 	card.insert("name", record["name"].clone());
-	if is_unnamed(record) {
-		card.insert("unnamed", true);
-	}
 	card.insert("description", record["description"].clone());
 	if let Some(folder) = record["linkedFolder"].as_str().filter(|f| !f.is_empty()) {
 		card.insert("linkedFolder", folder);
@@ -144,6 +141,16 @@ pub(crate) fn space_topics(app: &App, space_id: &str) -> Result<Vec<Json>, Strin
 	let snapshot = app.stores.graphs.read_topics(Some(space_id))?;
 	let fact_ids: Vec<String> = graph.nodes.iter().filter_map(|n| n["id"].as_str().map(str::to_owned)).collect();
 	Ok(resolve_topics(snapshot.as_ref(), &fact_ids).iter().map(|t| json!({ "id": t["id"], "name": t["name"], "facts": t["members"].as_arr().map_or(0, Vec::len) })).collect())
+}
+
+/// A plain chat's space card: `space_card_for`, with `unnamed` while nobody has named the space,
+/// which asks the teacher to name it. Only a plain chat's teacher has the tool that names one.
+pub(crate) fn chat_space_card(app: &App, record: &Json) -> Result<Json, String> {
+	let mut card = space_card_for(app, record)?;
+	if is_unnamed(record) && let Some(obj) = card.as_obj_mut() {
+		obj.insert("unnamed", true);
+	}
+	Ok(card)
 }
 
 /// Puts (or replaces) a lesson's space card: the first space-context marker is swapped for the

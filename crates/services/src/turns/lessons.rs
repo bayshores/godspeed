@@ -26,7 +26,7 @@ use gs_core::study::study::{FREE_TOPIC_ID, MAX_STUDY_FACTS, no_topics_text, stud
 use gs_json::{Json, Obj, json};
 
 use crate::App;
-use crate::spaces::space_card::{space_card_for, space_file_path};
+use crate::spaces::space_card::{chat_space_card, space_file_path};
 use crate::graph::graph::graph_of;
 use crate::graph::study_start::{deadline_study_for, nearest_topics_for, path_study_for, study_topics_for, topic_study_for};
 
@@ -125,7 +125,7 @@ pub(super) fn create_chat_in(app: &App, text: &str, space_id: Option<&str>, fold
 		None => app.stores.chats.create_chat(&name, Some(kind), Some(space_id), None, &[])?,
 	};
 	let chat_id = chat["id"].str_or_empty().to_owned();
-	app.stores.chats.save_messages(&chat_id, &[new_space_context_message(&space_card_for(app, &cls)?)])?;
+	app.stores.chats.save_messages(&chat_id, &[new_space_context_message(&chat_space_card(app, &cls)?)])?;
 	Ok(Ok(app.stores.chats.get_chat(&chat_id).unwrap_or(chat)))
 }
 
@@ -155,7 +155,7 @@ pub fn create_lesson(app: &Arc<App>, input: CreateLessonInput) -> Result<Result<
 	};
 	let chat = app.stores.chats.create_chat(&title_from_prompt(&start.title), Some(ChatKind::Chat.name()), scope, deadline_id, file_ids)?;
 	let chat_id = chat["id"].str_or_empty().to_owned();
-	let mut messages = vec![new_space_context_message(&space_card_for(app, &cls)?)];
+	let mut messages = vec![new_space_context_message(&chat_space_card(app, &cls)?)];
 	if !start.picks.is_empty() {
 		// The picks carry what the learner saw; the chains come from the lesson's own space graph.
 		let graph = graph_of(app, scope)?;

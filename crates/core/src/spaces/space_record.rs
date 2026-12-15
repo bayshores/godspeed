@@ -358,11 +358,13 @@ pub fn is_unnamed(record: &Json) -> bool {
 	record["unnamed"].as_bool() == Some(true)
 }
 
-/// Whether the record is as a new, unnamed space was made: nothing typed, added or picked in it.
-/// Its chats are not in the record; the caller counts them.
+/// Whether the record is as a new, unnamed space was made: nothing typed, added or picked in it,
+/// and not closed (a closed space is one the learner means to reopen). Its chats are not in the
+/// record; the caller counts them.
 pub fn is_untouched(record: &Json) -> bool {
 	let unset = ["linkedFolder", "waitingDeadline", "signature", "icon", "note", "rules", "replies", "path"];
 	is_unnamed(record)
+		&& !record["closed"].truthy()
 		&& record["description"].str_or_empty().is_empty()
 		&& record["files"].items().is_empty()
 		&& record["deadlines"].items().is_empty()

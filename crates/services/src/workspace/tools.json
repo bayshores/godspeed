@@ -472,6 +472,10 @@
 				"description": {
 					"type": "string"
 				},
+				"only_if_unnamed": {
+					"type": "boolean",
+					"description": "true when naming a new space: changes nothing if the space already has a name."
+				},
 				"replies": {
 					"type": "string",
 					"enum": [

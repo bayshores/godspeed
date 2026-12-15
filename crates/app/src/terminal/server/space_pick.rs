@@ -16,9 +16,12 @@ const WHICH_SPACE: &str = "Which space is it for?";
 const NO_SPACE_YET: &str = "There is no space yet. Type a name for one.";
 const REOPEN_OR_NAME: &str = "Type a number to reopen one, or a name for a new space.";
 
-/// The open spaces and the closed ones, each in the order the window lists them.
+/// The open spaces and the closed ones, each in the order the window lists them. A new space
+/// left as it was made is not among them: the window removes it when it moves on.
 pub(super) fn open_and_closed(app: &gs_services::App) -> (Vec<Space>, Vec<Space>) {
-	app.stores.spaces.list_spaces().iter().map(Space::from_summary).partition(|space| !space.closed)
+	let untouched = gs_services::spaces::untouched_space_ids(app);
+	let spaces = app.stores.spaces.list_spaces();
+	spaces.iter().map(Space::from_summary).filter(|space| !untouched.iter().any(|id| *id == *space.id)).partition(|space| !space.closed)
 }
 
 impl Terminal {

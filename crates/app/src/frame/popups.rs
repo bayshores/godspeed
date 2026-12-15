@@ -157,44 +157,6 @@ impl Frame {
 		);
 	}
 
-	/// The "+" key: makes a space with no name yet and goes to it, so the learner types at once.
-	/// The teacher names it in its first chat.
-	pub(crate) fn add_new_space(&mut self, cx: &mut Context<Self>) {
-		let Some(app) = self.app.clone() else { return };
-		self._add_space = bridge::read(
-			cx,
-			"add space",
-			move || gs_services::spaces::add_new_space(&app).map_err(|failure| failure.error),
-			|frame, result, cx| match result.and_then(|made| made) {
-				Ok(space) => {
-					let id = SharedString::from(space["id"].str_or_empty().to_owned());
-					frame.new_space = Some(id.clone());
-					frame.open_when_space_ready(id, cx);
-				}
-				Err(err) => {
-					eprintln!("[space] couldn't add a space: {err}");
-					frame.notify_notice(NoticeSpec { space_color: None, words: "Couldn't add a space. Try again.".into(), error: true, undo: None }, cx);
-				}
-			},
-		);
-	}
-
-	/// Removes each new space the learner left as it was made, but `keep`, the one now shown.
-	pub(super) fn drop_untouched_spaces(&self, keep: Option<SharedString>, cx: &mut Context<Self>) {
-		let Some(app) = self.app.clone() else { return };
-		bridge::read(
-			cx,
-			"drop untouched spaces",
-			move || gs_services::spaces::drop_untouched_spaces(&app, keep.as_deref()),
-			|_, result, _| {
-				if let Err(err) = result.and_then(|dropped| dropped) {
-					eprintln!("[space] couldn't remove an untouched new space: {err}");
-				}
-			},
-		)
-		.detach();
-	}
-
 	/// Opens the "Edit space" dialog from a space tab's menu.
 	pub(crate) fn open_edit_space(&mut self, space_id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
 		let back_to = window.focused(cx).unwrap_or_else(|| self.focus.clone());

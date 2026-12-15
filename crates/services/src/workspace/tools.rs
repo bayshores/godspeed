@@ -330,6 +330,31 @@ mod tests {
 		tool.execute(prepared, ToolContext { tool_call_id: "c1".to_owned(), abort: Abort::new() }).await.unwrap()
 	}
 
+	/// The ask to name a new space stays in its chat, so the teacher may follow it late or twice.
+	#[tokio::test]
+	async fn naming_a_new_space_changes_nothing_once_the_space_has_a_name() {
+		let root = scratch_dir("workspace-tools-name-new-space");
+		let app = test_app(&root);
+		let id = crate::spaces::add_new_space(&app).unwrap()["id"].str_or_empty().to_owned();
+		let chat = app.stores.chats.create_chat("Eigenvalues", Some("study"), Some(&id), None, &[]).unwrap()["id"].str_or_empty().to_owned();
+		let tools = workspace_fn_tools(&app, FolderAgent::Claude, &chat, &app.stores.settings.effective_settings().unwrap(), Notes::Off);
+		let space = || app.stores.spaces.get_space(&id).unwrap();
+
+		let named = run_fn(&tools, "update_space", json!({ "space_id": id, "only_if_unnamed": true, "name": "Linear algebra", "description": "Second year, from Strang." })).await;
+		assert!(named.get("isError").is_none(), "{named:?}");
+		assert_eq!((space()["name"].as_str(), space()["description"].as_str()), (Some("Linear algebra"), Some("Second year, from Strang.")));
+
+		crate::spaces::update_space(&app, &id, &json!({ "name": "Math 18" })).unwrap();
+		let again = run_fn(&tools, "update_space", json!({ "space_id": id, "only_if_unnamed": true, "name": "Eigenvalues", "description": "Other words." })).await;
+		assert!(again.get("isError").is_none(), "{again:?}");
+		assert!(again["content"][0]["text"].str_or_empty().contains("already has a name"), "{again:?}");
+		assert_eq!((space()["name"].as_str(), space()["description"].as_str()), (Some("Math 18"), Some("Second year, from Strang.")), "the learner's name was written over");
+
+		let asked = run_fn(&tools, "update_space", json!({ "space_id": id, "name": "Math 18 final" })).await;
+		assert!(asked.get("isError").is_none(), "{asked:?}");
+		assert_eq!(space()["name"].as_str(), Some("Math 18 final"), "a rename the learner asks for still goes");
+	}
+
 	#[tokio::test]
 	async fn workspace_fn_tools_defaults_space_id_without_overwriting_cross_space_or_global_calls() {
 		let root = scratch_dir("workspace-tools-default-space");

@@ -23,7 +23,6 @@ fn steps() -> Vec<(Vec<ElementId>, Place)> {
 		(vec![ctl("head", "space-graph")], space("spc_prob", SpacePage::Progress)),
 		(vec![ctl("progress", "add-deadline")], space("spc_prob", SpacePage::Progress)),
 		(vec![ctl("nav", "space-more-spc_prob"), ctl("menu", "edit-space")], space("spc_prob", SpacePage::Progress)),
-		(vec![ctl("nav", "add-space")], space("spc_prob", SpacePage::Progress)),
 		(vec![ctl("nav", "space-spc_lin")], linear.clone()),
 	];
 	for (thing, place) in [("settings", Place::Settings), ("keyboard-shortcuts", linear.clone()), ("release-notes", linear.clone()), ("report-a-bug", linear.clone())] {

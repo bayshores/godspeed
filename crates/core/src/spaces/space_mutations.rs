@@ -13,15 +13,16 @@ use crate::records::teaching_areas::sanitize_rules;
 const NEW_SPACE_NAME: &str = "New space";
 
 /// Builds a new space record from `init` (`name`, optional `description`, `signature`, `icon`,
-/// `path`) with its assigned `id`, `color`, and timestamp `now`. With no `name` the space is
-/// `unnamed`: it is called `NEW_SPACE_NAME` until a patch names it.
+/// `path`) with its assigned `id`, `color`, and timestamp `now`. An `init` of `unnamed` makes the
+/// space the "+" key makes: called `NEW_SPACE_NAME` and marked `unnamed` until a patch names it.
 pub fn new_space_record(id: &str, init: &Json, color: i64, now: &str) -> Json {
 	let mut record = Obj::new();
 	record.insert("id", id);
-	let name = init["name"].as_str();
-	record.insert("name", name.map_or_else(|| NEW_SPACE_NAME.to_owned(), clean_name));
-	if name.is_none() {
+	if init["unnamed"].as_bool() == Some(true) {
+		record.insert("name", NEW_SPACE_NAME);
 		record.insert("unnamed", true);
+	} else {
+		record.insert("name", clean_name(init["name"].str_or_empty()));
 	}
 	record.insert("description", gs_base::text::trim(init["description"].str_or_empty()));
 	record.insert("createdAt", now);
@@ -279,11 +280,16 @@ mod tests {
 	}
 
 	#[test]
-	fn a_space_made_without_a_name_is_unnamed_until_a_patch_names_it() {
+	fn a_space_made_unnamed_is_unnamed_until_a_patch_names_it() {
 		let named = new_space_record("spc_1", &json!({ "name": "Spanish" }), 1, "t0");
 		assert!(!is_unnamed(&named) && !is_untouched(&named), "a name given at the start is a name");
+		assert!(!is_unnamed(&new_space_record("spc_1", &json!({}), 1, "t0")), "a forgotten name does not make a space the window may remove");
 
-		let mut record = new_space_record("spc_2", &json!({}), 1, "t0");
+		let mut closed = new_space_record("spc_3", &json!({ "unnamed": true }), 1, "t0");
+		apply_space_patch(&mut closed, &json!({ "closed": true }), "t1").unwrap();
+		assert!(is_unnamed(&closed) && !is_untouched(&closed), "a closed space is kept to reopen");
+
+		let mut record = new_space_record("spc_2", &json!({ "unnamed": true }), 1, "t0");
 		assert_eq!(record["name"], json!(NEW_SPACE_NAME));
 		assert!(is_unnamed(&record) && is_untouched(&record));
 		apply_space_patch(&mut record, &json!({ "color": 3 }), "t1").unwrap();

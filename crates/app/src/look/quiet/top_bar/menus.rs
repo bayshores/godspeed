@@ -132,7 +132,7 @@ pub(super) fn space_more_control(
 /// The `+` tab (`ctl:nav:add-space`): makes a new space and goes to it.
 pub(super) fn plus_tab(parts: &FrameParts, cx: &mut App) -> AnyElement {
 	let frame = parts.frame.clone();
-	bar_tile::icon("nav", "add-space", IconName::Plus, "New space", cx).on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.add_new_space(cx))).into_any_element()
+	bar_tile::icon("nav", "add-space", IconName::Plus, "Add a space", cx).on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.add_new_space(cx))).into_any_element()
 }
 
 /// The page's words with the column toggles, with `wide` how far their room has traveled from the
@@ -279,12 +279,14 @@ pub(super) fn teacher_key(parts: &FrameParts, width: f32, window: &mut Window, c
 pub(super) fn app_menu(parts: &FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
 	let trigger = bar_tile::words("nav", "app", "Menu", cx);
 	let (frame, feed, noise) = (parts.frame.clone(), parts.feed.clone(), parts.sounds_on.then_some(parts.noise_playing));
+	let closed = parts.closed_spaces.clone();
 	// Its rows are built only while it shows, so a closed Menu reads no chat on a draw.
-	menu::hanging_lazy("app-menu", trigger, Anchor::TopRight, move |cx| app_menu_items(&frame, &feed, noise, cx), window, cx)
+	menu::hanging_lazy("app-menu", trigger, Anchor::TopRight, move |cx| app_menu_items(&frame, &feed, &closed, noise, cx), window, cx)
 }
 
-/// The Menu's rows; `noise` is whether Noise plays, while sounds are on.
-fn app_menu_items(frame: &Entity<Frame>, feed: &Entity<Feed>, noise: Option<bool>, cx: &App) -> Vec<MenuItem> {
+/// The Menu's rows; `closed` are the closed spaces, `noise` is whether Noise plays, while sounds
+/// are on.
+fn app_menu_items(frame: &Entity<Frame>, feed: &Entity<Feed>, closed: &[Space], noise: Option<bool>, cx: &App) -> Vec<MenuItem> {
 	let mut items: Vec<MenuItem> = APP_MENU
 		.into_iter()
 		.map(|(name, id)| {
@@ -324,7 +326,7 @@ fn app_menu_items(frame: &Entity<Frame>, feed: &Entity<Feed>, noise: Option<bool
 		});
 	}
 	// Each closed space, to reopen and go to.
-	for closed in feed.read(cx).data().spaces.ready().into_iter().flatten().filter(|space| space.closed) {
+	for closed in closed {
 		let (frame, id) = (frame.clone(), closed.id.clone());
 		items.push(MenuItem {
 			id: format!("reopen-{}", closed.id).into(),

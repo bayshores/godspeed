@@ -16,6 +16,7 @@ mod lesson_workspace;
 mod magnify;
 mod menu_row;
 mod moves;
+mod new_space;
 mod one_window;
 mod pages;
 mod saved;
@@ -129,7 +130,7 @@ pub(crate) struct Frame {
 	ask: Option<AskModal>,
 	/// Global Sync files dialog state.
 	sync: SyncState,
-	/// The Add space / Edit space dialog, while open or leaving.
+	/// The Edit space dialog, while open or leaving.
 	space_dialog: Option<Entity<SpaceDialogState>>,
 	_space_dialog_sub: Option<Subscription>,
 	/// The Add a deadline dialog opened from a space page, while open or leaving.
@@ -618,7 +619,7 @@ impl Render for Frame {
 			return div().relative().size_full().track_focus(&self.focus).child(quiet::window_background()).child(onboarding);
 		}
 		let frame = cx.entity();
-		let pages::SpaceLists { all: all_spaces, open: spaces, .. } = self.space_lists(cx);
+		let pages::SpaceLists { all: all_spaces, open: spaces, closed: closed_spaces } = self.space_lists(cx);
 		self.see_files(&spaces);
 		let head = self.head(&spaces, cx);
 		let bar_page = match self.place.shown() {
@@ -663,6 +664,7 @@ impl Render for Frame {
 			space_days: self.feed.read(cx).data().deadlines.ready().map(|lists| nearest_days(&lists.open, self.now)).unwrap_or_default(),
 			days_said,
 			spaces,
+			closed_spaces,
 			head,
 			page,
 			teacher,

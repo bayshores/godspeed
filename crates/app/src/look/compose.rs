@@ -172,6 +172,8 @@ pub(crate) struct FrameParts {
 	/// The deadline the page shown now says in large words: the tab whose days are that deadline's
 	/// does not say them again.
 	pub(crate) days_said: Option<SharedString>,
+	/// Closed spaces, each a row in the Menu to reopen.
+	pub(crate) closed_spaces: Rc<[Space]>,
 	pub(crate) head: Head,
 	/// The page, already composed for its room.
 	pub(crate) page: AnyElement,

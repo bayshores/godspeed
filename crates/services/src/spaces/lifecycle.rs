@@ -9,7 +9,7 @@ use gs_base::tasks::detach;
 use gs_core::contracts::chat::{TALK_CHAT_ID, extracts_facts};
 use gs_core::graph::graph_deletion::ChatDeleteMode;
 use gs_core::spaces::space_record::is_untouched;
-use gs_json::{Json, Obj};
+use gs_json::{Json, json};
 
 use super::space_card::apply_space_card;
 use super::files::{source_id_for};
@@ -117,25 +117,37 @@ fn forget_space(app: &Arc<App>, id: &str) {
 /// A new space with no name yet, as the "+" key makes it. Its space card asks the teacher to
 /// name it.
 pub fn add_new_space(app: &App) -> SpaceOutcome<Json> {
-	app.stores.spaces.create_space(&Json::Obj(Obj::new())).map_err(SpaceFailure::thrown)
+	app.stores.spaces.create_space(&json!({ "unnamed": true })).map_err(SpaceFailure::thrown)
 }
 
-/// Removes each new space left as it was made: no name, no chat, nothing added (`is_untouched`).
-/// `keep` is the one the window shows. A chat is created under the space's lock, so a space is
-/// never removed with a chat just born in it.
-pub fn drop_untouched_spaces(app: &Arc<App>, keep: Option<&str>) -> Result<(), String> {
-	for record in app.stores.spaces.list_space_records() {
-		let id = record["id"].str_or_empty();
-		if Some(id) == keep || !is_untouched(&record) {
+/// Whether `record` is a new space left as it was made: no name, no chat, nothing added.
+fn is_left_as_made(app: &App, record: &Json) -> bool {
+	is_untouched(record) && app.stores.chats.list_space_chats(record["id"].str_or_empty()).is_empty()
+}
+
+/// The ids of the new spaces left as they were made. The window removes them when it moves on,
+/// so they are not offered where a learner picks a space to use later.
+pub fn untouched_space_ids(app: &App) -> Vec<String> {
+	app.stores.spaces.list_space_records().iter().filter(|record| is_left_as_made(app, record)).map(|record| record["id"].str_or_empty().to_owned()).collect()
+}
+
+/// Removes each new space left as it was made, but `keep`, the one the window shows. A chat is
+/// created under the space's lock, so a space is never removed with a chat just born in it.
+/// Returns the ids of the spaces removed.
+pub fn drop_untouched_spaces(app: &Arc<App>, keep: Option<&str>) -> Result<Vec<String>, String> {
+	let mut removed = Vec::new();
+	for id in untouched_space_ids(app) {
+		if Some(id.as_str()) == keep {
 			continue;
 		}
-		let _space = app.locks.lock(LockKey::Space(id));
-		let still = app.stores.spaces.get_space(id).is_some_and(|now| is_untouched(&now)) && app.stores.chats.list_space_chats(id).is_empty();
-		if still && app.stores.spaces.delete_space(id)? {
-			forget_space(app, id);
+		let _space = app.locks.lock(LockKey::Space(&id));
+		let still = app.stores.spaces.get_space(&id).is_some_and(|now| is_left_as_made(app, &now));
+		if still && app.stores.spaces.delete_space(&id)? {
+			forget_space(app, &id);
+			removed.push(id.clone());
 		}
 	}
-	Ok(())
+	Ok(removed)
 }
 
 fn space_of(lesson: &Json) -> Option<&str> {
@@ -295,7 +307,7 @@ mod tests {
 		let card = gs_json::stringify(&app.stores.chats.get_chat(&card).unwrap()["messages"]);
 		assert!(card.contains("nobody has named it"), "the first chat's space card does not ask for a name: {card}");
 
-		drop_untouched_spaces(&app, Some(&shown)).unwrap();
+		assert_eq!(drop_untouched_spaces(&app, Some(&shown)).unwrap(), vec![left.clone()], "the ids removed, for the window to drop their views");
 		let there = |id: &str| app.stores.spaces.get_space(id).is_some();
 		assert!(!there(&left), "a new space left as made stayed");
 		assert!(there(&shown) && there(&used) && there(&named), "a space that is shown, used or named was removed");
