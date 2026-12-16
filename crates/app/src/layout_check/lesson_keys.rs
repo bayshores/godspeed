@@ -23,7 +23,7 @@ use super::lesson_fixture::{self, CHAT_ID, SPACE, choice_right};
 use super::lesson_views::{load_arrival, play_for, type_in};
 use super::reach::click_in_sight;
 use super::rules::{self, Found};
-use super::{HEIGHT, check_frame_rules, frames_asked_at_rest, open, open_in, settle, tab_order, views};
+use super::{HEIGHT, check_frame_rules, frames_asked_at_rest, hide_sidebar, open, open_in, settle, tab_order, views};
 use crate::derive::learner_files::LearnerFile;
 use crate::derive::lesson::Verdict;
 use crate::frame::Frame;
@@ -927,6 +927,7 @@ fn unfolded_eight_step_branching_plan_aligns_scrolls_and_renders_cleanly() {
 		lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.apply_record(lesson_fixture::eight_step_record(), false, cx)));
 		lesson.play(3500);
 		settle(&mut lesson.cx, lesson.window);
+		hide_sidebar(&mut lesson.cx, lesson.window);
 		if width >= 960. {
 			assert!(lesson.shows(reg("ow-right:plan")), "8-step plan missing right Plan card at {width}");
 		} else {

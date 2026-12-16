@@ -28,7 +28,7 @@ use super::rules::{self, Found};
 use super::screens_calc::wait_for_calc_preview;
 use super::screens_journey::{open_live, silent_scratch_app, wait_until};
 use super::screens_one_window::one_window_snapshot;
-use super::{click_and_settle, open_in, resize, settle, views};
+use super::{click_and_settle, hide_sidebar, open_in, resize, settle, views};
 use crate::frame::Frame;
 use crate::frame::window::MIN_SIZE;
 use crate::headless;
@@ -188,6 +188,7 @@ fn an_open_list_keeps_its_side_and_its_edge_at_the_key_until_it_closes() {
 			cx.update_window(window, |_, window, cx| window.dispatch_action(Box::new(ZoomIn), cx)).unwrap();
 		}
 		settle(&mut cx, window);
+		hide_sidebar(&mut cx, window);
 		let case = if larger { "with the words a step larger" } else { "with the words as they are" };
 		press_in_sight(&mut cx, window, key.clone());
 		let opened = side_at_key(&mut cx, window, &key, &list);

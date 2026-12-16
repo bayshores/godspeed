@@ -68,7 +68,7 @@ Several agent panes share one Mac, and two heavy jobs at once have crashed it. `
 
 Release builds run on the target OS, not as cross-builds from macOS. See [desktop-release.md](desktop-release.md) for Windows and Linux packages and the release flow.
 
-To import notes while testing, use the app: a space's linked folder or Chats and files sheet, the Graph's Add files (Unsorted only), or a chat's `import_notes` tool. All extraction runs on the picked agent.
+To import notes while testing, use the app: a space's linked folder or the sidebar's Add files, the Graph's Add files (Unsorted only), or a chat's `import_notes` tool. All extraction runs on the picked agent.
 
 ## Environment
 

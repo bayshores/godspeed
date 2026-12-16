@@ -281,7 +281,7 @@ fn the_corner_card_rests_whole_only_clear_of_the_page_and_as_its_title_elsewhere
 	for (w, h) in WINDOWS {
 		for three in [false, true] {
 			for file in [false, true] {
-				let (mut cx, window, frame) = open_in(size(px(w), px(h)), |_| progress_full(clock::now_ms()), space(FULL));
+				let (mut cx, window, frame) = super::open_whole_in(size(px(w), px(h)), |_| progress_full(clock::now_ms()), space(FULL));
 				if three {
 					cx.update(|cx| frame.update(cx, two_more_cards));
 				}

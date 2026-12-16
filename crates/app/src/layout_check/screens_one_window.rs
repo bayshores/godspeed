@@ -12,6 +12,7 @@ use gs_core::spaces::space_gaps::Gap;
 use gs_core::spaces::today_note::local_day;
 use gs_json::{Json, json};
 
+use super::reach::click_in_sight;
 use super::{check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, sidebar_shown, tab_order, views};
 use crate::derive::search::LessonSummary;
 use crate::frame::Frame;
@@ -481,7 +482,8 @@ fn check_left_key_turns_the_sidebar(now: i64) {
 	assert!(shows(&mut cx, window, made_file.clone()), "the teacher's file is not under Made");
 	assert!(!shows(&mut cx, window, ctl("ow-files", "file-f_w1")), "the teacher's file is listed again under Files");
 	assert!(!shows(&mut cx, window, "txt:ow-files:made-meta-file:spc_prob:f_w1".into()), "a file under Made draws an empty count");
-	click_and_settle(&mut cx, window, made_file);
+	click_in_sight(&mut cx, window, made_file);
+	settle(&mut cx, window);
 	assert!(sidebar_shown(&mut cx, window), "pressing a file under Made closed the sidebar beside the page");
 	let opened = cx.update(|cx| frame.read(cx).view_state().open_right_file(PROB).map(|file| file.file_id.clone()));
 	assert_eq!(opened.as_deref(), Some("f_w1"), "pressing a file under Made did not open it");
@@ -502,7 +504,8 @@ fn check_made_file_beside_a_chat(now: i64) {
 	settle(&mut cx, window);
 	let made_file = ctl("ow-files", "made-file:spc_prob:f_w1");
 	assert!(shows(&mut cx, window, made_file.clone()), "the teacher's file is not under Made beside the chat");
-	click_and_settle(&mut cx, window, made_file.clone());
+	click_in_sight(&mut cx, window, made_file.clone());
+	settle(&mut cx, window);
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), chat_place, "pressing a file under Made left the chat");
 	let opened = cx.update(|cx| frame.read(cx).view_state().open_right_file(PROB).map(|file| (file.file_id.clone(), file.opened_from_chat)));
 	assert_eq!(opened, Some(("f_w1".into(), true)), "pressing a file under Made did not open it beside the chat");

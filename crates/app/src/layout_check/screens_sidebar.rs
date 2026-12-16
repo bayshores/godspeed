@@ -1,17 +1,21 @@
 //! The space's sidebar on a space's page and beside a chat, open and closed, from the smallest
 //! window to a very wide one: every layout rule, every key in reach, nothing asking for frames at
-//! rest, and a picture of each.
+//! rest, and a picture of each. And a window dragged across the width where the sidebar fits
+//! beside the page: the sidebar and the page travel there.
 
 use std::time::Duration;
 
-use gpui_kit::{px, size};
+use gpui_kit::{AnyWindowHandle, HeadlessAppContext, px, size};
 use gs_base::clock;
 
 use super::lesson_fixture::CHAT_ID;
 use super::lesson_views::{load_arrival, play_for};
+use super::reach::region_bounds;
 use super::screens_one_window::{PROB, one_window_snapshot};
-use super::{check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, sidebar_shown, tab_order};
+use super::space_page_motion::next_frame;
+use super::{check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, resize, settle, sidebar_shown, tab_order};
 use crate::headless;
+use crate::kit::space_page::PAGE;
 use crate::kit::ctl;
 use crate::look::compose::Width;
 use crate::pages::{Place, SpacePage};
@@ -50,4 +54,57 @@ fn the_sidebar_keeps_the_rules_open_and_closed_at_every_width() {
 			assert_ne!(seen[0], seen[1], "the bar's key did not turn the sidebar at {width}, in a chat: {in_chat}");
 		}
 	}
+}
+
+/// The sidebar's right edge, 0 while it is not drawn, and the left edge of the page's large words.
+fn edges(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> (f32, f32) {
+	cx.update_window(window, |_, window, _| {
+		let sidebar = region_bounds(window, "reg:sidebar").map_or(0., |sidebar| f32::from(sidebar.right()).max(0.));
+		let words = region_bounds(window, &format!("reg:{PAGE}:words")).expect("the space's page draws its large words");
+		(sidebar, f32::from(words.left()))
+	})
+	.unwrap()
+}
+
+/// The frames after the window took the width `to`, then its rest.
+fn film_resize(cx: &mut HeadlessAppContext, window: AnyWindowHandle, to: f32) -> (Vec<(f32, f32)>, (f32, f32)) {
+	resize(cx, window, size(px(to), px(900.)));
+	let mut frames = Vec::new();
+	for _ in 0..20 {
+		next_frame(cx, window);
+		frames.push(edges(cx, window));
+	}
+	settle(cx, window);
+	(frames, edges(cx, window))
+}
+
+/// How many of `frames` lie between `from` and `to`, and whether they go one way.
+fn travel(frames: &[f32], from: f32, to: f32) -> (usize, bool) {
+	let (low, high) = (from.min(to), from.max(to));
+	let between = frames.iter().filter(|at| **at > low + 1. && **at < high - 1.).count();
+	let one_way = frames.windows(2).all(|pair| if to > from { pair[1] >= pair[0] - 0.5 } else { pair[1] <= pair[0] + 0.5 });
+	(between, one_way)
+}
+
+/// A window dragged narrower than the sidebar and the page fit side by side, and back: the sidebar
+/// slides out and in, and the page takes and gives its room, through the frames, each one way.
+#[test]
+fn across_the_width_where_it_fits_the_sidebar_and_the_page_travel() {
+	let now = clock::now_ms();
+	let (mut cx, window, _) = open_in(size(px(1100.), px(900.)), move |_| one_window_snapshot(now, 0, false, false), Place::Space { id: PROB.into(), page: SpacePage::Progress });
+	settle(&mut cx, window);
+	let beside = edges(&mut cx, window);
+	assert!(beside.0 > 250., "the sidebar does not stand beside the page at 1100: {beside:?}");
+	for (to, what) in [(1000., "leaving"), (1100., "coming back")] {
+		let from = edges(&mut cx, window);
+		let (frames, rest) = film_resize(&mut cx, window, to);
+		let (sidebar, words): (Vec<f32>, Vec<f32>) = frames.into_iter().unzip();
+		let (sidebar_between, sidebar_one_way) = travel(&sidebar, from.0, rest.0);
+		assert!((from.0 - rest.0).abs() > 250. && sidebar_between >= 3 && sidebar_one_way, "{what}, the sidebar jumped from {} to {}: {sidebar:?}", from.0, rest.0);
+		// The words' first frame follows the window's edge; the rest of their way is the page's.
+		let (words_between, words_one_way) = travel(&words, words[0], rest.1);
+		assert!(words_between >= 3 && words_one_way, "{what}, the page jumped from {} to {}: {words:?}", from.1, rest.1);
+		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "{what}, the window asks for frames at rest");
+	}
+	assert_eq!(edges(&mut cx, window), beside, "the sidebar and the page did not come back to where they stood");
 }

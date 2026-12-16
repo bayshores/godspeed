@@ -14,7 +14,7 @@ use gs_base::clock;
 
 use super::progress_views::{FULL, ON_A_PATH, SPARSE, progress_full, two_full, two_full_one_card};
 use super::reach::{region_bounds, sized_up};
-use super::{HEIGHT, check_frame_rules, frames_asked_at_rest, open_in, reach_tab, settle, tab_to};
+use super::{HEIGHT, check_frame_rules, frames_asked_at_rest, open_whole_in, reach_tab, settle, tab_to};
 use crate::headless;
 use crate::kit::{ctl, reg};
 use crate::look::compose::Width;
@@ -59,7 +59,7 @@ fn apart(a: Bounds<Pixels>, b: Bounds<Pixels>) -> bool {
 #[test]
 fn the_page_travels_between_its_two_layouts_and_its_parts_never_cross() {
 	for reduce in [false, true] {
-		let (mut cx, window, _) = open_in(size(px(1400.), px(HEIGHT)), |_| two_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
+		let (mut cx, window, _) = open_whole_in(size(px(1400.), px(HEIGHT)), |_| two_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
 		cx.update(|cx| cx.set_reduce_motion(reduce));
 		settle(&mut cx, window);
 		for width in [1000., 1400.] {
@@ -90,7 +90,7 @@ fn a_tab_switch_slides_the_large_words_and_no_frame_is_without_them() {
 	// The words a switch replaces are drawn under names of their own, so no two parts share one.
 	let leaving = |name: &str| name.starts_with("cut:progress-leaving-") && name.ends_with(":nearest-title");
 	for reduce in [false, true] {
-		let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| two_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
+		let (mut cx, window, frame) = open_whole_in(size(px(1500.), px(HEIGHT)), |_| two_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
 		cx.update(|cx| cx.set_reduce_motion(reduce));
 		settle(&mut cx, window);
 		let tab = reach_tab(&mut cx, window, ctl("nav", &format!("space-{SPARSE}")));
@@ -132,7 +132,7 @@ fn a_tab_switch_slides_the_large_words_and_no_frame_is_without_them() {
 fn with_a_file_open_the_words_the_panel_and_the_pane_never_overlap() {
 	for width in [720., 900., 991., 992., 1019., 1020., 1100., 1199., 1200., 1440., 1600., 2000., 2200.] {
 		for height in [600., 900.] {
-			let (mut cx, window, frame) = open_in(size(px(width), px(height)), |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
+			let (mut cx, window, frame) = open_whole_in(size(px(width), px(height)), |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
 			settle(&mut cx, window);
 			open_first_file(&mut cx, &frame);
 			// The file opens on real frames: from 1200 wide the page travels into one column, and the
@@ -188,7 +188,7 @@ fn focused(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Option<Vec<E
 /// to the bar's key, which opened the sidebar the file came from.
 #[test]
 fn under_992_the_open_file_covers_the_page_and_holds_the_keys() {
-	let (mut cx, window, frame) = open_in(size(px(720.), px(900.)), |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
+	let (mut cx, window, frame) = open_whole_in(size(px(720.), px(900.)), |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
 	let chats = ctl("head", "file-tree");
 	tab_to(&mut cx, window, &chats);
@@ -236,7 +236,7 @@ fn under_992_the_open_file_covers_the_page_and_holds_the_keys() {
 /// it, traveling through the frames, never in one.
 #[test]
 fn across_992_the_open_file_travels_between_beside_the_page_and_over_it() {
-	let (mut cx, window, frame) = open_in(size(px(1100.), px(HEIGHT)), |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
+	let (mut cx, window, frame) = open_whole_in(size(px(1100.), px(HEIGHT)), |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
 	open_first_file(&mut cx, &frame);
 	settle(&mut cx, window);
@@ -279,7 +279,7 @@ fn named_twice(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Vec<Stri
 /// part of each frame still has a name of its own.
 #[test]
 fn a_second_switch_mid_slide_still_names_every_part_once() {
-	let (mut cx, window, _) = open_in(size(px(1500.), px(HEIGHT)), |_| two_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
+	let (mut cx, window, _) = open_whole_in(size(px(1500.), px(HEIGHT)), |_| two_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
 	for (to, frames) in [(SPARSE, 2), (ON_A_PATH, 10)] {
 		switch_to(&mut cx, window, to);
@@ -295,7 +295,7 @@ fn a_second_switch_mid_slide_still_names_every_part_once() {
 /// the file pane's spring is not carried over, so the page neither travels nor changes layout.
 #[test]
 fn a_tab_switch_away_from_an_open_file_starts_the_new_page_at_rest() {
-	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| two_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
+	let (mut cx, window, frame) = open_whole_in(size(px(1440.), px(HEIGHT)), |_| two_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
 	open_first_file(&mut cx, &frame);
 	settle(&mut cx, window);
@@ -307,12 +307,14 @@ fn a_tab_switch_away_from_an_open_file_starts_the_new_page_at_rest() {
 	assert!((first.left() - rest.left()).abs() <= px(0.5) && (first.top() - rest.top()).abs() <= px(0.5), "the new page traveled on the switch: {first:?} on its first frame, {rest:?} at rest");
 }
 
-/// The full space beside a space made a moment ago, with no chat, file, lesson or deadline.
+/// The full space beside a space made a moment ago, with no chat, file, lesson or deadline, and
+/// no teacher's card in the corner, so both pages rest in the same room.
 fn full_and_empty(now: i64) -> Snapshot {
 	let mut data = progress_full(now);
 	data.progress.insert(SPARSE.into(), Read::Ready(SpaceProgress::default()));
 	if let Read::Ready(lists) = &mut data.deadlines {
 		lists.open.retain(|deadline| deadline.space_id != SPARSE);
+		lists.gaps.clear();
 	}
 	if let Read::Ready(chats) = &mut data.lessons {
 		chats.retain(|chat| chat.space_id.as_deref() != Some(SPARSE));
@@ -326,7 +328,7 @@ fn full_and_empty(now: i64) -> Snapshot {
 /// the leaving parts travels one way, never jumping or turning back.
 #[test]
 fn on_a_tab_switch_the_panels_leaving_parts_fade_out() {
-	let (mut cx, window, _) = open_in(size(px(1440.), px(HEIGHT)), |_| full_and_empty(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
+	let (mut cx, window, _) = open_whole_in(size(px(1440.), px(HEIGHT)), |_| full_and_empty(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
 	let attach = || ctl("study", "attach");
 	let rest = f32::from(bounds(&mut cx, window, attach()).top());
@@ -407,7 +409,7 @@ type SwitchData = (fn(i64) -> Snapshot, &'static str);
 /// never both.
 fn film_a_switch((data, parts): SwitchData, (from, to): (&str, &str)) -> (Vec<f32>, Vec<f32>) {
 	let what = format!("{parts}, {from} to {to}");
-	let (mut cx, window, _) = open_in(size(px(1440.), px(HEIGHT)), move |_| data(clock::now_ms()), Place::Space { id: from.into(), page: SpacePage::Progress });
+	let (mut cx, window, _) = open_whole_in(size(px(1440.), px(HEIGHT)), move |_| data(clock::now_ms()), Place::Space { id: from.into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
 	let card = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| region_bounds(window, "reg:corner-card").is_some()).unwrap();
 	let tops = |cx: &mut HeadlessAppContext| (f32::from(bounds(cx, window, reg("progress:panel")).top()), f32::from(bounds(cx, window, ctl("study", "attach")).top()));
@@ -451,7 +453,7 @@ fn a_switch_to_or_from_a_space_with_the_teachers_card_moves_the_panel_one_way() 
 /// on the switch's first frame no part of the panel jumps.
 #[test]
 fn a_switch_while_a_part_glides_carries_it_on_from_where_it_was_drawn() {
-	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| two_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
+	let (mut cx, window, frame) = open_whole_in(size(px(1440.), px(HEIGHT)), |_| two_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
 	let tops = |cx: &mut HeadlessAppContext| [ctl("study", "attach"), ctl("progress", "add-deadline")].map(|id| f32::from(bounds(cx, window, id).top()));
 	let resting = tops(&mut cx);
@@ -531,7 +533,7 @@ fn whole_on_the_way(what: &str, tops: &[f32], lacking: &[Option<String>], to: f3
 #[test]
 fn a_part_that_comes_or_goes_on_a_resting_page_moves_the_others_one_way() {
 	let now = clock::now_ms();
-	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| full_with_no_lesson(now), Place::Space { id: FULL.into(), page: SpacePage::Progress });
+	let (mut cx, window, frame) = open_whole_in(size(px(1440.), px(HEIGHT)), move |_| full_with_no_lesson(now), Place::Space { id: FULL.into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
 	let has = |cx: &mut HeadlessAppContext, id: ElementId| cx.update_window(window, |_, window, _| window.try_find(id).is_some()).unwrap();
 	assert!(!has(&mut cx, ctl("progress", "lesson")), "the page has a lesson tile before the teacher made a lesson");
@@ -567,7 +569,7 @@ fn a_part_that_comes_or_goes_on_a_resting_page_moves_the_others_one_way() {
 /// focuses shows and takes the words typed.
 #[test]
 fn under_992_new_chat_closes_the_open_file_before_it_focuses_the_composer() {
-	let (mut cx, window, frame) = open_in(size(px(720.), px(900.)), |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
+	let (mut cx, window, frame) = open_whole_in(size(px(720.), px(900.)), |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
 	open_first_file(&mut cx, &frame);
 	settle(&mut cx, window);
@@ -591,7 +593,7 @@ fn under_992_new_chat_closes_the_open_file_before_it_focuses_the_composer() {
 #[test]
 fn under_992_study_from_another_page_arrives_with_no_file_over_the_page() {
 	for away in [Place::Space { id: FULL.into(), page: SpacePage::Graph }, Place::Deadline("dl_mid".into())] {
-		let (mut cx, window, frame) = open_in(size(px(720.), px(900.)), |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
+		let (mut cx, window, frame) = open_whole_in(size(px(720.), px(900.)), |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
 		settle(&mut cx, window);
 		open_first_file(&mut cx, &frame);
 		settle(&mut cx, window);
@@ -621,9 +623,9 @@ fn under_992_study_from_another_page_arrives_with_no_file_over_the_page() {
 /// layer of words never thins a part every layer has.
 #[test]
 fn parts_both_pages_have_hold_still_through_two_quick_switches() {
-	let (mut cx, window, _) = open_in(size(px(1440.), px(HEIGHT)), |_| two_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
+	let (mut cx, window, _) = open_whole_in(size(px(1440.), px(HEIGHT)), |_| two_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
-	let parts = |cx: &mut HeadlessAppContext| (bounds(cx, window, ctl("progress", "lesson")).size.height, bounds(cx, window, ctl("progress", "add-deadline")).top());
+	let parts = |cx: &mut HeadlessAppContext| (bounds(cx, window, ctl("progress", "lesson")).size.height, bounds(cx, window, ctl("progress", "quick-check")).top());
 	let on_full = parts(&mut cx);
 	switch_to(&mut cx, window, SPARSE);
 	settle(&mut cx, window);
@@ -639,7 +641,7 @@ fn parts_both_pages_have_hold_still_through_two_quick_switches() {
 			switch_to(&mut cx, window, SPARSE);
 		}
 		step(&mut cx);
-		let (lesson, chats) = parts(&mut cx);
-		assert!((lesson - on_full.0).abs() <= px(0.5) && (chats - on_full.1).abs() <= px(0.5), "frame {frame}: the lesson tile is {lesson:?} tall and Chats and files stands at {chats:?}, not {on_full:?}");
+		let (lesson, quick) = parts(&mut cx);
+		assert!((lesson - on_full.0).abs() <= px(0.5) && (quick - on_full.1).abs() <= px(0.5), "frame {frame}: the lesson tile is {lesson:?} tall and Quick check stands at {quick:?}, not {on_full:?}");
 	}
 }

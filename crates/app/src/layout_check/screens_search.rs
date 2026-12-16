@@ -9,7 +9,7 @@ use gpui_kit::{AnyWindowHandle, Bounds, ElementId, FocusHandle, HeadlessAppConte
 use gs_base::clock;
 
 use super::motion::{check_stages, draw};
-use super::{SHEET_SIZES, check_sheet, click_and_settle, frames_asked_at_rest, open, open_in, sample_pixel, settle, tab_order, views};
+use super::{SHEET_SIZES, check_sheet, click_and_settle, frames_asked_at_rest, hide_sidebar, open, open_in, sample_pixel, settle, tab_order, views};
 use crate::derive::search::{LessonSummary, search_groups};
 use crate::headless;
 use crate::kit::words::{Role, bar_width_of};
@@ -410,6 +410,7 @@ fn bare_fog_light(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> u32 {
 fn search_drops_and_leaves_while_the_page_recedes_and_comes_back() {
 	let (mut cx, window, _frame) = open(1440., |_| views::with_data(clock::now_ms()), probability());
 	settle(&mut cx, window);
+	hide_sidebar(&mut cx, window);
 	let sheet_h = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| window.try_find(reg("sheet:search")).map(|sheet| f32::from(sheet.bounds().size.height))).unwrap();
 	let rest = page_light(&mut cx, window);
 	let fog_rest = bare_fog_light(&mut cx, window);

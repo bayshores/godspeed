@@ -78,8 +78,8 @@ fn under_reduce_motion_each_frame_after_a_cause_is_at_rest() {
 	let walk = [
 		("nav", format!("space-{FULL}")),
 		("head", "file-tree".into()),
-		("ow-files", "all-sessions".into()),
 		("head", "file-tree".into()),
+		("ow-files", "all-sessions".into()),
 		("progress", "lesson".into()),
 	];
 	for (page, thing) in &walk {

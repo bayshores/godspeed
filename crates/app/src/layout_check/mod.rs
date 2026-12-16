@@ -103,6 +103,7 @@ use crate::look::compose::Width;
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
 use crate::records::feed::Snapshot;
+use crate::view_state::ViewStateStore;
 
 const HEIGHT: f32 = 900.;
 const WIDTHS: [(f32, Width); 4] = [(720., Width::Narrow), (1100., Width::Medium), (1500., Width::Wide), (2200., Width::VeryWide)];
@@ -117,11 +118,31 @@ fn open(width: f32, data: impl FnOnce(Instant) -> Snapshot, place: Place) -> (He
 
 /// As `open`, in a window of `window`.
 fn open_in(window: Size<Pixels>, data: impl FnOnce(Instant) -> Snapshot, place: Place) -> (HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
+	open_frame(window, data, place, true)
+}
+
+/// As `open_in`, with the sidebar of every space closed: for a check that measures pages at the
+/// window's whole width, from one space to the next.
+fn open_whole_in(window: Size<Pixels>, data: impl FnOnce(Instant) -> Snapshot, place: Place) -> (HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
+	open_frame(window, data, place, false)
+}
+
+fn open_frame(window: Size<Pixels>, data: impl FnOnce(Instant) -> Snapshot, place: Place, sidebars: bool) -> (HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
 	let mut cx = headless::context();
 	let data = data(cx.background_executor.now());
+	let mut seen = ViewStateStore::in_memory();
+	if !sidebars {
+		let shown = match &place {
+			Place::Space { id, .. } => Some(id.clone()),
+			_ => None,
+		};
+		for space in data.spaces.ready().into_iter().flatten().map(|space| space.id.clone()).chain(shown) {
+			seen.set_left_open(&space, false);
+		}
+	}
 	let (window, frame) = headless::open(&mut cx, window, |window, cx| {
 		cx.new(|cx| {
-			let mut frame = Frame::fixed(data, window, cx);
+			let mut frame = Frame::fixed_with_state(data, seen, window, cx);
 			frame.open_at(place, cx);
 			frame
 		})
@@ -171,6 +192,15 @@ fn settle(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 fn show_sidebar(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 	if !sidebar_shown(cx, window) {
 		click_and_settle(cx, window, ctl("head", "file-tree"));
+	}
+}
+
+/// Closes the space's sidebar by its keys, for a check that measures the page at the window's
+/// whole width. The sidebar's own checks (`screens_sidebar.rs`) hold it open at every width.
+fn hide_sidebar(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+	if sidebar_shown(cx, window) {
+		cx.update_window(window, |_, window, cx| window.press("secondary-b", cx)).unwrap();
+		settle(cx, window);
 	}
 }
 

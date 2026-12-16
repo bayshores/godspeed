@@ -13,7 +13,7 @@ use super::lesson_fixture::{self, CHAT_ID};
 use super::lesson_views::{load_arrival, play_for, type_into};
 use super::reach::click_in_sight;
 use super::screens_lesson_layout::long_homework_problem;
-use super::{WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, resize, settle, views};
+use super::{WIDTHS, check_frame_rules, frames_asked_at_rest, hide_sidebar, open_in, resize, settle, views};
 use crate::derive::test_runs::TestWords;
 use crate::headless;
 use crate::kit::lesson::book::column_room;
@@ -282,6 +282,7 @@ fn an_empty_lesson_keeps_its_writing_row_at_the_sheets_foot_and_rests_cleanly() 
 			let page = cx.update(|cx| frame.read(cx).lesson().clone());
 			cx.update(|cx| page.update(cx, |page, cx| page.apply_record(lesson_fixture::unstarted_record(), false, cx)));
 			settle(&mut cx, window);
+			hide_sidebar(&mut cx, window);
 			assert!(cx.update(|cx| matches!(page.read(cx).waits, Waits::Nothing(None))), "an empty lesson waits for composer input");
 			assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "empty lesson asks frames at rest at {width}");
 			if !reduce_motion {

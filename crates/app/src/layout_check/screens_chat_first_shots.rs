@@ -19,7 +19,7 @@ use image::{ImageFormat, Rgba, RgbaImage};
 
 use super::lesson_fixture::{CHAT_ID, choice_question, choice_right, typed_question};
 use super::screens_one_window::{PROB, one_window_snapshot, shows};
-use super::{check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle};
+use super::{check_frame_rules, click_and_settle, frames_asked_at_rest, hide_sidebar, open_in, settle};
 use crate::derive::lesson_dock::LessonDocument;
 use crate::derive::search::LessonSummary;
 use crate::frame::Frame;
@@ -436,6 +436,7 @@ fn responsive_breakpoints_and_narrow_chat() {
 		(860., "10-responsive-860-dark", false),
 	] {
 		let (mut cx, window, _) = open_space_chat(w, 900., now, None);
+		hide_sidebar(&mut cx, window);
 		assert_eq!(shows(&mut cx, window, reg("ow-right:plan")), has_right, "unexpected right column state at {w}");
 		assert_clean(&mut cx, window, w, shot);
 		export_shot(&mut cx, window, shot);

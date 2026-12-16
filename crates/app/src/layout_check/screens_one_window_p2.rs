@@ -20,7 +20,7 @@ use super::screens_deadlines::prepare_deadline_detail;
 use super::screens_graph::prepare_space_graph;
 use super::screens_mock::prepare_running_text;
 use super::screens_one_window::{PROB, one_window_snapshot, shows};
-use super::{check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, sidebar_shown, tab_order};
+use super::{check_frame_rules, click_and_settle, frames_asked_at_rest, hide_sidebar, open_in, settle, show_sidebar, sidebar_shown, tab_order};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
@@ -243,7 +243,9 @@ fn check_1280_file_pane_and_leave_reset(now: i64) {
 	let (mut cx, window, frame) = open_in(size(px(1280.), px(900.)), |_| one_window_snapshot(now, 4, true, false), prob_place.clone());
 	settle(&mut cx, window);
 
-	// A PDF fits the pane's fixed 368 pt beside the page without clipping.
+	// A PDF fits the pane's fixed 368 pt beside the page without clipping. A file stands beside a
+	// page 992 wide or wider, so the sidebar is closed for it.
+	hide_sidebar(&mut cx, window);
 	cx.update(|cx| frame.update(cx, |f, cx| f.open_right_file(PROB.into(), "f_l1".into(), 12, false, cx)));
 	seed_pdf_preview(&mut cx, &frame, "f_l1", "Lecture 04: Conditional Probability and Bayes' Rule.pdf", 12, 31);
 	settle(&mut cx, window);
@@ -253,6 +255,7 @@ fn check_1280_file_pane_and_leave_reset(now: i64) {
 	click_and_settle(&mut cx, window, ctl("ow-right", "file-close"));
 
 	// The sidebar stays beside the space's Graph, and is there on the way back.
+	show_sidebar(&mut cx, window);
 	assert!(sidebar_shown(&mut cx, window));
 	click_and_settle(&mut cx, window, ctl("head", "space-graph"));
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Space { id: PROB.into(), page: SpacePage::Graph });

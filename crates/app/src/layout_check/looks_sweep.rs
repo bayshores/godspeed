@@ -28,7 +28,7 @@ use super::pixels::{max_channel_diff, middle_tone, painted_over, pixel_contrast,
 use super::rules::{self, Found};
 use super::screens::{NAMED, Screen};
 use super::screens_files::check_drawer_rules;
-use super::{GS_LAYOUT_PICTURES, HEIGHT, check_frame_rules, check_sheet, open_in, overlay_breaches, settle, window_breaches};
+use super::{GS_LAYOUT_PICTURES, HEIGHT, check_frame_rules, check_sheet, open_whole_in, overlay_breaches, settle, window_breaches};
 use crate::frame::Frame;
 use crate::headless::{self, Picture};
 use crate::kit::glass::{pushed, take_painted};
@@ -172,7 +172,8 @@ const SWEPT_AT: &str = "2026-12-11T23:20:00Z";
 fn open_as(screen: &Screen, look: &Look, room: Size<Pixels>, reading: Reading, must_show: Option<&str>) -> (HeldClock, HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
 	let clock = gs_base::clock::hold_on_this_thread(gs_base::time::parse_date(SWEPT_AT).unwrap_or_else(|| panic!("{SWEPT_AT} does not parse")));
 	let data = screen.data;
-	let (mut cx, window, frame) = open_in(room, |now| look.recolor(data(now)), screen.place.clone());
+	// A space's sidebar is closed on every screen but its own, which opens it.
+	let (mut cx, window, frame) = open_whole_in(room, |now| look.recolor(data(now)), screen.place.clone());
 	// The floors assume the desktop behind a see-through window is never lighter than the fog's lightest gray.
 	let desktop = gpui_kit::rgb(u32::from_be_bytes([0, FOG_LIGHTEST_GRAY, FOG_LIGHTEST_GRAY, FOG_LIGHTEST_GRAY]));
 	crate::kit::backdrop::DESKTOP.set((look.behind == Behind::SeeThrough).then(|| desktop.into()));

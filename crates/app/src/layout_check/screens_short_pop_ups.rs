@@ -16,7 +16,7 @@ use super::screens_fields::open_fields;
 use super::screens_files::{LONG_FILENAME_SAFE_IDS, SPACE_ID, long_filename_tree};
 use super::screens_ideas::side_at_key;
 use super::screens_one_window::one_window_snapshot;
-use super::{click_and_settle, open_in, resize, settle, views};
+use super::{click_and_settle, hide_sidebar, open_in, resize, settle, views};
 use crate::frame::window::MIN_SIZE;
 use crate::headless;
 use crate::kit::lesson::more::LESSON_STATS_POPUP;
@@ -189,6 +189,7 @@ fn an_open_pop_up_keeps_its_side_when_the_room_turns_and_a_new_opening_takes_the
 	let (key, list) = (ctl("study", "model"), reg("menu:study-model"));
 	let (mut cx, window, _) = open_in(size(px(1440.), px(800.)), |_| one_window_snapshot(clock::now_ms(), 0, false, false), Place::Space { id: SPACE.into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
+	hide_sidebar(&mut cx, window);
 	press_in_sight(&mut cx, window, key.clone());
 	let opened = side_at_key(&mut cx, window, &key, &list);
 	assert!(opened.0, "the model list opened above its key at 1440x800, though it fits below, its own side");

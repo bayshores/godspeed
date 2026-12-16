@@ -258,7 +258,7 @@ fn check_docks_citation_jump_and_resize_across_widths() {
 		(WIDTHS[3].0, WIDTHS[3].1),
 	];
 	for (window_width, expected_width) in cases {
-		let (mut cx, window, frame) = open_in(size(px(window_width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+		let (mut cx, window, frame) = super::open_whole_in(size(px(window_width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
 		let page = seed_panels(&mut cx, &frame);
 		settle(&mut cx, window);
 

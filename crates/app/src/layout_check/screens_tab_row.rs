@@ -349,9 +349,9 @@ fn tiles_travel_to_their_new_places_without_a_jump_or_an_overlap() {
 	let mut breaches = Vec::new();
 
 	// The last space is folded; opening it brings it into the row and folds another.
-	let (mut cx, window, frame) = open(1100., move |_| with_spaces(6, now), Place::Settings);
+	let (mut cx, window, frame) = open(1060., move |_| with_spaces(6, now), Place::Settings);
 	settle(&mut cx, window);
-	assert!(folded(&mut cx, window) > 0, "six spaces fold at 1100");
+	assert!(folded(&mut cx, window) > 0, "six spaces fold at 1060");
 	let go = |place: Place| move |cx: &mut HeadlessAppContext| cx.update(|cx| frame.update(cx, |frame, cx| frame.go(place, cx)));
 	breaches.extend(film_travel(&mut cx, window, go(space(5))).into_iter().map(|breach| format!("opening a folded space: {breach}")));
 
@@ -362,7 +362,7 @@ fn tiles_travel_to_their_new_places_without_a_jump_or_an_overlap() {
 	breaches.extend(film_travel(&mut cx, window, go(space(3))).into_iter().map(|breach| format!("opening a wider space: {breach}")));
 
 	// Widening the window across a fold point brings a tab out of "N more".
-	let (mut cx, window, _) = open(1100., move |_| with_spaces(6, now), Place::Settings);
+	let (mut cx, window, _) = open(1060., move |_| with_spaces(6, now), Place::Settings);
 	settle(&mut cx, window);
 	let folded_before = folded(&mut cx, window);
 	breaches.extend(
@@ -535,30 +535,34 @@ fn at_720_on_a_space_page_needs_you_rests_with_its_sheet_shut() {
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the frame still asks for frames at rest");
 }
 
+/// "Needs you" grows into the row without a crossing and gives its room back. At 800 a tab folds
+/// for it; at 720 the tab that folded last left it the room.
 #[test]
-fn at_720_the_tabs_fold_for_needs_you_without_crossing_and_unfold_after() {
+fn the_tabs_make_room_for_needs_you_without_crossing_and_take_it_back() {
 	let now = clock::now_ms();
-	let (mut cx, window, frame) = open(720., move |_| with_spaces(6, now), Place::Settings);
-	settle(&mut cx, window);
-	let folded_before = folded(&mut cx, window);
-	assert_eq!(teacher_key_now(&mut cx, window), (36., false), "the teacher's key is its icon while nothing waits");
+	for (w, folds) in [(720., false), (800., true)] {
+		let (mut cx, window, frame) = open(w, move |_| with_spaces(6, now), Place::Settings);
+		settle(&mut cx, window);
+		let folded_before = folded(&mut cx, window);
+		assert_eq!(teacher_key_now(&mut cx, window), (36., false), "the teacher's key is its icon while nothing waits");
 
-	let mut breaches: Vec<String> = film_travel_within_the_row(&mut cx, window, wait_on_the_learner(&frame, true)).into_iter().map(|breach| format!("growing: {breach}")).collect();
-	let (width, whole) = teacher_key_now(&mut cx, window);
-	assert!(width > 100. && whole, "the teacher's key did not grow to hold \"Needs you\" whole ({width:.1} wide)");
-	let viewport = cx.update_window(window, |_, window, _| window.viewport_size()).unwrap();
-	let bar = rules::within(found(&mut cx, window), "reg:top-bar");
-	breaches.extend([rules::inside_the_window(&bar, viewport), rules::not_covered(&bar), rules::tabs_in_row(&bar)].concat());
-	breaches.extend(check_frame_rules(&mut cx, window, Width::of(px(720.))));
-	headless::save_picture(&mut cx, window, "top-bar-needs-you-720");
-	let (shown, folded_now) = (bar.iter().filter(|el| is_tab(&el.name)).count(), folded(&mut cx, window));
-	assert_eq!(shown + folded_now, 6, "{shown} tabs shown and {folded_now} in N more with the key grown");
-	assert!(folded_now > folded_before, "no tab folded for \"Needs you\" at 720 ({folded_before} before, {folded_now} after)");
+		let mut breaches: Vec<String> = film_travel_within_the_row(&mut cx, window, wait_on_the_learner(&frame, true)).into_iter().map(|breach| format!("growing: {breach}")).collect();
+		let (width, whole) = teacher_key_now(&mut cx, window);
+		assert!(width > 100. && whole, "the teacher's key did not grow to hold \"Needs you\" whole at {w} ({width:.1} wide)");
+		let viewport = cx.update_window(window, |_, window, _| window.viewport_size()).unwrap();
+		let bar = rules::within(found(&mut cx, window), "reg:top-bar");
+		breaches.extend([rules::inside_the_window(&bar, viewport), rules::not_covered(&bar), rules::tabs_in_row(&bar)].concat());
+		breaches.extend(check_frame_rules(&mut cx, window, Width::of(px(w))));
+		headless::save_picture(&mut cx, window, &format!("top-bar-needs-you-{w}"));
+		let (shown, folded_now) = (bar.iter().filter(|el| is_tab(&el.name)).count(), folded(&mut cx, window));
+		assert_eq!(shown + folded_now, 6, "{shown} tabs shown and {folded_now} in N more with the key grown at {w}");
+		assert_eq!(folded_now > folded_before, folds, "at {w}, {folded_before} tabs were folded before \"Needs you\" and {folded_now} after");
 
-	breaches.extend(film_travel_within_the_row(&mut cx, window, wait_on_the_learner(&frame, false)).into_iter().map(|breach| format!("shrinking: {breach}")));
-	assert_eq!(teacher_key_now(&mut cx, window), (36., false), "the teacher's key did not go back to its icon");
-	assert_eq!(folded(&mut cx, window), folded_before, "the folded tabs did not come back once nothing waits");
-	assert!(breaches.is_empty(), "{}", breaches.join("\n"));
+		breaches.extend(film_travel_within_the_row(&mut cx, window, wait_on_the_learner(&frame, false)).into_iter().map(|breach| format!("shrinking: {breach}")));
+		assert_eq!(teacher_key_now(&mut cx, window), (36., false), "the teacher's key did not go back to its icon");
+		assert_eq!(folded(&mut cx, window), folded_before, "the folded tabs did not come back once nothing waits");
+		assert!(breaches.is_empty(), "at {w}:\n{}", breaches.join("\n"));
+	}
 
 	// Under Reduce Motion the key holds its words on the first frame.
 	let (mut cx, window, frame) = open(720., move |_| with_spaces(6, now), Place::Settings);

@@ -2,6 +2,8 @@
 //! took Home's place: the "+" page with no space, with closed spaces to reopen and with chats in no
 //! space; the Unsorted chats list; a read-only chat with its foot beside eight open spaces; a
 //! space's page beside seven others; and a space's page beside four others under real class names.
+//! A space's sidebar is closed: it slides in and out where the window crosses the width it fits
+//! at, which `screens_sidebar.rs` checks.
 //! On every frame nothing is outside the window, covered, cut off
 //! or a hollow box. No part changes place in one frame: a part may follow the window's edge, a point
 //! for a point, and any move beyond that travels over frames, none carrying more than half of it,
@@ -15,7 +17,7 @@
 use std::collections::HashMap;
 
 use gpui_kit::test::{ElementSnapshot, TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, Bounds, ElementId, HeadlessAppContext, Pixels, px};
+use gpui_kit::{AnyWindowHandle, Bounds, ElementId, HeadlessAppContext, Pixels, px, size};
 use gs_base::clock;
 use gs_base::time::{HOUR_MS, iso};
 use gs_json::json;
@@ -29,7 +31,7 @@ use super::screens_ask::{sample_models, unhealthy_setup};
 use super::screens_tab_names::{first_space, long_named};
 use super::screens_tab_row::{resize_now, with_spaces};
 use super::space_page_motion::next_frame;
-use super::{check_frame_rules, frames_asked_at_rest, open, settle, views};
+use super::{HEIGHT, check_frame_rules, frames_asked_at_rest, open, open_whole_in, settle, views};
 use crate::derive::search::LessonSummary;
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -592,7 +594,7 @@ fn a_read_only_chat_holds_through_a_drag() {
 #[test]
 fn a_space_page_among_five_with_real_class_names_holds_through_a_drag() {
 	let now = clock::now_ms();
-	let (mut cx, window, _) = open(NARROWEST, move |_| long_named(5, now), first_space());
+	let (mut cx, window, _) = open_whole_in(size(px(NARROWEST), px(HEIGHT)), move |_| long_named(5, now), first_space());
 	settle(&mut cx, window);
 	holds(&drag(&mut cx, window, "a space's page among five with real class names", None), "a space's page among five with real class names", 40);
 }
@@ -600,7 +602,7 @@ fn a_space_page_among_five_with_real_class_names_holds_through_a_drag() {
 #[test]
 fn a_space_page_beside_seven_others_holds_through_a_drag() {
 	let now = clock::now_ms();
-	let (mut cx, window, _) = open(NARROWEST, move |_| with_spaces(OPEN_SPACES, now), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
+	let (mut cx, window, _) = open_whole_in(size(px(NARROWEST), px(HEIGHT)), move |_| with_spaces(OPEN_SPACES, now), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
 	assert!(shows(&mut cx, window, ctl("nav", "more-spaces")), "some of the eight tabs fold at the narrowest width");
 	let swept = drag(&mut cx, window, "a space's page beside seven others", None);

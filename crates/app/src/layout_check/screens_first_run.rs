@@ -108,6 +108,9 @@ pub(super) fn first_run_onboarding_settings_and_banners_pass_at_all_four_widths(
 	for (width, class) in WIDTHS {
 		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), data, Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 		check_onboarding_flow(&mut cx, window, &frame, width, pictures);
+		// The corner's cards rest whole only where the page leaves them room: the page gets the
+		// window's whole width.
+		super::hide_sidebar(&mut cx, window);
 		check_old_setup_and_update_banners(&mut cx, window, &frame, width, class, pictures);
 		check_five_settings_tabs(&mut cx, window, &frame, width, class, pictures);
 	}
@@ -287,6 +290,8 @@ fn check_old_setup_and_update_banners(
 	})
 	.unwrap();
 	settle(cx, window);
+	// The teacher's bar takes the room a card resting whole had under the page, so it rests as its title.
+	open_the_corner_card(cx, window);
 	cx.update_window(window, |_, window, cx| window.click(ctl("update-banner", "restart"), cx)).unwrap();
 	settle(cx, window);
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("dialog:restart-update")).is_some()).unwrap());

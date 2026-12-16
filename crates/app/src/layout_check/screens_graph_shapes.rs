@@ -10,7 +10,7 @@ use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, P
 use gs_base::clock;
 
 use super::screens_graph::{check_settled, prepare_empty_graph, prepare_space_graph};
-use super::{click_and_settle, open_in, settle, views};
+use super::{click_and_settle, hide_sidebar, open_in, settle, views};
 use crate::derive::graph::{Cam, PanelPlace, home_cam, project};
 use crate::frame::Frame;
 use crate::headless;
@@ -61,6 +61,7 @@ pub(super) fn the_graph_frames_a_picked_topic_beside_its_panel_at_four_shapes() 
 		let tag = tag_of(shape);
 		let (mut cx, window, frame) = open_in(size(px(width), px(height)), |_| views::with_data(clock::now_ms()), place.clone());
 		prepare_space_graph(&mut cx, window, &frame);
+		hide_sidebar(&mut cx, window);
 		check_settled(&mut cx, window, &frame, class, "graph-space");
 		headless::save_picture(&mut cx, window, &format!("graph-space-{tag}"));
 
@@ -129,6 +130,7 @@ pub(super) fn a_fact_and_its_question_stay_whole_in_short_rooms() {
 		let tag = tag_of(shape);
 		let (mut cx, window, frame) = open_in(size(px(width), px(height)), |_| views::with_data(clock::now_ms()), place.clone());
 		prepare_space_graph(&mut cx, window, &frame);
+		hide_sidebar(&mut cx, window);
 		cx.update(|cx| {
 			let graph = frame.read(cx).graph().clone();
 			graph.update(cx, |g, cx| g.pick_fact("f_union".into(), cx));
@@ -240,6 +242,7 @@ fn the_foot_grows_a_line_with_an_ease_when_the_window_narrows() {
 	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
 	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| views::with_data(clock::now_ms()), place);
 	prepare_space_graph(&mut cx, window, &frame);
+	hide_sidebar(&mut cx, window);
 	fly_into(&mut cx, window, &frame, "t_bayes");
 	let places = |cx: &mut HeadlessAppContext| -> (Bounds<Pixels>, Bounds<Pixels>) {
 		cx.update_window(window, |_, window, _| (window.find(ctl("graph", "zoom-in")).bounds(), window.find(ctl("graph", "all-spaces")).bounds())).unwrap()

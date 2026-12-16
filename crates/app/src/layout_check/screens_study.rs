@@ -17,7 +17,7 @@ use gs_json::json;
 
 use super::progress_views::{FULL, progress_full};
 use super::reach::click_in_sight;
-use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, tab_order, views};
+use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, hide_sidebar, open_in, settle, tab_order, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
@@ -159,6 +159,7 @@ fn study_composer_typed_plain_chat_and_lesson_pass_layout() {
 #[test]
 fn quick_check_chip_opens_inline_and_grades_in_space_with_the_next_question_under_the_verdict() {
 	let (mut cx, window, frame) = open_space_composer(1440., true);
+	hide_sidebar(&mut cx, window);
 	let item = crate::records::lesson_questions::review_pending_question(&json!({
 		"of": { "chatId": "chat_1", "messageId": "m1", "toolCallId": "q1" },
 		"nodeId": "tpc_bayes",
