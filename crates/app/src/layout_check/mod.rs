@@ -58,6 +58,7 @@ mod screens_phase3_regressions;
 mod screens_os_menus;
 mod screens_pan_zoom;
 mod screens_plugins_demos;
+mod screens_move_offer;
 mod screens_plus_page;
 mod screens_popups;
 mod screens_search;

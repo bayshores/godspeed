@@ -8,7 +8,7 @@ use gs_base::clock;
 use gs_base::tasks::detach;
 use gs_core::contracts::chat::{TALK_CHAT_ID, extracts_facts};
 use gs_core::graph::graph_deletion::ChatDeleteMode;
-use gs_core::spaces::space_record::is_untouched;
+use gs_core::spaces::space_record::{fits_into, is_bare, is_untouched};
 use gs_json::{Json, json};
 
 use super::space_card::apply_space_card;
@@ -29,7 +29,8 @@ const IMPORT_WIND_DOWN_MS: i64 = 10_000;
 
 /// `patch` may hold `name`, `description`, `closed`, `signature` (null clears it), `icon`,
 /// `color`, `tint` (a free color, `{ hue, chroma, lightness }` in Oklch; null takes it away, and
-/// a `color` alone does too), `rules` and `replies` (`Replies`).
+/// a `color` alone does too), `rules`, `replies` (`Replies`) and `fits` (null takes the offer to
+/// move its chat away).
 pub fn update_space(app: &App, id: &str, patch: &Json) -> SpaceOutcome<Json> {
 	if app.stores.spaces.get_space(id).is_none() {
 		return no_space();
@@ -131,7 +132,12 @@ pub(crate) fn new_space_with<T>(app: &App, first: impl FnOnce(&Json) -> T) -> Sp
 
 /// Whether `record` is a new space left as it was made: no name, no chat, nothing added.
 fn is_left_as_made(app: &App, record: &Json) -> bool {
-	is_untouched(record) && app.stores.chats.list_space_chats(record["id"].str_or_empty()).is_empty()
+	holds_nothing(app, record, is_untouched)
+}
+
+/// Whether the space holds no chat and its record is as `empty` says.
+fn holds_nothing(app: &App, record: &Json, empty: fn(&Json) -> bool) -> bool {
+	empty(record) && app.stores.chats.list_space_chats(record["id"].str_or_empty()).is_empty()
 }
 
 /// The ids of the new spaces left as they were made. The window removes them when it moves on,
@@ -148,15 +154,25 @@ pub fn drop_untouched_spaces(app: &Arc<App>, keep: Option<&str>) -> Result<Vec<S
 	let _made = app.spaces.new_spaces.lock();
 	let mut removed = Vec::new();
 	for id in untouched_space_ids(app) {
-		if Some(id.as_str()) == keep {
-			continue;
+		if Some(id.as_str()) != keep && remove_if_empty(app, &id, is_untouched)? {
+			removed.push(id);
 		}
-		let _space = app.locks.lock(LockKey::Space(&id));
-		let still = app.stores.spaces.get_space(&id).is_some_and(|now| is_left_as_made(app, &now));
-		if still && app.stores.spaces.delete_space(&id)? {
-			forget_space(app, &id);
-			removed.push(id.clone());
-		}
+	}
+	Ok(removed)
+}
+
+/// Removes the space `id` when it holds no chat and its record is still as `empty` says, and says
+/// whether it did. Under the space's lock, which a chat is created under and a move runs under.
+fn remove_if_empty(app: &Arc<App>, id: &str, empty: fn(&Json) -> bool) -> Result<bool, String> {
+	let _space = app.locks.lock(LockKey::Space(id));
+	let still = app.stores.spaces.get_space(id).is_some_and(|now| holds_nothing(app, &now, empty));
+	if !still {
+		return Ok(false);
+	}
+	cancel_topic_grouping(app, id);
+	let removed = app.stores.spaces.delete_space(id)?;
+	if removed {
+		forget_space(app, id);
 	}
 	Ok(removed)
 }
@@ -181,6 +197,52 @@ pub async fn move_chat_to_space(app: &Arc<App>, chat_id: &str, target: &str) -> 
 pub async fn move_chat_to_new_space(app: &Arc<App>, chat_id: &str) -> SpaceOutcome<Json> {
 	let (app, chat_id) = (app.clone(), chat_id.to_owned());
 	gs_base::tasks::spawn("space", async move { run_move(&app, &chat_id, None).await }).await.unwrap_or_else(|err| Err(SpaceFailure::thrown(err.to_string())))
+}
+
+/// Where a chat went when it moved to the space its new space fits.
+#[derive(Debug)]
+pub struct MovedToFit {
+	/// The space it is in now.
+	pub to: String,
+	/// The new space it left, when that held nothing else and was removed.
+	pub removed: Option<String>,
+}
+
+/// Moves a chat into the space the teacher said its new space fits (`fits`, set when the space
+/// was named), as `move_chat_to_space` moves one. The new space is removed when the chat leaves
+/// it holding nothing but its name, and otherwise no longer says where it fits.
+pub async fn move_chat_to_fitting_space(app: &Arc<App>, chat_id: &str) -> SpaceOutcome<MovedToFit> {
+	let (app, chat_id) = (app.clone(), chat_id.to_owned());
+	gs_base::tasks::spawn("space", async move { run_move_to_fit(&app, &chat_id).await }).await.unwrap_or_else(|err| Err(SpaceFailure::thrown(err.to_string())))
+}
+
+/// The space a chat is offered a move to: the open one the teacher said its new space fits.
+pub fn fitting_space(app: &App, chat_id: &str) -> Option<Json> {
+	let from = app.stores.chats.get_chat(chat_id).as_ref().and_then(space_of).and_then(|id| app.stores.spaces.get_space(id))?;
+	from["fits"].as_str().and_then(|id| app.stores.spaces.get_space(id)).filter(|target| fits_into(target, &from))
+}
+
+async fn run_move_to_fit(app: &Arc<App>, chat_id: &str) -> SpaceOutcome<MovedToFit> {
+	let Some(chat) = app.stores.chats.get_chat(chat_id) else { return fail("not_found", "No such lesson") };
+	let Some(from) = space_of(&chat).and_then(|id| app.stores.spaces.get_space(id)) else { return no_space() };
+	if from.get("fits").is_none() {
+		return fail("no_offer", "No space was offered for this chat.");
+	}
+	let Some(target) = fitting_space(app, chat_id) else { return fail("space_not_found", "That space was closed or deleted.") };
+	let (from_id, to) = (from["id"].str_or_empty(), target["id"].str_or_empty().to_owned());
+	run_move(app, chat_id, Some(&to)).await?;
+	// The chat has moved: what goes wrong from here is logged, never said as a move that failed.
+	let removed = remove_if_empty(app, from_id, is_bare).unwrap_or_else(|err| {
+		eprintln!("[spaces] {from_id}: could not remove the new space that {chat_id} left: {err}");
+		false
+	});
+	if !removed
+		&& app.stores.spaces.get_space(from_id).is_some()
+		&& let Err(failure) = update_space(app, from_id, &json!({ "fits": null }))
+	{
+		eprintln!("[spaces] {from_id}: could not take away the offer {chat_id} took: {}", failure.error);
+	}
+	Ok(MovedToFit { to, removed: removed.then(|| from_id.to_owned()) })
 }
 
 /// What a move did, for the work that follows it outside the locks.
@@ -402,5 +464,46 @@ mod tests {
 		let _turn = begin_turn(&app, &chat_id, TurnCause::First).unwrap();
 		assert_eq!(move_chat_to_new_space(&app, &chat_id).await.unwrap_err().code, "turn_in_flight");
 		assert_eq!(app.stores.spaces.list_spaces().len(), before, "a refused move left a new space");
+	}
+
+	#[tokio::test]
+	async fn a_chat_moves_to_the_space_its_new_space_fits_and_the_emptied_new_space_goes() {
+		let root = scratch_dir("move-to-fit");
+		let app = test_app(&root);
+		let cse = app.stores.spaces.create_space(&gs_json::json!({ "name": "CSE 21", "description": "Discrete math" })).unwrap()["id"].str_or_empty().to_owned();
+		// A new space with its first chat, which the teacher named and said fits CSE 21.
+		let new_chat = |title: &str| {
+			let space = add_new_space(&app).unwrap()["id"].str_or_empty().to_owned();
+			let chat = crate::turns::lessons::create_chat(&app, title, Some(&space)).unwrap().unwrap()["id"].str_or_empty().to_owned();
+			let card = gs_json::stringify(&app.stores.chats.get_chat(&chat).unwrap()["messages"]);
+			assert!(card.contains(&format!("CSE 21 (id {cse}): Discrete math")), "the card does not list the other space: {card}");
+			update_space(&app, &space, &gs_json::json!({ "name": "Induction proofs", "icon": "sigma", "fits": cse })).unwrap();
+			(space, chat)
+		};
+		let there = |id: &str| app.stores.spaces.get_space(id).is_some();
+
+		let (space, chat) = new_chat("Strong induction");
+		assert_eq!(fitting_space(&app, &chat).map(|to| to["id"].clone()), Some(gs_json::json!(cse)));
+		let moved = move_chat_to_fitting_space(&app, &chat).await.unwrap();
+		assert_eq!((moved.to.as_str(), moved.removed.as_deref()), (cse.as_str(), Some(space.as_str())));
+		assert_eq!(app.stores.chats.get_chat(&chat).unwrap()["spaceId"].as_str(), Some(cse.as_str()));
+		assert!(!there(&space), "the emptied new space stayed");
+
+		// A new space that holds something else stays, and offers the move no more.
+		let (space, chat) = new_chat("Recurrences");
+		update_space(&app, &space, &gs_json::json!({ "replies": "longer" })).unwrap();
+		let moved = move_chat_to_fitting_space(&app, &chat).await.unwrap();
+		assert_eq!(moved.removed, None);
+		assert!(there(&space) && app.stores.spaces.get_space(&space).unwrap().get("fits").is_none());
+
+		// The space it fits was closed meanwhile: nothing moves.
+		let (space, chat) = new_chat("Graphs");
+		update_space(&app, &cse, &gs_json::json!({ "closed": true })).unwrap();
+		assert_eq!(move_chat_to_fitting_space(&app, &chat).await.unwrap_err().code, "space_not_found");
+		assert_eq!(app.stores.chats.get_chat(&chat).unwrap()["spaceId"].as_str(), Some(space.as_str()));
+		// And a chat whose space fits nothing has nothing to move to.
+		assert_eq!(fitting_space(&app, &chat), None);
+		update_space(&app, &space, &gs_json::json!({ "fits": null })).unwrap();
+		assert_eq!(move_chat_to_fitting_space(&app, &chat).await.unwrap_err().code, "no_offer");
 	}
 }

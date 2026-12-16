@@ -15,6 +15,7 @@ pub(crate) mod figure_image;
 pub(crate) mod foot;
 pub(crate) mod focus;
 pub(crate) mod more;
+pub(crate) mod move_offer;
 #[cfg(all(test, target_os = "macos"))]
 mod p3_tests;
 pub(crate) mod plan;

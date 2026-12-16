@@ -24,7 +24,7 @@ use gs_core::spaces::problem_list::ListOwner;
 use gs_core::spaces::space_mutations::{
 	apply_add_deadline, apply_close_work, apply_remove_deadline, apply_restore_deadline, apply_save_files, apply_save_problems, apply_space_patch, apply_update_deadline, new_space_record,
 };
-use gs_core::spaces::space_record::{newer_version, prune_removed_files, read_space_record, summarize};
+use gs_core::spaces::space_record::{fits_into, newer_version, prune_removed_files, read_space_record, summarize};
 use gs_json::{Json, json, parse};
 use parking_lot::Mutex;
 
@@ -321,10 +321,20 @@ impl SpaceStore {
 		records
 	}
 
-	/// Every space (closed ones included), most recently updated first.
+	/// Every space (closed ones included), most recently updated first. A new space's line holds
+	/// `fits`, the space its chat is offered a move to, only while that offer stands (`fits_into`).
 	pub fn list_spaces(&self) -> Vec<Json> {
 		let now = clock::now_ms();
-		self.list_space_records().iter().map(|r| summarize(r, now)).collect()
+		let records = self.list_space_records();
+		let lines = records.iter().map(|record| {
+			let mut line = summarize(record, now);
+			let fits = record["fits"].as_str().filter(|id| records.iter().any(|other| other["id"].as_str() == Some(id) && fits_into(other, record)));
+			if let (Some(obj), Some(fits)) = (line.as_obj_mut(), fits) {
+				obj.insert("fits", fits);
+			}
+			line
+		});
+		lines.collect()
 	}
 
 	/// Merges a patch (`name`, `description`, `closed`, `rules`, `replies`, `linkedFolder`,

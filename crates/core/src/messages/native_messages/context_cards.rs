@@ -42,13 +42,27 @@ const NAME_THE_SPACE: &str = "The learner just made this space and nobody has na
 	a name of two to four words for what they are working on, and a description only of what they told you (their level, their source, what they work toward). \
 	Do not mention the naming.";
 
+/// What that card adds when the learner has other spaces, listed under it as `others`.
+const SAY_WHERE_IT_FITS: &str = "If one of their other spaces covers what they are working on, add fits_space_id with that space's id to the same call. \
+	The app then offers the learner to move this chat there, so do not mention it. Leave it out when none covers it. Their other spaces:";
+
 /// The model-facing space card text. `card` is `{spaceId, name, description, files, topics?}`,
-/// with `unnamed` while nobody has named the space. It counts the files; read_space lists them
-/// when asked (`space_files_text`).
+/// with `unnamed` while nobody has named the space, and then `others`, the learner's other spaces
+/// as `{id, name, description}`. It counts the files; read_space lists them when asked
+/// (`space_files_text`).
 pub fn space_card_text(card: &Json) -> String {
 	let mut lines = vec!["[Space context] — this lesson belongs to one of the learner's spaces:".to_owned(), String::new(), format!("Space: {}", js_string(card.get("name")))];
 	if card["unnamed"].as_bool() == Some(true) {
 		lines.push(NAME_THE_SPACE.to_owned());
+		let others = card["others"].items();
+		if !others.is_empty() {
+			lines.push(SAY_WHERE_IT_FITS.to_owned());
+			lines.extend(others.iter().map(|other| {
+				let about = text::trim(other["description"].str_or_empty());
+				let about = if about.is_empty() { String::new() } else { format!(": {about}") };
+				format!("- {} (id {}){about}", js_string(other.get("name")), js_string(other.get("id")))
+			}));
+		}
 	}
 	let description = text::trim(card["description"].str_or_empty());
 	if !description.is_empty() {
@@ -215,6 +229,11 @@ mod tests {
 		assert_eq!(space_card_text(&bare), "[Space context] — this lesson belongs to one of the learner's spaces:\n\nSpace: X");
 		let unnamed = space_card_text(&json!({ "spaceId": "c", "name": "New space", "unnamed": true, "description": "", "files": [] }));
 		assert!(unnamed.ends_with(&format!("Space: New space\n{NAME_THE_SPACE}")), "{unnamed}");
+		let others = json!([{ "id": "spc_21", "name": "CSE 21", "description": "Discrete math" }, { "id": "spc_es", "name": "Spanish", "description": "" }]);
+		let with_others = space_card_text(&json!({ "spaceId": "c", "name": "New space", "unnamed": true, "others": others.clone(), "description": "", "files": [] }));
+		assert!(with_others.ends_with(&format!("{NAME_THE_SPACE}\n{SAY_WHERE_IT_FITS}\n- CSE 21 (id spc_21): Discrete math\n- Spanish (id spc_es)")), "{with_others}");
+		let named = space_card_text(&json!({ "spaceId": "c", "name": "X", "others": others, "description": "", "files": [] }));
+		assert!(!named.contains("fits_space_id"), "a named space's card asked where it fits");
 		assert_eq!(space_files_text(&bare, None), "");
 		assert_eq!(new_space_context_message(&bare)["details"], bare);
 		assert_eq!(new_study_context_message("t", "homework-context")["display"], json!(false));

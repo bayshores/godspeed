@@ -71,7 +71,7 @@ pub fn apply_space_patch(record: &mut Json, patch: &Json, now: &str) -> Result<(
 			}
 		}
 	}
-	for key in ["linkedFolder", "signature", "fileCheckSnoozedUntil"] {
+	for key in ["linkedFolder", "signature", "fileCheckSnoozedUntil", "fits"] {
 		match patch.get(key) {
 			Some(Json::Null) => {
 				obj.remove(key);
@@ -258,7 +258,7 @@ pub fn apply_restore_deadline(record: &mut Json, deadline_id: &str, expected: &J
 mod tests {
 	use gs_json::json;
 
-	use super::super::space_record::{is_unnamed, is_untouched};
+	use super::super::space_record::{is_bare, is_unnamed, is_untouched};
 	use super::*;
 
 	#[test]
@@ -299,6 +299,14 @@ mod tests {
 		apply_space_patch(&mut record, &json!({ "name": "CSE 21 final" }), "t3").unwrap();
 		assert!(!is_unnamed(&record));
 		assert_eq!(record["name"], json!("CSE 21 final"));
+
+		// Named, described and given an icon by the teacher, it still holds nothing of its own.
+		apply_space_patch(&mut record, &json!({ "icon": "sigma", "fits": "spc_1" }), "t4").unwrap();
+		assert!(is_bare(&record) && record["fits"] == json!("spc_1"));
+		apply_space_patch(&mut record, &json!({ "fits": null }), "t5").unwrap();
+		assert!(record.get("fits").is_none(), "a null takes the fit away");
+		apply_space_patch(&mut record, &json!({ "replies": "longer" }), "t6").unwrap();
+		assert!(!is_bare(&record), "a pick made in it is kept");
 	}
 
 	#[test]

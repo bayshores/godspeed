@@ -16,6 +16,7 @@ use gs_core::session::turn_cause::TurnCause;
 
 use super::activity::Doing;
 use super::lesson_approvals::ApprovalUi;
+use super::lesson_move_offer::MoveOfferUi;
 use super::lesson_find::{Find, Reveal};
 use super::lesson_homework::LessonHomework;
 use super::lesson_next::derive_waits;
@@ -70,6 +71,13 @@ pub(crate) struct Work {
 	pub(crate) approvals: Vec<ApprovalItem>,
 	pub(crate) reading: Option<FigureData>,
 	pub(crate) jobs: Vec<BackgroundJob>,
+}
+
+impl Work {
+	/// Whether the page waits on it: a turn runs, or a request waits for its answer.
+	pub(crate) fn is_waited_for(&self) -> bool {
+		self.turn_live || !self.approvals.is_empty()
+	}
 }
 
 pub(crate) struct LessonPage {
@@ -143,6 +151,7 @@ pub(crate) struct LessonPage {
 	pub(crate) homework: LessonHomework,
 	pub(crate) panels: LessonPanels,
 	pub(crate) approvals: ApprovalUi,
+	pub(crate) move_offer: MoveOfferUi,
 	pub(crate) stopping_jobs: HashSet<SharedString>,
 	/// The diagram or figure shown large over the lesson, kept here so a reload never closes it.
 	pub(crate) enlarged: Option<(Enlarged, Open, Entity<FitView>)>,
@@ -247,6 +256,7 @@ impl LessonPage {
 			homework: LessonHomework::new(),
 			panels: LessonPanels::new(),
 			approvals: ApprovalUi::new(),
+			move_offer: MoveOfferUi::default(),
 			stopping_jobs: HashSet::new(),
 			enlarged: None,
 			stream_passage: None,
@@ -432,6 +442,7 @@ impl LessonPage {
 		self.homework.reset();
 		self.panels.reset();
 		self.approvals.reset();
+		self.move_offer = MoveOfferUi::default();
 		self.stopping_jobs.clear();
 		self.enlarged = None;
 		self.stream_passage = None;
@@ -593,6 +604,8 @@ pub(crate) struct LessonModel {
 	pub(crate) page: Entity<LessonPage>,
 	pub(crate) teacher: SharedString,
 	pub(crate) space: Option<crate::records::spaces::SpaceRef>,
+	/// The space this chat is offered a move to.
+	pub(crate) move_offer: Option<crate::records::spaces::SpaceRef>,
 	pub(crate) dock_width: Option<f32>,
 	pub(crate) agent_models: AgentModels,
 	/// What Ideas aims at besides the chat itself: its space, deadlines and open file.

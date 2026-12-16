@@ -516,3 +516,20 @@ fn space_cache_invalidates_on_same_size_write_and_prunes_expired_removed_files()
 	let pruned = prune_removed_files(&cached, clock::now_ms() + 15 * 86_400_000);
 	assert!(pruned.get("removedFiles").is_none());
 }
+
+#[test]
+fn the_list_says_where_a_new_space_fits_only_while_the_offer_stands() {
+	let (store, _, _) = store();
+	let target = store.create_space(&json!({ "name": "CSE 21" })).unwrap()["id"].as_str().unwrap().to_owned();
+	let new = store.create_space(&json!({ "name": "Induction proofs" })).unwrap()["id"].as_str().unwrap().to_owned();
+	let listed = |store: &SpaceStore| store.list_spaces().into_iter().find(|line| line["id"].as_str() == Some(&new)).unwrap().get("fits").cloned();
+	assert_eq!(listed(&store), None);
+	store.update_space(&new, &json!({ "fits": target })).unwrap();
+	assert_eq!(listed(&store), Some(Json::from(target.as_str())));
+	store.update_space(&target, &json!({ "closed": true })).unwrap();
+	assert_eq!(listed(&store), None, "a closed space is still offered");
+	store.update_space(&target, &json!({ "closed": false })).unwrap();
+	assert_eq!(listed(&store), Some(Json::from(target.as_str())));
+	assert!(store.delete_space(&target).unwrap());
+	assert_eq!(listed(&store), None, "a deleted space is still offered");
+}

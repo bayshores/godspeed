@@ -17,6 +17,7 @@ use super::foot::foot;
 use super::record::{answered, aside, concluded, plate, step_block, thinking_row};
 use super::seen::LessonSeen;
 use super::turn::TurnParts;
+use super::move_offer::move_offer_card;
 use super::wait::wait_block;
 use crate::kit::corner_room;
 use crate::kit::cull::{BlockHeightCache, ViewportBand, ViewportSlot, plan_viewport};
@@ -27,7 +28,7 @@ use crate::kit::words::{Role, in_role};
 use crate::look::ActiveLook as _;
 use crate::motion::Travel;
 use crate::motion::glide::{glide, glide_card};
-use crate::pages::lesson::{Block, LessonModel, LessonPage, Waits};
+use crate::pages::lesson::{Block, LessonModel, LessonPage, Waits, Work};
 
 pub(crate) const MEASURE: f32 = 668.;
 const STEPS_APART: f32 = 40.;
@@ -339,6 +340,10 @@ pub(crate) fn reading_column(
 	let wait = wait_block(&model.page, seen.work.as_ref(), &seen.steps, &model.teacher, show_reading_paper, window, cx);
 	let wait_head = show_step_heads.then_some(wait_label).flatten();
 	items.push(step_block(wait_head.as_ref(), &seen.plan_steps, wait, MEASURE, cx).pt(px(if seen.work.is_some() { wait_apart } else { 0. })).into_any_element());
+	// The offer waits for the teacher to be done, as the reply it stands under does.
+	let at_work = seen.work.as_ref().is_some_and(Work::is_waited_for);
+	let offer = model.move_offer.as_ref().filter(|_| !at_work).map(|to| div().w_full().pt(px(BLOCKS_APART)).child(move_offer_card(&model.page, to, cx)));
+	items.push(div().w_full().max_w(px(MEASURE)).child(glide("lesson:move-offer", div().w_full().children(offer), window, cx)).into_any_element());
 	let notes_strip = end_notes_block(&model.page, seen.end_notes.as_ref(), seen.end_notes_arrived, color, window, cx);
 	items.push(div().w_full().max_w(px(MEASURE)).child(notes_strip).into_any_element());
 

@@ -238,6 +238,41 @@ fn an_old_folder_chat_in_no_space_moves_to_the_picked_space_before_any_turn() {
 	assert_eq!(desk.app.stores.chats.get_chat(&chat_id).unwrap()["spaceId"], made);
 }
 
+/// A chat whose new space the teacher said fits another is offered the move once, as the window's
+/// card offers it, and `/move` takes it: the chat goes there and the emptied new space goes.
+#[test]
+fn a_chat_that_fits_another_space_is_offered_the_move_once_and_move_takes_it() {
+	let desk = Desk::bare("fits");
+	let open = desk.app.stores.spaces.create_space(&json!({ "name": "CSE 29" })).unwrap()["id"].str_or_empty().to_owned();
+	let mut screen = desk.terminal();
+	screen.read_to(PROMPT);
+	screen.type_line("2");
+	screen.read_to(PROMPT);
+	screen.type_line("/move");
+	assert_eq!(screen.read_to(PROMPT), "The chat begins with your first message.\n> ");
+	desk.agent.push(vec![says("A loop repeats.")]);
+	screen.type_line("Loops");
+	assert_eq!(screen.read_to(PROMPT), "A loop repeats.\n\n> ");
+	let folder = desk.code.to_string_lossy().into_owned();
+	let chat = folder_chat(&desk.app, &folder).expect("the folder has its chat");
+	let (chat_id, new_space) = (chat["id"].str_or_empty().to_owned(), chat["spaceId"].str_or_empty().to_owned());
+	screen.type_line("/move");
+	assert_eq!(screen.read_to(PROMPT), "No space was offered for this chat.\n> ");
+
+	// What the teacher's naming call saves.
+	gs_services::spaces::update_space(&desk.app, &new_space, &json!({ "name": "Loops in C", "fits": open })).unwrap();
+	desk.agent.push(vec![says("It ends when its test fails.")]);
+	screen.type_line("When does it end?");
+	assert_eq!(screen.read_to(PROMPT), "It ends when its test fails.\n\nThis fits your CSE 29 space. Type /move to move this chat there.\n> ");
+	desk.agent.push(vec![says("Yes.")]);
+	screen.type_line("Always?");
+	assert_eq!(screen.read_to(PROMPT), "Yes.\n\n> ", "the offer was said twice");
+	screen.type_line("/move");
+	assert_eq!(screen.read_to(PROMPT), "This chat is in CSE 29 now.\n> ");
+	assert_eq!(desk.app.stores.chats.get_chat(&chat_id).unwrap()["spaceId"], json!(open));
+	assert!(desk.app.stores.spaces.get_space(&new_space).is_none(), "the emptied new space stayed");
+}
+
 /// An old chat with no space may take a new one while open spaces are listed, and when the window
 /// deleted that chat before the pick, the new chat begins in a new space of its own, made with it.
 #[test]

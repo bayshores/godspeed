@@ -356,6 +356,42 @@ mod tests {
 	}
 
 	#[tokio::test]
+	async fn naming_a_new_space_may_say_which_other_space_its_chat_fits() {
+		let root = scratch_dir("workspace-tools-fits");
+		let app = test_app(&root);
+		let other = app.stores.spaces.create_space(&json!({ "name": "CSE 21" })).unwrap()["id"].str_or_empty().to_owned();
+		let closed = app.stores.spaces.create_space(&json!({ "name": "Old" })).unwrap()["id"].str_or_empty().to_owned();
+		crate::spaces::update_space(&app, &closed, &json!({ "closed": true })).unwrap();
+		let new_space = || {
+			let id = crate::spaces::add_new_space(&app).unwrap()["id"].str_or_empty().to_owned();
+			let chat = app.stores.chats.create_chat("Induction", Some("study"), Some(&id), None, &[]).unwrap()["id"].str_or_empty().to_owned();
+			(workspace_fn_tools(&app, FolderAgent::Claude, &chat, &app.stores.settings.effective_settings().unwrap(), Notes::Off), id)
+		};
+		let fits = |id: &str| app.stores.spaces.get_space(id).unwrap().get("fits").cloned();
+
+		let (tools, id) = new_space();
+		let named = run_fn(&tools, "update_space", json!({ "space_id": id, "only_if_unnamed": true, "name": "Induction proofs", "fits_space_id": other })).await;
+		assert!(named["content"][0]["text"].str_or_empty().contains("moveTo"), "{named:?}");
+		assert_eq!(fits(&id), Some(json!(other)));
+		// Named now, it is a space like any other: a later call offers nothing.
+		crate::spaces::update_space(&app, &id, &json!({ "fits": null })).unwrap();
+		let later = run_fn(&tools, "update_space", json!({ "space_id": id, "description": "More", "fits_space_id": other })).await;
+		assert!(later["content"][0]["text"].str_or_empty().contains("No move was offered"), "{later:?}");
+		assert_eq!(fits(&id), None);
+
+		// A space that is closed, gone, or the new space itself is no place to move to.
+		for wrong in [closed.as_str(), "spc_gone"] {
+			let (tools, id) = new_space();
+			let named = run_fn(&tools, "update_space", json!({ "space_id": id, "only_if_unnamed": true, "name": "Induction proofs", "fits_space_id": wrong })).await;
+			assert!(named["content"][0]["text"].str_or_empty().contains("No move was offered"), "{named:?}");
+			assert_eq!((fits(&id), app.stores.spaces.get_space(&id).unwrap()["name"].as_str()), (None, Some("Induction proofs")), "the name was not saved");
+		}
+		let (tools, id) = new_space();
+		run_fn(&tools, "update_space", json!({ "space_id": id, "only_if_unnamed": true, "name": "Induction proofs", "fits_space_id": id })).await;
+		assert_eq!(fits(&id), None);
+	}
+
+	#[tokio::test]
 	async fn workspace_fn_tools_defaults_space_id_without_overwriting_cross_space_or_global_calls() {
 		let root = scratch_dir("workspace-tools-default-space");
 		let app = test_app(&root);

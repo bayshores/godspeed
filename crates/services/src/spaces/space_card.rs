@@ -14,7 +14,7 @@ use gs_core::contracts::chat::ChatKind;
 use gs_core::contracts::space::is_recording_file;
 use gs_core::graph::topics::resolve_topics;
 use gs_core::messages::native_messages::new_space_context_message;
-use gs_core::spaces::space_record::is_unnamed;
+use gs_core::spaces::space_record::{fits_into, is_unnamed};
 use gs_json::{Json, Obj, json};
 
 use crate::App;
@@ -145,11 +145,16 @@ pub(crate) fn space_topics(app: &App, space_id: &str) -> Result<Vec<Json>, Strin
 }
 
 /// A plain chat's space card: `space_card_for`, with `unnamed` while nobody has named the space,
-/// which asks the teacher to name it. Only a plain chat's teacher has the tool that names one.
+/// which asks the teacher to name it, and then `others`, the learner's other open spaces, of which
+/// the teacher may say the chat fits one. Only a plain chat's teacher has the tool that does both.
 pub(crate) fn chat_space_card(app: &App, record: &Json) -> Result<Json, String> {
 	let mut card = space_card_for(app, record)?;
 	if is_unnamed(record) && let Some(obj) = card.as_obj_mut() {
 		obj.insert("unnamed", true);
+		let others: Vec<Json> = app.stores.spaces.list_space_records().iter().filter(|other| fits_into(other, record)).map(|other| json!({ "id": other["id"], "name": other["name"], "description": other["description"] })).collect();
+		if !others.is_empty() {
+			obj.insert("others", others);
+		}
 	}
 	Ok(card)
 }

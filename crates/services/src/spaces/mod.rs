@@ -44,7 +44,7 @@ pub(crate) use folder::unlink_folder;
 pub use folder_ops::{move_tree_entry, trash_tree_entry};
 pub use folder_tree::{tree_file_preview, tree_pdf_page};
 pub(crate) use kept_pages::{keep_page, kept_pages_at};
-pub use lifecycle::{add_new_space, delete_space, drop_untouched_spaces, move_chat_to_new_space, move_chat_to_space, untouched_space_ids, update_space};
+pub use lifecycle::{MovedToFit, add_new_space, delete_space, drop_untouched_spaces, fitting_space, move_chat_to_fitting_space, move_chat_to_new_space, move_chat_to_space, untouched_space_ids, update_space};
 pub(crate) use lifecycle::new_space_with;
 pub use old_sheets::move_old_sheets;
 pub use pipeline::start_space_scanner;

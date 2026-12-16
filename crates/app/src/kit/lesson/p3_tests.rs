@@ -50,6 +50,7 @@ fn snapshot_with_space(cx: &HeadlessAppContext) -> Snapshot {
 		found: Vec::new(),
 		file_count: 0,
 		linked_folder: None,
+		fits: None,
 	}]);
 	data
 }

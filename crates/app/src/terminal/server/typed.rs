@@ -10,6 +10,7 @@ use gs_core::messages::input_events::{About, ChatInput};
 use gs_core::session::question_core::question_answer_input;
 use gs_json::Json;
 use gs_services::app::open_page::bring_chat_forward;
+use gs_services::spaces::move_chat_to_fitting_space;
 use gs_services::turns::active_turns::turns_begun;
 use gs_services::turns::chats::awaits_reply;
 use gs_services::turns::folder_chats::{create_folder_chat, create_folder_chat_in_new_space, go_on_in_folder};
@@ -24,7 +25,7 @@ use crate::records::lesson::{LessonLoad, PendingQuestion};
 use crate::records::lesson_approvals::parse_approval;
 use crate::records::send::{NotSent, send_input, steer};
 use crate::records::settings_agent::read_agent_health;
-use crate::terminal::text::{SEND_AGAIN, TRY_AGAIN, Typed, asks_for_test, asks_to_open, not_ready_text, typed_under, unseen_saves_text, yes_or_no};
+use crate::terminal::text::{SEND_AGAIN, TRY_AGAIN, Typed, asks_for_test, asks_to_move, asks_to_open, moved_text, not_ready_text, typed_under, unseen_saves_text, yes_or_no};
 
 /// The largest file of code a typed file name sends as an answer.
 const CODE_FILE_BYTES: u64 = 200_000;
@@ -69,6 +70,9 @@ pub(super) struct GivenAnswer {
 	pub(super) words: String,
 }
 
+/// What a line that needs a chat says before the chat has begun.
+const NOT_BEGUN: &str = "The chat begins with your first message.";
+
 impl Terminal {
 	/// What a typed line does, by what waits: it picks the chat's space, begins the chat,
 	/// answers a permission card, steers the running turn, or is a message. Under a waiting
@@ -94,6 +98,9 @@ impl Terminal {
 		}
 		if asks_to_open(words) {
 			return self.open_window().await;
+		}
+		if asks_to_move(words) {
+			return self.move_to_fit().await;
 		}
 		let Some((chat_id, from)) = self.view.as_ref().map(|view| (view.chat_id().to_owned(), view.sent_from())) else {
 			if let Some(picked) = self.listed_chat(words) {
@@ -267,13 +274,28 @@ impl Terminal {
 
 	/// Brings the window forward on the chat this terminal shows, where its figures show.
 	async fn open_window(&mut self) -> Result<(), String> {
-		let Some(chat_id) = self.chat_id().map(str::to_owned) else { return self.say(&format!("The chat begins with your first message.\n{PROMPT}")).await };
+		let Some(chat_id) = self.chat_id().map(str::to_owned) else { return self.say(&format!("{NOT_BEGUN}\n{PROMPT}")).await };
 		if let Err(why) = bring_chat_forward(&self.app, &chat_id) {
 			eprintln!("[terminal command] {chat_id}: the window did not come forward: {why}");
 			return self.say(&format!("Open godspeed to see it.\n{PROMPT}")).await;
 		}
 		// A running turn goes on and prints.
 		if is_turn_running(&self.app, &chat_id) { Ok(()) } else { self.say(PROMPT).await }
+	}
+
+	/// Moves the chat into the space it was offered, as the window card's "Move it there" does.
+	async fn move_to_fit(&mut self) -> Result<(), String> {
+		let Some(chat_id) = self.chat_id().map(str::to_owned) else { return self.say(&format!("{NOT_BEGUN}\n{PROMPT}")).await };
+		let said = match move_chat_to_fitting_space(&self.app, &chat_id).await {
+			Ok(moved) => {
+				let (app, to) = (self.app.clone(), moved.to);
+				let name = blocking("terminal command space name", move || app.stores.spaces.get_space(&to).map(|space| space["name"].str_or_empty().to_owned())).await?;
+				moved_text(&name.unwrap_or_default())
+			}
+			Err(failure) => failure.error,
+		};
+		// A running turn refused the move, goes on and prints.
+		self.say(&format!("{said}\n{}", if is_turn_running(&self.app, &chat_id) { "" } else { PROMPT })).await
 	}
 
 	/// True when the teacher can take the learner's line now, as the Ask box reads it. Otherwise

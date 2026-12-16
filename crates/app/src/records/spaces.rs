@@ -25,6 +25,8 @@ pub(crate) struct Space {
 	pub(crate) file_count: usize,
 	/// The linked folder path on disk when the space is linked to a folder.
 	pub(crate) linked_folder: Option<SharedString>,
+	/// The other space the teacher said this new space's chat belongs in.
+	pub(crate) fits: Option<SharedString>,
 }
 
 impl Space {
@@ -40,6 +42,7 @@ impl Space {
 			found: Vec::new(),
 			file_count: summary["fileCount"].as_f64().map_or(0, |n| n as usize),
 			linked_folder: summary["linkedFolder"].opt_shared(),
+			fits: summary["fits"].opt_shared(),
 		}
 	}
 
@@ -95,7 +98,7 @@ mod tests {
 	#[test]
 	fn a_summary_keeps_its_id_name_color_and_closed_and_missing_fields_are_empty() {
 		let space = Space::from_summary(&json!({ "id": "spc_1", "name": "Calculus", "closed": true, "color": 3, "fileCount": 3, "linkedFolder": "/Users/test/Calc" }));
-		assert_eq!(space, Space { id: "spc_1".into(), name: "Calculus".into(), color_index: 2, tint: None, closed: true, found: vec![], file_count: 3, linked_folder: Some("/Users/test/Calc".into()) });
+		assert_eq!(space, Space { id: "spc_1".into(), name: "Calculus".into(), color_index: 2, tint: None, closed: true, found: vec![], file_count: 3, linked_folder: Some("/Users/test/Calc".into()), fits: None });
 		let bare = Space::from_summary(&json!({ "id": "spc_2" }));
 		assert_eq!((bare.name.as_ref(), bare.color_index, bare.closed), ("", 0, false));
 		assert_eq!(Space::from_summary(&json!({ "id": "spc_3", "color": 9 })).color_index, 0, "a color outside 1 to 8 is the first");

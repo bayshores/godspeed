@@ -21,6 +21,7 @@ mod lesson_approvals;
 mod lesson_drafts;
 mod lesson_find;
 mod lesson_input;
+pub(crate) mod lesson_move_offer;
 pub(crate) mod lesson_next;
 pub(crate) mod lesson_homework;
 pub(crate) mod lesson_panels;

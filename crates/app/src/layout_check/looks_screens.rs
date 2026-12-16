@@ -16,7 +16,7 @@ use super::lesson_views::{QUIET, load_arrival, play_for};
 use super::reach::click_in_sight;
 use super::screens::{self, Screen};
 use super::{
-	click_and_settle, progress_views, screens_ask, screens_corner_cards, screens_diagrams, screens_first_run, screens_graph, screens_lesson_layout, screens_lesson_panels, screens_mock, screens_one_window,
+	click_and_settle, progress_views, screens_ask, screens_corner_cards, screens_diagrams, screens_first_run, screens_graph, screens_lesson_layout, screens_lesson_panels, screens_mock, screens_move_offer, screens_one_window,
 	screens_plugins_demos, screens_questions, screens_settings, screens_sync, screens_tab_row, screens_teacher, settle, teacher_key,
 };
 use crate::derive::activity::ReadyLesson;
@@ -89,6 +89,11 @@ pub(super) fn more_screens() -> Vec<(&'static str, &'static str, Screen)> {
 			},
 		),
 		("lesson-layout:all", "reg:lesson:problem-strip", screen("open-problem", lesson(), open_problem)),
+		(
+			"move-offer:all",
+			"reg:lesson:move-offer",
+			Screen { data: screens_move_offer::offer_snapshot, ..screen("move-offer", Place::SavedLesson(screens_move_offer::OFFER_CHAT.into()), screens_move_offer::show_offer) },
+		),
 		("lesson-panels:all", "reg:menu:lesson-more", screen("lesson-more", lesson(), lesson_more)),
 		(
 			"mock:all",

@@ -18,6 +18,7 @@ use gs_core::messages::role::Role;
 use gs_core::session::problem_testing::{TestRun, TestRunEvent};
 use gs_json::Json;
 use gs_services::app::teacher_name;
+use gs_services::spaces::fitting_space;
 use gs_services::turns::folder_chats::{chats_to_go_on_with, folder_chat, space_holding};
 use gs_services::turns::learner_sent::SentFrom;
 use gs_services::turns::review::due_reviews_for;
@@ -30,7 +31,7 @@ use tokio::net::UnixStream;
 use tokio::net::unix::OwnedWriteHalf;
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use super::text::{answered_text, approval_text, is_streamed, item_text, opening_text, problem_text, question_text, sent_text, stream_step, test_run_text, unwatched_text};
+use super::text::{answered_text, approval_text, is_streamed, item_text, move_offer_text, opening_text, problem_text, question_text, sent_text, stream_step, test_run_text, unwatched_text};
 use self::space_pick::open_and_closed;
 use super::wire::{FromTerminal, PROMPT, print_line};
 use crate::derive::learner_files::learner_said;
@@ -181,6 +182,8 @@ struct Terminal {
 	picking: Vec<Space>,
 	/// The space question waits for its answer.
 	asking: bool,
+	/// The space this terminal said the chat fits, so it says the offer once.
+	offered: Option<String>,
 	/// The folder's chat from before every chat had a space, until it is in the space picked for it.
 	homing: Option<Json>,
 	/// The space a chat not begun yet goes in. None once nothing is asked: a new one, made with it.
@@ -223,7 +226,7 @@ struct Terminal {
 
 impl Terminal {
 	fn new(app: Arc<gs_services::App>, out: OwnedWriteHalf, folder: String) -> Terminal {
-		Terminal { app, out, folder, view: None, picking: Vec::new(), asking: false, homing: None, space_id: None, going_on: Vec::new(), shown: 0, seen: HashSet::new(), cards: HashMap::new(), prints: 0, streaming: String::new(), streamed: false, awaiting_settle: false, joins_turn: false, line_ended: true, prompted: false, gone: false, held: None, tests: None, held_run: None, unwatched: None, sent_meanwhile: Vec::new() }
+		Terminal { app, out, folder, view: None, picking: Vec::new(), asking: false, offered: None, homing: None, space_id: None, going_on: Vec::new(), shown: 0, seen: HashSet::new(), cards: HashMap::new(), prints: 0, streaming: String::new(), streamed: false, awaiting_settle: false, joins_turn: false, line_ended: true, prompted: false, gone: false, held: None, tests: None, held_run: None, unwatched: None, sent_meanwhile: Vec::new() }
 	}
 
 	async fn say(&mut self, text: &str) -> Result<(), String> {
@@ -334,6 +337,7 @@ impl Terminal {
 		// A running turn's steps and card come after what it has said so far: `join_turn`.
 		if !load.running {
 			self.show_waiting(&load).await?;
+			self.say_offer().await?;
 			// A card of work in the background comes last: a typed line answers it first.
 			self.show_work().await?;
 			if !self.prompted {
@@ -482,10 +486,25 @@ impl Terminal {
 		}
 		self.show_waiting(load).await?;
 		self.maybe_say_unwatched().await?;
+		self.say_offer().await?;
 		if !self.prompted {
 			self.say_apart(PROMPT).await?;
 		}
 		Ok(())
+	}
+
+	/// The offer to move the chat into the space the teacher said it fits, said once in this
+	/// terminal: after the reply that made it, or on coming back to the chat while it stands.
+	async fn say_offer(&mut self) -> Result<(), String> {
+		let Some(chat_id) = self.chat_id().map(str::to_owned) else { return Ok(()) };
+		let app = self.app.clone();
+		let Some(to) = blocking("terminal command offer", move || fitting_space(&app, &chat_id)).await? else { return Ok(()) };
+		let id = to["id"].str_or_empty();
+		if self.offered.as_deref() == Some(id) {
+			return Ok(());
+		}
+		self.offered = Some(id.to_owned());
+		self.say_apart(&format!("{}\n", move_offer_text(to["name"].str_or_empty()))).await
 	}
 
 	/// The record's items not yet shown, leaving out the teacher's words when `streamed`.

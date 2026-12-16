@@ -70,7 +70,7 @@ pub(crate) fn background_job_row(
 /// The wait for `work`, with `steps` listed unless a job row lists them. Folded to nothing once the
 /// teacher is done. `show_reading` is false while an open problem stands in `Left` or `Pinned`.
 pub(crate) fn wait_block(page: &Entity<LessonPage>, work: Option<&Work>, steps: &[SharedString], teacher: &str, show_reading: bool, window: &mut Window, cx: &mut App) -> AnyElement {
-	let content = work.filter(|w| w.turn_live || !w.approvals.is_empty()).map(|work| {
+	let content = work.filter(|work| work.is_waited_for()).map(|work| {
 		let moves = cx.look().moves.lesson;
 		let risen = work.opened.at(moves.wait, Duration::ZERO, Travel::Place, window, cx);
 		let faded = work.opened.at(moves.wait, Duration::ZERO, Travel::Tone, window, cx);

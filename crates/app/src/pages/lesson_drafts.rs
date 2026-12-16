@@ -7,9 +7,11 @@ use gpui_kit::{App, Context, Entity, SharedString, Window};
 
 use super::lesson::{Asking, LessonModel, LessonPage, LessonPlanSnapshot, Waits};
 use crate::derive::ideas::IdeaFacts;
+use crate::derive::spaces::move_offer;
 use crate::frame::Frame;
 use crate::records::feed::Snapshot;
 use crate::records::lesson::KeptItem;
+use crate::records::spaces::SpaceRef;
 use crate::view_state::{LessonDraft, QuestionDraft};
 use crate::writing::MathBand;
 
@@ -170,8 +172,10 @@ impl LessonPage {
 
 impl LessonModel {
 	pub(crate) fn new(data: &Snapshot, space: Option<&SharedString>, frame: Entity<Frame>, page: Entity<LessonPage>, dock_width: Option<f32>, ideas: IdeaFacts) -> LessonModel {
-		let space = space.and_then(|id| data.spaces.ready()?.iter().find(|each| &each.id == id)).map(crate::records::spaces::SpaceRef::of);
-		LessonModel { frame, page, teacher: data.teacher_name(), space, dock_width, agent_models: data.models.clone(), ideas: Rc::new(ideas) }
+		let spaces = data.spaces.ready().map_or(&[][..], Vec::as_slice);
+		let move_offer = space.and_then(|id| move_offer(spaces, id)).map(SpaceRef::of);
+		let space = space.and_then(|id| spaces.iter().find(|each| &each.id == id)).map(SpaceRef::of);
+		LessonModel { frame, page, teacher: data.teacher_name(), space, move_offer, dock_width, agent_models: data.models.clone(), ideas: Rc::new(ideas) }
 	}
 
 	/// Active study plan or homework problem-list snapshot for the right workspace column.

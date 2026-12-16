@@ -30,6 +30,8 @@ const ALLOW: &str = "Allow it? Type y or n.";
 const APPROVE: &str = "Approve it? Type y or n.";
 /// The line that runs the open problem's test.
 const TEST_KEY: &str = "/test";
+/// The line that moves the chat into the space it was offered.
+const MOVE_KEY: &str = "/move";
 /// Under a line that did not go: an empty Enter sends it again.
 pub(super) const SEND_AGAIN: &str = "Press Enter here to send it again.";
 /// Under a line the chat saved whose reply did not start: an empty Enter asks for the reply again.
@@ -160,6 +162,21 @@ pub(super) fn asks_for_test(words: &str) -> bool {
 /// True when `words` is the line that brings the window forward on the chat.
 pub(super) fn asks_to_open(words: &str) -> bool {
 	words == OPEN_KEY
+}
+
+pub(super) fn asks_to_move(words: &str) -> bool {
+	words == MOVE_KEY
+}
+
+/// The offer to move the chat into the space `name`, as the window's card says it, and the line
+/// that takes it.
+pub(super) fn move_offer_text(name: &str) -> String {
+	format!("This fits your {name} space. Type {MOVE_KEY} to move this chat there.")
+}
+
+/// What is said once the chat is in the space `name` it was offered.
+pub(super) fn moved_text(name: &str) -> String {
+	format!("This chat is in {name} now.")
 }
 
 /// The terminal's first line on a chat, with the chat's `title` and its space's name and how many
@@ -432,6 +449,8 @@ mod tests {
 		assert_eq!(due_text(1, "CSE 29").as_deref(), Some("1 Quick check question is due in CSE 29."));
 		assert_eq!(due_text(0, "CSE 29"), None);
 		assert!(asks_to_open("/open") && !asks_to_open("/open it") && !asks_to_open("open"));
+		assert!(asks_to_move("/move") && !asks_to_move("/move it") && !asks_to_move("move"));
+		assert_eq!(move_offer_text("CSE 21"), "This fits your CSE 21 space. Type /move to move this chat there.");
 		assert_eq!(figure_text(), "A figure. Type /open to see it.");
 	}
 

@@ -2,7 +2,7 @@
 
 use gs_core::contracts::space::{Replies, clean_signature};
 use gs_core::spaces::space_path::{CleanPath, clean_path};
-use gs_core::spaces::space_record::is_unnamed;
+use gs_core::spaces::space_record::{fits_into, is_unnamed};
 use gs_core::spaces::space_tools::ToolOutcome;
 use gs_json::{Json, Obj, json};
 use gs_search::index::PassageRef;
@@ -165,6 +165,13 @@ impl SpaceActions {
 		if let Some(path) = &path {
 			patch.insert("path", path.path.clone());
 		}
+		// Only a new space being named says where its chat fits: the offer is never made in a
+		// space the learner built.
+		let fits = args["fits_space_id"].as_str().filter(|_| is_unnamed(&record));
+		let fits = fits.filter(|id| self.app.stores.spaces.get_space(id).is_some_and(|other| fits_into(&other, &record)));
+		if let Some(fits) = fits {
+			patch.insert("fits", fits);
+		}
 		let space = match update_space(&self.app, space_id, &Json::Obj(patch)) {
 			Ok(space) => space,
 			Err(failure) => return ToolOutcome::Err(failure.error),
@@ -187,8 +194,15 @@ impl SpaceActions {
 		if let Some(path) = &path {
 			changed.insert("path", path_answer(path));
 		}
+		let mut answer = json!({ "spaceId": space_id, "changed": Json::Obj(changed) });
+		if let (Some(obj), true) = (answer.as_obj_mut(), given(args, "fits_space_id")) {
+			match fits {
+				Some(fits) => obj.insert("offered", json!({ "moveTo": fits })),
+				None => obj.insert("note", "No move was offered: fits_space_id is for naming a new space, and names another open space of the learner's."),
+			};
+		}
 		let label = format!("{verb} {}", space["name"].str_or_empty());
-		self.done(json!({ "spaceId": space_id, "changed": Json::Obj(changed) }), vec![change(label, &Json::from(space_id), "space", space_id, "/space")])
+		self.done(answer, vec![change(label, &Json::from(space_id), "space", space_id, "/space")])
 	}
 
 	pub fn link_space_folder(&self, args: &Json) -> ToolOutcome {

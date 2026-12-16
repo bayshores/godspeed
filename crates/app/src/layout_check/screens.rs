@@ -21,7 +21,7 @@ use gs_base::clock;
 
 use super::lesson_fixture::CHAT_ID;
 use super::lesson_views::{LESSON_ARMS, LESSON_STATES, LessonShows, lesson_screen, lesson_screens};
-use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, progress_views, screens_approvals, screens_ask, screens_calc, screens_deadlines, screens_diagrams, screens_fields, screens_files, screens_first_run, screens_graph, screens_graph_facts, screens_graph_shapes, screens_graph_spaces, screens_corner_cards, screens_lesson_layout, screens_lesson_panels, screens_live_lesson, screens_mock, screens_one_window, screens_os_menus, screens_plugins_demos, screens_popups, screens_questions, screens_reading, screens_settings, screens_settings_agent, screens_sound, screens_space_dialogs, screens_state, screens_study, screens_sync, screens_teacher, settle, shortcuts, tab_order, views};
+use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, progress_views, screens_approvals, screens_ask, screens_calc, screens_deadlines, screens_diagrams, screens_fields, screens_files, screens_first_run, screens_graph, screens_graph_facts, screens_graph_shapes, screens_graph_spaces, screens_corner_cards, screens_lesson_layout, screens_lesson_panels, screens_live_lesson, screens_mock, screens_move_offer, screens_one_window, screens_os_menus, screens_plugins_demos, screens_popups, screens_questions, screens_reading, screens_settings, screens_settings_agent, screens_sound, screens_space_dialogs, screens_state, screens_study, screens_sync, screens_teacher, settle, shortcuts, tab_order, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::pages::lesson::{Waits};
@@ -98,6 +98,7 @@ pub(super) const NAMED: &[(&str, fn())] = &[
 	("lesson-panels:all", screens_lesson_panels::lesson_panels_head_more_and_docks_pass_at_all_four_widths),
 	("live-lesson:all", screens_live_lesson::live_lesson_turn_stream_approvals_stop_and_exit_work_end_to_end),
 	("mock:all", screens_mock::mock_screens_and_live_flows_pass_at_all_four_widths),
+	("move-offer:all", screens_move_offer::the_move_offer_stands_under_the_reply_at_all_four_widths_and_waits_for_the_teacher),
 	("one-window:all", screens_one_window::one_window_phase_1_screens_zoom_and_motion_pass_and_capture_shots),
 	("os-menus:all", screens_os_menus::os_menu_actions_route_places_zoom_and_about_dialog_cleanly),
 	("plugins-demos:all", screens_plugins_demos::plugins_and_demos_pass_at_all_four_widths),

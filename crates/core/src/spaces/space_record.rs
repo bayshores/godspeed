@@ -252,6 +252,9 @@ pub fn read_space_record(parsed: &Json, now: i64, fresh_color: impl FnOnce() -> 
 	if parsed["unnamed"].as_bool() == Some(true) {
 		out.insert("unnamed", true);
 	}
+	if is_str(&parsed["fits"]) {
+		out.insert("fits", parsed["fits"].clone());
+	}
 	if is_str(&parsed["linkedFolder"]) {
 		out.insert("linkedFolder", parsed["linkedFolder"].clone());
 	}
@@ -358,17 +361,24 @@ pub fn is_unnamed(record: &Json) -> bool {
 	record["unnamed"].as_bool() == Some(true)
 }
 
-/// Whether the record is as a new, unnamed space was made: nothing typed, added or picked in it,
-/// and not closed (a closed space is one the learner means to reopen). Its chats are not in the
-/// record; the caller counts them.
+/// Whether the record holds nothing but what names and colors the space (its name, description,
+/// icon and color, which every space has): no file, deadline, folder, rule or other pick, and not
+/// closed (a closed space is one the learner means to reopen). Its chats are not in the record;
+/// the caller counts them.
+pub fn is_bare(record: &Json) -> bool {
+	let unset = ["linkedFolder", "waitingDeadline", "signature", "note", "rules", "replies", "path"];
+	!record["closed"].truthy() && record["files"].items().is_empty() && record["deadlines"].items().is_empty() && unset.iter().all(|key| record.get(key).is_none())
+}
+
+/// Whether a chat of the new space `record` may be offered a move into `other`: an open space
+/// with a name, and another one.
+pub fn fits_into(other: &Json, record: &Json) -> bool {
+	other["id"] != record["id"] && !other["closed"].truthy() && !is_unnamed(other)
+}
+
+/// Whether the record is as a new, unnamed space was made: bare, and nobody named it.
 pub fn is_untouched(record: &Json) -> bool {
-	let unset = ["linkedFolder", "waitingDeadline", "signature", "icon", "note", "rules", "replies", "path"];
-	is_unnamed(record)
-		&& !record["closed"].truthy()
-		&& record["description"].str_or_empty().is_empty()
-		&& record["files"].items().is_empty()
-		&& record["deadlines"].items().is_empty()
-		&& unset.iter().all(|key| record.get(key).is_none())
+	is_unnamed(record) && is_bare(record) && record["description"].str_or_empty().is_empty() && record.get("icon").is_none()
 }
 
 /// A space's line in the space list.
@@ -431,6 +441,19 @@ mod tests {
 		let read = |unnamed: Json| read_space_record(&json!({ "id": "spc_a", "name": "New space", "createdAt": "c", "updatedAt": "u", "version": 13, "files": [], "unnamed": unnamed }), 0, || 1).unwrap();
 		assert!(is_untouched(&read(json!(true))));
 		assert!(read(json!(false)).get("unnamed").is_none());
+	}
+
+	#[test]
+	fn the_space_a_new_one_fits_is_read_back_and_must_be_another_open_named_space() {
+		let read = |fits: Json| read_space_record(&json!({ "id": "spc_a", "name": "Induction", "createdAt": "c", "updatedAt": "u", "version": 13, "files": [], "fits": fits }), 0, || 1).unwrap();
+		let fitting = read(json!("spc_b"));
+		assert_eq!(fitting["fits"], json!("spc_b"));
+		assert!(is_bare(&fitting), "a space that fits another holds nothing of its own yet");
+		assert!(read(json!(null)).get("fits").is_none());
+		assert!(fits_into(&json!({ "id": "spc_b", "name": "CSE 21" }), &fitting));
+		assert!(!fits_into(&json!({ "id": "spc_b", "name": "CSE 21", "closed": true }), &fitting), "a closed space is no place to move to");
+		assert!(!fits_into(&json!({ "id": "spc_b", "name": "New space", "unnamed": true }), &fitting), "nor is one nobody named");
+		assert!(!fits_into(&fitting, &fitting), "nor is the space itself");
 	}
 
 	#[test]
