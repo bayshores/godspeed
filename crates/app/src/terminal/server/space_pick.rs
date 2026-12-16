@@ -5,7 +5,7 @@
 //! space in its next reply. Every chat is in a space before it takes a turn.
 
 use gs_json::{Json, json};
-use gs_services::spaces::{add_new_space, move_chat_to_space, update_space};
+use gs_services::spaces::{move_chat_to_new_space, move_chat_to_space, update_space};
 use gs_services::turns::folder_chats::{CHAT_GONE, chats_to_go_on_with};
 
 use super::{PROMPT, Terminal, blocking, due_in};
@@ -61,19 +61,23 @@ impl Terminal {
 
 	/// The chat goes in a new space, which ends the question. A new chat's space is made with the
 	/// chat, at its first words, so a chat never begun leaves no space. The folder's chat from
-	/// before every chat had a space gets its space now and moves there.
+	/// before every chat had a space moves to one made with the move. When the window deleted that
+	/// chat meanwhile, a new one begins, in a new space of its own.
 	pub(super) async fn go_in_new(&mut self) -> Result<(), String> {
 		(self.picking, self.asking) = (Vec::new(), false);
-		if self.homing.is_some() {
-			let app = self.app.clone();
-			let space = match blocking("terminal command add space", move || add_new_space(&app)).await? {
-				Ok(space) => Space::from_summary(&space),
+		if let Some(chat) = self.homing.clone() {
+			let chat_id = chat["id"].str_or_empty().to_owned();
+			match move_chat_to_new_space(&self.app, &chat_id).await {
+				Ok(space) => return self.at_home(&chat, Space::from_summary(&space)).await,
 				Err(failure) => {
-					eprintln!("[terminal command] no new space was added: {}", failure.error);
-					return self.ask_again(&failure.error).await;
+					eprintln!("[terminal command] {chat_id} did not move to a new space: {}", failure.error);
+					if !self.is_gone(chat_id).await? {
+						return self.ask_again(&failure.error).await;
+					}
 				}
-			};
-			return self.go_in(space).await;
+			}
+			self.homing = None;
+			self.say(&format!("{CHAT_GONE}\n")).await?;
 		}
 		self.space_id = None;
 		let lines = self.topic_lines(&[]);
@@ -86,8 +90,15 @@ impl Terminal {
 	async fn go_in(&mut self, space: Space) -> Result<(), String> {
 		(self.picking, self.asking) = (Vec::new(), false);
 		if let Some(chat) = self.homing.clone() {
-			if self.move_home(&chat, space.clone()).await? {
-				return Ok(());
+			let chat_id = chat["id"].str_or_empty().to_owned();
+			match move_chat_to_space(&self.app, &chat_id, &space.id).await {
+				Ok(()) => return self.at_home(&chat, space).await,
+				Err(failure) => {
+					eprintln!("[terminal command] {chat_id} did not move to {}: {}", space.id, failure.error);
+					if !self.is_gone(chat_id).await? {
+						return self.ask_again(&failure.error).await;
+					}
+				}
 			}
 			self.homing = None;
 			self.say(&format!("{CHAT_GONE}\n")).await?;
@@ -100,23 +111,18 @@ impl Terminal {
 		self.say(&format!("{}\n{PROMPT}", lines.join("\n"))).await
 	}
 
-	/// Moves `chat` into `space`, as the window's Move to a space does, and goes on with it there.
-	/// When it cannot move, says why and asks again. False, with nothing said, when the window
-	/// deleted the chat meanwhile.
-	async fn move_home(&mut self, chat: &Json, space: Space) -> Result<bool, String> {
-		let chat_id = chat["id"].str_or_empty().to_owned();
-		if let Err(failure) = move_chat_to_space(&self.app, &chat_id, &space.id).await {
-			eprintln!("[terminal command] {chat_id} did not move to {}: {}", space.id, failure.error);
-			let (app, id) = (self.app.clone(), chat_id.clone());
-			if blocking("terminal command chat", move || app.stores.chats.get_chat(&id).is_none()).await? {
-				return Ok(false);
-			}
-			return self.ask_again(&failure.error).await.map(|()| true);
-		}
+	/// Whether the window deleted the chat that did not move.
+	async fn is_gone(&self, chat_id: String) -> Result<bool, String> {
+		let app = self.app.clone();
+		blocking("terminal command chat", move || app.stores.chats.get_chat(&chat_id).is_none()).await
+	}
+
+	/// Goes on with `chat`, moved into `space` as the window's Move to a space moves one.
+	async fn at_home(&mut self, chat: &Json, space: Space) -> Result<(), String> {
 		self.homing = None;
 		let (app, space_id) = (self.app.clone(), space.id.clone());
 		let due = blocking("terminal command due", move || due_in(&app, &space_id)).await?;
-		self.come_back(chat, Some((due, space))).await.map(|()| true)
+		self.come_back(chat, Some((due, space))).await
 	}
 
 	/// Says `why` the answer did not go through and asks again, from the spaces as they are now: the

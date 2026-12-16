@@ -238,6 +238,39 @@ fn an_old_folder_chat_in_no_space_moves_to_the_picked_space_before_any_turn() {
 	assert_eq!(desk.app.stores.chats.get_chat(&chat_id).unwrap()["spaceId"], made);
 }
 
+/// An old chat with no space may take a new one while open spaces are listed, and when the window
+/// deleted that chat before the pick, the new chat begins in a new space of its own, made with it.
+#[test]
+fn an_old_folder_chat_takes_a_new_space_and_one_deleted_meanwhile_leaves_none_behind() {
+	let desk = Desk::bare("old-new");
+	let teacher = teacher_name(&desk.app);
+	let folder = desk.code.to_string_lossy().into_owned();
+	let chat_id = desk.app.stores.chats.create_folder_chat("Swap", "study", None, &folder).unwrap()["id"].str_or_empty().to_owned();
+	let open = desk.app.stores.spaces.create_space(&json!({ "name": "CSE 29" })).unwrap()["id"].str_or_empty().to_owned();
+	let mut screen = desk.terminal();
+	screen.read_to(PROMPT);
+	screen.type_line("2");
+	assert_eq!(screen.read_to(PROMPT), format!("Back in \"Swap\" with {teacher}, in New space.\n{HOW_TO_BEGIN_ANOTHER}\n\n> "));
+	let moved = desk.app.stores.chats.get_chat(&chat_id).unwrap();
+	assert!(moved["spaceId"].as_str().is_some_and(|id| id != open), "the old chat did not move to a new space");
+
+	let desk = Desk::bare("old-gone");
+	let folder = desk.code.to_string_lossy().into_owned();
+	let chat_id = desk.app.stores.chats.create_folder_chat("Swap", "study", None, &folder).unwrap()["id"].str_or_empty().to_owned();
+	desk.app.stores.spaces.create_space(&json!({ "name": "CSE 29" })).unwrap();
+	let mut screen = desk.terminal();
+	screen.read_to(PROMPT);
+	assert!(desk.app.stores.chats.delete_chat(&chat_id));
+	screen.type_line("2");
+	assert_eq!(screen.read_to(PROMPT), format!("That chat was deleted.\n{ASK_TOPIC}\n> "));
+	assert_eq!(desk.app.stores.spaces.list_spaces().len(), 1, "a space was made for a chat that is gone");
+	desk.agent.push(vec![says("A loop repeats.")]);
+	screen.type_line("Loops");
+	assert_eq!(screen.read_to(PROMPT), "A loop repeats.\n\n> ");
+	let chat = folder_chat(&desk.app, &folder).expect("the folder has its new chat");
+	assert_eq!(desk.app.stores.spaces.get_space(chat["spaceId"].str_or_empty()).expect("the new chat's space")["unnamed"].as_bool(), Some(true));
+}
+
 /// The window may close the space the learner picked, or delete the folder's old chat, while the
 /// terminal waits: the learner reads why in a plain sentence, never a space id, and the question
 /// goes on from what is there now.

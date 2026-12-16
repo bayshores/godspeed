@@ -128,6 +128,7 @@ Locks outside `LockKey`, each guarding one piece of memory or one task:
 | Lock | Guards | Taken |
 |---|---|---|
 | `SpaceStore::coloring` | picking and saving a space's color, so two spaces never get the same one | Inside the space lock (`get_space` holds it through `try_lock`); nothing else is locked while it is held |
+| `SpacesState::new_spaces` | a new space made as one with its first chat or with the move of a chat into it, against the removal of new spaces left as made | Before any `LockKey`, never while one is held. Not re-entrant: nothing run inside `new_space_with` removes spaces |
 | `SpacesState::shortcut_sync` | one shortcut sync at a time (it rewrites the manifest) | Never while a `LockKey` is held; the sync reads spaces inside it, which takes `LockKey::Space` briefly |
 | `ExtractionState::graph_lock` | one graph extraction at a time (async mutex) | Never while a `LockKey` is held (a guard cannot cross an `.await`); the extraction takes graph and chat locks inside it |
 | `TurnsState::carrying_talk` | one carry-over of the terminal's old chats at a time, and one naming again of a chat an older build named by a paste's wrapper, so two reads of the talk list never carry a chat over or rename it twice | Before any chat lock, never while a `LockKey` is held; the carry-over writes chat records inside it |

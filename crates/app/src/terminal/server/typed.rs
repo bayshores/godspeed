@@ -12,7 +12,7 @@ use gs_json::Json;
 use gs_services::app::open_page::bring_chat_forward;
 use gs_services::turns::active_turns::turns_begun;
 use gs_services::turns::chats::awaits_reply;
-use gs_services::turns::folder_chats::{create_folder_chat, go_on_in_folder};
+use gs_services::turns::folder_chats::{create_folder_chat, create_folder_chat_in_new_space, go_on_in_folder};
 use gs_services::turns::learner_sent::SentFrom;
 use gs_services::turns::test_watch::{NO_TEST, start_test};
 use gs_services::turns::turn_work::live_turn_work;
@@ -296,7 +296,11 @@ impl Terminal {
 	/// meanwhile, the learner picks one again.
 	async fn begin(&mut self, words: &str) -> Result<(), String> {
 		let (app, text, space_id, folder) = (self.app.clone(), words.to_owned(), self.space_id.clone(), self.folder.clone());
-		let chat = match blocking("terminal command create", move || create_folder_chat(&app, &text, space_id.as_deref(), &folder)).await? {
+		let made = blocking("terminal command create", move || match space_id {
+			Some(space_id) => create_folder_chat(&app, &text, Some(&space_id), &folder),
+			None => create_folder_chat_in_new_space(&app, &text, &folder),
+		});
+		let chat = match made.await? {
 			Ok(Ok(chat)) => chat,
 			Ok(Err(refused)) => {
 				self.space_id = None;

@@ -121,7 +121,8 @@ pub fn add_new_space(app: &App) -> SpaceOutcome<Json> {
 }
 
 /// A new unnamed space with what `first` puts in it, its first chat, made as one:
-/// `drop_untouched_spaces` waits, so the space is never removed before its chat is saved.
+/// `drop_untouched_spaces` waits, so the space is never removed before its chat is saved. `first`
+/// removes no space: the gate it runs under is not taken twice.
 pub(crate) fn new_space_with<T>(app: &App, first: impl FnOnce(&Json) -> T) -> SpaceOutcome<T> {
 	let _made = app.spaces.new_spaces.lock();
 	let space = add_new_space(app)?;
@@ -139,7 +140,8 @@ pub fn untouched_space_ids(app: &App) -> Vec<String> {
 	app.stores.spaces.list_space_records().iter().filter(|record| is_left_as_made(app, record)).map(|record| record["id"].str_or_empty().to_owned()).collect()
 }
 
-/// Removes each new space left as it was made, but `keep`, the one the window shows. A chat is
+/// Removes each new space left as it was made, but `keep`, the one the window shows. It waits
+/// for a new space being made with its first chat or for a move (`new_spaces`), and a chat is
 /// created under the space's lock, so a space is never removed with a chat just born in it.
 /// Returns the ids of the spaces removed.
 pub fn drop_untouched_spaces(app: &Arc<App>, keep: Option<&str>) -> Result<Vec<String>, String> {
@@ -166,55 +168,61 @@ fn space_of(lesson: &Json) -> Option<&str> {
 /// Moves a lesson into a space (every chat is in one; a chat in none, an unsorted one, is moved
 /// into one to go on): its facts leave the old graph (a fact another lesson or file also produced
 /// stays there) and are rebuilt in the new one by extraction over the whole lesson. The lesson's
-/// space card follows.
+/// space card follows, and its next turn opens a new session, which reads that card.
 pub async fn move_chat_to_space(app: &Arc<App>, chat_id: &str, target: &str) -> SpaceOutcome<()> {
 	// On its own task, like a space delete: once the wind-down has aborted the lesson's extraction,
 	// the move finishes even if its request goes away.
 	let (app, chat_id, target) = (app.clone(), chat_id.to_owned(), target.to_owned());
-	gs_base::tasks::spawn("space", async move { run_move(&app, &chat_id, &target).await }).await.unwrap_or_else(|err| Err(SpaceFailure::thrown(err.to_string())))
+	gs_base::tasks::spawn("space", async move { run_move(&app, &chat_id, Some(&target)).await.map(drop) }).await.unwrap_or_else(|err| Err(SpaceFailure::thrown(err.to_string())))
 }
 
-async fn run_move(app: &Arc<App>, chat_id: &str, target: &str) -> SpaceOutcome<()> {
+/// Moves a lesson into a new space nobody has named, and returns that space. The space is made
+/// with the move, as `new_space_with` makes one with its chat, and only once the move can run.
+pub async fn move_chat_to_new_space(app: &Arc<App>, chat_id: &str) -> SpaceOutcome<Json> {
+	let (app, chat_id) = (app.clone(), chat_id.to_owned());
+	gs_base::tasks::spawn("space", async move { run_move(&app, &chat_id, None).await }).await.unwrap_or_else(|err| Err(SpaceFailure::thrown(err.to_string())))
+}
+
+/// What a move did, for the work that follows it outside the locks.
+struct Moved {
+	space: Json,
+	was_unsorted: bool,
+	rebuild_facts: bool,
+}
+
+/// The move into `target`, or with none into a new space made for it. Returns the space.
+async fn run_move(app: &Arc<App>, chat_id: &str, target: Option<&str>) -> SpaceOutcome<Json> {
 	if chat_id == TALK_CHAT_ID {
 		return fail("talk_kept", "The archived Talk chat cannot be moved");
 	}
 	let Some(record) = app.stores.chats.get_chat(chat_id) else { return fail("not_found", "No such lesson") };
-	if app.stores.spaces.get_space(target).is_none() {
-		return fail("space_not_found", "No such space");
-	}
-	if space_of(&record) == Some(target) {
-		return Ok(());
+	if let Some(target) = target {
+		let Some(space) = app.stores.spaces.get_space(target) else { return fail("space_not_found", "No such space") };
+		if space_of(&record) == Some(target) {
+			return Ok(space);
+		}
 	}
 	if let Some(blocker) = quiesce_chat_for_rewrite(app, chat_id).await {
 		return fail(blocker.code, blocker.error);
 	}
-	// Space, then lesson, as the lock order asks. The target's lock keeps its delete from running
-	// until the lesson is in it (the delete then sees it); the lesson's lock keeps a turn from
-	// starting (or saving into the record) during the move. Both records are read again: the space
-	// may have been deleted, or another move finished, during the wind-down.
-	let (was_unsorted, rebuild_facts) = {
-		let _space = app.locks.lock(LockKey::Space(target));
-		let _lesson = app.locks.lock(LockKey::Chat(chat_id));
-		let Some(target_space) = app.stores.spaces.get_space(target) else { return fail("space_not_found", "No such space") };
-		if let Some(blocker) = rewrite_blocker(app, chat_id) {
-			return fail(blocker.code, blocker.error);
+	let moved = match target {
+		Some(target) => move_under_locks(app, chat_id, target)?,
+		None => {
+			let _made = app.spaces.new_spaces.lock();
+			let made = add_new_space(app)?;
+			let id = made["id"].str_or_empty();
+			let moved = move_under_locks(app, chat_id, id);
+			// A move refused leaves no space behind for the window to show.
+			if moved.is_err() && app.stores.spaces.delete_space(id).map_err(SpaceFailure::thrown)? {
+				forget_space(app, id);
+			}
+			moved?
 		}
-		let Some(record) = app.stores.chats.get_chat(chat_id) else { return fail("not_found", "No such lesson") };
-		let from = space_of(&record);
-		if from == Some(target) {
-			return Ok(());
-		}
-		delete_chat_from_graph(app, from, chat_id, ChatDeleteMode::DeleteNodes).map_err(SpaceFailure::thrown)?;
-		app.stores.chats.set_chat_space(chat_id, Some(target)).map_err(SpaceFailure::thrown)?;
-		apply_space_card(app, chat_id, &target_space).map_err(SpaceFailure::thrown)?;
-		// Settings only for a chat that extracts facts, as in Node: a read can save an old file anew.
-		let rebuild = extracts_facts(&record) && app.stores.settings.effective_settings().is_ok_and(|s| s["graph"]["enabled"].truthy());
-		(from.is_none(), rebuild)
 	};
-	if was_unsorted {
+	if moved.was_unsorted {
 		crate::jobs::resume_moved_chat(app, chat_id);
 	}
-	if rebuild_facts {
+	if moved.rebuild_facts {
 		let (app, chat_id) = (app.clone(), chat_id.to_owned());
 		detach("spaces", async move {
 			if let Err(err) = extraction(&app).run_extraction(&chat_id).await {
@@ -222,7 +230,35 @@ async fn run_move(app: &Arc<App>, chat_id: &str, target: &str) -> SpaceOutcome<(
 			}
 		});
 	}
-	Ok(())
+	Ok(moved.space)
+}
+
+/// The move itself, once the lesson's work has wound down. Space, then lesson, as the lock order
+/// asks. The target's lock keeps its delete from running until the lesson is in it (the delete then
+/// sees it); the lesson's lock keeps a turn from starting (or saving into the record) during the
+/// move. Both records are read again: the space may have been deleted, or another move finished,
+/// during the wind-down.
+fn move_under_locks(app: &Arc<App>, chat_id: &str, target: &str) -> SpaceOutcome<Moved> {
+	let _space = app.locks.lock(LockKey::Space(target));
+	let _lesson = app.locks.lock(LockKey::Chat(chat_id));
+	let Some(space) = app.stores.spaces.get_space(target) else { return fail("space_not_found", "No such space") };
+	if let Some(blocker) = rewrite_blocker(app, chat_id) {
+		return fail(blocker.code, blocker.error);
+	}
+	let Some(record) = app.stores.chats.get_chat(chat_id) else { return fail("not_found", "No such lesson") };
+	let from = space_of(&record);
+	if from == Some(target) {
+		return Ok(Moved { space, was_unsorted: false, rebuild_facts: false });
+	}
+	delete_chat_from_graph(app, from, chat_id, ChatDeleteMode::DeleteNodes).map_err(SpaceFailure::thrown)?;
+	app.stores.chats.set_chat_space(chat_id, Some(target)).map_err(SpaceFailure::thrown)?;
+	apply_space_card(app, chat_id, &space).map_err(SpaceFailure::thrown)?;
+	// A session that goes on reads only what came after the last message it saw, so it would
+	// never read the new card.
+	app.stores.chats.set_agent_session(chat_id, &Json::Null).map_err(SpaceFailure::thrown)?;
+	// Settings only for a chat that extracts facts, as in Node: a read can save an old file anew.
+	let rebuild_facts = extracts_facts(&record) && app.stores.settings.effective_settings().is_ok_and(|s| s["graph"]["enabled"].truthy());
+	Ok(Moved { space, was_unsorted: from.is_none(), rebuild_facts })
 }
 
 #[cfg(test)]
@@ -328,4 +364,43 @@ mod tests {
 		assert_eq!(app.stores.spaces.get_space(&shown).unwrap().get("unnamed"), None);
 	}
 
+	#[test]
+	fn a_new_space_is_not_removed_while_its_first_chat_is_being_made() {
+		let root = scratch_dir("new-space-gate");
+		let app = test_app(&root);
+		let made = new_space_with(&app, |space| {
+			let id = space["id"].str_or_empty().to_owned();
+			let removing = app.clone();
+			let removal = std::thread::spawn(move || drop_untouched_spaces(&removing, None).unwrap());
+			std::thread::sleep(std::time::Duration::from_millis(100));
+			crate::turns::lessons::create_chat(&app, "What is a group?", Some(&id)).unwrap().unwrap();
+			(id, removal)
+		});
+		let (id, removal) = made.unwrap();
+		assert_eq!(removal.join().unwrap(), Vec::<String>::new(), "the removal did not wait for the chat");
+		assert!(app.stores.spaces.get_space(&id).is_some());
+		assert_eq!(app.stores.chats.list_space_chats(&id).len(), 1);
+	}
+
+	#[tokio::test]
+	async fn a_chat_moves_into_a_new_space_made_with_the_move_and_its_next_turn_reads_the_ask() {
+		let root = scratch_dir("move-new-space");
+		let app = test_app(&root);
+		let chat_id = app.stores.chats.create_chat("Loops", Some("study"), None, None, &[]).unwrap()["id"].str_or_empty().to_owned();
+		app.stores.chats.set_agent_session(&chat_id, &gs_json::json!({ "agent": "claude", "id": "ses_1", "promptHash": "h", "seen": "m_1" })).unwrap();
+
+		let space = move_chat_to_new_space(&app, &chat_id).await.unwrap();
+		let moved = app.stores.chats.get_chat(&chat_id).unwrap();
+		assert_eq!(moved["spaceId"], space["id"]);
+		assert!(gs_json::stringify(&moved["messages"]).contains("nobody has named it"), "the moved chat's space card does not ask the teacher for a name");
+		assert!(moved["agentSession"].is_null(), "the session goes on, so the teacher never reads the new card");
+		assert_eq!(drop_untouched_spaces(&app, None).unwrap(), Vec::<String>::new(), "the new space with its chat was removed");
+
+		// A move that is refused leaves no space behind.
+		let before = app.stores.spaces.list_spaces().len();
+		assert_eq!(move_chat_to_new_space(&app, "chat_gone").await.unwrap_err().code, "not_found");
+		let _turn = begin_turn(&app, &chat_id, TurnCause::First).unwrap();
+		assert_eq!(move_chat_to_new_space(&app, &chat_id).await.unwrap_err().code, "turn_in_flight");
+		assert_eq!(app.stores.spaces.list_spaces().len(), before, "a refused move left a new space");
+	}
 }

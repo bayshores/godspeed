@@ -29,14 +29,17 @@ const NOT_SAVED: &str = "That chat could not be saved. Please try again.";
 /// How many of a space's chats a new folder chat offers to go on with instead.
 const CHATS_TO_GO_ON_WITH: usize = 5;
 
-/// Creates a plain chat that works in `folder`, inside `space_id` (`create_chat`). With no space
-/// it goes in a new one nobody has named, made with it: the teacher names it in its next reply.
+/// Creates a plain chat that works in `folder`, inside `space_id`, which it needs (`create_chat`).
 pub fn create_folder_chat(app: &App, text: &str, space_id: Option<&str>, folder: &str) -> Result<Result<Json, NotFound>, String> {
 	checked_folder(folder)?;
-	match space_id {
-		Some(_) => create_chat_in(app, text, space_id, Some(folder)),
-		None => new_space_with(app, |space| create_chat_in(app, text, space["id"].as_str(), Some(folder))).map_err(|failure| failure.error)?,
-	}
+	create_chat_in(app, text, space_id, Some(folder))
+}
+
+/// Creates a plain chat that works in `folder`, inside a new space nobody has named, made with
+/// it: the teacher names the space in its next reply.
+pub fn create_folder_chat_in_new_space(app: &App, text: &str, folder: &str) -> Result<Result<Json, NotFound>, String> {
+	checked_folder(folder)?;
+	new_space_with(app, |space| create_chat_in(app, text, space["id"].as_str(), Some(folder))).map_err(|failure| failure.error)?
 }
 
 /// Refuses with `NOT_A_FOLDER` all but the whole path of a folder that is there.
@@ -184,6 +187,11 @@ mod tests {
 
 		assert_eq!(create_folder_chat(&app, "Hi", None, &root.join("gone").to_string_lossy()), Err(NOT_A_FOLDER.to_owned()));
 		assert_eq!(create_folder_chat(&app, "Hi", None, "code"), Err(NOT_A_FOLDER.to_owned()));
+		assert_eq!(create_folder_chat_in_new_space(&app, "Hi", "code"), Err(NOT_A_FOLDER.to_owned()));
+		assert_eq!(app.stores.spaces.list_spaces().len(), 1, "a folder that is not one made a space");
+		let in_new = create_folder_chat_in_new_space(&app, "Hi", &other.to_string_lossy()).unwrap().unwrap();
+		let new_space = app.stores.spaces.get_space(in_new["spaceId"].str_or_empty()).expect("the chat's new space");
+		assert_eq!((new_space["name"].as_str(), new_space["unnamed"].as_bool()), (Some("New space"), Some(true)));
 		std::fs::remove_dir_all(&code).unwrap();
 		assert_eq!(chat_folder(&made, &home, &godspeed), None, "a folder that went away holds no chat");
 	}
