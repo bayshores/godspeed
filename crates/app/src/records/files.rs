@@ -1,4 +1,4 @@
-//! Typed views and JSON parsers for a space's Files tab and Quick File Tree drawer.
+//! Typed views and JSON parsers for a space's files and the file pane's preview.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -65,64 +65,6 @@ pub(crate) fn can_build_facts_of(kind: FileKind, status: FileStatus, facts_skipp
 	kind == FileKind::Study && (status == FileStatus::WaitingApproval || (status == FileStatus::Ready && facts_skipped))
 }
 
-/// One node in the live folder tree.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum TreeNode {
-	Dir(TreeDirNode),
-	File(TreeFileNode),
-}
-
-impl TreeNode {
-	pub(crate) fn name(&self) -> &str {
-		match self {
-			TreeNode::Dir(dir) => &dir.name,
-			TreeNode::File(file) => &file.name,
-		}
-	}
-
-	pub(crate) fn rel_path(&self) -> &str {
-		match self {
-			TreeNode::Dir(dir) => &dir.rel_path,
-			TreeNode::File(file) => &file.rel_path,
-		}
-	}
-
-	pub(crate) fn is_dir(&self) -> bool {
-		matches!(self, TreeNode::Dir(_))
-	}
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct TreeDirNode {
-	pub(crate) name: SharedString,
-	pub(crate) rel_path: SharedString,
-	pub(crate) children: Vec<TreeNode>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct TreeFileNode {
-	pub(crate) name: SharedString,
-	pub(crate) rel_path: SharedString,
-	pub(crate) full_path: Option<SharedString>,
-	pub(crate) size: u64,
-	pub(crate) supported: bool,
-	pub(crate) copied: bool,
-	pub(crate) file_id: Option<SharedString>,
-	pub(crate) space_kind: Option<FileKind>,
-	pub(crate) status: Option<FileStatus>,
-}
-
-/// Live folder tree payload for one space.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct SpaceTreeData {
-	pub(crate) linked_root: Option<SharedString>,
-	pub(crate) tree: Vec<TreeNode>,
-	pub(crate) copied_files: Vec<TreeNode>,
-	pub(crate) truncated: bool,
-	pub(crate) max_entries: usize,
-	pub(crate) read_error: Option<SharedString>,
-}
-
 /// Inline preview data returned by `tree_file_preview`.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum FilePreviewData {
@@ -178,39 +120,6 @@ pub(crate) fn parse_progress_files(payload: &Json) -> (HashMap<SharedString, Fil
 	(coverage, work)
 }
 
-pub(crate) fn parse_space_tree(json: &Json) -> SpaceTreeData {
-	SpaceTreeData {
-		linked_root: json["linkedRoot"].opt_shared(),
-		tree: json["tree"].items().iter().filter_map(parse_tree_node).collect(),
-		copied_files: json["copiedFiles"].items().iter().filter_map(parse_tree_node).collect(),
-		truncated: json["truncated"].as_bool() == Some(true),
-		max_entries: json["maxEntries"].as_f64().unwrap_or(0.0) as usize,
-		read_error: json["readError"].opt_shared(),
-	}
-}
-
-fn parse_tree_node(json: &Json) -> Option<TreeNode> {
-	match json["kind"].as_str()? {
-		"dir" => Some(TreeNode::Dir(TreeDirNode {
-			name: json["name"].shared(),
-			rel_path: json["relPath"].shared(),
-			children: json["children"].items().iter().filter_map(parse_tree_node).collect(),
-		})),
-		"file" => Some(TreeNode::File(TreeFileNode {
-			name: json["name"].shared(),
-			rel_path: json["relPath"].shared(),
-			full_path: json["fullPath"].opt_shared(),
-			size: json["size"].as_f64().unwrap_or(0.0) as u64,
-			supported: json["supported"].as_bool() == Some(true),
-			copied: json["copied"].as_bool() == Some(true),
-			file_id: json["fileId"].opt_shared(),
-			space_kind: json["spaceKind"].as_str().and_then(FileKind::parse),
-			status: FileStatus::of(&gs_json::json!({ "status": json["status"].clone() })),
-		})),
-		_ => None,
-	}
-}
-
 pub(crate) fn parse_file_preview(json: &Json) -> FilePreviewData {
 	let name = json["name"].shared();
 	match json["kind"].as_str().unwrap_or("binary") {
@@ -240,44 +149,7 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn parses_space_tree_preview_and_progress_payloads() {
-		let tree_json = json!({
-			"linkedRoot": "/Users/me/Course",
-			"tree": [{
-				"kind": "dir",
-				"name": "Week 1",
-				"relPath": "Week 1",
-				"children": [{
-					"kind": "file",
-					"name": "notes.md",
-					"relPath": "Week 1/notes.md",
-					"size": 1024,
-					"supported": true,
-					"fileId": "f_1",
-					"spaceKind": "study",
-					"status": "ready"
-				}]
-			}],
-			"copiedFiles": [{
-				"kind": "file",
-				"name": "syllabus.pdf",
-				"relPath": "syllabus.pdf",
-				"fullPath": "/data/syllabus.pdf",
-				"size": 20480,
-				"supported": true,
-				"copied": true,
-				"fileId": "f_2",
-				"spaceKind": "info",
-				"status": "ready"
-			}],
-			"truncated": false,
-			"maxEntries": 1500
-		});
-		let tree = parse_space_tree(&tree_json);
-		assert_eq!(tree.linked_root.as_deref(), Some("/Users/me/Course"));
-		assert_eq!(tree.tree.len(), 1);
-		assert_eq!(tree.copied_files.len(), 1);
-
+	fn parses_preview_and_progress_payloads() {
 		let preview = parse_file_preview(&json!({ "kind": "pdf", "name": "lec1.pdf", "pageCount": 4, "aspect": 0.77 }));
 		assert_eq!(preview, FilePreviewData::Pdf { name: "lec1.pdf".into(), page_count: 4, aspect: 0.77 });
 

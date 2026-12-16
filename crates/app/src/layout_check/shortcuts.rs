@@ -11,7 +11,7 @@ use gs_base::clock;
 use super::progress_views::{FULL, progress_full};
 use super::rules::{self, Found};
 use super::tab_order;
-use super::{HEIGHT, WIDTHS, click_and_settle, open, open_in, settle, views};
+use super::{HEIGHT, WIDTHS, click_and_settle, open, open_in, settle, sidebar_shown, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::keymap::ACTIONS;
@@ -41,12 +41,13 @@ fn each_key_goes_where_todays_key_goes() {
 	let (mut cx, window, frame) = open(1100., |_| progress_full(clock::now_ms()), progress(SpacePage::Progress));
 	press(&mut cx, window, "secondary-g");
 	assert_eq!(place(&mut cx, &frame), progress(SpacePage::Graph), "Go to Graph goes to the open space's Graph");
+	let shown = sidebar_shown(&mut cx, window);
 	press(&mut cx, window, "secondary-b");
 	settle(&mut cx, window);
-	assert!(cx.update(|cx| frame.read(cx).file_tree().read(cx).open), "ToggleFileTree did not open the File Tree drawer");
+	assert_ne!(sidebar_shown(&mut cx, window), shown, "ToggleSidebar did not turn the sidebar");
 	press(&mut cx, window, "secondary-b");
 	settle(&mut cx, window);
-	assert!(!cx.update(|cx| frame.read(cx).file_tree().read(cx).open), "ToggleFileTree did not close the File Tree drawer");
+	assert_eq!(sidebar_shown(&mut cx, window), shown, "ToggleSidebar did not turn the sidebar back");
 	press(&mut cx, window, "secondary-,");
 	assert_eq!(place(&mut cx, &frame), Place::Settings, "Open Settings");
 	press(&mut cx, window, "secondary-shift-f");
@@ -95,19 +96,17 @@ fn a_question_mark_in_studys_box_types_and_opens_nothing() {
 }
 
 #[test]
-fn esc_closes_a_dialog_then_a_menu_then_the_file_drawer_one_per_press() {
-	// At 1100 pt (2-column mode, < 1340 pt), ⌘B opens the overlay File drawer on a lesson.
+fn esc_closes_a_dialog_then_a_menu_one_per_press() {
 	let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::SavedLesson(super::lesson_fixture::CHAT_ID.into()));
 	let _ = super::lesson_views::load_arrival(&mut cx, &frame);
 	settle(&mut cx, window);
-	click_and_settle(&mut cx, window, ctl("head", "file-tree"));
 	click_and_settle(&mut cx, window, ctl("nav", "app"));
 	press(&mut cx, window, "?");
 	settle(&mut cx, window);
-	let open = |cx: &mut HeadlessAppContext| [shows(cx, window, list()), shows(cx, window, ctl("menu", "settings")), cx.update(|cx| frame.read(cx).file_tree().read(cx).open)];
-	assert_eq!(open(&mut cx), [true, true, true], "the list, the menu and the File drawer are not all open");
+	let open = |cx: &mut HeadlessAppContext| [shows(cx, window, list()), shows(cx, window, ctl("menu", "settings"))];
+	assert_eq!(open(&mut cx), [true, true], "the list and the menu are not both open");
 	headless::save_picture(&mut cx, window, "esc-dialog-menu-sessions");
-	for left in [[false, true, true], [false, false, true], [false, false, false]] {
+	for left in [[false, true], [false, false]] {
 		press(&mut cx, window, "escape");
 		settle(&mut cx, window);
 		assert_eq!(open(&mut cx), left, "one Esc did not close the top one alone");

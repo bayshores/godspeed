@@ -163,7 +163,7 @@ fn topic_pane_actions(
 	let note_key = data.topic_notes.get(&topic.id).cloned().map(|path| {
 		let note_page = model.page.clone();
 		let obsidian = data.vault_obsidian;
-		let label = crate::kit::settings::open_label(obsidian, crate::kit::files_tab::model::file_browser_name());
+		let label = crate::kit::settings::open_label(obsidian, crate::os::open::file_browser_name());
 		Key::new(ctl(PAGE, "topic-note-open"), KeyKind::Tile)
 			.h(tokens.size.key)
 			.px(px(14.))

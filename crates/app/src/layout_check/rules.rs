@@ -1564,7 +1564,7 @@ mod tests {
 		slider_cell.in_slider = true;
 		assert!(accessibility(&[slider_cell], high()).is_empty(), "pointer-only stop cells inside a Role::Slider are skipped");
 
-		let resize = vec![found_item("ctl:file-drawer:resize", &["ctl:file-drawer:resize"], (300., 0., 8., 600.))];
+		let resize = vec![found_item("ctl:sidebar:resize", &["ctl:sidebar:resize"], (300., 0., 8., 600.))];
 		assert!(accessibility(&resize, high()).is_empty(), "resize drag grips are exempt from 24x24 target size");
 
 		let fact_square = vec![found_item("ctl:graph:fact-0", &["ctl:graph:fact-0"], (10., 10., 8., 8.))];

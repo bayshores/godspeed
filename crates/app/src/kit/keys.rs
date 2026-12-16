@@ -220,7 +220,7 @@ impl Key {
 
 	/// A row in a list of like things, which is not a key: it runs its list's width and keeps the
 	/// height its list gives it, at least a list row's least, by the owner's decision. An item chip's
-	/// words and ×, and a file tree row's More key, are rows too, as tall as what holds them.
+	/// words and ×, and a file row's More key, are rows too, as tall as what holds them.
 	pub(crate) fn list_row(mut self) -> Key {
 		self.list_row = true;
 		self

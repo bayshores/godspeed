@@ -17,12 +17,8 @@ pub(crate) enum PixelGlyph {
 	Close,
 	Pages,
 	Key,
-	Folder,
-	FolderOpen,
-	FolderPlus,
 	File,
 	Copy,
-	Tree,
 	Branch,
 	Crystal,
 	Pencil,
@@ -94,12 +90,8 @@ impl PixelGlyph {
 			PixelGlyph::Close => IconName::Close,
 			PixelGlyph::Pages => IconName::FileText,
 			PixelGlyph::Key => IconName::KeyRound,
-			PixelGlyph::Folder => IconName::Folder,
-			PixelGlyph::FolderOpen => IconName::FolderOpen,
-			PixelGlyph::FolderPlus => IconName::FolderPlus,
 			PixelGlyph::File => IconName::File,
 			PixelGlyph::Copy => IconName::Copy,
-			PixelGlyph::Tree => IconName::ListTree,
 			PixelGlyph::Branch => IconName::GitBranch,
 			PixelGlyph::Crystal => IconName::Gem,
 			PixelGlyph::Pencil | PixelGlyph::PencilSmall => IconName::Pencil,
@@ -182,7 +174,7 @@ mod tests {
 	use super::*;
 	use crate::kit::icons::AppAssets;
 
-	const ALL: [PixelGlyph; 20] = [
+	const ALL: [PixelGlyph; 16] = [
 		PixelGlyph::Chevron,
 		PixelGlyph::More,
 		PixelGlyph::Plus,
@@ -191,12 +183,8 @@ mod tests {
 		PixelGlyph::Close,
 		PixelGlyph::Pages,
 		PixelGlyph::Key,
-		PixelGlyph::Folder,
-		PixelGlyph::FolderOpen,
-		PixelGlyph::FolderPlus,
 		PixelGlyph::File,
 		PixelGlyph::Copy,
-		PixelGlyph::Tree,
 		PixelGlyph::Branch,
 		PixelGlyph::Crystal,
 		PixelGlyph::Pencil,

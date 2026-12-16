@@ -29,7 +29,7 @@ const LAYOUT_CHECK_MOD = "crates/app/src/layout_check/mod.rs";
 const SCROLL_PERF = "crates/app/src/layout_check/scroll_perf.rs";
 
 const ROW_MENU_FILES = new Set([
-	"crates/app/src/kit/files_tab/tree.rs",
+	"crates/app/src/kit/one_window/file_row.rs",
 	"crates/app/src/kit/one_window/middle_sheet.rs",
 	"crates/app/src/kit/one_window/files_column.rs",
 ]);
@@ -471,7 +471,7 @@ describe("gpui scroll-perf guardrail readers", () => {
 			"#[cfg(test)]",
 			'fn helper() { menu::menu("row:1", trigger, Anchor::TopRight, items, window, cx); }',
 		].join("\n");
-		assert.deepEqual(eagerRowMenus("crates/app/src/kit/files_tab/rows.rs", testOnlyMenu), []);
+		assert.deepEqual(eagerRowMenus("crates/app/src/kit/one_window/file_row.rs", testOnlyMenu), []);
 	});
 
 	it("catches unlayered nested paint_quad/paint_rect loops and ignores layered, single-loop and impl-for code", () => {

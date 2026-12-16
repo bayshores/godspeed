@@ -13,7 +13,7 @@ use gs_base::config::VERSION;
 use super::Frame;
 use crate::derive::space_page::fits_beside;
 use crate::kit::dialog::{self, Card, Open};
-use crate::kit::keymap::{self, Back, Dismiss, Find, Forward, GoToGraph, OpenSettings, RenameLesson, SearchChats, ShowShortcuts, Study, ToggleFileTree, ToggleRightColumn, ToggleThinking};
+use crate::kit::keymap::{self, Back, Dismiss, Find, Forward, GoToGraph, OpenSettings, RenameLesson, SearchChats, ShowShortcuts, Study, ToggleRightColumn, ToggleSidebar, ToggleThinking};
 use crate::kit::one_window::RIGHT_COL_W;
 use crate::kit::{bar_sheet, shortcuts};
 use crate::kit::words::{Role, Words};
@@ -42,7 +42,7 @@ impl Frame {
 				}
 			}))
 			.on_action(cx.listener(|frame, _: &Study, window, cx| frame.go_study(window, cx)))
-			.on_action(cx.listener(|frame, _: &ToggleFileTree, window, cx| frame.toggle_sidebar(window, cx)))
+			.on_action(cx.listener(|frame, _: &ToggleSidebar, window, cx| frame.toggle_sidebar(window, cx)))
 			.on_action(cx.listener(|frame, _: &ToggleRightColumn, window, cx| frame.toggle_right_column(window, cx)))
 			.on_action(cx.listener(|frame, _: &Find, window, cx| {
 				if frame.in_lesson() {
@@ -306,6 +306,10 @@ impl Frame {
 		}
 		if self.in_lesson() && self.lesson.read(cx).is_renaming() {
 			self.lesson.update(cx, |lesson, cx| lesson.cancel_rename(window, cx));
+			return;
+		}
+		if self.file_tools.update(cx, |tools, cx| tools.cancel_rename(cx)) {
+			window.focus(&self.focus, cx);
 			return;
 		}
 		if self.in_lesson() && self.lesson.read(cx).is_steering_approval() {

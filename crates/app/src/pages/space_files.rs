@@ -1,0 +1,182 @@
+//! The tools of a file's row in a space's sidebar: copy its name or its path, mention it in a
+//! chat, show it in the file browser, rename it and move it to the Trash.
+
+use std::sync::Arc;
+
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::prelude::*;
+use gpui_kit::{App, ClipboardItem, Context, Entity, SharedString, Subscription, Task, WeakEntity, Window};
+
+use crate::bridge;
+use crate::frame::Frame;
+use crate::kit::dialog;
+use crate::kit::notice::NoticeSpec;
+use crate::later::update_later;
+use crate::records::files_ops::{move_entry_now, reveal_or_open_path, space_file_place, trash_entry_now};
+
+const NOT_FOUND: &str = "Can't find this file on your computer.";
+
+/// A file of a space's linked folder, by its path inside that folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LinkedFile {
+	pub(crate) space: SharedString,
+	pub(crate) path: SharedString,
+	pub(crate) name: SharedString,
+}
+
+/// The question before a file moves to the Trash.
+pub(crate) struct TrashAsk {
+	pub(crate) file: LinkedFile,
+	pub(crate) open: dialog::Open,
+	pub(crate) busy: bool,
+	pub(crate) error: Option<SharedString>,
+}
+
+pub(crate) struct SpaceFileTools {
+	app: Option<Arc<gs_services::App>>,
+	frame: WeakEntity<Frame>,
+	/// The file whose row is its name's field, and that file's id.
+	renaming: Option<(SharedString, LinkedFile)>,
+	pub(crate) name_input: Entity<InputState>,
+	pub(crate) trash: Option<TrashAsk>,
+	/// A rename or a move to the Trash is out.
+	busy: bool,
+	_change: Task<()>,
+	_enter: Subscription,
+}
+
+impl SpaceFileTools {
+	pub(crate) fn new(frame: WeakEntity<Frame>, app: Option<Arc<gs_services::App>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+		let name_input = cx.new(|cx| InputState::new(window, cx).placeholder("File name"));
+		let enter = cx.subscribe_in(&name_input, window, |tools, _, event, _, cx| {
+			if matches!(event, InputEvent::PressEnter { .. }) {
+				tools.commit_rename(cx);
+			}
+		});
+		Self { app, frame, renaming: None, name_input, trash: None, busy: false, _change: Task::ready(()), _enter: enter }
+	}
+
+	/// The id of the file being renamed.
+	pub(crate) fn renaming(&self) -> Option<&SharedString> {
+		self.renaming.as_ref().map(|(id, _)| id)
+	}
+
+	pub(crate) fn copy_name(&self, name: String, cx: &mut App) {
+		copy_with_notice(&self.frame, name, "Copied name", cx);
+	}
+
+	/// Copies `file`, the file's name or its path in the linked folder, as code to paste into a chat.
+	pub(crate) fn mention(&self, file: &str, cx: &mut App) {
+		let mention = format!("`{}`", file.replace('`', ""));
+		cx.write_to_clipboard(ClipboardItem::new_string(mention.clone()));
+		tell(&self.frame, format!("Copied {mention} to mention in chat").into(), false, cx);
+	}
+
+	/// Copies where the file is on this computer.
+	pub(crate) fn copy_path(&self, space: &str, file_id: &str, cx: &mut App) {
+		match self.app.as_ref().and_then(|app| space_file_place(app, space, file_id)) {
+			Some((path, _)) => copy_with_notice(&self.frame, path, "Copied path", cx),
+			None => tell(&self.frame, NOT_FOUND.into(), true, cx),
+		}
+	}
+
+	pub(crate) fn show(&self, space: &str, file_id: &str, cx: &mut App) {
+		let shown = self.app.as_ref().and_then(|app| space_file_place(app, space, file_id)).ok_or_else(|| NOT_FOUND.to_owned()).and_then(|(path, _)| reveal_or_open_path(&path, true));
+		if let Err(why) = shown {
+			tell(&self.frame, why.into(), true, cx);
+		}
+	}
+
+	pub(crate) fn start_rename(&mut self, file_id: SharedString, file: LinkedFile, window: &mut Window, cx: &mut Context<Self>) {
+		self.name_input.update(cx, |input, cx| {
+			input.set_value(file.name.clone(), window, cx);
+			input.focus(window, cx);
+		});
+		self.renaming = Some((file_id, file));
+		cx.notify();
+	}
+
+	/// Gives the row its name back, and says whether a name was being changed.
+	pub(crate) fn cancel_rename(&mut self, cx: &mut Context<Self>) -> bool {
+		let was = self.renaming.take().is_some();
+		if was {
+			cx.notify();
+		}
+		was
+	}
+
+	/// Gives the file the name in the field, in the folder it is in. An empty or unchanged name
+	/// changes nothing.
+	pub(crate) fn commit_rename(&mut self, cx: &mut Context<Self>) {
+		if self.busy {
+			return;
+		}
+		let name = self.name_input.read(cx).value().trim().to_owned();
+		let Some((_, file)) = self.renaming.take() else { return };
+		cx.notify();
+		let Some(app) = self.app.clone().filter(|_| !name.is_empty() && name.as_str() != file.name.as_ref()) else { return };
+		let to = match file.path.rsplit_once('/') {
+			Some((folder, _)) => format!("{folder}/{name}"),
+			None => name,
+		};
+		self.busy = true;
+		self._change = bridge::read(cx, "file-rename", move || move_entry_now(&app, &file.space, &file.path, &to), |tools, renamed, cx| {
+			tools.busy = false;
+			if let Err(why) = renamed.and_then(|done| done) {
+				tell(&tools.frame, why.into(), true, cx);
+			}
+		});
+	}
+
+	pub(crate) fn ask_trash(&mut self, file: LinkedFile, window: &mut Window, cx: &mut Context<Self>) {
+		let back = window.focused(cx).unwrap_or_else(|| cx.focus_handle());
+		self.trash = Some(TrashAsk { file, open: dialog::Open::new(back, window, cx), busy: false, error: None });
+		cx.notify();
+	}
+
+	pub(crate) fn close_trash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		if let Some(ask) = self.trash.as_mut().filter(|ask| !ask.busy) {
+			ask.open.close(window, cx);
+		}
+		cx.notify();
+	}
+
+	pub(crate) fn finish_trash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		if self.busy {
+			return;
+		}
+		let Some(app) = self.app.clone() else {
+			self.close_trash(window, cx);
+			return;
+		};
+		let Some(ask) = self.trash.as_mut().filter(|ask| !ask.busy) else { return };
+		ask.busy = true;
+		ask.error = None;
+		let (file, window) = (ask.file.clone(), window.window_handle());
+		self.busy = true;
+		cx.notify();
+		self._change = bridge::read(cx, "file-trash", move || trash_entry_now(&app, &file.space, &file.path), move |tools, trashed, cx| {
+			tools.busy = false;
+			let Some(ask) = tools.trash.as_mut() else { return };
+			ask.busy = false;
+			match trashed.and_then(|done| done) {
+				// Closed on a later turn, so the focus goes back cleanly.
+				Ok(()) => update_later(window, cx.entity(), cx, SpaceFileTools::close_trash),
+				Err(why) => ask.error = Some(why.into()),
+			}
+			cx.notify();
+		});
+	}
+}
+
+fn tell(frame: &WeakEntity<Frame>, words: SharedString, error: bool, cx: &mut App) {
+	if let Err(gone) = frame.update(cx, |frame, cx| frame.notify_notice(NoticeSpec { space_color: None, words: words.clone(), error, undo: None }, cx)) {
+		eprintln!("[space-files] no window to say \"{words}\" in: {gone}");
+	}
+}
+
+/// Copies `text` to the clipboard and says so in a notice on the frame.
+pub(crate) fn copy_with_notice(frame: &WeakEntity<Frame>, text: String, label: &str, cx: &mut App) {
+	cx.write_to_clipboard(ClipboardItem::new_string(text));
+	tell(frame, label.to_owned().into(), false, cx);
+}

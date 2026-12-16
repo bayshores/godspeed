@@ -14,7 +14,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, ImageSource, ScrollHandle, SharedString, TestSupportExt as _, Window, div, img, px};
 
 use crate::kit::choice::{ChoiceOption, segmented};
-use crate::kit::files_tab::model::file_browser_name;
+use crate::os::open::file_browser_name;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::lesson::figure_image::inked_image;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
@@ -27,7 +27,7 @@ use crate::look::ActiveLook as _;
 use crate::look::tokens::hex;
 use crate::motion::{self, Travel};
 use crate::pages::files::FilesPage;
-use crate::pages::files_state::copy_with_notice;
+use crate::pages::space_files::copy_with_notice;
 use crate::reading::TeacherText;
 use crate::records::Read;
 use crate::records::files::FilePreviewData;

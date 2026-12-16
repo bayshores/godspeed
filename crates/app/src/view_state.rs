@@ -478,18 +478,6 @@ pub(crate) fn right_open_key(key: &str) -> String {
 	format!("right-open:{key}")
 }
 
-/// A kept list of names, such as a space's open folders; anything else reads as none.
-pub(crate) fn kept_names(view: &ViewState, key: &str) -> Vec<SharedString> {
-	view.kept(key).map(Json::items).unwrap_or_default().iter().filter_map(|name| name.as_str().map(|s| SharedString::from(s.to_owned()))).collect()
-}
-
-/// A list of names as a kept value; an empty list keeps nothing.
-pub(crate) fn names_kept<'a>(names: impl IntoIterator<Item = &'a SharedString>) -> Option<Json> {
-	let mut names: Vec<&str> = names.into_iter().map(SharedString::as_ref).collect();
-	names.sort_unstable();
-	(!names.is_empty()).then(|| names.into_iter().collect::<Json>())
-}
-
 /// Snaps `value` to the nearest rung of `TEXT_SIZES`, falling back to `1.0` for non-finite or
 /// non-positive numbers.
 pub(crate) fn snap_text_size(value: f32) -> f32 {
@@ -627,7 +615,6 @@ mod tests {
 		store.state.drafts.insert("chat_blank".to_owned(), LessonDraft { composer: "   \n ".to_owned(), questions: BTreeMap::new() });
 		store.state.follow = false;
 		store.state.text_size = 1.25;
-		store.set_kept(tree_open_key("spc_prob"), names_kept(&[SharedString::from("week 2"), SharedString::from("notes")]));
 		store.set_kept(MOCK_LANGUAGE_KEY.to_owned(), Some(Json::from("python")));
 		store.set_kept(MOCK_LANGUAGE_KEY.to_owned(), None);
 		store.save();
@@ -643,7 +630,6 @@ mod tests {
 		assert_eq!(got.pane_width("lesson-dock", 260., 340.), Some(340.), "pane width clamps to caller bounds");
 		assert!(!got.follow);
 		assert_eq!(got.text_size, 1.25);
-		assert_eq!(kept_names(got, &tree_open_key("spc_prob")), ["notes", "week 2"], "kept names come back sorted");
 		assert_eq!(got.kept(MOCK_LANGUAGE_KEY), None, "a forgotten view stays forgotten");
 		assert_eq!(got.drafts.len(), 1, "blank draft was pruned on save");
 		let draft = got.drafts.get("chat_active").expect("active draft survives");

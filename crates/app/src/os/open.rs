@@ -5,6 +5,17 @@
 use std::path::Path;
 use std::process::Command;
 
+/// The computer's file browser by name, for "Show in ..." labels.
+pub(crate) fn file_browser_name() -> &'static str {
+	if cfg!(target_os = "macos") {
+		"Finder"
+	} else if cfg!(target_os = "windows") {
+		"File Explorer"
+	} else {
+		"Files"
+	}
+}
+
 /// True when `ext` (lowercased) is a macOS package extension whose folder launches or installs
 /// when opened directly instead of revealing in Finder.
 fn is_package_extension(ext: &str) -> bool {

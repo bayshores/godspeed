@@ -9,17 +9,11 @@ use gs_services::outcome::Stop;
 use gs_services::spaces::proposals::build_file_facts;
 use gs_services::spaces::space_card::{space_file_folder, space_file_path};
 use gs_services::spaces::{
-	SpaceFailure, add_copied_file, create_tree_folder, link_folder, move_tree_entry, space_tree, trash_tree_entry, tree_file_preview, tree_pdf_page,
+	SpaceFailure, add_copied_file, link_folder, move_tree_entry, trash_tree_entry, tree_file_preview, tree_pdf_page,
 };
 use gs_services::vault::vault_status;
 
-use super::files::{FilePreviewData, SpaceTreeData, parse_file_preview, parse_space_tree};
-
-/// Reads the live folder tree for `space_id` via `gs_services::spaces::space_tree`.
-pub(crate) fn read_space_tree(app: &Arc<gs_services::App>, space_id: &str) -> Result<SpaceTreeData, String> {
-	let json = space_tree(app, space_id).map_err(|err| err.error)?;
-	Ok(parse_space_tree(&json))
-}
+use super::files::{FilePreviewData, parse_file_preview};
 
 /// Reads inline preview metadata and text via `gs_services::spaces::tree_file_preview`.
 pub(crate) async fn read_file_preview(app: &Arc<gs_services::App>, space_id: &str, file_id: &str) -> Result<FilePreviewData, String> {
@@ -53,10 +47,6 @@ pub(crate) fn link_folder_now(app: &Arc<gs_services::App>, space_id: &str, folde
 
 pub(crate) fn build_facts_now(app: &Arc<gs_services::App>, space_id: &str, file_id: &str) -> Result<(), String> {
 	build_file_facts(app, space_id, file_id).map_err(stop_text)
-}
-
-pub(crate) fn create_folder_now(app: &Arc<gs_services::App>, space_id: &str, parent_rel: &str, name: &str) -> Result<(), String> {
-	create_tree_folder(app, space_id, parent_rel, name).map(|_| ()).map_err(failure_text)
 }
 
 pub(crate) fn move_entry_now(app: &Arc<gs_services::App>, space_id: &str, from_rel: &str, to_rel: &str) -> Result<(), String> {
@@ -142,7 +132,6 @@ mod tests {
 	use gs_json::json;
 
 	use super::*;
-	use crate::records::files::TreeNode;
 
 	fn scratch_dir(label: &str) -> PathBuf {
 		let dir = std::env::temp_dir().join(format!("gs-files-ops-{label}-{}-{}", std::process::id(), clock::now_ms()));
@@ -151,7 +140,7 @@ mod tests {
 	}
 
 	#[test]
-	fn service_round_trips_linked_folder_tree_preview_and_refusals() {
+	fn service_round_trips_a_linked_folder_rename_and_refusals() {
 		let root = scratch_dir("roundtrip");
 		let course = root.join("course");
 		std::fs::create_dir_all(&course).unwrap();
@@ -164,12 +153,8 @@ mod tests {
 
 		link_folder_now(&app, &space_id, &course.to_string_lossy()).unwrap();
 
-		create_folder_now(&app, &space_id, "", "Lectures").unwrap();
-		move_entry_now(&app, &space_id, "notes.md", "Lectures/notes.md").unwrap();
-
-		let tree = read_space_tree(&app, &space_id).unwrap();
-		let has_lectures = tree.tree.iter().any(|node| matches!(node, TreeNode::Dir(d) if d.name.as_ref() == "Lectures"));
-		assert!(has_lectures, "expected Lectures folder in live tree");
+		move_entry_now(&app, &space_id, "notes.md", "bayes.md").unwrap();
+		assert!(course.join("bayes.md").is_file() && !course.join("notes.md").exists(), "the file kept its old name");
 
 		let err = build_facts_now(&app, &space_id, "missing_file").unwrap_err();
 		assert!(!err.contains("Refuse(") && !err.contains("Throw("), "raw Debug Stop leaked: {err}");

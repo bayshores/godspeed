@@ -88,23 +88,6 @@ fn linked_root_of(app: &App, space_id: &str) -> SpaceOutcome<(Json, PathBuf)> {
 	Ok((record, root))
 }
 
-/// Creates a new folder inside `parent_rel` (empty string for linked folder root).
-pub fn create_tree_folder(app: &Arc<App>, space_id: &str, parent_rel: &str, name: &str) -> SpaceOutcome<Json> {
-	let (_, root) = linked_root_of(app, space_id)?;
-	let clean_name = validate_entry_name(name)?;
-	let parent_dir = resolve_dir_inside(&root, parent_rel)?;
-	let dest = parent_dir.join(clean_name);
-	if dest.exists() {
-		return fail("already_exists", format!("A file or folder named \"{clean_name}\" already exists here"));
-	}
-	suppress_watch_echo(app, space_id);
-	std::fs::create_dir(&dest).map_err(|err| SpaceFailure::thrown(fsx::node_error_message(&err, "mkdir", &dest)))?;
-	let clean_parent = parent_rel.trim_matches('/');
-	let rel_path = if clean_parent.is_empty() { clean_name.to_owned() } else { format!("{clean_parent}/{clean_name}") };
-	app.events.emit(EventKind::FolderTreeChanged, json!({ "spaceId": space_id }));
-	Ok(json!({ "relPath": rel_path, "name": clean_name }))
-}
-
 /// Renames or moves a file or folder inside the linked folder, updating tracked SpaceFile entries
 /// atomically so facts, deadlines and problem lists stay intact.
 pub fn move_tree_entry(app: &Arc<App>, space_id: &str, from_rel: &str, to_rel: &str) -> SpaceOutcome<Json> {
@@ -245,7 +228,7 @@ mod tests {
 	use crate::spaces::link_folder;
 
 	#[test]
-	fn create_folder_rename_and_move_preserve_space_file_id() {
+	fn rename_and_move_preserve_space_file_id() {
 		let dir = scratch_dir("tree-ops");
 		let folder = dir.join("linked");
 		std::fs::create_dir_all(&folder).unwrap();
@@ -259,8 +242,7 @@ mod tests {
 		let file_id = before["files"][0]["id"].str_or_empty().to_owned();
 		assert!(!file_id.is_empty());
 
-		create_tree_folder(&app, &id, "", "Week 1").unwrap();
-		assert!(folder.join("Week 1").is_dir());
+		std::fs::create_dir(folder.join("Week 1")).unwrap();
 
 		move_tree_entry(&app, &id, "notes.md", "Week 1/lec1.md").unwrap();
 		assert!(folder.join("Week 1/lec1.md").is_file());
@@ -288,8 +270,8 @@ mod tests {
 		let id = app.stores.spaces.create_space(&json!({ "name": "Sec" })).unwrap()["id"].str_or_empty().to_owned();
 		link_folder(&app, &id, folder.to_str().unwrap()).unwrap();
 
-		assert!(create_tree_folder(&app, &id, "..", "bad").is_err());
-		assert!(create_tree_folder(&app, &id, "", ".hidden").is_err());
+		assert!(move_tree_entry(&app, &id, "A", "../A").is_err());
+		assert!(move_tree_entry(&app, &id, "A", ".hidden").is_err());
 		assert!(move_tree_entry(&app, &id, "A", "A/B").is_err());
 		assert!(trash_tree_entry(&app, &id, "").is_err());
 		assert!(trash_tree_entry(&app, &id, "../linked").is_err());

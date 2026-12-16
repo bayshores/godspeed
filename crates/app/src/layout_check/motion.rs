@@ -541,8 +541,8 @@ fn placeholder_reveal_breaks_no_rule_and_rests_quietly() {
 	check_stages(&mut cx, window, 60, 250, "placeholder reveal", check_drawn);
 }
 
-/// Covers Wave P2 chrome geometry: exact top bar, left-docked
-/// Quick File Tree drawer, hanging bar-dark dialogs/menus, and Space Progress with the teacher's sheet.
+/// Covers Wave P2 chrome geometry: exact top bar, hanging bar-dark dialogs/menus, and Space
+/// Progress with the teacher's sheet.
 #[test]
 fn wave_p2_chrome_layouts_and_hanging_popups() {
 	let pictures = std::env::var_os(super::GS_LAYOUT_PICTURES).is_some();

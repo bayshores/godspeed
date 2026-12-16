@@ -58,6 +58,7 @@ To add a row:
 | Local topic and related-file links (linked searchable files with Build facts in Graph topic panels) | Graph | `ctl:graph:topic-build-facts` | `screens_graph.rs` | learner |  |
 | Find a chat or a file by name | The sidebar | `ctl:ow-files:find` | `screens_one_window.rs` | learner |  |
 | A "new" badge on newly scanned files in the Files list | The sidebar | `ctl:head:file-tree` | `screens_one_window.rs` | learner |  |
+| A file's tools, under the More key on its row: Copy name, Copy full path, Mention in chat and Show in Finder; for a file in the space's linked folder also Rename (the name's field takes the row's place) and Move to Trash (which asks first) | The sidebar | `ctl:ow-files:more-<id>` | `screens_files.rs` | learner |  |
 | Graph | Top bar; Graph | `ctl:head:space-graph` | `reach.rs` | learner | `SpacePage::Graph`, `Place::Graph`, `jump-graph` |
 | Find on the Graph | Graph | `ctl:graph:find` | `screens_graph.rs` | learner |  |
 | Topic and fact panels | Graph | `reg:scroll:graph:topic-pane` | `screens_graph.rs` | learner |  |

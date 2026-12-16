@@ -83,7 +83,7 @@ pub(super) const NAMED: &[(&str, fn())] = &[
 	("deadlines:all", screens_deadlines::deadlines_tab_dialog_and_detail_pass_at_all_four_widths),
 	("diagrams:all", screens_diagrams::mermaid_diagrams_enlarge_and_error_fallback_pass_at_all_four_widths),
 	("fields:all", screens_fields::all_fields_pass_layout_at_the_four_widths),
-	("files:all", screens_files::files_tab_and_quick_drawer_pass_at_all_four_widths),
+	("files:all", screens_files::a_file_rows_tools_pass_at_all_four_widths),
 	("first-run:all", screens_first_run::first_run_onboarding_settings_and_banners_pass_at_all_four_widths),
 	("graph:all", screens_graph::graph_screens_and_interactions_pass_at_all_four_widths),
 	("graph-facts:all", screens_graph_facts::all_facts_picks_only_what_was_pressed_and_asks_by_name_at_four_shapes),

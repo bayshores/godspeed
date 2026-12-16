@@ -13,7 +13,7 @@ use crate::frame::Frame;
 use crate::reading::TeacherText;
 use crate::records::Read;
 use crate::records::files::FilePreviewData;
-use crate::records::files_ops::{fetch_tree_pdf_page, read_file_preview, space_file_place};
+use crate::records::files_ops::{fetch_tree_pdf_page, read_file_preview, reveal_or_open_path, space_file_place};
 
 /// Maximum rendered PDF preview pages kept in memory.
 const MAX_PREVIEW_PDF_PAGES: usize = 16;
@@ -216,7 +216,8 @@ impl FilesPage {
 			cx.notify();
 			return;
 		};
-		if crate::pages::files_state::launch_or_report(&path, true, &mut self.error) {
+		if let Err(why) = reveal_or_open_path(&path, true) {
+			self.error = Some(why.into());
 			cx.notify();
 		}
 	}

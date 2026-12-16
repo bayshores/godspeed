@@ -61,7 +61,7 @@ impl Frame {
 			}),
 			Self::observe_page(&self.ask_page, |c| c.ask += 1, |p| matches!(p, Place::Space { page: Sp::Progress, .. } | Place::NewSpace), cx),
 			Self::observe_page(&self.files, |c| c.files += 1, |p| matches!(p, Place::Space { page: Sp::Progress, .. } | Place::SavedLesson(_)), cx),
-			cx.observe(&self.file_tree, |_, _, cx| cx.notify()),
+			cx.observe(&self.file_tools, |_, _, cx| cx.notify()),
 			Self::observe_page(&self.mock, |_| {}, |p| matches!(p, Place::Mock { .. }), cx),
 			Self::observe_page(&self.deadline_detail, |c| c.deadline_detail += 1, |p| matches!(p, Place::Deadline(_)), cx),
 			Self::observe_page(&self.graph, |c| c.graph += 1, |p| matches!(p, Place::Space { page: Sp::Graph, .. } | Place::Graph), cx),

@@ -13,7 +13,6 @@ use gpui_kit::{AnyElement, App, Axis, Div, DragMoveEvent, ElementId, Entity, Foc
 use crate::frame::Frame;
 use crate::frame::window::MIN_SIZE;
 use crate::kit::backdrop::{RECEDE, veil};
-use crate::kit::files_tab::model::DRAWER_WIDTH_KEY;
 use crate::kit::pane::{DragGhost, KEY_STEP, OnResize, PaneBounds, PaneDrag, clamp_width};
 use crate::kit::writing_row::OnPress;
 use crate::kit::{ctl, focus, glass, reg_fills};
@@ -22,6 +21,8 @@ use crate::motion::{self, Travel};
 
 const PAGE: &str = "sidebar";
 /// How wide the panel may be, and is until the learner drags its edge.
+/// What the sidebar's width is saved under: text older than the sidebar, kept so a saved width stays.
+pub(crate) const WIDTH_KEY: &str = "file-tree";
 pub(crate) const BOUNDS: PaneBounds = PaneBounds { initial: 296., min: 260., max: 520. };
 /// From the window's left edge, the top bar and the window's foot to the panel.
 const SIDE: f32 = 12.;
@@ -126,7 +127,7 @@ pub(crate) fn attach_resize(body: Div, width: f32, frame: &Entity<Frame>, window
 	let drag_id: SharedString = format!("{PAGE}:resize").into();
 	let on_resize: OnResize = {
 		let f = frame.clone();
-		Rc::new(move |next, _, cx| f.update(cx, |frame, cx| frame.set_pane_width(DRAWER_WIDTH_KEY, next, cx)))
+		Rc::new(move |next, _, cx| f.update(cx, |frame, cx| frame.set_pane_width(WIDTH_KEY, next, cx)))
 	};
 	let drag_start = window.use_keyed_state(ElementId::Name("pane-drag:sidebar:resize".into()), cx, |_, _| None::<(f32, f32)>);
 	let (drag_start_on, drag_start_move, drag_start_up) = (drag_start.clone(), drag_start.clone(), drag_start);

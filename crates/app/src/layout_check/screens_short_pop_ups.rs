@@ -13,10 +13,10 @@ use super::lesson_views::load_arrival;
 use super::reach::{click_in_sight, press_in_sight};
 use super::rules::{self, Found};
 use super::screens_fields::open_fields;
-use super::screens_files::{LONG_FILENAME_SAFE_IDS, SPACE_ID, long_filename_tree};
+use super::screens_files::{LINKED, with_a_linked_file};
 use super::screens_ideas::side_at_key;
-use super::screens_one_window::one_window_snapshot;
-use super::{click_and_settle, hide_sidebar, open_in, resize, settle, views};
+use super::screens_one_window::{PROB, one_window_snapshot};
+use super::{click_and_settle, hide_sidebar, open_in, open_whole_in, resize, settle, show_sidebar, views};
 use crate::frame::window::MIN_SIZE;
 use crate::headless;
 use crate::kit::lesson::more::LESSON_STATS_POPUP;
@@ -117,7 +117,7 @@ fn each_shrinks(larger: usize) -> Vec<&'static str> {
 	};
 
 	// The model list off the Ask box, which sits mid-page at 1440 wide.
-	let (mut cx, window, _) = open_in(wide(800.), |_| one_window_snapshot(clock::now_ms(), 0, false, false), Place::Space { id: SPACE.into(), page: SpacePage::Progress });
+	let (mut cx, window, _) = open_whole_in(wide(800.), |_| one_window_snapshot(clock::now_ms(), 0, false, false), Place::Space { id: SPACE.into(), page: SpacePage::Progress });
 	words(&mut cx, window);
 	press_in_sight(&mut cx, window, ctl("study", "model"));
 	shrink(&mut cx, window, "menu:study-model", "model", wide(MIN_SIZE.1));
@@ -145,21 +145,13 @@ fn each_shrinks(larger: usize) -> Vec<&'static str> {
 	settle(&mut cx, window);
 	shrink(&mut cx, window, "menu:lesson-stuck", "stuck", least);
 
-	// A file row's menu in the file drawer, which mounts beside the Graph.
-	let (mut cx, window, frame) = open_in(wide(800.), |_| views::with_data(clock::now_ms()), Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph });
-	cx.update(|cx| {
-		let drawer = frame.read(cx).file_tree().clone();
-		drawer.update(cx, |drawer, cx| {
-			drawer.set_fixture(SPACE_ID.into(), long_filename_tree(), None, cx);
-			drawer.browse.expanded.insert("2026-10-16".into());
-			drawer.open = true;
-			cx.notify();
-		});
-	});
+	// A file row's menu in the sidebar, which lies over the Graph in this room.
+	let (mut cx, window, _) = open_in(wide(800.), |_| with_a_linked_file(clock::now_ms()), Place::Space { id: PROB.into(), page: SpacePage::Graph });
+	show_sidebar(&mut cx, window);
 	words(&mut cx, window);
-	let row = LONG_FILENAME_SAFE_IDS[0];
-	click_and_settle(&mut cx, window, ctl("file-drawer", &format!("tree-more-{row}")));
-	shrink(&mut cx, window, &format!("menu:tree-menu:file-drawer:{row}"), "file-row", wide(MIN_SIZE.1));
+	click_in_sight(&mut cx, window, ctl("ow-files", &format!("more-{LINKED}")));
+	settle(&mut cx, window);
+	shrink(&mut cx, window, &format!("menu:file-menu:{LINKED}"), "file-row", wide(MIN_SIZE.1));
 
 	// A choice list.
 	let (mut cx, window, _) = open_fields(1100.);

@@ -21,7 +21,7 @@ pub(crate) use super::progress_parts::NewMockDialogView;
 use super::space_page::SpaceMotion;
 use crate::derive::one_window::{
 	ContinueHero, FeaturedDeadline, LaterDeadline, LeftChatRow, LeftFilesView, MadeItem, SPACE_LEFT_CHATS_LIMIT, left_chats, made_rows,
-	right_deadlines, space_continue_hero, space_file_groups, urgent_deadline_badge,
+	is_new_folder_file, right_deadlines, space_continue_hero, space_file_groups, urgent_deadline_badge,
 };
 use crate::derive::space_page::{Held, SpaceWords, large};
 use crate::frame::Frame;
@@ -401,7 +401,7 @@ fn shown_space(
 	let new_ids: HashSet<&str> = progress
 		.space_files
 		.iter()
-		.filter(|f| crate::kit::files_tab::model::is_new_folder_file(f, now_ms))
+		.filter(|f| is_new_folder_file(f, now_ms))
 		.map(|f| f.id.as_ref())
 		.collect();
 	let left_files = space_file_groups(&progress.space_files, find_query, &new_ids);

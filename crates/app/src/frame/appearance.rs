@@ -9,7 +9,7 @@ use super::Frame;
 use crate::later::update_later;
 use crate::kit::deadlines::dialog::deadline_dialog_overlay;
 use crate::kit::dialog::Open;
-use crate::kit::files_tab::drawer::drawer_confirm_dialog;
+use crate::kit::one_window::file_row::trash_dialog;
 use crate::kit::graph::all_facts::all_facts_sheet;
 use crate::kit::lesson::more::lesson_dialog;
 use crate::kit::mock::end_dialog as mock_end_dialog;
@@ -278,7 +278,7 @@ impl Frame {
 				let color = self.lesson.read(cx).space.as_deref().and_then(|id| all_spaces.iter().find(|s| s.id.as_ref() == id)).map(|s| s.color_index);
 				self.lesson.update(cx, |page, cx| page.enlarged_view(color, window, cx))
 			}).flatten(),
-			drawer_confirm_dialog(&self.file_tree, window, cx),
+			trash_dialog(&self.file_tools, window, cx),
 			matches!(shown, Place::Mock { .. }).then(|| mock_end_dialog(&self.mock, teacher, window, cx)).flatten(),
 			add_deadline_modal,
 			deadline_detail_modal,

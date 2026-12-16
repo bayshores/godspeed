@@ -63,7 +63,6 @@ use crate::pages::{Place, SpacePage};
 use crate::pages::ask::{AskPage, new_chat_space};
 use crate::pages::deadline_detail::DeadlineDetailPage;
 use crate::pages::deadline_dialog_state::DeadlineDialogState;
-use crate::pages::file_tree::FileTreeDrawerPage;
 use crate::pages::files::FilesPage;
 use crate::pages::graph::GraphPage;
 use crate::pages::lesson::LessonPage;
@@ -71,6 +70,7 @@ use crate::pages::mock::MockPage;
 use crate::pages::progress::ProgressPage;
 use crate::pages::settings::SettingsPage;
 use crate::pages::space_dialog::SpaceDialogState;
+use crate::pages::space_files::SpaceFileTools;
 use crate::records::feed::Feed;
 #[cfg(all(test, target_os = "macos"))]
 use crate::records::feed::Snapshot;
@@ -174,7 +174,7 @@ pub(crate) struct Frame {
 	lesson: Entity<LessonPage>,
 	ask_page: Entity<AskPage>,
 	files: Entity<FilesPage>,
-	file_tree: Entity<FileTreeDrawerPage>,
+	file_tools: Entity<SpaceFileTools>,
 	mock: Entity<MockPage>,
 	deadline_detail: Entity<DeadlineDetailPage>,
 	graph: Entity<GraphPage>,
@@ -295,7 +295,7 @@ impl Frame {
 		let lesson = cx.new(|cx| LessonPage::new(this.clone(), feed.clone(), app.clone(), window, cx));
 		let ask_page = cx.new(|cx| AskPage::new(this.clone(), feed.clone(), app.clone(), window, cx));
 		let files = cx.new(|_| FilesPage::new(this.clone(), app.clone()));
-		let file_tree = cx.new(|cx| FileTreeDrawerPage::new(this.clone(), app.clone(), window, cx));
+		let file_tools = cx.new(|cx| SpaceFileTools::new(this.clone(), app.clone(), window, cx));
 		let mock = cx.new(|cx| MockPage::new(this.clone(), app.clone(), window, cx));
 		let deadline_detail = cx.new(|cx| DeadlineDetailPage::new(this.clone(), app.clone(), cx));
 		let graph = cx.new(|cx| GraphPage::new(this.clone(), app.clone(), window, cx));
@@ -349,7 +349,7 @@ impl Frame {
 			lesson,
 			ask_page,
 			files,
-			file_tree,
+			file_tools,
 			mock,
 			deadline_detail,
 			graph,
@@ -480,11 +480,6 @@ impl Frame {
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn files(&self) -> &Entity<FilesPage> {
 		&self.files
-	}
-
-	#[cfg(all(test, target_os = "macos"))]
-	pub(crate) fn file_tree(&self) -> &Entity<FileTreeDrawerPage> {
-		&self.file_tree
 	}
 
 	#[cfg(all(test, target_os = "macos"))]

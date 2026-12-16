@@ -12,7 +12,7 @@ use gs_services::vault::{VaultHealth, VaultStatus};
 use super::{PAGE, folder_line, folder_title, open_label, pick_line, settings_group, settings_row, vault_head, waiting_line};
 use crate::kit::choice::{ChoiceOption, segmented, switch};
 use crate::kit::field::field;
-use crate::kit::files_tab::model::file_browser_name;
+use crate::os::open::file_browser_name;
 use crate::kit::keys;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::update_banner::update_status_text;

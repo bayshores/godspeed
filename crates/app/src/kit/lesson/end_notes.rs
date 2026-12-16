@@ -11,7 +11,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Hsla, SharedString, TestSupportExt as _, Window, div, px, rgb};
 
 use super::book::BLOCKS_APART;
-use crate::kit::files_tab::model::file_browser_name;
+use crate::os::open::file_browser_name;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::pixel;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};

@@ -27,7 +27,6 @@ use super::looks_screens::{more_screens, press, swept};
 use super::pixels::{max_channel_diff, middle_tone, painted_over, pixel_contrast, pixels_in};
 use super::rules::{self, Found};
 use super::screens::{NAMED, Screen};
-use super::screens_files::check_drawer_rules;
 use super::{GS_LAYOUT_PICTURES, HEIGHT, check_frame_rules, check_sheet, open_whole_in, overlay_breaches, settle, window_breaches};
 use crate::frame::Frame;
 use crate::headless::{self, Picture};
@@ -241,8 +240,8 @@ fn drawn(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Drawn {
 }
 
 /// The layout rules on the drawn frame, as each screen's own test reads them: an overlay's alone,
-/// a sheet hanging from the top bar by its own, a window with no page by the window's rules, the
-/// file drawer by its own, else every rule.
+/// a sheet hanging from the top bar by its own, a window with no page by the window's rules, else
+/// every rule.
 fn layout_breaches(cx: &mut HeadlessAppContext, window: AnyWindowHandle, found: Vec<Found>, class: Width) -> Vec<String> {
 	let viewport = cx.update_window(window, |_, window, _| window.viewport_size()).unwrap();
 	let sheet = rules::sheet(&found);
@@ -252,8 +251,6 @@ fn layout_breaches(cx: &mut HeadlessAppContext, window: AnyWindowHandle, found: 
 		check_sheet(cx, window, &sheet)
 	} else if !rules::has_region(&found, "reg:page") {
 		window_breaches(&found, viewport)
-	} else if rules::has_region(&found, "reg:file-drawer") {
-		check_drawer_rules(cx, window)
 	} else {
 		check_frame_rules(cx, window, class)
 	}

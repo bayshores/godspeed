@@ -74,7 +74,7 @@ impl Frame {
 			|| self.first_run.restart_ask.is_some()
 			|| self.progress.read(cx).has_open_modal()
 			|| self.lesson.read(cx).panels.dialog.is_some()
-			|| self.file_tree.read(cx).browse.confirm.is_some()
+			|| self.file_tools.read(cx).trash.is_some()
 			|| self.mock.read(cx).confirm_end.is_some()
 			|| self.deadline_dialog.is_some()
 			|| self.deadline_detail.read(cx).dialog.is_some()

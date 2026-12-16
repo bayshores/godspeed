@@ -264,7 +264,6 @@ impl Frame {
 				} else if *page == SpacePage::Graph {
 					self.graph.update(cx, |graph, cx| graph.open_scope(Some(id.clone()), cx));
 				}
-				self.file_tree.update(cx, |drawer, cx| drawer.sync_active_space(Some(id.clone()), cx));
 			}
 			Place::Graph => {
 				self.graph.update(cx, |graph, cx| graph.open_scope(None, cx));
@@ -276,7 +275,6 @@ impl Frame {
 			}
 			Place::Plugin { space, plugin } => {
 				self.set_active_space(Some(space.clone()), cx);
-				self.file_tree.update(cx, |drawer, cx| drawer.sync_active_space(Some(space.clone()), cx));
 				if let Some(bar) = &self.bar
 					&& bar.read(cx).can_show_windows()
 				{

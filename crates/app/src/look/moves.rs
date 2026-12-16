@@ -16,7 +16,7 @@ pub(crate) struct Moves {
 	pub(crate) placeholder: Pulse,
 	/// The picked row's or tab's fill, sliding to the next pick.
 	pub(crate) fill: Move,
-	/// A collapsible workspace side column, or the file drawer, sliding open (220 ms ease-out).
+	/// A collapsible workspace side column, or the sidebar, sliding open (220 ms ease-out).
 	pub(crate) column_open: Move,
 	/// A collapsible workspace side column sliding shut (220 ms ease-in).
 	pub(crate) column_close: Move,

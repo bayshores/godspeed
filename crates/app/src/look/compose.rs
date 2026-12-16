@@ -18,6 +18,7 @@ use crate::pages::graph::GraphPage;
 use crate::pages::lesson::LessonPage;
 use crate::pages::mock::MockPage;
 use crate::pages::progress::ProgressModel;
+use crate::pages::space_files::SpaceFileTools;
 use crate::pages::{Place, SpacePage};
 use crate::records::feed::Feed;
 use crate::records::plugins_runtime::ShownPlugin;
@@ -84,6 +85,8 @@ pub(crate) struct SidebarParts {
 	pub(crate) chat: Option<SharedString>,
 	/// The file the teacher reads in that chat.
 	pub(crate) reading_file: Option<SharedString>,
+	/// The tools under each file's More key.
+	pub(crate) file_tools: Entity<SpaceFileTools>,
 	pub(crate) width: f32,
 	/// How far in it is, from 0 to 1.
 	pub(crate) shown: f32,

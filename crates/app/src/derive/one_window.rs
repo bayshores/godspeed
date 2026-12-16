@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use gpui_kit::SharedString;
 use gs_core::mocks::mock::MockState;
 use gs_core::spaces::file_groups::file_groups;
+use gs_core::spaces::new_files::is_recent;
 use gs_core::study::homework::has_problems;
 use gs_core::study::progress::TopicStatus;
 use gs_json::Json;
@@ -16,7 +17,7 @@ use super::search::LessonSummary;
 use super::time_left::{self, calendar_days};
 use crate::records::spaces::SpaceRef;
 use crate::records::deadlines::Deadline;
-use crate::records::files::SpaceFile;
+use crate::records::files::{FileOrigin, SpaceFile};
 use crate::records::progress::{Count, DeadlineProgress, LessonRow, SpaceProgress};
 
 /// Default number of chats shown in Space's left `Chats` rail before clicking "All N chats".
@@ -108,6 +109,9 @@ pub(crate) struct LaterDeadline {
 pub(crate) struct LeftFileRow {
 	pub(crate) id: SharedString,
 	pub(crate) name: SharedString,
+	/// Its path inside the linked folder, for a file that lives there.
+	pub(crate) path: SharedString,
+	pub(crate) linked: bool,
 	pub(crate) is_new: bool,
 }
 
@@ -420,6 +424,11 @@ fn compact_deadline_date(dl: &Deadline, now_ms: i64) -> String {
 	}
 }
 
+/// True when a file arrived via a later linked-folder scan in the last few days.
+pub(crate) fn is_new_folder_file(file: &SpaceFile, now_ms: i64) -> bool {
+	file.found_by_scan && is_recent(Some(&file.added_at), now_ms)
+}
+
 /// Groups a space's files via `gs_core::spaces::file_groups` into collapsible groups + root
 /// ungrouped files, filtering live when `filter` is non-empty. The teacher's files are under Made
 /// instead.
@@ -429,6 +438,7 @@ pub(crate) fn space_file_groups(files: &[SpaceFile], filter: &str, new_ids: &Has
 	if raw.is_empty() {
 		return LeftFilesView::default();
 	}
+	let by_id: HashMap<&str, &SpaceFile> = files.iter().map(|file| (file.id.as_ref(), file)).collect();
 	let grouped = file_groups(&raw);
 	let mut groups = Vec::new();
 	let mut root_files = Vec::new();
@@ -449,6 +459,8 @@ pub(crate) fn space_file_groups(files: &[SpaceFile], filter: &str, new_ids: &Has
 				rows.push(LeftFileRow {
 					id: SharedString::from(id.to_owned()),
 					name: SharedString::from(name.to_owned()),
+					path: by_id.get(id).map(|file| file.path.clone()).unwrap_or_default(),
+					linked: by_id.get(id).is_some_and(|file| file.origin == FileOrigin::Linked),
 					is_new: new_ids.contains(id),
 				});
 			}

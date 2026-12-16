@@ -44,6 +44,7 @@ pub(crate) fn sidebar_lists(sidebar: &SidebarParts, window: &mut Window, cx: &mu
 
 	space_left_column(
 		SpaceLeftColumnSpec {
+			space: &model.space.id,
 			space_color: model.space.color_index,
 			active_chat_id: sidebar.chat.as_ref(),
 			chats: &shown.left_chats,
@@ -56,6 +57,7 @@ pub(crate) fn sidebar_lists(sidebar: &SidebarParts, window: &mut Window, cx: &mu
 			selected_file_id: model.open_right_file.as_ref().map(|file| file.file_id.as_ref()),
 			reading_file_id: sidebar.reading_file.as_ref(),
 			collapsed: &model.files_collapsed,
+			file_tools: &sidebar.file_tools,
 			made: &shown.made,
 			scroll: &model.files_scroll,
 			frame: &model.frame,

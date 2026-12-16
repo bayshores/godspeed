@@ -14,7 +14,8 @@ use crate::view_state::{
 };
 
 impl Frame {
-	/// The saved view state; a page reads its kept views here when the frame is free.
+	/// The saved view state, for the layout checks.
+	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn view_state(&self) -> &ViewState {
 		self.view_state.state()
 	}

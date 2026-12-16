@@ -5,8 +5,7 @@ use gpui_kit::{App, Context, Entity, Pixels, SharedString, Window, px};
 
 use super::Frame;
 use crate::kit::dialog::Open;
-use crate::kit::files_tab::model::DRAWER_WIDTH_KEY;
-use crate::kit::space_sidebar::{BOUNDS, docks, slot_width};
+use crate::kit::space_sidebar::{BOUNDS, WIDTH_KEY, docks, slot_width};
 use crate::look::ActiveLook as _;
 use crate::look::compose::SidebarParts;
 use crate::motion::{self, Travel};
@@ -29,7 +28,7 @@ impl Frame {
 
 	/// The sidebar's width: what the learner dragged it to, or its first width.
 	fn sidebar_width(&self) -> f32 {
-		self.view_state.state().pane_width(DRAWER_WIDTH_KEY, BOUNDS.min, BOUNDS.max).unwrap_or(BOUNDS.initial)
+		self.view_state.state().pane_width(WIDTH_KEY, BOUNDS.min, BOUNDS.max).unwrap_or(BOUNDS.initial)
 	}
 
 	/// Whether the sidebar stands beside the page in this window, or lies over it.
@@ -58,6 +57,8 @@ impl Frame {
 		let Some(space) = self.sidebar_space(cx) else {
 			return;
 		};
+		// A name half changed does not wait in a closed sidebar.
+		self.file_tools.update(cx, |tools, cx| tools.cancel_rename(cx));
 		if self.sidebar_docks(window) {
 			self.view_state.toggle_left_open(&space);
 		} else if !self.close_sidebar_over(window, cx) {
@@ -77,6 +78,7 @@ impl Frame {
 		let Some(mut open) = self.sidebar_over.take() else {
 			return false;
 		};
+		self.file_tools.update(cx, |tools, cx| tools.cancel_rename(cx));
 		open.close(window, cx);
 		cx.notify();
 		true
@@ -145,6 +147,7 @@ impl Frame {
 			model: self.build_progress_model(&space, frame, cx),
 			reading_file: chat.as_ref().and_then(|_| self.lesson.read(cx).reading_file_id.clone()),
 			chat,
+			file_tools: self.file_tools.clone(),
 			width: self.sidebar_width(),
 			shown,
 			beside,

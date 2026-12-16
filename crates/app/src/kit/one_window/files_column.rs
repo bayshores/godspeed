@@ -13,6 +13,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Hsla, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::chats_rail::{CHAT_ROW, ChatsRailSpec, HEAD_ROOM, ROW_SIDE, chats_section, find_well, space_overview_row};
+use super::file_row::{FileRow, file_row};
 use super::made_list::made_list;
 use crate::derive::one_window::{LeftChatRow, LeftFileGroup, LeftFileRow, LeftFilesView, MadeItem};
 use crate::frame::Frame;
@@ -27,6 +28,7 @@ use crate::kit::{ROW_GAP, ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::motion::fill::sliding;
 use crate::motion::moment::Moment;
+use crate::pages::space_files::SpaceFileTools;
 
 pub(crate) type KeyCallback = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
 
@@ -47,6 +49,7 @@ pub(crate) fn reading_pulse_alpha(elapsed_ms: u64, reduced: bool) -> (f32, u64) 
 
 /// Inputs for the lists of a space's sidebar.
 pub(crate) struct SpaceLeftColumnSpec<'a> {
+	pub(crate) space: &'a SharedString,
 	pub(crate) space_color: usize,
 	pub(crate) active_chat_id: Option<&'a SharedString>,
 	pub(crate) chats: &'a [LeftChatRow],
@@ -60,6 +63,8 @@ pub(crate) struct SpaceLeftColumnSpec<'a> {
 	pub(crate) selected_file_id: Option<&'a str>,
 	pub(crate) reading_file_id: Option<&'a SharedString>,
 	pub(crate) collapsed: &'a HashSet<SharedString>,
+	/// The tools under each file's More key.
+	pub(crate) file_tools: &'a Entity<SpaceFileTools>,
 	pub(crate) made: &'a [MadeItem],
 	/// What scrolls the lists; the files list draws only the rows in its sight.
 	pub(crate) scroll: &'a ScrollHandle,
@@ -159,7 +164,6 @@ fn files_section(spec: &SpaceLeftColumnSpec<'_>, filtering: bool, window: &mut W
 		.child(add_btn)
 		.test_support();
 
-	let (rows, picked) = build_file_rows(spec, spot, filtering, pulse_alpha, cx);
 	let (picked_tone, radius) = (tokens.choice.picked, tokens.radius.key);
 	let empty_msg = (spec.files_view.is_empty() && filtering).then(|| {
 		div()
@@ -168,6 +172,7 @@ fn files_section(spec: &SpaceLeftColumnSpec<'_>, filtering: bool, window: &mut W
 			.child(Words::new("No matching files.", Role::Ui, tokens.text.three).named(PAGE, "empty-filter"))
 	});
 
+	let (rows, picked) = build_file_rows(spec, spot, filtering, pulse_alpha, window, cx);
 	v_flex()
 		.id(reg("ow-files:files"))
 		.w_full()
@@ -210,7 +215,8 @@ fn build_file_rows(
 	spot: Hsla,
 	filtering: bool,
 	pulse_alpha: Option<f32>,
-	cx: &App,
+	window: &mut Window,
+	cx: &mut App,
 ) -> (Vec<AnyElement>, Option<usize>) {
 	const CULL_MIN: usize = 24;
 	const GROUP_ROW_H: f32 = 34.;
@@ -237,16 +243,25 @@ fn build_file_rows(
 
 	let reading_id = spec.reading_file_id.map(SharedString::as_ref);
 	let picked = |item: &FlatItem<'_>| matches!(item, FlatItem::File(file, _) if spec.selected_file_id == Some(file.id.as_ref()));
-	let render_flat = |item: &FlatItem<'_>| match item {
+	let render_flat = |item: &FlatItem<'_>, window: &mut Window, cx: &mut App| match item {
 		FlatItem::Group(group, expanded, extra_top) => {
 			let head = group_header(group, *expanded, &spec.on_toggle_group, cx);
 			if *extra_top { div().w_full().pt(px(8.)).child(head).into_any_element() } else { head }
 		}
-		FlatItem::File(file, indented) => {
-			let selected = spec.selected_file_id == Some(file.id.as_ref());
-			let reading_wash = if reading_id == Some(file.id.as_ref()) { pulse_alpha } else { None };
-			file_row(file, spot, *indented, selected, reading_wash, &spec.on_open_file, cx)
-		}
+		FlatItem::File(file, indented) => file_row(
+			FileRow {
+				file,
+				space: spec.space,
+				tools: spec.file_tools,
+				spot,
+				left: if *indented { ROW_SIDE + CHEVRON + AFTER_CHEVRON } else { ROW_SIDE },
+				selected: spec.selected_file_id == Some(file.id.as_ref()),
+				reading_wash: if reading_id == Some(file.id.as_ref()) { pulse_alpha } else { None },
+				on_open: &spec.on_open_file,
+			},
+			window,
+			cx,
+		),
 	};
 
 	if flat.len() > CULL_MIN {
@@ -265,12 +280,12 @@ fn build_file_rows(
 			.into_iter()
 			.map(|slot| match slot {
 				ViewportSlot::Gap(h) => div().w_full().flex_none().h(px(h)).into_any_element(),
-				ViewportSlot::Item(idx) => render_flat(&flat[idx]),
+				ViewportSlot::Item(idx) => render_flat(&flat[idx], window, cx),
 			})
 			.collect();
 		(rows, at)
 	} else {
-		(flat.iter().map(render_flat).collect(), flat.iter().position(picked))
+		(flat.iter().map(|item| render_flat(item, window, cx)).collect(), flat.iter().position(picked))
 	}
 }
 
@@ -295,59 +310,6 @@ fn group_header(group: &LeftFileGroup, expanded: bool, on_toggle: &KeyCallback, 
 		.child(div().flex_1().min_w_0().child(Words::new(group.label.clone(), Role::Ui, tokens.text.two).named(PAGE, &format!("group-{}", group.key)).cut()))
 		.on_click(move |_, window, cx| toggle(key.clone(), window, cx))
 		.into_any_element()
-}
-
-fn file_row(
-	file: &LeftFileRow,
-	spot: Hsla,
-	indented: bool,
-	selected: bool,
-	reading_wash: Option<f32>,
-	on_open_file: &KeyCallback,
-	cx: &App,
-) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let file_id = file.id.clone();
-	let open = on_open_file.clone();
-	let new_badge = file.is_new.then(|| {
-		div()
-			.flex_none()
-			.h(px(22.))
-			.px(px(6.))
-			.rounded(tokens.radius.mark_key)
-			.bg(tokens.surface.highlight)
-			.flex()
-			.items_center()
-			.child(Words::new("New", Role::Small, tokens.text.max).named(PAGE, &format!("new-{}", file.id)))
-	});
-
-	let key = Key::new(ctl(PAGE, &format!("file-{}", file.id)), KeyKind::Row)
-		.list_row()
-		.slid(selected)
-		.w_full()
-		.min_w_0()
-		.items_start()
-		.min_h(px(CHAT_ROW))
-		.pl(px(if indented { ROW_SIDE + CHEVRON + AFTER_CHEVRON } else { ROW_SIDE }))
-		.pr(px(ROW_SIDE))
-		.py(px(5.))
-		.gap(px(8.))
-		.child(div().flex_1().min_w_0().child(Words::new(file.name.clone(), Role::Ui, tokens.text.one).named(PAGE, &format!("file-{}", file.id)).clamped(2)))
-		.children(new_badge)
-		.on_click(move |_, window, cx| open(file_id.clone(), window, cx));
-
-	if let Some(alpha) = reading_wash {
-		div()
-			.id(reg(&format!("ow-files:reading-{}", file.id)))
-			.w_full()
-			.rounded(tokens.radius.row)
-			.bg(spot.opacity(alpha))
-			.child(key)
-			.test_support()
-			.into_any_element()
-	} else {
-		key.into_any_element()
-	}
 }
 
 #[cfg(test)]

@@ -7,9 +7,7 @@ pub(crate) mod ask_model;
 pub(crate) mod ask_quick_check;
 pub(crate) mod deadline_detail;
 pub(crate) mod deadline_dialog_state;
-pub(crate) mod file_tree;
 pub(crate) mod files;
-pub(crate) mod files_state;
 pub(crate) mod graph;
 pub(crate) mod graph_camera;
 mod graph_drag;
@@ -43,6 +41,7 @@ pub(crate) mod settings_plugins;
 pub(crate) mod settings_teacher;
 pub(crate) mod settings_teaching;
 pub(crate) mod space_dialog;
+pub(crate) mod space_files;
 
 use gpui_kit::SharedString;
 

@@ -4,7 +4,7 @@
 
 use gpui_kit::{Action, App, KeyBinding, KeyBindingContextPredicate};
 
-gpui_kit::actions!(godspeed, [OpenSettings, SearchChats, GoToGraph, Study, ToggleFileTree, ToggleRightColumn, RenameLesson, ToggleThinking, Find, ShowShortcuts, Back, Forward, Dismiss]);
+gpui_kit::actions!(godspeed, [OpenSettings, SearchChats, GoToGraph, Study, ToggleSidebar, ToggleRightColumn, RenameLesson, ToggleThinking, Find, ShowShortcuts, Back, Forward, Dismiss]);
 
 /// The frame's key context, where every key of the list is bound.
 pub(crate) const FRAME: &str = "Frame";
@@ -77,7 +77,7 @@ pub(crate) static ACTIONS: [KeyAction; 20] = [
 	fires("chats-search", "Search chats", Scope::Global, "mod+shift+f", || Box::new(SearchChats)),
 	fires("jump-graph", "Go to Graph", Scope::Global, "mod+g", || Box::new(GoToGraph)),
 	fires("new-session", "Study", Scope::Global, "mod+n", || Box::new(Study)),
-	fires("toggle-file-tree", "Show or hide Chats and files", Scope::Global, "mod+b", || Box::new(ToggleFileTree)),
+	fires("toggle-file-tree", "Show or hide Chats and files", Scope::Global, "mod+b", || Box::new(ToggleSidebar)),
 	fires("toggle-right-column", "Show or hide right column", Scope::Global, "mod+alt+b", || Box::new(ToggleRightColumn)),
 	fires("rename-session", "Rename lesson", Scope::Chat, "f2", || Box::new(RenameLesson)),
 	fires("toggle-user-thinking", "Show or hide all your thinking", Scope::Chat, "mod+t", || Box::new(ToggleThinking)),

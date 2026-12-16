@@ -10,7 +10,7 @@ use gpui_kit::{AnyWindowHandle, Bounds, ElementId, HeadlessAppContext, Modifiers
 use gs_base::clock;
 
 use super::lesson_fixture::{self, CHAT_ID};
-use super::{click_and_settle, open, settle, views};
+use super::{click_and_settle, open, settle, sidebar_shown, views};
 use crate::frame::window::{MAC_TITLE_STRIP, take_titlebar_double_clicks, take_window_moves};
 use crate::kit::title_strip::STRIP_ID;
 use crate::kit::{ctl, reg};
@@ -278,8 +278,8 @@ fn a_dialog_keeps_a_full_bar_drag_strip_that_moves_on_mouse_down_and_blocks_clic
 }
 
 #[test]
-fn clicking_files_button_on_its_icon_or_edges_toggles_drawer_without_window_drag() {
-	let (mut cx, window, frame) = open(1440., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Graph });
+fn a_press_on_the_sidebars_key_or_its_edges_turns_the_sidebar_without_a_window_drag() {
+	let (mut cx, window, _) = open(1440., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Graph });
 	settle(&mut cx, window);
 
 	let (btn, label_pos, keycap_pos) = cx
@@ -288,20 +288,20 @@ fn clicking_files_button_on_its_icon_or_edges_toggles_drawer_without_window_drag
 			(btn, btn.center(), point(btn.left() + px(2.), btn.center().y))
 		})
 		.unwrap();
-	let is_open = |cx: &mut HeadlessAppContext| cx.update(|cx| frame.read(cx).file_tree().read(cx).open);
-	assert!(!is_open(&mut cx));
+	let is_open = |cx: &mut HeadlessAppContext| sidebar_shown(cx, window);
+	let start = is_open(&mut cx);
 	let mut click_check = |at: Point<Pixels>, expected_open: bool, desc: &str| {
 		let _ = take_window_moves();
 		press_at(&mut cx, window, at, 1, Modifiers::default());
-		assert_eq!(take_window_moves(), 0, "{desc}: pressing Files button started a window move");
+		assert_eq!(take_window_moves(), 0, "{desc}: pressing the sidebar's key started a window move");
 		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
 		release_at(&mut cx, window, at);
 		settle(&mut cx, window);
-		assert_eq!(is_open(&mut cx), expected_open, "{desc}: drawer open state mismatch");
+		assert_eq!(is_open(&mut cx), expected_open, "{desc}: the sidebar did not turn");
 	};
 
-	click_check(label_pos, true, "icon click to open");
-	click_check(keycap_pos, false, "left-edge click to close");
-	click_check(point(btn.center().x, btn.top() + px(1.)), true, "top-edge click to open");
-	click_check(point(btn.center().x, btn.bottom() - px(1.)), false, "bottom-edge click to close");
+	click_check(label_pos, !start, "a press on the icon");
+	click_check(keycap_pos, start, "a press at the left edge");
+	click_check(point(btn.center().x, btn.top() + px(1.)), !start, "a press at the top edge");
+	click_check(point(btn.center().x, btn.bottom() - px(1.)), start, "a press at the bottom edge");
 }
