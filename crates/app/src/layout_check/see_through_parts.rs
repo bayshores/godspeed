@@ -23,7 +23,7 @@ fn the_sidebar_over_the_page_of_a_see_through_window_is_the_same_from_side_to_si
 	// In a window this narrow the sidebar lies over the page's words.
 	let (mut cx, window, frame) = open_in(size(px(900.), px(900.)), |_| look.recolor(one_window_snapshot(now, 0, false, false)), place);
 	look.apply(&mut cx, window, &frame, None);
-	click_and_settle(&mut cx, window, ctl("head", "file-tree"));
+	click_and_settle(&mut cx, window, ctl("head", "sidebar"));
 	let sidebar = cx.update_window(window, |_, window, _| region_bounds(window, "reg:sidebar")).unwrap().expect("the sidebar is not drawn");
 	let picture = headless::picture(&mut cx, window, "see-through-sidebar-900");
 	// In the foot's padding, past the round corners: only the plate is drawn there.

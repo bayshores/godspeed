@@ -32,9 +32,9 @@ fn one_window_lesson_single_column_working_and_zoom_pass() {
 	cx.run_until_parked();
 	settle(&mut cx, window);
 
-	// Wide 3-column chat shows sheet-header More, top-bar Files & Panels toggles, right switcher, and no legacy Sessions.
+	// A wide chat in a space shows sheet-header More, top-bar Files & Panels toggles, right switcher, and no legacy Sessions.
 	assert!(shows(&mut cx, window, ctl("head", "more")), "wide lesson sheet header should show compact More button");
-	assert!(shows(&mut cx, window, ctl("head", "file-tree")), "lesson top bar should show left-column toggle");
+	assert!(shows(&mut cx, window, ctl("head", "sidebar")), "a chat in a space should show the sidebar's key");
 	assert!(shows(&mut cx, window, ctl("head", "right-col")), "lesson top bar should show right-column toggle");
 	assert!(shows(&mut cx, window, reg("ow-right:plan")), "wide planned lesson should show right-column Plan card");
 	assert!(!shows(&mut cx, window, ctl("head", "sessions")), "legacy Sessions button must be removed");
@@ -89,7 +89,7 @@ fn one_window_responsive_900_640_paper_and_pick_a_dialog_pass() {
 		cx.background_executor.advance_clock(Duration::from_secs(2));
 		cx.run_until_parked();
 		settle(&mut cx, window);
-		assert!(shows(&mut cx, window, ctl("head", "file-tree")), "Files ⌘B should show at 900 px");
+		assert!(shows(&mut cx, window, ctl("head", "sidebar")), "Files ⌘B should show at 900 px");
 		assert!(shows(&mut cx, window, ctl("head", "space-graph")), "Graph ⌘G should show at 900 px");
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "ow5-01 900 px Space asked frames at rest");
 		let mut breaches = check_frame_rules(&mut cx, window, Width::Medium);
@@ -99,7 +99,7 @@ fn one_window_responsive_900_640_paper_and_pick_a_dialog_pass() {
 
 		// Under Reduce motion, Files ⌘B opens the sidebar over the page at 900 px.
 		cx.update(|cx| cx.set_reduce_motion(true));
-		click_and_settle(&mut cx, window, ctl("head", "file-tree"));
+		click_and_settle(&mut cx, window, ctl("head", "sidebar"));
 		assert!(sidebar_shown(&mut cx, window), "Files ⌘B should open the sidebar at 900 px");
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "reduced motion sidebar toggle asked frames at rest");
 	}

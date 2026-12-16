@@ -32,7 +32,7 @@ use crate::pages::space_files::SpaceFileTools;
 
 pub(crate) type KeyCallback = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
 
-pub(crate) const PAGE: &str = "ow-files";
+pub(crate) const PAGE: &str = "sidebar";
 /// Milliseconds per discrete opacity step for the calm `reading_file_id` pulse (`4 * 300 = 1200 ms`).
 const READING_PULSE_STEP_MS: u64 = 300;
 const READING_PULSE_ALPHAS: [f32; 4] = [0.10, 0.18, 0.26, 0.18];
@@ -48,7 +48,7 @@ pub(crate) fn reading_pulse_alpha(elapsed_ms: u64, reduced: bool) -> (f32, u64) 
 }
 
 /// Inputs for the lists of a space's sidebar.
-pub(crate) struct SpaceLeftColumnSpec<'a> {
+pub(crate) struct SidebarListsSpec<'a> {
 	pub(crate) space: &'a SharedString,
 	pub(crate) space_color: usize,
 	pub(crate) active_chat_id: Option<&'a SharedString>,
@@ -81,7 +81,7 @@ pub(crate) struct SpaceLeftColumnSpec<'a> {
 
 /// The lists of a space's sidebar: the Find well and `Space overview` stay put, and the chats,
 /// the files and what was made scroll under them.
-pub(crate) fn space_left_column(spec: SpaceLeftColumnSpec<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
+pub(crate) fn sidebar_lists(spec: SidebarListsSpec<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let finding = !spec.find_query.trim().is_empty();
 	let find = find_well(PAGE, spec.find_input, !spec.find_query.is_empty(), spec.on_clear_find.clone(), cx);
 	let overview = space_overview_row(spec.space_color, spec.active_chat_id.is_none(), spec.on_overview.clone(), cx);
@@ -105,7 +105,7 @@ pub(crate) fn space_left_column(spec: SpaceLeftColumnSpec<'_>, window: &mut Wind
 	let files = files_section(&spec, finding, window, cx);
 	let made = (!spec.made.is_empty()).then(|| made_list(PAGE, spec.made, &spec.on_open_file, spec.frame, window, cx));
 	let lists = v_flex().w_full().gap(px(14.)).pb(px(12.)).child(chats).child(files).children(made);
-	let scroller = div().id(reg("scroll:ow-files")).flex_1().min_h_0().w_full().overflow_y_scroll().track_scroll(spec.scroll).child(lists).test_support();
+	let scroller = div().id(reg("scroll:sidebar")).flex_1().min_h_0().w_full().overflow_y_scroll().track_scroll(spec.scroll).child(lists).test_support();
 	let body = under_panel_fades(scroller, spec.scroll).flex_1().min_h_0();
 	v_flex().w_full().h_full().min_h_0().min_w_0().gap(px(8.)).child(find).child(overview).child(body).into_any_element()
 }
@@ -117,7 +117,7 @@ fn below_chats(chats: usize) -> f32 {
 }
 
 /// The files list, under a head whose key adds files.
-fn files_section(spec: &SpaceLeftColumnSpec<'_>, filtering: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+fn files_section(spec: &SidebarListsSpec<'_>, filtering: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let pulse_alpha = reading_pulse_for(spec.reading_file_id, window, cx);
 
 	let tokens = &cx.look().tokens;
@@ -130,13 +130,13 @@ fn files_section(spec: &SpaceLeftColumnSpec<'_>, filtering: bool, window: &mut W
 
 	if empty_space {
 		return v_flex()
-			.id(reg("ow-files:files"))
+			.id(reg("sidebar:files"))
 			.w_full()
 			.flex_none()
 			.gap(px(8.))
 			.child(
 				h_flex()
-					.id(reg("ow-files:head"))
+					.id(reg("sidebar:head"))
 					.w_full()
 					.py(px(HEAD_ROOM))
 					.pl(px(ROW_SIDE))
@@ -152,7 +152,7 @@ fn files_section(spec: &SpaceLeftColumnSpec<'_>, filtering: bool, window: &mut W
 	}
 
 	let header = h_flex()
-		.id(reg("ow-files:head"))
+		.id(reg("sidebar:head"))
 		.w_full()
 		.flex_none()
 		.py(px(HEAD_ROOM))
@@ -174,11 +174,11 @@ fn files_section(spec: &SpaceLeftColumnSpec<'_>, filtering: bool, window: &mut W
 
 	let (rows, picked) = build_file_rows(spec, spot, filtering, pulse_alpha, window, cx);
 	v_flex()
-		.id(reg("ow-files:files"))
+		.id(reg("sidebar:files"))
 		.w_full()
 		.gap(px(6.))
 		.child(header)
-		.child(sliding("ow-files-files", v_flex().w_full().gap(px(ROW_GAP)).children(rows).children(empty_msg), picked, picked_tone, radius, window, cx))
+		.child(sliding("sidebar-files", v_flex().w_full().gap(px(ROW_GAP)).children(rows).children(empty_msg), picked, picked_tone, radius, window, cx))
 		.test_support()
 		.into_any_element()
 }
@@ -188,7 +188,7 @@ fn files_section(spec: &SpaceLeftColumnSpec<'_>, filtering: bool, window: &mut W
 fn reading_pulse_for(reading_file_id: Option<&SharedString>, window: &mut Window, cx: &mut App) -> Option<f32> {
 	let id = reading_file_id?;
 	let now = cx.background_executor().now();
-	let started = window.use_keyed_state(gpui_kit::ElementId::Name("ow-files:reading-pulse".into()), cx, |_, _| (id.clone(), now));
+	let started = window.use_keyed_state(gpui_kit::ElementId::Name("sidebar:reading-pulse".into()), cx, |_, _| (id.clone(), now));
 	let existing = {
 		let cur = started.read(cx);
 		(&cur.0 == id).then_some(cur.1)
@@ -211,7 +211,7 @@ fn reading_pulse_for(reading_file_id: Option<&SharedString>, window: &mut Window
 
 /// The Files list's rows, and where among them the picked file's row is.
 fn build_file_rows(
-	spec: &SpaceLeftColumnSpec<'_>,
+	spec: &SidebarListsSpec<'_>,
 	spot: Hsla,
 	filtering: bool,
 	pulse_alpha: Option<f32>,

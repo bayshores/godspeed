@@ -70,7 +70,7 @@ pub(super) fn file_row(row: FileRow<'_>, window: &mut Window, cx: &mut App) -> A
 	let (radius, wash) = (tokens.radius.row, reading_wash.map(|alpha| spot.opacity(alpha)));
 	let line = h_flex().w_full().min_w_0().items_start().child(key).child(more_menu(file, space, tools, window, cx));
 	match wash {
-		Some(wash) => div().id(reg(&format!("ow-files:reading-{}", file.id))).w_full().rounded(radius).bg(wash).child(line).test_support().into_any_element(),
+		Some(wash) => div().id(reg(&format!("sidebar:reading-{}", file.id))).w_full().rounded(radius).bg(wash).child(line).test_support().into_any_element(),
 		None => line.into_any_element(),
 	}
 }

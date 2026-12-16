@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use gpui_kit::{AnyElement, Bounds, Entity, FocusHandle, Pixels, SharedString, Size, Window, px};
 
+use crate::kit::one_window::fits_two_columns;
 use crate::kit::space_sidebar::Slide;
 use crate::derive::time_left::NearestDays;
 use crate::frame::Frame;
@@ -193,8 +194,8 @@ pub(crate) struct FrameParts {
 	pub(crate) noise_playing: bool,
 	/// The space's sidebar (`⌘B`), or none where no space is open and none is leaving.
 	pub(crate) sidebar: Option<SidebarParts>,
-	/// Whether the active screen shows a collapsible right column (`>= TWO_COL_AT` workspace).
-	pub(crate) has_right_column: bool,
+	/// Whether the page shown is a chat in a space, the one page with a right column.
+	pub(crate) chat_in_space: bool,
 	/// Whether the active workspace's right column is open (`⌘⌥B`).
 	pub(crate) right_col_open: bool,
 	/// Whether the active Space has a linked folder or files (determines `Add a folder` in the bar).
@@ -209,6 +210,12 @@ impl FrameParts {
 	/// The page's width this frame: the window's, less what the sidebar beside the page takes.
 	pub(crate) fn page_width(&self, window: &Window) -> Pixels {
 		window.viewport_size().width - px(self.sidebar.as_ref().map_or(0., |sidebar| sidebar.slide().takes()))
+	}
+
+	/// Whether this frame draws a chat's right column: the page is as wide as the chat's own
+	/// layout asks (`fits_two_columns`), so the bar's key and the column come and go together.
+	pub(crate) fn has_right_column(&self, window: &Window) -> bool {
+		self.chat_in_space && fits_two_columns(self.page_width(window))
 	}
 }
 

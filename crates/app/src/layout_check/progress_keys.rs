@@ -104,7 +104,7 @@ fn the_find_field_keeps_its_words_from_a_spaces_page_to_a_chat() {
 	// The words the Find well shows and its field is called aloud by, while it is drawn.
 	let says = |cx: &mut HeadlessAppContext| {
 		cx.update_window(window, |_, window, _| {
-			let inside: Vec<_> = window.elements().into_iter().filter(|el| el.path().contains(&reg("ow-files:find"))).collect();
+			let inside: Vec<_> = window.elements().into_iter().filter(|el| el.path().contains(&reg("sidebar:find"))).collect();
 			let shown = inside.iter().any(|el| matches!(el.path().last(), Some(ElementId::Name(name)) if name.ends_with(":find-words")));
 			let label = inside.iter().find_map(|el| el.label().map(ToOwned::to_owned));
 			(!inside.is_empty()).then_some((shown, label))
@@ -129,12 +129,12 @@ fn the_sidebar_lists_every_chat_and_opens_one() {
 	let (mut cx, window, frame) = open(WIDE, |_| progress_full(clock::now_ms()), progress(FULL));
 	settle(&mut cx, window);
 	assert!(sidebar_shown(&mut cx, window), "the sidebar stands beside a wide space's page");
-	assert!(shows(&mut cx, window, ctl("ow-files", "all-sessions")), "All N chats key missing in the sidebar");
-	assert!(!shows(&mut cx, window, ctl("ow-files", "chat-chat_old10")), "older chat should be folded at rest");
-	click_in_sight(&mut cx, window, ctl("ow-files", "all-sessions"));
+	assert!(shows(&mut cx, window, ctl("sidebar", "all-sessions")), "All N chats key missing in the sidebar");
+	assert!(!shows(&mut cx, window, ctl("sidebar", "chat-chat_old10")), "older chat should be folded at rest");
+	click_in_sight(&mut cx, window, ctl("sidebar", "all-sessions"));
 	settle(&mut cx, window);
-	assert!(shows(&mut cx, window, ctl("ow-files", "chat-chat_old10")), "All N chats did not unfold the chats");
-	click_in_sight(&mut cx, window, ctl("ow-files", "chat-chat_a"));
+	assert!(shows(&mut cx, window, ctl("sidebar", "chat-chat_old10")), "All N chats did not unfold the chats");
+	click_in_sight(&mut cx, window, ctl("sidebar", "chat-chat_a"));
 	settle(&mut cx, window);
 	assert_eq!(place(&mut cx, &frame), Place::SavedLesson("chat_a".into()), "a chat in the sidebar did not open");
 	assert!(sidebar_shown(&mut cx, window), "the sidebar stays beside the chat it opened");
@@ -151,7 +151,7 @@ fn the_sidebar_over_a_narrow_page_closes_by_its_key_by_esc_and_by_a_press_outsid
 	let (mut cx, window, frame) = open(NARROW, |_| progress_full(clock::now_ms()), progress(FULL));
 	settle(&mut cx, window);
 	assert!(!sidebar_shown(&mut cx, window), "over a narrow page the sidebar starts closed");
-	let key: Close = |cx, window| cx.update_window(window, |_, window, cx| window.click(ctl("head", "file-tree"), cx)).unwrap();
+	let key: Close = |cx, window| cx.update_window(window, |_, window, cx| window.click(ctl("head", "sidebar"), cx)).unwrap();
 	let closes: [(&str, Close); 3] = [
 		("its key", key),
 		("Esc", |cx, window| cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap()),
@@ -173,9 +173,9 @@ fn the_sidebar_over_a_narrow_page_closes_by_its_key_by_esc_and_by_a_press_outsid
 fn a_chat_pressed_in_the_sidebar_over_a_narrow_page_opens_and_closes_the_sidebar() {
 	let (mut cx, window, frame) = open(NARROW, |_| progress_full(clock::now_ms()), progress(FULL));
 	settle(&mut cx, window);
-	cx.update_window(window, |_, window, cx| window.click(ctl("head", "file-tree"), cx)).unwrap();
+	cx.update_window(window, |_, window, cx| window.click(ctl("head", "sidebar"), cx)).unwrap();
 	settle(&mut cx, window);
-	click_in_sight(&mut cx, window, ctl("ow-files", "chat-chat_a"));
+	click_in_sight(&mut cx, window, ctl("sidebar", "chat-chat_a"));
 	settle(&mut cx, window);
 	assert_eq!(place(&mut cx, &frame), Place::SavedLesson("chat_a".into()), "a chat in the sidebar did not open");
 	assert!(!sidebar_shown(&mut cx, window), "picking a chat did not close the sidebar over the page");
@@ -189,7 +189,7 @@ fn files_head_holds_its_add_key_with_room() {
 	for (data, space) in spaces {
 		let (mut cx, window, _frame) = open(WIDE, move |_| data(clock::now_ms()), progress(space));
 		settle(&mut cx, window);
-		let (head, add) = cx.update_window(window, |_, window, _| (window.find(reg("ow-files:head")).bounds(), window.find(ctl("ow-files", "add")).bounds())).unwrap();
+		let (head, add) = cx.update_window(window, |_, window, _| (window.find(reg("sidebar:head")).bounds(), window.find(ctl("sidebar", "add")).bounds())).unwrap();
 		assert!(add.top() >= head.top() + px(4.) && add.bottom() <= head.bottom() - px(4.), "{space}: the Add files key {add:?} is not inside the Files head {head:?} with room");
 	}
 }
@@ -200,7 +200,7 @@ fn a_file_pressed_in_the_sidebar_opens_in_a_pane_beside_the_page() {
 	settle(&mut cx, window);
 	let file = cx.update(|cx| frame.read(cx).feed().read(cx).data().progress.get(FULL).and_then(|read| read.ready()).and_then(|p| p.space_files.first().map(|f| f.id.clone())));
 	let file = file.expect("the full space has files");
-	click_in_sight(&mut cx, window, ctl("ow-files", &format!("file-{file}")));
+	click_in_sight(&mut cx, window, ctl("sidebar", &format!("file-{file}")));
 	settle(&mut cx, window);
 	assert!(sidebar_shown(&mut cx, window), "the sidebar beside the page stays when a file opens");
 	assert!(shows(&mut cx, window, ElementId::Name("reg:ow-file:view".into())), "the file did not open in the pane");
@@ -212,7 +212,7 @@ fn the_file_pane_shows_only_while_the_spaces_file_tab_is_the_one_shown() {
 	let (mut cx, window, frame) = open(WIDE, |_| progress_full(clock::now_ms()), progress(FULL));
 	settle(&mut cx, window);
 	let file = cx.update(|cx| frame.read(cx).feed().read(cx).data().progress.get(FULL).and_then(|read| read.ready()).and_then(|p| p.space_files.first().map(|f| f.id.clone())));
-	click_in_sight(&mut cx, window, ctl("ow-files", &format!("file-{}", file.expect("the full space has files"))));
+	click_in_sight(&mut cx, window, ctl("sidebar", &format!("file-{}", file.expect("the full space has files"))));
 	settle(&mut cx, window);
 	let pane = || ElementId::Name("reg:ow-file:view".into());
 	assert!(shows(&mut cx, window, pane()), "the file did not open in the pane");

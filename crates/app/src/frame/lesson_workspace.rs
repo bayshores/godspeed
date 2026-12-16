@@ -14,7 +14,7 @@ use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY};
 use crate::derive::plan_map::plan_branches;
 use crate::kit::one_window::right_plan::{RightHomeworkItem, RightPlanData, RightPlanStep};
 use crate::kit::one_window::right_switcher::{RightWorkspaceModel, right_workspace_column};
-use crate::kit::one_window::{ChatColumns, INLINE_BODY_PAD_X, TWO_COL_AT, chat_columns, middle_inner_width};
+use crate::kit::one_window::{ChatColumns, INLINE_BODY_PAD_X, chat_columns, fits_two_columns, middle_inner_width};
 use crate::kit::reg_fills;
 use crate::kit::writing_row::OnPress;
 use crate::look::compose::Room;
@@ -97,7 +97,7 @@ impl Frame {
 		let progress_model = self.build_progress_model(&sp_id, frame, cx);
 		let ns = ElementId::Name(format!("space:{sp_id}").into());
 		Rc::new(move |room, outgoing, window, cx| {
-			if room.size.width < px(TWO_COL_AT) {
+			if !fits_two_columns(room.size.width) {
 				return quiet::lesson(&lesson_model, room, window, cx);
 			}
 			window.with_element_namespace(ns.clone(), |window| render_space_chat(&lesson_model, &progress_model, room, outgoing, window, cx))

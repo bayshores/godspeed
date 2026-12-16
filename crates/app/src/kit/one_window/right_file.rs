@@ -462,7 +462,7 @@ fn copy_text_button(files_page: &Entity<FilesPage>, copy_src: SharedString, cx: 
 	let p_copy = files_page.clone();
 	keys::plain(PAGE, "copy-text", "Copy text", cx).on_click(move |_, _, cx| {
 		let frame = p_copy.read(cx).frame.clone();
-		copy_with_notice(&frame, copy_src.to_string(), "Copied text", cx);
+		copy_with_notice(&frame, copy_src.to_string(), "Copied text".into(), cx);
 	})
 }
 

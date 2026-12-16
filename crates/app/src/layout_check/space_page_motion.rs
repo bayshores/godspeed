@@ -190,12 +190,12 @@ fn focused(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Option<Vec<E
 fn under_992_the_open_file_covers_the_page_and_holds_the_keys() {
 	let (mut cx, window, frame) = open_whole_in(size(px(720.), px(900.)), |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
-	let chats = ctl("head", "file-tree");
+	let chats = ctl("head", "sidebar");
 	tab_to(&mut cx, window, &chats);
 	cx.update_window(window, |_, window, cx| window.press("enter", cx)).unwrap();
 	settle(&mut cx, window);
 	let file = cx.update(|cx| frame.read(cx).feed().read(cx).data().progress.get(FULL).and_then(|read| read.ready()).and_then(|p| p.space_files.first().map(|f| f.id.clone()))).expect("the full space has files");
-	tab_to(&mut cx, window, &ctl("ow-files", &format!("file-{file}")));
+	tab_to(&mut cx, window, &ctl("sidebar", &format!("file-{file}")));
 	cx.update_window(window, |_, window, cx| window.press("enter", cx)).unwrap();
 	let mut lefts = Vec::new();
 	for _ in 0..20 {

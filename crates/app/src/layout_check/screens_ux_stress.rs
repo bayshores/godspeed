@@ -2,8 +2,8 @@
 //! 1. A space page at `1440x1050` passes the frame rules, and its Model picker opens without
 //!    covering its key.
 //! 2. A space at `1440x1050`, `900x900`, `1440x900` at 125% zoom and `720x600`: a long file name
-//!    stays within two lines, root files sit above folder groups, the left column's toggle is pressed
-//!    but never lit while the sheet is open and unlit while it is closed, Take a mock is a filled tile, the overdue notice does not cover Take a
+//!    stays within two lines, root files sit above folder groups, the sidebar's key is pressed
+//!    but never lit while the sidebar lies over the page and unlit while it is closed, Take a mock is a filled tile, the overdue notice does not cover Take a
 //!    mock, and at `720x600` the bar stays 48 px, unlit tabs fold to their squares
 //!    and the notice reserves its corner room.
 //! 3. Travel between a chat in no space, CSE 29 and CSE 21 at frame 0 and at 90 ms: no blank frame, the bar's
@@ -359,20 +359,20 @@ fn stress_02_space_long_files_narrow_toggle_and_overdue_125_zoom() {
 				let file_heights: Vec<f32> = window
 					.elements()
 					.into_iter()
-					.filter(|el| el.path().last().is_some_and(|id| format!("{id:?}").contains("ctl:ow-files:file-")))
+					.filter(|el| el.path().last().is_some_and(|id| format!("{id:?}").contains("ctl:sidebar:file-")))
 					.map(|el| f32::from(el.bounds().size.height))
 					.collect();
 				let first_group_top = window
 					.elements()
 					.into_iter()
-					.filter(|el| el.path().last().is_some_and(|id| format!("{id:?}").contains("ctl:ow-files:group-")))
+					.filter(|el| el.path().last().is_some_and(|id| format!("{id:?}").contains("ctl:sidebar:group-")))
 					.map(|el| f32::from(el.bounds().top()))
 					.fold(f32::INFINITY, f32::min);
 				(
 					file_heights.iter().copied().fold(0.0_f32, f32::max),
-					f32::from(window.find(ctl("ow-files", "file-f15")).bounds().top()),
+					f32::from(window.find(ctl("sidebar", "file-f15")).bounds().top()),
 					first_group_top,
-					(window.find(ctl("head", "file-tree")).bounds(), window.find(ctl("nav", "app")).bounds()),
+					(window.find(ctl("head", "sidebar")).bounds(), window.find(ctl("nav", "app")).bounds()),
 				)
 			})
 			.unwrap();
@@ -395,7 +395,7 @@ fn stress_02_space_long_files_narrow_toggle_and_overdue_125_zoom() {
 			.update_window(window, |_, window, _| {
 				(
 					f32::from(window.find(reg("top-bar")).bounds().size.height),
-					(window.find(ctl("head", "file-tree")).bounds(), window.find(ctl("nav", "app")).bounds()),
+					(window.find(ctl("head", "sidebar")).bounds(), window.find(ctl("nav", "app")).bounds()),
 					f32::from(window.find(ctl("nav", &format!("space-{CSE21}"))).bounds().size.width),
 				)
 			})
@@ -528,7 +528,7 @@ fn stress_03_travel_frame_zero_tab_ink_and_top_bar_continuity() {
 					page,
 					travel,
 					headless::pixel_of(cx.look().tokens.surface.page),
-					window.try_find(ctl("head", "file-tree")).is_some(),
+					window.try_find(ctl("head", "sidebar")).is_some(),
 					window.try_find(ctl("head", "space-graph")).is_some(),
 				)
 			})

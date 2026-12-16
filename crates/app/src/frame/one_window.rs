@@ -195,10 +195,15 @@ impl Frame {
 		}
 	}
 
-	/// True when the current screen displays a collapsible right column: a chat in a space, its
-	/// page `>= TWO_COL_AT` wide.
+	/// Whether the page shown is a chat in a space, the one page with a right column.
+	pub(super) fn chat_in_space(&self, cx: &App) -> bool {
+		matches!(self.place.shown(), Place::SavedLesson(id) if self.lesson_space_id(id, cx).is_some())
+	}
+
+	/// Whether the page shown has a right column once it rests: a chat in a space, its page wide
+	/// enough. What a key does is decided by this; what a frame draws, by `FrameParts::has_right_column`.
 	pub(crate) fn has_right_column(&self, window: &Window, cx: &App) -> bool {
-		fits_two_columns(self.page_width(window, cx)) && matches!(self.place.shown(), Place::SavedLesson(id) if self.lesson_space_id(id, cx).is_some())
+		self.chat_in_space(cx) && fits_two_columns(self.page_width(window, cx))
 	}
 
 	/// Whether the current workspace's right column is open in `ViewState`.

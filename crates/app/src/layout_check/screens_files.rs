@@ -36,7 +36,7 @@ fn shows(cx: &mut HeadlessAppContext, window: AnyWindowHandle, thing: ElementId)
 
 /// Opens the menu under `file`'s More key and checks it as a pop-up hanging from that key.
 fn open_menu(cx: &mut HeadlessAppContext, window: AnyWindowHandle, file: &str, what: &str) {
-	click_in_sight(cx, window, ctl("ow-files", &format!("more-{file}")));
+	click_in_sight(cx, window, ctl("sidebar", &format!("more-{file}")));
 	settle(cx, window);
 	let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
 	let breaches = overlay_breaches(found, viewport, &format!("reg:menu:file-menu:{file}"));
@@ -70,18 +70,18 @@ pub(super) fn a_file_rows_tools_pass_at_all_four_widths() {
 		for end in ["cancel", "enter", "escape"] {
 			open_menu(&mut cx, window, LINKED, &format!("a linked file's menu at {width}"));
 			click_and_settle(&mut cx, window, item("rename", LINKED));
-			assert!(sidebar_shown(&mut cx, window) && shows(&mut cx, window, ctl("ow-files", "rename-save")), "Rename did not put the field in the row at {width}");
-			assert!(!shows(&mut cx, window, ctl("ow-files", &format!("file-{LINKED}"))), "the row shows its name beside the field at {width}");
+			assert!(sidebar_shown(&mut cx, window) && shows(&mut cx, window, ctl("sidebar", "rename-save")), "Rename did not put the field in the row at {width}");
+			assert!(!shows(&mut cx, window, ctl("sidebar", &format!("file-{LINKED}"))), "the row shows its name beside the field at {width}");
 			let breaches = check_frame_rules(&mut cx, window, class);
 			headless::save_picture(&mut cx, window, &format!("file-rename-{width}"));
 			assert!(breaches.is_empty(), "the rename field at {width}:\n{}", breaches.join("\n"));
 			if end == "cancel" {
-				click_and_settle(&mut cx, window, ctl("ow-files", "rename-cancel"));
+				click_and_settle(&mut cx, window, ctl("sidebar", "rename-cancel"));
 			} else {
 				cx.update_window(window, |_, window, cx| window.press(end, cx)).unwrap();
 				settle(&mut cx, window);
 			}
-			assert!(shows(&mut cx, window, ctl("ow-files", &format!("file-{LINKED}"))), "{end} did not give the row back at {width}");
+			assert!(shows(&mut cx, window, ctl("sidebar", &format!("file-{LINKED}"))), "{end} did not give the row back at {width}");
 			assert!(sidebar_shown(&mut cx, window), "{end} closed the sidebar with the name's field at {width}");
 		}
 
@@ -95,6 +95,6 @@ pub(super) fn a_file_rows_tools_pass_at_all_four_widths() {
 		assert!(breaches.is_empty(), "the Trash question at {width}:\n{}", breaches.join("\n"));
 		click_and_settle(&mut cx, window, ctl("file-trash", "cancel"));
 		assert!(!shows(&mut cx, window, reg("dialog:file-trash")), "Cancel left the Trash question up at {width}");
-		assert!(shows(&mut cx, window, ctl("ow-files", &format!("file-{LINKED}"))), "Cancel took the file's row at {width}");
+		assert!(shows(&mut cx, window, ctl("sidebar", &format!("file-{LINKED}"))), "Cancel took the file's row at {width}");
 	}
 }

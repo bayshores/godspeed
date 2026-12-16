@@ -1,8 +1,8 @@
-//! How a space's page and its Chats and files sheet look, in the drawn window: the one bright key
-//! while the learner writes, "N more" as a tile, the arrow tile at the end of the large words, the
-//! teacher's note on one line and unfolding in place from its tile, the sheet's full-size keys and
-//! its foot above the corner card, one corner card at a time, and a Made row's count level with its
-//! name.
+//! How a space's page and its sidebar look, in the drawn window: the one bright key while the
+//! learner writes, "N more" as a tile, the arrow tile at the end of the large words, the teacher's
+//! note on one line and unfolding in place from its tile, the sidebar's full-size keys and its
+//! right edge left of the corner card, one corner card at a time, and a Made row's count level
+//! with its name.
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, Bounds, ElementId, HeadlessAppContext, Pixels, px, size};
@@ -198,10 +198,10 @@ fn the_sidebars_keys_are_full_size() {
 	settle(&mut cx, window);
 	show_sidebar(&mut cx, window);
 	for thing in ["new-chat", "all-sessions", "add"] {
-		let key = drawn(&mut cx, window, ctl("ow-files", thing));
+		let key = drawn(&mut cx, window, ctl("sidebar", thing));
 		assert!(f32::from(key.size.height) >= 39.5, "the sidebar's {thing} key is {} tall, not 40", f32::from(key.size.height));
 	}
-	assert!(shows(&mut cx, window, "txt:ow-files:add"), "the sidebar's Add files key has no words");
+	assert!(shows(&mut cx, window, "txt:sidebar:add"), "the sidebar's Add files key has no words");
 }
 
 /// In the shortest, narrowest window, with the teacher's card in the corner, the sidebar over the
@@ -408,10 +408,10 @@ fn a_made_rows_count_is_level_with_its_name() {
 				.elements()
 				.into_iter()
 				.filter_map(|el| match el.path().last() {
-					Some(ElementId::Name(name)) => name.strip_prefix("txt:ow-files:made-meta-").map(|id| (id.to_owned(), el.bounds())),
+					Some(ElementId::Name(name)) => name.strip_prefix("txt:sidebar:made-meta-").map(|id| (id.to_owned(), el.bounds())),
 					_ => None,
 				})
-				.filter_map(|(id, meta)| window.try_find(ElementId::Name(format!("txt:ow-files:made-{id}").into())).map(|name| (name.bounds(), meta)))
+				.filter_map(|(id, meta)| window.try_find(ElementId::Name(format!("txt:sidebar:made-{id}").into())).map(|name| (name.bounds(), meta)))
 				.collect()
 		})
 		.unwrap();

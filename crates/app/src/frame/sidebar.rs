@@ -12,18 +12,13 @@ use crate::motion::{self, Travel};
 use crate::pages::{Place, SpacePage};
 
 impl Frame {
-	/// The space whose lists the sidebar shows on the page shown: the space of a space's page, of a
-	/// chat in a space or of a deadline. None on pages with no open space (Settings, the "+" page,
-	/// a mock, the Graph of all spaces, a chat in no space).
+	/// The space whose lists the sidebar shows on the page shown (`shown_space`). A mock, though it
+	/// is in a space, is taken alone and has none.
 	pub(crate) fn sidebar_space(&self, cx: &App) -> Option<SharedString> {
-		let space = match self.place.shown() {
-			Place::Space { id, .. } => Some(id.clone()),
-			Place::Plugin { space, .. } => Some(space.clone()),
-			Place::SavedLesson(id) => self.lesson_space_id(id, cx),
-			Place::Deadline(_) => self.deadline_detail.read(cx).detail().map(|detail| detail.space_id.clone()),
-			_ => None,
-		};
-		space.filter(|id| self.space_is_open(id, cx))
+		if matches!(self.place.shown(), Place::Mock { .. }) {
+			return None;
+		}
+		self.shown_space(cx)
 	}
 
 	/// The sidebar's width: what the learner dragged it to, or its first width.
@@ -40,7 +35,7 @@ impl Frame {
 	/// over the page it lasts until it is closed.
 	fn sidebar_open(&self, window: &Window, cx: &App) -> bool {
 		match self.sidebar_space(cx) {
-			Some(space) if self.sidebar_docks(window) => self.view_state.state().left_open(&space),
+			Some(space) if self.sidebar_docks(window) => self.view_state.state().sidebar_open(&space),
 			Some(_) => self.sidebar_over.is_some(),
 			None => false,
 		}
@@ -60,11 +55,19 @@ impl Frame {
 		// A name half changed does not wait in a closed sidebar.
 		self.file_tools.update(cx, |tools, cx| tools.cancel_rename(cx));
 		if self.sidebar_docks(window) {
-			self.view_state.toggle_left_open(&space);
+			self.view_state.toggle_sidebar_open(&space);
 		} else if !self.close_sidebar_over(window, cx) {
 			self.open_sidebar_over(window, cx);
 		}
 		cx.notify();
+	}
+
+	/// Takes away the sidebar that lies over the page, with a name half changed in it. The one way
+	/// it goes.
+	pub(super) fn drop_sidebar_over(&mut self, cx: &mut Context<Self>) -> Option<Open> {
+		let open = self.sidebar_over.take()?;
+		self.file_tools.update(cx, |tools, cx| tools.cancel_rename(cx));
+		Some(open)
 	}
 
 	fn open_sidebar_over(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -75,10 +78,9 @@ impl Frame {
 	/// Closes the sidebar that lies over the page, and says whether one was open. The focus goes
 	/// back to what had it.
 	pub(crate) fn close_sidebar_over(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-		let Some(mut open) = self.sidebar_over.take() else {
+		let Some(mut open) = self.drop_sidebar_over(cx) else {
 			return false;
 		};
-		self.file_tools.update(cx, |tools, cx| tools.cancel_rename(cx));
 		open.close(window, cx);
 		cx.notify();
 		true
@@ -90,7 +92,7 @@ impl Frame {
 			return;
 		};
 		if self.sidebar_docks(window) {
-			self.view_state.set_left_open(&space, true);
+			self.view_state.set_sidebar_open(&space, true);
 		} else if self.sidebar_over.is_none() {
 			self.open_sidebar_over(window, cx);
 		}

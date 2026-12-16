@@ -351,7 +351,7 @@ fn check_space_screens(now: i64) {
 			prob_place.clone(),
 			|cx, window, _| {
 				assert!(!shows(cx, window, ctl("progress", "quick-check")), "Quick check must hide when due_reviews == 0");
-				assert!(shows(cx, window, ctl("head", "file-tree")), "the sidebar's key is missing from the bar");
+				assert!(shows(cx, window, ctl("head", "sidebar")), "the sidebar's key is missing from the bar");
 				assert!(!shows(cx, window, ctl("head", "right-col")), "A space's page has no right column to toggle");
 				assert!(!shows(cx, window, reg("corner-card")), "No teacher question waits in this feed");
 			},
@@ -383,7 +383,7 @@ fn check_space_screens(now: i64) {
 			assert!(!shows(cx, window, ctl("head", "find")), "a space's page has a Find key beside Search");
 			cx.update_window(window, |_, window, cx| window.press("cmd-f", cx)).unwrap();
 			settle(cx, window);
-			assert!(shows(cx, window, reg("ow-files:find")), "the sidebar's Find field is not drawn");
+			assert!(shows(cx, window, reg("sidebar:find")), "the sidebar's Find field is not drawn");
 			cx.update_window(window, |_, window, cx| {
 				window.input("Bayes", cx);
 				window.render_frame(cx);
@@ -418,7 +418,7 @@ fn check_space_screens(now: i64) {
 			span_place.clone(),
 			|cx, window, _| {
 				assert!(shows(cx, window, ctl("head", "add-folder")), "Top bar must show Add a folder when space has no folder");
-				assert!(shows(cx, window, ctl("head", "file-tree")), "Left column toggle stays visible on folderless spaces");
+				assert!(shows(cx, window, ctl("head", "sidebar")), "the sidebar's key stays visible on folderless spaces");
 			},
 			shot,
 		);
@@ -478,20 +478,20 @@ fn check_left_key_turns_the_sidebar(now: i64) {
 	assert!(sidebar_shown(&mut cx, window), "the sidebar does not stand beside a wide space's page");
 	headless::save_picture(&mut cx, window, "ow-09-sidebar-open-1440");
 	// A file the teacher made is under Made only, and opens beside the page as a file does.
-	let made_file = ctl("ow-files", "made-file:spc_prob:f_w1");
+	let made_file = ctl("sidebar", "made-file:spc_prob:f_w1");
 	assert!(shows(&mut cx, window, made_file.clone()), "the teacher's file is not under Made");
-	assert!(!shows(&mut cx, window, ctl("ow-files", "file-f_w1")), "the teacher's file is listed again under Files");
-	assert!(!shows(&mut cx, window, "txt:ow-files:made-meta-file:spc_prob:f_w1".into()), "a file under Made draws an empty count");
+	assert!(!shows(&mut cx, window, ctl("sidebar", "file-f_w1")), "the teacher's file is listed again under Files");
+	assert!(!shows(&mut cx, window, "txt:sidebar:made-meta-file:spc_prob:f_w1".into()), "a file under Made draws an empty count");
 	click_in_sight(&mut cx, window, made_file);
 	settle(&mut cx, window);
 	assert!(sidebar_shown(&mut cx, window), "pressing a file under Made closed the sidebar beside the page");
 	let opened = cx.update(|cx| frame.read(cx).view_state().open_right_file(PROB).map(|file| file.file_id.clone()));
 	assert_eq!(opened.as_deref(), Some("f_w1"), "pressing a file under Made did not open it");
 	click_and_settle(&mut cx, window, ctl("ow-right", "file-close"));
-	click_and_settle(&mut cx, window, ctl("head", "file-tree"));
+	click_and_settle(&mut cx, window, ctl("head", "sidebar"));
 	assert!(!sidebar_shown(&mut cx, window), "the bar's left key did not close the sidebar");
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the closed sidebar asked for frames at rest");
-	click_and_settle(&mut cx, window, ctl("head", "file-tree"));
+	click_and_settle(&mut cx, window, ctl("head", "sidebar"));
 	assert!(sidebar_shown(&mut cx, window), "the bar's left key did not open the sidebar again");
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the open sidebar asked for frames at rest");
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), prob_place);
@@ -502,7 +502,7 @@ fn check_made_file_beside_a_chat(now: i64) {
 	let chat_place = Place::SavedLesson("chat_bayes".into());
 	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| one_window_snapshot(now, 0, false, false), chat_place.clone());
 	settle(&mut cx, window);
-	let made_file = ctl("ow-files", "made-file:spc_prob:f_w1");
+	let made_file = ctl("sidebar", "made-file:spc_prob:f_w1");
 	assert!(shows(&mut cx, window, made_file.clone()), "the teacher's file is not under Made beside the chat");
 	click_in_sight(&mut cx, window, made_file.clone());
 	settle(&mut cx, window);
@@ -613,9 +613,9 @@ fn check_empty_made_space_and_actions(now: i64) {
 			prob_place.clone(),
 			|cx, window, _| {
 				if !sidebar_shown(cx, window) {
-					click_and_settle(cx, window, ctl("head", "file-tree"));
+					click_and_settle(cx, window, ctl("head", "sidebar"));
 				}
-				assert!(shows(cx, window, "txt:ow-files:empty-chats".into()), "the sidebar of a space with no chat must say \"No chats yet.\"");
+				assert!(shows(cx, window, "txt:sidebar:empty-chats".into()), "the sidebar of a space with no chat must say \"No chats yet.\"");
 			},
 			Some(shot),
 		);

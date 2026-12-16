@@ -39,9 +39,10 @@ pub(crate) struct SpaceFileTools {
 	renaming: Option<(SharedString, LinkedFile)>,
 	pub(crate) name_input: Entity<InputState>,
 	pub(crate) trash: Option<TrashAsk>,
-	/// A rename or a move to the Trash is out.
-	busy: bool,
-	_change: Task<()>,
+	/// A rename is out.
+	saving_name: bool,
+	_rename: Task<()>,
+	_trash: Task<()>,
 	_enter: Subscription,
 }
 
@@ -53,7 +54,7 @@ impl SpaceFileTools {
 				tools.commit_rename(cx);
 			}
 		});
-		Self { app, frame, renaming: None, name_input, trash: None, busy: false, _change: Task::ready(()), _enter: enter }
+		Self { app, frame, renaming: None, name_input, trash: None, saving_name: false, _rename: Task::ready(()), _trash: Task::ready(()), _enter: enter }
 	}
 
 	/// The id of the file being renamed.
@@ -62,20 +63,20 @@ impl SpaceFileTools {
 	}
 
 	pub(crate) fn copy_name(&self, name: String, cx: &mut App) {
-		copy_with_notice(&self.frame, name, "Copied name", cx);
+		copy_with_notice(&self.frame, name, "Copied name".into(), cx);
 	}
 
 	/// Copies `file`, the file's name or its path in the linked folder, as code to paste into a chat.
 	pub(crate) fn mention(&self, file: &str, cx: &mut App) {
 		let mention = format!("`{}`", file.replace('`', ""));
-		cx.write_to_clipboard(ClipboardItem::new_string(mention.clone()));
-		tell(&self.frame, format!("Copied {mention} to mention in chat").into(), false, cx);
+		let said = format!("Copied {mention} to mention in chat").into();
+		copy_with_notice(&self.frame, mention, said, cx);
 	}
 
 	/// Copies where the file is on this computer.
 	pub(crate) fn copy_path(&self, space: &str, file_id: &str, cx: &mut App) {
 		match self.app.as_ref().and_then(|app| space_file_place(app, space, file_id)) {
-			Some((path, _)) => copy_with_notice(&self.frame, path, "Copied path", cx),
+			Some((path, _)) => copy_with_notice(&self.frame, path, "Copied path".into(), cx),
 			None => tell(&self.frame, NOT_FOUND.into(), true, cx),
 		}
 	}
@@ -108,7 +109,7 @@ impl SpaceFileTools {
 	/// Gives the file the name in the field, in the folder it is in. An empty or unchanged name
 	/// changes nothing.
 	pub(crate) fn commit_rename(&mut self, cx: &mut Context<Self>) {
-		if self.busy {
+		if self.saving_name {
 			return;
 		}
 		let name = self.name_input.read(cx).value().trim().to_owned();
@@ -119,9 +120,9 @@ impl SpaceFileTools {
 			Some((folder, _)) => format!("{folder}/{name}"),
 			None => name,
 		};
-		self.busy = true;
-		self._change = bridge::read(cx, "file-rename", move || move_entry_now(&app, &file.space, &file.path, &to), |tools, renamed, cx| {
-			tools.busy = false;
+		self.saving_name = true;
+		self._rename = bridge::read(cx, "file-rename", move || move_entry_now(&app, &file.space, &file.path, &to), |tools, renamed, cx| {
+			tools.saving_name = false;
 			if let Err(why) = renamed.and_then(|done| done) {
 				tell(&tools.frame, why.into(), true, cx);
 			}
@@ -142,9 +143,6 @@ impl SpaceFileTools {
 	}
 
 	pub(crate) fn finish_trash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		if self.busy {
-			return;
-		}
 		let Some(app) = self.app.clone() else {
 			self.close_trash(window, cx);
 			return;
@@ -153,10 +151,8 @@ impl SpaceFileTools {
 		ask.busy = true;
 		ask.error = None;
 		let (file, window) = (ask.file.clone(), window.window_handle());
-		self.busy = true;
 		cx.notify();
-		self._change = bridge::read(cx, "file-trash", move || trash_entry_now(&app, &file.space, &file.path), move |tools, trashed, cx| {
-			tools.busy = false;
+		self._trash = bridge::read(cx, "file-trash", move || trash_entry_now(&app, &file.space, &file.path), move |tools, trashed, cx| {
 			let Some(ask) = tools.trash.as_mut() else { return };
 			ask.busy = false;
 			match trashed.and_then(|done| done) {
@@ -175,8 +171,8 @@ fn tell(frame: &WeakEntity<Frame>, words: SharedString, error: bool, cx: &mut Ap
 	}
 }
 
-/// Copies `text` to the clipboard and says so in a notice on the frame.
-pub(crate) fn copy_with_notice(frame: &WeakEntity<Frame>, text: String, label: &str, cx: &mut App) {
+/// Copies `text` to the clipboard and says `said` in a notice on the frame.
+pub(crate) fn copy_with_notice(frame: &WeakEntity<Frame>, text: String, said: SharedString, cx: &mut App) {
 	cx.write_to_clipboard(ClipboardItem::new_string(text));
-	tell(frame, label.to_owned().into(), false, cx);
+	tell(frame, said, false, cx);
 }

@@ -6,7 +6,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, SharedString, Window, div};
 
 use crate::kit::one_window::chats_rail::{clear_find, toggle_all_chats};
-use crate::kit::one_window::files_column::{SpaceLeftColumnSpec, space_left_column};
+use crate::kit::one_window::files_column::{self, SidebarListsSpec};
 use crate::look::compose::SidebarParts;
 use crate::pages::{Place, SpacePage};
 
@@ -42,8 +42,8 @@ pub(crate) fn sidebar_lists(sidebar: &SidebarParts, window: &mut Window, cx: &mu
 		frame.update(cx, |frame, cx| frame.open_sidebar_file(id.clone(), file_id, window, cx));
 	});
 
-	space_left_column(
-		SpaceLeftColumnSpec {
+	files_column::sidebar_lists(
+		SidebarListsSpec {
 			space: &model.space.id,
 			space_color: model.space.color_index,
 			active_chat_id: sidebar.chat.as_ref(),

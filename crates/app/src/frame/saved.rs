@@ -10,7 +10,7 @@ use crate::pages::{Place, SpacePage};
 use crate::records::spaces::Space;
 use crate::view_state::{
 	DEFAULT_TEXT_SIZE, LessonDraft, RightTab, ViewState, dock_key, files_collapsed_key, files_new_dismissed_key, files_seen_key,
-	files_view_key, left_open_key, right_open_key, step_text_size, tree_open_key,
+	files_view_key, right_open_key, sidebar_open_key, step_text_size,
 };
 
 impl Frame {
@@ -91,16 +91,15 @@ impl Frame {
 		}
 	}
 
-	/// Drops the views kept for a deleted space: its Files view, folded groups, open folders,
+	/// Drops the views kept for a deleted space: its Files view, folded groups, sidebar and right
 	/// column open states, right-column tab/file, and the newest file seen.
 	pub(crate) fn drop_space_views(&mut self, space_id: &str) {
 		for key in [
 			files_view_key(space_id),
 			files_collapsed_key(space_id),
-			tree_open_key(space_id),
 			files_seen_key(space_id),
 			files_new_dismissed_key(space_id),
-			left_open_key(space_id),
+			sidebar_open_key(space_id),
 			right_open_key(space_id),
 		] {
 			self.view_state.set_kept(key, None);

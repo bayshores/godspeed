@@ -284,7 +284,7 @@ fn a_press_on_the_sidebars_key_or_its_edges_turns_the_sidebar_without_a_window_d
 
 	let (btn, label_pos, keycap_pos) = cx
 		.update_window(window, |_, window, _| {
-			let btn = window.find(ctl("head", "file-tree")).bounds();
+			let btn = window.find(ctl("head", "sidebar")).bounds();
 			(btn, btn.center(), point(btn.left() + px(2.), btn.center().y))
 		})
 		.unwrap();

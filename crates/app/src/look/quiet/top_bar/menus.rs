@@ -164,9 +164,9 @@ pub(super) fn plus_tab(parts: &FrameParts, window: &mut Window, cx: &mut App) ->
 /// The page's words with the column toggles, with `wide` how far their room has traveled from the
 /// compact look's to the wide look's.
 pub(super) fn page_words(parts: &FrameParts, wide: f32, window: &mut Window, cx: &mut App) -> Vec<BarWord> {
-	let mut words: Vec<BarWord> = left_column_toggle(parts, cx).into_iter().collect();
+	let mut words: Vec<BarWord> = sidebar_toggle(parts, cx).into_iter().collect();
 	words.extend(page_actions(parts, wide, window, cx));
-	words.extend(right_column_toggle(parts, cx));
+	words.extend(right_column_toggle(parts, window, cx));
 	words
 }
 
@@ -191,7 +191,7 @@ fn page_actions(parts: &FrameParts, wide: f32, window: &mut Window, cx: &mut App
 		}
 		Head::Lesson { space, lesson, plugins } => {
 			let graph = space.as_ref().map(|sp| graph_word(&parts.frame, &sp.id, (false, wide), window, cx));
-			lesson_bar_words(lesson, plugins.as_ref(), graph, parts.has_right_column, wide, window, cx)
+			lesson_bar_words(lesson, plugins.as_ref(), graph, parts.has_right_column(window), wide, window, cx)
 		}
 		Head::Mock { mock, .. } => mock_bar_words(mock, window, cx),
 		Head::Deadline(info) => {
@@ -206,15 +206,15 @@ fn page_actions(parts: &FrameParts, wide: f32, window: &mut Window, cx: &mut App
 	}
 }
 
-/// The sidebar's toggle (`ctl:head:file-tree`, `⌘B`): on every page of an open space. It is never
+/// The sidebar's toggle (`ctl:head:sidebar`, `⌘B`): on every page of an open space. It is never
 /// lit; the sidebar shows whether it is open, and while the sidebar lies over the page, as a
 /// pop-up does, its key shows pressed.
-fn left_column_toggle(parts: &FrameParts, cx: &App) -> Option<BarWord> {
+fn sidebar_toggle(parts: &FrameParts, cx: &App) -> Option<BarWord> {
 	let sidebar = parts.sidebar.as_ref().filter(|sidebar| sidebar.here)?;
 	let (frame, open, over) = (parts.frame.clone(), sidebar.open, sidebar.keys.is_some());
-	Some(BarWord::new("head:file-tree", f32::from(cx.look().tokens.size.bar_tile_h()), move |_, cx| {
+	Some(BarWord::new("head:sidebar", f32::from(cx.look().tokens.size.bar_tile_h()), move |_, cx| {
 		let frame = frame.clone();
-		bar_tile::icon("head", "file-tree", IconName::PanelLeft, "Chats and files", cx)
+		bar_tile::icon("head", "sidebar", IconName::PanelLeft, "Chats and files", cx)
 			.aria_expanded(open)
 			.pending(over)
 			.on_click(move |_, window, cx| frame.update(cx, |frame, cx| frame.toggle_sidebar(window, cx)))
@@ -224,8 +224,8 @@ fn left_column_toggle(parts: &FrameParts, cx: &App) -> Option<BarWord> {
 
 /// The right column's toggle (`ctl:head:right-col`, `⌥⌘B`), on a workspace with a right column
 /// (`>= TWO_COL_AT`). It is never lit; its column shows whether it is open.
-fn right_column_toggle(parts: &FrameParts, cx: &App) -> Option<BarWord> {
-	if !parts.has_right_column {
+fn right_column_toggle(parts: &FrameParts, window: &Window, cx: &App) -> Option<BarWord> {
+	if !parts.has_right_column(window) {
 		return None;
 	}
 	let (frame, open) = (parts.frame.clone(), parts.right_col_open);

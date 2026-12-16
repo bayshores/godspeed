@@ -137,7 +137,7 @@ fn open_frame(window: Size<Pixels>, data: impl FnOnce(Instant) -> Snapshot, plac
 			_ => None,
 		};
 		for space in data.spaces.ready().into_iter().flatten().map(|space| space.id.clone()).chain(shown) {
-			seen.set_left_open(&space, false);
+			seen.set_sidebar_open(&space, false);
 		}
 	}
 	let (window, frame) = headless::open(&mut cx, window, |window, cx| {
@@ -191,7 +191,7 @@ fn settle(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 /// Opens the space's sidebar by its key in the bar, where the window did not open it.
 fn show_sidebar(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 	if !sidebar_shown(cx, window) {
-		click_and_settle(cx, window, ctl("head", "file-tree"));
+		click_and_settle(cx, window, ctl("head", "sidebar"));
 	}
 }
 

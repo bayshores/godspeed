@@ -1,11 +1,11 @@
 //! One Window "Things that open" layout gate, interaction checks, 118% text zoom checks, motion
 //! checks, and visual verification screenshots:
-//! 1. A file opened from the Chats and files sheet, in the pane beside the space's page
+//! 1. A file opened from the sidebar, in the pane beside the space's page
 //!    (`ow2-01-file-opened-1440`, `ow2-01-file-opened-118`)
 //! 2. Graph whole window (`ow2-03-graph-1440`) + file chip opens the file beside the space's page
 //! 3. Deadline whole window (`ow2-04-deadline-1440`, `ow2-04-deadline-118`)
 //! 4. Mock exam whole window (`ow2-05-mock-exam-1440`, `ow2-05-mock-exam-118`)
-//! 5. The Chats and files sheet's motion (rises in, 0 frames at rest, reduced motion)
+//! 5. The sidebar's motion (slides in, 0 frames at rest, reduced motion)
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -93,7 +93,7 @@ fn check_file_pane_screen_and_flows(now: i64) {
 	settle(&mut cx, window);
 
 	// A file pressed in the sidebar opens in the pane, and the sidebar beside the page stays.
-	click_and_settle(&mut cx, window, ctl("ow-files", "file-f_l1"));
+	click_and_settle(&mut cx, window, ctl("sidebar", "file-f_l1"));
 	cx.update(|cx| frame.update(cx, |f, cx| f.set_right_file_page(PROB.into(), 12, cx)));
 	seed_pdf_preview(&mut cx, &frame, "f_l1", "Lecture 04: Conditional Probability and Bayes' Rule.pdf", 12, 31);
 	settle(&mut cx, window);
@@ -144,7 +144,7 @@ fn check_graph_whole_window_and_file_chip(now: i64) {
 
 	assert!(!shows(&mut cx, window, reg("head:tabs")), "Space sub-tab bar must stay hidden on Graph");
 	assert!(shows(&mut cx, window, ctl("head", "space-graph")), "Graph ⌘G top-bar control missing");
-	assert!(shows(&mut cx, window, ctl("head", "file-tree")), "Files ⌘B top-bar control missing on Graph");
+	assert!(shows(&mut cx, window, ctl("head", "sidebar")), "Files ⌘B top-bar control missing on Graph");
 	assert!(shows(&mut cx, window, ctl("graph", "study-topic")), "Study button missing on Graph slip");
 	assert!(shows(&mut cx, window, ctl("graph", "topic-note-open")), "Open in Obsidian plate missing on Graph slip");
 	assert!(shows(&mut cx, window, ctl("graph", "topic-build-facts")), "Build facts plate missing on Graph slip");
@@ -202,7 +202,7 @@ fn check_mock_exam_whole_window(now: i64) {
 	settle(&mut cx, window);
 
 	assert!(!shows(&mut cx, window, reg("mock:bar")), "Legacy secondary exam_bar must be removed");
-	assert!(!shows(&mut cx, window, ctl("head", "file-tree")), "Files ⌘B must stay hidden during a mock exam");
+	assert!(!shows(&mut cx, window, ctl("head", "sidebar")), "Files ⌘B must stay hidden during a mock exam");
 	assert!(shows(&mut cx, window, ctl("mock", "pause")), "Pause bar word missing in top bar");
 	assert!(shows(&mut cx, window, ctl("mock", "end")), "End mock bar word missing in top bar");
 	assert!(shows(&mut cx, window, reg("mock:pills")), "Question number pills missing");
@@ -222,7 +222,7 @@ fn check_sidebar_motion(now: i64) {
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the space's page asked for frames at rest");
 
 	// Partway through its slide out the sidebar is still there, and gone once the slide ends.
-	cx.update_window(window, |_, window, cx| window.click(ctl("head", "file-tree"), cx)).unwrap();
+	cx.update_window(window, |_, window, cx| window.click(ctl("head", "sidebar"), cx)).unwrap();
 	cx.background_executor.advance_clock(Duration::from_millis(60));
 	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
 	assert!(sidebar_shown(&mut cx, window), "the sidebar vanished instead of sliding out");
@@ -232,7 +232,7 @@ fn check_sidebar_motion(now: i64) {
 
 	// Under Reduce motion it opens cleanly with 0 frames at rest.
 	cx.update(|cx| cx.set_reduce_motion(true));
-	click_and_settle(&mut cx, window, ctl("head", "file-tree"));
+	click_and_settle(&mut cx, window, ctl("head", "sidebar"));
 	assert!(sidebar_shown(&mut cx, window), "the sidebar did not open under Reduce motion");
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the open sidebar asked for frames at rest");
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), prob_place);

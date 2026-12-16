@@ -15,6 +15,8 @@ const FILE_NAME: &str = "view-state.json";
 const VERSION: i64 = 1;
 /// Panes the app no longer draws: a width saved for one is dropped on read.
 const GONE_PANES: [&str; 1] = ["activity"];
+/// Views of parts the app no longer draws (the folder browser's open folders), dropped on read.
+const GONE_KEPT: &str = "tree-open:";
 
 /// The app's text-size stops.
 pub(crate) const TEXT_SIZES: [f32; 8] = [0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
@@ -151,8 +153,8 @@ impl ViewState {
 	}
 
 	/// Whether the workspace's left `Chats and files` column is open (defaults to `true`).
-	pub(crate) fn left_open(&self, key: &str) -> bool {
-		self.kept(&left_open_key(key)).and_then(Json::as_bool).unwrap_or(true)
+	pub(crate) fn sidebar_open(&self, key: &str) -> bool {
+		self.kept(&sidebar_open_key(key)).and_then(Json::as_bool).unwrap_or(true)
 	}
 
 	/// Whether the workspace's right column is open (defaults to `true`).
@@ -224,7 +226,7 @@ impl ViewState {
 			}
 		}
 		if let Some(kept) = obj.get("kept").and_then(Json::as_obj) {
-			state.kept = kept.iter().map(|(key, value)| (key.clone(), value.clone())).collect();
+			state.kept = kept.iter().filter(|(key, _)| !key.starts_with(GONE_KEPT)).map(|(key, value)| (key.clone(), value.clone())).collect();
 		}
 		for (chat_id, raw) in obj.get("drafts").and_then(Json::as_obj).into_iter().flatten() {
 			if let Some(draft) = parse_draft(raw).filter(|draft| !draft.is_empty()) {
@@ -375,15 +377,15 @@ impl ViewStateStore {
 		self.save();
 	}
 
-	/// Persists whether the workspace's left column is open.
-	pub(crate) fn set_left_open(&mut self, key: &str, open: bool) {
-		self.set_kept(left_open_key(key), Some(Json::from(open)));
+	/// Persists whether the space's sidebar is open beside the page.
+	pub(crate) fn set_sidebar_open(&mut self, key: &str, open: bool) {
+		self.set_kept(sidebar_open_key(key), Some(Json::from(open)));
 	}
 
-	/// Toggles and persists whether the workspace's left column is open, returning the new state.
-	pub(crate) fn toggle_left_open(&mut self, key: &str) -> bool {
-		let next = !self.state.left_open(key);
-		self.set_left_open(key, next);
+	/// Toggles and persists whether the space's sidebar is open beside the page, returning the new state.
+	pub(crate) fn toggle_sidebar_open(&mut self, key: &str) -> bool {
+		let next = !self.state.sidebar_open(key);
+		self.set_sidebar_open(key, next);
 		next
 	}
 
@@ -452,10 +454,6 @@ pub(crate) fn files_collapsed_key(space_id: &str) -> String {
 	format!("files-collapsed:{space_id}")
 }
 
-pub(crate) fn tree_open_key(space_id: &str) -> String {
-	format!("tree-open:{space_id}")
-}
-
 /// The newest file a scan found that the learner saw on the space's Files page.
 pub(crate) fn files_seen_key(space_id: &str) -> String {
 	format!("files-seen:{space_id}")
@@ -470,7 +468,7 @@ pub(crate) fn dock_key(chat_id: &str) -> String {
 	format!("dock:{chat_id}")
 }
 
-pub(crate) fn left_open_key(key: &str) -> String {
+pub(crate) fn sidebar_open_key(key: &str) -> String {
 	format!("left-open:{key}")
 }
 
@@ -669,13 +667,13 @@ mod tests {
 		// Workspace defaults: left and right open, Deadlines tab, no open right file. Each space keeps
 		// its own.
 		let (space_key, other_key) = ("spc_prob", "spc_lin");
-		assert!(store.state().left_open(other_key) && store.state().right_open(other_key));
-		assert!(store.state().left_open(space_key));
+		assert!(store.state().sidebar_open(other_key) && store.state().right_open(other_key));
+		assert!(store.state().sidebar_open(space_key));
 		assert!(store.state().right_open(space_key));
 		assert_eq!(store.state().right_tab(space_key), RightTab::Deadlines);
 		assert_eq!(store.state().open_right_file(space_key), None);
 
-		assert!(!store.toggle_left_open(other_key));
+		assert!(!store.toggle_sidebar_open(other_key));
 		assert!(!store.toggle_right_open(space_key));
 		store.set_right_tab(space_key, RightTab::Plan);
 		assert_eq!(store.state().right_tab(space_key), RightTab::Plan);
@@ -689,19 +687,21 @@ mod tests {
 
 		// Reload from disk and verify left/right open flags persisted.
 		let reloaded = ViewStateStore::load(path);
-		assert!(!reloaded.state().left_open(other_key));
+		assert!(!reloaded.state().sidebar_open(other_key));
 		assert!(reloaded.state().right_open(other_key));
 		assert!(!reloaded.state().right_open(space_key));
-		assert!(reloaded.state().left_open(space_key));
+		assert!(reloaded.state().sidebar_open(space_key));
 	}
 
 	#[test]
-	fn a_width_saved_for_a_pane_the_app_no_longer_draws_is_dropped_on_read() {
+	fn what_was_saved_for_a_part_the_app_no_longer_draws_is_dropped_on_read() {
 		let dir = TempDir::new("gone-pane");
 		let path = ViewStateStore::path_in(&dir.0);
-		fsx::write_text_atomic(&path, r#"{ "version": 1, "panes": { "activity": 320, "file-tree": 280 } }"#).unwrap();
+		fsx::write_text_atomic(&path, r#"{ "version": 1, "panes": { "activity": 320, "file-tree": 280 }, "kept": { "tree-open:spc_a": ["Week 1"], "mock-language": "Python" } }"#).unwrap();
 		let store = ViewStateStore::load(path);
 		assert_eq!(store.state().panes, BTreeMap::from([("file-tree".to_owned(), 280.)]));
+		assert!(store.state().kept("tree-open:spc_a").is_none(), "the folder browser's open folders were read back");
+		assert!(store.state().kept(MOCK_LANGUAGE_KEY).is_some(), "a view still drawn was dropped");
 	}
 
 	#[test]

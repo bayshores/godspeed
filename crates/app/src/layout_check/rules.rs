@@ -116,13 +116,24 @@ impl Found {
 				let path = element.path().to_vec();
 				let around_clips: Vec<&&ElementSnapshot> = clipping.iter().filter(|region| path.len() > region.path().len() && path.starts_with(region.path())).collect();
 				let shown = around_clips.iter().fold(drawn(element), |shown, region| shown.intersect(&drawn(region)));
-				// A clip that scrolls or pans brings what it holds into reach, past any clip around
-				// it: only the clips in place inside the innermost of those cut where a press lands.
-				let moved_from = around_clips.iter().filter(|region| !region.path().last().is_some_and(clips_in_place)).map(|region| region.path().len()).max().unwrap_or(0);
-				let answers = around_clips
-					.iter()
-					.filter(|region| region.path().len() > moved_from && region.path().last().is_some_and(clips_in_place))
-					.fold(drawn(element), |answers, region| answers.intersect(&drawn(region)));
+				// A clip that scrolls or pans brings what it holds into reach: only the clips in place
+				// inside the innermost of those cut where a press lands.
+				let in_place = |region: &&&ElementSnapshot| region.path().last().is_some_and(clips_in_place);
+				let moving = around_clips.iter().filter(|region| !in_place(region)).max_by_key(|region| region.path().len());
+				let moved_from = moving.map_or(0, |region| region.path().len());
+				let mut answers = around_clips.iter().filter(|region| region.path().len() > moved_from && in_place(region)).fold(drawn(element), |answers, region| answers.intersect(&drawn(region)));
+				// The clips in place around that scroll area may cut it: what they leave of it is all
+				// the room it has to bring a key into, so a larger key never shows whole.
+				if let Some(port) = moving {
+					let whole = drawn(port);
+					let left = around_clips.iter().filter(|region| region.path().len() < moved_from && in_place(region)).fold(whole, |left, region| left.intersect(&drawn(region)));
+					if left.size.height < whole.size.height {
+						answers.size.height = answers.size.height.min(left.size.height);
+					}
+					if left.size.width < whole.size.width {
+						answers.size.width = answers.size.width.min(left.size.width);
+					}
+				}
 				let (shown, answers) = match tab_cut(&path) {
 					Some(span) => (shown.intersect(&span), answers.intersect(&span)),
 					None => (shown, answers),
@@ -1467,22 +1478,24 @@ mod tests {
 					.child(held("reg:scroll:probe", "in-scroll"))
 					.child(nested("glide:probe-around", "reg:scroll:probe-in", "scroll-in-glide"))
 					.child(nested("reg:scroll:probe-around", "glide:probe-in", "glide-in-scroll"))
+					// A scroll area 60 high that the clip around it cuts to 34 never shows its key whole.
+					.child(div().id("glide:probe-cuts").h(px(34.)).overflow_hidden().child(div().id("reg:scroll:probe-cut").h(px(60.)).overflow_hidden().child(Key::new(ctl("probe", "scroll-cut-by-glide"), KeyKind::Tile).h(tokens.size.key).w(px(120.))).test_support()).test_support())
 			}
 		}
 		let mut cx = crate::headless::context();
-		let (window, _) = crate::headless::open(&mut cx, size(px(760.), px(120.)), |_, cx| cx.new(|_| Probe));
+		let (window, _) = crate::headless::open(&mut cx, size(px(900.), px(120.)), |_, cx| cx.new(|_| Probe));
 		let breaches = cx
 			.update_window(window, |_, window, cx| {
 				window.render_frame(cx);
 				accessibility(&Found::all(&window.elements()), high())
 			})
 			.unwrap();
-		let things = ["in-glide", "in-clip", "in-scroll", "scroll-in-glide", "glide-in-scroll"];
+		let things = ["in-glide", "in-clip", "in-scroll", "scroll-in-glide", "glide-in-scroll", "scroll-cut-by-glide"];
 		let cut: Vec<&str> = things.into_iter().filter(|thing| breaches.iter().any(|breach| breach.contains("(34.0, not 40)") && breach.contains(&format!("ctl:probe:{thing} ")))).collect();
 		assert_eq!(
 			cut,
-			["in-glide", "in-clip", "glide-in-scroll"],
-			"a key cut by a clip that holds it in place answers 34 high; one in a scroll area scrolls into reach, past a clip around the scroll area: {breaches:?}"
+			["in-glide", "in-clip", "glide-in-scroll", "scroll-cut-by-glide"],
+			"a key cut by a clip that holds it in place answers 34 high; one in a scroll area scrolls into reach, unless a clip around the scroll area cuts it lower than the key: {breaches:?}"
 		);
 	}
 

@@ -21,7 +21,7 @@ use crate::kit::lesson::problem::{ProblemPane, STRIP_FOOT, STRIP_GAP, STRIP_TOP,
 use crate::kit::lesson::record::jump_to_end_row;
 use crate::kit::lesson::seen::LessonSeen;
 use crate::kit::lesson::wait::background_job_rows;
-use crate::kit::one_window::TWO_COL_AT;
+use crate::kit::one_window::fits_two_columns;
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, TipPlace, Words, tip};
 use crate::kit::{reg, reg_fills};
@@ -132,10 +132,11 @@ fn lesson_room(model: &LessonModel, room: Room, window: &mut Window, cx: &mut Ap
 	lesson_body(model, room, true, beside, window, cx)
 }
 
-/// `beside` is the room the sidebar takes beside the page. A narrow room's slimmer margin grows
-/// back with it, so the sheet's edges line up with the sidebar's, and never jump as it slides.
+/// `beside` is how much narrower than the window the room is: what stands beside the page, which
+/// is the sidebar. A narrow room's slimmer margin grows back with it, so the sheet's edges line up
+/// with the sidebar's, and never jump as it slides.
 fn lesson_body(model: &LessonModel, room: Room, tag_outer: bool, beside: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
-	let outer = if room.size.width < px(TWO_COL_AT) { (OUTER_PAD_NARROW + f32::from(beside).max(0.)).min(OUTER_PAD) } else { OUTER_PAD };
+	let outer = if !fits_two_columns(room.size.width) { (OUTER_PAD_NARROW + f32::from(beside).max(0.)).min(OUTER_PAD) } else { OUTER_PAD };
 	let mut inner_size = room.size;
 	inner_size.width = (room.size.width - px(2. * outer)).max(px(280.));
 	let content = lesson_sheet_element(model, Room::of(inner_size), true, window, cx);

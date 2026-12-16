@@ -133,13 +133,12 @@ impl Frame {
 
 	/// The space whose page is open, or else the one open last, as today's active space.
 	pub(super) fn active_space(&self, cx: &Context<Self>) -> Option<SharedString> {
-		if let Some(space) = self.place.shown().space() {
-			return (!self.shown_gone(cx)).then(|| space.clone());
+		if let Some(space) = self.shown_space(cx) {
+			return Some(space);
 		}
-		if let Place::SavedLesson(lesson_id) = self.place.shown() {
-			return self
-				.lesson_space_id(lesson_id, cx)
-				.filter(|space| !self.gone(&Place::Space { id: space.clone(), page: SpacePage::Progress }, cx));
+		// A page of a space that is gone, or a chat in no space, has no active space.
+		if self.place.shown().space().is_some() || matches!(self.place.shown(), Place::SavedLesson(_)) {
+			return None;
 		}
 		let space = self.last_space.as_ref()?;
 		(!self.gone(&Place::Space { id: space.clone(), page: SpacePage::Progress }, cx)).then(|| space.clone())
@@ -155,7 +154,7 @@ impl Frame {
 		}
 	}
 
-	/// Opens `space`'s page for a new chat, closing the Chats and files sheet, and the space's open
+	/// Opens `space`'s page for a new chat, closing the sidebar that lies over it, and the space's open
 	/// file where it would cover the page, as Esc does, whatever page it starts from, and focusing
 	/// the composer without letting `arrive()` steal focus back. When `clear_if_already_there` is
 	/// true and the learner is already on that page, clears any

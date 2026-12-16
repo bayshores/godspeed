@@ -463,7 +463,7 @@ impl Frame {
 		&self.feed
 	}
 
-	#[cfg(test)]
+	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn progress(&self) -> &Entity<ProgressPage> {
 		&self.progress
 	}
@@ -668,7 +668,7 @@ impl Render for Frame {
 			sounds_on: self.audio.sounds_on(),
 			noise_playing: self.audio.noise_playing(),
 			sidebar,
-			has_right_column: self.has_right_column(window, cx),
+			chat_in_space: self.chat_in_space(cx),
 			right_col_open: self.right_column_open(cx),
 			space_has_files,
 			bar_page,

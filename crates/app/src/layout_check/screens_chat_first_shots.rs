@@ -1,5 +1,5 @@
 //! Off-screen Dark and Paper layout gate, PNG screenshot exporter, and slowed-clock motion frame
-//! verifier for 3-column Spaces, an unsorted chat, in-stream checks, and the right column switcher.
+//! verifier for a chat in a space with its side columns, an unsorted chat, in-stream checks, and the right column switcher.
 //! Always asserts geometric `check_frame_rules` on every state; when `GS_CHAT_FIRST_SHOTS_DIR` is
 //! set, also exports PNGs off-screen via `headless::picture` with zero OS windows or sound.
 
@@ -294,8 +294,8 @@ fn space_chat_plan_file_and_checks() {
 	let now = clock::now_ms();
 	let (mut cx, window, frame) = open_space_chat(1440., 900., now, None);
 
-	// 01: 3-column Space around the chat (Up next + Plan 2/5 + Kept + Slide 12 chip).
-	assert!(shows(&mut cx, window, ctl("ow-files", "overview")), "left Space overview key missing");
+	// 01: the sidebar and the right column around the chat (Up next + Plan 2/5 + Kept + Slide 12 chip).
+	assert!(shows(&mut cx, window, ctl("sidebar", "overview")), "left Space overview key missing");
 	assert!(shows(&mut cx, window, reg("ow-right:switcher")), "right mode switcher missing");
 	assert!(shows(&mut cx, window, reg("ow-right:plan")), "right Plan card missing");
 	assert!(shows(&mut cx, window, reg("ow-right:kept")), "right Kept card missing");

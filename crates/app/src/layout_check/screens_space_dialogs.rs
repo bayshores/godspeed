@@ -69,7 +69,7 @@ fn check_progress_continue_and_more_menu() {
 			settle(&mut cx, window);
 
 			assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("progress", "lesson")).is_some()).unwrap(), "the lesson tile is missing at {width}");
-			assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("head", "file-tree")).is_some()).unwrap(), "the sidebar's key is missing at {width}");
+			assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("head", "sidebar")).is_some()).unwrap(), "the sidebar's key is missing at {width}");
 			if !reduce_motion && width == 1500. {
 				headless::save_picture(&mut cx, window, "progress-lesson-1500");
 			}
@@ -256,7 +256,7 @@ fn check_space_check_corner_card_and_note_preview() {
 
 	// The sidebar lists what was made in the space under Made.
 	show_sidebar(&mut cx, window);
-	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("ow-files:made")).is_some()).unwrap(), "Made section missing");
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("sidebar:made")).is_some()).unwrap(), "Made section missing");
 	let _ = std::fs::remove_dir_all(&temp);
 }
 
@@ -365,7 +365,7 @@ fn check_live_space_and_lesson_services() {
 	env.until("the closed space's chat to load", |cx, frame| {
 		cx.update(|cx| frame.read(cx).place() == Place::SavedLesson(opened.clone().into()) && frame.read(cx).lesson().read(cx).is_record_loaded())
 	});
-	let (tab, row) = (ctl("nav", &format!("space-{rome_id}")), ctl("ow-files", &format!("chat-{rome_chat_id}")));
+	let (tab, row) = (ctl("nav", &format!("space-{rome_id}")), ctl("sidebar", &format!("chat-{rome_chat_id}")));
 	env.until("the chat's space to reopen with its tab and rail", |cx, _| {
 		cx.update_window(window, |_, window, _| window.try_find(tab.clone()).is_some() && window.try_find(row.clone()).is_some()).unwrap()
 	});
@@ -384,9 +384,9 @@ fn check_live_space_and_lesson_services() {
 	});
 	assert_eq!(env.app.stores.spaces.get_space(closed_id.as_ref()).unwrap()["closed"].as_bool(), Some(false));
 	// Once reopened, the space's sidebar lists the chat it kept while closed.
-	let row = ctl("ow-files", &format!("chat-{kept_id}"));
+	let row = ctl("sidebar", &format!("chat-{kept_id}"));
 	let window = env.window;
-	env.until("the reopened space's page to settle", |cx, _| cx.update_window(window, |_, window, _| window.try_find(ctl("head", "file-tree")).is_some()).unwrap());
+	env.until("the reopened space's page to settle", |cx, _| cx.update_window(window, |_, window, _| window.try_find(ctl("head", "sidebar")).is_some()).unwrap());
 	show_sidebar(&mut env.cx, env.window);
 	env.until("the reopened space's sidebar to list its chat", |cx, _| cx.update_window(window, |_, window, _| window.try_find(row.clone()).is_some()).unwrap());
 

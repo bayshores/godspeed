@@ -41,7 +41,7 @@ impl Frame {
 			self.history.push(place.clone());
 		}
 		// A sidebar that lies over the page closes when the window goes anywhere.
-		self.sidebar_over = None;
+		self.drop_sidebar_over(cx);
 		self.travel(place, cx);
 	}
 
@@ -171,6 +171,18 @@ impl Frame {
 	pub(super) fn shown_gone(&self, cx: &App) -> bool {
 		let awaiting = self.unlisted.is_some_and(|read| self.feed.read(cx).spaces_landed() < read);
 		self.gone(self.place.shown(), cx) && !awaiting
+	}
+
+	/// The open space the page shown belongs to: a space's own pages, a chat's space, a deadline's.
+	/// A space counts as open until the read of the spaces says it is not.
+	pub(super) fn shown_space(&self, cx: &App) -> Option<SharedString> {
+		let (space, gone) = match self.place.shown() {
+			Place::SavedLesson(id) => self.lesson_space_id(id, cx).map(|space| (self.gone(&Place::Space { id: space.clone(), page: SpacePage::Progress }, cx), space)),
+			Place::Deadline(_) => self.deadline_detail.read(cx).detail().map(|detail| (self.gone(&Place::Space { id: detail.space_id.clone(), page: SpacePage::Progress }, cx), detail.space_id.clone())),
+			place => place.space().map(|space| (self.shown_gone(cx), space.clone())),
+		}
+		.map(|(gone, space)| (space, gone))?;
+		(!gone).then_some(space)
 	}
 
 	/// A place in a space that is no longer open, once the spaces are read.

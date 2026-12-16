@@ -1,4 +1,4 @@
-//! Headless scroll performance measurement across heavy pages (a space's Chats and files sheet
+//! Headless scroll performance measurement across heavy pages (a space's sidebar
 //! with 33 chats, then with 251 files, Unsorted chats, Settings, and the Graph's All facts with 538 facts).
 //! Prints per-frame `window.draw` latency
 //! (avg and p95 in ms), quad counts (`window.painted_quads().len()`), and how many scroll steps
@@ -271,10 +271,10 @@ fn scroll_perf_baseline() {
 	{
 		let (mut cx, window, _frame) = open_in(size(px(WIDE), px(HEIGHT)), move |_| heavy_progress_snapshot(now_ms), Place::Space { id: FULL.into(), page: SpacePage::Progress });
 		super::show_sidebar(&mut cx, window);
-		if cx.update_window(window, |_, w, _| w.try_find(crate::kit::ctl("ow-files", "all-sessions")).is_some()).unwrap() {
-			super::click_and_settle(&mut cx, window, crate::kit::ctl("ow-files", "all-sessions"));
+		if cx.update_window(window, |_, w, _| w.try_find(crate::kit::ctl("sidebar", "all-sessions")).is_some()).unwrap() {
+			super::click_and_settle(&mut cx, window, crate::kit::ctl("sidebar", "all-sessions"));
 		}
-		let stats = measure_scroll(&mut cx, window, "Progress (33 chats)", "reg:scroll:ow-files", "ctl:ow-files:chat-");
+		let stats = measure_scroll(&mut cx, window, "Progress (33 chats)", "reg:scroll:sidebar", "ctl:sidebar:chat-");
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Progress asked for frames at rest after scroll");
 		if pictures {
 			headless::save_picture(&mut cx, window, "scroll-perf-progress");
@@ -286,7 +286,7 @@ fn scroll_perf_baseline() {
 	{
 		let (mut cx, window, _frame) = open_in(size(px(WIDE), px(HEIGHT)), move |_| heavy_files_snapshot(now_ms), Place::Space { id: FULL.into(), page: SpacePage::Progress });
 		super::show_sidebar(&mut cx, window);
-		let stats = measure_scroll(&mut cx, window, "Files (251 files)", "reg:scroll:ow-files", "ctl:ow-files:file-f_000");
+		let stats = measure_scroll(&mut cx, window, "Files (251 files)", "reg:scroll:sidebar", "ctl:sidebar:file-f_000");
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Files asked for frames at rest after scroll");
 		if pictures {
 			headless::save_picture(&mut cx, window, "scroll-perf-files");

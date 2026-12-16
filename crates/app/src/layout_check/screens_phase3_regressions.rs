@@ -185,8 +185,8 @@ fn switching_spaces_clears_the_find_field_and_whitespace_shows_clear_button() {
 	settle(&mut cx, window);
 	cx.update_window(window, |_, window, cx| window.input("   ", cx)).unwrap();
 	settle(&mut cx, window);
-	assert!(shows(&mut cx, window, ctl("ow-files", "find-clear")), "whitespace-only Find query must show Clear button");
-	click_and_settle(&mut cx, window, ctl("ow-files", "find-clear"));
+	assert!(shows(&mut cx, window, ctl("sidebar", "find-clear")), "whitespace-only Find query must show Clear button");
+	click_and_settle(&mut cx, window, ctl("sidebar", "find-clear"));
 	assert_eq!(cx.update(|cx| progress.read(cx).find.read(cx).value().to_string()), "");
 }
 
@@ -196,7 +196,7 @@ fn new_chat_button_and_cmd_n_focus_overview_composer() {
 	let (mut cx, window, frame) = open_space_chat(1440., 900., now, None);
 
 	// Click "+ New chat" from an open Space chat -> lands on Space overview with composer focused.
-	click_and_settle(&mut cx, window, ctl("ow-files", "new-chat"));
+	click_and_settle(&mut cx, window, ctl("sidebar", "new-chat"));
 	assert_eq!(cx.update(|cx| frame.read(cx).place().clone()), Place::Space { id: PROB.into(), page: SpacePage::Progress });
 	let focused = cx
 		.update_window(window, |_, window, cx| {

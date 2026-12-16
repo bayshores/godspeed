@@ -42,7 +42,7 @@ pub(crate) fn fits_two_columns(page_room_w: Pixels) -> bool {
 /// horizontally, whatever the room.
 pub(crate) fn middle_inner_width(room: Room, right_open: bool) -> f32 {
 	let room_w = f32::from(room.size.width);
-	let right_w = if right_open && room_w >= TWO_COL_AT { RIGHT_COL_W + COL_GAP } else { 0. };
+	let right_w = if right_open { RIGHT_COL_W + COL_GAP } else { 0. };
 	(room_w - SHELL_PAD_X - right_w - INLINE_BODY_PAD_X).max(240.)
 }
 
@@ -285,7 +285,7 @@ mod tests {
 		assert!(region_w(&mut cx2, win2, "reg:sidebar|").is_none(), "⌘B did not close the sidebar");
 		let rw2 = region_w(&mut cx2, win2, "reg:ow:lesson:right|").expect("right column shows once the page is 1100 wide");
 		assert!((rw2 - RIGHT_COL_W).abs() < 1.5, "right width must stay {RIGHT_COL_W}, got {rw2}");
-		assert!(shows(&mut cx2, win2, ctl("head", "file-tree")));
+		assert!(shows(&mut cx2, win2, ctl("head", "sidebar")));
 		assert!(shows(&mut cx2, win2, ctl("head", "right-col")));
 		headless::save_picture(&mut cx2, win2, "p3-2a-chat-1100-twocol");
 	}
@@ -301,7 +301,7 @@ mod tests {
 			// Beside the page it starts open; over the page it starts closed.
 			let beside = width > 1100.;
 			assert_eq!(region_w(&mut cx, window, "reg:sidebar|").is_some(), beside, "{what}");
-			cx.update_window(window, |_, window, cx| window.click(ctl("head", "file-tree"), cx)).unwrap();
+			cx.update_window(window, |_, window, cx| window.click(ctl("head", "sidebar"), cx)).unwrap();
 			settle(&mut cx, window);
 			assert_eq!(region_w(&mut cx, window, "reg:sidebar|").is_some(), !beside, "the key did not turn the sidebar, {what}");
 			cx.update_window(window, |_, window, cx| window.press("secondary-b", cx)).unwrap();
@@ -314,13 +314,13 @@ mod tests {
 				settle(&mut cx, window);
 				let over = region_w(&mut cx, window, "reg:sidebar|").expect("the sidebar opens over a narrow page");
 				assert!((over - BOUNDS.initial).abs() < 1.5, "the sidebar is {over} wide over the page, {what}");
-				assert!(shows(&mut cx, window, ctl("ow-files", "new-chat")), "the sidebar lists the space's chats, {what}");
+				assert!(shows(&mut cx, window, ctl("sidebar", "new-chat")), "the sidebar lists the space's chats, {what}");
 				cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
 				settle(&mut cx, window);
 				assert!(region_w(&mut cx, window, "reg:sidebar|").is_none(), "Esc did not close the sidebar, {what}");
 			} else {
 				assert!((shown.unwrap_or(0.) - BOUNDS.initial).abs() < 1.5, "the sidebar is not its width beside the page, {what}");
-				assert!(shows(&mut cx, window, ctl("ow-files", "new-chat")), "the sidebar lists the space's chats, {what}");
+				assert!(shows(&mut cx, window, ctl("sidebar", "new-chat")), "the sidebar lists the space's chats, {what}");
 			}
 		}
 	}
@@ -334,7 +334,7 @@ mod tests {
 		let (window, frame) = headless::open(&mut cx, size(px(1440.), px(900.)), |window, cx| cx.new(|cx| Frame::fixed(no_space, window, cx)));
 		cx.update(|cx| frame.update(cx, |f, cx| f.open_at(Place::NewSpace, cx)));
 		settle(&mut cx, window);
-		assert!(!shows(&mut cx, window, ctl("head", "file-tree")));
+		assert!(!shows(&mut cx, window, ctl("head", "sidebar")));
 		assert!(!shows(&mut cx, window, ctl("head", "right-col")));
 		assert!(!shows(&mut cx, window, ctl("head", "space-graph")), "Graph must hide on the \"+\" page");
 		assert!(shows(&mut cx, window, ctl("new-space", "add-space")));
@@ -342,7 +342,7 @@ mod tests {
 
 		// Spaced chat at 1440 (wide): Space tab lit with ⋮, no chat crumb, Graph shown.
 		let (mut cx, window, _) = open_spaced_chat(1440., 900.);
-		assert!(shows(&mut cx, window, ctl("head", "file-tree")));
+		assert!(shows(&mut cx, window, ctl("head", "sidebar")));
 		assert!(shows(&mut cx, window, ctl("head", "right-col")));
 		assert!(shows(&mut cx, window, ctl("head", "space-graph")), "Graph should show on a spaced chat");
 		assert!(shows(&mut cx, window, ctl("nav", "space-more-spc_prob")), "wide spaced chat keeps Space ⋮ menu");

@@ -419,7 +419,7 @@ fn check_coral_lesson_bar() {
 		settle(&mut cx, window);
 
 		// The two column toggles' icons read on their tiles.
-		check_bar_toggle(&mut cx, window, "file-tree");
+		check_bar_toggle(&mut cx, window, "sidebar");
 		check_bar_toggle(&mut cx, window, "right-col");
 
 		// Inline rename-field + error pill in sheet-head.
@@ -800,8 +800,8 @@ fn check_filter_clear() {
 	settle(&mut cx, window);
 	unhover(&mut cx, window);
 
-	let clear_b = bounds_of(&mut cx, window, ctl("ow-files", "find-clear"));
-	let well_b = bounds_of(&mut cx, window, reg("ow-files:find"));
+	let clear_b = bounds_of(&mut cx, window, ctl("sidebar", "find-clear"));
+	let well_b = bounds_of(&mut cx, window, reg("sidebar:find"));
 	let rest_pic = headless::picture(&mut cx, window, "hover-filter-clear-rest");
 	hover_at(&mut cx, window, clear_b.center());
 	let hover_pic = headless::picture(&mut cx, window, "hover-filter-clear-hover");
@@ -1064,7 +1064,7 @@ fn check_nearest_deadline_and_uncut_row() {
 
 	// Hover an uncut chat row in the sidebar for 2 s: it must NOT show a redundant tooltip.
 	super::show_sidebar(&mut cx, window);
-	let row_b = bounds_of(&mut cx, window, ctl("ow-files", "chat-chat_cond"));
+	let row_b = bounds_of(&mut cx, window, ctl("sidebar", "chat-chat_cond"));
 	hover_at(&mut cx, window, row_b.center());
 	cx.background_executor.advance_clock(Duration::from_secs(2));
 	cx.run_until_parked();
@@ -1185,7 +1185,7 @@ fn words_on_a_glass_panel_keep_the_panel_floor() {
 	// The sidebar's panel, beside the page: its heads and its rows.
 	let sidebar = cx.update_window(window, |_, window, _| super::reach::region_bounds(window, "reg:sidebar")).unwrap().expect("the sidebar is not drawn");
 	let pic = headless::picture(&mut cx, window, "panel-words-sidebar");
-	for (name, what) in [("txt:ow-files:chats-head", "the sidebar's Chats head"), ("txt:ow-files:heading", "the sidebar's Files head"), ("txt:ow-files:overview", "the sidebar's Space overview row")] {
+	for (name, what) in [("txt:sidebar:chats-head", "the sidebar's Chats head"), ("txt:sidebar:heading", "the sidebar's Files head"), ("txt:sidebar:overview", "the sidebar's Space overview row")] {
 		let words = bounds_of(&mut cx, window, ElementId::Name(name.into()));
 		assert_rendered_fg(&pic, words, sample_pixel(&pic, sidebar.left() + px(4.), words.center().y), 0.0, PANEL_WORDS_FLOOR, what);
 	}

@@ -13,16 +13,16 @@ use gpui_kit::{AnyElement, App, Axis, Div, DragMoveEvent, ElementId, Entity, Foc
 use crate::frame::Frame;
 use crate::frame::window::MIN_SIZE;
 use crate::kit::backdrop::{RECEDE, veil};
+use crate::kit::one_window::files_column::PAGE;
 use crate::kit::pane::{DragGhost, KEY_STEP, OnResize, PaneBounds, PaneDrag, clamp_width};
 use crate::kit::writing_row::OnPress;
 use crate::kit::{ctl, focus, glass, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::motion::{self, Travel};
 
-const PAGE: &str = "sidebar";
-/// How wide the panel may be, and is until the learner drags its edge.
 /// What the sidebar's width is saved under: text older than the sidebar, kept so a saved width stays.
 pub(crate) const WIDTH_KEY: &str = "file-tree";
+/// How wide the panel may be, and is until the learner drags its edge.
 pub(crate) const BOUNDS: PaneBounds = PaneBounds { initial: 296., min: 260., max: 520. };
 /// From the window's left edge, the top bar and the window's foot to the panel.
 const SIDE: f32 = 12.;

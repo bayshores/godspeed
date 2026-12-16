@@ -49,7 +49,7 @@ fn the_sidebar_keeps_the_rules_open_and_closed_at_every_width() {
 				cx.run_until_parked();
 				settle(&mut cx, window);
 				assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "{what} asked for frames at rest");
-				click_and_settle(&mut cx, window, ctl("head", "file-tree"));
+				click_and_settle(&mut cx, window, ctl("head", "sidebar"));
 			}
 			assert_ne!(seen[0], seen[1], "the bar's key did not turn the sidebar at {width}, in a chat: {in_chat}");
 		}

@@ -61,7 +61,7 @@ pub(crate) fn space_overview_row(space_color: usize, active: bool, on_overview: 
 		.child(div().flex_1().min_w_0().child(label))
 		.on_click(move |_, window, cx| on_overview(window, cx));
 	div()
-		.id(reg("ow-files:overview"))
+		.id(reg("sidebar:overview"))
 		.w_full()
 		.flex_none()
 		.rounded(tokens.radius.row)
@@ -185,7 +185,7 @@ const FIND: &str = "Find";
 pub(super) fn find_well(page: &str, input: &Entity<InputState>, has_query: bool, on_clear: OnPress, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let empty = input.read(cx).value().is_empty();
-	let clear_btn = has_query.then(|| keys::close(page, "find-clear", cx).tip("Clear filter").aria_label("Clear filter").on_click(move |_, window, cx| on_clear(window, cx)));
+	let clear_btn = has_query.then(|| keys::close(page, "find-clear", cx).tip("Clear").aria_label("Clear").on_click(move |_, window, cx| on_clear(window, cx)));
 
 	h_flex()
 		.id(reg(&format!("{page}:find")))

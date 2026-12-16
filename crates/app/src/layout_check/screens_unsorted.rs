@@ -119,7 +119,7 @@ fn an_unsorted_chat_reads_and_its_foot_moves_it_into_a_space() {
 	let move_key = ctl("lesson", "move-to-space");
 	wait_until(&mut cx, window, "the unsorted chat's foot", |cx| shows(cx, window, move_key.clone()));
 	assert!(!shows(&mut cx, window, ctl("lesson", "send")), "a chat in no space shows Send");
-	assert!(!shows(&mut cx, window, ctl("head", "file-tree")), "a chat in no space shows the left column toggle");
+	assert!(!shows(&mut cx, window, ctl("head", "sidebar")), "a chat in no space shows the sidebar's key");
 	assert!(shows(&mut cx, window, ElementId::Name("txt:lesson:read-only-line".into())), "the foot does not say the chat is read-only");
 	let breaches = check_frame_rules(&mut cx, window, Width::Wide);
 	assert!(breaches.is_empty(), "the unsorted chat breaks the layout rules: {breaches:?}");

@@ -149,7 +149,7 @@ fn each_shrinks(larger: usize) -> Vec<&'static str> {
 	let (mut cx, window, _) = open_in(wide(800.), |_| with_a_linked_file(clock::now_ms()), Place::Space { id: PROB.into(), page: SpacePage::Graph });
 	show_sidebar(&mut cx, window);
 	words(&mut cx, window);
-	click_in_sight(&mut cx, window, ctl("ow-files", &format!("more-{LINKED}")));
+	click_in_sight(&mut cx, window, ctl("sidebar", &format!("more-{LINKED}")));
 	settle(&mut cx, window);
 	shrink(&mut cx, window, &format!("menu:file-menu:{LINKED}"), "file-row", wide(MIN_SIZE.1));
 

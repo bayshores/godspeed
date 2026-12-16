@@ -257,7 +257,7 @@ fn frame_page_fill_slide_teachers_sheet_and_arrive_break_no_rule_and_rest_quietl
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress }, "asking from the gap card left the space's page");
 }
 
-/// Covers a deadline's strength-ramp `meter`, the space page's Chats and files sheet (`Files ⌘B`)
+/// Covers a deadline's strength-ramp `meter`, the space's sidebar (`⌘B`)
 /// and its Find (`⌘F`), `Earlier` expansion, and Sync checkbox `done.check`.
 #[test]
 fn progress_meter_done_glide_and_turn_break_no_rule_and_rest_quietly() {
@@ -284,16 +284,16 @@ fn progress_meter_done_glide_and_turn_break_no_rule_and_rest_quietly() {
 		let breaches = [rules::inside_the_window(&found, viewport), rules::hollow_boxes(&found)].concat();
 		assert!(breaches.is_empty(), "{label}:\n{}", breaches.join("\n"));
 	};
-	click(&mut cx, window, ctl("head", "file-tree"));
+	click(&mut cx, window, ctl("head", "sidebar"));
 	check_stages(&mut cx, window, 110, 350, "sidebar leave", check_sidebar_moving);
-	click(&mut cx, window, ctl("head", "file-tree"));
+	click(&mut cx, window, ctl("head", "sidebar"));
 	check_stages(&mut cx, window, 110, 350, "sidebar come", check_sidebar_moving);
 	press_key(&mut cx, window, "cmd-f");
 	cx.update_window(window, |_, window, cx| window.input("Bayes", cx)).unwrap();
 	check_stages(&mut cx, window, 80, 350, "find type", check_drawn);
-	click(&mut cx, window, ctl("ow-files", "find-clear"));
+	click(&mut cx, window, ctl("sidebar", "find-clear"));
 	check_stages(&mut cx, window, 80, 350, "find clear", check_drawn);
-	click_in_sight(&mut cx, window, ctl("ow-files", "all-sessions"));
+	click_in_sight(&mut cx, window, ctl("sidebar", "all-sessions"));
 	check_stages(&mut cx, window, 100, 350, "earlier sessions expand", check_drawn);
 	// Sync files dialog checkbox exercises `moves.done.check`.
 	let sample = vec![gs_core::spaces::sync_overview::SpaceSyncStatus {
