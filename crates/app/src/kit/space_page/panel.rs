@@ -1,7 +1,7 @@
-//! The space page's one glass panel: the lesson tile (what to go on with), the Ask box, a Quick
-//! check row while reviews are due, and the row that opens the Chats and files sheet. On a tab
-//! switch the lesson tile's words slide, and a part one space has and the other has not fades and
-//! closes up with the words; the panel and the rest hold still.
+//! The space page's one glass panel: the lesson tile (what to go on with), the Ask box, and a
+//! Quick check row while reviews are due. On a tab switch the lesson tile's words slide, and a
+//! part one space has and the other has not fades and closes up with the words; the panel and the
+//! rest hold still.
 
 use std::rc::Rc;
 
@@ -11,7 +11,7 @@ use gpui_kit::{AnyElement, App, ElementId, SharedString, TestSupportExt as _, Wi
 
 use super::words::{Named, changing};
 use super::{CHEVRON, PAGE, with_the_words};
-use crate::derive::space_page::{Large, SpaceWords};
+use crate::derive::space_page::SpaceWords;
 use crate::kit::glass;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
@@ -41,8 +41,6 @@ pub(crate) struct Panel {
 	pub(crate) framed: f32,
 	/// The reviews due and what opens them, while any are due.
 	pub(crate) quick_check: Option<(usize, OnPress)>,
-	/// Opens the Chats and files sheet; none in an empty space, which has nothing to list.
-	pub(crate) on_chats: Option<OnPress>,
 }
 
 /// The panel, and how tall this frame its parts that come and go are, with its sides above and
@@ -53,7 +51,6 @@ pub(super) fn panel(panel: Panel, layers: Vec<Layer<Rc<SpaceWords>>>, window: &m
 	let mut part = |name: &str, live: bool| with_the_words(name, if live { 1. } else { 0. }, &layers, window, cx);
 	let lesson_share = part("lesson-share", panel.on_lesson.is_some());
 	let quick_share = part("quick-check-share", panel.quick_check.is_some());
-	let chats_share = part("chats-share", panel.on_chats.is_some());
 	let shown = last_shown(&layers, window, cx);
 	let tokens = &cx.look().tokens;
 	let kind = if panel.lesson_quiet { KeyKind::Tile } else { KeyKind::Lesson };
@@ -69,15 +66,8 @@ pub(super) fn panel(panel: Panel, layers: Vec<Layer<Rc<SpaceWords>>>, window: &m
 		};
 		below(row, quick_share, cx)
 	});
-	let chats = (chats_share > 0.).then(|| {
-		let row = match panel.on_chats {
-			Some(on_chats) => chats_row(PAGE, Some(on_chats), cx),
-			None => leaving_part(&drawn_from(&layers, shown.chats, has_chats), has_chats, |_, page, cx| chats_row(page, None, cx), cx),
-		};
-		below(row, chats_share, cx)
-	});
-	let moving = lesson_h * lesson_share + row_h(cx) * (quick_share + chats_share) + 2. * PAD * panel.framed;
-	let parts = v_flex().w_full().children(lesson).child(panel.ask).children(quick_check).children(chats);
+	let moving = lesson_h * lesson_share + row_h(cx) * quick_share + 2. * PAD * panel.framed;
+	let parts = v_flex().w_full().children(lesson).child(panel.ask).children(quick_check);
 	// The parts move by themselves while a switch's layers overlap and on every frame the parts that
 	// come and go change height, a long frame or Reduce Motion included, so the box follows them.
 	let last = window.use_keyed_state(ElementId::Name(format!("{PAGE}:moving").into()), cx, |_, _| moving);
@@ -108,10 +98,6 @@ fn has_due(words: &SpaceWords) -> bool {
 	words.due > 0
 }
 
-fn has_chats(words: &SpaceWords) -> bool {
-	words.large != Large::Empty
-}
-
 /// The newest words that had each part, kept from frame to frame. A part still closing after its
 /// words left (on a resting page, or after the switch that sent them away has ended) is drawn from
 /// them, so it goes out whole: its words, its count and its name.
@@ -119,7 +105,6 @@ fn has_chats(words: &SpaceWords) -> bool {
 struct LastShown {
 	lesson: Option<Rc<SpaceWords>>,
 	quick_check: Option<Rc<SpaceWords>>,
-	chats: Option<Rc<SpaceWords>>,
 }
 
 fn last_shown(layers: &[Layer<Rc<SpaceWords>>], window: &mut Window, cx: &mut App) -> LastShown {
@@ -127,7 +112,7 @@ fn last_shown(layers: &[Layer<Rc<SpaceWords>>], window: &mut Window, cx: &mut Ap
 	if let Some(newest) = layers.last() {
 		let words = &newest.words;
 		kept.update(cx, |kept, _| {
-			for (has, part) in [(has_lesson(words), &mut kept.lesson), (has_due(words), &mut kept.quick_check), (has_chats(words), &mut kept.chats)] {
+			for (has, part) in [(has_lesson(words), &mut kept.lesson), (has_due(words), &mut kept.quick_check)] {
 				if has {
 					*part = Some(words.clone());
 				}
@@ -183,28 +168,18 @@ fn lesson_tile(layers: &[Layer<Rc<SpaceWords>>], kind: KeyKind, on_lesson: Optio
 	}
 }
 
+/// The Quick check row under the Ask box: its words, the reviews due, and what opens them.
 fn quick_row(page: &str, due: usize, on_press: Option<OnPress>, cx: &App) -> AnyElement {
-	let due = Words::new(format!("{due} due"), Role::Count, cx.look().tokens.text.two).named(page, "quick-check-due");
-	row(page, "quick-check", "Quick check", due.into_any_element(), on_press, cx)
-}
-
-fn chats_row(page: &str, on_press: Option<OnPress>, cx: &App) -> AnyElement {
-	let chevron = PixelIcon::new(PixelGlyph::Chevron).size(px(CHEVRON)).color(cx.look().tokens.text.two);
-	row(page, "chats-and-files", "Chats and files", chevron.into_any_element(), on_press, cx)
-}
-
-/// A row of the panel: its words, what stands at its end, and what it opens.
-fn row(page: &str, thing: &str, words: &'static str, end: AnyElement, on_press: Option<OnPress>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let key = Key::new(ctl(page, thing), KeyKind::Quiet)
-		.aria_label(words)
+	let key = Key::new(ctl(page, "quick-check"), KeyKind::Quiet)
+		.aria_label("Quick check")
 		.w_full()
 		.h(tokens.size.key)
 		.px(tokens.size.lesson_side)
 		.gap(px(INSIDE))
 		.corner(tokens.radius.row)
-		.child(div().flex_1().min_w_0().child(Words::new(words, Role::Ui, tokens.text.two).named(page, thing)))
-		.child(end);
+		.child(div().flex_1().min_w_0().child(Words::new("Quick check", Role::Ui, tokens.text.two).named(page, "quick-check")))
+		.child(Words::new(format!("{due} due"), Role::Count, tokens.text.two).named(page, "quick-check-due"));
 	match on_press {
 		Some(on_press) => key.on_click(move |_, window, cx| on_press(window, cx)).into_any_element(),
 		None => key.into_any_element(),

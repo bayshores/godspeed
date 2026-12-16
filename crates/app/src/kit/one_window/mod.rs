@@ -1,156 +1,64 @@
-//! Shared One Window layout shell and column widgets of a space's chats:
-//! 3-column layout (`296 px` collapsible left column, elevated `flex_1` middle sheet with `2 px`
-//! space bottom accent line on dark, `368 px` collapsible right column), 2-column layout (`>= 960 px`
-//! with the left column folded into the drawer and right column kept at `368 px`), plus single-column
-//! stacking for overview pages narrower than `TWO_COL_AT`.
+//! The layout of a chat in a space and the widgets of a space's lists: the elevated `flex_1`
+//! middle sheet beside the collapsible `368 px` right column, in a room `>= 960 px` wide. The
+//! space's sidebar (`kit::space_sidebar`) stands outside the page, at the window's left.
 
 pub(crate) mod chats_rail;
 pub(crate) mod files_column;
+mod made_list;
 pub(crate) mod middle_sheet;
 pub(crate) mod right_column;
 pub(crate) mod right_file;
 pub(crate) mod right_plan;
 pub(crate) mod right_switcher;
 
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Pixels, ScrollHandle, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, ElementId, Pixels, TestSupportExt as _, Window, div, px};
 
-use crate::kit::corner_room;
-use crate::kit::scroll_edges::{EndRoom, with_edge_fades_past};
-use crate::kit::{reg, reg_fills};
+use crate::kit::reg_fills;
 use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
 use crate::motion::{self, Travel};
 
-/// Left column width (`Chats and files` beside a space's chat).
-pub(crate) const LEFT_COL_W: f32 = 296.;
-/// Right column width in both 3-column (`>= 1340 px`) and 2-column (`960..1339 px`) rooms so
-/// `Plan`, `File`, and `Deadlines` sheets never re-wrap across breakpoints.
+/// Right column width, the same in every room, so `Plan`, `File`, and `Deadlines` sheets never
+/// re-wrap across breakpoints.
 pub(crate) const RIGHT_COL_W: f32 = 368.;
-/// Horizontal gap between adjacent columns in the workspace.
+/// Horizontal gap between the middle sheet and the right column.
 pub(crate) const COL_GAP: f32 = 16.;
-/// Minimum room width for the full 3-column workspace; below this the left column lives in the drawer.
-pub(crate) const THREE_COL_AT: f32 = 1340.;
-/// Minimum room width for the 2-column workspace (middle + right); below this overview pages stack.
+/// Minimum room width for a chat's two columns (middle + right); below this the chat stands alone.
 pub(crate) const TWO_COL_AT: f32 = 960.;
 /// Horizontal scroll body padding (`px(28.)` on each side) inside a chat's middle sheet.
 pub(crate) const INLINE_BODY_PAD_X: f32 = 56.;
-/// Outer padding around `three_column_shell` (`p(px(12.))` on each side).
+/// Outer padding around `chat_columns` (`p(px(12.))` on each side).
 const SHELL_PAD_X: f32 = 24.;
 
-/// True when `page_room_w` is wide enough for the 3-column workspace layout.
-pub(crate) fn fits_three_columns(page_room_w: Pixels) -> bool {
-	page_room_w >= px(THREE_COL_AT)
-}
-
-/// True when `page_room_w` is wide enough for the 2-column workspace layout (middle + right).
+/// True when `page_room_w` is wide enough for a chat's two columns (middle + right).
 pub(crate) fn fits_two_columns(page_room_w: Pixels) -> bool {
 	page_room_w >= px(TWO_COL_AT)
 }
 
 /// Computes the available inner content width inside a chat's middle sheet so cards never clip
-/// horizontally across 640-1440+ px windows.
-pub(crate) fn middle_inner_width(room: Room, left_open: bool, right_open: bool) -> f32 {
+/// horizontally, whatever the room.
+pub(crate) fn middle_inner_width(room: Room, right_open: bool) -> f32 {
 	let room_w = f32::from(room.size.width);
-	let right_w = if right_open { RIGHT_COL_W + COL_GAP } else { 0. };
-	let sheet_w = if fits_three_columns(room.size.width) {
-		let left_w = if left_open { LEFT_COL_W + COL_GAP } else { 0. };
-		room_w - SHELL_PAD_X - left_w - right_w
-	} else if room_w >= TWO_COL_AT {
-		room_w - SHELL_PAD_X - right_w
-	} else {
-		room_w - SHELL_PAD_X
-	};
-	(sheet_w - INLINE_BODY_PAD_X).max(240.)
+	let right_w = if right_open && room_w >= TWO_COL_AT { RIGHT_COL_W + COL_GAP } else { 0. };
+	(room_w - SHELL_PAD_X - right_w - INLINE_BODY_PAD_X).max(240.)
 }
 
-/// Inputs for the 3-column One Window workspace shell.
-pub(crate) struct ThreeColSpec {
-	/// Namespace key for animating collapsible side columns (`"space"`, `"home"`, or `"lesson"`).
-	pub(crate) id: &'static str,
+/// Inputs for the layout of a chat in a space.
+pub(crate) struct ChatColumns {
 	pub(crate) room: Room,
-	/// Optional outer max width when centered without a left column.
-	pub(crate) max_w: Option<Pixels>,
-	/// Whether the left column is currently open (slides smoothly to 0 in `220 ms` when false).
-	pub(crate) left_open: bool,
 	/// Whether the right column is currently open (slides smoothly to 0 in `220 ms` when false).
 	pub(crate) right_open: bool,
-	pub(crate) left: Option<AnyElement>,
 	pub(crate) middle: AnyElement,
 	pub(crate) right: Option<AnyElement>,
 }
 
-fn stacked_shell(spec: ThreeColSpec, window: &mut Window, cx: &mut App) -> AnyElement {
-	let scroll = window
-		.use_keyed_state(ElementId::Name(format!("ow-stack-scroll:{}", spec.id).into()), cx, |_, _| ScrollHandle::new())
-		.read(cx)
-		.clone();
-	let page_bg = cx.look().tokens.surface.page;
-	let side_pad = px(SHELL_PAD_X / 2.);
-	let corner_h = corner_room::height(cx);
-	let stack = v_flex()
-		.w_full()
-		.px(side_pad)
-		.pt(px(12.))
-		.pb(px(48.) + corner_h)
-		.gap(px(16.))
-		.child(spec.middle)
-		.children(spec.right);
-	let room = EndRoom { top: px(0.), bottom: corner_h };
-	let scroller = div()
-		.id(reg(&format!("scroll:{}:{}", spec.id, spec.room.width.name())))
-		.size_full()
-		.overflow_y_scroll()
-		.track_scroll(&scroll)
-		.child(stack)
-		.test_support();
-	with_edge_fades_past(scroller, &scroll, page_bg, room).size_full().into_any_element()
-}
-
-fn glide_left_slot(id: &'static str, open: bool, left: Option<AnyElement>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-	let moves = &cx.look().moves;
-	let mv = if open { moves.column_open } else { moves.column_close };
-	let target_w: Pixels = if left.is_some() && open { px(LEFT_COL_W) } else { px(0.) };
-	let anim_w = window.with_element_namespace(format!("ow-left:{id}"), |window| motion::to("width", target_w, mv, Travel::Place, window, cx));
-	let shown_w = f32::from(anim_w).clamp(0., LEFT_COL_W);
-	let share = shown_w / LEFT_COL_W;
-	if shown_w <= 0.5 {
-		return None;
-	}
-	let el = left?;
-	let sliding = shown_w < LEFT_COL_W - 0.5;
-	let inner = div().w(px(LEFT_COL_W)).when(sliding, |d| d.ml(px(shown_w - LEFT_COL_W))).h_full().flex_none().child(el);
-	let content: AnyElement = if sliding {
-		div()
-			.id(ElementId::Name(format!("glide:ow-left:{id}").into()))
-			.size_full()
-			.overflow_hidden()
-			.child(inner)
-			.test_support()
-			.into_any_element()
-	} else {
-		inner.into_any_element()
-	};
-	let clip = div()
-		.id(reg_fills(&format!("ow:{id}:left"), "left column fills window height beside the center sheet"))
-		.w(px(shown_w))
-		.h_full()
-		.flex_none()
-		.overflow_hidden()
-		.child(content)
-		.test_support();
-	let wrapped = h_flex().flex_none().h_full().child(clip).child(div().w(px(COL_GAP * share)).flex_none());
-	Some(if open && !sliding { wrapped } else { motion::inert(wrapped) }.into_any_element())
-}
-
-fn glide_right_slot(id: &'static str, open: bool, right: Option<AnyElement>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+fn glide_right_slot(open: bool, right: Option<AnyElement>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let moves = &cx.look().moves;
 	let mv = if open { moves.column_open } else { moves.column_close };
 	let target_share: f32 = if right.is_some() && open { 1. } else { 0. };
-	let raw_share = window
-		.with_element_namespace(format!("ow-right:{id}"), |window| motion::to("width", target_share, mv, Travel::Place, window, cx))
-		.clamp(0., 1.);
+	let raw_share = window.with_element_namespace("ow-right:lesson", |window| motion::to("width", target_share, mv, Travel::Place, window, cx)).clamp(0., 1.);
 	let right_share = if raw_share >= 0.999 { 1. } else if raw_share <= 0.001 { 0. } else { raw_share };
 	if right_share <= 0.001 {
 		return None;
@@ -159,18 +67,12 @@ fn glide_right_slot(id: &'static str, open: bool, right: Option<AnyElement>, win
 	let sliding = right_share < 1.;
 	let inner = div().w(px(RIGHT_COL_W)).h_full().flex_none().child(el);
 	let content: AnyElement = if sliding {
-		div()
-			.id(ElementId::Name(format!("glide:ow-right:{id}").into()))
-			.size_full()
-			.overflow_hidden()
-			.child(inner)
-			.test_support()
-			.into_any_element()
+		div().id(ElementId::Name("glide:ow-right:lesson".into())).size_full().overflow_hidden().child(inner).test_support().into_any_element()
 	} else {
 		inner.into_any_element()
 	};
 	let clip = div()
-		.id(reg_fills(&format!("ow:{id}:right"), "right column fills window height beside the center sheet"))
+		.id(reg_fills("ow:lesson:right", "right column fills window height beside the center sheet"))
 		.w(px(RIGHT_COL_W * right_share))
 		.h_full()
 		.flex_none()
@@ -181,20 +83,12 @@ fn glide_right_slot(id: &'static str, open: bool, right: Option<AnyElement>, win
 	Some(if !open || sliding { motion::inert(wrapped) } else { wrapped }.into_any_element())
 }
 
-/// Renders the workspace shell:
-/// - `>= 1340 px`: 3 columns (`left` `296 px` gliding in `220 ms`, `middle`, `right` `368 px` gliding in `220 ms`)
-/// - `960..1339 px`: 2 columns (`left` in the `⌘B` drawer, `middle`, `right` `368 px` gliding in `220 ms`)
-/// - `< 960 px`: single stacked vertical scroll for overview pages (`middle` above `right`)
-pub(crate) fn three_column_shell(spec: ThreeColSpec, window: &mut Window, cx: &mut App) -> AnyElement {
-	if !fits_two_columns(spec.room.size.width) {
-		return stacked_shell(spec, window, cx);
-	}
-	let three_col = fits_three_columns(spec.room.size.width);
-	let left_slot = three_col.then(|| glide_left_slot(spec.id, spec.left_open, spec.left, window, cx)).flatten();
-	let right_slot = glide_right_slot(spec.id, spec.right_open, spec.right, window, cx);
-
+/// A chat in a space, in a room `>= TWO_COL_AT` wide: the middle sheet, and the right column
+/// (`368 px`) gliding open and closed in `220 ms`.
+pub(crate) fn chat_columns(spec: ChatColumns, window: &mut Window, cx: &mut App) -> AnyElement {
+	let right_slot = glide_right_slot(spec.right_open, spec.right, window, cx);
 	let middle_slot = div()
-		.id(reg_fills(&format!("ow:{}:middle", spec.id), "center sheet fills workspace width and height between side columns"))
+		.id(reg_fills("ow:lesson:middle", "center sheet fills workspace width and height beside the right column"))
 		.flex_1()
 		.min_w_0()
 		.h_full()
@@ -202,12 +96,10 @@ pub(crate) fn three_column_shell(spec: ThreeColSpec, window: &mut Window, cx: &m
 		.test_support();
 
 	h_flex()
-		.id(reg_fills(&format!("ow:{}:{}", spec.id, spec.room.width.name()), "One Window workspace fills canvas under top bar"))
+		.id(reg_fills(&format!("ow:lesson:{}", spec.room.width.name()), "One Window workspace fills canvas under top bar"))
 		.size_full()
-		.when_some(spec.max_w, |d, w| d.max_w(w).mx_auto())
 		.p(px(12.))
 		.items_stretch()
-		.children(left_slot)
 		.child(middle_slot)
 		.children(right_slot)
 		.test_support()
@@ -231,7 +123,8 @@ mod tests {
 	use crate::derive::search::LessonSummary;
 	use crate::frame::Frame;
 	use crate::headless;
-	use crate::kit::ctl;
+	use crate::kit::space_sidebar::BOUNDS;
+	use crate::kit::{ctl, reg};
 	use crate::pages::{Place, SpacePage};
 	use crate::records::Read;
 	use crate::records::agent_models::AgentModels;
@@ -350,11 +243,11 @@ mod tests {
 	}
 
 	#[test]
-	fn right_column_glides_symmetrically_at_1440_and_stays_368_at_1100() {
+	fn right_column_glides_symmetrically_at_1440_and_shows_only_where_the_page_is_960_wide() {
 		let (mut cx, window, _frame) = open_spaced_chat(1440., 900.);
-		let lw = region_w(&mut cx, window, "reg:ow:lesson:left|").expect("left column open at 1440");
+		let sw = region_w(&mut cx, window, "reg:sidebar|").expect("sidebar open at 1440");
 		let rw = region_w(&mut cx, window, "reg:ow:lesson:right|").expect("right column open at 1440");
-		assert!((lw - LEFT_COL_W).abs() < 1.5, "expected left width {LEFT_COL_W}, got {lw}");
+		assert!((sw - BOUNDS.initial).abs() < 1.5, "expected sidebar width {}, got {sw}", BOUNDS.initial);
 		assert!((rw - RIGHT_COL_W).abs() < 1.5, "expected right width {RIGHT_COL_W}, got {rw}");
 
 		// Close right column via trailing button and verify smooth 220 ms mid-glide width.
@@ -377,26 +270,58 @@ mod tests {
 		let rw_reopen = region_w(&mut cx, window, "reg:ow:lesson:right|").expect("right column reopened");
 		assert!((rw_reopen - RIGHT_COL_W).abs() < 1.5, "expected reopened right width {RIGHT_COL_W}, got {rw_reopen}");
 
-		// 2-column mode (1100 px -> 1072 effective width in 960..1339): left omitted, right stays 368 pt.
+		// At 1100 the open sidebar leaves the page under 960, so the chat stands alone, with no right
+		// column and no key for one.
 		let (mut cx2, win2, _) = open_spaced_chat(1100., 800.);
-		assert!(region_w(&mut cx2, win2, "reg:ow:lesson:left|").is_none(), "left column should fold in 2-col mode at 1100");
-		let rw2 = region_w(&mut cx2, win2, "reg:ow:lesson:right|").expect("right column stays open at 1100");
-		assert!((rw2 - RIGHT_COL_W).abs() < 1.5, "2-col right width must stay {RIGHT_COL_W}, got {rw2}");
+		assert!(region_w(&mut cx2, win2, "reg:sidebar|").is_some(), "the sidebar stands beside the page at 1100");
+		assert!(region_w(&mut cx2, win2, "reg:ow:lesson:right|").is_none(), "a page under 960 has no right column");
+		assert!(!shows(&mut cx2, win2, ctl("head", "right-col")));
+		headless::save_picture(&mut cx2, win2, "p3-2a-chat-1100-sidebar");
+
+		// Closing the sidebar gives the page the window's width, and the chat its right column at 368.
+		cx2.update_window(win2, |_, window, cx| window.press("secondary-b", cx)).unwrap();
+		settle(&mut cx2, win2);
+		assert!(region_w(&mut cx2, win2, "reg:sidebar|").is_none(), "⌘B did not close the sidebar");
+		let rw2 = region_w(&mut cx2, win2, "reg:ow:lesson:right|").expect("right column shows once the page is 1100 wide");
+		assert!((rw2 - RIGHT_COL_W).abs() < 1.5, "right width must stay {RIGHT_COL_W}, got {rw2}");
 		assert!(shows(&mut cx2, win2, ctl("head", "file-tree")));
 		assert!(shows(&mut cx2, win2, ctl("head", "right-col")));
 		headless::save_picture(&mut cx2, win2, "p3-2a-chat-1100-twocol");
 	}
 
-	/// A space's page has no side columns: the bar's left key opens its Chats and files sheet, and
-	/// it has no right column to toggle.
+	/// One key, one sidebar: on a space's page and in a chat, in a wide window and a narrow one, the
+	/// bar's first key and `⌘B` show the same panel and take it away again.
 	#[test]
-	fn a_spaces_page_has_no_side_columns() {
-		let (mut cx, window, frame) = open_frame(1440., 900., Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
-		assert!(region_w(&mut cx, window, "reg:ow:").is_none(), "a space's page draws no One Window shell");
-		assert!(!shows(&mut cx, window, ctl("head", "right-col")));
-		cx.update_window(window, |_, window, cx| window.press("secondary-b", cx)).unwrap();
-		settle(&mut cx, window);
-		assert!(cx.update(|cx| frame.read(cx).progress().read(cx).sheet_open()), "⌘B did not open the sheet on a space's page");
+	fn the_bars_first_key_opens_the_same_sidebar_on_every_page_of_a_space() {
+		let space = || Place::Space { id: "spc_prob".into(), page: SpacePage::Progress };
+		for (width, in_chat) in [(1440., false), (1440., true), (800., false), (800., true)] {
+			let (mut cx, window, _frame) = if in_chat { open_spaced_chat(width, 900.) } else { open_frame(width, 900., space()) };
+			let what = format!("at {width}, in a chat: {in_chat}");
+			// Beside the page it starts open; over the page it starts closed.
+			let beside = width > 1100.;
+			assert_eq!(region_w(&mut cx, window, "reg:sidebar|").is_some(), beside, "{what}");
+			cx.update_window(window, |_, window, cx| window.click(ctl("head", "file-tree"), cx)).unwrap();
+			settle(&mut cx, window);
+			assert_eq!(region_w(&mut cx, window, "reg:sidebar|").is_some(), !beside, "the key did not turn the sidebar, {what}");
+			cx.update_window(window, |_, window, cx| window.press("secondary-b", cx)).unwrap();
+			settle(&mut cx, window);
+			let shown = region_w(&mut cx, window, "reg:sidebar|");
+			assert_eq!(shown.is_some(), beside, "⌘B did not turn the sidebar back, {what}");
+			if !beside {
+				// Over the page, Esc closes it.
+				cx.update_window(window, |_, window, cx| window.press("secondary-b", cx)).unwrap();
+				settle(&mut cx, window);
+				let over = region_w(&mut cx, window, "reg:sidebar|").expect("the sidebar opens over a narrow page");
+				assert!((over - BOUNDS.initial).abs() < 1.5, "the sidebar is {over} wide over the page, {what}");
+				assert!(shows(&mut cx, window, ctl("ow-files", "new-chat")), "the sidebar lists the space's chats, {what}");
+				cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
+				settle(&mut cx, window);
+				assert!(region_w(&mut cx, window, "reg:sidebar|").is_none(), "Esc did not close the sidebar, {what}");
+			} else {
+				assert!((shown.unwrap_or(0.) - BOUNDS.initial).abs() < 1.5, "the sidebar is not its width beside the page, {what}");
+				assert!(shows(&mut cx, window, ctl("ow-files", "new-chat")), "the sidebar lists the space's chats, {what}");
+			}
+		}
 	}
 
 	#[test]

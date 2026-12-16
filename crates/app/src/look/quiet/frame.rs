@@ -1,4 +1,4 @@
-//! Window frame: the top bar across the top, the left Quick File Tree drawer, the page canvas with
+//! Window frame: the top bar across the top, the space's sidebar at the left, the page canvas with
 //! its sliding space sub-bar, and Follow's slip gliding up at the page's foot.
 
 use std::cell::Cell;
@@ -11,13 +11,13 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Entity, MouseButton, PinchEvent, ScrollEvent, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::menu_row::menu_row;
+use super::progress::sidebar_lists;
 use super::top_bar::top_bar;
 use crate::frame::{Frame, go_to};
-use crate::kit::files_tab::drawer::{DRAWER_BOUNDS, DrawerSpec, attach_drawer_resize, quick_file_tree_drawer};
 use crate::kit::pan_zoom::Through;
 use crate::kit::settings::{tab_key, tab_row_sliding};
 use crate::kit::backdrop::backdrop;
-use crate::kit::{follow_slip, reg, reg_fills};
+use crate::kit::{follow_slip, reg, reg_fills, space_sidebar};
 use crate::look::ActiveLook as _;
 use crate::look::compose::{FrameParts, Head, Width};
 use crate::look::moves::Move;
@@ -114,20 +114,10 @@ fn animated_follow_slip(frame: &Entity<Frame>, current: Option<&FollowSlipModel>
 }
 
 pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
-	let page_room = window.viewport_size().width;
-	let (open_mv, leave_mv) = {
-		let m = &cx.look().moves;
-		(m.column_open, m.pop.leave)
-	};
-	let drawer_open = !parts.has_inline_left && parts.file_tree.read(cx).open;
+	let page_room = parts.page_width(window);
 	let magnified = parts.magnifier.zoom > 1.;
-	let (drawer_shown, map_shown) = window.with_element_namespace("frame", |window| {
-		let drawer_mv = if drawer_open { open_mv } else { leave_mv };
-		let drw_share = motion::to("file-drawer", if drawer_open { 1. } else { 0. }, drawer_mv, Travel::Place, window, cx);
-		// The mini-map fades in as the page magnifies, and goes at once at 100%, as React's does.
-		let map_share = motion::to("mini-map", if magnified { 1. } else { 0. }, cx.look().moves.arrive, Travel::Tone, window, cx);
-		(drw_share, map_share)
-	});
+	// The mini-map fades in as the page magnifies, and goes at once at 100%, as React's does.
+	let map_shown = window.with_element_namespace("frame", |window| motion::to("mini-map", if magnified { 1. } else { 0. }, cx.look().moves.arrive, Travel::Tone, window, cx));
 
 	let row = menu_row(&parts, window, cx);
 	let bar = top_bar(&parts, window, cx);
@@ -143,8 +133,19 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 	let frame_pinch = parts.frame.clone();
 	let frame_scroll = parts.frame.clone();
 	let frame_clear_lit = parts.frame.clone();
-	let drawer_takes = page_room < px(820.);
-	let left_drawer = (drawer_shown > 0.001).then(|| build_left_drawer(&parts, drawer_open, drawer_takes, drawer_shown, window, cx)).flatten();
+	// The sidebar stands beside the page or lies over it; it is not drawn once it has slid away.
+	let (mut spacer, mut sidebar_layer, mut resize) = (None, None, None);
+	if let Some(sidebar) = parts.sidebar.as_ref().filter(|sidebar| sidebar.shown > 0.001) {
+		let lists = sidebar_lists(sidebar, window, cx);
+		let slide = sidebar.slide();
+		let frame = parts.frame.clone();
+		let on_close = Rc::new(move |window: &mut Window, cx: &mut App| {
+			frame.update(cx, |frame, cx| frame.close_sidebar_over(window, cx));
+		});
+		spacer = Some(space_sidebar::spacer(&slide));
+		sidebar_layer = Some(space_sidebar::layer(lists, &slide, on_close, cx));
+		resize = (slide.live && sidebar.beside >= 1.).then_some(sidebar.width);
+	}
 
 	let page_inner = div()
 		.id(reg_fills("page", "fills the canvas height under the top bar"))
@@ -165,12 +166,7 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 		.children(mini_map)
 		.test_support()
 		.into_any_element();
-	let (dock_left, page_stage) = match left_drawer {
-		Some(drawer) if drawer_takes => (None, drawer),
-		Some(drawer) => (Some(drawer), page_inner),
-		None => (None, page_inner),
-	};
-	let area = v_flex().size_full().min_w_0().min_h_0().children(space_tabs).child(div().flex_1().min_h_0().w_full().child(page_stage));
+	let area = v_flex().size_full().min_w_0().min_h_0().children(space_tabs).child(div().flex_1().min_h_0().w_full().child(page_inner));
 	let slip = animated_follow_slip(&parts.frame, parts.follow_slip.as_ref(), window, cx);
 	let main_canvas = v_flex()
 		.id(reg_fills("panel", "fills the window height under the top bar"))
@@ -183,10 +179,9 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 		.children(slip)
 		.test_support();
 
-	let mut body = h_flex().relative().flex_1().min_h_0().w_full().children(dock_left).child(main_canvas);
-	if !drawer_takes && drawer_open && (drawer_shown - 1.).abs() < 0.01 {
-		let full_w = parts.file_tree_width.unwrap_or(DRAWER_BOUNDS.initial).clamp(DRAWER_BOUNDS.min, DRAWER_BOUNDS.max);
-		body = attach_drawer_resize(body, full_w, &parts.frame, window, cx);
+	let mut body = h_flex().relative().flex_1().min_h_0().w_full().children(spacer).child(main_canvas).children(sidebar_layer);
+	if let Some(width) = resize {
+		body = space_sidebar::attach_resize(body, width, &parts.frame, window, cx);
 	}
 	v_flex().relative().size_full().child(window_background()).children(row).child(bar).child(body).into_any_element()
 }
@@ -194,30 +189,6 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 /// The window's own background, painted once behind everything: the fog, the darkness, the tint.
 pub(crate) fn window_background() -> impl IntoElement {
 	div().id(reg_fills("window-background", "the window's background covers the whole window")).absolute().inset_0().child(backdrop(px(0.)))
-}
-
-fn build_left_drawer(parts: &FrameParts, open: bool, takes_page: bool, shown: f32, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-	let drawer = quick_file_tree_drawer(
-		DrawerSpec {
-			drawer: &parts.file_tree,
-			spaces: &parts.spaces,
-			place: &parts.place,
-			saved_width: parts.file_tree_width,
-			takes_page,
-			force_render: shown > 0.001,
-		},
-		window,
-		cx,
-	)?;
-	if takes_page {
-		let wrap = div().size_full().bg(cx.look().tokens.bar.fill).opacity(shown).child(drawer);
-		return Some(if open { wrap } else { motion::inert(wrap) }.into_any_element());
-	}
-	let full_w = parts.file_tree_width.unwrap_or(DRAWER_BOUNDS.initial).clamp(DRAWER_BOUNDS.min, DRAWER_BOUNDS.max);
-	let visible_w = px(full_w * shown);
-	let bar_fill = cx.look().tokens.bar.fill;
-	let wrap = div().flex_none().w(visible_w).h_full().bg(bar_fill).overflow_hidden().child(drawer);
-	Some(if open { wrap } else { motion::inert(wrap) }.into_any_element())
 }
 
 /// Plugin tab bar shown only when viewing a Space plugin (`Place::Plugin`).

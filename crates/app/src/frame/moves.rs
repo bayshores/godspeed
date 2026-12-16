@@ -40,6 +40,8 @@ impl Frame {
 		if self.history.current() != Some(&place) {
 			self.history.push(place.clone());
 		}
+		// A sidebar that lies over the page closes when the window goes anywhere.
+		self.sidebar_over = None;
 		self.travel(place, cx);
 	}
 

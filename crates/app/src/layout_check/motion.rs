@@ -271,11 +271,11 @@ fn progress_meter_done_glide_and_turn_break_no_rule_and_rest_quietly() {
 		});
 		check_stages(&mut cx, window, 150, 500, "a deadline's meter", check_drawn);
 	}
-	// A space's page: Files ⌘B raises and lowers the Chats and files sheet, ⌘F finds in it, and Earlier expands.
+	// A space's page: Files ⌘B slides the sidebar out and in, ⌘F finds in it, and Earlier expands.
 	let (mut cx, window, frame) = open(1500., |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
-	// While the sheet rises and leaves, its rows move with it; verify full layout rules once settled.
-	let check_sheet_moving = |cx: &mut HeadlessAppContext, w: AnyWindowHandle, label: &str| {
+	// While the sidebar slides, its rows move with it; verify full layout rules once settled.
+	let check_sidebar_moving = |cx: &mut HeadlessAppContext, w: AnyWindowHandle, label: &str| {
 		if label.ends_with("(end)") {
 			check_drawn(cx, w, label);
 			return;
@@ -285,14 +285,14 @@ fn progress_meter_done_glide_and_turn_break_no_rule_and_rest_quietly() {
 		assert!(breaches.is_empty(), "{label}:\n{}", breaches.join("\n"));
 	};
 	click(&mut cx, window, ctl("head", "file-tree"));
-	check_stages(&mut cx, window, 110, 350, "sheet rise", check_sheet_moving);
+	check_stages(&mut cx, window, 110, 350, "sidebar leave", check_sidebar_moving);
 	click(&mut cx, window, ctl("head", "file-tree"));
-	check_stages(&mut cx, window, 110, 350, "sheet leave", check_sheet_moving);
+	check_stages(&mut cx, window, 110, 350, "sidebar come", check_sidebar_moving);
 	press_key(&mut cx, window, "cmd-f");
 	cx.update_window(window, |_, window, cx| window.input("Bayes", cx)).unwrap();
-	check_stages(&mut cx, window, 80, 350, "chats filter type", check_drawn);
-	click(&mut cx, window, ctl("progress", "chat-filter-clear"));
-	check_stages(&mut cx, window, 80, 350, "chats filter clear", check_drawn);
+	check_stages(&mut cx, window, 80, 350, "find type", check_drawn);
+	click(&mut cx, window, ctl("ow-files", "find-clear"));
+	check_stages(&mut cx, window, 80, 350, "find clear", check_drawn);
 	click_in_sight(&mut cx, window, ctl("ow-files", "all-sessions"));
 	check_stages(&mut cx, window, 100, 350, "earlier sessions expand", check_drawn);
 	// Sync files dialog checkbox exercises `moves.done.check`.
@@ -561,28 +561,14 @@ fn wave_p2_chrome_layouts_and_hanging_popups() {
 		}
 	}
 
-	// 2. Space Graph with LEFT bar-dark Quick File Tree drawer open (flush at x == 0).
+	// 2. A space's Graph with the sidebar beside it, at the window's left.
 	{
 		let (mut cx, window, _) = open(1500., |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Graph });
 		settle(&mut cx, window);
-		click(&mut cx, window, ctl("head", "file-tree"));
-		settle(&mut cx, window);
-		let drawer_left = cx
-			.update_window(window, |_, window, _| {
-				f32::from(
-					window
-						.elements()
-						.iter()
-						.find(|el| el.path().last().is_some_and(|id| format!("{id:?}").contains("reg:file-drawer")))
-						.expect("file-drawer region not drawn")
-						.bounds()
-						.left(),
-				)
-			})
-			.unwrap();
-		assert!(drawer_left.abs() < 1., "Quick File Tree drawer must dock on the LEFT edge, got x={drawer_left}");
+		let sidebar = cx.update_window(window, |_, window, _| super::reach::region_bounds(window, "reg:sidebar")).unwrap().expect("the sidebar is not beside the Graph");
+		assert!(f32::from(sidebar.left()) < 16., "the sidebar must stand at the window's left, got x={:?}", sidebar.left());
 		if pictures {
-			headless::save_picture(&mut cx, window, "p2-files-left-drawer-1500");
+			headless::save_picture(&mut cx, window, "p2-graph-sidebar-1500");
 		}
 	}
 

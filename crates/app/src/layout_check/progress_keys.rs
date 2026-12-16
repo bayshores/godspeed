@@ -1,6 +1,6 @@
 //! A space's page (`SpacePage::Progress`) keys, pressed as a learner would: the lesson tile, the
-//! nearest deadline and the rows under it, "2 more", Add a deadline, Quick check, and the Chats and
-//! files sheet with its chats, its files, Back, Esc and a press outside; and live
+//! nearest deadline and the rows under it, "2 more", Add a deadline, Quick check, and the space's
+//! sidebar with its chats, its files, Find, Esc and a press outside; and live
 //! `try_again_reads_the_space_again`.
 
 use std::sync::LazyLock;
@@ -14,7 +14,7 @@ use gs_json::json;
 
 use super::progress_views::{FULL, ON_A_PATH, SPARSE, many_deadlines, new_space, no_facts_studied, no_topics, progress_full};
 use super::reach::click_in_sight;
-use super::{HEIGHT, open, settle, views};
+use super::{HEIGHT, open, settle, sidebar_shown, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
@@ -66,7 +66,6 @@ fn every_key_of_the_full_space_page_goes_where_it_says() {
 			("deadline-dl_quiz4", Place::Deadline("dl_quiz4".into())),
 			("add-deadline", space(SpacePage::Progress)),
 			("quick-check", space(SpacePage::Progress)),
-			("chats-and-files", space(SpacePage::Progress)),
 		],
 	);
 }
@@ -81,7 +80,6 @@ fn the_no_deadline_and_empty_space_keys_go_where_they_say() {
 	let (mut cx, window, _) = open(WIDE, |_| new_space(clock::now_ms()), progress(SPARSE));
 	settle(&mut cx, window);
 	assert!(shows(&mut cx, window, ctl("progress", "add-files")), "an empty space offers Add files");
-	assert!(!shows(&mut cx, window, ctl("progress", "chats-and-files")), "an empty space has no Chats and files to open");
 }
 
 #[test]
@@ -97,115 +95,114 @@ fn more_than_four_deadlines_fold_behind_n_more_and_unfold_in_place() {
 	assert!(!shows(&mut cx, window, row("dl_reading3")), "Show fewer did not fold them again");
 }
 
-/// The Find field says what it finds where it stands: "Find" in the sheet, which finds chats and
-/// files, and "Find chats" in the column beside a chat, which finds only chats. Each well says its
-/// own words, so no frame of the trip from the sheet to a chat, which can draw both, leaves one
-/// without them. The spoken name is read at rest: one field has one name, whichever well set it.
+/// The sidebar's Find field says "Find" on a space's page and beside a chat of the space, and no
+/// frame of the trip between them leaves its well without its words: the sidebar stays through it.
 #[test]
-fn the_find_field_says_what_it_finds_where_it_stands() {
+fn the_find_field_keeps_its_words_from_a_spaces_page_to_a_chat() {
 	let (mut cx, window, frame) = open(WIDE, |_| progress_full(clock::now_ms()), progress(FULL));
 	settle(&mut cx, window);
-	// The words a Find well shows and its field is called aloud by, while it is drawn.
-	let says = |cx: &mut HeadlessAppContext, well: &str| {
+	// The words the Find well shows and its field is called aloud by, while it is drawn.
+	let says = |cx: &mut HeadlessAppContext| {
 		cx.update_window(window, |_, window, _| {
-			let inside: Vec<_> = window.elements().into_iter().filter(|el| el.path().contains(&reg(well))).collect();
+			let inside: Vec<_> = window.elements().into_iter().filter(|el| el.path().contains(&reg("ow-files:find"))).collect();
 			let shown = inside.iter().any(|el| matches!(el.path().last(), Some(ElementId::Name(name)) if name.ends_with(":find-words")));
 			let label = inside.iter().find_map(|el| el.label().map(ToOwned::to_owned));
 			(!inside.is_empty()).then_some((shown, label))
 		})
 		.unwrap()
 	};
-	let rails = ["ow-files:chat-filter", "progress:chat-filter"];
-	press(&mut cx, window, "chats-and-files");
-	assert_eq!(says(&mut cx, "progress:find"), Some((true, Some("Find".to_owned()))), "the sheet's Find field finds chats and files");
+	assert_eq!(says(&mut cx), Some((true, Some("Find".to_owned()))), "the sidebar's Find field finds chats and files");
 	cx.update(|cx| frame.update(cx, |f, cx| f.go(Place::SavedLesson("chat_trees".into()), cx)));
 	for frame in 0..20 {
 		cx.background_executor.advance_clock(Duration::from_millis(30));
 		cx.run_until_parked();
 		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
-		for well in ["progress:find", rails[0], rails[1]] {
-			let said = says(&mut cx, well);
-			assert!(said.as_ref().is_none_or(|(shown, _)| *shown), "frame {frame}: the Find well {well} showed no words: {said:?}");
-		}
+		let said = says(&mut cx);
+		assert!(said.as_ref().is_some_and(|(shown, _)| *shown), "frame {frame}: the Find well was gone or showed no words: {said:?}");
 	}
 	settle(&mut cx, window);
-	if rails.iter().all(|rail| says(&mut cx, rail).is_none()) {
-		cx.update_window(window, |_, window, cx| frame.update(cx, |f, cx| f.toggle_file_tree(window, cx))).unwrap();
-		settle(&mut cx, window);
-	}
-	let beside = rails.iter().find_map(|rail| says(&mut cx, rail));
-	assert_eq!(beside, Some((true, Some("Find chats".to_owned()))), "beside a chat the Find field finds only chats");
-}
-
-fn sheet_open(cx: &mut HeadlessAppContext, frame: &Entity<Frame>) -> bool {
-	cx.update(|cx| frame.read(cx).progress().read(cx).sheet_open())
+	assert_eq!(says(&mut cx), Some((true, Some("Find".to_owned()))), "beside a chat the Find field is the same one");
 }
 
 #[test]
-fn the_chats_and_files_sheet_lists_every_chat_and_opens_one() {
+fn the_sidebar_lists_every_chat_and_opens_one() {
 	let (mut cx, window, frame) = open(WIDE, |_| progress_full(clock::now_ms()), progress(FULL));
 	settle(&mut cx, window);
-	press(&mut cx, window, "chats-and-files");
-	assert!(sheet_open(&mut cx, &frame), "Chats and files did not open the sheet");
-	assert!(shows(&mut cx, window, ctl("ow-files", "all-sessions")), "All N chats key missing in the sheet");
+	assert!(sidebar_shown(&mut cx, window), "the sidebar stands beside a wide space's page");
+	assert!(shows(&mut cx, window, ctl("ow-files", "all-sessions")), "All N chats key missing in the sidebar");
 	assert!(!shows(&mut cx, window, ctl("ow-files", "chat-chat_old10")), "older chat should be folded at rest");
 	click_in_sight(&mut cx, window, ctl("ow-files", "all-sessions"));
 	settle(&mut cx, window);
 	assert!(shows(&mut cx, window, ctl("ow-files", "chat-chat_old10")), "All N chats did not unfold the chats");
 	click_in_sight(&mut cx, window, ctl("ow-files", "chat-chat_a"));
 	settle(&mut cx, window);
-	assert_eq!(place(&mut cx, &frame), Place::SavedLesson("chat_a".into()), "a chat in the sheet did not open");
+	assert_eq!(place(&mut cx, &frame), Place::SavedLesson("chat_a".into()), "a chat in the sidebar did not open");
+	assert!(sidebar_shown(&mut cx, window), "the sidebar stays beside the chat it opened");
 }
 
-/// One way to close the sheet.
+/// One way to close the sidebar.
 type Close = fn(&mut HeadlessAppContext, AnyWindowHandle);
 
+/// In a window too narrow to hold it beside the page, the sidebar lies over the page.
+const NARROW: f32 = 900.;
+
 #[test]
-fn the_sheet_closes_by_back_by_esc_and_by_a_press_outside() {
-	let (mut cx, window, frame) = open(WIDE, |_| progress_full(clock::now_ms()), progress(FULL));
+fn the_sidebar_over_a_narrow_page_closes_by_its_key_by_esc_and_by_a_press_outside() {
+	let (mut cx, window, frame) = open(NARROW, |_| progress_full(clock::now_ms()), progress(FULL));
 	settle(&mut cx, window);
+	assert!(!sidebar_shown(&mut cx, window), "over a narrow page the sidebar starts closed");
+	let key: Close = |cx, window| cx.update_window(window, |_, window, cx| window.click(ctl("head", "file-tree"), cx)).unwrap();
 	let closes: [(&str, Close); 3] = [
-		("Back", |cx, window| click_in_sight(cx, window, ctl("chats-files", "back"))),
+		("its key", key),
 		("Esc", |cx, window| cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap()),
-		// The nearest deadline stands outside the sheet: the press closes the sheet and opens nothing.
-		("a press outside", |cx, window| cx.update_window(window, |_, window, cx| window.click(ctl("progress", "nearest"), cx)).unwrap()),
+		// The lesson tile stands outside the sidebar: the press closes the sidebar and opens nothing.
+		("a press outside", |cx, window| cx.update_window(window, |_, window, cx| window.click(ctl("progress", "lesson"), cx)).unwrap()),
 	];
 	for (how, close) in closes {
-		press(&mut cx, window, "chats-and-files");
-		assert!(sheet_open(&mut cx, &frame), "the sheet did not open before {how}");
+		key(&mut cx, window);
+		settle(&mut cx, window);
+		assert!(sidebar_shown(&mut cx, window), "the sidebar did not open before {how}");
 		close(&mut cx, window);
 		settle(&mut cx, window);
-		assert!(!sheet_open(&mut cx, &frame), "{how} did not close the sheet");
+		assert!(!sidebar_shown(&mut cx, window), "{how} did not close the sidebar");
 		assert_eq!(place(&mut cx, &frame), progress(FULL), "{how} left the space's page");
 	}
 }
 
-/// The Files head in the Chats and files sheet holds its Add files key with room above and below
-/// it, on a space with files and on one whose sheet lists none. A new space has no sheet: its page
-/// offers Add files itself.
+#[test]
+fn a_chat_pressed_in_the_sidebar_over_a_narrow_page_opens_and_closes_the_sidebar() {
+	let (mut cx, window, frame) = open(NARROW, |_| progress_full(clock::now_ms()), progress(FULL));
+	settle(&mut cx, window);
+	cx.update_window(window, |_, window, cx| window.click(ctl("head", "file-tree"), cx)).unwrap();
+	settle(&mut cx, window);
+	click_in_sight(&mut cx, window, ctl("ow-files", "chat-chat_a"));
+	settle(&mut cx, window);
+	assert_eq!(place(&mut cx, &frame), Place::SavedLesson("chat_a".into()), "a chat in the sidebar did not open");
+	assert!(!sidebar_shown(&mut cx, window), "picking a chat did not close the sidebar over the page");
+}
+
+/// The Files head in the sidebar holds its Add files key with room above and below it, on a space
+/// with files and on one with none.
 #[test]
 fn files_head_holds_its_add_key_with_room() {
 	let spaces: [(Data, &str); 2] = [(progress_full, FULL), (no_topics, SPARSE)];
 	for (data, space) in spaces {
 		let (mut cx, window, _frame) = open(WIDE, move |_| data(clock::now_ms()), progress(space));
 		settle(&mut cx, window);
-		// The Files list is in the Chats and files sheet.
-		press(&mut cx, window, "chats-and-files");
 		let (head, add) = cx.update_window(window, |_, window, _| (window.find(reg("ow-files:head")).bounds(), window.find(ctl("ow-files", "add")).bounds())).unwrap();
 		assert!(add.top() >= head.top() + px(4.) && add.bottom() <= head.bottom() - px(4.), "{space}: the Add files key {add:?} is not inside the Files head {head:?} with room");
 	}
 }
 
 #[test]
-fn a_file_pressed_in_the_sheet_opens_in_a_pane_beside_the_page() {
+fn a_file_pressed_in_the_sidebar_opens_in_a_pane_beside_the_page() {
 	let (mut cx, window, frame) = open(WIDE, |_| progress_full(clock::now_ms()), progress(FULL));
 	settle(&mut cx, window);
-	press(&mut cx, window, "chats-and-files");
 	let file = cx.update(|cx| frame.read(cx).feed().read(cx).data().progress.get(FULL).and_then(|read| read.ready()).and_then(|p| p.space_files.first().map(|f| f.id.clone())));
 	let file = file.expect("the full space has files");
 	click_in_sight(&mut cx, window, ctl("ow-files", &format!("file-{file}")));
 	settle(&mut cx, window);
-	assert!(!sheet_open(&mut cx, &frame), "pressing a file did not close the sheet");
+	assert!(sidebar_shown(&mut cx, window), "the sidebar beside the page stays when a file opens");
 	assert!(shows(&mut cx, window, ElementId::Name("reg:ow-file:view".into())), "the file did not open in the pane");
 	assert_eq!(place(&mut cx, &frame), progress(FULL), "pressing a file left the space's page");
 }
@@ -214,7 +211,6 @@ fn a_file_pressed_in_the_sheet_opens_in_a_pane_beside_the_page() {
 fn the_file_pane_shows_only_while_the_spaces_file_tab_is_the_one_shown() {
 	let (mut cx, window, frame) = open(WIDE, |_| progress_full(clock::now_ms()), progress(FULL));
 	settle(&mut cx, window);
-	press(&mut cx, window, "chats-and-files");
 	let file = cx.update(|cx| frame.read(cx).feed().read(cx).data().progress.get(FULL).and_then(|read| read.ready()).and_then(|p| p.space_files.first().map(|f| f.id.clone())));
 	click_in_sight(&mut cx, window, ctl("ow-files", &format!("file-{}", file.expect("the full space has files"))));
 	settle(&mut cx, window);
@@ -234,14 +230,22 @@ fn the_file_pane_shows_only_while_the_spaces_file_tab_is_the_one_shown() {
 }
 
 #[test]
-fn command_f_opens_the_sheet_with_its_find_field_focused() {
-	let (mut cx, window, frame) = open(WIDE, |_| progress_full(clock::now_ms()), progress(FULL));
-	settle(&mut cx, window);
-	cx.update_window(window, |_, window, cx| window.press("secondary-f", cx)).unwrap();
-	settle(&mut cx, window);
-	assert!(sheet_open(&mut cx, &frame), "⌘F did not open the Chats and files sheet");
-	let focused = cx.update_window(window, |_, window, cx| frame.read(cx).progress().read(cx).chat_filter.read(cx).focus_handle(cx).is_focused(window)).unwrap();
-	assert!(focused, "⌘F did not put the keyboard in the sheet's Find field");
+fn command_f_opens_the_sidebar_with_its_find_field_focused() {
+	for width in [WIDE, NARROW] {
+		let (mut cx, window, frame) = open(width, |_| progress_full(clock::now_ms()), progress(FULL));
+		settle(&mut cx, window);
+		// Closed first where it starts open, so the key has a sidebar to open.
+		if sidebar_shown(&mut cx, window) {
+			cx.update_window(window, |_, window, cx| window.press("secondary-b", cx)).unwrap();
+			settle(&mut cx, window);
+		}
+		assert!(!sidebar_shown(&mut cx, window), "⌘B did not close the sidebar at {width}");
+		cx.update_window(window, |_, window, cx| window.press("secondary-f", cx)).unwrap();
+		settle(&mut cx, window);
+		assert!(sidebar_shown(&mut cx, window), "⌘F did not open the sidebar at {width}");
+		let focused = cx.update_window(window, |_, window, cx| frame.read(cx).progress().read(cx).find.read(cx).focus_handle(cx).is_focused(window)).unwrap();
+		assert!(focused, "⌘F did not put the keyboard in the sidebar's Find field at {width}");
+	}
 }
 
 #[test]

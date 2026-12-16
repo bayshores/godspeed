@@ -42,7 +42,7 @@ impl Frame {
 				}
 			}))
 			.on_action(cx.listener(|frame, _: &Study, window, cx| frame.go_study(window, cx)))
-			.on_action(cx.listener(|frame, _: &ToggleFileTree, window, cx| frame.toggle_file_tree(window, cx)))
+			.on_action(cx.listener(|frame, _: &ToggleFileTree, window, cx| frame.toggle_sidebar(window, cx)))
 			.on_action(cx.listener(|frame, _: &ToggleRightColumn, window, cx| frame.toggle_right_column(window, cx)))
 			.on_action(cx.listener(|frame, _: &Find, window, cx| {
 				if frame.in_lesson() {
@@ -171,12 +171,10 @@ impl Frame {
 			// The composer is under the file's cover on a narrow page. Arriving forgets whether the
 			// file covered it, so the page's width decides, as it does when the page is drawn.
 			let covers = self.view_state.state().open_right_file(&id).is_some() && !fits_beside(f32::from(self.page_bounds.get().size.width), RIGHT_COL_W);
-			self.progress.update(cx, |p, cx| {
-				p.close_sheet(window, cx);
-				if covers {
-					p.close_file(window, cx);
-				}
-			});
+			self.close_sidebar_over(window, cx);
+			if covers {
+				self.progress.update(cx, |p, cx| p.close_file(window, cx));
+			}
 		}
 		self.ask_page.update(cx, |ask, cx| {
 			if already_there && clear_if_already_there {
@@ -187,8 +185,8 @@ impl Frame {
 		});
 	}
 
-	/// Focuses the composer in the active space, else in the start place's space, closing the
-	/// Chats and files sheet first. With no space open it goes to the "+" page.
+	/// Focuses the composer in the active space, else in the start place's space, closing a
+	/// sidebar that lies over it first. With no space open it goes to the "+" page.
 	pub(crate) fn go_study(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		match self.active_space(cx).or_else(|| self.start_place(cx).space().cloned()) {
 			Some(space) => self.go_new_chat(space, false, window, cx),
@@ -298,10 +296,6 @@ impl Frame {
 			});
 			return;
 		}
-		if matches!(self.place.shown(), Place::Space { page: SpacePage::Progress, .. }) && self.progress.read(cx).sheet_open() {
-			self.progress.update(cx, |p, cx| p.close_sheet(window, cx));
-			return;
-		}
 		if self.corner.spot.close() {
 			cx.notify();
 			return;
@@ -331,15 +325,7 @@ impl Frame {
 			window.focus(&self.focus, cx);
 			return;
 		}
-		if self.file_tree.read(cx).open {
-			self.file_tree.update(cx, |drawer, cx| {
-				if drawer.browse.creating_in.is_some() || drawer.browse.renaming.is_some() {
-					drawer.browse.cancel_edit();
-					cx.notify();
-				} else {
-					drawer.close(cx);
-				}
-			});
+		if self.close_sidebar_over(window, cx) {
 			return;
 		}
 		self.dismiss_active_place(window, cx);

@@ -1,5 +1,5 @@
-//! One Window frame actions: integrated Space Files column toggle (`Files ⌘B`), inline Files
-//! filter (`⌘F`), Finder reveal, vault note launch, and native file/folder pickers.
+//! One Window frame actions: the open file and the right column of a space, Find (`⌘F`), Finder
+//! reveal, vault note launch, and native file/folder pickers.
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -11,7 +11,7 @@ use crate::bridge;
 use crate::kit::deadlines::model::DeadlineSeed;
 use crate::kit::files_in::{PickOptions, pick_paths};
 use crate::kit::notice::NoticeSpec;
-use crate::kit::one_window::{fits_three_columns, fits_two_columns};
+use crate::kit::one_window::fits_two_columns;
 use crate::look::quiet;
 use crate::motion::travel::PageRenderer;
 use crate::pages::deadline_dialog_state::{DeadlineDialogInit, DeadlineDialogState};
@@ -195,28 +195,15 @@ impl Frame {
 		}
 	}
 
-	/// True when the current screen displays a collapsible right column: a chat in a space, at
-	/// `>= TWO_COL_AT`.
+	/// True when the current screen displays a collapsible right column: a chat in a space, its
+	/// page `>= TWO_COL_AT` wide.
 	pub(crate) fn has_right_column(&self, window: &Window, cx: &App) -> bool {
-		fits_two_columns(window.viewport_size().width) && matches!(self.place.shown(), Place::SavedLesson(id) if self.lesson_space_id(id, cx).is_some())
+		fits_two_columns(self.page_width(window, cx)) && matches!(self.place.shown(), Place::SavedLesson(id) if self.lesson_space_id(id, cx).is_some())
 	}
 
 	/// Whether the current workspace's right column is open in `ViewState`.
 	pub(crate) fn right_column_open(&self, cx: &App) -> bool {
 		self.workspace_key_for_place(cx).is_some_and(|key| self.view_state.state().right_open(&key))
-	}
-
-	/// Whether the leading `[◧]` toggle reads as open: the Chats and files sheet on a space's page,
-	/// the inline left column at `>= THREE_COL_AT` in a space's chat, or the overlay `Chats and
-	/// files` drawer otherwise.
-	pub(crate) fn left_column_open(&self, window: &Window, cx: &App) -> bool {
-		if matches!(self.place.shown(), Place::Space { page: SpacePage::Progress, .. }) {
-			return self.progress.read(cx).sheet_open();
-		}
-		if let Some(key) = self.inline_left_workspace(window, cx) {
-			return self.view_state.state().left_open(&key);
-		}
-		self.file_tree.read(cx).open
 	}
 
 	/// Toggles the collapsible right column (`⌘⌥B`) for the active workspace and persists it.
@@ -233,46 +220,10 @@ impl Frame {
 		cx.notify();
 	}
 
-	pub(super) fn inline_left_workspace(&self, window: &Window, cx: &App) -> Option<SharedString> {
-		let page_w = window.viewport_size().width;
-		if !fits_three_columns(page_w) {
-			return None;
-		}
-		match self.place.shown() {
-			Place::SavedLesson(id) => self.lesson_space_id(id, cx),
-			_ => None,
-		}
-	}
-
-	/// Opens or closes the Chats and files sheet on a space's page; toggles the inline left column
-	/// (`ow-left`) in a space's chat at `>= THREE_COL_AT`, or the overlay `Chats and files` drawer at
-	/// `< THREE_COL_AT` and on other pages.
-	pub(crate) fn toggle_file_tree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		if matches!(self.place.shown(), Place::Space { page: SpacePage::Progress, .. }) {
-			self.progress.update(cx, |p, cx| if p.sheet_open() { p.close_sheet(window, cx) } else { p.open_sheet(false, window, cx) });
-			return;
-		}
-		if let Some(key) = self.inline_left_workspace(window, cx) {
-			self.view_state.toggle_left_open(&key);
-			if self.file_tree.read(cx).open {
-				self.file_tree.update(cx, |drawer, cx| drawer.close(cx));
-			}
-			self.changes.progress += 1;
-			self.changes.lesson += 1;
-			cx.notify();
-			return;
-		}
-		let fallback = self.feed.read(cx).data().spaces.ready().and_then(|spaces| spaces.iter().find(|s| !s.closed).map(|s| s.id.clone()));
-		let default_space = self.active_space(cx).or(fallback);
-		self.file_tree.update(cx, |drawer, cx| drawer.toggle(default_space, cx));
-		cx.notify();
-	}
-
-	/// Opens the Chats and files sheet with its Find field on a space's page, or the Search sheet
-	/// otherwise.
+	/// Finds in the sidebar on a space's page, or opens the Search sheet otherwise.
 	pub(crate) fn open_one_window_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		match self.place.shown() {
-			Place::Space { page: SpacePage::Progress, .. } => self.progress.update(cx, |p, cx| p.open_sheet(true, window, cx)),
+			Place::Space { page: SpacePage::Progress, .. } => self.find_in_sidebar(window, cx),
 			_ => self.show_search(window, cx),
 		}
 	}

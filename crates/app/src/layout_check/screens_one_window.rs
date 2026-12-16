@@ -12,7 +12,7 @@ use gs_core::spaces::space_gaps::Gap;
 use gs_core::spaces::today_note::local_day;
 use gs_json::{Json, json};
 
-use super::{check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, tab_order, views};
+use super::{check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, sidebar_shown, tab_order, views};
 use crate::derive::search::LessonSummary;
 use crate::frame::Frame;
 use crate::headless;
@@ -330,7 +330,7 @@ pub(super) fn one_window_phase_1_screens_zoom_and_motion_pass_and_capture_shots(
 	let now = clock::now_ms();
 	check_space_screens(now);
 	check_space_menu_and_new_space_screens(now);
-	check_left_key_opens_the_sheet(now);
+	check_left_key_turns_the_sidebar(now);
 	check_made_file_beside_a_chat(now);
 	check_empty_made_space_and_actions(now);
 	check_a_plain_chat_counts_as_work(now);
@@ -350,7 +350,7 @@ fn check_space_screens(now: i64) {
 			prob_place.clone(),
 			|cx, window, _| {
 				assert!(!shows(cx, window, ctl("progress", "quick-check")), "Quick check must hide when due_reviews == 0");
-				assert!(shows(cx, window, ctl("progress", "chats-and-files")), "Chats and files row missing");
+				assert!(shows(cx, window, ctl("head", "file-tree")), "the sidebar's key is missing from the bar");
 				assert!(!shows(cx, window, ctl("head", "right-col")), "A space's page has no right column to toggle");
 				assert!(!shows(cx, window, reg("corner-card")), "No teacher question waits in this feed");
 			},
@@ -370,8 +370,8 @@ fn check_space_screens(now: i64) {
 		Some("ow-02-space-quick-check-1440"),
 	);
 
-	// 3. Command F opens the Chats and files sheet with its Find field, which finds as it is typed
-	// in; the bar's one magnifier is Search.
+	// 3. Command F puts the keyboard in the sidebar's Find field, which finds as it is typed in;
+	// the bar's one magnifier is Search.
 	check_and_capture(
 		"space-find",
 		(1440., 900.),
@@ -382,7 +382,7 @@ fn check_space_screens(now: i64) {
 			assert!(!shows(cx, window, ctl("head", "find")), "a space's page has a Find key beside Search");
 			cx.update_window(window, |_, window, cx| window.press("cmd-f", cx)).unwrap();
 			settle(cx, window);
-			assert!(shows(cx, window, reg("progress:find")), "Command F did not open the sheet's Find field");
+			assert!(shows(cx, window, reg("ow-files:find")), "the sidebar's Find field is not drawn");
 			cx.update_window(window, |_, window, cx| {
 				window.input("Bayes", cx);
 				window.render_frame(cx);
@@ -468,31 +468,30 @@ fn check_space_menu_and_new_space_screens(now: i64) {
 	}
 }
 
-fn check_left_key_opens_the_sheet(now: i64) {
+fn check_left_key_turns_the_sidebar(now: i64) {
 	let prob_place = Place::Space { id: PROB.into(), page: SpacePage::Progress };
-	// 9. On a space's page the bar's left key (⌘B) opens and closes the Chats and files sheet.
+	// 9. On a space's page the sidebar stands beside the page, and the bar's left key (⌘B) closes
+	// and opens it.
 	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| one_window_snapshot(now, 0, false, false), prob_place.clone());
 	settle(&mut cx, window);
-	let open = |cx: &mut HeadlessAppContext| cx.update(|cx| frame.read(cx).progress().read(cx).sheet_open());
-	click_and_settle(&mut cx, window, ctl("head", "file-tree"));
-	assert!(open(&mut cx), "the bar's left key did not open the sheet");
-	assert!(shows(&mut cx, window, reg("chats-files:sheet")), "the sheet is not drawn");
-	headless::save_picture(&mut cx, window, "ow-09-sheet-open-1440");
+	assert!(sidebar_shown(&mut cx, window), "the sidebar does not stand beside a wide space's page");
+	headless::save_picture(&mut cx, window, "ow-09-sidebar-open-1440");
 	// A file the teacher made is under Made only, and opens beside the page as a file does.
-	let made_file = ctl("progress", "made-file:spc_prob:f_w1");
+	let made_file = ctl("ow-files", "made-file:spc_prob:f_w1");
 	assert!(shows(&mut cx, window, made_file.clone()), "the teacher's file is not under Made");
 	assert!(!shows(&mut cx, window, ctl("ow-files", "file-f_w1")), "the teacher's file is listed again under Files");
-	assert!(!shows(&mut cx, window, "txt:progress:made-meta-file:spc_prob:f_w1".into()), "a file under Made draws an empty count");
+	assert!(!shows(&mut cx, window, "txt:ow-files:made-meta-file:spc_prob:f_w1".into()), "a file under Made draws an empty count");
 	click_and_settle(&mut cx, window, made_file);
-	assert!(!open(&mut cx), "pressing a file under Made did not close the sheet");
+	assert!(sidebar_shown(&mut cx, window), "pressing a file under Made closed the sidebar beside the page");
 	let opened = cx.update(|cx| frame.read(cx).view_state().open_right_file(PROB).map(|file| file.file_id.clone()));
 	assert_eq!(opened.as_deref(), Some("f_w1"), "pressing a file under Made did not open it");
 	click_and_settle(&mut cx, window, ctl("ow-right", "file-close"));
 	click_and_settle(&mut cx, window, ctl("head", "file-tree"));
-	assert!(open(&mut cx), "the bar's left key did not open the sheet again");
+	assert!(!sidebar_shown(&mut cx, window), "the bar's left key did not close the sidebar");
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the closed sidebar asked for frames at rest");
 	click_and_settle(&mut cx, window, ctl("head", "file-tree"));
-	assert!(!open(&mut cx), "the bar's left key did not close the sheet");
-	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the closed sheet asked for frames at rest");
+	assert!(sidebar_shown(&mut cx, window), "the bar's left key did not open the sidebar again");
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the open sidebar asked for frames at rest");
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), prob_place);
 }
 
@@ -501,7 +500,7 @@ fn check_made_file_beside_a_chat(now: i64) {
 	let chat_place = Place::SavedLesson("chat_bayes".into());
 	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| one_window_snapshot(now, 0, false, false), chat_place.clone());
 	settle(&mut cx, window);
-	let made_file = ctl("progress", "made-file:spc_prob:f_w1");
+	let made_file = ctl("ow-files", "made-file:spc_prob:f_w1");
 	assert!(shows(&mut cx, window, made_file.clone()), "the teacher's file is not under Made beside the chat");
 	click_and_settle(&mut cx, window, made_file.clone());
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), chat_place, "pressing a file under Made left the chat");
@@ -592,7 +591,7 @@ fn check_empty_made_space_and_actions(now: i64) {
 		None,
 	);
 
-	// 10b. A space with files and no chats says so in its sheet.
+	// 10b. A space with files and no chats says so in its sidebar.
 	for (dims, shot) in [((1440., 900.), "ow-10b-space-no-chats-1440"), ((1000., 800.), "ow-10b-space-no-chats-1000")] {
 		check_and_capture(
 			"space-no-chats",
@@ -610,8 +609,10 @@ fn check_empty_made_space_and_actions(now: i64) {
 			},
 			prob_place.clone(),
 			|cx, window, _| {
-				click_and_settle(cx, window, ctl("progress", "chats-and-files"));
-				assert!(shows(cx, window, "txt:ow-files:empty-chats".into()), "the sheet of a space with no chat must say \"No chats yet.\"");
+				if !sidebar_shown(cx, window) {
+					click_and_settle(cx, window, ctl("head", "file-tree"));
+				}
+				assert!(shows(cx, window, "txt:ow-files:empty-chats".into()), "the sidebar of a space with no chat must say \"No chats yet.\"");
 			},
 			Some(shot),
 		);

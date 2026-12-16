@@ -10,6 +10,7 @@ use crate::kit::keys::{CORNER_MARK, LIT_MARK, ROW_MARK};
 use crate::kit::pixel::DITHER_BAND;
 use crate::kit::popup::{Bar, POPUP_EDGE};
 use crate::kit::scroll_edges::{SCROLL_TRACK, SCROLLBAR_W};
+use crate::kit::space_sidebar;
 use crate::look::compose::Width;
 
 /// The shell in the window's bottom right corner (`kit/notice.rs`) that holds the corner card, and
@@ -115,7 +116,13 @@ impl Found {
 				let path = element.path().to_vec();
 				let around_clips: Vec<&&ElementSnapshot> = clipping.iter().filter(|region| path.len() > region.path().len() && path.starts_with(region.path())).collect();
 				let shown = around_clips.iter().fold(drawn(element), |shown, region| shown.intersect(&drawn(region)));
-				let answers = around_clips.iter().filter(|region| region.path().last().is_some_and(clips_in_place)).fold(drawn(element), |answers, region| answers.intersect(&drawn(region)));
+				// A clip that scrolls or pans brings what it holds into reach, past any clip around
+				// it: only the clips in place inside the innermost of those cut where a press lands.
+				let moved_from = around_clips.iter().filter(|region| !region.path().last().is_some_and(clips_in_place)).map(|region| region.path().len()).max().unwrap_or(0);
+				let answers = around_clips
+					.iter()
+					.filter(|region| region.path().len() > moved_from && region.path().last().is_some_and(clips_in_place))
+					.fold(drawn(element), |answers, region| answers.intersect(&drawn(region)));
 				let (shown, answers) = match tab_cut(&path) {
 					Some(span) => (shown.intersect(&span), answers.intersect(&span)),
 					None => (shown, answers),
@@ -387,14 +394,15 @@ pub(super) fn inside_the_window(found: &[Found], window: Size<Pixels>) -> Vec<St
 }
 
 /// Regions drawn floating over the page on purpose: the bottom corner slot and the notices centered
-/// at the window's foot, on a deferred overlay layer, the magnifier's mini-map, the Chats and files sheet over a space's page, the open file's
-/// pane on a space's page, which `covers_hide_the_page` checks, and the Graph's panel at the picture's
-/// left.
+/// at the window's foot, on a deferred overlay layer, the magnifier's mini-map, the sidebar, which
+/// lies over the page in a narrow window (beside the page, `page_room` holds the page clear of it),
+/// the open file's pane on a space's page, which `covers_hide_the_page` checks, and the Graph's
+/// panel at the picture's left.
 const FLOATING: &[&str] = &[
 	"reg:corner-slot",
 	NOTICES,
 	"reg:magnifier:mini-map",
-	"reg:chats-files:sheet",
+	SIDEBAR,
 	COVERS[0],
 	"reg:graph:panel-float",
 ];
@@ -403,9 +411,19 @@ const FLOATING: &[&str] = &[
 /// beside a page 992 points wide or wider and covers a narrower one whole.
 const COVERS: &[&str] = &["reg:progress:file-pane"];
 
-/// Floating regions that must still never overlap each other: the sheet ends above the corner card
-/// that stays. A notice that leaves by itself floats over the sheet like any pop-up.
-const FLOATING_APART: &[(&str, &str)] = &[("reg:chats-files:sheet", "reg:corner-card")];
+/// Floating regions that must still never overlap each other: the sidebar over the page ends left
+/// of the corner card that stays. A notice that leaves by itself floats over it like any pop-up.
+const FLOATING_APART: &[(&str, &str)] = &[(SIDEBAR, "reg:corner-card")];
+
+/// The space's sidebar, beside the page or over it.
+const SIDEBAR: &str = "reg:sidebar";
+
+/// The room the page has in a window `window_w` wide: all of it, less the sidebar's slot while the
+/// sidebar stands beside the page.
+pub(super) fn page_room(found: &[Found], window_w: Pixels) -> Pixels {
+	let beside = found.iter().find(|element| element.region_base() == SIDEBAR).map(|sidebar| f32::from(sidebar.bounds.size.width)).filter(|&width| space_sidebar::docks(f32::from(window_w), width));
+	beside.map_or(window_w, |width| window_w - px(space_sidebar::slot_width(width)))
+}
 
 /// A space page's parts are drawn one size up about their corner from 1600 wide, while a frame
 /// records each element where it was laid out, before the size up.
@@ -1438,19 +1456,34 @@ mod tests {
 					let key = Key::new(ctl("probe", thing), KeyKind::Tile).h(tokens.size.key).w(px(120.));
 					div().id(ElementId::Name(region.to_owned().into())).h(px(34.)).overflow_hidden().child(key).test_support()
 				};
-				div().flex().gap(px(8.)).p(px(16.)).child(held("glide:probe", "in-glide")).child(held("reg:clip:probe", "in-clip")).child(held("reg:scroll:probe", "in-scroll"))
+				// A scroll area inside a clip, and a clip inside a scroll area: each shows the same.
+				let nested = |outer: &str, inner: &str, thing: &str| div().id(ElementId::Name(outer.to_owned().into())).h(px(34.)).overflow_hidden().child(held(inner, thing)).test_support();
+				div()
+					.flex()
+					.gap(px(8.))
+					.p(px(16.))
+					.child(held("glide:probe", "in-glide"))
+					.child(held("reg:clip:probe", "in-clip"))
+					.child(held("reg:scroll:probe", "in-scroll"))
+					.child(nested("glide:probe-around", "reg:scroll:probe-in", "scroll-in-glide"))
+					.child(nested("reg:scroll:probe-around", "glide:probe-in", "glide-in-scroll"))
 			}
 		}
 		let mut cx = crate::headless::context();
-		let (window, _) = crate::headless::open(&mut cx, size(px(480.), px(120.)), |_, cx| cx.new(|_| Probe));
+		let (window, _) = crate::headless::open(&mut cx, size(px(760.), px(120.)), |_, cx| cx.new(|_| Probe));
 		let breaches = cx
 			.update_window(window, |_, window, cx| {
 				window.render_frame(cx);
 				accessibility(&Found::all(&window.elements()), high())
 			})
 			.unwrap();
-		let cut: Vec<&str> = ["in-glide", "in-clip", "in-scroll"].into_iter().filter(|thing| breaches.iter().any(|breach| breach.contains("(34.0, not 40)") && breach.contains(&format!("ctl:probe:{thing} ")))).collect();
-		assert_eq!(cut, ["in-glide", "in-clip"], "a key cut by a clip that holds it in place answers 34 high; one in a scroll area scrolls into reach: {breaches:?}");
+		let things = ["in-glide", "in-clip", "in-scroll", "scroll-in-glide", "glide-in-scroll"];
+		let cut: Vec<&str> = things.into_iter().filter(|thing| breaches.iter().any(|breach| breach.contains("(34.0, not 40)") && breach.contains(&format!("ctl:probe:{thing} ")))).collect();
+		assert_eq!(
+			cut,
+			["in-glide", "in-clip", "glide-in-scroll"],
+			"a key cut by a clip that holds it in place answers 34 high; one in a scroll area scrolls into reach, past a clip around the scroll area: {breaches:?}"
+		);
 	}
 
 	#[test]

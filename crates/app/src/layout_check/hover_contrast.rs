@@ -793,20 +793,20 @@ fn check_filter_clear() {
 		move |_| coral_files_snapshot(now),
 		Place::Space { id: "spc_prob".into(), page: SpacePage::Progress },
 	);
-	// Command F opens the Chats and files sheet with its Find field.
+	// Command F puts the keyboard in the sidebar's Find field.
 	cx.update_window(window, |_, window, cx| window.press("cmd-f", cx)).unwrap();
 	settle(&mut cx, window);
 	cx.update_window(window, |_, window, cx| window.input("Bayes", cx)).unwrap();
 	settle(&mut cx, window);
 	unhover(&mut cx, window);
 
-	let clear_b = bounds_of(&mut cx, window, ctl("progress", "chat-filter-clear"));
-	let well_b = bounds_of(&mut cx, window, reg("progress:find"));
+	let clear_b = bounds_of(&mut cx, window, ctl("ow-files", "find-clear"));
+	let well_b = bounds_of(&mut cx, window, reg("ow-files:find"));
 	let rest_pic = headless::picture(&mut cx, window, "hover-filter-clear-rest");
 	hover_at(&mut cx, window, clear_b.center());
 	let hover_pic = headless::picture(&mut cx, window, "hover-filter-clear-hover");
 	let delta = max_channel_diff(bg_pixel(&rest_pic, clear_b), bg_pixel(&hover_pic, clear_b));
-	assert!(delta >= 12, "the sheet's Find clear × hover was invisible (delta={delta})");
+	assert!(delta >= 12, "the sidebar's Find clear × hover was invisible (delta={delta})");
 	save_shot(&hover_pic, "15-filter-clear-hover", Some(Bounds::new(point(well_b.left() - px(12.), well_b.top() - px(12.)), size(well_b.size.width + px(24.), well_b.size.height + px(24.)))));
 }
 
@@ -1062,8 +1062,8 @@ fn check_nearest_deadline_and_uncut_row() {
 	assert!(max_channel_diff(bg_pixel(&rest_pic, tile_b), bg_pixel(&hover_pic, tile_b)) >= 6, "the lesson tile did not lift under the pointer");
 	assert_rendered_fg(&hover_pic, name_b, bg_pixel(&hover_pic, tile_b), 0.0, WORDS_FLOOR, "the lesson tile under the pointer");
 
-	// Hover an uncut chat row in the Chats and files sheet for 2 s: it must NOT show a redundant tooltip.
-	click_and_settle(&mut cx, window, ctl("progress", "chats-and-files"));
+	// Hover an uncut chat row in the sidebar for 2 s: it must NOT show a redundant tooltip.
+	super::show_sidebar(&mut cx, window);
 	let row_b = bounds_of(&mut cx, window, ctl("ow-files", "chat-chat_cond"));
 	hover_at(&mut cx, window, row_b.center());
 	cx.background_executor.advance_clock(Duration::from_secs(2));
@@ -1182,18 +1182,13 @@ fn words_on_a_glass_panel_keep_the_panel_floor() {
 
 	let (mut cx, window, _) = open_in(size(px(1500.), px(HEIGHT)), move |_| views::with_data(now), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	unhover(&mut cx, window);
-	let panel = bounds_of(&mut cx, window, reg("progress:panel"));
-	let words = bounds_of(&mut cx, window, ElementId::Name("txt:progress:chats-and-files".into()));
-	let pic = headless::picture(&mut cx, window, "panel-words-space-panel");
-	assert_rendered_fg(&pic, words, sample_pixel(&pic, panel.left() + px(4.), words.center().y), 0.0, PANEL_WORDS_FLOOR, "the Chats and files row on the space's panel");
-	click_and_settle(&mut cx, window, ctl("progress", "chats-and-files"));
-	unhover(&mut cx, window);
-	let sheet = bounds_of(&mut cx, window, reg("chats-files:sheet"));
-	let words = bounds_of(&mut cx, window, ElementId::Name("txt:chats-files:name".into()));
-	let pic = headless::picture(&mut cx, window, "panel-words-sheet");
-	assert_rendered_fg(&pic, words, sample_pixel(&pic, sheet.left() + px(4.), words.center().y), 0.0, PANEL_WORDS_FLOOR, "the Chats and files sheet's name");
-	cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
-	settle(&mut cx, window);
+	// The sidebar's panel, beside the page: its heads and its rows.
+	let sidebar = cx.update_window(window, |_, window, _| super::reach::region_bounds(window, "reg:sidebar")).unwrap().expect("the sidebar is not drawn");
+	let pic = headless::picture(&mut cx, window, "panel-words-sidebar");
+	for (name, what) in [("txt:ow-files:chats-head", "the sidebar's Chats head"), ("txt:ow-files:heading", "the sidebar's Files head"), ("txt:ow-files:overview", "the sidebar's Space overview row")] {
+		let words = bounds_of(&mut cx, window, ElementId::Name(name.into()));
+		assert_rendered_fg(&pic, words, sample_pixel(&pic, sidebar.left() + px(4.), words.center().y), 0.0, PANEL_WORDS_FLOOR, what);
+	}
 
 	click_and_settle(&mut cx, window, ctl("nav", "app"));
 	unhover(&mut cx, window);

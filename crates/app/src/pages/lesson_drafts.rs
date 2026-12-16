@@ -200,11 +200,6 @@ impl LessonModel {
 		self.page.read(cx).kept.clone()
 	}
 
-	/// Space file id currently being read by the live teacher turn, for the left-rail stepped pulse.
-	pub(crate) fn reading_file_id(&self, cx: &App) -> Option<SharedString> {
-		self.page.read(cx).reading_file_id.clone()
-	}
-
 	/// Page number of the citation chip currently hovered in chat when it matches `open_file_id`
 	/// (or has no resolved file id), for the right-column File viewer hover tether.
 	pub(crate) fn hovered_citation_page(&self, open_file_id: Option<&SharedString>, cx: &App) -> Option<usize> {
@@ -214,11 +209,6 @@ impl LessonModel {
 		} else {
 			None
 		}
-	}
-
-	/// Active chat id currently open on `LessonPage`.
-	pub(crate) fn chat_id(&self, cx: &App) -> Option<SharedString> {
-		self.page.read(cx).chat_id.clone()
 	}
 }
 

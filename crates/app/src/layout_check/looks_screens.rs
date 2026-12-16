@@ -16,7 +16,7 @@ use super::lesson_views::{QUIET, load_arrival, play_for};
 use super::reach::click_in_sight;
 use super::screens::{self, Screen};
 use super::{
-	click_and_settle, progress_views, screens_ask, screens_corner_cards, screens_diagrams, screens_files, screens_first_run, screens_graph, screens_lesson_layout, screens_lesson_panels, screens_mock, screens_one_window,
+	click_and_settle, progress_views, screens_ask, screens_corner_cards, screens_diagrams, screens_first_run, screens_graph, screens_lesson_layout, screens_lesson_panels, screens_mock, screens_one_window,
 	screens_plugins_demos, screens_questions, screens_settings, screens_sync, screens_tab_row, screens_teacher, settle, teacher_key,
 };
 use crate::derive::activity::ReadyLesson;
@@ -28,7 +28,6 @@ use crate::magnifier::Camera;
 use crate::motion::moment::Moment;
 use crate::pages::activity::UnsentAsk;
 use crate::pages::ask::AskFixture;
-use crate::pages::files_state::SelectedNode;
 use crate::pages::lesson::Work;
 use crate::pages::settings::SettingsSection;
 use crate::pages::{Place, SpacePage};
@@ -80,7 +79,7 @@ pub(super) fn more_screens() -> Vec<(&'static str, &'static str, Screen)> {
 		("ask:all", "reg:scroll:study:model-list", screen("model-menu", progress(), model_menu)),
 		("deadlines:all", "reg:dialog:deadline-dialog", screen("add-deadline", progress(), add_deadline)),
 		("diagrams:all", "reg:reading:mermaid-", screen("diagrams", lesson(), |cx, window, frame| screens_diagrams::show_passage(cx, window, frame, screens_diagrams::DIAGRAM_PASSAGE))),
-		("files:all", "reg:file-drawer", screen("file-drawer", space("spc_prob", SpacePage::Graph), file_drawer)),
+		("files:all", "reg:sidebar", screen("sidebar", space("spc_prob", SpacePage::Graph), |cx, window, _| super::show_sidebar(cx, window))),
 		(
 			"corner-cards:all",
 			"reg:overdue-notice",
@@ -230,19 +229,6 @@ fn add_deadline(cx: &mut HeadlessAppContext, window: AnyWindowHandle, _: &Entity
 	// Saving with nothing typed shows the dialog's error line.
 	cx.update_window(window, |_, window, cx| window.click(ctl("deadline-dialog", "save"), cx)).unwrap();
 	settle(cx, window);
-}
-
-fn file_drawer(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
-	let drawer = cx.update(|cx| frame.read(cx).file_tree().clone());
-	cx.update(|cx| {
-		drawer.update(cx, |drawer, cx| {
-			let picked = SelectedNode::File { rel_path: "Lectures/Lecture 1 - Bayes Rule.pdf".into(), copied_id: None };
-			drawer.set_fixture("spc_prob".into(), screens_files::sample_tree_data(), Some(picked), cx);
-			drawer.browse.expanded.insert("Lectures".into());
-		});
-	});
-	settle(cx, window);
-	press(cx, window, "secondary-b");
 }
 
 fn open_problem(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {

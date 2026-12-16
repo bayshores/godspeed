@@ -5,18 +5,19 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui_kit::{AnyElement, Bounds, Entity, Pixels, SharedString, Size, Window, px};
+use gpui_kit::{AnyElement, Bounds, Entity, FocusHandle, Pixels, SharedString, Size, Window, px};
 
+use crate::kit::space_sidebar::Slide;
 use crate::derive::time_left::NearestDays;
 use crate::frame::Frame;
 use crate::lesson_bar::LessonBar;
 use crate::magnifier::Camera;
 use crate::pages::activity::{Doing, FollowSlipModel, TeacherSheetModel};
 use crate::pages::deadline_detail::DeadlineDetailPage;
-use crate::pages::file_tree::FileTreeDrawerPage;
 use crate::pages::graph::GraphPage;
 use crate::pages::lesson::LessonPage;
 use crate::pages::mock::MockPage;
+use crate::pages::progress::ProgressModel;
 use crate::pages::{Place, SpacePage};
 use crate::records::feed::Feed;
 use crate::records::plugins_runtime::ShownPlugin;
@@ -72,6 +73,36 @@ pub(crate) struct Room {
 impl Room {
 	pub(crate) fn of(size: Size<Pixels>) -> Room {
 		Room { size, width: Width::of(size.width) }
+	}
+}
+
+/// A space's sidebar, as the frame draws it this frame.
+pub(crate) struct SidebarParts {
+	/// The space's lists.
+	pub(crate) model: Rc<ProgressModel>,
+	/// The chat open in the page, whose row shows it.
+	pub(crate) chat: Option<SharedString>,
+	/// The file the teacher reads in that chat.
+	pub(crate) reading_file: Option<SharedString>,
+	pub(crate) width: f32,
+	/// How far in it is, from 0 to 1.
+	pub(crate) shown: f32,
+	/// The share of its slot it takes from the page, from 0 to 1.
+	pub(crate) beside: f32,
+	pub(crate) open: bool,
+	/// The focus it holds while open over the page.
+	pub(crate) keys: Option<FocusHandle>,
+	/// Whether the page shown has a sidebar. Not so while one slides away from a page that has
+	/// none, which then has no key for it.
+	pub(crate) here: bool,
+}
+
+impl SidebarParts {
+	/// How the sidebar is drawn this frame. Its keys answer while it is open, once it rests
+	/// beside the page or holds the focus over it.
+	pub(crate) fn slide(&self) -> Slide<'_> {
+		let live = self.open && (self.keys.is_some() || self.beside >= 1.);
+		Slide { width: self.width, shown: self.shown, beside: self.beside, live, keys: self.keys.as_ref() }
 	}
 }
 
@@ -157,12 +188,8 @@ pub(crate) struct FrameParts {
 	pub(crate) sounds_on: bool,
 	/// Whether procedural brown Noise is currently playing.
 	pub(crate) noise_playing: bool,
-	/// Global Quick File Tree drawer entity (`⌘B`).
-	pub(crate) file_tree: Entity<FileTreeDrawerPage>,
-	/// Whether the leading left-column / `Chats and files` toggle reads as open (`⌘B`).
-	pub(crate) left_col_open: bool,
-	/// Whether the active workspace mounts an inline left column (`>= THREE_COL_AT`).
-	pub(crate) has_inline_left: bool,
+	/// The space's sidebar (`⌘B`), or none where no space is open and none is leaving.
+	pub(crate) sidebar: Option<SidebarParts>,
 	/// Whether the active screen shows a collapsible right column (`>= TWO_COL_AT` workspace).
 	pub(crate) has_right_column: bool,
 	/// Whether the active workspace's right column is open (`⌘⌥B`).
@@ -171,10 +198,15 @@ pub(crate) struct FrameParts {
 	pub(crate) space_has_files: bool,
 	/// The page that puts words in the top bar (Find and its keys), when one is shown.
 	pub(crate) bar_page: Option<BarPage>,
-	/// Saved Quick File Tree drawer width when resized; `None` uses default.
-	pub(crate) file_tree_width: Option<f32>,
 	/// Whether the menu row shows above the top bar (Windows and Linux, after a lone Alt).
 	pub(crate) menu_row: bool,
+}
+
+impl FrameParts {
+	/// The page's width this frame: the window's, less what the sidebar beside the page takes.
+	pub(crate) fn page_width(&self, window: &Window) -> Pixels {
+		window.viewport_size().width - px(self.sidebar.as_ref().map_or(0., |sidebar| sidebar.slide().takes()))
+	}
 }
 
 #[cfg(test)]

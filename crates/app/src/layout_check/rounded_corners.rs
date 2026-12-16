@@ -108,21 +108,17 @@ fn the_corner_check_sees_a_square_glass_box() {
 }
 
 #[test]
-fn the_space_panel_and_its_sheet_have_crisp_rounded_corners() {
+fn the_space_panel_and_the_sidebar_have_crisp_rounded_corners() {
 	let now_ms = clock::now_ms();
 	let tag = "corners-space-1500";
-	// A space with files: its sheet ends under the page's words, so what lies outside the sheet's
-	// corners is the bare background and no letter.
 	let (mut cx, window, _frame) = open_in(size(px(1500.), px(HEIGHT)), move |_| one_window_snapshot(now_ms, 0, false, false), Place::Space { id: PROB.into(), page: SpacePage::Progress });
 	let picture = headless::picture(&mut cx, window, tag);
 	let panel = cx.update_window(window, |_, window, _| window.find(reg("progress:panel")).bounds()).unwrap();
 	assert_corners_clean(&picture, panel, &format!("{tag} space panel"));
 
-	// The Chats and files sheet over the page.
-	click_and_settle(&mut cx, window, ctl("progress", "chats-and-files"));
-	let picture = headless::picture(&mut cx, window, &format!("{tag}-sheet"));
-	let sheet = cx.update_window(window, |_, window, _| window.find(reg("chats-files:sheet")).bounds()).unwrap();
-	assert_corners_clean(&picture, sheet, &format!("{tag} Chats and files sheet"));
+	// The sidebar beside the page.
+	let sidebar = cx.update_window(window, |_, window, _| super::reach::region_bounds(window, "reg:sidebar")).unwrap().expect("the sidebar is not drawn");
+	assert_corners_clean(&picture, sidebar, &format!("{tag} sidebar"));
 }
 
 #[test]

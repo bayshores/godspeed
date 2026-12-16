@@ -19,6 +19,7 @@ mod moves;
 mod one_window;
 mod pages;
 mod saved;
+mod sidebar;
 mod popups;
 mod sound;
 mod space_color;
@@ -49,8 +50,6 @@ use crate::bridge;
 use crate::derive::space_page::Large;
 use crate::derive::time_left::{nearest_days, next_wake};
 use crate::kit::dialog::Open;
-use crate::kit::files_tab::drawer::DRAWER_BOUNDS;
-use crate::kit::files_tab::model::DRAWER_WIDTH_KEY;
 use crate::kit::notice::{NoticeSpec, NoticeStack};
 use crate::kit::whats_new::WhatsNewModal;
 use crate::kit::{popup, teacher_sheet};
@@ -121,6 +120,9 @@ pub(crate) struct Frame {
 	focus: FocusHandle,
 	/// The shortcuts list, while it is open or leaving.
 	shortcuts: Option<Open>,
+	/// The space's sidebar while it lies open over the page, in a window too narrow to hold it
+	/// beside the page.
+	sidebar_over: Option<Open>,
 	/// The About godspeed card, while open or leaving.
 	about: Option<Open>,
 	/// The "Ask first" dialog for closing or deleting a space, while open or leaving.
@@ -340,6 +342,7 @@ impl Frame {
 			_reopen: Task::ready(()),
 			pending_space: None,
 			unlisted: None,
+			sidebar_over: None,
 			models: Models::default(),
 			changes: Changes::default(),
 			progress,
@@ -460,6 +463,7 @@ impl Frame {
 		&self.feed
 	}
 
+	#[cfg(test)]
 	pub(crate) fn progress(&self) -> &Entity<ProgressPage> {
 		&self.progress
 	}
@@ -626,7 +630,7 @@ impl Render for Frame {
 		let (page, _drawn) = self.page_area(&frame, window, cx);
 		let page_modals = self.page_modals_drawn(&frame, &all_spaces, &teacher, window, cx);
 		let doing = self.teacher_doing(cx);
-		let file_tree_width = self.view_state.state().pane_width(DRAWER_WIDTH_KEY, DRAWER_BOUNDS.min, DRAWER_BOUNDS.max);
+		let sidebar = self.sidebar_parts(&frame, window, cx);
 		let teacher_sheet = if popup::is_open(teacher_sheet::SHEET, cx) {
 			let model = self.teacher_sheet_model(cx);
 			self.teacher_sheet_kept = Some(model.clone());
@@ -668,13 +672,10 @@ impl Render for Frame {
 			page_bounds: self.page_bounds.clone(),
 			sounds_on: self.audio.sounds_on(),
 			noise_playing: self.audio.noise_playing(),
-			file_tree: self.file_tree.clone(),
-			left_col_open: self.left_column_open(window, cx),
-			has_inline_left: self.inline_left_workspace(window, cx).is_some(),
+			sidebar,
 			has_right_column: self.has_right_column(window, cx),
 			right_col_open: self.right_column_open(cx),
 			space_has_files,
-			file_tree_width,
 			bar_page,
 			menu_row: self.menu_row.shown,
 		};

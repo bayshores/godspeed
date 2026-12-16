@@ -1,0 +1,156 @@
+//! The space's sidebar as the frame keeps it: which space it lists, whether it stands beside the
+//! page or lies over it, whether it is open, and what its keys do to the window.
+
+use gpui_kit::{App, Context, Entity, Pixels, SharedString, Window, px};
+
+use super::Frame;
+use crate::kit::dialog::Open;
+use crate::kit::files_tab::model::DRAWER_WIDTH_KEY;
+use crate::kit::space_sidebar::{BOUNDS, docks, slot_width};
+use crate::look::ActiveLook as _;
+use crate::look::compose::SidebarParts;
+use crate::motion::{self, Travel};
+use crate::pages::{Place, SpacePage};
+
+impl Frame {
+	/// The space whose lists the sidebar shows on the page shown: the space of a space's page, of a
+	/// chat in a space or of a deadline. None on pages with no open space (Settings, the "+" page,
+	/// a mock, the Graph of all spaces, a chat in no space).
+	pub(crate) fn sidebar_space(&self, cx: &App) -> Option<SharedString> {
+		let space = match self.place.shown() {
+			Place::Space { id, .. } => Some(id.clone()),
+			Place::Plugin { space, .. } => Some(space.clone()),
+			Place::SavedLesson(id) => self.lesson_space_id(id, cx),
+			Place::Deadline(_) => self.deadline_detail.read(cx).detail().map(|detail| detail.space_id.clone()),
+			_ => None,
+		};
+		space.filter(|id| self.space_is_open(id, cx))
+	}
+
+	/// The sidebar's width: what the learner dragged it to, or its first width.
+	fn sidebar_width(&self) -> f32 {
+		self.view_state.state().pane_width(DRAWER_WIDTH_KEY, BOUNDS.min, BOUNDS.max).unwrap_or(BOUNDS.initial)
+	}
+
+	/// Whether the sidebar stands beside the page in this window, or lies over it.
+	fn sidebar_docks(&self, window: &Window) -> bool {
+		docks(f32::from(window.viewport_size().width), self.sidebar_width())
+	}
+
+	/// Whether the sidebar is open on the page shown. Beside the page that is kept for each space;
+	/// over the page it lasts until it is closed.
+	fn sidebar_open(&self, window: &Window, cx: &App) -> bool {
+		match self.sidebar_space(cx) {
+			Some(space) if self.sidebar_docks(window) => self.view_state.state().left_open(&space),
+			Some(_) => self.sidebar_over.is_some(),
+			None => false,
+		}
+	}
+
+	/// The page's width at rest: the window's, less the sidebar open beside the page.
+	pub(crate) fn page_width(&self, window: &Window, cx: &App) -> Pixels {
+		let window_w = window.viewport_size().width;
+		if self.sidebar_docks(window) && self.sidebar_open(window, cx) { window_w - px(slot_width(self.sidebar_width())) } else { window_w }
+	}
+
+	/// Opens or closes the sidebar (`⌘B`, the top bar's first key).
+	pub(crate) fn toggle_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		let Some(space) = self.sidebar_space(cx) else {
+			return;
+		};
+		if self.sidebar_docks(window) {
+			self.view_state.toggle_left_open(&space);
+		} else if !self.close_sidebar_over(window, cx) {
+			self.open_sidebar_over(window, cx);
+		}
+		cx.notify();
+	}
+
+	fn open_sidebar_over(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		let back_to = window.focused(cx).unwrap_or_else(|| self.focus.clone());
+		self.sidebar_over = Some(Open::new(back_to, window, cx));
+	}
+
+	/// Closes the sidebar that lies over the page, and says whether one was open. The focus goes
+	/// back to what had it.
+	pub(crate) fn close_sidebar_over(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+		let Some(mut open) = self.sidebar_over.take() else {
+			return false;
+		};
+		open.close(window, cx);
+		cx.notify();
+		true
+	}
+
+	/// Opens the sidebar on a space's page with its Find field focused (`⌘F` there).
+	pub(super) fn find_in_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		let Some(space) = self.sidebar_space(cx) else {
+			return;
+		};
+		if self.sidebar_docks(window) {
+			self.view_state.set_left_open(&space, true);
+		} else if self.sidebar_over.is_none() {
+			self.open_sidebar_over(window, cx);
+		}
+		self.progress.update(cx, |page, cx| page.focus_find(window, cx));
+		cx.notify();
+	}
+
+	/// Opens a chat pressed in the sidebar. The chat is in the sidebar's space, which its page is
+	/// told before its record is read, so the sidebar stays through the load.
+	pub(crate) fn open_sidebar_chat(&mut self, space: SharedString, chat_id: SharedString, cx: &mut Context<Self>) {
+		let place = Place::SavedLesson(chat_id);
+		if *self.place.shown() != place {
+			self.lesson_space_hint = Some(space);
+		}
+		self.go(place, cx);
+	}
+
+	/// Opens a file pressed in the sidebar. Where the page shown has a place for an open file (a
+	/// space's page, and a chat with its right column) it opens there; elsewhere the window goes to
+	/// the space's page first.
+	pub(crate) fn open_sidebar_file(&mut self, space: SharedString, file_id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+		self.close_sidebar_over(window, cx);
+		let in_chat = self.has_right_column(window, cx);
+		if in_chat || matches!(self.place.shown(), Place::Space { page: SpacePage::Progress, .. }) {
+			self.progress.update(cx, |page, cx| page.open_right_file(space, file_id, 1, in_chat, cx));
+		} else {
+			self.open_space_file(space, file_id, cx);
+		}
+	}
+
+	/// What the frame draws of the sidebar this frame. While a sidebar slides away from a page that
+	/// has none, it still lists the space it listed.
+	pub(super) fn sidebar_parts(&mut self, frame: &Entity<Frame>, window: &mut Window, cx: &mut Context<Self>) -> Option<SidebarParts> {
+		let here = self.sidebar_space(cx);
+		let docked = self.sidebar_docks(window);
+		if (docked || here.is_none()) && self.sidebar_over.is_some() {
+			self.close_sidebar_over(window, cx);
+		}
+		let space = here.clone().or_else(|| self.last_space.clone())?;
+		let open = self.sidebar_open(window, cx);
+		let mv = if open { cx.look().moves.column_open } else { cx.look().moves.column_close };
+		// The panel slides in while the page gives it room: both glide, so a window dragged across
+		// the width where the sidebar docks never jumps.
+		let fraction = |name: &'static str, on: bool, window: &mut Window, cx: &mut Context<Self>| motion::to(name, if on { 1. } else { 0. }, mv, Travel::Place, window, cx);
+		let (shown, beside) = window.with_element_namespace("frame", |window| (fraction("sidebar", open, window, cx), fraction("sidebar-beside", open && docked, window, cx)));
+		if let Some(space) = &here {
+			self.progress.update(cx, |page, _| page.open(space));
+		}
+		let chat = match self.place.shown() {
+			Place::SavedLesson(id) => Some(id.clone()),
+			_ => None,
+		};
+		Some(SidebarParts {
+			model: self.build_progress_model(&space, frame, cx),
+			reading_file: chat.as_ref().and_then(|_| self.lesson.read(cx).reading_file_id.clone()),
+			chat,
+			width: self.sidebar_width(),
+			shown,
+			beside,
+			open,
+			keys: self.sidebar_over.as_ref().map(Open::keys),
+			here: here.is_some(),
+		})
+	}
+}

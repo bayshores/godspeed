@@ -300,24 +300,24 @@ fn beside(picture: &headless::Picture, bounds: gpui_kit::Bounds<gpui_kit::Pixels
 	sample_pixel(picture, bounds.left() - px(3.), bounds.center().y)
 }
 
-/// The left column's toggle with the sheet closed is drawn as the bar's other unlit tiles (here
-/// Menu): the open tab is the bar's one lit thing.
+/// The sidebar's toggle, with the sidebar closed or beside the page, is drawn as the bar's other
+/// unlit tiles (here Menu): the open tab is the bar's one lit thing.
 fn assert_toggle_unlit(picture: &headless::Picture, (toggle, menu): (Bounds<Pixels>, Bounds<Pixels>)) {
 	let toggle_px = sample_pixel(picture, toggle.left() + px(4.), toggle.center().y);
 	let menu_px = sample_pixel(picture, menu.left() + px(4.), menu.center().y);
-	assert!(max_channel_diff(toggle_px, menu_px) <= 8, "the left column's toggle with the sheet closed is lit: {toggle_px:?} vs Menu {menu_px:?}");
+	assert!(max_channel_diff(toggle_px, menu_px) <= 8, "the sidebar's toggle is lit: {toggle_px:?} vs Menu {menu_px:?}");
 }
 
-/// With the sheet open the toggle is pressed, never lit. A press and the pointer's hover push a
+/// With the sidebar open over the page the toggle is pressed, never lit. A press and the pointer's hover push a
 /// key's glass by the same step and a lit key gets a fill of its own on top, so the pressed toggle
-/// (the pointer elsewhere) matches itself under the pointer with the sheet closed, and not Menu.
-fn assert_toggle_pressed(sheet_open: &headless::Picture, hovered: &headless::Picture, (toggle, menu): (Bounds<Pixels>, Bounds<Pixels>)) {
+/// (the pointer elsewhere) matches itself under the pointer with the sidebar closed, and not Menu.
+fn assert_toggle_pressed(open: &headless::Picture, hovered: &headless::Picture, (toggle, menu): (Bounds<Pixels>, Bounds<Pixels>)) {
 	let at = |picture, bounds: Bounds<Pixels>| sample_pixel(picture, bounds.left() + px(4.), bounds.center().y);
-	let (pressed, under_pointer, menu_px) = (at(sheet_open, toggle), at(hovered, toggle), at(sheet_open, menu));
-	assert!(max_channel_diff(pressed, menu_px) > 8, "the left column's toggle with the sheet open is not pressed: {pressed:?} vs Menu {menu_px:?}");
+	let (pressed, under_pointer, menu_px) = (at(open, toggle), at(hovered, toggle), at(open, menu));
+	assert!(max_channel_diff(pressed, menu_px) > 8, "the sidebar's toggle with the sidebar over the page is not pressed: {pressed:?} vs Menu {menu_px:?}");
 	assert!(
 		max_channel_diff(pressed, under_pointer) <= 6,
-		"the left column's toggle with the sheet open is lit: {pressed:?} vs {under_pointer:?} under the pointer with the sheet closed"
+		"the sidebar's toggle with the sidebar over the page is lit: {pressed:?} vs {under_pointer:?} under the pointer with the sidebar closed"
 	);
 }
 
@@ -344,8 +344,8 @@ fn stress_01_a_tall_space_page_and_its_model_picker() {
 fn stress_02_space_long_files_narrow_toggle_and_overdue_125_zoom() {
 	let now = clock::now_ms();
 
-	// 1. Wide Space CSE 29 (1440x1050) with its Chats and files sheet open: 2-line clamped files,
-	// root files above folder groups, and the bar's left toggle pressed, never lit.
+	// 1. Wide Space CSE 29 (1440x1050) with its sidebar open beside the page: 2-line clamped
+	// files, root files above folder groups, and the bar's left toggle neither lit nor pressed.
 	{
 		let (mut cx, window, _frame) = open_in(
 			size(px(1440.), px(1050.)),
@@ -353,7 +353,7 @@ fn stress_02_space_long_files_narrow_toggle_and_overdue_125_zoom() {
 			Place::Space { id: CSE29.into(), page: SpacePage::Progress },
 		);
 		settle(&mut cx, window);
-		click_and_settle(&mut cx, window, ctl("progress", "chats-and-files"));
+		super::show_sidebar(&mut cx, window);
 		let (max_file_h, root_top, group_top, files_btn) = cx
 			.update_window(window, |_, window, _| {
 				let file_heights: Vec<f32> = window
@@ -380,18 +380,10 @@ fn stress_02_space_long_files_narrow_toggle_and_overdue_125_zoom() {
 		assert!(root_top < group_top, "Root files must appear above collapsible folder groups: {root_top:.1} vs {group_top:.1}");
 		assert!(check_frame_rules(&mut cx, window, Width::Wide).is_empty(), "stress-05 Space 1440 rules failed");
 		let pic = headless::picture(&mut cx, window, "stress-05-space-long-files-1440x1050");
-		// The toggle closes the sheet and the pointer rests on it.
-		click_and_settle(&mut cx, window, ctl("head", "file-tree"));
-		cx.update_window(window, |_, window, cx| {
-			window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position: files_btn.0.center(), ..Default::default() }), cx);
-		})
-		.unwrap();
-		settle(&mut cx, window);
-		let hovered = headless::picture(&mut cx, window, "stress-05b-space-toggle-hovered-1440x1050");
-		assert_toggle_pressed(&pic, &hovered, files_btn);
+		assert_toggle_unlit(&pic, files_btn);
 	}
 
-	// 2. Narrow Space CSE 29 at 900x900: the sheet closed -> Files button must NOT be falsely lit!
+	// 2. Narrow Space CSE 29 at 900x900: the sidebar closed -> Files button must NOT be falsely lit!
 	{
 		let (mut cx, window, _frame) = open_in(
 			size(px(900.), px(900.)),
@@ -412,6 +404,19 @@ fn stress_02_space_long_files_narrow_toggle_and_overdue_125_zoom() {
 		assert!(cse21_w >= 72., "Unlit space tab must keep readable width, got {cse21_w:.1} px");
 		let pic = headless::picture(&mut cx, window, "stress-06-space-900-files-off");
 		assert_toggle_unlit(&pic, files_btn);
+		// Opened by its keys, the sidebar lies over the page and its toggle shows pressed.
+		cx.update_window(window, |_, window, cx| window.press("secondary-b", cx)).unwrap();
+		settle(&mut cx, window);
+		let open = headless::picture(&mut cx, window, "stress-06b-space-900-sidebar-over");
+		// Esc closes the sidebar, and the pointer comes to rest on the toggle.
+		cx.update_window(window, |_, window, cx| {
+			window.press("escape", cx);
+			window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position: files_btn.0.center(), ..Default::default() }), cx);
+		})
+		.unwrap();
+		settle(&mut cx, window);
+		let hovered = headless::picture(&mut cx, window, "stress-06c-space-toggle-hovered-900");
+		assert_toggle_pressed(&open, &hovered, files_btn);
 	}
 
 	// 3. Space with overdue deadline at 125% zoom (1440x900): the overdue notice in the corner must

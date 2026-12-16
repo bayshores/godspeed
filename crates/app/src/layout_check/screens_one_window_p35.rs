@@ -14,7 +14,7 @@ use super::lesson_views::{load_arrival, play_for};
 use super::rules::{self, Found};
 use super::screens_one_window::{PROB, one_window_snapshot, shows};
 use super::screens_one_window_p2::{apply_zoom, assert_clean};
-use super::{check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, tab_order};
+use super::{check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, sidebar_shown, tab_order};
 use crate::headless;
 use crate::kit::{ctl, reg};
 use crate::look::compose::Width;
@@ -97,11 +97,11 @@ fn one_window_responsive_900_640_paper_and_pick_a_dialog_pass() {
 		assert!(breaches.is_empty(), "ow5-01 space 900:\n{}", breaches.join("\n"));
 		headless::save_picture(&mut cx, window, "ow5-01-space-900");
 
-		// Under Reduce motion, Files ⌘B opens the Chats and files sheet at 900 px.
+		// Under Reduce motion, Files ⌘B opens the sidebar over the page at 900 px.
 		cx.update(|cx| cx.set_reduce_motion(true));
 		click_and_settle(&mut cx, window, ctl("head", "file-tree"));
-		assert!(cx.update(|cx| frame.read(cx).progress().read(cx).sheet_open()), "Files ⌘B should open the Chats and files sheet at 900 px");
-		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "reduced motion sheet toggle asked frames at rest");
+		assert!(sidebar_shown(&mut cx, window), "Files ⌘B should open the sidebar at 900 px");
+		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "reduced motion sidebar toggle asked frames at rest");
 	}
 
 	// 2. 640x900 dark Space: 2-line top bar (square-only unlit spaces) and one column.

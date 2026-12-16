@@ -21,7 +21,7 @@ use gs_services::spaces::update_space;
 use super::progress_views::{FULL, progress_full};
 use super::reach::{click_in_sight, open_the_corner_card};
 use super::rules::{self, Found};
-use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, tab_order};
+use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, show_sidebar, tab_order};
 use crate::derive::activity::AgentActionRecord;
 use crate::derive::space_dialog::{SignatureKind, SpaceCheckCard, SpaceCheckOffer, SpaceFields, SpaceSignatureDraft};
 use crate::frame::Frame;
@@ -69,7 +69,7 @@ fn check_progress_continue_and_more_menu() {
 			settle(&mut cx, window);
 
 			assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("progress", "lesson")).is_some()).unwrap(), "the lesson tile is missing at {width}");
-			assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("progress", "chats-and-files")).is_some()).unwrap(), "Chats and files is missing at {width}");
+			assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("head", "file-tree")).is_some()).unwrap(), "the sidebar's key is missing at {width}");
 			if !reduce_motion && width == 1500. {
 				headless::save_picture(&mut cx, window, "progress-lesson-1500");
 			}
@@ -254,9 +254,9 @@ fn check_space_check_corner_card_and_note_preview() {
 	click_and_settle(&mut cx, window, ctl("space-notice", "close"));
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("space-notice")).is_none()).unwrap(), "SpaceCheck card did not close");
 
-	// The Chats and files sheet lists what was made in the space under Made.
-	click_and_settle(&mut cx, window, ctl("progress", "chats-and-files"));
-	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("progress:made")).is_some()).unwrap(), "Made section missing");
+	// The sidebar lists what was made in the space under Made.
+	show_sidebar(&mut cx, window);
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("ow-files:made")).is_some()).unwrap(), "Made section missing");
 	let _ = std::fs::remove_dir_all(&temp);
 }
 
@@ -383,13 +383,12 @@ fn check_live_space_and_lesson_services() {
 		cx.update(|cx| frame.read(cx).place() == Place::Space { id: target_id.clone(), page: SpacePage::Progress })
 	});
 	assert_eq!(env.app.stores.spaces.get_space(closed_id.as_ref()).unwrap()["closed"].as_bool(), Some(false));
-	// Once reopened, the space's Chats and files sheet lists the chat it kept while closed.
+	// Once reopened, the space's sidebar lists the chat it kept while closed.
 	let row = ctl("ow-files", &format!("chat-{kept_id}"));
 	let window = env.window;
-	env.until("the reopened space's page to settle", |cx, _| cx.update_window(window, |_, window, _| window.try_find(ctl("progress", "chats-and-files")).is_some()).unwrap());
-	click_and_settle(&mut env.cx, env.window, ctl("progress", "chats-and-files"));
-	env.until("the reopened space's sheet to list its chat", |cx, _| cx.update_window(window, |_, window, _| window.try_find(row.clone()).is_some()).unwrap());
-	click_and_settle(&mut env.cx, env.window, ctl("chats-files", "back"));
+	env.until("the reopened space's page to settle", |cx, _| cx.update_window(window, |_, window, _| window.try_find(ctl("head", "file-tree")).is_some()).unwrap());
+	show_sidebar(&mut env.cx, env.window);
+	env.until("the reopened space's sidebar to list its chat", |cx, _| cx.update_window(window, |_, window, _| window.try_find(row.clone()).is_some()).unwrap());
 
 	// Edit space fills its fields from the record, and Save closes it: both land in a callback
 	// that already holds the dialog.

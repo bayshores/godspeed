@@ -1,8 +1,7 @@
 //! A space's page (`SpacePage::Progress`) state and model, with no look in it. `ProgressPage` keeps
-//! what lasts only while the window is open (the Chats and files sheet and its Find field, the
-//! files filter, collapsed file groups, the chats list's expansion, scroll handles, the page's
-//! motion, the mock dialog, the enlarged document view) and reads the column and right-tab state
-//! the chat's columns keep from `ViewState`.
+//! what lasts only while the window is open (the sidebar's Find field, collapsed file groups, the
+//! chats list's expansion, scroll handles, the page's motion, the mock dialog, the enlarged
+//! document view) and reads the right column's state from `ViewState`.
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -27,7 +26,6 @@ use crate::derive::one_window::{
 use crate::derive::space_page::{Held, SpaceWords, large};
 use crate::frame::Frame;
 use crate::kit::dialog::{Modal, Open};
-use crate::kit::one_window::chats_rail::clear_chat_filter;
 use crate::kit::one_window::right_column::RightGapData;
 use crate::motion::moment::Moment;
 use crate::records::Read;
@@ -44,8 +42,6 @@ pub(crate) struct ProgressPage {
 	scroll: ScrollHandle,
 	side_scroll: ScrollHandle,
 	file_body_scroll: ScrollHandle,
-	/// The Chats and files sheet, from its opening to the end of its leave.
-	pub(super) sheet: Option<Open>,
 	/// While the open file covers the page: its keys, and the focus it gives back on close.
 	file_cover: Option<Open>,
 	/// Every deadline shows under the large words, not only the first three after the nearest.
@@ -53,30 +49,29 @@ pub(crate) struct ProgressPage {
 	/// The teacher's note shows whole, not cut on its one line. Not kept: a page arrives folded.
 	whole_note: bool,
 	pub(crate) motion: SpaceMotion,
-	/// The one Find field of the space's lists: in the Chats and files sheet it finds chats and files,
-	/// in the column beside a chat only chats. Each well says which.
-	pub(crate) chat_filter: Entity<InputState>,
-	pub(crate) chat_filter_query: String,
-	/// Set when `open()` switches to a different space so stale `InputState` values clear on the
-	/// next render that has a `Window`.
-	pending_clear_filters: Cell<bool>,
-	/// Collapsed file groups in the Space left `Files` section.
+	/// The sidebar's Find field, which finds the space's chats and files.
+	pub(crate) find: Entity<InputState>,
+	pub(crate) find_query: String,
+	/// Set when `open()` switches to a different space so the stale `InputState` value clears on
+	/// the next render that has a `Window`.
+	pending_find_clear: Cell<bool>,
+	/// Collapsed file groups in the sidebar's `Files` list.
 	pub(crate) files_collapsed: HashSet<SharedString>,
 	pub(crate) files_scroll: ScrollHandle,
-	/// Whether `Chats` / narrow `Earlier` rows are expanded past the initial cap.
+	/// Whether the sidebar's `Chats` rows are expanded past the initial cap.
 	pub(crate) earlier: EarlierState,
 	pub(super) mock_modal: Option<Modal<NewMockModal>>,
 	pub(super) enlarged_file: Option<EnlargedRightFile>,
 	pub(super) _mock_check: Task<()>,
-	_chat_filter_sub: Subscription,
+	_find_sub: Subscription,
 }
 
 impl ProgressPage {
 	pub(crate) fn new(frame: WeakEntity<Frame>, app: Option<Arc<gs_services::App>>, window: &mut Window, cx: &mut Context<Self>) -> ProgressPage {
-		let chat_filter = cx.new(|cx| InputState::new(window, cx));
-		let _chat_filter_sub = cx.subscribe_in(&chat_filter, window, |page, input, event, _, cx| {
+		let find = cx.new(|cx| InputState::new(window, cx));
+		let _find_sub = cx.subscribe_in(&find, window, |page, input, event, _, cx| {
 			if matches!(event, InputEvent::Change) {
-				page.chat_filter_query = input.read(cx).value().to_string();
+				page.find_query = input.read(cx).value().to_string();
 				cx.notify();
 			}
 		});
@@ -87,21 +82,20 @@ impl ProgressPage {
 			scroll: ScrollHandle::new(),
 			side_scroll: ScrollHandle::new(),
 			file_body_scroll: ScrollHandle::new(),
-			sheet: None,
 			file_cover: None,
 			all_deadlines: false,
 			whole_note: false,
 			motion: SpaceMotion::new(cx),
-			chat_filter,
-			chat_filter_query: String::new(),
-			pending_clear_filters: Cell::new(false),
+			find,
+			find_query: String::new(),
+			pending_find_clear: Cell::new(false),
 			files_collapsed: HashSet::new(),
 			files_scroll: ScrollHandle::new(),
 			earlier: EarlierState::default(),
 			mock_modal: None,
 			enlarged_file: None,
 			_mock_check: Task::ready(()),
-			_chat_filter_sub,
+			_find_sub,
 		}
 	}
 
@@ -109,11 +103,10 @@ impl ProgressPage {
 	pub(crate) fn open(&mut self, space: &SharedString) {
 		if self.space.as_ref() != Some(space) {
 			self.space = Some(space.clone());
-			self.chat_filter_query.clear();
-			self.pending_clear_filters.set(true);
+			self.find_query.clear();
+			self.pending_find_clear.set(true);
 			self.files_collapsed.clear();
 			self.earlier.reset();
-			self.sheet = None;
 			self.all_deadlines = false;
 			self.scroll.set_offset(point(px(0.), px(0.)));
 			self.file_body_scroll.set_offset(point(px(0.), px(0.)));
@@ -125,9 +118,9 @@ impl ProgressPage {
 
 	/// Empties the Find field after a switch of spaces, so a query typed in one space never shows in
 	/// another.
-	pub(crate) fn flush_pending_filter_clears(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		if self.pending_clear_filters.replace(false) {
-			self.chat_filter.update(cx, |input, cx| {
+	pub(crate) fn flush_pending_find_clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		if self.pending_find_clear.replace(false) {
+			self.find.update(cx, |input, cx| {
 				if !input.value().is_empty() {
 					input.set_value("", window, cx);
 				}
@@ -135,39 +128,11 @@ impl ProgressPage {
 		}
 	}
 
-	/// Focuses the rail-aligned `Find chats` input in the Space left column.
-	pub(crate) fn focus_chat_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		self.flush_pending_filter_clears(window, cx);
-		self.chat_filter.update(cx, |input, cx| input.focus(window, cx));
+	/// Focuses the sidebar's Find field.
+	pub(crate) fn focus_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		self.flush_pending_find_clear(window, cx);
+		self.find.update(cx, |input, cx| input.focus(window, cx));
 		cx.notify();
-	}
-
-	/// Opens the Chats and files sheet, with its Find field focused when `find` is set.
-	pub(crate) fn open_sheet(&mut self, find: bool, window: &mut Window, cx: &mut Context<Self>) {
-		if !self.sheet.as_ref().is_some_and(|sheet| !sheet.closing()) {
-			let back_to = window.focused(cx).unwrap_or_else(|| cx.focus_handle());
-			self.sheet = Some(Open::new(back_to, window, cx));
-			// The lists' scroll is shared with the column beside a chat; the sheet opens at its top.
-			self.files_scroll.set_offset(point(px(0.), px(0.)));
-		}
-		if find {
-			self.focus_chat_filter(window, cx);
-		}
-		cx.notify();
-	}
-
-	/// Closes the Chats and files sheet and empties its Find field.
-	pub(crate) fn close_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		if let Some(sheet) = self.sheet.as_mut().filter(|sheet| !sheet.closing()) {
-			sheet.close(window, cx);
-			clear_chat_filter(&mut self.chat_filter_query, &self.chat_filter, window, cx);
-			cx.notify();
-		}
-	}
-
-	/// Whether the Chats and files sheet is open and not leaving.
-	pub(crate) fn sheet_open(&self) -> bool {
-		self.sheet.as_ref().is_some_and(|sheet| !sheet.closing())
 	}
 
 	/// The page arrives: its motion starts at rest, an open file that covers it takes the focus
@@ -218,21 +183,9 @@ impl ProgressPage {
 		cx.notify();
 	}
 
-	/// Leaving the page drops the sheet at once (its Find words empty on the next draw), and gives
-	/// the space whose file pane was leaving, so its file closes at once.
+	/// Leaving the page gives the space whose file pane was leaving, so its file closes at once.
 	pub(crate) fn leave_page(&mut self) -> Option<SharedString> {
-		if self.sheet.take().is_some() {
-			self.chat_filter_query.clear();
-			self.pending_clear_filters.set(true);
-		}
 		self.motion.take_closing_pane()
-	}
-
-	/// Drops the sheet once its leave has ended.
-	pub(crate) fn prune_sheet(&mut self, window: &mut Window, cx: &App) {
-		if self.sheet.as_ref().is_some_and(|sheet| sheet.gone(window, cx)) {
-			self.sheet = None;
-		}
 	}
 
 	/// Toggles collapse state of one group in the left `Files` section.
@@ -309,21 +262,16 @@ pub(crate) struct ProgressModel {
 	pub(crate) ask_model: Rc<AskModel>,
 	/// Shared `FilesPage` entity powering the right-column `File` viewer.
 	pub(crate) files_page: Entity<FilesPage>,
-	/// The Chats and files sheet while open or leaving.
-	pub(crate) sheet: Option<Open>,
 	pub(crate) all_deadlines: bool,
 	pub(crate) whole_note: bool,
 	/// Teacher question card at the top of the right column when a gap exists for this space.
 	pub(crate) right_gap: Option<RightGapData>,
-	/// Persistent left/right column open flags, active right tab, and open right file from `ViewState`.
-	pub(crate) left_open: bool,
+	/// Whether the right column is open, its active tab, and its open file from `ViewState`.
 	pub(crate) right_open: bool,
 	pub(crate) right_tab: RightTab,
 	pub(crate) open_right_file: Option<OpenRightFile>,
-	pub(crate) chat_filter_input: Entity<InputState>,
-	pub(crate) chat_filter_query: String,
-	/// The sheet's Find words, which narrow the files while the sheet is open.
-	pub(crate) files_query: String,
+	pub(crate) find_input: Entity<InputState>,
+	pub(crate) find_query: String,
 	pub(crate) files_collapsed: HashSet<SharedString>,
 	pub(crate) files_scroll: ScrollHandle,
 	pub(crate) earlier_expanded: bool,
@@ -336,8 +284,7 @@ pub(crate) struct Shown {
 	/// The large words and the lesson tile's words.
 	pub(crate) words: Rc<SpaceWords>,
 	pub(crate) continue_hero: Option<ContinueHero>,
-	/// The chats the sheet and the chat's left column list (5 at rest, or all when expanded or
-	/// found).
+	/// The chats the sidebar lists (5 at rest, or all when expanded or found).
 	pub(crate) left_chats: Vec<LeftChatRow>,
 	pub(crate) total_space_chats: usize,
 	pub(crate) featured_deadline: Option<FeaturedDeadline>,
@@ -364,16 +311,13 @@ impl ProgressModel {
 		let space_rec = data.spaces.ready().and_then(|spaces| spaces.iter().find(|space| &space.id == id));
 		let space = space_rec.map_or_else(|| SpaceRef { id: id.clone(), name: SharedString::default(), color_index: 0 }, SpaceRef::of);
 		let tab = data.spaces.ready().and_then(|spaces| spaces.iter().filter(|space| !space.closed).position(|space| &space.id == id)).unwrap_or_default();
-		let left_open = view.left_open(id);
 		let right_open = view.right_open(id);
 		let right_tab = view.right_tab(id);
 		let open_right_file = view.open_right_file(id).cloned();
 
 		let state = page.read(cx);
 		let sessions = data.lessons.ready().map(Vec::as_slice).unwrap_or(&[]);
-		let chat_q = state.chat_filter_query.clone();
-		// The sheet's one Find field finds its files too.
-		let filter_q = if state.sheet_open() { chat_q.clone() } else { String::new() };
+		let find_q = state.find_query.clone();
 		let earlier_exp = state.earlier.expanded;
 		let open_file_id = open_right_file.as_ref().map(|f| f.file_id.as_ref());
 		let shown = match (&data.spaces, data.progress.get(id), &data.deadlines) {
@@ -383,7 +327,7 @@ impl ProgressModel {
 				deadlines,
 				&space,
 				sessions,
-				(&chat_q, &filter_q, earlier_exp, open_file_id),
+				(&find_q, earlier_exp, open_file_id),
 				now_ms,
 			)),
 			(_, Some(Read::Waiting { since }), _) | (Read::Waiting { since }, _, _) | (_, _, Read::Waiting { since }) => Read::Waiting { since: *since },
@@ -408,17 +352,14 @@ impl ProgressModel {
 			tab,
 			ask_model,
 			files_page,
-			sheet: state.sheet.clone(),
 			all_deadlines: state.all_deadlines,
 			whole_note: state.whole_note,
 			right_gap,
-			left_open,
 			right_open,
 			right_tab,
 			open_right_file,
-			chat_filter_input: state.chat_filter.clone(),
-			chat_filter_query: chat_q,
-			files_query: filter_q,
+			find_input: state.find.clone(),
+			find_query: find_q,
 			files_collapsed: state.files_collapsed.clone(),
 			files_scroll: state.files_scroll.clone(),
 			earlier_expanded: earlier_exp,
@@ -433,7 +374,7 @@ fn shown_space(
 	deadlines: &Deadlines,
 	space: &SpaceRef,
 	sessions: &[crate::derive::search::LessonSummary],
-	(chat_query, filter_query, earlier_expanded, open_file_id): (&str, &str, bool, Option<&str>),
+	(find_query, earlier_expanded, open_file_id): (&str, bool, Option<&str>),
 	now_ms: i64,
 ) -> Shown {
 	let id = &space.id;
@@ -441,7 +382,7 @@ fn shown_space(
 	let continue_hero = space_continue_hero(space, progress, &open);
 	let lesson_refs: Vec<&LessonRow> = progress.lessons.iter().collect();
 	let left_limit = (!earlier_expanded).then_some(SPACE_LEFT_CHATS_LIMIT);
-	let (left_chats, total_space_chats) = left_chats(sessions, &lesson_refs, id.as_ref(), chat_query, left_limit);
+	let (left_chats, total_space_chats) = left_chats(sessions, &lesson_refs, id.as_ref(), find_query, left_limit);
 	let dl_prog: HashMap<&str, &DeadlineProgress> = progress.deadlines.iter().map(|d| (d.id.as_ref(), d)).collect();
 	let space_slice = [space.clone()];
 	let (featured_deadline, later_deadlines) = right_deadlines(&open, &space_slice, &dl_prog, now_ms);
@@ -452,7 +393,7 @@ fn shown_space(
 	let held = Held {
 		// A plain chat counts as working in the space, as a lesson does.
 		last: progress.lessons.iter().map(|lesson| lesson.updated_at.as_str()).chain(sessions.iter().filter(|chat| chat.space_id.as_ref() == Some(id)).map(|chat| chat.updated_at.as_ref())).max(),
-		// Counted without the sheet's Find, which only narrows the lists.
+		// Counted without Find, which only narrows the lists.
 		nothing: !sessions.iter().any(|chat| chat.space_id.as_ref() == Some(id)) && progress.lessons.is_empty() && progress.space_files.is_empty() && made.is_empty(),
 		note: progress.note.as_ref().map(|note| &note.text),
 	};
@@ -463,7 +404,7 @@ fn shown_space(
 		.filter(|f| crate::kit::files_tab::model::is_new_folder_file(f, now_ms))
 		.map(|f| f.id.as_ref())
 		.collect();
-	let left_files = space_file_groups(&progress.space_files, filter_query, &new_ids);
+	let left_files = space_file_groups(&progress.space_files, find_query, &new_ids);
 	let open_file_meta = open_file_id.map(|fid| {
 		progress
 			.space_files

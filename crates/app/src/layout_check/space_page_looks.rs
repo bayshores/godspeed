@@ -9,9 +9,9 @@ use gpui_kit::{AnyWindowHandle, Bounds, ElementId, HeadlessAppContext, Pixels, p
 use gs_base::clock;
 
 use super::progress_views::{FULL, SPARSE, many_deadlines, new_space, progress_full};
-use super::reach::{click_in_sight, every_key_clears_the_corner, sized_up};
+use super::reach::{click_in_sight, every_key_clears_the_corner, region_bounds, sized_up};
 use super::space_page_motion::next_frame;
-use super::{HEIGHT, check_frame_rules, frames_asked_at_rest, max_channel_diff, open_in, sample_pixel, settle, tab_to};
+use super::{HEIGHT, check_frame_rules, frames_asked_at_rest, max_channel_diff, open_in, sample_pixel, settle, show_sidebar, tab_to};
 use crate::headless;
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -190,59 +190,32 @@ fn under_reduce_motion_the_note_unfolds_at_once() {
 	assert!(end > rest && (next - end).abs() < px(0.5), "under Reduce Motion what is under the note went from {rest:?} to {next:?}, then {end:?}");
 }
 
-/// In the sheet every key is a full-size key, and adding files is the word tile the empty page
+/// In the sidebar every key is a full-size key, and adding files is the word tile the empty page
 /// uses, never a bare "+".
 #[test]
-fn the_sheets_keys_are_full_size() {
+fn the_sidebars_keys_are_full_size() {
 	let (mut cx, window, _) = open_in(size(px(1440.), px(HEIGHT)), |_| progress_full(clock::now_ms()), space(FULL));
 	settle(&mut cx, window);
-	click_in_sight(&mut cx, window, ctl("progress", "chats-and-files"));
-	settle(&mut cx, window);
+	show_sidebar(&mut cx, window);
 	for thing in ["new-chat", "all-sessions", "add"] {
 		let key = drawn(&mut cx, window, ctl("ow-files", thing));
-		assert!(f32::from(key.size.height) >= 39.5, "the sheet's {thing} key is {} tall, not 40", f32::from(key.size.height));
+		assert!(f32::from(key.size.height) >= 39.5, "the sidebar's {thing} key is {} tall, not 40", f32::from(key.size.height));
 	}
-	assert!(shows(&mut cx, window, "txt:ow-files:add"), "the sheet's Add files key has no words");
+	assert!(shows(&mut cx, window, "txt:ow-files:add"), "the sidebar's Add files key has no words");
 }
 
-/// In the shortest, narrowest window, with the teacher's card in the corner, the sheet ends above
-/// it, so none of its rows is ever under it, and the gate sees the two.
+/// In the shortest, narrowest window, with the teacher's card in the corner, the sidebar over the
+/// page ends left of it, so none of its rows is ever under it, and the gate sees the two.
 #[test]
-fn the_sheet_ends_above_the_corner_card() {
+fn the_sidebar_over_the_page_ends_left_of_the_corner_card() {
 	let (mut cx, window, _) = open_in(size(px(720.), px(600.)), |_| progress_full(clock::now_ms()), space(FULL));
 	settle(&mut cx, window);
-	click_in_sight(&mut cx, window, ctl("progress", "chats-and-files"));
-	settle(&mut cx, window);
-	let (sheet, corner) = (drawn(&mut cx, window, reg("chats-files:sheet")), drawn(&mut cx, window, reg("corner-slot")));
-	assert!(sheet.bottom() <= corner.top(), "the sheet {sheet:?} reaches under the corner card {corner:?}");
+	show_sidebar(&mut cx, window);
+	let sidebar = cx.update_window(window, |_, window, _| region_bounds(window, "reg:sidebar")).unwrap().expect("the sidebar is not drawn");
+	let corner = drawn(&mut cx, window, reg("corner-slot"));
+	assert!(sidebar.right() <= corner.left(), "the sidebar {sidebar:?} reaches under the corner card {corner:?}");
 	let breaches = check_frame_rules(&mut cx, window, Width::Narrow);
-	assert!(breaches.is_empty(), "the sheet over a corner card breaks the rules: {breaches:#?}");
-}
-
-/// In a window 600 tall with three corner cards wanting the corner, the sheet still shows its head
-/// and the chats' head and two rows whole above the one that shows.
-#[test]
-fn the_sheet_keeps_its_head_and_two_rows_while_three_corner_cards_want_the_corner() {
-	let (mut cx, window, frame) = open_in(size(px(720.), px(600.)), |_| progress_full(clock::now_ms()), space(FULL));
-	cx.update(|cx| frame.update(cx, two_more_cards));
-	settle(&mut cx, window);
-	cx.update_window(window, |_, window, cx| window.press("secondary-b", cx)).unwrap();
-	settle(&mut cx, window);
-	let lists = drawn(&mut cx, window, reg("scroll:chats-files"));
-	let rows: Vec<Bounds<Pixels>> = cx
-		.update_window(window, |_, window, _| {
-			let mut rows: Vec<Bounds<Pixels>> = window
-				.elements()
-				.into_iter()
-				.filter(|el| matches!(el.path().last(), Some(ElementId::Name(name)) if name.strip_prefix("ctl:ow-files:chat-").is_some_and(|rest| !rest.starts_with("filter") && !rest.starts_with("steps"))))
-				.map(|el| el.bounds())
-				.collect();
-			rows.sort_by(|a, b| a.top().partial_cmp(&b.top()).unwrap());
-			rows
-		})
-		.unwrap();
-	assert!(rows.len() >= 2, "the sheet lists {} chats, not two or more", rows.len());
-	assert!(rows[1].bottom() <= lists.bottom() + px(0.5), "the sheet's lists {lists:?} end before its second chat row {:?}", rows[1]);
+	assert!(breaches.is_empty(), "the sidebar beside a corner card breaks the rules: {breaches:#?}");
 }
 
 /// Makes the old-setup and update cards want the corner beside the teacher's, three cards in all.
@@ -428,22 +401,21 @@ fn answering_the_corner_card_brings_the_next_once_it_has_left() {
 fn a_made_rows_count_is_level_with_its_name() {
 	let (mut cx, window, _) = open_in(size(px(1440.), px(HEIGHT)), |_| progress_full(clock::now_ms()), space(FULL));
 	settle(&mut cx, window);
-	click_in_sight(&mut cx, window, ctl("progress", "chats-and-files"));
-	settle(&mut cx, window);
+	show_sidebar(&mut cx, window);
 	let pairs: Vec<(Bounds<Pixels>, Bounds<Pixels>)> = cx
 		.update_window(window, |_, window, _| {
 			window
 				.elements()
 				.into_iter()
 				.filter_map(|el| match el.path().last() {
-					Some(ElementId::Name(name)) => name.strip_prefix("txt:progress:made-meta-").map(|id| (id.to_owned(), el.bounds())),
+					Some(ElementId::Name(name)) => name.strip_prefix("txt:ow-files:made-meta-").map(|id| (id.to_owned(), el.bounds())),
 					_ => None,
 				})
-				.filter_map(|(id, meta)| window.try_find(ElementId::Name(format!("txt:progress:made-{id}").into())).map(|name| (name.bounds(), meta)))
+				.filter_map(|(id, meta)| window.try_find(ElementId::Name(format!("txt:ow-files:made-{id}").into())).map(|name| (name.bounds(), meta)))
 				.collect()
 		})
 		.unwrap();
-	assert!(!pairs.is_empty(), "the sheet shows no Made rows");
+	assert!(!pairs.is_empty(), "the sidebar shows no Made rows");
 	let line = cx.update(|cx| f32::from(cx.look().tokens.type_.ui.line));
 	for (name, meta) in pairs {
 		let (name_mid, meta_mid) = (f32::from(name.top()) + line / 2., f32::from(meta.center().y));

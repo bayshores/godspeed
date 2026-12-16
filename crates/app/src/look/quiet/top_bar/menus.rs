@@ -206,23 +206,18 @@ fn page_actions(parts: &FrameParts, wide: f32, window: &mut Window, cx: &mut App
 	}
 }
 
-/// The left column's toggle (`ctl:head:file-tree`, `⌘B`): on every screen but a mock, the "+"
-/// page, and a chat in no space (which has no space or left rail). It is never lit; its column
-/// shows whether it is open, and on a space's page, where it opens the Chats and files sheet, it
-/// shows pressed while the sheet is open.
+/// The sidebar's toggle (`ctl:head:file-tree`, `⌘B`): on every page of an open space. It is never
+/// lit; the sidebar shows whether it is open, and while the sidebar lies over the page, as a
+/// pop-up does, its key shows pressed.
 fn left_column_toggle(parts: &FrameParts, cx: &App) -> Option<BarWord> {
-	if matches!(parts.place, Place::Mock { .. } | Place::NewSpace) || matches!(parts.head, Head::Lesson { space: None, .. }) {
-		return None;
-	}
-	let tip = if parts.spaces.is_empty() { "Chats" } else { "Chats and files" };
-	let (frame, open) = (parts.frame.clone(), parts.left_col_open);
-	let pending = open && matches!(parts.place, Place::Space { page: SpacePage::Progress, .. });
+	let sidebar = parts.sidebar.as_ref().filter(|sidebar| sidebar.here)?;
+	let (frame, open, over) = (parts.frame.clone(), sidebar.open, sidebar.keys.is_some());
 	Some(BarWord::new("head:file-tree", f32::from(cx.look().tokens.size.bar_tile_h()), move |_, cx| {
 		let frame = frame.clone();
-		bar_tile::icon("head", "file-tree", IconName::PanelLeft, tip, cx)
+		bar_tile::icon("head", "file-tree", IconName::PanelLeft, "Chats and files", cx)
 			.aria_expanded(open)
-			.pending(pending)
-			.on_click(move |_, window, cx| frame.update(cx, |frame, cx| frame.toggle_file_tree(window, cx)))
+			.pending(over)
+			.on_click(move |_, window, cx| frame.update(cx, |frame, cx| frame.toggle_sidebar(window, cx)))
 			.into_any_element()
 	}))
 }

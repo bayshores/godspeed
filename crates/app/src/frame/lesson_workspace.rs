@@ -1,7 +1,7 @@
-//! Wide (`>= 960 pt`) 3-column chat workspace composer for a chat in a space, combining
-//! `quiet::lesson_middle_sheet` with the space's left/right workspace columns, a right-column mode
-//! switcher (`Plan / File / Deadlines`), enlarged overlays, and plan-start auto-reveal. A chat in
-//! no space is drawn alone, at every width.
+//! Wide (`>= 960 pt`) chat workspace composer for a chat in a space, combining
+//! `quiet::lesson_middle_sheet` with the space's right column, its mode switcher
+//! (`Plan / File / Deadlines`), enlarged overlays, and plan-start auto-reveal. A chat in no space
+//! is drawn alone, at every width.
 
 use std::rc::Rc;
 
@@ -14,7 +14,7 @@ use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY};
 use crate::derive::plan_map::plan_branches;
 use crate::kit::one_window::right_plan::{RightHomeworkItem, RightPlanData, RightPlanStep};
 use crate::kit::one_window::right_switcher::{RightWorkspaceModel, right_workspace_column};
-use crate::kit::one_window::{INLINE_BODY_PAD_X, TWO_COL_AT, ThreeColSpec, fits_three_columns, middle_inner_width, three_column_shell};
+use crate::kit::one_window::{ChatColumns, INLINE_BODY_PAD_X, TWO_COL_AT, chat_columns, middle_inner_width};
 use crate::kit::reg_fills;
 use crate::kit::writing_row::OnPress;
 use crate::look::compose::Room;
@@ -68,9 +68,10 @@ impl Frame {
 		self.lesson_plan_active = (chat_id, Some(ws_key), has_active_plan);
 	}
 
-	/// Builds the renderer closure for `Place::SavedLesson(id)`: a chat in a space at `>= TWO_COL_AT`
-	/// uses `three_column_shell` with the space's side columns; a narrower window, or a chat in no
-	/// space, has the standalone fixed-height flex chat sheet with the compact top plan bar.
+	/// Builds the renderer closure for `Place::SavedLesson(id)`: a chat in a space, its page
+	/// `>= TWO_COL_AT` wide, uses `chat_columns` with the space's right column; a narrower page, or
+	/// a chat in no space, has the standalone fixed-height flex chat sheet with the compact top plan
+	/// bar.
 	pub(super) fn lesson_page(&mut self, id: &SharedString, frame: &Entity<Frame>, cx: &App) -> PageRenderer {
 		let space = self.lesson_space_id(id, cx);
 		let lesson_model = {
@@ -112,18 +113,12 @@ fn render_space_chat(
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
-	let three_col = fits_three_columns(room.size.width);
-	let chat_id = lesson_model.chat_id(cx);
-	let reading_file_id = lesson_model.reading_file_id(cx);
 	let kept_items = lesson_model.kept_items(cx);
 	let plan_data = lesson_model.plan_for_right(cx).map(|snap| build_right_plan(snap, &lesson_model.page, cx));
 	let has_active_plan = plan_data.is_some();
 
-	let (left, right) = match progress_model.shown.ready() {
+	let right = match progress_model.shown.ready() {
 		Some(shown) => {
-			let left = three_col.then(|| {
-				quiet::space_left_from_progress(progress_model, shown, chat_id.as_ref(), reading_file_id.as_ref(), outgoing, window, cx)
-			});
 			let open_file_id = progress_model.open_right_file.as_ref().map(|f| &f.file_id);
 			let hovered_page = lesson_model.hovered_citation_page(open_file_id, cx);
 			let open_file = quiet::space_right_file_data(progress_model, shown, has_active_plan, hovered_page);
@@ -150,10 +145,10 @@ fn render_space_chat(
 				window,
 				cx,
 			);
-			(left, Some(right))
+			Some(right)
 		}
 		None => {
-			let right = plan_data.map(|plan| {
+			plan_data.map(|plan| {
 				let tab_frame = progress_model.frame.clone();
 				let tab_space = progress_model.space.id.clone();
 				let on_select_tab = Rc::new(move |tab: RightTab, _: &mut Window, cx: &mut App| {
@@ -176,41 +171,20 @@ fn render_space_chat(
 					window,
 					cx,
 				)
-			});
-			(None, right)
+			})
 		}
 	};
 
-	let middle = middle_chat_for_shell(lesson_model, room, progress_model.left_open && left.is_some(), progress_model.right_open && right.is_some(), window, cx);
-	let shell = three_column_shell(
-		ThreeColSpec {
-			id: "lesson",
-			room,
-			max_w: None,
-			left_open: progress_model.left_open,
-			right_open: progress_model.right_open,
-			left,
-			middle,
-			right,
-		},
-		window,
-		cx,
-	);
+	let middle = middle_chat_for_shell(lesson_model, room, progress_model.right_open && right.is_some(), window, cx);
+	let shell = chat_columns(ChatColumns { room, right_open: progress_model.right_open, middle, right }, window, cx);
 	let lesson_over = (!outgoing).then(|| lesson_model.page.update(cx, |page, cx| page.enlarged_over(room.size.height, window, cx))).flatten();
 	let progress_over = if outgoing { Vec::new() } else { quiet::progress_overlays(progress_model, room.size.height, window, cx) };
 	wrap_lesson_workspace(room, shell, lesson_over, progress_over)
 }
 
-fn middle_chat_for_shell(
-	lesson_model: &LessonModel,
-	room: Room,
-	left_open: bool,
-	right_open: bool,
-	window: &mut Window,
-	cx: &mut App,
-) -> AnyElement {
+fn middle_chat_for_shell(lesson_model: &LessonModel, room: Room, right_open: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let mut middle_size = room.size;
-	middle_size.width = px(middle_inner_width(room, left_open, right_open) + INLINE_BODY_PAD_X);
+	middle_size.width = px(middle_inner_width(room, right_open) + INLINE_BODY_PAD_X);
 	quiet::lesson_middle_sheet(lesson_model, Room::of(middle_size), window, cx)
 }
 
@@ -535,7 +509,7 @@ mod tests {
 		});
 		settle(&mut cx_h, win_h);
 		assert!(cx_h.update_window(win_h, |_, window, _| window.try_find(reg("lesson:narrow-plan-bar")).is_some()).unwrap());
-		assert!(region_w(&mut cx_h, win_h, "reg:ow:lesson:left|").is_none());
+		assert!(region_w(&mut cx_h, win_h, "reg:sidebar|").is_none());
 		assert!(region_w(&mut cx_h, win_h, "reg:ow:lesson:right|").is_none());
 		assert!(!cx_h.update_window(win_h, |_, window, cx| frame_h.read(cx).has_right_column(window, cx)).unwrap());
 		headless::save_picture(&mut cx_h, win_h, "p3-w2-unsorted-chat-plan-1440");

@@ -20,7 +20,7 @@ use super::screens_deadlines::prepare_deadline_detail;
 use super::screens_graph::prepare_space_graph;
 use super::screens_mock::prepare_running_text;
 use super::screens_one_window::{PROB, one_window_snapshot, shows};
-use super::{check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, tab_order};
+use super::{check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, sidebar_shown, tab_order};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
@@ -83,7 +83,7 @@ fn one_window_phase_2_screens_interactions_zoom_and_motion() {
 	check_graph_whole_window_and_file_chip(now);
 	check_deadline_whole_window(now);
 	check_mock_exam_whole_window(now);
-	check_sheet_motion(now);
+	check_sidebar_motion(now);
 	check_1280_file_pane_and_leave_reset(now);
 }
 
@@ -92,15 +92,14 @@ fn check_file_pane_screen_and_flows(now: i64) {
 	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| one_window_snapshot(now, 4, true, false), prob_place.clone());
 	settle(&mut cx, window);
 
-	// A file pressed in the Chats and files sheet closes the sheet and opens in the pane.
-	click_and_settle(&mut cx, window, ctl("progress", "chats-and-files"));
+	// A file pressed in the sidebar opens in the pane, and the sidebar beside the page stays.
 	click_and_settle(&mut cx, window, ctl("ow-files", "file-f_l1"));
 	cx.update(|cx| frame.update(cx, |f, cx| f.set_right_file_page(PROB.into(), 12, cx)));
 	seed_pdf_preview(&mut cx, &frame, "f_l1", "Lecture 04: Conditional Probability and Bayes' Rule.pdf", 12, 31);
 	settle(&mut cx, window);
 
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), prob_place, "Opening a file must stay on Space");
-	assert!(!cx.update(|cx| frame.read(cx).progress().read(cx).sheet_open()), "Opening a file must close the sheet");
+	assert!(sidebar_shown(&mut cx, window), "Opening a file must leave the sidebar beside the page");
 	assert!(shows(&mut cx, window, reg("ow-file:view")), "File pane missing");
 	assert!(shows(&mut cx, window, ctl("ow-file", "prev-page")), "PDF prev stepper missing");
 	assert!(shows(&mut cx, window, ctl("ow-file", "next-page")), "PDF next stepper missing");
@@ -216,30 +215,26 @@ fn check_mock_exam_whole_window(now: i64) {
 	headless::save_picture(&mut cx, window, "ow2-05-mock-exam-118");
 }
 
-fn sheet_open(cx: &mut HeadlessAppContext, frame: &Entity<Frame>) -> bool {
-	cx.update(|cx| frame.read(cx).progress().read(cx).sheet_open())
-}
-
-fn check_sheet_motion(now: i64) {
+fn check_sidebar_motion(now: i64) {
 	let prob_place = Place::Space { id: PROB.into(), page: SpacePage::Progress };
 	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| one_window_snapshot(now, 4, true, false), prob_place.clone());
 	settle(&mut cx, window);
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the space's page asked for frames at rest");
 
-	// Halfway through its 0.22 s rise the sheet is there and still coming in.
-	cx.update_window(window, |_, window, cx| window.click(ctl("progress", "chats-and-files"), cx)).unwrap();
-	cx.background_executor.advance_clock(Duration::from_millis(110));
+	// Partway through its slide out the sidebar is still there, and gone once the slide ends.
+	cx.update_window(window, |_, window, cx| window.click(ctl("head", "file-tree"), cx)).unwrap();
+	cx.background_executor.advance_clock(Duration::from_millis(60));
 	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
-	assert!(shows(&mut cx, window, reg("chats-files:sheet")), "the sheet did not start rising");
+	assert!(sidebar_shown(&mut cx, window), "the sidebar vanished instead of sliding out");
 	settle(&mut cx, window);
-	assert!(sheet_open(&mut cx, &frame));
-	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the open sheet asked for frames at rest");
+	assert!(!sidebar_shown(&mut cx, window), "the sidebar stayed after its key");
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the closed sidebar asked for frames at rest");
 
-	// Under Reduce motion it closes cleanly with 0 frames at rest.
+	// Under Reduce motion it opens cleanly with 0 frames at rest.
 	cx.update(|cx| cx.set_reduce_motion(true));
-	click_and_settle(&mut cx, window, ctl("chats-files", "back"));
-	assert!(!shows(&mut cx, window, reg("chats-files:sheet")), "the sheet stayed after Back");
-	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the closed sheet asked for frames at rest");
+	click_and_settle(&mut cx, window, ctl("head", "file-tree"));
+	assert!(sidebar_shown(&mut cx, window), "the sidebar did not open under Reduce motion");
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the open sidebar asked for frames at rest");
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), prob_place);
 }
 
@@ -257,13 +252,13 @@ fn check_1280_file_pane_and_leave_reset(now: i64) {
 	headless::save_picture(&mut cx, window, "ow2-06-file-opened-1280");
 	click_and_settle(&mut cx, window, ctl("ow-right", "file-close"));
 
-	// The sheet open when the learner leaves for the Graph is closed on the way back.
-	click_and_settle(&mut cx, window, ctl("progress", "chats-and-files"));
-	assert!(sheet_open(&mut cx, &frame));
+	// The sidebar stays beside the space's Graph, and is there on the way back.
+	assert!(sidebar_shown(&mut cx, window));
 	click_and_settle(&mut cx, window, ctl("head", "space-graph"));
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Space { id: PROB.into(), page: SpacePage::Graph });
+	assert!(sidebar_shown(&mut cx, window), "the sidebar left the space's Graph");
 	click_and_settle(&mut cx, window, ctl("head", "space-graph"));
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), prob_place);
-	assert!(!sheet_open(&mut cx, &frame), "Returning to the space's page must not bring back the sheet left open");
+	assert!(sidebar_shown(&mut cx, window), "the sidebar did not stay on the way back from the Graph");
 	assert!(shows(&mut cx, window, ctl("progress", "lesson")), "the space's page did not show after returning from Graph");
 }

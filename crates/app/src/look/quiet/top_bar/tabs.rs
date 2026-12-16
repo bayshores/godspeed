@@ -241,14 +241,14 @@ pub(super) fn tab_tile(frame: Option<&Entity<Frame>>, tab: &Tab, crumb: Option<A
 		.into_any_element()
 }
 
-/// A space's tab opens its page, or closes its Chats and files sheet when its page is already open.
+/// A space's tab opens its page, or closes a sidebar that lies over its page when that is already open.
 fn on_tab_click(frame: &Entity<Frame>, tab: &Tab) -> impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static {
 	let target = Place::Space { id: tab.space.id.clone(), page: SpacePage::Progress };
 	let frame = frame.clone();
 	move |_, window, cx| {
 		frame.update(cx, |f, cx| {
 			if f.place() == target {
-				f.progress().update(cx, |p, cx| p.close_sheet(window, cx));
+				f.close_sidebar_over(window, cx);
 			} else {
 				f.go(target.clone(), cx);
 			}

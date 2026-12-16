@@ -38,8 +38,9 @@ const SHEET_TOP: f32 = 8.;
 const SHEET_FOOT: f32 = 20.;
 /// The room between the problem strip and the reading column under it.
 const STRIP_APART: f32 = 16.;
-/// Outer margin around the standalone lesson sheet.
+/// Outer margin around the standalone lesson sheet, and its slimmer one in a room under 960 wide.
 const OUTER_PAD: f32 = 12.;
+const OUTER_PAD_NARROW: f32 = 8.;
 /// The lesson sheet's top and foot padding; the foot's holds the sheet's lip.
 const SHEET_EDGES: f32 = SHEET_TOP + SHEET_FOOT;
 
@@ -57,14 +58,14 @@ pub(crate) fn lesson(model: &LessonModel, room: Room, window: &mut Window, cx: &
 }
 
 /// The elevated middle chat sheet (`reg_fills("lesson:sheet", ...)`) of a chat in a space, ready to
-/// mount directly inside `three_column_shell`'s middle slot. The chat opens its documents in the
+/// mount directly inside `chat_columns`'s middle slot. The chat opens its documents in the
 /// right column.
 pub(crate) fn lesson_middle_sheet(model: &LessonModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	model.page.read(cx).in_wide_workspace.set(true);
 	lesson_sheet_element(model, room, false, window, cx)
 }
 
-fn lesson_sheet_element(model: &LessonModel, room: Room, show_narrow_plan: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+fn lesson_sheet_element(model: &LessonModel, room: Room, alone: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let seen = LessonSeen::of(model, cx);
 	let changed = seen.waits_changed;
 	let space_color = model.space.as_ref().map(|space| space.color_index);
@@ -77,7 +78,7 @@ fn lesson_sheet_element(model: &LessonModel, room: Room, show_narrow_plan: bool,
 	let place = turn_place(seen.open_problem.is_some());
 	let measured = window.use_keyed_state("lesson:sheets-room", cx, |_, _| SheetsRoom::default());
 	let area_measure = measured.clone();
-	let parts = Parts { model, seen: &seen, changed, space_color, accent, place, column_w, side_pad, show_narrow_plan, measured };
+	let parts = Parts { model, seen: &seen, changed, space_color, accent, place, column_w, side_pad, alone, measured };
 	let content = one_column(&parts, window, cx);
 	div()
 		.size_full()
@@ -116,7 +117,7 @@ fn lesson_room(model: &LessonModel, room: Room, window: &mut Window, cx: &mut Ap
 			let used = dock_width(model.dock_width.unwrap_or(default_w), room_w).min((room_w - 480. - 12.).max(260.)) + 12.;
 			let mut inner_size = room.size;
 			inner_size.width = (room.size.width - px(used)).max(px(480.));
-			let body = lesson_body(model, Room::of(inner_size), false, window, cx);
+			let body = lesson_body(model, Room::of(inner_size), false, px(0.), window, cx);
 			return h_flex()
 				.id(outer_id)
 				.size_full()
@@ -127,11 +128,14 @@ fn lesson_room(model: &LessonModel, room: Room, window: &mut Window, cx: &mut Ap
 				.into_any_element();
 		}
 	}
-	lesson_body(model, room, true, window, cx)
+	let beside = window.viewport_size().width - room.size.width;
+	lesson_body(model, room, true, beside, window, cx)
 }
 
-fn lesson_body(model: &LessonModel, room: Room, tag_outer: bool, window: &mut Window, cx: &mut App) -> AnyElement {
-	let outer = if room.size.width < px(TWO_COL_AT) { 8. } else { OUTER_PAD };
+/// `beside` is the room the sidebar takes beside the page. A narrow room's slimmer margin grows
+/// back with it, so the sheet's edges line up with the sidebar's, and never jump as it slides.
+fn lesson_body(model: &LessonModel, room: Room, tag_outer: bool, beside: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
+	let outer = if room.size.width < px(TWO_COL_AT) { (OUTER_PAD_NARROW + f32::from(beside).max(0.)).min(OUTER_PAD) } else { OUTER_PAD };
 	let mut inner_size = room.size;
 	inner_size.width = (room.size.width - px(2. * outer)).max(px(280.));
 	let content = lesson_sheet_element(model, Room::of(inner_size), true, window, cx);
@@ -158,7 +162,8 @@ struct Parts<'a> {
 	place: TurnPlace,
 	column_w: Pixels,
 	side_pad: f32,
-	show_narrow_plan: bool,
+	/// The chat stands alone, with no right column: its page is under 960 wide, or it is in no space.
+	alone: bool,
 	measured: Entity<SheetsRoom>,
 }
 
@@ -238,16 +243,14 @@ fn folder_row(folder: &SharedString, cx: &App) -> AnyElement {
 fn reading_sheet(parts: &Parts<'_>, strip: AnyElement, window: &mut Window, cx: &mut App) -> Div {
 	let seen = parts.seen;
 	let centered = |content: AnyElement| div().w_full().max_w(px(MEASURE)).mx_auto().child(content).into_any_element();
-	// Synchronized with `top_bar.rs` (`show_lesson_crumb`) so `head:title` and `head:more` mount in
-	// exactly one place at every viewport width: a chat in no space keeps them in the bar.
-	let viewport_w = window.viewport_size().width;
-	let show_sheet_head = viewport_w >= px(TWO_COL_AT) && parts.space_color.is_some();
-	let head_el = show_sheet_head.then(|| sheet_header(parts.model, seen, window, cx));
+	// In step with `top_bar.rs` (`show_lesson_crumb`), so `head:title` and `head:more` mount in
+	// exactly one place at every width: a chat that stands alone keeps them in the bar.
+	let head_el = (!parts.alone).then(|| sheet_header(parts.model, seen, window, cx));
 	let folder_el = seen.folder.as_ref().map(|folder| folder_row(folder, cx));
-	// Narrow (< 960 pt) has no right workspace column, so a compact 1-line plan bar sits pinned
-	// above the scrolling chat when a study plan or homework problem list is active.
+	// A chat alone has no right column, so a compact 1-line plan bar sits pinned above the
+	// scrolling chat when a study plan or homework problem list is active.
 	let narrow_plan = parts
-		.show_narrow_plan
+		.alone
 		.then(|| narrow_plan_bar(&parts.model.page, seen.plan_at(), seen.plan_running, seen.keys_rest(), parts.accent, window, cx))
 		.flatten()
 		.map(|bar| div().w_full().max_w(px(MEASURE)).mx_auto().flex_none().pb(px(8.)).child(bar));

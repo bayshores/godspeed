@@ -54,7 +54,7 @@ pub(crate) struct PaneDrag {
 }
 
 /// Empty drag ghost so GPUI shows no floating preview box while dragging a pane edge.
-struct DragGhost;
+pub(crate) struct DragGhost;
 
 impl Render for DragGhost {
 	fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {

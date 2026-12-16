@@ -1,20 +1,16 @@
-//! A space's right-column `Deadlines + Made` hug-content cards:
+//! A space's right-column `Deadlines` hug-content cards:
 //! 1. Teacher question card (`glide_open`) when a gap exists.
 //! 2. Compact hug-content `Deadlines` card: featured next-due well + `30 px` `Study` key + later
 //!    deadline rows + `+ Add a deadline` plate.
-//! 3. Compact hug-content `Made` card: the teacher's files, mocks and Obsidian/Notes.
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
 use gs_core::spaces::space_gaps::Gap;
 
-use crate::derive::one_window::{FeaturedDeadline, LaterDeadline, MadeItem, MadeKind};
+use crate::derive::one_window::{FeaturedDeadline, LaterDeadline};
 use crate::frame::{Frame, go_to};
 use crate::kit::glass;
-use crate::kit::one_window::chats_rail::{CHAT_ROW, ROW_SIDE};
-use crate::kit::one_window::files_column::KeyCallback;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::meters::status_color;
 use crate::kit::sheet::{inset, sheet};
@@ -22,7 +18,7 @@ use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::motion::glide::glide_open;
-use crate::pages::{Place, SpacePage};
+use crate::pages::Place;
 
 /// Gap question card data when the teacher has a question for the learner on this screen.
 #[derive(Clone)]
@@ -35,7 +31,7 @@ pub(crate) struct RightGapData {
 	pub(crate) error: Option<SharedString>,
 }
 
-/// Parameters for rendering the shared right-column `Deadlines + Made` body.
+/// Parameters for rendering the right-column `Deadlines` body.
 pub(crate) struct RightColumnSpec<'a> {
 	pub(crate) page: &'static str,
 	pub(crate) gap: Option<&'a RightGapData>,
@@ -43,20 +39,15 @@ pub(crate) struct RightColumnSpec<'a> {
 	pub(crate) later_deadlines: &'a [LaterDeadline],
 	/// Pre-built `+ Add a deadline` tonal plate key (space-direct or multi-space menu).
 	pub(crate) add_deadline_btn: Option<AnyElement>,
-	pub(crate) made: &'a [MadeItem],
-	/// Opens a file under `Made` as the space's Files rows do.
-	pub(crate) open_file: KeyCallback,
 	pub(crate) frame: &'a Entity<Frame>,
 	/// True in narrow stacked layouts (`< 960 px`), keeping featured deadline row compact.
 	pub(crate) horizontal_featured: bool,
 }
 
-/// Renders the hug-content `Deadlines + Made` cards without an outer scroll container (for plugging
+/// Renders the hug-content `Deadlines` card without an outer scroll container (for plugging
 /// directly into `right_workspace_column`).
 pub(crate) fn right_deadlines_body(spec: RightColumnSpec<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let has_deadlines_card = spec.featured_deadline.is_some() || !spec.later_deadlines.is_empty() || spec.add_deadline_btn.is_some();
-	let has_made_card = !spec.made.is_empty();
-	let has_below = has_deadlines_card || has_made_card;
 
 	let gap_el = {
 		let card = spec
@@ -64,7 +55,7 @@ pub(crate) fn right_deadlines_body(spec: RightColumnSpec<'_>, window: &mut Windo
 			.map(|g| {
 				div()
 					.w_full()
-					.when(has_below, |d| d.pb(px(12.)))
+					.when(has_deadlines_card, |d| d.pb(px(12.)))
 					.child(teacher_question_card(spec.page, g, spec.frame, cx))
 					.into_any_element()
 			})
@@ -101,14 +92,7 @@ pub(crate) fn right_deadlines_body(spec: RightColumnSpec<'_>, window: &mut Windo
 			.into_any_element()
 	});
 
-	let made_card = has_made_card
-		.then(|| made_section(spec.page, spec.made, &spec.open_file, spec.frame, window, cx));
-
-	v_flex()
-		.w_full()
-		.child(gap_el)
-		.children(has_below.then(|| v_flex().w_full().gap(px(12.)).children(deadlines_card).children(made_card)))
-		.into_any_element()
+	v_flex().w_full().child(gap_el).children(deadlines_card).into_any_element()
 }
 
 /// Teacher's question card: a dark well with title, body line, and two filled tonal plate
@@ -305,93 +289,4 @@ fn later_deadline_row(
 		)
 		.on_click(go_to(frame, Place::Deadline(dl.id.clone()), window))
 		.into_any_element()
-}
-
-fn made_section(
-	page: &'static str,
-	items: &[MadeItem],
-	open_file: &KeyCallback,
-	frame: &Entity<Frame>,
-	window: &mut Window,
-	cx: &App,
-) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let item_rows: Vec<AnyElement> = items.iter().map(|item| made_row(page, item, open_file, frame, window, cx)).collect();
-	sheet(cx)
-		.id(reg(&format!("{page}:made")))
-		.w_full()
-		.p(px(16.))
-		.gap(px(10.))
-		.flex()
-		.flex_col()
-		.child(Words::new("Made", Role::Section, tokens.text.one).named(page, "made-head"))
-		.child(v_flex().w_full().gap(px(2.)).children(item_rows))
-		.test_support()
-		.into_any_element()
-}
-
-/// One row under `Made`. A file opens with `open_file`, as the Files rows of its space open one.
-pub(crate) fn made_row(
-	page: &'static str,
-	item: &MadeItem,
-	open_file: &KeyCallback,
-	frame: &Entity<Frame>,
-	window: &mut Window,
-	cx: &App,
-) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let icon_name = match &item.kind {
-		MadeKind::File { .. } => IconName::FileText,
-		MadeKind::Mock { .. } => IconName::CalendarClock,
-		MadeKind::Note { .. } => IconName::Pencil,
-	};
-	let mut key = Key::new(ctl(page, &format!("made-{}", item.id)), KeyKind::Row)
-		.list_row()
-		.w_full()
-		.min_w_0()
-		.min_h(px(CHAT_ROW))
-		.px(px(ROW_SIDE))
-		.py(px(5.))
-		.gap(px(10.))
-		.items_start()
-		.justify_between()
-		.child(
-			h_flex()
-				.flex_1()
-				.min_w_0()
-				.items_start()
-				.gap(px(8.))
-				.child(div().pt(px(5.)).flex_none().child(Icon::new(icon_name).size(px(14.)).text_color(tokens.text.three)))
-				.child(div().flex_1().min_w_0().child(Words::new(item.title.clone(), Role::Ui, tokens.text.one).named(page, &format!("made-{}", item.id)).wraps())),
-		)
-		// A file has no count; nothing is drawn for it.
-		.when(!item.meta.is_empty(), |key| {
-			key.child(div().flex_none().h(tokens.type_.ui.line).flex().items_center().child(Words::new(item.meta.clone(), Role::Count, tokens.text.two).named(page, &format!("made-meta-{}", item.id))))
-		});
-
-	match &item.kind {
-		MadeKind::File { file_id } => {
-			let (fid, open) = (file_id.clone(), open_file.clone());
-			key = key.on_click(move |_, window, cx| open(fid.clone(), window, cx));
-		}
-		MadeKind::Mock { space_id, mock_id } => {
-			key = key.on_click(go_to(frame, Place::Mock { space: space_id.clone(), mock: mock_id.clone() }, window));
-		}
-		MadeKind::Note { space_id, path, obsidian } => {
-			let f = frame.clone();
-			let sp = space_id.clone();
-			let note_path = path.clone();
-			let obsidian = *obsidian;
-			key = key.on_click(move |_, _, cx| {
-				if let Some(p) = &note_path
-					&& !p.is_empty()
-				{
-					f.read(cx).open_vault_note(p, obsidian);
-				} else {
-					f.update(cx, |frame, cx| frame.go(Place::Space { id: sp.clone(), page: SpacePage::Graph }, cx));
-				}
-			});
-		}
-	}
-	key.into_any_element()
 }

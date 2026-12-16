@@ -43,15 +43,6 @@ pub(crate) struct DrawerSpec<'a> {
 	pub(crate) force_render: bool,
 }
 
-struct DrawerDragGhost;
-
-impl Render for DrawerDragGhost {
-	fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-		Empty
-	}
-}
-
-/// Draws the seamless bar-dark Left Quick File Tree drawer (`.lh-dock-left`) when open or closing.
 pub(crate) fn quick_file_tree_drawer(spec: DrawerSpec<'_>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	if !spec.drawer.read(cx).open && !spec.force_render {
 		return None;
@@ -92,98 +83,6 @@ pub(crate) fn quick_file_tree_drawer(spec: DrawerSpec<'_>, window: &mut Window, 
 	}
 	let width = spec.saved_width.unwrap_or(DRAWER_BOUNDS.initial).clamp(DRAWER_BOUNDS.min, DRAWER_BOUNDS.max);
 	Some(div().relative().w(px(width)).h_full().flex_none().child(inner).into_any_element())
-}
-
-fn seam_appearance(id: ElementId) -> ResizeHandleRenderer {
-	Rc::new(move |ctx: &ResizeHandleContext, window: &mut Window, cx: &mut App| {
-		let active = !matches!(ctx.state(), ResizeHandleState::Idle);
-		let (hover_moves, grab, rest, hover) = {
-			let look = cx.look();
-			(look.moves.hover, look.tokens.pane_edge.grab, look.tokens.bar.border.opacity(0.), look.tokens.bar.edge)
-		};
-		let mv = if active { hover_moves.enter } else { hover_moves.leave };
-		let tone = window.with_element_namespace(id.clone(), |window| motion::to("edge-tone", if active { hover } else { rest }, mv, Travel::Tone, window, cx));
-		let line_w = (grab / 3.).max(px(2.));
-		Some(div().relative().left(px(-0.5)).flex_none().h_full().w(line_w).rounded(px(1.)).bg(tone).into_any_element())
-	})
-}
-
-/// Attaches the drawer's straddling right-edge resize handle (`ctl:file-drawer:resize`) and
-/// window-wide drag listeners to the enclosing frame `body`, so hovering either side of the seam
-/// shows the horizontal resize cursor and dragging left or right resizes smoothly without ever
-/// colliding with row `...` menus or clipping at the drawer's previous width.
-pub(crate) fn attach_drawer_resize(body: Div, width: f32, frame: &Entity<Frame>, window: &mut Window, cx: &mut App) -> Div {
-	let id = ctl(DRAWER_PAGE, "resize");
-	let drag_id: SharedString = format!("{DRAWER_PAGE}:resize").into();
-	let on_resize: OnResize = {
-		let f = frame.clone();
-		Rc::new(move |next, _, cx| f.update(cx, |frame, cx| frame.set_pane_width(DRAWER_WIDTH_KEY, next, cx)))
-	};
-	let drag_start = window.use_keyed_state(ElementId::Name("pane-drag:file-drawer:resize".into()), cx, |_, _| None::<(f32, f32)>);
-	let (drag_start_on, drag_start_move, drag_start_up) = (drag_start.clone(), drag_start.clone(), drag_start);
-	let (reset, on_key, on_drag) = (on_resize.clone(), on_resize.clone(), on_resize);
-	let handle = resize_handle(ElementId::Name("pane-handle:file-drawer:resize".into()), Axis::Horizontal)
-		.with_appearance(seam_appearance(id.clone()))
-		.on_drag(PaneDrag { id: drag_id.clone(), start_width: width }, move |drag, _, window, cx| {
-			drag_start_on.update(cx, |slot, _| *slot = Some((drag.start_width, f32::from(window.mouse_position().x))));
-			cx.new(|_| DrawerDragGhost)
-		})
-		.on_double_click(move |_, window, cx| reset(DRAWER_BOUNDS.initial, window, cx));
-	let keys = focus::handle(&id, window, cx);
-	let ring = focus::ring(keys.is_focused(window) && window.last_input_was_keyboard(), &id, px(2.), window, cx);
-	// `resize_handle` without `.inside(...)` spans `-4..+5` (9 px) around its parent's left edge;
-	// placing an anchor at `left(4)` inside a 9 px box at `width - 4` aligns both hit boxes on
-	// `width - 4 .. width + 5`, centered directly on the drawer/page seam.
-	let edge_box = div()
-		.id(id)
-		.absolute()
-		.top(px(2.))
-		.bottom(px(2.))
-		.left(px(width - 4.))
-		.w(px(9.))
-		.cursor_col_resize()
-		.test_support()
-		.track_focus(&keys)
-		.on_key_down(move |event: &KeyDownEvent, window, cx| {
-			if event.keystroke.modifiers.modified() {
-				return;
-			}
-			let next = match event.keystroke.key.as_str() {
-				"home" => Some(DRAWER_BOUNDS.min),
-				"end" => Some(DRAWER_BOUNDS.max),
-				"left" => Some(clamp_width(width - KEY_STEP, DRAWER_BOUNDS)),
-				"right" => Some(clamp_width(width + KEY_STEP, DRAWER_BOUNDS)),
-				_ => None,
-			};
-			if let Some(next) = next {
-				cx.stop_propagation();
-				window.prevent_default();
-				on_key(next, window, cx);
-			}
-		})
-		.child(div().relative().left(px(4.)).h_full().child(handle))
-		.children(ring);
-	body.on_drag_move(move |event: &DragMoveEvent<PaneDrag>, window, cx| {
-		if event.drag(cx).id != drag_id {
-			return;
-		}
-		let x = f32::from(event.event.position.x);
-		let (start_width, start_x) = match *drag_start_move.read(cx) {
-			Some(pair) => pair,
-			None => {
-				let pair = (event.drag(cx).start_width, x);
-				drag_start_move.update(cx, |slot, _| *slot = Some(pair));
-				pair
-			}
-		};
-		on_drag(clamp_width(start_width + x - start_x, DRAWER_BOUNDS), window, cx);
-	})
-	.capture_any_mouse_up(move |event, _, cx| {
-		if event.button == MouseButton::Left && drag_start_up.read(cx).is_some() {
-			drag_start_up.update(cx, |slot, _| *slot = None);
-		}
-	})
-	.child(edge_box)
 }
 
 fn drawer_header(drawer: &Entity<FileTreeDrawerPage>, has_space: bool, place: &Place, cx: &App) -> AnyElement {

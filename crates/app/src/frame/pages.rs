@@ -47,7 +47,8 @@ impl Frame {
 	pub(super) fn observe_pages(&self, cx: &mut Context<Self>) -> Vec<Subscription> {
 		use crate::pages::SpacePage as Sp;
 		vec![
-			Self::observe_page(&self.progress, |c| c.progress += 1, |p| matches!(p, Place::Space { page: Sp::Progress, .. } | Place::SavedLesson(_)), cx),
+			// The space's page, and every page with the space's sidebar, whose lists the page keeps.
+			Self::observe_page(&self.progress, |c| c.progress += 1, |p| matches!(p, Place::Space { .. } | Place::Plugin { .. } | Place::Deadline(_) | Place::SavedLesson(_)), cx),
 			cx.observe(&self.lesson, |frame, _, cx| {
 				frame.changes.lesson += 1;
 				frame.sync_lesson_plan_right_column(cx);

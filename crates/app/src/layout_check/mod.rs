@@ -67,6 +67,7 @@ mod screens_reading_code;
 mod screens_settings;
 mod screens_settings_agent;
 mod screens_short_pop_ups;
+mod screens_sidebar;
 mod screens_sound;
 mod screens_space_dialogs;
 mod screens_state;
@@ -164,6 +165,18 @@ fn settle(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 		})
 		.unwrap();
 	}
+}
+
+/// Opens the space's sidebar by its key in the bar, where the window did not open it.
+fn show_sidebar(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+	if !sidebar_shown(cx, window) {
+		click_and_settle(cx, window, ctl("head", "file-tree"));
+	}
+}
+
+/// Whether the space's sidebar is drawn, beside the page or over it.
+fn sidebar_shown(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> bool {
+	cx.update_window(window, |_, window, _| reach::region_bounds(window, "reg:sidebar").is_some()).unwrap()
 }
 
 /// Gives the window the size `to`, and fails unless it took it. A headless window takes a new size
@@ -273,7 +286,8 @@ fn check_sheet(cx: &mut HeadlessAppContext, window: AnyWindowHandle, sheet: &str
 }
 
 /// Checks every geometric rule (rules 1 to 3, 5, 8 to 12 and hollow box), and that no view lights
-/// two keys and no corner card holds a lit key, on the current frame.
+/// two keys and no corner card holds a lit key, on the current frame. `class` is the window's width
+/// class: with the sidebar beside the page, the page is composed for the class of the room left.
 fn check_frame_rules(cx: &mut HeadlessAppContext, window: AnyWindowHandle, class: Width) -> Vec<String> {
 	let (found, lit, viewport, least) = read_frame(cx, window);
 	let mut breaches = [
@@ -295,7 +309,8 @@ fn check_frame_rules(cx: &mut HeadlessAppContext, window: AnyWindowHandle, class
 		lit,
 	]
 	.concat();
-	breaches.extend(rules::room(&found, viewport.width, class));
+	let room = rules::page_room(&found, viewport.width);
+	breaches.extend(rules::room(&found, room, if room == viewport.width { class } else { Width::of(room) }));
 	breaches
 }
 

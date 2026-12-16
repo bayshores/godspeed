@@ -158,7 +158,7 @@ fn rapid_chat_switch_preserves_written_question_draft_synchronously() {
 }
 
 #[test]
-fn switching_spaces_clears_find_chats_input_and_whitespace_shows_clear_button() {
+fn switching_spaces_clears_the_find_field_and_whitespace_shows_clear_button() {
 	let now = clock::now_ms();
 	let (mut cx, window, frame) = open_in(
 		size(px(1440.), px(900.)),
@@ -167,27 +167,27 @@ fn switching_spaces_clears_find_chats_input_and_whitespace_shows_clear_button() 
 	);
 	settle(&mut cx, window);
 	let progress = cx.update(|cx| frame.read(cx).progress().clone());
-	// Command F opens the Chats and files sheet with its Find field focused.
+	// Command F puts the keyboard in the sidebar's Find field.
 	cx.update_window(window, |_, window, cx| window.press("cmd-f", cx)).unwrap();
 	settle(&mut cx, window);
 	cx.update_window(window, |_, window, cx| window.input("bayes", cx)).unwrap();
 	settle(&mut cx, window);
-	assert_eq!(cx.update(|cx| progress.read(cx).chat_filter.read(cx).value().to_string()), "bayes");
+	assert_eq!(cx.update(|cx| progress.read(cx).find.read(cx).value().to_string()), "bayes");
 
-	// Switch to OS space: Find chats InputState must clear on arrival (no stale "bayes" text).
+	// Switch to OS space: the Find InputState must clear on arrival (no stale "bayes" text).
 	cx.update(|cx| frame.update(cx, |f, cx| f.go(Place::Space { id: OS.into(), page: SpacePage::Progress }, cx)));
 	settle(&mut cx, window);
-	assert_eq!(cx.update(|cx| progress.read(cx).chat_filter.read(cx).value().to_string()), "", "switching Spaces must clear Find chats InputState");
-	assert_eq!(cx.update(|cx| progress.read(cx).chat_filter_query.clone()), "");
+	assert_eq!(cx.update(|cx| progress.read(cx).find.read(cx).value().to_string()), "", "switching Spaces must clear the Find InputState");
+	assert_eq!(cx.update(|cx| progress.read(cx).find_query.clone()), "");
 
 	// Whitespace-only query must still show Clear × so the learner can reset it.
 	cx.update_window(window, |_, window, cx| window.press("cmd-f", cx)).unwrap();
 	settle(&mut cx, window);
 	cx.update_window(window, |_, window, cx| window.input("   ", cx)).unwrap();
 	settle(&mut cx, window);
-	assert!(shows(&mut cx, window, ctl("progress", "chat-filter-clear")), "whitespace-only Find query must show Clear button");
-	click_and_settle(&mut cx, window, ctl("progress", "chat-filter-clear"));
-	assert_eq!(cx.update(|cx| progress.read(cx).chat_filter.read(cx).value().to_string()), "");
+	assert!(shows(&mut cx, window, ctl("ow-files", "find-clear")), "whitespace-only Find query must show Clear button");
+	click_and_settle(&mut cx, window, ctl("ow-files", "find-clear"));
+	assert_eq!(cx.update(|cx| progress.read(cx).find.read(cx).value().to_string()), "");
 }
 
 #[test]

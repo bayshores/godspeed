@@ -182,17 +182,15 @@ fn focused(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Option<Vec<E
 	cx.update_window(window, |_, window, _| window.elements().into_iter().filter(|el| el.visible() && el.focused() == Some(true)).max_by_key(|el| el.path().len()).map(|el| el.path().to_vec())).unwrap()
 }
 
-/// On a page under 992 points wide the open file covers it. A file opened from the sheet with the keys
-/// comes in from the window's right, traveling, and takes the focus: Tab goes into it and never
-/// reaches a key of the page under it. Esc sends it out the same way and gives the focus back to
-/// Chats and files, which opened the sheet the file came from. The page scrolls above the teacher's
-/// card at this size, so Chats and files is scrolled into sight first.
+/// On a page under 992 points wide the open file covers it. A file opened from the sidebar with the
+/// keys comes in from the window's right, traveling, and takes the focus: Tab goes into it and
+/// never reaches a key of the page under it. Esc sends it out the same way and gives the focus back
+/// to the bar's key, which opened the sidebar the file came from.
 #[test]
 fn under_992_the_open_file_covers_the_page_and_holds_the_keys() {
 	let (mut cx, window, frame) = open_in(size(px(720.), px(900.)), |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
-	let chats = ctl("progress", "chats-and-files");
-	super::reach::scroll_to(&mut cx, window, &chats);
+	let chats = ctl("head", "file-tree");
 	tab_to(&mut cx, window, &chats);
 	cx.update_window(window, |_, window, cx| window.press("enter", cx)).unwrap();
 	settle(&mut cx, window);
@@ -231,7 +229,7 @@ fn under_992_the_open_file_covers_the_page_and_holds_the_keys() {
 	assert!(pane_left(&mut cx, window).is_none(), "Esc left the open file drawn");
 	assert!(lefts.iter().filter(|left| **left > rest + 1.).count() >= 3, "the open file did not travel out: {lefts:?}");
 	let back = focused(&mut cx, window);
-	assert!(back.as_ref().is_some_and(|path| path.contains(&chats)), "closing the file gave the focus to {back:?}, not Chats and files");
+	assert!(back.as_ref().is_some_and(|path| path.contains(&chats)), "closing the file gave the focus to {back:?}, not the sidebar's key");
 }
 
 /// With a file open, a page resized across 992 points moves the open file between beside it and over
@@ -455,7 +453,7 @@ fn a_switch_to_or_from_a_space_with_the_teachers_card_moves_the_panel_one_way() 
 fn a_switch_while_a_part_glides_carries_it_on_from_where_it_was_drawn() {
 	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| two_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
-	let tops = |cx: &mut HeadlessAppContext| [ctl("study", "attach"), ctl("progress", "chats-and-files")].map(|id| f32::from(bounds(cx, window, id).top()));
+	let tops = |cx: &mut HeadlessAppContext| [ctl("study", "attach"), ctl("progress", "add-deadline")].map(|id| f32::from(bounds(cx, window, id).top()));
 	let resting = tops(&mut cx);
 	let no_review_due = |data: &mut Snapshot| {
 		if let Some(Read::Ready(progress)) = data.progress.get_mut(FULL) {
@@ -625,7 +623,7 @@ fn under_992_study_from_another_page_arrives_with_no_file_over_the_page() {
 fn parts_both_pages_have_hold_still_through_two_quick_switches() {
 	let (mut cx, window, _) = open_in(size(px(1440.), px(HEIGHT)), |_| two_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
-	let parts = |cx: &mut HeadlessAppContext| (bounds(cx, window, ctl("progress", "lesson")).size.height, bounds(cx, window, ctl("progress", "chats-and-files")).top());
+	let parts = |cx: &mut HeadlessAppContext| (bounds(cx, window, ctl("progress", "lesson")).size.height, bounds(cx, window, ctl("progress", "add-deadline")).top());
 	let on_full = parts(&mut cx);
 	switch_to(&mut cx, window, SPARSE);
 	settle(&mut cx, window);
