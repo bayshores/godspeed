@@ -36,8 +36,8 @@ Homework mode gives hints but won't hand you the answer, and there are mock exam
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/assets/space.png" alt="A space's page in godspeed, with the next deadline in large words, how ready you are, the teacher's note, and a glass panel holding the lesson to go on with, the Ask box and Chats and files"></td>
-    <td width="50%"><img src="docs/assets/chats-and-files.png" alt="The Chats and files sheet over a space's page, with the space's chats on one side and its files and what the teacher made on the other"></td>
+    <td width="50%"><img src="docs/assets/space.png" alt="A space's page in godspeed, with the next deadline in large words, how ready you are, the teacher's note, and a glass panel holding the lesson to go on with and the Ask box"></td>
+    <td width="50%"><img src="docs/assets/sidebar.png" alt="The sidebar beside a space's page, one glass panel at the window's left with the space's chats, its files and what the teacher made"></td>
   </tr>
   <tr>
     <td width="50%"><img src="docs/assets/deadline.png" alt="A deadline's page in glass panels, with the days left, Study and Mark done, mocks, what to study weakest first with readiness, the files it covers and its lessons"></td>
