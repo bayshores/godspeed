@@ -10,6 +10,7 @@ use gs_base::config::resolve;
 use gs_base::fsx;
 use gs_base::locks::LockKey;
 use gs_core::messages::role::is_custom;
+use gs_core::contracts::chat::ChatKind;
 use gs_core::contracts::space::is_recording_file;
 use gs_core::graph::topics::resolve_topics;
 use gs_core::messages::native_messages::new_space_context_message;
@@ -160,7 +161,8 @@ pub(crate) fn apply_space_card(app: &App, chat_id: &str, record: &Json) -> Resul
 	let _held = app.locks.lock(LockKey::Chat(chat_id));
 	let Some(chat) = app.stores.chats.get_chat(chat_id) else { return Ok(()) };
 	let mut messages = chat["messages"].as_arr().cloned().unwrap_or_default();
-	let mut card = new_space_context_message(&space_card_for(app, record)?);
+	let card = if ChatKind::of(&chat) == ChatKind::Chat { chat_space_card(app, record) } else { space_card_for(app, record) };
+	let mut card = new_space_context_message(&card?);
 	match messages.iter().position(|m| is_custom(m, "space-context")) {
 		Some(at) => {
 			if let Some(obj) = card.as_obj_mut() {

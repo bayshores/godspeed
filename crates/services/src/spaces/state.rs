@@ -50,6 +50,9 @@ pub struct SpacesState {
 	pub(super) text_checks: TextChecks,
 	pub(super) speech_model: ModelDownload,
 	pub(super) watcher: Mutex<Option<super::folder_watch::FolderWatcher>>,
+	/// Held while a new space gets its first chat and while the new spaces left as made are
+	/// removed, so one is never removed before its chat is saved.
+	pub(super) new_spaces: Mutex<()>,
 	/// Cached zero-token semantic links (file-to-topic and file-to-file) per space.
 	pub(super) file_links: Mutex<HashMap<String, super::file_links::CachedSpaceLinks>>,
 }

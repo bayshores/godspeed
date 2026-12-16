@@ -179,10 +179,11 @@ struct Terminal {
 	/// The spaces the space question lists by number, until the learner answered: the open ones, or
 	/// the closed ones while none is open.
 	picking: Vec<Space>,
-	/// No space is open: the learner types a name for a new one.
-	naming: bool,
+	/// The space question waits for its answer.
+	asking: bool,
 	/// The folder's chat from before every chat had a space, until it is in the space picked for it.
 	homing: Option<Json>,
+	/// The space a chat not begun yet goes in. None once nothing is asked: a new one, made with it.
 	space_id: Option<String>,
 	/// The chats of the new chat's space it may go on with here instead, by number.
 	going_on: Vec<String>,
@@ -222,7 +223,7 @@ struct Terminal {
 
 impl Terminal {
 	fn new(app: Arc<gs_services::App>, out: OwnedWriteHalf, folder: String) -> Terminal {
-		Terminal { app, out, folder, view: None, picking: Vec::new(), naming: false, homing: None, space_id: None, going_on: Vec::new(), shown: 0, seen: HashSet::new(), cards: HashMap::new(), prints: 0, streaming: String::new(), streamed: false, awaiting_settle: false, joins_turn: false, line_ended: true, prompted: false, gone: false, held: None, tests: None, held_run: None, unwatched: None, sent_meanwhile: Vec::new() }
+		Terminal { app, out, folder, view: None, picking: Vec::new(), asking: false, homing: None, space_id: None, going_on: Vec::new(), shown: 0, seen: HashSet::new(), cards: HashMap::new(), prints: 0, streaming: String::new(), streamed: false, awaiting_settle: false, joins_turn: false, line_ended: true, prompted: false, gone: false, held: None, tests: None, held_run: None, unwatched: None, sent_meanwhile: Vec::new() }
 	}
 
 	async fn say(&mut self, text: &str) -> Result<(), String> {
@@ -273,15 +274,20 @@ impl Terminal {
 		})
 		.await?;
 		let teacher = teacher_name(&self.app);
+		let no_space = spaces.0.is_empty() && spaces.1.is_empty();
 		if let Some(chat) = found {
 			self.say("godspeed\n").await?;
 			if space.is_some() {
 				return self.come_back(&chat, space).await;
 			}
 			// It goes on only once it is in a space; nothing in it changes until the learner picks.
+			// With no space at all there is nothing to pick: it goes in a new one.
 			let opening = opening_text(&teacher, Some(chat["title"].str_or_empty()), None);
-			let question = self.space_question(spaces);
 			self.homing = Some(chat);
+			if no_space {
+				return self.go_in_new().await;
+			}
+			let question = self.space_question(spaces);
 			return self.say(&format!("{opening}\n{question}\n{PROMPT}")).await;
 		}
 		let named = space.as_ref().map(|(due, space)| (space.name.as_ref(), *due));
@@ -289,6 +295,8 @@ impl Terminal {
 		if let Some((_, space)) = &space {
 			self.space_id = Some(space.id.to_string());
 			lines.extend(self.topic_lines(&go_on));
+		} else if no_space {
+			lines.extend(self.topic_lines(&[]));
 		} else {
 			lines.push(self.space_question(spaces));
 		}

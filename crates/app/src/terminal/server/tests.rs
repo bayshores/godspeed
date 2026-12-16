@@ -142,9 +142,9 @@ fn a_new_folder_begins_a_chat_in_a_space_and_the_same_folder_goes_on_with_it() {
 	let teacher = teacher_name(&desk.app);
 
 	let mut screen = desk.terminal();
-	assert_eq!(screen.read_to(PROMPT), format!("godspeed\nA new chat with {teacher} in this folder.\nWhich space is it for?\n  1. CSE 29\n> "));
+	assert_eq!(screen.read_to(PROMPT), format!("godspeed\nA new chat with {teacher} in this folder.\nWhich space is it for?\n  1. CSE 29\n  2. A new space\n> "));
 	screen.type_line("7");
-	assert_eq!(screen.read_to(PROMPT), "Type a number from 1 to 1.\n> ", "no pick makes a chat with no space");
+	assert_eq!(screen.read_to(PROMPT), "Type a number from 1 to 2.\n> ", "a number not listed picked a space");
 	screen.type_line("1");
 	assert_eq!(screen.read_to(PROMPT), "What do you want to work on?\n> ");
 
@@ -166,25 +166,43 @@ fn a_new_folder_begins_a_chat_in_a_space_and_the_same_folder_goes_on_with_it() {
 	assert_eq!(second.read_to(PROMPT), "\nYou, in another terminal: And?\n\nIt can also be null.\n\n> ", "apart from the prompt it stood at");
 }
 
-/// With no space at all, a new chat asks for a name first and makes the space, then begins there.
+/// With no space at all there is nothing to pick: a new chat asks its topic at once, and its first
+/// words make a new space with it, which nobody has named.
 #[test]
-fn a_new_chat_with_no_space_anywhere_makes_one_by_name_first() {
+fn a_new_chat_with_no_space_anywhere_begins_in_a_new_one_with_no_question() {
 	let desk = Desk::bare("first");
 	let teacher = teacher_name(&desk.app);
 	let mut screen = desk.terminal();
-	assert_eq!(screen.read_to(PROMPT), format!("godspeed\nA new chat with {teacher} in this folder.\nThere is no space yet. Type a name for one.\n> "), "a chat with no space to go in asked for its topic");
-	screen.type_line(" ");
-	assert_eq!(screen.read_to(PROMPT), "A space needs a name.\n> ");
-	assert!(desk.app.stores.spaces.list_spaces().is_empty(), "an empty name made a space");
-	screen.type_line("CSE 21");
-	assert_eq!(screen.read_to(PROMPT), format!("Added the space CSE 21.\n{ASK_TOPIC}\n> "));
+	assert_eq!(screen.read_to(PROMPT), format!("godspeed\nA new chat with {teacher} in this folder.\n{ASK_TOPIC}\n> "), "a chat with no space to pick asked for one");
+	assert!(desk.app.stores.spaces.list_spaces().is_empty(), "a chat not begun yet made a space");
 	desk.agent.push(vec![says("A set holds each thing once.")]);
 	screen.type_line("Sets");
 	assert_eq!(screen.read_to(PROMPT), "A set holds each thing once.\n\n> ");
-	let spaces = desk.app.stores.spaces.list_spaces();
-	assert_eq!(spaces.iter().map(|space| space["name"].str_or_empty().to_owned()).collect::<Vec<_>>(), ["CSE 21"]);
+	let spaces = desk.app.stores.spaces.list_space_records();
+	assert_eq!(spaces.iter().map(|space| (space["name"].str_or_empty().to_owned(), space["unnamed"].as_bool())).collect::<Vec<_>>(), [("New space".to_owned(), Some(true))]);
 	let chat = folder_chat(&desk.app, &desk.code.to_string_lossy()).expect("the folder has its chat");
-	assert_eq!(chat["spaceId"], spaces[0]["id"], "the chat did not begin in the space just made");
+	assert_eq!(chat["spaceId"], spaces[0]["id"], "the chat did not begin in the space made with it");
+	let saved = desk.app.stores.chats.get_chat(chat["id"].str_or_empty()).unwrap();
+	assert!(gs_json::stringify(&saved["messages"]).contains("nobody has named it"), "the chat's space card does not ask the teacher for a name");
+}
+
+/// The question's last number is a new space: the chat asks its topic, and the space is made with
+/// the chat at its first words.
+#[test]
+fn the_last_number_begins_the_chat_in_a_new_space() {
+	let desk = Desk::bare("another");
+	let old = desk.app.stores.spaces.create_space(&json!({ "name": "CSE 29" })).unwrap()["id"].str_or_empty().to_owned();
+	let mut screen = desk.terminal();
+	screen.read_to(PROMPT);
+	screen.type_line("2");
+	assert_eq!(screen.read_to(PROMPT), format!("{ASK_TOPIC}\n> "));
+	assert_eq!(desk.app.stores.spaces.list_spaces().len(), 1, "the pick made a space before the chat began");
+	desk.agent.push(vec![says("A set holds each thing once.")]);
+	screen.type_line("Sets");
+	assert_eq!(screen.read_to(PROMPT), "A set holds each thing once.\n\n> ");
+	let chat = folder_chat(&desk.app, &desk.code.to_string_lossy()).expect("the folder has its chat");
+	let made = desk.app.stores.spaces.get_space(chat["spaceId"].str_or_empty()).expect("the chat's space is there");
+	assert!(made["id"].as_str() != Some(&old) && made["unnamed"].as_bool() == Some(true), "the chat did not begin in a new space: {made:?}");
 }
 
 /// A folder's chat from before every chat had a space asks which space it is for when it is
@@ -199,10 +217,10 @@ fn an_old_folder_chat_in_no_space_moves_to_the_picked_space_before_any_turn() {
 	let space_id = desk.app.stores.spaces.create_space(&json!({ "name": "CSE 29" })).unwrap()["id"].str_or_empty().to_owned();
 
 	let mut screen = desk.terminal();
-	assert_eq!(screen.read_to(PROMPT), format!("godspeed\nBack in \"Swap\" with {teacher}.\nWhich space is it for?\n  1. CSE 29\n> "), "the chat in no space did not ask for a space");
+	assert_eq!(screen.read_to(PROMPT), format!("godspeed\nBack in \"Swap\" with {teacher}.\nWhich space is it for?\n  1. CSE 29\n  2. A new space\n> "), "the chat in no space did not ask for a space");
 	assert_eq!(desk.app.stores.chats.get_chat(&chat_id).unwrap(), before, "the chat changed before a space was picked");
 	screen.type_line("Help");
-	assert_eq!(screen.read_to(PROMPT), "Type a number from 1 to 1.\n> ", "words went to a chat in no space");
+	assert_eq!(screen.read_to(PROMPT), "Type a number from 1 to 2.\n> ", "words went to a chat in no space");
 	screen.type_line("1");
 	assert_eq!(screen.read_to(PROMPT), format!("Back in \"Swap\" with {teacher}, in CSE 29.\n{HOW_TO_BEGIN_ANOTHER}\n\n> "));
 	assert_eq!(desk.app.stores.chats.get_chat(&chat_id).unwrap()["spaceId"], json!(space_id), "the chat did not move to the picked space");
@@ -210,14 +228,12 @@ fn an_old_folder_chat_in_no_space_moves_to_the_picked_space_before_any_turn() {
 	screen.type_line("How do I swap two ints?");
 	assert_eq!(screen.read_to(PROMPT), "Swap through a pointer.\n\n> ");
 
-	// With no space at all, it asks for a name, makes the space and moves there.
+	// With no space at all there is nothing to pick: it moves to a new space as it opens.
 	let desk = Desk::bare("older");
 	let folder = desk.code.to_string_lossy().into_owned();
 	let chat_id = desk.app.stores.chats.create_folder_chat("Loops", "chat", None, &folder).unwrap()["id"].str_or_empty().to_owned();
 	let mut screen = desk.terminal();
-	assert_eq!(screen.read_to(PROMPT), format!("godspeed\nBack in \"Loops\" with {teacher}.\nThere is no space yet. Type a name for one.\n> "));
-	screen.type_line("CSE 30");
-	assert_eq!(screen.read_to(PROMPT), format!("Added the space CSE 30.\nBack in \"Loops\" with {teacher}, in CSE 30.\n{HOW_TO_BEGIN_ANOTHER}\n\n> "));
+	assert_eq!(screen.read_to(PROMPT), format!("godspeed\nBack in \"Loops\" with {teacher}, in New space.\n{HOW_TO_BEGIN_ANOTHER}\n\n> "));
 	let made = desk.app.stores.spaces.list_spaces()[0]["id"].clone();
 	assert_eq!(desk.app.stores.chats.get_chat(&chat_id).unwrap()["spaceId"], made);
 }
@@ -231,12 +247,12 @@ fn a_space_closed_or_a_chat_deleted_in_the_window_meanwhile_asks_again() {
 	let teacher = teacher_name(&desk.app);
 	let space_id = desk.app.stores.spaces.create_space(&json!({ "name": "CSE 29" })).unwrap()["id"].str_or_empty().to_owned();
 	let mut screen = desk.terminal();
-	assert_eq!(screen.read_to(PROMPT), format!("godspeed\nA new chat with {teacher} in this folder.\nWhich space is it for?\n  1. CSE 29\n> "));
+	assert_eq!(screen.read_to(PROMPT), format!("godspeed\nA new chat with {teacher} in this folder.\nWhich space is it for?\n  1. CSE 29\n  2. A new space\n> "));
 	screen.type_line("1");
 	assert_eq!(screen.read_to(PROMPT), format!("{ASK_TOPIC}\n> "));
 	desk.app.stores.spaces.update_space(&space_id, &json!({ "closed": true })).unwrap();
 	screen.type_line("Loops");
-	let asked = "That space was closed or deleted.\nEvery space is closed.\n  1. CSE 29\nType a number to reopen one, or a name for a new space.\n> ";
+	let asked = "That space was closed or deleted.\nEvery space is closed.\n  1. CSE 29\n  2. A new space\n> ";
 	assert_eq!(screen.read_to(PROMPT), asked, "a refused space did not ask again");
 	assert!(desk.app.stores.chats.list_chats().is_empty(), "a chat was made in a closed space");
 	screen.type_line("1");
@@ -247,7 +263,7 @@ fn a_space_closed_or_a_chat_deleted_in_the_window_meanwhile_asks_again() {
 	let chat_id = desk.app.stores.chats.create_folder_chat("Swap", "chat", None, &folder).unwrap()["id"].str_or_empty().to_owned();
 	desk.app.stores.spaces.create_space(&json!({ "name": "CSE 29" })).unwrap();
 	let mut screen = desk.terminal();
-	assert_eq!(screen.read_to(PROMPT), format!("godspeed\nBack in \"Swap\" with {teacher}.\nWhich space is it for?\n  1. CSE 29\n> "));
+	assert_eq!(screen.read_to(PROMPT), format!("godspeed\nBack in \"Swap\" with {teacher}.\nWhich space is it for?\n  1. CSE 29\n  2. A new space\n> "));
 	assert!(desk.app.stores.chats.delete_chat(&chat_id));
 	screen.type_line("1");
 	assert_eq!(screen.read_to(PROMPT), format!("That chat was deleted.\n{ASK_TOPIC}\n> "), "the deleted chat's question went on");
@@ -268,9 +284,9 @@ fn is_closed(app: &gs_services::App, space_id: &str) -> bool {
 }
 
 /// With every space closed, the terminal lists them as the "+" page does, newest first: a listed
-/// number reopens that space and the chat begins there, and any other words name a new space.
+/// number reopens that space and the chat begins there, and the number after them is a new space.
 #[test]
-fn with_every_space_closed_a_number_reopens_that_space_and_other_words_name_a_new_one() {
+fn with_every_space_closed_a_number_reopens_that_space_and_the_last_one_is_a_new_space() {
 	let desk = Desk::bare("closed");
 	let teacher = teacher_name(&desk.app);
 	let [algebra, physics] = ["Algebra", "Physics"].map(|name| closed_space(&desk.app, name));
@@ -283,9 +299,9 @@ fn with_every_space_closed_a_number_reopens_that_space_and_other_words_name_a_ne
 		}).unwrap();
 	}
 	let mut screen = desk.terminal();
-	assert_eq!(screen.read_to(PROMPT), format!("godspeed\nA new chat with {teacher} in this folder.\nEvery space is closed.\n  1. Physics\n  2. Algebra\nType a number to reopen one, or a name for a new space.\n> "));
-	screen.type_line("3");
-	assert_eq!(screen.read_to(PROMPT), "Type a number from 1 to 2, or a name for a new space.\n> ", "a number not listed was taken as a name");
+	assert_eq!(screen.read_to(PROMPT), format!("godspeed\nA new chat with {teacher} in this folder.\nEvery space is closed.\n  1. Physics\n  2. Algebra\n  3. A new space\n> "));
+	screen.type_line("Calculus");
+	assert_eq!(screen.read_to(PROMPT), "Type a number from 1 to 3.\n> ", "words were taken as an answer");
 	screen.type_line("2");
 	assert_eq!(screen.read_to(PROMPT), format!("Reopened the space Algebra.\n{ASK_TOPIC}\n> "));
 	assert!(!is_closed(&desk.app, &algebra) && is_closed(&desk.app, &physics), "the picked space did not reopen alone");
@@ -301,20 +317,24 @@ fn with_every_space_closed_a_number_reopens_that_space_and_other_words_name_a_ne
 	let chat_id = desk.app.stores.chats.create_folder_chat("Loops", "chat", None, &folder).unwrap()["id"].str_or_empty().to_owned();
 	let old = closed_space(&desk.app, "CSE 30");
 	let mut screen = desk.terminal();
-	assert_eq!(screen.read_to(PROMPT), format!("godspeed\nBack in \"Loops\" with {teacher}.\nEvery space is closed.\n  1. CSE 30\nType a number to reopen one, or a name for a new space.\n> "));
+	assert_eq!(screen.read_to(PROMPT), format!("godspeed\nBack in \"Loops\" with {teacher}.\nEvery space is closed.\n  1. CSE 30\n  2. A new space\n> "));
 	screen.type_line("1");
 	assert_eq!(screen.read_to(PROMPT), format!("Reopened the space CSE 30.\nBack in \"Loops\" with {teacher}, in CSE 30.\n{HOW_TO_BEGIN_ANOTHER}\n\n> "));
 	assert_eq!(desk.app.stores.chats.get_chat(&chat_id).unwrap()["spaceId"], json!(old));
 
-	// Other words add a space by that name, and the closed ones stay closed.
-	let desk = Desk::bare("closed-name");
+	// The last number is a new space for the old chat, and the closed ones stay closed.
+	let desk = Desk::bare("closed-new");
+	let folder = desk.code.to_string_lossy().into_owned();
+	let chat_id = desk.app.stores.chats.create_folder_chat("Loops", "study", None, &folder).unwrap()["id"].str_or_empty().to_owned();
 	let old = closed_space(&desk.app, "CSE 30");
 	let mut screen = desk.terminal();
 	screen.read_to(PROMPT);
-	screen.type_line("CSE 31");
-	assert_eq!(screen.read_to(PROMPT), format!("Added the space CSE 31.\n{ASK_TOPIC}\n> "));
-	assert!(is_closed(&desk.app, &old), "naming a space reopened a closed one");
-	assert_eq!(desk.app.stores.spaces.list_spaces().len(), 2);
+	screen.type_line("2");
+	assert_eq!(screen.read_to(PROMPT), format!("Back in \"Loops\" with {teacher}, in New space.\n{HOW_TO_BEGIN_ANOTHER}\n\n> "));
+	assert!(is_closed(&desk.app, &old), "a new space reopened a closed one");
+	let moved = desk.app.stores.chats.get_chat(&chat_id).unwrap();
+	assert!(moved["spaceId"].as_str().is_some_and(|id| id != old), "the old chat did not move to a new space");
+	assert!(gs_json::stringify(&moved["messages"]).contains("nobody has named it"), "the moved chat's space card does not ask the teacher for a name");
 }
 
 /// Space `name` with one topic, whose Quick check question, answered long ago, is due again.
@@ -364,7 +384,7 @@ fn a_space_picked_for_a_new_chat_says_what_is_due_in_it() {
 	let teacher = teacher_name(&desk.app);
 	space_with_a_due_question(&desk.app, "CSE 29");
 	let mut screen = desk.terminal();
-	assert_eq!(screen.read_to(PROMPT), format!("godspeed\nA new chat with {teacher} in this folder.\nWhich space is it for?\n  1. CSE 29\n> "));
+	assert_eq!(screen.read_to(PROMPT), format!("godspeed\nA new chat with {teacher} in this folder.\nWhich space is it for?\n  1. CSE 29\n  2. A new space\n> "));
 	screen.type_line("1");
 	assert_eq!(screen.read_to(PROMPT), format!("1 Quick check question is due in CSE 29.\n{ASK_TOPIC}\n> "));
 }

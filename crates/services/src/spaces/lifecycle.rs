@@ -120,6 +120,14 @@ pub fn add_new_space(app: &App) -> SpaceOutcome<Json> {
 	app.stores.spaces.create_space(&json!({ "unnamed": true })).map_err(SpaceFailure::thrown)
 }
 
+/// A new unnamed space with what `first` puts in it, its first chat, made as one:
+/// `drop_untouched_spaces` waits, so the space is never removed before its chat is saved.
+pub(crate) fn new_space_with<T>(app: &App, first: impl FnOnce(&Json) -> T) -> SpaceOutcome<T> {
+	let _made = app.spaces.new_spaces.lock();
+	let space = add_new_space(app)?;
+	Ok(first(&space))
+}
+
 /// Whether `record` is a new space left as it was made: no name, no chat, nothing added.
 fn is_left_as_made(app: &App, record: &Json) -> bool {
 	is_untouched(record) && app.stores.chats.list_space_chats(record["id"].str_or_empty()).is_empty()
@@ -135,6 +143,7 @@ pub fn untouched_space_ids(app: &App) -> Vec<String> {
 /// created under the space's lock, so a space is never removed with a chat just born in it.
 /// Returns the ids of the spaces removed.
 pub fn drop_untouched_spaces(app: &Arc<App>, keep: Option<&str>) -> Result<Vec<String>, String> {
+	let _made = app.spaces.new_spaces.lock();
 	let mut removed = Vec::new();
 	for id in untouched_space_ids(app) {
 		if Some(id.as_str()) == keep {

@@ -1,4 +1,4 @@
-//! What a line typed in the terminal does: it picks or names the chat's space, begins the chat or
+//! What a line typed in the terminal does: it picks the chat's space, begins the chat or
 //! goes on with a chat of that space, answers a permission card or the waiting question, runs the
 //! test, brings the window forward on the chat, steers the running turn, or is a message, and what
 //! it does when the teacher cannot take it.
@@ -70,7 +70,7 @@ pub(super) struct GivenAnswer {
 }
 
 impl Terminal {
-	/// What a typed line does, by what waits: it picks or names the chat's space, begins the chat,
+	/// What a typed line does, by what waits: it picks the chat's space, begins the chat,
 	/// answers a permission card, steers the running turn, or is a message. Under a waiting
 	/// question, a line that says it is the answer goes to `submit_answer` instead.
 	/// `shown`: how many prints the terminal had shown when Enter was pressed.
@@ -89,7 +89,7 @@ impl Terminal {
 			return self.resend(held).await;
 		}
 		let held = self.held.take();
-		if self.naming || !self.picking.is_empty() {
+		if self.asking {
 			return self.answer_space(words).await;
 		}
 		if asks_to_open(words) {
@@ -291,8 +291,9 @@ impl Terminal {
 		self.say(&format!("{why}\n{PROMPT}")).await
 	}
 
-	/// The folder's chat begins with the learner's first words, which name it. When the window
-	/// closed or deleted its space meanwhile, the learner picks one again.
+	/// The folder's chat begins with the learner's first words, which name it, in the space picked
+	/// for it or in a new one made with it. When the window closed or deleted the picked space
+	/// meanwhile, the learner picks one again.
 	async fn begin(&mut self, words: &str) -> Result<(), String> {
 		let (app, text, space_id, folder) = (self.app.clone(), words.to_owned(), self.space_id.clone(), self.folder.clone());
 		let chat = match blocking("terminal command create", move || create_folder_chat(&app, &text, space_id.as_deref(), &folder)).await? {

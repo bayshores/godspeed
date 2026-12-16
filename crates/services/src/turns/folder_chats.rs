@@ -17,6 +17,7 @@ use gs_store::chats::FolderRefused;
 use super::lessons::{NotFound, create_chat_in};
 use super::test_watch;
 use crate::App;
+use crate::spaces::new_space_with;
 
 const NOT_A_FOLDER: &str = "That folder is not there.";
 /// Said when the picked chat took another folder meanwhile.
@@ -28,10 +29,14 @@ const NOT_SAVED: &str = "That chat could not be saved. Please try again.";
 /// How many of a space's chats a new folder chat offers to go on with instead.
 const CHATS_TO_GO_ON_WITH: usize = 5;
 
-/// Creates a plain chat that works in `folder`, inside `space_id`, which it needs (`create_chat`).
+/// Creates a plain chat that works in `folder`, inside `space_id` (`create_chat`). With no space
+/// it goes in a new one nobody has named, made with it: the teacher names it in its next reply.
 pub fn create_folder_chat(app: &App, text: &str, space_id: Option<&str>, folder: &str) -> Result<Result<Json, NotFound>, String> {
 	checked_folder(folder)?;
-	create_chat_in(app, text, space_id, Some(folder))
+	match space_id {
+		Some(_) => create_chat_in(app, text, space_id, Some(folder)),
+		None => new_space_with(app, |space| create_chat_in(app, text, space["id"].as_str(), Some(folder))).map_err(|failure| failure.error)?,
+	}
 }
 
 /// Refuses with `NOT_A_FOLDER` all but the whole path of a folder that is there.
