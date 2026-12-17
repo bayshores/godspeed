@@ -17,12 +17,11 @@ use crate::kit::reg;
 use crate::kit::rise_in::rise_in;
 use crate::kit::sheet::inset;
 use crate::kit::tool_words::tool_words;
-use crate::kit::words::{Role, Words, in_role};
+use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::pages::ask::{AskModel, AskPage};
 use crate::pages::ask_quick_check::{QuickAnswered, QuickCheckResult};
 use crate::records::lesson::PendingQuestion;
-use crate::reading::{has_math, math_line};
 
 /// Renders the inline Quick check card when open and at least one due question is available. Each
 /// answered question stays in it with its verdict and explanation, and the next question shows
@@ -96,7 +95,7 @@ fn question_words(question: &PendingQuestion, scope: &str, window: &mut Window, 
 /// An answered question: its choices marked right and wrong, its verdict and its explanation.
 fn answered_block(model: &AskModel, entry: &QuickAnswered, scope: &str, window: &mut Window, cx: &mut App) -> AnyElement {
 	let question = &entry.question;
-	let rows = choice_rows(model, question.choices(), (&entry.picked, question.right_indices()), (scope, true), false, cx);
+	let rows = choice_rows(model, question.choices(), (&entry.picked, question.right_indices()), (scope, true), false, window, cx);
 	v_flex()
 		.w_full()
 		.gap(px(10.))
@@ -109,7 +108,7 @@ fn answered_block(model: &AskModel, entry: &QuickAnswered, scope: &str, window: 
 /// The open question: its choices to pick from, and Skip, I don't know and, for several right
 /// answers, Check.
 fn open_block(model: &AskModel, question: &PendingQuestion, picked: &[usize], busy: bool, window: &mut Window, cx: &mut App) -> Div {
-	let rows = choice_rows(model, question.choices(), (picked, question.right_indices()), ("", false), busy, cx);
+	let rows = choice_rows(model, question.choices(), (picked, question.right_indices()), ("", false), busy, window, cx);
 	v_flex()
 		.w_full()
 		.gap(px(10.))
@@ -124,13 +123,14 @@ fn choice_rows(
 	(picked, right): (&[usize], &[usize]),
 	(scope, graded): (&str, bool),
 	busy: bool,
-	cx: &App,
+	window: &mut Window,
+	cx: &mut App,
 ) -> Vec<AnyElement> {
-	let tokens = &cx.look().tokens;
 	choices
 		.iter()
 		.enumerate()
 		.map(|(at, opt)| {
+			let tokens = &cx.look().tokens;
 			let is_picked = picked.contains(&at);
 			let is_right = right.contains(&at);
 			let (bg, ink) = match (graded, is_right, is_picked) {
@@ -139,19 +139,8 @@ fn choice_rows(
 				(false, _, true) => (tokens.surface.selected, tokens.text.one),
 				_ => (tokens.glass.tile.fill, tokens.text.one),
 			};
-			let label_el: AnyElement = if has_math(&opt.label) {
-				in_role(Role::Body, ink, cx)
-					.flex_1()
-					.min_w_0()
-					.child(math_line(SharedString::from(format!("study:quick-{scope}opt-{at}")), opt.label.clone()))
-					.into_any_element()
-			} else {
-				div()
-					.flex_1()
-					.min_w_0()
-					.child(Words::new(opt.label.clone(), Role::Body, ink).named(PAGE, &format!("quick-{scope}opt-{at}")).wraps())
-					.into_any_element()
-			};
+			let label_el = div().flex_1().min_w_0().child(tool_words(PAGE, &format!("quick-{scope}opt-{at}"), &opt.label, (Role::Body, ink), window, cx));
+			let tokens = &cx.look().tokens;
 			let id = crate::kit::ctl(PAGE, &format!("quick-{scope}choice-{at}"));
 			let letter_color = if !graded && is_picked { tokens.text.one } else { tokens.text.two };
 			let letter_el = Words::new(choice_letter(at).to_string(), Role::Count, letter_color).named(PAGE, &format!("quick-{scope}letter-{at}"));

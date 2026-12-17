@@ -40,7 +40,7 @@ pub(crate) struct ProblemChoices {
 	pub(crate) multi_select: bool,
 }
 
-/// An open homework or practice problem shown in `TurnPlace::Left` (wide) or `TurnPlace::Pinned` (narrow).
+/// An open homework or practice problem pinned over the lesson text.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct OpenProblem {
 	pub(crate) tool_call_id: SharedString,

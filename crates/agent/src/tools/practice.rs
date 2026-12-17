@@ -668,7 +668,7 @@ mod tests {
 		assert!(problem_of(&pose(with(json!({ "multiSelect": true }))).await).contains("multiSelect needs options"));
 		let posed = pose(with(json!({ "options": labels(2), "multiSelect": true }))).await;
 		assert_ne!(posed["isError"].as_bool(), Some(true), "two options is enough");
-		assert!(posed["content"][0]["text"].str_or_empty().ends_with("with these letters:\nA. choice 0\nB. choice 1"), "the teacher is told what each letter is: {posed:?}");
+		assert!(posed["content"][0]["text"].str_or_empty().ends_with("and these letters:\nA. choice 0\nB. choice 1"), "the teacher is told what each letter is: {posed:?}");
 	}
 
 	/// A lesson on files' list: f_test's problems, 1 cut from its page and 2 typed.

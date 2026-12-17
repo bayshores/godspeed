@@ -356,7 +356,7 @@ mod tests {
 		assert_eq!(pose(json!({ "multiSelect": true })).await.unwrap()["isError"].as_bool(), Some(true));
 		let posed = pose(json!({ "options": [{ "label": "a" }, { "label": "b" }] })).await.unwrap();
 		assert_ne!(posed["isError"].as_bool(), Some(true));
-		assert!(posed["content"][0]["text"].str_or_empty().ends_with("with these letters:\nA. a\nB. b"), "the teacher is told what each letter is: {posed:?}");
+		assert!(posed["content"][0]["text"].str_or_empty().ends_with("and these letters:\nA. a\nB. b"), "the teacher is told what each letter is: {posed:?}");
 	}
 
 	fn run(deadline: &Arc<Deadline>, pages: &Arc<FakePages>, tool: &str) -> FnTool {

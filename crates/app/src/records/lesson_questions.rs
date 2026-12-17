@@ -392,6 +392,9 @@ pub(crate) fn choice_options_descriptions_and_right(args: &Json, shuffle_seed: O
 
 #[cfg(test)]
 mod tests {
+	use gs_core::messages::app_notes::app_note_for;
+	use gs_core::messages::input_events::{About, ChatInput};
+	use gs_core::session::question_core::choice_letter;
 	use gs_json::json;
 
 	use super::*;
@@ -513,6 +516,32 @@ mod tests {
 		let dk_code = build_code_answer(&code, "ignored", true, "");
 		assert!(dk_code.get("code").is_none());
 		assert_eq!(dk_code["dontKnow"], json!(true));
+	}
+
+	/// The note reads the order on its own, so it is held to the order the window draws.
+	#[test]
+	fn the_letters_the_teacher_is_told_are_the_ones_the_window_shows() {
+		let quiz = json!({ "type": "predict", "nodeId": "n", "question": "How likely?", "options": [{ "label": "60%" }, { "label": "25%" }, { "label": "10%" }, { "label": "9%" }], "correctAnswer": "9%" });
+		let shown = |question: &PendingQuestion| question.choices().iter().enumerate().map(|(at, choice)| format!("{}. {}", choice_letter(at), choice.label)).collect::<Vec<_>>();
+		let told = |messages: Json, about: Option<About>, asked: Option<&Json>| {
+			let text = ChatInput::Text { text: "B".to_owned(), attachments: None, about };
+			app_note_for(&json!({ "messages": messages }), &text, asked, None).expect("a note")["content"].str_or_empty().to_owned()
+		};
+
+		let waiting = json!([{ "role": "assistant", "content": [{ "type": "toolCall", "id": "q7", "name": "quiz", "arguments": quiz.clone() }] }]);
+		assert!(told(waiting, None, None).ends_with(&shown(&build_pending_question("q7", None, "quiz", &quiz)).join("\n")), "a waiting quiz");
+
+		let opener = json!([
+			{ "role": "assistant", "content": [{ "type": "toolCall", "id": "c1", "name": "conclude", "arguments": { "outcome": "solved" } }], "timestamp": 1 },
+			{ "role": "toolResult", "toolCallId": "c1", "toolName": "conclude", "details": { "stop": { "kind": "topic", "nodeId": "m", "activeMinutes": 1, "at": "2026-11-11T21:00:00.000Z" } }, "isError": false, "timestamp": 1 },
+			{ "role": "assistant", "content": [{ "type": "toolCall", "id": "t7", "name": "topic_done", "arguments": { "nodeId": "m", "opener": { "lead": "Now.", "quiz": quiz.clone() } } }], "timestamp": 2 },
+			{ "role": "toolResult", "toolCallId": "t7", "toolName": "topic_done", "details": { "part": "topic_done", "v": 1, "lead": "Now." }, "isError": false, "timestamp": 2 },
+		]);
+		assert!(told(opener, Some(About::Opener("t7".to_owned())), None).ends_with(&shown(&build_pending_question("t7", Some("t7"), "quiz", &quiz)).join("\n")), "the next topic's opener");
+
+		let item = json!({ "of": { "chatId": "c0", "toolCallId": "r7" }, "topic": "Bayes", "quiz": quiz });
+		let about = About::Review { of: item["of"].clone(), picked: Vec::new() };
+		assert!(told(json!([]), Some(about), Some(&item)).contains(&shown(&review_pending_question(&item).expect("a review")).join("; ")), "a question from earlier");
 	}
 
 	#[test]

@@ -53,6 +53,8 @@ pub(super) struct TurnRollback {
 	pub(super) pushed_skipped: Option<SharedString>,
 	/// A pick from Ideas, kept for Try again.
 	pub(super) pick: Option<(IdeaPick, IdeaOn)>,
+	/// It was the first thing sent on the open problem, which folded for it.
+	pub(super) first_on_problem: bool,
 }
 
 fn verdict_cue(verdict: Verdict) -> Option<Sound> {
@@ -235,12 +237,12 @@ impl LessonPage {
 		let files = draft_files(attachments.as_deref().unwrap_or_default());
 		let input = learner_message_input(&self.waits, self.plan_running, words.to_string(), attachments);
 		let (dismissed_waits, pushed_skipped) = self.pass_check(&input, cx);
-		self.homework.learner_sent();
+		let first_on_problem = self.homework.learner_sent();
 		let pushed_plate = !words.is_empty() || !files.is_empty();
 		if pushed_plate {
 			Rc::make_mut(&mut self.blocks).push(Block::Plate(words.clone(), files));
 		}
-		let rollback = TurnRollback { text: (!words.is_empty()).then(|| words.to_string()), drafts, pushed_plate, dismissed_waits, pushed_skipped, ..TurnRollback::default() };
+		let rollback = TurnRollback { text: (!words.is_empty()).then(|| words.to_string()), drafts, pushed_plate, dismissed_waits, pushed_skipped, first_on_problem, ..TurnRollback::default() };
 		self.dispatch_turn_input(input, rollback, cause, cx);
 	}
 
@@ -256,8 +258,8 @@ impl LessonPage {
 		}
 		let input = ChatInput::Idea { pick, on: on.clone() };
 		let (dismissed_waits, pushed_skipped) = self.pass_check(&input, cx);
-		self.homework.learner_sent();
-		let rollback = TurnRollback { dismissed_waits, pushed_skipped, pick: Some((pick, on)), ..TurnRollback::default() };
+		let first_on_problem = self.homework.learner_sent();
+		let rollback = TurnRollback { dismissed_waits, pushed_skipped, pick: Some((pick, on)), first_on_problem, ..TurnRollback::default() };
 		self.dispatch_turn_input(input, rollback, TurnCause::Message, cx);
 	}
 
@@ -318,6 +320,10 @@ impl LessonPage {
 					}
 					Err(why) => {
 						eprintln!("[lesson] steer failed: {why}");
+						// The box was cleared as they were sent: they go back, unless something new is in it.
+						if page.writing.read(cx).text(cx).trim().is_empty() {
+							page.writing.update(cx, |box_, cx| box_.set_text(fallback.to_string(), cx));
+						}
 						page.failure = Some(Failed::line(NOT_SENT));
 						cx.notify();
 					}
@@ -439,6 +445,9 @@ impl LessonPage {
 					}
 					Ok(Err(why)) | Err(why) => {
 						page.clear_turn_work();
+						if rollback.first_on_problem {
+							page.homework.first_send_failed();
+						}
 						if rollback.pushed_plate && matches!(page.blocks.last(), Some(Block::Plate(..))) {
 							Rc::make_mut(&mut page.blocks).pop();
 						}

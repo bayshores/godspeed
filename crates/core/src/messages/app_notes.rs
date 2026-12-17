@@ -66,7 +66,7 @@ pub fn app_note_for(record: &Json, input: &ChatInput, asked: Option<&Json>, test
 			}
 		}
 		// Words typed under a question may name an option by its letter.
-		ChatInput::Text { about: None, .. } | ChatInput::Side { .. } => {
+		ChatInput::Text { about: None, .. } => {
 			lines.extend(dangling_question_of(messages).filter(|open| is_graded_tool(&open.tool)).and_then(|open| shown_options_note(&open.input, Some(&open.tool_call_id))));
 		}
 		_ => {}

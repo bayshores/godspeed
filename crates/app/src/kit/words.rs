@@ -420,8 +420,8 @@ fn line_width(text: &str, role: Role, medium: bool, fixed: bool, window: &Window
 /// stay as typed.
 #[cfg(test)]
 fn shows_raw_math(words: &Words) -> bool {
-	let marked = words.text.split('$').skip(1).step_by(2).any(|inside| inside.contains(['\\', '^', '_', '=']));
-	!words.selectable && (marked || words.text.contains("\\("))
+	let marked = words.text.replace("$$", "$").split('$').skip(1).step_by(2).any(|inside| inside.contains(['\\', '^', '_', '=']));
+	!words.selectable && (marked || words.text.contains("\\(") || words.text.contains("\\["))
 }
 
 impl RenderOnce for Words {
@@ -673,6 +673,16 @@ mod tests {
 	use super::*;
 	use crate::look::derive_theme::{AppearanceSpec, derive_quiet_tokens};
 	use crate::look::quiet;
+
+	#[test]
+	fn raw_math_is_told_from_money_and_from_the_learners_own_words() {
+		let words = |text: &'static str| Words::new(text, Role::Body, quiet::tokens().text.one);
+		for raw in ["At $x^2$", "Solve $$x^2=1$$", "$$a=1$$ then $b_1$", "So \\(x\\)", "So \\[x\\]"] {
+			assert!(shows_raw_math(&words(raw)), "{raw} passed as words");
+		}
+		assert!(!shows_raw_math(&words("Between $5 and $10")));
+		assert!(!shows_raw_math(&words("I got $x^2$").selectable()));
+	}
 
 	#[test]
 	fn notes_and_explicit_italics_slant_while_ui_keys_counts_and_code_stay_upright() {

@@ -103,10 +103,16 @@ impl LessonHomework {
 	}
 
 	/// The learner sent something: the open problem folds now, since the record that says so is read
-	/// again only once the whole reply is written.
-	pub(super) fn learner_sent(&mut self) {
+	/// again only once the whole reply is written. True when this was the first thing sent on it, for
+	/// a send that fails to take back.
+	pub(super) fn learner_sent(&mut self) -> bool {
+		self.open_problem.as_mut().is_some_and(|problem| !std::mem::replace(&mut problem.sent_after_open, true))
+	}
+
+	/// The first thing sent on the open problem never went out.
+	pub(super) fn first_send_failed(&mut self) {
 		if let Some(problem) = &mut self.open_problem {
-			problem.sent_after_open = true;
+			problem.sent_after_open = false;
 		}
 	}
 
@@ -256,7 +262,7 @@ impl LessonPage {
 		self.dispatch_turn_input(input, rollback, TurnCause::OpenProblem, cx);
 	}
 
-	/// Toggles "Whole problem" / "Less" for a pinned problem on narrow windows.
+	/// Toggles "Whole problem" / "Less" for the pinned problem.
 	pub(crate) fn toggle_problem_whole(&mut self, cx: &mut Context<Self>) {
 		let folded = self.homework.is_problem_folded();
 		self.homework.problem_whole = Some(folded);
@@ -388,6 +394,21 @@ mod tests {
 			saved_line: Some(SharedString::from(if saving { "Saving to Obsidian" } else { "Saved to Obsidian" })),
 			obsidian: true,
 		}
+	}
+
+	#[test]
+	fn a_problem_folds_as_something_is_sent_and_opens_again_when_that_fails() {
+		let mut hw = LessonHomework::new();
+		hw.open_problem = Some(OpenProblem { tool_call_id: "p".into(), number: None, statement: "Solve.".into(), part: None, piece: None, choices: None, figure: None, sent_after_open: false, test: None });
+		assert!(hw.learner_sent() && hw.is_problem_folded());
+		hw.first_send_failed();
+		assert!(!hw.is_problem_folded(), "nothing was sent");
+		assert!(hw.learner_sent() && !hw.learner_sent(), "only the first one folds it");
+		hw.problem_picked = vec![1];
+		assert!(!hw.is_problem_folded(), "a pick waits for Send");
+		hw.problem_whole = Some(true);
+		hw.picks_sent();
+		assert!(hw.is_problem_folded(), "opened to pick from, it folds once the pick went out");
 	}
 
 	#[test]

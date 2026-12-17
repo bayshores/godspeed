@@ -412,7 +412,7 @@ pub(crate) fn lettered_options(args: &Json, shuffled_by: Option<&str>) -> Vec<St
 /// letter. None for a question or problem with no options.
 pub fn shown_options_note(args: &Json, shuffled_by: Option<&str>) -> Option<String> {
 	let options = lettered_options(args, shuffled_by);
-	(!options.is_empty()).then(|| format!("The learner sees the options in this order, with these letters:\n{}", options.join("\n")))
+	(!options.is_empty()).then(|| format!("On the learner's screen the options have this order and these letters:\n{}", options.join("\n")))
 }
 
 /// The two fields that give a problem tick rows like a quiz's: `options` and `multiSelect`. They
@@ -480,7 +480,7 @@ mod tests {
 		assert_eq!([choice_letter(0), choice_letter(25)], ['A', 'Z']);
 		assert_eq!(shown_options_note(&json!({ "statement": "s" }), None), None);
 		let told = shown_options_note(&json!({ "options": [{ "label": "$e^{-t}$" }, { "label": "$e^{t}$" }] }), None);
-		assert_eq!(told.as_deref(), Some("The learner sees the options in this order, with these letters:\nA. $e^{-t}$\nB. $e^{t}$"));
+		assert_eq!(told.as_deref(), Some("On the learner's screen the options have this order and these letters:\nA. $e^{-t}$\nB. $e^{t}$"));
 	}
 
 	#[test]
