@@ -128,7 +128,7 @@ pub(crate) fn draw_remembered(page: &Entity<SettingsTeachingPage>, teacher: &str
 			v_flex().w_full().gap(px(8.)).children(rows).into_any_element()
 		}
 	};
-	card("remembered", "Remembered", cx)
+	card(PAGE, "remembered", "Remembered", cx)
 		.child(Words::new(format!("Things {teacher} remembered about how you learn."), Role::Ui, tokens.text.two).named(PAGE, "remembered-about").wraps())
 		.child(body)
 		.children(card_error(page, TeachingCard::Remembered, "notes-action-error", cx))

@@ -11,9 +11,8 @@ use crate::kit::field::field;
 use crate::kit::reg;
 use crate::kit::settings::settings_row;
 use crate::kit::settings_teacher_setup::draw_setup;
-use crate::kit::settings_teaching::{draw_rules_card, draw_teaching_card};
+use crate::kit::settings_teaching::{card, draw_rules_card, draw_teaching_card};
 use crate::kit::settings_teaching_panels::draw_remembered;
-use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::pages::settings_teacher::SettingsTeacherPage;
@@ -64,17 +63,7 @@ fn draw_teacher_card(page: &Entity<SettingsTeacherPage>, window: &mut Window, cx
 	};
 	let agent = draw_agent_card(&setup, window, cx);
 	let name_field = field(PAGE, "name", &name_input, name_error, window, cx);
-	let tokens = &cx.look().tokens;
-	sheet(cx)
-		.id(reg("settings-teacher:card"))
-		.flex()
-		.flex_col()
-		.w_full()
-		.px(px(24.))
-		.pt(px(20.))
-		.pb(px(24.))
-		.gap(px(12.))
-		.child(h_flex().w_full().min_h(px(48.)).items_center().child(Words::new("Your teacher", Role::Display, tokens.text.one).named(PAGE, "heading")))
+	card(PAGE, "card", "Your teacher", cx)
 		.child(agent)
 		.child(settings_row("name", "Name", None, div().w(px(200.)).child(name_field).into_any_element(), cx))
 		.test_support()

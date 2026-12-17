@@ -24,18 +24,16 @@ use crate::records::settings_agent::TeachingSettingsView;
 pub(super) const PAGE: &str = "settings-teaching";
 
 /// A settings card: its head, then what it holds.
-pub(super) fn card(id: &str, title: &'static str, cx: &App) -> gpui_kit::Stateful<gpui_kit::Div> {
+pub(super) fn card(page: &'static str, id: &str, title: &'static str, cx: &App) -> gpui_kit::Stateful<gpui_kit::Div> {
 	let tokens = &cx.look().tokens;
-	sheet(cx)
-		.id(reg(&format!("settings-teaching:{id}")))
-		.flex()
-		.flex_col()
-		.w_full()
-		.px(px(24.))
-		.pt(px(20.))
-		.pb(px(24.))
+	card_shell(&format!("{page}:{id}"), cx)
 		.gap(px(12.))
-		.child(h_flex().w_full().min_h(px(48.)).items_center().child(Words::new(title, Role::Display, tokens.text.one).named(PAGE, &format!("{id}-title"))))
+		.child(h_flex().w_full().min_h(px(48.)).items_center().child(Words::new(title, Role::Display, tokens.text.one).named(page, &format!("{id}-title"))))
+}
+
+/// A card's glass and the room inside it, registered as `id`.
+pub(super) fn card_shell(id: &str, cx: &App) -> gpui_kit::Stateful<gpui_kit::Div> {
+	sheet(cx).id(reg(id)).flex().flex_col().w_full().px(px(24.)).pt(px(20.)).pb(px(24.))
 }
 
 /// A failed save's line, on the card it belongs to.
@@ -83,7 +81,7 @@ pub(super) fn draw_teaching_card(page: &Entity<SettingsTeachingPage>, view: &Tea
 			cx,
 		))
 		.children(card_error(page, TeachingCard::Teaching, "error", cx));
-	card("teaching", "Teaching", cx).child(rows).test_support().into_any_element()
+	card(PAGE, "teaching", "Teaching", cx).child(rows).test_support().into_any_element()
 }
 
 /// "Rules": every rule for every lesson, the learner's own and the ones the teacher saved, then
@@ -98,7 +96,7 @@ pub(super) fn draw_rules_card(page: &Entity<SettingsTeachingPage>, view: &Teachi
 	let add_field = field(PAGE, "rule-add-input", &rule_input, None, window, cx);
 	let tokens = &cx.look().tokens;
 	let about = Words::new(format!("{} follows these in every lesson.", view.teacher_name), Role::Ui, tokens.text.two).named(PAGE, "rules-about").wraps();
-	card("rules", "Rules", cx)
+	card(PAGE, "rules", "Rules", cx)
 		.child(about)
 		.children((!chips.is_empty()).then(|| h_flex().w_full().flex_wrap().items_center().gap(px(6.)).children(chips)))
 		.child(add_field)

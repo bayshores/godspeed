@@ -11,12 +11,12 @@ use crate::kit::command_copy::command_copy_key;
 use crate::kit::field::field;
 use crate::kit::fold::{FoldSpec, fold};
 use crate::kit::keys;
-use crate::kit::reg;
 use crate::kit::settings::settings_row;
-use crate::kit::sheet::sheet;
+use crate::kit::settings_teaching::card_shell;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::motion::glide::glide_open;
+use crate::derive::settings_agent::instruction_parts;
 use crate::os::terminal_command::CommandState;
 use crate::pages::settings_teacher::SettingsTeacherPage;
 use crate::pages::settings_teaching::SettingsTeachingPage;
@@ -39,14 +39,7 @@ pub(super) fn draw_setup(page: &Entity<SettingsTeacherPage>, teaching: &Entity<S
 	let toggle = page.clone();
 	let spec = FoldSpec { page: PAGE, thing: "setup".into(), motion_key: "settings-teacher:setup".into(), title: "Setup".into(), count: None, open, card: true };
 	let folded = fold(spec, rows, move |_, _, cx| toggle.update(cx, SettingsTeacherPage::toggle_setup), window, cx);
-	sheet(cx)
-		.id(reg("settings-teacher:setup-card"))
-		.flex()
-		.flex_col()
-		.w_full()
-		.px(px(24.))
-		.pt(px(20.))
-		.pb(px(24.))
+	card_shell("settings-teacher:setup-card", cx)
 		.child(folded)
 		// The line gives way as the rows it names come out.
 		.child(glide_open("settings-teacher:setup-inside", !open, div().w_full().pt(px(4.)).child(inside), window, cx))
@@ -137,7 +130,7 @@ fn draw_start_command_row(page: &Entity<SettingsTeacherPage>, busy: bool, window
 /// The way into the texts the teacher reads before every lesson.
 fn draw_instructions_row(page: &Entity<SettingsTeacherPage>, teaching: &Entity<SettingsTeachingPage>, cx: &App) -> AnyElement {
 	let teacher = page.read(cx).teacher_name.clone();
-	let changed = teaching.read(cx).segments.ready().is_some_and(|segs| segs.iter().any(|seg| seg.override_text.is_some()));
+	let changed = teaching.read(cx).segments.ready().is_some_and(|segs| instruction_parts(segs).iter().any(|seg| seg.override_text.is_some()));
 	let hint = format!("What {teacher} reads before every lesson.{}", if changed { " You changed these." } else { "" });
 	let open_page = teaching.clone();
 	let edit = keys::quiet(PAGE, "edit-instructions", "Edit", cx).on_click(move |_, window, cx| open_page.update(cx, |p, cx| p.open_instructions(window, cx)));
