@@ -204,9 +204,18 @@ impl SettingsPage {
 
 	pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
-		self._read = bridge::read(cx, "read-settings", move || read_settings_snapshot(&app), |page, result, cx| {
+		let (picks, busy) = self.look.mark();
+		self._read = bridge::read(cx, "read-settings", move || read_settings_snapshot(&app), move |page, result, cx| {
 			match result.and_then(|r| r) {
-				Ok(snap) => {
+				Ok(mut snap) => {
+					// The look's own line keeps the page's look: a read that a pick, a save or a read
+					// of the look overlapped may hold an older one, so it keeps the page's.
+					let (picks_now, busy_now) = page.look.mark();
+					if (busy || busy_now || picks_now != picks)
+						&& let Read::Ready(shown) = &page.record
+					{
+						snap.appearance = shown.appearance.clone();
+					}
 					page.record = Read::Ready(snap);
 					// Appearance shows the kept picture on its tile whichever background is picked.
 					let _ = page.frame.update(cx, |frame, cx| frame.read_kept_picture(cx));

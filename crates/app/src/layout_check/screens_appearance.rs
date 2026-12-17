@@ -747,6 +747,34 @@ fn a_refused_look_save_is_put_right_after_a_later_one_lands() {
 	assert!(cx.update(|cx| page.read(cx).error.is_some()), "the refusal is still shown");
 }
 
+/// A read of all the settings that overlaps a pick of the look, as a space changing starts one,
+/// does not put the older look back on the page, whether it began just before the pick or just
+/// after, before the pick's save reached the file.
+#[test]
+fn a_settings_read_that_overlaps_a_pick_keeps_the_pick() {
+	for read_first in [true, false] {
+		let (_scratch, app, mut cx, window, frame) = settings_with_services();
+		let page = cx.update(|cx| frame.read(cx).settings().clone());
+		cx.update(|cx| {
+			page.update(cx, |page, cx| {
+				if read_first {
+					page.reload(cx);
+				}
+				page.pick_color(Background::Color, gs_core::contracts::oklch::oklch_of(PLAIN), cx);
+				if !read_first {
+					page.reload(cx);
+				}
+			})
+		});
+		let agree = |cx: &mut HeadlessAppContext| {
+			let (page, window, background, _) = shown_and_saved(cx, &frame, &app);
+			page && window && background == Background::Color(PLAIN)
+		};
+		settle_until(&mut cx, window, agree);
+		assert!(agree(&mut cx), "read first {read_first}: page shown, window shown, file: {:?}", shown_and_saved(&mut cx, &frame, &app));
+	}
+}
+
 /// A pick made right after a refusal, while the saved look is being read back, is not undone.
 #[test]
 fn a_pick_during_a_read_back_is_kept() {

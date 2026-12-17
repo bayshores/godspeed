@@ -100,6 +100,11 @@ impl<V, J, T> Clone for SaveWork<V, J, T> {
 impl<V, J, T> Copy for SaveWork<V, J, T> {}
 
 impl<J: Clone + Send + 'static> SaveLine<J> {
+	/// Whether a job runs or waits.
+	pub(crate) fn busy(&self) -> bool {
+		self.running || !self.waiting.is_empty()
+	}
+
 	/// Runs `job` now, or once the jobs before it end.
 	pub(crate) fn push<V: 'static, T: Send + 'static>(&mut self, job: J, work: SaveWork<V, J, T>, cx: &mut Context<V>) {
 		if self.running {

@@ -31,6 +31,8 @@ pub(crate) struct LookState {
 	jobs: SaveLine<LookJob>,
 	/// A save was refused, so the saved look is read back once no pick waits.
 	read_back: bool,
+	/// Picks made so far, a picture chosen among them.
+	picks: u64,
 	_choose: Task<()>,
 }
 
@@ -93,9 +95,17 @@ const LOOK_JOBS: SaveWork<SettingsPage, LookJob, Option<AppearanceSettingsRecord
 	},
 };
 
+impl LookState {
+	/// What a read of all the settings needs to know, when it starts and when it lands, to tell
+	/// whether a pick, a save or a read of the look overlapped it.
+	pub(crate) fn mark(&self) -> (u64, bool) {
+		(self.picks, self.choosing || self.jobs.busy())
+	}
+}
+
 impl Default for LookState {
 	fn default() -> Self {
-		Self { dark_draft: None, color_draft: None, picture_error: None, choosing: false, jobs: SaveLine::default(), read_back: false, _choose: Task::ready(()) }
+		Self { dark_draft: None, color_draft: None, picture_error: None, choosing: false, jobs: SaveLine::default(), read_back: false, picks: 0, _choose: Task::ready(()) }
 	}
 }
 
@@ -163,6 +173,7 @@ impl SettingsPage {
 
 	fn use_picture(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
+		self.look.picks += 1;
 		self.look.choosing = true;
 		self.look.picture_error = None;
 		cx.notify();
@@ -231,6 +242,7 @@ impl SettingsPage {
 	/// Shows `next` at once and saves the one field in `patch` after any job still on the line. A
 	/// refused save shows why, and once no pick waits the saved look is read back and shown.
 	fn save_look(&mut self, next: AppearanceSettingsRecord, patch: Json, cx: &mut Context<Self>) {
+		self.look.picks += 1;
 		if let Read::Ready(snap) = &mut self.record {
 			snap.appearance = next.clone();
 		}
