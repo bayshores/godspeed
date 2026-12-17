@@ -76,26 +76,27 @@ pub(crate) struct PaneSpec {
 	pub(crate) bounds: PaneBounds,
 }
 
-/// Whether the pointer left the window from the edge `id` since it last moved. The handle stays
-/// hovered then, as the window sends no last move.
+/// Whether the pointer left the window since it last moved, kept for the edge `id`: a handle under
+/// the pointer as it leaves stays hovered, as the window sends no last move.
 pub(crate) fn pointer_left(id: &ElementId, window: &mut Window, cx: &mut App) -> Entity<bool> {
 	window.use_keyed_state(ElementId::Name(format!("pane-left:{id}").into()), cx, |_, _| false)
 }
 
 /// `edge_box` keeping `left` (`pointer_left`) as the pointer leaves the window and comes back. It
-/// listens on the whole window: the handle over the box takes the pointer's events.
+/// listens on the whole window, before any element can stop the event: the handle over the box takes
+/// the pointer's events.
 pub(crate) fn watch_leaving(edge_box: Stateful<Div>, left: &Entity<bool>) -> Stateful<Div> {
 	let left = left.clone();
 	let listen = move |_: Bounds<Pixels>, (): (), window: &mut Window, _: &mut App| {
 		let (gone, back) = (left.clone(), left.clone());
 		window.on_mouse_event(move |_: &MouseExitEvent, phase, window, cx| {
-			if phase == DispatchPhase::Bubble && !*gone.read(cx) {
+			if phase == DispatchPhase::Capture && !*gone.read(cx) {
 				gone.update(cx, |left, _| *left = true);
 				window.refresh();
 			}
 		});
 		window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
-			if phase == DispatchPhase::Bubble && *back.read(cx) {
+			if phase == DispatchPhase::Capture && *back.read(cx) {
 				back.update(cx, |left, _| *left = false);
 				window.refresh();
 			}

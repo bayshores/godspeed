@@ -12,7 +12,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
-	AnyElement, AnyWindowHandle, App, Bounds, Context, ElementId, Entity, ExternalPaths, FileDropEvent, FocusHandle, Focusable as _, HeadlessAppContext, MouseButton, MouseDownEvent, MouseMoveEvent,
+	AnyElement, AnyWindowHandle, App, Bounds, Context, ElementId, Entity, ExternalPaths, FileDropEvent, FocusHandle, Focusable as _, HeadlessAppContext, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
 	MouseUpEvent, PlatformInput, Render, SharedString, Subscription, Task, TestSupportExt as _, Window, div, point, px, size,
 };
 use jiff::civil::{Date, Time};
@@ -395,6 +395,26 @@ fn pane_edge_clamps_drag_keyboard_and_double_click_reset() {
 	}).unwrap();
 	settle(&mut cx, window);
 	assert_eq!(cx.update(|cx| view.read(cx).pane_width), PANE_BOUNDS.initial);
+}
+
+/// A pane's edge lights under the pointer and goes dark when the pointer leaves the window, which
+/// sends no last move.
+#[test]
+fn pane_edge_goes_dark_when_the_pointer_leaves_the_window() {
+	let (mut cx, window, _) = open_fields(1500.);
+	let edge = cx.update_window(window, |_, window, _| window.find(ctl(PAGE, "edge")).bounds()).unwrap();
+	let rest = headless::picture(&mut cx, window, "fields-edge-rest");
+	super::hover_contrast::hover_at(&mut cx, window, edge.center());
+	let lit = super::differing_from(&headless::picture(&mut cx, window, "fields-edge-hovered"), &rest, edge, 8);
+	assert!(lit > 0, "the pane's edge does not light under the pointer");
+	cx.update_window(window, |_, window, cx| {
+		window.dispatch_event(PlatformInput::MouseExited(MouseExitEvent { position: point(px(-40.), edge.center().y), pressed_button: None, modifiers: Modifiers::default() }), cx);
+	})
+	.unwrap();
+	cx.background_executor.advance_clock(std::time::Duration::from_secs(2));
+	settle(&mut cx, window);
+	let still = super::differing_from(&headless::picture(&mut cx, window, "fields-edge-left"), &rest, edge, 8);
+	assert_eq!(still, 0, "the pane's edge stays lit after the pointer left the window");
 }
 
 #[test]
