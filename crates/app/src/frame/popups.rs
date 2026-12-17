@@ -100,7 +100,7 @@ impl Frame {
 		let undo: OnAction = Rc::new(move |_, cx| {
 			frame.update(cx, |frame, cx| frame.reopen_space(reopen.clone(), cx));
 		});
-		let notice = self.notify_notice(NoticeSpec { space_color: Some(color), words: closed_words(name), error: false, undo: Some(undo) }, cx);
+		let notice = self.notify_notice(NoticeSpec { space_color: Some(color), words: format!("Closed {name}.").into(), error: false, undo: Some(undo) }, cx);
 		self.closed_said = Some((space_id, notice));
 	}
 
@@ -293,9 +293,4 @@ impl Frame {
 	pub(crate) fn ask_busy(&self) -> bool {
 		self.ask.as_ref().is_some_and(|modal| modal.busy)
 	}
-}
-
-/// What a notice says of a space just closed.
-pub(super) fn closed_words(name: &str) -> SharedString {
-	format!("Closed {name}.").into()
 }

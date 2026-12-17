@@ -66,6 +66,7 @@ impl AskPage {
 	fn create_and_open_chat(&mut self, title_seed: String, first: FirstLine, drafts: Vec<DraftAttachment>, clear_box: bool, cx: &mut Context<Self>) {
 		let space = self.new_chat_space_id(cx);
 		let space_shared = space.clone().map(SharedString::from);
+		let sent_from = self.quick_check.loaded_space.clone();
 		self.send_error = None;
 
 		let Some(app) = self.app.clone() else {
@@ -123,7 +124,7 @@ impl AskPage {
 							page.writing.update(cx, |box_, cx| box_.restore_drafts(drafts, cx));
 						}
 						// A box that moved to another space meanwhile is not told about this one.
-						if page.quick_check.loaded_space == space_shared {
+						if page.quick_check.loaded_space == sent_from {
 							page.send_error = Some(shown);
 						}
 					}

@@ -191,10 +191,7 @@ impl Frame {
 		self.corner.gap_error = None;
 		self.corner.version += 1;
 		let Some(app) = self.app.clone() else {
-			if self.place.shown().space() == Some(&space_id) {
-				self.go_start(cx);
-			}
-			self.notify_notice(NoticeSpec { space_color: Some(color), words: super::popups::closed_words(&name), error: false, undo: None }, cx);
+			self.finish_closed_space(space_id, name, color, cx);
 			return;
 		};
 		self.corner.gap_busy = true;
