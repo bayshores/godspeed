@@ -13,8 +13,8 @@ use crate::contracts::oklch::{oklch_of, parse_hex};
 
 /// The kinds of background, as `look.backdrop.kind` names them.
 const BACKDROP_KINDS: [&str; 4] = ["fog", "desktop", "picture", "color"];
-/// The darkest the darkness goes (black at this alpha).
-pub const DARKNESS_MAX: f64 = 0.6;
+/// The darkest the darkness goes (black at this alpha): all the way to black.
+pub const DARKNESS_MAX: f64 = 1.0;
 /// The least darkness: the lowest whole percent at which full words keep their contrast floor on
 /// the fog in every color, the desktop and a picture for every space color the strips can give,
 /// measured by the app's layout gate
@@ -166,7 +166,7 @@ mod tests {
 			clean(r#"{"grain":true,"keepReadable":false,"darkLayer":0.45,"x":1,"accent":"line"}"#),
 			r#"{"darkLayer":0.45}"#
 		);
-		assert_eq!(clean(r#"{"darkLayer":0.61}"#), "{}");
+		assert_eq!(clean(r#"{"darkLayer":1.01}"#), "{}");
 		assert_eq!(clean(r#"{"darkLayer":-0.1}"#), "{}");
 		assert_eq!(clean(r#"{"darkLayer":"0.3"}"#), "{}");
 	}
@@ -234,7 +234,7 @@ mod tests {
 	#[test]
 	fn the_strict_check_names_the_bad_value() {
 		let check = |key: &str, raw: &str| check_look_field(key, &parse(raw).unwrap());
-		assert_eq!(check("darkLayer", "0.7"), Some(Err("darkLayer must be a number from 0.08 to 0.6".to_owned())));
+		assert_eq!(check("darkLayer", "1.1"), Some(Err("darkLayer must be a number from 0.08 to 1".to_owned())));
 		assert_eq!(check("backdrop", "null"), Some(Err("backdrop must be an object".to_owned())));
 		assert_eq!(check("motion", r#""zen""#), None);
 		assert_eq!(check("grain", "true"), None);
