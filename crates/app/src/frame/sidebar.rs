@@ -35,10 +35,16 @@ impl Frame {
 	/// over the page it lasts until it is closed.
 	fn sidebar_open(&self, window: &Window, cx: &App) -> bool {
 		match self.sidebar_space(cx) {
-			Some(space) if self.sidebar_docks(window) => self.view_state.state().sidebar_open(&space),
+			Some(space) if self.sidebar_docks(window) => self.view_state.state().sidebar_open(&space, || self.sidebar_unpicked(&space, cx)),
 			Some(_) => self.sidebar_over.is_some(),
 			None => false,
 		}
+	}
+
+	/// Whether `space`'s sidebar is open beside the page before the learner picks: shut while the
+	/// space holds nothing, so a new space shows only its question and Ask box.
+	fn sidebar_unpicked(&self, space: &SharedString, cx: &App) -> bool {
+		!self.feed.read(cx).data().space_is_empty(space)
 	}
 
 	/// The page's width at rest: the window's, less the sidebar open beside the page.
@@ -55,7 +61,8 @@ impl Frame {
 		// A name half changed does not wait in a closed sidebar.
 		self.file_tools.update(cx, |tools, cx| tools.cancel_rename(cx));
 		if self.sidebar_docks(window) {
-			self.view_state.toggle_sidebar_open(&space);
+			let unpicked = self.sidebar_unpicked(&space, cx);
+			self.view_state.toggle_sidebar_open(&space, || unpicked);
 		} else if !self.close_sidebar_over(window, cx) {
 			self.open_sidebar_over(window, cx);
 		}

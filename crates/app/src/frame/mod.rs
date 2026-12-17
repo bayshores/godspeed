@@ -162,6 +162,10 @@ pub(crate) struct Frame {
 	_reopen: Task<()>,
 	/// The "+" key's new space being made.
 	_add_space: Task<()>,
+	/// A new space is being made, so a second press or a second read makes no other.
+	adding_space: bool,
+	/// The last new space could not be made: the "+" page says so with Try again.
+	pub(crate) add_space_failed: bool,
 	/// The space the "+" key made, until the window next arrives anywhere: arriving at it puts
 	/// the keys in its Ask box.
 	new_space: Option<SharedString>,
@@ -347,6 +351,8 @@ impl Frame {
 			lesson_start: LessonStartState::default(),
 			_reopen: Task::ready(()),
 			_add_space: Task::ready(()),
+			adding_space: false,
+			add_space_failed: false,
 			new_space: None,
 			pending_space: None,
 			unlisted: None,
@@ -432,6 +438,9 @@ impl Frame {
 			// the start place.
 			if frame.shown_gone(cx) || (!frame.opening && *frame.place.shown() == Place::NewSpace && frame.start_place(cx) != Place::NewSpace) {
 				frame.go_start(cx);
+			}
+			if !frame.opening && *frame.place.shown() == Place::NewSpace {
+				frame.make_space_if_none(cx);
 			}
 			if versions.deadlines != prev_deadlines {
 				frame.tick(cx);
@@ -626,7 +635,7 @@ impl Render for Frame {
 			Place::Space { page: crate::pages::SpacePage::Graph, .. } | Place::Graph => Some(BarPage::Graph(self.graph.clone())),
 			_ => None,
 		};
-		let space_has_files = self.active_space_has_files(cx);
+		let offer_folder = self.offer_folder(cx);
 		let (space_color, dragging) = self.space_color_drawn(&head);
 		crate::look::follow_space(space_color, dragging, window, cx);
 		self.follow_background(window, cx);
@@ -678,7 +687,7 @@ impl Render for Frame {
 			sidebar,
 			chat_in_space: self.chat_in_space(cx),
 			right_col_open: self.right_column_open(cx),
-			space_has_files,
+			offer_folder,
 			bar_page,
 			menu_row: self.menu_row.shown,
 		};

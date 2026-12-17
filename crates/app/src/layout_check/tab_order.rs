@@ -350,12 +350,6 @@ fn region(name: &str) -> &str {
 }
 
 #[test]
-pub(super) fn tab_reaches_every_control_of_the_plus_page_once_in_order() {
-	let reached = walks(1100., |_| views::new_learner(), Place::NewSpace, |_, _, _| {});
-	assert!(reached.iter().any(|id| id == "ctl:new-space:add-space"), "Tab on the \"+\" page skipped Add a space; reached {reached:?}");
-}
-
-#[test]
 pub(super) fn tab_reaches_every_control_of_progress_once_in_order() {
 	walks(1500., progress_full, Place::Space { id: FULL.into(), page: SpacePage::Progress }, |_, _, _| {});
 }

@@ -338,6 +338,11 @@ impl Frame {
 					}
 				}
 			}
+			Place::NewSpace => {
+				// Arriving anew tries once more after a failed try; the feed's changes do not.
+				self.add_space_failed = false;
+				self.make_space_if_none(cx);
+			}
 			_ => {}
 		}
 	}

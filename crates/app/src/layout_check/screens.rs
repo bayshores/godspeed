@@ -114,7 +114,6 @@ pub(super) const NAMED: &[(&str, fn())] = &[
 	("sync:all", screens_sync::global_file_sync_home_and_dialog_pass_at_all_widths_and_themes),
 	("teacher:all", screens_teacher::the_teachers_sheet_passes_layout_at_the_four_sizes),
 	("shortcuts:dialog", shortcuts::the_shortcuts_list_shows_every_key_once_at_the_four_widths),
-	("tab-order:new-space", tab_order::tab_reaches_every_control_of_the_plus_page_once_in_order),
 	("tab-order:progress", tab_order::tab_reaches_every_control_of_progress_once_in_order),
 	("tab-order:lesson", tab_order::tab_reaches_every_control_of_a_lesson_once_in_order),
 	("tab-order:settings", tab_order::tab_reaches_every_control_of_settings_once_in_order),
@@ -174,7 +173,8 @@ fn screens_for(place: &Place) -> (usize, Vec<Screen>) {
 	}
 }
 
-/// The "+" page by the read of the spaces: it says there is none only once they are read.
+/// The "+" page by the read of the spaces: once they are read it stays empty while the window makes
+/// a space to type in.
 fn new_space_states() -> [Read<()>; NEW_SPACE_ARMS] {
 	[Read::Waiting { since: Instant::now() }, Read::Failed(String::new()), Read::Ready(())]
 }

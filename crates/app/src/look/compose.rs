@@ -198,8 +198,8 @@ pub(crate) struct FrameParts {
 	pub(crate) chat_in_space: bool,
 	/// Whether the active workspace's right column is open (`⌘⌥B`).
 	pub(crate) right_col_open: bool,
-	/// Whether the active Space has a linked folder or files (determines `Add a folder` in the bar).
-	pub(crate) space_has_files: bool,
+	/// Whether the bar offers `Add a folder` for the space's page shown.
+	pub(crate) offer_folder: bool,
 	/// The page that puts words in the top bar (Find and its keys), when one is shown.
 	pub(crate) bar_page: Option<BarPage>,
 	/// Whether the menu row shows above the top bar (Windows and Linux, after a lone Alt).

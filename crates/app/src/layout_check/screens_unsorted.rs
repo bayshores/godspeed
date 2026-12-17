@@ -49,8 +49,8 @@ fn shows(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: ElementId) ->
 }
 
 /// The screens a learner meets after the update, at 720 and 1440 wide: the first screen with
-/// spaces, the Menu with its Unsorted chats row, the Unsorted chats list, and the "+" page with no
-/// space. The unsorted chat itself is drawn by `screens_chat_first_shots`.
+/// spaces, the Menu with its Unsorted chats row and the Unsorted chats list. The unsorted chat
+/// itself is drawn by `screens_chat_first_shots`.
 #[test]
 fn the_first_screens_after_the_update_at_720_and_1440() {
 	let now = clock::now_ms();
@@ -69,13 +69,6 @@ fn the_first_screens_after_the_update_at_720_and_1440() {
 		click_and_settle(&mut cx, window, ctl("menu", "unsorted-chats"));
 		assert!(shows(&mut cx, window, reg("sheet:search")) && shows(&mut cx, window, ctl("search", "lesson-chat_loose")), "the Unsorted chats list did not open at {width}");
 		headless::save_picture(&mut cx, window, &format!("after-update-unsorted-list-{width}"));
-
-		let (mut cx, window, _) = open(width, |_| views::new_learner(), Place::NewSpace);
-		settle(&mut cx, window);
-		assert!(shows(&mut cx, window, ctl("new-space", "add-space")), "the \"+\" page has no Add a space key at {width}");
-		let breaches = check_frame_rules(&mut cx, window, class);
-		assert!(breaches.is_empty(), "the \"+\" page at {width}: {breaches:?}");
-		headless::save_picture(&mut cx, window, &format!("after-update-plus-page-{width}"));
 	}
 }
 

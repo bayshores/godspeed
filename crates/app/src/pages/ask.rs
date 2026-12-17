@@ -13,6 +13,7 @@ use gs_services::app::agent_models::Model;
 pub(crate) use super::ask_model::{AskModel, SetupCard, new_chat_space};
 use super::ask_quick_check::AskQuickCheck;
 use crate::bridge;
+use crate::derive::lesson_box::ask_hint;
 use crate::derive::settings_agent::{AgentHealthSummary, agent_health_summary};
 use crate::frame::Frame;
 use crate::kit::agent_card::AgentSetupState;
@@ -44,6 +45,7 @@ pub(crate) struct AskPage {
 	pub(super) inline_file: Option<(SharedString, SharedString)>,
 	pub(super) _writing_sub: Subscription,
 	pub(super) _setup_sub: Subscription,
+	_feed_sub: Subscription,
 	pub(super) _events: Task<()>,
 	pub(super) _send: Task<()>,
 }
@@ -52,7 +54,7 @@ impl AskPage {
 	pub(crate) fn new(frame: WeakEntity<Frame>, feed: Entity<Feed>, app: Option<Arc<gs_services::App>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
 		let writing = cx.new(|cx| {
 			let mut box_ = WritingBox::new(window, cx);
-			box_.set_state("Ask anything".into(), true, cx);
+			box_.set_state(ask_hint(false, false).into(), true, cx);
 			box_
 		});
 		let _writing_sub = cx.subscribe(&writing, |page, _, event: &BoxEvent, cx| match event {
@@ -78,6 +80,8 @@ impl AskPage {
 			page.sync_setup(&setup, cx);
 			cx.notify();
 		});
+		// The hint follows the space as it gets its first chat or file.
+		let _feed_sub = cx.observe(&feed, |page, _, cx| page.sync_writing_box(cx));
 
 		AskPage {
 			frame,
@@ -94,6 +98,7 @@ impl AskPage {
 			inline_file: None,
 			_writing_sub,
 			_setup_sub,
+			_feed_sub,
 			_events: Task::ready(()),
 			_send: Task::ready(()),
 		}
@@ -233,9 +238,10 @@ impl AskPage {
 		}
 	}
 
-	fn sync_writing_box(&self, cx: &mut Context<Self>) {
-		let placeholder = if self.inline_file.is_some() { "A question about this file" } else { "Ask anything" };
-		self.writing.update(cx, |box_, cx| box_.set_state(placeholder.into(), true, cx));
+	pub(super) fn sync_writing_box(&self, cx: &mut Context<Self>) {
+		let empty = self.quick_check.loaded_space.as_ref().is_some_and(|space| self.feed.read(cx).data().space_is_empty(space));
+		let hint = ask_hint(self.inline_file.is_some(), empty);
+		self.writing.update(cx, |box_, cx| box_.set_state(hint.into(), true, cx));
 	}
 
 	pub(super) fn persist_draft(&self, cx: &mut Context<Self>) {

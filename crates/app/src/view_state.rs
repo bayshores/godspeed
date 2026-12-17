@@ -152,9 +152,9 @@ impl ViewState {
 		self.kept.get(key)
 	}
 
-	/// Whether the workspace's left `Chats and files` column is open (defaults to `true`).
-	pub(crate) fn sidebar_open(&self, key: &str) -> bool {
-		self.kept(&sidebar_open_key(key)).and_then(Json::as_bool).unwrap_or(true)
+	/// Whether the space's sidebar is open beside the page: as the learner left it, else `unpicked`.
+	pub(crate) fn sidebar_open(&self, key: &str, unpicked: impl FnOnce() -> bool) -> bool {
+		self.kept(&sidebar_open_key(key)).and_then(Json::as_bool).unwrap_or_else(unpicked)
 	}
 
 	/// Whether the workspace's right column is open (defaults to `true`).
@@ -382,9 +382,10 @@ impl ViewStateStore {
 		self.set_kept(sidebar_open_key(key), Some(Json::from(open)));
 	}
 
-	/// Toggles and persists whether the space's sidebar is open beside the page, returning the new state.
-	pub(crate) fn toggle_sidebar_open(&mut self, key: &str) -> bool {
-		let next = !self.state.sidebar_open(key);
+	/// Toggles and persists whether the space's sidebar is open beside the page, `unpicked` until the
+	/// learner picks, returning the new state.
+	pub(crate) fn toggle_sidebar_open(&mut self, key: &str, unpicked: impl FnOnce() -> bool) -> bool {
+		let next = !self.state.sidebar_open(key, unpicked);
 		self.set_sidebar_open(key, next);
 		next
 	}
@@ -664,16 +665,17 @@ mod tests {
 		let q_old = store.state().drafts.get("chat_legacy").and_then(|d| d.questions.get("q_old"));
 		assert_eq!(q_old, Some(&QuestionDraft { selected: vec![0], confidence_index: Some(1), code: None, written: None }));
 
-		// Workspace defaults: left and right open, Deadlines tab, no open right file. Each space keeps
-		// its own.
+		// Workspace defaults: the sidebar as the space says until picked, right open, Deadlines tab,
+		// no open right file. Each space keeps its own.
 		let (space_key, other_key) = ("spc_prob", "spc_lin");
-		assert!(store.state().sidebar_open(other_key) && store.state().right_open(other_key));
-		assert!(store.state().sidebar_open(space_key));
+		assert!(store.state().sidebar_open(other_key, || true) && store.state().right_open(other_key));
+		assert!(store.state().sidebar_open(space_key, || true));
+		assert!(!store.state().sidebar_open(space_key, || false), "an empty space's sidebar is open before any pick");
 		assert!(store.state().right_open(space_key));
 		assert_eq!(store.state().right_tab(space_key), RightTab::Deadlines);
 		assert_eq!(store.state().open_right_file(space_key), None);
 
-		assert!(!store.toggle_sidebar_open(other_key));
+		assert!(!store.toggle_sidebar_open(other_key, || true));
 		assert!(!store.toggle_right_open(space_key));
 		store.set_right_tab(space_key, RightTab::Plan);
 		assert_eq!(store.state().right_tab(space_key), RightTab::Plan);
@@ -687,10 +689,10 @@ mod tests {
 
 		// Reload from disk and verify left/right open flags persisted.
 		let reloaded = ViewStateStore::load(path);
-		assert!(!reloaded.state().sidebar_open(other_key));
+		assert!(!reloaded.state().sidebar_open(other_key, || true));
 		assert!(reloaded.state().right_open(other_key));
 		assert!(!reloaded.state().right_open(space_key));
-		assert!(reloaded.state().sidebar_open(space_key));
+		assert!(reloaded.state().sidebar_open(space_key, || true));
 	}
 
 	#[test]

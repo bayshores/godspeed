@@ -482,12 +482,13 @@ fn a_page_reached_before_the_list_has_its_space_waits_for_a_newer_list() {
 	settle(&mut h.cx, h.window);
 	assert_eq!(h.cx.update(|cx| h.frame.read(cx).place()), progress, "the page left once the list had its space");
 
-	// A page of a space that stays closed goes to the start place, here the "+" page, once the newer
-	// list says so.
+	// A page of a space that stays closed goes to the start place once the newer list says so: the
+	// "+" page, or the new space it makes at once.
+	let at_start = |cx: &mut HeadlessAppContext, frame: &Entity<Frame>| cx.update(|cx| frame.read(cx).place() != progress && frame.read(cx).place() == frame.read(cx).start_place(cx));
 	h.app.stores.spaces.update_space(&made, &json!({ "closed": true })).unwrap();
-	h.until("the page goes to the \"+\" page once its space closes", |cx, _, frame| cx.update(|cx| frame.read(cx).place() == Place::NewSpace));
+	h.until("the page goes to the start place once its space closes", |cx, _, frame| at_start(cx, frame));
 	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go(progress.clone(), cx)));
-	h.until("a page of a closed space goes to the \"+\" page", |cx, _, frame| cx.update(|cx| frame.read(cx).place() == Place::NewSpace));
+	h.until("a page of a closed space goes to the start place", |cx, _, frame| at_start(cx, frame));
 }
 
 /// A chat's title cut short beside its Stop shows whole in a tip above it, which leaves Stop clear.

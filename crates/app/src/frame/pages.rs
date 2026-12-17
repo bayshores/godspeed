@@ -11,7 +11,7 @@ use crate::kit::gone;
 use crate::look::compose::{DeadlineHead, Head};
 use crate::look::quiet::{self, DeadlineDetailModel, NewSpaceModel, PluginTabModel, SettingsModel};
 use crate::motion::travel::PageRenderer;
-use crate::pages::ask::{AskModel, SetupCard};
+use crate::pages::ask::AskModel;
 use crate::pages::graph::GraphModel;
 use crate::pages::lesson::{CitationOpened, LessonModel};
 use crate::pages::progress::ProgressModel;
@@ -146,17 +146,9 @@ impl Frame {
 		let (feed, changes) = (self.feed.read(cx), self.changes);
 		match place {
 			Place::NewSpace => {
-				let setup = SetupCard::of(self.ask_page.clone(), cx);
-				let closed = self.space_lists(cx).closed;
-				let (frame_ref, opening, fv) = (frame.clone(), self.opening, changes.feed);
-				let model = self.models.new_space.of((opening, fv.spaces, fv.lessons), || NewSpaceModel {
-					frame: frame_ref,
-					opening,
-					spaces: feed.data().spaces.clone(),
-					closed,
-					unsorted: feed.data().has_unsorted_chats(),
-				});
-				Rc::new(move |room, _, window, cx| quiet::new_space(&model, &setup, room, window, cx))
+				let (frame_ref, opening, fv, add_failed) = (frame.clone(), self.opening, changes.feed, self.add_space_failed);
+				let model = self.models.new_space.of((opening, fv.spaces, add_failed), || NewSpaceModel { frame: frame_ref, opening, spaces: feed.data().spaces.clone(), add_failed });
+				Rc::new(move |room, _, window, cx| quiet::new_space(&model, room, window, cx))
 			}
 			Place::SavedLesson(id) => self.lesson_page(id, frame, cx),
 			Place::Mock { .. } => {
@@ -272,8 +264,8 @@ pub(super) struct Models {
 	pub(super) progress: Kept<ProgressKey, ProgressModel>,
 	pub(super) lesson: Kept<LessonKey, LessonModel>,
 	ask: Kept<AskKey, AskModel>,
-	/// Kept by whether the window still opens, and the spaces' and the chats' changes.
-	new_space: Kept<(bool, u64, u64), NewSpaceModel>,
+	/// Kept by whether the window still opens, the spaces' changes and whether a new space failed.
+	new_space: Kept<(bool, u64, bool), NewSpaceModel>,
 	deadline_detail: Kept<DeadlineDetailKey, DeadlineDetailModel>,
 	graph: Kept<GraphKey, GraphModel>,
 	settings: Kept<(u64, i32), SettingsModel>,

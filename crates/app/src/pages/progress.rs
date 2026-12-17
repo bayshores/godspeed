@@ -15,7 +15,7 @@ use gpui_kit::{App, Context, Entity, FocusHandle, ScrollHandle, SharedString, Su
 use super::EarlierState;
 use super::ask::AskModel;
 use super::files::FilesPage;
-use crate::records::spaces::SpaceRef;
+use crate::records::spaces::{Space, SpaceRef};
 use super::progress_parts::{EnlargedRightFile, NewMockModal};
 pub(crate) use super::progress_parts::NewMockDialogView;
 use super::space_page::SpaceMotion;
@@ -23,7 +23,7 @@ use crate::derive::one_window::{
 	ContinueHero, FeaturedDeadline, LaterDeadline, LeftChatRow, LeftFilesView, MadeItem, SPACE_LEFT_CHATS_LIMIT, left_chats, made_rows,
 	is_new_folder_file, right_deadlines, space_continue_hero, space_file_groups, urgent_deadline_badge,
 };
-use crate::derive::space_page::{Held, SpaceWords, large};
+use crate::derive::space_page::{Held, Large, SpaceWords, large};
 use crate::frame::Frame;
 use crate::kit::dialog::{Modal, Open};
 use crate::kit::one_window::right_column::RightGapData;
@@ -277,6 +277,18 @@ pub(crate) struct ProgressModel {
 	pub(crate) earlier_expanded: bool,
 	pub(crate) earlier_expanded_at: Option<Moment>,
 	pub(crate) mock_dialog: Option<NewMockDialogView>,
+	pub(crate) starts: Starts,
+}
+
+/// At most this many closed spaces show under an empty space's Ask box; the Menu lists every one.
+const STARTS_REOPEN: usize = 3;
+
+/// What stands under an empty space's Ask box while it is the only open space: closed spaces to
+/// reopen, and whether a chat is in no space, so nothing the old "+" page offered is lost.
+#[derive(Default)]
+pub(crate) struct Starts {
+	pub(crate) reopen: Vec<Space>,
+	pub(crate) unsorted: bool,
 }
 
 pub(crate) struct Shown {
@@ -333,6 +345,13 @@ impl ProgressModel {
 			(_, Some(Read::Waiting { since }), _) | (Read::Waiting { since }, _, _) | (_, _, Read::Waiting { since }) => Read::Waiting { since: *since },
 			(Read::Ready(_), None, Read::Ready(_)) => Read::Failed("the space is gone".to_owned()),
 		};
+		let empty = matches!(&shown, Read::Ready(shown) if shown.words.large == Large::Empty);
+		let all = data.spaces.ready().map(Vec::as_slice).unwrap_or_default();
+		let starts = if empty && all.iter().filter(|space| !space.closed).count() == 1 {
+			Starts { reopen: all.iter().filter(|space| space.closed).take(STARTS_REOPEN).cloned().collect(), unsorted: data.has_unsorted_chats() }
+		} else {
+			Starts::default()
+		};
 		let mock_dialog = state.mock_modal.as_ref().map(|m| NewMockDialogView {
 			open: m.open.clone(),
 			questions: m.kind.questions,
@@ -365,6 +384,7 @@ impl ProgressModel {
 			earlier_expanded: earlier_exp,
 			earlier_expanded_at: state.earlier.expanded_at,
 			mock_dialog,
+			starts,
 		}
 	}
 }
@@ -390,13 +410,8 @@ fn shown_space(
 	let mut prog_map = HashMap::new();
 	prog_map.insert(id.clone(), progress);
 	let made = made_rows(&space_slice, &prog_map);
-	let held = Held {
-		// A plain chat counts as working in the space, as a lesson does.
-		last: progress.lessons.iter().map(|lesson| lesson.updated_at.as_str()).chain(sessions.iter().filter(|chat| chat.space_id.as_ref() == Some(id)).map(|chat| chat.updated_at.as_ref())).max(),
-		// Counted without Find, which only narrows the lists.
-		nothing: !sessions.iter().any(|chat| chat.space_id.as_ref() == Some(id)) && progress.lessons.is_empty() && progress.space_files.is_empty() && made.is_empty(),
-		note: progress.note.as_ref().map(|note| &note.text),
-	};
+	// Counted without Find, which only narrows the lists.
+	let held = Held::of(id, progress, sessions);
 	let words = Rc::new(SpaceWords::of(large(&space.name, &open, &progress.deadlines, &held, now_ms), continue_hero.as_ref(), progress.due_reviews));
 	let new_ids: HashSet<&str> = progress
 		.space_files

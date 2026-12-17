@@ -4,6 +4,16 @@
 /// Placeholder for the lesson foot composer in every state.
 pub(crate) const COMPOSER_PLACEHOLDER: &str = "Ask anything";
 
+/// The grey hint in a space page's Ask box: with a file open there, a question about it; in a
+/// space that holds nothing, answers to the page's one question.
+pub(crate) fn ask_hint(file_open: bool, empty_space: bool) -> &'static str {
+	match (file_open, empty_space) {
+		(true, _) => "A question about this file",
+		(false, true) => "A test on Friday, a new language, a project…",
+		(false, false) => COMPOSER_PLACEHOLDER,
+	}
+}
+
 /// Which single control in a chat view carries the bright primary fill at any instant.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BrightKey {
@@ -181,5 +191,13 @@ mod tests {
 
 		let approval = lesson_box(true, true, true, false, true, true, true);
 		assert_eq!(approval.bright, BrightKey::Allow);
+	}
+
+	#[test]
+	fn an_empty_spaces_ask_box_hints_at_answers_and_an_open_file_wins() {
+		assert_eq!(ask_hint(false, false), "Ask anything");
+		assert_eq!(ask_hint(false, true), "A test on Friday, a new language, a project…");
+		assert_eq!(ask_hint(true, true), "A question about this file");
+		assert_eq!(ask_hint(true, false), "A question about this file");
 	}
 }

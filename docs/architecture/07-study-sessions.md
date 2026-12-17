@@ -5,7 +5,7 @@ Every new chat and study session is one unified record kind: `ChatKind::Chat`, s
 Started from:
 
 - The unified 1-button `"Ask anything"` composer in a space's panel (`crates/app/src/kit/one_window/middle_sheet.rs`): press **Send** (or Enter) to create a chat (`create_chat`) in that space, which opens in place on `LessonPage` inside the space's workspace, with optional attachments or picked graph facts. The services refuse a new chat or lesson with no space (`NEEDS_A_SPACE`). Asking the teacher to teach a topic, or picking **"Teach me"** in a chat's Ideas outside a running plan, starts a study plan inside the same chat via `plan_init`; on the running plan's current step, "Teach me" goes on inside that plan
-- The sidebar of a space; the chats from before every chat had a space are listed under Unsorted chats (the Menu, the "+" page, and Search), where one opens read-only and "Move to a space" carries it into a space to go on
+- The sidebar of a space; the chats from before every chat had a space are listed under Unsorted chats (the Menu, under an empty space's Ask box while it is the only open space, and Search), where one opens read-only and "Move to a space" carries it into a space to go on
 - The lesson tile on a space's page, or Study on a deadline page
 - Study in a topic's or a fact's panel on the Graph tab, or Study on a Space page
 - "Go over it with {teacher}" on a mock's results

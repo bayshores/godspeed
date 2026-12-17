@@ -116,10 +116,10 @@ pub(super) fn first_run_onboarding_settings_and_banners_pass_at_all_four_widths(
 	}
 }
 
-/// A learner who skips the space on the first launch has nowhere to type a topic yet, so the last
-/// screen tells them to add a space instead.
+/// A learner who skips the space on the first launch lands in a new space made to type in, so the
+/// last screen tells them to type a topic, as it tells everyone.
 #[test]
-fn the_last_first_launch_screen_after_skip_says_to_add_a_space() {
+fn the_last_first_launch_screen_after_skip_says_to_type_a_topic() {
 	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| views::new_learner(), Place::NewSpace);
 	let onboarding = cx.update_window(window, |_, window, cx| frame.update(cx, |f, cx| f.open_onboarding_fixture(window, cx))).unwrap();
 	let ready = |cx: &mut HeadlessAppContext| {
@@ -139,8 +139,7 @@ fn the_last_first_launch_screen_after_skip_says_to_add_a_space() {
 	ready(&mut cx);
 	settle(&mut cx, window);
 	let words = |cx: &mut HeadlessAppContext, thing: &str| cx.update_window(window, |_, window, _| window.try_find(gpui_kit::ElementId::Name(format!("txt:onboarding:{thing}").into())).is_some()).unwrap();
-	assert!(!words(&mut cx, "done-sub"), "the last screen tells a learner with no space to type a topic");
-	assert!(words(&mut cx, "done-add-space"), "the last screen does not tell a learner with no space to add one");
+	assert!(words(&mut cx, "done-sub"), "the last screen does not tell a learner who skipped the space to type a topic");
 	check_window_rules(&mut cx, window, "onboarding-done-skipped", 1440.);
 }
 

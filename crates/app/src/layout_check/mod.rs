@@ -359,12 +359,12 @@ fn check_dialog_rules(cx: &mut HeadlessAppContext, window: AnyWindowHandle, regi
 }
 
 /// The key reaches the feed: both failed reads wait again. A failed read of the spaces shows on the
-/// "+" page, which must not say there is no space while it cannot tell.
+/// "+" page, which makes no space while it cannot tell whether one is open.
 #[test]
 fn try_again_on_the_plus_page_asks_for_the_failed_reads_again() {
 	let (mut cx, window, frame) = open(1100., |_| views::failed(), Place::NewSpace);
-	let line = cx.update_window(window, |_, window, _| (window.try_find(ElementId::Name("txt:new-space:line".into())).is_some(), window.try_find(ElementId::Name("txt:new-space:spaces-failed".into())).is_some())).unwrap();
-	assert_eq!(line, (false, true), "the \"+\" page did not say the spaces could not be read, or said there is no space");
+	let failed = cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("txt:new-space:spaces-failed".into())).is_some()).unwrap();
+	assert!(failed, "the \"+\" page did not say the spaces could not be read");
 	cx.update_window(window, |_, window, cx| window.click(ctl("new-space", "spaces-failed-retry"), cx)).unwrap();
 	let waiting = cx.update(|cx| {
 		let data = frame.read(cx).feed().read(cx).data();

@@ -14,7 +14,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Bounds, ElementId, Pixels, ScrollHandle, SharedString, Size, TestSupportExt as _, Window, div, px};
 
 pub(crate) use self::panel::Panel;
-use crate::derive::space_page::{Layout, Rect, SpaceWords, drawn, stacked_at};
+use crate::derive::space_page::{Large, Layout, Rect, SpaceWords, drawn, stacked_at};
 use crate::kit::glass::scaled_from_corner;
 use crate::kit::reg_fills;
 use crate::kit::writing_row::OnPress;
@@ -26,14 +26,16 @@ use crate::motion::words::{Layer, Mixed};
 pub(crate) const PAGE: &str = "progress";
 /// A chevron at the end of a tile or a row.
 const CHEVRON: f32 = 16.;
+/// From the panel to the keys under it.
+const UNDER_PANEL: f32 = 12.;
 
 /// What pressing a deadline does, given its id.
 pub(crate) type OnDeadline = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
 
 /// The two parts' heights as last laid out, at one size: the words', the panel's without its parts
-/// that come and go with a switch (which the panel gives each frame), and how much of the words' is
-/// the teacher's note unfolded below its line.
-pub(crate) type Measured = Rc<Cell<(f32, f32, f32)>>;
+/// that come and go with a switch (which the panel gives each frame), how much of the words' is
+/// the teacher's note unfolded below its line, and the words' height they glide to.
+pub(crate) type Measured = Rc<Cell<(f32, f32, f32, f32)>>;
 
 pub(crate) struct SpacePage<'a> {
 	/// The room under the top bar and above the lasting corner card, which the page lays out in.
@@ -54,13 +56,14 @@ pub(crate) struct SpacePage<'a> {
 	pub(crate) scroll: &'a ScrollHandle,
 	pub(crate) keys: WordKeys,
 	pub(crate) panel: Panel,
+	/// Keys under the panel, which the page centers with it.
+	pub(crate) under_panel: Option<AnyElement>,
 }
 
 /// What the keys among the large words do.
 pub(crate) struct WordKeys {
 	pub(crate) on_deadline: OnDeadline,
 	pub(crate) on_add_deadline: OnPress,
-	pub(crate) on_add_files: OnPress,
 	/// Whether every deadline shows, and what folds or unfolds them.
 	pub(crate) all_deadlines: (bool, OnPress),
 	/// Whether the teacher's note shows whole, and what folds or unfolds it.
@@ -89,28 +92,29 @@ pub(crate) struct SpaceParts {
 /// The page, and where its words and panel lie for corner-card placement.
 pub(crate) fn space_page(page: SpacePage<'_>, window: &mut Window, cx: &mut App) -> (AnyElement, SpaceParts) {
 	let (w, page_h) = (f32::from(page.room.width), f32::from(page.room.height));
-	let (words_h, panel_rest, hang) = page.measured.get();
+	let (words_h, panel_rest, hang, words_to) = page.measured.get();
 	let framed = page.panel.framed;
 	let (panel, moving) = panel::panel(page.panel, page.words.clone(), window, cx);
-	let heights = (words_h, panel_rest + moving, hang);
+	let heights = (words_h, panel_rest + moving, hang, words_to);
 	let (at, up) = drawn(w, page_h, heights, page.stacked);
 	let rest_w = f32::from(page.rest_width);
-	let (under_whole, whole_up) = drawn(rest_w, page_h + f32::from(page.foot - page.whole), heights, stacked_at(rest_w));
+	let empty = page.words.last().is_some_and(|layer| layer.words.large == Large::Empty);
+	let (under_whole, whole_up) = drawn(rest_w, page_h + f32::from(page.foot - page.whole), heights, stacked_at(rest_w, empty));
 
 	// The note's row measures how far it hangs below its line this frame, before the words do.
-	let hanging = Rc::new(Cell::new(0.));
-	let words = words::words(page.words, at.words.w, page.keys, &hanging, window, cx);
+	let (hanging, heading) = (Rc::new(Cell::new(0.)), Rc::new(Cell::new(0.)));
+	let words = words::words(page.words, at.words.w, page.keys, (&hanging, &heading), window, cx);
 	let measured = page.measured.clone();
 	let keep = move |which: usize| {
-		let (measured, hanging) = (measured.clone(), hanging.clone());
+		let (measured, hanging, heading) = (measured.clone(), hanging.clone(), heading.clone());
 		move |bounds: Bounds<Pixels>, window: &mut Window, _: &mut App| {
-			let (mut words_h, mut panel_rest, mut hang) = measured.get();
+			let (mut words_h, mut panel_rest, mut hang, mut words_to) = measured.get();
 			if which == 0 {
-				(words_h, hang) = (f32::from(bounds.size.height), hanging.get());
+				(words_h, hang, words_to) = (f32::from(bounds.size.height), hanging.get(), heading.get());
 			} else {
 				panel_rest = f32::from(bounds.size.height) - moving;
 			}
-			if measured.replace((words_h, panel_rest, hang)) != (words_h, panel_rest, hang) {
+			if measured.replace((words_h, panel_rest, hang, words_to)) != (words_h, panel_rest, hang, words_to) {
 				crate::motion::redraw_next_frame(window);
 			}
 		}
@@ -122,7 +126,7 @@ pub(crate) fn space_page(page: SpacePage<'_>, window: &mut Window, cx: &mut App)
 		.w(px(w / up))
 		.h(px(at.height))
 		.child(place(at.words.x - words::ROW_SIDE, at.words.y, at.words.w + words::ROW_SIDE).child(words).on_prepaint(keep(0)))
-		.child(place(at.panel.x, at.panel.y, at.panel.w).child(panel).on_prepaint(keep(1)))
+		.child(place(at.panel.x, at.panel.y, at.panel.w).child(panel).children(page.under_panel.map(|keys| div().pt(px(UNDER_PANEL)).child(keys))).on_prepaint(keep(1)))
 		.test_support();
 	let page_el = div()
 		.id(reg_fills(&format!("scroll:{PAGE}"), "The space page fills the room beside any open file, its parts placed in it"))

@@ -447,7 +447,8 @@ fn check_space_menu_and_new_space_screens(now: i64) {
 		headless::save_picture(&mut cx, window, "ow-06-space-menu-1440");
 	}
 
-	// 8. A new learner's "+" page (0 spaces) at 1440x900, 118% zoom, and 640x800.
+	// 8. A new learner's "+" page (0 spaces) at 1440x900, 118% zoom, and 640x800, empty while the
+	// window makes a space to type in.
 	for (dims, zoom, shot) in [
 		((1440., 900.), None, Some("ow-08-new-learner-1440")),
 		((1440., 900.), Some(1.18), Some("ow-08-new-learner-118zoom")),
@@ -460,9 +461,7 @@ fn check_space_menu_and_new_space_screens(now: i64) {
 			|_| views::new_learner(),
 			Place::NewSpace,
 			|cx, window, _| {
-				assert!(shows(cx, window, "txt:new-space:line".into()), "the \"+\" page's line is missing");
 				assert!(shows(cx, window, ctl("nav", "add-space")), "Top-bar + missing on the \"+\" page");
-				assert!(shows(cx, window, ctl("new-space", "add-space")), "Add a space missing on the \"+\" page");
 			},
 			shot,
 		);

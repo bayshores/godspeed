@@ -7,12 +7,13 @@ mod sidebar;
 
 use std::rc::Rc;
 
-use gpui_kit::component::v_flex;
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, FocusHandle, KeyDownEvent, SharedString, TestSupportExt as _, Window, div, px, size};
 
 use self::mock_dialog::draw_new_mock_dialog;
-use crate::derive::space_page::{Rect, file_pane, fits_beside};
+use crate::derive::space_dialog::REOPEN;
+use crate::derive::space_page::{Large, Rect, file_pane, fits_beside, stacked_for_down};
 use crate::kit::ask::quick_check::quick_check_card;
 use crate::kit::corner_room::{self, PageParts};
 use crate::kit::one_window::middle_sheet::{one_window_composer, run_continue_target};
@@ -21,13 +22,15 @@ use crate::kit::one_window::RIGHT_COL_W;
 use crate::kit::one_window::right_file::{RightFileData, right_file_view};
 use crate::kit::one_window::right_switcher::shows_right_file;
 use crate::kit::placeholder::{block, part};
-use crate::kit::{glass, keys, reg, reg_fills};
+use crate::kit::keys::{Key, KeyKind};
+use crate::kit::words::{Role, Words};
+use crate::kit::{ctl, glass, keys, reg, reg_fills, search};
 use crate::kit::space_page::{OnDeadline, PAGE, Panel, SpacePage, WordKeys, space_page, with_the_words};
 use crate::kit::writing_row::OnPress;
 use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
 use crate::motion::{self, Travel, inert};
-use crate::pages::progress::{ProgressModel, Shown};
+use crate::pages::progress::{ProgressModel, Shown, Starts};
 use crate::pages::Place;
 use crate::records::Read;
 use crate::records::files::FilePreviewData;
@@ -84,14 +87,14 @@ fn page_of(model: &ProgressModel, shown: &Shown, room: Room, outgoing: bool, win
 	let (width, height) = (f32::from(room.size.width), f32::from(room.size.height));
 	let beside = fits_beside(width, RIGHT_COL_W);
 	let cards = f32::from(corner_room::height(cx));
-	let ((words, sliding), (pane, opening, closed), (cover, crossing), cover_keys, (stacked, traveling), measured, closing) = model.page.update(cx, |p, cx| {
+	let ((words, sliding), (pane, opening, closed), (cover, crossing), cover_keys, (stacked, traveling, restacking), measured, closing) = model.page.update(cx, |p, cx| {
 		let pane = p.motion.pane(file.is_some(), cx);
 		let cover = p.motion.cover(beside, cx);
 		let closing = p.motion.pane_closing();
 		let cover_keys = (!outgoing).then(|| p.keep_file_cover(file.is_some() && !beside && !closing, window, cx)).flatten();
 		let (_, page_w) = file_pane((width, height), RIGHT_COL_W, (pane.0, cover.0), cards);
 		let words = p.motion.words(&model.space.id, model.tab, shown.words.clone(), cx);
-		(words, pane, cover, cover_keys, p.motion.stacked(page_w, cx), p.motion.measured.clone(), closing)
+		(words, pane, cover, cover_keys, p.motion.stacked(page_w, shown.words.large == Large::Empty, cx), p.motion.measured.clone(), closing)
 	});
 	if !outgoing {
 		if sliding || opening || crossing || traveling {
@@ -105,6 +108,9 @@ fn page_of(model: &ProgressModel, shown: &Shown, room: Room, outgoing: bool, win
 	// The room above the lasting corner card glides on a resting page and moves with a tab switch's
 	// words, as the panel's parts do.
 	let corner = with_the_words("corner", cards, &words, window, cx);
+	// So does the layout on a switch between an empty space, in one column, and one side by side.
+	let with_words = with_the_words("stacked", stacked, &words, window, cx);
+	let stacked = if restacking && words.len() > 1 { stacked_for_down(with_words) } else { stacked };
 	let (at, page_w) = file_pane((width, height), RIGHT_COL_W, (pane, cover), corner);
 	// How the page shows under the open file: whole, under part of it (it takes no press), or under
 	// all of it at rest (laid out but not painted: no press, no Tab).
@@ -138,6 +144,7 @@ fn page_of(model: &ProgressModel, shown: &Shown, room: Room, outgoing: bool, win
 			scroll: &model.scroll,
 			keys: word_keys(model),
 			panel: panel_of(model, shown, window, cx),
+			under_panel: starts(model, cx),
 		},
 		window,
 		cx,
@@ -213,19 +220,42 @@ fn file_pane_box(model: &ProgressModel, mut file: RightFileData, at: Rect, (pane
 		.into_any_element()
 }
 
+/// Under an empty space's Ask box while it is the only open space: a quiet key for each closed space
+/// to reopen, and Unsorted chats while a chat is in no space.
+fn starts(model: &ProgressModel, cx: &App) -> Option<AnyElement> {
+	let Starts { reopen, unsorted } = &model.starts;
+	if reopen.is_empty() && !unsorted {
+		return None;
+	}
+	let tokens = &cx.look().tokens;
+	let reopen = reopen.iter().map(|space| {
+		let (frame, id) = (model.frame.clone(), space.id.clone());
+		let (thing, words) = (format!("reopen-{id}"), SharedString::from(format!("{REOPEN} {}", space.name)));
+		// A long name is cut where the row ends; the key still says it whole to VoiceOver.
+		Key::new(ctl(PAGE, &thing), KeyKind::Quiet)
+			.aria_label(words.clone())
+			.h(tokens.size.key)
+			.px(px(10.))
+			.max_w_full()
+			.child(Words::new(words, Role::Key, tokens.text.one).named(PAGE, &thing).cut())
+			.on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.reopen_and_open_space(id.clone(), cx)))
+			.into_any_element()
+	});
+	let unsorted = unsorted.then(|| keys::quiet(PAGE, "unsorted-chats", search::UNSORTED_CHATS, cx).on_click(|_, window, cx| search::open_unsorted(PAGE, window, cx)).into_any_element());
+	Some(h_flex().id(reg(&format!("{PAGE}:starts"))).w_full().flex_wrap().gap(px(8.)).children(reopen).children(unsorted).test_support().into_any_element())
+}
+
 /// What the keys among the large words do.
 fn word_keys(model: &ProgressModel) -> WordKeys {
 	let frame = model.frame.clone();
 	let on_deadline: OnDeadline = Rc::new(move |id: SharedString, _: &mut Window, cx: &mut App| frame.update(cx, |f, cx| f.go(Place::Deadline(id), cx)));
 	let (frame, space) = (model.frame.clone(), model.space.id.clone());
 	let on_add_deadline: OnPress = Rc::new(move |window: &mut Window, cx: &mut App| frame.update(cx, |f, cx| f.open_add_deadline(space.clone(), None, window, cx)));
-	let (frame, space) = (model.frame.clone(), model.space.id.clone());
-	let on_add_files: OnPress = Rc::new(move |_: &mut Window, cx: &mut App| frame.update(cx, |f, cx| f.add_files_to_space(space.clone(), cx)));
 	let page = model.page.clone();
 	let on_all_deadlines: OnPress = Rc::new(move |_: &mut Window, cx: &mut App| page.update(cx, |p, cx| p.toggle_all_deadlines(cx)));
 	let page = model.page.clone();
 	let on_whole_note: OnPress = Rc::new(move |_: &mut Window, cx: &mut App| page.update(cx, |p, cx| p.toggle_whole_note(cx)));
-	WordKeys { on_deadline, on_add_deadline, on_add_files, all_deadlines: (model.all_deadlines, on_all_deadlines), whole_note: (model.whole_note, on_whole_note) }
+	WordKeys { on_deadline, on_add_deadline, all_deadlines: (model.all_deadlines, on_all_deadlines), whole_note: (model.whole_note, on_whole_note) }
 }
 
 /// The panel: the lesson tile, Quick check, and the Ask box.

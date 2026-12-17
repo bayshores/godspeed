@@ -2,9 +2,9 @@
 //! that opens it, how ready the learner is for it, the teacher's note on one line (a longer one
 //! unfolds in place from a chevron tile at the line's end), up to three more deadlines as
 //! rows (the rest behind "2 more"), and the "Add a deadline" tile. With no deadline the space's name
-//! and the note or else when it was last worked in; in an empty space one question, with "Add files"
-//! beside the tile. On a tab switch each line slides with the line it replaces and the tile holds
-//! still.
+//! and the note or else when it was last worked in; in an empty space only one question, over the
+//! Ask box. On a tab switch each line slides with the line it replaces and the tile holds still,
+//! fading and folding away toward an empty space.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -14,7 +14,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, ElementId, SharedString, TestSupportExt as _, Window, div, px};
 
-use super::{CHEVRON, OnDeadline, PAGE, WordKeys};
+use super::{CHEVRON, OnDeadline, PAGE, WordKeys, with_the_words};
 use crate::derive::space_page::{DeadlineLine, EMPTY_QUESTION, Large, MORE_ROWS, SpaceWords};
 use crate::kit::glass;
 use crate::kit::key_ranks::washed_tile;
@@ -47,37 +47,40 @@ const MORE_ABOVE: f32 = 6.;
 const ROW_GAP: f32 = 16.;
 const TILE_GAP: f32 = 8.;
 
-pub(super) fn words(layers: Vec<Layer<Rc<SpaceWords>>>, width: f32, keys: WordKeys, hanging: &Rc<Cell<f32>>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let WordKeys { on_deadline, on_add_deadline, on_add_files, all_deadlines, whole_note } = keys;
+/// `heading` takes the height the words glide to this frame: the newest layer's, which stands in
+/// the flow while the layers it replaces lie over it.
+pub(super) fn words(layers: Vec<Layer<Rc<SpaceWords>>>, width: f32, keys: WordKeys, (hanging, heading): (&Rc<Cell<f32>>, &Rc<Cell<f32>>), window: &mut Window, cx: &mut App) -> AnyElement {
+	let WordKeys { on_deadline, on_add_deadline, all_deadlines, whole_note } = keys;
 	let open = on_deadline.clone();
 	let turn = motion::to("progress-note-chevron", if whole_note.0 { 270. } else { 90. }, cx.look().moves.turn, Travel::Place, window, cx);
-	let large = changing(&layers, |words, named, cx| Some(large_words(&words.large, named.live.then_some(&open), &named.page, cx)), cx);
+	let empty = layers.last().is_some_and(|layer| layer.words.large == Large::Empty);
+	let tall = ROWS_ABOVE + f32::from(cx.look().tokens.size.key);
+	heading.set(if empty { 0. } else { tall });
+	let adds = |part: Div| {
+		let heading = heading.clone();
+		part.on_prepaint(move |bounds, _, _| heading.set(heading.get() + f32::from(bounds.size.height)))
+	};
+	let large = adds(changing(&layers, |words, named, cx| Some(large_words(&words.large, named.live.then_some(&open), &named.page, cx)), cx));
 	// The lines under the large words stand inside their side room at both ends.
 	let room = width - ROW_SIDE;
 	let drawn: &Window = window;
 	let fits = |note: &str, cx: &App| f32::from(width_of(note, Role::Section, drawn, cx)) <= room + 0.5;
 	let note_row = Rc::new(Cell::new(None));
 	let fold = NoteFold { fits: &fits, whole: &whole_note, turn, note_row: &note_row };
-	let under = changing(&layers, |words, named, cx| under_lines(&words.large, named, &fold, cx), cx);
-	let rows = changing(&layers, |words, named, cx| deadline_rows(&words.large, &named.page, named.live.then_some((&on_deadline, &all_deadlines)), cx), cx);
-	let add = keys::plain(PAGE, "add-deadline", "Add a deadline", cx).on_click(move |_, window, cx| on_add_deadline(window, cx));
-	let files = changing(
-		&layers,
-		|words, named, cx| {
-			let on_add_files = on_add_files.clone();
-			let key = keys::plain(&named.page, "add-files", "Add files", cx).when(named.live, |key| key.on_click(move |_, window, cx| on_add_files(window, cx)));
-			(words.large == Large::Empty).then(|| key.into_any_element())
-		},
-		cx,
-	);
-	let starts = h_flex().pt(px(ROWS_ABOVE)).pl(px(ROW_SIDE)).gap(px(TILE_GAP)).child(add).child(files.w_auto().flex_none());
+	let under = adds(changing(&layers, |words, named, cx| under_lines(&words.large, named, &fold, cx), cx));
+	let rows = adds(changing(&layers, |words, named, cx| deadline_rows(&words.large, &named.page, named.live.then_some((&on_deadline, &all_deadlines)), cx), cx));
+	let shows = with_the_words("add-deadline", if empty { 0. } else { 1. }, &layers, window, cx);
+	let starts = (shows > 0.).then(|| {
+		let add = keys::plain(PAGE, "add-deadline", "Add a deadline", cx).when(!empty, |key| key.on_click(move |_, window, cx| on_add_deadline(window, cx)));
+		div().h(px(tall * shows)).overflow_hidden().opacity(shows).child(h_flex().pt(px(ROWS_ABOVE)).pl(px(ROW_SIDE)).child(add))
+	});
 	v_flex()
 		.id(reg(&format!("{PAGE}:words")))
 		.w(px(width + ROW_SIDE))
 		.child(glide(&format!("{PAGE}-large"), large, window, cx))
 		.child(hang_from(glide(&format!("{PAGE}-under"), under, window, cx), note_row, hanging.clone(), cx))
 		.child(glide(&format!("{PAGE}-rows"), rows, window, cx))
-		.child(starts)
+		.children(starts)
 		.test_support()
 		.into_any_element()
 }

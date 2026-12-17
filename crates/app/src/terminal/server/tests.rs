@@ -351,7 +351,7 @@ fn is_closed(app: &gs_services::App, space_id: &str) -> bool {
 	app.stores.spaces.get_space(space_id).unwrap()["closed"] == json!(true)
 }
 
-/// With every space closed, the terminal lists them as the "+" page does, newest first: a listed
+/// With every space closed, the terminal lists them as the Menu does, newest first: a listed
 /// number reopens that space and the chat begins there, and the number after them is a new space.
 #[test]
 fn with_every_space_closed_a_number_reopens_that_space_and_the_last_one_is_a_new_space() {

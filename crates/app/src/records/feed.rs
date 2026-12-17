@@ -17,7 +17,7 @@ use gs_core::spaces::sync_overview::SpaceSyncStatus;
 
 use super::Read;
 use super::agent_models::{AgentModels, ModelsCache};
-use super::deadlines::Deadlines;
+use super::deadlines::{Deadline, Deadlines};
 use super::feed_read::{failed, progress_read, read_sound_settings, space_progress, spaces_with_found};
 use super::files_ops::{NotesFolder, notes_folder};
 use super::progress::SpaceProgress;
@@ -25,6 +25,7 @@ use super::spaces::Space;
 use super::ticks::Ticks;
 use crate::bridge;
 use crate::derive::search::LessonSummary;
+use crate::derive::space_page::{Held, empty_page};
 use crate::sound::SoundSettings;
 
 /// The events after which some read is out of date.
@@ -113,6 +114,16 @@ impl Snapshot {
 			.and_then(Read::ready)
 			.is_some_and(|p| p.files > 0 || !p.space_files.is_empty());
 		has_space_files || has_progress_files
+	}
+
+	/// True when `space_id` holds nothing, as its page's one question says. What is not read yet
+	/// counts as nothing, as on the page, so a space just made is empty from its first frame.
+	pub(crate) fn space_is_empty(&self, space_id: &SharedString) -> bool {
+		let unread = SpaceProgress::default();
+		let progress = self.progress.get(space_id).and_then(Read::ready).unwrap_or(&unread);
+		let open: Vec<&Deadline> = self.deadlines.ready().map(|deadlines| deadlines.open.iter().filter(|deadline| &deadline.space_id == space_id).collect()).unwrap_or_default();
+		let chats = self.lessons.ready().map(Vec::as_slice).unwrap_or(&[]);
+		empty_page(&open, &Held::of(space_id, progress, chats))
 	}
 }
 

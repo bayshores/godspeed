@@ -38,7 +38,7 @@ const NAME: &str = "search";
 const TITLE: &str = "Search chats";
 /// The field's placeholder when it opened on the chats in no space.
 const UNSORTED_TITLE: &str = "Search unsorted chats";
-/// The Menu's row and the "+" page's key that open it on the chats in no space.
+/// The Menu's row and the key under an empty space's Ask box that open it on the chats in no space.
 pub(crate) const UNSORTED_CHATS: &str = "Unsorted chats";
 const NO_MATCHES: &str = "No chats match.";
 const NO_CHATS: &str = "No chats yet.";

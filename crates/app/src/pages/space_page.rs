@@ -30,13 +30,20 @@ pub(crate) struct SpaceMotion {
 	words: Option<(SharedString, usize, WordsChange<Rc<SpaceWords>>)>,
 	/// The next space drawn came by a tab switch from another space's page, so its words slide.
 	slide: bool,
+	/// Whether the page drawn last was an empty space's, which stands in one column.
+	empty: Option<bool>,
+	/// A tab switch just arrived, and is not yet told whether it crosses into or out of one column.
+	switched: bool,
+	/// The tab switch under way goes between an empty space and another, so its layout moves with
+	/// its words.
+	crossing: bool,
 	pub(crate) measured: Measured,
 }
 
 impl SpaceMotion {
 	pub(crate) fn new(cx: &App) -> SpaceMotion {
 		// Before its first layout the page is about as tall as the approved one.
-		SpaceMotion { epoch: cx.background_executor().now(), stacked: None, pane: None, cover: None, closing_pane: None, words: None, slide: false, measured: Rc::new(Cell::new((172., 210., 0.))) }
+		SpaceMotion { epoch: cx.background_executor().now(), stacked: None, pane: None, cover: None, closing_pane: None, words: None, slide: false, empty: None, switched: false, crossing: false, measured: Rc::new(Cell::new((172., 210., 0., 172.))) }
 	}
 
 	fn now(&self, cx: &App) -> f64 {
@@ -46,7 +53,7 @@ impl SpaceMotion {
 	/// The page arrives: from another space's page its words slide in. Its layout and its file pane
 	/// start where they rest, so nothing of the page drawn before travels on.
 	pub(crate) fn arrive(&mut self, slide: bool) {
-		self.slide = slide;
+		(self.slide, self.switched, self.crossing) = (slide, slide, false);
 		(self.stacked, self.pane, self.cover) = (None, None, None);
 	}
 
@@ -57,11 +64,17 @@ impl SpaceMotion {
 		spring_to(&mut self.cover, if beside { 0. } else { 1. }, now, cx)
 	}
 
-	/// Where the layout is for a page `width` wide, from side by side (0) to one column (1), and
-	/// whether it still travels.
-	pub(crate) fn stacked(&mut self, width: f32, cx: &App) -> (f32, bool) {
+	/// Where the layout is for a page `width` wide, `empty` or not, from side by side (0) to one
+	/// column (1), whether it still travels, and whether the tab switch under way goes between an
+	/// empty space and another: its layout then moves with its words (`with_the_words`).
+	pub(crate) fn stacked(&mut self, width: f32, empty: bool, cx: &App) -> (f32, bool, bool) {
 		let now = self.now(cx);
-		spring_to(&mut self.stacked, stacked_at(width), now, cx)
+		let crossed = self.empty.replace(empty).is_some_and(|was| was != empty);
+		if std::mem::take(&mut self.switched) {
+			self.crossing = crossed;
+		}
+		let (at, moving) = spring_to(&mut self.stacked, stacked_at(width, empty), now, cx);
+		(at, moving, self.crossing)
 	}
 
 	/// How far the file pane is open, 0 to 1, whether it still moves, and the space whose file

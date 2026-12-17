@@ -1,7 +1,7 @@
 //! Pure rules for the Edit space dialog and SpaceCheck corner cards: changed-field diffing,
 //! name validation, rule normalization, icon lookup, saved-rule timestamps, and upkeep check
-//! lines/undo wording. Also the line the "+" page, the terminal and the Move dialog say while
-//! every space is closed.
+//! lines/undo wording. Also the line the terminal and the Move dialog say while every space is
+//! closed.
 
 use std::collections::{HashMap, HashSet};
 
@@ -116,8 +116,10 @@ impl SpaceFields {
 	}
 }
 
-/// What the "+" page, the terminal and the Move dialog say while every space is closed.
+/// What the terminal and the Move dialog say while every space is closed.
 pub(crate) const ALL_CLOSED: &str = "Every space is closed.";
+/// The word that reopens a closed space, in the Menu and under an empty space's Ask box.
+pub(crate) const REOPEN: &str = "Reopen";
 
 /// Validates a space's name before creating or saving.
 pub(crate) fn validate_space_name(name: &str) -> Result<(), &'static str> {

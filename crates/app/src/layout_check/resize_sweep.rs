@@ -1,7 +1,7 @@
 //! A drag of the window's edge, ten points a frame from 640 to 2200 and back, over each page that
-//! took Home's place: the "+" page with no space, with closed spaces to reopen and with chats in no
-//! space; the Unsorted chats list; a read-only chat with its foot beside eight open spaces; a
-//! space's page beside seven others; and a space's page beside four others under real class names.
+//! took Home's place: the Unsorted chats list; a read-only chat with its foot beside eight open
+//! spaces; a space's page beside seven others; and a space's page beside four others under real
+//! class names.
 //! A space's sidebar is closed: it slides in and out where the window crosses the width it fits
 //! at, which `screens_sidebar.rs` checks.
 //! On every frame nothing is outside the window, covered, cut off
@@ -20,28 +20,23 @@ use gpui_kit::test::{ElementSnapshot, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, Bounds, ElementId, HeadlessAppContext, Pixels, px, size};
 use gs_base::clock;
 use gs_base::time::{HOUR_MS, iso};
-use gs_json::json;
 
 use super::lesson_fixture::{self, CHAT_ID};
 use super::lesson_views::load_arrival;
 use super::motion::drawn_breaches;
-use super::reach::click_in_sight;
 use super::rules::{self, Found};
-use super::screens_ask::{sample_models, unhealthy_setup};
 use super::screens_tab_names::{first_space, long_named};
 use super::screens_tab_row::{resize_now, with_spaces};
 use super::space_page_motion::next_frame;
 use super::{HEIGHT, check_frame_rules, frames_asked_at_rest, open, open_whole_in, settle, views};
 use crate::derive::search::LessonSummary;
-use crate::kit::{ctl, reg};
+use crate::kit::{ctl, reg, search};
 use crate::look::ActiveLook as _;
 use crate::look::compose::Width;
 use crate::pages::{Place, SpacePage};
-use crate::pages::ask::AskFixture;
 use crate::records::Read;
 use crate::records::feed::Snapshot;
 use crate::records::lesson::LessonRecord;
-use crate::records::spaces::Space;
 
 /// What the window's edge moves between two frames: a hand drags it this far or less.
 const STEP: f32 = 10.;
@@ -74,22 +69,6 @@ const TOPICS: [&str; 10] = [
 ];
 const TRIES: [&str; 4] = ["", ", second try", " before the midterm", " with my own worked examples"];
 
-/// A year of classes, every one closed.
-const CLOSED: [&str; 12] = [
-	"Introduction to Probability and Statistics for Engineers",
-	"CSE 29: Systems Programming and Software Tools",
-	"Organic Chemistry II with the Thursday laboratory section",
-	"Spanish 3: Preterite, Imperfect and the Subjunctive Mood",
-	"Linear Algebra and Its Applications, fifth edition",
-	"Discrete Mathematics for Computer Science, Winter Quarter",
-	"Microeconomics: Supply, Demand and Market Failure",
-	"History of the Modern Middle East since 1914",
-	"Data Structures and Algorithms in Java, Section B",
-	"Calculus III: Vector Calculus and Multiple Integrals",
-	"Introduction to Psychology: Memory, Learning and Cognition",
-	"Music Theory II: Chromatic Harmony and Voice Leading",
-];
-
 const READ_ONLY_TITLE: &str = "Bayes' rule, false positives and why a rare disease makes a good test look bad";
 
 fn shows(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: ElementId) -> bool {
@@ -108,10 +87,12 @@ fn forty_unsorted(now: i64) -> Snapshot {
 	snap
 }
 
-fn twelve_closed() -> Snapshot {
-	let mut snap = views::new_learner();
-	let space = |(at, name): (usize, &&str)| Space::from_summary(&json!({ "id": format!("spc_old_{at}"), "name": *name, "color": at % 8 + 1, "closed": true }));
-	snap.spaces = Read::Ready(CLOSED.iter().enumerate().map(space).collect());
+/// Eight open spaces and forty chats in no space.
+fn unsorted_beside_open_spaces(now: i64) -> Snapshot {
+	let mut snap = with_spaces(OPEN_SPACES, now);
+	if let (Read::Ready(lessons), Read::Ready(loose)) = (&mut snap.lessons, forty_unsorted(now).lessons) {
+		lessons.extend(loose);
+	}
 	snap
 }
 
@@ -532,42 +513,13 @@ fn holds(drag: &Drag, page: &str, fewest_parts: usize) {
 	assert!(drag.breaches.is_empty(), "{page}, {} breaches while its window's edge was dragged:\n{listed}", drag.breaches.len());
 }
 
-#[test]
-fn the_plus_page_with_no_space_holds_through_a_drag() {
-	let (mut cx, window, frame) = open(NARROWEST, |_| views::new_learner(), Place::NewSpace);
-	cx.update(|cx| {
-		let ask = frame.read(cx).ask_page().clone();
-		ask.update(cx, |page, cx| page.set_fixture(AskFixture { models: sample_models(), health: unhealthy_setup() }, cx));
-	});
-	settle(&mut cx, window);
-	settle(&mut cx, window);
-	assert!(shows(&mut cx, window, words("new-space", "line")) && shows(&mut cx, window, reg("study:setup-foot")), "the \"+\" page with no space and its sign-in card");
-	holds(&drag(&mut cx, window, "the \"+\" page with no space", None), "the \"+\" page with no space", 20);
-}
-
-#[test]
-fn the_plus_page_with_closed_spaces_holds_through_a_drag() {
-	let (mut cx, window, _) = open(NARROWEST, |_| twelve_closed(), Place::NewSpace);
-	settle(&mut cx, window);
-	assert!(shows(&mut cx, window, ctl("new-space", "reopen-spc_old_11")), "the \"+\" page lists the twelve closed spaces");
-	holds(&drag(&mut cx, window, "the \"+\" page with closed spaces", None), "the \"+\" page with closed spaces", 40);
-}
-
-#[test]
-fn the_plus_page_with_unsorted_chats_holds_through_a_drag() {
-	let now = clock::now_ms();
-	let (mut cx, window, _) = open(NARROWEST, move |_| forty_unsorted(now), Place::NewSpace);
-	settle(&mut cx, window);
-	assert!(shows(&mut cx, window, ctl("new-space", "unsorted-chats")), "the \"+\" page shows Unsorted chats");
-	holds(&drag(&mut cx, window, "the \"+\" page with unsorted chats", None), "the \"+\" page with unsorted chats", 15);
-}
-
+/// The Unsorted chats list, opened from the Menu's row beside eight open spaces.
 #[test]
 fn the_unsorted_chats_list_holds_through_a_drag() {
 	let now = clock::now_ms();
-	let (mut cx, window, _) = open(NARROWEST, move |_| forty_unsorted(now), Place::NewSpace);
+	let (mut cx, window, _) = open(NARROWEST, move |_| unsorted_beside_open_spaces(now), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
-	click_in_sight(&mut cx, window, ctl("new-space", "unsorted-chats"));
+	cx.update_window(window, |_, window, cx| search::open_unsorted("menu", window, cx)).unwrap();
 	settle(&mut cx, window);
 	assert!(shows(&mut cx, window, reg("sheet:search")) && shows(&mut cx, window, ctl("search", "lesson-chat_old_0")), "the Unsorted chats list opens");
 	holds(&drag(&mut cx, window, "the Unsorted chats list", Some("reg:sheet:search")), "the Unsorted chats list", 3);

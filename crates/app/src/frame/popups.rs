@@ -126,7 +126,8 @@ impl Frame {
 		self.run_reopen_space(space_id, false, cx);
 	}
 
-	/// Reopens a closed space from the Menu or the "+" page and navigates straight to it.
+	/// Reopens a closed space from the Menu or from under an empty space's Ask box, and navigates
+	/// straight to it.
 	pub(crate) fn reopen_and_open_space(&mut self, space_id: SharedString, cx: &mut Context<Self>) {
 		self.run_reopen_space(space_id, true, cx);
 	}

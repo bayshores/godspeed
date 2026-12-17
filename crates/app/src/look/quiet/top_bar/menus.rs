@@ -11,7 +11,6 @@ use gpui_kit::{Anchor, AnyElement, App, Entity, Hsla, SharedString, Window, div,
 
 use super::super::lesson_head::lesson_bar_words;
 use super::super::mock::mock_bar_words;
-use super::super::new_space::REOPEN;
 use super::{BarWord, fade_on_change};
 use crate::frame::{Frame, act, go_to};
 use crate::kit::bar_tile::{self, INSIDE_GAP};
@@ -21,6 +20,7 @@ use crate::kit::menu::{self, MenuEnd, MenuItem};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::{popup, search, teacher_sheet};
 use crate::kit::words::{Role, Words};
+use crate::derive::space_dialog::REOPEN;
 use crate::kit::ctl;
 use crate::look::ActiveLook as _;
 use crate::look::compose::{BarPage, FrameParts, Head};
@@ -227,7 +227,7 @@ fn graph_word(frame: &Entity<Frame>, space_id: &SharedString, (on_graph, wide): 
 }
 
 fn space_progress_bar_words(parts: &FrameParts, space_id: &SharedString, wide: f32, window: &Window, cx: &App) -> Vec<BarWord> {
-	let add_folder = (!parts.space_has_files).then(|| {
+	let add_folder = parts.offer_folder.then(|| {
 		let (frame, id) = (parts.frame.clone(), space_id.clone());
 		BarWord::new("head:add-folder", bar_tile::words_width("Add a folder", window, cx), move |_, cx| {
 			let (frame, id) = (frame.clone(), id.clone());

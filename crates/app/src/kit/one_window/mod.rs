@@ -327,8 +327,8 @@ mod tests {
 
 	#[test]
 	fn top_bar_handles_the_plus_page_graph_hiding_and_wide_vs_narrow_chat_crumbs() {
-		// The "+" page at 1440, which shows only while no space is open: no column toggles and no
-		// Graph.
+		// The "+" page at 1440, which shows only while no space is open and its new space is being
+		// made: no column toggles and no Graph.
 		let mut cx = headless::context();
 		let no_space = Snapshot { spaces: Read::Ready(Vec::new()), ..sample_snapshot() };
 		let (window, frame) = headless::open(&mut cx, size(px(1440.), px(900.)), |window, cx| cx.new(|cx| Frame::fixed(no_space, window, cx)));
@@ -337,8 +337,6 @@ mod tests {
 		assert!(!shows(&mut cx, window, ctl("head", "sidebar")));
 		assert!(!shows(&mut cx, window, ctl("head", "right-col")));
 		assert!(!shows(&mut cx, window, ctl("head", "space-graph")), "Graph must hide on the \"+\" page");
-		assert!(shows(&mut cx, window, ctl("new-space", "add-space")));
-		headless::save_picture(&mut cx, window, "p3-2a-new-space-1440");
 
 		// Spaced chat at 1440 (wide): Space tab lit with ⋮, no chat crumb, Graph shown.
 		let (mut cx, window, _) = open_spaced_chat(1440., 900.);

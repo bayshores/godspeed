@@ -185,7 +185,8 @@ impl Frame {
 	}
 
 	/// Focuses the composer in the active space, else in the start place's space, closing a
-	/// sidebar that lies over it first. With no space open it goes to the "+" page.
+	/// sidebar that lies over it first. With no space open it goes to the "+" page, where the window
+	/// makes a space and its Ask box takes the keys.
 	pub(crate) fn go_study(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		match self.active_space(cx).or_else(|| self.start_place(cx).space().cloned()) {
 			Some(space) => self.go_new_chat(space, false, window, cx),

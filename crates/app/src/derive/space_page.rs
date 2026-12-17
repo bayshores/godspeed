@@ -5,9 +5,10 @@ use gpui_kit::SharedString;
 
 use crate::derive::one_window::ContinueHero;
 use crate::derive::progress::last_worked_words;
+use crate::derive::search::LessonSummary;
 use crate::derive::time_left;
 use crate::records::deadlines::Deadline;
-use crate::records::progress::DeadlineProgress;
+use crate::records::progress::{DeadlineProgress, SpaceProgress};
 
 /// At most this many deadlines show as rows under the nearest one.
 pub(crate) const MORE_ROWS: usize = 3;
@@ -47,6 +48,26 @@ pub(crate) struct Held<'a> {
 	pub(crate) note: Option<&'a SharedString>,
 }
 
+impl<'a> Held<'a> {
+	/// What the space `space_id` holds, from its progress and every chat's summary.
+	pub(crate) fn of(space_id: &str, progress: &'a SpaceProgress, chats: &'a [LessonSummary]) -> Held<'a> {
+		let in_space = || chats.iter().filter(move |chat| chat.space_id.as_deref() == Some(space_id));
+		Held {
+			// A plain chat counts as working in the space, as a lesson does.
+			last: progress.lessons.iter().map(|lesson| lesson.updated_at.as_str()).chain(in_space().map(|chat| chat.updated_at.as_ref())).max(),
+			// The teacher's files are among the space's files, so they need no count of their own.
+			nothing: in_space().next().is_none() && progress.lessons.is_empty() && progress.space_files.is_empty() && progress.made_mocks.is_empty() && progress.notes.is_empty(),
+			note: progress.note.as_ref().map(|note| &note.text),
+		}
+	}
+}
+
+/// Whether the space holds nothing at all: no open deadline, chat, file, made thing or note. Its
+/// page then asks one question over the Ask box, and its sidebar stays shut.
+pub(crate) fn empty_page(open: &[&Deadline], held: &Held<'_>) -> bool {
+	open.is_empty() && held.nothing && held.note.is_none()
+}
+
 /// The page's words, which a tab switch slides: the large words and the lesson tile's name and
 /// how far along it is ("2 of 5").
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,12 +87,11 @@ impl SpaceWords {
 
 /// The large words for a space whose open deadlines are `open`, in the order they are due.
 pub(crate) fn large(name: &SharedString, open: &[&Deadline], progress: &[DeadlineProgress], held: &Held<'_>, now_ms: i64) -> Large {
+	if empty_page(open, held) {
+		return Large::Empty;
+	}
 	let note = held.note.cloned();
 	let Some(at) = time_left::nearest_at(open, now_ms) else {
-		// A note means the teacher has worked in the space, so it is not empty.
-		if held.nothing && note.is_none() {
-			return Large::Empty;
-		}
 		// The note takes the place of when the space was last worked in.
 		let last = if note.is_some() { None } else { held.last.and_then(|at| last_worked_words(at, now_ms)).map(SharedString::from) };
 		return Large::Space { name: name.clone(), last, note };
@@ -137,7 +157,7 @@ pub(crate) struct Layout {
 /// sideways late, so they never cross. `hang` of the words' height is the teacher's note unfolded
 /// below its line: the page is centered without it, so the words above it never move as it
 /// unfolds, and only what is under it travels down.
-fn layout(w: f32, h: f32, (words_h, panel_h, hang): (f32, f32, f32), stacked: f32) -> Layout {
+fn layout(w: f32, h: f32, (words_h, panel_h, hang, words_to): (f32, f32, f32, f32), stacked: f32) -> Layout {
 	let middle = |part: f32| ((h - part) / 2.).max(END_ROOM);
 	let folded = words_h - hang;
 	// Side by side. A window too narrow for it (only ever on the way to one column) narrows the
@@ -149,16 +169,17 @@ fn layout(w: f32, h: f32, (words_h, panel_h, hang): (f32, f32, f32), stacked: f3
 	let panel_w = PANEL_W.min(span - WORDS_LEAST - BETWEEN).max(0.);
 	let beside_panel = Rect { x: left + span - panel_w, y: middle(panel_h), w: panel_w, h: panel_h };
 	let beside_words = Rect { x: left, y: middle(folded), w: (beside_panel.x - BETWEEN - left).max(0.), h: words_h };
-	// One column.
+	// One column, under the words' height they glide to: while a tab switch carries the layout to
+	// one column, the words it replaces are still shrinking away.
 	let column_w = PANEL_W.min(w - 2. * COLUMN_SIDE).max(0.);
 	let column_left = (w - column_w) / 2.;
-	let top = middle(folded + STACK_GAP + panel_h);
+	let top = middle(words_to - hang + STACK_GAP + panel_h);
 	let column_words = Rect { x: column_left, y: top, w: column_w, h: words_h };
-	let column_panel = Rect { x: column_left, y: top + words_h + STACK_GAP, w: column_w, h: panel_h };
+	let column_panel = Rect { x: column_left, y: top + words_to + STACK_GAP, w: column_w, h: panel_h };
 
 	// Sideways waits until the parts are nearly clear of each other up and down: the room between
 	// them side by side is under a tenth of the way they travel across, so the curves are quartic.
-	let (sideways, down) = (stacked.powi(4), 1. - (1. - stacked).powi(4));
+	let (sideways, down) = (stacked.powi(4), down_of(stacked));
 	let at = |a: Rect, b: Rect| Rect { x: a.x + (b.x - a.x) * sideways, y: a.y + (b.y - a.y) * down, w: a.w + (b.w - a.w) * sideways, h: a.h };
 	let (words, panel) = (at(beside_words, column_words), at(beside_panel, column_panel));
 	let height = h.max(words.y + words.h + END_ROOM).max(panel.y + panel.h + END_ROOM);
@@ -191,17 +212,29 @@ pub(crate) fn file_pane((w, h): (f32, f32), pane_w: f32, (open, cover): (f32, f3
 	(pane, w - (pane_w + PANE_SIDE) * open * (1. - cover))
 }
 
-/// Where the page comes to rest at width `w`: side by side (0) or one column (1).
-pub(crate) fn stacked_at(w: f32) -> f32 {
-	if w < NARROW { 1. } else { 0. }
+/// Where the page comes to rest at width `w`: side by side (0) or one column (1). An `empty` space
+/// is one column at every width, so its one question stands over the Ask box.
+pub(crate) fn stacked_at(w: f32, empty: bool) -> f32 {
+	if empty || w < NARROW { 1. } else { 0. }
 }
 
 /// The page in a room `w` by `h` as drawn: where its parts sit at one size, and how much larger a very
 /// wide window draws them about the page's top left corner.
-pub(crate) fn drawn(w: f32, h: f32, (words_h, panel_h, hang): (f32, f32, f32), stacked: f32) -> (Layout, f32) {
+/// How far down the parts are on the way to one column, at `stacked`.
+fn down_of(stacked: f32) -> f32 {
+	1. - (1. - stacked).powi(4)
+}
+
+/// The `stacked` at which the parts are `down` of the way down: a tab switch carries them down at
+/// the pace of the panel's parts that come and go with it, so what is under those moves one way.
+pub(crate) fn stacked_for_down(down: f32) -> f32 {
+	1. - (1. - down.clamp(0., 1.)).powf(0.25)
+}
+
+pub(crate) fn drawn(w: f32, h: f32, (words_h, panel_h, hang, words_to): (f32, f32, f32, f32), stacked: f32) -> (Layout, f32) {
 	// An unfolding note grows the page no size, so nothing above it moves.
 	let up = size_up(w, h, (words_h - hang).max(panel_h));
-	(layout(w / up, h / up, (words_h, panel_h, hang), stacked), up)
+	(layout(w / up, h / up, (words_h, panel_h, hang, words_to), stacked), up)
 }
 
 impl Rect {
@@ -330,6 +363,26 @@ mod tests {
 	}
 
 	#[test]
+	fn a_space_holds_nothing_until_a_chat_of_its_own_comes() {
+		let chat = |space: &str| LessonSummary { id: "chat_a".into(), title: "Limits".into(), space_id: Some(space.into()), updated_at: "2026-12-16T10:00:00Z".into(), folder: None };
+		let (bare, others) = (SpaceProgress::default(), [chat("spc_other")]);
+		let held = Held::of("spc_new", &bare, &others);
+		assert!(held.nothing && empty_page(&[], &held), "another space's chat counts in this one");
+		let own = [chat("spc_new")];
+		let held = Held::of("spc_new", &bare, &own);
+		assert!(!held.nothing && !empty_page(&[], &held), "a chat of its own does not count");
+		assert_eq!(held.last, Some("2026-12-16T10:00:00Z"));
+		let soon = deadline("soon", Some(NOW + DAY));
+		assert!(!empty_page(&[&soon], &Held::of("spc_new", &bare, &others)), "a space with a deadline is empty");
+	}
+
+	#[test]
+	fn an_empty_space_stands_in_one_column_at_every_width() {
+		assert_eq!((stacked_at(1440., false), stacked_at(1100., false)), (0., 1.));
+		assert_eq!((stacked_at(1440., true), stacked_at(2200., true)), (1., 1.));
+	}
+
+	#[test]
 	fn a_space_with_nothing_in_it_asks_one_question_until_it_has_a_deadline() {
 		let nothing = Held { last: None, nothing: true, note: None };
 		assert_eq!(large(&"Spanish".into(), &[], &[], &nothing, NOW), Large::Empty);
@@ -368,29 +421,29 @@ mod tests {
 
 	#[test]
 	fn at_1440_the_page_sits_as_approved() {
-		let at = layout(1440., 900., (172., 210., 0.), 0.);
+		let at = layout(1440., 900., (172., 210., 0., 172.), 0.);
 		assert_eq!(at.panel, Rect { x: 761., y: 345., w: 558., h: 210. });
 		assert_eq!((at.words.x, at.words.y), (120., 364.));
 	}
 
 	#[test]
 	fn a_very_wide_window_centers_the_page() {
-		let at = layout(2200., 900., (172., 210., 0.), 0.);
+		let at = layout(2200., 900., (172., 210., 0., 172.), 0.);
 		let (left, right) = (at.words.x, 2200. - at.panel.x - at.panel.w);
 		assert!((left - right).abs() < 1.5, "{left} {right}");
 	}
 
 	#[test]
 	fn a_narrow_page_is_one_column_in_the_middle() {
-		let at = layout(841., 700., (172., 210., 0.), 1.);
+		let at = layout(841., 700., (172., 210., 0., 172.), 1.);
 		assert_eq!(at.panel, Rect { x: 141.5, y: 351., w: 558., h: 210. });
-		assert_eq!(layout(500., 700., (172., 210., 0.), 1.).panel.w, 450.);
+		assert_eq!(layout(500., 700., (172., 210., 0., 172.), 1.).panel.w, 450.);
 	}
 
 	#[test]
 	fn a_note_unfolding_moves_nothing_above_it() {
 		for stacked in [0., 1.] {
-			let (folded, unfolded) = (layout(1100., 900., (172., 210., 0.), stacked), layout(1100., 900., (226., 210., 54.), stacked));
+			let (folded, unfolded) = (layout(1100., 900., (172., 210., 0., 172.), stacked), layout(1100., 900., (226., 210., 54., 226.), stacked));
 			assert_eq!(unfolded.words.y, folded.words.y, "the words moved as the note unfolded at {stacked}");
 			let below = if stacked > 0. { 54. } else { 0. };
 			assert_eq!(unfolded.panel.y, folded.panel.y + below, "the panel did not stay or travel down with the note at {stacked}");
@@ -399,7 +452,7 @@ mod tests {
 
 	#[test]
 	fn a_page_taller_than_its_window_scrolls() {
-		let at = layout(800., 500., (400., 300., 0.), 1.);
+		let at = layout(800., 500., (400., 300., 0., 400.), 1.);
 		assert_eq!(at.words.y, END_ROOM);
 		assert_eq!(at.height, END_ROOM + 400. + STACK_GAP + 300. + END_ROOM);
 	}
@@ -409,10 +462,18 @@ mod tests {
 	/// parts' heights include words with the teacher's note and deadline rows, and a panel that is
 	/// only its Ask box.
 	#[test]
+	fn a_switch_carries_the_parts_down_at_the_pace_it_is_given() {
+		for step in 0..=20 {
+			let down = step as f32 / 20.;
+			assert!((down_of(stacked_for_down(down)) - down).abs() < 1e-4, "{down}");
+		}
+	}
+
+	#[test]
 	fn at_every_width_and_on_the_way_between_layouts_the_parts_never_cross() {
 		for w in (720..=2200).step_by(20) {
 			for h in [600., 900.] {
-				for parts in [(172., 210., 0.), (330., 262., 0.), (110., 330., 0.), (370., 262., 54.), (172., 128., 0.)] {
+				for parts in [(172., 210., 0., 172.), (330., 262., 0., 330.), (110., 330., 0., 110.), (370., 262., 54., 370.), (172., 128., 0., 172.)] {
 					for step in 0..=50 {
 						let stacked = step as f32 / 50.;
 						let at = layout(w as f32, h, parts, stacked);

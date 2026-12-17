@@ -83,6 +83,8 @@ impl AskPage {
 			self.quick_check.answered.clear();
 			self.quick_check.error = None;
 			self.quick_check.busy = false;
+			// The box's hint says whether this space holds anything yet.
+			self.sync_writing_box(cx);
 			if self.app.is_some() {
 				self.quick_check.open = false;
 			}

@@ -17,7 +17,6 @@ use gpui_kit::{AnyElement, App, TestSupportExt as _, Window, div, px};
 use crate::derive::graph::{CamFrame, PANEL_SIDE_W, PANEL_STACK_W, PanelPlace, Rect, nothing_grouped, panel_place, room_beside_panel, sorts_next_line};
 use crate::derive::graph_figures::{figures_of, rest_lines};
 use crate::derive::graph_layout::{fit_picture, fit_spaces, open_space_top, star_pitch};
-use crate::frame::go_to;
 use crate::kit::graph::PAGE;
 use crate::kit::graph::bar::{FootInfo, FootLayout, error_lines, foot_bar};
 use crate::kit::graph::canvas::constellation_canvas;
@@ -32,7 +31,6 @@ use crate::motion::Travel;
 use crate::motion::glide::glide;
 use crate::motion::moment::Moment;
 use crate::pages::graph::{CachedScene, GraphModel};
-use crate::pages::{Place, SpacePage};
 use crate::records::Read;
 use crate::records::graph::{GraphData, GraphFactRecord};
 
@@ -102,7 +100,7 @@ fn ready_graph(
 			.id(root_id)
 			.size_full()
 			.children(top)
-			.child(empty_graph(model, pad_x, window, cx))
+			.child(empty_graph(model, pad_x, cx))
 			.test_support()
 			.into_any_element();
 	}
@@ -284,7 +282,7 @@ fn build_moving_panel(model: &GraphModel, data: &GraphData, slip_info: &crate::k
 	Some(div().w_full().overflow_hidden().child(body).into_any_element())
 }
 
-fn empty_graph(model: &GraphModel, pad_x: gpui_kit::Pixels, window: &Window, cx: &App) -> AnyElement {
+fn empty_graph(model: &GraphModel, pad_x: gpui_kit::Pixels, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	// A space's graph grows from its chats and the files on its page. Every chat is in a space, so
 	// the Unsorted graph grows only from the notes added here.
@@ -293,8 +291,8 @@ fn empty_graph(model: &GraphModel, pad_x: gpui_kit::Pixels, window: &Window, cx:
 		let new_chat = keys::plain(PAGE, "empty-new-chat", "New chat", cx).on_click(move |_, window, cx| {
 			chat_frame.update(cx, |f, cx| f.go_new_chat(chat_space.clone(), true, window, cx));
 		});
-		let target = Place::Space { id: space_id.clone(), page: SpacePage::Progress };
-		let add_files = keys::plain(PAGE, "empty-add-files", "Add files", cx).on_click(go_to(&model.frame, target, window));
+		let (files_frame, files_space) = (model.frame.clone(), space_id.clone());
+		let add_files = keys::plain(PAGE, "empty-add-files", "Add files", cx).on_click(move |_, _, cx| files_frame.update(cx, |f, cx| f.add_files_to_space(files_space.clone(), cx)));
 		("Start a chat or add files to build your graph.", h_flex().gap(px(8.)).child(new_chat).child(add_files))
 	} else {
 		let import_page = model.page.clone();

@@ -27,7 +27,7 @@ const TALK_NOTE: &str = "This chat moves to the new space's session list. Your K
 /// In place of the rows while there is no open space to move to.
 const NO_SPACES: &str = "There is no space yet. Make one with + in the top bar.";
 /// After `ALL_CLOSED` while every space is closed.
-const REOPEN_ONE: &str = "Reopen one with + in the top bar.";
+const REOPEN_ONE: &str = "Reopen one from the Menu.";
 
 /// What the dialog shows. `spaces` is every space, closed ones too: a closed space is offered only
 /// while the session is in it. `from` is None for an unsorted chat, and `target` None until a space

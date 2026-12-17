@@ -150,12 +150,14 @@ impl Frame {
 		cx.notify();
 	}
 
-	/// True when `place` is a Space landing view whose space has a linked folder or study files.
-	pub(crate) fn active_space_has_files(&self, cx: &App) -> bool {
+	/// Whether the bar offers to link a folder on the space's page shown: not to a space that has a
+	/// folder or files, nor to one that holds nothing, whose page is only its question and Ask box.
+	pub(crate) fn offer_folder(&self, cx: &App) -> bool {
 		let Place::Space { id, page: SpacePage::Progress } = self.place.shown() else {
 			return false;
 		};
-		self.feed.read(cx).data().space_has_folder_or_files(id)
+		let data = self.feed.read(cx).data();
+		!data.space_has_folder_or_files(id) && !data.space_is_empty(id)
 	}
 
 	/// Resolves the owning space id of a saved chat/lesson, or `None` for a chat in no space.

@@ -71,15 +71,25 @@ fn every_key_of_the_full_space_page_goes_where_it_says() {
 }
 
 #[test]
-fn the_no_deadline_and_empty_space_keys_go_where_they_say() {
+fn the_no_deadline_keys_go_where_they_say() {
 	let space = |id: &str, page| Place::Space { id: id.into(), page };
 	lands(no_facts_studied, SPARSE, &[("add-deadline", space(SPARSE, SpacePage::Progress))]);
 	lands(no_topics, SPARSE, &[("add-deadline", space(SPARSE, SpacePage::Progress))]);
-	lands(new_space, SPARSE, &[("add-deadline", space(SPARSE, SpacePage::Progress))]);
 	lands(views::no_deadlines, ON_A_PATH, &[("lesson", Place::SavedLesson("chat_new".into())), ("add-deadline", space(ON_A_PATH, SpacePage::Progress))]);
+}
+
+/// A space that holds nothing shows only its one question over the Ask box: no keys between them,
+/// no Add a folder in the bar, and its sidebar shut until the learner opens it.
+#[test]
+fn an_empty_space_shows_only_its_question_and_ask_box() {
 	let (mut cx, window, _) = open(WIDE, |_| new_space(clock::now_ms()), progress(SPARSE));
 	settle(&mut cx, window);
-	assert!(shows(&mut cx, window, ctl("progress", "add-files")), "an empty space offers Add files");
+	for key in [ctl("progress", "add-deadline"), ctl("head", "add-folder")] {
+		assert!(!shows(&mut cx, window, key.clone()), "an empty space shows {key:?}");
+	}
+	assert!(!sidebar_shown(&mut cx, window), "an empty space opened its sidebar before any pick");
+	assert!(shows(&mut cx, window, ctl("head", "sidebar")), "an empty space has no key to open its sidebar");
+	headless::save_picture(&mut cx, window, "progress-empty-only-the-box-1500");
 }
 
 #[test]
@@ -302,6 +312,6 @@ fn try_again_reads_the_space_again() {
 	until(&mut cx, &frame, "the space's progress to be read again", |data| data.progress.get(&id).is_some_and(|read| read.ready().is_some()));
 	settle(&mut cx, window);
 	assert!(!shows(&mut cx, window, ctl("progress", "page-failed-retry")), "the failed line is gone");
-	assert!(shows(&mut cx, window, ctl("progress", "add-deadline")), "the space's page is drawn");
+	assert!(shows(&mut cx, window, ElementId::Name("cut:progress:question".into())), "the empty space's page is drawn");
 	std::fs::remove_dir_all(&root).unwrap();
 }
