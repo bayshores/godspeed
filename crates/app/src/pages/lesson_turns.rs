@@ -235,6 +235,7 @@ impl LessonPage {
 		let files = draft_files(attachments.as_deref().unwrap_or_default());
 		let input = learner_message_input(&self.waits, self.plan_running, words.to_string(), attachments);
 		let (dismissed_waits, pushed_skipped) = self.pass_check(&input, cx);
+		self.homework.learner_sent();
 		let pushed_plate = !words.is_empty() || !files.is_empty();
 		if pushed_plate {
 			Rc::make_mut(&mut self.blocks).push(Block::Plate(words.clone(), files));
@@ -255,6 +256,7 @@ impl LessonPage {
 		}
 		let input = ChatInput::Idea { pick, on: on.clone() };
 		let (dismissed_waits, pushed_skipped) = self.pass_check(&input, cx);
+		self.homework.learner_sent();
 		let rollback = TurnRollback { dismissed_waits, pushed_skipped, pick: Some((pick, on)), ..TurnRollback::default() };
 		self.dispatch_turn_input(input, rollback, TurnCause::Message, cx);
 	}
@@ -285,6 +287,7 @@ impl LessonPage {
 
 	pub(super) fn send_steer(&mut self, words: SharedString, cx: &mut Context<Self>) {
 		self.homework.dismiss_notes_on_send();
+		self.homework.learner_sent();
 		let Some(app) = self.app.clone() else {
 			// Fixed-snapshot test mode: record steer step locally.
 			self.steps.push(SharedString::from("Read your note"));

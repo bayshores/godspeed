@@ -95,13 +95,25 @@ impl LessonHomework {
 		self.open_problem.is_some() && !matches!(waits, Waits::Asking(_))
 	}
 
-	/// Whether the pinned problem is currently folded on single-column rooms.
+	/// Whether the pinned problem is folded: once something was sent, while no pick waits for Send,
+	/// unless the learner's own key says otherwise.
 	pub(crate) fn is_problem_folded(&self) -> bool {
 		let Some(problem) = &self.open_problem else { return false };
-		if problem.choices.is_some() {
-			return false;
+		problem_folded(problem.sent_after_open && self.problem_picked.is_empty(), self.problem_whole)
+	}
+
+	/// The learner sent something: the open problem folds now, since the record that says so is read
+	/// again only once the whole reply is written.
+	pub(super) fn learner_sent(&mut self) {
+		if let Some(problem) = &mut self.open_problem {
+			problem.sent_after_open = true;
 		}
-		problem_folded(problem.sent_after_open, self.problem_whole)
+	}
+
+	/// The picks went out, so a problem opened to pick from folds again and the reply has the room.
+	pub(super) fn picks_sent(&mut self) {
+		self.problem_picked.clear();
+		self.problem_whole = None;
 	}
 
 	/// The vault notes strip shown right now, or None while dismissed or mid-lesson with older

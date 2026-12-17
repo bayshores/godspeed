@@ -7,14 +7,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use gpui_kit::assets::IconName;
-use gpui_kit::base::Selectable as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Hsla, ImageSource, KeyDownEvent, ScrollHandle, SharedString, TestSupportExt as _, Window, div, img, px};
+use gpui_kit::{AnyElement, App, Entity, Hsla, ImageSource, KeyDownEvent, ScrollHandle, SharedString, TestSupportExt as _, Toggled, Window, div, img, px};
+use gs_core::session::question_core::choice_letter;
 
 use super::figure::visual_figure;
 use super::figure_image::picture_on;
 use crate::derive::lesson::WARM_UP;
+use crate::derive::lesson_layout::problem_message;
 use crate::derive::test_runs::TestWords;
 use crate::kit::figure_sheet::figure_key;
 use crate::kit::keys::{Key, KeyKind};
@@ -23,12 +24,13 @@ use crate::kit::lesson::choices::parse_choice_key;
 use crate::kit::pixel;
 use crate::kit::scroll_edges::{SCROLL_GUTTER, with_edge_fades};
 use crate::kit::sheet::sheet;
+use crate::kit::tool_words::tool_words;
 use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{clipping, ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::motion::glide::glide;
 use crate::pages::lesson::{Enlarged, LessonPage};
-use crate::reading::{column_width, math_line, math_line_within, width_sensor};
+use crate::reading::{column_width, math_line_within, width_sensor};
 use crate::records::lesson_sheets::{OpenProblem, ProblemChoices};
 
 /// Inputs for drawing the open problem's sheet.
@@ -72,15 +74,21 @@ fn current_paragraph(problem: &OpenProblem) -> Option<(usize, &str)> {
 	paragraphs(problem).enumerate().find(on_part).or_else(|| paragraphs(problem).enumerate().next())
 }
 
+/// The words the folded strip shows: the current paragraph, with a formula that stands alone right
+/// after it set in its line, so "Find the transform of" never loses what it is about. A formula of
+/// several rows stays under "Whole problem".
+fn excerpt_words(problem: &OpenProblem) -> Option<(usize, String)> {
+	let (at, para) = current_paragraph(problem)?;
+	let formula = paragraphs(problem).nth(at + 1).filter(|next| next.starts_with("$$") && !next.contains("\\\\") && !next.contains("\\begin"));
+	Some((at, formula.map_or_else(|| para.to_owned(), |formula| format!("{para} {}", formula.replace("$$", "$")))))
+}
+
 /// Whether the folded excerpt of `lines` lines, `line_h` tall each, leaves part of the problem
 /// unseen, so "Whole problem" shows: other paragraphs, a printed page or a figure, or the current part
 /// drawn taller than the excerpt on the last frame (`part_h`, none before it is first drawn). A
-/// problem with choices never folds.
+/// problem's choices are never in the excerpt.
 pub(crate) fn excerpt_hides(problem: &OpenProblem, lines: usize, line_h: f32, part_h: Option<f32>) -> bool {
-	if problem.choices.is_some() {
-		return false;
-	}
-	if paragraphs(problem).count() > 1 || problem.figure.is_some() || problem.test.is_some() || problem.piece.as_ref().and_then(|p| p.bytes.as_ref()).is_some() {
+	if paragraphs(problem).count() > 1 || problem.choices.is_some() || problem.figure.is_some() || problem.test.is_some() || problem.piece.as_ref().and_then(|p| p.bytes.as_ref()).is_some() {
 		return true;
 	}
 	part_h.is_none_or(|drawn| drawn > line_h * lines as f32 + 1.)
@@ -165,7 +173,7 @@ pub(crate) fn open_problem_pane(pane: &ProblemPane<'_>, window: &mut Window, cx:
 	let body = problem_body(problem, pane.printed, column, &part_h, cx);
 	// The folded strip shows text only, so its figure is not drawn.
 	let figure = problem.figure.as_ref().filter(|_| !fold.folded).map(|fig| visual_figure(pane.page, fig, "problem-figure", spot, cx));
-	let choices = problem.choices.as_ref().map(|choices| problem_choices(pane.page, choices, pane.picked, cx));
+	let choices = problem.choices.as_ref().map(|choices| problem_choices(pane.page, choices, pane.picked, window, cx));
 	let test = problem.test.as_ref().map(|test| problem_test(test, cx));
 	let inner = v_flex().w_full().gap(px(14.)).child(body).children(test).children(figure).children(choices);
 	let sheet_bg = cx.look().tokens.surface.sheet;
@@ -175,7 +183,9 @@ pub(crate) fn open_problem_pane(pane: &ProblemPane<'_>, window: &mut Window, cx:
 		// One quiet line of the test's latest run: the command, the file and a failure's lines are
 		// under "Whole problem".
 		let run = problem.test.as_ref().and_then(|test| test.said.clone()).map(|said| Words::new(said, Role::Ui, quiet).named("lesson", "problem-test-latest").cut().into_any_element());
-		excerpt(problem, pane.printed, column, (fold.lines, &part_h), cx).into_iter().chain(run).collect()
+		// Send sends the picks too, so a strip folded over them says which they are.
+		let picks = Some(problem_message(pane.picked.0, "")).filter(|words| !words.is_empty()).map(|words| Words::new(words, Role::Ui, quiet).named("lesson", "problem-picks").cut().into_any_element());
+		excerpt(problem, pane.printed, column, (fold.lines, &part_h), cx).into_iter().chain(run).chain(picks).collect()
 	} else {
 		let scroller = div().id(reg("scroll:lesson:problem")).w_full().max_h(px(fold.open_cap)).overflow_y_scroll().track_scroll(pane.scroll).child(inner).test_support();
 		vec![with_edge_fades(scroller, pane.scroll, sheet_bg).into_any_element()]
@@ -204,8 +214,8 @@ fn excerpt(problem: &OpenProblem, printed: bool, column: TextColumn<'_>, (lines,
 	let shown: AnyElement = if problem.piece.as_ref().and_then(|p| p.bytes.as_ref()).is_some() {
 		problem_body(problem, printed, column, part_h, cx)
 	} else {
-		let (at, para) = current_paragraph(problem)?;
-		v_flex().w_full().child(column.sensor()).child(measured(paragraph(problem, at, para, column, cx), part_h.clone())).into_any_element()
+		let (at, words) = excerpt_words(problem)?;
+		v_flex().w_full().child(column.sensor()).child(measured(paragraph(problem, at, &words, column, cx), part_h.clone())).into_any_element()
 	};
 	Some(clipping(v_flex(), "lesson:problem-excerpt").w_full().max_h(px(line_h * lines as f32)).child(shown).test_support().into_any_element())
 }
@@ -287,7 +297,9 @@ fn matches_part_prefix(paragraph: &str, part: &str) -> bool {
 	lower.starts_with(&format!("({target})")) || lower.starts_with(&format!("{target})")) || lower.starts_with(&format!("{target}.")) || lower.starts_with(&format!("part {target}"))
 }
 
-fn problem_choices(page: &Entity<LessonPage>, choices: &ProblemChoices, (picked, walked): (&[usize], Option<usize>), cx: &App) -> AnyElement {
+fn problem_choices(page: &Entity<LessonPage>, choices: &ProblemChoices, (picked, walked): (&[usize], Option<usize>), window: &mut Window, cx: &mut App) -> AnyElement {
+	let ink = cx.look().tokens.text.one;
+	let labels: Vec<AnyElement> = choices.labels.iter().enumerate().map(|(at, label)| tool_words("lesson", &format!("problem-choice-{at}"), label, (Role::Talk, ink), window, cx)).collect();
 	let tokens = &cx.look().tokens;
 	let hint = choices.multi_select.then(|| Words::new("Select all that apply", Role::Ui, tokens.text.two).named("lesson", "problem-multi-hint"));
 	// While a question waits the box answers it, so the problem's choices rest until it is answered;
@@ -296,9 +308,9 @@ fn problem_choices(page: &Entity<LessonPage>, choices: &ProblemChoices, (picked,
 		let page = page.read(cx);
 		!page.homework.has_pinned_problem(&page.waits) || page.unsorted()
 	};
-	let rows = choices.labels.iter().enumerate().map(|(at, label)| {
+	let rows = labels.into_iter().enumerate().map(|(at, label)| {
 		let selected = picked.contains(&at);
-		let letter = char::from(b'A' + (at as u8 % 26)).to_string();
+		let letter = choice_letter(at).to_string();
 		let page = page.clone();
 		let mark = div()
 			.w(px(20.))
@@ -311,13 +323,15 @@ fn problem_choices(page: &Entity<LessonPage>, choices: &ProblemChoices, (picked,
 			.py(px(14.))
 			.gap(px(12.))
 			.corner(tokens.radius.block)
-			.selected(selected)
+			.aria_toggled(if selected { Toggled::True } else { Toggled::False })
 			.disabled(resting)
 			.child(mark)
-			.child(div().flex_1().min_w_0().child(in_role(Role::Talk, tokens.text.one, cx).child(math_line(("lesson-problem-choice", at), label.clone()))))
+			.child(div().flex_1().min_w_0().child(label))
 			.on_click(move |_, _, cx| page.update(cx, |page, cx| page.pick_problem_choice(at, cx)));
+		// Its backdrop takes the lit tone, as a question's picked choice does: the one lit key is Send.
+		let fill = if selected { tokens.glass.lit.fill } else { tokens.surface.well };
 		let ring = (walked == Some(at) && !selected).then_some(tokens.text.three);
-		div().relative().w_full().child(pixel::notched_backdrop(tokens.surface.well, ring)).child(key)
+		div().relative().w_full().child(pixel::notched_backdrop(fill, ring)).child(key)
 	});
 	let page_keys = page.clone();
 	v_flex()
@@ -335,4 +349,22 @@ fn problem_choices(page: &Entity<LessonPage>, choices: &ProblemChoices, (picked,
 		.children(rows)
 		.test_support()
 		.into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn the_folded_strip_keeps_a_formula_with_the_words_that_lead_into_it() {
+		let excerpt = |statement: &str, part: Option<&'static str>| {
+			let problem = OpenProblem { tool_call_id: "p".into(), number: None, statement: statement.to_owned().into(), part: part.map(SharedString::from), piece: None, choices: None, figure: None, sent_after_open: true, test: None };
+			excerpt_words(&problem).map(|(_, words)| words)
+		};
+		assert_eq!(excerpt("Find the transform of\n\n$$F(s)=\\frac{1}{s}.$$\n\nShow your work.", None).as_deref(), Some("Find the transform of $F(s)=\\frac{1}{s}.$"));
+		assert_eq!(excerpt("One.\n\n(a) Solve\n\n$$x=1$$", Some("a")).as_deref(), Some("(a) Solve $x=1$"));
+		assert_eq!(excerpt("First.\n\nSecond.", None).as_deref(), Some("First."));
+		assert_eq!(excerpt("Solve\n\n$$a=1 \\\\ b=2$$", None).as_deref(), Some("Solve"), "rows do not fit a line");
+		assert_eq!(excerpt("", None), None);
+	}
 }

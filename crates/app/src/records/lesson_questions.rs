@@ -7,6 +7,7 @@ use gs_core::session::question_core::{
 	ChoiceAnswerSpec, ChoicePair, ChoiceSubmission, ChoiceVerdict, build_code_answer_payload,
 	build_written_answer_payload, grade_choice_answer, normalize_quiz_type, resolve_choices,
 };
+use gs_core::messages::pending::is_graded_tool;
 use gs_core::session::turn_cause::DONT_KNOW;
 use gs_json::Json;
 
@@ -201,8 +202,7 @@ pub(crate) fn build_pending_question(tool_call_id: &str, opener_call_id: Option<
 	}
 
 	let quiz_type = normalize_quiz_type(&args["type"]);
-	let should_shuffle = matches!(tool_static, "quiz" | "probe");
-	let (choices, descriptions, right) = choice_options_descriptions_and_right(args, should_shuffle.then_some(tool_call_id));
+	let (choices, descriptions, right) = choice_options_descriptions_and_right(args, is_graded_tool(tool_static).then_some(tool_call_id));
 	if !choices.is_empty() {
 		let multi = args["multiSelect"].truthy() || right.len() > 1;
 		let is_ask = tool_static == "ask_user_question";

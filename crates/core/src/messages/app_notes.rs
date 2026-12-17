@@ -1,7 +1,8 @@
 //! The hidden lines an input carries to the agent about what happened in the app: he came back to
 //! a stopped session ([Resumed]), what he did with the next topic's opener ([Opener]), the
 //! questions from earlier he answered or asks about ([From earlier]), the analogies he dropped
-//! ([Analogy dropped]) and, after his answer to a quiz with a keep, why it was not all shown. An
+//! ([Analogy dropped]), after his answer to a quiz with a keep, why it was not all shown, and the
+//! letters he sees a waiting question's options by when he writes instead of answering. An
 //! opener answer carries its lines in its own marker; any other input gets one app-note marker.
 
 use gs_json::{Json, json};
@@ -10,9 +11,11 @@ use gs_json::js_text::js_string;
 use crate::messages::role::{is_custom, is_ok_tool_result};
 use super::input_events::{About, ChatInput};
 use super::lesson_markers::{ANALOGY_DROP, new_app_note_marker};
-use crate::session::question_core::{confidence_level, keep_of};
+use crate::session::question_core::{confidence_level, keep_of, lettered_options, shown_options_note};
 use crate::study::kept::{KEEP_NOTE, KeptPart, dropped, keep_notes};
 use crate::study::topic_end::{resume_due, shown_openers};
+use super::native_messages::dangling_question_of;
+use super::pending::is_graded_tool;
 use super::tool_calls;
 
 const RESUMED_LINE: &str = "[Resumed] He came back to this session after a stop.";
@@ -53,6 +56,7 @@ pub fn app_note_for(record: &Json, input: &ChatInput, asked: Option<&Json>, test
 		ChatInput::Answer { tool_call_id, answer, .. } if !answer["dismissed"].truthy() => lines.extend(keep_notes(messages, &answered_since_keep_note(messages, tool_call_id)).into_iter().map(str::to_owned)),
 		ChatInput::Text { about: Some(About::Opener(opener)), .. } => {
 			lines.push(format!("[Opener] {}: he asked about it before answering; it stays open. Answer his question and end your turn.", opener_topic(record, opener)));
+			lines.extend(shown_openers(messages).get(opener).and_then(|shown| shown_options_note(&shown["quiz"], Some(opener))));
 		}
 		ChatInput::Text { about: Some(About::Review { picked, .. }), .. } => {
 			if let Some(item) = asked {
@@ -60,6 +64,10 @@ pub fn app_note_for(record: &Json, input: &ChatInput, asked: Option<&Json>, test
 				// What a reload reads to show the question again, as the note promised.
 				details = json!({ "reviewOf": item["of"] });
 			}
+		}
+		// Words typed under a question may name an option by its letter.
+		ChatInput::Text { about: None, .. } | ChatInput::Side { .. } => {
+			lines.extend(dangling_question_of(messages).filter(|open| is_graded_tool(&open.tool)).and_then(|open| shown_options_note(&open.input, Some(&open.tool_call_id))));
 		}
 		_ => {}
 	}
@@ -160,10 +168,10 @@ fn review_topic(item: &Json) -> String {
 }
 
 /// What Ask Teacher on a question from earlier tells the agent before his message: the question,
-/// its options, what he picked so far and the stored explanation.
+/// its options as he sees them, what he picked so far and the stored explanation.
 fn review_ask_line(item: &Json, picked: &[String]) -> String {
 	let quiz = &item["quiz"];
-	let options: Vec<String> = quiz["options"].items().iter().map(|o| js_string(o.get("label"))).collect();
+	let options = lettered_options(quiz, item["of"]["toolCallId"].as_str());
 	let pick = if picked.is_empty() { "He has not picked yet.".to_owned() } else { format!("He picked {} so far.", picked.join(" and ")) };
 	format!(
 		"{FROM_EARLIER} He asked about this question from earlier before answering; it stays open and godspeed grades his answer. {}: {} Options: {}. {pick} Explanation: {} Answer his question without giving the answer away, and end your turn.",
@@ -216,6 +224,7 @@ mod tests {
 	use gs_json::json;
 
 	use super::*;
+	use crate::session::question_core::resolve_choices;
 
 	const T0: i64 = 1_795_035_600_000;
 
@@ -283,6 +292,20 @@ mod tests {
 		assert_eq!(note["content"], json!("[Opener] Cross-validation: he asked about it before answering; it stays open. Answer his question and end your turn."));
 		let both = app_note_for(&kept_at(24 * 60), &ask, None, None).unwrap();
 		assert_eq!(both["content"].as_str().unwrap().lines().count(), 2, "[Resumed] and [Opener]");
+	}
+
+	#[test]
+	fn words_typed_under_a_quiz_carry_the_letters_he_sees() {
+		let args = json!({ "question": "How likely?", "options": options(), "correctAnswer": "About 9%" });
+		let asked = |tool: &str| json!({ "messages": [{ "role": "assistant", "content": [{ "type": "toolCall", "id": "q1", "name": tool, "arguments": args.clone() }] }] });
+		let text = ChatInput::Text { text: "B".into(), attachments: None, about: None };
+		let note = app_note_for(&asked("quiz"), &text, None, None).unwrap();
+		let shown: Vec<String> = resolve_choices(&args, Some("q1")).choices.into_iter().map(|choice| choice.label).collect();
+		assert_ne!(shown, ["About 60%", "About 25%", "About 10%", "About 9%"], "the window shuffles these options");
+		let lines: Vec<&str> = note["content"].as_str().unwrap().lines().collect();
+		assert_eq!(lines[1..], [format!("A. {}", shown[0]), format!("B. {}", shown[1]), format!("C. {}", shown[2]), format!("D. {}", shown[3])]);
+		assert!(app_note_for(&asked("ask_user_question"), &text, None, None).is_none(), "only a graded question's options are shuffled");
+		assert!(app_note_for(&json!({ "messages": [] }), &text, None, None).is_none());
 	}
 
 	#[test]
@@ -438,7 +461,7 @@ mod tests {
 		let note = app_note_for(&json!({ "messages": [] }), &ask(vec!["About 60%".into()]), Some(&item), None).unwrap();
 		assert_eq!(
 			note["content"],
-			json!("[From earlier] He asked about this question from earlier before answering; it stays open and godspeed grades his answer. Bayes' rule: A student got an A. How likely is the tutor? Options: About 60%; About 25%; About 10%; About 9%. He picked About 60% so far. Explanation: 0.06 of 0.24 is a quarter. Answer his question without giving the answer away, and end your turn.")
+			json!("[From earlier] He asked about this question from earlier before answering; it stays open and godspeed grades his answer. Bayes' rule: A student got an A. How likely is the tutor? Options: OPTIONS. He picked About 60% so far. Explanation: 0.06 of 0.24 is a quarter. Answer his question without giving the answer away, and end your turn.".replace("OPTIONS", &lettered_options(&item["quiz"], Some("t0")).join("; ")))
 		);
 		assert_eq!(note["details"], json!({ "reviewOf": { "chatId": "c0", "toolCallId": "t0" } }), "a reload finds the question it asked about");
 		let unpicked = app_note_for(&json!({ "messages": [] }), &ask(vec![]), Some(&item), None).unwrap();

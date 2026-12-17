@@ -93,10 +93,11 @@ pub(crate) fn math_line_within(id: impl Into<ElementId>, text: impl Into<SharedS
 }
 
 /// A tool-written text whose math fits the column it is drawn in: `math_line_within` with its own
-/// `width_sensor`, the width kept under `key`.
-pub(crate) fn fitted_math<T: 'static>(key: &str, text: impl Into<SharedString>, owner: WeakEntity<T>, window: &mut Window, cx: &mut App) -> gpui_kit::Div {
-	let width = column_width(ElementId::Name(format!("{key}:w").into()), window, cx);
-	div().w_full().min_w_0().child(width_sensor(width.clone(), owner)).child(math_line_within(ElementId::Name(key.to_owned().into()), text, width))
+/// `width_sensor`, the width kept under `key`, whose change draws the view again.
+pub(crate) fn fitted_math(key: &str, text: impl Into<SharedString>, window: &mut Window, cx: &mut App) -> gpui_kit::Div {
+	let kept = window.use_keyed_state(ElementId::Name(format!("{key}:w").into()), cx, |_, _| Arc::new(AtomicU32::new(0)));
+	let width = kept.read(cx).clone();
+	div().w_full().min_w_0().child(width_sensor(width.clone(), kept.downgrade())).child(math_line_within(ElementId::Name(key.to_owned().into()), text, width))
 }
 
 /// One-line tool text with inline math plus the minimum box height needed so tall formulas

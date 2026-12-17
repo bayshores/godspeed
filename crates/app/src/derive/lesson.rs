@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use gs_core::contracts::chat::ChatKind;
+use gs_core::session::question_core::choice_letter;
 use gs_core::session::turn_cause::TurnCause;
 
 /// "In the cse29 folder": the line under a chat begun in a terminal, naming its folder by its
@@ -92,18 +93,13 @@ fn capital_problem_name(number: &str) -> String {
 	chars.next().map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
 }
 
-/// A choice's letter, from its place in the order the learner saw.
-pub(crate) fn letter(at: usize) -> char {
-	u8::try_from(at).ok().and_then(|at| b'A'.checked_add(at)).map_or('?', char::from)
-}
-
 /// "The answer was C, About 9%.": the right choices by their place and words. None when no choice
 /// is right.
 pub(crate) fn answer_was(right: &[(usize, &str)]) -> Option<String> {
 	if right.is_empty() {
 		return None;
 	}
-	let letters: Vec<String> = right.iter().map(|(at, _)| letter(*at).to_string()).collect();
+	let letters: Vec<String> = right.iter().map(|(at, _)| choice_letter(*at).to_string()).collect();
 	let labels: Vec<&str> = right.iter().map(|(_, label)| *label).collect();
 	Some(format!("The answer was {}, {}.", letters.join(" and "), labels.join(" and ")))
 }
@@ -177,7 +173,6 @@ mod tests {
 		assert_eq!(answer_was(&[(2, "About 9%")]).as_deref(), Some("The answer was C, About 9%."));
 		assert_eq!(answer_was(&[(0, "x"), (3, "y")]).as_deref(), Some("The answer was A and D, x and y."));
 		assert_eq!(answer_was(&[]), None);
-		assert_eq!([letter(0), letter(25)], ['A', 'Z']);
 	}
 
 	#[test]

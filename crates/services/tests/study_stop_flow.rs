@@ -215,7 +215,9 @@ async fn asking_about_the_opener_keeps_it_open_and_skipping_it_says_so() {
 	fx.agent.push(vec![says("A split is one way to divide the data.")]);
 	fx.send(&chat_id, ask).await;
 	fx.settled(&chat_id).await;
-	assert_eq!(fx.input(&chat_id), ["[Opener] Cross-validation: he asked about it before answering; it stays open. Answer his question and end your turn.", "What is a split?"]);
+	let heard = fx.input(&chat_id);
+	assert!(heard[0].starts_with("[Opener] Cross-validation: he asked about it before answering; it stays open. Answer his question and end your turn.\nThe learner sees the options in this order, with these letters:\nA. "), "{heard:?}");
+	assert_eq!(heard[1..], ["What is a split?"]);
 
 	fx.agent.push(vec![says("Fine, let's look at it together.")]);
 	fx.send(&chat_id, ChatInput::OpenerAnswer { topic_done_call_id: done_id, answer: None }).await;

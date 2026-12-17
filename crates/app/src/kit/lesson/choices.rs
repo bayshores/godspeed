@@ -7,24 +7,25 @@ use std::time::Duration;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, KeyDownEvent, MouseButton, Pixels, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, KeyDownEvent, MouseButton, Pixels, SharedString, TestSupportExt as _, Window, div, px};
+use gs_core::session::question_core::choice_letter;
 
 pub(crate) use super::choice_keys::{ChoiceKeyEffect, ChoiceKeyInput, ChoiceKeyState, parse_choice_key, step_choice_keys};
 use super::choice_keys::how_sure;
 use super::{code_question, review};
-use crate::derive::lesson::{Verdict, answer_was, letter};
+use crate::derive::lesson::{Verdict, answer_was};
 use crate::kit::focus;
 use crate::kit::glass;
 use crate::kit::pencil::print_reveal;
 use crate::kit::pixel;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
-use crate::kit::words::{Role, Words, in_role};
+use crate::kit::tool_words::tool_words;
+use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::motion::moment::Moment;
 use crate::motion::{self, Travel};
 use crate::pages::lesson::{Answer, Asking, LessonPage};
-use crate::reading::{has_math, math_line};
 
 /// The least width a choice takes beside the others; narrower, the four make a two by two grid.
 const SIDE_BY_SIDE: f32 = 150.;
@@ -60,10 +61,10 @@ pub(crate) fn choice_rise_delay_ms(index: usize) -> u64 {
 /// card, or single/multi-select choice plates with optional "How sure?" and verdict lines.
 pub(crate) fn choices(page: &Entity<LessonPage>, asking: &Asking, busy: bool, width: Pixels, _space_color: Option<usize>, window: &mut Window, cx: &mut App) -> AnyElement {
 	if asking.question.is_code() {
-		return code_question::draw(page, asking, busy, cx);
+		return code_question::draw(page, asking, busy, window, cx);
 	}
 	if let Some(row) = asking.review_row.as_deref() {
-		return review::answered_card(page, row, asking.why_open, cx);
+		return review::answered_card(page, row, asking.why_open, window, cx);
 	}
 
 	let judged = asking.sent.as_ref().zip(asking.judged);
@@ -108,13 +109,14 @@ pub(crate) fn choices(page: &Entity<LessonPage>, asking: &Asking, busy: bool, wi
 		.map(|_| h_flex().w_full().items_stretch().gap(px(APART)).children(rows.by_ref().take(per_row).map(|r| div().flex_1().min_w_0().flex().flex_col().child(r))));
 
 	let review_head = asking.question.review_topic().map(|topic| review::banner(page, topic, busy, cx));
+	let quiet = cx.look().tokens.text.two;
+	let details = asking.question.details().map(|details| tool_words("lesson", "question-details", details, (Role::Body, quiet), window, cx));
 	let tokens = &cx.look().tokens;
-	let details = asking.question.details().map(|d| Words::new(d.clone(), Role::Body, tokens.text.two).named("lesson", "question-details").wraps());
 	let multi_hint = (multi && asking.sent.is_none()).then(|| Words::new("Select all that apply", Role::Ui, tokens.text.three).named("lesson", "multi-hint"));
 	// While open, `How sure?` takes `Stuck?`'s left slot inside `check_card`'s footer; keep the
 	// settled confidence blocks visible here only after submission.
 	let sure = (asking.sent.is_some() && asking.question.show_confidence() && asking.sure.is_some()).then(|| how_sure(page, asking, width, window, cx));
-	let after = judged.and_then(|((answer, verdict), _)| after_line(asking, answer, *verdict, cx));
+	let after = judged.and_then(|((answer, verdict), _)| after_line(asking, answer, *verdict, window, cx));
 
 	let page_keys = page.clone();
 	v_flex()
@@ -163,17 +165,13 @@ fn row(
 	let desc_ink = tokens.text.two;
 	let lead_mark: AnyElement = match mark {
 		Mark::None if multi && picked && open => PixelIcon::new(PixelGlyph::Check).color(mark_ink).into_any_element(),
-		Mark::None => Words::new(letter(at).to_string(), Role::Count, mark_ink).named("lesson", &format!("{thing}-letter")).into_any_element(),
+		Mark::None => Words::new(choice_letter(at).to_string(), Role::Count, mark_ink).named("lesson", &format!("{thing}-letter")).into_any_element(),
 		Mark::Right => div().opacity(shown).child(PixelIcon::new(PixelGlyph::Check).color(tokens.status.right)).into_any_element(),
 		Mark::Wrong => div().opacity(shown).child(PixelIcon::new(PixelGlyph::Close).color(tokens.status.wrong)).into_any_element(),
 	};
 	let lead = div().w(px(20.)).flex_none().flex().items_center().justify_center().child(lead_mark);
-	let label_el: AnyElement = if has_math(label) {
-		in_role(Role::Talk, text_ink, cx).child(math_line(("lesson-choice", at), label.to_owned())).into_any_element()
-	} else {
-		Words::new(label.to_owned(), Role::Talk, text_ink).named("lesson", &thing).wraps().into_any_element()
-	};
-	let desc_el = description.map(|d| Words::new(d.to_owned(), Role::Body, desc_ink).named("lesson", &format!("{thing}-desc")).wraps());
+	let label_el = tool_words("lesson", &thing, &SharedString::from(label.to_owned()), (Role::Talk, text_ink), window, cx);
+	let desc_el = description.map(|d| tool_words("lesson", &format!("{thing}-desc"), &SharedString::from(d.to_owned()), (Role::Body, desc_ink), window, cx));
 	let word = (picked && mark != Mark::None).then(|| choice_verdict(&thing, mark, judged, window, cx));
 	let (words, word) = if beside {
 		(v_flex().flex_1().min_w_0().gap(px(2.)).child(label_el).children(desc_el), word)
@@ -183,7 +181,7 @@ fn row(
 	let parts: Vec<AnyElement> = [lead.into_any_element(), words.into_any_element()].into_iter().chain(word).collect();
 
 	if open {
-		let a11y_label = format!("{}, {label}", letter(at));
+		let a11y_label = format!("{}, {label}", choice_letter(at));
 		return open_choice_plate(page, at, (&thing, &a11y_label), (picked, multi, walked), parts, window, cx);
 	}
 
@@ -303,18 +301,18 @@ fn choice_verdict(thing: &str, mark: Mark, judged: Option<Moment>, window: &mut 
 	print_reveal(&format!("choice-verdict-{thing}"), judged, 0, chip, window, cx)
 }
 
-fn after_line(asking: &Asking, answer: &Answer, verdict: Verdict, cx: &App) -> Option<AnyElement> {
-	let tokens = &cx.look().tokens;
+fn after_line(asking: &Asking, answer: &Answer, verdict: Verdict, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let line = match (answer, verdict) {
-		(Answer::DontKnow, _) => Words::new(Verdict::DidntKnow.word(), Role::Body, tokens.text.two),
+		(Answer::DontKnow, _) => SharedString::from(Verdict::DidntKnow.word()),
 		(_, Verdict::Wrong) => {
 			let options = asking.question.choices();
 			let right: Vec<(usize, &str)> = asking.question.right_indices().iter().filter_map(|at| options.get(*at).map(|opt| (*at, opt.label.as_ref()))).collect();
-			Words::new(answer_was(&right)?, Role::Body, tokens.text.two)
+			answer_was(&right)?.into()
 		}
 		_ => return None,
 	};
-	Some(line.named("lesson", "answer-was").wraps().into_any_element())
+	let ink = cx.look().tokens.text.two;
+	Some(tool_words("lesson", "answer-was", &line, (Role::Body, ink), window, cx))
 }
 
 #[cfg(test)]

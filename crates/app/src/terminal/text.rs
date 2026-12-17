@@ -4,6 +4,7 @@
 
 use gpui_kit::SharedString;
 use gs_core::session::problem_testing::{RUN_BEGAN, TestRun};
+use gs_core::session::question_core::choice_letter;
 use gs_core::session::turn_cause::DONT_KNOW;
 use gs_json::Json;
 use gs_services::turns::learner_sent::SentFrom;
@@ -143,7 +144,8 @@ pub(super) fn problem_text(problem: &OpenProblem) -> String {
 	let mut lines = vec![problem.number.as_ref().map_or_else(|| "Problem".to_owned(), |number| problem_title(number))];
 	lines.push(problem.statement.to_string());
 	if let Some(choices) = &problem.choices {
-		lines.extend(numbered(choices.labels.iter().map(ToString::to_string)));
+		// By letter, as the window shows them and the teacher knows them.
+		lines.extend(choices.labels.iter().enumerate().map(|(at, label)| format!("  {}. {label}", choice_letter(at))));
 	}
 	if problem.piece.is_some() || problem.figure.is_some() {
 		lines.push(figure_text());
@@ -395,6 +397,7 @@ mod tests {
 	use gs_json::json;
 
 	use super::*;
+	use crate::records::lesson_sheets::ProblemChoices;
 	use crate::derive::test_runs::TestWords;
 	use crate::records::lesson_approvals::parse_approval;
 	use crate::records::lesson_questions::build_pending_question;
@@ -418,6 +421,8 @@ mod tests {
 	fn a_problem_prints_its_test_under_its_statement() {
 		let problem = OpenProblem { tool_call_id: "p1".into(), number: None, statement: "Write two_sum in two_sum.py.".into(), part: None, piece: None, choices: None, figure: None, sent_after_open: false, test: None };
 		assert_eq!(problem_text(&problem), "Problem\nWrite two_sum in two_sum.py.");
+		let choices = Some(ProblemChoices { labels: vec!["O(n)".into(), "O(n^2)".into()], multi_select: false });
+		assert_eq!(problem_text(&OpenProblem { choices, ..problem.clone() }), "Problem\nWrite two_sum in two_sum.py.\n  A. O(n)\n  B. O(n^2)");
 		let test = ProblemTest { file: "two_sum.py".to_owned(), command: "python3 test_two_sum.py".to_owned() };
 		let problem = OpenProblem { test: Some(TestWords::of(&TestShown { test, running: false, latest: None })), ..problem };
 		assert_eq!(problem_text(&problem), "Problem\nWrite two_sum in two_sum.py.\n\nTest: python3 test_two_sum.py\nType /test to run it. After that, each save of two_sum.py runs it.");

@@ -4,18 +4,18 @@
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, div, px};
+use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
 use gs_json::Json;
 
 use crate::derive::lesson::{Verdict, answer_was};
 use crate::kit::keys;
 use crate::kit::reg;
 use crate::kit::sheet::inset;
-use crate::kit::words::{Role, Words, in_role};
+use crate::kit::tool_words::tool_words;
+use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::pages::lesson::LessonPage;
 use crate::reading::cite::{Source, number_marks};
-use crate::reading::{has_math, math_line};
 
 /// The learner's kept sentence on a review question's topic, shown when available.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -155,7 +155,11 @@ pub(crate) fn banner(page: &Entity<LessonPage>, topic: &SharedString, busy: bool
 
 /// Settled "From earlier" review card shown after answering, with verdict, kept sentence, and
 /// optional "Why?" explanation fold.
-pub(crate) fn answered_card(page: &Entity<LessonPage>, row: &FromEarlierRow, why_open: bool, cx: &App) -> AnyElement {
+pub(crate) fn answered_card(page: &Entity<LessonPage>, row: &FromEarlierRow, why_open: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+	let (one, two) = (cx.look().tokens.text.one, cx.look().tokens.text.two);
+	let missed_line = row.answer_line.as_ref().filter(|_| row.missed).map(|line| tool_words("lesson", "review-answer-was", line, (Role::Body, two), window, cx));
+	let why_body = row.explanation.as_ref().filter(|_| why_open).map(|text| tool_words("lesson", "review-explanation", text, (Role::Body, two), window, cx));
+	let kept_text = row.kept.as_ref().map(|kept| tool_words("lesson", "review-kept-text", &kept.text, (Role::Body, one), window, cx));
 	let tokens = &cx.look().tokens;
 	let (tone, wash) = match row.verdict {
 		Verdict::Right => (tokens.status.right, tokens.status.right_wash),
@@ -187,16 +191,6 @@ pub(crate) fn answered_card(page: &Entity<LessonPage>, row: &FromEarlierRow, why
 		.children(sure)
 		.children(why_btn);
 
-	let missed_line = (row.missed && row.answer_line.is_some()).then(|| {
-		let line = row.answer_line.clone().unwrap_or_default();
-		Words::new(line, Role::Body, tokens.text.two).named("lesson", "review-answer-was").wraps()
-	});
-
-	let why_body = (why_open && has_why).then(|| {
-		let text = row.explanation.clone().unwrap_or_default();
-		math_or_words("review-explanation", text, Role::Body, tokens.text.two, cx)
-	});
-
 	let kept = row.kept.as_ref().map(|kept| {
 		let phrase = kept.phrase.as_ref().map(|p| Words::new(p.clone(), Role::Ui, tokens.text.three).named("lesson", "review-kept-phrase").wraps());
 		let source = kept.source_label.as_ref().map(|src| Words::new(src.clone(), Role::Ui, tokens.text.three).named("lesson", "review-kept-source"));
@@ -206,7 +200,7 @@ pub(crate) fn answered_card(page: &Entity<LessonPage>, row: &FromEarlierRow, why
 			.gap(px(4.))
 			.border_t_2()
 			.border_color(tokens.surface.border)
-			.child(math_or_words("review-kept-text", kept.text.clone(), Role::Body, tokens.text.one, cx))
+			.children(kept_text)
 			.children(phrase)
 			.children(source)
 	});
@@ -224,14 +218,6 @@ pub(crate) fn answered_card(page: &Entity<LessonPage>, row: &FromEarlierRow, why
 		.children(kept)
 		.test_support()
 		.into_any_element()
-}
-
-fn math_or_words(thing: &'static str, text: SharedString, role: Role, color: gpui_kit::Hsla, cx: &App) -> AnyElement {
-	if has_math(&text) {
-		in_role(role, color, cx).id(reg(&format!("lesson:{thing}"))).w_full().child(math_line(thing, text)).test_support().into_any_element()
-	} else {
-		Words::new(text, role, color).named("lesson", thing).wraps().into_any_element()
-	}
 }
 
 #[cfg(test)]

@@ -109,6 +109,10 @@ impl LessonPage {
 		let effect = step_choice_keys(&mut state, input, count, in_rows || walked.is_some(), false, false, can_submit, show_conf, has_pick, sure);
 		if problem {
 			self.homework.problem_walked = state.walked;
+			// A key that walks or picks opens a folded problem, so the learner sees its choices.
+			if matches!(effect, ChoiceKeyEffect::Walk(_) | ChoiceKeyEffect::Toggle(_)) && self.homework.is_problem_folded() {
+				self.homework.problem_whole = Some(true);
+			}
 		} else if let Waits::Asking(asking) = &mut self.waits {
 			asking.walked = state.walked;
 		}
@@ -213,7 +217,7 @@ impl LessonPage {
 					}
 					self.writing.update(cx, |box_, cx| box_.clear(cx));
 					if use_picks {
-						self.homework.problem_picked.clear();
+						self.homework.picks_sent();
 					}
 					self.persist_draft(cx);
 					self.send_steer(words, cx);
@@ -221,7 +225,7 @@ impl LessonPage {
 					let drafts = self.writing.update(cx, |box_, cx| box_.take_drafts(cx));
 					self.writing.update(cx, |box_, cx| box_.clear(cx));
 					if use_picks {
-						self.homework.problem_picked.clear();
+						self.homework.picks_sent();
 					}
 					self.persist_draft(cx);
 					self.send_learner_message(words, drafts, TurnCause::Message, cx);

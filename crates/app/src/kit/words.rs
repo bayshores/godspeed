@@ -416,8 +416,18 @@ fn line_width(text: &str, role: Role, medium: bool, fixed: bool, window: &Window
 	width
 }
 
+/// Whether `words` would print a formula's source. The learner's own words (which can be selected)
+/// stay as typed.
+#[cfg(test)]
+fn shows_raw_math(words: &Words) -> bool {
+	let marked = words.text.split('$').skip(1).step_by(2).any(|inside| inside.contains(['\\', '^', '_', '=']));
+	!words.selectable && (marked || words.text.contains("\\("))
+}
+
 impl RenderOnce for Words {
 	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+		#[cfg(test)]
+		assert!(!shows_raw_math(&self), "math printed as its source, where `tool_words` draws it: {}", self.text);
 		let tokens = &cx.look().tokens;
 		let role = if self.fixed { self.role.fixed(tokens) } else { self.role.of(tokens) };
 		let weight = if self.medium { gpui_kit::FontWeight::MEDIUM } else { role.weight };

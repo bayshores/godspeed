@@ -9,6 +9,7 @@ use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, SharedString, Sub
 
 use crate::derive::lesson::Verdict;
 use crate::kit::{ctl, reg};
+use crate::kit::tool_words::tool_words;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::pages::lesson::{Answer, Asking, LessonPage};
@@ -147,9 +148,10 @@ impl Render for CodeEditorBox {
 }
 
 /// Draws the `write_code` question body inside Your turn.
-pub(crate) fn draw(page: &Entity<LessonPage>, asking: &Asking, _busy: bool, cx: &App) -> AnyElement {
+pub(crate) fn draw(page: &Entity<LessonPage>, asking: &Asking, _busy: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+	let quiet = cx.look().tokens.text.two;
+	let details = asking.question.details().map(|details| tool_words("lesson", "code-details", details, (Role::Body, quiet), window, cx));
 	let tokens = &cx.look().tokens;
-	let details = asking.question.details().map(|d| Words::new(d.clone(), Role::Body, tokens.text.two).named("lesson", "code-details").wraps());
 	let body: AnyElement = match &asking.sent {
 		None => page.read(cx).code_editor().clone().into_any_element(),
 		Some((Answer::DontKnow, _)) => Words::new(Verdict::DidntKnow.word(), Role::Body, tokens.text.two).named("lesson", "code-sent").into_any_element(),

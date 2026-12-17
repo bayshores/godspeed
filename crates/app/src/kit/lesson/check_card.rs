@@ -23,6 +23,7 @@ use crate::kit::menu::{self, MenuItem};
 use crate::kit::pixel;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::popup;
+use crate::kit::tool_words::tool_words;
 use crate::kit::words::{Role, Words, in_role};
 use crate::kit::writing_row::OnPress;
 use crate::kit::{ctl, reg};
@@ -89,7 +90,7 @@ pub(crate) fn check_card(
 
 	let mut body: Vec<AnyElement> = Vec::new();
 	if is_code {
-		body.push(code_question::draw(page, asking, seen.keys_rest(), cx));
+		body.push(code_question::draw(page, asking, seen.keys_rest(), window, cx));
 	} else if is_choice {
 		body.push(choices(page, asking, seen.keys_rest(), inner_width, space_color, window, cx));
 		if asking.question.allow_other() && asking.sent.is_none() && asking.review_row.is_none() {
@@ -97,7 +98,8 @@ pub(crate) fn check_card(
 		}
 	} else {
 		if let Some(details) = asking.question.details() {
-			body.push(Words::new(details.clone(), Role::Body, cx.look().tokens.text.two).named("lesson", "question-details").wraps().into_any_element());
+			let quiet = cx.look().tokens.text.two;
+			body.push(tool_words("lesson", "question-details", details, (Role::Body, quiet), window, cx));
 		}
 		if let Some((answer, _)) = &asking.sent {
 			let verdict = asking.judged.and(asking.sent.as_ref()).map(|(_, verdict)| *verdict);

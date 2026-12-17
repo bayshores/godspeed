@@ -61,6 +61,7 @@ mod screens_plugins_demos;
 mod screens_move_offer;
 mod screens_plus_page;
 mod screens_popups;
+mod screens_problem_choices;
 mod screens_search;
 mod screens_questions;
 mod screens_reading;

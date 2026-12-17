@@ -301,7 +301,7 @@ fn problem_tool(gate: &Arc<TurnGate>, graph_nodes: Option<GraphNodes>, parameter
 				Err(refusal) => return refusal,
 			};
 			*gate.problem_active.lock() = true;
-			let posed = problem_result("the learner's work and questions on it arrive as their messages.");
+			let posed = problem_result("the learner's work and questions on it arrive as their messages.", &args);
 			let posed = match shown {
 				Some(shown) => with_piece(posed, &shown),
 				None => posed,
@@ -666,7 +666,9 @@ mod tests {
 		assert!(problem_of(&pose(with(json!({ "options": labels(9) }))).await).contains("9 items"));
 		assert!(problem_of(&pose(with(json!({ "options": [{ "label": "a" }, { "label": "  " }] }))).await).contains("options[1].label is empty"));
 		assert!(problem_of(&pose(with(json!({ "multiSelect": true }))).await).contains("multiSelect needs options"));
-		assert_ne!(pose(with(json!({ "options": labels(2), "multiSelect": true }))).await["isError"].as_bool(), Some(true), "two options is enough");
+		let posed = pose(with(json!({ "options": labels(2), "multiSelect": true }))).await;
+		assert_ne!(posed["isError"].as_bool(), Some(true), "two options is enough");
+		assert!(posed["content"][0]["text"].str_or_empty().ends_with("with these letters:\nA. choice 0\nB. choice 1"), "the teacher is told what each letter is: {posed:?}");
 	}
 
 	/// A lesson on files' list: f_test's problems, 1 cut from its page and 2 typed.

@@ -397,6 +397,24 @@ pub(crate) fn posed_statement<'a>(arguments: &'a Json, details: &'a Json) -> &'a
 const PROBLEM_OPTIONS_MIN: usize = 2;
 const PROBLEM_OPTIONS_MAX: usize = 8;
 
+/// A choice's letter, from its place in the order the learner sees.
+pub fn choice_letter(at: usize) -> char {
+	u8::try_from(at).ok().and_then(|at| b'A'.checked_add(at)).map_or('?', char::from)
+}
+
+/// Each option after the letter the learner sees it by. `shuffled_by` is the call id a graded
+/// question's options are shuffled with; a problem's keep the teacher's order.
+pub(crate) fn lettered_options(args: &Json, shuffled_by: Option<&str>) -> Vec<String> {
+	resolve_choices(args, shuffled_by).choices.iter().enumerate().map(|(at, choice)| format!("{}. {}", choice_letter(at), choice.label)).collect()
+}
+
+/// What tells the teacher which option a letter means, since the learner may answer or ask by
+/// letter. None for a question or problem with no options.
+pub fn shown_options_note(args: &Json, shuffled_by: Option<&str>) -> Option<String> {
+	let options = lettered_options(args, shuffled_by);
+	(!options.is_empty()).then(|| format!("The learner sees the options in this order, with these letters:\n{}", options.join("\n")))
+}
+
 /// The two fields that give a problem tick rows like a quiz's: `options` and `multiSelect`. They
 /// sit right after `statement` in the pose's schema.
 pub fn problem_choice_fields() -> Vec<(&'static str, Json)> {
@@ -404,7 +422,7 @@ pub fn problem_choice_fields() -> Vec<(&'static str, Json)> {
 	let options = json!({
 		"type": "array",
 		"items": items,
-		"description": "OPTIONAL \u{2014} for a choice problem: 2 to 8 choices as a JSON ARRAY of objects, never a JSON-encoded string. The learner sees them as lettered tick rows (A, B, C, ...) under the statement, with the work box below for reasoning, and the message they send starts with the letters they picked. The statement never lists the choices again. Leave out for a problem answered in free work.",
+		"description": "OPTIONAL \u{2014} for a choice problem: 2 to 8 choices as a JSON ARRAY of objects, never a JSON-encoded string. The learner sees them as lettered tick rows (A, B, C, ...) in your order, never shuffled, under the statement, with the work box below for reasoning, and the message they send starts with the letters they picked. The statement never lists the choices again. Leave out for a problem answered in free work.",
 	});
 	vec![
 		("options", options),
@@ -456,6 +474,14 @@ mod tests {
 	use gs_json::{json, stringify};
 
 	use super::*;
+
+	#[test]
+	fn a_problems_options_are_told_with_the_letters_the_learner_sees() {
+		assert_eq!([choice_letter(0), choice_letter(25)], ['A', 'Z']);
+		assert_eq!(shown_options_note(&json!({ "statement": "s" }), None), None);
+		let told = shown_options_note(&json!({ "options": [{ "label": "$e^{-t}$" }, { "label": "$e^{t}$" }] }), None);
+		assert_eq!(told.as_deref(), Some("The learner sees the options in this order, with these letters:\nA. $e^{-t}$\nB. $e^{t}$"));
+	}
 
 	#[test]
 	fn quiz_types_read_past_debris() {

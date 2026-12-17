@@ -6,15 +6,17 @@ use gpui_kit::base::Selectable as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, SharedString, TestSupportExt as _, Toggled, Window, div, px};
+use gs_core::session::question_core::choice_letter;
 
 use super::PAGE;
-use crate::derive::lesson::{Verdict, letter};
+use crate::derive::lesson::Verdict;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::pixel;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::reg;
 use crate::kit::rise_in::rise_in;
 use crate::kit::sheet::inset;
+use crate::kit::tool_words::tool_words;
 use crate::kit::words::{Role, Words, in_role};
 use crate::look::ActiveLook as _;
 use crate::pages::ask::{AskModel, AskPage};
@@ -60,10 +62,10 @@ pub(crate) fn quick_check_card(model: &AskModel, window: &mut Window, cx: &mut A
 		)
 		.child(close);
 
-	let done: Vec<AnyElement> = answered.iter().enumerate().map(|(at, entry)| answered_block(model, entry, &format!("a{at}-"), cx)).collect();
 	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.error_ink()).named(PAGE, "quick-err").wraps());
+	let done: Vec<AnyElement> = answered.iter().enumerate().map(|(at, entry)| answered_block(model, entry, &format!("a{at}-"), window, cx)).collect();
 	let next = current.map(|question| {
-		let block = open_block(model, &question, &picked, busy, cx);
+		let block = open_block(model, &question, &picked, busy, window, cx);
 		if index == 0 { block.into_any_element() } else { rise_in(block, &format!("quick-q:{index}"), window, cx).into_any_element() }
 	});
 
@@ -84,38 +86,34 @@ pub(crate) fn quick_check_card(model: &AskModel, window: &mut Window, cx: &mut A
 	)
 }
 
-/// The words of `question`, as a line of math when it holds some. `scope` keeps the names of an
-/// answered question's parts apart from the open question's (`""`).
-fn question_words(question: &PendingQuestion, scope: &str, cx: &App) -> AnyElement {
+/// The words of `question`. `scope` keeps the names of an answered question's parts apart from the
+/// open question's (`""`).
+fn question_words(question: &PendingQuestion, scope: &str, window: &mut Window, cx: &mut App) -> AnyElement {
 	let ink = cx.look().tokens.text.one;
-	if has_math(&question.question) {
-		in_role(Role::Question, ink, cx).w_full().child(math_line(SharedString::from(format!("study:quick-{scope}q")), question.question.clone())).into_any_element()
-	} else {
-		Words::new(question.question.clone(), Role::Question, ink).named(PAGE, &format!("quick-{scope}q")).wraps().into_any_element()
-	}
+	tool_words(PAGE, &format!("quick-{scope}q"), &question.question, (Role::Question, ink), window, cx)
 }
 
 /// An answered question: its choices marked right and wrong, its verdict and its explanation.
-fn answered_block(model: &AskModel, entry: &QuickAnswered, scope: &str, cx: &App) -> AnyElement {
+fn answered_block(model: &AskModel, entry: &QuickAnswered, scope: &str, window: &mut Window, cx: &mut App) -> AnyElement {
 	let question = &entry.question;
 	let rows = choice_rows(model, question.choices(), (&entry.picked, question.right_indices()), (scope, true), false, cx);
 	v_flex()
 		.w_full()
 		.gap(px(10.))
-		.child(question_words(question, scope, cx))
+		.child(question_words(question, scope, window, cx))
 		.child(v_flex().w_full().gap(px(6.)).children(rows))
-		.child(verdict_lines(&entry.result, scope, cx))
+		.child(verdict_lines(&entry.result, scope, window, cx))
 		.into_any_element()
 }
 
 /// The open question: its choices to pick from, and Skip, I don't know and, for several right
 /// answers, Check.
-fn open_block(model: &AskModel, question: &PendingQuestion, picked: &[usize], busy: bool, cx: &App) -> Div {
+fn open_block(model: &AskModel, question: &PendingQuestion, picked: &[usize], busy: bool, window: &mut Window, cx: &mut App) -> Div {
 	let rows = choice_rows(model, question.choices(), (picked, question.right_indices()), ("", false), busy, cx);
 	v_flex()
 		.w_full()
 		.gap(px(10.))
-		.child(question_words(question, "", cx))
+		.child(question_words(question, "", window, cx))
 		.child(v_flex().w_full().gap(px(6.)).children(rows))
 		.child(open_foot(model, picked, question.is_multi(), busy, cx))
 }
@@ -156,7 +154,7 @@ fn choice_rows(
 			};
 			let id = crate::kit::ctl(PAGE, &format!("quick-{scope}choice-{at}"));
 			let letter_color = if !graded && is_picked { tokens.text.one } else { tokens.text.two };
-			let letter_el = Words::new(letter(at).to_string(), Role::Count, letter_color).named(PAGE, &format!("quick-{scope}letter-{at}"));
+			let letter_el = Words::new(choice_letter(at).to_string(), Role::Count, letter_color).named(PAGE, &format!("quick-{scope}letter-{at}"));
 			if graded {
 				h_flex()
 					.id(id)
@@ -203,7 +201,9 @@ fn choice_rows(
 }
 
 /// The verdict and, when the question has one, its explanation.
-fn verdict_lines(res: &QuickCheckResult, scope: &str, cx: &App) -> AnyElement {
+fn verdict_lines(res: &QuickCheckResult, scope: &str, window: &mut Window, cx: &mut App) -> AnyElement {
+	let ink = cx.look().tokens.text.two;
+	let explain = res.explanation.as_ref().map(|text| tool_words(PAGE, &format!("quick-{scope}explain"), text, (Role::Body, ink), window, cx));
 	let tokens = &cx.look().tokens;
 	let (tone, wash) = match res.verdict {
 		Verdict::Right => (tokens.status.right, tokens.status.right_wash),
@@ -219,7 +219,6 @@ fn verdict_lines(res: &QuickCheckResult, scope: &str, cx: &App) -> AnyElement {
 		.flex()
 		.items_center()
 		.child(Words::new(res.verdict.word(), Role::Small, tone).medium().named(PAGE, &format!("quick-{scope}verdict")));
-	let explain = res.explanation.as_ref().map(|text| Words::new(text.clone(), Role::Body, tokens.text.two).named(PAGE, &format!("quick-{scope}explain")).wraps());
 	v_flex().w_full().gap(px(10.)).child(h_flex().w_full().items_center().child(badge)).children(explain).into_any_element()
 }
 

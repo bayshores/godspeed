@@ -172,7 +172,7 @@ fn quick_check_chip_opens_inline_and_grades_in_space_with_the_next_question_unde
 				{ "label": "Equal odds of true and false positives" }
 			],
 			"correctAnswer": "False positives from the 99% healthy base rate",
-			"explanation": "With a 1% prior, 99% * 5% = 4.95% false positives outweigh ~1% true positives."
+			"explanation": "With a 1% prior, $0.99 \\times 0.05 = 0.0495$ false positives outweigh about $0.01$ true positives."
 		}
 	}))
 	.expect("valid review question");
@@ -189,6 +189,7 @@ fn quick_check_chip_opens_inline_and_grades_in_space_with_the_next_question_unde
 	click_and_settle(&mut cx, window, ctl("study", "quick-choice-0"));
 	let shown = |cx: &mut HeadlessAppContext, id: &'static str| cx.update_window(window, |_, window, _| window.try_find(id).is_some()).unwrap();
 	assert!(shown(&mut cx, "txt:study:quick-a0-verdict"), "Picking a choice grades inline and keeps the verdict in the card");
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("study:quick-a0-explain-drawn")).is_some()).unwrap(), "the explanation's math is drawn");
 	assert!(shown(&mut cx, "txt:study:quick-q"), "the next question shows at once, under the verdict");
 	let breaches = check_frame_rules(&mut cx, window, crate::look::compose::Width::Wide);
 	assert!(breaches.is_empty(), "Quick check with a verdict and the next question breaches:\n{}", breaches.join("\n"));

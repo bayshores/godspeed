@@ -178,7 +178,7 @@ fn problem_tool(homework: Arc<dyn ProblemList>, open: &Arc<Mutex<Option<String>>
 				Err(refusal) => return refusal,
 			};
 			*open.lock() = Some(number);
-			let posed = problem_result("the learner's work and questions arrive as their messages.");
+			let posed = problem_result("the learner's work and questions arrive as their messages.", &args);
 			let posed = match Some(&stored["piece"]).filter(|piece| !piece.is_null()) {
 				Some(piece) => with_piece(posed, &json!({ "piece": piece.clone(), "text": stored["text"].clone() })),
 				None => posed,
@@ -354,7 +354,9 @@ mod tests {
 		assert_eq!(out["isError"].as_bool(), Some(true));
 		assert!(out["details"]["problems"][0].as_str().unwrap().contains("1 items"));
 		assert_eq!(pose(json!({ "multiSelect": true })).await.unwrap()["isError"].as_bool(), Some(true));
-		assert_ne!(pose(json!({ "options": [{ "label": "a" }, { "label": "b" }] })).await.unwrap()["isError"].as_bool(), Some(true));
+		let posed = pose(json!({ "options": [{ "label": "a" }, { "label": "b" }] })).await.unwrap();
+		assert_ne!(posed["isError"].as_bool(), Some(true));
+		assert!(posed["content"][0]["text"].str_or_empty().ends_with("with these letters:\nA. a\nB. b"), "the teacher is told what each letter is: {posed:?}");
 	}
 
 	fn run(deadline: &Arc<Deadline>, pages: &Arc<FakePages>, tool: &str) -> FnTool {

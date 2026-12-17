@@ -6,6 +6,7 @@ use std::future::Future;
 
 use gs_base::clock;
 use gs_core::contracts::chat::{STUDY_TOPIC_END_ACK_TEXT, conclude_ack_text};
+use gs_core::session::question_core::shown_options_note;
 use gs_json::{Json, json, stringify};
 use gs_runtime::Part;
 
@@ -217,10 +218,11 @@ pub fn question_result() -> Json {
 }
 
 /// The practice pose's result: saved, since the learner's work arrives as messages (`arrives`
-/// says how).
-pub fn problem_result(arrives: &str) -> Json {
+/// says how). A choice problem's names the letter each of its options has on the learner's screen.
+pub fn problem_result(arrives: &str, input: &Json) -> Json {
+	let letters = shown_options_note(input, None).map(|options| format!("\n{options}")).unwrap_or_default();
 	json!({
-		"content": [text_block(&format!("Problem posed — the turn ends here; {arrives}"))],
+		"content": [text_block(&format!("Problem posed — the turn ends here; {arrives}{letters}"))],
 		"details": null,
 		"terminate": true,
 	})

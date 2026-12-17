@@ -8,9 +8,8 @@
 use std::collections::HashMap;
 
 use gpui_kit::SharedString;
+use gs_core::session::question_core::choice_letter;
 use gs_json::Json;
-
-use crate::derive::lesson::letter;
 
 /// The most lines of the current part a folded strip shows.
 const FOLD_LINES: usize = 4;
@@ -214,7 +213,7 @@ pub(crate) fn problem_message(picked: &[usize], work: &str) -> String {
 	if sorted.is_empty() {
 		return text.to_owned();
 	}
-	let letters: Vec<String> = sorted.into_iter().map(|i| letter(i).to_string()).collect();
+	let letters: Vec<String> = sorted.into_iter().map(|i| choice_letter(i).to_string()).collect();
 	let joined = match letters.as_slice() {
 		[] => String::new(),
 		[one] => one.clone(),

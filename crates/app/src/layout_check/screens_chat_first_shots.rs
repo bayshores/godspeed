@@ -116,7 +116,7 @@ fn kept_takeaways() -> Vec<KeptItem> {
 		KeptItem {
 			tool_call_id: "q_k2".into(),
 			node_id: "t_cond".into(),
-			text: "Conditioning shrinks the sample space to the event that happened.".into(),
+			text: "Conditioning shrinks the sample space to $B$: $P(A \\mid B) = \\frac{P(B \\mid A)\\,P(A)}{P(B \\mid A)\\,P(A) + P(B \\mid \\neg A)\\,P(\\neg A)}$.".into(),
 			phrase: Some("Shrink the sample space".into()),
 			source: None,
 		},
@@ -299,6 +299,7 @@ fn space_chat_plan_file_and_checks() {
 	assert!(shows(&mut cx, window, reg("ow-right:switcher")), "right mode switcher missing");
 	assert!(shows(&mut cx, window, reg("ow-right:plan")), "right Plan card missing");
 	assert!(shows(&mut cx, window, reg("ow-right:kept")), "right Kept card missing");
+	assert!(shows(&mut cx, window, reg("ow-right:kept-1-drawn")), "a kept sentence's math is not drawn");
 	assert!(shows(&mut cx, window, reg("lesson:up-next-3")), "in-stream Up next card missing");
 	assert!(!shows(&mut cx, window, ctl("lesson", "next")), "a topic's end has no key to press");
 	assert!(!shows(&mut cx, window, ctl("head", "document")), "wide Space chat should omit top-bar Document word");

@@ -32,7 +32,7 @@ pub(super) fn multi_choice_question() -> PendingQuestion {
 		&json!({
 			"type": "check",
 			"question": "Which statements hold for a rare condition ($P(D) = 0.01$)?",
-			"details": "Consider false positives out of 10,000 people.",
+			"details": "Consider false positives out of 10,000 people, with $P(+ \\mid D) = 0.99$.",
 			"multiSelect": true,
 			"options": [
 				{ "label": "Most positive tests can still be false positives", "value": "fp" },

@@ -189,7 +189,7 @@ fn render_lesson_block(
 			let glided = glide_card(&format!("check:{}", block.tool_call_id), card_bg, card, window, cx);
 			(None, glided, BLOCKS_APART)
 		}
-		Block::Concluded(block) => (None, concluded(&model.page, block, at, window, cx), BLOCKS_APART),
+		Block::Concluded(block) => (None, concluded(block, at, window, cx), BLOCKS_APART),
 		Block::Aside(line) => (None, aside(line, at, cx), BLOCKS_APART),
 		Block::Thinking { id, text } => (None, thinking_row(&model.page, id, &format!("thinking-{at}"), text, (true, false), window, cx), BLOCKS_APART),
 		Block::UpNext { title, arrived } => (None, up_next_card(title, at, *arrived, window, cx), STEPS_APART),

@@ -121,7 +121,7 @@ pub(super) fn lesson_layout_screens_pass_at_all_four_widths() {
 fn check_problem_choices_send_formatted_picks() {
 	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
 	let page = load_arrival(&mut cx, &frame);
-	let mut problem = long_homework_problem();
+	let mut problem = OpenProblem { sent_after_open: false, ..long_homework_problem() };
 	problem.choices = Some(ProblemChoices {
 		labels: vec![SharedString::from("2 meters"), SharedString::from("4 meters"), SharedString::from("8 meters")],
 		multi_select: true,

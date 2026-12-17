@@ -171,13 +171,13 @@ pub(crate) fn right_workspace_column(model: RightWorkspaceModel<'_>, window: &mu
 			wrap_swapped(view, body_opacity, body_top, model.scrollable)
 		}
 		(RightTab::Plan, _, Some(plan)) => {
-			let content = right_plan_tab_body(plan, model.kept, model.space_color, cx);
+			let content = right_plan_tab_body(plan, model.kept, model.space_color, window, cx);
 			let scrolled = scrollable_cards(content, model.scroll, model.scrollable, cx);
 			wrap_swapped(scrolled, body_opacity, body_top, model.scrollable)
 		}
 		_ => {
 			// Preserve earned kept takeaways at the top of Deadlines once a plan ends.
-			let kept_top = (!has_live_plan).then(|| right_kept_card(model.kept, cx)).flatten();
+			let kept_top = (!has_live_plan).then(|| right_kept_card(model.kept, window, cx)).flatten();
 			let combined = match kept_top {
 				Some(kept_card) => v_flex().w_full().gap(px(12.)).child(kept_card).child(model.deadlines_body).into_any_element(),
 				None => model.deadlines_body,

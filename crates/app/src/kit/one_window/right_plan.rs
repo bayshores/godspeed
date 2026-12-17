@@ -3,12 +3,13 @@
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Hsla, SharedString, TestSupportExt as _, div, px};
+use gpui_kit::{AnyElement, App, Hsla, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::files_column::KeyCallback;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::sheet::{inset, sheet};
+use crate::kit::tool_words::tool_words;
 use crate::kit::words::{Role, Words};
 use crate::kit::writing_row::OnPress;
 use crate::kit::{ctl, reg};
@@ -82,12 +83,12 @@ impl RightPlanData {
 
 /// Renders the `Plan` tab body: hug-content `Plan` card plus separate hug-content `Kept` card
 /// beneath it whenever kept takeaways exist.
-pub(crate) fn right_plan_tab_body(plan: &RightPlanData, kept: &[KeptItem], space_color: Option<usize>, cx: &App) -> AnyElement {
+pub(crate) fn right_plan_tab_body(plan: &RightPlanData, kept: &[KeptItem], space_color: Option<usize>, window: &mut Window, cx: &mut App) -> AnyElement {
 	v_flex()
 		.w_full()
 		.gap(px(12.))
 		.child(right_plan_card(plan, space_color, cx))
-		.children(right_kept_card(kept, cx))
+		.children(right_kept_card(kept, window, cx))
 		.into_any_element()
 }
 
@@ -272,11 +273,11 @@ fn homework_row(
 }
 
 /// Separate hug-content `Kept` card showing earned takeaway sentences; hidden completely at 0 items.
-pub(crate) fn right_kept_card(kept: &[KeptItem], cx: &App) -> Option<AnyElement> {
+pub(crate) fn right_kept_card(kept: &[KeptItem], window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	if kept.is_empty() {
 		return None;
 	}
-	let tokens = &cx.look().tokens;
+	let (one, two) = (cx.look().tokens.text.one, cx.look().tokens.text.two);
 	let rows: Vec<AnyElement> = kept
 		.iter()
 		.enumerate()
@@ -285,9 +286,9 @@ pub(crate) fn right_kept_card(kept: &[KeptItem], cx: &App) -> Option<AnyElement>
 				.phrase
 				.as_ref()
 				.filter(|p| !p.trim().is_empty())
-				.map(|p| Words::new(p.clone(), Role::Ui, tokens.text.one).medium().named("ow-right", &format!("kept-phrase-{idx}")).wraps());
-			let body_ink = if phrase.is_some() { tokens.text.two } else { tokens.text.one };
-			let text = Words::new(item.text.clone(), Role::Body, body_ink).named("ow-right", &format!("kept-{idx}")).wraps();
+				.map(|p| Words::new(p.clone(), Role::Ui, one).medium().named("ow-right", &format!("kept-phrase-{idx}")).wraps());
+			let body_ink = if phrase.is_some() { two } else { one };
+			let text = tool_words("ow-right", &format!("kept-{idx}"), &item.text, (Role::Body, body_ink), window, cx);
 			inset(cx)
 				.w_full()
 				.px(px(12.))
@@ -309,7 +310,7 @@ pub(crate) fn right_kept_card(kept: &[KeptItem], cx: &App) -> Option<AnyElement>
 			.gap(px(10.))
 			.flex()
 			.flex_col()
-			.child(Words::new("Kept", Role::Section, tokens.text.one).named("ow-right", "kept-head"))
+			.child(Words::new("Kept", Role::Section, one).named("ow-right", "kept-head"))
 			.child(v_flex().w_full().gap(px(8.)).children(rows))
 			.test_support()
 			.into_any_element(),

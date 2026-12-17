@@ -4,7 +4,8 @@ pub fn is_question_tool(name: &str) -> bool {
 	QUESTION_TOOLS.contains(&name)
 }
 
-pub(crate) fn is_graded_tool(name: &str) -> bool {
+/// The tools godspeed grades itself, whose options it shuffles.
+pub fn is_graded_tool(name: &str) -> bool {
 	name == "quiz" || name == "probe"
 }
 
