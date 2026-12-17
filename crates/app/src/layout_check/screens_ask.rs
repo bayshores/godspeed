@@ -595,3 +595,34 @@ fn a_space_closed_outside_the_window_says_so_keeps_the_words_and_undoes() {
 	settle_until(&mut cx, window, |cx| cx.update(|cx| frame.read(cx).feed().read(cx).data().spaces.ready().is_some_and(|spaces| spaces.iter().any(|open| open.id.as_ref() == space && !open.closed))));
 	assert!(app.stores.spaces.get_space(&space).is_some_and(|record| record["closed"].as_bool() != Some(true)), "Undo did not reopen the space");
 }
+
+/// A send refused for a closed space, whose answer lands after the window moved to another space:
+/// the new space's box says nothing of it and keeps the words.
+#[test]
+fn a_refusal_that_lands_after_the_window_moved_says_nothing_under_the_next_space() {
+	let (_scratch, app, mut cx, window, frame) = with_services();
+	let space = app.stores.spaces.create_space(&gs_json::json!({ "name": "Calculus" })).unwrap()["id"].as_str().unwrap().to_owned();
+	let other = app.stores.spaces.create_space(&gs_json::json!({ "name": "Biology" })).unwrap()["id"].as_str().unwrap().to_owned();
+	settle_until(&mut cx, window, |cx| cx.update(|cx| frame.read(cx).feed().read(cx).data().spaces.ready().map(Vec::len)) == Some(2));
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Space { id: space.clone().into(), page: SpacePage::Progress }, cx)));
+	settle(&mut cx, window);
+	let ask = cx.update(|cx| frame.read(cx).ask_page().clone());
+	let ready = AgentHealthSummary { askable: true, title: None, detail: None, fix: None, ..unhealthy_setup() };
+	cx.update(|cx| ask.update(cx, |page, cx| page.set_fixture(AskFixture { models: sample_models(), health: ready }, cx)));
+	let input = cx.update(|cx| ask.read(cx).writing().read(cx).input().clone());
+	super::lesson_views::type_into(&mut cx, window, &input, "What is a limit?");
+	settle(&mut cx, window);
+	app.stores.spaces.update_space(&space, &gs_json::json!({ "closed": true })).unwrap();
+	// The send goes out, and the window moves before its answer comes back.
+	cx.update(|cx| {
+		ask.update(cx, |page, cx| page.submit_box(cx));
+		frame.update(cx, |frame, cx| frame.go(Place::Space { id: other.clone().into(), page: SpacePage::Progress }, cx));
+	});
+	for _ in 0..6 {
+		cx.background_executor.advance_clock(Duration::from_secs(1));
+		settle(&mut cx, window);
+	}
+	let (text, line) = cx.update(|cx| (ask.read(cx).writing().read(cx).text(cx), ask.read(cx).failed_line()));
+	assert_eq!(line, None, "the next space's box says why a send failed in the space it left");
+	assert_eq!(text.as_ref(), "What is a limit?", "the words typed were lost");
+}

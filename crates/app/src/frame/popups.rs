@@ -90,13 +90,18 @@ impl Frame {
 		self.say_closed(space_id, &name, color, cx);
 	}
 
-	/// "Closed <name>." with Undo, which reopens the space.
+	/// "Closed <name>." with Undo, which reopens the space, unless that notice is still up.
 	fn say_closed(&mut self, space_id: SharedString, name: &str, color: usize, cx: &mut Context<Self>) {
+		if self.closed_said.as_ref().is_some_and(|(said, notice)| *said == space_id && self.notices.up(*notice)) {
+			return;
+		}
 		let frame = cx.entity();
+		let reopen = space_id.clone();
 		let undo: OnAction = Rc::new(move |_, cx| {
-			frame.update(cx, |frame, cx| frame.reopen_space(space_id.clone(), cx));
+			frame.update(cx, |frame, cx| frame.reopen_space(reopen.clone(), cx));
 		});
-		self.notify_notice(NoticeSpec { space_color: Some(color), words: format!("Closed {name}.").into(), error: false, undo: Some(undo) }, cx);
+		let notice = self.notify_notice(NoticeSpec { space_color: Some(color), words: closed_words(name), error: false, undo: Some(undo) }, cx);
+		self.closed_said = Some((space_id, notice));
 	}
 
 	/// The shown page's space was closed without this window, as by a change on disk: the window
@@ -288,4 +293,9 @@ impl Frame {
 	pub(crate) fn ask_busy(&self) -> bool {
 		self.ask.as_ref().is_some_and(|modal| modal.busy)
 	}
+}
+
+/// What a notice says of a space just closed.
+pub(super) fn closed_words(name: &str) -> SharedString {
+	format!("Closed {name}.").into()
 }

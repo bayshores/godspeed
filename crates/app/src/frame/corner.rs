@@ -194,7 +194,7 @@ impl Frame {
 			if self.place.shown().space() == Some(&space_id) {
 				self.go_start(cx);
 			}
-			self.notify_notice(NoticeSpec { space_color: Some(color), words: format!("Closed {name}.").into(), error: false, undo: None }, cx);
+			self.notify_notice(NoticeSpec { space_color: Some(color), words: super::popups::closed_words(&name), error: false, undo: None }, cx);
 			return;
 		};
 		self.corner.gap_busy = true;

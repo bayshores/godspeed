@@ -122,7 +122,10 @@ impl AskPage {
 						if !drafts.is_empty() {
 							page.writing.update(cx, |box_, cx| box_.restore_drafts(drafts, cx));
 						}
-						page.send_error = Some(shown);
+						// A box that moved to another space meanwhile is not told about this one.
+						if page.quick_check.loaded_space == space_shared {
+							page.send_error = Some(shown);
+						}
 					}
 				}
 				cx.notify();

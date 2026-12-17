@@ -164,6 +164,9 @@ pub(crate) struct Frame {
 	_add_space: Task<()>,
 	/// A new space is being made, so a second press or a second read makes no other.
 	adding_space: bool,
+	/// The space the last "Closed <name>." notice is about, and that notice: a close heard twice,
+	/// as one made here and seen in a read of the spaces, is said once.
+	closed_said: Option<(SharedString, u64)>,
 	/// The last new space could not be made: the "+" page says so with Try again.
 	pub(crate) add_space_failed: bool,
 	/// The space the "+" key made, until the window next arrives anywhere: arriving at it puts
@@ -352,6 +355,7 @@ impl Frame {
 			_reopen: Task::ready(()),
 			_add_space: Task::ready(()),
 			adding_space: false,
+			closed_said: None,
 			add_space_failed: false,
 			new_space: None,
 			pending_space: None,
