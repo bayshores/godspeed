@@ -23,7 +23,7 @@ use super::lesson_fixture::{self, CHAT_ID, SPACE, choice_right};
 use super::lesson_views::{load_arrival, play_for, type_in};
 use super::reach::click_in_sight;
 use super::rules::{self, Found};
-use super::{HEIGHT, check_frame_rules, frames_asked_at_rest, hide_sidebar, open, open_in, settle, tab_order, views};
+use super::{HEIGHT, WIDE, check_frame_rules, frames_asked_at_rest, hide_sidebar, open, open_in, settle, tab_order, views};
 use crate::derive::learner_files::LearnerFile;
 use crate::derive::lesson::Verdict;
 use crate::frame::Frame;
@@ -43,7 +43,6 @@ use crate::records::lesson::{LessonLoad, LessonRecord, StepJump};
 use crate::records::lesson_sheets::{OpenProblem, ProblemChoices, ProblemListItem, VisualFigure};
 use crate::view_state::{RightTab, dock_key};
 
-const WIDE: f32 = 1500.;
 
 struct Opened {
 	cx: HeadlessAppContext,

@@ -14,7 +14,7 @@ use gs_json::json;
 
 use super::progress_views::{FULL, ON_A_PATH, SPARSE, many_deadlines, new_space, no_facts_studied, no_topics, progress_full};
 use super::reach::click_in_sight;
-use super::{HEIGHT, open, settle, sidebar_shown, views};
+use super::{HEIGHT, WIDE, open, settle, sidebar_shown, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
@@ -24,7 +24,6 @@ use crate::view_state::RightTab;
 use crate::records::feed::Snapshot;
 use crate::records::feed::tests::RUNTIME;
 
-const WIDE: f32 = 1500.;
 
 type Data = fn(i64) -> Snapshot;
 

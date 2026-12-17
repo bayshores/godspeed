@@ -15,6 +15,7 @@ mod looks_sweep;
 mod motion;
 mod motion_perf;
 mod motion_qa;
+mod perf;
 mod pixels;
 mod progress_keys;
 mod progress_views;
@@ -109,7 +110,11 @@ use crate::records::feed::Snapshot;
 use crate::view_state::ViewStateStore;
 
 const HEIGHT: f32 = 900.;
-const WIDTHS: [(f32, Width); 4] = [(720., Width::Narrow), (1100., Width::Medium), (1500., Width::Wide), (2200., Width::VeryWide)];
+/// The wide window the keys and performance checks open.
+const WIDE: f32 = 1500.;
+/// One frame of a 120 Hz screen, as the checks that step frames move the clock.
+const FRAME: Duration = Duration::from_micros(8_333);
+const WIDTHS: [(f32, Width); 4] = [(720., Width::Narrow), (1100., Width::Medium), (WIDE, Width::Wide), (2200., Width::VeryWide)];
 /// The four window sizes a sheet under the top bar is drawn and pictured at.
 const SHEET_SIZES: [(f32, f32); 4] = [(720., 900.), (1100., 800.), (1440., 900.), (2200., 1100.)];
 

@@ -1,41 +1,39 @@
-//! Headless motion cost on a long chat (`lesson_fixture::long_chat_record`, 246 blocks, or a copy
-//! of a saved chat file named by `GS_MOTION_PERF_CHAT`): a reply streamed in while the chat follows
-//! its end, a check arriving under it, the sidebar closed and opened, and the window going to the
-//! space's page and on to another space. The window is stepped as a 120 Hz screen steps it, and
-//! each frame records its time and how far the chat's view moved in it. Every move must come to
-//! rest and leave the window asking for no frames. Frame times always print; they are checked only
-//! with `GS_MOTION_PERF_MS` set, since they depend on the build (run it optimized to judge them)
-//! and on what else the Mac runs.
+//! Headless motion cost on a long chat (`lesson_fixture::long_chat_record`, or a copy of a saved
+//! chat file named by `GS_MOTION_PERF_CHAT`): a reply streamed in while the chat follows its end, a
+//! check arriving under it, the sidebar closed and opened, and the window going to the space's page
+//! and on to another space. The window is stepped as a 120 Hz screen steps it, and each frame
+//! records its time and how far the chat's view moved in it. Every move must come to rest and leave
+//! the window asking for no frames. Frame times always print; they are held to a 120 Hz frame only
+//! with `GS_PERF_MS` set.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, px, size};
+use gpui_kit::{AnyWindowHandle, App, Entity, HeadlessAppContext, Window, px, size};
 use gs_base::clock;
+use gs_core::messages::chat_record::upgrade_chat_to_v2;
 
 use super::lesson_fixture::{CHAT_ID, SPACE, choice_question, long_chat_record, long_reply};
-use super::scroll_perf::frame_flags;
-use super::{HEIGHT, frames_asked_at_rest, open_in, settle, views};
+use super::perf::{GS_PERF_MS, frame_flags, quantile};
+use super::{FRAME, HEIGHT, WIDE, frames_asked_at_rest, open_in, settle, views};
 use crate::pages::lesson::{Asking, LessonPage, Waits};
 use crate::pages::{Place, SpacePage};
 use crate::records::lesson::{LessonRecord, project_chat};
 
-const WIDE: f32 = 1500.;
-/// One frame of a 120 Hz screen.
-const FRAME: Duration = Duration::from_micros(8_333);
-/// What a 120 Hz screen allows one frame, in ms.
-const FRAME_BUDGET_MS: f64 = 8.333;
 /// The teacher's words arrive this many letters at a time, every `ARRIVAL_STEPS` frames: about 290
 /// letters a second, a quick reply.
 const LETTERS_PER_ARRIVAL: usize = 12;
 const ARRIVAL_STEPS: usize = 5;
-/// Steps with no frame wanted before a move counts as ended: 2.5 s, past the longest hold a part
-/// waits on a timer before it moves again (a done plan step's 2 s), as the layout gate waits.
+/// Steps with no frame asked before a move counts as ended: 2.5 s. A part may wait on a timer
+/// between its frames (a done plan step holds its light 2 s before it fades), and a shorter quiet
+/// would end a move inside such a wait.
 const QUIET_STEPS: usize = 300;
 /// Steps a move may take before it counts as never ending: 10 s.
 const MOST_STEPS: usize = 1200;
-const GS_MOTION_PERF_MS: &str = "GS_MOTION_PERF_MS";
 const GS_MOTION_PERF_CHAT: &str = "GS_MOTION_PERF_CHAT";
+
+/// What comes in a step: words, a key, a change of page.
+type Input<'a> = &'a dyn Fn(&mut Window, &mut App);
 
 /// One measured move.
 struct Run {
@@ -58,21 +56,24 @@ impl Run {
 		Self { most_scroll: Some(0.), ..Self::new(name) }
 	}
 
-	/// One step of a 120 Hz screen: `input` comes (words, a key, a change of page), the clock moves
-	/// a frame on, timers due run, and the frame's callbacks run. gpui's test mode draws a changed
-	/// window as each of these ends, so the step's whole time is its frame's time. The step is a
-	/// frame when it brought input or the window asked for it; a part that redraws on a timer alone
-	/// (the caret's blink) asks for no frame and is not counted. Gives whether it was a frame.
-	fn frame(&mut self, cx: &mut HeadlessAppContext, window: AnyWindowHandle, page: &Entity<LessonPage>, input: Option<&dyn Fn(&mut HeadlessAppContext)>) -> bool {
+	/// One step of a 120 Hz screen. The clock moves a frame on and the timers due run. Then, in one
+	/// update as the screen's frame is, `input` comes and the frame's callbacks run, and gpui's test
+	/// mode draws the window once as the update ends: that update's time is the frame's. The step
+	/// is a frame when it brought input or the window asked for it; a draw a timer alone makes (the
+	/// caret's blink) is not counted. Gives whether it was a frame.
+	fn frame(&mut self, cx: &mut HeadlessAppContext, window: AnyWindowHandle, page: &Entity<LessonPage>, input: Option<Input>) -> bool {
 		let before = view_top(cx, page);
-		let started = Instant::now();
-		if let Some(input) = input {
-			input(cx);
-		}
 		cx.background_executor.advance_clock(FRAME);
 		cx.run_until_parked();
 		let (_, asked) = cx.update(|cx| frame_flags(window, cx));
-		cx.update_window(window, |_, window, cx| window.simulate_next_frame(cx)).unwrap();
+		let started = Instant::now();
+		cx.update_window(window, |_, window, cx| {
+			if let Some(input) = input {
+				input(window, cx);
+			}
+			window.simulate_next_frame(cx);
+		})
+		.unwrap();
 		let took = started.elapsed().as_secs_f64() * 1000.;
 		let drawn = input.is_some() || asked > 0;
 		if drawn {
@@ -91,7 +92,7 @@ impl Run {
 	}
 
 	/// `input` comes, then steps until `QUIET_STEPS` steps in a row ask for no frame.
-	fn until_rest(&mut self, cx: &mut HeadlessAppContext, window: AnyWindowHandle, page: &Entity<LessonPage>, input: &dyn Fn(&mut HeadlessAppContext)) {
+	fn until_rest(&mut self, cx: &mut HeadlessAppContext, window: AnyWindowHandle, page: &Entity<LessonPage>, input: Input) {
 		self.frame(cx, window, page, Some(input));
 		let mut quiet = 0;
 		for _ in 0..MOST_STEPS {
@@ -103,16 +104,8 @@ impl Run {
 		panic!("{} was still moving after {MOST_STEPS} frames", self.name);
 	}
 
-	/// The `share` (0 to 1) quantile of the frame times.
-	fn quantile(&self, share: f64) -> f64 {
-		let mut sorted = self.frames.clone();
-		sorted.sort_by(f64::total_cmp);
-		let at = ((sorted.len() as f64 * share).ceil() as usize).saturating_sub(1).min(sorted.len().saturating_sub(1));
-		sorted.get(at).copied().unwrap_or(0.)
-	}
-
-	fn over_budget(&self) -> usize {
-		self.frames.iter().filter(|ms| **ms > FRAME_BUDGET_MS).count()
+	fn over(&self, budget: f64) -> usize {
+		self.frames.iter().filter(|ms| **ms > budget).count()
 	}
 }
 
@@ -122,13 +115,14 @@ fn view_top(cx: &mut HeadlessAppContext, page: &Entity<LessonPage>) -> f32 {
 }
 
 /// The long chat: the fixture, or the saved chat file `GS_MOTION_PERF_CHAT` names (a copy, never
-/// the learner's own file), shown as the fixture's chat.
+/// the learner's own file), upgraded as the store reads it and shown as the fixture's chat.
 fn long_chat() -> LessonRecord {
 	let Some(path) = std::env::var_os(GS_MOTION_PERF_CHAT) else {
 		return long_chat_record();
 	};
 	let text = std::fs::read_to_string(&path).unwrap_or_else(|why| panic!("{GS_MOTION_PERF_CHAT}: {why}"));
-	let raw = gs_json::parse(&text).unwrap_or_else(|why| panic!("{GS_MOTION_PERF_CHAT} is not JSON: {why:?}"));
+	let mut raw = gs_json::parse(&text).unwrap_or_else(|why| panic!("{GS_MOTION_PERF_CHAT} is not JSON: {why:?}"));
+	upgrade_chat_to_v2(&mut raw);
 	LessonRecord { id: CHAT_ID.into(), space_id: Some(SPACE.into()), pending: None, ..project_chat(&raw) }
 }
 
@@ -155,33 +149,34 @@ fn motion_perf_baseline() {
 			end += 1;
 		}
 		let shown = &reply[..end];
-		run.frame(&mut cx, window, &page, Some(&|cx: &mut HeadlessAppContext| cx.update(|cx| page.update(cx, |page, cx| page.push_fixture_text(shown, cx)))));
+		run.frame(&mut cx, window, &page, Some(&|_, cx| page.update(cx, |page, cx| page.push_fixture_text(shown, cx))));
 		run.steps(&mut cx, window, &page, ARRIVAL_STEPS - 1);
 	}
-	run.until_rest(&mut cx, window, &page, &|cx| cx.update(|cx| page.update(cx, |page, cx| page.finish_fixture_text(cx))));
+	run.until_rest(&mut cx, window, &page, &|_, cx| page.update(cx, |page, cx| page.finish_fixture_text(cx)));
 	runs.push(run);
 
 	// 2. A check arrives under the reply.
 	let mut run = Run::in_the_chat("Check arrives");
-	run.until_rest(&mut cx, window, &page, &|cx| cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_waits(Waits::Asking(Box::new(Asking::new(choice_question()))), cx))));
+	run.until_rest(&mut cx, window, &page, &|_, cx| page.update(cx, |page, cx| page.set_fixture_waits(Waits::Asking(Box::new(Asking::new(choice_question()))), cx)));
 	runs.push(run);
 
 	// 3. The sidebar closes, then opens.
 	let mut run = Run::new("Sidebar closes, opens");
 	for _ in 0..2 {
-		run.until_rest(&mut cx, window, &page, &|cx| cx.update_window(window, |_, window, cx| window.press("secondary-b", cx)).unwrap());
+		run.until_rest(&mut cx, window, &page, &|window, cx| window.press("secondary-b", cx));
 	}
 	runs.push(run);
 
 	// 4. The window goes to the space's page, then on to another space.
 	let mut run = Run::new("Page, then space");
 	for space in [SPACE, "spc_span"] {
-		run.until_rest(&mut cx, window, &page, &|cx| cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Space { id: space.into(), page: SpacePage::Progress }, cx))));
+		run.until_rest(&mut cx, window, &page, &|_, cx| frame.update(cx, |frame, cx| frame.go(Place::Space { id: space.into(), page: SpacePage::Progress }, cx)));
 	}
 	runs.push(run);
 
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the window asked for frames at rest after every move ended");
 
+	let budget = FRAME.as_secs_f64() * 1000.;
 	eprintln!("\n=== Headless motion perf ({WIDE:.0}x{HEIGHT:.0}, a chat of {blocks} blocks, 120 Hz steps) ===");
 	eprintln!("{:<22} | {:>6} | {:>7} | {:>7} | {:>7} | {:>9} | {:>11}", "Move", "frames", "p50 ms", "p95 ms", "max ms", "over 8.3", "most scroll");
 	eprintln!("{}", "-".repeat(86));
@@ -190,20 +185,19 @@ fn motion_perf_baseline() {
 			"{:<22} | {:>6} | {:>7.2} | {:>7.2} | {:>7.2} | {:>9} | {:>11}",
 			run.name,
 			run.frames.len(),
-			run.quantile(0.5),
-			run.quantile(0.95),
-			run.quantile(1.),
-			run.over_budget(),
+			quantile(&run.frames, 0.5),
+			quantile(&run.frames, 0.95),
+			quantile(&run.frames, 1.),
+			run.over(budget),
 			run.most_scroll.map_or_else(|| "-".to_owned(), |most| format!("{most:.1} pt"))
 		);
 	}
 	eprintln!();
 
-	if std::env::var_os(GS_MOTION_PERF_MS).is_some() {
+	if std::env::var_os(GS_PERF_MS).is_some() {
 		for run in &runs {
-			let p95 = run.quantile(0.95);
-			assert!(p95 <= FRAME_BUDGET_MS, "{}: a 95th percentile frame took {p95:.2} ms, over the {FRAME_BUDGET_MS} ms a 120 Hz frame has", run.name);
+			let p95 = quantile(&run.frames, 0.95);
+			assert!(p95 <= budget, "{}: a 95th percentile frame took {p95:.2} ms, over the {budget:.2} ms a 120 Hz frame has", run.name);
 		}
 	}
 }
-

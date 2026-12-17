@@ -3,8 +3,6 @@
 //! without jumps when tabs fold, also when the teacher's key grows to "Needs you"; and the bar's
 //! screens pass the layout gate and the keyboard.
 
-use std::time::Duration;
-
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, Pixels, point, px, size};
 use gs_base::clock;
@@ -12,7 +10,7 @@ use gs_json::json;
 
 use super::lesson_fixture::{self, CHAT_ID};
 use super::rules::{self, Found};
-use super::{HEIGHT, check_frame_rules, click_and_settle, frames_asked_at_rest, open, settle, tab_to, views};
+use super::{FRAME, HEIGHT, check_frame_rules, click_and_settle, frames_asked_at_rest, open, settle, tab_to, views};
 use crate::derive::activity::TalkSummary;
 use crate::frame::Frame;
 use crate::headless;
@@ -160,8 +158,6 @@ fn ink(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str, shot: &
 	}
 	bright
 }
-
-const FRAME: Duration = Duration::from_micros(8_333);
 
 pub(super) fn next_frame(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 	cx.background_executor.advance_clock(FRAME);

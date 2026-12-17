@@ -7,13 +7,14 @@
 use std::time::Instant;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, App, ElementId, HeadlessAppContext, InputEvent as _, MouseMoveEvent, ScrollDelta, ScrollEvent, point, px, size};
+use gpui_kit::{AnyWindowHandle, ElementId, HeadlessAppContext, InputEvent as _, MouseMoveEvent, ScrollDelta, ScrollEvent, point, px, size};
 use gs_base::clock;
 use gs_json::json;
 
 use super::progress_views::{FULL, progress_full};
 use super::screens_graph::large_space_graph_fixture;
-use super::{GS_LAYOUT_PICTURES, HEIGHT, frames_asked_at_rest, open_in, screens_settings, settle, views};
+use super::perf::{GS_PERF_MS, frame_flags, quantile};
+use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDE, frames_asked_at_rest, open_in, screens_settings, settle, views};
 use crate::derive::search::LessonSummary;
 use crate::headless;
 use crate::pages::{Place, SpacePage};
@@ -22,13 +23,9 @@ use crate::records::files::parse_space_file;
 use crate::records::progress::LessonRow;
 use crate::records::space_study::Fact;
 
-const WIDE: f32 = 1500.;
 const SCROLL_STEPS: usize = 20;
 const PROGRESS_FACTS: usize = 578;
 const FILES_COUNT: usize = 251;
-/// Opt-in env var enabling wall-clock `avg_ms` assertions (skipped by default so parallel CPU load
-/// on CI or busy laptops never flakes deterministic quad/element/redraw gates).
-const GS_SCROLL_PERF_MS: &str = "GS_SCROLL_PERF_MS";
 
 struct ScrollStats {
 	name: &'static str,
@@ -46,21 +43,6 @@ struct PerfBudget {
 	max_quads: usize,
 	max_elements: usize,
 	max_avg_ms: f64,
-}
-
-/// Whether `window` is dirty, and how many next-frame callbacks it holds.
-pub(super) fn frame_flags(window: AnyWindowHandle, cx: &App) -> (bool, u64) {
-	let id = window.window_id().as_u64();
-	let state = cx.debug_state();
-	state["windows"]
-		.as_array()
-		.and_then(|windows| windows.iter().find(|each| each["id"].as_u64() == Some(id)))
-		.map(|shown| {
-			let dirty = shown["frame"]["dirty"].as_bool().unwrap_or(false);
-			let callbacks = shown["frame"]["next_frame_callbacks"].as_u64().unwrap_or(0);
-			(dirty, callbacks)
-		})
-		.unwrap_or((false, 0))
 }
 
 fn find_bounds_by_prefix(cx: &mut HeadlessAppContext, window: AnyWindowHandle, prefix: &str) -> gpui_kit::Bounds<gpui_kit::Pixels> {
@@ -165,10 +147,7 @@ fn measure_scroll(
 	}
 
 	let avg_ms = times_ms.iter().sum::<f64>() / times_ms.len() as f64;
-	let mut sorted = times_ms;
-	sorted.sort_by(f64::total_cmp);
-	let p95_idx = ((sorted.len() * 95).div_ceil(100)).saturating_sub(1).min(sorted.len() - 1);
-	let p95_ms = sorted[p95_idx];
+	let p95_ms = quantile(&times_ms, 0.95);
 	let avg_quads = quads.iter().sum::<usize>() / quads.len();
 	let max_quads = quads.into_iter().max().unwrap_or(0);
 
@@ -351,7 +330,7 @@ fn scroll_perf_baseline() {
 	}
 	eprintln!();
 
-	let check_ms = std::env::var_os(GS_SCROLL_PERF_MS).is_some();
+	let check_ms = std::env::var_os(GS_PERF_MS).is_some();
 	for (r, budget) in &results {
 		assert!(r.avg_ms.is_finite() && r.avg_quads > 0, "{} did not draw any quads", r.name);
 		assert!(r.scrolled_px > 50.0, "{} barely scrolled ({:.1} px <= 50 px)", r.name, r.scrolled_px);

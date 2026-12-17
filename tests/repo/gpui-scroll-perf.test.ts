@@ -322,40 +322,26 @@ function steppedPencilIssues(text: string, code = readAppCode(text).code): strin
 	return issues;
 }
 
-/** Checks that `scroll_perf` stays declared in `layout_check/mod.rs` and measures every benchmark page. */
-function scrollPerfWiringIssues(modText: string, perfText: string): string[] {
-	const issues: string[] = [];
-	if (!/\bmod\s+scroll_perf\s*;/.test(readRust(modText).code)) {
-		issues.push(`${LAYOUT_CHECK_MOD} does not declare \`mod scroll_perf;\``);
-	}
-	const perfCode = readRust(perfText).code;
-	if (!/#\[\s*test\s*\]/.test(perfCode)) {
-		issues.push(`${SCROLL_PERF} has no #[test] function`);
-	}
-	const active = appCodeWithStrings(perfText, perfCode);
-	for (const page of SCROLL_PERF_PAGES) {
-		const pattern = new RegExp(`\\bmeasure_scroll\\s*\\([\\s\\S]{0,160}"${page}\\b`);
-		if (!pattern.test(active)) {
-			issues.push(`${SCROLL_PERF} does not measure scroll performance for ${page}`);
-		}
-	}
-	return issues;
-}
+/** A headless performance check: its module, its file, and what it must measure, each found by `call`. */
+type PerfCheck = { module: string; file: string; measures: readonly string[]; call: (name: string) => RegExp };
 
-/** Checks that `motion_perf` stays declared in `layout_check/mod.rs` and measures every move. */
-function motionPerfWiringIssues(modText: string, perfText: string): string[] {
+const SCROLL_PERF_CHECK: PerfCheck = { module: "scroll_perf", file: SCROLL_PERF, measures: SCROLL_PERF_PAGES, call: (page) => new RegExp(`\\bmeasure_scroll\\s*\\([\\s\\S]{0,160}"${page}\\b`) };
+const MOTION_PERF_CHECK: PerfCheck = { module: "motion_perf", file: MOTION_PERF, measures: MOTION_PERF_MOVES, call: (move) => new RegExp(`\\bRun::\\w+\\(\\s*"${move}"\\s*\\)`) };
+
+/** Checks that a performance check stays declared in `layout_check/mod.rs` and measures all it must. */
+function perfWiringIssues(check: PerfCheck, modText: string, perfText: string): string[] {
 	const issues: string[] = [];
-	if (!/\bmod\s+motion_perf\s*;/.test(readRust(modText).code)) {
-		issues.push(`${LAYOUT_CHECK_MOD} does not declare \`mod motion_perf;\``);
+	if (!new RegExp(`\\bmod\\s+${check.module}\\s*;`).test(readRust(modText).code)) {
+		issues.push(`${LAYOUT_CHECK_MOD} does not declare \`mod ${check.module};\``);
 	}
 	const perfCode = readRust(perfText).code;
 	if (!/#\[\s*test\s*\]/.test(perfCode)) {
-		issues.push(`${MOTION_PERF} has no #[test] function`);
+		issues.push(`${check.file} has no #[test] function`);
 	}
 	const active = appCodeWithStrings(perfText, perfCode);
-	for (const move of MOTION_PERF_MOVES) {
-		if (!new RegExp(`\\bRun::\\w+\\(\\s*"${move}"\\s*\\)`).test(active)) {
-			issues.push(`${MOTION_PERF} does not measure ${move}`);
+	for (const name of check.measures) {
+		if (!check.call(name).test(active)) {
+			issues.push(`${check.file} does not measure ${name}`);
 		}
 	}
 	return issues;
@@ -418,23 +404,16 @@ describe("gpui scroll and frame performance guardrails", () => {
 		assert.deepEqual(steppedPencilIssues(pencil.text, pencil.code), []);
 	});
 
-	it("keeps layout_check::scroll_perf wired in and covering every benchmark page", () => {
-		const allRust = new Map(rustFiles().map((entry) => [entry.file, entry.text]));
-		const modText = allRust.get(LAYOUT_CHECK_MOD);
-		const perfText = allRust.get(SCROLL_PERF);
-		assert.ok(modText, `${LAYOUT_CHECK_MOD} not found`);
-		assert.ok(perfText, `${SCROLL_PERF} not found`);
-		assert.deepEqual(scrollPerfWiringIssues(modText, perfText), []);
-	});
-
-	it("keeps layout_check::motion_perf wired in and measuring every move", () => {
-		const allRust = new Map(rustFiles().map((entry) => [entry.file, entry.text]));
-		const modText = allRust.get(LAYOUT_CHECK_MOD);
-		const perfText = allRust.get(MOTION_PERF);
-		assert.ok(modText, `${LAYOUT_CHECK_MOD} not found`);
-		assert.ok(perfText, `${MOTION_PERF} not found`);
-		assert.deepEqual(motionPerfWiringIssues(modText, perfText), []);
-	});
+	for (const check of [SCROLL_PERF_CHECK, MOTION_PERF_CHECK]) {
+		it(`keeps layout_check::${check.module} wired in and measuring all it must`, () => {
+			const allRust = new Map(rustFiles().map((entry) => [entry.file, entry.text]));
+			const modText = allRust.get(LAYOUT_CHECK_MOD);
+			const perfText = allRust.get(check.file);
+			assert.ok(modText, `${LAYOUT_CHECK_MOD} not found`);
+			assert.ok(perfText, `${check.file} not found`);
+			assert.deepEqual(perfWiringIssues(check, modText, perfText), []);
+		});
+	}
 });
 
 describe("gpui scroll-perf guardrail readers", () => {
@@ -610,14 +589,14 @@ describe("gpui scroll-perf guardrail readers", () => {
 			'\tmeasure_scroll(&mut cx, window, "All facts (538 facts)", "a", "b");',
 			"}",
 		].join("\n");
-		assert.deepEqual(scrollPerfWiringIssues(goodMod, goodPerf), []);
-		assert.equal(scrollPerfWiringIssues("// mod scroll_perf;\n", goodPerf).length, 1);
-		assert.equal(scrollPerfWiringIssues(goodMod, '#[test]\nfn t() { measure_scroll(&mut cx, window, "Progress", "a", "b"); }').length, 4);
+		assert.deepEqual(perfWiringIssues(SCROLL_PERF_CHECK, goodMod, goodPerf), []);
+		assert.equal(perfWiringIssues(SCROLL_PERF_CHECK, "// mod scroll_perf;\n", goodPerf).length, 1);
+		assert.equal(perfWiringIssues(SCROLL_PERF_CHECK, goodMod, '#[test]\nfn t() { measure_scroll(&mut cx, window, "Progress", "a", "b"); }').length, 4);
 
 		const motionMod = "mod motion;\nmod motion_perf;\n";
 		const motionPerf = ["#[test]", "fn motion_perf_baseline() {", ...MOTION_PERF_MOVES.map((move, at) => `\tlet mut run = Run::${at % 2 ? "new" : "in_the_chat"}("${move}");`), "}"].join("\n");
-		assert.deepEqual(motionPerfWiringIssues(motionMod, motionPerf), []);
-		assert.equal(motionPerfWiringIssues("mod motion;\n", motionPerf).length, 1);
-		assert.equal(motionPerfWiringIssues(motionMod, '#[test]\nfn t() { Run::new("Check arrives"); }').length, 3);
+		assert.deepEqual(perfWiringIssues(MOTION_PERF_CHECK, motionMod, motionPerf), []);
+		assert.equal(perfWiringIssues(MOTION_PERF_CHECK, "mod motion;\n", motionPerf).length, 1);
+		assert.equal(perfWiringIssues(MOTION_PERF_CHECK, motionMod, '#[test]\nfn t() { Run::new("Check arrives"); }').length, 3);
 	});
 });
