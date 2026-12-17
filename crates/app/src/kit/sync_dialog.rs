@@ -19,6 +19,8 @@ use crate::look::ActiveLook as _;
 pub(super) const PAGE: &str = "sync-dialog";
 /// Standard wide dialog width from `docs/ui-rules.md` ("780 for a list or a document").
 const DIALOG_W: f32 = 780.;
+/// The spaces' list stands at most this tall, and less where the window leaves less room.
+const LIST_MOST: f32 = 440.;
 
 /// Live state rendered inside the Sync files dialog.
 pub(crate) struct SyncDialogView<'a> {
@@ -104,11 +106,10 @@ fn dialog_body(view: &SyncDialogView<'_>, window: &mut Window, cx: &mut App) -> 
 		.use_keyed_state("sync-dialog:scroll", cx, |_, _| ScrollHandle::new())
 		.read(cx)
 		.clone();
-	let max_list_h = (window.viewport_size().height - px(280.)).clamp(px(180.), px(440.));
 	let list = div()
 		.id(reg("scroll:sync-dialog-list"))
 		.w_full()
-		.max_h(max_list_h)
+		.max_h(px(LIST_MOST))
 		.overflow_y_scroll()
 		.track_scroll(&scroll)
 		.child(v_flex().w_full().gap(px(10.)).children(rows))
@@ -119,8 +120,10 @@ fn dialog_body(view: &SyncDialogView<'_>, window: &mut Window, cx: &mut App) -> 
 	let foot = dialog_footer(selected_count, selected_waiting, selected_tokens, selected_spaces, view, cx);
 	let err = view.error.map(|msg| Words::new(msg.clone(), Role::Ui, cx.look().tokens.error_ink()).named(PAGE, "error").wraps());
 
+	// Only the list shrinks when the dialog is taller than the window: it scrolls.
 	v_flex()
 		.w_full()
+		.min_h_0()
 		.gap(px(16.))
 		.child(head)
 		.child(list_el)

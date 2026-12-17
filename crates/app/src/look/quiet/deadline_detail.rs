@@ -351,7 +351,7 @@ fn action_row(model: &DeadlineDetailModel, detail: &DeadlineDetailData, past: bo
 	let done_label = if detail.deadline.done { "Mark open" } else { "Mark done" };
 	let text_one = cx.look().tokens.text.one;
 	let mut done_btn = Key::new(ctl(DETAIL_PAGE, "head-mark-done"), KeyKind::Tile)
-		.h(px(48.))
+		.h(cx.look().tokens.size.big_key)
 		.px(px(18.))
 		.child(Words::new(done_label, Role::Key, text_one).named(DETAIL_PAGE, "head-mark-done"));
 	if saving {

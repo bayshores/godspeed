@@ -23,8 +23,6 @@ use crate::motion::{self, Travel};
 use crate::pages::Place;
 use crate::pages::activity::FollowSlipModel;
 
-const LINE_H: f32 = 40.;
-
 struct SlipStepKey {
 	text: SharedString,
 	changed: Option<Moment>,
@@ -92,7 +90,7 @@ pub(crate) fn follow_slip(frame: &Entity<Frame>, model: &FollowSlipModel, window
 	let mut line_btn = Key::new(ctl("follow-slip", "line"), KeyKind::Bar)
 		.flex_1()
 		.min_w(px(160.))
-		.h(px(LINE_H))
+		.h(cx.look().tokens.size.key)
 		.px(px(14.))
 		.gap(px(10.))
 		.corner(px(0.))
@@ -104,7 +102,7 @@ pub(crate) fn follow_slip(frame: &Entity<Frame>, model: &FollowSlipModel, window
 		line_btn = line_btn.on_click(act(frame, window, Frame::toggle_slip_open));
 	}
 	let controls = slip_controls(frame, model, window, cx);
-	let bar = h_flex().w_full().min_h(px(LINE_H + 4.)).px(px(2.)).py(px(2.)).flex_wrap().items_center().justify_end().child(line_btn).child(controls);
+	let bar = h_flex().w_full().min_h(cx.look().tokens.size.key + px(4.)).px(px(2.)).py(px(2.)).flex_wrap().items_center().justify_end().child(line_btn).child(controls);
 	let stop_err = model.stop_error.then(|| {
 		div().w_full().px(px(16.)).pb(px(8.)).child(Words::new("Stop didn't go through. Try again.", Role::Ui, cx.look().tokens.error_ink()).named("follow-slip", "error").wraps())
 	});

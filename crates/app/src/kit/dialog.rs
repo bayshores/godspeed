@@ -372,7 +372,8 @@ pub(crate) fn draw_with(open: &Open, card: Card, closable: bool, close: impl Fn(
 		.gap(px(8.))
 		.child(div().flex_1().min_w_0().child(Words::new(card.title, Role::Display, bar_ink).named(card.name, "title").wraps()))
 		.children(close_key);
-	let inner_body = div().relative().top(body_dy).opacity(body_op).w_full().child(card.body);
+	// The body may shrink under the card's tallest, so a list in it that scrolls takes what is left.
+	let inner_body = div().relative().top(body_dy).opacity(body_op).w_full().flex().flex_col().min_h_0().child(card.body);
 	let max_h = most_height(window, cx);
 	let full_h = window.use_keyed_state(ElementId::Name(format!("dialog-h:{}", card.name).into()), cx, |_, _| Rc::new(Cell::new(None::<Pixels>))).read(cx).clone();
 	let measured = full_h.get();

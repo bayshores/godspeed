@@ -90,7 +90,7 @@ pub(crate) fn tab_key(page: &str, thing: &str, label: impl Into<SharedString>, p
 		.aria_label(text.clone())
 		.selected(picked)
 		.slid(picked)
-		.h(px(40.))
+		.h(tokens.size.key)
 		.px(px(14.))
 		.corner(tokens.radius.key)
 		.lead(

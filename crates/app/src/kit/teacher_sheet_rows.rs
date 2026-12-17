@@ -106,7 +106,7 @@ pub(super) fn did(frame: &Entity<Frame>, teacher: &SharedString, model: &Teacher
 			control.close(window, cx);
 			frame.update(cx, |frame, cx| frame.follow_go(action.clone(), cx));
 		});
-		rows.push(("offer".into(), h_flex().w_full().h(px(ROW_H)).px(px(ROW_PAD)).gap(px(12.)).items_center().child(line_words(said, two, "offer")).child(go).into_any_element()));
+		rows.push(("offer".into(), h_flex().w_full().min_h(px(ROW_H)).px(px(ROW_PAD)).gap(px(12.)).items_center().child(line_words(said, two, "offer")).child(go).into_any_element()));
 	}
 	for lesson in &model.ready_lessons {
 		let thing = format!("ready-{}", lesson.id);
@@ -141,7 +141,7 @@ pub(super) fn did(frame: &Entity<Frame>, teacher: &SharedString, model: &Teacher
 				})
 				.into_any_element()
 		} else {
-			h_flex().w_full().h(px(ROW_H)).px(px(ROW_PAD)).gap(px(12.)).items_center().child(words).child(ago).into_any_element()
+			h_flex().w_full().min_h(px(ROW_H)).px(px(ROW_PAD)).gap(px(12.)).items_center().child(words).child(ago).into_any_element()
 		}));
 	}
 	if let Some(due) = &model.due_soon {
@@ -169,7 +169,7 @@ fn going(control: &PopupControl, frame: &Entity<Frame>, place: Place) -> impl Fn
 
 /// A row of the sheet that presses as a whole.
 fn row_key(thing: &str, cx: &App) -> Key {
-	Key::new(ctl(NAME, thing), KeyKind::Row).w_full().h(px(ROW_H)).px(px(ROW_PAD)).gap(px(12.)).corner(cx.look().tokens.radius.row)
+	Key::new(ctl(NAME, thing), KeyKind::Row).w_full().min_h(px(ROW_H)).px(px(ROW_PAD)).gap(px(12.)).corner(cx.look().tokens.radius.row)
 }
 
 /// One line of a row, cut where the row ends, and whole in its tip.
@@ -310,7 +310,7 @@ fn job_row(frame: &Entity<Frame>, model: &TeacherSheetModel, blob: &ActivityBlob
 			.aria_expanded(open)
 			.flex_1()
 			.min_w_0()
-			.h(px(ROW_H))
+			.min_h(px(ROW_H))
 			.px(px(ROW_PAD))
 			.gap(px(12.))
 			.corner(radius)

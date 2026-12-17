@@ -368,7 +368,7 @@ fn warm_paper_page_card(
 	let head_bar = h_flex()
 		.id(reg(&format!("ow-file:page-head-{page_num}")))
 		.w_full()
-		.h(px(28.))
+		.min_h(px(28.))
 		.px(px(10.))
 		.rounded_t(radius)
 		.bg(head_bg)

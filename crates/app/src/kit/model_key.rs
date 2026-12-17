@@ -23,8 +23,8 @@ use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 
-/// Maximum height of the model list inside the popover (`6 × 40 px` rows) before scrolling.
-const MODEL_LIST_MAX_H: f32 = 240.;
+/// How many of the model list's rows show inside the popover before it scrolls.
+const MODEL_LIST_ROWS: f32 = 6.;
 
 /// Callback when the learner picks a model or effort (None means Default).
 pub(crate) type OnPick = Rc<dyn Fn(Option<SharedString>, &mut Window, &mut App)>;
@@ -148,7 +148,7 @@ fn open_popover(page: &'static str, menu_id: SharedString, trigger: Key, spec: M
 			}
 			let host = RowHost { cursor: &cursor, control: &control, parent, stagger: None };
 			let rows = menu::render_rows(&name, &host, items, window, cx);
-			let model_list = v_flex().id(reg(&format!("scroll:{page}:model-list"))).w_full().max_h(px(MODEL_LIST_MAX_H)).overflow_y_scroll().child(rows).test_support();
+			let model_list = v_flex().id(reg(&format!("scroll:{page}:model-list"))).w_full().max_h(cx.look().tokens.menu.row * MODEL_LIST_ROWS).overflow_y_scroll().child(rows).test_support();
 			let effort_well = active_effort_label.map(|active_label| {
 				effort_section(EffortSection { page, active_label, levels: effort_levels, picked: picked_effort, open_gen: phase.open_gen, on_pick: on_pick_effort }, window, cx)
 			});

@@ -378,7 +378,6 @@ fn kit_name(id: &ElementId) -> Option<String> {
 }
 
 const CONTROLS_AND_TEXTS: &[&str] = &["ctl:", "txt:", "cut:"];
-const TEXTS: &[&str] = &["txt:"];
 const REGIONS: &[&str] = &["reg:"];
 
 /// Rule 1: every control and text lies inside the window across, and down unless it scrolls.
@@ -660,21 +659,22 @@ fn overlap(a: Bounds<Pixels>, b: Bounds<Pixels>) -> bool {
 	across > SLACK && down > SLACK
 }
 
-/// Rule 3: a text not marked cut lies inside its nearest control or region; inside a scrolling
-/// region only across, since the rest is reached by scrolling, and not at all in a wide formula's
-/// sideways scroll (`reg:sideways:`) or a box that clips on purpose (`reg:clip:`, made only by
-/// `kit::clipping`). Drawn math counts as text (`txt:math`).
+/// Rule 3: a text lies inside its nearest control or region; a text marked cut, which ends where
+/// its room does, only up and down; inside a scrolling region only across, since the rest is reached
+/// by scrolling, and not at all in a wide formula's sideways scroll (`reg:sideways:`) or a box that
+/// clips on purpose (`reg:clip:`, made only by `kit::clipping`). Drawn math counts as text
+/// (`txt:math`).
 pub(super) fn no_text_cut_off(found: &[Found]) -> Vec<String> {
 	found
 		.iter()
-		.filter(|element| element.is(TEXTS))
+		.filter(|element| element.is(&["txt:", "cut:"]))
 		.filter_map(|text| {
 			let holder = found.iter().filter(|other| other.is(&["ctl:", "reg:"]) && text.inside(other)).max_by_key(|other| other.path.len())?;
 			if holder.name.starts_with("reg:sideways:") || holder.name.starts_with("reg:clip:") {
 				return None;
 			}
 			let (t, h) = (text.bounds, holder.bounds);
-			let across = t.left() >= h.left() - px(SLACK) && t.right() <= h.right() + px(SLACK);
+			let across = text.is(&["cut:"]) || (t.left() >= h.left() - px(SLACK) && t.right() <= h.right() + px(SLACK));
 			// Exempt vertical clipping only when a height glide sits strictly between the holder
 			// and this text, never for controls or nested regions inside a glide.
 			let glides_between = text.path[holder.path.len()..].iter().any(|id| matches!(id, ElementId::Name(name) if name.starts_with("glide:")));

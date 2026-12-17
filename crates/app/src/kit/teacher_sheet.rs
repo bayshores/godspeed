@@ -76,7 +76,7 @@ pub(crate) fn key(frame: &Entity<Frame>, (teacher, doing): (&SharedString, &Doin
 fn body(frame: &Entity<Frame>, teacher: &SharedString, model: &TeacherSheetModel, control: &PopupControl, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let (one, two) = (tokens.text.one, tokens.text.two);
-	let head = div().flex_none().h(px(ROW_H)).px(px(ROW_PAD)).flex().items_center().child(Words::new(teacher.clone(), Role::Ui, one).named(NAME, "head").medium());
+	let head = div().flex_none().min_h(px(ROW_H)).px(px(ROW_PAD)).flex().items_center().child(Words::new(teacher.clone(), Role::Ui, one).named(NAME, "head").medium());
 	let rows: Vec<(SharedString, AnyElement)> = if model.is_empty() {
 		let idle = Words::new(format!("Nothing yet. What {teacher} reads, writes or changes shows here."), Role::Ui, two).named(NAME, "idle").wraps();
 		vec![("idle".into(), div().px(px(ROW_PAD)).py(px(8.)).child(idle).into_any_element())]

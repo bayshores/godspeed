@@ -73,7 +73,7 @@ fn reading_font_block(page: &Entity<SettingsPage>, appearance: &AppearanceSettin
 	let tokens = &cx.look().tokens;
 	let trigger = Key::new(ctl(PAGE, "font-trigger"), KeyKind::Tile)
 		.w_full()
-		.h(px(40.))
+		.h(tokens.size.key)
 		.px(px(12.))
 		.justify_between()
 		.child(Words::new(current.to_owned(), Role::Ui, tokens.text.one).named(PAGE, "font-current").cut())

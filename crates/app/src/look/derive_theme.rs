@@ -1,6 +1,6 @@
 //! The look for the saved appearance: the reading face and the text size over the glass look.
 
-use gpui_kit::{Hsla, SharedString, px, rgb};
+use gpui_kit::{Hsla, Pixels, SharedString, px, rgb};
 
 use super::quiet;
 use super::tint;
@@ -170,6 +170,16 @@ pub(crate) fn derive_quiet_tokens(spec: &AppearanceSpec) -> Tokens {
 	let bar_h = gpui_kit::px((f32::from(tokens.size.bar_h) * bar_factor).round().min(56.));
 	tokens.size.bar_h = bar_h;
 	tokens.size.bar_h_narrow = bar_h * 2.;
+	// A key, a row, a chip, a field and a picker grow with their words, so a larger text size never pushes them
+	// past their edges; a smaller one keeps them at their usual height.
+	let grown = |high: Pixels| px((f32::from(high) * factor.max(1.)).round());
+	tokens.size.key = grown(tokens.size.key);
+	tokens.size.big_key = grown(tokens.size.big_key);
+	tokens.size.list_row = grown(tokens.size.list_row);
+	tokens.size.chip = grown(tokens.size.chip);
+	tokens.field.height = grown(tokens.field.height);
+	tokens.menu.row = grown(tokens.menu.row);
+	tokens.select.height = grown(tokens.select.height);
 	tokens
 }
 
@@ -185,6 +195,8 @@ mod tests {
 		assert_eq!((tokens.surface.page, tokens.text.one, tokens.glass.panel), (glass.surface.page, glass.text.one, glass.glass.panel));
 		assert_eq!(tokens.fonts.reading.as_ref(), "Georgia");
 		assert_eq!(tokens.type_.body.size, px(19.));
+		assert_eq!(tokens.size.key, px(50.), "a key grows with its words");
+		assert_eq!(derive_quiet_tokens(&AppearanceSpec { font_family: None, text_size: 0.75 }).size.key, glass.size.key, "a smaller text size keeps a key at least a key high");
 		assert_eq!(tokens.base_type.ui.size, px(15.), "unscaled type ladder stays at 100%");
 	}
 

@@ -31,7 +31,6 @@ use crate::records::graph::{GraphChainRecord, GraphSnapshotView};
 
 const NAME: &str = "graph-all-facts";
 const WIDTH: f32 = 880.;
-const ROW_H: f32 = 44.;
 /// How far past the list's edges rows are drawn, so a fast scroll never shows an empty band.
 const OVERSCAN: f32 = 360.;
 const SORTS: [(FactSort, &str, &str); 3] = [(FactSort::Name, "sort-name", "Name"), (FactSort::Facts, "sort-facts", "Facts"), (FactSort::Created, "sort-created", "Created")];
@@ -106,7 +105,8 @@ fn sheet_body(page: &Entity<GraphPage>, window: &mut Window, cx: &mut App) -> An
 	}
 	// Only the rows in sight are drawn; every row is one height, so the rest are spacers as tall.
 	let band = ViewportBand::from_scroll(&scroll, OVERSCAN).unwrap_or(ViewportBand { top: 0., bottom: 1200. });
-	let slots = plan_viewport(lines.len(), 0., band, |_| (ROW_H + ROW_GAP, false));
+	let row_h = f32::from(tokens.size.list_row);
+	let slots = plan_viewport(lines.len(), 0., band, |_| (row_h + ROW_GAP, false));
 	let mut rows: Vec<AnyElement> = Vec::with_capacity(slots.len() + 1);
 	if groups.is_empty() {
 		rows.push(Words::new("No facts match.", Role::Ui, tokens.text.two).named(PAGE, "facts-none").into_any_element());
@@ -194,7 +194,7 @@ fn group_row(page: &Entity<GraphPage>, group: &FactGroup, gi: usize, open: bool,
 		.aria_toggled(toggled(tick))
 		.flex_1()
 		.min_w_0()
-		.h(px(ROW_H))
+		.h(tokens.size.list_row)
 		.px(px(12.))
 		.gap(px(12.))
 		.child(on_off(tick, cx))
@@ -229,7 +229,7 @@ fn fact_row(page: &Entity<GraphPage>, fact: &FactRow, (gi, fi): (usize, usize), 
 		.aria_label(SharedString::from(fact.name.clone()))
 		.aria_toggled(if on { Toggled::True } else { Toggled::False })
 		.w_full()
-		.h(px(ROW_H))
+		.h(tokens.size.list_row)
 		.pl(px(40.))
 		.pr(px(12.))
 		.gap(px(12.))
@@ -264,7 +264,7 @@ fn picked_line(page: &Entity<GraphPage>, n: usize, running: bool, cx: &App) -> A
 	let (clear_page, delete_page) = (page.clone(), page.clone());
 	h_flex()
 		.w_full()
-		.h(px(56.))
+		.min_h(px(56.))
 		.pl(px(16.))
 		.pr(px(8.))
 		.gap(px(8.))

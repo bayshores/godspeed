@@ -339,7 +339,7 @@ fn page_heading(text: &'static str, thing: &str, wide: bool, cx: &App) -> AnyEle
 fn draw_intro(page: &Entity<OnboardingPage>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let p = page.clone();
-	let start = keys::main(PAGE, "start", "Get started", cx).h(px(48.)).px(px(20.)).on_click(move |_, _, cx| p.update(cx, OnboardingPage::start_teacher));
+	let start = keys::main(PAGE, "start", "Get started", cx).h(tokens.size.big_key).px(px(20.)).on_click(move |_, _, cx| p.update(cx, OnboardingPage::start_teacher));
 	v_flex()
 		.id(reg("onboarding:intro"))
 		.w_full()
@@ -560,7 +560,7 @@ fn draw_done_step(page: &Entity<OnboardingPage>, teacher: &SharedString, ready: 
 
 	let p_finish = page.clone();
 	let finish_btn = keys::main(PAGE, "finish", if save_failed { "Try again" } else { "Start learning" }, cx)
-		.h(px(48.))
+		.h(tokens.size.big_key)
 		.px(px(20.))
 		.disabled(busy)
 		.on_click(move |_, _, cx| p_finish.update(cx, OnboardingPage::finish));

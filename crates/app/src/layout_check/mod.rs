@@ -288,12 +288,13 @@ fn overlay_breaches(found: Vec<Found>, viewport: Size<Pixels>, region: &str) -> 
 
 /// The frame's elements, read into what the rules check; that no view lights two keys, no corner
 /// card holds a lit key and no key is a pill; and the least heights of a key and of a top bar tile.
+/// A key's least is its height at the usual text size: a larger one grows keys past it.
 fn read_frame(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> (Vec<Found>, Vec<String>, Size<Pixels>, rules::KeyHeights) {
 	cx.update_window(window, |_, window, cx| {
 		let tokens = &cx.look().tokens;
 		let elements = window.elements();
 		let lit = [rules::lit_breaches(&elements), rules::no_pills(&elements)].concat();
-		let least = rules::KeyHeights { key: tokens.size.key, bar: tokens.size.bar_tile_h() };
+		let least = rules::KeyHeights { key: crate::look::quiet::tokens().size.key, bar: tokens.size.bar_tile_h() };
 		(Found::all(&elements), lit, window.viewport_size(), least)
 	})
 	.unwrap()

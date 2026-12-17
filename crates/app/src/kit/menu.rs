@@ -205,7 +205,7 @@ fn menu_with_lazy<T: Trigger>(
 	)
 }
 
-/// Draws `items` as menu rows (`40 px` tall, `12 px` side padding) behind the shared gliding hover
+/// Draws `items` as menu rows (`menu.row` tall, `12 px` side padding) behind the shared gliding hover
 /// highlight, wired to `host`.
 pub(crate) fn render_rows(name: &str, host: &RowHost<'_>, items: Vec<MenuItem>, window: &mut Window, cx: &mut App) -> AnyElement {
 	rows_of(name, host, (None, true), items, window, cx)

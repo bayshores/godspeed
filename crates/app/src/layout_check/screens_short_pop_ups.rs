@@ -117,7 +117,7 @@ fn each_shrinks(larger: usize) -> Vec<&'static str> {
 	};
 
 	// The model list off the Ask box, which sits mid-page at 1440 wide.
-	let (mut cx, window, _) = open_whole_in(wide(800.), |_| one_window_snapshot(clock::now_ms(), 0, false, false), Place::Space { id: SPACE.into(), page: SpacePage::Progress });
+	let (mut cx, window, _) = open_whole_in(wide(1000.), |_| one_window_snapshot(clock::now_ms(), 0, false, false), Place::Space { id: SPACE.into(), page: SpacePage::Progress });
 	words(&mut cx, window);
 	press_in_sight(&mut cx, window, ctl("study", "model"));
 	shrink(&mut cx, window, "menu:study-model", "model", wide(MIN_SIZE.1));
@@ -163,7 +163,7 @@ fn each_shrinks(larger: usize) -> Vec<&'static str> {
 
 #[test]
 fn a_floating_pop_up_open_while_the_window_shrinks_stays_off_its_key_and_under_the_bars() {
-	// The model list opens below the Ask box at 1440x800, and the least height leaves less room
+	// The model list opens below the Ask box at 1440x1000, and the least height leaves less room
 	// there than it needs: held short, it scrolls, so the check meets a pop-up taller than its room.
 	for larger in [0, 2] {
 		let held = each_shrinks(larger);

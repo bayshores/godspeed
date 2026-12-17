@@ -157,7 +157,7 @@ fn problem_row(problem: &FileProblemRecord, is_next: bool, cx: &App) -> AnyEleme
 		.py(px(4.))
 		.child(
 			div()
-				.h(px(30.))
+				.min_h(px(30.))
 				.min_w(px(38.))
 				.px(px(8.))
 				.flex_none()

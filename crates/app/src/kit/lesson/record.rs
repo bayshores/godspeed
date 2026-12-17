@@ -443,7 +443,7 @@ pub(crate) fn step_block(label: Option<&SharedString>, plan_steps: &[SharedStrin
 		let step_name = label.as_ref().parse::<usize>().ok().and_then(|n| n.checked_sub(1)).and_then(|i| plan_steps.get(i)).cloned();
 		let block = div()
 			.relative()
-			.h(px(28.))
+			.min_h(px(28.))
 			.min_w(px(36.))
 			.px(px(8.))
 			.flex_none()

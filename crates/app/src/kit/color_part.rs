@@ -84,16 +84,13 @@ impl Strip {
 const STRIP_H: f32 = 28.;
 
 /// How far a strip's press reaches past its drawn height, above and below, so it answers across a
-/// key's height.
-pub(crate) fn strip_reach(cx: &App) -> f32 {
-	(f32::from(cx.look().tokens.size.key) - STRIP_H) / 2.
-}
+/// key's usual height (40). The strip and its knob keep their size at every text size, so neither
+/// does its reach, which stays in the room between it and the names above and below it.
+pub(crate) const STRIP_REACH: f32 = (40. - STRIP_H) / 2.;
 const STRIP_RADIUS: f32 = 8.;
 /// Two-stop pieces per strip: gpui draws only two-stop gradients.
 const PIECES: usize = 18;
 const KNOB: f32 = 24.;
-/// A quick pick's side.
-const PICK_SIDE: f32 = 40.;
 /// The square of color inside a quick pick.
 const CHIP: f32 = 18.;
 const PART_GAP: f32 = 16.;
@@ -159,7 +156,7 @@ fn swatch(id: ElementId, color: Hsla, picked: bool, cx: &App) -> Key {
 		.role(A11yRole::RadioButton)
 		.aria_toggled(if picked { Toggled::True } else { Toggled::False })
 		.corner(tokens.radius.block)
-		.size(px(PICK_SIDE))
+		.size(tokens.size.key)
 		.p(px(0.))
 		.justify_center()
 		.selected(picked)
@@ -252,14 +249,13 @@ fn strip_control(spec: &ColorPartSpec, strip: Strip, window: &mut Window, cx: &m
 	let painted = painted_strip(bounds.clone(), stops, at, tone, hover, press, follow);
 	let id = ctl(spec.page, &format!("{}-{}", spec.name, strip.slug()));
 	// The hit area reaches over the room above and below the strip, so the part keeps its layout.
-	let reach = strip_reach(cx);
 	let (key_pick, down_drag, down_slide, down_bounds, over_drag, up, up_out) = (spec.on_pick.clone(), drag.clone(), spec.on_slide.clone(), bounds, drag, let_go.clone(), let_go);
 	let control = div()
 		.id(id.clone())
 		.relative()
 		.w_full()
-		.h(cx.look().tokens.size.key)
-		.my(px(-reach))
+		.h(px(STRIP_H + 2. * STRIP_REACH))
+		.my(px(-STRIP_REACH))
 		.flex()
 		.items_center()
 		.cursor_pointer()

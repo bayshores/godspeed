@@ -665,20 +665,20 @@ pub(crate) fn main(page: &str, thing: &str, words: impl Into<SharedString>, cx: 
 		.child(Words::new(words, Role::MainKey, tokens.text.on_main).named(page, thing))
 }
 
-/// A page's large main action (`48 px` high), lit as `main`.
+/// A page's large main action (`size.big_key` high), lit as `main`.
 pub(crate) fn big_main(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 	big(KeyKind::Tile, page, thing, words, cx).selected(true)
 }
 
-/// A big key of `kind`: 48 high with its legend at item size, for a page's
-/// main action and the key beside it.
+/// A big key of `kind`: `size.big_key` high with its legend at item size, for a page's main action
+/// and the key beside it.
 pub(crate) fn big(kind: KeyKind, page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
 	let tile = matches!(kind, KeyKind::Tile | KeyKind::Danger);
 	let ink = if kind == KeyKind::Danger { tokens.text.max } else { tokens.text.one };
 	let words: SharedString = words.into();
 	let label = Words::new(words.clone(), Role::Section, ink).named(page, thing);
-	Key::new(ctl(page, thing), kind).aria_label(words).h(px(48.)).px(px(28.)).child(if tile { label.medium() } else { label })
+	Key::new(ctl(page, thing), kind).aria_label(words).h(tokens.size.big_key).px(px(28.)).child(if tile { label.medium() } else { label })
 }
 
 /// A red tile key for a destructive confirmation, such as Delete space.
