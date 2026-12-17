@@ -7,9 +7,13 @@ use std::sync::Arc;
 
 use gpui_kit::{Hsla, RenderImage, rgb};
 use gs_core::contracts::oklch::{Oklch, oklch_of, rgb_of};
-use gs_core::records::settings_look::{BACKGROUND_MAX_LIGHTNESS, DARKNESS_START, FOG_COLOR_START, FOG_LIGHTEST_GRAY};
+use gs_core::records::settings_look::{BACKGROUND_MAX_LIGHTNESS, DARKNESS_MAX, DARKNESS_START, FOG_COLOR_START, FOG_LIGHTEST_GRAY};
 
 use super::tint::{layer, seen};
+
+/// The darkness up to which the fog's color shows whole. Above it the color fades with the
+/// darkness and is gone at the most, so the most darkness is black on every background.
+const WASH_FADES_FROM: f32 = 0.6;
 
 /// The background as drawn.
 #[derive(Clone)]
@@ -99,7 +103,10 @@ impl Ground {
 			Backdrop::Fog(_) | Backdrop::SeeThrough | Backdrop::Picture(_) => gpui_kit::hsla(0., 0., FOG_LIGHTEST, 1.),
 		};
 		let wash = match backdrop {
-			Backdrop::Fog(color) => Some(layer(*color)),
+			Backdrop::Fog(color) => {
+				let left = 1. - ((darkness - WASH_FADES_FROM) / (DARKNESS_MAX as f32 - WASH_FADES_FROM)).clamp(0., 1.);
+				Some(layer(*color).opacity(left))
+			}
 			_ => None,
 		};
 		let in_part = if matches!(backdrop, Backdrop::SeeThrough) { plate_gray() } else { under };
@@ -171,6 +178,16 @@ mod tests {
 		assert!(oklch_of(rgb_hex(plain(0xf0f0f0))).lightness <= BACKGROUND_MAX_LIGHTNESS + 0.005);
 		let (fog, desktop) = (Ground::of(&Backdrop::Fog(space_color(Some(3))), 0.3), Ground::of(&Backdrop::SeeThrough, 0.3));
 		assert!(fog.wash().is_some() && desktop.wash().is_none() && color.wash().is_none(), "only the fog is washed");
+	}
+
+	#[test]
+	fn the_fogs_color_is_whole_up_to_its_fade_and_gone_at_the_most_darkness() {
+		for index in 0..8 {
+			let fog = Backdrop::Fog(space_color(Some(index)));
+			let whole = layer(space_color(Some(index))).a;
+			assert_eq!(Ground::of(&fog, WASH_FADES_FROM).wash().map(|w| w.a), Some(whole), "space color {index}");
+			assert_eq!(bytes(Ground::of(&fog, DARKNESS_MAX as f32).page()), [0, 0, 0], "space color {index}");
+		}
 	}
 
 	fn rgb_hex(color: Hsla) -> u32 {

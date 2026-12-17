@@ -66,7 +66,7 @@ pub(crate) struct AppearanceSettingsRecord {
 	pub(crate) color: Option<u32>,
 	/// The color the fog is washed in, `0xrrggbb`, kept the same way.
 	pub(crate) fog: u32,
-	/// Black over the background at this alpha, 0 to 0.6.
+	/// Black over the background at this alpha, from `DARKNESS_LEAST` to `DARKNESS_MAX`.
 	pub(crate) darkness: f32,
 }
 
