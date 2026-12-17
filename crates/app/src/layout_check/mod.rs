@@ -13,6 +13,7 @@ mod looks;
 mod looks_screens;
 mod looks_sweep;
 mod motion;
+mod motion_perf;
 mod motion_qa;
 mod pixels;
 mod progress_keys;

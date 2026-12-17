@@ -498,7 +498,7 @@ impl LessonPage {
 		}
 	}
 
-	fn finish_stream_passage(&mut self, cx: &mut Context<Self>) {
+	pub(super) fn finish_stream_passage(&mut self, cx: &mut Context<Self>) {
 		self.flush_stream_buffer(cx);
 		self.stream_last_flush = None;
 		finish_passage(&mut self.stream_passage, cx);

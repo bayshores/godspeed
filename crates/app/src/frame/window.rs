@@ -22,6 +22,10 @@ pub(crate) const MIN_SIZE: (f32, f32) = (720., 600.);
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(300);
 /// The height of the strip the Mac's title bar takes at the window's top.
 pub(crate) const MAC_TITLE_STRIP: f32 = 28.;
+/// The shortest frame in Low Power Mode: 60 a second, as macOS itself allows then. gpui's own
+/// default there is 30, which makes motion look choppy on battery; frames are drawn only while
+/// something moves, so the cost is small.
+const LOW_POWER_FRAME: Duration = Duration::from_micros(16_667);
 
 fn min_size() -> Size<Pixels> {
 	size(px(MIN_SIZE.0), px(MIN_SIZE.1))
@@ -44,6 +48,7 @@ pub(crate) fn main_window_options(window_bounds: WindowBounds, hidden: bool) -> 
 		window_min_size: Some(min_size()),
 		show: !hidden,
 		focus: !hidden,
+		low_power_frame_interval: Some(LOW_POWER_FRAME),
 		..Default::default()
 	}
 }
@@ -272,6 +277,12 @@ mod tests {
 		let options = main_window_options(WindowBounds::Windowed(display(0., 0., 1280., 820.)), false);
 		assert!(options.app_owns_titlebar_drag);
 		assert!(options.titlebar.is_some_and(|bar| bar.appears_transparent));
+	}
+
+	#[test]
+	fn low_power_mode_draws_60_frames_a_second() {
+		let options = main_window_options(WindowBounds::Windowed(display(0., 0., 1280., 820.)), false);
+		assert_eq!(options.low_power_frame_interval, Some(Duration::from_micros(16_667)));
 	}
 
 	#[test]

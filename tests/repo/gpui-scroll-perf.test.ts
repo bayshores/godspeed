@@ -13,6 +13,8 @@
  * 5. `crates/app/src/layout_check/scroll_perf.rs` stays wired into
  *    `crates/app/src/layout_check/mod.rs` and exercises Progress, Files, Home, Settings and the
  *    Graph's All facts.
+ * 6. `crates/app/src/layout_check/motion_perf.rs` stays wired in too and measures every move of a
+ *    long chat: a reply streaming in, a check arriving, the sidebar and a change of page.
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -27,6 +29,7 @@ const PLACEHOLDER = "crates/app/src/kit/placeholder.rs";
 const PENCIL = "crates/app/src/kit/pencil.rs";
 const LAYOUT_CHECK_MOD = "crates/app/src/layout_check/mod.rs";
 const SCROLL_PERF = "crates/app/src/layout_check/scroll_perf.rs";
+const MOTION_PERF = "crates/app/src/layout_check/motion_perf.rs";
 
 const ROW_MENU_FILES = new Set([
 	"crates/app/src/kit/one_window/file_row.rs",
@@ -36,6 +39,7 @@ const ROW_MENU_FILES = new Set([
 
 const STEPPED_PENCIL_IMPLS = ["impl RenderOnce for PencilLine", "impl RenderOnce for BrailleSpinner"];
 const SCROLL_PERF_PAGES = ["Progress", "Files", "Unsorted", "Settings", "All facts"];
+const MOTION_PERF_MOVES = ["Reply streams in", "Check arrives", "Sidebar closes, opens", "Page, then space"];
 
 type Span = readonly [from: number, to: number];
 
@@ -338,6 +342,25 @@ function scrollPerfWiringIssues(modText: string, perfText: string): string[] {
 	return issues;
 }
 
+/** Checks that `motion_perf` stays declared in `layout_check/mod.rs` and measures every move. */
+function motionPerfWiringIssues(modText: string, perfText: string): string[] {
+	const issues: string[] = [];
+	if (!/\bmod\s+motion_perf\s*;/.test(readRust(modText).code)) {
+		issues.push(`${LAYOUT_CHECK_MOD} does not declare \`mod motion_perf;\``);
+	}
+	const perfCode = readRust(perfText).code;
+	if (!/#\[\s*test\s*\]/.test(perfCode)) {
+		issues.push(`${MOTION_PERF} has no #[test] function`);
+	}
+	const active = appCodeWithStrings(perfText, perfCode);
+	for (const move of MOTION_PERF_MOVES) {
+		if (!new RegExp(`\\bRun::\\w+\\(\\s*"${move}"\\s*\\)`).test(active)) {
+			issues.push(`${MOTION_PERF} does not measure ${move}`);
+		}
+	}
+	return issues;
+}
+
 describe("gpui scroll and frame performance guardrails", () => {
 	const sources = appSources().filter(({ file }) => file.startsWith("crates/app/src/"));
 	const byFile = new Map(sources.map((source) => [source.file, source]));
@@ -402,6 +425,15 @@ describe("gpui scroll and frame performance guardrails", () => {
 		assert.ok(modText, `${LAYOUT_CHECK_MOD} not found`);
 		assert.ok(perfText, `${SCROLL_PERF} not found`);
 		assert.deepEqual(scrollPerfWiringIssues(modText, perfText), []);
+	});
+
+	it("keeps layout_check::motion_perf wired in and measuring every move", () => {
+		const allRust = new Map(rustFiles().map((entry) => [entry.file, entry.text]));
+		const modText = allRust.get(LAYOUT_CHECK_MOD);
+		const perfText = allRust.get(MOTION_PERF);
+		assert.ok(modText, `${LAYOUT_CHECK_MOD} not found`);
+		assert.ok(perfText, `${MOTION_PERF} not found`);
+		assert.deepEqual(motionPerfWiringIssues(modText, perfText), []);
 	});
 });
 
@@ -557,7 +589,7 @@ describe("gpui scroll-perf guardrail readers", () => {
 		assert.deepEqual(unlayeredNestedPaintQuads(implTraitSingleLoop), []);
 	});
 
-	it("catches request_animation_frame in placeholder and stepped pencil widgets and catches disconnected scroll_perf", () => {
+	it("catches request_animation_frame in placeholder and stepped pencil widgets and catches disconnected scroll_perf and motion_perf", () => {
 		assert.equal(requestAnimationFrames("fn waiting(window: &mut Window) { window.request_animation_frame(); }").length, 1);
 		assert.deepEqual(requestAnimationFrames("fn waiting(window: &mut Window) { wake_at(at, window, cx); }"), []);
 
@@ -581,5 +613,11 @@ describe("gpui scroll-perf guardrail readers", () => {
 		assert.deepEqual(scrollPerfWiringIssues(goodMod, goodPerf), []);
 		assert.equal(scrollPerfWiringIssues("// mod scroll_perf;\n", goodPerf).length, 1);
 		assert.equal(scrollPerfWiringIssues(goodMod, '#[test]\nfn t() { measure_scroll(&mut cx, window, "Progress", "a", "b"); }').length, 4);
+
+		const motionMod = "mod motion;\nmod motion_perf;\n";
+		const motionPerf = ["#[test]", "fn motion_perf_baseline() {", ...MOTION_PERF_MOVES.map((move, at) => `\tlet mut run = Run::${at % 2 ? "new" : "in_the_chat"}("${move}");`), "}"].join("\n");
+		assert.deepEqual(motionPerfWiringIssues(motionMod, motionPerf), []);
+		assert.equal(motionPerfWiringIssues("mod motion;\n", motionPerf).length, 1);
+		assert.equal(motionPerfWiringIssues(motionMod, '#[test]\nfn t() { Run::new("Check arrives"); }').length, 3);
 	});
 });

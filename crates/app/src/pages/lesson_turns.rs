@@ -576,6 +576,11 @@ mod mac_fixtures {
 			self.push_stream_text(text, cx);
 		}
 
+		/// Test-only helper for fixed-snapshot layout checks: ends the streamed passage, as a turn's end does.
+		pub(crate) fn finish_fixture_text(&mut self, cx: &mut Context<Self>) {
+			self.finish_stream_passage(cx);
+		}
+
 		/// Test-only helper for fixed-snapshot layout checks: sets an error banner.
 		pub(crate) fn set_fixture_failure(&mut self, failed: Option<Failed>, cx: &mut Context<Self>) {
 			self.failure = failed;

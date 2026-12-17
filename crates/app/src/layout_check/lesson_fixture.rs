@@ -26,6 +26,41 @@ const STEP_TWO: &str = "**Bayes' rule** turns the chance of a positive test when
 
 pub(super) const REPLY_STREAM: &str = "Most people guess near 99%, because the test sounds almost sure. Count out of 10,000 people instead: 100 have the disease and 99 test positive; 9,900 do not and 99 test positive anyway.";
 
+/// A long reply to stream: a paragraph, then the first step's text with its formula and its code.
+pub(super) fn long_reply() -> String {
+	format!("{REPLY_STREAM}\n\n{STEP_ONE}")
+}
+
+/// A long chat of 246 blocks: 60 rounds of a question, two of the teacher's passages with math and
+/// code, and an answered check, with the slide's picture every tenth round.
+pub(super) fn long_chat_record() -> LessonRecord {
+	let mut items = Vec::new();
+	for round in 0..60 {
+		items.push(RecordItem::Learner(SharedString::from(format!("Round {round}: why does a rare disease give so many false positives?")), Vec::new()));
+		items.push(RecordItem::Teacher(SharedString::from(STEP_ONE)));
+		items.push(RecordItem::Teacher(SharedString::from(STEP_TWO)));
+		if round % 10 == 0 {
+			items.push(RecordItem::Figure(figure_data()));
+		}
+		items.push(RecordItem::Answered(answered_choice(&format!("q_round_{round}"))));
+	}
+	LessonRecord { items, ..plain_chat_record(CHAT_ID, "Bayes' rule, round after round", Some(SPACE), false) }
+}
+
+fn answered_choice(tool_call_id: &str) -> AnsweredRecord {
+	AnsweredRecord {
+		tool_call_id: SharedString::from(tool_call_id.to_owned()),
+		question: choice_question().question,
+		options: vec![SharedString::from("About 9%"), SharedString::from("About 50%"), SharedString::from("About 90%")],
+		is_choice: true,
+		given_text: Some(SharedString::from("About 9%")),
+		dont_know: false,
+		verdict: Some(Verdict::Right),
+		right_text: Some(SharedString::from("About 9%")),
+		thinking: Some(SharedString::from("Base rate is 1%, so false positives dominate.")),
+	}
+}
+
 pub(super) fn figure_data() -> FigureData {
 	FigureData {
 		bytes: Arc::from(PAGE_BYTES),
@@ -169,17 +204,7 @@ pub(super) fn arrival_record() -> LessonRecord {
 pub(super) fn after_choice_record() -> LessonRecord {
 	let mut record = arrival_record();
 	record.plan = plan(2, Some(2));
-	record.items.push(RecordItem::Answered(AnsweredRecord {
-		tool_call_id: SharedString::from("q_choice"),
-		question: choice_question().question,
-		options: vec![SharedString::from("About 9%"), SharedString::from("About 50%"), SharedString::from("About 90%")],
-		is_choice: true,
-		given_text: Some(SharedString::from("About 9%")),
-		dont_know: false,
-		verdict: Some(Verdict::Right),
-		right_text: Some(SharedString::from("About 9%")),
-		thinking: Some(SharedString::from("Base rate is 1%, so false positives dominate.")),
-	}));
+	record.items.push(RecordItem::Answered(answered_choice("q_choice")));
 	record.pending = Some(typed_question());
 	record
 }

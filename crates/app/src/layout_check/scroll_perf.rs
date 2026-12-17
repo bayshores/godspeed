@@ -48,7 +48,8 @@ struct PerfBudget {
 	max_avg_ms: f64,
 }
 
-fn frame_flags(window: AnyWindowHandle, cx: &App) -> (bool, u64) {
+/// Whether `window` is dirty, and how many next-frame callbacks it holds.
+pub(super) fn frame_flags(window: AnyWindowHandle, cx: &App) -> (bool, u64) {
 	let id = window.window_id().as_u64();
 	let state = cx.debug_state();
 	state["windows"]
