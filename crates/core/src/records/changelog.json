@@ -1,5 +1,18 @@
 [
 	{
+		"version": "0.6.89",
+		"date": "2026-12-16",
+		"changes": [
+			"A multiple choice problem no longer covers the chat. It shrinks to a short strip once you send something, so the teacher's reply has the room, and Whole problem opens it again to pick an answer.",
+			"The teacher always knows which option you mean. Picking A on a problem, or typing a letter under a quiz, now counts as the option you see on your screen, so it no longer asks you to type the answer out.",
+			"Math is drawn in the Kept notes, question details, option descriptions, Quick check explanations, and the line that names the right answer, where it used to show as raw code.",
+			"One sidebar holds a space's chats and files on every page of that space, and each file's tools sit on its own row. It replaces the Chats and files sheet. Open it with the first key in the top bar or Command B on a Mac, Ctrl B elsewhere.",
+			"The + key opens a new space you can type in right away, with no form to fill out. The teacher names the space from what you say, and offers to move the chat when it fits a space you already have.",
+			"godspeed chat can start a new space from the terminal without asking for a name, and shows a problem's options by letter like the window does.",
+			"Menus, dialogs, and sheets sit on one even plate when the window is see-through, so their words are easier to read."
+		]
+	},
+	{
 		"version": "0.6.88",
 		"date": "2026-12-13",
 		"changes": [
