@@ -1,8 +1,8 @@
 //! How a space's page and its sidebar look, in the drawn window: the one bright key while the
-//! learner writes, "N more" as a tile, the arrow tile at the end of the large words, the teacher's
-//! note on one line and unfolding in place from its tile, the sidebar's full-size keys and its
-//! right edge left of the corner card, one corner card at a time, and a Made row's count level
-//! with its name.
+//! learner writes, "N more" as a tile, the arrow tile at the end of the large words, an empty
+//! space's question whole at the largest text size, the teacher's note on one line and unfolding
+//! in place from its tile, the sidebar's full-size keys and its right edge left of the corner
+//! card, one corner card at a time, and a Made row's count level with its name.
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, Bounds, ElementId, HeadlessAppContext, Pixels, px, size};
@@ -10,6 +10,8 @@ use gs_base::clock;
 
 use super::progress_views::{FULL, SPARSE, many_deadlines, new_space, progress_full};
 use super::reach::{click_in_sight, every_key_clears_the_corner, region_bounds, sized_up};
+use super::rules;
+use super::screens_tab_row::found;
 use super::space_page_motion::next_frame;
 use super::{HEIGHT, check_frame_rules, frames_asked_at_rest, max_channel_diff, open_in, sample_pixel, settle, show_sidebar, tab_to};
 use crate::headless;
@@ -92,6 +94,28 @@ fn the_large_words_end_with_an_arrow_tile_that_opens_their_deadline() {
 	let (mut cx, window, _) = open_in(size(px(1440.), px(HEIGHT)), |_| new_space(clock::now_ms()), space(SPARSE));
 	settle(&mut cx, window);
 	assert!(!shows(&mut cx, window, arrow()), "a space with no deadline shows an arrow tile");
+}
+
+/// An empty space's question shows whole at the largest text size, narrow and wide: it wraps onto
+/// every line it needs, never cut.
+#[test]
+fn the_empty_spaces_question_shows_whole_at_the_largest_text_size() {
+	let largest = crate::view_state::TEXT_SIZES[crate::view_state::TEXT_SIZES.len() - 1];
+	for width in [900., 1440.] {
+		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| new_space(clock::now_ms()), space(SPARSE));
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.set_text_size(largest, cx)));
+		settle(&mut cx, window);
+		let question = ElementId::Name("txt:progress:question".into());
+		assert!(shows(&mut cx, window, question.clone()), "the question is not whole words at {width}");
+		// Two lines would hold it whole only if it needed no third: this size and width need one.
+		let line = cx.update(|cx| f32::from(cx.look().tokens.type_.large.line));
+		let tall = f32::from(cx.update_window(window, |_, window, _| window.find(question).bounds()).unwrap().size.height);
+		assert!(tall > 2. * line + 0.5, "the question takes {tall} points at {width}, no more than two lines of {line}");
+		let words = rules::within(found(&mut cx, window), "reg:progress:words");
+		assert!(!words.is_empty(), "no large words at {width}");
+		let cut: Vec<String> = rules::no_text_cut_off(&words).into_iter().filter(|breach| breach.contains("txt:progress:question ")).collect();
+		assert!(cut.is_empty(), "the question is cut at {width}:\n{}", cut.join("\n"));
+	}
 }
 
 /// The probability space with a teacher's note that fits on its line.

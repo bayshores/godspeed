@@ -121,11 +121,14 @@ pub(super) fn changing(layers: &[Layer<Rc<SpaceWords>>], build: impl Fn(&SpaceWo
 /// (`open`), whose hover and press show on its row and on the tile.
 fn large_words(large: &Large, open: Option<&OnDeadline>, page: &str, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let line = |text, thing| Words::new(text, Role::Large, tokens.text.one).named(page, thing).clamped(2);
+	let words = |text, thing| Words::new(text, Role::Large, tokens.text.one).named(page, thing);
+	// A name or a title can be any length, so it stops at two lines. The question is the app's own
+	// short sentence: at a larger text size or on a narrower page it takes every line it needs.
+	let line = |text, thing| words(text, thing).clamped(2);
 	let Large::Deadline { nearest, .. } = large else {
 		let only = match large {
 			Large::Space { name, .. } => line(name.clone(), "space-name"),
-			_ => line(EMPTY_QUESTION.into(), "question"),
+			_ => words(EMPTY_QUESTION.into(), "question").wraps(),
 		};
 		return div().px(px(ROW_SIDE)).py(px(LARGE_Y)).child(only).into_any_element();
 	};

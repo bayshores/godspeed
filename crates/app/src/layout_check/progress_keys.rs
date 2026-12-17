@@ -312,6 +312,6 @@ fn try_again_reads_the_space_again() {
 	until(&mut cx, &frame, "the space's progress to be read again", |data| data.progress.get(&id).is_some_and(|read| read.ready().is_some()));
 	settle(&mut cx, window);
 	assert!(!shows(&mut cx, window, ctl("progress", "page-failed-retry")), "the failed line is gone");
-	assert!(shows(&mut cx, window, ElementId::Name("cut:progress:question".into())), "the empty space's page is drawn");
+	assert!(shows(&mut cx, window, ElementId::Name("txt:progress:question".into())), "the empty space's page is drawn");
 	std::fs::remove_dir_all(&root).unwrap();
 }

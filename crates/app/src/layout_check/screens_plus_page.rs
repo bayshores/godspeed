@@ -35,9 +35,9 @@ fn words(page: &str, thing: &str) -> ElementId {
 	ElementId::Name(format!("txt:{page}:{thing}").into())
 }
 
-/// An empty space's one question, which is clamped to two lines.
+/// An empty space's one question.
 fn question() -> ElementId {
-	ElementId::Name("cut:progress:question".into())
+	ElementId::Name("txt:progress:question".into())
 }
 
 /// The one space in `app` that is not `other`.
