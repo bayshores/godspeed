@@ -1,5 +1,5 @@
 /**
- * Keeps the patch surface of each vendored crate (`vendor/gpui-pre`, `vendor/gpui-pre-scheduler`)
+ * Keeps the patch surface of each vendored crate (`vendor/gpui-base`, `vendor/gpui-pre`, `vendor/gpui-pre-scheduler`)
  * honest and auditable: every file under its `src/` listed in its `NOTICE-MODIFICATIONS.md` must
  * exist and carry at least one `Modified for godspeed` marker (or be a godspeed-added file), and
  * every file with a `Modified for godspeed` marker must be documented in `NOTICE-MODIFICATIONS.md`.
@@ -13,7 +13,7 @@ import { describe, it } from "node:test";
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
 /** Each vendored crate and the fewest changed files its notice names, so a broken path match fails. */
-const CRATES = { "gpui-pre": 10, "gpui-pre-scheduler": 2 };
+const CRATES = { "gpui-base": 0, "gpui-pre": 10, "gpui-pre-scheduler": 2 };
 const MARKER = "Modified for godspeed";
 
 /** Extracts Rust source paths under `src` mentioned in `NOTICE-MODIFICATIONS.md`. */

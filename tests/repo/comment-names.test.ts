@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
-import { EXTENSION, leadsTo, readRepo, type Repo, wordsOf } from "./repo-source.ts";
+import { EXTENSION, isOwn, leadsTo, readRepo, type Repo, wordsOf } from "./repo-source.ts";
 
 const root = path.resolve(import.meta.dirname, "../..");
 const LIST = "tests/repo/exceptions/comment-names.json";
@@ -68,7 +68,7 @@ it("every comment names only code that exists, and holds no history", () => {
 	const found = new Map<string, { count: number; lines: string[] }>();
 	for (const comment of repo.comments) {
 		// Vendored crates keep their authors' comments, so a later update of the copy stays a plain diff.
-		if (comment.file.startsWith("vendor/")) continue;
+		if (!isOwn(comment.file)) continue;
 		for (const name of untrue(comment.text, comment.file, known)) {
 			const key = `${comment.file}: ${name}`;
 			const seen = found.get(key) ?? { count: 0, lines: [] };

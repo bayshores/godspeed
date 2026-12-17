@@ -21,7 +21,7 @@ members = [
 	"crates/web",
 ]
 # A patched copy of a crate is built as a dependency, not linted or tested as the workspace's own code.
-exclude = ["vendor/gpui-pre", "vendor/gpui-pre-scheduler"]
+exclude = ["vendor/gpui-base", "vendor/gpui-pre", "vendor/gpui-pre-scheduler"]
 
 [workspace.package]
 edition = "2024"
@@ -116,6 +116,7 @@ wry = "=0.57.2"
 # builds against them. A Kit bump that moves gpui-pre off 0.3.14 makes Cargo build the crates.io
 # crates instead, with only a warning; the vendor audit fails then (docs/gpui-vendored.md).
 [patch.crates-io]
+gpui-base = { path = "vendor/gpui-base" }
 gpui-pre = { path = "vendor/gpui-pre" }
 gpui-pre-scheduler = { path = "vendor/gpui-pre-scheduler" }
 

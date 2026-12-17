@@ -1,13 +1,14 @@
 /**
- * A removed thing is named nowhere. A comment, a doc line, a test's name or a text that still
- * speaks of it says something false, and no other check reads prose for that. Removing a
- * feature adds the words a reader would write for it to GONE.
+ * A removed thing is named nowhere outside `vendor/`. A comment, a doc line, a test's name or a
+ * text that still speaks of it says something false, and no other check reads prose for that.
+ * Removing a feature adds the words a reader would write for it to GONE.
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
+import { isOwn } from "./repo-source.ts";
 
 const root = path.resolve(import.meta.dirname, "../..");
 const TEXT = /\.(?:ts|tsx|js|mjs|cjs|rs|css|html|md|json|toml|sh)$/;
@@ -51,7 +52,7 @@ describe("a removed thing", () => {
 	it("is named in no tracked file", () => {
 		const files = execFileSync("git", ["ls-files"], { cwd: root, encoding: "utf-8" })
 			.split("\n")
-			.filter((file) => TEXT.test(file) && !HISTORY.test(file) && file !== SELF && existsSync(path.join(root, file)));
+			.filter((file) => isOwn(file) && TEXT.test(file) && !HISTORY.test(file) && file !== SELF && existsSync(path.join(root, file)));
 		const found = files.flatMap((file) => goneIn(readFileSync(path.join(root, file), "utf-8")).map((line) => `${file}:${line}`));
 		assert.deepEqual(found, []);
 	});

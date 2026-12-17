@@ -1,5 +1,5 @@
 /**
- * A path a doc writes leads somewhere. In docs/, AGENTS.md and every README.md, a link to a file
+ * A path a doc writes leads somewhere. In docs/, AGENTS.md and every README.md outside `vendor/`, a link to a file
  * and a path in backticks (a name with a file extension, or a folder path that starts at the top of
  * the repo) leads to a file, a folder, or a data file the code names, as `leadsTo` judges a path.
  * Placeholders and patterns (`<crate>`, `*`), web addresses, paths outside the repo (`~/`, `/api/`)
@@ -10,7 +10,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
-import { EXTENSION, leadsTo, readRepo } from "./repo-source.ts";
+import { EXTENSION, isOwn, leadsTo, readRepo } from "./repo-source.ts";
 
 const root = path.resolve(import.meta.dirname, "../..");
 const LIST = "tests/repo/exceptions/doc-paths.json";
@@ -40,7 +40,7 @@ function ignored(paths: string[]): Set<string> {
 it("every path a doc writes leads to a file or folder", () => {
 	const repo = readRepo();
 	const top = new Set([...repo.files].map((file) => file.split("/")[0]!));
-	const docs = [...repo.files].filter((file) => (file.startsWith("docs/") && file.endsWith(".md")) || file === "AGENTS.md" || path.posix.basename(file) === "README.md");
+	const docs = [...repo.files].filter((file) => isOwn(file) && ((file.startsWith("docs/") && file.endsWith(".md")) || file === "AGENTS.md" || path.posix.basename(file) === "README.md"));
 	assert.ok(docs.length > 50, "found too few docs; the reader is broken");
 	const found: { doc: string; line: number; written: string }[] = [];
 	for (const doc of docs) {

@@ -33,6 +33,9 @@ export type Repo = {
 
 export const wordsOf = (text: string) => text.match(/[A-Za-z_$][\w$]*/g) ?? [];
 
+/** Whether a tracked file is the project's own, not part of a crate copied into `vendor/`, whose words the checks do not govern. */
+export const isOwn = (file: string) => !file.startsWith("vendor/");
+
 /** Text with its `/* */` comments taken out, but not a `/*` inside a string such as `"dist/*.js"`. */
 function withoutBlockComments(text: string): string {
 	return text.replace(/("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')|\/\*[\s\S]*?\*\//g, (_whole, string?: string) => string ?? "");
