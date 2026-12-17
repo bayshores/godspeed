@@ -7,7 +7,10 @@ use std::rc::Rc;
 
 use gpui_kit::base::{HandleEdge, InteractiveElementExt as _, ResizeHandleContext, ResizeHandleRenderer, ResizeHandleState, resize_handle};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Axis, Context, DragMoveEvent, ElementId, Empty, KeyDownEvent, MouseButton, Render, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{
+	AnyElement, App, Axis, Bounds, Context, DispatchPhase, Div, DragMoveEvent, ElementId, Empty, Entity, KeyDownEvent, MouseButton, MouseExitEvent, MouseMoveEvent, Pixels, Render, SharedString, Stateful,
+	TestSupportExt as _, Window, canvas, div, px,
+};
 
 use super::{ctl, focus};
 use crate::look::ActiveLook as _;
@@ -73,11 +76,48 @@ pub(crate) struct PaneSpec {
 	pub(crate) bounds: PaneBounds,
 }
 
+/// Whether the pointer left the window from the edge `id` since it last moved. The handle stays
+/// hovered then, as the window sends no last move.
+pub(crate) fn pointer_left(id: &ElementId, window: &mut Window, cx: &mut App) -> Entity<bool> {
+	window.use_keyed_state(ElementId::Name(format!("pane-left:{id}").into()), cx, |_, _| false)
+}
+
+/// `edge_box` keeping `left` (`pointer_left`) as the pointer leaves the window and comes back. It
+/// listens on the whole window: the handle over the box takes the pointer's events.
+pub(crate) fn watch_leaving(edge_box: Stateful<Div>, left: &Entity<bool>) -> Stateful<Div> {
+	let left = left.clone();
+	let listen = move |_: Bounds<Pixels>, (): (), window: &mut Window, _: &mut App| {
+		let (gone, back) = (left.clone(), left.clone());
+		window.on_mouse_event(move |_: &MouseExitEvent, phase, window, cx| {
+			if phase == DispatchPhase::Bubble && !*gone.read(cx) {
+				gone.update(cx, |left, _| *left = true);
+				window.refresh();
+			}
+		});
+		window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
+			if phase == DispatchPhase::Bubble && *back.read(cx) {
+				back.update(cx, |left, _| *left = false);
+				window.refresh();
+			}
+		});
+	};
+	edge_box.child(canvas(|_, _, _| (), listen).absolute().size_0())
+}
+
+/// Whether an edge's line shows: while it is held, or under the pointer still in the window.
+pub(crate) fn edge_lit(state: ResizeHandleState, left: bool) -> bool {
+	match state {
+		ResizeHandleState::Idle => false,
+		ResizeHandleState::Hovered => !left,
+		ResizeHandleState::Pressed | ResizeHandleState::Dragging => true,
+	}
+}
+
 /// Quiet's resize-handle renderer: zero line at rest, fading to `tokens.pane_edge.hover` on hover
 /// or drag, sized from `tokens.pane_edge.grab`.
-fn quiet_appearance(id: ElementId) -> ResizeHandleRenderer {
+fn quiet_appearance(id: ElementId, left: Entity<bool>) -> ResizeHandleRenderer {
 	Rc::new(move |ctx: &ResizeHandleContext, window: &mut Window, cx: &mut App| {
-		let active = !matches!(ctx.state(), ResizeHandleState::Idle);
+		let active = edge_lit(ctx.state(), *left.read(cx));
 		let hover_moves = cx.look().moves.hover;
 		let look = &cx.look().tokens.pane_edge;
 		let (grab, rest, hover) = (look.grab, look.rest, look.hover);
@@ -111,9 +151,10 @@ pub(crate) fn resizable_pane(
 	let reset = on_resize.clone();
 	let on_key = on_resize.clone();
 	let on_drag = on_resize;
+	let left = pointer_left(&id, window, cx);
 	let handle = resize_handle(ElementId::Name(format!("pane-handle:{}:{}", spec.page, spec.thing).into()), Axis::Horizontal)
 		.inside(HandleEdge::Leading)
-		.with_appearance(quiet_appearance(id.clone()))
+		.with_appearance(quiet_appearance(id.clone(), left.clone()))
 		.on_drag(PaneDrag { id: drag_id.clone(), start_width: width }, move |drag, _, window, cx| {
 			drag_start_on.update(cx, |slot, _| *slot = Some((drag.start_width, f32::from(window.mouse_position().x))));
 			cx.new(|_| DragGhost)
@@ -124,8 +165,7 @@ pub(crate) fn resizable_pane(
 	// calling `prevent_default` on left mouse-down (which would cancel the drag handle).
 	let keys = focus::handle(&id, window, cx);
 	let ring = focus::ring(keys.is_focused(window) && window.last_input_was_keyboard(), &id, px(3.), window, cx);
-	let edge_box = div()
-		.id(id)
+	let edge_box = watch_leaving(div().id(id), &left)
 		.absolute()
 		.top(px(2.))
 		.left_0()

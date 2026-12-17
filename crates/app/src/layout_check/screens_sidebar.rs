@@ -108,3 +108,49 @@ fn across_the_width_where_it_fits_the_sidebar_and_the_page_travel() {
 	}
 	assert_eq!(edges(&mut cx, window), beside, "the sidebar and the page did not come back to where they stood");
 }
+
+/// The rows of the picture's column at `x` (points) whose pixel differs from `rest`'s.
+fn lit_rows(picture: &crate::headless::Picture, rest: &crate::headless::Picture, x: f32) -> Vec<f32> {
+	let column = (x * picture.scale).round() as u32;
+	(0..picture.image.height())
+		.filter(|&y| picture.image.get_pixel(column, y) != rest.image.get_pixel(column, y))
+		.map(|y| y as f32 / picture.scale)
+		.collect()
+}
+
+/// The panel's edge lights under the pointer along its straight part only, never past the rounded
+/// corners, and goes dark when the pointer leaves the window, which sends no last move.
+#[test]
+fn the_sidebars_edge_lights_inside_its_corners_and_goes_dark_when_the_pointer_leaves() {
+	use gpui_kit::{Modifiers, MouseExitEvent, PlatformInput, point};
+
+	use super::hover_contrast::hover_at;
+	use crate::look::ActiveLook as _;
+
+	let now = clock::now_ms();
+	let (mut cx, window, _) = open_in(size(px(1100.), px(900.)), move |_| one_window_snapshot(now, 0, false, false), Place::Space { id: PROB.into(), page: SpacePage::Progress });
+	settle(&mut cx, window);
+	assert!(sidebar_shown(&mut cx, window), "the sidebar is open at 1100");
+	let (panel, radius) = cx
+		.update_window(window, |_, window, cx| (region_bounds(window, "reg:sidebar").expect("the sidebar is drawn"), f32::from(cx.look().tokens.glass.panel.radius)))
+		.unwrap();
+	let rest = crate::headless::picture(&mut cx, window, "sidebar-edge-rest");
+	let edge_x = f32::from(panel.right());
+	hover_at(&mut cx, window, point(px(edge_x), panel.center().y));
+	let lit = crate::headless::picture(&mut cx, window, "sidebar-edge-hovered");
+	let rows: Vec<f32> = [edge_x - 1., edge_x].into_iter().flat_map(|x| lit_rows(&lit, &rest, x)).collect();
+	assert!(!rows.is_empty(), "the edge does not light under the pointer");
+	let (top, bottom) = (rows.iter().copied().fold(f32::MAX, f32::min), rows.iter().copied().fold(0., f32::max));
+	let (straight_top, straight_bottom) = (f32::from(panel.top()) + radius, f32::from(panel.bottom()) - radius);
+	assert!(top >= straight_top - 1. && bottom <= straight_bottom + 1., "the lit edge runs {top}..{bottom}, past the panel's straight part {straight_top}..{straight_bottom}");
+
+	cx.update_window(window, |_, window, cx| {
+		window.dispatch_event(PlatformInput::MouseExited(MouseExitEvent { position: point(px(-40.), panel.center().y), pressed_button: None, modifiers: Modifiers::default() }), cx);
+	})
+	.unwrap();
+	cx.background_executor.advance_clock(Duration::from_secs(2));
+	settle(&mut cx, window);
+	let left = crate::headless::picture(&mut cx, window, "sidebar-edge-left");
+	let still: Vec<f32> = [edge_x - 1., edge_x].into_iter().flat_map(|x| lit_rows(&left, &rest, x)).collect();
+	assert!(still.is_empty(), "the edge stays lit after the pointer left the window ({} pixels)", still.len());
+}

@@ -5,7 +5,7 @@
 
 use std::rc::Rc;
 
-use gpui_kit::base::{InteractiveElementExt as _, ResizeHandleContext, ResizeHandleRenderer, ResizeHandleState, resize_handle};
+use gpui_kit::base::{InteractiveElementExt as _, ResizeHandleContext, ResizeHandleRenderer, resize_handle};
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Axis, Div, DragMoveEvent, ElementId, Entity, FocusHandle, KeyDownEvent, MouseButton, SharedString, TestSupportExt as _, Window, div, px};
@@ -14,7 +14,7 @@ use crate::frame::Frame;
 use crate::frame::window::MIN_SIZE;
 use crate::kit::backdrop::{RECEDE, veil};
 use crate::kit::one_window::files_column::PAGE;
-use crate::kit::pane::{DragGhost, KEY_STEP, OnResize, PaneBounds, PaneDrag, clamp_width};
+use crate::kit::pane::{DragGhost, KEY_STEP, OnResize, PaneBounds, PaneDrag, clamp_width, edge_lit, pointer_left, watch_leaving};
 use crate::kit::writing_row::OnPress;
 use crate::kit::{ctl, focus, glass, reg_fills};
 use crate::look::ActiveLook as _;
@@ -105,9 +105,9 @@ pub(crate) fn layer(lists: AnyElement, slide: &Slide<'_>, on_close: OnPress, cx:
 	if slide.live { layer } else { motion::inert(layer) }.into_any_element()
 }
 
-fn seam_appearance(id: ElementId) -> ResizeHandleRenderer {
+fn seam_appearance(id: ElementId, left: Entity<bool>) -> ResizeHandleRenderer {
 	Rc::new(move |ctx: &ResizeHandleContext, window: &mut Window, cx: &mut App| {
-		let active = !matches!(ctx.state(), ResizeHandleState::Idle);
+		let active = edge_lit(ctx.state(), *left.read(cx));
 		let (hover_moves, grab, rest, hover) = {
 			let look = cx.look();
 			(look.moves.hover, look.tokens.pane_edge.grab, look.tokens.bar.border.opacity(0.), look.tokens.bar.edge)
@@ -132,8 +132,9 @@ pub(crate) fn attach_resize(body: Div, width: f32, frame: &Entity<Frame>, window
 	let drag_start = window.use_keyed_state(ElementId::Name("pane-drag:sidebar:resize".into()), cx, |_, _| None::<(f32, f32)>);
 	let (drag_start_on, drag_start_move, drag_start_up) = (drag_start.clone(), drag_start.clone(), drag_start);
 	let (reset, on_key, on_drag) = (on_resize.clone(), on_resize.clone(), on_resize);
+	let left = pointer_left(&id, window, cx);
 	let handle = resize_handle(ElementId::Name("pane-handle:sidebar:resize".into()), Axis::Horizontal)
-		.with_appearance(seam_appearance(id.clone()))
+		.with_appearance(seam_appearance(id.clone(), left.clone()))
 		.on_drag(PaneDrag { id: drag_id.clone(), start_width: width }, move |drag, _, window, cx| {
 			drag_start_on.update(cx, |slot, _| *slot = Some((drag.start_width, f32::from(window.mouse_position().x))));
 			cx.new(|_| DragGhost)
@@ -142,12 +143,13 @@ pub(crate) fn attach_resize(body: Div, width: f32, frame: &Entity<Frame>, window
 	let keys = focus::handle(&id, window, cx);
 	let ring = focus::ring(keys.is_focused(window) && window.last_input_was_keyboard(), &id, px(2.), window, cx);
 	// `resize_handle` spans `-4..+5` (9 px) around its parent's left edge; an anchor at `left(4)`
-	// inside a 9 px box that starts 4 before the panel's edge centers both on that edge.
-	let edge_box = div()
-		.id(id)
+	// inside a 9 px box that starts 4 before the panel's edge centers both on that edge. It runs
+	// along the panel's straight edge only, never past its rounded corners.
+	let corner = f32::from(cx.look().tokens.glass.panel.radius);
+	let edge_box = watch_leaving(div().id(id), &left)
 		.absolute()
-		.top(px(SIDE))
-		.bottom(px(SIDE))
+		.top(px(SIDE + corner))
+		.bottom(px(SIDE + corner))
 		.left(px(slot_width(width) - 4.))
 		.w(px(9.))
 		.cursor_col_resize()
