@@ -502,7 +502,7 @@ fn agents(prompts: &PromptOverrides) -> Json {
 		"practice": agent_facts(&practice_setup(&PracticeToolContext { side: drawing_side(), ..w.practice("lesson") }, toggled(off()))),
 		"chat in a folder": agent_facts(&chat_setup(&chat, AgentBuildOptions { folder_chat_note: Some(folder_chat_note("/code/cse29", "/godspeed", true)), ..opts() })),
 		"homework": agent_facts(&homework_setup(&HomeworkToolContext { side: drawing_side(), ..w.homework("lesson", deadline) }, AgentBuildOptions { learner_rules: rules(), ..opts() })),
-		"explicit tools": agent_facts(&teacher_setup(Some(&teacher()), AgentBuildOptions { tools: Some(explicit), ..toggled(json!({ "explain": true })) })),
+		"explicit tools": agent_facts(&teacher_setup(Some(&teacher()), AgentBuildOptions { tools: Some(explicit), ..toggled(off()) })),
 	})
 }
 

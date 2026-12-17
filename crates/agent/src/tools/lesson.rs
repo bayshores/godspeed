@@ -71,16 +71,6 @@ fn free_recall(enabled: Option<&Json>) -> bool {
 	enabled.is_some_and(|e| e["explain"] == Json::Bool(true))
 }
 
-/// The settings without the quizzing key, so the filter can never drop the quizzing tool (the
-/// derivation above is its only switch).
-fn without_mechanics(enabled: Option<&Json>) -> Option<Json> {
-	let mut rest = enabled?.clone();
-	if let Some(settings) = rest.as_obj_mut() {
-		settings.remove("explain");
-	}
-	Some(rest)
-}
-
 /// The prober's question tools under this turn's gate: refused once probe_done succeeded, and a
 /// clean pose marks a question open so a probe_done later in the same batch is refused. A failed
 /// pose leaves the gate alone, so the prober can retry.
@@ -117,7 +107,7 @@ pub fn prober_tools(ctx: &ProberToolContext, enabled: Option<&Json>) -> Vec<FnTo
 	tools.push(work_plan_tool());
 	tools.extend([research_tool(&ctx.jobs), pdf_tool(&ctx.jobs)]);
 	tools.extend(ctx.side.tools());
-	let mut tools = filter_enabled(tools, without_mechanics(enabled).as_ref());
+	let mut tools = filter_enabled(tools, enabled);
 	tools.push(probe_done_tool(&ctx.probe, &gate));
 	heal_tool_record(tools.into_iter().map(|tool| with_probe_gate(&gate, tool)).collect())
 }
@@ -132,7 +122,7 @@ pub fn teacher_tools(ctx: &TeacherToolContext, enabled: Option<&Json>) -> Vec<Fn
 	tools.push(work_plan_tool());
 	tools.extend([research_tool(&ctx.jobs), demo_tool(&ctx.jobs), pdf_tool(&ctx.jobs)]);
 	tools.extend(ctx.side.tools());
-	heal_tool_record(filter_enabled(tools, without_mechanics(enabled).as_ref()))
+	heal_tool_record(filter_enabled(tools, enabled))
 }
 
 /// A chat session's tools: quiz (always available; validated against the plan while one runs),
@@ -155,7 +145,7 @@ pub fn chat_tools(ctx: &ChatToolContext, enabled: Option<&Json>) -> Vec<FnTool> 
 	tools.push(plan_init_tool(&ctx.teacher.plan));
 	tools.extend([research_tool(&ctx.teacher.jobs), demo_tool(&ctx.teacher.jobs), pdf_tool(&ctx.teacher.jobs)]);
 	tools.extend(ctx.teacher.side.tools());
-	let mut tools = filter_enabled(tools, without_mechanics(enabled).as_ref());
+	let mut tools = filter_enabled(tools, enabled);
 	let extras = PoseExtras { figures: ctx.teacher.side.figures(enabled), folder_file: ctx.folder_file.clone() };
 	tools.extend(study_problem_tools(&gate, record.clone(), ctx.graph_nodes.clone(), (plan_nodes.clone(), order), &ctx.pages, ctx.problems.as_ref(), extras));
 	tools.push(topic_done_tool(record, &gate, ctx.check_marks.clone(), plan_nodes));
