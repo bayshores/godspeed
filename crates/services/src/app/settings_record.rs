@@ -38,7 +38,7 @@ pub(crate) fn general_switch_on(app: &App, key: &str) -> bool {
 /// servers (`agent.useOwnTools`, default on unless explicitly saved as `false`).
 pub(crate) fn agent_use_own_tools(app: &App) -> bool {
 	let record = app.stores.settings.read_settings().ok().flatten();
-	use_own_tools_enabled(record.as_ref())
+	record.is_none_or(|r| use_own_tools_enabled(&r["agent"]))
 }
 
 #[cfg(test)]

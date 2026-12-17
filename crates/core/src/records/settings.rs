@@ -111,10 +111,10 @@ fn sanitize_agent(raw: &Json) -> Json {
 	Json::Obj(out)
 }
 
-/// Whether the learner's own agent skills, plugins, and MCP servers are enabled in interactive
-/// lessons and chats (default on unless explicitly set to `false`).
-pub fn use_own_tools_enabled(settings: Option<&Json>) -> bool {
-	settings.and_then(|s| s["agent"]["useOwnTools"].as_bool()).unwrap_or(true)
+/// Whether the settings' `agent` section loads the learner's own agent skills, plugins, and MCP
+/// servers in interactive lessons and chats (default on unless explicitly set to `false`).
+pub fn use_own_tools_enabled(agent: &Json) -> bool {
+	agent["useOwnTools"].as_bool().unwrap_or(true)
 }
 
 /// Who writes a note's "My words": the teacher, or the learner at a lesson's end.
@@ -271,10 +271,10 @@ mod tests {
 
 	#[test]
 	fn use_own_tools_defaults_on_and_keeps_only_a_boolean() {
-		assert!(use_own_tools_enabled(None));
-		assert!(use_own_tools_enabled(Some(&parse("{}").unwrap())));
-		assert!(!use_own_tools_enabled(Some(&parse(r#"{"agent":{"useOwnTools":false}}"#).unwrap())));
-		assert!(use_own_tools_enabled(Some(&parse(r#"{"agent":{"useOwnTools":true}}"#).unwrap())));
+		assert!(use_own_tools_enabled(&Json::Null));
+		assert!(use_own_tools_enabled(&parse("{}").unwrap()));
+		assert!(!use_own_tools_enabled(&parse(r#"{"useOwnTools":false}"#).unwrap()));
+		assert!(use_own_tools_enabled(&parse(r#"{"useOwnTools":true}"#).unwrap()));
 		assert_eq!(clean(r#"{"agent":{"useOwnTools":false}}"#), r#"{"version":4,"agent":{"useOwnTools":false}}"#);
 		assert_eq!(clean(r#"{"agent":{"useOwnTools":"yes"}}"#), r#"{"version":4,"agent":{}}"#);
 	}

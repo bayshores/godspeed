@@ -32,7 +32,7 @@ pub fn put_settings_section(app: &Arc<App>, section: &str, body: &Json) -> Outco
 }
 
 /// `body` holds the fields to change: a value sets its field, null removes it, and an object
-/// changes only the fields it names (`{"tools": {"quiz": false}}` leaves the other tools). The
+/// changes only the fields it names (`{"tools": {"research": false}}` leaves the other tools). The
 /// merged section goes through the parser a put of it would, so a bad value is refused the same way.
 /// Answers the saved settings record.
 pub fn patch_settings_section(app: &Arc<App>, section: &str, body: &Json) -> Outcome<Json> {

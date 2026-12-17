@@ -261,7 +261,7 @@ impl TeachingSettingsView {
 	}
 
 	pub(crate) fn own_tools_on(&self) -> bool {
-		use_own_tools_enabled(Some(&json!({ "agent": self.agent_raw.clone() })))
+		use_own_tools_enabled(&self.agent_raw)
 	}
 
 	pub(crate) fn rules_for(&self, area_id: &str) -> Vec<String> {

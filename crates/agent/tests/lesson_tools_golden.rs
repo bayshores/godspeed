@@ -32,6 +32,7 @@ use gs_base::fsx;
 use gs_core::messages::citations::CheckedMarks;
 use gs_core::spaces::space_tools::{SpaceChange, ToolOutcome};
 use gs_core::contracts::space::SPACE_ICONS;
+use gs_core::session::folder_chat_note::folder_chat_note;
 use gs_engine::turn::abort::Abort;
 use gs_engine::turn::tool::{ExecutionMode, Tool, ToolContext};
 use gs_json::{Json, Obj, json, parse, stringify};
@@ -487,7 +488,7 @@ fn agents(prompts: &PromptOverrides) -> Json {
 	let opts = || AgentBuildOptions::new(prompts);
 	let toggled = |toggles: Json| AgentBuildOptions { tool_toggles: Some(toggles), ..opts() };
 	let rules = || Some("The learner's rules:\n- Use Python.".to_owned());
-	let off = || json!({ "research": false, "pdf": false });
+	let off = || json!({ "research": false });
 	let teacher = || TeacherToolContext { plan: w.plan("lesson"), jobs: w.jobs("lesson"), side: w.side(), protected: w.protected() };
 	let chat = ChatToolContext { teacher: teacher(), graph_nodes: Some(nodes_of(Vec::new())), check_marks: marks_kept(), pages: no_pages(), problems: None, workspace_tools: Vec::new(), lookup_file: None, folder_file: None };
 	let deadline = Deadline::new(Vec::new());
@@ -496,12 +497,12 @@ fn agents(prompts: &PromptOverrides) -> Json {
 		"prober": agent_facts(&prober_setup(&w.prober("lesson"), opts())),
 		"prober with rules and toggles": agent_facts(&prober_setup(&w.prober("lesson"), AgentBuildOptions { learner_rules: rules(), ..toggled(off()) })),
 		"teacher": agent_facts(&teacher_setup(Some(&teacher()), opts())),
-		"teacher with toggles": agent_facts(&teacher_setup(Some(&teacher()), AgentBuildOptions { learner_rules: rules(), ..toggled(json!({ "demo": false, "visual": false, "research": false, "pdf": false })) })),
+		"teacher with toggles": agent_facts(&teacher_setup(Some(&teacher()), AgentBuildOptions { learner_rules: rules(), ..toggled(json!({ "research": false, "explain": true })) })),
 		"teacher bare": agent_facts(&teacher_setup(None, opts())),
 		"practice": agent_facts(&practice_setup(&PracticeToolContext { side: drawing_side(), ..w.practice("lesson") }, toggled(off()))),
-		"chat": agent_facts(&chat_setup(&chat, toggled(json!({ "demo": false })))),
+		"chat in a folder": agent_facts(&chat_setup(&chat, AgentBuildOptions { folder_chat_note: Some(folder_chat_note("/code/cse29", "/godspeed", true)), ..opts() })),
 		"homework": agent_facts(&homework_setup(&HomeworkToolContext { side: drawing_side(), ..w.homework("lesson", deadline) }, AgentBuildOptions { learner_rules: rules(), ..opts() })),
-		"explicit tools": agent_facts(&teacher_setup(Some(&teacher()), AgentBuildOptions { tools: Some(explicit), ..toggled(json!({ "quiz": false })) })),
+		"explicit tools": agent_facts(&teacher_setup(Some(&teacher()), AgentBuildOptions { tools: Some(explicit), ..toggled(json!({ "explain": true })) })),
 	})
 }
 
@@ -529,7 +530,7 @@ async fn run_cases(data: &Path) -> Vec<(&'static str, Json)> {
 	case("compose: segment paths", Json::from(all_segment_paths()));
 
 	let w = world();
-	let off = json!({ "explain": true, "research": false, "pdf": false, "quiz": false });
+	let off = json!({ "explain": true, "research": false });
 	let mut prober_minimal = w.prober("lesson");
 	prober_minimal.side = LessonSide::default();
 	let mut prober_full = w.prober("lesson");
@@ -550,7 +551,7 @@ async fn run_cases(data: &Path) -> Vec<(&'static str, Json)> {
 	case("registry: chat free recall", describe(&chat_tools(&chat_ctx, Some(&json!({ "explain": true })))));
 	case("registry: chat on files", describe(&chat_tools(&chat_files, None)));
 	case("registry: practice minimal", describe(&practice_tools(&w.practice("lesson"), None)));
-	case("registry: practice full", describe(&practice_tools(&practice_full, Some(&json!({ "pdf": false })))));
+	case("registry: practice full", describe(&practice_tools(&practice_full, Some(&json!({ "research": false })))));
 	case("registry: homework full", describe(&homework_tools(&homework_full, None)));
 	case("registry: bare questions", describe(&bare_question_tools()));
 	case("icons", SPACE_ICONS.iter().map(|(icon, _)| Json::from(*icon)).collect());

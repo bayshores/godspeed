@@ -71,13 +71,12 @@ fn free_recall(enabled: Option<&Json>) -> bool {
 	enabled.is_some_and(|e| e["explain"] == Json::Bool(true))
 }
 
-/// The settings without the quizzing keys, so the filter can never drop the quizzing tool (the
+/// The settings without the quizzing key, so the filter can never drop the quizzing tool (the
 /// derivation above is its only switch).
 fn without_mechanics(enabled: Option<&Json>) -> Option<Json> {
 	let mut rest = enabled?.clone();
 	if let Some(settings) = rest.as_obj_mut() {
 		settings.remove("explain");
-		settings.remove("quiz");
 	}
 	Some(rest)
 }
@@ -213,7 +212,7 @@ mod tests {
 		assert!(!default.contains(&"explain".to_owned()));
 		assert!(!default.contains(&"work_plan".to_owned()));
 
-		let free = names(Some(&json!({ "explain": true, "demo": false, "quiz": false })));
+		let free = names(Some(&json!({ "explain": true, "demo": false })));
 		for wanted in ["quiz", "explain", "plan_init", "read_space"] {
 			assert!(free.contains(&wanted.to_owned()), "missing {wanted} in {free:?}");
 		}
