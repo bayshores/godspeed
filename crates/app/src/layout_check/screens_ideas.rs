@@ -280,13 +280,14 @@ struct Filled<'a> {
 	draft: &'a dyn Fn(&mut HeadlessAppContext) -> Option<String>,
 }
 
-/// "Plan a path…" leaves `box_` as typing "Plan a path to " would: Send lit, the draft kept, the
+/// "Plan a path…" leaves `box_` as typing "Plan a path to " would: Send shown and lit, the draft kept, the
 /// caret at the end, and no calculation left over from the words before.
 fn fills_as_typed(cx: &mut HeadlessAppContext, window: AnyWindowHandle, box_: &Filled<'_>) {
 	let Filled { page, writing, send, draft } = box_;
-	let off = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| window.find(ElementId::Name(send.clone())).disabled() == Some(true)).unwrap();
+	// An empty box has no Send to press: none at all, or one switched off.
+	let off = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| window.try_find(ElementId::Name(send.clone())).is_none_or(|key| key.disabled() == Some(true))).unwrap();
 	let words = |cx: &mut HeadlessAppContext| cx.update(|cx| writing.read(cx).text(cx).to_string());
-	assert!(off(cx), "Send on {page} should be off while the box is empty");
+	assert!(off(cx), "Send on {page} should wait while the box is empty");
 	plan_a_path(cx, window, page);
 	assert_eq!(words(cx), "Plan a path to ");
 	assert!(!off(cx), "Send on {page} did not light for the words a row put in the box");

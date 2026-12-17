@@ -46,12 +46,25 @@ fn check_composer_layout() {
 		for (width, class) in WIDTHS {
 			let (mut cx, window, frame) = open_space_composer(width, reduce_motion);
 			assert!(
-				cx.update_window(window, |_, window, _| window.try_find(ctl("study", "ask")).is_some() && window.try_find(ctl("study", "start")).is_none()).unwrap(),
-				"Space composer must show the single Send key (and no separate Study key) at {width}"
+				cx.update_window(window, |_, window, _| window.try_find(ctl("study", "ask")).is_none() && window.try_find(ctl("study", "start")).is_none()).unwrap(),
+				"An empty space composer must show no Send key and no separate Study key at {width}"
 			);
 			let mut breaches = check_frame_rules(&mut cx, window, class);
 			breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 			assert!(breaches.is_empty(), "space composer breaches at {width} (reduce={reduce_motion}):\n{}", breaches.join("\n"));
+			// Words bring Send in, and the row still fits.
+			// Words put in from code redraw the page after, as a draft coming back does.
+			let ask = cx.update(|cx| frame.read(cx).ask_page().clone());
+			cx.update(|cx| {
+				let writing = ask.read(cx).writing().clone();
+				writing.update(cx, |box_, cx| box_.set_text("What is a limit?".to_owned(), cx));
+				ask.update(cx, |_, cx| cx.notify());
+			});
+			settle(&mut cx, window);
+			assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("study", "ask")).is_some()).unwrap(), "words did not bring Send in at {width}");
+			let mut breaches = check_frame_rules(&mut cx, window, class);
+			breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
+			assert!(breaches.is_empty(), "space composer with words breaches at {width} (reduce={reduce_motion}):\n{}", breaches.join("\n"));
 			cx.background_executor.advance_clock(Duration::from_secs(2));
 			cx.run_until_parked();
 			settle(&mut cx, window);
@@ -86,6 +99,9 @@ fn check_study_attachments_and_zero_spaces() {
 	});
 	settle(&mut cx, window);
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("lesson:attachment-tray")).is_some()).unwrap(), "attachment tray missing after PNG attach");
+	// The tray keeps the box's one left edge, the words' and the keys'.
+	let (tray, attach) = cx.update_window(window, |_, window, _| (window.find(reg("lesson:attachment-tray")).bounds().left(), window.find(ctl("study", "attach")).bounds().left())).unwrap();
+	assert_eq!(tray, attach, "the attachment tray left the box's left edge");
 	let _ = std::fs::remove_dir_all(&temp);
 }
 

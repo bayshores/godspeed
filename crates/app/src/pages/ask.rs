@@ -3,6 +3,7 @@
 //! health.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Subscription, Task, WeakEntity, Window};
 use gs_base::events::EventKind;
@@ -13,7 +14,7 @@ use gs_services::app::agent_models::Model;
 pub(crate) use super::ask_model::{AskModel, SetupCard, new_chat_space};
 use super::ask_quick_check::AskQuickCheck;
 use crate::bridge;
-use crate::derive::lesson_box::ask_hint;
+use crate::derive::lesson_box::{ask_hint, typed_hint};
 use crate::derive::settings_agent::{AgentHealthSummary, agent_health_summary};
 use crate::frame::Frame;
 use crate::kit::agent_card::AgentSetupState;
@@ -46,6 +47,8 @@ pub(crate) struct AskPage {
 	pub(super) _writing_sub: Subscription,
 	pub(super) _setup_sub: Subscription,
 	_feed_sub: Subscription,
+	/// An empty space's box typing its answers, while it does.
+	typing: Option<Task<()>>,
 	pub(super) _events: Task<()>,
 	pub(super) _send: Task<()>,
 }
@@ -69,6 +72,8 @@ impl AskPage {
 					});
 				}
 				page.persist_draft(cx);
+				// Typing stops the box's answers, and emptying it starts them again.
+				page.sync_writing_box(cx);
 				cx.notify();
 			}
 			BoxEvent::Enter => {
@@ -99,6 +104,7 @@ impl AskPage {
 			_writing_sub,
 			_setup_sub,
 			_feed_sub,
+			typing: None,
 			_events: Task::ready(()),
 			_send: Task::ready(()),
 		}
@@ -140,12 +146,14 @@ impl AskPage {
 			box_.focus(window, cx);
 		});
 		self.persist_draft(cx);
+		self.sync_writing_box(cx);
 		cx.notify();
 	}
 
 	pub(crate) fn leave_ask(&mut self, cx: &mut Context<Self>) {
 		self.active = false;
 		self.inline_file = None;
+		self.sync_writing_box(cx);
 		self.setup.update(cx, |s, cx| s.set_active(false, cx));
 		self.sync_event_watch(cx);
 	}
@@ -238,10 +246,57 @@ impl AskPage {
 		}
 	}
 
-	pub(super) fn sync_writing_box(&self, cx: &mut Context<Self>) {
-		let empty = self.quick_check.loaded_space.as_ref().is_some_and(|space| self.feed.read(cx).data().space_is_empty(space));
-		let hint = ask_hint(self.inline_file.is_some(), empty);
+	pub(super) fn sync_writing_box(&mut self, cx: &mut Context<Self>) {
+		let hint = ask_hint(self.inline_file.is_some(), self.in_empty_space(cx));
 		self.writing.update(cx, |box_, cx| box_.set_state(hint.into(), true, cx));
+		if !self.types_answers(cx) {
+			self.typing = None;
+			self.writing.update(cx, |box_, cx| box_.set_typed(None, cx));
+		} else if self.typing.is_none() {
+			self.typing = Some(self.type_answers(cx));
+		}
+	}
+
+	fn in_empty_space(&self, cx: &App) -> bool {
+		self.quick_check.loaded_space.as_ref().is_some_and(|space| self.feed.read(cx).data().space_is_empty(space))
+	}
+
+	/// Whether the box types an empty space's answers as its hint: shown, empty, and with no file
+	/// open beside it.
+	fn types_answers(&self, cx: &App) -> bool {
+		let box_ = self.writing.read(cx);
+		self.active && self.inline_file.is_none() && !box_.has_text(cx) && !box_.has_files() && self.in_empty_space(cx)
+	}
+
+	/// Types the answers into the hint, over and over, until the box no longer types them. Under
+	/// reduced motion, or while another app is in front, it shows the whole hint and looks again
+	/// each second.
+	fn type_answers(&self, cx: &mut Context<Self>) -> Task<()> {
+		const PAUSED_MS: u64 = 1000;
+		let started = cx.background_executor().now();
+		cx.spawn(async move |page, cx| {
+			loop {
+				let wait = page
+					.update(cx, |page, cx| {
+						if !page.types_answers(cx) {
+							page.sync_writing_box(cx);
+							return None;
+						}
+						let (typed, wait) = if cx.reduce_motion() || cx.active_window().is_none() {
+							(None, PAUSED_MS)
+						} else {
+							let (shown, wait) = typed_hint(cx.background_executor().now().saturating_duration_since(started).as_millis() as u64);
+							(Some(shown.into()), wait)
+						};
+						page.writing.update(cx, |box_, cx| box_.set_typed(typed, cx));
+						Some(wait)
+					})
+					.ok()
+					.flatten();
+				let Some(wait) = wait else { break };
+				cx.background_executor().timer(Duration::from_millis(wait)).await;
+			}
+		})
 	}
 
 	pub(super) fn persist_draft(&self, cx: &mut Context<Self>) {

@@ -6,7 +6,7 @@
 use std::rc::Rc;
 
 use gpui_kit::base::Interpolate as _;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{Size, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
@@ -83,10 +83,14 @@ pub(crate) fn writing_row(row: WritingRow, window: &mut Window, cx: &mut App) ->
 	} else {
 		h_flex().min_h(px(40.)).flex_none().w_full().min_w_0().flex_wrap().items_center().justify_end().gap_x(px(8.)).gap_y(px(6.)).children(trailing)
 	};
+	// The text field pads its words as gpui's medium input does; pulled out by as much, they start
+	// on the keys' left edge, and over keys of their own the row's inset above them. Beside the keys
+	// they stay centered on them and clear of them.
 	let field = div()
 		.id(ctl(page, "writing"))
+		.ml(-Size::Medium.input_px())
 		.when(one_row, |field| field.flex_1().min_w(px(160.)))
-		.when(!one_row, |field| field.w_full())
+		.when(!one_row, |field| field.mr(-Size::Medium.input_px()).mt(-Size::Medium.input_py()))
 		.child(writing)
 		.test_support();
 	let well = div()
@@ -98,9 +102,9 @@ pub(crate) fn writing_row(row: WritingRow, window: &mut Window, cx: &mut App) ->
 		.when(one_row, |well| well.flex_row().items_center())
 		.when(!one_row, |well| well.flex_col())
 		.when(framed > 0., |well| well.child(pixel::notched_backdrop(tokens.surface.hover.opacity(framed), None)))
-		.pt(px(12.))
-		.px(px(16.))
-		.pb(px(10.))
+		// The same inset on every side, the panel's corner less the keys': when the panel frames the
+		// row alone, the keys' corners run parallel to its own.
+		.p(tokens.glass.panel.radius - tokens.radius.key)
 		.gap(px(8.))
 		.when(dim, |el| el.opacity(0.55))
 		.child(field)
@@ -131,6 +135,22 @@ fn attach_key(page: &str, writing: &Entity<WritingBox>, cx: &App) -> Option<AnyE
 /// tile on glass) and a plain tile outside one, its words full words either way.
 pub(crate) fn space_row_key(page: &str, key: RowKey, space_color: Option<usize>, window: &mut Window, cx: &mut App) -> AnyElement {
 	faded_key(page, key, false, space_color, window, cx)
+}
+
+/// The box's Send key, which comes only once there is something to send. Until then a lit Send's
+/// room stays empty, so nothing beside it moves when words typed bring it in; one that comes
+/// switched off, or as Study file, is a little narrower or wider.
+pub(crate) fn send_key(page: &str, key: RowKey, nothing_to_send: bool, space_color: Option<usize>, window: &mut Window, cx: &mut App) -> AnyElement {
+	let focus_mv = cx.look().moves.focus;
+	let shown = window.with_element_namespace(ctl(page, key.thing), |window| motion::to("shown", if nothing_to_send { 0. } else { 1. }, focus_mv, Travel::Tone, window, cx));
+	if shown <= 0. {
+		// Unseen words of no name, so neither tests nor VoiceOver find a key there.
+		let tokens = &cx.look().tokens;
+		let words = Words::new(key.words, Role::MainKey, tokens.text.on_main);
+		return div().flex().flex_none().items_center().h(tokens.size.key).px(tokens.space.key_side).invisible().child(words).into_any_element();
+	}
+	// Fading out it is already switched off, as there is nothing to send.
+	div().flex_none().opacity(shown).child(faded_key(page, key, false, space_color, window, cx)).into_any_element()
 }
 
 fn error_well(page: &str, failure: Failure, window: &mut Window, cx: &mut App) -> AnyElement {

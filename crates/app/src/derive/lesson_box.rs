@@ -14,6 +14,51 @@ pub(crate) fn ask_hint(file_open: bool, empty_space: bool) -> &'static str {
 	}
 }
 
+/// The answers an empty space's Ask box types one at a time while it is empty, as its hint does
+/// on one line under reduced motion.
+const TYPED_ANSWERS: [&str; 3] = ["A test on Friday", "A new language", "A project"];
+/// A letter typed, a letter erased, a whole answer held, and the empty box before the next.
+const TYPE_MS: u64 = 70;
+const ERASE_MS: u64 = 30;
+const HOLD_MS: u64 = 1800;
+const BLANK_MS: u64 = 450;
+
+/// What an empty space's Ask box shows `elapsed_ms` after it began typing its answers, over and
+/// over, and how long until that changes.
+pub(crate) fn typed_hint(elapsed_ms: u64) -> (&'static str, u64) {
+	let first = |answer: &'static str, letters: u64| answer.char_indices().nth(letters as usize).map_or(answer, |(at, _)| &answer[..at]);
+	let mut at = elapsed_ms % round_ms();
+	for answer in TYPED_ANSWERS {
+		let letters = length(answer);
+		if at < letters * TYPE_MS {
+			return (first(answer, at / TYPE_MS + 1), TYPE_MS - at % TYPE_MS);
+		}
+		at -= letters * TYPE_MS;
+		if at < HOLD_MS {
+			return (answer, HOLD_MS - at);
+		}
+		at -= HOLD_MS;
+		if at < letters * ERASE_MS {
+			return (first(answer, letters - 1 - at / ERASE_MS), ERASE_MS - at % ERASE_MS);
+		}
+		at -= letters * ERASE_MS;
+		if at < BLANK_MS {
+			return ("", BLANK_MS - at);
+		}
+		at -= BLANK_MS;
+	}
+	("", BLANK_MS)
+}
+
+fn length(answer: &str) -> u64 {
+	answer.chars().count() as u64
+}
+
+/// How long the box takes to type and erase every answer once.
+fn round_ms() -> u64 {
+	TYPED_ANSWERS.iter().map(|answer| length(answer) * (TYPE_MS + ERASE_MS) + HOLD_MS + BLANK_MS).sum()
+}
+
 /// Which single control in a chat view carries the bright primary fill at any instant.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BrightKey {
@@ -70,6 +115,8 @@ pub(crate) struct BoxView {
 	pub(crate) placeholder: String,
 	/// Whether the foot Send key is pressable (`ChatInput::Text` or mid-turn steer).
 	pub(crate) can_send: bool,
+	/// The box holds no words or files, so Send waits out of sight.
+	pub(crate) nothing_to_send: bool,
 	/// The one bright primary key across the chat view.
 	pub(crate) bright: BrightKey,
 	/// What Enter in the foot box presses (`Some(BoxAction::Send)` when `can_send`, else `None`).
@@ -98,6 +145,7 @@ pub(crate) fn lesson_box(
 	BoxView {
 		placeholder: COMPOSER_PLACEHOLDER.to_owned(),
 		can_send,
+		nothing_to_send: !typed && !has_files,
 		bright,
 		enter: can_send.then_some(BoxAction::Send),
 		attach: !busy,
@@ -161,6 +209,7 @@ mod tests {
 		assert_eq!(idle.enter, None);
 		assert_eq!(idle.bright, BrightKey::None);
 		assert!(idle.attach);
+		assert!(idle.nothing_to_send, "an empty box hides Send");
 
 		let answer_ready = lesson_box(false, false, false, false, true, false, false);
 		assert_eq!(answer_ready.placeholder, "Ask anything");
@@ -181,6 +230,8 @@ mod tests {
 		let steer_with_files = lesson_box(true, false, true, true, false, false, false);
 		assert!(!steer_with_files.can_send, "steers carry no files");
 		assert_eq!(steer_with_files.enter, None);
+		assert!(!steer_with_files.nothing_to_send, "words that can't go yet keep Send in sight, switched off");
+		assert!(!lesson_box(false, false, false, true, false, false, false).nothing_to_send, "files alone show Send");
 
 		let next = lesson_box(false, false, false, false, false, true, false);
 		assert_eq!(next.bright, BrightKey::Continue);
@@ -194,10 +245,38 @@ mod tests {
 	}
 
 	#[test]
+	fn the_whole_hint_is_the_typed_answers_on_one_line() {
+		let lower = |answer: &str| answer[..1].to_lowercase() + &answer[1..];
+		let rest: Vec<String> = TYPED_ANSWERS[1..].iter().map(|answer| lower(answer)).collect();
+		assert_eq!(ask_hint(false, true), format!("{}, {}…", TYPED_ANSWERS[0], rest.join(", ")));
+	}
+
+	#[test]
 	fn an_empty_spaces_ask_box_hints_at_answers_and_an_open_file_wins() {
 		assert_eq!(ask_hint(false, false), "Ask anything");
 		assert_eq!(ask_hint(false, true), "A test on Friday, a new language, a project…");
 		assert_eq!(ask_hint(true, true), "A question about this file");
 		assert_eq!(ask_hint(true, false), "A question about this file");
+	}
+
+	#[test]
+	fn an_empty_spaces_box_types_each_answer_holds_it_erases_it_and_starts_over() {
+		assert_eq!(typed_hint(0), ("A", TYPE_MS));
+		assert_eq!(typed_hint(TYPE_MS * 3 + 10), ("A te", TYPE_MS - 10));
+		let typed = 16 * TYPE_MS;
+		assert_eq!(typed_hint(typed + 5), ("A test on Friday", HOLD_MS - 5));
+		assert_eq!(typed_hint(typed + HOLD_MS), ("A test on Frida", ERASE_MS));
+		let erased = typed + HOLD_MS + 16 * ERASE_MS;
+		assert_eq!(typed_hint(erased - 1).0, "");
+		assert_eq!(typed_hint(erased), ("", BLANK_MS));
+		assert_eq!(typed_hint(erased + BLANK_MS), ("A", TYPE_MS));
+		assert_eq!(typed_hint(erased + BLANK_MS + 14 * TYPE_MS).0, "A new language");
+		// Every moment shows the start of one answer, and the whole round comes again.
+		let cycle = round_ms();
+		for at in (0..cycle).step_by(7) {
+			let (shown, wait) = typed_hint(at);
+			assert!(wait > 0 && TYPED_ANSWERS.iter().any(|answer| answer.starts_with(shown)), "{at}: {shown:?}");
+			assert_eq!(typed_hint(at + cycle), (shown, wait));
+		}
 	}
 }

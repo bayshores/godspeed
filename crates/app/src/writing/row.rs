@@ -78,13 +78,14 @@ pub(crate) fn draw_calc_preview(
 	)
 }
 
-/// Draws the writing textarea.
-pub(crate) fn draw_input_row(input: &Entity<TextareaState>, cx: &App) -> AnyElement {
+/// Draws the writing textarea, named `label` for VoiceOver whatever its hint shows.
+pub(crate) fn draw_input_row(input: &Entity<TextareaState>, label: SharedString, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	div()
 		.w_full()
 		.child(
 			Textarea::new(input)
+				.aria_label(label)
 				.appearance(false)
 				.font_family(tokens.fonts.reading.clone())
 				.text_size(tokens.type_.talk.size)

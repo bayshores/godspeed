@@ -8,7 +8,7 @@ use gpui_kit::{AnyElement, App, Window};
 
 use super::PAGE;
 use crate::kit::model_key::{ModelKeySpec, model_key};
-use crate::kit::writing_row::{self, Failure, RowKey, WritingRow, space_row_key};
+use crate::kit::writing_row::{self, Failure, RowKey, WritingRow, send_key};
 use crate::pages::ask::AskModel;
 
 fn row_failure(model: &AskModel) -> Option<Failure> {
@@ -41,7 +41,7 @@ pub(crate) fn writing_row(model: &AskModel, leading: Option<AnyElement>, framed:
 	let space_color = model.space.as_ref().map(|s| s.color_index);
 	let ask_btn = model.ask.clone();
 	let words = if model.study_file_only { "Study file" } else { "Send" };
-	trailing.push(space_row_key(
+	trailing.push(send_key(
 		PAGE,
 		RowKey {
 			thing: "ask",
@@ -50,6 +50,7 @@ pub(crate) fn writing_row(model: &AskModel, leading: Option<AnyElement>, framed:
 			off: !model.can_send,
 			on_press: Rc::new(move |_, cx| ask_btn.update(cx, |page, cx| page.submit_box(cx))),
 		},
+		model.nothing_to_send,
 		space_color,
 		window,
 		cx,

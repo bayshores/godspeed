@@ -174,7 +174,7 @@ fn search_finds_a_chat_of_a_closed_space_and_opens_it() {
 	settle(&mut cx, window);
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson("chat_rome".into()), "Enter did not open the chat of a closed space");
 	assert!(!shows(&mut cx, window, ctl("page", "leave")), "the chat of a closed space opened as a page that is gone");
-	assert!(shows(&mut cx, window, ctl("lesson", "send")), "the chat of a closed space did not draw its foot");
+	assert!(shows(&mut cx, window, ctl("lesson", "writing")), "the chat of a closed space did not draw its foot");
 	headless::save_picture(&mut cx, window, "popups-closed-space-chat-1500");
 }
 

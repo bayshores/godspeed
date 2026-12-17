@@ -16,7 +16,7 @@ use crate::kit::ideas_card::{IdeasSpec, OnAsk, ideas_card};
 use crate::kit::model_key::{ModelKeySpec, model_key};
 use crate::kit::pencil::print_reveal;
 use crate::kit::words::{Role, Words};
-use crate::kit::writing_row::{Failure, RowKey, WritingRow, space_row_key, writing_row};
+use crate::kit::writing_row::{Failure, RowKey, WritingRow, send_key, space_row_key, writing_row};
 use crate::look::ActiveLook as _;
 use crate::motion::swap::Swap;
 use crate::pages::lesson::{LessonPage, Waits};
@@ -89,7 +89,7 @@ pub(crate) fn foot(parts: &TurnParts, window: &mut Window, cx: &mut App) -> AnyE
 		trailing.push(div().flex_none().relative().left(drawn.off.0).top(drawn.off.1).opacity(drawn.opacity).child(made).into_any_element());
 	}
 	let send_page = parts.page.clone();
-	trailing.push(space_row_key(
+	trailing.push(send_key(
 		PAGE,
 		RowKey {
 			thing: "send",
@@ -98,6 +98,7 @@ pub(crate) fn foot(parts: &TurnParts, window: &mut Window, cx: &mut App) -> AnyE
 			off: !parts.view.can_send,
 			on_press: Rc::new(move |_, cx| send_page.update(cx, |page, cx| page.press(BoxAction::Send, cx))),
 		},
+		parts.view.nothing_to_send,
 		parts.space_color,
 		window,
 		cx,

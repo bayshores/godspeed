@@ -109,7 +109,7 @@ fn an_unsorted_chat_reads_and_its_foot_moves_it_into_a_space() {
 	let (mut cx, window, _) = open_live(app.clone(), 1500., Place::SavedLesson(chat_id.clone().into()));
 	let move_key = ctl("lesson", "move-to-space");
 	wait_until(&mut cx, window, "the unsorted chat's foot", |cx| shows(cx, window, move_key.clone()));
-	assert!(!shows(&mut cx, window, ctl("lesson", "send")), "a chat in no space shows Send");
+	assert!(!shows(&mut cx, window, ctl("lesson", "writing")), "a chat in no space shows a writing box");
 	assert!(!shows(&mut cx, window, ctl("head", "sidebar")), "a chat in no space shows the sidebar's key");
 	assert!(shows(&mut cx, window, ElementId::Name("txt:lesson:read-only-line".into())), "the foot does not say the chat is read-only");
 	let breaches = check_frame_rules(&mut cx, window, Width::Wide);
@@ -133,7 +133,7 @@ fn an_unsorted_chat_reads_and_its_foot_moves_it_into_a_space() {
 	click_in_sight(&mut cx, window, ctl("move-lesson", "space-0"));
 	settle(&mut cx, window);
 	click_in_sight(&mut cx, window, ctl("move-lesson", "confirm"));
-	wait_until(&mut cx, window, "the writing row after the move", |cx| shows(cx, window, ctl("lesson", "send")));
+	wait_until(&mut cx, window, "the writing row after the move", |cx| shows(cx, window, ctl("lesson", "writing")));
 	assert!(!shows(&mut cx, window, ctl("lesson", "move-to-space")), "the moved chat still asks for a space");
 	assert_eq!(app.stores.chats.get_chat(&chat_id).unwrap()["spaceId"].as_str(), Some(space_id.as_str()));
 	click_in_sight(&mut cx, window, menu_key);

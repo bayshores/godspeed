@@ -175,7 +175,7 @@ fn check_m5_bright_key_typing(now: i64) {
 	let (mut cx, window, frame) = open_space_chat(1440., 900., now, Some(choice_question()));
 	click_and_settle(&mut cx, window, ctl("lesson", &format!("choice-{right_idx}")));
 	assert!(has_ancestor(&mut cx, window, ctl("lesson", "answer"), "card-tile"), "Answer must be bright before typing");
-	assert!(has_ancestor(&mut cx, window, ctl("lesson", "send"), "plate"), "Send must be quiet before typing");
+	assert!(!shows(&mut cx, window, ctl("lesson", "send")), "Send must wait out of sight before typing");
 	export_shot(&mut cx, window, "m5-bright-key-typing-beforems");
 	let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
 	cx.update_window(window, |_, window, cx| {

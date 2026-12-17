@@ -347,19 +347,19 @@ fn a_question_in_a_short_window_keeps_its_first_choice_in_view() {
 	cx.update(|cx| page.update(cx, |page, cx| page.apply_record(record, false, cx)));
 	settle(&mut cx, window);
 	headless::save_picture(&mut cx, window, "question-720x560");
-	let (prompt, choice, room, send) = cx
+	let (prompt, choice, room, row) = cx
 		.update_window(window, |_, window, _| {
 			(
 				window.find(reg("lesson:question")).bounds(),
 				window.find(ctl("lesson", "choice-0")).bounds(),
 				window.find(reg("scroll:lesson:column")).bounds(),
-				window.find(ctl("lesson", "send")).bounds(),
+				window.find(reg("lesson:writing")).bounds(),
 			)
 		})
 		.unwrap();
 	assert!(prompt.top() >= room.top() - px(1.) && prompt.bottom() <= room.bottom(), "the prompt {prompt:?} fell outside the reading room {room:?}");
 	assert!(choice.top() >= room.top() && choice.bottom() <= room.bottom(), "the first choice {choice:?} fell outside the reading room {room:?}");
-	assert!(send.top() >= room.bottom() && send.bottom() <= px(560.), "foot composer Send {send:?} fell outside 560 pt");
+	assert!(row.top() >= room.bottom() && row.bottom() <= px(560.), "the writing row {row:?} fell outside 560 pt");
 }
 
 /// The QA's case the test above missed: a homework problem pinned over the question, folded as it
@@ -382,19 +382,19 @@ fn a_question_under_a_pinned_problem_in_a_short_window_keeps_its_first_choice_in
 		settle(&mut cx, window);
 		let name = if opened { "question-pinned-open-720x560" } else { "question-pinned-720x560" };
 		headless::save_picture(&mut cx, window, name);
-		let (prompt, choice, room, send) = cx
+		let (prompt, choice, room, row) = cx
 			.update_window(window, |_, window, _| {
 				(
 					window.find(reg("lesson:question")).bounds(),
 					window.find(ctl("lesson", "choice-0")).bounds(),
 					window.find(reg("scroll:lesson:column")).bounds(),
-					window.find(ctl("lesson", "send")).bounds(),
+					window.find(reg("lesson:writing")).bounds(),
 				)
 			})
 			.unwrap();
 		assert!(prompt.top() >= room.top() - px(1.) && prompt.bottom() <= room.bottom(), "{name}: the prompt spans {:?} to {:?}, outside the reading room {:?} to {:?}", prompt.top(), prompt.bottom(), room.top(), room.bottom());
 		assert!(choice.top() >= room.top() && choice.bottom() <= room.bottom(), "{name}: the first choice spans {:?} to {:?}, outside the reading room {:?} to {:?}", choice.top(), choice.bottom(), room.top(), room.bottom());
-		assert!(send.top() >= room.bottom() && send.bottom() <= px(560.), "{name}: foot composer Send key {:?}..{:?} must stay visible under the reading room inside 560 pt", send.top(), send.bottom());
+		assert!(row.top() >= room.bottom() && row.bottom() <= px(560.), "{name}: the writing row {:?}..{:?} must stay visible under the reading room inside 560 pt", row.top(), row.bottom());
 		let breaches = check_frame_rules(&mut cx, window, Width::Narrow);
 		assert!(breaches.is_empty(), "{name}:\n{}", breaches.join("\n"));
 	}
@@ -439,19 +439,19 @@ fn pinned_problem_strip_glides_aside_for_choice_quiz_and_back_at_720x560() {
 	settle(&mut cx, window);
 	assert!(strip_glide_height(&mut cx, window) < 1., "problem strip must step aside to 0 pt while choice quiz waits");
 	headless::save_picture(&mut cx, window, "question-pinned-long-720x560");
-	let (prompt, choice0, send, room) = cx
+	let (prompt, choice0, row, room) = cx
 		.update_window(window, |_, window, _| {
 			(
 				window.find(reg("lesson:question")).bounds(),
 				window.find(ctl("lesson", "choice-0")).bounds(),
-				window.find(ctl("lesson", "send")).bounds(),
+				window.find(reg("lesson:writing")).bounds(),
 				window.find(reg("scroll:lesson:column")).bounds(),
 			)
 		})
 		.unwrap();
 	assert!(prompt.top() >= room.top() - px(1.) && prompt.bottom() <= room.bottom(), "long QA quiz prompt must sit cleanly in view");
 	assert!(choice0.top() >= room.top() && choice0.bottom() <= room.bottom(), "long QA quiz first choice must sit cleanly in view");
-	assert!(send.top() >= room.bottom() && send.bottom() <= px(560.), "writing row must stay visible under the reading room");
+	assert!(row.top() >= room.bottom() && row.bottom() <= px(560.), "writing row must stay visible under the reading room");
 	let breaches = check_frame_rules(&mut cx, window, Width::Narrow);
 	assert!(breaches.is_empty(), "question-pinned-long-720x560:\n{}", breaches.join("\n"));
 

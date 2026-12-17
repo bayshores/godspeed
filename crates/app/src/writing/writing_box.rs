@@ -10,9 +10,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use gpui_kit::component::input::{Escape, IndentInline, InputEvent, Paste, TextareaState};
-use gpui_kit::component::v_flex;
+use gpui_kit::component::{Size, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ClipboardEntry, Context, ElementId, Entity, EntityInputHandler as _, EventEmitter, SharedString, Subscription, Task, Window, px};
+use gpui_kit::{App, ClipboardEntry, Context, ElementId, Entity, EntityInputHandler as _, EventEmitter, SharedString, Subscription, Task, Window, div, px};
 
 use super::attachments::{AttachmentTray, DraftAttachment, draw_tray, read_attachment_paths};
 use super::calc_engine::calculate_versioned;
@@ -35,7 +35,10 @@ pub(crate) struct WritingBox {
 	input: Entity<TextareaState>,
 	/// Whether what this box sends accepts attached pictures or PDFs.
 	attach_allowed: bool,
+	/// The hint, and the box's name for VoiceOver.
 	placeholder: SharedString,
+	/// The start of the hint shown while it types; the name stays the whole hint.
+	typed: Option<SharedString>,
 	/// Applied inside `Render::render`, where a `Window` is available.
 	pending_text: Option<String>,
 	placeholder_due: bool,
@@ -80,6 +83,7 @@ impl WritingBox {
 			input,
 			attach_allowed: false,
 			placeholder: SharedString::default(),
+			typed: None,
 			pending_text: None,
 			placeholder_due: false,
 			tray: AttachmentTray::default(),
@@ -199,6 +203,15 @@ impl WritingBox {
 			self.placeholder_due |= self.placeholder != placeholder;
 			self.placeholder = placeholder;
 			self.attach_allowed = attach_allowed;
+			cx.notify();
+		}
+	}
+
+	/// Shows `typed` in place of the hint while it types, or the whole hint again on `None`.
+	pub(crate) fn set_typed(&mut self, typed: Option<SharedString>, cx: &mut Context<Self>) {
+		if self.typed != typed {
+			self.typed = typed;
+			self.placeholder_due = true;
 			cx.notify();
 		}
 	}
@@ -392,8 +405,8 @@ impl Render for WritingBox {
 			self.loading = false;
 		}
 		if std::mem::take(&mut self.placeholder_due) {
-			let placeholder = self.placeholder.clone();
-			self.input.update(cx, |input, cx| input.set_placeholder(placeholder, window, cx));
+			let shown = self.typed.clone().unwrap_or_else(|| self.placeholder.clone());
+			self.input.update(cx, |input, cx| input.set_placeholder(shown, window, cx));
 		}
 		if let Some(preview) = &self.calc_preview {
 			let sel = self.input.read(cx).selected_range();
@@ -410,7 +423,7 @@ impl Render for WritingBox {
 			},
 			cx,
 		);
-		let input_row = draw_input_row(&self.input, cx);
+		let input_row = draw_input_row(&self.input, self.placeholder.clone(), cx);
 		let this_keep = cx.weak_entity();
 		let calc_chip = draw_calc_preview(
 			self.calc_preview.as_ref(),
@@ -426,9 +439,11 @@ impl Render for WritingBox {
 			.capture_action(cx.listener(Self::paste_files))
 			.capture_action(cx.listener(Self::keep_on_tab))
 			.capture_action(cx.listener(Self::dismiss_on_escape))
-			.children(tray)
+			// The writing row pulls this box out by the text field's own padding, so its words line up
+			// with the keys; the parts around the field take that padding back.
+			.children(tray.map(|tray| div().px(Size::Medium.input_px()).pt(Size::Medium.input_py()).child(tray)))
 			.child(input_row)
-			.children(calc_chip);
+			.children(calc_chip.map(|chip| div().px(Size::Medium.input_px()).child(chip)));
 
 		let this_drop = cx.weak_entity();
 		drop_zone(

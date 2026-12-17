@@ -4,6 +4,8 @@
 //! background helpers, and real `gs_services` `create_chat` + `all_sessions` + `set_chat_model`
 //! round-trip).
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
@@ -55,11 +57,22 @@ fn an_ask_in_a_space_closed_meanwhile_says_why() {
 	cx.update(|cx| ask.update(cx, |page, cx| page.set_fixture(AskFixture { models: sample_models(), health: ready }, cx)));
 	let writing = cx.update(|cx| ask.read(cx).writing().clone());
 	cx.update(|cx| writing.update(cx, |box_, cx| box_.set_text("What is a limit?".to_owned(), cx)));
+	// The line is caught as the page shows it: hearing of the close, the window then moves to a new
+	// space, whose box starts clean.
+	let said = Rc::new(RefCell::new(None));
+	let _said = cx.update(|cx| {
+		let said = said.clone();
+		cx.observe(&ask, move |ask, cx| {
+			if let Some(line) = ask.read(cx).failed_line() {
+				said.replace(Some(line));
+			}
+		})
+	});
 	// Closed in the services before the page hears of it.
 	app.stores.spaces.update_space(&space, &gs_json::json!({ "closed": true })).unwrap();
 	cx.update(|cx| ask.update(cx, |page, cx| page.submit_box(cx)));
-	settle_until(&mut cx, window, |cx| cx.update(|cx| ask.read(cx).failed_line()).is_some());
-	assert_eq!(cx.update(|cx| ask.read(cx).failed_line()), Some("That space was closed or deleted.".into()), "the box does not say why the space took no chat");
+	settle_until(&mut cx, window, |_| said.borrow().is_some());
+	assert_eq!(said.take(), Some("That space was closed or deleted.".into()), "the box does not say why the space took no chat");
 	assert!(app.stores.chats.list_chats().is_empty(), "a chat was made in a closed space");
 }
 

@@ -304,7 +304,8 @@ fn space_chat_plan_file_and_checks() {
 	assert!(!shows(&mut cx, window, ctl("lesson", "next")), "a topic's end has no key to press");
 	assert!(!shows(&mut cx, window, ctl("head", "document")), "wide Space chat should omit top-bar Document word");
 	assert!(shows(&mut cx, window, ctl("lesson", "end-plan")), "End plan key missing");
-	assert!(shows(&mut cx, window, ctl("lesson", "send")), "foot Send key missing");
+	assert!(shows(&mut cx, window, ctl("lesson", "writing")), "foot writing box missing");
+	assert!(!shows(&mut cx, window, ctl("lesson", "send")), "an empty foot box shows Send");
 	assert!(shows(&mut cx, window, ctl("head", "right-col")), "top-bar right-column toggle missing");
 	assert_clean(&mut cx, window, 1440., "01-space-chat-plan-dark");
 	export_shot(&mut cx, window, "01-space-chat-plan-1440-dark");

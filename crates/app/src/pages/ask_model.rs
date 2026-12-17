@@ -24,6 +24,8 @@ pub(crate) struct AskModel {
 	pub(crate) lesson_error: Option<SharedString>,
 	pub(crate) writing: Entity<WritingBox>,
 	pub(crate) can_send: bool,
+	/// No words, files or open file to send, so Send waits out of sight.
+	pub(crate) nothing_to_send: bool,
 	pub(crate) study_file_only: bool,
 	pub(crate) models: Vec<Model>,
 	pub(crate) current_model_id: Option<SharedString>,
@@ -95,6 +97,7 @@ impl AskModel {
 			lesson_error,
 			writing: page.writing.clone(),
 			can_send,
+			nothing_to_send: !has_text && !has_file_target,
 			study_file_only,
 			models: agent_models.models.clone(),
 			current_model_id,

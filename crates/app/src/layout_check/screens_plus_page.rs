@@ -77,6 +77,27 @@ fn a_window_with_no_space_makes_one_to_type_in() {
 	}
 }
 
+/// An empty space's box has no Send. A word typed brings it in, lit, in the room kept for it, so the
+/// model key beside it stays where it was.
+#[test]
+fn a_word_typed_brings_send_in_where_its_room_was() {
+	let (_scratch, app) = silent_scratch_app();
+	let (mut cx, window, frame) = open_live(app.clone(), 1440., Place::NewSpace);
+	wait_for_made_space(&mut cx, window, &frame, &app, None);
+	settle(&mut cx, window);
+	let model = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| window.find(ElementId::Name("cut:study:model".into())).bounds()).unwrap();
+	let before = model(&mut cx);
+	assert!(!shows(&mut cx, window, ctl("study", "ask")), "an empty box shows Send");
+	headless::save_picture(&mut cx, window, "plus-box-empty-1440");
+	cx.update_window(window, |_, window, cx| window.input("A test on Friday", cx)).unwrap();
+	settle(&mut cx, window);
+	assert!(shows(&mut cx, window, ctl("study", "ask")), "words typed did not bring Send in");
+	assert_eq!(model(&mut cx), before, "the model key moved as Send came in");
+	let breaches = check_frame_rules(&mut cx, window, Width::Wide);
+	assert!(breaches.is_empty(), "the box with words: {breaches:?}");
+	headless::save_picture(&mut cx, window, "plus-box-typed-1440");
+}
+
 /// With every space closed, the space the window makes offers each closed space to reopen and the
 /// chats in no space under its Ask box. Unsorted chats opens their list, and a reopened space opens
 /// while the untouched new space goes.
