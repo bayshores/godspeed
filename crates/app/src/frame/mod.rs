@@ -436,7 +436,10 @@ impl Frame {
 			frame.land(cx);
 			// A page of a space that closed, or the "+" page once a space is open again, goes to
 			// the start place.
-			if frame.shown_gone(cx) || (!frame.opening && *frame.place.shown() == Place::NewSpace && frame.start_place(cx) != Place::NewSpace) {
+			if frame.shown_gone(cx) {
+				frame.say_shown_space_closed(cx);
+				frame.go_start(cx);
+			} else if !frame.opening && *frame.place.shown() == Place::NewSpace && frame.start_place(cx) != Place::NewSpace {
 				frame.go_start(cx);
 			}
 			if !frame.opening && *frame.place.shown() == Place::NewSpace {

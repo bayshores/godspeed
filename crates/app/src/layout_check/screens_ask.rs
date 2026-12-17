@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, ElementId, Entity, HeadlessAppContext, px, size};
+use gpui_kit::{AnyWindowHandle, ElementId, Entity, HeadlessAppContext, SharedString, px, size};
 use gs_base::clock;
 use gs_base::config::Paths;
 use gs_core::contracts::chat::ChatKind;
@@ -555,4 +555,43 @@ fn plain_chat_shows_active_tools_and_background_helpers_at_all_widths() {
 		click_and_settle(&mut cx, window, ctl("lesson", "stop-job-job_plain_pdf"));
 		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("lesson:bg-jobs")).is_none()).unwrap(), "Stop did not clear background helper at {width}");
 	}
+}
+
+/// The open space closed without the window, as by a change on disk: the window says so as its own
+/// close does, once, with Undo; the words typed stay in the box, which no longer says why a send
+/// failed there; and Undo brings the space back.
+#[test]
+fn a_space_closed_outside_the_window_says_so_keeps_the_words_and_undoes() {
+	let (_scratch, app, mut cx, window, frame) = with_services();
+	let space = app.stores.spaces.create_space(&gs_json::json!({ "name": "Calculus" })).unwrap()["id"].as_str().unwrap().to_owned();
+	app.stores.spaces.create_space(&gs_json::json!({ "name": "Biology" })).unwrap();
+	settle_until(&mut cx, window, |cx| cx.update(|cx| frame.read(cx).feed().read(cx).data().spaces.ready().map(Vec::len)) == Some(2));
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Space { id: space.clone().into(), page: SpacePage::Progress }, cx)));
+	settle(&mut cx, window);
+	let ask = cx.update(|cx| frame.read(cx).ask_page().clone());
+	let ready = AgentHealthSummary { askable: true, title: None, detail: None, fix: None, ..unhealthy_setup() };
+	cx.update(|cx| ask.update(cx, |page, cx| page.set_fixture(AskFixture { models: sample_models(), health: ready }, cx)));
+	let input = cx.update(|cx| ask.read(cx).writing().read(cx).input().clone());
+	super::lesson_views::type_into(&mut cx, window, &input, "What is a limit?");
+	settle(&mut cx, window);
+
+	// Closed in the services just as the learner sends: the send is refused, then the window hears.
+	app.stores.spaces.update_space(&space, &gs_json::json!({ "closed": true })).unwrap();
+	cx.update(|cx| ask.update(cx, |page, cx| page.submit_box(cx)));
+	let here = |cx: &mut HeadlessAppContext| cx.update(|cx| frame.read(cx).place()) == Place::Space { id: space.clone().into(), page: SpacePage::Progress };
+	settle_until(&mut cx, window, |cx| !here(cx));
+	settle(&mut cx, window);
+	let notices = |cx: &mut HeadlessAppContext| cx.update(|cx| frame.read(cx).notice_words());
+	assert_eq!(notices(&mut cx), vec![SharedString::from("Closed Calculus.")], "the window does not say the space was closed");
+	// The window's own close of it, heard too, says it once.
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.finish_closed_space(space.clone().into(), "Calculus".into(), 0, cx)));
+	assert_eq!(notices(&mut cx).len(), 1, "one close is said twice");
+	let (text, line) = cx.update(|cx| (ask.read(cx).writing().read(cx).text(cx), ask.read(cx).failed_line()));
+	assert_eq!(text.as_ref(), "What is a limit?", "the words typed were lost");
+	assert_eq!(line, None, "the box still says why a send failed in the space it left");
+
+	let undo = super::screens_tab_row::found(&mut cx, window).into_iter().find(|found| found.name.starts_with("ctl:notice:undo-")).expect("the notice offers Undo");
+	click_and_settle(&mut cx, window, ElementId::Name(undo.name.into()));
+	settle_until(&mut cx, window, |cx| cx.update(|cx| frame.read(cx).feed().read(cx).data().spaces.ready().is_some_and(|spaces| spaces.iter().any(|open| open.id.as_ref() == space && !open.closed))));
+	assert!(app.stores.spaces.get_space(&space).is_some_and(|record| record["closed"].as_bool() != Some(true)), "Undo did not reopen the space");
 }

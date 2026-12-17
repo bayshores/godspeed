@@ -87,12 +87,26 @@ impl Frame {
 		if self.place.shown().space() == Some(&space_id) {
 			self.go_start(cx);
 		}
+		self.say_closed(space_id, &name, color, cx);
+	}
+
+	/// "Closed <name>." with Undo, which reopens the space.
+	fn say_closed(&mut self, space_id: SharedString, name: &str, color: usize, cx: &mut Context<Self>) {
 		let frame = cx.entity();
-		let reopen_id = space_id;
 		let undo: OnAction = Rc::new(move |_, cx| {
-			frame.update(cx, |frame, cx| frame.reopen_space(reopen_id.clone(), cx));
+			frame.update(cx, |frame, cx| frame.reopen_space(space_id.clone(), cx));
 		});
 		self.notify_notice(NoticeSpec { space_color: Some(color), words: format!("Closed {name}.").into(), error: false, undo: Some(undo) }, cx);
+	}
+
+	/// The shown page's space was closed without this window, as by a change on disk: the window
+	/// says so as its own close does, before it leaves.
+	pub(super) fn say_shown_space_closed(&mut self, cx: &mut Context<Self>) {
+		let Some(id) = self.place.shown().space().cloned() else { return };
+		let closed = self.feed.read(cx).data().spaces.ready().and_then(|spaces| spaces.iter().find(|space| space.id == id && space.closed).map(|space| (space.name.clone(), space.color_index)));
+		if let Some((name, color)) = closed {
+			self.say_closed(id, &name, color, cx);
+		}
 	}
 
 	/// Shared post-delete cleanup: drops what `view-state.json` kept for the space and its lessons, and

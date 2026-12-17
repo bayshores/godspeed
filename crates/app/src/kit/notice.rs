@@ -140,6 +140,11 @@ impl NoticeStack {
 
 	/// Adds a notice to the stack with an auto-leave timer built from its assigned id.
 	pub(crate) fn push(&mut self, spec: NoticeSpec, make_timer: impl FnOnce(u64) -> Task<()>, cx: &App) -> u64 {
+		// Two ways of hearing one thing, as a space closed here and seen closed in a read of the
+		// spaces, show it once.
+		if let Some(up) = self.entries.iter().find(|entry| entry.words == spec.words) {
+			return up.id;
+		}
 		self.next_id += 1;
 		let id = self.next_id;
 		self.entries.push(Entry {

@@ -117,6 +117,10 @@ impl AskPage {
 	pub(crate) fn open_place(&mut self, saved_draft: Option<LessonDraft>, resolved_space: Option<SharedString>, cx: &mut Context<Self>) {
 		let was_active = self.active;
 		self.active = true;
+		// Why a send failed is about the space it was sent in.
+		if self.quick_check.loaded_space != resolved_space {
+			self.send_error = None;
+		}
 		if !was_active {
 			self.sending = false;
 			self.send_error = None;
