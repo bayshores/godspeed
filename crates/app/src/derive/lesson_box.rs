@@ -246,7 +246,10 @@ mod tests {
 
 	#[test]
 	fn the_whole_hint_is_the_typed_answers_on_one_line() {
-		let lower = |answer: &str| answer[..1].to_lowercase() + &answer[1..];
+		let lower = |answer: &str| {
+			let mut letters = answer.chars();
+			letters.next().map(|first| first.to_lowercase().chain(letters).collect()).unwrap_or_default()
+		};
 		let rest: Vec<String> = TYPED_ANSWERS[1..].iter().map(|answer| lower(answer)).collect();
 		assert_eq!(ask_hint(false, true), format!("{}, {}…", TYPED_ANSWERS[0], rest.join(", ")));
 	}

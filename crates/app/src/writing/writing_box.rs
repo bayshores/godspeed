@@ -37,7 +37,8 @@ pub(crate) struct WritingBox {
 	attach_allowed: bool,
 	/// The hint, and the box's name for VoiceOver.
 	placeholder: SharedString,
-	/// The start of the hint shown while it types; the name stays the whole hint.
+	/// The start of the hint drawn while it types, over the field's own hint, which is then empty;
+	/// the name stays the whole hint.
 	typed: Option<SharedString>,
 	/// Applied inside `Render::render`, where a `Window` is available.
 	pending_text: Option<String>,
@@ -77,6 +78,11 @@ impl WritingBox {
 					this.clear_calc_state();
 					cx.notify();
 				}
+			}
+			// Letters still being composed (an input method, a dead key) send no change, so the
+			// typing hint is taken off them here.
+			if this.typed.is_some() && !input.read(cx).value().is_empty() {
+				cx.notify();
 			}
 		});
 		Self {
@@ -207,11 +213,16 @@ impl WritingBox {
 		}
 	}
 
+	/// The typing hint to draw: only while the field is empty, letters being composed counted.
+	pub(crate) fn typed_shown(&self, cx: &App) -> Option<SharedString> {
+		self.typed.clone().filter(|_| self.input.read(cx).value().is_empty())
+	}
+
 	/// Shows `typed` in place of the hint while it types, or the whole hint again on `None`.
 	pub(crate) fn set_typed(&mut self, typed: Option<SharedString>, cx: &mut Context<Self>) {
 		if self.typed != typed {
+			self.placeholder_due |= self.typed.is_some() != typed.is_some();
 			self.typed = typed;
-			self.placeholder_due = true;
 			cx.notify();
 		}
 	}
@@ -405,8 +416,8 @@ impl Render for WritingBox {
 			self.loading = false;
 		}
 		if std::mem::take(&mut self.placeholder_due) {
-			let shown = self.typed.clone().unwrap_or_else(|| self.placeholder.clone());
-			self.input.update(cx, |input, cx| input.set_placeholder(shown, window, cx));
+			let own = if self.typed.is_some() { SharedString::default() } else { self.placeholder.clone() };
+			self.input.update(cx, |input, cx| input.set_placeholder(own, window, cx));
 		}
 		if let Some(preview) = &self.calc_preview {
 			let sel = self.input.read(cx).selected_range();
@@ -423,7 +434,7 @@ impl Render for WritingBox {
 			},
 			cx,
 		);
-		let input_row = draw_input_row(&self.input, self.placeholder.clone(), cx);
+		let input_row = draw_input_row(&self.input, self.placeholder.clone(), self.typed_shown(cx), cx);
 		let this_keep = cx.weak_entity();
 		let calc_chip = draw_calc_preview(
 			self.calc_preview.as_ref(),
@@ -513,6 +524,18 @@ mod tests {
 		assert!(entered.get(), "Enter was not passed on");
 		let (placeholder, due) = cx.update(|cx| (writing.read(cx).placeholder.clone(), writing.read(cx).placeholder_due));
 		assert_eq!((placeholder.as_ref(), due), ("An answer or a question", false), "the placeholder was not handed to the box");
+	}
+
+	/// A typing hint is drawn only over an empty field: letters still being composed take it off.
+	#[test]
+	fn letters_being_composed_take_the_typing_hint_off() {
+		let mut cx = headless::context();
+		let (window, writing) = open(&mut cx);
+		cx.update(|cx| writing.update(cx, |box_, cx| box_.set_typed(Some("A new langu".into()), cx)));
+		assert_eq!(cx.update(|cx| writing.read(cx).typed_shown(cx)), Some("A new langu".into()), "an empty field drew no typing hint");
+		let input = cx.update(|cx| writing.read(cx).input.clone());
+		cx.update_window(window, |_, window, cx| input.update(cx, |input, cx| input.replace_and_mark_text_in_range(None, "に", Some(1..1), window, cx))).unwrap();
+		assert_eq!(cx.update(|cx| writing.read(cx).typed_shown(cx)), None, "the typing hint stayed over letters being composed");
 	}
 
 	#[test]

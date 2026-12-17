@@ -2,7 +2,7 @@
 //! and an empty space that is the only open one offers the closed spaces and the chats in no space.
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, ElementId, Entity, HeadlessAppContext, px};
+use gpui_kit::{AnyWindowHandle, ElementId, Entity, HeadlessAppContext, Pixels, SharedString, px};
 use gs_base::clock;
 use gs_base::time::iso;
 use gs_json::json;
@@ -96,6 +96,36 @@ fn a_word_typed_brings_send_in_where_its_room_was() {
 	let breaches = check_frame_rules(&mut cx, window, Width::Wide);
 	assert!(breaches.is_empty(), "the box with words: {breaches:?}");
 	headless::save_picture(&mut cx, window, "plus-box-typed-1440");
+}
+
+/// The typing hint draws its words exactly where, and as, the field draws its own hint.
+#[test]
+fn the_typing_hint_draws_as_the_fields_own_hint() {
+	let (_scratch, app) = silent_scratch_app();
+	let (mut cx, window, frame) = open_live(app.clone(), 1440., Place::NewSpace);
+	wait_for_made_space(&mut cx, window, &frame, &app, None);
+	settle(&mut cx, window);
+	let writing = cx.update(|cx| frame.read(cx).ask_page().read(cx).writing().clone());
+	// Drawn twice with the clock held, so the box's own typing does not move on between them.
+	let shot = |cx: &mut HeadlessAppContext, typed: Option<&str>| {
+		cx.update(|cx| {
+			writing.update(cx, |box_, cx| {
+				box_.set_state("A new langu".into(), true, cx);
+				box_.set_typed(typed.map(SharedString::from), cx);
+			})
+		});
+		for _ in 0..2 {
+			cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+		}
+		let well = cx.update_window(window, |_, window, _| window.find(reg("study:writing")).bounds()).unwrap();
+		let picture = headless::picture(cx, window, "plus-typing-hint-1440");
+		let at = |value: Pixels| (f32::from(value) * picture.scale) as u32;
+		image::imageops::crop_imm(&picture.image, at(well.left()), at(well.top()), at(well.size.width), at(well.size.height)).to_image()
+	};
+	let own = shot(&mut cx, None);
+	let typed = shot(&mut cx, Some("A new langu"));
+	let differ = own.pixels().zip(typed.pixels()).filter(|(a, b)| a != b).count();
+	assert_eq!(differ, 0, "the typing hint is not drawn as the field's own hint: {differ} pixels differ");
 }
 
 /// With every space closed, the space the window makes offers each closed space to reopen and the

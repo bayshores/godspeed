@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Subscription, Task, WeakEntity, Window};
+use gpui_kit::{AnyWindowHandle, App, AppContext as _, Context, Entity, SharedString, Subscription, Task, WeakEntity, Window};
 use gs_base::events::EventKind;
 use gs_core::spaces::agent_folder::FolderAgent;
 #[cfg(all(test, target_os = "macos"))]
@@ -49,6 +49,8 @@ pub(crate) struct AskPage {
 	_feed_sub: Subscription,
 	/// An empty space's box typing its answers, while it does.
 	typing: Option<Task<()>>,
+	/// The window the page is drawn in, which must be in front for the box to type.
+	window: AnyWindowHandle,
 	pub(super) _events: Task<()>,
 	pub(super) _send: Task<()>,
 }
@@ -105,6 +107,7 @@ impl AskPage {
 			_setup_sub,
 			_feed_sub,
 			typing: None,
+			window: window.window_handle(),
 			_events: Task::ready(()),
 			_send: Task::ready(()),
 		}
@@ -269,8 +272,8 @@ impl AskPage {
 	}
 
 	/// Types the answers into the hint, over and over, until the box no longer types them. Under
-	/// reduced motion, or while another app is in front, it shows the whole hint and looks again
-	/// each second.
+	/// reduced motion, or while its window is not the one in front, it shows the whole hint and
+	/// looks again each second.
 	fn type_answers(&self, cx: &mut Context<Self>) -> Task<()> {
 		const PAUSED_MS: u64 = 1000;
 		let started = cx.background_executor().now();
@@ -282,7 +285,7 @@ impl AskPage {
 							page.sync_writing_box(cx);
 							return None;
 						}
-						let (typed, wait) = if cx.reduce_motion() || cx.active_window().is_none() {
+						let (typed, wait) = if cx.reduce_motion() || cx.active_window() != Some(page.window) {
 							(None, PAUSED_MS)
 						} else {
 							let (shown, wait) = typed_hint(cx.background_executor().now().saturating_duration_since(started).as_millis() as u64);

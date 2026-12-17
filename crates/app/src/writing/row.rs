@@ -1,6 +1,6 @@
 //! Rendering helpers for the writing box: the inline `=` calculator preview chip, and the input row.
 
-use gpui_kit::component::h_flex;
+use gpui_kit::component::{Size, h_flex};
 use gpui_kit::component::input::{Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, MouseButton, SharedString, TestSupportExt as _, Window, div, px};
@@ -78,10 +78,25 @@ pub(crate) fn draw_calc_preview(
 	)
 }
 
-/// Draws the writing textarea, named `label` for VoiceOver whatever its hint shows.
-pub(crate) fn draw_input_row(input: &Entity<TextareaState>, label: SharedString, cx: &App) -> AnyElement {
+/// Draws the writing textarea, named `label` for VoiceOver. While a hint types, `typed` is drawn
+/// where the field draws its hint, in the hint's look, unseen by VoiceOver, and the field's own
+/// hint is empty, so what VoiceOver reads holds still.
+pub(crate) fn draw_input_row(input: &Entity<TextareaState>, label: SharedString, typed: Option<SharedString>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
+	let typed = typed.map(|shown| {
+		div()
+			.absolute()
+			.top(Size::Medium.input_py())
+			.left(Size::Medium.input_px())
+			.whitespace_nowrap()
+			.font_family(tokens.fonts.reading.clone())
+			.text_size(tokens.type_.talk.size)
+			.line_height(tokens.type_.talk.line)
+			.text_color(tokens.text.two)
+			.child(shown)
+	});
 	div()
+		.relative()
 		.w_full()
 		.child(
 			Textarea::new(input)
@@ -92,5 +107,6 @@ pub(crate) fn draw_input_row(input: &Entity<TextareaState>, label: SharedString,
 				.line_height(tokens.type_.talk.line)
 				.text_color(tokens.text.one),
 		)
+		.children(typed)
 		.into_any_element()
 }
