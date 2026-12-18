@@ -53,19 +53,40 @@ pub(super) fn stat_sig(file: &Path) -> io::Result<String> {
 /// the bar's Add a folder, since the swap drops the old folder's files from the space; the teacher's
 /// tool may, through `link_folder`.
 pub fn link_first_folder(app: &Arc<App>, space_id: &str, folder: &str) -> SpaceOutcome<Json> {
-	let Some(record) = app.stores.spaces.get_space(space_id) else { return no_space() };
-	if record["linkedFolder"].truthy() {
-		return fail("has_folder", "This space already has a folder.");
+	let resolved = checked_folder(app, folder)?;
+	{
+		// Held from the check to the save, so a link the teacher makes in between is never swapped
+		// out; the folder's slow read below runs without it.
+		let _held = app.locks.lock(LockKey::Space(space_id));
+		if open_space(app, space_id)?["linkedFolder"].truthy() {
+			return fail("has_folder", "This space already has a folder.");
+		}
+		save_linked_folder(app, space_id, &resolved)?;
 	}
-	link_folder(app, space_id, folder)
+	read_new_folder(app, space_id)
 }
 
 pub fn link_folder(app: &Arc<App>, space_id: &str, folder: &str) -> SpaceOutcome<Json> {
+	open_space(app, space_id)?;
+	let resolved = checked_folder(app, folder)?;
+	// Linking another folder keeps the old folder's file entries: the scan drops the ones the new
+	// folder lacks, and a file at the same path with the same contents keeps its facts.
+	save_linked_folder(app, space_id, &resolved)?;
+	read_new_folder(app, space_id)
+}
+
+/// The space a folder may be linked to. The scan skips closed spaces, so a link to one would add
+/// nothing.
+fn open_space(app: &Arc<App>, space_id: &str) -> SpaceOutcome<Json> {
 	let Some(record) = app.stores.spaces.get_space(space_id) else { return no_space() };
-	// The scan skips closed spaces, so a link here would add nothing.
 	if record["closed"].truthy() {
 		return fail("closed", "This space is closed. Reopen it first, then link the folder.");
 	}
+	Ok(record)
+}
+
+/// `folder` resolved, once it is a folder a space may link.
+fn checked_folder(app: &Arc<App>, folder: &str) -> SpaceOutcome<String> {
 	if !is_absolute(folder) {
 		return fail("bad_path", "Give the folder's full (absolute) path");
 	}
@@ -78,10 +99,15 @@ pub fn link_folder(app: &Arc<App>, space_id: &str, folder: &str) -> SpaceOutcome
 		Err(err) if not_responding(&err) => return fail("folder_not_responding", FOLDER_NOT_RESPONDING),
 		Err(_) => return fail("folder_not_found", format!("No folder at {folder}")),
 	}
-	// Linking another folder keeps the old folder's file entries: the scan drops the ones the new
-	// folder lacks, and a file at the same path with the same contents keeps its facts.
-	let resolved = resolve(Path::new(folder)).to_string_lossy().into_owned();
-	app.stores.spaces.update_space(space_id, &json!({ "linkedFolder": resolved })).map_err(SpaceFailure::thrown)?;
+	Ok(resolve(Path::new(folder)).to_string_lossy().into_owned())
+}
+
+fn save_linked_folder(app: &Arc<App>, space_id: &str, resolved: &str) -> SpaceOutcome<()> {
+	app.stores.spaces.update_space(space_id, &json!({ "linkedFolder": resolved })).map(|_| ()).map_err(SpaceFailure::thrown)
+}
+
+/// Watches and reads a folder just linked; Ok is the space after.
+fn read_new_folder(app: &Arc<App>, space_id: &str) -> SpaceOutcome<Json> {
 	super::folder_watch::sync_folder_watchers(app);
 	scan_linked_folder(app, space_id, true);
 	app.stores.spaces.get_space(space_id).ok_or_else(|| SpaceFailure::thrown("the space went away"))

@@ -42,6 +42,18 @@ fn copy_path_into_space(app: &Arc<gs_services::App>, space_id: &str, path: &Path
 	add_copied_file(app, space_id, name, &bytes).map(|_| ()).map_err(failure_text)
 }
 
+/// A drop on a space's Files: its files are copied in, and its first folder is linked when the
+/// space has none. Err names each thing that did not go in, a line apiece.
+pub(crate) fn drop_into_space(app: &Arc<gs_services::App>, space_id: &str, paths: &[PathBuf]) -> Result<(), String> {
+	let (folders, files): (Vec<PathBuf>, Vec<PathBuf>) = paths.iter().cloned().partition(|path| path.is_dir());
+	let mut failed: Vec<String> = copy_paths_into_space(app, space_id, &files).err().into_iter().collect();
+	if let Some((first, rest)) = folders.split_first() {
+		failed.extend(link_first_folder_now(app, space_id, &first.to_string_lossy()).err());
+		failed.extend(rest.iter().map(|folder| format!("A space links one folder, so {} was left out.", folder.file_name().map_or_else(|| folder.display().to_string(), |name| name.to_string_lossy().into_owned()))));
+	}
+	if failed.is_empty() { Ok(()) } else { Err(failed.join("\n")) }
+}
+
 pub(crate) fn link_folder_now(app: &Arc<gs_services::App>, space_id: &str, folder: &str) -> Result<(), String> {
 	link_folder(app, space_id, folder).map(|_| ()).map_err(failure_text)
 }
@@ -187,6 +199,29 @@ mod tests {
 		let mut names: Vec<String> = app.stores.spaces.get_space(&space_id).unwrap()["files"].items().iter().map(|f| f["name"].str_or_empty().to_owned()).collect();
 		names.sort_unstable();
 		assert_eq!(names, ["a.md", "b.md", "c.md"], "the files after the refused one still went in");
+
+		let _ = std::fs::remove_dir_all(&root);
+	}
+
+	#[test]
+	fn a_drop_copies_its_files_links_one_folder_and_names_the_rest() {
+		let root = scratch_dir("mixed-drop");
+		let (first, second, loose) = (root.join("first"), root.join("second"), root.join("loose.md"));
+		std::fs::create_dir_all(&first).unwrap();
+		std::fs::create_dir_all(&second).unwrap();
+		write_text_atomic(&loose, "# Loose\n").unwrap();
+		let app = gs_services::App::new(Paths::new(root.join("data"), root.join("home"), root.join("tmp"), root.clone()), None);
+		let created = app.stores.spaces.create_space(&json!({ "name": "Probability" })).unwrap();
+		let space_id = created["id"].str_or_empty().to_owned();
+
+		let err = drop_into_space(&app, &space_id, &[first.clone(), loose, second]).unwrap_err();
+		assert_eq!(err, "A space links one folder, so second was left out.");
+		let space = app.stores.spaces.get_space(&space_id).unwrap();
+		assert!(space["linkedFolder"].str_or_empty().ends_with("first"), "the first folder is linked");
+		assert!(space["files"].items().iter().any(|f| f["name"].str_or_empty() == "loose.md"), "the loose file went in");
+
+		let again = drop_into_space(&app, &space_id, std::slice::from_ref(&first)).unwrap_err();
+		assert_eq!(again, "This space already has a folder.");
 
 		let _ = std::fs::remove_dir_all(&root);
 	}

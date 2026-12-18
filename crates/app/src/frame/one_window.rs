@@ -3,13 +3,14 @@
 
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Task, Window};
 
 use super::Frame;
 use crate::bridge;
 use crate::kit::deadlines::model::DeadlineSeed;
-use crate::kit::files_in::{PickOptions, dropped_folder, pick_paths};
+use crate::kit::files_in::{PickOptions, pick_paths};
 use crate::kit::notice::NoticeSpec;
 use crate::kit::one_window::fits_two_columns;
 use crate::look::quiet;
@@ -17,18 +18,17 @@ use crate::motion::travel::PageRenderer;
 use crate::pages::deadline_dialog_state::{DeadlineDialogInit, DeadlineDialogState};
 use crate::pages::progress::ProgressModel;
 use crate::pages::{Place, SpacePage};
-use crate::records::files_ops::{copy_paths_into_space, link_first_folder_now};
+use crate::records::files_ops::{copy_paths_into_space, drop_into_space, link_first_folder_now};
 use crate::view_state::{OpenRightFile, RightTab};
 
-/// Background native picker and file/folder I/O tasks owned by `Frame`.
+/// The native picker task owned by `Frame`.
 pub(super) struct OneWindowTasks {
 	picker: Task<()>,
-	io: Task<()>,
 }
 
 impl Default for OneWindowTasks {
 	fn default() -> Self {
-		Self { picker: Task::ready(()), io: Task::ready(()) }
+		Self { picker: Task::ready(()) }
 	}
 }
 
@@ -287,44 +287,35 @@ impl Frame {
 
 	/// Files and folders dropped on the sidebar's Files.
 	pub(crate) fn drop_paths_into_space(&mut self, space_id: SharedString, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
-		match dropped_folder(&paths) {
-			Some(folder) => self.run_link_folder(space_id, folder.to_string_lossy().into_owned(), cx),
-			None => self.run_add_files(space_id, paths, cx),
-		}
+		self.run_on_space("one-window-drop", space_id, move |app, space| drop_into_space(app, space, &paths), cx);
 	}
 
 	fn run_add_files(&mut self, space_id: SharedString, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
-		if paths.is_empty() {
-			return;
+		if !paths.is_empty() {
+			self.run_on_space("one-window-add-files", space_id, move |app, space| copy_paths_into_space(app, space, &paths), cx);
 		}
-		let Some(app) = self.app.clone() else { return };
-		let space = space_id.to_string();
-		self.one_window.io = bridge::read(
-			cx,
-			"one-window-add-files",
-			move || copy_paths_into_space(&app, &space, &paths),
-			move |frame, result, cx| {
-				if let Err(why) = result.and_then(|r| r) {
-					eprintln!("[frame] couldn't add files to space {space_id}: {why}");
-					frame.notify_notice(NoticeSpec { space_color: None, words: why.into(), error: true, undo: None }, cx);
-				}
-			},
-		);
 	}
 
 	fn run_link_folder(&mut self, space_id: SharedString, folder: String, cx: &mut Context<Self>) {
+		self.run_on_space("one-window-link-folder", space_id, move |app, space| link_first_folder_now(app, space, &folder), cx);
+	}
+
+	/// Runs a pick's or a drop's work on `space_id` and puts what it refused in a notice. Each runs
+	/// to its end, so a newer drop never drops an older one's notice.
+	fn run_on_space(&mut self, label: &'static str, space_id: SharedString, work: impl FnOnce(&Arc<gs_services::App>, &str) -> Result<(), String> + Send + 'static, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
 		let space = space_id.to_string();
-		self.one_window.io = bridge::read(
+		bridge::read(
 			cx,
-			"one-window-link-folder",
-			move || link_first_folder_now(&app, &space, &folder),
+			label,
+			move || work(&app, &space),
 			move |frame, result, cx| {
 				if let Err(why) = result.and_then(|r| r) {
-					eprintln!("[frame] couldn't link folder to space {space_id}: {why}");
+					eprintln!("[frame] {label} on space {space_id}: {why}");
 					frame.notify_notice(NoticeSpec { space_color: None, words: why.into(), error: true, undo: None }, cx);
 				}
 			},
-		);
+		)
+		.detach();
 	}
 }
