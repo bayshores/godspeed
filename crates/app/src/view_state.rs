@@ -87,6 +87,31 @@ pub(crate) enum RightTab {
 	Deadlines,
 }
 
+/// How a PDF is displayed in the right-column File preview pane.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PdfViewMode {
+	#[default]
+	SinglePage,
+	Continuous,
+}
+
+impl PdfViewMode {
+	fn as_str(self) -> &'static str {
+		match self {
+			PdfViewMode::SinglePage => "single",
+			PdfViewMode::Continuous => "continuous",
+		}
+	}
+
+	fn parse(raw: &str) -> Option<PdfViewMode> {
+		match raw {
+			"single" => Some(PdfViewMode::SinglePage),
+			"continuous" => Some(PdfViewMode::Continuous),
+			_ => None,
+		}
+	}
+}
+
 /// Open file currently inspected inside a workspace's right-column `File` tab.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct OpenRightFile {
@@ -117,6 +142,7 @@ pub(crate) struct ViewState {
 	pub(crate) drafts: BTreeMap<String, LessonDraft>,
 	pub(crate) follow: bool,
 	pub(crate) text_size: f32,
+	pub(crate) pdf_view_mode: PdfViewMode,
 	/// Views the learner picked, under the keys below: a space's Files view and open folders, a
 	/// lesson's panel, the plan row open, and the mock code language.
 	pub(crate) kept: BTreeMap<String, Json>,
@@ -134,6 +160,7 @@ impl Default for ViewState {
 			drafts: BTreeMap::new(),
 			follow: true,
 			text_size: DEFAULT_TEXT_SIZE,
+			pdf_view_mode: PdfViewMode::default(),
 			kept: BTreeMap::new(),
 			right_tabs: BTreeMap::new(),
 			open_right_files: BTreeMap::new(),
@@ -217,6 +244,7 @@ impl ViewState {
 			window: obj.get("window").and_then(parse_window),
 			follow: obj.get("follow").and_then(Json::as_bool).unwrap_or(true),
 			text_size: obj.get("text_size").and_then(as_finite_f32).map_or(DEFAULT_TEXT_SIZE, snap_text_size),
+			pdf_view_mode: obj.get("pdf_view_mode").and_then(Json::as_str).and_then(PdfViewMode::parse).unwrap_or_default(),
 			..Default::default()
 		};
 		let panes = obj.get("panes").and_then(Json::as_obj).into_iter().flatten().filter(|(key, _)| !GONE_PANES.contains(&key.as_str()));
@@ -275,6 +303,7 @@ impl ViewState {
 		}
 		root.insert("follow", self.follow);
 		root.insert("text_size", f64::from(snap_text_size(self.text_size)));
+		root.insert("pdf_view_mode", self.pdf_view_mode.as_str());
 		Json::Obj(root)
 	}
 }
@@ -362,6 +391,21 @@ impl ViewStateStore {
 		self.dirty = true;
 		self.save();
 		snapped
+	}
+
+	/// Reads the saved PDF preview view mode.
+	pub(crate) fn pdf_view_mode(&self) -> PdfViewMode {
+		self.state.pdf_view_mode
+	}
+
+	/// Updates the saved PDF preview view mode and writes the file immediately.
+	pub(crate) fn set_pdf_view_mode(&mut self, mode: PdfViewMode) {
+		if self.state.pdf_view_mode == mode {
+			return;
+		}
+		self.state.pdf_view_mode = mode;
+		self.dirty = true;
+		self.save();
 	}
 
 	/// Keeps or, with None, forgets the view under `key`, and writes the file when it changed.
@@ -595,8 +639,10 @@ mod tests {
 		let dir = TempDir::new("round-trip");
 		let path = ViewStateStore::path_in(&dir.0);
 		let mut store = ViewStateStore::load(path.clone());
+		assert_eq!(store.pdf_view_mode(), PdfViewMode::SinglePage, "older saved state without pdf_view_mode defaults to SinglePage");
 		assert!(store.state().follow, "Follow defaults to on");
 		assert_eq!(store.state().text_size, 1.0);
+		assert_eq!(store.pdf_view_mode(), PdfViewMode::SinglePage);
 
 		store.state.window = Some(SavedWindow { mode: WindowMode::Maximized, x: 40., y: 60., width: 1440., height: 900. });
 		store.state.set_pane_width("lesson-dock", 380.);
@@ -614,6 +660,7 @@ mod tests {
 		store.state.drafts.insert("chat_blank".to_owned(), LessonDraft { composer: "   \n ".to_owned(), questions: BTreeMap::new() });
 		store.state.follow = false;
 		store.state.text_size = 1.25;
+		store.set_pdf_view_mode(PdfViewMode::Continuous);
 		store.set_kept(MOCK_LANGUAGE_KEY.to_owned(), Some(Json::from("python")));
 		store.set_kept(MOCK_LANGUAGE_KEY.to_owned(), None);
 		store.save();
@@ -629,6 +676,7 @@ mod tests {
 		assert_eq!(got.pane_width("lesson-dock", 260., 340.), Some(340.), "pane width clamps to caller bounds");
 		assert!(!got.follow);
 		assert_eq!(got.text_size, 1.25);
+		assert_eq!(reloaded.pdf_view_mode(), PdfViewMode::Continuous);
 		assert_eq!(got.kept(MOCK_LANGUAGE_KEY), None, "a forgotten view stays forgotten");
 		assert_eq!(got.drafts.len(), 1, "blank draft was pruned on save");
 		let draft = got.drafts.get("chat_active").expect("active draft survives");
@@ -662,6 +710,7 @@ mod tests {
 		fsx::write_text_atomic(&path, legacy).unwrap();
 
 		let mut store = ViewStateStore::load(path.clone());
+		assert_eq!(store.pdf_view_mode(), PdfViewMode::SinglePage, "older saved state without pdf_view_mode defaults to SinglePage");
 		let q_old = store.state().drafts.get("chat_legacy").and_then(|d| d.questions.get("q_old"));
 		assert_eq!(q_old, Some(&QuestionDraft { selected: vec![0], confidence_index: Some(1), code: None, written: None }));
 

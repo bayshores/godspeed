@@ -9,6 +9,7 @@ mod made_list;
 pub(crate) mod middle_sheet;
 pub(crate) mod right_column;
 pub(crate) mod right_file;
+mod right_file_pdf;
 pub(crate) mod right_plan;
 pub(crate) mod right_switcher;
 

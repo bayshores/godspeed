@@ -32,7 +32,7 @@ use crate::records::Read;
 use crate::records::deadlines::{Deadline, Deadlines};
 use crate::records::feed::Feed;
 use crate::records::progress::{DeadlineProgress, LessonRow, SpaceProgress};
-use crate::view_state::{OpenRightFile, RightTab, ViewState};
+use crate::view_state::{OpenRightFile, PdfViewMode, RightTab, ViewState};
 
 /// What the Space landing page keeps between frames, for the space it was last opened on.
 pub(crate) struct ProgressPage {
@@ -270,6 +270,7 @@ pub(crate) struct ProgressModel {
 	pub(crate) right_open: bool,
 	pub(crate) right_tab: RightTab,
 	pub(crate) open_right_file: Option<OpenRightFile>,
+	pub(crate) pdf_view_mode: PdfViewMode,
 	pub(crate) find_input: Entity<InputState>,
 	pub(crate) find_query: String,
 	pub(crate) files_collapsed: HashSet<SharedString>,
@@ -377,6 +378,7 @@ impl ProgressModel {
 			right_open,
 			right_tab,
 			open_right_file,
+			pdf_view_mode: view.pdf_view_mode,
 			find_input: state.find.clone(),
 			find_query: find_q,
 			files_collapsed: state.files_collapsed.clone(),
