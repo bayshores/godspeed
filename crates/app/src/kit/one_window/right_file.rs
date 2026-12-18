@@ -19,7 +19,7 @@ use crate::kit::lesson::figure_image::inked_image;
 use crate::kit::menu::{self, MenuEnd, MenuItem};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::popup;
-use crate::kit::scroll_edges::with_edge_fades;
+use crate::kit::scroll_edges::with_panel_fades;
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, TipPlace, Words};
 use crate::kit::writing_row::OnPress;
@@ -103,7 +103,6 @@ pub(crate) fn right_file_view(
 	});
 
 	let content = preview_body(file, &snap, space_color, window, cx);
-	let sheet_bg = cx.look().tokens.surface.sheet;
 	let body: AnyElement = if scrollable {
 		let scroller = div()
 			.id(reg_fills("scroll:ow-file:body", "scrolls document pages to the foot"))
@@ -116,7 +115,7 @@ pub(crate) fn right_file_view(
 			.pb(px(16.))
 			.child(content)
 			.test_support();
-		with_edge_fades(scroller, file.body_scroll, sheet_bg).flex_1().min_h_0().into_any_element()
+		with_panel_fades(scroller, file.body_scroll).flex_1().min_h_0().mb(px(12.)).into_any_element()
 	} else {
 		div()
 			.id(reg_fills("ow-file:body", "scrolls document pages to the foot"))
