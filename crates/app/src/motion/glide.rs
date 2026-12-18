@@ -37,7 +37,7 @@ pub(crate) fn glide_card(id: &str, backdrop: Hsla, content: impl IntoElement, wi
 /// `content` in a box named `id` that comes in and goes as `shown` turns: its width glides between
 /// nothing and the content's own on the look's key move, with the row's `gap` beside it, so what
 /// stands beside it slides, and the content fades with it, taking no press as it goes. Under
-/// Reduce Motion it fades in place. Called every frame, with no content while there is none, so
+/// Reduce Motion it fades in place, its room there at once. Called every frame, with no content while there is none, so
 /// the first time it comes it comes from nothing; it draws nothing once it has gone.
 pub(crate) fn comes_and_goes(id: &str, shown: bool, gap: Pixels, content: Option<AnyElement>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let id = ElementId::Name(format!("glide:comes:{id}").into());
@@ -47,8 +47,9 @@ pub(crate) fn comes_and_goes(id: &str, shown: bool, gap: Pixels, content: Option
 		let room = to("room", if shown { 1. } else { 0. }, key, Travel::Place, window, cx);
 		(share, room)
 	});
-	// Leaving, its room waits for its fade, which under Reduce Motion is the only move.
-	let room = if shown { room } else { room.max(share) };
+	// Under Reduce Motion rooms change at once, so a leaving one keeps its whole room until its fade
+	// has ended, and nothing beside it slides.
+	let room = if !shown && share > 0. && cx.reduce_motion() { 1. } else { room };
 	let content = content.filter(|_| shown || share > 0.)?;
 	let outer = width_box(&id, room, content, window, cx).mr(-gap * (1. - room)).opacity(share);
 	let outer = if shown { outer } else { inert(outer) };
