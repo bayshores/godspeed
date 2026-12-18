@@ -8,7 +8,7 @@ use gpui_kit::component::input::{InputState, TextareaState};
 use gpui_kit::{App, Entity, Pixels, ScrollHandle, SharedString, WeakEntity};
 use gs_services::app::agent_models::Model;
 
-use super::plan::{PlanAt, ProblemsAt};
+use super::plan::PlanAt;
 use super::turn::TurnParts;
 use crate::derive::ideas::{ChatFact, IdeaFacts};
 use crate::frame::Frame;
@@ -38,10 +38,6 @@ pub(crate) struct LessonSeen {
 	pub(crate) failure: Option<SharedString>,
 	pub(crate) printed: bool,
 	pub(crate) open_problem: Option<OpenProblem>,
-	pub(crate) problem_folded: bool,
-	pub(crate) problem_picked: Vec<usize>,
-	pub(crate) problem_walked: Option<usize>,
-	pub(crate) problem_scroll: ScrollHandle,
 	pub(crate) end_notes: Option<EndNotesData>,
 	pub(crate) end_notes_arrived: Option<Moment>,
 	pub(crate) in_turn_id: Option<SharedString>,
@@ -89,10 +85,6 @@ impl LessonSeen {
 			failure: page.failure.as_ref().map(|failed| failed.line.clone()),
 			printed: page.printed,
 			open_problem: page.homework.open_problem.clone(),
-			problem_folded: page.homework.is_problem_folded(),
-			problem_picked: page.homework.problem_picked.clone(),
-			problem_walked: page.homework.problem_walked,
-			problem_scroll: page.homework.problem_scroll.clone(),
 			end_notes: page.homework.visible_end_notes(page.at_end).cloned(),
 			end_notes_arrived: page.homework.notes_arrived,
 			in_turn_id: page.in_turn_id().cloned(),
@@ -130,10 +122,8 @@ impl LessonSeen {
 			done: self.plan_done,
 			current: self.plan_current,
 			lit: self.plan_lit,
-			problems: self.problem_list.as_deref().map(|list| ProblemsAt {
-				list,
-				open: self.open_problem.as_ref().and_then(|p| p.number.as_deref()),
-			}),
+			problems: self.problem_list.as_deref(),
+			open_problem: self.open_problem.as_ref(),
 		}
 	}
 

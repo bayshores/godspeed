@@ -36,6 +36,10 @@ pub(crate) struct RightWorkspaceModel<'a> {
 	pub(crate) space_color: Option<usize>,
 	pub(crate) active_tab: RightTab,
 	pub(crate) plan: Option<RightPlanData>,
+	/// Whether the Plan tab has something to show, as the lesson page decides it.
+	pub(crate) has_plan: bool,
+	/// The open problem's card, first in the Plan tab, built only while that tab shows.
+	pub(crate) problem: Option<AnyElement>,
 	pub(crate) kept: &'a [KeptItem],
 	pub(crate) open_file: Option<RightFileData<'a>>,
 	pub(crate) deadlines_body: AnyElement,
@@ -117,7 +121,7 @@ pub(crate) fn right_workspace_column(model: RightWorkspaceModel<'_>, window: &mu
 		}
 	});
 
-	let has_live_plan = model.plan.is_some();
+	let has_live_plan = model.has_plan;
 	let has_plan_tab = has_live_plan || exiting_plan.is_some();
 	let has_file = model.open_file.is_some();
 	let tabs = available_right_tabs(has_plan_tab, has_file);
@@ -165,13 +169,13 @@ pub(crate) fn right_workspace_column(model: RightWorkspaceModel<'_>, window: &mu
 		)
 	});
 
-	let body: AnyElement = match (target_tab, &model.open_file, model.plan.as_ref()) {
+	let body: AnyElement = match (target_tab, &model.open_file, has_live_plan) {
 		(RightTab::File, Some(file), _) => {
 			let view = right_file_view(file, model.space_color, model.scrollable, window, cx);
 			wrap_swapped(view, body_opacity, body_top, model.scrollable)
 		}
-		(RightTab::Plan, _, Some(plan)) => {
-			let content = right_plan_tab_body(plan, model.kept, model.space_color, window, cx);
+		(RightTab::Plan, _, true) => {
+			let content = right_plan_tab_body(model.problem, model.plan.as_ref(), model.kept, model.space_color, window, cx);
 			let scrolled = scrollable_cards(content, model.scroll, model.scrollable, cx);
 			wrap_swapped(scrolled, body_opacity, body_top, model.scrollable)
 		}

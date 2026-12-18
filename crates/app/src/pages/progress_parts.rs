@@ -65,7 +65,7 @@ impl ProgressPage {
 		let (open, view, bytes) = (enlarged.open.clone(), enlarged.view.clone(), enlarged.bytes.clone());
 		let page = cx.entity();
 		let close = move |window: &mut Window, cx: &mut App| page.update(cx, |p, cx| p.close_enlarged_file(window, cx));
-		let shows = Shows { name: "file-focus", title: "Document" };
+		let shows = Shows { name: "file-focus", title: "Document".into() };
 		let body = move |height, window: &mut Window, cx: &mut App| {
 			enlarged_page((&bytes, true, &view), height, window, cx).unwrap_or_else(|| div().into_any_element())
 		};

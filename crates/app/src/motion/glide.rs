@@ -34,32 +34,31 @@ pub(crate) fn glide_card(id: &str, backdrop: Hsla, content: impl IntoElement, wi
 	glide_inner(id, Some(backdrop), Kind::Plain, content, window, cx)
 }
 
-/// `content` in a box named `id` that comes in and goes as `shown` turns: its width glides between
-/// nothing and the content's own on the look's key move, with the row's `gap` beside it, so what
-/// stands beside it slides, and the content fades with it, taking no press as it goes. Under
-/// Reduce Motion it fades in place, its room there at once. Called every frame, with no content while there is none, so
-/// the first time it comes it comes from nothing; it draws nothing once it has gone.
+/// How open a coming box's room is before its content starts to fade in.
+const OPEN_BEFORE_FADE: f32 = 0.88;
+
+/// `content` in a box named `id` that comes in and goes as `shown` turns, on the look's key move.
+/// Coming, its width glides from nothing to the content's own, with the row's `gap` beside it, so
+/// what stands beside it slides, and the content fades in once the room is nearly open. Going, the
+/// content fades out in its place, taking no press, and only then does its room glide shut. Either
+/// way it is never cut off while it shows. Under Reduce Motion rooms change at once. Called every
+/// frame, with no content while there is none, so the first time it comes it comes from nothing;
+/// it draws nothing once it has gone.
 pub(crate) fn comes_and_goes(id: &str, shown: bool, gap: Pixels, content: Option<AnyElement>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let id = ElementId::Name(format!("glide:comes:{id}").into());
 	let key = cx.look().moves.key;
 	let (share, room) = window.with_element_namespace(id.clone(), |window| {
-		let share = to("shown", if shown { 1. } else { 0. }, key, Travel::Tone, window, cx);
-		let room = to("room", if shown { 1. } else { 0. }, key, Travel::Place, window, cx);
+		// The fade as last drawn, which keeps the room open while the content still shows.
+		let last = window.use_keyed_state("last-share", cx, |_, _| 0_f32);
+		let room = to("room", if shown || *last.read(cx) > 0. { 1. } else { 0. }, key, Travel::Place, window, cx);
+		let share = to("shown", if shown && room >= OPEN_BEFORE_FADE { 1. } else { 0. }, key, Travel::Tone, window, cx);
+		last.update(cx, |last, _| *last = share);
 		(share, room)
 	});
-	// Under Reduce Motion rooms change at once, so a leaving one keeps its whole room until its fade
-	// has ended, and nothing beside it slides.
-	let room = if !shown && share > 0. && cx.reduce_motion() { 1. } else { room };
-	let content = content.filter(|_| shown || share > 0.)?;
+	let content = content.filter(|_| shown || share > 0. || room > 0.)?;
 	let outer = width_box(&id, room, content, window, cx).mr(-gap * (1. - room)).opacity(share);
 	let outer = if shown { outer } else { inert(outer) };
 	Some(outer.id(id).test_support().into_any_element())
-}
-
-/// `content` in a box named `id` that glides to the content's width when it changes.
-pub(crate) fn glide_width(id: &str, content: impl IntoElement, window: &mut Window, cx: &mut App) -> AnyElement {
-	let id = ElementId::Name(format!("glide:wide:{id}").into());
-	width_box(&id, 1., content, window, cx).id(id).test_support().into_any_element()
 }
 
 /// A box `room` of the way to its content's width, gliding to that width as it changes. Before its

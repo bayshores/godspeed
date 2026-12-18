@@ -59,7 +59,7 @@ One key is bright, the one Enter presses: Submit answer, or the ask key under ch
 
 ### Open problems
 
-In study, practice and homework lessons, the open problem lies on a plate in the turn, over the writing row or pinned over the lesson text (`crates/app/src/kit/lesson/problem.rs`; §5.2), with no field of its own.
+In study, practice and homework lessons, the open problem stands beside the chat, in the right column's Plan tab or over the chat from the plan bar (`crates/app/src/kit/lesson/problem.rs`; §5.2), with no field of its own.
 
 - Learner works in the lesson's one field, in the writing row. Each message is a plain `text` input: work on the problem. The field reads "Your work or a question": a question about the problem is the same kind of message. The three "Stuck?" keys send their words as such a message.
 - A choice problem carries `options` (2 to 8 labels) and `multiSelect` on its `problem` call (`problem_choice_fields`, `problem_choice_problems`: the pose is refused with fewer, more, an empty label, or `multiSelect` alone; the statement never lists the choices). The open problem shows them as lettered rows under the statement, the same rows and keys as a quiz (`crates/app/src/kit/lesson/choices.rs`, `choice_keys.rs`). Unlike a quiz's, the options are never shuffled, and the pose's result tells the teacher each one's letter (`shown_options_note`). Picks clear on Send and when the problem changes. Send is open with a pick or work. The message is `I picked A and C.` (`problem_message`, `crates/app/src/derive/lesson_layout.rs`), then a blank line and the work when there is any. Nothing is graded: the teacher reads the letters like any other work. The terminal prints the same letters. The transcript card keeps the choices as a lettered list.

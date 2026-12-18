@@ -42,6 +42,10 @@ const GONE: { words: RegExp; say: string }[] = [
 		say: "Settings, Teacher (the Teaching tab, its Space rules page, the Demos, Figures and PDF reading switches and the separate graph tools switch are gone)",
 	},
 	{
+		words: /\bWhole problem\b|\bturn-whole\b|\b(?:[Pp]inned|[Ff]olded) (?:problem|strip)\b|\bproblem strip\b/,
+		say: "the open problem in the right column's Plan tab, or over the chat from the plan bar's Open (the strip pinned over the chat, folded and opened by Whole problem, is gone)",
+	},
+	{
 		words: /\b(?:BrailleSpinner|print_reveal|stepped_list|stream_cursor|reading_pulse)\b|\bblock cursor\b|\bprint reveal\b/i,
 		say: "the rise (`rise_since`, `rise_list`), the letter reveal's caret or the breathing wash (the stepped reveals, the braille spinner and the block cursor are gone)",
 	},	{
@@ -129,7 +133,7 @@ describe("a removed thing", () => {
 			"The strip's peek offers Go to.",
 			"See kit/teacher_popover.rs.",
 			"Sum them with cost_summary for Graph costs.",
-			"Drag the Hue strip, or read the lesson's problem strip.",
+			"Drag the Hue strip, or read the lesson's notes strip.",
 			"The teacher's sheet under its key lists what runs.",
 			"Open Place::CheatSheet(id) from the deadline page.",
 			"Midterm 2 cheat sheet.pdf opens like any file.",
@@ -152,6 +156,10 @@ describe("a removed thing", () => {
 			"Patch it with graph_tools_patch.",
 			"Filter by TOGGLEABLE_TOOLS.",
 			"Its rules show in Settings, Teacher, on the Teaching card.",
+			"Press Whole problem to read it all.",
+			"Click ctl:lesson:turn-whole.",
+			"The pinned problem folds once the learner sends.",
+			"The open problem stands first in the Plan tab, whole from its first line.",
 			"A print reveal under a BrailleSpinner.",
 			"Press All N chats under the sidebar's Space overview row.",
 		];
@@ -229,8 +237,11 @@ describe("a removed thing", () => {
 			`83: say ${GONE[19]!.say}`,
 			`84: say ${GONE[19]!.say}`,
 			`85: say ${GONE[19]!.say}`,
-			`87: say ${GONE[GONE.length - 2]!.say}`,
-			`88: say ${GONE[GONE.length - 1]!.say}`,
+			`87: say ${GONE[GONE.length - 3]!.say}`,
+			`88: say ${GONE[GONE.length - 3]!.say}`,
+			`89: say ${GONE[GONE.length - 3]!.say}`,
+			`91: say ${GONE[GONE.length - 2]!.say}`,
+			`92: say ${GONE[GONE.length - 1]!.say}`,
 		]);
 	});
 });

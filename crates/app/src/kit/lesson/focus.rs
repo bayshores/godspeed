@@ -1,11 +1,11 @@
-//! A diagram or figure enlarged over the lesson: it covers
+//! A diagram, figure, page or problem enlarged over the lesson: it covers
 //! the lesson area, names what it shows, and closes with Close or Esc.
 
 use std::rc::Rc;
 
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Pixels, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Pixels, SharedString, TestSupportExt as _, Window, div, px};
 
 use crate::kit::dialog::Open;
 use crate::kit::glass;
@@ -22,7 +22,7 @@ const HEAD_GAP: f32 = 8.;
 /// What an enlarged view shows: its name for ids and the word over it.
 pub(crate) struct Shows {
 	pub(crate) name: &'static str,
-	pub(crate) title: &'static str,
+	pub(crate) title: SharedString,
 }
 
 /// Covers a lesson `room_h` tall with `body`, which is drawn `height` tall under the title row.

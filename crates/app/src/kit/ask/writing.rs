@@ -41,7 +41,7 @@ pub(crate) fn writing_row(model: &AskModel, leading: Option<AnyElement>, framed:
 	let space_color = model.space.as_ref().map(|s| s.color_index);
 	let ask_btn = model.ask.clone();
 	let words = if model.study_file_only { "Study file" } else { "Send" };
-	trailing.push(send_key(
+	trailing.extend(send_key(
 		PAGE,
 		RowKey {
 			thing: "ask",

@@ -268,7 +268,8 @@ fn prepare_first(cx: &mut HeadlessAppContext, window: AnyWindowHandle, page: &En
 			page.set_fixture_work(Some(work), Vec::new(), cx);
 		});
 	});
-	play_for(cx, window, 300);
+	// Stop comes as the turn starts: its room opens, then it fades in.
+	play_for(cx, window, QUIET);
 }
 
 fn prepare_wait(cx: &mut HeadlessAppContext, window: AnyWindowHandle, page: &Entity<LessonPage>, wrong: usize) {

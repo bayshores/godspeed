@@ -12,11 +12,13 @@ use super::Frame;
 use crate::derive::ideas::{FileFact, IdeaFacts};
 use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY};
 use crate::derive::plan_map::plan_branches;
+use crate::kit::lesson::problem::{problem_card, problem_over};
 use crate::kit::one_window::right_plan::{RightHomeworkItem, RightPlanData, RightPlanStep};
-use crate::kit::one_window::right_switcher::{RightWorkspaceModel, right_workspace_column};
+use crate::kit::one_window::right_switcher::{RightWorkspaceModel, resolve_right_tab, right_workspace_column};
 use crate::kit::one_window::{ChatColumns, INLINE_BODY_PAD_X, chat_columns, fits_two_columns, middle_inner_width};
 use crate::kit::reg_fills;
 use crate::kit::writing_row::OnPress;
+use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
 use crate::look::quiet;
 use crate::motion::travel::PageRenderer;
@@ -115,13 +117,28 @@ fn render_space_chat(
 ) -> AnyElement {
 	let kept_items = lesson_model.kept_items(cx);
 	let plan_data = lesson_model.plan_for_right(cx).map(|snap| build_right_plan(snap, &lesson_model.page, cx));
-	let has_active_plan = plan_data.is_some();
+	let accent = cx.look().tokens.spot(Some(progress_model.space.color_index));
+	let (has_active_plan, problem_id, over_chat) = {
+		let page = lesson_model.page.read(cx);
+		(page.has_active_plan(), page.homework.open_problem.as_ref().map(|p| p.tool_call_id.clone()), matches!(page.enlarged, Some((Enlarged::Problem, ..))))
+	};
+	// The problem's card is built only for the Plan tab, and never while it shows over the chat.
+	let card = |plan_tab: bool, window: &mut Window, cx: &mut App| (plan_tab && !over_chat).then(|| problem_card(&lesson_model.page, accent, window, cx)).flatten();
+	// A new problem brings the Plan tab back to its top, where its card stands.
+	let seen_problem = window.use_keyed_state("lesson:plan-problem", cx, |_, _| problem_id.clone());
+	if *seen_problem.read(cx) != problem_id {
+		if problem_id.is_some() {
+			progress_model.side_scroll.set_offset(gpui_kit::point(px(0.), px(0.)));
+		}
+		seen_problem.update(cx, |seen, _| *seen = problem_id);
+	}
 
 	let right = match progress_model.shown.ready() {
 		Some(shown) => {
 			let open_file_id = progress_model.open_right_file.as_ref().map(|f| &f.file_id);
 			let hovered_page = lesson_model.hovered_citation_page(open_file_id, cx);
 			let open_file = quiet::space_right_file_data(progress_model, shown, has_active_plan, hovered_page);
+			let problem = card(resolve_right_tab(progress_model.right_tab, has_active_plan, open_file.is_some()) == RightTab::Plan, window, cx);
 			let deadlines_body = quiet::space_right_deadlines_body(progress_model, shown, false, window, cx);
 			let tab_frame = progress_model.frame.clone();
 			let tab_space = progress_model.space.id.clone();
@@ -134,6 +151,8 @@ fn render_space_chat(
 					space_color: Some(progress_model.space.color_index),
 					active_tab: progress_model.right_tab,
 					plan: plan_data,
+					has_plan: has_active_plan,
+					problem,
 					kept: &kept_items,
 					open_file,
 					deadlines_body,
@@ -148,7 +167,8 @@ fn render_space_chat(
 			Some(right)
 		}
 		None => {
-			plan_data.map(|plan| {
+			has_active_plan.then(|| {
+				let problem = card(true, window, cx);
 				let tab_frame = progress_model.frame.clone();
 				let tab_space = progress_model.space.id.clone();
 				let on_select_tab = Rc::new(move |tab: RightTab, _: &mut Window, cx: &mut App| {
@@ -159,7 +179,9 @@ fn render_space_chat(
 						workspace_key: progress_model.space.id.clone(),
 						space_color: Some(progress_model.space.color_index),
 						active_tab: RightTab::Plan,
-						plan: Some(plan),
+						plan: plan_data,
+						has_plan: has_active_plan,
+						problem,
 						kept: &kept_items,
 						open_file: None,
 						deadlines_body: div().into_any_element(),
@@ -175,17 +197,19 @@ fn render_space_chat(
 		}
 	};
 
-	let middle = middle_chat_for_shell(lesson_model, room, progress_model.right_open && right.is_some(), window, cx);
+	let right_shown = progress_model.right_open && right.is_some();
+	let middle = middle_chat_for_shell(lesson_model, room, right_shown, window, cx);
 	let shell = chat_columns(ChatColumns { room, right_open: progress_model.right_open, middle, right }, window, cx);
 	let lesson_over = (!outgoing).then(|| lesson_model.page.update(cx, |page, cx| page.enlarged_over(room.size.height, window, cx))).flatten();
+	let lesson_over = lesson_over.or_else(|| (!outgoing).then(|| problem_over(&lesson_model.page, accent, room.size.height, window, cx)).flatten());
 	let progress_over = if outgoing { Vec::new() } else { quiet::progress_overlays(progress_model, room.size.height, window, cx) };
 	wrap_lesson_workspace(room, shell, lesson_over, progress_over)
 }
 
-fn middle_chat_for_shell(lesson_model: &LessonModel, room: Room, right_open: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+fn middle_chat_for_shell(lesson_model: &LessonModel, room: Room, right_shown: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let mut middle_size = room.size;
-	middle_size.width = px(middle_inner_width(room, right_open, cx) + INLINE_BODY_PAD_X);
-	quiet::lesson_middle_sheet(lesson_model, Room::of(middle_size), window, cx)
+	middle_size.width = px(middle_inner_width(room, right_shown, cx) + INLINE_BODY_PAD_X);
+	quiet::lesson_middle_sheet(lesson_model, Room::of(middle_size), right_shown, window, cx)
 }
 
 fn wrap_lesson_workspace(room: Room, shell: AnyElement, lesson_over: Option<AnyElement>, extra_over: Vec<AnyElement>) -> AnyElement {

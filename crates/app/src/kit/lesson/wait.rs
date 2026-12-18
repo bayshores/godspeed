@@ -69,8 +69,8 @@ pub(crate) fn background_job_row(
 }
 
 /// The wait for `work`, with `steps` listed unless a job row lists them. Folded to nothing once the
-/// teacher is done. `show_reading` is false while an open problem stands in `Left` or `Pinned`.
-pub(crate) fn wait_block(page: &Entity<LessonPage>, work: Option<&Work>, steps: &[SharedString], teacher: &str, show_reading: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+/// teacher is done.
+pub(crate) fn wait_block(page: &Entity<LessonPage>, work: Option<&Work>, steps: &[SharedString], teacher: &str, window: &mut Window, cx: &mut App) -> AnyElement {
 	// Folding, it keeps what it last showed.
 	let work = work.filter(|work| work.is_waited_for()).map(|work| (work.clone(), steps.to_vec()));
 	glide_open_held("lesson:wait", work, |(work, steps), window, cx| {
@@ -83,7 +83,7 @@ pub(crate) fn wait_block(page: &Entity<LessonPage>, work: Option<&Work>, steps: 
 		let sentence = (work.turn_live && gone < 1.)
 			.then(|| div().w_full().opacity(1. - gone).child(sentence(&wait_sentence(teacher, work.cause, !shown_steps.is_empty()), cx)));
 		let steps_el = (work.turn_live && !shown_steps.is_empty()).then(|| step_rows(&shown_steps, work.opened, window, cx));
-		let reading = work.reading.as_ref().filter(|_| work.turn_live && show_reading).map(|figure| reading_row(figure, work.opened, window, cx));
+		let reading = work.reading.as_ref().filter(|_| work.turn_live).map(|figure| reading_row(figure, work.opened, window, cx));
 		let cards: Vec<AnyElement> = work.approvals.iter().enumerate().map(|(at, item)| approval_card(page, item, at, window, cx)).collect();
 		v_flex()
 			.id(reg("lesson:wait"))

@@ -1,5 +1,5 @@
-//! Right-column `Plan` card (vertical step list or homework problem list with `Plan map` and
-//! `End plan`) and separate hug-content `Kept` takeaways card.
+//! Right-column `Plan` tab: the open problem's card, the `Plan` card (vertical step list or
+//! homework problem list with `Plan map` and `End plan`) and the hug-content `Kept` takeaways card.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -66,28 +66,25 @@ impl RightPlanData {
 		(total > 0).then(|| SharedString::from(format!("{done}/{total}")))
 	}
 
-	/// Header word inside the `Plan` card (`Step N`, or the problem list's), never
-	/// repeating `Plan` or the `done/total` count shown in the switcher tab above.
+	/// Header word inside the `Plan` card (`Step N`, or `Problems`: the open one's card above
+	/// names it), never repeating `Plan` or the `done/total` count shown in the switcher tab above.
 	fn header_label(&self) -> SharedString {
 		if self.is_homework && !self.problems.is_empty() {
-			return if let Some(open) = self.problems.iter().find(|p| p.open) {
-				crate::records::lesson_sheets::problem_title(&open.number).into()
-			} else {
-				SharedString::from("Problems")
-			};
+			return SharedString::from("Problems");
 		}
 		let step_n = self.current.map(|i| i + 1).unwrap_or_else(|| (self.done + 1).min(self.total.max(1)));
 		SharedString::from(format!("Step {step_n}"))
 	}
 }
 
-/// Renders the `Plan` tab body: hug-content `Plan` card plus separate hug-content `Kept` card
-/// beneath it whenever kept takeaways exist.
-pub(crate) fn right_plan_tab_body(plan: &RightPlanData, kept: &[KeptItem], space_color: Option<usize>, window: &mut Window, cx: &mut App) -> AnyElement {
+/// Renders the `Plan` tab body: the open problem's card, the `Plan` card, and the `Kept` card
+/// beneath them whenever kept takeaways exist.
+pub(crate) fn right_plan_tab_body(problem: Option<AnyElement>, plan: Option<&RightPlanData>, kept: &[KeptItem], space_color: Option<usize>, window: &mut Window, cx: &mut App) -> AnyElement {
 	v_flex()
 		.w_full()
 		.gap(px(12.))
-		.child(right_plan_card(plan, space_color, cx))
+		.children(problem)
+		.children(plan.map(|plan| right_plan_card(plan, space_color, cx)))
 		.children(right_kept_card(kept, window, cx))
 		.into_any_element()
 }

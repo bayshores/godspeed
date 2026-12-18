@@ -1,6 +1,5 @@
-//! An open problem with choices, pinned over the conversation: whole while it is new, folded once
-//! the learner sends something so the teacher's reply has the room, opened again to pick from, and
-//! folded again by the pick it sends.
+//! An open problem with choices, whole beside the conversation: in the right column's Plan tab, or
+//! with no right column over the chat from the plan bar's Open. The conversation keeps its room.
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, ElementId, Entity, HeadlessAppContext, SharedString, px, size};
@@ -8,14 +7,14 @@ use gs_base::clock;
 
 use super::lesson_fixture::CHAT_ID;
 use super::lesson_views::{load_arrival, play_for};
-use super::reach::click_in_sight;
-use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, settle, views};
+use super::reach::{click_in_sight, show_open_problem};
+use super::{HEIGHT, WIDTHS, check_problem_shown, frames_asked_at_rest, open_in, resize, settle, views};
 use crate::derive::lesson_box::BoxAction;
 use crate::headless;
 use crate::kit::{ctl, reg};
 use crate::look::compose::Width;
 use crate::pages::Place;
-use crate::pages::lesson::{Block, LessonPage};
+use crate::pages::lesson::{Asking, Block, LessonPage, Waits};
 use crate::records::lesson_sheets::{OpenProblem, ProblemChoices, VisualFigure};
 
 const WELL: &str = r#"<svg width="420" height="220" viewBox="0 0 420 220" xmlns="http://www.w3.org/2000/svg"><title>Potential well</title><line x1="40" y1="20" x2="40" y2="200" stroke="var(--soft)" stroke-width="1.5"/><line x1="40" y1="110" x2="380" y2="110" stroke="var(--soft)" stroke-width="1.5"/><path d="M70,60 Q200,260 330,60" fill="none" stroke="var(--accent)" stroke-width="2"/><text x="340" y="130" font-size="16" fill="var(--ink)">u</text></svg>"#;
@@ -32,7 +31,6 @@ fn spin_problem() -> OpenProblem {
 		piece: None,
 		choices: Some(ProblemChoices { labels: (1..=4).map(|n| SharedString::from(format!("$\\theta'(0) = {n}$"))).collect(), multi_select: false }),
 		figure: Some(VisualFigure { tool_call_id: "p_spin".into(), svg: WELL.into(), failed: None }),
-		sent_after_open: false,
 		test: None,
 	}
 }
@@ -76,23 +74,11 @@ impl Opened {
 		self.rest();
 	}
 
-	fn say(&mut self, words: &str) {
-		self.cx.update(|cx| self.page.update(cx, |page, cx| page.writing.update(cx, |box_, cx| box_.set_text(words.to_owned(), cx))));
-		self.rest();
-		self.send();
-	}
-
-	/// The teacher's turn is over, as once its reply is written.
-	fn reply_done(&mut self) {
-		self.cx.update(|cx| self.page.update(cx, |page, cx| page.stop(cx)));
-		self.rest();
-	}
-
 	/// The frame keeps every layout rule, asks for no frame at rest, and is pictured as `state`.
 	fn check(&mut self, state: &str) {
 		let width = self.cx.update_window(self.window, |_, window, _| f32::from(window.viewport_size().width)).unwrap();
 		headless::save_picture(&mut self.cx, self.window, &format!("problem-choices-{state}-{width}"));
-		let breaches = check_frame_rules(&mut self.cx, self.window, self.class);
+		let breaches = check_problem_shown(&mut self.cx, self.window, self.class);
 		assert!(breaches.is_empty(), "a problem with choices, {state}, at {width}:\n{}", breaches.join("\n"));
 	}
 
@@ -109,79 +95,107 @@ fn column() -> ElementId {
 	reg("scroll:lesson:column")
 }
 
+impl Opened {
+	/// Puts away the problem shown over the chat, if it is there.
+	fn back_to_chat(&mut self) {
+		if self.shows(ctl("problem-focus", "close")) {
+			click_in_sight(&mut self.cx, self.window, ctl("problem-focus", "close"));
+			self.rest();
+		}
+	}
+}
+
 #[test]
-fn a_problem_with_choices_gives_the_room_to_the_reply_once_something_is_sent() {
+fn a_problem_with_choices_stands_beside_the_conversation_at_every_width() {
 	for at in WIDTHS {
 		let mut lesson = Opened::at(at, HEIGHT);
-		assert!(lesson.shows(choices()), "a new problem shows its choices at {}", at.0);
-		assert!(lesson.shows(ctl("lesson", "turn-whole")), "a new problem with choices has no Less key at {}", at.0);
-		lesson.check("new");
-		let before = lesson.high(column());
-
-		lesson.say("What is the spin rate?");
-		assert!(!lesson.shows(choices()), "the problem still covers the reply while the teacher writes it at {}", at.0);
-		let reading = lesson.high(column());
 		let sheet = lesson.high(crate::kit::reg_fills("lesson:sheet", "reaches the room's foot, where its writing row sits"));
-		assert!(reading > before && reading >= 0.45 * sheet, "the reply has {reading} of the sheet's {sheet} at {} (it had {before})", at.0);
-		lesson.reply_done();
-		lesson.check("folded");
-		assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "the folded problem asks frames at rest at {}", at.0);
-
-		lesson.press("turn-whole");
-		assert!(lesson.shows(choices()), "Whole problem did not open the choices at {}", at.0);
+		let reading = lesson.high(column());
+		assert!(reading >= 0.5 * sheet, "the conversation has {reading} of the sheet's {sheet} at {}", at.0);
+		show_open_problem(&mut lesson.cx, lesson.window);
+		assert!(lesson.shows(choices()), "the problem's choices are out of reach at {}", at.0);
+		lesson.check("new");
 		lesson.press("problem-choice-1");
-		assert!(lesson.shows(choices()), "a pick folded the problem before it was sent at {}", at.0);
 		lesson.check("picked");
+		lesson.back_to_chat();
+		assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "the chat asks frames at rest once the problem is put away at {}", at.0);
 		lesson.send();
 		assert_eq!(lesson.last_plate().as_deref(), Some("I picked B."));
-		assert!(!lesson.shows(choices()), "sending the pick did not fold the problem at {}", at.0);
 	}
 }
 
 #[test]
-fn a_problem_folded_over_a_pick_says_which_pick_send_takes() {
-	let picks = || ElementId::Name("cut:lesson:problem-picks".into());
-	for at in WIDTHS {
-		let mut lesson = Opened::at(at, HEIGHT);
-		lesson.press("problem-choice-2");
-		assert!(!lesson.shows(picks()), "the open choices already show the pick");
-		lesson.press("turn-whole");
-		assert!(!lesson.shows(choices()) && lesson.shows(picks()), "Less hid the pick without naming it at {}", at.0);
-		lesson.check("folded-over-a-pick");
-	}
-}
-
-#[test]
-fn a_number_key_opens_a_folded_problem_on_the_choice_it_picks() {
-	let mut lesson = Opened::at(WIDTHS[1], HEIGHT);
-	lesson.say("What is the spin rate?");
-	lesson.reply_done();
-	assert!(!lesson.shows(choices()), "the problem did not fold");
+fn a_number_key_picks_a_choice_of_the_problem_in_the_right_column() {
+	let mut lesson = Opened::at(WIDTHS[2], HEIGHT);
+	assert!(lesson.shows(choices()), "the right column does not show the problem");
 	lesson.cx.update_window(lesson.window, |_, window, cx| window.press("3", cx)).unwrap();
 	lesson.rest();
 	assert_eq!(lesson.cx.update(|cx| lesson.page.read(cx).homework.problem_picked.clone()), [2], "3 did not pick the third choice");
-	assert!(lesson.shows(choices()), "the pick was made out of sight");
+}
+
+/// Over the chat, the problem still takes the page's choice keys: a number picks.
+#[test]
+fn a_number_key_picks_a_choice_of_the_problem_shown_over_the_chat() {
+	let mut lesson = Opened::at(WIDTHS[0], HEIGHT);
+	show_open_problem(&mut lesson.cx, lesson.window);
+	assert!(lesson.cx.update(|cx| lesson.page.read(cx).has_open_modal()), "Open did not show the problem over the chat");
+	lesson.cx.update_window(lesson.window, |_, window, cx| window.press("2", cx)).unwrap();
+	lesson.rest();
+	assert_eq!(lesson.cx.update(|cx| lesson.page.read(cx).homework.problem_picked.clone()), [1], "2 did not pick the second choice over the chat");
+}
+
+/// A window widened while the problem shows over the chat draws it once: the Plan tab holds no
+/// second copy, so no id is drawn twice.
+#[test]
+fn a_problem_shown_over_the_chat_is_drawn_once_when_the_window_widens() {
+	let mut lesson = Opened::at(WIDTHS[0], HEIGHT);
+	show_open_problem(&mut lesson.cx, lesson.window);
+	resize(&mut lesson.cx, lesson.window, size(px(WIDTHS[2].0), px(HEIGHT)));
+	lesson.rest();
+	let drawn = lesson.cx.update_window(lesson.window, |_, window, _| window.find_all(reg("lesson:problem-statement")).len()).unwrap();
+	assert_eq!(drawn, 1, "the problem is drawn {drawn} times once the window widened");
+	assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "the widened window asks frames at rest");
+}
+
+/// A question waiting under the problem shown over the chat takes no key from it: a number picks
+/// neither the hidden question's choice nor the problem's.
+#[test]
+fn a_question_under_the_problem_shown_over_the_chat_takes_no_key() {
+	let mut lesson = Opened::at(WIDTHS[0], HEIGHT);
+	show_open_problem(&mut lesson.cx, lesson.window);
+	let question = Waits::Asking(Box::new(Asking::new(super::lesson_fixture::choice_question())));
+	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.set_fixture_waits(question, cx)));
+	lesson.rest();
+	lesson.cx.update_window(lesson.window, |_, window, cx| window.press("2", cx)).unwrap();
+	lesson.rest();
+	let (picked, chosen) = lesson.cx.update(|cx| {
+		let page = lesson.page.read(cx);
+		(page.homework.problem_picked.clone(), if let Waits::Asking(asking) = &page.waits { asking.picked } else { None })
+	});
+	assert_eq!((picked, chosen), (Vec::new(), None), "a key reached a choice hidden under the problem");
+}
+
+/// When the problem ends while it shows over the chat, the view closes and gives the keys back.
+#[test]
+fn the_problem_over_the_chat_closes_when_the_problem_ends() {
+	let mut lesson = Opened::at(WIDTHS[0], HEIGHT);
+	show_open_problem(&mut lesson.cx, lesson.window);
+	assert!(lesson.cx.update(|cx| lesson.page.read(cx).has_open_modal()), "Open did not show the problem over the chat");
+	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.set_fixture_open_problem(None, cx)));
+	lesson.rest();
+	assert!(!lesson.cx.update(|cx| lesson.page.read(cx).has_open_modal()), "the view stayed open with its problem gone");
+	assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "the chat asks frames at rest once the problem is gone");
 }
 
 #[test]
-fn a_folded_problem_shows_the_formula_it_asks_about() {
-	for at in WIDTHS {
-		let mut lesson = Opened::at(at, HEIGHT);
-		let statement = "Find the inverse Laplace transform of\n\n$$F(s)=\\frac{s+5}{s^2+2s+5}.$$".into();
-		let problem = OpenProblem { statement, figure: None, sent_after_open: true, ..spin_problem() };
-		lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.set_fixture_open_problem(Some(problem), cx)));
-		lesson.rest();
-		assert!(!lesson.shows(choices()), "the problem did not fold at {}", at.0);
-		lesson.check("folded-formula");
-	}
-}
-
-#[test]
-fn a_problem_with_choices_leaves_the_reply_room_in_a_short_window() {
+fn a_problem_with_choices_opens_whole_over_a_short_window() {
 	let mut lesson = Opened::at((720., Width::Narrow), 560.);
-	lesson.check("short-new");
-	lesson.say("What is the spin rate?");
-	lesson.reply_done();
-	lesson.check("short-folded");
-	assert!(!lesson.shows(choices()), "the problem still covers the reply in a short window");
+	// The plan bar holds Open beside the running plan's Map and End plan, all kept by the rules.
+	for key in ["problem-open", "plan-map-open", "end-plan"] {
+		assert!(lesson.shows(ctl("lesson", key)), "the plan bar lacks {key} with a problem open and a plan running");
+	}
+	lesson.check("short");
+	show_open_problem(&mut lesson.cx, lesson.window);
+	assert!(lesson.shows(choices()), "Open did not show the choices in a short window");
+	lesson.check("short-open");
 }

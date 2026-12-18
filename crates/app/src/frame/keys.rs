@@ -96,7 +96,9 @@ impl Frame {
 			cx.stop_propagation();
 			return;
 		}
-		if self.has_open_modal(cx) || under_sheet {
+		// The problem shown over the chat still takes the page's choice keys.
+		let problem_over = self.in_lesson() && !self.has_modal_other_than_enlarged(cx) && self.lesson.read(cx).problem_over_takes_keys();
+		if (self.has_open_modal(cx) && !problem_over) || under_sheet {
 			return;
 		}
 		if self.in_graph() {

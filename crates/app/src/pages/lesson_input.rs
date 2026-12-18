@@ -84,7 +84,7 @@ impl LessonPage {
 		if self.unsorted() {
 			return false;
 		}
-		let problem_choices = self.homework.has_pinned_problem(&self.waits).then(|| self.homework.open_problem.as_ref().and_then(|p| p.choices.as_ref()).map(|c| c.labels.len())).flatten();
+		let problem_choices = self.homework.problem_takes_picks(&self.waits).then(|| self.homework.open_problem.as_ref().and_then(|p| p.choices.as_ref()).map(|c| c.labels.len())).flatten();
 		let (count, walked, show_conf, has_pick, sure, can_submit, problem) = match (&self.waits, problem_choices) {
 			(Waits::Asking(asking), _) if asking.sent.is_none() && !asking.question.is_code() && asking.review_row.is_none() => {
 				let count = asking.question.choices().len();
@@ -109,10 +109,6 @@ impl LessonPage {
 		let effect = step_choice_keys(&mut state, input, count, in_rows || walked.is_some(), false, false, can_submit, show_conf, has_pick, sure);
 		if problem {
 			self.homework.problem_walked = state.walked;
-			// A key that walks or picks opens a folded problem, so the learner sees its choices.
-			if matches!(effect, ChoiceKeyEffect::Walk(_) | ChoiceKeyEffect::Toggle(_)) && self.homework.is_problem_folded() {
-				self.homework.problem_whole = Some(true);
-			}
 		} else if let Waits::Asking(asking) = &mut self.waits {
 			asking.walked = state.walked;
 		}
@@ -170,7 +166,7 @@ impl LessonPage {
 		};
 		let next_waiting = matches!(&self.waits, Waits::Nothing(Some(_)));
 		let writing = self.writing.read(cx);
-		let has_problem_picks = self.homework.has_pinned_problem(&self.waits) && !self.homework.problem_picked.is_empty();
+		let has_problem_picks = self.homework.problem_takes_picks(&self.waits) && !self.homework.problem_picked.is_empty();
 		let typed = writing.has_text(cx) || has_problem_picks;
 		let has_files = writing.has_files();
 		let loading_files = writing.is_loading_files();
@@ -201,7 +197,7 @@ impl LessonPage {
 			BoxAction::Next => self.press_next(cx),
 			BoxAction::Send => {
 				let raw = self.writing.read(cx).text(cx);
-				let use_picks = self.homework.has_pinned_problem(&self.waits) && !self.homework.problem_picked.is_empty();
+				let use_picks = self.homework.problem_takes_picks(&self.waits) && !self.homework.problem_picked.is_empty();
 				let words: SharedString = if use_picks {
 					problem_message(&self.homework.problem_picked, &raw).into()
 				} else {
@@ -217,7 +213,7 @@ impl LessonPage {
 					}
 					self.writing.update(cx, |box_, cx| box_.clear(cx));
 					if use_picks {
-						self.homework.picks_sent();
+						self.homework.problem_picked.clear();
 					}
 					self.persist_draft(cx);
 					self.send_steer(words, cx);
@@ -225,7 +221,7 @@ impl LessonPage {
 					let drafts = self.writing.update(cx, |box_, cx| box_.take_drafts(cx));
 					self.writing.update(cx, |box_, cx| box_.clear(cx));
 					if use_picks {
-						self.homework.picks_sent();
+						self.homework.problem_picked.clear();
 					}
 					self.persist_draft(cx);
 					self.send_learner_message(words, drafts, TurnCause::Message, cx);

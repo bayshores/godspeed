@@ -1,6 +1,6 @@
 //! Headless layout and interaction checks for lesson homework, figure, jump-to-end, and vault-notes layouts:
-//! - Wide (`1100` and up): the problem card, 360 to 520 wide, ending on the lesson sheet's line
-//! - Single column (`720`): the problem strip with "Whole problem" and "Less" gliding to rest
+//! - The open problem beside the chat: in the right column's Plan tab, or over the chat from the plan
+//!   bar's Open, from its first line, while the conversation keeps its room
 //! - Printed PDF problem with "As printed" toggle
 //! - Teacher-drawn themed SVG `visual` figure + jump-to-end key + multi-step plan fold
 //! - End-of-lesson vault notes row + status line
@@ -15,8 +15,8 @@ use gs_base::clock;
 
 use super::lesson_fixture::{self, CHAT_ID, PAGE_BYTES};
 use super::lesson_views::{load_arrival, play_for};
-use super::reach::click_in_sight;
-use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, settle, views};
+use super::reach::{click_in_sight, show_open_problem};
+use super::{HEIGHT, WIDTHS, check_frame_rules, check_problem_shown, frames_asked_at_rest, open_in, settle, views};
 use crate::headless;
 use crate::kit::{ctl, reg, reg_fills};
 use crate::look::compose::Width;
@@ -42,7 +42,6 @@ pub(super) fn long_homework_problem() -> OpenProblem {
 		piece: None,
 		choices: None,
 		figure: None,
-		sent_after_open: true,
 		test: None,
 	}
 }
@@ -63,7 +62,6 @@ fn printed_homework_problem() -> OpenProblem {
 		}),
 		choices: None,
 		figure: None,
-		sent_after_open: false,
 		test: None,
 	}
 }
@@ -111,7 +109,7 @@ fn sample_saved_end_notes() -> EndNotesData {
 
 #[test]
 pub(super) fn lesson_layout_screens_pass_at_all_four_widths() {
-	check_open_homework_split_and_pin();
+	check_open_problem_beside_the_chat();
 	check_printed_problem_visual_jump();
 	check_end_notes_strip_in_scroll();
 	check_end_notes_lifecycle_and_motion();
@@ -121,7 +119,7 @@ pub(super) fn lesson_layout_screens_pass_at_all_four_widths() {
 fn check_problem_choices_send_formatted_picks() {
 	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
 	let page = load_arrival(&mut cx, &frame);
-	let mut problem = OpenProblem { sent_after_open: false, ..long_homework_problem() };
+	let mut problem = long_homework_problem();
 	problem.choices = Some(ProblemChoices {
 		labels: vec![SharedString::from("2 meters"), SharedString::from("4 meters"), SharedString::from("8 meters")],
 		multi_select: true,
@@ -144,8 +142,10 @@ fn check_problem_choices_send_formatted_picks() {
 	assert_eq!(sent_plate.as_deref(), Some("I picked A and C."));
 }
 
-fn check_open_homework_split_and_pin() {
-	// 1. The wide Left split against the one-column Pinned strip, with the Whole problem and Less glide.
+fn check_open_problem_beside_the_chat() {
+	// 1. The open problem stands beside the chat, never over it: whole in the right column, or over
+	// the chat from the plan bar's Open, from its first line, coming to rest with no frames asked.
+	let sheet = || reg_fills("lesson:sheet", "reaches the room's foot, where its writing row sits");
 	for reduce_motion in [false, true] {
 		for (window_width, expected_width) in WIDTHS {
 			let (mut cx, window, frame) = open_in(size(px(window_width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
@@ -155,23 +155,15 @@ fn check_open_homework_split_and_pin() {
 			settle(&mut cx, window);
 			let breaches = check_frame_rules(&mut cx, window, expected_width);
 			assert!(breaches.is_empty(), "homework problem breaches at {window_width} (reduce={reduce_motion}):\n{}", breaches.join("\n"));
-
-			let card_id = || reg_fills("lesson:problem-card", "reaches the lesson sheet's foot beside it");
-			let is_card = cx.update_window(window, |_, window, _| window.try_find(card_id()).is_some()).unwrap();
-			assert!(!is_card, "single-column lesson at {window_width} should pin the problem as a strip");
-			assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("lesson", "turn-whole")).is_some()).unwrap(), "folded strip at {window_width} should show Whole problem key");
-			// Whole problem, then Less, each gliding to rest with no frames asked after.
-			click_in_sight(&mut cx, window, ctl("lesson", "turn-whole"));
+			let (reading, whole) = cx.update_window(window, |_, window, _| (window.find(reg("scroll:lesson:column")).bounds().size.height, window.find(sheet()).bounds().size.height)).unwrap();
+			assert!(reading >= whole * 0.5, "the conversation keeps {reading:?} of the sheet's {whole:?} at {window_width}");
+			show_open_problem(&mut cx, window);
 			play_for(&mut cx, window, 400);
 			settle(&mut cx, window);
-			assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "strip still animating after unfolding at {window_width}");
-			let after_open = check_frame_rules(&mut cx, window, expected_width);
-			assert!(after_open.is_empty(), "unfolded strip breaches at {window_width}:\n{}", after_open.join("\n"));
-			click_in_sight(&mut cx, window, ctl("lesson", "turn-whole"));
-			play_for(&mut cx, window, 400);
-			settle(&mut cx, window);
-			assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "strip still animating after refolding at {window_width}");
-			assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "homework screen asks frames at rest ({window_width})");
+			assert!(cx.update_window(window, |_, window, _| window.try_find(reg("lesson:problem-statement")).is_some()).unwrap(), "the problem's text is out of reach at {window_width}");
+			assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the problem still moves after it showed at {window_width}");
+			let shown = check_problem_shown(&mut cx, window, expected_width);
+			assert!(shown.is_empty(), "the problem shown whole at {window_width}:\n{}", shown.join("\n"));
 		}
 	}
 }
@@ -185,14 +177,15 @@ fn check_printed_problem_visual_jump() {
 		settle(&mut cx, window);
 		let breaches = check_frame_rules(&mut cx, window, expected_width);
 		assert!(breaches.is_empty(), "printed problem breaches at {window_width}:\n{}", breaches.join("\n"));
+		show_open_problem(&mut cx, window);
 		click_in_sight(&mut cx, window, ctl("lesson", "piece-printed"));
 		settle(&mut cx, window);
 		assert!(cx.update(|cx| page.read(cx).printed), "As printed toggle did not switch printed state");
-		let breaches_after = check_frame_rules(&mut cx, window, expected_width);
+		let breaches_after = check_problem_shown(&mut cx, window, expected_width);
 		assert!(breaches_after.is_empty(), "printed problem (as printed) breaches at {window_width}:\n{}", breaches_after.join("\n"));
 	}
 
-	// 2b. A typed problem with the teacher's figure under it, opened whole where the strip folds it.
+	// 2b. A typed problem with the teacher's figure under it.
 	for (window_width, expected_width) in WIDTHS {
 		let (mut cx, window, frame) = open_in(size(px(window_width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
 		let page = load_arrival(&mut cx, &frame);
@@ -205,12 +198,9 @@ fn check_printed_problem_visual_jump() {
 		cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_open_problem(Some(problem), cx)));
 		settle(&mut cx, window);
 		let shown = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| window.try_find(reg("lesson:problem-figure")).is_some()).unwrap();
-		if !shown(&mut cx) {
-			click_in_sight(&mut cx, window, ctl("lesson", "turn-whole"));
-			settle(&mut cx, window);
-		}
+		show_open_problem(&mut cx, window);
 		assert!(shown(&mut cx), "problem figure missing at {window_width}");
-		let breaches = check_frame_rules(&mut cx, window, expected_width);
+		let breaches = check_problem_shown(&mut cx, window, expected_width);
 		assert!(breaches.is_empty(), "problem figure breaches at {window_width}:\n{}", breaches.join("\n"));
 		if window_width == 1500. {
 			headless::save_picture(&mut cx, window, "problem-figure-1500");

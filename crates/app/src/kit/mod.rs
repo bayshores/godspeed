@@ -48,7 +48,6 @@ pub(crate) mod keys;
 pub(crate) mod knob;
 pub(crate) mod lesson;
 pub(crate) mod marks;
-pub(crate) mod measured;
 pub(crate) mod menu;
 pub(crate) mod message_files;
 pub(crate) mod meters;

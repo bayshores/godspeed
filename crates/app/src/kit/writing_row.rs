@@ -18,7 +18,7 @@ use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::compose::is_short;
-use crate::motion::glide::{comes_and_goes, glide, glide_open_held, glide_width};
+use crate::motion::glide::{comes_and_goes, glide, glide_open_held};
 use crate::motion::moment::Moment;
 use crate::motion::swap::Swap;
 use crate::motion::{self, Travel};
@@ -144,14 +144,15 @@ pub(crate) fn space_row_key(page: &str, key: RowKey, going: bool, space_color: O
 	faded_key(page, key, false, going, space_color, window, cx)
 }
 
-/// The box's Send key, which comes only once there is something to send. Until then a lit Send's
-/// room stays empty, so nothing beside it moves when words typed bring it in; one that comes
-/// switched off, or as Study file, is a little narrower or wider, and its room glides there. It
-/// fades out as it last stood, taking no press, and new words slide in as the old ones go.
-pub(crate) fn send_key(page: &str, key: RowKey, nothing_to_send: bool, space_color: Option<usize>, window: &mut Window, cx: &mut App) -> AnyElement {
+/// The box's Send key, which comes only once there is something to send: its room glides open as
+/// it fades in, so the keys before it slide aside, and shut as it fades out, as it last stood and
+/// taking no press. One that comes switched off, or as Study file, is a little narrower or wider,
+/// and its room glides there; new words slide in as the old ones go.
+pub(crate) fn send_key(page: &str, key: RowKey, nothing_to_send: bool, space_color: Option<usize>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let (key_mv, swap_mv) = (cx.look().moves.key, cx.look().moves.next);
 	let thing = key.thing;
 	let now = (!nothing_to_send).then(|| (key.words.clone(), key.bright, key.off));
+	// `shown` follows the same move as the room's fade, so words change unseen while it is gone.
 	let (shown, last, swap) = window.with_element_namespace(ctl(page, thing), |window| {
 		let shown = motion::to("shown", if nothing_to_send { 0. } else { 1. }, key_mv, Travel::Tone, window, cx);
 		let last = motion::held("send", now, window, cx);
@@ -159,7 +160,7 @@ pub(crate) fn send_key(page: &str, key: RowKey, nothing_to_send: bool, space_col
 		(shown, last, swap)
 	});
 	let key = match last {
-		Some((words, bright, off)) if nothing_to_send && shown > 0. => RowKey { words, bright, off, ..key },
+		Some((words, bright, off)) if nothing_to_send => RowKey { words, bright, off, ..key },
 		_ => key,
 	};
 	let drawn = swap.update(cx, |swap, cx| {
@@ -168,16 +169,9 @@ pub(crate) fn send_key(page: &str, key: RowKey, nothing_to_send: bool, space_col
 		}
 		swap.drawn(swap_mv, window, cx)
 	});
-	let body = if shown <= 0. {
-		// Unseen words of no name, so neither tests nor VoiceOver find a key there.
-		let tokens = &cx.look().tokens;
-		let words = Words::new(drawn.content, Role::MainKey, tokens.text.on_main);
-		div().flex().flex_none().items_center().h(tokens.size.key).px(tokens.space.key_side).invisible().child(words)
-	} else {
-		let made = faded_key(page, RowKey { words: drawn.content, ..key }, false, nothing_to_send, space_color, window, cx);
-		div().flex_none().relative().left(drawn.off.0).top(drawn.off.1).opacity(shown * drawn.opacity).child(made)
-	};
-	glide_width(&format!("{page}:{thing}"), body, window, cx)
+	let made = faded_key(page, RowKey { words: drawn.content, ..key }, false, nothing_to_send, space_color, window, cx);
+	let body = div().flex_none().relative().left(drawn.off.0).top(drawn.off.1).opacity(drawn.opacity).child(made).into_any_element();
+	comes_and_goes(&format!("{page}:{thing}"), !nothing_to_send, KEYS_GAP, Some(body), window, cx)
 }
 
 /// The failure over the row, in a well that glides open above it, its words fading in, and shut

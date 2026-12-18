@@ -331,19 +331,33 @@ fn check_sheet(cx: &mut HeadlessAppContext, window: AnyWindowHandle, sheet: &str
 	if part.is_empty() {
 		return vec![format!("the sheet {sheet} is not drawn")];
 	}
+	[part_rules(&part, viewport, least), hangs, lit].concat()
+}
+
+/// The frame rules on a part that covers the page on purpose, read alone.
+fn part_rules(part: &[Found], viewport: Size<Pixels>, least: rules::KeyHeights) -> Vec<String> {
 	[
-		rules::inside_the_window(&part, viewport),
-		rules::not_covered(&part),
-		rules::no_text_cut_off(&part),
-		rules::hollow_boxes(&part),
-		rules::under_the_scrollbar(&part),
-		rules::almost_fits(&part),
-		rules::control_over_region(&part),
-		rules::accessibility(&part, least),
-		hangs,
-		lit,
+		rules::inside_the_window(part, viewport),
+		rules::not_covered(part),
+		rules::no_text_cut_off(part),
+		rules::hollow_boxes(part),
+		rules::under_the_scrollbar(part),
+		rules::almost_fits(part),
+		rules::control_over_region(part),
+		rules::accessibility(part, least),
 	]
 	.concat()
+}
+
+/// Checks the frame while the open problem shows. Over the chat, opened from the plan bar, it
+/// covers the page on purpose, so the rules read it alone; in the right column, the whole frame.
+fn check_problem_shown(cx: &mut HeadlessAppContext, window: AnyWindowHandle, class: Width) -> Vec<String> {
+	let (found, lit, viewport, least) = read_frame(cx, window);
+	let over = rules::within(found, "reg:focus:problem-focus");
+	if over.is_empty() {
+		return check_frame_rules(cx, window, class);
+	}
+	[part_rules(&over, viewport, least), lit].concat()
 }
 
 /// Checks every geometric rule (rules 1 to 3, 5, 8 to 12 and hollow box), and that no view lights

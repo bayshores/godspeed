@@ -77,22 +77,24 @@ fn a_window_with_no_space_makes_one_to_type_in() {
 	}
 }
 
-/// An empty space's box has no Send. A word typed brings it in, lit, in the room kept for it, so the
-/// model key beside it stays where it was.
+/// An empty space's box has no Send and keeps no room for it: the model key ends the row. A word
+/// typed brings Send in, lit, at the row's end, and the model key slides aside for it.
 #[test]
-fn a_word_typed_brings_send_in_where_its_room_was() {
+fn a_word_typed_brings_send_in_and_the_model_key_slides_aside() {
 	let (_scratch, app) = silent_scratch_app();
 	let (mut cx, window, frame) = open_live(app.clone(), 1440., Place::NewSpace);
 	wait_for_made_space(&mut cx, window, &frame, &app, None);
 	settle(&mut cx, window);
-	let model = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| window.find(ElementId::Name("cut:study:model".into())).bounds()).unwrap();
+	let model = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| window.find(ctl("study", "model")).bounds()).unwrap();
 	let before = model(&mut cx);
 	assert!(!shows(&mut cx, window, ctl("study", "ask")), "an empty box shows Send");
 	headless::save_picture(&mut cx, window, "plus-box-empty-1440");
 	cx.update_window(window, |_, window, cx| window.input("A test on Friday", cx)).unwrap();
 	settle(&mut cx, window);
 	assert!(shows(&mut cx, window, ctl("study", "ask")), "words typed did not bring Send in");
-	assert_eq!(model(&mut cx), before, "the model key moved as Send came in");
+	let (after, send) = (model(&mut cx), cx.update_window(window, |_, window, _| window.find(ctl("study", "ask")).bounds()).unwrap());
+	assert!((send.right() - before.right()).abs() <= px(1.), "the empty box kept room for Send: the model key ended at {:?}, Send ends at {:?}", before.right(), send.right());
+	assert!(after.right() < send.left(), "the model key did not slide aside for Send: {after:?} beside {send:?}");
 	let breaches = check_frame_rules(&mut cx, window, Width::Wide);
 	assert!(breaches.is_empty(), "the box with words: {breaches:?}");
 	headless::save_picture(&mut cx, window, "plus-box-typed-1440");
@@ -258,8 +260,11 @@ fn film(cx: &mut HeadlessAppContext, window: AnyWindowHandle, count: usize) -> V
 		.collect()
 }
 
-/// Send fades in as the first letter is typed and out as the box is cleared, evenly: no frame at
-/// 120 a second moves its look by more than a tenth, and it is whole within a third of a second.
+/// Send fades in as the first letter is typed, once its room is nearly open, and out as the box is
+/// cleared, evenly: no frame at 120 a second moves its look by more than a tenth, and it is whole
+/// within half a second.
+/// The model key slides over to make Send's room, so the look is read from the model key's place
+/// with Send there to Send's end, which holds the model key all the way and changes only by Send.
 #[test]
 fn send_fades_in_and_out_evenly() {
 	let (_scratch, app) = silent_scratch_app();
@@ -268,17 +273,22 @@ fn send_fades_in_and_out_evenly() {
 	settle(&mut cx, window);
 	let empty = headless::picture(&mut cx, window, "plus-send-empty");
 	cx.update_window(window, |_, window, cx| window.input("A", cx)).unwrap();
-	let coming = film(&mut cx, window, 40);
+	let coming = film(&mut cx, window, 60);
 	settle(&mut cx, window);
-	let send = cx.update_window(window, |_, window, _| window.find(ctl("study", "ask")).bounds()).unwrap();
+	let send = cx
+		.update_window(window, |_, window, _| {
+			let (model, send) = (window.find(ctl("study", "model")).bounds(), window.find(ctl("study", "ask")).bounds());
+			gpui_kit::Bounds::from_corners(gpui_kit::point(model.left(), send.top().min(model.top())), gpui_kit::point(send.right(), send.bottom().max(model.bottom())))
+		})
+		.unwrap();
 	let whole = headless::picture(&mut cx, window, "plus-send-whole");
 	cx.update_window(window, |_, window, cx| window.press("backspace", cx)).unwrap();
-	let going = film(&mut cx, window, 40);
+	let going = film(&mut cx, window, 60);
 	for (name, shots, from, to) in [("in", &coming, &empty, &whole), ("out", &going, &whole, &empty)] {
 		let line = shares(shots, from, to, send);
 		let step = line.windows(2).map(|pair| (pair[1] - pair[0]).abs()).fold(0., f64::max);
 		assert!(step <= 0.1, "Send fading {name} moves {step:.2} of its look in one frame: {line:.2?}");
-		assert!(line.last().is_some_and(|last| (last - 1.).abs() < 0.02), "Send fading {name} is not done in a third of a second: {line:.2?}");
+		assert!(line.last().is_some_and(|last| (last - 1.).abs() < 0.02), "Send fading {name} is not done in half a second: {line:.2?}");
 	}
 }
 

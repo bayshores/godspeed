@@ -3,14 +3,13 @@
 
 use std::collections::HashMap;
 
-use gpui_kit::{Context, ScrollHandle, SharedString, Task, Window};
+use gpui_kit::{Context, ScrollHandle, SharedString, Task, Window, point, px};
 use gs_core::messages::input_events::ChatInput;
 use gs_core::session::turn_cause::TurnCause;
 
 use super::lesson::{LessonPage, Waits};
 use super::lesson_turns::TurnRollback;
 use crate::bridge;
-use crate::derive::lesson_layout::problem_folded;
 use crate::motion::moment::Moment;
 use crate::records::lesson_sheets::{EndNotesData, LessonExtras, OpenProblem, ProblemListItem, fetch_problem_piece_png};
 
@@ -18,14 +17,11 @@ use crate::records::lesson_sheets::{EndNotesData, LessonExtras, OpenProblem, Pro
 pub(crate) struct LessonHomework {
 	pub(crate) open_problem: Option<OpenProblem>,
 	pub(crate) problem_list: Vec<ProblemListItem>,
-	/// Learner's explicit Whole problem (`Some(true)`) / Less (`Some(false)`) toggle for the
-	/// current problem; resets to `None` when the next problem opens.
-	pub(crate) problem_whole: Option<bool>,
 	/// Choice indices picked on an open problem that carries choices.
 	pub(crate) problem_picked: Vec<usize>,
 	/// The open problem's choice row walked to by the keys.
 	pub(crate) problem_walked: Option<usize>,
-	/// Internal scroll handle for the open problem plate in `Left` or `Pinned`.
+	/// The open problem's scroll over the chat, while the plan bar opened it.
 	pub(crate) problem_scroll: ScrollHandle,
 	/// End-of-lesson vault note chips and status line when saved or saving.
 	pub(crate) end_notes: Option<EndNotesData>,
@@ -55,7 +51,6 @@ impl LessonHomework {
 		Self {
 			open_problem: None,
 			problem_list: Vec::new(),
-			problem_whole: None,
 			problem_picked: Vec::new(),
 			problem_walked: None,
 			problem_scroll: ScrollHandle::new(),
@@ -75,7 +70,6 @@ impl LessonHomework {
 	pub(crate) fn reset(&mut self) {
 		self.open_problem = None;
 		self.problem_list.clear();
-		self.problem_whole = None;
 		self.problem_picked.clear();
 		self.problem_walked = None;
 		self.end_notes = None;
@@ -90,36 +84,9 @@ impl LessonHomework {
 		self._piece_load = Task::ready(());
 	}
 
-	/// Whether an open problem is pinned (no waiting question overrides it).
-	pub(crate) fn has_pinned_problem(&self, waits: &Waits) -> bool {
+	/// Whether the open problem takes the choice keys and picks: one is open and no question waits.
+	pub(crate) fn problem_takes_picks(&self, waits: &Waits) -> bool {
 		self.open_problem.is_some() && !matches!(waits, Waits::Asking(_))
-	}
-
-	/// Whether the pinned problem is folded: once something was sent, while no pick waits for Send,
-	/// unless the learner's own key says otherwise.
-	pub(crate) fn is_problem_folded(&self) -> bool {
-		let Some(problem) = &self.open_problem else { return false };
-		problem_folded(problem.sent_after_open && self.problem_picked.is_empty(), self.problem_whole)
-	}
-
-	/// The learner sent something: the open problem folds now, since the record that says so is read
-	/// again only once the whole reply is written. True when this was the first thing sent on it, for
-	/// a send that fails to take back.
-	pub(super) fn learner_sent(&mut self) -> bool {
-		self.open_problem.as_mut().is_some_and(|problem| !std::mem::replace(&mut problem.sent_after_open, true))
-	}
-
-	/// The first thing sent on the open problem never went out.
-	pub(super) fn first_send_failed(&mut self) {
-		if let Some(problem) = &mut self.open_problem {
-			problem.sent_after_open = false;
-		}
-	}
-
-	/// The picks went out, so a problem opened to pick from folds again and the reply has the room.
-	pub(super) fn picks_sent(&mut self) {
-		self.problem_picked.clear();
-		self.problem_whole = None;
 	}
 
 	/// The vault notes strip shown right now, or None while dismissed or mid-lesson with older
@@ -155,9 +122,10 @@ impl LessonPage {
 		let prev_id = self.homework.open_problem.as_ref().map(|p| p.tool_call_id.clone());
 		let next_id = extras.open_problem.as_ref().map(|p| p.tool_call_id.clone());
 		if prev_id != next_id {
-			self.homework.problem_whole = None;
 			self.homework.problem_picked.clear();
 			self.homework.problem_walked = None;
+			// A new problem reads from its first line, also when it replaces one shown over the chat.
+			self.homework.problem_scroll.set_offset(point(px(0.), px(0.)));
 		} else if let (Some(prev), Some(next)) = (&self.homework.open_problem, &mut extras.open_problem)
 			&& let (Some(prev_piece), Some(next_piece)) = (&prev.piece, &mut next.piece)
 			&& next_piece.bytes.is_none()
@@ -262,17 +230,10 @@ impl LessonPage {
 		self.dispatch_turn_input(input, rollback, TurnCause::OpenProblem, cx);
 	}
 
-	/// Toggles "Whole problem" / "Less" for the pinned problem.
-	pub(crate) fn toggle_problem_whole(&mut self, cx: &mut Context<Self>) {
-		let folded = self.homework.is_problem_folded();
-		self.homework.problem_whole = Some(folded);
-		cx.notify();
-	}
-
 	/// Picks or toggles a choice on the open problem plate.
 	pub(crate) fn pick_problem_choice(&mut self, at: usize, cx: &mut Context<Self>) {
 		// The problem's card stays while a question waits, but the box answers the question then.
-		if !self.homework.has_pinned_problem(&self.waits) {
+		if !self.homework.problem_takes_picks(&self.waits) {
 			return;
 		}
 		let Some(choices) = self.homework.open_problem.as_ref().and_then(|p| p.choices.as_ref()) else { return };
@@ -340,7 +301,6 @@ impl LessonPage {
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn set_fixture_open_problem(&mut self, problem: Option<OpenProblem>, cx: &mut Context<Self>) {
 		self.homework.open_problem = problem;
-		self.homework.problem_whole = None;
 		self.homework.problem_picked.clear();
 		if self.homework.open_problem.is_some() {
 			self.waits = Waits::Nothing(None);
@@ -394,21 +354,6 @@ mod tests {
 			saved_line: Some(SharedString::from(if saving { "Saving to Obsidian" } else { "Saved to Obsidian" })),
 			obsidian: true,
 		}
-	}
-
-	#[test]
-	fn a_problem_folds_as_something_is_sent_and_opens_again_when_that_fails() {
-		let mut hw = LessonHomework::new();
-		hw.open_problem = Some(OpenProblem { tool_call_id: "p".into(), number: None, statement: "Solve.".into(), part: None, piece: None, choices: None, figure: None, sent_after_open: false, test: None });
-		assert!(hw.learner_sent() && hw.is_problem_folded());
-		hw.first_send_failed();
-		assert!(!hw.is_problem_folded(), "nothing was sent");
-		assert!(hw.learner_sent() && !hw.learner_sent(), "only the first one folds it");
-		hw.problem_picked = vec![1];
-		assert!(!hw.is_problem_folded(), "a pick waits for Send");
-		hw.problem_whole = Some(true);
-		hw.picks_sent();
-		assert!(hw.is_problem_folded(), "opened to pick from, it folds once the pick went out");
 	}
 
 	#[test]

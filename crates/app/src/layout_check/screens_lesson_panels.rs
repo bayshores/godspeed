@@ -11,8 +11,8 @@ use gs_base::clock;
 
 use super::lesson_fixture::{CHAT_ID, PAGE_BYTES};
 use super::lesson_views::load_arrival;
-use super::reach::click_in_sight;
-use super::{HEIGHT, WIDTHS, check_dialog_rules, check_frame_rules, frames_asked_at_rest, open_in, settle, tab_to, views};
+use super::reach::{click_in_sight, show_open_problem};
+use super::{HEIGHT, WIDTHS, check_dialog_rules, check_frame_rules, check_problem_shown, frames_asked_at_rest, open_in, settle, tab_to, views};
 use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY, LessonDocument};
 use crate::headless;
 use crate::kit::one_window::TWO_COL_AT;
@@ -206,7 +206,7 @@ fn check_inline_rename_and_more_dialogs() {
 					}),
 					choices: None,
 					figure: None,
-					sent_after_open: false, test: None,
+					test: None,
 				}),
 				cx,
 			);
@@ -333,36 +333,6 @@ fn check_docks_citation_jump_and_resize_across_widths() {
 	}
 }
 
-/// With the Document panel docked at its narrowest, the lesson room is its narrowest (about 490
-/// points: a room of 820 less the panel's 320 and its gap). "Whole problem" shows exactly when the
-/// folded excerpt cuts the part as drawn: a part of 191 characters fills its four lines there, and
-/// one of 205 wraps to five, though at 56 characters a line it would be guessed to fit.
-#[test]
-fn whole_problem_shows_when_the_drawn_part_is_taller_than_the_folded_excerpt() {
-	let width = 880.;
-	let short = "(a) A ball is thrown straight up from a balcony twenty meters above the ground at fifteen meters per second; find when it reaches its highest point.";
-	let long = "(a) A ball is thrown straight up from a balcony twenty meters above the ground at fifteen meters per second; find when it reaches its highest point, how high that is, and when it lands, with g as 9.8 m/s².";
-	for (part, cut) in [(short, false), (long, true)] {
-		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
-		let page = seed_panels(&mut cx, &frame);
-		let problem = OpenProblem { tool_call_id: SharedString::from("p_long_part"), number: Some(SharedString::from("1")), statement: SharedString::from(part), part: Some(SharedString::from("a")), piece: None, choices: None, figure: None, sent_after_open: true, test: None };
-		cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_open_problem(Some(problem), cx)));
-		settle(&mut cx, window);
-		click_in_sight(&mut cx, window, ctl("head", "document"));
-		settle(&mut cx, window);
-		let (strip, excerpt, key) = cx
-			.update_window(window, |_, window, _| {
-				(window.find(reg("lesson:problem-strip")).bounds(), window.find(reg("clip:lesson:problem-excerpt")).bounds(), window.try_find(ctl("lesson", "turn-whole")).is_some())
-			})
-			.unwrap();
-		headless::save_picture(&mut cx, window, &format!("strip-part-{}-beside-document", part.len()));
-		assert!(strip.size.width < px(480.), "the lesson room is at its narrowest beside the Document panel: the strip is {:?} wide", strip.size.width);
-		assert_eq!(key, cut, "a part of {} characters in an excerpt {:?} tall: \"Whole problem\" shows only when the excerpt cuts it", part.len(), excerpt.size.height);
-		let breaches = check_frame_rules(&mut cx, window, crate::look::compose::Width::of(px(width)));
-		assert!(breaches.is_empty(), "{}", breaches.join("\n"));
-	}
-}
-
 fn portrait_hw_fixture() -> (Arc<[u8]>, Arc<[u8]>) {
 	use std::io::Cursor;
 	use image::{ImageFormat, Rgba, RgbaImage};
@@ -387,7 +357,7 @@ fn portrait_hw_fixture() -> (Arc<[u8]>, Arc<[u8]>) {
 }
 
 #[test]
-fn homework_pdf_problem_doc_panel_and_folded_strip_render_cleanly() {
+fn homework_pdf_problem_beside_the_doc_panel_renders_cleanly() {
 	let (full_arc, crop_arc) = portrait_hw_fixture();
 
 	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
@@ -404,7 +374,7 @@ fn homework_pdf_problem_doc_panel_and_folded_strip_render_cleanly() {
 		((SharedString::from("f_hw_portrait"), 1), full_arc.clone()),
 		((SharedString::from("f_hw_portrait"), 2), full_arc.clone()),
 	]);
-	let make_problem = |sent_after_open: bool| OpenProblem {
+	let problem = OpenProblem {
 		tool_call_id: SharedString::from("p_crop"),
 		number: Some(SharedString::from("1")),
 		statement: SharedString::from("Problem 1 statement."),
@@ -419,13 +389,13 @@ fn homework_pdf_problem_doc_panel_and_folded_strip_render_cleanly() {
 		}),
 		choices: None,
 		figure: None,
-		sent_after_open, test: None,
+		test: None,
 	};
 	cx.update(|cx| {
 		page.update(cx, |page, cx| {
 			page.set_fixture_panels(docs, pages, sample_stats(), cx);
 			page.set_fixture_waits(Waits::Nothing(None), cx);
-			page.set_fixture_open_problem(Some(make_problem(false)), cx);
+			page.set_fixture_open_problem(Some(problem.clone()), cx);
 		});
 	});
 	settle(&mut cx, window);
@@ -443,7 +413,8 @@ fn homework_pdf_problem_doc_panel_and_folded_strip_render_cleanly() {
 	let wide_open_breaches = check_frame_rules(&mut cx, window, crate::look::compose::Width::Wide);
 	assert!(wide_open_breaches.is_empty(), "wide open problem + right File tab breaches:\n{}", wide_open_breaches.join("\n"));
 
-	// 2. Narrow side-by-side doc_panel mode (880 < TWO_COL_AT): open strip + portrait doc-panel:page-1.
+	// 2. Narrow side-by-side doc_panel mode (880 < TWO_COL_AT): the problem open over the chat from
+	// the plan bar, beside the portrait doc-panel:page-1.
 	let (mut cx_d, win_d, frame_d) = open_in(size(px(880.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
 	let page_d = load_arrival(&mut cx_d, &frame_d);
 	let docs_d = vec![LessonDocument {
@@ -462,32 +433,23 @@ fn homework_pdf_problem_doc_panel_and_folded_strip_render_cleanly() {
 		page_d.update(cx, |page, cx| {
 			page.set_fixture_panels(docs_d, pages_d, sample_stats(), cx);
 			page.set_fixture_waits(Waits::Nothing(None), cx);
-			page.set_fixture_open_problem(Some(make_problem(false)), cx);
+			page.set_fixture_open_problem(Some(problem.clone()), cx);
 		});
 	});
 	settle(&mut cx_d, win_d);
 	click_in_sight(&mut cx_d, win_d, ctl("head", "document"));
 	settle(&mut cx_d, win_d);
-	let (strip_img, doc_page1) = cx_d
+	show_open_problem(&mut cx_d, win_d);
+	let (sheet_img, doc_page1) = cx_d
 		.update_window(win_d, |_, window, _| (window.find(reg("lesson:problem-piece-image")).bounds(), window.find(reg("doc-panel:page-1")).bounds()))
 		.unwrap();
-	let open_pic = headless::picture(&mut cx_d, win_d, "hw-doc-strip-open-880");
-	assert!(strip_img.size.width > strip_img.size.height * 2.5, "strip problem piece stretched vertically: {strip_img:?}");
-	assert!(headless::ink_in(&open_pic, strip_img) > 500, "strip problem piece rendered blank when Document panel opened");
+	let open_pic = headless::picture(&mut cx_d, win_d, "hw-doc-problem-open-880");
+	assert!(sheet_img.size.width > sheet_img.size.height * 2.5, "the open problem's piece stretched vertically: {sheet_img:?}");
+	assert!(headless::ink_in(&open_pic, sheet_img) > 500, "the open problem's piece rendered blank beside the Document panel");
 	let page_ratio = f32::from(doc_page1.size.height) / f32::from(doc_page1.size.width).max(1.0);
 	assert!((page_ratio - 792.0 / 612.0).abs() < 0.08, "doc-panel:page-1 shrank out of portrait aspect (ratio {page_ratio:.2}, bounds {doc_page1:?})");
-	let open_breaches = check_frame_rules(&mut cx_d, win_d, crate::look::compose::Width::of(px(880.)));
-	assert!(open_breaches.is_empty(), "open strip + doc panel breaches:\n{}", open_breaches.join("\n"));
-
-	// 3. Folded strip mode (`sent_after_open = true`) beside Document panel still draws crisp ink.
-	cx_d.update(|cx| page_d.update(cx, |p, cx| p.set_fixture_open_problem(Some(make_problem(true)), cx)));
-	settle(&mut cx_d, win_d);
-	let folded_strip = cx_d.update_window(win_d, |_, window, _| window.find(reg("lesson:problem-strip")).bounds()).unwrap();
-	let folded_img = cx_d.update_window(win_d, |_, window, _| window.find(reg("lesson:problem-piece-image")).bounds()).unwrap();
-	let visible_crop = folded_img.intersect(&folded_strip);
-	let folded_pic = headless::picture(&mut cx_d, win_d, "hw-doc-strip-folded-880");
-	assert!(visible_crop.size.height >= px(40.), "folded strip hid the cropped problem image: {visible_crop:?}");
-	assert!(headless::ink_in(&folded_pic, visible_crop) > 500, "folded strip problem piece rendered blank");
+	let open_breaches = check_problem_shown(&mut cx_d, win_d, crate::look::compose::Width::of(px(880.)));
+	assert!(open_breaches.is_empty(), "open problem + doc panel breaches:\n{}", open_breaches.join("\n"));
 }
 
 #[test]

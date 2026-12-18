@@ -87,7 +87,7 @@ pub(super) fn more_screens() -> Vec<(&'static str, &'static str, Screen)> {
 				..screen("overdue-card", space("spc_span", SpacePage::Progress), |cx, window, _| super::reach::open_the_corner_card(cx, window))
 			},
 		),
-		("lesson-layout:all", "reg:lesson:problem-strip", screen("open-problem", lesson(), open_problem)),
+		("lesson-layout:all", "reg:ow-right:problem", screen("open-problem", lesson(), open_problem)),
 		(
 			"move-offer:all",
 			"reg:lesson:move-offer",

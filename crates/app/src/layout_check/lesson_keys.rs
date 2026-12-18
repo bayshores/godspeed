@@ -21,7 +21,7 @@ use gs_services::app::agents::use_runtime;
 
 use super::lesson_fixture::{self, CHAT_ID, SPACE, choice_right};
 use super::lesson_views::{load_arrival, play_for, type_in};
-use super::reach::click_in_sight;
+use super::reach::{click_in_sight, show_open_problem};
 use super::rules::{self, Found};
 use super::{HEIGHT, WIDE, check_frame_rules, frames_asked_at_rest, hide_sidebar, open, open_in, settle, tab_order, views};
 use crate::derive::learner_files::LearnerFile;
@@ -300,10 +300,11 @@ fn the_stuck_keys_send_their_lines_and_stop_ends_the_turn() {
 	assert!(lesson.read(|page| matches!(page.waits, Waits::Nothing(_))), "Skip on the check card did not dismiss the active check");
 }
 
-/// The model key's left edge before a change and on each of the 40 frames after it.
+/// The model key's left edge before a change and on each of the 70 frames after it, which hold a
+/// leaving key's fade and then its room's glide.
 fn model_key_lefts(lesson: &mut Opened) -> Vec<f32> {
 	let mut lefts = vec![f32::from(lesson.bounds(ctl("lesson", "model")).left())];
-	for _ in 0..40 {
+	for _ in 0..70 {
 		super::step_frame(&mut lesson.cx, lesson.window);
 		lefts.push(f32::from(lesson.bounds(ctl("lesson", "model")).left()));
 	}
@@ -327,6 +328,24 @@ fn the_key_beside_stop_slides_as_stop_comes_and_goes() {
 	slid("Stop comes", &model_key_lefts(&mut lesson));
 	click_in_sight(&mut lesson.cx, lesson.window, ctl("lesson", "stop"));
 	slid("Stop goes", &model_key_lefts(&mut lesson));
+}
+
+/// Send takes no room until there is something to send: the first letter typed brings it in and
+/// the model key slides aside for it, and clearing the box slides it back.
+#[test]
+fn the_key_beside_send_slides_as_send_comes_and_goes() {
+	let mut lesson = Opened::at(WIDE);
+	assert!(!lesson.shows(ctl("lesson", "send")), "an empty box shows Send");
+	let input = lesson.read(|page| page.writing.clone());
+	lesson.cx.update_window(lesson.window, |_, window, cx| {
+		let input = input.read(cx).input().clone();
+		input.update(cx, |input, cx| input.focus(window, cx));
+		window.input("A", cx);
+	})
+	.unwrap();
+	slid("Send comes", &model_key_lefts(&mut lesson));
+	lesson.cx.update_window(lesson.window, |_, window, cx| window.press("backspace", cx)).unwrap();
+	slid("Send goes", &model_key_lefts(&mut lesson));
 }
 
 #[test]
@@ -493,7 +512,7 @@ fn number_keys_pick_a_problems_choice_and_enter_sends_it() {
 		piece: None,
 		choices: Some(ProblemChoices { labels: vec!["1/2".into(), "2/3".into()], multi_select: false }),
 		figure: None,
-		sent_after_open: false, test: None,
+		test: None,
 	};
 	lesson.cx.update(|cx| {
 		lesson.page.update(cx, |page, cx| {
@@ -570,7 +589,7 @@ fn continue_ideas_and_up_next_work_as_labeled() {
 	lesson.press("stop");
 	// With a problem open, Ideas aims at it first; its name row turns the list into the targets in
 	// place, and a target turns it back into that target's rows.
-	let problem = OpenProblem { tool_call_id: "p1".into(), number: Some("2".into()), statement: "Which is larger?".into(), part: None, piece: None, choices: None, figure: None, sent_after_open: true, test: None };
+	let problem = OpenProblem { tool_call_id: "p1".into(), number: Some("2".into()), statement: "Which is larger?".into(), part: None, piece: None, choices: None, figure: None, test: None };
 	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.set_fixture_open_problem(Some(problem), cx)));
 	lesson.play(300);
 	lesson.press("ideas");
@@ -713,7 +732,7 @@ fn a_kept_pick_goes_once_its_step_or_problem_is_gone() {
 	);
 
 	// Discard problem drops a pick on the problem it discards.
-	let problem = OpenProblem { tool_call_id: "p1".into(), number: Some("2".into()), statement: "Which is larger?".into(), part: None, piece: None, choices: None, figure: None, sent_after_open: true, test: None };
+	let problem = OpenProblem { tool_call_id: "p1".into(), number: Some("2".into()), statement: "Which is larger?".into(), part: None, piece: None, choices: None, figure: None, test: None };
 	let on_problem = Failed { line: "Network error".into(), pick: Some((IdeaPick::TeachMe, IdeaOn::Problem { number: Some("2".into()), warm_up: false })) };
 	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.set_fixture_open_problem(Some(problem), cx)));
 	lesson.keep_failure(&on_problem, &|_, _| {});
@@ -820,7 +839,7 @@ fn a_read_only_chats_writing_keys_show_switched_off_and_send_nothing() {
 	lesson.cx.update(|cx| lesson.page.update(cx, LessonPage::end_plan));
 	assert!(lesson.read(|page| page.plan_running), "End plan ended the plan of a read-only chat");
 
-	// A pinned problem's choice rows, and Return.
+	// An open problem's choice rows, shown over the chat from the plan bar, and Return.
 	let problem = OpenProblem {
 		tool_call_id: "p1".into(),
 		number: Some("2".into()),
@@ -829,11 +848,13 @@ fn a_read_only_chats_writing_keys_show_switched_off_and_send_nothing() {
 		piece: None,
 		choices: Some(ProblemChoices { labels: vec!["1/2".into(), "2/3".into()], multi_select: false }),
 		figure: None,
-		sent_after_open: false,
 		test: None,
 	};
 	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.set_fixture_open_problem(Some(problem), cx)));
 	lesson.play(300);
+	show_open_problem(&mut lesson.cx, lesson.window);
+	// A chat in no space has no right column, so the keys below reach the problem over the chat.
+	assert!(lesson.read(|page| page.has_open_modal()), "the problem is not shown over the chat");
 	assert!(off(&mut lesson, "problem-choice-0"), "a problem's choice is not switched off in a read-only chat");
 	for key in ["1", "enter"] {
 		lesson.cx.update_window(lesson.window, |_, window, cx| window.press(key, cx)).unwrap();

@@ -115,6 +115,15 @@ pub(super) fn open_the_corner_card(cx: &mut HeadlessAppContext, window: AnyWindo
 	}
 }
 
+/// Shows the open problem whole, as a learner would: it stands in the right column already, or
+/// the plan bar's Open shows it over the chat.
+pub(super) fn show_open_problem(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+	let open = ctl("lesson", "problem-open");
+	if cx.update_window(window, |_, window, _| window.try_find(open.clone()).is_some()).unwrap() {
+		click_and_settle(cx, window, open);
+	}
+}
+
 /// Clicks `control` once its region has scrolled it into sight, where it is drawn.
 pub(super) fn click_in_sight(cx: &mut HeadlessAppContext, window: AnyWindowHandle, control: ElementId) {
 	scroll_to(cx, window, &control);

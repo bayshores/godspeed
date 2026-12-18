@@ -260,7 +260,7 @@ fn graph_pick_topic_frames_cluster_in_view_above_bottom_drawer() {
 }
 
 #[test]
-fn homework_pdf_problem_renders_visible_image_when_document_panel_narrows_to_strip() {
+fn homework_pdf_problem_shows_its_page_over_the_chat_beside_the_document_panel() {
 	let seeded = seed_backend();
 	let (mut cx, window, frame) = open_live(seeded.app.clone(), 880., Place::SavedLesson(seeded.chat_id.clone().into()));
 	wait_until(&mut cx, window, "homework lesson and panels loaded", |cx| {
@@ -290,14 +290,14 @@ fn homework_pdf_problem_renders_visible_image_when_document_panel_narrows_to_str
 			file_id: SharedString::from("f_hw1"),
 			page: 1,
 			crop: [0.05, 0.1, 0.95, 0.55],
-			// Whole-page portrait aspect paired with landscape cropped bytes catches strip blank-crop regressions.
+			// Whole-page portrait aspect paired with landscape cropped bytes catches blank-crop regressions.
 			aspect: 612. / 792.,
 			bytes: Some(bytes),
 			caption: SharedString::from("Page 1"),
 		}),
 		choices: None,
 		figure: None,
-		sent_after_open: true, test: None,
+		test: None,
 	};
 
 	cx.update(|cx| {
@@ -310,35 +310,28 @@ fn homework_pdf_problem_renders_visible_image_when_document_panel_narrows_to_str
 	});
 	settle(&mut cx, window);
 
-	// Open the docked Document panel so the lesson narrows below 1000 px into strip mode.
+	// Beside the docked Document panel the chat has no right column, so the plan bar's Open shows
+	// the problem over it.
 	click_in_sight(&mut cx, window, ctl("head", "document"));
 	settle(&mut cx, window);
-	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("lesson:problem-strip")).is_some()).unwrap(), "lesson did not enter strip mode beside Document panel");
-
-	for mode in ["folded", "expanded"] {
-		if mode == "expanded" {
-			click_in_sight(&mut cx, window, ctl("lesson", "turn-whole"));
-			settle(&mut cx, window);
-		}
-		let (img_bounds, strip_bounds, scroll_bounds, bg) = cx
-			.update_window(window, |_, window, cx| {
-				let els = window.elements();
-				let img = els.iter().find(|el| el.path().last() == Some(&reg("lesson:problem-piece-image"))).map(|el| el.bounds());
-				let strip = els.iter().find(|el| el.path().last() == Some(&reg("lesson:problem-strip"))).map(|el| el.bounds());
-				let scroll = els.iter().find(|el| el.path().last() == Some(&reg("scroll:lesson:problem"))).map(|el| el.bounds());
-				(img, strip, scroll, cx.look().tokens.surface.well)
-			})
-			.unwrap();
-		let bounds = img_bounds.unwrap_or_else(|| panic!("lesson:problem-piece-image missing in strip ({mode}) mode"));
-		let shot = headless::picture(&mut cx, window, &format!("journey-hw-strip-{mode}"));
-		let visible = strip_bounds.map_or(bounds, |sb| bounds.intersect(&sb));
-		let visible = scroll_bounds.map_or(visible, |sc| visible.intersect(&sc));
-		let ink = headless::differing(&shot, visible, headless::pixel_of(bg), 12);
-		let (w, h) = (f32::from(visible.size.width), f32::from(visible.size.height));
-		assert!(w >= 120., "lesson:problem-piece-image collapsed horizontally in {mode} strip mode: {w:.1}x{h:.1}");
-		assert!(h >= 40., "lesson:problem-piece-image collapsed vertically in {mode} strip mode: {w:.1}x{h:.1}");
-		assert!(ink >= 200, "lesson:problem-piece-image painted blank in {mode} strip mode (ink={ink}, visible={visible:?})");
-	}
+	click_in_sight(&mut cx, window, ctl("lesson", "problem-open"));
+	settle(&mut cx, window);
+	let (img_bounds, scroll_bounds, bg) = cx
+		.update_window(window, |_, window, cx| {
+			let els = window.elements();
+			let img = els.iter().find(|el| el.path().last() == Some(&reg("lesson:problem-piece-image"))).map(|el| el.bounds());
+			let scroll = els.iter().find(|el| el.path().last() == Some(&reg("scroll:lesson:problem"))).map(|el| el.bounds());
+			(img, scroll, cx.look().tokens.surface.well)
+		})
+		.unwrap();
+	let bounds = img_bounds.expect("lesson:problem-piece-image missing over the chat");
+	let shot = headless::picture(&mut cx, window, "journey-hw-problem-open");
+	let visible = scroll_bounds.map_or(bounds, |sc| bounds.intersect(&sc));
+	let ink = headless::differing(&shot, visible, headless::pixel_of(bg), 12);
+	let (w, h) = (f32::from(visible.size.width), f32::from(visible.size.height));
+	assert!(w >= 120., "lesson:problem-piece-image collapsed horizontally: {w:.1}x{h:.1}");
+	assert!(h >= 40., "lesson:problem-piece-image collapsed vertically: {w:.1}x{h:.1}");
+	assert!(ink >= 200, "lesson:problem-piece-image painted blank (ink={ink}, visible={visible:?})");
 }
 
 #[test]

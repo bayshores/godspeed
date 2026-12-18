@@ -419,7 +419,7 @@ mod tests {
 
 	#[test]
 	fn a_problem_prints_its_test_under_its_statement() {
-		let problem = OpenProblem { tool_call_id: "p1".into(), number: None, statement: "Write two_sum in two_sum.py.".into(), part: None, piece: None, choices: None, figure: None, sent_after_open: false, test: None };
+		let problem = OpenProblem { tool_call_id: "p1".into(), number: None, statement: "Write two_sum in two_sum.py.".into(), part: None, piece: None, choices: None, figure: None, test: None };
 		assert_eq!(problem_text(&problem), "Problem\nWrite two_sum in two_sum.py.");
 		let choices = Some(ProblemChoices { labels: vec!["O(n)".into(), "O(n^2)".into()], multi_select: false });
 		assert_eq!(problem_text(&OpenProblem { choices, ..problem.clone() }), "Problem\nWrite two_sum in two_sum.py.\n  A. O(n)\n  B. O(n^2)");

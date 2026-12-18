@@ -53,8 +53,6 @@ pub(super) struct TurnRollback {
 	pub(super) pushed_skipped: Option<SharedString>,
 	/// A pick from Ideas, kept for Try again.
 	pub(super) pick: Option<(IdeaPick, IdeaOn)>,
-	/// It was the first thing sent on the open problem, which folded for it.
-	pub(super) first_on_problem: bool,
 }
 
 fn verdict_cue(verdict: Verdict) -> Option<Sound> {
@@ -244,12 +242,11 @@ impl LessonPage {
 		let files = draft_files(attachments.as_deref().unwrap_or_default());
 		let input = learner_message_input(&self.waits, self.plan_running, words.to_string(), attachments);
 		let (dismissed_waits, pushed_skipped) = self.pass_check(&input, cx);
-		let first_on_problem = self.homework.learner_sent();
 		let pushed_plate = !words.is_empty() || !files.is_empty();
 		if pushed_plate {
 			self.push_plate(words.clone(), files, cx);
 		}
-		let rollback = TurnRollback { text: (!words.is_empty()).then(|| words.to_string()), drafts, pushed_plate, dismissed_waits, pushed_skipped, first_on_problem, ..TurnRollback::default() };
+		let rollback = TurnRollback { text: (!words.is_empty()).then(|| words.to_string()), drafts, pushed_plate, dismissed_waits, pushed_skipped, ..TurnRollback::default() };
 		self.dispatch_turn_input(input, rollback, cause, cx);
 	}
 
@@ -265,8 +262,7 @@ impl LessonPage {
 		}
 		let input = ChatInput::Idea { pick, on: on.clone() };
 		let (dismissed_waits, pushed_skipped) = self.pass_check(&input, cx);
-		let first_on_problem = self.homework.learner_sent();
-		let rollback = TurnRollback { dismissed_waits, pushed_skipped, pick: Some((pick, on)), first_on_problem, ..TurnRollback::default() };
+		let rollback = TurnRollback { dismissed_waits, pushed_skipped, pick: Some((pick, on)), ..TurnRollback::default() };
 		self.dispatch_turn_input(input, rollback, TurnCause::Message, cx);
 	}
 
@@ -296,7 +292,6 @@ impl LessonPage {
 
 	pub(super) fn send_steer(&mut self, words: SharedString, cx: &mut Context<Self>) {
 		self.homework.dismiss_notes_on_send();
-		self.homework.learner_sent();
 		let Some(app) = self.app.clone() else {
 			// Fixed-snapshot test mode: record steer step locally.
 			self.steps.push(SharedString::from("Read your note"));
@@ -454,9 +449,6 @@ impl LessonPage {
 					}
 					Ok(Err(why)) | Err(why) => {
 						page.clear_turn_work();
-						if rollback.first_on_problem {
-							page.homework.first_send_failed();
-						}
 						if rollback.pushed_plate && matches!(page.blocks.last(), Some(Block::Plate(..))) {
 							Rc::make_mut(&mut page.blocks).pop();
 						}

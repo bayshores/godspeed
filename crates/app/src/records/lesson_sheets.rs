@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use gpui_kit::SharedString;
-use gs_core::messages::native_messages::{active_problem_of, is_learner_pick, user_facing_text_of};
+use gs_core::messages::native_messages::{active_problem_of, user_facing_text_of};
 use gs_core::messages::role::Role;
 use gs_json::Json;
 use gs_services::app::reading_pages::PieceQuery;
@@ -56,8 +56,6 @@ pub(crate) struct OpenProblem {
 	pub(crate) choices: Option<ProblemChoices>,
 	/// The teacher's figure, shown under the statement.
 	pub(crate) figure: Option<VisualFigure>,
-	/// True once the learner has sent a message or a pick from Ideas after this problem opened.
-	pub(crate) sent_after_open: bool,
 	/// In a folder chat, a coding problem's file and test with its latest run.
 	pub(crate) test: Option<TestWords>,
 }
@@ -184,9 +182,8 @@ pub(crate) fn extract_open_problem(raw: &Json, test: Option<TestShown>) -> Optio
 				}
 			})
 		});
-	let sent_after_open = messages[owner_pos + 1..].iter().any(|m| Role::User.is(m) || is_learner_pick(m));
 	let choices = parse_problem_choices(args);
-	Some(OpenProblem { tool_call_id: SharedString::from(active.tool_call_id), number, statement: SharedString::from(statement), part, piece, choices, figure, sent_after_open, test: test.as_ref().map(TestWords::of) })
+	Some(OpenProblem { tool_call_id: SharedString::from(active.tool_call_id), number, statement: SharedString::from(statement), part, piece, choices, figure, test: test.as_ref().map(TestWords::of) })
 }
 
 fn parse_problem_piece(piece: &Json) -> Option<ProblemPiece> {
@@ -401,7 +398,6 @@ mod tests {
 		let open = extract_open_problem(&chat, None).expect("open problem");
 		assert_eq!(open.number.as_deref(), Some("3"));
 		assert_eq!(open.part.as_deref(), Some("b"));
-		assert!(open.sent_after_open);
 		assert_eq!(open.choices.as_ref().map(|c| c.labels.len()), Some(2));
 		let piece = open.piece.expect("piece");
 		assert_eq!(piece.file_id.as_ref(), "f_hw1");

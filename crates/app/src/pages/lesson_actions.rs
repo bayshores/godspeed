@@ -4,7 +4,7 @@
 
 use std::rc::Rc;
 
-use gpui_kit::{AnyElement, App, AppContext as _, Context, Entity, IntoElement as _, Pixels, SharedString, Task, Window, div};
+use gpui_kit::{AnyElement, App, AppContext as _, Context, Entity, IntoElement as _, Pixels, SharedString, Task, Window, div, point, px};
 use gs_core::session::download_slug::slugify;
 use gs_core::session::session_markdown::session_markdown;
 use gs_services::spaces::move_chat_to_space;
@@ -79,6 +79,9 @@ impl LessonPage {
 	/// Shows `what` large over the lesson.
 	pub(crate) fn enlarge(&mut self, what: Enlarged, window: &mut Window, cx: &mut Context<Self>) {
 		let back_to = window.focused(cx).unwrap_or_else(|| cx.focus_handle());
+		if matches!(what, Enlarged::Problem) {
+			self.homework.problem_scroll.set_offset(point(px(0.), px(0.)));
+		}
 		self.enlarged = Some((what, Open::new(back_to, window, cx), cx.new(|_| FitView::new())));
 		cx.notify();
 	}
@@ -91,10 +94,17 @@ impl LessonPage {
 		}
 	}
 
+	/// Whether the open problem is shown over the chat and takes the page's choice keys there: no
+	/// question waits under it, so a key reaches nothing hidden.
+	pub(crate) fn problem_over_takes_keys(&self) -> bool {
+		self.homework.problem_takes_picks(&self.waits) && self.enlarged.as_ref().is_some_and(|(what, open, _)| matches!(what, Enlarged::Problem) && !open.closing())
+	}
+
 	/// Routes bare `+`/`-`/`0`/arrow keys to an open enlarged view (plan map, diagram, figure).
 	pub(crate) fn enlarged_key_down(&mut self, event: &gpui_kit::KeyDownEvent, cx: &mut Context<Self>) -> bool {
-		let Some((_, open, view)) = &self.enlarged else { return false };
-		if open.closing() {
+		let Some((what, open, view)) = &self.enlarged else { return false };
+		// The open problem has no zoom: the frame hands its keys to its choices.
+		if open.closing() || matches!(what, Enlarged::Problem) {
 			return false;
 		}
 		view.update(cx, |view, cx| {
@@ -120,6 +130,10 @@ impl LessonPage {
 	/// Draws "The plan" pop-up at the `Frame` overlay layer.
 	pub(crate) fn enlarged_view(&mut self, space_color: Option<usize>, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
 		self.forget_gone_enlarged(window, cx);
+		// The problem shown over the chat closes when the problem ends under it, giving the keys back.
+		if self.homework.open_problem.is_none() && self.enlarged.as_ref().is_some_and(|(what, open, _)| matches!(what, Enlarged::Problem) && !open.closing()) {
+			self.close_enlarged(window, cx);
+		}
 		let (Enlarged::Plan, open, view) = self.enlarged.as_ref()? else { return None };
 		let color = {
 			let tokens = &cx.look().tokens;
@@ -155,22 +169,23 @@ impl LessonPage {
 		match what {
 			Enlarged::Diagram(source) => {
 				let source = source.clone();
-				let shows = Shows { name: "mermaid-focus", title: "Diagram" };
+				let shows = Shows { name: "mermaid-focus", title: "Diagram".into() };
 				Some(focus_over(open, shows, room_h, move |height, window, cx| enlarged_diagram((&source, &view), height, window, cx), close, window, cx))
 			}
 			Enlarged::Figure(svg, accent) => {
 				let (svg, accent) = (svg.clone(), *accent);
-				let shows = Shows { name: "figure-focus", title: "Figure" };
+				let shows = Shows { name: "figure-focus", title: "Figure".into() };
 				let body = move |height, window: &mut Window, cx: &mut App| enlarged_figure((&svg, accent, &view), height, window, cx).unwrap_or_else(|| div().into_any_element());
 				Some(focus_over(open, shows, room_h, body, close, window, cx))
 			}
 			Enlarged::Page(bytes) => {
 				let (bytes, printed) = (bytes.clone(), self.printed);
-				let shows = Shows { name: "page-focus", title: "Problem page" };
+				let shows = Shows { name: "page-focus", title: "Problem page".into() };
 				let body = move |height, window: &mut Window, cx: &mut App| enlarged_page((&bytes, printed, &view), height, window, cx).unwrap_or_else(|| div().into_any_element());
 				Some(focus_over(open, shows, room_h, body, close, window, cx))
 			}
-			Enlarged::Plan => None,
+			// Each is drawn by its own look: the plan's map and the problem read the page.
+			Enlarged::Plan | Enlarged::Problem => None,
 		}
 	}
 

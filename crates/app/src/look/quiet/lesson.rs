@@ -1,15 +1,15 @@
-//! Quiet's Chat-first lesson sheet (sizes at the usual text size): elevated `668 pt` middle sheet
-//! with wide (`>= 960 pt`) chat header (`ctl:head:title` / `ctl:head:rename-field` + `ctl:head:more`), narrow (`< 960 pt`)
-//! fixed-height flex chat with compact 1-line `Plan` bar (`Step N of M`, title, `Map`, `End plan`),
+//! Quiet's Chat-first lesson sheet (sizes at the usual text size): elevated `668 pt` middle sheet with wide (`>= 960 pt`) chat
+//! header (`ctl:head:title` / `ctl:head:rename-field` + `ctl:head:more`), narrow (`< 960 pt`)
+//! fixed-height flex chat with compact 1-line `Plan` bar (the open problem with Open, or
+//! `Step N of M`, title, `Map`, `End plan`) while no right column shows,
 //! in-stream active checks and Up next cards, and pinned always-chat foot composer.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, ElementId, Entity, Hsla, MouseButton, Pixels, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Div, ElementId, Hsla, MouseButton, Pixels, SharedString, TestSupportExt as _, Window, div, px};
 
-use crate::derive::lesson::{folder_line, is_warm_up};
+use crate::derive::lesson::folder_line;
 use crate::derive::lesson_dock::{DOCK_DEFAULT_W, DOCUMENT_DEFAULT_W, dock_max_width, dock_width};
-use crate::derive::lesson_layout::{TurnPlace, excerpt_lines, strip_open_cap, turn_place};
 use crate::kit::ctl;
 use crate::kit::field;
 use crate::kit::keys::{Key, KeyKind};
@@ -17,7 +17,7 @@ use crate::kit::lesson::book::{measure, reading_column, scrolling, turn_panel};
 use crate::kit::lesson::doc_panel::{DocPanelView, doc_panel};
 use crate::kit::lesson::more::lesson_sheet_more;
 use crate::kit::lesson::plan::narrow_plan_bar;
-use crate::kit::lesson::problem::{ProblemPane, STRIP_FOOT, STRIP_GAP, STRIP_TOP, StripFold, open_problem_pane};
+use crate::kit::lesson::problem::problem_over;
 use crate::kit::lesson::record::jump_to_end_row;
 use crate::kit::lesson::seen::LessonSeen;
 use crate::kit::lesson::wait::background_job_rows;
@@ -26,46 +26,46 @@ use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, TipPlace, Words, tip};
 use crate::kit::{reg, reg_fills};
 use crate::look::ActiveLook as _;
-use crate::look::compose::{Room, is_short};
+use crate::look::compose::Room;
 use crate::motion::glide::glide_open_held;
 use crate::motion::moment::Moment;
-use crate::pages::lesson::{LessonModel, Waits};
-use crate::records::lesson_sheets::OpenProblem;
+use crate::pages::lesson::LessonModel;
 
 const SHEET_SIDE_WIDE: f32 = 28.;
 const SHEET_SIDE_NARROW: f32 = 16.;
 const SHEET_TOP: f32 = 8.;
 const SHEET_FOOT: f32 = 20.;
-/// The room between the problem strip and the reading column under it.
-const STRIP_APART: f32 = 16.;
 /// Outer margin around the standalone lesson sheet, and its slimmer one in a room under 960 wide.
 const OUTER_PAD: f32 = 12.;
 const OUTER_PAD_NARROW: f32 = 8.;
-/// The lesson sheet's top and foot padding; the foot's holds the sheet's lip.
-const SHEET_EDGES: f32 = SHEET_TOP + SHEET_FOOT;
 
-/// What the strip's cap leaves out besides the writing row: the strip's head row, its paddings and
-/// the gap under the head, the room under the strip, and the lesson sheet's edges.
-fn strip_chrome(cx: &App) -> f32 {
-	f32::from(cx.look().tokens.size.key) + STRIP_TOP + STRIP_FOOT + STRIP_GAP + STRIP_APART + SHEET_EDGES
-}
-
-/// The lesson, with an enlarged diagram or figure over it while one is open.
+/// The lesson, with an enlarged diagram, figure or the open problem over it while one is open.
 pub(crate) fn lesson(model: &LessonModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	let over = model.page.update(cx, |page, cx| page.enlarged_over(room.size.height, window, cx));
+	let accent = cx.look().tokens.spot(model.space.as_ref().map(|space| space.color_index));
+	let over = over.or_else(|| problem_over(&model.page, accent, room.size.height, window, cx));
 	let lesson = lesson_room(model, room, window, cx);
 	div().relative().size_full().child(lesson).children(over).into_any_element()
 }
 
 /// The elevated middle chat sheet (`reg_fills("lesson:sheet", ...)`) of a chat in a space, ready to
 /// mount directly inside `chat_columns`'s middle slot. The chat opens its documents in the
-/// right column.
-pub(crate) fn lesson_middle_sheet(model: &LessonModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
+/// right column; while that column is closed, the plan bar stands over the chat.
+pub(crate) fn lesson_middle_sheet(model: &LessonModel, room: Room, right_shown: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	model.page.read(cx).in_wide_workspace.set(true);
-	lesson_sheet_element(model, room, false, window, cx)
+	lesson_sheet_element(model, room, Beside { alone: false, plan_bar: !right_shown }, window, cx)
 }
 
-fn lesson_sheet_element(model: &LessonModel, room: Room, alone: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+/// What stands beside the chat's sheet.
+#[derive(Clone, Copy)]
+struct Beside {
+	/// The chat stands alone: its page is under 960 wide, or it is in no space.
+	alone: bool,
+	/// No right column shows, so the plan bar stands over the chat.
+	plan_bar: bool,
+}
+
+fn lesson_sheet_element(model: &LessonModel, room: Room, beside: Beside, window: &mut Window, cx: &mut App) -> AnyElement {
 	let seen = LessonSeen::of(model, cx);
 	let changed = seen.waits_changed;
 	let space_color = model.space.as_ref().map(|space| space.color_index);
@@ -75,29 +75,12 @@ fn lesson_sheet_element(model: &LessonModel, room: Room, alone: bool, window: &m
 	};
 	let side_pad = if room.size.width < px(520.) { SHEET_SIDE_NARROW } else { SHEET_SIDE_WIDE };
 	let column_w = px((f32::from(room.size.width) - 2. * side_pad).clamp(260., measure(cx)));
-	let place = turn_place(seen.open_problem.is_some());
-	let measured = window.use_keyed_state("lesson:sheets-room", cx, |_, _| SheetsRoom::default());
-	let area_measure = measured.clone();
-	let parts = Parts { model, seen: &seen, changed, space_color, accent, place, column_w, side_pad, alone, measured };
+	let parts = Parts { model, seen: &seen, changed, space_color, accent, column_w, side_pad, beside };
 	// What a chat's parts keep from frame to frame is its own, so another chat opened in its place
 	// starts at rest rather than finishing this one's moves.
 	let chat = ElementId::Name(format!("chat:{}", model.page.read(cx).chat_id.clone().unwrap_or_default()).into());
-	let content = window.with_element_namespace(chat, |window| one_column(&parts, window, cx));
-	div()
-		.size_full()
-		.min_w_0()
-		.min_h_0()
-		.on_children_prepainted(move |children, window, cx| {
-			let Some(area) = children.first().map(|sheets| f32::from(sheets.size.height)) else { return };
-			if area_measure.read(cx).area != area {
-				area_measure.update(cx, |room, _| {
-					room.area = area;
-				});
-				crate::motion::redraw_next_frame(window);
-			}
-		})
-		.child(content)
-		.into_any_element()
+	let content = window.with_element_namespace(chat, |window| reading_sheet(&parts, window, cx).id(sheet_id()).size_full().test_support());
+	div().size_full().min_w_0().min_h_0().child(content).into_any_element()
 }
 
 fn lesson_room(model: &LessonModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -142,7 +125,7 @@ fn lesson_body(model: &LessonModel, room: Room, tag_outer: bool, beside: Pixels,
 	let outer = if !fits_two_columns(room.size.width, cx) { (OUTER_PAD_NARROW + f32::from(beside).max(0.)).min(OUTER_PAD) } else { OUTER_PAD };
 	let mut inner_size = room.size;
 	inner_size.width = (room.size.width - px(2. * outer)).max(px(280.));
-	let content = lesson_sheet_element(model, Room::of(inner_size), true, window, cx);
+	let content = lesson_sheet_element(model, Room::of(inner_size), Beside { alone: true, plan_bar: true }, window, cx);
 	let suffix = if tag_outer { room.width.name() } else { "inner" };
 	v_flex()
 		.id(reg_fills(&format!("lesson:{suffix}"), "holds the lesson's full-window sheet down to the page's foot"))
@@ -163,20 +146,9 @@ struct Parts<'a> {
 	changed: Option<Moment>,
 	space_color: Option<usize>,
 	accent: Hsla,
-	place: TurnPlace,
 	column_w: Pixels,
 	side_pad: f32,
-	/// The chat stands alone, with no right column: its page is under 960 wide, or it is in no space.
-	alone: bool,
-	measured: Entity<SheetsRoom>,
-}
-
-/// Measured on the last frame: the height inside the sheet, and the foot composer's height, for
-/// open homework problem strip sizing.
-#[derive(Clone, Copy, Default, PartialEq)]
-struct SheetsRoom {
-	area: f32,
-	foot: f32,
+	beside: Beside,
 }
 
 /// The lesson's sheet: the panel's glass around the reading column.
@@ -241,27 +213,27 @@ fn folder_row(folder: &SharedString, cx: &App) -> AnyElement {
 	h_flex().w_full().max_w(px(measure(cx))).mx_auto().flex_none().px(px(8.)).pb(px(8.)).child(line).into_any_element()
 }
 
-/// Fixed-height flex chat column: wide header or narrow compact plan bar, optional gliding problem
-/// strip, scrolling reading column (`flex_1().min_h_0()`), optional "Latest" / background jobs,
+/// Fixed-height flex chat column: wide header and the compact plan bar while no right column
+/// shows, scrolling reading column (`flex_1().min_h_0()`), optional "Latest" / background jobs,
 /// and pinned foot composer (`flex_none()`).
-fn reading_sheet(parts: &Parts<'_>, strip: AnyElement, window: &mut Window, cx: &mut App) -> Div {
+fn reading_sheet(parts: &Parts<'_>, window: &mut Window, cx: &mut App) -> Div {
 	let seen = parts.seen;
 	let widest = px(measure(cx));
 	let centered = |content: AnyElement| div().w_full().max_w(widest).mx_auto().child(content).into_any_element();
 	// In step with `top_bar.rs` (`show_lesson_crumb`), so `head:title` and `head:more` mount in
 	// exactly one place at every width: a chat that stands alone keeps them in the bar.
-	let head_el = (!parts.alone).then(|| sheet_header(parts.model, seen, window, cx));
+	let head_el = (!parts.beside.alone).then(|| sheet_header(parts.model, seen, window, cx));
 	let folder_el = seen.folder.as_ref().map(|folder| folder_row(folder, cx));
-	// A chat alone has no right column, so a compact 1-line plan bar sits pinned above the
-	// scrolling chat when a study plan or homework problem list is active.
+	// With no right column showing, a compact 1-line plan bar sits pinned above the scrolling chat
+	// while a problem is open or a study plan or homework problem list is active.
 	let narrow_plan = parts
-		.alone
+		.beside
+		.plan_bar
 		.then(|| narrow_plan_bar(&parts.model.page, seen.plan_at(), seen.plan_running, seen.keys_rest(), parts.accent, window, cx))
 		.flatten()
 		.map(|bar| div().w_full().max_w(widest).mx_auto().flex_none().pb(px(8.)).child(bar));
 
-	let show_paper = parts.place != TurnPlace::Pinned;
-	let mut draw = reading_column(parts.model, seen, parts.accent, show_paper, parts.column_w, window, cx);
+	let mut draw = reading_column(parts.model, seen, parts.accent, parts.column_w, window, cx);
 	draw.items = draw.items.into_iter().map(centered).collect();
 	let jump = seen.scrolled_up.then(|| centered(jump_to_end_row(&parts.model.page, cx)));
 
@@ -278,67 +250,17 @@ fn reading_sheet(parts: &Parts<'_>, strip: AnyElement, window: &mut Window, cx: 
 		window,
 		cx,
 	);
-	let measured = parts.measured.clone();
 	lesson_sheet(parts.side_pad, cx)
-		.on_children_prepainted(move |children, window, cx| {
-			let Some(foot) = children.last().map(|panel| f32::from(panel.size.height)) else { return };
-			if measured.read(cx).foot != foot {
-				measured.update(cx, |room, _| {
-					room.foot = foot;
-				});
-				crate::motion::redraw_next_frame(window);
-			}
-		})
 		.children(head_el)
 		.children(folder_el)
 		.children(narrow_plan)
-		.child(strip)
 		.child(reading)
 		.children(jump)
 		.child(bg_jobs)
 		.child(panel)
 }
 
-/// In a short window (`< 700 pt` tall) a waiting choice check needs the vertical room so its
-/// prompt and first choice stay visible; the pinned problem strip glides aside until it clears.
-/// Written and code checks keep the problem strip because their answers often reference it.
-fn strip_steps_aside_for_choice(seen: &LessonSeen, window: &Window) -> bool {
-	is_short(window) && matches!(&seen.waits, Waits::Asking(asking) if asking.question.is_choice() && !asking.question.is_code())
-}
-
-fn one_column(parts: &Parts<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let measured = parts.measured.clone();
-	// Folding, the strip keeps the problem it last showed.
-	let pinned = parts.seen.open_problem.clone().filter(|_| parts.place == TurnPlace::Pinned && !strip_steps_aside_for_choice(parts.seen, window));
-	let strip = glide_open_held("lesson:strip", pinned, |problem, window, cx| {
-			let room = *measured.read(cx);
-			let chrome = strip_chrome(cx);
-			let open_cap = strip_open_cap(room.area, room.foot, chrome);
-			let line_h = f32::from(cx.look().tokens.type_.reading.line);
-			let lines = excerpt_lines(room.area, room.foot, chrome, line_h);
-			let fold = StripFold { folded: parts.seen.problem_folded, open_cap, lines };
-			div().w_full().max_w(px(measure(cx))).mx_auto().pb(px(STRIP_APART)).child(problem_sheet(parts, &problem, fold, window, cx)).into_any_element()
-		}, window, cx);
-	reading_sheet(parts, strip, window, cx).id(sheet_id()).size_full().test_support().into_any_element()
-}
-
 /// The lesson sheet, filling the window below the top bar.
 fn sheet_id() -> gpui_kit::ElementId {
 	reg_fills("lesson:sheet", "reaches the room's foot, where its writing row sits")
-}
-
-/// The open problem's strip pinned above the reading column inside the lesson sheet.
-fn problem_sheet(parts: &Parts<'_>, problem: &OpenProblem, fold: StripFold, window: &mut Window, cx: &mut App) -> AnyElement {
-	let seen = parts.seen;
-	let pane = ProblemPane {
-		page: &parts.model.page,
-		problem,
-		scroll: &seen.problem_scroll,
-		printed: seen.printed,
-		picked: (&seen.problem_picked, seen.problem_walked),
-		space_color: parts.space_color,
-		strip: fold,
-		warm_up: is_warm_up(problem.number.as_deref(), seen.problem_list.is_some()),
-	};
-	open_problem_pane(&pane, window, cx)
 }

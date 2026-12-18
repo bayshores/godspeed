@@ -313,8 +313,10 @@ impl LessonPage {
 		self.chat_id.is_some() && self.record_loaded && self.space.is_none()
 	}
 
+	/// Whether the right column's Plan tab has something to show: an open problem, a problem list
+	/// or a running plan.
 	pub(crate) fn has_active_plan(&self) -> bool {
-		self.has_problem_list() || (self.plan_running && !self.plan_steps.is_empty())
+		self.homework.open_problem.is_some() || self.has_problem_list() || (self.plan_running && !self.plan_steps.is_empty())
 	}
 
 	/// Readout of any teacher passage in the reading column that carries laid-out math, for the self-test.
@@ -610,6 +612,8 @@ pub(crate) enum Enlarged {
 	Page(std::sync::Arc<[u8]>),
 	/// The lesson's plan as a map, drawn from the page's plan so it changes as the learner answers.
 	Plan,
+	/// The open problem, from the plan bar of a chat with no right column.
+	Problem,
 }
 
 /// What the look draws the lesson page from.

@@ -86,7 +86,7 @@ pub(crate) fn foot(parts: &TurnParts, window: &mut Window, cx: &mut App) -> AnyE
 	});
 	trailing.extend(comes_and_goes("lesson:next", showing.is_some(), KEYS_GAP, next, window, cx));
 	let send_page = parts.page.clone();
-	trailing.push(send_key(
+	trailing.extend(send_key(
 		PAGE,
 		RowKey {
 			thing: "send",

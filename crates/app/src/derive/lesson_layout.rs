@@ -1,6 +1,4 @@
 //! Pure layout and projection models for the single-column lesson page:
-//! - `turn_place`: whether an open problem pins a strip (`Pinned`) or sits under (`Under`)
-//! - `problem_folded`: whether the pinned strip is folded
 //! - `step_sheets`: grouping chat messages into step and problem sheets with hanging labels
 //! - `problem_message`: formatting picked problem choices and optional work text for Send
 //! - `themed_figure` & `figure_size`: recoloring teacher-drawn SVG figures into Quiet's palette
@@ -10,61 +8,6 @@ use std::collections::HashMap;
 use gpui_kit::SharedString;
 use gs_core::session::question_core::choice_letter;
 use gs_json::Json;
-
-/// The most lines of the current part a folded strip shows.
-const FOLD_LINES: usize = 4;
-/// The least height the open strip's problem gets.
-pub(crate) const OPEN_MIN: f32 = 96.0;
-/// The strip, open, takes at most this share of the sheet's height.
-const STRIP_SHARE: f32 = 0.6;
-/// The least height the conversation keeps beside the strip above it.
-const TALK_MIN_H: f32 = 160.0;
-
-/// Where the turn's task stands on the single-column lesson page.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum TurnPlace {
-	/// An open homework problem pins as a strip over the reading column.
-	Pinned,
-	/// One centered column, with the writing row and any waiting question docked at its foot.
-	Under,
-}
-
-/// Decides where the turn's task stands: an open homework problem pins as a strip over the
-/// reading column; otherwise the lesson stays in one column with the turn docked at its foot.
-pub(crate) fn turn_place(problem_open: bool) -> TurnPlace {
-	if problem_open { TurnPlace::Pinned } else { TurnPlace::Under }
-}
-
-/// How tall the open strip's problem may be: a share of the sheets' height `area_h`, and never so
-/// tall that the conversation under it keeps less than `TALK_MIN_H` above its foot `foot_h` (with
-/// `chrome` for the paddings and gap around them). Never below `OPEN_MIN`.
-pub(crate) fn strip_open_cap(area_h: f32, foot_h: f32, chrome: f32) -> f32 {
-	(area_h * STRIP_SHARE).min(area_h - foot_h - chrome - TALK_MIN_H).max(OPEN_MIN)
-}
-
-/// How many whole lines `line_h` tall the folded strip shows: up to `FOLD_LINES`, fewer as the room
-/// shrinks so the conversation keeps `TALK_MIN_H`, but never fewer than `EXCERPT_MIN`: in a short
-/// window the conversation gives way before the problem leaves the page. Before the room is
-/// measured (`area_h` 0) it shows them all.
-pub(crate) fn excerpt_lines(area_h: f32, foot_h: f32, chrome: f32, line_h: f32) -> usize {
-	if area_h <= 0. {
-		return FOLD_LINES;
-	}
-	let room = area_h - foot_h - TALK_MIN_H - chrome;
-	((room / line_h).floor().max(0.) as usize).clamp(EXCERPT_MIN, FOLD_LINES)
-}
-
-/// The fewest lines of the problem the folded strip shows.
-const EXCERPT_MIN: usize = 2;
-
-/// Whether a pinned problem is folded: honors the learner's choice for this
-/// problem, otherwise folds once the learner has sent something so the teacher's reply has room.
-pub(crate) fn problem_folded(sent: bool, whole: Option<bool>) -> bool {
-	match whole {
-		Some(choice) => !choice,
-		None => sent,
-	}
-}
 
 /// Whether a sheet's hanging label counts a plan step or a problem.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -283,31 +226,6 @@ mod tests {
 	use gs_json::json;
 
 	use super::*;
-
-	#[test]
-	fn turn_place_uses_one_column_at_every_width() {
-		assert_eq!(turn_place(false), TurnPlace::Under);
-		assert_eq!(turn_place(true), TurnPlace::Pinned);
-	}
-
-	#[test]
-	fn problem_folded_and_strip_cap_follow_the_fold_model() {
-		assert!(!problem_folded(false, None), "new problem starts whole");
-		assert!(problem_folded(true, None), "folds after learner sends");
-		assert!(!problem_folded(true, Some(true)), "Whole problem overrides fold");
-		assert!(problem_folded(false, Some(false)), "Less overrides initial whole");
-		assert_eq!(strip_open_cap(1000., 120., 80.), 600.);
-		assert_eq!(strip_open_cap(600., 120., 80.), 240.);
-		assert_eq!(strip_open_cap(300., 120., 80.), OPEN_MIN);
-	}
-
-	#[test]
-	fn the_folded_excerpt_gives_way_in_a_short_room_down_to_no_lines() {
-		assert_eq!(excerpt_lines(0., 120., 200., 28.), 4, "unmeasured shows all four");
-		assert_eq!(excerpt_lines(900., 120., 200., 28.), 4);
-		assert_eq!(excerpt_lines(540., 120., 200., 28.), 2);
-		assert_eq!(excerpt_lines(400., 120., 200., 28.), 2, "a short room keeps two lines of the problem");
-	}
 
 	#[test]
 	fn step_sheets_groups_plan_steps_openers_and_problems_with_lead_in() {

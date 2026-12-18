@@ -276,7 +276,6 @@ pub(crate) fn reading_column(
 	model: &LessonModel,
 	seen: &LessonSeen,
 	color: Hsla,
-	show_reading_paper: bool,
 	column_w: Pixels,
 	window: &mut Window,
 	cx: &mut App,
@@ -365,7 +364,7 @@ pub(crate) fn reading_column(
 
 	let wait_label = seen.work.as_ref().and_then(|work| work.number.map(|n| SharedString::from(n.to_string())));
 	let wait_apart = if items.is_empty() { 0. } else if wait_label.is_some() { STEPS_APART } else { BLOCKS_APART };
-	let wait = wait_block(&model.page, seen.work.as_ref(), &seen.steps, &model.teacher, show_reading_paper, window, cx);
+	let wait = wait_block(&model.page, seen.work.as_ref(), &seen.steps, &model.teacher, window, cx);
 	let wait_head = show_step_heads.then_some(wait_label).flatten();
 	items.push(step_block(wait_head.as_ref(), &seen.plan_steps, wait, measure(cx), cx).pt(px(if seen.work.is_some() { wait_apart } else { 0. })).into_any_element());
 	// The offer waits for the teacher to be done, as the reply it stands under does.
