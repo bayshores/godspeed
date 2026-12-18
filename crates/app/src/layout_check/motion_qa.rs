@@ -267,7 +267,8 @@ fn a_part_that_comes_rises_smoothly_from_its_first_frame_and_rests() {
 	let mut frames = Vec::new();
 	if let Some(f) = snap(&mut cx, window, None) { frames.push(f); }
 	let mut tops = vec![top(&mut cx)];
-	for _ in 0..12 {
+	// The rise lasts 0.24 s: sixteen frames at 60 a second see it whole.
+	for _ in 0..16 {
 		step_requested(&mut cx, window, 16);
 		tops.push(top(&mut cx));
 		if tops.len() % 4 == 0 && let Some(f) = snap(&mut cx, window, None) { frames.push(f); }
@@ -332,8 +333,8 @@ fn rise_list_and_error_line_rise_fade_and_rest() {
 	draw_now(&mut cx, window);
 	let err_id = ElementId::Name("txt:probe:code-error".into());
 	let start_y = cx.update_window(window, |_, w, _| f32::from(w.find(err_id.clone()).bounds().top())).unwrap();
-	// The last of the four rows starts 90 ms in and is at rest 160 ms later.
-	for dt in [48u64, 64, 128, 64] {
+	// The last of the four rows starts 90 ms in and is at rest 240 ms later.
+	for dt in [48u64, 64, 128, 96] {
 		step_requested(&mut cx, window, dt);
 		if let Some(f) = snap(&mut cx, window, None) { frames.push(f); }
 	}

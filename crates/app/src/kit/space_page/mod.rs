@@ -15,6 +15,7 @@ use gpui_kit::{AnyElement, App, Bounds, Pixels, ScrollHandle, SharedString, Size
 
 pub(crate) use self::panel::Panel;
 use crate::derive::space_page::{Large, Layout, Rect, SpaceWords, drawn, stacked_at};
+use crate::kit::changing::with_the_words;
 use crate::kit::glass::scaled_from_corner;
 use crate::kit::reg_fills;
 use crate::kit::writing_row::OnPress;
@@ -40,6 +41,13 @@ pub(crate) type Measured = Rc<Cell<(f32, f32, f32, f32)>>;
 pub(crate) struct SpacePage<'a> {
 	/// The room under the top bar and above the lasting corner card, which the page lays out in.
 	pub(crate) room: Size<Pixels>,
+	/// How far right of the page's left edge `room` stands: as wide as the page, or while a switch
+	/// carries the layout across, the width it lays out at (`SpaceMotion::laid_width`), against the
+	/// page's right edge.
+	pub(crate) shift: f32,
+	/// While a switch carries the layout across, the height of the words standing in one column
+	/// (`SpaceMotion::column_words_to`); otherwise the words' height moves with a switch's words.
+	pub(crate) column_words_to: Option<f32>,
 	/// The room the corner card stands in under `room`. The page's scroll runs on through it to the
 	/// window's foot, so the card floats over the page and its last part scrolls out from under it.
 	pub(crate) foot: Pixels,
@@ -83,6 +91,10 @@ pub(crate) struct SpaceParts {
 pub(crate) fn space_page(page: SpacePage<'_>, window: &mut Window, cx: &mut App) -> (AnyElement, SpaceParts) {
 	let (w, page_h) = (f32::from(page.room.width), f32::from(page.room.height));
 	let (words_h, panel_rest, hang, words_to) = page.measured.get();
+	// The height the words come to, which centers one column, moves with a switch's words as the
+	// panel's room does, and glides on a resting page. A switch carrying the layout across holds the
+	// column's height still, as the layout itself carries the parts between their places.
+	let words_to = page.column_words_to.unwrap_or_else(|| with_the_words(PAGE, "words-to", words_to, &page.words, window, cx));
 	let framed = page.panel.framed;
 	let (panel, moving) = panel::panel(page.panel, page.words.clone(), window, cx);
 	let heights = (words_h, panel_rest + moving, hang, words_to);
@@ -124,11 +136,12 @@ pub(crate) fn space_page(page: SpacePage<'_>, window: &mut Window, cx: &mut App)
 		.size_full()
 		.overflow_y_scroll()
 		.track_scroll(page.scroll)
-		.child(scaled_from_corner(parts, up))
+		.child(div().id(reg_fills(&format!("{PAGE}:laid"), "As wide as the page lays out, its parts drawn larger in it")).relative().left(px(page.shift)).w(px(w)).child(scaled_from_corner(parts, up)).test_support())
 		.child(div().h(page.foot))
 		.test_support()
 		.into_any_element();
-	(page_el, SpaceParts { under_whole: drawn_parts(&under_whole, whole_up), title_obstacles: drawn_controls(&at, up, framed) })
+	let title_obstacles = drawn_controls(&at, up, framed).map(|part| Rect { x: part.x + page.shift, ..part });
+	(page_el, SpaceParts { under_whole: drawn_parts(&under_whole, whole_up), title_obstacles })
 }
 
 /// The words' and the panel's boxes as drawn `up` times larger: the words reach out by their rows' side.

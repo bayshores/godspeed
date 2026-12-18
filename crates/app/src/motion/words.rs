@@ -87,8 +87,9 @@ pub(crate) enum Pace {
 	/// On the Zen spring: a tab switch's words.
 	Zen,
 	/// On a move, how far along it is reshaped by a function that keeps 0 and 1: the words of a
-	/// switch whose layout travels change as its parts go (`pages::space_page`).
-	Along(Move, fn(f32) -> f32),
+	/// switch whose layout travels change as its parts go (`pages::space_page`). It reshapes in
+	/// double precision, so a share a step from 0 or 1 is still told from it.
+	Along(Move, fn(f64) -> f64),
 }
 
 impl Pace {
@@ -101,16 +102,16 @@ impl Pace {
 	}
 
 	/// How far along a change that began `t` ago is, 0 to 1.
-	fn along(self, t: f64, reduced: bool) -> f32 {
+	fn along(self, t: f64, reduced: bool) -> f64 {
 		let length = self.seconds(reduced);
 		if t >= length {
 			return 1.;
 		}
 		let t = t.max(0.);
 		match (reduced, self) {
-			(true, _) => (t / length) as f32,
-			(false, Pace::Zen) => ZEN.share(t) as f32,
-			(false, Pace::Along(mv, shape)) => shape(easing(mv.curve).sample((t / length) as f32)),
+			(true, _) => t / length,
+			(false, Pace::Zen) => ZEN.share(t),
+			(false, Pace::Along(mv, shape)) => shape(f64::from(easing(mv.curve).sample((t / length) as f32))),
 		}
 	}
 }
@@ -148,15 +149,16 @@ impl<T: Clone> WordsChange<T> {
 	/// How opaque the words shown are at `now`, and how far from their place.
 	fn entering(&self, now: f64) -> (f32, f32) {
 		let e = self.pace.along(now - self.start, self.reduced);
-		(e, if self.reduced { 0. } else { (1. - e) * self.way * SLIDE_DISTANCE })
+		(e as f32, if self.reduced { 0. } else { (1. - e) as f32 * self.way * SLIDE_DISTANCE })
 	}
 
 	/// What shows at `now`, the words shown last so they are drawn on top.
 	pub(crate) fn layers(&self, now: f64) -> Vec<Layer<T>> {
 		let out = self.leaving.iter().filter(|layer| now - layer.start < layer.pace.seconds(layer.reduced)).map(|layer| {
 			let e = layer.pace.along(now - layer.start, layer.reduced);
-			let shift = if layer.reduced { layer.shift } else { layer.shift - e * layer.way * SLIDE_DISTANCE };
-			Layer { words: layer.words.clone(), opacity: layer.opacity * (1. - e), shift, change: layer.change }
+			let shift = if layer.reduced { layer.shift } else { layer.shift - e as f32 * layer.way * SLIDE_DISTANCE };
+			// What is left of it is taken in double precision, so its last sliver is still drawn.
+			Layer { words: layer.words.clone(), opacity: (f64::from(layer.opacity) * (1. - e)) as f32, shift, change: layer.change }
 		});
 		let (opacity, shift) = self.entering(now);
 		out.chain(std::iter::once(Layer { words: self.to.clone(), opacity, shift, change: self.change })).collect()

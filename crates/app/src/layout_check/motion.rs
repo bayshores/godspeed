@@ -1003,11 +1003,12 @@ fn spot(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: ElementId) -> 
 /// Covers `restack`. Leaving an untouched new space for a full one, at a width where the full space
 /// rests in one column and at one where it rests side by side, the large words and the panel go
 /// straight to their places as the sidebar comes in: no frame jumps (moves 12 points more than the
-/// frames beside it) and no part goes more than 12 points back against its way, so the page never
-/// heads for a layout the sidebar's room will not allow, never goes sideways at the pace of its
-/// words' fade, and words that wrap anew on the way never move the page with them. When the sidebar
-/// sets out, which waits on the spaces read anew, moves the first frames a few points. The new space's tab, gone
-/// with its space, is covered by the "+" key sliding over it, never gone in one frame.
+/// frames beside it), no part goes more than 4 points back against its way or 1.5 in a frame (a
+/// gentle arc, never a turn), and none sets out at
+/// over half its most speed (or 4 points a frame), so the page never heads for a layout the sidebar's room will not
+/// allow, the sidebar's own pace never pushes a part back, and words that wrap anew on the way
+/// never move the page with them. The new space's tab, gone with its space, is covered by the "+"
+/// key sliding over it, never gone in one frame.
 #[test]
 fn leaving_a_new_space_carries_the_words_and_panel_straight_to_their_places() {
 	for width in [1440., 1800.] {
@@ -1021,15 +1022,19 @@ fn leaving_a_new_space_carries_the_words_and_panel_straight_to_their_places() {
 		let tab = ctl("nav", &format!("space-{algebra}"));
 		wait_until(&mut cx, window, "the tabs", |cx| cx.update_window(window, |_, window, _| window.try_find(tab.clone()).is_some()).unwrap());
 		settle(&mut cx, window);
+
+		let spots = |cx: &mut HeadlessAppContext| {
+			let ([wx, wy, ww], [px, py, pw]) = (spot(cx, window, reg("progress:words")), spot(cx, window, reg("progress:panel")));
+			[wx, wy, ww, px, py, pw]
+		};
+		let mut film: Vec<[f32; 6]> = vec![spots(&mut cx)];
 		click_in_sight(&mut cx, window, tab);
-		let mut film: Vec<[f32; 6]> = Vec::new();
 		let mut fresh_tab: Vec<f32> = Vec::new();
 		for _ in 0..70 {
 			cx.background_executor.advance_clock(std::time::Duration::from_micros(8333));
 			cx.run_until_parked();
 			cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
-			let ([wx, wy, ww], [px, py, pw]) = (spot(&mut cx, window, reg("progress:words")), spot(&mut cx, window, reg("progress:panel")));
-			film.push([wx, wy, ww, px, py, pw]);
+			film.push(spots(&mut cx));
 			let tab = cx.update_window(window, |_, window, _| window.try_find(fresh_shown.clone()).map_or(0., |shown| f32::from(shown.bounds().size.width))).unwrap();
 			fresh_tab.push(tab);
 		}
@@ -1055,8 +1060,12 @@ fn leaving_a_new_space_carries_the_words_and_panel_straight_to_their_places() {
 				continue;
 			}
 			let way = (path[path.len() - 1] - path[0]).signum();
-			let back: f32 = steps.iter().filter(|step| step.signum() == -way).map(|step| step.abs()).sum();
-			assert!(back <= 12., "{width} wide, the {name} goes {back:.0} points back against its way");
+			let back: Vec<f32> = steps.iter().filter(|step| step.signum() == -way).map(|step| step.abs()).collect();
+			let (all, most_back) = (back.iter().sum::<f32>(), back.iter().fold(0f32, |most, step| most.max(*step)));
+			assert!(all <= 4. && most_back <= 1.5, "{width} wide, the {name} goes {all:.1} points back against its way, {most_back:.1} in a frame: {path:?}");
+			// It sets out gently: no part leaves at near its full speed, unless that is a crawl.
+			let (first, most) = (steps.iter().find(|step| step.abs() > 0.5).map_or(0., |step| step.abs()), steps.iter().fold(0f32, |most, step| most.max(step.abs())));
+			assert!(first <= (most / 2.).max(4.), "{width} wide, the {name} sets out at {first:.1} points a frame, over half its most, {most:.1}");
 		}
 	}
 }

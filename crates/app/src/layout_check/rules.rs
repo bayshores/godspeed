@@ -447,7 +447,7 @@ impl SizedUp {
 	/// The size up of the page in `elements`, if one is drawn larger than it was laid out.
 	pub(super) fn of(elements: &[ElementSnapshot]) -> Option<SizedUp> {
 		let region = |base: &str| elements.iter().find(|el| el.path().last().is_some_and(|id| matches!(id, ElementId::Name(name) if region_base(name) == base)));
-		let (page, parts) = (region("reg:scroll:progress")?, region("reg:progress:parts")?);
+		let (page, parts) = (region("reg:progress:laid")?, region("reg:progress:parts")?);
 		let up = page.bounds().size.width / parts.bounds().size.width;
 		((up - 1.).abs() >= 1e-3).then(|| SizedUp { parts: parts.path().to_vec(), corner: parts.bounds().origin, up })
 	}

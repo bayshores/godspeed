@@ -220,6 +220,12 @@ impl TeacherText {
 	}
 
 	/// Whether this passage is still actively streaming (not yet finished).
+	/// The foot of the caret's line in the window, as painted since the last call: where the letters
+	/// shown end while they trail the words laid out.
+	pub(crate) fn take_caret_foot(&self, cx: &App) -> Option<Pixels> {
+		self.state.read(cx).take_caret_foot()
+	}
+
 	pub(crate) fn is_streaming(&self) -> bool {
 		!self.finished
 	}

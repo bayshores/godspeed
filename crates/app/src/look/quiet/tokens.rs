@@ -247,9 +247,11 @@ fn type_scale() -> TypeScale {
 pub(crate) fn moves() -> Moves {
 	let out = Curve::Bezier(0.2, 0., 0., 1.);
 	let leave = Curve::Bezier(0.4, 0., 1., 1.);
-	// CSS `ease`, the Zen browser's own: a tone and a press, the tint between spaces, and a space
-	// page's parts between one column and side by side.
+	// CSS `ease`, the Zen browser's own: a tone and a press, and the tint between spaces.
 	let ease = Curve::Bezier(0.25, 0.1, 0.25, 1.);
+	// CSS `ease-in-out`: a space page's parts between one column and side by side set out from
+	// still and come to rest, as they cross most of the window.
+	let across = Curve::Bezier(0.42, 0., 0.58, 1.);
 	Moves {
 		hover: Hover { enter: Move::ms(100, ease), leave: Move::ms(100, ease) },
 		press: Press { down: Move::ms(100, ease), back: Move::ms(100, ease) },
@@ -283,6 +285,6 @@ pub(crate) fn moves() -> Moves {
 		tint: Move::ms(600, ease),
 		backdrop: Move::ms(420, ease),
 		bar_lines: Move::ms(220, ease),
-		restack: Move::ms(440, ease),
+		restack: Move::ms(440, across),
 	}
 }

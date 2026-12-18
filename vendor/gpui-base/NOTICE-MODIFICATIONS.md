@@ -10,10 +10,10 @@ A streamed reply's letters show one after another at a steady pace behind the wo
 |---|---|
 | `src/text/letter_reveal.rs` (new) | When each letter starts: the pace, the catch-up once the letters waiting would take longer than a set time, the hurry once something comes after the text and when its letters have all begun, and the last word held while the text is written. Where the caret stands, and its fade in and out. A formula, a source mark or a diagram counts as one letter. Its unit tests. |
 | `src/text/stream_fade.rs` | `TextViewMotion::with_letter_pace`. Each new letter is a fade segment of its own that waits for its turn until it is given a start. Letters at the same fade are one range. A frame carries the caret, and whether a later frame looks different. While letters are paced, a formula or diagram block is a leaf of its own. What showed of a rewritten text keeps showing. |
-| `src/text/state.rs` | `TextViewState::set_writing`, and `TextViewState::hurry`, which gives when the hurried letters have all begun. The fade reads gpui's clock, which a test steps, and a paced reveal asks for every screen frame rather than a frame each 33 ms. A text that shares a start with the one before fades from where they part, as an extension does, instead of showing at once, and so does the first text given to an empty view. |
+| `src/text/state.rs` | `TextViewState::set_writing`, `TextViewState::take_caret_foot`, where the caret was last painted, and `TextViewState::hurry`, which gives when the hurried letters have all begun. The fade reads gpui's clock, which a test steps, and a paced reveal asks for every screen frame rather than a frame each 33 ms. A text that shares a start with the one before fades from where they part, as an extension does, instead of showing at once, and so does the first text given to an empty view. |
 | `src/text/node.rs` | Hands the caret to the text it stands in, and each formula or diagram its fade. |
 | `src/text/inline_flow.rs` | In a paragraph with formulas, the caret goes to the line that holds it, and a formula paints at its fade. |
-| `src/text/inline.rs` | Paints the caret after the words. |
+| `src/text/inline.rs` | Paints the caret after the words, and notes where. |
 | `src/text/mod.rs` | The `letter_reveal` module. |
 
 `node scripts/test-gpui-base-patch.mjs` in the godspeed repo runs the unit tests with GPUI Kit's own tests of the text view, and `npm run rust:check` runs that script.

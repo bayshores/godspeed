@@ -13,7 +13,7 @@ use gpui_kit::{AnyElement, App, FocusHandle, KeyDownEvent, SharedString, TestSup
 
 use self::mock_dialog::draw_new_mock_dialog;
 use crate::derive::space_dialog::REOPEN;
-use crate::derive::space_page::{Large, Rect, down_of, file_pane, fits_beside, stacked_for_down};
+use crate::derive::space_page::{Large, Rect, file_pane, fits_beside, stacked_for_up, up_of};
 use crate::kit::ask::quick_check::quick_check_card;
 use crate::kit::corner_room::{self, PageParts};
 use crate::kit::one_window::middle_sheet::{one_window_composer, run_continue_target};
@@ -113,10 +113,12 @@ fn page_of(model: &ProgressModel, shown: &Shown, room: Room, outgoing: bool, win
 	// words, as the panel's parts do.
 	let corner = with_the_words(PAGE, "corner", cards, &words, window, cx);
 	// So does the layout on a switch between an empty space, in one column, and one side by side.
-	// It mixes how far down the parts are, as the page draws them after the switch, so a switch that
+	// It mixes how far up the parts are, as the page draws them after the switch, so a switch that
 	// ends while the layout still travels hands it on where it was drawn.
-	let with_words = with_the_words(PAGE, "stacked", down_of(stacked), &words, window, cx);
-	let stacked = if restacking && words.len() > 1 { stacked_for_down(with_words) } else { stacked };
+	let with_words = with_the_words(PAGE, "stacked", up_of(f64::from(stacked)) as f32, &words, window, cx);
+	let carrying = restacking && words.len() > 1;
+	let stacked = if carrying { stacked_for_up(with_words) } else { stacked };
+	let (laid_w, column_words_to) = model.page.update(cx, |p, _| (p.motion.laid_width(width, rest_w, stacked, carrying), carrying.then(|| p.motion.column_words_to())));
 	let (at, page_w) = file_pane((width, height), RIGHT_COL_W, (pane, cover), corner);
 	// How the page shows under the open file: whole, under part of it (it takes no press), or under
 	// all of it at rest (laid out but not painted: no press, no Tab).
@@ -140,7 +142,9 @@ fn page_of(model: &ProgressModel, shown: &Shown, room: Room, outgoing: bool, win
 	let (rest_pane, rest_page_w) = file_pane((rest_w, height), RIGHT_COL_W, (rest_open, rest_cover), 0.);
 	let (page, parts) = space_page(
 		SpacePage {
-			room: size(px(page_w), room.size.height - px(corner)),
+			room: size(px(page_w - (width - laid_w)), room.size.height - px(corner)),
+			shift: width - laid_w,
+			column_words_to,
 			foot: px(corner),
 			whole,
 			rest_width: px(rest_page_w),

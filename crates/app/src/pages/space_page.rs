@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use gpui_kit::{App, SharedString};
 
-use crate::derive::space_page::{SpaceWords, down_of, stacked_at};
+use crate::derive::space_page::{SpaceWords, down_of, stacked_at, up_of};
 use crate::kit::space_page::Measured;
 use crate::look::ActiveLook as _;
 use crate::motion::seconds_since;
@@ -38,6 +38,10 @@ pub(crate) struct SpaceMotion {
 	/// The tab switch under way goes between an empty space and another whose layout is the other
 	/// one, so its layout moves with its words.
 	crossing: bool,
+	/// The width the page lays out at while such a switch carries it across (`laid_width`), and
+	/// whether a switch just began one.
+	laid: Option<Laid>,
+	begun: bool,
 	pub(crate) measured: Measured,
 	/// The room the sidebar beside the page has yet to take, or give back, before it rests: the
 	/// window sets it each frame, so the layout heads at once for the room the page will have.
@@ -47,7 +51,7 @@ pub(crate) struct SpaceMotion {
 impl SpaceMotion {
 	pub(crate) fn new(cx: &App) -> SpaceMotion {
 		// Before its first layout the page is about as tall as the approved one.
-		SpaceMotion { epoch: cx.background_executor().now(), stacked: None, pane: None, cover: None, closing_pane: None, words: None, slide: false, empty: None, switched: false, crossing: false, measured: Rc::new(Cell::new((172., 210., 0., 172.))), sidebar_to_come: 0. }
+		SpaceMotion { epoch: cx.background_executor().now(), stacked: None, pane: None, cover: None, closing_pane: None, words: None, slide: false, empty: None, switched: false, crossing: false, laid: None, begun: false, measured: Rc::new(Cell::new((172., 210., 0., 172.))), sidebar_to_come: 0. }
 	}
 
 	fn now(&self, cx: &App) -> f64 {
@@ -79,9 +83,43 @@ impl SpaceMotion {
 		let was = self.empty.replace(empty);
 		if std::mem::take(&mut self.switched) {
 			self.crossing = was.is_some_and(|was| stacked_at(width, was, grow) != target);
+			self.begun = self.crossing;
 		}
 		let (at, moving) = spring_to(&mut self.stacked, target, now, cx);
 		(at, moving, self.crossing)
+	}
+
+	/// The width the page lays out at, against its room's right edge, in a room `width` wide now and
+	/// `rest_w` once the sidebar rests, its parts `stacked` of the way to one column. While a switch
+	/// is `carrying` the layout across, the width goes from the one it had as the switch began to the
+	/// one at rest as far as the parts have gone sideways, so the sidebar coming or going at its own
+	/// pace moves no part on a curve of its own, and no part turns back. Once both rest it is the
+	/// room's width again.
+	pub(crate) fn laid_width(&mut self, width: f32, rest_w: f32, stacked: f32, carrying: bool) -> f32 {
+		let sideways = stacked.powi(4);
+		let gone = if self.empty == Some(true) { sideways } else { 1. - sideways };
+		if std::mem::take(&mut self.begun) && carrying {
+			let from = self.laid.map_or(width, |laid| laid.now);
+			self.laid = Some(Laid { from, gone, now: from, words_to: self.measured.get().3 });
+		}
+		let Some(laid) = &mut self.laid else { return width };
+		if !carrying && (width - rest_w).abs() < 0.5 {
+			self.laid = None;
+			return width;
+		}
+		let to_go = if laid.gone < 1. { ((1. - gone) / (1. - laid.gone)).clamp(0., 1.) } else { 0. };
+		laid.now = rest_w + (laid.from - rest_w) * to_go;
+		laid.now
+	}
+
+	/// The height of the words that stand in one column while a switch carries the layout across:
+	/// the empty space's, as it rests in one column. Into one column they are the words come; out of
+	/// it, the words gone, as tall as they were when the switch began.
+	pub(crate) fn column_words_to(&self) -> f32 {
+		match self.laid {
+			Some(laid) if self.empty != Some(true) => laid.words_to,
+			_ => self.measured.get().3,
+		}
 	}
 
 	/// How far the file pane is open, 0 to 1, whether it still moves, and the space whose file
@@ -146,17 +184,27 @@ impl SpaceMotion {
 	}
 }
 
+/// The width a page laid out at as a switch began carrying its layout across, how far sideways its
+/// parts had gone then, the width it lays out at now, and the height its words came to then.
+#[derive(Clone, Copy)]
+struct Laid {
+	from: f32,
+	gone: f32,
+	now: f32,
+	words_to: f32,
+}
+
 /// A switch into one column, `along` of the layout's way: the words change as the parts go down,
 /// which they do early on it (`derive::space_page::down_of`), so the panel's parts that come and
 /// go with the words close up as the parts under them travel.
-fn into_column(along: f32) -> f32 {
+fn into_column(along: f64) -> f64 {
 	down_of(along)
 }
 
 /// A switch out of one column: the parts go apart sideways first, then the words change as they
 /// go up.
-fn out_of_column(along: f32) -> f32 {
-	1. - down_of(1. - along)
+fn out_of_column(along: f64) -> f64 {
+	up_of(1. - along)
 }
 
 /// `slot` sent to `target` on the Zen spring, there at once under Reduce Motion or on its first

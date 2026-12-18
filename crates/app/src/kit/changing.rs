@@ -4,6 +4,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, ElementId, TestSupportExt as _, Window, div, px};
 
+use crate::kit::clipping;
 use crate::look::ActiveLook as _;
 use crate::look::moves::Move;
 use crate::motion::words::{Layer, Mixed};
@@ -77,11 +78,9 @@ pub(crate) fn changing_box<T>(page: &str, name: &str, layers: &[Layer<T>], conte
 			redraw_next_frame(window);
 		}
 	});
-	div()
-		.id(ElementId::Name(format!("{page}:{name}").into()))
+	clipping(div(), &format!("{page}:{name}"))
 		.w_full()
 		.flex_none()
-		.overflow_hidden()
 		.when_some(height, |boxed, height| boxed.h(px(height)))
 		.child(inner.child(content))
 		.test_support()

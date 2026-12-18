@@ -1381,6 +1381,10 @@ impl Element for Inline {
                 .clone()
                 .unwrap_or_else(|| window.text_style());
             caret.paint(at, text_layout.line_height(), &style, window);
+            if let Some(text_view_state) = GlobalState::global(cx).text_view_state() {
+                let foot = at.y + text_layout.line_height();
+                text_view_state.read(cx).caret_foot.set(Some(foot));
+            }
         }
 
         if is_selectable {

@@ -64,6 +64,8 @@ pub(crate) fn check_gliding(seen: &LessonSeen, window: &mut Window, cx: &App) ->
 /// the lesson opens, and new words or a late figure slide in from below.
 pub(crate) fn scrolling(handle: &ScrollHandle, page: &Entity<LessonPage>, draw: ColumnDraw, window: &mut Window, cx: &mut App) -> AnyElement {
 	let ColumnDraw { items, gliding, scroll_to_item } = draw;
+	// Taken each draw, so a caret not painted since the last one is not followed.
+	let caret_foot = page.read(cx).blocks.iter().rev().find_map(|block| if let Block::Passage { text, .. } = block { Some(text) } else { None }).and_then(|text| text.read(cx).take_caret_foot(cx));
 	let (following, placed) = {
 		let page = page.read(cx);
 		let mut follow = page.moves.follow.get();
@@ -87,7 +89,7 @@ pub(crate) fn scrolling(handle: &ScrollHandle, page: &Entity<LessonPage>, draw: 
 			let page = page.clone();
 			cx.defer(move |cx| page.update(cx, |page, cx| page.set_scrolled_up(true, cx)));
 		} else {
-			if follow.toward_end(handle, reduced, now) {
+			if follow.toward_end(handle, caret_foot, reduced, now) {
 				window.request_animation_frame();
 			}
 			follow.hold(!gliding);

@@ -1,7 +1,8 @@
 //! The chat's view gliding to its growing end while it follows a reply. A spring chases the end, so
 //! new lines and blocks slide in from below in one continuous motion that never restarts on a new
 //! line and never overshoots, where a jump to the end each layout moved the view a whole block at
-//! once.
+//! once. While letters still show behind the words laid out, it chases the caret instead, so the
+//! view never shows room the letters have not reached.
 
 use std::time::{Duration, Instant};
 
@@ -19,6 +20,8 @@ const REST: f64 = 0.05;
 /// For this long after the follow first places the view, the view jumps to the end: a page opens
 /// at rest, and what lays out a moment after it shows (a formula, a late strip) is part of opening.
 const OPENING: Duration = Duration::from_secs(1);
+/// Room under the caret's line while letters show, in points: one line.
+const UNDER_CARET: f64 = 28.;
 
 /// The glide's state: the view's place and speed, where it placed the view last, in points down
 /// from the column's top, whether the last draw placed it there (so a view above it now was moved
@@ -41,20 +44,27 @@ impl Default for Follow {
 
 impl Follow {
 	/// Moves `handle`'s view toward the end the last layout found, from where the view is, at
-	/// `now`. The view is at the end at once under `reduced` motion, while the page opens
+	/// `now`, or while a caret was painted at `caret_foot` in the window, toward one line under it,
+	/// never back up. The view is there at once under `reduced` motion, while the page opens
 	/// (`OPENING`), when the column has a new width (its words rewrapped, which is nothing new to
-	/// read), and when the end is a screen or more away. Gives whether the glide still moves, so the
+	/// read), and when it is a screen or more away. Gives whether the glide still moves, so the
 	/// caller asks for the next frame.
-	pub(crate) fn toward_end(&mut self, handle: &ScrollHandle, reduced: bool, now: Instant) -> bool {
+	pub(crate) fn toward_end(&mut self, handle: &ScrollHandle, caret_foot: Option<Pixels>, reduced: bool, now: Instant) -> bool {
 		let end = f64::from(handle.max_offset().y);
 		let at = -f64::from(handle.offset().y);
-		let view = handle.bounds().size;
+		let bounds = handle.bounds();
+		let view = bounds.size;
+		let aim = caret_foot.map_or(end, |foot| (f64::from(foot - bounds.top()) + at + UNDER_CARET - f64::from(view.height)).clamp(at.min(end), end));
 		let rewrapped = self.width.replace(view.width) != Some(view.width);
 		let since = now.saturating_duration_since(*self.opened.get_or_insert(now));
-		if reduced || since < OPENING || rewrapped || end - at >= f64::from(view.height) {
-			handle.scroll_to_bottom();
-			// The view is at the end now, so a view above it next draw was moved by something else.
-			*self = Self { view: Channel::at(end, REST, 0.), placed: end, width: self.width, opened: self.opened, ..Self::default() };
+		if reduced || since < OPENING || rewrapped || aim - at >= f64::from(view.height) {
+			if aim < end {
+				handle.set_offset(point(handle.offset().x, px(-aim as f32)));
+			} else {
+				handle.scroll_to_bottom();
+			}
+			// The view is placed now, so a view above it next draw was moved by something else.
+			*self = Self { view: Channel::at(aim, REST, 0.), placed: aim, width: self.width, opened: self.opened, ..Self::default() };
 			return false;
 		}
 		let clock = since.as_secs_f64();
@@ -63,7 +73,7 @@ impl Follow {
 		if !self.view.moving() || (self.placed - at).abs() > 0.5 {
 			self.view = Channel::at(at, REST, clock);
 		}
-		self.view.to(end, Some(FOLLOW), clock);
+		self.view.to(aim, Some(FOLLOW), clock);
 		self.placed = self.view.advance(clock);
 		handle.set_offset(point(handle.offset().x, px(-self.placed as f32)));
 		self.view.moving()

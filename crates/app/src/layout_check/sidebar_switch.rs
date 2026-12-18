@@ -13,7 +13,7 @@ use super::screens_journey::{open_live, silent_scratch_app, wait_until};
 use super::screens_one_window::{OS, PROB, SPAN, one_window_snapshot};
 use super::{frames_asked_at_rest, open_in, settle};
 use crate::frame::Frame;
-use crate::kit::ctl;
+use crate::kit::{ctl, reg};
 use crate::pages::{Place, SpacePage};
 use crate::records::feed::Snapshot;
 
@@ -99,7 +99,7 @@ fn the_sidebar_rows_slide_with_the_page_on_a_tab_switch() {
 	let (mut cx, window, _frame) = window_at(1440., 900., space(PROB));
 	let old: Vec<String> = rows(&mut cx, window).iter().map(|(name, _)| thing(name).to_owned()).collect();
 	let chats_head = ElementId::Name("txt:sidebar:chats-head".into());
-	let (head, list) = (drawn_at(&mut cx, window, chats_head.clone()), ElementId::Name("sidebar:chats-list".into()));
+	let (head, list) = (drawn_at(&mut cx, window, chats_head.clone()), reg("clip:sidebar:chats-list"));
 	let mut edges = vec![f32::from(drawn_at(&mut cx, window, list.clone()).size.height)];
 	click_in_sight(&mut cx, window, tab(OS));
 	let mut film = Vec::new();

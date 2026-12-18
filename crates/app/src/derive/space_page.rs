@@ -179,7 +179,7 @@ fn layout(w: f32, h: f32, (words_h, panel_h, hang, words_to): (f32, f32, f32, f3
 
 	// Sideways waits until the parts are nearly clear of each other up and down: the room between
 	// them side by side is under a tenth of the way they travel across, so the curves are quartic.
-	let (sideways, down) = (stacked.powi(4), down_of(stacked));
+	let (sideways, down) = (stacked.powi(4), down_of(f64::from(stacked)) as f32);
 	let at = |a: Rect, b: Rect| Rect { x: a.x + (b.x - a.x) * sideways, y: a.y + (b.y - a.y) * down, w: a.w + (b.w - a.w) * sideways, h: a.h };
 	let (words, panel) = (at(beside_words, column_words), at(beside_panel, column_panel));
 	let height = h.max(words.y + words.h + END_ROOM).max(panel.y + panel.h + END_ROOM);
@@ -219,20 +219,25 @@ pub(crate) fn stacked_at(w: f32, empty: bool, grow: f32) -> f32 {
 	if empty || w / grow < NARROW { 1. } else { 0. }
 }
 
-/// The page in a room `w` by `h` as drawn: where its parts sit at one size, and how much larger a very
-/// wide window draws them about the page's top left corner.
 /// How far down the parts are on the way to one column, at `stacked`.
-pub(crate) fn down_of(stacked: f32) -> f32 {
-	1. - (1. - stacked).powi(4)
+pub(crate) fn down_of(stacked: f64) -> f64 {
+	1. - up_of(stacked)
 }
 
-/// The `stacked` at which the parts are `down` of the way down: a tab switch carries them down at
-/// the pace of the panel's parts that come and go with it, so what is under those moves one way.
-pub(crate) fn stacked_for_down(down: f32) -> f32 {
-	1. - (1. - down.clamp(0., 1.)).powf(0.25)
+/// How far up the parts are, what `down_of` leaves: near side by side it is small, where a float
+/// keeps every step a switch begins with.
+pub(crate) fn up_of(stacked: f64) -> f64 {
+	(1. - stacked).powi(4)
 }
 
-/// A larger text size (`grow`, 1 at the usual one) lays the page out as a window `grow` times
+/// The `stacked` at which the parts are `up` of the way up: a tab switch carries them down at the
+/// pace of the panel's parts that come and go with it, so what is under those moves one way.
+pub(crate) fn stacked_for_up(up: f32) -> f32 {
+	1. - up.clamp(0., 1.).powf(0.25)
+}
+
+/// The page in a room `w` by `h` as drawn: where its parts sit at one size, and how much larger a
+/// very wide window draws them about the page's top left corner. A larger text size (`grow`, 1 at the usual one) lays the page out as a window `grow` times
 /// narrower would at the usual size, then `grow` times larger, so each part holds as many words.
 pub(crate) fn drawn(w: f32, h: f32, (words_h, panel_h, hang, words_to): (f32, f32, f32, f32), stacked: f32, grow: f32) -> (Layout, f32) {
 	let (w, h) = (w / grow, h / grow);
@@ -484,9 +489,11 @@ mod tests {
 	#[test]
 	fn a_switch_carries_the_parts_down_at_the_pace_it_is_given() {
 		for step in 0..=20 {
-			let down = step as f32 / 20.;
-			assert!((down_of(stacked_for_down(down)) - down).abs() < 1e-4, "{down}");
+			let up = step as f32 / 20.;
+			assert!((up_of(f64::from(stacked_for_up(up))) as f32 - up).abs() < 1e-4, "{up}");
 		}
+		// A switch out of one column begins with its parts a sliver of the way up; they move from it.
+		assert!((stacked_for_up(0.005f32.powi(4)) - 0.995).abs() < 1e-4, "the first step of a switch is lost");
 	}
 
 	#[test]

@@ -1,8 +1,9 @@
-// Modified for godspeed: the letter reveal: gpui's clock, frames at the screen's rate, a shared start kept, and `set_writing` (NOTICE-MODIFICATIONS.md).
+// Modified for godspeed: the letter reveal: gpui's clock, frames at the screen's rate, a shared start kept, `set_writing` and `take_caret_foot` (NOTICE-MODIFICATIONS.md).
 use futures::Stream as _;
 #[cfg(not(target_family = "wasm"))]
 use std::time::Instant;
 use std::{
+    cell::Cell,
     ops::{Range, RangeInclusive},
     pin::Pin,
     rc::Rc,
@@ -162,6 +163,8 @@ pub struct TextViewState {
     pub(super) parsed_content: ParsedContent,
     pub(super) stream_fade: StreamFadeTracker,
     fade_tick: Option<Task<()>>,
+    /// Modified for godspeed: the foot of the caret's line in the window, as last painted.
+    pub(super) caret_foot: Cell<Option<Pixels>>,
     /// Content format (markdown / html), used for bounded synchronous parsing
     /// of small full-replace updates.
     format: TextViewFormat,
@@ -269,6 +272,7 @@ impl TextViewState {
             parsed_content: Default::default(),
             stream_fade: StreamFadeTracker::default(),
             fade_tick: None,
+            caret_foot: Cell::new(None),
             format,
             parsed_error: None,
             text: text.to_string(),
@@ -423,6 +427,13 @@ impl TextViewState {
     /// Set the motion policy; see [`TextViewMotion`].
     pub fn set_motion(&mut self, motion: TextViewMotion) {
         self.stream_fade.set_motion(motion);
+    }
+
+    /// Modified for godspeed: the foot of the caret's line in the window, as painted since the last
+    /// call, or `None` when no caret was painted since: the foot of the letters shown, while they
+    /// trail the words laid out under them.
+    pub fn take_caret_foot(&self) -> Option<Pixels> {
+        self.caret_foot.take()
     }
 
     /// Modified for godspeed: whether the text is still being written. While it is, a caret
