@@ -312,20 +312,31 @@ fn model_key_lefts(lesson: &mut Opened) -> Vec<f32> {
 	lefts
 }
 
+/// That the model key made room by sliding: no frame moves it more than 9% of the way, where an
+/// even glide on the key move peaks near 8%.
+fn slid(what: &str, lefts: &[f32]) {
+	let moved = (lefts[lefts.len() - 1] - lefts[0]).abs();
+	let step = lefts.windows(2).map(|pair| (pair[1] - pair[0]).abs()).fold(0., f32::max);
+	assert!(moved > 20., "the model key did not make room as {what}: {lefts:.1?}");
+	assert!(step <= 0.09 * moved, "the model key jumps {step:.1} of {moved:.1} points in one frame as {what}: {lefts:.1?}");
+}
+
 #[test]
 fn the_key_beside_stop_slides_as_stop_comes_and_goes() {
 	let mut lesson = Opened::at(WIDE);
 	lesson.press("hint");
 	click_in_sight(&mut lesson.cx, lesson.window, ctl("menu", "lesson-hint"));
-	let coming = model_key_lefts(&mut lesson);
+	slid("Stop comes", &model_key_lefts(&mut lesson));
 	click_in_sight(&mut lesson.cx, lesson.window, ctl("lesson", "stop"));
-	let going = model_key_lefts(&mut lesson);
-	for (name, lefts) in [("comes", coming), ("goes", going)] {
-		let moved = (lefts[lefts.len() - 1] - lefts[0]).abs();
-		let step = lefts.windows(2).map(|pair| (pair[1] - pair[0]).abs()).fold(0., f32::max);
-		assert!(moved > 20., "the model key did not make room as Stop {name}: {lefts:.1?}");
-		assert!(step <= 6., "the model key jumps {step:.1} points in one frame as Stop {name}: {lefts:.1?}");
-	}
+	slid("Stop goes", &model_key_lefts(&mut lesson));
+}
+
+#[test]
+fn the_key_beside_next_slides_as_next_first_comes() {
+	let mut lesson = Opened::at(WIDE);
+	assert!(!lesson.shows(ctl("lesson", "next")), "the chat opened with Next already shown");
+	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.set_fixture_waits(Waits::Nothing(Some(NextKey::Go("Next problem".into()))), cx)));
+	slid("Next first comes", &model_key_lefts(&mut lesson));
 }
 
 #[test]
@@ -662,6 +673,8 @@ fn a_pick_kept_for_try_again_lives_and_goes_with_its_line() {
 
 	// The go-ahead drops both.
 	assert_eq!(lesson.keep_failure(&kept, &|page, cx| page.send_go_ahead(cx)), None, "the go-ahead left the kept pick");
+	// Stop comes into the row as the turn starts.
+	lesson.play(300);
 	lesson.press("stop");
 
 	// A turn begun elsewhere, a job's result waking the teacher or a line typed in the terminal,
@@ -743,9 +756,11 @@ fn a_line_or_a_pick_sent_under_a_check_the_learner_must_answer_leaves_the_card_a
 		type_in(&mut lesson.cx, lesson.window, &lesson.page, "Can we try another example?");
 		lesson.press("send");
 		assert!(!set_aside(&mut lesson), "{kind:?}: a typed line set aside a check the server keeps open");
+		lesson.play(300);
 		lesson.press("stop");
 		lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.send_idea(IdeaPick::TeachMe, IdeaOn::Chat("Bayes' rule".into()), cx)));
 		assert!(!set_aside(&mut lesson), "{kind:?}: a pick set aside a check the server keeps open");
+		lesson.play(300);
 		lesson.press("stop");
 		lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.send_idea(IdeaPick::QuizMe, IdeaOn::Chat("Bayes' rule".into()), cx)));
 		assert!(set_aside(&mut lesson), "{kind:?}: Quiz me waited for the check instead of skipping it");

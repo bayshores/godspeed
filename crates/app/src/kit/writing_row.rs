@@ -8,16 +8,16 @@ use std::rc::Rc;
 use gpui_kit::base::Interpolate as _;
 use gpui_kit::component::{Size, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Empty, Entity, Pixels, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, Pixels, SharedString, TestSupportExt as _, Window, div, px};
 
-use crate::kit::keys::{Key, KeyKind};
+use crate::kit::keys::{DISABLED, Key, KeyKind};
 use crate::kit::pixel;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::compose::is_short;
-use crate::motion::glide::{comes_and_goes, glide};
+use crate::motion::glide::{comes_and_goes, glide, glide_width};
 use crate::motion::swap::Swap;
 use crate::motion::{self, Travel};
 use crate::writing::WritingBox;
@@ -131,38 +131,33 @@ fn attach_key(page: &str, writing: &Entity<WritingBox>, window: &mut Window, cx:
 		.tip("Add pictures or PDFs")
 		.child(PixelIcon::new(PixelGlyph::Plus).color(tokens.text.two))
 		.on_click(move |_, _, cx| picker.update(cx, WritingBox::open_picker));
-	comes_and_goes(&format!("{page}:attach"), allowed, KEYS_GAP, key, window, cx)
+	comes_and_goes(&format!("{page}:attach"), allowed, KEYS_GAP, Some(key.into_any_element()), window, cx)
 }
 
 /// A key of the writing row. Bright, it is the lit tile in a space (a solid fill reads as the lit
-/// tile on glass) and a plain tile outside one, its words full words either way.
-pub(crate) fn space_row_key(page: &str, key: RowKey, space_color: Option<usize>, window: &mut Window, cx: &mut App) -> AnyElement {
-	faded_key(page, key, false, space_color, window, cx)
+/// tile on glass) and a plain tile outside one, its words full words either way. One `going` takes
+/// no press and reads as off, looking as it is.
+pub(crate) fn space_row_key(page: &str, key: RowKey, going: bool, space_color: Option<usize>, window: &mut Window, cx: &mut App) -> AnyElement {
+	faded_key(page, key, false, going, space_color, window, cx)
 }
 
 /// The box's Send key, which comes only once there is something to send. Until then a lit Send's
 /// room stays empty, so nothing beside it moves when words typed bring it in; one that comes
 /// switched off, or as Study file, is a little narrower or wider, and its room glides there. It
-/// goes as it last stood, taking no press, and new words slide in as the old ones go.
+/// fades out as it last stood, taking no press, and new words slide in as the old ones go.
 pub(crate) fn send_key(page: &str, key: RowKey, nothing_to_send: bool, space_color: Option<usize>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let (key_mv, swap_mv) = (cx.look().moves.key, cx.look().moves.next);
 	let thing = key.thing;
-	let (shown, kept, swap) = window.with_element_namespace(ctl(page, thing), |window| {
+	let now = (!nothing_to_send).then(|| (key.words.clone(), key.bright, key.off));
+	let (shown, last, swap) = window.with_element_namespace(ctl(page, thing), |window| {
 		let shown = motion::to("shown", if nothing_to_send { 0. } else { 1. }, key_mv, Travel::Tone, window, cx);
-		let kept = window.use_keyed_state("kept", cx, |_, _| None::<(SharedString, bool, bool)>);
+		let last = motion::held("send", now, window, cx);
 		let swap = window.use_keyed_state("words", cx, |_, _| Swap::new(key.words.clone()));
-		(shown, kept, swap)
+		(shown, last, swap)
 	});
-	let going = nothing_to_send;
-	let kept_now = kept.read(cx).clone();
-	let key = match kept_now {
-		Some((words, bright, off)) if going => RowKey { words, bright, off, ..key },
-		_ => {
-			if !going {
-				kept.update(cx, |kept, _| *kept = Some((key.words.clone(), key.bright, key.off)));
-			}
-			key
-		}
+	let key = match last {
+		Some((words, bright, off)) if nothing_to_send && shown > 0. => RowKey { words, bright, off, ..key },
+		_ => key,
 	};
 	let drawn = swap.update(cx, |swap, cx| {
 		if *swap.shown() != key.words {
@@ -176,15 +171,14 @@ pub(crate) fn send_key(page: &str, key: RowKey, nothing_to_send: bool, space_col
 		let words = Words::new(drawn.content, Role::MainKey, tokens.text.on_main);
 		div().flex().flex_none().items_center().h(tokens.size.key).px(tokens.space.key_side).invisible().child(words)
 	} else {
-		let made = faded_key(page, RowKey { words: drawn.content, ..key }, false, space_color, window, cx);
-		let made = div().flex_none().relative().left(drawn.off.0).top(drawn.off.1).opacity(shown * drawn.opacity).child(made);
-		if going { motion::inert(made) } else { made }
+		let made = faded_key(page, RowKey { words: drawn.content, ..key }, false, nothing_to_send, space_color, window, cx);
+		div().flex_none().relative().left(drawn.off.0).top(drawn.off.1).opacity(shown * drawn.opacity).child(made)
 	};
-	comes_and_goes(&format!("{page}:{thing}"), true, KEYS_GAP, body, window, cx).unwrap_or_else(|| Empty.into_any_element())
+	glide_width(&format!("{page}:{thing}"), body, window, cx)
 }
 
 fn error_well(page: &str, failure: Failure, window: &mut Window, cx: &mut App) -> AnyElement {
-	let retry = failure.retry.map(|key| faded_key(page, key, true, None, window, cx));
+	let retry = failure.retry.map(|key| faded_key(page, key, true, false, None, window, cx));
 	let tokens = &cx.look().tokens;
 	h_flex()
 		.id(reg(&format!("{page}:error")))
@@ -203,11 +197,16 @@ fn error_well(page: &str, failure: Failure, window: &mut Window, cx: &mut App) -
 
 /// A plate key, or the bright tile while `key.bright`. Between the two the tile's fill and the
 /// plate under it cross-fade, so the bright fill leaves one key as it reaches the next.
-fn faded_key(page: &str, key: RowKey, small: bool, space_color: Option<usize>, window: &mut Window, cx: &mut App) -> AnyElement {
+fn faded_key(page: &str, key: RowKey, small: bool, going: bool, space_color: Option<usize>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let RowKey { thing, words, bright, off, on_press } = key;
 	let id = ctl(page, thing);
-	let focus_mv = cx.look().moves.focus;
-	let lit = window.with_element_namespace(id.clone(), |window| motion::to("bright", if bright { 1. } else { 0. }, focus_mv, Travel::Tone, window, cx)).clamp(0., 1.);
+	let (focus_mv, key_mv) = (cx.look().moves.focus, cx.look().moves.key);
+	// Both live here, above the tile and the plate, so neither starts again as the key turns from one to the other.
+	let (lit, dim) = window.with_element_namespace(id.clone(), |window| {
+		let lit = motion::to("bright", if bright { 1. } else { 0. }, focus_mv, Travel::Tone, window, cx).clamp(0., 1.);
+		let dim = motion::to("off", if off { DISABLED } else { 1. }, key_mv, Travel::Tone, window, cx);
+		(lit, dim)
+	});
 	let tokens = &cx.look().tokens;
 	let tile = lit > 0.;
 	let custom_fill = space_color.map(|idx| tokens.spaces[idx % tokens.spaces.len()].fill);
@@ -220,8 +219,8 @@ fn faded_key(page: &str, key: RowKey, small: bool, space_color: Option<usize>, w
 		made = made.fill(fill);
 	}
 	let made = if small { made.snug() } else { made.h(tokens.size.key).px(tokens.space.key_side) };
-	let made = made.fill_share(if tile { lit } else { 1. }).disabled(off).child(Words::new(words, role, ink).named(page, thing));
-	let made = if off { made } else { made.on_click(move |_, window, cx| on_press(window, cx)) };
+	let made = made.fill_share(if tile { lit } else { 1. }).disabled(off || going).dims(dim).child(Words::new(words, role, ink).named(page, thing));
+	let made = if off || going { made } else { made.on_click(move |_, window, cx| on_press(window, cx)) };
 	let fading = 1. - lit;
 	let under = (tile && lit < 1.).then(|| {
 		div().absolute().top_0().left_0().right_0().bottom_0().child(pixel::key_backdrop(tokens.glass.tile.fill.opacity(fading), tokens.radius.key))

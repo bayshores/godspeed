@@ -22,7 +22,6 @@ use crate::motion::glide::comes_and_goes;
 use crate::motion::swap::Swap;
 use crate::motion::{self, Travel};
 use crate::pages::lesson::{LessonPage, Waits};
-use crate::pages::lesson_next::NextKey;
 use crate::derive::lesson::LAST_TOPIC;
 use crate::pages::lesson_state::LessonDialogKind;
 use crate::derive::lesson_box::{BoxAction, BrightKey};
@@ -73,31 +72,25 @@ pub(crate) fn foot(parts: &TurnParts, window: &mut Window, cx: &mut App) -> AnyE
 	}
 	trailing.extend(foot_model_key(parts, window, cx));
 	let page = parts.page.clone();
-	let stop = space_row_key(PAGE, RowKey { thing: "stop", words: "Stop".into(), bright: false, off: false, on_press: Rc::new(move |_, cx| page.update(cx, LessonPage::stop)) }, parts.space_color, window, cx);
-	trailing.extend(comes_and_goes("lesson:stop", parts.view.busy, KEYS_GAP, stop, window, cx));
-	// Going as the teacher starts, Next keeps the words it last had.
-	let kept = window.use_keyed_state("lesson:next-kept", cx, |_, _| None::<NextKey>);
-	if let Some(next) = &drawn.content {
-		kept.update(cx, |kept, _| *kept = Some(next.clone()));
-	}
-	if let Some(next) = drawn.content.clone().or_else(|| kept.read(cx).clone()) {
+	let busy = parts.view.busy;
+	let stop = space_row_key(PAGE, RowKey { thing: "stop", words: "Stop".into(), bright: false, off: false, on_press: Rc::new(move |_, cx| page.update(cx, LessonPage::stop)) }, !busy, parts.space_color, window, cx);
+	trailing.extend(comes_and_goes("lesson:stop", busy, KEYS_GAP, Some(stop), window, cx));
+	// Going as the teacher starts, Next keeps the words and the light it last had.
+	let showing = drawn.content.clone().filter(|_| !busy);
+	let now = showing.clone().map(|next| (next, parts.view.bright == BrightKey::Continue));
+	let next = motion::held("lesson:next", now, window, cx).map(|(next, bright)| {
 		let page = parts.page.clone();
 		let made = space_row_key(
 			PAGE,
-			RowKey {
-				thing: "next",
-				words: next.words(),
-				bright: parts.view.bright == BrightKey::Continue,
-				off: false,
-				on_press: Rc::new(move |_, cx| page.update(cx, |page, cx| page.press(BoxAction::Next, cx))),
-			},
+			RowKey { thing: "next", words: next.words(), bright, off: false, on_press: Rc::new(move |_, cx| page.update(cx, |page, cx| page.press(BoxAction::Next, cx))) },
+			showing.is_none(),
 			parts.space_color,
 			window,
 			cx,
 		);
-		let made = div().flex_none().relative().left(drawn.off.0).top(drawn.off.1).opacity(drawn.opacity).child(made);
-		trailing.extend(comes_and_goes("lesson:next", drawn.content.is_some() && !parts.view.busy, KEYS_GAP, made, window, cx));
-	}
+		div().flex_none().relative().left(drawn.off.0).top(drawn.off.1).opacity(drawn.opacity).child(made).into_any_element()
+	});
+	trailing.extend(comes_and_goes("lesson:next", showing.is_some(), KEYS_GAP, next, window, cx));
 	let send_page = parts.page.clone();
 	trailing.push(send_key(
 		PAGE,
@@ -148,7 +141,7 @@ fn unsorted_foot(parts: &TurnParts, window: &mut Window, cx: &mut App) -> AnyEle
 		.gap(px(12.))
 		.items_center()
 		.child(div().flex_1().min_w_0().child(line))
-		.child(div().flex_none().child(space_row_key(PAGE, move_key, parts.space_color, window, cx)))
+		.child(div().flex_none().child(space_row_key(PAGE, move_key, false, parts.space_color, window, cx)))
 		.into_any_element()
 }
 

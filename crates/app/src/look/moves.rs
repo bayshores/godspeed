@@ -28,7 +28,7 @@ pub(crate) struct Moves {
 	pub(crate) glide: Move,
 	/// A field's box steps up as it takes the keys, and a control's ring fades in and out.
 	pub(crate) focus: Move,
-	/// A key coming into its row and leaving it, as Send does when there is something to send.
+	/// A key coming into its row and leaving it (Send, Stop, Next), and any key switching off or on.
 	pub(crate) key: Move,
 	/// A row arriving in a list fades in.
 	pub(crate) arrive: Move,

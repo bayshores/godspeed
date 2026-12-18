@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::base::{Easing, Interpolate, ReducedMotion, Transition, TransitionId, transition};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, Window};
+use gpui_kit::{AnyElement, App, Div, ElementId, Window};
 
 use crate::look::moves::{Curve, Move, Press};
 
@@ -71,6 +71,16 @@ where
 	// The reduced form is already chosen, so GPUI Base plays it as given.
 	let policy = Transition::new(mv.length).easing(easing(mv.curve)).reduced_motion(ReducedMotion::Continue);
 	transition(id, target, policy, window, cx)
+}
+
+/// `now`, kept under `id` while there is one, or the last one kept: what leaves draws as it last
+/// stood while it goes.
+pub(crate) fn held<T: Clone + 'static>(id: &str, now: Option<T>, window: &mut Window, cx: &mut App) -> Option<T> {
+	let kept = window.use_keyed_state(ElementId::Name(format!("held:{id}").into()), cx, |_, _| None::<T>);
+	if let Some(now) = &now {
+		kept.update(cx, |kept, _| *kept = Some(now.clone()));
+	}
+	now.or_else(|| kept.read(cx).clone())
 }
 
 /// Requests one redraw on the next frame. Inside `on_prepaint` / `on_children_prepainted`, GPUI

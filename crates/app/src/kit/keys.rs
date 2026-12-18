@@ -47,7 +47,7 @@ impl KeyKind {
 
 /// A key that cannot be pressed now shows this much of itself: quiet enough to read as inactive,
 /// strong enough to stay legible over dark panel glass.
-const DISABLED: f32 = 0.62;
+pub(crate) const DISABLED: f32 = 0.62;
 
 /// Where the pointer is, kept for each key between frames.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -72,6 +72,8 @@ pub(crate) struct Key {
 	lead: Option<(AnyElement, AnyElement)>,
 	children: Vec<AnyElement>,
 	fill_share: f32,
+	/// The dim given by a row that keeps it across the key's own state, in place of its own move.
+	dim: Option<f32>,
 	corner: Option<Pixels>,
 	custom_fill: Option<Hsla>,
 	wash_content: Option<WashContent>,
@@ -113,6 +115,7 @@ impl Key {
 			lead: None,
 			children: Vec::new(),
 			fill_share: 1.,
+			dim: None,
 			corner: None,
 			custom_fill: None,
 			wash_content: None,
@@ -196,6 +199,12 @@ impl Key {
 	/// Shows `share` of its own fill and lift.
 	pub(crate) fn fill_share(mut self, share: f32) -> Key {
 		self.fill_share = share;
+		self
+	}
+
+	/// Draws the key at `dim`, which its row moves, rather than moving its own to `DISABLED`.
+	pub(crate) fn dims(mut self, dim: f32) -> Key {
+		self.dim = Some(dim);
 		self
 	}
 
@@ -364,7 +373,7 @@ impl RenderOnce for Key {
 		let stop_drag = self.kind.in_bar() && !self.system_mouse && (self.on_click.is_some() || self.disabled);
 		let mut key = wire_pointer(key, &pointer, self.disabled, stop_drag, cx);
 		// Switched off or on, it dims or brightens on the look's key move, never in one frame.
-		let dim = window.with_element_namespace(id.clone(), |window| motion::to("off", if self.disabled { DISABLED } else { 1. }, cx.look().moves.key, Travel::Tone, window, cx));
+		let dim = self.dim.unwrap_or_else(|| window.with_element_namespace(id.clone(), |window| motion::to("off", if self.disabled { DISABLED } else { 1. }, cx.look().moves.key, Travel::Tone, window, cx)));
 		if dim < 1. {
 			key = key.opacity(dim);
 		}

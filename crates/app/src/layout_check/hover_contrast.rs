@@ -861,6 +861,7 @@ fn check_palette_and_pressed_states() {
 			let unspaced = space_row_key(
 				"probe",
 				RowKey { thing: "unspaced", words: "Study".into(), bright: true, off: false, on_press: Rc::new(|_, _| {}) },
+				false,
 				None,
 				window,
 				cx,
