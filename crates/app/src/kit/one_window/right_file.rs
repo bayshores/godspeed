@@ -8,13 +8,15 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Entity, ImageSource, ScrollHandle, SharedString, TestSupportExt as _, Window, div, img, px};
+use gpui_kit::{Anchor, AnyElement, App, Entity, ImageSource, KeyDownEvent, ScrollHandle, SharedString, Subscription, TestSupportExt as _, Window, div, img, px};
 
 use super::right_file_pdf::pdf_pages_stack;
 use crate::kit::choice::{ChoiceOption, segmented};
+use crate::kit::field;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::lesson::figure_image::inked_image;
 use crate::kit::menu::{self, MenuEnd, MenuItem};
@@ -186,6 +188,7 @@ fn document_head(
 	cx: &mut App,
 ) -> AnyElement {
 	// Shown for a PDF only.
+	let pager = pdf_info.map(|(cur, total)| pdf_pager(cur, total, &file.on_page, window, cx));
 	let view_mode_btn = pdf_info.map(|_| pdf_view_mode_menu(file, window, cx));
 	let tokens = &cx.look().tokens;
 
@@ -207,8 +210,6 @@ fn document_head(
 				.test_support(),
 		)
 		.child(close_btn);
-
-	let pager = pdf_info.map(|(cur, total)| pdf_pager(cur, total, &file.on_page, cx));
 
 	let enlarge_btn = file.on_enlarge.as_ref().filter(|_| can_enlarge).map(|cb| {
 		let on_enlarge = cb.clone();
@@ -278,7 +279,95 @@ fn document_head(
 		.into_any_element()
 }
 
-fn pdf_pager(cur: usize, total: usize, on_page: &OnPageChange, cx: &App) -> AnyElement {
+struct PageJumpState {
+	editing: bool,
+	input: Entity<InputState>,
+	total: usize,
+	on_page: Option<OnPageChange>,
+	_sub: Subscription,
+}
+
+fn pdf_pager(cur: usize, total: usize, on_page: &OnPageChange, window: &mut Window, cx: &mut App) -> AnyElement {
+	let parent = window.current_view();
+	let jump = window.use_keyed_state("ow-file:page-jump", cx, |window, cx| {
+		let input = cx.new(|cx| InputState::new(window, cx));
+		let sub = cx.subscribe_in(&input, window, move |state: &mut PageJumpState, input, event: &InputEvent, window, cx| match event {
+			InputEvent::PressEnter { .. } if state.editing => {
+				state.editing = false;
+				if let Ok(parsed) = input.read(cx).value().trim().parse::<usize>()
+					&& parsed >= 1
+					&& let Some(cb) = state.on_page.clone()
+				{
+					cb(parsed.clamp(1, state.total.max(1)), window, cx);
+				}
+				cx.notify();
+				App::notify(cx, parent);
+			}
+			InputEvent::Blur if state.editing => {
+				state.editing = false;
+				cx.notify();
+				App::notify(cx, parent);
+			}
+			_ => {}
+		});
+		PageJumpState { editing: false, input, total, on_page: None, _sub: sub }
+	});
+	jump.update(cx, |state, _| {
+		state.total = total;
+		state.on_page = Some(on_page.clone());
+	});
+	let (editing, input) = {
+		let st = jump.read(cx);
+		(st.editing, st.input.clone())
+	};
+
+	let center: AnyElement = if editing {
+		let esc_jump = jump.clone();
+		let field_box = div()
+			.w(px(54.))
+			.on_key_down(move |event: &KeyDownEvent, window, cx| {
+				if event.keystroke.key == "escape" {
+					cx.stop_propagation();
+					window.prevent_default();
+					esc_jump.update(cx, |st, cx| {
+						st.editing = false;
+						cx.notify();
+					});
+					window.blur(cx);
+					cx.notify(parent);
+				}
+			})
+			.child(field::field(PAGE, "page-jump-input", &input, None, window, cx));
+		h_flex()
+			.items_center()
+			.gap(px(4.))
+			.child(field_box)
+			.child(Words::new(format!("/ {total}"), Role::Count, cx.look().tokens.text.two).named(PAGE, "page-total"))
+			.into_any_element()
+	} else {
+		let edit_jump = jump.clone();
+		let edit_input = input.clone();
+		Key::new(ctl(PAGE, "page-jump"), KeyKind::Row)
+			.h(cx.look().tokens.size.key)
+			.px(px(6.))
+			.tip("Jump to page")
+			.aria_label("Jump to page")
+			.child(Words::new(format!("{cur} / {total}"), Role::Count, cx.look().tokens.text.two).named(PAGE, "page-count"))
+			.on_click(move |_, window, cx| {
+				edit_jump.update(cx, |st, cx| {
+					st.editing = true;
+					cx.notify();
+				});
+				edit_input.update(cx, |inp, cx| {
+					inp.set_value(cur.to_string(), window, cx);
+					inp.focus(window, cx);
+					inp.select_all(window, cx);
+				});
+				cx.notify(parent);
+			})
+			.into_any_element()
+	};
+
 	let tokens = &cx.look().tokens;
 	let (on_prev, on_next) = (on_page.clone(), on_page.clone());
 	let prev = Key::new(ctl(PAGE, "prev-page"), KeyKind::Tile)
@@ -295,14 +384,7 @@ fn pdf_pager(cur: usize, total: usize, on_page: &OnPageChange, cx: &App) -> AnyE
 		.tip("Next page")
 		.child(PixelIcon::new(PixelGlyph::Chevron).size(px(12.)).color(tokens.text.one))
 		.on_click(move |_, window, cx| on_next(cur + 1, window, cx));
-	h_flex()
-		.flex_none()
-		.items_center()
-		.gap(px(4.))
-		.child(prev)
-		.child(Words::new(format!("{cur} / {total}"), Role::Count, tokens.text.two).named(PAGE, "page-count"))
-		.child(next)
-		.into_any_element()
+	h_flex().flex_none().items_center().gap(px(4.)).child(prev).child(center).child(next).into_any_element()
 }
 
 fn pdf_view_mode_menu(file: &RightFileData<'_>, window: &mut Window, cx: &mut App) -> AnyElement {

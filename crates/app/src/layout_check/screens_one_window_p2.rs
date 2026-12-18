@@ -132,6 +132,22 @@ fn check_file_pane_screen_and_flows(now: i64) {
 	assert!(shows(&mut cx, window, reg("ow-file:pdf-page-12")), "PDF page 12 did not render after clicking Previous");
 	assert!(!shows(&mut cx, window, reg("ow-file:pdf-page-13")), "Single page mode must replace page 13 on Previous");
 
+	// Clicking the page counter opens an inline numeric jump input; typing "11" + Enter jumps to page 11.
+	click_and_settle(&mut cx, window, ctl("ow-file", "page-jump"));
+	assert!(shows(&mut cx, window, ctl("ow-file", "page-jump-input")), "Page jump input did not open on click");
+	cx.update_window(window, |_, window, cx| {
+		window.press("1", cx);
+		window.press("1", cx);
+		window.press("enter", cx);
+	})
+	.unwrap();
+	settle(&mut cx, window);
+	assert_eq!(cx.update(|cx| frame.read(cx).files().read(cx).preview_pdf_page), 11, "Typing page 11 did not jump to page 11");
+	assert!(shows(&mut cx, window, reg("ow-file:pdf-page-11")), "Page 11 did not render after page jump");
+	assert!(shows(&mut cx, window, ctl("ow-file", "page-jump")), "Page jump input did not close after Enter");
+	click_and_settle(&mut cx, window, ctl("ow-file", "next-page"));
+	assert_eq!(cx.update(|cx| frame.read(cx).files().read(cx).preview_pdf_page), 12);
+
 	// Check 118% text zoom in Single page mode.
 	apply_zoom(&mut cx, window, 1.18);
 	assert_clean(&mut cx, window, &frame, "ow2-file-opened-118");
