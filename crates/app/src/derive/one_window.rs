@@ -20,7 +20,7 @@ use crate::records::deadlines::Deadline;
 use crate::records::files::{FileOrigin, SpaceFile};
 use crate::records::progress::{Count, DeadlineProgress, LessonRow, SpaceProgress};
 
-/// Default number of chats shown in Space's left `Chats` rail before clicking "All N chats".
+/// How many chats the sidebar's Chats list shows before its "Show all N" row unfolds the rest.
 pub(crate) const SPACE_LEFT_CHATS_LIMIT: usize = 5;
 
 /// What pressing the hero `Continue` button opens or starts.

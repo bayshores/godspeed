@@ -72,6 +72,11 @@ impl Tokens {
 		points / self.text_grow()
 	}
 
+	/// As `text_grow`, for the top bar's words, which grow less.
+	pub(crate) fn bar_grow(&self) -> f32 {
+		(self.bar_type.ui.size / self.base_type.ui.size).max(1.)
+	}
+
 	/// The active space's readable second ink (`--lh-spot`), or main text ink outside a space.
 	pub(crate) fn spot(&self, space_color: Option<usize>) -> Hsla {
 		space_color.map_or(self.text.one, |i| self.spaces[i % self.spaces.len()].spot)

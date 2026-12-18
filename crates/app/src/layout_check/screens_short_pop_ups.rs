@@ -148,8 +148,12 @@ fn each_shrinks(larger: usize) -> Vec<&'static str> {
 
 	// A file row's menu in the sidebar, which lies over the Graph in this room.
 	let (mut cx, window, _) = open_in(wide(800.), |_| with_a_linked_file(clock::now_ms()), Place::Space { id: PROB.into(), page: SpacePage::Graph });
-	show_sidebar(&mut cx, window);
+	// Larger words may leave it no room beside the page, so it opens once they are set.
 	words(&mut cx, window);
+	show_sidebar(&mut cx, window);
+	// A row's ··· shows under the pointer.
+	let row = cx.update_window(window, |_, window, _| window.find(ctl("sidebar", &format!("file-{LINKED}"))).bounds()).unwrap();
+	super::hover_contrast::hover_at(&mut cx, window, row.center());
 	click_in_sight(&mut cx, window, ctl("sidebar", &format!("more-{LINKED}")));
 	settle(&mut cx, window);
 	shrink(&mut cx, window, &format!("menu:file-menu:{LINKED}"), "file-row", wide(MIN_SIZE.1));

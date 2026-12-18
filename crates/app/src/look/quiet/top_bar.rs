@@ -41,9 +41,10 @@ use crate::motion::moment::Moment;
 use crate::pages::activity::Doing;
 use crate::pages::Place;
 use grow::Grow;
-use housing::traffic_gutter;
+use housing::{lead, traffic_gutter};
 use lines::{Beside, Fold, Group, Lines, Measures};
 use menus::{app_menu, noise_word, page_words, search_key, teacher_key, zoom_word};
+pub(super) use menus::sidebar_key;
 pub(super) use page_words::BarWord;
 use row::{BarForm, RowBeside};
 use tabs::{TabLook, active_crumb, crumb_least, tabs};
@@ -121,13 +122,14 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 	let crumb_op = fade_on_change("crumb", crumb_fade_key(parts), window, cx);
 	let grow = grow::teacher_key_width(parts.doing == Doing::NeedsYou, window, cx);
 	let words_still = (words_wide - words_look).abs() < 1e-3;
-	// The page's words with the column toggles.
+	// The page's words with the right column's toggle.
 	let words = page_words::gather(page_words(parts, words_wide, window, cx), window, cx);
 	let measures = lines::measures(parts.place.clone(), (parts.text_size.to_bits(), words.rest, words_still), window, cx);
 	let window_buttons = window_keys(window, cx);
 	// The bar's keys end 16 from the right, or 4 before the window's own keys.
 	let end_pad = px(if window_buttons.is_none() { RIGHT_PAD } else { GAP });
-	let beside = Beside { teacher: grow::needs_you_width(window, cx), square: f32::from(cx.look().tokens.size.bar_tile_h()), end_pad: f32::from(end_pad) };
+	let lead = lead(parts, cx);
+	let beside = Beside { teacher: grow::needs_you_width(window, cx), square: f32::from(cx.look().tokens.size.bar_tile_h()), end_pad: f32::from(end_pad), lead };
 	let (nav, lines) = nav_tabs(parts, (measures, &beside), crumb_op, grow, window, cx);
 	let zoom = zoom_word(parts, window, cx);
 	let noise = noise_word(parts, window, cx);
@@ -139,7 +141,7 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 	let (words, words_width) = words.draw(lines.slid(), window, cx);
 	let keys = keys_row().children(noise).child(search).child(teacher).child(menu).into_any_element();
 	if !lines.settled() {
-		let parts = lines::Parts { nav, zoom, words, words_width, keys, window_buttons };
+		let parts = lines::Parts { nav, zoom, words, words_width, keys, window_buttons, lead };
 		return lines::between(&lines, parts, (row_h, narrow_h), end_pad, window, cx);
 	}
 	let zoom = zoom.map(|zoom| lines.measured(Group::Zoom, zoom));
@@ -157,7 +159,7 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 			.h_full()
 			.pr(end_pad)
 			.items_center()
-			.child(traffic_gutter(cx))
+			.child(traffic_gutter(lead, cx))
 			.child(div().flex_1().min_w(px(GAP)).h_full())
 			.children(words);
 		let line_one = h_flex()
@@ -173,7 +175,8 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 			.id(reg(Bar::TopLower.name()))
 			.w_full()
 			.h(row_h)
-			.px(px(RIGHT_PAD))
+			.pl(px(lead.two))
+			.pr(px(RIGHT_PAD))
 			.gap(px(GAP))
 			.items_center()
 			.child(nav)
@@ -191,7 +194,7 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 		.pr(end_pad)
 		.gap(px(GAP))
 		.items_center()
-		.child(traffic_gutter(cx))
+		.child(traffic_gutter(lead, cx))
 		.child(nav)
 		// The size word comes and goes first in the row, so no other key moves with it.
 		.child(keys_row().children(zoom).children(words).child(keys));

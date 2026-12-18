@@ -285,6 +285,10 @@ pub fn is_transcript_file(name: &str) -> bool {
 	has_extension(name, &TRANSCRIPT_EXTENSIONS)
 }
 
+pub fn is_code_file(name: &str) -> bool {
+	has_extension(name, &CODE_EXTENSIONS)
+}
+
 pub fn is_office_file(name: &str) -> bool {
 	has_extension(name, &OFFICE_EXTENSIONS)
 }

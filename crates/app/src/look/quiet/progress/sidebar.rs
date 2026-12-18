@@ -13,7 +13,6 @@ use crate::look::compose::SidebarParts;
 use crate::motion::seconds_since;
 use crate::motion::words::{Layer, Pace, WordsChange};
 use crate::pages::progress::ProgressModel;
-use crate::pages::{Place, SpacePage};
 
 /// A space's rows as the sidebar drew them: its lists, the chat open beside them and the file the
 /// teacher reads in it.
@@ -80,7 +79,7 @@ fn layers(sidebar: &SidebarParts, window: &mut Window, cx: &mut App) -> (Vec<Lay
 	(layers, down)
 }
 
-/// The sidebar's lists for its space: Find, `Space overview`, the chats, the files and what was
+/// The sidebar's lists for its space: Find, the chats, the files and what was
 /// made. Nothing while the space's lists are not read; the page says so.
 pub(crate) fn sidebar_lists(sidebar: &SidebarParts, window: &mut Window, cx: &mut App) -> AnyElement {
 	let model = &sidebar.model;
@@ -115,8 +114,6 @@ pub(crate) fn sidebar_lists(sidebar: &SidebarParts, window: &mut Window, cx: &mu
 	let space = model.space.id.clone();
 
 	let (frame, id) = (model.frame.clone(), space.clone());
-	let on_overview = Rc::new(move |_: &mut Window, cx: &mut App| frame.update(cx, |frame, cx| frame.go(Place::Space { id: id.clone(), page: SpacePage::Progress }, cx)));
-	let (frame, id) = (model.frame.clone(), space.clone());
 	let on_new_chat = Rc::new(move |window: &mut Window, cx: &mut App| frame.update(cx, |frame, cx| frame.go_new_chat(id.clone(), true, window, cx)));
 	let page = model.page.clone();
 	let on_clear_find = Rc::new(move |window: &mut Window, cx: &mut App| {
@@ -147,7 +144,6 @@ pub(crate) fn sidebar_lists(sidebar: &SidebarParts, window: &mut Window, cx: &mu
 			file_tools: &sidebar.file_tools,
 			scroll: &model.files_scroll,
 			frame: &model.frame,
-			on_overview,
 			on_new_chat,
 			on_clear_find,
 			on_open_chat,

@@ -18,6 +18,7 @@ use super::{frames_asked_at_rest, open, settle};
 use crate::derive::bar_lines::DEAD_BAND;
 use crate::frame::Frame;
 use crate::headless;
+use crate::kit::space_sidebar::{bounds, docks};
 use crate::kit::dialog;
 use crate::kit::words::{Role, bar_width_of};
 use crate::look::ActiveLook as _;
@@ -398,7 +399,8 @@ fn a_two_line_bar_waits_for_the_tabs_until_another_page_opens() {
 fn changing_text_size_chooses_from_the_new_sizes_widths() {
 	let now = clock::now_ms();
 	let (mut cx, window, _) = open(1100., move |_| with_spaces(5, now), space_page(PROB));
-	settle(&mut cx, window);
+	// A larger text size takes the sidebar from beside the page, which gives the bar room.
+	super::shut_sidebar(&mut cx, window);
 	let at_10 = narrows_to_two_lines_from(&mut cx, window, 1440.);
 	cx.update_window(window, |_, window, cx| window.dispatch_action(Box::new(ZoomIn), cx)).unwrap();
 	settle(&mut cx, window);
@@ -688,3 +690,30 @@ fn a_page_change_moves_no_bar_part_in_one_frame() {
 	let shown: Vec<&String> = breaches.iter().take(40).collect();
 	assert!(breaches.is_empty(), "a page change moved a bar part in one frame, {} times; the first {}:\n{}", breaches.len(), shown.len(), shown.iter().map(|b| b.as_str()).collect::<Vec<_>>().join("\n"));
 }
+
+/// The space tabs start right of the sidebar beside the page, so it steps aside before the bar
+/// would need two lines: from the widest window down, at the usual text size and two steps larger,
+/// the bar is never two lines while the sidebar stands beside the page.
+#[test]
+fn the_bar_keeps_one_line_while_the_sidebar_stands_beside_the_page() {
+	let now = clock::now_ms();
+	for steps in 0..3 {
+		let (mut cx, window, _) = open(1100., move |_| with_spaces(5, now), space_page(PROB));
+		for _ in 0..steps {
+			cx.update_window(window, |_, window, cx| window.dispatch_action(Box::new(ZoomIn), cx)).unwrap();
+		}
+		settle(&mut cx, window);
+		let mut two = Vec::new();
+		let mut width = WIDEST;
+		while width >= 900. {
+			resize(&mut cx, window, width);
+			let beside = cx.update_window(window, |_, window, cx| super::reach::region_bounds(window, "reg:sidebar").is_some() && docks(width, bounds(cx).initial, cx.look().tokens.bar_grow())).unwrap();
+			if beside && is_two_lines(&mut cx, window) {
+				two.push(width);
+			}
+			width -= 10.;
+		}
+		assert!(two.is_empty(), "the bar is two lines beside the sidebar at {two:?}, with the text {steps} steps larger");
+	}
+}
+

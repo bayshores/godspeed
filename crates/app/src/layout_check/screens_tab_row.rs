@@ -664,8 +664,11 @@ fn tab_width(cx: &mut HeadlessAppContext, window: AnyWindowHandle, at: usize) ->
 #[test]
 fn the_open_tab_hides_its_days_while_its_page_says_the_deadline() {
 	let now = clock::now_ms();
-	let (mut cx, window, frame) = open(1440., move |_| with_spaces(3, now), Place::Settings);
-	settle(&mut cx, window);
+	// From the space's Graph, which does not say the days, so only the days change: the sidebar and
+	// its key, coming beside the page from a page with none, would move the tabs too.
+	let graph = Place::Space { id: space_id(0).into(), page: SpacePage::Graph };
+	let (mut cx, window, frame) = open(1440., move |_| with_spaces(3, now), graph);
+	super::shut_sidebar(&mut cx, window);
 	let tag = |cx: &mut HeadlessAppContext, at: usize| bounds_named(cx, window, &format!("txt:nav:days-{}", space_id(at))).is_some();
 	assert!(tag(&mut cx, 0) && tag(&mut cx, 2), "the spaces' tabs show their days");
 	let wide = tab_width(&mut cx, window, 0);

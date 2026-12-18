@@ -1,4 +1,5 @@
-//! The `Space overview` row, the Find well and the `Chats` list of a space's sidebar.
+//! The Find well and the `Chats` list of a space's sidebar, and the symbol each of its rows starts
+//! with.
 
 use std::rc::Rc;
 
@@ -6,13 +7,13 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Hsla, Role as A11yRole, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, Hsla, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::files_column::{KeyCallback, PAGE, SpaceRows};
 use crate::derive::one_window::LeftChatRow;
 use crate::kit::keys::{self, Key, KeyKind};
-use crate::kit::marks::square;
 use crate::kit::pixel;
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::words::{Role, TipPlace, Words};
 use crate::kit::writing_row::OnPress;
 use crate::kit::changing::{Named, changing_box, changing_unless_same, newest};
@@ -23,8 +24,8 @@ use crate::motion::words::Layer;
 use crate::pages::EarlierState;
 use crate::kit::rise_in::rise_list;
 
-/// Inputs for the `Chats` list of a space's sidebar (`Chats` header + `+ New chat` + the chats
-/// found + `All N chats` toggle).
+/// Inputs for the `Chats` list of a space's sidebar (`Chats` header with its + key, the chats found
+/// and the `Show all N` row).
 pub(crate) struct ChatsRailSpec<'a> {
 	/// The rows of the space shown, last, and of those it replaces while they leave.
 	pub(crate) rows: &'a [Layer<SpaceRows<'a>>],
@@ -35,44 +36,13 @@ pub(crate) struct ChatsRailSpec<'a> {
 	pub(crate) on_toggle_all_chats: OnPress,
 }
 
-/// Top `Space overview` navigation row (at least `36 px` tall, `surface.raised` active pill when
-/// on Space overview with no active chat open).
-pub(crate) fn space_overview_row(space_color: usize, active: bool, on_overview: OnPress, cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let ink = if active { tokens.text.one } else { tokens.text.two };
-	let label = Words::new("Space overview", Role::Ui, ink).named(PAGE, "overview");
-	let label = if active { label.medium() } else { label };
-	let key = Key::new(ctl(PAGE, "overview"), KeyKind::Row)
-		.list_row()
-		.role(A11yRole::Tab)
-		.aria_label("Space overview")
-		.slid(active)
-		.w_full()
-		.min_h(px(36.))
-		.px(px(10.))
-		.gap(px(10.))
-		.corner(tokens.radius.row)
-		.child(square(space_color, cx))
-		.child(div().flex_1().min_w_0().child(label))
-		.on_click(move |_, window, cx| on_overview(window, cx));
-	div()
-		.id(reg("sidebar:overview"))
-		.w_full()
-		.flex_none()
-		.rounded(tokens.radius.row)
-		.when(active, |d| d.bg(tokens.surface.raised))
-		.child(key)
-		.test_support()
-		.into_any_element()
-}
-
-/// Renders the `Chats` list: header + `+ New chat` key, recent chats with a `220 ms` sliding
-/// `surface.raised` active pill, and `All N chats`. On a tab switch the header holds still and the
+/// Renders the `Chats` list: header with its + key, recent chats with a `220 ms` sliding
+/// `surface.raised` active pill, and `Show all N`. On a tab switch the header holds still and the
 /// rows slide with the page's words, in a box as tall as them (`changing_box`).
 pub(crate) fn chats_section(spec: ChatsRailSpec<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let on_new = spec.on_new_chat.clone();
-	let new_btn = keys::plain_plus(PAGE, "new-chat", "New chat", cx).on_click(move |_, window, cx| on_new(window, cx));
+	let new_btn = head_plus("new-chat", "New chat", cx).on_click(move |_, window, cx| on_new(window, cx));
 	let header = h_flex()
 		.w_full()
 		.flex_none()
@@ -91,7 +61,7 @@ pub(crate) fn chats_section(spec: ChatsRailSpec<'_>, window: &mut Window, cx: &m
 	v_flex().id(reg(&format!("{PAGE}:chats"))).w_full().flex_none().gap(px(UNDER_HEAD)).child(header).child(rows).test_support().into_any_element()
 }
 
-/// One space's chats under the head, and its `All N chats` key, taking no press while they leave.
+/// One space's chats under the head, and its `Show all N` row, taking no press while they leave.
 fn chats_list(spec: &ChatsRailSpec<'_>, rows: &SpaceRows<'_>, named: &Named, window: &mut Window, cx: &mut App) -> AnyElement {
 	let (page, leaving) = (named.page.as_str(), !named.live);
 	let tokens = &cx.look().tokens;
@@ -110,7 +80,7 @@ fn chats_list(spec: &ChatsRailSpec<'_>, rows: &SpaceRows<'_>, named: &Named, win
 		sliding(&format!("{page}-chats"), list, active_idx, tokens.surface.raised, tokens.radius.row, window, cx)
 	};
 	let show_toggle = !filtering && (rows.total_chats > rows.chats.len() || rows.chats_expanded);
-	let toggle_row = show_toggle.then(|| h_flex().w_full().pt(px(2.)).child(all_chats_key(page, (rows.total_chats, rows.chats_expanded), spec.on_toggle_all_chats.clone(), cx).leaving(leaving)));
+	let toggle_row = show_toggle.then(|| all_chats_row(page, (rows.total_chats, rows.chats_expanded), spec.on_toggle_all_chats.clone(), cx).leaving(leaving));
 	v_flex().w_full().gap(px(UNDER_HEAD)).child(body).children(toggle_row).into_any_element()
 }
 
@@ -126,10 +96,20 @@ pub(crate) fn toggle_all_chats<P: 'static>(page: &Entity<P>, earlier: fn(&mut P)
 	})
 }
 
-/// The `All N chats` / `Show fewer` key at the foot of the chats list.
-fn all_chats_key(page: &str, (total, expanded): (usize, bool), on_toggle: OnPress, cx: &App) -> Key {
-	let label: SharedString = if expanded { "Show fewer".into() } else { format!("All {total} chats").into() };
-	keys::plain(page, "all-sessions", label, cx).on_click(move |_, window, cx| on_toggle(window, cx))
+/// The `Show all N` / `Show fewer` row at the foot of the chats list, in the list's own look.
+fn all_chats_row(page: &str, (total, expanded): (usize, bool), on_toggle: OnPress, cx: &App) -> Key {
+	let tokens = &cx.look().tokens;
+	let label: SharedString = if expanded { "Show fewer".into() } else { format!("Show all {total}").into() };
+	Key::new(ctl(page, "all-sessions"), KeyKind::Row)
+		.list_row()
+		.aria_label(label.clone())
+		.aria_expanded(expanded)
+		.w_full()
+		.min_h(px(CHAT_ROW))
+		.px(px(ROW_SIDE))
+		.corner(tokens.radius.row)
+		.child(Words::new(label, Role::Ui, tokens.text.two).named(page, "all-sessions"))
+		.on_click(move |_, window, cx| on_toggle(window, cx))
 }
 
 /// Empties the Find field: its words and its `InputState` value.
@@ -143,6 +123,22 @@ pub(crate) const CHAT_ROW: f32 = 34.;
 pub(crate) const UNDER_HEAD: f32 = 6.;
 /// From a list row's edge to its words, and to its head's words, so the two start on one line.
 pub(crate) const ROW_SIDE: f32 = 10.;
+
+/// How big the symbol a row starts with is, and from it to the row's name.
+const SYMBOL: f32 = 14.;
+pub(crate) const AFTER_SYMBOL: f32 = 8.;
+
+/// The symbol a sidebar row starts with, which says what the row is, level with its first line.
+pub(crate) fn row_symbol(icon: IconName, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	div().flex_none().h(tokens.type_.ui.line).flex().items_center().child(Icon::new(icon).size(px(SYMBOL)).text_color(tokens.text.three)).into_any_element()
+}
+
+/// The + alone on a glass tile a key high, at the right end of a list's head, which its tip names.
+pub(super) fn head_plus(thing: &str, tip: &'static str, cx: &App) -> Key {
+	let tokens = &cx.look().tokens;
+	Key::new(ctl(PAGE, thing), KeyKind::Tile).size(tokens.size.key).justify_center().tip(tip).child(PixelIcon::new(PixelGlyph::Plus).color(tokens.text.one))
+}
 
 /// Above and below the key in a list's head, so the heads of two lists side by side are one height.
 pub(crate) const HEAD_ROOM: f32 = 4.;
@@ -217,9 +213,9 @@ fn chat_row(page: &str, row: &LeftChatRow, active: bool, rest_ink: Hsla, spot: H
 		.min_h(px(CHAT_ROW))
 		.px(px(ROW_SIDE))
 		.py(px(5.))
-		.gap(px(8.))
-		.justify_between()
+		.gap(px(AFTER_SYMBOL))
 		.corner(tokens.radius.row)
+		.child(row_symbol(IconName::MessageCircle, cx))
 		.child(div().flex_1().min_w_0().flex().child(title))
 		.children(steps)
 		.on_click(move |_, window, cx| open(chat_id.clone(), window, cx))

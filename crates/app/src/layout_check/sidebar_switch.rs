@@ -79,16 +79,19 @@ fn place(cx: &mut HeadlessAppContext, frame: &Entity<Frame>) -> Place {
 	cx.update(|cx| frame.read(cx).place())
 }
 
-/// From Probability (many chats, files in groups, much made, below the lists' sight) to Operating
-/// Systems (two chats, two files): the Chats head holds still, every row moves at most 6 points a
-/// frame sideways and 12 up or down, the chats list's edge moves at most a tenth of its whole way
-/// in a frame, the rows of the space left are drawn for several frames after the new ones come,
-/// each named as leaving, none of what was made below sight comes into it, and once all rests
-/// nothing leaving is drawn and no frame is asked.
+/// From Probability (many chats, files in groups, much made) to Operating Systems (two chats, two
+/// files): the Chats head holds still, every row moves at most 6 points a frame sideways and 12 up
+/// or down, the chats list's edge moves at most a tenth of its whole way in a frame, the rows of the
+/// space left are drawn for several frames after the new ones come, each named as leaving, none
+/// that was out of sight comes into it, and once all rests nothing leaving is drawn and no frame is
+/// asked.
 #[test]
 fn the_sidebar_rows_slide_with_the_page_on_a_tab_switch() {
 	let (mut cx, window, _frame) = window_at(1440., 900., space(PROB));
-	let old: Vec<String> = rows(&mut cx, window).iter().map(|(name, _)| thing(name).to_owned()).collect();
+	let at_rest = rows(&mut cx, window);
+	let old: Vec<String> = at_rest.iter().map(|(name, _)| thing(name).to_owned()).collect();
+	let sight = drawn_at(&mut cx, window, reg("scroll:sidebar"));
+	let seen: Vec<String> = at_rest.iter().filter(|(_, at)| at.intersects(&sight)).map(|(name, _)| thing(name).to_owned()).collect();
 	let chats_head = ElementId::Name("txt:sidebar:chats-head".into());
 	let (head, list) = (drawn_at(&mut cx, window, chats_head.clone()), reg("clip:sidebar:chats-list"));
 	let mut edges = vec![f32::from(drawn_at(&mut cx, window, list.clone()).size.height)];
@@ -107,7 +110,9 @@ fn the_sidebar_rows_slide_with_the_page_on_a_tab_switch() {
 	assert!(old_drawn >= 6, "the old rows went {old_drawn} frames after the new ones came");
 	for (name, _) in film.iter().flatten().filter(|(name, _)| old.contains(&thing(name).to_owned())) {
 		assert!(name.starts_with("ctl:sidebar-leaving-"), "a row of the space left is drawn under a live name: {name}");
-		assert!(!name.contains(":made-"), "what Probability made, below the lists' sight, came into it: {name}");
+	}
+	for (name, at) in film.iter().flatten().filter(|(name, _)| name.starts_with("ctl:sidebar-leaving-")) {
+		assert!(!at.intersects(&sight) || seen.contains(&thing(name).to_owned()), "a row of the space left that was out of sight came into it: {name} at {at:?}");
 	}
 	let mut names: Vec<&String> = film.iter().flatten().map(|(name, _)| name).collect();
 	names.sort();

@@ -92,8 +92,8 @@ fn fades_out(picture: &Picture, name: Bounds<Pixels>) -> Option<String> {
 }
 
 /// Over three, five and eight spaces with real class names, at seven window widths: a bar that drops
-/// its tags shows every tab it can, so "N more" shows only once no tag does; at 1440 three spaces
-/// keep every tag; and every name cut short fades out at its end. The pictures are kept for a look.
+/// its tags shows every tab it can, so "N more" shows only once no tag does; at 1600, the tabs right
+/// of the sidebar, three spaces keep every tag; and every name cut short fades out at its end. The pictures are kept for a look.
 #[test]
 fn a_crowded_bar_shortens_names_before_it_drops_tags_and_drops_tags_before_it_folds() {
 	let now = clock::now_ms();
@@ -110,7 +110,7 @@ fn a_crowded_bar_shortens_names_before_it_drops_tags_and_drops_tags_before_it_fo
 			if bar.more && bar.tags > 0 {
 				faults.push(format!("{at}: a tab folds into \"N more\" while {} tags show", bar.tags));
 			}
-			if count == 3 && width == 1440. && bar.tags == 0 {
+			if count == 3 && width == 1600. && bar.tags == 0 {
 				faults.push(format!("{at}: the tabs dropped their tags"));
 			}
 			for (id, bounds, words) in &bar.names {

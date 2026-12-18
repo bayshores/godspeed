@@ -518,7 +518,7 @@ fn holds(drag: &Drag, page: &str, fewest_parts: usize) {
 fn the_unsorted_chats_list_holds_through_a_drag() {
 	let now = clock::now_ms();
 	let (mut cx, window, _) = open(NARROWEST, move |_| unsorted_beside_open_spaces(now), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
-	settle(&mut cx, window);
+	super::shut_sidebar(&mut cx, window);
 	cx.update_window(window, |_, window, cx| search::open_unsorted("menu", window, cx)).unwrap();
 	settle(&mut cx, window);
 	assert!(shows(&mut cx, window, reg("sheet:search")) && shows(&mut cx, window, ctl("search", "lesson-chat_old_0")), "the Unsorted chats list opens");

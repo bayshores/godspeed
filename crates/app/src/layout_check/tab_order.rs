@@ -236,12 +236,12 @@ fn walk_controls(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: Op
 	}
 	let round = tab_round(cx, window, frame, 4 * controls.len() + 4);
 	// A row's own key shows only while the row or the key has the keys, so it is reached right
-	// after its row, inside it, and counts as one of the page's controls.
+	// after its row, inside it or beside it, and counts as one of the page's controls.
 	let mut own_keys = Vec::new();
 	for (at, (name, around)) in round.stops.iter().enumerate() {
 		if !controls.iter().any(|seen| seen.name == *name)
 			&& at > 0
-			&& around.contains(&round.stops[at - 1].0)
+			&& (around.contains(&round.stops[at - 1].0) || beside_its_row(&round.stops[at - 1].0, name))
 			&& let Some(row) = controls.iter().find(|seen| seen.name == round.stops[at - 1].0)
 		{
 			let (bounds, scrolls, scroll_box, inset_ring) = (row.bounds, row.scrolls, row.scroll_box.clone(), row.inset_ring);
@@ -253,6 +253,13 @@ fn walk_controls(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: Op
 	let breaches = round.breaches(&names);
 	let reached: Vec<String> = round.stops.into_iter().map(|(name, _)| name).collect();
 	TabWalk { controls, reached, own_keys, breaches }
+}
+
+/// Whether `key` is a key of the row `row` drawn beside it, not inside it: on the same page, it
+/// names the same thing after its own kind, as `ctl:sidebar:more-f1` does for `ctl:sidebar:file-f1`.
+fn beside_its_row(row: &str, key: &str) -> bool {
+	let thing = |name: &str| name.rsplit_once(':').and_then(|(page, kind_and_thing)| Some((page.to_owned(), kind_and_thing.split_once('-')?.1.to_owned())));
+	thing(row).is_some_and(|row| Some(&row) == thing(key).as_ref())
 }
 
 /// What is wrong with a Tab walk that `reached` the stops in that order, given the page's control
@@ -331,6 +338,13 @@ fn walks(width: f32, data: fn(i64) -> crate::records::feed::Snapshot, place: Pla
 	back.reverse();
 	assert_eq!(back, ahead, "{place:?}: Shift+Tab did not walk the same way back");
 	walk.reached
+}
+
+#[test]
+fn a_key_beside_a_row_is_its_own_only_when_it_names_the_same_thing() {
+	assert!(beside_its_row("ctl:sidebar:file-f1", "ctl:sidebar:more-f1"), "a row's ··· beside it is its own key");
+	assert!(!beside_its_row("ctl:sidebar:file-f1", "ctl:sidebar:more-f2"), "another row's ··· is not this row's key");
+	assert!(!beside_its_row("ctl:head:menu", "ctl:sidebar:more-f1"), "a key after an unrelated control is no row's key");
 }
 
 #[test]

@@ -1,17 +1,17 @@
 //! The `Made` list of a space's sidebar: the files, mocks and notes the teacher made there.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, TestSupportExt as _, Window, div, px};
 
-use super::chats_rail::{CHAT_ROW, ROW_SIDE};
+use super::chats_rail::{AFTER_SYMBOL, CHAT_ROW, ROW_SIDE, row_symbol};
 use super::files_column::KeyCallback;
 use crate::derive::one_window::{MadeItem, MadeKind};
 use crate::frame::{Frame, go_to};
 use crate::kit::changing::Named;
 use crate::kit::keys::{Key, KeyKind};
-use crate::kit::words::{Role, Words};
+use crate::kit::words::{Role, TipPlace, Words};
 use crate::kit::{ROW_GAP, ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::pages::{Place, SpacePage};
@@ -50,25 +50,18 @@ fn made_row(
 		MadeKind::Mock { .. } => IconName::CalendarClock,
 		MadeKind::Note { .. } => IconName::Pencil,
 	};
+	let title = Words::new(item.title.clone(), Role::Ui, tokens.text.one).named(page, &format!("made-{}", item.id)).fades().publish_cut();
 	let mut key = Key::new(ctl(page, &format!("made-{}", item.id)), KeyKind::Row)
 		.list_row()
+		.cut_tip(item.title.clone(), format!("{page}:made-{}", item.id), TipPlace::AboveWithin)
 		.w_full()
 		.min_w_0()
 		.min_h(px(CHAT_ROW))
 		.px(px(ROW_SIDE))
 		.py(px(5.))
-		.gap(px(10.))
-		.items_start()
-		.justify_between()
-		.child(
-			h_flex()
-				.flex_1()
-				.min_w_0()
-				.items_start()
-				.gap(px(8.))
-				.child(div().pt(px(5.)).flex_none().child(Icon::new(icon_name).size(px(14.)).text_color(tokens.text.three)))
-				.child(div().flex_1().min_w_0().child(Words::new(item.title.clone(), Role::Ui, tokens.text.one).named(page, &format!("made-{}", item.id)).wraps())),
-		)
+		.gap(px(AFTER_SYMBOL))
+		.child(row_symbol(icon_name, cx))
+		.child(div().flex_1().min_w_0().flex().child(title))
 		// A file has no count; nothing is drawn for it.
 		.when(!item.meta.is_empty(), |key| {
 			key.child(div().flex_none().h(tokens.type_.ui.line).flex().items_center().child(Words::new(item.meta.clone(), Role::Count, tokens.text.two).named(page, &format!("made-meta-{}", item.id))))

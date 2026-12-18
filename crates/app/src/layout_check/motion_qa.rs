@@ -138,8 +138,9 @@ fn page_travel_and_tab_slide_wake_progress_and_rest() {
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "tab slide must rest at 0 frames");
 
 	cx.update(|cx| frame.update(cx, |f, cx| f.go(Place::Settings, cx)));
-	// Allow the 420 ms page travel and leaving top-bar page words on the Zen spring to settle.
-	step_requested(&mut cx, window, 600);
+	// Allow the 420 ms page travel, and the tabs, which the sidebar leaving moves along the bar, on
+	// the Zen spring to settle.
+	step_requested(&mut cx, window, 800);
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Settings must rest at 0 frames");
 	cx.update(|cx| frame.update(cx, |f, cx| f.go(Place::Space { id: FULL.into(), page: SpacePage::Progress }, cx)));
 	// The window's tint glides to the space's color for 600 ms.

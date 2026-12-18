@@ -1,7 +1,6 @@
-//! The lists of a space's sidebar: the Find well and the `Space overview` row pinned at the top,
-//! then in one scroll the `Chats` list, the `Files` list (collapsible groups, 2-line wrapped
-//! names, a quiet `Add files` empty state, a breathing wash on the file the teacher reads) and
-//! the `Made` list.
+//! The lists of a space's sidebar: the Find well pinned at the top, then in one scroll the `Chats`
+//! list, the `Files` list (collapsible groups, one-line names, a breathing wash on the file the
+//! teacher reads) and the `Made` list.
 
 use std::cell::Cell;
 use std::collections::HashSet;
@@ -13,14 +12,14 @@ use gpui_kit::prelude::*;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::{AnyElement, App, ElementId, Entity, Hsla, Pixels, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 
-use super::chats_rail::{CHAT_ROW, ChatsRailSpec, HEAD_ROOM, ROW_SIDE, chats_section, find_well, space_overview_row};
+use super::chats_rail::{CHAT_ROW, ChatsRailSpec, HEAD_ROOM, ROW_SIDE, chats_section, find_well, head_plus};
 use super::file_row::{FileRow, file_row};
 use super::made_list::{made_head, made_list};
 use crate::derive::one_window::{LeftChatRow, LeftFileGroup, LeftFileRow, LeftFilesView, MadeItem};
 use crate::frame::Frame;
 use crate::kit::cull::{ViewportBand, ViewportSlot, plan_viewport};
 use crate::kit::files_in::{DropSpec, OnPaths, drop_zone_fill};
-use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::keys::{Key, KeyKind};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::scroll_edges::under_panel_fades;
 use crate::kit::words::{Role, Words};
@@ -69,7 +68,6 @@ pub(crate) struct SidebarListsSpec<'a> {
 	/// What scrolls the lists; the files list draws only the rows in its sight.
 	pub(crate) scroll: &'a ScrollHandle,
 	pub(crate) frame: &'a Entity<Frame>,
-	pub(crate) on_overview: OnPress,
 	pub(crate) on_new_chat: OnPress,
 	pub(crate) on_clear_find: OnPress,
 	pub(crate) on_open_chat: KeyCallback,
@@ -80,21 +78,22 @@ pub(crate) struct SidebarListsSpec<'a> {
 	pub(crate) on_open_file: KeyCallback,
 }
 
-/// The lists of a space's sidebar: the Find well and `Space overview` stay put, and the chats,
+/// The lists of a space's sidebar: the Find well stays put, and the chats,
 /// the files and what was made scroll under them. On a tab switch the heads hold still and the
 /// rows slide with the page's words.
 pub(crate) fn sidebar_lists(spec: SidebarListsSpec<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let Some(shown) = spec.rows.last() else { return div().into_any_element() };
+	if spec.rows.is_empty() {
+		return div().into_any_element();
+	}
 	let finding = !spec.find_query.trim().is_empty();
 	let find = find_well(PAGE, spec.find_input, !spec.find_query.is_empty(), spec.on_clear_find.clone(), cx);
-	let overview = space_overview_row(shown.words.space_color, shown.words.active_chat_id.is_none(), spec.on_overview.clone(), cx);
 	let chats = chats_section(
 		ChatsRailSpec { rows: &spec.rows, finding, on_new_chat: spec.on_new_chat.clone(), on_open_chat: spec.on_open_chat.clone(), on_toggle_all_chats: spec.on_toggle_all_chats.clone() },
 		window,
 		cx,
 	);
 	let files = files_section(&spec, finding, window, cx);
-	let made = made_section(&spec, window, cx);
+	let made = made_section(&spec, finding, window, cx);
 	let files_and_below = v_flex().w_full().flex_1().child(files).children(made);
 	let files_drop = drop_zone_fill(
 		DropSpec {
@@ -110,7 +109,7 @@ pub(crate) fn sidebar_lists(spec: SidebarListsSpec<'_>, window: &mut Window, cx:
 	let lists = v_flex().w_full().min_h_full().when(spec.down > px(0.), |lists| lists.min_h(spec.scroll.bounds().size.height + spec.down)).gap(px(14.)).pb(px(12.)).child(chats).child(files_drop);
 	let scroller = div().id(reg("scroll:sidebar")).flex_1().min_h_0().w_full().overflow_y_scroll().track_scroll(spec.scroll).child(lists).test_support();
 	let body = under_panel_fades(scroller, spec.scroll).flex_1().min_h_0();
-	v_flex().w_full().h_full().min_h_0().min_w_0().gap(px(8.)).child(find).child(overview).child(body).into_any_element()
+	v_flex().w_full().h_full().min_h_0().min_w_0().gap(px(8.)).child(find).child(body).into_any_element()
 }
 
 /// Where the files list starts in the scroll when it follows `chats` chat rows, near enough for
@@ -124,9 +123,8 @@ fn below_chats(chats: usize) -> f32 {
 /// what is under it.
 fn files_section(spec: &SidebarListsSpec<'_>, filtering: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	// Adding files is the word tile the empty page uses, never a bare "+".
 	let on_add = spec.on_add_files.clone();
-	let add_btn = keys::plain_plus(PAGE, "add", "Add files", cx).on_click(move |_, window, cx| on_add(window, cx));
+	let add_btn = head_plus("add", "Add files", cx).on_click(move |_, window, cx| on_add(window, cx));
 	let header = h_flex()
 		.id(reg("sidebar:head"))
 		.w_full()
@@ -161,18 +159,21 @@ fn files_list(spec: &SidebarListsSpec<'_>, rows: &SpaceRows<'_>, named: &Named, 
 	});
 	let (listed, picked) = build_file_rows(spec, rows, named, (spot, filtering), window, cx);
 	let list = v_flex().w_full().gap(px(ROW_GAP)).children(listed).children(empty_msg);
-	// Leaving, the names wrap as they did in the list.
-	div().w_full().pt(px(6.)).whitespace_normal().child(sliding(&format!("{}-files", named.page), list, picked, picked_tone, radius, window, cx)).into_any_element()
+	div().w_full().pt(px(6.)).child(sliding(&format!("{}-files", named.page), list, picked, picked_tone, radius, window, cx)).into_any_element()
 }
 
 /// What was made, under its head. On a tab switch the head holds still, as open as the share of
 /// spaces shown that made something (`with_the_words`), and the rows slide in a box as tall as
-/// them. What a space left made, below the lists' sight as the switch began, leaves unseen rather
-/// than rising into sight as the lists above it close up.
-fn made_section(spec: &SidebarListsSpec<'_>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+/// them. What a space left made holds where it stood while it fades and the box closes over it,
+/// rather than rising with the lists above it as they close up, and only what was in the lists'
+/// sight as the switch began shows; all of it leaves unseen once Find is typed.
+fn made_section(spec: &SidebarListsSpec<'_>, finding: bool, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let made = |rows: &SpaceRows<'_>| !rows.made.is_empty();
 	let top = window.use_keyed_state(ElementId::Name(format!("{PAGE}:made-top").into()), cx, |_, _| Rc::new(Cell::new(px(f32::MAX)))).read(cx).clone();
-	let unseen = unseen_as_the_switch_began(&spec.rows, top.get() > spec.scroll.bounds().bottom(), window, cx);
+	let began = as_the_switch_began(&spec.rows, (top.get(), spec.scroll.bounds().bottom()), window, cx);
+	let unseen = began.is_some_and(|(from, sight)| from >= sight) || finding;
+	// Where the rows' box stood as the switch began, and how much of it was in sight.
+	let (held, seen) = began.map_or((px(0.), px(0.)), |(from, sight)| (from - top.get(), sight - from));
 	let has = spec.rows.last().is_some_and(|layer| made(&layer.words));
 	if unseen && !has {
 		return None;
@@ -183,25 +184,32 @@ fn made_section(spec: &SidebarListsSpec<'_>, window: &mut Window, cx: &mut App) 
 		return None;
 	}
 	let head = div().w_full().h(px(CHAT_ROW * share)).overflow_hidden().opacity(share).child(made_head(PAGE, cx));
-	let rows = changing(PAGE, layers, |rows, named| made(rows).then(|| div().w_full().whitespace_normal().pt(px(ROW_GAP)).child(made_list(named, rows.made, &spec.on_open_file, spec.frame, window, cx)).into_any_element()));
-	let rows = changing_box(PAGE, "made-list", layers, rows, window, cx);
-	let section = v_flex().w_full().pt(px(MADE_ABOVE * share)).child(head).child(rows);
-	Some(section.on_prepaint(move |bounds, _, _| top.set(bounds.top())).into_any_element())
+	// The rows of a space left whose top was in sight, each one line under a gap.
+	let in_sight = ((f32::from(seen) - ROW_GAP) / (CHAT_ROW + ROW_GAP)).ceil().max(0.) as usize;
+	let rows = changing(PAGE, layers, |rows, named| {
+		made(rows).then(|| {
+			let shown = if named.live { rows.made } else { &rows.made[..in_sight.min(rows.made.len())] };
+			let list = div().w_full().pt(px(ROW_GAP)).child(made_list(named, shown, &spec.on_open_file, spec.frame, window, cx));
+			if named.live { list.into_any_element() } else { div().relative().top(held).h(seen).overflow_hidden().child(list).into_any_element() }
+		})
+	});
+	let rows = div().w_full().child(changing_box(PAGE, "made-list", layers, rows, window, cx)).on_prepaint(move |bounds, _, _| top.set(bounds.top()));
+	Some(v_flex().w_full().pt(px(MADE_ABOVE * share)).child(head).child(rows).into_any_element())
 }
 
-/// Whether the switch `layers` show began with the Made section `below` the lists' sight, as it
-/// stood on the switch's first frame.
-fn unseen_as_the_switch_began(layers: &[Layer<SpaceRows<'_>>], below: bool, window: &mut Window, cx: &mut App) -> bool {
-	let began = window.use_keyed_state(ElementId::Name(format!("{PAGE}:made-unseen").into()), cx, |_, _| None::<(u32, bool)>);
-	let Some((newest, leaving)) = layers.split_last() else { return false };
+/// For the switch `layers` show, where the Made rows' box stood and where the lists' sight ended
+/// (`now`), as on the switch's first frame; none while no switch plays.
+fn as_the_switch_began(layers: &[Layer<SpaceRows<'_>>], now: (Pixels, Pixels), window: &mut Window, cx: &mut App) -> Option<(Pixels, Pixels)> {
+	let began = window.use_keyed_state(ElementId::Name(format!("{PAGE}:made-began").into()), cx, |_, _| None::<(u32, Pixels, Pixels)>);
+	let (newest, leaving) = layers.split_last()?;
 	if leaving.is_empty() {
-		return false;
+		return None;
 	}
 	match *began.read(cx) {
-		Some((change, unseen)) if change == newest.change => unseen,
+		Some((change, from, sight)) if change == newest.change => Some((from, sight)),
 		_ => {
-			began.update(cx, |began, _| *began = Some((newest.change, below)));
-			below
+			began.update(cx, |began, _| *began = Some((newest.change, now.0, now.1)));
+			Some(now)
 		}
 	}
 }
@@ -221,7 +229,7 @@ fn build_file_rows(
 ) -> (Vec<AnyElement>, Option<usize>) {
 	const CULL_MIN: usize = 24;
 	const GROUP_ROW_H: f32 = 34.;
-	const FILE_ROW_H: f32 = 58.;
+	const FILE_ROW_H: f32 = CHAT_ROW;
 	const OVERSCAN_PX: f32 = 360.;
 
 	enum FlatItem<'a> {

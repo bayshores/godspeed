@@ -34,8 +34,11 @@ fn shows(cx: &mut HeadlessAppContext, window: AnyWindowHandle, thing: ElementId)
 	cx.update_window(window, |_, window, _| window.try_find(thing).is_some()).unwrap()
 }
 
-/// Opens the menu under `file`'s More key and checks it as a pop-up hanging from that key.
+/// Opens the menu under `file`'s More key, shown with the pointer on its row, and checks it as a
+/// pop-up hanging from that key.
 fn open_menu(cx: &mut HeadlessAppContext, window: AnyWindowHandle, file: &str, what: &str) {
+	let row = cx.update_window(window, |_, window, _| window.find(ctl("sidebar", &format!("file-{file}"))).bounds()).unwrap();
+	super::hover_contrast::hover_at(cx, window, row.center());
 	click_in_sight(cx, window, ctl("sidebar", &format!("more-{file}")));
 	settle(cx, window);
 	let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();

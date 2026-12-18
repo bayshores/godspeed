@@ -176,9 +176,12 @@ pub(super) fn tab_tile(frame: Option<&Entity<Frame>>, tab: &Tab, crumb: Option<A
 	let name = Words::new(tab.name(), Role::Ui, ink).fixed().named("nav", &thing);
 	let name = name.fades().publish_cut();
 	let name = if tab.open { name.medium() } else { name };
+	// On the lit glass, which the pointer brightens further, the tags take the name's ink to keep the
+	// words' floor.
+	let tag_ink = if tab.open { ink } else { quiet };
 	let tags = tab.tags.iter().filter(|tag| tag.shown > 0.).map(|tag| {
 		// Kept in its box at rest too, so a tag that sets out to leave as the row moves is already there.
-		let words = Words::new(tag.words.clone(), Role::Ui, quiet).fixed().named("nav", &tag.thing);
+		let words = Words::new(tag.words.clone(), Role::Ui, tag_ink).fixed().named("nav", &tag.thing);
 		bar_tile::sharing(words, &tag.thing, f32::from(bar_width_of(&tag.words, Role::Ui, false, window, cx)), tag.shown)
 	});
 	let tags: Vec<AnyElement> = tags.collect();

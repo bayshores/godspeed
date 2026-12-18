@@ -14,6 +14,7 @@ icon_assets!(
 		BookOpen,
 		Brain,
 		Bug,
+		Captions,
 		CalendarClock,
 		ChartLine,
 		CircleDashed,
@@ -22,6 +23,8 @@ icon_assets!(
 		CornerDownLeft,
 		Cpu,
 		Dna,
+		FileCode,
+		FilePlay,
 		Download,
 		FlaskConical,
 		FolderInput,
@@ -39,6 +42,7 @@ icon_assets!(
 		Music,
 		Palette,
 		Pencil,
+		Presentation,
 		Route,
 		Scale,
 		Sigma,
@@ -62,5 +66,49 @@ impl AssetSource for AppAssets {
 		let mut paths = Assets.list(path)?;
 		paths.extend(Extra.list(path)?);
 		Ok(paths)
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use std::path::Path;
+
+	use gpui_kit::AssetSource as _;
+	use gpui_kit::assets::IconName;
+
+	use super::AppAssets;
+
+	/// Every icon name written after `IconName::` in the app's code.
+	fn named_in(folder: &Path, names: &mut Vec<String>) {
+		for entry in std::fs::read_dir(folder).unwrap_or_else(|err| panic!("{}: {err}", folder.display())).flatten() {
+			let path = entry.path();
+			if path.is_dir() {
+				named_in(&path, names);
+			} else if path.extension().is_some_and(|ext| ext == "rs") {
+				let code = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+				for (at, _) in code.match_indices("IconName::") {
+					let name: String = code[at + "IconName::".len()..].chars().take_while(char::is_ascii_alphanumeric).collect();
+					if name.starts_with(|c: char| c.is_ascii_uppercase()) && name != "ALL" {
+						names.push(name);
+					}
+				}
+			}
+		}
+	}
+
+	/// An icon outside the kit's own set draws nothing unless it is listed in `icon_assets!`, and
+	/// the test windows load no icon files, so no other check sees it missing.
+	#[test]
+	fn every_icon_the_app_names_is_bundled() {
+		let mut names = Vec::new();
+		named_in(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut names);
+		names.sort();
+		names.dedup();
+		let missing: Vec<&String> = names
+			.iter()
+			.filter(|name| !IconName::ALL.iter().find(|icon| format!("{icon:?}") == **name).is_some_and(|icon| AppAssets.load(&icon.path()).is_ok_and(|bytes| bytes.is_some())))
+			.collect();
+		assert!(names.len() > 20, "found only {} icon names in the app's code", names.len());
+		assert!(missing.is_empty(), "icons the app names but does not bundle (add them to `icon_assets!`): {missing:?}");
 	}
 }

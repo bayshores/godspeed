@@ -2,8 +2,8 @@
 //! 1. A space page at `1440x1050` passes the frame rules, and its Model picker opens without
 //!    covering its key.
 //! 2. A space at `1440x1050`, `900x900`, `1440x900` at 125% zoom and `720x600`: a long file name
-//!    stays within two lines, root files sit above folder groups, the sidebar's key is pressed
-//!    but never lit while the sidebar lies over the page and unlit while it is closed, Take a mock is a filled tile, the overdue notice does not cover Take a
+//!    stays one row high, root files sit above folder groups, the sidebar's key is never lit and
+//!    sits in the sidebar's head while it is out, Take a mock is a filled tile, the overdue notice does not cover Take a
 //!    mock, and at `720x600` the bar stays 48 px, unlit tabs fold to their squares
 //!    and the notice reserves its corner room.
 //! 3. Travel between a chat in no space, CSE 29 and CSE 21 at frame 0 and at 90 ms: no blank frame, the bar's
@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{Bounds, MouseMoveEvent, Pixels, PlatformInput, SharedString, px, size};
+use gpui_kit::{Bounds, Pixels, SharedString, px, size};
 use gs_base::clock;
 use gs_base::time::{DAY_MS, HOUR_MS, iso};
 use gs_core::contracts::chat::ChatKind;
@@ -29,6 +29,7 @@ use super::rules;
 use super::screens_one_window_p2::apply_zoom;
 use super::{check_frame_rules, click_and_settle, frames_asked_at_rest, max_channel_diff, open_in, sample_pixel, settle, views};
 use crate::derive::search::LessonSummary;
+use crate::kit::one_window::chats_rail::CHAT_ROW;
 use crate::headless;
 use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
@@ -300,25 +301,21 @@ fn beside(picture: &headless::Picture, bounds: gpui_kit::Bounds<gpui_kit::Pixels
 	sample_pixel(picture, bounds.left() - px(3.), bounds.center().y)
 }
 
-/// The sidebar's toggle, with the sidebar closed or beside the page, is drawn as the bar's other
-/// unlit tiles (here Menu): the open tab is the bar's one lit thing.
+/// The sidebar's toggle, with the sidebar closed, is drawn as the bar's other unlit tiles (here
+/// Menu): each lifts the fog beside it by as much, the open tab being the bar's one lit thing. The
+/// two stand at the bar's two ends, on fog of another tone.
 fn assert_toggle_unlit(picture: &headless::Picture, (toggle, menu): (Bounds<Pixels>, Bounds<Pixels>)) {
-	let toggle_px = sample_pixel(picture, toggle.left() + px(4.), toggle.center().y);
-	let menu_px = sample_pixel(picture, menu.left() + px(4.), menu.center().y);
-	assert!(max_channel_diff(toggle_px, menu_px) <= 8, "the sidebar's toggle is lit: {toggle_px:?} vs Menu {menu_px:?}");
+	let lift = |key: Bounds<Pixels>| {
+		let (on, fog) = (sample_pixel(picture, key.left() + px(4.), key.center().y), beside(picture, key));
+		[0, 1, 2].map(|channel| i16::from(on.0[channel]) - i16::from(fog.0[channel]))
+	};
+	let (toggle_lift, menu_lift) = (lift(toggle), lift(menu));
+	assert!(toggle_lift.iter().zip(menu_lift).all(|(a, b)| (a - b).abs() <= 8), "the sidebar's toggle is lit: it lifts the fog by {toggle_lift:?}, Menu by {menu_lift:?}");
 }
 
-/// With the sidebar open over the page the toggle is pressed, never lit. A press and the pointer's hover push a
-/// key's glass by the same step and a lit key gets a fill of its own on top, so the pressed toggle
-/// (the pointer elsewhere) matches itself under the pointer with the sidebar closed, and not Menu.
-fn assert_toggle_pressed(open: &headless::Picture, hovered: &headless::Picture, (toggle, menu): (Bounds<Pixels>, Bounds<Pixels>)) {
-	let at = |picture, bounds: Bounds<Pixels>| sample_pixel(picture, bounds.left() + px(4.), bounds.center().y);
-	let (pressed, under_pointer, menu_px) = (at(open, toggle), at(hovered, toggle), at(open, menu));
-	assert!(max_channel_diff(pressed, menu_px) > 8, "the sidebar's toggle with the sidebar over the page is not pressed: {pressed:?} vs Menu {menu_px:?}");
-	assert!(
-		max_channel_diff(pressed, under_pointer) <= 6,
-		"the sidebar's toggle with the sidebar over the page is lit: {pressed:?} vs {under_pointer:?} under the pointer with the sidebar closed"
-	);
+/// With the sidebar out, its toggle sits in the sidebar's head.
+fn assert_toggle_in_head(toggle: Bounds<Pixels>, sidebar: Bounds<Pixels>) {
+	assert!(sidebar.contains(&toggle.origin) && sidebar.contains(&toggle.bottom_right()), "the sidebar's toggle {toggle:?} is not in its head {sidebar:?}");
 }
 
 #[test]
@@ -344,8 +341,8 @@ fn stress_01_a_tall_space_page_and_its_model_picker() {
 fn stress_02_space_long_files_narrow_toggle_and_overdue_125_zoom() {
 	let now = clock::now_ms();
 
-	// 1. Wide Space CSE 29 (1440x1050) with its sidebar open beside the page: 2-line clamped
-	// files, root files above folder groups, and the bar's left toggle neither lit nor pressed.
+	// 1. Wide Space CSE 29 (1440x1050) with its sidebar open beside the page: one-row files, root
+	// files above folder groups, and the sidebar's key unlit in the sidebar's head.
 	{
 		let (mut cx, window, _frame) = open_in(
 			size(px(1440.), px(1050.)),
@@ -372,15 +369,15 @@ fn stress_02_space_long_files_narrow_toggle_and_overdue_125_zoom() {
 					file_heights.iter().copied().fold(0.0_f32, f32::max),
 					f32::from(window.find(ctl("sidebar", "file-f15")).bounds().top()),
 					first_group_top,
-					(window.find(ctl("head", "sidebar")).bounds(), window.find(ctl("nav", "app")).bounds()),
+					(window.find(ctl("head", "sidebar")).bounds(), super::reach::region_bounds(window, "reg:sidebar").expect("the sidebar is drawn")),
 				)
 			})
 			.unwrap();
-		assert!(max_file_h <= 58.5, "Long filename exceeded 2-line cap: {max_file_h:.1} px");
+		assert!(max_file_h <= CHAT_ROW + 0.5, "a long file name made its row {max_file_h:.1} high, more than one row");
 		assert!(root_top < group_top, "Root files must appear above collapsible folder groups: {root_top:.1} vs {group_top:.1}");
 		assert!(check_frame_rules(&mut cx, window, Width::Wide).is_empty(), "stress-05 Space 1440 rules failed");
-		let pic = headless::picture(&mut cx, window, "stress-05-space-long-files-1440x1050");
-		assert_toggle_unlit(&pic, files_btn);
+		headless::save_picture(&mut cx, window, "stress-05-space-long-files-1440x1050");
+		assert_toggle_in_head(files_btn.0, files_btn.1);
 	}
 
 	// 2. Narrow Space CSE 29 at 900x900: the sidebar closed -> Files button must NOT be falsely lit!
@@ -404,19 +401,19 @@ fn stress_02_space_long_files_narrow_toggle_and_overdue_125_zoom() {
 		assert!(cse21_w >= 72., "Unlit space tab must keep readable width, got {cse21_w:.1} px");
 		let pic = headless::picture(&mut cx, window, "stress-06-space-900-files-off");
 		assert_toggle_unlit(&pic, files_btn);
-		// Opened by its keys, the sidebar lies over the page and its toggle shows pressed.
+		// Opened by its keys, the sidebar lies over the page with its toggle in its head.
 		cx.update_window(window, |_, window, cx| window.press("secondary-b", cx)).unwrap();
 		settle(&mut cx, window);
-		let open = headless::picture(&mut cx, window, "stress-06b-space-900-sidebar-over");
-		// Esc closes the sidebar, and the pointer comes to rest on the toggle.
-		cx.update_window(window, |_, window, cx| {
-			window.press("escape", cx);
-			window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position: files_btn.0.center(), ..Default::default() }), cx);
-		})
-		.unwrap();
+		headless::save_picture(&mut cx, window, "stress-06b-space-900-sidebar-over");
+		let (toggle, sidebar) = cx.update_window(window, |_, window, _| (window.find(ctl("head", "sidebar")).bounds(), super::reach::region_bounds(window, "reg:sidebar").expect("the sidebar is drawn"))).unwrap();
+		assert_toggle_in_head(toggle, sidebar);
+		// Esc closes the sidebar, and the toggle is back beside the window's buttons.
+		cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
 		settle(&mut cx, window);
-		let hovered = headless::picture(&mut cx, window, "stress-06c-space-toggle-hovered-900");
-		assert_toggle_pressed(&open, &hovered, files_btn);
+		let shut = headless::picture(&mut cx, window, "stress-06c-space-sidebar-shut-900");
+		let back = cx.update_window(window, |_, window, _| window.find(ctl("head", "sidebar")).bounds()).unwrap();
+		assert_eq!(back, files_btn.0, "the sidebar's toggle did not come back to its place");
+		assert_toggle_unlit(&shut, files_btn);
 	}
 
 	// 3. Space with overdue deadline at 125% zoom (1440x900): the overdue notice in the corner must

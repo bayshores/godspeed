@@ -94,18 +94,23 @@ pub(crate) struct SidebarParts {
 	/// The share of its slot it takes from the page, from 0 to 1.
 	pub(crate) beside: f32,
 	pub(crate) open: bool,
+	/// Whether it peeks over the page while the pointer rests at the window's left edge.
+	pub(crate) peeking: bool,
 	/// The focus it holds while open over the page.
 	pub(crate) keys: Option<FocusHandle>,
 	/// Whether the page shown has a sidebar. Not so while one slides away from a page that has
 	/// none, which then has no key for it.
 	pub(crate) here: bool,
+	/// How far its key is in the top bar, from 0 to 1: it comes and goes with `here`, and the tabs
+	/// make room for it as it comes.
+	pub(crate) key_room: f32,
 }
 
 impl SidebarParts {
 	/// How the sidebar is drawn this frame. Its keys answer while it is open, once it rests
 	/// beside the page or holds the focus over it.
 	pub(crate) fn slide(&self) -> Slide<'_> {
-		let live = self.open && (self.keys.is_some() || self.beside >= 1.);
+		let live = self.open && (self.keys.is_some() || self.peeking || self.beside >= 1.);
 		Slide { width: self.width, shown: self.shown, beside: self.beside, live, keys: self.keys.as_ref() }
 	}
 }

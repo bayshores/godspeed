@@ -143,13 +143,9 @@ fn step_zoom(cx: &mut HeadlessAppContext, window: AnyWindowHandle, delta: i32) {
 }
 
 fn assert_bar_invariant_across_zoom(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
-	// The sidebar widens with a larger text size and the bar fits the room it leaves, as in a
-	// narrower window; shut, the bar's own scale is what changes.
-	let sidebar_open = cx.update_window(window, |_, window, _| window.elements().iter().any(|el| matches!(el.path().last(), Some(gpui_kit::ElementId::Name(name)) if name.starts_with("reg:sidebar")))).unwrap();
-	if sidebar_open {
-		cx.update_window(window, |_, window, cx| window.dispatch_action(Box::new(crate::kit::keymap::ToggleSidebar), cx)).unwrap();
-		settle(cx, window);
-	}
+	// The sidebar widens with a larger text size and stands beside the page only while the page keeps
+	// room, so the bar would fit what it leaves; shut, the bar's own scale is what changes.
+	super::shut_sidebar(cx, window);
 	let base_body = cx.update(|cx| cx.look().tokens.base_type.body.size);
 	let (bar_bounds, base_boxes) = bar_boxes(cx, window);
 	let base_menu_row = region_boxes(cx, window, "reg:menu-row");

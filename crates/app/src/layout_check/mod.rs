@@ -73,6 +73,7 @@ mod screens_settings;
 mod screens_settings_agent;
 mod screens_short_pop_ups;
 mod screens_sidebar;
+mod screens_sidebar_head;
 mod screens_sound;
 mod screens_space_dialogs;
 mod screens_state;
@@ -210,6 +211,18 @@ fn show_sidebar(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 	if !sidebar_shown(cx, window) {
 		click_and_settle(cx, window, ctl("head", "sidebar"));
 	}
+}
+
+/// Saves the space's sidebar shut, so it stays shut at any width and text size, for a check of the
+/// top bar alone: beside the page the sidebar takes the bar's room as well. Shut where it stands
+/// beside the page, then back to the window's width.
+fn shut_sidebar(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+	let width = cx.update_window(window, |_, window, _| window.viewport_size()).unwrap();
+	resize(cx, window, size(px(2400.), width.height));
+	settle(cx, window);
+	hide_sidebar(cx, window);
+	resize(cx, window, width);
+	settle(cx, window);
 }
 
 /// Closes the space's sidebar by its keys, for a check that measures the page at the window's
@@ -357,7 +370,7 @@ fn check_frame_rules(cx: &mut HeadlessAppContext, window: AnyWindowHandle, class
 		lit,
 	]
 	.concat();
-	let room = rules::page_room(&found, viewport.width);
+	let room = rules::page_room(&found, viewport.width, cx.update(|cx| cx.look().tokens.bar_grow()));
 	breaches.extend(rules::room(&found, room, if room == viewport.width { class } else { Width::of(room) }));
 	breaches
 }

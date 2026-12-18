@@ -346,7 +346,7 @@ fn keys_missing_floor(cx: &mut HeadlessAppContext, window: AnyWindowHandle, look
 		.map(|(name, key, words)| (name.to_owned(), key, words))
 		.collect();
 	let step = (keys.len() / PROBES).max(1);
-	let away = point(px(2.), px(HEIGHT - 4.));
+	let away = point(px(10.), px(HEIGHT - 4.));
 	let mut misses = Vec::new();
 	for (name, key, words) in keys.into_iter().step_by(step).take(PROBES) {
 		let tone = |picture: &Picture| middle_tone(pixels_in(picture, key)).unwrap_or(Rgba([0, 0, 0, 0]));

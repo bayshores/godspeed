@@ -138,11 +138,11 @@ fn the_sidebar_lists_every_chat_and_opens_one() {
 	let (mut cx, window, frame) = open(WIDE, |_| progress_full(clock::now_ms()), progress(FULL));
 	settle(&mut cx, window);
 	assert!(sidebar_shown(&mut cx, window), "the sidebar stands beside a wide space's page");
-	assert!(shows(&mut cx, window, ctl("sidebar", "all-sessions")), "All N chats key missing in the sidebar");
+	assert!(shows(&mut cx, window, ctl("sidebar", "all-sessions")), "the sidebar's Show all row is missing");
 	assert!(!shows(&mut cx, window, ctl("sidebar", "chat-chat_old10")), "older chat should be folded at rest");
 	click_in_sight(&mut cx, window, ctl("sidebar", "all-sessions"));
 	settle(&mut cx, window);
-	assert!(shows(&mut cx, window, ctl("sidebar", "chat-chat_old10")), "All N chats did not unfold the chats");
+	assert!(shows(&mut cx, window, ctl("sidebar", "chat-chat_old10")), "Show all did not unfold the chats");
 	click_in_sight(&mut cx, window, ctl("sidebar", "chat-chat_a"));
 	settle(&mut cx, window);
 	assert_eq!(place(&mut cx, &frame), Place::SavedLesson("chat_a".into()), "a chat in the sidebar did not open");

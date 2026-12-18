@@ -295,7 +295,7 @@ fn space_chat_plan_file_and_checks() {
 	let (mut cx, window, frame) = open_space_chat(1440., 900., now, None);
 
 	// 01: the sidebar and the right column around the chat (Up next + Plan 2/5 + Kept + Slide 12 chip).
-	assert!(shows(&mut cx, window, ctl("sidebar", "overview")), "left Space overview key missing");
+	assert!(shows(&mut cx, window, ctl("sidebar", "new-chat")), "the sidebar's New chat key missing");
 	assert!(shows(&mut cx, window, reg("ow-right:switcher")), "right mode switcher missing");
 	assert!(shows(&mut cx, window, reg("ow-right:plan")), "right Plan card missing");
 	assert!(shows(&mut cx, window, reg("ow-right:kept")), "right Kept card missing");

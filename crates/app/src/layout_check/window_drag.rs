@@ -52,9 +52,13 @@ fn bar_controls(cx: &mut HeadlessAppContext, window: AnyWindowHandle, region_id:
 			.iter()
 			.find(|el| matches!(el.path().last(), Some(ElementId::Name(name)) if name.starts_with("reg:tab-row")))
 			.map(|el| (el.path().to_vec(), el.bounds()));
+		// The sidebar's key is a tile of the bar drawn over it.
 		let controls = elements
 			.iter()
-			.filter(|el| el.path().len() > region_path.len() && el.path().starts_with(&region_path))
+			.filter(|el| {
+				(el.path().len() > region_path.len() && el.path().starts_with(&region_path))
+					|| el.path().iter().any(|id| matches!(id, ElementId::Name(name) if name.as_ref() == "reg:sidebar:key"))
+			})
 			.filter_map(|el| match el.path().last() {
 				Some(ElementId::Name(name)) if name.starts_with("ctl:") => {
 					let mut b = el.bounds();
@@ -282,15 +286,12 @@ fn a_press_on_the_sidebars_key_or_its_edges_turns_the_sidebar_without_a_window_d
 	let (mut cx, window, _) = open(1440., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Graph });
 	settle(&mut cx, window);
 
-	let (btn, label_pos, keycap_pos) = cx
-		.update_window(window, |_, window, _| {
-			let btn = window.find(ctl("head", "sidebar")).bounds();
-			(btn, btn.center(), point(btn.left() + px(2.), btn.center().y))
-		})
-		.unwrap();
+	// The key glides into the sidebar's head as it opens, so it is found again before each press.
+	let key = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| window.find(ctl("head", "sidebar")).bounds()).unwrap();
 	let is_open = |cx: &mut HeadlessAppContext| sidebar_shown(cx, window);
 	let start = is_open(&mut cx);
-	let mut click_check = |at: Point<Pixels>, expected_open: bool, desc: &str| {
+	let mut click_check = |at: fn(Bounds<Pixels>) -> Point<Pixels>, expected_open: bool, desc: &str| {
+		let at = at(key(&mut cx));
 		let _ = take_window_moves();
 		press_at(&mut cx, window, at, 1, Modifiers::default());
 		assert_eq!(take_window_moves(), 0, "{desc}: pressing the sidebar's key started a window move");
@@ -300,8 +301,8 @@ fn a_press_on_the_sidebars_key_or_its_edges_turns_the_sidebar_without_a_window_d
 		assert_eq!(is_open(&mut cx), expected_open, "{desc}: the sidebar did not turn");
 	};
 
-	click_check(label_pos, !start, "a press on the icon");
-	click_check(keycap_pos, start, "a press at the left edge");
-	click_check(point(btn.center().x, btn.top() + px(1.)), !start, "a press at the top edge");
-	click_check(point(btn.center().x, btn.bottom() - px(1.)), start, "a press at the bottom edge");
+	click_check(|btn| btn.center(), !start, "a press on the icon");
+	click_check(|btn| point(btn.left() + px(2.), btn.center().y), start, "a press at the left edge");
+	click_check(|btn| point(btn.center().x, btn.top() + px(1.)), !start, "a press at the top edge");
+	click_check(|btn| point(btn.center().x, btn.bottom() - px(1.)), start, "a press at the bottom edge");
 }

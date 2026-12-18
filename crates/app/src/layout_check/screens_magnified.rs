@@ -175,7 +175,8 @@ fn the_page_draws_magnified_while_the_bar_stays() {
 	// toward the window's middle, where the camera draws the words.
 	let flat = AppearanceSettingsRecord::default().showing(Background::Color(0x1d2a3f));
 	cx.update(|cx| frame.update(cx, |frame, cx| frame.apply_appearance(flat, cx)));
-	settle(&mut cx, window);
+	// The size word takes room from the tabs, which the sidebar beside the page leaves short.
+	super::shut_sidebar(&mut cx, window);
 	let page = page_area(&mut cx, window);
 	let bar = region(&mut cx, window, "reg:top-bar");
 	// A key's words at the key size, as a page's small key draws them.

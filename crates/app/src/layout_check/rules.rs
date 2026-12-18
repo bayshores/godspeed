@@ -406,13 +406,15 @@ pub(super) fn inside_the_window(found: &[Found], window: Size<Pixels>) -> Vec<St
 /// Regions drawn floating over the page on purpose: the bottom corner slot and the notices centered
 /// at the window's foot, on a deferred overlay layer, the magnifier's mini-map, the sidebar, which
 /// lies over the page in a narrow window (beside the page, `page_room` holds the page clear of it),
-/// the open file's pane on a space's page, which `covers_hide_the_page` checks, and the Graph's
-/// panel at the picture's left.
+/// the open file's pane on a space's page, which `covers_hide_the_page` checks, the Graph's
+/// panel at the picture's left, and the sidebar's key, which glides from the top bar into the
+/// sidebar's head over both.
 const FLOATING: &[&str] = &[
 	"reg:corner-slot",
 	NOTICES,
 	"reg:magnifier:mini-map",
 	SIDEBAR,
+	SIDEBAR_KEY,
 	COVERS[0],
 	"reg:graph:panel-float",
 ];
@@ -427,11 +429,13 @@ const FLOATING_APART: &[(&str, &str)] = &[(SIDEBAR, "reg:corner-card")];
 
 /// The space's sidebar, beside the page or over it.
 const SIDEBAR: &str = "reg:sidebar";
+/// The sidebar's key: a tile of the top bar, drawn over the bar and the sidebar.
+const SIDEBAR_KEY: &str = "reg:sidebar:key";
 
-/// The room the page has in a window `window_w` wide: all of it, less the sidebar's slot while the
+/// The room the page has in a window `window_w` wide, with the bar's words `grown`: all of it, less the sidebar's slot while the
 /// sidebar stands beside the page.
-pub(super) fn page_room(found: &[Found], window_w: Pixels) -> Pixels {
-	let beside = found.iter().find(|element| element.region_base() == SIDEBAR).map(|sidebar| f32::from(sidebar.bounds.size.width)).filter(|&width| space_sidebar::docks(f32::from(window_w), width));
+pub(super) fn page_room(found: &[Found], window_w: Pixels, grown: f32) -> Pixels {
+	let beside = found.iter().find(|element| element.region_base() == SIDEBAR).map(|sidebar| f32::from(sidebar.bounds.size.width)).filter(|&width| space_sidebar::docks(f32::from(window_w), width, grown));
 	beside.map_or(window_w, |width| window_w - px(space_sidebar::slot_width(width)))
 }
 
@@ -1078,7 +1082,7 @@ pub(super) fn accessibility(found: &[Found], least: KeyHeights) -> Vec<String> {
 		// A pop-up is drawn under the ids of the key that opened it, so one opened from the top bar
 		// holds what it holds by what that is, not by the bar's tiles.
 		let in_pop_up = control.around.iter().any(|name| name.starts_with("reg:hang:") || name.starts_with("reg:popup:"));
-		let in_bar = !in_pop_up && control.around.iter().any(|name| region_base(name) == "reg:top-bar");
+		let in_bar = !in_pop_up && control.around.iter().any(|name| [TOP_BAR, SIDEBAR_KEY].contains(&region_base(name)));
 		let (high, what) = match (control.list_row, in_bar) {
 			(true, _) => (ROW_LEAST, "a list row under a row's least height"),
 			(false, true) => (f32::from(least.bar), "a pressable thing in the top bar under its tiles' height"),

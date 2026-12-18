@@ -91,11 +91,11 @@ fn travel(frames: &[f32], from: f32, to: f32) -> (usize, bool) {
 #[test]
 fn across_the_width_where_it_fits_the_sidebar_and_the_page_travel() {
 	let now = clock::now_ms();
-	let (mut cx, window, _) = open_in(size(px(1100.), px(900.)), move |_| one_window_snapshot(now, 0, false, false), Place::Space { id: PROB.into(), page: SpacePage::Progress });
+	let (mut cx, window, _) = open_in(size(px(1200.), px(900.)), move |_| one_window_snapshot(now, 0, false, false), Place::Space { id: PROB.into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
 	let beside = edges(&mut cx, window);
-	assert!(beside.0 > 250., "the sidebar does not stand beside the page at 1100: {beside:?}");
-	for (to, what) in [(1000., "leaving"), (1100., "coming back")] {
+	assert!(beside.0 > 250., "the sidebar does not stand beside the page at 1200: {beside:?}");
+	for (to, what) in [(1100., "leaving"), (1200., "coming back")] {
 		let from = edges(&mut cx, window);
 		let (frames, rest) = film_resize(&mut cx, window, to);
 		let (sidebar, words): (Vec<f32>, Vec<f32>) = frames.into_iter().unzip();
@@ -128,9 +128,9 @@ fn the_sidebars_edge_lights_inside_its_corners_and_goes_dark_when_the_pointer_le
 	use crate::look::ActiveLook as _;
 
 	let now = clock::now_ms();
-	let (mut cx, window, _) = open_in(size(px(1100.), px(900.)), move |_| one_window_snapshot(now, 0, false, false), Place::Space { id: PROB.into(), page: SpacePage::Progress });
+	let (mut cx, window, _) = open_in(size(px(1200.), px(900.)), move |_| one_window_snapshot(now, 0, false, false), Place::Space { id: PROB.into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
-	assert!(sidebar_shown(&mut cx, window), "the sidebar is open at 1100");
+	assert!(sidebar_shown(&mut cx, window), "the sidebar is open at 1200");
 	let (panel, radius) = cx
 		.update_window(window, |_, window, cx| (region_bounds(window, "reg:sidebar").expect("the sidebar is drawn"), f32::from(cx.look().tokens.glass.panel.radius)))
 		.unwrap();
@@ -165,9 +165,9 @@ fn the_sidebar_accepts_dropped_files_and_shows_overlay_only_while_dragging() {
 	use gpui_kit::{ElementId, ExternalPaths, FileDropEvent, PlatformInput};
 
 	let now = clock::now_ms();
-	let (mut cx, window, _) = open_in(size(px(1100.), px(900.)), move |_| one_window_snapshot(now, 0, false, false), Place::Space { id: PROB.into(), page: SpacePage::Progress });
+	let (mut cx, window, _) = open_in(size(px(1200.), px(900.)), move |_| one_window_snapshot(now, 0, false, false), Place::Space { id: PROB.into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
-	assert!(sidebar_shown(&mut cx, window), "the sidebar is open at 1100");
+	assert!(sidebar_shown(&mut cx, window), "the sidebar is open at 1200");
 
 	let drop_label = ElementId::Name("txt:sidebar:files-drop".into());
 	let (panel, files_head, drop_bounds, rest_has_overlay) = cx
@@ -189,7 +189,7 @@ fn the_sidebar_accepts_dropped_files_and_shows_overlay_only_while_dragging() {
 	);
 	assert!(
 		f32::from(drop_bounds.top()) > f32::from(panel.top()) + 80.,
-		"drop zone should not cover Find, Space overview, or Chats"
+		"drop zone should not cover Find or Chats"
 	);
 	assert!(
 		f32::from(panel.bottom()) - f32::from(drop_bounds.bottom()) < 30.,

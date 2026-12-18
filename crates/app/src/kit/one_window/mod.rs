@@ -280,23 +280,23 @@ mod tests {
 		let rw_reopen = region_w(&mut cx, window, "reg:ow:lesson:right|").expect("right column reopened");
 		assert!((rw_reopen - RIGHT_COL_W).abs() < 1.5, "expected reopened right width {RIGHT_COL_W}, got {rw_reopen}");
 
-		// At 1100 the open sidebar leaves the page under 960, so the chat stands alone, with no right
+		// At 1200 the open sidebar leaves the page under 960, so the chat stands alone, with no right
 		// column and no key for one.
-		let (mut cx2, win2, _) = open_spaced_chat(1100., 800.);
-		assert!(region_w(&mut cx2, win2, "reg:sidebar|").is_some(), "the sidebar stands beside the page at 1100");
+		let (mut cx2, win2, _) = open_spaced_chat(1200., 800.);
+		assert!(region_w(&mut cx2, win2, "reg:sidebar|").is_some(), "the sidebar stands beside the page at 1200");
 		assert!(region_w(&mut cx2, win2, "reg:ow:lesson:right|").is_none(), "a page under 960 has no right column");
 		assert!(!shows(&mut cx2, win2, ctl("head", "right-col")));
-		headless::save_picture(&mut cx2, win2, "p3-2a-chat-1100-sidebar");
+		headless::save_picture(&mut cx2, win2, "p3-2a-chat-1200-sidebar");
 
 		// Closing the sidebar gives the page the window's width, and the chat its right column at 368.
 		cx2.update_window(win2, |_, window, cx| window.press("secondary-b", cx)).unwrap();
 		settle(&mut cx2, win2);
 		assert!(region_w(&mut cx2, win2, "reg:sidebar|").is_none(), "⌘B did not close the sidebar");
-		let rw2 = region_w(&mut cx2, win2, "reg:ow:lesson:right|").expect("right column shows once the page is 1100 wide");
+		let rw2 = region_w(&mut cx2, win2, "reg:ow:lesson:right|").expect("right column shows once the page is 1200 wide");
 		assert!((rw2 - RIGHT_COL_W).abs() < 1.5, "right width must stay {RIGHT_COL_W}, got {rw2}");
 		assert!(shows(&mut cx2, win2, ctl("head", "sidebar")));
 		assert!(shows(&mut cx2, win2, ctl("head", "right-col")));
-		headless::save_picture(&mut cx2, win2, "p3-2a-chat-1100-twocol");
+		headless::save_picture(&mut cx2, win2, "p3-2a-chat-1200-twocol");
 	}
 
 	/// One key, one sidebar: on a space's page and in a chat, in a wide window and a narrow one, the

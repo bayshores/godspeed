@@ -1,7 +1,9 @@
 //! The space's sidebar as the frame keeps it: which space it lists, whether it stands beside the
-//! page or lies over it, whether it is open, and what its keys do to the window.
+//! page or lies over it, whether it is open or peeks, and what its keys do to the window.
 
-use gpui_kit::{App, Context, Entity, Pixels, SharedString, Window, px};
+use std::time::Duration;
+
+use gpui_kit::{App, Context, Entity, Pixels, SharedString, Task, Window, px};
 
 use super::Frame;
 use crate::kit::dialog::Open;
@@ -11,7 +13,73 @@ use crate::look::compose::SidebarParts;
 use crate::motion::{self, Travel};
 use crate::pages::{Place, SpacePage};
 
+/// How long the pointer rests at the window's left edge before the sidebar peeks, so a pointer
+/// only passing the edge does not bring it.
+const PEEK_WAIT: Duration = Duration::from_millis(150);
+/// How long a peeking sidebar stays once the pointer has left it and the edge.
+const PEEK_LEAVE: Duration = Duration::from_millis(300);
+
+/// Where the pointer is that a peek follows.
+#[derive(Clone, Copy)]
+pub(crate) enum PeekAt {
+	/// The band along the window's left edge, which brings the sidebar.
+	Edge,
+	/// The peeking sidebar, which keeps it.
+	Panel,
+}
+
+/// The sidebar over the page: opened by its key (`open`), or peeking (`peek`).
+#[derive(Default)]
+pub(super) struct Over {
+	open: Option<Open>,
+	peek: Peek,
+}
+
+/// The sidebar shown over the page while the pointer rests at the window's left edge or on it.
+/// The edge and the panel are kept apart, since the pointer leaves one and enters the other in
+/// the same move, in either order.
+#[derive(Default)]
+struct Peek {
+	shown: bool,
+	edge: bool,
+	panel: bool,
+	settling: Option<Task<()>>,
+}
+
+impl Peek {
+	/// Whether the sidebar should show: only the edge brings it; the edge or the panel keeps it.
+	fn wanted(&self) -> bool {
+		self.edge || (self.shown && self.panel)
+	}
+}
+
 impl Frame {
+	/// The pointer came onto or left the window's left edge or the peeking sidebar. The sidebar
+	/// comes once the pointer has rested at the edge, and goes a moment after it has left both.
+	pub(crate) fn peek_hover(&mut self, at: PeekAt, over: bool, cx: &mut Context<Self>) {
+		match at {
+			PeekAt::Edge => self.sidebar_over.peek.edge = over,
+			PeekAt::Panel => self.sidebar_over.peek.panel = over,
+		}
+		let wanted = self.sidebar_over.peek.wanted();
+		if wanted == self.sidebar_over.peek.shown {
+			self.sidebar_over.peek.settling = None;
+			return;
+		}
+		let wait = if wanted { PEEK_WAIT } else { PEEK_LEAVE };
+		self.sidebar_over.peek.settling = Some(cx.spawn(async move |frame, cx| {
+			cx.background_executor().timer(wait).await;
+			let _ = frame.update(cx, |frame, cx| {
+				let peek = &mut frame.sidebar_over.peek;
+				peek.settling = None;
+				if peek.wanted() != peek.shown {
+					peek.shown = !peek.shown;
+					cx.notify();
+				}
+			});
+		}));
+	}
+
 	/// The space whose lists the sidebar shows on the page shown (`shown_space`). A mock, though it
 	/// is in a space, is taken alone and has none.
 	pub(crate) fn sidebar_space(&self, cx: &App) -> Option<SharedString> {
@@ -29,7 +97,7 @@ impl Frame {
 
 	/// Whether the sidebar stands beside the page in this window, or lies over it.
 	fn sidebar_docks(&self, window: &Window, cx: &App) -> bool {
-		docks(f32::from(window.viewport_size().width), self.sidebar_width(cx))
+		docks(f32::from(window.viewport_size().width), self.sidebar_width(cx), cx.look().tokens.bar_grow())
 	}
 
 	/// Whether the sidebar is open on the page shown. Beside the page that is kept for each space;
@@ -37,7 +105,7 @@ impl Frame {
 	fn sidebar_open(&self, window: &Window, cx: &App) -> bool {
 		match self.sidebar_space(cx) {
 			Some(space) if self.sidebar_docks(window, cx) => self.view_state.state().sidebar_open(&space, || self.sidebar_unpicked(&space, cx)),
-			Some(_) => self.sidebar_over.is_some(),
+			Some(_) => self.sidebar_over.open.is_some(),
 			None => false,
 		}
 	}
@@ -59,9 +127,15 @@ impl Frame {
 		let Some(space) = self.sidebar_space(cx) else {
 			return;
 		};
+		// The key pressed on a peeking sidebar keeps it open.
+		let peeked = std::mem::take(&mut self.sidebar_over.peek).shown;
 		// A name half changed does not wait in a closed sidebar.
 		self.file_tools.update(cx, |tools, cx| tools.cancel_rename(cx));
-		if self.sidebar_docks(window, cx) {
+		if peeked && self.sidebar_docks(window, cx) {
+			self.view_state.set_sidebar_open(&space, true);
+		} else if peeked {
+			self.open_sidebar_over(window, cx);
+		} else if self.sidebar_docks(window, cx) {
 			let unpicked = self.sidebar_unpicked(&space, cx);
 			self.view_state.toggle_sidebar_open(&space, || unpicked);
 		} else if !self.close_sidebar_over(window, cx) {
@@ -73,14 +147,14 @@ impl Frame {
 	/// Takes away the sidebar that lies over the page, with a name half changed in it. The one way
 	/// it goes.
 	pub(super) fn drop_sidebar_over(&mut self, cx: &mut Context<Self>) -> Option<Open> {
-		let open = self.sidebar_over.take()?;
+		let open = self.sidebar_over.open.take()?;
 		self.file_tools.update(cx, |tools, cx| tools.cancel_rename(cx));
 		Some(open)
 	}
 
 	fn open_sidebar_over(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		let back_to = window.focused(cx).unwrap_or_else(|| self.focus.clone());
-		self.sidebar_over = Some(Open::new(back_to, window, cx));
+		self.sidebar_over.open = Some(Open::new(back_to, window, cx));
 	}
 
 	/// Closes the sidebar that lies over the page, and says whether one was open. The focus goes
@@ -101,7 +175,7 @@ impl Frame {
 		};
 		if self.sidebar_docks(window, cx) {
 			self.view_state.set_sidebar_open(&space, true);
-		} else if self.sidebar_over.is_none() {
+		} else if self.sidebar_over.open.is_none() {
 			self.open_sidebar_over(window, cx);
 		}
 		self.progress.update(cx, |page, cx| page.focus_find(window, cx));
@@ -136,19 +210,27 @@ impl Frame {
 	pub(super) fn sidebar_parts(&mut self, frame: &Entity<Frame>, window: &mut Window, cx: &mut Context<Self>) -> Option<SidebarParts> {
 		let here = self.sidebar_space(cx);
 		let docked = self.sidebar_docks(window, cx);
-		if (docked || here.is_none()) && self.sidebar_over.is_some() {
+		if (docked || here.is_none()) && self.sidebar_over.open.is_some() {
 			self.close_sidebar_over(window, cx);
 		}
-		let space = here.clone().or_else(|| self.last_space.clone())?;
-		let open = self.sidebar_open(window, cx);
+		let kept = self.sidebar_open(window, cx);
+		if kept || here.is_none() {
+			self.sidebar_over.peek = Peek::default();
+		}
+		let peeking = self.sidebar_over.peek.shown;
+		let open = kept || peeking;
 		let mv = if open { cx.look().moves.column_open } else { cx.look().moves.column_close };
 		// The panel slides in while the page gives it room: both glide, so a window dragged across
 		// the width where the sidebar docks never jumps.
 		let fraction = |name: &'static str, on: bool, window: &mut Window, cx: &mut Context<Self>| motion::to(name, if on { 1. } else { 0. }, mv, Travel::Place, window, cx);
-		let (shown, beside) = window.with_element_namespace("frame", |window| (fraction("sidebar", open, window, cx), fraction("sidebar-beside", open && docked, window, cx)));
+		// They glide on pages with no sidebar too, so the key's room comes in on the first space opened.
+		let (shown, beside, key_room) = window.with_element_namespace("frame", |window| {
+			(fraction("sidebar", open, window, cx), fraction("sidebar-beside", kept && docked, window, cx), fraction("sidebar-key", here.is_some(), window, cx))
+		});
+		let space = here.clone().or_else(|| self.last_space.clone())?;
 		if let Some(space) = &here {
 			let slot = slot_width(self.sidebar_width(cx));
-			let to_come = slot * (if open && docked { 1. } else { 0. } - beside);
+			let to_come = slot * (if kept && docked { 1. } else { 0. } - beside);
 			self.progress.update(cx, |page, _| {
 				page.open(space);
 				page.motion.sidebar_to_come = to_come;
@@ -167,8 +249,10 @@ impl Frame {
 			shown,
 			beside,
 			open,
-			keys: self.sidebar_over.as_ref().map(Open::keys),
+			peeking,
+			keys: self.sidebar_over.open.as_ref().map(Open::keys),
 			here: here.is_some(),
+			key_room,
 		})
 	}
 }

@@ -1,22 +1,24 @@
-//! A space's sidebar: one glass panel at the window's left that holds the space's lists. It stands
-//! beside the page while the page keeps the smallest window's width, and lies over the page in a
-//! narrower window, where a press outside closes it. It slides in and out, and the page takes or
-//! gives its room in the same glide. Its right edge drags to resize it.
+//! A space's sidebar: one glass panel at the window's left that holds the space's lists, from just
+//! under the window's top, where its head holds the window's buttons and the sidebar's key. It
+//! stands beside the page while the page keeps the smallest window's width, and lies over the
+//! page in a narrower window, where a press outside closes it. Shut, it peeks over the page while
+//! the pointer rests at the window's left edge. It slides in and out, and the page takes or gives
+//! its room in the same glide. Its right edge drags to resize it.
 
 use std::rc::Rc;
 
 use gpui_kit::base::{InteractiveElementExt as _, ResizeHandleContext, ResizeHandleRenderer, resize_handle};
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Axis, Div, DragMoveEvent, ElementId, Entity, FocusHandle, KeyDownEvent, MouseButton, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Axis, Div, DragMoveEvent, ElementId, Entity, FocusHandle, KeyDownEvent, MouseButton, Pixels, SharedString, TestSupportExt as _, Window, div, px};
 
 use crate::frame::Frame;
-use crate::frame::window::MIN_SIZE;
+use crate::frame::window::drags;
 use crate::kit::backdrop::{RECEDE, veil};
 use crate::kit::one_window::files_column::PAGE;
 use crate::kit::pane::{DragGhost, KEY_STEP, OnResize, PaneBounds, PaneDrag, clamp_width, edge_lit, pointer_left, watch_leaving};
 use crate::kit::writing_row::OnPress;
-use crate::kit::{ctl, focus, glass, reg_fills};
+use crate::kit::{ctl, focus, glass, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::motion::{self, Travel};
 
@@ -24,8 +26,12 @@ use crate::motion::{self, Travel};
 pub(crate) const WIDTH_KEY: &str = "file-tree";
 /// How wide the panel may be, and is until the learner drags its edge, at the usual text size.
 const USUAL_BOUNDS: PaneBounds = PaneBounds { initial: 296., min: 260., max: 520. };
-/// From the window's left edge, the top bar and the window's foot to the panel.
-const SIDE: f32 = 12.;
+/// From the window's left edge, its top and its foot to the panel: the window's buttons sit in its
+/// head as they sit in their housing while it is shut.
+const EDGE: f32 = 6.;
+/// How wide the band along the window's left edge is where the pointer rests to bring the shut
+/// sidebar.
+const PEEK_BAND: f32 = 6.;
 /// From the panel's edge to its lists.
 const PAD: f32 = 7.;
 
@@ -38,13 +44,28 @@ pub(crate) fn bounds(cx: &App) -> PaneBounds {
 
 /// The room a docked panel `width` wide takes from the page.
 pub(crate) fn slot_width(width: f32) -> f32 {
-	SIDE + width
+	EDGE + width
 }
 
-/// Whether a panel `width` wide stands beside the page in a window `window_w` wide: the page keeps
-/// the smallest window's width. Narrower, the panel lies over the page.
-pub(crate) fn docks(window_w: f32, width: f32) -> bool {
-	window_w - slot_width(width) >= MIN_SIZE.0
+/// Where the sidebar's key stands in the panel's head, from the window's left, with the panel
+/// `width` wide and fully in: at the head's right end, as far in as the lists' keys.
+pub(crate) fn key_in_head(width: f32, key: f32) -> f32 {
+	slot_width(width) - PAD - key
+}
+
+/// What the pointer over a part of the sidebar tells its peek: on, or off.
+pub(crate) type OnPeek = Rc<dyn Fn(bool, &mut App)>;
+
+/// The least width of the page beside the sidebar at the usual text size: the top bar, whose tabs
+/// start right of the sidebar, still holds one line there with five spaces open. Many more tabs, or
+/// a long teacher's name, can still take it to two.
+const PAGE_BESIDE: f32 = 860.;
+
+/// Whether a panel `width` wide stands beside the page in a window `window_w` wide, with the bar's
+/// words `grown` (`Tokens::bar_grow`): the page keeps `PAGE_BESIDE`, grown as they are. Narrower, the
+/// panel steps aside.
+pub(crate) fn docks(window_w: f32, width: f32, grown: f32) -> bool {
+	window_w - slot_width(width) >= PAGE_BESIDE * grown
 }
 
 /// How the sidebar is drawn this frame.
@@ -73,29 +94,11 @@ pub(crate) fn spacer(slide: &Slide<'_>) -> Div {
 	div().flex_none().w(px(slide.takes())).h_full()
 }
 
-/// The sidebar over the frame's body: the panel around `lists`, slid in from the window's left by
-/// `shown`. Where it is further in than the room the page gave it, it lies over the page, which
-/// recedes; `on_close` is called by a press outside it while it holds the focus.
-pub(crate) fn layer(lists: AnyElement, slide: &Slide<'_>, on_close: OnPress, cx: &App) -> AnyElement {
-	let glass = cx.look().tokens.glass.panel;
+/// The page's side of the sidebar, over the frame's body: where the sidebar is further in than the
+/// room the page gave it, it lies over the page, which recedes; `on_close` is called by a press
+/// outside it while it holds the focus.
+pub(crate) fn under_page(slide: &Slide<'_>, on_close: OnPress) -> AnyElement {
 	let over = (slide.shown - slide.beside).max(0.);
-	let panel = v_flex()
-		.id(reg_fills(PAGE, "The sidebar is as tall as the window under the top bar, however short its lists"))
-		.occlude()
-		.absolute()
-		.top(px(SIDE))
-		.bottom(px(SIDE))
-		.left(px(SIDE - slot_width(slide.width) * (1. - slide.shown)))
-		.w(px(slide.width))
-		.p(px(PAD))
-		// Over the page the glass gets the window's own background under it, so the page's words
-		// do not show through.
-		.child(if over > 0.001 { glass::over_words(glass) } else { glass::backdrop(glass) })
-		.child(lists);
-	let panel = match slide.keys {
-		Some(keys) => panel.track_focus(keys),
-		None => panel,
-	};
 	let outside = div().absolute().inset_0().children((over > 0.001).then(|| veil(RECEDE * over)));
 	// Like a dialog's dimmed page, the layer a press outside lands on is no region of its own.
 	let outside = match slide.keys {
@@ -105,11 +108,56 @@ pub(crate) fn layer(lists: AnyElement, slide: &Slide<'_>, on_close: OnPress, cx:
 		}),
 		None => outside,
 	};
+	if slide.live { outside } else { motion::inert(outside) }.into_any_element()
+}
+
+/// The panel around `lists`, slid in from the window's left by `shown`, over the top bar and the
+/// frame's body. Its head, `head` tall from the window's top, is where the window's buttons and the
+/// sidebar's key sit, and moves the window as the top bar does. `on_hover` hears the pointer come
+/// and go, which keeps a peek.
+pub(crate) fn panel(lists: AnyElement, slide: &Slide<'_>, head: Pixels, on_hover: OnPeek, cx: &App) -> AnyElement {
+	let glass = cx.look().tokens.glass.panel;
+	let over = (slide.shown - slide.beside).max(0.);
+	// The head runs over the panel's padding, so all of it moves the window.
+	let head = drags(div()).id(reg("sidebar:head-room")).flex_none().w(px(slide.width)).h(head - px(EDGE)).mt(px(-PAD)).ml(px(-PAD)).test_support();
+	let panel = v_flex()
+		.id(reg_fills(PAGE, "The sidebar is as tall as the window, however short its lists"))
+		.occlude()
+		.absolute()
+		.top(px(EDGE))
+		.bottom(px(EDGE))
+		.left(px(EDGE - slot_width(slide.width) * (1. - slide.shown)))
+		.w(px(slide.width))
+		.p(px(PAD))
+		// Over the page the glass gets the window's own background under it, so the page's words
+		// do not show through.
+		.child(if over > 0.001 { glass::over_words(glass) } else { glass::backdrop(glass) })
+		.child(head)
+		.child(lists)
+		.on_hover(move |over, _, cx| on_hover(*over, cx));
+	let panel = match slide.keys {
+		Some(keys) => panel.track_focus(keys),
+		None => panel,
+	};
 	// The panel slides in past the window's left edge: of what it holds, the part in the window
 	// is the part that shows.
 	let slides = div().id(ElementId::Name("glide:sidebar".into())).absolute().inset_0().overflow_hidden().child(panel.test_support()).test_support();
-	let layer = div().absolute().inset_0().child(outside).child(slides);
+	let layer = div().absolute().inset_0().child(slides);
 	if slide.live { layer } else { motion::inert(layer) }.into_any_element()
+}
+
+/// The band along the window's left edge, under the top bar, where the pointer rests to bring the
+/// shut sidebar over the page. It draws nothing, so it is no region.
+pub(crate) fn peek_band(on_hover: OnPeek) -> AnyElement {
+	div()
+		.id(ElementId::Name("sidebar-peek-band".into()))
+		.absolute()
+		.left_0()
+		.top_0()
+		.bottom_0()
+		.w(px(PEEK_BAND))
+		.on_hover(move |over, _, cx| on_hover(*over, cx))
+		.into_any_element()
 }
 
 fn seam_appearance(id: ElementId, left: Entity<bool>) -> ResizeHandleRenderer {
@@ -156,8 +204,8 @@ pub(crate) fn attach_resize(body: Div, width: f32, frame: &Entity<Frame>, window
 	let corner = f32::from(cx.look().tokens.glass.panel.radius);
 	let edge_box = watch_leaving(div().id(id), &left)
 		.absolute()
-		.top(px(SIDE + corner))
-		.bottom(px(SIDE + corner))
+		.top_0()
+		.bottom(px(EDGE + corner))
 		.left(px(slot_width(width) - 4.))
 		.w(px(9.))
 		.cursor_col_resize()
@@ -211,13 +259,13 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn the_sidebar_stands_beside_the_page_only_while_the_page_keeps_the_smallest_windows_width() {
-		// 296 wide with its side takes 308: beside the page from a window 1028 wide.
-		assert!(!docks(MIN_SIZE.0, USUAL_BOUNDS.initial));
-		assert!(!docks(1027., USUAL_BOUNDS.initial));
-		assert!(docks(1028., USUAL_BOUNDS.initial));
-		// Dragged to its widest it needs a wider window.
-		assert!(!docks(1100., USUAL_BOUNDS.max));
-		assert!(docks(MIN_SIZE.0 + slot_width(USUAL_BOUNDS.max), USUAL_BOUNDS.max));
+	fn the_sidebar_stands_beside_the_page_only_while_the_top_bar_holds_one_line() {
+		// 296 wide with its edge takes 302: beside the page from a window 1162 wide.
+		assert!(!docks(1161., USUAL_BOUNDS.initial, 1.));
+		assert!(docks(1162., USUAL_BOUNDS.initial, 1.));
+		// Dragged to its widest, or with larger words in the bar, it needs a wider window.
+		assert!(!docks(1300., USUAL_BOUNDS.max, 1.));
+		assert!(docks(PAGE_BESIDE + slot_width(USUAL_BOUNDS.max), USUAL_BOUNDS.max, 1.));
+		assert!(!docks(1162., USUAL_BOUNDS.initial, 1.1));
 	}
 }

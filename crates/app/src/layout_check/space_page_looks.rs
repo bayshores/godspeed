@@ -15,6 +15,7 @@ use super::screens_tab_row::found;
 use super::space_page_motion::next_frame;
 use super::{HEIGHT, check_frame_rules, frames_asked_at_rest, max_channel_diff, open_in, sample_pixel, settle, show_sidebar, tab_to};
 use crate::headless;
+use crate::kit::one_window::chats_rail::CHAT_ROW;
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::compose::Width;
@@ -214,18 +215,19 @@ fn under_reduce_motion_the_note_unfolds_at_once() {
 	assert!(end > rest && (next - end).abs() < px(0.5), "under Reduce Motion what is under the note went from {rest:?} to {next:?}, then {end:?}");
 }
 
-/// In the sidebar every key is a full-size key, and adding files is the word tile the empty page
-/// uses, never a bare "+".
+/// In the sidebar the heads' + keys are full-size tiles, and Show all is a row of the chats list,
+/// as tall as a chat.
 #[test]
 fn the_sidebars_keys_are_full_size() {
 	let (mut cx, window, _) = open_in(size(px(1440.), px(HEIGHT)), |_| progress_full(clock::now_ms()), space(FULL));
 	settle(&mut cx, window);
 	show_sidebar(&mut cx, window);
-	for thing in ["new-chat", "all-sessions", "add"] {
+	for thing in ["new-chat", "add"] {
 		let key = drawn(&mut cx, window, ctl("sidebar", thing));
 		assert!(f32::from(key.size.height) >= 39.5, "the sidebar's {thing} key is {} tall, not 40", f32::from(key.size.height));
 	}
-	assert!(shows(&mut cx, window, "txt:sidebar:add"), "the sidebar's Add files key has no words");
+	let (all, chat) = (drawn(&mut cx, window, ctl("sidebar", "all-sessions")), px(CHAT_ROW));
+	assert!((all.size.height - chat).abs() < px(0.5), "the sidebar's Show all row is {:?} tall, not a chat row's {chat:?}", all.size.height);
 }
 
 /// In the shortest, narrowest window, with the teacher's card in the corner, the sidebar over the
@@ -435,7 +437,7 @@ fn a_made_rows_count_is_level_with_its_name() {
 					Some(ElementId::Name(name)) => name.strip_prefix("txt:sidebar:made-meta-").map(|id| (id.to_owned(), el.bounds())),
 					_ => None,
 				})
-				.filter_map(|(id, meta)| window.try_find(ElementId::Name(format!("txt:sidebar:made-{id}").into())).map(|name| (name.bounds(), meta)))
+				.filter_map(|(id, meta)| window.try_find(ElementId::Name(format!("cut:sidebar:made-{id}").into())).map(|name| (name.bounds(), meta)))
 				.collect()
 		})
 		.unwrap();

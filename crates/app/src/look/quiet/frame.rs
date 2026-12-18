@@ -12,8 +12,8 @@ use gpui_kit::{AnyElement, App, ElementId, Entity, MouseButton, PinchEvent, Scro
 
 use super::menu_row::menu_row;
 use super::progress::sidebar_lists;
-use super::top_bar::top_bar;
-use crate::frame::{Frame, go_to};
+use super::top_bar::{sidebar_key, top_bar};
+use crate::frame::{Frame, PeekAt, go_to};
 use crate::kit::pan_zoom::Through;
 use crate::kit::settings::{tab_key, tab_row_sliding};
 use crate::kit::backdrop::backdrop;
@@ -134,7 +134,13 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 	let frame_scroll = parts.frame.clone();
 	let frame_clear_lit = parts.frame.clone();
 	// The sidebar stands beside the page or lies over it; it is not drawn once it has slid away.
-	let (mut spacer, mut sidebar_layer, mut resize) = (None, None, None);
+	// Shut, a band at the window's left edge brings it to peek.
+	let peek = |at: PeekAt| -> space_sidebar::OnPeek {
+		let frame = parts.frame.clone();
+		Rc::new(move |over: bool, cx: &mut App| frame.update(cx, |frame, cx| frame.peek_hover(at, over, cx)))
+	};
+	let (mut spacer, mut under_page, mut panel, mut resize) = (None, None, None, None);
+	let peek_band = parts.sidebar.as_ref().filter(|sidebar| sidebar.here && (!sidebar.open || sidebar.peeking)).map(|_| space_sidebar::peek_band(peek(PeekAt::Edge)));
 	if let Some(sidebar) = parts.sidebar.as_ref().filter(|sidebar| sidebar.shown > 0.001) {
 		let lists = sidebar_lists(sidebar, window, cx);
 		let slide = sidebar.slide();
@@ -143,9 +149,11 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 			frame.update(cx, |frame, cx| frame.close_sidebar_over(window, cx));
 		});
 		spacer = Some(space_sidebar::spacer(&slide));
-		sidebar_layer = Some(space_sidebar::layer(lists, &slide, on_close, cx));
+		under_page = Some(space_sidebar::under_page(&slide, on_close));
+		panel = Some(space_sidebar::panel(lists, &slide, cx.look().tokens.size.bar_h, peek(PeekAt::Panel), cx));
 		resize = (slide.live && sidebar.beside >= 1.).then_some(sidebar.width);
 	}
+	let sidebar_key = sidebar_key(&parts, cx);
 
 	let page_inner = div()
 		.id(reg_fills("page", "fills the canvas height under the top bar"))
@@ -179,11 +187,13 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 		.children(slip)
 		.test_support();
 
-	let mut body = h_flex().relative().flex_1().min_h_0().w_full().children(spacer).child(main_canvas).children(sidebar_layer);
+	let mut body = h_flex().relative().flex_1().min_h_0().w_full().children(spacer).child(main_canvas).children(under_page).children(peek_band);
 	if let Some(width) = resize {
 		body = space_sidebar::attach_resize(body, width, &parts.frame, window, cx);
 	}
-	v_flex().relative().size_full().child(window_background()).children(row).child(bar).child(body).into_any_element()
+	// The sidebar reaches the window's top, over the bar, and its key over both.
+	let stage = v_flex().relative().flex_1().min_h_0().w_full().child(bar).child(body).children(panel).children(sidebar_key);
+	v_flex().relative().size_full().child(window_background()).children(row).child(stage).into_any_element()
 }
 
 /// The window's own background, painted once behind everything: the fog, the darkness, the tint.

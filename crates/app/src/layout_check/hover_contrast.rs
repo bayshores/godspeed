@@ -148,8 +148,9 @@ pub(super) fn release_at(cx: &mut HeadlessAppContext, window: AnyWindowHandle, p
 	step_clock(cx, window);
 }
 
+/// Rests the pointer at the window's foot, clear of the band at its left edge that peeks the sidebar.
 fn unhover(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
-	hover_at(cx, window, point(px(2.), px(HEIGHT - 4.)));
+	hover_at(cx, window, point(px(10.), px(HEIGHT - 4.)));
 }
 
 fn bounds_of(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: ElementId) -> Bounds<Pixels> {
@@ -304,7 +305,7 @@ fn check_bar_toggle(cx: &mut HeadlessAppContext, window: AnyWindowHandle, thing:
 	let press_pic = headless::picture(cx, window, &format!("{thing}-bar-press"));
 	let press_bg = bg_pixel(&press_pic, btn_b);
 	assert_rendered_fg(&press_pic, btn_b, press_bg, 6.0, WORDS_FLOOR, &format!("{thing} toggle icon held"));
-	release_at(cx, window, point(px(2.), px(HEIGHT - 4.)));
+	release_at(cx, window, point(px(10.), px(HEIGHT - 4.)));
 }
 
 fn check_right_switcher_and_file_close(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &gpui_kit::Entity<crate::frame::Frame>) {
@@ -1151,7 +1152,7 @@ fn an_open_choice_and_the_teachers_key_change_tone_but_never_size_or_place_under
 	assert!(max_channel_diff(face_rest, bg_pixel(&hover_pic, choice_rest)) >= 4, "an open choice did not change tone under the pointer");
 	press_at(&mut cx, window, choice_rest.center());
 	assert_eq!(bounds_of(&mut cx, window, choice.clone()), choice_rest, "an open choice moved or resized while pressed");
-	release_at(&mut cx, window, point(px(2.), px(HEIGHT - 4.)));
+	release_at(&mut cx, window, point(px(10.), px(HEIGHT - 4.)));
 
 	hover_at(&mut cx, window, key_rest.center());
 	assert_eq!(bounds_of(&mut cx, window, key), key_rest, "the teacher's key moved or resized under the pointer");
@@ -1184,14 +1185,14 @@ fn words_on_a_glass_panel_keep_the_panel_floor() {
 	let held = headless::picture(&mut cx, window, "panel-words-quiet-key-press");
 	assert!(max_channel_diff(bg_pixel(&over, key), bg_pixel(&held, key)) >= 4, "a quiet key did not lift further when pressed");
 	assert_rendered_fg(&held, words, bg_pixel(&held, key), 0.0, PANEL_WORDS_FLOOR, "a quiet key's words pressed");
-	release_at(&mut cx, window, point(px(2.), px(HEIGHT - 4.)));
+	release_at(&mut cx, window, point(px(10.), px(HEIGHT - 4.)));
 
 	let (mut cx, window, _) = open_in(size(px(1500.), px(HEIGHT)), move |_| views::with_data(now), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	unhover(&mut cx, window);
 	// The sidebar's panel, beside the page: its heads and its rows.
 	let sidebar = cx.update_window(window, |_, window, _| super::reach::region_bounds(window, "reg:sidebar")).unwrap().expect("the sidebar is not drawn");
 	let pic = headless::picture(&mut cx, window, "panel-words-sidebar");
-	for (name, what) in [("txt:sidebar:chats-head", "the sidebar's Chats head"), ("txt:sidebar:heading", "the sidebar's Files head"), ("txt:sidebar:overview", "the sidebar's Space overview row")] {
+	for (name, what) in [("txt:sidebar:chats-head", "the sidebar's Chats head"), ("txt:sidebar:heading", "the sidebar's Files head")] {
 		let words = bounds_of(&mut cx, window, ElementId::Name(name.into()));
 		assert_rendered_fg(&pic, words, sample_pixel(&pic, sidebar.left() + px(4.), words.center().y), 0.0, PANEL_WORDS_FLOOR, what);
 	}

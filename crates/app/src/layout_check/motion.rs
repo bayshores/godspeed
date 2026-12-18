@@ -829,7 +829,8 @@ fn find_field_clip_breaches(film: &super::screens_bar_lines::Film) -> Vec<String
 }
 
 /// Find in a chat grows out of its key into its field and shrinks back into it, with eight spaces
-/// of long names and a teacher's name 40 letters long, at 720 and 1264 points: no bar part jumps
+/// of long names and a teacher's name 40 letters long, at 720 and 1440 points (the sidebar beside
+/// the page): no bar part jumps
 /// or overlaps another, the field's rounded box is never clipped narrower than its layout, its
 /// start moves one way as it opens and back as it closes, and the key is where it was; under Reduce
 /// Motion the field is whole on the first frame and the key back in its place on the first frame
@@ -838,7 +839,7 @@ fn find_field_clip_breaches(film: &super::screens_bar_lines::Film) -> Vec<String
 fn find_grows_out_of_its_key_and_back() {
 	let now = clock::now_ms();
 	let mut breaches = Vec::new();
-	for width in [720., 1264.] {
+	for width in [720., 1440.] {
 		for reduced in [false, true] {
 			let (mut cx, window, frame) = open(
 				width,

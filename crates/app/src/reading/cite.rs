@@ -50,6 +50,12 @@ impl Source {
 	}
 }
 
+/// Whether a file's name says it holds slides: a deck by its extension, or "slide" or "deck" in it.
+pub(crate) fn names_slides(name: &str) -> bool {
+	let lower = name.to_ascii_lowercase();
+	lower.contains("slide") || lower.contains("deck") || [".pptx", ".ppt", ".key"].iter().any(|ext| lower.ends_with(ext))
+}
+
 /// Formats a compact inline chip label for file sources (`Slide 12`, `Slides 12-14`, or
 /// `<short name>, p. 12`), returning `None` for web citations which stay superscript numbers.
 pub(crate) fn chip_label(source: &Source) -> Option<String> {
@@ -57,9 +63,7 @@ pub(crate) fn chip_label(source: &Source) -> Option<String> {
 		return None;
 	};
 	let clean_range = range.trim();
-	let lower = name.to_ascii_lowercase();
-	let is_slides = lower.contains("slide") || lower.contains("deck") || lower.ends_with(".pptx") || lower.ends_with(".ppt") || lower.ends_with(".key");
-	if is_slides && !clean_range.is_empty() {
+	if names_slides(name) && !clean_range.is_empty() {
 		let lowered_range = clean_range.to_ascii_lowercase();
 		let stripped = lowered_range
 			.strip_prefix("pp.")

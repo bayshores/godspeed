@@ -44,6 +44,9 @@ const GONE: { words: RegExp; say: string }[] = [
 	{
 		words: /\b(?:BrailleSpinner|print_reveal|stepped_list|stream_cursor|reading_pulse)\b|\bblock cursor\b|\bprint reveal\b/i,
 		say: "the rise (`rise_since`, `rise_list`), the letter reveal's caret or the breathing wash (the stepped reveals, the braille spinner and the block cursor are gone)",
+	},	{
+		words: /\bspace_overview_row\b|\ball_chats_key\b|\bsidebar's Space overview\b|\bAll N chats\b|\bsidebar:overview\b/,
+		say: "the space's tab, which opens its overview, or the Show all row (the sidebar's Space overview row and All N chats key are gone)",
 	},
 ];
 
@@ -150,6 +153,7 @@ describe("a removed thing", () => {
 			"Filter by TOGGLEABLE_TOOLS.",
 			"Its rules show in Settings, Teacher, on the Teaching card.",
 			"A print reveal under a BrailleSpinner.",
+			"Press All N chats under the sidebar's Space overview row.",
 		];
 		assert.deepEqual(goneIn(lines.join("\n")), [
 			`1: say ${GONE[0]!.say}`,
@@ -225,7 +229,8 @@ describe("a removed thing", () => {
 			`83: say ${GONE[19]!.say}`,
 			`84: say ${GONE[19]!.say}`,
 			`85: say ${GONE[19]!.say}`,
-			`87: say ${GONE[GONE.length - 1]!.say}`,
+			`87: say ${GONE[GONE.length - 2]!.say}`,
+			`88: say ${GONE[GONE.length - 1]!.say}`,
 		]);
 	});
 });
