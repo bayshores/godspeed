@@ -98,7 +98,7 @@ fn shrinks_open(cx: &mut HeadlessAppContext, window: AnyWindowHandle, region: &s
 
 /// Each floating pop-up, opened at 1100x800 with the words `larger` steps up (⌘+), as the window
 /// shrinks to its least height under it; the model list off the Ask box and a file row's menu at
-/// 1440 wide. The names of those held short to fit.
+/// 1600 and 1440 wide. The names of those held short to fit.
 fn each_shrinks(larger: usize) -> Vec<&'static str> {
 	let tall = size(px(1100.), px(800.));
 	let least = size(px(1100.), px(MIN_SIZE.1));
@@ -116,11 +116,12 @@ fn each_shrinks(larger: usize) -> Vec<&'static str> {
 		}
 	};
 
-	// The model list off the Ask box, which sits mid-page at 1440 wide.
-	let (mut cx, window, _) = open_whole_in(wide(1000.), |_| one_window_snapshot(clock::now_ms(), 0, false, false), Place::Space { id: SPACE.into(), page: SpacePage::Progress });
+	// The model list off the Ask box, which sits mid-page at 1600 wide: narrower, a larger text
+	// size stands the page in one column, with room for the list above the Ask box.
+	let (mut cx, window, _) = open_whole_in(size(px(1600.), px(1000.)), |_| one_window_snapshot(clock::now_ms(), 0, false, false), Place::Space { id: SPACE.into(), page: SpacePage::Progress });
 	words(&mut cx, window);
 	press_in_sight(&mut cx, window, ctl("study", "model"));
-	shrink(&mut cx, window, "menu:study-model", "model", wide(MIN_SIZE.1));
+	shrink(&mut cx, window, "menu:study-model", "model", size(px(1600.), px(MIN_SIZE.1)));
 
 	// In the wide chat sheet: the model list off its foot, More, Lesson stats and the check's Stuck?.
 	let lesson = || {
@@ -163,7 +164,7 @@ fn each_shrinks(larger: usize) -> Vec<&'static str> {
 
 #[test]
 fn a_floating_pop_up_open_while_the_window_shrinks_stays_off_its_key_and_under_the_bars() {
-	// The model list opens below the Ask box at 1440x1000, and the least height leaves less room
+	// The model list opens below the Ask box at 1600x1000, and the least height leaves less room
 	// there than it needs: held short, it scrolls, so the check meets a pop-up taller than its room.
 	for larger in [0, 2] {
 		let held = each_shrinks(larger);

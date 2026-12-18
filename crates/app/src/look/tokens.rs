@@ -55,6 +55,12 @@ pub(crate) struct Tokens {
 }
 
 impl Tokens {
+	/// How many times larger the interface's words are than at the usual text size, at least 1: a
+	/// width that holds words (a sidebar, a card, a page's column) grows by it, so it holds as many.
+	pub(crate) fn text_grow(&self) -> f32 {
+		(f32::from(self.type_.ui.size) / f32::from(self.base_type.ui.size)).max(1.)
+	}
+
 	/// The active space's readable second ink (`--lh-spot`), or main text ink outside a space.
 	pub(crate) fn spot(&self, space_color: Option<usize>) -> Hsla {
 		space_color.map_or(self.text.one, |i| self.spaces[i % self.spaces.len()].spot)

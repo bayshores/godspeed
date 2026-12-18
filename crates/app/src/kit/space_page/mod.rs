@@ -24,6 +24,8 @@ use crate::motion::{self, Travel};
 use crate::motion::words::{Layer, Mixed};
 
 pub(crate) const PAGE: &str = "progress";
+/// The mark of a page hidden whole under the open file.
+pub(crate) const HIDDEN_UNDER_FILE: &str = "hidden-under-file";
 /// A chevron at the end of a tile or a row.
 const CHEVRON: f32 = 16.;
 /// From the panel to the keys under it.
@@ -96,10 +98,11 @@ pub(crate) fn space_page(page: SpacePage<'_>, window: &mut Window, cx: &mut App)
 	let framed = page.panel.framed;
 	let (panel, moving) = panel::panel(page.panel, page.words.clone(), window, cx);
 	let heights = (words_h, panel_rest + moving, hang, words_to);
-	let (at, up) = drawn(w, page_h, heights, page.stacked);
+	let grow = cx.look().tokens.text_grow();
+	let (at, up) = drawn(w, page_h, heights, page.stacked, grow);
 	let rest_w = f32::from(page.rest_width);
 	let empty = page.words.last().is_some_and(|layer| layer.words.large == Large::Empty);
-	let (under_whole, whole_up) = drawn(rest_w, page_h + f32::from(page.foot - page.whole), heights, stacked_at(rest_w, empty));
+	let (under_whole, whole_up) = drawn(rest_w, page_h + f32::from(page.foot - page.whole), heights, stacked_at(rest_w, empty, grow), grow);
 
 	// The note's row measures how far it hangs below its line this frame, before the words do.
 	let (hanging, heading) = (Rc::new(Cell::new(0.)), Rc::new(Cell::new(0.)));

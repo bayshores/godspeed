@@ -22,12 +22,20 @@ use crate::motion::{self, Travel};
 
 /// What the sidebar's width is saved under: text older than the sidebar, kept so a saved width stays.
 pub(crate) const WIDTH_KEY: &str = "file-tree";
-/// How wide the panel may be, and is until the learner drags its edge.
-pub(crate) const BOUNDS: PaneBounds = PaneBounds { initial: 296., min: 260., max: 520. };
+/// How wide the panel may be, and is until the learner drags its edge, at the usual text size.
+const USUAL_BOUNDS: PaneBounds = PaneBounds { initial: 296., min: 260., max: 520. };
 /// From the window's left edge, the top bar and the window's foot to the panel.
 const SIDE: f32 = 12.;
 /// From the panel's edge to its lists.
 const PAD: f32 = 7.;
+
+/// How wide the panel may be at the text size in use: a larger one widens it by as much as its
+/// names grow, so it shows as much of each name as at the usual size.
+pub(crate) fn bounds(cx: &App) -> PaneBounds {
+	let grow = cx.look().tokens.text_grow();
+	let scaled = |width: f32| (width * grow).round();
+	PaneBounds { initial: scaled(USUAL_BOUNDS.initial), min: scaled(USUAL_BOUNDS.min), max: scaled(USUAL_BOUNDS.max) }
+}
 
 /// The room a docked panel `width` wide takes from the page.
 pub(crate) fn slot_width(width: f32) -> f32 {
@@ -125,6 +133,7 @@ fn seam_appearance(id: ElementId, left: Entity<bool>) -> ResizeHandleRenderer {
 pub(crate) fn attach_resize(body: Div, width: f32, frame: &Entity<Frame>, window: &mut Window, cx: &mut App) -> Div {
 	let id = ctl(PAGE, "resize");
 	let drag_id: SharedString = format!("{PAGE}:resize").into();
+	let bounds = bounds(cx);
 	let on_resize: OnResize = {
 		let f = frame.clone();
 		Rc::new(move |next, _, cx| f.update(cx, |frame, cx| frame.set_pane_width(WIDTH_KEY, next, cx)))
@@ -139,7 +148,7 @@ pub(crate) fn attach_resize(body: Div, width: f32, frame: &Entity<Frame>, window
 			drag_start_on.update(cx, |slot, _| *slot = Some((drag.start_width, f32::from(window.mouse_position().x))));
 			cx.new(|_| DragGhost)
 		})
-		.on_double_click(move |_, window, cx| reset(BOUNDS.initial, window, cx));
+		.on_double_click(move |_, window, cx| reset(bounds.initial, window, cx));
 	let keys = focus::handle(&id, window, cx);
 	let ring = focus::ring(keys.is_focused(window) && window.last_input_was_keyboard(), &id, px(2.), window, cx);
 	// `resize_handle` spans `-4..+5` (9 px) around its parent's left edge; an anchor at `left(4)`
@@ -161,10 +170,10 @@ pub(crate) fn attach_resize(body: Div, width: f32, frame: &Entity<Frame>, window
 			}
 			// The edge is the panel's right one, so Right widens it.
 			let next = match event.keystroke.key.as_str() {
-				"home" => Some(BOUNDS.min),
-				"end" => Some(BOUNDS.max),
-				"left" => Some(clamp_width(width - KEY_STEP, BOUNDS)),
-				"right" => Some(clamp_width(width + KEY_STEP, BOUNDS)),
+				"home" => Some(bounds.min),
+				"end" => Some(bounds.max),
+				"left" => Some(clamp_width(width - KEY_STEP, bounds)),
+				"right" => Some(clamp_width(width + KEY_STEP, bounds)),
 				_ => None,
 			};
 			if let Some(next) = next {
@@ -188,7 +197,7 @@ pub(crate) fn attach_resize(body: Div, width: f32, frame: &Entity<Frame>, window
 				pair
 			}
 		};
-		on_drag(clamp_width(start_width + x - start_x, BOUNDS), window, cx);
+		on_drag(clamp_width(start_width + x - start_x, bounds), window, cx);
 	})
 	.capture_any_mouse_up(move |event, _, cx| {
 		if event.button == MouseButton::Left && drag_start_up.read(cx).is_some() {
@@ -205,11 +214,11 @@ mod tests {
 	#[test]
 	fn the_sidebar_stands_beside_the_page_only_while_the_page_keeps_the_smallest_windows_width() {
 		// 296 wide with its side takes 308: beside the page from a window 1028 wide.
-		assert!(!docks(MIN_SIZE.0, BOUNDS.initial));
-		assert!(!docks(1027., BOUNDS.initial));
-		assert!(docks(1028., BOUNDS.initial));
+		assert!(!docks(MIN_SIZE.0, USUAL_BOUNDS.initial));
+		assert!(!docks(1027., USUAL_BOUNDS.initial));
+		assert!(docks(1028., USUAL_BOUNDS.initial));
 		// Dragged to its widest it needs a wider window.
-		assert!(!docks(1100., BOUNDS.max));
-		assert!(docks(MIN_SIZE.0 + slot_width(BOUNDS.max), BOUNDS.max));
+		assert!(!docks(1100., USUAL_BOUNDS.max));
+		assert!(docks(MIN_SIZE.0 + slot_width(USUAL_BOUNDS.max), USUAL_BOUNDS.max));
 	}
 }

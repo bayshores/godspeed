@@ -9,6 +9,7 @@ use gpui_kit::{App, SharedString};
 
 use crate::derive::space_page::{SpaceWords, stacked_at};
 use crate::kit::space_page::Measured;
+use crate::look::ActiveLook as _;
 use crate::motion::seconds_since;
 use crate::motion::spring::{Channel, ZEN};
 use crate::motion::words::{Layer, WordsChange};
@@ -73,7 +74,7 @@ impl SpaceMotion {
 		if std::mem::take(&mut self.switched) {
 			self.crossing = crossed;
 		}
-		let (at, moving) = spring_to(&mut self.stacked, stacked_at(width, empty), now, cx);
+		let (at, moving) = spring_to(&mut self.stacked, stacked_at(width, empty, cx.look().tokens.text_grow()), now, cx);
 		(at, moving, self.crossing)
 	}
 

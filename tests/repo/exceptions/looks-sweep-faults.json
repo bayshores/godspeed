@@ -191,8 +191,6 @@
 	"largest-text plugin rule 1, outside the window: ctl:head:tab-space at": "Finding 3: rule 1, outside the window: ctl:head:tab-space at x 24.0 to 833.0, y 128.0 to 168.0",
 	"largest-text plugin rule 1, outside the window: txt:head:tab-plugin-0 at": "Finding 3: rule 1, outside the window: txt:head:tab-plugin-0 at x 853.0 to 1024.0, y 121.0 to 175.0",
 	"largest-text plugin rule 1, outside the window: txt:head:tab-space at": "Finding 3: rule 1, outside the window: txt:head:tab-space at x 38.0 to 819.0, y 121.0 to 175.0",
-	"largest-text space-teacher-question rule 1, outside the window: ctl:gap-notice:answer at": "Finding 3: rule 1, outside the window: ctl:gap-notice:answer at x 408.0 to 800.0, y 828.0 to 868.0",
-	"largest-text space-teacher-question rule 1, outside the window: txt:gap-notice:answer at": "Finding 3: rule 1, outside the window: txt:gap-notice:answer at x 424.0 to 784.0, y 827.0 to 869.0",
 	"picture-bright-least-green app-menu words cut:nav:space-spc_prob at": "Finding 1, 2.75: under 2.8 (words [224, 238, 230] on [142, 144, 114])",
 	"picture-bright-least-green app-menu words txt:head:graph-key at": "Finding 1, 2.79: under 2.8 (words [213, 232, 224] on [78, 147, 143])",
 	"picture-bright-least-green app-menu words txt:menu:settings-key at": "Finding 1, 4.29: under 4.5 on a panel (words [215, 234, 227] on [57, 116, 112])",

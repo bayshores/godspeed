@@ -124,7 +124,7 @@ mod tests {
 	use crate::derive::search::LessonSummary;
 	use crate::frame::Frame;
 	use crate::headless;
-	use crate::kit::space_sidebar::BOUNDS;
+	use crate::kit::space_sidebar::bounds;
 	use crate::kit::{ctl, reg};
 	use crate::pages::{Place, SpacePage};
 	use crate::records::Read;
@@ -248,7 +248,7 @@ mod tests {
 		let (mut cx, window, _frame) = open_spaced_chat(1440., 900.);
 		let sw = region_w(&mut cx, window, "reg:sidebar|").expect("sidebar open at 1440");
 		let rw = region_w(&mut cx, window, "reg:ow:lesson:right|").expect("right column open at 1440");
-		assert!((sw - BOUNDS.initial).abs() < 1.5, "expected sidebar width {}, got {sw}", BOUNDS.initial);
+		assert!((sw - cx.update(|cx| bounds(cx)).initial).abs() < 1.5, "expected sidebar width {}, got {sw}", cx.update(|cx| bounds(cx)).initial);
 		assert!((rw - RIGHT_COL_W).abs() < 1.5, "expected right width {RIGHT_COL_W}, got {rw}");
 
 		// Close right column via trailing button and verify smooth 220 ms mid-glide width.
@@ -313,13 +313,13 @@ mod tests {
 				cx.update_window(window, |_, window, cx| window.press("secondary-b", cx)).unwrap();
 				settle(&mut cx, window);
 				let over = region_w(&mut cx, window, "reg:sidebar|").expect("the sidebar opens over a narrow page");
-				assert!((over - BOUNDS.initial).abs() < 1.5, "the sidebar is {over} wide over the page, {what}");
+				assert!((over - cx.update(|cx| bounds(cx)).initial).abs() < 1.5, "the sidebar is {over} wide over the page, {what}");
 				assert!(shows(&mut cx, window, ctl("sidebar", "new-chat")), "the sidebar lists the space's chats, {what}");
 				cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
 				settle(&mut cx, window);
 				assert!(region_w(&mut cx, window, "reg:sidebar|").is_none(), "Esc did not close the sidebar, {what}");
 			} else {
-				assert!((shown.unwrap_or(0.) - BOUNDS.initial).abs() < 1.5, "the sidebar is not its width beside the page, {what}");
+				assert!((shown.unwrap_or(0.) - cx.update(|cx| bounds(cx)).initial).abs() < 1.5, "the sidebar is not its width beside the page, {what}");
 				assert!(shows(&mut cx, window, ctl("sidebar", "new-chat")), "the sidebar lists the space's chats, {what}");
 			}
 		}

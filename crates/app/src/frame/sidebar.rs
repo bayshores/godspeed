@@ -5,7 +5,7 @@ use gpui_kit::{App, Context, Entity, Pixels, SharedString, Window, px};
 
 use super::Frame;
 use crate::kit::dialog::Open;
-use crate::kit::space_sidebar::{BOUNDS, WIDTH_KEY, docks, slot_width};
+use crate::kit::space_sidebar::{WIDTH_KEY, bounds, docks, slot_width};
 use crate::look::ActiveLook as _;
 use crate::look::compose::SidebarParts;
 use crate::motion::{self, Travel};
@@ -22,20 +22,21 @@ impl Frame {
 	}
 
 	/// The sidebar's width: what the learner dragged it to, or its first width.
-	fn sidebar_width(&self) -> f32 {
-		self.view_state.state().pane_width(WIDTH_KEY, BOUNDS.min, BOUNDS.max).unwrap_or(BOUNDS.initial)
+	fn sidebar_width(&self, cx: &App) -> f32 {
+		let bounds = bounds(cx);
+		self.view_state.state().pane_width(WIDTH_KEY, bounds.min, bounds.max).unwrap_or(bounds.initial)
 	}
 
 	/// Whether the sidebar stands beside the page in this window, or lies over it.
-	fn sidebar_docks(&self, window: &Window) -> bool {
-		docks(f32::from(window.viewport_size().width), self.sidebar_width())
+	fn sidebar_docks(&self, window: &Window, cx: &App) -> bool {
+		docks(f32::from(window.viewport_size().width), self.sidebar_width(cx))
 	}
 
 	/// Whether the sidebar is open on the page shown. Beside the page that is kept for each space;
 	/// over the page it lasts until it is closed.
 	fn sidebar_open(&self, window: &Window, cx: &App) -> bool {
 		match self.sidebar_space(cx) {
-			Some(space) if self.sidebar_docks(window) => self.view_state.state().sidebar_open(&space, || self.sidebar_unpicked(&space, cx)),
+			Some(space) if self.sidebar_docks(window, cx) => self.view_state.state().sidebar_open(&space, || self.sidebar_unpicked(&space, cx)),
 			Some(_) => self.sidebar_over.is_some(),
 			None => false,
 		}
@@ -50,7 +51,7 @@ impl Frame {
 	/// The page's width at rest: the window's, less the sidebar open beside the page.
 	pub(crate) fn page_width(&self, window: &Window, cx: &App) -> Pixels {
 		let window_w = window.viewport_size().width;
-		if self.sidebar_docks(window) && self.sidebar_open(window, cx) { window_w - px(slot_width(self.sidebar_width())) } else { window_w }
+		if self.sidebar_docks(window, cx) && self.sidebar_open(window, cx) { window_w - px(slot_width(self.sidebar_width(cx))) } else { window_w }
 	}
 
 	/// Opens or closes the sidebar (`⌘B`, the top bar's first key).
@@ -60,7 +61,7 @@ impl Frame {
 		};
 		// A name half changed does not wait in a closed sidebar.
 		self.file_tools.update(cx, |tools, cx| tools.cancel_rename(cx));
-		if self.sidebar_docks(window) {
+		if self.sidebar_docks(window, cx) {
 			let unpicked = self.sidebar_unpicked(&space, cx);
 			self.view_state.toggle_sidebar_open(&space, || unpicked);
 		} else if !self.close_sidebar_over(window, cx) {
@@ -98,7 +99,7 @@ impl Frame {
 		let Some(space) = self.sidebar_space(cx) else {
 			return;
 		};
-		if self.sidebar_docks(window) {
+		if self.sidebar_docks(window, cx) {
 			self.view_state.set_sidebar_open(&space, true);
 		} else if self.sidebar_over.is_none() {
 			self.open_sidebar_over(window, cx);
@@ -134,7 +135,7 @@ impl Frame {
 	/// has none, it still lists the space it listed.
 	pub(super) fn sidebar_parts(&mut self, frame: &Entity<Frame>, window: &mut Window, cx: &mut Context<Self>) -> Option<SidebarParts> {
 		let here = self.sidebar_space(cx);
-		let docked = self.sidebar_docks(window);
+		let docked = self.sidebar_docks(window, cx);
 		if (docked || here.is_none()) && self.sidebar_over.is_some() {
 			self.close_sidebar_over(window, cx);
 		}
@@ -157,7 +158,7 @@ impl Frame {
 			reading_file: chat.as_ref().and_then(|_| self.lesson.read(cx).reading_file_id.clone()),
 			chat,
 			file_tools: self.file_tools.clone(),
-			width: self.sidebar_width(),
+			width: self.sidebar_width(cx),
 			shown,
 			beside,
 			open,

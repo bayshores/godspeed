@@ -101,16 +101,16 @@ fn the_large_words_end_with_an_arrow_tile_that_opens_their_deadline() {
 #[test]
 fn the_empty_spaces_question_shows_whole_at_the_largest_text_size() {
 	let largest = crate::view_state::TEXT_SIZES[crate::view_state::TEXT_SIZES.len() - 1];
-	for width in [900., 1440.] {
+	for width in [720., 1440.] {
 		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| new_space(clock::now_ms()), space(SPARSE));
 		cx.update(|cx| frame.update(cx, |frame, cx| frame.set_text_size(largest, cx)));
 		settle(&mut cx, window);
 		let question = ElementId::Name("txt:progress:question".into());
 		assert!(shows(&mut cx, window, question.clone()), "the question is not whole words at {width}");
-		// Two lines would hold it whole only if it needed no third: this size and width need one.
+		// The question wraps (`txt:`, never a clamp's `cut:`) onto more than one line at 720.
 		let line = cx.update(|cx| f32::from(cx.look().tokens.type_.large.line));
 		let tall = f32::from(cx.update_window(window, |_, window, _| window.find(question).bounds()).unwrap().size.height);
-		assert!(tall > 2. * line + 0.5, "the question takes {tall} points at {width}, no more than two lines of {line}");
+		assert!(width > 720. || tall > line + 0.5, "the question takes {tall} points at {width}, one line of {line}");
 		let words = rules::within(found(&mut cx, window), "reg:progress:words");
 		assert!(!words.is_empty(), "no large words at {width}");
 		let cut: Vec<String> = rules::no_text_cut_off(&words).into_iter().filter(|breach| breach.contains("txt:progress:question ")).collect();

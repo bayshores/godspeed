@@ -78,6 +78,7 @@ fn controls_in(cx: &mut HeadlessAppContext, window: AnyWindowHandle, within: Opt
 				matches!(last, ElementId::Name(name) if name.starts_with("reg:scroll:")).then(|| (element.path().to_vec(), last.clone(), element.bounds()))
 			})
 			.collect();
+		let unpainted = unpainted_page(&elements);
 		let mut found: Vec<Control> = Vec::new();
 		for element in &elements {
 			if let Some(prefix) = &region
@@ -85,7 +86,7 @@ fn controls_in(cx: &mut HeadlessAppContext, window: AnyWindowHandle, within: Opt
 			{
 				continue;
 			}
-			if element.disabled() == Some(true) {
+			if element.disabled() == Some(true) || unpainted.as_ref().is_some_and(|page| element.path().contains(page)) {
 				continue;
 			}
 			if sliders.iter().any(|slider| element.path().len() > slider.len() && element.path().starts_with(slider)) {
@@ -116,12 +117,26 @@ fn controls_in(cx: &mut HeadlessAppContext, window: AnyWindowHandle, within: Opt
 	.unwrap()
 }
 
+/// The space page's scroll while the open file hides it whole: laid out but not painted, its keys
+/// bind no focus and Tab reaches none of them.
+fn unpainted_page(elements: &[gpui_kit::test::ElementSnapshot]) -> Option<ElementId> {
+	let page = crate::kit::space_page::PAGE;
+	let mark = format!("reg:{page}:{}", crate::kit::space_page::HIDDEN_UNDER_FILE);
+	if !elements.iter().any(|element| element.path().last().is_some_and(|id| rules::is_region(id, &mark))) {
+		return None;
+	}
+	elements.iter().find_map(|element| element.path().last().filter(|id| rules::is_region(id, &format!("reg:scroll:{page}"))).cloned())
+}
+
 /// The control the keys are in, the nearest one round the element that has them, and the controls
 /// round it.
 fn focused_in(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Option<Vec<String>> {
 	cx.update_window(window, |_, window, _| {
 		let elements = window.elements();
-		let holder = elements.iter().filter(|element| element.path().iter().any(|id| kit_control(id).is_some()) && element.focused() == Some(true)).max_by_key(|element| element.path().len())?;
+		let unpainted = unpainted_page(&elements);
+		let holder = elements
+			.iter()
+			.filter(|element| !unpainted.as_ref().is_some_and(|page| element.path().contains(page)) && element.path().iter().any(|id| kit_control(id).is_some()) && element.focused() == Some(true)).max_by_key(|element| element.path().len())?;
 		Some(holder.path().iter().rev().filter_map(kit_control).collect())
 	})
 	.unwrap()

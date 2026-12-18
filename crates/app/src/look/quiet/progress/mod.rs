@@ -25,7 +25,7 @@ use crate::kit::placeholder::{block, part};
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, glass, keys, reg, reg_fills, search};
-use crate::kit::space_page::{OnDeadline, PAGE, Panel, SpacePage, WordKeys, space_page, with_the_words};
+use crate::kit::space_page::{HIDDEN_UNDER_FILE, OnDeadline, PAGE, Panel, SpacePage, WordKeys, space_page, with_the_words};
 use crate::kit::writing_row::OnPress;
 use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
@@ -85,7 +85,7 @@ fn page_of(model: &ProgressModel, shown: &Shown, room: Room, outgoing: bool, win
 		.then(|| space_right_file_data(model, shown, false, None))
 		.flatten();
 	let (width, height) = (f32::from(room.size.width), f32::from(room.size.height));
-	let beside = fits_beside(width, RIGHT_COL_W);
+	let beside = fits_beside(width, RIGHT_COL_W, cx.look().tokens.text_grow());
 	let cards = f32::from(corner_room::height(cx));
 	let ((words, sliding), (pane, opening, closed), (cover, crossing), cover_keys, (stacked, traveling, restacking), measured, closing) = model.page.update(cx, |p, cx| {
 		let pane = p.motion.pane(file.is_some(), cx);
@@ -179,6 +179,8 @@ fn page_of(model: &ProgressModel, shown: &Shown, room: Room, outgoing: bool, win
 		.relative()
 		.child(page)
 		.children(open_file)
+		// Marks the page as laid out but unpainted, so the layout gate's Tab walk leaves its keys out.
+		.when(matches!(under, Under::Hidden), |room| room.child(div().id(reg(&format!("{PAGE}:{HIDDEN_UNDER_FILE}"))).test_support()))
 		.test_support()
 		.into_any_element()
 }

@@ -152,9 +152,12 @@ pub(crate) fn body_room(window: &Window, cx: &App) -> Pixels {
 /// The room between a card's title and its body.
 const CARD_GAP: Pixels = px(16.);
 
+/// A dialog `most` wide at the usual text size, wider by as much as a larger one grows its words,
+/// and never past the window's sides.
 pub(crate) fn width(most: Pixels, window: &Window, cx: &App) -> Pixels {
-	let side = cx.look().tokens.dialog.margin;
-	most.min((window.viewport_size().width - side * 2.).max(px(280.)))
+	let tokens = &cx.look().tokens;
+	let side = tokens.dialog.margin;
+	(most * tokens.text_grow()).round().min((window.viewport_size().width - side * 2.).max(px(280.)))
 }
 
 pub(crate) struct Card {

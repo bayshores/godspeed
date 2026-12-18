@@ -124,35 +124,42 @@ pub(crate) fn ensure_contrast(color: Hsla, surfaces: &[Hsla], min_contrast: f64,
 	rgb_to_hsla(reach(to_rgb(ink), &bg, min_contrast))
 }
 
-fn scale_role(role: TypeRole, factor: f32) -> TypeRole {
-	TypeRole { size: px((f32::from(role.size) * factor).round()), line: px((f32::from(role.line) * factor).round()), weight: role.weight }
+/// Words scale with the text size, except that at a larger one words bigger than reading size grow by as
+/// many points as reading words do, as Apple's Dynamic Type grows its titles, so a heading never swallows
+/// the page. A smaller text size shrinks every role in step.
+fn scale_role(role: TypeRole, factor: f32, reading: Pixels) -> TypeRole {
+	let size = f32::from(role.size);
+	let growing = if factor > 1. { size.min(f32::from(reading)) } else { size };
+	let scaled = size + growing * (factor - 1.);
+	TypeRole { size: px(scaled.round()), line: px((f32::from(role.line) * scaled / size).round()), weight: role.weight }
 }
 
 fn scale_type(base: TypeScale, factor: f32) -> TypeScale {
 	if (factor - 1.0).abs() < 0.001 {
 		return base;
 	}
+	let reading = base.reading.size;
 	TypeScale {
-		small: scale_role(base.small, factor),
-		ui: scale_role(base.ui, factor),
-		body: scale_role(base.body, factor),
-		key: scale_role(base.key, factor),
-		main_key: scale_role(base.main_key, factor),
-		field: scale_role(base.field, factor),
-		section: scale_role(base.section, factor),
-		title: scale_role(base.title, factor),
-		ask: scale_role(base.ask, factor),
-		display: scale_role(base.display, factor),
-		large: scale_role(base.large, factor),
-		page_title: scale_role(base.page_title, factor),
-		page_title_narrow: scale_role(base.page_title_narrow, factor),
-		count: scale_role(base.count, factor),
-		note: scale_role(base.note, factor),
-		mark: scale_role(base.mark, factor),
-		mark_narrow: scale_role(base.mark_narrow, factor),
-		reading: scale_role(base.reading, factor),
-		question: scale_role(base.question, factor),
-		talk: scale_role(base.talk, factor),
+		small: scale_role(base.small, factor, reading),
+		ui: scale_role(base.ui, factor, reading),
+		body: scale_role(base.body, factor, reading),
+		key: scale_role(base.key, factor, reading),
+		main_key: scale_role(base.main_key, factor, reading),
+		field: scale_role(base.field, factor, reading),
+		section: scale_role(base.section, factor, reading),
+		title: scale_role(base.title, factor, reading),
+		ask: scale_role(base.ask, factor, reading),
+		display: scale_role(base.display, factor, reading),
+		large: scale_role(base.large, factor, reading),
+		page_title: scale_role(base.page_title, factor, reading),
+		page_title_narrow: scale_role(base.page_title_narrow, factor, reading),
+		count: scale_role(base.count, factor, reading),
+		note: scale_role(base.note, factor, reading),
+		mark: scale_role(base.mark, factor, reading),
+		mark_narrow: scale_role(base.mark_narrow, factor, reading),
+		reading: scale_role(base.reading, factor, reading),
+		question: scale_role(base.question, factor, reading),
+		talk: scale_role(base.talk, factor, reading),
 	}
 }
 
@@ -181,6 +188,7 @@ pub(crate) fn derive_quiet_tokens(spec: &AppearanceSpec) -> Tokens {
 	tokens.field.height = grown(tokens.field.height, |t| t.body);
 	tokens.menu.row = grown(tokens.menu.row, |t| t.ui);
 	tokens.select.height = grown(tokens.select.height, |t| t.ui);
+	tokens.card.width = (tokens.card.width * tokens.text_grow()).round();
 	tokens
 }
 
@@ -199,6 +207,19 @@ mod tests {
 		assert_eq!(tokens.size.key, px(45.), "a key grows by as much as its words' line: 21 to 26");
 		assert_eq!(derive_quiet_tokens(&AppearanceSpec { font_family: None, text_size: 0.75 }).size.key, glass.size.key, "a smaller text size keeps a key at least a key high");
 		assert_eq!(tokens.base_type.ui.size, px(15.), "unscaled type ladder stays at 100%");
+	}
+
+	/// Words up to reading size double at twice the size; a heading grows by as many points as
+	/// reading words, so it never fills the page.
+	#[test]
+	fn a_heading_grows_by_as_many_points_as_reading_words() {
+		let (usual, twice) = (quiet::tokens(), derive_quiet_tokens(&AppearanceSpec { font_family: None, text_size: 2.0 }));
+		assert_eq!(twice.type_.reading.size, usual.base_type.reading.size * 2.);
+		assert_eq!(twice.type_.ui.size, usual.base_type.ui.size * 2.);
+		assert_eq!(twice.type_.large.size, usual.base_type.large.size + usual.base_type.reading.size);
+		assert_eq!(twice.text_grow(), 2.);
+		let smaller = derive_quiet_tokens(&AppearanceSpec { font_family: None, text_size: 0.75 });
+		assert_eq!(smaller.type_.large.size, (usual.base_type.large.size * 0.75).round(), "a smaller text size shrinks a heading in step");
 	}
 
 	/// Each box grows by as much as the line of the words it holds, so their room stays as it was.

@@ -191,10 +191,10 @@ fn layout(w: f32, h: f32, (words_h, panel_h, hang, words_to): (f32, f32, f32, f3
 const PANE_SIDE: f32 = 16.;
 const PANE_TOP: f32 = 8.;
 
-/// Whether a page `room` wide keeps the panel's room beside a file pane `pane_w` wide at its right;
-/// with less, the open file covers the page.
-pub(crate) fn fits_beside(room: f32, pane_w: f32) -> bool {
-	room - pane_w - PANE_SIDE >= PANEL_W + 2. * COLUMN_SIDE
+/// Whether a page `room` wide keeps the panel's room beside a file pane `pane_w` wide at its right,
+/// the panel `grow` times wider at a larger text size; with less, the open file covers the page.
+pub(crate) fn fits_beside(room: f32, pane_w: f32, grow: f32) -> bool {
+	room - pane_w - PANE_SIDE >= (PANEL_W + 2. * COLUMN_SIDE) * grow
 }
 
 /// Where the file pane stands in a room `w` by `h` under the top bar, and how wide the page beside
@@ -212,10 +212,11 @@ pub(crate) fn file_pane((w, h): (f32, f32), pane_w: f32, (open, cover): (f32, f3
 	(pane, w - (pane_w + PANE_SIDE) * open * (1. - cover))
 }
 
-/// Where the page comes to rest at width `w`: side by side (0) or one column (1). An `empty` space
-/// is one column at every width, so its one question stands over the Ask box.
-pub(crate) fn stacked_at(w: f32, empty: bool) -> f32 {
-	if empty || w < NARROW { 1. } else { 0. }
+/// Where the page comes to rest at width `w`: side by side (0) or one column (1), at a larger text
+/// size (`grow`) as a window that much narrower would. An `empty` space is one column at every
+/// width, so its one question stands over the Ask box.
+pub(crate) fn stacked_at(w: f32, empty: bool, grow: f32) -> f32 {
+	if empty || w / grow < NARROW { 1. } else { 0. }
 }
 
 /// The page in a room `w` by `h` as drawn: where its parts sit at one size, and how much larger a very
@@ -231,10 +232,20 @@ pub(crate) fn stacked_for_down(down: f32) -> f32 {
 	1. - (1. - down.clamp(0., 1.)).powf(0.25)
 }
 
-pub(crate) fn drawn(w: f32, h: f32, (words_h, panel_h, hang, words_to): (f32, f32, f32, f32), stacked: f32) -> (Layout, f32) {
+/// A larger text size (`grow`, 1 at the usual one) lays the page out as a window `grow` times
+/// narrower would at the usual size, then `grow` times larger, so each part holds as many words.
+pub(crate) fn drawn(w: f32, h: f32, (words_h, panel_h, hang, words_to): (f32, f32, f32, f32), stacked: f32, grow: f32) -> (Layout, f32) {
+	let (w, h) = (w / grow, h / grow);
+	let (words_h, panel_h, hang, words_to) = (words_h / grow, panel_h / grow, hang / grow, words_to / grow);
 	// An unfolding note grows the page no size, so nothing above it moves.
 	let up = size_up(w, h, (words_h - hang).max(panel_h));
-	(layout(w / up, h / up, (words_h, panel_h, hang, words_to), stacked), up)
+	(layout(w / up, h / up, (words_h, panel_h, hang, words_to), stacked).scaled(grow), up)
+}
+
+impl Layout {
+	fn scaled(self, by: f32) -> Layout {
+		Layout { words: self.words.scaled(by), panel: self.panel.scaled(by), height: self.height * by }
+	}
 }
 
 impl Rect {
@@ -271,8 +282,17 @@ mod tests {
 	use crate::records::progress::Count;
 
 	#[test]
+	fn a_larger_text_size_lays_the_page_out_as_a_narrower_window_drawn_larger() {
+		let heights = (180., 220., 0., 180.);
+		let (usual, _) = drawn(720., 450., heights, 1., 1.);
+		let (twice, _) = drawn(1440., 900., (360., 440., 0., 360.), 1., 2.);
+		assert_eq!(twice.words, usual.words.scaled(2.));
+		assert_eq!(twice.panel, usual.panel.scaled(2.));
+	}
+
+	#[test]
 	fn the_file_pane_stands_beside_the_page_where_the_panel_fits_and_covers_it_elsewhere() {
-		assert!(fits_beside(992., 368.) && !fits_beside(991., 368.), "992 is the narrowest a page keeps the panel beside the pane");
+		assert!(fits_beside(992., 368., 1.) && !fits_beside(991., 368., 1.) && !fits_beside(992., 368., 2.), "992 is the narrowest a page keeps the panel beside the pane");
 		let (beside, page_w) = file_pane((1440., 800.), 368., (1., 0.), 0.);
 		assert_eq!((beside, page_w), (Rect { x: 1056., y: 8., w: 368., h: 776. }, 1056.));
 		let (over, page_w) = file_pane((720., 800.), 368., (1., 1.), 0.);
@@ -378,8 +398,8 @@ mod tests {
 
 	#[test]
 	fn an_empty_space_stands_in_one_column_at_every_width() {
-		assert_eq!((stacked_at(1440., false), stacked_at(1100., false)), (0., 1.));
-		assert_eq!((stacked_at(1440., true), stacked_at(2200., true)), (1., 1.));
+		assert_eq!((stacked_at(1440., false, 1.), stacked_at(1100., false, 1.), stacked_at(1440., false, 1.25)), (0., 1., 1.));
+		assert_eq!((stacked_at(1440., true, 1.), stacked_at(2200., true, 1.)), (1., 1.));
 	}
 
 	#[test]

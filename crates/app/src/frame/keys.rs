@@ -169,7 +169,7 @@ impl Frame {
 		if let Place::Space { id, page: SpacePage::Progress } = self.place.shown().clone() {
 			// The composer is under the file's cover on a narrow page. Arriving forgets whether the
 			// file covered it, so the page's width decides, as it does when the page is drawn.
-			let covers = self.view_state.state().open_right_file(&id).is_some() && !fits_beside(f32::from(self.page_bounds.get().size.width), RIGHT_COL_W);
+			let covers = self.view_state.state().open_right_file(&id).is_some() && !fits_beside(f32::from(self.page_bounds.get().size.width), RIGHT_COL_W, cx.look().tokens.text_grow());
 			self.close_sidebar_over(window, cx);
 			if covers {
 				self.progress.update(cx, |p, cx| p.close_file(window, cx));
