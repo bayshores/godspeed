@@ -262,10 +262,19 @@ fn document_head(
 		.w_full()
 		.flex_wrap()
 		.items_center()
+		.justify_between()
 		.gap(px(6.))
-		.children(enlarge_btn)
-		.children(print_btn)
-		.child(reveal_btn);
+		.child(
+			h_flex()
+				.min_w_0()
+				.max_w_full()
+				.flex_wrap()
+				.items_center()
+				.gap(px(6.))
+				.children(enlarge_btn)
+				.child(reveal_btn),
+		)
+		.children(print_btn);
 
 	v_flex()
 		.id(reg("ow-file:header"))
