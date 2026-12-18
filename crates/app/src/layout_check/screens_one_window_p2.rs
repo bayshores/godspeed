@@ -121,6 +121,12 @@ fn check_file_pane_screen_and_flows(now: i64) {
 	assert_eq!(cx.update(|cx| frame.read(cx).files().read(cx).preview_pdf_page), 13, "PDF next page did not advance");
 	assert!(shows(&mut cx, window, reg("ow-file:pdf-page-13")), "PDF page 13 did not render after clicking Next");
 	assert!(!shows(&mut cx, window, reg("ow-file:pdf-page-12")), "Single page mode must replace page 12 instead of stacking");
+	// Stepping to an uncached page (14) holds the currently viewable slide (13) until 14 finishes loading.
+	click_and_settle(&mut cx, window, ctl("ow-file", "next-page"));
+	assert_eq!(cx.update(|cx| frame.read(cx).files().read(cx).preview_pdf_page), 14, "PDF next page did not request page 14");
+	assert!(shows(&mut cx, window, reg("ow-file:pdf-page-13")), "Single page mode must keep page 13 visible while uncached page 14 loads");
+	assert!(!shows(&mut cx, window, reg("ow-file:pdf-page-14")), "Uncached page 14 must not show before its image loads");
+	click_and_settle(&mut cx, window, ctl("ow-file", "prev-page"));
 	click_and_settle(&mut cx, window, ctl("ow-file", "prev-page"));
 	assert_eq!(cx.update(|cx| frame.read(cx).files().read(cx).preview_pdf_page), 12, "PDF prev page did not step back");
 	assert!(shows(&mut cx, window, reg("ow-file:pdf-page-12")), "PDF page 12 did not render after clicking Previous");

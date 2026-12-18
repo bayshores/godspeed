@@ -67,6 +67,7 @@ pub(super) struct FileSnapshot {
 	md_view: Option<Entity<TeacherText>>,
 	pub(super) pdf_pages: Vec<(usize, Arc<[u8]>)>,
 	pub(super) pdf_error: Option<SharedString>,
+	pub(super) pdf_loading: bool,
 	action_error: Option<SharedString>,
 	printing: bool,
 }
@@ -79,7 +80,7 @@ pub(crate) fn right_file_view(
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
-	let snap = read_snapshot(file.files_page, &file.file_id, cx);
+	let snap = read_snapshot(file.files_page, &file.file_id, file.page.max(1), cx);
 	let pdf_info = match &snap.preview {
 		Some(Read::Ready(FilePreviewData::Pdf { page_count, .. })) => {
 			let total = (*page_count).max(1);
@@ -146,7 +147,7 @@ pub(crate) fn right_file_view(
 	}
 }
 
-fn read_snapshot(files_page: &Entity<FilesPage>, file_id: &SharedString, cx: &App) -> FileSnapshot {
+fn read_snapshot(files_page: &Entity<FilesPage>, file_id: &SharedString, page: usize, cx: &App) -> FileSnapshot {
 	let state = files_page.read(cx);
 	let matches_target = state.preview_target.as_ref() == Some(file_id);
 	let mut pdf_pages: Vec<(usize, Arc<[u8]>)> = state
@@ -162,6 +163,7 @@ fn read_snapshot(files_page: &Entity<FilesPage>, file_id: &SharedString, cx: &Ap
 		md_view: if matches_target { state.preview_md_view.clone() } else { None },
 		pdf_pages,
 		pdf_error: if matches_target { state.preview_pdf_error.clone() } else { None },
+		pdf_loading: matches_target && state.is_pdf_page_loading(file_id, page),
 		action_error: state.error.clone(),
 		printing: state.printing,
 	}

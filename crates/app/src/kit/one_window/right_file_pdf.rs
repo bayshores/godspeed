@@ -4,9 +4,11 @@
 
 use std::sync::Arc;
 
+use gpui_kit::component::Sizable as _;
+use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ImageSource, MouseButton, ScrollHandle, SharedString, TestSupportExt as _, Window, div, img, point, px};
+use gpui_kit::{AnyElement, App, Entity, ImageSource, MouseButton, RenderImage, ScrollHandle, SharedString, TestSupportExt as _, Window, div, img, point, px};
 
 use super::RIGHT_COL_W;
 use super::right_file::{FileSnapshot, OnEnlarge, OnPageChange, PAGE, RightFileData};
@@ -30,6 +32,8 @@ struct PdfNavState {
 	file_id: Option<SharedString>,
 	page: usize,
 	mode: Option<PdfViewMode>,
+	/// Last page in `SinglePage` mode that decoded into a viewable image for `file_id`.
+	shown_page: Option<usize>,
 }
 
 fn page_content_width(body_scroll: &ScrollHandle) -> f32 {
@@ -38,12 +42,19 @@ fn page_content_width(body_scroll: &ScrollHandle) -> f32 {
 	(outer - BODY_PAD_X).max(160.)
 }
 
-fn sync_pdf_scroll(file: &RightFileData<'_>, cur: usize, card_h: f32, stride: f32, window: &mut Window, cx: &mut App) {
-	let nav_state = window.use_keyed_state("ow-file:pdf-nav", cx, |_, _| PdfNavState::default());
-	let (nav_changed, file_or_mode_changed) = {
+fn sync_pdf_scroll(
+	nav_state: &Entity<PdfNavState>,
+	file: &RightFileData<'_>,
+	cur: usize,
+	card_h: f32,
+	stride: f32,
+	cx: &mut App,
+) {
+	let (nav_changed, file_changed, file_or_mode_changed) = {
 		let prev = nav_state.read(cx);
-		let fm = prev.file_id.as_ref() != Some(&file.file_id) || prev.mode != Some(file.view_mode);
-		(fm || prev.page != cur, fm)
+		let fc = prev.file_id.as_ref() != Some(&file.file_id);
+		let fm = fc || prev.mode != Some(file.view_mode);
+		(fm || prev.page != cur, fc, fm)
 	};
 	if !nav_changed {
 		return;
@@ -52,6 +63,9 @@ fn sync_pdf_scroll(file: &RightFileData<'_>, cur: usize, card_h: f32, stride: f3
 		state.file_id = Some(file.file_id.clone());
 		state.page = cur;
 		state.mode = Some(file.view_mode);
+		if file_changed {
+			state.shown_page = None;
+		}
 	});
 	match file.view_mode {
 		PdfViewMode::SinglePage => file.body_scroll.set_offset(point(px(0.), px(0.))),
@@ -68,6 +82,52 @@ fn sync_pdf_scroll(file: &RightFileData<'_>, cur: usize, card_h: f32, stride: f3
 			}
 		}
 	}
+}
+
+fn single_page_card(
+	nav_state: &Entity<PdfNavState>,
+	file: &RightFileData<'_>,
+	snap: &FileSnapshot,
+	(name, cur, is_slides, clamped_aspect): (&str, usize, bool, f32),
+	space_color: Option<usize>,
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyElement {
+	let cur_bytes = snap.pdf_pages.iter().find(|(p, _)| *p == cur).map(|(_, b)| b);
+	let cur_pic = cur_bytes.and_then(|raw| inked_image(raw, true, cx));
+	let decode_err = (cur_bytes.is_some() && cur_pic.is_none()).then_some("Couldn't display this page.");
+	let cur_err = snap.pdf_error.as_deref().or(decode_err);
+
+	// Hold the previous viewable slide until the target page is decoded and ready to display.
+	let (display_page, display_pic, display_err, loading) = if let Some(pic) = cur_pic {
+		if nav_state.read(cx).shown_page != Some(cur) {
+			nav_state.update(cx, |state, _| state.shown_page = Some(cur));
+		}
+		(cur, Some(pic), None, false)
+	} else if cur_err.is_some() {
+		(cur, None, cur_err, false)
+	} else {
+		let prev = nav_state
+			.read(cx)
+			.shown_page
+			.filter(|&p| p != cur)
+			.and_then(|p| snap.pdf_pages.iter().find(|(k, _)| *k == p).and_then(|(_, b)| inked_image(b, true, cx)).map(|pic| (p, pic)));
+		match prev {
+			Some((prev_page, prev_pic)) => (prev_page, Some(prev_pic), None, true),
+			None => (cur, None, None, snap.pdf_loading || cur_bytes.is_none()),
+		}
+	};
+
+	let tethered = file.hovered_citation_page == Some(display_page);
+	let card = warm_paper_page_card(
+		(name, display_page, is_slides, clamped_aspect, None),
+		(display_pic, display_err, true, tethered, loading),
+		space_color,
+		(&file.on_page, file.on_enlarge.as_ref()),
+		window,
+		cx,
+	);
+	v_flex().id(reg("ow-file:pdf")).w_full().child(card).test_support().into_any_element()
 }
 
 pub(super) fn pdf_pages_stack(
@@ -87,21 +147,11 @@ pub(super) fn pdf_pages_stack(
 	let stride = card_h + PAGE_GAP;
 	let is_slides = aspect > 1.05;
 
-	sync_pdf_scroll(file, cur, card_h, stride, window, cx);
+	let nav_state = window.use_keyed_state("ow-file:pdf-nav", cx, |_, _| PdfNavState::default());
+	sync_pdf_scroll(&nav_state, file, cur, card_h, stride, cx);
 
 	if file.view_mode == PdfViewMode::SinglePage {
-		let bytes = snap.pdf_pages.iter().find(|(p, _)| *p == cur).map(|(_, b)| b);
-		let err = snap.pdf_error.as_deref();
-		let tethered = file.hovered_citation_page == Some(cur);
-		let card = warm_paper_page_card(
-			(name, cur, is_slides, clamped_aspect, None),
-			(bytes, err, true, tethered),
-			space_color,
-			(&file.on_page, file.on_enlarge.as_ref()),
-			window,
-			cx,
-		);
-		return v_flex().id(reg("ow-file:pdf")).w_full().child(card).test_support().into_any_element();
+		return single_page_card(&nav_state, file, snap, (name, cur, is_slides, clamped_aspect), space_color, window, cx);
 	}
 
 	let target_y = ((cur - 1) as f32) * stride;
@@ -136,11 +186,12 @@ pub(super) fn pdf_pages_stack(
 			ViewportSlot::Item(idx) => {
 				let page_num = idx + 1;
 				let bytes = snap.pdf_pages.iter().find(|(p, _)| *p == page_num).map(|(_, b)| b);
+				let picture = bytes.and_then(|raw| inked_image(raw, true, cx));
 				let err = (page_num == cur).then_some(snap.pdf_error.as_deref()).flatten();
 				let tethered = file.hovered_citation_page == Some(page_num);
 				let card = warm_paper_page_card(
 					(name, page_num, is_slides, clamped_aspect, Some(page_body_h)),
-					(bytes, err, page_num == cur, tethered),
+					(picture, err, page_num == cur, tethered, false),
 					space_color,
 					(&file.on_page, file.on_enlarge.as_ref()),
 					window,
@@ -160,7 +211,7 @@ pub(super) fn pdf_pages_stack(
 
 fn warm_paper_page_card(
 	(name, page_num, is_slides, aspect, fixed_body_h): (&str, usize, bool, f32, Option<f32>),
-	(bytes, pdf_error, is_current, tethered): (Option<&Arc<[u8]>>, Option<&str>, bool, bool),
+	(picture, pdf_error, is_current, tethered, loading): (Option<Arc<RenderImage>>, Option<&str>, bool, bool, bool),
 	space_color: Option<usize>,
 	(on_page, on_enlarge): (&OnPageChange, Option<&OnEnlarge>),
 	window: &mut Window,
@@ -174,13 +225,13 @@ fn warm_paper_page_card(
 			motion::to("selected", if show_selected { 1. } else { 0. }, hover_mv, Travel::Tone, window, cx),
 		)
 	});
-	let picture = bytes.and_then(|raw| inked_image(raw, true, cx));
 	let tokens = &cx.look().tokens;
 	let (paper_bg, strip_bg, paper_ink, paper_muted) = (hex(0xe8e4da), hex(0xdcd7cb), hex(0x1e1d1a), hex(0x4c4a43));
 	let accent = space_color.map_or(tokens.surface.highlight, |i| tokens.spaces[i % tokens.spaces.len()].fill);
 	let head_bg = strip_bg.blend(accent.opacity((0.32 * tether_t).max(0.18 * selected_t)));
 	let label = if is_slides { format!("Slide {page_num}") } else { format!("Page {page_num}") };
 	let radius = tokens.radius.row;
+	let spin = (loading && !cx.reduce_motion()).then(|| Spinner::new().color(paper_muted).with_size(px(12.)).into_any_element());
 
 	let head_bar = h_flex()
 		.id(reg(&format!("ow-file:page-head-{page_num}")))
@@ -192,6 +243,7 @@ fn warm_paper_page_card(
 		.items_center()
 		.justify_between()
 		.child(Words::new(label, Role::Count, paper_ink).named(PAGE, &format!("page-label-{page_num}")))
+		.children(spin)
 		.test_support();
 
 	let body = pdf_page_body((name, page_num, aspect, fixed_body_h), (picture, pdf_error, paper_muted), on_enlarge, cx);
@@ -280,6 +332,9 @@ fn pdf_page_body(
 			.child(wait_words)
 			.test_support()
 			.into_any_element(),
-		None => div().w_full().px(px(14.)).py(px(20.)).flex().justify_center().child(wait_words).into_any_element(),
+		None => {
+			let spin = (!cx.reduce_motion()).then(|| Spinner::new().color(paper_muted).with_size(px(14.)).into_any_element());
+			div().w_full().py(px(32.)).flex().items_center().justify_center().children(spin).into_any_element()
+		}
 	}
 }

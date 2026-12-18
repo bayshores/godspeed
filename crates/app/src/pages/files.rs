@@ -17,6 +17,8 @@ use crate::records::files_ops::{fetch_tree_pdf_page, read_file_preview, reveal_o
 
 /// Maximum rendered PDF preview pages kept in memory.
 const MAX_PREVIEW_PDF_PAGES: usize = 16;
+/// Timeout in milliseconds for rendering a single PDF preview page before surfacing an error.
+const PDF_PAGE_LOAD_TIMEOUT_MS: i64 = 10_000;
 
 pub(crate) struct FilesPage {
 	app: Option<Arc<gs_services::App>>,
@@ -182,6 +184,11 @@ impl FilesPage {
 		cx.notify();
 	}
 
+	/// Returns true while `page_num` for `file_id` is currently rendering in the background.
+	pub(crate) fn is_pdf_page_loading(&self, file_id: &SharedString, page_num: usize) -> bool {
+		self.preview_pdf_loading.contains_key(&(file_id.clone(), page_num))
+	}
+
 	/// Returns true when at least one page in `pages` can and should be loaded into the cache.
 	pub(crate) fn needs_pdf_pages(&self, file_id: &SharedString, pages: &[usize]) -> bool {
 		if self.app.is_none() || self.space_id.is_none() || self.preview_target.as_ref() != Some(file_id) {
@@ -234,7 +241,16 @@ impl FilesPage {
 		let space = space_id.to_string();
 		let load_id = file_id.clone();
 		self.preview_pdf_error = None;
-		let task = bridge::run(cx, "tree-pdf-page", async move { fetch_tree_pdf_page(&app, &space, &load_id, page_num).await }, move |page, result, cx| {
+		let task = bridge::run(
+			cx,
+			"tree-pdf-page",
+			async move {
+				tokio::select! {
+					res = fetch_tree_pdf_page(&app, &space, &load_id, page_num) => res,
+					() = gs_base::clock::sleep(PDF_PAGE_LOAD_TIMEOUT_MS) => Err(format!("Timed out loading page {page_num}.")),
+				}
+			},
+			move |page, result, cx| {
 			page.preview_pdf_loading.remove(&(file_id.clone(), page_num));
 			if page.preview_target.as_ref() != Some(&file_id) {
 				return;
