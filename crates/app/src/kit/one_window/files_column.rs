@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Hsla, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, ElementId, Entity, Hsla, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::chats_rail::{CHAT_ROW, ChatsRailSpec, HEAD_ROOM, ROW_SIDE, chats_section, find_well, space_overview_row};
 use super::file_row::{FileRow, file_row};
@@ -28,7 +28,9 @@ use crate::kit::writing_row::OnPress;
 use crate::kit::{ROW_GAP, ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::motion::fill::sliding;
+use crate::motion::glide::glide_open;
 use crate::motion::moment::Moment;
+use crate::motion::{self, Travel};
 use crate::pages::space_files::SpaceFileTools;
 
 pub(crate) type KeyCallback = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
@@ -178,7 +180,6 @@ fn files_section(spec: &SidebarListsSpec<'_>, filtering: bool, window: &mut Wind
 		.child(add_btn)
 		.test_support();
 
-	let (picked_tone, radius) = (tokens.choice.picked, tokens.radius.key);
 	let empty_msg = (spec.files_view.is_empty() && filtering).then(|| {
 		div()
 			.px(px(ROW_SIDE))
@@ -186,13 +187,13 @@ fn files_section(spec: &SidebarListsSpec<'_>, filtering: bool, window: &mut Wind
 			.child(Words::new("No matching files.", Role::Ui, tokens.text.three).named(PAGE, "empty-filter"))
 	});
 
-	let (rows, picked) = build_file_rows(spec, spot, filtering, pulse_alpha, window, cx);
+	let items = build_file_items(spec, spot, filtering, pulse_alpha, window, cx);
 	v_flex()
 		.id(reg("sidebar:files"))
 		.w_full()
 		.gap(px(6.))
 		.child(header)
-		.child(sliding("sidebar-files", v_flex().w_full().gap(px(ROW_GAP)).children(rows).children(empty_msg), picked, picked_tone, radius, window, cx))
+		.child(v_flex().w_full().gap(px(ROW_GAP)).children(items).children(empty_msg))
 		.test_support()
 		.into_any_element()
 }
@@ -223,105 +224,152 @@ fn reading_pulse_for(reading_file_id: Option<&SharedString>, window: &mut Window
 	Some(alpha)
 }
 
-/// The Files list's rows, and where among them the picked file's row is.
-fn build_file_rows(
+/// Builds the root files block and collapsible folder blocks, each with smooth open/close glide
+/// and a subtle vertical indent guide line beside files inside a folder.
+fn build_file_items(
 	spec: &SidebarListsSpec<'_>,
 	spot: Hsla,
 	filtering: bool,
 	pulse_alpha: Option<f32>,
 	window: &mut Window,
 	cx: &mut App,
-) -> (Vec<AnyElement>, Option<usize>) {
+) -> Vec<AnyElement> {
 	const CULL_MIN: usize = 24;
 	const GROUP_ROW_H: f32 = 34.;
 	const FILE_ROW_H: f32 = 58.;
 	const OVERSCAN_PX: f32 = 360.;
 
-	enum FlatItem<'a> {
-		Group(&'a LeftFileGroup, bool, bool),
-		File(&'a LeftFileRow, bool),
-	}
-	let mut flat: Vec<FlatItem<'_>> = Vec::new();
-	for file in &spec.files_view.root_files {
-		flat.push(FlatItem::File(file, false));
-	}
-	for (g_idx, group) in spec.files_view.groups.iter().enumerate() {
-		let expanded = filtering || !spec.collapsed.contains(&group.key);
-		flat.push(FlatItem::Group(group, expanded, g_idx == 0 && !spec.files_view.root_files.is_empty()));
-		if expanded {
-			for file in &group.files {
-				flat.push(FlatItem::File(file, true));
-			}
-		}
-	}
-
 	let reading_id = spec.reading_file_id.map(SharedString::as_ref);
-	let picked = |item: &FlatItem<'_>| matches!(item, FlatItem::File(file, _) if spec.selected_file_id == Some(file.id.as_ref()));
-	let render_flat = |item: &FlatItem<'_>, window: &mut Window, cx: &mut App| match item {
-		FlatItem::Group(group, expanded, extra_top) => {
-			let head = group_header(group, *expanded, &spec.on_toggle_group, cx);
-			if *extra_top { div().w_full().pt(px(8.)).child(head).into_any_element() } else { head }
-		}
-		FlatItem::File(file, indented) => file_row(
+	let (picked_tone, radius, guide_tone) = {
+		let tokens = &cx.look().tokens;
+		(tokens.choice.picked, tokens.radius.key, tokens.surface.placeholder)
+	};
+	let total_visible: usize = spec.files_view.root_files.len()
+		+ spec
+			.files_view
+			.groups
+			.iter()
+			.map(|g| {
+				let expanded = filtering || !spec.collapsed.contains(&g.key);
+				1 + if expanded { g.files.len() } else { 0 }
+			})
+			.sum::<usize>();
+	let cull = total_visible > CULL_MIN;
+	let raw = cull.then(|| ViewportBand::from_scroll(spec.scroll, OVERSCAN_PX).unwrap_or(ViewportBand { top: 0., bottom: 1200. }));
+	let files_from = below_chats(spec.chats.len());
+
+	let render_file = |file: &LeftFileRow, indented: bool, window: &mut Window, cx: &mut App| {
+		file_row(
 			FileRow {
 				file,
 				space: spec.space,
 				tools: spec.file_tools,
 				spot,
-				left: if *indented { ROW_SIDE + CHEVRON + AFTER_CHEVRON } else { ROW_SIDE },
+				left: if indented { ROW_SIDE + CHEVRON + AFTER_CHEVRON } else { ROW_SIDE },
 				selected: spec.selected_file_id == Some(file.id.as_ref()),
 				reading_wash: if reading_id == Some(file.id.as_ref()) { pulse_alpha } else { None },
 				on_open: &spec.on_open_file,
 			},
 			window,
 			cx,
-		),
+		)
 	};
 
-	if flat.len() > CULL_MIN {
-		let raw = ViewportBand::from_scroll(spec.scroll, OVERSCAN_PX).unwrap_or(ViewportBand { top: 0., bottom: 1200. });
-		let files_from = below_chats(spec.chats.len());
-		let band = ViewportBand { top: (raw.top - files_from).max(0.), bottom: (raw.bottom - files_from).max(600.) };
-		let slots = plan_viewport(flat.len(), ROW_GAP, band, |idx| match &flat[idx] {
-			FlatItem::Group(_, _, _) => (GROUP_ROW_H, idx == 0),
-			FlatItem::File(file, _) => (
-				FILE_ROW_H,
-				idx <= 1 || spec.selected_file_id == Some(file.id.as_ref()) || reading_id == Some(file.id.as_ref()),
-			),
-		});
-		let at = slots.iter().position(|slot| matches!(slot, ViewportSlot::Item(idx) if picked(&flat[*idx])));
-		let rows = slots
-			.into_iter()
-			.map(|slot| match slot {
-				ViewportSlot::Gap(h) => div().w_full().flex_none().h(px(h)).into_any_element(),
-				ViewportSlot::Item(idx) => render_flat(&flat[idx], window, cx),
-			})
-			.collect();
-		(rows, at)
-	} else {
-		(flat.iter().map(|item| render_flat(item, window, cx)).collect(), flat.iter().position(picked))
+	let render_slice = |files: &[LeftFileRow], indented: bool, y_offset: f32, slide_id: &str, window: &mut Window, cx: &mut App| -> AnyElement {
+		let is_picked = |file: &LeftFileRow| spec.selected_file_id == Some(file.id.as_ref());
+		let (rows, picked): (Vec<AnyElement>, Option<usize>) = if let Some(raw) = raw {
+			let band = ViewportBand { top: (raw.top - y_offset).max(0.), bottom: (raw.bottom - y_offset).max(600.) };
+			let slots = plan_viewport(files.len(), ROW_GAP, band, |idx| {
+				let file = &files[idx];
+				(FILE_ROW_H, idx <= 1 || is_picked(file) || reading_id == Some(file.id.as_ref()))
+			});
+			let at = slots.iter().position(|slot| matches!(slot, ViewportSlot::Item(idx) if is_picked(&files[*idx])));
+			let rows = slots
+				.into_iter()
+				.map(|slot| match slot {
+					ViewportSlot::Gap(h) => div().w_full().flex_none().h(px(h)).into_any_element(),
+					ViewportSlot::Item(idx) => render_file(&files[idx], indented, window, cx),
+				})
+				.collect();
+			(rows, at)
+		} else {
+			let rows = files.iter().map(|file| render_file(file, indented, window, cx)).collect();
+			let at = files.iter().position(is_picked);
+			(rows, at)
+		};
+		sliding(slide_id, v_flex().w_full().gap(px(ROW_GAP)).children(rows), picked, picked_tone, radius, window, cx)
+	};
+
+	let mut items: Vec<AnyElement> = Vec::new();
+	let mut cursor_y = files_from;
+	if !spec.files_view.root_files.is_empty() {
+		items.push(render_slice(&spec.files_view.root_files, false, cursor_y, "sidebar-files-root", window, cx));
+		cursor_y += spec.files_view.root_files.len() as f32 * (FILE_ROW_H + ROW_GAP);
 	}
+
+	for (g_idx, group) in spec.files_view.groups.iter().enumerate() {
+		let expanded = filtering || !spec.collapsed.contains(&group.key);
+		let extra_top = g_idx == 0 && !spec.files_view.root_files.is_empty();
+		let head = group_header(spec.space, group, expanded, &spec.on_toggle_group, window, cx);
+		let head = if extra_top { div().w_full().pt(px(8.)).child(head).into_any_element() } else { head };
+		cursor_y += GROUP_ROW_H + ROW_GAP + if extra_top { 8. } else { 0. };
+
+		let files_list = render_slice(&group.files, true, cursor_y, &format!("sidebar-files-group:{}", group.key), window, cx);
+		let guide = div()
+			.absolute()
+			.left(px(GUIDE_LEFT))
+			.top(px(4.))
+			.bottom(px(4.))
+			.w(px(GUIDE_W))
+			.rounded(px(1.))
+			.bg(guide_tone);
+		let folder_body = div().w_full().pt(px(ROW_GAP)).child(div().relative().w_full().child(guide).child(files_list));
+
+		// Suppress height glide while filtering so each keystroke responds immediately.
+		let body = if filtering {
+			folder_body.into_any_element()
+		} else {
+			glide_open(&format!("sidebar-folder:{}:{}", spec.space, group.key), expanded, folder_body, window, cx)
+		};
+		if expanded {
+			cursor_y += group.files.len() as f32 * (FILE_ROW_H + ROW_GAP);
+		}
+		items.push(v_flex().w_full().child(head).child(body).into_any_element());
+	}
+	items
 }
 
 /// A group's chevron and the gap to its name: a file in the group starts under that name.
 const CHEVRON: f32 = 12.;
 const AFTER_CHEVRON: f32 = 8.;
+/// Folder icon size and gap inside a folder header row.
+const FOLDER_ICON: f32 = 14.;
+const FOLDER_GAP: f32 = 6.;
+/// Subtle 2 px vertical guide line aligned with the center of the folder's chevron.
+const GUIDE_W: f32 = 2.;
+const GUIDE_LEFT: f32 = ROW_SIDE + (CHEVRON - GUIDE_W) / 2.;
 
-fn group_header(group: &LeftFileGroup, expanded: bool, on_toggle: &KeyCallback, cx: &App) -> AnyElement {
+fn group_header(space: &SharedString, group: &LeftFileGroup, expanded: bool, on_toggle: &KeyCallback, window: &mut Window, cx: &mut App) -> AnyElement {
+	let turn_move = cx.look().moves.turn;
+	let degrees = window.with_element_namespace(ElementId::Name(format!("sidebar-folder-chevron:{space}:{}", group.key).into()), |window| {
+		motion::to("chevron", if expanded { 90. } else { 0. }, turn_move, Travel::Place, window, cx)
+	});
 	let tokens = &cx.look().tokens;
 	let key = group.key.clone();
 	let toggle = on_toggle.clone();
-	let chevron = PixelIcon::new(PixelGlyph::Chevron).rotate(if expanded { 90 } else { 0 }).size(px(CHEVRON)).color(tokens.text.three);
+	let chevron = PixelIcon::new(PixelGlyph::Chevron).rotate(degrees.round() as i32).size(px(CHEVRON)).color(tokens.text.three);
+	let folder_icon = PixelIcon::new(PixelGlyph::Folder).size(px(FOLDER_ICON)).color(tokens.text.three);
 	Key::new(ctl(PAGE, &format!("group-{}", group.key)), KeyKind::Row)
 		.list_row()
 		.w_full()
 		.min_h(px(CHAT_ROW))
 		.px(px(ROW_SIDE))
 		.py(px(5.))
-		.gap(px(AFTER_CHEVRON))
+		.gap(px(FOLDER_GAP))
 		.aria_expanded(expanded)
 		.child(chevron)
-		.child(div().flex_1().min_w_0().child(Words::new(group.label.clone(), Role::Ui, tokens.text.two).named(PAGE, &format!("group-{}", group.key)).cut()))
+		.child(folder_icon)
+		.child(div().flex_1().min_w_0().child(Words::new(group.label.clone(), Role::Ui, tokens.text.two).medium().named(PAGE, &format!("group-{}", group.key)).cut()))
 		.on_click(move |_, window, cx| toggle(key.clone(), window, cx))
 		.into_any_element()
 }
