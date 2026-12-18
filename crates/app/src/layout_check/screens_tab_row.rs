@@ -736,3 +736,54 @@ fn a_right_click_on_a_tab_that_is_not_open_opens_its_menu_and_moves_no_tile() {
 	assert_eq!(tiles(&mut cx, window), before, "no tile moved or grew");
 }
 
+#[test]
+fn space_icons_show_on_tabs_when_set_and_hold_layout() {
+	let now = clock::now_ms();
+	let snapshot = move || {
+		let mut snap = views::with_data(now);
+		let list = vec![
+			Space::from_summary(&json!({ "id": "spc_prob", "name": "Probability", "icon": "sigma", "color": 1 })),
+			Space::from_summary(&json!({ "id": "spc_span", "name": "Spanish", "icon": "languages", "color": 2 })),
+			Space::from_summary(&json!({ "id": "spc_lin", "name": "New space", "color": 3 })),
+		];
+		snap.progress = list.iter().map(|space| (space.id.clone(), Read::Ready(SpaceProgress::default()))).collect();
+		snap.spaces = Read::Ready(list);
+		snap
+	};
+	let (mut cx, window, _) = open(1440., move |_| snapshot(), space(0));
+	settle(&mut cx, window);
+
+	let picture = headless::picture(&mut cx, window, "tab-row-space-icons");
+	for (id, has_icon) in [("spc_prob", true), ("spc_span", true), ("spc_lin", false)] {
+		let tab = bounds_named(&mut cx, window, &format!("ctl:nav:space-{id}")).expect("space tab is drawn");
+		let words = bounds_named(&mut cx, window, &format!("cut:nav:space-{id}")).expect("space tab words are drawn");
+		let offset = f32::from(words.left() - tab.left());
+		let want = if has_icon { PAD_X + 15. + 8. } else { PAD_X };
+		assert!((offset - want).abs() <= 1., "{id}: words left offset was {offset:.1}, want {want:.1}");
+		if has_icon {
+			let x0 = ((f32::from(tab.left()) + PAD_X) * picture.scale) as u32;
+			let x1 = ((f32::from(tab.left()) + PAD_X + 15.) * picture.scale) as u32;
+			let y0 = (f32::from(tab.top()) * picture.scale) as u32;
+			let y1 = (f32::from(tab.bottom()) * picture.scale) as u32;
+			let mut bright = 0;
+			for y in y0..y1.min(picture.image.height()) {
+				for x in x0..x1.min(picture.image.width()) {
+					let p = picture.image.get_pixel(x, y).0;
+					if luminance([f64::from(p[0]) / 255., f64::from(p[1]) / 255., f64::from(p[2]) / 255.]) > 0.6 {
+						bright += 1;
+					}
+				}
+			}
+			assert!(bright > 10, "{id}: expected rendered icon pixels in tab leading slot, found {bright}");
+		}
+	}
+
+	for width in [1440., 960., 720.] {
+		resize(&mut cx, window, width);
+		let viewport = cx.update_window(window, |_, window, _| window.viewport_size()).unwrap();
+		let bar = rules::within(found(&mut cx, window), "reg:top-bar");
+		let breaches = [rules::inside_the_window(&bar, viewport), rules::not_covered(&bar), rules::tabs_in_row(&bar)].concat();
+		assert!(breaches.is_empty(), "at {width} pt: {}", breaches.join("\n"));
+	}
+}
+

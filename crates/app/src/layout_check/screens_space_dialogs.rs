@@ -134,8 +134,8 @@ fn check_menu_lists_closed_spaces() {
 		|_| {
 			let mut snap = progress_full(clock::now_ms());
 			if let Read::Ready(spaces) = &mut snap.spaces {
-				spaces.push(Space { id: "spc_hist".into(), name: "World history".into(), color_index: 4, tint: None, closed: true, found: Vec::new(), file_count: 0, linked_folder: None, fits: None });
-				spaces.push(Space { id: "spc_bio".into(), name: "Cell biology".into(), color_index: 1, tint: None, closed: true, found: Vec::new(), file_count: 0, linked_folder: None, fits: None });
+				spaces.push(Space { id: "spc_hist".into(), name: "World history".into(), icon: None, color_index: 4, tint: None, closed: true, found: Vec::new(), file_count: 0, linked_folder: None, fits: None });
+				spaces.push(Space { id: "spc_bio".into(), name: "Cell biology".into(), icon: None, color_index: 1, tint: None, closed: true, found: Vec::new(), file_count: 0, linked_folder: None, fits: None });
 			}
 			snap
 		},

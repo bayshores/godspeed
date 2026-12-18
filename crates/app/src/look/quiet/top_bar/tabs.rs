@@ -1,8 +1,8 @@
-//! The top bar's tabs: each open space, a glass tile as wide as its name with room kept for the
-//! name in Medium, so opening a tab never moves the others. A space's tile also says, in its
-//! own size at the quiet tone, how many files are new and how many days are left to its nearest
-//! deadline. The open tab holds the crumb or its `⋮` on the lit glass. A name longer than its room
-//! fades out at its end, never with a "…", and the whole name is the tab's tip.
+//! The top bar's tabs: each open space, a glass tile as wide as its optional subject icon and name
+//! with room kept for the name in Medium, so opening a tab never moves the others. A space's tile
+//! also says, in its own size at the quiet tone, how many files are new and how many days are left
+//! to its nearest deadline. The open tab holds the crumb or its `⋮` on the lit glass. A name longer
+//! than its room fades out at its end, never with a "…", and the whole name is the tab's tip.
 
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
@@ -15,6 +15,7 @@ use super::super::lesson_head::lesson_bar_crumb;
 use super::super::mock::{mock_bar_crumb, mock_bar_crumb_fixed};
 use crate::frame::Frame;
 use crate::kit::bar_tile::{self, INSIDE_GAP, PAD_X};
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::popup;
 use crate::kit::words::{Role, TipPlace, Words, bar_width_of};
 use crate::look::ActiveLook as _;
@@ -22,6 +23,9 @@ use crate::look::compose::{DeadlineHead, FrameParts, Head};
 use crate::look::tokens::BAR_MORE_W;
 use crate::pages::{Place, SpacePage};
 use crate::records::spaces::Space;
+
+/// A space's subject icon size on a tab tile, in points.
+const TAB_ICON: f32 = 15.;
 
 /// One tab of the bar.
 pub(super) struct Tab {
@@ -75,6 +79,11 @@ impl Tab {
 	pub(super) fn has_more(&self) -> bool {
 		self.open && !self.crumb
 	}
+
+	/// The room a tab's leading icon and its gap take, or 0 when the space has no icon.
+	fn icon_width(&self) -> f32 {
+		if self.space.icon.is_some() { TAB_ICON + INSIDE_GAP } else { 0. }
+	}
 }
 
 /// How the tabs are drawn this frame.
@@ -87,7 +96,7 @@ pub(super) struct TabLook {
 
 /// The most a tab's name takes in `look` before it fades out. The compact look's is also the least a
 /// crowded row shortens a name in the wide look to, so the names are as long in either look there.
-fn name_cap(open: bool, look: TabLook) -> f32 {
+fn name_cap(open: bool, look: TabLook, icon_w: f32) -> f32 {
 	let tab = match (look.compact, look.session_crumb, open) {
 		(true, true, true) => 180.,
 		(true, true, false) => 132.,
@@ -95,7 +104,7 @@ fn name_cap(open: bool, look: TabLook) -> f32 {
 		(true, false, false) => 160.,
 		(false, _, _) => 460.,
 	};
-	tab - 2. * PAD_X
+	(tab - 2. * PAD_X - icon_w).max(0.)
 }
 
 /// The tabs in the bar's order: each open space, its name at its least until the row shares out its
@@ -115,8 +124,9 @@ pub(super) fn tabs(parts: &FrameParts, open_space: Option<&str>, crumb_in_space:
 			tags.push(Tag { thing: format!("days-{}", space.id), words: days.words.clone(), said, no_room, shown: 1. });
 		}
 		// Its width in Medium, rounded up a point, so pixel snapping never cuts a name that fits.
+		let icon_w = if space.icon.is_some() { TAB_ICON + INSIDE_GAP } else { 0. };
 		let whole = f32::from(bar_width_of(&space.name, Role::Ui, true, window, cx)).ceil() + 1.;
-		let name_rooms = (whole.min(name_cap(open, look)), whole.min(name_cap(open, TabLook { compact: true, ..look })));
+		let name_rooms = (whole.min(name_cap(open, look, icon_w)), whole.min(name_cap(open, TabLook { compact: true, ..look }, icon_w)));
 		Tab { key: format!("space:{}", space.id).into(), space: space.clone(), open, crumb, tags, more: 0., name_rooms, name_w: name_rooms.1 }
 	})
 	.collect()
@@ -144,7 +154,7 @@ pub(super) fn rest_width(tab: &Tab, crumb: f32, window: &Window, cx: &App) -> f3
 fn width_with(tab: &Tab, name: f32, crumb: f32, at_rest: bool, window: &Window, cx: &App) -> f32 {
 	// A tab with a crumb ends at the crumb's own padding, not its own.
 	let crumb = if tab.crumb { crumb - (PAD_X - INSIDE_GAP) } else { 0. };
-	2. * PAD_X + name + tail_width(tab, at_rest, window, cx) + crumb
+	2. * PAD_X + tab.icon_width() + name + tail_width(tab, at_rest, window, cx) + crumb
 }
 
 /// The parts of a tab that change width: its name, `name` points, and its tags and `⋮`, as much as
@@ -180,9 +190,10 @@ pub(super) fn tab_tile(frame: Option<&Entity<Frame>>, tab: &Tab, crumb: Option<A
 		bar_tile::sharing(words, &tag.thing, f32::from(bar_width_of(&tag.words, Role::Ui, false, window, cx)), tag.shown)
 	});
 	let tags: Vec<AnyElement> = tags.collect();
+	let icon = tab.space.icon.map(|id| PixelIcon::new(PixelGlyph::SpaceIcon(id)).size(px(TAB_ICON)).color(ink));
 	let name_box = div().w(name_w).min_w_0().flex_shrink(1.).flex().child(name);
 	let Some(frame) = frame else {
-		let tile = bar_tile::still(cx).child(name_box).children(tags);
+		let tile = bar_tile::still(cx).children(icon).child(name_box).children(tags);
 		let more = (tab.more > 0.).then(|| div().flex_none().w(px(BAR_MORE_W * tab.more)));
 		return h_flex()
 			.id(ElementId::Name(format!("tab-tile:{}", tab.key).into()))
@@ -201,6 +212,7 @@ pub(super) fn tab_tile(frame: Option<&Entity<Frame>>, tab: &Tab, crumb: Option<A
 	let mut key = bar_tile::tile("nav", &thing, cx)
 		.aria_label(label)
 		.pr(px(if tab.crumb { INSIDE_GAP } else { PAD_X }))
+		.children(icon)
 		.child(name_box)
 		.children(tags)
 		.on_click(on_tab_click(frame, tab))
