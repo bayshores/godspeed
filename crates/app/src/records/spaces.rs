@@ -2,7 +2,7 @@
 
 use gpui_kit::SharedString;
 use gs_core::contracts::oklch::Oklch;
-use gs_core::contracts::space::{clean_space_tint, is_space_color};
+use gs_core::contracts::space::{SPACE_ICONS, clean_space_tint, is_space_color};
 use gs_json::{Json, json, lone};
 
 use super::JsonExt;
@@ -12,6 +12,8 @@ use super::JsonExt;
 pub(crate) struct Space {
 	pub(crate) id: SharedString,
 	pub(crate) name: SharedString,
+	/// The space's subject icon from `SPACE_ICONS`, when one is set.
+	pub(crate) icon: Option<&'static str>,
 	/// Which of the eight space colors, 0 to 7 (stored 1 to 8; anything else is the first).
 	pub(crate) color_index: usize,
 	/// The free color the learner picked, which the tab, the tint and the words take; None draws
@@ -36,6 +38,7 @@ impl Space {
 			id: summary["id"].shared(),
 			// A lone UTF-16 half is drawn as U+FFFD, as every UTF-8 output writes it.
 			name: lone::to_well_formed(summary["name"].str_or_empty()).into_owned().into(),
+			icon: summary["icon"].as_str().and_then(|name| SPACE_ICONS.iter().find_map(|&(id, _)| (id == name).then_some(id))),
 			color_index: stored.map_or(0, |n| n as usize - 1),
 			tint: clean_space_tint(&summary["tint"]).map(|t| Oklch { lightness: t["lightness"].as_f64().unwrap_or_default(), chroma: t["chroma"].as_f64().unwrap_or_default(), hue: t["hue"].as_f64().unwrap_or_default() }),
 			closed: summary["closed"].as_bool() == Some(true),
@@ -97,10 +100,11 @@ mod tests {
 
 	#[test]
 	fn a_summary_keeps_its_id_name_color_and_closed_and_missing_fields_are_empty() {
-		let space = Space::from_summary(&json!({ "id": "spc_1", "name": "Calculus", "closed": true, "color": 3, "fileCount": 3, "linkedFolder": "/Users/test/Calc" }));
-		assert_eq!(space, Space { id: "spc_1".into(), name: "Calculus".into(), color_index: 2, tint: None, closed: true, found: vec![], file_count: 3, linked_folder: Some("/Users/test/Calc".into()), fits: None });
+		let space = Space::from_summary(&json!({ "id": "spc_1", "name": "Calculus", "icon": "sigma", "closed": true, "color": 3, "fileCount": 3, "linkedFolder": "/Users/test/Calc" }));
+		assert_eq!(space, Space { id: "spc_1".into(), name: "Calculus".into(), icon: Some("sigma"), color_index: 2, tint: None, closed: true, found: vec![], file_count: 3, linked_folder: Some("/Users/test/Calc".into()), fits: None });
 		let bare = Space::from_summary(&json!({ "id": "spc_2" }));
-		assert_eq!((bare.name.as_ref(), bare.color_index, bare.closed), ("", 0, false));
+		assert_eq!((bare.name.as_ref(), bare.icon, bare.color_index, bare.closed), ("", None, 0, false));
+		assert_eq!(Space::from_summary(&json!({ "id": "spc_3", "color": 9, "icon": "unknown" })).icon, None, "an unknown icon is dropped");
 		assert_eq!(Space::from_summary(&json!({ "id": "spc_3", "color": 9 })).color_index, 0, "a color outside 1 to 8 is the first");
 	}
 

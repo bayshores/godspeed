@@ -44,6 +44,7 @@ fn snapshot_with_space(cx: &HeadlessAppContext) -> Snapshot {
 	data.spaces = Read::Ready(vec![Space {
 		id: SPACE_ID.into(),
 		name: "Probability".into(),
+		icon: None,
 		color_index: 2,
 		tint: None,
 		closed: false,
