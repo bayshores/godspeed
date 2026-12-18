@@ -42,6 +42,7 @@ pub(crate) use self::sidebar::sidebar_lists;
 pub(crate) fn progress(model: &ProgressModel, room: Room, outgoing: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	if !matches!(model.shown, Read::Ready(_)) {
 		if !outgoing {
+			model.page.update(cx, |p, _| p.motion.no_words());
 			corner_room::tell(PageParts { space: model.space.id.clone(), window: window.viewport_size(), whole: corner_room::whole(cx), room: room.size, parts: None, file: None, title_obstacles: Vec::new() }, window, cx);
 		}
 		let body = part(
@@ -96,7 +97,7 @@ fn page_of(model: &ProgressModel, shown: &Shown, room: Room, outgoing: bool, win
 		let closing = p.motion.pane_closing();
 		let cover_keys = (!outgoing).then(|| p.keep_file_cover(file.is_some() && !beside && !closing, window, cx)).flatten();
 		let (_, page_w) = file_pane((rest_w, height), RIGHT_COL_W, (pane.0, cover.0), cards);
-		let stacked = p.motion.stacked(page_w, shown.words.large == Large::Empty, cx);
+		let stacked = p.motion.stacked(page_w, width, shown.words.large == Large::Empty, cx);
 		let words = p.motion.words(&model.space.id, model.tab, shown.words.clone(), cx);
 		(words, pane, cover, cover_keys, stacked, p.motion.measured.clone(), closing)
 	});
@@ -118,7 +119,12 @@ fn page_of(model: &ProgressModel, shown: &Shown, room: Room, outgoing: bool, win
 	let with_words = with_the_words(PAGE, "stacked", up_of(f64::from(stacked)) as f32, &words, window, cx);
 	let carrying = restacking && words.len() > 1;
 	let stacked = if carrying { stacked_for_up(with_words) } else { stacked };
-	let (laid_w, column_words_to) = model.page.update(cx, |p, _| (p.motion.laid_width(width, rest_w, stacked, carrying), carrying.then(|| p.motion.column_words_to())));
+	// How far a switch has gone: by its parts while it carries the layout across, else by its words.
+	let along = words.last().map_or(1., |newest| newest.opacity);
+	let (laid_w, column_words_to) = model.page.update(cx, |p, _| {
+		let gone = (words.len() > 1).then(|| if carrying { p.motion.crossed(stacked) } else { along });
+		(p.motion.laid_width(width, rest_w, gone), carrying.then(|| p.motion.column_words_to()))
+	});
 	let (at, page_w) = file_pane((width, height), RIGHT_COL_W, (pane, cover), corner);
 	// How the page shows under the open file: whole, under part of it (it takes no press), or under
 	// all of it at rest (laid out but not painted: no press, no Tab).

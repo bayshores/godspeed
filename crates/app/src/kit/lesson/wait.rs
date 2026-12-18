@@ -1,14 +1,14 @@
 //! The wait, at the end of the reading column while the teacher works: `WorkStripes` top edge,
-//! a turning spinner beside the shimmering sentence (`1000ms` sweep), the teacher's steps rising
-//! in with compact `PencilLine::mark` on the active step, `PencilLine::full` at the foot of
-//! streaming replies or initial waits, `.lh-paper` desk slip with `900ms` `.lh-read-mark`, and any
-//! approval cards with Deny and Allow.
+//! a still mark beside the shimmering sentence (`1000ms` sweep), the wait's one live part, the
+//! teacher's steps rising in with a still pencil on the active step, `PencilLine::full` at the foot
+//! of streaming replies, `.lh-paper` desk slip with `900ms` `.lh-read-mark`, and any approval cards
+//! with Deny and Allow.
 
 use std::time::Duration;
 
 use gpui_kit::component::shimmer::ShimmerText;
-use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{Sizable as _, h_flex, v_flex};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
@@ -19,7 +19,7 @@ use crate::kit::keys::{Key, KeyKind};
 use crate::kit::pencil::{PencilLine, WorkStripes};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::rise_in::{rise_from, rise_list, stagger};
-use crate::kit::{ctl, reg};
+use crate::kit::{ctl, marks, reg};
 use crate::kit::words::{Role, Words, in_role};
 use crate::look::ActiveLook as _;
 use crate::motion::Travel;
@@ -64,7 +64,7 @@ pub(crate) fn background_job_row(
 		.bg(tokens.surface.well)
 		.items_center()
 		.gap(px(10.))
-		.child(div().w(px(20.)).h(px(20.)).flex_none().flex().items_center().justify_center().child(Spinner::new().color(tokens.text.one).with_size(px(14.))))
+		.child(div().w(px(20.)).h(px(20.)).flex_none().flex().items_center().justify_center().child(marks::spinner(tokens.text.one, px(14.))))
 		.child(div().flex_1().min_w_0().child(Words::new(job.line.clone(), Role::Ui, tokens.text.one).named(page, &format!("bg-job-{at}")).wraps()))
 		.child(stop_key)
 		.into_any_element()
@@ -90,7 +90,7 @@ pub(crate) fn wait_block(page: &Entity<LessonPage>, work: Option<&Work>, steps: 
 				.items_center()
 				.gap(px(8.))
 				.opacity(1. - gone)
-				.child(Spinner::new().color(tokens.text.one).with_size(px(12.)))
+				.child(Icon::new(IconName::Loader).with_size(px(12.)).text_color(tokens.text.one))
 				.child(div().flex_1().min_w_0().child(sentence(&wait_sentence(teacher, work.cause, !shown_steps.is_empty()), cx)))
 		});
 		let steps_el = (work.turn_live && !shown_steps.is_empty()).then(|| step_rows(&shown_steps, work.opened, window, cx));
@@ -154,11 +154,11 @@ fn sentence(words: &str, cx: &App) -> AnyElement {
 
 /// The desk steps, rising in 30 ms apart as the desk opens and each later one as it comes; done
 /// ones carry a crisp check, and the active step lies on a quiet tonal well, which slides to each
-/// new step, with the compact `20×20px` `PencilLine::mark`.
+/// new step, with a still pencil.
 fn step_rows(steps: &[&SharedString], opened: Moment, window: &mut Window, cx: &mut App) -> AnyElement {
-	let (ink, faint, well, row_radius) = {
+	let (ink, faint, tip, well, row_radius) = {
 		let tokens = &cx.look().tokens;
-		(tokens.text.one, tokens.text.three, tokens.surface.well, tokens.radius.row)
+		(tokens.text.one, tokens.text.three, tokens.surface.tint, tokens.surface.well, tokens.radius.row)
 	};
 	let newest = steps.len().checked_sub(1);
 	let items: Vec<AnyElement> = steps
@@ -166,19 +166,8 @@ fn step_rows(steps: &[&SharedString], opened: Moment, window: &mut Window, cx: &
 		.enumerate()
 		.map(|(at, step)| {
 			let current = Some(at) == newest;
-			let mark: AnyElement = if current {
-				PencilLine::mark(ElementId::Name(format!("lesson:step-pencil-{at}").into())).into_any_element()
-			} else {
-				div()
-					.w(px(20.))
-					.h(px(20.))
-					.flex_none()
-					.flex()
-					.items_center()
-					.justify_center()
-					.child(PixelIcon::new(PixelGlyph::Check).color(faint))
-					.into_any_element()
-			};
+			let glyph = if current { PixelIcon::new(PixelGlyph::Pencil).size(px(18.)).color(tip) } else { PixelIcon::new(PixelGlyph::Check).color(faint) };
+			let mark = div().w(px(20.)).h(px(20.)).flex_none().flex().items_center().justify_center().child(glyph);
 			let words = Words::new((*step).clone(), Role::Ui, if current { ink } else { faint }).named("lesson", &format!("step-{at}")).wraps();
 			let row = h_flex().w_full().px(px(12.)).py(px(if current { 6. } else { 2. })).items_center().gap(px(10.)).child(mark).child(div().flex_1().min_w_0().child(words));
 			// Steps only ever join at the end, so a step's place names it.

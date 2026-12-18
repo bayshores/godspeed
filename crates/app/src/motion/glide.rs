@@ -186,6 +186,12 @@ fn open_box(id: &str, open: bool, content: impl FnOnce(&mut Window, &mut App) ->
 		});
 	} else {
 		inner = inert(inner);
+		// What it holds fades as it shuts, so its last row is never cut off whole.
+		if let (Some(height), Some(full)) = (height, *measured.read(cx))
+			&& full > px(0.)
+		{
+			inner = inner.opacity((height / full).clamp(0., 1.));
+		}
 	}
 	let outer = div().id(id).w_full().overflow_hidden();
 	outer.when_some(height, |outer, height| outer.h(height)).child(inner.child(div().flex_none().child(content(window, cx)))).test_support().into_any_element()

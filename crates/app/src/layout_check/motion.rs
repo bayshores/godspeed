@@ -10,16 +10,14 @@ use gpui_kit::prelude::*;
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, Context, ElementId, HeadlessAppContext, MouseButton, Pixels, Render, ScrollHandle, SharedString, Size, TestSupportExt as _, Window, div, point, px, size};
 use gs_base::clock;
-use gs_json::json;
 
 use super::lesson_fixture::{CHAT_ID, REPLY_STREAM, arrival_record, choice_right};
 use super::lesson_views::{QUIET, load_arrival, play_for};
 use super::progress_views::{FULL, progress_full};
-use super::reach::{click_in_sight, sized_up};
+use super::reach::click_in_sight;
 use super::rules::{self, Found};
 use super::screens_one_window::{SPAN, one_window_snapshot};
 use super::screens_bar_lines::{film_the_bar, narrows_to_two_lines_at};
-use super::screens_journey::{open_live, silent_scratch_app, wait_until};
 use super::screens_tab_row::{bounds_named, resize, resize_now, with_spaces};
 use super::{check_sheet, frames_asked_at_rest, open, press_from_keys, settle, views};
 use crate::derive::bar_lines::DEAD_BAND;
@@ -989,83 +987,4 @@ fn space_overview_and_chat_cross_fade_with_lift_and_settle() {
 	assert_eq!(bounds_named(&mut cx, window, "travel-in").expect("reduced travel-in").top(), rest_top);
 	step_draw(&mut cx, window, 150);
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "asked frames at rest under Reduce Motion");
-}
-
-/// Where `id` is drawn, its page's size up and all: its left, top and width.
-fn spot(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: ElementId) -> [f32; 3] {
-	cx.update_window(window, |_, window, _| {
-		let at = sized_up(window, &id).or_else(|| window.try_find(id).map(|found| found.bounds())).expect("the part is drawn");
-		[f32::from(at.left()), f32::from(at.top()), f32::from(at.size.width)]
-	})
-	.unwrap()
-}
-
-/// Covers `restack`. Leaving an untouched new space for a full one, at a width where the full space
-/// rests in one column and at one where it rests side by side, the large words and the panel go
-/// straight to their places as the sidebar comes in: no frame jumps (moves 12 points more than the
-/// frames beside it), no part goes more than 4 points back against its way or 1.5 in a frame (a
-/// gentle arc, never a turn), and none sets out at
-/// over half its most speed (or 4 points a frame), so the page never heads for a layout the sidebar's room will not
-/// allow, the sidebar's own pace never pushes a part back, and words that wrap anew on the way
-/// never move the page with them. The new space's tab, gone with its space, is covered by the "+"
-/// key sliding over it, never gone in one frame.
-#[test]
-fn leaving_a_new_space_carries_the_words_and_panel_straight_to_their_places() {
-	for width in [1440., 1800.] {
-		let (_scratch, app) = silent_scratch_app();
-		let algebra = app.stores.spaces.create_space(&json!({ "name": "Linear Algebra" })).unwrap()["id"].as_str().unwrap().to_owned();
-		app.stores.spaces.add_deadline(&algebra, &json!({ "name": "Midterm 1", "kind": "exam", "date": "2099-05-01" })).unwrap();
-		gs_services::turns::lessons::create_chat(&app, "What is a vector space?", Some(&algebra)).unwrap().unwrap();
-		let fresh = gs_services::spaces::add_new_space(&app).unwrap()["id"].as_str().unwrap().to_owned();
-		let (mut cx, window, _frame) = open_live(app.clone(), width, Place::Space { id: fresh.clone().into(), page: SpacePage::Progress });
-		let fresh_shown = ElementId::Name(format!("tab-shown:space:{fresh}").into());
-		let tab = ctl("nav", &format!("space-{algebra}"));
-		wait_until(&mut cx, window, "the tabs", |cx| cx.update_window(window, |_, window, _| window.try_find(tab.clone()).is_some()).unwrap());
-		settle(&mut cx, window);
-
-		let spots = |cx: &mut HeadlessAppContext| {
-			let ([wx, wy, ww], [px, py, pw]) = (spot(cx, window, reg("progress:words")), spot(cx, window, reg("progress:panel")));
-			[wx, wy, ww, px, py, pw]
-		};
-		let mut film: Vec<[f32; 6]> = vec![spots(&mut cx)];
-		click_in_sight(&mut cx, window, tab);
-		let mut fresh_tab: Vec<f32> = Vec::new();
-		for _ in 0..70 {
-			cx.background_executor.advance_clock(std::time::Duration::from_micros(8333));
-			cx.run_until_parked();
-			cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
-			film.push(spots(&mut cx));
-			let tab = cx.update_window(window, |_, window, _| window.try_find(fresh_shown.clone()).map_or(0., |shown| f32::from(shown.bounds().size.width))).unwrap();
-			fresh_tab.push(tab);
-		}
-		eprintln!("{width} new space's tab: {:?}", fresh_tab.iter().map(|v| v.round() as i32).collect::<Vec<_>>());
-		assert_eq!(fresh_tab.last(), Some(&0.), "{width} wide, the new space's tab is still drawn once the row rests");
-		for (at, pair) in fresh_tab.windows(2).enumerate() {
-			assert!(pair[0] - pair[1] <= 16., "{width} wide, the new space's tab loses {:.0} points of its {:.0} on frame {}", pair[0] - pair[1], pair[0], at + 1);
-		}
-		let names = ["words left", "words top", "words width", "panel left", "panel top", "panel width"];
-		let paths: Vec<Vec<f32>> = (0..names.len()).map(|at| film.iter().map(|frame| frame[at]).collect()).collect();
-		for (name, path) in names.iter().zip(&paths) {
-			eprintln!("{width} {name}: {:?}", path.iter().map(|v| v.round() as i32).collect::<Vec<_>>());
-		}
-		for (name, path) in names.iter().zip(&paths) {
-			let steps: Vec<f32> = path.windows(2).map(|pair| pair[1] - pair[0]).collect();
-			for (n, three) in steps.windows(3).enumerate() {
-				let jump = three[1] - (three[0] + three[2]) / 2.;
-				assert!(jump.abs() <= 12., "{width} wide, the {name} jumps {jump:.1} points on frame {}", n + 2);
-			}
-			// A width that gives a little as the page narrows under the sidebar is seen only when its
-			// words wrap anew, which moves the parts' tops.
-			if name.ends_with("width") {
-				continue;
-			}
-			let way = (path[path.len() - 1] - path[0]).signum();
-			let back: Vec<f32> = steps.iter().filter(|step| step.signum() == -way).map(|step| step.abs()).collect();
-			let (all, most_back) = (back.iter().sum::<f32>(), back.iter().fold(0f32, |most, step| most.max(*step)));
-			assert!(all <= 4. && most_back <= 1.5, "{width} wide, the {name} goes {all:.1} points back against its way, {most_back:.1} in a frame: {path:?}");
-			// It sets out gently: no part leaves at near its full speed, unless that is a crawl.
-			let (first, most) = (steps.iter().find(|step| step.abs() > 0.5).map_or(0., |step| step.abs()), steps.iter().fold(0f32, |most, step| most.max(step.abs())));
-			assert!(first <= (most / 2.).max(4.), "{width} wide, the {name} sets out at {first:.1} points a frame, over half its most, {most:.1}");
-		}
-	}
 }

@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Pixels, SharedString, Window, div, point, px};
+use gpui_kit::{AnyElement, App, Entity, Pixels, SharedString, Window, div, point, px};
 
 use crate::kit::one_window::chats_rail::{clear_find, toggle_all_chats};
 use crate::kit::one_window::files_column::{self, SidebarListsSpec, SpaceRows};
@@ -25,12 +25,17 @@ struct Drawn {
 }
 
 /// The sidebar's rows on their way from one space's to another's: the tab of the space shown, the
-/// change, which slides as the page's words do, and how far down the lists were scrolled as it
-/// began.
+/// change, which slides as the page's words do, how far down the lists were scrolled as it began,
+/// and whether the lists showed nothing last, their space not read.
 struct Rows {
 	epoch: Instant,
 	shown: Option<(usize, WordsChange<Drawn>)>,
 	scrolled: Pixels,
+	blank: bool,
+}
+
+fn rows_state(window: &mut Window, cx: &mut App) -> Entity<Rows> {
+	window.use_keyed_state("sidebar:rows", cx, |_, cx| Rows { epoch: cx.background_executor().now(), shown: None, scrolled: px(0.), blank: false })
 }
 
 /// The rows drawn this frame: the space shown, last, and the spaces it replaces while they leave,
@@ -41,17 +46,20 @@ fn layers(sidebar: &SidebarParts, window: &mut Window, cx: &mut App) -> (Vec<Lay
 	let drawn = Drawn { model: sidebar.model.clone(), chat: sidebar.chat.clone(), reading_file: sidebar.reading_file.clone() };
 	let tab = sidebar.model.tab;
 	let scroll = &sidebar.model.files_scroll;
-	let rows = window.use_keyed_state("sidebar:rows", cx, |_, cx| Rows { epoch: cx.background_executor().now(), shown: None, scrolled: px(0.) });
+	let rows = rows_state(window, cx);
 	let (layers, moving, down) = rows.update(cx, |rows, cx| {
 		let now = seconds_since(rows.epoch, cx);
 		match &mut rows.shown {
 			Some((_, change)) if change.words().model.space.id == drawn.model.space.id => change.renew(drawn),
 			Some((at, change)) => {
 				let way = if tab >= *at { 1. } else { -1. };
-				change.go(drawn, way, (cx.reduce_motion(), Pace::Zen), now);
+				let space = drawn.model.space.id.clone();
+				change.go(drawn, way, (cx.reduce_motion(), Pace::Zen), now, move |left| left.model.space.id == space);
 				*at = tab;
 				rows.scrolled = scroll.offset().y;
 			}
+			// Rows that come where the lists showed nothing come in; a sidebar that opens holds them.
+			None if std::mem::take(&mut rows.blank) => rows.shown = Some((tab, WordsChange::coming(drawn, 1., (cx.reduce_motion(), Pace::Zen), now))),
 			None => rows.shown = Some((tab, WordsChange::settled(drawn))),
 		}
 		let (layers, moving) = rows.shown.as_ref().map_or((Vec::new(), false), |(_, change)| (change.layers(now), change.moving(now)));
@@ -76,6 +84,7 @@ fn layers(sidebar: &SidebarParts, window: &mut Window, cx: &mut App) -> (Vec<Lay
 pub(crate) fn sidebar_lists(sidebar: &SidebarParts, window: &mut Window, cx: &mut App) -> AnyElement {
 	let model = &sidebar.model;
 	if model.shown.ready().is_none() {
+		rows_state(window, cx).update(cx, |rows, _| (rows.shown, rows.blank) = (None, true));
 		return div().into_any_element();
 	}
 	model.page.update(cx, |page, cx| page.flush_pending_find_clear(window, cx));

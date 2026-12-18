@@ -1,16 +1,23 @@
-//! Small indicators: a space's color square, a check box, the on and off mark, and step progress
-//! blocks. Those that carry meaning are noted in tests where they are painted, for the looks
+//! Small indicators: a space's color square, a check box, the on and off mark, step progress
+//! blocks, and the turning mark of a wait. Those that carry meaning are noted in tests where they are painted, for the looks
 //! sweep's marks floor.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, h_flex};
+use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::{Icon, Sizable as _, h_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Div, Hsla, div, px};
+use gpui_kit::{App, Div, Hsla, Pixels, div, px};
 #[cfg(all(test, target_os = "macos"))]
-use gpui_kit::{Bounds, Pixels, Window};
+use gpui_kit::{Bounds, Window};
 
 use crate::derive::all_facts::TickMark;
 use crate::look::ActiveLook as _;
+
+/// The turning mark of a wait, `size` across: the Kit's spinner on a steady turn, since its own
+/// speeds up and slows down on every turn, which reads as a ratchet.
+pub(crate) fn spinner(color: Hsla, size: Pixels) -> Spinner {
+	Spinner::new().ease(|turned| turned).color(color).with_size(size)
+}
 
 /// A mark that carries meaning, as painted: its kind, where it is painted, the part of that the
 /// content mask shows, and its own color.
@@ -111,4 +118,28 @@ pub(crate) fn step_blocks(done: u32, total: u32, cx: &App) -> Div {
 		let block = noted(block, "step", fill);
 		block
 	}))
+}
+
+#[cfg(test)]
+mod tests {
+	/// A wait's turning mark comes from `spinner` alone: the Kit's own turn speeds up and slows
+	/// down, which reads as a ratchet.
+	#[test]
+	fn a_turning_mark_is_built_only_by_spinner() {
+		let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+		let here = src.join("kit/marks.rs");
+		let mut found = Vec::new();
+		let mut dirs = vec![src];
+		while let Some(dir) = dirs.pop() {
+			for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+				let path = entry.path();
+				if path.is_dir() {
+					dirs.push(path);
+				} else if path != here && std::fs::read_to_string(&path).is_ok_and(|text| text.contains("Spinner::new(")) {
+					found.push(path.display().to_string());
+				}
+			}
+		}
+		assert!(found.is_empty(), "build a turning mark with kit::marks::spinner, which turns steadily: {found:?}");
+	}
 }

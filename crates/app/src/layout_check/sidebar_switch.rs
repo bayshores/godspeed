@@ -260,3 +260,23 @@ fn the_same_no_chats_line_holds_still() {
 		assert!(drawn.len() == 1 && (drawn[0].1.origin.x - still.x).abs() < px(0.5), "frame {at}: the no-chats line moved or was drawn twice: {drawn:?}");
 	}
 }
+
+/// Back to the space left a moment after leaving it, mid-slide: its rows and large words turn
+/// back from where they are drawn, so on no frame is a row, or the words, drawn twice.
+#[test]
+fn going_back_mid_slide_turns_the_rows_and_words_back() {
+	let (mut cx, window, _frame) = window_at(1440., 900., space(PROB));
+	click_in_sight(&mut cx, window, tab(OS));
+	for at in 0..60 {
+		if at == 6 {
+			click_in_sight(&mut cx, window, tab(PROB));
+		}
+		step(&mut cx, window);
+		let mut drawn: Vec<String> = rows(&mut cx, window).iter().map(|(name, _)| thing(name).to_owned()).collect();
+		drawn.sort();
+		let twice: Vec<&String> = drawn.windows(2).filter(|pair| pair[0] == pair[1]).map(|pair| &pair[0]).collect();
+		assert!(twice.is_empty(), "frame {at}: rows drawn twice: {twice:?}");
+		let words = parts(&mut cx, window, |name| name.ends_with(":nearest-title"));
+		assert!(words.len() <= 2, "frame {at}: the large words are drawn {} times: {words:?}", words.len());
+	}
+}

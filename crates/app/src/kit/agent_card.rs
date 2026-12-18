@@ -5,8 +5,7 @@
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, TestSupportExt as _, Window, div, px};
 use gs_core::spaces::agent_folder::FolderAgent;
@@ -16,7 +15,7 @@ use crate::derive::settings_agent::{CardRow, RowKey, RowMark, SigningPanel, agen
 use crate::kit::choice::{ChoiceOption, segmented};
 use crate::kit::command_copy::command_copy_key;
 use crate::kit::field::field;
-use crate::kit::keys;
+use crate::kit::{keys, marks};
 use crate::kit::reg;
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
@@ -126,7 +125,7 @@ fn draw_mark(mark: RowMark, cx: &App) -> AnyElement {
 			if cx.reduce_motion() {
 				box_el.child(div().size(px(6.)).rounded(tokens.radius.square).bg(tokens.text.three)).into_any_element()
 			} else {
-				box_el.child(Spinner::new().color(tokens.text.two).with_size(px(13.))).into_any_element()
+				box_el.child(marks::spinner(tokens.text.two, px(13.))).into_any_element()
 			}
 		}
 		RowMark::Need => box_el.child(div().size(px(7.)).rounded(tokens.radius.square).bg(tokens.status.wrong)).into_any_element(),

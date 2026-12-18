@@ -66,7 +66,7 @@ impl Runner {
 }
 
 /// The target the list is on, and whether it shows the targets instead.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 struct View {
 	target: usize,
 	choosing: bool,
@@ -185,7 +185,7 @@ fn press(pick: Pick, held: &Held, window: &mut Window, cx: &mut App) {
 	let way = if next.choosing { -1. } else { 1. };
 	held.aimed.update(cx, |aimed, cx| {
 		let now = seconds_since(aimed.epoch, cx);
-		aimed.change.go(next, way, (cx.reduce_motion(), Pace::Zen), now);
+		aimed.change.go(next, way, (cx.reduce_motion(), Pace::Zen), now, move |left| *left == next);
 	});
 	held.cursor.update(cx, |cursor, _| {
 		cursor.lit = None;

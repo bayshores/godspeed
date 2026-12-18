@@ -4,15 +4,14 @@
 
 use std::time::Duration;
 
-use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::keys::{self, Key, KeyKind};
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, Words};
-use super::{ctl, reg};
+use super::{ctl, marks, reg};
 use crate::derive::activity::TimelineRow;
 use crate::derive::follow::SlipMark;
 use crate::frame::{Frame, act, go_to};
@@ -71,7 +70,7 @@ pub(crate) fn follow_slip(frame: &Entity<Frame>, model: &FollowSlipModel, window
 		v_flex().w_full().into_any_element()
 	};
 	let mark = match model.view.mark {
-		SlipMark::Live => Spinner::new().color(bar_t.ink).with_size(px(12.)).into_any_element(),
+		SlipMark::Live => marks::spinner(bar_t.ink, px(12.)).into_any_element(),
 		SlipMark::Still => PixelIcon::new(PixelGlyph::PencilSmall).color(bar_t.muted).into_any_element(),
 		SlipMark::Done => PixelIcon::new(PixelGlyph::Check).size(px(10.)).color(bar_t.right).into_any_element(),
 	};

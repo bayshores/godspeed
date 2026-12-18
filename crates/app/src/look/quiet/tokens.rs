@@ -258,7 +258,8 @@ pub(crate) fn moves() -> Moves {
 		page: SwapMoves { leave: Move::ms(110, leave), enter: Move::ms(160, out), from: (px(0.), px(6.)) },
 		next: SwapMoves { leave: Move::NONE, enter: Move::ms(160, out), from: (px(16.), px(0.)) },
 		placeholder: Pulse { breath: Breath { period: Duration::from_millis(1200), low: 0.5, high: 0.8 }, reveal: Move::ms(160, out) },
-		reading: Breath { period: Duration::from_millis(1200), low: 0.10, high: 0.26 },
+		// Slow and shallow, as it can breathe for a minute at the side of the eye.
+		reading: Breath { period: Duration::from_millis(2400), low: 0.12, high: 0.22 },
 		fill: Move::ms(220, out),
 		column_open: Move::ms(220, out),
 		column_close: Move::ms(220, leave),

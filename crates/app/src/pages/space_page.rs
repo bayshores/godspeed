@@ -38,8 +38,8 @@ pub(crate) struct SpaceMotion {
 	/// The tab switch under way goes between an empty space and another whose layout is the other
 	/// one, so its layout moves with its words.
 	crossing: bool,
-	/// The width the page lays out at while such a switch carries it across (`laid_width`), and
-	/// whether a switch just began one.
+	/// The width the page lays out at while a tab switch slides its words (`laid_width`), and
+	/// whether one just began.
 	laid: Option<Laid>,
 	begun: bool,
 	pub(crate) measured: Measured,
@@ -74,39 +74,50 @@ impl SpaceMotion {
 
 	/// Where the layout is for a page `width` wide, `empty` or not, from side by side (0) to one
 	/// column (1), whether it still travels, and whether the tab switch under way goes between an
-	/// empty space and another whose layout at this width is the other one: its layout then moves
-	/// with its words (`with_the_words`). Call it before `words`, which paces such a switch.
-	pub(crate) fn stacked(&mut self, width: f32, empty: bool, cx: &App) -> (f32, bool, bool) {
+	/// empty space and another whose layout is the other one, the space left's in its room `room_w`
+	/// wide now: its layout then moves with its words (`with_the_words`). Call it before `words`,
+	/// which paces such a switch.
+	pub(crate) fn stacked(&mut self, width: f32, room_w: f32, empty: bool, cx: &App) -> (f32, bool, bool) {
 		let now = self.now(cx);
 		let grow = cx.look().tokens.text_grow();
 		let target = stacked_at(width, empty, grow);
 		let was = self.empty.replace(empty);
 		if std::mem::take(&mut self.switched) {
-			self.crossing = was.is_some_and(|was| stacked_at(width, was, grow) != target);
-			self.begun = self.crossing;
+			// The space left rested in its room as the switch began, the sidebar where it stood then
+			// and no file open, as the switch shuts it at once.
+			self.crossing = was.is_some_and(|was| stacked_at(room_w, was, grow) != target);
+			self.begun = true;
 		}
 		let (at, moving) = spring_to(&mut self.stacked, target, now, cx);
 		(at, moving, self.crossing)
 	}
 
-	/// The width the page lays out at, against its room's right edge, in a room `width` wide now and
-	/// `rest_w` once the sidebar rests, its parts `stacked` of the way to one column. While a switch
-	/// is `carrying` the layout across, the width goes from the one it had as the switch began to the
-	/// one at rest as far as the parts have gone sideways, so the sidebar coming or going at its own
-	/// pace moves no part on a curve of its own, and no part turns back. Once both rest it is the
-	/// room's width again.
-	pub(crate) fn laid_width(&mut self, width: f32, rest_w: f32, stacked: f32, carrying: bool) -> f32 {
+	/// How far a switch that carries the layout between one column and side by side has gone: as far
+	/// as its parts, `stacked` of the way to one column, have gone sideways toward where they end.
+	pub(crate) fn crossed(&self, stacked: f32) -> f32 {
 		let sideways = stacked.powi(4);
-		let gone = if self.empty == Some(true) { sideways } else { 1. - sideways };
-		if std::mem::take(&mut self.begun) && carrying {
+		if self.empty == Some(true) { sideways } else { 1. - sideways }
+	}
+
+	/// The width the page lays out at, against its room's right edge, in a room `width` wide now and
+	/// `rest_w` once the sidebar rests. While a switch slides the words, `gone` of the way (by its
+	/// words, or by `crossed` while it carries the layout across), the width goes from the one it had
+	/// as the switch began to the one at rest as far as the switch has gone, so the sidebar coming
+	/// or going at its own pace moves no part on a curve of its own, and no part turns back or bends
+	/// its way. Once both rest it is the room's width again.
+	pub(crate) fn laid_width(&mut self, width: f32, rest_w: f32, gone: Option<f32>) -> f32 {
+		if std::mem::take(&mut self.begun)
+			&& let Some(gone) = gone
+		{
 			let from = self.laid.map_or(width, |laid| laid.now);
 			self.laid = Some(Laid { from, gone, now: from, words_to: self.measured.get().3 });
 		}
 		let Some(laid) = &mut self.laid else { return width };
-		if !carrying && (width - rest_w).abs() < 0.5 {
+		if gone.is_none() && (width - rest_w).abs() < 0.5 {
 			self.laid = None;
 			return width;
 		}
+		let gone = gone.unwrap_or(1.);
 		let to_go = if laid.gone < 1. { ((1. - gone) / (1. - laid.gone)).clamp(0., 1.) } else { 0. };
 		laid.now = rest_w + (laid.from - rest_w) * to_go;
 		laid.now
@@ -161,6 +172,11 @@ impl SpaceMotion {
 		}
 	}
 
+	/// The page shows no words, as while its space is not read: words a switch brings next come in.
+	pub(crate) fn no_words(&mut self) {
+		self.words = None;
+	}
+
 	/// The words to draw for `space`, whose tab is `tab`th in the bar, and whether they still
 	/// move. Another space's words drawn last slide out if the page came by a tab switch.
 	pub(crate) fn words(&mut self, space: &SharedString, tab: usize, words: Rc<SpaceWords>, cx: &App) -> (Vec<Layer<Rc<SpaceWords>>>, bool) {
@@ -174,9 +190,12 @@ impl SpaceMotion {
 			}
 			Some((shown, at, change)) if self.slide => {
 				let way = if tab >= *at { 1. } else { -1. };
-				change.go(words, way, (cx.reduce_motion(), pace), now);
+				let back = words.clone();
+				change.go(words, way, (cx.reduce_motion(), pace), now, move |left| **left == *back);
 				(*shown, *at) = (space.clone(), tab);
 			}
+			// After a page that showed none, as one that could not be read, they come in.
+			None if self.slide => self.words = Some((space.clone(), tab, WordsChange::coming(words, 1., (cx.reduce_motion(), pace), now))),
 			_ => self.words = Some((space.clone(), tab, WordsChange::settled(words))),
 		}
 		let change = self.words.as_ref().map(|(_, _, change)| change);

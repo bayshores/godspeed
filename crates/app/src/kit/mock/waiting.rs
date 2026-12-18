@@ -2,14 +2,13 @@
 //! the teacher writes or grades, "Start the mock" when a timed mock is ready (its clock starts
 //! only then), and "Try again" / "Remove this mock" when writing or grading stopped with an error.
 
-use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{Sizable as _, h_flex};
+use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, div, px};
 use gs_core::mocks::mock::MockState;
 
 use crate::derive::mock::{ended_by_time, format_line};
-use crate::kit::ctl;
+use crate::kit::{ctl, marks};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::reg;
 use crate::kit::sheet::sheet;
@@ -88,7 +87,7 @@ fn working_or_failed_body(
 		if !writing && ended_by_time(mock.started_at_ms, mock.ended_at_ms, mock.format_minutes, mock.paused_ms) {
 			out.push(Words::new("The time is up.", Role::Body, tokens.status.soon).named("mock", "time-up").wraps().into_any_element());
 		}
-		let spin = (!cx.reduce_motion()).then(|| Spinner::new().color(tokens.text.one).with_size(px(16.)).into_any_element());
+		let spin = (!cx.reduce_motion()).then(|| marks::spinner(tokens.text.one, px(16.)).into_any_element());
 		let heading_text = if writing { format!("{teacher} is writing Mock {}", mock.n) } else { format!("{teacher} is grading Mock {}", mock.n) };
 		let head = h_flex()
 			.w_full()

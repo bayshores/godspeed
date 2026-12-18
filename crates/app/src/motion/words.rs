@@ -2,7 +2,8 @@
 //! and fade while the new ones travel 24 in from the same side, together, on the Zen spring. Under
 //! Reduce Motion they cross-fade in 0.1 s and nothing travels. Every layer is drawn on every frame
 //! of the change, so no frame is empty, and a switch while one runs carries each layer on from where
-//! it was drawn. Parts the same on both pages are not words here and hold still.
+//! it was drawn: words switched back to before they are gone turn back. Parts the same on both pages
+//! are not words here and hold still.
 
 use super::easing;
 use super::spring::{ZEN, ZEN_SETTLE};
@@ -70,13 +71,14 @@ struct Leaving<T> {
 	pace: Pace,
 }
 
-/// The words shown, when the change that brought them began, and the words on their way out.
+/// The words shown, when the change that brought them began, how opaque and how far from their
+/// place they came in from, and the words on their way out.
 pub(crate) struct WordsChange<T> {
 	leaving: Vec<Leaving<T>>,
 	to: T,
 	change: u32,
 	start: f64,
-	way: f32,
+	from: (f32, f32),
 	reduced: bool,
 	pace: Pace,
 }
@@ -116,20 +118,40 @@ impl Pace {
 	}
 }
 
+impl<T> Leaving<T> {
+	/// How opaque the words are at `now`, and how far from their place.
+	fn drawn(&self, now: f64) -> (f32, f32) {
+		let e = self.pace.along(now - self.start, self.reduced);
+		let shift = if self.reduced { self.shift } else { self.shift - e as f32 * self.way * SLIDE_DISTANCE };
+		// What is left of it is taken in double precision, so its last sliver is still drawn.
+		((f64::from(self.opacity) * (1. - e)) as f32, shift)
+	}
+}
+
 impl<T: Clone> WordsChange<T> {
 	pub(crate) fn settled(words: T) -> Self {
-		Self { leaving: Vec::new(), to: words, change: 0, start: f64::NEG_INFINITY, way: 1., reduced: false, pace: Pace::Zen }
+		Self { leaving: Vec::new(), to: words, change: 0, start: f64::NEG_INFINITY, from: (0., 0.), reduced: false, pace: Pace::Zen }
+	}
+
+	/// Words that come where none were shown, as a change brings them in, with none leaving.
+	pub(crate) fn coming(words: T, way: f32, (reduced, pace): (bool, Pace), now: f64) -> Self {
+		Self { leaving: Vec::new(), to: words, change: 0, start: now, from: (0., way * SLIDE_DISTANCE), reduced, pace }
 	}
 
 	/// Changes to `to`: the words shown leave from where they are drawn now, and words already on
-	/// their way out go on as they were, each at its own pace.
-	pub(crate) fn go(&mut self, to: T, way: f32, (reduced, pace): (bool, Pace), now: f64) {
+	/// their way out go on as they were, each at its own pace. Words on their way out that `back`
+	/// names, the same as `to`, turn back from where they are drawn, so none are drawn twice.
+	pub(crate) fn go(&mut self, to: T, way: f32, (reduced, pace): (bool, Pace), now: f64, back: impl Fn(&T) -> bool) {
 		let (opacity, shift) = self.entering(now);
 		self.leaving.retain(|layer| now - layer.start < layer.pace.seconds(layer.reduced));
+		let from = match self.leaving.iter().position(|layer| back(&layer.words)) {
+			Some(at) => self.leaving.remove(at).drawn(now),
+			None => (0., way * SLIDE_DISTANCE),
+		};
 		let words = std::mem::replace(&mut self.to, to);
 		self.leaving.push(Leaving { words, change: self.change, opacity, shift, start: now, way, reduced, pace });
 		self.change += 1;
-		(self.start, self.way, self.reduced, self.pace) = (now, way, reduced, pace);
+		(self.start, self.from, self.reduced, self.pace) = (now, from, reduced, pace);
 	}
 
 	/// The words shown, or on their way in.
@@ -149,16 +171,15 @@ impl<T: Clone> WordsChange<T> {
 	/// How opaque the words shown are at `now`, and how far from their place.
 	fn entering(&self, now: f64) -> (f32, f32) {
 		let e = self.pace.along(now - self.start, self.reduced);
-		(e as f32, if self.reduced { 0. } else { (1. - e) as f32 * self.way * SLIDE_DISTANCE })
+		let (opacity, shift) = self.from;
+		((f64::from(opacity) + (1. - f64::from(opacity)) * e) as f32, if self.reduced { 0. } else { (1. - e) as f32 * shift })
 	}
 
 	/// What shows at `now`, the words shown last so they are drawn on top.
 	pub(crate) fn layers(&self, now: f64) -> Vec<Layer<T>> {
 		let out = self.leaving.iter().filter(|layer| now - layer.start < layer.pace.seconds(layer.reduced)).map(|layer| {
-			let e = layer.pace.along(now - layer.start, layer.reduced);
-			let shift = if layer.reduced { layer.shift } else { layer.shift - e as f32 * layer.way * SLIDE_DISTANCE };
-			// What is left of it is taken in double precision, so its last sliver is still drawn.
-			Layer { words: layer.words.clone(), opacity: (f64::from(layer.opacity) * (1. - e)) as f32, shift, change: layer.change }
+			let (opacity, shift) = layer.drawn(now);
+			Layer { words: layer.words.clone(), opacity, shift, change: layer.change }
 		});
 		let (opacity, shift) = self.entering(now);
 		out.chain(std::iter::once(Layer { words: self.to.clone(), opacity, shift, change: self.change })).collect()
@@ -171,7 +192,7 @@ mod tests {
 
 	fn change() -> WordsChange<&'static str> {
 		let mut change = WordsChange::settled("Math");
-		change.go("Spanish", 1., (false, Pace::Zen), 0.);
+		change.go("Spanish", 1., (false, Pace::Zen), 0., |left| *left == "Spanish");
 		change
 	}
 
@@ -220,7 +241,7 @@ mod tests {
 	fn a_change_on_a_move_runs_its_length_on_its_curve_reshaped() {
 		let mv = Move::ms(400, crate::look::moves::Curve::Linear);
 		let mut change = WordsChange::settled("Math");
-		change.go("Spanish", 1., (false, Pace::Along(mv, |along| along * along)), 0.);
+		change.go("Spanish", 1., (false, Pace::Along(mv, |along| along * along)), 0., |left| *left == "Spanish");
 		let newest = |at: f64| change.layers(at).last().map(|layer| layer.opacity).unwrap_or_default();
 		assert!(near(newest(0.2), 0.25), "half way along, the shape draws a quarter: {}", newest(0.2));
 		assert!(change.moving(0.39) && !change.moving(0.4));
@@ -248,7 +269,7 @@ mod tests {
 	#[test]
 	fn under_reduce_motion_nothing_travels_and_the_fade_takes_a_tenth_of_a_second() {
 		let mut change = WordsChange::settled("Math");
-		change.go("Spanish", -1., (true, Pace::Zen), 0.);
+		change.go("Spanish", -1., (true, Pace::Zen), 0., |left| *left == "Spanish");
 		assert!(change.layers(0.05).iter().all(|layer| layer.shift == 0.));
 		assert!(!change.moving(0.1));
 	}
@@ -256,9 +277,9 @@ mod tests {
 	#[test]
 	fn a_second_change_mid_slide_carries_every_layer_on_from_where_it_was_drawn() {
 		let mut change = WordsChange::settled("Math");
-		change.go("Spanish", 1., (false, Pace::Zen), 0.);
+		change.go("Spanish", 1., (false, Pace::Zen), 0., |left| *left == "Spanish");
 		let before = change.layers(0.1);
-		change.go("Art", 1., (false, Pace::Zen), 0.1);
+		change.go("Art", 1., (false, Pace::Zen), 0.1, |left| *left == "Art");
 		let after = change.layers(0.1);
 		for layer in &before {
 			let same = after.iter().find(|drawn| drawn.words == layer.words);
@@ -286,5 +307,29 @@ mod tests {
 		change.renew("Math, reread");
 		assert!(!change.moving(0.));
 		assert_eq!(change.layers(0.).len(), 1);
+	}
+
+	#[test]
+	fn words_switched_back_to_before_they_are_gone_turn_back_and_are_drawn_once() {
+		let mut change = change();
+		let before = change.layers(0.05);
+		change.go("Math", -1., (false, Pace::Zen), 0.05, |left| *left == "Math");
+		let mut last = change.layers(0.05);
+		for layer in &before {
+			let same = last.iter().find(|drawn| drawn.words == layer.words);
+			assert!(same.is_some_and(|same| near(same.opacity, layer.opacity) && (same.shift - layer.shift).abs() < 0.01), "a layer jumped as the switch turned back: {before:?} then {last:?}");
+		}
+		for step in 1..60 {
+			let now = 0.05 + f64::from(step) / 120.;
+			let drawn = change.layers(now);
+			assert_eq!(drawn.iter().filter(|layer| layer.words == "Math").count(), 1, "Math is drawn twice at {now}: {drawn:?}");
+			for layer in &drawn {
+				if let Some(was) = last.iter().find(|was| was.words == layer.words) {
+					assert!((was.opacity - layer.opacity).abs() < 0.2 && (was.shift - layer.shift).abs() < 5., "{} jumped at {now}: {was:?} to {layer:?}", layer.words);
+				}
+			}
+			last = drawn;
+		}
+		assert_eq!(change.layers(1.), vec![Layer { words: "Math", opacity: 1., shift: 0., change: 2 }]);
 	}
 }

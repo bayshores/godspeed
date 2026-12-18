@@ -14,7 +14,7 @@ use gs_base::clock;
 
 use super::progress_views::{FULL, ON_A_PATH, SPARSE, progress_full, two_full, two_full_one_card};
 use super::reach::{region_bounds, sized_up};
-use super::{HEIGHT, check_frame_rules, frames_asked_at_rest, open_whole_in, reach_tab, settle, tab_to};
+use super::{HEIGHT, check_frame_rules, frames_asked_at_rest, open_in, open_whole_in, reach_tab, settle, tab_to};
 use crate::headless;
 use crate::kit::{ctl, reg};
 use crate::look::compose::Width;
@@ -644,4 +644,37 @@ fn parts_both_pages_have_hold_still_through_two_quick_switches() {
 		let (lesson, quick) = parts(&mut cx);
 		assert!((lesson - on_full.0).abs() <= px(0.5) && (quick - on_full.1).abs() <= px(0.5), "frame {frame}: the lesson tile is {lesson:?} tall and Quick check stands at {quick:?}, not {on_full:?}");
 	}
+}
+
+/// Where the large words and the sidebar's first chat row are drawn: their left edges.
+fn words_and_first_row(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> (f32, Option<f32>) {
+	let words = f32::from(bounds(cx, window, ElementId::Name("cut:progress:nearest-title".into())).left());
+	let row = cx
+		.update_window(window, |_, window, _| {
+			window.elements().iter().find(|el| matches!(el.path().last(), Some(ElementId::Name(name)) if name.starts_with("ctl:sidebar:chat-"))).map(|el| f32::from(el.bounds().left()))
+		})
+		.unwrap();
+	(words, row)
+}
+
+/// From a space whose page could not be read, which shows no words and no rows, a switch brings
+/// the new space's large words and sidebar rows in as any switch does, never whole on its first
+/// frame, and they travel to their places.
+#[test]
+fn after_a_page_that_could_not_be_read_a_switch_brings_the_words_and_rows_in() {
+	let unread = |_| {
+		let mut data = progress_full(clock::now_ms());
+		data.progress.insert(SPARSE.into(), Read::Failed("The space could not be read.".into()));
+		data
+	};
+	let (mut cx, window, _) = open_in(size(px(1440.), px(HEIGHT)), unread, Place::Space { id: SPARSE.into(), page: SpacePage::Progress });
+	settle(&mut cx, window);
+	switch_to(&mut cx, window, FULL);
+	next_frame(&mut cx, window);
+	let first = words_and_first_row(&mut cx, window);
+	settle(&mut cx, window);
+	let rest = words_and_first_row(&mut cx, window);
+	assert!((first.0 - rest.0).abs() > 12., "the large words were whole in their place on the switch's first frame: {first:?}, {rest:?} at rest");
+	let (Some(first_row), Some(rest_row)) = (first.1, rest.1) else { panic!("the sidebar's rows are not drawn: {first:?}, {rest:?} at rest") };
+	assert!((first_row - rest_row).abs() > 12., "the sidebar's rows were whole in their place on the switch's first frame: {first_row} against {rest_row} at rest");
 }
