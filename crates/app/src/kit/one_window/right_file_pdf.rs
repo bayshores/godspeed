@@ -8,13 +8,13 @@ use gpui_kit::component::Sizable as _;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, ImageSource, MouseButton, RenderImage, ScrollHandle, SharedString, TestSupportExt as _, Window, div, img, point, px};
+use gpui_kit::{AnyElement, App, Entity, ImageSource, MouseButton, RenderImage, ScrollHandle, SharedString, TestSupportExt as _, Window, black, div, img, point, px, white};
 
 use super::RIGHT_COL_W;
 use super::right_file::{FileSnapshot, OnEnlarge, OnPageChange, PAGE, RightFileData};
 use crate::kit::cull::{ViewportBand, ViewportSlot, plan_viewport};
 use crate::kit::keys::{Key, KeyKind};
-use crate::kit::lesson::figure_image::inked_image;
+use crate::kit::lesson::figure_image::{PictureState, inked_image, inked_image_state};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
@@ -32,8 +32,8 @@ struct PdfNavState {
 	file_id: Option<SharedString>,
 	page: usize,
 	mode: Option<PdfViewMode>,
-	/// Last page in `SinglePage` mode that decoded into a viewable image for `file_id`.
-	shown_page: Option<usize>,
+	/// Last page and decoded image shown in `SinglePage` mode for `file_id`.
+	shown: Option<(usize, Arc<RenderImage>)>,
 }
 
 fn page_content_width(body_scroll: &ScrollHandle) -> f32 {
@@ -64,7 +64,7 @@ fn sync_pdf_scroll(
 		state.page = cur;
 		state.mode = Some(file.view_mode);
 		if file_changed {
-			state.shown_page = None;
+			state.shown = None;
 		}
 	});
 	match file.view_mode {
@@ -94,27 +94,27 @@ fn single_page_card(
 	cx: &mut App,
 ) -> AnyElement {
 	let cur_bytes = snap.pdf_pages.iter().find(|(p, _)| *p == cur).map(|(_, b)| b);
-	let cur_pic = cur_bytes.and_then(|raw| inked_image(raw, true, cx));
-	let decode_err = (cur_bytes.is_some() && cur_pic.is_none()).then_some("Couldn't display this page.");
-	let cur_err = snap.pdf_error.as_deref().or(decode_err);
+	let cur_state = cur_bytes.map(|raw| inked_image_state(raw, true, cx));
 
-	// Hold the previous viewable slide until the target page is decoded and ready to display.
-	let (display_page, display_pic, display_err, loading) = if let Some(pic) = cur_pic {
-		if nav_state.read(cx).shown_page != Some(cur) {
-			nav_state.update(cx, |state, _| state.shown_page = Some(cur));
+	// Hold the previous viewable slide (darkened with a centered spinner) until the target page is
+	// fully decoded (`PictureState::Ready`), so switching never flashes an error or shrinks the card.
+	let (display_page, display_pic, display_err, loading) = match cur_state {
+		Some(PictureState::Ready(pic)) => {
+			let needs_update = nav_state.read(cx).shown.as_ref().is_none_or(|(p, _)| *p != cur);
+			if needs_update {
+				nav_state.update(cx, |state, _| state.shown = Some((cur, pic.clone())));
+			}
+			(cur, Some(pic), None, false)
 		}
-		(cur, Some(pic), None, false)
-	} else if cur_err.is_some() {
-		(cur, None, cur_err, false)
-	} else {
-		let prev = nav_state
-			.read(cx)
-			.shown_page
-			.filter(|&p| p != cur)
-			.and_then(|p| snap.pdf_pages.iter().find(|(k, _)| *k == p).and_then(|(_, b)| inked_image(b, true, cx)).map(|pic| (p, pic)));
-		match prev {
-			Some((prev_page, prev_pic)) => (prev_page, Some(prev_pic), None, true),
-			None => (cur, None, None, snap.pdf_loading || cur_bytes.is_none()),
+		Some(PictureState::Failed) => (cur, None, Some("Couldn't display this page."), false),
+		Some(PictureState::Pending) | None => {
+			if let Some(err) = snap.pdf_error.as_deref() {
+				(cur, None, Some(err), false)
+			} else if let Some((prev_page, prev_pic)) = nav_state.read(cx).shown.clone() {
+				(prev_page, Some(prev_pic), None, true)
+			} else {
+				(cur, None, None, snap.pdf_loading || cur_bytes.is_none() || matches!(cur_state, Some(PictureState::Pending)))
+			}
 		}
 	};
 
@@ -231,8 +231,6 @@ fn warm_paper_page_card(
 	let head_bg = strip_bg.blend(accent.opacity((0.32 * tether_t).max(0.18 * selected_t)));
 	let label = if is_slides { format!("Slide {page_num}") } else { format!("Page {page_num}") };
 	let radius = tokens.radius.row;
-	let spin = (loading && !cx.reduce_motion()).then(|| Spinner::new().color(paper_muted).with_size(px(12.)).into_any_element());
-
 	let head_bar = h_flex()
 		.id(reg(&format!("ow-file:page-head-{page_num}")))
 		.w_full()
@@ -243,10 +241,9 @@ fn warm_paper_page_card(
 		.items_center()
 		.justify_between()
 		.child(Words::new(label, Role::Count, paper_ink).named(PAGE, &format!("page-label-{page_num}")))
-		.children(spin)
 		.test_support();
 
-	let body = pdf_page_body((name, page_num, aspect, fixed_body_h), (picture, pdf_error, paper_muted), on_enlarge, cx);
+	let body = pdf_page_body((name, page_num, aspect, fixed_body_h), (picture, pdf_error, paper_muted, loading), on_enlarge, cx);
 
 	let card = v_flex()
 		.w_full()
@@ -274,7 +271,7 @@ fn warm_paper_page_card(
 
 fn pdf_page_body(
 	(name, page_num, aspect, fixed_body_h): (&str, usize, f32, Option<f32>),
-	(picture, pdf_error, paper_muted): (Option<Arc<gpui_kit::RenderImage>>, Option<&str>, gpui_kit::Hsla),
+	(picture, pdf_error, paper_muted, loading): (Option<Arc<RenderImage>>, Option<&str>, gpui_kit::Hsla, bool),
 	on_enlarge: Option<&OnEnlarge>,
 	cx: &App,
 ) -> AnyElement {
@@ -287,7 +284,7 @@ fn pdf_page_body(
 		} else {
 			aspect
 		};
-		let frame = div().id(reg(&format!("ow-file:pdf-page-{page_num}"))).w_full().overflow_hidden().rounded_b(radius);
+		let frame = div().id(reg(&format!("ow-file:pdf-page-{page_num}"))).relative().w_full().overflow_hidden().rounded_b(radius);
 		let sized = match fixed_body_h {
 			Some(h) => frame.h(px(h)),
 			None => frame.aspect_ratio(page_aspect),
@@ -304,7 +301,23 @@ fn pdf_page_body(
 			}
 			None => sized,
 		};
-		return sized.child(img(ImageSource::Render(picture)).size_full().rounded_b(radius)).test_support().into_any_element();
+		let scrim = loading.then(|| {
+			let spin = (!cx.reduce_motion()).then(|| Spinner::new().color(white()).with_size(px(20.)).into_any_element());
+			div()
+				.absolute()
+				.inset_0()
+				.rounded_b(radius)
+				.bg(black().opacity(0.32))
+				.flex()
+				.items_center()
+				.justify_center()
+				.children(spin)
+		});
+		return sized
+			.child(img(ImageSource::Render(picture)).size_full().rounded_b(radius))
+			.children(scrim)
+			.test_support()
+			.into_any_element();
 	}
 	if let Some(err) = pdf_error {
 		let box_el = div().w_full().p(px(14.)).child(Words::new(err.to_owned(), Role::Ui, tokens.error_ink()).named(PAGE, "pdf-error").wraps());
