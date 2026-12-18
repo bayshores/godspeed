@@ -120,7 +120,7 @@ pub(crate) fn copied_file_problem(name: &str, bytes: &[u8]) -> Option<String> {
 /// Copies a file the learner added into the space (Add files, a drop on the Files page, the
 /// first-run setup): study material until its first read sorts it.
 pub fn add_copied_file(app: &Arc<App>, space_id: &str, name: &str, bytes: &[u8]) -> SpaceOutcome<Json> {
-	add_file(app, space_id, name, bytes, None, false)
+	add_file(app, space_id, name, bytes, None, false, true)
 }
 
 /// A file the agent writes from text (add_space_file with name and text, import_notes), marked
@@ -133,7 +133,7 @@ pub(crate) fn write_agent_file(app: &Arc<App>, space_id: &str, name: &str, bytes
 	let written = match same {
 		Some(file) if file["written"] == Json::Bool(true) => replace_copied_file(app, space_id, file["id"].str_or_empty(), bytes, kind).map(|f| (f, true)),
 		Some(_) => return Err(format!("This space already has a file named {name} that this tool can't replace. Pick another name, or ask the learner to remove the old one.")),
-		None => add_file(app, space_id, name, bytes, Some(kind), true).map(|f| (f, false)),
+		None => add_file(app, space_id, name, bytes, Some(kind), true, false).map(|f| (f, false)),
 	};
 	written.map_err(|failure| failure.error)
 }
@@ -163,7 +163,7 @@ pub(super) fn copied_entry(id: &str, name: &str, kind: Option<FileKind>, written
 
 /// `kind`: the kind the agent gave, which stays; None for the learner's own file, which its first
 /// read sorts.
-fn add_file(app: &Arc<App>, space_id: &str, name: &str, bytes: &[u8], kind: Option<FileKind>, written: bool) -> SpaceOutcome<Json> {
+fn add_file(app: &Arc<App>, space_id: &str, name: &str, bytes: &[u8], kind: Option<FileKind>, written: bool, reject_duplicate: bool) -> SpaceOutcome<Json> {
 	// Held from the check to the list entry: a space deleted in between would leave the copy in a
 	// folder nothing lists.
 	let _held = app.locks.lock(LockKey::Space(space_id));
@@ -174,7 +174,7 @@ fn add_file(app: &Arc<App>, space_id: &str, name: &str, bytes: &[u8], kind: Opti
 		return fail("unsupported_type", problem);
 	}
 	let clean = safe_name(name);
-	if record["files"].items().iter().any(|f| f["name"].str_or_empty().eq_ignore_ascii_case(&clean)) {
+	if reject_duplicate && record["files"].items().iter().any(|f| f["name"].str_or_empty().eq_ignore_ascii_case(&clean)) {
 		return fail("duplicate_name", format!("This space already has a file named {clean}."));
 	}
 	let id = new_file_id();
@@ -246,7 +246,7 @@ fn read_at(abs_path: &str) -> SpaceOutcome<Vec<u8>> {
 /// PDF the learner attached in a chat keeps the name they gave it.
 pub(crate) fn add_file_from_path(app: &Arc<App>, space_id: &str, abs_path: &str, kind: FileKind) -> SpaceOutcome<Json> {
 	let name = attached_pdf_name(app, abs_path).unwrap_or_else(|| node_basename(abs_path));
-	add_file(app, space_id, &name, &read_at(abs_path)?, Some(kind), false)
+	add_file(app, space_id, &name, &read_at(abs_path)?, Some(kind), false, false)
 }
 
 /// Copies in a file the agent built in the godspeed folder's made/ (a practice test, its .tex).
