@@ -170,16 +170,17 @@ pub(crate) fn derive_quiet_tokens(spec: &AppearanceSpec) -> Tokens {
 	let bar_h = gpui_kit::px((f32::from(tokens.size.bar_h) * bar_factor).round().min(56.));
 	tokens.size.bar_h = bar_h;
 	tokens.size.bar_h_narrow = bar_h * 2.;
-	// A key, a row, a chip, a field and a picker grow with their words, so a larger text size never pushes them
-	// past their edges; a smaller one keeps them at their usual height.
-	let grown = |high: Pixels| px((f32::from(high) * factor.max(1.)).round());
-	tokens.size.key = grown(tokens.size.key);
-	tokens.size.big_key = grown(tokens.size.big_key);
-	tokens.size.list_row = grown(tokens.size.list_row);
-	tokens.size.chip = grown(tokens.size.chip);
-	tokens.field.height = grown(tokens.field.height);
-	tokens.menu.row = grown(tokens.menu.row);
-	tokens.select.height = grown(tokens.select.height);
+	// A key, a row, a chip, a field and a picker grow by as much as their words' line does, so the room
+	// around the words stays as it is at the usual size; a smaller text size keeps them as they are.
+	let (base, scaled) = (tokens.base_type, tokens.type_);
+	let grown = |high: Pixels, words: fn(&TypeScale) -> TypeRole| high + (words(&scaled).line - words(&base).line).max(px(0.));
+	tokens.size.key = grown(tokens.size.key, |t| t.key);
+	tokens.size.big_key = grown(tokens.size.big_key, |t| t.section);
+	tokens.size.list_row = grown(tokens.size.list_row, |t| t.ui);
+	tokens.size.chip = grown(tokens.size.chip, |t| t.small);
+	tokens.field.height = grown(tokens.field.height, |t| t.body);
+	tokens.menu.row = grown(tokens.menu.row, |t| t.ui);
+	tokens.select.height = grown(tokens.select.height, |t| t.ui);
 	tokens
 }
 
@@ -195,9 +196,28 @@ mod tests {
 		assert_eq!((tokens.surface.page, tokens.text.one, tokens.glass.panel), (glass.surface.page, glass.text.one, glass.glass.panel));
 		assert_eq!(tokens.fonts.reading.as_ref(), "Georgia");
 		assert_eq!(tokens.type_.body.size, px(19.));
-		assert_eq!(tokens.size.key, px(50.), "a key grows with its words");
+		assert_eq!(tokens.size.key, px(45.), "a key grows by as much as its words' line: 21 to 26");
 		assert_eq!(derive_quiet_tokens(&AppearanceSpec { font_family: None, text_size: 0.75 }).size.key, glass.size.key, "a smaller text size keeps a key at least a key high");
 		assert_eq!(tokens.base_type.ui.size, px(15.), "unscaled type ladder stays at 100%");
+	}
+
+	/// Each box grows by as much as the line of the words it holds, so their room stays as it was.
+	#[test]
+	fn a_larger_text_size_grows_each_box_by_its_words_line() {
+		let (usual, larger) = (quiet::tokens(), derive_quiet_tokens(&AppearanceSpec { font_family: None, text_size: 1.25 }));
+		let more = |words: fn(&TypeScale) -> TypeRole| words(&larger.type_).line - words(&usual.base_type).line;
+		let grew = [
+			("a key", larger.size.key - usual.size.key, more(|t| t.key)),
+			("a big key", larger.size.big_key - usual.size.big_key, more(|t| t.section)),
+			("a long list's row", larger.size.list_row - usual.size.list_row, more(|t| t.ui)),
+			("a chip", larger.size.chip - usual.size.chip, more(|t| t.small)),
+			("a field", larger.field.height - usual.field.height, more(|t| t.body)),
+			("a menu's row", larger.menu.row - usual.menu.row, more(|t| t.ui)),
+			("a picker", larger.select.height - usual.select.height, more(|t| t.ui)),
+		];
+		for (what, grown, words) in grew {
+			assert_eq!(grown, words, "{what} grew by {grown:?}, its words' line by {words:?}");
+		}
 	}
 
 	#[test]

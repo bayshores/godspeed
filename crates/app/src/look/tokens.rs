@@ -288,10 +288,10 @@ pub(crate) struct Sizes {
 	/// A key's height (40 px at the usual text size, growing with a larger one), which every key
 	/// outside the top bar has at least.
 	pub(crate) key: Pixels,
-	/// A big key's height, for a page's main action (48 px, growing as a key does).
+	/// A big key's height, for a page's main action (48 px, growing by as much as its legend's line).
 	pub(crate) big_key: Pixels,
 	/// A row of a long list that draws only the rows in sight, so every row is this high (44 px,
-	/// growing as a key does).
+	/// growing by as much as its words' line).
 	pub(crate) list_row: Pixels,
 	/// A chip tag height (`24 px`).
 	pub(crate) chip: Pixels,
