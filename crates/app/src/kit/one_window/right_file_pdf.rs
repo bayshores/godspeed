@@ -15,6 +15,7 @@ use super::right_file::{FileSnapshot, OnEnlarge, OnPageChange, PAGE, RightFileDa
 use crate::kit::cull::{ViewportBand, ViewportSlot, plan_viewport};
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::lesson::figure_image::{PictureState, inked_image, inked_image_state};
+use crate::kit::scroll_edges::SCROLL_GUTTER;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
@@ -24,7 +25,7 @@ use crate::view_state::PdfViewMode;
 
 const PAGE_HEAD_H: f32 = 28.;
 const PAGE_GAP: f32 = 10.;
-const BODY_PAD_X: f32 = 24.;
+const BODY_PAD_L: f32 = 12.;
 const CONTINUOUS_BORDER: f32 = 2.;
 
 #[derive(Default)]
@@ -38,8 +39,8 @@ struct PdfNavState {
 
 fn page_content_width(body_scroll: &ScrollHandle) -> f32 {
 	let measured = f32::from(body_scroll.bounds().size.width);
-	let outer = if measured > BODY_PAD_X * 2. { measured } else { RIGHT_COL_W };
-	(outer - BODY_PAD_X).max(160.)
+	let outer = if measured > BODY_PAD_L * 2. { measured } else { RIGHT_COL_W - SCROLL_GUTTER };
+	(outer - BODY_PAD_L).max(160.)
 }
 
 fn sync_pdf_scroll(

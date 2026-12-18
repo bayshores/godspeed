@@ -111,7 +111,7 @@ pub(crate) fn right_file_view(
 			.w_full()
 			.overflow_y_scroll()
 			.track_scroll(file.body_scroll)
-			.px(px(12.))
+			.pl(px(12.))
 			.pb(px(16.))
 			.child(content)
 			.test_support();
