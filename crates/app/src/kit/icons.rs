@@ -17,6 +17,7 @@ icon_assets!(
 		CalendarClock,
 		ChartLine,
 		CircleDashed,
+		CircleQuestionMark,
 		Code,
 		CornerDownLeft,
 		Cpu,

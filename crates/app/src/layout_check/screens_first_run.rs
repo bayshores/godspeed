@@ -198,6 +198,28 @@ fn check_onboarding_flow(cx: &mut HeadlessAppContext, window: AnyWindowHandle, f
 	if pictures && (width - 1500.).abs() < 1. {
 		headless::save_picture(cx, window, "first-run-onboarding-space-1500");
 	}
+	cx.update_window(window, |_, window, cx| window.click(ctl("onboarding", "space-help"), cx)).unwrap();
+	settle(cx, window);
+	assert!(
+		cx.update_window(window, |_, window, _| {
+			window.try_find(reg("popup:onboarding-space-help")).is_some()
+				&& window.try_find(gpui_kit::ElementId::Name("txt:onboarding:help-lessons-title".into())).is_some()
+				&& window.try_find(gpui_kit::ElementId::Name("txt:onboarding:help-graph-title".into())).is_some()
+		})
+		.unwrap(),
+		"Onboarding space help popup did not open at {width}"
+	);
+	let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
+	let breaches = super::overlay_breaches(found, viewport, "reg:popup:onboarding-space-help");
+	assert!(breaches.is_empty(), "onboarding-space-help at {width}x{HEIGHT} broke rules:\n{}", breaches.join("\n"));
+	let asked = frames_asked_at_rest(cx, window);
+	assert_eq!(asked, 0, "onboarding-space-help at {width}x{HEIGHT} kept asking for {asked} frames at rest");
+	cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
+	settle(cx, window);
+	assert!(
+		cx.update_window(window, |_, window, _| window.try_find(reg("popup:onboarding-space-help")).is_none()).unwrap(),
+		"Escape did not close onboarding space help popup at {width}"
+	);
 
 	cx.update_window(window, |_, window, cx| window.click(ctl("onboarding", "space-continue"), cx)).unwrap();
 	settle(cx, window);

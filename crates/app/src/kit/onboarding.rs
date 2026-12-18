@@ -9,16 +9,17 @@ use std::time::Duration;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{Animation, AnimationExt as _, AnyElement, App, Bounds, ElementId, Entity, PathBuilder, SharedString, TestSupportExt as _, Window, canvas, div, fill, point, px, size};
+use gpui_kit::{Anchor, Animation, AnimationExt as _, AnyElement, App, Bounds, ElementId, Entity, PathBuilder, SharedString, TestSupportExt as _, Window, canvas, div, fill, point, px, size};
 
 use super::agent_card::{draw_agent_card, draw_agent_compact};
 use super::field::field;
 use super::files_in::{DropSpec, drop_zone};
-use super::keys;
+use super::keys::{self, Key, KeyKind};
+use super::popup;
 use super::sheet::sheet;
 use super::title_strip;
 use super::words::{Role, Words};
-use super::{reg, reg_fills};
+use super::{ctl, reg, reg_fills};
 use crate::frame::window::MAC_TITLE_STRIP;
 use crate::look::ActiveLook as _;
 use crate::look::moves::{Curve, Move};
@@ -27,6 +28,7 @@ use crate::motion::moment::Moment;
 use crate::pages::onboarding::{OnboardingPage, OnboardingStep, picked_summary};
 
 const PAGE: &str = "onboarding";
+const SPACE_HELP_POPUP: &str = "onboarding-space-help";
 const OB_EASE_OUT: Curve = Curve::Bezier(0.2, 0., 0., 1.);
 /// Constellation sky intro timing milestones.
 const OB_FIRST_DOT_MS: u64 = 600;
@@ -390,8 +392,19 @@ fn draw_step_bar(at: u8, cx: &App) -> AnyElement {
 		.into_any_element()
 }
 
-fn step_sheet(at: u8, title: &'static str, sub: &'static str, body: Vec<AnyElement>, cx: &App) -> AnyElement {
+fn step_sheet(at: u8, title: &'static str, sub: &'static str, sub_end: Option<AnyElement>, body: Vec<AnyElement>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
+	let sub_words = Words::new(sub, Role::Section, tokens.text.two).named(PAGE, &format!("sub-{at}")).wraps();
+	let sub_row = match sub_end {
+		Some(end) => h_flex()
+			.w_full()
+			.items_start()
+			.gap(px(12.))
+			.child(div().flex_1().min_w_0().child(sub_words))
+			.child(div().flex_none().child(end))
+			.into_any_element(),
+		None => sub_words.into_any_element(),
+	};
 	v_flex()
 		.w_full()
 		.max_w(px(600.))
@@ -413,11 +426,56 @@ fn step_sheet(at: u8, title: &'static str, sub: &'static str, body: Vec<AnyEleme
 						.w_full()
 						.gap(px(6.))
 						.child(page_heading(title, &format!("title-{at}"), false, cx))
-						.child(Words::new(sub, Role::Section, tokens.text.two).named(PAGE, &format!("sub-{at}")).wraps()),
+						.child(sub_row),
 				)
 				.children(body)
 				.test_support(),
 		)
+		.into_any_element()
+}
+
+fn draw_space_help(window: &mut Window, cx: &mut App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let open = popup::is_shown(SPACE_HELP_POPUP, cx);
+	let trigger = Key::new(ctl(PAGE, "space-help"), KeyKind::Tile)
+		.size(tokens.size.key)
+		.justify_center()
+		.aria_label("What are lessons and the graph?")
+		.aria_expanded(open)
+		.tip("What are lessons and the graph?")
+		.child(Icon::new(IconName::CircleQuestionMark).size(px(18.)).text_color(tokens.text.two));
+	popup::card(
+		SPACE_HELP_POPUP,
+		trigger,
+		Anchor::TopRight,
+		|_, _, cx| space_help_body(cx),
+		window,
+		cx,
+	)
+}
+
+fn space_help_body(cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let item = |heading: &'static str, body: &'static str, thing: &'static str| {
+		v_flex()
+			.w_full()
+			.gap(px(4.))
+			.child(Words::new(heading, Role::Section, tokens.bar.ink).named(PAGE, &format!("help-{thing}-title")))
+			.child(Words::new(body, Role::Ui, tokens.bar.muted).named(PAGE, &format!("help-{thing}-body")).wraps())
+	};
+	v_flex()
+		.w_full()
+		.gap(px(14.))
+		.child(item(
+			"Lessons",
+			"Guided chats where your teacher works through your topic one step at a time, checks your understanding with questions, and brings old questions back when they are due.",
+			"lessons",
+		))
+		.child(item(
+			"Graph",
+			"A visual map of the topics and facts you have studied in this space, tracking what you know and where you got stuck so every new lesson picks up where you left off.",
+			"graph",
+		))
 		.into_any_element()
 }
 
@@ -455,6 +513,7 @@ fn draw_teacher_step(page: &Entity<OnboardingPage>, ready: bool, waiting: bool, 
 		1,
 		"Your teacher",
 		"godspeed teaches through Claude Code or Codex, on the plan you already have.",
+		None,
 		vec![card, footer.into_any_element()],
 		cx,
 	)
@@ -537,10 +596,12 @@ fn draw_space_step(page: &Entity<OnboardingPage>, waiting: bool, window: &mut Wi
 		body.push(el);
 	}
 	body.push(footer.into_any_element());
+	let help = draw_space_help(window, cx);
 	step_sheet(
 		2,
 		"Add your first space",
 		"Each space gets its own lessons and graph. Add files now or start from a goal.",
+		Some(help),
 		body,
 		cx,
 	)
