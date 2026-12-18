@@ -141,8 +141,8 @@ pub(crate) fn space_row_key(page: &str, key: RowKey, space_color: Option<usize>,
 /// room stays empty, so nothing beside it moves when words typed bring it in; one that comes
 /// switched off, or as Study file, is a little narrower or wider.
 pub(crate) fn send_key(page: &str, key: RowKey, nothing_to_send: bool, space_color: Option<usize>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let focus_mv = cx.look().moves.focus;
-	let shown = window.with_element_namespace(ctl(page, key.thing), |window| motion::to("shown", if nothing_to_send { 0. } else { 1. }, focus_mv, Travel::Tone, window, cx));
+	let key_mv = cx.look().moves.key;
+	let shown = window.with_element_namespace(ctl(page, key.thing), |window| motion::to("shown", if nothing_to_send { 0. } else { 1. }, key_mv, Travel::Tone, window, cx));
 	if shown <= 0. {
 		// Unseen words of no name, so neither tests nor VoiceOver find a key there.
 		let tokens = &cx.look().tokens;

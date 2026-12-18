@@ -262,6 +262,7 @@ pub(crate) fn moves() -> Moves {
 		done: DoneMoves { check: Move::ms(160, out) },
 		glide: Move::ms(220, out),
 		focus: Move::ms(110, out),
+		key: Move::ms(240, ease),
 		arrive: Move::ms(160, out),
 		rise: Rise { enter: Move::ms(160, out), by: px(4.) },
 		turn: Move::ms(160, out),

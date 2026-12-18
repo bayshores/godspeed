@@ -28,6 +28,8 @@ pub(crate) struct Moves {
 	pub(crate) glide: Move,
 	/// A field's box steps up as it takes the keys, and a control's ring fades in and out.
 	pub(crate) focus: Move,
+	/// A key coming into its row and leaving it, as Send does when there is something to send.
+	pub(crate) key: Move,
 	/// A row arriving in a list fades in.
 	pub(crate) arrive: Move,
 	/// A thing arriving once in its place (`.lh-rise`), as a dialog's foot question does.

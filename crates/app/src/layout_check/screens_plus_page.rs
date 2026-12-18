@@ -233,3 +233,52 @@ fn the_plus_key_makes_a_space_to_type_in_and_an_untouched_one_goes_when_left() {
 	settle(&mut cx, window);
 	assert!(app.stores.spaces.get_space(&used).is_some(), "a new space with a chat in it was removed");
 }
+
+/// How far `send`'s look has come from `from` toward `to` in each of `shots`, from 0 to 1, by the
+/// mean brightness of its room.
+fn shares(shots: &[headless::Picture], from: &headless::Picture, to: &headless::Picture, send: gpui_kit::Bounds<Pixels>) -> Vec<f64> {
+	let mean = |shot: &headless::Picture| {
+		let at = |value: Pixels| (f32::from(value) * shot.scale) as u32;
+		let (left, top, right, bottom) = (at(send.left()), at(send.top()), at(send.right()), at(send.bottom()));
+		let sum: f64 = (top..bottom).flat_map(|y| (left..right).map(move |x| (x, y))).map(|(x, y)| shot.image.get_pixel(x, y).0[..3].iter().map(|&c| f64::from(c)).sum::<f64>()).sum();
+		sum / f64::from((right - left) * (bottom - top))
+	};
+	let (start, end) = (mean(from), mean(to));
+	shots.iter().map(|shot| (mean(shot) - start) / (end - start)).collect()
+}
+
+/// The frames of the next `count` at 120 a second, each drawn.
+fn film(cx: &mut HeadlessAppContext, window: AnyWindowHandle, count: usize) -> Vec<headless::Picture> {
+	(0..count)
+		.map(|_| {
+			cx.background_executor.advance_clock(std::time::Duration::from_micros(8333));
+			cx.run_until_parked();
+			cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+			headless::picture(cx, window, "plus-send-frame")
+		})
+		.collect()
+}
+
+/// Send fades in as the first letter is typed and out as the box is cleared, evenly: no frame at
+/// 120 a second moves its look by more than a tenth, and it is whole within a third of a second.
+#[test]
+fn send_fades_in_and_out_evenly() {
+	let (_scratch, app) = silent_scratch_app();
+	let (mut cx, window, frame) = open_live(app.clone(), 1440., Place::NewSpace);
+	wait_for_made_space(&mut cx, window, &frame, &app, None);
+	settle(&mut cx, window);
+	let empty = headless::picture(&mut cx, window, "plus-send-empty");
+	cx.update_window(window, |_, window, cx| window.input("A", cx)).unwrap();
+	let coming = film(&mut cx, window, 40);
+	settle(&mut cx, window);
+	let send = cx.update_window(window, |_, window, _| window.find(ctl("study", "ask")).bounds()).unwrap();
+	let whole = headless::picture(&mut cx, window, "plus-send-whole");
+	cx.update_window(window, |_, window, cx| window.press("backspace", cx)).unwrap();
+	let going = film(&mut cx, window, 40);
+	for (name, shots, from, to) in [("in", &coming, &empty, &whole), ("out", &going, &whole, &empty)] {
+		let line = shares(shots, from, to, send);
+		let step = line.windows(2).map(|pair| (pair[1] - pair[0]).abs()).fold(0., f64::max);
+		assert!(step <= 0.1, "Send fading {name} moves {step:.2} of its look in one frame: {line:.2?}");
+		assert!((line[39] - 1.).abs() < 0.02, "Send fading {name} is not done in a third of a second: {line:.2?}");
+	}
+}

@@ -100,13 +100,13 @@ pub(super) fn check_stages(cx: &mut HeadlessAppContext, window: AnyWindowHandle,
 /// does not compile until a test in this file exercises its start, middle and end.
 fn every_move_kind_in_moves_is_named(moves: &Moves) -> usize {
 	let Moves {
-		hover, press, page, next, placeholder, fill, column_open, meter, done, glide, focus, arrive,
+		hover, press, page, next, placeholder, fill, column_open, meter, done, glide, focus, key, arrive,
 		rise, turn, lesson, pop, dialog, column_close, tint, backdrop, bar_lines,
 	} = moves;
 	[
 		hover.enter.length, hover.leave.length, press.down.length, page.enter.length, next.enter.length,
 		placeholder.reveal.length, fill.length, column_open.length,
-		meter.first.length, done.check.length, glide.length, focus.length, arrive.length, rise.enter.length,
+		meter.first.length, done.check.length, glide.length, focus.length, key.length, arrive.length, rise.enter.length,
 		turn.length, lesson.wait.length, pop.enter.length, dialog.enter.length, column_close.length, tint.length,
 		backdrop.length, bar_lines.length,
 	]
@@ -117,7 +117,7 @@ fn every_move_kind_in_moves_is_named(moves: &Moves) -> usize {
 #[test]
 fn hover_press_and_focus_break_no_rule_and_rest_quietly() {
 	let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
-	assert_eq!(cx.update(|cx| every_move_kind_in_moves_is_named(&cx.look().moves)), 22);
+	assert_eq!(cx.update(|cx| every_move_kind_in_moves_is_named(&cx.look().moves)), 23);
 	settle(&mut cx, window);
 	let center = cx.update_window(window, |_, window, _| window.find(ctl("nav", "space-spc_prob")).bounds().center()).unwrap();
 	cx.update_window(window, |_, window, cx| window.pointer_move(center, None, cx)).unwrap();
@@ -131,6 +131,19 @@ fn hover_press_and_focus_break_no_rule_and_rest_quietly() {
 	cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.take_keys(window, cx))).unwrap();
 	press_key(&mut cx, window, "tab");
 	check_stages(&mut cx, window, 60, 200, "focus ring", check_drawn);
+}
+
+/// Covers `key`: Send comes into the space's Ask box as the first letter is typed and leaves as
+/// the box is cleared, breaking no rule on its way and resting quietly.
+#[test]
+fn send_comes_into_the_box_and_leaves_breaking_no_rule() {
+	let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
+	settle(&mut cx, window);
+	let input = cx.update(|cx| frame.read(cx).ask_page().read(cx).writing().read(cx).input().clone());
+	super::lesson_views::type_into(&mut cx, window, &input, "A");
+	check_stages(&mut cx, window, 120, 400, "Send coming in", check_drawn);
+	press_key(&mut cx, window, "backspace");
+	check_stages(&mut cx, window, 120, 400, "Send leaving", check_drawn);
 }
 
 /// Covers `tint`: the window's tint glides from one space's color to another's through a middle of
