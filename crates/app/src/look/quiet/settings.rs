@@ -47,7 +47,8 @@ pub(crate) fn settings(model: &SettingsModel, room: Room, window: &mut Window, c
 	let tokens = &cx.look().tokens;
 	let side = tokens.space.page_side.at(room.width);
 	let page_max_w = tokens.size.page_max_w;
-	let room_w = f32::from(room.size.width);
+	// A larger text size lays the page out as a narrower window would, so its columns keep their words.
+	let room_w = tokens.laid_width(f32::from(room.size.width));
 	let narrow = room_w < 900.;
 	let wide_appearance = room_w >= 1060.;
 	let wide_two_col = room_w >= SETTINGS_TWO_COL_MIN;

@@ -165,7 +165,7 @@ fn page_actions(parts: &FrameParts, wide: f32, window: &mut Window, cx: &mut App
 		}
 		Head::Lesson { space, lesson, plugins } => {
 			let graph = space.as_ref().map(|sp| graph_word(&parts.frame, &sp.id, (false, wide), window, cx));
-			lesson_bar_words(lesson, plugins.as_ref(), graph, parts.has_right_column(window), wide, window, cx)
+			lesson_bar_words(lesson, plugins.as_ref(), graph, parts.has_right_column(window, cx), wide, window, cx)
 		}
 		Head::Mock { mock, .. } => mock_bar_words(mock, window, cx),
 		Head::Deadline(info) => {
@@ -199,7 +199,7 @@ fn sidebar_toggle(parts: &FrameParts, cx: &App) -> Option<BarWord> {
 /// The right column's toggle (`ctl:head:right-col`, `⌥⌘B`), on a workspace with a right column
 /// (`>= TWO_COL_AT`). It is never lit; its column shows whether it is open.
 fn right_column_toggle(parts: &FrameParts, window: &Window, cx: &App) -> Option<BarWord> {
-	if !parts.has_right_column(window) {
+	if !parts.has_right_column(window, cx) {
 		return None;
 	}
 	let (frame, open) = (parts.frame.clone(), parts.right_col_open);

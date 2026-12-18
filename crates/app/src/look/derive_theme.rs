@@ -182,13 +182,16 @@ pub(crate) fn derive_quiet_tokens(spec: &AppearanceSpec) -> Tokens {
 	let (base, scaled) = (tokens.base_type, tokens.type_);
 	let grown = |high: Pixels, words: fn(&TypeScale) -> TypeRole| high + (words(&scaled).line - words(&base).line).max(px(0.));
 	tokens.size.key = grown(tokens.size.key, |t| t.key);
+	tokens.size.title_row = grown(tokens.size.title_row, |t| t.key);
 	tokens.size.big_key = grown(tokens.size.big_key, |t| t.section);
 	tokens.size.list_row = grown(tokens.size.list_row, |t| t.ui);
 	tokens.size.chip = grown(tokens.size.chip, |t| t.small);
 	tokens.field.height = grown(tokens.field.height, |t| t.body);
 	tokens.menu.row = grown(tokens.menu.row, |t| t.ui);
 	tokens.select.height = grown(tokens.select.height, |t| t.ui);
-	tokens.card.width = (tokens.card.width * tokens.text_grow()).round();
+	// A width that holds words grows by as much as its words do.
+	let widen = |width: Pixels| px(tokens.widen(f32::from(width)));
+	(tokens.card.width, tokens.menu.width, tokens.size.page_max_w) = (widen(tokens.card.width), widen(tokens.menu.width), widen(tokens.size.page_max_w));
 	tokens
 }
 
@@ -218,6 +221,9 @@ mod tests {
 		assert_eq!(twice.type_.ui.size, usual.base_type.ui.size * 2.);
 		assert_eq!(twice.type_.large.size, usual.base_type.large.size + usual.base_type.reading.size);
 		assert_eq!(twice.text_grow(), 2.);
+		let wide = |tokens: &Tokens| (tokens.card.width, tokens.menu.width, tokens.size.page_max_w);
+		let (card, menu, page) = wide(&usual);
+		assert_eq!(wide(&twice), (card * 2., menu * 2., page * 2.), "a card, a menu and a page hold words, so they widen with them");
 		let smaller = derive_quiet_tokens(&AppearanceSpec { font_family: None, text_size: 0.75 });
 		assert_eq!(smaller.type_.large.size, (usual.base_type.large.size * 0.75).round(), "a smaller text size shrinks a heading in step");
 	}
@@ -238,6 +244,10 @@ mod tests {
 		];
 		for (what, grown, words) in grew {
 			assert_eq!(grown, words, "{what} grew by {grown:?}, its words' line by {words:?}");
+		}
+		for tokens in [&usual, &larger] {
+			let pill = tokens.size.key + px(2. * crate::kit::notice::PILL_PAD_Y);
+			assert_eq!(tokens.size.title_row, pill, "a corner card's title row stays as tall as the notice pill");
 		}
 	}
 

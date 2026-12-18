@@ -1,4 +1,4 @@
-//! A space's right workspace column (`368 px` wide):
+//! A space's right workspace column (`368 px` wide at the usual text size):
 //! stationary `40 px` `Plan / File / Deadlines` mode switcher (omitted when only `Deadlines` is
 //! active) with `motion::fill::sliding`, status-colored badges, smooth non-blanking tab body
 //! entrance settle (`0.45 -> 1.0`, `4 -> 0 pt`), and fading `motion::inert` `Plan` tab on `End plan`.

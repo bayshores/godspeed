@@ -32,8 +32,7 @@ const PAD: f32 = 7.;
 /// How wide the panel may be at the text size in use: a larger one widens it by as much as its
 /// names grow, so it shows as much of each name as at the usual size.
 pub(crate) fn bounds(cx: &App) -> PaneBounds {
-	let grow = cx.look().tokens.text_grow();
-	let scaled = |width: f32| (width * grow).round();
+	let scaled = |width: f32| cx.look().tokens.widen(width);
 	PaneBounds { initial: scaled(USUAL_BOUNDS.initial), min: scaled(USUAL_BOUNDS.min), max: scaled(USUAL_BOUNDS.max) }
 }
 

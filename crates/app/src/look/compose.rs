@@ -5,7 +5,7 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui_kit::{AnyElement, Bounds, Entity, FocusHandle, Pixels, SharedString, Size, Window, px};
+use gpui_kit::{AnyElement, App, Bounds, Entity, FocusHandle, Pixels, SharedString, Size, Window, px};
 
 use crate::kit::one_window::fits_two_columns;
 use crate::kit::space_sidebar::Slide;
@@ -214,8 +214,8 @@ impl FrameParts {
 
 	/// Whether this frame draws a chat's right column: the page is as wide as the chat's own
 	/// layout asks (`fits_two_columns`), so the bar's key and the column come and go together.
-	pub(crate) fn has_right_column(&self, window: &Window) -> bool {
-		self.chat_in_space && fits_two_columns(self.page_width(window))
+	pub(crate) fn has_right_column(&self, window: &Window, cx: &App) -> bool {
+		self.chat_in_space && fits_two_columns(self.page_width(window), cx)
 	}
 }
 

@@ -209,6 +209,7 @@ fn sizes() -> Sizes {
 		bar_h_narrow: px(96.),
 		page_max_w: px(1460.),
 		key: px(40.),
+		title_row: px(52.),
 		big_key: px(48.),
 		list_row: px(44.),
 		chip: px(24.),

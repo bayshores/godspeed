@@ -31,7 +31,14 @@ use crate::motion::Travel;
 use crate::motion::glide::{glide, glide_card, glide_open_held};
 use crate::pages::lesson::{Block, LessonModel, LessonPage, Waits, Work};
 
-pub(crate) const MEASURE: f32 = 668.;
+/// The reading column's widest at the usual text size: about 65 letters of reading text a line.
+const MEASURE: f32 = 668.;
+
+/// The reading column's widest: `MEASURE`, wider by as much as a larger text size grows its words,
+/// so a line holds as many letters at every size.
+pub(crate) fn measure(cx: &App) -> f32 {
+	cx.look().tokens.widen(MEASURE)
+}
 const STEPS_APART: f32 = 40.;
 pub(super) const BLOCKS_APART: f32 = 20.;
 /// Short-window viewport threshold where a newly arrived check card aligns its prompt to the top.
@@ -217,7 +224,7 @@ fn render_lesson_block(
 	};
 	let apart = if is_first { 0. } else { apart };
 	let head_label = show_step_heads.then_some(label).flatten();
-	step_block(head_label.as_ref(), &seen.plan_steps, content, MEASURE, cx).pt(px(apart)).into_any_element()
+	step_block(head_label.as_ref(), &seen.plan_steps, content, measure(cx), cx).pt(px(apart)).into_any_element()
 }
 
 fn wrap_measured_block(built: AnyElement, key: usize, cache: Rc<RefCell<BlockHeightCache>>, defer_record: bool) -> AnyElement {
@@ -318,7 +325,7 @@ pub(crate) fn reading_column(
 				let card = check_card(&model.page, asking, seen, space_color, column_w, window, cx);
 				let glided = glide(&format!("check:{}", asking.question.tool_call_id), card, window, cx);
 				let apart = if pos == 0 { 0. } else { BLOCKS_APART };
-				(step_block(None, &seen.plan_steps, glided, MEASURE, cx).pt(px(apart)).into_any_element(), ACTIVE_CHECK_CACHE_KEY)
+				(step_block(None, &seen.plan_steps, glided, measure(cx), cx).pt(px(apart)).into_any_element(), ACTIVE_CHECK_CACHE_KEY)
 			}
 		}
 	};
@@ -360,15 +367,15 @@ pub(crate) fn reading_column(
 	let wait_apart = if items.is_empty() { 0. } else if wait_label.is_some() { STEPS_APART } else { BLOCKS_APART };
 	let wait = wait_block(&model.page, seen.work.as_ref(), &seen.steps, &model.teacher, show_reading_paper, window, cx);
 	let wait_head = show_step_heads.then_some(wait_label).flatten();
-	items.push(step_block(wait_head.as_ref(), &seen.plan_steps, wait, MEASURE, cx).pt(px(if seen.work.is_some() { wait_apart } else { 0. })).into_any_element());
+	items.push(step_block(wait_head.as_ref(), &seen.plan_steps, wait, measure(cx), cx).pt(px(if seen.work.is_some() { wait_apart } else { 0. })).into_any_element());
 	// The offer waits for the teacher to be done, as the reply it stands under does.
 	let at_work = seen.work.as_ref().is_some_and(Work::is_waited_for);
 	// Folding, it keeps the space it last offered.
 	let offer = model.move_offer.clone().filter(|_| !at_work);
 	let offer = glide_open_held("lesson:move-offer", offer, |to, _, cx| div().w_full().pt(px(BLOCKS_APART)).child(move_offer_card(&model.page, &to, cx)).into_any_element(), window, cx);
-	items.push(div().w_full().max_w(px(MEASURE)).child(offer).into_any_element());
+	items.push(div().w_full().max_w(px(measure(cx))).child(offer).into_any_element());
 	let notes_strip = end_notes_block(&model.page, seen.end_notes.as_ref(), seen.end_notes_arrived, color, window, cx);
-	items.push(div().w_full().max_w(px(MEASURE)).child(notes_strip).into_any_element());
+	items.push(div().w_full().max_w(px(measure(cx))).child(notes_strip).into_any_element());
 
 	let scroll_to_item = reveal_target.or_else(|| short_check_scroll.then_some(active_item_index).flatten());
 	ColumnDraw { items, gliding, scroll_to_item }

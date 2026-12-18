@@ -61,6 +61,17 @@ impl Tokens {
 		(f32::from(self.type_.ui.size) / f32::from(self.base_type.ui.size)).max(1.)
 	}
 
+	/// A width that holds words, `points` wide at the usual text size, grown as much as its words.
+	pub(crate) fn widen(&self, points: f32) -> f32 {
+		(points * self.text_grow()).round()
+	}
+
+	/// The width a page `points` wide lays itself out at: a larger text size lays a page out as a
+	/// window narrower by as much would, drawn that much larger.
+	pub(crate) fn laid_width(&self, points: f32) -> f32 {
+		points / self.text_grow()
+	}
+
 	/// The active space's readable second ink (`--lh-spot`), or main text ink outside a space.
 	pub(crate) fn spot(&self, space_color: Option<usize>) -> Hsla {
 		space_color.map_or(self.text.one, |i| self.spaces[i % self.spaces.len()].spot)
@@ -294,6 +305,9 @@ pub(crate) struct Sizes {
 	/// A key's height (40 px at the usual text size, growing with a larger one), which every key
 	/// outside the top bar has at least.
 	pub(crate) key: Pixels,
+	/// A corner card resting as its title: as tall as the foot notice pill, a key and `PILL_PAD_Y`
+	/// above and below it (52 px at the usual text size), so both stand on one line side by side.
+	pub(crate) title_row: Pixels,
 	/// A big key's height, for a page's main action (48 px, growing by as much as its legend's line).
 	pub(crate) big_key: Pixels,
 	/// A row of a long list that draws only the rows in sight, so every row is this high (44 px,

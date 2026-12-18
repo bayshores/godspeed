@@ -167,7 +167,7 @@ fn font_popup_body(page: &Entity<SettingsPage>, active_family: Option<&str>, con
 	}
 	let list = fill::hover_list("settings-font", rows, cx.look().tokens.menu.row_hover, window, cx);
 	let tokens = &cx.look().tokens.menu;
-	let look = popup::Surface { fill: tokens.fill, size: popup::Size::even(px(FONT_MENU_W), tokens.padding), most: None };
+	let look = popup::Surface { fill: tokens.fill, size: popup::Size::even(px(cx.look().tokens.widen(FONT_MENU_W)), tokens.padding), most: None };
 	let body = v_flex().w_full().gap(px(6.)).child(search_el).child(v_flex().id(reg("scroll:settings:font-list")).w_full().max_h(px(FONT_LIST_H)).overflow_y_scroll().child(list).test_support());
 	popup::surface("settings:font-menu", look, phase, false, body.into_any_element(), window, cx)
 }

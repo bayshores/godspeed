@@ -1,5 +1,5 @@
-//! Quiet's Chat-first lesson sheet: elevated `668 pt` middle sheet with wide (`>= 960 pt`) chat
-//! header (`ctl:head:title` / `ctl:head:rename-field` + `ctl:head:more`), narrow (`< 960 pt`)
+//! Quiet's Chat-first lesson sheet (sizes at the usual text size): elevated `668 pt` middle sheet
+//! with wide (`>= 960 pt`) chat header (`ctl:head:title` / `ctl:head:rename-field` + `ctl:head:more`), narrow (`< 960 pt`)
 //! fixed-height flex chat with compact 1-line `Plan` bar (`Step N of M`, title, `Map`, `End plan`),
 //! in-stream active checks and Up next cards, and pinned always-chat foot composer.
 
@@ -13,7 +13,7 @@ use crate::derive::lesson_layout::{TurnPlace, excerpt_lines, strip_open_cap, tur
 use crate::kit::ctl;
 use crate::kit::field;
 use crate::kit::keys::{Key, KeyKind};
-use crate::kit::lesson::book::{MEASURE, reading_column, scrolling, turn_panel};
+use crate::kit::lesson::book::{measure, reading_column, scrolling, turn_panel};
 use crate::kit::lesson::doc_panel::{DocPanelView, doc_panel};
 use crate::kit::lesson::more::lesson_sheet_more;
 use crate::kit::lesson::plan::narrow_plan_bar;
@@ -74,7 +74,7 @@ fn lesson_sheet_element(model: &LessonModel, room: Room, alone: bool, window: &m
 		space_color.map_or(tokens.text.one, |i| tokens.spaces[i % tokens.spaces.len()].fill)
 	};
 	let side_pad = if room.size.width < px(520.) { SHEET_SIDE_NARROW } else { SHEET_SIDE_WIDE };
-	let column_w = px((f32::from(room.size.width) - 2. * side_pad).clamp(260., MEASURE));
+	let column_w = px((f32::from(room.size.width) - 2. * side_pad).clamp(260., measure(cx)));
 	let place = turn_place(seen.open_problem.is_some());
 	let measured = window.use_keyed_state("lesson:sheets-room", cx, |_, _| SheetsRoom::default());
 	let area_measure = measured.clone();
@@ -139,7 +139,7 @@ fn lesson_room(model: &LessonModel, room: Room, window: &mut Window, cx: &mut Ap
 /// is the sidebar. A narrow room's slimmer margin grows back with it, so the sheet's edges line up
 /// with the sidebar's, and never jump as it slides.
 fn lesson_body(model: &LessonModel, room: Room, tag_outer: bool, beside: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
-	let outer = if !fits_two_columns(room.size.width) { (OUTER_PAD_NARROW + f32::from(beside).max(0.)).min(OUTER_PAD) } else { OUTER_PAD };
+	let outer = if !fits_two_columns(room.size.width, cx) { (OUTER_PAD_NARROW + f32::from(beside).max(0.)).min(OUTER_PAD) } else { OUTER_PAD };
 	let mut inner_size = room.size;
 	inner_size.width = (room.size.width - px(2. * outer)).max(px(280.));
 	let content = lesson_sheet_element(model, Room::of(inner_size), true, window, cx);
@@ -218,7 +218,7 @@ fn sheet_header(model: &LessonModel, seen: &LessonSeen, window: &mut Window, cx:
 	h_flex()
 		.id(reg("lesson:sheet-head"))
 		.w_full()
-		.max_w(px(MEASURE))
+		.max_w(px(measure(cx)))
 		.mx_auto()
 		.flex_none()
 		.items_center()
@@ -238,7 +238,7 @@ fn folder_row(folder: &SharedString, cx: &App) -> AnyElement {
 	let path = folder.clone();
 	let words = Words::new(folder_line(folder), Role::Ui, cx.look().tokens.text.two).named("lesson", "folder").cut().no_tip();
 	let line = div().id("lesson-folder").min_w_0().child(words).tooltip(move |window, cx| tip(path.clone(), window, cx));
-	h_flex().w_full().max_w(px(MEASURE)).mx_auto().flex_none().px(px(8.)).pb(px(8.)).child(line).into_any_element()
+	h_flex().w_full().max_w(px(measure(cx))).mx_auto().flex_none().px(px(8.)).pb(px(8.)).child(line).into_any_element()
 }
 
 /// Fixed-height flex chat column: wide header or narrow compact plan bar, optional gliding problem
@@ -246,7 +246,8 @@ fn folder_row(folder: &SharedString, cx: &App) -> AnyElement {
 /// and pinned foot composer (`flex_none()`).
 fn reading_sheet(parts: &Parts<'_>, strip: AnyElement, window: &mut Window, cx: &mut App) -> Div {
 	let seen = parts.seen;
-	let centered = |content: AnyElement| div().w_full().max_w(px(MEASURE)).mx_auto().child(content).into_any_element();
+	let widest = px(measure(cx));
+	let centered = |content: AnyElement| div().w_full().max_w(widest).mx_auto().child(content).into_any_element();
 	// In step with `top_bar.rs` (`show_lesson_crumb`), so `head:title` and `head:more` mount in
 	// exactly one place at every width: a chat that stands alone keeps them in the bar.
 	let head_el = (!parts.alone).then(|| sheet_header(parts.model, seen, window, cx));
@@ -257,7 +258,7 @@ fn reading_sheet(parts: &Parts<'_>, strip: AnyElement, window: &mut Window, cx: 
 		.alone
 		.then(|| narrow_plan_bar(&parts.model.page, seen.plan_at(), seen.plan_running, seen.keys_rest(), parts.accent, window, cx))
 		.flatten()
-		.map(|bar| div().w_full().max_w(px(MEASURE)).mx_auto().flex_none().pb(px(8.)).child(bar));
+		.map(|bar| div().w_full().max_w(widest).mx_auto().flex_none().pb(px(8.)).child(bar));
 
 	let show_paper = parts.place != TurnPlace::Pinned;
 	let mut draw = reading_column(parts.model, seen, parts.accent, show_paper, parts.column_w, window, cx);
@@ -265,7 +266,7 @@ fn reading_sheet(parts: &Parts<'_>, strip: AnyElement, window: &mut Window, cx: 
 	let jump = seen.scrolled_up.then(|| centered(jump_to_end_row(&parts.model.page, cx)));
 
 	let panel_el = turn_panel(&seen.turn(&parts.model.page, parts.changed, parts.space_color, parts.column_w), window, cx);
-	let panel = v_flex().w_full().max_w(px(MEASURE)).mx_auto().flex_none().pt(px(10.)).child(panel_el);
+	let panel = v_flex().w_full().max_w(widest).mx_auto().flex_none().pt(px(10.)).child(panel_el);
 	let reading = v_flex().w_full().flex_1().min_h_0().child(scrolling(&seen.column, &parts.model.page, draw, window, cx));
 	// Folding, the bar keeps the jobs it last showed.
 	let jobs = seen.work.as_ref().filter(|work| !work.jobs.is_empty()).map(|work| (work.jobs.clone(), work.opened));
@@ -273,7 +274,7 @@ fn reading_sheet(parts: &Parts<'_>, strip: AnyElement, window: &mut Window, cx: 
 	let bg_jobs = glide_open_held(
 		"lesson:bg-jobs-bar",
 		jobs,
-		|(jobs, opened), window, cx| div().w_full().max_w(px(MEASURE)).mx_auto().pt(px(10.)).child(background_job_rows(page, &jobs, opened, window, cx)).into_any_element(),
+		|(jobs, opened), window, cx| div().w_full().max_w(px(measure(cx))).mx_auto().pt(px(10.)).child(background_job_rows(page, &jobs, opened, window, cx)).into_any_element(),
 		window,
 		cx,
 	);
@@ -316,7 +317,7 @@ fn one_column(parts: &Parts<'_>, window: &mut Window, cx: &mut App) -> AnyElemen
 			let line_h = f32::from(cx.look().tokens.type_.reading.line);
 			let lines = excerpt_lines(room.area, room.foot, chrome, line_h);
 			let fold = StripFold { folded: parts.seen.problem_folded, open_cap, lines };
-			div().w_full().max_w(px(MEASURE)).mx_auto().pb(px(STRIP_APART)).child(problem_sheet(parts, &problem, fold, window, cx)).into_any_element()
+			div().w_full().max_w(px(measure(cx))).mx_auto().pb(px(STRIP_APART)).child(problem_sheet(parts, &problem, fold, window, cx)).into_any_element()
 		}, window, cx);
 	reading_sheet(parts, strip, window, cx).id(sheet_id()).size_full().test_support().into_any_element()
 }

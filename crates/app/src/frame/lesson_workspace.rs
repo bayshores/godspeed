@@ -97,7 +97,7 @@ impl Frame {
 		let progress_model = self.build_progress_model(&sp_id, frame, cx);
 		let ns = ElementId::Name(format!("space:{sp_id}").into());
 		Rc::new(move |room, outgoing, window, cx| {
-			if !fits_two_columns(room.size.width) {
+			if !fits_two_columns(room.size.width, cx) {
 				return quiet::lesson(&lesson_model, room, window, cx);
 			}
 			window.with_element_namespace(ns.clone(), |window| render_space_chat(&lesson_model, &progress_model, room, outgoing, window, cx))
@@ -184,7 +184,7 @@ fn render_space_chat(
 
 fn middle_chat_for_shell(lesson_model: &LessonModel, room: Room, right_open: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let mut middle_size = room.size;
-	middle_size.width = px(middle_inner_width(room, right_open) + INLINE_BODY_PAD_X);
+	middle_size.width = px(middle_inner_width(room, right_open, cx) + INLINE_BODY_PAD_X);
 	quiet::lesson_middle_sheet(lesson_model, Room::of(middle_size), window, cx)
 }
 

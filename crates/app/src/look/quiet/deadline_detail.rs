@@ -1,5 +1,5 @@
 //! One Window Deadline detail page (`Place::Deadline(id)`):
-//! Two-column glass layout on wide windows (`>= 1100 px`), stacked single column on narrow:
+//! Two-column glass layout on wide windows (`>= 1100 px` at the usual text size), stacked single column on narrow:
 //! - Left column: title, timing status ("In 3 days", "6 days late", "Done"), date line,
 //!   glass action buttons (`Study` / `Work on it`, `Mark done` / `Mark open`), and optional
 //!   italic `About` note.
@@ -159,14 +159,16 @@ fn ready_detail(model: &DeadlineDetailModel, detail: &DeadlineDetailData, snap: 
 		.as_ref()
 		.map(|msg| Words::new(msg.clone(), Role::Ui, cx.look().tokens.error_ink()).named(DETAIL_PAGE, "save-error").wraps());
 
-	let narrow = matches!(room.width, Width::Narrow);
+	// A larger text size lays the page out as a narrower window would, with every width that holds
+	// words grown as much as its words.
+	let room_w = cx.look().tokens.laid_width(f32::from(room.size.width));
+	let narrow = matches!(Width::of(px(room_w)), Width::Narrow);
 	let left_col = head_column(model, detail, snap, past, narrow, ask_ref, cx);
 	let panels = detail_panels(model, detail, snap, past, ask_ref, window, cx);
 
-	let room_w = f32::from(room.size.width);
 	let two_col = room_w >= TWO_COLUMN_FROM && !panels.is_empty();
 	let content: AnyElement = if two_col {
-		let left_w = if room_w >= 1320. { 380. } else { 340. };
+		let left_w = cx.look().tokens.widen(if room_w >= 1320. { 380. } else { 340. });
 		h_flex()
 			.w_full()
 			.items_start()
@@ -186,7 +188,7 @@ fn ready_detail(model: &DeadlineDetailModel, detail: &DeadlineDetailData, snap: 
 	v_flex()
 		.id(reg("deadline:column"))
 		.w_full()
-		.max_w(px(span))
+		.max_w(px(cx.look().tokens.widen(span)))
 		.mx_auto()
 		.gap(px(20.))
 		.children(running_banner)

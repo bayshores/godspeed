@@ -44,7 +44,8 @@ pub(crate) fn form_at_rest(was: CardForm, room: Option<f32>) -> CardForm {
 	}
 }
 
-/// The narrowest a collapsed title row gets when yielding sideways to a page's controls.
+/// The narrowest a collapsed title row gets when yielding sideways to a page's controls, at the
+/// usual text size.
 const TITLE_MIN_W: f32 = 172.;
 /// Breathing room between a page's rightmost active control and the collapsed title row.
 const TITLE_CLEAR_GAP: f32 = 6.;
@@ -53,12 +54,13 @@ const TITLE_CLEAR_GAP: f32 = 6.;
 /// and `margin` in from the right and bottom edges, capped at `card_w`. Where one of the page's
 /// drawn `obstacles` (its words or the panel's active-controls box) crosses the title row's
 /// vertical band, the row yields so it clears them instead of covering them, never shrinking
-/// below `TITLE_MIN_W` (or `card_w` when the card itself is narrower).
-pub(crate) fn title_max_width((vw, vh): (f32, f32), title_h: f32, margin: f32, card_w: f32, obstacles: &[Rect]) -> f32 {
+/// below `TITLE_MIN_W` grown as the text size grows its words (or `card_w` when the card itself is
+/// narrower).
+pub(crate) fn title_max_width((vw, vh): (f32, f32), title_h: f32, margin: f32, card_w: f32, grow: f32, obstacles: &[Rect]) -> f32 {
 	let title_top = vh - margin - title_h;
 	let title_bottom = vh - margin;
 	let right = vw - margin;
-	let min_w = TITLE_MIN_W.min(card_w);
+	let min_w = (TITLE_MIN_W * grow).min(card_w);
 	let mut max_w = card_w;
 	for part in obstacles {
 		if part.y + part.h > title_top && part.y < title_bottom {
@@ -300,19 +302,22 @@ mod tests {
 	fn the_title_row_yields_to_a_panel_in_its_band_and_stays_full_width_otherwise() {
 		// No obstacles overlapping the bottom band keeps the full card width.
 		let above = Rect { x: 231., y: 200., w: 535., h: 400. };
-		assert_eq!(title_max_width((1020., 800.), 52., 16., 320., &[above]), 320.);
-		assert_eq!(title_max_width((1500., 900.), 52., 16., 320., &[]), 320.);
+		assert_eq!(title_max_width((1020., 800.), 52., 16., 320., 1., &[above]), 320.);
+		assert_eq!(title_max_width((1500., 900.), 52., 16., 320., 1., &[]), 320.);
 		// At 1020x800 a stacked panel whose controls end at x=766 leaves 232 px clear (1004 - 766 - 6).
 		let panel_1020 = Rect { x: 231., y: 450., w: 535., h: 380. };
-		assert_eq!(title_max_width((1020., 800.), 52., 16., 320., &[panel_1020]), 232.);
+		assert_eq!(title_max_width((1020., 800.), 52., 16., 320., 1., &[panel_1020]), 232.);
 		// Words obstacles are never inset: an obstacle ending at x=740 yields directly to 740 + 6.
 		let words_1020 = Rect { x: 200., y: 730., w: 540., h: 40. };
-		assert_eq!(title_max_width((1020., 800.), 52., 16., 320., &[words_1020]), 258.);
+		assert_eq!(title_max_width((1020., 800.), 52., 16., 320., 1., &[words_1020]), 258.);
 		// At 900x600 it narrows to TITLE_MIN_W (172 px), leaving Send (ending ~706) clear at x >= 712.
 		let panel_900 = Rect { x: 171., y: 350., w: 535., h: 360. };
-		assert_eq!(title_max_width((900., 600.), 52., 16., 320., &[panel_900]), TITLE_MIN_W);
+		assert_eq!(title_max_width((900., 600.), 52., 16., 320., 1., &[panel_900]), TITLE_MIN_W);
 		// A card narrower than TITLE_MIN_W never panics and stays capped at card_w.
-		assert_eq!(title_max_width((900., 600.), 52., 16., 120., &[panel_900]), 120.);
+		assert_eq!(title_max_width((900., 600.), 52., 16., 120., 1., &[panel_900]), 120.);
+		// At twice the text size it narrows no further than twice TITLE_MIN_W, so its words still show.
+		let panel_twice = Rect { x: 342., y: 700., w: 1200., h: 720. };
+		assert_eq!(title_max_width((1800., 1200.), 73., 16., 640., 2., &[panel_twice]), TITLE_MIN_W * 2.);
 	}
 
 	#[test]

@@ -157,7 +157,7 @@ const CARD_GAP: Pixels = px(16.);
 pub(crate) fn width(most: Pixels, window: &Window, cx: &App) -> Pixels {
 	let tokens = &cx.look().tokens;
 	let side = tokens.dialog.margin;
-	(most * tokens.text_grow()).round().min((window.viewport_size().width - side * 2.).max(px(280.)))
+	px(tokens.widen(f32::from(most))).min((window.viewport_size().width - side * 2.).max(px(280.)))
 }
 
 pub(crate) struct Card {

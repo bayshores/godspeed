@@ -5,7 +5,7 @@
 use gpui_kit::test::ElementSnapshot;
 use gpui_kit::{Bounds, ElementId, Pixels, Point, Size, point, px};
 
-use crate::kit::corner_card::{ROW_REACH, TITLE_RIGHT_RESERVE, TITLE_ROW_H};
+use crate::kit::corner_card::{ROW_REACH, TITLE_RIGHT_RESERVE};
 use crate::kit::keys::{CORNER_MARK, LIT_MARK, ROW_MARK};
 use crate::kit::pixel::DITHER_BAND;
 use crate::kit::popup::{Bar, POPUP_EDGE};
@@ -563,12 +563,12 @@ pub(super) fn corner_cards(found: &[Found]) -> Vec<&Found> {
 /// text, which no key does) reaches out past both sides by the same reach, so what it holds starts
 /// at that edge. The row of keys is the keys under all its words; a card whose only key stands
 /// beside its title, a ×, has no row of keys.
-pub(super) fn cards_made_one_way(found: &[Found], title_line: f32, body_line: f32, padding: f32) -> Vec<String> {
+pub(super) fn cards_made_one_way(found: &[Found], title_line: f32, body_line: f32, padding: f32, title_row_h: f32) -> Vec<String> {
 	let mut breaches = Vec::new();
 	let cards = corner_cards(found);
 	for card in cards {
 		if card.region_base() == TITLE_ROW {
-			breaches.extend(title_row_made_one_way(found, card, body_line, padding));
+			breaches.extend(title_row_made_one_way(found, card, body_line, padding, title_row_h));
 			continue;
 		}
 		let own = |part: &&Found| part.inside(card) && !part.around[card.around.len() + 1..].iter().any(|name| name.starts_with("ctl:"));
@@ -615,10 +615,10 @@ pub(super) fn cards_made_one_way(found: &[Found], title_line: f32, body_line: f3
 }
 
 /// A card resting as its title is made the one way too: its one key is its whole face, matching
-/// the foot notice pill's height (`TITLE_ROW_H`), its title stays on one single line (`body_line`),
+/// the foot notice pill's height (`size.title_row`), its title stays on one single line (`body_line`),
 /// starts `padding` in from its left edge, is vertically centered, and stays clear of the trailing
 /// expand chevron on its right.
-fn title_row_made_one_way(found: &[Found], card: &Found, body_line: f32, padding: f32) -> Vec<String> {
+fn title_row_made_one_way(found: &[Found], card: &Found, body_line: f32, padding: f32, expected_h: f32) -> Vec<String> {
 	let inside = |kinds: &[&str]| found.iter().filter(|part| part.is(kinds) && part.inside(card)).collect::<Vec<_>>();
 	let (keys, words) = (inside(&["ctl:"]), inside(&["txt:", "cut:"]));
 	let ([face], [title]) = (&keys[..], &words[..]) else {
@@ -629,7 +629,6 @@ fn title_row_made_one_way(found: &[Found], card: &Found, body_line: f32, padding
 	if edges(face.bounds).iter().zip(edges(card.bounds)).any(|(face, card)| (face - card).abs() > SLACK) {
 		breaches.push(format!("a corner card's title row is not one key across its face: {} in {}", face.shows(), card.shows()));
 	}
-	let expected_h = f32::from(TITLE_ROW_H);
 	let card_h = f32::from(card.bounds.size.height);
 	if (card_h - expected_h).abs() > SLACK {
 		breaches.push(format!("a corner card's title row is {card_h:.1} tall, not {expected_h:.0}: {}", card.shows()));

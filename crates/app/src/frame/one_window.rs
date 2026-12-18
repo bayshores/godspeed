@@ -205,7 +205,7 @@ impl Frame {
 	/// Whether the page shown has a right column once it rests: a chat in a space, its page wide
 	/// enough. What a key does is decided by this; what a frame draws, by `FrameParts::has_right_column`.
 	pub(crate) fn has_right_column(&self, window: &Window, cx: &App) -> bool {
-		self.chat_in_space(cx) && fits_two_columns(self.page_width(window, cx))
+		self.chat_in_space(cx) && fits_two_columns(self.page_width(window, cx), cx)
 	}
 
 	/// Whether the current workspace's right column is open in `ViewState`.

@@ -139,7 +139,7 @@ pub(crate) fn settings_row(thing: &str, label: impl Into<SharedString>, hint: Op
 		.child(
 			v_flex()
 				.flex_1()
-				.min_w(px(180.))
+				.min_w(px(tokens.widen(180.)))
 				.gap(px(2.))
 				.child(Words::new(label, Role::Section, tokens.text.one).named(PAGE, &format!("lbl-{thing}")))
 				.children(hint_el),

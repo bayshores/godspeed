@@ -44,7 +44,8 @@ pub(crate) fn any_shown(cx: &App) -> bool {
 	sheets(cx).iter().any(|id| popup::is_shown(id, cx))
 }
 
-/// The sheet `id`, `width` wide, under `key`. `on_open` runs as it opens, before its first frame.
+/// The sheet `id`, `width` wide at the usual text size and wider by as much as a larger one grows its
+/// words, under `key`. `on_open` runs as it opens, before its first frame.
 pub(crate) fn sheet(
 	(id, width, on_open): (&'static str, Pixels, Option<OnAction>),
 	key: Key,
@@ -60,7 +61,8 @@ pub(crate) fn sheet(
 		HostSpec { id: SharedString::from(id), anchor: Anchor::TopRight, hang: true, on_open, on_key: None, tallest: None },
 		key,
 		move |control, phase, window, cx| {
-			let look = Surface { fill: cx.look().tokens.card.fill, size: Size::even(width, px(PAD)), most: None };
+			let tokens = &cx.look().tokens;
+			let look = Surface { fill: tokens.card.fill, size: Size::even(px(tokens.widen(f32::from(width))), px(PAD)), most: None };
 			let body = body(control, phase, window, cx);
 			sheet_surface(&format!("sheet:{id}"), look, phase, body, window, cx)
 		},

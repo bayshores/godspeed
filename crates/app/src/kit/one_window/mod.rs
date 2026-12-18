@@ -1,6 +1,7 @@
 //! The layout of a chat in a space and the widgets of a space's lists: the elevated `flex_1`
-//! middle sheet beside the collapsible `368 px` right column, in a room `>= 960 px` wide. The
-//! space's sidebar (`kit::space_sidebar`) stands outside the page, at the window's left.
+//! middle sheet beside the collapsible right column (`368 px` at the usual text size), in a room
+//! `>= 960 px` wide. The space's sidebar (`kit::space_sidebar`) stands outside the page, at the
+//! window's left.
 
 pub(crate) mod chats_rail;
 pub(crate) mod file_row;
@@ -21,8 +22,8 @@ use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
 use crate::motion::{self, Travel};
 
-/// Right column width, the same in every room, so `Plan`, `File`, and `Deadlines` sheets never
-/// re-wrap across breakpoints.
+/// Right column width at the usual text size, the same in every room, so `Plan`, `File`, and
+/// `Deadlines` sheets never re-wrap across breakpoints.
 pub(crate) const RIGHT_COL_W: f32 = 368.;
 /// Horizontal gap between the middle sheet and the right column.
 pub(crate) const COL_GAP: f32 = 16.;
@@ -33,16 +34,23 @@ pub(crate) const INLINE_BODY_PAD_X: f32 = 56.;
 /// Outer padding around `chat_columns` (`p(px(12.))` on each side).
 const SHELL_PAD_X: f32 = 24.;
 
-/// True when `page_room_w` is wide enough for a chat's two columns (middle + right).
-pub(crate) fn fits_two_columns(page_room_w: Pixels) -> bool {
-	page_room_w >= px(TWO_COL_AT)
+/// The right column's width: `RIGHT_COL_W`, wider by as much as a larger text size grows its words,
+/// so its sheets wrap as they do at the usual size.
+pub(crate) fn right_col_w(cx: &App) -> f32 {
+	cx.look().tokens.widen(RIGHT_COL_W)
+}
+
+/// True when `page_room_w` is wide enough for a chat's two columns (middle + right), both as wide
+/// as a larger text size grows them.
+pub(crate) fn fits_two_columns(page_room_w: Pixels, cx: &App) -> bool {
+	cx.look().tokens.laid_width(f32::from(page_room_w)) >= TWO_COL_AT
 }
 
 /// Computes the available inner content width inside a chat's middle sheet so cards never clip
 /// horizontally, whatever the room.
-pub(crate) fn middle_inner_width(room: Room, right_open: bool) -> f32 {
+pub(crate) fn middle_inner_width(room: Room, right_open: bool, cx: &App) -> f32 {
 	let room_w = f32::from(room.size.width);
-	let right_w = if right_open { RIGHT_COL_W + COL_GAP } else { 0. };
+	let right_w = if right_open { right_col_w(cx) + COL_GAP } else { 0. };
 	(room_w - SHELL_PAD_X - right_w - INLINE_BODY_PAD_X).max(240.)
 }
 
@@ -66,7 +74,8 @@ fn glide_right_slot(open: bool, right: Option<AnyElement>, window: &mut Window, 
 	}
 	let el = right?;
 	let sliding = right_share < 1.;
-	let inner = div().w(px(RIGHT_COL_W)).h_full().flex_none().child(el);
+	let col_w = right_col_w(cx);
+	let inner = div().w(px(col_w)).h_full().flex_none().child(el);
 	let content: AnyElement = if sliding {
 		div().id(ElementId::Name("glide:ow-right:lesson".into())).size_full().overflow_hidden().child(inner).test_support().into_any_element()
 	} else {
@@ -74,7 +83,7 @@ fn glide_right_slot(open: bool, right: Option<AnyElement>, window: &mut Window, 
 	};
 	let clip = div()
 		.id(reg_fills("ow:lesson:right", "right column fills window height beside the center sheet"))
-		.w(px(RIGHT_COL_W * right_share))
+		.w(px(col_w * right_share))
 		.h_full()
 		.flex_none()
 		.overflow_hidden()
@@ -85,7 +94,7 @@ fn glide_right_slot(open: bool, right: Option<AnyElement>, window: &mut Window, 
 }
 
 /// A chat in a space, in a room `>= TWO_COL_AT` wide: the middle sheet, and the right column
-/// (`368 px`) gliding open and closed in `220 ms`.
+/// (`368 px` at the usual text size) gliding open and closed in `220 ms`.
 pub(crate) fn chat_columns(spec: ChatColumns, window: &mut Window, cx: &mut App) -> AnyElement {
 	let right_slot = glide_right_slot(spec.right_open, spec.right, window, cx);
 	let middle_slot = div()

@@ -271,7 +271,7 @@ fn lit_id(ids: &[SharedString], lit: Option<usize>) -> Option<SharedString> {
 /// Three rows' worth of blocks while the chats are first read.
 fn waiting_rows(row_h: Pixels, cx: &App) -> gpui_kit::Div {
 	let side = cx.look().tokens.menu.side;
-	v_flex().w_full().px(side).children([0.7, 0.5, 0.6].map(|share| div().h(row_h).flex().items_center().child(block(px(WIDTH * share), px(14.), cx))))
+	v_flex().w_full().px(side).children([0.7, 0.5, 0.6].map(|share| div().h(row_h).flex().items_center().child(block(px(cx.look().tokens.widen(WIDTH * share)), px(14.), cx))))
 }
 
 /// The ranked chats under their spaces' names, the lit row behind the menu's gliding fill; or the

@@ -24,9 +24,6 @@ use crate::look::ActiveLook as _;
 
 /// How far a pressable row of a card reaches out past its words on each side.
 pub(crate) const ROW_REACH: Pixels = px(8.);
-/// Collapsed title row height: matches the 52 pt foot notice pill (`40 + 6*2`) so both align on
-/// one baseline when standing side by side at the window's foot.
-pub(crate) const TITLE_ROW_H: Pixels = px(52.);
 /// Right padding beside the title row's trailing expand chevron.
 const TITLE_RIGHT_PAD: f32 = 12.;
 /// Size of the title row's trailing expand chevron.
@@ -136,7 +133,7 @@ pub(crate) fn title_row(title: SharedString, max_w: Pixels, on_open: OnAction, c
 		.aria_expanded(false)
 		.cut_tip(title.clone(), format!("{TITLE}:title"), TipPlace::Default)
 		.corner(tokens.radius.raised)
-		.h(TITLE_ROW_H)
+		.h(tokens.size.title_row)
 		.w_full()
 		.min_w_0()
 		.pl(tokens.card.padding)

@@ -225,9 +225,9 @@ fn every_corner_cards_keys_and_rows_start_at_its_titles_left_edge_inside_equal_s
 			let (mut cx, window, frame) = open_in(size(px(w), px(h)), move |_| data, place);
 			raise(kind, &frame, &mut cx);
 			settle(&mut cx, window);
-			let (title_line, body_line, padding) = cx.update(|cx| {
+			let (title_line, body_line, padding, title_row_h) = cx.update(|cx| {
 				let tokens = &cx.look().tokens;
-				(f32::from(tokens.type_.section.line), f32::from(tokens.type_.body.line), f32::from(tokens.card.padding))
+				(f32::from(tokens.type_.section.line), f32::from(tokens.type_.body.line), f32::from(tokens.card.padding), f32::from(tokens.size.title_row))
 			});
 			// As it rests, whole or as its title, and then opened whole.
 			for form in ["at rest", "opened"] {
@@ -236,7 +236,7 @@ fn every_corner_cards_keys_and_rows_start_at_its_titles_left_edge_inside_equal_s
 				}
 				headless::save_picture(&mut cx, window, &format!("corner-card-{what}-{}{w}x{h}", if form == "opened" { "opened-" } else { "" }));
 				let found = found(&mut cx, window);
-				breaches.extend(rules::cards_made_one_way(&found, title_line, body_line, padding).into_iter().map(|breach| format!("{what} {form} at {w}x{h}: {breach}")));
+				breaches.extend(rules::cards_made_one_way(&found, title_line, body_line, padding, title_row_h).into_iter().map(|breach| format!("{what} {form} at {w}x{h}: {breach}")));
 				breaches.extend(rules::no_text_cut_off(&rules::within(found, "reg:corner-card")).into_iter().map(|breach| format!("{what} {form} at {w}x{h}: {breach}")));
 			}
 			assert!(shows(&mut cx, window, reg(card)), "{what} at {w}x{h}: the {card} card is not up once opened");
@@ -288,15 +288,15 @@ fn zoomed_opened_corner_cards_keep_single_row_keys_and_wrapped_scope() {
 			raise(kind, &frame, &mut cx);
 		}
 		settle(&mut cx, window);
-		let (title_line, body_line, padding) = cx.update(|cx| {
+		let (title_line, body_line, padding, title_row_h) = cx.update(|cx| {
 			let tokens = &cx.look().tokens;
-			(f32::from(tokens.type_.section.line), f32::from(tokens.type_.body.line), f32::from(tokens.card.padding))
+			(f32::from(tokens.type_.section.line), f32::from(tokens.type_.body.line), f32::from(tokens.card.padding), f32::from(tokens.size.title_row))
 		});
 		open_the_corner_card(&mut cx, window);
 		headless::save_picture(&mut cx, window, &format!("corner-card-zoom-150-{what}-900x600"));
 		let found = found(&mut cx, window);
 		assert!(shows(&mut cx, window, reg(card)), "{what} at 150% zoom: {card} is not up once opened");
-		breaches.extend(rules::cards_made_one_way(&found, title_line, body_line, padding).into_iter().map(|breach| format!("{what} at 150% zoom: {breach}")));
+		breaches.extend(rules::cards_made_one_way(&found, title_line, body_line, padding, title_row_h).into_iter().map(|breach| format!("{what} at 150% zoom: {breach}")));
 		breaches.extend(rules::no_text_cut_off(&rules::within(found, "reg:corner-card")).into_iter().map(|breach| format!("{what} at 150% zoom: {breach}")));
 	}
 	assert!(breaches.is_empty(), "a zoomed corner card overflowed:\n{}", breaches.join("\n"));

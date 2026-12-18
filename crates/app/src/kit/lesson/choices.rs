@@ -27,11 +27,12 @@ use crate::motion::moment::Moment;
 use crate::motion::{self, Travel};
 use crate::pages::lesson::{Answer, Asking, LessonPage};
 
-/// The least width a choice takes beside the others; narrower, the four make a two by two grid.
+/// The least width a choice takes beside the others at the usual text size; narrower, the four make
+/// a two by two grid.
 const SIDE_BY_SIDE: f32 = 150.;
 const APART: f32 = 8.;
-/// The least width of a row that holds the verdict's word at its end; narrower, the word sits under
-/// the choice's words.
+/// The least width of a row that holds the verdict's word at its end at the usual text size;
+/// narrower, the word sits under the choice's words.
 const WORD_BESIDE: f32 = 300.;
 /// Base delay (`110ms`) + per-row stagger (`45ms`) for choices rising into view (`globals.css:2154`).
 pub(crate) const CHOICE_BASE_DELAY_MS: u64 = 110;
@@ -74,8 +75,10 @@ pub(crate) fn choices(page: &Entity<LessonPage>, asking: &Asking, busy: bool, wi
 	let has_descriptions = (0..options.len()).any(|at| asking.question.option_description(at).is_some());
 	let short_only = !multi && !has_descriptions && options.len() <= 4 && options.iter().all(|o| o.label.len() <= 12);
 	let max_per_row = if short_only { options.len().clamp(1, 4) } else { 1 };
-	let per_row = if max_per_row <= 2 || (width - px(APART) * (max_per_row - 1) as f32) / max_per_row as f32 >= px(SIDE_BY_SIDE) { max_per_row } else { 2 };
-	let beside = (width - px(APART) * (per_row - 1) as f32) / per_row as f32 >= px(WORD_BESIDE);
+	// Both widths hold words, so a larger text size widens them as much as it grows its words.
+	let tokens = &cx.look().tokens;
+	let per_row = if max_per_row <= 2 || (width - px(APART) * (max_per_row - 1) as f32) / max_per_row as f32 >= px(tokens.widen(SIDE_BY_SIDE)) { max_per_row } else { 2 };
+	let beside = (width - px(APART) * (per_row - 1) as f32) / per_row as f32 >= px(tokens.widen(WORD_BESIDE));
 	let open = asking.sent.is_none() && (!busy || asking.question.is_review());
 	let moves = cx.look().moves.lesson;
 	let opened = asking.opened;

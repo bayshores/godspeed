@@ -1,4 +1,4 @@
-//! Warm-paper Document Preview Sheet inside the right column `File` tab (`368 px` wide):
+//! Warm-paper Document Preview Sheet inside the right column `File` tab (`368 px` wide at the usual text size):
 //! truncated filename + `28x28` close key, `< cur / total >` pager + `Enlarge` + `Print` (a PDF) +
 //! `Show in Finder`,
 //! multi-page warm-paper PDF cards with `110 ms` citation hover-tether header illumination, plus

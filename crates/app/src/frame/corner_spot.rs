@@ -19,7 +19,7 @@ use super::Frame;
 use super::check_offer::OfferAnswer;
 use crate::derive::corner_card::{CardForm, CornerCard, card_to_show, form_at_rest, gap_to_show, overdue_to_ask, room_beside, title_max_width};
 use crate::derive::space_page::Rect;
-use crate::kit::corner_card::{Drawn, Stand, TITLE_ROW_H, title_row};
+use crate::kit::corner_card::{Drawn, Stand, title_row};
 use crate::kit::corner_room;
 use crate::kit::gap_notice::{GapCardModel, gap_card};
 use crate::kit::notice::{Corner, MARGIN, Pop, SpotCard};
@@ -428,7 +428,7 @@ fn resolve_form(held: &Held, whole: Size<Pixels>, under: &Under, window: &Window
 	match under {
 		Under::Parts { all, obstacles } => (
 			form_at_rest(was, Some(room_beside(card_at, all))),
-			px(title_max_width((f32::from(viewport.width), f32::from(viewport.height)), f32::from(TITLE_ROW_H), MARGIN, f32::from(card_w), obstacles)),
+			px(title_max_width((f32::from(viewport.width), f32::from(viewport.height)), f32::from(cx.look().tokens.size.title_row), MARGIN, f32::from(card_w), cx.look().tokens.text_grow(), obstacles)),
 		),
 		Under::Untold => (form_at_rest(was, None), card_w),
 		Under::NotYet => (was, if held.stand.title_max_w > px(0.) { held.stand.title_max_w.min(card_w) } else { card_w }),

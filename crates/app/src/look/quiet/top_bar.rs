@@ -218,7 +218,7 @@ fn nav_tabs(parts: &FrameParts, (measures, beside): (Measures, &Beside), crumb_o
 	let loose_crumb = lesson_head && active_space_id(parts).is_none() && matches!(parts.place, Place::SavedLesson(_));
 	let viewport = window.viewport_size().width;
 	// A chat in no space is drawn as on a narrow page at every width, so its crumb always shows.
-	let show_lesson_crumb = loose_crumb || !fits_two_columns(parts.page_width(window));
+	let show_lesson_crumb = loose_crumb || !fits_two_columns(parts.page_width(window), cx);
 	let space_crumb = open_space.is_some()
 		&& match &parts.head {
 			Head::Lesson { .. } => show_lesson_crumb,

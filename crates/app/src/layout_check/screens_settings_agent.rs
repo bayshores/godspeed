@@ -77,7 +77,8 @@ impl Render for SettingsHarness {
 			Tab::Teacher => {
 				let tokens = &cx.look().tokens;
 				let (side, max_w) = (tokens.space.page_side.at(room.width), tokens.size.page_max_w);
-				let cards = teacher_kit::draw_section(&self.teacher, &self.teaching, f32::from(page_w) >= teacher_kit::TEACHER_TWO_COL_AT, window, cx);
+				let two_col = tokens.laid_width(f32::from(page_w)) >= teacher_kit::TEACHER_TWO_COL_AT;
+				let cards = teacher_kit::draw_section(&self.teacher, &self.teaching, two_col, window, cx);
 				v_flex()
 					.id(reg(&format!("scroll:settings-teacher:{}", room.width.name())))
 					.flex_1()

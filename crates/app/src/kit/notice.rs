@@ -36,6 +36,8 @@ pub(crate) const NOTICE_FOR: Duration = Duration::from_secs(6);
 const LAYER: usize = 5;
 /// Room kept between the stack, or the corner card, and the window's bottom and side edges.
 pub(crate) const MARGIN: f32 = 16.;
+/// Room above and below a notice's key, which makes the pill as tall as the corner card's title row.
+pub(crate) const PILL_PAD_Y: f32 = 6.;
 /// Room between two notices, and between the notices and the card under them.
 const GAP: f32 = 8.;
 
@@ -185,8 +187,9 @@ impl NoticeStack {
 		}
 		let dismiss: OnDismiss = Rc::new(dismiss);
 		let room = window.viewport_size();
-		let max_w = (room.width - px(MARGIN * 2.)).max(px(200.)).min(px(560.));
-		let card_w = cx.look().tokens.card.width;
+		let tokens = &cx.look().tokens;
+		let max_w = (room.width - px(MARGIN * 2.)).max(px(200.)).min(px(tokens.widen(560.)));
+		let card_w = tokens.card.width;
 		let reaches = notices_over_the_card(f32::from(room.width), f32::from(max_w), f32::from(card_w), MARGIN, GAP);
 		self.over_at = match (self.entries.is_empty() || !reaches, corner.keeps_room, corner.leaving.is_some()) {
 			(true, _, _) | (false, false, false) => None,
@@ -287,7 +290,7 @@ fn draw_entry(entry: &Entry, max_w: Pixels, dismiss: &OnDismiss, window: &mut Wi
 		.min_h(look.height)
 		.max_w(max_w)
 		.px(px(14.))
-		.py(px(6.))
+		.py(px(PILL_PAD_Y))
 		.gap(px(10.))
 		.items_center()
 		.rounded(look.radius)

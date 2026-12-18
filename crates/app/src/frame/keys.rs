@@ -14,7 +14,7 @@ use super::Frame;
 use crate::derive::space_page::fits_beside;
 use crate::kit::dialog::{self, Card, Open};
 use crate::kit::keymap::{self, Back, Dismiss, Find, Forward, GoToGraph, OpenSettings, RenameLesson, SearchChats, ShowShortcuts, Study, ToggleRightColumn, ToggleSidebar, ToggleThinking};
-use crate::kit::one_window::RIGHT_COL_W;
+use crate::kit::one_window::right_col_w;
 use crate::kit::{bar_sheet, shortcuts};
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
@@ -169,7 +169,7 @@ impl Frame {
 		if let Place::Space { id, page: SpacePage::Progress } = self.place.shown().clone() {
 			// The composer is under the file's cover on a narrow page. Arriving forgets whether the
 			// file covered it, so the page's width decides, as it does when the page is drawn.
-			let covers = self.view_state.state().open_right_file(&id).is_some() && !fits_beside(f32::from(self.page_bounds.get().size.width), RIGHT_COL_W, cx.look().tokens.text_grow());
+			let covers = self.view_state.state().open_right_file(&id).is_some() && !fits_beside(f32::from(self.page_bounds.get().size.width), right_col_w(cx), cx.look().tokens.text_grow());
 			self.close_sidebar_over(window, cx);
 			if covers {
 				self.progress.update(cx, |p, cx| p.close_file(window, cx));
