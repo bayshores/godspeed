@@ -140,7 +140,11 @@ fn send_comes_into_the_box_and_leaves_breaking_no_rule() {
 	let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
 	let input = cx.update(|cx| frame.read(cx).ask_page().read(cx).writing().read(cx).input().clone());
-	super::lesson_views::type_into(&mut cx, window, &input, "A");
+	cx.update_window(window, |_, window, cx| {
+		input.update(cx, |input, cx| input.focus(window, cx));
+		window.input("A", cx);
+	})
+	.unwrap();
 	check_stages(&mut cx, window, 120, 400, "Send coming in", check_drawn);
 	press_key(&mut cx, window, "backspace");
 	check_stages(&mut cx, window, 120, 400, "Send leaving", check_drawn);

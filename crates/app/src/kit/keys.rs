@@ -16,6 +16,7 @@ use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, TipPlace, Words, bar_width_of};
 use super::{ctl, focus, keymap};
 use crate::look::ActiveLook as _;
+use crate::motion::{self, Travel};
 
 /// What a key is drawn as.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -362,8 +363,12 @@ impl RenderOnce for Key {
 		key = apply_a11y(key, self.a11y_role, self.a11y_label.or(a11y_fallback), self.picked, self.a11y_expanded, self.a11y_toggled);
 		let stop_drag = self.kind.in_bar() && !self.system_mouse && (self.on_click.is_some() || self.disabled);
 		let mut key = wire_pointer(key, &pointer, self.disabled, stop_drag, cx);
+		// Switched off or on, it dims or brightens on the look's key move, never in one frame.
+		let dim = window.with_element_namespace(id.clone(), |window| motion::to("off", if self.disabled { DISABLED } else { 1. }, cx.look().moves.key, Travel::Tone, window, cx));
+		if dim < 1. {
+			key = key.opacity(dim);
+		}
 		if self.disabled {
-			key = key.opacity(DISABLED);
 			return key.aria_disabled(true).test_support().into_any_element();
 		}
 		if let Some(handler) = self.on_click {

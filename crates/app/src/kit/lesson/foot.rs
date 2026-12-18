@@ -16,10 +16,13 @@ use crate::kit::ideas_card::{IdeasSpec, OnAsk, ideas_card};
 use crate::kit::model_key::{ModelKeySpec, model_key};
 use crate::kit::pencil::print_reveal;
 use crate::kit::words::{Role, Words};
-use crate::kit::writing_row::{Failure, RowKey, WritingRow, send_key, space_row_key, writing_row};
+use crate::kit::writing_row::{Failure, KEYS_GAP, RowKey, WritingRow, send_key, space_row_key, writing_row};
 use crate::look::ActiveLook as _;
+use crate::motion::glide::comes_and_goes;
 use crate::motion::swap::Swap;
+use crate::motion::{self, Travel};
 use crate::pages::lesson::{LessonPage, Waits};
+use crate::pages::lesson_next::NextKey;
 use crate::derive::lesson::LAST_TOPIC;
 use crate::pages::lesson_state::LessonDialogKind;
 use crate::derive::lesson_box::{BoxAction, BrightKey};
@@ -61,17 +64,23 @@ pub(crate) fn foot(parts: &TurnParts, window: &mut Window, cx: &mut App) -> AnyE
 	});
 
 	let mut trailing = Vec::new();
-	if parts.at_end && !parts.view.busy {
-		trailing.push(end_line(parts, window, cx));
+	// The end line fades as the teacher starts and ends a turn; what stands after it holds still.
+	let ending = parts.at_end && !parts.view.busy;
+	let end_shown = window.with_element_namespace("lesson:end-line", |window| motion::to("shown", if ending { 1. } else { 0. }, cx.look().moves.key, Travel::Tone, window, cx));
+	if end_shown > 0. && parts.at_end {
+		let line = div().flex_shrink(1.).min_w_0().opacity(end_shown).child(end_line(parts, window, cx));
+		trailing.push(if ending { line } else { motion::inert(line) }.into_any_element());
 	}
 	trailing.extend(foot_model_key(parts, window, cx));
-	if parts.view.busy {
-		let page = parts.page.clone();
-		trailing.push(space_row_key(PAGE, RowKey { thing: "stop", words: "Stop".into(), bright: false, off: false, on_press: Rc::new(move |_, cx| page.update(cx, LessonPage::stop)) }, parts.space_color, window, cx));
+	let page = parts.page.clone();
+	let stop = space_row_key(PAGE, RowKey { thing: "stop", words: "Stop".into(), bright: false, off: false, on_press: Rc::new(move |_, cx| page.update(cx, LessonPage::stop)) }, parts.space_color, window, cx);
+	trailing.extend(comes_and_goes("lesson:stop", parts.view.busy, KEYS_GAP, stop, window, cx));
+	// Going as the teacher starts, Next keeps the words it last had.
+	let kept = window.use_keyed_state("lesson:next-kept", cx, |_, _| None::<NextKey>);
+	if let Some(next) = &drawn.content {
+		kept.update(cx, |kept, _| *kept = Some(next.clone()));
 	}
-	if !parts.view.busy
-		&& let Some(next) = &drawn.content
-	{
+	if let Some(next) = drawn.content.clone().or_else(|| kept.read(cx).clone()) {
 		let page = parts.page.clone();
 		let made = space_row_key(
 			PAGE,
@@ -86,7 +95,8 @@ pub(crate) fn foot(parts: &TurnParts, window: &mut Window, cx: &mut App) -> AnyE
 			window,
 			cx,
 		);
-		trailing.push(div().flex_none().relative().left(drawn.off.0).top(drawn.off.1).opacity(drawn.opacity).child(made).into_any_element());
+		let made = div().flex_none().relative().left(drawn.off.0).top(drawn.off.1).opacity(drawn.opacity).child(made);
+		trailing.extend(comes_and_goes("lesson:next", drawn.content.is_some() && !parts.view.busy, KEYS_GAP, made, window, cx));
 	}
 	let send_page = parts.page.clone();
 	trailing.push(send_key(

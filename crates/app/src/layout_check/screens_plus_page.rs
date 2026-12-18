@@ -234,8 +234,8 @@ fn the_plus_key_makes_a_space_to_type_in_and_an_untouched_one_goes_when_left() {
 	assert!(app.stores.spaces.get_space(&used).is_some(), "a new space with a chat in it was removed");
 }
 
-/// How far `send`'s look has come from `from` toward `to` in each of `shots`, from 0 to 1, by the
-/// mean brightness of its room.
+/// How far `send`'s look has come from `from` toward `to`: 0 for `from` itself, then each of
+/// `shots`, up to 1, by the mean brightness of its room.
 fn shares(shots: &[headless::Picture], from: &headless::Picture, to: &headless::Picture, send: gpui_kit::Bounds<Pixels>) -> Vec<f64> {
 	let mean = |shot: &headless::Picture| {
 		let at = |value: Pixels| (f32::from(value) * shot.scale) as u32;
@@ -244,14 +244,15 @@ fn shares(shots: &[headless::Picture], from: &headless::Picture, to: &headless::
 		sum / f64::from((right - left) * (bottom - top))
 	};
 	let (start, end) = (mean(from), mean(to));
-	shots.iter().map(|shot| (mean(shot) - start) / (end - start)).collect()
+	// The look before the change starts the line, so a jump on the first frame counts too.
+	std::iter::once(0.).chain(shots.iter().map(|shot| (mean(shot) - start) / (end - start))).collect()
 }
 
 /// The frames of the next `count` at 120 a second, each drawn.
 fn film(cx: &mut HeadlessAppContext, window: AnyWindowHandle, count: usize) -> Vec<headless::Picture> {
 	(0..count)
 		.map(|_| {
-			cx.background_executor.advance_clock(std::time::Duration::from_micros(8333));
+			cx.background_executor.advance_clock(super::FRAME);
 			cx.run_until_parked();
 			cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
 			headless::picture(cx, window, "plus-send-frame")
@@ -279,6 +280,6 @@ fn send_fades_in_and_out_evenly() {
 		let line = shares(shots, from, to, send);
 		let step = line.windows(2).map(|pair| (pair[1] - pair[0]).abs()).fold(0., f64::max);
 		assert!(step <= 0.1, "Send fading {name} moves {step:.2} of its look in one frame: {line:.2?}");
-		assert!((line[39] - 1.).abs() < 0.02, "Send fading {name} is not done in a third of a second: {line:.2?}");
+		assert!(line.last().is_some_and(|last| (last - 1.).abs() < 0.02), "Send fading {name} is not done in a third of a second: {line:.2?}");
 	}
 }

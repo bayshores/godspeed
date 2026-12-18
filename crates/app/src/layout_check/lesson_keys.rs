@@ -300,6 +300,34 @@ fn the_stuck_keys_send_their_lines_and_stop_ends_the_turn() {
 	assert!(lesson.read(|page| matches!(page.waits, Waits::Nothing(_))), "Skip on the check card did not dismiss the active check");
 }
 
+/// The model key's left edge before a change and on each of the 40 frames after it.
+fn model_key_lefts(lesson: &mut Opened) -> Vec<f32> {
+	let mut lefts = vec![f32::from(lesson.bounds(ctl("lesson", "model")).left())];
+	for _ in 0..40 {
+		lesson.cx.background_executor.advance_clock(super::FRAME);
+		lesson.cx.run_until_parked();
+		lesson.cx.update_window(lesson.window, |_, window, cx| window.render_frame(cx)).unwrap();
+		lefts.push(f32::from(lesson.bounds(ctl("lesson", "model")).left()));
+	}
+	lefts
+}
+
+#[test]
+fn the_key_beside_stop_slides_as_stop_comes_and_goes() {
+	let mut lesson = Opened::at(WIDE);
+	lesson.press("hint");
+	click_in_sight(&mut lesson.cx, lesson.window, ctl("menu", "lesson-hint"));
+	let coming = model_key_lefts(&mut lesson);
+	click_in_sight(&mut lesson.cx, lesson.window, ctl("lesson", "stop"));
+	let going = model_key_lefts(&mut lesson);
+	for (name, lefts) in [("comes", coming), ("goes", going)] {
+		let moved = (lefts[lefts.len() - 1] - lefts[0]).abs();
+		let step = lefts.windows(2).map(|pair| (pair[1] - pair[0]).abs()).fold(0., f32::max);
+		assert!(moved > 20., "the model key did not make room as Stop {name}: {lefts:.1?}");
+		assert!(step <= 6., "the model key jumps {step:.1} points in one frame as Stop {name}: {lefts:.1?}");
+	}
+}
+
 #[test]
 fn esc_on_the_page_stops_the_reply_then_asks_before_skipping_the_question() {
 	let mut lesson = Opened::at(WIDE);

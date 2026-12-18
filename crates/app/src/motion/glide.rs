@@ -34,6 +34,41 @@ pub(crate) fn glide_card(id: &str, backdrop: Hsla, content: impl IntoElement, wi
 	glide_inner(id, Some(backdrop), Kind::Plain, content, window, cx)
 }
 
+/// `content` in a box named `id` that comes in and goes as `shown` turns: its width glides between
+/// nothing and the content's own on the look's key move, so what stands beside it travels, and the
+/// content fades with it, taking no press as it goes. The row's `gap` beside it comes and goes with
+/// it, so nothing beside it jumps. Content that changes its width glides to the new one. It is drawn every frame, shown or not, so a key that first comes after the page opened
+/// comes from nothing; it draws nothing once it has gone.
+pub(crate) fn comes_and_goes(id: &str, shown: bool, gap: Pixels, content: impl IntoElement, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+	let id = ElementId::Name(format!("comes:{id}").into());
+	let (key, glide) = (cx.look().moves.key, cx.look().moves.glide);
+	// Under Reduce Motion it fades, and its room comes and goes at once.
+	let (share, room, width, target, measured) = window.with_element_namespace(id.clone(), |window| {
+		let share = to("shown", if shown { 1. } else { 0. }, key, Travel::Tone, window, cx);
+		let room = to("room", if shown { 1. } else { 0. }, key, Travel::Place, window, cx);
+		let measured = window.use_keyed_state("measured", cx, |_, _| None::<Pixels>);
+		let target = *measured.read(cx);
+		let width = target.map(|target| to("width", target, glide, Travel::Place, window, cx));
+		(share, room, width, target, measured)
+	});
+	if !shown && share <= 0. && room <= 0. {
+		return None;
+	}
+	let inner = div().flex_none().on_children_prepainted(move |children, window, cx| {
+		let Some(own) = children.first().map(|child| child.size.width) else { return };
+		if *measured.read(cx) != Some(own) {
+			measured.update(cx, |measured, _| *measured = Some(own));
+			redraw_next_frame(window);
+		}
+	});
+	// It clips only while it moves, so a focus ring around the content at rest shows whole.
+	let moving = room < 1. || width.zip(target).is_some_and(|(width, target)| (width - target).abs() > px(0.5));
+	// A flex row, so the content is measured at its own width, not the box's.
+	let outer = div().relative().flex().flex_none().mr(-gap * (1. - room)).opacity(share).when_some(width, |outer, width| outer.w(width * room));
+	let outer = if shown { outer } else { inert(outer) }.id(id).when(moving, |outer| outer.overflow_hidden());
+	Some(outer.child(inner.child(div().flex_none().child(content))).test_support().into_any_element())
+}
+
 /// What a glide box does besides gliding to its content's height.
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {

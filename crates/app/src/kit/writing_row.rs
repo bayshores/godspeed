@@ -8,7 +8,7 @@ use std::rc::Rc;
 use gpui_kit::base::Interpolate as _;
 use gpui_kit::component::{Size, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Empty, Entity, Pixels, SharedString, TestSupportExt as _, Window, div, px};
 
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::pixel;
@@ -17,7 +17,8 @@ use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::compose::is_short;
-use crate::motion::glide::glide;
+use crate::motion::glide::{comes_and_goes, glide};
+use crate::motion::swap::Swap;
 use crate::motion::{self, Travel};
 use crate::writing::WritingBox;
 
@@ -57,16 +58,19 @@ pub(crate) struct WritingRow {
 	pub(crate) framed: f32,
 }
 
+/// The room between the row's keys.
+pub(crate) const KEYS_GAP: Pixels = px(8.);
+
 /// The writing row of `row.page`.
 pub(crate) fn writing_row(row: WritingRow, window: &mut Window, cx: &mut App) -> AnyElement {
 	let WritingRow { page, writing, leading, trailing, failure, dim, allow_one_row, framed } = row;
 	let error = failure.map(|failure| error_well(page, failure, window, cx));
 	let empty = !writing.read(cx).has_text(cx) && !writing.read(cx).has_files();
 	let one_row = empty && is_short(window) && allow_one_row;
-	let attach = attach_key(page, &writing, cx);
+	let attach = attach_key(page, &writing, window, cx);
 	let tokens = &cx.look().tokens;
 	let controls = if one_row {
-		h_flex().min_h(px(40.)).flex_shrink(1.).min_w_0().items_center().gap(px(8.)).children(attach).children(leading).children(trailing)
+		h_flex().min_h(px(40.)).flex_shrink(1.).min_w_0().items_center().gap(KEYS_GAP).children(attach).children(leading).children(trailing)
 	} else if attach.is_some() || leading.is_some() {
 		h_flex()
 			.min_h(px(40.))
@@ -76,12 +80,12 @@ pub(crate) fn writing_row(row: WritingRow, window: &mut Window, cx: &mut App) ->
 			.flex_wrap()
 			.items_center()
 			.justify_between()
-			.gap_x(px(8.))
+			.gap_x(KEYS_GAP)
 			.gap_y(px(6.))
-			.child(h_flex().items_center().gap(px(8.)).children(attach).children(leading))
-			.child(h_flex().min_w_0().flex_shrink(1.).items_center().gap(px(8.)).children(trailing))
+			.child(h_flex().items_center().gap(KEYS_GAP).children(attach).children(leading))
+			.child(h_flex().min_w_0().flex_shrink(1.).items_center().gap(KEYS_GAP).children(trailing))
 	} else {
-		h_flex().min_h(px(40.)).flex_none().w_full().min_w_0().flex_wrap().items_center().justify_end().gap_x(px(8.)).gap_y(px(6.)).children(trailing)
+		h_flex().min_h(px(40.)).flex_none().w_full().min_w_0().flex_wrap().items_center().justify_end().gap_x(KEYS_GAP).gap_y(px(6.)).children(trailing)
 	};
 	// The text field pads its words as gpui's medium input does; pulled out by as much, they start
 	// on the keys' left edge, and over keys of their own the row's inset above them. Beside the keys
@@ -115,20 +119,19 @@ pub(crate) fn writing_row(row: WritingRow, window: &mut Window, cx: &mut App) ->
 	div().w_full().flex_none().child(glide(&format!("{page}:writing"), column, window, cx)).into_any_element()
 }
 
-/// The `+` that adds pictures or PDFs to the box, while it takes them, named by its page.
-fn attach_key(page: &str, writing: &Entity<WritingBox>, cx: &App) -> Option<AnyElement> {
-	if !writing.read(cx).attach_allowed() {
-		return None;
-	}
+/// The `+` that adds pictures or PDFs to the box, coming and going as the box takes them, named by
+/// its page.
+fn attach_key(page: &str, writing: &Entity<WritingBox>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+	let allowed = writing.read(cx).attach_allowed();
 	let tokens = &cx.look().tokens;
-	let writing = writing.clone();
+	let picker = writing.clone();
 	let key = Key::new(ctl(page, "attach"), KeyKind::Tile)
 		.size(tokens.size.key)
 		.justify_center()
 		.tip("Add pictures or PDFs")
 		.child(PixelIcon::new(PixelGlyph::Plus).color(tokens.text.two))
-		.on_click(move |_, _, cx| writing.update(cx, WritingBox::open_picker));
-	Some(key.into_any_element())
+		.on_click(move |_, _, cx| picker.update(cx, WritingBox::open_picker));
+	comes_and_goes(&format!("{page}:attach"), allowed, KEYS_GAP, key, window, cx)
 }
 
 /// A key of the writing row. Bright, it is the lit tile in a space (a solid fill reads as the lit
@@ -139,18 +142,45 @@ pub(crate) fn space_row_key(page: &str, key: RowKey, space_color: Option<usize>,
 
 /// The box's Send key, which comes only once there is something to send. Until then a lit Send's
 /// room stays empty, so nothing beside it moves when words typed bring it in; one that comes
-/// switched off, or as Study file, is a little narrower or wider.
+/// switched off, or as Study file, is a little narrower or wider, and its room glides there. It
+/// goes as it last stood, taking no press, and new words slide in as the old ones go.
 pub(crate) fn send_key(page: &str, key: RowKey, nothing_to_send: bool, space_color: Option<usize>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let key_mv = cx.look().moves.key;
-	let shown = window.with_element_namespace(ctl(page, key.thing), |window| motion::to("shown", if nothing_to_send { 0. } else { 1. }, key_mv, Travel::Tone, window, cx));
-	if shown <= 0. {
+	let (key_mv, swap_mv) = (cx.look().moves.key, cx.look().moves.next);
+	let thing = key.thing;
+	let (shown, kept, swap) = window.with_element_namespace(ctl(page, thing), |window| {
+		let shown = motion::to("shown", if nothing_to_send { 0. } else { 1. }, key_mv, Travel::Tone, window, cx);
+		let kept = window.use_keyed_state("kept", cx, |_, _| None::<(SharedString, bool, bool)>);
+		let swap = window.use_keyed_state("words", cx, |_, _| Swap::new(key.words.clone()));
+		(shown, kept, swap)
+	});
+	let going = nothing_to_send;
+	let kept_now = kept.read(cx).clone();
+	let key = match kept_now {
+		Some((words, bright, off)) if going => RowKey { words, bright, off, ..key },
+		_ => {
+			if !going {
+				kept.update(cx, |kept, _| *kept = Some((key.words.clone(), key.bright, key.off)));
+			}
+			key
+		}
+	};
+	let drawn = swap.update(cx, |swap, cx| {
+		if *swap.shown() != key.words {
+			if shown > 0. { swap.swap_to(key.words.clone(), cx) } else { swap.renew(key.words.clone()) }
+		}
+		swap.drawn(swap_mv, window, cx)
+	});
+	let body = if shown <= 0. {
 		// Unseen words of no name, so neither tests nor VoiceOver find a key there.
 		let tokens = &cx.look().tokens;
-		let words = Words::new(key.words, Role::MainKey, tokens.text.on_main);
-		return div().flex().flex_none().items_center().h(tokens.size.key).px(tokens.space.key_side).invisible().child(words).into_any_element();
-	}
-	// Fading out it is already switched off, as there is nothing to send.
-	div().flex_none().opacity(shown).child(faded_key(page, key, false, space_color, window, cx)).into_any_element()
+		let words = Words::new(drawn.content, Role::MainKey, tokens.text.on_main);
+		div().flex().flex_none().items_center().h(tokens.size.key).px(tokens.space.key_side).invisible().child(words)
+	} else {
+		let made = faded_key(page, RowKey { words: drawn.content, ..key }, false, space_color, window, cx);
+		let made = div().flex_none().relative().left(drawn.off.0).top(drawn.off.1).opacity(shown * drawn.opacity).child(made);
+		if going { motion::inert(made) } else { made }
+	};
+	comes_and_goes(&format!("{page}:{thing}"), true, KEYS_GAP, body, window, cx).unwrap_or_else(|| Empty.into_any_element())
 }
 
 fn error_well(page: &str, failure: Failure, window: &mut Window, cx: &mut App) -> AnyElement {
