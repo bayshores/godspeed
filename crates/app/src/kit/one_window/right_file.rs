@@ -4,61 +4,69 @@
 //! multi-page warm-paper PDF cards with `110 ms` citation hover-tether header illumination, plus
 //! Markdown, text/code, image, and binary fallbacks.
 
-use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, ImageSource, ScrollHandle, SharedString, TestSupportExt as _, Window, div, img, px};
+use gpui_kit::{Anchor, AnyElement, App, Entity, ImageSource, ScrollHandle, SharedString, TestSupportExt as _, Window, div, img, px};
 
+use super::right_file_pdf::pdf_pages_stack;
 use crate::kit::choice::{ChoiceOption, segmented};
-use crate::os::open::file_browser_name;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::lesson::figure_image::inked_image;
+use crate::kit::menu::{self, MenuEnd, MenuItem};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
+use crate::kit::popup;
 use crate::kit::scroll_edges::with_edge_fades;
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, TipPlace, Words};
 use crate::kit::writing_row::OnPress;
 use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
-use crate::look::tokens::hex;
-use crate::motion::{self, Travel};
+use crate::os::open::file_browser_name;
 use crate::pages::files::FilesPage;
 use crate::pages::space_files::copy_with_notice;
 use crate::reading::TeacherText;
 use crate::records::Read;
 use crate::records::files::FilePreviewData;
+use crate::view_state::PdfViewMode;
 
 pub(crate) const PAGE: &str = "ow-file";
+const PDF_VIEW_MODE_POPUP: &str = "ow-file-view-mode";
 
 /// Callback invoked when the learner picks a 1-based PDF page in the right `File` viewer.
 pub(crate) type OnPageChange = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+/// Callback invoked when the learner switches between Single page and Continuous PDF modes.
+pub(crate) type OnViewModeChange = Rc<dyn Fn(PdfViewMode, &mut Window, &mut App)>;
+/// Callback invoked when the learner enlarges the open file (or a specific 1-based PDF page).
+pub(crate) type OnEnlarge = Rc<dyn Fn(Option<usize>, &mut Window, &mut App)>;
 
 /// Inputs for rendering the warm-paper right-column `File` viewer.
 pub(crate) struct RightFileData<'a> {
 	pub(crate) file_id: SharedString,
 	pub(crate) name: SharedString,
 	pub(crate) page: usize,
+	pub(crate) view_mode: PdfViewMode,
 	pub(crate) files_page: &'a Entity<FilesPage>,
 	/// Cited page currently hovered in the chat stream (`110 ms` header bar tether illumination).
 	pub(crate) hovered_citation_page: Option<usize>,
 	pub(crate) body_scroll: &'a ScrollHandle,
 	pub(crate) on_close: OnPress,
 	pub(crate) on_page: OnPageChange,
-	pub(crate) on_enlarge: Option<OnPress>,
+	pub(crate) on_view_mode: OnViewModeChange,
+	pub(crate) on_enlarge: Option<OnEnlarge>,
 	pub(crate) on_print: OnPress,
 	pub(crate) on_reveal: OnPress,
 }
 
-struct FileSnapshot {
+pub(super) struct FileSnapshot {
 	preview: Option<Read<FilePreviewData>>,
 	md_raw: bool,
 	md_view: Option<Entity<TeacherText>>,
-	pdf_pages: Vec<(usize, Arc<[u8]>)>,
-	pdf_error: Option<SharedString>,
+	pub(super) pdf_pages: Vec<(usize, Arc<[u8]>)>,
+	pub(super) pdf_error: Option<SharedString>,
 	action_error: Option<SharedString>,
 	printing: bool,
 }
@@ -84,7 +92,7 @@ pub(crate) fn right_file_view(
 		Some(Read::Ready(FilePreviewData::Pdf { .. } | FilePreviewData::Image { .. }))
 	);
 
-	let header = document_head(file, pdf_info, (can_enlarge, snap.printing), cx);
+	let header = document_head(file, pdf_info, (can_enlarge, snap.printing), window, cx);
 	let err_banner = snap.action_error.clone().map(|msg| {
 		div()
 			.w_full()
@@ -159,7 +167,15 @@ fn read_snapshot(files_page: &Entity<FilesPage>, file_id: &SharedString, cx: &Ap
 	}
 }
 
-fn document_head(file: &RightFileData<'_>, pdf_info: Option<(usize, usize)>, (can_enlarge, printing): (bool, bool), cx: &App) -> AnyElement {
+fn document_head(
+	file: &RightFileData<'_>,
+	pdf_info: Option<(usize, usize)>,
+	(can_enlarge, printing): (bool, bool),
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyElement {
+	// Shown for a PDF only.
+	let view_mode_btn = pdf_info.map(|_| pdf_view_mode_menu(file, window, cx));
 	let tokens = &cx.look().tokens;
 
 	let on_close = file.on_close.clone();
@@ -210,13 +226,12 @@ fn document_head(file: &RightFileData<'_>, pdf_info: Option<(usize, usize)>, (ca
 	let enlarge_btn = file.on_enlarge.as_ref().filter(|_| can_enlarge).map(|cb| {
 		let on_enlarge = cb.clone();
 		Key::new(ctl(PAGE, "enlarge"), KeyKind::Tile)
+			.size(tokens.size.key)
+			.justify_center()
+			.tip("Enlarge")
 			.aria_label("Enlarge")
-			.h(tokens.size.key)
-			.px(px(14.))
-			.gap(px(8.))
-			.child(Icon::new(IconName::Maximize).size(px(12.)).text_color(tokens.text.two))
-			.child(Words::new("Enlarge", Role::Key, tokens.text.one).named(PAGE, "enlarge"))
-			.on_click(move |_, window, cx| on_enlarge(window, cx))
+			.child(Icon::new(IconName::Maximize).size(px(14.)).text_color(tokens.text.one))
+			.on_click(move |_, window, cx| on_enlarge(None, window, cx))
 	});
 
 	// Shown for a PDF only.
@@ -234,14 +249,23 @@ fn document_head(file: &RightFileData<'_>, pdf_info: Option<(usize, usize)>, (ca
 	let browser = file_browser_name();
 	let reveal_btn = keys::plain(PAGE, "reveal", format!("Show in {browser}"), cx).on_click(move |_, window, cx| on_reveal(window, cx));
 
-	let controls = h_flex()
+	let nav_row = pager.map(|pager| {
+		h_flex()
+			.w_full()
+			.items_center()
+			.justify_between()
+			.gap(px(6.))
+			.child(pager)
+			.children(view_mode_btn)
+	});
+	let action_row = h_flex()
 		.w_full()
 		.flex_wrap()
 		.items_center()
-		.justify_between()
 		.gap(px(6.))
-		.children(pager)
-		.child(h_flex().flex_none().flex_wrap().items_center().gap(px(6.)).children(enlarge_btn).children(print_btn).child(reveal_btn));
+		.children(enlarge_btn)
+		.children(print_btn)
+		.child(reveal_btn);
 
 	v_flex()
 		.id(reg("ow-file:header"))
@@ -252,9 +276,57 @@ fn document_head(file: &RightFileData<'_>, pdf_info: Option<(usize, usize)>, (ca
 		.pb(px(10.))
 		.gap(px(8.))
 		.child(title_row)
-		.child(controls)
+		.children(nav_row)
+		.child(action_row)
 		.test_support()
 		.into_any_element()
+}
+
+fn pdf_view_mode_menu(file: &RightFileData<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
+	let (ink, muted) = {
+		let tokens = &cx.look().tokens;
+		(tokens.text.one, tokens.text.two)
+	};
+	let open = popup::is_shown(PDF_VIEW_MODE_POPUP, cx);
+	let trigger = Key::new(ctl(PAGE, "view-mode"), KeyKind::Tile)
+		.h(cx.look().tokens.size.key)
+		.px(px(12.))
+		.gap(px(6.))
+		.aria_expanded(open)
+		.tip("PDF view mode")
+		.child(Words::new("View", Role::Key, ink).named(PAGE, "view-mode"))
+		.child(PixelIcon::new(PixelGlyph::Chevron).rotate(90).size(px(10.)).color(muted));
+	let mode = file.view_mode;
+	let on_mode = file.on_view_mode.clone();
+	menu::menu_lazy(
+		PDF_VIEW_MODE_POPUP,
+		trigger,
+		Anchor::TopRight,
+		move |_| {
+			let on_single = on_mode.clone();
+			let on_cont = on_mode.clone();
+			vec![
+				MenuItem {
+					id: "ow-file-view-single".into(),
+					square: None,
+					label: "Single page".into(),
+					end: (mode == PdfViewMode::SinglePage).then_some(MenuEnd::Picked),
+					danger: false,
+					on_pick: Rc::new(move |window, cx| on_single(PdfViewMode::SinglePage, window, cx)),
+				},
+				MenuItem {
+					id: "ow-file-view-continuous".into(),
+					square: None,
+					label: "Continuous".into(),
+					end: (mode == PdfViewMode::Continuous).then_some(MenuEnd::Picked),
+					danger: false,
+					on_pick: Rc::new(move |window, cx| on_cont(PdfViewMode::Continuous, window, cx)),
+				},
+			]
+		},
+		window,
+		cx,
+	)
 }
 
 fn preview_body(
@@ -297,139 +369,6 @@ fn preview_body(
 			.child(Words::new(reason.clone(), Role::Body, cx.look().tokens.text.two).named(PAGE, "binary").wraps())
 			.test_support()
 			.into_any_element(),
-	}
-}
-
-fn pdf_pages_stack(
-	file: &RightFileData<'_>,
-	snap: &FileSnapshot,
-	(name, page_count, aspect): (&str, usize, f32),
-	space_color: Option<usize>,
-	window: &mut Window,
-	cx: &mut App,
-) -> AnyElement {
-	let total = page_count.max(1);
-	let cur = file.page.clamp(1, total);
-	let mut shown: BTreeSet<usize> = BTreeSet::new();
-	shown.insert(cur);
-	for &(p, _) in &snap.pdf_pages {
-		if p >= 1 && p <= total {
-			shown.insert(p);
-		}
-	}
-	if let Some(hovered) = file.hovered_citation_page
-		&& hovered >= 1
-		&& hovered <= total
-	{
-		shown.insert(hovered);
-	}
-
-	let is_slides = aspect > 1.05;
-	let cards: Vec<AnyElement> = shown
-		.into_iter()
-		.map(|page_num| {
-			let bytes = snap.pdf_pages.iter().find(|(p, _)| *p == page_num).map(|(_, b)| b);
-			let err = (page_num == cur).then_some(snap.pdf_error.as_deref()).flatten();
-			let tethered = file.hovered_citation_page == Some(page_num);
-			warm_paper_page_card(
-				(name, page_num, is_slides, aspect),
-				(bytes, err, page_num == cur, tethered),
-				space_color,
-				&file.on_page,
-				window,
-				cx,
-			)
-		})
-		.collect();
-
-	v_flex().id(reg("ow-file:pdf")).w_full().gap(px(10.)).children(cards).test_support().into_any_element()
-}
-
-fn warm_paper_page_card(
-	(name, page_num, is_slides, aspect): (&str, usize, bool, f32),
-	(bytes, pdf_error, is_current, tethered): (Option<&Arc<[u8]>>, Option<&str>, bool, bool),
-	space_color: Option<usize>,
-	on_page: &OnPageChange,
-	window: &mut Window,
-	cx: &mut App,
-) -> AnyElement {
-	let hover_mv = cx.look().moves.hover.enter;
-	let tether_t = window.with_element_namespace(format!("ow-file-tether:{page_num}"), |window| {
-		motion::to("tether", if tethered { 1. } else { 0. }, hover_mv, Travel::Tone, window, cx)
-	});
-	let picture = bytes.and_then(|raw| inked_image(raw, true, cx));
-	let tokens = &cx.look().tokens;
-	let (paper_bg, strip_bg, paper_ink, paper_muted) = (hex(0xe8e4da), hex(0xdcd7cb), hex(0x1e1d1a), hex(0x4c4a43));
-	let accent = space_color.map_or(tokens.surface.highlight, |i| tokens.spaces[i % tokens.spaces.len()].fill);
-	let head_bg = strip_bg.blend(accent.opacity(0.32 * tether_t));
-	let label = if is_slides { format!("Slide {page_num}") } else { format!("Page {page_num}") };
-	let radius = tokens.radius.row;
-
-	let head_bar = h_flex()
-		.id(reg(&format!("ow-file:page-head-{page_num}")))
-		.w_full()
-		.min_h(px(28.))
-		.px(px(10.))
-		.rounded_t(radius)
-		.bg(head_bg)
-		.items_center()
-		.justify_between()
-		.child(Words::new(label, Role::Count, paper_ink).named(PAGE, &format!("page-label-{page_num}")))
-		.test_support();
-
-	let body: AnyElement = if let Some(picture) = picture {
-		let natural = picture.size(0);
-		let page_aspect = if natural.width.0 > 0 && natural.height.0 > 0 {
-			(natural.width.0 as f32 / natural.height.0 as f32).clamp(0.4, 2.5)
-		} else {
-			aspect.clamp(0.4, 2.5)
-		};
-		div()
-			.id(reg(&format!("ow-file:pdf-page-{page_num}")))
-			.w_full()
-			.aspect_ratio(page_aspect)
-			.overflow_hidden()
-			.rounded_b(radius)
-			.child(img(ImageSource::Render(picture)).size_full())
-			.test_support()
-			.into_any_element()
-	} else if let Some(err) = pdf_error {
-		div()
-			.w_full()
-			.p(px(14.))
-			.child(Words::new(err.to_owned(), Role::Ui, tokens.error_ink()).named(PAGE, "pdf-error").wraps())
-			.into_any_element()
-	} else {
-		div()
-			.w_full()
-			.px(px(14.))
-			.py(px(20.))
-			.flex()
-			.justify_center()
-			.child(Words::new(format!("{name}, page {page_num}"), Role::Ui, paper_muted).named(PAGE, &format!("pdf-wait-{page_num}")).wraps())
-			.into_any_element()
-	};
-
-	let card = v_flex()
-		.w_full()
-		.rounded(radius)
-		.bg(paper_bg)
-		.overflow_hidden()
-		.child(head_bar)
-		.child(body);
-
-	if !is_current {
-		let pick = on_page.clone();
-		Key::new(ctl(PAGE, &format!("jump-page-{page_num}")), KeyKind::Row)
-			.w_full()
-			.p(px(0.))
-			.corner(radius)
-			.aria_label(format!("Open page {page_num}"))
-			.child(card)
-			.on_click(move |_, window, cx| pick(page_num, window, cx))
-			.into_any_element()
-	} else {
-		card.into_any_element()
 	}
 }
 
