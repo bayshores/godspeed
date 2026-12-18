@@ -55,8 +55,8 @@ pub(super) fn stat_sig(file: &Path) -> io::Result<String> {
 pub fn link_first_folder(app: &Arc<App>, space_id: &str, folder: &str) -> SpaceOutcome<Json> {
 	let resolved = checked_folder(app, folder)?;
 	{
-		// Held from the check to the save, so a link the teacher makes in between is never swapped
-		// out; the folder's slow read below runs without it.
+		// Held from the check to the save, and link_folder saves under it too, so a link the teacher
+		// makes in between is never swapped out. The folder's slow read below runs without it.
 		let _held = app.locks.lock(LockKey::Space(space_id));
 		if open_space(app, space_id)?["linkedFolder"].truthy() {
 			return fail("has_folder", "This space already has a folder.");
@@ -71,7 +71,10 @@ pub fn link_folder(app: &Arc<App>, space_id: &str, folder: &str) -> SpaceOutcome
 	let resolved = checked_folder(app, folder)?;
 	// Linking another folder keeps the old folder's file entries: the scan drops the ones the new
 	// folder lacks, and a file at the same path with the same contents keeps its facts.
-	save_linked_folder(app, space_id, &resolved)?;
+	{
+		let _held = app.locks.lock(LockKey::Space(space_id));
+		save_linked_folder(app, space_id, &resolved)?;
+	}
 	read_new_folder(app, space_id)
 }
 
