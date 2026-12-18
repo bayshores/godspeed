@@ -41,6 +41,10 @@ const GONE: { words: RegExp; say: string }[] = [
 		words: /\bSettings(?:,| →| >) Teaching\b|\bTeaching (?:tab|section)\b|\bgraph_tools\w*|\b(?:TOGGLEABLE_TOOLS|tool_switch_label|SpaceRulesRecord|settings_space_rules|select_space_filter|TeachingAreaMeta|area_parts)\b/,
 		say: "Settings, Teacher (the Teaching tab, its Space rules page, the Demos, Figures and PDF reading switches and the separate graph tools switch are gone)",
 	},
+	{
+		words: /\b(?:BrailleSpinner|print_reveal|stepped_list|stream_cursor|reading_pulse)\b|\bblock cursor\b|\bprint reveal\b/i,
+		say: "the rise (`rise_since`, `rise_list`), the letter reveal's caret or the breathing wash (the stepped reveals, the braille spinner and the block cursor are gone)",
+	},
 ];
 
 /** The lines of `text` that name a removed thing, each as "<line number>: say <what>". */
@@ -145,6 +149,7 @@ describe("a removed thing", () => {
 			"Patch it with graph_tools_patch.",
 			"Filter by TOGGLEABLE_TOOLS.",
 			"Its rules show in Settings, Teacher, on the Teaching card.",
+			"A print reveal under a BrailleSpinner.",
 		];
 		assert.deepEqual(goneIn(lines.join("\n")), [
 			`1: say ${GONE[0]!.say}`,
@@ -220,6 +225,7 @@ describe("a removed thing", () => {
 			`83: say ${GONE[19]!.say}`,
 			`84: say ${GONE[19]!.say}`,
 			`85: say ${GONE[19]!.say}`,
+			`87: say ${GONE[GONE.length - 1]!.say}`,
 		]);
 	});
 });

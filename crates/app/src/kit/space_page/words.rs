@@ -14,9 +14,9 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, ElementId, SharedString, TestSupportExt as _, Window, div, px};
 
-use super::{CHEVRON, OnDeadline, PAGE, WordKeys, with_the_words};
+use super::{CHEVRON, OnDeadline, PAGE, WordKeys};
 use crate::derive::space_page::{DeadlineLine, EMPTY_QUESTION, Large, MORE_ROWS, SpaceWords};
-use crate::kit::changing::{Named, changing};
+use crate::kit::changing::{Named, changing, with_the_words};
 use crate::kit::glass;
 use crate::kit::key_ranks::washed_tile;
 use crate::kit::keys::{self, Key, KeyKind};
@@ -70,7 +70,7 @@ pub(super) fn words(layers: Vec<Layer<Rc<SpaceWords>>>, width: f32, keys: WordKe
 	let fold = NoteFold { fits: &fits, whole: &whole_note, turn, note_row: &note_row };
 	let under = adds(changing(PAGE, &layers, |words, named| under_lines(&words.large, named, &fold, cx)));
 	let rows = adds(changing(PAGE, &layers, |words, named| deadline_rows(&words.large, &named.page, named.live.then_some((&on_deadline, &all_deadlines)), cx)));
-	let shows = with_the_words("add-deadline", if empty { 0. } else { 1. }, &layers, window, cx);
+	let shows = with_the_words(PAGE, "add-deadline", if empty { 0. } else { 1. }, &layers, window, cx);
 	let starts = (shows > 0.).then(|| {
 		let add = keys::plain(PAGE, "add-deadline", "Add a deadline", cx).when(!empty, |key| key.on_click(move |_, window, cx| on_add_deadline(window, cx)));
 		div().h(px(tall * shows)).overflow_hidden().opacity(shows).child(h_flex().pt(px(ROWS_ABOVE)).pl(px(ROW_SIDE)).child(add))
@@ -245,7 +245,7 @@ fn deadline_rows(large: &Large, page: &str, keys: Option<(&OnDeadline, &(bool, O
 				let on_toggle = on_toggle.clone();
 				key.on_click(move |_, window, cx| on_toggle(window, cx))
 			}
-			None => key,
+			None => key.leaving(true),
 		};
 		h_flex().pt(px(MORE_ABOVE)).pl(px(ROW_SIDE)).child(key)
 	});

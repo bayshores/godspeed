@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, SharedString, Window, div};
+use gpui_kit::{AnyElement, App, Pixels, SharedString, Window, div, point, px};
 
 use crate::kit::one_window::chats_rail::{clear_find, toggle_all_chats};
 use crate::kit::one_window::files_column::{self, SidebarListsSpec, SpaceRows};
@@ -24,20 +24,25 @@ struct Drawn {
 	reading_file: Option<SharedString>,
 }
 
-/// The sidebar's rows on their way from one space's to another's: the tab of the space shown, and
-/// the change, which slides as the page's words do.
+/// The sidebar's rows on their way from one space's to another's: the tab of the space shown, the
+/// change, which slides as the page's words do, and how far down the lists were scrolled as it
+/// began.
 struct Rows {
 	epoch: Instant,
 	shown: Option<(usize, WordsChange<Drawn>)>,
+	scrolled: Pixels,
 }
 
-/// The rows drawn this frame: the space shown, last, and the spaces it replaces while they leave.
-/// A sidebar that was not drawn last frame starts at rest.
-fn layers(sidebar: &SidebarParts, window: &mut Window, cx: &mut App) -> Vec<Layer<Drawn>> {
+/// The rows drawn this frame: the space shown, last, and the spaces it replaces while they leave,
+/// and how far down the lists still are. A sidebar that was not drawn last frame starts at rest.
+/// Lists scrolled down as a switch begins scroll to their top with it, as the new rows come in, so
+/// the heads never jump.
+fn layers(sidebar: &SidebarParts, window: &mut Window, cx: &mut App) -> (Vec<Layer<Drawn>>, Pixels) {
 	let drawn = Drawn { model: sidebar.model.clone(), chat: sidebar.chat.clone(), reading_file: sidebar.reading_file.clone() };
 	let tab = sidebar.model.tab;
-	let rows = window.use_keyed_state("sidebar:rows", cx, |_, cx| Rows { epoch: cx.background_executor().now(), shown: None });
-	let (layers, moving) = rows.update(cx, |rows, cx| {
+	let scroll = &sidebar.model.files_scroll;
+	let rows = window.use_keyed_state("sidebar:rows", cx, |_, cx| Rows { epoch: cx.background_executor().now(), shown: None, scrolled: px(0.) });
+	let (layers, moving, down) = rows.update(cx, |rows, cx| {
 		let now = seconds_since(rows.epoch, cx);
 		match &mut rows.shown {
 			Some((_, change)) if change.words().model.space.id == drawn.model.space.id => change.renew(drawn),
@@ -45,15 +50,25 @@ fn layers(sidebar: &SidebarParts, window: &mut Window, cx: &mut App) -> Vec<Laye
 				let way = if tab >= *at { 1. } else { -1. };
 				change.go(drawn, way, (cx.reduce_motion(), Pace::Zen), now);
 				*at = tab;
+				rows.scrolled = scroll.offset().y;
 			}
 			None => rows.shown = Some((tab, WordsChange::settled(drawn))),
 		}
-		rows.shown.as_ref().map_or((Vec::new(), false), |(_, change)| (change.layers(now), change.moving(now)))
+		let (layers, moving) = rows.shown.as_ref().map_or((Vec::new(), false), |(_, change)| (change.layers(now), change.moving(now)));
+		let along = if moving { layers.last().map_or(1., |newest| newest.opacity) } else { 1. };
+		let down = rows.scrolled * (1. - along);
+		if rows.scrolled != px(0.) {
+			scroll.set_offset(point(scroll.offset().x, down));
+			if !moving {
+				rows.scrolled = px(0.);
+			}
+		}
+		(layers, moving, -down)
 	});
 	if moving {
 		window.request_animation_frame();
 	}
-	layers
+	(layers, down)
 }
 
 /// The sidebar's lists for its space: Find, `Space overview`, the chats, the files and what was
@@ -64,7 +79,7 @@ pub(crate) fn sidebar_lists(sidebar: &SidebarParts, window: &mut Window, cx: &mu
 		return div().into_any_element();
 	}
 	model.page.update(cx, |page, cx| page.flush_pending_find_clear(window, cx));
-	let layers = layers(sidebar, window, cx);
+	let (layers, down) = layers(sidebar, window, cx);
 	let rows = layers
 		.iter()
 		.filter_map(|layer| {
@@ -116,6 +131,7 @@ pub(crate) fn sidebar_lists(sidebar: &SidebarParts, window: &mut Window, cx: &mu
 	files_column::sidebar_lists(
 		SidebarListsSpec {
 			rows,
+			down,
 			find_input: &model.find_input,
 			find_query: &model.find_query,
 			file_tools: &sidebar.file_tools,

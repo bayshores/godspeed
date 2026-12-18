@@ -25,7 +25,8 @@ use crate::kit::placeholder::{block, part};
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, glass, keys, reg, reg_fills, search};
-use crate::kit::space_page::{HIDDEN_UNDER_FILE, OnDeadline, PAGE, Panel, SpacePage, WordKeys, space_page, with_the_words};
+use crate::kit::changing::with_the_words;
+use crate::kit::space_page::{HIDDEN_UNDER_FILE, OnDeadline, PAGE, Panel, SpacePage, WordKeys, space_page};
 use crate::kit::writing_row::OnPress;
 use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
@@ -110,11 +111,11 @@ fn page_of(model: &ProgressModel, shown: &Shown, room: Room, outgoing: bool, win
 	}
 	// The room above the lasting corner card glides on a resting page and moves with a tab switch's
 	// words, as the panel's parts do.
-	let corner = with_the_words("corner", cards, &words, window, cx);
+	let corner = with_the_words(PAGE, "corner", cards, &words, window, cx);
 	// So does the layout on a switch between an empty space, in one column, and one side by side.
 	// It mixes how far down the parts are, as the page draws them after the switch, so a switch that
 	// ends while the layout still travels hands it on where it was drawn.
-	let with_words = with_the_words("stacked", down_of(stacked), &words, window, cx);
+	let with_words = with_the_words(PAGE, "stacked", down_of(stacked), &words, window, cx);
 	let stacked = if restacking && words.len() > 1 { stacked_for_down(with_words) } else { stacked };
 	let (at, page_w) = file_pane((width, height), RIGHT_COL_W, (pane, cover), corner);
 	// How the page shows under the open file: whole, under part of it (it takes no press), or under

@@ -6,7 +6,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, ElementId, Hsla, Pixels, TestSupportExt as _, Window, div, px};
 
-use super::{Travel, inert, redraw_next_frame, to};
+use super::{Travel, held, inert, redraw_next_frame, to};
 use crate::kit::pixel;
 use crate::look::ActiveLook as _;
 use crate::look::moves::Move;
@@ -139,6 +139,27 @@ fn glide_inner(id: &str, backdrop: Option<Hsla>, kind: Kind, content: impl IntoE
 /// `content` in a collapsible box named `id` that glides open to its content height and glides
 /// shut over the actual content (inert to clicks while closing) before unmounting at 0 px.
 pub(crate) fn glide_open(id: &str, open: bool, content: impl IntoElement, window: &mut Window, cx: &mut App) -> AnyElement {
+	open_box(id, open, |_, _| content.into_any_element(), window, cx)
+}
+
+/// As `glide_open`, for what shows while there is `now`, built from it by `build`: shutting, it
+/// shows the last one, and once shut it builds nothing, so the last one is let go and the states
+/// its parts keep lapse.
+pub(crate) fn glide_open_held<T: Clone + 'static>(id: &str, now: Option<T>, build: impl FnOnce(T, &mut Window, &mut App) -> AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
+	open_box(
+		id,
+		now.is_some(),
+		|window, cx| match held(id, now, window, cx) {
+			Some(kept) => build(kept, window, cx),
+			None => div().into_any_element(),
+		},
+		window,
+		cx,
+	)
+}
+
+/// The box of `glide_open`, which builds its `content` only while it is drawn.
+fn open_box(id: &str, open: bool, content: impl FnOnce(&mut Window, &mut App) -> AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
 	let id = ElementId::Name(format!("glide:{id}").into());
 	let mv = cx.look().moves.glide;
 	let (height, measured) = window.with_element_namespace(id.clone(), |window| {
@@ -167,7 +188,7 @@ pub(crate) fn glide_open(id: &str, open: bool, content: impl IntoElement, window
 		inner = inert(inner);
 	}
 	let outer = div().id(id).w_full().overflow_hidden();
-	outer.when_some(height, |outer, height| outer.h(height)).child(inner.child(div().flex_none().child(content))).test_support().into_any_element()
+	outer.when_some(height, |outer, height| outer.h(height)).child(inner.child(div().flex_none().child(content(window, cx)))).test_support().into_any_element()
 }
 
 #[cfg(test)]
@@ -246,5 +267,67 @@ mod tests {
 		}
 		let collapsed_h = cx.update(|window, _| f32::from(window.find(id).bounds().size.height));
 		assert!((collapsed_h - 34.).abs() < 1., "glide must collapse back to 34 px with no leftover void, got {collapsed_h}");
+	}
+
+	struct HeldBox {
+		words: Option<&'static str>,
+		builds: std::rc::Rc<std::cell::Cell<u32>>,
+	}
+
+	impl Render for HeldBox {
+		fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+			let builds = self.builds.clone();
+			glide_open_held(
+				"held",
+				self.words,
+				move |words, _, _| {
+					builds.set(builds.get() + 1);
+					div().id(words).h(px(40.)).child(words).test_support().into_any_element()
+				},
+				window,
+				cx,
+			)
+		}
+	}
+
+	/// A held box shutting shows the last words it had (its part is named by them) all the way down, and once shut it draws
+	/// nothing and builds nothing more.
+	#[gpui_kit::test]
+	fn a_held_box_shuts_over_its_last_words_then_builds_nothing(cx: &mut TestAppContext) {
+		cx.update(|cx| cx.set_global(Look { tokens: quiet::tokens(), moves: quiet::moves(), backdrop: crate::look::ground::Backdrop::fog_start(), leaving: None }));
+		let builds = std::rc::Rc::new(std::cell::Cell::new(0));
+		let (view, cx) = cx.add_window_view(|_, _| HeldBox { words: Some("Alpha"), builds: builds.clone() });
+		let frame = |cx: &mut gpui_kit::VisualTestContext| {
+			cx.executor().advance_clock(Duration::from_millis(16));
+			cx.update(|window, cx| {
+				window.draw(cx).clear(cx);
+				window.simulate_next_frame(cx)
+			})
+		};
+		for _ in 0..40 {
+			frame(cx);
+		}
+		let words = ElementId::Name("Alpha".into());
+		view.update(cx, |held, cx| {
+			held.words = None;
+			cx.notify();
+		});
+		let mut shutting = 0;
+		while frame(cx) > 0 {
+			if cx.update(|window, _| window.try_find(words.clone()).is_some()) {
+				shutting += 1;
+			}
+			assert!(shutting < 100, "the held box never shut");
+		}
+		assert!(shutting >= 6, "the held box shut in {shutting} frames, too few to be seen");
+		let shut = builds.get();
+		for _ in 0..5 {
+			cx.update(|window, cx| {
+				window.refresh();
+				window.draw(cx).clear(cx);
+			});
+		}
+		assert!(cx.update(|window, _| window.try_find(words.clone()).is_none()), "a shut held box still draws its words");
+		assert_eq!(builds.get(), shut, "a shut held box still builds its words");
 	}
 }

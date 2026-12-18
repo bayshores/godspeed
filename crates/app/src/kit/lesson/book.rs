@@ -27,8 +27,8 @@ use crate::kit::rise_in::rise_from;
 use crate::kit::scroll_edges::{EndRoom, SCROLL_GUTTER, with_edge_fades_past};
 use crate::kit::words::{Role, in_role};
 use crate::look::ActiveLook as _;
-use crate::motion::glide::{glide, glide_card, glide_open};
-use crate::motion::{Travel, held};
+use crate::motion::Travel;
+use crate::motion::glide::{glide, glide_card, glide_open_held};
 use crate::pages::lesson::{Block, LessonModel, LessonPage, Waits, Work};
 
 pub(crate) const MEASURE: f32 = 668.;
@@ -363,10 +363,8 @@ pub(crate) fn reading_column(
 	let at_work = seen.work.as_ref().is_some_and(Work::is_waited_for);
 	// Folding, it keeps the space it last offered.
 	let offer = model.move_offer.clone().filter(|_| !at_work);
-	let offered = offer.is_some();
-	let offer = held("lesson:move-offer", offer, window, cx);
-	let offer = offer.map(|to| div().w_full().pt(px(BLOCKS_APART)).child(move_offer_card(&model.page, &to, cx)));
-	items.push(div().w_full().max_w(px(MEASURE)).child(glide_open("lesson:move-offer", offered, div().w_full().children(offer), window, cx)).into_any_element());
+	let offer = glide_open_held("lesson:move-offer", offer, |to, _, cx| div().w_full().pt(px(BLOCKS_APART)).child(move_offer_card(&model.page, &to, cx)).into_any_element(), window, cx);
+	items.push(div().w_full().max_w(px(MEASURE)).child(offer).into_any_element());
 	let notes_strip = end_notes_block(&model.page, seen.end_notes.as_ref(), seen.end_notes_arrived, color, window, cx);
 	items.push(div().w_full().max_w(px(MEASURE)).child(notes_strip).into_any_element());
 

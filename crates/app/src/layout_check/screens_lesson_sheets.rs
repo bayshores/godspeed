@@ -234,6 +234,21 @@ fn a_homework_lesson_keeps_the_conversation_readable_at_720_and_1100() {
 			let end = cx.update(|cx| f32::from(page.read(cx).column.max_offset().y));
 			assert!(end > 20., "the conversation at {width} is too short to drag ({end} pt)");
 			assert!(cx.update(|cx| !page.read(cx).following) && above_end(&mut cx) >= end - 1., "a scrollbar drag snapped back to the end at {width}");
+			// Under Reduce Motion the follow puts the view at the end at once on each draw, and a drag
+			// stops it all the same.
+			scroll_by(&mut cx, -(end + 50.));
+			cx.update(|cx| cx.set_reduce_motion(true));
+			settle(&mut cx, window);
+			assert!(cx.update(|cx| page.read(cx).following) && above_end(&mut cx) <= 1., "under Reduce Motion the conversation did not follow at its end at {width}");
+			cx.update(|cx| {
+				page.update(cx, |page, cx| {
+					page.column.set_offset(point(px(0.), px(0.)));
+					cx.notify();
+				})
+			});
+			settle(&mut cx, window);
+			assert!(cx.update(|cx| !page.read(cx).following) && above_end(&mut cx) >= end - 1., "under Reduce Motion a scrollbar drag snapped back to the end at {width}");
+			cx.update(|cx| cx.set_reduce_motion(false));
 		}
 		if class == Width::Narrow {
 			let (room, talk) = cx

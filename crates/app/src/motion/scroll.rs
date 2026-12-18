@@ -53,7 +53,8 @@ impl Follow {
 		let since = now.saturating_duration_since(*self.opened.get_or_insert(now));
 		if reduced || since < OPENING || rewrapped || end - at >= f64::from(view.height) {
 			handle.scroll_to_bottom();
-			*self = Self { width: self.width, opened: self.opened, ..Self::default() };
+			// The view is at the end now, so a view above it next draw was moved by something else.
+			*self = Self { view: Channel::at(end, REST, 0.), placed: end, width: self.width, opened: self.opened, ..Self::default() };
 			return false;
 		}
 		let clock = since.as_secs_f64();

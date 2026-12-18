@@ -3,13 +3,15 @@
 //! names, a quiet `Add files` empty state, a breathing wash on the file the teacher reads) and
 //! the `Made` list.
 
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Hsla, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::base::ElementExt as _;
+use gpui_kit::{AnyElement, App, ElementId, Entity, Hsla, Pixels, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::chats_rail::{CHAT_ROW, ChatsRailSpec, HEAD_ROOM, ROW_SIDE, chats_section, find_well, space_overview_row};
 use super::file_row::{FileRow, file_row};
@@ -23,11 +25,10 @@ use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::scroll_edges::under_panel_fades;
 use crate::kit::words::{Role, Words};
 use crate::kit::writing_row::OnPress;
-use crate::kit::changing::{Named, changing};
+use crate::kit::changing::{Named, changing, changing_box, newest, with_the_words};
 use crate::kit::{ROW_GAP, ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::motion::fill::sliding;
-use crate::motion::glide::glide_open;
 use crate::motion::moment::Moment;
 use crate::motion::words::Layer;
 use crate::pages::space_files::SpaceFileTools;
@@ -36,6 +37,7 @@ pub(crate) type KeyCallback = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
 
 pub(crate) const PAGE: &str = "sidebar";
 /// What a space's sidebar lists in its rows, which slide to another space's on a tab switch.
+#[derive(Clone)]
 pub(crate) struct SpaceRows<'a> {
 	pub(crate) space: &'a SharedString,
 	pub(crate) space_color: usize,
@@ -57,6 +59,9 @@ pub(crate) struct SidebarListsSpec<'a> {
 	/// leave.
 	pub(crate) rows: Vec<Layer<SpaceRows<'a>>>,
 	/// The one Find field, which finds the chats and the files.
+	/// How far down the lists still are as a switch scrolls them to their top: they stay that much
+	/// taller than their sight, so their scroll is never cut short as their rows close up.
+	pub(crate) down: Pixels,
 	pub(crate) find_input: &'a Entity<InputState>,
 	pub(crate) find_query: &'a str,
 	/// The tools under each file's More key.
@@ -90,7 +95,7 @@ pub(crate) fn sidebar_lists(spec: SidebarListsSpec<'_>, window: &mut Window, cx:
 	);
 	let files = files_section(&spec, finding, window, cx);
 	let made = made_section(&spec, window, cx);
-	let files_and_below = v_flex().w_full().flex_1().gap(px(14.)).child(files).children(made);
+	let files_and_below = v_flex().w_full().flex_1().child(files).children(made);
 	let files_drop = drop_zone_fill(
 		DropSpec {
 			id: reg_fills("sidebar:drop", "fills the Files section to the bottom of the sidebar so files can be dropped there"),
@@ -102,7 +107,7 @@ pub(crate) fn sidebar_lists(spec: SidebarListsSpec<'_>, window: &mut Window, cx:
 		spec.on_drop_paths,
 		cx,
 	);
-	let lists = v_flex().w_full().min_h_full().gap(px(14.)).pb(px(12.)).child(chats).child(files_drop);
+	let lists = v_flex().w_full().min_h_full().when(spec.down > px(0.), |lists| lists.min_h(spec.scroll.bounds().size.height + spec.down)).gap(px(14.)).pb(px(12.)).child(chats).child(files_drop);
 	let scroller = div().id(reg("scroll:sidebar")).flex_1().min_h_0().w_full().overflow_y_scroll().track_scroll(spec.scroll).child(lists).test_support();
 	let body = under_panel_fades(scroller, spec.scroll).flex_1().min_h_0();
 	v_flex().w_full().h_full().min_h_0().min_w_0().gap(px(8.)).child(find).child(overview).child(body).into_any_element()
@@ -114,8 +119,9 @@ fn below_chats(chats: usize) -> f32 {
 	80. + chats as f32 * 38.
 }
 
-/// The files list, under a head whose key adds files. The list glides to its height, so on a tab
-/// switch the rows leaving are cut as it closes and never lie over what is under it.
+/// The files list, under a head whose key adds files. The list is as tall as the rows it shows
+/// (`changing_box`), so on a tab switch the rows leaving are cut as they fade and never lie over
+/// what is under it.
 fn files_section(spec: &SidebarListsSpec<'_>, filtering: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	// Adding files is the word tile the empty page uses, never a bare "+".
@@ -135,10 +141,10 @@ fn files_section(spec: &SidebarListsSpec<'_>, filtering: bool, window: &mut Wind
 		.test_support();
 
 	let listed = |rows: &SpaceRows<'_>| filtering || !rows.files_view.is_empty();
-	let open = spec.rows.iter().any(|layer| listed(&layer.words));
-	let rows = changing(PAGE, &spec.rows, |rows, named| listed(rows).then(|| files_list(spec, rows, named, filtering, window, cx)));
-	// Each keystroke of Find shows its files at once.
-	let rows = if filtering { rows.into_any_element() } else { glide_open(&format!("{PAGE}-files-list"), open, rows, window, cx) };
+	// Each keystroke of Find shows the space's files at once, and none of the space left.
+	let layers = if filtering { newest(&spec.rows) } else { &spec.rows };
+	let rows = changing(PAGE, layers, |rows, named| listed(rows).then(|| files_list(spec, rows, named, filtering, window, cx)));
+	let rows = if filtering { rows.into_any_element() } else { changing_box(PAGE, "files-list", layers, rows, window, cx) };
 	v_flex().id(reg("sidebar:files")).w_full().flex_none().child(header).child(rows).test_support().into_any_element()
 }
 
@@ -153,31 +159,62 @@ fn files_list(spec: &SidebarListsSpec<'_>, rows: &SpaceRows<'_>, named: &Named, 
 			.py(px(8.))
 			.child(Words::new("No matching files.", Role::Ui, tokens.text.three).named(&named.page, "empty-filter"))
 	});
-	let (listed, picked) = build_file_rows(spec, rows, &named.page, (spot, filtering), window, cx);
+	let (listed, picked) = build_file_rows(spec, rows, named, (spot, filtering), window, cx);
 	let list = v_flex().w_full().gap(px(ROW_GAP)).children(listed).children(empty_msg);
 	// Leaving, the names wrap as they did in the list.
 	div().w_full().pt(px(6.)).whitespace_normal().child(sliding(&format!("{}-files", named.page), list, picked, picked_tone, radius, window, cx)).into_any_element()
 }
 
-/// What was made, under its head, which holds still on a tab switch between two spaces that both
-/// made something.
+/// What was made, under its head. On a tab switch the head holds still, as open as the share of
+/// spaces shown that made something (`with_the_words`), and the rows slide in a box as tall as
+/// them. What a space left made, below the lists' sight as the switch began, leaves unseen rather
+/// than rising into sight as the lists above it close up.
 fn made_section(spec: &SidebarListsSpec<'_>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let made = |rows: &SpaceRows<'_>| !rows.made.is_empty();
-	if !spec.rows.iter().any(|layer| made(&layer.words)) {
+	let top = window.use_keyed_state(ElementId::Name(format!("{PAGE}:made-top").into()), cx, |_, _| Rc::new(Cell::new(px(f32::MAX)))).read(cx).clone();
+	let unseen = unseen_as_the_switch_began(&spec.rows, top.get() > spec.scroll.bounds().bottom(), window, cx);
+	let has = spec.rows.last().is_some_and(|layer| made(&layer.words));
+	if unseen && !has {
 		return None;
 	}
-	let head_stays = spec.rows.iter().all(|layer| made(&layer.words));
-	let rows = changing(PAGE, &spec.rows, |rows, named| {
-		made(rows).then(|| div().w_full().whitespace_normal().child(made_list(&named.page, !head_stays, rows.made, &spec.on_open_file, spec.frame, window, cx)).into_any_element())
-	});
-	Some(v_flex().w_full().gap(px(ROW_GAP)).children(head_stays.then(|| made_head(PAGE, cx))).child(rows).into_any_element())
+	let layers = if unseen { newest(&spec.rows) } else { &spec.rows };
+	let share = with_the_words(PAGE, "made", if has { 1. } else { 0. }, layers, window, cx);
+	if share <= 0. && !layers.iter().any(|layer| made(&layer.words)) {
+		return None;
+	}
+	let head = div().w_full().h(px(CHAT_ROW * share)).overflow_hidden().opacity(share).child(made_head(PAGE, cx));
+	let rows = changing(PAGE, layers, |rows, named| made(rows).then(|| div().w_full().whitespace_normal().pt(px(ROW_GAP)).child(made_list(named, rows.made, &spec.on_open_file, spec.frame, window, cx)).into_any_element()));
+	let rows = changing_box(PAGE, "made-list", layers, rows, window, cx);
+	let section = v_flex().w_full().pt(px(MADE_ABOVE * share)).child(head).child(rows);
+	Some(section.on_prepaint(move |bounds, _, _| top.set(bounds.top())).into_any_element())
 }
 
-/// The Files list's rows, and where among them the picked file's row is.
+/// Whether the switch `layers` show began with the Made section `below` the lists' sight, as it
+/// stood on the switch's first frame.
+fn unseen_as_the_switch_began(layers: &[Layer<SpaceRows<'_>>], below: bool, window: &mut Window, cx: &mut App) -> bool {
+	let began = window.use_keyed_state(ElementId::Name(format!("{PAGE}:made-unseen").into()), cx, |_, _| None::<(u32, bool)>);
+	let Some((newest, leaving)) = layers.split_last() else { return false };
+	if leaving.is_empty() {
+		return false;
+	}
+	match *began.read(cx) {
+		Some((change, unseen)) if change == newest.change => unseen,
+		_ => {
+			began.update(cx, |began, _| *began = Some((newest.change, below)));
+			below
+		}
+	}
+}
+
+/// Between the Files list and the Made head.
+const MADE_ABOVE: f32 = 14.;
+
+/// The Files list's rows, taking no press while they leave, and where among them the picked file's
+/// row is.
 fn build_file_rows(
 	spec: &SidebarListsSpec<'_>,
 	rows: &SpaceRows<'_>,
-	page: &str,
+	named: &Named,
 	(spot, filtering): (Hsla, bool),
 	window: &mut Window,
 	cx: &mut App,
@@ -205,15 +242,18 @@ fn build_file_rows(
 		}
 	}
 
+	let (page, live) = (named.page.as_str(), named.live);
 	let reading_id = rows.reading_file_id.map(SharedString::as_ref);
 	let picked = |item: &FlatItem<'_>| matches!(item, FlatItem::File(file, _) if rows.selected_file_id == Some(file.id.as_ref()));
 	let render_flat = |item: &FlatItem<'_>, window: &mut Window, cx: &mut App| match item {
 		FlatItem::Group(group, expanded, extra_top) => {
-			let head = group_header(page, group, *expanded, &spec.on_toggle_group, cx);
+			let head = group_header(page, group, *expanded, &spec.on_toggle_group, cx).leaving(!live).into_any_element();
 			if *extra_top { div().w_full().pt(px(8.)).child(head).into_any_element() } else { head }
 		}
 		FlatItem::File(file, indented) => file_row(
 			FileRow {
+				page,
+				live,
 				file,
 				space: rows.space,
 				tools: spec.file_tools,
@@ -257,7 +297,7 @@ fn build_file_rows(
 const CHEVRON: f32 = 12.;
 const AFTER_CHEVRON: f32 = 8.;
 
-fn group_header(page: &str, group: &LeftFileGroup, expanded: bool, on_toggle: &KeyCallback, cx: &App) -> AnyElement {
+fn group_header(page: &str, group: &LeftFileGroup, expanded: bool, on_toggle: &KeyCallback, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
 	let key = group.key.clone();
 	let toggle = on_toggle.clone();
@@ -273,5 +313,4 @@ fn group_header(page: &str, group: &LeftFileGroup, expanded: bool, on_toggle: &K
 		.child(chevron)
 		.child(div().flex_1().min_w_0().child(Words::new(group.label.clone(), Role::Ui, tokens.text.two).named(page, &format!("group-{}", group.key)).cut()))
 		.on_click(move |_, window, cx| toggle(key.clone(), window, cx))
-		.into_any_element()
 }

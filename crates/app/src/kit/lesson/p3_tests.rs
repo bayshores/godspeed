@@ -225,7 +225,7 @@ fn choice_plates_and_visual_shots() {
 	advance(&mut cx, window, 500);
 	maybe_save(&mut cx, window, "p3-2-homework-split");
 
-	// Switch to waiting desk with WorkStripes, BrailleSpinner, PencilLine::mark, and .lh-paper slip.
+	// Switch to waiting desk with WorkStripes, the turning spinner, PencilLine::mark, and .lh-paper slip.
 	let img = image::RgbaImage::from_pixel(120, 64, image::Rgba([245, 245, 242, 255]));
 	let mut png = Vec::new();
 	img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
@@ -259,7 +259,7 @@ fn choice_plates_and_visual_shots() {
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("lesson:desk-paper")).is_some()).unwrap(), "desk paper slip must render");
 	maybe_save(&mut cx, window, "p3-3-waiting-desk-streaming");
 
-	// Stream reply text so PencilLine::full and blinking streaming block cursor appear in view.
+	// Stream reply text so PencilLine::full and the letter reveal's caret appear in view.
 	cx.update(|cx| {
 		page.update(cx, |page, cx| {
 			page.push_fixture_text("Let's trace the **$10{,}000$ people** step by step [[f_0123456789ab/p. 12/Week 6 slides.pdf]]:", cx);

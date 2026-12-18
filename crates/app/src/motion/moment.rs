@@ -105,7 +105,7 @@ impl Drop for WakeGuard {
 
 /// Draws `window` again at `when`, unless it is already woken by then. A wake set for later still
 /// draws a frame, which then finds nothing waiting.
-fn wake_at(when: Instant, window: &Window, cx: &App) {
+pub(crate) fn wake_at(when: Instant, window: &Window, cx: &App) {
 	let (id, now) = (window.window_handle().window_id(), cx.background_executor().now());
 	let woken = WAKES.with_borrow_mut(|wakes| {
 		let woken = wakes.get(&id).is_some_and(|at| *at > now && *at <= when);

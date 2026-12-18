@@ -24,8 +24,7 @@ use crate::kit::words::{Role, Words, in_role};
 use crate::look::ActiveLook as _;
 use crate::motion::Travel;
 use crate::motion::fill::sliding;
-use crate::motion::glide::glide_open;
-use crate::motion::held;
+use crate::motion::glide::glide_open_held;
 use crate::motion::moment::Moment;
 use crate::pages::lesson::{LessonPage, Work};
 use crate::records::lesson::BackgroundJob;
@@ -75,15 +74,14 @@ pub(crate) fn background_job_row(
 /// teacher is done. `show_reading` is false while an open problem stands in `Left` or `Pinned`.
 pub(crate) fn wait_block(page: &Entity<LessonPage>, work: Option<&Work>, steps: &[SharedString], teacher: &str, show_reading: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	// Folding, it keeps what it last showed.
-	let work = work.filter(|work| work.is_waited_for());
-	let open = work.is_some();
-	let held_work = held("lesson:wait", work.map(|work| (work.clone(), steps.to_vec())), window, cx);
-	let content = held_work.as_ref().map(|(work, steps)| {
+	let work = work.filter(|work| work.is_waited_for()).map(|work| (work.clone(), steps.to_vec()));
+	glide_open_held("lesson:wait", work, |(work, steps), window, cx| {
+		let work = &work;
 		let moves = cx.look().moves.lesson;
 		let risen = work.opened.at(moves.wait, Duration::ZERO, Travel::Place, window, cx);
 		let faded = work.opened.at(moves.wait, Duration::ZERO, Travel::Tone, window, cx);
 		let gone = work.writing.map_or(0., |began| began.at(moves.sentence, Duration::ZERO, Travel::Tone, window, cx));
-		let shown_steps = visible_steps_without_jobs(steps, &work.jobs);
+		let shown_steps = visible_steps_without_jobs(&steps, &work.jobs);
 		let stripes = (work.turn_live && gone < 1.).then(|| WorkStripes::new("lesson:wait-stripes").height(px(4.)));
 		let sentence = (work.turn_live && gone < 1.).then(|| {
 			let tokens = &cx.look().tokens;
@@ -112,8 +110,8 @@ pub(crate) fn wait_block(page: &Entity<LessonPage>, work: Option<&Work>, steps: 
 			.children(reading)
 			.children(cards)
 			.test_support()
-	});
-	glide_open("lesson:wait", open, div().w_full().children(content), window, cx)
+			.into_any_element()
+	}, window, cx)
 }
 
 /// Crisp rows for background helpers running for this lesson, pinned at the foot of the reading sheet.

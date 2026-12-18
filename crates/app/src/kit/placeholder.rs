@@ -9,11 +9,10 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Animation, AnimationExt as _, AnyElement, App, Div, ElementId, Entity, Pixels, Window, div};
 
 use super::error_line::error_line;
-use super::pencil::wake_at;
 use crate::frame::Frame;
 use crate::look::ActiveLook as _;
 use crate::motion::Travel;
-use crate::motion::moment::Moment;
+use crate::motion::moment::{Moment, wake_at};
 use crate::records::Read;
 use crate::records::feed::Feed;
 

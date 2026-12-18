@@ -552,7 +552,7 @@ impl LessonPage {
 		}
 		self.refresh_go();
 		if !first_load && !was_end && self.at_end {
-			// The end line prints in from when it shows.
+			// The end line rises in from when it shows.
 			self.waits_changed = Some(shows);
 			self.homework.reveal_end_notes_at_finish(cx);
 			self.let_go_of_view();

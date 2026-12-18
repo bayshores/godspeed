@@ -17,7 +17,7 @@ use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::compose::is_short;
-use crate::motion::glide::{comes_and_goes, glide, glide_open, glide_width};
+use crate::motion::glide::{comes_and_goes, glide, glide_open_held, glide_width};
 use crate::motion::swap::Swap;
 use crate::motion::{self, Travel};
 use crate::writing::WritingBox;
@@ -182,12 +182,10 @@ pub(crate) fn send_key(page: &str, key: RowKey, nothing_to_send: bool, space_col
 /// its last words, fading and inert.
 fn failure_well(page: &str, failure: Option<Failure>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let open = failure.is_some();
-	let failure = motion::held(&format!("{page}:failure"), failure, window, cx);
-	let fade = cx.look().moves.focus;
+	let fade = cx.look().moves.key;
 	let shown = window.with_element_namespace(ElementId::Name(format!("{page}:failure").into()), |window| motion::to("shown", if open { 1. } else { 0. }, fade, Travel::Tone, window, cx));
 	// The gap under it is inside its glide, so it opens and shuts with it.
-	let well = failure.map(|failure| div().pb(px(10.)).opacity(shown).child(error_well(page, failure, window, cx)));
-	glide_open(&format!("{page}:error"), open, div().w_full().children(well), window, cx)
+	glide_open_held(&format!("{page}:error"), failure, |failure, window, cx| div().w_full().pb(px(10.)).opacity(shown).child(error_well(page, failure, window, cx)).into_any_element(), window, cx)
 }
 
 fn error_well(page: &str, failure: Failure, window: &mut Window, cx: &mut App) -> AnyElement {

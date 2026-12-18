@@ -266,10 +266,10 @@ pub(crate) fn moves() -> Moves {
 		focus: Move::ms(110, out),
 		key: Move::ms(240, ease),
 		arrive: Move::ms(160, out),
-		rise: Rise { enter: Move::ms(160, out), by: px(4.) },
+		rise: Rise { enter: Move::ms(240, ease), by: px(4.) },
 		turn: Move::ms(160, out),
 		lesson: LessonMoves {
-			wait: Move::ms(160, out),
+			wait: Move::ms(240, ease),
 			rise: px(8.),
 			sentence: Move::ms(110, leave),
 			verdict: Move::ms(160, out),

@@ -9,9 +9,9 @@ use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, SharedString, TestSupportExt as _, Window, div, px};
 
-use super::{CHEVRON, PAGE, with_the_words};
+use super::{CHEVRON, PAGE};
 use crate::derive::space_page::SpaceWords;
-use crate::kit::changing::{Named, changing};
+use crate::kit::changing::{Named, changing, with_the_words};
 use crate::kit::glass;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
@@ -48,7 +48,7 @@ pub(crate) struct Panel {
 /// frame as its parts and never turns back.
 pub(super) fn panel(panel: Panel, layers: Vec<Layer<Rc<SpaceWords>>>, window: &mut Window, cx: &mut App) -> (AnyElement, f32) {
 	let switching = layers.len() > 1;
-	let mut part = |name: &str, live: bool| with_the_words(name, if live { 1. } else { 0. }, &layers, window, cx);
+	let mut part = |name: &str, live: bool| with_the_words(PAGE, name, if live { 1. } else { 0. }, &layers, window, cx);
 	let lesson_share = part("lesson-share", panel.on_lesson.is_some());
 	let quick_share = part("quick-check-share", panel.quick_check.is_some());
 	let shown = last_shown(&layers, window, cx);
@@ -182,6 +182,6 @@ fn quick_row(page: &str, due: usize, on_press: Option<OnPress>, cx: &App) -> Any
 		.child(Words::new(format!("{due} due"), Role::Count, tokens.text.two).named(page, "quick-check-due"));
 	match on_press {
 		Some(on_press) => key.on_click(move |_, window, cx| on_press(window, cx)).into_any_element(),
-		None => key.into_any_element(),
+		None => key.leaving(true).into_any_element(),
 	}
 }

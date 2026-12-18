@@ -214,6 +214,12 @@ impl Key {
 		self
 	}
 
+	/// A key on its way out with the words it stands among: drawn as at rest, taking no press,
+	/// focus or tip.
+	pub(crate) fn leaving(self, leaving: bool) -> Key {
+		if leaving { self.disabled(true).dims(1.) } else { self }
+	}
+
 	/// An on/off key: while on it shows pressed, never lit, as a `⋮` while its menu is open, and
 	/// screen readers hear whether it is on.
 	pub(crate) fn on(mut self, on: bool) -> Key {

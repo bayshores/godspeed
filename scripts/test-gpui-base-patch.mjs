@@ -41,7 +41,19 @@ writeFileSync(
 );
 
 const run = spawnSync("cargo", ["test", "--manifest-path", path.join(copy, "Cargo.toml"), "--features", "test-support", "--lib", "--", "text::"], {
-	stdio: "inherit",
+	stdio: ["inherit", "pipe", "inherit"],
+	encoding: "utf-8",
+	maxBuffer: 64 * 1024 * 1024,
 	env: { ...process.env, CARGO_TARGET_DIR: target },
 });
+process.stdout.write(run.stdout ?? "");
+if (run.error || run.signal) {
+	console.error(`test-gpui-base-patch: cargo did not finish: ${run.error?.message ?? `stopped by ${run.signal}`}`);
+	process.exit(1);
+}
+// A filter that matches no test passes with none run, so the patch's tests must have run.
+if (run.status === 0 && !/test result: ok\. [1-9]\d* passed/.test(run.stdout)) {
+	console.error("test-gpui-base-patch: no test of the patch ran; the `text::` filter matches none.");
+	process.exit(1);
+}
 process.exit(run.status ?? 1);

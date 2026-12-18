@@ -22,8 +22,11 @@ use crate::look::ActiveLook as _;
 use crate::os::open::file_browser_name;
 use crate::pages::space_files::{LinkedFile, SpaceFileTools};
 
-/// What a file's row is drawn with.
+/// What a file's row is drawn with: its page's name, and whether it is live or on its way out with
+/// the space it belongs to, taking no press.
 pub(super) struct FileRow<'a> {
+	pub(super) page: &'a str,
+	pub(super) live: bool,
 	pub(super) file: &'a LeftFileRow,
 	pub(super) space: &'a SharedString,
 	pub(super) tools: &'a Entity<SpaceFileTools>,
@@ -37,8 +40,8 @@ pub(super) struct FileRow<'a> {
 }
 
 pub(super) fn file_row(row: FileRow<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let FileRow { file, space, tools, spot, left, selected, reading, on_open } = row;
-	if tools.read(cx).renaming() == Some(&file.id) {
+	let FileRow { page, live, file, space, tools, spot, left, selected, reading, on_open } = row;
+	if live && tools.read(cx).renaming() == Some(&file.id) {
 		return rename_row(tools, left, window, cx);
 	}
 	let tokens = &cx.look().tokens;
@@ -52,9 +55,9 @@ pub(super) fn file_row(row: FileRow<'_>, window: &mut Window, cx: &mut App) -> A
 			.bg(tokens.surface.highlight)
 			.flex()
 			.items_center()
-			.child(Words::new("New", Role::Small, tokens.text.max).named(PAGE, &format!("new-{}", file.id)))
+			.child(Words::new("New", Role::Small, tokens.text.max).named(page, &format!("new-{}", file.id)))
 	});
-	let key = Key::new(ctl(PAGE, &format!("file-{}", file.id)), KeyKind::Row)
+	let key = Key::new(ctl(page, &format!("file-{}", file.id)), KeyKind::Row)
 		.list_row()
 		.slid(selected)
 		.flex_1()
@@ -65,11 +68,13 @@ pub(super) fn file_row(row: FileRow<'_>, window: &mut Window, cx: &mut App) -> A
 		.pr(px(ROW_SIDE))
 		.py(px(5.))
 		.gap(px(8.))
-		.child(div().flex_1().min_w_0().child(Words::new(file.name.clone(), Role::Ui, tokens.text.one).named(PAGE, &format!("file-{}", file.id)).clamped(2)))
+		.child(div().flex_1().min_w_0().child(Words::new(file.name.clone(), Role::Ui, tokens.text.one).named(page, &format!("file-{}", file.id)).clamped(2)))
 		.children(new_badge)
-		.on_click(move |_, window, cx| open(file_id.clone(), window, cx));
+		.on_click(move |_, window, cx| open(file_id.clone(), window, cx))
+		.leaving(!live);
 	let (radius, breath) = (tokens.radius.row, cx.look().moves.reading);
-	let line = h_flex().w_full().min_w_0().items_start().child(key).child(more_menu(file, space, tools, window, cx));
+	let more = if live { more_menu(file, space, tools, window, cx) } else { more_key(page, file, cx).leaving(true).into_any_element() };
+	let line = h_flex().w_full().min_w_0().items_start().child(key).child(more);
 	if !reading {
 		return line.into_any_element();
 	}
@@ -79,14 +84,18 @@ pub(super) fn file_row(row: FileRow<'_>, window: &mut Window, cx: &mut App) -> A
 	} else {
 		wash.with_animation("sidebar:reading-wash", Animation::new(breath.period).repeat(), move |wash, delta| wash.bg(spot.opacity(breath.at(delta)))).into_any_element()
 	};
-	div().id(reg(&format!("sidebar:reading-{}", file.id))).relative().w_full().child(wash).child(line).test_support().into_any_element()
+	div().id(reg(&format!("{page}:reading-{}", file.id))).relative().w_full().child(wash).child(line).test_support().into_any_element()
+}
+
+/// A file row's More key: inside its row, the row's height and a key wide, counted with its row.
+fn more_key(page: &str, file: &LeftFileRow, cx: &App) -> Key {
+	keys::icon(page, &format!("more-{}", file.id), PixelGlyph::More, "More", cx).list_row().h(px(CHAT_ROW))
 }
 
 /// The row's More key and the tools under it. Renaming and the Trash act inside a linked folder,
 /// so a file copied into the space has neither.
 fn more_menu(file: &LeftFileRow, space: &SharedString, tools: &Entity<SpaceFileTools>, window: &mut Window, cx: &mut App) -> AnyElement {
-	// Inside its row: the row's height, and a key wide; it is counted with its row.
-	let trigger = keys::icon(PAGE, &format!("more-{}", file.id), PixelGlyph::More, "More", cx).list_row().h(px(CHAT_ROW));
+	let trigger = more_key(PAGE, file, cx);
 	let (file, space, tools) = (file.clone(), space.clone(), tools.clone());
 	menu::menu_lazy(
 		SharedString::from(format!("file-menu:{}", file.id)),

@@ -50,7 +50,7 @@ pub(crate) struct Moves {
 	/// Each half of the top bar's move between its one line and its two: the drop, then the slide.
 	pub(crate) bar_lines: Move,
 	/// A space page's parts on a tab switch between one column and side by side: apart sideways,
-	/// then up or down, or the other way round, as long as the bar's two halves.
+	/// then up or down, or the other way round, the way a resize takes them.
 	pub(crate) restack: Move,
 }
 

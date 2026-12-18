@@ -248,4 +248,17 @@ mod tests {
 		assert_eq!(moves.fill.length, Duration::from_millis(220));
 		assert_eq!(moves.meter.glide.length, Duration::from_millis(420));
 	}
+
+	/// What comes or goes whole changes its look by no more than a tenth in a frame at 120 a
+	/// second, so the eye sees it come rather than appear.
+	#[test]
+	fn what_comes_and_goes_changes_a_tenth_a_frame_at_most() {
+		let moves = quiet::moves();
+		for (name, mv) in [("key", moves.key), ("rise", moves.rise.enter), ("wait", moves.lesson.wait)] {
+			let length = mv.length.as_secs_f64();
+			let at = |frame: f64| easing(mv.curve).sample((frame / 120. / length).min(1.) as f32);
+			let step = (1..=(length * 120.).ceil() as u32).map(|frame| at(f64::from(frame)) - at(f64::from(frame - 1))).fold(0., f32::max);
+			assert!(step <= 0.1, "{name} changes {step:.3} of its look in one frame");
+		}
+	}
 }

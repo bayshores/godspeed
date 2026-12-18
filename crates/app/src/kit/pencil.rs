@@ -1,13 +1,11 @@
 //! The wait's moving parts, both still under Reduce Motion: `PencilLine`, a pencil writing a line
 //! of handwriting while the reply is written, and `WorkStripes`, a band of stripes sliding while the
-//! teacher works. Both move continuously. `wake_at` wakes a window once, at a set time.
+//! teacher works. Both move continuously.
 
-use std::collections::HashMap;
 use std::sync::LazyLock;
-use std::time::Instant;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Bounds, ElementId, Global, Hsla, Pixels, Point, Window, WindowId, canvas, div, fill, pattern_slash, point, px, size};
+use gpui_kit::{App, Bounds, ElementId, Hsla, Pixels, Point, Window, canvas, div, fill, pattern_slash, point, px, size};
 
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::look::ActiveLook as _;
@@ -124,35 +122,6 @@ impl PencilLine {
 	pub(crate) fn mark(id: impl Into<ElementId>) -> Self {
 		Self { id: id.into(), compact: true }
 	}
-}
-
-/// Earliest pending timer wake per window on this `App`, so placeholder delays and other waits
-/// share one timer without leaking `WindowId` slots across separate `App` instances.
-#[derive(Default)]
-struct Wakes(HashMap<WindowId, Instant>);
-
-impl Global for Wakes {}
-
-/// Refreshes `window` once at `when` unless an earlier wake is already pending for it.
-pub(crate) fn wake_at(when: Instant, window: &Window, cx: &mut App) {
-	let (id, now) = (window.window_handle().window_id(), cx.background_executor().now());
-	let wakes = &mut cx.default_global::<Wakes>().0;
-	if wakes.get(&id).is_some_and(|at| *at > now && *at <= when) {
-		return;
-	}
-	wakes.insert(id, when);
-	window
-		.spawn(cx, async move |cx| {
-			cx.background_executor().timer(when.saturating_duration_since(now)).await;
-			let _ = cx.update(|window, cx| {
-				let wakes = &mut cx.default_global::<Wakes>().0;
-				if wakes.get(&id) == Some(&when) {
-					wakes.remove(&id);
-				}
-				window.refresh();
-			});
-		})
-		.detach();
 }
 
 /// Paints the ink of `rows` from `origin`: the ghost of every pixel when there is one, and over

@@ -9,21 +9,22 @@ use super::chats_rail::{CHAT_ROW, ROW_SIDE};
 use super::files_column::KeyCallback;
 use crate::derive::one_window::{MadeItem, MadeKind};
 use crate::frame::{Frame, go_to};
+use crate::kit::changing::Named;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ROW_GAP, ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::pages::{Place, SpacePage};
 
-/// What was made: its rows, under the `Made` head when `with_head`. A file opens with
-/// `open_file`, as the Files rows do.
-pub(super) fn made_list(page: &str, with_head: bool, items: &[MadeItem], open_file: &KeyCallback, frame: &Entity<Frame>, window: &mut Window, cx: &App) -> AnyElement {
-	let rows: Vec<AnyElement> = items.iter().map(|item| made_row(page, item, open_file, frame, window, cx)).collect();
+/// What was made: its rows, taking no press while they leave. A file opens with `open_file`, as the
+/// Files rows do.
+pub(super) fn made_list(named: &Named, items: &[MadeItem], open_file: &KeyCallback, frame: &Entity<Frame>, window: &mut Window, cx: &App) -> AnyElement {
+	let page = named.page.as_str();
+	let rows: Vec<AnyElement> = items.iter().map(|item| made_row(page, item, open_file, frame, window, cx).leaving(!named.live).into_any_element()).collect();
 	v_flex()
 		.id(reg(&format!("{page}:made")))
 		.w_full()
 		.gap(px(ROW_GAP))
-		.children(with_head.then(|| made_head(page, cx)))
 		.children(rows)
 		.test_support()
 		.into_any_element()
@@ -42,7 +43,7 @@ fn made_row(
 	frame: &Entity<Frame>,
 	window: &mut Window,
 	cx: &App,
-) -> AnyElement {
+) -> Key {
 	let tokens = &cx.look().tokens;
 	let icon_name = match &item.kind {
 		MadeKind::File { .. } => IconName::FileText,
@@ -97,5 +98,5 @@ fn made_row(
 			});
 		}
 	}
-	key.into_any_element()
+	key
 }
