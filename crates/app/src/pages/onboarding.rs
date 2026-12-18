@@ -14,7 +14,7 @@ use crate::bridge;
 use crate::derive::settings_agent::agent_ready;
 use crate::frame::Frame;
 use crate::kit::agent_card::AgentSetupState;
-use crate::kit::files_in::{PickOptions, pick_paths};
+use crate::kit::files_in::{PickOptions, dropped_folder, pick_paths};
 use crate::records::files_ops::{copy_paths_into_space, link_folder_now};
 use crate::records::settings_page::patch_general_now;
 use crate::sound::Sound;
@@ -189,13 +189,12 @@ impl OnboardingPage {
 		));
 	}
 
-	/// Files dropped on Notes and slides, as the Tauri app takes them: a folder among them is
-	/// linked, else the files are added.
+	/// Files dropped on Notes and slides.
 	pub(crate) fn drop_notes(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
 		if self.busy {
 			return;
 		}
-		self.picked = Some(match paths.iter().find(|path| path.is_dir()) {
+		self.picked = Some(match dropped_folder(&paths) {
 			Some(folder) => OnboardingPicked::Folder(folder.clone()),
 			None => OnboardingPicked::Files(paths),
 		});

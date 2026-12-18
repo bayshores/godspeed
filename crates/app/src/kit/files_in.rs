@@ -17,6 +17,11 @@ use crate::look::ActiveLook as _;
 /// Callback invoked when files are picked or dropped.
 pub(crate) type OnPaths = Rc<dyn Fn(Vec<PathBuf>, &mut App)>;
 
+/// The folder a drop of files links, when one is among them; with none, the files are copied in.
+pub(crate) fn dropped_folder(paths: &[PathBuf]) -> Option<&PathBuf> {
+	paths.iter().find(|path| path.is_dir())
+}
+
 /// Options for opening the native file or folder picker.
 pub(crate) struct PickOptions {
 	pub(crate) files: bool,

@@ -9,7 +9,7 @@ use gs_services::outcome::Stop;
 use gs_services::spaces::proposals::build_file_facts;
 use gs_services::spaces::space_card::{space_file_folder, space_file_path};
 use gs_services::spaces::{
-	SpaceFailure, add_copied_file, link_folder, move_tree_entry, trash_tree_entry, tree_file_preview, tree_pdf_page,
+	SpaceFailure, add_copied_file, link_first_folder, link_folder, move_tree_entry, trash_tree_entry, tree_file_preview, tree_pdf_page,
 };
 use gs_services::vault::vault_status;
 
@@ -29,20 +29,25 @@ pub(crate) async fn fetch_tree_pdf_page(app: &Arc<gs_services::App>, space_id: &
 		.map_err(reading_error_text)
 }
 
-/// Copies files from disk paths into `space_id`, returning the first failure if any.
-pub(crate) fn copy_paths_into_space(app: &Arc<gs_services::App>, space_id: &str, paths: &[PathBuf]) -> Result<usize, String> {
-	let mut added = 0usize;
-	for path in paths {
-		let name = path.file_name().and_then(|n| n.to_str()).ok_or_else(|| format!("Couldn't read file name for {}", path.display()))?;
-		let bytes = std::fs::read(path).map_err(|err| format!("Couldn't read {name}: {err}"))?;
-		add_copied_file(app, space_id, name, &bytes).map_err(failure_text)?;
-		added += 1;
-	}
-	Ok(added)
+/// Copies files from disk paths into `space_id`. A file that can't go in (a name the space already
+/// has, a kind it can't read) never stops the rest: Err names each one, a line apiece.
+pub(crate) fn copy_paths_into_space(app: &Arc<gs_services::App>, space_id: &str, paths: &[PathBuf]) -> Result<(), String> {
+	let failed: Vec<String> = paths.iter().filter_map(|path| copy_path_into_space(app, space_id, path).err()).collect();
+	if failed.is_empty() { Ok(()) } else { Err(failed.join("\n")) }
+}
+
+fn copy_path_into_space(app: &Arc<gs_services::App>, space_id: &str, path: &Path) -> Result<(), String> {
+	let name = path.file_name().and_then(|n| n.to_str()).ok_or_else(|| format!("Couldn't read file name for {}", path.display()))?;
+	let bytes = std::fs::read(path).map_err(|err| format!("Couldn't read {name}: {err}"))?;
+	add_copied_file(app, space_id, name, &bytes).map(|_| ()).map_err(failure_text)
 }
 
 pub(crate) fn link_folder_now(app: &Arc<gs_services::App>, space_id: &str, folder: &str) -> Result<(), String> {
 	link_folder(app, space_id, folder).map(|_| ()).map_err(failure_text)
+}
+
+pub(crate) fn link_first_folder_now(app: &Arc<gs_services::App>, space_id: &str, folder: &str) -> Result<(), String> {
+	link_first_folder(app, space_id, folder).map(|_| ()).map_err(failure_text)
 }
 
 pub(crate) fn build_facts_now(app: &Arc<gs_services::App>, space_id: &str, file_id: &str) -> Result<(), String> {
@@ -159,6 +164,29 @@ mod tests {
 		let err = build_facts_now(&app, &space_id, "missing_file").unwrap_err();
 		assert!(!err.contains("Refuse(") && !err.contains("Throw("), "raw Debug Stop leaked: {err}");
 		assert!(!err.is_empty(), "expected non-empty refusal message");
+
+		let _ = std::fs::remove_dir_all(&root);
+	}
+
+	#[test]
+	fn copying_files_goes_past_a_refused_one_and_names_it() {
+		let root = scratch_dir("copy-past-refused");
+		let picked = root.join("picked");
+		std::fs::create_dir_all(&picked).unwrap();
+		let paths: Vec<PathBuf> = ["a.md", "b.md", "c.md"].iter().map(|name| picked.join(name)).collect();
+		for path in &paths {
+			write_text_atomic(path, "# Notes\n").unwrap();
+		}
+		let app = gs_services::App::new(Paths::new(root.join("data"), root.join("home"), root.join("tmp"), root.clone()), None);
+		let created = app.stores.spaces.create_space(&json!({ "name": "Probability" })).unwrap();
+		let space_id = created["id"].str_or_empty().to_owned();
+		copy_paths_into_space(&app, &space_id, &paths[..1]).unwrap();
+
+		let err = copy_paths_into_space(&app, &space_id, &paths).unwrap_err();
+		assert_eq!(err, "This space already has a file named a.md.");
+		let mut names: Vec<String> = app.stores.spaces.get_space(&space_id).unwrap()["files"].items().iter().map(|f| f["name"].str_or_empty().to_owned()).collect();
+		names.sort_unstable();
+		assert_eq!(names, ["a.md", "b.md", "c.md"], "the files after the refused one still went in");
 
 		let _ = std::fs::remove_dir_all(&root);
 	}

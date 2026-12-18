@@ -9,7 +9,7 @@ use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Task, Window
 use super::Frame;
 use crate::bridge;
 use crate::kit::deadlines::model::DeadlineSeed;
-use crate::kit::files_in::{PickOptions, pick_paths};
+use crate::kit::files_in::{PickOptions, dropped_folder, pick_paths};
 use crate::kit::notice::NoticeSpec;
 use crate::kit::one_window::fits_two_columns;
 use crate::look::quiet;
@@ -17,7 +17,7 @@ use crate::motion::travel::PageRenderer;
 use crate::pages::deadline_dialog_state::{DeadlineDialogInit, DeadlineDialogState};
 use crate::pages::progress::ProgressModel;
 use crate::pages::{Place, SpacePage};
-use crate::records::files_ops::{copy_paths_into_space, link_folder_now};
+use crate::records::files_ops::{copy_paths_into_space, link_first_folder_now};
 use crate::view_state::{OpenRightFile, RightTab};
 
 /// Background native picker and file/folder I/O tasks owned by `Frame`.
@@ -285,16 +285,11 @@ impl Frame {
 		);
 	}
 
-	/// Handles external paths dropped onto `space_id`: a folder among them is linked, else the
-	/// files are copied into the space.
+	/// Files and folders dropped on the sidebar's Files.
 	pub(crate) fn drop_paths_into_space(&mut self, space_id: SharedString, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
-		if paths.is_empty() {
-			return;
-		}
-		if let Some(folder) = paths.iter().find(|path| path.is_dir()) {
-			self.run_link_folder(space_id, folder.to_string_lossy().into_owned(), cx);
-		} else {
-			self.run_add_files(space_id, paths, cx);
+		match dropped_folder(&paths) {
+			Some(folder) => self.run_link_folder(space_id, folder.to_string_lossy().into_owned(), cx),
+			None => self.run_add_files(space_id, paths, cx),
 		}
 	}
 
@@ -307,7 +302,7 @@ impl Frame {
 		self.one_window.io = bridge::read(
 			cx,
 			"one-window-add-files",
-			move || copy_paths_into_space(&app, &space, &paths).map(|_| ()),
+			move || copy_paths_into_space(&app, &space, &paths),
 			move |frame, result, cx| {
 				if let Err(why) = result.and_then(|r| r) {
 					eprintln!("[frame] couldn't add files to space {space_id}: {why}");
@@ -323,7 +318,7 @@ impl Frame {
 		self.one_window.io = bridge::read(
 			cx,
 			"one-window-link-folder",
-			move || link_folder_now(&app, &space, &folder),
+			move || link_first_folder_now(&app, &space, &folder),
 			move |frame, result, cx| {
 				if let Err(why) = result.and_then(|r| r) {
 					eprintln!("[frame] couldn't link folder to space {space_id}: {why}");

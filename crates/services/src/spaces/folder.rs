@@ -49,6 +49,17 @@ pub(super) fn stat_sig(file: &Path) -> io::Result<String> {
 	Ok(format!("{}:{}", gs_json::js_number(fsx::modified_ms(&meta)), meta.len()))
 }
 
+/// Links a folder to a space that has none. The learner never swaps a space's folder by a drop or
+/// the bar's Add a folder, since the swap drops the old folder's files from the space; the teacher's
+/// tool may, through `link_folder`.
+pub fn link_first_folder(app: &Arc<App>, space_id: &str, folder: &str) -> SpaceOutcome<Json> {
+	let Some(record) = app.stores.spaces.get_space(space_id) else { return no_space() };
+	if record["linkedFolder"].truthy() {
+		return fail("has_folder", "This space already has a folder.");
+	}
+	link_folder(app, space_id, folder)
+}
+
 pub fn link_folder(app: &Arc<App>, space_id: &str, folder: &str) -> SpaceOutcome<Json> {
 	let Some(record) = app.stores.spaces.get_space(space_id) else { return no_space() };
 	// The scan skips closed spaces, so a link here would add nothing.
@@ -545,5 +556,22 @@ mod tests {
 		std::fs::create_dir_all(&shortcuts).unwrap();
 		let err = link_folder(&app, &id, &shortcuts.to_string_lossy()).expect_err("shortcuts folder must be refused");
 		assert_eq!(err.code, "shortcuts_folder");
+	}
+
+	#[test]
+	fn link_first_folder_never_swaps_a_linked_folder() {
+		let root = scratch_dir("link-first-folder");
+		let app = test_app(&root);
+		let (first, second) = (root.join("first"), root.join("second"));
+		std::fs::create_dir_all(&first).unwrap();
+		std::fs::create_dir_all(&second).unwrap();
+		let space = app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap();
+		let id = space["id"].as_str().unwrap().to_owned();
+
+		link_first_folder(&app, &id, &first.to_string_lossy()).expect("a space with no folder takes one");
+		let err = link_first_folder(&app, &id, &second.to_string_lossy()).expect_err("a second folder must be refused");
+		assert_eq!(err.code, "has_folder");
+		let linked = app.stores.spaces.get_space(&id).unwrap()["linkedFolder"].str_or_empty().to_owned();
+		assert_eq!(linked, resolve(&first).to_string_lossy());
 	}
 }
