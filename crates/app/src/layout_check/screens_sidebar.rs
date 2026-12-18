@@ -217,3 +217,66 @@ fn the_sidebar_accepts_dropped_files_and_shows_overlay_only_while_dragging() {
 	assert!(!after_has_overlay, "drop overlay should clear after drop");
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "sidebar asked for frames at rest after drop");
 }
+
+/// Clicking a sidebar folder glides its file list smoothly shut and back open (zero frames at rest),
+/// and snaps immediately under Reduce Motion.
+#[test]
+fn a_folder_glides_smoothly_closed_and_open_and_snaps_under_reduce_motion() {
+	use gpui_kit::test::TestWindowExt as _;
+	use gpui_kit::ElementId;
+
+	let now = clock::now_ms();
+	let (mut cx, window, _) = open_in(size(px(1440.), px(900.)), move |_| one_window_snapshot(now, 0, false, false), Place::Space { id: PROB.into(), page: SpacePage::Progress });
+	settle(&mut cx, window);
+	assert!(sidebar_shown(&mut cx, window), "the sidebar is open at 1440");
+
+	let group_btn = ctl("sidebar", "group-lecture");
+	let glide_id = ElementId::Name(format!("glide:sidebar-folder:{PROB}:lecture").into());
+	let height = |cx: &mut HeadlessAppContext| -> f32 {
+		cx.update_window(window, |_, window, _| f32::from(window.find(glide_id.clone()).bounds().size.height)).unwrap()
+	};
+
+	let open_h = height(&mut cx);
+	assert!(open_h > 80., "expanded Lecture folder should hold its two files, got {open_h}");
+
+	// Close the folder: height glides monotonically down to 0 across multiple frames.
+	cx.update_window(window, |_, window, cx| window.click(group_btn.clone(), cx)).unwrap();
+	let mut closing = Vec::new();
+	for _ in 0..20 {
+		next_frame(&mut cx, window);
+		closing.push(height(&mut cx));
+	}
+	settle(&mut cx, window);
+	let closed_h = height(&mut cx);
+	let (close_between, close_one_way) = travel(&closing, open_h, closed_h);
+	assert!(closed_h <= 0.5, "collapsed folder must reach 0 px, got {closed_h}");
+	assert!(close_between >= 3 && close_one_way, "closing folder did not glide smoothly from {open_h} to {closed_h}: {closing:?}");
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "collapsed folder asked for frames at rest");
+	assert!(check_frame_rules(&mut cx, window, Width::Wide).is_empty(), "collapsed folder broke a layout rule");
+
+	// Re-open the folder: height glides monotonically back up to its full height.
+	cx.update_window(window, |_, window, cx| window.click(group_btn.clone(), cx)).unwrap();
+	let mut opening = Vec::new();
+	for _ in 0..20 {
+		next_frame(&mut cx, window);
+		opening.push(height(&mut cx));
+	}
+	settle(&mut cx, window);
+	let reopened_h = height(&mut cx);
+	let (open_between, open_one_way) = travel(&opening, closed_h, reopened_h);
+	assert!((reopened_h - open_h).abs() <= 1., "reopened folder height {reopened_h} did not match {open_h}");
+	assert!(open_between >= 3 && open_one_way, "opening folder did not glide smoothly from {closed_h} to {reopened_h}: {opening:?}");
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "reopened folder asked for frames at rest");
+	assert!(check_frame_rules(&mut cx, window, Width::Wide).is_empty(), "reopened folder broke a layout rule");
+
+	// Under Reduce Motion, closing and opening settle immediately with no intermediate glide.
+	cx.update(|cx| cx.set_reduce_motion(true));
+	cx.update_window(window, |_, window, cx| window.click(group_btn.clone(), cx)).unwrap();
+	next_frame(&mut cx, window);
+	assert!(height(&mut cx) <= 0.5, "under reduce motion, folder must close immediately");
+	cx.update_window(window, |_, window, cx| window.click(group_btn, cx)).unwrap();
+	next_frame(&mut cx, window);
+	next_frame(&mut cx, window);
+	assert!((height(&mut cx) - open_h).abs() <= 1., "under reduce motion, folder must reopen immediately");
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "reduced-motion folder toggle asked for frames at rest");
+}

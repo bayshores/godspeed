@@ -14,7 +14,7 @@ use crate::kit::dialog::{self, AskFirst};
 use crate::kit::field::field;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::menu::{self, MenuItem};
-use crate::kit::pixel_icon::PixelGlyph;
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::popup::OnAction;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
@@ -53,6 +53,12 @@ pub(super) fn file_row(row: FileRow<'_>, window: &mut Window, cx: &mut App) -> A
 			.items_center()
 			.child(Words::new("New", Role::Small, tokens.text.max).named(PAGE, &format!("new-{}", file.id)))
 	});
+	let file_icon = div()
+		.h(tokens.type_.small.line)
+		.flex()
+		.items_center()
+		.flex_none()
+		.child(PixelIcon::new(PixelGlyph::Pages).size(px(13.)).color(tokens.text.three));
 	let key = Key::new(ctl(PAGE, &format!("file-{}", file.id)), KeyKind::Row)
 		.list_row()
 		.slid(selected)
@@ -63,8 +69,9 @@ pub(super) fn file_row(row: FileRow<'_>, window: &mut Window, cx: &mut App) -> A
 		.pl(px(left))
 		.pr(px(ROW_SIDE))
 		.py(px(5.))
-		.gap(px(8.))
-		.child(div().flex_1().min_w_0().child(Words::new(file.name.clone(), Role::Ui, tokens.text.one).named(PAGE, &format!("file-{}", file.id)).clamped(2)))
+		.gap(px(6.))
+		.child(file_icon)
+		.child(div().flex_1().min_w_0().child(Words::new(file.name.clone(), Role::Small, tokens.text.one).named(PAGE, &format!("file-{}", file.id)).clamped(2)))
 		.children(new_badge)
 		.on_click(move |_, window, cx| open(file_id.clone(), window, cx));
 	let (radius, wash) = (tokens.radius.row, reading_wash.map(|alpha| spot.opacity(alpha)));
