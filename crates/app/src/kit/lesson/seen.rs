@@ -13,7 +13,7 @@ use super::turn::TurnParts;
 use crate::derive::ideas::{ChatFact, IdeaFacts};
 use crate::frame::Frame;
 use crate::motion::moment::Moment;
-use crate::pages::lesson::{Block, LessonModel, LessonPage, Waits, Work};
+use crate::pages::lesson::{Arrivals, Block, LessonModel, LessonPage, Waits, Work};
 use crate::derive::lesson_box::BoxView;
 use crate::records::lesson_sheets::{EndNotesData, OpenProblem, ProblemListItem};
 use crate::writing::WritingBox;
@@ -46,6 +46,8 @@ pub(crate) struct LessonSeen {
 	pub(crate) end_notes_arrived: Option<Moment>,
 	pub(crate) in_turn_id: Option<SharedString>,
 	pub(crate) filed_moments: HashMap<SharedString, Moment>,
+	/// When the blocks that came during this visit arrived, so each rises in.
+	pub(crate) arrivals: Arrivals,
 	pub(crate) scrolled_up: bool,
 	pub(crate) column: ScrollHandle,
 	pub(crate) writing: Entity<WritingBox>,
@@ -95,6 +97,7 @@ impl LessonSeen {
 			end_notes_arrived: page.homework.notes_arrived,
 			in_turn_id: page.in_turn_id().cloned(),
 			filed_moments: page.homework.filed_moments.clone(),
+			arrivals: page.moves.arrivals.clone(),
 			scrolled_up: page.homework.scrolled_up,
 			column: page.column.clone(),
 			writing: page.writing.clone(),

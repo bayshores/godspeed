@@ -1,5 +1,5 @@
 //! Headless Mac tests for `TeacherText`: streaming stability, Find across streamed text, one
-//! selection across prose/math/code, superscript source marks, and blinking streaming cursor.
+//! selection across prose/math/code, superscript source marks, and the streamed letter reveal.
 
 use std::time::{Duration, Instant};
 
@@ -7,7 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, Context, Entity, HeadlessAppContext, ScrollHandle, Window, div, point, px, size};
 
-use super::teacher_text::{STREAM_CURSOR_BLINK_MS, SourceOpened, TeacherText, FoundAgain, reveal_in, stream_cursor_visible};
+use super::teacher_text::{FoundAgain, LETTER_FADE, LETTERS_A_SECOND, SourceOpened, TeacherText, reveal_in};
 use crate::headless;
 use crate::kit::reg;
 use crate::look::ActiveLook as _;
@@ -198,28 +198,79 @@ fn find_repaints_when_a_new_query_has_the_same_match_count() {
 	assert_ne!(first.image.as_raw(), second.image.as_raw(), "changing Find query with equal match count must repaint highlights");
 }
 
-#[test]
-fn streaming_block_cursor_renders_while_streaming_and_disappears_on_finish() {
-	assert!(stream_cursor_visible(0, false));
-	assert!(stream_cursor_visible(529, false));
-	assert!(!stream_cursor_visible(530, false));
-	assert!(stream_cursor_visible(STREAM_CURSOR_BLINK_MS, false));
-	assert!(stream_cursor_visible(600, true), "reduced motion keeps cursor steady");
+/// How far right `picture` holds ink on the test window's black, in points.
+fn ink_reaches(picture: &headless::Picture) -> f32 {
+	let inked = picture.image.enumerate_pixels().filter(|(_, _, pixel)| pixel.0[..3].iter().any(|tone| *tone > 8));
+	inked.map(|(x, _, _)| x + 1).max().map_or(0., |x| x as f32 / picture.scale)
+}
 
+/// The size of the box around the pixels where `a` and `b` differ, in points, or `None` when they match.
+fn differ(a: &headless::Picture, b: &headless::Picture) -> Option<(f32, f32)> {
+	let mut cols = (u32::MAX, 0);
+	let mut rows = (u32::MAX, 0);
+	for (x, y, pixel) in a.image.enumerate_pixels() {
+		if pixel.0.iter().zip(b.image.get_pixel(x, y).0).any(|(one, two)| one.abs_diff(two) > 8) {
+			(cols, rows) = ((cols.0.min(x), cols.1.max(x)), (rows.0.min(y), rows.1.max(y)));
+		}
+	}
+	(cols.0 <= cols.1).then(|| ((cols.1 - cols.0 + 1) as f32 / a.scale, (rows.1 - rows.0 + 1) as f32 / a.scale))
+}
+
+/// One frame of a 120 Hz screen: the clock moves on, the frame's callbacks run, and the window
+/// draws as the update ends.
+fn next_frame(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+	cx.background_executor.advance_clock(Duration::from_micros(8_333));
+	cx.run_until_parked();
+	cx.update_window(window, |_, window, cx| window.simulate_next_frame(cx)).unwrap();
+}
+
+#[test]
+fn a_streamed_reply_shows_its_letters_one_after_another_and_its_last_word_once_whole() {
+	const WORDS: &str = "Writing the proof of the lemma";
 	let mut cx = headless::context();
-	let scroll = ScrollHandle::new();
-	let column = scroll.clone();
-	let (window, view) = headless::open(&mut cx, size(px(640.), px(200.)), move |_, cx| {
-		let text = cx.new(|cx| TeacherText::streaming("Writing the proof", Some(reveal_in(column.clone())), cx));
+	let (window, _, _) = open(&mut cx, WORDS, 120.);
+	let whole = headless::picture(&mut cx, window, "reveal-whole");
+	// A reply starts as the lesson starts one: an empty passage its first words are pushed to.
+	let column = ScrollHandle::new();
+	let (window, view) = headless::open(&mut cx, size(px(720.), px(120.)), move |_, cx| {
+		let text = cx.new(|cx| TeacherText::streaming("", Some(reveal_in(column.clone())), cx));
 		cx.new(|_| Column { scroll: column, text })
 	});
 	settle(&mut cx, window);
-	let has_cursor = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| window.try_find(reg("reading:stream-cursor")).is_some()).unwrap();
-	assert!(has_cursor(&mut cx), "streaming TeacherText must render the blinking block cursor");
 	let teacher = cx.update(|cx| view.read(cx).text.clone());
+	cx.update(|cx| teacher.update(cx, |teacher, cx| teacher.push(WORDS, cx)));
+	cx.run_until_parked();
+
+	// The ink's right edge moves steadily right, a letter or two a frame, as far as "lemma".
+	let showing = Duration::from_secs_f64((WORDS.len() - "lemma".len()) as f64 / LETTERS_A_SECOND) + LETTER_FADE;
+	let mut reaches = Vec::new();
+	for frame in 0..showing.as_micros().div_ceil(8_333) {
+		next_frame(&mut cx, window);
+		reaches.push(ink_reaches(&headless::picture(&mut cx, window, &format!("reveal-{frame:02}"))));
+	}
+	let steps: Vec<f32> = reaches.windows(2).map(|pair| pair[1] - pair[0]).collect();
+	assert!(steps.iter().all(|step| *step > -0.5), "the ink's edge moved left: {reaches:?}");
+	assert!(steps.iter().all(|step| *step < 30.), "a frame showed several letters at once: {reaches:?}");
+	assert!(steps.iter().filter(|step| **step > 0.5).count() >= 12, "the letters showed in few frames: {reaches:?}");
+
+	// "lemma" may still grow, so it waits behind the caret: the text differs from the whole one only
+	// by it, and no frame is asked for.
+	for _ in 0..120 {
+		next_frame(&mut cx, window);
+	}
+	let waiting = headless::picture(&mut cx, window, "reveal-waiting");
+	assert_eq!(cx.update(|cx| headless::frame_flags(window, cx)).1, 0, "the window asks for frames while the last word waits");
+	let (width, height) = differ(&waiting, &whole).expect("the last word showed before it was whole");
+	assert!((20. ..60.).contains(&width) && height >= 10., "what is missing is not the last word: {width} by {height}");
+
+	// Written, the word shows and the caret fades: the text is the whole one, and at rest.
 	cx.update(|cx| teacher.update(cx, TeacherText::finish));
-	settle(&mut cx, window);
-	assert!(!has_cursor(&mut cx), "finished TeacherText must remove the streaming block cursor");
+	for _ in 0..120 {
+		next_frame(&mut cx, window);
+	}
+	let done = headless::picture(&mut cx, window, "reveal-done");
+	assert_eq!(differ(&done, &whole), None, "the finished text is not the whole text");
+	assert_eq!(cx.update(|cx| headless::frame_flags(window, cx)).1, 0, "the window asks for frames once every letter shows");
 }
 
 /// The first and last row of `picture` whose pixel in the column at `x` is `tone`.

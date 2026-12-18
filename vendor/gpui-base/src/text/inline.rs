@@ -1,3 +1,4 @@
+// Modified for godspeed: the letter reveal's caret (NOTICE-MODIFICATIONS.md).
 mod selection_paint;
 
 use super::state::ParagraphRows;
@@ -31,6 +32,7 @@ use crate::{
     async_util::Sender,
     input::Selection,
     text::TextViewMultiClickKind,
+    text::letter_reveal::Caret,
     text::node::LinkMark,
     text::range_highlight::RevealAt,
     text::selection::word_range_at,
@@ -380,6 +382,8 @@ pub(super) struct Inline {
     range_backgrounds: Vec<(Range<usize>, Hsla)>,
     /// The start of a pending reveal, when it is in this text.
     reveal: Option<RevealAt>,
+    /// Modified for godspeed: the letter reveal's caret, when it is in this text.
+    caret: Option<Caret>,
     link_click_handler: Option<Arc<LinkClickHandlerFn>>,
     link_tooltip: bool,
     /// What this frame's layout was shaped with, to hand the shaped text to
@@ -769,6 +773,7 @@ impl Inline {
             selection_source: None,
             range_backgrounds: Vec::new(),
             reveal: None,
+            caret: None,
             link_click_handler,
             link_tooltip: false,
             retained_key: None,
@@ -826,6 +831,12 @@ impl Inline {
     /// Scroll the line `reveal` starts on into view during prepaint.
     pub(super) fn reveal(mut self, reveal: Option<RevealAt>) -> Self {
         self.reveal = reveal;
+        self
+    }
+
+    /// Modified for godspeed: paint the letter reveal's caret.
+    pub(super) fn caret(mut self, caret: Option<Caret>) -> Self {
+        self.caret = caret;
         self
     }
 
@@ -1361,6 +1372,16 @@ impl Element for Inline {
         }
 
         _ = text_layout.paint_foreground(window, cx);
+        // Modified for godspeed: the caret after the last letter shown.
+        if let Some(caret) = self.caret
+            && let Some(at) = text_layout.position_for_index(caret.offset())
+        {
+            let style = self
+                .text_style
+                .clone()
+                .unwrap_or_else(|| window.text_style());
+            caret.paint(at, text_layout.line_height(), &style, window);
+        }
 
         if is_selectable {
             if let Some(text_view_state) = GlobalState::global(cx).text_view_state() {

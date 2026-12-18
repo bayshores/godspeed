@@ -1,7 +1,7 @@
 //! New spaces: the "+" key and a window with no open space each make a space to type in at once,
 //! and an empty space that is the only open one offers the closed spaces and the chats in no space.
 
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, ElementId, Entity, HeadlessAppContext, Pixels, SharedString, px};
 use gs_base::clock;
 use gs_base::time::iso;
@@ -281,5 +281,38 @@ fn send_fades_in_and_out_evenly() {
 		let step = line.windows(2).map(|pair| (pair[1] - pair[0]).abs()).fold(0., f64::max);
 		assert!(step <= 0.1, "Send fading {name} moves {step:.2} of its look in one frame: {line:.2?}");
 		assert!(line.last().is_some_and(|last| (last - 1.).abs() < 0.02), "Send fading {name} is not done in a third of a second: {line:.2?}");
+	}
+}
+
+/// How many of the space page's words are drawn.
+fn page_words(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> usize {
+	cx.update_window(window, |_, window, _| {
+		let words = |name: &str| name.starts_with("txt:progress") || name.starts_with("cut:progress");
+		window.elements().iter().filter(|el| matches!(el.path().last(), Some(ElementId::Name(name)) if words(name))).count()
+	})
+	.unwrap()
+}
+
+/// A space the "+" key makes comes in whole: the list of spaces names it a moment before its page
+/// is read, and the window waits for the page, so on no frame between the press and the new page is
+/// the page without its words. A frame is drawn after every step of the work.
+#[test]
+fn a_new_space_from_the_plus_key_comes_in_with_no_empty_frame() {
+	let (_scratch, app) = silent_scratch_app();
+	let algebra = app.stores.spaces.create_space(&json!({ "name": "Linear Algebra" })).unwrap()["id"].as_str().unwrap().to_owned();
+	app.stores.spaces.add_deadline(&algebra, &json!({ "name": "Midterm 1", "kind": "exam", "date": "2099-05-01" })).unwrap();
+	let (mut cx, window, frame) = open_live(app.clone(), 1440., Place::Space { id: algebra.clone().into(), page: SpacePage::Progress });
+	wait_until(&mut cx, window, "the first space's tab", |cx| shows(cx, window, ctl("nav", &format!("space-{algebra}"))));
+	click_in_sight(&mut cx, window, ctl("nav", "add-space"));
+	let arrived = |cx: &mut HeadlessAppContext| made_space(&app, Some(&algebra)).is_some_and(|id| cx.update(|cx| frame.read(cx).place()) == Place::Space { id: id.into(), page: SpacePage::Progress });
+	let mut step = 0;
+	while !(arrived(&mut cx) && shows(&mut cx, window, question())) {
+		assert!(step < 5000, "the new space's page never came");
+		if !cx.background_executor.tick() {
+			cx.background_executor.advance_clock(std::time::Duration::from_micros(8333));
+		}
+		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+		assert!(page_words(&mut cx, window) > 0, "step {step}: the space page was drawn with none of its words");
+		step += 1;
 	}
 }

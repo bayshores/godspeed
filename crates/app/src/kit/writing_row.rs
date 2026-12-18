@@ -8,7 +8,7 @@ use std::rc::Rc;
 use gpui_kit::base::Interpolate as _;
 use gpui_kit::component::{Size, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Pixels, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, ElementId, Entity, Pixels, SharedString, TestSupportExt as _, Window, div, px};
 
 use crate::kit::keys::{DISABLED, Key, KeyKind};
 use crate::kit::pixel;
@@ -17,7 +17,7 @@ use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::compose::is_short;
-use crate::motion::glide::{comes_and_goes, glide, glide_width};
+use crate::motion::glide::{comes_and_goes, glide, glide_open, glide_width};
 use crate::motion::swap::Swap;
 use crate::motion::{self, Travel};
 use crate::writing::WritingBox;
@@ -26,6 +26,7 @@ use crate::writing::WritingBox;
 pub(crate) type OnPress = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// One key of the row, named `ctl:<page>:<thing>`.
+#[derive(Clone)]
 pub(crate) struct RowKey {
 	pub(crate) thing: &'static str,
 	pub(crate) words: SharedString,
@@ -37,6 +38,7 @@ pub(crate) struct RowKey {
 }
 
 /// A failure shown over the row: its sentence, and the key that tries again.
+#[derive(Clone)]
 pub(crate) struct Failure {
 	pub(crate) sentence: SharedString,
 	pub(crate) retry: Option<RowKey>,
@@ -64,7 +66,7 @@ pub(crate) const KEYS_GAP: Pixels = px(8.);
 /// The writing row of `row.page`.
 pub(crate) fn writing_row(row: WritingRow, window: &mut Window, cx: &mut App) -> AnyElement {
 	let WritingRow { page, writing, leading, trailing, failure, dim, allow_one_row, framed } = row;
-	let error = failure.map(|failure| error_well(page, failure, window, cx));
+	let error = failure_well(page, failure, window, cx);
 	let empty = !writing.read(cx).has_text(cx) && !writing.read(cx).has_files();
 	let one_row = empty && is_short(window) && allow_one_row;
 	let attach = attach_key(page, &writing, window, cx);
@@ -114,9 +116,8 @@ pub(crate) fn writing_row(row: WritingRow, window: &mut Window, cx: &mut App) ->
 		.child(field)
 		.child(controls)
 		.test_support();
-	let column = v_flex().w_full().gap(px(10.)).children(error).child(well);
 	// The row keeps its height in a column that caps its own; what is above it gives way.
-	div().w_full().flex_none().child(glide(&format!("{page}:writing"), column, window, cx)).into_any_element()
+	v_flex().w_full().flex_none().child(error).child(glide(&format!("{page}:writing"), well, window, cx)).into_any_element()
 }
 
 /// The `+` that adds pictures or PDFs to the box, coming and going as the box takes them, named by
@@ -175,6 +176,18 @@ pub(crate) fn send_key(page: &str, key: RowKey, nothing_to_send: bool, space_col
 		div().flex_none().relative().left(drawn.off.0).top(drawn.off.1).opacity(shown * drawn.opacity).child(made)
 	};
 	glide_width(&format!("{page}:{thing}"), body, window, cx)
+}
+
+/// The failure over the row, in a well that glides open above it and shut again. Leaving, it keeps
+/// its last words, fading and inert.
+fn failure_well(page: &str, failure: Option<Failure>, window: &mut Window, cx: &mut App) -> AnyElement {
+	let open = failure.is_some();
+	let failure = motion::held(&format!("{page}:failure"), failure, window, cx);
+	let fade = cx.look().moves.focus;
+	let shown = window.with_element_namespace(ElementId::Name(format!("{page}:failure").into()), |window| motion::to("shown", if open { 1. } else { 0. }, fade, Travel::Tone, window, cx));
+	// The gap under it is inside its glide, so it opens and shuts with it.
+	let well = failure.map(|failure| div().pb(px(10.)).opacity(shown).child(error_well(page, failure, window, cx)));
+	glide_open(&format!("{page}:error"), open, div().w_full().children(well), window, cx)
 }
 
 fn error_well(page: &str, failure: Failure, window: &mut Window, cx: &mut App) -> AnyElement {

@@ -14,6 +14,8 @@ pub(crate) struct Moves {
 	/// The next thing, as the lesson foot's go-ahead line, when it becomes another one.
 	pub(crate) next: SwapMoves,
 	pub(crate) placeholder: Pulse,
+	/// The wash on the sidebar's file the teacher is reading.
+	pub(crate) reading: Breath,
 	/// The picked row's or tab's fill, sliding to the next pick.
 	pub(crate) fill: Move,
 	/// A collapsible workspace side column, or the sidebar, sliding open (220 ms ease-out).
@@ -26,7 +28,8 @@ pub(crate) struct Moves {
 	pub(crate) done: DoneMoves,
 	/// A box glides to a new height.
 	pub(crate) glide: Move,
-	/// A field's box steps up as it takes the keys, and a control's ring fades in and out.
+	/// A field's box steps up as it takes the keys, a control's ring fades in and out, and a key or
+	/// a failure at the writing row fades as it comes and goes.
 	pub(crate) focus: Move,
 	/// A key coming into its row and leaving it (Send, Stop, Next), and any key switching off or on.
 	pub(crate) key: Move,
@@ -46,6 +49,9 @@ pub(crate) struct Moves {
 	pub(crate) backdrop: Move,
 	/// Each half of the top bar's move between its one line and its two: the drop, then the slide.
 	pub(crate) bar_lines: Move,
+	/// A space page's parts on a tab switch between one column and side by side: apart sideways,
+	/// then up or down, or the other way round, as long as the bar's two halves.
+	pub(crate) restack: Move,
 }
 
 #[derive(Clone, Copy)]
@@ -155,12 +161,30 @@ pub(crate) struct SwapMoves {
 	pub(crate) from: (Pixels, Pixels),
 }
 
-/// The placeholders' loop between two opacities, and the content's fade in after them.
+/// A loop between two opacities, eased on a cosine so it never turns sharply.
 #[derive(Clone, Copy)]
-pub(crate) struct Pulse {
+pub(crate) struct Breath {
 	pub(crate) period: Duration,
 	pub(crate) low: f32,
 	pub(crate) high: f32,
+}
+
+impl Breath {
+	/// The opacity `delta` of the way through one loop.
+	pub(crate) fn at(self, delta: f32) -> f32 {
+		self.low + (self.high - self.low) * (1. - (std::f32::consts::TAU * delta).cos()) / 2.
+	}
+
+	/// The opacity held under Reduce Motion, half way between.
+	pub(crate) fn steady(self) -> f32 {
+		(self.low + self.high) / 2.
+	}
+}
+
+/// The placeholders' loop, and the content's fade in after them.
+#[derive(Clone, Copy)]
+pub(crate) struct Pulse {
+	pub(crate) breath: Breath,
 	pub(crate) reveal: Move,
 }
 

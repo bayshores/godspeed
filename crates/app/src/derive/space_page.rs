@@ -222,7 +222,7 @@ pub(crate) fn stacked_at(w: f32, empty: bool, grow: f32) -> f32 {
 /// The page in a room `w` by `h` as drawn: where its parts sit at one size, and how much larger a very
 /// wide window draws them about the page's top left corner.
 /// How far down the parts are on the way to one column, at `stacked`.
-fn down_of(stacked: f32) -> f32 {
+pub(crate) fn down_of(stacked: f32) -> f32 {
 	1. - (1. - stacked).powi(4)
 }
 

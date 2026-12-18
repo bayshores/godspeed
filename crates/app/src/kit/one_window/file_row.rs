@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Entity, Hsla, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{Anchor, Animation, AnimationExt as _, AnyElement, App, Entity, Hsla, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::chats_rail::{CHAT_ROW, ROW_SIDE};
 use super::files_column::{KeyCallback, PAGE};
@@ -31,12 +31,13 @@ pub(super) struct FileRow<'a> {
 	/// How far in its name starts.
 	pub(super) left: f32,
 	pub(super) selected: bool,
-	pub(super) reading_wash: Option<f32>,
+	/// The teacher is reading this file: a wash of the space's color breathes under the row.
+	pub(super) reading: bool,
 	pub(super) on_open: &'a KeyCallback,
 }
 
 pub(super) fn file_row(row: FileRow<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let FileRow { file, space, tools, spot, left, selected, reading_wash, on_open } = row;
+	let FileRow { file, space, tools, spot, left, selected, reading, on_open } = row;
 	if tools.read(cx).renaming() == Some(&file.id) {
 		return rename_row(tools, left, window, cx);
 	}
@@ -67,12 +68,18 @@ pub(super) fn file_row(row: FileRow<'_>, window: &mut Window, cx: &mut App) -> A
 		.child(div().flex_1().min_w_0().child(Words::new(file.name.clone(), Role::Ui, tokens.text.one).named(PAGE, &format!("file-{}", file.id)).clamped(2)))
 		.children(new_badge)
 		.on_click(move |_, window, cx| open(file_id.clone(), window, cx));
-	let (radius, wash) = (tokens.radius.row, reading_wash.map(|alpha| spot.opacity(alpha)));
+	let (radius, breath) = (tokens.radius.row, cx.look().moves.reading);
 	let line = h_flex().w_full().min_w_0().items_start().child(key).child(more_menu(file, space, tools, window, cx));
-	match wash {
-		Some(wash) => div().id(reg(&format!("sidebar:reading-{}", file.id))).w_full().rounded(radius).bg(wash).child(line).test_support().into_any_element(),
-		None => line.into_any_element(),
+	if !reading {
+		return line.into_any_element();
 	}
+	let wash = div().absolute().inset_0().rounded(radius);
+	let wash = if cx.reduce_motion() {
+		wash.bg(spot.opacity(breath.steady())).into_any_element()
+	} else {
+		wash.with_animation("sidebar:reading-wash", Animation::new(breath.period).repeat(), move |wash, delta| wash.bg(spot.opacity(breath.at(delta)))).into_any_element()
+	};
+	div().id(reg(&format!("sidebar:reading-{}", file.id))).relative().w_full().child(wash).child(line).test_support().into_any_element()
 }
 
 /// The row's More key and the tools under it. Renaming and the Trash act inside a linked folder,

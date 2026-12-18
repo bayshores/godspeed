@@ -12,7 +12,7 @@ use gpui_kit::{App, ElementId, Window, WindowId};
 use super::{Travel, easing, under_reduced_motion};
 use crate::look::moves::Move;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
 pub(crate) struct Moment {
 	began: Instant,
 }

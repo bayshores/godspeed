@@ -24,6 +24,7 @@ use crate::pages::{Place, SpacePage};
 use crate::records::spaces::Space;
 
 /// One tab of the bar.
+#[derive(Clone)]
 pub(super) struct Tab {
 	/// Its key among the row's tiles: "space:<id>".
 	pub(super) key: SharedString,
@@ -43,6 +44,7 @@ pub(super) struct Tab {
 }
 
 /// Words after a tab's name.
+#[derive(Clone)]
 pub(super) struct Tag {
 	/// Its name among the bar's words: `work-<space>` or `days-<space>`.
 	pub(super) thing: String,

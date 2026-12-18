@@ -147,7 +147,12 @@ impl Frame {
 		let fraction = |name: &'static str, on: bool, window: &mut Window, cx: &mut Context<Self>| motion::to(name, if on { 1. } else { 0. }, mv, Travel::Place, window, cx);
 		let (shown, beside) = window.with_element_namespace("frame", |window| (fraction("sidebar", open, window, cx), fraction("sidebar-beside", open && docked, window, cx)));
 		if let Some(space) = &here {
-			self.progress.update(cx, |page, _| page.open(space));
+			let slot = slot_width(self.sidebar_width(cx));
+			let to_come = slot * (if open && docked { 1. } else { 0. } - beside);
+			self.progress.update(cx, |page, _| {
+				page.open(space);
+				page.motion.sidebar_to_come = to_come;
+			});
 		}
 		let chat = match self.place.shown() {
 			Place::SavedLesson(id) => Some(id.clone()),

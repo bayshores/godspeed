@@ -266,6 +266,8 @@ fn check_end_notes_strip_in_scroll() {
 					page.set_fixture_end_notes(Some(sample_end_notes()), cx);
 				});
 			});
+			// The view glides down to the strip once it has laid out, which takes up to a second more.
+			settle(&mut cx, window);
 			settle(&mut cx, window);
 			let (notes_snap, scroll_snap, turn_snap) = cx
 				.update_window(window, |_, window, _| {

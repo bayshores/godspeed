@@ -14,12 +14,13 @@ use gs_core::contracts::ideas::{IdeaOn, IdeaPick};
 use super::turn::TurnParts;
 use crate::kit::ideas_card::{IdeasSpec, OnAsk, ideas_card};
 use crate::kit::model_key::{ModelKeySpec, model_key};
-use crate::kit::pencil::print_reveal;
+use crate::kit::rise_in::rise_since;
 use crate::kit::words::{Role, Words};
 use crate::kit::writing_row::{Failure, KEYS_GAP, RowKey, WritingRow, send_key, space_row_key, writing_row};
 use crate::look::ActiveLook as _;
 use crate::motion::glide::comes_and_goes;
 use crate::motion::swap::Swap;
+use crate::look::moves::Move;
 use crate::motion::{self, Travel};
 use crate::pages::lesson::{LessonPage, Waits};
 use crate::derive::lesson::LAST_TOPIC;
@@ -62,14 +63,7 @@ pub(crate) fn foot(parts: &TurnParts, window: &mut Window, cx: &mut App) -> AnyE
 		swap.drawn(moves, window, cx)
 	});
 
-	let mut trailing = Vec::new();
-	// The end line fades as the teacher starts and ends a turn; what stands after it holds still.
-	let ending = parts.at_end && !parts.view.busy;
-	let end_shown = window.with_element_namespace("lesson:end-line", |window| motion::to("shown", if ending { 1. } else { 0. }, cx.look().moves.key, Travel::Tone, window, cx));
-	if end_shown > 0. && parts.at_end {
-		let line = div().flex_shrink(1.).min_w_0().opacity(end_shown).child(end_line(parts, window, cx));
-		trailing.push(if ending { line } else { motion::inert(line) }.into_any_element());
-	}
+	let mut trailing: Vec<AnyElement> = end_line(parts, window, cx).into_iter().collect();
 	trailing.extend(foot_model_key(parts, window, cx));
 	let page = parts.page.clone();
 	let busy = parts.view.busy;
@@ -162,8 +156,18 @@ fn foot_model_key(parts: &TurnParts, window: &mut Window, cx: &mut App) -> Optio
 	)
 }
 
-/// The line that marks the lesson's end, beside the keys. It prints in when the end arrives.
-fn end_line(parts: &TurnParts, window: &mut Window, cx: &mut App) -> AnyElement {
-	let words = Words::new(LAST_TOPIC, Role::Ui, cx.look().tokens.text.two).named(PAGE, "end-line").wraps().into_any_element();
-	div().flex_shrink(1.).min_w_0().child(print_reveal("lesson:complete-line", parts.changed, 0, words, window, cx)).into_any_element()
+/// The line that marks the lesson's end, beside the keys. It rises in when the end arrives, and
+/// fades out, inert, as the teacher starts a turn after it; what stands after it holds still.
+fn end_line(parts: &TurnParts, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+	let ending = parts.at_end && !parts.view.busy;
+	// Its rise fades it in, so only its leaving fades here.
+	let mv = if ending { Move::NONE } else { cx.look().moves.key };
+	let shown = window.with_element_namespace("lesson:end-line", |window| motion::to("shown", if ending { 1. } else { 0. }, mv, Travel::Tone, window, cx));
+	if shown <= 0. || !parts.at_end {
+		return None;
+	}
+	let words = Words::new(LAST_TOPIC, Role::Ui, cx.look().tokens.text.two).named(PAGE, "end-line").wraps();
+	let line = div().flex_shrink(1.).min_w_0().opacity(shown);
+	// Leaving, it never rises again, whatever changed.
+	Some(if ending { line.child(rise_since(div().child(words), parts.changed, window, cx)) } else { motion::inert(line.child(words)) }.into_any_element())
 }

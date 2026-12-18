@@ -8,8 +8,8 @@
  * 3. Nested loops that call `paint_quad` (or a quad-painting helper) have their outermost loop
  *    wrapped in `paint_layer`, apart from the bounded tiny bitmaps listed in
  *    `tests/repo/exceptions/gpui-scroll-perf.json`.
- * 4. `crates/app/src/kit/placeholder.rs` and the stepped widgets in `crates/app/src/kit/pencil.rs`
- *    (`PencilLine`, `BrailleSpinner`) wake on timers instead of calling `request_animation_frame`.
+ * 4. `crates/app/src/kit/placeholder.rs` wakes on a timer during its unseen delay instead of calling
+ *    `request_animation_frame`.
  * 5. `crates/app/src/layout_check/scroll_perf.rs` stays wired into
  *    `crates/app/src/layout_check/mod.rs` and exercises Progress, Files, Home, Settings and the
  *    Graph's All facts.
@@ -20,13 +20,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
-import { appCodeWithStrings, appSources, readAppCode, readRust, rustFiles, rustFunctions, rustTokens, type RustToken, topLevelItems } from "./rust-source.ts";
+import { appCodeWithStrings, appSources, readAppCode, readRust, rustFiles, rustFunctions, rustTokens, type RustToken } from "./rust-source.ts";
 
 const root = path.resolve(import.meta.dirname, "../..");
 const EXCEPTIONS = "tests/repo/exceptions/gpui-scroll-perf.json";
 const POPUP_MOD = "crates/app/src/kit/popup/mod.rs";
 const PLACEHOLDER = "crates/app/src/kit/placeholder.rs";
-const PENCIL = "crates/app/src/kit/pencil.rs";
 const LAYOUT_CHECK_MOD = "crates/app/src/layout_check/mod.rs";
 const SCROLL_PERF = "crates/app/src/layout_check/scroll_perf.rs";
 const MOTION_PERF = "crates/app/src/layout_check/motion_perf.rs";
@@ -37,7 +36,6 @@ const ROW_MENU_FILES = new Set([
 	"crates/app/src/kit/one_window/files_column.rs",
 ]);
 
-const STEPPED_PENCIL_IMPLS = ["impl RenderOnce for PencilLine", "impl RenderOnce for BrailleSpinner"];
 const SCROLL_PERF_PAGES = ["Progress", "Files", "Unsorted", "Settings", "All facts"];
 const MOTION_PERF_MOVES = ["Reply streams in", "Check arrives", "Sidebar closes, opens", "Page, then space"];
 
@@ -305,23 +303,6 @@ function requestAnimationFrames(text: string, code = readAppCode(text).code): nu
 	return lines;
 }
 
-/** Checks that `impl RenderOnce for PencilLine` and `BrailleSpinner` do not poll `request_animation_frame`. */
-function steppedPencilIssues(text: string, code = readAppCode(text).code): string[] {
-	const items = topLevelItems(code);
-	const issues: string[] = [];
-	for (const implName of STEPPED_PENCIL_IMPLS) {
-		const impl = items.find((item) => item.kind === "impl" && item.name === implName);
-		if (!impl) {
-			issues.push(`${implName} not found in ${PENCIL}`);
-			continue;
-		}
-		if (/\.\s*request_animation_frame\s*\(/.test(impl.text)) {
-			issues.push(`${implName} (line ${impl.line}) calls request_animation_frame; wake on step timers via wake_at`);
-		}
-	}
-	return issues;
-}
-
 /** A headless performance check: its module, its file, and what it must measure, each found by `call`. */
 type PerfCheck = { module: string; file: string; measures: readonly string[]; call: (name: string) => RegExp };
 
@@ -391,7 +372,7 @@ describe("gpui scroll and frame performance guardrails", () => {
 		}
 	});
 
-	it("keeps placeholder delay and stepped pencil widgets off request_animation_frame", () => {
+	it("keeps the placeholder delay off request_animation_frame", () => {
 		const placeholder = byFile.get(PLACEHOLDER);
 		assert.ok(placeholder, `${PLACEHOLDER} not found`);
 		assert.deepEqual(
@@ -399,9 +380,6 @@ describe("gpui scroll and frame performance guardrails", () => {
 			[],
 			`${PLACEHOLDER} must wake with wake_at instead of polling request_animation_frame during its invisible delay`,
 		);
-		const pencil = byFile.get(PENCIL);
-		assert.ok(pencil, `${PENCIL} not found`);
-		assert.deepEqual(steppedPencilIssues(pencil.text, pencil.code), []);
 	});
 
 	for (const check of [SCROLL_PERF_CHECK, MOTION_PERF_CHECK]) {
@@ -568,15 +546,9 @@ describe("gpui scroll-perf guardrail readers", () => {
 		assert.deepEqual(unlayeredNestedPaintQuads(implTraitSingleLoop), []);
 	});
 
-	it("catches request_animation_frame in placeholder and stepped pencil widgets and catches disconnected scroll_perf and motion_perf", () => {
+	it("catches request_animation_frame in the placeholder and catches disconnected scroll_perf and motion_perf", () => {
 		assert.equal(requestAnimationFrames("fn waiting(window: &mut Window) { window.request_animation_frame(); }").length, 1);
 		assert.deepEqual(requestAnimationFrames("fn waiting(window: &mut Window) { wake_at(at, window, cx); }"), []);
-
-		const badPencil = [
-			"impl RenderOnce for PencilLine { fn render(self, window: &mut Window) { window.request_animation_frame(); } }",
-			"impl RenderOnce for BrailleSpinner { fn render(self, window: &mut Window) { wake_at(at, window, cx); } }",
-		].join("\n");
-		assert.equal(steppedPencilIssues(badPencil).length, 1);
 
 		const goodMod = "mod screens;\nmod scroll_perf;\n";
 		const goodPerf = [

@@ -48,16 +48,13 @@ fn waiting<E: Styled + IntoElement + 'static>(part: &str, since: Instant, blocks
 		return blocks.opacity(0.).into_any_element();
 	}
 	stand.update(cx, |stand, _| *stand = Stand { shown: true, revealed: None });
-	let pulse = cx.look().moves.placeholder;
+	let breath = cx.look().moves.placeholder.breath;
 	if cx.reduce_motion() {
-		return blocks.opacity((pulse.low + pulse.high) / 2.).into_any_element();
+		return blocks.opacity(breath.steady()).into_any_element();
 	}
 	let id = ElementId::Name(format!("pulse:{part}").into());
 	blocks
-		.with_animation(id, Animation::new(pulse.period).repeat_synced(), move |blocks, delta| {
-			let wave = (1. - (std::f32::consts::TAU * delta).cos()) / 2.;
-			blocks.opacity(pulse.low + (pulse.high - pulse.low) * wave)
-		})
+		.with_animation(id, Animation::new(breath.period).repeat_synced(), move |blocks, delta| blocks.opacity(breath.at(delta)))
 		.into_any_element()
 }
 

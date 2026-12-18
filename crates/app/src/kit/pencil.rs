@@ -1,48 +1,34 @@
-//! Working & e-ink motion primitives, all honoring `cx.reduce_motion()`:
-//! `PencilLine`, `BrailleSpinner`, `WorkStripes`, `print_reveal`, and `stepped_list`.
+//! The wait's moving parts, both still under Reduce Motion: `PencilLine`, a pencil writing a line
+//! of handwriting while the reply is written, and `WorkStripes`, a band of stripes sliding while the
+//! teacher works. Both move continuously. `wake_at` wakes a window once, at a set time.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, ElementId, Global, Hsla, Pixels, Window, WindowId, canvas, div, fill, pattern_slash, point, px, size};
+use gpui_kit::{App, Bounds, ElementId, Global, Hsla, Pixels, Point, Window, WindowId, canvas, div, fill, pattern_slash, point, px, size};
 
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::look::ActiveLook as _;
-use crate::look::moves::{Curve, Move};
-use crate::motion::Travel;
-use crate::motion::moment::Moment;
 
-pub(crate) const PENCIL_WORDS: [&str; 10] = ["nnnnn", "nnn", "lnnnlnn", "nl", "gngn", "nnnnn", "nln", "lnlln", "nnl", "nnnl"];
+const PENCIL_WORDS: [&str; 10] = ["nnnnn", "nnn", "lnnnlnn", "nl", "gngn", "nnnnn", "nln", "lnlln", "nnl", "nnnl"];
 const INK_HEIGHT_ROWS: usize = 9;
 const WORD_GAP_COLS: usize = 3;
 const INK_PIXEL: f32 = 2.;
-pub(crate) const PENCIL_CYCLE_MS: u64 = 2600;
-pub(crate) const PENCIL_MARK_STEPS: usize = 3;
+/// One pass of the pencil, in which it writes, rests at the line's end, lifts and returns.
+const PENCIL_CYCLE_MS: u64 = 2600;
+/// Where in a pass, as shares of it, the pencil stops writing, starts to lift and starts back.
+const WRITES: f32 = 0.68;
+const RESTS: f32 = 0.74;
+const LIFTS: f32 = 0.86;
+/// How high the pencil lifts, and how far past the line's end it goes as it does.
+const LIFT: f32 = 6.;
+const PAST_END: f32 = 4.;
+/// How far the compact mark's tip travels as it writes.
 const PENCIL_MARK_TRAVEL: f32 = 6.;
-pub(crate) const BRAILLE_FRAME_MS: u64 = 80;
-pub(crate) const BRAILLE_FRAME_COUNT: usize = 10;
-pub(crate) const WORK_STRIPES_PERIOD: f32 = 16.;
-pub(crate) const WORK_STRIPES_CYCLE_MS: u64 = 1600;
-pub(crate) const PRINT_STEPS: usize = 9;
-const PRINT_DURATION_MS: u64 = 180;
-pub(crate) const STEPPED_ITEM_MS: u64 = 30;
-const STEPPED_MAX_INDEX: usize = 7;
-
-/// Exact 10-frame monochrome braille spinner dot coordinates in a `4×8` cell.
-const BRAILLE_FRAMES: [&[(f32, f32)]; BRAILLE_FRAME_COUNT] = [
-	&[(1., 1.), (1., 3.), (3., 1.)],
-	&[(1., 1.), (3., 1.), (3., 3.)],
-	&[(1., 1.), (3., 1.), (3., 3.), (3., 5.)],
-	&[(3., 1.), (3., 3.), (3., 5.)],
-	&[(1., 5.), (3., 1.), (3., 3.), (3., 5.)],
-	&[(1., 5.), (3., 3.), (3., 5.)],
-	&[(1., 3.), (1., 5.), (3., 5.)],
-	&[(1., 1.), (1., 3.), (1., 5.), (3., 5.)],
-	&[(1., 1.), (1., 3.), (1., 5.)],
-	&[(1., 1.), (1., 3.), (1., 5.), (3., 1.)],
-];
+const WORK_STRIPES_PERIOD: f32 = 16.;
+const WORK_STRIPES_CYCLE_MS: u64 = 1600;
 
 /// Builds the 9-row handwriting pixel grid (`'#'` = ink) from `words`.
 pub(crate) fn ink_rows(words: &[&str]) -> Vec<String> {
@@ -77,47 +63,51 @@ pub(crate) fn ink_rows(words: &[&str]) -> Vec<String> {
 	(0..INK_HEIGHT_ROWS).map(|row| cols.iter().map(|c| if c[row] { '#' } else { '.' }).collect()).collect()
 }
 
-/// Number of discrete horizontal steps for a pencil line of `columns` width.
-pub(crate) fn pencil_steps(columns: usize) -> usize {
-	((columns as f32) / 3.).round().max(1.) as usize
-}
-
-/// Sampled state of `PencilLine` at `elapsed_ms`.
+/// Where `PencilLine` is in its passes.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct PencilSample {
-	/// Fraction of ink line width currently revealed (`0.0..=1.0`).
-	pub(crate) ink_reveal: f32,
-	/// Whether the `0.3` opacity ghost line is visible (appears after the first 68% pass).
-	pub(crate) show_ghost: bool,
-	/// Pencil icon horizontal translation in points.
-	pub(crate) tip_x: f32,
-	/// Pencil icon vertical translation in points (`-6.0` when lifted).
-	pub(crate) tip_y: f32,
+struct PencilSample {
+	/// Share of the line written (`0.0..=1.0`).
+	ink_reveal: f32,
+	/// How strongly the written ink shows: it fades as the pencil goes back.
+	ink_shown: f32,
+	/// How strongly the faint ghost of the whole line shows: it fades in as the first pass rests.
+	ghost: f32,
+	/// The pencil's offset in points, across and down (up is negative).
+	tip_x: f32,
+	tip_y: f32,
 }
 
-/// Computes the stepped handwriting reveal, ghost flag, and pencil tip offset for `elapsed_ms`.
-pub(crate) fn pencil_sample(elapsed_ms: u64, travel_px: f32, steps: usize, compact: bool, reduced: bool) -> PencilSample {
+/// `t` eased in and out, from 0 to 1.
+fn ease(t: f32) -> f32 {
+	let t = t.clamp(0., 1.);
+	t * t * (3. - 2. * t)
+}
+
+/// The pencil `elapsed_ms` into its passes over a line `travel_px` long: it writes at a steady
+/// pace, rests, lifts past the line's end, and glides back as the ink fades.
+fn pencil_sample(elapsed_ms: u64, travel_px: f32, compact: bool, reduced: bool) -> PencilSample {
 	if reduced {
-		return PencilSample { ink_reveal: 1., show_ghost: false, tip_x: if compact { 0. } else { travel_px }, tip_y: 0. };
+		return PencilSample { ink_reveal: 1., ink_shown: 1., ghost: 0., tip_x: if compact { 0. } else { travel_px }, tip_y: 0. };
 	}
-	let ghost_at_ms = (PENCIL_CYCLE_MS * 68) / 100;
-	let show_ghost = !compact && elapsed_ms >= ghost_at_ms;
-	let phase = (elapsed_ms % PENCIL_CYCLE_MS) as f32 / (PENCIL_CYCLE_MS as f32);
-	let steps = steps.max(1) as f32;
-	if phase < 0.68 {
-		let local = (phase / 0.68).clamp(0., 0.999_9);
-		let stepped = (local * steps).floor() / steps;
-		PencilSample { ink_reveal: stepped, show_ghost, tip_x: travel_px * stepped, tip_y: 0. }
-	} else if phase < 0.74 {
-		PencilSample { ink_reveal: 1., show_ghost, tip_x: travel_px, tip_y: 0. }
-	} else if phase < 0.86 {
-		PencilSample { ink_reveal: 1., show_ghost, tip_x: travel_px + 4., tip_y: -6. }
+	let cycle = PENCIL_CYCLE_MS as f32;
+	let ghost = if compact { 0. } else { ease((elapsed_ms as f32 - WRITES * cycle) / ((RESTS - WRITES) * cycle)) };
+	let phase = (elapsed_ms % PENCIL_CYCLE_MS) as f32 / cycle;
+	let (ink_reveal, ink_shown, tip_x, tip_y) = if phase < WRITES {
+		let written = phase / WRITES;
+		(written, 1., travel_px * written, 0.)
+	} else if phase < RESTS {
+		(1., 1., travel_px, 0.)
+	} else if phase < LIFTS {
+		let up = ease((phase - RESTS) / (LIFTS - RESTS));
+		(1., 1., travel_px + PAST_END * up, -LIFT * up)
 	} else {
-		PencilSample { ink_reveal: 0., show_ghost, tip_x: 0., tip_y: -6. }
-	}
+		let back = ease((phase - LIFTS) / (1. - LIFTS));
+		(1., 1. - back, (travel_px + PAST_END) * (1. - back), -LIFT * (1. - back))
+	};
+	PencilSample { ink_reveal, ink_shown, ghost, tip_x, tip_y }
 }
 
-/// Full-width or compact `20×20px` animated pencil writing mark (`globals.css:2594-2676`).
+/// A pencil writing a line of handwriting, or as `mark` a 20 by 20 pencil beside the current step.
 #[derive(IntoElement)]
 pub(crate) struct PencilLine {
 	id: ElementId,
@@ -125,18 +115,18 @@ pub(crate) struct PencilLine {
 }
 
 impl PencilLine {
-	/// Full-width handwriting line with stepped reveal, 0.3 ghost after 68%, and lifting pencil.
+	/// The whole line, written over and over, with a faint ghost of it after the first pass.
 	pub(crate) fn full(id: impl Into<ElementId>) -> Self {
 		Self { id: id.into(), compact: false }
 	}
 
-	/// Compact `20×20px` step mark (`3` steps over `6px`) beside the current desk step.
+	/// The pencil alone, writing a short way beside the current desk step.
 	pub(crate) fn mark(id: impl Into<ElementId>) -> Self {
 		Self { id: id.into(), compact: true }
 	}
 }
 
-/// Earliest pending timer wake per window on this `App`, so stepped spinners and placeholder delays
+/// Earliest pending timer wake per window on this `App`, so placeholder delays and other waits
 /// share one timer without leaking `WindowId` slots across separate `App` instances.
 #[derive(Default)]
 struct Wakes(HashMap<WindowId, Instant>);
@@ -165,43 +155,40 @@ pub(crate) fn wake_at(when: Instant, window: &Window, cx: &mut App) {
 		.detach();
 }
 
-static FULL_INK_ROWS: LazyLock<Vec<String>> = LazyLock::new(|| ink_rows(&PENCIL_WORDS));
-
-/// Milliseconds until the next discrete phase or step change of `PencilLine`.
-fn next_pencil_step_ms(elapsed_ms: u64, steps: usize) -> u64 {
-	let in_cycle = elapsed_ms % PENCIL_CYCLE_MS;
-	let cycle = PENCIL_CYCLE_MS as f32;
-	let phase = (in_cycle as f32) / cycle;
-	let steps = steps.max(1) as f32;
-	let next_in_cycle = if phase < 0.68 {
-		let current_step = ((phase / 0.68).clamp(0., 0.999_9) * steps).floor();
-		let next_phase = ((current_step + 1.) / steps) * 0.68;
-		(next_phase * cycle).ceil() as u64
-	} else if phase < 0.74 {
-		(0.74 * cycle).ceil() as u64
-	} else if phase < 0.86 {
-		(0.86 * cycle).ceil() as u64
-	} else {
-		PENCIL_CYCLE_MS
-	};
-	next_in_cycle.saturating_sub(in_cycle).max(1)
+/// Paints the ink of `rows` from `origin`: the ghost of every pixel when there is one, and over
+/// it what the pencil has written, up to `written` across.
+fn paint_ink(window: &mut Window, origin: Point<Pixels>, rows: &[String], written: f32, ink: Hsla, ghost: Option<Hsla>) {
+	let pixels = rows.iter().enumerate().flat_map(|(y, row)| row.bytes().enumerate().filter(|&(_, ch)| ch == b'#').map(move |(x, _)| ((x as f32) * INK_PIXEL, (y as f32) * INK_PIXEL)));
+	for (x, y) in pixels {
+		let at = origin + point(px(x), px(y));
+		if let Some(ghost) = ghost {
+			window.paint_quad(fill(Bounds::new(at, size(px(INK_PIXEL), px(INK_PIXEL))), ghost));
+		}
+		// The pixel the pencil is on is written as far as the pencil has come.
+		let inked = (written - x).min(INK_PIXEL);
+		if inked > 0. {
+			window.paint_quad(fill(Bounds::new(at, size(px(inked), px(INK_PIXEL))), ink));
+		}
+	}
 }
+
+static FULL_INK_ROWS: LazyLock<Vec<String>> = LazyLock::new(|| ink_rows(&PENCIL_WORDS));
 
 impl RenderOnce for PencilLine {
 	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
 		let now = cx.background_executor().now();
 		let started = window.use_keyed_state(self.id.clone(), cx, |_, _| now);
 		let reduced = cx.reduce_motion();
+		if !reduced {
+			window.request_animation_frame();
+		}
 		let elapsed_ms = now.saturating_duration_since(*started.read(cx)).as_millis() as u64;
 		let (tip_color, ink_color) = {
 			let tokens = &cx.look().tokens;
 			(tokens.surface.tint, tokens.text.body)
 		};
 		if self.compact {
-			if !reduced {
-				wake_at(now + Duration::from_millis(next_pencil_step_ms(elapsed_ms, PENCIL_MARK_STEPS)), window, cx);
-			}
-			let sample = pencil_sample(elapsed_ms, PENCIL_MARK_TRAVEL, PENCIL_MARK_STEPS, true, reduced);
+			let sample = pencil_sample(elapsed_ms, PENCIL_MARK_TRAVEL, true, reduced);
 			return div()
 				.id(self.id)
 				.flex_none()
@@ -220,34 +207,11 @@ impl RenderOnce for PencilLine {
 		let rows: &'static [String] = &FULL_INK_ROWS;
 		let cols = rows.first().map_or(1, String::len);
 		let pencil_w = (cols as f32) * INK_PIXEL;
-		let steps = pencil_steps(cols);
-		if !reduced {
-			wake_at(now + Duration::from_millis(next_pencil_step_ms(elapsed_ms, steps)), window, cx);
-		}
-		let sample = pencil_sample(elapsed_ms, pencil_w, steps, false, reduced);
+		let sample = pencil_sample(elapsed_ms, pencil_w, false, reduced);
 		let ink_h = (rows.len() as f32) * INK_PIXEL;
-		let reveal_cols = ((cols as f32) * sample.ink_reveal).round() as usize;
-		let show_ghost = sample.show_ghost;
-		let ink_canvas = canvas(
-			|_, _, _| {},
-			move |bounds, (), window, _| {
-				for (y, row) in rows.iter().enumerate() {
-					let py = (y as f32) * INK_PIXEL;
-					for (x, ch) in row.bytes().enumerate() {
-						if ch != b'#' {
-							continue;
-						}
-						let px_x = (x as f32) * INK_PIXEL;
-						let rect = Bounds::new(bounds.origin + point(px(px_x), px(py)), size(px(INK_PIXEL), px(INK_PIXEL)));
-						if x < reveal_cols {
-							window.paint_quad(fill(rect, ink_color.opacity(0.8)));
-						} else if show_ghost {
-							window.paint_quad(fill(rect, ink_color.opacity(0.3)));
-						}
-					}
-				}
-			},
-		)
+		let ghost = (sample.ghost > 0.).then(|| ink_color.opacity(0.3 * sample.ghost));
+		let (ink, written) = (ink_color.opacity(0.8 * sample.ink_shown), pencil_w * sample.ink_reveal);
+		let ink_canvas = canvas(|_, _, _| {}, move |bounds, (), window, _| window.paint_layer(|window| paint_ink(window, bounds.origin, rows, written, ink, ghost)))
 		.absolute()
 		.left_0()
 		.bottom_0()
@@ -269,71 +233,6 @@ impl RenderOnce for PencilLine {
 					.child(PixelIcon::new(PixelGlyph::Pencil).size(px(27.)).color(tip_color)),
 			)
 			.into_any_element()
-	}
-}
-
-/// Active frame index `0..10` for `BrailleSpinner` at `elapsed_ms` (always `0` under reduced motion).
-pub(crate) fn braille_frame_index(elapsed_ms: u64, reduced: bool) -> usize {
-	if reduced { 0 } else { ((elapsed_ms / BRAILLE_FRAME_MS) as usize) % BRAILLE_FRAME_COUNT }
-}
-
-/// 10-frame monochrome pixel dot spinner (`800ms`, `80ms`/frame, frame 0 static under reduced motion).
-#[derive(IntoElement)]
-pub(crate) struct BrailleSpinner {
-	id: ElementId,
-	color: Hsla,
-	size: Pixels,
-}
-
-impl BrailleSpinner {
-	pub(crate) fn new(id: impl Into<ElementId>, color: Hsla) -> Self {
-		Self { id: id.into(), color, size: px(12.) }
-	}
-
-	pub(crate) fn size(mut self, size: Pixels) -> Self {
-		self.size = size;
-		self
-	}
-}
-
-impl RenderOnce for BrailleSpinner {
-	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-		let now = cx.background_executor().now();
-		let started = window.use_keyed_state(self.id.clone(), cx, |_, _| now);
-		let reduced = cx.reduce_motion();
-		let elapsed_ms = now.saturating_duration_since(*started.read(cx)).as_millis() as u64;
-		if !reduced {
-			let wait_ms = (BRAILLE_FRAME_MS - (elapsed_ms % BRAILLE_FRAME_MS)).max(1);
-			wake_at(now + Duration::from_millis(wait_ms), window, cx);
-		}
-		let frame = braille_frame_index(elapsed_ms, reduced);
-		let dots = BRAILLE_FRAMES[frame];
-		let color = self.color;
-		let h = f32::from(self.size);
-		let w = (h * 0.5).max(4.);
-		div()
-			.id(self.id)
-			.flex_none()
-			.w(px(w))
-			.h(px(h))
-			.child(
-				canvas(
-					|_, _, _| {},
-					move |bounds, (), window, _| {
-						let sx = f32::from(bounds.size.width) / 4.;
-						let sy = f32::from(bounds.size.height) / 8.;
-						let dot_w = (1.6 * sx).round().max(1.);
-						let dot_h = (1.6 * sy).round().max(1.);
-						for &(cx_dot, cy_dot) in dots {
-							let x = (cx_dot * sx - dot_w * 0.5).round();
-							let y = (cy_dot * sy - dot_h * 0.5).round();
-							let rect = Bounds::new(bounds.origin + point(px(x), px(y)), size(px(dot_w), px(dot_h)));
-							window.paint_quad(fill(rect, color));
-						}
-					},
-				)
-				.size_full(),
-			)
 	}
 }
 
@@ -392,131 +291,40 @@ impl RenderOnce for WorkStripes {
 	}
 }
 
-/// Quantizes linear progress `t` in `0.0..=1.0` to `PRINT_STEPS` (`9`) hard steps (`steps(9, end)`).
-fn print_reveal_step(linear: f32, reduced: bool) -> f32 {
-	if reduced || linear >= 1. {
-		return 1.;
-	}
-	if linear <= 0. {
-		return 0.;
-	}
-	((linear * PRINT_STEPS as f32).floor() / PRINT_STEPS as f32).clamp(0., 1.)
-}
-
-/// Wraps `content` in `.lh-print`: a 9-step (`180ms`, `steps(9, end)`) top-to-bottom clip reveal
-/// when `moment` is fresh, settling to the bare element with zero extra clipping or frames.
-pub(crate) fn print_reveal(id: &str, moment: Option<Moment>, delay_ms: u64, content: AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
-	let Some(moment) = moment else {
-		return content;
-	};
-	let linear = moment.at(Move::ms(PRINT_DURATION_MS, Curve::Linear), Duration::from_millis(delay_ms), Travel::Place, window, cx);
-	let share = print_reveal_step(linear, cx.reduce_motion());
-	if share >= 1. {
-		return content;
-	}
-	let key = ElementId::Name(format!("print:{id}").into());
-	let measured = window.use_keyed_state(key, cx, |_, _| None::<Pixels>);
-	let known = *measured.read(cx);
-	let probe = div().flex_none().on_children_prepainted(move |children, window, cx| {
-		let Some(h) = children.first().map(|c| c.size.height) else { return };
-		if *measured.read(cx) != Some(h) {
-			measured.update(cx, |m, _| {
-				*m = Some(h);
-			});
-			crate::motion::redraw_next_frame(window);
-		}
-	});
-	let inner = probe.child(div().flex_none().child(content));
-	match known {
-		Some(full_h) => div().h(full_h).child(div().h(full_h * share).overflow_hidden().child(inner)).into_any_element(),
-		// Keep hidden until the first prepaint measures `full_h`, so a late-starting moment never
-		// flashes 100% unclipped height for one frame before snapping back to `full_h * share`.
-		None => div().opacity(0.).child(inner).into_any_element(),
-	}
-}
-
-/// Stagger delay in milliseconds for item `index` in `stepped_list` (`30ms * index`, capped at `210ms`).
-pub(crate) fn stepped_delay_ms(index: usize) -> u64 {
-	(index.min(STEPPED_MAX_INDEX) as u64) * STEPPED_ITEM_MS
-}
-
-/// Wraps an ordered list of elements in `.lh-set` / `.lh-block-in`: each child steps in `30ms`
-/// after the previous one (`0, 30, …, 210ms`), or shows immediately under reduced motion.
-pub(crate) fn stepped_list(moment: Option<Moment>, items: Vec<AnyElement>, window: &mut Window, cx: &App) -> Vec<AnyElement> {
-	let Some(moment) = moment else {
-		return items;
-	};
-	if cx.reduce_motion() {
-		return items;
-	}
-	items
-		.into_iter()
-		.enumerate()
-		.map(|(index, item)| {
-			let delay = Duration::from_millis(stepped_delay_ms(index));
-			let shown = moment.at(Move::NONE, delay, Travel::Place, window, cx);
-			if shown >= 1. { item } else { div().opacity(0.).child(item).into_any_element() }
-		})
-		.collect()
-}
-
 #[cfg(test)]
 mod tests {
 	use super::*;
 
 	#[test]
-	fn pencil_sample_steps_lifts_returns_and_honors_reduced_motion() {
+	fn the_pencil_writes_rests_lifts_and_glides_back_and_stands_still_under_reduced_motion() {
 		let rows = ink_rows(&PENCIL_WORDS);
 		assert_eq!(rows.len(), INK_HEIGHT_ROWS);
 		let cols = rows[0].len();
 		assert!(cols > 80 && rows.iter().all(|r| r.len() == cols));
-		let steps = pencil_steps(cols);
-		assert!(steps >= 25);
 
-		let start = pencil_sample(0, 180., steps, false, false);
-		assert_eq!((start.ink_reveal, start.show_ghost, start.tip_y), (0., false, 0.));
+		let start = pencil_sample(0, 180., false, false);
+		assert_eq!((start.ink_reveal, start.ghost, start.tip_y), (0., 0., 0.));
+		let mid = pencil_sample(884, 180., false, false);
+		assert!((mid.ink_reveal - 0.5).abs() < 0.01 && mid.ghost == 0., "half way through writing: {mid:?}");
+		let rest = pencil_sample(1900, 180., false, false);
+		assert_eq!((rest.ink_reveal, rest.ink_shown, rest.tip_x, rest.tip_y), (1., 1., 180., 0.));
+		assert_eq!(pencil_sample(2000, 180., false, false).ghost, 1., "the ghost has faded in by the end of the first rest");
+		let lift = pencil_sample(2236, 180., false, false);
+		assert_eq!((lift.tip_x, lift.tip_y), (180. + PAST_END, -LIFT));
+		let back = pencil_sample(2600 - 1, 180., false, false);
+		assert!(back.tip_x < 0.1 && back.ink_shown < 0.01, "nearly home, its ink faded: {back:?}");
+		// A frame at 120 a second never jumps it: its fastest part, the glide back, carries it about
+		// 6 pt a frame.
+		let most = (0..PENCIL_CYCLE_MS * 2).step_by(8).map(|ms| (pencil_sample(ms + 8, 180., false, false).tip_x - pencil_sample(ms, 180., false, false).tip_x).abs()).fold(0., f32::max);
+		assert!(most < 7., "the pencil moved {most} pt in one frame");
 
-		let mid = pencil_sample(884, 180., steps, false, false);
-		assert!(mid.ink_reveal > 0.4 && mid.ink_reveal < 0.6 && !mid.show_ghost);
-
-		let lift = pencil_sample(2000, 180., steps, false, false);
-		assert_eq!((lift.ink_reveal, lift.show_ghost, lift.tip_x, lift.tip_y), (1., true, 184., -6.));
-
-		let ret = pencil_sample(2400, 180., steps, false, false);
-		assert_eq!((ret.ink_reveal, ret.show_ghost, ret.tip_x, ret.tip_y), (0., true, 0., -6.));
-
-		let reduced = pencil_sample(0, 180., steps, false, true);
-		assert_eq!((reduced.ink_reveal, reduced.show_ghost, reduced.tip_x, reduced.tip_y), (1., false, 180., 0.));
-
-		let mark_reduced = pencil_sample(500, PENCIL_MARK_TRAVEL, PENCIL_MARK_STEPS, true, true);
-		assert_eq!((mark_reduced.tip_x, mark_reduced.tip_y), (0., 0.));
-	}
-
-	#[test]
-	fn braille_stripes_print_and_stepped_list_math_match_spec() {
-		assert_eq!(braille_frame_index(0, false), 0);
-		assert_eq!(braille_frame_index(80, false), 1);
-		assert_eq!(braille_frame_index(720, false), 9);
-		assert_eq!(braille_frame_index(800, false), 0);
-		assert_eq!(braille_frame_index(400, true), 0, "reduced motion pins frame 0");
+		let reduced = pencil_sample(0, 180., false, true);
+		assert_eq!((reduced.ink_reveal, reduced.ghost, reduced.tip_x, reduced.tip_y), (1., 0., 180., 0.));
+		let mark = pencil_sample(500, PENCIL_MARK_TRAVEL, true, true);
+		assert_eq!((mark.tip_x, mark.tip_y), (0., 0.));
 
 		assert_eq!(work_stripes_offset(0, false), 0.);
 		assert!((work_stripes_offset(800, false) - 8.).abs() < 1e-4);
 		assert_eq!(work_stripes_offset(800, true), 0.);
-
-		assert_eq!(print_reveal_step(0., false), 0.);
-		assert!((print_reveal_step(0.15, false) - (1. / 9.)).abs() < 1e-4);
-		assert!((print_reveal_step(0.95, false) - (8. / 9.)).abs() < 1e-4);
-		assert_eq!(print_reveal_step(1., false), 1.);
-		assert_eq!(print_reveal_step(0.15, true), 1., "reduced motion completes PrintReveal immediately");
-
-		assert_eq!(stepped_delay_ms(0), 0);
-		assert_eq!(stepped_delay_ms(1), 30);
-		assert_eq!(stepped_delay_ms(7), 210);
-		assert_eq!(stepped_delay_ms(12), 210, "capped at 8th item (210 ms)");
-
-		assert_eq!(next_pencil_step_ms(0, PENCIL_MARK_STEPS), 590);
-		assert_eq!(next_pencil_step_ms(1768, PENCIL_MARK_STEPS), 156);
-		assert_eq!(next_pencil_step_ms(2236, PENCIL_MARK_STEPS), 364);
 	}
 }

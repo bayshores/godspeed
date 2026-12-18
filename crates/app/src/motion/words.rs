@@ -4,7 +4,9 @@
 //! of the change, so no frame is empty, and a switch while one runs carries each layer on from where
 //! it was drawn. Parts the same on both pages are not words here and hold still.
 
+use super::easing;
 use super::spring::{ZEN, ZEN_SETTLE};
+use crate::look::moves::Move;
 
 /// How far the words travel, in points.
 pub(crate) const SLIDE_DISTANCE: f32 = 24.;
@@ -64,6 +66,8 @@ struct Leaving<T> {
 	/// 1 when the words that replace them come from the right, -1 from the left.
 	way: f32,
 	reduced: bool,
+	/// The pace of the change that sent them.
+	pace: Pace,
 }
 
 /// The words shown, when the change that brought them began, and the words on their way out.
@@ -74,37 +78,57 @@ pub(crate) struct WordsChange<T> {
 	start: f64,
 	way: f32,
 	reduced: bool,
+	pace: Pace,
 }
 
-fn seconds(reduced: bool) -> f64 {
-	if reduced { REDUCED_CROSS } else { ZEN_SETTLE.as_secs_f64() }
+/// How a change runs while motion is not reduced.
+#[derive(Clone, Copy)]
+pub(crate) enum Pace {
+	/// On the Zen spring: a tab switch's words.
+	Zen,
+	/// On a move, how far along it is reshaped by a function that keeps 0 and 1: the words of a
+	/// switch whose layout travels change as its parts go (`pages::space_page`).
+	Along(Move, fn(f32) -> f32),
 }
 
-/// How far along a change that began `t` ago is, 0 to 1.
-fn along(t: f64, reduced: bool) -> f32 {
-	if t >= seconds(reduced) {
-		1.
-	} else if reduced {
-		(t / REDUCED_CROSS).clamp(0., 1.) as f32
-	} else {
-		ZEN.share(t.max(0.)) as f32
+impl Pace {
+	fn seconds(self, reduced: bool) -> f64 {
+		match (reduced, self) {
+			(true, _) => REDUCED_CROSS,
+			(false, Pace::Zen) => ZEN_SETTLE.as_secs_f64(),
+			(false, Pace::Along(mv, _)) => mv.length.as_secs_f64(),
+		}
+	}
+
+	/// How far along a change that began `t` ago is, 0 to 1.
+	fn along(self, t: f64, reduced: bool) -> f32 {
+		let length = self.seconds(reduced);
+		if t >= length {
+			return 1.;
+		}
+		let t = t.max(0.);
+		match (reduced, self) {
+			(true, _) => (t / length) as f32,
+			(false, Pace::Zen) => ZEN.share(t) as f32,
+			(false, Pace::Along(mv, shape)) => shape(easing(mv.curve).sample((t / length) as f32)),
+		}
 	}
 }
 
 impl<T: Clone> WordsChange<T> {
 	pub(crate) fn settled(words: T) -> Self {
-		Self { leaving: Vec::new(), to: words, change: 0, start: f64::NEG_INFINITY, way: 1., reduced: false }
+		Self { leaving: Vec::new(), to: words, change: 0, start: f64::NEG_INFINITY, way: 1., reduced: false, pace: Pace::Zen }
 	}
 
 	/// Changes to `to`: the words shown leave from where they are drawn now, and words already on
-	/// their way out go on as they were.
-	pub(crate) fn go(&mut self, to: T, way: f32, reduced: bool, now: f64) {
+	/// their way out go on as they were, each at its own pace.
+	pub(crate) fn go(&mut self, to: T, way: f32, (reduced, pace): (bool, Pace), now: f64) {
 		let (opacity, shift) = self.entering(now);
-		self.leaving.retain(|layer| now - layer.start < seconds(layer.reduced));
+		self.leaving.retain(|layer| now - layer.start < layer.pace.seconds(layer.reduced));
 		let words = std::mem::replace(&mut self.to, to);
-		self.leaving.push(Leaving { words, change: self.change, opacity, shift, start: now, way, reduced });
+		self.leaving.push(Leaving { words, change: self.change, opacity, shift, start: now, way, reduced, pace });
 		self.change += 1;
-		(self.start, self.way, self.reduced) = (now, way, reduced);
+		(self.start, self.way, self.reduced, self.pace) = (now, way, reduced, pace);
 	}
 
 	/// The words shown, or on their way in.
@@ -118,19 +142,19 @@ impl<T: Clone> WordsChange<T> {
 	}
 
 	pub(crate) fn moving(&self, now: f64) -> bool {
-		now - self.start < seconds(self.reduced) || self.leaving.iter().any(|layer| now - layer.start < seconds(layer.reduced))
+		now - self.start < self.pace.seconds(self.reduced) || self.leaving.iter().any(|layer| now - layer.start < layer.pace.seconds(layer.reduced))
 	}
 
 	/// How opaque the words shown are at `now`, and how far from their place.
 	fn entering(&self, now: f64) -> (f32, f32) {
-		let e = along(now - self.start, self.reduced);
+		let e = self.pace.along(now - self.start, self.reduced);
 		(e, if self.reduced { 0. } else { (1. - e) * self.way * SLIDE_DISTANCE })
 	}
 
 	/// What shows at `now`, the words shown last so they are drawn on top.
 	pub(crate) fn layers(&self, now: f64) -> Vec<Layer<T>> {
-		let out = self.leaving.iter().filter(|layer| now - layer.start < seconds(layer.reduced)).map(|layer| {
-			let e = along(now - layer.start, layer.reduced);
+		let out = self.leaving.iter().filter(|layer| now - layer.start < layer.pace.seconds(layer.reduced)).map(|layer| {
+			let e = layer.pace.along(now - layer.start, layer.reduced);
 			let shift = if layer.reduced { layer.shift } else { layer.shift - e * layer.way * SLIDE_DISTANCE };
 			Layer { words: layer.words.clone(), opacity: layer.opacity * (1. - e), shift, change: layer.change }
 		});
@@ -145,7 +169,7 @@ mod tests {
 
 	fn change() -> WordsChange<&'static str> {
 		let mut change = WordsChange::settled("Math");
-		change.go("Spanish", 1., false, 0.);
+		change.go("Spanish", 1., (false, Pace::Zen), 0.);
 		change
 	}
 
@@ -191,6 +215,17 @@ mod tests {
 	}
 
 	#[test]
+	fn a_change_on_a_move_runs_its_length_on_its_curve_reshaped() {
+		let mv = Move::ms(400, crate::look::moves::Curve::Linear);
+		let mut change = WordsChange::settled("Math");
+		change.go("Spanish", 1., (false, Pace::Along(mv, |along| along * along)), 0.);
+		let newest = |at: f64| change.layers(at).last().map(|layer| layer.opacity).unwrap_or_default();
+		assert!(near(newest(0.2), 0.25), "half way along, the shape draws a quarter: {}", newest(0.2));
+		assert!(change.moving(0.39) && !change.moving(0.4));
+		assert_eq!(change.layers(0.4).len(), 1);
+	}
+
+	#[test]
 	fn no_frame_of_a_change_is_empty() {
 		let change = change();
 		let least = (0..60).map(|step| change.layers(f64::from(step) / 120.).iter().map(|layer| layer.opacity).sum::<f32>()).fold(f32::MAX, f32::min);
@@ -211,7 +246,7 @@ mod tests {
 	#[test]
 	fn under_reduce_motion_nothing_travels_and_the_fade_takes_a_tenth_of_a_second() {
 		let mut change = WordsChange::settled("Math");
-		change.go("Spanish", -1., true, 0.);
+		change.go("Spanish", -1., (true, Pace::Zen), 0.);
 		assert!(change.layers(0.05).iter().all(|layer| layer.shift == 0.));
 		assert!(!change.moving(0.1));
 	}
@@ -219,9 +254,9 @@ mod tests {
 	#[test]
 	fn a_second_change_mid_slide_carries_every_layer_on_from_where_it_was_drawn() {
 		let mut change = WordsChange::settled("Math");
-		change.go("Spanish", 1., false, 0.);
+		change.go("Spanish", 1., (false, Pace::Zen), 0.);
 		let before = change.layers(0.1);
-		change.go("Art", 1., false, 0.1);
+		change.go("Art", 1., (false, Pace::Zen), 0.1);
 		let after = change.layers(0.1);
 		for layer in &before {
 			let same = after.iter().find(|drawn| drawn.words == layer.words);

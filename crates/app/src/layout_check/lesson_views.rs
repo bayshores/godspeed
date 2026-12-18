@@ -209,7 +209,8 @@ pub(super) fn prepare(shows: LessonShows, cx: &mut HeadlessAppContext, window: A
 		LessonShows::Writing => {
 			answer(cx, &page, wrong);
 			cx.update(|cx| page.update(cx, |page, cx| page.push_fixture_text(REPLY_STREAM, cx)));
-			play_for(cx, window, 300);
+			// Long enough for the view's glide down to the reply to end, short of its last letters.
+			play_for(cx, window, QUIET);
 		}
 		LessonShows::Right => {
 			answer(cx, &page, right);

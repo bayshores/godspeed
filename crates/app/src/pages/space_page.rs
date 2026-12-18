@@ -7,12 +7,12 @@ use std::time::Instant;
 
 use gpui_kit::{App, SharedString};
 
-use crate::derive::space_page::{SpaceWords, stacked_at};
+use crate::derive::space_page::{SpaceWords, down_of, stacked_at};
 use crate::kit::space_page::Measured;
 use crate::look::ActiveLook as _;
 use crate::motion::seconds_since;
 use crate::motion::spring::{Channel, ZEN};
-use crate::motion::words::{Layer, WordsChange};
+use crate::motion::words::{Layer, Pace, WordsChange};
 
 /// Closer than this share of the way, the layout is at rest.
 const REST: f64 = 0.001;
@@ -35,16 +35,19 @@ pub(crate) struct SpaceMotion {
 	empty: Option<bool>,
 	/// A tab switch just arrived, and is not yet told whether it crosses into or out of one column.
 	switched: bool,
-	/// The tab switch under way goes between an empty space and another, so its layout moves with
-	/// its words.
+	/// The tab switch under way goes between an empty space and another whose layout is the other
+	/// one, so its layout moves with its words.
 	crossing: bool,
 	pub(crate) measured: Measured,
+	/// The room the sidebar beside the page has yet to take, or give back, before it rests: the
+	/// window sets it each frame, so the layout heads at once for the room the page will have.
+	pub(crate) sidebar_to_come: f32,
 }
 
 impl SpaceMotion {
 	pub(crate) fn new(cx: &App) -> SpaceMotion {
 		// Before its first layout the page is about as tall as the approved one.
-		SpaceMotion { epoch: cx.background_executor().now(), stacked: None, pane: None, cover: None, closing_pane: None, words: None, slide: false, empty: None, switched: false, crossing: false, measured: Rc::new(Cell::new((172., 210., 0., 172.))) }
+		SpaceMotion { epoch: cx.background_executor().now(), stacked: None, pane: None, cover: None, closing_pane: None, words: None, slide: false, empty: None, switched: false, crossing: false, measured: Rc::new(Cell::new((172., 210., 0., 172.))), sidebar_to_come: 0. }
 	}
 
 	fn now(&self, cx: &App) -> f64 {
@@ -67,14 +70,17 @@ impl SpaceMotion {
 
 	/// Where the layout is for a page `width` wide, `empty` or not, from side by side (0) to one
 	/// column (1), whether it still travels, and whether the tab switch under way goes between an
-	/// empty space and another: its layout then moves with its words (`with_the_words`).
+	/// empty space and another whose layout at this width is the other one: its layout then moves
+	/// with its words (`with_the_words`). Call it before `words`, which paces such a switch.
 	pub(crate) fn stacked(&mut self, width: f32, empty: bool, cx: &App) -> (f32, bool, bool) {
 		let now = self.now(cx);
-		let crossed = self.empty.replace(empty).is_some_and(|was| was != empty);
+		let grow = cx.look().tokens.text_grow();
+		let target = stacked_at(width, empty, grow);
+		let was = self.empty.replace(empty);
 		if std::mem::take(&mut self.switched) {
-			self.crossing = crossed;
+			self.crossing = was.is_some_and(|was| stacked_at(width, was, grow) != target);
 		}
-		let (at, moving) = spring_to(&mut self.stacked, stacked_at(width, empty, cx.look().tokens.text_grow()), now, cx);
+		let (at, moving) = spring_to(&mut self.stacked, target, now, cx);
 		(at, moving, self.crossing)
 	}
 
@@ -105,15 +111,32 @@ impl SpaceMotion {
 		self.closing_pane.take()
 	}
 
+	/// The pace of a words change: a switch that moves the layout between one column and side by
+	/// side changes its words as the layout's parts go down or up, so the layout travels the way a
+	/// resize takes, at the look's restack pace, and never jumps sideways.
+	fn pace(&self, cx: &App) -> Pace {
+		let restack = cx.look().moves.restack;
+		match (self.crossing, self.empty) {
+			(true, Some(true)) => Pace::Along(restack, into_column),
+			(true, _) => Pace::Along(restack, out_of_column),
+			(false, _) => Pace::Zen,
+		}
+	}
+
 	/// The words to draw for `space`, whose tab is `tab`th in the bar, and whether they still
 	/// move. Another space's words drawn last slide out if the page came by a tab switch.
 	pub(crate) fn words(&mut self, space: &SharedString, tab: usize, words: Rc<SpaceWords>, cx: &App) -> (Vec<Layer<Rc<SpaceWords>>>, bool) {
-		let now = self.now(cx);
+		let (now, pace) = (self.now(cx), self.pace(cx));
 		match &mut self.words {
 			Some((shown, _, change)) if shown == space => change.renew(words),
+			// Words the same as those shown hold still, whoever's they are.
+			Some((shown, at, change)) if **change.words() == *words => {
+				change.renew(words);
+				(*shown, *at) = (space.clone(), tab);
+			}
 			Some((shown, at, change)) if self.slide => {
 				let way = if tab >= *at { 1. } else { -1. };
-				change.go(words, way, cx.reduce_motion(), now);
+				change.go(words, way, (cx.reduce_motion(), pace), now);
 				(*shown, *at) = (space.clone(), tab);
 			}
 			_ => self.words = Some((space.clone(), tab, WordsChange::settled(words))),
@@ -121,6 +144,19 @@ impl SpaceMotion {
 		let change = self.words.as_ref().map(|(_, _, change)| change);
 		(change.map(|change| change.layers(now)).unwrap_or_default(), change.is_some_and(|change| change.moving(now)))
 	}
+}
+
+/// A switch into one column, `along` of the layout's way: the words change as the parts go down,
+/// which they do early on it (`derive::space_page::down_of`), so the panel's parts that come and
+/// go with the words close up as the parts under them travel.
+fn into_column(along: f32) -> f32 {
+	down_of(along)
+}
+
+/// A switch out of one column: the parts go apart sideways first, then the words change as they
+/// go up.
+fn out_of_column(along: f32) -> f32 {
+	1. - down_of(1. - along)
 }
 
 /// `slot` sent to `target` on the Zen spring, there at once under Reduce Motion or on its first

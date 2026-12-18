@@ -13,7 +13,7 @@ use gpui_kit::{AnyElement, App, FocusHandle, KeyDownEvent, SharedString, TestSup
 
 use self::mock_dialog::draw_new_mock_dialog;
 use crate::derive::space_dialog::REOPEN;
-use crate::derive::space_page::{Large, Rect, file_pane, fits_beside, stacked_for_down};
+use crate::derive::space_page::{Large, Rect, down_of, file_pane, fits_beside, stacked_for_down};
 use crate::kit::ask::quick_check::quick_check_card;
 use crate::kit::corner_room::{self, PageParts};
 use crate::kit::one_window::middle_sheet::{one_window_composer, run_continue_target};
@@ -85,6 +85,8 @@ fn page_of(model: &ProgressModel, shown: &Shown, room: Room, outgoing: bool, win
 		.then(|| space_right_file_data(model, shown, false, None))
 		.flatten();
 	let (width, height) = (f32::from(room.size.width), f32::from(room.size.height));
+	// The page's width once the sidebar beside it rests, which its layout and corner card plan for.
+	let rest_w = width - model.page.read(cx).motion.sidebar_to_come;
 	let beside = fits_beside(width, RIGHT_COL_W, cx.look().tokens.text_grow());
 	let cards = f32::from(corner_room::height(cx));
 	let ((words, sliding), (pane, opening, closed), (cover, crossing), cover_keys, (stacked, traveling, restacking), measured, closing) = model.page.update(cx, |p, cx| {
@@ -92,9 +94,10 @@ fn page_of(model: &ProgressModel, shown: &Shown, room: Room, outgoing: bool, win
 		let cover = p.motion.cover(beside, cx);
 		let closing = p.motion.pane_closing();
 		let cover_keys = (!outgoing).then(|| p.keep_file_cover(file.is_some() && !beside && !closing, window, cx)).flatten();
-		let (_, page_w) = file_pane((width, height), RIGHT_COL_W, (pane.0, cover.0), cards);
+		let (_, page_w) = file_pane((rest_w, height), RIGHT_COL_W, (pane.0, cover.0), cards);
+		let stacked = p.motion.stacked(page_w, shown.words.large == Large::Empty, cx);
 		let words = p.motion.words(&model.space.id, model.tab, shown.words.clone(), cx);
-		(words, pane, cover, cover_keys, p.motion.stacked(page_w, shown.words.large == Large::Empty, cx), p.motion.measured.clone(), closing)
+		(words, pane, cover, cover_keys, stacked, p.motion.measured.clone(), closing)
 	});
 	if !outgoing {
 		if sliding || opening || crossing || traveling {
@@ -109,7 +112,9 @@ fn page_of(model: &ProgressModel, shown: &Shown, room: Room, outgoing: bool, win
 	// words, as the panel's parts do.
 	let corner = with_the_words("corner", cards, &words, window, cx);
 	// So does the layout on a switch between an empty space, in one column, and one side by side.
-	let with_words = with_the_words("stacked", stacked, &words, window, cx);
+	// It mixes how far down the parts are, as the page draws them after the switch, so a switch that
+	// ends while the layout still travels hands it on where it was drawn.
+	let with_words = with_the_words("stacked", down_of(stacked), &words, window, cx);
 	let stacked = if restacking && words.len() > 1 { stacked_for_down(with_words) } else { stacked };
 	let (at, page_w) = file_pane((width, height), RIGHT_COL_W, (pane, cover), corner);
 	// How the page shows under the open file: whole, under part of it (it takes no press), or under
@@ -131,7 +136,7 @@ fn page_of(model: &ProgressModel, shown: &Shown, room: Room, outgoing: bool, win
 	let (rest_open, rest_cover) = (if file_open { 1. } else { 0. }, if beside { 0. } else { 1. });
 	// Measure an open file pane at its full natural height (without shrinking for a whole card), so
 	// opening a file never squashes the preview into a tall void under a 3-row card.
-	let (rest_pane, rest_page_w) = file_pane((width, height), RIGHT_COL_W, (rest_open, rest_cover), 0.);
+	let (rest_pane, rest_page_w) = file_pane((rest_w, height), RIGHT_COL_W, (rest_open, rest_cover), 0.);
 	let (page, parts) = space_page(
 		SpacePage {
 			room: size(px(page_w), room.size.height - px(corner)),

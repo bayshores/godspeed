@@ -432,7 +432,7 @@ impl Frame {
 				frame.notify_notice(NoticeSpec { space_color, words, error: true, undo: None }, cx);
 			}
 			if let Some(pending) = frame.pending_space.clone()
-				&& frame.space_is_open(&pending, cx)
+				&& frame.space_page_ready(&pending, cx)
 			{
 				frame.pending_space = None;
 				frame.go(Place::Space { id: pending, page: crate::pages::SpacePage::Progress }, cx);

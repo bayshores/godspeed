@@ -1,7 +1,7 @@
 //! Answer controls in Your turn: borderless `.lh-well` notched choice plates (`56px` min height)
 //! rising `-3px` on hover (`110ms`) with a `3px` bottom hover-bridge skirt, staggered
 //! `110ms + 45ms * i` rise-in, bright solid ink when picked, "How sure?" 1-5 picker, solid verdict
-//! chips with 9-step `print_reveal`, plus dispatch to `code_question` and `review`.
+//! chips that rise in, plus dispatch to `code_question` and `review`.
 
 use std::time::Duration;
 
@@ -16,7 +16,7 @@ use super::{code_question, review};
 use crate::derive::lesson::{Verdict, answer_was};
 use crate::kit::focus;
 use crate::kit::glass;
-use crate::kit::pencil::print_reveal;
+use crate::kit::rise_in::rise_since;
 use crate::kit::pixel;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::tool_words::tool_words;
@@ -280,7 +280,7 @@ fn open_choice_plate(
 	focus::take(outer, &id, radius, window, cx).into_any_element()
 }
 
-/// Verdict chip (`Right` / `Wrong`) revealed with 9-step `print_reveal`.
+/// Verdict chip (`Right` / `Wrong`), rising in when the answer was just judged.
 fn choice_verdict(thing: &str, mark: Mark, judged: Option<Moment>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let (said, fg, bg) = if mark == Mark::Right {
@@ -296,9 +296,8 @@ fn choice_verdict(thing: &str, mark: Mark, judged: Option<Moment>, window: &mut 
 		.flex()
 		.items_center()
 		.child(pixel::notched_backdrop(bg, None))
-		.child(Words::new(said, Role::Small, fg).named("lesson", &format!("{thing}-verdict")).medium())
-		.into_any_element();
-	print_reveal(&format!("choice-verdict-{thing}"), judged, 0, chip, window, cx)
+		.child(Words::new(said, Role::Small, fg).named("lesson", &format!("{thing}-verdict")).medium());
+	rise_since(chip, judged, window, cx)
 }
 
 fn after_line(asking: &Asking, answer: &Answer, verdict: Verdict, window: &mut Window, cx: &mut App) -> Option<AnyElement> {

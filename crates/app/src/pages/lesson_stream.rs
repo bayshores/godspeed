@@ -2,8 +2,10 @@
 //! reconciliation for `LessonPage`.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui_kit::{Context, Entity, EntityId, SharedString, Task};
 use gs_base::events::EventKind;
@@ -264,18 +266,14 @@ impl LessonPage {
 	}
 
 	/// Rebuilds the reading column from `items`, reusing unchanged `TeacherText` entities so
-	/// selections, Find highlights, parsed math, and subscriptions survive reloads.
-	pub(super) fn rebuild_blocks(&mut self, items: Vec<RecordItem>, sheet_labels: &HashMap<usize, SharedString>, running: bool, cx: &mut Context<Self>) {
-		let live_stream_id = running.then(|| self.stream_passage.as_ref().map(|(text, _)| text.entity_id())).flatten();
+	/// selections, Find highlights, parsed math, and subscriptions survive reloads. Gives the places
+	/// of the blocks the record gained, at its end: the live passage below it is none of its own.
+	pub(super) fn rebuild_blocks(&mut self, items: Vec<RecordItem>, sheet_labels: &HashMap<usize, SharedString>, running: bool, cx: &mut Context<Self>) -> Range<usize> {
+		let streamed = self.stream_passage.as_ref().map(|(text, _)| text.entity_id());
+		let live_stream_id = running.then_some(streamed).flatten();
+		let known = self.blocks.len() - usize::from(matches!(self.blocks.last(), Some(Block::Passage { text, .. }) if Some(text.entity_id()) == streamed));
+		let gained = known..items.len().max(known);
 		let mut reusable: HashMap<String, VecDeque<Entity<TeacherText>>> = HashMap::new();
-		let shown_up_next: HashMap<SharedString, Option<Moment>> = self
-			.blocks
-			.iter()
-			.filter_map(|block| match block {
-				Block::UpNext { title, arrived } => Some((title.clone(), *arrived)),
-				_ => None,
-			})
-			.collect();
 		for block in std::mem::take(Rc::make_mut(&mut self.blocks)) {
 			if let Block::Passage { text, .. } = block
 				&& Some(text.entity_id()) != live_stream_id
@@ -300,11 +298,7 @@ impl LessonPage {
 					let passage = self.reuse_or_new_passage(&mut reusable, &text, &mut added_passage, cx);
 					next_blocks.push(Block::Passage { label: None, text: passage });
 				}
-				// One that comes while the lesson is open rises in; one read with the lesson is there.
-				RecordItem::UpNext(title) => {
-					let arrived = shown_up_next.get(&title).copied().unwrap_or_else(|| self.record_loaded.then(|| Moment::now(cx)));
-					next_blocks.push(Block::UpNext { title, arrived });
-				}
+				RecordItem::UpNext(title) => next_blocks.push(Block::UpNext { title }),
 				RecordItem::Learner(text, files) => next_blocks.push(Block::Plate(text, files)),
 				RecordItem::Concluded(concluded) => next_blocks.push(Block::Concluded(concluded)),
 				RecordItem::Aside(line) => next_blocks.push(Block::Aside(line)),
@@ -319,6 +313,7 @@ impl LessonPage {
 			next_blocks.push(Block::Passage { label: None, text: passage.clone() });
 		}
 		self.blocks = Rc::new(next_blocks);
+		self.moves.arrivals.trim(self.blocks.len());
 		self.sync_played_verdicts(!self.record_loaded, cx);
 		let live_passages: HashSet<EntityId> = self
 			.blocks
@@ -334,6 +329,7 @@ impl LessonPage {
 		if (added_passage || removed_passage) && self.find.is_some() {
 			self.refresh_find(cx);
 		}
+		gained
 	}
 
 	fn reuse_or_new_passage(
@@ -496,6 +492,22 @@ impl LessonPage {
 				cx.notify();
 			}
 		}
+	}
+
+	/// A passage whose letters are still showing hurries them once something is drawn below it: a
+	/// block after it, or with `below_last` something under the column (a check, the lesson's end
+	/// line, what the learner sent). Gives how long until every hurried letter has begun to show.
+	pub(super) fn hurry_covered_passages(&self, below_last: bool, cx: &mut Context<Self>) -> Option<Duration> {
+		let last = self.blocks.len().saturating_sub(1);
+		let mut longest = None;
+		for (ix, block) in self.blocks.iter().enumerate() {
+			if let Block::Passage { text, .. } = block
+				&& (ix < last || below_last)
+			{
+				longest = longest.max(text.update(cx, TeacherText::hurry));
+			}
+		}
+		longest
 	}
 
 	pub(super) fn finish_stream_passage(&mut self, cx: &mut Context<Self>) {

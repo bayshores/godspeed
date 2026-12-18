@@ -20,7 +20,7 @@ use crate::kit::words::{Role, Words};
 use crate::kit::ctl;
 use crate::look::ActiveLook as _;
 use crate::motion::glide::glide;
-use crate::motion::words::WordsChange;
+use crate::motion::words::{Pace, WordsChange};
 use crate::motion::{inert, seconds_since};
 use crate::writing::WritingBox;
 
@@ -185,7 +185,7 @@ fn press(pick: Pick, held: &Held, window: &mut Window, cx: &mut App) {
 	let way = if next.choosing { -1. } else { 1. };
 	held.aimed.update(cx, |aimed, cx| {
 		let now = seconds_since(aimed.epoch, cx);
-		aimed.change.go(next, way, cx.reduce_motion(), now);
+		aimed.change.go(next, way, (cx.reduce_motion(), Pace::Zen), now);
 	});
 	held.cursor.update(cx, |cursor, _| {
 		cursor.lit = None;

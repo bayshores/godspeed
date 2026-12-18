@@ -188,7 +188,7 @@ impl LessonPage {
 				self.homework.notes_live = true;
 				if !was_visible {
 					self.homework.notes_arrived = Some(Moment::now(cx));
-					self.rested_at_end.set(false);
+					self.let_go_of_view();
 				}
 			}
 		} else {
@@ -356,7 +356,7 @@ impl LessonPage {
 		self.homework.notes_dismissed = false;
 		self.homework.notes_live = false;
 		self.homework.notes_arrived = None;
-		self.rested_at_end.set(false);
+		self.let_go_of_view();
 		cx.notify();
 	}
 

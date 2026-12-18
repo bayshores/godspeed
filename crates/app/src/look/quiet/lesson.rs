@@ -5,7 +5,7 @@
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, Entity, Hsla, MouseButton, Pixels, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Div, ElementId, Entity, Hsla, MouseButton, Pixels, SharedString, TestSupportExt as _, Window, div, px};
 
 use crate::derive::lesson::{folder_line, is_warm_up};
 use crate::derive::lesson_dock::{DOCK_DEFAULT_W, DOCUMENT_DEFAULT_W, dock_max_width, dock_width};
@@ -27,7 +27,8 @@ use crate::kit::words::{Role, TipPlace, Words, tip};
 use crate::kit::{reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::look::compose::{Room, is_short};
-use crate::motion::glide::glide;
+use crate::motion::glide::glide_open;
+use crate::motion::held;
 use crate::motion::moment::Moment;
 use crate::pages::lesson::{LessonModel, Waits};
 use crate::records::lesson_sheets::OpenProblem;
@@ -79,7 +80,10 @@ fn lesson_sheet_element(model: &LessonModel, room: Room, alone: bool, window: &m
 	let measured = window.use_keyed_state("lesson:sheets-room", cx, |_, _| SheetsRoom::default());
 	let area_measure = measured.clone();
 	let parts = Parts { model, seen: &seen, changed, space_color, accent, place, column_w, side_pad, alone, measured };
-	let content = one_column(&parts, window, cx);
+	// What a chat's parts keep from frame to frame is its own, so another chat opened in its place
+	// starts at rest rather than finishing this one's moves.
+	let chat = ElementId::Name(format!("chat:{}", model.page.read(cx).chat_id.clone().unwrap_or_default()).into());
+	let content = window.with_element_namespace(chat, |window| one_column(&parts, window, cx));
 	div()
 		.size_full()
 		.min_w_0()
@@ -263,16 +267,13 @@ fn reading_sheet(parts: &Parts<'_>, strip: AnyElement, window: &mut Window, cx: 
 
 	let panel_el = turn_panel(&seen.turn(&parts.model.page, parts.changed, parts.space_color, parts.column_w), window, cx);
 	let panel = v_flex().w_full().max_w(px(MEASURE)).mx_auto().flex_none().pt(px(10.)).child(panel_el);
-	let reading = v_flex().w_full().flex_1().min_h_0().child(scrolling(&seen.column, &parts.model.page, draw, cx));
-	let bg_jobs = seen.work.as_ref().filter(|work| !work.jobs.is_empty()).map(|work| {
-		div()
-			.w_full()
-			.max_w(px(MEASURE))
-			.mx_auto()
-			.pt(px(10.))
-			.child(background_job_rows(&parts.model.page, &work.jobs, work.opened, window, cx))
-	});
-	let bg_jobs = glide("lesson:bg-jobs-bar", div().w_full().children(bg_jobs), window, cx);
+	let reading = v_flex().w_full().flex_1().min_h_0().child(scrolling(&seen.column, &parts.model.page, draw, window, cx));
+	// Folding, the bar keeps the jobs it last showed.
+	let jobs = seen.work.as_ref().filter(|work| !work.jobs.is_empty()).map(|work| (work.jobs.clone(), work.opened));
+	let running = jobs.is_some();
+	let jobs = held("lesson:bg-jobs-bar", jobs, window, cx);
+	let bg_jobs = jobs.map(|(jobs, opened)| div().w_full().max_w(px(MEASURE)).mx_auto().pt(px(10.)).child(background_job_rows(&parts.model.page, &jobs, opened, window, cx)));
+	let bg_jobs = glide_open("lesson:bg-jobs-bar", running, div().w_full().children(bg_jobs), window, cx);
 	let measured = parts.measured.clone();
 	lesson_sheet(parts.side_pad, cx)
 		.on_children_prepainted(move |children, window, cx| {
@@ -303,12 +304,10 @@ fn strip_steps_aside_for_choice(seen: &LessonSeen, window: &Window) -> bool {
 
 fn one_column(parts: &Parts<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let measured = parts.measured.clone();
-	let strip = parts
-		.seen
-		.open_problem
-		.as_ref()
-		.filter(|_| parts.place == TurnPlace::Pinned && !strip_steps_aside_for_choice(parts.seen, window))
-		.map(|problem| {
+	// Folding, the strip keeps the problem it last showed.
+	let pinned = parts.seen.open_problem.clone().filter(|_| parts.place == TurnPlace::Pinned && !strip_steps_aside_for_choice(parts.seen, window));
+	let (problem, pinned) = (held("lesson:strip", pinned.clone(), window, cx), pinned.is_some());
+	let strip = problem.as_ref().map(|problem| {
 			let room = *measured.read(cx);
 			let chrome = strip_chrome(cx);
 			let open_cap = strip_open_cap(room.area, room.foot, chrome);
@@ -317,7 +316,7 @@ fn one_column(parts: &Parts<'_>, window: &mut Window, cx: &mut App) -> AnyElemen
 			let fold = StripFold { folded: parts.seen.problem_folded, open_cap, lines };
 			div().w_full().max_w(px(MEASURE)).mx_auto().pb(px(STRIP_APART)).child(problem_sheet(parts, problem, fold, window, cx))
 		});
-	let strip = glide("lesson:strip", div().w_full().children(strip), window, cx);
+	let strip = glide_open("lesson:strip", pinned, div().w_full().children(strip), window, cx);
 	reading_sheet(parts, strip, window, cx).id(sheet_id()).size_full().test_support().into_any_element()
 }
 

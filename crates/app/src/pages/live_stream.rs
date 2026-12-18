@@ -60,7 +60,10 @@ pub(super) fn push_passage_delta<V: 'static>(
 		*stream_passage = Some((fresh.clone(), full.to_owned()));
 		return PassageStep::Replaced(fresh);
 	}
-	let passage = make_passage(full, cx);
+	// A reply's first words come as a push, so its letters show one after another as the rest do.
+	// A passage made in place of another shows its words at once: they were read already.
+	let passage = make_passage("", cx);
+	passage.update(cx, |text, cx| text.push(full, cx));
 	*stream_passage = Some((passage.clone(), full.to_owned()));
 	PassageStep::Created(passage)
 }

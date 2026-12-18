@@ -13,7 +13,7 @@ import { describe, it } from "node:test";
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
 /** Each vendored crate and the fewest changed files its notice names, so a broken path match fails. */
-const CRATES = { "gpui-base": 0, "gpui-pre": 10, "gpui-pre-scheduler": 2 };
+const CRATES = { "gpui-base": 7, "gpui-pre": 11, "gpui-pre-scheduler": 2 };
 const MARKER = "Modified for godspeed";
 
 /** Extracts Rust source paths under `src` mentioned in `NOTICE-MODIFICATIONS.md`. */

@@ -8,16 +8,18 @@ use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, Context, ElementId, HeadlessAppContext, MouseButton, Pixels, Render, SharedString, Size, TestSupportExt as _, Window, div, point, px, size};
+use gpui_kit::{AnyWindowHandle, Context, ElementId, HeadlessAppContext, MouseButton, Pixels, Render, ScrollHandle, SharedString, Size, TestSupportExt as _, Window, div, point, px, size};
 use gs_base::clock;
+use gs_json::json;
 
-use super::lesson_fixture::{CHAT_ID, REPLY_STREAM, choice_right};
+use super::lesson_fixture::{CHAT_ID, REPLY_STREAM, arrival_record, choice_right};
 use super::lesson_views::{QUIET, load_arrival, play_for};
 use super::progress_views::{FULL, progress_full};
-use super::reach::click_in_sight;
+use super::reach::{click_in_sight, sized_up};
 use super::rules::{self, Found};
 use super::screens_one_window::{SPAN, one_window_snapshot};
 use super::screens_bar_lines::{film_the_bar, narrows_to_two_lines_at};
+use super::screens_journey::{open_live, silent_scratch_app, wait_until};
 use super::screens_tab_row::{bounds_named, resize, resize_now, with_spaces};
 use super::{check_sheet, frames_asked_at_rest, open, press_from_keys, settle, views};
 use crate::derive::bar_lines::DEAD_BAND;
@@ -32,6 +34,7 @@ use crate::pages::lesson::Waits;
 use crate::pages::lesson_next::NextKey;
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
+use crate::records::lesson_items::RecordItem;
 
 pub(super) fn draw(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
@@ -100,15 +103,15 @@ pub(super) fn check_stages(cx: &mut HeadlessAppContext, window: AnyWindowHandle,
 /// does not compile until a test in this file exercises its start, middle and end.
 fn every_move_kind_in_moves_is_named(moves: &Moves) -> usize {
 	let Moves {
-		hover, press, page, next, placeholder, fill, column_open, meter, done, glide, focus, key, arrive,
-		rise, turn, lesson, pop, dialog, column_close, tint, backdrop, bar_lines,
+		hover, press, page, next, placeholder, reading, fill, column_open, meter, done, glide, focus, key, arrive,
+		rise, turn, lesson, pop, dialog, column_close, tint, backdrop, bar_lines, restack,
 	} = moves;
 	[
 		hover.enter.length, hover.leave.length, press.down.length, page.enter.length, next.enter.length,
-		placeholder.reveal.length, fill.length, column_open.length,
+		placeholder.reveal.length, reading.period, fill.length, column_open.length,
 		meter.first.length, done.check.length, glide.length, focus.length, key.length, arrive.length, rise.enter.length,
 		turn.length, lesson.wait.length, pop.enter.length, dialog.enter.length, column_close.length, tint.length,
-		backdrop.length, bar_lines.length,
+		backdrop.length, bar_lines.length, restack.length,
 	]
 	.len()
 }
@@ -117,7 +120,7 @@ fn every_move_kind_in_moves_is_named(moves: &Moves) -> usize {
 #[test]
 fn hover_press_and_focus_break_no_rule_and_rest_quietly() {
 	let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
-	assert_eq!(cx.update(|cx| every_move_kind_in_moves_is_named(&cx.look().moves)), 23);
+	assert_eq!(cx.update(|cx| every_move_kind_in_moves_is_named(&cx.look().moves)), 25);
 	settle(&mut cx, window);
 	let center = cx.update_window(window, |_, window, _| window.find(ctl("nav", "space-spc_prob")).bounds().center()).unwrap();
 	cx.update_window(window, |_, window, cx| window.pointer_move(center, None, cx)).unwrap();
@@ -427,6 +430,47 @@ fn lesson_moves_break_no_rule_and_rest_quietly() {
 	});
 }
 
+/// How far down the lesson's column content `id` sits, so the view's glide does not count.
+fn down_the_column(cx: &mut HeadlessAppContext, window: AnyWindowHandle, column: &ScrollHandle, id: &str) -> f32 {
+	cx.update_window(window, |_, window, _| f32::from(window.find(reg(id)).bounds().top() - column.offset().y)).unwrap()
+}
+
+/// A block that comes during the visit rises 4 points into its place, while the blocks read with
+/// the lesson stand still; one that comes below letters still showing waits until they have begun.
+#[test]
+fn a_block_that_comes_rises_in_and_waits_for_the_letters_above_it() {
+	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	let lesson = load_arrival(&mut cx, &frame);
+	play_for(&mut cx, window, 400);
+	let (column, read) = cx.update(|cx| (lesson.read(cx).column.clone(), lesson.read(cx).blocks.len()));
+	assert!(cx.update(|cx| (0..read).all(|at| lesson.read(cx).moves.arrivals.of(at).is_none())), "a block read with the lesson rose in");
+
+	let mut record = arrival_record();
+	record.items.push(RecordItem::Aside("Problem 2 discarded".into()));
+	cx.update(|cx| lesson.update(cx, |page, cx| page.apply_record(record.clone(), false, cx)));
+	draw(&mut cx, window);
+	let aside = format!("lesson:aside-{read}");
+	let start = down_the_column(&mut cx, window, &column, &aside);
+	play_for(&mut cx, window, 300);
+	let rested = down_the_column(&mut cx, window, &column, &aside);
+	assert!((start - rested - 4.).abs() < 0.5, "the aside rose {} pt, not 4", start - rested);
+
+	// The teacher writes on, and another aside comes under letters still waiting to show.
+	cx.update(|cx| lesson.update(cx, |page, cx| page.push_fixture_text(REPLY_STREAM, cx)));
+	play_for(&mut cx, window, 100);
+	record.items.push(RecordItem::Teacher(REPLY_STREAM.into()));
+	record.items.push(RecordItem::Aside("Problem 3 discarded".into()));
+	cx.update(|cx| lesson.update(cx, |page, cx| page.apply_record(record, false, cx)));
+	let under = format!("lesson:aside-{}", read + 2);
+	play_for(&mut cx, window, 100);
+	let waiting = down_the_column(&mut cx, window, &column, &under);
+	play_for(&mut cx, window, 400);
+	let risen = waiting - down_the_column(&mut cx, window, &column, &under);
+	assert!((risen - 4.).abs() < 0.5, "the aside under the letters had risen {} of its 4 pt before they began", 4. - risen);
+	settle(&mut cx, window);
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the column asked for frames once its blocks had risen");
+}
+
 /// Covers `bar_lines`: the top bar moves from its one line to its two as the window narrows a point
 /// past where one line holds a space page that offers "Add a folder".
 #[test]
@@ -558,6 +602,40 @@ fn placeholder_reveal_breaks_no_rule_and_rests_quietly() {
 		});
 	});
 	check_stages(&mut cx, window, 60, 250, "placeholder reveal", check_drawn);
+}
+
+/// Covers `reading`: the wash on the sidebar's file the teacher reads breathes while it reads,
+/// stands still under Reduce Motion, and asks for no frame once the reading ends.
+#[test]
+fn the_reading_wash_breathes_breaks_no_rule_and_rests_once_read() {
+	let now = clock::now_ms();
+	for reduced in [false, true] {
+		let (mut cx, window, frame) = open(1440., move |_| one_window_snapshot(now, 0, false, false), Place::SavedLesson("chat_bayes".into()));
+		cx.update(|cx| cx.set_reduce_motion(reduced));
+		settle(&mut cx, window);
+		let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
+		let read = |file: Option<&str>, cx: &mut HeadlessAppContext| {
+			cx.update(|cx| {
+				lesson.update(cx, |page, cx| {
+					page.reading_file_id = file.map(SharedString::from);
+					cx.notify();
+				});
+			});
+		};
+		read(Some("f_l1"), &mut cx);
+		draw(&mut cx, window);
+		let wash = reg("sidebar:reading-f_l1");
+		assert!(cx.update_window(window, |_, w, _| w.try_find(wash.clone()).is_some()).unwrap(), "the file read has no wash");
+		for at in ["start", "middle", "end"] {
+			check_drawn(&mut cx, window, &format!("reading wash ({at})"));
+			step_draw(&mut cx, window, 600);
+		}
+		let asked = frames_asked_at_rest(&mut cx, window);
+		assert_eq!(asked == 0, reduced, "reduced {reduced}: the wash asked {asked} frames while it reads");
+		read(None, &mut cx);
+		draw(&mut cx, window);
+		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the wash asked for frames once the reading ended");
+	}
 }
 
 /// Covers Wave P2 chrome geometry: exact top bar, hanging bar-dark dialogs/menus, and Space
@@ -911,4 +989,74 @@ fn space_overview_and_chat_cross_fade_with_lift_and_settle() {
 	assert_eq!(bounds_named(&mut cx, window, "travel-in").expect("reduced travel-in").top(), rest_top);
 	step_draw(&mut cx, window, 150);
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "asked frames at rest under Reduce Motion");
+}
+
+/// Where `id` is drawn, its page's size up and all: its left, top and width.
+fn spot(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: ElementId) -> [f32; 3] {
+	cx.update_window(window, |_, window, _| {
+		let at = sized_up(window, &id).or_else(|| window.try_find(id).map(|found| found.bounds())).expect("the part is drawn");
+		[f32::from(at.left()), f32::from(at.top()), f32::from(at.size.width)]
+	})
+	.unwrap()
+}
+
+/// Covers `restack`. Leaving an untouched new space for a full one, at a width where the full space
+/// rests in one column and at one where it rests side by side, the large words and the panel go
+/// straight to their places as the sidebar comes in: no frame jumps (moves 12 points more than the
+/// frames beside it) and no part goes more than 12 points back against its way, so the page never
+/// heads for a layout the sidebar's room will not allow, never goes sideways at the pace of its
+/// words' fade, and words that wrap anew on the way never move the page with them. When the sidebar
+/// sets out, which waits on the spaces read anew, moves the first frames a few points. The new space's tab, gone
+/// with its space, is covered by the "+" key sliding over it, never gone in one frame.
+#[test]
+fn leaving_a_new_space_carries_the_words_and_panel_straight_to_their_places() {
+	for width in [1440., 1800.] {
+		let (_scratch, app) = silent_scratch_app();
+		let algebra = app.stores.spaces.create_space(&json!({ "name": "Linear Algebra" })).unwrap()["id"].as_str().unwrap().to_owned();
+		app.stores.spaces.add_deadline(&algebra, &json!({ "name": "Midterm 1", "kind": "exam", "date": "2099-05-01" })).unwrap();
+		gs_services::turns::lessons::create_chat(&app, "What is a vector space?", Some(&algebra)).unwrap().unwrap();
+		let fresh = gs_services::spaces::add_new_space(&app).unwrap()["id"].as_str().unwrap().to_owned();
+		let (mut cx, window, _frame) = open_live(app.clone(), width, Place::Space { id: fresh.clone().into(), page: SpacePage::Progress });
+		let fresh_shown = ElementId::Name(format!("tab-shown:space:{fresh}").into());
+		let tab = ctl("nav", &format!("space-{algebra}"));
+		wait_until(&mut cx, window, "the tabs", |cx| cx.update_window(window, |_, window, _| window.try_find(tab.clone()).is_some()).unwrap());
+		settle(&mut cx, window);
+		click_in_sight(&mut cx, window, tab);
+		let mut film: Vec<[f32; 6]> = Vec::new();
+		let mut fresh_tab: Vec<f32> = Vec::new();
+		for _ in 0..70 {
+			cx.background_executor.advance_clock(std::time::Duration::from_micros(8333));
+			cx.run_until_parked();
+			cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+			let ([wx, wy, ww], [px, py, pw]) = (spot(&mut cx, window, reg("progress:words")), spot(&mut cx, window, reg("progress:panel")));
+			film.push([wx, wy, ww, px, py, pw]);
+			let tab = cx.update_window(window, |_, window, _| window.try_find(fresh_shown.clone()).map_or(0., |shown| f32::from(shown.bounds().size.width))).unwrap();
+			fresh_tab.push(tab);
+		}
+		eprintln!("{width} new space's tab: {:?}", fresh_tab.iter().map(|v| v.round() as i32).collect::<Vec<_>>());
+		assert_eq!(fresh_tab.last(), Some(&0.), "{width} wide, the new space's tab is still drawn once the row rests");
+		for (at, pair) in fresh_tab.windows(2).enumerate() {
+			assert!(pair[0] - pair[1] <= 16., "{width} wide, the new space's tab loses {:.0} points of its {:.0} on frame {}", pair[0] - pair[1], pair[0], at + 1);
+		}
+		let names = ["words left", "words top", "words width", "panel left", "panel top", "panel width"];
+		let paths: Vec<Vec<f32>> = (0..names.len()).map(|at| film.iter().map(|frame| frame[at]).collect()).collect();
+		for (name, path) in names.iter().zip(&paths) {
+			eprintln!("{width} {name}: {:?}", path.iter().map(|v| v.round() as i32).collect::<Vec<_>>());
+		}
+		for (name, path) in names.iter().zip(&paths) {
+			let steps: Vec<f32> = path.windows(2).map(|pair| pair[1] - pair[0]).collect();
+			for (n, three) in steps.windows(3).enumerate() {
+				let jump = three[1] - (three[0] + three[2]) / 2.;
+				assert!(jump.abs() <= 12., "{width} wide, the {name} jumps {jump:.1} points on frame {}", n + 2);
+			}
+			// A width that gives a little as the page narrows under the sidebar is seen only when its
+			// words wrap anew, which moves the parts' tops.
+			if name.ends_with("width") {
+				continue;
+			}
+			let way = (path[path.len() - 1] - path[0]).signum();
+			let back: f32 = steps.iter().filter(|step| step.signum() == -way).map(|step| step.abs()).sum();
+			assert!(back <= 12., "{width} wide, the {name} goes {back:.0} points back against its way");
+		}
+	}
 }

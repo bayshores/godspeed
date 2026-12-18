@@ -1,3 +1,4 @@
+// Modified for godspeed: the letter reveal: gpui's clock, frames at the screen's rate, a shared start kept, and `set_writing` (NOTICE-MODIFICATIONS.md).
 use futures::Stream as _;
 #[cfg(not(target_family = "wasm"))]
 use std::time::Instant;
@@ -347,8 +348,9 @@ impl TextViewState {
     ///
     /// Markdown that extends the current non-empty text is appended like
     /// [`Self::push_str`], keeping the selection; any other text replaces it.
-    /// With a streamed fade-in enabled, extended text fades in; a replacement
-    /// shows at once.
+    /// With a streamed fade-in enabled, extended text fades in, the first text
+    /// given to an empty view included, and so does a replacement from where it
+    /// parts from a shared start; one that shares none shows at once.
     pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
         if self.text.as_str() == text {
             return;
@@ -364,7 +366,22 @@ impl TextViewState {
             self.push_str(delta, cx);
             return;
         }
-        self.stream_fade.note_replace();
+        // Modified for godspeed: a stream whose earlier words were rewritten (a formula's
+        // delimiters) keeps the letters before the change, and the letters waiting their turn.
+        let mut shared = self
+            .text
+            .bytes()
+            .zip(text.bytes())
+            .take_while(|(old, new)| old == new)
+            .count();
+        while !text.is_char_boundary(shared) {
+            shared -= 1;
+        }
+        if shared > 0 || self.text.is_empty() {
+            self.stream_fade.note_extend(shared);
+        } else {
+            self.stream_fade.note_replace();
+        }
 
         self.text.clear();
         self.text.push_str(text);
@@ -406,6 +423,28 @@ impl TextViewState {
     /// Set the motion policy; see [`TextViewMotion`].
     pub fn set_motion(&mut self, motion: TextViewMotion) {
         self.stream_fade.set_motion(motion);
+    }
+
+    /// Modified for godspeed: whether the text is still being written. While it is, a caret
+    /// stands after the last letter shown, and with a letter pace
+    /// ([`TextViewMotion::with_letter_pace`]) the last word waits until it is whole.
+    pub fn set_writing(&mut self, writing: bool, cx: &mut Context<Self>) {
+        self.stream_fade
+            .set_writing(writing, cx.background_executor().now());
+        cx.notify();
+    }
+
+    /// Modified for godspeed: something came after the text, so its letters still waiting start
+    /// within `within`, in order, rather than at their pace. Gives, if any waited, when all of
+    /// them have begun to show.
+    pub fn hurry(&mut self, within: Duration, cx: &mut Context<Self>) -> Option<Instant> {
+        let begun = self
+            .stream_fade
+            .hurry(within, cx.background_executor().now());
+        if begun.is_some() {
+            cx.notify();
+        }
+        begun
     }
 
     pub(crate) fn set_markdown_extensions(
@@ -577,7 +616,8 @@ impl TextViewState {
                     self.stream_fade.record(
                         &self.parsed_content.document,
                         &content.document,
-                        Instant::now(),
+                        // Modified for godspeed: gpui's clock, which a test steps.
+                        cx.background_executor().now(),
                     );
                     self.parsed_content = content;
                     self.parsed_error = None;
@@ -638,7 +678,8 @@ impl TextViewState {
                 self.stream_fade.record(
                     &self.parsed_content.document,
                     &content.document,
-                    Instant::now(),
+                    // Modified for godspeed: gpui's clock, which a test steps.
+                    cx.background_executor().now(),
                 );
                 // This result may cover only part of the queued appends.
                 // Keep the uncommitted tail pending from this document's end,
@@ -1195,15 +1236,23 @@ impl Render for TextViewState {
         }
         self.layout_text_style = Some(typography);
         let state = cx.entity();
-        let stream_fade = self.stream_fade.frame(Instant::now(), cx.reduce_motion());
-        if stream_fade.is_some() && self.fade_tick.is_none() {
-            self.fade_tick = Some(cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(STREAM_FADE_TICK).await;
-                _ = this.update(cx, |state, cx| {
-                    state.fade_tick = None;
-                    cx.notify();
-                });
-            }));
+        // Modified for godspeed: the fade reads gpui's clock, which a test steps, a frame that
+        // holds only a still caret asks for no other, and letters move at the screen's rate.
+        let stream_fade = self
+            .stream_fade
+            .frame(cx.background_executor().now(), cx.reduce_motion());
+        if stream_fade.as_ref().is_some_and(|frame| frame.moving()) {
+            if self.stream_fade.is_paced() {
+                window.request_animation_frame();
+            } else if self.fade_tick.is_none() {
+                self.fade_tick = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(STREAM_FADE_TICK).await;
+                    _ = this.update(cx, |state, cx| {
+                        state.fade_tick = None;
+                        cx.notify();
+                    });
+                }));
+            }
         }
         let (reveal, reveal_block) = self.reveal_frame(cx.background_executor().now(), window);
         // Built every frame, so everything in it is shared, not copied.

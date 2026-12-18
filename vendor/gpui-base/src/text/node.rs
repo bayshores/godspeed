@@ -1,3 +1,4 @@
+// Modified for godspeed: the letter reveal's caret and its objects' fades (NOTICE-MODIFICATIONS.md).
 use std::{
     borrow::Cow,
     collections::HashMap,
@@ -27,6 +28,7 @@ use crate::{
             foreground_highlights, point_in_text_selection, text_runs, text_size_ranges,
         },
         inline_flow::{InlineFlow, InlineFlowItem, slice_ranges},
+        letter_reveal::{Caret, object_fade, take_caret},
         range_highlight::{RangeHighlightFrame, RevealAt, RevealRequest},
         stream_fade::{StreamFadeFrame, TextLeafKey},
         text_view::linked_image,
@@ -2761,7 +2763,9 @@ impl CodeBlock {
                     node_cx.link_click_handler.clone(),
                 )
                 .range_backgrounds(node_cx.range_backgrounds(leaf_key).to_vec())
-                .reveal(node_cx.reveal_at(leaf_key, 0, self.code().len())),
+                .reveal(node_cx.reveal_at(leaf_key, 0, self.code().len()))
+                // Modified for godspeed.
+                .caret(node_cx.caret(leaf_key)),
             );
         let actions = node_cx.code_block_actions.clone().map(|actions| {
             div()
@@ -2921,6 +2925,11 @@ impl NodeContext {
     /// `start` and `end`, rebased to `start`.
     fn reveal_at(&self, key: Option<TextLeafKey>, start: usize, end: usize) -> Option<RevealAt> {
         self.reveal.as_ref()?.at(key, start, end)
+    }
+
+    /// Modified for godspeed: the letter reveal's caret, when it stands in the text leaf `key`.
+    fn caret(&self, key: Option<TextLeafKey>) -> Option<Caret> {
+        self.stream_fade.as_ref()?.caret(key?)
     }
 }
 
@@ -3107,10 +3116,14 @@ impl Paragraph {
             )
             .range_backgrounds(backgrounds)
             .reveal(reveal)
+            // Modified for godspeed.
+            .caret(node_cx.caret(fade_key))
             .into_any_element();
         }
 
         let mut child_nodes: Vec<AnyElement> = vec![];
+        // Modified for godspeed.
+        let mut caret = node_cx.caret(fade_key);
 
         let mut text = String::new();
         let mut highlights: Vec<(Range<usize>, InlineHighlight)> = vec![];
@@ -3145,6 +3158,8 @@ impl Paragraph {
                             consumed + text.len(),
                         ))
                         .reveal(node_cx.reveal_at(fade_key, consumed, consumed + text.len()))
+                        // Modified for godspeed.
+                        .caret(take_caret(&mut caret, consumed, consumed + text.len()))
                         .into_any_element(),
                     );
                 }
@@ -3205,6 +3220,8 @@ impl Paragraph {
                 )
                 .range_backgrounds(slice_backgrounds(backgrounds, consumed, text_end))
                 .reveal(node_cx.reveal_at(fade_key, consumed, text_end))
+                // Modified for godspeed.
+                .caret(take_caret(&mut caret, consumed, text_end))
                 .into_any_element(),
             );
         }
@@ -3286,6 +3303,8 @@ impl Paragraph {
         // Where the next text starts in the paragraph's whole rendered text,
         // which is the byte space the fade and background ranges use.
         let mut consumed = 0;
+        // Modified for godspeed.
+        let mut caret = node_cx.caret(leaf_key);
 
         for flow_text in &render.texts {
             let ending = flow_text.end.map(|ix| &self.children[ix]);
@@ -3309,6 +3328,8 @@ impl Paragraph {
                     ),
                     backgrounds: slice_backgrounds(backgrounds, consumed, text_end),
                     reveal: node_cx.reveal_at(leaf_key, consumed, text_end),
+                    // Modified for godspeed.
+                    caret: take_caret(&mut caret, consumed, text_end),
                 });
                 consumed = text_end;
             }
@@ -3339,6 +3360,8 @@ impl Paragraph {
                     selected: child.custom_selection.clone(),
                     style: object_style,
                     link: object_link,
+                    // Modified for godspeed.
+                    fade: object_fade(fades, consumed),
                 });
                 consumed += child.text.len();
             } else if let Some(image) = &child.image {
@@ -4766,16 +4789,16 @@ impl BlockNode {
                     None => div().child(node.as_text().to_string()).into_any_element(),
                 };
 
+                // Modified for godspeed: a formula or a diagram fades in when the letters reach it.
+                let key = node.span.map(|span| TextLeafKey::block(span.start));
+                let fade = object_fade(node_cx.stream_fades(key), 0);
                 div()
                     .pb(mb)
+                    .when(fade > 0., |this| this.opacity(1. - fade))
                     .child(CustomBlockElement {
                         content: inner,
                         state: state.clone(),
-                        reveal: node_cx.reveal_at(
-                            node.span.map(|span| TextLeafKey::block(span.start)),
-                            0,
-                            1,
-                        ),
+                        reveal: node_cx.reveal_at(key, 0, 1),
                     })
                     .into_any_element()
             }

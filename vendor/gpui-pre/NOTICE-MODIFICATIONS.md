@@ -32,6 +32,14 @@ The tests are in `src/window/paint_transform.rs` and in the `paint_transform` mo
 |---|---|
 | `src/window.rs` | `Window::with_element_opacity` is public, so an element can fade what it draws, children included, without writing an opacity into a child's style. A sheet that opens over the page fades the page behind it with it. |
 
+## Text fading in keeps its shaping
+
+gpui shapes text in runs and starts a new run wherever the color changes, so no ligature spans two colors. Text that fades in letter by letter has a color of its own for each letter, so each letter was shaped alone, lost its kerning with its neighbors and stood a little apart until its fade ended, moving the letters after it.
+
+| Where | Change |
+|---|---|
+| `src/text_system.rs` | `shapes_as_one`: colors that differ only in alpha, the underline's, the strikethrough's and the background's included, do not start a new shaping run, in `shape_text` and in the runs `layout_line` shapes. |
+
 ## Disabled semantics
 
 gpui has no way to tell assistive technology that a control takes no input, so a disabled key read as one that does.

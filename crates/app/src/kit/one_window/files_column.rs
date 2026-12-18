@@ -1,11 +1,10 @@
 //! The lists of a space's sidebar: the Find well and the `Space overview` row pinned at the top,
 //! then in one scroll the `Chats` list, the `Files` list (collapsible groups, 2-line wrapped
-//! names, a quiet `Add files` empty state, a stepped `reading_file_id` pulse via `wake_at`) and
+//! names, a quiet `Add files` empty state, a breathing wash on the file the teacher reads) and
 //! the `Made` list.
 
 use std::collections::HashSet;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
 
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::{h_flex, v_flex};
@@ -20,7 +19,6 @@ use crate::frame::Frame;
 use crate::kit::cull::{ViewportBand, ViewportSlot, plan_viewport};
 use crate::kit::files_in::{DropSpec, OnPaths, drop_zone_fill};
 use crate::kit::keys::{self, Key, KeyKind};
-use crate::kit::pencil::wake_at;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::scroll_edges::under_panel_fades;
 use crate::kit::words::{Role, Words};
@@ -34,20 +32,6 @@ use crate::pages::space_files::SpaceFileTools;
 pub(crate) type KeyCallback = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
 
 pub(crate) const PAGE: &str = "sidebar";
-/// Milliseconds per discrete opacity step for the calm `reading_file_id` pulse (`4 * 300 = 1200 ms`).
-const READING_PULSE_STEP_MS: u64 = 300;
-const READING_PULSE_ALPHAS: [f32; 4] = [0.10, 0.18, 0.26, 0.18];
-
-/// Computes the discrete pulse tint opacity and milliseconds until the next step (`0` when reduced).
-pub(crate) fn reading_pulse_alpha(elapsed_ms: u64, reduced: bool) -> (f32, u64) {
-	if reduced {
-		return (0.18, 0);
-	}
-	let step = ((elapsed_ms / READING_PULSE_STEP_MS) as usize) % READING_PULSE_ALPHAS.len();
-	let wait_ms = (READING_PULSE_STEP_MS - (elapsed_ms % READING_PULSE_STEP_MS)).max(1);
-	(READING_PULSE_ALPHAS[step], wait_ms)
-}
-
 /// Inputs for the lists of a space's sidebar.
 pub(crate) struct SidebarListsSpec<'a> {
 	pub(crate) space: &'a SharedString,
@@ -132,8 +116,6 @@ fn below_chats(chats: usize) -> f32 {
 
 /// The files list, under a head whose key adds files.
 fn files_section(spec: &SidebarListsSpec<'_>, filtering: bool, window: &mut Window, cx: &mut App) -> AnyElement {
-	let pulse_alpha = reading_pulse_for(spec.reading_file_id, window, cx);
-
 	let tokens = &cx.look().tokens;
 	let spot = tokens.spaces[spec.space_color % tokens.spaces.len()].spot;
 	let empty_space = spec.files_view.is_empty() && !filtering;
@@ -186,7 +168,7 @@ fn files_section(spec: &SidebarListsSpec<'_>, filtering: bool, window: &mut Wind
 			.child(Words::new("No matching files.", Role::Ui, tokens.text.three).named(PAGE, "empty-filter"))
 	});
 
-	let (rows, picked) = build_file_rows(spec, spot, filtering, pulse_alpha, window, cx);
+	let (rows, picked) = build_file_rows(spec, spot, filtering, window, cx);
 	v_flex()
 		.id(reg("sidebar:files"))
 		.w_full()
@@ -197,38 +179,11 @@ fn files_section(spec: &SidebarListsSpec<'_>, filtering: bool, window: &mut Wind
 		.into_any_element()
 }
 
-/// Schedules a stepped `wake_at` timer ONLY while `reading_file_id` is `Some` and motion is not
-/// reduced, ensuring zero idle redraws at rest.
-fn reading_pulse_for(reading_file_id: Option<&SharedString>, window: &mut Window, cx: &mut App) -> Option<f32> {
-	let id = reading_file_id?;
-	let now = cx.background_executor().now();
-	let started = window.use_keyed_state(gpui_kit::ElementId::Name("sidebar:reading-pulse".into()), cx, |_, _| (id.clone(), now));
-	let existing = {
-		let cur = started.read(cx);
-		(&cur.0 == id).then_some(cur.1)
-	};
-	let start_time: Instant = match existing {
-		Some(t) => t,
-		None => {
-			started.update(cx, |slot, _| *slot = (id.clone(), now));
-			now
-		}
-	};
-	let reduced = cx.reduce_motion();
-	let elapsed_ms = now.saturating_duration_since(start_time).as_millis() as u64;
-	let (alpha, wait_ms) = reading_pulse_alpha(elapsed_ms, reduced);
-	if !reduced && wait_ms > 0 {
-		wake_at(now + Duration::from_millis(wait_ms), window, cx);
-	}
-	Some(alpha)
-}
-
 /// The Files list's rows, and where among them the picked file's row is.
 fn build_file_rows(
 	spec: &SidebarListsSpec<'_>,
 	spot: Hsla,
 	filtering: bool,
-	pulse_alpha: Option<f32>,
 	window: &mut Window,
 	cx: &mut App,
 ) -> (Vec<AnyElement>, Option<usize>) {
@@ -270,7 +225,7 @@ fn build_file_rows(
 				spot,
 				left: if *indented { ROW_SIDE + CHEVRON + AFTER_CHEVRON } else { ROW_SIDE },
 				selected: spec.selected_file_id == Some(file.id.as_ref()),
-				reading_wash: if reading_id == Some(file.id.as_ref()) { pulse_alpha } else { None },
+				reading: reading_id == Some(file.id.as_ref()),
 				on_open: &spec.on_open_file,
 			},
 			window,
@@ -324,20 +279,4 @@ fn group_header(group: &LeftFileGroup, expanded: bool, on_toggle: &KeyCallback, 
 		.child(div().flex_1().min_w_0().child(Words::new(group.label.clone(), Role::Ui, tokens.text.two).named(PAGE, &format!("group-{}", group.key)).cut()))
 		.on_click(move |_, window, cx| toggle(key.clone(), window, cx))
 		.into_any_element()
-}
-
-#[cfg(test)]
-mod tests {
-	use super::*;
-
-	#[test]
-	fn reading_pulse_steps_calmly_over_1200ms_and_stays_static_under_reduced_motion() {
-		assert_eq!(reading_pulse_alpha(0, false), (0.10, 300));
-		assert_eq!(reading_pulse_alpha(150, false), (0.10, 150));
-		assert_eq!(reading_pulse_alpha(300, false), (0.18, 300));
-		assert_eq!(reading_pulse_alpha(600, false), (0.26, 300));
-		assert_eq!(reading_pulse_alpha(900, false), (0.18, 300));
-		assert_eq!(reading_pulse_alpha(1200, false), (0.10, 300));
-		assert_eq!(reading_pulse_alpha(500, true), (0.18, 0));
-	}
 }

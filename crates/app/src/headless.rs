@@ -37,6 +37,21 @@ pub(crate) fn open<V: Render>(
 	cx.update(|cx| gpui_kit::open_window(options, cx, build)).unwrap()
 }
 
+/// Whether `window` is dirty, and how many next-frame callbacks it holds.
+pub(crate) fn frame_flags(window: AnyWindowHandle, cx: &App) -> (bool, u64) {
+	let id = window.window_id().as_u64();
+	let state = cx.debug_state();
+	state["windows"]
+		.as_array()
+		.and_then(|windows| windows.iter().find(|each| each["id"].as_u64() == Some(id)))
+		.map(|shown| {
+			let dirty = shown["frame"]["dirty"].as_bool().unwrap_or(false);
+			let callbacks = shown["frame"]["next_frame_callbacks"].as_u64().unwrap_or(0);
+			(dirty, callbacks)
+		})
+		.unwrap_or((false, 0))
+}
+
 /// A drawn frame and how many of its pixels make one point.
 pub(crate) struct Picture {
 	pub(crate) image: RgbaImage,

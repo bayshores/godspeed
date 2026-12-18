@@ -22,7 +22,7 @@ use super::lesson_homework::LessonHomework;
 use super::lesson_next::derive_waits;
 use super::lesson_turns::Failed;
 pub(crate) use super::lesson_panels::LessonPanels;
-pub(crate) use super::lesson_state::{Answer, AnsweredBlock, Asking, CitationOpened, HoveredCitation, LessonPlanSnapshot, Waits};
+pub(crate) use super::lesson_state::{Answer, AnsweredBlock, Arrivals, Asking, CitationOpened, ColumnMoves, HoveredCitation, LessonPlanSnapshot, Waits};
 use crate::derive::ideas::IdeaFacts;
 use crate::derive::learner_files::LearnerFile;
 use crate::frame::Frame;
@@ -55,8 +55,8 @@ pub(crate) enum Block {
 	/// A quiet line of what happened to the lesson itself: "Problem 3 discarded", "Stopped".
 	Aside(SharedString),
 	Thinking { id: SharedString, text: SharedString },
-	/// The next topic's title above its opener; `arrived` is when it came during this visit.
-	UpNext { title: SharedString, arrived: Option<Moment> },
+	/// The next topic's title above its opener.
+	UpNext { title: SharedString },
 }
 
 /// What the wait shows while the teacher or a background helper works.
@@ -137,8 +137,7 @@ pub(crate) struct LessonPage {
 	pub(crate) code_editor: Entity<CodeEditorBox>,
 	pub(crate) column: ScrollHandle,
 	pub(crate) following: bool,
-	/// The last draw asked the column to rest at its end, so an offset above it now was moved.
-	pub(crate) rested_at_end: Cell<bool>,
+	pub(crate) moves: ColumnMoves,
 	/// Set when a fresh check arrives live so short windows scroll its prompt into view at the top.
 	pub(crate) pending_check_scroll: Cell<bool>,
 	/// True when the lesson is currently drawn inside the wide (`>= 960 pt`) workspace shell
@@ -247,7 +246,7 @@ impl LessonPage {
 			code_editor,
 			column: ScrollHandle::new(),
 			following: true,
-			rested_at_end: Cell::new(false),
+			moves: ColumnMoves::default(),
 			pending_check_scroll: Cell::new(false),
 			in_wide_workspace: Cell::new(false),
 			find: None,
@@ -277,6 +276,14 @@ impl LessonPage {
 			_code_editor,
 			_opened: HashMap::new(),
 		}
+	}
+
+	/// The column's layout changes on purpose (a check arrives, an answer glides), so the next draw
+	/// takes the view as it finds it, not as moved by the learner.
+	pub(crate) fn let_go_of_view(&self) {
+		let mut follow = self.moves.follow.get();
+		follow.let_go();
+		self.moves.follow.set(follow);
 	}
 
 	pub(crate) fn code_editor(&self) -> &Entity<CodeEditorBox> {
@@ -403,6 +410,7 @@ impl LessonPage {
 		self.chat_id = chat_id;
 		self.title = known.as_ref().map(|row| row.title.clone()).unwrap_or_else(|| SharedString::from("Lesson"));
 		self.record_loaded = false;
+		self.moves = ColumnMoves::default();
 		self.space = space.or_else(|| known.and_then(|row| row.space_id));
 		self.deadline_id = None;
 		self.ideas = IdeaPick::needing_no_tool();
@@ -509,9 +517,15 @@ impl LessonPage {
 			self.lit = Some((self.done - 1, Moment::now(cx)));
 		}
 		self.kept = record.kept;
-		self.rebuild_blocks(record.items, &record.sheet_labels, running, cx);
+		let gained = self.rebuild_blocks(record.items, &record.sheet_labels, running, cx);
 		self.record_loaded = true;
 		let mut next_waits = derive_waits(record.pending, record.unstarted, record.teacher_spoke, running, self.failure.is_some());
+		// What came shows once the letters above it have begun to show, so the page reads in order.
+		let below_last = matches!(next_waits, Waits::Asking(_)) || self.at_end;
+		let shows = Moment::now(cx).after(self.hurry_covered_passages(below_last, cx).unwrap_or_default());
+		if !first_load {
+			self.moves.arrivals.came(gained, shows);
+		}
 		let same_question = match (&self.waits, &next_waits) {
 			(Waits::Asking(a), Waits::Asking(b)) => a.question.tool_call_id == b.question.tool_call_id,
 			_ => false,
@@ -524,24 +538,24 @@ impl LessonPage {
 			};
 			self.note_released_task(prev_turn, next_turn.as_ref(), cx);
 			if let Waits::Asking(asking) = &mut next_waits {
-				asking.opened = (!first_load).then(|| Moment::now(cx));
+				asking.opened = (!first_load).then_some(shows);
 				self.pending_check_scroll.set(true);
 				self.restore_asking_draft(asking, cx);
 			} else {
 				self.set_written_text(String::new());
 			}
 			self.waits = next_waits;
-			self.waits_changed = (!first_load).then(|| Moment::now(cx));
+			self.waits_changed = (!first_load).then_some(shows);
 			if !first_load {
-				self.rested_at_end.set(false);
+				self.let_go_of_view();
 			}
 		}
 		self.refresh_go();
 		if !first_load && !was_end && self.at_end {
-			// The end line prints in from now.
-			self.waits_changed = Some(Moment::now(cx));
+			// The end line prints in from when it shows.
+			self.waits_changed = Some(shows);
 			self.homework.reveal_end_notes_at_finish(cx);
-			self.rested_at_end.set(false);
+			self.let_go_of_view();
 		}
 		self.show_revealed(cx);
 		if matches!(&self.waits, Waits::Nothing(_))

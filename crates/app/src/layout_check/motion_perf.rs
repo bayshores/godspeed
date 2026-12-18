@@ -3,8 +3,8 @@
 //! check arriving under it, the sidebar closed and opened, and the window going to the space's page
 //! and on to another space. The window is stepped as a 120 Hz screen steps it, and each frame
 //! records its time and how far the chat's view moved in it. Every move must come to rest and leave
-//! the window asking for no frames. Frame times always print; they are held to a 120 Hz frame only
-//! with `GS_PERF_MS` set.
+//! the window asking for no frames, and the view following the chat's end must glide, never jump.
+//! Frame times always print; they are held to a 120 Hz frame only with `GS_PERF_MS` set.
 
 use std::time::Instant;
 
@@ -14,7 +14,8 @@ use gs_base::clock;
 use gs_core::messages::chat_record::upgrade_chat_to_v2;
 
 use super::lesson_fixture::{CHAT_ID, SPACE, choice_question, long_chat_record, long_reply};
-use super::perf::{GS_PERF_MS, frame_flags, quantile};
+use super::perf::{GS_PERF_MS, quantile};
+use crate::headless::frame_flags;
 use super::{FRAME, HEIGHT, WIDE, frames_asked_at_rest, open_in, settle, views};
 use crate::pages::lesson::{Asking, LessonPage, Waits};
 use crate::pages::{Place, SpacePage};
@@ -31,6 +32,10 @@ const QUIET_STEPS: usize = 300;
 /// Steps a move may take before it counts as never ending: 10 s.
 const MOST_STEPS: usize = 1200;
 const GS_MOTION_PERF_CHAT: &str = "GS_MOTION_PERF_CHAT";
+/// How much the chat's view may move in one frame more or less than in the frame before, in
+/// points. A glide speeds up and slows down a little each frame (under 2 points for a check card
+/// 232 points tall); a jump goes from standing still to the whole move at once.
+const MOST_STEP_CHANGE: f32 = 3.;
 
 /// What comes in a step: words, a key, a change of page.
 type Input<'a> = &'a dyn Fn(&mut Window, &mut App);
@@ -40,20 +45,29 @@ struct Run {
 	name: &'static str,
 	/// Each frame's time, in ms.
 	frames: Vec<f64>,
-	/// The largest move of the chat's view in one frame, in points, for a move that keeps the chat
-	/// shown at one width. A wider or narrower chat rewraps its words, which changes how far its
-	/// view sits from the top without anything moving on screen.
-	most_scroll: Option<f32>,
+	/// How the chat's view moved, for a move that keeps the chat shown at one width. A wider or
+	/// narrower chat rewraps its words, which changes how far its view sits from the top without
+	/// anything moving on screen.
+	scroll: Option<Scroll>,
+}
+
+/// How the chat's view moved, in points: in the last frame, the most in one frame, and the most a
+/// frame's move differed from the move of the frame before.
+#[derive(Default)]
+struct Scroll {
+	last: f32,
+	most: f32,
+	most_change: f32,
 }
 
 impl Run {
 	fn new(name: &'static str) -> Self {
-		Self { name, frames: Vec::new(), most_scroll: None }
+		Self { name, frames: Vec::new(), scroll: None }
 	}
 
 	/// A move that keeps the chat shown at one width, whose scrolling is measured.
 	fn in_the_chat(name: &'static str) -> Self {
-		Self { most_scroll: Some(0.), ..Self::new(name) }
+		Self { scroll: Some(Scroll::default()), ..Self::new(name) }
 	}
 
 	/// One step of a 120 Hz screen. The clock moves a frame on and the timers due run. Then, in one
@@ -79,8 +93,11 @@ impl Run {
 		if drawn {
 			self.frames.push(took);
 		}
-		if let Some(most) = &mut self.most_scroll {
-			*most = most.max((view_top(cx, page) - before).abs());
+		if let Some(scroll) = &mut self.scroll {
+			let moved = view_top(cx, page) - before;
+			scroll.most = scroll.most.max(moved.abs());
+			scroll.most_change = scroll.most_change.max((moved - scroll.last).abs());
+			scroll.last = moved;
 		}
 		drawn
 	}
@@ -178,22 +195,28 @@ fn motion_perf_baseline() {
 
 	let budget = FRAME.as_secs_f64() * 1000.;
 	eprintln!("\n=== Headless motion perf ({WIDE:.0}x{HEIGHT:.0}, a chat of {blocks} blocks, 120 Hz steps) ===");
-	eprintln!("{:<22} | {:>6} | {:>7} | {:>7} | {:>7} | {:>9} | {:>11}", "Move", "frames", "p50 ms", "p95 ms", "max ms", "over 8.3", "most scroll");
-	eprintln!("{}", "-".repeat(86));
+	eprintln!("{:<22} | {:>6} | {:>7} | {:>7} | {:>7} | {:>8} | {:>11} | {:>11}", "Move", "frames", "p50 ms", "p95 ms", "max ms", "over 8.3", "most scroll", "most change");
+	eprintln!("{}", "-".repeat(99));
 	for run in &runs {
 		eprintln!(
-			"{:<22} | {:>6} | {:>7.2} | {:>7.2} | {:>7.2} | {:>9} | {:>11}",
+			"{:<22} | {:>6} | {:>7.2} | {:>7.2} | {:>7.2} | {:>8} | {:>11} | {:>11}",
 			run.name,
 			run.frames.len(),
 			quantile(&run.frames, 0.5),
 			quantile(&run.frames, 0.95),
 			quantile(&run.frames, 1.),
 			run.over(budget),
-			run.most_scroll.map_or_else(|| "-".to_owned(), |most| format!("{most:.1} pt"))
+			run.scroll.as_ref().map_or_else(|| "-".to_owned(), |scroll| format!("{:.1} pt", scroll.most)),
+			run.scroll.as_ref().map_or_else(|| "-".to_owned(), |scroll| format!("{:.1} pt", scroll.most_change))
 		);
 	}
 	eprintln!();
 
+	for run in &runs {
+		if let Some(scroll) = &run.scroll {
+			assert!(scroll.most_change <= MOST_STEP_CHANGE, "{}: the chat's view jumped, its move in one frame {:.1} points off the frame before's, over the {MOST_STEP_CHANGE} a glide changes by", run.name, scroll.most_change);
+		}
+	}
 	if std::env::var_os(GS_PERF_MS).is_some() {
 		for run in &runs {
 			let p95 = quantile(&run.frames, 0.95);

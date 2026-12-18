@@ -32,7 +32,7 @@ const STEP: f64 = 1. / 1000.;
 /// After this long any spring the app uses has arrived, so a later frame finds it at rest.
 const DONE_AFTER: f64 = 1.;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Channel {
 	value: f64,
 	velocity: f64,
@@ -182,7 +182,7 @@ mod tests {
 		assert!(!c.moving());
 		let mut a = Channel::at(0., 0.05, 0.);
 		a.to(1., Some(ZEN), 0.);
-		let mut b = a.clone();
+		let mut b = a;
 		// One late frame lands where steady frames would.
 		assert!((a.advance(0.25) - play(&mut b, 0., 0.25)[29]).abs() < 1e-3);
 		assert_eq!(a.advance(5.), 1.);

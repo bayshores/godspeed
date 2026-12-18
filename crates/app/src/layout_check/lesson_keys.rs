@@ -593,7 +593,7 @@ fn continue_ideas_and_up_next_work_as_labeled() {
 		lesson.page.update(cx, |page, cx| {
 			page.set_fixture_open_problem(None, cx);
 			page.set_fixture_waits(Waits::Nothing(None), cx);
-			std::rc::Rc::make_mut(&mut page.blocks).push(Block::UpNext { title: "Base rates".into(), arrived: Some(Moment::now(cx)) });
+			std::rc::Rc::make_mut(&mut page.blocks).push(Block::UpNext { title: "Base rates".into() });
 			page.following = true;
 			cx.notify();
 		})

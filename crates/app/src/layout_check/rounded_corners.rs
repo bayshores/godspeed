@@ -7,7 +7,6 @@
 //! fog, so what a corner must match is not one color but the picture just outside the box.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use gpui_kit::test::TestWindowExt as _;
@@ -16,7 +15,7 @@ use gs_base::clock;
 use gs_core::session::turn_cause::TurnCause;
 
 use super::screens_one_window::{PROB, one_window_snapshot};
-use super::{HEIGHT, click_and_settle, lesson_fixture, lesson_views, max_channel_diff, open_in, sample_pixel, views};
+use super::{HEIGHT, click_and_settle, lesson_fixture, lesson_views, max_channel_diff, open_in, sample_pixel, settle, views};
 use crate::headless::{self, Picture};
 use crate::kit::{backdrop, ctl, glass, reg};
 use crate::look::ActiveLook as _;
@@ -170,9 +169,9 @@ fn lesson_figure_and_desk_slip_have_crisp_rounded_corners() {
 			p.set_fixture_work(Some(work), vec!["Read Week 6 slides.pdf, p. 12".into()], cx);
 		});
 	});
-	cx.background_executor.advance_clock(Duration::from_millis(500));
+	// The desk glides open to its height.
+	settle(&mut cx, window);
 	cx.update_window(window, |_, window, cx| {
-		window.render_frame(cx);
 		let page = frame.read(cx).lesson().clone();
 		let scroll = page.read(cx).column.clone();
 		scroll.set_offset(gpui_kit::point(px(0.), -scroll.max_offset().y));

@@ -1,3 +1,4 @@
+// Modified for godspeed: text fading in keeps its shaping (NOTICE-MODIFICATIONS.md).
 mod font_fallbacks;
 mod font_features;
 mod line;
@@ -245,6 +246,42 @@ enum CachedFont {
     Direct(FontId),
     Fallback(FontId),
     Missing(Arc<anyhow::Error>),
+}
+
+/// Modified for godspeed: whether text drawn as `a` and then as `b` may be shaped as one run.
+/// Colors that differ only in alpha, as text fading in does, leave the glyphs as they are, so the
+/// text keeps its kerning, and every letter its place, while it fades; a run of another color is
+/// still shaped apart, so no ligature spans two colors.
+fn shapes_as_one(a: &DecorationRun, b: &DecorationRun) -> bool {
+    let opaque = |color: Hsla| Hsla { a: 1., ..color };
+    let underline = |line: Option<UnderlineStyle>| {
+        line.map(|line| UnderlineStyle {
+            color: line.color.map(opaque),
+            ..line
+        })
+    };
+    let strikethrough = |line: Option<StrikethroughStyle>| {
+        line.map(|line| StrikethroughStyle {
+            color: line.color.map(opaque),
+            ..line
+        })
+    };
+    opaque(a.color) == opaque(b.color)
+        && a.background_color.map(opaque) == b.background_color.map(opaque)
+        && underline(a.underline) == underline(b.underline)
+        && strikethrough(a.strikethrough) == strikethrough(b.strikethrough)
+}
+
+/// Modified for godspeed: how `run` is drawn, without its background, which does not change
+/// glyphs.
+fn decoration(run: &TextRun) -> DecorationRun {
+    DecorationRun {
+        len: run.len as u32,
+        color: run.color,
+        background_color: None,
+        underline: run.underline,
+        strikethrough: run.strikethrough,
+    }
 }
 
 impl TextSystem {
@@ -760,10 +797,15 @@ impl WindowTextSystem {
                     true
                 };
 
+                // Modified for godspeed: a change of alpha alone leaves the glyphs as they are.
+                let glyphs_changed = decoration_changed
+                    && decoration_runs
+                        .last_chunk::<2>()
+                        .is_some_and(|[before, now]| !shapes_as_one(before, now));
                 let font_id = self.resolve_font(&run.font);
                 if let Some(font_run) = font_runs.last_mut()
                     && font_id == font_run.font_id
-                    && !decoration_changed
+                    && !glyphs_changed
                 {
                     font_run.len += run_len_within_line;
                 } else {
@@ -874,12 +916,10 @@ impl WindowTextSystem {
         font_runs.clear();
 
         for run in runs.iter() {
+            // Modified for godspeed: a change of alpha alone leaves the glyphs as they are.
             let decoration_changed = if let Some(last_run) = last_run
-                && last_run.color == run.color
-                && last_run.underline == run.underline
-                && last_run.strikethrough == run.strikethrough
+                && shapes_as_one(&decoration(last_run), &decoration(run))
             // we do not consider differing background color relevant, as it does not affect glyphs
-            // && last_run.background_color == run.background_color
             {
                 false
             } else {
@@ -1396,5 +1436,39 @@ mod missing_glyph_tests {
 
     fn missing_glyph(grapheme: &'static str) -> MissingGlyph {
         MissingGlyph::new(grapheme.into(), FallbackFontClass::Proportional)
+    }
+}
+
+// Modified for godspeed.
+#[cfg(test)]
+mod shapes_as_one_tests {
+    use super::*;
+    use crate::hsla;
+
+    fn drawn(color: Hsla) -> DecorationRun {
+        DecorationRun {
+            len: 1,
+            color,
+            background_color: None,
+            underline: Some(UnderlineStyle {
+                thickness: px(1.),
+                color: Some(color),
+                wavy: false,
+            }),
+            strikethrough: None,
+        }
+    }
+
+    #[test]
+    fn shapes_as_one_across_a_fade_and_apart_across_colors() {
+        let white = hsla(0., 0., 1., 1.);
+        let mut fading = white;
+        fading.fade_out(0.6);
+        assert!(shapes_as_one(&drawn(white), &drawn(fading)));
+        let blue = hsla(0.6, 0.5, 0.5, 1.);
+        assert!(!shapes_as_one(&drawn(white), &drawn(blue)));
+        let mut plain = drawn(white);
+        plain.underline = None;
+        assert!(!shapes_as_one(&drawn(white), &plain));
     }
 }

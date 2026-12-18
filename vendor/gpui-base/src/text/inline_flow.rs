@@ -1,3 +1,4 @@
+// Modified for godspeed: the letter reveal's caret and its objects' fades (NOTICE-MODIFICATIONS.md).
 use std::{
     cell::RefCell,
     ops::Range,
@@ -20,6 +21,8 @@ use crate::text::text_view::{LinkClickHandlerFn, linked_image};
 use super::{
     inline::{Inline, InlineHighlight, InlineState, code_insets, text_runs, text_size_ranges},
     inline_object::{InlineObject, MeasuredInlineObject},
+    // Modified for godspeed.
+    letter_reveal::{Caret, take_caret},
     node::LinkMark,
     range_highlight::RevealAt,
 };
@@ -53,6 +56,9 @@ pub(super) enum InlineFlowItem {
         selected: Arc<Mutex<bool>>,
         style: gpui::HighlightStyle,
         link: Option<LinkMark>,
+        /// Modified for godspeed: how far the object has still to fade in, as the letters reach
+        /// it: `1.0` unseen, `0.0` shown.
+        fade: f32,
     },
     Text {
         state: Arc<Mutex<InlineState>>,
@@ -64,6 +70,8 @@ pub(super) enum InlineFlowItem {
         backgrounds: Vec<(Range<usize>, Hsla)>,
         /// The start of a pending reveal, when it is in this item.
         reveal: Option<RevealAt>,
+        /// Modified for godspeed: the letter reveal's caret, when it is in this item.
+        caret: Option<Caret>,
     },
     Image {
         source: ImageSource,
@@ -315,6 +323,8 @@ pub(super) struct FlowPaintItem {
     element: AnyElement,
     background: Option<CodeBox>,
     overlays: Vec<(Bounds<Pixels>, Hsla)>,
+    /// Modified for godspeed: the opacity the element paints at, when it is fading in.
+    opacity: Option<f32>,
 }
 
 impl InlineFlow {
@@ -584,6 +594,16 @@ impl Element for InlineFlow {
         // every row of it, as it does in a paragraph of plain text.
         let paragraph_rows = paragraph_rows(&layout.fragments, bounds);
         let mut text_fragment_count = 0;
+        // Modified for godspeed: each text item's caret, taken by the first of its lines that
+        // holds it.
+        let mut carets: Vec<Option<Caret>> = self
+            .items
+            .iter()
+            .map(|item| match item {
+                InlineFlowItem::Text { caret, .. } => *caret,
+                _ => None,
+            })
+            .collect();
         for (fragment_ix, fragment) in layout.fragments.iter().enumerate() {
             match fragment {
                 PositionedFragment::Object {
@@ -598,6 +618,7 @@ impl Element for InlineFlow {
                         accessibility_label,
                         selected,
                         link,
+                        fade,
                         ..
                     } = &self.items[*item_ix]
                     else {
@@ -633,6 +654,8 @@ impl Element for InlineFlow {
                         element,
                         background: None,
                         overlays,
+                        // Modified for godspeed.
+                        opacity: (*fade > 0.).then(|| 1. - fade),
                     });
                 }
                 PositionedFragment::Text {
@@ -694,6 +717,12 @@ impl Element for InlineFlow {
                             .filter(|_| reveal_fragment == Some(fragment_ix))
                             .map(|reveal| reveal.clamp(source_range.start, source_range.end)),
                     )
+                    // Modified for godspeed.
+                    .caret(take_caret(
+                        &mut carets[*item_ix],
+                        source_range.start,
+                        source_range.end,
+                    ))
                     .text_style(fragment_style.clone());
                     let element = element.editor_piece(
                         editor
@@ -735,6 +764,8 @@ impl Element for InlineFlow {
                         element,
                         background,
                         overlays: Vec::new(),
+                        // Modified for godspeed.
+                        opacity: None,
                     });
                 }
                 PositionedFragment::Image {
@@ -775,6 +806,8 @@ impl Element for InlineFlow {
                         element,
                         background: None,
                         overlays,
+                        // Modified for godspeed.
+                        opacity: None,
                     });
                 }
             }
@@ -814,6 +847,7 @@ impl Element for InlineFlow {
             element,
             background,
             overlays,
+            opacity,
         } in prepaint
         {
             if let Some(code) = background {
@@ -827,7 +861,8 @@ impl Element for InlineFlow {
                 style.refine(&code.style);
                 style.paint(code.bounds, window, cx, |_, _| {});
             }
-            element.paint(window, cx);
+            // Modified for godspeed: an object fading in as the letters reach it.
+            window.with_element_opacity(*opacity, |window| element.paint(window, cx));
             for (bounds, color) in overlays {
                 window.paint_quad(gpui::fill(*bounds, *color));
             }

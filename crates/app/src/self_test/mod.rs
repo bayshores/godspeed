@@ -196,9 +196,11 @@ fn moves(window: AnyWindowHandle, frame: Entity<Frame>, services: Arc<gs_service
 	.detach();
 }
 
-/// The ids of the data folder's spaces and chats, sorted.
+/// The ids of the data folder's spaces and chats, sorted. A new space left as it was made is not
+/// counted, since the window removes it when it moves on.
 fn held(services: &gs_services::App) -> Vec<String> {
-	let spaces = services.stores.spaces.list_spaces().into_iter().map(|space| format!("space {}", space["id"].str_or_empty()));
+	let untouched = gs_services::spaces::untouched_space_ids(services);
+	let spaces = services.stores.spaces.list_spaces().into_iter().map(|space| space["id"].str_or_empty().to_owned()).filter(|id| !untouched.contains(id)).map(|id| format!("space {id}"));
 	let chats = services.stores.chats.list_chats().into_iter().map(|chat| format!("chat {}", chat["id"].str_or_empty()));
 	let mut held: Vec<String> = spaces.chain(chats).collect();
 	held.sort();

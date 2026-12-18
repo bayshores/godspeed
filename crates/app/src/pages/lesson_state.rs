@@ -1,5 +1,9 @@
 //! The lesson page's plain state types: what Your turn waits on (`Waits`, `Asking`), sent answers,
-//! citations, its dialogs and the right column's plan snapshot. Pure.
+//! citations, its dialogs, the right column's plan snapshot and how the reading column moves. Pure.
+
+use std::cell::Cell;
+use std::ops::Range;
+use std::time::Duration;
 
 use gpui_kit::SharedString;
 
@@ -7,6 +11,7 @@ use super::lesson_next::NextKey;
 use crate::derive::lesson::Verdict;
 use crate::kit::lesson::review::FromEarlierRow;
 use crate::motion::moment::Moment;
+use crate::motion::scroll::Follow;
 use crate::records::lesson::{PendingQuestion, StepJump};
 use crate::records::lesson_items::AnsweredRecord;
 use crate::records::lesson_sheets::ProblemListItem;
@@ -151,4 +156,62 @@ pub(crate) struct LessonPlanSnapshot {
 	pub(crate) problems: Vec<ProblemListItem>,
 	pub(crate) open_problem_number: Option<SharedString>,
 	pub(crate) busy: bool,
+}
+
+/// How the reading column moves during this visit: the view's glide to its end, and when the
+/// blocks that came arrived. Another chat starts both over.
+#[derive(Default)]
+pub(crate) struct ColumnMoves {
+	/// A cell, since each draw places the view while it holds the page only to read it.
+	pub(crate) follow: Cell<Follow>,
+	pub(crate) arrivals: Arrivals,
+}
+
+/// Longer than any block's rise takes, with its wait for the letters above it.
+const RISE_KEPT: Duration = Duration::from_secs(1);
+
+/// When the blocks that came during this visit arrived, by their place in the column, so each
+/// rises in from then. A block read with the page has none, and one is forgotten once its rise is
+/// long over.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Arrivals(Vec<(usize, Moment)>);
+
+impl Arrivals {
+	/// The blocks at `places` came, and rise from `when`.
+	pub(crate) fn came(&mut self, places: Range<usize>, when: Moment) {
+		self.0.retain(|(_, at)| at.after(RISE_KEPT) > when);
+		self.0.extend(places.map(|place| (place, when)));
+	}
+
+	/// The column holds `len` blocks now: an arrival past them went with its block.
+	pub(crate) fn trim(&mut self, len: usize) {
+		self.0.retain(|(place, _)| *place < len);
+	}
+
+	/// When the block at `place` arrived, if it came during this visit.
+	pub(crate) fn of(&self, place: usize) -> Option<Moment> {
+		self.0.iter().rev().find(|(at, _)| *at == place).map(|(_, when)| *when)
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use gpui_kit::TestAppContext;
+
+	use super::*;
+
+	#[gpui_kit::test]
+	fn arrivals_keep_what_came_until_its_block_goes_or_its_rise_is_long_over(cx: &mut TestAppContext) {
+		let first = cx.update(|cx| Moment::now(cx));
+		let mut arrivals = Arrivals::default();
+		arrivals.came(3..5, first);
+		assert_eq!((arrivals.of(2), arrivals.of(3), arrivals.of(4)), (None, Some(first), Some(first)));
+		// The learner's message failed to send and left the column.
+		arrivals.trim(4);
+		assert_eq!(arrivals.of(4), None);
+		// A block that came later, its rise waiting for the letters above it.
+		let later = first.after(RISE_KEPT * 2);
+		arrivals.came(4..5, later.after(Duration::from_millis(200)));
+		assert_eq!((arrivals.of(3), arrivals.of(4)), (None, Some(later.after(Duration::from_millis(200)))));
+	}
 }

@@ -85,10 +85,10 @@ impl Frame {
 		}
 	}
 
-	/// Navigates to `space_id`'s Progress once `Feed` lists it open, so the space's tab is in the
-	/// bar as the window arrives.
+	/// Navigates to `space_id`'s Progress once its page is ready, so the space's tab is in the bar
+	/// and its page drawn whole as the window arrives.
 	pub(crate) fn open_when_space_ready(&mut self, space_id: SharedString, cx: &mut Context<Self>) {
-		if self.app.is_none() || self.space_is_open(&space_id, cx) {
+		if self.app.is_none() || self.space_page_ready(&space_id, cx) {
 			self.go(Place::Space { id: space_id, page: SpacePage::Progress }, cx);
 		} else {
 			self.pending_space = Some(space_id);
@@ -99,6 +99,13 @@ impl Frame {
 	/// Whether `Feed` already lists `id` among the currently open spaces.
 	pub(super) fn space_is_open(&self, id: &SharedString, cx: &App) -> bool {
 		self.feed.read(cx).data().spaces.ready().is_some_and(|spaces| spaces.iter().any(|space| &space.id == id && !space.closed))
+	}
+
+	/// Whether `id` is open and `Feed` has read its progress, or failed to. A new space is listed a
+	/// moment before its progress is read, and its page has nothing to draw until then.
+	pub(super) fn space_page_ready(&self, id: &SharedString, cx: &App) -> bool {
+		let read = self.feed.read(cx).data().progress.get(id).is_some_and(|read| !matches!(read, Read::Waiting { .. }));
+		read && self.space_is_open(id, cx)
 	}
 
 	/// Opens the saved chat `chat_id` for the learner, reopening its space first when it is closed so

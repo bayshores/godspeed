@@ -18,7 +18,7 @@ use super::lesson_next::NextKey;
 use crate::derive::lesson_box::BoxAction;
 use super::live_stream::{abort_chat_turn, attachments_of};
 use crate::bridge;
-use crate::derive::learner_files::draft_files;
+use crate::derive::learner_files::{LearnerFile, draft_files};
 use crate::derive::lesson::Verdict;
 use crate::motion::moment::Moment;
 use crate::records::lesson_questions::{build_choice_answer, build_code_answer, build_dont_know_answer, build_written_answer};
@@ -232,6 +232,13 @@ impl LessonPage {
 		true
 	}
 
+	/// The learner's own words go at the column's end at once, rising in as they press.
+	fn push_plate(&mut self, words: SharedString, files: Vec<LearnerFile>, cx: &mut Context<Self>) {
+		let at = self.blocks.len();
+		Rc::make_mut(&mut self.blocks).push(Block::Plate(words, files));
+		self.moves.arrivals.came(at..at + 1, Moment::now(cx));
+	}
+
 	pub(super) fn send_learner_message(&mut self, words: SharedString, drafts: Vec<DraftAttachment>, cause: TurnCause, cx: &mut Context<Self>) {
 		let attachments = attachments_of(&drafts);
 		let files = draft_files(attachments.as_deref().unwrap_or_default());
@@ -240,7 +247,7 @@ impl LessonPage {
 		let first_on_problem = self.homework.learner_sent();
 		let pushed_plate = !words.is_empty() || !files.is_empty();
 		if pushed_plate {
-			Rc::make_mut(&mut self.blocks).push(Block::Plate(words.clone(), files));
+			self.push_plate(words.clone(), files, cx);
 		}
 		let rollback = TurnRollback { text: (!words.is_empty()).then(|| words.to_string()), drafts, pushed_plate, dismissed_waits, pushed_skipped, first_on_problem, ..TurnRollback::default() };
 		self.dispatch_turn_input(input, rollback, cause, cx);
@@ -282,7 +289,7 @@ impl LessonPage {
 		let pushed_skipped = matches!(&prev, Waits::Asking(prev_asking) if self.push_optimistic_skipped(prev_asking)).then(|| call_id.clone());
 		self.note_released_task(Some(call_id), None, cx);
 		self.waits_changed = Some(Moment::now(cx));
-		self.rested_at_end.set(false);
+		self.let_go_of_view();
 		self.sync_writing_box(cx);
 		(Some(prev), pushed_skipped)
 	}
@@ -389,7 +396,7 @@ impl LessonPage {
 		let trimmed = prompt.trim();
 		let pushed_plate = !trimmed.is_empty() || !files.is_empty();
 		if pushed_plate {
-			Rc::make_mut(&mut self.blocks).push(Block::Plate(SharedString::from(trimmed.to_owned()), files));
+			self.push_plate(SharedString::from(trimmed.to_owned()), files, cx);
 		}
 		let rollback = TurnRollback { text: (!trimmed.is_empty()).then(|| trimmed.to_owned()), drafts, pushed_plate, ..TurnRollback::default() };
 		self.dispatch_turn_input(ChatInput::Text { text: prompt, attachments, about: None }, rollback, TurnCause::First, cx);
@@ -421,6 +428,8 @@ impl LessonPage {
 
 	pub(super) fn dispatch_turn_input(&mut self, input: ChatInput, rollback: TurnRollback, cause: TurnCause, cx: &mut Context<Self>) {
 		self.homework.dismiss_notes_on_send();
+		// What was sent goes below every passage.
+		self.hurry_covered_passages(true, cx);
 		let Some(app) = self.app.clone() else {
 			self.begin_local_work(cause, cx);
 			return;
@@ -454,6 +463,7 @@ impl LessonPage {
 						if let Some(call_id) = rollback.pushed_skipped {
 							Rc::make_mut(&mut page.blocks).retain(|b| !matches!(b, Block::Answered(a) if a.tool_call_id == call_id));
 						}
+						page.moves.arrivals.trim(page.blocks.len());
 						if let Some(waits) = rollback.dismissed_waits {
 							page.waits = waits;
 							page.waits_changed = Some(Moment::now(cx));
@@ -565,7 +575,7 @@ mod mac_fixtures {
 			self.waits_changed = Some(Moment::now(cx));
 			if asking_arrived {
 				self.pending_check_scroll.set(true);
-				self.rested_at_end.set(false);
+				self.let_go_of_view();
 			}
 			self.sync_writing_box(cx);
 			cx.notify();

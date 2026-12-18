@@ -10,6 +10,7 @@ use gpui_kit::Focusable as _;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{px, size};
 use gs_base::clock;
+use gs_core::session::turn_cause::TurnCause;
 
 use super::lesson_fixture::{CHAT_ID, PAGE_BYTES, choice_question, plain_chat_record, typed_question};
 use super::screens_chat_first_shots::{SLIDE_FILE, bounds_of, has_ancestor, open_space_chat};
@@ -19,7 +20,8 @@ use crate::derive::lesson::Verdict;
 use crate::derive::lesson_dock::LessonDocument;
 use crate::headless;
 use crate::kit::{ctl, reg};
-use crate::pages::lesson::Block;
+use crate::motion::moment::Moment;
+use crate::pages::lesson::{Block, Work};
 use crate::pages::{Place, SpacePage};
 use crate::reading::SourceOpened;
 use crate::records::Read;
@@ -155,6 +157,30 @@ fn rapid_chat_switch_preserves_written_question_draft_synchronously() {
 	settle(&mut cx, window);
 	let restored = cx.update(|cx| lesson.read(cx).written_text(cx));
 	assert_eq!(restored, "Bayes posterior draft", "returning to Chat A must restore its saved written draft");
+}
+
+/// A chat opened in place of one whose desk is up starts at rest: on no frame does that desk fold
+/// away in it, though both chats draw their parts under the same names.
+#[test]
+fn another_chat_opened_in_place_of_a_waiting_one_shows_none_of_its_desk() {
+	let now = clock::now_ms();
+	let (mut cx, window, frame) = open_space_chat(1440., 900., now, None);
+	let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
+	cx.update(|cx| {
+		lesson.update(cx, |page, cx| {
+			let work = Work { turn_live: true, cause: TurnCause::Answer, number: None, opened: Moment::now(cx), writing: None, approvals: Vec::new(), reading: None, jobs: Vec::new() };
+			page.set_fixture_work(Some(work), vec!["Read the week's notes".into()], cx);
+		});
+	});
+	settle(&mut cx, window);
+	let step = gpui_kit::ElementId::Name("txt:lesson:step-0".into());
+	assert!(shows(&mut cx, window, step.clone()), "the first chat's desk is not up");
+	cx.update(|cx| frame.update(cx, |f, cx| f.go(Place::SavedLesson("chat_cond".into()), cx)));
+	for frame_at in 0..30 {
+		cx.background_executor.advance_clock(std::time::Duration::from_millis(16));
+		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+		assert!(!shows(&mut cx, window, step.clone()), "frame {frame_at}: the other chat's desk shows in this one");
+	}
 }
 
 #[test]

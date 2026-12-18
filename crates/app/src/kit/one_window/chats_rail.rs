@@ -21,7 +21,7 @@ use crate::motion::fill::sliding;
 use crate::motion::glide::glide;
 use crate::motion::moment::Moment;
 use crate::pages::EarlierState;
-use crate::kit::pencil::stepped_list;
+use crate::kit::rise_in::rise_list;
 
 /// Inputs for the `Chats` list of a space's sidebar (`Chats` header + `+ New chat` + the chats
 /// found + `All N chats` toggle). `page` names the ids and `spot` is the space's color.
@@ -109,7 +109,7 @@ pub(crate) fn chats_section(spec: ChatsRailSpec<'_>, window: &mut Window, cx: &m
 		div().w_full().px(px(ROW_SIDE)).py(px(8.)).child(Words::new(words, Role::Ui, tokens.text.three).named(page, tag)).into_any_element()
 	} else {
 		let displayed = if !filtering && spec.chats_expanded && spec.chats_expanded_at.is_some() {
-			stepped_list(spec.chats_expanded_at, rows, window, cx)
+			rise_list(spec.chats_expanded_at, rows, window, cx)
 		} else {
 			rows
 		};

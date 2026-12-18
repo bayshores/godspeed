@@ -367,7 +367,7 @@ impl LessonPage {
 		};
 		self.note_released_task(Some(call_id), None, cx);
 		self.waits_changed = Some(Moment::now(cx));
-		self.rested_at_end.set(false);
+		self.let_go_of_view();
 		self.dispatch_turn_input(
 			input,
 			TurnRollback { dismissed_waits: Some(prev), pushed_skipped, ..Default::default() },

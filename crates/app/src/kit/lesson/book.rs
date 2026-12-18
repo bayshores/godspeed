@@ -23,11 +23,12 @@ use crate::kit::corner_room;
 use crate::kit::cull::{BlockHeightCache, ViewportBand, ViewportSlot, plan_viewport};
 use crate::kit::demo_card::demo_block;
 use crate::kit::reg;
+use crate::kit::rise_in::rise_from;
 use crate::kit::scroll_edges::{EndRoom, SCROLL_GUTTER, with_edge_fades_past};
 use crate::kit::words::{Role, in_role};
 use crate::look::ActiveLook as _;
-use crate::motion::Travel;
-use crate::motion::glide::{glide, glide_card};
+use crate::motion::glide::{glide, glide_card, glide_open};
+use crate::motion::{Travel, held};
 use crate::pages::lesson::{Block, LessonModel, LessonPage, Waits, Work};
 
 pub(crate) const MEASURE: f32 = 668.;
@@ -59,33 +60,38 @@ pub(crate) fn check_gliding(seen: &LessonSeen, window: &mut Window, cx: &App) ->
 
 /// The reading column's scroll, the conversation's one, on a sheet: its scrollbar lies in the
 /// sheet's right padding. Scrolling up from the end marks the page `scrolled_up`. While the page
-/// follows, each layout rests the column at its end, so it stays there when the lesson opens, new
-/// words or a late figure grow it, or the window changes size.
-pub(crate) fn scrolling(handle: &ScrollHandle, page: &Entity<LessonPage>, draw: ColumnDraw, cx: &mut App) -> AnyElement {
+/// follows, each draw glides the column toward its end (`motion::scroll`), so it stays there when
+/// the lesson opens, and new words or a late figure slide in from below.
+pub(crate) fn scrolling(handle: &ScrollHandle, page: &Entity<LessonPage>, draw: ColumnDraw, window: &mut Window, cx: &mut App) -> AnyElement {
 	let ColumnDraw { items, gliding, scroll_to_item } = draw;
-	let (following, rested) = {
+	let (following, placed) = {
 		let page = page.read(cx);
-		if gliding {
-			page.rested_at_end.set(false);
-		}
-		(page.following, page.rested_at_end.replace(false))
+		let mut follow = page.moves.follow.get();
+		let placed = follow.let_go() && !gliding;
+		page.moves.follow.set(follow);
+		(page.following, placed)
 	};
 	if let Some(target) = scroll_to_item {
 		handle.scroll_to_top_of_item(target);
-		page.read(cx).rested_at_end.set(false);
 		if following {
 			let page = page.clone();
 			cx.defer(move |cx| page.update(cx, |page, _| page.following = false));
 		}
 	} else if following {
-		// The last layout rested the column at its end, so an offset above it now was moved with no
-		// wheel (the scrollbar dragged, or a selection carried past the edge): stop following.
-		if !gliding && rested && handle.max_offset().y + handle.offset().y > px(8.) {
+		let (now, reduced) = (cx.background_executor().now(), cx.reduce_motion());
+		let page_now = page.read(cx);
+		let mut follow = page_now.moves.follow.get();
+		// The last draw placed the view, so a view above that place now was moved with no wheel
+		// (the scrollbar dragged, or a selection carried past the edge): stop following.
+		if placed && follow.placed(handle) + handle.offset().y > px(8.) {
 			let page = page.clone();
 			cx.defer(move |cx| page.update(cx, |page, cx| page.set_scrolled_up(true, cx)));
 		} else {
-			handle.scroll_to_bottom();
-			page.read(cx).rested_at_end.set(!gliding);
+			if follow.toward_end(handle, reduced, now) {
+				window.request_animation_frame();
+			}
+			follow.hold(!gliding);
+			page_now.moves.follow.set(follow);
 		}
 	}
 	// The room at its top and foot sits in the first and last items, not on the scroller, so a very
@@ -163,10 +169,16 @@ fn render_lesson_block(
 	let space_color = model.space.as_ref().map(|s| s.color_index);
 	let (label, content, apart) = match block {
 		Block::Passage { label, text } => {
-			// A passage superseded by a later block has finished streaming; settle its cursor cleanly.
+			// A passage superseded by a later block has finished streaming: its last word shows,
+			// hurried as every passage with something below it is.
 			if at + 1 < seen.blocks.len() && text.read(cx).is_streaming() {
 				let passage = text.clone();
-				window.defer(cx, move |_, cx| passage.update(cx, crate::reading::TeacherText::finish));
+				window.defer(cx, move |_, cx| {
+					passage.update(cx, |text, cx| {
+						text.finish(cx);
+						text.hurry(cx);
+					});
+				});
 			}
 			(
 				label.clone(),
@@ -192,7 +204,14 @@ fn render_lesson_block(
 		Block::Concluded(block) => (None, concluded(block, at, window, cx), BLOCKS_APART),
 		Block::Aside(line) => (None, aside(line, at, cx), BLOCKS_APART),
 		Block::Thinking { id, text } => (None, thinking_row(&model.page, id, &format!("thinking-{at}"), text, (true, false), window, cx), BLOCKS_APART),
-		Block::UpNext { title, arrived } => (None, up_next_card(title, at, *arrived, window, cx), STEPS_APART),
+		Block::UpNext { title } => (None, up_next_card(title, at, cx), STEPS_APART),
+	};
+	// A block that came during this visit rises in. A passage shows letter by letter instead, and a
+	// check's answer and a problem's close keep their own motion.
+	let rises = matches!(block, Block::Plate(..) | Block::Figure(_) | Block::Visual(_) | Block::Demo(_) | Block::Aside(_) | Block::Thinking { .. } | Block::UpNext { .. });
+	let content = match seen.arrivals.of(at) {
+		Some(arrived) if rises => rise_from(div().w_full().child(content), arrived, window, cx).into_any_element(),
+		_ => content,
 	};
 	let apart = if is_first { 0. } else { apart };
 	let head_label = show_step_heads.then_some(label).flatten();
@@ -342,8 +361,12 @@ pub(crate) fn reading_column(
 	items.push(step_block(wait_head.as_ref(), &seen.plan_steps, wait, MEASURE, cx).pt(px(if seen.work.is_some() { wait_apart } else { 0. })).into_any_element());
 	// The offer waits for the teacher to be done, as the reply it stands under does.
 	let at_work = seen.work.as_ref().is_some_and(Work::is_waited_for);
-	let offer = model.move_offer.as_ref().filter(|_| !at_work).map(|to| div().w_full().pt(px(BLOCKS_APART)).child(move_offer_card(&model.page, to, cx)));
-	items.push(div().w_full().max_w(px(MEASURE)).child(glide("lesson:move-offer", div().w_full().children(offer), window, cx)).into_any_element());
+	// Folding, it keeps the space it last offered.
+	let offer = model.move_offer.clone().filter(|_| !at_work);
+	let offered = offer.is_some();
+	let offer = held("lesson:move-offer", offer, window, cx);
+	let offer = offer.map(|to| div().w_full().pt(px(BLOCKS_APART)).child(move_offer_card(&model.page, &to, cx)));
+	items.push(div().w_full().max_w(px(MEASURE)).child(glide_open("lesson:move-offer", offered, div().w_full().children(offer), window, cx)).into_any_element());
 	let notes_strip = end_notes_block(&model.page, seen.end_notes.as_ref(), seen.end_notes_arrived, color, window, cx);
 	items.push(div().w_full().max_w(px(MEASURE)).child(notes_strip).into_any_element());
 

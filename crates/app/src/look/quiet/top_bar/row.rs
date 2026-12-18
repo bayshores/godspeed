@@ -25,23 +25,22 @@ use std::time::Instant;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Bounds, ElementId, Entity, Pixels, SharedString, TestSupportExt as _, Window, container_query, div, px};
+use gpui_kit::{AnyElement, App, Bounds, ElementId, Entity, Pixels, SharedString, TestSupportExt as _, Window, container_query, div, px};
 
 use super::cut::{Placed, cut_end, drawn_spans, under_next};
 use super::lit::{Glide, LitNow, lit_glass};
 use super::menus::plus_tab;
+use super::more::{more_tile, more_width, more_words};
 use super::tabs::{Tab, TabLook, grows, rest_width, tab_tile, width};
 use crate::derive::bar_tabs::{Fill, Row, RowIn, Shows, Tile, lay_out, names_in, riding_out};
 use crate::derive::time_left::NearestDays;
 use crate::frame::Frame;
 use crate::kit::bar_tile::{self, GAP};
-use crate::kit::menu::{self, MenuEnd, MenuItem};
 use crate::kit::reg_fills;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::look::compose::FrameParts;
 use crate::motion::spring::{Channel, Spring, ZEN};
-use crate::pages::{Place, SpacePage};
 
 /// Closer than this, in points, a traveling tile is at rest: the last step is under a pixel.
 const REST: f64 = 0.5;
@@ -80,6 +79,8 @@ struct RowState {
 	before: Option<(SharedString, bool)>,
 	/// The open tab's key and the row's room on the last frame the bar was in one of its forms.
 	settled_room: Option<(Option<SharedString>, f32)>,
+	/// Each tab as last drawn, with its width, so one whose space is gone rides out as it was.
+	last_tabs: Vec<(Tab, f32)>,
 }
 
 /// Where the bar is between its forms this frame, as the row needs it.
@@ -147,6 +148,7 @@ pub(super) fn tab_row(parts: &FrameParts, tabs: Vec<Tab>, beside: RowBeside, loo
 				placed_from: None,
 				before: None,
 				settled_room: None,
+				last_tabs: Vec::new(),
 			}))
 		})
 		.read(cx)
@@ -258,7 +260,9 @@ fn row_in(row: RowParts, state: &Rc<RefCell<RowState>>, room: f32, window: &mut 
 		Tile::More => more(laid.hidden.len()),
 		Tile::Plus => plus_w,
 	};
-	let (placed, held, mut moving) = place_tiles(state, &tabs, &laid, (&tile_width, &more), (form == BarForm::Settled, before), (spring, now, tags_moving || names_moving));
+	let gone = gone_tabs(state, &tabs);
+	let (placed, held, mut moving) = place_tiles(state, (&tabs, &gone), &laid, (&tile_width, &more), (form == BarForm::Settled, before), (spring, now, tags_moving || names_moving));
+	let gone = keep_tabs(state, (&tabs, &drawn), gone, &placed);
 	let offsets: HashMap<SharedString, Pixels> = placed.iter().filter(|tile| !tile.riding).map(|tile| (tile.key.clone(), px(tile.left - tile.rest))).collect();
 	let hidden_end = under_next(&placed, end, holding);
 	let shown_spans = drawn_spans(&placed, &hidden_end);
@@ -301,8 +305,8 @@ fn row_in(row: RowParts, state: &Rc<RefCell<RowState>>, room: f32, window: &mut 
 	// The tiles riding out, each where it is on its way, out of the row's flow, with no click or menu.
 	let mut riders: Vec<AnyElement> = Vec::new();
 	for tile in placed.iter().filter(|tile| tile.riding) {
-		let drawn = match tabs.iter().position(|tab| tab.key == tile.key) {
-			Some(at) => tab_tile(None, &tabs[at], None, (along, lit_at_rest), px(0.), window, cx),
+		let drawn = match tabs.iter().chain(gone.iter().map(|(tab, _)| tab)).find(|tab| tab.key == tile.key) {
+			Some(tab) => tab_tile(None, tab, None, (along, lit_at_rest), px(0.), window, cx),
 			None => {
 				let words = Words::new(more_words(held.len()), Role::Ui, cx.look().tokens.bar.ink).fixed();
 				traveling("more", px(0.), bar_tile::still(cx).child(words).into_any_element())
@@ -325,6 +329,21 @@ fn row_in(row: RowParts, state: &Rc<RefCell<RowState>>, room: f32, window: &mut 
 		.into_any_element()
 }
 
+/// The tabs drawn last whose space is gone, as they were drawn and no longer open, to ride out.
+fn gone_tabs(state: &Rc<RefCell<RowState>>, tabs: &[Tab]) -> Vec<(Tab, f32)> {
+	let kept = state.borrow();
+	let riding = |tab: &Tab| kept.drawn_order.contains(&tab.key) && !tabs.iter().any(|now| now.key == tab.key);
+	kept.last_tabs.iter().filter(|(tab, _)| riding(tab)).map(|(tab, width)| (Tab { open: false, crumb: false, ..tab.clone() }, *width)).collect()
+}
+
+/// Keeps each tab as drawn this frame with its width, and those of `gone` still riding out, which
+/// it returns.
+fn keep_tabs(state: &Rc<RefCell<RowState>>, (tabs, drawn): (&[Tab], &[f32]), gone: Vec<(Tab, f32)>, placed: &[Placed]) -> Vec<(Tab, f32)> {
+	let gone: Vec<(Tab, f32)> = gone.into_iter().filter(|(tab, _)| placed.iter().any(|tile| tile.key == tab.key)).collect();
+	state.borrow_mut().last_tabs = tabs.iter().cloned().zip(drawn.iter().copied()).chain(gone.iter().cloned()).collect();
+	gone
+}
+
 /// The room the row folds its tabs in: while the bar moves to two lines with the same tab open, the
 /// room it had in its last form, so it shows what it showed before.
 fn room_to_fold_in(state: &Rc<RefCell<RowState>>, form: BarForm, open_key: Option<SharedString>, room: f32) -> f32 {
@@ -343,13 +362,14 @@ fn room_to_fold_in(state: &Rc<RefCell<RowState>>, form: BarForm, open_key: Optio
 /// gone once the row is at rest.
 fn place_tiles(
 	state: &Rc<RefCell<RowState>>,
-	tabs: &[Tab],
+	(tabs, gone): (&[Tab], &[(Tab, f32)]),
 	laid: &Row,
 	(tile_width, more): (&dyn Fn(Tile) -> f32, &dyn Fn(usize) -> f32),
 	(settled, before): (bool, Option<(SharedString, bool)>),
 	(spring, now, mut moving): (Option<Spring>, f64, bool),
 ) -> (Vec<Placed>, Vec<usize>, bool) {
 	let tab_at = |key: &SharedString| tabs.iter().position(|tab| tab.key == *key);
+	let gone_width = |key: &SharedString| gone.iter().find(|(tab, _)| tab.key == *key).map(|(_, width)| *width);
 	let mut kept = state.borrow_mut();
 	follow_the_edge(&mut kept, settled, before, spring, now);
 	if !laid.hidden.is_empty() {
@@ -360,7 +380,7 @@ fn place_tiles(
 	// A tile that left the row rides out while there is still a tile to draw for it.
 	let more_key = tile_key(Tile::More, tabs);
 	let order: Vec<(SharedString, bool)> =
-		riding_out(&kept.drawn_order, &keys).into_iter().filter(|(key, riding)| !riding || tab_at(key).is_some() || (*key == more_key && !held.is_empty())).collect();
+		riding_out(&kept.drawn_order, &keys).into_iter().filter(|(key, riding)| !riding || tab_at(key).is_some() || gone_width(key).is_some() || (*key == more_key && !held.is_empty())).collect();
 	kept.places.retain(|key, _| order.iter().any(|(drawn, _)| drawn == key));
 	let arranged = (keys, tabs.iter().find(|tab| tab.open).map(|tab| tab.key.clone()));
 	// Tiles travel when the row's order or its open tab changes. A place that changes otherwise, as
@@ -374,7 +394,8 @@ fn place_tiles(
 	let mut stays_end = 0.;
 	for (key, riding) in order {
 		let (rest, width, travels) = if riding {
-			(stays_end, tab_at(&key).map_or_else(|| more(held.len()), |at| tile_width(Tile::Tab(at))), true)
+			let width = tab_at(&key).map(|at| tile_width(Tile::Tab(at))).or_else(|| gone_width(&key));
+			(stays_end, width.unwrap_or_else(|| more(held.len())), true)
 		} else {
 			let Some(&(tile, x)) = staying.next() else { break };
 			stays_end = x + tile_width(tile) + GAP;
@@ -521,35 +542,4 @@ fn measure_open(state: &Rc<RefCell<RowState>>, key: SharedString, grows: f32, ti
 /// A tile that is not a tab, moved `offset` from its place while it travels.
 fn traveling(key: &str, offset: Pixels, tile: AnyElement) -> AnyElement {
 	div().id(ElementId::Name(format!("tab-tile:{key}").into())).relative().left(offset).flex_none().child(tile).test_support().into_any_element()
-}
-
-fn more_words(count: usize) -> String {
-	format!("{count} more")
-}
-
-fn more_width(count: usize, window: &Window, cx: &App) -> f32 {
-	bar_tile::words_width(&more_words(count), window, cx)
-}
-
-/// "N more": a menu of the folded tabs, each a space's name with its days left at the quiet tone.
-/// Picking one opens it.
-fn more_tile(frame: &Entity<Frame>, hidden: &[&Tab], space_days: &HashMap<SharedString, NearestDays>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let words = more_words(hidden.len());
-	let trigger = bar_tile::words("nav", "more-spaces", words.clone(), cx).aria_label(words);
-	let items = hidden
-		.iter()
-		.map(|tab| {
-			let frame = frame.clone();
-			let place = Place::Space { id: tab.space.id.clone(), page: SpacePage::Progress };
-			MenuItem {
-				id: SharedString::from(format!("open-{}", tab.key.replace(':', "-"))),
-				square: Some(tab.space.color_index),
-				label: tab.name(),
-				end: space_days.get(&tab.space.id).map(|days| MenuEnd::Word(days.words.clone())),
-				danger: false,
-				on_pick: Rc::new(move |_, cx| frame.update(cx, |frame, cx| frame.go(place.clone(), cx))),
-			}
-		})
-		.collect();
-	menu::hanging("more-spaces-menu", trigger, Anchor::TopLeft, items, window, cx)
 }

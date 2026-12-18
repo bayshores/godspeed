@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::component::input::InputState;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, Context, ElementId, HeadlessAppContext, Render, SharedString, TestSupportExt as _, Window, div, point, px, size};
@@ -26,7 +26,7 @@ use crate::kit::error_line::error_line;
 use crate::kit::field::field;
 use crate::kit::fold::{FoldSpec, fold};
 use crate::kit::keys;
-use crate::kit::pencil::{print_reveal, stepped_list};
+use crate::kit::rise_in::{rise_list, rise_since};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -239,60 +239,65 @@ fn fold_glide_expands_collapses_over_content_blocks_exiting_clicks_and_rests() {
 	assert!((rm_h - full).abs() < 1. && rm_asked == 0, "reduced motion fold: h={rm_h} vs {full}, asked={rm_asked}");
 }
 
-struct PrintProbe(Option<Moment>);
+struct RiseProbe(Option<Moment>);
 
-impl Render for PrintProbe {
+impl Render for RiseProbe {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-		let (page_bg, r_key, right, stamp, on_main) = {
+		let (page_bg, r_key, right, on_main) = {
 			let t = &cx.look().tokens;
-			(t.surface.page, t.radius.key, t.status.right, t.surface.raised, t.text.on_main)
+			(t.surface.page, t.radius.key, t.status.right, t.text.on_main)
 		};
 		let verdict = div().id(reg("probe:verdict")).w(px(140.)).h(px(36.)).rounded(r_key).bg(right).flex().items_center().justify_center()
-			.child(Words::new("Right", Role::MainKey, on_main).named("probe", "verdict-txt")).test_support().into_any_element();
-		let done = div().id(reg("probe:done")).w(px(160.)).h(px(48.)).rounded(r_key).bg(stamp).flex().items_center().justify_center()
-			.child(Words::new("DONE", Role::Display, on_main).named("probe", "done-txt")).test_support().into_any_element();
-		v_flex().size_full().p(px(24.)).bg(page_bg)
-			.child(h_flex().gap(px(16.)).child(print_reveal("qa-verdict", self.0, 0, verdict, window, cx)).child(print_reveal("qa-done", self.0, 0, done, window, cx)))
+			.child(Words::new("Right", Role::MainKey, on_main).named("probe", "verdict-txt"));
+		v_flex().size_full().p(px(24.)).bg(page_bg).child(rise_since(verdict, self.0, window, cx))
 	}
 }
 
-/// 3. `print_reveal`: zero frame-0 flash on late-starting moments, 9-step progression, 0 frames at rest.
+/// 3. `rise_since`: a part that just came starts 4 pt low and unseen, rises to its place without
+///    a step, and rests; under Reduce Motion it is in place at once and fades in briefly.
 #[test]
-fn print_reveal_progresses_cleanly_without_frame_zero_flash_and_rests() {
+fn a_part_that_comes_rises_smoothly_from_its_first_frame_and_rests() {
 	let mut cx = headless::context();
-	let late = cx.update(|cx| Moment::now(cx));
-	cx.background_executor.advance_clock(Duration::from_millis(40));
-	let (window, _) = headless::open(&mut cx, size(px(380.), px(120.)), |_, cx| cx.new(|_| PrintProbe(Some(late))));
+	let came = cx.update(|cx| Moment::now(cx));
+	let (window, _) = headless::open(&mut cx, size(px(380.), px(120.)), |_, cx| cx.new(|_| RiseProbe(Some(came))));
 	draw_now(&mut cx, window);
+	// The chip's words rise with it.
+	let verdict = ElementId::Name("txt:probe:verdict-txt".into());
+	let top = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, w, _| f32::from(w.find(verdict.clone()).bounds().top())).unwrap();
 	let mut frames = Vec::new();
 	if let Some(f) = snap(&mut cx, window, None) { frames.push(f); }
-	assert!(cx.update_window(window, |_, w, cx| w.simulate_next_frame(cx)).unwrap() > 0, "first measure must wake next frame");
-	draw_now(&mut cx, window);
-	let mut woke = 0;
-	for dt in [48u64, 48, 96] {
-		woke += step_requested(&mut cx, window, dt);
-		if let Some(f) = snap(&mut cx, window, None) { frames.push(f); }
+	let mut tops = vec![top(&mut cx)];
+	for _ in 0..12 {
+		step_requested(&mut cx, window, 16);
+		tops.push(top(&mut cx));
+		if tops.len() % 4 == 0 && let Some(f) = snap(&mut cx, window, None) { frames.push(f); }
 	}
-	assert!(woke >= 4, "print_reveal must drive itself to 100%");
-	save_filmstrip("filmstrip-print-reveal", &frames);
-	check_basic_rules(&mut cx, window, "print_reveal settled");
+	save_filmstrip("filmstrip-rise", &frames);
+	let (first, last) = (tops[0], tops[tops.len() - 1]);
+	assert!((first - last - 4.).abs() < 0.25, "the part must start 4 pt low and reach its place: {tops:?}");
+	// No frame at 60 a second carries it half its rise, so it never jumps.
+	assert!(tops.windows(2).all(|pair| pair[1] <= pair[0] && pair[0] - pair[1] < 2.), "the rise must never jump or sink: {tops:?}");
+	check_basic_rules(&mut cx, window, "rise settled");
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0);
 
 	let mut rcx = headless::context();
 	rcx.update(|cx| cx.set_reduce_motion(true));
 	let now = rcx.update(|cx| Moment::now(cx));
-	let (rw, _) = headless::open(&mut rcx, size(px(380.), px(120.)), |_, cx| cx.new(|_| PrintProbe(Some(now))));
+	let (rw, _) = headless::open(&mut rcx, size(px(380.), px(120.)), |_, cx| cx.new(|_| RiseProbe(Some(now))));
 	rcx.update_window(rw, |_, w, cx| w.render_frame(cx)).unwrap();
-	assert_eq!(frames_asked_at_rest(&mut rcx, rw), 0);
+	let placed = rcx.update_window(rw, |_, w, _| f32::from(w.find(verdict.clone()).bounds().top())).unwrap();
+	assert_eq!(placed, last, "under Reduce Motion the part must be in its place on its first frame");
+	step_requested(&mut rcx, rw, 120);
+	assert_eq!(frames_asked_at_rest(&mut rcx, rw), 0, "under Reduce Motion the fade must end within 0.1 s");
 }
 
-struct SteppedAndErrorProbe {
+struct ListAndErrorProbe {
 	moment: Moment,
 	input: gpui_kit::Entity<InputState>,
 	err: Option<SharedString>,
 }
 
-impl Render for SteppedAndErrorProbe {
+impl Render for ListAndErrorProbe {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let (page_bg, sheet_bg, r_row, t1) = {
 			let t = &cx.look().tokens;
@@ -303,21 +308,21 @@ impl Render for SteppedAndErrorProbe {
 			.map(|(i, s)| div().id(reg(&format!("probe:step-{i}"))).w_full().px(px(10.)).py(px(6.)).rounded(r_row).bg(sheet_bg)
 				.child(Words::new(s, Role::Ui, t1).named("probe", &format!("st-{i}"))).test_support().into_any_element())
 			.collect();
-		let stepped = v_flex().w_full().gap(px(6.)).children(stepped_list(Some(self.moment), rows, window, cx));
+		let risen = v_flex().w_full().gap(px(6.)).children(rise_list(Some(self.moment), rows, window, cx));
 		let fld = field("probe", "code", &self.input, self.err.clone(), window, cx);
 		let load_err = error_line("probe", "load", "Couldn't load study notes.", |_, _| {}, window, cx);
-		v_flex().size_full().p(px(20.)).gap(px(14.)).bg(page_bg).child(stepped).child(fld).child(load_err)
+		v_flex().size_full().p(px(20.)).gap(px(14.)).bg(page_bg).child(risen).child(fld).child(load_err)
 	}
 }
 
-/// 4. `stepped_list` + `error_line` + `field_error`: timer-woken stagger, 4 px rise-in, last-word fade-out.
+/// 4. `rise_list` + `error_line` + `field_error`: rows rising one after another, 4 px rise-in, last-word fade-out.
 #[test]
-fn stepped_list_and_error_line_wake_rise_fade_and_rest() {
+fn rise_list_and_error_line_rise_fade_and_rest() {
 	let mut cx = headless::context();
 	let (window, view) = headless::open(&mut cx, size(px(480.), px(420.)), |w, cx| {
 		let input = cx.new(|cx| InputState::new(w, cx).placeholder("Course code"));
 		let moment = Moment::now(cx);
-		cx.new(|_| SteppedAndErrorProbe { moment, input, err: None })
+		cx.new(|_| ListAndErrorProbe { moment, input, err: None })
 	});
 	draw_now(&mut cx, window);
 	let mut frames = Vec::new();
@@ -327,14 +332,15 @@ fn stepped_list_and_error_line_wake_rise_fade_and_rest() {
 	draw_now(&mut cx, window);
 	let err_id = ElementId::Name("txt:probe:code-error".into());
 	let start_y = cx.update_window(window, |_, w, _| f32::from(w.find(err_id.clone()).bounds().top())).unwrap();
-	for dt in [48u64, 64, 128] {
+	// The last of the four rows starts 90 ms in and is at rest 160 ms later.
+	for dt in [48u64, 64, 128, 64] {
 		step_requested(&mut cx, window, dt);
 		if let Some(f) = snap(&mut cx, window, None) { frames.push(f); }
 	}
 	let end_y = cx.update_window(window, |_, w, _| f32::from(w.find(err_id.clone()).bounds().top())).unwrap();
 	assert!((start_y - end_y - 4.).abs() < 0.75, "field error must rise 4 px (start={start_y}, end={end_y})");
-	save_filmstrip("filmstrip-error-and-stepped", &frames);
-	check_basic_rules(&mut cx, window, "stepped_list and error_line settled");
+	save_filmstrip("filmstrip-error-and-list", &frames);
+	check_basic_rules(&mut cx, window, "rise_list and error_line settled");
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0);
 
 	cx.update(|cx| view.update(cx, |p, cx| { p.err = None; cx.notify(); }));

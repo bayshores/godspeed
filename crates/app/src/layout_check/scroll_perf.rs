@@ -13,7 +13,8 @@ use gs_json::json;
 
 use super::progress_views::{FULL, progress_full};
 use super::screens_graph::large_space_graph_fixture;
-use super::perf::{GS_PERF_MS, frame_flags, quantile};
+use super::perf::{GS_PERF_MS, quantile};
+use crate::headless::frame_flags;
 use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDE, frames_asked_at_rest, open_in, screens_settings, settle, views};
 use crate::derive::search::LessonSummary;
 use crate::headless;

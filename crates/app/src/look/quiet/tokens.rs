@@ -7,7 +7,7 @@ use gpui_kit::{FontWeight, Hsla, px};
 use crate::look::controls::{CardLook, ChoiceLook, DropLook, FieldLook, FoldLook, MenuLook, NoticeLook, PaneEdgeLook, SelectLook, SwitchLook};
 use crate::look::derive_theme::{contrast_ratio, ensure_contrast};
 use crate::look::glass::{Glass, GlassLooks, Push, Rim};
-use crate::look::moves::{Curve, DialogMoves, DoneMoves, Hover, LessonMoves, MeterMoves, Move, Moves, PopMoves, Press, Pulse, Rise, SwapMoves};
+use crate::look::moves::{Breath, Curve, DialogMoves, DoneMoves, Hover, LessonMoves, MeterMoves, Move, Moves, PopMoves, Press, Pulse, Rise, SwapMoves};
 use crate::look::ground::Ground;
 use crate::look::tint;
 use crate::look::tokens::{BarTones, ByWidth, DialogLook, Fonts, Radii, Ring, Sizes, Spacing, SpaceColors, Status, Surfaces, TextTiers, Tokens, TypeRole, TypeScale, hex};
@@ -247,14 +247,16 @@ fn type_scale() -> TypeScale {
 pub(crate) fn moves() -> Moves {
 	let out = Curve::Bezier(0.2, 0., 0., 1.);
 	let leave = Curve::Bezier(0.4, 0., 1., 1.);
-	// CSS `ease`, the Zen browser's own: a tone and a press, and the tint between spaces.
+	// CSS `ease`, the Zen browser's own: a tone and a press, the tint between spaces, and a space
+	// page's parts between one column and side by side.
 	let ease = Curve::Bezier(0.25, 0.1, 0.25, 1.);
 	Moves {
 		hover: Hover { enter: Move::ms(100, ease), leave: Move::ms(100, ease) },
 		press: Press { down: Move::ms(100, ease), back: Move::ms(100, ease) },
 		page: SwapMoves { leave: Move::ms(110, leave), enter: Move::ms(160, out), from: (px(0.), px(6.)) },
 		next: SwapMoves { leave: Move::NONE, enter: Move::ms(160, out), from: (px(16.), px(0.)) },
-		placeholder: Pulse { period: Duration::from_millis(1200), low: 0.5, high: 0.8, reveal: Move::ms(160, out) },
+		placeholder: Pulse { breath: Breath { period: Duration::from_millis(1200), low: 0.5, high: 0.8 }, reveal: Move::ms(160, out) },
+		reading: Breath { period: Duration::from_millis(1200), low: 0.10, high: 0.26 },
 		fill: Move::ms(220, out),
 		column_open: Move::ms(220, out),
 		column_close: Move::ms(220, leave),
@@ -281,5 +283,6 @@ pub(crate) fn moves() -> Moves {
 		tint: Move::ms(600, ease),
 		backdrop: Move::ms(420, ease),
 		bar_lines: Move::ms(220, ease),
+		restack: Move::ms(440, ease),
 	}
 }

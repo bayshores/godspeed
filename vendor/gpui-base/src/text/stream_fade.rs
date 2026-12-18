@@ -1,3 +1,4 @@
+// Modified for godspeed: the letter reveal and its caret (NOTICE-MODIFICATIONS.md).
 //! Fades streamed text in: the rendered characters an update adds start
 //! transparent and reach full color over [`TextViewMotion::stream_fade`],
 //! as one chunk, or word by word (character by character for CJK) when
@@ -18,6 +19,7 @@ use gpui::{ElementId, SharedString};
 
 use super::{
     document::ParsedDocument,
+    letter_reveal::{Caret, LetterPace, Letters, letters},
     node::{BlockNode, InlineNode, Paragraph},
 };
 use crate::motion::{Easing, Timing};
@@ -29,6 +31,8 @@ pub struct TextViewMotion {
     stream_fade: Duration,
     stream_fade_stagger: Duration,
     stream_fade_easing: Easing,
+    /// Modified for godspeed: the letter reveal's pace, when letters show one after another.
+    letter_pace: Option<LetterPace>,
 }
 
 impl Default for TextViewMotion {
@@ -37,6 +41,7 @@ impl Default for TextViewMotion {
             stream_fade: Duration::ZERO,
             stream_fade_stagger: Duration::ZERO,
             stream_fade_easing: Easing::default(),
+            letter_pace: None,
         }
     }
 }
@@ -59,6 +64,22 @@ impl TextViewMotion {
     /// The curve the appended text fades in along.
     pub fn with_stream_fade_easing(mut self, easing: Easing) -> Self {
         self.stream_fade_easing = easing;
+        self
+    }
+
+    /// Modified for godspeed: the text an update appends shows letter by letter after the letters
+    /// before it, `letters_a_second` of them, each fading in over [`Self::stream_fade`]. A formula
+    /// or a diagram shows whole in its place, as one letter. When the letters waiting would take
+    /// longer than `most_behind` to show, the newest show faster, so the text trails the words
+    /// by no more. While the text is being written
+    /// ([`TextViewState::set_writing`](super::TextViewState::set_writing)) a caret stands after
+    /// the last letter shown, and the last word waits until it is whole, so no word grows past
+    /// the end of its line and moves to the next.
+    pub fn with_letter_pace(mut self, letters_a_second: f64, most_behind: Duration) -> Self {
+        self.letter_pace = Some(LetterPace {
+            step: Duration::from_secs_f64(1. / letters_a_second),
+            most_behind,
+        });
         self
     }
 
@@ -160,6 +181,10 @@ pub(crate) type FadeRanges = Vec<(Range<usize>, f32)>;
 #[derive(Debug, Default)]
 pub(crate) struct StreamFadeFrame {
     leaves: Vec<(TextLeafKey, FadeRanges)>,
+    /// Modified for godspeed: the caret, in its leaf.
+    caret: Option<(TextLeafKey, Caret)>,
+    /// Modified for godspeed: whether a later frame looks different, so one must follow.
+    moving: bool,
 }
 
 impl StreamFadeFrame {
@@ -169,11 +194,24 @@ impl StreamFadeFrame {
             .find(|(leaf, _)| *leaf == key)
             .map(|(_, fades)| fades.as_slice())
     }
+
+    /// Modified for godspeed: the caret, when it stands in leaf `key`.
+    pub(crate) fn caret(&self, key: TextLeafKey) -> Option<Caret> {
+        self.caret
+            .filter(|(leaf, _)| *leaf == key)
+            .map(|(_, caret)| caret)
+    }
+
+    /// Modified for godspeed.
+    pub(crate) fn moving(&self) -> bool {
+        self.moving
+    }
 }
 
 struct FadeSegment {
     range: Range<usize>,
-    started_at: Instant,
+    /// Modified for godspeed: `None` while a letter waits for its turn.
+    started_at: Option<Instant>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -194,6 +232,8 @@ pub(super) struct StreamFadeTracker {
     motion: TextViewMotion,
     pending: PendingUpdate,
     segments: Vec<(TextLeafKey, Vec<FadeSegment>)>,
+    /// Modified for godspeed.
+    letters: Letters,
 }
 
 impl StreamFadeTracker {
@@ -207,6 +247,48 @@ impl StreamFadeTracker {
 
     pub(super) fn is_enabled(&self) -> bool {
         !self.motion.stream_fade.is_zero()
+    }
+
+    /// Modified for godspeed: whether letters show one after another, as fast as the screen draws.
+    pub(super) fn is_paced(&self) -> bool {
+        self.motion.letter_pace.is_some()
+    }
+
+    /// Modified for godspeed: the text starts or stops being written at `now`. Once written, its
+    /// last word shows.
+    pub(super) fn set_writing(&mut self, writing: bool, now: Instant) {
+        if writing == self.letters.writing {
+            return;
+        }
+        self.letters.set_writing(writing, now);
+        self.schedule(now);
+    }
+
+    /// Modified for godspeed: gives each letter that may start its time, in reading order.
+    fn schedule(&mut self, now: Instant) {
+        let Some(pace) = self.motion.letter_pace else {
+            return;
+        };
+        self.segments.sort_by_key(|(key, _)| *key);
+        let leaves = self.segments.iter_mut().flat_map(|(key, segments)| {
+            segments
+                .iter_mut()
+                .map(|segment| (*key, &mut segment.started_at, &segment.range))
+        });
+        self.letters.schedule(pace, now, leaves);
+    }
+
+    /// Modified for godspeed: something came after the text, so the letters still waiting start
+    /// within `within` of `now`, in reading order. Gives, if any waited, when all have begun.
+    pub(super) fn hurry(&mut self, within: Duration, now: Instant) -> Option<Instant> {
+        let pace = self.motion.letter_pace?;
+        self.segments.sort_by_key(|(key, _)| *key);
+        let leaves = self.segments.iter_mut().flat_map(|(key, segments)| {
+            segments
+                .iter_mut()
+                .map(|segment| (*key, &mut segment.started_at, &segment.range))
+        });
+        self.letters.hurry(pace, within, now, leaves)
     }
 
     /// The next update extends the current text, which is `len` bytes long.
@@ -251,17 +333,21 @@ impl StreamFadeTracker {
             PendingUpdate::None => return,
             PendingUpdate::Replace => {
                 self.segments.clear();
+                // Modified for godspeed.
+                self.letters.forget_queue();
                 return;
             }
             PendingUpdate::Extend { origin } => origin,
         };
 
+        // Modified for godspeed: with letters, a formula or a diagram block waits its turn too.
+        let objects = self.is_paced();
         let mut affected = Vec::new();
         for block in new.blocks.iter().rev() {
             if block.span().is_some_and(|span| span.end <= origin) {
                 break;
             }
-            text_leaves(block, &mut affected);
+            leaves(block, objects, &mut affected);
         }
         let Some(first_start) = affected.iter().map(|(key, _)| key.block_start).min() else {
             return;
@@ -272,15 +358,19 @@ impl StreamFadeTracker {
             if block.span().is_some_and(|span| span.end < first_start) {
                 break;
             }
-            text_leaves(block, &mut previous);
+            leaves(block, objects, &mut previous);
+        }
+        // Modified for godspeed: the text ends in the last leaf the update reaches.
+        if let Some((key, leaf)) = affected.iter().max_by_key(|(key, _)| *key) {
+            self.letters.ends_in(*key, leaf);
         }
 
         for (key, leaf) in affected {
             let len = leaf.len();
-            let prefix = previous
+            let old = previous
                 .iter()
-                .find(|(previous_key, _)| *previous_key == key)
-                .map_or(0, |(_, old_leaf)| leaf.common_prefix_len(old_leaf));
+                .find(|(previous_key, _)| *previous_key == key);
+            let prefix = old.map_or(0, |(_, old_leaf)| leaf.common_prefix_len(old_leaf));
             let segments = match self.segments.iter().position(|(k, _)| *k == key) {
                 Some(ix) => &mut self.segments[ix].1,
                 None => {
@@ -288,6 +378,15 @@ impl StreamFadeTracker {
                     &mut self.segments.last_mut().expect("just pushed").1
                 }
             };
+            // Modified for godspeed: as far as the old text showed, the text that replaces it
+            // shows at once.
+            let shown = segments
+                .iter()
+                .find(|segment| segment.started_at.is_none_or(|start| start > now))
+                .map_or_else(
+                    || old.map_or(0, |(_, old_leaf)| old_leaf.len()),
+                    |segment| segment.range.start,
+                );
             // Text past the divergence is repainted, so its earlier fade no
             // longer describes what is on screen.
             segments.retain_mut(|segment| {
@@ -297,10 +396,23 @@ impl StreamFadeTracker {
             if prefix >= len {
                 continue;
             }
+            // Modified for godspeed: each new letter waits for its turn.
+            if self.motion.letter_pace.is_some() {
+                let from = floor_char_boundary(leaf.chunks(), shown.clamp(prefix, len));
+                segments.extend(
+                    letters(&leaf, from, len)
+                        .into_iter()
+                        .map(|range| FadeSegment {
+                            range,
+                            started_at: None,
+                        }),
+                );
+                continue;
+            }
             if self.motion.stream_fade_stagger.is_zero() {
                 segments.push(FadeSegment {
                     range: prefix..len,
-                    started_at: now,
+                    started_at: Some(now),
                 });
                 continue;
             }
@@ -309,11 +421,13 @@ impl StreamFadeTracker {
             for (ix, range) in words.into_iter().enumerate() {
                 segments.push(FadeSegment {
                     range,
-                    started_at: now + step * ix as u32,
+                    started_at: Some(now + step * ix as u32),
                 });
             }
         }
         self.segments.retain(|(_, segments)| !segments.is_empty());
+        // Modified for godspeed.
+        self.schedule(now);
     }
 
     /// Samples every unfinished segment at `now`, dropping the finished ones.
@@ -323,25 +437,50 @@ impl StreamFadeTracker {
         now: Instant,
         reduce_motion: bool,
     ) -> Option<Arc<StreamFadeFrame>> {
-        if self.segments.is_empty() {
-            return None;
-        }
-        if reduce_motion || !self.is_enabled() {
+        // Modified for godspeed: a frame also carries the caret, and under reduced motion letters
+        // show at once but a word still being written stays unseen.
+        if !self.is_enabled() {
             self.segments.clear();
             return None;
         }
+        if reduce_motion {
+            for (_, segments) in &mut self.segments {
+                segments.retain(|segment| segment.started_at.is_none());
+            }
+            self.letters.forget_queue();
+        }
         let timing =
             Timing::new(self.motion.stream_fade).ease(self.motion.stream_fade_easing.clone());
+        let paced = self.is_paced();
+        let mut moving = false;
+        let mut first_unseen = None;
         let mut leaves = Vec::with_capacity(self.segments.len());
         self.segments.retain_mut(|(key, segments)| {
-            let mut fades = Vec::with_capacity(segments.len());
+            let mut fades: FadeRanges = Vec::with_capacity(segments.len());
             segments.retain(|segment| {
-                let sample = timing.sample(now.saturating_duration_since(segment.started_at));
-                if sample.finished {
-                    return false;
+                let fade_out = match segment.started_at {
+                    Some(started_at) => {
+                        let sample = timing.sample(now.saturating_duration_since(started_at));
+                        if sample.finished {
+                            return false;
+                        }
+                        moving = true;
+                        (1.0 - sample.directed_progress).clamp(0.0, 1.0)
+                    }
+                    None => 1.0,
+                };
+                if fade_out >= 1.0 && first_unseen.is_none() {
+                    first_unseen = Some((*key, segment.range.start));
                 }
-                let fade_out = (1.0 - sample.directed_progress).clamp(0.0, 1.0);
-                fades.push((segment.range.clone(), fade_out));
+                // Neighboring letters at the same fade are one range.
+                match fades.last_mut() {
+                    Some((range, last))
+                        if paced && *last == fade_out && range.end == segment.range.start =>
+                    {
+                        range.end = segment.range.end;
+                    }
+                    _ => fades.push((segment.range.clone(), fade_out)),
+                }
                 true
             });
             if fades.is_empty() {
@@ -350,7 +489,22 @@ impl StreamFadeTracker {
             leaves.push((*key, fades));
             true
         });
-        (!leaves.is_empty()).then(|| Arc::new(StreamFadeFrame { leaves }))
+        let settled = !moving;
+        let caret = self.letters.caret(
+            now,
+            self.motion.stream_fade,
+            reduce_motion,
+            first_unseen,
+            settled,
+            &mut moving,
+        );
+        (!leaves.is_empty() || caret.is_some()).then(|| {
+            Arc::new(StreamFadeFrame {
+                leaves,
+                caret,
+                moving,
+            })
+        })
     }
 }
 
@@ -358,7 +512,12 @@ impl StreamFadeTracker {
 pub(super) enum TextLeaf<'a> {
     Paragraph(&'a Paragraph),
     Code(SharedString),
+    /// Modified for godspeed: a formula or a diagram block, which shows whole, as one letter.
+    Object,
 }
+
+/// Modified for godspeed: the text an object block stands for.
+const OBJECT: &str = "\u{FFFC}";
 
 enum Chunks<'a> {
     Paragraph(std::slice::Iter<'a, InlineNode>),
@@ -381,10 +540,30 @@ impl TextLeaf<'_> {
         match self {
             Self::Paragraph(paragraph) => Chunks::Paragraph(paragraph.children.iter()),
             Self::Code(code) => Chunks::Code(Some(code.as_ref())),
+            Self::Object => Chunks::Code(Some(OBJECT)),
         }
     }
 
-    fn len(&self) -> usize {
+    /// Modified for godspeed: the leaf's text in pieces, each with whether it shows whole: an
+    /// object (a formula, a source mark, a diagram), not letters.
+    pub(super) fn pieces(&self) -> impl Iterator<Item = (&str, bool)> {
+        let paragraph = match self {
+            Self::Paragraph(paragraph) => paragraph.children.as_slice(),
+            _ => &[],
+        };
+        let other = match self {
+            Self::Paragraph(_) => None,
+            Self::Code(code) => Some((code.as_ref(), false)),
+            Self::Object => Some((OBJECT, true)),
+        };
+        paragraph
+            .iter()
+            .map(|node| (node.text.as_ref(), node.custom.is_some()))
+            .chain(other)
+    }
+
+    /// Modified for godspeed: visible to the letter reveal.
+    pub(super) fn len(&self) -> usize {
         self.chunks().map(str::len).sum()
     }
 
@@ -397,6 +576,11 @@ impl TextLeaf<'_> {
 }
 
 pub(super) fn text_leaves<'a>(block: &'a BlockNode, out: &mut Vec<(TextLeafKey, TextLeaf<'a>)>) {
+    leaves(block, false, out);
+}
+
+/// Modified for godspeed: [`text_leaves`], with each formula or diagram block too when `objects`.
+fn leaves<'a>(block: &'a BlockNode, objects: bool, out: &mut Vec<(TextLeafKey, TextLeaf<'a>)>) {
     match block {
         BlockNode::Paragraph(paragraph) => {
             if let Some(span) = paragraph.span {
@@ -439,7 +623,12 @@ pub(super) fn text_leaves<'a>(block: &'a BlockNode, out: &mut Vec<(TextLeafKey, 
         | BlockNode::List { children, .. }
         | BlockNode::ListItem { children, .. } => {
             for child in children {
-                text_leaves(child, out);
+                leaves(child, objects, out);
+            }
+        }
+        BlockNode::Custom { node, .. } if objects => {
+            if let Some(span) = node.span {
+                out.push((TextLeafKey::block(span.start), TextLeaf::Object));
             }
         }
         _ => {}
@@ -532,7 +721,8 @@ fn fade_units<'a>(
     units
 }
 
-fn is_cjk(c: char) -> bool {
+/// Modified for godspeed: visible to the letter reveal.
+pub(super) fn is_cjk(c: char) -> bool {
     matches!(
         u32::from(c),
         0x3040..=0x30FF // Hiragana, Katakana

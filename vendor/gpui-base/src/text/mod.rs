@@ -1,3 +1,4 @@
+// Modified for godspeed: the letter reveal's module (NOTICE-MODIFICATIONS.md).
 #[cfg(test)]
 mod block_surface_tests;
 mod document;
@@ -10,6 +11,8 @@ mod inline_flow;
 mod inline_object;
 #[cfg(test)]
 mod inline_virtual_tests;
+// Modified for godspeed: the letter reveal.
+mod letter_reveal;
 mod markdown_ext;
 mod node;
 mod range_highlight;

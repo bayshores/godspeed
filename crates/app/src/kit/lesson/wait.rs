@@ -1,13 +1,14 @@
 //! The wait, at the end of the reading column while the teacher works: `WorkStripes` top edge,
-//! `BrailleSpinner` beside the shimmering sentence (`1000ms` sweep), staggered `stepped_list`
-//! teacher steps with compact `PencilLine::mark` on the active step, `PencilLine::full` at the
-//! foot of streaming replies or initial waits, `.lh-paper` desk slip with `900ms` `.lh-read-mark`,
-//! and any approval cards with Deny and Allow.
+//! a turning spinner beside the shimmering sentence (`1000ms` sweep), the teacher's steps rising
+//! in with compact `PencilLine::mark` on the active step, `PencilLine::full` at the foot of
+//! streaming replies or initial waits, `.lh-paper` desk slip with `900ms` `.lh-read-mark`, and any
+//! approval cards with Deny and Allow.
 
 use std::time::Duration;
 
 use gpui_kit::component::shimmer::ShimmerText;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
@@ -15,13 +16,16 @@ use super::approvals::approval_card;
 use super::figure::reading_row;
 use crate::derive::lesson::wait_sentence;
 use crate::kit::keys::{Key, KeyKind};
-use crate::kit::pencil::{BrailleSpinner, PencilLine, WorkStripes, stepped_list};
+use crate::kit::pencil::{PencilLine, WorkStripes};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
+use crate::kit::rise_in::{rise_from, rise_list, stagger};
 use crate::kit::{ctl, reg};
 use crate::kit::words::{Role, Words, in_role};
 use crate::look::ActiveLook as _;
 use crate::motion::Travel;
-use crate::motion::glide::glide;
+use crate::motion::fill::sliding;
+use crate::motion::glide::glide_open;
+use crate::motion::held;
 use crate::motion::moment::Moment;
 use crate::pages::lesson::{LessonPage, Work};
 use crate::records::lesson::BackgroundJob;
@@ -61,7 +65,7 @@ pub(crate) fn background_job_row(
 		.bg(tokens.surface.well)
 		.items_center()
 		.gap(px(10.))
-		.child(div().w(px(20.)).h(px(20.)).flex_none().flex().items_center().justify_center().child(BrailleSpinner::new(ElementId::Name(format!("{page}:job-braille-{}", job.id).into()), tokens.text.one).size(px(14.))))
+		.child(div().w(px(20.)).h(px(20.)).flex_none().flex().items_center().justify_center().child(Spinner::new().color(tokens.text.one).with_size(px(14.))))
 		.child(div().flex_1().min_w_0().child(Words::new(job.line.clone(), Role::Ui, tokens.text.one).named(page, &format!("bg-job-{at}")).wraps()))
 		.child(stop_key)
 		.into_any_element()
@@ -70,7 +74,11 @@ pub(crate) fn background_job_row(
 /// The wait for `work`, with `steps` listed unless a job row lists them. Folded to nothing once the
 /// teacher is done. `show_reading` is false while an open problem stands in `Left` or `Pinned`.
 pub(crate) fn wait_block(page: &Entity<LessonPage>, work: Option<&Work>, steps: &[SharedString], teacher: &str, show_reading: bool, window: &mut Window, cx: &mut App) -> AnyElement {
-	let content = work.filter(|work| work.is_waited_for()).map(|work| {
+	// Folding, it keeps what it last showed.
+	let work = work.filter(|work| work.is_waited_for());
+	let open = work.is_some();
+	let held_work = held("lesson:wait", work.map(|work| (work.clone(), steps.to_vec())), window, cx);
+	let content = held_work.as_ref().map(|(work, steps)| {
 		let moves = cx.look().moves.lesson;
 		let risen = work.opened.at(moves.wait, Duration::ZERO, Travel::Place, window, cx);
 		let faded = work.opened.at(moves.wait, Duration::ZERO, Travel::Tone, window, cx);
@@ -84,7 +92,7 @@ pub(crate) fn wait_block(page: &Entity<LessonPage>, work: Option<&Work>, steps: 
 				.items_center()
 				.gap(px(8.))
 				.opacity(1. - gone)
-				.child(BrailleSpinner::new("lesson:wait-braille", tokens.text.one).size(px(12.)))
+				.child(Spinner::new().color(tokens.text.one).with_size(px(12.)))
 				.child(div().flex_1().min_w_0().child(sentence(&wait_sentence(teacher, work.cause, !shown_steps.is_empty()), cx)))
 		});
 		let steps_el = (work.turn_live && !shown_steps.is_empty()).then(|| step_rows(&shown_steps, work.opened, window, cx));
@@ -105,7 +113,7 @@ pub(crate) fn wait_block(page: &Entity<LessonPage>, work: Option<&Work>, steps: 
 			.children(cards)
 			.test_support()
 	});
-	glide("lesson:wait", div().w_full().children(content), window, cx)
+	glide_open("lesson:wait", open, div().w_full().children(content), window, cx)
 }
 
 /// Crisp rows for background helpers running for this lesson, pinned at the foot of the reading sheet.
@@ -128,7 +136,7 @@ pub(crate) fn background_job_rows(page: &Entity<LessonPage>, jobs: &[BackgroundJ
 			)
 		})
 		.collect();
-	v_flex().id(reg("lesson:bg-jobs")).w_full().gap(px(6.)).children(stepped_list(Some(opened), rows, window, cx)).test_support().into_any_element()
+	v_flex().id(reg("lesson:bg-jobs")).w_full().gap(px(6.)).children(rise_list(Some(opened), rows, window, cx)).test_support().into_any_element()
 }
 
 /// The wait's sentence, with the light sweeping across it every `1000ms` unless motion is reduced.
@@ -146,10 +154,14 @@ fn sentence(words: &str, cx: &App) -> AnyElement {
 		.into_any_element()
 }
 
-/// The desk steps: stepped in `30ms` apart via `stepped_list`; done ones carry a crisp check, and
-/// the active step lies on a quiet tonal well tile with the compact `20×20px` `PencilLine::mark`.
-fn step_rows(steps: &[&SharedString], opened: Moment, window: &mut Window, cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
+/// The desk steps, rising in 30 ms apart as the desk opens and each later one as it comes; done
+/// ones carry a crisp check, and the active step lies on a quiet tonal well, which slides to each
+/// new step, with the compact `20×20px` `PencilLine::mark`.
+fn step_rows(steps: &[&SharedString], opened: Moment, window: &mut Window, cx: &mut App) -> AnyElement {
+	let (ink, faint, well, row_radius) = {
+		let tokens = &cx.look().tokens;
+		(tokens.text.one, tokens.text.three, tokens.surface.well, tokens.radius.row)
+	};
 	let newest = steps.len().checked_sub(1);
 	let items: Vec<AnyElement> = steps
 		.iter()
@@ -166,20 +178,18 @@ fn step_rows(steps: &[&SharedString], opened: Moment, window: &mut Window, cx: &
 					.flex()
 					.items_center()
 					.justify_center()
-					.child(PixelIcon::new(PixelGlyph::Check).color(tokens.text.three))
+					.child(PixelIcon::new(PixelGlyph::Check).color(faint))
 					.into_any_element()
 			};
-			let words = Words::new((*step).clone(), Role::Ui, if current { tokens.text.one } else { tokens.text.three }).named("lesson", &format!("step-{at}")).wraps();
-			let mut row = h_flex().w_full().px(px(12.)).items_center().gap(px(10.)).child(mark).child(div().flex_1().min_w_0().child(words));
-			if current {
-				row = row.py(px(6.)).rounded(tokens.radius.row).bg(tokens.surface.well);
-			} else {
-				row = row.py(px(2.));
-			}
-			row.into_any_element()
+			let words = Words::new((*step).clone(), Role::Ui, if current { ink } else { faint }).named("lesson", &format!("step-{at}")).wraps();
+			let row = h_flex().w_full().px(px(12.)).py(px(if current { 6. } else { 2. })).items_center().gap(px(10.)).child(mark).child(div().flex_1().min_w_0().child(words));
+			// Steps only ever join at the end, so a step's place names it.
+			let came = Moment::first_drawn(ElementId::Name(format!("lesson:step-came-{at}").into()), window, cx);
+			let slot = opened.after(stagger(at));
+			rise_from(row, if came > slot { came } else { slot }, window, cx).into_any_element()
 		})
 		.collect();
-	v_flex().w_full().gap(px(4.)).children(stepped_list(Some(opened), items, window, cx)).into_any_element()
+	sliding("lesson:steps-lit", v_flex().w_full().gap(px(4.)).children(items), newest, well, row_radius, window, cx)
 }
 
 #[cfg(test)]

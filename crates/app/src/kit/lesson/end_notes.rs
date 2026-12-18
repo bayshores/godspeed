@@ -60,7 +60,7 @@ fn end_notes_strip(
 		// While the strip glides open, keep the reading column following its growth rather than
 		// misreading the taller scroll bounds as a manual drag upward.
 		if moment.at(glide_move, Duration::ZERO, Travel::Place, window, cx) < 1. {
-			page.read(cx).rested_at_end.set(false);
+			page.read(cx).let_go_of_view();
 		}
 		moment.at(turn_move, Duration::ZERO, Travel::Tone, window, cx)
 	});

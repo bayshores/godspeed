@@ -1,6 +1,6 @@
 //! The teacher's text: GPUI Kit's Markdown view with the math drawn, chrome-melt flat code/table
-//! surfaces, numbered superscript source marks, blinking streaming block cursor while actively
-//! streaming, one selection across it, and find.
+//! surfaces, numbered superscript source marks, a reply's letters shown one after another behind
+//! a caret while it streams, one selection across it, and find.
 
 use std::ops::Range;
 use std::rc::Rc;
@@ -8,9 +8,12 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU32;
 use std::time::Duration;
 
+use gpui_kit::base::Easing;
 use gpui_kit::component::text::{RangeHighlight, RenderedText, TextView, TextViewMotion, TextViewState, TextViewStyle};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyWindowHandle, App, Bounds, Context, Entity, EventEmitter, Hsla, Pixels, ScrollHandle, SharedString, StyleRefinement, Subscription, Task, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyWindowHandle, App, Bounds, Context, Entity, EventEmitter, Hsla, Pixels, ScrollHandle, SharedString, StyleRefinement, Subscription, Task, Window, div, px};
+#[cfg(all(test, target_os = "macos"))]
+use gpui_kit::TestSupportExt as _;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use super::band::{Bands, find_tone, marked};
@@ -21,18 +24,17 @@ use super::diagram::MermaidDiagram;
 use super::find::places;
 use super::math_nodes::{MathTally, width_sensor, with_math};
 use super::repair::transform_math_delimiters;
-use crate::kit::reg;
 use crate::look::{ActiveLook as _, Look};
 
-/// How long a streamed piece takes to reach its full color.
-const STREAM_FADE: Duration = Duration::from_millis(140);
-/// Stepped blink cycle for the streaming block cursor.
-pub(crate) const STREAM_CURSOR_BLINK_MS: u64 = 1060;
-
-/// Whether the streaming block cursor is lit at `elapsed_ms` (always lit under reduced motion).
-pub(crate) fn stream_cursor_visible(elapsed_ms: u64, reduced: bool) -> bool {
-	if reduced { true } else { (elapsed_ms % STREAM_CURSOR_BLINK_MS) < (STREAM_CURSOR_BLINK_MS / 2) }
-}
+/// A streamed reply's letters show one after another at this pace, each fading in over
+/// `LETTER_FADE`, as the owner picked in the test window.
+pub(crate) const LETTERS_A_SECOND: f64 = 180.;
+pub(crate) const LETTER_FADE: Duration = Duration::from_millis(120);
+/// The most a reply's letters may trail its words: past it the newest show faster.
+const MOST_BEHIND: Duration = Duration::from_secs(3);
+/// Once something comes below a passage, its letters still waiting start within this, so all show
+/// in about 0.3 s, as the owner picked.
+const HURRY: Duration = Duration::from_millis(200);
 
 /// Scrolls the column the text sits in until a found place shows.
 pub(crate) type Reveal = Rc<dyn Fn(Bounds<Pixels>, &mut Window, &mut App)>;
@@ -76,10 +78,6 @@ pub(crate) struct TeacherText {
 	shown: String,
 	/// True for loaded/persisted passages and after `finish()`; false while actively streaming.
 	finished: bool,
-	/// Current visibility of the stepped streaming cursor, driven by a 530 ms timer task.
-	cursor_lit: bool,
-	/// True while `_cursor_blink` is running.
-	cursor_blinking: bool,
 	/// Whether a code block in it shows line numbers, so its blocks keep their room.
 	numbered: bool,
 	math: Arc<MathTally>,
@@ -104,7 +102,6 @@ pub(crate) struct TeacherText {
 	/// place. Setting them tells the view, which tells this text again, so the same ones are set once.
 	highlight_sig: Option<(RenderedText, Hsla, Hsla, Option<usize>)>,
 	reveal: Option<Reveal>,
-	_cursor_blink: Task<()>,
 	_opening: Task<()>,
 	_hovering: Task<()>,
 	_changes: Subscription,
@@ -121,8 +118,8 @@ impl TeacherText {
 		Self::create(text, reveal, true, cx)
 	}
 
-	/// Creates a passage that is still actively streaming (incomplete fences hold a placeholder
-	/// and a blinking block cursor renders at its foot until `finish()` runs).
+	/// Creates a passage that is still actively streaming (incomplete fences hold a placeholder,
+	/// and a caret follows its letters until `finish()` runs).
 	pub(crate) fn streaming(text: &str, reveal: Option<Reveal>, cx: &mut Context<Self>) -> Self {
 		Self::create(text, reveal, false, cx)
 	}
@@ -130,7 +127,12 @@ impl TeacherText {
 	fn create(text: &str, reveal: Option<Reveal>, finished: bool, cx: &mut Context<Self>) -> Self {
 		let (marked, sources) = number_marks(text);
 		let shown = transform_math_delimiters(&marked);
-		let state = cx.new(|cx| TextViewState::markdown(&shown, cx));
+		let state = cx.new(|cx| {
+			let motion = TextViewMotion::default().with_stream_fade(LETTER_FADE).with_stream_fade_easing(Easing::Linear).with_letter_pace(LETTERS_A_SECOND, MOST_BEHIND);
+			let mut state = TextViewState::markdown(&shown, cx).motion(motion);
+			state.set_writing(!finished, cx);
+			state
+		});
 		let (opened, mut clicks) = unbounded_channel();
 		let _opening = cx.spawn(async move |this, cx| {
 			while let Some(number) = clicks.recv().await {
@@ -160,8 +162,6 @@ impl TeacherText {
 			numbered: code_lines::wants_room(&shown),
 			shown,
 			finished,
-			cursor_lit: true,
-			cursor_blinking: false,
 			math: Arc::default(),
 			width: Arc::new(AtomicU32::new(0)),
 			sources: Arc::new(sources),
@@ -175,56 +175,14 @@ impl TeacherText {
 			bands: Arc::default(),
 			highlight_sig: None,
 			reveal,
-			_cursor_blink: Task::ready(()),
 			_opening,
 			_hovering,
 			_changes,
 			_look,
 		};
-		this.sync_cursor_blink(cx);
 		// A short text is parsed as its view is made, before anything observes it.
 		this.highlight(cx);
 		this
-	}
-
-	/// Runs a 530 ms timer task while streaming so the stepped cursor never drives 60–120 FPS redraws.
-	fn sync_cursor_blink(&mut self, cx: &mut Context<Self>) {
-		if self.finished {
-			self.cursor_lit = true;
-			self.cursor_blinking = false;
-			self._cursor_blink = Task::ready(());
-			return;
-		}
-		if self.cursor_blinking {
-			return;
-		}
-		self.cursor_blinking = true;
-		let started = cx.background_executor().now();
-		let half = Duration::from_millis(STREAM_CURSOR_BLINK_MS / 2);
-		self._cursor_blink = cx.spawn(async move |this, cx| {
-			loop {
-				cx.background_executor().timer(half).await;
-				let keep_going = this
-					.update(cx, |text, cx| {
-						if text.finished {
-							text.cursor_lit = true;
-							text.cursor_blinking = false;
-							return false;
-						}
-						let elapsed_ms = cx.background_executor().now().saturating_duration_since(started).as_millis() as u64;
-						let next = stream_cursor_visible(elapsed_ms, cx.reduce_motion());
-						if text.cursor_lit != next {
-							text.cursor_lit = next;
-							cx.notify();
-						}
-						true
-					})
-					.unwrap_or(false);
-				if !keep_going {
-					break;
-				}
-			}
-		});
 	}
 
 	/// Requests that the owning page open the click-to-enlarge Mermaid diagram modal for `source`.
@@ -250,8 +208,7 @@ impl TeacherText {
 	/// A streamed piece of a reply, at the text's end. The marks are numbered over the whole text
 	/// each time, and a mark still being written waits until it is whole.
 	pub(crate) fn push(&mut self, piece: &str, cx: &mut Context<Self>) {
-		self.finished = false;
-		self.sync_cursor_blink(cx);
+		self.set_finished(false, cx);
 		self.written.push_str(piece);
 		let whole = whole_marks(&self.written).to_owned();
 		self.show_marked(&whole, cx);
@@ -269,11 +226,23 @@ impl TeacherText {
 
 	/// The reply has ended or was stopped: what waited for a mark to close shows as written.
 	pub(crate) fn finish(&mut self, cx: &mut Context<Self>) {
-		self.finished = true;
-		self.sync_cursor_blink(cx);
+		self.set_finished(true, cx);
 		let written = self.written.clone();
 		self.show_marked(&written, cx);
 		cx.notify();
+	}
+
+	/// Something came below the passage: its letters still waiting show quickly, in order. Gives,
+	/// if any waited, how long until all have begun to show.
+	pub(crate) fn hurry(&mut self, cx: &mut Context<Self>) -> Option<Duration> {
+		let begun = self.state.update(cx, |state, cx| state.hurry(HURRY, cx))?;
+		Some(begun.saturating_duration_since(cx.background_executor().now()))
+	}
+
+	/// While a passage streams, the view holds back its last word and draws its caret.
+	fn set_finished(&mut self, finished: bool, cx: &mut Context<Self>) {
+		self.finished = finished;
+		self.state.update(cx, |state, cx| state.set_writing(!finished, cx));
 	}
 
 	/// Hands `text` to the view with its marks numbered.
@@ -392,7 +361,6 @@ impl Render for TeacherText {
 			TextView::new(&self.state)
 				.style(prose_view_style(self.numbered, cx))
 				.selectable(true)
-				.motion(TextViewMotion::default().with_stream_fade(STREAM_FADE))
 				// Inline code lies on the tone, as `[data-streamdown="inline-code"]` does.
 				.inline_code_style(code_lines::inline_style(cx.look().tokens.surface.hover, body))
 				.code_block_actions(move |block, window, cx| div().relative().child(code_copy::actions(owner, block, window, cx)).children(numbered.then(|| code_lines::numbers(block, window, cx)).flatten())),
@@ -408,21 +376,7 @@ impl Render for TeacherText {
 			Some(reveal) => view.on_reveal(move |bounds, window, cx| reveal(bounds, window, cx)),
 			None => view,
 		};
-		// Blinking block cursor (`0.6em × 1.15em`, `1060ms` stepped blink in `tokens.surface.tint`) while streaming.
-		let cursor = (!self.finished).then(|| {
-			let lit = if cx.reduce_motion() { true } else { self.cursor_lit };
-			let tokens = &cx.look().tokens;
-			let em = f32::from(body);
-			div()
-				.id(reg("reading:stream-cursor"))
-				.mt(px(4.))
-				.w(px((em * 0.6).round()))
-				.h(px((em * 1.15).round()))
-				.bg(tokens.surface.tint)
-				.opacity(if lit { 1. } else { 0. })
-				.test_support()
-		});
-		let prose = div().w_full().min_w_0().child(width_sensor(self.width.clone(), cx.weak_entity())).child(view).children(cursor);
+		let prose = div().w_full().min_w_0().child(width_sensor(self.width.clone(), cx.weak_entity())).child(view);
 		// The layout gate reads a passage as words by this id; a release build draws it with none.
 		#[cfg(all(test, target_os = "macos"))]
 		let prose = prose.id(gpui_kit::ElementId::Name("txt:reading:prose".into())).test_support();
