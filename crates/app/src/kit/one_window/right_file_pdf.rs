@@ -26,6 +26,7 @@ use crate::view_state::PdfViewMode;
 const PAGE_HEAD_H: f32 = 28.;
 const PAGE_GAP: f32 = 10.;
 const BODY_PAD_L: f32 = 12.;
+const BODY_PAD_TOP: f32 = 12.;
 const CONTINUOUS_BORDER: f32 = 2.;
 
 #[derive(Default)]
@@ -158,7 +159,7 @@ pub(super) fn pdf_pages_stack(
 	let target_y = ((cur - 1) as f32) * stride;
 	let band = ViewportBand::from_scroll(file.body_scroll, stride)
 		.unwrap_or(ViewportBand { top: (target_y - stride).max(0.), bottom: target_y + stride * 2. });
-	let slots = plan_viewport(total, 0., band, |idx| {
+	let slots = plan_viewport(total, BODY_PAD_TOP, band, |idx| {
 		let page_num = idx + 1;
 		let h = if page_num < total { stride } else { card_h };
 		let pinned = page_num == cur || file.hovered_citation_page == Some(page_num);

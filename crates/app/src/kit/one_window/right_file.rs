@@ -8,6 +8,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Entity, ImageSource, ScrollHandle, SharedString, TestSupportExt as _, Window, div, img, px};
@@ -19,7 +20,7 @@ use crate::kit::lesson::figure_image::inked_image;
 use crate::kit::menu::{self, MenuEnd, MenuItem};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::popup;
-use crate::kit::scroll_edges::with_panel_fades;
+use crate::kit::scroll_edges::{SCROLL_GUTTER, SCROLL_TRACK, under_panel_fades};
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, TipPlace, Words};
 use crate::kit::writing_row::OnPress;
@@ -107,15 +108,24 @@ pub(crate) fn right_file_view(
 		let scroller = div()
 			.id(reg_fills("scroll:ow-file:body", "scrolls document pages to the foot"))
 			.flex_1()
+			.min_w_0()
 			.min_h_0()
-			.w_full()
 			.overflow_y_scroll()
 			.track_scroll(file.body_scroll)
 			.pl(px(12.))
+			.pt(px(12.))
 			.pb(px(16.))
 			.child(content)
 			.test_support();
-		with_panel_fades(scroller, file.body_scroll).flex_1().min_h_0().mb(px(12.)).into_any_element()
+		let gutter = div()
+			.id(reg(SCROLL_TRACK))
+			.relative()
+			.flex_none()
+			.w(px(SCROLL_GUTTER))
+			.vertical_scrollbar(file.body_scroll)
+			.test_support();
+		let row = div().flex().flex_row().flex_1().min_h_0().child(scroller).child(gutter);
+		under_panel_fades(row, file.body_scroll).flex_1().min_h_0().mb(px(12.)).into_any_element()
 	} else {
 		div()
 			.id(reg_fills("ow-file:body", "scrolls document pages to the foot"))
