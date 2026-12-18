@@ -15,22 +15,28 @@ use crate::kit::{ROW_GAP, ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::pages::{Place, SpacePage};
 
-/// The `Made` head and its rows. A file opens with `open_file`, as the Files rows do.
-pub(super) fn made_list(page: &'static str, items: &[MadeItem], open_file: &KeyCallback, frame: &Entity<Frame>, window: &mut Window, cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
+/// What was made: its rows, under the `Made` head when `with_head`. A file opens with
+/// `open_file`, as the Files rows do.
+pub(super) fn made_list(page: &str, with_head: bool, items: &[MadeItem], open_file: &KeyCallback, frame: &Entity<Frame>, window: &mut Window, cx: &App) -> AnyElement {
 	let rows: Vec<AnyElement> = items.iter().map(|item| made_row(page, item, open_file, frame, window, cx)).collect();
 	v_flex()
 		.id(reg(&format!("{page}:made")))
 		.w_full()
 		.gap(px(ROW_GAP))
-		.child(div().h(px(CHAT_ROW)).pl(px(ROW_SIDE)).flex().items_center().child(Words::new("Made", Role::Body, tokens.text.one).named(page, "made-head")))
+		.children(with_head.then(|| made_head(page, cx)))
 		.children(rows)
 		.test_support()
 		.into_any_element()
 }
 
+/// The `Made` head.
+pub(super) fn made_head(page: &str, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	div().h(px(CHAT_ROW)).pl(px(ROW_SIDE)).flex().items_center().child(Words::new("Made", Role::Body, tokens.text.one).named(page, "made-head")).into_any_element()
+}
+
 fn made_row(
-	page: &'static str,
+	page: &str,
 	item: &MadeItem,
 	open_file: &KeyCallback,
 	frame: &Entity<Frame>,

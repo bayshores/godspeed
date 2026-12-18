@@ -1060,3 +1060,70 @@ fn leaving_a_new_space_carries_the_words_and_panel_straight_to_their_places() {
 		}
 	}
 }
+
+/// On a tab switch between two spaces with chats, the sidebar's Chats head holds still and its rows
+/// slide with the page's words: from the frame the new rows come in, the old ones are drawn for
+/// several more frames, named as leaving (so taking no press), no row moves more than 6 points in a
+/// frame at 120 a second, the new rows come in from beside their place, and once they rest no
+/// leaving row is drawn.
+#[test]
+fn the_sidebar_rows_slide_with_the_page_on_a_tab_switch() {
+	let (_scratch, app) = silent_scratch_app();
+	let space = |name: &str, chats: &[&str]| {
+		let id = app.stores.spaces.create_space(&json!({ "name": name })).unwrap()["id"].as_str().unwrap().to_owned();
+		for chat in chats {
+			gs_services::turns::lessons::create_chat(&app, chat, Some(&id)).unwrap().unwrap();
+		}
+		id
+	};
+	let algebra = space("Linear Algebra", &["What is a vector space?", "Eigenvalues by hand"]);
+	let discrete = space("Discrete Math", &["Proof by induction"]);
+	let (mut cx, window, _frame) = open_live(app.clone(), 1440., Place::Space { id: algebra.into(), page: SpacePage::Progress });
+	let tab = ctl("nav", &format!("space-{discrete}"));
+	let rows = |cx: &mut HeadlessAppContext| -> Vec<(String, f32)> {
+		cx.update_window(window, |_, window, _| {
+			let row = |name: &str| name.starts_with("ctl:sidebar") && name.contains(":chat-");
+			window.elements().iter().filter_map(|el| match el.path().last() {
+				Some(ElementId::Name(name)) if row(name) => Some((name.to_string(), f32::from(el.bounds().left()))),
+				_ => None,
+			}).collect()
+		})
+		.unwrap()
+	};
+	let head_at = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("txt:sidebar:chats-head".into())).map(|el| el.bounds().origin)).unwrap();
+	wait_until(&mut cx, window, "the sidebar's chats and the tabs", |cx| rows(cx).len() == 2 && cx.update_window(window, |_, w, _| w.try_find(tab.clone()).is_some()).unwrap());
+	settle(&mut cx, window);
+	let chat_of = |name: &str| name.rsplit(':').next().unwrap_or_default().to_owned();
+	let old: Vec<String> = rows(&mut cx).iter().map(|(name, _)| chat_of(name)).collect();
+	let head = head_at(&mut cx);
+	click_in_sight(&mut cx, window, tab);
+	let mut film = Vec::new();
+	for frame in 0..60 {
+		cx.background_executor.advance_clock(Duration::from_micros(8333));
+		cx.run_until_parked();
+		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+		assert_eq!(head_at(&mut cx), head, "frame {frame}: the sidebar's Chats head moved");
+		film.push(rows(&mut cx));
+	}
+	let rest = film.last().cloned().unwrap_or_default();
+	assert!(rest.iter().all(|(name, _)| name.starts_with("ctl:sidebar:") && !old.contains(&chat_of(name))), "at rest the sidebar draws only the new space's rows: {rest:?}");
+	let new: Vec<String> = rest.iter().map(|(name, _)| chat_of(name)).collect();
+	let came = film.iter().position(|frame| frame.iter().any(|(name, _)| new.contains(&chat_of(name)))).expect("the new rows come");
+	let old_drawn = film[came..].iter().take_while(|frame| frame.iter().any(|(name, _)| old.contains(&chat_of(name)))).count();
+	assert!(old_drawn >= 6, "the old rows went {old_drawn} frames after the new ones came");
+	for frame in &film[came..] {
+		for (name, _) in frame.iter().filter(|(name, _)| old.contains(&chat_of(name))) {
+			assert!(name.starts_with("ctl:sidebar-leaving-"), "a row of the space left is drawn live: {name}");
+		}
+	}
+	for chat in old.iter().chain(&new) {
+		let path: Vec<f32> = film.iter().filter_map(|frame| frame.iter().find(|(name, _)| &chat_of(name) == chat).map(|(_, x)| *x)).collect();
+		eprintln!("sidebar row {chat}: {:?}", path.iter().map(|x| x.round() as i32).collect::<Vec<_>>());
+		for pair in path.windows(2) {
+			assert!((pair[1] - pair[0]).abs() <= 6., "the row {chat} moves {:.1} points in a frame: {path:?}", pair[1] - pair[0]);
+		}
+	}
+	let first_new = film[came].iter().find(|(name, _)| new.contains(&chat_of(name))).map(|(_, x)| *x).unwrap_or_default();
+	let rest_new = rest.first().map(|(_, x)| *x).unwrap_or_default();
+	assert!((first_new - rest_new).abs() >= 10., "the new rows came in at their place, not from beside it: {first_new} then {rest_new}");
+}

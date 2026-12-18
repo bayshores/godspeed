@@ -1,23 +1,92 @@
-//! The lists of a space's sidebar, built from the space's model: what each key in them does.
+//! The lists of a space's sidebar, built from the space's model: what each key in them does, and
+//! the rows of the space it replaces on a tab switch while they leave.
 
 use std::rc::Rc;
+use std::time::Instant;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, SharedString, Window, div};
 
 use crate::kit::one_window::chats_rail::{clear_find, toggle_all_chats};
-use crate::kit::one_window::files_column::{self, SidebarListsSpec};
+use crate::kit::one_window::files_column::{self, SidebarListsSpec, SpaceRows};
 use crate::look::compose::SidebarParts;
+use crate::motion::seconds_since;
+use crate::motion::words::{Layer, Pace, WordsChange};
+use crate::pages::progress::ProgressModel;
 use crate::pages::{Place, SpacePage};
+
+/// A space's rows as the sidebar drew them: its lists, the chat open beside them and the file the
+/// teacher reads in it.
+#[derive(Clone)]
+struct Drawn {
+	model: Rc<ProgressModel>,
+	chat: Option<SharedString>,
+	reading_file: Option<SharedString>,
+}
+
+/// The sidebar's rows on their way from one space's to another's: the tab of the space shown, and
+/// the change, which slides as the page's words do.
+struct Rows {
+	epoch: Instant,
+	shown: Option<(usize, WordsChange<Drawn>)>,
+}
+
+/// The rows drawn this frame: the space shown, last, and the spaces it replaces while they leave.
+/// A sidebar that was not drawn last frame starts at rest.
+fn layers(sidebar: &SidebarParts, window: &mut Window, cx: &mut App) -> Vec<Layer<Drawn>> {
+	let drawn = Drawn { model: sidebar.model.clone(), chat: sidebar.chat.clone(), reading_file: sidebar.reading_file.clone() };
+	let tab = sidebar.model.tab;
+	let rows = window.use_keyed_state("sidebar:rows", cx, |_, cx| Rows { epoch: cx.background_executor().now(), shown: None });
+	let (layers, moving) = rows.update(cx, |rows, cx| {
+		let now = seconds_since(rows.epoch, cx);
+		match &mut rows.shown {
+			Some((_, change)) if change.words().model.space.id == drawn.model.space.id => change.renew(drawn),
+			Some((at, change)) => {
+				let way = if tab >= *at { 1. } else { -1. };
+				change.go(drawn, way, (cx.reduce_motion(), Pace::Zen), now);
+				*at = tab;
+			}
+			None => rows.shown = Some((tab, WordsChange::settled(drawn))),
+		}
+		rows.shown.as_ref().map_or((Vec::new(), false), |(_, change)| (change.layers(now), change.moving(now)))
+	});
+	if moving {
+		window.request_animation_frame();
+	}
+	layers
+}
 
 /// The sidebar's lists for its space: Find, `Space overview`, the chats, the files and what was
 /// made. Nothing while the space's lists are not read; the page says so.
 pub(crate) fn sidebar_lists(sidebar: &SidebarParts, window: &mut Window, cx: &mut App) -> AnyElement {
 	let model = &sidebar.model;
-	let Some(shown) = model.shown.ready() else {
+	if model.shown.ready().is_none() {
 		return div().into_any_element();
-	};
+	}
 	model.page.update(cx, |page, cx| page.flush_pending_find_clear(window, cx));
+	let layers = layers(sidebar, window, cx);
+	let rows = layers
+		.iter()
+		.filter_map(|layer| {
+			let Drawn { model, chat, reading_file } = &layer.words;
+			let shown = model.shown.ready()?;
+			let words = SpaceRows {
+				space: &model.space.id,
+				space_color: model.space.color_index,
+				active_chat_id: chat.as_ref(),
+				chats: &shown.left_chats,
+				total_chats: shown.total_space_chats,
+				chats_expanded: model.earlier_expanded,
+				chats_expanded_at: model.earlier_expanded_at,
+				files_view: &shown.left_files,
+				selected_file_id: model.open_right_file.as_ref().map(|file| file.file_id.as_ref()),
+				reading_file_id: reading_file.as_ref(),
+				collapsed: &model.files_collapsed,
+				made: &shown.made,
+			};
+			Some(Layer { words, opacity: layer.opacity, shift: layer.shift, change: layer.change })
+		})
+		.collect();
 	let space = model.space.id.clone();
 
 	let (frame, id) = (model.frame.clone(), space.clone());
@@ -46,21 +115,10 @@ pub(crate) fn sidebar_lists(sidebar: &SidebarParts, window: &mut Window, cx: &mu
 
 	files_column::sidebar_lists(
 		SidebarListsSpec {
-			space: &model.space.id,
-			space_color: model.space.color_index,
-			active_chat_id: sidebar.chat.as_ref(),
-			chats: &shown.left_chats,
-			total_chats: shown.total_space_chats,
-			chats_expanded: model.earlier_expanded,
-			chats_expanded_at: model.earlier_expanded_at,
+			rows,
 			find_input: &model.find_input,
 			find_query: &model.find_query,
-			files_view: &shown.left_files,
-			selected_file_id: model.open_right_file.as_ref().map(|file| file.file_id.as_ref()),
-			reading_file_id: sidebar.reading_file.as_ref(),
-			collapsed: &model.files_collapsed,
 			file_tools: &sidebar.file_tools,
-			made: &shown.made,
 			scroll: &model.files_scroll,
 			frame: &model.frame,
 			on_overview,

@@ -13,7 +13,7 @@ use gpui_kit::{AnyElement, App, Entity, Hsla, ScrollHandle, SharedString, TestSu
 
 use super::chats_rail::{CHAT_ROW, ChatsRailSpec, HEAD_ROOM, ROW_SIDE, chats_section, find_well, space_overview_row};
 use super::file_row::{FileRow, file_row};
-use super::made_list::made_list;
+use super::made_list::{made_head, made_list};
 use crate::derive::one_window::{LeftChatRow, LeftFileGroup, LeftFileRow, LeftFilesView, MadeItem};
 use crate::frame::Frame;
 use crate::kit::cull::{ViewportBand, ViewportSlot, plan_viewport};
@@ -23,17 +23,20 @@ use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::scroll_edges::under_panel_fades;
 use crate::kit::words::{Role, Words};
 use crate::kit::writing_row::OnPress;
+use crate::kit::changing::{Named, changing};
 use crate::kit::{ROW_GAP, ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::motion::fill::sliding;
+use crate::motion::glide::glide_open;
 use crate::motion::moment::Moment;
+use crate::motion::words::Layer;
 use crate::pages::space_files::SpaceFileTools;
 
 pub(crate) type KeyCallback = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
 
 pub(crate) const PAGE: &str = "sidebar";
-/// Inputs for the lists of a space's sidebar.
-pub(crate) struct SidebarListsSpec<'a> {
+/// What a space's sidebar lists in its rows, which slide to another space's on a tab switch.
+pub(crate) struct SpaceRows<'a> {
 	pub(crate) space: &'a SharedString,
 	pub(crate) space_color: usize,
 	pub(crate) active_chat_id: Option<&'a SharedString>,
@@ -41,16 +44,23 @@ pub(crate) struct SidebarListsSpec<'a> {
 	pub(crate) total_chats: usize,
 	pub(crate) chats_expanded: bool,
 	pub(crate) chats_expanded_at: Option<Moment>,
-	/// The one Find field, which finds the chats and the files.
-	pub(crate) find_input: &'a Entity<InputState>,
-	pub(crate) find_query: &'a str,
 	pub(crate) files_view: &'a LeftFilesView,
 	pub(crate) selected_file_id: Option<&'a str>,
 	pub(crate) reading_file_id: Option<&'a SharedString>,
 	pub(crate) collapsed: &'a HashSet<SharedString>,
+	pub(crate) made: &'a [MadeItem],
+}
+
+/// Inputs for the lists of a space's sidebar.
+pub(crate) struct SidebarListsSpec<'a> {
+	/// The rows of the space shown, last, and over them those of the spaces it replaces while they
+	/// leave.
+	pub(crate) rows: Vec<Layer<SpaceRows<'a>>>,
+	/// The one Find field, which finds the chats and the files.
+	pub(crate) find_input: &'a Entity<InputState>,
+	pub(crate) find_query: &'a str,
 	/// The tools under each file's More key.
 	pub(crate) file_tools: &'a Entity<SpaceFileTools>,
-	pub(crate) made: &'a [MadeItem],
 	/// What scrolls the lists; the files list draws only the rows in its sight.
 	pub(crate) scroll: &'a ScrollHandle,
 	pub(crate) frame: &'a Entity<Frame>,
@@ -66,30 +76,20 @@ pub(crate) struct SidebarListsSpec<'a> {
 }
 
 /// The lists of a space's sidebar: the Find well and `Space overview` stay put, and the chats,
-/// the files and what was made scroll under them.
+/// the files and what was made scroll under them. On a tab switch the heads hold still and the
+/// rows slide with the page's words.
 pub(crate) fn sidebar_lists(spec: SidebarListsSpec<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
+	let Some(shown) = spec.rows.last() else { return div().into_any_element() };
 	let finding = !spec.find_query.trim().is_empty();
 	let find = find_well(PAGE, spec.find_input, !spec.find_query.is_empty(), spec.on_clear_find.clone(), cx);
-	let overview = space_overview_row(spec.space_color, spec.active_chat_id.is_none(), spec.on_overview.clone(), cx);
+	let overview = space_overview_row(shown.words.space_color, shown.words.active_chat_id.is_none(), spec.on_overview.clone(), cx);
 	let chats = chats_section(
-		ChatsRailSpec {
-			page: PAGE,
-			spot: cx.look().tokens.spaces[spec.space_color % cx.look().tokens.spaces.len()].spot,
-			active_chat_id: spec.active_chat_id,
-			chats: spec.chats,
-			total_chats: spec.total_chats,
-			chats_expanded: spec.chats_expanded,
-			chats_expanded_at: spec.chats_expanded_at,
-			finding,
-			on_new_chat: spec.on_new_chat.clone(),
-			on_open_chat: spec.on_open_chat.clone(),
-			on_toggle_all_chats: spec.on_toggle_all_chats.clone(),
-		},
+		ChatsRailSpec { rows: &spec.rows, finding, on_new_chat: spec.on_new_chat.clone(), on_open_chat: spec.on_open_chat.clone(), on_toggle_all_chats: spec.on_toggle_all_chats.clone() },
 		window,
 		cx,
 	);
 	let files = files_section(&spec, finding, window, cx);
-	let made = (!spec.made.is_empty()).then(|| made_list(PAGE, spec.made, &spec.on_open_file, spec.frame, window, cx));
+	let made = made_section(&spec, window, cx);
 	let files_and_below = v_flex().w_full().flex_1().gap(px(14.)).child(files).children(made);
 	let files_drop = drop_zone_fill(
 		DropSpec {
@@ -114,39 +114,13 @@ fn below_chats(chats: usize) -> f32 {
 	80. + chats as f32 * 38.
 }
 
-/// The files list, under a head whose key adds files.
+/// The files list, under a head whose key adds files. The list glides to its height, so on a tab
+/// switch the rows leaving are cut as it closes and never lie over what is under it.
 fn files_section(spec: &SidebarListsSpec<'_>, filtering: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let spot = tokens.spaces[spec.space_color % tokens.spaces.len()].spot;
-	let empty_space = spec.files_view.is_empty() && !filtering;
-
 	// Adding files is the word tile the empty page uses, never a bare "+".
 	let on_add = spec.on_add_files.clone();
 	let add_btn = keys::plain_plus(PAGE, "add", "Add files", cx).on_click(move |_, window, cx| on_add(window, cx));
-
-	if empty_space {
-		return v_flex()
-			.id(reg("sidebar:files"))
-			.w_full()
-			.flex_none()
-			.gap(px(8.))
-			.child(
-				h_flex()
-					.id(reg("sidebar:head"))
-					.w_full()
-					.py(px(HEAD_ROOM))
-					.pl(px(ROW_SIDE))
-					.items_center()
-					.justify_between()
-					.gap(px(8.))
-					.child(Words::new("Files", Role::Body, tokens.text.one).named(PAGE, "heading"))
-					.child(add_btn)
-					.test_support(),
-			)
-			.test_support()
-			.into_any_element();
-	}
-
 	let header = h_flex()
 		.id(reg("sidebar:head"))
 		.w_full()
@@ -160,30 +134,51 @@ fn files_section(spec: &SidebarListsSpec<'_>, filtering: bool, window: &mut Wind
 		.child(add_btn)
 		.test_support();
 
+	let listed = |rows: &SpaceRows<'_>| filtering || !rows.files_view.is_empty();
+	let open = spec.rows.iter().any(|layer| listed(&layer.words));
+	let rows = changing(PAGE, &spec.rows, |rows, named| listed(rows).then(|| files_list(spec, rows, named, filtering, window, cx)));
+	// Each keystroke of Find shows its files at once.
+	let rows = if filtering { rows.into_any_element() } else { glide_open(&format!("{PAGE}-files-list"), open, rows, window, cx) };
+	v_flex().id(reg("sidebar:files")).w_full().flex_none().child(header).child(rows).test_support().into_any_element()
+}
+
+/// One space's files under the head, and "No matching files." when Find finds none.
+fn files_list(spec: &SidebarListsSpec<'_>, rows: &SpaceRows<'_>, named: &Named, filtering: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let spot = tokens.spaces[rows.space_color % tokens.spaces.len()].spot;
 	let (picked_tone, radius) = (tokens.choice.picked, tokens.radius.key);
-	let empty_msg = (spec.files_view.is_empty() && filtering).then(|| {
+	let empty_msg = (rows.files_view.is_empty() && filtering).then(|| {
 		div()
 			.px(px(ROW_SIDE))
 			.py(px(8.))
-			.child(Words::new("No matching files.", Role::Ui, tokens.text.three).named(PAGE, "empty-filter"))
+			.child(Words::new("No matching files.", Role::Ui, tokens.text.three).named(&named.page, "empty-filter"))
 	});
+	let (listed, picked) = build_file_rows(spec, rows, &named.page, (spot, filtering), window, cx);
+	let list = v_flex().w_full().gap(px(ROW_GAP)).children(listed).children(empty_msg);
+	// Leaving, the names wrap as they did in the list.
+	div().w_full().pt(px(6.)).whitespace_normal().child(sliding(&format!("{}-files", named.page), list, picked, picked_tone, radius, window, cx)).into_any_element()
+}
 
-	let (rows, picked) = build_file_rows(spec, spot, filtering, window, cx);
-	v_flex()
-		.id(reg("sidebar:files"))
-		.w_full()
-		.gap(px(6.))
-		.child(header)
-		.child(sliding("sidebar-files", v_flex().w_full().gap(px(ROW_GAP)).children(rows).children(empty_msg), picked, picked_tone, radius, window, cx))
-		.test_support()
-		.into_any_element()
+/// What was made, under its head, which holds still on a tab switch between two spaces that both
+/// made something.
+fn made_section(spec: &SidebarListsSpec<'_>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+	let made = |rows: &SpaceRows<'_>| !rows.made.is_empty();
+	if !spec.rows.iter().any(|layer| made(&layer.words)) {
+		return None;
+	}
+	let head_stays = spec.rows.iter().all(|layer| made(&layer.words));
+	let rows = changing(PAGE, &spec.rows, |rows, named| {
+		made(rows).then(|| div().w_full().whitespace_normal().child(made_list(&named.page, !head_stays, rows.made, &spec.on_open_file, spec.frame, window, cx)).into_any_element())
+	});
+	Some(v_flex().w_full().gap(px(ROW_GAP)).children(head_stays.then(|| made_head(PAGE, cx))).child(rows).into_any_element())
 }
 
 /// The Files list's rows, and where among them the picked file's row is.
 fn build_file_rows(
 	spec: &SidebarListsSpec<'_>,
-	spot: Hsla,
-	filtering: bool,
+	rows: &SpaceRows<'_>,
+	page: &str,
+	(spot, filtering): (Hsla, bool),
 	window: &mut Window,
 	cx: &mut App,
 ) -> (Vec<AnyElement>, Option<usize>) {
@@ -197,12 +192,12 @@ fn build_file_rows(
 		File(&'a LeftFileRow, bool),
 	}
 	let mut flat: Vec<FlatItem<'_>> = Vec::new();
-	for file in &spec.files_view.root_files {
+	for file in &rows.files_view.root_files {
 		flat.push(FlatItem::File(file, false));
 	}
-	for (g_idx, group) in spec.files_view.groups.iter().enumerate() {
-		let expanded = filtering || !spec.collapsed.contains(&group.key);
-		flat.push(FlatItem::Group(group, expanded, g_idx == 0 && !spec.files_view.root_files.is_empty()));
+	for (g_idx, group) in rows.files_view.groups.iter().enumerate() {
+		let expanded = filtering || !rows.collapsed.contains(&group.key);
+		flat.push(FlatItem::Group(group, expanded, g_idx == 0 && !rows.files_view.root_files.is_empty()));
 		if expanded {
 			for file in &group.files {
 				flat.push(FlatItem::File(file, true));
@@ -210,21 +205,21 @@ fn build_file_rows(
 		}
 	}
 
-	let reading_id = spec.reading_file_id.map(SharedString::as_ref);
-	let picked = |item: &FlatItem<'_>| matches!(item, FlatItem::File(file, _) if spec.selected_file_id == Some(file.id.as_ref()));
+	let reading_id = rows.reading_file_id.map(SharedString::as_ref);
+	let picked = |item: &FlatItem<'_>| matches!(item, FlatItem::File(file, _) if rows.selected_file_id == Some(file.id.as_ref()));
 	let render_flat = |item: &FlatItem<'_>, window: &mut Window, cx: &mut App| match item {
 		FlatItem::Group(group, expanded, extra_top) => {
-			let head = group_header(group, *expanded, &spec.on_toggle_group, cx);
+			let head = group_header(page, group, *expanded, &spec.on_toggle_group, cx);
 			if *extra_top { div().w_full().pt(px(8.)).child(head).into_any_element() } else { head }
 		}
 		FlatItem::File(file, indented) => file_row(
 			FileRow {
 				file,
-				space: spec.space,
+				space: rows.space,
 				tools: spec.file_tools,
 				spot,
 				left: if *indented { ROW_SIDE + CHEVRON + AFTER_CHEVRON } else { ROW_SIDE },
-				selected: spec.selected_file_id == Some(file.id.as_ref()),
+				selected: rows.selected_file_id == Some(file.id.as_ref()),
 				reading: reading_id == Some(file.id.as_ref()),
 				on_open: &spec.on_open_file,
 			},
@@ -235,13 +230,13 @@ fn build_file_rows(
 
 	if flat.len() > CULL_MIN {
 		let raw = ViewportBand::from_scroll(spec.scroll, OVERSCAN_PX).unwrap_or(ViewportBand { top: 0., bottom: 1200. });
-		let files_from = below_chats(spec.chats.len());
+		let files_from = below_chats(rows.chats.len());
 		let band = ViewportBand { top: (raw.top - files_from).max(0.), bottom: (raw.bottom - files_from).max(600.) };
 		let slots = plan_viewport(flat.len(), ROW_GAP, band, |idx| match &flat[idx] {
 			FlatItem::Group(_, _, _) => (GROUP_ROW_H, idx == 0),
 			FlatItem::File(file, _) => (
 				FILE_ROW_H,
-				idx <= 1 || spec.selected_file_id == Some(file.id.as_ref()) || reading_id == Some(file.id.as_ref()),
+				idx <= 1 || rows.selected_file_id == Some(file.id.as_ref()) || reading_id == Some(file.id.as_ref()),
 			),
 		});
 		let at = slots.iter().position(|slot| matches!(slot, ViewportSlot::Item(idx) if picked(&flat[*idx])));
@@ -262,12 +257,12 @@ fn build_file_rows(
 const CHEVRON: f32 = 12.;
 const AFTER_CHEVRON: f32 = 8.;
 
-fn group_header(group: &LeftFileGroup, expanded: bool, on_toggle: &KeyCallback, cx: &App) -> AnyElement {
+fn group_header(page: &str, group: &LeftFileGroup, expanded: bool, on_toggle: &KeyCallback, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let key = group.key.clone();
 	let toggle = on_toggle.clone();
 	let chevron = PixelIcon::new(PixelGlyph::Chevron).rotate(if expanded { 90 } else { 0 }).size(px(CHEVRON)).color(tokens.text.three);
-	Key::new(ctl(PAGE, &format!("group-{}", group.key)), KeyKind::Row)
+	Key::new(ctl(page, &format!("group-{}", group.key)), KeyKind::Row)
 		.list_row()
 		.w_full()
 		.min_h(px(CHAT_ROW))
@@ -276,7 +271,7 @@ fn group_header(group: &LeftFileGroup, expanded: bool, on_toggle: &KeyCallback, 
 		.gap(px(AFTER_CHEVRON))
 		.aria_expanded(expanded)
 		.child(chevron)
-		.child(div().flex_1().min_w_0().child(Words::new(group.label.clone(), Role::Ui, tokens.text.two).named(PAGE, &format!("group-{}", group.key)).cut()))
+		.child(div().flex_1().min_w_0().child(Words::new(group.label.clone(), Role::Ui, tokens.text.two).named(page, &format!("group-{}", group.key)).cut()))
 		.on_click(move |_, window, cx| toggle(key.clone(), window, cx))
 		.into_any_element()
 }

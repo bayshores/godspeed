@@ -9,9 +9,9 @@ use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, SharedString, TestSupportExt as _, Window, div, px};
 
-use super::words::{Named, changing};
 use super::{CHEVRON, PAGE, with_the_words};
 use crate::derive::space_page::SpaceWords;
+use crate::kit::changing::{Named, changing};
 use crate::kit::glass;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
@@ -136,7 +136,7 @@ fn drawn_from(layers: &[Layer<Rc<SpaceWords>>], kept: Option<Rc<SpaceWords>>, ha
 fn leaving_part(layers: &[Layer<Rc<SpaceWords>>], has: fn(&SpaceWords) -> bool, draw: impl Fn(&SpaceWords, &str, &App) -> AnyElement, cx: &App) -> AnyElement {
 	// A part is drawn only with a share, and a share above 0 means some words had it, so these do.
 	let Some(layer) = layers.iter().rev().find(|layer| has(&layer.words)) else { return div().into_any_element() };
-	inert(div().w_full().child(draw(&layer.words, &Named::of(layer, false).page, cx))).into_any_element()
+	inert(div().w_full().child(draw(&layer.words, &Named::of(PAGE, layer, false).page, cx))).into_any_element()
 }
 
 /// A row under the Ask box, shown by `share`: faded, and as tall as that share of the row and the
@@ -149,8 +149,8 @@ fn below(row: AnyElement, share: f32, cx: &App) -> gpui_kit::Div {
 /// only the words a switch replaces have a lesson.
 fn lesson_tile(layers: &[Layer<Rc<SpaceWords>>], kind: KeyKind, on_lesson: Option<OnPress>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let name = changing(layers, |words, named, cx| words.lesson.as_ref().map(|(name, _)| Words::new(name.clone(), Role::Section, cx.look().tokens.text.one).named(&named.page, "lesson-name").medium().cut().into_any_element()), cx);
-	let count = changing(layers, |words, named, cx| words.lesson.as_ref().and_then(|(_, count)| count.clone()).map(|count| Words::new(count, Role::Count, cx.look().tokens.text.two).named(&named.page, "lesson-count").into_any_element()), cx);
+	let name = changing(PAGE, layers, |words, named| words.lesson.as_ref().map(|(name, _)| Words::new(name.clone(), Role::Section, cx.look().tokens.text.one).named(&named.page, "lesson-name").medium().cut().into_any_element()));
+	let count = changing(PAGE, layers, |words, named| words.lesson.as_ref().and_then(|(_, count)| count.clone()).map(|count| Words::new(count, Role::Count, cx.look().tokens.text.two).named(&named.page, "lesson-count").into_any_element()));
 	let label: SharedString = layers.iter().rev().find_map(|layer| layer.words.lesson.as_ref()).map_or_else(SharedString::default, |(name, _)| name.clone());
 	let key = Key::new(ctl(PAGE, "lesson"), kind)
 		.aria_label(label)

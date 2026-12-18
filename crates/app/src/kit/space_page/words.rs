@@ -16,6 +16,7 @@ use gpui_kit::{AnyElement, App, Div, ElementId, SharedString, TestSupportExt as 
 
 use super::{CHEVRON, OnDeadline, PAGE, WordKeys, with_the_words};
 use crate::derive::space_page::{DeadlineLine, EMPTY_QUESTION, Large, MORE_ROWS, SpaceWords};
+use crate::kit::changing::{Named, changing};
 use crate::kit::glass;
 use crate::kit::key_ranks::washed_tile;
 use crate::kit::keys::{self, Key, KeyKind};
@@ -26,7 +27,7 @@ use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::motion::glide::glide;
 use crate::motion::words::Layer;
-use crate::motion::{self, Travel, inert};
+use crate::motion::{self, Travel};
 
 /// A row's words sit this far in from its glass, so the large words, the lines under them and the
 /// rows' words all start at the same place.
@@ -60,15 +61,15 @@ pub(super) fn words(layers: Vec<Layer<Rc<SpaceWords>>>, width: f32, keys: WordKe
 		let heading = heading.clone();
 		part.on_prepaint(move |bounds, _, _| heading.set(heading.get() + f32::from(bounds.size.height)))
 	};
-	let large = adds(changing(&layers, |words, named, cx| Some(large_words(&words.large, named.live.then_some(&open), &named.page, cx)), cx));
+	let large = adds(changing(PAGE, &layers, |words, named| Some(large_words(&words.large, named.live.then_some(&open), &named.page, cx))));
 	// The lines under the large words stand inside their side room at both ends.
 	let room = width - ROW_SIDE;
 	let drawn: &Window = window;
 	let fits = |note: &str, cx: &App| f32::from(width_of(note, Role::Section, drawn, cx)) <= room + 0.5;
 	let note_row = Rc::new(Cell::new(None));
 	let fold = NoteFold { fits: &fits, whole: &whole_note, turn, note_row: &note_row };
-	let under = adds(changing(&layers, |words, named, cx| under_lines(&words.large, named, &fold, cx), cx));
-	let rows = adds(changing(&layers, |words, named, cx| deadline_rows(&words.large, &named.page, named.live.then_some((&on_deadline, &all_deadlines)), cx), cx));
+	let under = adds(changing(PAGE, &layers, |words, named| under_lines(&words.large, named, &fold, cx)));
+	let rows = adds(changing(PAGE, &layers, |words, named| deadline_rows(&words.large, &named.page, named.live.then_some((&on_deadline, &all_deadlines)), cx)));
 	let shows = with_the_words("add-deadline", if empty { 0. } else { 1. }, &layers, window, cx);
 	let starts = (shows > 0.).then(|| {
 		let add = keys::plain(PAGE, "add-deadline", "Add a deadline", cx).when(!empty, |key| key.on_click(move |_, window, cx| on_add_deadline(window, cx)));
@@ -83,38 +84,6 @@ pub(super) fn words(layers: Vec<Layer<Rc<SpaceWords>>>, width: f32, keys: WordKe
 		.children(starts)
 		.test_support()
 		.into_any_element()
-}
-
-/// What a layer's parts are named in: the newest layer's, live, in the page; one a switch replaces
-/// in a name of its own from the change that brought it, so no two parts of a frame share a name.
-pub(super) struct Named {
-	pub(super) live: bool,
-	pub(super) page: String,
-}
-
-impl Named {
-	pub(super) fn of<T>(layer: &Layer<T>, live: bool) -> Named {
-		let page = if live { PAGE.to_owned() } else { format!("{PAGE}-leaving-{}", layer.change) };
-		Named { live, page }
-	}
-}
-
-/// One place of words changing by `layers`: the newest in its place, the ones it replaces over it,
-/// each moved sideways by its shift and faded. Only the newest answers the pointer; `build` makes
-/// the others with no keys, each named apart.
-pub(super) fn changing(layers: &[Layer<Rc<SpaceWords>>], build: impl Fn(&SpaceWords, &Named, &App) -> Option<AnyElement>, cx: &App) -> Div {
-	let last = layers.len().saturating_sub(1);
-	let mut place = div().relative().w_full();
-	for (at, layer) in layers.iter().enumerate() {
-		let Some(words) = build(&layer.words, &Named::of(layer, at == last), cx) else { continue };
-		let moved = div().w_full().opacity(layer.opacity).child(words);
-		place = place.child(if at == last {
-			moved.relative().left(px(layer.shift))
-		} else {
-			inert(moved.absolute().top_0().left(px(layer.shift)).whitespace_nowrap())
-		});
-	}
-	place
 }
 
 /// The large words; with a deadline they end in the arrow tile. Only the newest layer's have a key
