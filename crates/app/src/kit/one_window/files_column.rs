@@ -265,7 +265,7 @@ fn build_file_items(
 				space: spec.space,
 				tools: spec.file_tools,
 				spot,
-				left: if indented { ROW_SIDE + CHEVRON + AFTER_CHEVRON } else { ROW_SIDE },
+				left: if indented { ROW_SIDE + CHEVRON + FOLDER_GAP } else { ROW_SIDE },
 				selected: spec.selected_file_id == Some(file.id.as_ref()),
 				reading_wash: if reading_id == Some(file.id.as_ref()) { pulse_alpha } else { None },
 				on_open: &spec.on_open_file,
@@ -339,10 +339,8 @@ fn build_file_items(
 	items
 }
 
-/// A group's chevron and the gap to its name: a file in the group starts under that name.
+/// A group's chevron, folder icon and gap: a file's icon inside the group aligns under the folder icon.
 const CHEVRON: f32 = 12.;
-const AFTER_CHEVRON: f32 = 8.;
-/// Folder icon size and gap inside a folder header row.
 const FOLDER_ICON: f32 = 14.;
 const FOLDER_GAP: f32 = 6.;
 /// Subtle 2 px vertical guide line aligned with the center of the folder's chevron.
