@@ -927,9 +927,10 @@ fn rising_sheet_covers_lower_page_without_bleed_through() {
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "asked frames at rest after Space -> Graph travel");
 }
 
-/// Stepping between a space overview and a chat inside that space cross-fades both layers on the
-/// Zen spring: overview -> chat lifts gently up, chat -> overview settles gently down, neither
-/// passes through an empty frame, reduced motion cuts cleanly, and both rest at 0 frames.
+/// Stepping between a space overview and a chat inside that space cross-fades both layers: overview
+/// -> chat lifts gently up, chat -> overview settles gently down, the page left is gone once its
+/// 90 ms fade ends while the other still drifts in on the Zen spring, neither passes through
+/// an empty frame, reduced motion cuts cleanly, and both rest at 0 frames.
 #[test]
 fn space_overview_and_chat_cross_fade_with_lift_and_settle() {
 	let now = clock::now_ms();
@@ -955,6 +956,9 @@ fn space_overview_and_chat_cross_fade_with_lift_and_settle() {
 	let mid_pic = headless::picture(&mut cx, window, "space-chat-02-step-in-80ms");
 	let body_bounds = gpui_kit::Bounds::new(point(px(60.), px(80.)), size(px(1320.), px(760.)));
 	assert!(headless::ink_in(&mid_pic, body_bounds) > 500, "StepIn mid-transition frame looked empty");
+	step_draw(&mut cx, window, 40);
+	assert!(bounds_named(&mut cx, window, "travel-out").is_none(), "StepIn still drew the overview 120 ms in, past its 90 ms fade");
+	assert!(bounds_named(&mut cx, window, "travel-in").expect("StepIn travel-in at 120 ms").top() > rest_top, "the chat came to rest with the overview's fade");
 
 	settle(&mut cx, window);
 	assert!(bounds_named(&mut cx, window, "travel-out").is_none(), "StepIn travel-out did not clear at rest");
@@ -973,6 +977,8 @@ fn space_overview_and_chat_cross_fade_with_lift_and_settle() {
 	step_draw(&mut cx, window, 40);
 	let out_mid_pic = headless::picture(&mut cx, window, "space-chat-05-step-out-80ms");
 	assert!(headless::ink_in(&out_mid_pic, body_bounds) > 500, "StepOut mid-transition frame looked empty");
+	step_draw(&mut cx, window, 40);
+	assert!(bounds_named(&mut cx, window, "travel-out").is_none(), "StepOut still drew the chat 120 ms in, past its 90 ms fade");
 
 	settle(&mut cx, window);
 	assert!(bounds_named(&mut cx, window, "travel-out").is_none(), "StepOut travel-out did not clear at rest");

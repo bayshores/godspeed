@@ -20,6 +20,7 @@ use gs_services::workspace::{all_sessions, set_chat_model};
 
 use super::lesson_fixture;
 use super::screens_appearance::{settle_until, with_services};
+use super::screens_tab_row::bounds_named;
 use super::rules::{self, Found};
 use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, tab_order, views};
 use crate::derive::settings_agent::{AgentHealthSummary, SetupFix};
@@ -74,6 +75,48 @@ fn an_ask_in_a_space_closed_meanwhile_says_why() {
 	settle_until(&mut cx, window, |_| said.borrow().is_some());
 	assert_eq!(said.take(), Some("That space was closed or deleted.".into()), "the box does not say why the space took no chat");
 	assert!(app.stores.chats.list_chats().is_empty(), "a chat was made in a closed space");
+}
+
+/// The first message sent from an empty space's box takes the window into its chat with the page
+/// still asking its question: the chat, made before the window steps into it, never shows the page
+/// as the space's overview, on any frame of the way. The page's box is not held with it: while the
+/// chat is made, its Ideas key is inactive.
+#[test]
+fn the_first_message_steps_into_its_chat_without_showing_the_overview() {
+	let (_scratch, app, mut cx, window, frame) = with_services();
+	let space = app.stores.spaces.create_space(&gs_json::json!({ "name": "Calculus" })).unwrap()["id"].as_str().unwrap().to_owned();
+	settle_until(&mut cx, window, |cx| cx.update(|cx| frame.read(cx).feed().read(cx).data().spaces.ready().map(Vec::len)) == Some(1));
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Space { id: space.clone().into(), page: SpacePage::Progress }, cx)));
+	settle(&mut cx, window);
+	assert!(bounds_named(&mut cx, window, "txt:progress:question").is_some(), "the empty space does not ask its question");
+	let ask = cx.update(|cx| frame.read(cx).ask_page().clone());
+	let ready = AgentHealthSummary { askable: true, title: None, detail: None, fix: None, ..unhealthy_setup() };
+	cx.update(|cx| ask.update(cx, |page, cx| page.set_fixture(AskFixture { models: sample_models(), health: ready }, cx)));
+	let writing = cx.update(|cx| ask.read(cx).writing().clone());
+	cx.update(|cx| writing.update(cx, |box_, cx| box_.set_text("hello".to_owned(), cx)));
+	settle(&mut cx, window);
+	cx.update(|cx| ask.update(cx, |page, cx| page.submit_box(cx)));
+	let in_chat = |cx: &mut HeadlessAppContext| matches!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson(_));
+	// The chat is made on another thread, so the frames are drawn as it is.
+	let (mut at, mut making) = (0, 0);
+	while !(in_chat(&mut cx) && bounds_named(&mut cx, window, "travel-out").is_none()) {
+		assert!(bounds_named(&mut cx, window, "cut:progress:space-name").is_none(), "frame {at} after Send showed the space's overview");
+		assert!(at < 3000, "the window did not step into the chat");
+		std::thread::sleep(Duration::from_millis(1));
+		super::step_frame(&mut cx, window);
+		at += 1;
+		// A frame drawn while the chat is still made shows the box as it is then.
+		if !in_chat(&mut cx) && cx.update(|cx| ask.read(cx).sending()) {
+			let ideas_off = cx.update_window(window, |_, window, _| window.try_find(ctl("progress", "ideas")).map(|key| key.disabled() == Some(true))).unwrap();
+			assert_eq!(ideas_off, Some(true), "frame {at} after Send held the box, its Ideas key still active");
+			making += 1;
+		}
+	}
+	assert!(making > 0, "no frame was drawn while the chat was made, so the box was not checked");
+	// Back on the space's page, now holding the chat, the overview names the space.
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Space { id: space.clone().into(), page: SpacePage::Progress }, cx)));
+	settle(&mut cx, window);
+	assert!(bounds_named(&mut cx, window, "cut:progress:space-name").is_some(), "the overview does not name the space, so the check saw nothing");
 }
 
 pub(super) fn unhealthy_setup() -> AgentHealthSummary {

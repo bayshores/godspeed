@@ -13,7 +13,7 @@ use super::rules::{self, Found};
 use super::screens_deadlines::prepare_deadline_detail;
 use super::screens_graph::large_space_graph_fixture;
 use super::screens_one_window::{PROB, SPAN, one_window_snapshot};
-use super::screens_tab_row::{bounds_named, found, next_frame, resize, resize_now, teacher_key_now, tiles, wait_on_the_learner, with_spaces};
+use super::screens_tab_row::{bounds_named, bright_in, found, next_frame, resize, resize_now, teacher_key_now, tiles, wait_on_the_learner, with_spaces};
 use super::{frames_asked_at_rest, open, settle};
 use crate::derive::bar_lines::DEAD_BAND;
 use crate::frame::Frame;
@@ -605,6 +605,49 @@ fn open_on_the_space_page(width: f32, files: bool, now: i64) -> (HeadlessAppCont
 	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(space_page(PROB), cx)));
 	settle(&mut cx, window);
 	(cx, window, frame)
+}
+
+/// From a space's page to one of its chats and back: a word that comes into the bar or leaves it,
+/// Find and the right column's key among them, shows no letters while its room cuts it by more than
+/// a sliver, so no half word shows.
+#[test]
+fn a_word_coming_or_going_shows_no_letters_cut_by_its_room() {
+	let now = clock::now_ms();
+	let (mut cx, window, frame) = open_on_the_space_page(1264., true, now);
+	let rooms = |cx: &mut HeadlessAppContext| -> Vec<(String, Bounds<Pixels>)> {
+		bar(cx, window).into_iter().filter_map(|el| el.name.strip_prefix("reg:clip:bar-word:").map(|key| (key.to_owned(), el.bounds))).collect()
+	};
+	let width = |room: &Bounds<Pixels>| f32::from(room.size.width);
+	let mut whole: std::collections::HashMap<String, f32> = rooms(&mut cx).iter().map(|(key, room)| (key.clone(), width(room))).collect();
+	let (mut breaches, mut cut_seen) = (Vec::new(), 0);
+	for to in [Place::SavedLesson("chat_bayes".into()), space_page(PROB)] {
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.go(to.clone(), cx)));
+		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+		let mut film = Vec::new();
+		// 0.5 s at 120 frames a second.
+		for at in 0..=60 {
+			if at > 0 {
+				next_frame(&mut cx, window);
+			}
+			film.push((rooms(&mut cx), headless::picture(&mut cx, window, "bar-word-cut")));
+		}
+		settle(&mut cx, window);
+		whole.extend(rooms(&mut cx).iter().map(|(key, room)| (key.clone(), width(room))));
+		for (at, (shown, picture)) in film.iter().enumerate() {
+			for (key, room) in shown {
+				let cut = whole.get(key).map_or(0., |full| full - width(room));
+				if cut > 4. {
+					cut_seen += 1;
+					let lit = bright_in(picture, *room);
+					if lit > 0 {
+						breaches.push(format!("to {to:?}, frame {at}: {key} lights {lit} pixels cut {cut:.1} points short"));
+					}
+				}
+			}
+		}
+	}
+	assert!(cut_seen > 0, "no word came into the bar or left it, so the check saw nothing");
+	assert!(breaches.is_empty(), "a word showed letters cut by its room:\n{}", breaches.join("\n"));
 }
 
 /// Halfway between the widths where the space's page and `other` go to two lines, so one of them

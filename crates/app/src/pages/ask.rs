@@ -322,6 +322,11 @@ impl AskPage {
 		let frame = self.frame.upgrade()?;
 		frame.read(cx).new_chat_space_id(cx)
 	}
+
+	/// Whether a chat sent from the box is being made, before the window opens it.
+	pub(crate) fn sending(&self) -> bool {
+		self.sending
+	}
 }
 
 #[cfg(all(test, target_os = "macos"))]

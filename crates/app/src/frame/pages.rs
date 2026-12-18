@@ -292,4 +292,9 @@ impl<K: PartialEq, M> Kept<K, M> {
 		self.0 = Some((key, model.clone()));
 		model
 	}
+
+	/// The model kept, if `ours` says it was built for what is asked, whatever changed since.
+	pub(super) fn held(&self, ours: impl Fn(&K) -> bool) -> Option<Rc<M>> {
+		self.0.as_ref().filter(|(built, _)| ours(built)).map(|(_, model)| model.clone())
+	}
 }

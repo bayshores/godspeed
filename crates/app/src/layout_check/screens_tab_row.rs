@@ -144,7 +144,11 @@ pub(super) fn bounds_named(cx: &mut HeadlessAppContext, window: AnyWindowHandle,
 /// How many bright pixels the words in `name` draw: more in Medium than in Regular.
 fn ink(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str, shot: &str) -> usize {
 	let bounds = bounds_named(cx, window, name).unwrap_or_else(|| panic!("{name} is drawn"));
-	let picture = headless::picture(cx, window, shot);
+	bright_in(&headless::picture(cx, window, shot), bounds)
+}
+
+/// How many pixels inside `bounds` of `picture` are bright, as letters are and no surface is.
+pub(super) fn bright_in(picture: &headless::Picture, bounds: Bounds<Pixels>) -> usize {
 	let (x0, y0) = ((f32::from(bounds.left()) * picture.scale) as u32, (f32::from(bounds.top()) * picture.scale) as u32);
 	let (x1, y1) = ((f32::from(bounds.right()) * picture.scale) as u32, (f32::from(bounds.bottom()) * picture.scale) as u32);
 	let mut bright = 0;

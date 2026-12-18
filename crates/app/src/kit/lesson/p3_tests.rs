@@ -1,7 +1,6 @@
-//! Headless Mac tests for Wave P3 craft:
-//! - the wait's moving parts in `pencil.rs` under reduced motion (0 frames at rest)
-//! - Open-book choice plates, the homework split, waiting desk (`WorkStripes`, the shimmering
-//!   sentence, `PencilLine`, the paper of the file read), and collapsible 1-line answered cards + superscript citations.
+//! Headless Mac tests for Wave P3 craft: open-book choice plates, the homework split, the waiting
+//! desk (the shimmering sentence and the paper of the file read), and collapsible 1-line answered
+//! cards + superscript citations.
 //!
 //! When `GS_P3_SHOTS` is set to a directory path, also writes 1500×900 PNG screenshots of all 4
 //! lesson states for visual inspection.
@@ -10,10 +9,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, Context, Entity, HeadlessAppContext, SharedString, Window, px, size};
+use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, SharedString, px, size};
 use gs_core::contracts::chat::ChatKind;
 use gs_core::session::turn_cause::TurnCause;
 use gs_json::json;
@@ -21,7 +19,6 @@ use gs_json::json;
 use crate::derive::lesson::Verdict;
 use crate::frame::Frame;
 use crate::headless;
-use crate::kit::pencil::{PencilLine, WorkStripes};
 use crate::kit::{ctl, reg};
 use crate::motion::moment::Moment;
 use crate::pages::Place;
@@ -154,33 +151,6 @@ fn maybe_save(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) 
 }
 
 #[test]
-fn the_waits_moving_parts_ask_zero_frames_under_reduced_motion() {
-	struct Probe;
-	impl Render for Probe {
-		fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-			v_flex()
-				.p(px(16.))
-				.gap(px(8.))
-				.child(WorkStripes::new("probe-stripes"))
-				.child(PencilLine::full("probe-pencil-full"))
-		}
-	}
-	let mut cx = headless::context();
-	cx.update(|cx| cx.set_reduce_motion(true));
-	let (window, _) = headless::open(&mut cx, size(px(500.), px(260.)), |_, cx| cx.new(|_| Probe));
-	cx.update_window(window, |_, window, cx| {
-		window.render_frame(cx);
-		window.render_frame(cx);
-		window.simulate_next_frame(cx);
-		window.refresh();
-		window.draw(cx).clear(cx);
-		let asked = window.simulate_next_frame(cx);
-		assert_eq!(asked, 0, "the wait's moving parts must ask 0 frames under reduced motion");
-	})
-	.unwrap();
-}
-
-#[test]
 fn choice_plates_and_visual_shots() {
 	let mut cx = headless::context();
 	let (window, _frame, page) = open_lesson_window(&mut cx, false);
@@ -224,7 +194,7 @@ fn choice_plates_and_visual_shots() {
 	advance(&mut cx, window, 500);
 	maybe_save(&mut cx, window, "p3-2-homework-split");
 
-	// Switch to waiting desk with WorkStripes, the shimmering sentence, the steps' still pencil, and the paper of the file read.
+	// Switch to waiting desk with the shimmering sentence, the steps' still pencil, and the paper of the file read.
 	let img = image::RgbaImage::from_pixel(120, 64, image::Rgba([245, 245, 242, 255]));
 	let mut png = Vec::new();
 	img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
@@ -258,7 +228,7 @@ fn choice_plates_and_visual_shots() {
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("lesson:desk-paper")).is_some()).unwrap(), "desk paper slip must render");
 	maybe_save(&mut cx, window, "p3-3-waiting-desk-streaming");
 
-	// Stream reply text so PencilLine::full and the letter reveal's caret appear in view.
+	// Stream reply text so the letter reveal's caret appears in view.
 	cx.update(|cx| {
 		page.update(cx, |page, cx| {
 			page.push_fixture_text("Let's trace the **$10{,}000$ people** step by step [[f_0123456789ab/p. 12/Week 6 slides.pdf]]:", cx);

@@ -1,14 +1,13 @@
-//! The wait, at the end of the reading column while the teacher works: `WorkStripes` top edge,
-//! a still mark beside the shimmering sentence (`1000ms` sweep), the wait's one live part, the
-//! teacher's steps rising in with a still pencil on the active step, `PencilLine::full` at the foot
-//! of streaming replies, the paper of the file the teacher reads (`reading_row`) with its read mark
-//! drawing in `900ms`, and any approval cards with Deny and Allow.
+//! The wait, at the end of the reading column while the teacher works: the shimmering sentence
+//! (`1000ms` sweep), the wait's one live part, the teacher's steps rising in with a still pencil on
+//! the active step, the paper of the file the teacher reads (`reading_row`) with its read mark
+//! drawing in `900ms`, and any approval cards with Deny and Allow. While the reply is written, its
+//! letters coming in are the live part.
 
 use std::time::Duration;
 
 use gpui_kit::component::shimmer::ShimmerText;
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
@@ -16,7 +15,6 @@ use super::approvals::approval_card;
 use super::figure::reading_row;
 use crate::derive::lesson::wait_sentence;
 use crate::kit::keys::{Key, KeyKind};
-use crate::kit::pencil::{PencilLine, WorkStripes};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::rise_in::{rise_from, rise_list, stagger};
 use crate::kit::{ctl, marks, reg};
@@ -82,19 +80,9 @@ pub(crate) fn wait_block(page: &Entity<LessonPage>, work: Option<&Work>, steps: 
 		let faded = work.opened.at(moves.wait, Duration::ZERO, Travel::Tone, window, cx);
 		let gone = work.writing.map_or(0., |began| began.at(moves.sentence, Duration::ZERO, Travel::Tone, window, cx));
 		let shown_steps = visible_steps_without_jobs(&steps, &work.jobs);
-		let stripes = (work.turn_live && gone < 1.).then(|| WorkStripes::new("lesson:wait-stripes").height(px(4.)));
-		let sentence = (work.turn_live && gone < 1.).then(|| {
-			let tokens = &cx.look().tokens;
-			h_flex()
-				.w_full()
-				.items_center()
-				.gap(px(8.))
-				.opacity(1. - gone)
-				.child(Icon::new(IconName::Loader).with_size(px(12.)).text_color(tokens.text.one))
-				.child(div().flex_1().min_w_0().child(sentence(&wait_sentence(teacher, work.cause, !shown_steps.is_empty()), cx)))
-		});
+		let sentence = (work.turn_live && gone < 1.)
+			.then(|| div().w_full().opacity(1. - gone).child(sentence(&wait_sentence(teacher, work.cause, !shown_steps.is_empty()), cx)));
 		let steps_el = (work.turn_live && !shown_steps.is_empty()).then(|| step_rows(&shown_steps, work.opened, window, cx));
-		let pencil_el = (work.turn_live && work.writing.is_some()).then(|| PencilLine::full("lesson:pencil-line"));
 		let reading = work.reading.as_ref().filter(|_| work.turn_live && show_reading).map(|figure| reading_row(figure, work.opened, window, cx));
 		let cards: Vec<AnyElement> = work.approvals.iter().enumerate().map(|(at, item)| approval_card(page, item, at, window, cx)).collect();
 		v_flex()
@@ -103,10 +91,8 @@ pub(crate) fn wait_block(page: &Entity<LessonPage>, work: Option<&Work>, steps: 
 			.gap(px(12.))
 			.pt(moves.rise * (1. - risen))
 			.opacity(faded)
-			.children(stripes)
 			.children(sentence)
 			.children(steps_el)
-			.children(pencil_el)
 			.children(reading)
 			.children(cards)
 			.test_support()

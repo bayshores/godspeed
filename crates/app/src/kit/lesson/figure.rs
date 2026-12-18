@@ -10,13 +10,12 @@ use std::time::Duration;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Hsla, ImageSource, Pixels, SharedString, TestSupportExt as _, Window, div, img, px, relative};
+use gpui_kit::{AnyElement, App, Entity, Hsla, ImageSource, Pixels, SharedString, TestSupportExt as _, Window, div, img, pattern_slash, px, relative};
 
 use super::figure_image::{VisualState, cached_visual, figure_inks, inked_image, picture_on, shown_svg};
 use crate::derive::lesson_layout::figure_size;
 use crate::kit::figure_sheet::{figure_key, figure_sheet};
 use crate::kit::pan_zoom::{FitPicture, FitView, fit_view};
-use crate::kit::pencil::WorkStripes;
 use crate::kit::pixel;
 use crate::kit::reg;
 use crate::kit::words::{Role, Words};
@@ -45,7 +44,7 @@ pub(crate) fn figure(page: &Entity<LessonPage>, data: &FigureData, printed: bool
 	v_flex().w_full().gap(px(8.)).child(figure_sheet("lesson:figure", vec![key.into_any_element()], shown, cx)).child(caption).into_any_element()
 }
 
-/// The desk paper slip (`#e9e9e7` dimmed 0.82 on dark themes): inset `WorkStripes` top band,
+/// The desk paper slip (`#e9e9e7` dimmed 0.82 on dark themes): inset striped top band,
 /// `900ms` 6 px rounded margin highlighter bar drawing top-to-bottom, and the file page thumbnail.
 pub(crate) fn reading_row(data: &FigureData, opened: Moment, window: &mut Window, cx: &mut App) -> AnyElement {
 	let picture = inked_image(&data.bytes, true, cx);
@@ -74,7 +73,7 @@ pub(crate) fn reading_row(data: &FigureData, opened: Moment, window: &mut Window
 		.overflow_hidden()
 		.child(pixel::sheet_backdrop(paper_bg))
 		// Inset the top stripe band past the sheet's corners (`SHEET_STEP`) so square corners never poke out.
-		.child(div().w_full().px(px(pixel::SHEET_STEP)).child(WorkStripes::new("lesson:paper-stripes").height(px(4.))))
+		.child(div().w_full().px(px(pixel::SHEET_STEP)).child(div().w_full().h(px(4.)).bg(tokens.surface.highlight).child(div().size_full().bg(pattern_slash(tokens.surface.border, 8., 8.)))))
 		.child(h_flex().w_full().items_center().gap(px(12.)).px(px(12.)).py(px(10.)).child(read_mark).child(small).child(words))
 		.test_support()
 		.into_any_element()

@@ -62,7 +62,6 @@ pub(crate) mod one_window;
 pub(crate) mod outline_text;
 pub(crate) mod pan_zoom;
 pub(crate) mod pane;
-pub(crate) mod pencil;
 pub(crate) mod pixel;
 pub(crate) mod pixel_icon;
 pub(crate) mod placeholder;

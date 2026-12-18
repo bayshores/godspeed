@@ -285,12 +285,13 @@ const STARTS_REOPEN: usize = 3;
 
 /// What stands under an empty space's Ask box while it is the only open space: closed spaces to
 /// reopen, and whether a chat is in no space, so nothing the old "+" page offered is lost.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Starts {
 	pub(crate) reopen: Vec<Space>,
 	pub(crate) unsorted: bool,
 }
 
+#[derive(Clone)]
 pub(crate) struct Shown {
 	pub(crate) due_reviews: usize,
 	/// The large words and the lesson tile's words.

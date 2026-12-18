@@ -27,6 +27,9 @@ const SOLO_ARRIVE_MIN_OPACITY: f32 = 0.85;
 pub(crate) const TRAVEL_GAP: f32 = 40.;
 /// Vertical lift/settle distance for stepping between a space overview and a chat inside it.
 const STEP_OFFSET: f32 = 18.;
+/// The page a step leaves fades evenly, so it is faint within a few frames and gone in 90 ms, at
+/// just under a tenth a frame at 120 a second.
+pub(super) const STEP_LEAVE: Move = Move::ms(90, Curve::Linear);
 /// Stride separating top-bar columns so sub-tabs within a space sit between adjacent spaces.
 const SPACE_STRIDE: usize = 16;
 
@@ -183,14 +186,18 @@ impl PageTravel {
 		cx: &App,
 	) -> AnyElement {
 		let state = active.as_ref().and_then(|travel| {
-			let progress = if matches!(travel.way, TravelWay::StepIn | TravelWay::StepOut) {
+			let step = matches!(travel.way, TravelWay::StepIn | TravelWay::StepOut);
+			let progress = if step {
 				travel.began.zen(window, cx)
 			} else {
 				let page_enter = cx.look().moves.page.enter;
 				let mv = if travel.outgoing.is_some() { Move { length: PAGE_TRAVEL.length, curve: page_enter.curve } } else { page_enter };
 				travel.began.at(mv, Duration::ZERO, Travel::Place, window, cx)
 			};
-			(progress < 1.).then(|| (travel.way, progress, travel.outgoing.clone()))
+			// The page a step leaves fades quicker than the step, so it shows through the page
+			// that comes for a few frames only, faintly.
+			let kept = if step { 1. - travel.began.at(STEP_LEAVE, Duration::ZERO, Travel::Tone, window, cx) } else { 1. };
+			(progress < 1.).then(|| (travel.way, progress, kept, travel.outgoing.clone()))
 		});
 		if state.is_none() {
 			*active = None;
@@ -198,7 +205,7 @@ impl PageTravel {
 		// One `container_query` closure type for both active travel and rest so GPUI keeps every
 		// keyed element state inside `incoming` alive across `progress >= 1.0` without remounting.
 		container_query(move |size, window, cx| match &state {
-			Some((way, progress, outgoing)) => compose_travel(size, *way, *progress, outgoing.clone(), incoming.clone(), window, cx),
+			Some((way, progress, kept, outgoing)) => compose_travel(size, *way, (*progress, *kept), outgoing.clone(), incoming.clone(), window, cx),
 			None => at_rest(size, incoming.clone(), window, cx),
 		})
 		.into_any_element()
@@ -323,10 +330,12 @@ fn solo_arrive(way: TravelWay, progress: f32) -> (f32, f32, f32) {
 	}
 }
 
+/// The travel `way` at `progress`, with `kept`, how much of the page it leaves still shows: once
+/// that is none, the page left is no longer drawn.
 fn compose_travel(
 	size: Size<Pixels>,
 	way: TravelWay,
-	progress: f32,
+	(progress, kept): (f32, f32),
 	outgoing: Option<PageRenderer>,
 	incoming: PageRenderer,
 	window: &mut Window,
@@ -334,13 +343,14 @@ fn compose_travel(
 ) -> AnyElement {
 	let room = Room::of(size);
 	let (w, h) = (f32::from(size.width), f32::from(size.height));
-	let out_el = outgoing.map(|render| {
+	let solo = outgoing.is_none();
+	let out_el = outgoing.filter(|_| kept > 0.).map(|render| {
 		let el = window.with_element_namespace("travel-out", |window| render(room, true, window, cx));
 		super::inert(div().size_full().child(el)).into_any_element()
 	});
 	let in_el = incoming(room, false, window, cx);
 	let host = div().relative().size_full().overflow_hidden();
-	let Some(out_el) = out_el else {
+	if solo {
 		let (dx, dy, opacity) = solo_arrive(way, progress);
 		return host
 			.child(
@@ -356,19 +366,19 @@ fn compose_travel(
 					.test_support(),
 			)
 			.into_any_element();
-	};
+	}
 	match way {
 		TravelWay::Right => {
 			let span = w + TRAVEL_GAP;
 			host
-				.child(div().absolute().top_0().left(px(-span * progress)).w(size.width).h(size.height).child(out_el))
+				.child(div().absolute().top_0().left(px(-span * progress)).w(size.width).h(size.height).children(out_el))
 				.child(div().id("travel-in").absolute().top_0().left(px(span * (1. - progress))).w(size.width).h(size.height).child(in_el).test_support())
 				.into_any_element()
 		}
 		TravelWay::Left => {
 			let span = w + TRAVEL_GAP;
 			host
-				.child(div().absolute().top_0().left(px(span * progress)).w(size.width).h(size.height).child(out_el))
+				.child(div().absolute().top_0().left(px(span * progress)).w(size.width).h(size.height).children(out_el))
 				.child(div().id("travel-in").absolute().top_0().left(px(-span * (1. - progress))).w(size.width).h(size.height).child(in_el).test_support())
 				.into_any_element()
 		}
@@ -387,7 +397,7 @@ fn compose_travel(
 				.child(in_el)
 				.test_support();
 			host
-				.child(div().absolute().inset_0().child(out_el))
+				.child(div().absolute().inset_0().children(out_el))
 				.child(crate::kit::backdrop::veil(crate::kit::backdrop::RECEDE * progress))
 				.child(sheet)
 				.into_any_element()
@@ -401,36 +411,36 @@ fn compose_travel(
 				.h(size.height)
 				.overflow_hidden()
 				.child(crate::kit::backdrop::veil(1.))
-				.child(div().relative().size_full().child(out_el));
+				.child(div().relative().size_full().children(out_el));
 			host
 				.child(div().id("travel-in").absolute().inset_0().child(in_el).test_support())
 				.child(crate::kit::backdrop::veil(crate::kit::backdrop::RECEDE * (1. - progress)))
 				.child(sheet)
 				.into_any_element()
 		}
-		TravelWay::StepIn | TravelWay::StepOut => compose_step(host, size, way, progress, out_el, in_el),
+		TravelWay::StepIn | TravelWay::StepOut => compose_step(host, size, way, (progress, kept), out_el, in_el),
 	}
 }
 
+/// A step between a space's overview and a chat in it: the page that comes drifts `STEP_OFFSET`
+/// into place on the Zen spring as it fades in, while the page left drifts the other way and fades
+/// faster (`kept`), so the two never read as one double picture.
 fn compose_step(
 	host: gpui_kit::Div,
 	size: Size<Pixels>,
 	way: TravelWay,
-	progress: f32,
-	out_el: AnyElement,
+	(progress, kept): (f32, f32),
+	out_el: Option<AnyElement>,
 	in_el: AnyElement,
 ) -> AnyElement {
 	let t = progress.clamp(0., 1.);
 	let dir = if way == TravelWay::StepIn { 1. } else { -1. };
-	// Fade the outgoing layer out ahead of the spring's slow tail so it never ghosts behind the
-	// incoming page while keeping total opacity balanced across every frame.
-	let out_opacity = (1. - t).powi(2);
-	let in_opacity = 1. - out_opacity;
+	let in_opacity = 1. - (1. - t).powi(2);
 	let layer = |id: &'static str, dy: f32, opacity: f32, child: AnyElement| {
 		div().id(id).absolute().left_0().top(px(dy)).w(size.width).h(size.height).opacity(opacity).child(child).test_support()
 	};
 	host
-		.child(layer("travel-out", -STEP_OFFSET * dir * t, out_opacity, out_el))
+		.children(out_el.map(|out_el| layer("travel-out", -STEP_OFFSET * dir * t, kept.clamp(0., 1.), out_el)))
 		.child(layer("travel-in", STEP_OFFSET * dir * (1. - t), in_opacity, in_el))
 		.into_any_element()
 }

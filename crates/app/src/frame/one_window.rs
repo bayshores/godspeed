@@ -34,6 +34,10 @@ impl Default for OneWindowTasks {
 
 impl Frame {
 	pub(super) fn build_progress_model(&mut self, id: &SharedString, frame: &Entity<Frame>, cx: &App) -> Rc<ProgressModel> {
+		// While a chat starts from the space's page (sent from its box or a lesson started there), the
+		// page keeps what it showed: the new chat must not turn it into the overview before the window
+		// steps into the chat. Its box is not held, so it answers the press at once.
+		let held = (self.ask_page.read(cx).sending() || self.lesson_start_busy()).then(|| self.models.progress.held(|key| key.3 == *id)).flatten();
 		let ask_model = self.cached_ask_model(id.clone(), cx);
 		let (feed, corner, changes, now, view) = (self.feed.read(cx), &self.corner, self.changes, self.now, self.view_state.state());
 		let fv = changes.feed;
@@ -42,7 +46,11 @@ impl Frame {
 		let extra = (fv.lessons, fv.models, changes.ask, changes.files, corner.version, self.lesson_start.version);
 		self.models.progress.of((overview, changes.progress, now, id.clone(), extra), || {
 			let right_gap = super::corner::right_column_gap(feed, corner, id);
-			ProgressModel::new((feed, view), id, now, entities, ask_model, right_gap, cx)
+			let mut model = ProgressModel::new((feed, view), id, now, entities, ask_model, right_gap, cx);
+			if let Some(held) = held {
+				(model.shown, model.starts) = (held.shown.clone(), held.starts.clone());
+			}
+			model
 		})
 	}
 

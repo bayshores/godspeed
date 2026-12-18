@@ -3,8 +3,9 @@
 //! in (160 ms) or out (110 ms) in its place while its room opens or closes on the Zen spring, the
 //! spring the bar's tiles travel on, so the words before it glide aside and none covers another.
 //! While the bar moves between its forms the rooms open and close with the words' slide instead, so
-//! each word moves one way, and a word on its way out stays until its room has closed. A word on
-//! its way is cut to its room, and one on its way out takes no click. Under Reduce Motion the rooms
+//! each word moves one way, and a word on its way out keeps its place until its room has closed. A
+//! word on its way is cut to its room and shows no letters until its room is nearly open, Find
+//! included, so no half word shows; one on its way out takes no click. Under Reduce Motion the rooms
 //! are there at once and the words still fade, briefly. A word that grows into a wider one, as Find
 //! into its field, travels to its new width on the Zen spring, its inside held at its start and cut
 //! at its end, the way the teacher's key grows into "Needs you" (`grow.rs`); shrinking back, it
@@ -256,8 +257,9 @@ impl Gathered {
 			let width = slot.shown(now, window, cx);
 			let is_shrinking = slot.grows.as_ref().is_some_and(|grows| grows.shrinking.is_some());
 			let growing = is_shrinking || (width - slot.width).abs() > GROWN as f32;
-			// Hide entering and leaving words before the slot clip reaches their letters.
-			let room_vis = if cx.reduce_motion() || slot.grows.is_some() { 1. } else { ((room - 0.88) / 0.12).clamp(0., 1.) };
+			// Hide entering and leaving words before the slot clip reaches their letters, Find among
+			// them: its growing is cut inside its own well, at a room already open.
+			let room_vis = if cx.reduce_motion() { 1. } else { ((room - 0.88) / 0.12).clamp(0., 1.) };
 			drawn.push((key, Shown { width, room, tone: tone * room_vis, closed: 0., growing }));
 		}
 		kept.order = drawn.iter().map(|(key, _)| key.clone()).collect();

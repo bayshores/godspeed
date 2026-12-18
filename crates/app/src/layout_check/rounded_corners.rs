@@ -144,7 +144,7 @@ fn lesson_figure_and_desk_slip_have_crisp_rounded_corners() {
 	let figure_bounds = cx.update_window(window, |_, window, _| window.find(reg("lesson:figure-image")).bounds()).unwrap();
 	assert_corners_clean(&printed_pic, figure_bounds, "lesson printed figure");
 
-	// Switch to waiting desk with a paper slip (`WorkStripes` top band over `sheet_backdrop`) and check its corners.
+	// Switch to waiting desk with a paper slip (a striped top band over `sheet_backdrop`) and check its corners.
 	let img = image::RgbaImage::from_pixel(120, 64, image::Rgba([245, 245, 242, 255]));
 	let mut png = Vec::new();
 	img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
