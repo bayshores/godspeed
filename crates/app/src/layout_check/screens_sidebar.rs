@@ -154,3 +154,52 @@ fn the_sidebars_edge_lights_inside_its_corners_and_goes_dark_when_the_pointer_le
 	let still: Vec<f32> = [edge_x - 1., edge_x].into_iter().flat_map(|x| lit_rows(&left, &rest, x)).collect();
 	assert!(still.is_empty(), "the edge stays lit after the pointer left the window ({} pixels)", still.len());
 }
+
+/// Dragging external files over the sidebar shows Quiet's drop overlay and submitting clears it
+/// without breaking layout or leaving idle redraws.
+#[test]
+fn the_sidebar_accepts_dropped_files_and_shows_overlay_only_while_dragging() {
+	use std::path::PathBuf;
+
+	use gpui_kit::test::TestWindowExt as _;
+	use gpui_kit::{ElementId, ExternalPaths, FileDropEvent, PlatformInput};
+
+	let now = clock::now_ms();
+	let (mut cx, window, _) = open_in(size(px(1100.), px(900.)), move |_| one_window_snapshot(now, 0, false, false), Place::Space { id: PROB.into(), page: SpacePage::Progress });
+	settle(&mut cx, window);
+	assert!(sidebar_shown(&mut cx, window), "the sidebar is open at 1100");
+
+	let drop_label = ElementId::Name("txt:sidebar:files-drop".into());
+	let (panel, drop_bounds, rest_has_overlay) = cx
+		.update_window(window, |_, window, _| {
+			(
+				region_bounds(window, "reg:sidebar").expect("the sidebar is drawn"),
+				region_bounds(window, "reg:sidebar:drop").expect("the sidebar drop zone is drawn"),
+				window.try_find(drop_label.clone()).is_some(),
+			)
+		})
+		.unwrap();
+	assert!(!rest_has_overlay, "drop overlay should not mount at rest");
+	assert!(f32::from(drop_bounds.size.height) > f32::from(panel.size.height) * 0.9, "drop zone should fill the sidebar height");
+
+	let center = drop_bounds.center();
+	cx.update_window(window, |_, window, cx| {
+		window.dispatch_event(
+			PlatformInput::FileDrop(FileDropEvent::Entered { position: center, paths: ExternalPaths(vec![PathBuf::from("/nowhere/notes.pdf")].into()) }),
+			cx,
+		);
+	})
+	.unwrap();
+	settle(&mut cx, window);
+	let hover_has_overlay = cx.update_window(window, |_, window, _| window.try_find(drop_label.clone()).is_some()).unwrap();
+	assert!(hover_has_overlay, "drop overlay should appear while dragging files over the sidebar");
+
+	cx.update_window(window, |_, window, cx| {
+		window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Submit { position: center }), cx);
+	})
+	.unwrap();
+	settle(&mut cx, window);
+	let after_has_overlay = cx.update_window(window, |_, window, _| window.try_find(drop_label).is_some()).unwrap();
+	assert!(!after_has_overlay, "drop overlay should clear after drop");
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "sidebar asked for frames at rest after drop");
+}

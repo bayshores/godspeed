@@ -18,13 +18,14 @@ use super::made_list::made_list;
 use crate::derive::one_window::{LeftChatRow, LeftFileGroup, LeftFileRow, LeftFilesView, MadeItem};
 use crate::frame::Frame;
 use crate::kit::cull::{ViewportBand, ViewportSlot, plan_viewport};
+use crate::kit::files_in::{DropSpec, OnPaths, drop_zone_fill};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::pencil::wake_at;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::scroll_edges::under_panel_fades;
 use crate::kit::words::{Role, Words};
 use crate::kit::writing_row::OnPress;
-use crate::kit::{ROW_GAP, ctl, reg};
+use crate::kit::{ROW_GAP, ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::motion::fill::sliding;
 use crate::motion::moment::Moment;
@@ -75,6 +76,7 @@ pub(crate) struct SidebarListsSpec<'a> {
 	pub(crate) on_open_chat: KeyCallback,
 	pub(crate) on_toggle_all_chats: OnPress,
 	pub(crate) on_add_files: OnPress,
+	pub(crate) on_drop_paths: OnPaths,
 	pub(crate) on_toggle_group: KeyCallback,
 	pub(crate) on_open_file: KeyCallback,
 }
@@ -107,7 +109,18 @@ pub(crate) fn sidebar_lists(spec: SidebarListsSpec<'_>, window: &mut Window, cx:
 	let lists = v_flex().w_full().gap(px(14.)).pb(px(12.)).child(chats).child(files).children(made);
 	let scroller = div().id(reg("scroll:sidebar")).flex_1().min_h_0().w_full().overflow_y_scroll().track_scroll(spec.scroll).child(lists).test_support();
 	let body = under_panel_fades(scroller, spec.scroll).flex_1().min_h_0();
-	v_flex().w_full().h_full().min_h_0().min_w_0().gap(px(8.)).child(find).child(overview).child(body).into_any_element()
+	let content = v_flex().w_full().h_full().min_h_0().min_w_0().gap(px(8.)).child(find).child(overview).child(body);
+	drop_zone_fill(
+		DropSpec {
+			id: reg_fills("sidebar:drop", "fills the sidebar so files can be dropped anywhere on it"),
+			page: PAGE,
+			thing: "files".into(),
+			label: "Drop files or a folder here".into(),
+		},
+		content,
+		spec.on_drop_paths,
+		cx,
+	)
 }
 
 /// Where the files list starts in the scroll when it follows `chats` chat rows, near enough for

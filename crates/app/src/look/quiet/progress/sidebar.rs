@@ -35,6 +35,8 @@ pub(crate) fn sidebar_lists(sidebar: &SidebarParts, window: &mut Window, cx: &mu
 	let on_open_chat = Rc::new(move |chat_id: SharedString, _: &mut Window, cx: &mut App| frame.update(cx, |frame, cx| frame.open_sidebar_chat(id.clone(), chat_id, cx)));
 	let (frame, id) = (model.frame.clone(), space.clone());
 	let on_add_files = Rc::new(move |_: &mut Window, cx: &mut App| frame.update(cx, |frame, cx| frame.add_files_to_space(id.clone(), cx)));
+	let (frame, id) = (model.frame.clone(), space.clone());
+	let on_drop_paths = Rc::new(move |paths, cx: &mut App| frame.update(cx, |frame, cx| frame.drop_paths_into_space(id.clone(), paths, cx)));
 	let page = model.page.clone();
 	let on_toggle_group = Rc::new(move |key: SharedString, _: &mut Window, cx: &mut App| page.update(cx, |page, cx| page.toggle_file_group(key, cx)));
 	let (frame, id) = (model.frame.clone(), space);
@@ -67,6 +69,7 @@ pub(crate) fn sidebar_lists(sidebar: &SidebarParts, window: &mut Window, cx: &mu
 			on_open_chat,
 			on_toggle_all_chats: toggle_all_chats(&model.page, |page| &mut page.earlier),
 			on_add_files,
+			on_drop_paths,
 			on_toggle_group,
 			on_open_file,
 		},

@@ -285,6 +285,19 @@ impl Frame {
 		);
 	}
 
+	/// Handles external paths dropped onto `space_id`: a folder among them is linked, else the
+	/// files are copied into the space.
+	pub(crate) fn drop_paths_into_space(&mut self, space_id: SharedString, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+		if paths.is_empty() {
+			return;
+		}
+		if let Some(folder) = paths.iter().find(|path| path.is_dir()) {
+			self.run_link_folder(space_id, folder.to_string_lossy().into_owned(), cx);
+		} else {
+			self.run_add_files(space_id, paths, cx);
+		}
+	}
+
 	fn run_add_files(&mut self, space_id: SharedString, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
 		if paths.is_empty() {
 			return;

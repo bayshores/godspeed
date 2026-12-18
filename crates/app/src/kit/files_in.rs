@@ -56,6 +56,15 @@ pub(crate) struct DropSpec {
 /// over it, Quiet's `tokens.drop` fill and words overlay paint on top of `content`; at rest no
 /// overlay is mounted so clicks pass straight through.
 pub(crate) fn drop_zone(spec: DropSpec, content: impl IntoElement, on_drop: OnPaths, cx: &App) -> AnyElement {
+	drop_zone_box(spec, content, on_drop, cx).test_support().into_any_element()
+}
+
+/// Like `drop_zone`, stretched to fill its flex parent (for tall surfaces such as the sidebar).
+pub(crate) fn drop_zone_fill(spec: DropSpec, content: impl IntoElement, on_drop: OnPaths, cx: &App) -> AnyElement {
+	drop_zone_box(spec, content, on_drop, cx).flex_1().h_full().min_h_0().min_w_0().test_support().into_any_element()
+}
+
+fn drop_zone_box(spec: DropSpec, content: impl IntoElement, on_drop: OnPaths, cx: &App) -> gpui_kit::Stateful<gpui_kit::Div> {
 	let tokens = &cx.look().tokens;
 	let look = &tokens.drop;
 	let (fill, words, radius) = (look.fill, look.words, tokens.radius.row);
@@ -85,6 +94,4 @@ pub(crate) fn drop_zone(spec: DropSpec, content: impl IntoElement, on_drop: OnPa
 		})
 		.child(content)
 		.children(overlay)
-		.test_support()
-		.into_any_element()
 }
