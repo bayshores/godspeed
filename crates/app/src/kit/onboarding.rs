@@ -268,7 +268,7 @@ fn space_help_body(cx: &App) -> AnyElement {
 		))
 		.child(item(
 			"Graph",
-			"A visual map of the topics and facts you have studied in this space, tracking what you know and where you got stuck so every new lesson picks up where you left off.",
+			"A map of the topics and facts in this space, each fact kept with the chat or file it came from.",
 			"graph",
 		))
 		.into_any_element()
