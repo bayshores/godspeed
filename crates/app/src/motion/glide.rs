@@ -173,7 +173,10 @@ fn open_box(id: &str, open: bool, content: impl FnOnce(&mut Window, &mut App) ->
 	if !open && height.is_none_or(|h| h <= px(0.5)) {
 		return div().id(id).w_full().h(px(0.)).overflow_hidden().test_support().into_any_element();
 	}
-	let mut inner = div().flex_none();
+	// What it holds fades as it shuts, so its last row is never cut off whole, and back if it opens
+	// again on the way. Once shut the fade lapses, so a box that opens shows it whole.
+	let shown = window.with_element_namespace(id.clone(), |window| to("shown", if open { 1. } else { 0. }, cx.look().moves.key, Travel::Tone, window, cx)).clamp(0., 1.);
+	let mut inner = div().flex_none().when(shown < 1., |inner| inner.opacity(shown));
 	if open {
 		inner = inner.on_children_prepainted(move |children, window, cx| {
 			let Some(own) = children.first().map(|child| child.size.height) else { return };
@@ -186,12 +189,6 @@ fn open_box(id: &str, open: bool, content: impl FnOnce(&mut Window, &mut App) ->
 		});
 	} else {
 		inner = inert(inner);
-		// What it holds fades as it shuts, so its last row is never cut off whole.
-		if let (Some(height), Some(full)) = (height, *measured.read(cx))
-			&& full > px(0.)
-		{
-			inner = inner.opacity((height / full).clamp(0., 1.));
-		}
 	}
 	let outer = div().id(id).w_full().overflow_hidden();
 	outer.when_some(height, |outer, height| outer.h(height)).child(inner.child(div().flex_none().child(content(window, cx)))).test_support().into_any_element()

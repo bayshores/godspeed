@@ -2,8 +2,6 @@
 //! large words and the panel go straight to their places as the sidebar comes or goes, at a width
 //! where the full space rests in one column and at one where it rests side by side (`restack`).
 
-use std::time::Duration;
-
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, ElementId, HeadlessAppContext};
 use gs_json::json;
@@ -11,7 +9,7 @@ use gs_services::App;
 
 use super::reach::{click_in_sight, sized_up};
 use super::screens_journey::{open_live, silent_scratch_app, wait_until};
-use super::settle;
+use super::{FRAME, settle, step_frame};
 use crate::kit::{ctl, reg};
 use crate::pages::{Place, SpacePage};
 
@@ -36,7 +34,8 @@ fn leaving_a_new_space_carries_the_words_and_panel_straight_to_their_places() {
 		click_in_sight(&mut cx, window, tab);
 		let mut fresh_tab: Vec<f32> = Vec::new();
 		for _ in 0..70 {
-			film.push(next_frame(&mut cx, window));
+			step_frame(&mut cx, window);
+			film.push(parts(&mut cx, window));
 			fresh_tab.push(cx.update_window(window, |_, window, _| window.try_find(fresh_shown.clone()).map_or(0., |shown| f32::from(shown.bounds().size.width))).unwrap());
 		}
 		eprintln!("{width} new space's tab: {:?}", fresh_tab.iter().map(|v| v.round() as i32).collect::<Vec<_>>());
@@ -66,7 +65,7 @@ fn a_new_space_from_a_full_one_carries_the_words_and_panel_straight_to_their_pla
 		for step in 0.. {
 			assert!(step < 5000, "{width} wide, the new space's page never came");
 			if !cx.background_executor.tick() {
-				cx.background_executor.advance_clock(Duration::from_micros(8333));
+				cx.background_executor.advance_clock(FRAME);
 			}
 			if cx.update(|cx| frame.read(cx).place()) != full {
 				break;
@@ -75,7 +74,8 @@ fn a_new_space_from_a_full_one_carries_the_words_and_panel_straight_to_their_pla
 			film[0] = parts(&mut cx, window);
 		}
 		for _ in 0..70 {
-			film.push(next_frame(&mut cx, window));
+			step_frame(&mut cx, window);
+			film.push(parts(&mut cx, window));
 		}
 		went_straight(width, crosses, &film);
 	}
@@ -88,14 +88,6 @@ fn full_space(app: &App) -> String {
 	app.stores.spaces.add_deadline(&algebra, &json!({ "name": "Midterm 1", "kind": "exam", "date": "2099-05-01" })).unwrap();
 	gs_services::turns::lessons::create_chat(app, "What is a vector space?", Some(&algebra)).unwrap().unwrap();
 	algebra
-}
-
-/// The next frame, 120 a second, and where the parts are drawn on it.
-fn next_frame(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> [f32; 6] {
-	cx.background_executor.advance_clock(Duration::from_micros(8333));
-	cx.run_until_parked();
-	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
-	parts(cx, window)
 }
 
 /// The large words' and the panel's left, top and width, as drawn, the page's size up and all.

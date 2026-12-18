@@ -1,8 +1,6 @@
 //! A tab switch's sidebar: its heads hold still, the rows of the space left slide out as the new
 //! space's slide in, in lists as tall as them, and only the new rows take a press or the focus.
 
-use std::time::Duration;
-
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, point, px, size};
 use gs_base::clock;
@@ -11,7 +9,7 @@ use gs_json::json;
 use super::reach::click_in_sight;
 use super::screens_journey::{open_live, silent_scratch_app, wait_until};
 use super::screens_one_window::{OS, PROB, SPAN, one_window_snapshot};
-use super::{frames_asked_at_rest, open_in, settle};
+use super::{frames_asked_at_rest, open_in, settle, step_frame};
 use crate::frame::Frame;
 use crate::kit::{ctl, reg};
 use crate::pages::{Place, SpacePage};
@@ -35,13 +33,6 @@ fn window_of(width: f32, height: f32, at: Place, data: impl FnOnce(i64) -> Snaps
 	let (mut cx, window, frame) = open_in(size(px(width), px(height)), move |_| data(now), at);
 	settle(&mut cx, window);
 	(cx, window, frame)
-}
-
-/// One frame at 120 a second.
-fn step(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
-	cx.background_executor.advance_clock(Duration::from_micros(8333));
-	cx.run_until_parked();
-	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
 }
 
 /// The parts drawn whose names `keep` takes, with where they are.
@@ -104,7 +95,7 @@ fn the_sidebar_rows_slide_with_the_page_on_a_tab_switch() {
 	click_in_sight(&mut cx, window, tab(OS));
 	let mut film = Vec::new();
 	for at in 0..60 {
-		step(&mut cx, window);
+		step_frame(&mut cx, window);
 		assert_eq!(drawn_at(&mut cx, window, chats_head.clone()), head, "frame {at}: the Chats head moved");
 		edges.push(f32::from(drawn_at(&mut cx, window, list.clone()).size.height));
 		film.push(rows(&mut cx, window));
@@ -144,7 +135,7 @@ fn a_press_on_the_new_space_mid_switch_lands() {
 		let (mut cx, window, frame) = window_at(1440., 900., space(PROB));
 		click_in_sight(&mut cx, window, tab(OS));
 		for _ in 0..wait {
-			step(&mut cx, window);
+			step_frame(&mut cx, window);
 		}
 		let at = drawn_at(&mut cx, window, id.clone()).center();
 		press_at(&mut cx, window, at);
@@ -161,10 +152,10 @@ fn the_rows_of_the_space_left_take_no_focus() {
 	click_in_sight(&mut cx, window, tab(PROB));
 	settle(&mut cx, window);
 	cx.update_window(window, |_, window, cx| window.press("cmd-[", cx)).unwrap();
-	step(&mut cx, window);
+	step_frame(&mut cx, window);
 	for _ in 0..4 {
 		cx.update_window(window, |_, window, cx| window.press("shift-tab", cx)).unwrap();
-		step(&mut cx, window);
+		step_frame(&mut cx, window);
 		let focused: Vec<String> = cx.update_window(window, |_, window, _| window.elements().iter().filter(|el| el.focused() == Some(true)).filter_map(|el| el.path().last().map(|id| format!("{id:?}"))).collect()).unwrap();
 		assert!(!focused.iter().any(|name| name.contains("leaving")), "the focus went to a key of the space left: {focused:?}");
 	}
@@ -181,36 +172,42 @@ fn find_typed_mid_switch_shows_only_the_new_rows() {
 			cx.update_window(window, |_, window, cx| window.press("cmd-f", cx)).unwrap();
 			cx.update_window(window, |_, window, cx| window.input("zzz", cx)).unwrap();
 		}
-		step(&mut cx, window);
+		step_frame(&mut cx, window);
 		let leaving: Vec<String> = rows(&mut cx, window).into_iter().map(|(name, _)| name).filter(|name| name.contains("leaving")).collect();
 		assert!(at < 4 || leaving.is_empty(), "frame {at}: Find shows rows of the space left: {leaving:?}");
 	}
 }
 
-/// Lists scrolled down as a switch begins scroll to their top with it: the Files head moves at most
-/// 12 points a frame and the lists rest at their top.
+/// Lists scrolled down as a switch begins scroll to their top with it, and on when the switch goes
+/// back mid-slide: the Files head moves at most 12 points a frame, or 16 going back, as the chats
+/// list grows back with the same move, and the lists rest at their top.
 #[test]
 fn a_scrolled_sidebar_scrolls_to_its_top_with_the_switch() {
-	let (mut cx, window, frame) = window_at(1440., 560., space(PROB));
-	let progress = cx.update(|cx| frame.read(cx).progress().clone());
-	cx.update(|cx| progress.read(cx).files_scroll.set_offset(point(px(0.), px(-250.))));
-	cx.update_window(window, |_, window, cx| {
-		window.refresh();
-		window.render_frame(cx);
-	})
-	.unwrap();
-	settle(&mut cx, window);
-	click_in_sight(&mut cx, window, tab(SPAN));
-	let files_head = ElementId::Name("txt:sidebar:heading".into());
-	let mut path = Vec::new();
-	for _ in 0..60 {
-		step(&mut cx, window);
-		path.push(f32::from(drawn_at(&mut cx, window, files_head.clone()).top()));
+	for (back, most) in [(None, 12.), (Some(6), 16.)] {
+		let (mut cx, window, frame) = window_at(1440., 560., space(PROB));
+		let progress = cx.update(|cx| frame.read(cx).progress().clone());
+		cx.update(|cx| progress.read(cx).files_scroll.set_offset(point(px(0.), px(-250.))));
+		cx.update_window(window, |_, window, cx| {
+			window.refresh();
+			window.render_frame(cx);
+		})
+		.unwrap();
+		settle(&mut cx, window);
+		click_in_sight(&mut cx, window, tab(SPAN));
+		let files_head = ElementId::Name("txt:sidebar:heading".into());
+		let mut path = Vec::new();
+		for at in 0..60 {
+			if Some(at) == back {
+				click_in_sight(&mut cx, window, tab(PROB));
+			}
+			step_frame(&mut cx, window);
+			path.push(f32::from(drawn_at(&mut cx, window, files_head.clone()).top()));
+		}
+		for pair in path.windows(2) {
+			assert!((pair[1] - pair[0]).abs() <= most, "back at frame {back:?}, the Files head moves {:.1} points in a frame: {path:?}", pair[1] - pair[0]);
+		}
+		assert_eq!(cx.update(|cx| progress.read(cx).files_scroll.offset().y), px(0.), "back at frame {back:?}, the lists did not come to their top");
 	}
-	for pair in path.windows(2) {
-		assert!((pair[1] - pair[0]).abs() <= 12., "the Files head moves {:.0} points in a frame: {path:?}", pair[1] - pair[0]);
-	}
-	assert_eq!(cx.update(|cx| progress.read(cx).files_scroll.offset().y), px(0.), "the lists did not come to their top");
 }
 
 /// The Made head holds still on a switch between two spaces that made something, and as a second
@@ -231,7 +228,7 @@ fn the_made_head_holds_still_through_a_second_switch() {
 		if at == 10 {
 			click_in_sight(&mut cx, window, tab(SPAN));
 		}
-		step(&mut cx, window);
+		step_frame(&mut cx, window);
 		let drawn = head(&mut cx);
 		assert!(drawn.len() <= 1, "frame {at}: the Made head is drawn twice: {drawn:?}");
 		assert!(drawn.iter().all(|(_, at)| (at.origin.x - still.x).abs() < px(0.5)), "frame {at}: the Made head moved sideways: {drawn:?}");
@@ -255,7 +252,7 @@ fn the_same_no_chats_line_holds_still() {
 	let still = empty(&mut cx)[0].1.origin;
 	click_in_sight(&mut cx, window, tab(&beta));
 	for at in 0..45 {
-		step(&mut cx, window);
+		step_frame(&mut cx, window);
 		let drawn = empty(&mut cx);
 		assert!(drawn.len() == 1 && (drawn[0].1.origin.x - still.x).abs() < px(0.5), "frame {at}: the no-chats line moved or was drawn twice: {drawn:?}");
 	}
@@ -271,7 +268,7 @@ fn going_back_mid_slide_turns_the_rows_and_words_back() {
 		if at == 6 {
 			click_in_sight(&mut cx, window, tab(PROB));
 		}
-		step(&mut cx, window);
+		step_frame(&mut cx, window);
 		let mut drawn: Vec<String> = rows(&mut cx, window).iter().map(|(name, _)| thing(name).to_owned()).collect();
 		drawn.sort();
 		let twice: Vec<&String> = drawn.windows(2).filter(|pair| pair[0] == pair[1]).map(|pair| &pair[0]).collect();

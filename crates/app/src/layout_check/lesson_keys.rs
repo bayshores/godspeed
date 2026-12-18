@@ -304,9 +304,7 @@ fn the_stuck_keys_send_their_lines_and_stop_ends_the_turn() {
 fn model_key_lefts(lesson: &mut Opened) -> Vec<f32> {
 	let mut lefts = vec![f32::from(lesson.bounds(ctl("lesson", "model")).left())];
 	for _ in 0..40 {
-		lesson.cx.background_executor.advance_clock(super::FRAME);
-		lesson.cx.run_until_parked();
-		lesson.cx.update_window(lesson.window, |_, window, cx| window.render_frame(cx)).unwrap();
+		super::step_frame(&mut lesson.cx, lesson.window);
 		lefts.push(f32::from(lesson.bounds(ctl("lesson", "model")).left()));
 	}
 	lefts

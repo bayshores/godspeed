@@ -678,3 +678,25 @@ fn after_a_page_that_could_not_be_read_a_switch_brings_the_words_and_rows_in() {
 	let (Some(first_row), Some(rest_row)) = (first.1, rest.1) else { panic!("the sidebar's rows are not drawn: {first:?}, {rest:?} at rest") };
 	assert!((first_row - rest_row).abs() > 12., "the sidebar's rows were whole in their place on the switch's first frame: {first_row} against {rest_row} at rest");
 }
+
+/// A page reached by a switch whose space is read again after a failed read, with no switch, as a
+/// retry or a reread does, shows its large words and the sidebar's rows at rest at once: only a
+/// switch slides them in.
+#[test]
+fn words_that_show_again_with_no_switch_are_at_rest_at_once() {
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| progress_full(clock::now_ms()), Place::Space { id: SPARSE.into(), page: SpacePage::Progress });
+	settle(&mut cx, window);
+	switch_to(&mut cx, window, FULL);
+	settle(&mut cx, window);
+	let rest = words_and_first_row(&mut cx, window);
+	let read = progress_full(clock::now_ms()).progress.remove(FULL).expect("the full space's progress");
+	let feed = cx.update(|cx| frame.read(cx).feed().clone());
+	cx.update(|cx| feed.update(cx, |feed, cx| feed.change(|data| _ = data.progress.insert(FULL.into(), Read::Failed("The space could not be read.".into())), cx)));
+	settle(&mut cx, window);
+	cx.update(|cx| feed.update(cx, |feed, cx| feed.change(|data| _ = data.progress.insert(FULL.into(), read), cx)));
+	next_frame(&mut cx, window);
+	let first = words_and_first_row(&mut cx, window);
+	assert!((first.0 - rest.0).abs() < 1., "the large words slid in with no switch: {first:?}, {rest:?} at rest");
+	let (Some(first_row), Some(rest_row)) = (first.1, rest.1) else { panic!("the sidebar's rows are not drawn: {first:?}, {rest:?} at rest") };
+	assert!((first_row - rest_row).abs() < 1., "the sidebar's rows slid in with no switch: {first_row} against {rest_row} at rest");
+}

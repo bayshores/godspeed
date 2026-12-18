@@ -27,8 +27,11 @@ pub(crate) struct SpaceMotion {
 	cover: Option<Channel>,
 	/// The space whose file pane was closed: the pane leaves first, then its file closes.
 	closing_pane: Option<SharedString>,
-	/// The space whose words were drawn last, its tab's place in the bar, and its words.
-	words: Option<(SharedString, usize, WordsChange<Rc<SpaceWords>>)>,
+	/// The tab's place in the bar of the space whose words were drawn last, and the words drawn,
+	/// each with its space.
+	words: Option<(usize, WordsChange<(SharedString, Rc<SpaceWords>)>)>,
+	/// The space, and its tab's place, whose page showed no words last, as it was not read.
+	blank: Option<(SharedString, usize)>,
 	/// The next space drawn came by a tab switch from another space's page, so its words slide.
 	slide: bool,
 	/// Whether the page drawn last was an empty space's, which stands in one column.
@@ -51,7 +54,7 @@ pub(crate) struct SpaceMotion {
 impl SpaceMotion {
 	pub(crate) fn new(cx: &App) -> SpaceMotion {
 		// Before its first layout the page is about as tall as the approved one.
-		SpaceMotion { epoch: cx.background_executor().now(), stacked: None, pane: None, cover: None, closing_pane: None, words: None, slide: false, empty: None, switched: false, crossing: false, laid: None, begun: false, measured: Rc::new(Cell::new((172., 210., 0., 172.))), sidebar_to_come: 0. }
+		SpaceMotion { epoch: cx.background_executor().now(), stacked: None, pane: None, cover: None, closing_pane: None, words: None, blank: None, slide: false, empty: None, switched: false, crossing: false, laid: None, begun: false, measured: Rc::new(Cell::new((172., 210., 0., 172.))), sidebar_to_come: 0. }
 	}
 
 	fn now(&self, cx: &App) -> f64 {
@@ -172,34 +175,37 @@ impl SpaceMotion {
 		}
 	}
 
-	/// The page shows no words, as while its space is not read: words a switch brings next come in.
-	pub(crate) fn no_words(&mut self) {
-		self.words = None;
+	/// The page of `space`, `tab`th in the bar, shows no words, as its space is not read: words a
+	/// switch to another space brings next come in. Its layout is not known, so the switch moves none.
+	pub(crate) fn no_words(&mut self, space: &SharedString, tab: usize) {
+		(self.words, self.blank, self.empty) = (None, Some((space.clone(), tab)), None);
 	}
 
 	/// The words to draw for `space`, whose tab is `tab`th in the bar, and whether they still
 	/// move. Another space's words drawn last slide out if the page came by a tab switch.
 	pub(crate) fn words(&mut self, space: &SharedString, tab: usize, words: Rc<SpaceWords>, cx: &App) -> (Vec<Layer<Rc<SpaceWords>>>, bool) {
 		let (now, pace) = (self.now(cx), self.pace(cx));
-		match &mut self.words {
-			Some((shown, _, change)) if shown == space => change.renew(words),
+		let way = |from: usize| if tab >= from { 1. } else { -1. };
+		// The tab of a page that showed none, its space not read, that a switch left.
+		let left_blank = self.blank.take().filter(|(was, _)| self.slide && was != space).map(|(_, from)| from);
+		match (&mut self.words, left_blank) {
+			(Some((_, change)), _) if change.words().0 == *space => change.renew((space.clone(), words)),
 			// Words the same as those shown hold still, whoever's they are.
-			Some((shown, at, change)) if **change.words() == *words => {
-				change.renew(words);
-				(*shown, *at) = (space.clone(), tab);
+			(Some((at, change)), _) if *change.words().1 == *words => {
+				change.renew((space.clone(), words));
+				*at = tab;
 			}
-			Some((shown, at, change)) if self.slide => {
-				let way = if tab >= *at { 1. } else { -1. };
-				let back = words.clone();
-				change.go(words, way, (cx.reduce_motion(), pace), now, move |left| **left == *back);
-				(*shown, *at) = (space.clone(), tab);
+			(Some((at, change)), _) if self.slide => {
+				let back = space.clone();
+				change.go((space.clone(), words), way(*at), (cx.reduce_motion(), pace), now, move |(left, _)| *left == back);
+				*at = tab;
 			}
-			// After a page that showed none, as one that could not be read, they come in.
-			None if self.slide => self.words = Some((space.clone(), tab, WordsChange::coming(words, 1., (cx.reduce_motion(), pace), now))),
-			_ => self.words = Some((space.clone(), tab, WordsChange::settled(words))),
+			(None, Some(from)) => self.words = Some((tab, WordsChange::coming((space.clone(), words), way(from), (cx.reduce_motion(), pace), now))),
+			_ => self.words = Some((tab, WordsChange::settled((space.clone(), words)))),
 		}
-		let change = self.words.as_ref().map(|(_, _, change)| change);
-		(change.map(|change| change.layers(now)).unwrap_or_default(), change.is_some_and(|change| change.moving(now)))
+		let Some((_, change)) = &self.words else { return (Vec::new(), false) };
+		let layers = change.layers(now).into_iter().map(|Layer { words: (_, words), opacity, shift, change }| Layer { words, opacity, shift, change });
+		(layers.collect(), change.moving(now))
 	}
 }
 

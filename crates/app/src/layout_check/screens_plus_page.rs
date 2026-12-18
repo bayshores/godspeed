@@ -252,9 +252,7 @@ fn shares(shots: &[headless::Picture], from: &headless::Picture, to: &headless::
 fn film(cx: &mut HeadlessAppContext, window: AnyWindowHandle, count: usize) -> Vec<headless::Picture> {
 	(0..count)
 		.map(|_| {
-			cx.background_executor.advance_clock(super::FRAME);
-			cx.run_until_parked();
-			cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+			super::step_frame(cx, window);
 			headless::picture(cx, window, "plus-send-frame")
 		})
 		.collect()

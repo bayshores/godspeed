@@ -26,16 +26,16 @@ struct Drawn {
 
 /// The sidebar's rows on their way from one space's to another's: the tab of the space shown, the
 /// change, which slides as the page's words do, how far down the lists were scrolled as it began,
-/// and whether the lists showed nothing last, their space not read.
+/// and the space, and its tab, whose lists showed nothing last, as it was not read.
 struct Rows {
 	epoch: Instant,
 	shown: Option<(usize, WordsChange<Drawn>)>,
 	scrolled: Pixels,
-	blank: bool,
+	blank: Option<(SharedString, usize)>,
 }
 
 fn rows_state(window: &mut Window, cx: &mut App) -> Entity<Rows> {
-	window.use_keyed_state("sidebar:rows", cx, |_, cx| Rows { epoch: cx.background_executor().now(), shown: None, scrolled: px(0.), blank: false })
+	window.use_keyed_state("sidebar:rows", cx, |_, cx| Rows { epoch: cx.background_executor().now(), shown: None, scrolled: px(0.), blank: None })
 }
 
 /// The rows drawn this frame: the space shown, last, and the spaces it replaces while they leave,
@@ -49,21 +49,22 @@ fn layers(sidebar: &SidebarParts, window: &mut Window, cx: &mut App) -> (Vec<Lay
 	let rows = rows_state(window, cx);
 	let (layers, moving, down) = rows.update(cx, |rows, cx| {
 		let now = seconds_since(rows.epoch, cx);
-		match &mut rows.shown {
-			Some((_, change)) if change.words().model.space.id == drawn.model.space.id => change.renew(drawn),
-			Some((at, change)) => {
-				let way = if tab >= *at { 1. } else { -1. };
+		let way = |from: usize| if tab >= from { 1. } else { -1. };
+		// The tab of lists that showed nothing, their space not read, that a switch left.
+		let left_blank = rows.blank.take().filter(|(was, _)| *was != drawn.model.space.id).map(|(_, from)| from);
+		match (&mut rows.shown, left_blank) {
+			(Some((_, change)), _) if change.words().model.space.id == drawn.model.space.id => change.renew(drawn),
+			(Some((at, change)), _) => {
 				let space = drawn.model.space.id.clone();
-				change.go(drawn, way, (cx.reduce_motion(), Pace::Zen), now, move |left| left.model.space.id == space);
+				change.go(drawn, way(*at), (cx.reduce_motion(), Pace::Zen), now, move |left| left.model.space.id == space);
 				*at = tab;
 				rows.scrolled = scroll.offset().y;
 			}
-			// Rows that come where the lists showed nothing come in; a sidebar that opens holds them.
-			None if std::mem::take(&mut rows.blank) => rows.shown = Some((tab, WordsChange::coming(drawn, 1., (cx.reduce_motion(), Pace::Zen), now))),
-			None => rows.shown = Some((tab, WordsChange::settled(drawn))),
+			// A sidebar that opens holds its rows.
+			(None, Some(from)) => rows.shown = Some((tab, WordsChange::coming(drawn, way(from), (cx.reduce_motion(), Pace::Zen), now))),
+			(None, None) => rows.shown = Some((tab, WordsChange::settled(drawn))),
 		}
-		let (layers, moving) = rows.shown.as_ref().map_or((Vec::new(), false), |(_, change)| (change.layers(now), change.moving(now)));
-		let along = if moving { layers.last().map_or(1., |newest| newest.opacity) } else { 1. };
+		let (layers, moving, along) = rows.shown.as_ref().map_or((Vec::new(), false, 1.), |(_, change)| (change.layers(now), change.moving(now), change.along(now) as f32));
 		let down = rows.scrolled * (1. - along);
 		if rows.scrolled != px(0.) {
 			scroll.set_offset(point(scroll.offset().x, down));
@@ -84,7 +85,7 @@ fn layers(sidebar: &SidebarParts, window: &mut Window, cx: &mut App) -> (Vec<Lay
 pub(crate) fn sidebar_lists(sidebar: &SidebarParts, window: &mut Window, cx: &mut App) -> AnyElement {
 	let model = &sidebar.model;
 	if model.shown.ready().is_none() {
-		rows_state(window, cx).update(cx, |rows, _| (rows.shown, rows.blank) = (None, true));
+		rows_state(window, cx).update(cx, |rows, _| (rows.shown, rows.blank) = (None, Some((model.space.id.clone(), model.tab))));
 		return div().into_any_element();
 	}
 	model.page.update(cx, |page, cx| page.flush_pending_find_clear(window, cx));

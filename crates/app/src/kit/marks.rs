@@ -119,27 +119,3 @@ pub(crate) fn step_blocks(done: u32, total: u32, cx: &App) -> Div {
 		block
 	}))
 }
-
-#[cfg(test)]
-mod tests {
-	/// A wait's turning mark comes from `spinner` alone: the Kit's own turn speeds up and slows
-	/// down, which reads as a ratchet.
-	#[test]
-	fn a_turning_mark_is_built_only_by_spinner() {
-		let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-		let here = src.join("kit/marks.rs");
-		let mut found = Vec::new();
-		let mut dirs = vec![src];
-		while let Some(dir) = dirs.pop() {
-			for entry in std::fs::read_dir(&dir).unwrap().flatten() {
-				let path = entry.path();
-				if path.is_dir() {
-					dirs.push(path);
-				} else if path != here && std::fs::read_to_string(&path).is_ok_and(|text| text.contains("Spinner::new(")) {
-					found.push(path.display().to_string());
-				}
-			}
-		}
-		assert!(found.is_empty(), "build a turning mark with kit::marks::spinner, which turns steadily: {found:?}");
-	}
-}

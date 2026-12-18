@@ -168,9 +168,15 @@ impl<T: Clone> WordsChange<T> {
 		now - self.start < self.pace.seconds(self.reduced) || self.leaving.iter().any(|layer| now - layer.start < layer.pace.seconds(layer.reduced))
 	}
 
+	/// How far the change that brought the words shown has gone at `now`, 0 to 1, from wherever
+	/// they were drawn as it began.
+	pub(crate) fn along(&self, now: f64) -> f64 {
+		self.pace.along(now - self.start, self.reduced)
+	}
+
 	/// How opaque the words shown are at `now`, and how far from their place.
 	fn entering(&self, now: f64) -> (f32, f32) {
-		let e = self.pace.along(now - self.start, self.reduced);
+		let e = self.along(now);
 		let (opacity, shift) = self.from;
 		((f64::from(opacity) + (1. - f64::from(opacity)) * e) as f32, if self.reduced { 0. } else { (1. - e) as f32 * shift })
 	}

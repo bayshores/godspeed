@@ -1,7 +1,7 @@
 //! Headless Mac tests for Wave P3 craft:
 //! - the wait's moving parts in `pencil.rs` under reduced motion (0 frames at rest)
 //! - Open-book choice plates, the homework split, waiting desk (`WorkStripes`, the shimmering
-//!   sentence, `PencilLine`, `.lh-paper`), and collapsible 1-line answered cards + superscript citations.
+//!   sentence, `PencilLine`, the paper of the file read), and collapsible 1-line answered cards + superscript citations.
 //!
 //! When `GS_P3_SHOTS` is set to a directory path, also writes 1500×900 PNG screenshots of all 4
 //! lesson states for visual inspection.
@@ -224,7 +224,7 @@ fn choice_plates_and_visual_shots() {
 	advance(&mut cx, window, 500);
 	maybe_save(&mut cx, window, "p3-2-homework-split");
 
-	// Switch to waiting desk with WorkStripes, the shimmering sentence, the steps' still pencil, and .lh-paper slip.
+	// Switch to waiting desk with WorkStripes, the shimmering sentence, the steps' still pencil, and the paper of the file read.
 	let img = image::RgbaImage::from_pixel(120, 64, image::Rgba([245, 245, 242, 255]));
 	let mut png = Vec::new();
 	img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();

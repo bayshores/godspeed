@@ -42,7 +42,7 @@ pub(crate) use self::sidebar::sidebar_lists;
 pub(crate) fn progress(model: &ProgressModel, room: Room, outgoing: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	if !matches!(model.shown, Read::Ready(_)) {
 		if !outgoing {
-			model.page.update(cx, |p, _| p.motion.no_words());
+			model.page.update(cx, |p, _| p.motion.no_words(&model.space.id, model.tab));
 			corner_room::tell(PageParts { space: model.space.id.clone(), window: window.viewport_size(), whole: corner_room::whole(cx), room: room.size, parts: None, file: None, title_obstacles: Vec::new() }, window, cx);
 		}
 		let body = part(

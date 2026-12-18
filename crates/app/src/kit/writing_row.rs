@@ -4,6 +4,7 @@
 //! shrinks. The pages pass their own keys; this file knows no page.
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui_kit::base::Interpolate as _;
 use gpui_kit::component::{Size, h_flex, v_flex};
@@ -18,6 +19,7 @@ use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::compose::is_short;
 use crate::motion::glide::{comes_and_goes, glide, glide_open_held, glide_width};
+use crate::motion::moment::Moment;
 use crate::motion::swap::Swap;
 use crate::motion::{self, Travel};
 use crate::writing::WritingBox;
@@ -178,14 +180,21 @@ pub(crate) fn send_key(page: &str, key: RowKey, nothing_to_send: bool, space_col
 	glide_width(&format!("{page}:{thing}"), body, window, cx)
 }
 
-/// The failure over the row, in a well that glides open above it and shut again. Leaving, it keeps
-/// its last words, fading and inert.
+/// The failure over the row, in a well that glides open above it, its words fading in, and shut
+/// again. Leaving, it keeps its last words, which the glide fades, inert.
 fn failure_well(page: &str, failure: Option<Failure>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let open = failure.is_some();
-	let fade = cx.look().moves.key;
-	let shown = window.with_element_namespace(ElementId::Name(format!("{page}:failure").into()), |window| motion::to("shown", if open { 1. } else { 0. }, fade, Travel::Tone, window, cx));
 	// The gap under it is inside its glide, so it opens and shuts with it.
-	glide_open_held(&format!("{page}:error"), failure, |failure, window, cx| div().w_full().pb(px(10.)).opacity(shown).child(error_well(page, failure, window, cx)).into_any_element(), window, cx)
+	glide_open_held(
+		&format!("{page}:error"),
+		failure,
+		|failure, window, cx| {
+			let came = Moment::first_drawn(ElementId::Name(format!("{page}:failure-came").into()), window, cx);
+			let shown = came.at(cx.look().moves.key, Duration::ZERO, Travel::Tone, window, cx);
+			div().w_full().pb(px(10.)).opacity(shown).child(error_well(page, failure, window, cx)).into_any_element()
+		},
+		window,
+		cx,
+	)
 }
 
 fn error_well(page: &str, failure: Failure, window: &mut Window, cx: &mut App) -> AnyElement {

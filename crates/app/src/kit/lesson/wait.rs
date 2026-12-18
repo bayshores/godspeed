@@ -1,8 +1,8 @@
 //! The wait, at the end of the reading column while the teacher works: `WorkStripes` top edge,
 //! a still mark beside the shimmering sentence (`1000ms` sweep), the wait's one live part, the
 //! teacher's steps rising in with a still pencil on the active step, `PencilLine::full` at the foot
-//! of streaming replies, `.lh-paper` desk slip with `900ms` `.lh-read-mark`, and any approval cards
-//! with Deny and Allow.
+//! of streaming replies, the paper of the file the teacher reads (`reading_row`) with its read mark
+//! drawing in `900ms`, and any approval cards with Deny and Allow.
 
 use std::time::Duration;
 

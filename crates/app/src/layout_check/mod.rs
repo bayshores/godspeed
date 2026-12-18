@@ -126,6 +126,13 @@ fn open(width: f32, data: impl FnOnce(Instant) -> Snapshot, place: Place) -> (He
 	open_in(size(px(width), px(HEIGHT)), data, place)
 }
 
+/// One frame of a 120 Hz screen: the clock moves a frame, what it woke runs and the window draws.
+fn step_frame(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+	cx.background_executor.advance_clock(FRAME);
+	cx.run_until_parked();
+	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+}
+
 /// As `open`, in a window of `window`.
 fn open_in(window: Size<Pixels>, data: impl FnOnce(Instant) -> Snapshot, place: Place) -> (HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
 	open_frame(window, data, place, true)
