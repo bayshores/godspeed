@@ -197,31 +197,7 @@ fn document_head(
 		)
 		.child(close_btn);
 
-	let pager = pdf_info.map(|(cur, total)| {
-		let on_prev = file.on_page.clone();
-		let on_next = file.on_page.clone();
-		let prev = Key::new(ctl(PAGE, "prev-page"), KeyKind::Tile)
-			.size(tokens.size.key)
-			.justify_center()
-			.disabled(cur <= 1)
-			.tip("Previous page")
-			.child(PixelIcon::new(PixelGlyph::Chevron).rotate(180).size(px(12.)).color(tokens.text.one))
-			.on_click(move |_, window, cx| on_prev(cur.saturating_sub(1), window, cx));
-		let next = Key::new(ctl(PAGE, "next-page"), KeyKind::Tile)
-			.size(tokens.size.key)
-			.justify_center()
-			.disabled(cur >= total)
-			.tip("Next page")
-			.child(PixelIcon::new(PixelGlyph::Chevron).size(px(12.)).color(tokens.text.one))
-			.on_click(move |_, window, cx| on_next(cur + 1, window, cx));
-		h_flex()
-			.flex_none()
-			.items_center()
-			.gap(px(4.))
-			.child(prev)
-			.child(Words::new(format!("{cur} / {total}"), Role::Count, tokens.text.two).named(PAGE, "page-count"))
-			.child(next)
-	});
+	let pager = pdf_info.map(|(cur, total)| pdf_pager(cur, total, &file.on_page, cx));
 
 	let enlarge_btn = file.on_enlarge.as_ref().filter(|_| can_enlarge).map(|cb| {
 		let on_enlarge = cb.clone();
@@ -288,6 +264,33 @@ fn document_head(
 		.children(nav_row)
 		.child(action_row)
 		.test_support()
+		.into_any_element()
+}
+
+fn pdf_pager(cur: usize, total: usize, on_page: &OnPageChange, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let (on_prev, on_next) = (on_page.clone(), on_page.clone());
+	let prev = Key::new(ctl(PAGE, "prev-page"), KeyKind::Tile)
+		.size(tokens.size.key)
+		.justify_center()
+		.disabled(cur <= 1)
+		.tip("Previous page")
+		.child(PixelIcon::new(PixelGlyph::Chevron).rotate(180).size(px(12.)).color(tokens.text.one))
+		.on_click(move |_, window, cx| on_prev(cur.saturating_sub(1), window, cx));
+	let next = Key::new(ctl(PAGE, "next-page"), KeyKind::Tile)
+		.size(tokens.size.key)
+		.justify_center()
+		.disabled(cur >= total)
+		.tip("Next page")
+		.child(PixelIcon::new(PixelGlyph::Chevron).size(px(12.)).color(tokens.text.one))
+		.on_click(move |_, window, cx| on_next(cur + 1, window, cx));
+	h_flex()
+		.flex_none()
+		.items_center()
+		.gap(px(4.))
+		.child(prev)
+		.child(Words::new(format!("{cur} / {total}"), Role::Count, tokens.text.two).named(PAGE, "page-count"))
+		.child(next)
 		.into_any_element()
 }
 
