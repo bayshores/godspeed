@@ -17,6 +17,9 @@ use crate::motion::words::{Layer, Pace, WordsChange};
 /// Closer than this share of the way, the layout is at rest.
 const REST: f64 = 0.001;
 
+/// A space's words, with the space they are of.
+type OfSpace = (SharedString, Rc<SpaceWords>);
+
 pub(crate) struct SpaceMotion {
 	/// The moment its springs count their seconds from.
 	epoch: Instant,
@@ -29,7 +32,7 @@ pub(crate) struct SpaceMotion {
 	closing_pane: Option<SharedString>,
 	/// The tab's place in the bar of the space whose words were drawn last, and the words drawn,
 	/// each with its space.
-	words: Option<(usize, WordsChange<(SharedString, Rc<SpaceWords>)>)>,
+	words: Option<(usize, WordsChange<OfSpace>)>,
 	/// The space, and its tab's place, whose page showed no words last, as it was not read.
 	blank: Option<(SharedString, usize)>,
 	/// The next space drawn came by a tab switch from another space's page, so its words slide.
