@@ -106,21 +106,22 @@ pub(crate) fn sidebar_lists(spec: SidebarListsSpec<'_>, window: &mut Window, cx:
 	);
 	let files = files_section(&spec, finding, window, cx);
 	let made = (!spec.made.is_empty()).then(|| made_list(PAGE, spec.made, &spec.on_open_file, spec.frame, window, cx));
-	let lists = v_flex().w_full().gap(px(14.)).pb(px(12.)).child(chats).child(files).children(made);
-	let scroller = div().id(reg("scroll:sidebar")).flex_1().min_h_0().w_full().overflow_y_scroll().track_scroll(spec.scroll).child(lists).test_support();
-	let body = under_panel_fades(scroller, spec.scroll).flex_1().min_h_0();
-	let content = v_flex().w_full().h_full().min_h_0().min_w_0().gap(px(8.)).child(find).child(overview).child(body);
-	drop_zone_fill(
+	let files_and_below = v_flex().w_full().flex_1().gap(px(14.)).child(files).children(made);
+	let files_drop = drop_zone_fill(
 		DropSpec {
-			id: reg_fills("sidebar:drop", "fills the sidebar so files can be dropped anywhere on it"),
+			id: reg_fills("sidebar:drop", "fills the Files section to the bottom of the sidebar so files can be dropped there"),
 			page: PAGE,
 			thing: "files".into(),
 			label: "Drop files or a folder here".into(),
 		},
-		content,
+		files_and_below,
 		spec.on_drop_paths,
 		cx,
-	)
+	);
+	let lists = v_flex().w_full().min_h_full().gap(px(14.)).pb(px(12.)).child(chats).child(files_drop);
+	let scroller = div().id(reg("scroll:sidebar")).flex_1().min_h_0().w_full().overflow_y_scroll().track_scroll(spec.scroll).child(lists).test_support();
+	let body = under_panel_fades(scroller, spec.scroll).flex_1().min_h_0();
+	v_flex().w_full().h_full().min_h_0().min_w_0().gap(px(8.)).child(find).child(overview).child(body).into_any_element()
 }
 
 /// Where the files list starts in the scroll when it follows `chats` chat rows, near enough for

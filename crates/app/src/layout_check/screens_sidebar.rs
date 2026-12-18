@@ -170,17 +170,31 @@ fn the_sidebar_accepts_dropped_files_and_shows_overlay_only_while_dragging() {
 	assert!(sidebar_shown(&mut cx, window), "the sidebar is open at 1100");
 
 	let drop_label = ElementId::Name("txt:sidebar:files-drop".into());
-	let (panel, drop_bounds, rest_has_overlay) = cx
+	let (panel, files_head, drop_bounds, rest_has_overlay) = cx
 		.update_window(window, |_, window, _| {
 			(
 				region_bounds(window, "reg:sidebar").expect("the sidebar is drawn"),
+				region_bounds(window, "reg:sidebar:head").expect("the Files header is drawn"),
 				region_bounds(window, "reg:sidebar:drop").expect("the sidebar drop zone is drawn"),
 				window.try_find(drop_label.clone()).is_some(),
 			)
 		})
 		.unwrap();
 	assert!(!rest_has_overlay, "drop overlay should not mount at rest");
-	assert!(f32::from(drop_bounds.size.height) > f32::from(panel.size.height) * 0.9, "drop zone should fill the sidebar height");
+	assert!(
+		(f32::from(drop_bounds.top()) - f32::from(files_head.top())).abs() < 2.,
+		"drop zone should start at the Files section (drop top {}, files head top {})",
+		f32::from(drop_bounds.top()),
+		f32::from(files_head.top())
+	);
+	assert!(
+		f32::from(drop_bounds.top()) > f32::from(panel.top()) + 80.,
+		"drop zone should not cover Find, Space overview, or Chats"
+	);
+	assert!(
+		f32::from(panel.bottom()) - f32::from(drop_bounds.bottom()) < 30.,
+		"drop zone should span all the way down to the bottom of the sidebar"
+	);
 
 	let center = drop_bounds.center();
 	cx.update_window(window, |_, window, cx| {

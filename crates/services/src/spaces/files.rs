@@ -167,13 +167,16 @@ fn add_file(app: &Arc<App>, space_id: &str, name: &str, bytes: &[u8], kind: Opti
 	// Held from the check to the list entry: a space deleted in between would leave the copy in a
 	// folder nothing lists.
 	let _held = app.locks.lock(LockKey::Space(space_id));
-	if app.stores.spaces.get_space(space_id).is_none() {
+	let Some(record) = app.stores.spaces.get_space(space_id) else {
 		return no_space();
-	}
+	};
 	if let Some(problem) = copied_file_problem(name, bytes) {
 		return fail("unsupported_type", problem);
 	}
 	let clean = safe_name(name);
+	if record["files"].items().iter().any(|f| f["name"].str_or_empty().eq_ignore_ascii_case(&clean)) {
+		return fail("duplicate_name", format!("This space already has a file named {clean}."));
+	}
 	let id = new_file_id();
 	let Ok(dir) = app.stores.spaces.files_dir(space_id) else { return no_space() };
 	let abs = dir.join(&id).join(&clean);
@@ -452,5 +455,22 @@ mod tests {
 		let failure = result.expect_err("a failed list save must fail the add");
 		assert_eq!(failure.code, "save_failed");
 		assert!(std::fs::read_dir(&files_dir).unwrap().next().is_none(), "the unsaved copy is removed");
+	}
+
+	#[test]
+	fn adding_a_duplicate_file_name_is_rejected() {
+		let root = scratch_dir("duplicate-name");
+		let app = test_app(&root);
+		let space = app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap();
+		let id = space["id"].as_str().unwrap().to_owned();
+		add_copied_file(&app, &id, "Lecture 1.pdf", b"%PDF-1.4\nfirst").unwrap();
+
+		let exact = add_copied_file(&app, &id, "Lecture 1.pdf", b"%PDF-1.4\nsecond").expect_err("exact duplicate must fail");
+		assert_eq!(exact.code, "duplicate_name");
+		let case_diff = add_copied_file(&app, &id, "lecture 1.pdf", b"%PDF-1.4\nthird").expect_err("case-insensitive duplicate must fail");
+		assert_eq!(case_diff.code, "duplicate_name");
+
+		let saved = app.stores.spaces.get_space(&id).unwrap();
+		assert_eq!(saved["files"].items().len(), 1);
 	}
 }
