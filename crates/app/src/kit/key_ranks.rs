@@ -72,9 +72,15 @@ pub(super) fn animate_key(input: &RankInput<'_>, over: bool, pressed_down: bool,
 		let hover_t = motion::to("hover", if over { 1. } else { 0. }, mv, Travel::Tone, window, cx).clamp(0., 1.);
 		let push = cx.look().tokens.glass.push;
 		// A list's sliding fill draws its own hover and is the open tab's lit glass, so the key adds
-		// only the press's white over it.
+		// only the press's white over it. A key just picked lets go of its own hover and press tone
+		// in the pointer's tenth of a second, as the pick's glass glides to it, so it is never a
+		// second lit tile beside the glass for longer.
 		let shown = if input.picked && input.slid && input.kind != KeyKind::BarTile {
-			if held > 0. { Glass { fill: gpui_kit::white().opacity(press::white_over_hover(held, cx)), ..rest } } else { rest }
+			if picked >= 1. {
+				if held > 0. { Glass { fill: gpui_kit::white().opacity(press::white_over_hover(held, cx)), ..rest } } else { rest }
+			} else {
+				pushed(rest, &push, (hover_t + held) * (1. - picked))
+			}
 		} else {
 			pushed(rest, &push, hover_t + held)
 		};
@@ -198,5 +204,50 @@ mod tests {
 			let ratio = contrast_ratio(rgb(under.blend(tokens.text.one)), rgb(under));
 			assert!(ratio >= 4.5, "over {over}: {ratio:.2}");
 		}
+	}
+
+	/// A key that is pressed and then picked, one frame at a time: the alpha of its own fill.
+	fn alphas_when_picked_after_a_press() -> Vec<f32> {
+		struct Probe {
+			state: Rc<Cell<(bool, bool)>>,
+			seen: Rc<Cell<f32>>,
+		}
+		impl Render for Probe {
+			fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+				let id = ctl("test", "rank-probe");
+				let (picked, down) = self.state.get();
+				let input = RankInput { id: &id, kind: KeyKind::Row, picked, slid: true, fill_share: 1., radius: px(10.), custom_fill: None };
+				self.seen.set(animate_key(&input, true, down, window, cx).glass.fill.a);
+				div().size_full()
+			}
+		}
+		let mut cx = crate::headless::context();
+		let (state, seen) = (Rc::new(Cell::new((false, true))), Rc::new(Cell::new(0.)));
+		let (probe_state, probe_seen) = (state.clone(), seen.clone());
+		let (window, _) = crate::headless::open(&mut cx, size(px(200.), px(80.)), |_, cx| cx.new(|_| Probe { state: probe_state, seen: probe_seen }));
+		let frame = |cx: &mut gpui_kit::HeadlessAppContext| {
+			cx.background_executor.advance_clock(Duration::from_micros(8333));
+			cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+			seen.get()
+		};
+		for _ in 0..30 {
+			frame(&mut cx);
+		}
+		let held = seen.get();
+		state.set((true, false));
+		let mut alphas = vec![held];
+		alphas.extend((0..30).map(|_| frame(&mut cx)));
+		alphas
+	}
+
+	/// The pointer let go on a key of a sliding pick: its own pressed tone goes in the pointer's tenth
+	/// of a second, never in a frame, and the pick's glass glides to it alone.
+	#[test]
+	fn a_key_just_picked_gives_up_its_own_tone_over_a_tenth_of_a_second_not_at_once() {
+		let alphas = alphas_when_picked_after_a_press();
+		let first = alphas[0];
+		assert!(first > 0.1, "the held key shows its own tone: {first}");
+		assert!(alphas.windows(2).all(|pair| (pair[0] - pair[1]).abs() <= first / 4.), "its tone jumped: {alphas:?}");
+		assert!(alphas[14] < 0.01, "its own tone lingers past a tenth of a second: {alphas:?}");
 	}
 }

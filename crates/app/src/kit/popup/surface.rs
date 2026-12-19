@@ -1,6 +1,6 @@
 //! How a pop-up looks: the window's own background inside it under the panel's glass, the way a
-//! hanging one grows down out of its bar, the way a sheet's edge glides to its rows' height, and
-//! how tall a floating one may grow.
+//! hanging one fades at its bar, the way a sheet grows down out of its bar and its edge glides to
+//! its rows' height, and how tall a floating one may grow.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -8,13 +8,14 @@ use std::time::Duration;
 
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Hsla, Pixels, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Div, ElementId, Hsla, Pixels, Stateful, TestSupportExt as _, Window, div, px};
 
 use super::place::POPUP_EDGE;
 use super::{PopupPhase, least};
 use crate::kit::pixel;
 use crate::kit::reg;
 use crate::look::ActiveLook as _;
+use crate::look::moves::Move;
 use crate::motion::{Travel, to};
 
 /// How a pop-up's surface is drawn: its fill, its size, and for a body with a limit of its own the
@@ -41,57 +42,41 @@ impl Size {
 }
 
 /// `body` on a pop-up's surface, the region `reg:<name>`, in glass over the window's own
-/// background. Hanging, it grows down out of the top bar and shrinks back into it; floating, it is
-/// held to the room on its side of its key and scrolls inside (`capped`).
+/// background. Hanging, it fades in and out in place at its bar, as a floating one does; floating,
+/// it is held to the room on its side of its key and scrolls inside (`capped`).
 pub(crate) fn surface(name: &str, look: Surface, phase: PopupPhase, hang: bool, body: AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
 	let body = if hang { body } else { capped(name, &look, phase, body, cx) };
-	drawn(name, look, hang.then_some((phase, Leave::Shrinks)), body, window, cx)
+	let fade = hang.then(|| {
+		let enter = cx.look().moves.pop.enter;
+		hang_share(phase, enter, window, cx)
+	});
+	plain(name, look, body, window, cx).opacity(fade.unwrap_or(1.)).test_support().into_any_element()
 }
 
-/// `body` on the surface of a sheet under its key: it grows down out of the top bar as a hanging
-/// pop-up does, its edge glides when its rows change height, and it leaves with a fade at its full
-/// height.
+/// A pop-up's box: the window's own background and the panel's glass under `body`.
+fn plain(name: &str, look: Surface, body: AnyElement, window: &Window, cx: &App) -> Stateful<Div> {
+	div().relative().w(width_of(&look, window)).px(look.size.across).py(look.size.down).child(pixel::popup_backdrop(look.fill, cx)).child(body).id(reg(name))
+}
+
+/// The Kit keeps a pop-up `POPUP_EDGE` from the window's edge on both sides.
+fn width_of(look: &Surface, window: &Window) -> Pixels {
+	look.size.width.min((window.viewport_size().width - POPUP_EDGE * 2.).max(px(140.)))
+}
+
+/// `body` on the surface of a sheet under its key: it grows down out of the top bar, its edge glides
+/// when its rows change height, and it leaves with a fade from the height it had reached.
 pub(crate) fn sheet_surface(name: &str, look: Surface, phase: PopupPhase, body: AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
-	drawn(name, look, Some((phase, Leave::Fades)), body, window, cx)
-}
-
-/// How a hanging surface leaves.
-#[derive(Clone, Copy, PartialEq)]
-enum Leave {
-	Shrinks,
-	Fades,
-}
-
-fn drawn(name: &str, look: Surface, hang: Option<(PopupPhase, Leave)>, body: AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
-	let reg_id = reg(name);
-	// The Kit keeps a pop-up `POPUP_EDGE` from the window's edge on both sides.
-	let max_w = (window.viewport_size().width - POPUP_EDGE * 2.).max(px(140.));
-	let width = look.size.width.min(max_w);
-	let Some((phase, leave)) = hang else {
-		return div().relative().w(width).px(look.size.across).py(look.size.down).child(pixel::popup_backdrop(look.fill, cx)).child(body).id(reg_id).test_support().into_any_element();
-	};
+	let width = width_of(&look, window);
 	let full_h = window.use_keyed_state(ElementId::Name(format!("popup-h:{name}").into()), cx, |_, _| Rc::new(Cell::new(None::<Pixels>))).read(cx).clone();
-	let (reveal, fade_opacity) = hang_motion(phase, leave, window, cx);
+	let (reveal, opacity) = sheet_motion(phase, window, cx);
 	let measure = full_h.clone();
 	let measured = full_h.get();
-	let padded = div().w(width).px(look.size.across).py(look.size.down);
-	// The glass of a menu grows with its box and is cut with it; a sheet's glass is its clip's.
-	let padded = if leave == Leave::Shrinks { padded.relative().child(pixel::popup_backdrop(look.fill, cx)) } else { padded };
-	let content = padded.child(body).on_prepaint(move |bounds, window, _| {
+	let content = div().w(width).px(look.size.across).py(look.size.down).child(body).on_prepaint(move |bounds, window, _| {
 		let h = Some(bounds.size.height);
 		if measure.replace(h) != h {
 			crate::motion::redraw_next_frame(window);
 		}
 	});
-	if leave == Leave::Shrinks {
-		// Unmeasured, it shows nothing for its first frame rather than its full height.
-		let clipped = if reveal < 0.999 {
-			div().id(reg_id).w(width).h(measured.unwrap_or(px(0.)) * reveal).overflow_hidden().child(content)
-		} else {
-			div().id(reg_id).w(width).child(content)
-		};
-		return clipped.opacity(fade_opacity).test_support().into_any_element();
-	}
 	// The glass takes the glided height, so the sheet's edge is where the glide has it. It sits
 	// beside the clip that cuts the rows, not in it, so its shadow falls outside the edge.
 	let mv = cx.look().moves.glide;
@@ -100,11 +85,11 @@ fn drawn(name: &str, look: Surface, hang: Option<(PopupPhase, Leave)>, body: Any
 	// keeping every child at its exact resting position (never squeezed or shifted).
 	let clip = div().size_full().overflow_hidden().opacity(reveal).child(content);
 	div()
-		.id(reg_id)
+		.id(reg(name))
 		.relative()
 		.w(width)
 		.h(height.unwrap_or(px(0.)) * reveal)
-		.opacity(fade_opacity)
+		.opacity(opacity)
 		.child(pixel::popup_backdrop(look.fill, cx))
 		.child(clip)
 		.test_support()
@@ -120,27 +105,40 @@ fn capped(name: &str, look: &Surface, phase: PopupPhase, body: AnyElement, cx: &
 	div().id(reg(&format!("scroll:{name}"))).w_full().max_h(most.max(least(cx))).overflow_y_scroll().child(body).test_support().into_any_element()
 }
 
-/// How far a hanging pop-up has come in, from 0 to 1: it opens on `moves.dialog.enter` and leaves
-/// on `moves.pop.leave`, at `travel`'s pace. The page behind a sheet recedes by the same share, so
-/// the two move together.
-pub(super) fn hang_share(phase: PopupPhase, travel: Travel, window: &mut Window, cx: &App) -> f32 {
-	let (enter, leave) = {
-		let moves = &cx.look().moves;
-		(moves.dialog.enter, moves.pop.leave)
-	};
+/// How far a hanging pop-up has come in, from 0 to 1: it opens on `enter` and leaves on
+/// `moves.pop.leave`, a fade both ways. One that leaves part of the way in leaves from where it
+/// had come. The page behind a sheet recedes by the same share, so the two move together.
+pub(super) fn hang_share(phase: PopupPhase, enter: Move, window: &mut Window, cx: &App) -> f32 {
+	let leave = cx.look().moves.pop.leave;
 	match (phase.open, phase.opened, phase.closing) {
-		(true, Some(opened), _) => opened.at(enter, Duration::ZERO, travel, window, cx),
+		(true, Some(opened), _) => opened.at(enter, Duration::ZERO, Travel::Tone, window, cx),
 		(true, None, _) => 1.,
-		(false, _, Some(closing)) => 1. - closing.at(leave, Duration::ZERO, travel, window, cx),
+		(false, opened, Some(closing)) => {
+			let reached = opened.map_or(1., |opened| opened.share_at(closing, (enter, Duration::ZERO), Travel::Tone, cx));
+			reached * (1. - closing.at(leave, Duration::ZERO, Travel::Tone, window, cx))
+		}
 		(false, _, None) => 0.,
 	}
 }
 
-/// How far a hanging surface has grown down (`0..=1`) and its surface opacity (`0..=1`). One that
-/// fades as it leaves keeps its full height, as every one does under reduced motion.
-fn hang_motion(phase: PopupPhase, leave: Leave, window: &mut Window, cx: &App) -> (f32, f32) {
-	if !phase.open && (leave == Leave::Fades || cx.reduce_motion()) {
-		return (1., hang_share(phase, Travel::Tone, window, cx));
+/// How far a sheet has grown down (`0..=1`) and its opacity (`0..=1`). It grows open and leaves by
+/// fading at the height it had reached. Under reduced motion it does not grow: it fades in and out
+/// at its full height.
+fn sheet_motion(phase: PopupPhase, window: &mut Window, cx: &App) -> (f32, f32) {
+	let (enter, leave) = {
+		let moves = &cx.look().moves;
+		(moves.dialog.enter, moves.pop.leave)
+	};
+	if cx.reduce_motion() {
+		return (1., hang_share(phase, enter, window, cx));
 	}
-	(hang_share(phase, Travel::Place, window, cx), 1.)
+	match (phase.open, phase.opened, phase.closing) {
+		(true, Some(opened), _) => (opened.at(enter, Duration::ZERO, Travel::Place, window, cx), 1.),
+		(true, None, _) => (1., 1.),
+		(false, opened, Some(closing)) => {
+			let grown = opened.map_or(1., |opened| opened.share_at(closing, (enter, Duration::ZERO), Travel::Place, cx));
+			(grown, 1. - closing.at(leave, Duration::ZERO, Travel::Tone, window, cx))
+		}
+		(false, _, None) => (1., 0.),
+	}
 }

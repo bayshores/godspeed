@@ -3,8 +3,9 @@
 //! the keys back where they were. A floating pop-up sits 4 pt off its trigger, has a rim and
 //! translates 4 pt on enter (160 ms) and exit (110 ms). A pop-up opened from a key in a bar hangs
 //! from it, as Tauri's `.lh-hang`: it starts at the bar's lower edge with one side lined up with
-//! its key, has no rim, is square where it meets the bar, grows down out of it (220 ms) with the
-//! bar stepping out into it on both sides, and its menu rows arrive after it, top first.
+//! its key and has no rim. A menu or card hanging there fades in and out in place; a sheet grows
+//! down out of the bar (220 ms) and fades out from the height it had reached. One that is sent off
+//! part of the way in leaves from where it is drawn.
 
 mod place;
 mod surface;
@@ -58,29 +59,15 @@ fn least(cx: &App) -> Pixels {
 	cx.look().tokens.menu.row * 3.
 }
 
-impl PopupPhase {
-	/// Evaluates a staggered child entrance (`50ms + 28ms * index.min(4)`, `160ms` ease-out) or
-	/// fade-out on close (`110ms` ease-in). Returns `(opacity, travel_0_to_1)`.
-	pub(crate) fn row_motion(&self, index: usize, window: &mut Window, cx: &App) -> (f32, f32) {
-		let pop = cx.look().moves.pop;
-		if !self.open {
-			let left = self.closing.map_or(1., |m| m.at(pop.leave, Duration::ZERO, Travel::Tone, window, cx));
-			return (1. - left, 1.);
-		}
-		let Some(opened) = self.opened else { return (1., 1.) };
-		let delay = Duration::from_millis(50 + 28 * (index.min(4) as u64));
-		let opacity = opened.at(pop.enter, delay, Travel::Tone, window, cx);
-		let slide = opened.at(pop.enter, delay, Travel::Place, window, cx);
-		(opacity, slide)
-	}
-}
-
 /// An anchored pop-up's state, kept between frames by its id.
 pub(crate) struct PopupState {
 	open: bool,
 	opened: Option<Moment>,
 	closing: Option<Moment>,
 	open_gen: u64,
+	/// Whether the key was pressed while the pop-up showed open, so its release closes rather than
+	/// opens: the press outside the pop-up has already closed it.
+	pressed_open: bool,
 	focus: FocusHandle,
 	back_to: Option<FocusHandle>,
 	on_open: Option<OnAction>,
@@ -89,7 +76,7 @@ pub(crate) struct PopupState {
 
 impl PopupState {
 	fn new(cx: &mut App) -> PopupState {
-		PopupState { open: false, opened: None, closing: None, open_gen: 0, focus: cx.focus_handle(), back_to: None, on_open: None, on_cancel: None }
+		PopupState { open: false, opened: None, closing: None, open_gen: 0, pressed_open: false, focus: cx.focus_handle(), back_to: None, on_open: None, on_cancel: None }
 	}
 
 	pub(crate) fn is_open(&self) -> bool {
@@ -223,7 +210,8 @@ pub(crate) fn recede_share(id: &str, window: &mut Window, cx: &App) -> f32 {
 		let state = state.read(cx);
 		PopupPhase { open: state.open, opened: state.opened, closing: state.closing, open_gen: state.open_gen, room: None }
 	};
-	surface::hang_share(phase, Travel::Tone, window, cx)
+	let enter = cx.look().moves.dialog.enter;
+	surface::hang_share(phase, enter, window, cx)
 }
 
 /// Opens the pop-up `id` from outside its trigger. Safe to call from event handlers outside render.
@@ -260,6 +248,9 @@ pub(crate) struct HostSpec {
 	pub(crate) anchor: Anchor,
 	/// Hangs from the lower edge of the bar its trigger is in; the body draws it with `surface`.
 	pub(crate) hang: bool,
+	/// Opens and closes as the press is let go on the key, so a press dragged off it does nothing;
+	/// else on the press, as a menu's key does.
+	pub(crate) on_release: bool,
 	pub(crate) on_open: Option<OnAction>,
 	pub(crate) on_key: Option<OnKey>,
 	/// The most height a body whose list changes while open can take. A floating pop-up picks its
@@ -278,11 +269,57 @@ fn popup_motion(hang: bool, anchor: Anchor, phase: PopupPhase, window: &mut Wind
 			opened.at(pop.enter, Duration::ZERO, Travel::Tone, window, cx),
 			travel_offset(anchor, pop.travel, opened.at(pop.enter, Duration::ZERO, Travel::Place, window, cx)),
 		),
-		(false, _, Some(closing)) => (
-			1. - closing.at(pop.leave, Duration::ZERO, Travel::Tone, window, cx),
-			travel_offset(anchor, pop.travel, 1. - closing.at(pop.leave, Duration::ZERO, Travel::Place, window, cx)),
-		),
+		(false, opened, Some(closing)) => {
+			// It leaves from how far in it had come, so one sent off early does not jump to whole first.
+			let reached = |travel| opened.map_or(1., |opened| opened.share_at(closing, (pop.enter, Duration::ZERO), travel, cx));
+			(
+				reached(Travel::Tone) * (1. - closing.at(pop.leave, Duration::ZERO, Travel::Tone, window, cx)),
+				travel_offset(anchor, pop.travel, reached(Travel::Place) * (1. - closing.at(pop.leave, Duration::ZERO, Travel::Place, window, cx))),
+			)
+		}
 		_ => (1., px(0.)),
+	}
+}
+
+/// `popup` with its key's presses wired: a menu's key toggles on the press; a sheet's opens on the
+/// release, and closes on it when the press found it open (the press outside has already closed it).
+fn wire_trigger(popup: gpui_kit::base::Popup, state: &Entity<PopupState>, (on_release, is_open, parent): (bool, bool, gpui_kit::EntityId)) -> gpui_kit::base::Popup {
+	let popup = popup.key_context(TRIGGER_CONTEXT).on_action({
+		let state = state.clone();
+		move |_: &Confirm, window, cx| {
+			state.update(cx, |state, cx| state.toggle(window, cx));
+			cx.notify(parent);
+		}
+	});
+	if on_release {
+		popup
+			.on_mouse_down(MouseButton::Left, {
+				let state = state.clone();
+				move |_, _, cx| {
+					// The bar behind the key would take the press for a window drag.
+					cx.stop_propagation();
+					state.update(cx, |state, _| state.pressed_open = is_open);
+				}
+			})
+			.on_click({
+				let state = state.clone();
+				move |_, window, cx| {
+					state.update(cx, |state, cx| if state.pressed_open { state.close(window, cx) } else { state.open(window, cx) });
+					cx.notify(parent);
+				}
+			})
+	} else {
+		popup.on_mouse_down(MouseButton::Left, {
+			let state = state.clone();
+			move |_, window, cx| {
+				cx.stop_propagation();
+				// A press outside the pop-up closes it first, so the key's own press then only closes.
+				if state.read(cx).is_open() == is_open {
+					state.update(cx, |state, cx| state.toggle(window, cx));
+					cx.notify(parent);
+				}
+			}
+		})
 	}
 }
 
@@ -319,25 +356,7 @@ where
 	let trigger = trigger.selected(selected);
 	let trigger = if is_open { trigger.opened() } else { trigger };
 	let Placed { popup, anchor, sized, room } = placed(&spec, open_gen, trigger, window, cx);
-	let popup = popup
-		.key_context(TRIGGER_CONTEXT)
-		.on_action({
-			let state = state.clone();
-			move |_: &Confirm, window, cx| {
-				state.update(cx, |state, cx| state.toggle(window, cx));
-				cx.notify(parent);
-			}
-		})
-		.on_mouse_down(MouseButton::Left, {
-			let state = state.clone();
-			move |_, window, cx| {
-				cx.stop_propagation();
-				if state.read(cx).is_open() == is_open {
-					state.update(cx, |state, cx| state.toggle(window, cx));
-					cx.notify(parent);
-				}
-			}
-		});
+	let popup = wire_trigger(popup, &state, (spec.on_release, is_open, parent));
 	if !is_open && closing.is_none() {
 		return popup.into_any_element();
 	}
@@ -401,12 +420,12 @@ pub(crate) fn card<T: Trigger>(id: impl Into<SharedString>, trigger: T, anchor: 
 		let card = &cx.look().tokens.card;
 		Size::even(card.width, card.padding)
 	};
-	card_with(HostSpec { id: id.into(), anchor, hang: false, on_open: None, on_key: None, tallest: None }, trigger, size, body, window, cx)
+	card_with(HostSpec { id: id.into(), anchor, hang: false, on_release: false, on_open: None, on_key: None, tallest: None }, trigger, size, body, window, cx)
 }
 
 /// A pop-up card of its own `size` hanging from a key in a bar.
 pub(crate) fn hanging_card<T: Trigger>(id: impl Into<SharedString>, trigger: T, anchor: Anchor, size: Size, body: impl FnOnce(PopupControl, &mut Window, &mut App) -> AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
-	card_with(HostSpec { id: id.into(), anchor, hang: true, on_open: None, on_key: None, tallest: None }, trigger, size, body, window, cx)
+	card_with(HostSpec { id: id.into(), anchor, hang: true, on_release: false, on_open: None, on_key: None, tallest: None }, trigger, size, body, window, cx)
 }
 
 fn card_with<T: Trigger>(spec: HostSpec, trigger: T, size: Size, body: impl FnOnce(PopupControl, &mut Window, &mut App) -> AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {

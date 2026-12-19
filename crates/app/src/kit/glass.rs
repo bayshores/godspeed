@@ -219,6 +219,12 @@ pub(crate) fn backdrop(glass: Glass) -> AnyElement {
 	canvas(|_, _, _| {}, move |bounds, _, window, _| paint(&glass, bounds, window)).absolute().inset_0().into_any_element()
 }
 
+/// `radius`, or less where the part is too short for it: a corner is never bigger than half the part's
+/// height, so a sheet that is still opening has no cut corners.
+fn corner_in(radius: Pixels, height: Pixels) -> Pixels {
+	radius.min(height / 2.)
+}
+
 /// The window's own background inside the part, then `glass` over it: for a part that opens over
 /// words, so nothing beneath shows through.
 pub(crate) fn over_words(glass: Glass) -> AnyElement {
@@ -226,6 +232,7 @@ pub(crate) fn over_words(glass: Glass) -> AnyElement {
 		|_, _, _| {},
 		move |bounds, _, window, cx| {
 			let drawn = crate::kit::backdrop::drawn(cx);
+			let glass = Glass { radius: corner_in(glass.radius, bounds.size.height), ..glass };
 			if glass.shadow {
 				paint_shadow_outside(bounds, glass.radius, window);
 			}
@@ -302,6 +309,13 @@ impl Element for Scaled {
 mod tests {
 	use super::*;
 	use crate::look::quiet;
+
+	#[test]
+	fn a_corner_is_never_bigger_than_half_the_height_of_a_part_still_opening() {
+		assert_eq!(corner_in(px(18.), px(200.)), px(18.), "a tall part keeps its corners");
+		assert_eq!(corner_in(px(18.), px(12.)), px(6.), "a sliver's ends are half round, no more");
+		assert_eq!(corner_in(px(18.), px(0.)), px(0.), "no height, no corner");
+	}
 
 	#[test]
 	fn a_tile_whitens_and_a_well_keeps_its_black_under_the_white() {

@@ -49,6 +49,13 @@ impl Moment {
 		share
 	}
 
+	/// How far `mv` had come at the moment `then`, as `at` reads it. It asks for no frame: it is a
+	/// fact of the past, such as how far a sheet had grown when it was told to leave.
+	pub(crate) fn share_at(&self, then: Moment, (mv, delay): (Move, Duration), travel: Travel, cx: &App) -> f32 {
+		let delay = if cx.reduce_motion() { Duration::ZERO } else { delay };
+		progress(under_reduced_motion(mv, travel, cx), delay, then.began.saturating_duration_since(self.began)).0
+	}
+
 	/// How far the Zen spring has come since the moment (0 to 1), settling after `ZEN_SETTLE`.
 	/// Under reduced motion it returns `1.` at once and requests no frame.
 	pub(crate) fn zen(&self, window: &mut Window, cx: &App) -> f32 {

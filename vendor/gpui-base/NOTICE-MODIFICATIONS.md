@@ -17,3 +17,11 @@ A streamed reply's letters show one after another at a steady pace behind the wo
 | `src/text/mod.rs` | The `letter_reveal` module. |
 
 `node scripts/test-gpui-base-patch.mjs` in the godspeed repo runs the unit tests with GPUI Kit's own tests of the text view, and `npm run rust:check` runs that script.
+
+## Colors blend in RGB
+
+A color that moves to another blended its hue, saturation and lightness, so a slightly blue gray going to black passed through teal, green and olive. godspeed's switch knob showed it.
+
+| Where | Change |
+|---|---|
+| `src/animation.rs` | `Lerp for Hsla` blends red, green, blue and alpha and turns the result back, which every color transition (`motion::to`) uses. godspeed's test is `a_color_glide_from_a_tinted_gray_to_black_never_turns_colorful`, in `crates/app/src/motion/mod.rs`. |

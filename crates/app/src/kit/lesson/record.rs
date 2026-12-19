@@ -464,12 +464,15 @@ pub(crate) fn step_block(label: Option<&SharedString>, plan_steps: &[SharedStrin
 }
 
 /// Quiet's jump-to-end key shown cleanly at the foot of the reading column when scrolled above rest.
+/// Once the chat is back at its end the key is leaving, and it names nothing: a tip does not open
+/// on a part that is going.
 pub(crate) fn jump_to_end_row(page: &Entity<LessonPage>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
+	let leaving = !page.read(cx).homework.scrolled_up;
 	let page = page.clone();
 	let key = Key::new(ctl("lesson", "jump-end"), KeyKind::Tile)
 		.snug()
-		.tip("Jump to latest")
+		.tip(if leaving { "" } else { "Jump to latest" })
 		.child(PixelIcon::new(PixelGlyph::Chevron).rotate(90).color(tokens.text.one))
 		.child(Words::new("Latest", Role::Key, tokens.text.one).named("lesson", "jump-end"))
 		.on_click(move |_, _, cx| page.update(cx, |page, cx| page.set_scrolled_up(false, cx)));

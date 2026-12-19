@@ -87,6 +87,7 @@ fn reading_font_block(page: &Entity<SettingsPage>, appearance: &AppearanceSettin
 			id: "settings-font".into(),
 			anchor: Anchor::TopLeft,
 			hang: false,
+			on_release: false,
 			on_open: Some(Rc::new(move |window, cx| {
 				p_open.update(cx, |p, cx| p.open_font_menu(window, cx));
 			})),

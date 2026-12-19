@@ -108,7 +108,7 @@ pub(crate) fn inert(el: Div) -> Div {
 
 #[cfg(test)]
 mod tests {
-	use gpui_kit::{Context, IntoElement, Render, TestAppContext, div};
+	use gpui_kit::{Context, Hsla, IntoElement, Render, TestAppContext, div};
 
 	use super::*;
 	use crate::look::quiet;
@@ -150,6 +150,47 @@ mod tests {
 		assert!(offset == 1., "an offset is at {offset}, not at its end");
 		let opacity = reduced_after_50_ms(cx, Travel::Tone);
 		assert!((opacity - 0.5).abs() < 0.02, "an opacity is at {opacity} after 50 of 100 ms");
+	}
+
+	struct Coloring {
+		target: Hsla,
+		value: Hsla,
+	}
+
+	impl Render for Coloring {
+		fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+			self.value = to("color", self.target, Move::ms(160, Curve::Linear), Travel::Tone, window, cx);
+			div()
+		}
+	}
+
+	/// A slightly blue gray, as a switch's knob is off, goes to black and back: no frame of it is more
+	/// colorful than the gray, so no teal or green shows on the way.
+	#[gpui_kit::test]
+	fn a_color_glide_from_a_tinted_gray_to_black_never_turns_colorful(cx: &mut TestAppContext) {
+		let gray = gpui_kit::hsla(0.6, 0.1, 0.6, 1.);
+		let (view, cx) = cx.add_window_view(|_, _| Coloring { target: gray, value: gray });
+		let draw = |cx: &mut gpui_kit::VisualTestContext| {
+			cx.update(|window, cx| {
+				window.refresh();
+				window.draw(cx).clear(cx);
+			});
+		};
+		let colorful = |color: Hsla| {
+			let rgb = color.to_rgb();
+			rgb.r.max(rgb.g).max(rgb.b) - rgb.r.min(rgb.g).min(rgb.b)
+		};
+		draw(cx);
+		let most = colorful(gray) + 1e-3;
+		for target in [gpui_kit::hsla(0., 0., 0., 1.), gray] {
+			view.update(cx, |coloring, _| coloring.target = target);
+			for frame in 0..24 {
+				draw(cx);
+				cx.executor().advance_clock(Duration::from_micros(8333));
+				let seen = cx.update(|_, cx| view.read(cx).value);
+				assert!(colorful(seen) <= most, "frame {frame} of the glide to {target:?} is {seen:?}, more colorful than the gray");
+			}
+		}
 	}
 
 	#[gpui_kit::test]
