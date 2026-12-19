@@ -5,6 +5,8 @@
 pub(crate) mod fill;
 pub(crate) mod glide;
 pub(crate) mod moment;
+pub(crate) mod room;
+pub(crate) mod rows;
 pub(crate) mod scroll;
 pub(crate) mod spring;
 pub(crate) mod swap;

@@ -63,7 +63,7 @@ fn lesson_json(id: &str, title: &str, now: i64, days: &[i64], outcomes: &[&str],
 	obj
 }
 
-fn file_json(id: &str, name: &str, kind: &str, found_new: bool, now: i64) -> Json {
+pub(super) fn file_json(id: &str, name: &str, kind: &str, found_new: bool, now: i64) -> Json {
 	json!({
 		"id": id,
 		"name": name,

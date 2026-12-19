@@ -79,6 +79,7 @@ mod screens_settings_agent;
 mod screens_short_pop_ups;
 mod screens_sidebar;
 mod screens_sidebar_head;
+mod screens_sidebar_rows;
 mod screens_sound;
 mod screens_space_dialogs;
 mod screens_state;
@@ -137,6 +138,21 @@ fn step_frame(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 	cx.background_executor.advance_clock(FRAME);
 	cx.run_until_parked();
 	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+}
+
+/// One frame of a 120 Hz screen in a quiet window: the clock moves a frame and the window draws
+/// only if the frame before asked for one. Whether it drew.
+fn step_asked(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> bool {
+	cx.background_executor.advance_clock(FRAME);
+	cx.run_until_parked();
+	cx.update_window(window, |_, window, cx| {
+		let asked = window.simulate_next_frame(cx) > 0;
+		if asked {
+			window.draw(cx).clear(cx);
+		}
+		asked
+	})
+	.unwrap()
 }
 
 /// As `open`, in a window of `window`.
