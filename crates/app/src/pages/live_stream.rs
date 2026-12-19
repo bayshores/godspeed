@@ -99,7 +99,7 @@ impl LiveTurnStream {
 		cx.spawn(async move |page, cx| {
 			let handle = match running_turn(&app, &id) {
 				Some(handle) => Some(handle),
-				None => gs_base::tasks::spawn(attach_label, async move { attach_turn(&app, &id).await }).await.ok().flatten(),
+				None => gs_base::tasks::spawn(attach_label, async move { attach_turn(&app, &id, None).await }).await.ok().flatten().map(|(_, handle)| handle),
 			};
 			let Some(handle) = handle else {
 				let _ = page.update(cx, |page, _| (hooks.on_missing)(page, &chat_id));

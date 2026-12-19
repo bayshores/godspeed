@@ -6,9 +6,10 @@ use std::os::unix::net::UnixStream as StdStream;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use gs_base::events::EventKind;
 use gs_core::messages::attachments::ChatAttachment;
 use gs_core::messages::input_events::ChatInput;
-use gs_core::session::problem_testing::TestEnd;
+use gs_core::session::problem_testing::{TestEnd, TestRunEvent};
 use gs_core::session::turn_cause::TurnCause;
 use gs_json::json;
 use gs_runtime::fake::{FakeAgent, FakeStep};
@@ -17,7 +18,7 @@ use gs_services::app::agent_health::{check_health, health_view};
 use gs_services::app::agents::use_runtime;
 use gs_services::turns::folder_chats::create_folder_chat;
 use gs_services::turns::learner_sent::SentFrom;
-use gs_services::turns::active_turns::begin_turn;
+use gs_services::turns::active_turns::{SettledTurn, begin_turn, turns_begun};
 
 use super::*;
 use crate::derive::lesson::Verdict;
@@ -745,6 +746,15 @@ fn bare_terminal(desk: &Desk, chat_id: &str) -> (Terminal, Screen) {
 	(terminal, Screen { to_app: mine.try_clone().unwrap(), from_app: BufReader::new(mine), shown: 0 })
 }
 
+/// A bare terminal that showed chat `chat_id` up to its prompt, as one that heard its last turn settle.
+fn caught_up(desk: &Desk, chat_id: &str) -> (Terminal, Screen) {
+	let (mut terminal, mut printed) = bare_terminal(desk, chat_id);
+	let last = SettledTurn { turn: turns_begun(&desk.app, chat_id), messages: None, failure: None };
+	RUNTIME.block_on(terminal.settled(&last)).unwrap();
+	printed.read_to(PROMPT);
+	(terminal, printed)
+}
+
 /// Waits until the agent was sent `words`.
 fn agent_heard(desk: &Desk, words: &str) {
 	for _ in 0..2000 {
@@ -775,6 +785,7 @@ fn a_line_that_meets_a_turn_begun_since_it_was_read_steers_that_turn_or_waits_fo
 	// too, it waits for Enter.
 	let turn = begin_turn(&desk.app, &chat_id, TurnCause::Message).expect("no turn runs");
 	RUNTIME.block_on(terminal.send_message(&chat_id, from, text("Why pointers?"), "Why pointers?")).unwrap();
+	RUNTIME.block_on(terminal.give_owed_prompt()).unwrap();
 	assert_eq!(printed.read_to(PROMPT), not_sent);
 	assert_eq!(terminal.held, Some(HeldLine::Message("Why pointers?".to_owned())));
 
@@ -783,10 +794,12 @@ fn a_line_that_meets_a_turn_begun_since_it_was_read_steers_that_turn_or_waits_fo
 	let Typed::Answer(answer, verdict) = typed_under(&question, "1", |_| None) else { panic!("1 answers the question") };
 	let given = GivenAnswer { question, answer, verdict, words: "1".to_owned() };
 	RUNTIME.block_on(terminal.submit_answer(&chat_id, from, given.clone())).unwrap();
+	RUNTIME.block_on(terminal.give_owed_prompt()).unwrap();
 	assert_eq!(printed.read_to(PROMPT), not_sent);
 	assert_eq!(terminal.held, Some(HeldLine::Answer(given.clone())));
 	// An empty Enter while that turn still runs sends it as the answer again, never as a message.
 	RUNTIME.block_on(terminal.typed("", terminal.prints)).unwrap();
+	RUNTIME.block_on(terminal.give_owed_prompt()).unwrap();
 	assert_eq!(printed.read_to(PROMPT), not_sent);
 	assert_eq!(terminal.held, Some(HeldLine::Answer(given.clone())));
 	drop(turn);
@@ -958,6 +971,49 @@ fn a_y_read_after_the_terminal_closed_never_answers_the_card_it_could_not_show()
 	assert!(abort_turn(&desk.app, &chat_id));
 }
 
+/// Each turn's events tell its number, so a terminal that hears a turn only once a later one runs
+/// shows that turn as it left the chat and follows the later one: the same as a terminal on time.
+#[test]
+fn a_turn_heard_of_a_whole_turn_late_prints_where_a_terminal_on_time_prints_it() {
+	let desk = Desk::new("turn-behind");
+	let mut screen = desk.terminal();
+	screen.read_to(PROMPT);
+	desk.agent.push(vec![says("Where do we start?")]);
+	screen.type_line("Teach me C");
+	screen.read_to(PROMPT);
+	let chat_id = folder_chat(&desk.app, &desk.code.to_string_lossy()).unwrap()["id"].str_or_empty().to_owned();
+	let (mut terminal, mut printed) = caught_up(&desk, &chat_id);
+	let mut late = desk.app.events.subscribe();
+
+	// Two turns begin in the window, and the second runs on, while this terminal hears nothing yet.
+	let window = |words: &str| ChatInput::Text { text: words.to_owned(), attachments: None, about: None };
+	desk.agent.push(vec![says("An address.")]);
+	assert!(RUNTIME.block_on(send_input(&desk.app, &chat_id, window("What is a pointer?"), SentFrom::Window)).is_ok());
+	let mut on_time = screen.read_to(PROMPT);
+	desk.agent.push(vec![says("Let me see."), FakeStep::Silence]);
+	assert!(RUNTIME.block_on(send_input(&desk.app, &chat_id, window("Hello?"), SentFrom::Window)).is_ok());
+	on_time += &screen.read_to("Let me see.");
+
+	let mut turn = None;
+	let heard = RUNTIME.block_on(async {
+		let hearing = async {
+			while let Ok(event) = late.try_recv() {
+				terminal.heard(event, &mut turn).await.unwrap();
+			}
+			while let Some(event) = turn.as_mut().and_then(|events| events.try_recv().ok()) {
+				terminal.on_stream_event(Some(event)).await.unwrap();
+			}
+		};
+		tokio::select! {
+			() = hearing => true,
+			() = gs_base::clock::sleep(10_000) => false,
+		}
+	});
+	assert!(heard, "the first turn's settle waited for the turn still running");
+	assert_eq!(printed.read_to("Let me see."), on_time);
+	assert!(abort_turn(&desk.app, &chat_id));
+}
+
 #[test]
 fn a_turn_heard_of_once_its_reply_was_saved_prints_that_reply_once() {
 	let desk = Desk::new("late");
@@ -967,9 +1023,7 @@ fn a_turn_heard_of_once_its_reply_was_saved_prints_that_reply_once() {
 	screen.type_line("Teach me C");
 	screen.read_to(PROMPT);
 	let chat_id = folder_chat(&desk.app, &desk.code.to_string_lossy()).unwrap()["id"].str_or_empty().to_owned();
-	let (mut terminal, mut printed) = bare_terminal(&desk, &chat_id);
-	RUNTIME.block_on(terminal.settled()).unwrap();
-	printed.read_to(PROMPT);
+	let (mut terminal, mut printed) = caught_up(&desk, &chat_id);
 
 	// The reply is saved while its turn still runs, as when a terminal hears of the turn's start
 	// only after the turn saved its messages.
@@ -982,7 +1036,7 @@ fn a_turn_heard_of_once_its_reply_was_saved_prints_that_reply_once() {
 
 	let mut turn = None;
 	RUNTIME.block_on(async {
-		terminal.turn_began(&mut turn).await;
+		terminal.turn_began(&mut turn, turns_begun(&desk.app, &chat_id)).await;
 		while let Some(event) = turn.as_mut().and_then(|events| events.try_recv().ok()) {
 			terminal.on_stream_event(Some(event)).await.unwrap();
 		}
@@ -1078,11 +1132,10 @@ fn an_enter_after_a_reply_that_did_not_start_asks_for_none_once_the_window_got_a
 	assert_eq!(screen.read_to(PROMPT), "> ");
 }
 
-/// The prompt under a reply that did not start waits until the terminal heard that turn settle:
-/// a turn begun before then would be taken for the failed one, and its words would print before
-/// the message that began it.
+/// A line turned away owes its prompt until the terminal heard all its send told: the send may have
+/// begun a turn and settled it at once, and nothing of that turn may print under the prompt.
 #[test]
-fn the_prompt_under_a_reply_that_did_not_start_waits_for_that_turn_to_settle_here() {
+fn a_line_turned_away_owes_its_prompt_until_the_terminal_heard_what_its_send_told() {
 	let desk = Desk::new("unstarted-prompt");
 	let mut screen = desk.terminal();
 	screen.read_to(PROMPT);
@@ -1090,9 +1143,7 @@ fn the_prompt_under_a_reply_that_did_not_start_waits_for_that_turn_to_settle_her
 	screen.type_line("Teach me C");
 	screen.read_to(PROMPT);
 	let chat_id = folder_chat(&desk.app, &desk.code.to_string_lossy()).unwrap()["id"].str_or_empty().to_owned();
-	let (mut terminal, mut printed) = bare_terminal(&desk, &chat_id);
-	RUNTIME.block_on(terminal.settled()).unwrap();
-	printed.read_to(PROMPT);
+	let (mut terminal, mut printed) = caught_up(&desk, &chat_id);
 
 	block_replies(&desk, &chat_id);
 	let from = terminal.view.as_ref().unwrap().sent_from();
@@ -1102,7 +1153,8 @@ fn the_prompt_under_a_reply_that_did_not_start_waits_for_that_turn_to_settle_her
 		terminal.say("next\n").await.unwrap();
 	});
 	assert_eq!(printed.read_to("next\n"), format!("Your message is saved, but the reply did not start.\n{TRY_AGAIN}\nnext\n"));
-	RUNTIME.block_on(terminal.settled()).unwrap();
+	assert!(terminal.owes_prompt);
+	RUNTIME.block_on(terminal.give_owed_prompt()).unwrap();
 	assert_eq!(printed.read_to(PROMPT), "> ");
 }
 
@@ -1431,6 +1483,7 @@ fn a_watch_that_ended_once_the_stream_had_is_left_for_the_turns_end() {
 		let (_from_screen, write) = apps.into_split();
 		let mut terminal = Terminal::new(desk.app.clone(), write, folder);
 		terminal.open(false).await.unwrap();
+		terminal.following = Some(1);
 		terminal.stream("I fixed the test.", false).await.unwrap();
 		assert!(terminal.on_stream_event(None).await.unwrap(), "the stream ended");
 		terminal.test_told(&TestRunEvent::Unwatched { problem_call_id: "p1".to_owned() }.to_payload("chat_1"), false).await.unwrap();
@@ -1539,9 +1592,9 @@ fn a_fast_turn_that_ended_before_attach_still_holds_unwatched_until_settled() {
 	let mut after = messages;
 	after.push(json!({ "role": "assistant", "content": [{ "type": "text", "text": "I fixed the test." }] }));
 	desk.app.stores.chats.save_messages(&chat_id, &after).unwrap();
-	desk.app.events.emit(EventKind::TurnStarted, json!({ "chatId": chat_id.as_str() }));
+	desk.app.events.emit(EventKind::TurnStarted, json!({ "chatId": chat_id.as_str(), "turn": 1 }));
 	desk.app.events.emit(EventKind::TestRun, TestRunEvent::Unwatched { problem_call_id: "p1".to_owned() }.to_payload(&chat_id));
-	desk.app.events.emit(EventKind::TurnSettled, json!({ "chatId": chat_id.as_str() }));
+	desk.app.events.emit(EventKind::TurnSettled, json!({ "chatId": chat_id.as_str(), "turn": 1, "messages": after.len(), "failure": null }));
 
 	let teacher = teacher_name(&desk.app);
 	let shown = screen.read_to(PROMPT);
