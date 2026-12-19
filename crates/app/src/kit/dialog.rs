@@ -1,7 +1,7 @@
 //! The dialog shell: hangs down from the middle of the top bar on every screen with a top bar, or
 //! sits centered on Onboarding where there is none. It draws the window's own background inside
 //! itself under the panel's glass, and the page below the top bar recedes to 35% while it is open.
-//! The title and body come in staggered over 220 ms and leave in 110 ms; the × key in the head closes
+//! The title and body come in staggered over 240 ms and leave in 200 ms; the × key in the head closes
 //! it, or the body's Cancel key where it has one.
 use std::cell::Cell;
 use std::rc::Rc;

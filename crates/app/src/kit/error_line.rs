@@ -1,6 +1,6 @@
 //! Error lines: failed-load messages with a "Try again" key, and inline form field errors.
 //! Both rise in with `moves.rise` (160 ms, 4 px) — again when new words arrive — and an inline
-//! error fades out with its last words over `moves.pop.leave` (110 ms) when cleared.
+//! error fades out with its last words over `moves.pop.leave` (200 ms) when cleared.
 
 use std::time::Duration;
 

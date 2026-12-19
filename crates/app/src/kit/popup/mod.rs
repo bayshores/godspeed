@@ -1,7 +1,7 @@
 //! Anchored pop-ups: the shared host for menus and pop-up cards. Open, it hangs from its trigger
 //! over the page (and over dialogs), takes the keys, closes on Esc or on a press outside and gives
 //! the keys back where they were. A floating pop-up sits 4 pt off its trigger, has a rim and
-//! translates 4 pt on enter (160 ms) and exit (110 ms). A pop-up opened from a key in a bar hangs
+//! translates 4 pt on enter (240 ms) and exit (200 ms). A pop-up opened from a key in a bar hangs
 //! from it, as Tauri's `.lh-hang`: it starts at the bar's lower edge with one side lined up with
 //! its key and has no rim. A menu or card hanging there fades in and out in place; a sheet grows
 //! down out of the bar (220 ms) and fades out from the height it had reached. One that is sent off

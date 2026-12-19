@@ -142,7 +142,7 @@ fn a_hanging_menu_fades_in_and_out_at_its_full_size_and_never_cuts_its_rows() {
 	}
 	assert!(sizes.iter().all(|height| (*height - rest.size.height).abs() < px(1.)), "the menu changed size while it left: {sizes:?}");
 	assert!(going.windows(2).all(|pair| (pair[1] - pair[0]).abs() <= way * 0.4), "the menu left with a step over two fifths of its change: {going:?}");
-	assert!(going.len() >= 8 && going.len() <= 16, "the menu's leave took {} frames", going.len());
+	assert!(going.len() >= 18 && going.len() <= 28, "the menu's leave took {} frames", going.len());
 }
 
 /// Breaker 13 under Reduce Motion: a sheet and a menu come and go with the same brief fade, never in
