@@ -22,8 +22,9 @@ pub(crate) struct Find {
 	pub(crate) places: Vec<(usize, usize)>,
 	pub(crate) at: Option<usize>,
 	pub(crate) reveal: reading::Reveal,
-	/// Find has just gone to a place in a block's words: a folded check's card that cuts the place
-	/// off opens, once, so every place Find counts shows (`kit::lesson::unfold`).
+	/// Find has just gone to a place in a check's card: if its folded line cuts the place off, the
+	/// card opens, once, so every place Find counts shows (`kit::lesson::unfold`). Going anywhere
+	/// else, or a count that moves Find to another place, clears it.
 	pub(crate) unfold: Cell<bool>,
 	_watch: Subscription,
 }
@@ -175,6 +176,11 @@ impl LessonPage {
 		let target = at.and_then(|at| found.get(at).copied());
 		if let Some(find) = &mut self.find {
 			(find.at, find.places) = (at, found);
+			// A card opens only for the place the learner went to: one the count moved Find to
+			// opens nothing.
+			if target != was {
+				find.unfold.set(false);
+			}
 		}
 		for (index, block) in self.blocks.iter().enumerate() {
 			if let Block::Passage { text, .. } = block {
@@ -234,7 +240,7 @@ impl LessonPage {
 		let in_words = target.is_some_and(|(block, _)| !matches!(self.blocks.get(block), Some(Block::Passage { .. })));
 		if let Some(find) = &self.find {
 			if in_words { find.reveal.seek() } else { find.reveal.rest() }
-			find.unfold.set(in_words);
+			find.unfold.set(target.is_some_and(|(block, _)| matches!(self.blocks.get(block), Some(Block::Answered(_)))));
 		}
 		for (index, block) in self.blocks.iter().enumerate() {
 			if let Block::Passage { text, .. } = block {

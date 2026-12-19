@@ -27,7 +27,7 @@ use crate::look::derive_theme::luminance;
 use crate::pages::Place;
 use crate::pages::lesson::{AnsweredBlock, Block, LessonPage};
 use crate::records::lesson::{LessonLoad, LessonRecord};
-use crate::records::lesson_items::RecordItem;
+use crate::records::lesson_items::{AnsweredRecord, RecordItem};
 
 /// Where the learner's message sits in the chat, by its block.
 const PLATE_AT: usize = 13;
@@ -309,18 +309,20 @@ fn find_counts_a_message_the_learner_sends_at_once() {
 /// Where a check with a long question sits in the chat, by its block.
 const CARD_AT: usize = 20;
 
+/// A check's question too long for its folded line, whose last word is cut off.
+const LONG_QUESTION: &str = "Which of these explains why a test that is right ninety nine times in a hundred still raises more false alarms than true finds, when the illness is as rare as a quagga?";
+
 /// Going to a place that a folded check's line cuts off opens the card, so the place shows. A
 /// place the line shows leaves the card folded.
 #[test]
 fn going_to_a_place_a_folded_cards_line_cuts_off_opens_the_card() {
-	let question = "Which of these explains why a test that is right ninety nine times in a hundred still raises more false alarms than true finds, when the illness is as rare as a quagga?";
 	for (word, opens) in [("quagga", true), ("which of these", false)] {
 		let (mut cx, window, page, column) = long_chat(false);
 		cx.update(|cx| {
 			page.update(cx, |page, cx| {
 				let card = AnsweredBlock {
 					tool_call_id: "tc_long".into(),
-					question: question.into(),
+					question: LONG_QUESTION.into(),
 					options: vec!["The base rate".into(), "The test".into()],
 					answer_text: Some("The base rate".into()),
 					typed_answer: None,
@@ -358,6 +360,38 @@ fn going_to_a_place_a_folded_cards_line_cuts_off_opens_the_card() {
 			assert!(shows(&mut cx, "cut").is_some(), "the card opened again after the learner folded it");
 		}
 	}
+}
+
+/// Counting again never opens a folded card: only the learner going to a place does. Find is at a
+/// word in the learner's message, the record then brings the chat without that message, and the
+/// place Find stays on is the word a folded card's line cuts off. The card stays folded.
+#[test]
+fn counting_again_opens_no_folded_card() {
+	let (mut cx, window, frame) = open(WIDE, |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	let page = load_arrival(&mut cx, &frame);
+	let card = RecordItem::Answered(AnsweredRecord {
+		tool_call_id: "tc_long".into(),
+		question: LONG_QUESTION.into(),
+		options: vec!["The base rate".into(), "The test".into()],
+		is_choice: true,
+		given_text: Some("The base rate".into()),
+		dont_know: false,
+		verdict: Some(Verdict::Right),
+		right_text: Some("The base rate".into()),
+		thinking: None,
+	});
+	let message = RecordItem::Learner("Is a quagga a kind of zebra?".into(), Vec::new());
+	cx.update(|cx| page.update(cx, |page, cx| page.apply_load(load(vec![message, card.clone()]), cx)));
+	settle(&mut cx, window);
+	find(&mut cx, window, &page, "quagga");
+	assert_eq!(found(&mut cx, &page), (vec![(0, 0), (1, 0)], Some((0, 0))), "Find is not at the message's quagga");
+	settle(&mut cx, window);
+	cx.update(|cx| page.update(cx, |page, cx| page.apply_load(load(vec![card]), cx)));
+	settle(&mut cx, window);
+	headless::save_picture(&mut cx, window, "find-recount-card");
+	assert_eq!(found(&mut cx, &page), (vec![(0, 0)], Some((0, 0))), "Find did not stay on the place after the message");
+	let shows = |cx: &mut HeadlessAppContext, kind: &str| cx.update_window(window, |_, window, _| window.try_find(ElementId::Name(format!("{kind}:lesson:answered-0-q").into())).is_some()).unwrap();
+	assert!(shows(&mut cx, "cut") && !shows(&mut cx, "txt"), "counting again opened the folded card");
 }
 
 /// Esc with Find open and the learner typing in the composer closes Find, and the composer keeps
