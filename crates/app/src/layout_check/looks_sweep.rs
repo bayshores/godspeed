@@ -337,7 +337,9 @@ fn marks_missing_floor(drawn: &Drawn) -> Vec<String> {
 /// Hovers and presses keys of the open screen, spread along it, off any panel: each keeps the
 /// words floor and changes tone under the pointer and again pressed.
 fn keys_missing_floor(cx: &mut HeadlessAppContext, window: AnyWindowHandle, look: &str) -> Vec<String> {
-	use super::hover_contrast::{hover_at, press_at, release_at};
+	use gpui_kit::{MouseButton, MouseDownEvent, PlatformInput};
+
+	use super::hover_contrast::{hover_at, release_at};
 
 	let Drawn { found, glass, picture: rest, .. } = drawn(cx, window);
 	let keys: Vec<(String, Bounds<Pixels>, Vec<Bounds<Pixels>>)> = rules::keys_with_words(&found)
@@ -353,7 +355,16 @@ fn keys_missing_floor(cx: &mut HeadlessAppContext, window: AnyWindowHandle, look
 		let at_rest = tone(&rest);
 		hover_at(cx, window, key.center());
 		let hovered = drawn(cx, window).picture;
-		press_at(cx, window, key.center());
+		// Drawn 140 ms into the press, past its 100 ms move and before a tip's 500 ms wait from the
+		// hover ends, so no tip lies over the words measured.
+		cx.update_window(window, |_, window, cx| {
+			window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: key.center(), click_count: 1, ..Default::default() }), cx);
+		})
+		.unwrap();
+		for _ in 0..7 {
+			cx.background_executor.advance_clock(std::time::Duration::from_millis(20));
+			cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+		}
 		let pressed = drawn(cx, window).picture;
 		release_at(cx, window, away);
 		press(cx, window, "escape");
