@@ -1,7 +1,8 @@
 //! The room of a part that comes and goes. Coming, its room opens first and the part fades in once
-//! the room is nearly open; going, it fades out in its place first and only then does its room close,
-//! so it is never cut off while it shows. A row of a list is boxed by `Room::row`, which holds the
-//! gap beside it with its room, so the rows below slide rather than jump.
+//! the room is nearly open; going, it fades out in its place and its room closes once it is all but
+//! gone, so it is never cut off while it shows. Going is quicker than coming: its fade is short
+//! and its room starts to close as the fade ends. A row of a list is boxed by `Room::row`, which
+//! holds the gap beside it with its room, so the rows below slide rather than jump.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Pixels, TestSupportExt as _, Window, div, px};
@@ -9,9 +10,22 @@ use gpui_kit::{AnyElement, App, ElementId, Pixels, TestSupportExt as _, Window, 
 use super::{Travel, inert, redraw_next_frame, to};
 use crate::kit::clipping;
 use crate::look::ActiveLook as _;
+use crate::look::moves::{Curve, Move};
 
 /// How open a coming part's room is before the part starts to fade in.
 const OPEN_BEFORE_FADE: f32 = 0.88;
+
+/// How much of a going part still shows when its room starts to close: too little to read, so no
+/// letter is cut while it shows.
+const SHUT_AFTER_FADE: f32 = 0.08;
+
+/// A going part's fade. Even, so that no frame at 120 Hz changes it by more than a tenth, and
+/// shorter than a coming part's: leaving takes less than coming.
+pub(super) const LEAVE: Move = Move::ms(100, Curve::Linear);
+
+/// A going part's room closing: short, and gentle enough that no frame at 120 Hz moves it by more
+/// than a tenth of its way.
+pub(super) const CLOSE: Move = Move::ms(240, Curve::Bezier(0.25, 0.1, 0.25, 1.));
 
 /// Where a part that comes and goes is on one frame.
 #[derive(Clone, Copy)]
@@ -35,8 +49,9 @@ impl Room {
 		let (fade, room) = window.with_element_namespace(id.clone(), |window| {
 			// The fade as last drawn, which keeps the room open while the part still shows.
 			let last = window.use_keyed_state("last-share", cx, |_, _| 0_f32);
-			let room = to("room", if shown || *last.read(cx) > 0. { 1. } else { 0. }, key, Travel::Place, window, cx);
-			let fade = to("shown", if shown && room >= OPEN_BEFORE_FADE { 1. } else { 0. }, key, Travel::Tone, window, cx);
+			let open = shown || *last.read(cx) > SHUT_AFTER_FADE;
+			let room = to("room", if open { 1. } else { 0. }, if shown { key } else { CLOSE }, Travel::Place, window, cx);
+			let fade = to("shown", if shown && room >= OPEN_BEFORE_FADE { 1. } else { 0. }, if shown { key } else { LEAVE }, Travel::Tone, window, cx);
 			last.update(cx, |last, _| *last = fade);
 			(fade, room)
 		});
@@ -158,8 +173,8 @@ mod tests {
 			.collect()
 	}
 
-	/// Coming, a part's room opens before it fades in; going, it fades out before its room closes;
-	/// and neither changes by more than a tenth in a frame.
+	/// Coming, a part's room opens before it fades in; going, it fades out and its room closes once
+	/// it is all but gone; and neither changes by more than a tenth in a frame.
 	#[gpui_kit::test]
 	fn a_part_opens_its_room_before_it_fades_in_and_fades_out_before_its_room_closes(cx: &mut TestAppContext) {
 		let coming = film(cx, false, false, 8_333);
@@ -169,13 +184,28 @@ mod tests {
 
 		let going = film(cx, true, false, 8_333);
 		let first_shut = going.iter().position(|(room, _)| *room < 0.99).expect("the room never closed");
-		assert!(going[first_shut].1 < 0.01, "the room began to close with the part {:.2} showing", going[first_shut].1);
+		assert!(going[first_shut].1 <= SHUT_AFTER_FADE + 0.1, "the room began to close with the part {:.2} showing", going[first_shut].1);
 		assert!(going.iter().take(first_shut).all(|(room, _)| *room > 0.99), "the room moved while the part faded");
 		assert!(going.last().is_some_and(|(room, fade)| *room < 0.01 && *fade < 0.01), "the part did not go: {:?}", going.last());
 
 		for (what, film) in [("coming", &coming), ("going", &going)] {
 			let steps = film.windows(2).map(|pair| ((pair[1].0 - pair[0].0).abs()).max((pair[1].1 - pair[0].1).abs())).fold(0., f32::max);
 			assert!(steps <= 0.1, "{what}: the room or the fade moved {steps:.3} in one frame");
+		}
+	}
+
+	/// Going takes less time than coming, from the turn until the part is whole or gone and its room
+	/// is open or shut, at any frame rate.
+	#[gpui_kit::test]
+	fn a_part_goes_in_less_time_than_it_comes(cx: &mut TestAppContext) {
+		for frame in [4_167, 8_333, 16_667] {
+			let settled = |film: &[(f32, f32)], whole: bool| {
+				let done = |(room, fade): &(f32, f32)| if whole { *room > 0.99 && *fade > 0.99 } else { *room < 0.01 && *fade < 0.01 };
+				film.iter().position(done).expect("the part never settled")
+			};
+			let came = settled(&film(cx, false, false, frame), true);
+			let went = settled(&film(cx, true, false, frame), false);
+			assert!(went * 10 <= came * 9, "frames {frame} microseconds apart: it took {went} frames to go and {came} to come");
 		}
 	}
 

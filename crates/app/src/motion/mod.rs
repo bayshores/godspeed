@@ -184,7 +184,7 @@ mod tests {
 	#[test]
 	fn what_comes_and_goes_changes_a_tenth_a_frame_at_most() {
 		let moves = quiet::moves();
-		for (name, mv) in [("key", moves.key), ("check", moves.done.check), ("tip", moves.tip), ("rise", moves.rise.enter), ("wait", moves.lesson.wait), ("step leave", travel::STEP_LEAVE)] {
+		for (name, mv) in [("key", moves.key), ("check", moves.done.check), ("tip", moves.tip), ("rise", moves.rise.enter), ("wait", moves.lesson.wait), ("step leave", travel::STEP_LEAVE), ("room leave", room::LEAVE), ("room close", room::CLOSE)] {
 			let length = mv.length.as_secs_f64();
 			let at = |frame: f64| easing(mv.curve).sample((frame / 120. / length).min(1.) as f32);
 			let step = (1..=(length * 120.).ceil() as u32).map(|frame| at(f64::from(frame)) - at(f64::from(frame - 1))).fold(0., f32::max);

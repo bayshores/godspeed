@@ -888,8 +888,9 @@ fn a_line_that_leaves_a_tile_fades_before_its_room_shuts_and_a_tile_that_leaves_
 		keep_film(&format!("teacher-sheet-tile-leaves-{}", if reduced { "reduced" } else { "motion" }), &stills.into_iter().step_by(3).collect::<Vec<_>>(), 5);
 		let tile_rooms: Vec<f32> = coming.iter().filter_map(|frame| frame.room).collect();
 		assert!(tile_rooms.windows(2).all(|pair| reduced || (pair[0] - pair[1]).abs() * 4. <= full_room), "the step's room jumped when its tile left {at}: {tile_rooms:?}");
-		// Past the first 40 frames the tile's space has shut and other rows slide under the old place.
-		let early = &coming[leave_at.saturating_sub(1)..40];
+		// Past the first 30 frames the tile's space has begun to shut (a leave closes sooner than a
+		// coming opens) and other rows slide under the old place.
+		let early = &coming[leave_at.saturating_sub(1)..30];
 		assert!(reduced || early.windows(2).all(|pair| pair[1].ink <= pair[0].ink + full_ink * 15 / 100), "the step's words came whole when its tile left {at}: {:?}", early.iter().map(|frame| frame.ink).collect::<Vec<_>>());
 		assert!(coming.last().is_some_and(|last| last.room.is_none()), "the step of the tile that left is still drawn at the end {at}");
 		settle(&mut cx, window);
