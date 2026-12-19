@@ -6,9 +6,10 @@ use std::os::unix::net::UnixStream as StdStream;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use gs_base::events::EventKind;
 use gs_core::messages::attachments::ChatAttachment;
 use gs_core::messages::input_events::ChatInput;
-use gs_core::session::problem_testing::TestEnd;
+use gs_core::session::problem_testing::{TestEnd, TestRunEvent};
 use gs_core::session::turn_cause::TurnCause;
 use gs_json::json;
 use gs_runtime::fake::{FakeAgent, FakeStep};
@@ -775,6 +776,7 @@ fn a_line_that_meets_a_turn_begun_since_it_was_read_steers_that_turn_or_waits_fo
 	// too, it waits for Enter.
 	let turn = begin_turn(&desk.app, &chat_id, TurnCause::Message).expect("no turn runs");
 	RUNTIME.block_on(terminal.send_message(&chat_id, from, text("Why pointers?"), "Why pointers?")).unwrap();
+	RUNTIME.block_on(terminal.give_owed_prompt()).unwrap();
 	assert_eq!(printed.read_to(PROMPT), not_sent);
 	assert_eq!(terminal.held, Some(HeldLine::Message("Why pointers?".to_owned())));
 
@@ -783,10 +785,12 @@ fn a_line_that_meets_a_turn_begun_since_it_was_read_steers_that_turn_or_waits_fo
 	let Typed::Answer(answer, verdict) = typed_under(&question, "1", |_| None) else { panic!("1 answers the question") };
 	let given = GivenAnswer { question, answer, verdict, words: "1".to_owned() };
 	RUNTIME.block_on(terminal.submit_answer(&chat_id, from, given.clone())).unwrap();
+	RUNTIME.block_on(terminal.give_owed_prompt()).unwrap();
 	assert_eq!(printed.read_to(PROMPT), not_sent);
 	assert_eq!(terminal.held, Some(HeldLine::Answer(given.clone())));
 	// An empty Enter while that turn still runs sends it as the answer again, never as a message.
 	RUNTIME.block_on(terminal.typed("", terminal.prints)).unwrap();
+	RUNTIME.block_on(terminal.give_owed_prompt()).unwrap();
 	assert_eq!(printed.read_to(PROMPT), not_sent);
 	assert_eq!(terminal.held, Some(HeldLine::Answer(given.clone())));
 	drop(turn);
@@ -1078,11 +1082,10 @@ fn an_enter_after_a_reply_that_did_not_start_asks_for_none_once_the_window_got_a
 	assert_eq!(screen.read_to(PROMPT), "> ");
 }
 
-/// The prompt under a reply that did not start waits until the terminal heard that turn settle:
-/// a turn begun before then would be taken for the failed one, and its words would print before
-/// the message that began it.
+/// A line turned away owes its prompt until the terminal heard all its send told: the send may have
+/// begun a turn and settled it at once, and nothing of that turn may print under the prompt.
 #[test]
-fn the_prompt_under_a_reply_that_did_not_start_waits_for_that_turn_to_settle_here() {
+fn a_line_turned_away_owes_its_prompt_until_the_terminal_heard_what_its_send_told() {
 	let desk = Desk::new("unstarted-prompt");
 	let mut screen = desk.terminal();
 	screen.read_to(PROMPT);
@@ -1102,7 +1105,8 @@ fn the_prompt_under_a_reply_that_did_not_start_waits_for_that_turn_to_settle_her
 		terminal.say("next\n").await.unwrap();
 	});
 	assert_eq!(printed.read_to("next\n"), format!("Your message is saved, but the reply did not start.\n{TRY_AGAIN}\nnext\n"));
-	RUNTIME.block_on(terminal.settled()).unwrap();
+	assert!(terminal.owes_prompt);
+	RUNTIME.block_on(terminal.give_owed_prompt()).unwrap();
 	assert_eq!(printed.read_to(PROMPT), "> ");
 }
 

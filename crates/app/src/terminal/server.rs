@@ -12,10 +12,9 @@ use std::io::ErrorKind;
 use std::os::unix::fs::MetadataExt as _;
 use std::sync::Arc;
 
-use gs_base::events::{Event, EventKind};
+use gs_base::events::Event;
 use gs_base::tasks;
-use gs_core::messages::role::Role;
-use gs_core::session::problem_testing::{TestRun, TestRunEvent};
+use gs_core::session::problem_testing::TestRun;
 use gs_json::Json;
 use gs_services::app::teacher_name;
 use gs_services::spaces::fitting_space;
@@ -31,15 +30,12 @@ use tokio::net::UnixStream;
 use tokio::net::unix::OwnedWriteHalf;
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use super::text::{answered_text, approval_text, is_streamed, item_text, move_offer_text, opening_text, problem_text, question_text, sent_text, stream_step, test_run_text, unwatched_text};
+use super::text::{approval_text, is_streamed, item_text, move_offer_text, opening_text, problem_text, question_text, stream_step, unwatched_text};
 use self::space_pick::open_and_closed;
 use super::wire::{FromTerminal, PROMPT, print_line};
-use crate::derive::learner_files::learner_said;
-use crate::derive::lesson::Verdict;
 use crate::os::single_instance::ChatStream;
 use crate::records::lesson::{LessonLoad, read_lesson};
 use crate::records::lesson_approvals::parse_approval;
-use crate::records::lesson_items::RecordItem;
 use crate::records::spaces::Space;
 
 const ASK_TOPIC: &str = "What do you want to work on?";
@@ -112,37 +108,21 @@ async fn run(app: Arc<gs_services::App>, stream: ChatStream) -> Result<(), Strin
 						if terminal.joins_turn {
 							turn = terminal.join_turn().await?;
 						}
+						// The services told all a turned-away send did before it returned.
+						if terminal.owes_prompt {
+							for _ in 0..events.len() {
+								let Ok(event) = events.try_recv() else { break };
+								terminal.heard(event, &mut turn).await?;
+							}
+							terminal.give_owed_prompt().await?;
+						}
 					}
 					// Ctrl-C stops the teacher, and leaves when the teacher is not working.
 					Some(FromTerminal::Interrupt) if !terminal.stop() => return Ok(()),
 					Some(FromTerminal::Interrupt | FromTerminal::Hello { .. }) | None => {}
 				}
 			}
-			Some(event) = events.recv() => {
-				if !terminal.is_about(&event) {
-					continue;
-				}
-				match event.kind {
-					EventKind::TurnStarted => terminal.turn_began(&mut turn).await,
-					EventKind::TurnSettled => {
-						terminal.awaiting_settle = false;
-						// The turn's last words first: its stream ends with it.
-						while turn.is_some() {
-							let event = next_stream_event(&mut turn).await;
-							if terminal.on_stream_event(event).await? {
-								turn = None;
-							}
-						}
-						terminal.settled().await?;
-					}
-					EventKind::LearnerSent => terminal.heard_sent(&event.payload).await?,
-					EventKind::LessonWork => terminal.show_work().await?,
-					EventKind::TestRun => terminal.test_told(&event.payload, turn.is_some() || terminal.awaiting_settle).await?,
-					// An answer that left a second question waiting, or a change made in the window.
-					EventKind::RecordChanged if turn.is_none() => terminal.changed().await?,
-					_ => {}
-				}
-			}
+			Some(event) = events.recv() => terminal.heard(event, &mut turn).await?,
 			event = next_stream_event(&mut turn), if turn.is_some() => {
 				if terminal.on_stream_event(event).await? {
 					turn = None;
@@ -214,6 +194,8 @@ struct Terminal {
 	gone: bool,
 	/// A line the teacher could not take, which an empty Enter sends again as what it was.
 	held: Option<typed::HeldLine>,
+	/// A line was turned away and its prompt waits until this terminal heard what its send told.
+	owes_prompt: bool,
 	/// The open problem's test, once the learner ran it here. It ends with the terminal.
 	tests: Option<TestWatch>,
 	/// A run that ended while the teacher was in the middle of a message: it prints after it.
@@ -226,7 +208,7 @@ struct Terminal {
 
 impl Terminal {
 	fn new(app: Arc<gs_services::App>, out: OwnedWriteHalf, folder: String) -> Terminal {
-		Terminal { app, out, folder, view: None, picking: Vec::new(), asking: false, offered: None, homing: None, space_id: None, going_on: Vec::new(), shown: 0, seen: HashSet::new(), cards: HashMap::new(), prints: 0, streaming: String::new(), streamed: false, awaiting_settle: false, joins_turn: false, line_ended: true, prompted: false, gone: false, held: None, tests: None, held_run: None, unwatched: None, sent_meanwhile: Vec::new() }
+		Terminal { app, out, folder, view: None, picking: Vec::new(), asking: false, offered: None, homing: None, space_id: None, going_on: Vec::new(), shown: 0, seen: HashSet::new(), cards: HashMap::new(), prints: 0, streaming: String::new(), streamed: false, awaiting_settle: false, joins_turn: false, line_ended: true, prompted: false, gone: false, held: None, owes_prompt: false, tests: None, held_run: None, unwatched: None, sent_meanwhile: Vec::new() }
 	}
 
 	async fn say(&mut self, text: &str) -> Result<(), String> {
@@ -440,40 +422,6 @@ impl Terminal {
 		Ok(())
 	}
 
-	/// A turn ended: prints what it added to the record, leaving out the words its stream already
-	/// printed, then what waits for the learner.
-	async fn settled(&mut self) -> Result<(), String> {
-		let streamed = std::mem::take(&mut self.streamed);
-		for sent in std::mem::take(&mut self.sent_meanwhile) {
-			self.say_apart(&format!("{sent}\n\n")).await?;
-		}
-		let Some(chat_id) = self.chat_id().map(str::to_owned) else { return Ok(()) };
-		let load = self.load(&chat_id).await?;
-		self.show(&load, streamed, load.failure.as_deref()).await
-	}
-
-	/// The record changed with no turn of its own: prints what is new and what waits now. A running
-	/// turn shows the change when it ends.
-	async fn changed(&mut self) -> Result<(), String> {
-		let Some(chat_id) = self.chat_id().map(str::to_owned) else { return Ok(()) };
-		if is_turn_running(&self.app, &chat_id) {
-			return Ok(());
-		}
-		let load = self.load(&chat_id).await?;
-		// A turn whose stream just ended, and which has yet to settle, already printed its words.
-		self.show(&load, self.streamed, None).await
-	}
-
-	/// A turn began: follows its stream from the turn's first word, unless one is followed
-	/// already. The record's items print when it settles, without the words the stream printed, so
-	/// a reply saved before this terminal heard of the turn prints once.
-	async fn turn_began(&mut self, turn: &mut Option<UnboundedReceiver<TurnStreamEvent>>) {
-		self.awaiting_settle = true;
-		if turn.is_none() {
-			*turn = self.attach().await;
-		}
-	}
-
 	/// Prints the record's items not yet shown, leaving out the teacher's words when the turn's
 	/// stream already printed them, then the ended turn's failure, what waits and the prompt.
 	async fn show(&mut self, load: &LessonLoad, streamed: bool, failure: Option<&str>) -> Result<(), String> {
@@ -514,48 +462,6 @@ impl Terminal {
 			self.say_apart(&format!("{text}\n\n")).await?;
 		}
 		self.shown = items.len();
-		Ok(())
-	}
-
-	/// An input of the learner's to this chat, told as the services took it: one sent in the window
-	/// or in another terminal prints, as the window shows it, and this terminal's own never does.
-	/// A note sent while the teacher works prints as the turn ends.
-	async fn heard_sent(&mut self, payload: &Json) -> Result<(), String> {
-		let Some(from) = SentFrom::of(payload) else {
-			eprintln!("[terminal command] an input whose sender cannot be read: {payload:?}");
-			return Ok(());
-		};
-		let Some(chat_id) = self.chat_id().map(str::to_owned) else { return Ok(()) };
-		if self.view.as_ref().is_some_and(|view| view.sent_from() == from) {
-			return Ok(());
-		}
-		let messages = payload["messages"].items();
-		let mut lines: Vec<String> = messages
-			.iter()
-			.filter(|message| Role::User.is(message))
-			.map(|message| {
-				let (words, files) = learner_said(&message["content"]);
-				sent_text(from, &words.join("\n"), &files)
-			})
-			.collect();
-		let answers: Vec<(&str, &Json)> = messages.iter().filter_map(sent_answer).collect();
-		if !answers.is_empty() {
-			let load = self.load(&chat_id).await?;
-			let items = load.record.as_ref().map_or(&[][..], |record| &record.items[..]);
-			lines.extend(answers.iter().filter_map(|(call_id, answer)| {
-				items.iter().find_map(|item| match item {
-					RecordItem::Answered(answered) if answered.tool_call_id.as_ref() == *call_id && answered.verdict != Some(Verdict::Skipped) => Some(answered_text(from, answer, answered)),
-					_ => None,
-				})
-			}));
-		}
-		if self.awaiting_settle {
-			self.sent_meanwhile.extend(lines);
-			return Ok(());
-		}
-		for line in lines {
-			self.say_apart(&format!("{line}\n\n")).await?;
-		}
 		Ok(())
 	}
 
@@ -611,72 +517,13 @@ impl Terminal {
 	fn stop(&self) -> bool {
 		self.chat_id().is_some_and(|chat_id| abort_turn(&self.app, chat_id))
 	}
-
-	/// News of the open problem's test: a run began or ended, saves stopped running it, or the run
-	/// in flight stopped. `in_turn`: the teacher is working.
-	async fn test_told(&mut self, payload: &Json, in_turn: bool) -> Result<(), String> {
-		let Some(event) = TestRunEvent::from_payload(payload) else {
-			eprintln!("[terminal command] a test event that cannot be read: {payload:?}");
-			return Ok(());
-		};
-		match event {
-			TestRunEvent::Unwatched { problem_call_id } => {
-				self.unwatched = Some(problem_call_id);
-				// The chat's own turn says it as it settles, also once its stream has ended. The
-				// teacher of another chat ended the watch: no turn of this chat settles, so it is
-				// said now.
-				if in_turn || self.streamed || self.chat_id().is_some_and(|chat_id| is_turn_running(&self.app, chat_id)) {
-					return Ok(());
-				}
-				if self.maybe_say_unwatched().await? && !self.prompted {
-					self.say_apart(PROMPT).await?;
-				}
-				Ok(())
-			}
-			TestRunEvent::Started => {
-				// A message the teacher is in the middle of is not cut in two.
-				if !self.streaming.is_empty() {
-					return Ok(());
-				}
-				self.show_test(None, in_turn).await
-			}
-			// The window stops showing it running; a terminal says nothing.
-			TestRunEvent::Stopped => Ok(()),
-			TestRunEvent::Finished { run, teacher_next } => {
-				// A message the teacher is in the middle of is not cut in two: the latest run that
-				// ended is kept for after it.
-				if !self.streaming.is_empty() {
-					self.held_run = Some(run);
-					return Ok(());
-				}
-				// A pass that wakes the teacher now is followed by its words, not by the learner's line.
-				self.show_test(Some(&run), in_turn || teacher_next).await
-			}
-		}
-	}
-
-	/// A run of the test as it begins (None) or as it ended. One that ended gives the line back to
-	/// the learner, unless the teacher's words come next (`teacher_next`).
-	async fn show_test(&mut self, run: Option<&TestRun>, teacher_next: bool) -> Result<(), String> {
-		self.say_apart(&format!("{}\n", test_run_text(run))).await?;
-		if run.is_some() && !teacher_next { self.say(PROMPT).await } else { Ok(()) }
-	}
-}
-
-/// The call an input's `message` may answer, and what it sent: a tool's result, or a new topic's
-/// first answer. The record's items say which of them answered a question.
-fn sent_answer(message: &Json) -> Option<(&str, &Json)> {
-	let details = &message["details"];
-	match message["toolCallId"].as_str() {
-		Some(call_id) => Some((call_id, details)),
-		None => Some((details["topicDoneCallId"].as_str()?, &details["answer"])),
-	}
 }
 
 async fn blocking<T: Send + 'static>(label: &'static str, work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
 	tasks::spawn_blocking(label, work).await.map_err(|err| format!("{label} stopped: {err}"))
 }
 
+mod heard;
 mod space_pick;
 mod typed;
 
