@@ -4,7 +4,7 @@
 //! the pointer, and let go, it must look as it did at rest.
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, Bounds, ElementId, HeadlessAppContext, Pixels, Role, point, px, size};
+use gpui_kit::{AnyWindowHandle, Bounds, ElementId, HeadlessAppContext, Pixels, Role, ScrollDelta, point, px, size};
 use gs_base::clock;
 
 use super::hover_contrast::{hover_at, press_at, release_at};
@@ -19,7 +19,7 @@ use super::screens_lesson_panels::seed_panels;
 use super::{HEIGHT, WIDE, click_and_settle, open, open_in, screens_settings, settle, views};
 use crate::derive::learner_files::LearnerFile;
 use crate::headless::{self, Picture};
-use crate::kit::ctl;
+use crate::kit::{ctl, reg};
 use crate::pages::lesson::Block;
 use crate::pages::{Place, SpacePage};
 
@@ -60,10 +60,9 @@ fn layers(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> usize {
 	elements.iter().filter(|element| element.path().last().is_some_and(layer)).count()
 }
 
-/// What is wrong with how `name` answers a press, if anything.
-fn answers(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str, (rest, layers_at_rest): (&Picture, usize)) -> Option<String> {
-	let id = ElementId::Name(name.to_string().into());
-	let bounds = cx.update_window(window, |_, window, _| window.try_find(id.clone()).map(|element| element.bounds())).unwrap()?;
+/// What is wrong with how the part `id` (the first of them, when a text repeats it), called `name` in pictures and findings, answers a press, if anything.
+fn answers(cx: &mut HeadlessAppContext, window: AnyWindowHandle, (id, name): (ElementId, &str), (rest, layers_at_rest): (&Picture, usize)) -> Option<String> {
+	let bounds = cx.update_window(window, |_, window, _| window.find_all(id.clone()).first().map(|element| element.bounds())).unwrap()?;
 	let shot = name.replace(':', "-");
 	hover_at(cx, window, bounds.center());
 	let hovered = headless::picture(cx, window, &format!("press-{shot}-hover"));
@@ -81,7 +80,7 @@ fn answers(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str, (re
 	}
 	let after = headless::picture(cx, window, "press-answers-after");
 	// What the part does on a press may take it away; that is the part's own business.
-	let bounds = cx.update_window(window, |_, window, _| window.try_find(id).map(|element| element.bounds())).unwrap()?;
+	let bounds = cx.update_window(window, |_, window, _| window.find_all(id).first().map(|element| element.bounds())).unwrap()?;
 	let answered = differing_from(&hovered, &held, bounds, LEVELS);
 	let left = differing_from(rest, &after, bounds, LEVELS);
 	if answered < AT_LEAST {
@@ -97,7 +96,7 @@ fn press_every_part(cx: &mut HeadlessAppContext, window: AnyWindowHandle, (scree
 	let rest = (headless::picture(cx, window, "press-answers-rest"), layers(cx, window));
 	let parts = pressables(cx, window, kind);
 	assert!(parts.len() >= least, "{screen}: found only {} pressable parts, not {least}", parts.len());
-	parts.iter().filter_map(|(name, _)| answers(cx, window, name, (&rest.0, rest.1)).map(|why| format!("{screen}: {why}"))).collect()
+	parts.iter().filter_map(|(name, _)| answers(cx, window, (ElementId::Name(name.clone().into()), name), (&rest.0, rest.1)).map(|why| format!("{screen}: {why}"))).collect()
 }
 
 fn check(screen: &str, faults: Vec<String>) {
@@ -184,7 +183,7 @@ fn a_sent_picture_and_the_same_picture_full_size_answer_a_press() {
 	play_for(&mut cx, window, 400);
 	let rest = headless::picture(&mut cx, window, "press-answers-rest");
 	let open = layers(&mut cx, window);
-	let faults: Vec<String> = answers(&mut cx, window, "picture-overlay", (&rest, open)).into_iter().collect();
+	let faults: Vec<String> = answers(&mut cx, window, ("picture-overlay".into(), "picture-overlay"), (&rest, open)).into_iter().collect();
 	check("the picture full size", faults);
 	let shown = cx.update_window(window, |_, window, _| window.try_find("picture-overlay").is_some()).unwrap();
 	assert!(shown, "pressing the picture closed it, so its press was never seen");
@@ -196,4 +195,24 @@ fn a_switch_on_and_off_and_a_select_answer_a_press() {
 	for part in ["follow", "sounds", "model"] {
 		check(part, press_every_part(&mut cx, window, (part, &format!("ctl:fields:{part}"), 1)));
 	}
+}
+
+#[test]
+fn a_source_mark_in_a_chat_answers_a_press() {
+	let now = clock::now_ms();
+	let (mut cx, window, frame) = open(WIDE, move |_| views::with_data(now), Place::SavedLesson(CHAT_ID.into()));
+	lesson_views::prepare(LessonShows::Picked, &mut cx, window, &frame);
+	let mark = ElementId::from(("source-mark", 1_usize));
+	// Twice in this chat the same source is marked; the first mark is in sight at the foot.
+	cx.update_window(window, |_, window, cx| {
+		window.scroll(reg("scroll:lesson:column"), ScrollDelta::Pixels(point(px(0.), px(20_000.))), cx);
+		window.render_frame(cx);
+		window.render_frame(cx);
+	})
+	.unwrap();
+	settle(&mut cx, window);
+	hover_at(&mut cx, window, away());
+	let rest = (headless::picture(&mut cx, window, "press-answers-rest"), layers(&mut cx, window));
+	let faults: Vec<String> = answers(&mut cx, window, (mark, "source-mark-1"), (&rest.0, rest.1)).into_iter().collect();
+	check("a source mark", faults);
 }
