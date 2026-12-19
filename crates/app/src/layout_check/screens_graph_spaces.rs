@@ -5,13 +5,14 @@
 use std::time::{Duration, Instant};
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, Bounds, Entity, HeadlessAppContext, Pixels, SharedString, px, size};
+use gpui_kit::{AnyWindowHandle, Bounds, Entity, HeadlessAppContext, Pixels, SharedString, point, px, size};
 use gs_base::clock;
 use gs_core::study::progress::TopicStatus;
 
 use super::screens_graph::{ans, assert_picked_cluster_in_room, check_settled, fact, populated_graph_fixture, prepare_space_graph};
+use super::screens_graph_feel::stars;
 use super::screens_graph_shapes::{SHAPES, SHORT, tag_of, topic_on_screen, wait};
-use super::screens_magnified::{down, scroll, send, up};
+use super::screens_magnified::{down, scroll, send, to, up};
 use super::{click_and_settle, frames_asked_at_rest, open_in, settle, step_frame, views};
 use crate::frame::Frame;
 use crate::headless;
@@ -243,6 +244,31 @@ fn the_way_back_ends_on_the_frame_its_fade_ends() {
 	to(&mut cx, end);
 	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
 	assert_eq!(graph_spaces(&mut cx, &frame), Spaces::One, "the way back waits for no input once the fade is over");
+}
+
+/// All spaces moves no topic, so a drag from one pans or does nothing and picks nothing: the
+/// topic lets go of its press once the drag begins, as a key dragged off does.
+#[test]
+fn a_press_on_a_topic_that_turns_into_a_drag_lets_go() {
+	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| views::with_data(clock::now_ms()), place);
+	prepare_space_graph(&mut cx, window, &frame);
+	click_and_settle(&mut cx, window, ctl("graph", "all-spaces"));
+	land(&mut cx, window, &frame, all_spaces_fixture());
+	wait(&mut cx, window);
+	let side = f32::from(stars(&mut cx, window)[0].bounds.size.width);
+	let squeezed = |cx: &mut HeadlessAppContext| stars(cx, window).iter().filter(|star| f32::from(star.bounds.size.width) < side - 1e-3).count();
+	let (spot, _) = topic_on_screen(&mut cx, &frame, "t_bayes");
+	send(&mut cx, window, [down(spot)]);
+	wait(&mut cx, window);
+	assert!(squeezed(&mut cx) > 0, "the pressed topic does not show its press");
+	let off = spot + point(px(80.), px(0.));
+	send(&mut cx, window, [to(off, true)]);
+	wait(&mut cx, window);
+	assert_eq!(squeezed(&mut cx), 0, "a topic still shows its press once the press turned into a drag");
+	send(&mut cx, window, [up(off)]);
+	wait(&mut cx, window);
+	assert!(cx.update(|cx| frame.read(cx).graph().read(cx).selected_topic.is_none()), "the drag picked the topic");
 }
 
 #[test]

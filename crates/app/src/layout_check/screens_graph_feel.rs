@@ -287,7 +287,7 @@ fn under_reduce_motion_a_wheel_zoom_jumps() {
 }
 
 /// The stars painted on the next frame.
-fn stars(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Vec<Noted> {
+pub(super) fn stars(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Vec<Noted> {
 	take_noted();
 	step_frame(cx, window);
 	take_noted().into_iter().filter(|mark| mark.name == "star").collect()

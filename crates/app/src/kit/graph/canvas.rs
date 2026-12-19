@@ -11,7 +11,7 @@ use super::canvas_paint::{PaintState, paint_constellation};
 use super::reveal::ConstellationReveal;
 use crate::derive::graph::{Cam, MOON_PITCH, is_near, pitch_of, project, wheel_factor};
 use crate::derive::graph_figures::{EdgeSeg, route_topic_link, route_topic_link_with_bow};
-use crate::kit::{ctl, focus, reg_fills};
+use crate::kit::{ctl, focus, press, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::motion::{self, Travel};
 use crate::pages::graph::{CachedScene, GraphModel};
@@ -44,8 +44,7 @@ fn hovered_topic(model: &GraphModel, scene: &CachedScene, keys: &FocusHandle, wi
 
 /// How far the topic under a press is pressed, 0 to 1, with that topic, kept while the press eases back.
 fn press_share(pressed: Option<&str>, window: &mut Window, cx: &mut App) -> Option<(String, f32)> {
-	let moves = cx.look().moves.press;
-	let share = window.with_element_namespace("graph", |window| motion::pressed(pressed.is_some(), &moves, window, cx)).clamp(0., 1.);
+	let share = window.with_element_namespace("graph", |window| press::amount(pressed.is_some(), window, cx));
 	let topic = motion::held("graph:press-topic", pressed.map(str::to_owned), window, cx);
 	topic.filter(|_| share > 0.).map(|topic| (topic, share))
 }

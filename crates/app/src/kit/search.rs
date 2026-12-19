@@ -18,10 +18,10 @@ use gpui_kit::{AnyElement, App, Context, ElementId, Entity, Focusable as _, Font
 
 use super::changing::{Named, changing};
 use super::field::{WellSpec, well};
-use super::key_ranks::press_scale;
 use super::menu::{MenuCursor, row_frame, walked};
 use super::placeholder::{block, part};
 use super::popup::{self, PopupControl, PopupPhase};
+use super::press::{self, Hold};
 use super::scroll_edges::under_panel_fades;
 use super::words::{Role, TipPlace, Words};
 use super::{bar_sheet, bar_tile, clipping, ctl, glass, keys, pixel, reg};
@@ -30,7 +30,7 @@ use crate::frame::Frame;
 use crate::look::ActiveLook as _;
 use crate::look::moves::{Curve, Move};
 use crate::motion::words::{Pace, WordsChange};
-use crate::motion::{self, fill, redraw_next_frame, seconds_since};
+use crate::motion::{fill, redraw_next_frame, seconds_since};
 use crate::records::Read;
 use crate::records::feed::Feed;
 
@@ -516,24 +516,11 @@ fn live(results: &Results, (state, control, on_pick): (&Entity<SearchState>, &Po
 fn chat_row(lesson: MatchedLesson, (index, lit): (usize, bool), (state, parent): (&Entity<SearchState>, gpui_kit::EntityId), (control, on_pick): (&PopupControl, &OnPick), window: &mut Window, cx: &mut App) -> (AnyElement, f32) {
 	let id = ctl(NAME, &format!("lesson-{}", lesson.id));
 	let (state, control, on_pick, chat_id, label) = (state.clone(), control.clone(), on_pick.clone(), lesson.id.clone(), lesson.title.clone());
-	let held = window.use_keyed_state(id.clone(), cx, |_, _| false);
 	let (title, day) = row_words(lesson, NAME, cx);
-	let (down, moves, push) = (*held.read(cx), cx.look().moves.press, cx.look().tokens.glass.push);
-	let press = window.with_element_namespace(id.clone(), |window| motion::pressed(down, &moves, window, cx)).clamp(0., 1.);
-	let wash = (press > 0.).then(|| pixel::notched_backdrop(gpui_kit::white().opacity(push.press * press), None));
+	let hold = Hold::new(&id, window, cx);
+	let press = hold.amount(window, cx);
+	let wash = (press > 0.).then(|| pixel::notched_backdrop(gpui_kit::white().opacity(cx.look().tokens.glass.push.press * press), None));
 	let row = row_frame(cx).gap(px(12.)).children(wash).child(title).children(day);
-	let release = |held: &Entity<bool>| {
-		let held = held.clone();
-		move |cx: &mut App| {
-			held.update(cx, |held, cx| {
-				if *held {
-					*held = false;
-					cx.notify();
-				}
-			})
-		}
-	};
-	let (up, up_out, exit) = (release(&held), release(&held), release(&held));
 	let row = div()
 		.id(id)
 		.role(A11yRole::ListBoxOption)
@@ -541,30 +528,19 @@ fn chat_row(lesson: MatchedLesson, (index, lit): (usize, bool), (state, parent):
 		.aria_label(label)
 		.cursor_pointer()
 		.w_full()
-		.on_hover(move |over, _, cx| {
-			// A hover from a frame drawn before the list shortened names a row that is gone.
-			if state.update(cx, |state, _| index < state.count() && state.cursor.pointer(index, *over, true)) {
-				cx.notify(parent);
-			}
-		})
-		.on_mouse_down(MouseButton::Left, move |_, window, cx| {
-			window.prevent_default();
-			held.update(cx, |held, cx| {
-				*held = true;
-				cx.notify();
-			});
-		})
-		.on_mouse_up(MouseButton::Left, move |_, _, cx| up(cx))
-		.on_mouse_up_out(MouseButton::Left, move |_, _, cx| up_out(cx))
-		.on_mouse_exit(move |_, _, cx| exit(cx))
+		.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
 		.on_click(move |_, window, cx| {
 			control.close(window, cx);
 			on_pick(chat_id.clone(), window, cx);
 		})
-		.child(glass::scaled(row, press_scale(press, cx)))
-		.test_support()
-		.into_any_element();
-	(row, press)
+		.child(glass::scaled(row, press::scale(press, cx)));
+	let row = hold.wire_hover(row, move |over, cx| {
+		// A hover from a frame drawn before the list shortened names a row that is gone.
+		if state.update(cx, |state, _| index < state.count() && state.cursor.pointer(index, over, true)) {
+			cx.notify(parent);
+		}
+	});
+	(row.test_support().into_any_element(), press)
 }
 
 #[cfg(test)]

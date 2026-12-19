@@ -45,7 +45,7 @@ pub(crate) struct DragState {
 	pub(crate) last_y: f32,
 	pub(crate) moved: bool,
 	pub(crate) cluster: Option<ClusterDrag>,
-	/// The topic the press began on, which shows pressed until the pointer lets go.
+	/// The topic the press began on, which shows pressed until the pointer lets go or the press turns into a pan.
 	pub(crate) pressed: Option<String>,
 	/// The pointer's recent speed in points a second, and when it last moved, for a pan's coast.
 	pub(crate) speed: (f32, f32),
@@ -376,6 +376,10 @@ impl GraphPage {
 				cx.notify();
 				return true;
 			}
+		}
+		// A press that turns into a pan picks nothing, so its topic lets go, as a key dragged off does.
+		if drag.pressed.take().is_some() {
+			cx.notify();
 		}
 		let step = (sx - drag.last_x, sy - drag.last_y);
 		let panned = self.pan_camera(step.0, step.1);

@@ -229,6 +229,41 @@ fn app_menu(reduced: bool) -> Vec<String> {
 	press_every_part(&mut cx, window, ("the app menu", &["ctl:menu:"], 5))
 }
 
+/// Search open over a space, its chats listed, each row a result.
+fn search(reduced: bool) -> (HeadlessAppContext, AnyWindowHandle) {
+	let now = clock::now_ms();
+	let (mut cx, window, _) = open(WIDE, move |_| views::with_data(now), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
+	reduce_motion_if(reduced, &mut cx);
+	settle(&mut cx, window);
+	click_and_settle(&mut cx, window, ctl("nav", "search"));
+	(cx, window)
+}
+
+fn rows_of_search(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Vec<Part> {
+	settle(cx, window);
+	let rows = pressables(cx, window, &["ctl:search:lesson-"]);
+	assert!(rows.len() >= 3, "Search: found only {} rows to press", rows.len());
+	rows
+}
+
+/// Points at `part`. Search keeps the last row the pointer was on lit, so that Return opens it, and
+/// a row's rest once the pointer moves away is that lit look.
+fn point_at(cx: &mut HeadlessAppContext, window: AnyWindowHandle, part: &Part) {
+	let at = locate(cx, window, &part.id).unwrap_or_else(|| panic!("{} is not drawn in sight to be pressed", part.name));
+	hover_at(cx, window, at.center());
+}
+
+fn search_rows(reduced: bool) -> Vec<String> {
+	let (mut cx, window) = search(reduced);
+	let mut faults = Vec::new();
+	for row in &rows_of_search(&mut cx, window) {
+		point_at(&mut cx, window, row);
+		let rest = at_rest(&mut cx, window);
+		faults.extend(answers(&mut cx, window, row, (&rest.0, rest.1)).map(|why| format!("Search: {why}")));
+	}
+	faults
+}
+
 /// A chat with a picture sent in it, and the id of the picture's key.
 fn chat_with_a_picture(reduced: bool) -> (HeadlessAppContext, AnyWindowHandle, ElementId) {
 	let now = clock::now_ms();
@@ -318,6 +353,11 @@ fn a_switch_on_and_off_and_a_select_answer_a_press() {
 }
 
 #[test]
+fn every_row_of_search_answers_a_press() {
+	check("Search", search_rows(false));
+}
+
+#[test]
 fn a_source_mark_in_a_chat_answers_a_press() {
 	let now = clock::now_ms();
 	let (mut cx, window, frame) = open(WIDE, move |_| views::with_data(now), Place::SavedLesson(CHAT_ID.into()));
@@ -333,7 +373,7 @@ fn a_source_mark_in_a_chat_answers_a_press() {
 
 #[test]
 fn under_reduce_motion_every_part_still_shows_its_press_by_tone() {
-	for (screen, faults) in [("the space page", space_page(true)), ("an open chat", open_chat(true)), ("Settings", settings(true)), ("the app menu", app_menu(true)), ("the pictures", pictures(true)), ("the fields", fields(true))] {
+	for (screen, faults) in [("the space page", space_page(true)), ("an open chat", open_chat(true)), ("Settings", settings(true)), ("the app menu", app_menu(true)), ("the pictures", pictures(true)), ("the fields", fields(true)), ("Search", search_rows(true))] {
 		check(&format!("{screen} under Reduce Motion"), faults);
 	}
 }
@@ -394,6 +434,11 @@ fn a_press_dragged_off_a_part_lets_go_and_dragged_back_is_held_again() {
 	faults.extend(drag_faults(&mut cx, window, &["ctl:menu:"], 3));
 	let (mut cx, window, _) = open_fields(1500.);
 	faults.extend(drag_faults(&mut cx, window, &["ctl:fields:follow", "ctl:fields:sounds"], 2));
+	let (mut cx, window) = search(false);
+	for row in rows_of_search(&mut cx, window).iter().take(2) {
+		point_at(&mut cx, window, row);
+		faults.extend(drags_off_and_back(&mut cx, window, row));
+	}
 	let now = clock::now_ms();
 	let (mut cx, window, frame) = open(WIDE, move |_| views::with_data(now), Place::SavedLesson(CHAT_ID.into()));
 	lesson_views::prepare(LessonShows::Picked, &mut cx, window, &frame);
