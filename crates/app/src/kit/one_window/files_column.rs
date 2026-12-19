@@ -154,7 +154,7 @@ fn files_section(spec: &SidebarListsSpec<'_>, filtering: bool, window: &mut Wind
 fn files_list(spec: &SidebarListsSpec<'_>, rows: &SpaceRows<'_>, named: &Named, (filtering, moving): (bool, &Cell<bool>), window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let spot = tokens.spaces[rows.space_color % tokens.spaces.len()].spot;
-	let radius = tokens.radius.key;
+	let radius = tokens.radius.row;
 	let empty_msg = (rows.files_view.is_empty() && filtering).then(|| {
 		div()
 			.px(px(ROW_SIDE))

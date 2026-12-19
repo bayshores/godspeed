@@ -20,7 +20,7 @@ use crate::kit::writing_row::OnPress;
 use crate::kit::changing::{Named, changing_box, changing_unless_same, crossing, newest};
 use crate::kit::{ROW_GAP, ctl, reg};
 use crate::look::ActiveLook as _;
-use crate::motion::fill::sliding;
+use crate::motion::fill::sliding_pick;
 use crate::motion::held;
 use crate::motion::room::Room;
 use crate::motion::rows::listed;
@@ -40,8 +40,8 @@ pub(crate) struct ChatsRailSpec<'a> {
 	pub(crate) on_toggle_all_chats: OnPress,
 }
 
-/// Renders the `Chats` list: header with its + key, recent chats with a `220 ms` sliding
-/// `surface.raised` active pill, and `Show all N`. On a tab switch the header holds still and the
+/// Renders the `Chats` list: header with its + key, recent chats with the open one marked by the
+/// sliding pick (`sliding_pick`), and `Show all N`. On a tab switch the header holds still and the
 /// rows slide with the page's words, in a box as tall as them (`changing_box`).
 pub(crate) fn chats_section(spec: ChatsRailSpec<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
@@ -73,7 +73,7 @@ fn chats_list(spec: &ChatsRailSpec<'_>, rows: &SpaceRows<'_>, named: &Named, mov
 	let (page, leaving) = (named.page.as_str(), !named.live);
 	let tokens = &cx.look().tokens;
 	let spot = tokens.spaces[rows.space_color % tokens.spaces.len()].spot;
-	let (quiet_ink, raised, radius) = (tokens.text.three, tokens.surface.raised, tokens.radius.row);
+	let (quiet_ink, radius) = (tokens.text.three, tokens.radius.row);
 	let filtering = spec.finding;
 	// With no chat open, none is quieter than another.
 	let rest_ink = if rows.active_chat_id.is_some() { tokens.text.two } else { tokens.text.one };
@@ -92,7 +92,7 @@ fn chats_list(spec: &ChatsRailSpec<'_>, rows: &SpaceRows<'_>, named: &Named, mov
 		.collect();
 	boxed.extend(no_chats(page, rows.space, rows.chats.is_empty().then_some(filtering), quiet_ink, moving, window, cx));
 	let list = v_flex().w_full().gap(px(ROW_GAP)).children(boxed);
-	let body = sliding(&format!("{page}-chats:{}", rows.space), list, active_idx, raised, radius, window, cx);
+	let body = sliding_pick(&format!("{page}-chats:{}", rows.space), list, active_idx, radius, window, cx);
 	let show_toggle = !filtering && (rows.total_chats > rows.chats.len() || rows.chats_expanded);
 	let toggle_row = all_chats_row(page, rows.space, show_toggle.then_some((rows.total_chats, rows.chats_expanded)), spec.on_toggle_all_chats.clone(), (leaving, moving), window, cx);
 	v_flex().w_full().gap(px(UNDER_HEAD)).child(body).children(toggle_row).into_any_element()
