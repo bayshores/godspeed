@@ -103,6 +103,7 @@ fn page_of(model: &ProgressModel, shown: &Shown, room: Room, outgoing: bool, win
 		(words, pane, cover, cover_keys, stacked, p.motion.measured.clone(), closing)
 	});
 	if !outgoing {
+		model.page.update(cx, |p, cx| p.drive_scroll(sliding, window, cx));
 		if sliding || opening || crossing || traveling {
 			window.request_animation_frame();
 		}

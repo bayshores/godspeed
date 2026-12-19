@@ -21,6 +21,7 @@ use crate::kit::writing_row::OnPress;
 use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
 use crate::look::quiet;
+use crate::motion::scroll::Glide;
 use crate::motion::travel::PageRenderer;
 use crate::pages::Place;
 use crate::pages::lesson::{Enlarged, LessonModel, LessonPage, LessonPlanSnapshot};
@@ -124,14 +125,16 @@ fn render_space_chat(
 	};
 	// The problem's card is built only for the Plan tab, and never while it shows over the chat.
 	let card = |plan_tab: bool, window: &mut Window, cx: &mut App| (plan_tab && !over_chat).then(|| problem_card(&lesson_model.page, accent, window, cx)).flatten();
-	// A new problem brings the Plan tab back to its top, where its card stands.
+	// A new problem brings the Plan tab back to its top, where its card stands: the tab glides there.
+	let to_top = window.use_keyed_state("lesson:plan-to-top", cx, |_, _| Glide::default()).read(cx).clone();
 	let seen_problem = window.use_keyed_state("lesson:plan-problem", cx, |_, _| problem_id.clone());
 	if *seen_problem.read(cx) != problem_id {
 		if problem_id.is_some() {
-			progress_model.side_scroll.set_offset(gpui_kit::point(px(0.), px(0.)));
+			to_top.to(px(0.));
 		}
 		seen_problem.update(cx, |seen, _| *seen = problem_id);
 	}
+	to_top.drive(&progress_model.side_scroll, window, cx);
 
 	let right = match progress_model.shown.ready() {
 		Some(shown) => {

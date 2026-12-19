@@ -4,6 +4,9 @@
 //! `Step N of M`, title, `Map`, `End plan`) while no right column shows,
 //! in-stream active checks and Up next cards, and pinned always-chat foot composer.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, ElementId, Hsla, MouseButton, Pixels, SharedString, TestSupportExt as _, Window, div, px};
@@ -13,7 +16,7 @@ use crate::derive::lesson_dock::{DOCK_DEFAULT_W, DOCUMENT_DEFAULT_W, dock_max_wi
 use crate::kit::ctl;
 use crate::kit::field;
 use crate::kit::keys::{Key, KeyKind};
-use crate::kit::lesson::book::{measure, reading_column, scrolling, turn_panel};
+use crate::kit::lesson::book::{check_gliding, measure, place_column, reading_column, scrolling, turn_panel};
 use crate::kit::lesson::doc_panel::{DocPanelView, doc_panel};
 use crate::kit::lesson::more::lesson_sheet_more;
 use crate::kit::lesson::plan::narrow_plan_bar;
@@ -29,6 +32,7 @@ use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
 use crate::motion::glide::glide_open_held;
 use crate::motion::moment::Moment;
+use crate::motion::room;
 use crate::pages::lesson::LessonModel;
 
 const SHEET_SIDE_WIDE: f32 = 28.;
@@ -233,9 +237,18 @@ fn reading_sheet(parts: &Parts<'_>, window: &mut Window, cx: &mut App) -> Div {
 		.flatten()
 		.map(|bar| div().w_full().max_w(widest).mx_auto().flex_none().pb(px(8.)).child(bar));
 
-	let mut draw = reading_column(parts.model, seen, parts.accent, parts.column_w, window, cx);
+	// The Latest key comes and goes as the sidebar's rows do: its room opens before it fades in, and it
+	// fades out before its room shuts. While the room shuts, the column aims where its end will be.
+	let jump_id = ElementId::Name("room:lesson:jump-end".into());
+	let jump_room = room::Room::of(&jump_id, seen.scrolled_up, window, cx);
+	let jump_height = window.use_keyed_state("lesson:jump-end-height", cx, |_, _| Rc::new(Cell::new(px(0.)))).read(cx).clone();
+	let shutting = if jump_room.drawn() && !seen.scrolled_up { jump_height.get() } else { px(0.) };
+	let gliding = check_gliding(seen, window, cx);
+	place_column(&seen.column, &parts.model.page, gliding, shutting, window, cx);
+	let mut draw = reading_column(parts.model, seen, gliding, parts.accent, parts.column_w, window, cx);
 	draw.items = draw.items.into_iter().map(centered).collect();
-	let jump = seen.scrolled_up.then(|| centered(jump_to_end_row(&parts.model.page, cx)));
+	let jump = jump_room.drawn().then(|| centered(jump_to_end_row(&parts.model.page, cx))).and_then(|row| jump_room.row(&jump_id, px(0.), row, window, cx));
+	let jump = div().w_full().flex_none().on_children_prepainted(move |rooms, _, _| jump_height.set(rooms.first().map_or(px(0.), |room| room.size.height))).children(jump);
 
 	let panel_el = turn_panel(&seen.turn(&parts.model.page, parts.changed, parts.space_color, parts.column_w), window, cx);
 	let panel = v_flex().w_full().max_w(widest).mx_auto().flex_none().pt(px(10.)).child(panel_el);
@@ -255,7 +268,7 @@ fn reading_sheet(parts: &Parts<'_>, window: &mut Window, cx: &mut App) -> Div {
 		.children(folder_el)
 		.children(narrow_plan)
 		.child(reading)
-		.children(jump)
+		.child(jump)
 		.child(bg_jobs)
 		.child(panel)
 }

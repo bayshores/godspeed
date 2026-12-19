@@ -11,7 +11,7 @@ use super::lesson_next::NextKey;
 use crate::derive::lesson::Verdict;
 use crate::kit::lesson::review::FromEarlierRow;
 use crate::motion::moment::Moment;
-use crate::motion::scroll::Follow;
+use crate::motion::scroll::{Follow, Glide};
 use crate::records::lesson::{PendingQuestion, StepJump};
 use crate::records::lesson_items::AnsweredRecord;
 use crate::records::lesson_sheets::ProblemListItem;
@@ -158,12 +158,18 @@ pub(crate) struct LessonPlanSnapshot {
 	pub(crate) busy: bool,
 }
 
-/// How the reading column moves during this visit: the view's glide to its end, and when the
-/// blocks that came arrived. Another chat starts both over.
+/// How the reading column moves during this visit: the view's glide to its end while it follows,
+/// its glide to a block asked for, and when the blocks that came arrived. Another chat starts them
+/// over.
 #[derive(Default)]
 pub(crate) struct ColumnMoves {
 	/// A cell, since each draw places the view while it holds the page only to read it.
 	pub(crate) follow: Cell<Follow>,
+	/// The view's glide to a block: an answer gone back to, a check pinned to the top.
+	pub(crate) glide: Glide,
+	/// The block the view glides to once a layout has placed it, by its place among the column's
+	/// children.
+	pub(crate) to_block: Cell<Option<usize>>,
 	pub(crate) arrivals: Arrivals,
 }
 

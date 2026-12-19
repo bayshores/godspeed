@@ -183,9 +183,9 @@ fn find_typed_mid_switch_shows_only_the_new_rows() {
 	}
 }
 
-/// Lists scrolled down as a switch begins scroll to their top with it, and on when the switch goes
+/// Lists scrolled down as a switch begins glide to their top with it, and on when the switch goes
 /// back mid-slide: the Files head moves at most 12 points a frame, or 16 going back, as the chats
-/// list grows back with the same move, and the lists rest at their top.
+/// list grows back with the same move, and the lists come to rest at their top.
 #[test]
 fn a_scrolled_sidebar_scrolls_to_its_top_with_the_switch() {
 	for (back, most) in [(None, 12.), (Some(6), 16.)] {
@@ -211,6 +211,7 @@ fn a_scrolled_sidebar_scrolls_to_its_top_with_the_switch() {
 		for pair in path.windows(2) {
 			assert!((pair[1] - pair[0]).abs() <= most, "back at frame {back:?}, the Files head moves {:.1} points in a frame: {path:?}", pair[1] - pair[0]);
 		}
+		settle(&mut cx, window);
 		assert_eq!(cx.update(|cx| progress.read(cx).files_scroll.offset().y), px(0.), "back at frame {back:?}, the lists did not come to their top");
 	}
 }

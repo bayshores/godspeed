@@ -20,7 +20,7 @@ use crate::records::lesson_sheets::{OpenProblem, ProblemChoices, VisualFigure};
 const WELL: &str = r#"<svg width="420" height="220" viewBox="0 0 420 220" xmlns="http://www.w3.org/2000/svg"><title>Potential well</title><line x1="40" y1="20" x2="40" y2="200" stroke="var(--soft)" stroke-width="1.5"/><line x1="40" y1="110" x2="380" y2="110" stroke="var(--soft)" stroke-width="1.5"/><path d="M70,60 Q200,260 330,60" fill="none" stroke="var(--accent)" stroke-width="2"/><text x="340" y="130" font-size="16" fill="var(--ink)">u</text></svg>"#;
 
 /// A figure over four choices, as tall as the one a learner could not read the teacher's words under.
-fn spin_problem() -> OpenProblem {
+pub(super) fn spin_problem() -> OpenProblem {
 	OpenProblem {
 		tool_call_id: "p_spin".into(),
 		number: None,

@@ -17,8 +17,8 @@ pub(crate) struct Find {
 	_watch: Subscription,
 }
 
-/// Pending jump to an answered question: either waiting for the lesson to load (`id`) or waiting
-/// for one unculled render frame (`scroll_to`) so `scroll_to_top_of_item` hits the exact child.
+/// Pending glide to an answered question: either waiting for the lesson to load (`id`) or waiting
+/// for one unculled render frame (`scroll_to`), so the block glided to is the exact child.
 pub(super) struct Reveal {
 	id: Option<SharedString>,
 	scroll_to: Cell<Option<usize>>,
@@ -36,7 +36,7 @@ impl Reveal {
 }
 
 impl LessonPage {
-	/// Scrolls the reading column to the card of answer `tool_call_id`, now or once the lesson
+	/// Glides the reading column to the card of answer `tool_call_id`, now or once the lesson
 	/// holds it: a done plan step and "Sure but wrong" on Progress go back to an answer this way.
 	pub(crate) fn reveal_answer(&mut self, tool_call_id: SharedString, cx: &mut Context<Self>) {
 		self.reveal.id = Some(tool_call_id);
@@ -51,8 +51,8 @@ impl LessonPage {
 	pub(super) fn show_revealed(&mut self, cx: &mut Context<Self>) {
 		let Some(id) = &self.reveal.id else { return };
 		// The unculled column has one child per block, less the answer still held in Your turn.
-		// Defer the scroll to `reading_column` so culled >24-block lessons render unculled on that
-		// frame and `scroll_to_top_of_item(at)` always matches the rendered block order 1:1.
+		// Defer the glide to `reading_column` so culled >24-block lessons render unculled on that
+		// frame and the child at `at` always matches the rendered block order 1:1.
 		let in_turn = self.in_turn_id();
 		let mut shown = self.blocks.iter().filter(|block| !matches!(block, Block::Answered(done) if Some(&done.tool_call_id) == in_turn));
 		let Some(at) = shown.position(|block| matches!(block, Block::Answered(done) if &done.tool_call_id == id)) else { return };
@@ -133,8 +133,13 @@ impl LessonPage {
 		cx.notify();
 	}
 
-	fn show_found(&self, cx: &mut Context<Self>) {
+	/// Marks the place Find is at strongly and glides to it. The learner asked to look there, so the
+	/// chat stops following its end at once, however near the place is.
+	fn show_found(&mut self, cx: &mut Context<Self>) {
 		let target = self.find.as_ref().and_then(|find| find.at.and_then(|at| find.places.get(at).copied()));
+		if target.is_some() {
+			self.set_scrolled_up(true, cx);
+		}
 		for (index, passage) in self.passages().into_iter().enumerate() {
 			let show = target.filter(|(which, _)| *which == index).map(|(_, place)| place);
 			passage.update(cx, |passage, cx| passage.show(show, cx));
