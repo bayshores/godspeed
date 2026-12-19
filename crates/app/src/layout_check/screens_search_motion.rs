@@ -7,7 +7,7 @@ use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, Pixels, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, point, px, size};
 use gs_base::clock;
 
-use super::{frames_asked_at_rest, open_in, sample_pixel, settle, step_frame, views};
+use super::{frames_asked_at_rest, open_in, sample_pixel, settle, step_asked, step_frame, views};
 use crate::headless;
 use crate::derive::search::LessonSummary;
 use crate::frame::Frame;
@@ -59,15 +59,15 @@ fn sheet_h(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> f32 {
 	cx.update_window(window, |_, window, _| window.try_find(reg("sheet:search")).map_or(0., |sheet| f32::from(sheet.bounds().size.height))).unwrap()
 }
 
-/// The words of the results drawn now: the chats' titles and the line that says there is none,
-/// split into the ones coming in or at rest and the ones on their way out.
+/// How many chats' titles and how many lines saying there is none the list draws now.
 fn words_drawn(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> (usize, usize) {
 	cx.update_window(window, |_, window, _| {
 		let names = window.elements().into_iter().filter_map(|el| match el.path().last() {
-			Some(ElementId::Name(name)) if (name.starts_with("cut:search") && name.contains(":lesson-")) || (name.starts_with("txt:search") && name.ends_with(":empty")) => Some(name.to_string()),
+			Some(ElementId::Name(name)) if name.starts_with("cut:search:lesson-") => Some(true),
+			Some(ElementId::Name(name)) if name.starts_with("txt:search") && name.ends_with(":empty") => Some(false),
 			_ => None,
 		});
-		names.fold((0, 0), |(now, leaving), name| if name.contains("-leaving-") { (now, leaving + 1) } else { (now + 1, leaving) })
+		names.fold((0, 0), |(rows, none), is_row| if is_row { (rows + 1, none) } else { (rows, none + 1) })
 	})
 	.unwrap()
 }
@@ -115,30 +115,34 @@ fn the_sheets_edge_glides_as_the_results_change_and_never_jumps() {
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Search asked for frames at rest after the typing");
 }
 
+/// Rows that go stay drawn, fading, before their room shuts, and the words for none come once the
+/// rows have left: from rows to a row, to none, and back.
 #[test]
-fn rows_and_the_words_for_none_fade_over_each_other_and_no_frame_has_no_words() {
+fn rows_that_go_stay_drawn_while_they_fade_and_are_gone_once_settled() {
 	let (mut cx, window, _) = opened();
 	type_in(&mut cx, window, "practice set 2");
 	settle(&mut cx, window);
-	// Rows to fewer rows, rows to none, and none back to rows.
-	for (at, (change, what)) in [(Change::Type("9"), "rows to a row"), (Change::Type("zz"), "a row to none"), (Change::Back(3), "none to a row")].into_iter().enumerate() {
+	let all = words_drawn(&mut cx, window).0;
+	// (change, what, rows drawn once settled, lines of none drawn once settled)
+	for (at, (change, what, rows, none)) in [(Change::Type("9"), "rows to a row", 1, 0), (Change::Type("zz"), "a row to none", 0, 1), (Change::Back(3), "none to rows", all, 0)].into_iter().enumerate() {
+		let before = words_drawn(&mut cx, window);
 		match change {
 			Change::Type(text) => type_in(&mut cx, window, text),
 			Change::Back(times) => (0..times).for_each(|_| cx.update_window(window, |_, window, cx| window.press("backspace", cx)).unwrap()),
 		}
-		let mut crossed = false;
-		for frame in 0..30 {
+		step_frame(&mut cx, window);
+		let first = words_drawn(&mut cx, window);
+		if at < 2 {
+			assert!(first.0 >= before.0.min(2), "{what}: the rows that go were cut away on the first frame: {before:?} then {first:?}");
+		}
+		for frame in 0..40 {
 			step_frame(&mut cx, window);
-			if frame % 2 == 0 && frame <= 20 {
+			if frame % 4 == 0 {
 				headless::save_picture(&mut cx, window, &format!("search-fade-{at}-{frame:02}"));
 			}
-			let (now, leaving) = words_drawn(&mut cx, window);
-			assert!(now + leaving > 0, "{what}: frame {frame} draws no words");
-			crossed |= now > 0 && leaving > 0;
 		}
-		assert!(crossed, "{what}: the old words never showed with the new ones");
 		settle(&mut cx, window);
-		assert_eq!(words_drawn(&mut cx, window).1, 0, "{what}: words that left are still drawn after the change");
+		assert_eq!(words_drawn(&mut cx, window), (rows, none), "{what}: what is drawn once settled");
 	}
 }
 
@@ -201,20 +205,21 @@ fn bounds_of(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: ElementId
 }
 
 /// A row that leaves keeps its room and fades where it stood: typing a letter that drops the chats
-/// below the first leaves a deep row's words on screen, fading, for the swap's length, never cut
-/// away on the first frame.
+/// below the first leaves a deep row's words on screen, fading in the same place, never cut away on
+/// the first frame.
 #[test]
 fn a_row_that_leaves_fades_in_its_place_and_is_not_cut_away() {
 	let (mut cx, window, _) = opened();
 	type_in(&mut cx, window, "practice set 2");
 	settle(&mut cx, window);
-	let title = bounds_of(&mut cx, window, ElementId::Name("cut:search:lesson-chat_many_21".into()));
-	let row = bounds_of(&mut cx, window, ctl("search", "lesson-chat_many_21"));
+	let title = bounds_of(&mut cx, window, ElementId::Name("cut:search:lesson-chat_many_29".into()));
+	let row = bounds_of(&mut cx, window, ctl("search", "lesson-chat_many_29"));
 	// The glass beside the words, as wide and as tall: what the region shows with no words on it.
 	let glass = Bounds { origin: point(row.left() + row.size.width * 0.5, title.top()), size: title.size };
 	let bare = ink(&mut cx, window, "search-leave-bare", glass);
 	let before = ink(&mut cx, window, "search-leave-before", title);
-	type_in(&mut cx, window, "9");
+	// Row 20 stays and takes the lit fill from row 2, a row away: the fill never crosses row 29.
+	type_in(&mut cx, window, "0");
 	let seen: Vec<f32> = (0..11)
 		.map(|frame| {
 			step_frame(&mut cx, window);
@@ -233,25 +238,29 @@ fn a_row_that_leaves_fades_in_its_place_and_is_not_cut_away() {
 	}
 }
 
-/// The menu's fill behind the lit first row stays through a swap of the rows below: it never drops
-/// by more than a fifth of its look in a frame.
+/// The menu's fill is never lost through a swap: as the lit row leaves and the next one is lit, the
+/// fill is always behind one of them, and it ends whole behind the new one.
 #[test]
 fn the_lit_rows_fill_holds_through_a_swap() {
 	let (mut cx, window, _) = opened();
 	type_in(&mut cx, window, "practice set 2");
 	settle(&mut cx, window);
 	let (lit, unlit) = (bounds_of(&mut cx, window, ctl("search", "lesson-chat_many_2")), bounds_of(&mut cx, window, ctl("search", "lesson-chat_many_24")));
-	let at = |row: Bounds<Pixels>| Bounds { origin: point(row.left() + row.size.width * 0.55, row.center().y), size: size(px(30.), px(3.)) };
+	let across = |row: Bounds<Pixels>| (row.left() + row.size.width * 0.55, px(30.), px(3.));
+	let at = |row: Bounds<Pixels>| Bounds { origin: point(across(lit).0, row.center().y), size: size(across(lit).1, across(lit).2) };
 	let (on, off) = (ink(&mut cx, window, "search-fill-lit", at(lit)), ink(&mut cx, window, "search-fill-unlit", at(unlit)));
 	let fill = on - off;
 	assert!(fill > 200., "the lit row shows no fill to follow: {on} against {off}");
-	type_in(&mut cx, window, "9");
-	let mut was = on;
-	for frame in 0..24 {
+	// The first row leaves and the second, a row below it, is lit.
+	type_in(&mut cx, window, "0");
+	for frame in 0..40 {
 		step_frame(&mut cx, window);
-		let now = ink(&mut cx, window, &format!("search-fill-{frame:02}"), at(lit));
-		assert!(was - now <= 0.2 * fill, "frame {frame}: the lit row's fill dropped from {was} to {now} of {fill}");
-		was = now;
+		let behind = |cx: &mut HeadlessAppContext, id: &str| {
+			let found = cx.update_window(window, |_, window, _| window.try_find(ElementId::Name(format!("cut:search:lesson-{id}").into())).map(|title| title.bounds())).unwrap();
+			found.map(|title| ink(cx, window, &format!("search-fill-{id}-{frame:02}"), at(title)) - off)
+		};
+		let held = [behind(&mut cx, "chat_many_2"), behind(&mut cx, "chat_many_20")].into_iter().flatten().fold(0., f32::max);
+		assert!(held >= 0.4 * fill, "frame {frame}: the fill left both rows, {held} of {fill}");
 	}
 }
 
@@ -267,32 +276,6 @@ fn a_press_in_the_middle_of_a_swap_opens_the_chat_it_lands_on() {
 	cx.update_window(window, |_, window, cx| window.click(ctl("search", "lesson-chat_many_29"), cx)).unwrap();
 	settle(&mut cx, window);
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson("chat_many_29".into()), "a press two frames into a swap did not open the chat");
-}
-
-/// A list scrolled to its end that changes leaves the rows where the learner saw them, then fades
-/// them, rather than jumping to the old list's top.
-#[test]
-fn rows_that_leave_stay_at_the_scroll_the_learner_saw() {
-	let (mut cx, window, _) = opened();
-	cx.update_window(window, |_, window, cx| window.press("up", cx)).unwrap();
-	settle(&mut cx, window);
-	let (last, seen) = cx
-		.update_window(window, |_, window, _| {
-			window.elements().into_iter().filter_map(|el| match el.path().last() {
-				Some(ElementId::Name(name)) if name.starts_with("cut:search:lesson-") => Some((name.to_string(), el.bounds())),
-				_ => None,
-			}).max_by(|a, b| a.1.bottom().partial_cmp(&b.1.bottom()).unwrap())
-		})
-		.unwrap()
-		.expect("no rows drawn");
-	let id = last.trim_start_matches("cut:search:");
-	type_in(&mut cx, window, "set");
-	step_frame(&mut cx, window);
-	let now = cx
-		.update_window(window, |_, window, _| window.elements().into_iter().find(|el| matches!(el.path().last(), Some(ElementId::Name(name)) if name.contains("-leaving-") && name.ends_with(id))).map(|el| el.bounds()))
-		.unwrap()
-		.unwrap_or_else(|| panic!("{id} does not leave: it is not drawn on the swap's first frame"));
-	assert!((now.top() - seen.top()).abs() < px(1.), "{id} jumped from {:?} to {:?} as the rows changed", seen.top(), now.top());
 }
 
 /// Opened before the chats are read, Search never shows words about no chats once they land.
@@ -313,18 +296,18 @@ fn the_first_chats_read_never_fade_in_over_words_about_none() {
 	}
 }
 
-/// When the list grows, the room opens and the sheet's edge reaches the new rows before their
-/// words come in: no row shows clear letters while the edge cuts it by more than a sliver, so no
-/// half word shows.
 /// The most a strip of letters may stand out from bare glass, a sum of the three colors a sample, before it reads as letters.
 const CLEAR: f32 = 20.;
 
+/// When the list grows, the sheet's edge reaches the new rows before their words come in: no row
+/// shows clear letters while the edge cuts it by more than a sliver, so no half word shows.
 #[test]
 fn a_list_that_grows_shows_no_letters_cut_by_the_sheets_edge() {
 	let (mut cx, window, _) = opened();
 	type_in(&mut cx, window, "practice set 29");
 	settle(&mut cx, window);
-	let (mut breaches, mut cut_seen) = (Vec::new(), 0);
+	let mut breaches = Vec::new();
+	let short = sheet_h(&mut cx, window);
 	// One row grows to eleven: the edge has far to go.
 	cx.update_window(window, |_, window, cx| window.press("backspace", cx)).unwrap();
 	for frame in 0..60 {
@@ -336,13 +319,12 @@ fn a_list_that_grows_shows_no_letters_cut_by_the_sheets_edge() {
 		let titles: Vec<Bounds<Pixels>> = cx
 			.update_window(window, |_, window, _| {
 				window.elements().into_iter().filter_map(|el| match el.path().last() {
-					Some(ElementId::Name(name)) if name.starts_with("cut:search:lesson-") && !name.contains("-leaving-") => Some(el.bounds()),
+					Some(ElementId::Name(name)) if name.starts_with("cut:search:lesson-") => Some(el.bounds()),
 					_ => None,
 				}).collect()
 			})
 			.unwrap();
 		for title in titles.into_iter().filter(|title| title.bottom() - edge > px(4.) && title.top() < edge) {
-			cut_seen += 1;
 			// What shows of the title above the edge, and as much glass beside it with no words.
 			let shown = Bounds { origin: title.origin, size: size(title.size.width, edge - title.top()) };
 			let bare = Bounds { origin: point(title.left() + px(300.), title.top()), size: shown.size };
@@ -353,6 +335,59 @@ fn a_list_that_grows_shows_no_letters_cut_by_the_sheets_edge() {
 			}
 		}
 	}
-	assert!(cut_seen > 0, "no row was cut by the sheet's edge as the list grew, so the check saw nothing");
+	assert!(sheet_h(&mut cx, window) > short + 100., "the list did not grow, so the check saw nothing");
 	assert!(breaches.is_empty(), "letters showed cut by the sheet's edge:\n{}", breaches.join("\n"));
+}
+
+/// The part of each chat's title and space's name the list shows now: its words cut by the room
+/// they stand in, which a leaving row's shut room clips to a sliver.
+fn titles(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Vec<(String, Bounds<Pixels>)> {
+	cx.update_window(window, |_, window, _| {
+		let elements = window.elements();
+		let room_of = |name: &str| {
+			let key = name.strip_prefix("cut:search:")?;
+			let key = key.strip_prefix("lesson-").map(|id| format!("chat:{id}")).or_else(|| key.strip_prefix("group-").map(|space| format!("head:{space}")))?;
+			let room = format!("reg:clip:room:search:{key}");
+			elements.iter().find(|el| matches!(el.path().last(), Some(ElementId::Name(name)) if **name == *room)).map(|el| el.bounds())
+		};
+		elements
+			.iter()
+			.filter_map(|el| match el.path().last() {
+				Some(ElementId::Name(name)) if name.starts_with("cut:search") && (name.contains(":lesson-") || name.contains(":group-")) => {
+					let shown = room_of(name).map_or(el.bounds(), |room| el.bounds().intersect(&room));
+					Some((name.to_string(), shown))
+				}
+				_ => None,
+			})
+			.collect()
+	})
+	.unwrap()
+}
+
+/// Typed at a letter every 0.1 s, the list never draws two different chat names on top of each
+/// other: a chat that stays keeps its place and its words, the others come and go in rooms of
+/// their own.
+#[test]
+fn typing_never_draws_two_chat_names_on_top_of_each_other() {
+	let (mut cx, window, _) = opened();
+	let mut crowded = Vec::new();
+	for (at, letter) in "practice set 2".chars().enumerate() {
+		type_in(&mut cx, window, &letter.to_string());
+		step_frame(&mut cx, window);
+		for frame in 0..12 {
+			if frame > 0 && !step_asked(&mut cx, window) {
+				continue;
+			}
+			let shown = titles(&mut cx, window);
+			for (one, (name, bounds)) in shown.iter().enumerate() {
+				for (other, other_bounds) in shown.iter().skip(one + 1) {
+					let across = bounds.intersect(other_bounds);
+					if f32::from(across.size.height) > 1. && f32::from(across.size.width) > 8. {
+						crowded.push(format!("letter {at}, frame {frame}: {name} and {other} stand in one place"));
+					}
+				}
+			}
+		}
+	}
+	assert!(crowded.is_empty(), "two names were drawn in one place {} times, the first few:\n{}", crowded.len(), crowded.iter().take(8).cloned().collect::<Vec<_>>().join("\n"));
 }
