@@ -292,6 +292,7 @@ impl GraphPage {
 
 	/// Clears active topic/fact hover when the pointer leaves the canvas.
 	pub(crate) fn clear_hover(&mut self, cx: &mut Context<Self>) {
+		self.pointer = None;
 		if self.hovered_topic.take().is_some() || self.hovered_fact.take().is_some() {
 			cx.notify();
 		}
@@ -300,6 +301,8 @@ impl GraphPage {
 	/// Cancels an active drag if the pointer button was released outside the canvas.
 	pub(crate) fn cancel_drag(&mut self, cx: &mut Context<Self>) {
 		let cancelled = self.drag.take();
+		// Let go past the picture: the pointer is not on it.
+		self.pointer = None;
 		if let Some(drag) = &cancelled {
 			self.end_press(drag, cx);
 		}
@@ -323,17 +326,19 @@ impl GraphPage {
 	/// Handles pointer movement over the canvas: drags a topic cluster in far view, pans if
 	/// dragging empty space while zoomed, otherwise updates hover.
 	pub(crate) fn pointer_move(&mut self, sx: f32, sy: f32, cx: &mut Context<Self>) {
+		self.pointer = Some((sx, sy));
 		if self.continue_drag(sx, sy, cx) {
 			return;
 		}
-		if self.refresh_hover(sx, sy) {
+		if self.refresh_hover() {
 			cx.notify();
 		}
 	}
 
-	/// Sets the topic or fact the pointer is on from what is drawn at `(sx, sy)`, and whether it changed.
-	pub(super) fn refresh_hover(&mut self, sx: f32, sy: f32) -> bool {
-		let (next_topic, next_fact) = match self.hit_at(sx, sy) {
+	/// Sets the topic or fact the pointer is on from what is drawn under it now (none when it is off
+	/// the picture), and whether that changed.
+	pub(super) fn refresh_hover(&mut self) -> bool {
+		let (next_topic, next_fact) = match self.pointer.and_then(|(sx, sy)| self.hit_at(sx, sy)) {
 			Some(CanvasHit::Topic(id)) => (Some(SharedString::from(id)), None),
 			Some(CanvasHit::Fact(id)) => (None, Some(SharedString::from(id))),
 			None => (None, None),
@@ -413,6 +418,7 @@ impl GraphPage {
 	/// auto-save), finishes a pan drag, or picks the hit topic/fact if the pointer did not drag.
 	pub(crate) fn pointer_up(&mut self, sx: f32, sy: f32, cx: &mut Context<Self>) {
 		let finished = self.drag.take();
+		self.pointer = Some((sx, sy));
 		if let Some(drag) = &finished {
 			self.end_press(drag, cx);
 		}
