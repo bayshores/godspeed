@@ -20,7 +20,8 @@ use crate::kit::words::{Role, Words, width_of};
 use crate::kit::zoom_strip::{ZoomStrip, zoom_strip};
 use crate::kit::{clipping, ctl, field, reg};
 use crate::look::ActiveLook as _;
-use crate::motion::{self, FADE_BACK, SlotDraw, Travel};
+use crate::motion::way_back::{self, Way};
+use crate::motion::{self, SlotDraw, Travel};
 use crate::pages::graph::GraphModel;
 
 /// The foot's room over its first line and under its last, above the window's edge, and between lines.
@@ -230,15 +231,15 @@ fn find_key(model: &GraphModel, cx: &App) -> AnyElement {
 		.into_any_element()
 }
 
-/// Find open, drawn at `way`: its width on screen and whether it is on its way back to its key,
-/// while its room travels or holds for its fade. Going back, the field and the close key fade out
-/// where they stand before the room starts to shut.
-fn find_open_box(model: &GraphModel, (closed_w, field_w, open_w): (f32, f32, f32), way: Option<(f32, bool)>, window: &mut Window, cx: &mut App) -> AnyElement {
+/// Find open, drawn at `way`: its width on screen and, on its way back to its key, how much of the
+/// open field is still kept, while its room travels or holds for its fade. Going back, the field and
+/// the close key fade out where they stand before the room starts to shut.
+fn find_open_box(model: &GraphModel, (closed_w, field_w, open_w): (f32, f32, f32), way: Option<Way>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let page = model.page.clone();
 	let key_h = cx.look().tokens.size.key;
-	let closing = way.is_some_and(|(_, back)| back);
-	let growing = way.filter(|&(w, _)| closing || w < open_w - 0.5).map(|(w, _)| w);
-	let kept = motion::to("graph:find-kept", if closing { 0_f32 } else { 1. }, FADE_BACK, Travel::Tone, window, cx).clamp(0., 1.);
+	let fade = way.and_then(|way| way.fade);
+	let growing = way.filter(|way| fade.is_some() || way.width < open_w - 0.5).map(|way| way.width);
+	let kept = way_back::tone("graph:find-kept", fade, 1., cx.look().moves.key, window, cx);
 	let well_w = growing.map_or(field_w, |w| w.min(field_w).max(closed_w.min(w)));
 	let tail_room = growing.map_or(open_w - field_w, |w| (w - well_w).max(0.));
 	let find_op = growing.map_or(0., |_| (1. - (well_w - closed_w) / 28.).clamp(0., 1.));
@@ -255,6 +256,7 @@ fn find_open_box(model: &GraphModel, (closed_w, field_w, open_w): (f32, f32, f32
 	}
 	let close = keys::close(PAGE, "find-close", cx).tip("Close find").on_click(move |_, window, cx| page.update(cx, |g, cx| g.close_find(window, cx)));
 	if growing.is_none() {
+		let close = if kept < 1. { div().flex_none().opacity(kept).child(close).into_any_element() } else { close.into_any_element() };
 		return h_flex().flex_none().items_center().gap(px(FIND_CLOSE_GAP)).child(field_box).child(close).into_any_element();
 	}
 	let close_w = f32::from(key_h);
