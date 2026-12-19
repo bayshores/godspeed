@@ -20,7 +20,7 @@ List: `EventKind` in `crates/base/src/events.rs`.
 | Event | Payload | Emitted when |
 |---|---|---|
 | `turn-started` | `{chatId, turn}` | `begin_turn` succeeds, for every turn. `turn` is its number among the chat's turns since the app started (`turns_begun`) |
-| `turn-settled` | `{chatId, turn, messages, failure}` | `finish_turn` on a live entry, after `persist_turn`, so fetches read saved data. `messages` is how many messages the record held as it settled and `failure` the turn's failure, so a view that hears it late reads the chat as it was (`SettledTurn`) |
+| `turn-settled` | `{chatId, turn, messages, failure}` | `finish_turn` on a live entry, after `persist_turn`, so fetches read saved data. `messages` is how many messages the record held as it settled, `failure` is the turn's failure, and `ActiveTurns` keeps recent settled record snapshots (`SettledTurn::record`), so a view that hears it late reads that turn's own snapshot without mixing a later turn's record |
 | `jobs-changed` | `{chatId?}` | every job-store write that changed something |
 | `activity-changed` | `{}` | an extraction run changed phase, a deadline request, space check, topic grouping or plugin question started or ended, or a chat's first terminal opened or its last one left (`agent::extraction::extraction_runs`, `services::spaces::deadline_requests`, `services::spaces::space_checks`, `services::graph::topics`, `services::plugins::ask`, `services::turns::terminal_views`) |
 | `chats-changed` | `{}` | a lesson was created, renamed, moved to another space or deleted. The lesson list and the space's progress read it |
