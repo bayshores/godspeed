@@ -61,6 +61,7 @@ fn kept(text: &str) -> KeptItem {
 struct Probe {
 	plan: RightPlanData,
 	kept: Vec<KeptItem>,
+	urgent_deadline_badge: Option<SharedString>,
 	scroll: ScrollHandle,
 }
 
@@ -79,7 +80,7 @@ impl Render for Probe {
 				kept: &self.kept,
 				open_file: None,
 				deadlines_body: div().into_any_element(),
-				urgent_deadline_badge: None,
+				urgent_deadline_badge: self.urgent_deadline_badge.clone(),
 				on_select_tab: Rc::new(|_, _, _| {}),
 				scroll: &self.scroll,
 				scrollable: false,
@@ -96,7 +97,9 @@ type Open = (HeadlessAppContext, AnyWindowHandle, Entity<Probe>);
 fn open_probe(current: usize, reduce: bool) -> Open {
 	let mut cx = headless::context();
 	cx.update(|cx| cx.set_reduce_motion(reduce));
-	let (window, view) = headless::open(&mut cx, size(px(400.), px(720.)), |_, cx| cx.new(|_| Probe { plan: plan(current), kept: Vec::new(), scroll: ScrollHandle::new() }));
+	let (window, view) = headless::open(&mut cx, size(px(400.), px(720.)), |_, cx| {
+		cx.new(|_| Probe { plan: plan(current), kept: Vec::new(), urgent_deadline_badge: None, scroll: ScrollHandle::new() })
+	});
 	settle(&mut cx, window);
 	(cx, window, view)
 }
@@ -403,13 +406,50 @@ fn a_steps_label_slides_where_it_stands() {
 /// new width in a frame, and the box is never near empty.
 #[test]
 fn a_badge_count_that_gets_narrower_slides_in_a_pill_that_glides_to_its_width() {
-	let (mut cx, window, view) = open_probe(1, false);
-	change(&mut cx, &view, |probe| probe.plan.total = 10);
+	a_badge_gets_narrower(
+		false,
+		"txt:ow-right:tab-plan-badge",
+		"plan-badge",
+		|probe| probe.plan.total = 10,
+		|probe| probe.plan.total = 4,
+	);
+}
+
+/// Under Reduce Motion a badge that gets shorter ("today" to "3d", or "1/10" to "1/4") holds its
+/// pill at the wider width while the old word fades out, then takes the narrower width once faded:
+/// no ink shows past the pill or cut at its edge, and the pill never glides between widths.
+#[test]
+fn under_reduce_motion_a_badge_that_gets_narrower_stays_inside_its_pill() {
+	a_badge_gets_narrower(
+		true,
+		"txt:ow-right:tab-deadlines-badge",
+		"deadline-badge-reduced",
+		|probe| probe.urgent_deadline_badge = Some("today".into()),
+		|probe| probe.urgent_deadline_badge = Some("3d".into()),
+	);
+	a_badge_gets_narrower(
+		true,
+		"txt:ow-right:tab-plan-badge",
+		"plan-badge-reduced",
+		|probe| probe.plan.total = 10,
+		|probe| probe.plan.total = 4,
+	);
+}
+
+fn a_badge_gets_narrower(
+	reduce: bool,
+	badge_name: &'static str,
+	film_name: &'static str,
+	start_with: impl FnOnce(&mut Probe),
+	narrow_to: impl FnOnce(&mut Probe),
+) {
+	let (mut cx, window, view) = open_probe(1, reduce);
+	change(&mut cx, &view, start_with);
 	settle(&mut cx, window);
-	let badge = ElementId::Name("txt:ow-right:tab-plan-badge".into());
+	let badge = ElementId::Name(badge_name.into());
 	let old = bounds_of(&mut cx, window, badge.clone()).expect("the badge before");
 	let start = headless::capture(&mut cx, window);
-	change(&mut cx, &view, |probe| probe.plan.total = 4);
+	change(&mut cx, &view, narrow_to);
 	let mut frames = Vec::new();
 	for at in 0..120 {
 		if !super::step_asked(&mut cx, window) {
@@ -417,12 +457,12 @@ fn a_badge_count_that_gets_narrower_slides_in_a_pill_that_glides_to_its_width() 
 		}
 		let picture = headless::capture(&mut cx, window);
 		if at % 3 == 0 {
-			keep_frame(&picture, "plan-badge", at, 120.);
+			keep_frame(&picture, film_name, at, 120.);
 		}
 		frames.push(picture);
 	}
 	let new = bounds_of(&mut cx, window, badge).expect("the badge after");
-	assert!(frames.len() >= 12, "the change was drawn on {} frames only", frames.len());
+	assert!(frames.len() >= if reduce { 4 } else { 12 }, "the change was drawn on {} frames only", frames.len());
 	// The pill's width: from the middle of its count along the row through it, out to the key's own
 	// color, which lies a few points past its ends.
 	let (y, middle) = (f32::from(old.center().y), f32::from(new.center().x));
@@ -432,36 +472,42 @@ fn a_badge_count_that_gets_narrower_slides_in_a_pill_that_glides_to_its_width() 
 	let widths: Vec<f32> = reach.iter().map(|(left, right)| left + right).collect();
 	let (from, to) = (widths[0], *widths.last().unwrap());
 	assert!(from - to > 4., "the pill did not get narrower: {widths:.1?}");
-	let step = widths.windows(2).map(|pair| (pair[1] - pair[0]).abs()).fold(0., f32::max);
-	assert!(step < (from - to) * 0.5, "the pill's width jumped {step} of {} in one frame: {widths:.1?}", from - to);
 	let between = widths.iter().filter(|width| **width > to + 1. && **width < from - 1.).count();
-	assert!(between >= 4, "the pill was seen between its widths on {between} frames: {widths:.1?}");
-	// The old count is drawn whole as the change begins: what lies past the new count's right end,
-	// where the old one reached, is as inked on the first frames as before.
+	if reduce {
+		assert_eq!(between, 0, "under Reduce Motion the pill glided through {between} intermediate widths: {widths:.1?}");
+	} else {
+		let step = widths.windows(2).map(|pair| (pair[1] - pair[0]).abs()).fold(0., f32::max);
+		assert!(step < (from - to) * 0.5, "the pill's width jumped {step} of {} in one frame: {widths:.1?}", from - to);
+		assert!(between >= 4, "the pill was seen between its widths on {between} frames: {widths:.1?}");
+	}
+	// The old words are drawn whole as the change begins: what lies past the new words' right end,
+	// where the old ones reached, is as inked on the first frames as before.
 	let strip = Bounds { origin: point(new.right() + px(1.), old.top()), size: size(old.right() - new.right() - px(1.), old.size.height) };
 	let ground = pixels_in(frames.last().unwrap(), strip);
 	let inked = |picture: &Picture| pixels_in(picture, strip).iter().zip(&ground).filter(|(a, b)| max_channel_diff(**a, **b) > 60).count();
 	let before = inked(&start);
-	assert!(before > 0, "the old count did not reach past the new one");
+	assert!(before > 0, "the old words did not reach past the new ones");
 	for (at, picture) in frames.iter().enumerate().take(3) {
-		assert!(inked(picture) * 2 >= before, "the old count was cut at its right end on frame {at}: {} inked pixels against {before}", inked(picture));
+		assert!(inked(picture) * 2 >= before, "the old words were cut at their right end on frame {at}: {} inked pixels against {before}", inked(picture));
 	}
-	// No ink of the old count reaches the pill's edge, even faintly, on any frame: in the last point
-	// and a half of the pill and past it, a pixel is neither the pill's color nor the key's.
+	// No ink of the old words reaches the pill's edge, even faintly, on any frame: in the last
+	// point and a half of the pill and past it, a pixel is neither the pill's color nor the key's.
 	let wash = super::pixels::sample_pixel(&start, old.right() + px(3.), old.center().y);
 	for (at, ((_, right), picture)) in reach.iter().zip(&pictures).enumerate().skip(1) {
 		let from = px(middle + right - 1.5);
 		let past = Bounds { origin: point(from, old.top() + px(2.)), size: size((old.right() + px(6.) - from).max(px(0.)), old.size.height - px(4.)) };
 		let inked = pixels_in(picture, past).iter().filter(|pixel| max_channel_diff(**pixel, key) > 14 && max_channel_diff(**pixel, wash) > 14).count();
-		assert_eq!(inked, 0, "ink of the old count reaches the pill's edge on frame {at}: {inked} pixels");
+		assert_eq!(inked, 0, "ink of the old words reaches the pill's edge on frame {at}: {inked} pixels");
 	}
-	// Not near empty on the way: the count's place keeps at least a third of the ink it rests with.
-	let rest = Bounds { origin: new.origin - point(px(2.), px(2.)), size: new.size + size(px(4.), px(4.)) };
+	// Not near empty on the way: the badge's place (spanning both its old and new centered boxes)
+	// keeps at least a third of the ink it rests with.
+	let span = old.union(&new);
+	let rest = Bounds { origin: span.origin - point(px(2.), px(2.)), size: span.size + size(px(4.), px(4.)) };
 	let wash = super::pixels::sample_pixel(frames.last().unwrap(), new.right() + px(3.), new.center().y);
 	let ink_of = |picture: &Picture| pixels_in(picture, rest).iter().filter(|pixel| max_channel_diff(**pixel, wash) > 60).count();
 	let at_rest = ink_of(frames.last().unwrap());
 	let least = frames.iter().map(ink_of).min().unwrap();
-	assert!(least * 3 >= at_rest, "the count's place was near empty on a frame: {least} inked pixels against {at_rest} at rest");
+	assert!(least * 3 >= at_rest, "the badge's place was near empty on a frame: {least} inked pixels against {at_rest} at rest");
 	settle(&mut cx, window);
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the card asks for frames at rest");
 }
