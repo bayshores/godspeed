@@ -49,14 +49,14 @@ impl LessonPage {
 	/// Creates a `TeacherText` passage wired to the column reveal handle, source-mark clicks,
 	/// enlarged diagram modal requests, and find updates.
 	pub(crate) fn new_passage(&mut self, text: &str, cx: &mut Context<Self>) -> Entity<TeacherText> {
-		let passage = cx.new(|cx| TeacherText::new(text, Some(reveal_in(self.column.clone())), cx));
+		let passage = cx.new(|cx| TeacherText::new(text, Some(reveal_in(self.column.clone(), self.moves.find.clone())), cx));
 		self.wire_passage(&passage, cx);
 		passage
 	}
 
 	/// Creates a streaming `TeacherText` passage whose incomplete fences hold a placeholder until `finish()`.
 	pub(crate) fn new_streaming_passage(&mut self, text: &str, cx: &mut Context<Self>) -> Entity<TeacherText> {
-		let passage = cx.new(|cx| TeacherText::streaming(text, Some(reveal_in(self.column.clone())), cx));
+		let passage = cx.new(|cx| TeacherText::streaming(text, Some(reveal_in(self.column.clone(), self.moves.find.clone())), cx));
 		self.wire_passage(&passage, cx);
 		passage
 	}

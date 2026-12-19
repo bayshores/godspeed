@@ -1,20 +1,56 @@
-//! Find-in-lesson state and passage highlighting for `LessonPage`.
+//! Find-in-lesson state for `LessonPage`: the places of a word across every word the chat writes,
+//! marked in the teacher's passages and glided to.
 
 use std::cell::Cell;
+use std::ops::Range;
 
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::{AppContext as _, Context, Entity, SharedString, Subscription, Window};
+use gpui_kit::{App, AppContext as _, Context, Entity, HighlightStyle, SharedString, Subscription, Window};
 
 use super::lesson::{Block, LessonPage};
-use crate::reading::TeacherText;
+use crate::kit::lesson::up_next::up_next_words;
+use crate::kit::tool_words::is_plain;
+use crate::reading::{self, places, reveal_in};
 
-/// Find in the lesson's reading column: the field in the head, every place found across the
-/// teacher's passages as `(passage index, match index in that passage)`, and the current place.
+/// Find in the lesson's reading column: the field in the head, the word it looks for, every place
+/// found across the words the chat shows as `(block index, place in that block)`, the current
+/// place, and the glide to a place found outside the teacher's text.
 pub(crate) struct Find {
 	pub(crate) field: Entity<InputState>,
+	word: String,
 	pub(crate) places: Vec<(usize, usize)>,
 	pub(crate) at: Option<usize>,
+	pub(crate) reveal: reading::Reveal,
 	_watch: Subscription,
+}
+
+impl Find {
+	/// The block of the place Find is at.
+	pub(crate) fn block(&self) -> Option<usize> {
+		self.at.and_then(|at| self.places.get(at)).map(|(block, _)| *block)
+	}
+
+	/// How Find lights `words`, the words block `at` shows outside the teacher's text
+	/// (`shown_words`), each place lit and the one Find is at lit strongly.
+	pub(crate) fn lights(&self, at: usize, words: &[SharedString], cx: &App) -> Vec<Vec<(Range<usize>, HighlightStyle)>> {
+		let shown = self.at.and_then(|place| self.places.get(place)).filter(|(block, _)| *block == at).map(|(_, place)| *place);
+		reading::lights(words, &self.word, shown, cx)
+	}
+}
+
+/// The words a block other than the teacher's passage shows, as Find looks through them, in
+/// reading order: the learner's message, a check's question and the learner's answer, an aside and
+/// an Up next card's title. A check's words with math, code or bold in them are drawn, not written
+/// as words, so Find leaves them out, and they stand in the list as empty words to keep the
+/// question first.
+pub(crate) fn shown_words(block: &Block) -> Vec<SharedString> {
+	match block {
+		Block::Plate(words, _) => vec![words.clone()],
+		Block::Answered(done) => std::iter::once(done.question.clone()).chain(done.answer_words()).map(|words| if is_plain(&words) { words } else { SharedString::default() }).collect(),
+		Block::Aside(line) => vec![line.clone()],
+		Block::UpNext { title } => vec![up_next_words(title)],
+		_ => Vec::new(),
+	}
 }
 
 /// Pending glide to an answered question: either waiting for the lesson to load (`id`) or waiting
@@ -69,6 +105,7 @@ impl LessonPage {
 			return self.close_find(cx);
 		}
 		let field = cx.new(|cx| InputState::new(window, cx).placeholder("Find in lesson"));
+		let reveal = reveal_in(self.column.clone(), self.moves.find.clone());
 		let watch = cx.subscribe(&field, |page, field, event: &InputEvent, cx| {
 			if matches!(event, InputEvent::Change) {
 				let word = field.read(cx).value().to_string();
@@ -76,7 +113,7 @@ impl LessonPage {
 			}
 		});
 		field.update(cx, |field, cx| field.focus(window, cx));
-		self.find = Some(Find { field, places: Vec::new(), at: None, _watch: watch });
+		self.find = Some(Find { field, word: String::new(), places: Vec::new(), at: None, reveal, _watch: watch });
 		cx.notify();
 	}
 
@@ -84,8 +121,10 @@ impl LessonPage {
 		if self.find.take().is_none() {
 			return;
 		}
-		for passage in self.passages() {
-			passage.update(cx, |passage, cx| passage.mark("", cx));
+		for block in self.blocks.iter() {
+			if let Block::Passage { text, .. } = block {
+				text.update(cx, |passage, cx| passage.mark("", cx));
+			}
 		}
 		cx.notify();
 	}
@@ -115,38 +154,46 @@ impl LessonPage {
 	}
 
 	fn mark_find(&mut self, word: &str, cx: &mut Context<Self>) {
-		let mut places = Vec::new();
-		for (index, passage) in self.passages().into_iter().enumerate() {
-			let found = passage.update(cx, |passage, cx| {
-				passage.mark(word, cx);
-				passage.found()
-			});
-			for place in 0..found {
-				places.push((index, place));
-			}
+		let mut found = Vec::new();
+		// The answer held in Your turn is drawn there, not in the column Find glides through.
+		let in_turn = self.in_turn_id();
+		for (index, block) in self.blocks.iter().enumerate() {
+			let count = match block {
+				Block::Answered(done) if Some(&done.tool_call_id) == in_turn => 0,
+				Block::Passage { text, .. } => text.update(cx, |passage, cx| {
+					passage.mark(word, cx);
+					passage.found()
+				}),
+				_ => shown_words(block).iter().map(|words| places(words, word).len()).sum(),
+			};
+			found.extend((0..count).map(|place| (index, place)));
 		}
 		if let Some(find) = &mut self.find {
-			find.at = (!places.is_empty()).then_some(0);
-			find.places = places;
+			find.at = (!found.is_empty()).then_some(0);
+			find.places = found;
+			find.word = word.to_owned();
 		}
 		self.show_found(cx);
 		cx.notify();
 	}
 
 	/// Marks the place Find is at strongly and glides to it. The learner asked to look there, so the
-	/// chat stops following its end at once, however near the place is.
+	/// chat stops following its end at once, however near the place is. A place in a passage is
+	/// glided to by its line; one in other words, by its block (`Find::reveal`).
 	fn show_found(&mut self, cx: &mut Context<Self>) {
 		let target = self.find.as_ref().and_then(|find| find.at.and_then(|at| find.places.get(at).copied()));
 		if target.is_some() {
 			self.set_scrolled_up(true, cx);
 		}
-		for (index, passage) in self.passages().into_iter().enumerate() {
-			let show = target.filter(|(which, _)| *which == index).map(|(_, place)| place);
-			passage.update(cx, |passage, cx| passage.show(show, cx));
+		let in_words = target.is_some_and(|(block, _)| !matches!(self.blocks.get(block), Some(Block::Passage { .. })));
+		if let Some(find) = &self.find {
+			if in_words { find.reveal.seek() } else { find.reveal.rest() }
 		}
-	}
-
-	fn passages(&self) -> Vec<Entity<TeacherText>> {
-		self.blocks.iter().filter_map(|block| if let Block::Passage { text, .. } = block { Some(text.clone()) } else { None }).collect()
+		for (index, block) in self.blocks.iter().enumerate() {
+			if let Block::Passage { text, .. } = block {
+				let show = target.filter(|(which, _)| *which == index).map(|(_, place)| place);
+				text.update(cx, |passage, cx| passage.show(show, cx));
+			}
+		}
 	}
 }

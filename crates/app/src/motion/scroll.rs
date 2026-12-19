@@ -131,6 +131,8 @@ pub(crate) struct Glide(Rc<Cell<Gliding>>);
 struct Gliding {
 	/// Where it was last sent, in points down from the view's top, until a draw takes it.
 	asked: Option<f64>,
+	/// Where it was last turned, taken as `asked` is only while the view is where it put it.
+	turned: Option<f64>,
 	/// The view on its way, while it glides, on a clock that counts from `origin`.
 	view: Option<Channel>,
 	/// Where it put the view last, so a view moved since by something else is let go.
@@ -144,6 +146,25 @@ impl Glide {
 		let mut glide = self.0.get();
 		glide.asked = Some(f64::from(y));
 		self.0.set(glide);
+	}
+
+	/// Sends the view it moved to `y` instead, as the place it is sent to moves, if nothing else has
+	/// moved `handle`'s view since it put it there; whether it will. The next draw that drives it
+	/// looks again, so a turn asked just before the learner's wheel never pulls the view back.
+	pub(crate) fn turn(&self, handle: &ScrollHandle, y: Pixels) -> bool {
+		let mut glide = self.0.get();
+		if (-f64::from(handle.offset().y) - glide.placed).abs() > HELD {
+			return false;
+		}
+		glide.turned = Some(f64::from(y));
+		self.0.set(glide);
+		true
+	}
+
+	/// Ends the glide where the view is, for a move that takes the view over, such as the chat's
+	/// follow once the chat follows its end again.
+	pub(crate) fn stop(&self) {
+		self.0.set(Gliding { asked: None, turned: None, view: None, ..self.0.get() });
 	}
 
 	/// Whether it is sent somewhere or still on its way there.
@@ -162,20 +183,22 @@ impl Glide {
 	/// frame while it still moves.
 	pub(crate) fn drive(&self, handle: &ScrollHandle, window: &mut Window, cx: &App) {
 		let mut glide = self.0.get();
-		if glide.asked.is_none() && glide.view.is_none() {
+		if glide.asked.is_none() && glide.turned.is_none() && glide.view.is_none() {
 			return;
 		}
 		let now = cx.background_executor().now();
 		let clock = now.saturating_duration_since(*glide.origin.get_or_insert(now)).as_secs_f64();
 		let at = -f64::from(handle.offset().y);
 		// The view is where this glide put it, so nothing else has moved it since.
-		let held = glide.view.is_some() && (at - glide.placed).abs() <= HELD;
-		if let Some(asked) = glide.asked.take() {
+		let still = (at - glide.placed).abs() <= HELD;
+		let held = glide.view.is_some() && still;
+		let turned = glide.turned.take().filter(|_| still);
+		if let Some(asked) = glide.asked.take().or(turned) {
 			let to = asked.clamp(0., f64::from(handle.max_offset().y));
 			let screen = f64::from(handle.bounds().size.height);
 			if cx.reduce_motion() {
 				place(handle, px(to as f32));
-				self.0.set(Gliding { view: None, ..glide });
+				self.0.set(Gliding { view: None, placed: to, ..glide });
 				return;
 			}
 			let start = if (to - at).abs() >= screen {

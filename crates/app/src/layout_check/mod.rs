@@ -5,6 +5,7 @@
 //! a space page's keys are pressed in `progress_keys` and the lesson's in `lesson_keys`. `motion` checks every move kind's start, middle and end and zero frames at rest;
 //! `reduced_motion` walks every screen and interactive flow with Reduce motion on.
 
+mod chat_find;
 mod hover_contrast;
 mod key_look;
 mod latest_key;

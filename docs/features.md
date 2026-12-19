@@ -101,7 +101,7 @@ To add a row:
 | Answer a question with the keyboard | Lesson | `ctl:lesson:choice-<n>` | `screens_questions.rs` | learner | `question-focus`, `question-next-row`, `question-prev-row`, `question-pick-row`, `question-submit`, `question-pick-number` |
 | Rename a chat or lesson (middle chat header when wide, top-bar crumb below 960 pt) | Lesson | `ctl:head:title` | `screens_lesson_panels.rs` | learner | `rename-session` |
 | Session menu (`reg:menu:lesson-more`): discard the open problem, export, move, stats, delete (skip sits directly on the in-stream check card) | Lesson | `ctl:head:more` | `screens_lesson_panels.rs` | learner |  |
-| Find in a lesson | Lesson | `ctl:head:find` | `lesson_keys.rs` | learner | `find` |
+| Find in a lesson (every word the chat writes: the teacher's text, the learner's messages, the checks, asides and Up next titles) | Lesson | `ctl:head:find` | `lesson_keys.rs`, `chat_find.rs` | learner | `find` |
 | Document panel (narrow chat overlay; wide chats open PDFs in the right-column File tab) | Lesson | `ctl:head:document` | `screens_lesson_panels.rs` | learner |  |
 | Attach pictures or PDFs (the `+` first among the writing row's keys) | Lesson; Space | `ctl:lesson:attach` | `screens_questions.rs` | learner |  |
 | Your thinking in a lesson | Lesson | none: ⌘T shows or hides all of it; a single row's own key shows only on that row | `screens_questions.rs` | learner | `toggle-user-thinking` |

@@ -18,6 +18,7 @@ use super::activity::Doing;
 use super::lesson_approvals::ApprovalUi;
 use super::lesson_move_offer::MoveOfferUi;
 use super::lesson_find::{Find, Reveal};
+pub(crate) use super::lesson_find::shown_words;
 use super::lesson_homework::LessonHomework;
 use super::lesson_next::derive_waits;
 use super::lesson_turns::Failed;

@@ -44,23 +44,48 @@ const HURRY: Duration = Duration::from_millis(200);
 pub(crate) struct Reveal {
 	column: ScrollHandle,
 	glide: Glide,
-	/// Whether Find asked for a place the column has not been sent to yet.
-	armed: Rc<Cell<bool>>,
+	seek: Rc<Cell<Seek>>,
 }
 
-/// Glides `column` until a line shows, with a line's room beside it.
-pub(crate) fn reveal_in(column: ScrollHandle) -> Reveal {
-	Reveal { column, glide: Glide::default(), armed: Rc::default() }
+/// How far Find's glide to a place has come.
+#[derive(Clone, Copy, Default)]
+enum Seek {
+	/// No place is asked for here.
+	#[default]
+	Rest,
+	/// A place is asked for, and the glide is not sent yet.
+	Asked,
+	/// The glide is sent to the place.
+	Sent,
+}
+
+/// Glides `column` on `glide` until a line shows, with a line's room beside it.
+pub(crate) fn reveal_in(column: ScrollHandle, glide: Glide) -> Reveal {
+	Reveal { column, glide, seek: Rc::default() }
 }
 
 impl Reveal {
-	/// Sends the column to show `line`, laid out in the window but not in sight, once for each place
-	/// Find asks for. The text asks again each frame the line is still out of sight, and a scroll by
-	/// the learner on the way keeps the view, so only the first ask is sent.
-	fn show(&self, line: Bounds<Pixels>, window: &Window) {
-		if !self.armed.replace(false) {
-			return;
-		}
+	/// Find asks for a new place here.
+	pub(crate) fn seek(&self) {
+		self.seek.set(Seek::Asked);
+	}
+
+	/// Find asks for no place here.
+	pub(crate) fn rest(&self) {
+		self.seek.set(Seek::Rest);
+	}
+
+	/// Sends the column to show `line`, laid out in the window but not in sight. It is asked again
+	/// each frame the line is still out of sight: the first ask sends the glide, and later ones turn
+	/// it, as the blocks it passes are built and their heights measured. A scroll by the learner
+	/// since the glide last moved the view keeps the learner's place (`Glide::turn`).
+	pub(crate) fn show(&self, line: Bounds<Pixels>, window: &Window) {
+		let first = match self.seek.get() {
+			Seek::Rest => return,
+			Seek::Asked => true,
+			Seek::Sent => false,
+		};
+		self.seek.set(Seek::Sent);
 		let view = self.column.bounds();
 		let room = line.size.height;
 		let down = if line.top() < view.top() {
@@ -70,8 +95,20 @@ impl Reveal {
 		} else {
 			return;
 		};
-		self.glide.to((-self.column.offset().y + down).clamp(Pixels::ZERO, self.column.max_offset().y));
-		redraw_next_frame(window);
+		let to = (-self.column.offset().y + down).clamp(Pixels::ZERO, self.column.max_offset().y);
+		// A line the view cannot bring nearer, at the chat's end or top, asks for nothing more.
+		if (to + self.column.offset().y).abs() < px(0.5) {
+			return;
+		}
+		let sent = if first {
+			self.glide.to(to);
+			true
+		} else {
+			self.glide.turn(&self.column, to)
+		};
+		if sent {
+			redraw_next_frame(window);
+		}
 	}
 }
 
@@ -308,9 +345,12 @@ impl TeacherText {
 	pub(crate) fn show(&mut self, at: Option<usize>, cx: &mut Context<Self>) {
 		self.at = at;
 		self.highlight(cx);
+		if let Some(reveal) = &self.reveal {
+			reveal.rest();
+		}
 		if let Some(range) = at.and_then(|at| self.found.get(at)).cloned() {
 			if let Some(reveal) = &self.reveal {
-				reveal.armed.set(true);
+				reveal.seek();
 			}
 			if let Err(err) = self.state.update(cx, |state, cx| state.reveal_range(range, cx)) {
 				eprintln!("[reading] find could not show its place: {err:?}");

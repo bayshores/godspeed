@@ -312,6 +312,8 @@ impl LessonPage {
 		if running && let Some((passage, _)) = &self.stream_passage {
 			next_blocks.push(Block::Passage { label: None, text: passage.clone() });
 		}
+		// Find's places are counted by block, in every block's words, so a block more or less counts them again.
+		let counted = self.blocks.len();
 		self.blocks = Rc::new(next_blocks);
 		self.moves.arrivals.trim(self.blocks.len());
 		self.sync_played_verdicts(!self.record_loaded, cx);
@@ -326,7 +328,7 @@ impl LessonPage {
 			.collect();
 		self._opened.retain(|id, _| live_passages.contains(id));
 		let removed_passage = reusable.values().any(|q| !q.is_empty());
-		if (added_passage || removed_passage) && self.find.is_some() {
+		if (added_passage || removed_passage || self.blocks.len() != counted) && self.find.is_some() {
 			self.refresh_find(cx);
 		}
 		gained

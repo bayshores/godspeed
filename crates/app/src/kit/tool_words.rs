@@ -8,9 +8,14 @@ use super::reg;
 use super::words::{Role, Words, in_role};
 use crate::reading::{fitted_math, has_math};
 
+/// Whether a tool-written text is drawn as plain words, with no math, code or bold to draw.
+pub(crate) fn is_plain(text: &str) -> bool {
+	!has_math(text) && !text.contains('`') && !text.contains("**")
+}
+
 /// `text` in `role` and `ink`, named `name` on `page`.
 pub(crate) fn tool_words(page: &str, name: &str, text: &SharedString, (role, ink): (Role, Hsla), window: &mut Window, cx: &mut App) -> AnyElement {
-	if !has_math(text) && !text.contains('`') && !text.contains("**") {
+	if is_plain(text) {
 		return Words::new(text.clone(), role, ink).named(page, name).wraps().into_any_element();
 	}
 	let line = fitted_math(&format!("{page}-{name}"), text.clone(), window, cx);
