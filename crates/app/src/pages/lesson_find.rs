@@ -3,9 +3,10 @@
 
 use std::cell::Cell;
 use std::ops::Range;
+use std::rc::Rc;
 
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::{App, AppContext as _, Context, Entity, HighlightStyle, SharedString, Subscription, Window};
+use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Subscription, Window};
 
 use super::lesson::{Block, LessonPage};
 use crate::kit::lesson::up_next::up_next_words;
@@ -21,6 +22,9 @@ pub(crate) struct Find {
 	pub(crate) places: Vec<(usize, usize)>,
 	pub(crate) at: Option<usize>,
 	pub(crate) reveal: reading::Reveal,
+	/// Find has just gone to a place in a block's words: a folded check's card that cuts the place
+	/// off opens, once, so every place Find counts shows (`kit::lesson::unfold`).
+	pub(crate) unfold: Cell<bool>,
 	_watch: Subscription,
 }
 
@@ -32,9 +36,16 @@ impl Find {
 
 	/// How Find lights `words`, the words block `at` shows outside the teacher's text
 	/// (`shown_words`), each place lit and the one Find is at lit strongly.
-	pub(crate) fn lights(&self, at: usize, words: &[SharedString], cx: &App) -> Vec<Vec<(Range<usize>, HighlightStyle)>> {
+	pub(crate) fn lights(&self, at: usize, words: &[SharedString], cx: &App) -> reading::Lights {
 		let shown = self.at.and_then(|place| self.places.get(place)).filter(|(block, _)| *block == at).map(|(_, place)| *place);
 		reading::lights(words, &self.word, shown, cx)
+	}
+
+	/// Which of `words`, the words block `at` shows, holds the place Find has just gone to, and
+	/// where in them; none once a folded card has opened for it or let it be (`unfold`).
+	pub(crate) fn going_to(&self, at: usize, words: &[SharedString]) -> Option<(usize, Range<usize>)> {
+		let shown = self.at.and_then(|place| self.places.get(place)).filter(|(block, _)| *block == at && self.unfold.get()).map(|(_, place)| *place)?;
+		words.iter().enumerate().flat_map(|(which, text)| places(text, &self.word).into_iter().map(move |range| (which, range))).nth(shown)
 	}
 }
 
@@ -113,7 +124,7 @@ impl LessonPage {
 			}
 		});
 		field.update(cx, |field, cx| field.focus(window, cx));
-		self.find = Some(Find { field, word: String::new(), places: Vec::new(), at: None, reveal, _watch: watch });
+		self.find = Some(Find { field, word: String::new(), places: Vec::new(), at: None, reveal, unfold: Cell::new(false), _watch: watch });
 		cx.notify();
 	}
 
@@ -146,14 +157,55 @@ impl LessonPage {
 		cx.notify();
 	}
 
+	/// The chat changed while Find is open (a reply streams in, a block is added or taken away):
+	/// Find counts again and stays on the same place, the block and the place in its words, or the
+	/// next one after it when that one is gone, and lights it where it is. The view does not move
+	/// and the chat keeps following its end: only the learner moves Find.
 	pub(super) fn refresh_find(&mut self, cx: &mut Context<Self>) {
-		let Some(word) = self.find.as_ref().map(|find| find.field.read(cx).value().to_string()) else { return };
-		if !word.is_empty() {
-			self.mark_find(&word, cx);
+		let Some(find) = &self.find else { return };
+		if find.word.is_empty() {
+			return;
 		}
+		let (word, was) = (find.word.clone(), find.at.and_then(|at| find.places.get(at).copied()));
+		let found = self.count_find(&word, cx);
+		let at = match was {
+			Some(was) => found.iter().position(|place| *place >= was).or(found.len().checked_sub(1)),
+			None => (!found.is_empty()).then_some(0),
+		};
+		let target = at.and_then(|at| found.get(at).copied());
+		if let Some(find) = &mut self.find {
+			(find.at, find.places) = (at, found);
+		}
+		for (index, block) in self.blocks.iter().enumerate() {
+			if let Block::Passage { text, .. } = block {
+				let shown = target.filter(|(which, _)| *which == index).map(|(_, place)| place);
+				text.update(cx, |passage, cx| passage.light(shown, cx));
+			}
+		}
+		cx.notify();
 	}
 
+	/// Adds `block` at the chat's end before the record has it, and Find counts it at once.
+	pub(super) fn push_block(&mut self, block: Block, cx: &mut Context<Self>) {
+		Rc::make_mut(&mut self.blocks).push(block);
+		self.refresh_find(cx);
+	}
+
+	/// The learner typed: Find counts the new word's places and goes to the first.
 	fn mark_find(&mut self, word: &str, cx: &mut Context<Self>) {
+		let found = self.count_find(word, cx);
+		if let Some(find) = &mut self.find {
+			find.at = (!found.is_empty()).then_some(0);
+			find.places = found;
+			find.word = word.to_owned();
+		}
+		self.show_found(cx);
+		cx.notify();
+	}
+
+	/// Every place `word` shows in the chat's words, as `(block, place in its words)`, with the
+	/// passages marked for it.
+	fn count_find(&mut self, word: &str, cx: &mut Context<Self>) -> Vec<(usize, usize)> {
 		let mut found = Vec::new();
 		// The answer held in Your turn is drawn there, not in the column Find glides through.
 		let in_turn = self.in_turn_id();
@@ -168,13 +220,7 @@ impl LessonPage {
 			};
 			found.extend((0..count).map(|place| (index, place)));
 		}
-		if let Some(find) = &mut self.find {
-			find.at = (!found.is_empty()).then_some(0);
-			find.places = found;
-			find.word = word.to_owned();
-		}
-		self.show_found(cx);
-		cx.notify();
+		found
 	}
 
 	/// Marks the place Find is at strongly and glides to it. The learner asked to look there, so the
@@ -188,6 +234,7 @@ impl LessonPage {
 		let in_words = target.is_some_and(|(block, _)| !matches!(self.blocks.get(block), Some(Block::Passage { .. })));
 		if let Some(find) = &self.find {
 			if in_words { find.reveal.seek() } else { find.reveal.rest() }
+			find.unfold.set(in_words);
 		}
 		for (index, block) in self.blocks.iter().enumerate() {
 			if let Block::Passage { text, .. } = block {
