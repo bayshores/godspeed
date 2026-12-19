@@ -1,7 +1,7 @@
 //! The space's sidebar as the frame keeps it: which space it lists, whether it stands beside the
 //! page or lies over it, whether it is open or peeks, and what its keys do to the window.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::{App, Context, Entity, Pixels, SharedString, Task, Window, px};
 
@@ -10,7 +10,9 @@ use crate::kit::dialog::Open;
 use crate::kit::space_sidebar::{WIDTH_KEY, bounds, docks, slot_width};
 use crate::look::ActiveLook as _;
 use crate::look::compose::SidebarParts;
+use crate::motion::spring::ZEN;
 use crate::motion::{self, Travel};
+use crate::os::haptic;
 use crate::pages::{Place, SpacePage};
 
 /// How long the pointer rests at the window's left edge before the sidebar peeks, so a pointer
@@ -44,6 +46,32 @@ struct Peek {
 	edge: bool,
 	panel: bool,
 	settling: Option<Task<()>>,
+}
+
+/// The sidebar's width on its way to another on the Zen spring, from the width it had when the
+/// glide began.
+#[derive(Clone, Copy)]
+pub(super) struct WidthGlide {
+	from: f32,
+	to: f32,
+	began: Instant,
+}
+
+/// After this long the Zen spring is within a thousandth of its way.
+const GLIDE_SECS: f64 = 0.5;
+
+impl WidthGlide {
+	fn secs(&self, cx: &App) -> f64 {
+		motion::seconds_since(self.began, cx)
+	}
+
+	fn done(&self, cx: &App) -> bool {
+		self.secs(cx) >= GLIDE_SECS
+	}
+
+	fn width(&self, cx: &App) -> f32 {
+		self.from + (self.to - self.from) * ZEN.share(self.secs(cx)) as f32
+	}
 }
 
 impl Peek {
@@ -91,8 +119,44 @@ impl Frame {
 
 	/// The sidebar's width: what the learner dragged it to, or its first width.
 	fn sidebar_width(&self, cx: &App) -> f32 {
+		if let Some(glide) = &self.sidebar_glide {
+			return glide.width(cx);
+		}
 		let bounds = bounds(cx);
 		self.view_state.state().pane_width(WIDTH_KEY, bounds.min, bounds.max).unwrap_or(bounds.initial)
+	}
+
+	/// Sets the width the learner dragged or keyed the sidebar to, which ends a glide.
+	pub(crate) fn set_sidebar_width(&mut self, width: f32, cx: &mut Context<Self>) {
+		self.sidebar_glide = None;
+		self.set_pane_width(WIDTH_KEY, width, cx);
+	}
+
+	/// Glides the sidebar's width to `width`, and taps the trackpad as it lands. Under Reduce Motion
+	/// it is there at once. A width it already has moves nothing and taps nothing.
+	pub(crate) fn glide_sidebar_to(&mut self, width: f32, cx: &mut Context<Self>) {
+		let from = self.sidebar_width(cx);
+		if from == width || self.sidebar_glide.is_some_and(|glide| glide.to == width) {
+			return;
+		}
+		if cx.reduce_motion() {
+			self.set_sidebar_width(width, cx);
+			haptic::snap();
+		} else {
+			self.sidebar_glide = Some(WidthGlide { from, to: width, began: cx.background_executor().now() });
+			cx.notify();
+		}
+	}
+
+	/// Keeps a glide going a frame at a time, and ends it with its width saved and its tap.
+	fn advance_width_glide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		let Some(glide) = self.sidebar_glide else { return };
+		if glide.done(cx) {
+			self.set_sidebar_width(glide.to, cx);
+			haptic::snap();
+		} else {
+			window.request_animation_frame();
+		}
 	}
 
 	/// Whether the sidebar stands beside the page in this window, or lies over it.
@@ -208,6 +272,7 @@ impl Frame {
 	/// What the frame draws of the sidebar this frame. While a sidebar slides away from a page that
 	/// has none, it still lists the space it listed.
 	pub(super) fn sidebar_parts(&mut self, frame: &Entity<Frame>, window: &mut Window, cx: &mut Context<Self>) -> Option<SidebarParts> {
+		self.advance_width_glide(window, cx);
 		let here = self.sidebar_space(cx);
 		let docked = self.sidebar_docks(window, cx);
 		if (docked || here.is_none()) && self.sidebar_over.open.is_some() {

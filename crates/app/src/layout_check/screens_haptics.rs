@@ -1,16 +1,22 @@
 //! The trackpad's tap on a snap (`os::haptic::snap`, counted in tests): a slider's knob coming
-//! onto a marked stop, and a dragged graph cluster let go away from where it began.
+//! onto a marked stop, a dragged graph cluster let go away from where it began, and the sidebar's
+//! edge dragged onto its first, least or greatest width. Also the edge's pull toward its first width
+//! and the glide of a double-click back to it.
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, HeadlessAppContext, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, Point, Pixels, point, px, size};
+use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, Point, Pixels, point, px, size};
 use gs_base::clock;
 use gs_core::records::settings_look::FOG_COLOR_START;
 
 use super::screens_appearance::show;
 use super::screens_graph::large_space_graph_fixture;
 use super::screens_settings::prepare_settings;
-use super::{HEIGHT, open_in, settle, views};
-use crate::kit::reg;
+use super::progress_views::{FULL, progress_full};
+use super::{HEIGHT, WIDE, open, open_in, settle, step_frame, views};
+use crate::kit::{ctl, reg};
+use crate::kit::space_sidebar::{WIDTH_KEY, bounds};
+use crate::frame::Frame;
+use crate::headless;
 use crate::os::haptic::taps;
 use crate::pages::{Place, SpacePage};
 use crate::records::settings_page::Background;
@@ -92,4 +98,118 @@ fn a_graph_cluster_taps_once_when_it_settles_away_from_where_it_began() {
 	press(&mut cx, window, at(start));
 	let_go(&mut cx, window, at(start));
 	assert_eq!(taps::so_far(), before + 1, "a press that moved nothing tapped");
+}
+
+fn sidebar_page() -> (HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
+	let (mut cx, window, frame) = open(WIDE, |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
+	settle(&mut cx, window);
+	(cx, window, frame)
+}
+
+/// The width the sidebar is drawn at: its head runs the panel's whole width.
+fn drawn_width(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> f32 {
+	cx.update_window(window, |_, window, _| f32::from(window.find(reg("sidebar:head-room")).bounds().size.width)).unwrap()
+}
+
+fn saved_width(cx: &mut HeadlessAppContext, frame: &Entity<Frame>) -> Option<f32> {
+	let stops = cx.update(|cx| bounds(cx));
+	cx.update(|cx| frame.read(cx).view_state().pane_width(WIDTH_KEY, stops.min, stops.max))
+}
+
+/// The sidebar's edge dragged out to its least width and back across its first: the width is held
+/// on 296 while the pointer is near it, never changes by more than the pointer's own step twice
+/// over (so the pull lets go without a jump), and taps once for each landing on a stop, never while
+/// it stays on one.
+#[test]
+fn the_sidebar_edge_is_pulled_to_its_first_width_and_taps_once_on_each_landing() {
+	let (mut cx, window, frame) = sidebar_page();
+	let stops = cx.update(|cx| bounds(cx));
+	let stop_widths = [stops.initial, stops.min, stops.max];
+	let edge = cx.update_window(window, |_, window, _| window.find(ctl("sidebar", "resize")).bounds().center()).unwrap();
+	let at = |dx: f32| point(edge.x + px(dx), edge.y);
+	let mut shown = vec![drawn_width(&mut cx, window)];
+	let before = taps::so_far();
+	cx.update_window(window, |_, window, cx| window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: at(0.), click_count: 1, ..Default::default() }), cx)).unwrap();
+	// The drag begins on the first move; the edge is drawn from that move's place on.
+	let mut moves: Vec<f32> = vec![3.];
+	moves.extend((1..=24).map(|i| 3. - i as f32 * 4.));
+	moves.extend((1..=50).map(|i| 3. - 96. + i as f32 * 4.));
+	let sent = moves.last().copied().unwrap_or(0.);
+	for (step, dx) in moves.into_iter().enumerate() {
+		drag_to(&mut cx, window, at(dx));
+		shown.push(drawn_width(&mut cx, window));
+		if step % 6 == 0 {
+			headless::save_picture(&mut cx, window, &format!("sidebar-drag-{step:02}"));
+		}
+	}
+	let_go(&mut cx, window, at(sent));
+	let landings = shown.windows(2).filter(|pair| pair[0] != pair[1] && stop_widths.iter().any(|stop| stop.round() == pair[1])).count();
+	assert!(landings >= 2, "the drag did not land on the least width and cross the first: {shown:?}");
+	assert_eq!(taps::so_far() - before, landings, "taps did not match landings on a stop: {shown:?}");
+	let first = stops.initial.round();
+	assert!(shown.windows(3).any(|run| run.iter().all(|width| *width == first)), "the edge was never held on its first width: {shown:?}");
+	assert!(shown.windows(2).all(|pair| (pair[1] - pair[0]).abs() <= 8.5), "the width jumped by more than the pull allows: {shown:?}");
+	assert_eq!(saved_width(&mut cx, &frame), shown.last().copied(), "the width let go at was not saved");
+}
+
+/// A double-click on the edge glides the width back to 296 on the Zen spring without a jump, taps
+/// once as it lands and not before, and saves it.
+#[test]
+fn a_double_click_on_the_sidebar_edge_glides_it_back_and_taps_as_it_lands() {
+	let (mut cx, window, frame) = sidebar_page();
+	let first = cx.update(|cx| bounds(cx)).initial.round();
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.set_sidebar_width(first + 120., cx)));
+	settle(&mut cx, window);
+	assert_eq!(drawn_width(&mut cx, window), first + 120.);
+	let edge = cx.update_window(window, |_, window, _| window.find(ctl("sidebar", "resize")).bounds().center()).unwrap();
+	let before = taps::so_far();
+	cx.update_window(window, |_, window, cx| {
+		window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: edge, click_count: 2, ..Default::default() }), cx);
+		window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: edge, click_count: 2, ..Default::default() }), cx);
+	})
+	.unwrap();
+	let mut widths = vec![first + 120.];
+	let mut tapped_at = None;
+	for frame_no in 0..120 {
+		step_frame(&mut cx, window);
+		widths.push(drawn_width(&mut cx, window));
+		if frame_no % 6 == 0 && frame_no < 48 {
+			headless::save_picture(&mut cx, window, &format!("sidebar-glide-{frame_no:02}"));
+		}
+		if tapped_at.is_none() && taps::so_far() > before {
+			tapped_at = Some(frame_no);
+		}
+	}
+	assert_eq!(*widths.last().unwrap(), first, "the width did not come back to 296");
+	assert!(widths.windows(2).all(|pair| pair[1] <= pair[0]), "the width went both ways: {widths:?}");
+	assert!(widths.windows(2).all(|pair| pair[0] - pair[1] <= 120. * 0.07), "the width jumped more than the spring allows in a frame: {widths:?}");
+	assert!(widths.iter().filter(|width| **width != first && **width != first + 120.).count() >= 10, "the width did not glide: {widths:?}");
+	assert_eq!(taps::so_far() - before, 1, "the glide did not tap exactly once");
+	assert!(tapped_at.is_some_and(|frame_no| widths[frame_no + 1] <= first + 1.), "the tap came before the width landed: {widths:?}");
+	assert_eq!(saved_width(&mut cx, &frame), Some(first));
+	// Already at its first width, a double-click moves nothing and taps nothing.
+	cx.update_window(window, |_, window, cx| window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: edge, click_count: 2, ..Default::default() }), cx)).unwrap();
+	cx.update_window(window, |_, window, cx| window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: edge, click_count: 2, ..Default::default() }), cx)).unwrap();
+	settle(&mut cx, window);
+	assert_eq!(taps::so_far() - before, 1, "a double-click at the first width tapped");
+}
+
+/// Under Reduce Motion the double-click is there at once, with its one tap.
+#[test]
+fn under_reduce_motion_a_double_click_on_the_sidebar_edge_is_there_at_once() {
+	let (mut cx, window, frame) = sidebar_page();
+	cx.update(|cx| cx.set_reduce_motion(true));
+	let first = cx.update(|cx| bounds(cx)).initial.round();
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.set_sidebar_width(first + 120., cx)));
+	settle(&mut cx, window);
+	let edge = cx.update_window(window, |_, window, _| window.find(ctl("sidebar", "resize")).bounds().center()).unwrap();
+	let before = taps::so_far();
+	cx.update_window(window, |_, window, cx| {
+		window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: edge, click_count: 2, ..Default::default() }), cx);
+		window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: edge, click_count: 2, ..Default::default() }), cx);
+	})
+	.unwrap();
+	step_frame(&mut cx, window);
+	assert_eq!(drawn_width(&mut cx, window), first);
+	assert_eq!(taps::so_far() - before, 1);
 }
