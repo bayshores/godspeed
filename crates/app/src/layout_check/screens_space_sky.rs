@@ -1,7 +1,8 @@
-//! The sky behind a chat in a space: its stars stand only in the fog beside the glass, on both
+//! The sky behind a chat in a space: its stars stand only in the fog around the glass, on both
 //! sides, and stay still once they have arrived; a window with no room beside the glass draws
-//! none; and a topic not yet learned shows its name and `Teach me` under the pointer, which go
-//! when the pointer leaves, and `Teach me` starts a lesson.
+//! none; and a topic not yet learned shows its name and `Teach me` under the pointer, by its star
+//! and clear of the glass, which go when the pointer leaves, and `Teach me` starts a lesson. Its
+//! pictures (`sky2-*`) show a chat alone and a lesson with its right column at four window sizes.
 
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, Bounds, Entity, HeadlessAppContext, Pixels, SharedString, point, px, size};
@@ -9,7 +10,8 @@ use gs_base::clock;
 use gs_json::{Json, json};
 
 use super::lesson_fixture::{CHAT_ID, SPACE, plain_chat_record};
-use super::{HEIGHT, frames_asked_at_rest, open_in, resize, settle, views};
+use super::screens_chat_first_shots::space_chat_record;
+use super::{HEIGHT, frames_asked_at_rest, open_in, open_whole_in, resize, settle, show_sidebar, views};
 use crate::derive::graph_layout::StarTone;
 use crate::frame::Frame;
 use crate::headless;
@@ -19,6 +21,7 @@ use crate::kit::ctl;
 use crate::pages::Place;
 use crate::records::Read;
 use crate::records::feed::Snapshot;
+use crate::records::lesson::LessonRecord;
 use crate::records::progress::SpaceProgress;
 
 /// The probability space with twelve topics, each linked to the next: the first six answered, the
@@ -106,17 +109,11 @@ fn drawn(cx: &mut HeadlessAppContext, window: AnyWindowHandle, prefix: &str) -> 
 #[test]
 fn the_sky_stands_in_the_fog_beside_the_glass_and_rests() {
 	let (mut cx, window, _frame) = open_sky(1800.);
-	let chat = drawn(&mut cx, window, "reg:ow:lesson:middle|").expect("the chat's column is drawn");
-	let glass = [Some(chat), drawn(&mut cx, window, "reg:ow:lesson:right|")];
-	let shown = stars(&mut cx, window);
-	assert!(shown.iter().any(|star| star.shown.right() <= chat.left()), "no star stands left of the chat");
-	let right_edge = glass.iter().flatten().map(|glass| glass.right()).fold(chat.right(), Pixels::max);
+	let shown = stars_in_the_fog(&mut cx, window, "1800");
+	let glass = glass(&mut cx, window);
+	assert!(shown.iter().any(|star| star.shown.right() <= glass[0].left()), "no star stands left of the chat");
+	let right_edge = glass.iter().map(|glass| glass.right()).fold(px(0.), Pixels::max);
 	assert!(shown.iter().any(|star| star.shown.left() >= right_edge), "no star stands right of the glass");
-	for star in &shown {
-		for glass in glass.iter().flatten() {
-			assert!(!star.shown.intersects(glass), "a star at {:?} is drawn under the glass at {glass:?}", star.shown);
-		}
-	}
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the sky at rest still asks for frames");
 	headless::save_picture(&mut cx, window, "space-sky-1800");
 
@@ -132,6 +129,110 @@ fn the_sky_stands_in_the_fog_beside_the_glass_and_rests() {
 	assert!(stars(&mut cx, window).is_empty(), "a sky is drawn with no room beside the glass");
 }
 
+/// The glass a chat in a space stands: the chat's column, and while its right column shows, that
+/// column down to the end of its cards.
+fn glass(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Vec<Bounds<Pixels>> {
+	let chat = drawn(cx, window, "reg:ow:lesson:middle|").expect("the chat's column is drawn");
+	let right = drawn(cx, window, "reg:ow:lesson:right|").map(|column| {
+		let cards = cx
+			.update_window(window, |_, window, _| {
+				let in_cards = |id: &gpui_kit::ElementId| matches!(id, gpui_kit::ElementId::Name(name) if name.starts_with("reg:scroll:ow-right"));
+				window.elements().into_iter().filter(|el| el.path().iter().rev().skip(1).any(in_cards)).map(|el| el.bounds().bottom()).fold(column.top(), Pixels::max)
+			})
+			.unwrap();
+		Bounds::from_corners(column.origin, point(column.right(), cards.min(column.bottom())))
+	});
+	std::iter::once(chat).chain(right).collect()
+}
+
+/// The stars drawn now, each in the fog: none under the glass.
+fn stars_in_the_fog(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) -> Vec<Noted> {
+	let glass = glass(cx, window);
+	let shown = stars(cx, window);
+	for star in &shown {
+		for glass in &glass {
+			assert!(!star.shown.intersects(glass), "{label}: a star at {:?} is drawn under the glass at {glass:?}", star.shown);
+		}
+	}
+	shown
+}
+
+/// The chat `record` open at `(width, height)` with the space's sidebar shut, on `data`.
+fn open_sky_whole(width: f32, height: f32, data: fn(i64) -> Snapshot, record: LessonRecord) -> (HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
+	let (mut cx, window, frame) = open_whole_in(size(px(width), px(height)), move |_| data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	let page = cx.update(|cx| frame.read(cx).lesson().clone());
+	cx.update(|cx| page.update(cx, |page, cx| page.apply_record(record, false, cx)));
+	settle(&mut cx, window);
+	(cx, window, frame)
+}
+
+/// The sky's data with nothing for the space's right column: no deadline and no question.
+fn chat_alone_data(now: i64) -> Snapshot {
+	let mut data = sky_data(now, None);
+	if let Read::Ready(deadlines) = &mut data.deadlines {
+		deadlines.open.retain(|deadline| deadline.space_id.as_ref() != SPACE);
+		deadlines.gaps.retain(|gap| gap.space_id != SPACE);
+	}
+	data
+}
+
+fn lesson_data(now: i64) -> Snapshot {
+	sky_data(now, None)
+}
+
+/// A kind of chat the pictures show: its name, its data and its record.
+type Kind = (&'static str, fn(i64) -> Snapshot, fn() -> LessonRecord);
+
+/// The pictures of the sky to hold beside the picked design: a chat alone and a lesson with its
+/// right column, at 1440 by 900 with the sidebar shut and open, 1100 by 760 and 2200 by 1300, and a
+/// topic's card under the pointer. At each the stars stand in the fog, on both sides of the glass
+/// where it has room, and the sky rests.
+#[test]
+fn the_sky_pictures_at_four_window_sizes() {
+	let chat = || plain_chat_record(CHAT_ID, "Bayes' rule with a medical test", Some(SPACE), false);
+	let kinds: [Kind; 2] = [("chat", chat_alone_data, chat), ("lesson", lesson_data, || space_chat_record(None, None))];
+	for (kind, data, record) in kinds {
+		for (width, height) in [(1440., 900.), (1100., 760.), (2200., 1300.)] {
+			let label = format!("sky2-{kind}-{width}");
+			let (mut cx, window, _frame) = open_sky_whole(width, height, data, record());
+			assert_eq!(glass(&mut cx, window).len(), if kind == "chat" { 1 } else { 2 }, "{label}: the right column shows as it should not");
+			let shown = stars_in_the_fog(&mut cx, window, &label);
+			let glass = glass(&mut cx, window);
+			let (left, right) = (glass.iter().map(|g| g.left()).fold(px(f32::MAX), Pixels::min), glass.iter().map(|g| g.right()).fold(px(0.), Pixels::max));
+			// The fog beside the glass holds a sky from 100 points wide.
+			if left >= px(100.) {
+				assert!(shown.iter().any(|star| star.shown.right() <= left), "{label}: no star stands left of the glass");
+				assert!(shown.iter().any(|star| star.shown.left() >= right), "{label}: no star stands right of the glass");
+			} else {
+				assert!(shown.is_empty(), "{label}: a sky is drawn in {left:?} of fog beside the glass");
+			}
+			assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "{label}: the sky at rest still asks for frames");
+			headless::save_picture(&mut cx, window, &format!("sky2-{kind}-{}", width as u32));
+			if width == 1440. {
+				show_sidebar(&mut cx, window);
+				// The pointer leaves the sidebar's key, so its tip does not show in the picture.
+				let chat = glass[0].center();
+				cx.update_window(window, |_, window, cx| window.pointer_move(chat, None, cx)).unwrap();
+				settle(&mut cx, window);
+				stars_in_the_fog(&mut cx, window, &format!("{label} with the sidebar"));
+				headless::save_picture(&mut cx, window, &format!("sky2-{kind}-1440-sidebar"));
+			}
+		}
+	}
+	// A topic not yet learned under the pointer shows its card by its star, in the fog.
+	let (mut cx, window, _frame) = open_sky_whole(1440., 900., chat_alone_data, chat());
+	let dim = cx.update(|cx| star_hsla(StarTone::NotStudied, cx));
+	let star = stars(&mut cx, window).into_iter().find(|star| star.ink == dim).expect("a topic not yet learned is drawn");
+	cx.update_window(window, |_, window, cx| window.pointer_move(star.shown.center(), None, cx)).unwrap();
+	settle(&mut cx, window);
+	let card = drawn(&mut cx, window, "sky:card").expect("the card shows under the pointer");
+	for glass in glass(&mut cx, window) {
+		assert!(!card.intersects(&glass), "the card {card:?} stands over the glass at {glass:?}");
+	}
+	assert!(card.left() >= px(16.) && card.right() <= px(1440. - 16.) && card.bottom() <= px(900. - 16.), "the card {card:?} leaves the window's edges");
+	headless::save_picture(&mut cx, window, "sky2-hover-1440");
+}
+
 #[test]
 fn a_topic_not_yet_learned_shows_its_name_and_teach_me_under_the_pointer() {
 	let (mut cx, window, frame) = open_sky(1800.);
@@ -140,9 +241,10 @@ fn a_topic_not_yet_learned_shows_its_name_and_teach_me_under_the_pointer() {
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("sky", "teach")).is_none()).unwrap(), "Teach me shows with no pointer on a star");
 	cx.update_window(window, |_, window, cx| window.pointer_move(star.shown.center(), None, cx)).unwrap();
 	settle(&mut cx, window);
-	let card = cx.update_window(window, |_, window, _| window.try_find(ctl("sky", "teach")).map(|key| key.bounds())).unwrap().expect("Teach me shows under the pointer");
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("sky", "teach")).is_some()).unwrap(), "Teach me shows under the pointer");
+	let card = drawn(&mut cx, window, "sky:card").expect("the card shows under the pointer");
 	headless::save_picture(&mut cx, window, "space-sky-teach-me");
-	assert!(card.bottom() <= star.shown.top() || card.top() >= star.shown.bottom(), "the card covers its star: {card:?} over {:?}", star.shown);
+	assert!(!card.intersects(&star.shown), "the card covers its star: {card:?} over {:?}", star.shown);
 	// Leaving for the window's top bar takes the card away.
 	cx.update_window(window, |_, window, cx| window.pointer_move(point(px(900.), px(4.)), None, cx)).unwrap();
 	settle(&mut cx, window);

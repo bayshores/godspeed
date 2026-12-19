@@ -12,6 +12,7 @@ use super::Frame;
 use crate::derive::ideas::{FileFact, IdeaFacts};
 use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY};
 use crate::derive::plan_map::plan_branches;
+use crate::derive::sky_place::SkyRoom;
 use crate::kit::lesson::problem::{problem_card, problem_over};
 use crate::kit::one_window::right_plan::{RightHomeworkItem, RightPlanData, RightPlanStep};
 use crate::kit::one_window::right_switcher::{RightWorkspaceModel, resolve_right_tab, right_workspace_column};
@@ -198,11 +199,11 @@ fn render_space_chat(
 	let chat_scroll = lesson_model.page.read(cx).column.clone();
 	// A file takes all the height it gets; the other tabs' cards are measured.
 	let right_scroll = (tab != RightTab::File).then_some(&progress_model.side_scroll);
-	let shell = chat_columns(ChatColumns { room, pad, widths, chat, middle, right_room, right, chat_scroll: &chat_scroll, right_scroll }, window, cx);
-	// The sky fills the fog beside the pair, which stands in the middle of the page.
+	let (shell, glass) = chat_columns(ChatColumns { room, pad, widths, chat, middle, right_room, right, chat_scroll: &chat_scroll, right_scroll }, window, cx);
+	// The sky fills the fog around the pair's glass.
 	let (sky, card) = shown.map_or((None, None), |shown| {
-		let page = (f32::from(room.size.width), f32::from(room.size.height));
-		space_sky(SkyView { topics: &shown.sky, page, glass_w: widths.pair, space: progress_model.space.id.clone(), frame: progress_model.frame.clone() }, window, cx)
+		let room = SkyRoom::new((f32::from(room.size.width), f32::from(room.size.height)), glass);
+		space_sky(SkyView { topics: &shown.sky, room, space: progress_model.space.id.clone(), frame: progress_model.frame.clone() }, window, cx)
 	});
 	let lesson_over = (!outgoing).then(|| lesson_model.page.update(cx, |page, cx| page.enlarged_over(room.size.height, window, cx))).flatten();
 	let lesson_over = lesson_over.or_else(|| (!outgoing).then(|| problem_over(&lesson_model.page, accent, room.size.height, window, cx)).flatten());

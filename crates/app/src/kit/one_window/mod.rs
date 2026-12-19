@@ -18,6 +18,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Pixels, ScrollHandle, TestSupportExt as _, Window, div, px};
 
 use crate::derive::chat_pair::{PairWidths, leaving_widths, pair_height, pair_widths};
+use crate::derive::graph::Rect;
 use crate::kit::reg_fills;
 use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
@@ -214,14 +215,16 @@ fn pair_tall(spec: &ChatColumns<'_>, room: f32, window: &mut Window, cx: &mut Ap
 /// column (`368 px` at the usual text size) gliding in and out in `220 ms` as it gets or loses
 /// something, or as the page crosses `TWO_COL_AT`, the two centered together. With the right
 /// column, the pair is as tall as its taller column needs and stands in the middle of the room's
-/// height.
-pub(crate) fn chat_columns(spec: ChatColumns<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
+/// height. Also gives the glass it stands this frame, from the room's top left: the chat's column,
+/// and the right column down to the end of its cards.
+pub(crate) fn chat_columns(spec: ChatColumns<'_>, window: &mut Window, cx: &mut App) -> (AnyElement, Vec<Rect>) {
 	let widths = spec.widths;
 	let room_h = f32::from(spec.room.size.height) - 2. * spec.pad;
 	// A pair wider than the page, its right column leaving a window made much narrower at once,
 	// keeps the chat in the page and lets the column go past the page's edge.
 	let overflows = widths.pair > f32::from(spec.room.size.width) - 2. * spec.pad + 0.5;
 	let tall = window.with_element_namespace(spec.chat.clone(), |window| pair_tall(&spec, room_h, window, cx));
+	let glass = pair_glass(&spec, (tall.unwrap_or(room_h), overflows), spec.right_room.shows() && spec.right.is_some(), cx);
 	let right_slot = glide_right_slot(spec.right_room, spec.right, cx);
 	let middle_slot = div()
 		.id(reg_fills("ow:lesson:middle", "chat's column takes the pair's height down to its writing row"))
@@ -242,7 +245,7 @@ pub(crate) fn chat_columns(spec: ChatColumns<'_>, window: &mut Window, cx: &mut 
 		.child(middle_slot)
 		.children(right_slot);
 
-	h_flex()
+	let page = h_flex()
 		.id(reg_fills(&format!("ow:lesson:{}", spec.room.width.name()), "One Window workspace fills canvas under top bar"))
 		.size_full()
 		.p(px(spec.pad))
@@ -251,7 +254,26 @@ pub(crate) fn chat_columns(spec: ChatColumns<'_>, window: &mut Window, cx: &mut 
 		.items_center()
 		.child(pair)
 		.test_support()
-		.into_any_element()
+		.into_any_element();
+	(page, glass)
+}
+
+/// The glass of a pair `tall` high, from the room's top left, at the room's left edge while it
+/// `overflows`: the chat's column, and while the right column shows (`right`), that column down to
+/// the end of its cards at their last draw.
+fn pair_glass(spec: &ChatColumns<'_>, (tall, overflows): (f32, bool), right: bool, cx: &App) -> Vec<Rect> {
+	let (room_w, room_h) = (f32::from(spec.room.size.width), f32::from(spec.room.size.height) - 2. * spec.pad);
+	let widths = spec.widths;
+	let x0 = if overflows { spec.pad } else { (room_w - widths.pair) / 2. };
+	let y0 = spec.pad + (room_h - tall) / 2.;
+	let mut glass = vec![Rect { x0, x1: x0 + widths.chat, y0, y1: y0 + tall }];
+	if right {
+		let share = spec.right_room.share;
+		let left = x0 + widths.chat + COL_GAP * share;
+		let cards = spec.right_scroll.and_then(slack).map_or(tall, |slack| tall - slack.max(0.));
+		glass.push(Rect { x0: left, x1: left + right_col_w(cx) * share, y0, y1: y0 + cards });
+	}
+	glass
 }
 
 #[cfg(all(test, target_os = "macos"))]

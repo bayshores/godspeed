@@ -622,11 +622,14 @@ fn modifier_name(modifier: &str, mac: bool) -> &'static str {
 	}
 }
 
+/// The room a tile key keeps on each side of its words.
+pub(crate) const TILE_PAD_X: f32 = 18.;
+
 /// A glass tile key with `words`, named `ctl:<page>:<thing>`.
 pub(crate) fn plain(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
 	let words: SharedString = words.into();
-	Key::new(ctl(page, thing), KeyKind::Tile).aria_label(words.clone()).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::Key, tokens.text.one).named(page, thing))
+	Key::new(ctl(page, thing), KeyKind::Tile).aria_label(words.clone()).h(tokens.size.key).px(px(TILE_PAD_X)).child(Words::new(words, Role::Key, tokens.text.one).named(page, thing))
 }
 
 /// A tile key without a rim, with `words`, for a lesser action beside a plain one.
@@ -656,7 +659,7 @@ pub(crate) fn main(page: &str, thing: &str, words: impl Into<SharedString>, cx: 
 		.selected(true)
 		.aria_label(words.clone())
 		.h(tokens.size.key)
-		.px(px(18.))
+		.px(px(TILE_PAD_X))
 		.child(Words::new(words, Role::MainKey, tokens.text.on_main).named(page, thing))
 }
 
@@ -680,7 +683,7 @@ pub(crate) fn big(kind: KeyKind, page: &str, thing: &str, words: impl Into<Share
 pub(crate) fn danger(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
 	let words: SharedString = words.into();
-	Key::new(ctl(page, thing), KeyKind::Danger).aria_label(words.clone()).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::MainKey, tokens.text.max).named(page, thing))
+	Key::new(ctl(page, thing), KeyKind::Danger).aria_label(words.clone()).h(tokens.size.key).px(px(TILE_PAD_X)).child(Words::new(words, Role::MainKey, tokens.text.max).named(page, thing))
 }
 
 /// A square key with a crisp pixel-art glyph, which its tooltip names.
