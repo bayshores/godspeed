@@ -5,23 +5,26 @@
 use std::collections::BTreeMap;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, Bounds, ElementId, HeadlessAppContext, Pixels, px, size};
+use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, Pixels, SharedString, px, size};
 use gs_base::clock;
 
-use super::screens_one_window::{PROB, one_window_snapshot};
+use super::screens_one_window::{PROB, file_json, one_window_snapshot};
 use super::{frames_asked_at_rest, open_in, settle, show_sidebar, step_frame};
 use crate::kit::ctl;
+use crate::frame::Frame;
 use crate::pages::{Place, SpacePage};
+use crate::records::Read;
+use crate::records::files::{SpaceFile, parse_space_file};
 
 /// A narrow window, where the sidebar lies over the page, and a wide one, where it stands beside it.
 const WIDTHS: [f32; 2] = [720., 1440.];
 
-fn open_space(width: f32) -> (HeadlessAppContext, AnyWindowHandle) {
+fn open_space(width: f32) -> (HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
 	let now = clock::now_ms();
-	let (mut cx, window, _) = open_in(size(px(width), px(900.)), move |_| one_window_snapshot(now, 0, false, false), Place::Space { id: PROB.into(), page: SpacePage::Progress });
+	let (mut cx, window, frame) = open_in(size(px(width), px(900.)), move |_| one_window_snapshot(now, 0, false, false), Place::Space { id: PROB.into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
 	show_sidebar(&mut cx, window);
-	(cx, window)
+	(cx, window, frame)
 }
 
 /// What is drawn whose name starts with `prefix`, by name, with where it is.
@@ -53,7 +56,7 @@ const FILM_ENV: &str = "GS_SIDEBAR_FILM_DIR";
 
 /// The sidebar's rows as one frame of `film` shows them, written when `FILM_ENV` is set.
 fn snap(cx: &mut HeadlessAppContext, window: AnyWindowHandle, film: &str, frame: usize) {
-	let from = if film.starts_with("group") { 470. } else { 110. };
+	let from = if film.starts_with("group") || film.starts_with("file") { 470. } else { 110. };
 	let Some(dir) = std::env::var_os(FILM_ENV).map(std::path::PathBuf::from) else { return };
 	if !frame.is_multiple_of(3) {
 		return;
@@ -67,25 +70,25 @@ fn snap(cx: &mut HeadlessAppContext, window: AnyWindowHandle, film: &str, frame:
 
 /// One frame of a film of the rows boxed by `Room` whose names start with `prefix` (a row's height
 /// in its box), the top of the part under them, and the words of `label`.
-struct Frame {
+struct Shot {
 	rows: BTreeMap<String, f32>,
 	under: f32,
 }
 
-fn film(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str, prefix: &str, under: ElementId, frames: usize) -> Vec<Frame> {
+fn film(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str, prefix: &str, under: ElementId, frames: usize) -> Vec<Shot> {
 	let mut film = Vec::new();
 	for at in 0..frames {
 		step_frame(cx, window);
 		snap(cx, window, name, at);
 		let rows = drawn(cx, window, prefix).into_iter().map(|(name, at)| (name, f32::from(at.size.height))).collect();
-		film.push(Frame { rows, under: top(cx, window, under.clone()) });
+		film.push(Shot { rows, under: top(cx, window, under.clone()) });
 	}
 	film
 }
 
 /// That what is under the rows moved from `from` to `to` one way, none of its frames more than a
 /// tenth of the way (and a hair), and over more than ten frames.
-fn travelled(what: &str, film: &[Frame]) {
+fn travelled(what: &str, film: &[Shot]) {
 	let unders: Vec<f32> = film.iter().map(|frame| frame.under).collect();
 	let (first, last) = (unders[0], unders[unders.len() - 1]);
 	let way = last - first;
@@ -98,7 +101,7 @@ fn travelled(what: &str, film: &[Frame]) {
 
 /// That no row appears or vanishes at size: it is under 3 points high on the frame it first shows
 /// and on the last frame it shows.
-fn none_pops(what: &str, before: &BTreeMap<String, f32>, film: &[Frame]) {
+fn none_pops(what: &str, before: &BTreeMap<String, f32>, film: &[Shot]) {
 	let mut was = before.clone();
 	for (at, frame) in film.iter().enumerate() {
 		for (name, height) in &frame.rows {
@@ -135,7 +138,7 @@ fn a_group_of_files_folds_shut_and_open_with_the_rows_under_it_gliding() {
 }
 
 fn group_folds(width: f32) {
-	let (mut cx, window) = open_space(width);
+	let (mut cx, window, _) = open_space(width);
 	let (first, second) = first_two_groups(&mut cx, window);
 	let (first_key, second_id) = (first.trim_start_matches("ctl:").to_owned(), ElementId::Name(second.into()));
 	let before = heights(&mut cx, window, "room:sidebar:");
@@ -174,7 +177,7 @@ fn a_chat_that_leaves_fades_in_place_then_its_room_closes_and_the_rows_below_gli
 }
 
 fn chat_leaves(width: f32) {
-	let (mut cx, window) = open_space(width);
+	let (mut cx, window, _) = open_space(width);
 	let toggle = ctl("sidebar", "all-sessions");
 	click(&mut cx, window, toggle.clone());
 	settle(&mut cx, window);
@@ -187,7 +190,7 @@ fn chat_leaves(width: f32) {
 	for at in 0..150 {
 		step_frame(&mut cx, window);
 		snap(&mut cx, window, &format!("chat-leaves-{width}"), at);
-		shutting.push(Frame { rows: heights(&mut cx, window, "room:sidebar:"), under: top(&mut cx, window, toggle.clone()) });
+		shutting.push(Shot { rows: heights(&mut cx, window, "room:sidebar:"), under: top(&mut cx, window, toggle.clone()) });
 	}
 	let left = before.keys().find(|name| !shutting.last().unwrap().rows.contains_key(*name) && name.contains(":chat-")).expect("no chat row left").clone();
 	let stood = shutting.iter().take_while(|frame| frame.rows.get(&left).is_some_and(|height| *height > 30.)).count();
@@ -203,7 +206,7 @@ fn chat_leaves(width: f32) {
 /// frame is empty.
 #[test]
 fn show_all_changes_its_words_with_none_empty_for_a_frame() {
-	let (mut cx, window) = open_space(1440.);
+	let (mut cx, window, _) = open_space(1440.);
 	let toggle = ctl("sidebar", "all-sessions");
 	let words = |cx: &mut HeadlessAppContext| drawn(cx, window, "txt:sidebar").keys().filter(|name| name.ends_with(":all-sessions")).count();
 	assert_eq!(words(&mut cx), 1, "the toggle's words are not drawn once");
@@ -224,7 +227,7 @@ fn show_all_changes_its_words_with_none_empty_for_a_frame() {
 /// nothing asks for frames once it has.
 #[test]
 fn under_reduce_motion_a_group_shuts_after_a_brief_fade_and_asks_for_no_frames_after() {
-	let (mut cx, window) = open_space(1440.);
+	let (mut cx, window, _) = open_space(1440.);
 	cx.update(|cx| cx.set_reduce_motion(true));
 	let (first, _) = first_two_groups(&mut cx, window);
 	let before = heights(&mut cx, window, "room:sidebar:");
@@ -239,4 +242,64 @@ fn under_reduce_motion_a_group_shuts_after_a_brief_fade_and_asks_for_no_frames_a
 	let after = heights(&mut cx, window, "room:sidebar:");
 	assert!(after.len() < before.len(), "the group's files are still drawn 160 ms after it shut: {after:?}");
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "a group shut under Reduce Motion asks for frames at rest");
+}
+
+/// Changes the files the sample space holds, as a reread of its record would.
+fn change_files(cx: &mut HeadlessAppContext, frame: &Entity<Frame>, change: impl FnOnce(&mut Vec<SpaceFile>)) {
+	cx.update(|cx| {
+		let feed = frame.read(cx).feed().clone();
+		feed.update(cx, |feed, cx| {
+			feed.change(
+				|data| {
+					if let Some(Read::Ready(progress)) = data.progress.get_mut(&SharedString::from(PROB)) {
+						change(&mut progress.space_files);
+					}
+				},
+				cx,
+			);
+		});
+	});
+}
+
+/// A file removed from a group fades where it stands and then its room closes, and the group under
+/// it glides up; a file added to it opens its room and then fades in, the group under it gliding
+/// down. No row pops in either.
+#[test]
+fn a_file_removed_from_a_group_or_added_to_it_comes_and_goes_in_its_place() {
+	for width in WIDTHS {
+		file_goes_and_comes(width);
+	}
+}
+
+fn file_goes_and_comes(width: f32) {
+	const GONE: &str = "room:sidebar:spc_prob:file-f_l2";
+	const ADDED: &str = "room:sidebar:spc_prob:file-f_l9";
+	let (mut cx, window, frame) = open_space(width);
+	let (_, second) = first_two_groups(&mut cx, window);
+	let second = ElementId::Name(second.into());
+	let before = heights(&mut cx, window, "room:sidebar:");
+	assert!(before.contains_key(GONE), "the sample group does not hold {GONE}: {before:?}");
+
+	// A group of two lectures that loses one is no group (a series of one goes under Other), so the
+	// third comes first.
+	let now = clock::now_ms();
+	change_files(&mut cx, &frame, |files| files.push(parse_space_file(&file_json("f_l9", "Lecture 05: Variance.pdf", "lecture", false, now))));
+	let adding = film(&mut cx, window, &format!("file-added-{width}"), "room:sidebar:", second.clone(), 150);
+	assert!(adding.last().is_some_and(|frame| frame.rows.get(ADDED).is_some_and(|height| *height > 30.)), "the added file did not come whole: {:?}", adding.last().map(|frame| frame.rows.get(ADDED)));
+	travelled("a file added", &adding);
+	none_pops("a file added", &before, &adding);
+	settle(&mut cx, window);
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the list asks for frames at rest after a file came");
+
+	let added = heights(&mut cx, window, "room:sidebar:");
+	change_files(&mut cx, &frame, |files| files.retain(|file| file.id.as_ref() != "f_l2"));
+	let removing = film(&mut cx, window, &format!("file-removed-{width}"), "room:sidebar:", second, 150);
+	let stood = removing.iter().take_while(|frame| frame.rows.get(GONE).is_some_and(|height| *height > 30.)).count();
+	assert!(stood >= 20, "the removed file did not stay whole while it faded: {stood} frames: {:?}", removing.iter().map(|frame| frame.rows.get(GONE).copied()).collect::<Vec<_>>());
+	assert!(removing.iter().take(stood.min(20)).all(|frame| (frame.under - removing[0].under).abs() < 0.5), "the group under it moved while the file still faded");
+	assert!(removing.last().is_some_and(|frame| !frame.rows.contains_key(GONE)), "the removed file is still drawn once it has left");
+	travelled("a file removed", &removing);
+	none_pops("a file removed", &added, &removing);
+	settle(&mut cx, window);
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the list asks for frames at rest after a file left");
 }
