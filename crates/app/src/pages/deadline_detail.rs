@@ -331,8 +331,7 @@ impl DeadlineDetailPage {
 		let init = DeadlineDialogInit {
 			app: self.app.clone(),
 			space_id: detail.space_id.clone(),
-			saved: Some(detail.deadline.clone()),
-			seed: None,
+			saved: detail.deadline.clone(),
 			files: detail.files.clone(),
 			on_saved,
 			on_removed,

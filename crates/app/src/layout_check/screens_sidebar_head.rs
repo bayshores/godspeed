@@ -1,5 +1,5 @@
-//! The space's sidebar from its head down: its key glides from beside the window's buttons into
-//! the sidebar's head as it opens, and the tabs make room; a pointer resting at the window's left
+//! The space's sidebar from its key down: its key stays beside the window's buttons, open or shut,
+//! and the sidebar comes in under the bar; a pointer resting at the window's left
 //! edge peeks it over the page and leaving puts it away; and its rows are one line each, with a
 //! row's `···` only under the pointer and its menu on a right-click too.
 
@@ -52,36 +52,31 @@ fn rest_pointer(cx: &mut HeadlessAppContext, window: AnyWindowHandle, at: Point<
 	}
 }
 
-/// Shut, the key stands just right of the window's buttons and the tabs after it. Pressed, it
-/// glides one way, a frame at a time, into the sidebar's head at its right end, and the tabs start
-/// right of the sidebar; pressed again, it glides back to where it stood.
+/// The key stands just right of the window's buttons and the tabs after it, open or shut: pressed,
+/// the sidebar comes in under the bar, and neither the key nor a tab moves on any frame.
 #[test]
-fn the_key_glides_into_the_sidebars_head_and_the_tabs_make_room() {
+fn the_key_and_the_tabs_hold_still_as_the_sidebar_comes_under_the_bar() {
 	let (mut cx, window) = open_space(1440.);
 	hide_sidebar(&mut cx, window);
 	let shut = drawn(&mut cx, window, ctl("head", "sidebar")).expect("the sidebar's key is in the bar");
+	let tab = first_tab(&mut cx, window);
 	assert!(f32::from(shut.left()) < 140., "shut, the key is not beside the window's buttons: {shut:?}");
-	assert!(first_tab(&mut cx, window) > f32::from(shut.right()), "shut, a tab starts left of the key");
+	assert!(tab > f32::from(shut.right()), "shut, a tab starts left of the key");
 
 	cx.update_window(window, |_, window, cx| window.click(ctl("head", "sidebar"), cx)).unwrap();
-	let mut lefts = Vec::new();
-	for _ in 0..40 {
+	for at in 0..40 {
 		next_frame(&mut cx, window);
-		lefts.push(f32::from(drawn(&mut cx, window, ctl("head", "sidebar")).expect("the key is drawn").left()));
+		assert_eq!(drawn(&mut cx, window, ctl("head", "sidebar")), Some(shut), "frame {at}: the key moved as the sidebar came");
+		assert!((first_tab(&mut cx, window) - tab).abs() < 0.5, "frame {at}: a tab moved as the sidebar came");
 	}
 	settle(&mut cx, window);
-	let (key, panel) = (drawn(&mut cx, window, ctl("head", "sidebar")).unwrap(), sidebar(&mut cx, window).expect("the key opened the sidebar"));
-	assert!(lefts.windows(2).all(|pair| pair[1] >= pair[0] - 0.5), "the key turned back on its way: {lefts:?}");
-	let trip = f32::from(key.left() - shut.left());
-	assert!(lefts.windows(2).all(|pair| pair[1] - pair[0] <= trip / 2.), "the key jumped on its way: {lefts:?}");
-	assert!(panel.contains(&key.origin) && panel.contains(&key.bottom_right()), "open, the key {key:?} is not in the sidebar's head {panel:?}");
-	assert!(f32::from(panel.right() - key.right()) < 20., "open, the key is not at the head's right end: {key:?} in {panel:?}");
-	assert!(first_tab(&mut cx, window) > f32::from(panel.right()), "a tab lies over the sidebar beside the page");
+	let panel = sidebar(&mut cx, window).expect("the key opened the sidebar");
+	assert!(panel.top() >= shut.bottom(), "the sidebar {panel:?} is not under the bar's key {shut:?}");
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the open sidebar asks for frames at rest");
 
 	cx.update_window(window, |_, window, cx| window.click(ctl("head", "sidebar"), cx)).unwrap();
 	settle(&mut cx, window);
-	assert_eq!(drawn(&mut cx, window, ctl("head", "sidebar")), Some(shut), "the key did not glide back to where it stood");
+	assert_eq!(drawn(&mut cx, window, ctl("head", "sidebar")), Some(shut), "the key moved as the sidebar went");
 }
 
 /// With the sidebar shut, the pointer resting at the window's left edge below the bar brings it over

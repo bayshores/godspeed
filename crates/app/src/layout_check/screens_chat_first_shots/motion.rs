@@ -1,4 +1,4 @@
-//! Slowed-clock motion frame exporter and verifier for right-column glide, Plan -> File
+//! Slowed-clock motion frame exporter and verifier for the right column's Plan -> File
 //! swap zero-reflow, in-stream check Answer & Skip folds, and bright-key typing cross-fade.
 
 use gpui_kit::test::TestWindowExt as _;
@@ -19,34 +19,10 @@ use crate::view_state::RightTab;
 #[test]
 fn slowed_clock_motion_frames() {
 	let now = clock::now_ms();
-	check_m1_right_glide(now);
 	check_m2_right_swap(now);
 	check_m3_answer_fold(now);
 	check_m4_skip_fold(now);
 	check_m5_bright_key_typing(now);
-}
-
-fn check_m1_right_glide(now: i64) {
-	// m1: Option+Cmd+B right column glide (368 -> 0 -> 368).
-	let (mut cx, window, _) = open_space_chat(1440., 900., now, None);
-	let open_w = region_bounds(&mut cx, window, "ow:lesson:right").expect("right column missing").size.width;
-	assert!((f32::from(open_w) - 368.).abs() <= 4., "expected 368 pt right column, got {open_w:?}");
-	cx.update_window(window, |_, window, cx| window.press("secondary-alt-b", cx)).unwrap();
-	advance_and_render(&mut cx, window, 0);
-	export_shot(&mut cx, window, "m1-right-glide-0ms");
-	advance_and_render(&mut cx, window, 110);
-	let mid_w = region_bounds(&mut cx, window, "ow:lesson:right").map(|b| f32::from(b.size.width)).unwrap_or(0.);
-	assert!(mid_w > 10. && mid_w < 360., "expected mid-glide width between 10 and 360, got {mid_w}");
-	export_shot(&mut cx, window, "m1-right-glide-110ms");
-	advance_and_render(&mut cx, window, 110);
-	export_shot(&mut cx, window, "m1-right-glide-220ms");
-	settle(&mut cx, window);
-	assert!(!shows(&mut cx, window, reg("ow-right:plan")), "right column did not close on Option+Cmd+B");
-	assert_clean(&mut cx, window, 1440., "m1-right-closed");
-	cx.update_window(window, |_, window, cx| window.press("secondary-alt-b", cx)).unwrap();
-	settle(&mut cx, window);
-	let reopened_w = region_bounds(&mut cx, window, "ow:lesson:right").expect("right column did not reopen").size.width;
-	assert!((f32::from(reopened_w) - 368.).abs() <= 4., "reopened right column should be 368 pt, got {reopened_w:?}");
 }
 
 fn check_m2_right_swap(now: i64) {

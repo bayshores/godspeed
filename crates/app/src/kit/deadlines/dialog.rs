@@ -1,4 +1,4 @@
-//! Quiet Add / Edit deadline modal built on `kit::dialog::draw`, `kit::choice::segmented`,
+//! Quiet Edit deadline modal built on `kit::dialog::draw`, `kit::choice::segmented`,
 //! `kit::field::field`, and `kit::date::{date_field, time_field}`.
 
 use std::rc::Rc;
@@ -24,15 +24,14 @@ use crate::records::files::SpaceFile;
 const DIALOG_PAGE: &str = "deadline-dialog";
 const DIALOG_WIDTH: f32 = 520.;
 
-/// Draws the Add / Edit deadline modal when present, returning `None` once its close animation ends.
+/// Draws the Edit deadline modal when present, returning `None` once its close animation ends.
 pub(crate) fn deadline_dialog_overlay(slot: &mut Option<Entity<DeadlineDialogState>>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let entity = slot.as_ref()?.clone();
 	if entity.read(cx).open.as_ref().is_none_or(|open| open.gone(window, cx)) {
 		*slot = None;
 		return None;
 	}
-	let is_edit = entity.read(cx).saved.is_some();
-	let title: SharedString = if is_edit { "Edit deadline" } else { "Add a deadline" }.into();
+	let title: SharedString = "Edit deadline".into();
 	let width = dialog::width(px(DIALOG_WIDTH), window, cx);
 	let body = dialog_body(&entity, window, cx);
 	let open = entity.update(cx, |d, _| d.open.take())?;
@@ -49,9 +48,9 @@ pub(crate) fn deadline_dialog_overlay(slot: &mut Option<Entity<DeadlineDialogSta
 }
 
 fn dialog_body(entity: &Entity<DeadlineDialogState>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let (kind, name_input, date_picker, time_state, time_enabled, busy, error, is_edit, done) = {
+	let (kind, name_input, date_picker, time_state, time_enabled, busy, error, done) = {
 		let s = entity.read(cx);
-		(s.draft.kind.clone(), s.name_input.clone(), s.date_picker.clone(), s.time_state.clone(), s.time_enabled, s.busy, s.error.clone(), s.saved.is_some(), s.draft.done)
+		(s.draft.kind.clone(), s.name_input.clone(), s.date_picker.clone(), s.time_state.clone(), s.time_enabled, s.busy, s.error.clone(), s.draft.done)
 	};
 	let kind_idx = KIND_OPTIONS.iter().position(|(k, _)| *k == kind.as_ref()).unwrap_or(1);
 	let kind_options: Vec<ChoiceOption> = KIND_OPTIONS.iter().map(|(k, label)| ChoiceOption { id: format!("kind-{k}").into(), label: (*label).into() }).collect();
@@ -73,11 +72,10 @@ fn dialog_body(entity: &Entity<DeadlineDialogState>, window: &mut Window, cx: &m
 	let date_el = date_field(DIALOG_PAGE, "date", &date_picker, "Pick a date", None, window, cx);
 	let time_row = time_section(entity, &time_state, time_enabled, busy, window, cx);
 	let files_el = files_section(entity, window, cx);
-	let done_el = is_edit.then(|| done_checkbox(entity, done, busy, window, cx));
+	let done_el = done_checkbox(entity, done, busy, window, cx);
 	let foot_el = dialog_footer(entity, window, cx);
 	let err_el = error.map(|msg| Words::new(msg, Role::Ui, cx.look().tokens.error_ink()).named(DIALOG_PAGE, "error").wraps());
 
-	let max_body_h = (window.viewport_size().height - px(220.)).max(px(200.));
 	let fields = v_flex()
 		.w_full()
 		.gap(px(14.))
@@ -93,16 +91,12 @@ fn dialog_body(entity: &Entity<DeadlineDialogState>, window: &mut Window, cx: &m
 				.child(div().flex_1().min_w(px(170.)).child(field_block("Time (optional)", time_row, cx))),
 		)
 		.children(files_el)
-		.children(done_el)
+		.child(done_el)
 		.children(err_el);
-	let scrollable = div()
-		.id(reg("scroll:deadline-dialog"))
-		.w_full()
-		.max_h(max_body_h)
-		.overflow_y_scroll()
-		.child(fields)
-		.test_support();
-	v_flex().w_full().gap(px(14.)).child(scrollable).child(foot_el).into_any_element()
+	// The fields shrink to scroll once the card meets the window's foot, so the foot's keys stay
+	// in reach at every text size.
+	let scrollable = div().id(reg("scroll:deadline-dialog")).w_full().flex_shrink(1.).min_h_0().overflow_y_scroll().child(fields).test_support();
+	v_flex().w_full().max_h(dialog::body_room(window, cx)).gap(px(14.)).child(scrollable).child(div().w_full().flex_none().child(foot_el)).into_any_element()
 }
 
 fn field_block(label: &'static str, control: AnyElement, cx: &App) -> AnyElement {
@@ -210,7 +204,7 @@ fn done_checkbox(entity: &Entity<DeadlineDialogState>, done: bool, busy: bool, w
 fn dialog_footer(entity: &Entity<DeadlineDialogState>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let (asking, saved_name, mock_count, busy) = {
 		let s = entity.read(cx);
-		(s.asking, s.saved.as_ref().map(|d| d.name.clone()), s.mock_count, s.busy)
+		(s.asking, s.saved.name.clone(), s.mock_count, s.busy)
 	};
 	match asking {
 		Some(DialogAsk::Discard) => {
@@ -220,34 +214,29 @@ fn dialog_footer(entity: &Entity<DeadlineDialogState>, window: &mut Window, cx: 
 			div().w_full().pt(px(8.)).child(foot).into_any_element()
 		}
 		Some(DialogAsk::Remove) => {
-			let name = saved_name.unwrap_or_else(|| "this deadline".into());
-			let line = format!("Remove {name}? This can't be undone.").into();
+			let line = format!("Remove {saved_name}? This can't be undone.").into();
 			let ask = FootQuestion { page: DIALOG_PAGE, ask: "remove", line, note: mocks_removed_line(mock_count).map(Into::into), keep: "Cancel", go: "Remove deadline", quiet: false, busy };
 			let (e_keep, e_go) = (entity.clone(), entity.clone());
 			let foot = dialog::foot_question(ask, move |_, cx| e_keep.update(cx, DeadlineDialogState::cancel_ask), move |window, cx| e_go.update(cx, |d, cx| d.confirm_remove(window, cx)), window, cx);
 			div().w_full().pt(px(8.)).child(foot).into_any_element()
 		}
 		None => {
-			let remove_btn = saved_name.is_some().then(|| {
-				let e = entity.clone();
-				let mut btn = keys::plain(DIALOG_PAGE, "remove", "Remove deadline", cx);
-				if !busy {
-					btn = btn.on_click(move |_, _, cx| e.update(cx, DeadlineDialogState::ask_remove));
-				}
-				btn
-			});
+			let e = entity.clone();
+			let mut remove_btn = keys::plain(DIALOG_PAGE, "remove", "Remove deadline", cx);
+			if !busy {
+				remove_btn = remove_btn.on_click(move |_, _, cx| e.update(cx, DeadlineDialogState::ask_remove));
+			}
 			let e_cancel = entity.clone();
 			let mut cancel_btn = keys::plain(DIALOG_PAGE, "cancel", dialog::CANCEL, cx).disabled(busy);
 			if !busy {
 				cancel_btn = cancel_btn.on_click(move |_, window, cx| e_cancel.update(cx, |d, cx| d.request_close(window, cx)));
 			}
-			let save_label = if saved_name.is_some() { "Save" } else { "Add deadline" };
 			let e_save = entity.clone();
-			let mut save_btn = keys::main(DIALOG_PAGE, "save", save_label, cx);
+			let mut save_btn = keys::main(DIALOG_PAGE, "save", "Save", cx);
 			if !busy {
 				save_btn = save_btn.on_click(move |_, window, cx| e_save.update(cx, |d, cx| d.save(window, cx)));
 			}
-			h_flex().w_full().items_center().gap(px(8.)).pt(px(8.)).children(remove_btn).child(div().flex_1()).child(cancel_btn).child(save_btn).into_any_element()
+			h_flex().w_full().items_center().gap(px(8.)).pt(px(8.)).child(remove_btn).child(div().flex_1()).child(cancel_btn).child(save_btn).into_any_element()
 		}
 	}
 }

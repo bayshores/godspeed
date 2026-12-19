@@ -419,9 +419,8 @@ fn check_coral_lesson_bar() {
 		cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
 		settle(&mut cx, window);
 
-		// The two column toggles' icons read on their tiles.
+		// The sidebar key's icon reads on its tile.
 		check_bar_toggle(&mut cx, window, "sidebar");
-		check_bar_toggle(&mut cx, window, "right-col");
 
 		// Inline rename-field + error pill in sheet-head.
 		check_rename_error_pill(&mut cx, window, &page, bar_b);

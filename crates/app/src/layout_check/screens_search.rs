@@ -377,10 +377,10 @@ fn a_long_list_scrolls_inside_the_sheet_and_cuts_a_long_title_in_short_and_large
 	}
 }
 
-/// How bright the page's left-side "Add a deadline" glass button is, far from the right-side
-/// sheet: under the veil the bright button recedes toward the dark background.
+/// How bright the page's left-side deadline row is, far from the right-side sheet: under the veil
+/// its bright words recede toward the dark background.
 fn page_light(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> u32 {
-	let key = bounds(cx, window, ctl("progress", "add-deadline"));
+	let key = bounds(cx, window, ctl("progress", "deadline-dl_ps4"));
 	let picture = headless::picture(cx, window, "search-recede-sample");
 	let mut best = 0u32;
 	let x0 = f32::from(key.origin.x) + 4.;

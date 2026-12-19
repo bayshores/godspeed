@@ -1,4 +1,4 @@
-//! The top bar's menus (`+`, `Menu`, a space's `⋮`) and its keys at the right: the column toggles,
+//! The top bar's menus (`+`, `Menu`, a space's `⋮`) and its keys at the right: the sidebar's key,
 //! the page's own actions, the zoom, and `Noise` while it plays. Each is a bar tile, and none is
 //! lit: the open tab is the bar's one lit thing.
 
@@ -19,7 +19,6 @@ use crate::kit::keymap;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::menu::{self, MenuEnd, MenuItem};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
-use crate::kit::space_sidebar::key_in_head;
 use crate::kit::{popup, search, teacher_sheet};
 use crate::kit::words::{Role, Words};
 use crate::derive::space_dialog::REOPEN;
@@ -138,16 +137,9 @@ pub(super) fn plus_tab(parts: &FrameParts, cx: &mut App) -> AnyElement {
 	bar_tile::icon("nav", "add-space", IconName::Plus, "Add a space", cx).on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.add_new_space(cx))).into_any_element()
 }
 
-/// The page's words with the right column's toggle, with `wide` how far their room has traveled
-/// from the compact look's to the wide look's.
+/// The page's own words, with `wide` how far their room has traveled from the compact look's to the
+/// wide look's.
 pub(super) fn page_words(parts: &FrameParts, wide: f32, window: &mut Window, cx: &mut App) -> Vec<BarWord> {
-	let mut words = page_actions(parts, wide, window, cx);
-	words.extend(right_column_toggle(parts, window, cx));
-	words
-}
-
-/// The page's own words.
-fn page_actions(parts: &FrameParts, wide: f32, window: &mut Window, cx: &mut App) -> Vec<BarWord> {
 	let page_words = match &parts.bar_page {
 		Some(BarPage::Graph(graph)) => graph_bar_words(graph, window, cx),
 		None => Vec::new(),
@@ -183,17 +175,15 @@ fn page_actions(parts: &FrameParts, wide: f32, window: &mut Window, cx: &mut App
 }
 
 /// The sidebar's key (`ctl:head:sidebar`, `⌘B`), on every page of an open space, which the frame draws
-/// over the bar and the sidebar: shut, it follows the window's buttons on the bar's first line; as
-/// the sidebar comes in it glides to the right end of the sidebar's head, and its own glass gives
-/// way to the sidebar's. It is never lit: the sidebar shows whether it is open.
+/// over the bar: it follows the window's buttons on the bar's first line, open or shut, and never
+/// moves. It is never lit: the sidebar shows whether it is open.
 pub(in crate::look::quiet) fn sidebar_key(parts: &FrameParts, cx: &App) -> Option<AnyElement> {
 	let sidebar = parts.sidebar.as_ref().filter(|sidebar| sidebar.here || sidebar.key_room > 0.001)?;
 	let (row_h, tile) = {
 		let size = &cx.look().tokens.size;
 		(f32::from(size.bar_h), f32::from(size.bar_tile_h()))
 	};
-	let shut = f32::from(gutter_width());
-	let x = shut + (key_in_head(sidebar.width, tile) - shut) * sidebar.shown;
+	let x = f32::from(gutter_width());
 	let (frame, open) = (parts.frame.clone(), sidebar.open && !sidebar.peeking);
 	let key = bar_tile::icon("head", "sidebar", IconName::PanelLeft, "Chats and files", cx)
 		.aria_expanded(open)
@@ -201,22 +191,6 @@ pub(in crate::look::quiet) fn sidebar_key(parts: &FrameParts, cx: &App) -> Optio
 	let key = div().id(reg("sidebar:key")).absolute().left(px(x)).top(px((row_h - tile) / 2.)).opacity(sidebar.key_room).child(key).test_support();
 	// A key on its way out of a page with no sidebar takes no press.
 	Some(if sidebar.here { key.into_any_element() } else { motion::inert(div().child(key)).into_any_element() })
-}
-
-/// The right column's toggle (`ctl:head:right-col`, `⌥⌘B`), on a workspace with a right column
-/// (`>= TWO_COL_AT`). It is never lit; its column shows whether it is open.
-fn right_column_toggle(parts: &FrameParts, window: &Window, cx: &App) -> Option<BarWord> {
-	if !parts.has_right_column(window, cx) {
-		return None;
-	}
-	let (frame, open) = (parts.frame.clone(), parts.right_col_open);
-	Some(BarWord::new("head:right-col", f32::from(cx.look().tokens.size.bar_tile_h()), move |_, cx| {
-		let frame = frame.clone();
-		bar_tile::icon("head", "right-col", IconName::PanelRight, "Panels", cx)
-			.aria_expanded(open)
-			.on_click(move |_, window, cx| frame.update(cx, |frame, cx| frame.toggle_right_column(window, cx)))
-			.into_any_element()
-	}))
 }
 
 /// Graph with its key cap, as a tile; on the Graph page it goes back to the space. The cap shows in

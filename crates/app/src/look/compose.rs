@@ -201,8 +201,6 @@ pub(crate) struct FrameParts {
 	pub(crate) sidebar: Option<SidebarParts>,
 	/// Whether the page shown is a chat in a space, the one page with a right column.
 	pub(crate) chat_in_space: bool,
-	/// Whether the active workspace's right column is open (`⌘⌥B`).
-	pub(crate) right_col_open: bool,
 	/// Whether the bar offers `Add a folder` for the space's page shown.
 	pub(crate) offer_folder: bool,
 	/// The page that puts words in the top bar (Find and its keys), when one is shown.
@@ -217,8 +215,8 @@ impl FrameParts {
 		window.viewport_size().width - px(self.sidebar.as_ref().map_or(0., |sidebar| sidebar.slide().takes()))
 	}
 
-	/// Whether this frame draws a chat's right column: the page is as wide as the chat's own
-	/// layout asks (`fits_two_columns`), so the bar's key and the column come and go together.
+	/// Whether this frame has room for a chat's right column: the page is as wide as the chat's own
+	/// layout asks (`fits_two_columns`), so the bar's words and the column agree.
 	pub(crate) fn has_right_column(&self, window: &Window, cx: &App) -> bool {
 		self.chat_in_space && fits_two_columns(self.page_width(window), cx)
 	}

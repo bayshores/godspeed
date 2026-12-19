@@ -455,7 +455,7 @@ fn a_switch_to_or_from_a_space_with_the_teachers_card_moves_the_panel_one_way() 
 fn a_switch_while_a_part_glides_carries_it_on_from_where_it_was_drawn() {
 	let (mut cx, window, frame) = open_whole_in(size(px(1440.), px(HEIGHT)), |_| two_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
-	let tops = |cx: &mut HeadlessAppContext| [ctl("study", "attach"), ctl("progress", "add-deadline")].map(|id| f32::from(bounds(cx, window, id).top()));
+	let tops = |cx: &mut HeadlessAppContext| [ctl("study", "attach"), ctl("study", "model")].map(|id| f32::from(bounds(cx, window, id).top()));
 	let resting = tops(&mut cx);
 	let no_review_due = |data: &mut Snapshot| {
 		if let Some(Read::Ready(progress)) = data.progress.get_mut(FULL) {

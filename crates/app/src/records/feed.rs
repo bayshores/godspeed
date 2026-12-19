@@ -25,7 +25,7 @@ use super::spaces::Space;
 use super::ticks::Ticks;
 use crate::bridge;
 use crate::derive::search::LessonSummary;
-use crate::derive::space_page::{Held, empty_page};
+use crate::derive::space_page::{Held, Listed, empty_page};
 use crate::sound::SoundSettings;
 
 /// The events after which some read is out of date.
@@ -114,6 +114,13 @@ impl Snapshot {
 			.and_then(Read::ready)
 			.is_some_and(|p| p.files > 0 || !p.space_files.is_empty());
 		has_space_files || has_progress_files
+	}
+
+	/// What `space_id`'s sidebar lists; what is not read yet counts as nothing.
+	pub(crate) fn space_listed(&self, space_id: &SharedString) -> Listed {
+		let unread = SpaceProgress::default();
+		let progress = self.progress.get(space_id).and_then(Read::ready).unwrap_or(&unread);
+		Listed::of(space_id, progress, self.lessons.ready().map(Vec::as_slice).unwrap_or(&[]))
 	}
 
 	/// True when `space_id` holds nothing, as its page's one question says. What is not read yet

@@ -28,9 +28,8 @@ use crate::derive::learner_files::LearnerFile;
 use crate::derive::lesson::Verdict;
 use crate::frame::Frame;
 use crate::headless;
-use crate::kit::one_window::RIGHT_COL_W;
 use crate::kit::pan_zoom::view_id;
-use crate::kit::{ctl, reg, reg_fills};
+use crate::kit::{ctl, reg};
 use crate::look::compose::Width;
 use crate::motion::moment::Moment;
 use crate::pages::lesson::{Answer, Asking, Block, Enlarged, LessonPage, Waits, Work};
@@ -167,58 +166,11 @@ fn the_plan_unfolds_and_the_page_shows_as_printed_and_back() {
 	assert!(ink < 0.1 && printed > 0.6, "near white: {ink} in the look's ink, {printed} as printed");
 	lesson.press("as-printed");
 	assert!(lesson.paper("c-lesson-keys-ink-again") < 0.1, "the page went back to the look's ink");
-	lesson.press_on("head", "right-col");
-	assert!(!lesson.shows(ElementId::Name("txt:lesson:plan-3".into())), "hiding the right column did not hide the plan");
-	lesson.press_on("head", "right-col");
-	assert!(lesson.shows(ElementId::Name("txt:lesson:plan-3".into())), "reopening the right column did not restore the plan");
 	// Narrow (< 960 pt) pins the compact 1-line plan bar above the chat stream.
 	let mut narrow = Opened::at(720.);
 	assert!(narrow.shows(reg("lesson:narrow-plan-bar")), "narrow planned lesson did not show its 1-line plan bar");
 	assert!(narrow.shows(ElementId::Name("cut:lesson:plan-current".into())), "narrow plan bar did not show current step");
 	assert!(narrow.shows(ctl("lesson", "end-plan")), "narrow plan bar did not show End plan");
-}
-
-#[test]
-fn plan_toggle_wakes_next_frame_and_glides_without_extra_input() {
-	let mut lesson = Opened::at(WIDE);
-	let right_id = reg_fills("ow:lesson:right", "right column fills window height beside the center sheet");
-	let open_w = f32::from(lesson.bounds(right_id.clone()).size.width);
-	assert!((open_w - RIGHT_COL_W).abs() <= 2., "right column started at {open_w}, expected {RIGHT_COL_W}");
-
-	// Step ONLY frames actually requested by the app (no manual `window.refresh()`).
-	let drive_requested = |lesson: &mut Opened| -> usize {
-		let mut frames = 0;
-		for _ in 0..45 {
-			let requested = lesson.cx.update_window(lesson.window, |_, window, cx| window.simulate_next_frame(cx)).unwrap();
-			if requested == 0 {
-				break;
-			}
-			frames += 1;
-			lesson.cx.advance_clock(Duration::from_millis(16));
-			lesson.cx.update_window(lesson.window, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
-		}
-		frames
-	};
-
-	// Click once to hide the right column; do NOT call `settle` or move the mouse.
-	click_in_sight(&mut lesson.cx, lesson.window, ctl("head", "right-col"));
-	lesson.cx.update_window(lesson.window, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
-	let close_frames = drive_requested(&mut lesson);
-	assert!(close_frames > 0, "hiding the right column must wake next frames on its own");
-	assert!(!lesson.shows(reg("ow-right:plan")), "right column Plan stayed visible after gliding closed");
-	headless::save_picture(&mut lesson.cx, lesson.window, "c-plan-folded-wakeup");
-	assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "hidden right column must rest at 0 frames");
-
-	// Click again to reopen; right column must glide back to full 368 pt width with zero leftover frames.
-	click_in_sight(&mut lesson.cx, lesson.window, ctl("head", "right-col"));
-	lesson.cx.update_window(lesson.window, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
-	let open_frames = drive_requested(&mut lesson);
-	assert!(open_frames > 0, "reopening the right column must wake next frames on its own");
-	let reopened_w = f32::from(lesson.bounds(right_id).size.width);
-	assert!((reopened_w - RIGHT_COL_W).abs() <= 2., "reopened right column width was {reopened_w}, expected {RIGHT_COL_W}");
-	assert!(lesson.shows(reg("ow-right:plan")), "reopened right column did not show Plan card");
-	headless::save_picture(&mut lesson.cx, lesson.window, "c-plan-unfolded-wakeup");
-	assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "reopened right column must rest at 0 frames");
 }
 
 #[test]
@@ -533,23 +485,21 @@ fn number_keys_pick_a_problems_choice_and_enter_sends_it() {
 }
 
 #[test]
-fn the_plan_row_and_a_lessons_panel_are_there_when_a_lesson_opens_again() {
+fn a_lessons_panel_is_there_when_a_lesson_opens_again() {
 	let mut lesson = Opened::at(WIDE);
-	lesson.press_on("head", "right-col");
 	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.toggle_document(cx)));
 	lesson.cx.run_until_parked();
 	let mut view = lesson.cx.update(|cx| lesson.frame.read(cx).view_state().clone());
-	assert!(!view.right_open(SPACE), "the right-column visibility was not kept in view_state");
 	let dock = view.kept(&dock_key(CHAT_ID)).cloned().expect("the lesson's panel was not kept");
 	assert_eq!(dock["panel"].as_str(), Some("document"));
 	view.kept.insert(dock_key("chat_other"), dock);
 	let shown = lesson.cx.update(|cx| {
 		lesson.page.update(cx, |page, cx| {
 			page.open_chat("chat_other".into(), None, None, Vec::new(), &view, cx);
-			(!view.right_open(SPACE), page.panels.document_asked)
+			page.panels.document_asked
 		})
 	});
-	assert_eq!(shown, (true, true), "the kept right-column state and panel did not come back");
+	assert!(shown, "the kept panel did not come back");
 }
 
 #[test]

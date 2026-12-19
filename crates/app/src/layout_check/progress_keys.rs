@@ -12,7 +12,7 @@ use gs_base::config::Paths;
 use gs_base::{clock, fsx, ids};
 use gs_json::json;
 
-use super::progress_views::{FULL, ON_A_PATH, SPARSE, many_deadlines, new_space, no_facts_studied, no_topics, progress_full};
+use super::progress_views::{FULL, ON_A_PATH, SPARSE, many_deadlines, new_space, no_topics, progress_full};
 use super::reach::click_in_sight;
 use super::{HEIGHT, WIDE, open, settle, sidebar_shown, views};
 use crate::frame::Frame;
@@ -63,7 +63,6 @@ fn every_key_of_the_full_space_page_goes_where_it_says() {
 			("lesson", Place::SavedLesson("chat_trees".into())),
 			("nearest", Place::Deadline("dl_mid".into())),
 			("deadline-dl_quiz4", Place::Deadline("dl_quiz4".into())),
-			("add-deadline", space(SpacePage::Progress)),
 			("quick-check", space(SpacePage::Progress)),
 		],
 	);
@@ -71,10 +70,7 @@ fn every_key_of_the_full_space_page_goes_where_it_says() {
 
 #[test]
 fn the_no_deadline_keys_go_where_they_say() {
-	let space = |id: &str, page| Place::Space { id: id.into(), page };
-	lands(no_facts_studied, SPARSE, &[("add-deadline", space(SPARSE, SpacePage::Progress))]);
-	lands(no_topics, SPARSE, &[("add-deadline", space(SPARSE, SpacePage::Progress))]);
-	lands(views::no_deadlines, ON_A_PATH, &[("lesson", Place::SavedLesson("chat_new".into())), ("add-deadline", space(ON_A_PATH, SpacePage::Progress))]);
+	lands(views::no_deadlines, ON_A_PATH, &[("lesson", Place::SavedLesson("chat_new".into()))]);
 }
 
 /// A space that holds nothing shows only its one question over the Ask box: no keys between them,
@@ -83,9 +79,7 @@ fn the_no_deadline_keys_go_where_they_say() {
 fn an_empty_space_shows_only_its_question_and_ask_box() {
 	let (mut cx, window, _) = open(WIDE, |_| new_space(clock::now_ms()), progress(SPARSE));
 	settle(&mut cx, window);
-	for key in [ctl("progress", "add-deadline"), ctl("head", "add-folder")] {
-		assert!(!shows(&mut cx, window, key.clone()), "an empty space shows {key:?}");
-	}
+	assert!(!shows(&mut cx, window, ctl("head", "add-folder")), "an empty space shows Add a folder");
 	assert!(!sidebar_shown(&mut cx, window), "an empty space opened its sidebar before any pick");
 	assert!(shows(&mut cx, window, ctl("head", "sidebar")), "an empty space has no key to open its sidebar");
 	headless::save_picture(&mut cx, window, "progress-empty-only-the-box-1500");
@@ -198,6 +192,7 @@ fn files_head_holds_its_add_key_with_room() {
 	for (data, space) in spaces {
 		let (mut cx, window, _frame) = open(WIDE, move |_| data(clock::now_ms()), progress(space));
 		settle(&mut cx, window);
+		super::show_sidebar(&mut cx, window);
 		let (head, add) = cx.update_window(window, |_, window, _| (window.find(reg("sidebar:head")).bounds(), window.find(ctl("sidebar", "add")).bounds())).unwrap();
 		assert!(add.top() >= head.top() + px(4.) && add.bottom() <= head.bottom() - px(4.), "{space}: the Add files key {add:?} is not inside the Files head {head:?} with room");
 	}

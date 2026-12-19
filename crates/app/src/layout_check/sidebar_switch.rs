@@ -253,8 +253,15 @@ fn the_same_no_chats_line_holds_still() {
 	let (alpha, beta) = (make("Alpha", "Midterm 1"), make("Beta", "Final"));
 	let (mut cx, window, _frame) = open_live(app.clone(), 1440., space(&alpha));
 	let empty = |cx: &mut HeadlessAppContext| parts(cx, window, |name| name.ends_with(":empty-chats"));
-	wait_until(&mut cx, window, "the sidebar and the tabs", |cx| !empty(cx).is_empty() && cx.update_window(window, |_, window, _| window.try_find(tab(&beta)).is_some()).unwrap());
-	settle(&mut cx, window);
+	// A space that lists nothing opens with its sidebar shut: the learner opens both.
+	wait_until(&mut cx, window, "the tabs", |cx| cx.update_window(window, |_, window, _| window.try_find(tab(&beta)).is_some()).unwrap());
+	for to in [&beta, &alpha] {
+		click_in_sight(&mut cx, window, ctl("head", "sidebar"));
+		wait_until(&mut cx, window, "the sidebar", |cx| !empty(cx).is_empty());
+		click_in_sight(&mut cx, window, tab(to));
+		settle(&mut cx, window);
+	}
+	wait_until(&mut cx, window, "the sidebar and the tabs", |cx| !empty(cx).is_empty());
 	let still = empty(&mut cx)[0].1.origin;
 	click_in_sight(&mut cx, window, tab(&beta));
 	for at in 0..45 {

@@ -81,12 +81,14 @@ fn a_new_space_from_a_full_one_carries_the_words_and_panel_straight_to_their_pla
 	}
 }
 
-/// A space with a deadline and a chat, which rests in one column under 1600 points and side by
-/// side over it.
+/// A space with a deadline and two chats, so its sidebar opens by itself, which rests in one column
+/// under 1600 points and side by side over it.
 fn full_space(app: &App) -> String {
 	let algebra = app.stores.spaces.create_space(&json!({ "name": "Linear Algebra" })).unwrap()["id"].as_str().unwrap().to_owned();
 	app.stores.spaces.add_deadline(&algebra, &json!({ "name": "Midterm 1", "kind": "exam", "date": "2099-05-01" })).unwrap();
-	gs_services::turns::lessons::create_chat(app, "What is a vector space?", Some(&algebra)).unwrap().unwrap();
+	for first in ["What is a vector space?", "What is a basis?"] {
+		gs_services::turns::lessons::create_chat(app, first, Some(&algebra)).unwrap().unwrap();
+	}
 	algebra
 }
 

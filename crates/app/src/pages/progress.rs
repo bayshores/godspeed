@@ -288,8 +288,7 @@ pub(crate) struct ProgressModel {
 	pub(crate) whole_note: bool,
 	/// Teacher question card at the top of the right column when a gap exists for this space.
 	pub(crate) right_gap: Option<RightGapData>,
-	/// Whether the right column is open, its active tab, and its open file from `ViewState`.
-	pub(crate) right_open: bool,
+	/// The right column's active tab and its open file from `ViewState`.
 	pub(crate) right_tab: RightTab,
 	pub(crate) open_right_file: Option<OpenRightFile>,
 	pub(crate) find_input: Entity<InputState>,
@@ -345,7 +344,6 @@ impl ProgressModel {
 		let space_rec = data.spaces.ready().and_then(|spaces| spaces.iter().find(|space| &space.id == id));
 		let space = space_rec.map_or_else(|| SpaceRef { id: id.clone(), name: SharedString::default(), color_index: 0 }, SpaceRef::of);
 		let tab = data.spaces.ready().and_then(|spaces| spaces.iter().filter(|space| !space.closed).position(|space| &space.id == id)).unwrap_or_default();
-		let right_open = view.right_open(id);
 		let right_tab = view.right_tab(id);
 		let open_right_file = view.open_right_file(id).cloned();
 
@@ -396,7 +394,6 @@ impl ProgressModel {
 			all_deadlines: state.all_deadlines,
 			whole_note: state.whole_note,
 			right_gap,
-			right_open,
 			right_tab,
 			open_right_file,
 			find_input: state.find.clone(),

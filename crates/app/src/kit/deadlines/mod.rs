@@ -1,4 +1,4 @@
-//! Widgets and pure models for the Space Deadlines tab, Add/Edit deadline dialog, and Deadline
+//! Widgets and pure models for the Space Deadlines tab, Edit deadline dialog, and Deadline
 //! detail page (covers/leaves-out, day-by-day path, homework problems, What it's like, and mocks).
 
 pub(crate) mod cards;

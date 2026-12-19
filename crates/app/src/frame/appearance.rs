@@ -241,10 +241,6 @@ impl Frame {
 	/// Collects all active page-owned and release-notes modal overlays to mount over the frame.
 	pub(super) fn page_modals_drawn(&mut self, frame: &Entity<Self>, all_spaces: &[Space], teacher: &SharedString, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
 		let shown = self.place.shown().clone();
-		let add_deadline_modal = deadline_dialog_overlay(&mut self.deadline_dialog, window, cx);
-		if self.deadline_dialog.is_none() {
-			self._deadline_dialog_sub = None;
-		}
 		let deadline_detail_modal = if matches!(shown, Place::Deadline(_)) {
 			let mut dl_detail_dialog = self.deadline_detail.read(cx).dialog.clone();
 			let rendered = deadline_dialog_overlay(&mut dl_detail_dialog, window, cx);
@@ -280,7 +276,6 @@ impl Frame {
 			}).flatten(),
 			trash_dialog(&self.file_tools, window, cx),
 			matches!(shown, Place::Mock { .. }).then(|| mock_end_dialog(&self.mock, teacher, window, cx)).flatten(),
-			add_deadline_modal,
 			deadline_detail_modal,
 			matches!(shown, Place::Space { page: SpacePage::Graph, .. } | Place::Graph).then(|| all_facts_sheet(&self.graph, window, cx)).flatten(),
 			whats_new_modal,

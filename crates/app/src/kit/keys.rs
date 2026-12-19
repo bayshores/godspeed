@@ -648,20 +648,6 @@ pub(crate) fn close(page: &str, thing: &str, cx: &App) -> Key {
 		.child(PixelIcon::new(PixelGlyph::Close).size(px(12.)).color(tokens.text.one))
 }
 
-/// A glass tile key with a plus icon before its words, for actions like "+ Add a deadline".
-pub(crate) fn plain_plus(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
-	let tokens = &cx.look().tokens;
-	let ink = tokens.text.one;
-	let words: SharedString = words.into();
-	Key::new(ctl(page, thing), KeyKind::Tile)
-		.aria_label(words.clone())
-		.h(tokens.size.key)
-		.px(px(14.))
-		.gap(px(8.))
-		.child(PixelIcon::new(PixelGlyph::Plus).color(tokens.text.two))
-		.child(Words::new(words, Role::Key, ink).named(page, thing))
-}
-
 /// The view's one main action: the lit tile, in a space or not, on a page or in a dialog.
 pub(crate) fn main(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;

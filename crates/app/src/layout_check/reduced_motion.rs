@@ -91,8 +91,6 @@ fn under_reduce_motion_each_frame_after_a_cause_is_at_rest() {
 	at_rest(&mut cx, window, "lesson loaded");
 	let wrong = (choice_right() + 2) % 4;
 	for (page, thing) in [
-		("head", "right-col".to_owned()),
-		("head", "right-col".to_owned()),
 		("ow-right", "tab-deadlines".to_owned()),
 		("ow-right", "tab-plan".to_owned()),
 		("lesson", format!("choice-{wrong}")),

@@ -160,7 +160,7 @@ impl Frame {
 			let to_space = self.travel_space_for(&place, cx);
 			let open_spaces: Vec<crate::records::spaces::Space> = self.feed.read(cx).data().spaces.ready().into_iter().flatten().filter(|s| !s.closed).cloned().collect();
 			let vs = self.view_state.state();
-			let shows_file = |id: &SharedString| crate::kit::one_window::right_switcher::shows_right_file(vs.right_open(id), vs.right_tab(id), vs.open_right_file(id).is_some());
+			let shows_file = |id: &SharedString| crate::kit::one_window::right_switcher::shows_right_file(vs.right_tab(id), vs.open_right_file(id).is_some());
 			let right_file_open = from_space.as_ref().is_some_and(shows_file) && to_space.as_ref().is_some_and(shows_file);
 			if from_space != to_space {
 				self.drop_untouched_spaces(to_space.clone(), cx);

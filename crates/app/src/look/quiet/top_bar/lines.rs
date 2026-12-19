@@ -19,7 +19,7 @@ use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Pixels, TestSupportExt as _, Window, div, px};
 
-use super::housing::{Lead, traffic_gutter};
+use super::housing::traffic_gutter;
 use super::RIGHT_PAD;
 use crate::derive::bar_lines;
 use crate::derive::bar_tabs::Fill;
@@ -60,8 +60,8 @@ pub(super) struct Beside {
 	pub(super) teacher: f32,
 	pub(super) square: f32,
 	pub(super) end_pad: f32,
-	/// The room before the tabs: the window's buttons, the sidebar's key, the sidebar beside the page.
-	pub(super) lead: Lead,
+	/// The room before the tabs: the window's buttons and the sidebar's key.
+	pub(super) lead: f32,
 }
 
 /// The tab row as the bar's form counts it, at rest: the least room it takes with the crumb before
@@ -84,12 +84,12 @@ impl Groups {
 
 	/// What one line takes besides the tab row and the crumb before it, with `words` the page's words.
 	fn on_one(&self, beside: &Beside, words: f32) -> f32 {
-		beside.lead.one + GAP + GAP + after(self.zoom) + after(words) + self.keys(beside) + beside.end_pad + self.window
+		beside.lead + GAP + GAP + after(self.zoom) + after(words) + self.keys(beside) + beside.end_pad + self.window
 	}
 
 	/// What the second of two lines takes besides the tab row and the crumb before it.
 	fn on_two(&self, beside: &Beside) -> f32 {
-		beside.lead.two + RIGHT_PAD + GAP + after(self.zoom) + self.keys(beside)
+		RIGHT_PAD + RIGHT_PAD + GAP + after(self.zoom) + self.keys(beside)
 	}
 
 	/// Whether the bar is two lines in `room` points with `words` the page's words, from whether a
@@ -265,7 +265,7 @@ pub(super) struct Parts {
 	pub(super) words_width: f32,
 	pub(super) keys: AnyElement,
 	pub(super) window_buttons: Option<AnyElement>,
-	pub(super) lead: Lead,
+	pub(super) lead: f32,
 }
 
 /// The bar between its forms: the words on the first line, kept beside the keys' place by the
@@ -280,7 +280,7 @@ pub(super) fn between(lines: &Lines, parts: Parts, (row_h, narrow_h): (Pixels, P
 	// One line ends before the window's buttons; the second line runs to the bar's end.
 	let one_line_end = groups.window + f32::from(end_pad);
 	let lead = parts.lead;
-	let start = lead.two + (lead.one + GAP - lead.two) * unslid;
+	let start = RIGHT_PAD + (lead + GAP - RIGHT_PAD) * unslid;
 	let end = RIGHT_PAD + (one_line_end - RIGHT_PAD) * unslid;
 	// The margins sit outside the measured boxes, so they are not measured as the groups' widths.
 	let words = parts.words.map(|words| div().flex_none().mr(px(after(groups.keys) * unslid)).child(words));

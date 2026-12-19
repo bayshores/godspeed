@@ -45,7 +45,6 @@ An entry with no action (`listed` in the registry) is a key one surface owns, li
 | Go to Graph | ⌘G | `frame/keys.rs`, goes to the Graph page |
 | New chat | ⌘N | `frame/keys.rs`, focuses the open space's "Ask anything" composer, else the start space's; with no space open the window makes one and focuses its Ask box |
 | Show or hide Chats and files | ⌘B | `frame/sidebar.rs` (`toggle_sidebar`): opens or closes the sidebar of the open space, beside the page or, in a narrow window, over it |
-| Show or hide right column | ⌥⌘B | `frame/keys.rs` (`toggle_right_column`): smoothly glides the 368 pt right Plan, File and Deadlines column open or closed beside a space's chat, at 960 pt and up. A space's page has no right column: a file opened there shows in a pane at the window's right, which its own Close key closes |
 | Rename session | F2 | `frame/keys.rs`, the open lesson or chat (`start_rename`) |
 | Show or hide all your thinking | ⌘T | `frame/keys.rs`, the open lesson (`toggle_thinking`) |
 | Find | ⌘F | the open page: the sidebar with its Find field on a space's page, Find in the Graph's foot row (`crates/app/src/kit/graph/bar.rs`), Find in the top bar of Files (`crates/app/src/look/quiet/bar_find.rs`), or text Find in a lesson (`crates/app/src/pages/lesson_find.rs`) |

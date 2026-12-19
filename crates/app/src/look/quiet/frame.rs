@@ -150,7 +150,7 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 		});
 		spacer = Some(space_sidebar::spacer(&slide));
 		under_page = Some(space_sidebar::under_page(&slide, on_close));
-		panel = Some(space_sidebar::panel(lists, &slide, cx.look().tokens.size.bar_h, peek(PeekAt::Panel), cx));
+		panel = Some(space_sidebar::panel(lists, &slide, peek(PeekAt::Panel), cx));
 		resize = (slide.live && sidebar.beside >= 1.).then_some(sidebar.width);
 	}
 	let sidebar_key = sidebar_key(&parts, cx);
@@ -187,12 +187,12 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 		.children(slip)
 		.test_support();
 
-	let mut body = h_flex().relative().flex_1().min_h_0().w_full().children(spacer).child(main_canvas).children(under_page).children(peek_band);
+	// The sidebar stands under the bar, in the body; its key stays on the bar.
+	let mut body = h_flex().relative().flex_1().min_h_0().w_full().children(spacer).child(main_canvas).children(under_page).children(panel).children(peek_band);
 	if let Some(width) = resize {
 		body = space_sidebar::attach_resize(body, width, &parts.frame, window, cx);
 	}
-	// The sidebar reaches the window's top, over the bar, and its key over both.
-	let stage = v_flex().relative().flex_1().min_h_0().w_full().child(bar).child(body).children(panel).children(sidebar_key);
+	let stage = v_flex().relative().flex_1().min_h_0().w_full().child(bar).child(body).children(sidebar_key);
 	v_flex().relative().size_full().child(window_background()).children(row).child(stage).into_any_element()
 }
 

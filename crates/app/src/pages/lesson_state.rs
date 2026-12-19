@@ -144,8 +144,7 @@ pub(crate) struct HoveredCitation {
 }
 
 /// Emitted when a file/slide citation chip is clicked on a wide (`>= 960 pt`) chat so `Frame`
-/// opens the file in the right-column `File` tab (`set_open_right_file`, `RightTab::File`,
-/// `set_right_open(true)`).
+/// opens the file in the right-column `File` tab (`set_open_right_file`, `RightTab::File`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CitationOpened {
 	pub(crate) workspace_key: SharedString,

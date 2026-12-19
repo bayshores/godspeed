@@ -71,7 +71,6 @@ pub(crate) struct SpacePage<'a> {
 /// What the keys among the large words do.
 pub(crate) struct WordKeys {
 	pub(crate) on_deadline: OnDeadline,
-	pub(crate) on_add_deadline: OnPress,
 	/// Whether every deadline shows, and what folds or unfolds them.
 	pub(crate) all_deadlines: (bool, OnPress),
 	/// Whether the teacher's note shows whole, and what folds or unfolds it.

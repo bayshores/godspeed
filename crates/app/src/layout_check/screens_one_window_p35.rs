@@ -32,10 +32,9 @@ fn one_window_lesson_single_column_working_and_zoom_pass() {
 	cx.run_until_parked();
 	settle(&mut cx, window);
 
-	// A wide chat in a space shows sheet-header More, top-bar Files & Panels toggles, right switcher, and no legacy Sessions.
+	// A wide chat in a space shows sheet-header More, the sidebar's key, the right column's Plan, and no legacy Sessions.
 	assert!(shows(&mut cx, window, ctl("head", "more")), "wide lesson sheet header should show compact More button");
 	assert!(shows(&mut cx, window, ctl("head", "sidebar")), "a chat in a space should show the sidebar's key");
-	assert!(shows(&mut cx, window, ctl("head", "right-col")), "lesson top bar should show right-column toggle");
 	assert!(shows(&mut cx, window, reg("ow-right:plan")), "wide planned lesson should show right-column Plan card");
 	assert!(!shows(&mut cx, window, ctl("head", "sessions")), "legacy Sessions button must be removed");
 	assert_clean(&mut cx, window, &frame, "ow3-01 lesson 1440");

@@ -352,7 +352,6 @@ fn check_space_screens(now: i64) {
 			|cx, window, _| {
 				assert!(!shows(cx, window, ctl("progress", "quick-check")), "Quick check must hide when due_reviews == 0");
 				assert!(shows(cx, window, ctl("head", "sidebar")), "the sidebar's key is missing from the bar");
-				assert!(!shows(cx, window, ctl("head", "right-col")), "A space's page has no right column to toggle");
 				assert!(!shows(cx, window, reg("corner-card")), "No teacher question waits in this feed");
 			},
 			shot,
@@ -557,8 +556,8 @@ fn check_empty_made_space_and_actions(now: i64) {
 	let prob_place = Place::Space { id: PROB.into(), page: SpacePage::Progress };
 	let empty_made_snap = move || empty_made_snapshot(now);
 
-	// 10. A space with chats and no deadline: its name, the teacher's note in place of when it was
-	// last worked in, and Add a deadline.
+	// 10. A space with chats and no deadline: its name, and the teacher's note in place of when it
+	// was last worked in.
 	check_and_capture(
 		"space-no-deadline",
 		(1440., 900.),
@@ -569,7 +568,6 @@ fn check_empty_made_space_and_actions(now: i64) {
 			assert!(shows(cx, window, "cut:progress:space-name".into()), "the space's name must be the large words");
 			assert!(shows(cx, window, "cut:progress:note".into()), "the teacher's note is missing");
 			assert!(!shows(cx, window, "txt:progress:last-worked".into()), "the teacher's note must take the place of when it was last worked in");
-			assert!(shows(cx, window, ctl("progress", "add-deadline")), "Add a deadline missing");
 		},
 		Some("ow-10-space-no-deadline-1440"),
 	);

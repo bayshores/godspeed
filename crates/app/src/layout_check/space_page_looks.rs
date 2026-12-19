@@ -135,7 +135,7 @@ fn said(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: &ElementId) ->
 
 /// Where the part under the teacher's note stands, frame by frame for 20 frames, then at rest.
 fn film_under(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> (Vec<f32>, f32) {
-	let under = |cx: &mut HeadlessAppContext| f32::from(drawn(cx, window, ctl("progress", "add-deadline")).top());
+	let under = |cx: &mut HeadlessAppContext| f32::from(drawn(cx, window, ctl("progress", "deadline-dl_quiz4")).top());
 	let tops = (0..20)
 		.map(|_| {
 			next_frame(cx, window);
@@ -179,7 +179,7 @@ fn a_long_note_unfolds_in_place_from_its_tile_and_folds_again() {
 		let (ready, folded) = (drawn(&mut cx, window, "txt:progress:ready"), drawn(&mut cx, window, "cut:progress:note"));
 		let line = f32::from(ready.size.height);
 		assert!(f32::from(folded.size.height) / line < 1.4, "the folded note took more than one line at {width}: {folded:?}");
-		let rest = f32::from(drawn(&mut cx, window, ctl("progress", "add-deadline")).top());
+		let rest = f32::from(drawn(&mut cx, window, ctl("progress", "deadline-dl_quiz4")).top());
 
 		tab_to(&mut cx, window, &tile);
 		cx.update_window(window, |_, window, cx| window.press("enter", cx)).unwrap();
@@ -199,19 +199,21 @@ fn a_long_note_unfolds_in_place_from_its_tile_and_folds_again() {
 	}
 }
 
-/// Under Reduce Motion the note unfolds at once: what is under it stands in its new place on the
-/// next frame.
+/// Under Reduce Motion the note unfolds at once: what is under it stands in its new place under the
+/// note on the next frame.
 #[test]
 fn under_reduce_motion_the_note_unfolds_at_once() {
 	let (mut cx, window, _) = open_in(size(px(1440.), px(HEIGHT)), |_| progress_full(clock::now_ms()), space(FULL));
 	cx.update(|cx| cx.set_reduce_motion(true));
 	settle(&mut cx, window);
-	let rest = drawn(&mut cx, window, ctl("progress", "add-deadline")).top();
+	// Measured from the large words' top, which the page may still center a frame later.
+	let under = |cx: &mut HeadlessAppContext| drawn(cx, window, ctl("progress", "deadline-dl_quiz4")).top() - drawn(cx, window, ctl("progress", "nearest")).top();
+	let rest = under(&mut cx);
 	click_in_sight(&mut cx, window, ctl("progress", "whole-note"));
 	next_frame(&mut cx, window);
-	let next = drawn(&mut cx, window, ctl("progress", "add-deadline")).top();
+	let next = under(&mut cx);
 	settle(&mut cx, window);
-	let end = drawn(&mut cx, window, ctl("progress", "add-deadline")).top();
+	let end = under(&mut cx);
 	assert!(end > rest && (next - end).abs() < px(0.5), "under Reduce Motion what is under the note went from {rest:?} to {next:?}, then {end:?}");
 }
 

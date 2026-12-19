@@ -407,8 +407,7 @@ pub(super) fn inside_the_window(found: &[Found], window: Size<Pixels>) -> Vec<St
 /// at the window's foot, on a deferred overlay layer, the magnifier's mini-map, the sidebar, which
 /// lies over the page in a narrow window (beside the page, `page_room` holds the page clear of it),
 /// the open file's pane on a space's page, which `covers_hide_the_page` checks, the Graph's
-/// panel at the picture's left, and the sidebar's key, which glides from the top bar into the
-/// sidebar's head over both.
+/// panel at the picture's left, and the sidebar's key, a tile drawn over the top bar.
 const FLOATING: &[&str] = &[
 	"reg:corner-slot",
 	NOTICES,
@@ -429,7 +428,7 @@ const FLOATING_APART: &[(&str, &str)] = &[(SIDEBAR, "reg:corner-card")];
 
 /// The space's sidebar, beside the page or over it.
 const SIDEBAR: &str = "reg:sidebar";
-/// The sidebar's key: a tile of the top bar, drawn over the bar and the sidebar.
+/// The sidebar's key: a tile drawn over the top bar.
 const SIDEBAR_KEY: &str = "reg:sidebar:key";
 
 /// The room the page has in a window `window_w` wide, with the bar's words `grown`: all of it, less the sidebar's slot while the

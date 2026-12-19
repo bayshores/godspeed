@@ -29,10 +29,10 @@ use crate::pages::progress::ProgressModel;
 use crate::view_state::RightTab;
 
 impl Frame {
-	/// Auto-reveals the right column on `RightTab::Plan` when an open chat transitions from having
-	/// no active plan to having one (or moves into a new workspace with an active plan), and
-	/// switches back to `File` or `Deadlines` when `End plan` closes it. Never overrides the
-	/// learner's manual tab or visibility changes mid-plan.
+	/// Picks the right column's `RightTab::Plan` when an open chat transitions from having no active
+	/// plan to having one (or moves into a new workspace with an active plan), and switches back to
+	/// `File` or `Deadlines` when `End plan` closes it. Never overrides the learner's manual tab
+	/// change mid-plan.
 	pub(super) fn sync_lesson_plan_right_column(&mut self, cx: &mut Context<Self>) {
 		let Place::SavedLesson(place_chat_id) = self.place.shown().clone() else {
 			self.lesson_plan_active = (None, None, false);
@@ -52,7 +52,6 @@ impl Frame {
 		let same_chat = prev_chat.as_ref() == chat_id.as_ref();
 		let same_ws = prev_ws.as_ref() == Some(&ws_key);
 		if has_active_plan && (!same_chat || !same_ws || !*prev_active) {
-			self.view_state.set_right_open(&ws_key, true);
 			self.view_state.set_right_tab(&ws_key, RightTab::Plan);
 			self.changes.progress += 1;
 			self.changes.lesson += 1;
@@ -138,40 +137,46 @@ fn render_space_chat(
 	}
 	to_top.drive(&progress_model.side_scroll, window, cx);
 
+	// The column shows only while it has something: a plan or problem, an open file, a deadline or
+	// the teacher's question, or kept takeaways.
 	let right = match progress_model.shown.ready() {
 		Some(shown) => {
 			let open_file_id = progress_model.open_right_file.as_ref().map(|f| &f.file_id);
 			let hovered_page = lesson_model.hovered_citation_page(open_file_id, cx);
 			let open_file = quiet::space_right_file_data(progress_model, shown, has_active_plan, hovered_page);
-			let problem = card(resolve_right_tab(progress_model.right_tab, has_active_plan, open_file.is_some()) == RightTab::Plan, window, cx);
-			let deadlines_body = quiet::space_right_deadlines_body(progress_model, shown, false, window, cx);
-			let tab_frame = progress_model.frame.clone();
-			let tab_space = progress_model.space.id.clone();
-			let on_select_tab = Rc::new(move |tab: RightTab, _: &mut Window, cx: &mut App| {
-				tab_frame.update(cx, |f, cx| f.select_right_tab(tab_space.clone(), tab, cx));
-			});
-			let right = window.with_element_namespace(chat.clone(), |window| {
-				right_workspace_column(
-				RightWorkspaceModel {
-					workspace_key: progress_model.space.id.clone(),
-					space_color: Some(progress_model.space.color_index),
-					active_tab: progress_model.right_tab,
-					plan: plan_data,
-					has_plan: has_active_plan,
-					problem,
-					kept: &kept_items,
-					open_file,
-					deadlines_body,
-					urgent_deadline_badge: shown.urgent_deadline_badge.clone(),
-					on_select_tab,
-					scroll: &progress_model.side_scroll,
-					scrollable: true,
-				},
-				window,
-				cx,
-				)
-			});
-			Some(right)
+			let has_deadlines = shown.featured_deadline.is_some() || !shown.later_deadlines.is_empty() || progress_model.right_gap.is_some();
+			let has_something = has_active_plan || open_file.is_some() || has_deadlines || !kept_items.is_empty();
+			has_something.then(|| {
+				let problem = card(resolve_right_tab(progress_model.right_tab, has_active_plan, open_file.is_some(), has_deadlines) == RightTab::Plan, window, cx);
+				let deadlines_body = quiet::space_right_deadlines_body(progress_model, shown, false, window, cx);
+				let tab_frame = progress_model.frame.clone();
+				let tab_space = progress_model.space.id.clone();
+				let on_select_tab = Rc::new(move |tab: RightTab, _: &mut Window, cx: &mut App| {
+					tab_frame.update(cx, |f, cx| f.select_right_tab(tab_space.clone(), tab, cx));
+				});
+				window.with_element_namespace(chat.clone(), |window| {
+					right_workspace_column(
+						RightWorkspaceModel {
+							workspace_key: progress_model.space.id.clone(),
+							space_color: Some(progress_model.space.color_index),
+							active_tab: progress_model.right_tab,
+							plan: plan_data,
+							has_plan: has_active_plan,
+							problem,
+							kept: &kept_items,
+							open_file,
+							deadlines_body,
+							has_deadlines,
+							urgent_deadline_badge: shown.urgent_deadline_badge.clone(),
+							on_select_tab,
+							scroll: &progress_model.side_scroll,
+							scrollable: true,
+						},
+						window,
+						cx,
+					)
+				})
+			})
 		}
 		None => {
 			has_active_plan.then(|| {
@@ -193,6 +198,7 @@ fn render_space_chat(
 						kept: &kept_items,
 						open_file: None,
 						deadlines_body: div().into_any_element(),
+						has_deadlines: false,
 						urgent_deadline_badge: None,
 						on_select_tab,
 						scroll: &progress_model.side_scroll,
@@ -206,9 +212,8 @@ fn render_space_chat(
 		}
 	};
 
-	let right_shown = progress_model.right_open && right.is_some();
-	let middle = middle_chat_for_shell(lesson_model, room, right_shown, window, cx);
-	let shell = chat_columns(ChatColumns { room, right_open: progress_model.right_open, middle, right }, window, cx);
+	let middle = middle_chat_for_shell(lesson_model, room, right.is_some(), window, cx);
+	let shell = chat_columns(ChatColumns { room, middle, right }, window, cx);
 	let lesson_over = (!outgoing).then(|| lesson_model.page.update(cx, |page, cx| page.enlarged_over(room.size.height, window, cx))).flatten();
 	let lesson_over = lesson_over.or_else(|| (!outgoing).then(|| problem_over(&lesson_model.page, accent, room.size.height, window, cx)).flatten());
 	let progress_over = if outgoing { Vec::new() } else { quiet::progress_overlays(progress_model, room.size.height, window, cx) };
@@ -355,6 +360,7 @@ mod tests {
 		progress.insert(SharedString::from("spc_os"), Read::Ready(SpaceProgress::default()));
 		let lessons = vec![
 			LessonSummary { id: "chat_sp".into(), title: "Bayes rule check".into(), space_id: Some("spc_prob".into()), updated_at: iso(now - HOUR_MS).into(), folder: None },
+			LessonSummary { id: "chat_os".into(), title: "Paging".into(), space_id: Some("spc_os".into()), updated_at: iso(now - 3 * HOUR_MS).into(), folder: None },
 			LessonSummary { id: "chat_loose".into(), title: "General study plan".into(), space_id: None, updated_at: iso(now - 2 * HOUR_MS).into(), folder: None },
 		];
 		Snapshot {
@@ -455,12 +461,9 @@ mod tests {
 		});
 		settle(&mut cx, window);
 		assert_eq!(cx.update(|cx| frame.read(cx).view_state().right_tab("spc_prob")), RightTab::Deadlines);
+		assert!(region_w(&mut cx, window, "reg:ow:lesson:right|").is_some(), "the space's deadline brings the right column");
 
-		// Hide right column, then start a plan: must auto-reveal and select Plan.
-		cx.update_window(window, |_, window, cx| frame.update(cx, |f, cx| f.toggle_right_column(window, cx))).unwrap();
-		settle(&mut cx, window);
-		assert!(!cx.update(|cx| frame.read(cx).view_state().right_open("spc_prob")));
-
+		// Start a plan: its Plan tab is picked.
 		cx.update(|cx| {
 			let lesson = frame.read(cx).lesson().clone();
 			lesson.update(cx, |p, cx| {
@@ -469,7 +472,6 @@ mod tests {
 			});
 		});
 		settle(&mut cx, window);
-		assert!(cx.update(|cx| frame.read(cx).view_state().right_open("spc_prob")), "starting a plan auto-reveals right column");
 		assert_eq!(cx.update(|cx| frame.read(cx).view_state().right_tab("spc_prob")), RightTab::Plan);
 		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("ow-right:switcher")).is_some()).unwrap());
 		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("ow-right:plan")).is_some()).unwrap());
@@ -563,12 +565,53 @@ mod tests {
 	}
 
 	#[test]
+	fn the_right_column_shows_only_while_it_has_something() {
+		// A space with no deadline, file or plan: the chat stands alone.
+		let (mut cx, window, frame) = open_frame(1440., 900., Place::SavedLesson("chat_os".into()));
+		let apply = |cx: &mut HeadlessAppContext, plan: bool| {
+			cx.update(|cx| {
+				let lesson = frame.read(cx).lesson().clone();
+				lesson.update(cx, |p, cx| {
+					p.apply_record(chat_record("chat_os", "Paging", Some("spc_os"), plan), false, cx);
+					cx.notify();
+				});
+			});
+		};
+		apply(&mut cx, false);
+		settle(&mut cx, window);
+		assert!(region_w(&mut cx, window, "reg:ow:lesson:right|").is_none(), "a right column with nothing in it shows");
+		headless::save_picture(&mut cx, window, "space-chat-alone-1440");
+
+		// A plan brings it, gliding in on frames it asks for itself, and ending the plan takes it
+		// away again.
+		apply(&mut cx, true);
+		cx.run_until_parked();
+		cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+		let mut frames = 0;
+		while frames < 45 && cx.update_window(window, |_, window, cx| window.simulate_next_frame(cx)).unwrap() > 0 {
+			frames += 1;
+			cx.background_executor.advance_clock(Duration::from_millis(16));
+			cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+		}
+		assert!(frames > 0 && frames < 45, "the right column's glide did not wake its own frames, or never came to rest: {frames}");
+		settle(&mut cx, window);
+		assert!(region_w(&mut cx, window, "reg:ow:lesson:right|").is_some(), "a plan did not bring the right column");
+		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("ow-right:switcher")).is_none()).unwrap(), "a column with only its plan shows a tab switcher");
+		cx.update(|cx| {
+			let lesson = frame.read(cx).lesson().clone();
+			lesson.update(cx, |p, cx| p.end_plan(cx));
+		});
+		apply(&mut cx, false);
+		settle(&mut cx, window);
+		assert!(region_w(&mut cx, window, "reg:ow:lesson:right|").is_none(), "the right column stayed with nothing left in it");
+	}
+
+	#[test]
 	fn moving_an_open_planned_chat_in_no_space_into_a_space_reveals_its_plan_tab() {
 		let (mut cx, window, frame) = open_frame(1440., 900., Place::SavedLesson("chat_move".into()));
-		// Pre-set target space's right column closed on Deadlines so only Move-to-space triggers Plan.
+		// Pre-set target space's right column on Deadlines so only Move-to-space triggers Plan.
 		cx.update(|cx| {
 			frame.update(cx, |f, cx| {
-				f.view_state.set_right_open("spc_prob", false);
 				f.view_state.set_right_tab("spc_prob", RightTab::Deadlines);
 				cx.notify();
 			});
@@ -579,7 +622,6 @@ mod tests {
 			});
 		});
 		settle(&mut cx, window);
-		assert!(!cx.update(|cx| frame.read(cx).view_state().right_open("spc_prob")));
 
 		// Move the open planned chat from no space into `spc_prob`.
 		cx.update(|cx| {
@@ -591,7 +633,6 @@ mod tests {
 			frame.update(cx, |f, cx| f.sync_lesson_plan_right_column(cx));
 		});
 		settle(&mut cx, window);
-		assert!(cx.update(|cx| frame.read(cx).view_state().right_open("spc_prob")), "moving planned chat to Space must auto-reveal right column");
 		assert_eq!(cx.update(|cx| frame.read(cx).view_state().right_tab("spc_prob")), RightTab::Plan, "moving planned chat to Space must select Plan tab");
 		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("ow-right:plan")).is_some()).unwrap());
 	}

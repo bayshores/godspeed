@@ -1,24 +1,24 @@
-//! A space's sidebar: one glass panel at the window's left that holds the space's lists, from just
-//! under the window's top, where its head holds the window's buttons and the sidebar's key. It
-//! stands beside the page while the page keeps the smallest window's width, and lies over the
-//! page in a narrower window, where a press outside closes it. Shut, it peeks over the page while
-//! the pointer rests at the window's left edge. It slides in and out, and the page takes or gives
-//! its room in the same glide. Its right edge drags to resize it.
+//! A space's sidebar: one glass panel at the window's left, under the top bar, that holds the
+//! space's lists, its top and foot level with a chat's glass. The sidebar's key stays in the top
+//! bar. It stands beside the page while the page keeps the smallest window's width, and lies over
+//! the page in a narrower window, where a press outside closes it. Shut, it peeks over the page
+//! while the pointer rests at the window's left edge. It slides in and out, and the page takes or
+//! gives its room in the same glide. Its right edge drags to resize it.
 
 use std::rc::Rc;
 
 use gpui_kit::base::{InteractiveElementExt as _, ResizeHandleContext, ResizeHandleRenderer, resize_handle};
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Axis, Div, DragMoveEvent, ElementId, Entity, FocusHandle, KeyDownEvent, MouseButton, Pixels, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Axis, Div, DragMoveEvent, ElementId, Entity, FocusHandle, KeyDownEvent, MouseButton, SharedString, TestSupportExt as _, Window, div, px};
 
 use crate::frame::Frame;
-use crate::frame::window::drags;
 use crate::kit::backdrop::{RECEDE, veil};
+use crate::kit::one_window::SHELL_PAD;
 use crate::kit::one_window::files_column::PAGE;
 use crate::kit::pane::{DragGhost, EdgeDrag, KEY_STEP, PaneBounds, PaneDrag, clamp_width, edge_lit, pointer_left, watch_leaving};
 use crate::kit::writing_row::OnPress;
-use crate::kit::{ctl, focus, glass, reg, reg_fills};
+use crate::kit::{ctl, focus, glass, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::motion::{self, Travel};
 
@@ -26,8 +26,7 @@ use crate::motion::{self, Travel};
 pub(crate) const WIDTH_KEY: &str = "file-tree";
 /// How wide the panel may be, and is until the learner drags its edge, at the usual text size.
 const USUAL_BOUNDS: PaneBounds = PaneBounds { initial: 296., min: 260., max: 520. };
-/// From the window's left edge, its top and its foot to the panel: the window's buttons sit in its
-/// head as they sit in their housing while it is shut.
+/// From the window's left edge to the panel, which lines it up under the window buttons' housing.
 const EDGE: f32 = 6.;
 /// How wide the band along the window's left edge is where the pointer rests to bring the shut
 /// sidebar.
@@ -47,18 +46,10 @@ pub(crate) fn slot_width(width: f32) -> f32 {
 	EDGE + width
 }
 
-/// Where the sidebar's key stands in the panel's head, from the window's left, with the panel
-/// `width` wide and fully in: at the head's right end, as far in as the lists' keys.
-pub(crate) fn key_in_head(width: f32, key: f32) -> f32 {
-	slot_width(width) - PAD - key
-}
-
 /// What the pointer over a part of the sidebar tells its peek: on, or off.
 pub(crate) type OnPeek = Rc<dyn Fn(bool, &mut App)>;
 
-/// The least width of the page beside the sidebar at the usual text size: the top bar, whose tabs
-/// start right of the sidebar, still holds one line there with five spaces open. Many more tabs, or
-/// a long teacher's name, can still take it to two.
+/// The least width of the page beside the sidebar at the usual text size.
 const PAGE_BESIDE: f32 = 860.;
 
 /// Whether a panel `width` wide stands beside the page in a window `window_w` wide, with the bar's
@@ -111,28 +102,23 @@ pub(crate) fn under_page(slide: &Slide<'_>, on_close: OnPress) -> AnyElement {
 	if slide.live { outside } else { motion::inert(outside) }.into_any_element()
 }
 
-/// The panel around `lists`, slid in from the window's left by `shown`, over the top bar and the
-/// frame's body. Its head, `head` tall from the window's top, is where the window's buttons and the
-/// sidebar's key sit, and moves the window as the top bar does. `on_hover` hears the pointer come
-/// and go, which keeps a peek.
-pub(crate) fn panel(lists: AnyElement, slide: &Slide<'_>, head: Pixels, on_hover: OnPeek, cx: &App) -> AnyElement {
+/// The panel around `lists`, slid in from the window's left by `shown`, over the frame's body under
+/// the top bar. `on_hover` hears the pointer come and go, which keeps a peek.
+pub(crate) fn panel(lists: AnyElement, slide: &Slide<'_>, on_hover: OnPeek, cx: &App) -> AnyElement {
 	let glass = cx.look().tokens.glass.panel;
 	let over = (slide.shown - slide.beside).max(0.);
-	// The head runs over the panel's padding, so all of it moves the window.
-	let head = drags(div()).id(reg("sidebar:head-room")).flex_none().w(px(slide.width)).h(head - px(EDGE)).mt(px(-PAD)).ml(px(-PAD)).test_support();
 	let panel = v_flex()
-		.id(reg_fills(PAGE, "The sidebar is as tall as the window, however short its lists"))
+		.id(reg_fills(PAGE, "The sidebar is as tall as a chat's glass, however short its lists"))
 		.occlude()
 		.absolute()
-		.top(px(EDGE))
-		.bottom(px(EDGE))
+		.top(px(SHELL_PAD))
+		.bottom(px(SHELL_PAD))
 		.left(px(EDGE - slot_width(slide.width) * (1. - slide.shown)))
 		.w(px(slide.width))
 		.p(px(PAD))
 		// Over the page the glass gets the window's own background under it, so the page's words
 		// do not show through.
 		.child(if over > 0.001 { glass::over_words(glass) } else { glass::backdrop(glass) })
-		.child(head)
 		.child(lists)
 		.on_hover(move |over, _, cx| on_hover(*over, cx));
 	let panel = match slide.keys {
@@ -204,8 +190,8 @@ pub(crate) fn attach_resize(body: Div, width: f32, frame: &Entity<Frame>, window
 	let corner = f32::from(cx.look().tokens.glass.panel.radius);
 	let edge_box = watch_leaving(div().id(id), &left)
 		.absolute()
-		.top_0()
-		.bottom(px(EDGE + corner))
+		.top(px(SHELL_PAD + corner))
+		.bottom(px(SHELL_PAD + corner))
 		.left(px(slot_width(width) - 4.))
 		.w(px(9.))
 		.cursor_col_resize()

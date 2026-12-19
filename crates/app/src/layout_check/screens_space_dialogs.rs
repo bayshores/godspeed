@@ -350,9 +350,10 @@ fn check_live_space_and_lesson_services() {
 		cx.update(|cx| frame.read(cx).place() == Place::SavedLesson(opened.clone().into()) && frame.read(cx).lesson().read(cx).is_record_loaded())
 	});
 	let (tab, row) = (ctl("nav", &format!("space-{rome_id}")), ctl("sidebar", &format!("chat-{rome_chat_id}")));
-	env.until("the chat's space to reopen with its tab and rail", |cx, _| {
-		cx.update_window(window, |_, window, _| window.try_find(tab.clone()).is_some() && window.try_find(row.clone()).is_some()).unwrap()
-	});
+	env.until("the chat's space to reopen with its tab", |cx, _| cx.update_window(window, |_, window, _| window.try_find(tab.clone()).is_some()).unwrap());
+	// A space that lists one chat keeps its sidebar shut until the learner opens it.
+	show_sidebar(&mut env.cx, window);
+	env.until("the reopened space's rail to list the chat", |cx, _| cx.update_window(window, |_, window, _| window.try_find(row.clone()).is_some()).unwrap());
 	assert_eq!(env.app.stores.spaces.get_space(rome_id.as_ref()).unwrap()["closed"].as_bool(), Some(false));
 	headless::save_picture(&mut env.cx, window, "closed-space-chat-from-search-1440");
 	// Checked again once the reopen the learner asked for has landed.

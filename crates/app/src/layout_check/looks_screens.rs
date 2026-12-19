@@ -16,7 +16,7 @@ use super::lesson_views::{QUIET, load_arrival, play_for};
 use super::reach::click_in_sight;
 use super::screens::{self, Screen};
 use super::{
-	click_and_settle, progress_views, screens_ask, screens_corner_cards, screens_diagrams, screens_first_run, screens_graph, screens_lesson_layout, screens_lesson_panels, screens_mock, screens_move_offer, screens_one_window,
+	click_and_settle, progress_views, screens_ask, screens_corner_cards, screens_deadlines, screens_diagrams, screens_first_run, screens_graph, screens_lesson_layout, screens_lesson_panels, screens_mock, screens_move_offer, screens_one_window,
 	screens_plugins_demos, screens_questions, screens_settings, screens_sync, screens_tab_row, screens_teacher, settle, teacher_key,
 };
 use crate::derive::activity::ReadyLesson;
@@ -76,7 +76,7 @@ pub(super) fn more_screens() -> Vec<(&'static str, &'static str, Screen)> {
 		("settings-agent:all", "reg:settings-plugins:grid", screen("settings-plugins", Place::Settings, |cx, window, frame| settings_tab(cx, window, frame, SettingsSection::Plugins))),
 		("approvals:all", "reg:lesson:allow", Screen { lesson: true, ..screen("plan-approval", lesson(), plan_approval) }),
 		("ask:all", "reg:scroll:study:model-list", screen("model-menu", progress(), model_menu)),
-		("deadlines:all", "reg:dialog:deadline-dialog", screen("add-deadline", progress(), add_deadline)),
+		("deadlines:all", "reg:dialog:deadline-dialog", screen("edit-deadline", Place::Deadline("dl_mid".into()), edit_deadline)),
 		("diagrams:all", "reg:reading:mermaid-", screen("diagrams", lesson(), |cx, window, frame| screens_diagrams::show_passage(cx, window, frame, screens_diagrams::DIAGRAM_PASSAGE))),
 		("files:all", "reg:sidebar", screen("sidebar", space("spc_prob", SpacePage::Graph), |cx, window, _| super::show_sidebar(cx, window))),
 		(
@@ -227,11 +227,9 @@ fn model_menu(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Enti
 	settle(cx, window);
 }
 
-fn add_deadline(cx: &mut HeadlessAppContext, window: AnyWindowHandle, _: &Entity<Frame>) {
-	click_in_sight(cx, window, ctl("progress", "add-deadline"));
-	settle(cx, window);
-	// Saving with nothing typed shows the dialog's error line.
-	cx.update_window(window, |_, window, cx| window.click(ctl("deadline-dialog", "save"), cx)).unwrap();
+fn edit_deadline(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
+	screens_deadlines::prepare_deadline_detail(cx, window, frame);
+	click_in_sight(cx, window, ctl("head", "edit-deadline"));
 	settle(cx, window);
 }
 

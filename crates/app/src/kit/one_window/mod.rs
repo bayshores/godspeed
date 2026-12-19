@@ -1,6 +1,6 @@
 //! The layout of a chat in a space and the widgets of a space's lists: the elevated `flex_1`
-//! middle sheet beside the collapsible right column (`368 px` at the usual text size), in a room
-//! `>= 960 px` wide. The space's sidebar (`kit::space_sidebar`) stands outside the page, at the
+//! middle sheet beside the right column (`368 px` at the usual text size), which shows while it has
+//! something, in a room `>= 960 px` wide. The space's sidebar (`kit::space_sidebar`) stands outside the page, at the
 //! window's left.
 
 pub(crate) mod chats_rail;
@@ -31,8 +31,10 @@ pub(crate) const COL_GAP: f32 = 16.;
 pub(crate) const TWO_COL_AT: f32 = 960.;
 /// Horizontal scroll body padding (`px(28.)` on each side) inside a chat's middle sheet.
 pub(crate) const INLINE_BODY_PAD_X: f32 = 56.;
-/// Outer padding around `chat_columns` (`p(px(12.))` on each side).
-const SHELL_PAD_X: f32 = 24.;
+/// Outer padding around `chat_columns` on each side, which the space's sidebar keeps above and
+/// below it too, so its glass stands level with the chat's.
+pub(crate) const SHELL_PAD: f32 = 12.;
+const SHELL_PAD_X: f32 = 2. * SHELL_PAD;
 
 /// The right column's width: `RIGHT_COL_W`, wider by as much as a larger text size grows its words,
 /// so its sheets wrap as they do at the usual size.
@@ -48,34 +50,35 @@ pub(crate) fn fits_two_columns(page_room_w: Pixels, cx: &App) -> bool {
 
 /// Computes the available inner content width inside a chat's middle sheet so cards never clip
 /// horizontally, whatever the room.
-pub(crate) fn middle_inner_width(room: Room, right_open: bool, cx: &App) -> f32 {
+pub(crate) fn middle_inner_width(room: Room, right_shown: bool, cx: &App) -> f32 {
 	let room_w = f32::from(room.size.width);
-	let right_w = if right_open { right_col_w(cx) + COL_GAP } else { 0. };
+	let right_w = if right_shown { right_col_w(cx) + COL_GAP } else { 0. };
 	(room_w - SHELL_PAD_X - right_w - INLINE_BODY_PAD_X).max(240.)
 }
 
 /// Inputs for the layout of a chat in a space.
 pub(crate) struct ChatColumns {
 	pub(crate) room: Room,
-	/// Whether the right column is currently open (slides smoothly to 0 in `220 ms` when false).
-	pub(crate) right_open: bool,
 	pub(crate) middle: AnyElement,
+	/// The right column, while it has something to show; its room glides shut in `220 ms` once it
+	/// has nothing.
 	pub(crate) right: Option<AnyElement>,
 }
 
-fn glide_right_slot(open: bool, right: Option<AnyElement>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+fn glide_right_slot(right: Option<AnyElement>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+	let open = right.is_some();
 	let moves = &cx.look().moves;
 	let mv = if open { moves.column_open } else { moves.column_close };
-	let target_share: f32 = if right.is_some() && open { 1. } else { 0. };
+	let target_share: f32 = if open { 1. } else { 0. };
 	let raw_share = window.with_element_namespace("ow-right:lesson", |window| motion::to("width", target_share, mv, Travel::Place, window, cx)).clamp(0., 1.);
 	let right_share = if raw_share >= 0.999 { 1. } else if raw_share <= 0.001 { 0. } else { raw_share };
 	if right_share <= 0.001 {
 		return None;
 	}
-	let el = right?;
 	let sliding = right_share < 1.;
 	let col_w = right_col_w(cx);
-	let inner = div().w(px(col_w)).h_full().flex_none().child(el);
+	// A column on its way out has nothing left to show; its room still glides shut.
+	let inner = div().w(px(col_w)).h_full().flex_none().children(right);
 	let content: AnyElement = if sliding {
 		div().id(ElementId::Name("glide:ow-right:lesson".into())).size_full().overflow_hidden().child(inner).test_support().into_any_element()
 	} else {
@@ -94,9 +97,9 @@ fn glide_right_slot(open: bool, right: Option<AnyElement>, window: &mut Window, 
 }
 
 /// A chat in a space, in a room `>= TWO_COL_AT` wide: the middle sheet, and the right column
-/// (`368 px` at the usual text size) gliding open and closed in `220 ms`.
+/// (`368 px` at the usual text size) gliding in and out in `220 ms` as it gets or loses something.
 pub(crate) fn chat_columns(spec: ChatColumns, window: &mut Window, cx: &mut App) -> AnyElement {
-	let right_slot = glide_right_slot(spec.right_open, spec.right, window, cx);
+	let right_slot = glide_right_slot(spec.right, window, cx);
 	let middle_slot = div()
 		.id(reg_fills("ow:lesson:middle", "center sheet fills workspace width and height beside the right column"))
 		.flex_1()
@@ -108,7 +111,7 @@ pub(crate) fn chat_columns(spec: ChatColumns, window: &mut Window, cx: &mut App)
 	h_flex()
 		.id(reg_fills(&format!("ow:lesson:{}", spec.room.width.name()), "One Window workspace fills canvas under top bar"))
 		.size_full()
-		.p(px(12.))
+		.p(px(SHELL_PAD))
 		.items_stretch()
 		.child(middle_slot)
 		.children(right_slot)
@@ -253,39 +256,18 @@ mod tests {
 	}
 
 	#[test]
-	fn right_column_glides_symmetrically_at_1440_and_shows_only_where_the_page_is_960_wide() {
+	fn right_column_shows_only_where_the_page_is_960_wide() {
 		let (mut cx, window, _frame) = open_spaced_chat(1440., 900.);
 		let sw = region_w(&mut cx, window, "reg:sidebar|").expect("sidebar open at 1440");
 		let rw = region_w(&mut cx, window, "reg:ow:lesson:right|").expect("right column open at 1440");
 		assert!((sw - cx.update(|cx| bounds(cx)).initial).abs() < 1.5, "expected sidebar width {}, got {sw}", cx.update(|cx| bounds(cx)).initial);
 		assert!((rw - RIGHT_COL_W).abs() < 1.5, "expected right width {RIGHT_COL_W}, got {rw}");
 
-		// Close right column via trailing button and verify smooth 220 ms mid-glide width.
-		cx.update_window(window, |_, window, cx| window.click(ctl("head", "right-col"), cx)).unwrap();
-		cx.background_executor.advance_clock(Duration::from_millis(110));
-		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
-		let mid_close = region_w(&mut cx, window, "reg:ow:lesson:right|").unwrap_or(0.);
-		assert!(mid_close > 15. && mid_close < RIGHT_COL_W - 15., "right column did not glide mid-close: {mid_close}");
-		settle(&mut cx, window);
-		assert!(region_w(&mut cx, window, "reg:ow:lesson:right|").is_none(), "right column should be omitted once closed");
-		headless::save_picture(&mut cx, window, "p3-2a-chat-1440-right-closed");
-
-		// Reopen via ToggleRightColumn shortcut (secondary-alt-b) and verify mid-open glide.
-		cx.update_window(window, |_, window, cx| window.press("secondary-alt-b", cx)).unwrap();
-		cx.background_executor.advance_clock(Duration::from_millis(110));
-		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
-		let mid_open = region_w(&mut cx, window, "reg:ow:lesson:right|").unwrap_or(0.);
-		assert!(mid_open > 15. && mid_open < RIGHT_COL_W - 15., "right column did not glide mid-open: {mid_open}");
-		settle(&mut cx, window);
-		let rw_reopen = region_w(&mut cx, window, "reg:ow:lesson:right|").expect("right column reopened");
-		assert!((rw_reopen - RIGHT_COL_W).abs() < 1.5, "expected reopened right width {RIGHT_COL_W}, got {rw_reopen}");
-
 		// At 1200 the open sidebar leaves the page under 960, so the chat stands alone, with no right
-		// column and no key for one.
+		// column.
 		let (mut cx2, win2, _) = open_spaced_chat(1200., 800.);
 		assert!(region_w(&mut cx2, win2, "reg:sidebar|").is_some(), "the sidebar stands beside the page at 1200");
 		assert!(region_w(&mut cx2, win2, "reg:ow:lesson:right|").is_none(), "a page under 960 has no right column");
-		assert!(!shows(&mut cx2, win2, ctl("head", "right-col")));
 		headless::save_picture(&mut cx2, win2, "p3-2a-chat-1200-sidebar");
 
 		// Closing the sidebar gives the page the window's width, and the chat its right column at 368.
@@ -295,7 +277,6 @@ mod tests {
 		let rw2 = region_w(&mut cx2, win2, "reg:ow:lesson:right|").expect("right column shows once the page is 1200 wide");
 		assert!((rw2 - RIGHT_COL_W).abs() < 1.5, "right width must stay {RIGHT_COL_W}, got {rw2}");
 		assert!(shows(&mut cx2, win2, ctl("head", "sidebar")));
-		assert!(shows(&mut cx2, win2, ctl("head", "right-col")));
 		headless::save_picture(&mut cx2, win2, "p3-2a-chat-1200-twocol");
 	}
 
@@ -337,20 +318,18 @@ mod tests {
 	#[test]
 	fn top_bar_handles_the_plus_page_graph_hiding_and_wide_vs_narrow_chat_crumbs() {
 		// The "+" page at 1440, which shows only while no space is open and its new space is being
-		// made: no column toggles and no Graph.
+		// made: no sidebar key and no Graph.
 		let mut cx = headless::context();
 		let no_space = Snapshot { spaces: Read::Ready(Vec::new()), ..sample_snapshot() };
 		let (window, frame) = headless::open(&mut cx, size(px(1440.), px(900.)), |window, cx| cx.new(|cx| Frame::fixed(no_space, window, cx)));
 		cx.update(|cx| frame.update(cx, |f, cx| f.open_at(Place::NewSpace, cx)));
 		settle(&mut cx, window);
 		assert!(!shows(&mut cx, window, ctl("head", "sidebar")));
-		assert!(!shows(&mut cx, window, ctl("head", "right-col")));
 		assert!(!shows(&mut cx, window, ctl("head", "space-graph")), "Graph must hide on the \"+\" page");
 
 		// Spaced chat at 1440 (wide): Space tab lit with ⋮, no chat crumb, Graph shown.
 		let (mut cx, window, _) = open_spaced_chat(1440., 900.);
 		assert!(shows(&mut cx, window, ctl("head", "sidebar")));
-		assert!(shows(&mut cx, window, ctl("head", "right-col")));
 		assert!(shows(&mut cx, window, ctl("head", "space-graph")), "Graph should show on a spaced chat");
 		assert!(shows(&mut cx, window, ctl("nav", "space-more-spc_prob")), "wide spaced chat keeps Space ⋮ menu");
 		let in_top_bar = |cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: ElementId| -> bool {
@@ -377,15 +356,15 @@ mod tests {
 		assert!(!shows(&mut cx, window, ctl("head", "space-graph")), "Graph must hide on a chat in no space");
 		assert!(in_top_bar(&mut cx, window, ctl("head", "title")), "a chat in no space keeps its title in the top bar");
 		assert!(in_top_bar(&mut cx, window, ctl("head", "more")), "a chat in no space keeps its More in the top bar");
-		assert!(!shows(&mut cx, window, ctl("head", "right-col")));
+		assert!(region_w(&mut cx, window, "reg:ow:lesson:right|").is_none());
 		assert!(!shows(&mut cx, window, ElementId::Name("txt:top-bar:crumb-sep".into())), "with no tab before it, the crumb has no \"›\"");
 		headless::save_picture(&mut cx, window, "p3-2a-lesson-wide-unsorted-1440");
 
-		// Narrow spaced chat at 720 (< 960): chat title crumb + lesson More shown, right-col hidden.
+		// Narrow spaced chat at 720 (< 960): chat title crumb + lesson More shown, no right column.
 		let (mut cx, window, _) = open_spaced_chat(720., 800.);
 		assert!(shows(&mut cx, window, ctl("head", "title")), "narrow chat must keep title crumb in top bar");
 		assert!(shows(&mut cx, window, ctl("head", "more")), "narrow chat must keep lesson More in top bar");
-		assert!(!shows(&mut cx, window, ctl("head", "right-col")), "right-col toggle must hide under TWO_COL_AT");
+		assert!(region_w(&mut cx, window, "reg:ow:lesson:right|").is_none(), "the right column must hide under TWO_COL_AT");
 		headless::save_picture(&mut cx, window, "p3-2a-lesson-narrow-720");
 	}
 }

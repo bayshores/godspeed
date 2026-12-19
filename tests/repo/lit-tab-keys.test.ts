@@ -2,7 +2,7 @@
  * Guards the top bar's tiles and its one lit thing, and high-contrast token pairing across the gpui app:
  * - A top-bar module (aligned with `top-bar-zoom.test.ts`) never uses `KeyKind::Row`, `KeyKind::Tile`,
  *   `KeyKind::Quiet`, `KeyKind::{..., Row}` / `KeyKind::*` imports, or a `keys::` builder (`icon`,
- *   `close`, `plain`, `quiet`, `main`, `big`, `big_main`, `danger`, `plain_plus`), called or imported:
+ *   `close`, `plain`, `quiet`, `main`, `big`, `big_main`, `danger`), called or imported:
  *   its tiles come from `kit/bar_tile.rs`, the one place that builds a `KeyKind::BarTile`.
  * - The lit glass (`glass.lit`) is drawn in the bar only by `top_bar/lit.rs`.
  * - No top-bar module gives a key its own `.fill(...)` or picks it with `.selected(...)`, so the open
@@ -41,7 +41,7 @@ function lineNumberAt(text: string, offset: number): number {
 
 const FORBIDDEN_KINDS = new Set(["Row", "Tile", "Quiet", "*"]);
 /** The `keys::` builders, each of which builds a key no top-bar tile may be. */
-const KEY_BUILDERS = new Set(["icon", "close", "plain", "quiet", "main", "big", "big_main", "danger", "plain_plus"]);
+const KEY_BUILDERS = new Set(["icon", "close", "plain", "quiet", "main", "big", "big_main", "danger"]);
 
 /**
  * Finds forbidden `KeyKind::Row`, `::Tile`, `::Quiet`, `KeyKind::{..., Row}` / `KeyKind::*`, `keys::` builders, and `icon(...)` uses,

@@ -1,5 +1,5 @@
 //! Headless Mac layout checks for the Space Deadlines tab (Coming up, GapRow, WaitingDeadline,
-//! Done or past), the Add / Edit deadline dialog (validation, discard prompt, segmented kind,
+//! Done or past), the Edit deadline dialog (discard prompt, segmented kind,
 //! date/time pickers, file checkboxes), and the Deadline detail page (head readiness strip,
 //! AboutSheet, HomeworkCard, CoversSheet, PathSheet ramp + Mocks + inline MockBox, Lessons card)
 //! across all four widths.
@@ -21,7 +21,7 @@ use crate::kit::deadlines::model::DETAIL_PAGE;
 use crate::kit::{ctl, reg};
 use crate::layout_check::Found;
 use crate::pages::deadline_detail::DeadlineDetailPage;
-use crate::pages::{Place, SpacePage};
+use crate::pages::Place;
 use crate::records::deadlines_page::{
 	DeadlineAboutData, DeadlineDetailData, DeadlineRequestView, FileProblemRecord, MockSummaryRecord, SpaceDeadlineRecord, TopicTallyRecord,
 };
@@ -378,35 +378,29 @@ fn check_dialog_rules(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> V
 	breaches
 }
 
-/// Full layout, interaction, and screenshot check for P4-3 (Deadlines tab, Add/Edit dialog,
-/// and Deadline detail page) across all four widths.
+/// Full layout, interaction, and screenshot check for P4-3 (Deadlines tab, Edit dialog, and
+/// Deadline detail page) across all four widths.
 #[test]
 pub(super) fn deadlines_tab_dialog_and_detail_pass_at_all_four_widths() {
 	let now_ms = clock::now_ms();
 	let pictures = std::env::var_os(super::GS_LAYOUT_PICTURES).is_some();
 
-	// 1. Add deadline dialog opened from Space across all 4 widths + validation & discard flow.
-	for (width, class) in WIDTHS {
-		let (mut cx, window, _frame) = open_in(size(px(width), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Space { id: SPACE_ID.into(), page: SpacePage::Progress });
+	// 1. Edit deadline dialog opened from the deadline's page across all 4 widths + discard flow.
+	for (width, _) in WIDTHS {
+		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Deadline("dl_mid".into()));
+		prepare_deadline_detail(&mut cx, window, &frame);
+		super::reach::click_in_sight(&mut cx, window, ctl("head", "edit-deadline"));
 		settle(&mut cx, window);
-		let _ = class;
-		super::reach::click_in_sight(&mut cx, window, ctl("progress", "add-deadline"));
-		settle(&mut cx, window);
-		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("dialog:deadline-dialog")).is_some()).unwrap(), "add dialog should open at {width}");
+		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("dialog:deadline-dialog")).is_some()).unwrap(), "edit dialog should open at {width}");
 		let dialog_breaches = check_dialog_rules(&mut cx, window);
-		assert!(dialog_breaches.is_empty(), "add deadline dialog at {width}:\n{}", dialog_breaches.join("\n"));
-
-		// Clicking Save with empty name shows validation error.
-		cx.update_window(window, |_, window, cx| window.click(ctl("deadline-dialog", "save"), cx)).unwrap();
-		settle(&mut cx, window);
-		assert!(cx.update_window(window, |_, window, _| window.try_find(gpui_kit::ElementId::Name("txt:deadline-dialog:error".into())).is_some()).unwrap(), "empty name should show error");
+		assert!(dialog_breaches.is_empty(), "edit deadline dialog at {width}:\n{}", dialog_breaches.join("\n"));
 
 		if pictures {
 			headless::save_picture(&mut cx, window, &format!("deadline-dialog-{width}"));
 		}
 		// Mutate draft via kind click -> Cancel asks "Discard your changes?".
 		if (width - 1500.).abs() < 1. {
-			cx.update_window(window, |_, window, cx| window.click(ctl("deadline-dialog", "kind-exam"), cx)).unwrap();
+			cx.update_window(window, |_, window, cx| window.click(ctl("deadline-dialog", "kind-quiz"), cx)).unwrap();
 			settle(&mut cx, window);
 			cx.update_window(window, |_, window, cx| window.click(ctl("deadline-dialog", "cancel"), cx)).unwrap();
 			settle(&mut cx, window);

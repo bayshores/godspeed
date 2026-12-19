@@ -1,5 +1,5 @@
-//! Shared GPUI entity state for the Add / Edit deadline dialog, reused by both `Frame`
-//! (opened from a space page) and `DeadlineDetailPage` (Deadline detail).
+//! GPUI entity state for the Edit deadline dialog, opened from a deadline's page
+//! (`DeadlineDetailPage`). A deadline is added by telling the teacher.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -15,11 +15,11 @@ use crate::later::update_later;
 use crate::bridge;
 use crate::kit::date::{format_date, format_time, parse_date, parse_time};
 use crate::kit::deadlines::model::{
-	DeadlineDraft, DeadlineSeed, add_body_json, draft_changed, draft_from, draft_from_seed, draft_problem, toggle_file_id, update_body_json,
+	DeadlineDraft, draft_changed, draft_from, draft_problem, toggle_file_id, update_body_json,
 };
 use crate::derive::deadline_keys::kind_takes_mocks;
 use crate::kit::dialog;
-use crate::records::deadlines_page::{SpaceDeadlineRecord, add_deadline_now, count_deadline_mocks, remove_deadline_now, update_deadline_now};
+use crate::records::deadlines_page::{SpaceDeadlineRecord, count_deadline_mocks, remove_deadline_now, update_deadline_now};
 use crate::records::files::SpaceFile;
 
 /// Inline confirmation question in the dialog footer.
@@ -31,24 +31,21 @@ pub(crate) enum DialogAsk {
 
 type VoidAppCb = Rc<dyn Fn(&mut App)>;
 
-/// Opening configuration for the Add / Edit deadline dialog.
+/// Opening configuration for the Edit deadline dialog.
 pub(crate) struct DeadlineDialogInit {
 	pub(crate) app: Option<Arc<gs_services::App>>,
 	pub(crate) space_id: SharedString,
-	pub(crate) saved: Option<SpaceDeadlineRecord>,
-	pub(crate) seed: Option<DeadlineSeed>,
+	pub(crate) saved: SpaceDeadlineRecord,
 	pub(crate) files: Vec<SpaceFile>,
 	pub(crate) on_saved: VoidAppCb,
 	pub(crate) on_removed: VoidAppCb,
 }
 
-/// Live state of an open Add / Edit deadline modal.
+/// Live state of an open Edit deadline modal.
 pub(crate) struct DeadlineDialogState {
 	app: Option<Arc<gs_services::App>>,
 	pub(crate) space_id: SharedString,
-	pub(crate) saved: Option<SpaceDeadlineRecord>,
-	pub(crate) seed_data: Option<DeadlineSeed>,
-	pub(crate) seed_draft: DeadlineDraft,
+	pub(crate) saved: SpaceDeadlineRecord,
 	pub(crate) draft: DeadlineDraft,
 	pub(crate) files: Vec<SpaceFile>,
 	pub(crate) name_input: Entity<InputState>,
@@ -70,12 +67,7 @@ pub(crate) struct DeadlineDialogState {
 
 impl DeadlineDialogState {
 	pub(crate) fn new(init: DeadlineDialogInit, window: &mut Window, cx: &mut Context<Self>) -> Self {
-		let seed_draft = match (&init.saved, &init.seed) {
-			(Some(saved), _) => draft_from(saved),
-			(None, Some(seed)) => draft_from_seed(seed),
-			(None, None) => DeadlineDraft::default(),
-		};
-		let draft = seed_draft.clone();
+		let draft = draft_from(&init.saved);
 		let initial_name = draft.name.clone();
 		let initial_date = parse_date(&draft.date);
 		let initial_time = parse_time(&draft.time);
@@ -101,9 +93,6 @@ impl DeadlineDialogState {
 
 		let back = window.focused(cx).unwrap_or_else(|| cx.focus_handle());
 		let open = dialog::Open::new(back, window, cx);
-		if init.saved.is_none() {
-			name_input.update(cx, |input, cx| input.focus(window, cx));
-		}
 
 		let sub_name = cx.subscribe_in(&name_input, window, |this, input, event, _, cx| {
 			if matches!(event, InputEvent::Change) {
@@ -140,8 +129,6 @@ impl DeadlineDialogState {
 			app: init.app,
 			space_id: init.space_id,
 			saved: init.saved,
-			seed_data: init.seed,
-			seed_draft,
 			draft,
 			files: init.files,
 			name_input,
@@ -163,7 +150,7 @@ impl DeadlineDialogState {
 	}
 
 	pub(crate) fn unsaved(&self) -> bool {
-		draft_changed(self.saved.as_ref(), &self.draft, &self.seed_draft)
+		draft_changed(&self.saved, &self.draft)
 	}
 
 	pub(crate) fn set_kind(&mut self, kind: SharedString, window: &mut Window, cx: &mut Context<Self>) {
@@ -245,10 +232,10 @@ impl DeadlineDialogState {
 		}
 		self.asking = Some(DialogAsk::Remove);
 		self.mock_count = 0;
-		if let (Some(app), Some(saved)) = (self.app.clone(), self.saved.as_ref())
-			&& kind_takes_mocks(&saved.kind)
+		if let Some(app) = self.app.clone()
+			&& kind_takes_mocks(&self.saved.kind)
 		{
-			let (space, deadline_id) = (self.space_id.to_string(), saved.id.to_string());
+			let (space, deadline_id) = (self.space_id.to_string(), self.saved.id.to_string());
 			self._mutate = bridge::read(cx, "count-deadline-mocks", move || count_deadline_mocks(&app, &space, &deadline_id), |this, result, cx| {
 				if let Ok(count) = result {
 					this.mock_count = count;
@@ -276,7 +263,7 @@ impl DeadlineDialogState {
 			cx.notify();
 			return;
 		}
-		if self.saved.is_some() && !self.unsaved() {
+		if !self.unsaved() {
 			if let Some(open) = &mut self.open {
 				open.close(window, cx);
 			}
@@ -293,21 +280,15 @@ impl DeadlineDialogState {
 		};
 		let space = self.space_id.to_string();
 		let window_handle = window.window_handle();
-		let saved = self.saved.clone();
-		let payload = match &saved {
-			Some(s) => update_body_json(s, &self.draft),
-			None => add_body_json(&self.draft, self.seed_data.as_ref()),
-		};
+		let deadline_id = self.saved.id.clone();
+		let payload = update_body_json(&self.saved, &self.draft);
 		self.busy = true;
 		self.error = None;
 		cx.notify();
 		self._mutate = bridge::read(
 			cx,
 			"save-deadline",
-			move || match &saved {
-				Some(s) => update_deadline_now(&app, &space, &s.id, &payload).map(|_| ()),
-				None => add_deadline_now(&app, &space, &payload).map(|_| ()),
-			},
+			move || update_deadline_now(&app, &space, &deadline_id, &payload).map(|_| ()),
 			move |this, result, cx| {
 				this.busy = false;
 				match result {
@@ -317,8 +298,8 @@ impl DeadlineDialogState {
 						cb(cx);
 					}
 					Ok(Err(err)) => {
-						let msg = if let Some(saved) = this.saved.as_ref().filter(|_| err.is_not_found()) {
-							format!("{} was removed while you were editing it, so your changes weren't saved.", saved.name)
+						let msg = if err.is_not_found() {
+							format!("{} was removed while you were editing it, so your changes weren't saved.", this.saved.name)
 						} else {
 							err.message
 						};
@@ -335,7 +316,6 @@ impl DeadlineDialogState {
 		if self.busy {
 			return;
 		}
-		let Some(saved) = self.saved.clone() else { return };
 		let Some(app) = self.app.clone() else {
 			if let Some(open) = &mut self.open {
 				open.close(window, cx);
@@ -344,7 +324,7 @@ impl DeadlineDialogState {
 			cx.notify();
 			return;
 		};
-		let (space, deadline_id) = (self.space_id.to_string(), saved.id.to_string());
+		let (space, deadline_id) = (self.space_id.to_string(), self.saved.id.to_string());
 		let window_handle = window.window_handle();
 		self.busy = true;
 		self.error = None;

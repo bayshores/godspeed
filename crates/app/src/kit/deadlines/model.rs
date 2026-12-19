@@ -1,4 +1,4 @@
-//! Pure models for the Space Deadlines tab, Add/Edit deadline dialog, deadline requests, and mocks.
+//! Pure models for the Space Deadlines tab, Edit deadline dialog, deadline requests, and mocks.
 
 use std::collections::HashSet;
 
@@ -47,7 +47,7 @@ pub(crate) fn clamp_step(range: StepRange, value: i64) -> i64 {
 	value.clamp(range.min, range.max)
 }
 
-/// Editable copy of a deadline held inside Add/Edit deadline dialog.
+/// Editable copy of a deadline held inside the Edit deadline dialog.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DeadlineDraft {
 	pub(crate) kind: SharedString,
@@ -58,23 +58,6 @@ pub(crate) struct DeadlineDraft {
 	pub(crate) done: bool,
 }
 
-/// Pre-filled seed when opening "Add a deadline" from a waiting interview or rhythm gap.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct DeadlineSeed {
-	pub(crate) kind: SharedString,
-	pub(crate) name: String,
-	pub(crate) date: Option<String>,
-	pub(crate) file_ids: Vec<SharedString>,
-	pub(crate) id: Option<SharedString>,
-	pub(crate) about_file_id: Option<SharedString>,
-}
-
-impl Default for DeadlineDraft {
-	fn default() -> Self {
-		Self { kind: "homework".into(), name: String::new(), date: String::new(), time: String::new(), file_ids: Vec::new(), done: false }
-	}
-}
-
 pub(crate) fn draft_from(d: &SpaceDeadlineRecord) -> DeadlineDraft {
 	DeadlineDraft {
 		kind: d.kind.clone(),
@@ -83,17 +66,6 @@ pub(crate) fn draft_from(d: &SpaceDeadlineRecord) -> DeadlineDraft {
 		time: d.time.clone().unwrap_or_default(),
 		file_ids: d.file_ids.clone(),
 		done: d.done,
-	}
-}
-
-pub(crate) fn draft_from_seed(seed: &DeadlineSeed) -> DeadlineDraft {
-	DeadlineDraft {
-		kind: seed.kind.clone(),
-		name: seed.name.clone(),
-		date: seed.date.clone().unwrap_or_default(),
-		time: String::new(),
-		file_ids: seed.file_ids.clone(),
-		done: false,
 	}
 }
 
@@ -117,25 +89,6 @@ pub(crate) fn draft_problem(d: &DeadlineDraft) -> Option<&'static str> {
 		return Some("The time needs to look like 23:59, or be left empty.");
 	}
 	None
-}
-
-/// JSON payload for `add_space_deadline`.
-pub(crate) fn add_body_json(d: &DeadlineDraft, seed: Option<&DeadlineSeed>) -> Json {
-	let mut obj = Obj::new();
-	if let Some(id) = seed.and_then(|s| s.id.as_ref()) {
-		obj.insert("id", id.as_ref());
-	}
-	obj.insert("kind", d.kind.as_ref());
-	obj.insert("name", d.name.trim());
-	obj.insert("date", d.date.as_str());
-	if !d.time.is_empty() {
-		obj.insert("time", d.time.as_str());
-	}
-	obj.insert("fileIds", d.file_ids.iter().map(|id| id.as_ref()).collect::<Vec<_>>());
-	if let Some(about_id) = seed.and_then(|s| s.about_file_id.as_ref()) {
-		obj.insert("aboutFileId", about_id.as_ref());
-	}
-	Json::Obj(obj)
 }
 
 fn same_id_set(a: &[SharedString], b: &[SharedString]) -> bool {
@@ -176,11 +129,8 @@ pub(crate) fn update_body_json(saved: &SpaceDeadlineRecord, d: &DeadlineDraft) -
 	Json::Obj(obj)
 }
 
-pub(crate) fn draft_changed(saved: Option<&SpaceDeadlineRecord>, d: &DeadlineDraft, seed: &DeadlineDraft) -> bool {
-	match saved {
-		Some(s) => update_body_json(s, d).as_obj().is_some_and(|o| !o.is_empty()),
-		None => d != seed,
-	}
+pub(crate) fn draft_changed(saved: &SpaceDeadlineRecord, d: &DeadlineDraft) -> bool {
+	update_body_json(saved, d).as_obj().is_some_and(|o| !o.is_empty())
 }
 
 /// Toggles `file_id` in `current` while keeping the space's file order.
@@ -352,7 +302,7 @@ mod tests {
 
 	#[test]
 	fn draft_validation_diff_and_lists_match_rules() {
-		let mut draft = DeadlineDraft::default();
+		let mut draft = DeadlineDraft { kind: "homework".into(), name: String::new(), date: String::new(), time: String::new(), file_ids: Vec::new(), done: false };
 		assert_eq!(draft_problem(&draft), Some("A deadline needs a name."));
 		draft.name = "Midterm 1".to_owned();
 		assert_eq!(draft_problem(&draft), Some("A deadline needs a date."));
@@ -365,7 +315,7 @@ mod tests {
 
 		let saved = sample_deadline("d1", "exam", "2026-12-08", false);
 		let mut edit = draft_from(&saved);
-		assert!(!draft_changed(Some(&saved), &edit, &draft_from(&saved)));
+		assert!(!draft_changed(&saved, &edit));
 		edit.name = "Midterm 1 Revised".to_owned();
 		edit.done = true;
 		let patch = update_body_json(&saved, &edit);

@@ -192,7 +192,7 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 			.id(reg(Bar::TopLower.name()))
 			.w_full()
 			.h(row_h)
-			.pl(px(lead.two))
+			.pl(px(RIGHT_PAD))
 			.pr(px(RIGHT_PAD))
 			.gap(px(GAP))
 			.items_center()

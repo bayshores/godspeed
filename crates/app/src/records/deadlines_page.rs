@@ -1,5 +1,5 @@
 //! Typed records, JSON parsers, and direct `gs_services` reads/writes for the Space Deadlines tab,
-//! Add/Edit deadline dialog, and Deadline detail page.
+//! Edit deadline dialog, and Deadline detail page.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -16,8 +16,7 @@ use gs_services::app::agent_actions::record_deadline_change;
 use gs_services::graph::progress::progress_for;
 use gs_services::mocks::mocks::{create_mock, delete_mock, list_mocks};
 use gs_services::spaces::deadline_requests::{deadline_request_view, request_deadline};
-use gs_services::spaces::space_checks::check_spaces_now;
-use gs_services::spaces::{SpaceFailure, add_space_deadline, deadline_about, deadline_with_space, remove_space_deadline, update_space_deadline};
+use gs_services::spaces::{SpaceFailure, deadline_about, deadline_with_space, remove_space_deadline, update_space_deadline};
 
 use super::JsonExt as _;
 use super::files::{FileCoverage, SpaceFile, parse_progress_files, parse_space_file};
@@ -288,16 +287,6 @@ pub(crate) fn read_deadline_detail(app: &Arc<gs_services::App>, deadline_id: &st
 	}))
 }
 
-/// Adds a deadline to `space_id`, records the learner change, and kicks a coverage check when no
-/// files are linked yet.
-pub(crate) fn add_deadline_now(app: &Arc<gs_services::App>, space_id: &str, init: &Json) -> Result<SpaceDeadlineRecord, DeadlineWriteError> {
-	let added = add_space_deadline(app, space_id, init).map_err(write_error)?;
-	record_deadline_change(app, space_id, &added, &Json::from("added"));
-	if added["fileIds"].as_arr().is_none_or(Vec::is_empty) {
-		check_spaces_now(app, clock::now_ms());
-	}
-	Ok(parse_space_deadline(&added))
-}
 
 /// Updates a deadline with a minimal diff `patch` and records the learner change.
 pub(crate) fn update_deadline_now(app: &Arc<gs_services::App>, space_id: &str, deadline_id: &str, patch: &Json) -> Result<SpaceDeadlineRecord, DeadlineWriteError> {
@@ -363,6 +352,7 @@ mod tests {
 
 	use gs_base::config::Paths;
 	use gs_base::fsx::write_text_atomic;
+	use gs_services::spaces::add_space_deadline;
 
 	use super::*;
 
@@ -384,12 +374,14 @@ mod tests {
 		let added_file = gs_services::spaces::add_copied_file(&app, &space_id, "about.md", b"## Format\n\nTwo coding rounds.\n").unwrap();
 		let file_id = added_file["id"].str_or_empty().to_owned();
 
-		let added = add_deadline_now(
-			&app,
-			&space_id,
-			&json!({ "kind": "interview", "name": "Onsite interview", "date": "2026-12-20", "time": "14:30", "fileIds": [file_id], "aboutFileId": file_id }),
-		)
-		.unwrap();
+		let added = parse_space_deadline(
+			&add_space_deadline(
+				&app,
+				&space_id,
+				&json!({ "kind": "interview", "name": "Onsite interview", "date": "2026-12-20", "time": "14:30", "fileIds": [file_id], "aboutFileId": file_id }),
+			)
+			.unwrap(),
+		);
 		assert_eq!(added.name.as_ref(), "Onsite interview");
 		assert_eq!(added.time.as_deref(), Some("14:30"));
 

@@ -148,10 +148,10 @@ impl Frame {
 		}
 	}
 
-	/// Whether `space`'s sidebar is open beside the page before the learner picks: shut while the
-	/// space holds nothing, so a new space shows only its question and Ask box.
+	/// Whether `space`'s sidebar is open beside the page before the learner picks: only once it
+	/// lists two things (`Listed::opens_sidebar`).
 	fn sidebar_unpicked(&self, space: &SharedString, cx: &App) -> bool {
-		!self.feed.read(cx).data().space_is_empty(space)
+		self.feed.read(cx).data().space_listed(space).opens_sidebar()
 	}
 
 	/// The page's width at rest: the window's, less the sidebar open beside the page.

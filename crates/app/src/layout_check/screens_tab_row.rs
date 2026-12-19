@@ -101,7 +101,7 @@ fn sweep(count: usize) {
 				breaches.push(format!("{at}: the open tab {open_tab} is not shown"));
 			}
 			for key in bar.iter().filter(|el| el.name.starts_with("ctl:")) {
-				let square = ["ctl:nav:add-space", "ctl:head:sidebar", "ctl:head:right-col"].contains(&key.name.as_str());
+				let square = ["ctl:nav:add-space", "ctl:head:sidebar"].contains(&key.name.as_str());
 				let (w, h) = (f32::from(key.bounds.size.width), f32::from(key.bounds.size.height));
 				if (h - 36.).abs() > 0.5 || (square && (w - 36.).abs() > 0.5) {
 					breaches.push(format!("{at}: {} is {w:.1} by {h:.1}, not a 36 point {}", key.name, if square { "square tile" } else { "high key" }));

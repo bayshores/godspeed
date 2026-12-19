@@ -286,7 +286,7 @@ fn a_press_on_the_sidebars_key_or_its_edges_turns_the_sidebar_without_a_window_d
 	let (mut cx, window, _) = open(1440., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Graph });
 	settle(&mut cx, window);
 
-	// The key glides into the sidebar's head as it opens, so it is found again before each press.
+	// The key is found again before each press, wherever the bar lays it out.
 	let key = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| window.find(ctl("head", "sidebar")).bounds()).unwrap();
 	let is_open = |cx: &mut HeadlessAppContext| sidebar_shown(cx, window);
 	let start = is_open(&mut cx);

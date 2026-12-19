@@ -76,7 +76,6 @@ impl Frame {
 			|| self.lesson.read(cx).panels.dialog.is_some()
 			|| self.file_tools.read(cx).trash.is_some()
 			|| self.mock.read(cx).confirm_end.is_some()
-			|| self.deadline_dialog.is_some()
 			|| self.deadline_detail.read(cx).dialog.is_some()
 			|| self.graph.read(cx).all_facts.is_some()
 	}

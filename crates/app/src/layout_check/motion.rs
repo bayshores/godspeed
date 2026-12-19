@@ -350,20 +350,7 @@ fn lesson_moves_break_no_rule_and_rest_quietly() {
 	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
 	let lesson = load_arrival(&mut cx, &frame);
 	play_for(&mut cx, window, 400);
-	// Right-column collapse/reopen glide and Plan <-> Deadlines tab swap rest at 0 frames.
-	let check_col_glide = |cx: &mut HeadlessAppContext, w: AnyWindowHandle, label: &str| {
-		if label.ends_with("(end)") {
-			check_drawn(cx, w, label);
-			return;
-		}
-		let (found, viewport) = cx.update_window(w, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
-		let breaches = [rules::inside_the_window(&found, viewport), rules::hollow_boxes(&found)].concat();
-		assert!(breaches.is_empty(), "{label}:\n{}", breaches.join("\n"));
-	};
-	click(&mut cx, window, ctl("head", "right-col"));
-	check_stages(&mut cx, window, 110, 350, "lesson right column collapse", check_col_glide);
-	click(&mut cx, window, ctl("head", "right-col"));
-	check_stages(&mut cx, window, 110, 350, "lesson right column reopen", check_col_glide);
+	// The Plan <-> Deadlines tab swap rests at 0 frames.
 	click(&mut cx, window, ctl("ow-right", "tab-deadlines"));
 	check_stages(&mut cx, window, 110, 350, "lesson right tab deadlines", check_drawn);
 	click(&mut cx, window, ctl("ow-right", "tab-plan"));

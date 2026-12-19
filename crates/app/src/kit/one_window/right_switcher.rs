@@ -1,6 +1,6 @@
 //! A space's right workspace column (`368 px` wide at the usual text size):
-//! stationary `40 px` `Plan / File / Deadlines` mode switcher (omitted when only `Deadlines` is
-//! active) with `motion::fill::sliding`, status-colored badges, smooth non-blanking tab body
+//! stationary `40 px` `Plan / File / Deadlines` mode switcher (omitted when only one tab has
+//! something) with `motion::fill::sliding`, status-colored badges, smooth non-blanking tab body
 //! entrance settle (`0.45 -> 1.0`, `4 -> 0 pt`), and fading `motion::inert` `Plan` tab on `End plan`.
 
 use std::rc::Rc;
@@ -44,6 +44,8 @@ pub(crate) struct RightWorkspaceModel<'a> {
 	pub(crate) kept: &'a [KeptItem],
 	pub(crate) open_file: Option<RightFileData<'a>>,
 	pub(crate) deadlines_body: AnyElement,
+	/// Whether the `Deadlines` tab has something to show: a deadline or the teacher's question.
+	pub(crate) has_deadlines: bool,
 	/// Urgent deadline pill (`"3d"`, `"today"`, `"late"`) shown on `Deadlines` only within 7 days.
 	pub(crate) urgent_deadline_badge: Option<SharedString>,
 	pub(crate) on_select_tab: OnSelectRightTab,
@@ -62,36 +64,27 @@ struct TabEnterSlot {
 	entered: Option<Moment>,
 }
 
-/// Computes which tabs exist in the switcher (`Plan` if active/exiting, `File` if open, always
-/// `Deadlines`).
-pub(crate) fn available_right_tabs(has_plan: bool, has_file: bool) -> Vec<RightTab> {
-	let mut tabs = Vec::with_capacity(3);
-	if has_plan {
-		tabs.push(RightTab::Plan);
-	}
-	if has_file {
-		tabs.push(RightTab::File);
-	}
-	tabs.push(RightTab::Deadlines);
-	tabs
+/// Computes which tabs exist in the switcher: `Plan` while a plan runs or leaves, `File` while a
+/// file is open, `Deadlines` while it has something.
+fn available_right_tabs(has_plan: bool, has_file: bool, has_deadlines: bool) -> Vec<RightTab> {
+	[(RightTab::Plan, has_plan), (RightTab::File, has_file), (RightTab::Deadlines, has_deadlines)].into_iter().filter_map(|(tab, has)| has.then_some(tab)).collect()
 }
 
-/// Resolves the effective live tab when requested `active` is unavailable.
-pub(crate) fn resolve_right_tab(active: RightTab, has_live_plan: bool, has_file: bool) -> RightTab {
+/// Resolves the effective live tab when requested `active` has nothing to show.
+pub(crate) fn resolve_right_tab(active: RightTab, has_live_plan: bool, has_file: bool, has_deadlines: bool) -> RightTab {
 	match active {
 		RightTab::Plan if has_live_plan => RightTab::Plan,
 		RightTab::File if has_file => RightTab::File,
-		RightTab::Deadlines => RightTab::Deadlines,
+		RightTab::Deadlines if has_deadlines => RightTab::Deadlines,
 		_ if has_live_plan => RightTab::Plan,
 		_ if has_file => RightTab::File,
 		_ => RightTab::Deadlines,
 	}
 }
 
-/// Whether the right-side file viewer is visible (`right_open`, a file is open, and the resolved
-/// tab is `File`).
-pub(crate) fn shows_right_file(right_open: bool, right_tab: RightTab, has_file: bool) -> bool {
-	right_open && has_file && resolve_right_tab(right_tab, false, has_file) == RightTab::File
+/// Whether the right-side file viewer is visible (a file is open, and the resolved tab is `File`).
+pub(crate) fn shows_right_file(right_tab: RightTab, has_file: bool) -> bool {
+	has_file && resolve_right_tab(right_tab, false, has_file, true) == RightTab::File
 }
 
 /// Renders the right workspace column: stationary `40 px` switcher (only when >= 2 modes exist)
@@ -125,8 +118,10 @@ pub(crate) fn right_workspace_column(model: RightWorkspaceModel<'_>, window: &mu
 	let has_live_plan = model.has_plan;
 	let has_plan_tab = has_live_plan || exiting_plan.is_some();
 	let has_file = model.open_file.is_some();
-	let tabs = available_right_tabs(has_plan_tab, has_file);
-	let target_tab = resolve_right_tab(model.active_tab, has_live_plan, has_file);
+	// Kept takeaways stand at the top of Deadlines once a plan ends, so they give it something too.
+	let has_deadlines = model.has_deadlines || (!has_live_plan && !model.kept.is_empty());
+	let tabs = available_right_tabs(has_plan_tab, has_file, has_deadlines);
+	let target_tab = resolve_right_tab(model.active_tab, has_live_plan, has_file, has_deadlines);
 
 	let enter_slot = window.use_keyed_state(ElementId::Name(format!("ow-right-enter:{ws_key}").into()), cx, |_, _| TabEnterSlot { tab: target_tab, entered: None });
 	let (body_opacity, body_top) = enter_slot.update(cx, |slot, cx| {
@@ -343,15 +338,19 @@ mod tests {
 
 	#[test]
 	fn available_and_resolved_tabs_hide_switcher_at_one_mode_and_fall_back_cleanly() {
-		assert_eq!(available_right_tabs(false, false), vec![RightTab::Deadlines]);
-		assert_eq!(available_right_tabs(true, false), vec![RightTab::Plan, RightTab::Deadlines]);
-		assert_eq!(available_right_tabs(false, true), vec![RightTab::File, RightTab::Deadlines]);
-		assert_eq!(available_right_tabs(true, true), vec![RightTab::Plan, RightTab::File, RightTab::Deadlines]);
+		assert_eq!(available_right_tabs(false, false, true), vec![RightTab::Deadlines]);
+		assert_eq!(available_right_tabs(true, false, true), vec![RightTab::Plan, RightTab::Deadlines]);
+		assert_eq!(available_right_tabs(false, true, true), vec![RightTab::File, RightTab::Deadlines]);
+		assert_eq!(available_right_tabs(true, true, true), vec![RightTab::Plan, RightTab::File, RightTab::Deadlines]);
+		assert_eq!(available_right_tabs(true, true, false), vec![RightTab::Plan, RightTab::File]);
 
-		assert_eq!(resolve_right_tab(RightTab::File, true, false), RightTab::Plan);
-		assert_eq!(resolve_right_tab(RightTab::File, false, false), RightTab::Deadlines);
-		assert_eq!(resolve_right_tab(RightTab::Plan, false, true), RightTab::File);
-		assert_eq!(resolve_right_tab(RightTab::Plan, false, false), RightTab::Deadlines);
-		assert_eq!(resolve_right_tab(RightTab::Deadlines, true, true), RightTab::Deadlines);
+		assert_eq!(resolve_right_tab(RightTab::File, true, false, true), RightTab::Plan);
+		assert_eq!(resolve_right_tab(RightTab::File, false, false, true), RightTab::Deadlines);
+		assert_eq!(resolve_right_tab(RightTab::Plan, false, true, true), RightTab::File);
+		assert_eq!(resolve_right_tab(RightTab::Plan, false, false, true), RightTab::Deadlines);
+		assert_eq!(resolve_right_tab(RightTab::Deadlines, true, true, true), RightTab::Deadlines);
+		// Deadlines with nothing gives way to the plan or the file.
+		assert_eq!(resolve_right_tab(RightTab::Deadlines, true, true, false), RightTab::Plan);
+		assert_eq!(resolve_right_tab(RightTab::Deadlines, false, true, false), RightTab::File);
 	}
 }

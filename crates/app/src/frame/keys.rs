@@ -13,7 +13,7 @@ use gs_base::config::VERSION;
 use super::Frame;
 use crate::derive::space_page::fits_beside;
 use crate::kit::dialog::{self, Card, Open};
-use crate::kit::keymap::{self, Back, Dismiss, Find, Forward, GoToGraph, OpenSettings, RenameLesson, SearchChats, ShowShortcuts, Study, ToggleRightColumn, ToggleSidebar, ToggleThinking};
+use crate::kit::keymap::{self, Back, Dismiss, Find, Forward, GoToGraph, OpenSettings, RenameLesson, SearchChats, ShowShortcuts, Study, ToggleSidebar, ToggleThinking};
 use crate::kit::one_window::right_col_w;
 use crate::kit::{bar_sheet, shortcuts};
 use crate::kit::words::{Role, Words};
@@ -43,7 +43,6 @@ impl Frame {
 			}))
 			.on_action(cx.listener(|frame, _: &Study, window, cx| frame.go_study(window, cx)))
 			.on_action(cx.listener(|frame, _: &ToggleSidebar, window, cx| frame.toggle_sidebar(window, cx)))
-			.on_action(cx.listener(|frame, _: &ToggleRightColumn, window, cx| frame.toggle_right_column(window, cx)))
 			.on_action(cx.listener(|frame, _: &Find, window, cx| {
 				if frame.in_lesson() {
 					frame.lesson.update(cx, |lesson, cx| lesson.toggle_find(window, cx));
@@ -278,12 +277,6 @@ impl Frame {
 			&& !dialog.read(cx).open.closing()
 		{
 			dialog.update(cx, |s, cx| s.request_close(window, cx));
-			return;
-		}
-		if let Some(dialog) = self.deadline_dialog.clone()
-			&& dialog.read(cx).open.as_ref().is_some_and(|o| !o.closing())
-		{
-			dialog.update(cx, |d, cx| d.request_close(window, cx));
 			return;
 		}
 		if self.hide_menu_row(cx) {

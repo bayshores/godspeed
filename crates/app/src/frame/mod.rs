@@ -64,7 +64,6 @@ use crate::pages::activity::{ActivityRow, TeacherSheetModel};
 use crate::pages::{Place, SpacePage};
 use crate::pages::ask::{AskPage, new_chat_space};
 use crate::pages::deadline_detail::DeadlineDetailPage;
-use crate::pages::deadline_dialog_state::DeadlineDialogState;
 use crate::pages::files::FilesPage;
 use crate::pages::graph::GraphPage;
 use crate::pages::lesson::LessonPage;
@@ -135,9 +134,6 @@ pub(crate) struct Frame {
 	/// The Edit space dialog, while open or leaving.
 	space_dialog: Option<Entity<SpaceDialogState>>,
 	_space_dialog_sub: Option<Subscription>,
-	/// The Add a deadline dialog opened from a space page, while open or leaving.
-	deadline_dialog: Option<Entity<DeadlineDialogState>>,
-	_deadline_dialog_sub: Option<Subscription>,
 	/// The "What's new" release notes dialog, while open or leaving.
 	whats_new: Option<WhatsNewModal>,
 	/// The color part for a space's own color, while open or leaving.
@@ -341,8 +337,6 @@ impl Frame {
 			sync: SyncState::default(),
 			space_dialog: None,
 			_space_dialog_sub: None,
-			deadline_dialog: None,
-			_deadline_dialog_sub: None,
 			whats_new: None,
 			space_color: None,
 			space_color_saves: bridge::SaveLine::default(),
@@ -697,7 +691,6 @@ impl Render for Frame {
 			noise_playing: self.audio.noise_playing(),
 			sidebar,
 			chat_in_space: self.chat_in_space(cx),
-			right_col_open: self.right_column_open(cx),
 			offer_folder,
 			bar_page,
 			menu_row: self.menu_row.shown,

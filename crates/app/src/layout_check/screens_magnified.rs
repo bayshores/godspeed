@@ -179,8 +179,8 @@ fn the_page_draws_magnified_while_the_bar_stays() {
 	super::shut_sidebar(&mut cx, window);
 	let page = page_area(&mut cx, window);
 	let bar = region(&mut cx, window, "reg:top-bar");
-	// A key's words at the key size, as a page's small key draws them.
-	let mark = bounds_of(&mut cx, window, ElementId::Name("txt:progress:add-deadline".into()));
+	// A deadline row's day, as the page draws its words.
+	let mark = bounds_of(&mut cx, window, ElementId::Name("txt:progress:deadline-dl_ps4-day".into()));
 	let plain = headless::picture(&mut cx, window, "magnified-1x");
 	// The bar changes only where it shows the page's size word.
 	let moving = [ctl("head", "zoom")];

@@ -1,7 +1,7 @@
 //! A space's right-column `Deadlines` hug-content cards:
 //! 1. Teacher question card (`glide_open`) when a gap exists.
 //! 2. Compact hug-content `Deadlines` card: featured next-due well + `30 px` `Study` key + later
-//!    deadline rows + `+ Add a deadline` plate.
+//!    deadline rows. A deadline is added by telling the teacher.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -37,8 +37,6 @@ pub(crate) struct RightColumnSpec<'a> {
 	pub(crate) gap: Option<&'a RightGapData>,
 	pub(crate) featured_deadline: Option<&'a FeaturedDeadline>,
 	pub(crate) later_deadlines: &'a [LaterDeadline],
-	/// Pre-built `+ Add a deadline` tonal plate key (space-direct or multi-space menu).
-	pub(crate) add_deadline_btn: Option<AnyElement>,
 	pub(crate) frame: &'a Entity<Frame>,
 	/// True in narrow stacked layouts (`< 960 px`), keeping featured deadline row compact.
 	pub(crate) horizontal_featured: bool,
@@ -47,7 +45,7 @@ pub(crate) struct RightColumnSpec<'a> {
 /// Renders the hug-content `Deadlines` card without an outer scroll container (for plugging
 /// directly into `right_workspace_column`).
 pub(crate) fn right_deadlines_body(spec: RightColumnSpec<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let has_deadlines_card = spec.featured_deadline.is_some() || !spec.later_deadlines.is_empty() || spec.add_deadline_btn.is_some();
+	let has_deadlines_card = spec.featured_deadline.is_some() || !spec.later_deadlines.is_empty();
 
 	let gap_el = {
 		let card = spec
@@ -75,7 +73,6 @@ pub(crate) fn right_deadlines_body(spec: RightColumnSpec<'_>, window: &mut Windo
 				.collect();
 			v_flex().w_full().gap(px(2.)).children(rows)
 		});
-		let add_row = spec.add_deadline_btn.map(|btn| h_flex().w_full().child(btn));
 		let tokens = &cx.look().tokens;
 		sheet(cx)
 			.id(reg(&format!("{}:deadlines-card", spec.page)))
@@ -87,7 +84,6 @@ pub(crate) fn right_deadlines_body(spec: RightColumnSpec<'_>, window: &mut Windo
 			.child(Words::new("Deadlines", Role::Section, tokens.text.one).named(spec.page, "deadlines-head"))
 			.children(featured)
 			.children(later)
-			.children(add_row)
 			.test_support()
 			.into_any_element()
 	});

@@ -306,7 +306,6 @@ fn space_chat_plan_file_and_checks() {
 	assert!(shows(&mut cx, window, ctl("lesson", "end-plan")), "End plan key missing");
 	assert!(shows(&mut cx, window, ctl("lesson", "writing")), "foot writing box missing");
 	assert!(!shows(&mut cx, window, ctl("lesson", "send")), "an empty foot box shows Send");
-	assert!(shows(&mut cx, window, ctl("head", "right-col")), "top-bar right-column toggle missing");
 	assert_clean(&mut cx, window, 1440., "01-space-chat-plan-dark");
 	export_shot(&mut cx, window, "01-space-chat-plan-1440-dark");
 
@@ -349,7 +348,6 @@ fn space_chat_plan_file_and_checks() {
 	// With the plan ended the right column holds the space's deadlines alone, with no switcher.
 	assert!(!shows(&mut cx, window, reg("ow-right:switcher")), "a lone Deadlines tab still has a switcher");
 	assert!(shows(&mut cx, window, ctl("progress", "featured-deadline")), "the next deadline is missing beside the space's chat");
-	assert!(shows(&mut cx, window, ctl("progress", "add-deadline")), "Add a deadline is missing beside the space's chat");
 	assert_clean(&mut cx, window, 1440., "space-chat-deadlines");
 	let picture = headless::picture(&mut cx, window, "corners-space-chat-deadlines-1440");
 	let card = cx.update_window(window, |_, window, _| window.find(reg("progress:deadlines-card")).bounds()).unwrap();

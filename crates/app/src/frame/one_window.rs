@@ -5,17 +5,15 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Task, Window};
+use gpui_kit::{App, Context, Entity, SharedString, Task, Window};
 
 use super::Frame;
 use crate::bridge;
-use crate::kit::deadlines::model::DeadlineSeed;
 use crate::kit::files_in::{PickOptions, pick_paths};
 use crate::kit::notice::NoticeSpec;
 use crate::kit::one_window::fits_two_columns;
 use crate::look::quiet;
 use crate::motion::travel::PageRenderer;
-use crate::pages::deadline_dialog_state::{DeadlineDialogInit, DeadlineDialogState};
 use crate::pages::progress::ProgressModel;
 use crate::pages::{Place, SpacePage};
 use crate::records::files_ops::{copy_paths_into_space, drop_into_space, link_first_folder_now};
@@ -66,9 +64,8 @@ impl Frame {
 		self.feed.read(cx).data().space_file_name(space_id, file_id)
 	}
 
-	/// Opens `file_id` at 1-based `page` inside `workspace_key`'s right-column `File` tab,
-	/// revealing the right column and switching to `RightTab::File` without replacing the middle
-	/// sheet.
+	/// Opens `file_id` at 1-based `page` inside `workspace_key`'s right-column `File` tab, switching
+	/// to `RightTab::File` without replacing the middle sheet; the open file brings the column.
 	pub(crate) fn open_right_file(
 		&mut self,
 		workspace_key: SharedString,
@@ -80,7 +77,6 @@ impl Frame {
 		let page = page.max(1);
 		self.view_state.set_open_right_file(&workspace_key, Some(OpenRightFile { file_id: file_id.clone(), page, opened_from_chat }));
 		self.view_state.set_right_tab(&workspace_key, RightTab::File);
-		self.view_state.set_right_open(&workspace_key, true);
 		self.files.update(cx, |files, cx| files.preview_space_file_at(&workspace_key, file_id.clone(), page, cx));
 		let name = self.space_file_name(&workspace_key, &file_id, cx);
 		self.ask_page.update(cx, |ask, cx| ask.set_inline_file(Some((file_id, name)), cx));
@@ -131,33 +127,6 @@ impl Frame {
 		cx.notify();
 	}
 
-	/// Opens the Add a deadline dialog directly over `space_id`'s page.
-	pub(crate) fn open_add_deadline(&mut self, space_id: SharedString, seed: Option<DeadlineSeed>, window: &mut Window, cx: &mut Context<Self>) {
-		let files = self
-			.feed
-			.read(cx)
-			.data()
-			.progress
-			.get(&space_id)
-			.and_then(|r| r.ready())
-			.map(|p| p.space_files.clone())
-			.unwrap_or_default();
-		let feed = self.feed.clone();
-		let init = DeadlineDialogInit {
-			app: self.app.clone(),
-			space_id,
-			saved: None,
-			seed,
-			files,
-			on_saved: Rc::new(move |cx| feed.update(cx, |f, cx| f.reload_deadlines(cx))),
-			on_removed: Rc::new(|_| {}),
-		};
-		let entity = cx.new(|cx| DeadlineDialogState::new(init, window, cx));
-		self._deadline_dialog_sub = Some(cx.observe(&entity, |_, _, cx| cx.notify()));
-		self.deadline_dialog = Some(entity);
-		cx.notify();
-	}
-
 	/// Whether the bar offers to link a folder on the space's page shown: not to a space that has a
 	/// folder or files, nor to one that holds nothing, whose page is only its question and Ask box.
 	pub(crate) fn offer_folder(&self, cx: &App) -> bool {
@@ -195,44 +164,16 @@ impl Frame {
 		}
 	}
 
-	/// The space whose page or chat the window shows with side columns, or `None` on pages without
-	/// them (Graph, Deadline, Mock, Settings, the "+" page, and a chat in no space).
-	pub(crate) fn workspace_key_for_place(&self, cx: &App) -> Option<SharedString> {
-		match self.place.shown() {
-			Place::Space { id, page: SpacePage::Progress } => Some(id.clone()),
-			Place::SavedLesson(id) => self.lesson_space_id(id, cx),
-			_ => None,
-		}
-	}
-
 	/// Whether the page shown is a chat in a space, the one page with a right column.
 	pub(super) fn chat_in_space(&self, cx: &App) -> bool {
 		matches!(self.place.shown(), Place::SavedLesson(id) if self.lesson_space_id(id, cx).is_some())
 	}
 
-	/// Whether the page shown has a right column once it rests: a chat in a space, its page wide
-	/// enough. What a key does is decided by this; what a frame draws, by `FrameParts::has_right_column`.
+	/// Whether the page shown has room for a right column once it rests: a chat in a space, its page
+	/// wide enough. What a key does is decided by this; what a frame draws, by
+	/// `FrameParts::has_right_column`.
 	pub(crate) fn has_right_column(&self, window: &Window, cx: &App) -> bool {
 		self.chat_in_space(cx) && fits_two_columns(self.page_width(window, cx), cx)
-	}
-
-	/// Whether the current workspace's right column is open in `ViewState`.
-	pub(crate) fn right_column_open(&self, cx: &App) -> bool {
-		self.workspace_key_for_place(cx).is_some_and(|key| self.view_state.state().right_open(&key))
-	}
-
-	/// Toggles the collapsible right column (`⌘⌥B`) for the active workspace and persists it.
-	pub(crate) fn toggle_right_column(&mut self, window: &Window, cx: &mut Context<Self>) {
-		if !self.has_right_column(window, cx) {
-			return;
-		}
-		let Some(key) = self.workspace_key_for_place(cx) else {
-			return;
-		};
-		self.view_state.toggle_right_open(&key);
-		self.changes.progress += 1;
-		self.changes.lesson += 1;
-		cx.notify();
 	}
 
 	/// Finds in the sidebar on a space's page, or opens the Search sheet otherwise.

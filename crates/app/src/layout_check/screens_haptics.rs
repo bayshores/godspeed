@@ -3,8 +3,8 @@
 //! edge dragged onto its first, least or greatest width. Also the edge's pull toward its first width
 //! and the glide of a double-click back to it.
 
-use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, Point, Pixels, point, px, size};
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::{AnyWindowHandle, ElementId, Entity, HeadlessAppContext, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, Point, Pixels, point, px, size};
 use gs_base::clock;
 use gs_core::records::settings_look::FOG_COLOR_START;
 
@@ -150,9 +150,13 @@ fn sidebar_page() -> (HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
 	(cx, window, frame)
 }
 
-/// The width the sidebar is drawn at: its head runs the panel's whole width.
+/// The width the sidebar's panel is drawn at.
 fn drawn_width(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> f32 {
-	cx.update_window(window, |_, window, _| f32::from(window.find(reg("sidebar:head-room")).bounds().size.width)).unwrap()
+	cx.update_window(window, |_, window, _| {
+		let panel = window.elements().into_iter().find(|el| matches!(el.path().last(), Some(ElementId::Name(name)) if name.starts_with("reg:sidebar|")));
+		panel.map_or(0., |el| f32::from(el.bounds().size.width))
+	})
+	.unwrap()
 }
 
 fn saved_width(cx: &mut HeadlessAppContext, frame: &Entity<Frame>) -> Option<f32> {

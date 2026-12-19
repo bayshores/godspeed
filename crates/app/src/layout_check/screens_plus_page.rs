@@ -69,7 +69,6 @@ fn a_window_with_no_space_makes_one_to_type_in() {
 		assert_eq!(app.stores.spaces.get_space(&made).unwrap()["unnamed"].as_bool(), Some(true), "the made space has a name nobody gave it at {width}");
 		assert!(typing(&mut cx, window, &frame), "the made space's Ask box does not hold the keys at {width}");
 		assert!(!sidebar_shown(&mut cx, window), "the made space opened its sidebar at {width}");
-		assert!(!shows(&mut cx, window, ctl("progress", "add-deadline")), "the made space shows Add a deadline at {width}");
 		settle(&mut cx, window);
 		let breaches = check_frame_rules(&mut cx, window, shape);
 		assert!(breaches.is_empty(), "the space a window with no space made at {width}: {breaches:?}");

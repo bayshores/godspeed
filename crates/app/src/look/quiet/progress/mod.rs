@@ -81,9 +81,9 @@ pub(crate) fn progress(model: &ProgressModel, room: Room, outgoing: bool, window
 /// page lays out in the room it leaves; elsewhere the open file covers the page, which then takes
 /// no press, and is hidden while it is covered whole, so Tab reaches none of its keys.
 fn page_of(model: &ProgressModel, shown: &Shown, room: Room, outgoing: bool, window: &mut Window, cx: &mut App) -> AnyElement {
-	// The page shows the file by the rule the column beside a chat shows it by, with no plan here: the
-	// right side open, on its File tab (or a Plan tab, which falls back to File).
-	let file = shows_right_file(model.right_open, model.right_tab, model.open_right_file.is_some())
+	// The page shows the file by the rule the column beside a chat shows it by, with no plan here: on
+	// its File tab (or a Plan tab, which falls back to File).
+	let file = shows_right_file(model.right_tab, model.open_right_file.is_some())
 		.then(|| space_right_file_data(model, shown, false, None))
 		.flatten();
 	let (width, height) = (f32::from(room.size.width), f32::from(room.size.height));
@@ -269,13 +269,11 @@ fn starts(model: &ProgressModel, cx: &App) -> Option<AnyElement> {
 fn word_keys(model: &ProgressModel) -> WordKeys {
 	let frame = model.frame.clone();
 	let on_deadline: OnDeadline = Rc::new(move |id: SharedString, _: &mut Window, cx: &mut App| frame.update(cx, |f, cx| f.go(Place::Deadline(id), cx)));
-	let (frame, space) = (model.frame.clone(), model.space.id.clone());
-	let on_add_deadline: OnPress = Rc::new(move |window: &mut Window, cx: &mut App| frame.update(cx, |f, cx| f.open_add_deadline(space.clone(), None, window, cx)));
 	let page = model.page.clone();
 	let on_all_deadlines: OnPress = Rc::new(move |_: &mut Window, cx: &mut App| page.update(cx, |p, cx| p.toggle_all_deadlines(cx)));
 	let page = model.page.clone();
 	let on_whole_note: OnPress = Rc::new(move |_: &mut Window, cx: &mut App| page.update(cx, |p, cx| p.toggle_whole_note(cx)));
-	WordKeys { on_deadline, on_add_deadline, all_deadlines: (model.all_deadlines, on_all_deadlines), whole_note: (model.whole_note, on_whole_note) }
+	WordKeys { on_deadline, all_deadlines: (model.all_deadlines, on_all_deadlines), whole_note: (model.whole_note, on_whole_note) }
 }
 
 /// The panel: the lesson tile, Quick check, and the Ask box.
@@ -323,20 +321,12 @@ pub(crate) fn space_right_deadlines_body(
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
-	let add_frame = model.frame.clone();
-	let add_space = model.space.id.clone();
-	let add_btn = keys::plain_plus(PAGE, "add-deadline", "Add a deadline", cx)
-		.on_click(move |_, window, cx| add_frame.update(cx, |frame, cx| frame.open_add_deadline(add_space.clone(), None, window, cx)))
-		.into_any_element();
-
-
 	right_deadlines_body(
 		RightColumnSpec {
 			page: PAGE,
 			gap: model.right_gap.as_ref(),
 			featured_deadline: shown.featured_deadline.as_ref(),
 			later_deadlines: &shown.later_deadlines,
-			add_deadline_btn: Some(add_btn),
 			frame: &model.frame,
 			horizontal_featured,
 		},
