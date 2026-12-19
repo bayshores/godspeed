@@ -2773,8 +2773,8 @@ impl CodeBlock {
                 .absolute()
                 .top_2()
                 .right_2()
-                .bg(style.code_background())
-                .rounded(cx.theme().tokens.radius.md)
+                // Modified for godspeed: no fill of its own, so a code block's corner is
+                // empty at rest; the caller draws any backing its actions need.
                 .child(actions(&self, window, cx))
         });
         // The id scopes the caller's action ids per code block, so plain ids

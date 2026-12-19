@@ -7,7 +7,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Context, HeadlessAppContext, Hsla, Render, ScrollHandle, Window, black, div, point, px, size, white};
 
 use super::pixels::{crop, keep_film, max_channel_diff, picture_of, sample_pixel};
-use super::{frames_asked_at_rest, settle, step_frame};
+use super::scroll_glides::wheel;
+use super::scroll_glides_lesson::scrolled_up_chat;
+use super::{HEIGHT, frames_asked_at_rest, settle, step_frame};
 use crate::headless;
 use crate::kit::scroll_edges::{under_panel_fades, with_edge_fades};
 
@@ -100,4 +102,31 @@ fn run(reduced: bool) {
 fn an_edge_fade_comes_in_and_goes_out_over_frames_and_asks_for_none_at_rest() {
 	run(false);
 	run(true);
+}
+
+/// How far the brightest and the dimmest pixel of the picture's row at `y` lie apart, the three
+/// colors summed, from `left` to `right`: a row crossing letters is wide, a clear one narrow.
+fn row_contrast(picture: &headless::Picture, (left, right): (f32, f32), y: f32) -> u32 {
+	let sums: Vec<u32> = (left as i32..right as i32).map(|x| sample_pixel(picture, px(x as f32), px(y)).0.iter().take(3).map(|channel| u32::from(*channel)).sum()).collect();
+	sums.iter().max().unwrap_or(&0) - sums.iter().min().unwrap_or(&0)
+}
+
+/// The reading column's foot dissolves letters before its edge, wherever the lines lie: on the
+/// row at the edge no letter shows, however the column is scrolled.
+#[test]
+fn the_chat_columns_foot_fades_letters_out_and_never_cuts_them() {
+	let (mut cx, window, _page, column) = scrolled_up_chat(HEIGHT, false, 2.);
+	let bounds = column.bounds();
+	let span = (f32::from(bounds.left()) + 40., f32::from(bounds.right()) - 40.);
+	let mid = f32::from(bounds.center().y);
+	let (mut whole, mut at_edge) = (0, 0);
+	for _ in 0..12 {
+		wheel(&mut cx, window, bounds.center(), 3.);
+		settle(&mut cx, window);
+		let picture = picture_of(&mut cx, window);
+		whole = whole.max(row_contrast(&picture, span, mid));
+		at_edge = at_edge.max(row_contrast(&picture, span, f32::from(bounds.bottom()) - 1.));
+	}
+	assert!(whole > 150, "the row in the middle of the column shows no letters ({whole})");
+	assert!(at_edge * 5 <= whole, "letters still show on the row at the column's foot ({at_edge} of {whole})");
 }

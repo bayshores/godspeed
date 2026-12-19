@@ -97,6 +97,18 @@ fn a_code_block_numbers_each_line_in_a_column_before_the_code() {
 	assert!(inked_rows(&picture, block, (16., 30.)).is_empty(), "a one-digit number sits at the column's right end");
 }
 
+/// At rest the corner of a code block is empty: where the Copy key will be shows the block's own
+/// fill, not a darker box behind a key that is not drawn.
+#[test]
+fn a_code_blocks_corner_is_empty_at_rest() {
+	let (mut cx, window) = open_passage("```cpp\nint a = 1;\n```", 760.);
+	let (_, copy) = block_of(&mut cx, window);
+	let picture = headless::picture(&mut cx, window, "reading-code-corner");
+	let beside = *picture.image.get_pixel(((f32::from(copy.left()) - 8.) * picture.scale) as u32, (f32::from(copy.center().y) * picture.scale) as u32);
+	let dark = headless::differing(&picture, copy, beside, 6);
+	assert_eq!(dark, 0, "{dark} pixels where the Copy key will be differ from the block's fill at rest");
+}
+
 #[test]
 fn a_long_line_soft_wraps_and_keeps_subsequent_line_numbers_aligned() {
 	let (mut cx, window) = open_passage(
