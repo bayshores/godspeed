@@ -59,9 +59,14 @@ struct Kept {
 /// What a row that leaves is named in: apart from the live rows and from every other row that
 /// leaves with it.
 pub(crate) fn leaving_page(key: &str) -> String {
+	format!("teacher-leaving-{}", key_hash(key))
+}
+
+/// A short name for a row's key that holds no character a name may not.
+pub(crate) fn key_hash(key: &str) -> String {
 	let mut hash = DefaultHasher::new();
 	key.hash(&mut hash);
-	format!("teacher-leaving-{:x}", hash.finish())
+	format!("{:x}", hash.finish())
 }
 
 fn room_id(key: &SharedString) -> ElementId {
