@@ -1,0 +1,400 @@
+//! The right column's Plan card in motion, frame by frame in the drawn window at 120 frames a
+//! second: the lit step's fill slides to the step the plan moves on to, a step's mark fades to its
+//! new look, the words that change where they stand cross-fade with no empty frame, and the Kept
+//! card glides open and shut. Nothing asks for frames at rest, and under Reduce Motion places
+//! change at once while tones fade briefly.
+
+use std::rc::Rc;
+
+use gpui_kit::component::v_flex;
+use gpui_kit::prelude::*;
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{AnyWindowHandle, Bounds, Context, ElementId, Entity, HeadlessAppContext, IntoElement, Pixels, Render, ScrollHandle, SharedString, Window, div, point, px, size};
+use image::Rgba;
+
+use super::pixels::{max_channel_diff, pixels_in};
+use super::{frames_asked_at_rest, settle, step_frame};
+use crate::headless::{self, Picture};
+use crate::kit::one_window::right_plan::{RightPlanData, RightPlanStep};
+use crate::kit::one_window::right_switcher::{RightWorkspaceModel, right_workspace_column};
+use crate::kit::reg;
+use crate::records::lesson::KeptItem;
+use crate::view_state::RightTab;
+
+const TITLES: [&str; 4] = ["False positives", "Bayes' rule", "Base rates", "Updating twice"];
+
+/// A plan of four steps, the first `current` done and the next one current.
+fn plan(current: usize) -> RightPlanData {
+	let steps = TITLES
+		.iter()
+		.enumerate()
+		.map(|(at, title)| RightPlanStep { id: format!("step-{at}").into(), title: (*title).into(), done: at < current, current: at == current, jump_to: None, graded_right: None })
+		.collect();
+	RightPlanData {
+		steps,
+		done: current,
+		total: TITLES.len(),
+		current: Some(current),
+		is_homework: false,
+		problems: Vec::new(),
+		problems_blocked: None,
+		show_map: false,
+		busy: false,
+		on_map: None,
+		on_end_plan: None,
+		on_jump_step: None,
+		on_pick_problem: None,
+	}
+}
+
+/// A plan with every step done and none current, so no step is lit and no fill is under the marks.
+fn finished() -> RightPlanData {
+	let mut done = plan(TITLES.len());
+	done.current = None;
+	done
+}
+
+fn kept(text: &str) -> KeptItem {
+	KeptItem { tool_call_id: text.to_owned().into(), node_id: text.to_owned().into(), text: SharedString::from(text.to_owned()), phrase: None, source: None }
+}
+
+struct Probe {
+	plan: RightPlanData,
+	kept: Vec<KeptItem>,
+	scroll: ScrollHandle,
+}
+
+impl Render for Probe {
+	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		// Gray, not the look's black, so the lit fill (a darker well) shows in a picture.
+		let page = gpui_kit::hsla(0.6, 0.1, 0.5, 1.);
+		let column = right_workspace_column(
+			RightWorkspaceModel {
+				workspace_key: "spc_probe:chat_probe".into(),
+				space_color: Some(0),
+				active_tab: RightTab::Plan,
+				plan: Some(self.plan.clone()),
+				has_plan: true,
+				problem: None,
+				kept: &self.kept,
+				open_file: None,
+				deadlines_body: div().into_any_element(),
+				urgent_deadline_badge: None,
+				on_select_tab: Rc::new(|_, _, _| {}),
+				scroll: &self.scroll,
+				scrollable: false,
+			},
+			window,
+			cx,
+		);
+		v_flex().size_full().p(px(16.)).bg(page).child(column)
+	}
+}
+
+type Open = (HeadlessAppContext, AnyWindowHandle, Entity<Probe>);
+
+fn open_probe(current: usize, reduce: bool) -> Open {
+	let mut cx = headless::context();
+	cx.update(|cx| cx.set_reduce_motion(reduce));
+	let (window, view) = headless::open(&mut cx, size(px(400.), px(720.)), |_, cx| cx.new(|_| Probe { plan: plan(current), kept: Vec::new(), scroll: ScrollHandle::new() }));
+	settle(&mut cx, window);
+	(cx, window, view)
+}
+
+fn change(cx: &mut HeadlessAppContext, view: &Entity<Probe>, with: impl FnOnce(&mut Probe)) {
+	cx.update(|cx| view.update(cx, |probe, cx| {
+		with(probe);
+		cx.notify();
+	}));
+}
+
+fn shot(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Picture {
+	let image = cx.capture_screenshot(window).unwrap();
+	let width = cx.update_window(window, |_, window, _| f32::from(window.viewport_size().width)).unwrap();
+	Picture { scale: image.width() as f32 / width, image }
+}
+
+/// Keeps the card's top `points` of `picture` as frame `at` of the film `name`, for a person to look at.
+fn keep_frame(picture: &Picture, name: &str, at: usize, points: f32) {
+	let height = ((points * picture.scale) as u32).min(picture.image.height());
+	headless::keep(&image::imageops::crop_imm(&picture.image, 0, 0, picture.image.width(), height).to_image(), &format!("{name}-{at:02}"));
+}
+
+fn bounds_of(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: impl Into<ElementId>) -> Option<Bounds<Pixels>> {
+	let id = id.into();
+	cx.update_window(window, |_, window, _| window.try_find(id).map(|found| found.bounds())).unwrap()
+}
+
+fn cell(cx: &mut HeadlessAppContext, window: AnyWindowHandle, at: usize) -> Bounds<Pixels> {
+	bounds_of(cx, window, reg(&format!("lesson:plan-{at}-cell"))).expect("the step's row")
+}
+
+/// Where the lit fill's middle is, down a column at `x` where only the fill can be drawn: the rows'
+/// right edge. The ground is what the last row shows there.
+fn lit_middle(picture: &Picture, rows: &[Bounds<Pixels>], x: Pixels) -> Option<f32> {
+	let last = rows.last()?;
+	let ground = super::pixels::sample_pixel(picture, x, last.center().y);
+	let (top, bottom) = (f32::from(rows[0].top()) - 2., f32::from(last.bottom()) + 2.);
+	let lit: Vec<f32> = (0..((bottom - top) * 2.) as u32).map(|step| top + step as f32 / 2.).filter(|y| max_channel_diff(super::pixels::sample_pixel(picture, x, px(*y)), ground) > 3).collect();
+	Some((lit.first()? + lit.last()?) / 2.)
+}
+
+fn rows_now(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Vec<Bounds<Pixels>> {
+	(0..TITLES.len()).map(|at| cell(cx, window, at)).collect()
+}
+
+/// The middle of the lit fill on each of `frames` frames after the change.
+fn film_fill(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frames: usize) -> Vec<f32> {
+	let rows = rows_now(cx, window);
+	let x = rows[0].right() - px(4.);
+	let mut middles = Vec::new();
+	for _ in 0..frames {
+		step_frame(cx, window);
+		let picture = shot(cx, window);
+		if middles.len() % 4 == 0 {
+			keep_frame(&picture, "plan-fill", middles.len(), 260.);
+		}
+		if let Some(middle) = lit_middle(&picture, &rows, x) {
+			middles.push(middle);
+		}
+	}
+	middles
+}
+
+fn middle_of(row: Bounds<Pixels>) -> f32 {
+	f32::from(row.center().y)
+}
+
+#[test]
+fn the_lit_fill_slides_to_the_step_the_plan_moves_on_to() {
+	let (mut cx, window, view) = open_probe(0, false);
+	let rows = rows_now(&mut cx, window);
+	let x = rows[0].right() - px(4.);
+	let first = shot(&mut cx, window);
+	let before = lit_middle(&first, &rows, x).expect("the lit fill before the move");
+	assert!((before - middle_of(rows[0])).abs() < 2., "the fill starts on the current step: {before} against {}", middle_of(rows[0]));
+
+	change(&mut cx, &view, |probe| probe.plan = plan(2));
+	let middles = film_fill(&mut cx, window, 60);
+	let (from, to) = (middle_of(rows[0]), middle_of(rows[2]));
+	let last = *middles.last().unwrap();
+	assert!((last - to).abs() < 2., "the fill ends on the step it moved on to: {last} against {to}");
+	assert!(middles.windows(2).all(|pair| pair[1] >= pair[0] - 0.5), "the fill never turns back: {middles:?}");
+	let step = middles.windows(2).map(|pair| pair[1] - pair[0]).fold(0., f32::max);
+	assert!(step < (to - from) * 0.3, "the fill jumped {step} of {} in one frame: {middles:?}", to - from);
+	let on_the_way = middles.iter().filter(|middle| **middle > from + 2. && **middle < to - 2.).count();
+	assert!(on_the_way >= 8, "the fill was seen on the way in only {on_the_way} frames: {middles:?}");
+	settle(&mut cx, window);
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the plan asks for frames at rest");
+}
+
+#[test]
+fn under_reduce_motion_the_fill_is_at_its_step_at_once() {
+	let (mut cx, window, view) = open_probe(0, true);
+	let rows = rows_now(&mut cx, window);
+	change(&mut cx, &view, |probe| probe.plan = plan(2));
+	// One frame draws the change and the next draws the fill measured at its new row.
+	let middles = film_fill(&mut cx, window, 4);
+	let to = middle_of(rows[2]);
+	assert!(middles.last().is_some_and(|middle| (middle - to).abs() < 2.), "under Reduce Motion the fill is on its step by the fourth frame: {middles:?}");
+	settle(&mut cx, window);
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0);
+}
+
+/// The most any pixel changes from one frame to the next, and the most any changes from the first
+/// frame to another.
+fn steps_in(films: &[Vec<Rgba<u8>>]) -> (u8, u8) {
+	let step = films.windows(2).flat_map(|pair| pair[0].iter().zip(&pair[1]).map(|(a, b)| max_channel_diff(*a, *b))).max().unwrap_or(0);
+	let range = films.iter().flat_map(|film| films[0].iter().zip(film).map(|(a, b)| max_channel_diff(*a, *b))).max().unwrap_or(0);
+	(step, range)
+}
+
+/// Each frame's pixels inside `region` for `frames` frames after the change.
+fn film_region(cx: &mut HeadlessAppContext, window: AnyWindowHandle, region: Bounds<Pixels>, frames: usize) -> Vec<Vec<Rgba<u8>>> {
+	(0..frames)
+		.map(|_| {
+			step_frame(cx, window);
+			pixels_in(&shot(cx, window), region)
+		})
+		.collect()
+}
+
+/// No pixel of `films` changes by more than `share` of its whole change in one frame. A tenth is
+/// the rule for what comes or goes; a mark's two layers cross in the same pixels, which adds up
+/// to twice that where they overlap.
+fn at_most(share: f32, what: &str, films: &[Vec<Rgba<u8>>]) {
+	let (step, range) = steps_in(films);
+	assert!(range > 20, "{what} did not change: {range}");
+	assert!(f32::from(step) <= f32::from(range) * share * 1.15 + 3., "{what} changed {step} of {range} levels in one frame");
+}
+
+fn a_tenth_at_most(what: &str, films: &[Vec<Rgba<u8>>]) {
+	at_most(0.1, what, films);
+}
+
+fn mark_region(row: Bounds<Pixels>) -> Bounds<Pixels> {
+	Bounds { origin: point(row.left() + px(8.), row.top() + px(6.)), size: size(px(16.), px(24.)) }
+}
+
+/// The middle of a mark, where its dot stands whole: the lit fill sliding under the row never shows
+/// through it.
+fn dot_middle(row: Bounds<Pixels>) -> Bounds<Pixels> {
+	Bounds { origin: point(row.left() + px(14.), row.top() + px(16.)), size: size(px(4.), px(4.)) }
+}
+
+#[test]
+fn a_steps_mark_fades_to_done_and_to_current_by_a_tenth_a_frame_at_most() {
+	let (mut cx, window, view) = open_probe(0, false);
+	let rows = rows_now(&mut cx, window);
+	// The step coming to be current is filmed at its dot, which the fill sliding to its row never
+	// shows through. The last step turning done is filmed whole, with no fill near it.
+	let current = dot_middle(rows[1]);
+	let done = mark_region(rows[3]);
+	change(&mut cx, &view, |probe| probe.plan = plan(1));
+	let film = film_region(&mut cx, window, current, 40);
+	a_tenth_at_most("the mark of the step now current", &film);
+	settle(&mut cx, window);
+	change(&mut cx, &view, |probe| probe.plan = finished());
+	let mut film = Vec::new();
+	for frame in 0..40 {
+		step_frame(&mut cx, window);
+		let picture = shot(&mut cx, window);
+		if frame % 3 == 0 {
+			keep_frame(&picture, "plan-mark", frame, 260.);
+		}
+		film.push(pixels_in(&picture, done));
+	}
+	at_most(0.2, "the mark of the step turning done", &film);
+	settle(&mut cx, window);
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0);
+}
+
+#[test]
+fn a_step_marked_done_fades_within_a_tenth_of_a_second_under_reduce_motion() {
+	let (mut cx, window, view) = open_probe(0, true);
+	let rows = rows_now(&mut cx, window);
+	let done = mark_region(rows[3]);
+	change(&mut cx, &view, |probe| probe.plan = finished());
+	let film = film_region(&mut cx, window, done, 20);
+	let (step, range) = steps_in(&film);
+	assert!(range > 20, "the mark did not change under Reduce Motion");
+	assert!(step < range, "under Reduce Motion the mark fades, and is not switched in one frame: {step} of {range}");
+	assert_eq!(film[film.len() - 1], film[film.len() - 2], "the brief fade has ended within twenty frames");
+}
+
+/// Pixels in `region` that differ from the ground in the picture's corner by more than a hair.
+fn ink(picture: &Picture, region: Bounds<Pixels>) -> usize {
+	let ground = *picture.image.get_pixel(0, 0);
+	pixels_in(picture, region).iter().filter(|pixel| max_channel_diff(**pixel, ground) > 12).count()
+}
+
+fn words_change_where_they_stand(region_of: impl Fn(&mut HeadlessAppContext, AnyWindowHandle) -> Bounds<Pixels>, then: impl FnOnce(&mut Probe), film: &str) {
+	let (mut cx, window, view) = open_probe(1, false);
+	let region = region_of(&mut cx, window);
+	let start = ink(&shot(&mut cx, window), region);
+	change(&mut cx, &view, then);
+	let mut films = Vec::new();
+	let mut inks = Vec::new();
+	for frame in 0..50 {
+		step_frame(&mut cx, window);
+		let picture = shot(&mut cx, window);
+		if frame % 4 == 0 {
+			keep_frame(&picture, &format!("plan-words-{film}"), frame, 260.);
+		}
+		films.push(pixels_in(&picture, region));
+		inks.push(ink(&picture, region));
+	}
+	let end = *inks.last().unwrap();
+	let least = inks.iter().copied().min().unwrap();
+	assert!(least * 10 >= start.min(end) * 4, "a frame of the change is nearly empty: {least} inked pixels against {start} and {end}: {inks:?}");
+	// A frame half way shows neither the old words nor the new alone.
+	let middle = &films[films.len() / 8];
+	let differs = |other: &Vec<Rgba<u8>>| middle.iter().zip(other).any(|(a, b)| max_channel_diff(*a, *b) > 8);
+	assert!(differs(&films[0]) && differs(films.last().unwrap()), "the change was not seen cross-fading");
+	a_tenth_at_most("the words", &films);
+}
+
+#[test]
+fn the_step_head_changes_where_it_stands_with_no_empty_frame() {
+	words_change_where_they_stand(
+		|cx, window| {
+			let head = bounds_of(cx, window, ElementId::Name("txt:ow-right:plan-head".into())).expect("the head's words");
+			Bounds { origin: head.origin - point(px(2.), px(2.)), size: head.size + size(px(4.), px(4.)) }
+		},
+		|probe| probe.plan = plan(2),
+		"head",
+	);
+}
+
+#[test]
+fn the_plan_tabs_count_changes_where_it_stands_with_no_empty_frame() {
+	words_change_where_they_stand(
+		|cx, window| {
+			let badge = bounds_of(cx, window, ElementId::Name("txt:ow-right:tab-plan-badge".into())).expect("the Plan tab's count");
+			Bounds { origin: badge.origin - point(px(2.), px(2.)), size: badge.size + size(px(4.), px(4.)) }
+		},
+		|probe| probe.plan = plan(2),
+		"count",
+	);
+}
+
+#[test]
+fn a_steps_label_changes_where_it_stands_with_no_empty_frame() {
+	words_change_where_they_stand(
+		|cx, window| {
+			let row = cell(cx, window, 3);
+			Bounds { origin: row.origin + point(px(32.), px(0.)), size: size(row.size.width - px(40.), row.size.height) }
+		},
+		|probe| probe.plan.steps[3].title = "Counting two ways".into(),
+		"label",
+	);
+}
+
+/// The height of Kept's room and how many pixels of its card show, on each of `frames` frames.
+fn film_kept(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str, frames: usize) -> Vec<(f32, usize)> {
+	(0..frames)
+		.map(|frame| {
+			step_frame(cx, window);
+			let picture = shot(cx, window);
+			if frame % 4 == 0 {
+				keep_frame(&picture, &format!("plan-kept-{name}"), frame, 420.);
+			}
+			let room = bounds_of(cx, window, ElementId::Name("glide:ow-right:kept".into())).filter(|room| room.size.height > px(0.5));
+			(room.map_or(0., |room| f32::from(room.size.height)), room.map_or(0, |room| ink(&picture, room)))
+		})
+		.collect()
+}
+
+#[test]
+fn the_kept_card_glides_open_with_the_first_takeaway_and_shut_with_the_last() {
+	let (mut cx, window, view) = open_probe(1, false);
+	let none = bounds_of(&mut cx, window, ElementId::Name("glide:ow-right:kept".into())).map_or(0., |glide| f32::from(glide.size.height));
+	assert!(none < 1., "a shut Kept takes {none} points");
+	change(&mut cx, &view, |probe| probe.kept = vec![kept("A positive test is less sure than it sounds.")]);
+	let opening = film_kept(&mut cx, window, "open", 60);
+	let heights: Vec<f32> = opening.iter().map(|(height, _)| *height).collect();
+	let full = *heights.last().unwrap();
+	assert!(full > 40., "the Kept card did not come: {heights:?}");
+	assert!(heights.windows(2).all(|pair| pair[1] >= pair[0] - 0.5), "Kept opens one way: {heights:?}");
+	let step = heights.windows(2).map(|pair| pair[1] - pair[0]).fold(0., f32::max);
+	assert!(step < full * 0.4, "Kept opened {step} of {full} in one frame: {heights:?}");
+	assert!(heights.iter().filter(|height| **height > 2. && **height < full - 2.).count() >= 6, "Kept was seen opening in too few frames: {heights:?}");
+	// Its letters never show cut by the room still opening: nothing is drawn until it is nearly open.
+	assert!(opening.iter().filter(|(height, _)| *height < full * 0.85).all(|(_, drawn)| *drawn == 0), "the card showed in a room still opening: {opening:?}");
+	assert!(opening.last().is_some_and(|(_, drawn)| *drawn > 200), "the card did not come in once the room was open: {opening:?}");
+	settle(&mut cx, window);
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "an open Kept asks for frames at rest");
+
+	change(&mut cx, &view, |probe| probe.kept.clear());
+	let shutting = film_kept(&mut cx, window, "shut", 60);
+	let heights: Vec<f32> = shutting.iter().map(|(height, _)| *height).collect();
+	assert!(heights.windows(2).all(|pair| pair[1] <= pair[0] + 0.5), "Kept shuts one way: {heights:?}");
+	assert!(heights.iter().filter(|height| **height > 2. && **height < full - 2.).count() >= 6, "Kept was seen shutting in too few frames: {heights:?}");
+	// The card fades out in its whole room, and only then does the room close.
+	assert!(shutting.iter().filter(|(height, _)| *height < full - 2.).all(|(_, drawn)| *drawn == 0), "the card still showed as its room closed: {shutting:?}");
+	assert!(shutting.iter().any(|(height, drawn)| *height >= full - 2. && *drawn > 0), "the card was not seen in its whole room as it began to go: {shutting:?}");
+	assert!(*heights.last().unwrap() < 1., "Kept did not shut: {heights:?}");
+	settle(&mut cx, window);
+	assert!(bounds_of(&mut cx, window, reg("ow-right:kept")).is_none(), "a shut Kept still draws its card");
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "a shut Kept asks for frames at rest");
+}

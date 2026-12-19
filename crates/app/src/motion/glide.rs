@@ -128,16 +128,28 @@ fn glide_inner(id: &str, backdrop: Option<Hsla>, kind: Kind, content: impl IntoE
 /// `content` in a collapsible box named `id` that glides open to its content height and glides
 /// shut over the actual content (inert to clicks while closing) before unmounting at 0 px.
 pub(crate) fn glide_open(id: &str, open: bool, content: impl IntoElement, window: &mut Window, cx: &mut App) -> AnyElement {
-	open_box(id, open, |_, _| content.into_any_element(), window, cx)
+	open_box(id, open, false, |_, _| content.into_any_element(), window, cx)
 }
 
 /// As `glide_open`, for what shows while there is `now`, built from it by `build`: shutting, it
 /// shows the last one, and once shut it builds nothing, so the last one is let go and the states
 /// its parts keep lapse.
 pub(crate) fn glide_open_held<T: Clone + 'static>(id: &str, now: Option<T>, build: impl FnOnce(T, &mut Window, &mut App) -> AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
+	held_box(id, now, false, build, window, cx)
+}
+
+/// As `glide_open_held`, with the letters kept to the room: coming, the room glides open first and
+/// the content fades in once the room is nearly open; going, the content fades out in place and only
+/// then does the room glide shut. So its words never show cut by a room still opening or closing.
+pub(crate) fn glide_open_held_staged<T: Clone + 'static>(id: &str, now: Option<T>, build: impl FnOnce(T, &mut Window, &mut App) -> AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
+	held_box(id, now, true, build, window, cx)
+}
+
+fn held_box<T: Clone + 'static>(id: &str, now: Option<T>, staged: bool, build: impl FnOnce(T, &mut Window, &mut App) -> AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
 	open_box(
 		id,
 		now.is_some(),
+		staged,
 		|window, cx| match held(id, now, window, cx) {
 			Some(kept) => build(kept, window, cx),
 			None => div().into_any_element(),
@@ -147,24 +159,31 @@ pub(crate) fn glide_open_held<T: Clone + 'static>(id: &str, now: Option<T>, buil
 	)
 }
 
-/// The box of `glide_open`, which builds its `content` only while it is drawn.
-fn open_box(id: &str, open: bool, content: impl FnOnce(&mut Window, &mut App) -> AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
+/// The box of `glide_open`, which builds its `content` only while it is drawn. A `staged` box keeps
+/// its room while its content still shows, and shows its content only once the room is nearly open.
+fn open_box(id: &str, open: bool, staged: bool, content: impl FnOnce(&mut Window, &mut App) -> AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
 	let id = ElementId::Name(format!("glide:{id}").into());
 	let mv = cx.look().moves.glide;
-	let (height, measured) = window.with_element_namespace(id.clone(), |window| {
+	let (height, measured, share_was) = window.with_element_namespace(id.clone(), |window| {
 		// A box that starts closed seeds `measured` at 0 px so its height transition is already
 		// anchored at 0 px when opened, avoiding a 1-frame full-height flash before gliding open.
 		let measured = window.use_keyed_state("measured", cx, |_, _| (!open).then_some(px(0.)));
-		let target = if open { *measured.read(cx) } else { Some(px(0.)) };
+		// How much of its content showed on the last frame, which keeps a staged room open.
+		let share_was = window.use_keyed_state("share", cx, |_, _| 0_f32);
+		let keeps_room = open || (staged && *share_was.read(cx) > 0.);
+		let target = if keeps_room { *measured.read(cx) } else { Some(px(0.)) };
 		let height = target.map(|target| to("height", target, mv, Travel::Place, window, cx));
-		(height, measured)
+		(height, measured, share_was)
 	});
 	if !open && height.is_none_or(|h| h <= px(0.5)) {
 		return div().id(id).w_full().h(px(0.)).overflow_hidden().test_support().into_any_element();
 	}
 	// What it holds fades as it shuts, so its last row is never cut off whole, and back if it opens
 	// again on the way. Once shut the fade lapses, so a box that opens shows it whole.
-	let shown = window.with_element_namespace(id.clone(), |window| to("shown", if open { 1. } else { 0. }, cx.look().moves.key, Travel::Tone, window, cx)).clamp(0., 1.);
+	let room_open = height.zip(*measured.read(cx)).is_some_and(|(height, own)| own > px(0.) && height >= own * OPEN_BEFORE_FADE);
+	let shows = open && (!staged || room_open);
+	let shown = window.with_element_namespace(id.clone(), |window| to("shown", if shows { 1. } else { 0. }, cx.look().moves.key, Travel::Tone, window, cx)).clamp(0., 1.);
+	share_was.update(cx, |share, _| *share = shown);
 	let mut inner = div().flex_none().when(shown < 1., |inner| inner.opacity(shown));
 	if open {
 		inner = inner.on_children_prepainted(move |children, window, cx| {

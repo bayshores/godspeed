@@ -13,6 +13,7 @@ use gpui_kit::{AnyElement, App, ElementId, Pixels, Role as A11yRole, ScrollHandl
 use super::right_file::{RightFileData, right_file_view};
 use super::right_plan::{RightPlanData, right_kept_card, right_plan_tab_body};
 use crate::kit::corner_room;
+use crate::kit::in_place::in_place;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::scroll_edges::{EndRoom, with_edge_fades_past};
 use crate::kit::words::{Role, Words};
@@ -175,7 +176,7 @@ pub(crate) fn right_workspace_column(model: RightWorkspaceModel<'_>, window: &mu
 			wrap_swapped(view, body_opacity, body_top, model.scrollable)
 		}
 		(RightTab::Plan, _, true) => {
-			let content = right_plan_tab_body(model.problem, model.plan.as_ref(), model.kept, model.space_color, window, cx);
+			let content = window.with_element_namespace(ElementId::Name(format!("ow-right-plan:{ws_key}").into()), |window| right_plan_tab_body(model.problem, model.plan.as_ref(), model.kept, model.space_color, window, cx));
 			let scrolled = scrollable_cards(content, model.scroll, model.scrollable, cx);
 			wrap_swapped(scrolled, body_opacity, body_top, model.scrollable)
 		}
@@ -260,11 +261,11 @@ fn mode_switcher(spec: SwitcherSpec<'_>, window: &mut Window, cx: &mut App) -> A
 				RightTab::File => ("tab-file", "File", None, if spec.tabs.len() == 3 { 0.72 } else { 1.0 }),
 				RightTab::Deadlines => ("tab-deadlines", "Deadlines", spec.urgent_badge.as_ref().map(|b| (b.clone(), false)), if spec.tabs.len() == 3 { 1.28 } else { 1.0 }),
 			};
+			let badge_el = badge.map(|(text, is_plan)| switcher_badge(text, is_plan, thing, spec.workspace_key, window, cx));
 			let tokens = &cx.look().tokens;
 			let ink = if picked { tokens.text.one } else { tokens.text.two };
 			let word = Words::new(label, Role::Key, ink).named(PAGE, thing);
 			let word = if picked { word.medium() } else { word };
-			let badge_el = badge.map(|(text, is_plan)| switcher_badge(text, is_plan, thing, cx));
 			let mut key = Key::new(ctl(PAGE, thing), KeyKind::Row)
 				.role(A11yRole::Tab)
 				.aria_label(label)
@@ -306,21 +307,16 @@ fn mode_switcher(spec: SwitcherSpec<'_>, window: &mut Window, cx: &mut App) -> A
 		.into_any_element()
 }
 
-fn switcher_badge(text: SharedString, is_plan: bool, thing: &str, cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	// The status color's words on its wash, judged as the wash is seen over the window's background.
-	let (wash, color) = if is_plan { (tokens.status.right_wash, tokens.status.right) } else { (tokens.status.soon.opacity(0.18), tokens.status.soon) };
-	let (bg, ink) = (wash, ensure_contrast(color, &[wash], 5.0, tokens.page()));
-	div()
-		.flex_none()
-		.h(px(20.))
-		.px(px(6.))
-		.rounded(tokens.radius.mark_key)
-		.bg(bg)
-		.flex()
-		.items_center()
-		.child(Words::new(text, Role::Small, ink).named(PAGE, &format!("{thing}-badge")))
-		.into_any_element()
+fn switcher_badge(text: SharedString, is_plan: bool, thing: &str, key: &str, window: &mut Window, cx: &mut App) -> AnyElement {
+	let (bg, ink, radius) = {
+		let tokens = &cx.look().tokens;
+		// The status color's words on its wash, judged as the wash is seen over the window's background.
+		let (wash, color) = if is_plan { (tokens.status.right_wash, tokens.status.right) } else { (tokens.status.soon.opacity(0.18), tokens.status.soon) };
+		(wash, ensure_contrast(color, &[wash], 5.0, tokens.page()), tokens.radius.mark_key)
+	};
+	// A count that changes cross-fades where it stands.
+	let words = in_place(&format!("{key}:{thing}-badge"), (PAGE, &format!("{thing}-badge")), text, |text| Words::new(text.clone(), Role::Small, ink), window, cx);
+	div().flex_none().h(px(20.)).px(px(6.)).rounded(radius).bg(bg).flex().items_center().child(words).into_any_element()
 }
 
 #[cfg(test)]

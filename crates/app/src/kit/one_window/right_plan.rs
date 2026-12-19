@@ -3,9 +3,10 @@
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Hsla, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, ElementId, Hsla, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::files_column::KeyCallback;
+use crate::kit::in_place::in_place;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::sheet::{inset, sheet};
@@ -14,6 +15,10 @@ use crate::kit::words::{Role, Words};
 use crate::kit::writing_row::OnPress;
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
+use crate::look::tint::mix;
+use crate::motion::fill::sliding;
+use crate::motion::glide::glide_open_held_staged;
+use crate::motion::{Travel, to};
 use crate::records::lesson::KeptItem;
 
 /// One step rendered inside the right-column `Plan` card.
@@ -78,22 +83,29 @@ impl RightPlanData {
 }
 
 /// Renders the `Plan` tab body: the open problem's card, the `Plan` card, and the `Kept` card
-/// beneath them whenever kept takeaways exist.
+/// beneath them: its room glides open as the first takeaway is kept and the card fades in once it
+/// is open; as the last goes the card fades out and then the room glides shut.
 pub(crate) fn right_plan_tab_body(problem: Option<AnyElement>, plan: Option<&RightPlanData>, kept: &[KeptItem], space_color: Option<usize>, window: &mut Window, cx: &mut App) -> AnyElement {
-	v_flex()
-		.w_full()
-		.gap(px(12.))
-		.children(problem)
-		.children(plan.map(|plan| right_plan_card(plan, space_color, cx)))
-		.children(right_kept_card(kept, window, cx))
-		.into_any_element()
+	let cards = v_flex().w_full().gap(px(12.)).children(problem).children(plan.map(|plan| right_plan_card(plan, space_color, window, cx)));
+	// The gap above `Kept` sits inside its box, so a shut one leaves none.
+	let kept = glide_open_held_staged(
+		"ow-right:kept",
+		(!kept.is_empty()).then(|| kept.to_vec()),
+		|kept, window, cx| div().w_full().pt(px(12.)).children(right_kept_card(&kept, window, cx)).into_any_element(),
+		window,
+		cx,
+	);
+	v_flex().w_full().child(cards).child(kept).into_any_element()
 }
 
 /// Renders the hug-content `Plan` card (`Step N` header, optional `Plan map`,
-/// permanent `End plan`, and aligned vertical step or homework problem rows).
-pub(crate) fn right_plan_card(plan: &RightPlanData, space_color: Option<usize>, cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let space_fill = space_color.map_or(tokens.text.one, |i| tokens.spaces[i % tokens.spaces.len()].fill);
+/// permanent `End plan`, and aligned vertical step or homework problem rows). The lit row's fill
+/// slides to the next as the current step moves on.
+pub(crate) fn right_plan_card(plan: &RightPlanData, space_color: Option<usize>, window: &mut Window, cx: &mut App) -> AnyElement {
+	let (one, two, space_fill, well, radius_row) = {
+		let tokens = &cx.look().tokens;
+		(tokens.text.one, tokens.text.two, space_color.map_or(tokens.text.one, |i| tokens.spaces[i % tokens.spaces.len()].fill), tokens.surface.well, tokens.radius.row)
+	};
 
 	let map_btn = (!plan.is_homework && plan.show_map)
 		.then(|| {
@@ -103,8 +115,8 @@ pub(crate) fn right_plan_card(plan: &RightPlanData, space_color: Option<usize>, 
 					.snug()
 					.px(px(10.))
 					.gap(px(6.))
-					.child(PixelIcon::new(PixelGlyph::Branch).size(px(13.)).color(tokens.text.two))
-					.child(Words::new("Plan map", Role::Key, tokens.text.one).named("lesson", "plan-map-label"))
+					.child(PixelIcon::new(PixelGlyph::Branch).size(px(13.)).color(two))
+					.child(Words::new("Plan map", Role::Key, one).named("lesson", "plan-map-label"))
 					.on_click(move |_, window, cx| on_map(window, cx)),
 			)
 		})
@@ -116,34 +128,32 @@ pub(crate) fn right_plan_card(plan: &RightPlanData, space_color: Option<usize>, 
 			.snug()
 			.px(px(10.))
 			.disabled(plan.busy)
-			.child(Words::new("End plan", Role::Key, tokens.text.one).named("lesson", "end-plan"));
+			.child(Words::new("End plan", Role::Key, one).named("lesson", "end-plan"));
 		if !plan.busy {
 			k = k.on_click(move |_, window, cx| on_end(window, cx));
 		}
 		k
 	});
 
+	let head_words = in_place("plan-head", ("ow-right", "plan-head"), plan.header_label(), |text| Words::new(text.clone(), Role::Section, one), window, cx);
 	let head = h_flex()
 		.w_full()
 		.flex_wrap()
 		.items_center()
 		.justify_between()
 		.gap(px(8.))
-		.child(Words::new(plan.header_label(), Role::Section, tokens.text.one).named("ow-right", "plan-head"))
+		.child(head_words)
 		.child(h_flex().flex_none().items_center().gap(px(6.)).children(map_btn).children(end_btn));
 
-	let rows: Vec<AnyElement> = if plan.is_homework && !plan.problems.is_empty() {
-		plan.problems
-			.iter()
-			.map(|item| homework_row(item, plan.problems_blocked, space_fill, plan.on_pick_problem.as_ref(), cx))
-			.collect()
+	let homework = plan.is_homework && !plan.problems.is_empty();
+	let (rows, lit): (Vec<AnyElement>, Option<usize>) = if homework {
+		let rows = plan.problems.iter().map(|item| homework_row(item, plan.problems_blocked, space_fill, plan.on_pick_problem.as_ref(), window, cx)).collect();
+		(rows, plan.problems.iter().position(|item| item.open))
 	} else {
-		plan.steps
-			.iter()
-			.enumerate()
-			.map(|(idx, step)| plan_step_row(idx, step, space_fill, plan.on_jump_step.as_ref(), cx))
-			.collect()
+		let rows = plan.steps.iter().enumerate().map(|(idx, step)| plan_step_row(idx, step, space_fill, plan.on_jump_step.as_ref(), window, cx)).collect();
+		(rows, plan.steps.iter().position(|step| step.current))
 	};
+	let rows = sliding("plan-lit", v_flex().w_full().gap(px(4.)).children(rows), lit, well, radius_row, window, cx);
 
 	sheet(cx)
 		.id(reg("ow-right:plan"))
@@ -153,9 +163,62 @@ pub(crate) fn right_plan_card(plan: &RightPlanData, space_color: Option<usize>, 
 		.flex()
 		.flex_col()
 		.child(head)
-		.child(v_flex().w_full().gap(px(4.)).children(rows))
+		.child(rows)
 		.test_support()
 		.into_any_element()
+}
+
+/// What a step's or problem's mark shows.
+#[derive(Clone, Copy, PartialEq)]
+enum Mark {
+	Done,
+	Current,
+	Upcoming,
+}
+
+/// A step's or problem's mark: a check when done, a dot in the space's color when current, a dot
+/// at the edge's tone after. A change fades from one to the other, never in one frame, mixing the
+/// dot's color channel by channel so it moves evenly. A dot that gives way to the check keeps its
+/// color, so it fades out in one move and not two.
+fn mark(id: &str, state: Mark, space_fill: Hsla, window: &mut Window, cx: &mut App) -> AnyElement {
+	let (edge, check_ink, key) = (cx.look().tokens.surface.edge, cx.look().tokens.text.two, cx.look().moves.key);
+	let (done, lit) = window.with_element_namespace(ElementId::Name(format!("plan-mark:{id}").into()), |window| {
+		let wanted = if state == Mark::Current { 1. } else { 0. };
+		let kept = window.use_keyed_state("lit", cx, |_, _| wanted);
+		let lit = if state == Mark::Done { *kept.read(cx) } else { wanted };
+		kept.update(cx, |kept, _| *kept = lit);
+		let done = to("done", if state == Mark::Done { 1. } else { 0. }, key, Travel::Tone, window, cx);
+		(done, to("lit", lit, key, Travel::Tone, window, cx))
+	});
+	let centered = || div().absolute().top_0().left_0().size_full().flex().items_center().justify_center();
+	let check = (done > 0.).then(|| centered().opacity(done).child(PixelIcon::new(PixelGlyph::Check).size(px(13.)).color(check_ink)));
+	let dot = (done < 1.).then(|| centered().opacity(1. - done).child(div().size(px(8.)).flex_none().rounded_full().bg(mix(edge, space_fill, lit))));
+	div().relative().w(px(16.)).h(px(24.)).flex_none().children(dot).children(check).into_any_element()
+}
+
+/// How a step's or problem's words stand.
+#[derive(Clone, Copy, PartialEq)]
+enum Ink {
+	/// The lit row's, in Medium.
+	Lit,
+	Bright,
+	Quiet,
+}
+
+/// A step's or problem's words, which cross-fade where they stand as their text or look changes.
+fn label(id: &str, thing: &str, title: SharedString, ink: Ink, window: &mut Window, cx: &mut App) -> AnyElement {
+	let (one, two) = (cx.look().tokens.text.one, cx.look().tokens.text.two);
+	in_place(
+		id,
+		("lesson", thing),
+		(title, ink),
+		|(title, ink): &(SharedString, Ink)| {
+			let words = Words::new(title.clone(), Role::Ui, if *ink == Ink::Quiet { two } else { one }).wraps();
+			if *ink == Ink::Lit { words.medium() } else { words }
+		},
+		window,
+		cx,
+	)
 }
 
 fn plan_step_row(
@@ -163,21 +226,27 @@ fn plan_step_row(
 	step: &RightPlanStep,
 	space_fill: Hsla,
 	on_jump: Option<&KeyCallback>,
-	cx: &App,
+	window: &mut Window,
+	cx: &mut App,
 ) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let marker: AnyElement = if step.done {
-		PixelIcon::new(PixelGlyph::Check).size(px(13.)).color(tokens.text.two).into_any_element()
+	let state = if step.done {
+		Mark::Done
 	} else if step.current {
-		div().size(px(8.)).flex_none().rounded_full().bg(space_fill).into_any_element()
+		Mark::Current
 	} else {
-		div().size(px(8.)).flex_none().rounded_full().bg(tokens.surface.edge).into_any_element()
+		Mark::Upcoming
 	};
-	let marker_slot = div().w(px(16.)).h(px(24.)).flex_none().flex().items_center().justify_center().child(marker);
+	let marker_slot = mark(&step.id, state, space_fill, window, cx);
 
-	let ink = if step.current || (step.done && step.jump_to.is_some()) { tokens.text.one } else { tokens.text.two };
-	let title = Words::new(step.title.clone(), Role::Ui, ink).named("lesson", &format!("plan-{idx}")).wraps();
-	let title = if step.current { title.medium() } else { title };
+	let ink = if step.current {
+		Ink::Lit
+	} else if step.done && step.jump_to.is_some() {
+		Ink::Bright
+	} else {
+		Ink::Quiet
+	};
+	let title = label(&format!("plan-title:{}", step.id), &format!("plan-{idx}"), step.title.clone(), ink, window, cx);
+	let radius_row = cx.look().tokens.radius.row;
 
 	let row = h_flex()
 		.id(reg(&format!("lesson:plan-{idx}-cell")))
@@ -187,8 +256,7 @@ fn plan_step_row(
 		.px(px(8.))
 		.py(px(6.))
 		.gap(px(10.))
-		.rounded(tokens.radius.row)
-		.when(step.current, |d| d.bg(tokens.surface.well))
+		.rounded(radius_row)
 		.child(marker_slot)
 		.child(div().flex_1().min_w_0().child(title))
 		.test_support();
@@ -219,27 +287,28 @@ fn homework_row(
 	blocked: Option<&'static str>,
 	space_fill: Hsla,
 	on_pick: Option<&KeyCallback>,
-	cx: &App,
+	window: &mut Window,
+	cx: &mut App,
 ) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let marker: AnyElement = if item.done {
-		PixelIcon::new(PixelGlyph::Check).size(px(13.)).color(tokens.text.two).into_any_element()
+	let state = if item.done {
+		Mark::Done
 	} else if item.open {
-		div().size(px(8.)).flex_none().rounded_full().bg(space_fill).into_any_element()
+		Mark::Current
 	} else {
-		div().size(px(8.)).flex_none().rounded_full().bg(tokens.surface.edge).into_any_element()
+		Mark::Upcoming
 	};
-	let marker_slot = div().w(px(16.)).h(px(24.)).flex_none().flex().items_center().justify_center().child(marker);
-	let ink = if item.open { tokens.text.one } else { tokens.text.two };
-	let num = Words::new(item.number.clone(), Role::Count, ink).named("lesson", &format!("problem-{}-number", item.number));
-	let name = (item.title != item.number).then(|| {
-		let w = Words::new(item.title.clone(), Role::Ui, ink).named("lesson", &format!("problem-{}-title", item.number)).wraps();
-		if item.open { w.medium() } else { w }
-	});
+	let marker_slot = mark(&format!("problem-{}", item.number), state, space_fill, window, cx);
+	let ink = if item.open { Ink::Lit } else { Ink::Quiet };
+	let (one, two, key) = (cx.look().tokens.text.one, cx.look().tokens.text.two, cx.look().moves.key);
+	let lit = window.with_element_namespace(ElementId::Name(format!("plan-number:{}", item.number).into()), |window| to("lit", if item.open { 1. } else { 0. }, key, Travel::Tone, window, cx));
+	let number_ink = mix(two, one, lit);
+	let num = Words::new(item.number.clone(), Role::Count, number_ink).named("lesson", &format!("problem-{}-number", item.number));
+	let name = (item.title != item.number).then(|| label(&format!("problem-title:{}", item.number), &format!("problem-{}-title", item.number), item.title.clone(), ink, window, cx));
 	let tip = match blocked {
 		Some(why) if !item.open => format!("{}. {why}", item.title),
 		_ => item.title.to_string(),
 	};
+	let radius_row = cx.look().tokens.radius.row;
 	let content = h_flex()
 		.w_full()
 		.min_w_0()
@@ -247,8 +316,7 @@ fn homework_row(
 		.px(px(8.))
 		.py(px(6.))
 		.gap(px(10.))
-		.rounded(tokens.radius.row)
-		.when(item.open, |d| d.bg(tokens.surface.well))
+		.rounded(radius_row)
 		.child(marker_slot)
 		.child(div().flex_none().pt(px(2.)).child(num))
 		.children(name.map(|el| div().flex_1().min_w_0().child(el)));

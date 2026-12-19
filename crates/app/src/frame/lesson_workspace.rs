@@ -118,9 +118,11 @@ fn render_space_chat(
 	let kept_items = lesson_model.kept_items(cx);
 	let plan_data = lesson_model.plan_for_right(cx).map(|snap| build_right_plan(snap, &lesson_model.page, cx));
 	let accent = cx.look().tokens.spot(Some(progress_model.space.color_index));
-	let (has_active_plan, problem_id, over_chat) = {
+	let (has_active_plan, problem_id, over_chat, workspace_key) = {
 		let page = lesson_model.page.read(cx);
-		(page.has_active_plan(), page.homework.open_problem.as_ref().map(|p| p.tool_call_id.clone()), matches!(page.enlarged, Some((Enlarged::Problem, ..))))
+		// One column's motion states belong to one chat, so another chat's plan never moves into this one's.
+		let workspace_key = SharedString::from(format!("{}:{}", progress_model.space.id, page.chat_id.as_deref().unwrap_or_default()));
+		(page.has_active_plan(), page.homework.open_problem.as_ref().map(|p| p.tool_call_id.clone()), matches!(page.enlarged, Some((Enlarged::Problem, ..))), workspace_key)
 	};
 	// The problem's card is built only for the Plan tab, and never while it shows over the chat.
 	let card = |plan_tab: bool, window: &mut Window, cx: &mut App| (plan_tab && !over_chat).then(|| problem_card(&lesson_model.page, accent, window, cx)).flatten();
@@ -147,7 +149,7 @@ fn render_space_chat(
 			});
 			let right = right_workspace_column(
 				RightWorkspaceModel {
-					workspace_key: progress_model.space.id.clone(),
+					workspace_key: workspace_key.clone(),
 					space_color: Some(progress_model.space.color_index),
 					active_tab: progress_model.right_tab,
 					plan: plan_data,
@@ -176,7 +178,7 @@ fn render_space_chat(
 				});
 				right_workspace_column(
 					RightWorkspaceModel {
-						workspace_key: progress_model.space.id.clone(),
+						workspace_key: workspace_key.clone(),
 						space_color: Some(progress_model.space.color_index),
 						active_tab: RightTab::Plan,
 						plan: plan_data,
