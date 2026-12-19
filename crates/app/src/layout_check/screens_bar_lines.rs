@@ -5,10 +5,11 @@
 //! from its limit keeps its form. A page change takes the new page's form on its first frame, and
 //! moves no part of the bar in one frame.
 
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, Bounds, Entity, HeadlessAppContext, Pixels, px};
 use gs_base::clock;
 
+use super::lesson_fixture::CHAT_ID;
 use super::rules::{self, Found};
 use super::screens_deadlines::prepare_deadline_detail;
 use super::screens_graph::large_space_graph_fixture;
@@ -724,47 +725,14 @@ fn the_bar_keeps_one_line_while_the_sidebar_stands_beside_the_page() {
 /// asks for.
 #[test]
 fn find_opening_in_a_chat_drops_the_tabs_whole() {
-	use gpui_kit::test::TestQueryExt as _;
-
 	use super::screens_chat_first_shots::open_space_chat;
 	let now = clock::now_ms();
 	let (mut cx, window, frame) = open_space_chat(1100., 600., now, None);
 	assert!(!is_two_lines(&mut cx, window), "the chat's bar starts on one line at 1100 points");
-	let laid = |cx: &mut HeadlessAppContext| -> Vec<(String, f32, f32)> {
-		let laid: Vec<(String, Bounds<Pixels>)> = cx
-			.update_window(window, |_, window, _| {
-				window
-					.elements()
-					.into_iter()
-					.filter_map(|el| match el.path().last() {
-						Some(gpui_kit::ElementId::Name(name)) => name.strip_prefix("tab-tile:").map(|key| (key.to_owned(), el.bounds())),
-						_ => None,
-					})
-					.collect()
-			})
-			.unwrap();
-		tiles(cx, window)
-			.into_iter()
-			.filter(|(_, span)| span.size.width > px(0.5))
-			.map(|(name, span)| {
-				let key = name.trim_start_matches("tab-shown:").to_owned();
-				let full = laid.iter().find(|(laid, _)| *laid == key).map_or(f32::from(span.size.width), |(_, bounds)| f32::from(bounds.size.width));
-				(key, f32::from(span.size.width), full)
-			})
-			.collect()
-	};
+	let laid = |cx: &mut HeadlessAppContext| -> Vec<(String, f32, f32)> { shown_tiles(cx, window).into_iter().map(|(key, span, full)| (key, f32::from(span.size.width), full)).collect() };
 	// Find opens with words the chat does not hold, as it does when it keeps the last ones looked for,
 	// so its count and steps stand beside the field.
-	let page = cx.update(|cx| frame.read(cx).lesson().clone());
-	cx.update_window(window, |_, window, cx| {
-		page.update(cx, |page, cx| page.toggle_find(window, cx));
-		if let Some(find) = &page.read(cx).find {
-			let field = find.field.clone();
-			field.update(cx, |input, cx| input.set_value("Round 7", window, cx));
-		}
-		frame.update(cx, |frame, cx| frame.take_keys(window, cx));
-	})
-	.unwrap();
+	toggle_find(&mut cx, window, &frame, Some("Round 7"));
 	let mut film = Vec::new();
 	for _ in 0..240 {
 		if !super::step_asked(&mut cx, window) {
@@ -797,4 +765,221 @@ fn find_opening_in_a_chat_drops_the_tabs_whole() {
 	}
 	assert!(!film.is_empty(), "opening Find asked no frames");
 	assert!(breaches.is_empty(), "{} frames; at rest {rest:?}:\n{}", film.len(), breaches.join("\n"));
+}
+
+/// Opens or closes the chat's Find, opening it on `words` if any, and hands it the keys.
+fn toggle_find(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, words: Option<&str>) {
+	let page = cx.update(|cx| frame.read(cx).lesson().clone());
+	cx.update_window(window, |_, window, cx| {
+		page.update(cx, |page, cx| page.toggle_find(window, cx));
+		if let (Some(find), Some(words)) = (&page.read(cx).find, words) {
+			let field = find.field.clone();
+			field.update(cx, |input, cx| input.set_value(words, window, cx));
+		}
+		frame.update(cx, |frame, cx| frame.take_keys(window, cx));
+	})
+	.unwrap();
+}
+
+/// Each tab tag on one frame: its name, how wide its room is, and the ink drawn in what shows of
+/// it in `picture`, the largest step between two pixels side by side or one above the other.
+fn tag_inks(cx: &mut HeadlessAppContext, window: AnyWindowHandle, picture: &headless::Picture) -> Vec<(String, f32, i32)> {
+	let pixel = |x: u32, y: u32| -> [i32; 3] {
+		let pixel = picture.image.get_pixel(x, y).0;
+		[0, 1, 2].map(|channel| i32::from(pixel[channel]))
+	};
+	let step = |a: [i32; 3], b: [i32; 3]| (0..3).map(|channel| (a[channel] - b[channel]).abs()).max().unwrap_or(0);
+	found(cx, window)
+		.iter()
+		.filter_map(|el| el.name.strip_prefix("reg:clip:bar-share:").map(|thing| (thing.to_owned(), el)))
+		.map(|(thing, room)| {
+			let shown = room.shown();
+			let at = |edge: Pixels| (f32::from(edge) * picture.scale).round() as u32;
+			let (left, right, top, bottom) = (at(shown.left()), at(shown.right()), at(shown.top()), at(shown.bottom()));
+			let ink = (left..right.saturating_sub(1))
+				.flat_map(|x| (top + 1..bottom.saturating_sub(2)).map(move |y| (x, y)))
+				.map(|(x, y)| step(pixel(x, y), pixel(x + 1, y)).max(step(pixel(x, y), pixel(x, y + 1))))
+				.max()
+				.unwrap_or(0);
+			(thing, f32::from(room.bounds.size.width), ink)
+		})
+		.collect()
+}
+
+/// The frames of `film` (each frame's `tag_inks`, a frame at rest first and last) where a tag's
+/// words show, ink of more than 12 levels, while its room is open less than a part's room is
+/// before it may fade in (`motion::room`), less half a point; a tag's whole width is the widest its
+/// room is seen. Also how many frames show a tag's room on its way.
+fn tags_shown_cut(film: &[Vec<(String, f32, i32)>]) -> (Vec<String>, usize) {
+	let whole = |thing: &str| film.iter().flatten().filter(|(seen, ..)| seen == thing).map(|(_, open, _)| *open).fold(0., f32::max);
+	let cut = film
+		.iter()
+		.enumerate()
+		.flat_map(|(at, frame)| frame.iter().map(move |tag| (at, tag)))
+		.filter(|(_, (thing, open, ink))| *ink > 12 && *open < whole(thing) * crate::motion::room::OPEN_BEFORE_FADE - 0.5)
+		.map(|(at, (thing, open, ink))| format!("film frame {at} (0 at rest before): {thing} shows ink {ink} levels deep with {open:.1} of its {:.1} points open", whole(thing)))
+		.collect();
+	let on_their_way = film.iter().filter(|frame| frame.iter().any(|(thing, open, _)| *open > 0.5 && *open < whole(thing) - 0.5)).count();
+	(cut, on_their_way)
+}
+
+/// The chat of the views' data at `width` by `height`, at rest.
+fn chat_at(width: f32, height: f32) -> (HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
+	let (mut cx, window, frame) = super::open_in(gpui_kit::size(px(width), px(height)), |_| super::views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	super::lesson_views::load_arrival(&mut cx, &frame);
+	settle(&mut cx, window);
+	(cx, window, frame)
+}
+
+/// A tab's tags open their room before their words fade in, and their words fade out before their
+/// room closes: opening Find in a chat at 1100 points, which takes the bar to two lines and gives
+/// the tabs their tags, then dragging the window's edge to under 1080 points, where the tags leave,
+/// no frame shows a tag's words cut by its room.
+#[test]
+fn a_tabs_tags_never_show_cut_by_their_room() {
+	let (mut cx, window, frame) = chat_at(1100., 600.);
+	let mut breaches = Vec::new();
+	for flow in ["opening Find", "dragging the window's edge to under 1080 points"] {
+		let picture = headless::capture(&mut cx, window);
+		let mut film = vec![tag_inks(&mut cx, window, &picture)];
+		let mut drag = [1090., 1080., 1070., 1060.].into_iter();
+		if flow == "opening Find" {
+			toggle_find(&mut cx, window, &frame, None);
+		}
+		// Every frame, as the field's caret keeps the window drawing.
+		for _ in 0..150 {
+			if flow != "opening Find"
+				&& let Some(width) = drag.next()
+			{
+				super::resize(&mut cx, window, gpui_kit::size(px(width), px(600.)));
+			}
+			next_frame(&mut cx, window);
+			let picture = headless::capture(&mut cx, window);
+			film.push(tag_inks(&mut cx, window, &picture));
+		}
+		settle(&mut cx, window);
+		let picture = headless::capture(&mut cx, window);
+		film.push(tag_inks(&mut cx, window, &picture));
+		let (cut, on_their_way) = tags_shown_cut(&film);
+		assert!(on_their_way > 4, "{flow}: the tags' rooms moved on only {on_their_way} frames, so nothing was checked");
+		breaches.extend(cut.into_iter().map(|cut| format!("{flow}, {cut}")));
+	}
+	assert!(breaches.is_empty(), "{} breaches:\n{}", breaches.len(), breaches.join("\n"));
+}
+
+/// Each tile the row shows, by its key, with its span as drawn and its width as laid out.
+fn shown_tiles(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Vec<(String, Bounds<Pixels>, f32)> {
+	let laid: Vec<(String, Bounds<Pixels>)> = cx
+		.update_window(window, |_, window, _| {
+			window
+				.elements()
+				.into_iter()
+				.filter_map(|el| match el.path().last() {
+					Some(gpui_kit::ElementId::Name(name)) => name.strip_prefix("tab-tile:").map(|key| (key.to_owned(), el.bounds())),
+					_ => None,
+				})
+				.collect()
+		})
+		.unwrap();
+	tiles(cx, window)
+		.into_iter()
+		.filter(|(_, span)| span.size.width > px(0.5))
+		.map(|(name, span)| {
+			let key = name.trim_start_matches("tab-shown:").to_owned();
+			let full = laid.iter().find(|(laid, _)| *laid == key).map_or(f32::from(span.size.width), |(_, bounds)| f32::from(bounds.size.width));
+			(key, span, full)
+		})
+		.collect()
+}
+
+/// What of the bar breaks on this frame: a tab or the words in the row drawn past the window's
+/// edge, over another tab's or over a key outside the row, or a tab cut by more than 4 points of
+/// its width. Gives the tabs shown, by key.
+fn bar_breaks(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> (Vec<String>, Vec<String>) {
+	let edge = cx.update_window(window, |_, window, _| f32::from(window.viewport_size().width)).unwrap();
+	let keys: Vec<(String, Bounds<Pixels>)> = shown_parts(cx, window).into_iter().filter(|(name, _)| name != "reg:tab-row").collect();
+	let tabs = shown_tiles(cx, window);
+	let mut breaks = Vec::new();
+	for (at, (key, span, laid)) in tabs.iter().enumerate() {
+		if f32::from(span.right()) > edge + 0.5 {
+			breaks.push(format!("{key} ends at {:.1}, past the window's edge at {edge}", f32::from(span.right())));
+		}
+		if laid - f32::from(span.size.width) > 4. {
+			breaks.push(format!("{key} is cut to {:.1} of {laid:.1} points", f32::from(span.size.width)));
+		}
+		let over = |other: &Bounds<Pixels>| {
+			let overlap = span.intersect(other);
+			overlap.size.width > px(0.5) && overlap.size.height > px(0.5)
+		};
+		breaks.extend(tabs[at + 1..].iter().filter(|(_, other, _)| over(other)).map(|(other, _, _)| format!("{key} overlaps the tab {other}")));
+		breaks.extend(keys.iter().filter(|(_, other)| over(other)).map(|(other, _)| format!("{key} overlaps {other}")));
+	}
+	// The words the row draws, as far as their clips show them: names, tags and the chat's crumb.
+	let words: Vec<(String, Bounds<Pixels>)> = rules::within(bar(cx, window), "reg:tab-row")
+		.into_iter()
+		.filter(|el| el.name.starts_with("txt:"))
+		.map(|el| (el.name.clone(), el.shown()))
+		.filter(|(_, shown)| shown.size.width > px(0.5) && shown.size.height > px(0.5))
+		.collect();
+	for (at, (name, shown)) in words.iter().enumerate() {
+		if f32::from(shown.right()) > edge + 0.5 {
+			breaks.push(format!("the words {name} end at {:.1}, past the window's edge at {edge}", f32::from(shown.right())));
+		}
+		let over = |other: &Bounds<Pixels>| {
+			let overlap = shown.intersect(other);
+			overlap.size.width > px(0.5) && overlap.size.height > px(0.5)
+		};
+		breaks.extend(words[at + 1..].iter().filter(|(_, other)| over(other)).map(|(other, _)| format!("the words {name} overlap {other}")));
+		breaks.extend(keys.iter().filter(|(_, other)| over(other)).map(|(other, _)| format!("the words {name} overlap {other}")));
+	}
+	(breaks, tabs.into_iter().map(|(key, _, _)| key).collect())
+}
+
+/// A window that jumps to a new size, as macOS tiling or leaving full screen makes it, while the bar
+/// is two lines: on every frame after, the bar stays inside the window, no tab overlaps another
+/// part, no tab or tag is cut, and no tab that shows goes and comes back. Also with Find just
+/// closed, while the bar is on its way back to one line.
+#[test]
+fn a_one_step_resize_keeps_the_bar_whole_inside_the_window() {
+	let mut breaches = Vec::new();
+	for (flow, to, close_first) in [("1100 to 720 with Find open", (720., 560.), false), ("to 900 six frames after Find closed", (900., 600.), true)] {
+		let (mut cx, window, frame) = chat_at(1100., 600.);
+		toggle_find(&mut cx, window, &frame, None);
+		settle(&mut cx, window);
+		assert!(is_two_lines(&mut cx, window), "{flow}: Find takes the chat's bar to two lines at 1100 points");
+		let picture = headless::capture(&mut cx, window);
+		let mut tags = vec![tag_inks(&mut cx, window, &picture)];
+		if close_first {
+			toggle_find(&mut cx, window, &frame, None);
+			for _ in 0..6 {
+				next_frame(&mut cx, window);
+			}
+		}
+		super::resize(&mut cx, window, gpui_kit::size(px(to.0), px(to.1)));
+		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+		let mut seen: Vec<Vec<String>> = Vec::new();
+		for at in 0..120 {
+			if at > 0 {
+				next_frame(&mut cx, window);
+			}
+			let (breaks, shown) = bar_breaks(&mut cx, window);
+			breaches.extend(breaks.into_iter().map(|what| format!("{flow}, frame {at}: {what}")));
+			seen.push(shown);
+			let picture = headless::capture(&mut cx, window);
+			tags.push(tag_inks(&mut cx, window, &picture));
+		}
+		settle(&mut cx, window);
+		let picture = headless::capture(&mut cx, window);
+		tags.push(tag_inks(&mut cx, window, &picture));
+		breaches.extend(tags_shown_cut(&tags).0.into_iter().map(|cut| format!("{flow}, {cut}")));
+		let keys: std::collections::BTreeSet<&String> = seen.iter().flatten().collect();
+		for key in keys {
+			let shows: Vec<bool> = seen.iter().map(|shown| shown.contains(key)).collect();
+			let comes_back = shows.windows(2).filter(|pair| !pair[0] && pair[1]).count();
+			if shows[0] && comes_back > 0 || comes_back > 1 {
+				breaches.push(format!("{flow}: {key} goes and comes back: {shows:?}"));
+			}
+		}
+	}
+	assert!(breaches.is_empty(), "{} breaches:\n{}", breaches.len(), breaches[..breaches.len().min(40)].join("\n"));
 }

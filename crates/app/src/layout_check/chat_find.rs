@@ -619,3 +619,72 @@ fn find_in_the_bar_opens_and_closes_as_one_piece() {
 	faults.extend(bar_film_faults(&closing, &parts, false));
 	assert!(faults.is_empty(), "{}", faults.join("\n"));
 }
+
+/// Closing, Find in the bar fades out where it stands before its room starts to shut: on no frame
+/// its room asks for, with a typed word and with the empty field's hint, does the field's text or
+/// the count show more than a tenth of itself while the room is narrower than at rest. Frames near
+/// the end, where the key's own word comes back in the field's place, are not judged for the field.
+#[test]
+fn find_in_the_bar_fades_before_its_room_shuts() {
+	let (mut cx, window, frame) = open(WIDE, |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	load_arrival(&mut cx, &frame);
+	settle(&mut cx, window);
+	let rest = |cx: &mut HeadlessAppContext| {
+		cx.background_executor.advance_clock(Duration::from_secs(1));
+		settle(cx, window);
+	};
+	let key_w = bounds_named(&mut cx, window, "ctl:head:find").map_or(0., |key| f32::from(key.size.width));
+	let room_named = "reg:clip:bar-word:head:find";
+	let mut faults = Vec::new();
+	for word in [None, Some("rule")] {
+		click_in_sight(&mut cx, window, ctl("head", "find"));
+		pointer_away(&mut cx, window);
+		rest(&mut cx);
+		if let Some(word) = word {
+			cx.update_window(window, |_, window, cx| window.input(word, cx)).unwrap();
+			cx.run_until_parked();
+			rest(&mut cx);
+		}
+		let flow = word.map_or("the empty field".to_owned(), |word| format!("with {word:?} typed"));
+		// The field's text, inside its padding.
+		let text_in = |well: Bounds<Pixels>| Bounds { origin: point(well.left() + px(12.), well.top() + px(4.)), size: size(well.size.width - px(24.), well.size.height - px(8.)) };
+		let picture = headless::capture(&mut cx, window);
+		let well = bounds_named(&mut cx, window, "ctl:head:find-field").expect("open Find has a field");
+		let text_open = ink(&picture, text_in(well));
+		let count_open = bounds_named(&mut cx, window, FIND_COUNT).map(|count| ink(&picture, count));
+		let room_open = bounds_named(&mut cx, window, room_named).map_or(0., |room| f32::from(room.size.width));
+		assert!(text_open > 1. && key_w > 0. && room_open > key_w, "{flow}: open Find shows no text in its field, or has no room");
+		assert_eq!(count_open.is_some(), word.is_some(), "{flow}: the count shows only with a word");
+		click_in_sight(&mut cx, window, ctl("head", "find-close"));
+		pointer_away(&mut cx, window);
+		let mut judged = 0;
+		for at in 0..120 {
+			if !step_asked(&mut cx, window) {
+				break;
+			}
+			let Some(room) = bounds_named(&mut cx, window, room_named) else { continue };
+			let room_w = f32::from(room.size.width);
+			if room_w > room_open - 0.5 {
+				continue;
+			}
+			judged += 1;
+			let picture = headless::capture(&mut cx, window);
+			let field = bounds_named(&mut cx, window, "ctl:head:find-field").filter(|well| f32::from(well.size.width) >= key_w + 28. && room_w >= key_w + (room_open - key_w) / 2.);
+			if let Some(well) = field {
+				let shows = ink(&picture, text_in(well).intersect(&room)) / text_open;
+				if shows > 0.1 {
+					faults.push(format!("{flow}, frame {at}: the field's text shows {shows:.2} of itself with its room cut to {room_w:.1} of {room_open:.1} points"));
+				}
+			}
+			if let (Some(open), Some(count)) = (count_open, bounds_named(&mut cx, window, FIND_COUNT)) {
+				let shows = ink(&picture, count.intersect(&room)) / open;
+				if shows > 0.1 {
+					faults.push(format!("{flow}, frame {at}: the count shows {shows:.2} of itself with its room cut to {room_w:.1} of {room_open:.1} points"));
+				}
+			}
+		}
+		assert!(judged > 4, "{flow}: Find's room shut over only {judged} frames, so nothing was checked");
+		rest(&mut cx);
+	}
+	assert!(faults.is_empty(), "{} faults:\n{}", faults.len(), faults.join("\n"));
+}

@@ -58,7 +58,8 @@ pub(crate) fn tokens() -> Tokens {
 		active_spot: text.one,
 		tint: color,
 		ground: Ground::start(),
-		glass: glass_looks(color, Ground::start()),
+		frost: Ground::start().frost(),
+		glass: glass_looks(color, Ground::start().frost()),
 		fonts: Fonts { ui: "Geist", reading: "Literata".into(), mono: "Monaspace Neon" },
 		type_: base_type,
 		base_type,
@@ -171,16 +172,16 @@ pub(crate) fn words(color: Hsla) -> TextTiers {
 	}
 }
 
-/// The glass parts for the window's tint `color` over `ground`. The lit tile and the lesson carry
-/// a trace of the space's color, and on a picture a key's glass is frosted (`frost`), which
-/// `Tokens::follow_tint` keeps in step. A key's glass has a stronger light from above than a box's
+/// The glass parts for the window's tint `color`. The lit tile and the lesson carry a trace of the
+/// space's color, and a key's glass lays `frost` of its frost gray under its fill (`Tokens::frost`,
+/// which `Tokens::follow_tint` keeps in step). A key's glass has a stronger light from above than a box's
 /// and a clear rim at its top, so it reads as a thing to press, with no shadow, lip or color of
 /// its own.
-pub(crate) fn glass_looks(color: Hsla, ground: Ground) -> GlassLooks {
+pub(crate) fn glass_looks(color: Hsla, frost: f32) -> GlassLooks {
 	let rim = |top: f32, bottom: f32| Some(Rim { top: white(top), bottom: white(bottom) });
 	let trace = Some(color.opacity(TRACE));
 	let part = |fill: Hsla, light: Light, tint: Option<Hsla>, rim: Option<Rim>, radius: f32| Glass::new(fill, light, tint, rim, px(radius));
-	let frost = frost(ground);
+	let frost = frost_gray(frost);
 	let key = |fill: Hsla, tint: Option<Hsla>, rim: Option<Rim>, radius: f32| Glass { frost, ..part(fill, KEY_LIGHT, tint, rim, radius) };
 	let tile = key(white(TILE_WHITE), None, rim(0.24, 0.06), 10.);
 	GlassLooks {
@@ -198,14 +199,13 @@ pub(crate) fn glass_looks(color: Hsla, ground: Ground) -> GlassLooks {
 }
 
 /// A plain key's white over its ground.
-const TILE_WHITE: f32 = 0.07;
+pub(crate) const TILE_WHITE: f32 = 0.07;
 
-/// The gray a key lays under its fill on `ground` (`Ground::frost`): on a picture below the start
-/// darkness, the gray under which a plain key shows the page's gray at the start darkness. So the
-/// key holds the picture's colors back, and where it lightens a key, over a dark part of the
-/// picture, the key's words stand on no lighter a ground than that page.
-fn frost(ground: Ground) -> Option<Hsla> {
-	let share = ground.frost();
+/// The gray a key lays under its fill, at `share` (`Ground::frost`): the gray under which a plain
+/// key shows the page's gray at the start darkness. So the key holds the picture's colors back,
+/// and where it lightens a key, over a dark part of the picture, the key's words stand on no
+/// lighter a ground than that page.
+fn frost_gray(share: f32) -> Option<Hsla> {
 	(share > 0.).then(|| gpui_kit::hsla(0., 0., (start_gray() - TILE_WHITE) / (1. - TILE_WHITE), share))
 }
 

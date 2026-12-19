@@ -157,7 +157,7 @@ impl Ground {
 }
 
 /// The most of its frost gray a key lays under its fill over a picture.
-const FROST_MOST: f32 = 0.7;
+const FROST_MOST: f32 = 0.85;
 
 /// The page's gray at the start darkness, 0 to 1, as a picture's page is judged there.
 pub(crate) fn start_gray() -> f32 {

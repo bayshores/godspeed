@@ -227,7 +227,7 @@ fn graph_word(frame: &Entity<Frame>, space_id: &SharedString, (on_graph, wide): 
 	let (frame, space_id) = (frame.clone(), space_id.clone());
 	BarWord::new("head:space-graph", width, move |window, cx| {
 		let ink = cx.look().tokens.bar.ink;
-		let hint = (wide > 0.).then(|| keys::bar_keycap("jump-graph", ink, "head", "graph-key")).flatten().map(|cap| if wide >= 1. { cap } else { bar_tile::sharing(cap, "graph-key", keys::bar_keycap_width("jump-graph", window, cx), wide) });
+		let hint = (wide > 0.).then(|| keys::bar_keycap("jump-graph", ink, "head", "graph-key")).flatten().map(|cap| if wide >= 1. { cap } else { bar_tile::sharing(cap, "graph-key", keys::bar_keycap_width("jump-graph", window, cx), (wide, wide)) });
 		let (tip, page) = if on_graph { ("Back to space", SpacePage::Progress) } else { ("Graph", SpacePage::Graph) };
 		bar_tile::words("head", "space-graph", "Graph", cx).tip(tip).children(hint).on_click(go_to(&frame, Place::Space { id: space_id.clone(), page }, window)).into_any_element()
 	})
