@@ -7,6 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, ElementId, TestSupportExt as _, Window, div, px};
 
 use crate::kit::clipping;
+use crate::kit::words::Words;
 use crate::look::ActiveLook as _;
 use crate::look::moves::Move;
 use crate::motion::words::{Layer, Mixed, Pace, WordsChange};
@@ -23,6 +24,14 @@ impl Named {
 	pub(crate) fn of<T>(page: &str, layer: &Layer<T>, live: bool) -> Named {
 		let page = if live { page.to_owned() } else { format!("{page}-leaving-{}", layer.change) };
 		Named { live, page }
+	}
+}
+
+impl Named {
+	/// `words` as this layer draws them: named `thing` in the page when live, and a layer on its way
+	/// out unnamed, so the layout gate never finds two words in one place.
+	pub(crate) fn words(&self, words: Words, thing: &str) -> AnyElement {
+		if self.live { words.named(&self.page, thing).into_any_element() } else { words.into_any_element() }
 	}
 }
 

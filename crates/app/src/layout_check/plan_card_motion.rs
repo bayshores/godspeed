@@ -130,10 +130,10 @@ fn cell(cx: &mut HeadlessAppContext, window: AnyWindowHandle, at: usize) -> Boun
 }
 
 /// Where the lit fill's middle is, down a column at `x` where only the fill can be drawn: the rows'
-/// right edge. The ground is what the last row shows there.
-fn lit_middle(picture: &Picture, rows: &[Bounds<Pixels>], x: Pixels) -> Option<f32> {
+/// right edge. The ground is what the row `bare` shows there, one the fill is not on.
+fn lit_middle(picture: &Picture, rows: &[Bounds<Pixels>], bare: usize, x: Pixels) -> Option<f32> {
 	let last = rows.last()?;
-	let ground = super::pixels::sample_pixel(picture, x, last.center().y);
+	let ground = super::pixels::sample_pixel(picture, x, rows[bare].center().y);
 	let (top, bottom) = (f32::from(rows[0].top()) - 2., f32::from(last.bottom()) + 2.);
 	let lit: Vec<f32> = (0..((bottom - top) * 2.) as u32).map(|step| top + step as f32 / 2.).filter(|y| max_channel_diff(super::pixels::sample_pixel(picture, x, px(*y)), ground) > 3).collect();
 	Some((lit.first()? + lit.last()?) / 2.)
@@ -154,7 +154,7 @@ fn film_fill(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frames: usize
 		if middles.len() % 4 == 0 {
 			keep_frame(&picture, "plan-fill", middles.len(), 260.);
 		}
-		if let Some(middle) = lit_middle(&picture, &rows, x) {
+		if let Some(middle) = lit_middle(&picture, &rows, 3, x) {
 			middles.push(middle);
 		}
 	}
@@ -171,7 +171,7 @@ fn the_lit_fill_slides_to_the_step_the_plan_moves_on_to() {
 	let rows = rows_now(&mut cx, window);
 	let x = rows[0].right() - px(4.);
 	let first = shot(&mut cx, window);
-	let before = lit_middle(&first, &rows, x).expect("the lit fill before the move");
+	let before = lit_middle(&first, &rows, 3, x).expect("the lit fill before the move");
 	assert!((before - middle_of(rows[0])).abs() < 2., "the fill starts on the current step: {before} against {}", middle_of(rows[0]));
 
 	change(&mut cx, &view, |probe| probe.plan = plan(2));
@@ -201,6 +201,70 @@ fn under_reduce_motion_the_fill_is_at_its_step_at_once() {
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0);
 }
 
+/// How far the lit fill's color is from the bare ground, at the last row's edge, on each of `frames`
+/// frames after the change, with where the fill's middle was seen while it was strong enough to see.
+fn film_fill_strength(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frames: usize) -> (Vec<u8>, Vec<f32>) {
+	let rows = rows_now(cx, window);
+	let x = rows[0].right() - px(4.);
+	let (mut strengths, mut middles) = (Vec::new(), Vec::new());
+	for _ in 0..frames {
+		step_frame(cx, window);
+		let picture = shot(cx, window);
+		let ground = super::pixels::sample_pixel(&picture, x, rows[0].center().y);
+		let strength = max_channel_diff(super::pixels::sample_pixel(&picture, x, rows[3].center().y), ground);
+		strengths.push(strength);
+		// A fill nearly gone is too faint to find the edges of.
+		if strength >= 8 {
+			middles.extend(lit_middle(&picture, &rows, 0, x));
+		}
+	}
+	(strengths, middles)
+}
+
+/// A fill that is on its way in or out goes by a tenth of its strength a frame at most, in one
+/// direction, through at least eight frames.
+fn fades(strengths: &[u8], going_in: bool) {
+	let (full, bare) = (*strengths.iter().max().unwrap(), *strengths.iter().min().unwrap());
+	assert!(full > 12 && bare <= 3, "the fill did not come and go: {strengths:?}");
+	let steps: Vec<i16> = strengths.windows(2).map(|pair| i16::from(pair[1]) - i16::from(pair[0])).collect();
+	let way = if going_in { 1 } else { -1 };
+	assert!(steps.iter().all(|step| step * way >= -1), "the fill turned back: {strengths:?}");
+	assert!(f32::from(steps.iter().map(|step| step.abs()).max().unwrap()) <= f32::from(full) * 0.1 * 1.15 + 1., "the fill changed too fast: {strengths:?}");
+	assert!(strengths.iter().filter(|level| **level > 3 && **level < full - 3).count() >= 8, "the fill was seen on its way for too few frames: {strengths:?}");
+}
+
+/// The fill was seen at least once, and always in one place, within a step's height of `row`.
+fn assert_in_place(middles: &[f32], row: Bounds<Pixels>, said: &str) {
+	let first = *middles.first().expect("the fill was never strong enough to see");
+	assert!(middles.iter().all(|middle| (middle - first).abs() < 1.), "{said}: {middles:?}");
+	assert!((first - middle_of(row)).abs() < f32::from(row.size.height), "the fill is not on its step: {first} against {}", middle_of(row));
+}
+
+#[test]
+fn the_lit_fill_fades_out_in_place_when_the_last_step_is_done() {
+	let (mut cx, window, view) = open_probe(3, false);
+	let rows = rows_now(&mut cx, window);
+	change(&mut cx, &view, |probe| probe.plan = finished());
+	let (strengths, middles) = film_fill_strength(&mut cx, window, 60);
+	fades(&strengths, false);
+	assert_in_place(&middles, rows[3], "the fill left its step as it faded");
+	settle(&mut cx, window);
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the plan asks for frames at rest");
+}
+
+#[test]
+fn the_lit_fill_fades_in_where_the_first_step_turns_current() {
+	let (mut cx, window, view) = open_probe(3, false);
+	change(&mut cx, &view, |probe| probe.plan = finished());
+	let _ = film_fill_strength(&mut cx, window, 60);
+	settle(&mut cx, window);
+	let rows = rows_now(&mut cx, window);
+	change(&mut cx, &view, |probe| probe.plan = plan(3));
+	let (strengths, middles) = film_fill_strength(&mut cx, window, 60);
+	fades(&strengths, true);
+	assert_in_place(&middles, rows[3], "the fill slid in from elsewhere");
+}
+
 /// The most any pixel changes from one frame to the next, and the most any changes from the first
 /// frame to another.
 fn steps_in(films: &[Vec<Rgba<u8>>]) -> (u8, u8) {
@@ -219,17 +283,11 @@ fn film_region(cx: &mut HeadlessAppContext, window: AnyWindowHandle, region: Bou
 		.collect()
 }
 
-/// No pixel of `films` changes by more than `share` of its whole change in one frame. A tenth is
-/// the rule for what comes or goes; a mark's two layers cross in the same pixels, which adds up
-/// to twice that where they overlap.
-fn at_most(share: f32, what: &str, films: &[Vec<Rgba<u8>>]) {
+/// No pixel of `films` changes by more than a tenth of its whole change in one frame.
+fn a_tenth_at_most(what: &str, films: &[Vec<Rgba<u8>>]) {
 	let (step, range) = steps_in(films);
 	assert!(range > 20, "{what} did not change: {range}");
-	assert!(f32::from(step) <= f32::from(range) * share * 1.15 + 3., "{what} changed {step} of {range} levels in one frame");
-}
-
-fn a_tenth_at_most(what: &str, films: &[Vec<Rgba<u8>>]) {
-	at_most(0.1, what, films);
+	assert!(f32::from(step) <= f32::from(range) * 0.1 * 1.15 + 3., "{what} changed {step} of {range} levels in one frame");
 }
 
 fn mark_region(row: Bounds<Pixels>) -> Bounds<Pixels> {
@@ -264,7 +322,7 @@ fn a_steps_mark_fades_to_done_and_to_current_by_a_tenth_a_frame_at_most() {
 		}
 		film.push(pixels_in(&picture, done));
 	}
-	at_most(0.2, "the mark of the step turning done", &film);
+	a_tenth_at_most("the mark of the step turning done", &film);
 	settle(&mut cx, window);
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0);
 }
@@ -359,7 +417,7 @@ fn film_kept(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str, f
 			if frame % 4 == 0 {
 				keep_frame(&picture, &format!("plan-kept-{name}"), frame, 420.);
 			}
-			let room = bounds_of(cx, window, ElementId::Name("glide:ow-right:kept".into())).filter(|room| room.size.height > px(0.5));
+			let room = bounds_of(cx, window, ElementId::Name("ow-right:kept-room".into())).filter(|room| room.size.height > px(0.5));
 			(room.map_or(0., |room| f32::from(room.size.height)), room.map_or(0, |room| ink(&picture, room)))
 		})
 		.collect()
@@ -368,7 +426,7 @@ fn film_kept(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str, f
 #[test]
 fn the_kept_card_glides_open_with_the_first_takeaway_and_shut_with_the_last() {
 	let (mut cx, window, view) = open_probe(1, false);
-	let none = bounds_of(&mut cx, window, ElementId::Name("glide:ow-right:kept".into())).map_or(0., |glide| f32::from(glide.size.height));
+	let none = bounds_of(&mut cx, window, ElementId::Name("ow-right:kept-room".into())).map_or(0., |glide| f32::from(glide.size.height));
 	assert!(none < 1., "a shut Kept takes {none} points");
 	change(&mut cx, &view, |probe| probe.kept = vec![kept("A positive test is less sure than it sounds.")]);
 	let opening = film_kept(&mut cx, window, "open", 60);

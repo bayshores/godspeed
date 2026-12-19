@@ -41,7 +41,6 @@ pub(crate) mod graph;
 pub(crate) mod gap_notice;
 pub(crate) mod overdue_notice;
 pub(crate) mod icons;
-pub(crate) mod in_place;
 pub(crate) mod ideas_card;
 mod key_ranks;
 pub(crate) mod keymap;

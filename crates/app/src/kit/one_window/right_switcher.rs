@@ -13,7 +13,7 @@ use gpui_kit::{AnyElement, App, ElementId, Pixels, Role as A11yRole, ScrollHandl
 use super::right_file::{RightFileData, right_file_view};
 use super::right_plan::{RightPlanData, right_kept_card, right_plan_tab_body};
 use crate::kit::corner_room;
-use crate::kit::in_place::in_place;
+use crate::kit::changing::crossing;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::scroll_edges::{EndRoom, with_edge_fades_past};
 use crate::kit::words::{Role, Words};
@@ -315,7 +315,7 @@ fn switcher_badge(text: SharedString, is_plan: bool, thing: &str, key: &str, win
 		(wash, ensure_contrast(color, &[wash], 5.0, tokens.page()), tokens.radius.mark_key)
 	};
 	// A count that changes cross-fades where it stands.
-	let words = in_place(&format!("{key}:{thing}-badge"), (PAGE, &format!("{thing}-badge")), text, |text| Words::new(text.clone(), Role::Small, ink), window, cx);
+	let words = crossing(PAGE, &format!("{key}:{thing}-badge"), &text, |text, named| Some(named.words(Words::new(text.clone(), Role::Small, ink), &format!("{thing}-badge"))), window, cx);
 	div().flex_none().h(px(20.)).px(px(6.)).rounded(radius).bg(bg).flex().items_center().child(words).into_any_element()
 }
 

@@ -6,7 +6,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Hsla, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::files_column::KeyCallback;
-use crate::kit::in_place::in_place;
+use crate::kit::changing::{Named, crossing};
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::sheet::{inset, sheet};
@@ -17,8 +17,8 @@ use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::tint::mix;
 use crate::motion::fill::sliding;
-use crate::motion::glide::glide_open_held_staged;
-use crate::motion::{Travel, to};
+use crate::motion::room::Room;
+use crate::motion::{Travel, held, to};
 use crate::records::lesson::KeptItem;
 
 /// One step rendered inside the right-column `Plan` card.
@@ -83,19 +83,15 @@ impl RightPlanData {
 }
 
 /// Renders the `Plan` tab body: the open problem's card, the `Plan` card, and the `Kept` card
-/// beneath them: its room glides open as the first takeaway is kept and the card fades in once it
-/// is open; as the last goes the card fades out and then the room glides shut.
+/// beneath them, whose room opens as the first takeaway is kept and the card fades in once it is
+/// open; as the last goes the card fades out and then its room shuts (`motion/room.rs`).
 pub(crate) fn right_plan_tab_body(problem: Option<AnyElement>, plan: Option<&RightPlanData>, kept: &[KeptItem], space_color: Option<usize>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let cards = v_flex().w_full().gap(px(12.)).children(problem).children(plan.map(|plan| right_plan_card(plan, space_color, window, cx)));
-	// The gap above `Kept` sits inside its box, so a shut one leaves none.
-	let kept = glide_open_held_staged(
-		"ow-right:kept",
-		(!kept.is_empty()).then(|| kept.to_vec()),
-		|kept, window, cx| div().w_full().pt(px(12.)).children(right_kept_card(&kept, window, cx)).into_any_element(),
-		window,
-		cx,
-	);
-	v_flex().w_full().child(cards).child(kept).into_any_element()
+	let id = ElementId::Name("ow-right:kept-room".into());
+	let room = Room::of(&id, !kept.is_empty(), window, cx);
+	// A card on its way out keeps the takeaways it had.
+	let items = held("ow-right:kept", (!kept.is_empty()).then(|| kept.to_vec()), window, cx);
+	let kept = items.and_then(|items| room.drawn().then(|| right_kept_card(&items, window, cx)).flatten()).and_then(|card| room.row(&id, px(12.), card, window, cx));
+	v_flex().w_full().gap(px(12.)).children(problem).children(plan.map(|plan| right_plan_card(plan, space_color, window, cx))).children(kept).into_any_element()
 }
 
 /// Renders the hug-content `Plan` card (`Step N` header, optional `Plan map`,
@@ -135,7 +131,7 @@ pub(crate) fn right_plan_card(plan: &RightPlanData, space_color: Option<usize>, 
 		k
 	});
 
-	let head_words = in_place("plan-head", ("ow-right", "plan-head"), plan.header_label(), |text| Words::new(text.clone(), Role::Section, one), window, cx);
+	let head_words = crossing("ow-right", "plan-head", &plan.header_label(), |text, named| Some(named.words(Words::new(text.clone(), Role::Section, one), "plan-head")), window, cx);
 	let head = h_flex()
 		.w_full()
 		.flex_wrap()
@@ -178,8 +174,9 @@ enum Mark {
 
 /// A step's or problem's mark: a check when done, a dot in the space's color when current, a dot
 /// at the edge's tone after. A change fades from one to the other, never in one frame, mixing the
-/// dot's color channel by channel so it moves evenly. A dot that gives way to the check keeps its
-/// color, so it fades out in one move and not two.
+/// dot's color channel by channel so it moves evenly. The dot is drawn over the check, so where
+/// they overlap the pixels change by one fade's share a frame, not two. A dot that gives way to the
+/// check keeps its color, so it fades out in one move and not two.
 fn mark(id: &str, state: Mark, space_fill: Hsla, window: &mut Window, cx: &mut App) -> AnyElement {
 	let (edge, check_ink, key) = (cx.look().tokens.surface.edge, cx.look().tokens.text.two, cx.look().moves.key);
 	let (done, lit) = window.with_element_namespace(ElementId::Name(format!("plan-mark:{id}").into()), |window| {
@@ -193,7 +190,7 @@ fn mark(id: &str, state: Mark, space_fill: Hsla, window: &mut Window, cx: &mut A
 	let centered = || div().absolute().top_0().left_0().size_full().flex().items_center().justify_center();
 	let check = (done > 0.).then(|| centered().opacity(done).child(PixelIcon::new(PixelGlyph::Check).size(px(13.)).color(check_ink)));
 	let dot = (done < 1.).then(|| centered().opacity(1. - done).child(div().size(px(8.)).flex_none().rounded_full().bg(mix(edge, space_fill, lit))));
-	div().relative().w(px(16.)).h(px(24.)).flex_none().children(dot).children(check).into_any_element()
+	div().relative().w(px(16.)).h(px(24.)).flex_none().children(check).children(dot).into_any_element()
 }
 
 /// How a step's or problem's words stand.
@@ -208,17 +205,18 @@ enum Ink {
 /// A step's or problem's words, which cross-fade where they stand as their text or look changes.
 fn label(id: &str, thing: &str, title: SharedString, ink: Ink, window: &mut Window, cx: &mut App) -> AnyElement {
 	let (one, two) = (cx.look().tokens.text.one, cx.look().tokens.text.two);
-	in_place(
+	crossing(
+		"lesson",
 		id,
-		("lesson", thing),
-		(title, ink),
-		|(title, ink): &(SharedString, Ink)| {
+		&(title, ink),
+		|(title, ink): &(SharedString, Ink), named: &Named| {
 			let words = Words::new(title.clone(), Role::Ui, if *ink == Ink::Quiet { two } else { one }).wraps();
-			if *ink == Ink::Lit { words.medium() } else { words }
+			Some(named.words(if *ink == Ink::Lit { words.medium() } else { words }, thing))
 		},
 		window,
 		cx,
 	)
+	.into_any_element()
 }
 
 fn plan_step_row(
