@@ -25,6 +25,8 @@ const ROW_GAP: f32 = 4.;
 
 /// What builds the rows of one model, each under its stable key.
 pub(super) type Listing<'a> = &'a dyn Fn(&TeacherSheetModel, &mut Window, &mut App) -> Vec<(SharedString, AnyElement)>;
+/// The rows of the models of leaving rows, each model with the rows built from it so far.
+type Built = Vec<(Rc<TeacherSheetModel>, Vec<(SharedString, AnyElement)>)>;
 
 /// What the sheet keeps from frame to frame.
 #[derive(Default)]
@@ -52,7 +54,7 @@ pub(super) fn rows(list: Listing, model: &Rc<TeacherSheetModel>, window: &mut Wi
 			left.insert(key.clone(), last.clone());
 		}
 	}
-	let mut built: Vec<(Rc<TeacherSheetModel>, Vec<(SharedString, AnyElement)>)> = Vec::new();
+	let mut built = Built::new();
 	let (mut out, mut drawn) = (Vec::new(), Vec::new());
 	for (key, here) in order {
 		let row = if here {
@@ -82,7 +84,7 @@ pub(super) fn rows(list: Listing, model: &Rc<TeacherSheetModel>, window: &mut Wi
 fn leaving_row(
 	key: &SharedString,
 	snapshot: &Rc<TeacherSheetModel>,
-	built: &mut Vec<(Rc<TeacherSheetModel>, Vec<(SharedString, AnyElement)>)>,
+	built: &mut Built,
 	list: Listing,
 	window: &mut Window,
 	cx: &mut App,
