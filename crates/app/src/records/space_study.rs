@@ -1,8 +1,7 @@
 //! What a space's Progress page reads beyond the feed: each answer's outcome, the path, the
-//! facts with their answers, the confidence levels, the teacher's note and the notes pages.
+//! confidence levels, the teacher's note and the notes pages.
 
 use gpui_kit::SharedString;
-use gs_core::study::Tally;
 use gs_core::study::progress::{TopicStatus, topic_status};
 use gs_json::Json;
 
@@ -71,21 +70,6 @@ impl Path {
 			.map(|topic| PathTopic { id: topic["id"].shared(), name: topic["name"].shared(), covers: topic["covers"].shared(), status: topic_status(topic["rate"].as_f64()) })
 			.collect();
 		Some(Path { goal: path["goal"].shared(), topics, next_id: path["nextId"].as_str().map(|id| id.to_owned().into()) })
-	}
-}
-
-/// A fact of the space, with gs-core's tally of the answers that count for it.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Fact {
-	pub(crate) name: SharedString,
-	/// A lesson made it or touched it.
-	pub(crate) in_lessons: bool,
-	pub(crate) tally: Tally,
-}
-
-impl Fact {
-	pub(crate) fn of(fact: &Json) -> Fact {
-		Fact { name: fact["name"].shared(), in_lessons: fact["inLessons"].as_bool() == Some(true), tally: Tally::of(fact["answers"].items()) }
 	}
 }
 
@@ -167,8 +151,6 @@ mod tests {
 		let path = Path::of(&json!({ "goal": "backend developer", "nextId": "t2", "topics": [{ "id": "t1", "name": "Git", "covers": "Commits.", "rate": 0.9 }, { "id": "t2", "name": "HTTP", "rate": null }] })).unwrap();
 		assert_eq!((path.goal.as_ref(), path.next_id.as_deref(), path.topics[0].status, path.topics[1].status), ("backend developer", Some("t2"), TopicStatus::Strong, TopicStatus::Untested));
 		assert_eq!(Path::of(&Json::Null), None);
-		let fact = Fact::of(&json!({ "name": "Bayes", "inLessons": true, "answers": [{ "outcome": "right" }, { "outcome": "hinted" }, { "outcome": "dontKnow" }] }));
-		assert_eq!((fact.in_lessons, fact.tally.answered, fact.tally.right, fact.tally.hinted, fact.tally.dont_know), (true, 3, 1, 1, 1));
 		let level = Level::of(&json!({ "level": 4, "target": 80, "answered": 9, "right": 6, "rate": 0.6667 }));
 		assert_eq!((level.level, level.target, level.answered, level.right), (4, 80., 9, 6));
 		assert_eq!(Note::of(&json!({ "note": { "text": "Solid on induction.", "at": "2026-11-24T12:00:00.000Z" } })).map(|note| note.text), Some("Solid on induction.".into()));

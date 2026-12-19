@@ -1,7 +1,7 @@
 //! The sky behind a chat in a space: its stars stand only in the fog beside the glass, on both
 //! sides, and stay still once they have arrived; a window with no room beside the glass draws
 //! none; and a topic not yet learned shows its name and `Teach me` under the pointer, which go
-//! when the pointer leaves.
+//! when the pointer leaves, and `Teach me` starts a lesson.
 
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, Bounds, Entity, HeadlessAppContext, Pixels, point, px, size};
@@ -9,7 +9,7 @@ use gs_base::clock;
 use gs_json::{Json, json};
 
 use super::lesson_fixture::{CHAT_ID, SPACE, plain_chat_record};
-use super::{HEIGHT, frames_asked_at_rest, open_in, settle, views};
+use super::{HEIGHT, frames_asked_at_rest, open_in, resize, settle, views};
 use crate::derive::graph_layout::StarTone;
 use crate::frame::Frame;
 use crate::headless;
@@ -94,14 +94,21 @@ fn the_sky_stands_in_the_fog_beside_the_glass_and_rests() {
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the sky at rest still asks for frames");
 	headless::save_picture(&mut cx, window, "space-sky-1800");
 
-	// A window with no room beside the glass draws no sky.
+	// Narrowed until the chat and its right column leave too little room beside them, the sky fades
+	// out, while the two still stand side by side.
+	resize(&mut cx, window, size(px(1400.), px(HEIGHT)));
+	settle(&mut cx, window);
+	assert!(drawn(&mut cx, window, "reg:ow:lesson:right|").is_some(), "the right column left the chat's side at 1400");
+	assert!(stars(&mut cx, window).is_empty(), "a sky is drawn with no room beside the chat and its right column");
+
+	// A window too narrow for the right column beside the chat draws no sky either.
 	let (mut cx, window, _frame) = open_sky(1100.);
 	assert!(stars(&mut cx, window).is_empty(), "a sky is drawn with no room beside the glass");
 }
 
 #[test]
 fn a_topic_not_yet_learned_shows_its_name_and_teach_me_under_the_pointer() {
-	let (mut cx, window, _frame) = open_sky(1800.);
+	let (mut cx, window, frame) = open_sky(1800.);
 	let dim = cx.update(|cx| star_hsla(StarTone::NotStudied, cx));
 	let star = stars(&mut cx, window).into_iter().find(|star| star.ink == dim).expect("a topic not yet learned is drawn");
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("sky", "teach")).is_none()).unwrap(), "Teach me shows with no pointer on a star");
@@ -114,4 +121,11 @@ fn a_topic_not_yet_learned_shows_its_name_and_teach_me_under_the_pointer() {
 	cx.update_window(window, |_, window, cx| window.pointer_move(point(px(900.), px(4.)), None, cx)).unwrap();
 	settle(&mut cx, window);
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("sky", "teach")).is_none()).unwrap(), "Teach me stayed after the pointer left");
+
+	// Teach me starts a lesson on the topic, which opens the new chat.
+	cx.update_window(window, |_, window, cx| window.pointer_move(star.shown.center(), None, cx)).unwrap();
+	settle(&mut cx, window);
+	cx.update_window(window, |_, window, cx| window.click(ctl("sky", "teach"), cx)).unwrap();
+	settle(&mut cx, window);
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson("chat_new".into()), "Teach me started no lesson");
 }

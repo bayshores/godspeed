@@ -22,7 +22,7 @@ use crate::pages::{Place, SpacePage};
 use crate::records::Read;
 use crate::records::files::parse_space_file;
 use crate::records::progress::LessonRow;
-use crate::records::space_study::Fact;
+use crate::records::graph::TopicGraph;
 
 const SCROLL_STEPS: usize = 20;
 const PROGRESS_FACTS: usize = 578;
@@ -160,7 +160,7 @@ fn measure_scroll(
 fn heavy_progress_snapshot(now_ms: i64) -> crate::records::feed::Snapshot {
 	let mut data = progress_full(now_ms);
 	let runs = ["w", "wr", "rw", "rrw", "rrr", "rh", "rrrr", "wwr"];
-	let facts: Vec<Fact> = (0..PROGRESS_FACTS)
+	let facts: Vec<_> = (0..PROGRESS_FACTS)
 		.map(|at| {
 			let answers: Vec<_> = if at < PROGRESS_FACTS / 2 {
 				runs[at % runs.len()]
@@ -177,16 +177,16 @@ fn heavy_progress_snapshot(now_ms: i64) -> crate::records::feed::Snapshot {
 			} else {
 				Vec::new()
 			};
-			Fact::of(&json!({
+			json!({
 				"id": format!("f{at}"),
 				"name": format!("Fact {at}: the probability of an event given another"),
 				"inLessons": at < (PROGRESS_FACTS * 3) / 4,
 				"answers": answers
-			}))
+			})
 		})
 		.collect();
 	if let Some(Read::Ready(progress)) = data.progress.get_mut(FULL) {
-		progress.facts = facts;
+		progress.graph = std::sync::Arc::new(TopicGraph { facts: TopicGraph::of(&json!({ "facts": facts })).facts, ..(*progress.graph).clone() });
 		for extra in 0..16 {
 			progress.lessons.push(LessonRow {
 				chat_id: format!("chat_bench_{extra}").into(),

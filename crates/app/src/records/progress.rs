@@ -12,7 +12,7 @@ use gs_json::Json;
 use super::JsonExt;
 use super::files::{SpaceFile, parse_space_file};
 use super::graph::TopicGraph;
-use super::space_study::{Answered, Fact, Level, Note, NotePage, Path, SureButWrong};
+use super::space_study::{Answered, Level, Note, NotePage, Path, SureButWrong};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct SpaceProgress {
@@ -29,7 +29,6 @@ pub(crate) struct SpaceProgress {
 	/// The topics the space's Study page offers to work on next, over the whole space.
 	pub(crate) work_on_next: Vec<WorkItem>,
 	pub(crate) path: Option<Path>,
-	pub(crate) facts: Vec<Fact>,
 	/// Its topics, their links and facts, which the sky behind its chats draws.
 	pub(crate) graph: Arc<TopicGraph>,
 	/// The five confidence levels, 1 first.
@@ -252,7 +251,6 @@ impl SpaceProgress {
 			lessons: payload["lessons"].items().iter().map(LessonRow::from_payload).collect(),
 			work_on_next: work_items(&payload["overall"]["workOnNext"], topics),
 			path: Path::of(path),
-			facts: payload["facts"].items().iter().map(Fact::of).collect(),
 			graph: Arc::new(TopicGraph::of(payload)),
 			levels: payload["calibration"]["levels"].items().iter().map(Level::of).collect(),
 			sure_but_wrong: payload["calibration"]["sureButWrong"].items().iter().map(SureButWrong::of).collect(),

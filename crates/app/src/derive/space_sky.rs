@@ -2,13 +2,13 @@
 //! on both sides of the glass, one band on each side, never under the glass. A topic learned or
 //! studied is lit, with all its stars and its name; the others show two small stars and no name.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use gs_core::study::progress::TopicStatus;
 
 use super::graph::Rect;
-use super::graph_layout::{NAME_GAP, NAME_LINE, NAME_PX, StarTone, approx_text_width, layout_sky, stable_hash};
-use crate::records::graph::{GraphFactRecord, GraphTopicRecord, TopicGraph};
+use super::graph_layout::{CLEAR, Cluster, NAME_GAP, NAME_LINE, NAME_PX, StarTone, approx_text_width, layout_sky};
+use crate::records::graph::{GraphFactRecord, GraphTopicLink, GraphTopicRecord, TopicGraph};
 
 /// The size of a topic's name in the sky, in points.
 pub(crate) const SKY_NAME_PX: f32 = 17.;
@@ -20,18 +20,17 @@ const EDGE: f32 = 16.;
 const GLASS_GAP: f32 = 24.;
 /// A band narrower than this holds no sky.
 pub(crate) const BAND_LEAST: f32 = 120.;
-/// A topic's cell is never narrower than this, so its name has room.
-const CELL_LEAST_W: f32 = 160.;
-/// How far off its cell's middle a topic may sit, as a share of the cell.
-const JITTER: f32 = 0.3;
-/// The most room the Graph page's layout lays the figures out in: only their own shapes are kept.
-const FIGURE_ROOM: f32 = 800.;
+/// The most of a band's width, or height, its edges keep clear for the figures and names there.
+const MARGIN_MOST: f32 = 0.3;
+/// The figures never shrink past this share of the Graph page's size, so a crowded band still
+/// shows its stars.
+const FIGURE_LEAST: f32 = 0.6;
 /// A link stops this far from a topic's stars.
 const LINK_GAP: f32 = 6.;
 /// A topic not yet learned shows this many of its stars.
 const DIM_STARS: usize = 2;
 /// The card a topic not yet learned shows under the pointer, and the gap between it and the star.
-pub(crate) const CARD_W: f32 = 200.;
+const CARD_W: f32 = 200.;
 pub(crate) const CARD_H: f32 = 100.;
 const CARD_GAP: f32 = 6.;
 /// The pointer finds a star this far past its stars' edge.
@@ -84,7 +83,7 @@ pub(crate) struct SkyTopic {
 	pub(crate) stars: Vec<SkyStar>,
 }
 
-/// A link between two topics of one band, its points from the band's top left.
+/// One line of a link, in one band, its points from the band's top left.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SkyLink {
 	pub(crate) band: usize,
@@ -105,8 +104,8 @@ fn is_lit(topic: &GraphTopicRecord, facts: &HashMap<&str, &GraphFactRecord>) -> 
 }
 
 /// Lays `graph` out in two bands `band` big: its topics in their order of study, the first half in
-/// the left band and the rest in the right, each band's with the links between them. A topic not
-/// yet learned keeps two of its stars, so it takes little room.
+/// the left band and the rest in the right, with the links between them. A topic not yet learned
+/// keeps two of its stars, so it takes little room.
 pub(crate) fn lay_out(graph: &TopicGraph, band: (f32, f32)) -> SkyPicture {
 	let facts: HashMap<&str, &GraphFactRecord> = graph.facts.iter().map(|fact| (fact.id.as_ref(), fact)).collect();
 	let mut topics: Vec<(&GraphTopicRecord, bool)> = graph.topics.iter().filter(|t| !t.ungrouped && !t.members.is_empty()).map(|t| (t, is_lit(t, &facts))).collect();
@@ -117,18 +116,26 @@ pub(crate) fn lay_out(graph: &TopicGraph, band: (f32, f32)) -> SkyPicture {
 		lay_out_band(graph, &half, side, &mut picture);
 	}
 	name_where_room(&mut picture.topics, band);
-	picture.links = graph.links.iter().filter_map(|link| link_between(&picture.topics, &link.from, &link.to)).collect();
+	picture.links = graph.links.iter().flat_map(|link| links_between(&picture.topics, &link.from, &link.to, band.0)).collect();
 	picture
 }
 
-/// The link from topic `from` to topic `to` when both stand in one band: a straight line that
-/// stops short of their stars and of their names.
-fn link_between(topics: &[SkyTopic], from: &str, to: &str) -> Option<SkyLink> {
-	let (a, z) = (topics.iter().find(|topic| topic.id == from)?, topics.iter().find(|topic| topic.id == to)?);
-	if a.band != z.band {
-		return None;
+/// The lines of the link from topic `from` to topic `to`, in bands `band_w` wide. Within one band
+/// it is one straight line between them. Across the glass it is two lines, one from each topic
+/// toward the glass at the height between them, so the glass seems to hide the middle of one line.
+fn links_between(topics: &[SkyTopic], from: &str, to: &str, band_w: f32) -> Vec<SkyLink> {
+	let (Some(a), Some(z)) = (topics.iter().find(|topic| topic.id == from), topics.iter().find(|topic| topic.id == to)) else { return Vec::new() };
+	if a.band == z.band {
+		return line_from(a, (z.x, z.y), Some(z)).into_iter().collect();
 	}
-	let (dx, dy) = (z.x - a.x, z.y - a.y);
+	let y = (a.y + z.y) / 2.;
+	[a, z].into_iter().filter_map(|topic| line_from(topic, (if topic.band == 0 { band_w } else { 0. }, y), None)).collect()
+}
+
+/// A straight line from topic `a` to `to` that stops short of `a`'s stars and name, and of the
+/// stars and name of `z`, the topic at `to` if one stands there.
+fn line_from(a: &SkyTopic, to: (f32, f32), z: Option<&SkyTopic>) -> Option<SkyLink> {
+	let (dx, dy) = (to.0 - a.x, to.1 - a.y);
 	let length = dx.hypot(dy);
 	if length < 1. {
 		return None;
@@ -139,9 +146,12 @@ fn link_between(topics: &[SkyTopic], from: &str, to: &str) -> Option<SkyLink> {
 		let name = topic.named.then(|| inside_share((a.x, a.y), (dx, dy), name_box(topic))).flatten();
 		(disc, name)
 	};
-	let ((a_disc, a_name), (z_disc, z_name)) = (over(a), over(z));
+	let (a_disc, a_name) = over(a);
 	let start = a_name.map_or(a_disc, |(_, out)| a_disc.max(out + LINK_GAP / length));
-	let end = z_name.map_or(1. - z_disc, |(inside, _)| (1. - z_disc).min(inside - LINK_GAP / length));
+	let end = z.map_or(1., |z| {
+		let (z_disc, z_name) = over(z);
+		z_name.map_or(1. - z_disc, |(inside, _)| (1. - z_disc).min(inside - LINK_GAP / length))
+	});
 	(end > start).then(|| SkyLink { band: a.band, pts: vec![(a.x + dx * start, a.y + dy * start), (a.x + dx * end, a.y + dy * end)] })
 }
 
@@ -162,45 +172,59 @@ fn inside_share(at: (f32, f32), way: (f32, f32), bounds: Rect) -> Option<(f32, f
 	(span.0 < span.1).then_some(span)
 }
 
+/// The lowest of `values`, and how far the highest is past it.
+fn span(values: impl Iterator<Item = f32>) -> (f32, f32) {
+	let (low, high) = values.fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), v| (low.min(v), high.max(v)));
+	(low, high - low)
+}
+
+/// Lays one band's topics out with the Graph page's packing, in a room of the band's shape at the
+/// Graph page's sizes, so linked topics stand near each other. The packing keeps its topics close,
+/// so their places are then spread to fill the band, while each figure keeps its shape.
 fn lay_out_band(graph: &TopicGraph, half: &[(&GraphTopicRecord, bool)], side: usize, picture: &mut SkyPicture) {
-	if half.is_empty() {
-		return;
-	}
 	let records: Vec<GraphTopicRecord> = half
 		.iter()
 		.map(|(t, lit)| if *lit { (*t).clone() } else { GraphTopicRecord { members: t.members.iter().take(DIM_STARS).cloned().collect(), ..(*t).clone() } })
 		.collect();
-	// Only the figures and the wrapped names of the Graph page's layout are kept: a band is much
-	// taller than wide, which its packing does not fill, so the topics stand in a grid of cells.
+	let ids: HashSet<&str> = half.iter().map(|(t, _)| t.id.as_ref()).collect();
+	let links: Vec<GraphTopicLink> = graph.links.iter().filter(|link| ids.contains(link.from.as_ref()) && ids.contains(link.to.as_ref())).cloned().collect();
 	let (band_w, band_h) = picture.band;
-	// The Graph page wraps a name to a fifth and a half of its room's width.
-	let room = (band_w / GROW * 5.5).clamp(240., FIGURE_ROOM);
-	let sky = layout_sky(&records, &[], &graph.facts, room, room);
-	let cols = ((band_w / CELL_LEAST_W).floor() as usize).clamp(1, half.len());
-	let rows = half.len().div_ceil(cols);
-	let (cell_w, cell_h) = (band_w / cols as f32, band_h / rows as f32);
-	let widest = sky.clusters.iter().map(|cluster| cluster.r).fold(1., f32::max);
-	// A figure takes at most a third of its cell's narrower side.
-	let k = GROW.min(cell_w.min(cell_h) / 3. / widest);
-	for (at, (topic, lit)) in half.iter().enumerate() {
-		let Some(cluster) = sky.cluster(&topic.id) else { continue };
+	let sky = layout_sky(&records, &links, &graph.facts, band_w / GROW, band_h / GROW);
+	let placed: Vec<(&Cluster, bool)> = half.iter().filter_map(|(topic, lit)| Some((sky.cluster(&topic.id)?, *lit))).collect();
+	// The band's edges keep clear what its figures and lit names take there, at the sky's size.
+	let most = |reach: &dyn Fn(&Cluster, bool) -> f32, of: f32| (placed.iter().map(|&(cluster, lit)| reach(cluster, lit)).fold(0., f32::max) * GROW).min(of * MARGIN_MOST);
+	let sides = most(&|cluster, lit| if lit { cluster.r.max(cluster.text_w / 2.) } else { cluster.r }, band_w);
+	let top = most(&|cluster, _| cluster.r, band_h);
+	let bottom = most(&|cluster, lit| cluster.r + if lit { NAME_GAP + cluster.text.len() as f32 * NAME_LINE } else { 0. }, band_h);
+	let ((x_low, x_span), (y_low, y_span)) = (span(placed.iter().map(|(cluster, _)| cluster.cx)), span(placed.iter().map(|(cluster, _)| cluster.cy)));
+	// How far apart the packing's places stand in the band; a lone place stands in the middle.
+	let stretch = |room: f32, span: f32| if span < 1. { None } else { Some(room.max(0.) / span) };
+	let (sx, sy) = (stretch(band_w - 2. * sides, x_span), stretch(band_h - top - bottom, y_span));
+	let at: Vec<(f32, f32)> = placed
+		.iter()
+		.map(|(cluster, _)| (sx.map_or(band_w / 2., |sx| sides + (cluster.cx - x_low) * sx), sy.map_or(band_h / 2., |sy| top + (cluster.cy - y_low) * sy)))
+		.collect();
+	// The figures keep the sky's size, but shrink where two places came close, so they never meet.
+	let mut k = GROW;
+	for (i, (a, &(ax, ay))) in placed.iter().zip(&at).enumerate() {
+		for (z, &(zx, zy)) in placed.iter().zip(&at).skip(i + 1) {
+			k = k.min((ax - zx).hypot(ay - zy) / (a.0.r + z.0.r + CLEAR));
+		}
+	}
+	let k = k.max(FIGURE_LEAST);
+	for ((cluster, lit), (x, y)) in placed.into_iter().zip(at) {
+		let r = cluster.r * k;
 		let name_dy = (cluster.r + NAME_GAP) * k;
 		let name_h = cluster.text.len() as f32 * NAME_LINE * GROW;
-		// Each topic sits off its cell's middle by a steady amount of its own, so the sky reads as
-		// stars rather than a table.
-		let (jx, jy) = (stable_hash(&topic.id, 1) - 0.5, stable_hash(&topic.id, 2) - 0.5);
-		let r = cluster.r * k;
-		let x = (((at % cols) as f32 + 0.5) * cell_w + jx * cell_w * JITTER).clamp(r, (band_w - r).max(r));
-		let y = (((at / cols) as f32 + 0.5) * cell_h - (name_dy + name_h) / 2. + jy * cell_h * JITTER).clamp(r, (band_h - name_dy - name_h).max(r));
 		picture.topics.push(SkyTopic {
 			id: cluster.topic_id.clone(),
 			name: cluster.name.clone(),
 			lines: cluster.text.clone(),
-			lit: *lit,
+			lit,
 			named: false,
 			band: side,
-			x,
-			y,
+			x: x.clamp(r, (band_w - r).max(r)),
+			y: y.clamp(r, (band_h - name_dy - name_h).max(r)),
 			r,
 			name_dy,
 			star: sky.s * k,
@@ -266,13 +290,15 @@ pub(crate) fn dim_under(picture: &SkyPicture, placed: &[(f32, f32)], (x, y): (f3
 		.map(|(at, _)| at)
 }
 
-/// Where the card of a star at `(x, y)` reaching `r` stands in a page `page_w` wide: over the star,
-/// or under it when the page has no room above.
-pub(crate) fn card_zone((x, y): (f32, f32), r: f32, page_w: f32) -> Rect {
-	let x0 = (x - CARD_W / 2.).clamp(0., (page_w - CARD_W).max(0.));
+/// Where the card of a star at `(x, y)` reaching `r` stands in its fog band `band`: over the star,
+/// or under it when the band has no room above. It never leaves the band, so it never stands over
+/// the glass, and narrows with a band narrower than it.
+pub(crate) fn card_zone((x, y): (f32, f32), r: f32, band: Rect) -> Rect {
+	let w = CARD_W.min(band.x1 - band.x0).max(0.);
+	let x0 = (x - w / 2.).clamp(band.x0, (band.x1 - w).max(band.x0));
 	let above = y - r - CARD_GAP - CARD_H;
-	let y0 = if above >= 0. { above } else { y + r + CARD_GAP };
-	Rect { x0, x1: x0 + CARD_W, y0, y1: y0 + CARD_H }
+	let y0 = if above >= band.y0 { above } else { y + r + CARD_GAP };
+	Rect { x0, x1: x0 + w, y0, y1: y0 + CARD_H }
 }
 
 /// Whether the pointer `(x, y)` is still on the star at `star` reaching `r`, or on its card.
@@ -285,7 +311,6 @@ mod tests {
 	use gpui_kit::SharedString;
 
 	use super::*;
-	use crate::records::graph::GraphTopicLink;
 
 	fn topic(id: &str, column: i32, status: TopicStatus, facts: usize) -> (GraphTopicRecord, Vec<GraphFactRecord>) {
 		let members: Vec<SharedString> = (0..facts).map(|at| format!("{id}_f{at}").into()).collect();
@@ -323,17 +348,21 @@ mod tests {
 		(record, facts)
 	}
 
-	/// Eight topics, the first four learned, each linked to the next.
-	fn graph() -> TopicGraph {
+	/// `count` topics, the first half learned, each linked to the next.
+	fn graph_of(count: i32) -> TopicGraph {
 		let mut graph = TopicGraph::default();
-		for at in 0..8 {
-			let status = if at < 4 { TopicStatus::Shaky } else { TopicStatus::Untested };
-			let (record, facts) = topic(&format!("t{at}"), at, status, 6);
+		for at in 0..count {
+			let status = if at < count / 2 { TopicStatus::Shaky } else { TopicStatus::Untested };
+			let (record, facts) = topic(&format!("t{at:02}"), at, status, 6);
 			graph.topics.push(record);
 			graph.facts.extend(facts);
 		}
-		graph.links = (0..7).map(|at| GraphTopicLink { from: format!("t{at}").into(), to: format!("t{}", at + 1).into(), weight: 1 }).collect();
+		graph.links = (0..count - 1).map(|at| GraphTopicLink { from: format!("t{at:02}").into(), to: format!("t{:02}", at + 1).into(), weight: 1 }).collect();
 		graph
+	}
+
+	fn graph() -> TopicGraph {
+		graph_of(8)
 	}
 
 	#[test]
@@ -355,17 +384,42 @@ mod tests {
 			assert_eq!(topic.band, usize::from(column >= 4), "{} is in the wrong band", topic.id);
 			assert!(topic.x - topic.r >= -0.5 && topic.x + topic.r <= 330.5 && topic.y - topic.r >= -0.5 && topic.y + topic.r <= 860.5, "{} leaves its band", topic.id);
 		}
-		// Each band's three links are drawn; the one from the left band's last topic to the right
-		// band's first would cross the glass.
-		assert_eq!(picture.links.len(), 6);
-		// No line runs over the name of a topic it joins, the nearest of its band to each end.
+		// Each band's three links are drawn, and the one from the left band's last topic to the right
+		// band's first is two lines, each from its topic to the glass at the height between them.
+		assert_eq!(picture.links.len(), 8);
+		let at = |id: &str| picture.topics.iter().find(|topic| topic.id == id).unwrap();
+		let between = (at("t03").y + at("t04").y) / 2.;
+		let to_glass: Vec<(usize, f32)> = picture.links.iter().filter(|link| link.pts[1].1 == between && (link.pts[1].0 == 0. || link.pts[1].0 == 330.)).map(|link| (link.band, link.pts[1].0)).collect();
+		assert_eq!(to_glass, vec![(0, 330.), (1, 0.)], "the link across the glass is not two lines to it");
+		// No line runs over the name of a topic it joins, the nearest of its band to each end away
+		// from the glass.
 		let dist = |topic: &SkyTopic, (x, y): (f32, f32)| (topic.x - x).hypot(topic.y - y);
 		for link in &picture.links {
 			let (a, z) = (link.pts[0], link.pts[1]);
-			for end in [a, z] {
+			for end in [a, z].into_iter().filter(|end| end.0 > 0. && end.0 < 330.) {
 				let topic = picture.topics.iter().filter(|topic| topic.band == link.band).min_by(|p, q| dist(p, end).total_cmp(&dist(q, end))).unwrap();
 				assert!(!topic.named || inside_share(a, (z.0 - a.0, z.1 - a.1), name_box(topic)).is_none(), "a line crosses the name of {}", topic.id);
 			}
+		}
+	}
+
+	/// The left band of a 1440 wide page beside the chat alone (318 wide) and beside the chat with
+	/// its right column (126 wide): its topics scatter over the band, not down one column.
+	#[test]
+	fn the_topics_scatter_over_the_whole_band_at_the_real_widths() {
+		for (glass, count) in [(724., 12), (724., 24), (1108., 12)] {
+			let [band, _] = fog_bands((1440., 900.), glass);
+			let size = (band.x1 - band.x0, band.y1 - band.y0);
+			let picture = lay_out(&graph_of(count), size);
+			let left: Vec<&SkyTopic> = picture.topics.iter().filter(|topic| topic.band == 0).collect();
+			let (_, wide) = span(left.iter().map(|topic| topic.x));
+			let (_, tall) = span(left.iter().map(|topic| topic.y));
+			assert!(wide >= size.0 * 0.3, "in a {} wide band the topics stand in a column, {wide} apart", size.0);
+			assert!(tall >= size.1 * 0.5, "in a {} tall band the topics keep to a strip, {tall} apart", size.1);
+			let mut across: Vec<i32> = left.iter().map(|topic| (topic.x / 4.).round() as i32).collect();
+			across.sort_unstable();
+			across.dedup();
+			assert!(across.len() * 2 > left.len(), "in a {} wide band the topics share their places across, at {across:?}", size.0);
 		}
 	}
 
@@ -373,7 +427,7 @@ mod tests {
 	fn a_topic_not_yet_learned_is_two_small_stars_with_no_name() {
 		let picture = lay_out(&graph(), (330., 860.));
 		for topic in &picture.topics {
-			let learned = topic.id.as_str() < "t4";
+			let learned = topic.id.as_str() < "t04";
 			assert_eq!(topic.lit, learned, "{}", topic.id);
 			assert_eq!(topic.stars.len(), if learned { 6 } else { DIM_STARS }, "{}", topic.id);
 			assert!(!topic.named || topic.lit, "{} is named, not learned", topic.id);
@@ -381,8 +435,8 @@ mod tests {
 		assert!(picture.topics.iter().filter(|t| t.lit).all(|t| t.named), "a learned topic lost its name with room for it");
 		// A topic studied in a lesson, never answered, is lit too.
 		let mut studied = graph();
-		studied.facts.iter_mut().filter(|fact| fact.id.starts_with("t6_")).for_each(|fact| fact.in_lessons = true);
-		assert!(lay_out(&studied, (330., 860.)).topics.iter().any(|t| t.id == "t6" && t.lit));
+		studied.facts.iter_mut().filter(|fact| fact.id.starts_with("t06_")).for_each(|fact| fact.in_lessons = true);
+		assert!(lay_out(&studied, (330., 860.)).topics.iter().any(|t| t.id == "t06" && t.lit));
 	}
 
 	#[test]
@@ -422,11 +476,16 @@ mod tests {
 		assert_eq!(dim_under(&picture, &placed, (102., 302.)), Some(1));
 		assert_eq!(dim_under(&picture, &placed, (100., 100.)), None);
 		assert_eq!(dim_under(&picture, &placed, (100., 330.)), None);
-		let zone = card_zone((100., 300.), 6., 1440.);
-		assert_eq!((zone.x0, zone.y1), (0., 300. - 6. - CARD_GAP));
+		let band = Rect { x0: 16., x1: 334., y0: 16., y1: 884. };
+		let zone = card_zone((100., 300.), 6., band);
+		assert_eq!((zone.x0, zone.y1), (16., 300. - 6. - CARD_GAP));
 		assert!(keeps_card((100., 300.), 6., zone, (100., 290.)) && keeps_card((100., 300.), 6., zone, (60., 230.)));
 		assert!(!keeps_card((100., 300.), 6., zone, (300., 300.)));
-		// A star near the page's top has its card under it.
-		assert!(card_zone((700., 40.), 6., 1440.).y0 > 40.);
+		// A star near the band's top has its card under it.
+		assert!(card_zone((200., 40.), 6., band).y0 > 40.);
+		// A star by the glass keeps its card in its band, and a band narrower than the card narrows it.
+		assert_eq!(card_zone((320., 300.), 6., band).x1, 334.);
+		let zone = card_zone((150., 300.), 6., Rect { x1: 166., ..band });
+		assert_eq!((zone.x0, zone.x1), (16., 166.));
 	}
 }
