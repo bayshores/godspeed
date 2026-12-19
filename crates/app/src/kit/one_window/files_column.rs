@@ -28,7 +28,7 @@ use crate::kit::writing_row::OnPress;
 use crate::kit::changing::{Named, changing, changing_box, newest, with_the_words};
 use crate::kit::{ROW_GAP, ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
-use crate::motion::fill::sliding;
+use crate::motion::fill::sliding_pick;
 use crate::motion::moment::Moment;
 use crate::motion::rows::{Slot, listed};
 use crate::motion::{Travel, to};
@@ -60,10 +60,10 @@ pub(crate) struct SidebarListsSpec<'a> {
 	/// The rows of the space shown, last, and over them those of the spaces it replaces while they
 	/// leave.
 	pub(crate) rows: Vec<Layer<SpaceRows<'a>>>,
-	/// The one Find field, which finds the chats and the files.
 	/// How far down the lists still are as a switch scrolls them to their top: they stay that much
 	/// taller than their sight, so their scroll is never cut short as their rows close up.
 	pub(crate) down: Pixels,
+	/// The one Find field, which finds the chats and the files.
 	pub(crate) find_input: &'a Entity<InputState>,
 	pub(crate) find_query: &'a str,
 	/// The tools under each file's More key.
@@ -154,7 +154,7 @@ fn files_section(spec: &SidebarListsSpec<'_>, filtering: bool, window: &mut Wind
 fn files_list(spec: &SidebarListsSpec<'_>, rows: &SpaceRows<'_>, named: &Named, (filtering, moving): (bool, &Cell<bool>), window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let spot = tokens.spaces[rows.space_color % tokens.spaces.len()].spot;
-	let (picked_tone, radius) = (tokens.choice.picked, tokens.radius.key);
+	let radius = tokens.radius.key;
 	let empty_msg = (rows.files_view.is_empty() && filtering).then(|| {
 		div()
 			.px(px(ROW_SIDE))
@@ -163,7 +163,7 @@ fn files_list(spec: &SidebarListsSpec<'_>, rows: &SpaceRows<'_>, named: &Named, 
 	});
 	let (listed, picked) = build_file_rows(spec, rows, named, (spot, filtering, moving), window, cx);
 	let list = v_flex().w_full().gap(px(ROW_GAP)).children(listed).children(empty_msg);
-	div().w_full().pt(px(6.)).child(sliding(&format!("{}-files:{}", named.page, rows.space), list, picked, picked_tone, radius, window, cx)).into_any_element()
+	div().w_full().pt(px(6.)).child(sliding_pick(&format!("{}-files:{}", named.page, rows.space), list, picked, radius, window, cx)).into_any_element()
 }
 
 /// What was made, under its head. On a tab switch the head holds still, as open as the share of
