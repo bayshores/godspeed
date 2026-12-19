@@ -85,6 +85,7 @@ pub(crate) mod space_check;
 pub(crate) mod space_dialogs;
 pub(crate) mod space_page;
 pub(crate) mod space_sidebar;
+pub(crate) mod space_sky;
 pub(crate) mod teacher_sheet;
 pub(crate) mod teacher_sheet_flow;
 mod teacher_sheet_rows;

@@ -5,6 +5,7 @@ pub(crate) mod all_facts;
 pub(crate) mod bar;
 pub(crate) mod canvas;
 mod canvas_paint;
+pub(crate) use canvas_paint::{REST_LINK_ALPHA, paint_star, stroke_polyline_partial};
 mod delete_ask;
 mod foot_slots;
 mod labels;

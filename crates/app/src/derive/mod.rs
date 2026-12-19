@@ -36,6 +36,7 @@ pub(crate) mod settings_agent;
 pub(crate) mod settings_plugins;
 pub(crate) mod space_dialog;
 pub(crate) mod space_page;
+pub(crate) mod space_sky;
 pub(crate) mod spaces;
 pub(crate) mod test_runs;
 pub(crate) mod time_left;

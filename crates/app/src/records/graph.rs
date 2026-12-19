@@ -111,6 +111,31 @@ pub(crate) struct GraphTopicFile {
 	pub(crate) can_build_facts: bool,
 }
 
+/// A space's topics, the links between them and their facts, as `progress_for` sends them: what
+/// the Graph page draws, and the sky behind the space's chats.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct TopicGraph {
+	pub(crate) topics: Vec<GraphTopicRecord>,
+	pub(crate) links: Vec<GraphTopicLink>,
+	pub(crate) facts: Vec<GraphFactRecord>,
+}
+
+impl TopicGraph {
+	pub(crate) fn of(progress: &Json) -> TopicGraph {
+		let links = progress["topicLinks"]
+			.items()
+			.iter()
+			.filter_map(|l| {
+				let from = l["from"].as_str()?;
+				let to = l["to"].as_str()?;
+				let weight = l["weight"].as_f64().map_or(1, |w| w.max(1.) as u32);
+				Some(GraphTopicLink { from: SharedString::from(from.to_owned()), to: SharedString::from(to.to_owned()), weight })
+			})
+			.collect();
+		TopicGraph { topics: progress["topics"].items().iter().map(parse_topic).collect(), links, facts: progress["facts"].items().iter().map(parse_fact).collect() }
+	}
+}
+
 /// Complete read model for the Graph page of one scope.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct GraphData {
@@ -249,18 +274,7 @@ pub(crate) fn parse_graph_snapshot(raw: &Json) -> GraphSnapshotView {
 
 /// Parses a `progress_for` payload paired with an optional `graph_view` snapshot.
 pub(crate) fn parse_graph_data(scope: Option<SharedString>, progress: &Json, snapshot: Option<&Json>) -> GraphData {
-	let topics = progress["topics"].items().iter().map(parse_topic).collect();
-	let topic_links = progress["topicLinks"]
-		.items()
-		.iter()
-		.filter_map(|l| {
-			let from = l["from"].as_str()?;
-			let to = l["to"].as_str()?;
-			let weight = l["weight"].as_f64().map_or(1, |w| w.max(1.) as u32);
-			Some(GraphTopicLink { from: SharedString::from(from.to_owned()), to: SharedString::from(to.to_owned()), weight })
-		})
-		.collect();
-	let facts = progress["facts"].items().iter().map(parse_fact).collect();
+	let TopicGraph { topics, links: topic_links, facts } = TopicGraph::of(progress);
 	GraphData {
 		scope,
 		grouping: progress["grouping"].truthy(),

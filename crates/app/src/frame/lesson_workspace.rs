@@ -17,6 +17,7 @@ use crate::kit::one_window::right_plan::{RightHomeworkItem, RightPlanData, Right
 use crate::kit::one_window::right_switcher::{RightWorkspaceModel, resolve_right_tab, right_workspace_column};
 use crate::kit::one_window::{ChatColumns, RightRoom, chat_columns, fits_two_columns, page_pad};
 use crate::kit::reg_fills;
+use crate::kit::space_sky::{SkyView, space_sky};
 use crate::kit::writing_row::OnPress;
 use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
@@ -198,10 +199,18 @@ fn render_space_chat(
 	// A file takes all the height it gets; the other tabs' cards are measured.
 	let right_scroll = (tab != RightTab::File).then_some(&progress_model.side_scroll);
 	let shell = chat_columns(ChatColumns { room, pad, widths, chat, middle, right_room, right, chat_scroll: &chat_scroll, right_scroll }, window, cx);
+	// The sky fills the fog beside the pair, which stands in the middle of the page.
+	let (sky, card) = shown.map_or((None, None), |shown| {
+		let page = (f32::from(room.size.width), f32::from(room.size.height));
+		space_sky(SkyView { graph: &shown.graph, page, glass_w: widths.pair, space: progress_model.space.id.clone(), frame: progress_model.frame.clone() }, window, cx)
+	});
 	let lesson_over = (!outgoing).then(|| lesson_model.page.update(cx, |page, cx| page.enlarged_over(room.size.height, window, cx))).flatten();
 	let lesson_over = lesson_over.or_else(|| (!outgoing).then(|| problem_over(&lesson_model.page, accent, room.size.height, window, cx)).flatten());
-	let progress_over = if outgoing { Vec::new() } else { quiet::progress_overlays(progress_model, room.size.height, window, cx) };
-	wrap_lesson_workspace(room, shell, lesson_over, progress_over)
+	let mut over: Vec<AnyElement> = card.filter(|_| !outgoing).into_iter().collect();
+	if !outgoing {
+		over.extend(quiet::progress_overlays(progress_model, room.size.height, window, cx));
+	}
+	wrap_lesson_workspace(room, (sky, shell), lesson_over, over)
 }
 
 /// The chat's sheet, `chat` wide as its column stands in the pair this frame.
@@ -211,11 +220,13 @@ fn middle_chat_for_shell(lesson_model: &LessonModel, room: Room, chat: f32, righ
 	quiet::lesson_middle_sheet(lesson_model, Room::of(middle_size), right_open, wide, window, cx)
 }
 
-fn wrap_lesson_workspace(room: Room, shell: AnyElement, lesson_over: Option<AnyElement>, extra_over: Vec<AnyElement>) -> AnyElement {
+/// The page: the sky under the chat's `shell`, and what stands over them.
+fn wrap_lesson_workspace(room: Room, (sky, shell): (Option<AnyElement>, AnyElement), lesson_over: Option<AnyElement>, extra_over: Vec<AnyElement>) -> AnyElement {
 	div()
 		.id(reg_fills(&format!("lesson:{}", room.width.name()), "fills the page area for the chat workspace"))
 		.relative()
 		.size_full()
+		.children(sky)
 		.child(shell)
 		.children(lesson_over)
 		.children(extra_over)

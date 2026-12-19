@@ -1,0 +1,280 @@
+//! The sky behind a chat in a space (`derive::space_sky`): the space's topics in the fog on both
+//! sides of the glass, drawn with the Graph page's stars and links. Each topic fades in once as it
+//! first arrives, then stays still. The one thing the pointer does is find a topic not yet
+//! learned, which shows its name and a `Teach me` key that starts a lesson on it.
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui_kit::component::v_flex;
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, App, Bounds, ContentMask, ElementId, Entity, Font, Hsla, MouseMoveEvent, Pixels, Point, SharedString, TestSupportExt as _, TextAlign, Window, canvas, div, point, px, size};
+
+use crate::derive::graph::{Proj, Rect};
+use crate::derive::graph_layout::{NAME_LINE, NAME_PX};
+use crate::derive::space_sky::{CARD_H, CARD_W, SKY_NAME_PX, SkyPicture, SkyTopic, Stood, card_zone, dim_under, fog_bands, holds_sky, keeps_card, lay_out, places};
+use crate::frame::Frame;
+use crate::kit::graph::{REST_LINK_ALPHA, paint_star, star_hsla, stroke_polyline_partial};
+use crate::kit::words::{Role, Words, shape_single_line};
+use crate::kit::{glass, keys, reg_fills};
+use crate::look::ActiveLook as _;
+use crate::motion::moment::Moment;
+use crate::motion::{self, Travel, redraw_next_frame};
+use crate::records::graph::TopicGraph;
+
+/// Page prefix of the sky's test ids.
+const PAGE: &str = "sky";
+/// The line height of a topic's name.
+const NAME_LINE_H: f32 = NAME_LINE * SKY_NAME_PX / NAME_PX;
+
+/// What the sky behind a chat is drawn from.
+pub(crate) struct SkyView<'a> {
+	pub(crate) graph: &'a Arc<TopicGraph>,
+	/// The page's size, and how wide the glass stands in its middle this frame.
+	pub(crate) page: (f32, f32),
+	pub(crate) glass_w: f32,
+	pub(crate) space: SharedString,
+	pub(crate) frame: Entity<Frame>,
+}
+
+/// The layout the sky stands in, and the graph it was laid out from.
+struct Laid {
+	graph: Arc<TopicGraph>,
+	picture: Rc<SkyPicture>,
+}
+
+/// What the sky keeps from frame to frame.
+#[derive(Default)]
+struct SkyState {
+	laid: Option<Laid>,
+	/// The bands' size at the last frame: a new layout waits for them to come to rest.
+	last: Option<(f32, f32)>,
+	/// Where the topics stood when the layout last changed, and when, for their way to the new one.
+	travel: SetOut,
+	/// The topic not yet learned the pointer is on.
+	hover: Option<String>,
+}
+
+/// One frame of the sky: its layout, where its bands and topics stand, and how much of it shows.
+struct Drawn {
+	picture: Rc<SkyPicture>,
+	bands: [Rect; 2],
+	placed: Rc<Vec<(f32, f32)>>,
+	/// Each topic's share of its arrival, times the sky's.
+	alpha: Vec<f32>,
+	/// How far the links show: they come in as the topics reach their new places.
+	links: f32,
+}
+
+/// The sky under the page, and the card of the topic the pointer is on, over it. None while the
+/// page has no room beside the glass, and once the sky has faded out.
+pub(crate) fn space_sky(view: SkyView<'_>, window: &mut Window, cx: &mut App) -> (Option<AnyElement>, Option<AnyElement>) {
+	let bands = fog_bands(view.page, view.glass_w);
+	let room = holds_sky(bands[0]);
+	let shown = motion::to("sky:shown", if room { 1. } else { 0. }, cx.look().moves.backdrop, Travel::Tone, window, cx).clamp(0., 1.);
+	let state = window.use_keyed_state("space-sky", cx, |_, _| SkyState::default());
+	let Some(drawn) = this_frame(&view, &state, bands, room, shown, window, cx) else { return (None, None) };
+	let origin = Rc::new(Cell::new(Point::<Pixels>::default()));
+	let track = tracker(&state, &drawn, view.page.0, &origin);
+	let card = card(&view, &state, &drawn, &track, window, cx);
+	let painted = Rc::new(drawn);
+	let (prepaint_origin, move_track, hover_track) = (origin.clone(), track.clone(), track);
+	let sky = div()
+		.id(reg_fills("space-sky", "the sky fills the page behind the chat"))
+		.absolute()
+		.inset_0()
+		.on_mouse_move(move |event: &MouseMoveEvent, window, cx| move_track(event.position, window, cx))
+		.on_hover(move |hovered, window, cx| {
+			if !hovered {
+				hover_track(window.mouse_position(), window, cx);
+			}
+		})
+		.child(canvas(move |bounds, _, _| prepaint_origin.set(bounds.origin), move |bounds, (), window, cx| paint_sky(&painted, bounds, window, cx)).size_full())
+		.test_support();
+	(Some(sky.into_any_element()), card)
+}
+
+/// Where the topics stood when the layout last changed, and when.
+type SetOut = Option<(Rc<Stood>, Moment)>;
+
+/// How far the topics are on their way from where they stood, with where that was.
+fn on_the_way(from: &SetOut, window: &mut Window, cx: &App) -> Option<(Rc<Stood>, f32)> {
+	from.as_ref().map(|(from, began)| (from.clone(), began.at(cx.look().moves.glide, Duration::ZERO, Travel::Place, window, cx)))
+}
+
+/// Lays the sky out anew when its graph changed or its bands came to rest at another size, and
+/// works out where each topic stands this frame.
+fn this_frame(view: &SkyView<'_>, state: &Entity<SkyState>, bands: [Rect; 2], room: bool, shown: f32, window: &mut Window, cx: &mut App) -> Option<Drawn> {
+	let size = (bands[0].x1 - bands[0].x0, bands[0].y1 - bands[0].y0);
+	let (laid, last, from) = {
+		let state = state.read(cx);
+		(state.laid.as_ref().map(|laid| (laid.graph.clone(), laid.picture.clone())), state.last, state.travel.clone())
+	};
+	let resting = last == Some(size);
+	let other_size = laid.as_ref().is_some_and(|(_, picture)| (picture.band.0 - size.0).abs() > 0.5 || (picture.band.1 - size.1).abs() > 0.5);
+	let new_graph = laid.as_ref().is_none_or(|(graph, _)| !Arc::ptr_eq(graph, view.graph));
+	if other_size && !resting {
+		// Laid out once the bands rest: until then the topics stretch with them.
+		redraw_next_frame(window);
+	}
+	let (picture, from, relaid) = match laid {
+		Some((_, picture)) if !(room && (new_graph || (other_size && resting))) => (picture, from, false),
+		Some((_, old)) => {
+			// The topics set out for the new layout from where they stand now.
+			let way = on_the_way(&from, window, cx);
+			let now = places(&old, &bands, way.as_ref().map(|(from, at)| (from.as_ref(), *at)));
+			let stood: Stood = old.topics.iter().map(|topic| topic.id.clone()).zip(now).collect();
+			(Rc::new(lay_out(view.graph, size)), Some((Rc::new(stood), Moment::now(cx))), true)
+		}
+		None if room => (Rc::new(lay_out(view.graph, size)), None, true),
+		None => {
+			state.update(cx, |state, _| state.last = Some(size));
+			return None;
+		}
+	};
+	let way = on_the_way(&from, window, cx).filter(|(_, at)| *at < 1.);
+	let laid = relaid.then(|| Laid { graph: view.graph.clone(), picture: picture.clone() });
+	state.update(cx, |state, _| {
+		if laid.is_some() {
+			state.laid = laid;
+		}
+		state.last = Some(size);
+		state.travel = if way.is_some() { from } else { None };
+	});
+	if picture.topics.is_empty() || shown <= 0. {
+		return None;
+	}
+	let placed = places(&picture, &bands, way.as_ref().map(|(from, at)| (from.as_ref(), *at)));
+	let arrive = cx.look().moves.backdrop;
+	let alpha = picture
+		.topics
+		.iter()
+		.map(|topic| Moment::first_drawn(ElementId::Name(format!("sky:{}", topic.id).into()), window, cx).at(arrive, Duration::ZERO, Travel::Tone, window, cx) * shown)
+		.collect();
+	Some(Drawn { picture, bands, placed: Rc::new(placed), alpha, links: way.map_or(1., |(_, at)| at) * shown })
+}
+
+/// What the pointer does on the sky: finds the topic not yet learned it is on, and keeps that
+/// topic while it stays on its star or its card.
+type Track = Rc<dyn Fn(Point<Pixels>, &mut Window, &mut App)>;
+
+fn tracker(state: &Entity<SkyState>, drawn: &Drawn, page_w: f32, origin: &Rc<Cell<Point<Pixels>>>) -> Track {
+	let (state, picture, placed, origin) = (state.clone(), drawn.picture.clone(), drawn.placed.clone(), origin.clone());
+	Rc::new(move |pointer, window, cx| {
+		let at = (f32::from(pointer.x - origin.get().x), f32::from(pointer.y - origin.get().y));
+		let now = state.read(cx).hover.clone();
+		let kept = now.as_deref().and_then(|id| picture.topics.iter().position(|topic| topic.id == id)).filter(|&i| {
+			let (star, r) = (placed[i], picture.topics[i].r);
+			keeps_card(star, r, card_zone(star, r, page_w), at)
+		});
+		let next = if kept.is_some() { now.clone() } else { dim_under(&picture, &placed, at).map(|i| picture.topics[i].id.clone()) };
+		if next != now {
+			state.update(cx, |state, _| state.hover = next);
+			window.refresh();
+		}
+	})
+}
+
+/// The card of the topic not yet learned the pointer is on: its name and `Teach me`, over its star.
+fn card(view: &SkyView<'_>, state: &Entity<SkyState>, drawn: &Drawn, track: &Track, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+	let hover = state.read(cx).hover.clone()?;
+	let Some(at) = drawn.picture.topics.iter().position(|topic| topic.id == hover && !topic.lit) else {
+		state.update(cx, |state, _| state.hover = None);
+		return None;
+	};
+	let topic = &drawn.picture.topics[at];
+	let zone = card_zone(drawn.placed[at], topic.r, view.page.0);
+	let opacity = Moment::first_drawn(ElementId::Name(format!("sky-card:{hover}").into()), window, cx).at(cx.look().moves.pop.enter, Duration::ZERO, Travel::Tone, window, cx);
+	let tokens = &cx.look().tokens;
+	let (frame, space, topic_id, done) = (view.frame.clone(), view.space.clone(), topic.id.clone(), state.clone());
+	let teach = keys::plain(PAGE, "teach", "Teach me", cx).on_click(move |_, window, cx| {
+		done.update(cx, |state, _| state.hover = None);
+		frame.update(cx, |frame, cx| frame.start_topics_lesson(Some(space.clone()), vec![topic_id.clone()], cx));
+		window.refresh();
+	});
+	let glass = tokens.glass.panel;
+	let body = v_flex()
+		.relative()
+		.items_center()
+		.gap(px(8.))
+		.px(px(16.))
+		.py(px(12.))
+		.child(glass::backdrop(glass))
+		.child(Words::new(topic.name.clone(), Role::Ui, tokens.text.one).named(PAGE, "name"))
+		.child(teach);
+	let leave = track.clone();
+	// The card fills its zone's width at most, by its star's side of the zone.
+	let above = zone.y1 <= drawn.placed[at].1;
+	Some(
+		div()
+			.id(ElementId::Name("sky:card".into()))
+			.absolute()
+			.left(px(zone.x0))
+			.top(px(zone.y0))
+			.w(px(CARD_W))
+			.h(px(CARD_H))
+			.flex()
+			.flex_col()
+			.items_center()
+			.when(above, |zone| zone.justify_end())
+			.opacity(opacity)
+			.on_hover(move |hovered, window, cx| {
+				if !hovered {
+					leave(window.mouse_position(), window, cx);
+				}
+			})
+			.child(body)
+			.test_support()
+			.into_any_element(),
+	)
+}
+
+fn paint_sky(drawn: &Drawn, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+	let origin = bounds.origin;
+	let tokens = &cx.look().tokens;
+	let link_ink = tokens.text.four.opacity(REST_LINK_ALPHA * drawn.links);
+	let name_ink = tokens.text.two;
+	let font = Font { family: tokens.fonts.ui.into(), ..Font::default() };
+	let (laid_w, laid_h) = drawn.picture.band;
+	for (side, band) in drawn.bands.iter().enumerate() {
+		if band.x1 - band.x0 < 1. {
+			continue;
+		}
+		let mask = Bounds::new(origin + point(px(band.x0), px(band.y0)), size(px(band.x1 - band.x0), px(band.y1 - band.y0)));
+		let stretch = |(x, y): (f32, f32)| (band.x0 + x * (band.x1 - band.x0) / laid_w.max(1.), band.y0 + y * (band.y1 - band.y0) / laid_h.max(1.));
+		window.with_content_mask(Some(ContentMask { bounds: mask }), |window| {
+			window.paint_layer(|window| {
+				if drawn.links > 0. {
+					for link in drawn.picture.links.iter().filter(|link| link.band == side) {
+						let pts: Vec<(f32, f32)> = link.pts.iter().map(|&pt| stretch(pt)).collect();
+						stroke_polyline_partial(&pts, Proj { k: 1., tx: 0., ty: 0. }, origin, 1., px(1.1), link_ink, window);
+					}
+				}
+				for ((topic, &(x, y)), &alpha) in drawn.picture.topics.iter().zip(drawn.placed.iter()).zip(&drawn.alpha) {
+					if topic.band != side || alpha <= 0.005 {
+						continue;
+					}
+					let center = origin + point(px(x), px(y));
+					for star in &topic.stars {
+						let tone = star_hsla(star.tone, cx);
+						paint_star(center + point(px(star.dx), px(star.dy)), topic.star, tone.opacity(alpha), alpha >= 1., window);
+					}
+					if topic.named {
+						paint_name(topic, origin + point(px(x), px(y + topic.name_dy)), (name_ink.opacity(alpha), &font), window, cx);
+					}
+				}
+			});
+		});
+	}
+}
+
+/// A topic's name, its lines centered under `at`.
+fn paint_name(topic: &SkyTopic, at: Point<Pixels>, (ink, font): (Hsla, &Font), window: &mut Window, cx: &mut App) {
+	for (row, line) in topic.lines.iter().enumerate() {
+		let shaped = shape_single_line(line, px(SKY_NAME_PX), font.clone(), ink, window);
+		let left = at + point(-shaped.width / 2., px(row as f32 * NAME_LINE_H));
+		let _ = shaped.paint(left, px(NAME_LINE_H), TextAlign::Left, None, window, cx);
+	}
+}

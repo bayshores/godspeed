@@ -50,6 +50,8 @@ pub(super) struct PaintState {
 
 /// A topic away from the one the pointer is on, fully dimmed.
 const DIMMED: f32 = 0.35;
+/// A link between two topics at rest, as a share of the faintest words' color.
+pub(crate) const REST_LINK_ALPHA: f32 = 0.32;
 
 impl PaintState {
 	/// How far the lit lines have come in: with the dim when the pointer lit them, whole for a pick.
@@ -126,7 +128,7 @@ pub(super) fn cluster_alpha(st: &PaintState, k: &Cluster) -> f32 {
 fn paint_topic_edges(st: &PaintState, origin: Point<Pixels>, window: &mut Window, cx: &App) {
 	let tokens = &cx.look().tokens;
 	let lit = if st.lit_edges.is_empty() { 0. } else { st.lit_share() };
-	let rest_color = tokens.text.four.opacity(0.32 + (0.12 - 0.32) * lit);
+	let rest_color = tokens.text.four.opacity(REST_LINK_ALPHA + (0.12 - REST_LINK_ALPHA) * lit);
 	for seg in &st.scene.rest_edges {
 		let progress = st.reveal.edge_progress(&seg.from, &seg.to);
 		if progress > 0.005 {
@@ -266,17 +268,26 @@ fn paint_cluster_stars(st: &PaintState, k: &Cluster, ctx: StarCtx<'_>, window: &
 				let halo = Bounds::new(center - point(px(half + 2.5), px(half + 2.5)), size(px(star_side + 5.), px(star_side + 5.)));
 				window.paint_quad(fill(halo, tokens.text.one.opacity(0.35)));
 			}
-			let rect = Bounds::new(center - point(px(half), px(half)), size(px(star_side), px(star_side)));
-			window.paint_quad(fill(rect, tone));
-			#[cfg(all(test, target_os = "macos"))]
-			if alpha >= 1. {
-				crate::kit::marks::note("star", rect, tone, window);
-			}
+			paint_star(center, star_side, tone, alpha >= 1., window);
 		}
 	}
 }
 
-fn stroke_polyline_partial(pts: &[(f32, f32)], proj: Proj, origin: Point<Pixels>, progress: f32, width: Pixels, color: Hsla, window: &mut Window) {
+/// A fact's star, a square `side` across at `center` in `tone`. One drawn `whole`, at full
+/// strength, is noted for the looks sweep's marks floor.
+pub(crate) fn paint_star(center: Point<Pixels>, side: f32, tone: Hsla, whole: bool, window: &mut Window) {
+	let half = side / 2.;
+	let rect = Bounds::new(center - point(px(half), px(half)), size(px(side), px(side)));
+	window.paint_quad(fill(rect, tone));
+	#[cfg(all(test, target_os = "macos"))]
+	if whole {
+		crate::kit::marks::note("star", rect, tone, window);
+	}
+	#[cfg(not(all(test, target_os = "macos")))]
+	let _ = whole;
+}
+
+pub(crate) fn stroke_polyline_partial(pts: &[(f32, f32)], proj: Proj, origin: Point<Pixels>, progress: f32, width: Pixels, color: Hsla, window: &mut Window) {
 	if pts.is_empty() {
 		return;
 	}

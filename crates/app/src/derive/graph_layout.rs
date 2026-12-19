@@ -137,7 +137,8 @@ pub(crate) fn stable_hash(s: &str, salt: u32) -> f32 {
 	(h as f64 / 4_294_967_296.0) as f32
 }
 
-fn approx_text_width(text: &str) -> f32 {
+/// About how wide `text` is at `NAME_PX`.
+pub(crate) fn approx_text_width(text: &str) -> f32 {
 	let mut w = 0.0f32;
 	for ch in text.chars() {
 		w += match ch {

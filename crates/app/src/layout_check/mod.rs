@@ -89,6 +89,7 @@ mod screens_sidebar_head;
 mod screens_sidebar_rows;
 mod screens_sound;
 mod screens_space_dialogs;
+mod screens_space_sky;
 mod screens_state;
 mod screens_study;
 mod screens_sync;

@@ -2,6 +2,7 @@
 //! with the space's note and notes pages read beside it.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use gpui_kit::SharedString;
 use gs_core::mocks::mock::MockState;
@@ -10,6 +11,7 @@ use gs_json::Json;
 
 use super::JsonExt;
 use super::files::{SpaceFile, parse_space_file};
+use super::graph::TopicGraph;
 use super::space_study::{Answered, Fact, Level, Note, NotePage, Path, SureButWrong};
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -28,6 +30,8 @@ pub(crate) struct SpaceProgress {
 	pub(crate) work_on_next: Vec<WorkItem>,
 	pub(crate) path: Option<Path>,
 	pub(crate) facts: Vec<Fact>,
+	/// Its topics, their links and facts, which the sky behind its chats draws.
+	pub(crate) graph: Arc<TopicGraph>,
 	/// The five confidence levels, 1 first.
 	pub(crate) levels: Vec<Level>,
 	pub(crate) sure_but_wrong: Vec<SureButWrong>,
@@ -249,6 +253,7 @@ impl SpaceProgress {
 			work_on_next: work_items(&payload["overall"]["workOnNext"], topics),
 			path: Path::of(path),
 			facts: payload["facts"].items().iter().map(Fact::of).collect(),
+			graph: Arc::new(TopicGraph::of(payload)),
 			levels: payload["calibration"]["levels"].items().iter().map(Level::of).collect(),
 			sure_but_wrong: payload["calibration"]["sureButWrong"].items().iter().map(SureButWrong::of).collect(),
 			note: None,
