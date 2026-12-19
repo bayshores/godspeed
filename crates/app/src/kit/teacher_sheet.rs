@@ -9,9 +9,10 @@ use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 
+use super::changing::Named;
 use super::popup::{OnAction, PopupControl};
 use super::scroll_edges::under_panel_fades;
-use super::teacher_sheet_flow::{ROW_GAP, rows as rows_in_rooms};
+use super::teacher_sheet_flow::{ROW_GAP, Rows, rows as rows_in_rooms};
 use super::teacher_sheet_rows::{did, needs_you, running};
 use super::words::{Role, Words};
 use super::{bar_sheet, bar_tile, choice, reg};
@@ -75,15 +76,19 @@ pub(crate) fn key(frame: &Entity<Frame>, (teacher, doing): (&SharedString, &Doin
 fn body(frame: &Entity<Frame>, teacher: &SharedString, model: &Rc<TeacherSheetModel>, control: &PopupControl, window: &mut Window, cx: &mut App) -> AnyElement {
 	let one = cx.look().tokens.text.one;
 	let head = div().flex_none().min_h(px(ROW_H)).px(px(ROW_PAD)).flex().items_center().child(Words::new(teacher.clone(), Role::Ui, one).named(NAME, "head").medium());
-	let listing = |model: &TeacherSheetModel, window: &mut Window, cx: &mut App| -> Vec<(SharedString, AnyElement)> {
+	let listing = |model: &TeacherSheetModel, page: &Named, only: Option<&SharedString>, window: &mut Window, cx: &mut App| -> Vec<(SharedString, AnyElement)> {
+		let mut rows = Rows::new(only);
 		if model.is_empty() {
-			let idle = Words::new(format!("Nothing yet. What {teacher} reads, writes or changes shows here."), Role::Ui, cx.look().tokens.text.two).named(NAME, "idle").wraps();
-			return vec![("idle".into(), div().px(px(ROW_PAD)).py(px(8.)).child(idle).into_any_element())];
+			rows.add("idle", || {
+				let idle = Words::new(format!("Nothing yet. What {teacher} reads, writes or changes shows here."), Role::Ui, cx.look().tokens.text.two).named(&page.page, "idle").wraps();
+				div().px(px(ROW_PAD)).py(px(8.)).child(idle).into_any_element()
+			});
+			return rows.into_rows();
 		}
-		let mut rows = needs_you(frame, teacher, model, control, cx);
-		rows.extend(running(frame, model, control, window, cx));
-		rows.extend(did(frame, teacher, model, control, cx));
-		rows
+		needs_you(&mut rows, (frame, teacher), (model, page), control, cx);
+		running(&mut rows, frame, (model, page), control, window, cx);
+		did(&mut rows, (frame, teacher), (model, page), control, cx);
+		rows.into_rows()
 	};
 	let rows = rows_in_rooms(&listing, model, window, cx);
 	let scroll = window.use_keyed_state("teacher:scroll", cx, |_, _| ScrollHandle::new()).read(cx).clone();

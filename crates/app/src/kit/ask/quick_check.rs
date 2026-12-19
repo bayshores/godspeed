@@ -10,7 +10,6 @@ use gs_core::session::question_core::choice_letter;
 
 use super::PAGE;
 use crate::derive::lesson::Verdict;
-use crate::kit::arrivals::{drawn_last_frame, in_room};
 use crate::kit::changing::crossing;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::pixel;
@@ -22,6 +21,7 @@ use crate::kit::tool_words::tool_words;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::motion::room::Room;
+use crate::motion::rows::{drawn_last_frame, enter};
 use crate::motion::{Travel, to};
 use crate::pages::ask::{AskModel, AskPage};
 use crate::pages::ask_quick_check::{QuickAnswered, QuickCheckResult};
@@ -114,7 +114,8 @@ fn answered_block(model: &AskModel, entry: &QuickAnswered, arrives: bool, window
 	let foot_id = foot_id(of);
 	let foot_room = Room::of(&foot_id, false, window, cx);
 	let foot = foot_room.drawn().then(|| open_foot(model, (&entry.picked, question.is_multi()), (&scope, true, true), cx)).and_then(|foot| foot_room.row(&foot_id, px(GAP), foot, window, cx));
-	let verdict = in_room(&ElementId::Name(format!("room:quick:{scope}verdict").into()), (true, arrives), (GAP, verdict_lines(&entry.result, &scope, window, cx)), window, cx);
+	let verdict_id = ElementId::Name(format!("room:quick:{scope}verdict").into());
+	let verdict = enter(&verdict_id, true, arrives, window, cx).row(&verdict_id, px(GAP), verdict_lines(&entry.result, &scope, window, cx), window, cx);
 	v_flex().w_full().gap(px(GAP)).child(question_words(question, &scope, window, cx)).child(v_flex().w_full().gap(px(6.)).children(rows)).children(foot).children(verdict).into_any_element()
 }
 
@@ -154,14 +155,19 @@ fn choice_rows(
 				(false, _, true) => (tokens.surface.selected, tokens.text.one),
 				_ => (tokens.glass.tile.fill, tokens.text.one),
 			};
-			// The same transition for the open row and the graded one, so the grade glides on from the pick.
-			let key = cx.look().moves.key;
-			let bg = window.with_element_namespace(ElementId::Name(format!("quick-fill:{of}-{at}").into()), |window| to("fill", bg, key, Travel::Tone, window, cx));
+			// The same transitions for the open row and the graded one, so the grade glides on from the pick:
+			// the fill, the words, the letter and the pick's ring and check, which fade out.
+			let (key, picked_now) = (cx.look().moves.key, f32::from(!graded && is_picked));
+			let (letter_to, one) = (if !graded && is_picked { tokens.text.one } else { tokens.text.two }, tokens.text.one);
+			let (bg, ink, letter_color, pick) = window.with_element_namespace(ElementId::Name(format!("quick-fill:{of}-{at}").into()), |window| {
+				(to("fill", bg, key, Travel::Tone, window, cx), to("ink", ink, key, Travel::Tone, window, cx), to("letter", letter_to, key, Travel::Tone, window, cx), to("pick", picked_now, key, Travel::Tone, window, cx))
+			});
 			let label_el = div().flex_1().min_w_0().child(tool_words(PAGE, &format!("quick-{scope}opt-{at}"), &opt.label, (Role::Body, ink), window, cx));
 			let tokens = &cx.look().tokens;
 			let id = crate::kit::ctl(PAGE, &format!("quick-{scope}choice-{at}"));
-			let letter_color = if !graded && is_picked { tokens.text.one } else { tokens.text.two };
 			let letter_el = Words::new(choice_letter(at).to_string(), Role::Count, letter_color).named(PAGE, &format!("quick-{scope}letter-{at}"));
+			let picked_ring = (pick > 0.).then(|| pixel::notched_backdrop(bg.opacity(0.), Some(one.opacity(pick))));
+			let picked_mark = (pick > 0.).then(|| PixelIcon::new(PixelGlyph::Check).size(px(12.)).color(one.opacity(pick)));
 			if graded {
 				h_flex()
 					.id(id)
@@ -173,14 +179,14 @@ fn choice_rows(
 					.gap(px(10.))
 					.rounded(tokens.radius.row)
 					.items_center()
+					.relative()
+					.children(picked_ring)
 					.child(letter_el)
 					.child(label_el)
-					.test_support()
+					.children(picked_mark)
 					.into_any_element()
 			} else {
 				let ask_pick = model.ask.clone();
-				let picked_ring = is_picked.then(|| pixel::notched_backdrop(bg.opacity(0.), Some(tokens.text.one)));
-				let picked_mark = is_picked.then(|| PixelIcon::new(PixelGlyph::Check).size(px(12.)).color(tokens.text.one));
 				let body = h_flex()
 					.w_full()
 					.min_h(px(40.))

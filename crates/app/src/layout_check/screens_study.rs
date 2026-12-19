@@ -15,7 +15,7 @@ use gs_base::fsx::write_atomic;
 use gs_base::ids;
 use gs_json::json;
 
-use super::pixels::{bounds_of, crop, ink_in, keep_film, max_channel_diff, mid_frames, never_cut, picture_of, sample_pixel, seen};
+use super::pixels::{Seen, asked_film, bounds_of, crop, ink_in, keep_film, max_channel_diff, mean_light, mid_frames, never_cut, picture_of, sample_pixel, seen};
 use super::progress_views::{FULL, progress_full};
 use super::reach::click_in_sight;
 use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, hide_sidebar, open_in, settle, step_frame, tab_order, views};
@@ -244,9 +244,9 @@ fn answering_a_quick_check_glides_the_fill_opens_then_shows_the_verdict_and_cros
 			click_and_settle(&mut cx, window, ctl("study", "quick-skip"));
 		}
 		let (of, scope) = if skipped { (1, "a1-") } else { (0, "a0-") };
-		let row = |cx: &mut HeadlessAppContext, answered: bool| bounds_of(cx, window, &format!("ctl:study:quick-{}choice-0", if answered { scope } else { "" }));
 		let before = picture_of(&mut cx, window);
-		let at = row(&mut cx, false).expect("the choice is drawn");
+		let at = bounds_of(&mut cx, window, "ctl:study:quick-choice-0").expect("the choice is drawn");
+		// A pixel inside the row's left padding, level with the letter, whatever the row's fill.
 		let x = at.left() + px(5.);
 		let ink = |cx: &mut HeadlessAppContext, picture: &headless::Picture, name: &str| bounds_of(cx, window, name).map_or(0, |words| ink_in(picture, words));
 		let counts = |cx: &mut HeadlessAppContext, picture: &headless::Picture| {
@@ -260,19 +260,22 @@ fn answering_a_quick_check_glides_the_fill_opens_then_shows_the_verdict_and_cros
 		assert!(keys > 100 && count_at_rest > 100, "the keys ({keys}) and the count ({count_at_rest}) show at rest {label}");
 		cx.update_window(window, |_, window, cx| window.click(ctl("study", "quick-choice-0"), cx)).unwrap();
 		let card = bounds_of(&mut cx, window, "reg:study:quick-check").expect("the card is drawn");
-		let (mut stills, mut fills) = (Vec::new(), Vec::new());
-		let (mut verdicts, mut feet, mut counted) = (Vec::new(), Vec::new(), Vec::new());
-		for frame_at in 0..90 {
-			step_frame(&mut cx, window);
-			let picture = picture_of(&mut cx, window);
-			if frame_at % 3 == 0 && frame_at < 54 {
-				stills.push(crop(&picture, gpui_kit::Bounds::new(card.origin - gpui_kit::point(px(10.), px(10.)), card.size + gpui_kit::size(px(20.), px(260.)))));
+		let mut stills = Vec::new();
+		let film = asked_film(&mut cx, window, 90, |_, _| false, |cx, picture| {
+			if stills.len() < 18 {
+				stills.push(crop(picture, gpui_kit::Bounds::new(card.origin - gpui_kit::point(px(10.), px(10.)), card.size + gpui_kit::size(px(20.), px(260.)))));
 			}
-			fills.extend(row(&mut cx, true).map(|at| sample_pixel(&picture, x, at.top() + at.size.height / 2.)));
-			verdicts.push(seen(&mut cx, window, &picture, (&verdict_room, &[&verdict_words])));
-			feet.push(seen(&mut cx, window, &picture, (&foot_room, &[&foot_keys])));
-			counted.push(counts(&mut cx, &picture));
-		}
+			(
+				bounds_of(cx, window, &format!("txt:study:quick-{scope}letter-0")).map(|letter| sample_pixel(picture, x, letter.top() + letter.size.height / 2.)),
+				seen(cx, window, picture, (&verdict_room, &[&verdict_words])),
+				seen(cx, window, picture, (&foot_room, &[&foot_keys])),
+				counts(cx, picture),
+			)
+		});
+		let fills: Vec<_> = film.iter().filter_map(|(fill, ..)| *fill).collect();
+		let verdicts: Vec<Seen> = film.iter().map(|(_, verdict, ..)| Seen { room: verdict.room, ink: verdict.ink }).collect();
+		let feet: Vec<Seen> = film.iter().map(|(_, _, foot, _)| Seen { room: foot.room, ink: foot.ink }).collect();
+		let counted: Vec<(u64, u64)> = film.iter().map(|(.., count)| *count).collect();
 		if !skipped {
 			keep_film(if reduced { "quick-check-answer-reduced" } else { "quick-check-answer" }, &stills, 6);
 		}
@@ -411,4 +414,23 @@ fn progress_quick_check_opens_and_loads_inline_in_live_space() {
 		not_busy && has_verdict
 	});
 	assert!(gs_services::turns::review::due_reviews_for(&env.app, Some(space_id.as_ref())).unwrap().is_empty(), "answered due review should persist and no longer be due");
+}
+
+/// A question with several right answers: Check is dim while nothing is picked, and when the
+/// question is answered by "I don't know" its keys keep that dim as they fade out.
+#[test]
+fn a_question_with_several_answers_keeps_its_check_key_dim_when_it_is_answered() {
+	let (mut cx, window, frame) = open_space_composer(1440., false);
+	hide_sidebar(&mut cx, window);
+	cx.update(|cx| {
+		let ask = frame.read(cx).ask_page().clone();
+		ask.update(cx, |ask, cx| ask.set_quick_check_fixture(vec![super::screens_phase3_regressions::quick_check_question(true)], true, cx));
+	});
+	settle(&mut cx, window);
+	let before = picture_of(&mut cx, window);
+	let dim = bounds_of(&mut cx, window, "ctl:study:quick-submit").map(|at| mean_light(&before, at)).expect("Check is drawn");
+	cx.update_window(window, |_, window, cx| window.click(ctl("study", "quick-idk"), cx)).unwrap();
+	let film = asked_film(&mut cx, window, 40, |_, _| false, |cx, picture| bounds_of(cx, window, "ctl:study:quick-a0-submit").map(|at| mean_light(picture, at)));
+	let first = film.iter().find_map(|check| *check).expect("the key that is leaving is drawn");
+	assert!((dim - first).abs() <= 3., "Check was {dim} bright and its copy that is leaving came in {first}");
 }

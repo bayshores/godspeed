@@ -214,10 +214,15 @@ impl Key {
 		self
 	}
 
-	/// A key on its way out with the words it stands among: drawn as at rest, taking no press,
-	/// focus or tip.
+	/// A key on its way out with the words it stands among: drawn as it stood, taking no press,
+	/// focus or tip. Call it after `disabled`, so a key that was dim keeps its dim.
 	pub(crate) fn leaving(self, leaving: bool) -> Key {
-		if leaving { self.disabled(true).dims(1.) } else { self }
+		if leaving {
+			let dim = if self.disabled { DISABLED } else { 1. };
+			self.disabled(true).dims(dim)
+		} else {
+			self
+		}
 	}
 
 	/// An on/off key: while on it shows pressed, never lit, as a `⋮` while its menu is open, and

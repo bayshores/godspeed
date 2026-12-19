@@ -7,6 +7,7 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, Bounds, ElementId, HeadlessAppContext, Hsla, Pixels, px};
 use image::{Rgba, RgbaImage};
 
+use super::{step_asked, step_frame};
 use crate::headless::Picture;
 use crate::look::derive_theme::{contrast_of_luminance, luminance_of_linear, to_linear};
 
@@ -132,6 +133,43 @@ pub(super) fn lit_in(picture: &Picture, words: Bounds<Pixels>) -> u64 {
 	pixels_in(picture, words).into_iter().filter(|pixel| max_channel_diff(*pixel, glass) >= 50).count() as u64
 }
 
+/// `sample` of each of `frames` frames of a window that draws only the frames it asks for, as a
+/// quiet window does: the first is drawn by the change itself, and a frame nobody asked for is the
+/// frame before again, so a part that stops asking while it moves ends the film unfinished.
+/// `change` runs before each frame and says whether it changed what the window shows.
+pub(super) fn asked_film<T: Clone>(
+	cx: &mut HeadlessAppContext,
+	window: AnyWindowHandle,
+	frames: usize,
+	mut change: impl FnMut(&mut HeadlessAppContext, usize) -> bool,
+	mut sample: impl FnMut(&mut HeadlessAppContext, &Picture) -> T,
+) -> Vec<T> {
+	let mut film: Vec<T> = Vec::new();
+	for at in 0..frames {
+		let changed = change(cx, at);
+		let drew = if at == 0 || changed {
+			step_frame(cx, window);
+			true
+		} else {
+			step_asked(cx, window)
+		};
+		match film.last().cloned() {
+			Some(last) if !drew => film.push(last),
+			_ => {
+				let picture = picture_of(cx, window);
+				film.push(sample(cx, &picture));
+			}
+		}
+	}
+	film
+}
+
+/// The average brightness of the pixels in `bounds`, 0 to 255.
+pub(super) fn mean_light(picture: &Picture, bounds: Bounds<Pixels>) -> f32 {
+	let pixels = pixels_in(picture, bounds);
+	pixels.iter().map(|pixel| f32::from(pixel.0[0]) + f32::from(pixel.0[1]) + f32::from(pixel.0[2])).sum::<f32>() / (3. * pixels.len().max(1) as f32)
+}
+
 /// How many of `inks` (frames of words, by `lit_in`) are between a tenth and nine tenths of `full`:
 /// the frames a fade is seen in.
 pub(super) fn mid_frames(inks: impl IntoIterator<Item = u64>, full: u64) -> usize {
@@ -140,6 +178,7 @@ pub(super) fn mid_frames(inks: impl IntoIterator<Item = u64>, full: u64) -> usiz
 
 /// What a row's room and words show on one frame: the room's height, if it is drawn, and the ink
 /// of the words (their pixels clear of the glass).
+#[derive(Clone)]
 pub(super) struct Seen {
 	pub(super) room: Option<f32>,
 	pub(super) ink: u64,

@@ -21,6 +21,14 @@ pub(crate) fn enter(id: &ElementId, shown: bool, arrives: bool, window: &mut Win
 	Room::of(id, shown, window, cx)
 }
 
+/// The ids drawn on the frame before under `state`, or `None` on the first frame (or once the state
+/// lapsed, so a page shown again stands at rest), and `ids` kept for the next. An id that is not
+/// among them has just come.
+pub(crate) fn drawn_last_frame(state: &str, ids: Vec<SharedString>, window: &mut Window, cx: &mut App) -> Option<Vec<SharedString>> {
+	let kept = window.use_keyed_state(ElementId::Name(format!("{state}:drawn").into()), cx, |_, _| None::<Vec<SharedString>>);
+	kept.update(cx, |kept, _| kept.replace(ids))
+}
+
 /// One row of a list as `listed` draws it.
 pub(crate) struct Slot<T> {
 	pub(crate) row: T,

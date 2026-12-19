@@ -270,7 +270,7 @@ fn frame_page_fill_slide_teachers_sheet_and_arrive_break_no_rule_and_rest_quietl
 	click(&mut cx, window, ctl("gap-notice", "update"));
 	// The key opens the teacher's sheet over the page to watch its rows arrive.
 	check_stages(&mut cx, window, 60, 3500, "the watched rows arrive", check_drop);
-	let arrived = cx.update_window(window, |_, window, _| ["txt:teacher:row-0", "txt:teacher:row-1"].map(|row| window.try_find(ElementId::Name(row.into())).is_some())).unwrap();
+	let arrived = cx.update_window(window, |_, window, _| ["txt:teacher:row-1", "txt:teacher:row-2"].map(|row| window.try_find(ElementId::Name(row.into())).is_some())).unwrap();
 	assert_eq!(arrived, [true, true], "the sheet does not list what was asked and the teacher's step");
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress }, "asking from the gap card left the space's page");
 }
@@ -559,6 +559,8 @@ fn rise_breaks_no_rule_rests_quietly_and_is_skipped_under_reduced_motion() {
 	cx.update(|cx| cx.set_reduce_motion(true));
 	ask(&mut cx);
 	assert!((foot_top(&mut cx) - rested).abs() < 0.5, "under reduced motion the question did not start in its place");
+	// The dialog's scroll fade may still be taking its 100 ms under Reduce Motion; once it has, nothing asks.
+	settle(&mut cx, window);
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the question under reduced motion asked for frames");
 }
 

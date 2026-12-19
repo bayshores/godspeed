@@ -393,7 +393,6 @@ impl Frame {
 			.and_then(|id| snap.lessons.iter().find(|lesson| &lesson.id == id))
 			.map(|lesson| lesson.title.clone());
 		TeacherSheetModel {
-			leaving: false,
 			watched: self.watched.clone(),
 			asked_rows: asked_rows(&snap.talks, &snap.waiting_talks, &live.replied_talks, self.open_ask_id()),
 			waiting: self.waiting(),
@@ -506,6 +505,17 @@ impl Frame {
 	pub(crate) fn teacher_sheet_opened(&mut self, cx: &mut Context<Self>) {
 		self.reload_activity(cx);
 		self.sync_elapsed_ticker(cx);
+		cx.notify();
+	}
+
+	/// Test helper: says Stop did not go through for `chat_id`, or that it is forgotten.
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn set_stop_error_fixture(&mut self, chat_id: SharedString, failed: bool, cx: &mut Context<Self>) {
+		if failed {
+			self.activity_live.stop_errors.insert(chat_id, "Stop didn't go through. Try again.".into());
+		} else {
+			self.activity_live.stop_errors.remove(&chat_id);
+		}
 		cx.notify();
 	}
 
