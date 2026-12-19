@@ -36,6 +36,7 @@ use crate::kit::popup::{self, Bar};
 use crate::kit::reg;
 use crate::look::ActiveLook as _;
 use crate::look::compose::{FrameParts, Head};
+use crate::look::moves::Move;
 use crate::motion::{self, Travel};
 use crate::motion::moment::Moment;
 use crate::pages::activity::Doing;
@@ -45,7 +46,7 @@ use housing::{lead, traffic_gutter};
 use lines::{Beside, Fold, Group, Lines, Measures};
 use menus::{app_menu, noise_word, page_words, search_key, teacher_key, zoom_word};
 pub(super) use menus::sidebar_key;
-pub(super) use page_words::BarWord;
+pub(super) use page_words::{BarWord, FADE_BACK};
 use row::{BarForm, RowBeside};
 use tabs::{TabLook, active_crumb, crumb_least, tabs};
 use window_keys::window_keys;
@@ -106,10 +107,26 @@ fn keys_row() -> gpui_kit::Div {
 	h_flex().flex_none().items_center().gap(px(GAP))
 }
 
+/// More than a hand drags a window's edge between two frames: a window this much narrower than on
+/// the frame before took its new size in one step, as tiling or leaving full screen does.
+const ONE_STEP: f32 = 40.;
+
+/// Whether the window narrowed in one step since the frame before. A window's resize is not an
+/// animation, and the tabs' old layout no longer fits it, so the tab row then takes its new layout
+/// at once. The bar's form and its words still glide, inside the new width.
+fn narrowed_in_one_step(window: &mut Window, cx: &mut App) -> bool {
+	let width = f32::from(window.viewport_size().width);
+	let was = window.use_keyed_state(ElementId::Name("top-bar:width".into()), cx, |_, _| width);
+	let narrowed = *was.read(cx) - width > ONE_STEP;
+	was.update(cx, |was, _| *was = width);
+	narrowed
+}
+
 /// Draws the Top Bar: one line, or two where one line cannot hold it, and the frames between the
 /// two (`lines.rs`).
 pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
 	let viewport = window.viewport_size().width;
+	let at_once = narrowed_in_one_step(window, cx);
 	// The page's words keep their compact look under this width, however crowded the tabs are; their
 	// room travels between the two looks.
 	let words_look = if viewport < px(WIDE_FROM) { 0. } else { 1. };
@@ -130,7 +147,7 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 	let end_pad = px(if window_buttons.is_none() { RIGHT_PAD } else { GAP });
 	let lead = lead(parts, cx);
 	let beside = Beside { teacher: grow::needs_you_width(window, cx), square: f32::from(cx.look().tokens.size.bar_tile_h()), end_pad: f32::from(end_pad), lead };
-	let (nav, lines) = nav_tabs(parts, (measures, &beside), crumb_op, grow, window, cx);
+	let (nav, lines) = nav_tabs(parts, (measures, &beside), (crumb_op, at_once), grow, window, cx);
 	let zoom = zoom_word(parts, window, cx);
 	let noise = noise_word(parts, window, cx);
 	let search = search_key(parts, window, cx);
@@ -214,8 +231,9 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 /// The open spaces as tabs, the open one lit, with "N more" and "+", laid out for the room the
 /// teacher's key leaves once it has grown, in the wide look while it shows every tab with every
 /// name at its least (`crowded.rs`); and the bar's form chosen for this frame. A chat in no space
-/// has no tab: its crumb stands before the tabs.
-fn nav_tabs(parts: &FrameParts, (measures, beside): (Measures, &Beside), crumb_op: f32, grow: Grow, window: &mut Window, cx: &mut App) -> (AnyElement, Lines) {
+/// has no tab: its crumb stands before the tabs. With `at_once` the row and the crumb's room are in
+/// their new layout on this frame.
+fn nav_tabs(parts: &FrameParts, (measures, beside): (Measures, &Beside), (crumb_op, at_once): (f32, bool), grow: Grow, window: &mut Window, cx: &mut App) -> (AnyElement, Lines) {
 	let open_space = active_space_id(parts).filter(|id| parts.spaces.iter().any(|space| space.id.as_ref() == *id));
 	let lesson_head = matches!(parts.head, Head::Lesson { .. });
 	let loose_crumb = lesson_head && active_space_id(parts).is_none() && matches!(parts.place, Place::SavedLesson(_));
@@ -249,7 +267,8 @@ fn nav_tabs(parts: &FrameParts, (measures, beside): (Measures, &Beside), crumb_o
 	let wide = crowded::wide(fold.fill.wide.0, loose_crumb, (&lines, beside), f32::from(viewport), window, cx);
 	let look = looks[usize::from(wide)];
 	// The crumb's room travels between the two looks, so what stands after it moves there.
-	let toward = motion::to("top-bar:crumb-room", if wide { 1. } else { 0. }, cx.look().moves.glide, Travel::Place, window, cx);
+	let glide = if at_once { Move::NONE } else { cx.look().moves.glide };
+	let toward = motion::to("top-bar:crumb-room", if wide { 1. } else { 0. }, glide, Travel::Place, window, cx);
 	// The teacher's key: the room it will still take as it grows, and the room past that the bar
 	// keeps for it to read "Needs you", plus what a chat's crumb before the row can still grow into.
 	let crumb_to_come = if loose_crumb && wide { crowded::crumb_to_come(toward) } else { 0. };
@@ -258,7 +277,7 @@ fn nav_tabs(parts: &FrameParts, (measures, beside): (Measures, &Beside), crumb_o
 	let tabs = if wide { wide_tabs } else { compact_tabs };
 	if !loose_crumb {
 		let beside = RowBeside { crumb: crumb.map(IntoElement::into_any_element), before: None, key };
-		return (row::tab_row(parts, tabs, beside, look, form, window, cx), lines);
+		return (row::tab_row(parts, tabs, beside, look, (form, at_once), window, cx), lines);
 	}
 	// What the crumb shows, so the tiles travel when it changes and ride the row's edge while it only
 	// grows or shrinks.
@@ -269,7 +288,7 @@ fn nav_tabs(parts: &FrameParts, (measures, beside): (Measures, &Beside), crumb_o
 		}
 		_ => None,
 	};
-	let row = row::tab_row(parts, tabs, RowBeside { crumb: None, before: crumb_shows, key }, look, form, window, cx);
+	let row = row::tab_row(parts, tabs, RowBeside { crumb: None, before: crumb_shows, key }, look, (form, at_once), window, cx);
 	// The row lays its tiles out by hand, so it keeps its least room here and the crumb gives way.
 	let row = h_flex().flex_1().min_w(px(row_least)).h_full().child(row);
 	let crumb = crumb.map(|crumb| crowded::measured_crumb(crumb, toward, window, cx));

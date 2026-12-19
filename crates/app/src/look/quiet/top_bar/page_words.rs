@@ -9,8 +9,10 @@
 //! are there at once and the words still fade, briefly. A word that grows into a wider one, as Find
 //! into its field, travels to its new width on the Zen spring, its inside held at its start and cut
 //! at its end, the way the teacher's key grows into "Needs you" (`grow.rs`); shrinking back, it
-//! draws the wider word, which takes no click, until it is back. The bar's form counts the words at
-//! their width at rest (`BarWord::width`), so it knows a new page's form on that page's first frame.
+//! draws the wider word, which takes no click, until it is back, and keeps its width while that
+//! word fades out (`FADE_BACK`), so no letter of it is cut while it shows. The bar's form counts the
+//! words at their width at rest (`BarWord::width`), so it knows a new page's form on that page's
+//! first frame.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -25,21 +27,31 @@ use crate::derive::bar_tabs::riding_out;
 use crate::kit::bar_tile::GAP;
 use crate::kit::clipping;
 use crate::look::ActiveLook as _;
+use crate::look::moves::{Curve, Move};
 use crate::motion::moment::Moment;
 use crate::motion::spring::{Channel, ZEN};
-use crate::motion::{self, SlotDraw, Travel};
+use crate::motion::{self, Travel};
 
 /// Closer than this share of its room, a word's room is open or shut.
 const REST: f64 = 0.001;
 /// Closer than this, in points, a growing word is at its width.
 const GROWN: f64 = 0.5;
 
+/// How long a growing word on its way back keeps its width while its wider form fades out where it
+/// stands: even, so no frame at 120 a second changes it by more than a tenth. Under Reduce Motion
+/// it is back at once.
+pub(in crate::look::quiet) const FADE_BACK: Move = Move::ms(90, Curve::Linear);
+
+/// How a word is drawn: given, while it grows or shrinks, its width on screen and whether it is on
+/// its way back, and nothing at rest.
+type WordDraw = Rc<dyn Fn(Option<(f32, bool)>, &mut Window, &mut App) -> AnyElement>;
+
 /// One of a page's own words in the top bar: its key, which the same word keeps on every page, its
 /// width at rest, and how it is drawn.
 pub(in crate::look::quiet) struct BarWord {
 	key: SharedString,
 	width: f32,
-	draw: SlotDraw,
+	draw: WordDraw,
 	/// For a word that grows: whether it is in its wider form.
 	grown: Option<bool>,
 }
@@ -51,24 +63,25 @@ impl BarWord {
 	}
 
 	/// A word keyed `key` that grows into a wider form (`grown`) and back; `draw` receives its
-	/// width on screen while it travels (`None` at rest), so its rounded box and inner padding stay
-	/// whole instead of being clipped mid-letter.
+	/// width on screen while it travels, and whether it is on its way back (`None` at rest), so its
+	/// rounded box and inner padding stay whole instead of being clipped mid-letter, and it can fade
+	/// out before it shrinks.
 	pub(in crate::look::quiet) fn growing(
 		key: &str,
 		width: f32,
 		grown: bool,
-		draw: impl Fn(Option<f32>, &mut Window, &mut App) -> AnyElement + 'static,
+		draw: impl Fn(Option<(f32, bool)>, &mut Window, &mut App) -> AnyElement + 'static,
 	) -> BarWord {
 		BarWord { key: key.into(), width, draw: Rc::new(draw), grown: Some(grown) }
 	}
 }
 
 /// A growing word's width as drawn, whether it is in its wider form, and while it shrinks back, the
-/// wider form it draws until it is back.
+/// wider form it draws until it is back and when it set out.
 struct Grows {
 	width: Channel,
 	grown: bool,
-	shrinking: Option<SlotDraw>,
+	shrinking: Option<(WordDraw, Moment)>,
 	/// Its width when it began to grow with the words' slide, and how far they had slid then.
 	held: Option<(f32, f32)>,
 }
@@ -85,7 +98,7 @@ struct Held {
 /// A word in the group, as it shows or leaves.
 struct Slot {
 	width: f32,
-	draw: SlotDraw,
+	draw: WordDraw,
 	/// Whether it shows or is on its way in, rather than out.
 	coming: bool,
 	/// How much of its room it takes.
@@ -106,11 +119,11 @@ impl Slot {
 	}
 
 	/// Takes this frame's `word`: a growing word that leaves its wider form keeps drawing it.
-	fn take(&mut self, word: BarWord, now: f64) {
+	fn take(&mut self, word: BarWord, now: f64, cx: &App) {
 		match (&mut self.grows, word.grown) {
 			(Some(grows), Some(grown)) => {
 				if grows.grown && !grown {
-					grows.shrinking = Some(self.draw.clone());
+					grows.shrinking = Some((self.draw.clone(), Moment::now(cx)));
 				} else if grown {
 					grows.shrinking = None;
 				}
@@ -139,6 +152,14 @@ impl Slot {
 		}
 		grows.held = None;
 		let spring = (!cx.reduce_motion()).then_some(ZEN);
+		// On its way back it keeps its width until its wider form has faded; under Reduce Motion it
+		// is back at once, as rooms are.
+		if let Some((_, since)) = &grows.shrinking
+			&& spring.is_some()
+			&& since.at(FADE_BACK, Duration::ZERO, Travel::Tone, window, cx) < 1.
+		{
+			return at;
+		}
 		grows.width.to(f64::from(self.width), spring, now);
 		let width = grows.width.advance(now) as f32;
 		if grows.width.moving() {
@@ -234,7 +255,7 @@ pub(super) fn gather(words: Vec<BarWord>, window: &mut Window, cx: &mut App) -> 
 			match kept.slots.get_mut(&word.key) {
 				Some(slot) => {
 					slot.turn(true, window, cx);
-					slot.take(word, now);
+					slot.take(word, now, cx);
 				}
 				None => {
 					let key = word.key.clone();
@@ -287,9 +308,9 @@ impl Gathered {
 			let gap = GAP * shown.room * before.min(1.);
 			before += shown.room;
 			width += shown.width * shown.room + gap;
-			let shrinking = slot.grows.as_ref().and_then(|grows| grows.shrinking.clone());
-			let draw_width = shown.growing.then_some(shown.width);
-			let word = (shrinking.as_ref().unwrap_or(&slot.draw))(draw_width, window, cx);
+			let shrinking = slot.grows.as_ref().and_then(|grows| grows.shrinking.as_ref()).map(|(draw, _)| draw.clone());
+			let way = shown.growing.then_some((shown.width, shrinking.is_some()));
+			let word = (shrinking.as_ref().unwrap_or(&slot.draw))(way, window, cx);
 			let closed = if at == 0 { 0. } else { GAP - gap };
 			tiles.push(word_tile(key, word, Shown { closed, ..*shown }, !slot.coming || shrinking.is_some(), cx));
 		}

@@ -14,6 +14,7 @@ use gpui_kit::{
 };
 
 use crate::look::glass::{Glass, Light, Push, Rim};
+use crate::look::quiet::TILE_WHITE;
 use crate::look::tint::mix;
 
 /// A rim's bands: at most this many, one per this much alpha it fades through, and none shorter
@@ -88,13 +89,15 @@ fn mix_rim(a: Rim, b: Rim, t: f32) -> Rim {
 	Rim { top: mix(a.top, b.top, t), bottom: mix(a.bottom, b.bottom, t) }
 }
 
-/// `glass`'s fill and tint as one background, lit from above by its `light`. The light changes the
-/// part's own fill and the tint is laid over it after, so the pointer's white never turns the light.
-fn lit_from_above(glass: &Glass) -> Background {
+/// `glass`'s fill and tint as one background over `frost`, lit from above by its `light`. The
+/// light changes the part's own fill and the tint is laid over it after, so the pointer's white
+/// never turns the light, and the frost lies under both, so it never steepens the light.
+fn lit_from_above(glass: &Glass, frost: Option<Hsla>) -> Background {
+	let on_frost = |drawn: Hsla| frost.map_or(drawn, |frost| crate::look::tint::over(drawn, frost));
 	if glass.fill.a <= 0. {
-		return as_drawn(*glass).into();
+		return on_frost(as_drawn(*glass)).into();
 	}
-	let at = |change: f32| as_drawn(Glass { fill: lighter(glass.fill, change), ..*glass });
+	let at = |change: f32| on_frost(as_drawn(Glass { fill: lighter(glass.fill, change), ..*glass }));
 	linear_gradient(180., linear_color_stop(at(glass.light.top), 0.), linear_color_stop(at(-glass.light.bottom), 1.))
 }
 
@@ -130,37 +133,43 @@ pub(crate) fn take_painted() -> Vec<(Bounds<Pixels>, Glass)> {
 }
 
 thread_local! {
-	/// Where the parts that hold the picture back, a panel, a menu or a well, were painted in the
-	/// frame being drawn.
-	static HELD_BACK: RefCell<Vec<Bounds<Pixels>>> = const { RefCell::new(Vec::new()) };
+	/// The glass parts painted so far in the frame being drawn, each where it shows: a part
+	/// scrolled partly out of its box is kept only where it shows.
+	static UNDER: RefCell<Vec<(Bounds<Pixels>, Glass)>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Starts a frame: no part holds the picture back yet. The window's root calls it as it draws.
+/// Starts a frame: no glass is painted yet. The window's root calls it as it draws.
 pub(crate) fn new_frame() {
-	HELD_BACK.with_borrow_mut(Vec::clear);
+	UNDER.with_borrow_mut(Vec::clear);
 }
 
-/// `glass` as it stands at `bounds`. A key on the picture lays its frost under its fill; one
-/// painted inside a part that holds the picture back stands on that part, whose own dark glass
-/// keeps its words' ground, so it takes none. Such a part is kept for the keys painted over it.
-fn on_its_ground(glass: Glass, bounds: Bounds<Pixels>) -> Glass {
-	let Some(frost) = glass.frost else {
-		if glass.shadow || (glass.fill.a >= 0.2 && glass.fill.l < 0.5) {
-			HELD_BACK.with_borrow_mut(|held| held.push(bounds));
-		}
-		return glass;
-	};
+/// The frost `glass` lays under its fill at `bounds`. At its full share a plain key's face would
+/// show what the start page shows where the key stands: the page's gray, or that gray through the
+/// panels and wells the key stands on, which let the picture through. A key on another key's
+/// frosted glass lays none of its own. The part is kept, as far as it shows, for the keys painted
+/// over it.
+fn frost_at(glass: &Glass, bounds: Bounds<Pixels>, window: &Window) -> Option<Hsla> {
 	let center = bounds.center();
-	if HELD_BACK.with_borrow(|held| held.iter().any(|part| part.contains(&center))) {
-		return glass;
-	}
-	Glass { fill: crate::look::tint::over(glass.fill, frost), ..glass }
+	let frost = glass.frost.and_then(|frost| {
+		UNDER.with_borrow(|under| {
+			let parts: Vec<&Glass> = under.iter().filter(|(shown, _)| shown.contains(&center)).map(|(_, part)| part).collect();
+			if parts.iter().any(|part| part.frost.is_some()) {
+				return None;
+			}
+			let plain = gpui_kit::white().opacity(TILE_WHITE);
+			let face = parts.iter().fold(crate::look::tint::over(plain, Hsla { a: 1., ..frost }), |face, part| crate::look::tint::over(as_drawn(**part), face)).to_rgb();
+			let under = |channel: f32| ((channel - TILE_WHITE) / (1. - TILE_WHITE)).max(0.);
+			Some(gpui_kit::Rgba { r: under(face.r), g: under(face.g), b: under(face.b), a: frost.a }.into())
+		})
+	});
+	UNDER.with_borrow_mut(|under| under.push((bounds.intersect(&window.content_mask().bounds), *glass)));
+	frost
 }
 
 /// Paints `glass` over `bounds`: its fill and tint as one quad, the panel's shadow as it shows
 /// inside the panel, and its rim. A part with no fill and no rim paints nothing.
 pub(crate) fn paint(glass: &Glass, bounds: Bounds<Pixels>, window: &mut Window) {
-	let glass = &on_its_ground(*glass, bounds);
+	let frost = frost_at(glass, bounds, window);
 	let corners = Corners::all(glass.radius);
 	if glass.shadow {
 		window.paint_quad(quad(bounds, corners, shadow_inside(bounds), px(0.), transparent_black(), BorderStyle::Solid));
@@ -169,8 +178,8 @@ pub(crate) fn paint(glass: &Glass, bounds: Bounds<Pixels>, window: &mut Window) 
 	#[cfg(all(test, target_os = "macos"))]
 	PAINTED.with_borrow_mut(|painted| painted.push((bounds, *glass)));
 	match glass.rim {
-		Some(rim) => paint_rim(rim, lit_from_above(glass), bounds, glass.radius, window),
-		None if fill.a > 0. => window.paint_quad(quad(bounds, corners, lit_from_above(glass), px(0.), transparent_black(), BorderStyle::Solid)),
+		Some(rim) => paint_rim(rim, lit_from_above(glass, frost), bounds, glass.radius, window),
+		None if fill.a > 0. => window.paint_quad(quad(bounds, corners, lit_from_above(glass, frost), px(0.), transparent_black(), BorderStyle::Solid)),
 		None => {}
 	}
 }
