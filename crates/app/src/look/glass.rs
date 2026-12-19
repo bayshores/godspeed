@@ -86,10 +86,3 @@ pub(crate) struct GlassLooks {
 	pub(crate) danger: Glass,
 	pub(crate) push: Push,
 }
-
-impl GlassLooks {
-	/// The tile's fill under the pointer, for a part that can only set a background.
-	pub(crate) fn tile_hover(&self) -> Hsla {
-		Hsla { a: self.tile.fill.a + self.push.hover, ..self.tile.fill }
-	}
-}

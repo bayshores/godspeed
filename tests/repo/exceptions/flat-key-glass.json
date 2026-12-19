@@ -1,4 +1,3 @@
 {
-	"crates/app/src/kit/ask/quick_check.rs": "Once a quick check is graded, its choices are no longer pressed but a record of the answer, flat like the right and wrong washes beside them; a choice neither right nor picked keeps the tile's plain tone so it reads as the row it was.",
-	"crates/app/src/kit/lesson/choices.rs, 3 times": "A lesson's answer plate, its hover tone and its picked tone. The press branch (feat/feel-press) holds this file and rewrites the plate's pointer and press on the same lines, so painting the plate as glass here would collide with that change."
+	"crates/app/src/kit/ask/quick_check.rs": "Once a quick check is graded, its choices are no longer pressed but a record of the answer, flat like the right and wrong washes beside them; a choice neither right nor picked keeps the tile's plain tone so it reads as the row it was."
 }

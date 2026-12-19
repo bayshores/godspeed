@@ -1,7 +1,7 @@
 /**
  * A key's glass is painted whole by `kit/glass.rs`: its fill lit from above and its lit rim. A key
  * glass's fill taken out of its glass (`glass.tile.fill`, `glass.lit.fill`, `glass.lesson.fill`,
- * `glass.danger.fill`, `tile_hover()`) and painted as a plain color loses both, so a key draws its
+ * `glass.danger.fill`) and painted as a plain color loses both, so a key draws its
  * glass only through the painter (`glass::backdrop`, a `Key`), and a part that is no key takes its
  * own named glass (`glass.card` for a card's plate). The look itself (`look/`) makes these colors
  * and hands them to the Kit's theme. The uses left are listed in `exceptions/flat-key-glass.json`
@@ -17,7 +17,7 @@ const root = path.resolve(import.meta.dirname, "../..");
 /** Where a key's glass is made and painted. */
 const LOOK = "crates/app/src/look/";
 const PAINTER = "crates/app/src/kit/glass.rs";
-const FLAT_KEY_GLASS = /\.(?:tile|lit|lesson|danger)\.fill\b|\.tile_hover\(\)/g;
+const FLAT_KEY_GLASS = /\.(?:tile|lit|lesson|danger)\.fill\b/g;
 
 /** How many uses each listed file may hold. */
 const LISTED: Record<string, number> = {};
@@ -32,17 +32,16 @@ function flatKeyGlassLines(code: string): number[] {
 }
 
 describe("a key's glass is painted whole", () => {
-	it("finds a key glass's fill or the tile's hover tone taken out of the glass", () => {
+	it("finds a key glass's fill taken out of the glass", () => {
 		const sample = [
 			"let bg = tokens.glass.tile.fill;",
-			"let over = t.glass.tile_hover();",
 			"glass::backdrop(tokens.glass.tile)",
 			"let fill = tokens.glass.card.fill;",
 			"Glass { fill, ..tokens.glass.tile }",
 			"(t.glass.lit.fill, t.glass.lesson.fill, t.glass.danger.fill)",
 			"self.glass.lit.tint = trace;",
 		].join("\n");
-		assert.deepEqual(flatKeyGlassLines(sample), [1, 2, 6, 6, 6]);
+		assert.deepEqual(flatKeyGlassLines(sample), [1, 5, 5, 5]);
 	});
 
 	it("draws a key's glass only through the painter, apart from the listed uses", () => {

@@ -15,7 +15,7 @@ use super::choice_keys::how_sure;
 use super::{code_question, review};
 use crate::derive::lesson::{Verdict, answer_was};
 use crate::kit::focus;
-use crate::kit::glass;
+use crate::kit::glass::{self, pushed};
 use crate::kit::rise_in::rise_since;
 use crate::kit::pixel;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
@@ -24,6 +24,7 @@ use crate::kit::tool_words::tool_words;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
+use crate::look::glass::Glass;
 use crate::motion::moment::Moment;
 use crate::motion::{self, Travel};
 use crate::pages::lesson::{Answer, Asking, LessonPage};
@@ -206,8 +207,8 @@ fn row(
 		.into_any_element()
 }
 
-/// Interactive open choice plate: borderless `.lh-well` notched surface rising `-3px` on hover
-/// (`110ms`) inside a stationary hit-tested box so the `3px` bottom skirt never flickers.
+/// An open choice's plate, pressed as a key is: a key's glass that the pointer whitens and a press
+/// squeezes, the lit glass once picked, and a ring while the keys walk on it unpicked.
 fn open_choice_plate(
 	page: &Entity<LessonPage>,
 	at: usize,
@@ -220,18 +221,22 @@ fn open_choice_plate(
 	let id = ctl("lesson", thing);
 	let hold = Hold::new(&id, window, cx);
 	let over = hold.over(cx);
-	let (hover_mv, well_bg, hover_bg, picked_bg, walked_ring, radius) = {
+	let (hover_mv, tile, lit, push, walked_ring) = {
 		let look = cx.look();
-		(look.moves.hover, look.tokens.glass.tile.fill, look.tokens.glass.tile_hover(), look.tokens.glass.lit.fill, look.tokens.text.three, look.tokens.radius.block)
+		let t = &look.tokens;
+		(look.moves.hover, Glass { radius: t.radius.block, ..t.glass.tile }, Glass { radius: t.radius.block, ..t.glass.lit }, t.glass.push, t.text.three)
 	};
+	let radius = tile.radius;
 	let held = hold.amount(window, cx);
-	let bg = window.with_element_namespace(id.clone(), |window| {
+	// A key's glass, lit from above: the tile at rest, the lit glass picked, the pointer's and then
+	// the press's white over it, and a squeeze about its center held.
+	let plate_glass = window.with_element_namespace(id.clone(), |window| {
+		let picked_t = motion::to("choice-picked", if picked { 1. } else { 0. }, hover_mv.enter, Travel::Tone, window, cx).clamp(0., 1.);
 		let mv = if over { hover_mv.enter } else { hover_mv.leave };
-		let target_bg = if picked { picked_bg } else if over { hover_bg } else { well_bg };
-		motion::to("choice-bg", target_bg, mv, Travel::Tone, window, cx)
+		let hover_t = motion::to("choice-hover", if over { 1. } else { 0. }, mv, Travel::Tone, window, cx).clamp(0., 1.);
+		pushed(glass::between(tile, lit, picked_t), &push, hover_t + held)
 	});
-	// Held, the plate takes the press's white and squeezes about its center like a tile.
-	let bg = press::pressed_fill(bg, hover_bg, held, cx);
+	let ring = (walked && !picked).then(|| div().absolute().inset_0().rounded(radius).border_2().border_color(walked_ring));
 	let plate = h_flex()
 		.relative()
 		.w_full()
@@ -241,7 +246,8 @@ fn open_choice_plate(
 		.py(px(14.))
 		.gap(px(12.))
 		.items_center()
-		.child(pixel::notched_backdrop(bg, (walked && !picked).then_some(walked_ring)))
+		.child(glass::backdrop(plate_glass))
+		.children(ring)
 		.children(parts);
 	let page = page.clone();
 	let role = if multi { gpui_kit::Role::CheckBox } else { gpui_kit::Role::Button };
