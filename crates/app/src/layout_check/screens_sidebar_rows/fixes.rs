@@ -306,6 +306,6 @@ fn a_press_where_the_clear_key_will_stand_does_not_close_the_sidebar() {
 	for _ in 0..40 {
 		step_frame(&mut cx, window);
 	}
-	let panel = bounds_of(&mut cx, window, "reg:sidebar:head-room").expect("the sidebar is not drawn");
-	assert!(f32::from(panel.right()) > 100., "a press where the clear key will stand closed the sidebar: its head ends at {}", f32::from(panel.right()));
+	let panel = drawn(&mut cx, window, "reg:sidebar|").into_values().next().expect("the sidebar is not drawn");
+	assert!(f32::from(panel.right()) > 100., "a press where the clear key will stand closed the sidebar: its panel ends at {}", f32::from(panel.right()));
 }
