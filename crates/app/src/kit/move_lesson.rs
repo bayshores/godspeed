@@ -6,12 +6,12 @@ use std::rc::Rc;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, FocusHandle, MouseButton, Role as A11yRole, SharedString, TestSupportExt as _, Toggled, Window, div, px};
+use gpui_kit::{AnyElement, App, ElementId, FocusHandle, Role as A11yRole, SharedString, TestSupportExt as _, Toggled, Window, div, px};
 
 use super::choice::{OnPickIndex, arrow_picks};
 use super::ctl;
 use super::dialog::{self, CANCEL, Card, Open};
-use super::keys;
+use super::keys::{self, Key, KeyKind};
 use super::focus;
 use super::pixel;
 use super::pixel_icon::{PixelGlyph, PixelIcon};
@@ -71,7 +71,7 @@ pub(crate) fn move_lesson_dialog(view: MoveLesson<'_>, acts: MoveActions, window
 	let rows: Vec<AnyElement> = options
 		.into_iter()
 		.enumerate()
-		.map(|(at, (id, name))| space_row(at, (target.as_ref() == Some(&id), from.as_ref() == Some(&id)), name, busy, (id, pick.clone(), handles[at].clone()), window, cx))
+		.map(|(at, (id, name))| space_row(at, (target.as_ref() == Some(&id), from.as_ref() == Some(&id)), name, busy, (id, pick.clone(), handles[at].clone()), cx))
 		.collect();
 	let tokens = &cx.look().tokens;
 	let bar = tokens.bar;
@@ -115,21 +115,12 @@ pub(crate) fn move_lesson_dialog(view: MoveLesson<'_>, acts: MoveActions, window
 	dialog::draw_with(open, card, !busy, move |window, cx| cancel(window, cx), window, cx)
 }
 
-/// One pick of the radio group: the drawn box, the space's name and,
-/// for the space the lesson is in, "current" at the right. The row has no fill of its own; from the
-/// keyboard the box wears a ring in the ink and drops its cut corners.
-fn space_row(at: usize, (picked, current): (bool, bool), name: SharedString, busy: bool, (id, pick, keys): (SharedString, OnPickSpace, FocusHandle), window: &mut Window, cx: &mut App) -> AnyElement {
+/// One pick of the radio group: a key row with the drawn box, the space's name and, for the space
+/// the lesson is in, "current" at the right.
+fn space_row(at: usize, (picked, current): (bool, bool), name: SharedString, busy: bool, (id, pick, keys): (SharedString, OnPickSpace, FocusHandle), cx: &App) -> AnyElement {
 	let bar = cx.look().tokens.bar;
 	let thing = format!("space-{at}");
-	let control = ctl(NAME, &thing);
-	let keyboard = !busy && keys.is_focused(window) && window.last_input_was_keyboard();
-	let ring = focus::ring_off(bar.ink, px(2.), keyboard, &control, window, cx);
-	let face = match (keyboard, picked) {
-		(false, true) => pixel::notched_backdrop(bar.ink, None),
-		(false, false) => pixel::notched_backdrop(bar.fill, Some(bar.ink)),
-		(true, true) => div().absolute().inset_0().bg(bar.ink).into_any_element(),
-		(true, false) => div().absolute().inset_0().bg(bar.fill).border_2().border_color(bar.ink).into_any_element(),
-	};
+	let face = if picked { pixel::notched_backdrop(bar.ink, None) } else { pixel::notched_backdrop(bar.fill, Some(bar.ink)) };
 	let check_box = div()
 		.relative()
 		.size(px(20.))
@@ -138,26 +129,19 @@ fn space_row(at: usize, (picked, current): (bool, bool), name: SharedString, bus
 		.items_center()
 		.justify_center()
 		.child(face)
-		.children(picked.then(|| PixelIcon::new(PixelGlyph::Check).size(px(10.)).color(bar.fill)))
-		.children(ring);
+		.children(picked.then(|| PixelIcon::new(PixelGlyph::Check).size(px(10.)).color(bar.fill)));
 	let note = current.then(|| Words::new("current", Role::Ui, bar.muted).named(NAME, &format!("{thing}-current")));
-	let row = h_flex()
-		.id(control)
+	Key::new(ctl(NAME, &thing), KeyKind::Row)
 		.role(A11yRole::RadioButton)
 		.aria_toggled(if picked { Toggled::True } else { Toggled::False })
-		.w_full()
-		.py(px(6.))
+		.with_focus(keys)
+		.px(px(10.))
+		.mx(px(-10.))
 		.gap(px(10.))
+		.disabled(busy)
 		.child(check_box)
 		.child(div().flex_1().min_w_0().flex().child(Words::new(name, Role::Ui, bar.ink).named(NAME, &thing).cut()))
-		.children(note);
-	if busy {
-		return row.test_support().into_any_element();
-	}
-	row.cursor_pointer()
+		.children(note)
 		.on_click(move |_, window, cx| pick(id.clone(), window, cx))
-		.test_support()
-		.track_focus(&keys)
-		.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
 		.into_any_element()
 }

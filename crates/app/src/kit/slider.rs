@@ -16,7 +16,7 @@ use gpui_kit::{
 
 use crate::derive::haptic::slider_lands_on_mark;
 use crate::kit::knob::{self, OnDrag, OnLost};
-use crate::kit::{ctl, focus, reg};
+use crate::kit::{ctl, focus, press, reg};
 use crate::look::ActiveLook as _;
 use crate::look::moves::Move;
 use crate::motion::{self, Travel};
@@ -346,14 +346,14 @@ pub(crate) fn discrete_slider(spec: DiscreteSliderSpec, window: &mut Window, cx:
 	let drag_state = *drag.read(cx);
 	let shown_idx = drag_state.draft_idx.unwrap_or(saved_idx).min(count - 1);
 	let target_ratio = drag_state.pointer_ratio.unwrap_or_else(|| thumb_ratio(shown_idx, count));
-	let (glide_move, hover_move, press_moves) = {
+	let (glide_move, hover_move) = {
 		let moves = &cx.look().moves;
-		(if drag_state.drag_moved || just_reset { Move::NONE } else { moves.turn }, if just_reset { Move::NONE } else { moves.hover.enter }, moves.press)
+		(if drag_state.drag_moved || just_reset { Move::NONE } else { moves.turn }, if just_reset { Move::NONE } else { moves.hover.enter })
 	};
 	let (drawn_ratio, hover_t, press_t, tick_hover_t) = window.with_element_namespace(ElementId::Name(format!("slider-motion:{}", spec.id).into()), |window| {
 		let ratio = motion::to("ratio", target_ratio, glide_move, Travel::Place, window, cx);
 		let hover = motion::to("hover", if drag_state.hovered_track || drag_state.dragging { 1. } else { 0. }, hover_move, Travel::Tone, window, cx);
-		let press = if just_reset { motion::to("press", 0., Move::NONE, Travel::Place, window, cx) } else { motion::pressed(drag_state.dragging, &press_moves, window, cx) };
+		let press = if just_reset { motion::to("press", 0., Move::NONE, Travel::Place, window, cx) } else { press::amount(drag_state.dragging, window, cx) };
 		let tick_hover = motion::to("tick-hover", if drag_state.hovered_stop.is_some() { 1. } else { 0. }, hover_move, Travel::Tone, window, cx);
 		(ratio, hover, press, tick_hover)
 	});

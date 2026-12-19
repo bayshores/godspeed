@@ -11,10 +11,10 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Bounds, ClickEvent, Div, ElementId, FocusHandle, Hsla, KeyBinding, Keystroke, MouseButton, Pixels, Role as A11yRole, SharedString, StyleRefinement, TestSupportExt as _, Toggled, Window, div, px};
 
 use super::glass::scaled;
-use super::key_ranks::{RankInput, animate_key, lit_at_rest, press_scale};
+use super::key_ranks::{RankInput, animate_key, lit_at_rest, washed_white};
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, TipPlace, Words, bar_width_of};
-use super::{ctl, focus, keymap};
+use super::{ctl, focus, keymap, press};
 use crate::look::ActiveLook as _;
 use crate::motion::{self, Travel};
 
@@ -54,6 +54,8 @@ pub(crate) const DISABLED: f32 = 0.62;
 struct Pointer {
 	over: bool,
 	held: bool,
+	/// While held, the pointer is still inside the key; a press dragged off lets go.
+	inside: bool,
 }
 
 type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -187,6 +189,12 @@ impl Key {
 	pub(crate) fn part_with_wash(mut self, build: impl FnOnce(f32, &App) -> AnyElement + 'static) -> Key {
 		self.keeps_glass = true;
 		self.content_with_wash(build)
+	}
+
+	/// A key that is all picture: the pointer and a press show as white over it, drawn by `shape` in
+	/// that tone (a box that fills the key and takes its corners).
+	pub(crate) fn white_wash(self, shape: impl FnOnce(Hsla) -> AnyElement + 'static) -> Key {
+		self.content_with_wash(move |wash, cx| shape(washed_white(wash, cx)))
 	}
 
 	/// Shows a clamped tooltip from any pixel of this key only while the named cut `Words`
@@ -330,14 +338,16 @@ impl RenderOnce for Key {
 		}
 		let radius = self.corner.unwrap_or(cx.look().tokens.radius.key);
 		let pointer = window.use_keyed_state(self.id.clone(), cx, |_, _| Pointer::default());
-		let Pointer { over, held } = if self.disabled { Pointer::default() } else { *pointer.read(cx) };
-		let pressed_down = !self.disabled && (held || self.pending);
+		let Pointer { over, held, inside } = if self.disabled { Pointer::default() } else { *pointer.read(cx) };
+		// gpui reports no hover under a press, so a key held with the pointer inside it is still under the pointer.
+		let over = over || (held && inside);
+		let pressed_down = !self.disabled && ((held && inside) || self.pending);
 		let keys = self.focus.clone().unwrap_or_else(|| focus::handle(&self.id, window, cx));
 		let shows_own = !self.disabled && (over || focus::within(&keys, window, cx));
 		let input = RankInput { id: &self.id, kind: self.kind, picked: self.picked, slid: self.slid, fill_share: self.fill_share, radius, custom_fill: self.custom_fill };
 		let lit = lit_at_rest(&input);
 		let frame = animate_key(&input, over, pressed_down, window, cx);
-		let scale = press_scale(frame.press, cx);
+		let scale = press::scale(frame.press, cx);
 		// A key that draws its own wash draws its own surface too, so the glass stays away, unless it
 		// keeps it.
 		let backdrop = (self.wash_content.is_none() || self.keeps_glass).then(|| scaled(super::glass::backdrop(frame.glass), scale));
@@ -427,26 +437,27 @@ impl RenderOnce for Key {
 	}
 }
 
-/// Wires hover, press, and release listeners onto `key` so `Pointer.held` cannot stick across
+/// Wires hover and the shared press (`press::wire`) onto `key`, so `Pointer.held` cannot stick across
 /// child `stop_propagation`, mid-press disables, or mouse releases outside the window. When
 /// `stop_drag` is true, a left press does not bubble up to a surrounding bar's window-drag band.
 fn wire_pointer(key: gpui_kit::Stateful<Div>, pointer: &gpui_kit::Entity<Pointer>, disabled: bool, stop_drag: bool, cx: &mut App) -> gpui_kit::Stateful<Div> {
-	let set = |change: fn(&mut Pointer)| {
+	let set = |change: fn(&mut Pointer, bool)| {
 		let pointer = pointer.clone();
-		move |cx: &mut App| {
+		move |on: bool, cx: &mut App| {
 			pointer.update(cx, |pointer, cx| {
 				let before = *pointer;
-				change(pointer);
+				change(pointer, on);
 				if *pointer != before {
 					cx.notify();
 				}
 			});
 		}
 	};
-	let (enter, leave) = (set(|p| p.over = true), set(|p| p.over = false));
+	let over = set(|p, on| p.over = on);
+	let hover = over.clone();
 	// The pointer is tracked while the key is off too, so a key turned back on is lit only
 	// when the pointer really is over it.
-	let mut key = key.on_hover(move |over, _, cx| if *over { enter(cx) } else { leave(cx) });
+	let mut key = key.on_hover(move |on, _, cx| hover(*on, cx));
 	if disabled {
 		if pointer.read(cx).held {
 			pointer.update(cx, |pointer, _| pointer.held = false);
@@ -456,35 +467,7 @@ fn wire_pointer(key: gpui_kit::Stateful<Div>, pointer: &gpui_kit::Entity<Pointer
 		}
 		return key;
 	}
-	let (down, up, up_out, release_move, release_exit) = (
-		set(|p| p.held = true),
-		set(|p| p.held = false),
-		set(|p| p.held = false),
-		set(|p| p.held = false),
-		set(|p| {
-			p.over = false;
-			p.held = false;
-		}),
-	);
-	key.cursor_pointer()
-		.on_mouse_down(MouseButton::Left, move |_, _, cx| {
-			if stop_drag {
-				cx.stop_propagation();
-			}
-			down(cx);
-		})
-		.capture_any_mouse_up(move |event, _, cx| {
-			if event.button == MouseButton::Left {
-				up(cx);
-			}
-		})
-		.on_mouse_up_out(MouseButton::Left, move |_, _, cx| up_out(cx))
-		.on_mouse_move(move |event, _, cx| {
-			if event.pressed_button != Some(MouseButton::Left) {
-				release_move(cx);
-			}
-		})
-		.on_mouse_exit(move |_, _, cx| release_exit(cx))
+	press::wire(key.cursor_pointer(), (set(|p, on| p.held = on), set(|p, on| p.inside = on)), stop_drag).on_mouse_exit(move |_, _, cx| over(false, cx))
 }
 
 fn apply_a11y(

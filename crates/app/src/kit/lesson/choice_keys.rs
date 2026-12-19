@@ -7,6 +7,8 @@ use gpui_kit::{AnyElement, App, Entity, Hsla, KeyDownEvent, Pixels, TestSupportE
 
 use crate::derive::progress::CONFIDENCE_WORDS;
 use crate::kit::focus;
+use crate::kit::glass;
+use crate::kit::press::{self, Hold};
 use crate::kit::pixel;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
@@ -163,14 +165,22 @@ pub(super) fn how_sure(page: &Entity<LessonPage>, asking: &Asking, width: Pixels
 }
 
 fn sure_block(page: &Entity<LessonPage>, asking: &Asking, level: usize, window: &mut Window, cx: &mut App) -> AnyElement {
-	let tokens = &cx.look().tokens;
 	let lit = asking.sure.is_some_and(|sure| level <= sure);
-	let fill: Hsla = if lit { tokens.text.one } else { tokens.surface.border };
-	let block = div().relative().w(px(28.)).h(px(16.)).child(pixel::notched_backdrop(fill, None));
+	let (fill, key_h, block_radius): (Hsla, _, _) = {
+		let tokens = &cx.look().tokens;
+		(if lit { tokens.text.one } else { tokens.surface.border }, tokens.size.key, tokens.radius.block)
+	};
 	let id = ctl("lesson", &format!("sure-{level}"));
 	if asking.sent.is_some() {
+		let block = div().relative().w(px(28.)).h(px(16.)).child(pixel::notched_backdrop(fill, None));
 		return div().id(reg(&format!("lesson:sure-{level}"))).child(block).test_support().into_any_element();
 	}
+	// Held, a lit block steps toward the glass and a dim one takes the press's white.
+	let hold = Hold::new(&id, window, cx);
+	let held = hold.amount(window, cx);
+	let shown = if lit { press::solid_step(fill, held, cx) } else { press::pressed_fill(fill, fill, held, cx) };
+	let block = div().relative().w(px(28.)).h(px(16.)).child(pixel::notched_backdrop(shown, None));
+	let block = glass::scaled(block, press::scale(held, cx));
 	let (page, tip) = (page.clone(), format!("{level}, {}", CONFIDENCE_WORDS[level - 1]));
 	let aria_label = tip.clone();
 	let toggled = if lit { gpui_kit::Toggled::True } else { gpui_kit::Toggled::False };
@@ -179,7 +189,7 @@ fn sure_block(page: &Entity<LessonPage>, asking: &Asking, level: usize, window: 
 		.role(gpui_kit::Role::Button)
 		.aria_label(aria_label)
 		.aria_toggled(toggled)
-		.h(tokens.size.key)
+		.h(key_h)
 		.flex()
 		.items_center()
 		.cursor_pointer()
@@ -187,7 +197,7 @@ fn sure_block(page: &Entity<LessonPage>, asking: &Asking, level: usize, window: 
 		.tooltip(move |window, cx| crate::kit::words::tip(tip.clone(), window, cx))
 		.on_click(move |_, _, cx| page.update(cx, |page, cx| page.rate(level, cx)))
 		.test_support();
-	focus::take(key, &id, tokens.radius.block, window, cx).into_any_element()
+	focus::take(hold.wire(key), &id, block_radius, window, cx).into_any_element()
 }
 
 #[cfg(test)]

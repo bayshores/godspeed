@@ -5,8 +5,9 @@
 
 use gpui_kit::{App, ElementId, Hsla, Pixels, Window};
 
-use super::glass::{self, pushed};
+use super::glass::{self, push_white, pushed};
 use super::keys::KeyKind;
+use super::press;
 use crate::look::ActiveLook as _;
 use crate::look::glass::{Glass, Light, Rim};
 use crate::motion::{self, Travel};
@@ -60,22 +61,23 @@ fn rest_glass(input: &RankInput<'_>, picked: bool, cx: &App) -> Glass {
 }
 
 pub(super) fn animate_key(input: &RankInput<'_>, over: bool, pressed_down: bool, window: &mut Window, cx: &mut App) -> KeyFrame {
-	let (hover, press) = {
-		let look = cx.look();
-		(look.moves.hover, look.moves.press)
-	};
+	let hover = cx.look().moves.hover;
 	let (plain, lit) = (rest_glass(input, false, cx), rest_glass(input, true, cx));
 	window.with_element_namespace(input.id.clone(), |window| {
 		// Being picked is a tone too: it moves in the pointer's 0.1 s.
 		let picked = motion::to("picked", if input.picked { 1. } else { 0. }, hover.enter, Travel::Tone, window, cx).clamp(0., 1.);
 		let rest = glass::between(plain, lit, picked);
-		let held = motion::to("press", if pressed_down { 1. } else { 0. }, if pressed_down { press.down } else { press.back }, Travel::Tone, window, cx).clamp(0., 1.);
+		let held = press::amount(pressed_down, window, cx);
 		let mv = if over { hover.enter } else { hover.leave };
 		let hover_t = motion::to("hover", if over { 1. } else { 0. }, mv, Travel::Tone, window, cx).clamp(0., 1.);
 		let push = cx.look().tokens.glass.push;
-		// A list's sliding fill draws its own hover; the open tab's lit glass does not, so the
-		// pointer's white lies over it.
-		let shown = if input.picked && input.slid && input.kind != KeyKind::BarTile { rest } else { pushed(rest, &push, hover_t + held) };
+		// A list's sliding fill draws its own hover and is the open tab's lit glass, so the key adds
+		// only the press's white over it.
+		let shown = if input.picked && input.slid && input.kind != KeyKind::BarTile {
+			if held > 0. { Glass { fill: gpui_kit::white().opacity(press::white_over_hover(held, cx)), ..rest } } else { rest }
+		} else {
+			pushed(rest, &push, hover_t + held)
+		};
 		let share = input.fill_share;
 		let fade = |tone: Hsla| tone.opacity(share);
 		let glass = Glass { fill: fade(shown.fill), light: Light { top: shown.light.top * share, bottom: shown.light.bottom * share }, tint: shown.tint.map(fade), rim: shown.rim.map(|rim| Rim { top: fade(rim.top), bottom: fade(rim.bottom) }), ..shown };
@@ -83,21 +85,23 @@ pub(super) fn animate_key(input: &RankInput<'_>, over: bool, pressed_down: bool,
 	})
 }
 
-/// The glass tile as a key that draws its own surface shows it at `wash` (`Key::content_with_wash`:
-/// 0 at rest, 1 under the pointer, 1.4 held), so a tile inside a larger key answers for it.
-pub(crate) fn washed_tile(wash: f32, cx: &App) -> Glass {
-	let tokens = &cx.look().tokens;
-	// The wash counts a press as 0.4 past the pointer's 1; a key's tone counts it as 1.
-	let tone = if wash <= 1. { wash } else { 1. + (wash - 1.) / 0.4 };
-	pushed(Glass { radius: tokens.radius.key, ..tokens.glass.tile }, &tokens.glass.push, tone)
+/// The tone of a key that draws its own surface at `wash` (`Key::content_with_wash`: 0 at rest, 1
+/// under the pointer, 1.4 held): the wash counts a press as 0.4 past the pointer's 1, a key's tone
+/// counts it as 1.
+fn tone_of(wash: f32) -> f32 {
+	if wash <= 1. { wash } else { 1. + (wash - 1.) / 0.4 }
 }
 
-/// How small a press squeezes a key at `press`, the same for every key; none under Reduce Motion.
-pub(super) fn press_scale(press: f32, cx: &App) -> f32 {
-	if cx.reduce_motion() {
-		return 1.;
-	}
-	1. - (1. - cx.look().tokens.glass.push.tile_scale) * press
+/// The glass tile as a key that draws its own surface shows it at `wash`, so a tile inside a larger
+/// key answers for it.
+pub(crate) fn washed_tile(wash: f32, cx: &App) -> Glass {
+	let tokens = &cx.look().tokens;
+	pushed(Glass { radius: tokens.radius.key, ..tokens.glass.tile }, &tokens.glass.push, tone_of(wash))
+}
+
+/// The white a key that is all picture lays over it at `wash`.
+pub(super) fn washed_white(wash: f32, cx: &App) -> Hsla {
+	gpui_kit::white().opacity(push_white(&cx.look().tokens.glass.push, tone_of(wash)))
 }
 
 #[cfg(all(test, target_os = "macos"))]
@@ -166,8 +170,10 @@ mod tests {
 		assert_eq!(settled(KeyKind::Row, (false, false, false, false), None).fill.a, 0.);
 		assert!((settled(KeyKind::Row, (false, false, true, false), None).fill.a - 0.10).abs() < 1e-3);
 		assert!(settled(KeyKind::Bar, (true, false, false, false), None).fill.a > 0.14);
-		let slid = settled(KeyKind::Bar, (true, true, true, true), None);
+		let slid = settled(KeyKind::Bar, (true, true, true, false), None);
 		assert_eq!(slid.fill.a, 0., "a picked key under a sliding fill draws nothing of its own");
+		let held = settled(KeyKind::Bar, (true, true, true, true), None);
+		assert!((held.fill.a - 0.08).abs() < 1e-3, "held, it adds only the press's white over the sliding fill");
 	}
 
 	#[test]
@@ -192,15 +198,5 @@ mod tests {
 			let ratio = contrast_ratio(rgb(under.blend(tokens.text.one)), rgb(under));
 			assert!(ratio >= 4.5, "over {over}: {ratio:.2}");
 		}
-	}
-
-	#[test]
-	fn a_press_squeezes_every_key_to_the_zen_press_and_not_at_all_under_reduce_motion() {
-		let mut cx = crate::headless::context();
-		cx.update(|cx| {
-			assert!((press_scale(1., cx) - 0.985).abs() < 1e-6);
-			cx.set_reduce_motion(true);
-			assert_eq!(press_scale(1., cx), 1.);
-		});
 	}
 }

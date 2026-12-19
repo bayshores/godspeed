@@ -15,7 +15,7 @@ use super::code_copy::COPIED_FOR;
 use super::diagram_render::{DiagramPalette, DiagramState, evict_diagram, is_fence_incomplete, request_diagram};
 use super::teacher_text::TeacherText;
 use crate::kit::figure_sheet::{figure_key, figure_sheet};
-use crate::kit::keys::{self, Key};
+use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::pan_zoom::{FitPicture, FitView, fit_view};
 use crate::kit::placeholder::block;
 use crate::kit::sheet::inset;
@@ -169,23 +169,19 @@ fn render_inline_diagram(spec: InlineDiagram<'_>, window: &mut Window, cx: &mut 
 	});
 
 	let click_src = source.clone();
-	let figure = div()
-		.id(ctl(PAGE, &format!("mermaid-open-{key}")))
-		.role(gpui_kit::Role::Button)
+	let figure = Key::new(ctl(PAGE, &format!("mermaid-open-{key}")), KeyKind::Row)
 		.aria_label("Open diagram")
-		.w(px(disp_w))
-		.h(px(disp_h))
 		.rounded(radius)
+		.corner(radius)
 		.bg(well)
 		.overflow_hidden()
-		.cursor_pointer()
+		.white_wash(move |tone| div().absolute().inset_0().rounded(radius).bg(tone).into_any_element())
 		.child(img(ImageSource::Render(image)).w(px(disp_w)).h(px(disp_h)))
 		.on_click(move |_, window, cx| {
 			let src = click_src.clone();
 			let handle = window.window_handle();
 			host.update(cx, |text, cx| text.open_diagram(src, handle, cx)).unwrap_or_default();
-		})
-		.test_support();
+		});
 
 	let keys = vec![copy_btn.into_any_element(), expand_btn.into_any_element()];
 	div().w_full().py(px(8.)).child(figure_sheet(&format!("reading:mermaid-{key}"), keys, figure, cx)).into_any_element()

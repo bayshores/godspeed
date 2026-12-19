@@ -20,7 +20,7 @@ use crate::kit::keys::{Key, KeyKind};
 use crate::kit::knob::{self, OnDrag, OnLost};
 use crate::kit::slider::OnStop;
 use crate::kit::words::{Role, Words};
-use crate::kit::{ctl, focus, reg};
+use crate::kit::{ctl, focus, press, reg};
 use crate::look::ActiveLook as _;
 use crate::look::tint::held_lightness;
 use crate::motion::{self, Travel};
@@ -217,9 +217,8 @@ fn strip_control(spec: &ColorPartSpec, strip: Strip, window: &mut Window, cx: &m
 	let state = *drag.read(cx);
 	let held = state.held.is_some_and(|(held, _)| held == strip);
 	let (hover, press) = window.with_element_namespace(ElementId::Name(format!("color-part-motion:{key}:{}", strip.slug()).into()), |window| {
-		let moves = &cx.look().moves;
-		let (enter, press) = (moves.hover.enter, moves.press);
-		(motion::to("hover", if held || state.over == Some(strip) { 1. } else { 0. }, enter, Travel::Tone, window, cx), motion::pressed(held, &press, window, cx))
+		let enter = cx.look().moves.hover.enter;
+		(motion::to("hover", if held || state.over == Some(strip) { 1. } else { 0. }, enter, Travel::Tone, window, cx), press::amount(held, window, cx))
 	});
 	// The pointer's place along the strip, 0 to 1, for a knob grabbed `grab` points off its center.
 	let at_x = move |bounds: Bounds<Pixels>, x: Pixels, grab: f32| {

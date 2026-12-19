@@ -51,13 +51,15 @@ impl Glass {
 }
 
 /// What a part gains under the pointer and pressed: white over its fill, its rim brightening, and
-/// the scale a press squeezes every key and tile to.
+/// the scale a press squeezes every key and tile to. A solid lit part, where white cannot show,
+/// steps `solid_step` of the way toward the glass instead.
 #[derive(Clone, Copy)]
 pub(crate) struct Push {
 	pub(crate) hover: f32,
 	pub(crate) press: f32,
 	pub(crate) rim: Rim,
 	pub(crate) tile_scale: f32,
+	pub(crate) solid_step: f32,
 }
 
 /// The named glass parts.

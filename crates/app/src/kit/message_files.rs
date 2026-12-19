@@ -11,9 +11,11 @@ use gpui_kit::{AnyElement, App, ElementId, Entity, MouseButton, ObjectFit, Rende
 
 use super::ctl;
 use super::dialog::{self, Open};
+use super::glass::scaled;
 use super::keys::{Key, KeyKind};
 use super::lesson::figure_image;
 use super::pixel;
+use super::press::{self, Hold};
 use super::title_strip;
 use super::words::{Role, Words};
 use crate::derive::learner_files::LearnerFile;
@@ -69,6 +71,7 @@ fn thumbnail(page: &str, (at, n): (usize, usize), bytes: &Arc<[u8]>, full: &Enti
 		.p(px(4.))
 		.child(pixel::notched_backdrop(well, None))
 		.child(img(image).w(px(w * scale)).h(px(h * scale)).max_w_full().object_fit(ObjectFit::Contain))
+		.white_wash(|tone| pixel::notched_backdrop(tone, None))
 		.on_click(move |_, window, cx| {
 			let back_to = window.focused(cx).unwrap_or_else(|| cx.focus_handle());
 			let open = Open::new(back_to, window, cx);
@@ -134,16 +137,22 @@ fn full_picture(full: &Entity<Option<FullPicture>>, window: &mut Window, cx: &mu
 			on_backdrop(window, cx);
 		}))
 		.when(strip_h > px(0.), |el| el.child(title_strip::strip(strip_h, true)));
+	let picture_id = ElementId::Name("picture-overlay".into());
+	let hold = Hold::new(&picture_id, window, cx);
+	let held = hold.amount(window, cx);
+	let veil = pixel::notched_backdrop(gpui_kit::white().opacity(cx.look().tokens.glass.push.press * held), None);
 	let picture = div()
-		.id("picture-overlay")
+		.id(picture_id)
+		.role(gpui_kit::Role::Button)
+		.aria_label("Close the picture")
 		.cursor_pointer()
 		.opacity(fade)
-		.on_mouse_down(MouseButton::Left, move |_, window, cx| {
-			cx.stop_propagation();
-			on_picture(window, cx);
-		})
-		.child(img(shown.image).max_w(room.width - px(64.)).max_h(room.height - px(64.)).object_fit(ObjectFit::Contain))
+		// A press that lands on the picture is not a press outside it; the release closes it, so the squeeze is seen.
+		.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+		.on_click(move |_, window, cx| on_picture(window, cx))
+		.child(scaled(div().relative().child(img(shown.image).max_w(room.width - px(64.)).max_h(room.height - px(64.)).object_fit(ObjectFit::Contain)).child(veil), press::scale(held, cx)))
 		.test_support();
+	let picture = hold.wire(picture);
 	Some(
 		Dialog::new(cx)
 			.focus_handle(shown.open.keys())
