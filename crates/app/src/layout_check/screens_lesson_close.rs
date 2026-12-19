@@ -40,7 +40,7 @@ fn a_problem_closes_with_its_verdict_card_and_a_discard_with_its_line_at_all_fou
 		settle(&mut cx, window);
 		headless::save_picture(&mut cx, window, &format!("concluded-folded-{width}"));
 		let folded = check_frame_rules(&mut cx, window, class);
-		// The lesson's 668 pt reading column stands centered inside the middle chat sheet.
+		// The lesson's 668 pt reading column stands centered inside the chat's sheet.
 		let (body, sheet) = cx
 			.update_window(window, |_, window, _| {
 				(
@@ -51,7 +51,7 @@ fn a_problem_closes_with_its_verdict_card_and_a_discard_with_its_line_at_all_fou
 			.unwrap();
 		let (left, right) = (f32::from(body.left() - sheet.left()), f32::from(sheet.right() - body.right()));
 		if width >= 2200. {
-			assert!(left > 100. && (left - right).abs() <= 2., "the lesson column is {left} pt from sheet left and {right} pt from sheet right at {width}");
+			assert!((left - right).abs() <= 2., "the lesson column is {left} pt from sheet left and {right} pt from sheet right at {width}");
 		}
 		assert!(folded.is_empty(), "verdict card folded at {width}:\n{}", folded.join("\n"));
 		click_in_sight(&mut cx, window, ctl("lesson", &format!("solution-{at}")));

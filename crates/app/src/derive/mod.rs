@@ -6,6 +6,7 @@ pub(crate) mod all_facts;
 pub(crate) mod bar_lines;
 pub(crate) mod bar_look;
 pub(crate) mod bar_tabs;
+pub(crate) mod chat_pair;
 pub(crate) mod corner_card;
 pub(crate) mod deadline_keys;
 pub(crate) mod effort;

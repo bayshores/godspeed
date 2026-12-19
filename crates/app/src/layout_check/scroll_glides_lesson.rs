@@ -304,7 +304,8 @@ fn no_frame_of_a_far_move_in_a_long_chat_is_empty() {
 					cx.run_until_parked();
 				}
 				"latest" => click_in_sight(&mut cx, window, ctl("lesson", LATEST)),
-				_ => resize(&mut cx, window, size(px(760.), px(700.))),
+				// Narrower than the chat's column and the right column side by side, so the chat narrows.
+				_ => resize(&mut cx, window, size(px(1000.), px(700.))),
 			}
 			// The window draws as the press ends, so that draw counts too.
 			let mut gaps = vec![emptiest(&mut cx, window, &column)];

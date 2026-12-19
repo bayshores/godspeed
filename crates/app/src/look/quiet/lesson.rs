@@ -24,7 +24,7 @@ use crate::kit::lesson::problem::problem_over;
 use crate::kit::lesson::record::jump_to_end_row;
 use crate::kit::lesson::seen::LessonSeen;
 use crate::kit::lesson::wait::background_job_rows;
-use crate::kit::one_window::fits_two_columns;
+use crate::kit::one_window::{chat_widest, fits_two_columns};
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, TipPlace, Words, tip};
 use crate::kit::{reg, reg_fills};
@@ -128,18 +128,25 @@ fn lesson_room(model: &LessonModel, room: Room, window: &mut Window, cx: &mut Ap
 /// with the sidebar's, and never jump as it slides.
 fn lesson_body(model: &LessonModel, room: Room, tag_outer: bool, beside: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
 	let outer = if !fits_two_columns(room.size.width, cx) { (OUTER_PAD_NARROW + f32::from(beside).max(0.)).min(OUTER_PAD) } else { OUTER_PAD };
+	// A chat in a space stands at reading width in the middle of its page, as it does beside its
+	// right column, so it keeps its width as the page crosses `TWO_COL_AT`.
+	let widest = model.space.is_some().then(|| px(chat_widest(cx)));
 	let mut inner_size = room.size;
 	inner_size.width = (room.size.width - px(2. * outer)).max(px(280.));
+	if let Some(widest) = widest {
+		inner_size.width = inner_size.width.min(widest);
+	}
 	let content = lesson_sheet_element(model, Room::of(inner_size), Beside { alone: true, plan_bar: true }, window, cx);
 	let suffix = if tag_outer { room.width.name() } else { "inner" };
 	v_flex()
 		.id(reg_fills(&format!("lesson:{suffix}"), "holds the lesson's full-window sheet down to the page's foot"))
 		.size_full()
 		.min_h_0()
+		.items_center()
 		.pl(px(outer))
 		.pr(px(outer))
 		.py(px(outer))
-		.child(div().w_full().flex_1().min_h_0().child(content))
+		.child(div().w_full().when_some(widest, |sheet, widest| sheet.max_w(widest)).flex_1().min_h_0().child(content))
 		.test_support()
 		.into_any_element()
 }
