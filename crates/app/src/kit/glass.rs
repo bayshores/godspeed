@@ -4,6 +4,9 @@
 //! gpui cuts every rounded quad into five pieces, so the fill and the foot's band are one quad.
 //! The panel alone has a shadow. `Scaled` draws a pressed part smaller about its center.
 
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
 use gpui_kit::prelude::*;
 use gpui_kit::{
 	AnyElement, App, Background, BorderStyle, BoxShadow, Bounds, ContentMask, Corners, Element, ElementId, GlobalElementId, Hsla, InspectorElementId, LayoutId, PaintTransform, Pixels,
@@ -47,20 +50,12 @@ pub(crate) fn pushed(glass: Glass, push: &Push, tone: f32) -> Glass {
 /// `glass`'s fill with its tint laid over it, as one color: what a caller that can only set a
 /// background draws for a pushed glass.
 pub(crate) fn as_drawn(glass: Glass) -> Hsla {
-	let Some(over) = glass.tint else { return glass.fill };
-	let under = glass.fill;
-	let alpha = over.a + under.a * (1. - over.a);
-	if alpha <= 0. {
-		return under;
-	}
-	let (o, u) = (over.to_rgb(), under.to_rgb());
-	let channel = |top: f32, bottom: f32| (top * over.a + bottom * under.a * (1. - over.a)) / alpha;
-	gpui_kit::Rgba { r: channel(o.r, u.r), g: channel(o.g, u.g), b: channel(o.b, u.b), a: alpha }.into()
+	glass.tint.map_or(glass.fill, |over| crate::look::tint::over(over, glass.fill))
 }
 
-/// `a` to `b` by `t`: fill, tint and rim. A missing tint or rim is the other side's color at alpha
-/// 0, so a white rim fading in or out stays white and only its alpha moves. The corners and shadow
-/// are `b`'s.
+/// `a` to `b` by `t`: fill, tint, frost and rim. A missing tint, frost or rim is the other side's
+/// color at alpha 0, so a white rim fading in or out stays white and only its alpha moves. The
+/// corners and shadow are `b`'s.
 pub(crate) fn between(a: Glass, b: Glass, t: f32) -> Glass {
 	if t <= 0. {
 		return a;
@@ -69,12 +64,13 @@ pub(crate) fn between(a: Glass, b: Glass, t: f32) -> Glass {
 		return b;
 	}
 	let gone = |tone: Hsla| tone.opacity(0.);
-	let tint = match (a.tint, b.tint) {
+	let layer = |a: Option<Hsla>, b: Option<Hsla>| match (a, b) {
 		(Some(from), Some(to)) => Some(mix(from, to, t)),
 		(Some(from), None) => Some(mix(from, gone(from), t)),
 		(None, Some(to)) => Some(mix(gone(to), to, t)),
 		(None, None) => None,
 	};
+	let (tint, frost) = (layer(a.tint, b.tint), layer(a.frost, b.frost));
 	let gone_rim = |rim: Rim| Rim { top: gone(rim.top), bottom: gone(rim.bottom) };
 	let rim = match (a.rim, b.rim) {
 		(Some(from), Some(to)) => Some(mix_rim(from, to, t)),
@@ -85,7 +81,7 @@ pub(crate) fn between(a: Glass, b: Glass, t: f32) -> Glass {
 	let fill = if a.fill.a == 0. { gone(b.fill) } else { a.fill };
 	let to_fill = if b.fill.a == 0. { gone(a.fill) } else { b.fill };
 	let light = Light { top: a.light.top + (b.light.top - a.light.top) * t, bottom: a.light.bottom + (b.light.bottom - a.light.bottom) * t };
-	Glass { fill: mix(fill, to_fill, t), light, tint, rim, ..b }
+	Glass { fill: mix(fill, to_fill, t), light, tint, frost, rim, ..b }
 }
 
 fn mix_rim(a: Rim, b: Rim, t: f32) -> Rim {
@@ -133,9 +129,38 @@ pub(crate) fn take_painted() -> Vec<(Bounds<Pixels>, Glass)> {
 	PAINTED.take()
 }
 
+thread_local! {
+	/// Where the parts that hold the picture back, a panel, a menu or a well, were painted in the
+	/// frame being drawn.
+	static HELD_BACK: RefCell<Vec<Bounds<Pixels>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Starts a frame: no part holds the picture back yet. The window's root calls it as it draws.
+pub(crate) fn new_frame() {
+	HELD_BACK.with_borrow_mut(Vec::clear);
+}
+
+/// `glass` as it stands at `bounds`. A key on the picture lays its frost under its fill; one
+/// painted inside a part that holds the picture back stands on that part, whose own dark glass
+/// keeps its words' ground, so it takes none. Such a part is kept for the keys painted over it.
+fn on_its_ground(glass: Glass, bounds: Bounds<Pixels>) -> Glass {
+	let Some(frost) = glass.frost else {
+		if glass.shadow || (glass.fill.a >= 0.2 && glass.fill.l < 0.5) {
+			HELD_BACK.with_borrow_mut(|held| held.push(bounds));
+		}
+		return glass;
+	};
+	let center = bounds.center();
+	if HELD_BACK.with_borrow(|held| held.iter().any(|part| part.contains(&center))) {
+		return glass;
+	}
+	Glass { fill: crate::look::tint::over(glass.fill, frost), ..glass }
+}
+
 /// Paints `glass` over `bounds`: its fill and tint as one quad, the panel's shadow as it shows
 /// inside the panel, and its rim. A part with no fill and no rim paints nothing.
 pub(crate) fn paint(glass: &Glass, bounds: Bounds<Pixels>, window: &mut Window) {
+	let glass = &on_its_ground(*glass, bounds);
 	let corners = Corners::all(glass.radius);
 	if glass.shadow {
 		window.paint_quad(quad(bounds, corners, shadow_inside(bounds), px(0.), transparent_black(), BorderStyle::Solid));
@@ -245,27 +270,59 @@ pub(crate) fn over_words(glass: Glass) -> AnyElement {
 	.into_any_element()
 }
 
+/// How far a press squeezes a part: each end of its longer side comes in by this many points, so a
+/// wide tab and a small key show the same press.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Squeeze(pub(crate) f32);
+
+impl Squeeze {
+	/// The scale a part `longer` points along its longer side is drawn at.
+	pub(crate) fn of(self, longer: f32) -> f32 {
+		if self.0 <= 0. || longer <= 0. { 1. } else { 1. - 2. * self.0 / longer }
+	}
+}
+
 /// A child drawn scaled about its center, as CSS `transform: scale()` does, or about its top left
 /// corner. It is laid out at its own size; the pointer finds its parts where they are drawn.
 pub(crate) struct Scaled {
 	child: AnyElement,
-	scale: f32,
-	from_corner: bool,
+	by: By,
+}
+
+enum By {
+	/// Squeezed about its center.
+	Squeeze(Squeeze),
+	/// Squeezed about its center as far as a part inside it says, which that part sets as it is
+	/// drawn, before this is placed.
+	Inside(Rc<Cell<Squeeze>>),
+	/// Grown about its top left corner by this scale.
+	Grown(f32),
 }
 
 /// `child` squeezed about its center: a key held down.
-pub(crate) fn scaled(child: impl IntoElement, scale: f32) -> Scaled {
-	Scaled { child: child.into_any_element(), scale, from_corner: false }
+pub(crate) fn scaled(child: impl IntoElement, squeeze: Squeeze) -> Scaled {
+	Scaled { child: child.into_any_element(), by: By::Squeeze(squeeze) }
+}
+
+/// `child` squeezed about its center by the press of a key inside it that is one part of its glass
+/// (`Key::squeezes`), so the glass and the key move as one.
+pub(crate) fn squeezed_as(child: impl IntoElement, inside: Rc<Cell<Squeeze>>) -> Scaled {
+	Scaled { child: child.into_any_element(), by: By::Inside(inside) }
 }
 
 /// `child` grown about its top left corner: a page drawn one size up.
 pub(crate) fn scaled_from_corner(child: impl IntoElement, scale: f32) -> Scaled {
-	Scaled { child: child.into_any_element(), scale, from_corner: true }
+	Scaled { child: child.into_any_element(), by: By::Grown(scale) }
 }
 
 impl Scaled {
 	fn transform(&self, bounds: Bounds<Pixels>) -> PaintTransform {
-		PaintTransform::about(self.scale, if self.from_corner { bounds.origin } else { bounds.center() })
+		let longer = f32::from(bounds.size.width.max(bounds.size.height));
+		match &self.by {
+			By::Squeeze(squeeze) => PaintTransform::about(squeeze.of(longer), bounds.center()),
+			By::Inside(inside) => PaintTransform::about(inside.get().of(longer), bounds.center()),
+			By::Grown(scale) => PaintTransform::about(*scale, bounds.origin),
+		}
 	}
 }
 
@@ -287,19 +344,11 @@ impl Element for Scaled {
 	}
 
 	fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) {
-		if self.scale == 1. {
-			self.child.prepaint(window, cx);
-			return;
-		}
 		let transform = self.transform(bounds);
 		window.with_paint_transform(transform, |window| self.child.prepaint(window, cx));
 	}
 
 	fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), _: &mut (), window: &mut Window, cx: &mut App) {
-		if self.scale == 1. {
-			self.child.paint(window, cx);
-			return;
-		}
 		let transform = self.transform(bounds);
 		window.with_paint_transform(transform, |window| self.child.paint(window, cx));
 	}

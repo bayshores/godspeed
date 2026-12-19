@@ -121,6 +121,9 @@ struct Kept {
 	/// lines taken while the words travel between their looks, which they measure wider than at
 	/// rest, do not wait: once the words rest the bar chooses again as one line would.
 	waiting_on: RefCell<Option<(Place, u32)>>,
+	/// The room the moving line keeps for the page's words beside the keys, as last drawn. Going to
+	/// two lines it only closes, so words growing on the first line never narrow the tabs' room.
+	words_gap: Cell<Option<f32>>,
 }
 
 /// The bar's measures this frame: the groups as drawn on the frame before, none before the first,
@@ -203,6 +206,9 @@ impl Measures {
 		let shift: f32 = if chosen.is_some() { motion::to("top-bar:lines-move", end, whole, Travel::Place, window, cx) } else { end };
 		// A bar not yet drawn has no widths to move from, so it is in its form at once.
 		let settled = self.last.is_none() || (shift - end).abs() < REST;
+		if settled {
+			self.kept.words_gap.set(None);
+		}
 		let ease = motion::easing(half_move.curve);
 		let half = |from: f32| ease.sample(((shift - from) * 2.).clamp(0., 1.));
 		Lines { drop: half(0.), slide: half(0.5), settled, two, holding_words, measures: self }
@@ -266,7 +272,7 @@ pub(super) struct Parts {
 /// share not yet slid; the tabs, the size word and the keys on a line that drops from the first to
 /// the second, its ends moving from the one-line places to the two-line ones as the words slide.
 /// The keys keep room for the words as they are drawn, so words that come and go on the way take
-/// it as they grow and shrink.
+/// it as they grow and shrink; going to two lines that room only closes, so the tabs' never narrows.
 pub(super) fn between(lines: &Lines, parts: Parts, (row_h, narrow_h): (Pixels, Pixels), end_pad: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
 	let groups = lines.measures.last.unwrap_or_default();
 	let words_now = parts.words_width;
@@ -279,7 +285,10 @@ pub(super) fn between(lines: &Lines, parts: Parts, (row_h, narrow_h): (Pixels, P
 	// The margins sit outside the measured boxes, so they are not measured as the groups' widths.
 	let words = parts.words.map(|words| div().flex_none().mr(px(after(groups.keys) * unslid)).child(words));
 	let zoom = parts.zoom.map(|zoom| lines.measured(Group::Zoom, zoom));
-	let keys = div().flex_none().ml(px(after(words_now) * unslid)).child(lines.measured(Group::Keys, parts.keys));
+	let words_gap = after(words_now) * unslid;
+	let words_gap = lines.measures.kept.words_gap.get().filter(|_| lines.two).map_or(words_gap, |was| words_gap.min(was));
+	lines.measures.kept.words_gap.set(Some(words_gap));
+	let keys = div().flex_none().ml(px(words_gap)).child(lines.measured(Group::Keys, parts.keys));
 	let window_buttons = parts.window_buttons.map(|buttons| lines.measured(Group::Window, buttons));
 	let first = h_flex()
 		.absolute()

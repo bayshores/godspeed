@@ -311,8 +311,11 @@ fn a_topic_answers_a_press_like_a_key_squeezed_and_whiter() {
 	let squeezed: Vec<&Noted> = pressed.iter().filter(|s| f32::from(s.bounds.size.width) < side - 1e-3).collect();
 	let cluster = cx.update(|cx| frame.read(cx).graph().read(cx).last_scene.borrow().as_ref().expect("a scene").sky.cluster("t_bayes").expect("the topic").stars.len());
 	assert!(!squeezed.is_empty() && squeezed.len() <= cluster, "{} stars squeezed of the topic's {cluster}", squeezed.len());
+	// The topic squeezes as a key does, its ends coming in by the press's points, so every star by one scale.
+	let scale = f32::from(squeezed[0].bounds.size.width) / side;
+	assert!(scale > 0.9, "a star squeezed to {scale} of its size");
 	for star in &squeezed {
-		assert!((f32::from(star.bounds.size.width) / side - 0.985).abs() < 0.002, "a star squeezed to {} of its size", f32::from(star.bounds.size.width) / side);
+		assert!((f32::from(star.bounds.size.width) / side - scale).abs() < 0.002, "a star squeezed to {} of its size, another to {scale}", f32::from(star.bounds.size.width) / side);
 		let rest = at_rest
 			.iter()
 			.min_by(|a, b| distance(a, star).total_cmp(&distance(b, star)))

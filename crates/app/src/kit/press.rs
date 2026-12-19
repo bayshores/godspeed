@@ -1,11 +1,13 @@
 //! How every pressable part answers a press, the same as a key: a glass part takes white over its
-//! fill and a solid lit part steps toward the glass, and the part squeezes about its center to
-//! `tile_scale`. Nothing sinks, grows or bounces. A `Key` and a part that cannot be a key (a menu's
+//! fill and a solid lit part steps toward the glass, and the part squeezes about its center, the
+//! ends of its longer side coming in by `press_in` points, so a wide part and a small one show the
+//! same press. Nothing sinks, grows or bounces. A `Key` and a part that cannot be a key (a menu's
 //! row, a switch, a picture) share the wiring, the move and the squeeze.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Entity, Hsla, InteractiveElement, MouseButton, MouseMoveEvent, StatefulInteractiveElement, Window, canvas};
 
+use super::glass::Squeeze;
 use crate::look::ActiveLook as _;
 use crate::look::tint::mix;
 use crate::motion::{self, Travel};
@@ -74,12 +76,12 @@ pub(crate) fn amount(held: bool, window: &mut Window, cx: &mut App) -> f32 {
 	motion::to("press", if held { 1. } else { 0. }, if held { press.down } else { press.back }, Travel::Tone, window, cx).clamp(0., 1.)
 }
 
-/// How small a press of `amount` squeezes a part, the same for every part; none under Reduce Motion.
-pub(crate) fn scale(amount: f32, cx: &App) -> f32 {
+/// How far a press of `amount` squeezes a part, the same for every part; none under Reduce Motion.
+pub(crate) fn scale(amount: f32, cx: &App) -> Squeeze {
 	if cx.reduce_motion() {
-		return 1.;
+		return Squeeze::default();
 	}
-	1. - (1. - cx.look().tokens.glass.push.tile_scale) * amount
+	Squeeze(cx.look().tokens.glass.push.press_in * amount)
 }
 
 /// The white a press of `amount` adds over a part's tone under the pointer.
@@ -181,15 +183,17 @@ mod tests {
 
 
 	#[test]
-	fn a_press_squeezes_every_part_to_the_zen_press_and_not_at_all_under_reduce_motion() {
+	fn a_press_squeezes_every_part_by_one_point_and_not_at_all_under_reduce_motion() {
 		let mut cx = crate::headless::context();
 		cx.update(|cx| {
-			assert!((scale(1., cx) - 0.985).abs() < 1e-6);
+			// A 40 point key and a 400 point tab: their ends come in by the same point.
+			assert_eq!(scale(1., cx), Squeeze(1.));
+			assert!((scale(1., cx).of(40.) - 0.95).abs() < 1e-6 && (scale(1., cx).of(400.) - 0.995).abs() < 1e-6);
 			assert!((white_over_hover(1., cx) - 0.08).abs() < 1e-6);
 			let lit = gpui_kit::white().opacity(0.9);
 			assert!((solid_step(lit, 1., cx).a - 0.9 * 0.82).abs() < 1e-6 && solid_step(lit, 0., cx) == lit);
 			cx.set_reduce_motion(true);
-			assert_eq!(scale(1., cx), 1.);
+			assert_eq!(scale(1., cx), Squeeze::default());
 		});
 	}
 

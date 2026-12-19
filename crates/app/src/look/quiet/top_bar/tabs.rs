@@ -4,6 +4,9 @@
 //! deadline. The open tab holds the crumb or its `⋮` on the lit glass. A name longer than its room
 //! fades out at its end, never with a "…", and the whole name is the tab's tip.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, ElementId, Entity, Hsla, MouseButton, Pixels, SharedString, TestSupportExt as _, Window, div, px};
@@ -15,6 +18,7 @@ use super::super::lesson_head::lesson_bar_crumb;
 use super::super::mock::{mock_bar_crumb, mock_bar_crumb_fixed};
 use crate::frame::Frame;
 use crate::kit::bar_tile::{self, INSIDE_GAP, PAD_X};
+use crate::kit::glass::{self, Squeeze};
 use crate::kit::popup;
 use crate::kit::words::{Role, TipPlace, Words, bar_width_of};
 use crate::look::ActiveLook as _;
@@ -212,9 +216,13 @@ pub(super) fn tab_tile(frame: Option<&Entity<Frame>>, tab: &Tab, crumb: Option<A
 		.min_w_0()
 		.flex_shrink(1.)
 		.cut_tip(tab.space.name.clone(), format!("nav:{thing}"), TipPlace::BelowBarAuto);
+	// The lit glass under it is its fill, and its press squeezes the whole tab, so the two move as one.
+	let press = (tab.open && lit_here).then(|| Rc::new(Cell::new(Squeeze::default())));
 	if tab.open {
-		// The lit glass under it is its fill.
 		key = key.slid(lit_here);
+	}
+	if let Some(press) = &press {
+		key = key.squeezes(press.clone());
 	}
 	let menu_id = format!("space-more:{}", tab.space.id);
 	// A right-click on another tab opens the menu from an anchor of no width, so no tab moves.
@@ -226,7 +234,7 @@ pub(super) fn tab_tile(frame: Option<&Entity<Frame>>, tab: &Tab, crumb: Option<A
 	} else {
 		div().flex_none().w(px(BAR_MORE_W * tab.more)).overflow_hidden().child(control).into_any_element()
 	};
-	h_flex()
+	let tile = h_flex()
 		.id(ElementId::Name(format!("tab-tile:{}", tab.key).into()))
 		.relative()
 		.left(offset)
@@ -242,8 +250,11 @@ pub(super) fn tab_tile(frame: Option<&Entity<Frame>>, tab: &Tab, crumb: Option<A
 		.child(key)
 		.children(crumb)
 		.child(more)
-		.test_support()
-		.into_any_element()
+		.test_support();
+	match press {
+		Some(press) => glass::squeezed_as(tile, press).into_any_element(),
+		None => tile.into_any_element(),
+	}
 }
 
 /// A space's tab opens its page, or closes a sidebar that lies over its page when that is already open.

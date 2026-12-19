@@ -57,7 +57,7 @@ fn rest_glass(input: &RankInput<'_>, picked: bool, cx: &App) -> Glass {
 		_ => base,
 	};
 	let base = Glass { radius: input.radius, ..base };
-	if picked && input.slid { Glass { fill: gpui_kit::transparent_black(), tint: None, rim: None, ..base } } else { base }
+	if picked && input.slid { Glass { fill: gpui_kit::transparent_black(), tint: None, rim: None, frost: None, ..base } } else { base }
 }
 
 pub(super) fn animate_key(input: &RankInput<'_>, over: bool, pressed_down: bool, window: &mut Window, cx: &mut App) -> KeyFrame {
@@ -86,7 +86,7 @@ pub(super) fn animate_key(input: &RankInput<'_>, over: bool, pressed_down: bool,
 		};
 		let share = input.fill_share;
 		let fade = |tone: Hsla| tone.opacity(share);
-		let glass = Glass { fill: fade(shown.fill), light: Light { top: shown.light.top * share, bottom: shown.light.bottom * share }, tint: shown.tint.map(fade), rim: shown.rim.map(|rim| Rim { top: fade(rim.top), bottom: fade(rim.bottom) }), ..shown };
+		let glass = Glass { fill: fade(shown.fill), light: Light { top: shown.light.top * share, bottom: shown.light.bottom * share }, tint: shown.tint.map(fade), rim: shown.rim.map(|rim| Rim { top: fade(rim.top), bottom: fade(rim.bottom) }), frost: shown.frost.map(fade), ..shown };
 		KeyFrame { glass, press: held, hover_t }
 	})
 }

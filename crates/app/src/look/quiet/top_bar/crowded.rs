@@ -38,6 +38,11 @@ pub(super) fn crumb_to_come(toward: f32) -> f32 {
 /// with every name at its least, and `loose` when a chat's crumb stands before them.
 pub(super) fn wide(every_tab: f32, loose: bool, (lines, beside): (&Lines, &Beside), width: f32, window: &mut Window, cx: &mut App) -> bool {
 	let kept = kept(window, cx);
+	// Moving to two lines, the tabs keep their look, so they drop and reach left whole as they were,
+	// and take the look the new line has room for once they are there.
+	if let Some(was) = kept.wide.get().filter(|_| lines.two() && !lines.settled()) {
+		return was;
+	}
 	// The most the crumb takes in the wide look; the rename field grows less than the title.
 	let crumb = if loose { kept.crumb.get().map(|(drawn, toward)| drawn + crumb_to_come(toward) + GAP) } else { Some(0.) };
 	let room = lines.nav_room(beside, width).zip(crumb).map(|(room, crumb)| room - crumb);

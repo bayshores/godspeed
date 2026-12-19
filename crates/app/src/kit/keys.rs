@@ -10,7 +10,7 @@ use gpui_kit::base::{ElementExt as _, Selectable};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Bounds, ClickEvent, Div, ElementId, FocusHandle, Hsla, KeyBinding, Keystroke, MouseButton, Pixels, Role as A11yRole, SharedString, StyleRefinement, TestSupportExt as _, Toggled, Window, div, px};
 
-use super::glass::scaled;
+use super::glass::{Squeeze, scaled};
 use super::key_ranks::{RankInput, animate_key, lit_at_rest, washed_white};
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, TipPlace, Words, bar_width_of};
@@ -82,6 +82,8 @@ pub(crate) struct Key {
 	wash_content: Option<WashContent>,
 	/// With `wash_content`, the key still draws its own glass.
 	keeps_glass: bool,
+	/// The box whose glass the key is one part of, which its press squeezes in its place.
+	squeezes: Option<Rc<Cell<Squeeze>>>,
 	on_click: Option<OnClick>,
 	/// True on Windows' native Min/Max/Close keys, which let the OS handle mouse presses.
 	system_mouse: bool,
@@ -124,6 +126,7 @@ impl Key {
 			custom_fill: None,
 			wash_content: None,
 			keeps_glass: false,
+			squeezes: None,
 			on_click: None,
 			system_mouse: false,
 			tip: None,
@@ -290,6 +293,13 @@ impl Key {
 		self
 	}
 
+	/// Its press squeezes the box around it (`glass::squeezed_as`) and not the key alone: for a key
+	/// that is one part of a larger glass, so the glass and the key move as one.
+	pub(crate) fn squeezes(mut self, outer: Rc<Cell<Squeeze>>) -> Key {
+		self.squeezes = Some(outer);
+		self
+	}
+
 	pub(crate) fn on_click(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Key {
 		self.on_click = Some(Rc::new(handler));
 		self
@@ -361,7 +371,11 @@ impl RenderOnce for Key {
 		let input = RankInput { id: self.hover_of.as_ref().unwrap_or(&self.id), kind: self.kind, picked: self.picked, slid: self.slid, fill_share: self.fill_share, radius, custom_fill: self.custom_fill };
 		let lit = lit_at_rest(&input);
 		let frame = animate_key(&input, over, pressed_down, window, cx);
-		let scale = press::scale(frame.press, cx);
+		let mut scale = press::scale(frame.press, cx);
+		if let Some(outer) = &self.squeezes {
+			outer.set(scale);
+			scale = Squeeze::default();
+		}
 		// A key that draws its own wash draws its own surface too, so the glass stays away, unless it
 		// keeps it.
 		let backdrop = (self.wash_content.is_none() || self.keeps_glass).then(|| scaled(super::glass::backdrop(frame.glass), scale));

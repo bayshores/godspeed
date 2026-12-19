@@ -218,3 +218,165 @@ fn down_at_once(cx: &mut HeadlessAppContext, window: AnyWindowHandle, key: Bound
 fn up_at_once(cx: &mut HeadlessAppContext, window: AnyWindowHandle, key: Bounds<Pixels>) {
 	cx.update_window(window, |_, window, cx| window.pointer_up(key.center(), MouseButton::Left, cx)).unwrap();
 }
+
+/// Along the middle row of `part`, from four points before its left to `EDGE_ROOM` inside it: the
+/// first column whose tone stands off the ground, and how many edges rise there, each run of
+/// columns lighter than the one before by more than a few levels one edge.
+fn left_edges(picture: &Picture, part: Bounds<Pixels>) -> (u32, usize) {
+	let y = (f32::from(part.center().y) * picture.scale) as u32;
+	let from = ((f32::from(part.left()) - 4.) * picture.scale) as u32;
+	let to = ((f32::from(part.left()) + EDGE_ROOM) * picture.scale) as u32;
+	let at = |x: u32| -> i32 { picture.image.get_pixel(x, y).0[..3].iter().map(|&level| i32::from(level)).sum() };
+	let ground = at(from);
+	let first = (from..to).find(|&x| (at(x) - ground).abs() > 18).unwrap_or(from);
+	let (mut edges, mut rising) = (0, false);
+	for x in from + 1..to {
+		let now = at(x) - at(x - 1) > 18;
+		edges += usize::from(now && !rising);
+		rising = now;
+	}
+	(first, edges)
+}
+
+/// Inside a tab or a key from its left, past where a press moves its edge and before its words.
+const EDGE_ROOM: f32 = 8.;
+
+/// Pressing the open tab squeezes its lit glass and the tab's key as one, so the tab shows one edge
+/// on every frame, and a press brings in a wide tab's edge as far as a small key's. Measured on the
+/// frames the window asks for.
+#[test]
+fn a_press_on_the_lit_tab_shows_one_edge_and_moves_it_as_far_as_a_small_keys() {
+	use gpui_kit::test::TestQueryExt as _;
+
+	use super::screens_one_window::{PROB, one_window_snapshot};
+	use super::screens_tab_row::found;
+	use crate::pages::{Place, SpacePage};
+
+	let now = gs_base::clock::now_ms();
+	let (mut cx, window, _frame) = super::open(1440., move |_| one_window_snapshot(now, 4, false, false), Place::Space { id: PROB.into(), page: SpacePage::Progress });
+	super::settle(&mut cx, window);
+	let parts = found(&mut cx, window);
+	let tiles: Vec<(String, Bounds<Pixels>)> = cx
+		.update_window(window, |_, window, _| {
+			window
+				.elements()
+				.into_iter()
+				.filter_map(|el| match el.path().last() {
+					Some(gpui_kit::ElementId::Name(name)) if name.starts_with("tab-tile:") => Some((name.to_string(), el.bounds())),
+					_ => None,
+				})
+				.collect()
+		})
+		.unwrap();
+	let tab = tiles.iter().find(|(name, _)| name.ends_with(PROB)).map(|(_, bounds)| *bounds).unwrap_or_else(|| panic!("no open tab among {tiles:?}"));
+	let small = parts
+		.iter()
+		.filter(|el| el.name.starts_with("ctl:") && f32::from(el.bounds.top()) < 48. && f32::from(el.bounds.size.width) <= 44. && f32::from(el.bounds.size.height) >= 28.)
+		.map(|el| el.bounds)
+		.next()
+		.expect("a small square key in the top bar");
+	let mut travels = Vec::new();
+	for (name, part) in [("the lit tab", tab), ("a small key", small)] {
+		let rest = left_edges(&headless::capture(&mut cx, window), part);
+		cx.update_window(window, |_, window, cx| window.pointer_move(part.center(), None, cx)).unwrap();
+		super::settle(&mut cx, window);
+		cx.update_window(window, |_, window, cx| window.pointer_down(part.center(), MouseButton::Left, cx)).unwrap();
+		let mut frames = Vec::new();
+		for _ in 0..60 {
+			if !super::step_asked(&mut cx, window) {
+				break;
+			}
+			frames.push(left_edges(&headless::capture(&mut cx, window), part));
+		}
+		assert!(!frames.is_empty(), "pressing {name} asked no frames");
+		for (at, (_, edges)) in frames.iter().enumerate() {
+			assert!(*edges <= rest.1.max(1), "{name}, frame {at} of the press: {edges} edges rise at its left, {} at rest: {frames:?}", rest.1);
+		}
+		travels.push((name, frames[frames.len() - 1].0.abs_diff(rest.0)));
+		cx.update_window(window, |_, window, cx| window.pointer_up(part.center(), MouseButton::Left, cx)).unwrap();
+		cx.update_window(window, |_, window, cx| window.pointer_move(point(px(700.), px(600.)), None, cx)).unwrap();
+		super::settle(&mut cx, window);
+	}
+	let (wide, small) = (travels[0].1, travels[1].1);
+	assert!(wide >= 1 && small >= 1 && wide.abs_diff(small) <= 1, "a full press moves the lit tab's edge {wide} device pixels and a small key's {small}: {travels:?}");
+}
+
+/// The blocks of a bright busy picture as the window shows them at the least darkness: its yellow,
+/// its teal and its white, softened and under 8% black.
+const PICTURE_BLOCKS: [u32; 3] = [0x7f7210, 0x2a7f7c, 0x828282];
+
+/// A plain key on each block of a bright picture.
+struct OnPicture;
+
+impl Render for OnPicture {
+	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		crate::kit::glass::new_frame();
+		let block = |at: usize, color: u32| div().bg(hex(color)).p(px(24.)).child(keys::plain("probe", &format!("on-{at}"), "Pressable", cx));
+		let panel = cx.look().tokens.glass.panel;
+		let on_panel = div().relative().p(px(16.)).child(crate::kit::glass::backdrop(panel)).child(keys::plain("probe", "on-panel", "Pressable", cx));
+		div()
+			.size_full()
+			.flex()
+			.children(PICTURE_BLOCKS.iter().enumerate().map(|(at, &color)| block(at, color)))
+			.child(div().bg(hex(PICTURE_BLOCKS[0])).p(px(8.)).child(on_panel))
+			.child(div().bg(hex(PICTURE_BLOCKS[2])).p(px(24.)).child(keys::plain("probe", "on-slid", "Pressable", cx).slid(true)))
+	}
+}
+
+/// Over the learner's picture at the least darkness, a key holds the picture's colors back: the
+/// same key over its yellow, teal and white blocks differs by at most half as much as the blocks
+/// do, its face stands off each block, and it is no lighter than its glass without the frost, so
+/// its words keep their floor. On a panel, which holds the picture back, it takes no frost, nor
+/// does a key that draws no glass of its own.
+#[test]
+fn a_key_over_a_bright_picture_holds_its_colors_back_and_keeps_its_edge() {
+	use std::sync::Arc;
+
+	use gpui_kit::RenderImage;
+	use gs_core::records::settings_look::DARKNESS_LEAST;
+
+	use crate::look::derive_theme::luminance;
+	use crate::look::ground::Backdrop;
+
+	let mut cx = headless::context();
+	cx.update(|cx| {
+		let picture = Backdrop::Picture(Arc::new(RenderImage::new([image::Frame::new(RgbaImage::new(1, 1))])));
+		crate::look::show_backdrop(picture, DARKNESS_LEAST as f32, false, cx);
+	});
+	let (window, _) = headless::open(&mut cx, size(px(800.), px(120.)), |_, cx| cx.new(|_| OnPicture));
+	draw(&mut cx, window, Duration::from_millis(400));
+	let picture = headless::capture(&mut cx, window);
+	let at = |x: f32, y: f32| -> [i32; 3] {
+		let pixel = picture.image.get_pixel((x * picture.scale) as u32, (y * picture.scale) as u32).0;
+		[0, 1, 2].map(|channel| i32::from(pixel[channel]))
+	};
+	let lum = |color: [i32; 3]| luminance(color.map(|level| f64::from(level) / 255.));
+	let (mut faces, mut grounds) = (Vec::new(), Vec::new());
+	for (block, &color) in PICTURE_BLOCKS.iter().enumerate() {
+		let key = bounds(&mut cx, window, &format!("on-{block}"));
+		let (left, middle) = (f32::from(key.left()), f32::from(key.center().y));
+		let (face, ground) = (at(left + SIDE, middle), at(left - 6., middle));
+		let edge = (0..3).map(|channel| (face[channel] - ground[channel]).abs()).max().unwrap_or(0);
+		assert!(edge >= 10, "over the block {color:06x} the key's face {face:?} stands only {edge} levels off the block {ground:?}");
+		let plain = ground.map(|level| (f64::from(level) * 0.93 + 255. * 0.07).round() as i32);
+		assert!(lum(face) <= lum(plain) + 0.005, "over the block {color:06x} the key's face {face:?} is lighter than its glass without the frost, {plain:?}");
+		faces.push(face);
+		grounds.push(ground);
+	}
+	// On a panel the key stands on the panel's dark glass, which holds the picture back, so it lays
+	// no frost under its fill. Over the yellow block the frost would lift its blue by about 50
+	// levels; its light from above moves it by a few.
+	let key = bounds(&mut cx, window, "on-panel");
+	let (left, middle) = (f32::from(key.left()), f32::from(key.center().y));
+	let (face, ground) = (at(left + SIDE, middle), at(left - 6., middle));
+	let plain = ground.map(|level| (f64::from(level) * 0.93 + 255. * 0.07).round() as i32);
+	assert!((0..3).all(|channel| (face[channel] - plain[channel]).abs() <= 6), "on a panel the key's face {face:?} is not its plain glass {plain:?} over the panel {ground:?}");
+	// A picked key whose fill a sliding fill draws, as the open tab on its lit glass, draws no glass
+	// of its own, so no frost either.
+	let key = bounds(&mut cx, window, "on-slid");
+	let (face, ground) = (at(f32::from(key.left()) + SIDE, f32::from(key.center().y)), at(f32::from(key.left()) - 6., f32::from(key.center().y)));
+	assert!((0..3).all(|channel| (face[channel] - ground[channel]).abs() <= 3), "a slid key's face {face:?} is not the ground {ground:?} it draws nothing over");
+	let spread = |colors: &[[i32; 3]]| (0..3).map(|channel| colors.iter().map(|c| c[channel]).max().unwrap_or(0) - colors.iter().map(|c| c[channel]).min().unwrap_or(0)).max().unwrap_or(0);
+	let (faces_spread, grounds_spread) = (spread(&faces), spread(&grounds));
+	assert!(faces_spread * 2 <= grounds_spread, "the key's faces {faces:?} differ by {faces_spread} levels over blocks {grounds:?} that differ by {grounds_spread}");
+}

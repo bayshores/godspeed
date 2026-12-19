@@ -109,7 +109,8 @@ impl Tokens {
 
 	/// Takes the window's tint as drawn this frame: the words, the keyboard's ring and the traces of
 	/// the space's color on the lit tile and the lesson follow it. The quiet words are judged on the
-	/// page over the ground in place, so call it again when the ground changes.
+	/// page over the ground in place, and a key's glass is made for that ground, so call it again
+	/// when the ground changes.
 	pub(crate) fn follow_tint(&mut self, color: Hsla) {
 		self.tint = color;
 		self.text = super::quiet::words_on(color, self.page());
@@ -121,9 +122,7 @@ impl Tokens {
 		self.switch.knob_off = self.text.two;
 		self.drop.words = self.text.two;
 		self.error_ink = self.panel_ink(self.status.wrong, self.menu.fill, self.menu.row_hover);
-		let trace = Some(color.opacity(super::quiet::TRACE));
-		self.glass.lit.tint = trace;
-		self.glass.lesson.tint = trace;
+		self.glass = super::quiet::glass_looks(color, self.ground);
 	}
 }
 
