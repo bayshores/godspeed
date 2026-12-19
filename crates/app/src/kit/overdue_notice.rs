@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Hsla, SharedString, TestSupportExt as _, div, px, transparent_black};
+use gpui_kit::{AnyElement, App, ElementId, Entity, Hsla, SharedString, TestSupportExt as _, Window, div, px, transparent_black};
 
 use super::corner_card::{self, Drawn};
 use super::keys::{Key, KeyKind};
@@ -33,9 +33,9 @@ pub(crate) struct OverdueModel {
 
 /// Draws the overdue deadline notice, or `None` when no overdue deadline needs asking. When
 /// `on_close` is given (a card grown from its title row), the head includes the `×` close key.
-pub(crate) fn overdue_notice(model: OverdueModel, on_close: Option<OnAction>, cx: &App) -> Option<Drawn> {
+pub(crate) fn overdue_notice(model: OverdueModel, on_close: Option<OnAction>, window: &mut Window, cx: &mut App) -> Option<Drawn> {
 	let first = model.deadlines.first()?;
-	let tokens = &cx.look().tokens;
+	let error_ink = cx.look().tokens.error_ink();
 	let multi = model.deadlines.len() > 1;
 	let active_ticked: Vec<(SharedString, SharedString)> = model
 		.deadlines
@@ -55,11 +55,11 @@ pub(crate) fn overdue_notice(model: OverdueModel, on_close: Option<OnAction>, cx
 		let rows: Vec<AnyElement> = model
 			.deadlines
 			.iter()
-			.map(|(d, color)| check_row(&model.frame, d, *color, model.ticked.contains(&d.id), model.busy, cx))
+			.map(|(d, color)| check_row(&model.frame, d, *color, model.ticked.contains(&d.id), model.busy, window, cx))
 			.collect();
 		v_flex().id(reg("overdue-notice-list")).w_full().gap(px(4.)).children(rows).test_support()
 	});
-	let error = model.error.clone().map(|err| Words::new(err, Role::Ui, tokens.error_ink()).named("overdue-notice", "error").wraps());
+	let error = model.error.clone().map(|err| Words::new(err, Role::Ui, error_ink).named("overdue-notice", "error").wraps());
 	let actions = overdue_actions(&model, first, multi, &active_ticked, &unticked, cx);
 	let card = corner_card::card("overdue-notice", cx).child(head).children(list).children(error).child(actions).test_support();
 	Some(Drawn { title, card: card.into_any_element() })
@@ -112,13 +112,10 @@ pub(crate) fn empty_box_ring(tokens: &Tokens) -> Hsla {
 	tokens.text.two
 }
 
-fn check_row(frame: &Entity<Frame>, deadline: &Deadline, color_index: usize, checked: bool, busy: bool, cx: &App) -> AnyElement {
+fn check_row(frame: &Entity<Frame>, deadline: &Deadline, color_index: usize, checked: bool, busy: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let (main_ink, quiet_ink, check_fg) = (tokens.bar.ink, tokens.text.two, tokens.text.on_space);
-	let ring = empty_box_ring(tokens);
-	let check_box = check_box(checked, (tokens.spaces[color_index].fill, transparent_black(), check_fg), cx).when(!checked, |empty| empty.border_2().border_color(ring));
-	#[cfg(all(test, target_os = "macos"))]
-	let check_box = if checked { check_box } else { crate::kit::marks::noted(check_box, "check-box", ring) };
+	let (main_ink, quiet_ink, check_fg, fill, ring) = (tokens.bar.ink, tokens.text.two, tokens.text.on_space, tokens.spaces[color_index].fill, empty_box_ring(tokens));
+	let check_box = check_box(ElementId::Name(format!("check-box:overdue:{}", deadline.id).into()), checked, (fill, transparent_black(), check_fg), Some(ring), window, cx);
 	let thing = format!("check-{}", deadline.id);
 	let name_words = Words::new(deadline.name.clone(), Role::Body, main_ink).named("overdue-notice", &format!("name-{}", deadline.id)).cut();
 	let space_words = Words::new(deadline.space_name.clone(), Role::Ui, quiet_ink).named("overdue-notice", &format!("space-{}", deadline.id)).cut();

@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Role as A11yRole, ScrollHandle, SharedString, TestSupportExt as _, Toggled, Window, div, px};
+use gpui_kit::{AnyElement, App, ElementId, Entity, Role as A11yRole, ScrollHandle, SharedString, TestSupportExt as _, Toggled, Window, div, px};
 
 use super::PAGE;
 use super::delete_ask::delete_question;
@@ -116,7 +116,7 @@ fn sheet_body(page: &Entity<GraphPage>, window: &mut Window, cx: &mut App) -> An
 			// The spacer takes the place of the rows and the gaps between them.
 			ViewportSlot::Gap(h) => div().w_full().flex_none().h(px(h - ROW_GAP)).into_any_element(),
 			ViewportSlot::Item(at) => match lines[at] {
-				Line::Group(gi, open) => group_row(page, &groups[gi], gi, open, &picked, cx),
+				Line::Group(gi, open) => group_row(page, &groups[gi], gi, open, &picked, window, cx),
 				Line::Fact(gi, fi) => {
 					let fact = &groups[gi].facts[fi];
 					fact_row(page, fact, (gi, fi), picked.contains(&fact.id), built_on.contains(&fact.id), window, cx)
@@ -182,11 +182,12 @@ fn cached_built_on(chains: &[GraphChainRecord], version: u64, picked: &Rc<HashSe
 	built_on
 }
 
-fn group_row(page: &Entity<GraphPage>, group: &FactGroup, gi: usize, open: bool, picked: &HashSet<String>, cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
+fn group_row(page: &Entity<GraphPage>, group: &FactGroup, gi: usize, open: bool, picked: &HashSet<String>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let ids = group.ids();
 	let tick = tick_state(&ids, picked);
 	let name = group.name();
+	let mark = on_off(ElementId::Name(format!("on-off:facts-group:{}", group.key).into()), tick, window, cx);
+	let tokens = &cx.look().tokens;
 	let pick_page = page.clone();
 	let pick = Key::new(ctl(PAGE, &format!("pick-group-{gi}")), KeyKind::Row)
 		.role(A11yRole::CheckBox)
@@ -197,7 +198,7 @@ fn group_row(page: &Entity<GraphPage>, group: &FactGroup, gi: usize, open: bool,
 		.h(tokens.size.list_row)
 		.px(px(12.))
 		.gap(px(12.))
-		.child(on_off(tick, cx))
+		.child(mark)
 		.child(div().flex_1().min_w_0().child(Words::new(name, Role::Ui, if group.label.is_some() { tokens.text.one } else { tokens.text.two }).named(PAGE, &format!("group-name-{gi}")).cut()))
 		.child(Words::new(group.count_line(), Role::Ui, tokens.text.two).named(PAGE, &format!("group-count-{gi}")))
 		.on_click(move |_, _, cx| pick_page.update(cx, |g, cx| g.set_picked(ids.clone(), tick != TickMark::Checked, cx)));
@@ -216,10 +217,11 @@ fn group_row(page: &Entity<GraphPage>, group: &FactGroup, gi: usize, open: bool,
 fn fact_row(page: &Entity<GraphPage>, fact: &FactRow, (gi, fi): (usize, usize), on: bool, built_on: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	// The line saying a picked fact builds on this one fades in where it appears.
 	let note = built_on.then(|| {
-		let shown = Moment::first_drawn(gpui_kit::ElementId::Name(format!("graph:built-on:{}", fact.id).into()), window, cx);
+		let shown = Moment::first_drawn(ElementId::Name(format!("graph:built-on:{}", fact.id).into()), window, cx);
 		let fade = shown.at(cx.look().moves.arrive, Duration::ZERO, Travel::Tone, window, cx);
 		div().flex_none().opacity(fade).child(Words::new(BUILT_ON, Role::Ui, cx.look().tokens.text.two).named(PAGE, &format!("fact-built-on-{gi}-{fi}")))
 	});
+	let mark = on_off(ElementId::Name(format!("on-off:fact:{}", fact.id).into()), if on { TickMark::Checked } else { TickMark::Empty }, window, cx);
 	let tokens = &cx.look().tokens;
 	let chain = fact.chain.clone().map(|line| div().flex_1().min_w_0().child(Words::new(line, Role::Ui, tokens.text.two).named(PAGE, &format!("fact-chain-{gi}-{fi}")).cut()));
 	let page = page.clone();
@@ -233,7 +235,7 @@ fn fact_row(page: &Entity<GraphPage>, fact: &FactRow, (gi, fi): (usize, usize), 
 		.pl(px(40.))
 		.pr(px(12.))
 		.gap(px(12.))
-		.child(on_off(if on { TickMark::Checked } else { TickMark::Empty }, cx))
+		.child(mark)
 		.child(div().flex_none().max_w(px(320.)).child(Words::new(fact.name.clone(), Role::Ui, tokens.text.one).named(PAGE, &format!("fact-name-{gi}-{fi}")).cut()))
 		.children(chain)
 		.children(note)

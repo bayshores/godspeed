@@ -14,7 +14,7 @@ use gpui_kit::{Anchor, AnyElement, App, Div, ElementId, KeyDownEvent, MouseButto
 
 use super::ctl;
 use super::keys;
-use super::marks::square;
+use super::marks::{self, square};
 use super::pixel;
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::popup::{self, HostSpec, OnAction, OnKey, PopupControl, PopupPhase, Surface, Trigger};
@@ -260,13 +260,15 @@ fn menu_row(host: &RowHost<'_>, (index, back, closes): (usize, bool, bool), item
 		(ink, tokens.text.two, tokens.menu.row_hover)
 	};
 	let square = item.square.map(|color_index| square(color_index, cx));
-	let picked = matches!(item.end, Some(MenuEnd::Picked));
-	let end = item.end.map(|end| match end {
-		MenuEnd::Key(key) => keys::cap(key, word_color, "menu", &format!("{}-key", item.id)),
-		MenuEnd::Word(word) => div().flex_none().child(Words::new(word, Role::Small, muted).named("menu", &format!("{}-end", item.id))).into_any_element(),
-		MenuEnd::Picked => PixelIcon::new(PixelGlyph::Check).color(word_color).into_any_element(),
-		MenuEnd::Deeper => PixelIcon::new(PixelGlyph::Chevron).color(muted).into_any_element(),
-	});
+	// The picked row's check and lit tone fade in and out when the pick moves while the list is open.
+	let picked = marks::fade(ElementId::Name(format!("menu-picked:{}:{}", parent.as_u64(), item.id).into()), matches!(item.end, Some(MenuEnd::Picked)), window, cx);
+	let check = (picked > 0.01).then(|| PixelIcon::new(PixelGlyph::Check).color(word_color.opacity(picked)).into_any_element());
+	let end = match item.end {
+		None | Some(MenuEnd::Picked) => check,
+		Some(MenuEnd::Key(key)) => Some(keys::cap(key, word_color, "menu", &format!("{}-key", item.id))),
+		Some(MenuEnd::Word(word)) => Some(div().flex_none().child(Words::new(word, Role::Small, muted).named("menu", &format!("{}-end", item.id))).into_any_element()),
+		Some(MenuEnd::Deeper) => Some(PixelIcon::new(PixelGlyph::Chevron).color(muted).into_any_element()),
+	};
 	let back_mark = back.then(|| PixelIcon::new(PixelGlyph::Chevron).rotate(180).color(muted));
 	let on_pick = item.on_pick;
 	let (row_opacity, row_dy) = match stagger {
@@ -291,7 +293,7 @@ fn menu_row(host: &RowHost<'_>, (index, back, closes): (usize, bool, bool), item
 		.role(A11yRole::MenuItem)
 		.aria_label(aria_label)
 		.cursor_pointer()
-		.when(picked, |row| row.child(pixel::notched_backdrop(row_hover, None)))
+		.when(picked > 0.01, |row| row.child(pixel::notched_backdrop(row_hover.opacity(picked), None)))
 		.child(inner)
 		.on_hover(move |over, _, cx| {
 			if cursor.update(cx, |cursor, _| cursor.pointer(index, *over, false)) {

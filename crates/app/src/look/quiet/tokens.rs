@@ -265,7 +265,8 @@ pub(crate) fn moves() -> Moves {
 		column_open: Move::ms(220, out),
 		column_close: Move::ms(220, leave),
 		meter: MeterMoves { first: Move::ms(420, out), apart: Duration::from_millis(20), glide: Move::ms(420, out) },
-		done: DoneMoves { check: Move::ms(160, out) },
+		// Even, so no frame of the fade changes the mark by more than a tenth.
+		done: DoneMoves { check: Move::ms(160, Curve::Linear) },
 		glide: Move::ms(220, out),
 		focus: Move::ms(110, out),
 		key: Move::ms(240, ease),

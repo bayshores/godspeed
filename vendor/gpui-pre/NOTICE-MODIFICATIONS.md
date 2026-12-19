@@ -40,6 +40,17 @@ gpui shapes text in runs and starts a new run wherever the color changes, so no 
 |---|---|
 | `src/text_system.rs` | `shapes_as_one`: colors that differ only in alpha, the underline's, the strikethrough's and the background's included, do not start a new shaping run, in `shape_text` and in the runs `layout_line` shapes. |
 
+## Warm tooltip
+
+A tooltip waits 500 ms after the pointer comes onto its element. One asked for while another is on the screen, or within 1 s after one went off it, opens at once, as macOS's do.
+
+| Where | Change |
+|---|---|
+| `src/window.rs` | `Window::tooltip_is_warm`, true while a tooltip is on the screen or within 1 s of one going off it; `Window::note_tooltip_closed` records when one goes. |
+| `src/elements/div.rs` | A tooltip that is cleared (the pointer left it, a press or a scroll took it, a hoverable one's hide delay ended) notes its closing; `handle_tooltip_mouse_move` shows a warm tooltip at once instead of scheduling it. |
+
+The tests are in godspeed's app, `crates/app/src/kit/words.rs`: `the_first_tip_waits_half_a_second_after_the_pointer_comes` and `a_tip_asked_for_while_another_is_up_or_within_a_second_of_one_closing_opens_at_once`.
+
 ## Disabled semantics
 
 gpui has no way to tell assistive technology that a control takes no input, so a disabled key read as one that does.

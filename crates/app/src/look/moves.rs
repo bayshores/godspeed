@@ -24,7 +24,8 @@ pub(crate) struct Moves {
 	pub(crate) column_close: Move,
 	/// A meter's segments on first show, and gliding to a new share later.
 	pub(crate) meter: MeterMoves,
-	/// "Mark done": the check fills in the space's color, the name strikes through and dims.
+	/// A check or an on mark fading in and out: a check box's fill and check, an on-off mark, a
+	/// menu's picked row.
 	pub(crate) done: DoneMoves,
 	/// A box glides to a new height.
 	pub(crate) glide: Move,

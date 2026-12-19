@@ -1,4 +1,4 @@
-// Modified for godspeed: paint transform, public element opacity, and no tab query for a window that cannot tab (NOTICE-MODIFICATIONS.md).
+// Modified for godspeed: paint transform, public element opacity, no tab query for a window that cannot tab, and a warm tooltip (NOTICE-MODIFICATIONS.md).
 #[cfg(feature = "profiler")]
 use crate::DebugFrameOverlayMode;
 #[cfg(any(feature = "inspector", debug_assertions))]
@@ -982,6 +982,9 @@ impl TooltipId {
     }
 }
 
+// Modified for godspeed: how long after a tooltip closes the next one opens at once.
+pub(crate) const TOOLTIP_WARM_FOR: Duration = Duration::from_secs(1);
+
 pub(crate) struct TooltipBounds {
     id: TooltipId,
     bounds: Bounds<Pixels>,
@@ -1290,6 +1293,8 @@ pub struct Window {
     next_native_view_id: u64,
     pub(crate) next_tooltip_id: TooltipId,
     pub(crate) tooltip_bounds: Option<TooltipBounds>,
+    // Modified for godspeed: when a tooltip last went off the screen.
+    tooltip_closed_at: Option<Instant>,
     pub(crate) next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>>,
     pub(crate) dirty_views: FxHashSet<EntityId>,
     focus_listeners: SingleSubscriberSet<AnyWindowFocusListener>,
@@ -2488,6 +2493,7 @@ impl Window {
             next_native_view_id: 0,
             next_tooltip_id: TooltipId::default(),
             tooltip_bounds: None,
+            tooltip_closed_at: None,
             dirty_views: FxHashSet::default(),
             focus_listeners: SingleSubscriberSet::new(),
             focus_lost_listeners: SingleSubscriberSet::new(),
@@ -4633,6 +4639,20 @@ impl Window {
             hitbox_id: None,
             style,
         })
+    }
+
+    // Modified for godspeed: a tooltip that goes off the screen keeps the next one warm.
+    pub(crate) fn note_tooltip_closed(&mut self, cx: &App) {
+        self.tooltip_closed_at = Some(cx.background_executor().now());
+    }
+
+    // Modified for godspeed: whether a tooltip asked for now opens at once, as macOS's do: one
+    // is on the screen, or one went off it within `TOOLTIP_WARM_FOR`.
+    pub(crate) fn tooltip_is_warm(&self, cx: &App) -> bool {
+        self.tooltip_bounds.is_some()
+            || self.tooltip_closed_at.is_some_and(|closed| {
+                cx.background_executor().now().saturating_duration_since(closed) < TOOLTIP_WARM_FOR
+            })
     }
 
     /// Sets a tooltip to be rendered for the upcoming frame. This method should only be called

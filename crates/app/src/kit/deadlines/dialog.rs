@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, ElementId, Entity, SharedString, TestSupportExt as _, Window, div, px};
 use gs_core::spaces::file_state::FileKind;
 
 use super::model::{FILE_FILTER_FROM, KIND_OPTIONS, file_day_label, filter_dialog_files, mocks_removed_line};
@@ -73,7 +73,7 @@ fn dialog_body(entity: &Entity<DeadlineDialogState>, window: &mut Window, cx: &m
 	let date_el = date_field(DIALOG_PAGE, "date", &date_picker, "Pick a date", None, window, cx);
 	let time_row = time_section(entity, &time_state, time_enabled, busy, window, cx);
 	let files_el = files_section(entity, window, cx);
-	let done_el = is_edit.then(|| done_checkbox(entity, done, busy, cx));
+	let done_el = is_edit.then(|| done_checkbox(entity, done, busy, window, cx));
 	let foot_el = dialog_footer(entity, window, cx);
 	let err_el = error.map(|msg| Words::new(msg, Role::Ui, cx.look().tokens.error_ink()).named(DIALOG_PAGE, "error").wraps());
 
@@ -157,7 +157,7 @@ fn files_section(entity: &Entity<DeadlineDialogState>, window: &mut Window, cx: 
 			let checked = picked_ids.contains(&file.id);
 			let (e, fid) = (entity.clone(), file.id.clone());
 			let day_note = file_day_label(&file.name);
-			file_check_row(file, checked, day_note, busy, move |cx| e.update(cx, |d, cx| d.toggle_file(fid.clone(), cx)), cx)
+			file_check_row(file, checked, day_note, busy, move |cx| e.update(cx, |d, cx| d.toggle_file(fid.clone(), cx)), window, cx)
 		})
 		.collect();
 	let tokens = &cx.look().tokens;
@@ -178,9 +178,9 @@ fn files_section(entity: &Entity<DeadlineDialogState>, window: &mut Window, cx: 
 	Some(v_flex().w_full().gap(px(6.)).child(Words::new("Files this covers", Role::Ui, bar.muted).named(DIALOG_PAGE, "lbl-files")).children(filter_el).child(list_well).into_any_element())
 }
 
-fn file_check_row(file: &SpaceFile, checked: bool, note: Option<String>, busy: bool, on_toggle: impl Fn(&mut App) + 'static, cx: &App) -> AnyElement {
+fn file_check_row(file: &SpaceFile, checked: bool, note: Option<String>, busy: bool, on_toggle: impl Fn(&mut App) + 'static, window: &mut Window, cx: &mut App) -> AnyElement {
 	let bar = cx.look().tokens.bar;
-	let checkbox = check_box(checked, (bar.ink, bar.border, bar.fill), cx);
+	let checkbox = check_box(ElementId::Name(format!("check-box:deadline-file:{}", file.id).into()), checked, (bar.ink, bar.border, bar.fill), None, window, cx);
 	let note_el = note.map(|n| Words::new(n, Role::Ui, bar.muted).named(DIALOG_PAGE, &format!("fday-{}", file.id)));
 	let mut key = Key::new(ctl(DIALOG_PAGE, &format!("file-{}", file.id)), KeyKind::Bar)
 		.w_full()
@@ -196,9 +196,9 @@ fn file_check_row(file: &SpaceFile, checked: bool, note: Option<String>, busy: b
 	key.into_any_element()
 }
 
-fn done_checkbox(entity: &Entity<DeadlineDialogState>, done: bool, busy: bool, cx: &App) -> AnyElement {
+fn done_checkbox(entity: &Entity<DeadlineDialogState>, done: bool, busy: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let bar = cx.look().tokens.bar;
-	let checkbox = check_box(done, (bar.ink, bar.border, bar.fill), cx);
+	let checkbox = check_box(ElementId::Name("check-box:deadline-done".into()), done, (bar.ink, bar.border, bar.fill), None, window, cx);
 	let e = entity.clone();
 	let mut key = Key::new(ctl(DIALOG_PAGE, "done"), KeyKind::Bar).h(cx.look().tokens.size.key).px(px(6.)).gap(px(8.)).child(checkbox).child(Words::new("Done", Role::Ui, bar.ink).named(DIALOG_PAGE, "done"));
 	if !busy {
