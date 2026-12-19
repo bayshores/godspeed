@@ -21,6 +21,9 @@ pub(crate) struct Room {
 	pub(super) room: f32,
 	/// How much of the part shows, 0 to 1.
 	pub(super) fade: f32,
+	/// Whether the row's box takes its height from its content at once, because the content moves
+	/// by rooms of its own.
+	follows: bool,
 }
 
 impl Room {
@@ -42,7 +45,13 @@ impl Room {
 		if !shown && fade <= 0. && room > 0. {
 			redraw_next_frame(window);
 		}
-		Room { shown, room, fade }
+		Room { shown, room, fade, follows: false }
+	}
+
+	/// The same room for a row whose content moves by rooms and glides of its own: its box follows
+	/// its height at once, so a line that opens inside it is never cut by a box still on its way.
+	pub(crate) fn following(self) -> Room {
+		Room { follows: true, ..self }
 	}
 
 	/// Whether the part is still drawn: while it is wanted, shows or holds room.
@@ -68,6 +77,7 @@ impl Room {
 		// The row's own height, measured as it is laid out: until then its room is shut or at rest.
 		let own = *measured.read(cx);
 		let height = match own {
+			Some(own) if self.follows => (self.room < 1.).then(|| own * self.room),
 			Some(own) => Some(px(window.with_element_namespace(id.clone(), |window| to("height", f32::from(own), key, Travel::Place, window, cx))) * self.room),
 			None => (self.room < 1.).then_some(px(0.)),
 		};
@@ -189,13 +199,18 @@ mod tests {
 
 	struct Stack {
 		tall: bool,
+		follows: bool,
 	}
 
 	impl Render for Stack {
 		fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 			let (a, b) = (ElementId::Name("room:a".into()), ElementId::Name("room:b".into()));
 			let a_height = if self.tall { 68. } else { 34. };
-			let rows = [(&a, a_height), (&b, 34.)].map(|(id, height)| Room::of(id, true, window, cx).row(id, px(2.), div().h(px(height)).into_any_element(), window, cx));
+			let follows = self.follows;
+			let rows = [(&a, a_height), (&b, 34.)].map(|(id, height)| {
+				let room = Room::of(id, true, window, cx);
+				(if follows { room.following() } else { room }).row(id, px(2.), div().h(px(height)).into_any_element(), window, cx)
+			});
 			v_flex().gap(px(2.)).children(rows.into_iter().flatten())
 		}
 	}
@@ -203,12 +218,12 @@ mod tests {
 	/// Where the second row's top is on each frame after the first row's content turns `tall`, only
 	/// the frames the rows ask for drawn, and how many frames were asked of the 20 after it came to
 	/// rest.
-	fn stack_film(cx: &mut TestAppContext, tall: bool, reduce_motion: bool) -> (Vec<f32>, usize) {
+	fn stack_film(cx: &mut TestAppContext, (tall, follows): (bool, bool), reduce_motion: bool) -> (Vec<f32>, usize) {
 		cx.update(|cx| {
 			cx.set_global(Look { tokens: quiet::tokens(), moves: quiet::moves(), backdrop: crate::look::ground::Backdrop::fog_start(), leaving: None });
 			cx.set_reduce_motion(reduce_motion);
 		});
-		let (view, cx) = cx.add_window_view(|_, _| Stack { tall: !tall });
+		let (view, cx) = cx.add_window_view(|_, _| Stack { tall: !tall, follows });
 		let top = |cx: &mut gpui_kit::VisualTestContext| cx.update(|window, _| f32::from(window.find(ElementId::Name("room:b".into())).bounds().top()));
 		let step = |cx: &mut gpui_kit::VisualTestContext| {
 			cx.executor().advance_clock(Duration::from_micros(8_333));
@@ -247,7 +262,7 @@ mod tests {
 	#[gpui_kit::test]
 	fn a_resting_row_whose_content_changes_height_glides_the_rows_below(cx: &mut TestAppContext) {
 		for (what, tall) in [("grows", true), ("shrinks", false)] {
-			let (tops, asked) = stack_film(cx, tall, false);
+			let (tops, asked) = stack_film(cx, (tall, false), false);
 			let way = tops[tops.len() - 1] - tops[0];
 			assert!((way.abs() - 34.).abs() < 0.5, "a row that {what}: the row below moved {way:.1}, not 34: {tops:.1?}");
 			let steps: Vec<f32> = tops.windows(2).map(|pair| (pair[1] - pair[0]) * way.signum()).collect();
@@ -260,8 +275,19 @@ mod tests {
 	/// Under Reduce Motion the row below is at its place at once.
 	#[gpui_kit::test]
 	fn under_reduce_motion_a_resting_row_that_changes_height_moves_the_rows_below_at_once(cx: &mut TestAppContext) {
-		let (tops, asked) = stack_film(cx, true, true);
+		let (tops, asked) = stack_film(cx, (true, false), true);
 		assert!(tops.iter().skip(2).all(|top| (top - tops[tops.len() - 1]).abs() < 0.01), "the row below was still moving after two frames: {tops:.1?}");
 		assert_eq!(asked, 0, "a row asks for frames at rest under Reduce Motion");
+	}
+
+	/// A row whose content moves by rooms of its own takes its height from it at once: the row
+	/// below is where the content puts it on the first frame, with nothing left to glide.
+	#[gpui_kit::test]
+	fn a_following_row_takes_its_height_from_its_content_at_once(cx: &mut TestAppContext) {
+		let (short, _) = stack_film(cx, (false, true), false);
+		let (tall, asked) = stack_film(cx, (true, true), false);
+		assert!(tall.iter().all(|top| (top - tall[0]).abs() < 0.01), "the row below was still moving: {tall:.1?}");
+		assert!((tall[0] - short[0] - 34.).abs() < 0.5, "the row below moved {:.1}, not 34", tall[0] - short[0]);
+		assert_eq!(asked, 0, "a following row asks for frames at rest");
 	}
 }

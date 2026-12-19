@@ -86,6 +86,7 @@ pub(crate) mod space_dialogs;
 pub(crate) mod space_page;
 pub(crate) mod space_sidebar;
 pub(crate) mod teacher_sheet;
+pub(crate) mod teacher_sheet_flow;
 mod teacher_sheet_rows;
 pub(crate) mod title_strip;
 pub(crate) mod tool_words;

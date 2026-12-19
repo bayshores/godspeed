@@ -28,7 +28,7 @@ use crate::records::Read;
 use crate::records::lesson::{ChoiceOption, PendingQuestion, QuestionKind};
 use crate::records::lesson_questions::ChoiceSpec;
 
-fn quick_check_question(multi: bool) -> PendingQuestion {
+pub(super) fn quick_check_question(multi: bool) -> PendingQuestion {
 	PendingQuestion {
 		tool_call_id: if multi { "qc_multi" } else { "qc_single" }.into(),
 		opener_call_id: None,

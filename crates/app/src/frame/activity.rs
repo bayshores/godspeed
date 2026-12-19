@@ -508,6 +508,17 @@ impl Frame {
 		cx.notify();
 	}
 
+	/// Test helper: says Stop did not go through for `chat_id`, or that it is forgotten.
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn set_stop_error_fixture(&mut self, chat_id: SharedString, failed: bool, cx: &mut Context<Self>) {
+		if failed {
+			self.activity_live.stop_errors.insert(chat_id, "Stop didn't go through. Try again.".into());
+		} else {
+			self.activity_live.stop_errors.remove(&chat_id);
+		}
+		cx.notify();
+	}
+
 	/// Test helper: injects a live Activity snapshot, replied talks, ready lessons, and unsent asks.
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn set_activity_fixture(

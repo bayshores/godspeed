@@ -2,22 +2,22 @@
 //! it is doing now and what it did, with Follow at its foot. The sheet itself is a sheet under its
 //! key (`bar_sheet`); its rows are in `teacher_sheet_rows`.
 
-use std::collections::HashSet;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Entity, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 
+use super::changing::Named;
 use super::popup::{OnAction, PopupControl};
 use super::scroll_edges::under_panel_fades;
+use super::teacher_sheet_flow::{ROW_GAP, Rows, rows as rows_in_rooms};
 use super::teacher_sheet_rows::{did, needs_you, running};
 use super::words::{Role, Words};
 use super::{bar_sheet, bar_tile, choice, reg};
 use crate::frame::Frame;
 use crate::look::ActiveLook as _;
-use crate::motion::glide::glide_in;
 use crate::pages::activity::{Doing, TeacherSheetModel};
 
 /// The sheet's id, which its key, the frame and the tests name.
@@ -69,27 +69,28 @@ pub(crate) fn key(frame: &Entity<Frame>, (teacher, doing): (&SharedString, &Doin
 		// No padding: an absolute box is placed inside its parent's padding.
 		bar_tile::tile("nav", "teacher", cx).w(px(width)).px(px(0.)).tip(tip).child(div().absolute().inset_0().overflow_hidden().child(inside))
 	};
-	let (frame, teacher) = (frame.clone(), teacher.clone());
+	let (frame, teacher, model) = (frame.clone(), teacher.clone(), Rc::new(model));
 	bar_sheet::sheet((SHEET, px(WIDTH), Some(on_open)), key, move |control, _, window, cx| body(&frame, &teacher, &model, &control, window, cx), window, cx)
 }
 
-fn body(frame: &Entity<Frame>, teacher: &SharedString, model: &TeacherSheetModel, control: &PopupControl, window: &mut Window, cx: &mut App) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let (one, two) = (tokens.text.one, tokens.text.two);
+fn body(frame: &Entity<Frame>, teacher: &SharedString, model: &Rc<TeacherSheetModel>, control: &PopupControl, window: &mut Window, cx: &mut App) -> AnyElement {
+	let one = cx.look().tokens.text.one;
 	let head = div().flex_none().min_h(px(ROW_H)).px(px(ROW_PAD)).flex().items_center().child(Words::new(teacher.clone(), Role::Ui, one).named(NAME, "head").medium());
-	let rows: Vec<(SharedString, AnyElement)> = if model.is_empty() {
-		let idle = Words::new(format!("Nothing yet. What {teacher} reads, writes or changes shows here."), Role::Ui, two).named(NAME, "idle").wraps();
-		vec![("idle".into(), div().px(px(ROW_PAD)).py(px(8.)).child(idle).into_any_element())]
-	} else {
-		let mut rows = needs_you(frame, teacher, model, control, cx);
-		rows.extend(running(frame, model, control, window, cx));
-		rows.extend(did(frame, teacher, model, control, cx));
-		rows
+	let listing = |model: &TeacherSheetModel, page: &Named, only: Option<&SharedString>, window: &mut Window, cx: &mut App| -> Vec<(SharedString, AnyElement)> {
+		let mut rows = Rows::new(only);
+		if model.is_empty() {
+			rows.add("idle", || {
+				let idle = Words::new(format!("Nothing yet. What {teacher} reads, writes or changes shows here."), Role::Ui, cx.look().tokens.text.two).named(&page.page, "idle").wraps();
+				div().px(px(ROW_PAD)).py(px(8.)).child(idle).into_any_element()
+			});
+			return rows.into_rows();
+		}
+		needs_you(&mut rows, (frame, teacher), (model, page), control, cx);
+		running(&mut rows, frame, (model, page), control, window, cx);
+		did(&mut rows, (frame, teacher), (model, page), control, cx);
+		rows.into_rows()
 	};
-	// The rows of the sheet's first frame are there at once; one that comes after grows in.
-	let drawn = window.use_keyed_state(ElementId::Name("teacher:rows-drawn".into()), cx, |_, _| None::<HashSet<SharedString>>);
-	let before = drawn.update(cx, |drawn, _| drawn.replace(rows.iter().map(|(key, _)| key.clone()).collect()));
-	let rows: Vec<AnyElement> = rows.into_iter().map(|(key, row)| glide_in(&format!("teacher-row:{key}"), before.as_ref().is_some_and(|keys| !keys.contains(&key)), row, window, cx)).collect();
+	let rows = rows_in_rooms(&listing, model, window, cx);
 	let scroll = window.use_keyed_state("teacher:scroll", cx, |_, _| ScrollHandle::new()).read(cx).clone();
 	let list = div()
 		.id(reg("scroll:teacher"))
@@ -97,7 +98,7 @@ fn body(frame: &Entity<Frame>, teacher: &SharedString, model: &TeacherSheetModel
 		.min_h_0()
 		.overflow_y_scroll()
 		.track_scroll(&scroll)
-		.child(v_flex().id(reg("teacher:list")).w_full().gap(px(4.)).children(rows).test_support())
+		.child(v_flex().id(reg("teacher:list")).w_full().gap(px(ROW_GAP)).children(rows).test_support())
 		.test_support();
 	v_flex()
 		.w_full()

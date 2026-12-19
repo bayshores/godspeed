@@ -3,9 +3,11 @@
 
 use std::sync::OnceLock;
 
-use gpui_kit::{Bounds, Hsla, Pixels};
-use image::Rgba;
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{AnyWindowHandle, Bounds, ElementId, HeadlessAppContext, Hsla, Pixels, px};
+use image::{Rgba, RgbaImage};
 
+use super::{step_asked, step_frame};
 use crate::headless::Picture;
 use crate::look::derive_theme::{contrast_of_luminance, luminance_of_linear, to_linear};
 
@@ -82,6 +84,123 @@ pub(super) fn painted_over(ink: Hsla, ground: Rgba<u8>) -> Rgba<u8> {
 	let ink = ink.to_rgb();
 	let channel = |top: f32, bottom: u8| (top * 255. * ink.a + f32::from(bottom) * (1. - ink.a)).round().clamp(0., 255.) as u8;
 	Rgba([channel(ink.r, ground.0[0]), channel(ink.g, ground.0[1]), channel(ink.b, ground.0[2]), 255])
+}
+
+/// Where the part named `name` is drawn now, if it is.
+pub(super) fn bounds_of(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) -> Option<Bounds<Pixels>> {
+	cx.update_window(window, |_, window, _| window.try_find(ElementId::Name(name.to_owned().into())).map(|found| found.bounds())).unwrap()
+}
+
+/// The window as it is drawn now.
+pub(super) fn picture_of(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Picture {
+	let image = cx.capture_screenshot(window).unwrap();
+	let scale = image.width() as f32 / f32::from(cx.update_window(window, |_, window, _| window.viewport_size().width).unwrap());
+	Picture { image, scale }
+}
+
+/// How much ink the words in `words` show: the sum of how far each pixel of their box is from the
+/// glass just left of it, so a fade changes it by nearly the share it fades by.
+pub(super) fn ink_in(picture: &Picture, words: Bounds<Pixels>) -> u64 {
+	let glass = sample_pixel(picture, words.left() - px(2.), words.top() + words.size.height / 2.);
+	pixels_in(picture, words).into_iter().map(|pixel| u64::from(max_channel_diff(pixel, glass))).sum()
+}
+
+/// The part of `picture` inside `bounds`, at half its size, one frame of a film.
+pub(super) fn crop(picture: &Picture, bounds: Bounds<Pixels>) -> RgbaImage {
+	let at = |value: Pixels| (f32::from(value) * picture.scale).round().max(0.) as u32;
+	let (left, top) = (at(bounds.left()).min(picture.image.width() - 1), at(bounds.top()).min(picture.image.height() - 1));
+	let (width, height) = (at(bounds.size.width).min(picture.image.width() - left).max(1), at(bounds.size.height).min(picture.image.height() - top).max(1));
+	let part = image::imageops::crop_imm(&picture.image, left, top, width, height).to_image();
+	image::imageops::resize(&part, (width / 2).max(1), (height / 2).max(1), image::imageops::FilterType::Lanczos3)
+}
+
+/// Keeps `frames` side by side, `columns` to a row, as the picture `name`, for a person to look at.
+pub(super) fn keep_film(name: &str, frames: &[RgbaImage], columns: usize) {
+	let Some(first) = frames.first() else { return };
+	let (width, height) = (first.width(), first.height());
+	let rows = frames.len().div_ceil(columns) as u32;
+	let mut sheet = RgbaImage::from_pixel((width + 4) * columns as u32, (height + 4) * rows, Rgba([72, 72, 76, 255]));
+	for (at, frame) in frames.iter().enumerate() {
+		image::imageops::overlay(&mut sheet, frame, i64::from((at % columns) as u32 * (width + 4)), i64::from((at / columns) as u32 * (height + 4)));
+	}
+	crate::headless::keep(&sheet, name);
+}
+
+/// How many pixels of `words` stand well clear of the glass beside them: the letters, not the
+/// faint edge of a room.
+pub(super) fn lit_in(picture: &Picture, words: Bounds<Pixels>) -> u64 {
+	let glass = sample_pixel(picture, words.left() - px(2.), words.top() + words.size.height / 2.);
+	pixels_in(picture, words).into_iter().filter(|pixel| max_channel_diff(*pixel, glass) >= 50).count() as u64
+}
+
+/// `sample` of each of `frames` frames of a window that draws only the frames it asks for, as a
+/// quiet window does: the first is drawn by the change itself, and a frame nobody asked for is the
+/// frame before again, so a part that stops asking while it moves ends the film unfinished.
+/// `change` runs before each frame and says whether it changed what the window shows.
+pub(super) fn asked_film<T: Clone>(
+	cx: &mut HeadlessAppContext,
+	window: AnyWindowHandle,
+	frames: usize,
+	mut change: impl FnMut(&mut HeadlessAppContext, usize) -> bool,
+	mut sample: impl FnMut(&mut HeadlessAppContext, &Picture) -> T,
+) -> Vec<T> {
+	let mut film: Vec<T> = Vec::new();
+	for at in 0..frames {
+		let changed = change(cx, at);
+		let drew = if at == 0 || changed {
+			step_frame(cx, window);
+			true
+		} else {
+			step_asked(cx, window)
+		};
+		match film.last().cloned() {
+			Some(last) if !drew => film.push(last),
+			_ => {
+				let picture = picture_of(cx, window);
+				film.push(sample(cx, &picture));
+			}
+		}
+	}
+	film
+}
+
+/// The average brightness of the pixels in `bounds`, 0 to 255.
+pub(super) fn mean_light(picture: &Picture, bounds: Bounds<Pixels>) -> f32 {
+	let pixels = pixels_in(picture, bounds);
+	pixels.iter().map(|pixel| f32::from(pixel.0[0]) + f32::from(pixel.0[1]) + f32::from(pixel.0[2])).sum::<f32>() / (3. * pixels.len().max(1) as f32)
+}
+
+/// How many of `inks` (frames of words, by `lit_in`) are between a tenth and nine tenths of `full`:
+/// the frames a fade is seen in.
+pub(super) fn mid_frames(inks: impl IntoIterator<Item = u64>, full: u64) -> usize {
+	inks.into_iter().filter(|ink| ink * 10 > full && ink * 10 < full * 9).count()
+}
+
+/// What a row's room and words show on one frame: the room's height, if it is drawn, and the ink
+/// of the words (their pixels clear of the glass).
+#[derive(Clone)]
+pub(super) struct Seen {
+	pub(super) room: Option<f32>,
+	pub(super) ink: u64,
+}
+
+/// `room` and `words` (the first of these names that is drawn: a row that leaves is drawn under
+/// another name) as the window draws them in `picture`, taken now: the ink counts only what the
+/// room shows of the words.
+pub(super) fn seen(cx: &mut HeadlessAppContext, window: AnyWindowHandle, picture: &Picture, (room, words): (&str, &[&str])) -> Seen {
+	let room = bounds_of(cx, window, room);
+	let ink = words.iter().find_map(|name| bounds_of(cx, window, name)).zip(room).map_or(0, |(words, room)| lit_in(picture, words.intersect(&room)));
+	Seen { room: room.map(|room| f32::from(room.size.height)), ink }
+}
+
+/// On no frame do the words show (more than an eighth of `full` ink) while their room is under 85%
+/// open.
+pub(super) fn never_cut(frames: &[Seen], (full_room, full_ink): (f32, u64), what: &str) {
+	for (at, frame) in frames.iter().enumerate() {
+		if frame.room.is_some_and(|room| room < full_room * 0.85) {
+			assert!(frame.ink * 8 <= full_ink, "frame {at}: {what} shows {} of {full_ink} of its words with its room {:?} of {full_room}", frame.ink, frame.room);
+		}
+	}
 }
 
 #[cfg(test)]

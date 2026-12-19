@@ -93,6 +93,7 @@ mod screens_teacher;
 mod screens_top_bar;
 mod screens_unsorted;
 mod screens_ux_stress;
+mod scroll_edge_fades;
 mod scroll_glides;
 mod scroll_glides_lesson;
 mod scroll_perf;

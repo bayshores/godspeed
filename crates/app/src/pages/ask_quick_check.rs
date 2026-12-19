@@ -21,6 +21,8 @@ pub(crate) struct QuickCheckResult {
 /// A question the learner answered: it stays in the card with its picks and verdict until the card closes.
 #[derive(Clone)]
 pub(crate) struct QuickAnswered {
+	/// The place of the question in the check, which Skip leaves out of `answered`.
+	pub(crate) index: usize,
 	pub(crate) question: PendingQuestion,
 	pub(crate) picked: Vec<usize>,
 	pub(crate) result: QuickCheckResult,
@@ -184,7 +186,7 @@ impl AskPage {
 			_ => None,
 		};
 		let result = QuickCheckResult { verdict: verdict.unwrap_or(Verdict::Wrong), explanation };
-		self.quick_check.answered.push(QuickAnswered { question: question.clone(), picked: std::mem::take(&mut self.quick_check.picked), result });
+		self.quick_check.answered.push(QuickAnswered { index: self.quick_check.index, question: question.clone(), picked: std::mem::take(&mut self.quick_check.picked), result });
 		self.quick_check.index += 1;
 		self.quick_check.error = None;
 
