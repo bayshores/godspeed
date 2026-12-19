@@ -1629,3 +1629,95 @@ fn a_line_whose_enter_came_before_the_teachers_last_words_leaves_them_unended() 
 	screen.read_to(PROMPT);
 	assert_eq!(all_printed(printed_stream), "Let me look\n  Read main.c\n", "the words printed after Enter left the line open, so the step starts a row of its own");
 }
+
+/// A chat whose plan has "a" and then `second`, for the plan tests.
+fn plan_of(second: &str) -> Json {
+	json!({ "nodes": [{ "id": "a", "title": "Powers" }, { "id": "b", "title": second }], "edges": [] })
+}
+
+/// Chat `chat_id`'s messages with a turn's end of topic "a" that opens "b" with a check.
+fn topic_a_done(desk: &Desk, chat_id: &str) -> Vec<Json> {
+	let quiz = json!({ "type": "predict", "nodeId": "b", "question": "Which grows faster?", "options": [{ "label": "2^n", "value": "a" }, { "label": "n!", "value": "b" }], "correctAnswer": "b" });
+	let mut messages = desk.app.stores.chats.get_chat(chat_id).unwrap()["messages"].items().to_vec();
+	messages.push(json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "td1", "name": "topic_done", "arguments": { "nodeId": "a", "opener": { "lead": "Next, factorials.", "quiz": quiz } } }], "timestamp": 1 }));
+	messages.push(json!({ "role": "toolResult", "toolCallId": "td1", "toolName": "topic_done", "isError": false, "content": [], "details": { "part": "topic_done", "v": 1, "lead": "Next, factorials.", "stop": { "kind": "topic" } }, "timestamp": 2 }));
+	messages
+}
+
+/// Runs a turn on chat `chat_id` that leaves `messages` and the plan `tree`.
+fn turn_leaving(desk: &Desk, chat_id: &str, messages: &[Json], tree: &Json) {
+	let turn = begin_turn(&desk.app, chat_id, TurnCause::Message).unwrap();
+	desk.app.stores.chats.save_tree(chat_id, tree).unwrap();
+	desk.app.stores.chats.save_messages(chat_id, messages).unwrap();
+	drop(turn);
+}
+
+/// A turn heard of only once the next turn wrote a new plan prints the plan it left, as a terminal
+/// on time does: its settled snapshot keeps its plan with its messages.
+#[test]
+fn a_turn_heard_of_after_the_next_turn_replanned_prints_the_plan_it_left() {
+	let desk = Desk::new("plan-behind");
+	let folder = desk.code.to_string_lossy().into_owned();
+	let chat_id = create_folder_chat(&desk.app, "Growth", Some(&desk.space()), &folder).unwrap().unwrap()["id"].str_or_empty().to_owned();
+	desk.app.stores.chats.save_tree(&chat_id, &plan_of("Factorials")).unwrap();
+	let (mut terminal, mut printed) = bare_terminal(&desk, &chat_id);
+	let mut late = desk.app.events.subscribe();
+
+	let mut messages = topic_a_done(&desk, &chat_id);
+	turn_leaving(&desk, &chat_id, &messages, &plan_of("Factorials"));
+	messages.push(json!({ "role": "assistant", "content": [{ "type": "text", "text": "A new plan." }], "timestamp": 3 }));
+	turn_leaving(&desk, &chat_id, &messages, &plan_of("Counting"));
+
+	RUNTIME.block_on(async {
+		let mut turn = None;
+		while let Ok(event) = late.try_recv() {
+			terminal.heard(event, &mut turn).await.unwrap();
+		}
+		terminal.say("next\n").await.unwrap();
+	});
+	let shown = printed.read_to("next\n");
+	assert!(shown.starts_with("Up next: Factorials\n\nNext, factorials.\n\n"), "{shown:?}");
+	assert!(!shown.contains("Counting"), "{shown:?}");
+}
+
+/// A turn heard late after a space-context card was inserted at index 0 and a later turn posed a
+/// check still prints its own reply cleanly, never drops its last message, and never shows the
+/// later turn's waiting check under its reply.
+#[test]
+fn a_turn_heard_late_keeps_its_own_messages_and_waiting_check_across_an_index_shift() {
+	let desk = Desk::new("shift-behind");
+	let folder = desk.code.to_string_lossy().into_owned();
+	let chat_id = create_folder_chat(&desk.app, "Growth", Some(&desk.space()), &folder).unwrap().unwrap()["id"].str_or_empty().to_owned();
+	let (mut terminal, mut printed) = bare_terminal(&desk, &chat_id);
+	let mut late = desk.app.events.subscribe();
+
+	let mut messages = desk.app.stores.chats.get_chat(&chat_id).unwrap()["messages"].items().to_vec();
+	messages.push(json!({ "role": "assistant", "content": [{ "type": "text", "text": "First turn reply." }], "timestamp": 1 }));
+	turn_leaving(&desk, &chat_id, &messages, &Json::Null);
+
+	// Insert a space-context message at index 0 (as apply_space_card does) and pose a waiting
+	// check in turn 2 before the terminal hears turn 1 settle.
+	messages.insert(0, json!({ "role": "custom", "customType": "space-context", "content": "Space card" }));
+	let ask = json!({ "question": "Turn two check?", "options": [{ "label": "Yes" }, { "label": "No" }] });
+	messages.push(json!({ "role": "assistant", "content": [{ "type": "text", "text": "Second turn reply." }, { "type": "toolCall", "id": "q2", "name": "ask_user_question", "arguments": ask }], "timestamp": 2 }));
+	turn_leaving(&desk, &chat_id, &messages, &Json::Null);
+
+	let events: Vec<_> = std::iter::from_fn(|| late.try_recv().ok()).filter(|e| e.kind == EventKind::TurnSettled).collect();
+	assert_eq!(events.len(), 2, "expected two settled events");
+
+	RUNTIME.block_on(async {
+		let mut turn = None;
+		terminal.heard(events[0].clone(), &mut turn).await.unwrap();
+		terminal.say("between\n").await.unwrap();
+		terminal.heard(events[1].clone(), &mut turn).await.unwrap();
+		terminal.say("done\n").await.unwrap();
+	});
+	let first = printed.read_to("between\n");
+	assert!(first.contains("First turn reply."), "turn 1 reply was dropped after index-0 insert: {first:?}");
+	assert!(!first.contains("Turn two check?"), "turn 2 waiting check leaked into turn 1: {first:?}");
+	assert!(first.contains(PROMPT), "turn 1 dropped its prompt: {first:?}");
+
+	let second = printed.read_to("done\n");
+	assert!(second.contains("Second turn reply."), "turn 2 reply missing: {second:?}");
+	assert!(second.contains("Turn two check?"), "turn 2 waiting check missing: {second:?}");
+}

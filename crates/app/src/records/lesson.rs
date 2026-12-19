@@ -14,12 +14,16 @@ use gs_core::messages::role::{Role, is_custom, is_ok_tool_result};
 use gs_core::session::plan::LessonPlanState;
 use gs_core::session::plan_tree::ordered_plan_ids;
 use gs_core::session::practice_outcomes::waits_after_give_up;
+#[cfg(any(unix, test))]
+use gs_core::session::problem_testing::open_test;
 use gs_core::session::turn_cause::TurnCause;
 use gs_core::study::kept::kept_sentences;
 use gs_json::{Json, Obj};
 use gs_services::turns::ideas_picks;
 #[cfg(any(unix, test))]
 use gs_services::turns::active_turns::SettledTurn;
+#[cfg(any(unix, test))]
+use gs_services::turns::test_watch::TestShown;
 use gs_services::turns::{is_turn_running, turn_failure};
 use gs_services::turns::turn_work::{LessonWorkSnapshot, lesson_work};
 use gs_services::workspace::{chat_effort_view, chat_model_view};
@@ -30,6 +34,8 @@ use super::lesson_approvals::parse_approval;
 use super::lesson_items::{RecordItem, project_items};
 use super::lesson_panels::{LessonStatsData, read_stats_from};
 use super::lesson_questions::{ChoiceSpec, CodeSpec, WrittenSpec, build_pending_question};
+#[cfg(any(unix, test))]
+use super::lesson_sheets::extract_open_problem;
 use super::lesson_sheets::{LessonExtras, derive_sheet_labels, read_lesson_extras_from};
 
 /// One step of the lesson's plan, in learning order.
@@ -191,35 +197,48 @@ pub(crate) fn read_lesson_page(app: &Arc<gs_services::App>, chat_id: &str) -> Le
 	LessonPageLoad { load, ideas, stats, raw }
 }
 
-/// `read_lesson` as turn `settled` left the chat: its record up to that turn's last message, its
-/// failure, and no turn running, though later turns may have run since.
+/// What `chat_id` held when turn `settled` ended, built only from that turn's own snapshot
+/// (no live work, test state, plan, or messages from later turns mixed in).
 #[cfg(any(unix, test))]
 pub(crate) fn read_settled_lesson(app: &Arc<gs_services::App>, chat_id: &str, settled: &SettledTurn) -> LessonLoad {
-	let mut raw = app.stores.chats.get_chat(chat_id);
-	if let (Some(count), Some(messages)) = (settled.messages, raw.as_mut().and_then(|chat| chat.get_mut("messages")).and_then(Json::as_arr_mut)) {
-		messages.truncate(count);
+	let raw = settled.record(app, chat_id).or_else(|| {
+		let mut raw = app.stores.chats.get_chat(chat_id)?;
+		if let (Some(count), Some(messages)) = (settled.messages, raw.get_mut("messages").and_then(Json::as_arr_mut)) {
+			messages.truncate(count);
+		}
+		Some(Arc::new(raw))
+	});
+	let record = raw.as_deref().map(project_chat);
+	let open_problem = raw.as_deref().and_then(|chat| {
+		let test = open_test(chat).map(|(_, test)| TestShown { test, running: false, latest: None });
+		extract_open_problem(chat, test)
+	});
+	let failure = settled.failure.clone().map(SharedString::from).or_else(|| persisted_failure(raw.as_deref()));
+	LessonLoad {
+		record,
+		model: None,
+		effort: None,
+		extras: LessonExtras { open_problem, ..LessonExtras::default() },
+		work: LiveWork::default(),
+		failure,
+		running: false,
+		reviews: Vec::new(),
 	}
-	lesson_load_as(app, chat_id, raw.as_ref(), false, settled.failure.clone())
+}
+
+fn persisted_failure(raw: Option<&Json>) -> Option<SharedString> {
+	raw.and_then(|chat| chat["messages"].items().last())
+		.filter(|message| Role::Assistant.is(message) && message["stopReason"].as_str() == Some("error"))
+		.map(|message| SharedString::from(message["errorMessage"].as_str().unwrap_or("An error occurred.").to_owned()))
 }
 
 fn lesson_load(app: &Arc<gs_services::App>, chat_id: &str, raw: Option<&Json>) -> LessonLoad {
-	lesson_load_as(app, chat_id, raw, is_turn_running(app, chat_id), turn_failure(app, chat_id))
-}
-
-/// The chat `raw` with `running` and the turn's kept `failure` as they stand or stood.
-fn lesson_load_as(app: &Arc<gs_services::App>, chat_id: &str, raw: Option<&Json>, running: bool, failure: Option<String>) -> LessonLoad {
+	let running = is_turn_running(app, chat_id);
 	let record = raw.map(project_chat);
 	let model = raw.and_then(|chat| chat_model_view(app, chat)).map(SharedString::from);
 	let effort = raw.and_then(|chat| chat_effort_view(app, chat)).map(SharedString::from);
 	let work = read_work(app, chat_id);
-	let persisted_failure = if running {
-		None
-	} else {
-		raw.and_then(|chat| chat["messages"].items().last())
-			.filter(|message| Role::Assistant.is(message) && message["stopReason"].as_str() == Some("error"))
-			.map(|message| SharedString::from(message["errorMessage"].as_str().unwrap_or("An error occurred.").to_owned()))
-	};
-	let failure = failure.map(SharedString::from).or(persisted_failure);
+	let failure = turn_failure(app, chat_id).map(SharedString::from).or_else(|| (!running).then(|| persisted_failure(raw)).flatten());
 	let reviews = raw
 		.map(|chat| chat["messages"].items().iter().filter(|m| is_custom(m, "review")).map(|m| m["details"].clone()).collect())
 		.unwrap_or_default();

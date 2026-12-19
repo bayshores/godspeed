@@ -7,7 +7,7 @@
 //! while applying any parked dismissal and removing the active entry, eliminating the race window
 //! between dismissal parking and turn settlement.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use gs_base::events::EventKind;
@@ -32,6 +32,9 @@ pub(crate) struct ActiveTurns {
 	attachable: Notify,
 }
 
+/// How many settled chat snapshots `ActiveTurns` keeps in memory for late readers.
+const MAX_SETTLED_SNAPSHOTS: usize = 16;
+
 #[derive(Default)]
 struct Inner {
 	turns: HashMap<String, ActiveTurn>,
@@ -39,6 +42,9 @@ struct Inner {
 	failures: HashMap<String, String>,
 	/// How many turns each chat began since the app started.
 	begun: HashMap<String, u64>,
+	/// Recent chat records as their turns settled, so a view that hears a settle late reads that
+	/// turn's own snapshot rather than mixing it with a later turn's record.
+	settled: VecDeque<(String, u64, Arc<Json>)>,
 }
 
 struct ActiveTurn {
@@ -145,6 +151,19 @@ impl SettledTurn {
 		Some(SettledTurn { turn: started_turn(payload)?, messages, failure: payload["failure"].as_str().map(str::to_owned) })
 	}
 
+	/// The chat record as this turn left it when it settled, if still kept in memory.
+	pub fn record(&self, app: &App, chat_id: &str) -> Option<Arc<Json>> {
+		app.turns
+			.active
+			.inner
+			.lock()
+			.settled
+			.iter()
+			.rev()
+			.find(|(id, number, _)| *number == self.turn && id == chat_id)
+			.map(|(_, _, record)| Arc::clone(record))
+	}
+
 	fn payload(&self, chat_id: &str) -> Json {
 		json!({ "chatId": chat_id, "turn": self.turn, "messages": self.messages, "failure": self.failure.as_deref() })
 	}
@@ -182,14 +201,24 @@ fn finish_turn_inner(app: &App, chat_id: &str, failure: Option<&str>, propagate_
 			true
 		});
 		let cancelled = had_turn.then(|| approvals::take_turn(app, chat_id));
-		// Read under the chat's lock, so no later input is in the count.
-		let messages = if had_turn { app.stores.chats.get_chat(chat_id).map(|record| record["messages"].items().len()) } else { None };
+		// Read under the chat's lock, so no later input, replan, or insert is in the snapshot.
+		let snapshot = if had_turn { app.stores.chats.get_chat(chat_id).map(Arc::new) } else { None };
+		let messages = snapshot.as_ref().map(|record| record["messages"].items().len());
 		let mut inner = app.turns.active.inner.lock();
 		if let Some(text) = failure {
 			inner.failures.insert(chat_id.to_owned(), text.to_owned());
 		}
 		let failure = inner.failures.get(chat_id).cloned();
-		(inner.turns.remove(chat_id).map(|turn| SettledTurn { turn: turn.number, messages, failure }), cancelled)
+		let settled = inner.turns.remove(chat_id).map(|turn| {
+			if let Some(record) = snapshot {
+				if inner.settled.len() >= MAX_SETTLED_SNAPSHOTS {
+					inner.settled.pop_front();
+				}
+				inner.settled.push_back((chat_id.to_owned(), turn.number, record));
+			}
+			SettledTurn { turn: turn.number, messages, failure }
+		});
+		(settled, cancelled)
 	};
 	if wrote_dismissal {
 		app.events.emit(EventKind::RecordChanged, json!({ "chatId": chat_id }));
@@ -417,6 +446,40 @@ mod tests {
 			]
 		);
 		assert_eq!(SettledTurn::of(&told[2].1), Some(SettledTurn { turn: 2, messages: Some(2), failure: Some("overloaded".to_owned()) }));
+	}
+
+	#[test]
+	fn settled_record_keeps_each_turns_own_snapshot_and_stays_bounded() {
+		let app = test_app(&scratch_dir("active-turns-snapshots"));
+		let id = app.stores.chats.create_chat("t", None, None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+		let plan_a = json!({ "nodes": [{ "id": "a", "title": "Factorials" }], "edges": [] });
+		let plan_b = json!({ "nodes": [{ "id": "a", "title": "Counting" }], "edges": [] });
+
+		let turn1 = begin_turn(&app, &id, TurnCause::First).unwrap();
+		app.stores.chats.save_tree(&id, &plan_a).unwrap();
+		app.stores.chats.save_messages(&id, &problem_call("p1")).unwrap();
+		drop(turn1);
+
+		let turn2 = begin_turn(&app, &id, TurnCause::Message).unwrap();
+		app.stores.chats.save_tree(&id, &plan_b).unwrap();
+		let mut after = problem_call("p1").to_vec();
+		after.insert(0, json!({ "role": "custom", "customType": "space-context", "content": "ctx" }));
+		app.stores.chats.save_messages(&id, &after).unwrap();
+		drop(turn2);
+
+		let snap_of = |turn| SettledTurn { turn, messages: None, failure: None }.record(&app, &id);
+		let snap1 = snap_of(1).expect("turn 1 snapshot is kept");
+		let snap2 = snap_of(2).expect("turn 2 snapshot is kept");
+		assert_eq!(snap1["tree"], plan_a);
+		assert_eq!(snap1["messages"].items().len(), 2);
+		assert_eq!(snap2["tree"], plan_b);
+		assert_eq!(snap2["messages"].items().len(), 3);
+
+		for _ in 0..MAX_SETTLED_SNAPSHOTS {
+			drop(begin_turn(&app, &id, TurnCause::Message).unwrap());
+		}
+		assert!(snap_of(1).is_none(), "oldest snapshot evicted past the cap");
+		assert!(snap_of((MAX_SETTLED_SNAPSHOTS + 2) as u64).is_some(), "latest snapshot kept");
 	}
 
 	#[test]
