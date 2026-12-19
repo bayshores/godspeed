@@ -48,6 +48,10 @@ pub(crate) struct DragState {
 	/// The pointer's recent speed in points a second, and when it last moved, for a pan's coast.
 	pub(crate) speed: (f32, f32),
 	pub(crate) moved_at: Instant,
+	/// Whether the drag moved the camera, which a coast carries on.
+	pub(crate) panned: bool,
+	/// This press stopped a coast: it is no click, and picks and presses nothing.
+	pub(crate) stopped_coast: bool,
 }
 
 /// Spring-driven cluster positions shared by live drag nudging, drop settle, and layout reset.
@@ -227,8 +231,9 @@ impl GraphPage {
 
 	/// Starts a pointer press on the canvas (may become a cluster drag, pan drag, or click).
 	pub(crate) fn pointer_down(&mut self, sx: f32, sy: f32, cx: &mut Context<Self>) {
-		// A press takes the camera back from a coast at once.
-		self.cam_motion.coast = None;
+		// A press takes the camera back from a glide at once, and one that stops a coast does nothing else.
+		let stopped_coast = self.cam_motion.coast.is_some();
+		self.cam_motion.stop();
 		let cluster = {
 			let guard = self.last_scene.borrow();
 			guard.as_ref().and_then(|scene| {
@@ -264,11 +269,12 @@ impl GraphPage {
 			})
 		};
 		let pressed = match self.hit_at(sx, sy) {
-			Some(CanvasHit::Topic(id)) => Some(id),
+			Some(CanvasHit::Topic(id)) if !stopped_coast => Some(id),
 			_ => None,
 		};
+		let cluster = cluster.filter(|_| !stopped_coast);
 		let now = cx.background_executor().now();
-		self.drag = Some(DragState { start_x: sx, start_y: sy, last_x: sx, last_y: sy, moved: false, cluster, pressed, speed: (0., 0.), moved_at: now });
+		self.drag = Some(DragState { start_x: sx, start_y: sy, last_x: sx, last_y: sy, moved: false, cluster, pressed, speed: (0., 0.), moved_at: now, panned: false, stopped_coast });
 		cx.notify();
 	}
 
@@ -318,17 +324,22 @@ impl GraphPage {
 		if self.continue_drag(sx, sy, cx) {
 			return;
 		}
-		let hit = self.hit_at(sx, sy);
-		let (next_topic, next_fact) = match hit {
+		if self.refresh_hover(sx, sy) {
+			cx.notify();
+		}
+	}
+
+	/// Sets the topic or fact the pointer is on from what is drawn at `(sx, sy)`, and whether it changed.
+	pub(super) fn refresh_hover(&mut self, sx: f32, sy: f32) -> bool {
+		let (next_topic, next_fact) = match self.hit_at(sx, sy) {
 			Some(CanvasHit::Topic(id)) => (Some(SharedString::from(id)), None),
 			Some(CanvasHit::Fact(id)) => (None, Some(SharedString::from(id))),
 			None => (None, None),
 		};
-		if next_topic != self.hovered_topic || next_fact != self.hovered_fact {
-			self.hovered_topic = next_topic;
-			self.hovered_fact = next_fact;
-			cx.notify();
-		}
+		let changed = next_topic != self.hovered_topic || next_fact != self.hovered_fact;
+		self.hovered_topic = next_topic;
+		self.hovered_fact = next_fact;
+		changed
 	}
 
 	fn continue_drag(&mut self, sx: f32, sy: f32, cx: &mut Context<Self>) -> bool {
@@ -367,6 +378,7 @@ impl GraphPage {
 		let step = (sx - drag.last_x, sy - drag.last_y);
 		let panned = self.pan_camera(step.0, step.1);
 		drag.track_speed(cx.background_executor().now(), step);
+		drag.panned |= panned.is_some();
 		drag.moved = true;
 		drag.last_x = sx;
 		drag.last_y = sy;
@@ -421,6 +433,10 @@ impl GraphPage {
 				self.persist_layout(cx);
 				cx.notify();
 			}
+			return;
+		}
+		// The press that stopped a coast was no click.
+		if finished.as_ref().is_some_and(|d| d.stopped_coast) {
 			return;
 		}
 		match self.hit_at(sx, sy) {

@@ -34,7 +34,7 @@ pub(crate) enum PendingFlight {
 impl GraphPage {
 	/// Evaluates the effective scene (applying any custom/dragged/gliding cluster positions) and
 	/// current camera for `frame`, storing the effective scene in `last_scene` and requesting
-	/// another animation frame while a flight or cluster spring is in progress.
+	/// another animation frame while a flight, a cluster spring, a pan's coast or a zoom's glide is in progress.
 	pub(crate) fn current_cam(&mut self, scene: &Rc<CachedScene>, now: Instant, window: &mut Window, cx: &mut Context<Self>) -> (Cam, Rc<CachedScene>) {
 		let effective = self.effective_scene(scene, now, window, cx);
 		let before = self.last_scene.borrow_mut().replace(Rc::clone(&effective));

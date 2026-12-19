@@ -44,18 +44,17 @@ fn hovered_topic(model: &GraphModel, scene: &CachedScene, keys: &FocusHandle, wi
 
 /// How far the topic under a press is pressed, 0 to 1, with that topic, kept while the press eases back.
 fn press_share(pressed: Option<&str>, window: &mut Window, cx: &mut App) -> Option<(String, f32)> {
-	let press = cx.look().moves.press;
-	let mv = if pressed.is_some() { press.down } else { press.back };
-	let share = motion::to("graph:press", if pressed.is_some() { 1. } else { 0. }, mv, Travel::Tone, window, cx).clamp(0., 1.);
+	let moves = cx.look().moves.press;
+	let share = window.with_element_namespace("graph", |window| motion::pressed(pressed.is_some(), &moves, window, cx)).clamp(0., 1.);
 	let topic = motion::held("graph:press-topic", pressed.map(str::to_owned), window, cx);
 	topic.filter(|_| share > 0.).map(|topic| (topic, share))
 }
 
 /// The picture's box. Its pointer is the hand only over something a press picks, a topic or, close in,
 /// a fact; everywhere else a press pans, and the pointer is a plain arrow.
-fn canvas_box(over_a_pick: bool) -> Stateful<Div> {
+fn canvas_box(hovered_topic: Option<&str>, hovered_fact: Option<&str>) -> Stateful<Div> {
 	let canvas = div().id(reg_fills(&format!("{PAGE}:canvas"), "constellation canvas fills the graph room")).relative().size_full().overflow_hidden();
-	if over_a_pick { canvas.cursor_pointer() } else { canvas.cursor_default() }
+	if hovered_topic.is_some() || hovered_fact.is_some() { canvas.cursor_pointer() } else { canvas.cursor_default() }
 }
 
 /// The topic the pointer is on, how far the picture dims for it with the topic it dims for, and the
@@ -162,11 +161,12 @@ pub(crate) fn constellation_canvas(
 	let page_move = model.page.clone();
 	let bounds_move = bounds_cell.clone();
 	let page_up = model.page.clone();
+	let page_out = model.page.clone();
 	let bounds_up = bounds_cell.clone();
 	let page_keys = model.page.clone();
 	let page_bounds = model.page.clone();
 
-	canvas_box(model.hovered_topic.is_some() || model.hovered_fact.is_some())
+	canvas_box(model.hovered_topic.as_deref(), model.hovered_fact.as_deref())
 		.on_scroll(move |event: &ScrollEvent, _, cx| {
 			let b = bounds_wheel.get();
 			let sx = f32::from(event.position.x - b.origin.x);
@@ -209,6 +209,10 @@ pub(crate) fn constellation_canvas(
 			let sx = f32::from(event.position.x - b.origin.x);
 			let sy = f32::from(event.position.y - b.origin.y);
 			page_up.update(cx, |g, cx| g.pointer_up(sx, sy, cx));
+		})
+		// A press let go past the picture ends there and then, as a key's does.
+		.on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
+			page_out.update(cx, |g, cx| g.cancel_drag(cx));
 		})
 		.child(
 			// The picture is one stop of the Tab order; its keys move between the topics.
@@ -254,7 +258,9 @@ mod tests {
 
 	#[test]
 	fn the_pointer_is_a_hand_over_a_pick_and_an_arrow_elsewhere() {
-		assert_eq!(canvas_box(true).style().mouse_cursor, Some(CursorStyle::PointingHand));
-		assert_eq!(canvas_box(false).style().mouse_cursor, Some(CursorStyle::Arrow));
+		let cursor = |topic, fact| canvas_box(topic, fact).style().mouse_cursor;
+		assert_eq!(cursor(Some("t"), None), Some(CursorStyle::PointingHand));
+		assert_eq!(cursor(None, Some("f")), Some(CursorStyle::PointingHand));
+		assert_eq!(cursor(None, None), Some(CursorStyle::Arrow));
 	}
 }

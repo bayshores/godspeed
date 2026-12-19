@@ -188,7 +188,7 @@ fn wheel_on_the_way_back() -> (HeadlessAppContext, AnyWindowHandle, Entity<Frame
 fn a_wheel_on_the_way_back_still_lands_on_the_open_space() {
 	let (mut cx, window, frame, canvas) = wheel_on_the_way_back();
 	let picked = |cx: &mut HeadlessAppContext| cx.update(|cx| frame.read(cx).graph().read(cx).selected_topic.clone());
-	// The wheel's zoom glides: the way back is a tenth of a second further on when it has arrived.
+	// The wheel's zoom glides: it is nearly there after a tenth of a second.
 	for _ in 0..12 {
 		step_frame(&mut cx, window);
 	}
@@ -208,6 +208,21 @@ fn a_wheel_on_the_way_back_still_lands_on_the_open_space() {
 	assert!(canvas.contains(&bayes), "the open space's Bayes topic is in the picture");
 	send(&mut cx, window, [down(bayes), up(bayes)]);
 	assert_eq!(picked(&mut cx).as_deref(), Some("t_bayes"), "a topic of the open space opens");
+}
+
+/// A glide the wheel started runs in the picture being left, in its units: it stops as the open
+/// space's picture lands, so the carried view does not jump.
+#[test]
+fn a_zoom_glide_still_running_as_the_open_space_lands_does_not_move_the_zoom() {
+	let (mut cx, window, frame, canvas) = wheel_on_the_way_back();
+	send(&mut cx, window, [scroll(canvas.center(), 120.)]);
+	land(&mut cx, window, &frame, populated_graph_fixture());
+	let zoom = |cx: &mut HeadlessAppContext| cx.update(|cx| frame.read(cx).graph().read(cx).cam.map(|c| c.z));
+	let landed = zoom(&mut cx);
+	for _ in 0..30 {
+		step_frame(&mut cx, window);
+	}
+	assert_eq!(zoom(&mut cx), landed, "the zoom moved after the open space's picture landed");
 }
 
 #[test]

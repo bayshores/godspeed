@@ -7,7 +7,7 @@ use gpui_kit::{Context, Window};
 
 use super::graph::GraphPage;
 use super::graph_drag::DragState;
-use crate::derive::graph::{Cam, CamFrame, home_cam, pan_by, project, zoom_at, zoomed};
+use crate::derive::graph::{Cam, CamFrame, home_cam, pan_by, project, zoom_at};
 use crate::motion::spring::{Channel, Spring, seconds_between};
 
 /// A coast loses its speed by a factor of e (about 0.37) every this many seconds, as a trackpad's
@@ -32,6 +32,8 @@ pub(crate) struct Coast {
 	vx: f32,
 	vy: f32,
 	last: Instant,
+	/// Where the pointer let go, in the picture, which the hover follows as the picture moves under it.
+	at: (f32, f32),
 }
 
 impl Coast {
@@ -103,11 +105,10 @@ impl GraphPage {
 		let now = cx.background_executor().now();
 		let (vx, vy) = drag.speed;
 		let still = now.saturating_duration_since(drag.moved_at).as_secs_f32() > HELD_STILL;
-		let zoomed_in = self.last_scene.borrow().as_ref().is_some_and(|s| zoomed(self.cam.unwrap_or_else(|| home_cam(s.frame))));
-		if still || cx.reduce_motion() || !zoomed_in || vx.hypot(vy) < COAST_MIN {
+		if !drag.panned || still || cx.reduce_motion() || vx.hypot(vy) < COAST_MIN {
 			return;
 		}
-		self.cam_motion.coast = Some(Coast { vx, vy, last: now });
+		self.cam_motion.coast = Some(Coast { vx, vy, last: now, at: (drag.last_x, drag.last_y) });
 		cx.notify();
 	}
 
@@ -139,9 +140,13 @@ impl GraphPage {
 			if (next.y - (cam.y - dy / k)).abs() > 1e-3 {
 				coast.vy = 0.;
 			}
-			going &= coast.vx != 0. || coast.vy != 0.;
+			going &= (coast.vx != 0. || coast.vy != 0.) && !cx.reduce_motion();
 			cam = next;
 			moving = going;
+			let at = coast.at;
+			// The picture moves under a pointer that stands still, so what it is on is read again.
+			self.cam = Some(cam);
+			self.refresh_hover(at.0, at.1);
 			if !going {
 				self.cam_motion.coast = None;
 			}

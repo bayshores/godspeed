@@ -4,12 +4,13 @@
 
 use std::time::Duration;
 
-use gpui_kit::{AnyWindowHandle, Bounds, Entity, HeadlessAppContext, Pixels, Point, point, px, size};
+use gpui_kit::{AnyWindowHandle, Bounds, Entity, HeadlessAppContext, Pixels, Point, TouchPhase, point, px, size};
 use gs_base::clock;
 
 use super::screens_graph::prepare_space_graph;
 use super::screens_graph_shapes::topic_on_screen;
 use super::screens_magnified::{down, scroll, send, to, up};
+use super::screens_state::pinch_event;
 use super::{frames_asked_at_rest, open_in, settle, step_frame, views};
 use crate::derive::graph::{Cam, home_cam, project};
 use crate::frame::Frame;
@@ -73,8 +74,8 @@ fn empty_spot(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Enti
 }
 
 /// Drags left from `from` at 500 points a second (8 points every 16 ms), then holds still for `hold`
-/// before letting go.
-fn flick_left(cx: &mut HeadlessAppContext, window: AnyWindowHandle, from: Point<Pixels>, hold: Duration) {
+/// before letting go, where it stands or at `release`.
+fn flick_left(cx: &mut HeadlessAppContext, window: AnyWindowHandle, from: Point<Pixels>, hold: Duration, release: Option<Point<Pixels>>) {
 	send(cx, window, [down(from)]);
 	let mut at = from;
 	for _ in 0..8 {
@@ -83,7 +84,7 @@ fn flick_left(cx: &mut HeadlessAppContext, window: AnyWindowHandle, from: Point<
 		send(cx, window, [to(at, true)]);
 	}
 	cx.background_executor.advance_clock(hold);
-	send(cx, window, [up(at)]);
+	send(cx, window, [up(release.unwrap_or(at))]);
 }
 
 /// The camera's x after each of `frames` frames at 120 Hz, from where it stood.
@@ -100,7 +101,7 @@ fn play_xs(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<
 fn a_pan_coasts_on_after_release_and_eases_to_a_stop() {
 	let (mut cx, window, frame, canvas) = open_zoomed();
 	let spot = empty_spot(&mut cx, window, &frame, canvas);
-	flick_left(&mut cx, window, spot, Duration::ZERO);
+	flick_left(&mut cx, window, spot, Duration::ZERO, None);
 	let (at_release, k) = cx.update(|cx| {
 		let g = frame.read(cx).graph().read(cx);
 		let scene = g.last_scene.borrow();
@@ -129,7 +130,7 @@ fn a_pan_coasts_on_after_release_and_eases_to_a_stop() {
 fn a_press_stops_a_coast_at_once() {
 	let (mut cx, window, frame, canvas) = open_zoomed();
 	let spot = empty_spot(&mut cx, window, &frame, canvas);
-	flick_left(&mut cx, window, spot, Duration::ZERO);
+	flick_left(&mut cx, window, spot, Duration::ZERO, None);
 	play_xs(&mut cx, window, &frame, 10);
 	send(&mut cx, window, [down(spot)]);
 	let held = cam(&mut cx, &frame);
@@ -142,7 +143,7 @@ fn a_press_stops_a_coast_at_once() {
 fn a_hand_that_held_still_before_letting_go_does_not_coast() {
 	let (mut cx, window, frame, canvas) = open_zoomed();
 	let spot = empty_spot(&mut cx, window, &frame, canvas);
-	flick_left(&mut cx, window, spot, Duration::from_millis(200));
+	flick_left(&mut cx, window, spot, Duration::from_millis(200), None);
 	let released = cam(&mut cx, &frame).x;
 	assert!(play_xs(&mut cx, window, &frame, 30).iter().all(|x| *x == released), "the camera coasted after the hand rested");
 }
@@ -152,23 +153,100 @@ fn under_reduce_motion_a_pan_does_not_coast() {
 	let (mut cx, window, frame, canvas) = open_zoomed();
 	let spot = empty_spot(&mut cx, window, &frame, canvas);
 	cx.update(|cx| cx.set_reduce_motion(true));
-	flick_left(&mut cx, window, spot, Duration::ZERO);
+	flick_left(&mut cx, window, spot, Duration::ZERO, None);
 	let released = cam(&mut cx, &frame).x;
 	assert!(play_xs(&mut cx, window, &frame, 30).iter().all(|x| *x == released), "the camera coasted under Reduce Motion");
 }
 
-/// A wheel up at the picture's middle, a little off it, whose place in the picture it gives.
-fn wheel_up(cx: &mut HeadlessAppContext, window: AnyWindowHandle, canvas: Bounds<Pixels>) -> (f32, f32) {
+#[test]
+fn a_pan_let_go_past_the_picture_still_coasts() {
+	let (mut cx, window, frame, canvas) = open_zoomed();
+	let spot = empty_spot(&mut cx, window, &frame, canvas);
+	flick_left(&mut cx, window, spot, Duration::ZERO, Some(canvas.origin - point(px(10.), px(10.))));
+	let released = cam(&mut cx, &frame).x;
+	assert!(play_xs(&mut cx, window, &frame, 10).iter().any(|x| *x != released), "the pan stopped dead when it was let go past the picture");
+}
+
+#[test]
+fn reduce_motion_coming_on_mid_coast_stops_it() {
+	let (mut cx, window, frame, canvas) = open_zoomed();
+	let spot = empty_spot(&mut cx, window, &frame, canvas);
+	flick_left(&mut cx, window, spot, Duration::ZERO, None);
+	let xs = play_xs(&mut cx, window, &frame, 5);
+	assert!(xs[4] != xs[3], "the coast was not going");
+	cx.update(|cx| cx.set_reduce_motion(true));
+	step_frame(&mut cx, window);
+	let held = cam(&mut cx, &frame).x;
+	assert!(play_xs(&mut cx, window, &frame, 30).iter().all(|x| *x == held), "the coast went on after Reduce Motion came on");
+}
+
+#[test]
+fn the_hover_follows_the_picture_as_a_coast_moves_it() {
+	let (mut cx, window, frame, canvas) = open_zoomed();
+	let spot = empty_spot(&mut cx, window, &frame, canvas);
+	flick_left(&mut cx, window, spot, Duration::ZERO, None);
+	cx.update(|cx| frame.read(cx).graph().clone().update(cx, |g, _| g.hovered_topic = Some("stale".into())));
+	play_xs(&mut cx, window, &frame, 10);
+	let hovered = cx.update(|cx| frame.read(cx).graph().read(cx).hovered_topic.clone());
+	assert_ne!(hovered.as_deref(), Some("stale"), "the hover stayed on what was under the pointer before the coast");
+}
+
+#[test]
+fn the_press_that_stops_a_coast_picks_nothing() {
+	let (mut cx, window, frame, canvas) = open_zoomed();
+	let spot = empty_spot(&mut cx, window, &frame, canvas);
+	flick_left(&mut cx, window, spot, Duration::ZERO, None);
+	let xs = play_xs(&mut cx, window, &frame, 10);
+	assert!(xs[9] != xs[8], "the coast was not going");
+	// A star near the picture's middle, where the press lands.
+	let on_a_star = cx.update(|cx| {
+		let g = frame.read(cx).graph().read(cx);
+		let scene = g.last_scene.borrow();
+		let s = scene.as_ref().expect("a scene");
+		let proj = project(g.cam.expect("the pan set the camera"), s.frame);
+		let middle = (f32::from(canvas.size.width) / 2., f32::from(canvas.size.height) / 2.);
+		let places = s.sky.clusters.iter().flat_map(|k| k.stars.iter()).map(|star| s.figures.places.get(&star.id).copied().unwrap_or((star.cx, star.cy)));
+		let nearest = places.map(|(x, y)| proj.screen(x, y)).min_by(|a, b| (a.0 - middle.0).hypot(a.1 - middle.1).total_cmp(&(b.0 - middle.0).hypot(b.1 - middle.1))).expect("stars");
+		canvas.origin + point(px(nearest.0), px(nearest.1))
+	});
+	send(&mut cx, window, [down(on_a_star), up(on_a_star)]);
+	let (topic, fact) = cx.update(|cx| {
+		let g = frame.read(cx).graph().read(cx);
+		(g.selected_topic.clone(), g.selected_fact.clone())
+	});
+	assert!(topic.is_none() && fact.is_none(), "the press that stopped the coast picked {topic:?} {fact:?}");
+	// The next press is a click again.
+	send(&mut cx, window, [down(on_a_star), up(on_a_star)]);
+	let picked = cx.update(|cx| {
+		let g = frame.read(cx).graph().read(cx);
+		g.selected_topic.is_some() || g.selected_fact.is_some()
+	});
+	assert!(picked, "a press with no coast to stop did not pick the star under it");
+}
+
+/// A zoom in by 1.35 at the picture's middle, a little off it, by a wheel or a pinch, whose place in the
+/// picture it gives.
+fn zoom_in(cx: &mut HeadlessAppContext, window: AnyWindowHandle, canvas: Bounds<Pixels>, pinch: bool) -> (f32, f32) {
 	let local = (f32::from(canvas.size.width) / 2. + 40., f32::from(canvas.size.height) / 2. + 30.);
-	send(cx, window, [scroll(canvas.origin + point(px(local.0), px(local.1)), 120.)]);
+	let at = canvas.origin + point(px(local.0), px(local.1));
+	send(cx, window, [if pinch { pinch_event(at, 1.35 - 1., TouchPhase::Moved) } else { scroll(at, 120.) }]);
 	local
 }
 
 #[test]
 fn a_wheel_zoom_glides_to_its_target_and_keeps_the_point_under_the_pointer() {
+	zoom_glides(false);
+}
+
+#[test]
+fn a_pinch_zoom_glides_to_its_target_and_keeps_the_point_under_the_pointer() {
+	zoom_glides(true);
+}
+
+fn zoom_glides(pinch: bool) {
 	let (mut cx, window, frame, canvas) = open_zoomed();
 	let before = cam(&mut cx, &frame);
-	let local = wheel_up(&mut cx, window, canvas);
+	let local = zoom_in(&mut cx, window, canvas, pinch);
 	let layout_under = |cx: &mut HeadlessAppContext| {
 		let cam = cam(cx, &frame);
 		let scene = cx.update(|cx| frame.read(cx).graph().read(cx).last_scene.borrow().as_ref().expect("a scene").frame);
@@ -202,7 +280,7 @@ fn under_reduce_motion_a_wheel_zoom_jumps() {
 	let (mut cx, window, frame, canvas) = open_zoomed();
 	let before = cam(&mut cx, &frame);
 	cx.update(|cx| cx.set_reduce_motion(true));
-	wheel_up(&mut cx, window, canvas);
+	zoom_in(&mut cx, window, canvas, false);
 	let after = cam(&mut cx, &frame).z;
 	assert!((after / (before.z * 1.35) - 1.).abs() < 0.005, "the zoom is at {after}, not {}", before.z * 1.35);
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "a zoom that jumped asks for frames");
@@ -243,8 +321,8 @@ fn a_topic_answers_a_press_like_a_key_squeezed_and_whiter() {
 		assert!(star.ink.l > rest.ink.l + 0.01, "the pressed star is not whiter: {} from {}", star.ink.l, rest.ink.l);
 	}
 
-	// The pointer is back in the picture with no button down: the press is over, and nothing is picked.
-	send(&mut cx, window, [to(canvas.origin + point(px(20.), px(20.)), false)]);
+	// The press is let go past the picture: it is over there and then, and nothing is picked.
+	send(&mut cx, window, [up(canvas.origin - point(px(10.), px(10.)))]);
 	for _ in 0..60 {
 		step_frame(&mut cx, window);
 	}
