@@ -29,7 +29,7 @@ use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
-use crate::motion::fill::sliding;
+use crate::motion::fill::sliding_pick;
 use crate::pages::mock::MockPage;
 use crate::records::mock::{MockQuestion, MockViewRecord, QuestionBody, RunOutcomeRecord};
 
@@ -119,10 +119,10 @@ pub(crate) fn mock_run(page: &Entity<MockPage>, view: &MockViewRecord, teacher: 
 }
 
 /// The question numbers, glass tiles with a check once something is written. The one shown is a pick in a set,
-/// so it sits on the set's sliding picked fill, as a segmented pick's does, never lit.
+/// so it sits on the set's sliding pick, as a segmented pick's does, never lit.
 fn question_pills(page: &Entity<MockPage>, view: &MockViewRecord, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let (picked_tone, radius) = (tokens.choice.picked, tokens.radius.key);
+	let radius = tokens.radius.key;
 	let (at, answered_flags) = {
 		let state = page.read(cx);
 		let flags: Vec<bool> = view.mock.questions.iter().map(|q| state.is_answered(q, cx)).collect();
@@ -148,7 +148,7 @@ fn question_pills(page: &Entity<MockPage>, view: &MockViewRecord, window: &mut W
 			.into_any_element()
 	}).collect();
 	let numbers = h_flex().w_full().flex_wrap().items_center().gap(px(8.)).children(pills);
-	div().id(reg("mock:pills")).w_full().child(sliding("mock:numbers", numbers, (!view.mock.questions.is_empty()).then_some(at), picked_tone, radius, window, cx)).test_support().into_any_element()
+	div().id(reg("mock:pills")).w_full().child(sliding_pick("mock:numbers", numbers, (!view.mock.questions.is_empty()).then_some(at), radius, window, cx)).test_support().into_any_element()
 }
 
 fn question_block(page: &Entity<MockPage>, question: &MockQuestion, cx: &App) -> AnyElement {

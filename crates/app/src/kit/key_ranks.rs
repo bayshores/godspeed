@@ -8,7 +8,7 @@ use gpui_kit::{App, ElementId, Hsla, Pixels, Window};
 use super::glass::{self, pushed};
 use super::keys::KeyKind;
 use crate::look::ActiveLook as _;
-use crate::look::glass::{Glass, Rim};
+use crate::look::glass::{Glass, Light, Rim};
 use crate::motion::{self, Travel};
 
 /// One frame of a key: its glass, its tone (0 at rest, 1 under the pointer, 2 held) and its press
@@ -78,7 +78,7 @@ pub(super) fn animate_key(input: &RankInput<'_>, over: bool, pressed_down: bool,
 		let shown = if input.picked && input.slid && input.kind != KeyKind::BarTile { rest } else { pushed(rest, &push, hover_t + held) };
 		let share = input.fill_share;
 		let fade = |tone: Hsla| tone.opacity(share);
-		let glass = Glass { fill: fade(shown.fill), tint: shown.tint.map(fade), rim: shown.rim.map(|rim| Rim { top: fade(rim.top), bottom: fade(rim.bottom) }), ..shown };
+		let glass = Glass { fill: fade(shown.fill), light: Light { top: shown.light.top * share, bottom: shown.light.bottom * share }, tint: shown.tint.map(fade), rim: shown.rim.map(|rim| Rim { top: fade(rim.top), bottom: fade(rim.bottom) }), ..shown };
 		KeyFrame { glass, press: held, hover_t }
 	})
 }

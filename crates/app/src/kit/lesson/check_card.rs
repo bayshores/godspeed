@@ -28,6 +28,7 @@ use crate::kit::words::{Role, Words, in_role};
 use crate::kit::writing_row::OnPress;
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
+use crate::look::glass::Glass;
 use crate::look::compose::is_short;
 use crate::motion::{self, Travel};
 use crate::pages::lesson::{Asking, LessonPage};
@@ -328,8 +329,6 @@ pub(super) fn card_bright_key(
 		.child(Words::new(words, role, tokens.text.one).named("lesson", thing));
 	let key = if disabled { key } else { key.on_click(move |_, window, cx| on_press(window, cx)) };
 	let fading = 1. - lit;
-	let under = (tile && lit < 1.).then(|| {
-		div().absolute().top_0().left_0().right_0().bottom_0().child(pixel::key_backdrop(tokens.glass.tile.fill.opacity(fading), tokens.radius.key))
-	});
+	let under = (tile && lit < 1.).then(|| div().absolute().inset_0().opacity(fading).child(glass::backdrop(Glass { radius: tokens.radius.key, ..tokens.glass.tile })));
 	div().id(if tile { "card-tile" } else { "card-plate" }).relative().flex_none().children(under).child(key).into_any_element()
 }

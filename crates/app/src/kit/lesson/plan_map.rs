@@ -13,12 +13,14 @@ use super::plan::PlanAt;
 use crate::derive::P;
 use crate::derive::plan_map::{ARROW_HEAD, HEAD_MOUTH, HEAD_SCALE, NodeMetrics, PlanLayout, Seg, StepBox, plan_branches, plan_layout};
 use crate::kit::dialog::{self, Card, Open};
+use crate::kit::glass;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::pan_zoom::{FitPicture, FitView, fit_view_with_overlay};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::words::{Role, Words, medium_width_of};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
+use crate::look::glass::Glass;
 use crate::magnifier::{Camera, Room};
 use crate::pages::lesson::{Enlarged, LessonPage};
 use crate::records::lesson::StepJump;
@@ -215,7 +217,7 @@ fn plan_node(at: usize, b: &StepBox, draw: &NodeDraw<'_>, cx: &App) -> AnyElemen
 	let count_px = (f32::from(tokens.type_.count.size) * z).clamp(6., 24.);
 	let head_h = (draw.metrics.head_h * z).max(10.);
 	let (bg, bar_strip, num_ink, title_ink, weight) = match here {
-		Status::Current => (tokens.glass.lit.fill, Some(draw.accent), tokens.text.one, tokens.text.one, FontWeight::MEDIUM),
+		Status::Current => (gpui_kit::transparent_black(), Some(draw.accent), tokens.text.one, tokens.text.one, FontWeight::MEDIUM),
 		Status::Visited => (tokens.bar.hover, Some(tokens.bar.ink), tokens.bar.ink, tokens.bar.ink, FontWeight::NORMAL),
 		Status::Upcoming => (tokens.bar.fill, Some(tokens.bar.edge), tokens.bar.muted, tokens.bar.muted, FontWeight::NORMAL),
 	};
@@ -250,7 +252,9 @@ fn plan_node(at: usize, b: &StepBox, draw: &NodeDraw<'_>, cx: &App) -> AnyElemen
 		.child(v_flex().w_full().min_w_0().children(lines));
 	let holder = div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h));
 	let Some(jump) = jump else {
-		return holder.child(body.bg(bg)).into_any_element();
+		// The current step is the lit one, in the lit glass; the others take the bar's tones.
+		let lit = (here == Status::Current).then(|| glass::backdrop(Glass { radius: tokens.radius.row, ..tokens.glass.lit }));
+		return holder.children(lit).child(body.bg(bg)).into_any_element();
 	};
 	let tip = match jump.right {
 		Some((right, graded)) => format!("{title}, {right} of {graded} right"),

@@ -18,6 +18,7 @@ use super::focus::{Shows, focus_over};
 use crate::derive::lesson::{WARM_UP, is_warm_up};
 use crate::derive::test_runs::TestWords;
 use crate::kit::figure_sheet::figure_key;
+use crate::kit::glass;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::lesson::choices::parse_choice_key;
 use crate::kit::pixel;
@@ -27,6 +28,7 @@ use crate::kit::tool_words::tool_words;
 use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
+use crate::look::glass::Glass;
 use crate::pages::lesson::{Enlarged, LessonPage};
 use crate::reading::{column_width, math_line_within, width_sensor};
 use crate::records::lesson_sheets::{OpenProblem, ProblemChoices, problem_title};
@@ -250,10 +252,13 @@ fn problem_choices(page: &Entity<LessonPage>, choices: &ProblemChoices, seen: &P
 			.child(mark)
 			.child(div().flex_1().min_w_0().child(label))
 			.on_click(move |_, _, cx| page.update(cx, |page, cx| page.pick_problem_choice(at, cx)));
-		// Its backdrop takes the lit tone, as a question's picked choice does: the one lit key is Send.
-		let fill = if selected { tokens.glass.lit.fill } else { tokens.surface.well };
-		let ring = (walked == Some(at) && !selected).then_some(tokens.text.three);
-		div().relative().w_full().child(pixel::notched_backdrop(fill, ring)).child(key)
+		// Picked, it sits on the lit glass, though the one lit key is still Send.
+		let backdrop = if selected {
+			glass::backdrop(Glass { radius: tokens.radius.block, ..tokens.glass.lit })
+		} else {
+			pixel::notched_backdrop(tokens.surface.well, (walked == Some(at)).then_some(tokens.text.three))
+		};
+		div().relative().w_full().child(backdrop).child(key)
 	});
 	let page_keys = page.clone();
 	v_flex()

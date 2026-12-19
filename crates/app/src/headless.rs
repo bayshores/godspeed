@@ -70,9 +70,15 @@ fn saving_pictures() -> bool {
 /// Draws `window` and keeps the picture (`keep`).
 #[must_use = "use save_picture when the test only saves a PNG and does not inspect pixels"]
 pub(crate) fn picture(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) -> Picture {
+	let picture = capture(cx, window);
+	keep(&picture.image, name);
+	picture
+}
+
+/// Draws `window` without keeping the picture: for a test that looks at many frames.
+pub(crate) fn capture(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Picture {
 	let width = cx.update_window(window, |_, window, _| window.viewport_size().width).unwrap();
 	let image = cx.capture_screenshot(window).unwrap();
-	keep(&image, name);
 	let scale = image.width() as f32 / f32::from(width);
 	Picture { image, scale }
 }

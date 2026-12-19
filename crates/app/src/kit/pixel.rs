@@ -47,11 +47,6 @@ pub(crate) fn notched_backdrop(fill_color: Hsla, inset_border: Option<Hsla>) -> 
 	box_.into_any_element()
 }
 
-/// Smooth rounded tonal key surface with `radius` corners and no bottom lip or outer border.
-pub(crate) fn key_backdrop(fill_color: Hsla, radius: Pixels) -> AnyElement {
-	div().absolute().inset_0().rounded(radius).bg(fill_color).into_any_element()
-}
-
 /// Alpha share for strip `index` (0 at the outer edge, `strips - 1` innermost) using a smooth
 /// ease-out fade from opaque surface to transparent.
 fn fade_alpha(index: usize, strips: usize) -> f32 {
