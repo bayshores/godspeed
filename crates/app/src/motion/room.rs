@@ -69,6 +69,11 @@ impl Room {
 		Room { follows: true, ..self }
 	}
 
+	/// How much of the part shows, 0 to 1: what a mark that belongs to the part fades with.
+	pub(crate) fn fade(self) -> f32 {
+		self.fade
+	}
+
 	/// Whether the part is still drawn: while it is wanted, shows or holds room.
 	pub(crate) fn drawn(self) -> bool {
 		self.shown || self.fade > 0. || self.room > 0.
@@ -84,6 +89,31 @@ impl Room {
 	/// line added or a sentence rewrapped, so the rows below slide rather than jump. A row that is no
 	/// longer shown takes no press. None once it has gone.
 	pub(crate) fn row(self, id: &ElementId, gap: Pixels, row: AnyElement, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+		self.boxed(id, gap, row, |height| height, window, cx)
+	}
+
+	/// `row` for one of the rooms of a list in order, whose heights are rounded together: `above` is
+	/// the exact height of the rooms before it, and the room's box takes the rounded total of them
+	/// and itself less the rounded total of them. Rounded by itself each room would change by a
+	/// device pixel on the same frame as the rest, so the rows below would step by all of them.
+	pub(crate) fn row_in_list(self, id: &ElementId, gap: Pixels, row: AnyElement, above: &mut f32, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+		let pixel = 1. / window.scale_factor();
+		let snapped = |height: f32| (height / pixel).round() * pixel;
+		self.boxed(
+			id,
+			gap,
+			row,
+			|height| {
+				let before = snapped(*above);
+				*above += f32::from(height);
+				px(snapped(*above) - before)
+			},
+			window,
+			cx,
+		)
+	}
+
+	fn boxed(self, id: &ElementId, gap: Pixels, row: AnyElement, round: impl FnOnce(Pixels) -> Pixels, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 		if !self.drawn() {
 			return None;
 		}
@@ -96,6 +126,7 @@ impl Room {
 			Some(own) => Some(px(window.with_element_namespace(id.clone(), |window| to("height", f32::from(own), key, Travel::Place, window, cx))) * self.room),
 			None => (self.room < 1.).then_some(px(0.)),
 		};
+		let height = height.map(round);
 		let inner = div().w_full().flex_none().on_children_prepainted(move |children, window, cx| {
 			let Some(own) = children.first().map(|child| child.size.height) else { return };
 			if *measured.read(cx) != Some(own) {
