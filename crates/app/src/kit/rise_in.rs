@@ -8,16 +8,13 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Window, div};
 
 use crate::look::ActiveLook as _;
+use crate::motion::Travel;
 use crate::motion::moment::Moment;
-use crate::motion::{Travel, time_to};
 
 /// How long after the row above it each row of a list that opens starts to rise. Rows past the
 /// seventh start with it, so a long list is all in by 0.37 s.
 const STAGGER: Duration = Duration::from_millis(30);
 const STAGGERED: u32 = 7;
-/// How far open a room that grows (`glide_in`) is before the part in it starts to rise, so its
-/// words are never cut by a room still opening.
-const ROOM_OPEN: f32 = 0.88;
 
 /// `part` rising in from when `key` is first drawn. It plays again each time it comes back after
 /// a frame without it.
@@ -32,12 +29,6 @@ pub(crate) fn rise_from<P: Styled>(part: P, shown: Moment, window: &mut Window, 
 	let offset = rise.by * (1. - shown.at(rise.enter, Duration::ZERO, Travel::Place, window, cx));
 	let opacity = shown.at(rise.enter, Duration::ZERO, Travel::Tone, window, cx);
 	part.relative().top(offset).opacity(opacity)
-}
-
-/// `part` rising in once the room it grows into, which began to open at `opened` on the look's
-/// glide, is open enough not to cut it.
-pub(crate) fn rise_in_room<P: Styled>(part: P, opened: Moment, window: &mut Window, cx: &App) -> P {
-	rise_from(part, opened.after(time_to(cx.look().moves.glide, ROOM_OPEN)), window, cx)
 }
 
 /// `part` rising in from `arrived`, or standing still with none: a part that was already there.

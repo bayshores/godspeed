@@ -393,6 +393,7 @@ impl Frame {
 			.and_then(|id| snap.lessons.iter().find(|lesson| &lesson.id == id))
 			.map(|lesson| lesson.title.clone());
 		TeacherSheetModel {
+			leaving: false,
 			watched: self.watched.clone(),
 			asked_rows: asked_rows(&snap.talks, &snap.waiting_talks, &live.replied_talks, self.open_ask_id()),
 			waiting: self.waiting(),

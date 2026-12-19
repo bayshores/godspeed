@@ -341,6 +341,12 @@ impl TimelineRow {
 		}
 	}
 
+	pub(crate) fn id(&self) -> &SharedString {
+		match self {
+			TimelineRow::Step { id, .. } | TimelineRow::Change { id, .. } => id,
+		}
+	}
+
 	pub(crate) fn text(&self) -> &SharedString {
 		match self {
 			TimelineRow::Step { text, .. } | TimelineRow::Change { text, .. } => text,

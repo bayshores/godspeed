@@ -17,12 +17,6 @@ pub(crate) fn glide(id: &str, content: impl IntoElement, window: &mut Window, cx
 	glide_inner(id, None, Kind::Plain, content, window, cx)
 }
 
-/// `content` in a box named `id` that glides to its height, growing in from nothing when it `arrives`
-/// rather than starting at its own height.
-pub(crate) fn glide_in(id: &str, arrives: bool, content: impl IntoElement, window: &mut Window, cx: &mut App) -> AnyElement {
-	glide_inner(id, None, if arrives { Kind::Arrives } else { Kind::Plain }, content, window, cx)
-}
-
 /// As `glide`, but while `follow` the box takes the content's own height at once: for content
 /// whose parts travel by themselves then, so the box never lags behind them.
 pub(crate) fn glide_unless(id: &str, follow: bool, content: impl IntoElement, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -82,8 +76,6 @@ fn width_box(id: &ElementId, room: f32, content: impl IntoElement, window: &mut 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
 	Plain,
-	/// Grows in from nothing rather than starting at its content's height.
-	Arrives,
 	/// Takes its content's height at once.
 	Follows,
 }
@@ -92,8 +84,7 @@ fn glide_inner(id: &str, backdrop: Option<Hsla>, kind: Kind, content: impl IntoE
 	let id = ElementId::Name(format!("glide:{id}").into());
 	let glide = cx.look().moves.glide;
 	let (height, measured) = window.with_element_namespace(id.clone(), |window| {
-		// One that arrives starts at 0 px, so its first measure glides open from there.
-		let measured = window.use_keyed_state("measured", cx, move |_, _| (kind == Kind::Arrives).then_some(px(0.)));
+		let measured = window.use_keyed_state("measured", cx, |_, _| None::<Pixels>);
 		// The height it was held at last frame while it followed. It goes on following until its
 		// content holds still, as it is measured a frame late, so a glide never starts from a
 		// height already left behind.

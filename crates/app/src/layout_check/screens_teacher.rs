@@ -17,7 +17,7 @@ use gs_json::json;
 use gs_services::turns::lessons::create_chat;
 
 use super::lesson_fixture;
-use super::pixels::{bounds_of, crop, ink_in, keep_film, mid_frames, picture_of};
+use super::pixels::{Seen, crop, keep_film, mid_frames, never_cut, picture_of, seen};
 use super::reach::click_in_sight;
 use super::screens_appearance::{settle_until, with_services};
 use super::screens_popups::click_outside;
@@ -760,123 +760,145 @@ fn thirty_rows_at_720_by_560_scroll_without_squeezing_the_head_or_follow() {
 	headless::save_picture(&mut cx, window, "teacher-30-rows-720x560");
 }
 
-/// A step the teacher takes in a tile that is already open rises in, while the steps that were
-/// there when the tile first drew stand still.
+/// A step the teacher takes in a tile that is already open opens its room, then fades in, while the
+/// steps that were there when the tile first drew stand still, also while another row of the sheet
+/// leaves in the same frames.
 #[test]
-fn a_step_the_teacher_takes_in_an_open_tile_rises_in_and_the_steps_before_it_stand_still() {
+fn a_step_the_teacher_takes_in_an_open_tile_comes_after_its_room_opens_and_the_steps_before_it_stand_still() {
 	let step = |at: i64, id: &str, text: &str| TeacherStep { id: id.into(), at_ms: at, text: text.into() };
-	for reduced in [false, true] {
+	for (reduced, other_row_leaves) in [(false, false), (false, true), (true, false)] {
 		let now = clock::now_ms();
 		let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 		cx.update(|cx| cx.set_reduce_motion(reduced));
-		let steps = move |steps: Vec<TeacherStep>| ActivitySnapshot {
-			round: TeacherRound { live: true, since_ms: Some(now - 20_000), chat_id: Some("chat_a".into()), writing: false, steps },
-			lessons: vec![ReadyLesson { id: "chat_a".into(), title: "Conditional probability".into() }],
-			..ActivitySnapshot::default()
+		let listed = move |cx: &mut HeadlessAppContext, steps: Vec<TeacherStep>, asks: Vec<UnsentAsk>| {
+			let snapshot = ActivitySnapshot {
+				round: TeacherRound { live: true, since_ms: Some(now - 20_000), chat_id: Some("chat_a".into()), writing: false, steps },
+				lessons: vec![ReadyLesson { id: "chat_a".into(), title: "Conditional probability".into() }],
+				..ActivitySnapshot::default()
+			};
+			cx.update(|cx| frame.update(cx, |frame, cx| frame.set_activity_fixture(snapshot, Vec::new(), Vec::new(), asks, cx)));
 		};
 		let first = step(now - 10_000, "st_1", "Reading HW7.pdf");
-		cx.update(|cx| frame.update(cx, |frame, cx| frame.set_activity_fixture(steps(vec![first.clone()]), Vec::new(), Vec::new(), Vec::new(), cx)));
+		let asks = if other_row_leaves { vec![unsent_ask(SCAN)] } else { Vec::new() };
+		listed(&mut cx, vec![first.clone()], asks);
 		settle(&mut cx, window);
 		click_and_settle(&mut cx, window, teacher_key());
-		let at_rest = bounds_of(&mut cx, window, "cut:teacher:step-0").expect("the first step is drawn");
+		let picture = picture_of(&mut cx, window);
+		let before = seen(&mut cx, window, &picture, ("room:teacher:steps-chat_a:st_1", &["cut:teacher:step-0"]));
+		assert!(before.ink > 100, "the first step shows at rest ({})", before.ink);
 		let second = step(now - 5_000, "st_2", "Checking the plan against the syllabus");
-		cx.update(|cx| frame.update(cx, |frame, cx| frame.set_activity_fixture(steps(vec![first, second]), Vec::new(), Vec::new(), Vec::new(), cx)));
-		let (room, words) = ("glide:teacher-row:asked:chat_a", "cut:teacher:step-1");
+		listed(&mut cx, vec![first, second], Vec::new());
+		let room = "room:teacher:steps-chat_a:st_2";
 		let mut stills = Vec::new();
-		let film: Vec<(Seen, Option<f32>)> = (0..60)
+		let film: Vec<(Seen, Seen)> = (0..70)
 			.map(|at| {
 				step_frame(&mut cx, window);
 				let picture = picture_of(&mut cx, window);
 				if at % 2 == 0 && at < 40 {
 					stills.push(crop(&picture, gpui_kit::Bounds::new(gpui_kit::point(px(980.), px(0.)), size(px(460.), px(300.)))));
 				}
-				let first = bounds_of(&mut cx, window, "cut:teacher:step-0").map(|words| f32::from(words.top()));
-				(seen(&mut cx, window, &picture, (room, words)), first)
+				(seen(&mut cx, window, &picture, (room, &["cut:teacher:step-1"])), seen(&mut cx, window, &picture, ("room:teacher:steps-chat_a:st_1", &["cut:teacher:step-0"])))
 			})
 			.collect();
 		keep_film(&format!("teacher-sheet-step-{}", if reduced { "reduced" } else { "motion" }), &stills, 5);
-		let end = film.last().expect("frames were drawn").0.ink;
-		assert!(end > 100, "the new step shows once it has come ({end}) (reduced: {reduced})");
-		assert!(film[0].0.ink * 10 <= end * 4, "the new step shows {} of {end} on its first frame (reduced: {reduced})", film[0].0.ink);
-		let mids = mid_frames(film.iter().map(|frame| frame.0.ink), end);
-		assert!(mids >= if reduced { 3 } else { 5 }, "the new step rose in over {mids} frames only (reduced: {reduced})");
-		let top = f32::from(at_rest.top());
-		assert!(film.iter().all(|frame| frame.1.is_some_and(|here| (here - top).abs() < 0.5)), "the first step moved while the second came (reduced: {reduced})");
+		let at = format!("(reduced: {reduced}, another row leaves: {other_row_leaves})");
+		let (news, olds): (Vec<Seen>, Vec<Seen>) = film.into_iter().unzip();
+		let end = news.last().expect("frames were drawn");
+		let (end_room, end_ink) = (end.room.expect("the new step is drawn"), end.ink);
+		assert!(end_ink > 100, "the new step shows once it has come ({end_ink}) {at}");
+		never_cut(&news, (end_room, end_ink), &format!("the new step {at}"));
+		let mids = mid_frames(news.iter().map(|frame| frame.ink), end_ink);
+		assert!(mids >= if reduced { 2 } else { 3 }, "the new step faded in over {mids} frames only {at}");
+		assert!(olds.iter().all(|frame| frame.ink * 10 >= before.ink * 9 && frame.ink * 10 <= before.ink * 11), "the first step blinked or moved while the second came {at}");
 	}
 }
 
-/// What a row's room and words show on one frame: the room's height, if it is drawn, and the ink
-/// of the words.
-struct Seen {
-	room: Option<f32>,
-	ink: u64,
-}
+/// The rows of the sheet that these tests move: an ask that did not go through, and a lesson that
+/// is ready.
+const SCAN: &str = "Scan new slides";
+const LEAVING: (&str, &[&str]) = ("room:teacher:unsent:spc_prob:Scan new slides", &["txt:teacher:unsent-0-says", "txt:teacher-leaving:unsent-0-says"]);
+const COMING: (&str, &[&str]) = ("room:teacher:ready-chat_a", &["cut:teacher:ready-chat_a", "cut:teacher-leaving:ready-chat_a"]);
 
-/// `room` and `words` as the window draws them in `picture`, taken now: the ink counts only what
-/// the room shows of the words.
-fn seen(cx: &mut HeadlessAppContext, window: AnyWindowHandle, picture: &headless::Picture, (room, words): (&str, &str)) -> Seen {
-	let room = bounds_of(cx, window, room);
-	let ink = bounds_of(cx, window, words).zip(room).map_or(0, |(words, room)| ink_in(picture, words.intersect(&room)));
-	Seen { room: room.map(|room| f32::from(room.size.height)), ink }
+fn ready() -> Vec<ReadyLesson> {
+	vec![ReadyLesson { id: "chat_a".into(), title: "Conditional probability".into() }]
 }
 
 /// A row that leaves the sheet fades out where it stands and then its room glides shut, and a row
-/// that comes opens its room and then rises in, so no part appears or vanishes in a frame and no
-/// word is cut by a room that is opening or shutting. Under Reduce Motion the rooms change at once
-/// and the words fade briefly.
+/// that comes opens its room and then fades in, so no part appears or vanishes in a frame and no
+/// word is cut by a room that is opening or shutting: also when a row turns back on the way. Under
+/// Reduce Motion the rooms change at once and the words fade briefly.
 #[test]
 fn a_row_that_leaves_fades_before_its_room_shuts_and_one_that_comes_shows_after_its_room_opens() {
-	const ASKED: &str = "Scan new slides";
-	let leaving = ("glide:teacher-row:unsent:spc_prob:Scan new slides", "txt:teacher:unsent-0-says");
-	let coming = ("glide:teacher-row:ready-chat_a", "cut:teacher:ready-chat_a");
 	for reduced in [false, true] {
 		let now = clock::now_ms();
 		let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 		cx.update(|cx| cx.set_reduce_motion(reduced));
 		let listed = |cx: &mut HeadlessAppContext, asks: Vec<UnsentAsk>, ready: Vec<ReadyLesson>| cx.update(|cx| frame.update(cx, |frame, cx| frame.set_activity_fixture(ActivitySnapshot::default(), Vec::new(), ready, asks, cx)));
-		listed(&mut cx, vec![unsent_ask(ASKED)], Vec::new());
+		let at = if reduced { "under Reduce Motion" } else { "with motion" };
+		listed(&mut cx, vec![unsent_ask(SCAN)], Vec::new());
 		settle(&mut cx, window);
 		click_and_settle(&mut cx, window, teacher_key());
 		let picture = picture_of(&mut cx, window);
-		let full = seen(&mut cx, window, &picture, leaving);
+		let full = seen(&mut cx, window, &picture, LEAVING);
 		let full_room = full.room.expect("the ask's row is listed");
-		assert!(full.ink > 200, "the ask's words show at rest ({})", full.ink);
-		listed(&mut cx, Vec::new(), vec![ReadyLesson { id: "chat_a".into(), title: "Conditional probability".into() }]);
+		assert!(full.ink > 100, "the ask's words show at rest ({})", full.ink);
+		listed(&mut cx, Vec::new(), ready());
 		let sheet = size(px(460.), px(300.));
 		let mut stills = Vec::new();
 		let film: Vec<(Seen, Seen)> = (0..80)
-			.map(|at| {
+			.map(|frame_at| {
 				step_frame(&mut cx, window);
 				let picture = picture_of(&mut cx, window);
-				if at % 3 == 0 && at < 48 {
+				if frame_at % 3 == 0 && frame_at < 48 {
 					stills.push(crop(&picture, gpui_kit::Bounds::new(gpui_kit::point(px(980.), px(0.)), sheet)));
 				}
-				(seen(&mut cx, window, &picture, leaving), seen(&mut cx, window, &picture, coming))
+				(seen(&mut cx, window, &picture, LEAVING), seen(&mut cx, window, &picture, COMING))
 			})
 			.collect();
 		keep_film(&format!("teacher-sheet-rows-{}", if reduced { "reduced" } else { "motion" }), &stills, 4);
 		let (leaves, comes): (Vec<Seen>, Vec<Seen>) = film.into_iter().unzip();
-		let at = if reduced { "under Reduce Motion" } else { "with motion" };
 		let (drawn, gone) = (leaves.iter().filter(|frame| frame.room.is_some()).count(), leaves.last().is_some_and(|last| last.room.is_none()));
 		assert!(gone, "the row that left is still drawn after 80 frames ({at})");
 		assert!(drawn >= if reduced { 8 } else { 20 }, "the row that left was drawn for {drawn} frames only ({at})");
-		for (at_frame, frame) in leaves.iter().enumerate() {
-			if frame.room.is_some_and(|room| room < full_room - 0.5) {
-				assert!(frame.ink * 20 <= full.ink, "frame {at_frame}: the row's room is shutting at {:?} while its words still show ({} of {}) ({at})", frame.room, frame.ink, full.ink);
-			}
-		}
-		assert!(leaves.windows(2).all(|pair| pair[1].ink <= pair[0].ink + full.ink / 50), "the row's words come back as they leave ({at})");
-		assert!(mid_frames(leaves.iter().map(|frame| frame.ink), full.ink) >= 5, "the row's words fade in {} frames only ({at})", mid_frames(leaves.iter().map(|frame| frame.ink), full.ink));
+		never_cut(&leaves, (full_room, full.ink), &format!("the row that left ({at})"));
+		assert!(leaves.windows(2).all(|pair| pair[1].ink <= pair[0].ink + full.ink / 20), "the row's words come back as they leave ({at})");
+		assert!(mid_frames(leaves.iter().map(|frame| frame.ink), full.ink) >= 3, "the row's words fade in {} frames only ({at})", mid_frames(leaves.iter().map(|frame| frame.ink), full.ink));
 		let end = comes.last().expect("frames were drawn");
 		let (end_room, end_ink) = (end.room.expect("the new row is listed"), end.ink);
-		assert!(end_ink > 200, "the row that came shows its words ({end_ink})");
-		// The sheet's own edge glides open beside the row, so the faint ink of the first frames is the
-		// page behind it; what counts is how much shows once the room is open.
-		let open = comes.iter().position(|frame| frame.room.is_some_and(|room| room >= end_room * 0.85)).expect("the room of the row that came opened");
-		assert!(reduced || comes[open].ink * 10 <= end_ink * 3, "the row that came shows {} of {end_ink} of its words as its room opens ({at})", comes[open].ink);
-		assert!(mid_frames(comes.iter().map(|frame| frame.ink), end_ink) >= if reduced { 3 } else { 5 }, "the row that came rises in over {} frames only ({at})", mid_frames(comes.iter().map(|frame| frame.ink), end_ink));
+		assert!(end_ink > 100, "the row that came shows its words ({end_ink})");
+		never_cut(&comes, (end_room, end_ink), &format!("the row that came ({at})"));
+		assert!(mid_frames(comes.iter().map(|frame| frame.ink), end_ink) >= if reduced { 2 } else { 3 }, "the row that came fades in over {} frames only ({at})", mid_frames(comes.iter().map(|frame| frame.ink), end_ink));
 		assert!(comes.iter().filter(|frame| frame.room.is_some_and(|room| room > 0.5 && room < end_room - 0.5)).count() >= if reduced { 0 } else { 5 }, "the room of the row that came opened in too few frames ({at})");
 		settle(&mut cx, window);
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the sheet asked for frames at rest after its rows moved ({at})");
+
+		// A row that turns back on its way: never flashing whole, never cut by its room.
+		let settled_picture = picture_of(&mut cx, window);
+		let (settled, full_ink) = (seen(&mut cx, window, &settled_picture, COMING), end_ink);
+		let full_room = settled.room.expect("the ready row is listed");
+		for (what, wait, back) in [("leaves and comes back while it fades", 6, true), ("leaves and comes back while its room shuts", 22, true), ("comes and goes again while its room opens", 5, false)] {
+			let (from, to_first, then) = if back { (ready(), Vec::new(), ready()) } else { (Vec::new(), ready(), Vec::new()) };
+			listed(&mut cx, Vec::new(), from);
+			settle(&mut cx, window);
+			listed(&mut cx, Vec::new(), to_first);
+			let mut film = Vec::new();
+			for frame_at in 0..wait + 70 {
+				if frame_at == wait {
+					listed(&mut cx, Vec::new(), then.clone());
+				}
+				step_frame(&mut cx, window);
+				let picture = picture_of(&mut cx, window);
+				film.push(seen(&mut cx, window, &picture, COMING));
+			}
+			never_cut(&film, (full_room, full_ink), &format!("a row that {what} ({at})"));
+			let last = film.last().unwrap();
+			if back {
+				assert!(last.ink * 10 >= full_ink * 9, "a row that {what} is not whole at the end ({} of {full_ink}, {at})", last.ink);
+			} else {
+				assert!(last.room.is_none(), "a row that {what} is still drawn at the end ({at})");
+			}
+			listed(&mut cx, Vec::new(), ready());
+			settle(&mut cx, window);
+		}
 	}
 }

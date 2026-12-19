@@ -13,6 +13,7 @@ pub(crate) mod ask;
 pub(crate) mod backdrop;
 pub(crate) mod bar_sheet;
 pub(crate) mod bar_tile;
+pub(crate) mod arrivals;
 pub(crate) mod changing;
 pub(crate) mod chips;
 pub(crate) mod choice;

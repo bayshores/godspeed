@@ -28,7 +28,6 @@ pub(crate) mod models;
 pub(crate) mod one_window;
 pub(crate) mod plan_map;
 pub(crate) mod progress;
-pub(crate) mod row_order;
 pub(crate) mod search;
 pub(crate) mod settings_agent;
 pub(crate) mod settings_plugins;

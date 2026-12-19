@@ -61,6 +61,8 @@ impl Waiting {
 /// Everything the teacher's sheet lists, built only while the sheet shows.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TeacherSheetModel {
+	/// Set on the copy of the last frame's model that a row leaving the sheet is drawn from.
+	pub(crate) leaving: bool,
 	/// What a "stay and watch" key asked and the steps since, each row with the number its fade
 	/// is kept by.
 	pub(crate) watched: Vec<(u64, ActivityRow)>,

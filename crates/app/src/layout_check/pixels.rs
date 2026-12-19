@@ -125,10 +125,43 @@ pub(super) fn keep_film(name: &str, frames: &[RgbaImage], columns: usize) {
 	crate::headless::keep(&sheet, name);
 }
 
-/// How many of `inks` (frames of words, by `ink_in`) are between a tenth and nine tenths of `full`:
+/// How many pixels of `words` stand well clear of the glass beside them: the letters, not the
+/// faint edge of a room.
+pub(super) fn lit_in(picture: &Picture, words: Bounds<Pixels>) -> u64 {
+	let glass = sample_pixel(picture, words.left() - px(2.), words.top() + words.size.height / 2.);
+	pixels_in(picture, words).into_iter().filter(|pixel| max_channel_diff(*pixel, glass) >= 50).count() as u64
+}
+
+/// How many of `inks` (frames of words, by `lit_in`) are between a tenth and nine tenths of `full`:
 /// the frames a fade is seen in.
 pub(super) fn mid_frames(inks: impl IntoIterator<Item = u64>, full: u64) -> usize {
 	inks.into_iter().filter(|ink| ink * 10 > full && ink * 10 < full * 9).count()
+}
+
+/// What a row's room and words show on one frame: the room's height, if it is drawn, and the ink
+/// of the words (their pixels clear of the glass).
+pub(super) struct Seen {
+	pub(super) room: Option<f32>,
+	pub(super) ink: u64,
+}
+
+/// `room` and `words` (the first of these names that is drawn: a row that leaves is drawn under
+/// another name) as the window draws them in `picture`, taken now: the ink counts only what the
+/// room shows of the words.
+pub(super) fn seen(cx: &mut HeadlessAppContext, window: AnyWindowHandle, picture: &Picture, (room, words): (&str, &[&str])) -> Seen {
+	let room = bounds_of(cx, window, room);
+	let ink = words.iter().find_map(|name| bounds_of(cx, window, name)).zip(room).map_or(0, |(words, room)| lit_in(picture, words.intersect(&room)));
+	Seen { room: room.map(|room| f32::from(room.size.height)), ink }
+}
+
+/// On no frame do the words show (more than an eighth of `full` ink) while their room is under 85%
+/// open.
+pub(super) fn never_cut(frames: &[Seen], (full_room, full_ink): (f32, u64), what: &str) {
+	for (at, frame) in frames.iter().enumerate() {
+		if frame.room.is_some_and(|room| room < full_room * 0.85) {
+			assert!(frame.ink * 8 <= full_ink, "frame {at}: {what} shows {} of {full_ink} of its words with its room {:?} of {full_room}", frame.ink, frame.room);
+		}
+	}
 }
 
 #[cfg(test)]

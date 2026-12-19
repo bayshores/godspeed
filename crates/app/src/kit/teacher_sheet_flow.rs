@@ -1,42 +1,33 @@
-//! How the rows of the teacher's sheet come and go. A row that comes opens its room first and then
-//! rises in as the chat's blocks do; a row that goes fades out where it stands first and then its
-//! room glides shut, so its words are never cut by a room that is still opening or closing. The
-//! sheet's model no longer has a row that goes, so it is drawn again from the model of the last
-//! frame it was in.
+//! How the rows of the teacher's sheet, and the steps in its tiles, come and go, each in its room
+//! (`Room`): a part that comes opens its room first and then fades in; one that goes fades out where
+//! it stands first and then its room glides shut, so its words are never cut by a room that is
+//! still moving. The sheet's model no longer has a row that goes, so it is drawn again from the
+//! model of the last frame it was in.
 
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::Duration;
 
-use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, ElementId, SharedString, Window};
 
-use crate::derive::row_order::with_leaving;
-use crate::look::ActiveLook as _;
-use crate::motion::glide::glide_in;
-use crate::motion::moment::Moment;
-use crate::motion::{FADE_OUT, Travel, inert, to};
+use super::arrivals::{drawn_last_frame, in_room};
+use crate::derive::leaving_rows::with_leaving;
 use crate::pages::activity::TeacherSheetModel;
 
-use super::rise_in::rise_in_room;
-
-/// What lies between two rows, inside the first so that it goes with it.
-const ROW_GAP: f32 = 4.;
+/// What lies between two rows of the list.
+pub(super) const ROW_GAP: f32 = 4.;
+/// What lies between two lines of a tile.
+const LINE_GAP: f32 = 2.;
 
 /// What builds the rows of one model, each under its stable key.
 pub(super) type Listing<'a> = &'a dyn Fn(&TeacherSheetModel, &mut Window, &mut App) -> Vec<(SharedString, AnyElement)>;
-/// The rows of the models of leaving rows, each model with the rows built from it so far.
+/// The models of leaving rows, each with the rows built from it so far.
 type Built = Vec<(Rc<TeacherSheetModel>, Vec<(SharedString, AnyElement)>)>;
 
-/// What the sheet keeps from frame to frame.
+/// What the list kept from the last frame.
 #[derive(Default)]
 struct Kept {
-	/// The keys drawn last frame in their order, rows still leaving included; none before the
-	/// sheet's first frame, whose rows are there at once.
 	drawn: Option<Vec<SharedString>>,
-	/// The model of the last frame.
 	model: Option<Rc<TeacherSheetModel>>,
-	/// For each row that is leaving, the model of the last frame it was in.
 	left: HashMap<SharedString, Rc<TeacherSheetModel>>,
 }
 
@@ -46,24 +37,23 @@ pub(super) fn rows(list: Listing, model: &Rc<TeacherSheetModel>, window: &mut Wi
 	let keys: Vec<SharedString> = now.iter().map(|(key, _)| key.clone()).collect();
 	let kept = window.use_keyed_state(ElementId::Name("teacher:rows".into()), cx, |_, _| Kept::default());
 	let (before, last, mut left) = kept.update(cx, |kept, _| (kept.drawn.take(), kept.model.replace(model.clone()), std::mem::take(&mut kept.left)));
-	let order = with_leaving(before.as_deref().unwrap_or_default(), &keys);
+	let order = with_leaving(before.as_deref().unwrap_or_default(), &keys, |one, other| one == other);
+	let mut leaving: Option<Rc<TeacherSheetModel>> = None;
 	for (key, here) in &order {
 		if *here {
 			left.remove(key);
-		} else if let Some(last) = last.as_ref().filter(|_| !left.contains_key(key)) {
-			left.insert(key.clone(), last.clone());
+		} else if let (Some(last), false) = (&last, left.contains_key(key)) {
+			let snapshot = leaving.get_or_insert_with(|| Rc::new(TeacherSheetModel { leaving: true, ..(**last).clone() }));
+			left.insert(key.clone(), snapshot.clone());
 		}
 	}
 	let mut built = Built::new();
 	let (mut out, mut drawn) = (Vec::new(), Vec::new());
 	for (key, here) in order {
-		let row = if here {
-			now.iter().position(|(each, _)| *each == key).map(|at| now.remove(at).1)
-		} else {
-			left.get(&key).and_then(|snapshot| leaving_row(&key, snapshot, &mut built, list, window, cx))
-		};
+		let row = if here { now.iter().position(|(each, _)| *each == key).map(|at| now.remove(at).1) } else { left.get(&key).and_then(|snapshot| leaving_row(&key, snapshot, &mut built, list, window, cx)) };
 		let arrives = here && before.as_ref().is_some_and(|before| !before.contains(&key));
-		match row.and_then(|row| in_room(&key, (here, arrives), row, window, cx)) {
+		let id = ElementId::Name(format!("room:teacher:{key}").into());
+		match row.and_then(|row| in_room(&id, (here, arrives), (ROW_GAP, row), window, cx)) {
 			Some(row) => {
 				out.push(row);
 				drawn.push(key);
@@ -81,14 +71,7 @@ pub(super) fn rows(list: Listing, model: &Rc<TeacherSheetModel>, window: &mut Wi
 }
 
 /// The row `key` as the model `snapshot` has it, built with the rest of that model's rows once.
-fn leaving_row(
-	key: &SharedString,
-	snapshot: &Rc<TeacherSheetModel>,
-	built: &mut Built,
-	list: Listing,
-	window: &mut Window,
-	cx: &mut App,
-) -> Option<AnyElement> {
+fn leaving_row(key: &SharedString, snapshot: &Rc<TeacherSheetModel>, built: &mut Built, list: Listing, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let at = match built.iter().position(|(model, _)| Rc::ptr_eq(model, snapshot)) {
 		Some(at) => at,
 		None => {
@@ -100,43 +83,19 @@ fn leaving_row(
 	rows.iter().position(|(each, _)| each == key).map(|at| rows.swap_remove(at).1)
 }
 
-/// `row` in its room, named `key`: while it `here` is in the list it rises in after its room has
-/// opened when it `arrives`; once it is not, it fades out in its place and then its room glides
-/// shut, and `None` comes back once the room is shut.
-fn in_room(key: &SharedString, (here, arrives): (bool, bool), row: AnyElement, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-	let (rise, glide) = {
-		let moves = &cx.look().moves;
-		(moves.rise.enter, moves.glide)
-	};
-	let id = ElementId::Name(format!("teacher-row-motion:{key}").into());
-	let (fade, shut, arrived) = window.with_element_namespace(id, |window| {
-		let fade = to("shown", f32::from(here), if here { rise } else { FADE_OUT }, Travel::Tone, window, cx);
-		let shut = window.use_keyed_state("shut", cx, |_, _| None::<Moment>);
-		let arrived = window.use_keyed_state("arrived", cx, move |_, cx| arrives.then(|| Moment::now(cx)));
-		(fade, shut, *arrived.read(cx))
-	});
-	let began = shut.update(cx, |shut, cx| {
-		match (here, *shut) {
-			(true, _) => *shut = None,
-			(false, None) if fade <= 0.001 => *shut = Some(Moment::now(cx)),
-			_ => {}
-		}
-		*shut
-	});
-	if began.is_some_and(|began| began.at(glide, Duration::ZERO, Travel::Place, window, cx) >= 1.) {
-		return None;
+/// The lines of the tile `tile`, each under its id in a room of its own: a line that comes while the
+/// tile shows opens its room and then fades in, and the lines there when the tile first drew stand
+/// still. A tile that is `leaving` draws its lines as they are.
+pub(super) fn lines_in_rooms(tile: &str, lines: Vec<(SharedString, AnyElement)>, leaving: bool, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+	if leaving {
+		return lines.into_iter().map(|(_, line)| line).collect();
 	}
-	let content = if began.is_some() {
-		div().into_any_element()
-	} else if here {
-		let part = div().w_full().pb(px(ROW_GAP)).child(row);
-		let rising = match arrived {
-			Some(opened) => rise_in_room(part, opened, window, cx).into_any_element(),
-			None => part.into_any_element(),
-		};
-		div().w_full().when(fade < 1., |held| held.opacity(fade)).child(rising).into_any_element()
-	} else {
-		inert(div().w_full().pb(px(ROW_GAP)).opacity(fade).child(row)).into_any_element()
-	};
-	Some(glide_in(&format!("teacher-row:{key}"), arrives, content, window, cx))
+	let before = drawn_last_frame(&format!("teacher:{tile}"), lines.iter().map(|(id, _)| id.clone()).collect(), window, cx);
+	lines
+		.into_iter()
+		.filter_map(|(id, line)| {
+			let arrives = before.as_ref().is_some_and(|before| !before.contains(&id));
+			in_room(&ElementId::Name(format!("room:teacher:{tile}:{id}").into()), (true, arrives), (LINE_GAP, line), window, cx)
+		})
+		.collect()
 }

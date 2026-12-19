@@ -11,7 +11,7 @@ use gpui_kit::{AnyElement, App, Entity, ScrollHandle, SharedString, TestSupportE
 
 use super::popup::{OnAction, PopupControl};
 use super::scroll_edges::under_panel_fades;
-use super::teacher_sheet_flow::rows as rows_in_rooms;
+use super::teacher_sheet_flow::{ROW_GAP, rows as rows_in_rooms};
 use super::teacher_sheet_rows::{did, needs_you, running};
 use super::words::{Role, Words};
 use super::{bar_sheet, bar_tile, choice, reg};
@@ -93,7 +93,7 @@ fn body(frame: &Entity<Frame>, teacher: &SharedString, model: &Rc<TeacherSheetMo
 		.min_h_0()
 		.overflow_y_scroll()
 		.track_scroll(&scroll)
-		.child(v_flex().id(reg("teacher:list")).w_full().children(rows).test_support())
+		.child(v_flex().id(reg("teacher:list")).w_full().gap(px(ROW_GAP)).children(rows).test_support())
 		.test_support();
 	v_flex()
 		.w_full()
