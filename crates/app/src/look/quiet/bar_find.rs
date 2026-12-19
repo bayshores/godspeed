@@ -18,7 +18,8 @@ use super::top_bar::{BarWord, between_looks};
 use crate::kit::words::{Role, Words, bar_width_of};
 use crate::kit::{bar_tile, clipping, ctl, field, glass, pixel};
 use crate::look::ActiveLook as _;
-use crate::motion::{self, FADE_BACK, Travel};
+use crate::look::moves::Move;
+use crate::motion::way_back::{self, Way};
 
 pub(super) type OnBar = Rc<dyn Fn(&mut Window, &mut App)>;
 type OnStep = Rc<dyn Fn(bool, &mut Window, &mut App)>;
@@ -134,16 +135,17 @@ fn find_well(field: &Entity<InputState>, well_w: f32, (find_op, tone): (f32, f32
 		.into_any_element()
 }
 
-/// Find drawn at `way`: its width on screen and whether it is on its way back to the key, while
-/// its room travels or holds for its fade.
-fn find_tile(find: &BarFind, sizes: FindSizes, way: Option<(f32, bool)>, window: &mut Window, cx: &mut App) -> AnyElement {
+/// Find drawn at `way`: its width on screen and, on its way back to the key, how much of the open
+/// field is still kept, while its room travels or holds for its fade.
+fn find_tile(find: &BarFind, sizes: FindSizes, way: Option<Way>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let Some(field) = &find.field else {
 		let open = find.on_open.clone();
 		return bar_tile::words("head", "find", "Find", cx).tip(find.label).on_click(move |_, window, cx| open(window, cx)).into_any_element();
 	};
 	let total_w = sizes.field_w + sizes.tail_w;
-	let closing = way.is_some_and(|(_, back)| back);
-	let growing = way.filter(|&(w, _)| closing || w < total_w - 0.5).map(|(w, _)| w);
+	let fade = way.and_then(|way| way.fade);
+	let closing = fade.is_some();
+	let growing = way.filter(|way| closing || way.width < total_w - 0.5).map(|way| way.width);
 	let share = room_share(sizes, growing);
 	let well_w = match growing {
 		None => sizes.field_w,
@@ -154,7 +156,7 @@ fn find_tile(find: &BarFind, sizes: FindSizes, way: Option<(f32, bool)>, window:
 	};
 	let tail_room = growing.map_or(sizes.tail_w, |w| (w - well_w).max(0.));
 	let whole = growing.is_none() || (!closing && share >= OPEN_ENOUGH);
-	let tone = motion::to("head:find-tone", if whole { 1_f32 } else { 0. }, if whole { cx.look().moves.key } else { FADE_BACK }, Travel::Tone, window, cx).clamp(0., 1.);
+	let tone = way_back::tone("head:find-tone", fade, if whole { 1. } else { 0. }, if whole { cx.look().moves.key } else { Move::NONE }, window, cx);
 	// The key's word shows again only as the room is all but shut, the same way back.
 	let find_op = growing.map_or(0., |_| (1. - share * (sizes.field_w - sizes.closed_w) / 28.).clamp(0., 1.));
 	let tokens = &cx.look().tokens;
