@@ -316,12 +316,23 @@ fn switcher_badge(text: SharedString, is_plan: bool, thing: &str, window: &mut W
 	};
 	// A count that changes cross-fades where it stands.
 	let words = crossing(PAGE, &format!("{thing}-badge"), &text, |text, named| Some(named.words(Words::new(text.clone(), Role::Small, ink), &format!("{thing}-badge"))), window, cx);
-	// The pill glides to the width of the new count while the words cross inside it: its width is
-	// always its own, since the words crossing hold their box as wide as the wider of the two.
+	// The pill glides to the width of the new count while the words cross inside it. Under Reduce
+	// Motion its width follows the crossing box's own wider strut while the old words fade out, so
+	// nothing is drawn past the pill or cut mid-letter, and takes the new width once they are gone.
 	let target = f32::from(width_of(&text, Role::Small, window, cx)) + 2. * BADGE_SIDE;
 	let (mv, travel) = (cx.look().moves.glide, Travel::Place);
 	let width = motion::to(format!("{PAGE}-{thing}-badge-width"), target, mv, travel, window, cx);
-	div().flex_none().w(px(width)).h(px(20.)).px(px(BADGE_SIDE)).rounded(radius).bg(bg).flex().items_center().child(div().flex_none().child(words)).into_any_element()
+	div()
+		.flex_none()
+		.when(!cx.reduce_motion(), |pill| pill.w(px(width)))
+		.h(px(20.))
+		.px(px(BADGE_SIDE))
+		.rounded(radius)
+		.bg(bg)
+		.flex()
+		.items_center()
+		.child(div().flex_none().child(words))
+		.into_any_element()
 }
 
 const BADGE_SIDE: f32 = 6.;
