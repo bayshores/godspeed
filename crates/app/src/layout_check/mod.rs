@@ -18,6 +18,7 @@ mod motion_perf;
 mod motion_qa;
 mod perf;
 mod pixels;
+mod plan_card_motion;
 mod press_answers;
 mod progress_keys;
 mod progress_views;

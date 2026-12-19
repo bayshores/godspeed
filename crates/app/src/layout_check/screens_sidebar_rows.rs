@@ -9,11 +9,14 @@ use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, M
 use gs_base::clock;
 use gs_base::time::{DAY_MS, iso};
 
-use super::screens_one_window::{PROB, file_json, one_window_snapshot};
+use super::pixels::{max_channel_diff, pixels_in};
+use super::reach::click_in_sight;
+use super::screens_one_window::{PROB, SPAN, file_json, one_window_snapshot};
 use super::{frames_asked_at_rest, open_in, settle, show_sidebar, step_asked, step_frame};
 use crate::derive::search::LessonSummary;
-use crate::kit::{ctl, reg};
 use crate::frame::Frame;
+use crate::headless::Picture;
+use crate::kit::{ctl, reg};
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
 use crate::records::files::{SpaceFile, parse_space_file};
@@ -267,25 +270,65 @@ fn chat_leaves(width: f32) {
 }
 
 /// "Show all N" and "Show fewer" swap their words with the old and the new drawn together, so no
-/// frame is empty: the toggle never shows less than a third of the ink it shows at rest.
+/// frame is empty: the toggle's ink never falls to a fraction of what it rests with, and a frame on
+/// the way shows neither the old words nor the new alone.
 #[test]
 fn show_all_changes_its_words_with_none_empty_for_a_frame() {
 	let (mut cx, window, _) = open_space(1440.);
 	let toggle = ctl("sidebar", "all-sessions");
 	let words = |cx: &mut HeadlessAppContext| drawn(cx, window, "txt:sidebar").keys().filter(|name| name.ends_with(":all-sessions")).count();
-	let key = "ctl:sidebar:all-sessions";
 	assert_eq!(words(&mut cx), 1, "the toggle's words are not drawn once");
-	let at_rest = ink(&mut cx, window, key);
-	assert!(at_rest > 1., "the toggle shows no ink at rest");
+	let shoot = |cx: &mut HeadlessAppContext| {
+		let image = cx.capture_screenshot(window).unwrap();
+		let scale = image.width() as f32 / cx.update_window(window, |_, window, _| f32::from(window.viewport_size().width)).unwrap().max(1.);
+		Picture { scale, image }
+	};
+	let at = cx.update_window(window, |_, window, _| window.find(toggle.clone()).bounds()).unwrap();
+	let ink = |picture: &Picture| pixels_in(picture, at).iter().filter(|pixel| max_channel_diff(**pixel, *picture.image.get_pixel(0, 0)) > 12).count();
+	let start_picture = shoot(&mut cx);
+	let (start, first) = (ink(&start_picture), pixels_in(&start_picture, at));
 	click(&mut cx, window, toggle);
-	let mut least = f32::MAX;
+	let mut inks = Vec::new();
+	let mut films = Vec::new();
 	for _ in 0..60 {
 		step_frame(&mut cx, window);
-		least = least.min(ink(&mut cx, window, key));
+		let picture = shoot(&mut cx);
+		inks.push(ink(&picture));
+		films.push(pixels_in(&picture, at));
 	}
-	assert!(least > at_rest / 3., "the toggle's words were nearly empty for a frame: {least:.1} of {at_rest:.1} at rest");
 	settle(&mut cx, window);
 	assert_eq!(words(&mut cx), 1, "the old words are still drawn once the change is over");
+	let end = *inks.last().unwrap();
+	let least = *inks.iter().min().unwrap();
+	assert!(least * 10 >= start.min(end) * 4, "a frame of the toggle's change is nearly empty: {least} inked pixels against {start} and {end}: {inks:?}");
+	let last = films.last().unwrap();
+	let differs = |one: &[image::Rgba<u8>], other: &[image::Rgba<u8>]| one.iter().zip(other).any(|(a, b)| max_channel_diff(*a, *b) > 8);
+	assert!(films.iter().any(|film| differs(film, &first) && differs(film, last)), "the old words and the new were never drawn together");
+}
+
+/// A space switch from a chat leaves the new space's list with no lit row: the open chat's fill
+/// stays with the list it lit, and is not drawn again in the new list's place.
+#[test]
+fn a_space_switch_lights_no_row_of_the_new_spaces_list() {
+	let now = clock::now_ms();
+	let (mut cx, window, _) = open_in(size(px(1440.), px(900.)), move |_| one_window_snapshot(now, 0, false, false), Place::SavedLesson("chat_bayes".into()));
+	settle(&mut cx, window);
+	let live_fills = |cx: &mut HeadlessAppContext| {
+		cx.update_window(window, |_, window, _| {
+			window
+				.elements()
+				.iter()
+				.filter(|el| matches!(el.path().last(), Some(ElementId::Name(name)) if name.starts_with("lit:sidebar-chats")))
+				.count()
+		})
+		.unwrap()
+	};
+	assert_eq!(live_fills(&mut cx), 1, "the open chat's row is not lit at rest");
+	click_in_sight(&mut cx, window, ctl("nav", &format!("space-{SPAN}")));
+	for frame in 0..60 {
+		step_frame(&mut cx, window);
+		assert_eq!(live_fills(&mut cx), 0, "the new space's list lights a row on frame {frame}, where the old space's open chat stood");
+	}
 }
 
 /// Under Reduce Motion a group's files fade out briefly and the room is shut at once after, and
@@ -516,7 +559,7 @@ fn the_lit_fill_follows_a_row_that_glides_without_trailing() {
 	click(&mut cx, window, ctl("sidebar", "file-f_a1"));
 	settle(&mut cx, window);
 	let row = "room:sidebar:spc_prob:file-f_a1";
-	let place = |cx: &mut HeadlessAppContext| bounds_of(cx, window, "lit:sidebar-files").zip(bounds_of(cx, window, row)).map(|(lit, row)| (f32::from(lit.top()), f32::from(row.top())));
+	let place = |cx: &mut HeadlessAppContext| bounds_of(cx, window, &format!("lit:sidebar-files:{PROB}")).zip(bounds_of(cx, window, row)).map(|(lit, row)| (f32::from(lit.top()), f32::from(row.top())));
 	let (lit, at_rest) = place(&mut cx).expect("the open file has no lit fill beside its row");
 	assert!((lit - at_rest).abs() < 1., "the fill does not sit on its row at rest: {lit} against {at_rest}");
 	click(&mut cx, window, ctl("sidebar", first.trim_start_matches("ctl:sidebar:")));

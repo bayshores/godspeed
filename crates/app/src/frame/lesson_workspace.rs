@@ -118,9 +118,11 @@ fn render_space_chat(
 	let kept_items = lesson_model.kept_items(cx);
 	let plan_data = lesson_model.plan_for_right(cx).map(|snap| build_right_plan(snap, &lesson_model.page, cx));
 	let accent = cx.look().tokens.spot(Some(progress_model.space.color_index));
-	let (has_active_plan, problem_id, over_chat) = {
+	let (has_active_plan, problem_id, over_chat, chat) = {
 		let page = lesson_model.page.read(cx);
-		(page.has_active_plan(), page.homework.open_problem.as_ref().map(|p| p.tool_call_id.clone()), matches!(page.enlarged, Some((Enlarged::Problem, ..))))
+		// What the column keeps from frame to frame is its chat's own, so another chat's plan never moves into this one's.
+		let chat = ElementId::Name(format!("chat:{}", page.chat_id.as_deref().unwrap_or_default()).into());
+		(page.has_active_plan(), page.homework.open_problem.as_ref().map(|p| p.tool_call_id.clone()), matches!(page.enlarged, Some((Enlarged::Problem, ..))), chat)
 	};
 	// The problem's card is built only for the Plan tab, and never while it shows over the chat.
 	let card = |plan_tab: bool, window: &mut Window, cx: &mut App| (plan_tab && !over_chat).then(|| problem_card(&lesson_model.page, accent, window, cx)).flatten();
@@ -145,7 +147,8 @@ fn render_space_chat(
 			let on_select_tab = Rc::new(move |tab: RightTab, _: &mut Window, cx: &mut App| {
 				tab_frame.update(cx, |f, cx| f.select_right_tab(tab_space.clone(), tab, cx));
 			});
-			let right = right_workspace_column(
+			let right = window.with_element_namespace(chat.clone(), |window| {
+				right_workspace_column(
 				RightWorkspaceModel {
 					workspace_key: progress_model.space.id.clone(),
 					space_color: Some(progress_model.space.color_index),
@@ -163,7 +166,8 @@ fn render_space_chat(
 				},
 				window,
 				cx,
-			);
+				)
+			});
 			Some(right)
 		}
 		None => {
@@ -174,6 +178,7 @@ fn render_space_chat(
 				let on_select_tab = Rc::new(move |tab: RightTab, _: &mut Window, cx: &mut App| {
 					tab_frame.update(cx, |f, cx| f.select_right_tab(tab_space.clone(), tab, cx));
 				});
+				window.with_element_namespace(chat.clone(), |window| {
 				right_workspace_column(
 					RightWorkspaceModel {
 						workspace_key: progress_model.space.id.clone(),
@@ -193,6 +198,7 @@ fn render_space_chat(
 					window,
 					cx,
 				)
+				})
 			})
 		}
 	};

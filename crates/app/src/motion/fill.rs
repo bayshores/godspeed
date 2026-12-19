@@ -16,13 +16,13 @@ use crate::look::moves::Move;
 /// child must sit at its top left, since the others are measured from it.
 pub(crate) fn sliding(id: &str, list: Div, picked: Option<usize>, tone: Hsla, radius: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
 	let mv = cx.look().moves.fill;
-	slide(id, list, picked, mv, move |at| div().rounded(radius).bg(tone).w(at.size.width).h(at.size.height), window, cx)
+	slide(id, list, picked, (mv, true), move |at| div().rounded(radius).bg(tone).w(at.size.width).h(at.size.height), window, cx)
 }
 
 /// `list` with `glass` (its fill, tint and rim) behind its child `picked`, as `sliding`.
 pub(crate) fn sliding_glass(id: &str, list: Div, picked: Option<usize>, glass: Glass, window: &mut Window, cx: &mut App) -> AnyElement {
 	let mv = cx.look().moves.fill;
-	slide(id, list, picked, mv, move |at| div().w(at.size.width).h(at.size.height).child(crate::kit::glass::backdrop(glass)), window, cx)
+	slide(id, list, picked, (mv, true), move |at| div().w(at.size.width).h(at.size.height).child(crate::kit::glass::backdrop(glass)), window, cx)
 }
 
 /// `list` with the picked part of a pick-one set behind its child `picked`: a key's glass in the
@@ -39,7 +39,7 @@ pub(crate) fn sliding_pick(id: &str, list: Div, picked: Option<usize>, radius: P
 /// gliding to the next one at hover speed. The same rule for `list` as in `sliding`.
 pub(crate) fn sliding_hover(id: &str, list: Div, picked: Option<usize>, tone: Hsla, window: &mut Window, cx: &mut App) -> AnyElement {
 	let mv = cx.look().moves.hover.enter;
-	slide(id, list, picked, mv, move |at| div().w(at.size.width).h(at.size.height).child(pixel::notched_backdrop(tone, None)), window, cx)
+	slide(id, list, picked, (mv, false), move |at| div().w(at.size.width).h(at.size.height).child(pixel::notched_backdrop(tone, None)), window, cx)
 }
 
 /// A pop-up's list of `rows` with the menus' gliding highlight under the one the pointer is over,
@@ -71,31 +71,44 @@ pub(crate) fn hover_list(id: &str, rows: Vec<AnyElement>, tone: Hsla, window: &m
 /// drawn at, and the place the row was measured at.
 #[derive(Clone, Copy)]
 struct Stood {
-	picked: usize,
+	row: usize,
 	aimed: Bounds<Pixels>,
 	drawn: Bounds<Pixels>,
 	seen: Bounds<Pixels>,
 }
 
-fn slide(id: &str, list: Div, picked: Option<usize>, mv: Move, shape: impl FnOnce(Bounds<Pixels>) -> Div, window: &mut Window, cx: &mut App) -> AnyElement {
+/// `fades` says whether a list's fill fades out where it stood when nothing is picked, and fades in
+/// where it is picked again, not gliding in from where it stood. A row of tabs always has a pick, so
+/// only a list of rows ever takes the fade; a menu's highlight comes and goes with the pointer at once.
+/// The fill's state belongs to `id`, so a list that another list replaces needs an `id` that names
+/// what it belongs to, or the new list would light where the old one's fill stood.
+fn slide(id: &str, list: Div, picked: Option<usize>, (mv, fades): (Move, bool), shape: impl FnOnce(Bounds<Pixels>) -> Div, window: &mut Window, cx: &mut App) -> AnyElement {
 	let lit = ElementId::Name(format!("lit:{id}").into());
 	let id = ElementId::Name(format!("fill:{id}").into());
 	let (fill, measured) = window.with_element_namespace(id.clone(), |window| {
 		let measured = window.use_keyed_state("measured", cx, |_, _| Vec::<Bounds<Pixels>>::new());
-		let target = picked.and_then(|at| measured.read(cx).get(at).copied());
-		let fill = target.map(|target| {
+		// The row the fill last stood on, which it fades out on when nothing is picked, and fades in
+		// on, not gliding from there, when something is picked again.
+		let last = window.use_keyed_state("last", cx, |_, _| None::<Stood>);
+		let stood = *last.read(cx);
+		let key = cx.look().moves.key;
+		let shown = to("shown", if picked.is_some() || !fades { 1. } else { 0. }, key, Travel::Tone, window, cx).clamp(0., 1.);
+		let from_none = fades && stood.is_none();
+		let on = picked.or_else(|| stood.map(|stood| stood.row).filter(|_| fades));
+		let target = on.and_then(|at| measured.read(cx).get(at).copied()).filter(|_| picked.is_some() || shown > 0.);
+		let fill = on.zip(target).map(|(row, target)| {
 			// A fill that rests on its row goes where the row goes (one above it leaving), not on a
 			// move that starts slowly again each frame. The row's place was measured a frame ago,
 			// so the fill aims a frame ahead along the row's way. The pick counts as the same row
 			// when its place is within a few points of where the fill stood, though a row above it
 			// is gone from the list and its index has moved.
-			let last = window.use_keyed_state("last", cx, |_, _| None::<Stood>);
-			let following = (*last.read(cx)).filter(|stood| near(stood.aimed, stood.drawn, 0.5) && (picked == Some(stood.picked) || near(target, stood.drawn, 10.)));
+			let following = stood.filter(|stood| near(stood.aimed, stood.drawn, 0.5) && (row == stood.row || near(target, stood.drawn, 10.)));
 			let aim = following.map_or(target, |stood| Bounds { origin: target.origin + (target.origin - stood.seen.origin), size: target.size });
-			let at = to("slide", aim, if following.is_some() { Move::NONE } else { mv }, Travel::Place, window, cx);
-			last.update(cx, |last, _| *last = picked.map(|picked| Stood { picked, aimed: aim, drawn: at, seen: target }));
-			shape(at).absolute().left(at.origin.x).top(at.origin.y).id(lit).test_support()
+			let at = to("slide", aim, if following.is_some() || from_none || picked.is_none() { Move::NONE } else { mv }, Travel::Place, window, cx);
+			(Stood { row, aimed: aim, drawn: at, seen: target }, shape(at).absolute().left(at.origin.x).top(at.origin.y).when(shown < 1., |fill| fill.opacity(shown)).id(lit).test_support())
 		});
+		last.update(cx, |last, _| *last = fill.as_ref().map(|(stood, _)| *stood));
+		let fill = fill.map(|(_, shape)| shape);
 		(fill, measured)
 	});
 	let list = list.on_children_prepainted(move |children, window, cx| {

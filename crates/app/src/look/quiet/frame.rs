@@ -230,7 +230,7 @@ fn plugin_tabs_bar(
 		let place = Place::Plugin { space: space.id.clone(), plugin: plugin.id.clone() };
 		tabs.push(tab_key("head", &thing, plugin.label.clone(), picked, cx).on_click(go_to(frame, place, window)).into_any_element());
 	}
-	let row = tab_row_sliding((reg("head:tabs"), "space-tabs"), tabs, picked_idx, window, cx)
+	let row = tab_row_sliding((reg("head:tabs"), &format!("space-tabs:{}", space.id)), tabs, picked_idx, window, cx)
 		.max_w(page_max_w)
 		.mx_auto();
 	div().id(reg("head")).w_full().flex_none().pt(px(16.)).px(side).child(row).test_support().into_any_element()

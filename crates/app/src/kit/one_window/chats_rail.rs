@@ -92,7 +92,7 @@ fn chats_list(spec: &ChatsRailSpec<'_>, rows: &SpaceRows<'_>, named: &Named, mov
 		.collect();
 	boxed.extend(no_chats(page, rows.space, rows.chats.is_empty().then_some(filtering), quiet_ink, moving, window, cx));
 	let list = v_flex().w_full().gap(px(ROW_GAP)).children(boxed);
-	let body = sliding(&format!("{page}-chats"), list, active_idx, raised, radius, window, cx);
+	let body = sliding(&format!("{page}-chats:{}", rows.space), list, active_idx, raised, radius, window, cx);
 	let show_toggle = !filtering && (rows.total_chats > rows.chats.len() || rows.chats_expanded);
 	let toggle_row = all_chats_row(page, rows.space, show_toggle.then_some((rows.total_chats, rows.chats_expanded)), spec.on_toggle_all_chats.clone(), (leaving, moving), window, cx);
 	v_flex().w_full().gap(px(UNDER_HEAD)).child(body).children(toggle_row).into_any_element()
