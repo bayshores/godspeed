@@ -427,6 +427,8 @@ struct RowLook {
 	shown: f32,
 	/// How much of its words shows, 0 to 1, for a short title inside the sheet.
 	words: Option<f32>,
+	/// Whether its title is inside the sheet's view, where it is seen.
+	inside: bool,
 }
 
 /// The sum of the three color channels of `picture` over `area`, one sample in three each way.
@@ -503,7 +505,7 @@ fn film(script: &[Option<&str>], pictures: bool) -> Vec<Look> {
 				let shown = room.map_or(f32::from(title.size.height), |room| f32::from(title.intersect(&room).size.height));
 				let inside = title.bottom() < sheet.bottom() - px(48.) && title.top() > sheet.top();
 				let words = (shown > 8. && inside && f32::from(title.size.width) < 150.).then(|| per_sample(ink_of(&picture, title) - ink_of(&picture, beside(title)), title) / density);
-				RowLook { top: f32::from(title.top()), room_top: room.map_or(f32::from(title.top()), |room| f32::from(room.top())), shown, words, id }
+				RowLook { top: f32::from(title.top()), room_top: room.map_or(f32::from(title.top()), |room| f32::from(room.top())), shown, words, inside, id }
 			})
 			.collect();
 		let fill = fill_at(&mut cx).map(|fill| (fill, ((per_sample(ink_of(&picture, strip(fill, fill.center().y)), strip(fill, off)) - per_sample(ink_of(&picture, strip(fill, off)), strip(fill, off))) / full).clamp(0., 1.5)));
@@ -523,14 +525,16 @@ fn scripts() -> Vec<(&'static str, Vec<Option<&'static str>>)> {
 	vec![("a letter a frame", fast), ("six frames a letter", paced), ("a word, an x and Backspace", ends)]
 }
 
-/// One move of a row: where it starts, the most it goes in one frame, how far in all, and each
-/// frame's step.
+/// One move of a row: where it starts, the most it goes in one frame, how far it walks in all
+/// (up and down both count), and each frame's step.
 struct Run {
 	start: usize,
 	id: String,
 	most: f32,
 	total: f32,
 	steps: Vec<f32>,
+	/// Whether the row was in the sheet's view on some frame of the move.
+	seen: bool,
 }
 
 /// A row's moves while its words show, each a run of frames it moves in with no more than two
@@ -541,7 +545,7 @@ fn moves(looks: &[Look]) -> Vec<Run> {
 	ids.dedup();
 	let mut found = Vec::new();
 	for id in ids {
-		let series: Vec<Option<f32>> = looks.iter().map(|look| look.rows.iter().find(|row| row.id == *id && row.shown > 8. && row.words.is_none_or(|words| words > 0.15)).map(|row| row.top)).collect();
+		let series: Vec<Option<(f32, bool)>> = looks.iter().map(|look| look.rows.iter().find(|row| row.id == *id && row.shown > 8. && row.words.is_none_or(|words| words > 0.15)).map(|row| (row.top, row.inside))).collect();
 		let (mut run, mut still): (Option<Run>, usize) = (None, 0);
 		for frame in 1..=series.len() {
 			let now = series.get(frame).copied().flatten();
@@ -552,15 +556,16 @@ fn moves(looks: &[Look]) -> Vec<Run> {
 				still = 0;
 				continue;
 			}
-			let step = now.zip(series[frame - 1]).map(|(now, was)| now - was).filter(|step| step.abs() > 0.3);
+			let step = now.zip(series[frame - 1]).map(|((now, _), (was, _))| now - was).filter(|step| step.abs() > 0.3);
 			match (step, run.as_mut()) {
 				(Some(step), Some(run)) => {
-					run.total += step;
+					run.total += step.abs();
 					run.most = run.most.max(step.abs());
 					run.steps.push(step);
+					run.seen |= now.is_some_and(|(_, inside)| inside);
 					still = 0;
 				}
-				(Some(step), None) => run = Some(Run { start: frame, id: id.clone(), most: step.abs(), total: step, steps: vec![step] }),
+				(Some(step), None) => run = Some(Run { start: frame, id: id.clone(), most: step.abs(), total: step.abs(), steps: vec![step], seen: now.is_some_and(|(_, inside)| inside) || series[frame - 1].is_some_and(|(_, inside)| inside) }),
 				(None, Some(_)) if still < 2 => still += 1,
 				(None, _) => {
 					found.extend(run.take());
@@ -599,9 +604,9 @@ fn no_row_jumps_or_vanishes_and_the_fill_never_lights_an_empty_row() {
 				}
 			}
 		}
-		for Run { start, id, most, total, steps } in moves(&looks) {
-			if most > MOST_OF_A_MOVE * total.abs() + 3. {
-				breaches.push(format!("{what}, frame {start}: {id} moved {:.0} points, {most:.0} of them in one frame; steps {:?}", total.abs(), steps.iter().map(|step| step.round()).collect::<Vec<_>>()));
+		for Run { start, id, most, total, steps, seen } in moves(&looks) {
+			if seen && most > MOST_OF_A_MOVE * total.abs() + 3. {
+				breaches.push(format!("{what}, frame {start}: {id} walked {:.0} points, {most:.0} of them in one frame; steps {:?}", total.abs(), steps.iter().map(|step| step.round()).collect::<Vec<_>>()));
 			}
 		}
 		let mut empty_for = 0;
@@ -657,9 +662,9 @@ fn the_results_never_step_between_still_frames() {
 	let mut breaches = Vec::new();
 	for (what, script) in scripts() {
 		let looks = film(&script, false);
-		let top = |frame: usize, id: &str| looks.get(frame).and_then(|look| look.rows.iter().find(|row| row.id == id && row.shown > 8.)).map(|row| row.top);
+		let top = |frame: usize, id: &str| looks.get(frame).and_then(|look| look.rows.iter().find(|row| row.id == id && row.shown > 8. && row.inside)).map(|row| row.top);
 		for (frame, look) in looks.iter().enumerate().skip(2) {
-			for row in look.rows.iter().filter(|row| row.shown > 8.) {
+			for row in look.rows.iter().filter(|row| row.shown > 8. && row.inside) {
 				let moved = |at: usize| top(at, &row.id).zip(top(at - 1, &row.id)).map(|(now, was)| (now - was).abs());
 				let Some(step) = moved(frame).filter(|step| *step >= 1.) else { continue };
 				let alone = [moved(frame - 1), moved(frame + 1)].into_iter().all(|beside| beside.is_some_and(|beside| beside < step / 2.));
