@@ -50,6 +50,7 @@ mod screens_graph_facts;
 mod screens_graph_feel;
 mod screens_graph_shapes;
 mod screens_graph_spaces;
+mod screens_dock_edge;
 mod screens_haptics;
 mod screens_journey;
 mod screens_lesson_close;

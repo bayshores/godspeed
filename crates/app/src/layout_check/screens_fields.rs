@@ -27,7 +27,7 @@ use crate::kit::files_in::{DropSpec, PickOptions, drop_zone, pick_paths};
 use crate::kit::fold::{FoldSpec, fold};
 use crate::kit::keymap::Dismiss;
 use crate::kit::keys;
-use crate::kit::pane::{PaneBounds, PaneSpec, resizable_pane};
+use crate::kit::pane::{OnResize, PaneBounds, PaneEdge, PaneSpec, resizable_pane};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
@@ -190,10 +190,11 @@ impl Render for FieldsHarness {
 			.child(Words::new("Side pane", Role::Section, text_one).named(PAGE, "pane-title"))
 			.child(Words::new(format!("{} pt wide", self.pane_width.round() as i32), Role::Ui, text_three).named(PAGE, "pane-width"))
 			.test_support();
+		let set_width: OnResize = Rc::new(move |next, _, cx| entity.update(cx, |this, cx| { this.pane_width = next; cx.notify(); }));
 		let pane = resizable_pane(
 			PaneSpec { page: PAGE, thing: "edge".into(), width: self.pane_width, bounds: PANE_BOUNDS },
 			pane_body,
-			Rc::new(move |next, _, cx| entity.update(cx, |this, cx| { this.pane_width = next; cx.notify(); })),
+			PaneEdge { resize: set_width.clone(), reset: set_width, grab: Rc::new(|_| {}) },
 			window, cx,
 		);
 		h_flex()

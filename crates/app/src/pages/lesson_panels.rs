@@ -16,6 +16,7 @@ use crate::bridge;
 use crate::derive::lesson_dock::{LessonDocument, PieceBox, ProblemPlace, document_choices, parse_source_citation, problem_place, scroll_target, shown_document};
 use crate::frame::keep_later;
 use crate::kit::dialog::Open;
+use crate::kit::pane::PaneGlide;
 use crate::motion::scroll::{self, Glide};
 use crate::view_state::{OpenRightFile, dock_key};
 use gs_json::{Json, Obj};
@@ -59,6 +60,8 @@ pub(crate) struct LessonPanels {
 	pub(crate) doc_scroll: ScrollHandle,
 	/// The page view's glide to a cited page.
 	pub(crate) doc_glide: Glide,
+	/// The dock's width on its way back to its first width, while its edge is double-clicked.
+	dock_glide: Option<PaneGlide>,
 	pub(crate) doc_pages: HashMap<(SharedString, usize), Arc<[u8]>>,
 	doc_tasks: HashMap<(SharedString, usize), Task<()>>,
 	_docs_load: Task<()>,
@@ -78,6 +81,7 @@ impl LessonPanels {
 			doc_page: 1,
 			doc_scroll: ScrollHandle::new(),
 			doc_glide: Glide::default(),
+			dock_glide: None,
 			doc_pages: HashMap::new(),
 			doc_tasks: HashMap::new(),
 			_docs_load: Task::ready(()),
@@ -95,10 +99,22 @@ impl LessonPanels {
 		self.picked_doc_id = None;
 		self.doc_page = 1;
 		self.doc_glide = Glide::default();
+		self.dock_glide = None;
 		self.doc_pages.clear();
 		self.doc_tasks.clear();
 		self._docs_load = Task::ready(());
 		self._export = Task::ready(());
+	}
+
+	/// The dock's width as of this frame while it glides, moved on once before anything reads the
+	/// width; `None` once it has landed, with the trackpad's tap, or when it does not glide.
+	pub(crate) fn dock_width_gliding(&mut self, window: &mut Window, cx: &App) -> Option<f32> {
+		let glide = self.dock_glide.as_mut()?;
+		if glide.advance(window, cx) {
+			self.dock_glide = None;
+			return None;
+		}
+		Some(glide.shown())
 	}
 
 	/// Cancels in-flight PDF page renders when leaving the lesson.
@@ -344,10 +360,22 @@ impl LessonPage {
 
 	/// Closes the docked Document panel.
 	pub(crate) fn close_dock(&mut self, cx: &mut Context<Self>) {
+		self.panels.dock_glide = None;
 		if std::mem::take(&mut self.panels.document_asked) {
 			self.keep_dock(cx);
 			cx.notify();
 		}
+	}
+
+	/// Glides the dock's width from `from` to `to`; the owner has saved `to`.
+	pub(crate) fn glide_dock(&mut self, from: f32, to: f32, cx: &mut Context<Self>) {
+		self.panels.dock_glide = Some(PaneGlide::start(from, to, cx));
+		cx.notify();
+	}
+
+	/// Ends a glide where it is drawn, as a drag takes the edge, and says that width.
+	pub(crate) fn stop_dock_glide(&mut self) -> Option<f32> {
+		self.panels.dock_glide.take().map(|glide| glide.shown().round())
 	}
 
 	/// Selects a different PDF file inside the Document panel.
