@@ -312,3 +312,47 @@ fn the_first_chats_read_never_fade_in_over_words_about_none() {
 		assert_eq!(none, 0, "frame {frame}: words about no chats are drawn as the chats land");
 	}
 }
+
+/// When the list grows, the room opens and the sheet's edge reaches the new rows before their
+/// words come in: no row shows clear letters while the edge cuts it by more than a sliver, so no
+/// half word shows.
+/// The most a strip of letters may stand out from bare glass, a sum of the three colors a sample, before it reads as letters.
+const CLEAR: f32 = 20.;
+
+#[test]
+fn a_list_that_grows_shows_no_letters_cut_by_the_sheets_edge() {
+	let (mut cx, window, _) = opened();
+	type_in(&mut cx, window, "practice set 29");
+	settle(&mut cx, window);
+	let (mut breaches, mut cut_seen) = (Vec::new(), 0);
+	// One row grows to eleven: the edge has far to go.
+	cx.update_window(window, |_, window, cx| window.press("backspace", cx)).unwrap();
+	for frame in 0..60 {
+		step_frame(&mut cx, window);
+		if frame % 4 == 0 {
+			headless::save_picture(&mut cx, window, &format!("search-grow-{frame:02}"));
+		}
+		let edge = cx.update_window(window, |_, window, _| window.find(reg("sheet:search")).bounds().bottom()).unwrap();
+		let titles: Vec<Bounds<Pixels>> = cx
+			.update_window(window, |_, window, _| {
+				window.elements().into_iter().filter_map(|el| match el.path().last() {
+					Some(ElementId::Name(name)) if name.starts_with("cut:search:lesson-") && !name.contains("-leaving-") => Some(el.bounds()),
+					_ => None,
+				}).collect()
+			})
+			.unwrap();
+		for title in titles.into_iter().filter(|title| title.bottom() - edge > px(4.) && title.top() < edge) {
+			cut_seen += 1;
+			// What shows of the title above the edge, and as much glass beside it with no words.
+			let shown = Bounds { origin: title.origin, size: size(title.size.width, edge - title.top()) };
+			let bare = Bounds { origin: point(title.left() + px(300.), title.top()), size: shown.size };
+			let samples = (f32::from(shown.size.width) / 3.).ceil() * (f32::from(shown.size.height) / 3.).ceil();
+			let clear = (ink(&mut cx, window, "search-grow", shown) - ink(&mut cx, window, "search-grow-bare", bare)) / samples;
+			if clear > CLEAR {
+				breaches.push(format!("frame {frame}: a title cut {:.1} points short by the edge shows its letters at {clear:.0}", f32::from(title.bottom() - edge)));
+			}
+		}
+	}
+	assert!(cut_seen > 0, "no row was cut by the sheet's edge as the list grew, so the check saw nothing");
+	assert!(breaches.is_empty(), "letters showed cut by the sheet's edge:\n{}", breaches.join("\n"));
+}

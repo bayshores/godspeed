@@ -55,7 +55,17 @@ const SHORTCUT: &str = "chats-search";
 /// As wide as the approved board's sheet.
 const WIDTH: f32 = 560.;
 /// Old results and new swap over this long on a straight line, so no frame is empty.
-pub(crate) const SWAP: Move = Move::ms(160, Curve::Linear);
+const SWAP_MS: u64 = 160;
+pub(crate) const SWAP: Move = Move::ms(SWAP_MS, Curve::Linear);
+/// How long the old rows stand alone while the sheet's edge, which glides on `moves.glide`,
+/// reaches the new rows of a list that grows, so their letters never show cut by it.
+const ROOM_MS: u64 = 180;
+const GROW: Move = Move::ms(ROOM_MS + SWAP_MS, Curve::Linear);
+
+/// How far the swap has come when `along` of `GROW` has: none while the room opens.
+fn after_room(along: f64) -> f64 {
+	((along * (ROOM_MS + SWAP_MS) as f64 - ROOM_MS as f64) / SWAP_MS as f64).clamp(0., 1.)
+}
 
 /// The next open holds only the chats in no space: set by Unsorted chats, taken by the open.
 #[derive(Default)]
@@ -94,6 +104,15 @@ struct Results {
 }
 
 impl Results {
+	/// How many lines the rows take: a space's name and each of its chats, or the one line that says
+	/// there are none.
+	fn lines(&self) -> usize {
+		if self.groups.is_empty() {
+			return 1;
+		}
+		self.groups.iter().map(|group| group.lessons.len() + usize::from(self.heads)).sum()
+	}
+
 	/// Whether both list the same chats in the same order, or both list none and say the same
 	/// words. A chat whose found words changed is the same row: it changes in place.
 	fn same_rows(&self, other: &Results) -> bool {
@@ -195,9 +214,13 @@ impl SearchState {
 		if next.same_rows(&shown) {
 			return self.change.renew(next);
 		}
+		let grows = next.lines() > shown.lines();
 		self.change.renew(Results { seen, ..shown });
+		// A list with more lines opens its room first and only then fades in; a shorter one fades
+		// first and the sheet closes its room after.
+		let pace = if grows { Pace::Along(GROW, after_room) } else { Pace::Along(SWAP, |along| along) };
 		let (now, back) = (seconds_since(self.epoch, cx), next.clone());
-		self.change.go(next, 0., (cx.reduce_motion(), Pace::Along(SWAP, |along| along)), now, move |left| left.same_rows(&back));
+		self.change.go(next, 0., (cx.reduce_motion(), pace), now, move |left| left.same_rows(&back));
 	}
 
 	/// Ranks the chats for the field's words and lights the first row.
