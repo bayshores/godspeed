@@ -11,6 +11,7 @@ use super::teacher_text::{FoundAgain, LETTER_FADE, LETTERS_A_SECOND, SourceOpene
 use crate::headless;
 use crate::kit::reg;
 use crate::look::ActiveLook as _;
+use crate::motion::scroll::Glide;
 
 /// The text in a scrolling column, as the lesson draws a passage.
 struct Column {
@@ -29,7 +30,7 @@ fn open(cx: &mut HeadlessAppContext, text: &str, height: f32) -> (AnyWindowHandl
 	let scroll = ScrollHandle::new();
 	let column = scroll.clone();
 	let (window, view) = headless::open(cx, size(px(720.), px(height)), move |_, cx| {
-		let text = cx.new(|cx| TeacherText::new(&text, Some(reveal_in(column.clone())), cx));
+		let text = cx.new(|cx| TeacherText::new(&text, Some(reveal_in(column.clone(), Glide::default())), cx));
 		cx.new(|_| Column { scroll: column, text })
 	});
 	settle(cx, window);
@@ -284,7 +285,7 @@ fn a_streamed_reply_shows_its_letters_one_after_another_and_its_last_word_once_w
 	// A reply starts as the lesson starts one: an empty passage its first words are pushed to.
 	let column = ScrollHandle::new();
 	let (window, view) = headless::open(&mut cx, size(px(720.), px(120.)), move |_, cx| {
-		let text = cx.new(|cx| TeacherText::streaming("", Some(reveal_in(column.clone())), cx));
+		let text = cx.new(|cx| TeacherText::streaming("", Some(reveal_in(column.clone(), Glide::default())), cx));
 		cx.new(|_| Column { scroll: column, text })
 	});
 	settle(&mut cx, window);

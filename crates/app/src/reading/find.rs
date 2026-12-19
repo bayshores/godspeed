@@ -1,6 +1,11 @@
-//! Find in the teacher's text: every place a word shows in the text as drawn.
+//! Find in the chat: every place a word shows in a text as drawn, and how words drawn outside the
+//! teacher's text light them.
 
 use std::ops::Range;
+
+use gpui_kit::{App, HighlightStyle, SharedString};
+
+use super::band::find_tone;
 
 /// The byte ranges where `word` shows in `text`, ignoring the case of ASCII letters, without
 /// overlaps.
@@ -21,6 +26,25 @@ pub(crate) fn places(text: &str, word: &str) -> Vec<Range<usize>> {
 		}
 	}
 	found
+}
+
+/// How Find lights `word` in words drawn outside the teacher's text, as a passage lights it: each
+/// of `words`' places, counted in order across them all, the one numbered `shown` strongly.
+pub(crate) fn lights(words: &[SharedString], word: &str, shown: Option<usize>, cx: &App) -> Vec<Vec<(Range<usize>, HighlightStyle)>> {
+	let mut place = 0;
+	words
+		.iter()
+		.map(|text| {
+			places(text, word)
+				.into_iter()
+				.map(|range| {
+					let tone = find_tone(Some(place) == shown, cx);
+					place += 1;
+					(range, HighlightStyle { background_color: Some(tone), ..HighlightStyle::default() })
+				})
+				.collect()
+		})
+		.collect()
 }
 
 #[cfg(test)]

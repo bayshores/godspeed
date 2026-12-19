@@ -2,12 +2,13 @@
 //! collapsible 1-line `.lh-well` answered cards with subtle wash flash on submit, solid verdict
 //! chips, and smooth height-glide thinking rows with rotating `PixelIcon::Chevron`.
 
+use std::ops::Range;
 use std::time::Duration;
 
 use gpui_kit::base::Interpolate as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Entity, Hsla, SharedString, TestSupportExt as _, Window, div, px, relative};
+use gpui_kit::{AnyElement, App, ElementId, Entity, HighlightStyle, Hsla, SharedString, TestSupportExt as _, Window, div, px, relative};
 
 use crate::derive::learner_files::LearnerFile;
 use crate::derive::lesson::Verdict;
@@ -16,7 +17,7 @@ use crate::kit::message_files::message_files;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::pixel;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
-use crate::kit::tool_words::tool_words;
+use crate::kit::tool_words::{is_plain, tool_words};
 use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{clipping, ctl, reg};
 use crate::look::ActiveLook as _;
@@ -52,12 +53,12 @@ pub(crate) fn flash_share(linear: f32, reduced: bool) -> f32 {
 	(1. - easing(Curve::Bezier(0.2, 0., 0., 1.)).sample(settle)).clamp(0., 1.)
 }
 
-/// The learner's words and files, `at` in the column, as wide as they need up to 82 % of it, on an
-/// glass tile.
-pub(crate) fn plate(words: &SharedString, files: &[LearnerFile], at: usize, window: &mut Window, cx: &mut App) -> AnyElement {
+/// The learner's words and files, `at` in the column, as wide as they need up to 82 % of it, on a
+/// glass tile, with the places Find lights in the words.
+pub(crate) fn plate(words: &SharedString, files: &[LearnerFile], at: usize, lit: Vec<(Range<usize>, HighlightStyle)>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let files = message_files("lesson", at, files, window, cx);
 	let tokens = &cx.look().tokens;
-	let words = (!words.is_empty()).then(|| Words::new(words.clone(), Role::Reading, tokens.text.one).named("lesson", &format!("plate-{at}")).wraps().selectable());
+	let words = (!words.is_empty()).then(|| Words::new(words.clone(), Role::Reading, tokens.text.one).named("lesson", &format!("plate-{at}")).wraps().selectable().highlighted(lit));
 	let plate = div()
 		.id(reg(&format!("lesson:plate-{at}")))
 		.max_w(relative(0.82))
@@ -78,7 +79,11 @@ pub(crate) fn plate(words: &SharedString, files: &[LearnerFile], at: usize, wind
 /// legible from frame 0, soft wash flash on fresh submit, 1-line summary that expands smoothly via
 /// `glide`, and saved learner thinking behind a collapsible toggle. Returns `(card_bg, element)`
 /// so the caller's `glide_card` paints the notched card backdrop once across the gliding height.
-pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usize, released: Option<Moment>, window: &mut Window, cx: &mut App) -> (Hsla, AnyElement) {
+/// Find lights its places in the question and the answer: `lit` holds them for the question, then
+/// for the answer.
+pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usize, released: Option<Moment>, lit: Vec<Vec<(Range<usize>, HighlightStyle)>>, window: &mut Window, cx: &mut App) -> (Hsla, AnyElement) {
+	let mut lit = lit.into_iter();
+	let (question_lit, answer_lit) = (lit.next().unwrap_or_default(), lit.next().unwrap_or_default());
 	let open_state = window.use_keyed_state(ElementId::Name(format!("answered-open:{}", block.tool_call_id).into()), cx, |_, _| false);
 	let open = *open_state.read(cx);
 
@@ -132,10 +137,10 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 	});
 
 	let role = if open { Role::Talk } else { Role::Ui };
-	let summary_question = tool_text(&format!("answered-{at}-q"), &block.question, (role, q_ink, !open), window, cx);
+	let summary_question = tool_text(&format!("answered-{at}-q"), &block.question, (role, q_ink, !open), question_lit, window, cx);
 
-	let show_given = !(block.dont_know && block.verdict.is_some());
-	let compact_answer = (!open && show_given).then(|| summary_answer(block, at, a_ink, window, cx)).flatten().map(|answer| div().max_w(relative(0.42)).min_w_0().child(answer));
+	let show_given = block.shows_given();
+	let compact_answer = (!open && show_given).then(|| summary_answer(block, at, a_ink, answer_lit.clone(), window, cx)).flatten().map(|answer| div().max_w(relative(0.42)).min_w_0().child(answer));
 
 	let chevron = PixelIcon::new(PixelGlyph::Chevron).rotate(if open { 270 } else { 90 }).color(q_ink);
 	let toggle_state = open_state.clone();
@@ -165,7 +170,7 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 		.children(compact_answer)
 		.child(toggle_btn);
 
-	let details = open.then(|| answered_details(block, (at, show_given), (a_ink, right), window, cx));
+	let details = open.then(|| answered_details(block, (at, show_given), (a_ink, right), answer_lit, window, cx));
 	let thinking = block
 		.thinking
 		.as_ref()
@@ -258,16 +263,16 @@ pub(crate) fn concluded(block: &ConcludedRecord, at: usize, window: &mut Window,
 }
 
 /// A quiet line of what happened to the lesson itself, such as "Problem 3 discarded" or "Stopped".
-pub(crate) fn aside(line: &SharedString, at: usize, cx: &App) -> AnyElement {
+pub(crate) fn aside(line: &SharedString, at: usize, lit: Vec<(Range<usize>, HighlightStyle)>, cx: &App) -> AnyElement {
 	let ink = cx.look().tokens.text.two;
-	div().id(reg(&format!("lesson:aside-{at}"))).w_full().child(Words::new(line.clone(), Role::Ui, ink).named("lesson", &format!("aside-{at}")).wraps()).test_support().into_any_element()
+	div().id(reg(&format!("lesson:aside-{at}"))).w_full().child(Words::new(line.clone(), Role::Ui, ink).named("lesson", &format!("aside-{at}")).wraps().highlighted(lit)).test_support().into_any_element()
 }
 
-fn answered_details(block: &AnsweredBlock, (at, show_given): (usize, bool), (a_ink, status_right): (Hsla, Hsla), window: &mut Window, cx: &mut App) -> AnyElement {
-	let given = show_given.then(|| shown_answer(block, at, a_ink, window, cx)).flatten();
+fn answered_details(block: &AnsweredBlock, (at, show_given): (usize, bool), (a_ink, status_right): (Hsla, Hsla), answer_lit: Vec<(Range<usize>, HighlightStyle)>, window: &mut Window, cx: &mut App) -> AnyElement {
+	let given = show_given.then(|| shown_answer(block, at, a_ink, answer_lit, window, cx)).flatten();
 	let right = block.verdict.filter(|verdict| !matches!(*verdict, Verdict::Right | Verdict::Skipped)).and_then(|_| {
 		let right_el = if let Some(text) = &block.right_text {
-			tool_text(&format!("answered-{at}-right"), text, (Role::Talk, a_ink, false), window, cx)
+			tool_text(&format!("answered-{at}-right"), text, (Role::Talk, a_ink, false), Vec::new(), window, cx)
 		} else if let Some(typed) = &block.typed_right {
 			drawn(typed, a_ink)
 		} else {
@@ -279,15 +284,15 @@ fn answered_details(block: &AnsweredBlock, (at, show_given): (usize, bool), (a_i
 }
 
 /// The folded card's answer, on one line cut to its room.
-fn summary_answer(block: &AnsweredBlock, at: usize, ink: Hsla, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+fn summary_answer(block: &AnsweredBlock, at: usize, ink: Hsla, lit: Vec<(Range<usize>, HighlightStyle)>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	if block.dont_know {
-		return Some(Words::new(gs_core::session::turn_cause::DONT_KNOW, Role::Ui, ink).named("lesson", &format!("answered-{at}")).cut().into_any_element());
+		return Some(Words::new(gs_core::session::turn_cause::DONT_KNOW, Role::Ui, ink).named("lesson", &format!("answered-{at}")).cut().highlighted(lit).into_any_element());
 	}
 	if let Some(typed) = &block.typed_answer {
 		// Drawn math has no ellipsis: the row shows its start and clips the rest, on purpose.
 		return Some(clipping(div(), &format!("lesson:answered-{at}-typed")).w_full().min_w_0().child(drawn(typed, ink)).test_support().into_any_element());
 	}
-	block.answer_text.as_ref().map(|text| tool_text(&format!("answered-{at}"), text, (Role::Ui, ink, true), window, cx))
+	block.answer_text.as_ref().map(|text| tool_text(&format!("answered-{at}"), text, (Role::Ui, ink, true), lit, window, cx))
 }
 
 /// Converts simple inline TeX (percentages, conditional bars, basic operators/Greek letters) into
@@ -331,8 +336,12 @@ fn simple_inline_math_text(text: &str) -> Option<String> {
 }
 
 /// Words a tool wrote, with any math in them drawn: on one line cut to its room, or wrapping with
-/// the math fitted to the card.
-fn tool_text(name: &str, text: &SharedString, (role, ink, one_line): (Role, Hsla, bool), window: &mut Window, cx: &mut App) -> AnyElement {
+/// the math fitted to the card. Plain words carry the places Find lights in them, `lit`.
+fn tool_text(name: &str, text: &SharedString, (role, ink, one_line): (Role, Hsla, bool), lit: Vec<(Range<usize>, HighlightStyle)>, window: &mut Window, cx: &mut App) -> AnyElement {
+	if is_plain(text) {
+		let words = Words::new(text.clone(), role, ink).named("lesson", name).highlighted(lit);
+		return if one_line { words.cut() } else { words.wraps() }.into_any_element();
+	}
 	if !one_line {
 		return tool_words("lesson", name, text, (role, ink), window, cx);
 	}
@@ -415,15 +424,15 @@ pub(crate) fn thinking_row(
 	box_el.test_support().into_any_element()
 }
 
-fn shown_answer(block: &AnsweredBlock, at: usize, ink: Hsla, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+fn shown_answer(block: &AnsweredBlock, at: usize, ink: Hsla, lit: Vec<(Range<usize>, HighlightStyle)>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let tokens = &cx.look().tokens;
 	if block.dont_know {
-		return Some(Words::new(gs_core::session::turn_cause::DONT_KNOW, Role::Talk, tokens.text.two).named("lesson", &format!("answered-{at}")).into_any_element());
+		return Some(Words::new(gs_core::session::turn_cause::DONT_KNOW, Role::Talk, tokens.text.two).named("lesson", &format!("answered-{at}")).highlighted(lit).into_any_element());
 	}
 	if let Some(typed) = &block.typed_answer {
 		return Some(drawn(typed, ink));
 	}
-	block.answer_text.as_ref().map(|text| tool_text(&format!("answered-{at}"), text, (Role::Talk, ink, false), window, cx))
+	block.answer_text.as_ref().map(|text| tool_text(&format!("answered-{at}"), text, (Role::Talk, ink, false), lit, window, cx))
 }
 
 /// Math typed as an answer, drawn as the writing box's band drew it, on a line of its own; source

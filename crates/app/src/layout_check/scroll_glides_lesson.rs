@@ -15,7 +15,7 @@ use super::lesson_views::load_arrival;
 use super::reach::click_in_sight;
 use super::screens_lesson_layout::answered_lesson;
 use super::scroll_glides::{bounds, down, film, glided, next_frame, wheel, zen_step};
-use super::{HEIGHT, frames_asked_at_rest, open_in, resize, settle, views};
+use super::{HEIGHT, frames_asked_at_rest, open_in, resize, settle, step_asked, views};
 use crate::headless;
 use crate::kit::ctl;
 use crate::motion::scroll;
@@ -179,6 +179,44 @@ fn going_back_to_an_answer_glides_the_chat_to_its_card() {
 	}
 }
 
+/// The Latest key pressed while the chat still glides back to an answer: the chat turns toward its
+/// end on the frame the press draws or the next one the window asks for, does not glide on up to
+/// the answer first, and rests at its end, following it.
+#[test]
+fn the_latest_key_right_after_going_back_to_an_answer_moves_at_once() {
+	let (mut cx, window, page, column) = chat(HEIGHT, false);
+	cx.update(|cx| page.update(cx, |page, cx| page.reveal_answer(SharedString::from("tc_3"), cx)));
+	let seen = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| window.try_find(ctl("lesson", LATEST)).is_some_and(|key| key.visible())).unwrap();
+	let mut shown = false;
+	for _ in 0..40 {
+		next_frame(&mut cx, window);
+		if seen(&mut cx) {
+			shown = true;
+			break;
+		}
+	}
+	assert!(shown, "the Latest key did not come as the chat went back to the answer");
+	// The key's room opens and then it fades in, about a fifth of a second, before it is pressed.
+	for _ in 0..24 {
+		next_frame(&mut cx, window);
+	}
+	assert!(cx.update(|cx| page.read(cx).moves.glide.gliding()), "the chat was no longer on its way to the answer as the key came");
+	let at_press = down(&column);
+	click_in_sight(&mut cx, window, ctl("lesson", LATEST));
+	assert!(cx.update(|cx| page.read(cx).following), "the press did not reach the Latest key");
+	let mut places = vec![down(&column)];
+	for frame in 0..6 {
+		step_asked(&mut cx, window);
+		headless::save_picture(&mut cx, window, &format!("scroll-latest-after-answer-{frame:03}"));
+		places.push(down(&column));
+	}
+	assert!(places[..2].iter().any(|place| place - at_press > 0.5), "the chat did not turn toward its end at once: {at_press}, then {places:?}");
+	assert!(places.windows(2).all(|pair| pair[1] >= pair[0] - 0.01), "the chat went on up toward the answer after the press: {at_press}, then {places:?}");
+	settle(&mut cx, window);
+	let (at, end) = (down(&column), f32::from(column.max_offset().y));
+	assert!((at - end).abs() < 0.5 && cx.update(|cx| page.read(cx).following), "the chat did not come to rest at its end, following it: at {at}, the end {end}");
+}
+
 /// Where each passage of the chat is drawn, down the chat.
 fn passages(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Vec<Bounds<Pixels>> {
 	let mut drawn: Vec<Bounds<Pixels>> = cx
@@ -249,17 +287,22 @@ fn emptiest(cx: &mut HeadlessAppContext, window: AnyWindowHandle, column: &Scrol
 }
 
 /// In a chat too long to build every block, no frame of a far move shows the chat empty: going back
-/// to an early answer, the Latest key three and a half screens up, and the follow's jump to the end
-/// as a narrower window rewraps the chat build the blocks where the view is in the very frame it
-/// moves there, with motion and under Reduce Motion.
+/// to an early answer, Find for an early check, the Latest key three and a half screens up, and the
+/// follow's jump to the end as a narrower window rewraps the chat build the blocks where the view
+/// is in the very frame it moves there, with motion and under Reduce Motion.
 #[test]
 fn no_frame_of_a_far_move_in_a_long_chat_is_empty() {
 	for reduce in [false, true] {
-		for what in ["answer", "latest", "narrower"] {
+		for what in ["answer", "find", "latest", "narrower"] {
 			let (mut cx, window, page, column) = if what == "latest" { scrolled_up_chat(700., reduce, 3.5) } else { chat(700., reduce) };
 			let from = down(&column);
 			match what {
 				"answer" => cx.update(|cx| page.update(cx, |page, cx| page.reveal_answer(SharedString::from("tc_3"), cx))),
+				"find" => {
+					cx.update_window(window, |_, window, cx| page.update(cx, |page, cx| page.toggle_find(window, cx))).unwrap();
+					cx.update_window(window, |_, window, cx| window.input("Check question 2?", cx)).unwrap();
+					cx.run_until_parked();
+				}
 				"latest" => click_in_sight(&mut cx, window, ctl("lesson", LATEST)),
 				_ => resize(&mut cx, window, size(px(760.), px(700.))),
 			}

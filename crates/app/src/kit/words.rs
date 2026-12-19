@@ -458,7 +458,7 @@ impl RenderOnce for Words {
 		let kind = if matches!(self.fit, Fit::Cut | Fit::Fades | Fit::Clamped(_)) { "cut" } else { "txt" };
 		let full = self.text.clone();
 		let text: AnyElement = match (&self.name, self.selectable) {
-			(Some(name), true) => SelectableText::new(ElementId::Name(format!("sel:{name}").into()), self.text).into_any_element(),
+			(Some(name), true) => SelectableText::new(ElementId::Name(format!("sel:{name}").into()), self.text).highlights(self.highlights).into_any_element(),
 			_ if !self.highlights.is_empty() => StyledText::new(self.text).with_highlights(self.highlights).into_any_element(),
 			_ => self.text.into_any_element(),
 		};

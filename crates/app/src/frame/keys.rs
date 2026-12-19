@@ -327,6 +327,13 @@ impl Frame {
 				return;
 			}
 		}
+		// The chat's Find is a layer over the page, so it closes before the page's own Esc, which
+		// stops a running reply.
+		if self.in_lesson() && self.lesson.read(cx).find.is_some() {
+			self.lesson.update(cx, |lesson, cx| lesson.close_find(cx));
+			window.focus(&self.focus, cx);
+			return;
+		}
 		if window.context_stack().iter().any(|context| context.contains("Input") || context.contains("TimeField")) {
 			window.focus(&self.focus, cx);
 			return;

@@ -91,6 +91,23 @@ pub(crate) struct AnsweredBlock {
 }
 
 impl AnsweredBlock {
+	/// Whether its card shows the learner's answer: one not known and judged shows only its verdict.
+	pub(crate) fn shows_given(&self) -> bool {
+		!(self.dont_know && self.verdict.is_some())
+	}
+
+	/// The learner's answer as its card writes it in words, if it does: math typed as an answer is
+	/// drawn instead.
+	pub(crate) fn answer_words(&self) -> Option<SharedString> {
+		if !self.shows_given() {
+			return None;
+		}
+		if self.dont_know {
+			return Some(gs_core::session::turn_cause::DONT_KNOW.into());
+		}
+		self.answer_text.clone()
+	}
+
 	pub(crate) fn from_record(record: AnsweredRecord) -> Self {
 		let (answer_text, typed_answer) = if record.is_choice || record.dont_know {
 			(record.given_text, None)
@@ -159,14 +176,16 @@ pub(crate) struct LessonPlanSnapshot {
 }
 
 /// How the reading column moves during this visit: the view's glide to its end while it follows,
-/// its glide to a block asked for, and when the blocks that came arrived. Another chat starts them
-/// over.
+/// its glide to a block asked for, Find's glide to a place, and when the blocks that came arrived.
+/// Another chat starts them over.
 #[derive(Default)]
 pub(crate) struct ColumnMoves {
 	/// A cell, since each draw places the view while it holds the page only to read it.
 	pub(crate) follow: Cell<Follow>,
 	/// The view's glide to a block: an answer gone back to, a check pinned to the top.
 	pub(crate) glide: Glide,
+	/// Find's glide to a place it found, which every passage and Find's own reveal share.
+	pub(crate) find: Glide,
 	/// The block the view glides to once a layout has placed it, by its place among the column's
 	/// children.
 	pub(crate) to_block: Cell<Option<usize>>,

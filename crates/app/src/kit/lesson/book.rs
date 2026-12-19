@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Hsla, Pixels, ScrollEvent, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Bounds, Entity, Hsla, Pixels, ScrollEvent, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px, size};
 
 use super::check_card::check_card;
 use super::up_next::up_next_card;
@@ -29,7 +29,8 @@ use crate::kit::words::{Role, in_role};
 use crate::look::ActiveLook as _;
 use crate::motion::Travel;
 use crate::motion::glide::{glide, glide_card, glide_open_held};
-use crate::pages::lesson::{Block, LessonModel, LessonPage, Waits, Work};
+use crate::pages::lesson::{Block, LessonModel, LessonPage, Waits, Work, shown_words};
+use crate::reading::Reveal;
 
 /// The reading column's widest at the usual text size: about 65 letters of reading text a line.
 const MEASURE: f32 = 668.;
@@ -85,13 +86,15 @@ pub(crate) fn place_column(handle: &ScrollHandle, page: &Entity<LessonPage>, gli
 	if let Some(block) = moves.to_block.take().and_then(|at| handle.bounds_for_item(at)) {
 		moves.glide.to(block.top() - handle.bounds().top());
 	}
-	if moves.glide.gliding() {
-		moves.glide.drive(handle, window, cx);
-		return;
-	}
 	if !following {
+		moves.glide.drive(handle, window, cx);
+		moves.find.drive(handle, window, cx);
 		return;
 	}
+	// The chat follows its end again (the Latest key, a message sent), so the follow takes the view
+	// over from a glide still on its way, on this draw.
+	moves.glide.stop();
+	moves.find.stop();
 	// The last draw placed the view, so a view above that place now was moved with no wheel
 	// (the scrollbar dragged, or a selection carried past the edge): stop following.
 	if placed && follow.placed(handle) + handle.offset().y > AT_END {
@@ -169,6 +172,24 @@ pub(crate) fn turn_panel(parts: &TurnParts, window: &mut Window, cx: &mut App) -
 /// Culling threshold for long lesson reading columns; short lessons render all blocks directly.
 const CULL_BLOCKS_OVER: usize = 24;
 const BLOCK_CULL_OVERSCAN: f32 = 600.0;
+/// How much of a block's top Find shows, as it shows a line of a passage, when it finds a place in
+/// the block's words.
+const FOUND_ROOM: f32 = 48.;
+
+/// A block holding the place Find is at, outside the teacher's text, glided to by its top once it
+/// is laid out; a passage glides to its own line.
+fn shown_by_find(built: AnyElement, reveal: Option<&Reveal>) -> AnyElement {
+	let Some(reveal) = reveal.cloned() else { return built };
+	div()
+		.w_full()
+		.on_children_prepainted(move |shown, window, _| {
+			if let Some(block) = shown.first() {
+				reveal.show(Bounds::new(block.origin, size(block.size.width, block.size.height.min(px(FOUND_ROOM)))), window);
+			}
+		})
+		.child(built)
+		.into_any_element()
+}
 
 #[derive(Clone, Copy)]
 enum StreamSlot {
@@ -194,6 +215,8 @@ fn render_lesson_block(
 	cx: &mut App,
 ) -> AnyElement {
 	let space_color = model.space.as_ref().map(|s| s.color_index);
+	// Find lights its places in the words a block shows outside the teacher's text.
+	let mut lit = model.page.read(cx).find.as_ref().map(|find| find.lights(at, &shown_words(block), cx)).unwrap_or_default().into_iter();
 	let (label, content, apart) = match block {
 		Block::Passage { label, text } => {
 			// A passage superseded by a later block has finished streaming: its last word shows,
@@ -219,19 +242,19 @@ fn render_lesson_block(
 			(None, visual_figure(&model.page, fig, &format!("visual-{at}"), spot, cx), BLOCKS_APART)
 		}
 		Block::Demo(demo) => (None, demo_block(model, demo, at, !seen.work.as_ref().is_some_and(|w| w.turn_live), cx), BLOCKS_APART),
-		Block::Plate(words, files) => (None, plate(words, files, at, window, cx), BLOCKS_APART),
+		Block::Plate(words, files) => (None, plate(words, files, at, lit.next().unwrap_or_default(), window, cx), BLOCKS_APART),
 		Block::Answered(block) => {
 			let released = seen.filed_moments.get(&block.tool_call_id).copied();
-			let (card_bg, card) = answered(&model.page, block, at, released, window, cx);
+			let (card_bg, card) = answered(&model.page, block, at, released, lit.collect(), window, cx);
 			// Shares the exact `check:{tool_call_id}` glide key with the active check card so
 			// submitting or skipping smoothly collapses `340 pt -> 44 pt` with a full card fill.
 			let glided = glide_card(&format!("check:{}", block.tool_call_id), card_bg, card, window, cx);
 			(None, glided, BLOCKS_APART)
 		}
 		Block::Concluded(block) => (None, concluded(block, at, window, cx), BLOCKS_APART),
-		Block::Aside(line) => (None, aside(line, at, cx), BLOCKS_APART),
+		Block::Aside(line) => (None, aside(line, at, lit.next().unwrap_or_default(), cx), BLOCKS_APART),
 		Block::Thinking { id, text } => (None, thinking_row(&model.page, id, &format!("thinking-{at}"), text, (true, false), window, cx), BLOCKS_APART),
-		Block::UpNext { title } => (None, up_next_card(title, at, cx), STEPS_APART),
+		Block::UpNext { title } => (None, up_next_card(title, at, lit.next().unwrap_or_default(), cx), STEPS_APART),
 	};
 	// A block that came during this visit rises in. A passage shows letter by letter instead, and a
 	// check's answer and a problem's close keep their own motion.
@@ -267,7 +290,7 @@ fn plan_stream_viewport(
 	seen: &LessonSeen,
 	band: ViewportBand,
 	height_cache: &BlockHeightCache,
-	gliding: bool,
+	(gliding, found): (bool, Option<usize>),
 	cx: &App,
 ) -> Vec<ViewportSlot> {
 	let count = slots.len();
@@ -282,7 +305,8 @@ fn plan_stream_viewport(
 			let h = height_cache.height_or(at, estimated_block_height(&seen.blocks[at]));
 			let is_streaming = matches!(&seen.blocks[at], Block::Passage { text, .. } if text.read(cx).is_streaming());
 			let is_gliding_card = gliding && matches!(&seen.blocks[at], Block::Answered(b) if seen.filed_moments.contains_key(&b.tool_call_id));
-			let pinned = pos == 0 || pos + 2 >= count || is_streaming || is_gliding_card;
+			// The block of Find's place is built wherever it is, so its place can be glided to.
+			let pinned = pos == 0 || pos + 2 >= count || is_streaming || is_gliding_card || Some(at) == found;
 			(h, pinned)
 		}
 	})
@@ -316,9 +340,10 @@ pub(crate) fn reading_column(
 		slots.push(StreamSlot::ActiveCheck);
 	}
 
-	let (chat_id, find_open, reveal_target, pending_check_scroll) = {
+	let (chat_id, found, reveal_target, pending_check_scroll) = {
 		let page = model.page.read(cx);
-		(page.chat_id.clone(), page.find.is_some(), page.take_reveal_scroll(), page.pending_check_scroll.get())
+		let found = page.find.as_ref().and_then(|find| Some((find.block()?, find.reveal.clone())));
+		(page.chat_id.clone(), found, page.take_reveal_scroll(), page.pending_check_scroll.get())
 	};
 	let short_check_scroll = pending_check_scroll && active_asking.is_some() && window.viewport_size().height <= px(SHORT_CHECK_SCROLL_MAX_H);
 	// Keep pinning the active check to the top across its 220 ms height glide so short windows
@@ -334,7 +359,11 @@ pub(crate) fn reading_column(
 
 	let render_slot = |slot: StreamSlot, pos: usize, window: &mut Window, cx: &mut App| -> (AnyElement, usize) {
 		match slot {
-			StreamSlot::Block(at) => (render_lesson_block(model, seen, &seen.blocks[at], (at, pos == 0, show_step_heads), window, cx), at),
+			StreamSlot::Block(at) => {
+				let built = render_lesson_block(model, seen, &seen.blocks[at], (at, pos == 0, show_step_heads), window, cx);
+				let reveal = found.as_ref().filter(|(block, _)| *block == at && !matches!(seen.blocks[at], Block::Passage { .. })).map(|(_, reveal)| reveal);
+				(shown_by_find(built, reveal), at)
+			}
 			StreamSlot::ActiveCheck => {
 				let Some(asking) = active_asking else {
 					return (div().into_any_element(), ACTIVE_CHECK_CACHE_KEY);
@@ -347,7 +376,7 @@ pub(crate) fn reading_column(
 		}
 	};
 
-	let cull_band = (!find_open && reveal_target.is_none() && !short_check_scroll && slots.len() > CULL_BLOCKS_OVER)
+	let cull_band = (reveal_target.is_none() && !short_check_scroll && slots.len() > CULL_BLOCKS_OVER)
 		.then(|| ViewportBand::from_scroll(&seen.column, BLOCK_CULL_OVERSCAN))
 		.flatten();
 	let mut items = Vec::new();
@@ -355,7 +384,7 @@ pub(crate) fn reading_column(
 	if let Some(band) = cull_band {
 		let plan = {
 			let cache = height_cache.borrow();
-			plan_stream_viewport(&slots, seen, band, &cache, gliding, cx)
+			plan_stream_viewport(&slots, seen, band, &cache, (gliding, found.as_ref().map(|(block, _)| *block)), cx)
 		};
 		for slot in plan {
 			match slot {
