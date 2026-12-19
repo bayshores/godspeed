@@ -11,9 +11,14 @@ type Tops = Vec<BTreeMap<String, (f32, f32)>>;
 /// The rows under `prefix` for `frames` frames: the first is the one the last action drew, the rest
 /// only the frames the window asks for (a frame not drawn repeats the one before).
 fn track(cx: &mut HeadlessAppContext, window: AnyWindowHandle, prefix: &str, frames: usize) -> Tops {
+	track_by(cx, window, prefix, frames, false)
+}
+
+/// As `track`, drawing every frame when `every`, as a film of the window does.
+fn track_by(cx: &mut HeadlessAppContext, window: AnyWindowHandle, prefix: &str, frames: usize, every: bool) -> Tops {
 	let mut film: Tops = Vec::new();
 	for at in 0..frames {
-		let drew = if at == 0 {
+		let drew = if at == 0 || every {
 			step_frame(cx, window);
 			true
 		} else {
@@ -53,8 +58,11 @@ fn none_jumps(what: &str, film: &Tops) {
 /// cleared: the rows come back in their places and never jump.
 #[test]
 fn rows_never_jump_when_find_is_cleared_after_the_lists_changed_under_it() {
-	for width in WIDTHS {
-		let (mut cx, window, frame) = open_space(width);
+	for (width, height) in [(1100., 600.), (2200., 1200.)] {
+		let now = clock::now_ms();
+		let (mut cx, window, frame) = open_in(size(px(width), px(height)), move |_| one_window_snapshot(now, 0, false, false), Place::Space { id: PROB.into(), page: SpacePage::Progress });
+		settle(&mut cx, window);
+		show_sidebar(&mut cx, window);
 		cx.update_window(window, |_, window, cx| window.press("cmd-f", cx)).unwrap();
 		cx.update_window(window, |_, window, cx| window.input("Lec", cx)).unwrap();
 		for _ in 0..3 {
@@ -67,8 +75,8 @@ fn rows_never_jump_when_find_is_cleared_after_the_lists_changed_under_it() {
 			step_frame(&mut cx, window);
 		}
 		click(&mut cx, window, ctl("sidebar", "find-clear"));
-		let film = track(&mut cx, window, "room:sidebar:", 200);
-		none_jumps(&format!("Find cleared at {width}"), &film);
+		let film = track_by(&mut cx, window, "room:sidebar:", 200, true);
+		none_jumps(&format!("Find cleared at {width}x{height}"), &film);
 		settle(&mut cx, window);
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the sidebar asks for frames at rest after Find was cleared");
 	}
