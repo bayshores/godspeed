@@ -1,5 +1,5 @@
-//! What a glass part is made of: a see-through fill, a 1 px rim that fades from its top to its
-//! foot, its corners, and the panel's shadow. `kit::glass` paints one.
+//! What a glass part is made of: a see-through fill lit from above, a 1 px rim that fades from its
+//! top to its foot, its corners, and the panel's shadow. `kit::glass` paints one.
 
 use gpui_kit::{Hsla, Pixels};
 
@@ -10,10 +10,19 @@ pub(crate) struct Rim {
 	pub(crate) bottom: Hsla,
 }
 
+/// The light from above on a fill: how much lighter it is at its top, and darker at its bottom,
+/// than its value, as a change of its alpha.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Light {
+	pub(crate) top: f32,
+	pub(crate) bottom: f32,
+}
+
 /// One glass part. `tint` is a trace of the open space's color laid over the fill.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct Glass {
 	pub(crate) fill: Hsla,
+	pub(crate) light: Light,
 	pub(crate) tint: Option<Hsla>,
 	pub(crate) rim: Option<Rim>,
 	pub(crate) radius: Pixels,
@@ -26,18 +35,18 @@ pub(crate) struct Glass {
 }
 
 impl Glass {
-	pub(crate) const fn new(fill: Hsla, tint: Option<Hsla>, rim: Option<Rim>, radius: Pixels, shadow: bool) -> Self {
+	pub(crate) const fn new(fill: Hsla, light: Light, tint: Option<Hsla>, rim: Option<Rim>, radius: Pixels) -> Self {
 		#[cfg(all(test, target_os = "macos"))]
-		return Self { fill, tint, rim, radius, shadow, panel: false };
+		return Self { fill, light, tint, rim, radius, shadow: false, panel: false };
 		#[cfg(not(all(test, target_os = "macos")))]
-		Self { fill, tint, rim, radius, shadow }
+		Self { fill, light, tint, rim, radius, shadow: false }
 	}
 
-	pub(crate) const fn panel(fill: Hsla, tint: Option<Hsla>, rim: Option<Rim>, radius: Pixels) -> Self {
+	pub(crate) const fn panel(fill: Hsla, light: Light, tint: Option<Hsla>, rim: Option<Rim>, radius: Pixels) -> Self {
 		#[cfg(all(test, target_os = "macos"))]
-		return Self { fill, tint, rim, radius, shadow: true, panel: true };
+		return Self { fill, light, tint, rim, radius, shadow: true, panel: true };
 		#[cfg(not(all(test, target_os = "macos")))]
-		Self { fill, tint, rim, radius, shadow: true }
+		Self { fill, light, tint, rim, radius, shadow: true }
 	}
 }
 

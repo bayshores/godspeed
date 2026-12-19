@@ -236,9 +236,8 @@ fn faded_key(page: &str, key: RowKey, small: bool, going: bool, space_color: Opt
 	let made = made.fill_share(if tile { lit } else { 1. }).disabled(off || going).dims(dim).child(Words::new(words, role, ink).named(page, thing));
 	let made = if off || going { made } else { made.on_click(move |_, window, cx| on_press(window, cx)) };
 	let fading = 1. - lit;
-	let under = (tile && lit < 1.).then(|| {
-		div().absolute().top_0().left_0().right_0().bottom_0().child(pixel::key_backdrop(tokens.glass.tile.fill.opacity(fading), tokens.radius.key))
-	});
+	let plate = crate::look::glass::Glass { radius: tokens.radius.key, ..tokens.glass.tile };
+	let under = (tile && lit < 1.).then(|| div().absolute().inset_0().opacity(fading).child(crate::kit::glass::backdrop(plate)));
 	// The tile and the plate keep their own key state, so neither's fill tween starts from the other's color.
 	div().id(if tile { "tile" } else { "plate" }).relative().flex_none().children(under).child(made).into_any_element()
 }

@@ -17,6 +17,7 @@ use self::sky::{OB_EASE_OUT, breathing_dot, constellation_sky};
 use super::agent_card::{draw_agent_card, draw_agent_compact};
 use super::field::field;
 use super::files_in::{DropSpec, drop_zone};
+use super::glass;
 use super::keys::{self, Key, KeyKind};
 use super::popup;
 use super::sheet::sheet;
@@ -25,6 +26,7 @@ use super::words::{Role, Words};
 use super::{ctl, reg, reg_fills};
 use crate::frame::window::MAC_TITLE_STRIP;
 use crate::look::ActiveLook as _;
+use crate::look::glass::Glass;
 use crate::look::moves::Move;
 use crate::motion::Travel;
 use crate::motion::moment::Moment;
@@ -158,21 +160,14 @@ fn draw_step_bar(at: u8, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let mark = |num: u8, label: &'static str| {
 		let here = at == num;
-		let badge_bg = if here { tokens.glass.lit.fill } else { tokens.surface.sheet };
 		let label_fg = if here { tokens.text.one } else { tokens.text.two };
+		let badge = div().relative().size(px(28.)).flex().items_center().justify_center().rounded(tokens.radius.block);
+		// The step you are on wears the lit glass, as a step's number in a lesson does.
+		let badge = if here { badge.child(glass::backdrop(Glass { radius: tokens.radius.block, ..tokens.glass.lit })) } else { badge.bg(tokens.surface.sheet) };
 		h_flex()
 			.items_center()
 			.gap(px(10.))
-			.child(
-				div()
-					.size(px(28.))
-					.flex()
-					.items_center()
-					.justify_center()
-					.rounded(tokens.radius.block)
-					.bg(badge_bg)
-					.child(Words::new(num.to_string(), Role::Count, tokens.text.one).named(PAGE, &format!("step-num-{num}"))),
-			)
+			.child(badge.child(Words::new(num.to_string(), Role::Count, tokens.text.one).named(PAGE, &format!("step-num-{num}"))))
 			.child(Words::new(label, Role::Ui, label_fg).named(PAGE, &format!("step-lbl-{num}")))
 	};
 

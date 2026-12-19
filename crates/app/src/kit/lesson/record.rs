@@ -97,7 +97,7 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 
 	let (plate_fill, text_one, text_two, (right, soon, wrong), (right_wash, wrong_wash), selected, chip_h, window_page) = {
 		let t = &cx.look().tokens;
-		(t.glass.tile.fill, t.text.one, t.text.two, (t.status.right, t.status.soon, t.status.wrong), (t.status.right_wash, t.status.wrong_wash), t.surface.selected, t.size.chip, t.page())
+		(t.glass.card.fill, t.text.one, t.text.two, (t.status.right, t.status.soon, t.status.wrong), (t.status.right_wash, t.status.wrong_wash), t.surface.selected, t.size.chip, t.page())
 	};
 	let card_bg = flash_tone.map_or(plate_fill, |tone| plate_fill.interpolate(&tone, flash));
 	let q_ink = text_two;
@@ -200,7 +200,7 @@ pub(crate) fn concluded(block: &ConcludedRecord, at: usize, window: &mut Window,
 	let open = *open_state.read(cx);
 	let (plate_fill, text_one, text_two, (status_right, right_wash), selected, chip_h, window_page) = {
 		let t = &cx.look().tokens;
-		(t.glass.tile.fill, t.text.one, t.text.two, (t.status.right, t.status.right_wash), t.surface.selected, t.size.chip, t.page())
+		(t.glass.card.fill, t.text.one, t.text.two, (t.status.right, t.status.right_wash), t.surface.selected, t.size.chip, t.page())
 	};
 	let chip = block.outcome.map(|outcome| {
 		let (bg, fg) = if outcome.solved() { (right_wash, status_right) } else { (selected, text_two) };

@@ -13,7 +13,9 @@ use gs_core::messages::citations::{CiteMark, replace_cite_marks};
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::band::{Bands, on_band};
+use crate::kit::glass::{self, pushed};
 use crate::look::ActiveLook as _;
+use crate::look::glass::Glass;
 use crate::motion::{self, Travel};
 
 /// The inline HTML a mark becomes on its way into the Markdown view, which parses it as one node.
@@ -223,10 +225,10 @@ impl SourceMarks {
 		let hovered_tx = self.hovered.clone();
 		let hovered = *hovered_state.read(cx);
 		let hover_write = hovered_state;
-		let (ui_font, rest_bg, hover_bg, rest_ink, hover_ink, hover_mv) = {
+		let (ui_font, tile, push, rest_ink, hover_ink, hover_mv) = {
 			let look = cx.look();
 			let t = &look.tokens;
-			(t.fonts.ui, t.glass.tile.fill, t.glass.tile_hover(), t.text.one, t.text.max, look.moves.hover)
+			(t.fonts.ui, Glass { radius: t.radius.mark_key, ..t.glass.tile }, t.glass.push, t.text.one, t.text.max, look.moves.hover)
 		};
 		let mv = if hovered { hover_mv.enter } else { hover_mv.leave };
 		let (t_hover, lift) = window.with_element_namespace(("source-mark", number), |window| {
@@ -234,7 +236,7 @@ impl SourceMarks {
 			let lift = motion::to("chip-lift", if hovered { 1. } else { 0. }, mv, Travel::Place, window, cx).clamp(0., 1.);
 			(tone, lift)
 		});
-		let bg = rest_bg.interpolate(&hover_bg, t_hover);
+		let chip_glass = pushed(tile, &push, t_hover);
 		let ink = rest_ink.interpolate(&hover_ink, t_hover);
 		let body_px = f32::from(context.font_size());
 		let chip_font = px((body_px * 0.78).clamp(11.5, 16.));
@@ -248,8 +250,7 @@ impl SourceMarks {
 			.test_support()
 			.h(px(chip_h))
 			.px(px(7.))
-			.rounded(px(6.))
-			.bg(bg)
+			.relative()
 			.flex()
 			.items_center()
 			.font_family(ui_font)
@@ -272,6 +273,7 @@ impl SourceMarks {
 					eprintln!("[reading] source mark {number} was clicked after its text closed");
 				}
 			})
+			.child(glass::backdrop(chip_glass))
 			.child(chip_text);
 		let outer = div().ml(px(2.)).mr(px(0.)).h(px(outer_h)).pt(px(1. - lift)).pb(px(lift)).flex().items_center().child(chip);
 		on_band(outer, px(outer_h), px(baseline), self.bands.band(node), context, window, cx)

@@ -25,6 +25,16 @@ pub(crate) fn sliding_glass(id: &str, list: Div, picked: Option<usize>, glass: G
 	slide(id, list, picked, mv, move |at| div().w(at.size.width).h(at.size.height).child(crate::kit::glass::backdrop(glass)), window, cx)
 }
 
+/// `list` with the picked part of a pick-one set behind its child `picked`: a key's glass in the
+/// pick's white (`tokens.choice.picked`), rounded by `radius`, as `sliding`.
+pub(crate) fn sliding_pick(id: &str, list: Div, picked: Option<usize>, radius: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
+	let glass = {
+		let tokens = &cx.look().tokens;
+		Glass { fill: tokens.choice.picked, radius, ..tokens.glass.tile }
+	};
+	sliding_glass(id, list, picked, glass, window, cx)
+}
+
 /// A menu's highlight: a notched fill in `tone` behind the row under the pointer or the keys,
 /// gliding to the next one at hover speed. The same rule for `list` as in `sliding`.
 pub(crate) fn sliding_hover(id: &str, list: Div, picked: Option<usize>, tone: Hsla, window: &mut Window, cx: &mut App) -> AnyElement {

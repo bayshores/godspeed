@@ -15,7 +15,7 @@ use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, Words};
 use super::{ctl, focus};
 use crate::look::ActiveLook as _;
-use crate::motion::fill::sliding;
+use crate::motion::fill::sliding_pick;
 use crate::motion::{self, Travel};
 
 /// Callback invoked when a switch toggles to a new state.
@@ -99,9 +99,9 @@ pub(crate) fn switch(
 		.into_any_element()
 }
 
-/// A segmented choice: a well in `tokens.choice.fill` whose picked option sits on a sliding fill in
-/// `tokens.choice.picked`, the others lifting as rows under the pointer. Its keys are a key high, and
-/// the well is their height and its gap above and below.
+/// A segmented choice: a well in `tokens.choice.fill` whose picked option sits on a sliding key's
+/// glass in `tokens.choice.picked`, the others lifting as rows under the pointer. Its keys are a key
+/// high, and the well is their height and its gap above and below.
 pub(crate) fn segmented(
 	id: &str,
 	page: &'static str,
@@ -111,11 +111,11 @@ pub(crate) fn segmented(
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
-	let (fill, picked_tone, gap, inner_radius, unpicked_ink) = {
+	let (fill, gap, inner_radius, unpicked_ink) = {
 		let tokens = &cx.look().tokens;
 		let look = &tokens.choice;
 		let unpicked_ink = tokens.panel_ink(tokens.text.two, look.fill, gpui_kit::white().opacity(tokens.glass.push.hover));
-		(look.fill, look.picked, look.gap, tokens.radius.mark_key, unpicked_ink)
+		(look.fill, look.gap, tokens.radius.mark_key, unpicked_ink)
 	};
 	let count = options.len();
 	let active = picked.min(count.saturating_sub(1));
@@ -146,7 +146,7 @@ pub(crate) fn segmented(
 		})
 		.collect();
 	let list = h_flex().gap(gap).items_center().children(items);
-	let body = sliding(id, list, (count > 0).then_some(active), picked_tone, inner_radius, window, cx);
+	let body = sliding_pick(id, list, (count > 0).then_some(active), inner_radius, window, cx);
 	div()
 		.id(ElementId::Name(format!("choice:{id}").into()))
 		.role(A11yRole::RadioGroup)

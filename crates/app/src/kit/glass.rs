@@ -10,12 +10,9 @@ use gpui_kit::{
 	Window, canvas, linear_color_stop, linear_gradient, point, px, quad, transparent_black,
 };
 
-use crate::look::glass::{Glass, Push, Rim};
+use crate::look::glass::{Glass, Light, Push, Rim};
 use crate::look::tint::mix;
 
-/// How much whiter a white fill is at its top, and darker at its foot, than its value; a black
-/// fill the other way.
-const DEPTH: f32 = 0.02;
 /// A rim's bands: at most this many, one per this much alpha it fades through, and none shorter
 /// than this many points.
 const RIM_BANDS: usize = 12;
@@ -82,21 +79,41 @@ pub(crate) fn between(a: Glass, b: Glass, t: f32) -> Glass {
 	};
 	let fill = if a.fill.a == 0. { gone(b.fill) } else { a.fill };
 	let to_fill = if b.fill.a == 0. { gone(a.fill) } else { b.fill };
-	Glass { fill: mix(fill, to_fill, t), tint, rim, ..b }
+	let light = Light { top: a.light.top + (b.light.top - a.light.top) * t, bottom: a.light.bottom + (b.light.bottom - a.light.bottom) * t };
+	Glass { fill: mix(fill, to_fill, t), light, tint, rim, ..b }
 }
 
 fn mix_rim(a: Rim, b: Rim, t: f32) -> Rim {
 	Rim { top: mix(a.top, b.top, t), bottom: mix(a.bottom, b.bottom, t) }
 }
 
-/// A flat fill made to read as lit from above.
-fn lit_from_above(fill: Hsla) -> Background {
-	if fill.a <= 0. {
-		return fill.into();
+/// `glass`'s fill and tint as one background, lit from above by its `light`. The light changes the
+/// part's own fill and the tint is laid over it after, so the pointer's white never turns the light.
+fn lit_from_above(glass: &Glass) -> Background {
+	if glass.fill.a <= 0. {
+		return as_drawn(*glass).into();
 	}
-	let lighter = if fill.l > 0.5 { DEPTH } else { -DEPTH };
-	let at = |change: f32| Hsla { a: (fill.a + change).clamp(0., 1.), ..fill };
-	linear_gradient(180., linear_color_stop(at(lighter), 0.), linear_color_stop(at(-lighter), 1.))
+	let at = |change: f32| as_drawn(Glass { fill: lighter(glass.fill, change), ..*glass });
+	linear_gradient(180., linear_color_stop(at(glass.light.top), 0.), linear_color_stop(at(-glass.light.bottom), 1.))
+}
+
+/// `fill` made lighter by `change` (darker below 0) over any ground, its alpha changing by
+/// `change`. A black fill thins its black. Any other takes white laid over it, or taken from it,
+/// which lightens or darkens it whatever its color and whatever lies beneath.
+fn lighter(fill: Hsla, change: f32) -> Hsla {
+	if fill.l <= 0. {
+		return Hsla { a: (fill.a - change).clamp(0., 1.), ..fill };
+	}
+	let alpha = (fill.a + change).clamp(0., 1.);
+	if alpha <= 0. {
+		return Hsla { a: 0., ..fill };
+	}
+	// Over a ground g the fill shows g (1 - a) + a c. White w over that, with w (1 - a) the change,
+	// is one color of alpha a + change, and a white fill stays white.
+	let white = if fill.a < 1. { change / (1. - fill.a) } else { change };
+	let rgb = fill.to_rgb();
+	let channel = |c: f32| ((fill.a * c * (1. - white) + white) / alpha).clamp(0., 1.);
+	gpui_kit::Rgba { r: channel(rgb.r), g: channel(rgb.g), b: channel(rgb.b), a: alpha }.into()
 }
 
 #[cfg(all(test, target_os = "macos"))]
@@ -122,8 +139,8 @@ pub(crate) fn paint(glass: &Glass, bounds: Bounds<Pixels>, window: &mut Window) 
 	#[cfg(all(test, target_os = "macos"))]
 	PAINTED.with_borrow_mut(|painted| painted.push((bounds, *glass)));
 	match glass.rim {
-		Some(rim) => paint_rim(rim, lit_from_above(fill), bounds, glass.radius, window),
-		None if fill.a > 0. => window.paint_quad(quad(bounds, corners, lit_from_above(fill), px(0.), transparent_black(), BorderStyle::Solid)),
+		Some(rim) => paint_rim(rim, lit_from_above(glass), bounds, glass.radius, window),
+		None if fill.a > 0. => window.paint_quad(quad(bounds, corners, lit_from_above(glass), px(0.), transparent_black(), BorderStyle::Solid)),
 		None => {}
 	}
 }
@@ -146,8 +163,8 @@ fn paint_shadow_outside(bounds: Bounds<Pixels>, radius: Pixels, window: &mut Win
 }
 
 /// How many bands draw `rim` on a part `height` tall: one per `RIM_STEP` of alpha the rim fades
-/// through, at most one per `RIM_BAND_MIN` of height and `RIM_BANDS` in all. A 40 point tile
-/// takes 3 and the panel 4, where every rim once took 12; at 2x they still read as one fade.
+/// through, at most one per `RIM_BAND_MIN` of height and `RIM_BANDS` in all. A 40 point key takes
+/// 5 and the panel 4; at 2x they still read as one fade.
 fn rim_bands(rim: Rim, height: Pixels) -> usize {
 	let by_fade = ((rim.top.a - rim.bottom.a).abs() / RIM_STEP).ceil() as usize;
 	let by_height = (f32::from(height) / RIM_BAND_MIN).floor() as usize;
@@ -304,12 +321,13 @@ mod tests {
 	}
 
 	#[test]
-	fn a_small_tile_takes_few_rim_bands_and_a_tall_panel_more() {
+	fn a_rim_takes_a_band_per_step_of_its_fade_and_no_more_than_its_height_allows() {
 		let looks = quiet::tokens().glass;
-		let tile = rim_bands(looks.tile.rim.unwrap(), px(40.));
-		let lit = rim_bands(looks.lit.rim.unwrap(), px(36.));
-		let panel = rim_bands(looks.panel.rim.unwrap(), px(600.));
-		assert!(tile <= 3 && lit <= 4 && panel <= 4 && panel > tile, "{tile} {lit} {panel}");
+		let bands = |glass: Glass, height: f32| rim_bands(glass.rim.unwrap(), px(height));
+		// A key's rim fades through 6 steps: a 40 point key has room for 5 bands, a 36 point lit
+		// tile for 4, and a tall one takes all 6. The panel's rim fades through 4.
+		let counts = (bands(looks.tile, 40.), bands(looks.lit, 36.), bands(looks.tile, 200.), bands(looks.panel, 600.));
+		assert_eq!(counts, (5, 4, 6, 4));
 	}
 
 	#[test]
