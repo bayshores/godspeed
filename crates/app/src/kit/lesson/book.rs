@@ -223,7 +223,11 @@ fn render_lesson_block(
 		.as_ref()
 		.map(|find| {
 			let words = shown_words(block);
-			(find.lights(at, &words, cx), find.going_to(at, &words))
+			let going = match block {
+				Block::Answered(done) => find.going_to(at, &done.tool_call_id, &words),
+				_ => None,
+			};
+			(find.lights(at, &words, cx), going)
 		})
 		.unwrap_or_default();
 	let mut lit = lit.into_iter();

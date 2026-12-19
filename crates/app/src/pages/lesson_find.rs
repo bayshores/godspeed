@@ -1,7 +1,7 @@
 //! Find-in-lesson state for `LessonPage`: the places of a word across every word the chat writes,
 //! marked in the teacher's passages and glided to.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -22,9 +22,10 @@ pub(crate) struct Find {
 	pub(crate) places: Vec<(usize, usize)>,
 	pub(crate) at: Option<usize>,
 	pub(crate) reveal: reading::Reveal,
-	/// Find has just gone to a place in a block's words: a folded check's card that cuts the place
-	/// off opens, once, so every place Find counts shows (`kit::lesson::unfold`).
-	pub(crate) unfold: Cell<bool>,
+	/// The check card (`tool_call_id`) Find has just gone to: if its folded line cuts the place
+	/// off, that card opens, once, so every place Find counts shows (`kit::lesson::unfold`). Going
+	/// anywhere else, or a count that moves Find to another place or card, clears it.
+	pub(crate) unfold: RefCell<Option<SharedString>>,
 	_watch: Subscription,
 }
 
@@ -41,10 +42,15 @@ impl Find {
 		reading::lights(words, &self.word, shown, cx)
 	}
 
-	/// Which of `words`, the words block `at` shows, holds the place Find has just gone to, and
-	/// where in them; none once a folded card has opened for it or let it be (`unfold`).
-	pub(crate) fn going_to(&self, at: usize, words: &[SharedString]) -> Option<(usize, Range<usize>)> {
-		let shown = self.at.and_then(|place| self.places.get(place)).filter(|(block, _)| *block == at && self.unfold.get()).map(|(_, place)| *place)?;
+	/// Which of `words`, the words check card `card_id` at block `at` shows, holds the place Find
+	/// has just gone to, and where in them; none once that card has opened for it or let it be
+	/// (`unfold`).
+	pub(crate) fn going_to(&self, at: usize, card_id: &SharedString, words: &[SharedString]) -> Option<(usize, Range<usize>)> {
+		let shown = self
+			.at
+			.and_then(|place| self.places.get(place))
+			.filter(|(block, _)| *block == at && self.unfold.borrow().as_ref() == Some(card_id))
+			.map(|(_, place)| *place)?;
 		words.iter().enumerate().flat_map(|(which, text)| places(text, &self.word).into_iter().map(move |range| (which, range))).nth(shown)
 	}
 }
@@ -124,7 +130,7 @@ impl LessonPage {
 			}
 		});
 		field.update(cx, |field, cx| field.focus(window, cx));
-		self.find = Some(Find { field, word: String::new(), places: Vec::new(), at: None, reveal, unfold: Cell::new(false), _watch: watch });
+		self.find = Some(Find { field, word: String::new(), places: Vec::new(), at: None, reveal, unfold: RefCell::new(None), _watch: watch });
 		cx.notify();
 	}
 
@@ -173,8 +179,15 @@ impl LessonPage {
 			None => (!found.is_empty()).then_some(0),
 		};
 		let target = at.and_then(|at| found.get(at).copied());
+		let target_card = self.answered_card(target);
 		if let Some(find) = &mut self.find {
 			(find.at, find.places) = (at, found);
+			// A card opens only for the exact card and place the learner went to: one the count
+			// moved Find to (including a different card shifted into the same index) opens nothing.
+			let same_card = target == was && target_card.is_some() && *find.unfold.borrow() == target_card;
+			if !same_card {
+				*find.unfold.borrow_mut() = None;
+			}
 		}
 		for (index, block) in self.blocks.iter().enumerate() {
 			if let Block::Passage { text, .. } = block {
@@ -223,6 +236,13 @@ impl LessonPage {
 		found
 	}
 
+	fn answered_card(&self, target: Option<(usize, usize)>) -> Option<SharedString> {
+		target.and_then(|(block, _)| match self.blocks.get(block) {
+			Some(Block::Answered(done)) => Some(done.tool_call_id.clone()),
+			_ => None,
+		})
+	}
+
 	/// Marks the place Find is at strongly and glides to it. The learner asked to look there, so the
 	/// chat stops following its end at once, however near the place is. A place in a passage is
 	/// glided to by its line; one in other words, by its block (`Find::reveal`).
@@ -232,9 +252,10 @@ impl LessonPage {
 			self.set_scrolled_up(true, cx);
 		}
 		let in_words = target.is_some_and(|(block, _)| !matches!(self.blocks.get(block), Some(Block::Passage { .. })));
+		let target_card = self.answered_card(target);
 		if let Some(find) = &self.find {
 			if in_words { find.reveal.seek() } else { find.reveal.rest() }
-			find.unfold.set(in_words);
+			*find.unfold.borrow_mut() = target_card;
 		}
 		for (index, block) in self.blocks.iter().enumerate() {
 			if let Block::Passage { text, .. } = block {
