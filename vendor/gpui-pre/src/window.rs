@@ -982,8 +982,20 @@ impl TooltipId {
     }
 }
 
-// Modified for godspeed: how long after a tooltip closes the next one opens at once.
-pub(crate) const TOOLTIP_WARM_FOR: Duration = Duration::from_secs(1);
+// Modified for godspeed (warm tooltip): what makes the next tooltip open at once.
+#[derive(Default)]
+struct TooltipWarmth {
+    // The last frame drew a tooltip with content.
+    shown: bool,
+    // The tooltip being laid out says it has content.
+    has_content: bool,
+    // A press or a scroll took the tooltip, so its going does not warm.
+    cooled: bool,
+    closed_at: Option<Instant>,
+}
+
+// Modified for godspeed (warm tooltip): how long after a tooltip goes the next opens at once.
+const TOOLTIP_WARM_FOR: Duration = Duration::from_secs(1);
 
 pub(crate) struct TooltipBounds {
     id: TooltipId,
@@ -1293,8 +1305,8 @@ pub struct Window {
     next_native_view_id: u64,
     pub(crate) next_tooltip_id: TooltipId,
     pub(crate) tooltip_bounds: Option<TooltipBounds>,
-    // Modified for godspeed: when a tooltip last went off the screen.
-    tooltip_closed_at: Option<Instant>,
+    // Modified for godspeed (warm tooltip): the tooltip state below.
+    tooltip_warmth: TooltipWarmth,
     pub(crate) next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>>,
     pub(crate) dirty_views: FxHashSet<EntityId>,
     focus_listeners: SingleSubscriberSet<AnyWindowFocusListener>,
@@ -2493,7 +2505,7 @@ impl Window {
             next_native_view_id: 0,
             next_tooltip_id: TooltipId::default(),
             tooltip_bounds: None,
-            tooltip_closed_at: None,
+            tooltip_warmth: TooltipWarmth::default(),
             dirty_views: FxHashSet::default(),
             focus_listeners: SingleSubscriberSet::new(),
             focus_lost_listeners: SingleSubscriberSet::new(),
@@ -4138,6 +4150,8 @@ impl Window {
     fn draw_roots(&mut self, cx: &mut App) {
         self.invalidator.set_phase(DrawPhase::Prepaint);
         self.tooltip_bounds.take();
+        // Modified for godspeed (warm tooltip).
+        let tooltip_was_shown = mem::take(&mut self.tooltip_warmth.shown);
 
         self.a11y.sync_active_flag();
         if self.a11y.is_active() {
@@ -4206,6 +4220,13 @@ impl Window {
             tooltip_element = self.prepaint_tooltip(cx);
         }
 
+        // Modified for godspeed (warm tooltip): a tooltip that showed something went off the
+        // screen, by whatever way, so the next one is warm; unless a press or a scroll took it.
+        if tooltip_was_shown && !self.tooltip_warmth.shown {
+            self.tooltip_warmth.closed_at = (!mem::take(&mut self.tooltip_warmth.cooled))
+                .then(|| cx.background_executor().now());
+        }
+
         self.mouse_hit_test = self.next_frame.hit_test(self.mouse_position);
 
         // Now actually paint the elements.
@@ -4267,6 +4288,9 @@ impl Window {
     }
 
     fn prepaint_tooltip(&mut self, cx: &mut App) -> Option<AnyElement> {
+        // Modified for godspeed (warm tooltip): the tooltip drawn, kept while the requests before
+        // it are still checked, so one whose part is no longer hovered clears.
+        let mut drawn = None;
         // Use indexing instead of iteration to avoid borrowing self for the duration of the loop.
         for tooltip_request_index in (0..self.next_frame.tooltip_requests.len()).rev() {
             let Some(Some(tooltip_request)) = self
@@ -4278,10 +4302,20 @@ impl Window {
                 log::error!("Unexpectedly absent TooltipRequest");
                 continue;
             };
-            let mut element = tooltip_request.tooltip.view.clone().into_any_element();
             let mouse_position = tooltip_request.tooltip.mouse_position;
+            if drawn.is_some() {
+                // Modified for godspeed (warm tooltip).
+                (tooltip_request.tooltip.check_visible_and_update)(
+                    Bounds::new(mouse_position, Size::default()),
+                    self,
+                    cx,
+                );
+                continue;
+            }
+            let mut element = tooltip_request.tooltip.view.clone().into_any_element();
+            // Modified for godspeed (warm tooltip): the tooltip's own render says it has content.
+            self.tooltip_warmth.has_content = false;
             let tooltip_size = element.layout_as_root(AvailableSpace::min_size(), self, cx);
-
             let mut tooltip_bounds =
                 Bounds::new(mouse_position + point(px(1.), px(1.)), tooltip_size);
             let window_bounds = Bounds {
@@ -4330,9 +4364,11 @@ impl Window {
                 id: tooltip_request.id,
                 bounds: tooltip_bounds,
             });
-            return Some(element);
+            // Modified for godspeed (warm tooltip).
+            self.tooltip_warmth.shown = self.tooltip_warmth.has_content;
+            drawn = Some(element);
         }
-        None
+        drawn
     }
 
     fn prepaint_deferred_draws(&mut self, cx: &mut App) {
@@ -4641,16 +4677,25 @@ impl Window {
         })
     }
 
-    // Modified for godspeed: a tooltip that goes off the screen keeps the next one warm.
-    pub(crate) fn note_tooltip_closed(&mut self, cx: &App) {
-        self.tooltip_closed_at = Some(cx.background_executor().now());
+    /// A tooltip's render calls this to say it draws something. A tooltip that draws nothing,
+    /// such as one for words that fit, does not warm the next one.
+    // Modified for godspeed (warm tooltip).
+    pub fn tooltip_has_content(&mut self) {
+        self.tooltip_warmth.has_content = true;
     }
 
-    // Modified for godspeed: whether a tooltip asked for now opens at once, as macOS's do: one
-    // is on the screen, or one went off it within `TOOLTIP_WARM_FOR`.
+    // Modified for godspeed (warm tooltip): a press or a scroll took the tooltip away, so the
+    // next one waits its delay.
+    pub(crate) fn cool_tooltips(&mut self) {
+        self.tooltip_warmth.cooled = true;
+    }
+
+    // Modified for godspeed (warm tooltip): whether a tooltip asked for now opens at once, as
+    // macOS's do: one that shows something is up, or went off the screen within
+    // `TOOLTIP_WARM_FOR`.
     pub(crate) fn tooltip_is_warm(&self, cx: &App) -> bool {
-        self.tooltip_bounds.is_some()
-            || self.tooltip_closed_at.is_some_and(|closed| {
+        self.tooltip_warmth.shown
+            || self.tooltip_warmth.closed_at.is_some_and(|closed| {
                 cx.background_executor().now().saturating_duration_since(closed) < TOOLTIP_WARM_FOR
             })
     }

@@ -102,13 +102,13 @@ pub(super) fn check_stages(cx: &mut HeadlessAppContext, window: AnyWindowHandle,
 fn every_move_kind_in_moves_is_named(moves: &Moves) -> usize {
 	let Moves {
 		hover, press, page, next, placeholder, reading, fill, column_open, meter, done, glide, focus, key, arrive,
-		rise, turn, lesson, pop, dialog, column_close, tint, backdrop, bar_lines, restack,
+		rise, turn, tip, lesson, pop, dialog, column_close, tint, backdrop, bar_lines, restack,
 	} = moves;
 	[
 		hover.enter.length, hover.leave.length, press.down.length, page.enter.length, next.enter.length,
 		placeholder.reveal.length, reading.period, fill.length, column_open.length,
 		meter.first.length, done.check.length, glide.length, focus.length, key.length, arrive.length, rise.enter.length,
-		turn.length, lesson.wait.length, pop.enter.length, dialog.enter.length, column_close.length, tint.length,
+		turn.length, tip.length, lesson.wait.length, pop.enter.length, dialog.enter.length, column_close.length, tint.length,
 		backdrop.length, bar_lines.length, restack.length,
 	]
 	.len()
@@ -118,7 +118,7 @@ fn every_move_kind_in_moves_is_named(moves: &Moves) -> usize {
 #[test]
 fn hover_press_and_focus_break_no_rule_and_rest_quietly() {
 	let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
-	assert_eq!(cx.update(|cx| every_move_kind_in_moves_is_named(&cx.look().moves)), 25);
+	assert_eq!(cx.update(|cx| every_move_kind_in_moves_is_named(&cx.look().moves)), 26);
 	settle(&mut cx, window);
 	let center = cx.update_window(window, |_, window, _| window.find(ctl("nav", "space-spc_prob")).bounds().center()).unwrap();
 	cx.update_window(window, |_, window, cx| window.pointer_move(center, None, cx)).unwrap();

@@ -38,6 +38,8 @@ pub(crate) struct Moves {
 	pub(crate) arrive: Move,
 	/// A thing arriving once in its place (`.lh-rise`), as a dialog's foot question does.
 	pub(crate) rise: Rise,
+	/// A tip fading in. It does not fade out: gpui drops a tip the moment the pointer leaves it.
+	pub(crate) tip: Move,
 	/// A group's chevron turning as the group folds or opens.
 	pub(crate) turn: Move,
 	pub(crate) lesson: LessonMoves,

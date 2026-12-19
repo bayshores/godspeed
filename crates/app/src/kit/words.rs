@@ -16,7 +16,6 @@ use gpui_kit::{AnyElement, AnyView, App, Bounds, Context, Div, ElementId, Font, 
 use super::fade_end::fading;
 use crate::look::ActiveLook as _;
 use crate::look::glass::Glass;
-use crate::look::moves::{Curve, Move};
 use crate::look::tokens::{Tokens, TypeRole, TypeScale};
 use crate::motion::Travel;
 use crate::motion::moment::Moment;
@@ -586,12 +585,10 @@ struct PlacedTip {
 	born: Moment,
 }
 
-/// A tip fading in. Even, so no frame changes it by more than a tenth. It does not fade out: gpui
-/// drops a tip the moment the pointer leaves it, so none is left to draw (`docs/ui-rules.md`).
-pub(crate) const TIP_FADE: Move = Move::ms(100, Curve::Linear);
-
 impl Render for PlacedTip {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		// Tells gpui this tip draws something, which keeps the next one warm (`docs/gpui-vendored.md`).
+		window.tooltip_has_content();
 		let text_w = line_width(&self.text, Role::Small, false, true, window, cx);
 		let tokens = &cx.look().tokens;
 		let bar = &tokens.bar;
@@ -662,7 +659,7 @@ impl Render for PlacedTip {
 				}
 			}
 		};
-		let fade = self.born.at(TIP_FADE, Duration::ZERO, Travel::Tone, window, cx);
+		let fade = self.born.at(cx.look().moves.tip, Duration::ZERO, Travel::Tone, window, cx);
 		div().size(px(0.)).opacity(fade).child(placed)
 	}
 }
@@ -865,15 +862,19 @@ mod headless_tests {
 		assert!(left.left() >= px(8.), "kept off the left side: {left:?}");
 	}
 
-	/// Two tipped boxes side by side in a 400 by 300 window, for the tips' delay and warm-up.
+	/// Two tipped boxes side by side, and words that fit below them, in a 400 by 300 window, for the
+	/// tips' delay and warm-up.
 	#[cfg(target_os = "macos")]
 	struct TwoTips;
 
 	#[cfg(target_os = "macos")]
 	impl Render for TwoTips {
-		fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+		fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 			let tipped = |name: &'static str, left: f32| div().id(name).absolute().left(px(left)).top(px(0.)).w(px(150.)).h(px(100.)).tooltip(move |window, cx| tip(name, window, cx));
-			div().size_full().child(tipped("first", 0.)).child(tipped("second", 200.))
+			// Words that fit their room, whose tip is empty.
+			let ink = cx.look().tokens.text.one;
+			let fits = div().absolute().left(px(0.)).top(px(150.)).w(px(90.)).flex().child(Words::new("Notes", Role::Ui, ink).named("t", "fits").cut());
+			div().size_full().child(tipped("first", 0.)).child(tipped("second", 200.)).child(fits)
 		}
 	}
 
@@ -912,6 +913,15 @@ mod headless_tests {
 			self.draw();
 		}
 
+		/// A press and release at `at`.
+		fn press(&mut self, at: gpui_kit::Point<Pixels>) {
+			use gpui_kit::MouseButton;
+			use gpui_kit::test::TestEventExt as _;
+			self.cx.update_window(self.window, |_, window, cx| window.pointer_down(at, MouseButton::Left, cx)).unwrap();
+			self.cx.update_window(self.window, |_, window, cx| window.pointer_up(at, MouseButton::Left, cx)).unwrap();
+			self.draw();
+		}
+
 		fn shows_a_tip(&mut self) -> bool {
 			use gpui_kit::test::TestWindowExt as _;
 			self.cx.update_window(self.window, |_, window, _| window.try_find(ElementId::Name("cut-tip:card".into())).is_some()).unwrap()
@@ -922,6 +932,8 @@ mod headless_tests {
 	const FIRST: gpui_kit::Point<Pixels> = point(px(50.), px(50.));
 	#[cfg(target_os = "macos")]
 	const SECOND: gpui_kit::Point<Pixels> = point(px(250.), px(50.));
+	#[cfg(target_os = "macos")]
+	const FITS: gpui_kit::Point<Pixels> = point(px(20.), px(160.));
 	#[cfg(target_os = "macos")]
 	const NOWHERE: gpui_kit::Point<Pixels> = point(px(200.), px(250.));
 
@@ -976,24 +988,65 @@ mod headless_tests {
 
 	#[cfg(target_os = "macos")]
 	#[test]
-	fn a_tip_fades_in_over_100_ms_by_a_tenth_a_frame_at_most() {
+	fn a_tip_fades_in_by_a_tenth_a_frame_at_most() {
 		let mut pointer = Pointer::new();
 		pointer.move_to(FIRST);
 		pointer.wait(500);
 		let mut weights = vec![tip_weight(&mut pointer, 0)];
-		for frame in 1..=16 {
+		for frame in 1..=20 {
 			pointer.cx.background_executor.advance_clock(std::time::Duration::from_micros(8333));
 			pointer.draw();
 			weights.push(tip_weight(&mut pointer, frame));
 		}
-		let whole = weights[16];
+		let whole = weights[20];
 		let shares: Vec<f32> = weights.iter().map(|weight| weight / whole).collect();
 		assert!(shares[0] < 0.2, "the tip is already there when it comes: {shares:?}");
-		assert!(shares[6] > 0.2 && shares[6] < 0.85, "the tip is not half in at 50 ms: {shares:?}");
+		assert!(shares[6] > 0.2 && shares[6] < 0.85, "the tip is not part way in at 50 ms: {shares:?}");
 		let steepest = shares.windows(2).map(|pair| pair[1] - pair[0]).fold(0_f32, f32::max);
-		// The glass and the words each fade, so what is drawn moves up to about 1.6 times the opacity's
-		// own step of a twelfth (`TIP_FADE` is held to a tenth a frame in `motion/mod.rs`).
-		assert!(steepest <= 0.14, "the tip changes {steepest} of its look in one frame: {shares:?}");
-		assert!((shares[16] - 1.).abs() < 1e-3);
+		assert!(steepest <= 0.1, "the tip changes {steepest} of its look in one frame: {shares:?}");
+		assert!((shares[20] - 1.).abs() < 1e-3);
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn words_that_fit_draw_no_tip_and_leave_the_next_tip_waiting() {
+		let mut pointer = Pointer::new();
+		pointer.move_to(FITS);
+		pointer.wait(600);
+		assert!(!pointer.shows_a_tip(), "words that fit showed a tip");
+		pointer.move_to(FIRST);
+		assert!(!pointer.shows_a_tip(), "an empty tip warmed the next one");
+		pointer.wait(501);
+		assert!(pointer.shows_a_tip(), "the tip never came");
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn going_back_to_the_first_part_after_a_warm_tip_fades_a_new_tip_in() {
+		let mut pointer = Pointer::new();
+		pointer.move_to(FIRST);
+		pointer.wait(700);
+		let first_whole = tip_weight(&mut pointer, 100);
+		pointer.move_to(SECOND);
+		pointer.wait(300);
+		pointer.move_to(FIRST);
+		let first_again = tip_weight(&mut pointer, 101);
+		assert!(first_again < first_whole * 0.5, "the first part's old tip came back at full strength: {first_again} against {first_whole}");
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn a_press_that_takes_a_tip_away_leaves_the_next_one_waiting() {
+		let mut pointer = Pointer::new();
+		pointer.move_to(FIRST);
+		pointer.wait(600);
+		pointer.press(FIRST);
+		assert!(!pointer.shows_a_tip(), "the tip stayed through a press");
+		pointer.move_to(point(px(51.), px(51.)));
+		assert!(!pointer.shows_a_tip(), "a nudge after a press brought the tip back at once");
+		pointer.wait(499);
+		assert!(!pointer.shows_a_tip());
+		pointer.wait(2);
+		assert!(pointer.shows_a_tip(), "the tip never came back");
 	}
 }

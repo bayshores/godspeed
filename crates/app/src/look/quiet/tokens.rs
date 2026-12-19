@@ -273,6 +273,9 @@ pub(crate) fn moves() -> Moves {
 		arrive: Move::ms(160, out),
 		rise: Rise { enter: Move::ms(240, ease), by: px(4.) },
 		turn: Move::ms(160, out),
+		// Even, and long enough that the glass and the words, each fading, change the drawn tip by
+		// no more than a tenth in a frame.
+		tip: Move::ms(140, Curve::Linear),
 		lesson: LessonMoves {
 			wait: Move::ms(240, ease),
 			rise: px(8.),

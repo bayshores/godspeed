@@ -58,8 +58,7 @@ pub(crate) fn noted(mark: Div, name: &'static str, ink: Hsla) -> Div {
 /// A 16 pt check box: `on` with a check in `mark` once checked, else `off`. Fill and check fade
 /// as the box is checked and cleared (`moves.done.check`); a box first drawn is already as it stands.
 /// `ring`, for an `off` that is see-through, is the empty box's ring, which fades out as it fills.
-/// `id` names the box, so its fade is kept between frames. When `off` is see-through and `ring` is
-/// none, the caller notes the ring it draws.
+/// `id` names the box, so its fade is kept between frames.
 pub(crate) fn check_box(id: ElementId, checked: bool, (on, off, mark): (Hsla, Hsla, Hsla), ring: Option<Hsla>, window: &mut Window, cx: &mut App) -> Div {
 	let (radius, mv) = {
 		let look = cx.look();
