@@ -37,6 +37,40 @@ pub(crate) fn dragged_width(start_width: f32, start_x: f32, x: f32, bounds: Pane
 	clamp_width(start_width + start_x - x, bounds)
 }
 
+/// How near its first width, in points, a dragged pane edge is held at it.
+const PULL: f32 = 6.;
+
+/// The width a dragged edge takes when the pointer asks for `width`, pulled toward `rest`, the
+/// pane's first width: held on it within `PULL` points of it, then let go over the next `PULL`
+/// points, where the edge catches up with the pointer, so the width never jumps as the pointer
+/// passes.
+pub(crate) fn pulled_toward(width: f32, rest: f32) -> f32 {
+	let gap = width - rest;
+	let away = gap.abs();
+	if away <= PULL {
+		rest
+	} else if away < 2. * PULL {
+		rest + gap.signum() * (away - PULL) * 2.
+	} else {
+		width
+	}
+}
+
+/// Where the pointer has to ask for the edge to be at `width`, which `pulled_toward` maps onto
+/// `width`: a drag that starts at `width` starts from here, so the edge never jumps on its first
+/// move.
+pub(crate) fn unpulled(width: f32, rest: f32) -> f32 {
+	let gap = width - rest;
+	let away = gap.abs();
+	if away > 0. && away < 2. * PULL { rest + gap.signum() * (PULL + away / 2.) } else { width }
+}
+
+/// Width while dragging a handle on the pane's right edge, from the `start_width` it had as the
+/// pointer was at `start_x`: moving the pointer right widens the pane, held on its first width.
+pub(crate) fn dragged_right_edge(start_width: f32, start_x: f32, x: f32, bounds: PaneBounds) -> f32 {
+	clamp_width(pulled_toward(unpulled(start_width, bounds.initial) + x - start_x, bounds.initial), bounds)
+}
+
 /// Width after a key on the handle, or `None` when `key` is not one of its keys.
 /// Arrows move the border the way they point; Home and End jump to the narrowest and widest.
 pub(crate) fn keyed_width(width: f32, key: &str, bounds: PaneBounds) -> Option<f32> {
@@ -245,5 +279,29 @@ mod tests {
 		assert_eq!(keyed_width(555., "left", BOUNDS), Some(560.));
 		assert_eq!(keyed_width(265., "right", BOUNDS), Some(260.));
 		assert_eq!(keyed_width(360., "up", BOUNDS), None);
+	}
+
+	#[test]
+	fn an_edge_is_held_on_its_first_width_and_let_go_without_a_jump() {
+		assert_eq!(pulled_toward(296., 296.), 296.);
+		assert_eq!(pulled_toward(301., 296.), 296.);
+		assert_eq!(pulled_toward(290., 296.), 296.);
+		assert_eq!(pulled_toward(310., 296.), 310., "beyond the pull the edge follows the pointer");
+		assert_eq!(pulled_toward(250., 296.), 250.);
+		let widths: Vec<f32> = (0..400).map(|i| pulled_toward(250. + i as f32 * 0.25, 296.)).collect();
+		assert!(widths.windows(2).all(|pair| pair[1] >= pair[0] && pair[1] - pair[0] <= 0.5 + 1e-3), "a quarter point of pointer moves the edge at most half a point");
+	}
+
+	#[test]
+	fn a_drag_starts_from_the_pointer_place_that_gives_the_width_it_starts_at() {
+		for width in 284..=308 {
+			let width = width as f32;
+			assert!((pulled_toward(unpulled(width, 296.), 296.) - width).abs() < 1e-3, "{width} did not come back to itself");
+		}
+		// A drag that starts at 300 and moves a point right moves the edge by the pull's two points.
+		let start = PaneBounds { initial: 296., min: 260., max: 520. };
+		assert_eq!(dragged_right_edge(300., 500., 500., start), 300.);
+		assert_eq!(dragged_right_edge(300., 500., 501., start), 302.);
+		assert_eq!(dragged_right_edge(300., 500., 499., start), 298.);
 	}
 }

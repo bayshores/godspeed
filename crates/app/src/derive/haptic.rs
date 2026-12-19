@@ -1,10 +1,13 @@
 //! When a snap earns a tap on the trackpad (`os::haptic::snap`): only when something has really
-//! come to rest on a mark, and once for each time it does. Also how the sidebar's edge is pulled
-//! toward its first width, the snap the tap goes with.
+//! come to rest on a mark, and once for each time it does.
 
-/// How far a dragged cluster must end from where it began, in layout units, to count as moved.
-/// The same distance the graph uses to save a neighbor's new place.
-const SETTLE_MOVE: f32 = 1.;
+/// How far a dragged graph cluster must end from where it began, in layout units, to count as
+/// moved: to be saved in its new place, and to tap.
+const MOVED: f32 = 1.;
+
+/// How far a pane's edge must leave a stop it tapped on before it may tap on it again, in points,
+/// so a wobble at the stop's border taps once.
+const HOLD: f32 = 4.;
 
 /// A slider's knob comes onto `next` by the pointer: a tap when that is a different stop than the
 /// one it showed (`shown`, none when nothing was shown yet) and the stop is marked. Staying on a
@@ -14,36 +17,23 @@ pub(crate) fn slider_lands_on_mark(shown: Option<usize>, next: usize, marked: bo
 	marked && shown != Some(next)
 }
 
-/// A dragged graph cluster is let go: a tap when it ends away from where it began, and none when
-/// it was dragged and brought back, so a drop that moved nothing is silent.
-pub(crate) fn cluster_settles(start: (f32, f32), end: (f32, f32)) -> bool {
-	(end.0 - start.0).hypot(end.1 - start.1) > SETTLE_MOVE
+/// Whether a graph cluster went from `start` to `end`, far enough to be saved there. A cluster
+/// let go having moved earns a tap; one dragged out and let go back where it began, none.
+pub(crate) fn cluster_moved(start: (f32, f32), end: (f32, f32)) -> bool {
+	(end.0 - start.0).hypot(end.1 - start.1) > MOVED
 }
 
-/// How near its first width, in points, a dragged pane edge is held at it.
-const PULL: f32 = 6.;
-
-/// The width a dragged pane edge takes when the pointer asks for `width`, pulled toward `rest`, the
-/// pane's first width: held on it within `PULL` points of it, then let go over the next `PULL`
-/// points, where the edge catches up with the pointer, so the width never jumps as the pointer
-/// passes.
-pub(crate) fn pulled_toward(width: f32, rest: f32) -> f32 {
-	let gap = width - rest;
-	let away = gap.abs();
-	if away <= PULL {
-		rest
-	} else if away < 2. * PULL {
-		rest + gap.signum() * (away - PULL) * 2.
-	} else {
-		width
+/// A pane's edge dragged to the width `next`, having tapped on the stop `held` (none before it
+/// has tapped, and none once it has left it by more than `HOLD`): the stop it holds now, and a tap
+/// when it comes onto one of the `stops` (its first, least and greatest widths) that it does not
+/// hold. Sitting on a stop, or wobbling at its border, taps once.
+pub(crate) fn pane_edge_lands(held: Option<f32>, next: f32, stops: [f32; 3]) -> (Option<f32>, bool) {
+	let held = held.filter(|stop| (next - stop).abs() <= HOLD);
+	if held.is_some() {
+		return (held, false);
 	}
-}
-
-/// A pane's edge dragged to `next` after showing `shown`: a tap when that is a different width and
-/// is one of the `stops` (its first, least and greatest widths, as whole points). Staying on a
-/// stop, or crossing none, is silent, so one landing taps once.
-pub(crate) fn pane_lands_on_stop(shown: f32, next: f32, stops: [f32; 3]) -> bool {
-	next != shown && stops.iter().any(|stop| stop.round() == next)
+	let landed = stops.into_iter().find(|stop| *stop == next);
+	(landed, landed.is_some())
 }
 
 #[cfg(test)]
@@ -60,32 +50,29 @@ mod tests {
 	}
 
 	#[test]
-	fn a_cluster_taps_only_when_it_settles_away_from_where_it_began() {
-		assert!(cluster_settles((10., 10.), (14., 13.)));
-		assert!(!cluster_settles((10., 10.), (10., 10.)), "a drop that moved nothing is silent");
-		assert!(!cluster_settles((10., 10.), (10.6, 10.6)), "a drift under one unit is silent");
-		assert!(cluster_settles((10., 10.), (10., 11.5)));
+	fn a_cluster_is_moved_only_when_it_ends_away_from_where_it_began() {
+		assert!(cluster_moved((10., 10.), (14., 13.)));
+		assert!(!cluster_moved((10., 10.), (10., 10.)), "a drop that moved nothing is silent");
+		assert!(!cluster_moved((10., 10.), (10.6, 10.6)), "a drift under one unit is silent");
+		assert!(cluster_moved((10., 10.), (10., 11.5)));
 	}
 
 	#[test]
-	fn a_pane_edge_is_held_on_its_first_width_and_let_go_without_a_jump() {
-		assert_eq!(pulled_toward(296., 296.), 296.);
-		assert_eq!(pulled_toward(301., 296.), 296.);
-		assert_eq!(pulled_toward(290., 296.), 296.);
-		assert_eq!(pulled_toward(310., 296.), 310., "beyond the pull the edge follows the pointer");
-		assert_eq!(pulled_toward(250., 296.), 250.);
-		let widths: Vec<f32> = (0..400).map(|i| pulled_toward(250. + i as f32 * 0.25, 296.)).collect();
-		assert!(widths.windows(2).all(|pair| pair[1] >= pair[0] && pair[1] - pair[0] <= 0.5 + 1e-3), "a quarter point of pointer moves the edge at most half a point");
-	}
-
-	#[test]
-	fn a_pane_edge_taps_once_when_it_comes_onto_its_first_least_or_greatest_width() {
+	fn a_pane_edge_taps_once_on_each_landing_and_not_again_for_a_wobble_at_the_stop() {
 		let stops = [296., 260., 520.];
-		assert!(pane_lands_on_stop(300., 296., stops));
-		assert!(pane_lands_on_stop(270., 260., stops));
-		assert!(pane_lands_on_stop(500., 520., stops));
-		assert!(!pane_lands_on_stop(296., 296., stops), "sitting on the stop never taps again");
-		assert!(!pane_lands_on_stop(300., 301., stops), "a width that is no stop is silent");
-		assert!(pane_lands_on_stop(300., 297., [296.6, 260., 520.]), "a first width of 296.6 is the whole point 297");
+		assert_eq!(pane_edge_lands(None, 296., stops), (Some(296.), true), "a stop reached taps");
+		assert_eq!(pane_edge_lands(None, 260., stops), (Some(260.), true));
+		assert_eq!(pane_edge_lands(None, 520., stops), (Some(520.), true));
+		assert_eq!(pane_edge_lands(Some(296.), 296., stops), (Some(296.), false), "sitting on the stop never taps again");
+		assert_eq!(pane_edge_lands(None, 301., stops), (None, false), "a width that is no stop is silent");
+		// Off the stop by 1, then back on it: still the same snap.
+		assert_eq!(pane_edge_lands(Some(296.), 297., stops), (Some(296.), false));
+		assert_eq!(pane_edge_lands(Some(296.), 296., stops), (Some(296.), false), "back on it within the hold is silent");
+		assert_eq!(pane_edge_lands(Some(296.), 300., stops), (Some(296.), false), "four points away is still the hold");
+		// Past the hold the stop is free: a later landing taps again.
+		assert_eq!(pane_edge_lands(Some(296.), 301., stops), (None, false));
+		assert_eq!(pane_edge_lands(None, 296., stops), (Some(296.), true));
+		// One stop held, another landed on.
+		assert_eq!(pane_edge_lands(Some(296.), 260., stops), (Some(260.), true));
 	}
 }

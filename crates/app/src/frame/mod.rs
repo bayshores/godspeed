@@ -122,9 +122,10 @@ pub(crate) struct Frame {
 	focus: FocusHandle,
 	/// The shortcuts list, while it is open or leaving.
 	shortcuts: Option<Open>,
-	/// The space's sidebar while it lies over the page: opened by its key in a window too narrow
-	/// to hold it beside the page, or peeking while the pointer rests at the window's left edge.
-	sidebar_over: sidebar::Over,
+	/// The space's sidebar: over the page, opened by its key in a window too narrow to hold it
+	/// beside the page or peeking while the pointer rests at the window's left edge, and its width
+	/// on a glide.
+	sidebar_state: sidebar::State,
 	/// The About godspeed card, while open or leaving.
 	about: Option<Open>,
 	/// The "Ask first" dialog for closing or deleting a space, while open or leaving.
@@ -361,7 +362,7 @@ impl Frame {
 			new_space: None,
 			pending_space: None,
 			unlisted: None,
-			sidebar_over: sidebar::Over::default(),
+			sidebar_state: sidebar::State::default(),
 			models: Models::default(),
 			changes: Changes::default(),
 			progress,
@@ -647,6 +648,7 @@ impl Render for Frame {
 		let (space_color, dragging) = self.space_color_drawn(&head);
 		crate::look::follow_space(space_color, dragging, window, cx);
 		self.follow_background(window, cx);
+		self.advance_sidebar_glide(window, cx);
 		let (page, _drawn) = self.page_area(&frame, window, cx);
 		let page_modals = self.page_modals_drawn(&frame, &all_spaces, &teacher, window, cx);
 		let doing = self.teacher_doing(cx);

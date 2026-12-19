@@ -12,12 +12,12 @@ use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Axis, Div, DragMoveEvent, ElementId, Entity, FocusHandle, KeyDownEvent, MouseButton, Pixels, SharedString, TestSupportExt as _, Window, div, px};
 
-use crate::derive::haptic::{pane_lands_on_stop, pulled_toward};
+use crate::derive::haptic::pane_edge_lands;
 use crate::frame::Frame;
 use crate::frame::window::drags;
 use crate::kit::backdrop::{RECEDE, veil};
 use crate::kit::one_window::files_column::PAGE;
-use crate::kit::pane::{DragGhost, KEY_STEP, OnResize, PaneBounds, PaneDrag, clamp_width, edge_lit, pointer_left, watch_leaving};
+use crate::kit::pane::{DragGhost, KEY_STEP, OnResize, PaneBounds, PaneDrag, clamp_width, dragged_right_edge, edge_lit, pointer_left, watch_leaving};
 use crate::kit::writing_row::OnPress;
 use crate::kit::{ctl, focus, glass, reg, reg_fills};
 use crate::look::ActiveLook as _;
@@ -187,27 +187,30 @@ pub(crate) fn attach_resize(body: Div, width: f32, frame: &Entity<Frame>, window
 		let f = frame.clone();
 		Rc::new(move |next, _, cx| f.update(cx, |frame, cx| frame.set_sidebar_width(next, cx)))
 	};
-	// A double-click glides the width back to its first, whole-point width.
+	// A double-click glides the width back to its first width.
 	let on_reset: OnResize = {
 		let f = frame.clone();
 		Rc::new(move |next, _, cx| f.update(cx, |frame, cx| frame.glide_sidebar_to(next, cx)))
 	};
 	let drag_start = window.use_keyed_state(ElementId::Name("pane-drag:sidebar:resize".into()), cx, |_, _| None::<(f32, f32)>);
-	// The width the drag last gave, so a landing on a stop taps once however many moves follow.
-	let drag_last = window.use_keyed_state(ElementId::Name("pane-drag-last:sidebar:resize".into()), cx, |_, _| 0_f32);
+	// The stop the drag last tapped on, so a landing taps once however many moves follow.
+	let drag_held = window.use_keyed_state(ElementId::Name("pane-drag-held:sidebar:resize".into()), cx, |_, _| None::<f32>);
 	let (drag_start_on, drag_start_move, drag_start_up) = (drag_start.clone(), drag_start.clone(), drag_start);
-	let (last_on, last_move) = (drag_last.clone(), drag_last);
+	let (held_on, held_move) = (drag_held.clone(), drag_held);
 	let (on_key, on_drag) = (on_resize.clone(), on_resize);
+	let press_frame = frame.clone();
 	let stops = [bounds.initial, bounds.min, bounds.max];
 	let left = pointer_left(&id, window, cx);
 	let handle = resize_handle(ElementId::Name("pane-handle:sidebar:resize".into()), Axis::Horizontal)
 		.with_appearance(seam_appearance(id.clone(), left.clone()))
 		.on_drag(PaneDrag { id: drag_id.clone(), start_width: width }, move |drag, _, window, cx| {
 			drag_start_on.update(cx, |slot, _| *slot = Some((drag.start_width, f32::from(window.mouse_position().x))));
-			last_on.update(cx, |last, _| *last = drag.start_width);
+			// A glide on its way ends where it is drawn, and a drag starting on a stop does not tap.
+			press_frame.update(cx, |frame, cx| frame.stop_sidebar_glide(cx));
+			held_on.update(cx, |held, _| *held = pane_edge_lands(None, drag.start_width, stops).0);
 			cx.new(|_| DragGhost)
 		})
-		.on_double_click(move |_, window, cx| on_reset(clamp_width(bounds.initial, bounds), window, cx));
+		.on_double_click(move |_, window, cx| on_reset(bounds.initial, window, cx));
 	let keys = focus::handle(&id, window, cx);
 	let ring = focus::ring(keys.is_focused(window) && window.last_input_was_keyboard(), &id, px(2.), window, cx);
 	// `resize_handle` spans `-4..+5` (9 px) around its parent's left edge; an anchor at `left(4)`
@@ -253,15 +256,16 @@ pub(crate) fn attach_resize(body: Div, width: f32, frame: &Entity<Frame>, window
 			None => {
 				let pair = (event.drag(cx).start_width, x);
 				drag_start_move.update(cx, |slot, _| *slot = Some(pair));
-				last_move.update(cx, |last, _| *last = pair.0);
+				held_move.update(cx, |held, _| *held = pane_edge_lands(None, pair.0, stops).0);
 				pair
 			}
 		};
-		let next = clamp_width(pulled_toward(start_width + x - start_x, bounds.initial), bounds);
-		if pane_lands_on_stop(*last_move.read(cx), next, stops) {
+		let next = dragged_right_edge(start_width, start_x, x, bounds);
+		let (held, tap) = pane_edge_lands(*held_move.read(cx), next, stops);
+		held_move.update(cx, |slot, _| *slot = held);
+		if tap {
 			haptic::snap();
 		}
-		last_move.update(cx, |last, _| *last = next);
 		on_drag(next, window, cx);
 	})
 	.capture_any_mouse_up(move |event, _, cx| {

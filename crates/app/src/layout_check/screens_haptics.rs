@@ -12,7 +12,7 @@ use super::screens_appearance::show;
 use super::screens_graph::large_space_graph_fixture;
 use super::screens_settings::prepare_settings;
 use super::progress_views::{FULL, progress_full};
-use super::{HEIGHT, WIDE, open, open_in, settle, step_frame, views};
+use super::{HEIGHT, WIDE, frames_asked_at_rest, open, open_in, settle, step_frame, views};
 use crate::kit::{ctl, reg};
 use crate::kit::space_sidebar::{WIDTH_KEY, bounds};
 use crate::frame::Frame;
@@ -168,6 +168,7 @@ fn a_double_click_on_the_sidebar_edge_glides_it_back_and_taps_as_it_lands() {
 		window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: edge, click_count: 2, ..Default::default() }), cx);
 	})
 	.unwrap();
+	assert_eq!(saved_width(&mut cx, &frame), Some(first), "the width was not saved as the glide began");
 	let mut widths = vec![first + 120.];
 	let mut tapped_at = None;
 	for frame_no in 0..120 {
@@ -186,7 +187,7 @@ fn a_double_click_on_the_sidebar_edge_glides_it_back_and_taps_as_it_lands() {
 	assert!(widths.iter().filter(|width| **width != first && **width != first + 120.).count() >= 10, "the width did not glide: {widths:?}");
 	assert_eq!(taps::so_far() - before, 1, "the glide did not tap exactly once");
 	assert!(tapped_at.is_some_and(|frame_no| widths[frame_no + 1] <= first + 1.), "the tap came before the width landed: {widths:?}");
-	assert_eq!(saved_width(&mut cx, &frame), Some(first));
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the edge at rest asked for frames");
 	// Already at its first width, a double-click moves nothing and taps nothing.
 	cx.update_window(window, |_, window, cx| window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: edge, click_count: 2, ..Default::default() }), cx)).unwrap();
 	cx.update_window(window, |_, window, cx| window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: edge, click_count: 2, ..Default::default() }), cx)).unwrap();
@@ -212,4 +213,59 @@ fn under_reduce_motion_a_double_click_on_the_sidebar_edge_is_there_at_once() {
 	step_frame(&mut cx, window);
 	assert_eq!(drawn_width(&mut cx, window), first);
 	assert_eq!(taps::so_far() - before, 1);
+}
+
+/// A drag that starts a few points from the first width, as a width let go in the pull's release
+/// leaves it, starts from where the pointer is: no jump toward 296, and no tap.
+#[test]
+fn a_sidebar_drag_that_starts_near_the_first_width_does_not_jump_or_tap() {
+	let (mut cx, window, frame) = sidebar_page();
+	let first = cx.update(|cx| bounds(cx)).initial.round();
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.set_sidebar_width(first + 4., cx)));
+	settle(&mut cx, window);
+	let edge = cx.update_window(window, |_, window, _| window.find(ctl("sidebar", "resize")).bounds().center()).unwrap();
+	let before = taps::so_far();
+	cx.update_window(window, |_, window, cx| window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: edge, click_count: 1, ..Default::default() }), cx)).unwrap();
+	let mut widths = vec![drawn_width(&mut cx, window)];
+	for dx in [3., 4., 5., 6.] {
+		drag_to(&mut cx, window, point(edge.x + px(dx), edge.y));
+		widths.push(drawn_width(&mut cx, window));
+	}
+	let_go(&mut cx, window, point(edge.x + px(6.), edge.y));
+	assert_eq!(widths[..2], [first + 4., first + 4.], "the drag moved the edge before the pointer did: {widths:?}");
+	assert!(widths.windows(2).all(|pair| (0. ..=2.).contains(&(pair[1] - pair[0]))), "the width jumped or went against the pointer: {widths:?}");
+	assert_eq!(taps::so_far(), before, "the drag tapped: {widths:?}");
+}
+
+/// A drag that takes the edge while a double-click's glide runs keeps the width drawn at that
+/// moment, never the width before the glide or the glide's end.
+#[test]
+fn a_sidebar_drag_takes_the_edge_where_a_glide_has_drawn_it() {
+	let (mut cx, window, frame) = sidebar_page();
+	let first = cx.update(|cx| bounds(cx)).initial.round();
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.set_sidebar_width(first + 120., cx)));
+	settle(&mut cx, window);
+	let edge = cx.update_window(window, |_, window, _| window.find(ctl("sidebar", "resize")).bounds().center()).unwrap();
+	cx.update_window(window, |_, window, cx| {
+		window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: edge, click_count: 2, ..Default::default() }), cx);
+		window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: edge, click_count: 2, ..Default::default() }), cx);
+	})
+	.unwrap();
+	for _ in 0..8 {
+		step_frame(&mut cx, window);
+	}
+	let drawn = drawn_width(&mut cx, window);
+	assert!(drawn > first + 20. && drawn < first + 120., "the glide was not on its way: {drawn}");
+	let edge = cx.update_window(window, |_, window, _| window.find(ctl("sidebar", "resize")).bounds().center()).unwrap();
+	cx.update_window(window, |_, window, cx| window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: edge, click_count: 1, ..Default::default() }), cx)).unwrap();
+	for _ in 0..2 {
+		cx.update_window(window, |_, window, cx| window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position: point(edge.x + px(3.), edge.y), pressed_button: Some(MouseButton::Left), ..Default::default() }), cx)).unwrap();
+	}
+	// The glide, were it still running, would carry the edge on over these frames.
+	for _ in 0..8 {
+		step_frame(&mut cx, window);
+	}
+	let held = drawn_width(&mut cx, window);
+	assert!((held - drawn).abs() <= 8., "the drag took the edge at {held}, not where it was drawn, {drawn}");
+	let_go(&mut cx, window, point(edge.x + px(3.), edge.y));
 }
