@@ -19,6 +19,15 @@ pub(crate) fn pair_widths(room: f32, chat_widest: f32, right: f32) -> PairWidths
 	PairWidths { chat, pair: chat + right }
 }
 
+/// The widths while the right column glides out of a page too narrow for the pair: the chat never
+/// stands narrower than it last stood beside the column (`beside`), nor wider than it will alone,
+/// and widens to its width alone as the column goes; a pair wider than `room` reaches past it.
+pub(crate) fn leaving_widths(room: f32, chat_widest: f32, right: f32, beside: f32) -> PairWidths {
+	let alone = chat_widest.min(room).max(CHAT_LEAST);
+	let chat = pair_widths(room, chat_widest, right).chat.max(beside.min(alone));
+	PairWidths { chat, pair: chat + right }
+}
+
 /// A pair is never shorter than this, in points, so in a window of a laptop's height it takes the
 /// whole room, and only a tall window shows it standing in the middle.
 const PAIR_LEAST: f32 = 960.;
@@ -51,6 +60,17 @@ mod tests {
 	fn a_tight_room_narrows_the_chat_never_below_its_least() {
 		assert_eq!(pair_widths(936., 724., 384.), PairWidths { chat: 552., pair: 936. });
 		assert_eq!(pair_widths(500., 724., 384.), PairWidths { chat: CHAT_LEAST, pair: CHAT_LEAST + 384. });
+	}
+
+	#[test]
+	fn a_leaving_column_never_squeezes_the_chat() {
+		// Crossing the line a little at a time, the chat widens from its width beside the column.
+		assert_eq!(leaving_widths(926., 724., 384., 542.), PairWidths { chat: 542., pair: 926. });
+		assert_eq!(leaving_widths(926., 724., 192., 542.), PairWidths { chat: 724., pair: 916. });
+		// A window made much narrower at once: the chat takes its width alone at once, and the
+		// leaving column reaches past the page.
+		assert_eq!(leaving_widths(680., 724., 384., 724.), PairWidths { chat: 680., pair: 1064. });
+		assert_eq!(leaving_widths(680., 724., 0., 724.), PairWidths { chat: 680., pair: 680. });
 	}
 
 	#[test]

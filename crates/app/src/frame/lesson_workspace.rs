@@ -1,5 +1,5 @@
-//! Wide (`>= 960 pt`) chat workspace composer for a chat in a space: `quiet::lesson_middle_sheet`
-//! at reading width, centered with the space's right column as one pair, its mode switcher
+//! Chat workspace composer for a chat in a space: `quiet::lesson_middle_sheet` at reading width,
+//! centered with the space's right column as one pair in a page `>= 960 pt` wide, its mode switcher
 //! (`Plan / File / Deadlines`), enlarged overlays, and plan-start auto-reveal. A chat in no space
 //! is drawn alone, at every width.
 
@@ -15,7 +15,7 @@ use crate::derive::plan_map::plan_branches;
 use crate::kit::lesson::problem::{problem_card, problem_over};
 use crate::kit::one_window::right_plan::{RightHomeworkItem, RightPlanData, RightPlanStep};
 use crate::kit::one_window::right_switcher::{RightWorkspaceModel, resolve_right_tab, right_workspace_column};
-use crate::kit::one_window::{ChatColumns, RightRoom, chat_columns, fits_two_columns};
+use crate::kit::one_window::{ChatColumns, RightRoom, chat_columns, fits_two_columns, page_pad};
 use crate::kit::reg_fills;
 use crate::kit::writing_row::OnPress;
 use crate::look::ActiveLook as _;
@@ -71,9 +71,9 @@ impl Frame {
 	}
 
 	/// Builds the renderer closure for `Place::SavedLesson(id)`: a chat in a space, its page
-	/// `>= TWO_COL_AT` wide, uses `chat_columns` with the space's right column; a narrower page, or
-	/// a chat in no space, has the standalone fixed-height flex chat sheet with the compact top plan
-	/// bar, which in a space stands at reading width too.
+	/// `>= TWO_COL_AT` wide, uses `chat_columns` with the space's right column; a narrower page, once
+	/// the right column has glided out, or a chat in no space, has the standalone fixed-height flex
+	/// chat sheet with the compact top plan bar, which in a space stands at reading width too.
 	pub(super) fn lesson_page(&mut self, id: &SharedString, frame: &Entity<Frame>, cx: &App) -> PageRenderer {
 		let space = self.lesson_space_id(id, cx);
 		let lesson_model = {
@@ -98,12 +98,9 @@ impl Frame {
 		};
 		let progress_model = self.build_progress_model(&sp_id, frame, cx);
 		let ns = ElementId::Name(format!("space:{sp_id}").into());
-		Rc::new(move |room, outgoing, window, cx| {
-			if !fits_two_columns(room.size.width, cx) {
-				return quiet::lesson(&lesson_model, room, window, cx);
-			}
-			window.with_element_namespace(ns.clone(), |window| render_space_chat(&lesson_model, &progress_model, room, outgoing, window, cx))
-		})
+		// Both of a space chat's layouts keep what they hold from frame to frame in its space's name,
+		// so its parts carry on as the page crosses `TWO_COL_AT`.
+		Rc::new(move |room, outgoing, window, cx| window.with_element_namespace(ns.clone(), |window| render_space_chat(&lesson_model, &progress_model, room, outgoing, window, cx)))
 	}
 }
 
@@ -116,14 +113,28 @@ fn render_space_chat(
 	cx: &mut App,
 ) -> AnyElement {
 	let kept_items = lesson_model.kept_items(cx);
-	let plan_data = lesson_model.plan_for_right(cx).map(|snap| build_right_plan(snap, &lesson_model.page, cx));
-	let accent = cx.look().tokens.spot(Some(progress_model.space.color_index));
 	let (has_active_plan, problem_id, over_chat, chat) = {
 		let page = lesson_model.page.read(cx);
 		// What the column keeps from frame to frame is its chat's own, so another chat's plan never moves into this one's.
 		let chat = ElementId::Name(format!("chat:{}", page.chat_id.as_deref().unwrap_or_default()).into());
 		(page.has_active_plan(), page.homework.open_problem.as_ref().map(|p| p.tool_call_id.clone()), matches!(page.enlarged, Some((Enlarged::Problem, ..))), chat)
 	};
+	// The column shows only while it has something: a plan or problem, an open file, a deadline or
+	// the teacher's question, or kept takeaways.
+	let shown = progress_model.shown.ready();
+	let live_file = shown.and_then(|shown| quiet::open_right_file(progress_model, shown));
+	// Kept takeaways stand at the top of Deadlines once a plan ends, so they give it something too.
+	let has_deadlines = progress_model.deadlines_have_something() || (!has_active_plan && !kept_items.is_empty());
+	let has_something = has_active_plan || live_file.is_some() || has_deadlines;
+	// Under `TWO_COL_AT` the column glides out, and the chat stands alone once it has gone, so the
+	// chat's width and place glide across the line.
+	let wide = fits_two_columns(room.size.width, cx);
+	let right_room = RightRoom::of(has_something && wide, window, cx);
+	if !wide && !right_room.shows() {
+		return quiet::lesson(lesson_model, room, window, cx);
+	}
+	let plan_data = lesson_model.plan_for_right(cx).map(|snap| build_right_plan(snap, &lesson_model.page, cx));
+	let accent = cx.look().tokens.spot(Some(progress_model.space.color_index));
 	// The problem's card is built only for the Plan tab, and never while it shows over the chat.
 	let card = |plan_tab: bool, window: &mut Window, cx: &mut App| (plan_tab && !over_chat).then(|| problem_card(&lesson_model.page, accent, window, cx)).flatten();
 	// A new problem brings the Plan tab back to its top, where its card stands: the tab glides there.
@@ -137,14 +148,6 @@ fn render_space_chat(
 	}
 	to_top.drive(&progress_model.side_scroll, window, cx);
 
-	// The column shows only while it has something: a plan or problem, an open file, a deadline or
-	// the teacher's question, or kept takeaways.
-	let shown = progress_model.shown.ready();
-	let live_file = shown.and_then(|shown| quiet::open_right_file(progress_model, shown));
-	// Kept takeaways stand at the top of Deadlines once a plan ends, so they give it something too.
-	let has_deadlines = progress_model.deadlines_have_something() || (!has_active_plan && !kept_items.is_empty());
-	let has_something = has_active_plan || live_file.is_some() || has_deadlines;
-	let right_room = RightRoom::of(has_something, window, cx);
 	// What it showed last frame stays drawn while its room glides shut: the file closed as it went
 	// here, and the ended plan in `right_workspace_column`.
 	let last_file = window.use_keyed_state("ow-right:last-file", cx, |_, _| None);
@@ -176,7 +179,7 @@ fn render_space_chat(
 					open_file,
 					deadlines_body,
 					has_deadlines,
-					leaving: !has_something,
+					leaving: !right_room.open(),
 					urgent_deadline_badge: shown.and_then(|shown| shown.urgent_deadline_badge.clone()),
 					on_select_tab,
 					scroll: &progress_model.side_scroll,
@@ -188,22 +191,24 @@ fn render_space_chat(
 		})
 	});
 
-	let middle = middle_chat_for_shell(lesson_model, room, right_room, has_something, window, cx);
+	let pad = page_pad(room.size.width, window.viewport_size().width - room.size.width, window, cx);
+	let widths = right_room.pair(room, pad, wide, window, cx);
+	let middle = middle_chat_for_shell(lesson_model, room, widths.chat, right_room.open(), wide, window, cx);
 	let chat_scroll = lesson_model.page.read(cx).column.clone();
 	// A file takes all the height it gets; the other tabs' cards are measured.
 	let right_scroll = (tab != RightTab::File).then_some(&progress_model.side_scroll);
-	let shell = chat_columns(ChatColumns { room, middle, right_room, right, chat_scroll: &chat_scroll, right_scroll }, window, cx);
+	let shell = chat_columns(ChatColumns { room, pad, widths, chat, middle, right_room, right, chat_scroll: &chat_scroll, right_scroll }, window, cx);
 	let lesson_over = (!outgoing).then(|| lesson_model.page.update(cx, |page, cx| page.enlarged_over(room.size.height, window, cx))).flatten();
 	let lesson_over = lesson_over.or_else(|| (!outgoing).then(|| problem_over(&lesson_model.page, accent, room.size.height, window, cx)).flatten());
 	let progress_over = if outgoing { Vec::new() } else { quiet::progress_overlays(progress_model, room.size.height, window, cx) };
 	wrap_lesson_workspace(room, shell, lesson_over, progress_over)
 }
 
-/// The chat's sheet, as wide as its column stands in the pair this frame.
-fn middle_chat_for_shell(lesson_model: &LessonModel, room: Room, right_room: RightRoom, right_shown: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+/// The chat's sheet, `chat` wide as its column stands in the pair this frame.
+fn middle_chat_for_shell(lesson_model: &LessonModel, room: Room, chat: f32, right_open: bool, wide: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let mut middle_size = room.size;
-	middle_size.width = px(right_room.pair(room, cx).chat);
-	quiet::lesson_middle_sheet(lesson_model, Room::of(middle_size), right_shown, window, cx)
+	middle_size.width = px(chat);
+	quiet::lesson_middle_sheet(lesson_model, Room::of(middle_size), right_open, wide, window, cx)
 }
 
 fn wrap_lesson_workspace(room: Room, shell: AnyElement, lesson_over: Option<AnyElement>, extra_over: Vec<AnyElement>) -> AnyElement {
@@ -302,7 +307,8 @@ mod tests {
 	use crate::derive::search::LessonSummary;
 	use crate::frame::Frame;
 	use crate::headless;
-	use crate::kit::one_window::{COL_GAP, RIGHT_COL_W, SHELL_PAD, chat_widest};
+	use crate::kit::one_window::{COL_GAP, RIGHT_COL_W, SHELL_PAD};
+	use crate::look::quiet::chat_widest;
 	use crate::kit::reg;
 	use crate::pages::lesson::CitationOpened;
 	use crate::pages::Place;
@@ -639,7 +645,9 @@ mod tests {
 		assert!(near(chat.size.width, px(widest)) && near(right.size.width, px(RIGHT_COL_W)), "the pair's columns are {chat:?} and {right:?}");
 		assert!(near(right.left() - chat.right(), px(COL_GAP)), "the right column stands {:?} from the chat", right.left() - chat.right());
 		assert!(near(chat.left() - page.left(), page.right() - right.right()), "the pair is off the middle of its page: {chat:?} and {right:?} in {page:?}");
-		assert!(near(chat.size.height, right.size.height), "the pair's columns differ in height: {chat:?} and {right:?}");
+		// The right column's glass is its deadlines card, which stands inside the pair, level with the chat's top.
+		let card = cx.update_window(window, |_, window, _| window.find(reg("progress:deadlines-card")).bounds()).unwrap();
+		assert!(near(card.top(), chat.top()) && card.bottom() <= chat.bottom() + px(0.5), "the right column's glass is not inside the pair: {card:?} beside {chat:?}");
 		assert!(chat.size.height < page.size.height - pad - px(40.) && chat.size.height >= px(959.), "a short pair is not as tall as its least: {chat:?} in {page:?}");
 		assert!(near(chat.top() - page.top(), page.bottom() - chat.bottom()), "a short pair is off the middle of the page's height: {chat:?} in {page:?}");
 		let plate = cx.update_window(window, |_, window, _| window.find(reg("lesson:plate-0")).bounds()).unwrap();
@@ -666,6 +674,119 @@ mod tests {
 		assert!(near(sheet.size.width, px(widest)), "a narrow chat stands {:?} wide, not its reading width {widest}", sheet.size.width);
 		assert!(near(sheet.left() - page.left(), page.right() - sheet.right()), "a narrow chat is off the middle of its page: {sheet:?} in {page:?}");
 		assert!(plate.size.width > px(160.), "the learner's words are squeezed to {:?} under 960", plate.size.width);
+	}
+
+	/// Draws the next frame, 16 ms after the last.
+	fn next_frame(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+		cx.update_window(window, |_, window, cx| window.simulate_next_frame(cx)).unwrap();
+		cx.background_executor.advance_clock(Duration::from_millis(16));
+		cx.run_until_parked();
+		cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+	}
+
+	/// How many quads with some color the last frame painted wholly inside `bounds`.
+	fn painted_in(cx: &mut HeadlessAppContext, window: AnyWindowHandle, bounds: Bounds<Pixels>) -> usize {
+		cx.update_window(window, |_, window, _| {
+			let inside = bounds.scale(window.scale_factor());
+			let (left, top, right, bottom) = (inside.origin.x.0, inside.origin.y.0, inside.origin.x.0 + inside.size.width.0, inside.origin.y.0 + inside.size.height.0);
+			window
+				.painted_quads()
+				.into_iter()
+				.filter(|quad| {
+					let b = quad.bounds;
+					!quad.background.is_transparent() && b.origin.x.0 >= left && b.origin.y.0 >= top && b.origin.x.0 + b.size.width.0 <= right && b.origin.y.0 + b.size.height.0 <= bottom
+				})
+				.count()
+		})
+		.unwrap()
+	}
+
+	#[test]
+	fn a_chat_opening_beside_its_right_column_never_jumps_to_its_height() {
+		let mut cx = headless::context();
+		let (window, frame) = headless::open(&mut cx, size(px(2200.), px(1300.)), |window, cx| cx.new(|cx| Frame::fixed(sample_snapshot(), window, cx)));
+		// From a chat in another space, so this one's pair is drawn for the first time.
+		cx.update(|cx| frame.update(cx, |f, cx| f.open_at(Place::SavedLesson("chat_os".into()), cx)));
+		settle(&mut cx, window);
+		// The update draws the window as it ends: the chat's first frame, drawn unseen to measure it.
+		cx.update(|cx| {
+			frame.update(cx, |f, cx| {
+				f.view_state.set_sidebar_open("spc_prob", false);
+				f.open_at(Place::SavedLesson("chat_sp".into()), cx);
+			});
+		});
+		let first = region(&mut cx, window, "reg:ow:lesson:middle|");
+		assert_eq!(painted_in(&mut cx, window, first), 0, "the pair showed before it was measured: {first:?}");
+		cx.update(|cx| {
+			let lesson = frame.read(cx).lesson().clone();
+			lesson.update(cx, |p, cx| p.apply_record(chat_record("chat_sp", "Bayes rule check", Some("spc_prob"), false), false, cx));
+		});
+		// Every frame it shows, the pair stands at most a glide's step from where it stood last.
+		let mut last_seen: Option<Pixels> = None;
+		for at in 0..40 {
+			let chat = region(&mut cx, window, "reg:ow:lesson:middle|");
+			if painted_in(&mut cx, window, chat) > 0 {
+				if let Some(last) = last_seen {
+					assert!((chat.size.height - last).abs() < px(120.), "frame {at}: the pair jumped from {last:?} to {:?} tall", chat.size.height);
+				}
+				last_seen = Some(chat.size.height);
+			}
+			next_frame(&mut cx, window);
+		}
+		settle(&mut cx, window);
+		let page = region(&mut cx, window, "reg:ow:lesson:very-wide|");
+		let chat = region(&mut cx, window, "reg:ow:lesson:middle|");
+		assert!(chat.size.height < page.size.height - px(2. * SHELL_PAD + 40.), "the short pair did not come to stand in the middle: {chat:?} in {page:?}");
+		assert!(last_seen.is_some_and(|last| near(last, chat.size.height)), "the pair still moved after 40 frames: {last_seen:?}, then {chat:?}");
+	}
+
+	#[test]
+	fn a_chat_with_its_right_column_glides_across_the_two_column_line() {
+		let mut cx = headless::context();
+		let (window, frame) = headless::open(&mut cx, size(px(980.), px(800.)), |window, cx| cx.new(|cx| Frame::fixed(sample_snapshot(), window, cx)));
+		cx.update(|cx| {
+			frame.update(cx, |f, cx| {
+				f.view_state.set_sidebar_open("spc_prob", false);
+				f.open_at(Place::SavedLesson("chat_sp".into()), cx);
+			});
+			let lesson = frame.read(cx).lesson().clone();
+			lesson.update(cx, |p, cx| p.apply_record(chat_record("chat_sp", "Bayes rule check", Some("spc_prob"), false), false, cx));
+		});
+		settle(&mut cx, window);
+		assert!(region_w(&mut cx, window, "reg:ow:lesson:right|").is_some(), "980 wide, the chat has no right column to glide out");
+		let resize = |cx: &mut HeadlessAppContext, w: f32| {
+			let scale = cx
+				.update_window(window, |_, window, _| {
+					window.resize(size(px(w), px(800.)));
+					window.scale_factor()
+				})
+				.unwrap();
+			cx.simulate_window_scale_factor_change(window, scale);
+		};
+		// Each way across the line, the chat's sheet glides to its new place and width: over several
+		// frames, none of which takes it most of its way there.
+		for (w, way) in [(950., "under"), (980., "over")] {
+			let mut sheets = vec![region(&mut cx, window, "reg:lesson:sheet|")];
+			resize(&mut cx, w);
+			cx.run_until_parked();
+			cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+			for _ in 0..30 {
+				sheets.push(region(&mut cx, window, "reg:lesson:sheet|"));
+				next_frame(&mut cx, window);
+			}
+			let (first, last) = (sheets[0], sheets[sheets.len() - 1]);
+			let (left_way, width_way) = ((last.left() - first.left()).abs(), (last.size.width - first.size.width).abs());
+			assert!(left_way > px(60.), "going {way} 960 the chat did not move to its new place: {first:?} to {last:?}");
+			let mut moving = 0;
+			for (at, pair) in sheets.windows(2).enumerate() {
+				let (left, width) = ((pair[1].left() - pair[0].left()).abs(), (pair[1].size.width - pair[0].size.width).abs());
+				assert!(left < left_way * 0.6 && width < width_way * 0.6 + px(1.), "frame {at} going {way} 960: the chat jumped from {:?} to {:?}", pair[0], pair[1]);
+				moving += usize::from(left > px(1.));
+			}
+			assert!(moving >= 4, "going {way} 960 the chat moved on only {moving} frames");
+		}
+		settle(&mut cx, window);
+		assert!(region_w(&mut cx, window, "reg:ow:lesson:right|").is_some(), "back over 960 the right column did not come back");
 	}
 
 	/// Draws the frames the window asks for itself, 16 ms apart, until it rests: how many it drew,

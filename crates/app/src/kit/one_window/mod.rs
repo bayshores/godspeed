@@ -17,13 +17,13 @@ use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Pixels, ScrollHandle, TestSupportExt as _, Window, div, px};
 
-use crate::derive::chat_pair::{PairWidths, pair_height, pair_widths};
-use crate::kit::lesson::book::measure;
+use crate::derive::chat_pair::{PairWidths, leaving_widths, pair_height, pair_widths};
 use crate::kit::reg_fills;
 use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
 use crate::look::moves::Move;
-use crate::motion::{self, Travel};
+use crate::look::quiet::chat_widest;
+use crate::motion::{self, Travel, redraw_next_frame};
 
 /// Right column width at the usual text size, the same in every room, so `Plan`, `File`, and
 /// `Deadlines` sheets never re-wrap across breakpoints.
@@ -32,12 +32,11 @@ pub(crate) const RIGHT_COL_W: f32 = 368.;
 pub(crate) const COL_GAP: f32 = 16.;
 /// Minimum room width for a chat's two columns (middle + right); below this the chat stands alone.
 pub(crate) const TWO_COL_AT: f32 = 960.;
-/// Horizontal scroll body padding (`px(28.)` on each side) inside a chat's sheet.
-const INLINE_BODY_PAD_X: f32 = 56.;
 /// Outer padding around `chat_columns` on each side, which the space's sidebar keeps above and
 /// below it too, so its glass stands level with the chat's.
 pub(crate) const SHELL_PAD: f32 = 12.;
-const SHELL_PAD_X: f32 = 2. * SHELL_PAD;
+/// The slimmer outer padding of a chat's page under `TWO_COL_AT`, with nothing beside the page.
+const SHELL_PAD_NARROW: f32 = 8.;
 
 /// The right column's width: `RIGHT_COL_W`, wider by as much as a larger text size grows its words,
 /// so its sheets wrap as they do at the usual size.
@@ -45,15 +44,21 @@ pub(crate) fn right_col_w(cx: &App) -> f32 {
 	cx.look().tokens.widen(RIGHT_COL_W)
 }
 
-/// The widest a chat's column of a space stands: its reading measure with the sheet's padding.
-pub(crate) fn chat_widest(cx: &App) -> f32 {
-	measure(cx) + INLINE_BODY_PAD_X
-}
-
 /// True when `page_room_w` is wide enough for a chat's two columns (middle + right), both as wide
 /// as a larger text size grows them.
 pub(crate) fn fits_two_columns(page_room_w: Pixels, cx: &App) -> bool {
 	cx.look().tokens.laid_width(f32::from(page_room_w)) >= TWO_COL_AT
+}
+
+/// The padding around a chat's page `room_w` wide, with `beside` taken beside the page by the
+/// sidebar: `SHELL_PAD` while the page fits two columns, and under that `SHELL_PAD_NARROW`, which
+/// grows back with the sidebar so the chat's edges line up with the sidebar's as it slides. Across
+/// `TWO_COL_AT` it glides from one to the other.
+pub(crate) fn page_pad(room_w: Pixels, beside: Pixels, window: &mut Window, cx: &mut App) -> f32 {
+	let mv = cx.look().moves.glide;
+	let narrowed = motion::to("lesson:page-narrowed", if fits_two_columns(room_w, cx) { 0. } else { 1. }, mv, Travel::Place, window, cx);
+	let narrow = (SHELL_PAD_NARROW + f32::from(beside).max(0.)).min(SHELL_PAD);
+	SHELL_PAD - (SHELL_PAD - narrow) * narrowed.clamp(0., 1.)
 }
 
 /// How much of the right column's room shows this frame.
@@ -81,17 +86,37 @@ impl RightRoom {
 		self.share > 0.
 	}
 
-	/// The widths of the chat's column and of the pair in `room`, with as much of this column as
-	/// shows.
-	pub(crate) fn pair(self, room: Room, cx: &App) -> PairWidths {
+	/// Whether the column has something to show where it has room.
+	pub(crate) fn open(self) -> bool {
+		self.open
+	}
+
+	/// The widths of the chat's column and of the pair in `room` padded by `pad` on each side, with
+	/// as much of this column as shows. In a page too narrow for the pair (not `wide`), while the
+	/// column glides out, the chat keeps at least the width it last had beside it.
+	pub(crate) fn pair(self, room: Room, pad: f32, wide: bool, window: &mut Window, cx: &mut App) -> PairWidths {
 		let right = (right_col_w(cx) + COL_GAP) * self.share;
-		pair_widths(f32::from(room.size.width) - SHELL_PAD_X, chat_widest(cx), right)
+		let (room, widest) = (f32::from(room.size.width) - 2. * pad, chat_widest(cx));
+		let beside = window.with_element_namespace("ow-right:lesson", |window| window.use_keyed_state("chat-beside", cx, |_, _| widest));
+		if !wide {
+			return leaving_widths(room, widest, right, *beside.read(cx));
+		}
+		let widths = pair_widths(room, widest, right);
+		beside.update(cx, |beside, _| *beside = widths.chat);
+		widths
 	}
 }
 
 /// Inputs for the layout of a chat in a space.
 pub(crate) struct ChatColumns<'a> {
 	pub(crate) room: Room,
+	/// The page's padding on each side, from `page_pad`.
+	pub(crate) pad: f32,
+	/// The widths of the chat's column and of the pair, from `RightRoom::pair`.
+	pub(crate) widths: PairWidths,
+	/// The chat shown: the pair's height is its own, so another chat opened in its place is
+	/// measured afresh rather than gliding from this one's.
+	pub(crate) chat: ElementId,
 	pub(crate) middle: AnyElement,
 	pub(crate) right_room: RightRoom,
 	/// The right column, built while its room shows.
@@ -157,8 +182,10 @@ struct PairHeight {
 
 /// How tall the pair stands this frame, in a room `room` tall. The chat alone takes the whole
 /// room; with the right column, the pair is as tall as its taller column needs, and glides there.
-/// A pair that keeps the whole room follows the room at once as the window changes height.
-fn pair_tall(spec: &ChatColumns<'_>, room: f32, window: &mut Window, cx: &mut App) -> f32 {
+/// A pair that keeps the whole room follows the room at once as the window changes height. None
+/// on the first frame of a chat that opens with its right column whole: it is drawn once unseen at
+/// the room's height to be measured, and first shows at its own height.
+fn pair_tall(spec: &ChatColumns<'_>, room: f32, window: &mut Window, cx: &mut App) -> Option<f32> {
 	let state = window.use_keyed_state("ow:lesson:pair-height", cx, |_, _| PairHeight::default());
 	let PairHeight { drawn, target: last, whole: was_whole } = *state.read(cx);
 	let measured = || {
@@ -168,24 +195,33 @@ fn pair_tall(spec: &ChatColumns<'_>, room: f32, window: &mut Window, cx: &mut Ap
 		};
 		Some(pair_height(room, drawn?, slack(spec.chat_scroll)?, right))
 	};
-	// Until both columns were measured once, the pair keeps where it was headed, or the whole room.
 	let target = if spec.right_room.open { measured().or(last) } else { Some(room) };
-	let whole = target.is_none_or(|target| target >= room - 0.5);
-	let tall = target.map_or(room, |target| {
-		let mv = if whole && was_whole { Move::NONE } else { cx.look().moves.glide };
-		motion::to("pair-height", target, mv, Travel::Place, window, cx).min(room)
-	});
-	state.update(cx, |state, _| *state = PairHeight { drawn: Some(tall), target, whole });
-	tall
+	if target.is_none() && drawn.is_none() && spec.right_room.share >= 1. {
+		state.update(cx, |state, _| state.drawn = Some(room));
+		redraw_next_frame(window);
+		return None;
+	}
+	// Until both columns were measured once, the pair keeps the whole room, and glides from there.
+	let target = target.unwrap_or(room);
+	let whole = target >= room - 0.5;
+	let mv = if whole && was_whole { Move::NONE } else { cx.look().moves.glide };
+	let tall = motion::to("pair-height", target, mv, Travel::Place, window, cx).min(room);
+	state.update(cx, |state, _| *state = PairHeight { drawn: Some(tall), target: Some(target), whole });
+	Some(tall)
 }
 
-/// A chat in a space, in a room `>= TWO_COL_AT` wide: the chat's column at reading width, and the
-/// right column (`368 px` at the usual text size) gliding in and out in `220 ms` as it gets or
-/// loses something, the two centered together. With the right column, the pair is as tall as its
-/// taller column needs and stands in the middle of the room's height.
+/// A chat in a space beside its right column: the chat's column at reading width, and the right
+/// column (`368 px` at the usual text size) gliding in and out in `220 ms` as it gets or loses
+/// something, or as the page crosses `TWO_COL_AT`, the two centered together. With the right
+/// column, the pair is as tall as its taller column needs and stands in the middle of the room's
+/// height.
 pub(crate) fn chat_columns(spec: ChatColumns<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let widths = spec.right_room.pair(spec.room, cx);
-	let tall = pair_tall(&spec, f32::from(spec.room.size.height) - SHELL_PAD_X, window, cx);
+	let widths = spec.widths;
+	let room_h = f32::from(spec.room.size.height) - 2. * spec.pad;
+	// A pair wider than the page, its right column leaving a window made much narrower at once,
+	// keeps the chat in the page and lets the column go past the page's edge.
+	let overflows = widths.pair > f32::from(spec.room.size.width) - 2. * spec.pad + 0.5;
+	let tall = window.with_element_namespace(spec.chat.clone(), |window| pair_tall(&spec, room_h, window, cx));
 	let right_slot = glide_right_slot(spec.right_room, spec.right, cx);
 	let middle_slot = div()
 		.id(reg_fills("ow:lesson:middle", "chat's column takes the pair's height down to its writing row"))
@@ -196,13 +232,22 @@ pub(crate) fn chat_columns(spec: ChatColumns<'_>, window: &mut Window, cx: &mut 
 		.child(spec.middle)
 		.test_support();
 	// With no least size of its own, so no part of it is ever laid out at its narrowest.
-	let pair = h_flex().flex_none().min_w_0().min_h_0().w(px(widths.pair)).h(px(tall)).child(middle_slot).children(right_slot);
+	let pair = h_flex()
+		.flex_none()
+		.min_w_0()
+		.min_h_0()
+		.w(px(widths.pair))
+		.h(px(tall.unwrap_or(room_h)))
+		.when(tall.is_none(), |pair| pair.opacity(0.))
+		.child(middle_slot)
+		.children(right_slot);
 
 	h_flex()
 		.id(reg_fills(&format!("ow:lesson:{}", spec.room.width.name()), "One Window workspace fills canvas under top bar"))
 		.size_full()
-		.p(px(SHELL_PAD))
-		.justify_center()
+		.p(px(spec.pad))
+		.when(overflows, |page| page.overflow_hidden())
+		.when(!overflows, |page| page.justify_center())
 		.items_center()
 		.child(pair)
 		.test_support()

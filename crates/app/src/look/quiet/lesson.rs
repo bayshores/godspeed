@@ -24,7 +24,7 @@ use crate::kit::lesson::problem::problem_over;
 use crate::kit::lesson::record::jump_to_end_row;
 use crate::kit::lesson::seen::LessonSeen;
 use crate::kit::lesson::wait::background_job_rows;
-use crate::kit::one_window::{chat_widest, fits_two_columns};
+use crate::kit::one_window::page_pad;
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, TipPlace, Words, tip};
 use crate::kit::{reg, reg_fills};
@@ -39,9 +39,11 @@ const SHEET_SIDE_WIDE: f32 = 28.;
 const SHEET_SIDE_NARROW: f32 = 16.;
 const SHEET_TOP: f32 = 8.;
 const SHEET_FOOT: f32 = 20.;
-/// Outer margin around the standalone lesson sheet, and its slimmer one in a room under 960 wide.
-const OUTER_PAD: f32 = 12.;
-const OUTER_PAD_NARROW: f32 = 8.;
+
+/// The widest a chat's column of a space stands: its reading measure with the sheet's padding.
+pub(crate) fn chat_widest(cx: &App) -> f32 {
+	measure(cx) + 2. * SHEET_SIDE_WIDE
+}
 
 /// The lesson, with an enlarged diagram, figure or the open problem over it while one is open.
 pub(crate) fn lesson(model: &LessonModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -53,11 +55,13 @@ pub(crate) fn lesson(model: &LessonModel, room: Room, window: &mut Window, cx: &
 }
 
 /// The elevated middle chat sheet (`reg_fills("lesson:sheet", ...)`) of a chat in a space, ready to
-/// mount directly inside `chat_columns`'s middle slot. The chat opens its documents in the
-/// right column; while that column is closed, the plan bar stands over the chat.
-pub(crate) fn lesson_middle_sheet(model: &LessonModel, room: Room, right_shown: bool, window: &mut Window, cx: &mut App) -> AnyElement {
-	model.page.read(cx).in_wide_workspace.set(true);
-	lesson_sheet_element(model, room, Beside { alone: false, plan_bar: !right_shown }, window, cx)
+/// mount directly inside `chat_columns`'s middle slot. In a page that fits two columns (`wide`) the
+/// chat opens its documents in the right column; while that column has nothing (`right_open`
+/// false), the plan bar stands over the chat. Under `TWO_COL_AT`, while the right column glides
+/// out, the chat already stands alone, as it will once the column has gone.
+pub(crate) fn lesson_middle_sheet(model: &LessonModel, room: Room, right_open: bool, wide: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+	model.page.read(cx).in_wide_workspace.set(wide);
+	lesson_sheet_element(model, room, Beside { alone: !wide, plan_bar: !right_open }, window, cx)
 }
 
 /// What stands beside the chat's sheet.
@@ -124,10 +128,9 @@ fn lesson_room(model: &LessonModel, room: Room, window: &mut Window, cx: &mut Ap
 }
 
 /// `beside` is how much narrower than the window the room is: what stands beside the page, which
-/// is the sidebar. A narrow room's slimmer margin grows back with it, so the sheet's edges line up
-/// with the sidebar's, and never jump as it slides.
+/// is the sidebar (`page_pad`).
 fn lesson_body(model: &LessonModel, room: Room, tag_outer: bool, beside: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
-	let outer = if !fits_two_columns(room.size.width, cx) { (OUTER_PAD_NARROW + f32::from(beside).max(0.)).min(OUTER_PAD) } else { OUTER_PAD };
+	let outer = page_pad(room.size.width, beside, window, cx);
 	// A chat in a space stands at reading width in the middle of its page, as it does beside its
 	// right column, so it keeps its width as the page crosses `TWO_COL_AT`.
 	let widest = model.space.is_some().then(|| px(chat_widest(cx)));
