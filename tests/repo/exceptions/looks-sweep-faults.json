@@ -172,7 +172,7 @@
 	"fog-start-blue space-graph mark star #4 at": "Finding 4, 2.14: under 3 (mark [129, 149, 171] on [70, 95, 123])",
 	"fog-start-blue space-tab-menu words txt:progress:lesson-count at": "Finding 1, 4.12: under 4.5 on a panel (words [172, 212, 255] on [81, 98, 115])",
 	"fog-start-blue space-teacher-question words txt:progress:lesson-count at": "Finding 1, 4.14: under 4.5 on a panel (words [172, 212, 255] on [80, 97, 115])",
-	"fog-start-blue teacher-sheet words cut:teacher:step-0 at": "Finding 1, 4.41: under 4.5 on a panel (words [186, 197, 209] on [70, 85, 99])",
+	"fog-start-blue teacher-sheet words cut:teacher:step-st_1 at": "Finding 1, 4.41: under 4.5 on a panel (words [186, 197, 209] on [70, 85, 99])",
 	"largest-text plugin rule 1, outside the window: ctl:head:tab-plugin-0 at": "Finding 3: rule 1, outside the window: ctl:head:tab-plugin-0 at x 839.0 to 1038.0, y 128.0 to 168.0",
 	"largest-text plugin rule 1, outside the window: ctl:head:tab-space at": "Finding 3: rule 1, outside the window: ctl:head:tab-space at x 24.0 to 833.0, y 128.0 to 168.0",
 	"largest-text plugin rule 1, outside the window: txt:head:tab-plugin-0 at": "Finding 3: rule 1, outside the window: txt:head:tab-plugin-0 at x 853.0 to 1024.0, y 121.0 to 175.0",
