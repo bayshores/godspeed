@@ -501,7 +501,7 @@ fn film(script: &[Option<&str>], pictures: bool) -> Vec<Look> {
 			.into_iter()
 			.map(|(id, title, room)| {
 				let shown = room.map_or(f32::from(title.size.height), |room| f32::from(title.intersect(&room).size.height));
-				let inside = title.bottom() < sheet.bottom() - px(8.) && title.top() > sheet.top();
+				let inside = title.bottom() < sheet.bottom() - px(48.) && title.top() > sheet.top();
 				let words = (shown > 8. && inside && f32::from(title.size.width) < 150.).then(|| per_sample(ink_of(&picture, title) - ink_of(&picture, beside(title)), title) / density);
 				RowLook { top: f32::from(title.top()), room_top: room.map_or(f32::from(title.top()), |room| f32::from(room.top())), shown, words, id }
 			})
