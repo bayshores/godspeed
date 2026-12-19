@@ -23,8 +23,7 @@ use crate::look::ActiveLook as _;
 use crate::motion::fill::sliding_pick;
 use crate::motion::glide::comes_and_goes;
 use crate::motion::held;
-use crate::motion::room::Room;
-use crate::motion::rows::listed;
+use crate::motion::rows::{listed, room_line};
 use crate::motion::words::Layer;
 use crate::pages::EarlierState;
 
@@ -106,13 +105,20 @@ fn room_id_of(page: &str, space: &SharedString, chat: &SharedString) -> ElementI
 /// none. They come in beside the chats that leave and go the same way.
 fn no_chats(page: &str, space: &SharedString, which: Option<bool>, ink: Hsla, moving: &Cell<bool>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let id = ElementId::Name(format!("room:{page}:{space}:no-chats").into());
-	let room = Room::of(&id, which.is_some(), window, cx);
-	moving.set(moving.get() || room.moving());
-	// It goes with the words it last said.
-	let finding = held(&format!("{page}:{space}:no-chats"), which, window, cx)?;
-	let (tag, words) = if finding { ("empty-chats-filter", "No matching chats.") } else { ("empty-chats", "No chats yet.") };
-	let row = div().w_full().px(px(ROW_SIDE)).py(px(8.)).child(Words::new(words, Role::Ui, ink).named(page, tag)).into_any_element();
-	room.row(&id, px(ROW_GAP), row, window, cx)
+	room_line(
+		&id,
+		which.is_some(),
+		px(ROW_GAP),
+		moving,
+		|window, cx| {
+			// It goes with the words it last said.
+			let finding = held(&format!("{page}:{space}:no-chats"), which, window, cx)?;
+			let (tag, words) = if finding { ("empty-chats-filter", "No matching chats.") } else { ("empty-chats", "No chats yet.") };
+			Some(div().w_full().px(px(ROW_SIDE)).py(px(8.)).child(Words::new(words, Role::Ui, ink).named(page, tag)).into_any_element())
+		},
+		window,
+		cx,
+	)
 }
 
 /// Shows all of a page's chats, or fewer, from any of its chat lists. `earlier` finds the page's
@@ -132,26 +138,34 @@ pub(crate) fn toggle_all_chats<P: 'static>(page: &Entity<P>, earlier: fn(&mut P)
 /// its count changes in place without an empty frame.
 fn all_chats_row(page: &str, space: &SharedString, toggle: Option<(usize, bool)>, on_toggle: OnPress, (leaving, moving): (bool, &Cell<bool>), window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let id = ElementId::Name(format!("room:{page}:{space}:all-sessions").into());
-	let room = Room::of(&id, toggle.is_some(), window, cx);
-	moving.set(moving.get() || room.moving());
-	// It leaves with the words it last showed.
-	let (total, expanded) = held(&format!("{page}:{space}:all-sessions"), toggle, window, cx)?;
-	let label: SharedString = if expanded { "Show fewer".into() } else { format!("Show all {total}").into() };
-	let tokens = &cx.look().tokens;
-	let (ink, radius) = (tokens.text.two, tokens.radius.row);
-	let words = crossing(page, &format!("all-sessions-words-{space}"), &label, |label, named| Some(named.words(Words::new(label.clone(), Role::Ui, ink), "all-sessions")), window, cx);
-	let key = Key::new(ctl(page, "all-sessions"), KeyKind::Row)
-		.list_row()
-		.aria_label(label)
-		.aria_expanded(expanded)
-		.w_full()
-		.min_h(px(CHAT_ROW))
-		.px(px(ROW_SIDE))
-		.corner(radius)
-		.child(words)
-		.on_click(move |_, window, cx| on_toggle(window, cx))
-		.leaving(leaving || toggle.is_none());
-	room.row(&id, px(UNDER_HEAD), key.into_any_element(), window, cx)
+	room_line(
+		&id,
+		toggle.is_some(),
+		px(UNDER_HEAD),
+		moving,
+		|window, cx| {
+			// It leaves with the words it last showed.
+			let (total, expanded) = held(&format!("{page}:{space}:all-sessions"), toggle, window, cx)?;
+			let label: SharedString = if expanded { "Show fewer".into() } else { format!("Show all {total}").into() };
+			let tokens = &cx.look().tokens;
+			let (ink, radius) = (tokens.text.two, tokens.radius.row);
+			let words = crossing(page, &format!("all-sessions-words-{space}"), &label, |label, named| Some(named.words(Words::new(label.clone(), Role::Ui, ink), "all-sessions")), window, cx);
+			let key = Key::new(ctl(page, "all-sessions"), KeyKind::Row)
+				.list_row()
+				.aria_label(label)
+				.aria_expanded(expanded)
+				.w_full()
+				.min_h(px(CHAT_ROW))
+				.px(px(ROW_SIDE))
+				.corner(radius)
+				.child(words)
+				.on_click(move |_, window, cx| on_toggle(window, cx))
+				.leaving(leaving || toggle.is_none());
+			Some(key.into_any_element())
+		},
+		window,
+		cx,
+	)
 }
 
 /// Empties the Find field: its words and its `InputState` value.

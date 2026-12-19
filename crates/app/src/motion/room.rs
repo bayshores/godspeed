@@ -20,12 +20,13 @@ const OPEN_BEFORE_FADE: f32 = 0.88;
 const SHUT_AFTER_FADE: f32 = 0.08;
 
 /// A going part's fade. Even, so that no frame at 120 Hz changes it by more than a tenth, and
-/// shorter than a coming part's: leaving takes less than coming.
+/// shorter than a coming part's: with its room's closing, the whole going takes no more frames
+/// than the whole coming.
 pub(super) const LEAVE: Move = Move::ms(100, Curve::Linear);
 
 /// A going part's room closing: short, and gentle enough that no frame at 120 Hz moves it by more
 /// than a tenth of its way.
-pub(super) const CLOSE: Move = Move::ms(240, Curve::Bezier(0.25, 0.1, 0.25, 1.));
+pub(super) const CLOSE: Move = Move::ms(125, Curve::Bezier(0.2, 0.05, 0.8, 1.));
 
 /// Where a part that comes and goes is on one frame.
 #[derive(Clone, Copy)]
@@ -38,6 +39,10 @@ pub(crate) struct Room {
 	/// Whether the row's box takes its height from its content at once, because the content moves
 	/// by rooms of its own.
 	follows: bool,
+	/// How far a row that changed place in its list stands from where its place is now, and how
+	/// much of it shows: both at rest when it has not moved (`Room::moved`).
+	pub(super) shift: Pixels,
+	pub(super) blend: f32,
 }
 
 impl Room {
@@ -60,13 +65,26 @@ impl Room {
 		if !shown && fade <= 0. && room > 0. {
 			redraw_next_frame(window);
 		}
-		Room { shown, room, fade, follows: false }
+		Room { shown, room, fade, follows: false, shift: px(0.), blend: 1. }
 	}
 
 	/// The same room for a row whose content moves by rooms and glides of its own: its box follows
 	/// its height at once, so a line that opens inside it is never cut by a box still on its way.
 	pub(crate) fn following(self) -> Room {
 		Room { follows: true, ..self }
+	}
+
+	/// The same room for a row that changed place in its list: it stands `shift` from its place and
+	/// shows `blend` of itself.
+	pub(crate) fn moved(self, shift: Pixels, blend: f32) -> Room {
+		Room { shift, blend, ..self }
+	}
+
+	/// The space the row of room `id` takes in its list when it is open, its own height and the
+	/// gap under it, or none until it has been drawn.
+	pub(crate) fn pitch(id: &ElementId, window: &mut Window, cx: &mut App) -> Pixels {
+		let pitch = window.with_element_namespace(id.clone(), |window| window.use_keyed_state("pitch", cx, |_, _| px(0.)));
+		*pitch.read(cx)
 	}
 
 	/// Whether the part is still drawn: while it is wanted, shows or holds room.
@@ -88,7 +106,7 @@ impl Room {
 			return None;
 		}
 		let key = cx.look().moves.key;
-		let measured = window.with_element_namespace(id.clone(), |window| window.use_keyed_state("measured", cx, |_, _| None::<Pixels>));
+		let (measured, pitch) = window.with_element_namespace(id.clone(), |window| (window.use_keyed_state("measured", cx, |_, _| None::<Pixels>), window.use_keyed_state("pitch", cx, |_, _| px(0.))));
 		// The row's own height, measured as it is laid out: until then its room is shut or at rest.
 		let own = *measured.read(cx);
 		let height = match own {
@@ -100,6 +118,7 @@ impl Room {
 			let Some(own) = children.first().map(|child| child.size.height) else { return };
 			if *measured.read(cx) != Some(own) {
 				measured.update(cx, |measured, _| *measured = Some(own));
+				pitch.update(cx, |pitch, _| *pitch = own + gap);
 				redraw_next_frame(window);
 			}
 		});
@@ -108,7 +127,8 @@ impl Room {
 			.w_full()
 			.mt(-gap * (1. - self.room))
 			.when_some(height, |outer, height| outer.h(height))
-			.when(self.fade < 1., |outer| outer.opacity(self.fade))
+			.when(self.shift != px(0.), |outer| outer.top(self.shift))
+			.when(self.fade < 1. || self.blend < 1., |outer| outer.opacity(self.fade * self.blend))
 			.when(self.room > 0., |outer| outer.child(clipping(div().w_full().h_full(), &format!("{id}")).test_support().child(inner.child(row))));
 		let outer = if self.shown { outer } else { inert(outer) };
 		Some(outer.id(id.clone()).test_support().into_any_element())

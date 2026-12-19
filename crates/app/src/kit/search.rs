@@ -97,7 +97,7 @@ struct SearchState {
 	field: Entity<InputState>,
 	/// Opened from the Menu's Unsorted chats: only the chats in no space.
 	only_unsorted: bool,
-	groups: Rc<[SearchGroup]>,
+	groups: Vec<SearchGroup>,
 	/// The feed's chat list and space list versions the groups were ranked from.
 	ranked_from: (u64, u64),
 	now_ms: i64,
@@ -129,7 +129,7 @@ impl SearchState {
 			feed: feed.clone(),
 			field,
 			only_unsorted: false,
-			groups: Rc::default(),
+			groups: Vec::new(),
 			ranked_from: (0, 0),
 			now_ms,
 			cursor: MenuCursor::default(),
@@ -165,7 +165,7 @@ impl SearchState {
 		let data = feed.data();
 		let query = self.field.read(cx).value().to_string();
 		let spaces = data.spaces.ready().map(Vec::as_slice).unwrap_or(&[]);
-		self.groups = data.lessons.ready().map(|lessons| search_groups(lessons, spaces, (&query, self.only_unsorted), self.now_ms)).unwrap_or_default().into();
+		self.groups = data.lessons.ready().map(|lessons| search_groups(lessons, spaces, (&query, self.only_unsorted), self.now_ms)).unwrap_or_default();
 		self.ranked_from = (versions.lessons, versions.spaces);
 		self.cursor.lit = (self.count() > 0).then_some(0);
 		self.cursor.keyed = true;
@@ -381,7 +381,9 @@ fn list(state: &Entity<SearchState>, (control, on_pick): (&PopupControl, &OnPick
 
 /// The words that say there are no chats to list, on a line as tall as a row.
 fn empty_words(words: &'static str, cx: &App) -> AnyElement {
-	row_frame(cx).child(Words::new(words, Role::Ui, cx.look().tokens.text.two).named(NAME, "empty")).into_any_element()
+	// Named by its words, so the line that leaves and the one that comes in never share a name.
+	let tag = if words == NO_CHATS { "empty-none" } else { "empty-match" };
+	row_frame(cx).child(Words::new(words, Role::Ui, cx.look().tokens.text.two).named(NAME, tag)).into_any_element()
 }
 
 /// A space's name over its chats.
