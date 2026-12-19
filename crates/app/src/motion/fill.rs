@@ -4,7 +4,7 @@
 
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, Div, ElementId, Hsla, Pixels, Window, div};
+use gpui_kit::{AnyElement, App, Bounds, Div, ElementId, Hsla, Pixels, TestSupportExt as _, Window, div, px};
 
 use super::{Travel, redraw_next_frame, to};
 use crate::kit::pixel;
@@ -57,14 +57,34 @@ pub(crate) fn hover_list(id: &str, rows: Vec<AnyElement>, tone: Hsla, window: &m
 	sliding_hover(id, v_flex().w_full().children(rows), picked, tone, window, cx)
 }
 
+/// Where a fill stood on the frame before: the row it was on, the place it aimed for and was
+/// drawn at, and the place the row was measured at.
+#[derive(Clone, Copy)]
+struct Stood {
+	picked: usize,
+	aimed: Bounds<Pixels>,
+	drawn: Bounds<Pixels>,
+	seen: Bounds<Pixels>,
+}
+
 fn slide(id: &str, list: Div, picked: Option<usize>, mv: Move, shape: impl FnOnce(Bounds<Pixels>) -> Div, window: &mut Window, cx: &mut App) -> AnyElement {
+	let lit = ElementId::Name(format!("lit:{id}").into());
 	let id = ElementId::Name(format!("fill:{id}").into());
 	let (fill, measured) = window.with_element_namespace(id.clone(), |window| {
 		let measured = window.use_keyed_state("measured", cx, |_, _| Vec::<Bounds<Pixels>>::new());
 		let target = picked.and_then(|at| measured.read(cx).get(at).copied());
 		let fill = target.map(|target| {
-			let at = to("slide", target, mv, Travel::Place, window, cx);
-			shape(at).absolute().left(at.origin.x).top(at.origin.y)
+			// A fill that rests on its row goes where the row goes (one above it leaving), not on a
+			// move that starts slowly again each frame. The row's place was measured a frame ago,
+			// so the fill aims a frame ahead along the row's way. The pick counts as the same row
+			// when its place is within a few points of where the fill stood, though a row above it
+			// is gone from the list and its index has moved.
+			let last = window.use_keyed_state("last", cx, |_, _| None::<Stood>);
+			let following = (*last.read(cx)).filter(|stood| near(stood.aimed, stood.drawn, 0.5) && (picked == Some(stood.picked) || near(target, stood.drawn, 10.)));
+			let aim = following.map_or(target, |stood| Bounds { origin: target.origin + (target.origin - stood.seen.origin), size: target.size });
+			let at = to("slide", aim, if following.is_some() { Move::NONE } else { mv }, Travel::Place, window, cx);
+			last.update(cx, |last, _| *last = picked.map(|picked| Stood { picked, aimed: aim, drawn: at, seen: target }));
+			shape(at).absolute().left(at.origin.x).top(at.origin.y).id(lit).test_support()
 		});
 		(fill, measured)
 	});
@@ -79,4 +99,10 @@ fn slide(id: &str, list: Div, picked: Option<usize>, mv: Move, shape: impl FnOnc
 		}
 	});
 	div().id(id).relative().children(fill).child(list).into_any_element()
+}
+
+/// Whether two places are the same, to within `points`.
+fn near(one: Bounds<Pixels>, other: Bounds<Pixels>, points: f32) -> bool {
+	let close = |a: Pixels, b: Pixels| (a - b).abs() < px(points);
+	close(one.origin.x, other.origin.x) && close(one.origin.y, other.origin.y) && close(one.size.width, other.size.width) && close(one.size.height, other.size.height)
 }
