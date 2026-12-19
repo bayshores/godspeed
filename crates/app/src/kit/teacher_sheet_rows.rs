@@ -119,13 +119,14 @@ pub(super) fn did(out: &mut Rows, (frame, teacher): (&Entity<Frame>, &SharedStri
 		out.add(thing.clone(), || row_key(page, &thing, cx).child(line_words(page, format!("{}, {teacher} replied", row.title), one, &thing)).on_click(going(control, frame, Place::SavedLesson(row.id.clone()))).into_any_element());
 	}
 	// A row is the same row when the teacher repeats it: its words change in place, so it is keyed by
-	// what stays (its label and space, and which of its kind it is), never by its newest time.
+	// what stays (its label and space, and which of its kind it is counted from the oldest, so a newer
+	// row coming in above never changes it), never by its newest time.
 	for (at, row) in model.recent.iter().enumerate() {
 		let mut said = row.label.to_string();
 		if let Some(space) = &row.space {
 			said.push_str(&format!(" in {space}"));
 		}
-		let kin = model.recent[..at].iter().filter(|before| before.label == row.label && before.space == row.space).count();
+		let kin = model.recent[at + 1..].iter().filter(|older| older.label == row.label && older.space == row.space).count();
 		let key = format!("recent:{said}:{kin}");
 		if row.times > 1 {
 			said.push_str(&format!(", {} times", row.times));
@@ -133,7 +134,7 @@ pub(super) fn did(out: &mut Rows, (frame, teacher): (&Entity<Frame>, &SharedStri
 		let (thing, crossing_id) = (format!("recent-{at}"), format!("recent-{}", key_hash(&key)));
 		out.add(key, || {
 			let said = SharedString::from(said);
-			let words = div().flex_1().min_w_0().flex().child(crossing(&page.page, &crossing_id, &said, |words, named| Some(Words::new(words.clone(), Role::Ui, two).named(&named.page, &thing).cut().tip_place(TipPlace::AboveWithin).into_any_element()), window, cx));
+			let words = div().flex_1().min_w_0().flex().child(crossing(&page.page, &crossing_id, &said, |words, named| Some(named.words(Words::new(words.clone(), Role::Ui, two).cut().tip_place(TipPlace::AboveWithin), &thing)), window, cx));
 			let ago = Words::new(ago_label(row.at_ms, model.now_ms), Role::Ui, two).named(&page.page, &format!("{thing}-ago"));
 			if safe_page(&row.action.page).is_some() {
 				let (control, frame, action) = (control.clone(), frame.clone(), row.action.clone());

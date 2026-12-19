@@ -1101,9 +1101,24 @@ fn a_failed_job_stays_one_row_when_another_before_it_goes() {
 	assert!(bounds_of(&mut cx, window, "cut:teacher:failed-job_b").is_some(), "the failed job that stayed is not drawn");
 }
 
+/// Any `cut:` or `txt:` name of a crossing's leaving layer drawn on the current frame.
+fn leaving_crossing_word_names(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Vec<String> {
+	cx.update_window(window, |_, window, _| {
+		window
+			.elements()
+			.into_iter()
+			.filter_map(|el| el.path().last().cloned())
+			.filter_map(|id| if let ElementId::Name(name) = id { Some(name.to_string()) } else { None })
+			.filter(|name| name.starts_with("cut:teacher-leaving-") || name.starts_with("txt:teacher-leaving-"))
+			.collect()
+	})
+	.unwrap()
+}
+
 /// A row of what the teacher did that it does again stays one row: its words turn to say how many
-/// times, while a row is never drawn twice, one fading out beside one fading in. Measured on the
-/// frames the window asks for.
+/// times, while a row is never drawn twice, one fading out beside one fading in, and its leaving
+/// words stay unnamed through `Named::words` instead of being named (and duplicated by the strut).
+/// Measured on the frames the window asks for.
 #[test]
 fn a_repeated_action_stays_one_row_and_only_its_words_change() {
 	let now = clock::now_ms();
@@ -1129,9 +1144,51 @@ fn a_repeated_action_stays_one_row_and_only_its_words_change() {
 			}
 			at == 0
 		},
-		|cx, _| rows(cx),
+		|cx, _| (rows(cx), leaving_crossing_word_names(cx, window)),
 	);
-	assert!(film.iter().all(|count| *count == 1), "the repeated action was drawn as {film:?} rows on the frames after it came");
+	assert!(film.iter().all(|(count, _)| *count == 1), "the repeated action was drawn as {film:?} rows on the frames after it came");
+	assert!(film.iter().all(|(_, named)| named.is_empty()), "leaving crossing words carried names: {:?}", film.iter().find(|(_, named)| !named.is_empty()));
 	settle(&mut cx, window);
 	assert_eq!(rows(&mut cx), 1, "the repeated action shows as one row at rest");
+}
+
+/// A row that the teacher repeats after another action is the same row it was: the old row sits
+/// where it was and sinks as the new one opens above it, never gliding up over the other row.
+/// Measured on the frames the window asks for.
+#[test]
+fn a_repeat_after_another_action_keeps_the_old_row_and_it_never_rises() {
+	let now = clock::now_ms();
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
+	let action = |id: &str, at: i64, label: &str| sample_action(id, at, label, "/space/deadlines", Some("spc_prob"), Some(("deadline", "dl_ps5")));
+	let show = |cx: &mut HeadlessAppContext, recent: Vec<AgentActionRecord>| cx.update(|cx| frame.update(cx, |frame, cx| frame.set_activity_fixture(ActivitySnapshot { recent, ..ActivitySnapshot::default() }, Vec::new(), Vec::new(), Vec::new(), cx)));
+	show(&mut cx, vec![action("act_2", now - 5_000, "Changing Quiz 1"), action("act_1", now - 20_000, "Adding Problem set 5")]);
+	click_and_settle(&mut cx, window, teacher_key());
+	// The room of the oldest "Added Problem set 5" row, the one a repeat must leave alone.
+	let oldest = |cx: &mut HeadlessAppContext| {
+		cx.update_window(window, |_, window, _| {
+			let id = window.elements().into_iter().filter_map(|el| el.path().last().cloned()).find(|id| matches!(id, ElementId::Name(name) if name.starts_with("room:teacher:recent:Added Problem set 5") && name.ends_with(":0")))?;
+			Some(window.find(id).bounds().top())
+		})
+		.unwrap()
+	};
+	let start = oldest(&mut cx).expect("the oldest row shows at rest");
+	let film = asked_film(
+		&mut cx,
+		window,
+		50,
+		|cx, at| {
+			if at == 0 {
+				show(cx, vec![action("act_3", now - 1_000, "Adding Problem set 5"), action("act_2", now - 5_000, "Changing Quiz 1"), action("act_1", now - 20_000, "Adding Problem set 5")]);
+			}
+			at == 0
+		},
+		|cx, _| (oldest(cx), leaving_crossing_word_names(cx, window)),
+	);
+	assert!(film.iter().all(|(_, named)| named.is_empty()), "leaving crossing words carried names: {:?}", film.iter().find(|(_, named)| !named.is_empty()));
+	let tops: Vec<_> = film.iter().filter_map(|(top, _)| top.as_ref()).collect();
+	assert!(!tops.is_empty(), "the oldest row was never drawn after the repeat came");
+	assert!(tops.iter().all(|top| **top >= start - px(0.5)), "the oldest row rose from {start:?} to {:?} when the action came again", tops.iter().min().unwrap());
+	settle(&mut cx, window);
+	let settled = oldest(&mut cx).expect("the oldest row shows at rest after the repeat");
+	assert!(settled > start + px(20.), "the oldest row did not sink under the new row: started at {start:?}, settled at {settled:?}");
 }
