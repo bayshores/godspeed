@@ -378,7 +378,10 @@ impl Terminal {
 				LineKind::Message => "message",
 				LineKind::Answer => "answer",
 			};
-			return self.hold(&format!("Your {what} is saved, but the reply did not start.\n{TRY_AGAIN}"), HeldLine::TryAgain { kind: line.kind(), begun: turns_begun(&self.app, chat_id) }).await;
+			self.held = Some(HeldLine::TryAgain { kind: line.kind(), begun: turns_begun(&self.app, chat_id) });
+			// The failed turn's start and settle still wait here to be heard: its settle prints the
+			// prompt, so a turn begun once the learner sees it is never taken for the failed one.
+			return self.say(&format!("Your {what} is saved, but the reply did not start.\n{TRY_AGAIN}\n")).await;
 		}
 		self.hold(&format!("{}\n{SEND_AGAIN}", not_sent.sentence), line).await
 	}
