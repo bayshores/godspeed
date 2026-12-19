@@ -24,7 +24,7 @@ pub(crate) const PAGE_TRAVEL: Move = Move::ms(420, Curve::Bezier(0.2, 0., 0., 1.
 const SOLO_ARRIVE_OFFSET: f32 = 24.;
 /// Starting opacity for `solo_arrive` (never fades from blank black).
 const SOLO_ARRIVE_MIN_OPACITY: f32 = 0.85;
-/// Bare dotted-ground gap between two pages sliding horizontally side by side.
+/// Bare window-background gap between two pages sliding horizontally or vertically.
 pub(crate) const TRAVEL_GAP: f32 = 40.;
 /// Vertical lift/settle distance for stepping between a space overview and a chat inside it.
 const STEP_OFFSET: f32 = 18.;
