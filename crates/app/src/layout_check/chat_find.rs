@@ -394,6 +394,43 @@ fn counting_again_opens_no_folded_card() {
 	assert!(shows(&mut cx, "cut") && !shows(&mut cx, "txt"), "counting again opened the folded card");
 }
 
+/// Replacing a targeted folded card at index 0 with a different folded card before the first card
+/// paints never opens the replacement card. Also, a folded card whose question contains inline
+/// math is left out by Find (`shown_words`), so `cuts_off` only ever measures plain text drawn as
+/// written.
+#[test]
+fn replacing_a_targeted_card_at_the_same_index_opens_no_other_card() {
+	let (mut cx, window, frame) = open(WIDE, |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	let page = load_arrival(&mut cx, &frame);
+	let make_card = |id: &str, question: &str| {
+		RecordItem::Answered(AnsweredRecord {
+			tool_call_id: id.into(),
+			question: question.into(),
+			options: vec!["The base rate".into(), "The test".into()],
+			is_choice: true,
+			given_text: Some("The base rate".into()),
+			dont_know: false,
+			verdict: Some(Verdict::Right),
+			right_text: Some("The base rate".into()),
+			thinking: None,
+		})
+	};
+	let card_a = make_card("tc_a", LONG_QUESTION);
+	let card_b = make_card("tc_b", LONG_QUESTION);
+	let math_card = make_card("tc_math", "For $\\alpha \\le \\beta$, why does a quagga stay folded?");
+	cx.update(|cx| page.update(cx, |page, cx| page.apply_load(load(vec![card_a, card_b.clone(), math_card.clone()]), cx)));
+	settle(&mut cx, window);
+	// Open Find targeting card_a at (0, 0), and before settling replace the list so card_b shifts
+	// into index 0. math_card is skipped by Find because its question has inline math.
+	find(&mut cx, window, &page, "quagga");
+	assert_eq!(found(&mut cx, &page), (vec![(0, 0), (1, 0)], Some((0, 0))), "Find should match only the two plain cards");
+	cx.update(|cx| page.update(cx, |page, cx| page.apply_load(load(vec![card_b, math_card]), cx)));
+	settle(&mut cx, window);
+	assert_eq!(found(&mut cx, &page), (vec![(0, 0)], Some((0, 0))), "Find stayed on index 0 after card_a was removed");
+	let shows = |cx: &mut HeadlessAppContext, kind: &str| cx.update_window(window, |_, window, _| window.try_find(ElementId::Name(format!("{kind}:lesson:answered-0-q").into())).is_some()).unwrap();
+	assert!(shows(&mut cx, "cut") && !shows(&mut cx, "txt"), "shifting another card into index 0 opened the replacement card");
+}
+
 /// Esc with Find open and the learner typing in the composer closes Find, and the composer keeps
 /// its caret.
 #[test]

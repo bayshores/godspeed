@@ -34,7 +34,7 @@ fn cuts_off(page: &Entity<LessonPage>, block: &AnsweredBlock, (open, going): (bo
 		return false;
 	}
 	if let Some(find) = &page.read(cx).find {
-		find.unfold.set(false);
+		*find.unfold.borrow_mut() = None;
 	}
 	// These words are what the line draws: Find has places only in plain words (`shown_words`),
 	// and a folded line draws plain words as they are (`tool_text`).
