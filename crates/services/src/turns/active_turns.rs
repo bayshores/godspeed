@@ -42,6 +42,8 @@ struct Inner {
 }
 
 struct ActiveTurn {
+	/// Its place among the chat's turns since the app started, as its events tell it.
+	number: u64,
 	phase: TurnPhase,
 	aborted: bool,
 	work: TurnWork,
@@ -62,6 +64,7 @@ enum TurnPhase {
 pub struct StartingTurn {
 	app: Option<Arc<App>>,
 	chat_id: String,
+	number: u64,
 }
 
 impl StartingTurn {
@@ -96,26 +99,55 @@ impl Drop for StartingTurn {
 /// `Starting` phase with its desk work, and notifies work observers. Returns `None` if a turn is
 /// already active for `chat_id` (one turn per chat).
 pub fn begin_turn(app: &Arc<App>, chat_id: &str, cause: TurnCause) -> Option<StartingTurn> {
+	let number;
 	{
 		let mut inner = app.turns.active.inner.lock();
 		if inner.turns.contains_key(chat_id) {
 			return None;
 		}
 		inner.failures.remove(chat_id);
-		*inner.begun.entry(chat_id.to_owned()).or_default() += 1;
+		let begun = inner.begun.entry(chat_id.to_owned()).or_default();
+		*begun += 1;
+		number = *begun;
 		inner.turns.insert(
 			chat_id.to_owned(),
-			ActiveTurn { phase: TurnPhase::Starting, aborted: false, work: TurnWork::new(cause), parked_dismissal: None },
+			ActiveTurn { number, phase: TurnPhase::Starting, aborted: false, work: TurnWork::new(cause), parked_dismissal: None },
 		);
 	}
 	turn_work::notify_turn_changed(app, chat_id);
-	Some(StartingTurn { app: Some(app.clone()), chat_id: chat_id.to_owned() })
+	Some(StartingTurn { app: Some(app.clone()), chat_id: chat_id.to_owned(), number })
 }
 
 /// Announces `TurnStarted` once write-ahead input is saved, so views reading the record on it see
 /// the input. Its handle attaches a moment later (`attach_turn` waits for it).
-pub(crate) fn turn_started(app: &App, chat_id: &str) {
-	app.events.emit(EventKind::TurnStarted, json!({ "chatId": chat_id }));
+pub(crate) fn turn_started(app: &App, starting: &StartingTurn) {
+	app.events.emit(EventKind::TurnStarted, json!({ "chatId": starting.chat_id.as_str(), "turn": starting.number }));
+}
+
+/// The number of the turn a "turn-started" tells of.
+pub fn started_turn(payload: &Json) -> Option<u64> {
+	payload["turn"].as_i64().and_then(|turn| u64::try_from(turn).ok())
+}
+
+/// What "turn-settled" tells of its turn: its number, how many messages the chat's record held
+/// once it settled (None when the record could not be read), and the failure it left. A view that
+/// hears of it after a later turn began reads the chat as this turn left it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SettledTurn {
+	pub turn: u64,
+	pub messages: Option<usize>,
+	pub failure: Option<String>,
+}
+
+impl SettledTurn {
+	pub fn of(payload: &Json) -> Option<SettledTurn> {
+		let messages = payload["messages"].as_i64().and_then(|count| usize::try_from(count).ok());
+		Some(SettledTurn { turn: started_turn(payload)?, messages, failure: payload["failure"].as_str().map(str::to_owned) })
+	}
+
+	fn payload(&self, chat_id: &str) -> Json {
+		json!({ "chatId": chat_id, "turn": self.turn, "messages": self.messages, "failure": self.failure.as_deref() })
+	}
 }
 
 /// Applies a parked dismissal to `chat_id` while the caller holds `LockKey::Chat(chat_id)`.
@@ -132,7 +164,7 @@ fn write_dismissal(app: &App, chat_id: &str, input: &DismissInput) -> Result<boo
 
 fn finish_turn_inner(app: &App, chat_id: &str, failure: Option<&str>, propagate_dismissal_error: bool) -> Result<(), String> {
 	let mut wrote_dismissal = false;
-	let (ran, cancelled) = {
+	let (settled, cancelled) = {
 		let _chat_guard = app.locks.lock(LockKey::Chat(chat_id));
 		let parked = app.turns.active.inner.lock().turns.get_mut(chat_id).and_then(|turn| turn.parked_dismissal.take());
 		if let Some(input) = parked {
@@ -150,11 +182,14 @@ fn finish_turn_inner(app: &App, chat_id: &str, failure: Option<&str>, propagate_
 			true
 		});
 		let cancelled = had_turn.then(|| approvals::take_turn(app, chat_id));
+		// Read under the chat's lock, so no later input is in the count.
+		let messages = if had_turn { app.stores.chats.get_chat(chat_id).map(|record| record["messages"].items().len()) } else { None };
 		let mut inner = app.turns.active.inner.lock();
 		if let Some(text) = failure {
 			inner.failures.insert(chat_id.to_owned(), text.to_owned());
 		}
-		(inner.turns.remove(chat_id).is_some(), cancelled)
+		let failure = inner.failures.get(chat_id).cloned();
+		(inner.turns.remove(chat_id).map(|turn| SettledTurn { turn: turn.number, messages, failure }), cancelled)
 	};
 	if wrote_dismissal {
 		app.events.emit(EventKind::RecordChanged, json!({ "chatId": chat_id }));
@@ -164,9 +199,9 @@ fn finish_turn_inner(app: &App, chat_id: &str, failure: Option<&str>, propagate_
 	}
 	// Before the turn is told as settled: a /test typed on that word finds the folder let go.
 	test_watch::turn_ended(app, chat_id);
-	if ran {
+	if let Some(settled) = settled {
 		app.turns.active.attachable.notify_waiters();
-		app.events.emit(EventKind::TurnSettled, json!({ "chatId": chat_id }));
+		app.events.emit(EventKind::TurnSettled, settled.payload(chat_id));
 		turn_work::notify_turn_changed(app, chat_id);
 	}
 	Ok(())
@@ -241,19 +276,20 @@ pub(crate) fn accepts_turn_approvals(app: &App, chat_id: &str) -> bool {
 	app.turns.active.inner.lock().turns.get(chat_id).is_some_and(|turn| !turn.aborted)
 }
 
-/// The turn a view attaches to. A turn that began but whose handle is still being built (its
-/// agent, its job deliveries) is waited for, so a view that reacts to "turn-started" gets the live
-/// turn, not the settled terminal.
-pub async fn attach_turn(app: &App, chat_id: &str) -> Option<TurnHandle> {
+/// The turn a view attaches to, with its number: `turn` when given (a view that heard of that turn
+/// late never gets a later one), else the chat's running turn. A turn that began but whose handle
+/// is still being built (its agent, its job deliveries) is waited for, so a view that reacts to
+/// "turn-started" gets the live turn, not the settled terminal.
+pub async fn attach_turn(app: &App, chat_id: &str, turn: Option<u64>) -> Option<(u64, TurnHandle)> {
 	loop {
 		let changed = app.turns.active.attachable.notified();
 		tokio::pin!(changed);
 		changed.as_mut().enable();
 		let ready = {
 			let inner = app.turns.active.inner.lock();
-			match inner.turns.get(chat_id).map(|turn| &turn.phase) {
-				Some(TurnPhase::Running { handle, .. }) => Some(Some(handle.clone())),
-				Some(TurnPhase::Starting) => None,
+			match inner.turns.get(chat_id).filter(|running| turn.is_none_or(|turn| turn == running.number)) {
+				Some(ActiveTurn { number, phase: TurnPhase::Running { handle, .. }, .. }) => Some(Some((*number, handle.clone()))),
+				Some(ActiveTurn { phase: TurnPhase::Starting, .. }) => None,
 				None => Some(None),
 			}
 		};
@@ -360,6 +396,30 @@ mod tests {
 	}
 
 	#[test]
+	fn a_settled_turn_tells_its_number_the_record_it_left_and_its_failure() {
+		let app = test_app(&scratch_dir("active-turns-told"));
+		let id = app.stores.chats.create_chat("t", None, None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+		app.stores.chats.save_messages(&id, &problem_call("p1")).unwrap();
+		let mut events = app.events.subscribe();
+		drop(begin_turn(&app, &id, TurnCause::First).unwrap());
+		let guard = begin_turn(&app, &id, TurnCause::Message).unwrap();
+		turn_started(&app, &guard);
+		finish_turn_logged(&app, &id, Some("overloaded"));
+		drop(guard);
+
+		let told: Vec<_> = std::iter::from_fn(|| events.try_recv().ok()).filter(|e| matches!(e.kind, EventKind::TurnStarted | EventKind::TurnSettled)).map(|e| (e.kind, e.payload)).collect();
+		assert_eq!(
+			told,
+			[
+				(EventKind::TurnSettled, json!({ "chatId": id.as_str(), "turn": 1, "messages": 2, "failure": null })),
+				(EventKind::TurnStarted, json!({ "chatId": id.as_str(), "turn": 2 })),
+				(EventKind::TurnSettled, json!({ "chatId": id.as_str(), "turn": 2, "messages": 2, "failure": "overloaded" })),
+			]
+		);
+		assert_eq!(SettledTurn::of(&told[2].1), Some(SettledTurn { turn: 2, messages: Some(2), failure: Some("overloaded".to_owned()) }));
+	}
+
+	#[test]
 	fn one_turn_per_chat_clears_failure_and_emits_only_for_real_changes() {
 		let root = scratch_dir("active-turns-liveness");
 		let app = test_app(&root);
@@ -368,7 +428,7 @@ mod tests {
 		assert_eq!(turn_failure(&app, "chat_a").as_deref(), Some("old"));
 
 		let guard = begin_turn(&app, "chat_a", TurnCause::First).expect("first turn begins");
-		turn_started(&app, "chat_a");
+		turn_started(&app, &guard);
 		assert_eq!(turn_failure(&app, "chat_a"), None, "an accepted begin clears the old notice");
 		assert!(begin_turn(&app, "chat_a", TurnCause::Message).is_none(), "one turn per chat");
 		assert!(is_turn_running(&app, "chat_a"));
@@ -385,7 +445,10 @@ mod tests {
 			.collect();
 		assert_eq!(
 			turn_events,
-			[(EventKind::TurnStarted, json!({ "chatId": "chat_a" })), (EventKind::TurnSettled, json!({ "chatId": "chat_a" }))]
+			[
+				(EventKind::TurnStarted, json!({ "chatId": "chat_a", "turn": 1 })),
+				(EventKind::TurnSettled, json!({ "chatId": "chat_a", "turn": 1, "messages": null, "failure": null }))
+			]
 		);
 	}
 
@@ -458,7 +521,7 @@ mod tests {
 		assert!(live_agent(&app, "chat_1").is_none());
 		let waiter = gs_base::tasks::spawn("test-attach", {
 			let app = app.clone();
-			async move { attach_turn(&app, "chat_1").await.is_some() }
+			async move { attach_turn(&app, "chat_1", None).await.is_some() }
 		});
 		tokio::task::yield_now().await;
 		assert!(!waiter.is_finished());
@@ -474,7 +537,7 @@ mod tests {
 		let guard = begin_turn(&app, "chat_2", TurnCause::Message).unwrap();
 		let waiter = gs_base::tasks::spawn("test-attach-drop", {
 			let app = app.clone();
-			async move { attach_turn(&app, "chat_2").await.is_none() }
+			async move { attach_turn(&app, "chat_2", None).await.is_none() }
 		});
 		tokio::task::yield_now().await;
 		assert!(!waiter.is_finished());
@@ -486,6 +549,15 @@ mod tests {
 		guard.attach_handle(dummy_handle(), false);
 		assert!(running_turn(&app, "chat_3").is_some());
 		assert!(live_agent(&app, "chat_3").is_none());
+		drop(guard);
+
+		// 4. A view that heard of an earlier turn late never gets a later one.
+		drop(begin_turn(&app, "chat_4", TurnCause::Message).unwrap());
+		let guard = begin_turn(&app, "chat_4", TurnCause::Message).unwrap();
+		guard.attach_handle(dummy_handle(), true);
+		assert!(attach_turn(&app, "chat_4", Some(1)).await.is_none());
+		assert_eq!(attach_turn(&app, "chat_4", Some(2)).await.map(|(turn, _)| turn), Some(2));
+		assert_eq!(attach_turn(&app, "chat_4", None).await.map(|(turn, _)| turn), Some(2));
 		drop(guard);
 	}
 

@@ -180,8 +180,10 @@ struct Terminal {
 	prints: u64,
 	/// The streaming message's words shown so far.
 	streaming: String,
-	/// The turn's stream was read to its end, so its words are on the terminal.
-	streamed: bool,
+	/// The turn whose stream this terminal follows.
+	following: Option<u64>,
+	/// The turn whose stream was read to its end, so its words are on the terminal, until it settles.
+	streamed: Option<u64>,
 	/// A turn of this chat began (or was running at open) and has not settled yet.
 	awaiting_settle: bool,
 	/// The terminal came to a chat whose turn already ran, which `join_turn` joins next.
@@ -208,7 +210,7 @@ struct Terminal {
 
 impl Terminal {
 	fn new(app: Arc<gs_services::App>, out: OwnedWriteHalf, folder: String) -> Terminal {
-		Terminal { app, out, folder, view: None, picking: Vec::new(), asking: false, offered: None, homing: None, space_id: None, going_on: Vec::new(), shown: 0, seen: HashSet::new(), cards: HashMap::new(), prints: 0, streaming: String::new(), streamed: false, awaiting_settle: false, joins_turn: false, line_ended: true, prompted: false, gone: false, held: None, owes_prompt: false, tests: None, held_run: None, unwatched: None, sent_meanwhile: Vec::new() }
+		Terminal { app, out, folder, view: None, picking: Vec::new(), asking: false, offered: None, homing: None, space_id: None, going_on: Vec::new(), shown: 0, seen: HashSet::new(), cards: HashMap::new(), prints: 0, streaming: String::new(), following: None, streamed: None, awaiting_settle: false, joins_turn: false, line_ended: true, prompted: false, gone: false, held: None, owes_prompt: false, tests: None, held_run: None, unwatched: None, sent_meanwhile: Vec::new() }
 	}
 
 	async fn say(&mut self, text: &str) -> Result<(), String> {
@@ -356,7 +358,7 @@ impl Terminal {
 	/// comes first, so the card that waits in it is the last thing shown.
 	async fn join_turn(&mut self) -> Result<Option<UnboundedReceiver<TurnStreamEvent>>, String> {
 		self.joins_turn = false;
-		let mut turn = self.attach().await;
+		let mut turn = self.attach(None).await;
 		while let Some(event) = turn.as_mut().and_then(|events| events.try_recv().ok()) {
 			if self.on_stream_event(Some(event)).await? {
 				turn = None;
@@ -368,14 +370,18 @@ impl Terminal {
 		Ok(turn)
 	}
 
-	async fn attach(&mut self) -> Option<UnboundedReceiver<TurnStreamEvent>> {
+	/// The stream of turn `turn`, or with None of the turn running now, from the turn's first word.
+	/// None once that turn ended.
+	async fn attach(&mut self, turn: Option<u64>) -> Option<UnboundedReceiver<TurnStreamEvent>> {
 		let chat_id = self.chat_id()?;
-		let handle = attach_turn(&self.app, chat_id).await?;
-		// A turn that has ended is read from the record. It may have been told as settled before this
-		// terminal listened, and a stream's end waits for that word.
-		if !is_turn_running(&self.app, chat_id) {
+		let (number, handle) = attach_turn(&self.app, chat_id, turn).await?;
+		// A turn found running that ended since is read from the record: it may have been told as
+		// settled before this terminal listened, and a stream's end waits for that word. A turn
+		// named by its start settles here after it, so its stream is read to its end then.
+		if turn.is_none() && !is_turn_running(&self.app, chat_id) {
 			return None;
 		}
+		self.following = Some(number);
 		self.streaming.clear();
 		Some(handle.subscribe())
 	}
@@ -390,7 +396,7 @@ impl Terminal {
 			Some(TurnStreamEvent::Done) | None => {
 				// A turn stopped in the middle of a message still ends that message's paragraph.
 				self.stream("", true).await?;
-				self.streamed = true;
+				self.streamed = self.following.take();
 				return Ok(true);
 			}
 		}

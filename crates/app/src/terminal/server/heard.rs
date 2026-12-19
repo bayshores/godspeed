@@ -5,13 +5,15 @@ use gs_base::events::{Event, EventKind};
 use gs_core::messages::role::Role;
 use gs_core::session::problem_testing::{TestRun, TestRunEvent};
 use gs_json::Json;
+use gs_services::turns::active_turns::{SettledTurn, started_turn};
 use gs_services::turns::learner_sent::SentFrom;
 use gs_services::turns::{TurnStreamEvent, is_turn_running};
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use super::{PROMPT, Terminal, next_stream_event};
+use super::{PROMPT, Terminal, blocking, next_stream_event};
 use crate::derive::learner_files::learner_said;
 use crate::derive::lesson::Verdict;
+use crate::records::lesson::read_settled_lesson;
 use crate::records::lesson_items::RecordItem;
 use crate::terminal::text::{answered_text, sent_text, test_run_text};
 
@@ -22,17 +24,25 @@ impl Terminal {
 			return Ok(());
 		}
 		match event.kind {
-			EventKind::TurnStarted => self.turn_began(turn).await,
+			EventKind::TurnStarted => match started_turn(&event.payload) {
+				Some(number) => self.turn_began(turn, number).await,
+				None => eprintln!("[terminal command] a turn start whose turn cannot be read: {:?}", event.payload),
+			},
 			EventKind::TurnSettled => {
+				let Some(settled) = SettledTurn::of(&event.payload) else {
+					eprintln!("[terminal command] a turn's settle whose turn cannot be read: {:?}", event.payload);
+					return Ok(());
+				};
 				self.awaiting_settle = false;
-				// The turn's last words first: its stream ends with it.
-				while turn.is_some() {
+				// The turn's last words first: its stream ends with it. A later turn, joined as the
+				// terminal opened, goes on.
+				while turn.is_some() && self.following.is_some_and(|following| following <= settled.turn) {
 					let event = next_stream_event(turn).await;
 					if self.on_stream_event(event).await? {
 						*turn = None;
 					}
 				}
-				self.settled().await?;
+				self.settled(&settled).await?;
 			}
 			EventKind::LearnerSent => self.heard_sent(&event.payload).await?,
 			EventKind::LessonWork => self.show_work().await?,
@@ -51,14 +61,16 @@ impl Terminal {
 	}
 
 	/// A turn ended: prints what it added to the record, leaving out the words its stream already
-	/// printed, then what waits for the learner.
-	pub(super) async fn settled(&mut self) -> Result<(), String> {
-		let streamed = std::mem::take(&mut self.streamed);
+	/// printed, then what waits for the learner. The chat is read as that turn left it, so a turn
+	/// begun since prints at its own settle.
+	pub(super) async fn settled(&mut self, settled: &SettledTurn) -> Result<(), String> {
+		let streamed = self.streamed.take_if(|streamed| *streamed == settled.turn).is_some();
 		for sent in std::mem::take(&mut self.sent_meanwhile) {
 			self.say_apart(&format!("{sent}\n\n")).await?;
 		}
 		let Some(chat_id) = self.chat_id().map(str::to_owned) else { return Ok(()) };
-		let load = self.load(&chat_id).await?;
+		let (app, settled) = (self.app.clone(), settled.clone());
+		let load = blocking("terminal command read", move || read_settled_lesson(&app, &chat_id, &settled)).await?;
 		self.show(&load, streamed, load.failure.as_deref()).await
 	}
 
@@ -71,16 +83,17 @@ impl Terminal {
 		}
 		let load = self.load(&chat_id).await?;
 		// A turn whose stream just ended, and which has yet to settle, already printed its words.
-		self.show(&load, self.streamed, None).await
+		self.show(&load, self.streamed.is_some(), None).await
 	}
 
-	/// A turn began: follows its stream from the turn's first word, unless one is followed
-	/// already. The record's items print when it settles, without the words the stream printed, so
-	/// a reply saved before this terminal heard of the turn prints once.
-	pub(super) async fn turn_began(&mut self, turn: &mut Option<UnboundedReceiver<TurnStreamEvent>>) {
+	/// Turn `number` began: follows its stream from the turn's first word, unless one is followed
+	/// already. A turn heard of once it ended has none to follow. The record's items print when it
+	/// settles, without the words the stream printed, so a reply saved before this terminal heard of
+	/// the turn prints once.
+	pub(super) async fn turn_began(&mut self, turn: &mut Option<UnboundedReceiver<TurnStreamEvent>>, number: u64) {
 		self.awaiting_settle = true;
 		if turn.is_none() {
-			*turn = self.attach().await;
+			*turn = self.attach(Some(number)).await;
 		}
 	}
 
@@ -139,7 +152,7 @@ impl Terminal {
 				// The chat's own turn says it as it settles, also once its stream has ended. The
 				// teacher of another chat ended the watch: no turn of this chat settles, so it is
 				// said now.
-				if in_turn || self.streamed || self.chat_id().is_some_and(|chat_id| is_turn_running(&self.app, chat_id)) {
+				if in_turn || self.streamed.is_some() || self.chat_id().is_some_and(|chat_id| is_turn_running(&self.app, chat_id)) {
 					return Ok(());
 				}
 				if self.maybe_say_unwatched().await? && !self.prompted {
