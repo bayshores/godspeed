@@ -6,7 +6,7 @@ use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, HeadlessAppContext, Hsla, Render, ScrollHandle, Window, black, div, point, px, size, white};
 
-use super::pixels::{crop, keep_film, max_channel_diff, picture_of, sample_pixel};
+use super::pixels::{crop, keep_film, max_channel_diff, sample_pixel};
 use super::scroll_glides::wheel;
 use super::scroll_glides_lesson::scrolled_up_chat;
 use super::{HEIGHT, frames_asked_at_rest, settle, step_frame};
@@ -59,7 +59,7 @@ fn run(reduced: bool) {
 	let (window, _) = headless::open(&mut cx, size(px(240.), px(400.)), |_, cx| cx.new(|_| Regions { surface: surface.clone(), panel: panel.clone() }));
 	settle(&mut cx, window);
 	let at = if reduced { "under Reduce Motion" } else { "with motion" };
-	let clear = light(&picture_of(&mut cx, window));
+	let clear = light(&headless::capture(&mut cx, window));
 	assert!(clear.0 > 240 && clear.1 > 240, "the top edges at the top of the scroll are not clear ({clear:?}, {at})");
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "a region asked for frames at rest ({at})");
 
@@ -70,7 +70,7 @@ fn run(reduced: bool) {
 		(0..40)
 			.map(|at| {
 				step_frame(cx, window);
-				let picture = picture_of(cx, window);
+				let picture = headless::capture(cx, window);
 				if at % 3 == 0 && at < 36 {
 					stills.push(crop(&picture, gpui_kit::Bounds::new(gpui_kit::point(px(0.), px(0.)), size(px(240.), px(400.)))));
 				}
@@ -79,7 +79,7 @@ fn run(reduced: bool) {
 			.collect()
 	};
 	let away = film(&mut cx, -200.);
-	let held = light(&picture_of(&mut cx, window));
+	let held = light(&headless::capture(&mut cx, window));
 	assert!(held.0 < 60 && held.1 + 100 < clear.1, "a top edge does not fade once content is clipped above it ({held:?}, {at})");
 	let back = film(&mut cx, 0.);
 	for (name, pick) in [("fading into the surface", (|pair: (u8, u8)| pair.0) as fn((u8, u8)) -> u8), ("fading into the panel", |pair| pair.1)] {
@@ -92,7 +92,7 @@ fn run(reduced: bool) {
 			assert!(seen >= if reduced { 4 } else { 7 }, "the fade {name} {way} over {seen} frames only ({at}): {levels:?}");
 		}
 	}
-	let end = light(&picture_of(&mut cx, window));
+	let end = light(&headless::capture(&mut cx, window));
 	assert!(end.0 > 240 && end.1 > 240, "a top edge did not clear on reaching the top ({end:?}, {at})");
 	keep_film(&format!("scroll-edge-fades-{}", if reduced { "reduced" } else { "motion" }), &stills, 8);
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "a region back at its top asked for frames at rest ({at})");
@@ -123,7 +123,7 @@ fn the_chat_columns_foot_fades_letters_out_and_never_cuts_them() {
 	for _ in 0..12 {
 		wheel(&mut cx, window, bounds.center(), 3.);
 		settle(&mut cx, window);
-		let picture = picture_of(&mut cx, window);
+		let picture = headless::capture(&mut cx, window);
 		whole = whole.max(row_contrast(&picture, span, mid));
 		at_edge = at_edge.max(row_contrast(&picture, span, f32::from(bounds.bottom()) - 1.));
 		near_edge = near_edge.max(row_contrast(&picture, span, f32::from(bounds.bottom()) - 3.));

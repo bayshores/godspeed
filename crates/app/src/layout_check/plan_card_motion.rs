@@ -108,12 +108,6 @@ fn change(cx: &mut HeadlessAppContext, view: &Entity<Probe>, with: impl FnOnce(&
 	}));
 }
 
-fn shot(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Picture {
-	let image = cx.capture_screenshot(window).unwrap();
-	let width = cx.update_window(window, |_, window, _| f32::from(window.viewport_size().width)).unwrap();
-	Picture { scale: image.width() as f32 / width, image }
-}
-
 /// Keeps the card's top `points` of `picture` as frame `at` of the film `name`, for a person to look at.
 fn keep_frame(picture: &Picture, name: &str, at: usize, points: f32) {
 	let height = ((points * picture.scale) as u32).min(picture.image.height());
@@ -150,7 +144,7 @@ fn film_fill(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frames: usize
 	let mut middles = Vec::new();
 	for _ in 0..frames {
 		step_frame(cx, window);
-		let picture = shot(cx, window);
+		let picture = headless::capture(cx, window);
 		if middles.len() % 4 == 0 {
 			keep_frame(&picture, "plan-fill", middles.len(), 260.);
 		}
@@ -170,7 +164,7 @@ fn the_lit_fill_slides_to_the_step_the_plan_moves_on_to() {
 	let (mut cx, window, view) = open_probe(0, false);
 	let rows = rows_now(&mut cx, window);
 	let x = rows[0].right() - px(4.);
-	let first = shot(&mut cx, window);
+	let first = headless::capture(&mut cx, window);
 	let before = lit_middle(&first, &rows, 3, x).expect("the lit fill before the move");
 	assert!((before - middle_of(rows[0])).abs() < 2., "the fill starts on the current step: {before} against {}", middle_of(rows[0]));
 
@@ -210,7 +204,7 @@ fn film_fill_strength(cx: &mut HeadlessAppContext, window: AnyWindowHandle, fram
 	let (mut strengths, mut middles) = (Vec::new(), Vec::new());
 	for _ in 0..frames {
 		step_frame(cx, window);
-		let picture = shot(cx, window);
+		let picture = headless::capture(cx, window);
 		let ground = super::pixels::sample_pixel(&picture, x, rows[0].center().y);
 		let strength = max_channel_diff(super::pixels::sample_pixel(&picture, x, rows[3].center().y), ground);
 		strengths.push(strength);
@@ -279,7 +273,7 @@ fn film_region(cx: &mut HeadlessAppContext, window: AnyWindowHandle, region: Bou
 	(0..frames)
 		.map(|_| {
 			step_frame(cx, window);
-			pixels_in(&shot(cx, window), region)
+			pixels_in(&headless::capture(cx, window), region)
 		})
 		.collect()
 }
@@ -317,7 +311,7 @@ fn a_steps_mark_fades_to_done_and_to_current_by_a_tenth_a_frame_at_most() {
 	let mut film = Vec::new();
 	for frame in 0..40 {
 		step_frame(&mut cx, window);
-		let picture = shot(&mut cx, window);
+		let picture = headless::capture(&mut cx, window);
 		if frame % 3 == 0 {
 			keep_frame(&picture, "plan-mark", frame, 260.);
 		}
@@ -360,7 +354,7 @@ fn words_slide_where_they_stand(words: &str, then: impl FnOnce(&mut Probe), film
 		if !super::step_asked(&mut cx, window) {
 			break;
 		}
-		let picture = shot(&mut cx, window);
+		let picture = headless::capture(&mut cx, window);
 		if at % 4 == 0 {
 			keep_frame(&picture, &format!("plan-words-{film}"), at, 260.);
 		}
@@ -414,14 +408,14 @@ fn a_badge_count_that_gets_narrower_slides_in_a_pill_that_glides_to_its_width() 
 	settle(&mut cx, window);
 	let badge = ElementId::Name("txt:ow-right:tab-plan-badge".into());
 	let old = bounds_of(&mut cx, window, badge.clone()).expect("the badge before");
-	let start = shot(&mut cx, window);
+	let start = headless::capture(&mut cx, window);
 	change(&mut cx, &view, |probe| probe.plan.total = 4);
 	let mut frames = Vec::new();
 	for at in 0..120 {
 		if !super::step_asked(&mut cx, window) {
 			break;
 		}
-		let picture = shot(&mut cx, window);
+		let picture = headless::capture(&mut cx, window);
 		if at % 3 == 0 {
 			keep_frame(&picture, "plan-badge", at, 120.);
 		}
@@ -484,7 +478,7 @@ fn film_kept(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str, f
 	(0..frames)
 		.map(|frame| {
 			step_frame(cx, window);
-			let picture = shot(cx, window);
+			let picture = headless::capture(cx, window);
 			if frame % 4 == 0 {
 				keep_frame(&picture, &format!("plan-kept-{name}"), frame, 420.);
 			}
@@ -537,7 +531,7 @@ fn the_head_keeps_plan_map_and_end_plan_on_its_line() {
 		let at = bounds_of(&mut cx, window, ctl("lesson", key)).unwrap_or_else(|| panic!("the {key} key"));
 		assert!(at.top() < head.bottom() && head.top() < at.bottom(), "{key} stands on another line than the head's words: {at:?} against {head:?}");
 	}
-	keep_frame(&shot(&mut cx, window), "plan-head", 0, 220.);
+	keep_frame(&headless::capture(&mut cx, window), "plan-head", 0, 220.);
 }
 
 /// How far from the first pixel of `region` any pixel of it is: what a mark draws in a flat place.
@@ -553,12 +547,12 @@ fn a_current_steps_mark_fades_to_done_with_no_empty_frame() {
 	let (mut cx, window, view) = open_probe(3, false);
 	let rows = rows_now(&mut cx, window);
 	let region = mark_region(rows[3]);
-	let start = spread(&shot(&mut cx, window), region);
+	let start = spread(&headless::capture(&mut cx, window), region);
 	change(&mut cx, &view, |probe| probe.plan = finished());
 	let (mut films, mut spreads) = (Vec::new(), Vec::new());
 	for frame in 0..40 {
 		step_frame(&mut cx, window);
-		let picture = shot(&mut cx, window);
+		let picture = headless::capture(&mut cx, window);
 		if frame % 3 == 0 {
 			keep_frame(&picture, "plan-mark-lit", frame, 260.);
 		}
@@ -619,7 +613,7 @@ fn a_label_that_wraps_in_medium_is_never_drawn_twice_as_its_step_is_done() {
 	let mut inks = Vec::new();
 	for frame in 0..60 {
 		step_frame(&mut cx, window);
-		let picture = shot(&mut cx, window);
+		let picture = headless::capture(&mut cx, window);
 		if frame % 4 == 0 {
 			keep_frame(&picture, "plan-label-weight", frame, 260.);
 		}

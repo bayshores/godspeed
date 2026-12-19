@@ -17,7 +17,7 @@ use gs_json::json;
 use gs_services::turns::lessons::create_chat;
 
 use super::lesson_fixture;
-use super::pixels::{Seen, asked_film, bounds_of, crop, keep_film, mid_frames, never_cut, picture_of, seen};
+use super::pixels::{Seen, asked_film, bounds_of, crop, keep_film, mid_frames, never_cut, seen};
 use super::reach::click_in_sight;
 use super::screens_appearance::{settle_until, with_services};
 use super::screens_popups::click_outside;
@@ -794,7 +794,7 @@ fn a_step_the_teacher_takes_in_an_open_tile_comes_after_its_room_opens_and_the_s
 		round(&mut cx, &frame, (now, true), vec![first.clone()], asks);
 		settle(&mut cx, window);
 		click_and_settle(&mut cx, window, teacher_key());
-		let picture = picture_of(&mut cx, window);
+		let picture = headless::capture(&mut cx, window);
 		let before = seen(&mut cx, window, &picture, (&line_room("st_1"), &["cut:teacher:step-st_1"]));
 		assert!(before.ink > 100, "the first step shows at rest ({})", before.ink);
 		round(&mut cx, &frame, (now, true), vec![first, step(now - 5_000, "st_2", "Checking the plan against the syllabus")], Vec::new());
@@ -845,7 +845,7 @@ fn a_line_that_leaves_a_tile_fades_before_its_room_shuts_and_a_tile_that_leaves_
 		round(&mut cx, &frame, (now, true), vec![s1.clone(), s2.clone()], Vec::new());
 		settle(&mut cx, window);
 		click_and_settle(&mut cx, window, teacher_key());
-		let picture = picture_of(&mut cx, window);
+		let picture = headless::capture(&mut cx, window);
 		let (room, words) = (line_room("st_2"), "cut:teacher:step-st_2");
 		let full = seen(&mut cx, window, &picture, (&room, &[words]));
 		let (full_room, full_ink) = (full.room.expect("the second step is listed"), full.ink);
@@ -927,7 +927,7 @@ fn the_line_a_lesson_turn_shows_fades_out_when_the_turn_ends() {
 		settle(&mut cx, window);
 		click_and_settle(&mut cx, window, teacher_key());
 		let (room, words) = ("room:teacher:watched-rows:row-1", "txt:teacher:row-1");
-		let picture = picture_of(&mut cx, window);
+		let picture = headless::capture(&mut cx, window);
 		let full = seen(&mut cx, window, &picture, (room, &[words]));
 		let (full_room, full_ink) = (full.room.expect("the line is listed"), full.ink);
 		assert!(full_ink > 100, "the line shows at rest ({full_ink}) {at}");
@@ -975,7 +975,7 @@ fn a_row_that_leaves_fades_before_its_room_shuts_and_one_that_comes_shows_after_
 		listed(&mut cx, vec![unsent_ask(SCAN)], Vec::new());
 		settle(&mut cx, window);
 		click_and_settle(&mut cx, window, teacher_key());
-		let picture = picture_of(&mut cx, window);
+		let picture = headless::capture(&mut cx, window);
 		let full = seen(&mut cx, window, &picture, leaving);
 		let full_room = full.room.expect("the ask's row is listed");
 		assert!(full.ink > 100, "the ask's words show at rest ({})", full.ink);

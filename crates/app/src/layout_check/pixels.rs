@@ -91,13 +91,6 @@ pub(super) fn bounds_of(cx: &mut HeadlessAppContext, window: AnyWindowHandle, na
 	cx.update_window(window, |_, window, _| window.try_find(ElementId::Name(name.to_owned().into())).map(|found| found.bounds())).unwrap()
 }
 
-/// The window as it is drawn now.
-pub(super) fn picture_of(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Picture {
-	let image = cx.capture_screenshot(window).unwrap();
-	let scale = image.width() as f32 / f32::from(cx.update_window(window, |_, window, _| window.viewport_size().width).unwrap());
-	Picture { image, scale }
-}
-
 /// How much ink the words in `words` show: the sum of how far each pixel of their box is from the
 /// glass just left of it, so a fade changes it by nearly the share it fades by.
 pub(super) fn ink_in(picture: &Picture, words: Bounds<Pixels>) -> u64 {
@@ -156,7 +149,7 @@ pub(super) fn asked_film<T: Clone>(
 		match film.last().cloned() {
 			Some(last) if !drew => film.push(last),
 			_ => {
-				let picture = picture_of(cx, window);
+				let picture = crate::headless::capture(cx, window);
 				film.push(sample(cx, &picture));
 			}
 		}

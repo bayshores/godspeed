@@ -981,9 +981,8 @@ mod tests {
 		let center = cx.update_window(window, |_, window, _| window.try_find("probe-child").unwrap().bounds().center()).unwrap();
 		// How light the key's fill is just inside its left edge: a held key is whiter.
 		let child_top = |cx: &mut gpui_kit::HeadlessAppContext| {
-			let image = cx.capture_screenshot(window).unwrap();
-			let scale = image.width() as f32 / 300.;
-			let pixel = image.get_pixel((20. * scale) as u32, (36. * scale) as u32);
+			let picture = crate::headless::capture(cx, window);
+			let pixel = picture.image.get_pixel((20. * picture.scale) as u32, (36. * picture.scale) as u32);
 			pixel.0[..3].iter().map(|c| f32::from(*c)).sum::<f32>() / 30.
 		};
 		// The pointer over the key, not held: the tone a release returns to.

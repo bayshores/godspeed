@@ -22,13 +22,6 @@ fn room() -> ElementId {
 	ElementId::Name("room:lesson:jump-end".into())
 }
 
-/// The window as drawn now, kept only in memory.
-fn capture(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Picture {
-	let width = cx.update_window(window, |_, window, _| window.viewport_size().width).unwrap();
-	let image = cx.capture_screenshot(window).unwrap();
-	Picture { scale: image.width() as f32 / f32::from(width), image }
-}
-
 /// How bright `picture` is at `at`: its three colors summed.
 fn light_at(picture: &Picture, at: Point<Pixels>) -> u32 {
 	sample_pixel(picture, at.x, at.y).0.iter().take(3).map(|channel| u32::from(*channel)).sum()
@@ -41,7 +34,7 @@ fn lights(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> HashMap<(i32,
 		.update_window(window, |_, window, _| Some((window.try_find(ctl("lesson", LATEST))?.bounds(), window.try_find(room())?.bounds())))
 		.unwrap();
 	let Some((key, room)) = drawn else { return HashMap::new() };
-	let picture = capture(cx, window);
+	let picture = headless::capture(cx, window);
 	let mut shown = HashMap::new();
 	for down in 1..(f32::from(key.size.height) as i32 - 1) {
 		for along in 1..(f32::from(key.size.width) as i32 - 1) {
@@ -64,7 +57,7 @@ fn room_height(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> f32 {
 fn resting_light(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> ((i32, i32), u32, u32) {
 	let (&at, &lit) = lights(cx, window).iter().max_by_key(|(_, light)| **light).expect("the key is not drawn at rest");
 	let key: Bounds<Pixels> = bounds(cx, window, ctl("lesson", LATEST));
-	let dark = light_at(&capture(cx, window), point(key.left() - px(6.), key.center().y));
+	let dark = light_at(&headless::capture(cx, window), point(key.left() - px(6.), key.center().y));
 	assert!(lit > dark + 100, "the key's brightest point ({lit}) is hardly brighter than the room's backdrop ({dark})");
 	(at, lit, dark)
 }

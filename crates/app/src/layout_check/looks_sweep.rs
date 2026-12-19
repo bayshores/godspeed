@@ -222,21 +222,19 @@ struct Drawn {
 fn drawn(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Drawn {
 	take_painted();
 	take_noted();
-	let (found, painted, marks, lit, width) = cx
+	let (found, painted, marks, lit) = cx
 		.update_window(window, |_, window, cx| {
 			window.refresh();
 			window.render_frame(cx);
 			let parts = &cx.look().tokens.glass;
 			let lit: Vec<Glass> = [parts.lit, parts.tile].into_iter().flat_map(|part| [1., 2.].map(|tone| pushed(part, &parts.push, tone))).chain([parts.lit]).collect();
-			(Found::all(&window.elements()), take_painted(), take_noted(), lit, window.viewport_size().width)
+			(Found::all(&window.elements()), take_painted(), take_noted(), lit)
 		})
 		.unwrap();
 	let panels = painted.iter().filter(|(_, part)| part.panel).map(|(bounds, _)| *bounds).collect();
 	let lit = painted.iter().filter(|(_, part)| lit.iter().any(|kind| same_part(part, kind))).map(|(bounds, _)| *bounds).collect();
 	let glass = GlassDrawn { panels, lit };
-	let image = cx.capture_screenshot(window).unwrap();
-	let scale = image.width() as f32 / f32::from(width);
-	Drawn { found, glass, marks, picture: Picture { image, scale } }
+	Drawn { found, glass, marks, picture: headless::capture(cx, window) }
 }
 
 /// The layout rules on the drawn frame, as each screen's own test reads them: an overlay's alone,
@@ -524,7 +522,7 @@ fn a_swept_screen_draws_the_same_on_any_day() {
 	let on = |day: &str| {
 		let _today = gs_base::clock::hold_on_this_thread(gs_base::time::parse_date(day).unwrap_or_else(|| panic!("{day} does not parse")));
 		let (_clock, mut cx, window, _frame) = open_as(&screen, &looks::all()[0], size(px(WIDE), px(HEIGHT)), AS_SET, must_show);
-		cx.capture_screenshot(window).unwrap()
+		headless::capture(&mut cx, window).image
 	};
 	assert!(on("2026-03-02T09:00:00Z") == on("2027-07-19T21:30:00Z"), "the deadline page draws differently on another day");
 }

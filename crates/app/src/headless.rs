@@ -75,7 +75,7 @@ pub(crate) fn picture(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name
 	picture
 }
 
-/// Draws `window` without keeping the picture: for a test that looks at many frames.
+/// Draws `window` without keeping the picture: every test's one way to take one.
 pub(crate) fn capture(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Picture {
 	let width = cx.update_window(window, |_, window, _| window.viewport_size().width).unwrap();
 	let image = cx.capture_screenshot(window).unwrap();

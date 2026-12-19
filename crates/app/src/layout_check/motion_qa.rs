@@ -56,9 +56,7 @@ fn draw_now(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 
 fn snap(cx: &mut HeadlessAppContext, window: AnyWindowHandle, crop: Option<(f32, f32, f32, f32)>) -> Option<RgbaImage> {
 	std::env::var_os(FILMSTRIP_ENV)?;
-	let img = cx.capture_screenshot(window).unwrap();
-	let vw = cx.update_window(window, |_, w, _| f32::from(w.viewport_size().width)).unwrap();
-	let scale = img.width() as f32 / vw.max(1.);
+	let headless::Picture { image: img, scale } = headless::capture(cx, window);
 	let out = match crop {
 		Some((x, y, w, h)) => {
 			let px_x = ((x * scale).round() as u32).min(img.width().saturating_sub(1));

@@ -16,7 +16,7 @@ use super::screens_search_motion::{MOST_BACK, walks};
 use super::{frames_asked_at_rest, open_in, settle, show_sidebar, step_asked, step_frame};
 use crate::derive::search::LessonSummary;
 use crate::frame::Frame;
-use crate::headless::Picture;
+use crate::headless::{self, Picture};
 use crate::kit::{ctl, reg};
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
@@ -67,8 +67,7 @@ fn snap(cx: &mut HeadlessAppContext, window: AnyWindowHandle, film: &str, frame:
 	if !frame.is_multiple_of(3) {
 		return;
 	}
-	let image = cx.capture_screenshot(window).unwrap();
-	let scale = image.width() as f32 / cx.update_window(window, |_, window, _| f32::from(window.viewport_size().width)).unwrap().max(1.);
+	let Picture { image, scale } = headless::capture(cx, window);
 	let (x, y, w, h) = ((0. * scale) as u32, (from * scale) as u32, (330. * scale) as u32, (420. * scale) as u32);
 	std::fs::create_dir_all(&dir).unwrap();
 	image::imageops::crop_imm(&image, x, y, w.min(image.width()), h.min(image.height() - y)).to_image().save(dir.join(format!("{film}-{frame:03}.png"))).unwrap();
@@ -123,8 +122,7 @@ fn ink(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) -> f32 
 
 /// As `ink`, for each of `names` from one picture of the window.
 fn inks(cx: &mut HeadlessAppContext, window: AnyWindowHandle, names: &[&str]) -> Vec<f32> {
-	let image = cx.capture_screenshot(window).unwrap();
-	let scale = image.width() as f32 / cx.update_window(window, |_, window, _| f32::from(window.viewport_size().width)).unwrap().max(1.);
+	let Picture { image, scale } = headless::capture(cx, window);
 	names
 		.iter()
 		.map(|name| {
@@ -298,21 +296,16 @@ fn show_all_changes_its_words_with_none_empty_for_a_frame() {
 	let toggle = ctl("sidebar", "all-sessions");
 	let words = |cx: &mut HeadlessAppContext| drawn(cx, window, "txt:sidebar").keys().filter(|name| name.ends_with(":all-sessions")).count();
 	assert_eq!(words(&mut cx), 1, "the toggle's words are not drawn once");
-	let shoot = |cx: &mut HeadlessAppContext| {
-		let image = cx.capture_screenshot(window).unwrap();
-		let scale = image.width() as f32 / cx.update_window(window, |_, window, _| f32::from(window.viewport_size().width)).unwrap().max(1.);
-		Picture { scale, image }
-	};
 	let at = cx.update_window(window, |_, window, _| window.find(toggle.clone()).bounds()).unwrap();
 	let ink = |picture: &Picture| pixels_in(picture, at).iter().filter(|pixel| max_channel_diff(**pixel, *picture.image.get_pixel(0, 0)) > 12).count();
-	let start_picture = shoot(&mut cx);
+	let start_picture = headless::capture(&mut cx, window);
 	let (start, first) = (ink(&start_picture), pixels_in(&start_picture, at));
 	click(&mut cx, window, toggle);
 	let mut inks = Vec::new();
 	let mut films = Vec::new();
 	for _ in 0..60 {
 		step_frame(&mut cx, window);
-		let picture = shoot(&mut cx);
+		let picture = headless::capture(&mut cx, window);
 		inks.push(ink(&picture));
 		films.push(pixels_in(&picture, at));
 	}

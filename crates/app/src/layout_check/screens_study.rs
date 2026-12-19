@@ -15,7 +15,7 @@ use gs_base::fsx::write_atomic;
 use gs_base::ids;
 use gs_json::json;
 
-use super::pixels::{Seen, asked_film, bounds_of, crop, ink_in, keep_film, max_channel_diff, mean_light, mid_frames, never_cut, picture_of, sample_pixel, seen};
+use super::pixels::{Seen, asked_film, bounds_of, crop, ink_in, keep_film, max_channel_diff, mean_light, mid_frames, never_cut, sample_pixel, seen};
 use super::progress_views::{FULL, progress_full};
 use super::reach::click_in_sight;
 use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, hide_sidebar, open_in, settle, step_frame, tab_order, views};
@@ -244,7 +244,7 @@ fn answering_a_quick_check_glides_the_fill_opens_then_shows_the_verdict_and_cros
 			click_and_settle(&mut cx, window, ctl("study", "quick-skip"));
 		}
 		let (of, scope) = if skipped { (1, "a1-") } else { (0, "a0-") };
-		let before = picture_of(&mut cx, window);
+		let before = headless::capture(&mut cx, window);
 		let at = bounds_of(&mut cx, window, "ctl:study:quick-choice-0").expect("the choice is drawn");
 		// A pixel inside the row's left padding, level with the letter, whatever the row's fill.
 		let x = at.left() + px(5.);
@@ -323,12 +323,12 @@ fn answering_a_quick_check_glides_the_fill_opens_then_shows_the_verdict_and_cros
 			// nothing is replayed; once the page is in, its words are whole.
 			for _ in 0..10 {
 				step_frame(&mut cx, window);
-				let picture = picture_of(&mut cx, window);
+				let picture = headless::capture(&mut cx, window);
 				let now = seen(&mut cx, window, &picture, (&verdict_room, &[&verdict_words]));
 				assert_eq!(now.room, Some(room), "the verdict's room replays when the card is shown again");
 			}
 			settle(&mut cx, window);
-			let picture = picture_of(&mut cx, window);
+			let picture = headless::capture(&mut cx, window);
 			let rest = seen(&mut cx, window, &picture, (&verdict_room, &[&verdict_words]));
 			assert!(rest.ink * 10 >= verdict_ink * 9, "the verdict is not whole on the card shown again ({} of {verdict_ink})", rest.ink);
 			assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the card shown again asked for frames");
@@ -431,7 +431,7 @@ fn a_question_with_several_answers_keeps_its_check_key_dim_when_it_is_answered()
 		ask.update(cx, |ask, cx| ask.set_quick_check_fixture(vec![super::screens_phase3_regressions::quick_check_question(true)], true, cx));
 	});
 	settle(&mut cx, window);
-	let before = picture_of(&mut cx, window);
+	let before = headless::capture(&mut cx, window);
 	let dim = bounds_of(&mut cx, window, "ctl:study:quick-submit").map(|at| mean_light(&before, at)).expect("Check is drawn");
 	cx.update_window(window, |_, window, cx| window.click(ctl("study", "quick-idk"), cx)).unwrap();
 	let film = asked_film(&mut cx, window, 40, |_, _| false, |cx, picture| bounds_of(cx, window, "ctl:study:quick-a0-submit").map(|at| mean_light(picture, at)));
@@ -461,7 +461,7 @@ fn a_choice_and_a_key_answered_under_the_pointer_let_go_of_its_white_over_frames
 			}
 			let at = bounds_of(&mut cx, window, &format!("ctl:study:{key}")).expect("the key is drawn");
 			let (x, y) = (at.left() + px(5.), at.top() + at.size.height / 2.);
-			let before = sample_pixel(&picture_of(&mut cx, window), x, y);
+			let before = sample_pixel(&headless::capture(&mut cx, window), x, y);
 			cx.update_window(window, |_, window, cx| window.click(ctl("study", key), cx)).unwrap();
 			let film = asked_film(&mut cx, window, 2, |_, _| false, |cx, picture| bounds_of(cx, window, &format!("ctl:study:{copy}")).map(|_| sample_pixel(picture, x, y)));
 			(before, film.into_iter().flatten().next().expect("the copy is drawn after the answer"))
@@ -486,7 +486,7 @@ fn the_check_key_just_pressed_keeps_its_look_as_it_leaves() {
 	});
 	settle(&mut cx, window);
 	click_and_settle(&mut cx, window, ctl("study", "quick-choice-1"));
-	let before = picture_of(&mut cx, window);
+	let before = headless::capture(&mut cx, window);
 	let bright = bounds_of(&mut cx, window, "ctl:study:quick-submit").map(|at| mean_light(&before, at)).expect("Check is drawn");
 	cx.update_window(window, |_, window, cx| window.click(ctl("study", "quick-submit"), cx)).unwrap();
 	let film = asked_film(&mut cx, window, 2, |_, _| false, |cx, picture| bounds_of(cx, window, "ctl:study:quick-a0-submit").map(|at| mean_light(picture, at)));
@@ -501,7 +501,7 @@ fn a_picked_problem_choice_glides_to_the_lit_glass() {
 	let mut lesson = super::screens_problem_choices::Opened::at(super::WIDTHS[2], HEIGHT);
 	let at = bounds_of(&mut lesson.cx, lesson.window, "ctl:lesson:problem-choice-1").expect("the choice is drawn");
 	let (x, y) = (at.left() + px(6.), at.top() + at.size.height / 2.);
-	let before = sample_pixel(&picture_of(&mut lesson.cx, lesson.window), x, y);
+	let before = sample_pixel(&headless::capture(&mut lesson.cx, lesson.window), x, y);
 	let window = lesson.window;
 	lesson.cx.update_window(window, |_, window, cx| window.click(ctl("lesson", "problem-choice-1"), cx)).unwrap();
 	let film = asked_film(&mut lesson.cx, window, 40, |_, _| false, |_, picture| sample_pixel(picture, x, y));

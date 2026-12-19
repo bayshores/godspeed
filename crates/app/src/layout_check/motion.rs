@@ -750,7 +750,7 @@ fn graph_hover_dims_over_the_hover_tone() {
 	// Only the frames worth looking at are kept as pictures.
 	let film = |cx: &mut HeadlessAppContext, t: u64, name: &str| {
 		draw(cx, window);
-		let shot = if [0, 50, 150].contains(&t) { headless::picture(cx, window, &format!("graph-hover-{name}-{t}ms-1264")) } else { headless::Picture { image: cx.capture_screenshot(window).unwrap(), scale: rest.scale } };
+		let shot = if [0, 50, 150].contains(&t) { headless::picture(cx, window, &format!("graph-hover-{name}-{t}ms-1264")) } else { headless::capture(cx, window) };
 		(t, summed_difference(&shot, &rest, far_box))
 	};
 	let mut frames: Vec<(u64, u64)> = Vec::new();
