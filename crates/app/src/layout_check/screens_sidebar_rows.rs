@@ -81,6 +81,9 @@ struct Shot {
 	under: f32,
 	/// The ink of the row `film_watching` watches.
 	ink: f32,
+	/// The top of the part under the rows on the frame drawn just before the film's first, which
+	/// that frame is compared with.
+	from: f32,
 }
 
 fn film(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str, prefix: &str, under: ElementId, frames: usize) -> Vec<Shot> {
@@ -90,6 +93,7 @@ fn film(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str, prefix
 /// As `film`, with the ink of the row named `watch` on each frame drawn.
 fn film_watching(cx: &mut HeadlessAppContext, window: AnyWindowHandle, (name, watch): (&str, &str), prefix: &str, under: ElementId, frames: usize) -> Vec<Shot> {
 	let mut film: Vec<Shot> = Vec::new();
+	let from = top(cx, window, under.clone());
 	for at in 0..frames {
 		// The first frame is the one the press itself draws; after it only the frames asked for.
 		let drew = if at == 0 {
@@ -105,7 +109,7 @@ fn film_watching(cx: &mut HeadlessAppContext, window: AnyWindowHandle, (name, wa
 		snap(cx, window, name, at);
 		let rows = drawn(cx, window, prefix).into_iter().map(|(name, at)| (name, f32::from(at.size.height))).collect();
 		let ink = if watch.is_empty() { 0. } else { ink(cx, window, watch) };
-		film.push(Shot { rows, under: top(cx, window, under.clone()), ink });
+		film.push(Shot { rows, under: top(cx, window, under.clone()), ink, from });
 	}
 	film
 }
@@ -163,10 +167,15 @@ fn glides(what: &str, places: &[f32]) {
 	assert!(steps.iter().all(|step| *step <= 0.1 * 36_f32.max(high - low) + 0.5), "{what}: it jumped in a frame: {places:.1?}");
 }
 
+/// Where the part under the rows stood on the frame before the film and on each of its frames.
+fn unders(film: &[Shot]) -> Vec<f32> {
+	film.first().map(|frame| frame.from).into_iter().chain(film.iter().map(|frame| frame.under)).collect()
+}
+
 /// That what is under the rows moved from `from` to `to` one way, none of its frames more than a
 /// tenth of the way (and a hair), and over more than ten frames.
 fn travelled(what: &str, film: &[Shot]) {
-	let unders: Vec<f32> = film.iter().map(|frame| frame.under).collect();
+	let unders = unders(film);
 	let (first, last) = (unders[0], unders[unders.len() - 1]);
 	let way = last - first;
 	assert!(way.abs() > 20., "{what}: the part under the rows did not move enough: {unders:.1?}");
@@ -523,7 +532,7 @@ fn a_new_chat_in_a_long_list_comes_in_and_the_files_head_glides() {
 		let now = clock::now_ms();
 		change_chats(&mut cx, &frame, |chats| chats.push(chat("chat_new", PROB, now)));
 		let coming = film(&mut cx, window, &format!("chat-comes-{width}"), "room:sidebar:", reg("sidebar:head"), 150);
-		glides("the Files head under a new chat", &coming.iter().map(|frame| frame.under).collect::<Vec<_>>());
+		glides("the Files head under a new chat", &unders(&coming));
 		none_pops("a new chat", &before, &coming);
 		assert!(coming.last().is_some_and(|frame| frame.rows.get("room:sidebar:spc_prob:chat-chat_new").is_some_and(|height| *height > 30.)), "the new chat did not come whole");
 		settle(&mut cx, window);
@@ -543,7 +552,7 @@ fn find_narrows_and_widens_the_lists_with_nothing_popping_and_says_none_found_by
 		let before = heights(cx, window, "room:sidebar:");
 		let shots = film(cx, window, name, "room:sidebar:", head.clone(), 150);
 		none_pops(what, &before, &shots);
-		places.extend(shots.iter().map(|shot| shot.under));
+		places.extend(unders(&shots));
 		settle(cx, window);
 		assert_eq!(frames_asked_at_rest(cx, window), 0, "{what}: the list asks for frames at rest");
 	};
@@ -669,8 +678,8 @@ fn a_space_that_loses_all_its_files_lets_them_leave_as_rows_and_pops_nothing() {
 	none_pops("every file leaving", &before, &leaving);
 	let fading: Vec<f32> = leaving.iter().take_while(|shot| shot.rows.get(FILE).is_some_and(|height| *height > 0.98 * before[FILE])).map(|shot| shot.ink).collect();
 	seen_fading("every file leaving", FILE, &fading);
-	let listed = |shot: &Shot| shot.rows.iter().filter(|(name, _)| name.contains(":file-") || name.contains(":group-")).map(|(_, height)| *height).sum::<f32>();
-	let sums: Vec<f32> = leaving.iter().map(listed).collect();
+	let listed = |rows: &BTreeMap<String, f32>| rows.iter().filter(|(name, _)| name.contains(":file-") || name.contains(":group-")).map(|(_, height)| *height).sum::<f32>();
+	let sums: Vec<f32> = std::iter::once(listed(&before)).chain(leaving.iter().map(|shot| listed(&shot.rows))).collect();
 	glides("the files list closing", &sums);
 	assert!(sums[0] > 100. && sums[sums.len() - 1] < 1., "the files list did not close: {sums:.1?}");
 	settle(&mut cx, window);

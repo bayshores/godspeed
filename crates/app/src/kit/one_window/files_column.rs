@@ -37,6 +37,8 @@ use crate::pages::space_files::SpaceFileTools;
 pub(crate) type KeyCallback = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
 
 pub(crate) const PAGE: &str = "sidebar";
+/// What the Files list keeps its rows by, apart from the chats' (`listed`).
+const FILES_LIST: &str = "sidebar-files";
 /// What a space's sidebar lists in its rows, which slide to another space's on a tab switch.
 #[derive(Clone)]
 pub(crate) struct SpaceRows<'a> {
@@ -269,7 +271,7 @@ fn build_file_rows(
 		}
 	}
 	let now: Vec<(&FileEntry, bool)> = entries.iter().map(|(entry, wanted)| (entry, *wanted)).collect();
-	let slots = listed((PAGE, rows.space, live), &now, |entry| entry.id.clone(), room_id, moving, window, cx);
+	let slots = listed((FILES_LIST, rows.space, live, true), &now, |entry| entry.id.clone(), room_id, moving, window, cx);
 
 	let reading_id = rows.reading_file_id.map(SharedString::as_ref);
 	let selected = |slot: &Slot<FileEntry>| matches!(&slot.row.what, FileEntryOf::File { file, .. } if slot.shown && rows.selected_file_id == Some(file.id.as_ref()));

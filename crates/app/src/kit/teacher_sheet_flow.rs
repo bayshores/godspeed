@@ -78,7 +78,7 @@ pub(super) fn rows(list: Listing, model: &Rc<TeacherSheetModel>, window: &mut Wi
 	let mut now = list(model, &Named { live: true, page: NAME.to_owned() }, None, window, cx);
 	let keys: Vec<SharedString> = now.iter().map(|(key, _)| key.clone()).collect();
 	let wanted: Vec<(&SharedString, bool)> = keys.iter().map(|key| (key, true)).collect();
-	let slots = listed(("teacher:rows", &SharedString::new_static("sheet"), true), &wanted, SharedString::clone, room_id, &Cell::new(false), window, cx);
+	let slots = listed(("teacher:rows", &SharedString::new_static("sheet"), true, false), &wanted, SharedString::clone, room_id, &Cell::new(false), window, cx);
 	let kept = window.use_keyed_state("teacher:snapshots", cx, |_, _| Kept::default());
 	let (last, mut left) = kept.update(cx, |kept, _| (kept.model.replace(model.clone()), std::mem::take(&mut kept.left)));
 	let mut out = Vec::new();
@@ -109,7 +109,7 @@ pub(super) type Builder = Rc<dyn Fn(&Named, &App) -> AnyElement>;
 pub(super) fn lines_in_rooms(tile: &str, gap: f32, lines: Vec<(SharedString, Builder)>, page: &Named, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
 	let wanted: Vec<(&(SharedString, Builder), bool)> = lines.iter().map(|line| (line, true)).collect();
 	let room_of = |id: &SharedString| ElementId::Name(format!("room:teacher:{tile}:{id}").into());
-	let slots = listed((&format!("teacher:{tile}"), &SharedString::from(tile.to_owned()), true), &wanted, |line| line.0.clone(), room_of, &Cell::new(false), window, cx);
+	let slots = listed((&format!("teacher:{tile}"), &SharedString::from(tile.to_owned()), true, false), &wanted, |line| line.0.clone(), room_of, &Cell::new(false), window, cx);
 	let ghost = Named { live: false, page: page.page.clone() };
 	let mut out = Vec::new();
 	for slot in slots {

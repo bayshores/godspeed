@@ -8,15 +8,17 @@ use super::*;
 /// Every row named under `prefix` on each frame of a film, as its top and height.
 type Tops = Vec<BTreeMap<String, (f32, f32)>>;
 
-/// The rows under `prefix` for `frames` frames: the first is the one the last action drew, the rest
-/// only the frames the window asks for (a frame not drawn repeats the one before).
+/// The rows under `prefix`: the frame drawn before the last action, then `frames` frames, the first
+/// the one the action drew, the rest only the frames the window asks for (a frame not drawn
+/// repeats the one before). So the action's first frame is compared with the one before it.
 fn track(cx: &mut HeadlessAppContext, window: AnyWindowHandle, prefix: &str, frames: usize) -> Tops {
 	track_by(cx, window, prefix, frames, false)
 }
 
 /// As `track`, drawing every frame when `every`, as a film of the window does.
 fn track_by(cx: &mut HeadlessAppContext, window: AnyWindowHandle, prefix: &str, frames: usize, every: bool) -> Tops {
-	let mut film: Tops = Vec::new();
+	let tops = |cx: &mut HeadlessAppContext| drawn(cx, window, prefix).into_iter().map(|(name, at)| (name, (f32::from(at.top()), f32::from(at.size.height)))).collect();
+	let mut film: Tops = vec![tops(cx)];
 	for at in 0..frames {
 		let drew = if at == 0 || every {
 			step_frame(cx, window);
@@ -28,7 +30,7 @@ fn track_by(cx: &mut HeadlessAppContext, window: AnyWindowHandle, prefix: &str, 
 			film.push(last);
 			continue;
 		}
-		film.push(drawn(cx, window, prefix).into_iter().map(|(name, at)| (name, (f32::from(at.top()), f32::from(at.size.height)))).collect());
+		film.push(tops(cx));
 	}
 	film
 }
@@ -112,7 +114,8 @@ fn show_all_keeps_the_chats_shown_still_and_glides_what_is_below_evenly() {
 		let head = reg("sidebar:head");
 		let (mut cx, window, _) = open_space(width);
 		click(&mut cx, window, ctl("sidebar", "all-sessions"));
-		let (mut below, mut drew) = (Vec::new(), Vec::new());
+		// The frame before the press heads both, so the first frame after it is compared with it.
+		let (mut below, mut drew) = (vec![top(&mut cx, window, head.clone())], vec![true]);
 		for at in 0..80 {
 			drew.push(if at == 0 {
 				step_frame(&mut cx, window);
@@ -186,6 +189,8 @@ fn the_find_clear_key_comes_and_goes_with_its_room_and_the_field_glides() {
 		let wide = field(&mut cx);
 		let film_of = |cx: &mut HeadlessAppContext| -> (Vec<f32>, Vec<f32>) {
 			let (mut fields, mut keys) = (Vec::new(), Vec::new());
+			fields.push(field(cx));
+			keys.push(key_width(cx));
 			for at in 0..60 {
 				if at == 0 {
 					step_frame(cx, window);
@@ -201,13 +206,13 @@ fn the_find_clear_key_comes_and_goes_with_its_room_and_the_field_glides() {
 		let (typed, key) = film_of(&mut cx);
 		let narrow = typed[typed.len() - 1];
 		assert!(wide - narrow > 20., "the field did not narrow for the key: {wide:.1} to {narrow:.1}");
-		assert!(key[0] < 3., "the clear key came at {:.1} points wide on its first frame", key[0]);
+		assert!(key[1] < 3., "the clear key came at {:.1} points wide on its first frame", key[1]);
 		glides("the Find field narrowing", &typed);
 		settle(&mut cx, window);
 		click(&mut cx, window, ctl("sidebar", "find-clear"));
 		let (cleared, key) = film_of(&mut cx);
 		assert!(cleared[cleared.len() - 1] > wide - 1., "the field did not widen again: {:.1}", cleared[cleared.len() - 1]);
-		assert!(key.iter().take(2).all(|width| *width > 10.), "the clear key was gone on its first frames: {key:.1?}");
+		assert!(key.iter().take(3).all(|width| *width > 10.), "the clear key was gone on its first frames: {key:.1?}");
 		glides("the Find field widening", &cleared);
 		settle(&mut cx, window);
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the sidebar asks for frames at rest after Find was cleared");
@@ -278,7 +283,7 @@ fn a_chat_that_moves_up_the_list_glides_there_and_the_chats_it_passes_make_room(
 		let moved = "room:sidebar:spc_prob:chat-chat_ind";
 		let (old_top, new_top) = (f32::from(before[moved].top()), film[film.len() - 1][moved].0);
 		assert!(old_top - new_top > 20., "{width}: the chat did not move up the list: {old_top} to {new_top}");
-		assert!(film[0][moved].0 > new_top + (old_top - new_top) * 0.7, "{width}: the chat did not start where it stood: {} on its first frame", film[0][moved].0);
+		assert!(film[1][moved].0 > new_top + (old_top - new_top) * 0.7, "{width}: the chat did not start where it stood: {} on its first frame", film[0][moved].0);
 		none_jumps("a chat that moves up the list", &film);
 	}
 }
