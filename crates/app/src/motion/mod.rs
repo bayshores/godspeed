@@ -25,9 +25,14 @@ use crate::look::moves::{Curve, Move};
 /// Under reduced motion a tone still fades, this long at most.
 const REDUCED_FADE: Duration = Duration::from_millis(100);
 
-/// Draws an animated slot's content, passing its current width on screen while a growing control
-/// travels (`None` at rest).
-pub(crate) type SlotDraw = Rc<dyn Fn(Option<f32>, &mut Window, &mut App) -> AnyElement>;
+/// Draws an animated slot's content, passing its width on screen and whether it is on its way back
+/// to its narrow form, while a growing control travels (`None` at rest).
+pub(crate) type SlotDraw = Rc<dyn Fn(Option<(f32, bool)>, &mut Window, &mut App) -> AnyElement>;
+
+/// How long a growing control on its way back keeps its width while its wider form fades out where
+/// it stands: even, so no frame at 120 a second changes it by more than a tenth. Under Reduce Motion
+/// it is back at once.
+pub(crate) const FADE_BACK: Move = Move::ms(90, Curve::Linear);
 
 /// Seconds from `epoch` to now on the app's clock, which tests drive: the time a spring or a slide
 /// reads.
