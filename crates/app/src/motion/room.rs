@@ -13,7 +13,7 @@ use crate::look::ActiveLook as _;
 use crate::look::moves::{Curve, Move};
 
 /// How open a coming part's room is before the part starts to fade in.
-const OPEN_BEFORE_FADE: f32 = 0.88;
+pub(crate) const OPEN_BEFORE_FADE: f32 = 0.88;
 
 /// How much of a going part still shows when its room starts to close: too little to read, so no
 /// letter is cut while it shows.
@@ -32,9 +32,9 @@ pub(super) const CLOSE: Move = Move::ms(240, Curve::Bezier(0.25, 0.1, 0.25, 1.))
 pub(crate) struct Room {
 	shown: bool,
 	/// How open its room is, 0 to 1.
-	pub(super) room: f32,
+	pub(crate) room: f32,
 	/// How much of the part shows, 0 to 1.
-	pub(super) fade: f32,
+	pub(crate) fade: f32,
 	/// Whether the row's box takes its height from its content at once, because the content moves
 	/// by rooms of its own.
 	follows: bool,
@@ -46,12 +46,21 @@ impl Room {
 	/// rest.
 	pub(crate) fn of(id: &ElementId, shown: bool, window: &mut Window, cx: &mut App) -> Room {
 		let key = cx.look().moves.key;
+		let room = |open: bool, window: &mut Window, cx: &mut App| to("room", if open { 1. } else { 0. }, if shown { key } else { CLOSE }, Travel::Place, window, cx);
+		Room::moved_by(id, shown, (room, false), window, cx)
+	}
+
+	/// The same for a part whose room moves on its own: `room` sends it open or shut and gives how
+	/// open it is. With `at_once` the fade is at its end on this frame too.
+	pub(crate) fn moved_by(id: &ElementId, shown: bool, (room, at_once): (impl FnOnce(bool, &mut Window, &mut App) -> f32, bool), window: &mut Window, cx: &mut App) -> Room {
+		let key = cx.look().moves.key;
 		let (fade, room) = window.with_element_namespace(id.clone(), |window| {
 			// The fade as last drawn, which keeps the room open while the part still shows.
 			let last = window.use_keyed_state("last-share", cx, |_, _| 0_f32);
-			let open = shown || *last.read(cx) > SHUT_AFTER_FADE;
-			let room = to("room", if open { 1. } else { 0. }, if shown { key } else { CLOSE }, Travel::Place, window, cx);
-			let fade = to("shown", if shown && room >= OPEN_BEFORE_FADE { 1. } else { 0. }, if shown { key } else { LEAVE }, Travel::Tone, window, cx);
+			let open = shown || (*last.read(cx) > SHUT_AFTER_FADE && !at_once);
+			let room = room(open, window, cx);
+			let fade_move = if at_once { Move::NONE } else if shown { key } else { LEAVE };
+			let fade = to("shown", if shown && room >= OPEN_BEFORE_FADE { 1. } else { 0. }, fade_move, Travel::Tone, window, cx);
 			last.update(cx, |last, _| *last = fade);
 			(fade, room)
 		});

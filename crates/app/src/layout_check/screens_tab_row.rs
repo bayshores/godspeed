@@ -660,7 +660,8 @@ fn tab_width(cx: &mut HeadlessAppContext, window: AnyWindowHandle, at: usize) ->
 
 /// The open space's tab hides its days only while its page says the nearest deadline in large
 /// words: the tag fades and the tab's width glides; another page brings them back the same way.
-/// Other tabs keep theirs, and the tab's name for screen readers always says them.
+/// Other tabs keep theirs, and the tab's name for screen readers always says them. Under Reduce
+/// Motion the tag fades and the tab's width then changes in one step.
 #[test]
 fn the_open_tab_hides_its_days_while_its_page_says_the_deadline() {
 	let now = clock::now_ms();
@@ -706,11 +707,18 @@ fn the_open_tab_hides_its_days_while_its_page_says_the_deadline() {
 		assert!(tag(&mut cx, 0), "the open tab did not show its days again on {place:?}");
 	}
 
-	// Under Reduce Motion the tag goes at once.
+	// Under Reduce Motion the tag's words still fade, and its room then shuts in one step.
 	cx.update(|cx| cx.set_reduce_motion(true));
 	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(space(0), cx)));
 	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
-	assert!(!tag(&mut cx, 0) && (tab_width(&mut cx, window, 0) - narrow).abs() < 0.5, "under Reduce Motion the days did not go at once");
+	let mut widths = vec![tab_width(&mut cx, window, 0)];
+	// 0.2 s at 120 frames a second.
+	for _ in 0..24 {
+		next_frame(&mut cx, window);
+		widths.push(tab_width(&mut cx, window, 0));
+	}
+	assert!(widths.iter().all(|w| (w - wide).abs() < 0.5 || (w - narrow).abs() < 0.5), "under Reduce Motion the tab's width glided: {widths:?}");
+	assert!(!tag(&mut cx, 0) && (tab_width(&mut cx, window, 0) - narrow).abs() < 0.5, "under Reduce Motion the days had not gone in 0.2 s: {widths:?}");
 }
 
 #[test]

@@ -40,6 +40,7 @@ use crate::kit::reg_fills;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::look::compose::FrameParts;
+use crate::motion::room::Room;
 use crate::motion::spring::{Channel, Spring, ZEN};
 
 /// Closer than this, in points, a traveling tile is at rest: the last step is under a pixel.
@@ -116,6 +117,8 @@ struct RowParts {
 	key: (f32, f32),
 	/// Where the bar is between its forms this frame.
 	form: BarForm,
+	/// The window narrowed in one step this frame, so the row is in its new layout on this frame.
+	at_once: bool,
 }
 
 /// What stands beside the row's tabs: the open tab's crumb, what a chat's crumb before the row
@@ -129,7 +132,7 @@ pub(super) struct RowBeside {
 /// The row: `tabs` in the room the bar leaves them, with the drag band's free room after them.
 /// The tiles are chosen once the row's room is known, in the same frame, so a page whose keys take
 /// more or less of the bar never shows a frame laid out for the old room.
-pub(super) fn tab_row(parts: &FrameParts, tabs: Vec<Tab>, beside: RowBeside, look: TabLook, form: BarForm, window: &mut Window, cx: &mut App) -> AnyElement {
+pub(super) fn tab_row(parts: &FrameParts, tabs: Vec<Tab>, beside: RowBeside, look: TabLook, (form, at_once): (BarForm, bool), window: &mut Window, cx: &mut App) -> AnyElement {
 	let RowBeside { crumb, before, key } = beside;
 	let state = window
 		.use_keyed_state(ElementId::Name("top-bar:row".into()), cx, |_, cx| {
@@ -153,7 +156,7 @@ pub(super) fn tab_row(parts: &FrameParts, tabs: Vec<Tab>, beside: RowBeside, loo
 		})
 		.read(cx)
 		.clone();
-	let row = RowParts { frame: parts.frame.clone(), tabs, look, crumb, before, plus: plus_tab(parts, cx), space_days: parts.space_days.clone(), key, form };
+	let row = RowParts { frame: parts.frame.clone(), tabs, look, crumb, before, plus: plus_tab(parts, cx), space_days: parts.space_days.clone(), key, form, at_once };
 	let edge = state.clone();
 	div()
 		.id(reg_fills("tab-row", "the free room after the tabs is the bar's drag band"))
@@ -213,12 +216,12 @@ fn follow_the_edge(kept: &mut RowState, settled: bool, before: Option<(SharedStr
 }
 
 fn row_in(row: RowParts, state: &Rc<RefCell<RowState>>, room: f32, window: &mut Window, cx: &mut App) -> AnyElement {
-	let RowParts { frame, mut tabs, look, mut crumb, before, plus, space_days, key: (key_to_come, key_keeps), form } = row;
+	let RowParts { frame, mut tabs, look, mut crumb, before, plus, space_days, key: (key_to_come, key_keeps), form, at_once } = row;
 	let end = room;
 	let room = room - key_to_come;
 	let now = cx.background_executor().now().saturating_duration_since(state.borrow().epoch).as_secs_f64();
-	let spring = (!cx.reduce_motion()).then_some(ZEN);
-	let tags_moving = share_tags(state, &mut tabs, spring, now);
+	let spring = (!cx.reduce_motion() && !at_once).then_some(ZEN);
+	let tags_moving = share_tags(state, &mut tabs, (spring, now, at_once), window, cx);
 	let open = tabs.iter().position(|tab| tab.open);
 	let fold_room = room_to_fold_in(state, form, open.map(|at| tabs[at].key.clone()), room);
 	let (names, names_moving) = share_names(state, &mut tabs, (look, fold_room - key_keeps, form), (spring, now), window, cx);
@@ -242,7 +245,7 @@ fn row_in(row: RowParts, state: &Rc<RefCell<RowState>>, room: f32, window: &mut 
 	let more = |count: usize| more_width(count, window, cx);
 	let plus_w = f32::from(cx.look().tokens.size.bar_tile_h());
 	// Names or leaving tags longer than the room leaves them, on their way out, are cut at the row's end.
-	let shrinking = tabs.iter().zip(&names).any(|(tab, name)| tab.name_w > name + 0.01) || tabs.iter().any(|tab| tab.tags.iter().any(|tag| tag.leaves() && tag.shown > 0.));
+	let shrinking = tabs.iter().zip(&names).any(|(tab, name)| tab.name_w > name + 0.01) || tabs.iter().any(|tab| tab.tags.iter().any(|tag| tag.leaves() && tag.room > 0.));
 	let holding = fold_room > room || shrinking;
 	let laid = lay_out(&RowIn { tabs: &widths, drawn: &drawn, open, more: &more, plus: plus_w, gap: GAP, room: fold_room });
 	// The lit glass glides to the open tab's place and width at rest, with every tab's name, tags and
@@ -404,7 +407,8 @@ fn place_tiles(
 		// A tile new to the row rides in from where the tile before it that stays ends this frame.
 		let from = placed.iter().rfind(|tile| !tile.riding).map_or(rest, |tile| tile.left + tile.width + GAP);
 		let place = kept.places.entry(key.clone()).or_insert_with(|| Channel::at(f64::from(from), REST, now));
-		if travels {
+		// With no spring, as on the frame a window narrows in one step, every tile is at its place.
+		if travels || spring.is_none() {
 			place.to(f64::from(rest), spring, now);
 		} else {
 			place.slide(f64::from(rest) - place.target(), now);
@@ -432,8 +436,8 @@ fn spare(tabs: &[Tab]) -> f32 {
 /// it: while the row only follows the window's edge, with the window's width changed and the look
 /// and the bar's form not, a name slides with its room, so one at rest is there at once and one on
 /// its way keeps its way; otherwise it travels on the spring the tiles travel on, so a change of the
-/// look, the form, the page or the open tab never changes a name's width in one frame. Gives the
-/// rooms and whether a name still moves.
+/// look, the form, the page or the open tab never changes a name's width in one frame. With no
+/// spring every name is at its room at once. Gives the rooms and whether a name still moves.
 fn share_names(state: &Rc<RefCell<RowState>>, tabs: &mut [Tab], (look, room, form): (TabLook, f32, BarForm), (spring, now): (Option<Spring>, f64), window: &Window, cx: &App) -> (Vec<f32>, bool) {
 	let open = tabs.iter().position(|tab| tab.open);
 	let whole: Vec<f32> = tabs.iter().map(|tab| width(tab, look, tab.name_rooms.0, true, window, cx)).collect();
@@ -448,7 +452,7 @@ fn share_names(state: &Rc<RefCell<RowState>>, tabs: &mut [Tab], (look, room, for
 	let mut moving = false;
 	for (tab, name) in tabs.iter_mut().zip(&names) {
 		let channel = kept.names.entry(tab.key.clone()).or_insert_with(|| Channel::at(f64::from(*name), REST, now));
-		if follows {
+		if follows && spring.is_some() {
 			channel.slide(f64::from(*name) - channel.target(), now);
 		} else {
 			channel.to(f64::from(*name), spring, now);
@@ -459,26 +463,30 @@ fn share_names(state: &Rc<RefCell<RowState>>, tabs: &mut [Tab], (look, room, for
 	(names, moving)
 }
 
-/// Sends each tag toward showing, or toward leaving while the page says its words, and each tab's
+/// Sends each tag's room toward open, or toward shut while the page says its words, and each tab's
 /// `⋮` room toward showing while it is the open space's, on the spring the tiles travel on, so its
-/// tab's width follows in one move and the tiles after it with it. Gives whether one still moves.
-fn share_tags(state: &Rc<RefCell<RowState>>, tabs: &mut [Tab], spring: Option<Spring>, now: f64) -> bool {
+/// tab's width follows in one move and the tiles after it with it. A tag fades in once its room is
+/// nearly open and out before its room closes (`motion::room`), so its words are never seen cut; with
+/// `at_once` its fade is at its end on this frame. Gives whether a room still moves.
+fn share_tags(state: &Rc<RefCell<RowState>>, tabs: &mut [Tab], (spring, now, at_once): (Option<Spring>, f64, bool), window: &mut Window, cx: &mut App) -> bool {
 	let more_of = |tab: &Tab| format!("more-{}", tab.key);
 	let mut kept = state.borrow_mut();
 	kept.tags.retain(|thing, _| tabs.iter().any(|tab| more_of(tab) == *thing || tab.tags.iter().any(|tag| tag.thing == *thing)));
 	let mut moving = false;
-	let mut share = |thing: String, show: bool| {
+	let mut share = |thing: &str, show: bool| {
 		let target = if show { 1. } else { 0. };
-		let share = kept.tags.entry(thing).or_insert_with(|| Channel::at(target, TAG_REST, now));
+		let share = kept.tags.entry(thing.to_owned()).or_insert_with(|| Channel::at(target, TAG_REST, now));
 		share.to(target, spring, now);
 		let shown = share.advance(now).clamp(0., 1.) as f32;
 		moving |= share.moving();
 		shown
 	};
 	for tab in tabs.iter_mut() {
-		tab.more = share(more_of(tab), tab.has_more());
+		tab.more = share(&more_of(tab), tab.has_more());
 		for tag in &mut tab.tags {
-			tag.shown = share(tag.thing.clone(), !tag.leaves());
+			let id = ElementId::Name(format!("top-bar:tag:{}", tag.thing).into());
+			let room = Room::moved_by(&id, !tag.leaves(), (|open: bool, _: &mut Window, _: &mut App| share(&tag.thing, open), at_once), window, cx);
+			(tag.room, tag.fade) = (room.room, room.fade);
 		}
 	}
 	moving
