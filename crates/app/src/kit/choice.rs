@@ -65,8 +65,7 @@ pub(crate) fn switch(
 		(on_t, edge_color, knob_x, knob_bg)
 	});
 	// Held, the hollow track takes the press's white and the solid one gives way toward the glass.
-	let press_white = gpui_kit::white().opacity(cx.look().tokens.glass.push.press * held);
-	let track_fill = mix(press::solid_step(on, held, cx).opacity(on_t), press_white, 1. - on_t);
+	let track_fill = mix(press::solid_step(on, held, cx).opacity(on_t), press::white(held, cx), 1. - on_t);
 	let track_border = (on_t < 0.99).then_some(edge_color.opacity(1. - on_t));
 	let ring = focus::ring(keys.is_focused(window) && window.last_input_was_keyboard(), &id, radius, window, cx);
 	let knob = div().absolute().top(inset).left(knob_x).size(knob_size).child(pixel::notched_backdrop(knob_bg, None));
