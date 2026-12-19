@@ -13,6 +13,7 @@ use super::foot_slots::{FootPart, render_lines};
 use crate::derive::all_facts::TickMark;
 use crate::derive::graph::{Cam, InView, zoomed};
 use crate::derive::graph_foot::{FIND_CLOSE_GAP, FIND_FIELD_MIN, FootLines, PART_GAP, find_field_width, foot_lines};
+use crate::kit::changing::crossing;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::on_off;
 use crate::kit::words::{Role, Words, width_of};
@@ -153,7 +154,7 @@ pub(crate) fn foot_bar(model: &GraphModel, info: FootInfo<'_>, layout: &FootLayo
 					let runs = counts.take().unwrap_or_default();
 					let shown = !runs.is_empty();
 					let runs = Rc::new(runs);
-					(shown, counts_w, None, Rc::new(move |_, _, _| runs_element(&runs)))
+					(shown, counts_w, None, Rc::new(move |_, window, cx| runs_element(&runs, window, cx)))
 				}
 				Part::AllFacts => {
 					let m = model.clone();
@@ -333,6 +334,7 @@ fn zoom_group(model: &GraphModel, cam: Cam, max_zoom: f32, cx: &App) -> AnyEleme
 }
 
 /// A run of words in the counts and the room before it; the topic's name is cut at `NAME_CAP`.
+#[derive(Clone, PartialEq)]
 struct Run {
 	words: SharedString,
 	role: Role,
@@ -405,14 +407,23 @@ fn widest_counts(window: &Window, cx: &App) -> f32 {
 	in_view.max(whole)
 }
 
-fn runs_element(runs: &[Run]) -> AnyElement {
-	h_flex()
-		.flex_none()
-		.items_center()
-		.children(runs.iter().map(|run| {
-			let words = Words::new(run.words.clone(), run.role, run.ink).named(PAGE, &run.name);
-			let part = if run.capped { div().min_w_0().max_w(px(NAME_CAP)).child(words.cut()) } else { div().flex_none().child(words) };
-			part.ml(px(run.before))
-		}))
-		.into_any_element()
+/// The counts' words, which change where they stand as the page's pick changes: the old travel up
+/// and fade as the new come up to their place.
+fn runs_element(runs: &Vec<Run>, window: &mut Window, cx: &mut App) -> AnyElement {
+	let counts = crossing(
+		PAGE,
+		"counts",
+		runs,
+		|runs, named| {
+			let line = h_flex().flex_none().items_center().children(runs.iter().map(|run| {
+				let words = Words::new(run.words.clone(), run.role, run.ink);
+				let part = if run.capped { div().min_w_0().max_w(px(NAME_CAP)).child(named.words(words.cut(), &run.name)) } else { div().flex_none().child(named.words(words, &run.name)) };
+				part.ml(px(run.before))
+			}));
+			Some(line.into_any_element())
+		},
+		window,
+		cx,
+	);
+	div().flex_none().child(counts).into_any_element()
 }

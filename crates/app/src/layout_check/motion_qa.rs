@@ -422,8 +422,8 @@ fn graph_slip_enters_swaps_blocks_exiting_clicks_and_rests() {
 	cx.update(|cx| graph.update(cx, |g, cx| g.pick_topic(Some(tid), cx)));
 	draw_now(&mut cx, window);
 	film_steps(&mut cx, window, Some((0., 360., 1160., 400.)), [112, 112, 160], "filmstrip-graph-slip");
-	// Allow the foot's Whole space key entering on the Zen spring to settle too.
-	step_requested(&mut cx, window, 220);
+	// Allow the foot's Whole space key entering on the Zen spring, and its counts sliding up on it, to settle too (the counts start once the camera's flight ends).
+	step_requested(&mut cx, window, 500);
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0);
 
 	cx.update(|cx| graph.update(cx, |g, cx| g.pick_fact(fid, cx)));
