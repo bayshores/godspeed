@@ -35,37 +35,58 @@ impl Named {
 	}
 }
 
+/// Which way a place's old and new parts travel as they change.
+#[derive(Clone, Copy)]
+enum Slide {
+	/// A tab's words: sideways.
+	Across,
+	/// Words that change where they stand: up.
+	Up,
+}
+
 /// One place of parts changing by `layers`: the newest in its place, the ones it replaces over it,
 /// each moved sideways by its shift and faded. Only the newest answers the pointer: `build` makes
 /// the others with their keys `leaving`, each named apart from `page`, and nothing else in them
 /// takes a press, so a press on the newest's parts under them reaches those from the first frame.
-pub(crate) fn changing<T>(page: &str, layers: &[Layer<T>], mut build: impl FnMut(&T, &Named) -> Option<AnyElement>) -> Div {
+pub(crate) fn changing<T>(page: &str, layers: &[Layer<T>], build: impl FnMut(&T, &Named) -> Option<AnyElement>) -> Div {
+	slid(page, layers, Slide::Across, build)
+}
+
+fn slid<T>(page: &str, layers: &[Layer<T>], slide: Slide, mut build: impl FnMut(&T, &Named) -> Option<AnyElement>) -> Div {
 	let last = layers.len().saturating_sub(1);
 	let mut place = div().relative().w_full();
 	for (at, layer) in layers.iter().enumerate() {
 		let Some(part) = build(&layer.words, &Named::of(page, layer, at == last)) else { continue };
 		let moved = div().w_full().opacity(layer.opacity).child(part);
-		place = place.child(if at == last { moved.relative().left(px(layer.shift)) } else { moved.absolute().top_0().left(px(layer.shift)).whitespace_nowrap() });
+		let moved = match (at == last, slide) {
+			(true, Slide::Across) => moved.relative().left(px(layer.shift)),
+			(true, Slide::Up) => moved.relative().top(px(layer.shift)),
+			(false, Slide::Across) => moved.absolute().top_0().left(px(layer.shift)).whitespace_nowrap(),
+			(false, Slide::Up) => moved.absolute().left_0().top(px(layer.shift)).whitespace_nowrap(),
+		};
+		place = place.child(moved);
 	}
 	place
 }
 
-/// A place of `words` that change where they stand, as `changing` draws them: the old fade out while
-/// the new fade in, on the same pace as a tab switch's words but without the slide, so a count that
+/// A place of `words` that change where they stand, as a tab switch's words do but up: the old
+/// travel up and fade while the new travel up from below to their place, together on the Zen
+/// spring, so no two different words are ever drawn on top of each other in place and a count that
 /// turns is never empty for a frame. `id` names it in `page`.
-pub(crate) fn crossing<T: Clone + PartialEq + 'static>(page: &str, id: &str, words: &T, build: impl FnMut(&T, &Named) -> Option<AnyElement>, window: &mut Window, cx: &mut App) -> Div {
+pub(crate) fn crossing<T: Clone + PartialEq + 'static>(page: &str, id: &str, words: &T, build: impl FnMut(&T, &Named) -> Option<AnyElement>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let crossing = window.use_keyed_state(ElementId::Name(format!("{page}:{id}-crossing").into()), cx, |_, cx| (WordsChange::settled(words.clone()), cx.background_executor().now()));
 	let (layers, moving) = crossing.update(cx, |(change, epoch): &mut (WordsChange<T>, Instant), cx| {
 		let now = seconds_since(*epoch, cx);
 		if change.words() != words {
-			change.go(words.clone(), 0., (cx.reduce_motion(), Pace::Zen), now, |left| left == words);
+			change.go(words.clone(), 1., (cx.reduce_motion(), Pace::Zen), now, |left| left == words);
 		}
 		(change.layers(now), change.moving(now))
 	});
 	if moving {
 		window.request_animation_frame();
 	}
-	changing(page, &layers, build)
+	// The box cuts the words where they come from and go to, so none is drawn outside its place.
+	clipping(slid(page, &layers, Slide::Up, build), &format!("{page}:{id}-slide")).test_support().into_any_element()
 }
 
 /// The newest of `layers` alone, for a place that shows only what is live.

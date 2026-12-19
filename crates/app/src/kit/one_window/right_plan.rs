@@ -227,7 +227,6 @@ fn label(id: &str, thing: &str, title: SharedString, ink: Ink, window: &mut Wind
 		window,
 		cx,
 	)
-	.into_any_element()
 }
 
 fn plan_step_row(

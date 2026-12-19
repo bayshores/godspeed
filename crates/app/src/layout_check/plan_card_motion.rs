@@ -347,66 +347,58 @@ fn ink(picture: &Picture, region: Bounds<Pixels>) -> usize {
 	pixels_in(picture, region).iter().filter(|pixel| max_channel_diff(**pixel, ground) > 12).count()
 }
 
-fn words_change_where_they_stand(region_of: impl Fn(&mut HeadlessAppContext, AnyWindowHandle) -> Bounds<Pixels>, then: impl FnOnce(&mut Probe), film: &str) {
+/// Words that change where they stand slide as a tab's do, up: the new come from 24 points below to
+/// their place while the old go up, together, on the frames the window asks for, and no frame has
+/// neither.
+fn words_slide_where_they_stand(words: &str, then: impl FnOnce(&mut Probe), film: &str) {
 	let (mut cx, window, view) = open_probe(1, false);
-	let region = region_of(&mut cx, window);
-	let start = ink(&shot(&mut cx, window), region);
+	let id = ElementId::Name(words.to_owned().into());
 	change(&mut cx, &view, then);
-	let mut films = Vec::new();
-	let mut inks = Vec::new();
-	for frame in 0..50 {
-		step_frame(&mut cx, window);
-		let picture = shot(&mut cx, window);
-		if frame % 4 == 0 {
-			keep_frame(&picture, &format!("plan-words-{film}"), frame, 260.);
+	let mut offsets = Vec::new();
+	let mut frames = Vec::new();
+	for at in 0..120 {
+		if !super::step_asked(&mut cx, window) {
+			break;
 		}
-		films.push(pixels_in(&picture, region));
-		inks.push(ink(&picture, region));
+		let picture = shot(&mut cx, window);
+		if at % 4 == 0 {
+			keep_frame(&picture, &format!("plan-words-{film}"), at, 260.);
+		}
+		offsets.push(bounds_of(&mut cx, window, id.clone()).map(|now| f32::from(now.top())));
+		frames.push(picture);
 	}
-	let end = *inks.last().unwrap();
-	let least = inks.iter().copied().min().unwrap();
-	assert!(least * 10 >= start.min(end) * 4, "a frame of the change is nearly empty: {least} inked pixels against {start} and {end}: {inks:?}");
-	// An early frame shows neither the old words nor the new alone.
-	let middle = &films[films.len() / 8];
-	let differs = |other: &Vec<Rgba<u8>>| middle.iter().zip(other).any(|(a, b)| max_channel_diff(*a, *b) > 8);
-	assert!(differs(&films[0]) && differs(films.last().unwrap()), "the change was not seen cross-fading");
-	a_tenth_at_most("the words", &films);
+	let rest = bounds_of(&mut cx, window, id).expect("the words after the change");
+	let top = f32::from(rest.top());
+	let drawn: Vec<f32> = offsets.iter().flatten().map(|at| at - top).collect();
+	assert!(drawn.len() >= 20, "the change was drawn on {} frames only", drawn.len());
+	assert!(drawn[0] >= 10., "the new words did not start below their place: {:.1} points on the first frame: {drawn:.1?}", drawn[0]);
+	assert!(drawn.windows(2).all(|pair| pair[1] <= pair[0] + 0.5), "the new words turned back on their way up: {drawn:.1?}");
+	assert!(drawn.last().is_some_and(|last| last.abs() < 0.5), "the new words did not come to their place: {drawn:.1?}");
+	let last = frames.len();
+	assert!(last < 70, "the change took {last} frames");
+	// A frame on the way shows neither the old words nor the new alone: it differs from the first
+	// frame and from the last, in the words' own place.
+	let region = Bounds { origin: rest.origin - point(px(2.), px(2.)), size: rest.size + size(px(4.), px(4.)) };
+	let (first, middle, end) = (pixels_in(&frames[0], region), pixels_in(&frames[last / 8], region), pixels_in(frames.last().unwrap(), region));
+	let differs = |one: &[Rgba<u8>], other: &[Rgba<u8>]| one.iter().zip(other).any(|(a, b)| max_channel_diff(*a, *b) > 12);
+	assert!(differs(&middle, &first) && differs(&middle, &end), "the words were not seen sliding");
+	settle(&mut cx, window);
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the card asks for frames at rest");
 }
 
 #[test]
-fn the_step_head_changes_where_it_stands_with_no_empty_frame() {
-	words_change_where_they_stand(
-		|cx, window| {
-			let head = bounds_of(cx, window, ElementId::Name("txt:ow-right:plan-head".into())).expect("the head's words");
-			Bounds { origin: head.origin - point(px(2.), px(2.)), size: head.size + size(px(4.), px(4.)) }
-		},
-		|probe| probe.plan = plan(2),
-		"head",
-	);
+fn the_step_head_slides_where_it_stands() {
+	words_slide_where_they_stand("txt:ow-right:plan-head", |probe| probe.plan = plan(2), "head");
 }
 
 #[test]
-fn the_plan_tabs_count_changes_where_it_stands_with_no_empty_frame() {
-	words_change_where_they_stand(
-		|cx, window| {
-			let badge = bounds_of(cx, window, ElementId::Name("txt:ow-right:tab-plan-badge".into())).expect("the Plan tab's count");
-			Bounds { origin: badge.origin - point(px(2.), px(2.)), size: badge.size + size(px(4.), px(4.)) }
-		},
-		|probe| probe.plan = plan(2),
-		"count",
-	);
+fn the_plan_tabs_count_slides_where_it_stands() {
+	words_slide_where_they_stand("txt:ow-right:tab-plan-badge", |probe| probe.plan = plan(2), "count");
 }
 
 #[test]
-fn a_steps_label_changes_where_it_stands_with_no_empty_frame() {
-	words_change_where_they_stand(
-		|cx, window| {
-			let row = cell(cx, window, 3);
-			Bounds { origin: row.origin + point(px(32.), px(0.)), size: size(row.size.width - px(40.), row.size.height) }
-		},
-		|probe| probe.plan.steps[3].title = "Counting two ways".into(),
-		"label",
-	);
+fn a_steps_label_slides_where_it_stands() {
+	words_slide_where_they_stand("txt:lesson:plan-3", |probe| probe.plan.steps[3].title = "Counting two ways".into(), "label");
 }
 
 /// The height of Kept's room and how many pixels of its card show, on each of `frames` frames.

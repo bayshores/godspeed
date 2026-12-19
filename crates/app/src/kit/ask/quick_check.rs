@@ -47,9 +47,7 @@ pub(crate) fn quick_check_card(model: &AskModel, window: &mut Window, cx: &mut A
 	let index = qc.index;
 
 	let three = cx.look().tokens.text.three;
-	let counted = crossing(PAGE, "quick-count", &SharedString::from(format!("{pos} of {total}")), |words, named| Some(Words::new(words.clone(), Role::Count, three).named(&named.page, "quick-count").into_any_element()), window, cx)
-		.w_auto()
-		.flex_none();
+	let counted = div().w_auto().flex_none().child(crossing(PAGE, "quick-count", &SharedString::from(format!("{pos} of {total}")), |words, named| Some(named.words(Words::new(words.clone(), Role::Count, three), "quick-count")), window, cx));
 	let tokens = &cx.look().tokens;
 	let ask_close = model.ask.clone();
 	let close = keys::quiet(PAGE, "quick-close", "Close", cx)

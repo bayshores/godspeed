@@ -249,9 +249,13 @@ fn answering_a_quick_check_glides_the_fill_opens_then_shows_the_verdict_and_cros
 		// A pixel inside the row's left padding, level with the letter, whatever the row's fill.
 		let x = at.left() + px(5.);
 		let ink = |cx: &mut HeadlessAppContext, picture: &headless::Picture, name: &str| bounds_of(cx, window, name).map_or(0, |words| ink_in(picture, words));
+		// The count's words change where they stand, sliding up: the new come from below their place
+		// (the old, drawn unnamed, go up), so the named count's distance below its place, in tenths
+		// of a point, is what is seen of it.
+		let place = bounds_of(&mut cx, window, "txt:study:quick-count").expect("the count is drawn");
 		let counts = |cx: &mut HeadlessAppContext, picture: &headless::Picture| {
-			let old = (0..6).map(|change| ink(cx, picture, &format!("txt:study-leaving-{change}:quick-count"))).sum::<u64>();
-			(ink(cx, picture, "txt:study:quick-count"), old)
+			let below = bounds_of(cx, window, "txt:study:quick-count").map_or(0, |now| ((f32::from(now.top() - place.top())).max(0.) * 10.) as u64);
+			(ink(cx, picture, "txt:study:quick-count"), below)
 		};
 		let count_at_rest = counts(&mut cx, &before).0;
 		let (foot_room, verdict_room, foot_keys, verdict_words) = (format!("room:quick:foot-{of}"), format!("room:quick:{scope}verdict"), format!("ctl:study:quick-{scope}idk"), format!("txt:study:quick-{scope}verdict"));
@@ -300,11 +304,10 @@ fn answering_a_quick_check_glides_the_fill_opens_then_shows_the_verdict_and_cros
 		assert!(mids >= if reduced { 2 } else { 3 }, "the keys faded over {mids} frames only {label}");
 		assert!(feet.windows(2).all(|pair| pair[1].ink <= pair[0].ink + keys / 20), "the keys got brighter while they left {label}");
 		assert!(feet.last().is_some_and(|last| last.ink == 0 && last.room.is_none()), "the keys or their room are still drawn at the end {label}");
-		let both = counted.iter().filter(|(new, old)| *new > 0 && *old > 0).count();
-		assert!(reduced || both >= 5, "the old count and the new were drawn together on {both} frames only {label}");
-		let least = counted.iter().filter(|(_, old)| *old > 0).map(|(new, old)| new + old).min().unwrap_or(u64::MAX);
-		assert!(least * 2 >= count_at_rest, "a frame of the count change showed {least} of its {count_at_rest} {label}");
-		assert_eq!(counted.last().map(|(_, old)| *old), Some(0), "the old count is still drawn once the change is over {label}");
+		let lowest = counted.iter().map(|(_, below)| *below).max().unwrap_or(0);
+		assert!(reduced || lowest >= 100, "the new count never came up from 10 points below its place (lowest {} tenths) {label}", lowest);
+		assert!(reduced || counted.windows(2).all(|pair| pair[1].1 <= pair[0].1 + 5), "the new count turned back on its way up {label}");
+		assert_eq!(counted.last().map(|(_, below)| *below), Some(0), "the new count is not in its place once the change is over {label}");
 		settle(&mut cx, window);
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the Quick check asked for frames at rest {label}");
 

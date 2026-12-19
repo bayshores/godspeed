@@ -178,6 +178,12 @@ fn a_picked_topic_keeps_the_rules_in_short_rooms() {
 /// Flies the camera close into `topic_id` without picking it: the counts name the topic and Whole
 /// space shows.
 fn fly_into(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, topic_id: &str) {
+	start_flight_into(cx, frame, topic_id);
+	wait(cx, window);
+}
+
+/// Starts the flight of `fly_into` and returns.
+fn start_flight_into(cx: &mut HeadlessAppContext, frame: &Entity<Frame>, topic_id: &str) {
 	cx.update(|cx| {
 		let graph = frame.read(cx).graph().clone();
 		graph.update(cx, |g, cx| {
@@ -190,7 +196,30 @@ fn fly_into(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity
 			g.start_flight(target, cx);
 		});
 	});
-	wait(cx, window);
+}
+
+/// The foot's counts change where they stand as the camera flies into a topic: the new words come up
+/// from below their place, so they are never drawn in one frame, nor over the old ones in place.
+#[test]
+fn the_foots_counts_slide_up_as_the_camera_flies_into_a_topic() {
+	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
+	let (mut cx, window, frame) = open_in(size(px(2200.), px(1200.)), |_| views::with_data(clock::now_ms()), place);
+	prepare_space_graph(&mut cx, window, &frame);
+	wait(&mut cx, window);
+	hide_sidebar(&mut cx, window);
+	wait(&mut cx, window);
+	start_flight_into(&mut cx, &frame, "t_bayes");
+	let lit = ElementId::Name("txt:graph:in-view-lit".into());
+	let mut tops = Vec::new();
+	for _ in 0..240 {
+		if !super::step_asked(&mut cx, window) {
+			break;
+		}
+		tops.extend(cx.update_window(window, |_, window, _| window.try_find(lit.clone()).map(|found| f32::from(found.bounds().top()))).unwrap());
+	}
+	let rest = *tops.last().expect("the counts never named the topic in view");
+	let lowest = tops.iter().map(|top| top - rest).fold(0., f32::max);
+	assert!(lowest >= 10., "the new counts never came up from below their place (lowest {lowest:.1} points): {tops:.1?}");
 }
 
 /// Resizes `window` to `width` by `height` and draws one frame, the clock standing still.

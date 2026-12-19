@@ -115,6 +115,8 @@ fn a_cited_page_in_the_open_document_panel_glides_into_sight() {
 	assert!(to > 100. && second >= px(0.) && second < px(40.), "the cited page is not at the panel's top: the view rests at {to}, the page at {second:?}");
 	glided("the cited page", 0., &places, 0.07 * to.min(screen));
 	assert_eq!(cx.update(|cx| page.read(cx).panels.doc_page), 2);
+	// Words that change where they stand slide on the Zen spring, which outlasts the glide.
+	settle(&mut cx, window);
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the Document panel asks for frames once its pages rest");
 
 	// Under Reduce Motion the pages are at the cited one at once.
@@ -123,6 +125,8 @@ fn a_cited_page_in_the_open_document_panel_glides_into_sight() {
 	next_frame(&mut cx, window);
 	next_frame(&mut cx, window);
 	assert_eq!(down(&scroll), 0., "under Reduce Motion the pages glided back to the first");
+	// Words that change where they stand fade briefly under Reduce Motion.
+	settle(&mut cx, window);
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0);
 }
 
