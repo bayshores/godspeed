@@ -1,5 +1,6 @@
 //! The space's sidebar as the frame keeps it: which space it lists, whether it stands beside the
-//! page or lies over it, whether it is open or peeks, and what its keys do to the window.
+//! page or lies over it, whether it is open or peeks, the glide of its width back to its first,
+//! and what its keys do to the window.
 
 use std::time::Duration;
 
@@ -10,7 +11,9 @@ use crate::kit::dialog::Open;
 use crate::kit::space_sidebar::{WIDTH_KEY, bounds, docks, slot_width};
 use crate::look::ActiveLook as _;
 use crate::look::compose::SidebarParts;
+use crate::motion::moment::Moment;
 use crate::motion::{self, Travel};
+use crate::os::haptic;
 use crate::pages::{Place, SpacePage};
 
 /// How long the pointer rests at the window's left edge before the sidebar peeks, so a pointer
@@ -28,11 +31,13 @@ pub(crate) enum PeekAt {
 	Panel,
 }
 
-/// The sidebar over the page: opened by its key (`open`), or peeking (`peek`).
+/// What the frame keeps of the sidebar: it over the page, opened by its key (`open`) or peeking
+/// (`peek`), and its width on a glide (`glide`).
 #[derive(Default)]
-pub(super) struct Over {
+pub(super) struct State {
 	open: Option<Open>,
 	peek: Peek,
+	glide: Option<WidthGlide>,
 }
 
 /// The sidebar shown over the page while the pointer rests at the window's left edge or on it.
@@ -44,6 +49,17 @@ struct Peek {
 	edge: bool,
 	panel: bool,
 	settling: Option<Task<()>>,
+}
+
+/// The sidebar's width on its way back to its first on the Zen spring. The learner's width is
+/// saved as the glide starts; the glide is how it is drawn, as of the frame's start (`shown`), so
+/// everything in a frame reads one width.
+#[derive(Clone, Copy)]
+struct WidthGlide {
+	from: f32,
+	to: f32,
+	began: Moment,
+	shown: f32,
 }
 
 impl Peek {
@@ -58,19 +74,19 @@ impl Frame {
 	/// comes once the pointer has rested at the edge, and goes a moment after it has left both.
 	pub(crate) fn peek_hover(&mut self, at: PeekAt, over: bool, cx: &mut Context<Self>) {
 		match at {
-			PeekAt::Edge => self.sidebar_over.peek.edge = over,
-			PeekAt::Panel => self.sidebar_over.peek.panel = over,
+			PeekAt::Edge => self.sidebar_state.peek.edge = over,
+			PeekAt::Panel => self.sidebar_state.peek.panel = over,
 		}
-		let wanted = self.sidebar_over.peek.wanted();
-		if wanted == self.sidebar_over.peek.shown {
-			self.sidebar_over.peek.settling = None;
+		let wanted = self.sidebar_state.peek.wanted();
+		if wanted == self.sidebar_state.peek.shown {
+			self.sidebar_state.peek.settling = None;
 			return;
 		}
 		let wait = if wanted { PEEK_WAIT } else { PEEK_LEAVE };
-		self.sidebar_over.peek.settling = Some(cx.spawn(async move |frame, cx| {
+		self.sidebar_state.peek.settling = Some(cx.spawn(async move |frame, cx| {
 			cx.background_executor().timer(wait).await;
 			let _ = frame.update(cx, |frame, cx| {
-				let peek = &mut frame.sidebar_over.peek;
+				let peek = &mut frame.sidebar_state.peek;
 				peek.settling = None;
 				if peek.wanted() != peek.shown {
 					peek.shown = !peek.shown;
@@ -91,8 +107,48 @@ impl Frame {
 
 	/// The sidebar's width: what the learner dragged it to, or its first width.
 	fn sidebar_width(&self, cx: &App) -> f32 {
+		if let Some(glide) = &self.sidebar_state.glide {
+			return glide.shown;
+		}
 		let bounds = bounds(cx);
 		self.view_state.state().pane_width(WIDTH_KEY, bounds.min, bounds.max).unwrap_or(bounds.initial)
+	}
+
+	/// Sets the width the learner dragged or keyed the sidebar to.
+	pub(crate) fn set_sidebar_width(&mut self, width: f32, cx: &mut Context<Self>) {
+		self.set_pane_width(WIDTH_KEY, width, cx);
+	}
+
+	/// Saves `width` as the sidebar's and glides it there from the width it is drawn at. The tap
+	/// comes as it lands (`advance_sidebar_glide`). A width it already has moves and taps nothing.
+	pub(crate) fn glide_sidebar_to(&mut self, width: f32, cx: &mut Context<Self>) {
+		let from = self.sidebar_width(cx);
+		if from == width {
+			return;
+		}
+		self.set_sidebar_width(width, cx);
+		self.sidebar_state.glide = Some(WidthGlide { from, to: width, began: Moment::now(cx), shown: from });
+		cx.notify();
+	}
+
+	/// Ends a glide where it is drawn, as a drag takes the edge.
+	pub(crate) fn stop_sidebar_glide(&mut self, cx: &mut Context<Self>) {
+		if let Some(glide) = self.sidebar_state.glide.take() {
+			self.set_sidebar_width(glide.shown.round(), cx);
+		}
+	}
+
+	/// Moves a glide on for this frame, once, before anything reads the width, and taps as it lands.
+	/// Under Reduce Motion it lands in its first frame.
+	pub(super) fn advance_sidebar_glide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		let Some(glide) = &mut self.sidebar_state.glide else { return };
+		let share = glide.began.zen(window, cx);
+		if share < 1. {
+			glide.shown = glide.from + (glide.to - glide.from) * share;
+			return;
+		}
+		self.sidebar_state.glide = None;
+		haptic::snap();
 	}
 
 	/// Whether the sidebar stands beside the page in this window, or lies over it.
@@ -105,7 +161,7 @@ impl Frame {
 	fn sidebar_open(&self, window: &Window, cx: &App) -> bool {
 		match self.sidebar_space(cx) {
 			Some(space) if self.sidebar_docks(window, cx) => self.view_state.state().sidebar_open(&space, || self.sidebar_unpicked(&space, cx)),
-			Some(_) => self.sidebar_over.open.is_some(),
+			Some(_) => self.sidebar_state.open.is_some(),
 			None => false,
 		}
 	}
@@ -128,7 +184,7 @@ impl Frame {
 			return;
 		};
 		// The key pressed on a peeking sidebar keeps it open.
-		let peeked = std::mem::take(&mut self.sidebar_over.peek).shown;
+		let peeked = std::mem::take(&mut self.sidebar_state.peek).shown;
 		// A name half changed does not wait in a closed sidebar.
 		self.file_tools.update(cx, |tools, cx| tools.cancel_rename(cx));
 		if peeked && self.sidebar_docks(window, cx) {
@@ -147,14 +203,14 @@ impl Frame {
 	/// Takes away the sidebar that lies over the page, with a name half changed in it. The one way
 	/// it goes.
 	pub(super) fn drop_sidebar_over(&mut self, cx: &mut Context<Self>) -> Option<Open> {
-		let open = self.sidebar_over.open.take()?;
+		let open = self.sidebar_state.open.take()?;
 		self.file_tools.update(cx, |tools, cx| tools.cancel_rename(cx));
 		Some(open)
 	}
 
 	fn open_sidebar_over(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		let back_to = window.focused(cx).unwrap_or_else(|| self.focus.clone());
-		self.sidebar_over.open = Some(Open::new(back_to, window, cx));
+		self.sidebar_state.open = Some(Open::new(back_to, window, cx));
 	}
 
 	/// Closes the sidebar that lies over the page, and says whether one was open. The focus goes
@@ -175,7 +231,7 @@ impl Frame {
 		};
 		if self.sidebar_docks(window, cx) {
 			self.view_state.set_sidebar_open(&space, true);
-		} else if self.sidebar_over.open.is_none() {
+		} else if self.sidebar_state.open.is_none() {
 			self.open_sidebar_over(window, cx);
 		}
 		self.progress.update(cx, |page, cx| page.focus_find(window, cx));
@@ -210,14 +266,14 @@ impl Frame {
 	pub(super) fn sidebar_parts(&mut self, frame: &Entity<Frame>, window: &mut Window, cx: &mut Context<Self>) -> Option<SidebarParts> {
 		let here = self.sidebar_space(cx);
 		let docked = self.sidebar_docks(window, cx);
-		if (docked || here.is_none()) && self.sidebar_over.open.is_some() {
+		if (docked || here.is_none()) && self.sidebar_state.open.is_some() {
 			self.close_sidebar_over(window, cx);
 		}
 		let kept = self.sidebar_open(window, cx);
 		if kept || here.is_none() {
-			self.sidebar_over.peek = Peek::default();
+			self.sidebar_state.peek = Peek::default();
 		}
-		let peeking = self.sidebar_over.peek.shown;
+		let peeking = self.sidebar_state.peek.shown;
 		let open = kept || peeking;
 		let mv = if open { cx.look().moves.column_open } else { cx.look().moves.column_close };
 		// The panel slides in while the page gives it room: both glide, so a window dragged across
@@ -250,7 +306,7 @@ impl Frame {
 			beside,
 			open,
 			peeking,
-			keys: self.sidebar_over.open.as_ref().map(Open::keys),
+			keys: self.sidebar_state.open.as_ref().map(Open::keys),
 			here: here.is_some(),
 			key_room,
 		})

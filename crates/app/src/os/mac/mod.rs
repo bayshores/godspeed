@@ -2,6 +2,7 @@
 #![expect(unsafe_code, reason = "AppKit, PDFKit, and UserNotifications are called through objc2, whose calls are unsafe")]
 
 pub(crate) mod countdown;
+pub(crate) mod haptic;
 pub(crate) mod notify;
 pub(crate) mod print;
 

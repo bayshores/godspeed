@@ -45,7 +45,7 @@ fn sample_picture() -> Arc<RenderImage> {
 }
 
 /// Draws `background` in the window and saves it in the Settings page the test shows.
-fn show(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, background: &Background, missing: bool) {
+pub(super) fn show(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, background: &Background, missing: bool) {
 	cx.update_window(window, |_, _, cx| {
 		let page = frame.read(cx).settings().clone();
 		let mut snap = sample_settings();

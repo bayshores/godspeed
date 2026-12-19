@@ -13,7 +13,9 @@ use crate::derive::graph::{Cam, home_cam, is_near, pan_by, pitch_of, project, zo
 use crate::derive::graph_drag::{apply_cluster_positions, nudge_around_drag, resolve_custom_positions};
 use crate::derive::graph_figures::{CanvasHit, Figures, hit_test, update_rest_edges};
 use crate::derive::graph_layout::Sky;
+use crate::derive::haptic::cluster_moved;
 use crate::motion::spring::{Channel, Spring, ZEN, seconds_between};
+use crate::os::haptic;
 
 /// Critically damped spring for neighboring clusters gliding aside during a drag and settling on drop.
 const NUDGE_SPRING: Spring = Spring { response: 0.18, damping: 1.0 };
@@ -418,12 +420,17 @@ impl GraphPage {
 				let sky_w = cd.base_sky.width.max(1.);
 				let sky_h = cd.base_sky.height.max(1.);
 				for (id, &(cx_pos, cy_pos)) in &settled {
-					let changed = cd.base_sky.cluster(id).is_some_and(|k| (k.cx - cx_pos).hypot(k.cy - cy_pos) > 1.0);
+					let changed = cd.base_sky.cluster(id).is_some_and(|k| cluster_moved((k.cx, k.cy), (cx_pos, cy_pos)));
 					if changed || id == &cd.topic_id || self.custom_positions.contains_key(id) {
 						self.custom_positions.insert(id.clone(), [(cx_pos / sky_w).clamp(0., 1.), (cy_pos / sky_h).clamp(0., 1.)]);
 					}
 				}
 				self.settled_scene = None;
+				if let (Some(began), Some(&ended)) = (cd.base_sky.cluster(&cd.topic_id), settled.get(&cd.topic_id))
+					&& cluster_moved((began.cx, began.cy), ended)
+				{
+					haptic::snap();
+				}
 				if cx.reduce_motion() {
 					self.cluster_springs = None;
 				} else if let Some(springs) = self.cluster_springs.as_mut() {
