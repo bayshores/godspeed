@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, SharedString, px, size};
+use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, SharedString, px, size};
 use gs_base::clock;
 
 use super::lesson_fixture::PAGE_BYTES;
@@ -28,6 +28,7 @@ use crate::look::compose::Width;
 use crate::look::derive_theme::AppearanceSpec;
 use crate::pages::{Place, SpacePage};
 use crate::records::files::FilePreviewData;
+use crate::view_state::PdfViewMode;
 
 pub(super) fn apply_zoom(cx: &mut HeadlessAppContext, window: AnyWindowHandle, zoom: f32) {
 	cx.update(|cx| {
@@ -103,23 +104,89 @@ fn check_file_pane_screen_and_flows(now: i64) {
 	assert!(shows(&mut cx, window, reg("ow-file:view")), "File pane missing");
 	assert!(shows(&mut cx, window, ctl("ow-file", "prev-page")), "PDF prev stepper missing");
 	assert!(shows(&mut cx, window, ctl("ow-file", "next-page")), "PDF next stepper missing");
+	assert!(shows(&mut cx, window, ctl("ow-file", "view-mode")), "PDF View mode menu button missing");
 	assert!(shows(&mut cx, window, ctl("ow-file", "reveal")), "Show in Finder button missing");
 	assert!(shows(&mut cx, window, ctl("ow-right", "file-close")), "Close button missing");
 	assert!(shows(&mut cx, window, ctl("study", "ask")), "The space's Ask box missing beside the file");
+	// Single page is the default: only page 12 is rendered even though pages 1, 11, 12, 13 are cached.
+	assert_eq!(cx.update(|cx| frame.read(cx).view_state().pdf_view_mode), PdfViewMode::SinglePage);
+	assert!(shows(&mut cx, window, reg("ow-file:pdf-page-12")), "Active PDF page 12 missing");
+	assert!(!shows(&mut cx, window, reg("ow-file:pdf-page-11")), "Single page mode must not render cached neighbor page 11");
+	assert!(!shows(&mut cx, window, reg("ow-file:pdf-page-13")), "Single page mode must not render cached neighbor page 13");
 	assert_clean(&mut cx, window, &frame, "ow2-file-opened-1440");
 	headless::save_picture(&mut cx, window, "ow2-01-file-opened-1440");
 
-	// Step PDF page forward and back.
+	// Step PDF page forward and back in Single page mode: swaps displayed page in place.
 	click_and_settle(&mut cx, window, ctl("ow-file", "next-page"));
 	assert_eq!(cx.update(|cx| frame.read(cx).files().read(cx).preview_pdf_page), 13, "PDF next page did not advance");
+	assert!(shows(&mut cx, window, reg("ow-file:pdf-page-13")), "PDF page 13 did not render after clicking Next");
+	assert!(!shows(&mut cx, window, reg("ow-file:pdf-page-12")), "Single page mode must replace page 12 instead of stacking");
+	// Stepping to an uncached page (14) holds the currently viewable slide (13) until 14 finishes loading.
+	click_and_settle(&mut cx, window, ctl("ow-file", "next-page"));
+	assert_eq!(cx.update(|cx| frame.read(cx).files().read(cx).preview_pdf_page), 14, "PDF next page did not request page 14");
+	assert!(shows(&mut cx, window, reg("ow-file:pdf-page-13")), "Single page mode must keep page 13 visible while uncached page 14 loads");
+	assert!(!shows(&mut cx, window, reg("ow-file:pdf-page-14")), "Uncached page 14 must not show before its image loads");
+	click_and_settle(&mut cx, window, ctl("ow-file", "prev-page"));
 	click_and_settle(&mut cx, window, ctl("ow-file", "prev-page"));
 	assert_eq!(cx.update(|cx| frame.read(cx).files().read(cx).preview_pdf_page), 12, "PDF prev page did not step back");
+	assert!(shows(&mut cx, window, reg("ow-file:pdf-page-12")), "PDF page 12 did not render after clicking Previous");
+	assert!(!shows(&mut cx, window, reg("ow-file:pdf-page-13")), "Single page mode must replace page 13 on Previous");
 
-	// Check 118% text zoom.
+	// Clicking the page counter opens an inline numeric jump input; typing "11" + Enter jumps to page 11.
+	click_and_settle(&mut cx, window, ctl("ow-file", "page-jump"));
+	assert!(shows(&mut cx, window, ctl("ow-file", "page-jump-input")), "Page jump input did not open on click");
+	cx.update_window(window, |_, window, cx| {
+		window.press("1", cx);
+		window.press("1", cx);
+		window.press("enter", cx);
+	})
+	.unwrap();
+	settle(&mut cx, window);
+	assert_eq!(cx.update(|cx| frame.read(cx).files().read(cx).preview_pdf_page), 11, "Typing page 11 did not jump to page 11");
+	assert!(shows(&mut cx, window, reg("ow-file:pdf-page-11")), "Page 11 did not render after page jump");
+	assert!(shows(&mut cx, window, ctl("ow-file", "page-jump")), "Page jump input did not close after Enter");
+	click_and_settle(&mut cx, window, ctl("ow-file", "next-page"));
+	assert_eq!(cx.update(|cx| frame.read(cx).files().read(cx).preview_pdf_page), 12);
+
+	// Check 118% text zoom in Single page mode.
 	apply_zoom(&mut cx, window, 1.18);
 	assert_clean(&mut cx, window, &frame, "ow2-file-opened-118");
 	headless::save_picture(&mut cx, window, "ow2-01-file-opened-118");
 	apply_zoom(&mut cx, window, 1.0);
+
+	// Switch to Continuous mode via View menu and verify multi-page rendering + clean layout at 100% and 118%.
+	click_and_settle(&mut cx, window, ctl("ow-file", "view-mode"));
+	assert!(shows(&mut cx, window, ctl("menu", "ow-file-view-single")), "Single page menu option missing");
+	assert!(shows(&mut cx, window, ctl("menu", "ow-file-view-continuous")), "Continuous menu option missing");
+	click_and_settle(&mut cx, window, ctl("menu", "ow-file-view-continuous"));
+	assert_eq!(cx.update(|cx| frame.read(cx).view_state().pdf_view_mode), PdfViewMode::Continuous);
+	assert!(shows(&mut cx, window, reg("ow-file:pdf-page-12")), "Continuous mode missing current page 12");
+	assert!(shows(&mut cx, window, reg("ow-file:pdf-page-13")), "Continuous mode missing adjacent page 13");
+	assert_clean(&mut cx, window, &frame, "ow2-file-continuous-1440");
+
+	apply_zoom(&mut cx, window, 1.18);
+	assert_clean(&mut cx, window, &frame, "ow2-file-continuous-118");
+	apply_zoom(&mut cx, window, 1.0);
+
+	// Switch back to Single page via View menu.
+	click_and_settle(&mut cx, window, ctl("ow-file", "view-mode"));
+	click_and_settle(&mut cx, window, ctl("menu", "ow-file-view-single"));
+	assert_eq!(cx.update(|cx| frame.read(cx).view_state().pdf_view_mode), PdfViewMode::SinglePage);
+	assert!(shows(&mut cx, window, reg("ow-file:pdf-page-12")));
+	assert!(!shows(&mut cx, window, reg("ow-file:pdf-page-13")));
+
+	// Double-clicking a PDF slide enlarges it, and Esc closes the enlarged overlay.
+	let slide_center = cx.update_window(window, |_, window, _| window.find(reg("ow-file:pdf-page-12")).bounds().center()).unwrap();
+	cx.update_window(window, |_, window, cx| {
+		window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: slide_center, click_count: 2, ..Default::default() }), cx);
+		window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: slide_center, click_count: 2, ..Default::default() }), cx);
+	})
+	.unwrap();
+	settle(&mut cx, window);
+	assert!(shows(&mut cx, window, ctl("file-focus", "close")), "Double-clicking a PDF slide did not enlarge it");
+	cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
+	settle(&mut cx, window);
+	assert!(!shows(&mut cx, window, ctl("file-focus", "close")), "Esc did not close the enlarged PDF slide");
 
 	// Closing by × gives the page its room back: the pane leaves first, still showing its file.
 	cx.update_window(window, |_, window, cx| window.click(ctl("ow-right", "file-close"), cx)).unwrap();

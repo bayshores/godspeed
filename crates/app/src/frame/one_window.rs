@@ -19,7 +19,7 @@ use crate::pages::deadline_dialog_state::{DeadlineDialogInit, DeadlineDialogStat
 use crate::pages::progress::ProgressModel;
 use crate::pages::{Place, SpacePage};
 use crate::records::files_ops::{copy_paths_into_space, drop_into_space, link_first_folder_now};
-use crate::view_state::{OpenRightFile, RightTab};
+use crate::view_state::{OpenRightFile, PdfViewMode, RightTab};
 
 /// The native picker task owned by `Frame`.
 pub(super) struct OneWindowTasks {
@@ -126,6 +126,17 @@ impl Frame {
 			self.view_state.set_open_right_file(&workspace_key, Some(open));
 		}
 		self.files.update(cx, |files, cx| files.set_preview_pdf_page(page, cx));
+		self.changes.progress += 1;
+		self.changes.lesson += 1;
+		cx.notify();
+	}
+
+	/// Updates the saved PDF preview view mode (`SinglePage` or `Continuous`) and notifies views.
+	pub(crate) fn set_pdf_view_mode(&mut self, mode: PdfViewMode, cx: &mut Context<Self>) {
+		if self.view_state.pdf_view_mode() == mode {
+			return;
+		}
+		self.view_state.set_pdf_view_mode(mode);
 		self.changes.progress += 1;
 		self.changes.lesson += 1;
 		cx.notify();

@@ -370,15 +370,21 @@ pub(crate) fn space_right_file_data<'a>(
 		page_ctrl.update(cx, |p, cx| p.set_right_file_page(page_sp.clone(), next, cx));
 	});
 
+	let mode_frame = model.frame.clone();
+	let on_view_mode = Rc::new(move |mode, _: &mut Window, cx: &mut App| {
+		mode_frame.update(cx, |f, cx| f.set_pdf_view_mode(mode, cx));
+	});
+
 	let enlarge_files = model.files_page.clone();
 	let enlarge_page = model.page.clone();
 	let enlarge_fid = open.file_id.clone();
 	let enlarge_pg = open.page.max(1);
-	let on_enlarge = Some(Rc::new(move |window: &mut Window, cx: &mut App| {
+	let on_enlarge = Some(Rc::new(move |page: Option<usize>, window: &mut Window, cx: &mut App| {
+		let target_pg = page.unwrap_or(enlarge_pg).max(1);
 		let bytes = {
 			let fp = enlarge_files.read(cx);
 			match fp.preview.as_ref().and_then(Read::ready) {
-				Some(FilePreviewData::Pdf { .. }) => fp.preview_pdf_pages.get(&(enlarge_fid.clone(), enlarge_pg)).cloned(),
+				Some(FilePreviewData::Pdf { .. }) => fp.preview_pdf_pages.get(&(enlarge_fid.clone(), target_pg)).cloned(),
 				Some(FilePreviewData::Image { bytes, .. }) => Some(bytes.clone()),
 				_ => None,
 			}
@@ -386,7 +392,7 @@ pub(crate) fn space_right_file_data<'a>(
 		if let Some(bytes) = bytes {
 			enlarge_page.update(cx, |p, cx| p.enlarge_file(bytes, window, cx));
 		}
-	}) as Rc<dyn Fn(&mut Window, &mut App)>);
+	}) as Rc<dyn Fn(Option<usize>, &mut Window, &mut App)>);
 
 	let print_files = model.files_page.clone();
 	let print_fid = open.file_id.clone();
@@ -404,11 +410,13 @@ pub(crate) fn space_right_file_data<'a>(
 		file_id: open.file_id.clone(),
 		name,
 		page: open.page.max(1),
+		view_mode: model.pdf_view_mode,
 		files_page: &model.files_page,
 		hovered_citation_page,
 		body_scroll: &model.file_body_scroll,
 		on_close,
 		on_page,
+		on_view_mode,
 		on_enlarge,
 		on_print,
 		on_reveal,

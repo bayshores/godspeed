@@ -2,7 +2,7 @@
 //! plain text/code, images, audio/binary), caches rendered PDF pages, reveals files in the OS file
 //! browser and prints a PDF.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use gpui_kit::prelude::*;
@@ -17,6 +17,8 @@ use crate::records::files_ops::{fetch_tree_pdf_page, read_file_preview, reveal_o
 
 /// Maximum rendered PDF preview pages kept in memory.
 const MAX_PREVIEW_PDF_PAGES: usize = 16;
+/// Timeout in milliseconds for rendering a single PDF preview page before surfacing an error.
+const PDF_PAGE_LOAD_TIMEOUT_MS: i64 = 10_000;
 
 pub(crate) struct FilesPage {
 	app: Option<Arc<gs_services::App>>,
@@ -34,7 +36,7 @@ pub(crate) struct FilesPage {
 	/// True from Print until the print dialog closes.
 	pub(crate) printing: bool,
 	_read_preview: Task<()>,
-	_read_pdf_page: Task<()>,
+	preview_pdf_loading: HashMap<(SharedString, usize), Task<()>>,
 }
 
 impl FilesPage {
@@ -54,14 +56,14 @@ impl FilesPage {
 			error: None,
 			printing: false,
 			_read_preview: Task::ready(()),
-			_read_pdf_page: Task::ready(()),
+			preview_pdf_loading: HashMap::new(),
 		}
 	}
 
 	/// Cancels in-flight preview or PDF page loads when closing the inline preview or leaving Space.
 	pub(crate) fn leave(&mut self) {
 		self._read_preview = Task::ready(());
-		self._read_pdf_page = Task::ready(());
+		self.preview_pdf_loading.clear();
 		if matches!(self.preview, Some(Read::Waiting { .. })) {
 			self.preview = None;
 		}
@@ -90,7 +92,7 @@ impl FilesPage {
 		self.preview_md_raw = false;
 		self.preview_pdf_page = target_page;
 		self.preview_pdf_error = None;
-		self._read_pdf_page = Task::ready(());
+		self.preview_pdf_loading.clear();
 		self.load_preview(file_id, cx);
 		cx.notify();
 	}
@@ -124,6 +126,7 @@ impl FilesPage {
 		self.preview = Some(Read::Ready(data));
 		self.preview_pdf_page = pdf_page.max(1);
 		self.preview_pdf_pages = pdf_pages;
+		self.preview_pdf_loading.clear();
 		self.preview_pdf_error = None;
 		cx.notify();
 	}
@@ -181,6 +184,49 @@ impl FilesPage {
 		cx.notify();
 	}
 
+	/// Returns true while `page_num` for `file_id` is currently rendering in the background.
+	pub(crate) fn is_pdf_page_loading(&self, file_id: &SharedString, page_num: usize) -> bool {
+		self.preview_pdf_loading.contains_key(&(file_id.clone(), page_num))
+	}
+
+	/// Returns true when at least one page in `pages` can and should be loaded into the cache.
+	pub(crate) fn needs_pdf_pages(&self, file_id: &SharedString, pages: &[usize]) -> bool {
+		if self.app.is_none() || self.space_id.is_none() || self.preview_target.as_ref() != Some(file_id) {
+			return false;
+		}
+		let Some(Read::Ready(FilePreviewData::Pdf { page_count, .. })) = self.preview.as_ref() else {
+			return false;
+		};
+		let total = (*page_count).max(1);
+		pages.iter().any(|&p| {
+			p >= 1
+				&& p <= total
+				&& !self.preview_pdf_pages.contains_key(&(file_id.clone(), p))
+				&& !self.preview_pdf_loading.contains_key(&(file_id.clone(), p))
+		})
+	}
+
+	/// Lazily loads any uncached, non-in-flight PDF pages in `pages` for `file_id` (used by
+	/// continuous scroll mode so visible pages and their overscan neighbors load concurrently).
+	pub(crate) fn ensure_pdf_pages(&mut self, file_id: SharedString, pages: &[usize], cx: &mut Context<Self>) {
+		if self.preview_target.as_ref() != Some(&file_id) {
+			return;
+		}
+		let Some(Read::Ready(FilePreviewData::Pdf { page_count, .. })) = self.preview.as_ref() else {
+			return;
+		};
+		let total = (*page_count).max(1);
+		let to_load = missing_pdf_pages(
+			pages,
+			total,
+			|p| self.preview_pdf_pages.contains_key(&(file_id.clone(), p)),
+			|p| self.preview_pdf_loading.contains_key(&(file_id.clone(), p)),
+		);
+		for page_num in to_load {
+			self.load_pdf_page(file_id.clone(), page_num, cx);
+		}
+	}
+
 	fn load_pdf_page(&mut self, file_id: SharedString, page_num: usize, cx: &mut Context<Self>) {
 		let cache_key = (file_id.clone(), page_num);
 		if self.preview_pdf_pages.contains_key(&cache_key) {
@@ -188,11 +234,24 @@ impl FilesPage {
 			self.preview_pdf_order.push(cache_key);
 			return;
 		}
+		if self.preview_pdf_loading.contains_key(&cache_key) {
+			return;
+		}
 		let (Some(app), Some(space_id)) = (self.app.clone(), self.space_id.clone()) else { return };
 		let space = space_id.to_string();
 		let load_id = file_id.clone();
 		self.preview_pdf_error = None;
-		self._read_pdf_page = bridge::run(cx, "tree-pdf-page", async move { fetch_tree_pdf_page(&app, &space, &load_id, page_num).await }, move |page, result, cx| {
+		let task = bridge::run(
+			cx,
+			"tree-pdf-page",
+			async move {
+				tokio::select! {
+					res = fetch_tree_pdf_page(&app, &space, &load_id, page_num) => res,
+					() = gs_base::clock::sleep(PDF_PAGE_LOAD_TIMEOUT_MS) => Err(format!("Timed out loading page {page_num}.")),
+				}
+			},
+			move |page, result, cx| {
+			page.preview_pdf_loading.remove(&(file_id.clone(), page_num));
 			if page.preview_target.as_ref() != Some(&file_id) {
 				return;
 			}
@@ -208,6 +267,7 @@ impl FilesPage {
 			}
 			cx.notify();
 		});
+		self.preview_pdf_loading.insert(cache_key, task);
 	}
 
 	pub(crate) fn reveal_space_file(&mut self, file_id: &str, cx: &mut Context<Self>) {
@@ -269,6 +329,25 @@ impl FilesPage {
 	}
 }
 
+fn missing_pdf_pages(
+	requested: &[usize],
+	total: usize,
+	is_cached: impl Fn(usize) -> bool,
+	is_loading: impl Fn(usize) -> bool,
+) -> Vec<usize> {
+	let mut seen = HashSet::new();
+	let mut out = Vec::new();
+	for &page in requested {
+		if page < 1 || page > total || !seen.insert(page) {
+			continue;
+		}
+		if !is_cached(page) && !is_loading(page) {
+			out.push(page);
+		}
+	}
+	out
+}
+
 fn cache_preview_pdf_entry(
 	pages: &mut HashMap<(SharedString, usize), Arc<[u8]>>,
 	order: &mut Vec<(SharedString, usize)>,
@@ -299,5 +378,18 @@ mod tests {
 		assert_eq!(pages.len(), MAX_PREVIEW_PDF_PAGES);
 		assert!(!pages.contains_key(&(target.clone(), 1)));
 		assert!(pages.contains_key(&(target, MAX_PREVIEW_PDF_PAGES + 4)));
+	}
+
+	#[test]
+	fn missing_pdf_pages_deduplicates_cached_and_in_flight_pages() {
+		let cached = HashSet::from([1usize, 3]);
+		let loading = HashSet::from([2usize, 5]);
+		let to_load = missing_pdf_pages(
+			&[0, 1, 2, 3, 4, 4, 5, 6, 7],
+			6,
+			|p| cached.contains(&p),
+			|p| loading.contains(&p),
+		);
+		assert_eq!(to_load, vec![4, 6]);
 	}
 }
