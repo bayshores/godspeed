@@ -1,7 +1,7 @@
 //! The room of a part that comes and goes. Coming, its room opens first and the part fades in once
 //! the room is nearly open; going, it fades out in its place and its room closes once it is all but
 //! gone, so it is never cut off while it shows. Going is quicker than coming: its fade is short
-//! and its room starts to close as the fade ends. A row of a list is boxed by `Room::row`, which
+//! and its room starts to close as the fade ends. A row of a list is boxed by `Presence::row`, which
 //! holds the gap beside it with its room, so the rows below slide rather than jump.
 
 use gpui_kit::prelude::*;
@@ -28,9 +28,10 @@ pub(super) const LEAVE: Move = Move::ms(100, Curve::Linear);
 /// than a tenth of its way.
 pub(super) const CLOSE: Move = Move::ms(125, Curve::Bezier(0.2, 0.05, 0.8, 1.));
 
-/// Where a part that comes and goes is on one frame.
+/// How present a part that comes and goes is on one frame: how open its room is and how much of
+/// it shows.
 #[derive(Clone, Copy)]
-pub(crate) struct Room {
+pub(crate) struct Presence {
 	shown: bool,
 	/// How open its room is, 0 to 1.
 	pub(crate) room: f32,
@@ -40,19 +41,19 @@ pub(crate) struct Room {
 	/// by rooms of its own.
 	follows: bool,
 	/// How far a row that changed place in its list stands from where its place is now, and how
-	/// much of it shows: both at rest when it has not moved (`Room::moved`).
+	/// much of it shows: both at rest when it has not moved (`Presence::moved`).
 	pub(super) shift: Pixels,
 	pub(super) blend: f32,
 }
 
-impl Room {
+impl Presence {
 	/// The room named `id` as `shown` turns, on the look's key move. Called every frame, also while
 	/// nothing is drawn, so the first time it comes it comes from nothing; its first frame is at
 	/// rest.
-	pub(crate) fn of(id: &ElementId, shown: bool, window: &mut Window, cx: &mut App) -> Room {
+	pub(crate) fn of(id: &ElementId, shown: bool, window: &mut Window, cx: &mut App) -> Presence {
 		let key = cx.look().moves.key;
 		let room = |open: bool, window: &mut Window, cx: &mut App| to("room", if open { 1. } else { 0. }, if shown { key } else { CLOSE }, Travel::Place, window, cx);
-		Room::moved_by(id, shown, (room, false), window, cx)
+		Presence::moved_by(id, shown, (room, false), window, cx)
 	}
 
 	/// The room of a row of a list in its change. Rows leave and come together: a leaving row fades
@@ -60,7 +61,7 @@ impl Room {
 	/// rooms that shut and the rooms that open do so together on one curve over one time (`slow`
 	/// when rows come, as a coming row opens), so a row that stays moves by the net change only,
 	/// one way, never back. A room already on its way goes on.
-	pub(crate) fn in_list(id: &ElementId, shown: bool, (hold, slow): (bool, bool), window: &mut Window, cx: &mut App) -> Room {
+	pub(crate) fn in_list(id: &ElementId, shown: bool, (hold, slow): (bool, bool), window: &mut Window, cx: &mut App) -> Presence {
 		let key = cx.look().moves.key;
 		let room = |open: bool, window: &mut Window, cx: &mut App| {
 			let last = window.use_keyed_state("last-room", cx, |_, _| 0_f32);
@@ -71,7 +72,7 @@ impl Room {
 			last.update(cx, |last, _| *last = room);
 			room
 		};
-		Room::moved_by(id, shown, (room, false), window, cx)
+		Presence::moved_by(id, shown, (room, false), window, cx)
 	}
 
 	/// Whether the room named `id` is not yet wholly open.
@@ -86,7 +87,7 @@ impl Room {
 
 	/// The same for a part whose room moves on its own: `room` sends it open or shut and gives how
 	/// open it is. With `at_once` the fade is at its end on this frame too.
-	pub(crate) fn moved_by(id: &ElementId, shown: bool, (room, at_once): (impl FnOnce(bool, &mut Window, &mut App) -> f32, bool), window: &mut Window, cx: &mut App) -> Room {
+	pub(crate) fn moved_by(id: &ElementId, shown: bool, (room, at_once): (impl FnOnce(bool, &mut Window, &mut App) -> f32, bool), window: &mut Window, cx: &mut App) -> Presence {
 		let key = cx.look().moves.key;
 		let (fade, room) = window.with_element_namespace(id.clone(), |window| {
 			// The fade as last drawn, which keeps the room open while the part still shows.
@@ -103,19 +104,19 @@ impl Room {
 		if !shown && fade <= 0. && room > 0. {
 			redraw_next_frame(window);
 		}
-		Room { shown, room, fade, follows: false, shift: px(0.), blend: 1. }
+		Presence { shown, room, fade, follows: false, shift: px(0.), blend: 1. }
 	}
 
 	/// The same room for a row whose content moves by rooms and glides of its own: its box follows
 	/// its height at once, so a line that opens inside it is never cut by a box still on its way.
-	pub(crate) fn following(self) -> Room {
-		Room { follows: true, ..self }
+	pub(crate) fn following(self) -> Presence {
+		Presence { follows: true, ..self }
 	}
 
 	/// The same room for a row that changed place in its list: it stands `shift` from its place and
 	/// shows `blend` of itself.
-	pub(crate) fn moved(self, shift: Pixels, blend: f32) -> Room {
-		Room { shift, blend, ..self }
+	pub(crate) fn moved(self, shift: Pixels, blend: f32) -> Presence {
+		Presence { shift, blend, ..self }
 	}
 
 	/// The space the row of room `id` takes in its list when it is open, its own height and the
@@ -212,13 +213,13 @@ mod tests {
 
 	struct Part {
 		shown: bool,
-		at: Option<Room>,
+		at: Option<Presence>,
 	}
 
 	impl Render for Part {
 		fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 			let id = ElementId::Name("room:part".into());
-			let room = Room::of(&id, self.shown, window, cx);
+			let room = Presence::of(&id, self.shown, window, cx);
 			self.at = Some(room);
 			div().children(room.row(&id, px(2.), div().h(px(34.)).into_any_element(), window, cx))
 		}
@@ -322,7 +323,7 @@ mod tests {
 			let a_height = if self.tall { 68. } else { 34. };
 			let follows = self.follows;
 			let rows = [(&a, a_height), (&b, 34.)].map(|(id, height)| {
-				let room = Room::of(id, true, window, cx);
+				let room = Presence::of(id, true, window, cx);
 				(if follows { room.following() } else { room }).row(id, px(2.), div().h(px(height)).into_any_element(), window, cx)
 			});
 			v_flex().gap(px(2.)).children(rows.into_iter().flatten())

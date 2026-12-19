@@ -12,7 +12,7 @@ use super::{BarForm, REST, RowState};
 use crate::derive::bar_tabs::{Shows, names_in};
 use crate::kit::bar_tile::GAP;
 use crate::look::ActiveLook as _;
-use crate::motion::room::Room;
+use crate::motion::room::Presence;
 use crate::motion::spring::{Channel, Spring};
 
 /// Closer than this share of the way, a tag that leaves or comes back is at rest.
@@ -83,7 +83,7 @@ pub(super) fn share_tags(state: &Rc<RefCell<RowState>>, tabs: &mut [Tab], (sprin
 		for tag in &mut tab.tags {
 			let id = ElementId::Name(format!("top-bar:tag:{}", tag.thing).into());
 			let at_once = at_once || (reduced && tag.leaves());
-			let room = Room::moved_by(&id, !tag.leaves(), (|open: bool, _: &mut Window, _: &mut App| share(&tag.thing, open), at_once), window, cx);
+			let room = Presence::moved_by(&id, !tag.leaves(), (|open: bool, _: &mut Window, _: &mut App| share(&tag.thing, open), at_once), window, cx);
 			(tag.room, tag.fade) = (room.room, room.fade);
 		}
 	}

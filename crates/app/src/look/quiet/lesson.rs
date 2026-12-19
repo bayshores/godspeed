@@ -32,7 +32,7 @@ use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
 use crate::motion::glide::glide_open_held;
 use crate::motion::moment::Moment;
-use crate::motion::room;
+use crate::motion::room::Presence;
 use crate::pages::lesson::LessonModel;
 
 const SHEET_SIDE_WIDE: f32 = 28.;
@@ -241,7 +241,7 @@ fn reading_sheet(parts: &Parts<'_>, window: &mut Window, cx: &mut App) -> Div {
 	// The Latest key comes and goes as the sidebar's rows do: its room opens before it fades in, and it
 	// fades out before its room shuts. While the room shuts, the column aims where its end will be.
 	let jump_id = ElementId::Name("room:lesson:jump-end".into());
-	let jump_room = room::Room::of(&jump_id, seen.scrolled_up, window, cx);
+	let jump_room = Presence::of(&jump_id, seen.scrolled_up, window, cx);
 	let jump_height = window.use_keyed_state("lesson:jump-end-height", cx, |_, _| Rc::new(Cell::new(px(0.)))).read(cx).clone();
 	let shutting = if jump_room.drawn() && !seen.scrolled_up { jump_height.get() } else { px(0.) };
 	let gliding = check_gliding(seen, window, cx);

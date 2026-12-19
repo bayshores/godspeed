@@ -67,7 +67,7 @@ pub(crate) fn chats_section(spec: ChatsRailSpec<'_>, window: &mut Window, cx: &m
 
 /// One space's chats under the head, and its `Show all N` row, taking no press while they leave. A
 /// chat that leaves the list (deleted, moved or filtered out) fades where it stands and then its
-/// room closes, so the rows below glide up (`Room`).
+/// room closes, so the rows below glide up (`Presence`).
 fn chats_list(spec: &ChatsRailSpec<'_>, rows: &SpaceRows<'_>, named: &Named, moving: &Cell<bool>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let (page, leaving) = (named.page.as_str(), !named.live);
 	let tokens = &cx.look().tokens;

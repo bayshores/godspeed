@@ -17,7 +17,7 @@ use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::tint::mix;
 use crate::motion::fill::sliding;
-use crate::motion::room::Room;
+use crate::motion::room::Presence;
 use crate::motion::{Travel, to};
 use crate::records::lesson::KeptItem;
 
@@ -87,7 +87,7 @@ impl RightPlanData {
 /// open; as the last goes the card fades out and then its room shuts (`motion/room.rs`).
 pub(crate) fn right_plan_tab_body(problem: Option<AnyElement>, plan: Option<&RightPlanData>, kept: &[KeptItem], space_color: Option<usize>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let id = ElementId::Name("ow-right:kept-room".into());
-	let room = Room::of(&id, !kept.is_empty(), window, cx);
+	let room = Presence::of(&id, !kept.is_empty(), window, cx);
 	// A card on its way out keeps the takeaways it had, held only when they change.
 	let last = window.use_keyed_state("ow-right:kept-last", cx, |_, _| Vec::<KeptItem>::new());
 	if !kept.is_empty() && last.read(cx).as_slice() != kept {

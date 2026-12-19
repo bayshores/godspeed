@@ -20,7 +20,7 @@ use crate::kit::sheet::inset;
 use crate::kit::tool_words::tool_words;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
-use crate::motion::room::Room;
+use crate::motion::room::Presence;
 use crate::motion::rows::{drawn_last_frame, enter};
 use crate::motion::{Travel, to};
 use crate::pages::ask::{AskModel, AskPage};
@@ -110,7 +110,7 @@ fn answered_block(model: &AskModel, entry: &QuickAnswered, arrives: bool, window
 	let rows = choice_rows(model, question.choices(), (&entry.picked, question.right_indices()), (of, &scope, true), false, window, cx);
 	// The keys the question had fade out where they stand, then their room shuts.
 	let foot_id = foot_id(of);
-	let foot_room = Room::of(&foot_id, false, window, cx);
+	let foot_room = Presence::of(&foot_id, false, window, cx);
 	let foot = foot_room.drawn().then(|| open_foot(model, (&entry.picked, question.is_multi()), (of, &scope, false, true), cx)).and_then(|foot| foot_room.row(&foot_id, px(GAP), foot, window, cx));
 	let verdict_id = ElementId::Name(format!("room:quick:{scope}verdict").into());
 	let verdict = enter(&verdict_id, true, arrives, window, cx).row(&verdict_id, px(GAP), verdict_lines(&entry.result, &scope, window, cx), window, cx);
@@ -122,7 +122,7 @@ fn answered_block(model: &AskModel, entry: &QuickAnswered, arrives: bool, window
 fn open_block(model: &AskModel, (question, of): (&PendingQuestion, usize), picked: &[usize], busy: bool, window: &mut Window, cx: &mut App) -> Div {
 	let rows = choice_rows(model, question.choices(), (picked, question.right_indices()), (of, "", false), busy, window, cx);
 	let foot_id = foot_id(of);
-	let foot = Room::of(&foot_id, true, window, cx).row(&foot_id, px(GAP), open_foot(model, (picked, question.is_multi()), (of, "", busy, false), cx), window, cx);
+	let foot = Presence::of(&foot_id, true, window, cx).row(&foot_id, px(GAP), open_foot(model, (picked, question.is_multi()), (of, "", busy, false), cx), window, cx);
 	v_flex()
 		.w_full()
 		.gap(px(GAP))

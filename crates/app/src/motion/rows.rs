@@ -1,4 +1,4 @@
-//! The rows of a list that come and go in their rooms (`Room`). A row new to a list that was
+//! The rows of a list that come and go in their rooms (`Presence`). A row new to a list that was
 //! already drawn comes from nothing: its room opens and then it fades in. A row that has left the
 //! list stays where it stood, not shown, until it has faded and its room has closed. In one change
 //! the rows that go fade first; then the rooms that shut and the rooms that open do so together on
@@ -13,26 +13,26 @@ use std::rc::Rc;
 
 use gpui_kit::{AnyElement, App, ElementId, Pixels, SharedString, Window, px};
 
-use super::room::Room;
+use super::room::Presence;
 use super::{Travel, to};
 use crate::look::moves::{Curve, Move};
 use crate::derive::leaving_rows::with_leaving;
 
 /// The room named `id`. One that `arrives` is asked for once with nothing shown first, so it comes
 /// from nothing rather than appearing at rest.
-pub(crate) fn enter(id: &ElementId, shown: bool, arrives: bool, window: &mut Window, cx: &mut App) -> Room {
+pub(crate) fn enter(id: &ElementId, shown: bool, arrives: bool, window: &mut Window, cx: &mut App) -> Presence {
 	if arrives {
-		Room::of(id, false, window, cx);
+		Presence::of(id, false, window, cx);
 	}
-	Room::of(id, shown, window, cx)
+	Presence::of(id, shown, window, cx)
 }
 
-/// As `enter`, for a row of a list in its change (`Room::in_list`).
-fn enter_in_list(id: &ElementId, shown: bool, arrives: bool, change: (bool, bool), window: &mut Window, cx: &mut App) -> Room {
+/// As `enter`, for a row of a list in its change (`Presence::in_list`).
+fn enter_in_list(id: &ElementId, shown: bool, arrives: bool, change: (bool, bool), window: &mut Window, cx: &mut App) -> Presence {
 	if arrives {
-		Room::in_list(id, false, change, window, cx);
+		Presence::in_list(id, false, change, window, cx);
 	}
-	Room::in_list(id, shown, change, window, cx)
+	Presence::in_list(id, shown, change, window, cx)
 }
 
 /// The ids drawn on the frame before under `state`, or `None` on the first frame (or once the state
@@ -55,7 +55,7 @@ pub(crate) fn room_line(
 	window: &mut Window,
 	cx: &mut App,
 ) -> Option<AnyElement> {
-	let room = Room::of(id, shown, window, cx);
+	let room = Presence::of(id, shown, window, cx);
 	moving.set(moving.get() || room.moving());
 	if !room.drawn() {
 		return None;
@@ -69,7 +69,7 @@ pub(crate) struct Slot<T> {
 	pub(crate) row: T,
 	/// Whether the row is in the list now and its group is open: not leaving.
 	pub(crate) shown: bool,
-	pub(crate) room: Room,
+	pub(crate) room: Presence,
 	/// How open its room is, 0 to 1, for a list that works out where rows stand from their heights.
 	pub(crate) share: f32,
 }
@@ -103,8 +103,8 @@ pub(crate) fn listed<T: Clone + 'static>(
 	let order = with_leaving(&was_keys, &now_keys, |one, other| one == other);
 	// While a row that is going still fades, no room opens or shuts: they do so together after.
 	let unwanted: HashSet<SharedString> = now.iter().filter(|(_, wanted)| !wanted).map(|(row, _)| key(row)).collect();
-	let coming = order.iter().any(|(id, here)| *here && !unwanted.contains(id) && (!before.get(id).is_some_and(|at| was_rows[*at].1) || Room::filling(&room_id(id), window, cx)));
-	let hold = order.iter().any(|(id, here)| (!here || unwanted.contains(id)) && before.contains_key(id) && Room::fading(&room_id(id), window, cx));
+	let coming = order.iter().any(|(id, here)| *here && !unwanted.contains(id) && (!before.get(id).is_some_and(|at| was_rows[*at].1) || Presence::filling(&room_id(id), window, cx)));
+	let hold = order.iter().any(|(id, here)| (!here || unwanted.contains(id)) && before.contains_key(id) && Presence::fading(&room_id(id), window, cx));
 	let mut slots = Vec::new();
 	let mut ids = Vec::new();
 	let mut kept: Vec<(&T, SharedString, bool)> = Vec::new();
@@ -205,7 +205,7 @@ fn glide_reordered<T>(
 				.iter()
 				.zip(slots.iter())
 				.filter(|(id, _)| in_was.contains(id))
-				.map(|(id, slot)| (id, f32::from(Room::pitch(&room_id(id), window, cx)) * slot.room.room))
+				.map(|(id, slot)| (id, f32::from(Presence::pitch(&room_id(id), window, cx)) * slot.room.room))
 				.collect();
 			let (was_top, now_top) = (tops(was_keys.iter(), &take), tops(ids.iter(), &take));
 			reorder.update(cx, |reorder, _| {

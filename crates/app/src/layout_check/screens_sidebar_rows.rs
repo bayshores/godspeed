@@ -73,7 +73,7 @@ fn snap(cx: &mut HeadlessAppContext, window: AnyWindowHandle, film: &str, frame:
 	image::imageops::crop_imm(&image, x, y, w.min(image.width()), h.min(image.height() - y)).to_image().save(dir.join(format!("{film}-{frame:03}.png"))).unwrap();
 }
 
-/// One frame of a film of the rows boxed by `Room` whose names start with `prefix` (a row's height
+/// One frame of a film of the rows boxed by `Presence` whose names start with `prefix` (a row's height
 /// in its box), the top of the part under them, and the words of `label`.
 #[derive(Clone)]
 struct Shot {

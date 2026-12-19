@@ -6,7 +6,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, ElementId, Hsla, Pixels, TestSupportExt as _, Window, div, px};
 
-use super::room::Room;
+use super::room::Presence;
 use super::{Travel, held, inert, redraw_next_frame, to};
 use crate::kit::pixel;
 use crate::look::ActiveLook as _;
@@ -38,7 +38,7 @@ pub(crate) fn glide_card(id: &str, backdrop: Hsla, content: impl IntoElement, wi
 /// it draws nothing once it has gone.
 pub(crate) fn comes_and_goes(id: &str, shown: bool, gap: Pixels, content: Option<AnyElement>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let id = ElementId::Name(format!("glide:comes:{id}").into());
-	let at = Room::of(&id, shown, window, cx);
+	let at = Presence::of(&id, shown, window, cx);
 	let content = content.filter(|_| at.drawn())?;
 	let outer = width_box(&id, at.room, content, window, cx).mr(-gap * (1. - at.room)).opacity(at.fade);
 	let outer = if shown { outer } else { inert(outer) };

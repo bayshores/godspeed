@@ -1,5 +1,5 @@
 //! How the rows of the teacher's sheet, and the lines in its tiles, come and go, each in its room
-//! (`Room`): a part that comes opens its room first and then fades in; one that goes fades out where
+//! (`Presence`): a part that comes opens its room first and then fades in; one that goes fades out where
 //! it stands first and then its room glides shut, so its words are never cut by a room that is
 //! still moving. A row that goes is no longer in the sheet's model, so it is drawn again from the
 //! model of the last frame it was in; a line that goes from a tile, from the builder it had.
