@@ -11,7 +11,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, ElementId, Hsla, Pixels, Stateful, TestSupportExt as _, Window, div, px};
 
 use super::place::POPUP_EDGE;
-use super::{PopupPhase, blend, least};
+use super::{PopupPhase, Way, blend, least};
 use crate::kit::pixel;
 use crate::kit::reg;
 use crate::look::ActiveLook as _;
@@ -45,10 +45,10 @@ impl Size {
 /// background. Hanging, it fades in and out in place at its bar, as a floating one does; floating,
 /// it is held to the room on its side of its key and scrolls inside (`capped`).
 pub(crate) fn surface(name: &str, look: Surface, phase: PopupPhase, hang: bool, body: AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
-	let body = if hang { body } else { capped(name, &look, phase, body, cx) };
+	let body = if hang { body } else { capped(name, &look, &phase, body, cx) };
 	let fade = hang.then(|| {
 		let enter = cx.look().moves.pop.enter;
-		hang_share(phase, enter, window, cx)
+		hang_share(&phase, enter, window, cx)
 	});
 	plain(name, look, body, window, cx).opacity(fade.unwrap_or(1.)).test_support().into_any_element()
 }
@@ -68,7 +68,7 @@ fn width_of(look: &Surface, window: &Window) -> Pixels {
 pub(crate) fn sheet_surface(name: &str, look: Surface, phase: PopupPhase, body: AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
 	let width = width_of(&look, window);
 	let full_h = window.use_keyed_state(ElementId::Name(format!("popup-h:{name}").into()), cx, |_, _| Rc::new(Cell::new(None::<Pixels>))).read(cx).clone();
-	let (reveal, opacity) = sheet_motion(phase, window, cx);
+	let (reveal, opacity) = sheet_motion(&phase, window, cx);
 	let measure = full_h.clone();
 	let measured = full_h.get();
 	let content = div().w(width).px(look.size.across).py(look.size.down).child(body).on_prepaint(move |bounds, window, _| {
@@ -99,7 +99,7 @@ pub(crate) fn sheet_surface(name: &str, look: Surface, phase: PopupPhase, body: 
 /// A floating pop-up's body, no taller than the room on its side of the key or its own `most`, so
 /// it never covers its key or a bar: past that it scrolls. It keeps its head and two rows (`least`)
 /// whatever the room, and `placed` turns it to the other side when even those do not fit.
-fn capped(name: &str, look: &Surface, phase: PopupPhase, body: AnyElement, cx: &App) -> AnyElement {
+fn capped(name: &str, look: &Surface, phase: &PopupPhase, body: AnyElement, cx: &App) -> AnyElement {
 	let room = phase.room.map(|room| room - look.size.down * 2.);
 	let Some(most) = look.most.into_iter().chain(room).reduce(Pixels::min) else { return body };
 	div().id(reg(&format!("scroll:{name}"))).w_full().max_h(most.max(least(cx))).overflow_y_scroll().child(body).test_support().into_any_element()
@@ -108,18 +108,12 @@ fn capped(name: &str, look: &Surface, phase: PopupPhase, body: AnyElement, cx: &
 /// How far a hanging pop-up has come in, from 0 to 1: it opens on `enter` and leaves on
 /// `moves.pop.leave`, a fade both ways. One that leaves part of the way in leaves from where it
 /// had come. The page behind a sheet recedes by the same share, so the two move together.
-pub(super) fn hang_share(phase: PopupPhase, enter: Move, window: &mut Window, cx: &App) -> f32 {
-	let leave = cx.look().moves.pop.leave;
+pub(super) fn hang_share(phase: &PopupPhase, enter: Move, window: &mut Window, cx: &App) -> f32 {
+	let way = Way { enter, leave: cx.look().moves.pop.leave, travel: Travel::Tone, start: 0., fades: true };
 	match (phase.open, phase.opened, phase.closing) {
-		(true, Some(opened), _) => {
-			let from = phase.resumed.map_or(0., |resumed| resumed.drawn((enter, leave), Travel::Tone, cx));
-			blend(from, opened.at(enter, Duration::ZERO, Travel::Tone, window, cx))
-		}
+		(true, Some(opened), _) => blend(phase.resumed.drawn(way, cx), opened.at(enter, Duration::ZERO, Travel::Tone, window, cx)),
 		(true, None, _) => 1.,
-		(false, opened, Some(closing)) => {
-			let reached = opened.map_or(1., |opened| opened.share_at(closing, (enter, Duration::ZERO), Travel::Tone, cx));
-			reached * (1. - closing.at(leave, Duration::ZERO, Travel::Tone, window, cx))
-		}
+		(false, opened, Some(closing)) => phase.resumed.reached(way, opened, closing, cx) * (1. - closing.at(way.leave, Duration::ZERO, Travel::Tone, window, cx)),
 		(false, _, None) => 0.,
 	}
 }
@@ -127,7 +121,7 @@ pub(super) fn hang_share(phase: PopupPhase, enter: Move, window: &mut Window, cx
 /// How far a sheet has grown down (`0..=1`) and its opacity (`0..=1`). It grows open and leaves by
 /// fading at the height it had reached. Under reduced motion it does not grow: it fades in and out
 /// at its full height.
-fn sheet_motion(phase: PopupPhase, window: &mut Window, cx: &App) -> (f32, f32) {
+fn sheet_motion(phase: &PopupPhase, window: &mut Window, cx: &App) -> (f32, f32) {
 	let (enter, leave) = {
 		let moves = &cx.look().moves;
 		(moves.dialog.enter, moves.pop.leave)
@@ -135,18 +129,15 @@ fn sheet_motion(phase: PopupPhase, window: &mut Window, cx: &App) -> (f32, f32) 
 	if cx.reduce_motion() {
 		return (1., hang_share(phase, enter, window, cx));
 	}
+	let grow = Way { enter, leave, travel: Travel::Place, start: 0., fades: false };
+	let seen = Way { travel: Travel::Tone, start: 1., fades: true, ..grow };
 	match (phase.open, phase.opened, phase.closing) {
 		(true, Some(opened), _) => {
 			// Opened again while it left, it grows on from its height and comes back from its opacity.
-			let grown = phase.resumed.map_or(0., |resumed| resumed.reached(enter, Travel::Place, cx));
-			let seen = phase.resumed.map_or(1., |resumed| 1. - resumed.left(leave, cx));
-			(blend(grown, opened.at(enter, Duration::ZERO, Travel::Place, window, cx)), blend(seen, opened.at(enter, Duration::ZERO, Travel::Tone, window, cx)))
+			(blend(phase.resumed.drawn(grow, cx), opened.at(enter, Duration::ZERO, Travel::Place, window, cx)), blend(phase.resumed.drawn(seen, cx), opened.at(enter, Duration::ZERO, Travel::Tone, window, cx)))
 		}
 		(true, None, _) => (1., 1.),
-		(false, opened, Some(closing)) => {
-			let grown = opened.map_or(1., |opened| opened.share_at(closing, (enter, Duration::ZERO), Travel::Place, cx));
-			(grown, 1. - closing.at(leave, Duration::ZERO, Travel::Tone, window, cx))
-		}
+		(false, opened, Some(closing)) => (phase.resumed.reached(grow, opened, closing, cx), phase.resumed.reached(seen, opened, closing, cx) * (1. - closing.at(leave, Duration::ZERO, Travel::Tone, window, cx))),
 		(false, _, None) => (1., 0.),
 	}
 }

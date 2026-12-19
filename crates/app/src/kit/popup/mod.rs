@@ -42,13 +42,13 @@ pub(crate) trait Trigger: Selectable + IntoElement + 'static {
 }
 
 /// Live open/leave phase handed to a pop-up body so a surface can draw how far in it has come.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct PopupPhase {
 	pub(crate) open: bool,
 	pub(crate) opened: Option<Moment>,
 	pub(crate) closing: Option<Moment>,
 	/// How it was leaving when it was opened again, so its way in goes on from what was drawn.
-	pub(crate) resumed: Option<Resumed>,
+	pub(crate) resumed: Resumed,
 	/// Monotonic count of opens so lazy pop-up bodies reset per-open state without an eager `on_open` hook.
 	pub(crate) open_gen: u64,
 	/// The most height a floating pop-up may take on its side of its key, once the Kit has measured
@@ -57,29 +57,54 @@ pub(crate) struct PopupPhase {
 	pub(crate) room: Option<Pixels>,
 }
 
-/// A pop-up opened again while it was still leaving: how far in it had come before it was sent
-/// off, when it was sent off and when it was opened again.
+/// One time a pop-up was opened again while it still left: how it was opened, when it was sent
+/// off and when it was opened again.
 #[derive(Clone, Copy)]
-pub(crate) struct Resumed {
+struct Link {
 	opened: Option<Moment>,
 	closing: Moment,
 	at: Moment,
 }
 
+/// How a pop-up comes and goes in one drawn quantity: its moves, the travel that eases it, the
+/// share it has before its first opening (0 for what grows, 1 for what only fades out) and whether
+/// its leave takes the share away (a sheet's height stays while it fades).
+#[derive(Clone, Copy)]
+pub(crate) struct Way {
+	pub(crate) enter: Move,
+	pub(crate) leave: Move,
+	pub(crate) travel: Travel,
+	pub(crate) start: f32,
+	pub(crate) fades: bool,
+}
+
+/// The times a pop-up was opened again while it was still leaving, oldest first, so what it draws
+/// goes on from what was drawn however often it is opened and closed in a row.
+#[derive(Clone, Default)]
+pub(crate) struct Resumed {
+	links: Rc<Vec<Link>>,
+}
+
 impl Resumed {
-	/// How far in it had come when it was sent off, on the way in `enter`.
-	pub(crate) fn reached(self, enter: Move, travel: Travel, cx: &App) -> f32 {
-		self.opened.map_or(1., |opened| opened.share_at(self.closing, (enter, Duration::ZERO), travel, cx))
+	fn then(&self, link: Link) -> Resumed {
+		let mut links = (*self.links).clone();
+		links.push(link);
+		Resumed { links: Rc::new(links) }
 	}
 
-	/// How far along its leave `leave` it was when it was opened again.
-	pub(crate) fn left(self, leave: Move, cx: &App) -> f32 {
-		self.closing.share_at(self.at, (leave, Duration::ZERO), Travel::Tone, cx)
+	/// How far in the opening that began at `opened` had come at `at`, from what was drawn before it.
+	pub(crate) fn reached(&self, way: Way, opened: Option<Moment>, at: Moment, cx: &App) -> f32 {
+		blend(self.drawn(way, cx), opened.map_or(1., |opened| opened.share_at(at, (way.enter, Duration::ZERO), way.travel, cx)))
 	}
 
-	/// What was drawn of it when it was opened again.
-	pub(crate) fn drawn(self, (enter, leave): (Move, Move), travel: Travel, cx: &App) -> f32 {
-		self.reached(enter, travel, cx) * (1. - self.left(leave, cx))
+	/// What was drawn when it was last opened again, which its way in goes on from.
+	pub(crate) fn drawn(&self, way: Way, cx: &App) -> f32 {
+		let mut drawn = way.start;
+		for link in self.links.iter() {
+			let reached = blend(drawn, link.opened.map_or(1., |opened| opened.share_at(link.closing, (way.enter, Duration::ZERO), way.travel, cx)));
+			drawn = if way.fades { reached * (1. - link.closing.share_at(link.at, (way.leave, Duration::ZERO), way.travel, cx)) } else { reached };
+		}
+		drawn
 	}
 }
 
@@ -102,7 +127,7 @@ pub(crate) struct PopupState {
 	open: bool,
 	opened: Option<Moment>,
 	closing: Option<Moment>,
-	resumed: Option<Resumed>,
+	resumed: Resumed,
 	open_gen: u64,
 	/// Whether the key was pressed while the pop-up showed open, so its release closes rather than
 	/// opens: the press outside the pop-up has already closed it.
@@ -119,7 +144,7 @@ pub(crate) struct PopupState {
 
 impl PopupState {
 	fn new(cx: &mut App) -> PopupState {
-		PopupState { open: false, opened: None, closing: None, resumed: None, open_gen: 0, pressed_open: false, dragging: None, focus: cx.focus_handle(), back_to: None, on_open: None, on_cancel: None }
+		PopupState { open: false, opened: None, closing: None, resumed: Resumed::default(), open_gen: 0, pressed_open: false, dragging: None, focus: cx.focus_handle(), back_to: None, on_open: None, on_cancel: None }
 	}
 
 	pub(crate) fn is_open(&self) -> bool {
@@ -138,7 +163,11 @@ impl PopupState {
 		self.open = true;
 		self.open_gen = self.open_gen.wrapping_add(1);
 		let now = Moment::now(cx);
-		self.resumed = self.closing.map(|closing| Resumed { opened: self.opened, closing, at: now });
+		let leave = cx.look().moves.pop.leave;
+		self.resumed = self
+			.closing
+			.filter(|closing| closing.share_at(now, (leave, Duration::ZERO), Travel::Tone, cx) < 1.)
+			.map_or_else(Resumed::default, |closing| self.resumed.then(Link { opened: self.opened, closing, at: now }));
 		self.opened = Some(now);
 		self.closing = None;
 		window.focus(&self.focus, cx);
@@ -267,10 +296,10 @@ pub(crate) fn recede_share(id: &str, window: &mut Window, cx: &App) -> f32 {
 	let Some((state, _)) = registered(id, cx) else { return 0. };
 	let phase = {
 		let state = state.read(cx);
-		PopupPhase { open: state.open, opened: state.opened, closing: state.closing, resumed: state.resumed, open_gen: state.open_gen, room: None }
+		PopupPhase { open: state.open, opened: state.opened, closing: state.closing, resumed: state.resumed.clone(), open_gen: state.open_gen, room: None }
 	};
 	let enter = cx.look().moves.dialog.enter;
-	surface::hang_share(phase, enter, window, cx)
+	surface::hang_share(&phase, enter, window, cx)
 }
 
 /// Opens the pop-up `id` from outside its trigger. Safe to call from event handlers outside render.
@@ -318,27 +347,26 @@ pub(crate) struct HostSpec {
 	pub(crate) tallest: Option<Pixels>,
 }
 
-fn popup_motion(hang: bool, anchor: Anchor, phase: PopupPhase, window: &mut Window, cx: &App) -> (f32, Pixels) {
+fn popup_motion(hang: bool, anchor: Anchor, phase: &PopupPhase, window: &mut Window, cx: &App) -> (f32, Pixels) {
 	if hang {
 		return (1., px(0.));
 	}
 	let pop = cx.look().moves.pop;
+	let way = |travel| Way { enter: pop.enter, leave: pop.leave, travel, start: 0., fades: true };
+	let reduce = cx.reduce_motion();
 	match (phase.open, phase.opened, phase.closing) {
 		(true, Some(opened), _) => {
 			// Opened again while it left, it comes back from what was drawn.
-			let from = |travel| phase.resumed.map_or(0., |resumed| resumed.drawn((pop.enter, pop.leave), travel, cx));
-			(
-				blend(from(Travel::Tone), opened.at(pop.enter, Duration::ZERO, Travel::Tone, window, cx)),
-				travel_offset(anchor, pop.travel, blend(from(Travel::Place), opened.at(pop.enter, Duration::ZERO, Travel::Place, window, cx))),
-			)
+			let live = |travel, window: &mut Window| blend(phase.resumed.drawn(way(travel), cx), opened.at(pop.enter, Duration::ZERO, travel, window, cx));
+			let offset = if reduce { px(0.) } else { travel_offset(anchor, pop.travel, live(Travel::Place, window)) };
+			(live(Travel::Tone, window), offset)
 		}
 		(false, opened, Some(closing)) => {
 			// It leaves from how far in it had come, so one sent off early does not jump to whole first.
-			let reached = |travel| opened.map_or(1., |opened| opened.share_at(closing, (pop.enter, Duration::ZERO), travel, cx));
-			(
-				reached(Travel::Tone) * (1. - closing.at(pop.leave, Duration::ZERO, Travel::Tone, window, cx)),
-				travel_offset(anchor, pop.travel, reached(Travel::Place) * (1. - closing.at(pop.leave, Duration::ZERO, Travel::Place, window, cx))),
-			)
+			let reached = |travel| phase.resumed.reached(way(travel), opened, closing, cx);
+			let opacity = reached(Travel::Tone) * (1. - closing.at(pop.leave, Duration::ZERO, Travel::Tone, window, cx));
+			let offset = if reduce { px(0.) } else { travel_offset(anchor, pop.travel, reached(Travel::Place) * (1. - closing.at(pop.leave, Duration::ZERO, Travel::Place, window, cx))) };
+			(opacity, offset)
 		}
 		_ => (1., px(0.)),
 	}
@@ -416,7 +444,7 @@ where
 	}
 	let (is_open, opened, closing, resumed, open_gen, focus) = {
 		let state = state.read(cx);
-		(state.open, state.opened, state.closing, state.resumed, state.open_gen, state.focus_handle())
+		(state.open, state.opened, state.closing, state.resumed.clone(), state.open_gen, state.focus_handle())
 	};
 	let selected = trigger.is_selected() || is_open;
 	let trigger = trigger.selected(selected);
@@ -427,7 +455,7 @@ where
 		return popup.into_any_element();
 	}
 	let phase = PopupPhase { open: is_open, opened, closing, resumed, open_gen, room };
-	let (opacity, offset_y) = popup_motion(spec.hang, anchor, phase, window, cx);
+	let (opacity, offset_y) = popup_motion(spec.hang, anchor, &phase, window, cx);
 	// A floating pop-up with no `tallest` is drawn unseen until the Kit has measured it in this
 	// opening: until then its side is not picked and its height not held to its room, so it may lie
 	// over its key for that one frame.
@@ -508,4 +536,88 @@ fn card_with<T: Trigger>(spec: HostSpec, trigger: T, size: Size, body: impl FnOn
 		window,
 		cx,
 	)
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+	use std::cell::Cell;
+	use std::rc::Rc;
+	use std::time::Duration;
+
+	use gpui_kit::test::TestWindowExt as _;
+	use gpui_kit::{Context, Render, div, px, size};
+
+	use super::*;
+
+	/// Under Reduce Motion a floating pop-up fades in place: closing and reopening it while it
+	/// leaves never snaps its vertical offset off 0 pt, and its opacity never jumps in one frame.
+	#[test]
+	fn a_floating_popup_stays_in_place_under_reduce_motion_when_closing_and_reopening() {
+		struct Probe {
+			phase: Rc<Cell<Option<PopupPhase>>>,
+			seen: Rc<Cell<(f32, Pixels)>>,
+		}
+		impl Render for Probe {
+			fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+				if let Some(phase) = self.phase.take() {
+					self.seen.set(popup_motion(false, Anchor::TopLeft, &phase, window, cx));
+					self.phase.set(Some(phase));
+				}
+				div().size_full()
+			}
+		}
+		let mut cx = crate::headless::context();
+		cx.update(|cx| cx.set_reduce_motion(true));
+		let (phase_slot, seen) = (Rc::new(Cell::new(None)), Rc::new(Cell::new((0., px(0.)))));
+		let (probe_phase, probe_seen) = (phase_slot.clone(), seen.clone());
+		let (window, _) = crate::headless::open(&mut cx, size(px(200.), px(80.)), |_, cx| cx.new(|_| Probe { phase: probe_phase, seen: probe_seen }));
+		let sample = |cx: &mut gpui_kit::HeadlessAppContext, phase: &PopupPhase| {
+			phase_slot.set(Some(phase.clone()));
+			cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+			seen.get()
+		};
+		let step = |cx: &mut gpui_kit::HeadlessAppContext| cx.background_executor.advance_clock(Duration::from_micros(8333));
+		let opened = cx.update(|cx| Moment::now(cx));
+		let mut phase = PopupPhase { open: true, opened: Some(opened), closing: None, resumed: Resumed::default(), open_gen: 1, room: None };
+		for _ in 0..40 {
+			step(&mut cx);
+			let (_, offset) = sample(&mut cx, &phase);
+			assert_eq!(offset, px(0.), "open floating pop-up shifted under Reduce Motion");
+		}
+		let mut last_opacity = sample(&mut cx, &phase).0;
+		// Close, reopen after 3 frames, close again after 2 frames, then let it finish leaving.
+		let close_at = cx.update(|cx| Moment::now(cx));
+		phase.open = false;
+		phase.closing = Some(close_at);
+		for _ in 0..3 {
+			step(&mut cx);
+			let (opacity, offset) = sample(&mut cx, &phase);
+			assert_eq!(offset, px(0.), "closing floating pop-up teleported under Reduce Motion");
+			assert!((opacity - last_opacity).abs() <= 1. / 6., "closing opacity jumped from {last_opacity} to {opacity}");
+			last_opacity = opacity;
+		}
+		let reopen_at = cx.update(|cx| Moment::now(cx));
+		phase.resumed = phase.resumed.then(Link { opened: phase.opened, closing: close_at, at: reopen_at });
+		phase.open = true;
+		phase.opened = Some(reopen_at);
+		phase.closing = None;
+		for _ in 0..2 {
+			step(&mut cx);
+			let (opacity, offset) = sample(&mut cx, &phase);
+			assert_eq!(offset, px(0.), "reopening floating pop-up shifted under Reduce Motion");
+			assert!((opacity - last_opacity).abs() <= 1. / 6., "reopening opacity jumped from {last_opacity} to {opacity}");
+			last_opacity = opacity;
+		}
+		let close_again = cx.update(|cx| Moment::now(cx));
+		phase.open = false;
+		phase.closing = Some(close_again);
+		for _ in 0..30 {
+			step(&mut cx);
+			let (opacity, offset) = sample(&mut cx, &phase);
+			assert_eq!(offset, px(0.), "re-closing floating pop-up teleported under Reduce Motion");
+			assert!((opacity - last_opacity).abs() <= 1. / 6., "re-closing opacity jumped from {last_opacity} to {opacity}");
+			last_opacity = opacity;
+		}
+		assert!(last_opacity < 0.01, "floating pop-up never finished fading out: {last_opacity}");
+	}
 }
