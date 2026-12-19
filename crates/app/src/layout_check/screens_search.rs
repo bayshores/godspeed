@@ -117,8 +117,8 @@ fn unsorted_chats_in_the_menu_opens_search_on_the_chats_in_no_space() {
 	assert!(shows(&mut cx, window, reg("sheet:search")), "Unsorted chats did not open Search");
 	assert!(shows(&mut cx, window, row("chat_loose")), "the chat in no space is not listed");
 	assert!(!shows(&mut cx, window, row("chat_bayes")), "a chat in a space is listed with the unsorted ones");
-	let group = |at: usize| ElementId::Name(format!("cut:search:group-{at}").into());
-	assert!(!shows(&mut cx, window, group(0)), "unsorted-only Search showed a redundant Unsorted group head");
+	let group = |space: &str| ElementId::Name(format!("cut:search:group-{space}").into());
+	assert!(!shows(&mut cx, window, group("none")), "unsorted-only Search showed a redundant Unsorted group head");
 	headless::save_picture(&mut cx, window, "popups-search-unsorted-1500");
 	press(&mut cx, window, "enter");
 	settle(&mut cx, window);
@@ -126,7 +126,7 @@ fn unsorted_chats_in_the_menu_opens_search_on_the_chats_in_no_space() {
 
 	click_and_settle(&mut cx, window, ctl("nav", "search"));
 	assert!(shows(&mut cx, window, row("chat_bayes")) && shows(&mut cx, window, row("chat_loose")), "the magnifier did not open on every chat again");
-	assert!(shows(&mut cx, window, group(0)), "all-chats Search did not show its group headers");
+	assert!(shows(&mut cx, window, group("none")), "all-chats Search did not show its group headers");
 	press(&mut cx, window, "escape");
 	settle(&mut cx, window);
 
