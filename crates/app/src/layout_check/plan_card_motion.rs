@@ -433,7 +433,9 @@ fn a_badge_count_that_gets_narrower_slides_in_a_pill_that_glides_to_its_width() 
 	// color, which lies a few points past its ends.
 	let (y, middle) = (f32::from(old.center().y), f32::from(new.center().x));
 	let key = super::pixels::sample_pixel(&start, old.right() + px(14.), old.center().y);
-	let widths: Vec<f32> = std::iter::once(&start).chain(&frames).map(|picture| pill_width(picture, key, middle, y)).collect();
+	let pictures: Vec<&Picture> = std::iter::once(&start).chain(&frames).collect();
+	let reach: Vec<(f32, f32)> = pictures.iter().map(|picture| pill_reach(picture, key, middle, y)).collect();
+	let widths: Vec<f32> = reach.iter().map(|(left, right)| left + right).collect();
 	let (from, to) = (widths[0], *widths.last().unwrap());
 	assert!(from - to > 4., "the pill did not get narrower: {widths:.1?}");
 	let step = widths.windows(2).map(|pair| (pair[1] - pair[0]).abs()).fold(0., f32::max);
@@ -450,6 +452,15 @@ fn a_badge_count_that_gets_narrower_slides_in_a_pill_that_glides_to_its_width() 
 	for (at, picture) in frames.iter().enumerate().take(3) {
 		assert!(inked(picture) * 2 >= before, "the old count was cut at its right end on frame {at}: {} inked pixels against {before}", inked(picture));
 	}
+	// No ink of the old count reaches the pill's edge, even faintly, on any frame: in the last point
+	// and a half of the pill and past it, a pixel is neither the pill's color nor the key's.
+	let wash = super::pixels::sample_pixel(&start, old.right() + px(3.), old.center().y);
+	for (at, ((_, right), picture)) in reach.iter().zip(&pictures).enumerate().skip(1) {
+		let from = px(middle + right - 1.5);
+		let past = Bounds { origin: point(from, old.top() + px(2.)), size: size((old.right() + px(6.) - from).max(px(0.)), old.size.height - px(4.)) };
+		let inked = pixels_in(picture, past).iter().filter(|pixel| max_channel_diff(**pixel, key) > 14 && max_channel_diff(**pixel, wash) > 14).count();
+		assert_eq!(inked, 0, "ink of the old count reaches the pill's edge on frame {at}: {inked} pixels");
+	}
 	// Not near empty on the way: the count's place keeps at least a third of the ink it rests with.
 	let rest = Bounds { origin: new.origin - point(px(2.), px(2.)), size: new.size + size(px(4.), px(4.)) };
 	let wash = super::pixels::sample_pixel(frames.last().unwrap(), new.right() + px(3.), new.center().y);
@@ -461,11 +472,11 @@ fn a_badge_count_that_gets_narrower_slides_in_a_pill_that_glides_to_its_width() 
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the card asks for frames at rest");
 }
 
-/// How wide the pill under the point (`x`, `y`) is, in points: the way along the row to the first
-/// pixel of `key`, the color around the pill, on each side.
-fn pill_width(picture: &Picture, key: Rgba<u8>, x: f32, y: f32) -> f32 {
+/// How far the pill under the point (`x`, `y`) reaches to the left and to the right of it, in
+/// points: the way along the row to the first pixel of `key`, the color around the pill.
+fn pill_reach(picture: &Picture, key: Rgba<u8>, x: f32, y: f32) -> (f32, f32) {
 	let edge = |way: f32| (1..400).find(|n| max_channel_diff(super::pixels::sample_pixel(picture, px(x + way * *n as f32 * 0.5), px(y)), key) <= 5).unwrap_or(0) as f32 * 0.5;
-	edge(1.) + edge(-1.)
+	(edge(-1.), edge(1.))
 }
 
 /// The height of Kept's room and how many pixels of its card show, on each of `frames` frames.
