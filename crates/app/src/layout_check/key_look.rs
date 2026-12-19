@@ -305,7 +305,8 @@ fn a_press_on_the_lit_tab_shows_one_edge_and_moves_it_as_far_as_a_small_keys() {
 /// its teal and its white, softened and under 8% black.
 const PICTURE_BLOCKS: [u32; 3] = [0x7f7210, 0x2a7f7c, 0x828282];
 
-/// A plain key on each block of a bright picture.
+/// A plain key on each block of a bright picture, one on a panel, one that draws no glass, and one
+/// just below a panel scrolled almost out of its box.
 struct OnPicture;
 
 impl Render for OnPicture {
@@ -320,36 +321,48 @@ impl Render for OnPicture {
 			.children(PICTURE_BLOCKS.iter().enumerate().map(|(at, &color)| block(at, color)))
 			.child(div().bg(hex(PICTURE_BLOCKS[0])).p(px(8.)).child(on_panel))
 			.child(div().bg(hex(PICTURE_BLOCKS[2])).p(px(24.)).child(keys::plain("probe", "on-slid", "Pressable", cx).slid(true)))
+			.child(div().bg(hex(PICTURE_BLOCKS[2])).p(px(24.)).child(div().flex().flex_col().child(div().h(px(8.)).overflow_hidden().child(div().relative().h(px(96.)).w(px(120.)).child(crate::kit::glass::backdrop(panel)))).child(keys::plain("probe", "under-hidden", "Pressable", cx))))
 	}
+}
+
+/// The pixel at `(x, y)` in points.
+fn pixel(picture: &Picture, x: f32, y: f32) -> [i32; 3] {
+	let pixel = picture.image.get_pixel((x * picture.scale) as u32, (y * picture.scale) as u32).0;
+	[0, 1, 2].map(|channel| i32::from(pixel[channel]))
+}
+
+/// How steeply a key's light falls from near its top to near its foot, against the room its face
+/// leaves below white: the light from above adds and takes white, so this is the same on any
+/// ground for the same light.
+fn light_fall(picture: &Picture, key: Bounds<Pixels>) -> f64 {
+	let x = f32::from(key.left()) + SIDE;
+	let (top, foot, middle) = (pixel(picture, x, f32::from(key.top()) + 4.), pixel(picture, x, f32::from(key.bottom()) - 4.), pixel(picture, x, f32::from(key.center().y)));
+	f64::from((0..3).map(|channel| top[channel] - foot[channel]).sum::<i32>()) / f64::from((0..3).map(|channel| 255 - middle[channel]).sum::<i32>())
 }
 
 /// Over the learner's picture at the least darkness, a key holds the picture's colors back: the
 /// same key over its yellow, teal and white blocks differs by at most half as much as the blocks
 /// do, its face stands off each block, and it is no lighter than its glass without the frost, so
-/// its words keep their floor. On a panel, which holds the picture back, it takes no frost, nor
-/// does a key that draws no glass of its own.
+/// its words keep their floor. Its light from above falls from its top to its foot as it does
+/// with no frost. On a panel it holds the colors back as much. A key that draws no glass of its own
+/// takes no frost, and a panel's part hidden out of its box lies under no key.
 #[test]
 fn a_key_over_a_bright_picture_holds_its_colors_back_and_keeps_its_edge() {
 	use std::sync::Arc;
 
 	use gpui_kit::RenderImage;
-	use gs_core::records::settings_look::DARKNESS_LEAST;
+	use gs_core::records::settings_look::{DARKNESS_LEAST, DARKNESS_START};
 
 	use crate::look::derive_theme::luminance;
 	use crate::look::ground::Backdrop;
 
 	let mut cx = headless::context();
-	cx.update(|cx| {
-		let picture = Backdrop::Picture(Arc::new(RenderImage::new([image::Frame::new(RgbaImage::new(1, 1))])));
-		crate::look::show_backdrop(picture, DARKNESS_LEAST as f32, false, cx);
-	});
-	let (window, _) = headless::open(&mut cx, size(px(800.), px(120.)), |_, cx| cx.new(|_| OnPicture));
+	let picture = Backdrop::Picture(Arc::new(RenderImage::new([image::Frame::new(RgbaImage::new(1, 1))])));
+	cx.update(|cx| crate::look::show_backdrop(picture.clone(), DARKNESS_LEAST as f32, false, cx));
+	let (window, _) = headless::open(&mut cx, size(px(960.), px(120.)), |_, cx| cx.new(|_| OnPicture));
 	draw(&mut cx, window, Duration::from_millis(400));
-	let picture = headless::capture(&mut cx, window);
-	let at = |x: f32, y: f32| -> [i32; 3] {
-		let pixel = picture.image.get_pixel((x * picture.scale) as u32, (y * picture.scale) as u32).0;
-		[0, 1, 2].map(|channel| i32::from(pixel[channel]))
-	};
+	let drawn = headless::capture(&mut cx, window);
+	let at = |x: f32, y: f32| pixel(&drawn, x, y);
 	let lum = |color: [i32; 3]| luminance(color.map(|level| f64::from(level) / 255.));
 	let (mut faces, mut grounds) = (Vec::new(), Vec::new());
 	for (block, &color) in PICTURE_BLOCKS.iter().enumerate() {
@@ -363,20 +376,98 @@ fn a_key_over_a_bright_picture_holds_its_colors_back_and_keeps_its_edge() {
 		faces.push(face);
 		grounds.push(ground);
 	}
-	// On a panel the key stands on the panel's dark glass, which holds the picture back, so it lays
-	// no frost under its fill. Over the yellow block the frost would lift its blue by about 50
-	// levels; its light from above moves it by a few.
+	// A panel's dark glass lets the picture through, so a key on it holds the picture's colors back
+	// as much as a key beside it on the same block, and its frost, seen through the panel, makes it
+	// no lighter than its glass without the frost.
 	let key = bounds(&mut cx, window, "on-panel");
 	let (left, middle) = (f32::from(key.left()), f32::from(key.center().y));
 	let (face, ground) = (at(left + SIDE, middle), at(left - 6., middle));
+	let passed = |face: [i32; 3], ground: [i32; 3]| f64::from(face[0] - face[2]) / f64::from(ground[0] - ground[2]);
+	let beside = passed(faces[0], grounds[0]);
+	assert!((passed(face, ground) - beside).abs() <= 0.08, "on a panel the key's face {face:?} passes on {:.2} of the panel's yellow {ground:?}, the key beside it {beside:.2}", passed(face, ground));
 	let plain = ground.map(|level| (f64::from(level) * 0.93 + 255. * 0.07).round() as i32);
-	assert!((0..3).all(|channel| (face[channel] - plain[channel]).abs() <= 6), "on a panel the key's face {face:?} is not its plain glass {plain:?} over the panel {ground:?}");
+	assert!(lum(face) <= lum(plain) + 0.005, "on a panel the key's face {face:?} is lighter than its glass without the frost, {plain:?}");
 	// A picked key whose fill a sliding fill draws, as the open tab on its lit glass, draws no glass
 	// of its own, so no frost either.
 	let key = bounds(&mut cx, window, "on-slid");
 	let (face, ground) = (at(f32::from(key.left()) + SIDE, f32::from(key.center().y)), at(f32::from(key.left()) - 6., f32::from(key.center().y)));
 	assert!((0..3).all(|channel| (face[channel] - ground[channel]).abs() <= 3), "a slid key's face {face:?} is not the ground {ground:?} it draws nothing over");
+	// A panel scrolled almost out of its box holds back only the part it shows, so the key just
+	// below that part stands on the picture, frosted as the key beside it on the same block.
+	let key = bounds(&mut cx, window, "under-hidden");
+	let face = at(f32::from(key.left()) + SIDE, f32::from(key.center().y));
+	assert!((0..3).all(|channel| (face[channel] - faces[2][channel]).abs() <= 3), "below a panel's hidden part the key's face {face:?} is not frosted as the key beside it on the same block, {:?}", faces[2]);
+	// The frost lies under the key's own lit fill, so its light falls as steeply as with no frost,
+	// at the start darkness, over the same blocks.
+	let frosted: Vec<f64> = (0..PICTURE_BLOCKS.len()).map(|block| light_fall(&drawn, bounds(&mut cx, window, &format!("on-{block}")))).collect();
+	cx.update(|cx| crate::look::show_backdrop(picture, DARKNESS_START as f32, false, cx));
+	draw(&mut cx, window, Duration::from_millis(400));
+	let plain = headless::capture(&mut cx, window);
+	for (block, &color) in PICTURE_BLOCKS.iter().enumerate() {
+		let unfrosted = light_fall(&plain, bounds(&mut cx, window, &format!("on-{block}")));
+		assert!((frosted[block] / unfrosted - 1.).abs() <= 0.25, "over the block {color:06x} the frosted key's light falls {:.3} of its room from top to foot, {unfrosted:.3} with no frost", frosted[block]);
+	}
 	let spread = |colors: &[[i32; 3]]| (0..3).map(|channel| colors.iter().map(|c| c[channel]).max().unwrap_or(0) - colors.iter().map(|c| c[channel]).min().unwrap_or(0)).max().unwrap_or(0);
 	let (faces_spread, grounds_spread) = (spread(&faces), spread(&grounds));
 	assert!(faces_spread * 2 <= grounds_spread, "the key's faces {faces:?} differ by {faces_spread} levels over blocks {grounds:?} that differ by {grounds_spread}");
+}
+
+/// A plain key over the window's own background, which follows the background's fade as the
+/// window's frame does.
+struct OnBackground;
+
+impl Render for OnBackground {
+	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		crate::kit::glass::new_frame();
+		crate::look::follow_leaving(window, cx);
+		div().size_full().relative().child(crate::kit::backdrop::backdrop(px(0.))).child(div().p(px(40.)).child(keys::plain("probe", "on-background", "Pressable", cx)))
+	}
+}
+
+/// Changing from a plain gray to a picture at the least darkness, a key's frost comes in with the
+/// picture as it fades in, never at once: on each frame the share of the picture's color the key
+/// holds back is its frost's full share times the share of the picture shown.
+#[test]
+fn a_keys_frost_follows_the_background_as_it_fades() {
+	use std::sync::Arc;
+
+	use gpui_kit::RenderImage;
+	use gs_core::records::settings_look::DARKNESS_LEAST;
+
+	use crate::look::ground::{Backdrop, Ground};
+
+	let darkness = DARKNESS_LEAST as f32;
+	let mut cx = headless::context();
+	cx.update(|cx| crate::look::show_backdrop(Backdrop::Color(hex(0x808080)), darkness, false, cx));
+	let (window, _) = headless::open(&mut cx, size(px(320.), px(140.)), |_, cx| cx.new(|_| OnBackground));
+	draw(&mut cx, window, Duration::from_millis(400));
+	// A bright yellow picture, in the blue, green, red order gpui draws.
+	let yellow = RgbaImage::from_fn(32, 32, |_, _| image::Rgba([0, 0xe6, 0xff, 255]));
+	let picture = Backdrop::Picture(Arc::new(RenderImage::new([image::Frame::new(yellow)])));
+	let full = Ground::of(&picture, darkness).frost();
+	cx.update(|cx| crate::look::show_backdrop(picture, darkness, true, cx));
+	let key = bounds(&mut cx, window, "on-background");
+	let (x, y) = (f32::from(key.left()) + SIDE, f32::from(key.center().y));
+	// The key's face passes on a share of its ground's red over blue: its own glass's share, less
+	// the frost's.
+	let mut frames = Vec::new();
+	for _ in 0..120 {
+		if !super::step_asked(&mut cx, window) {
+			break;
+		}
+		let drawn = headless::capture(&mut cx, window);
+		let shown = cx.update(|cx| cx.look().leaving.as_ref().map_or(1., |leaving| leaving.share));
+		let (face, ground) = (pixel(&drawn, x, y), pixel(&drawn, f32::from(key.left()) - 6., y));
+		frames.push((shown, face[0] - face[2], ground[0] - ground[2]));
+	}
+	let &(shown, face, ground) = frames.last().expect("the fade asked for frames");
+	assert!(shown >= 1. && ground > 100, "the fade did not end on the picture: {frames:?}");
+	let glass = f64::from(face) / f64::from(ground) / f64::from(1. - full);
+	let colored: Vec<_> = frames.iter().filter(|(_, _, ground)| *ground >= 24).collect();
+	assert!(colored.len() >= 10, "too few frames show the picture's color to judge the frost: {frames:?}");
+	for &&(shown, face, ground) in &colored {
+		let frost = 1. - f64::from(face) / f64::from(ground) / glass;
+		let due = f64::from(full * shown);
+		assert!((frost - due).abs() <= 0.1, "with {shown:.2} of the picture shown the key holds back {frost:.2} of its color, not {due:.2}: {frames:?}");
+	}
 }

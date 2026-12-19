@@ -33,7 +33,7 @@ pub(crate) use self::new_space::{NewSpaceModel, new_space};
 pub(crate) use self::plugin_tab::{PluginTabModel, plugin_tab};
 pub(crate) use self::progress::{progress, progress_overlays, space_right_deadlines_body, space_right_file_data};
 pub(crate) use self::settings::{SettingsModel, settings};
-pub(crate) use self::tokens::{SPOT_SHARE, WORDS_FLOOR, glass_looks, moves, tokens, words_on};
+pub(crate) use self::tokens::{SPOT_SHARE, TILE_WHITE, WORDS_FLOOR, glass_looks, moves, tokens, words_on};
 #[cfg(all(test, target_os = "macos"))]
 pub(crate) use self::tokens::words;
 
