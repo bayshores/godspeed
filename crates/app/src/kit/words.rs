@@ -1052,6 +1052,22 @@ mod headless_tests {
 
 	#[cfg(target_os = "macos")]
 	#[test]
+	fn a_press_that_takes_an_empty_tip_away_does_not_spoil_the_warmth_of_a_later_tip() {
+		let mut pointer = Pointer::new();
+		pointer.move_to(FITS);
+		pointer.wait(600);
+		pointer.press(FITS);
+		pointer.move_to(FIRST);
+		pointer.wait(600);
+		assert!(pointer.shows_a_tip(), "the first tip never came");
+		pointer.move_to(NOWHERE);
+		pointer.wait(200);
+		pointer.move_to(SECOND);
+		assert!(pointer.shows_a_tip(), "the tip after a tip that went off waited its delay");
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
 	fn a_press_that_takes_a_tip_away_leaves_the_next_one_waiting() {
 		let mut pointer = Pointer::new();
 		pointer.move_to(FIRST);
