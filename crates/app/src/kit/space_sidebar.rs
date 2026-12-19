@@ -16,7 +16,7 @@ use crate::frame::Frame;
 use crate::frame::window::drags;
 use crate::kit::backdrop::{RECEDE, veil};
 use crate::kit::one_window::files_column::PAGE;
-use crate::kit::pane::{DragGhost, EdgeDrag, KEY_STEP, PaneBounds, PaneDrag, PaneEdge, clamp_width, edge_lit, pointer_left, watch_leaving};
+use crate::kit::pane::{DragGhost, EdgeDrag, KEY_STEP, PaneBounds, PaneDrag, clamp_width, edge_lit, pointer_left, watch_leaving};
 use crate::kit::writing_row::OnPress;
 use crate::kit::{ctl, focus, glass, reg, reg_fills};
 use crate::look::ActiveLook as _;
@@ -181,29 +181,21 @@ pub(crate) fn attach_resize(body: Div, width: f32, frame: &Entity<Frame>, window
 	let id = ctl(PAGE, "resize");
 	let drag_id: SharedString = format!("{PAGE}:resize").into();
 	let bounds = bounds(cx);
-	let edge = {
-		let (resize, reset, grab) = (frame.clone(), frame.clone(), frame.clone());
-		PaneEdge {
-			resize: Rc::new(move |next, _, cx| resize.update(cx, |frame, cx| frame.set_sidebar_width(next, cx))),
-			// A double-click glides the width back to its first width.
-			reset: Rc::new(move |next, _, cx| reset.update(cx, |frame, cx| frame.glide_sidebar_to(next, cx))),
-			// A glide on its way ends where it is drawn.
-			grab: Rc::new(move |cx| grab.update(cx, |frame, cx| frame.stop_sidebar_glide(cx))),
-		}
-	};
 	let drag = EdgeDrag::new("sidebar:resize", true, bounds, window, cx);
 	let (drag_on, drag_move, drag_up) = (drag.clone(), drag.clone(), drag);
-	let PaneEdge { resize, reset, grab } = edge;
-	let on_key = resize.clone();
+	let (resize_frame, key_frame, reset_frame, grab_frame) = (frame.clone(), frame.clone(), frame.clone(), frame.clone());
+	// A drag or a key takes the edge where a glide has drawn it, ending the glide.
+	let stop_glide = |frame: &Entity<Frame>, cx: &mut App| frame.update(cx, |frame, cx| frame.stop_sidebar_glide(cx));
 	let left = pointer_left(&id, window, cx);
 	let handle = resize_handle(ElementId::Name("pane-handle:sidebar:resize".into()), Axis::Horizontal)
 		.with_appearance(seam_appearance(id.clone(), left.clone()))
 		.on_drag(PaneDrag { id: drag_id.clone(), start_width: width }, move |drag, _, window, cx| {
-			grab(cx);
+			stop_glide(&grab_frame, cx);
 			drag_on.begin(drag.start_width, f32::from(window.mouse_position().x), cx);
 			cx.new(|_| DragGhost)
 		})
-		.on_double_click(move |_, window, cx| reset(bounds.initial, window, cx));
+		// A double-click glides the width back to its first width.
+		.on_double_click(move |_, _, cx| reset_frame.update(cx, |frame, cx| frame.glide_sidebar_to(bounds.initial, cx)));
 	let keys = focus::handle(&id, window, cx);
 	let ring = focus::ring(keys.is_focused(window) && window.last_input_was_keyboard(), &id, px(2.), window, cx);
 	// `resize_handle` spans `-4..+5` (9 px) around its parent's left edge; an anchor at `left(4)`
@@ -234,17 +226,18 @@ pub(crate) fn attach_resize(body: Div, width: f32, frame: &Entity<Frame>, window
 			if let Some(next) = next {
 				cx.stop_propagation();
 				window.prevent_default();
-				on_key(next, window, cx);
+				stop_glide(&key_frame, cx);
+				key_frame.update(cx, |frame, cx| frame.set_sidebar_width(next, cx));
 			}
 		})
 		.child(div().relative().left(px(4.)).h_full().child(handle))
 		.children(ring);
-	body.on_drag_move(move |event: &DragMoveEvent<PaneDrag>, window, cx| {
+	body.on_drag_move(move |event: &DragMoveEvent<PaneDrag>, _, cx| {
 		if event.drag(cx).id != drag_id {
 			return;
 		}
 		let next = drag_move.moved(event.drag(cx).start_width, f32::from(event.event.position.x), cx);
-		resize(next, window, cx);
+		resize_frame.update(cx, |frame, cx| frame.set_sidebar_width(next, cx));
 	})
 	.capture_any_mouse_up(move |event, _, cx| {
 		if event.button == MouseButton::Left {

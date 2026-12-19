@@ -8,11 +8,11 @@ use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Div, Entity, Hsla, SharedString, TestSupportExt as _, Window, div, px};
 
-use super::changing::Named;
+use super::changing::{Named, crossing};
 use super::keys::{self, Key, KeyKind};
 use super::popup::PopupControl;
 use super::teacher_sheet::{ROW_H, ROW_PAD};
-use super::teacher_sheet_flow::{Builder, LINE_GAP, Rows, lines_in_rooms};
+use super::teacher_sheet_flow::{Builder, LINE_GAP, Rows, key_hash, lines_in_rooms};
 use super::words::{Role, TipPlace, Words};
 use super::{ctl, glass, reg};
 use crate::derive::activity::{ActivityBlob, ActivityProcess, AskedState, TimelineRow, ago_label, background_peek_line, fmt_tokens, format_elapsed, run_key};
@@ -96,7 +96,7 @@ pub(super) fn running(out: &mut Rows, frame: &Entity<Frame>, (model, page): (&Te
 /// What the teacher did, each row under its stable key: Follow's offer to go where it just changed
 /// something, the chats and lessons whose reply waits, its recent changes, and the deadline due
 /// soon.
-pub(super) fn did(out: &mut Rows, (frame, teacher): (&Entity<Frame>, &SharedString), (model, page): (&TeacherSheetModel, &Named), control: &PopupControl, cx: &App) {
+pub(super) fn did(out: &mut Rows, (frame, teacher): (&Entity<Frame>, &SharedString), (model, page): (&TeacherSheetModel, &Named), control: &PopupControl, window: &mut Window, cx: &mut App) {
 	let tokens = &cx.look().tokens;
 	let (one, two) = (tokens.text.one, tokens.text.two);
 	if let Some((label, action)) = &model.go_offer {
@@ -118,17 +118,22 @@ pub(super) fn did(out: &mut Rows, (frame, teacher): (&Entity<Frame>, &SharedStri
 		let thing = format!("replied-{}", row.id);
 		out.add(thing.clone(), || row_key(page, &thing, cx).child(line_words(page, format!("{}, {teacher} replied", row.title), one, &thing)).on_click(going(control, frame, Place::SavedLesson(row.id.clone()))).into_any_element());
 	}
+	// A row is the same row when the teacher repeats it: its words change in place, so it is keyed by
+	// what stays (its label and space, and which of its kind it is), never by its newest time.
 	for (at, row) in model.recent.iter().enumerate() {
 		let mut said = row.label.to_string();
 		if let Some(space) = &row.space {
 			said.push_str(&format!(" in {space}"));
 		}
+		let kin = model.recent[..at].iter().filter(|before| before.label == row.label && before.space == row.space).count();
+		let key = format!("recent:{said}:{kin}");
 		if row.times > 1 {
 			said.push_str(&format!(", {} times", row.times));
 		}
-		let thing = format!("recent-{at}");
-		out.add(format!("recent:{}:{said}", row.at_ms), || {
-			let words = line_words(page, said, two, &thing);
+		let (thing, crossing_id) = (format!("recent-{at}"), format!("recent-{}", key_hash(&key)));
+		out.add(key, || {
+			let said = SharedString::from(said);
+			let words = div().flex_1().min_w_0().flex().child(crossing(&page.page, &crossing_id, &said, |words, named| Some(Words::new(words.clone(), Role::Ui, two).named(&named.page, &thing).cut().tip_place(TipPlace::AboveWithin).into_any_element()), window, cx));
 			let ago = Words::new(ago_label(row.at_ms, model.now_ms), Role::Ui, two).named(&page.page, &format!("{thing}-ago"));
 			if safe_page(&row.action.page).is_some() {
 				let (control, frame, action) = (control.clone(), frame.clone(), row.action.clone());

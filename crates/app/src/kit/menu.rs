@@ -293,7 +293,25 @@ fn menu_row(host: &RowHost<'_>, (index, back, closes): (usize, bool, bool), item
 		.when(picked > 0.01, |row| row.child(pixel::notched_backdrop(row_hover.opacity(picked), None)))
 		.children(press_wash)
 		.child(scaled(inner, press::scale(held, cx)))
-		.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+		.on_mouse_down(MouseButton::Left, {
+			let control = control.clone();
+			move |_, window, cx| {
+				control.pressed_on_row(cx);
+				window.prevent_default();
+			}
+		})
+		// A press that opened the menu and is let go on this row picks it, as on a Mac.
+		.on_mouse_up(MouseButton::Left, {
+			let (control, on_pick) = (control.clone(), on_pick.clone());
+			move |event, window, cx| {
+				if control.released_on_row(event.position, cx) {
+					if closes {
+						control.close(window, cx);
+					}
+					on_pick(window, cx);
+				}
+			}
+		})
 		.on_click(move |_, window, cx| {
 			if closes {
 				control.close(window, cx);

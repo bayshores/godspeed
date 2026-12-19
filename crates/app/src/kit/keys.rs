@@ -14,6 +14,7 @@ use super::glass::{Squeeze, scaled};
 use super::key_ranks::{RankInput, animate_key, lit_at_rest, washed_white};
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, TipPlace, Words, bar_width_of};
+use super::press::Grip;
 use super::{ctl, focus, keymap, press};
 use crate::look::ActiveLook as _;
 use crate::motion::{self, Travel};
@@ -48,15 +49,6 @@ impl KeyKind {
 /// A key that cannot be pressed now shows this much of itself: quiet enough to read as inactive,
 /// strong enough to stay legible over dark panel glass.
 pub(crate) const DISABLED: f32 = 0.62;
-
-/// Where the pointer is, kept for each key between frames.
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-struct Pointer {
-	over: bool,
-	held: bool,
-	/// While held, the pointer is still inside the key; a press dragged off lets go.
-	inside: bool,
-}
 
 type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type WashContent = Box<dyn FnOnce(f32, &App) -> AnyElement>;
@@ -361,11 +353,10 @@ impl RenderOnce for Key {
 			self.base = self.base.min_h(cx.look().tokens.size.key);
 		}
 		let radius = self.corner.unwrap_or(cx.look().tokens.radius.key);
-		let pointer = window.use_keyed_state(self.id.clone(), cx, |_, _| Pointer::default());
-		let Pointer { over, held, inside } = if self.disabled { Pointer::default() } else { *pointer.read(cx) };
-		// gpui reports no hover under a press, so a key held with the pointer inside it is still under the pointer.
-		let over = over || (held && inside);
-		let pressed_down = !self.disabled && ((held && inside) || self.pending);
+		let pointer = window.use_keyed_state(self.id.clone(), cx, |_, _| Grip::default());
+		let grip = if self.disabled { Grip::default() } else { *pointer.read(cx) };
+		let over = grip.over();
+		let pressed_down = !self.disabled && (grip.pressed() || self.pending);
 		let keys = self.focus.clone().unwrap_or_else(|| focus::handle(&self.id, window, cx));
 		let shows_own = !self.disabled && (over || focus::within(&keys, window, cx));
 		let input = RankInput { id: self.hover_of.as_ref().unwrap_or(&self.id), kind: self.kind, picked: self.picked, slid: self.slid, fill_share: self.fill_share, radius, custom_fill: self.custom_fill };
@@ -465,27 +456,14 @@ impl RenderOnce for Key {
 	}
 }
 
-/// Wires hover and the shared press (`press::wire`) onto `key`, so `Pointer.held` cannot stick across
+/// Wires hover and the shared press (`press::wire`) onto `key`, so the key's `held` cannot stick across
 /// child `stop_propagation`, mid-press disables, or mouse releases outside the window. When
 /// `stop_drag` is true, a left press does not bubble up to a surrounding bar's window-drag band.
-fn wire_pointer(key: gpui_kit::Stateful<Div>, pointer: &gpui_kit::Entity<Pointer>, disabled: bool, stop_drag: bool, cx: &mut App) -> gpui_kit::Stateful<Div> {
-	let set = |change: fn(&mut Pointer, bool)| {
-		let pointer = pointer.clone();
-		move |on: bool, cx: &mut App| {
-			pointer.update(cx, |pointer, cx| {
-				let before = *pointer;
-				change(pointer, on);
-				if *pointer != before {
-					cx.notify();
-				}
-			});
-		}
-	};
-	let over = set(|p, on| p.over = on);
-	let hover = over.clone();
+fn wire_pointer(key: gpui_kit::Stateful<Div>, pointer: &gpui_kit::Entity<Grip>, disabled: bool, stop_drag: bool, cx: &mut App) -> gpui_kit::Stateful<Div> {
+	let (hover, exit) = (pointer.clone(), pointer.clone());
 	// The pointer is tracked while the key is off too, so a key turned back on is lit only
 	// when the pointer really is over it.
-	let mut key = key.on_hover(move |on, _, cx| hover(*on, cx));
+	let mut key = key.on_hover(move |on, _, cx| press::set(&hover, |grip, on| grip.over = on, *on, cx));
 	if disabled {
 		if pointer.read(cx).held {
 			pointer.update(cx, |pointer, _| pointer.held = false);
@@ -495,7 +473,7 @@ fn wire_pointer(key: gpui_kit::Stateful<Div>, pointer: &gpui_kit::Entity<Pointer
 		}
 		return key;
 	}
-	press::wire(key.cursor_pointer(), (set(|p, on| p.held = on), set(|p, on| p.inside = on)), stop_drag).on_mouse_exit(move |_, _, cx| over(false, cx))
+	press::wire_grip(key.cursor_pointer(), pointer, stop_drag).on_mouse_exit(move |_, _, cx| press::set(&exit, |grip, on| grip.over = on, false, cx))
 }
 
 fn apply_a11y(

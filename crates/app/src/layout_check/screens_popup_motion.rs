@@ -14,6 +14,8 @@ use crate::kit::{ctl, reg};
 use crate::pages::{Place, SpacePage};
 
 const FRAMES: usize = 30;
+/// What a frame may change a thing coming or going by, as a share of its change, with a little for rounding.
+const TENTH: f32 = 0.115;
 
 thread_local! {
 	/// The frames this test has read the light of, to name its pictures.
@@ -104,9 +106,9 @@ fn a_sheet_closed_while_it_grows_leaves_from_the_height_it_had_reached() {
 	assert!(heights.iter().all(|height| *height <= f32::from(reached) + 1.), "the sheet grew past the {reached:?} it had reached while it left: {heights:?}");
 }
 
-/// Critic 3 and 7: a hanging menu fades whole where it stands, in the pop-up's own 160 ms and 110 ms,
-/// so no frame of it has its rows cut by a box that is still growing or closing. The pop-up's own ease
-/// takes up to two fifths of the change in one frame, as the select's menu does.
+/// Critic 3 and 7: a hanging menu fades whole where it stands, in the pop-up's own 240 ms and 200 ms,
+/// so no frame of it has its rows cut by a box that is still growing or closing. No frame changes it
+/// by more than a tenth (and a little for how the pixels round).
 #[test]
 fn a_hanging_menu_fades_in_and_out_at_its_full_size_and_never_cuts_its_rows() {
 	let (mut cx, window) = opened();
@@ -127,8 +129,8 @@ fn a_hanging_menu_fades_in_and_out_at_its_full_size_and_never_cuts_its_rows() {
 	let after = light(&mut cx, window, spot);
 	let way = (after - before).abs().max(1.);
 	assert!(sizes.iter().all(|height| (*height - rest.size.height).abs() < px(1.)), "the menu changed size while it came: {sizes:?}");
-	assert!(coming.windows(2).all(|pair| (pair[1] - pair[0]).abs() <= way * 0.4), "the menu came in with a step over two fifths of its change: {coming:?}");
-	assert!(coming.iter().filter(|light| (**light - before).abs() > way * 0.15 && (**light - after).abs() > way * 0.15).count() >= 4, "the menu did not fade in: {coming:?}");
+	assert!(coming.windows(2).all(|pair| (pair[1] - pair[0]).abs() <= way * TENTH), "the menu came in with a step over a tenth of its change: {coming:?}");
+	assert!(coming.iter().filter(|light| (**light - before).abs() > way * 0.15 && (**light - after).abs() > way * 0.15).count() >= 8, "the menu did not fade in: {coming:?}");
 	press(&mut cx, window, "escape");
 	step_frame(&mut cx, window);
 	let mut going = vec![];
@@ -141,8 +143,64 @@ fn a_hanging_menu_fades_in_and_out_at_its_full_size_and_never_cuts_its_rows() {
 		sizes.extend(bounds_of(&mut cx, window, menu.clone()).map(|found| found.size.height));
 	}
 	assert!(sizes.iter().all(|height| (*height - rest.size.height).abs() < px(1.)), "the menu changed size while it left: {sizes:?}");
-	assert!(going.windows(2).all(|pair| (pair[1] - pair[0]).abs() <= way * 0.4), "the menu left with a step over two fifths of its change: {going:?}");
+	assert!(going.windows(2).all(|pair| (pair[1] - pair[0]).abs() <= way * TENTH), "the menu left with a step over a tenth of its change: {going:?}");
 	assert!(going.len() >= 18 && going.len() <= 28, "the menu's leave took {} frames", going.len());
+}
+
+/// A sheet or a menu opened again while it leaves comes back from what was drawn, with the usual
+/// motion or under Reduce Motion: the first frame after the key is pressed again is no further from
+/// the last one than a frame of the way in is, and the sheet does not drop from its height.
+#[test]
+fn a_sheet_and_a_menu_opened_again_while_they_leave_come_back_from_what_was_drawn() {
+	for reduce in [false, true] {
+		for (open_key, id) in [(ctl("nav", "search"), reg("sheet:search")), (ctl("nav", "app"), reg("menu:app-menu"))] {
+			let (mut cx, window) = opened();
+			let (_, spot) = measured(&mut cx, window, open_key.clone(), &id);
+			cx.update(|cx| cx.set_reduce_motion(reduce));
+			let ground = light(&mut cx, window, spot);
+			click(&mut cx, window, open_key.clone());
+			settle(&mut cx, window);
+			let whole = light(&mut cx, window, spot);
+			press(&mut cx, window, "escape");
+			for _ in 0..12 {
+				step_frame(&mut cx, window);
+			}
+			let (leaving, height) = (light(&mut cx, window, spot), bounds_of(&mut cx, window, id.clone()).map_or(px(0.), |found| found.size.height));
+			click(&mut cx, window, open_key);
+			step_frame(&mut cx, window);
+			let (again, grown) = (light(&mut cx, window, spot), bounds_of(&mut cx, window, id.clone()).map_or(px(0.), |found| found.size.height));
+			let way = (whole - ground).abs().max(1.);
+			assert!((again - leaving).abs() <= way * if reduce { 1. / 6. } else { TENTH }, "{id:?} (reduce motion {reduce}) jumped from {leaving} to {again} when it was opened again, between {ground} and {whole}");
+			assert!(grown >= height - px(8.), "{id:?} (reduce motion {reduce}) dropped from {height:?} to {grown:?} when it was opened again");
+		}
+	}
+}
+
+/// A menu opens on the press of its key; the press let go over one of its rows picks that row, and
+/// let go anywhere else leaves the menu open.
+#[test]
+fn a_menu_pressed_open_and_let_go_over_a_row_picks_that_row_and_off_the_menu_stays_open() {
+	let (mut cx, window) = opened();
+	let menu = reg("menu:app-menu");
+	let key = bounds_of(&mut cx, window, ctl("nav", "app")).expect("no Menu key").center();
+	mouse(&mut cx, window, key, Some(true));
+	settle(&mut cx, window);
+	let away = point(px(700.), px(620.));
+	mouse(&mut cx, window, away, None);
+	mouse(&mut cx, window, away, Some(false));
+	settle(&mut cx, window);
+	assert!(bounds_of(&mut cx, window, menu.clone()).is_some(), "the menu closed when the press was let go off it");
+	let row = bounds_of(&mut cx, window, ctl("menu", "settings")).expect("no row").center();
+	mouse(&mut cx, window, key, None);
+	press(&mut cx, window, "escape");
+	settle(&mut cx, window);
+
+	mouse(&mut cx, window, key, Some(true));
+	settle(&mut cx, window);
+	mouse(&mut cx, window, row, None);
+	mouse(&mut cx, window, row, Some(false));
+	settle(&mut cx, window);
+	assert!(bounds_of(&mut cx, window, menu).is_none(), "the menu stayed open after the press was let go over a row");
 }
 
 /// Breaker 13 under Reduce Motion: a sheet and a menu come and go with the same brief fade, never in

@@ -305,7 +305,8 @@ fn answering_a_quick_check_glides_the_fill_opens_then_shows_the_verdict_and_cros
 		assert!(feet.windows(2).all(|pair| pair[1].ink <= pair[0].ink + keys / 20), "the keys got brighter while they left {label}");
 		assert!(feet.last().is_some_and(|last| last.ink == 0 && last.room.is_none()), "the keys or their room are still drawn at the end {label}");
 		let lowest = counted.iter().map(|(_, below)| *below).max().unwrap_or(0);
-		assert!(reduced || lowest >= 100, "the new count never came up from 10 points below its place (lowest {} tenths) {label}", lowest);
+		let travel = f32::from(place.size.height).min(24.);
+		assert!(reduced || lowest as f32 >= travel * 4., "the new count never came up from below its place (lowest {} tenths of a {travel} point line) {label}", lowest);
 		assert!(reduced || counted.windows(2).all(|pair| pair[1].1 <= pair[0].1 + 5), "the new count turned back on its way up {label}");
 		assert_eq!(counted.last().map(|(_, below)| *below), Some(0), "the new count is not in its place once the change is over {label}");
 		settle(&mut cx, window);
@@ -471,4 +472,43 @@ fn a_choice_and_a_key_answered_under_the_pointer_let_go_of_its_white_over_frames
 		assert!(at_rest >= 6, "{what} shows no white under the pointer ({rest_hover:?} against {rest_plain:?})");
 		assert!(left * 2 > at_rest, "{what} let go of the pointer's white at once: {left} of {at_rest} is left on the first frame");
 	}
+}
+
+/// A question with several right answers, answered by picking and pressing Check: the key just
+/// pressed is as bright on the first frame it leaves as it was, and fades from there.
+#[test]
+fn the_check_key_just_pressed_keeps_its_look_as_it_leaves() {
+	let (mut cx, window, frame) = open_space_composer(1440., false);
+	hide_sidebar(&mut cx, window);
+	cx.update(|cx| {
+		let ask = frame.read(cx).ask_page().clone();
+		ask.update(cx, |ask, cx| ask.set_quick_check_fixture(vec![super::screens_phase3_regressions::quick_check_question(true), super::screens_phase3_regressions::quick_check_question(true)], true, cx));
+	});
+	settle(&mut cx, window);
+	click_and_settle(&mut cx, window, ctl("study", "quick-choice-1"));
+	let before = picture_of(&mut cx, window);
+	let bright = bounds_of(&mut cx, window, "ctl:study:quick-submit").map(|at| mean_light(&before, at)).expect("Check is drawn");
+	cx.update_window(window, |_, window, cx| window.click(ctl("study", "quick-submit"), cx)).unwrap();
+	let film = asked_film(&mut cx, window, 2, |_, _| false, |cx, picture| bounds_of(cx, window, "ctl:study:quick-a0-submit").map(|at| mean_light(picture, at)));
+	let first = film.iter().find_map(|check| *check).expect("the key that is leaving is drawn");
+	assert!((bright - first).abs() <= 3., "Check was {bright} bright and its copy that is leaving came in {first}");
+}
+
+/// A problem's choice glides to the lit glass when it is picked, as a check's choice does: it is
+/// not on it a frame after the pick.
+#[test]
+fn a_picked_problem_choice_glides_to_the_lit_glass() {
+	let mut lesson = super::screens_problem_choices::Opened::at(super::WIDTHS[2], HEIGHT);
+	let at = bounds_of(&mut lesson.cx, lesson.window, "ctl:lesson:problem-choice-1").expect("the choice is drawn");
+	let (x, y) = (at.left() + px(6.), at.top() + at.size.height / 2.);
+	let before = sample_pixel(&picture_of(&mut lesson.cx, lesson.window), x, y);
+	let window = lesson.window;
+	lesson.cx.update_window(window, |_, window, cx| window.click(ctl("lesson", "problem-choice-1"), cx)).unwrap();
+	let film = asked_film(&mut lesson.cx, window, 40, |_, _| false, |_, picture| sample_pixel(picture, x, y));
+	let (first, last) = (film[0], *film.last().expect("frames were drawn"));
+	let whole = u32::from(max_channel_diff(before, last));
+	assert!(whole >= 12, "the choice did not change by being picked ({before:?} to {last:?})");
+	assert!(u32::from(max_channel_diff(before, first)) * 10 <= whole * 4, "the choice jumped to the lit glass in one frame: {before:?}, {first:?}, {last:?}");
+	let steps = film.windows(2).map(|pair| u32::from(max_channel_diff(pair[0], pair[1]))).max().unwrap_or(0);
+	assert!(steps * 10 <= whole * 4, "the choice changed {steps} of {whole} in one frame");
 }

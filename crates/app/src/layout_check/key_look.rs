@@ -301,6 +301,40 @@ fn a_press_on_the_lit_tab_shows_one_edge_and_moves_it_as_far_as_a_small_keys() {
 	assert!(wide >= 1 && small >= 1 && wide.abs_diff(small) <= 1, "a full press moves the lit tab's edge {wide} device pixels and a small key's {small}: {travels:?}");
 }
 
+/// Pressing a segmented pick's picked key squeezes its lit glass and the key as one, so the part
+/// shows one edge on every frame and a press brings its edge in as far as a small key's. Measured
+/// on the frames the window asks for.
+#[test]
+fn a_press_on_a_segmented_pick_moves_the_picked_glass_in_as_far_as_a_small_keys_and_shows_one_edge() {
+	let (mut cx, window) = opened();
+	let mut travels = Vec::new();
+	for (name, thing) in [("the picked key", "longer"), ("a small key", "key")] {
+		let part = bounds(&mut cx, window, thing);
+		let rest = left_edges(&headless::capture(&mut cx, window), part);
+		hover_at(&mut cx, window, part.center());
+		super::settle(&mut cx, window);
+		cx.update_window(window, |_, window, cx| window.pointer_down(part.center(), MouseButton::Left, cx)).unwrap();
+		let mut frames = Vec::new();
+		for _ in 0..60 {
+			if !super::step_asked(&mut cx, window) {
+				break;
+			}
+			frames.push(left_edges(&headless::capture(&mut cx, window), part));
+		}
+		assert!(!frames.is_empty(), "pressing {name} asked no frames");
+		headless::keep(&headless::capture(&mut cx, window).image, &format!("seg-press-{thing}"));
+		for (at, (_, edges)) in frames.iter().enumerate() {
+			assert!(*edges <= rest.1.max(1), "{name}, frame {at} of the press: {edges} edges rise at its left, {} at rest: {frames:?}", rest.1);
+		}
+		travels.push((name, frames[frames.len() - 1].0.abs_diff(rest.0)));
+		cx.update_window(window, |_, window, cx| window.pointer_up(part.center(), MouseButton::Left, cx)).unwrap();
+		hover_at(&mut cx, window, point(px(500.), px(180.)));
+		super::settle(&mut cx, window);
+	}
+	let (picked, small) = (travels[0].1, travels[1].1);
+	assert!(picked >= 1 && small >= 1 && picked.abs_diff(small) <= 1, "a full press moves the picked glass's edge {picked} device pixels and a small key's {small}: {travels:?}");
+}
+
 /// The blocks of a bright busy picture as the window shows them at the least darkness: its yellow,
 /// its teal and its white, softened and under 8% black.
 const PICTURE_BLOCKS: [u32; 3] = [0x7f7210, 0x2a7f7c, 0x828282];

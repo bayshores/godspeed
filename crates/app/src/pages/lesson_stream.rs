@@ -487,10 +487,11 @@ impl LessonPage {
 				} else {
 					blocks.push(Block::Passage { label: None, text: fresh });
 				}
+				self.refresh_find(cx);
 				cx.notify();
 			}
 			PassageStep::Created(passage) => {
-				Rc::make_mut(&mut self.blocks).push(Block::Passage { label: None, text: passage });
+				self.push_block(Block::Passage { label: None, text: passage }, cx);
 				cx.notify();
 			}
 		}

@@ -14,6 +14,7 @@ pub(crate) mod graph;
 pub(crate) mod graph_drag;
 pub(crate) mod graph_figures;
 pub(crate) mod graph_foot;
+pub(crate) mod graph_glide;
 pub(crate) mod graph_layout;
 pub(crate) mod haptic;
 pub(crate) mod dates;
