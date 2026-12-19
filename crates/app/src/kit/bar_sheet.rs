@@ -1,8 +1,9 @@
 //! A sheet under its key: a glass sheet the learner works in (Search, the teacher's panel) that
 //! hangs from its own key in the top bar and floats over the page. It draws the window's own
-//! background inside itself, grows down out of the bar in 0.22 s and fades out in 0.11 s, and the
-//! page under the bar recedes to 35% with it. Esc and a press outside close it; its key shows
-//! pressed, never lit, while it is open.
+//! background inside itself, grows down out of the bar and fades out (`moves.dialog.enter`,
+//! `moves.pop.leave`), and the page under the bar recedes to 35% with it. Esc and a press outside
+//! close it; its key opens and closes it on the release, and shows pressed, never lit, while it is
+//! open.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Global, MouseButton, Pixels, SharedString, Window, anchored, deferred, div, point, px};

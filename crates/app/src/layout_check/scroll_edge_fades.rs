@@ -119,14 +119,16 @@ fn the_chat_columns_foot_fades_letters_out_and_never_cuts_them() {
 	let bounds = column.bounds();
 	let span = (f32::from(bounds.left()) + 40., f32::from(bounds.right()) - 40.);
 	let mid = f32::from(bounds.center().y);
-	let (mut whole, mut at_edge) = (0, 0);
+	let (mut whole, mut at_edge, mut near_edge) = (0, 0, 0);
 	for _ in 0..12 {
 		wheel(&mut cx, window, bounds.center(), 3.);
 		settle(&mut cx, window);
 		let picture = picture_of(&mut cx, window);
 		whole = whole.max(row_contrast(&picture, span, mid));
 		at_edge = at_edge.max(row_contrast(&picture, span, f32::from(bounds.bottom()) - 1.));
+		near_edge = near_edge.max(row_contrast(&picture, span, f32::from(bounds.bottom()) - 3.));
 	}
 	assert!(whole > 150, "the row in the middle of the column shows no letters ({whole})");
-	assert!(at_edge * 5 <= whole, "letters still show on the row at the column's foot ({at_edge} of {whole})");
+	assert!(at_edge * 10 <= whole, "letters still show on the row at the column's foot ({at_edge} of {whole})");
+	assert!(near_edge * 10 <= whole, "letters still show a few pixels above the column's foot, a straight cut ({near_edge} of {whole})");
 }

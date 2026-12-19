@@ -4222,9 +4222,11 @@ impl Window {
 
         // Modified for godspeed (warm tooltip): a tooltip that showed something went off the
         // screen, by whatever way, so the next one is warm; unless a press or a scroll took it.
+        // A press that took a tooltip with no content has nothing to cool, so it is taken on
+        // every frame and does not outlast it.
+        let cooled = mem::take(&mut self.tooltip_warmth.cooled);
         if tooltip_was_shown && !self.tooltip_warmth.shown {
-            self.tooltip_warmth.closed_at = (!mem::take(&mut self.tooltip_warmth.cooled))
-                .then(|| cx.background_executor().now());
+            self.tooltip_warmth.closed_at = (!cooled).then(|| cx.background_executor().now());
         }
 
         self.mouse_hit_test = self.next_frame.hit_test(self.mouse_position);

@@ -195,6 +195,11 @@ impl Frame {
 		self.sidebar_state.open = Some(Open::new(back_to, window, cx));
 	}
 
+	/// Whether the sidebar lies over the page.
+	pub(super) fn sidebar_lies_over(&self) -> bool {
+		self.sidebar_state.open.is_some()
+	}
+
 	/// Closes the sidebar that lies over the page, and says whether one was open. The focus goes
 	/// back to what had it.
 	pub(crate) fn close_sidebar_over(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
