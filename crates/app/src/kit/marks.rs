@@ -213,10 +213,11 @@ mod tests {
 		(view, cx)
 	}
 
-	/// What `read` takes from the marks on each of the frames, 120 a second, that follow `change`.
+	/// What `read` takes from the marks before `change` and then on each of the frames, 120 a
+	/// second, that follow it.
 	fn frames<T>(view: &gpui_kit::Entity<Marks>, cx: &mut VisualTestContext, change: impl FnOnce(&mut Marks), read: impl Fn(&Marks) -> T) -> Vec<T> {
+		let mut seen = vec![cx.update(|_, cx| read(view.read(cx)))];
 		view.update(cx, |marks, _| change(marks));
-		let mut seen = Vec::new();
 		for _ in 0..30 {
 			draw(cx);
 			seen.push(cx.update(|_, cx| read(view.read(cx))));
@@ -257,8 +258,8 @@ mod tests {
 			let fills = frames(&view, cx, |_| {}, |marks| fill_share(marks.box_drawn.0));
 			let (steepest_check, one_way) = steepest(&marks);
 			assert!(one_way && steepest_check <= 0.1 + 1e-4, "checked {checked}: the check moves {steepest_check} in a frame: {marks:?}");
-			assert!((marks[0] - (1. - goes_to)).abs() < 0.1, "checked {checked}: the check does not start where it was: {marks:?}");
-			assert!((marks[29] - goes_to).abs() < 1e-4, "checked {checked}: the check ends at {}", marks[29]);
+			assert!((marks[0] - (1. - goes_to)).abs() < 1e-4, "checked {checked}: the check does not start where it was: {marks:?}");
+			assert!((marks[30] - goes_to).abs() < 1e-4, "checked {checked}: the check ends at {}", marks[30]);
 			assert!((fills[0] - goes_to).abs() < 1e-3, "the fill is at rest at the end of the fade: {fills:?}");
 			let all = [marks.clone(), fills].concat();
 			assert!(all.iter().all(|share| (-1e-4..=1. + 1e-4).contains(share)), "a share left its range: {all:?}");
@@ -271,7 +272,7 @@ mod tests {
 		let fills = frames(&view, cx, |marks| marks.checked = true, |marks| fill_share(marks.box_drawn.0));
 		let (steepest_fill, one_way) = steepest(&fills);
 		assert!(one_way && steepest_fill <= 0.1 + 1e-4, "the fill moves {steepest_fill} of its change in a frame: {fills:?}");
-		assert!(fills[0] < 0.1 && fills[29] > 0.999, "the fill goes from one tone to the other: {fills:?}");
+		assert!(fills[0] < 1e-3 && fills[30] > 0.999, "the fill goes from one tone to the other: {fills:?}");
 	}
 
 	#[gpui_kit::test]
@@ -282,7 +283,7 @@ mod tests {
 			for (name, shares, goes_to) in [("check", drawn.iter().map(|d| d.0).collect::<Vec<_>>(), tick == TickMark::Checked), ("line", drawn.iter().map(|d| d.1).collect(), tick == TickMark::Mixed)] {
 				let (steepest, one_way) = steepest(&shares);
 				assert!(one_way && steepest <= 0.1 + 1e-4, "to {tick:?}: the {name} moves {steepest} in a frame: {shares:?}");
-				assert!((shares[29] - if goes_to { 1. } else { 0. }).abs() < 1e-4, "to {tick:?}: the {name} ends at {}", shares[29]);
+				assert!((shares[30] - if goes_to { 1. } else { 0. }).abs() < 1e-4, "to {tick:?}: the {name} ends at {}", shares[30]);
 			}
 		}
 	}
