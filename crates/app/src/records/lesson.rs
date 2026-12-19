@@ -14,15 +14,15 @@ use gs_core::messages::role::{Role, is_custom, is_ok_tool_result};
 use gs_core::session::plan::LessonPlanState;
 use gs_core::session::plan_tree::ordered_plan_ids;
 use gs_core::session::practice_outcomes::waits_after_give_up;
-#[cfg(any(unix, test))]
+#[cfg(unix)]
 use gs_core::session::problem_testing::open_test;
 use gs_core::session::turn_cause::TurnCause;
 use gs_core::study::kept::kept_sentences;
 use gs_json::{Json, Obj};
 use gs_services::turns::ideas_picks;
-#[cfg(any(unix, test))]
+#[cfg(unix)]
 use gs_services::turns::active_turns::SettledTurn;
-#[cfg(any(unix, test))]
+#[cfg(unix)]
 use gs_services::turns::test_watch::TestShown;
 use gs_services::turns::{is_turn_running, turn_failure};
 use gs_services::turns::turn_work::{LessonWorkSnapshot, lesson_work};
@@ -34,7 +34,7 @@ use super::lesson_approvals::parse_approval;
 use super::lesson_items::{RecordItem, project_items};
 use super::lesson_panels::{LessonStatsData, read_stats_from};
 use super::lesson_questions::{ChoiceSpec, CodeSpec, WrittenSpec, build_pending_question};
-#[cfg(any(unix, test))]
+#[cfg(unix)]
 use super::lesson_sheets::extract_open_problem;
 use super::lesson_sheets::{LessonExtras, derive_sheet_labels, read_lesson_extras_from};
 
@@ -199,7 +199,7 @@ pub(crate) fn read_lesson_page(app: &Arc<gs_services::App>, chat_id: &str) -> Le
 
 /// What `chat_id` held when turn `settled` ended, built only from that turn's own snapshot
 /// (no live work, test state, plan, or messages from later turns mixed in).
-#[cfg(any(unix, test))]
+#[cfg(unix)]
 pub(crate) fn read_settled_lesson(app: &Arc<gs_services::App>, chat_id: &str, settled: &SettledTurn) -> LessonLoad {
 	let raw = settled.record(app, chat_id).or_else(|| {
 		let mut raw = app.stores.chats.get_chat(chat_id)?;
