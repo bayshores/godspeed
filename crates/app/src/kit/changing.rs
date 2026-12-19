@@ -15,6 +15,9 @@ use crate::motion::{self, Travel, redraw_next_frame, seconds_since};
 
 /// What a layer's parts are named in: the newest layer's, live, in the page; one a switch replaces
 /// in a name of its own from the change that brought it, so no two parts of a frame share a name.
+/// Words a layer on its way out draws go through `words`, which leaves them unnamed: old and new
+/// words that cross where they stand lie over each other, which the layout gate would count as text
+/// over text.
 pub(crate) struct Named {
 	pub(crate) live: bool,
 	pub(crate) page: String,
@@ -25,11 +28,8 @@ impl Named {
 		let page = if live { page.to_owned() } else { format!("{page}-leaving-{}", layer.change) };
 		Named { live, page }
 	}
-}
 
-impl Named {
-	/// `words` as this layer draws them: named `thing` in the page when live, and a layer on its way
-	/// out unnamed, so the layout gate never finds two words in one place.
+	/// `words` as this layer draws them: named `thing` in the page when live, unnamed when leaving.
 	pub(crate) fn words(&self, words: Words, thing: &str) -> AnyElement {
 		if self.live { words.named(&self.page, thing).into_any_element() } else { words.into_any_element() }
 	}

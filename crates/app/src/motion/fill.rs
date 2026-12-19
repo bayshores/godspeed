@@ -4,13 +4,16 @@
 
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, Div, ElementId, Hsla, Pixels, Window, div};
+use gpui_kit::{AnyElement, App, Bounds, Div, ElementId, Hsla, Pixels, TestSupportExt as _, Window, div};
 
 use super::{Travel, redraw_next_frame, to};
 use crate::kit::pixel;
 use crate::look::ActiveLook as _;
 use crate::look::glass::Glass;
 use crate::look::moves::Move;
+
+/// The name of a fill's shape, which a test finds the fill by.
+pub(crate) const FILL_SHAPE: &str = "fill-shape";
 
 /// `list` with a fill in `tone` rounded by `radius` behind its child `picked`. The list's first
 /// child must sit at its top left, since the others are measured from it.
@@ -57,24 +60,27 @@ pub(crate) fn hover_list(id: &str, rows: Vec<AnyElement>, tone: Hsla, window: &m
 	sliding_hover(id, v_flex().w_full().children(rows), picked, tone, window, cx)
 }
 
-/// `fades` says whether the fill fades out where it stood when nothing is picked, and fades in where
-/// it is picked again, as a tab's does; a menu's highlight comes and goes with the pointer at once.
+/// `fades` says whether a list's fill fades out where it stood when nothing is picked, and fades in
+/// where it is picked again, not gliding in from where it stood. A row of tabs always has a pick, so
+/// only a list of rows ever takes the fade; a menu's highlight comes and goes with the pointer at once.
+/// The fill's state belongs to `id`, so a list that another list replaces needs an `id` that names
+/// what it belongs to, or the new list would light where the old one's fill stood.
 fn slide(id: &str, list: Div, picked: Option<usize>, (mv, fades): (Move, bool), shape: impl FnOnce(Bounds<Pixels>) -> Div, window: &mut Window, cx: &mut App) -> AnyElement {
 	let id = ElementId::Name(format!("fill:{id}").into());
 	let (fill, measured) = window.with_element_namespace(id.clone(), |window| {
 		let measured = window.use_keyed_state("measured", cx, |_, _| Vec::<Bounds<Pixels>>::new());
-		let target = picked.and_then(|at| measured.read(cx).get(at).copied());
-		// Where the fill last stood, which it fades out in when nothing is picked, and fades in at,
-		// not gliding from there, when something is picked again.
-		let last = window.use_keyed_state("last", cx, |_, _| None::<Bounds<Pixels>>);
+		// The row the fill last stood on, which it fades out on, glued to the row as it moves, when
+		// nothing is picked, and fades in on, not gliding from there, when something is picked again.
+		let last = window.use_keyed_state("last", cx, |_, _| None::<usize>);
 		let key = cx.look().moves.key;
 		let shown = to("shown", if picked.is_some() || !fades { 1. } else { 0. }, key, Travel::Tone, window, cx).clamp(0., 1.);
 		let from_none = fades && last.read(cx).is_none();
-		let place = target.or_else(|| (*last.read(cx)).filter(|_| fades)).filter(|_| picked.is_some() || shown > 0.);
-		last.update(cx, |last, _| *last = place);
+		let on = picked.or_else(|| (*last.read(cx)).filter(|_| fades));
+		let place = on.and_then(|at| measured.read(cx).get(at).copied()).filter(|_| picked.is_some() || shown > 0.);
+		last.update(cx, |last, _| *last = place.and(on));
 		let fill = place.map(|target| {
-			let at = to("slide", target, if from_none { Move::NONE } else { mv }, Travel::Place, window, cx);
-			shape(at).absolute().left(at.origin.x).top(at.origin.y).when(shown < 1., |fill| fill.opacity(shown))
+			let at = to("slide", target, if from_none || picked.is_none() { Move::NONE } else { mv }, Travel::Place, window, cx);
+			shape(at).id(FILL_SHAPE).absolute().left(at.origin.x).top(at.origin.y).when(shown < 1., |fill| fill.opacity(shown)).test_support()
 		});
 		(fill, measured)
 	});

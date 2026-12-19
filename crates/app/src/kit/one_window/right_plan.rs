@@ -6,7 +6,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Hsla, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::files_column::KeyCallback;
-use crate::kit::changing::{Named, crossing};
+use crate::kit::changing::crossing;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::sheet::{inset, sheet};
@@ -18,7 +18,7 @@ use crate::look::ActiveLook as _;
 use crate::look::tint::mix;
 use crate::motion::fill::sliding;
 use crate::motion::room::Room;
-use crate::motion::{Travel, held, to};
+use crate::motion::{Travel, to};
 use crate::records::lesson::KeptItem;
 
 /// One step rendered inside the right-column `Plan` card.
@@ -88,9 +88,14 @@ impl RightPlanData {
 pub(crate) fn right_plan_tab_body(problem: Option<AnyElement>, plan: Option<&RightPlanData>, kept: &[KeptItem], space_color: Option<usize>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let id = ElementId::Name("ow-right:kept-room".into());
 	let room = Room::of(&id, !kept.is_empty(), window, cx);
-	// A card on its way out keeps the takeaways it had.
-	let items = held("ow-right:kept", (!kept.is_empty()).then(|| kept.to_vec()), window, cx);
-	let kept = items.and_then(|items| room.drawn().then(|| right_kept_card(&items, window, cx)).flatten()).and_then(|card| room.row(&id, px(12.), card, window, cx));
+	// A card on its way out keeps the takeaways it had, held only when they change.
+	let last = window.use_keyed_state("ow-right:kept-last", cx, |_, _| Vec::<KeptItem>::new());
+	if !kept.is_empty() && last.read(cx).as_slice() != kept {
+		last.update(cx, |last, _| *last = kept.to_vec());
+	}
+	let going = (kept.is_empty() && room.drawn()).then(|| last.read(cx).clone());
+	let items = if kept.is_empty() { going.as_deref().unwrap_or_default() } else { kept };
+	let kept = room.drawn().then(|| right_kept_card(items, window, cx)).flatten().and_then(|card| room.row(&id, px(12.), card, window, cx));
 	v_flex().w_full().gap(px(12.)).children(problem).children(plan.map(|plan| right_plan_card(plan, space_color, window, cx))).children(kept).into_any_element()
 }
 
@@ -132,6 +137,8 @@ pub(crate) fn right_plan_card(plan: &RightPlanData, space_color: Option<usize>, 
 	});
 
 	let head_words = crossing("ow-right", "plan-head", &plan.header_label(), |text, named| Some(named.words(Words::new(text.clone(), Role::Section, one), "plan-head")), window, cx);
+	// The words take their own width, so the keys beside them stay on their line.
+	let head_words = div().flex_none().child(head_words);
 	let head = h_flex()
 		.w_full()
 		.flex_wrap()
@@ -202,16 +209,20 @@ enum Ink {
 	Quiet,
 }
 
-/// A step's or problem's words, which cross-fade where they stand as their text or look changes.
+/// A step's or problem's words. They cross-fade where they stand when their text changes; their ink
+/// eases and their weight changes at once, so no second copy of a title is ever drawn in the other
+/// weight, which could wrap onto the next row.
 fn label(id: &str, thing: &str, title: SharedString, ink: Ink, window: &mut Window, cx: &mut App) -> AnyElement {
-	let (one, two) = (cx.look().tokens.text.one, cx.look().tokens.text.two);
+	let (one, two, key) = (cx.look().tokens.text.one, cx.look().tokens.text.two, cx.look().moves.key);
+	let lit = window.with_element_namespace(ElementId::Name(format!("plan-label:{id}").into()), |window| to("lit", if ink == Ink::Quiet { 0. } else { 1. }, key, Travel::Tone, window, cx));
+	let color = mix(two, one, lit);
 	crossing(
 		"lesson",
 		id,
-		&(title, ink),
-		|(title, ink): &(SharedString, Ink), named: &Named| {
-			let words = Words::new(title.clone(), Role::Ui, if *ink == Ink::Quiet { two } else { one }).wraps();
-			Some(named.words(if *ink == Ink::Lit { words.medium() } else { words }, thing))
+		&title,
+		move |title, named| {
+			let words = Words::new(title.clone(), Role::Ui, color).wraps();
+			Some(named.words(if ink == Ink::Lit { words.medium() } else { words }, thing))
 		},
 		window,
 		cx,
@@ -244,7 +255,6 @@ fn plan_step_row(
 		Ink::Quiet
 	};
 	let title = label(&format!("plan-title:{}", step.id), &format!("plan-{idx}"), step.title.clone(), ink, window, cx);
-	let radius_row = cx.look().tokens.radius.row;
 
 	let row = h_flex()
 		.id(reg(&format!("lesson:plan-{idx}-cell")))
@@ -254,7 +264,6 @@ fn plan_step_row(
 		.px(px(8.))
 		.py(px(6.))
 		.gap(px(10.))
-		.rounded(radius_row)
 		.child(marker_slot)
 		.child(div().flex_1().min_w_0().child(title))
 		.test_support();
@@ -306,7 +315,6 @@ fn homework_row(
 		Some(why) if !item.open => format!("{}. {why}", item.title),
 		_ => item.title.to_string(),
 	};
-	let radius_row = cx.look().tokens.radius.row;
 	let content = h_flex()
 		.w_full()
 		.min_w_0()
@@ -314,7 +322,6 @@ fn homework_row(
 		.px(px(8.))
 		.py(px(6.))
 		.gap(px(10.))
-		.rounded(radius_row)
 		.child(marker_slot)
 		.child(div().flex_none().pt(px(2.)).child(num))
 		.children(name.map(|el| div().flex_1().min_w_0().child(el)));

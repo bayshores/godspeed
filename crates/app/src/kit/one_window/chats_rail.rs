@@ -102,7 +102,7 @@ fn chats_list(spec: &ChatsRailSpec<'_>, rows: &SpaceRows<'_>, named: &Named, mov
 		}
 		let active_idx = rows.active_chat_id.and_then(|active_id| kept.iter().position(|row| &row.id == active_id));
 		let list = v_flex().w_full().gap(px(ROW_GAP)).children(boxed);
-		sliding(&format!("{page}-chats"), list, active_idx, raised, radius, window, cx)
+		sliding(&format!("{page}-chats:{}", rows.space), list, active_idx, raised, radius, window, cx)
 	};
 	let show_toggle = !filtering && (rows.total_chats > rows.chats.len() || rows.chats_expanded);
 	let toggle_row = all_chats_row(page, rows.space, show_toggle.then_some((rows.total_chats, rows.chats_expanded)), spec.on_toggle_all_chats.clone(), (leaving, moving), window, cx);
@@ -155,7 +155,7 @@ fn all_chats_row(page: &str, space: &SharedString, toggle: Option<(usize, bool)>
 	let label: SharedString = if expanded { "Show fewer".into() } else { format!("Show all {total}").into() };
 	let tokens = &cx.look().tokens;
 	let (ink, radius) = (tokens.text.two, tokens.radius.row);
-	let words = crossing(page, "all-sessions-words", &label, |label, named| Some(Words::new(label.clone(), Role::Ui, ink).named(&named.page, "all-sessions").into_any_element()), window, cx);
+	let words = crossing(page, "all-sessions-words", &label, |label, named| Some(named.words(Words::new(label.clone(), Role::Ui, ink), "all-sessions")), window, cx);
 	let key = Key::new(ctl(page, "all-sessions"), KeyKind::Row)
 		.list_row()
 		.aria_label(label)

@@ -17,7 +17,7 @@ use super::{frames_asked_at_rest, settle, step_frame};
 use crate::headless::{self, Picture};
 use crate::kit::one_window::right_plan::{RightPlanData, RightPlanStep};
 use crate::kit::one_window::right_switcher::{RightWorkspaceModel, right_workspace_column};
-use crate::kit::reg;
+use crate::kit::{ctl, reg};
 use crate::records::lesson::KeptItem;
 use crate::view_state::RightTab;
 
@@ -38,10 +38,10 @@ fn plan(current: usize) -> RightPlanData {
 		is_homework: false,
 		problems: Vec::new(),
 		problems_blocked: None,
-		show_map: false,
+		show_map: true,
 		busy: false,
-		on_map: None,
-		on_end_plan: None,
+		on_map: Some(Rc::new(|_, _| {})),
+		on_end_plan: Some(Rc::new(|_, _| {})),
 		on_jump_step: None,
 		on_pick_problem: None,
 	}
@@ -70,7 +70,7 @@ impl Render for Probe {
 		let page = gpui_kit::hsla(0.6, 0.1, 0.5, 1.);
 		let column = right_workspace_column(
 			RightWorkspaceModel {
-				workspace_key: "spc_probe:chat_probe".into(),
+				workspace_key: "spc_probe".into(),
 				space_color: Some(0),
 				active_tab: RightTab::Plan,
 				plan: Some(self.plan.clone()),
@@ -194,9 +194,10 @@ fn under_reduce_motion_the_fill_is_at_its_step_at_once() {
 	let rows = rows_now(&mut cx, window);
 	change(&mut cx, &view, |probe| probe.plan = plan(2));
 	// One frame draws the change and the next draws the fill measured at its new row.
-	let middles = film_fill(&mut cx, window, 4);
-	let to = middle_of(rows[2]);
-	assert!(middles.last().is_some_and(|middle| (middle - to).abs() < 2.), "under Reduce Motion the fill is on its step by the fourth frame: {middles:?}");
+	let middles = film_fill(&mut cx, window, 8);
+	let (from, to) = (middle_of(rows[0]), middle_of(rows[2]));
+	assert!(middles.iter().all(|middle| (middle - from).abs() < 2. || (middle - to).abs() < 2.), "under Reduce Motion the fill was seen between its steps: {middles:?}");
+	assert!(middles.last().is_some_and(|middle| (middle - to).abs() < 2.), "under Reduce Motion the fill is on its step by the eighth frame: {middles:?}");
 	settle(&mut cx, window);
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0);
 }
@@ -294,8 +295,8 @@ fn mark_region(row: Bounds<Pixels>) -> Bounds<Pixels> {
 	Bounds { origin: point(row.left() + px(8.), row.top() + px(6.)), size: size(px(16.), px(24.)) }
 }
 
-/// The middle of a mark, where its dot stands whole: the lit fill sliding under the row never shows
-/// through it.
+/// The middle of a mark, where its dot stands whole. The well sliding in under the quiet dot still
+/// shows faintly through it, which the allowance in `a_tenth_at_most` covers.
 fn dot_middle(row: Bounds<Pixels>) -> Bounds<Pixels> {
 	Bounds { origin: point(row.left() + px(14.), row.top() + px(16.)), size: size(px(4.), px(4.)) }
 }
@@ -365,7 +366,7 @@ fn words_change_where_they_stand(region_of: impl Fn(&mut HeadlessAppContext, Any
 	let end = *inks.last().unwrap();
 	let least = inks.iter().copied().min().unwrap();
 	assert!(least * 10 >= start.min(end) * 4, "a frame of the change is nearly empty: {least} inked pixels against {start} and {end}: {inks:?}");
-	// A frame half way shows neither the old words nor the new alone.
+	// An early frame shows neither the old words nor the new alone.
 	let middle = &films[films.len() / 8];
 	let differs = |other: &Vec<Rgba<u8>>| middle.iter().zip(other).any(|(a, b)| max_channel_diff(*a, *b) > 8);
 	assert!(differs(&films[0]) && differs(films.last().unwrap()), "the change was not seen cross-fading");
@@ -455,4 +456,108 @@ fn the_kept_card_glides_open_with_the_first_takeaway_and_shut_with_the_last() {
 	settle(&mut cx, window);
 	assert!(bounds_of(&mut cx, window, reg("ow-right:kept")).is_none(), "a shut Kept still draws its card");
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "a shut Kept asks for frames at rest");
+}
+
+/// The head's words and its two keys stand on one line, as the card is built for a real plan.
+#[test]
+fn the_head_keeps_plan_map_and_end_plan_on_its_line() {
+	let (mut cx, window, _) = open_probe(1, false);
+	let head = bounds_of(&mut cx, window, ElementId::Name("txt:ow-right:plan-head".into())).expect("the head's words");
+	for key in ["plan-map-open", "end-plan"] {
+		let at = bounds_of(&mut cx, window, ctl("lesson", key)).unwrap_or_else(|| panic!("the {key} key"));
+		assert!(at.top() < head.bottom() && head.top() < at.bottom(), "{key} stands on another line than the head's words: {at:?} against {head:?}");
+	}
+	keep_frame(&shot(&mut cx, window), "plan-head", 0, 220.);
+}
+
+/// How far from the first pixel of `region` any pixel of it is: what a mark draws in a flat place.
+fn spread(picture: &Picture, region: Bounds<Pixels>) -> u8 {
+	let pixels = pixels_in(picture, region);
+	pixels.iter().map(|pixel| max_channel_diff(*pixel, pixels[0])).max().unwrap_or(0)
+}
+
+/// The current step's mark, a dot on the lit fill, becomes a check as the step is done, with the dot
+/// and the check never both gone and by a tenth a frame at most.
+#[test]
+fn a_current_steps_mark_fades_to_done_with_no_empty_frame() {
+	let (mut cx, window, view) = open_probe(3, false);
+	let rows = rows_now(&mut cx, window);
+	let region = mark_region(rows[3]);
+	let start = spread(&shot(&mut cx, window), region);
+	change(&mut cx, &view, |probe| probe.plan = finished());
+	let (mut films, mut spreads) = (Vec::new(), Vec::new());
+	for frame in 0..40 {
+		step_frame(&mut cx, window);
+		let picture = shot(&mut cx, window);
+		if frame % 3 == 0 {
+			keep_frame(&picture, "plan-mark-lit", frame, 260.);
+		}
+		films.push(pixels_in(&picture, region));
+		spreads.push(spread(&picture, region));
+	}
+	let end = *spreads.last().unwrap();
+	let least = *spreads.iter().min().unwrap();
+	assert!(u32::from(least) * 10 >= u32::from(start.min(end)) * 3, "a frame of the change shows next to no mark: {least} against {start} and {end}: {spreads:?}");
+	a_tenth_at_most("the mark of the current step turning done", &films);
+}
+
+/// A title of the first step that fits its row on one line in the regular weight and wraps in Medium,
+/// found by drawing longer ones.
+fn wraps_only_in_medium() -> String {
+	let mut title = String::new();
+	for word in "Counting the outcomes of two independent events by their shared causes and chances then checking".split(' ') {
+		title = if title.is_empty() { word.to_owned() } else { format!("{title} {word}") };
+		let (mut cx, window, view) = open_probe(0, false);
+		change(&mut cx, &view, |probe| probe.plan.steps[0].title = title.clone().into());
+		settle(&mut cx, window);
+		let medium = cell(&mut cx, window, 0).size.height;
+		change(&mut cx, &view, |probe| {
+			probe.plan = plan(1);
+			probe.plan.steps[0].title = title.clone().into();
+		});
+		settle(&mut cx, window);
+		if medium > cell(&mut cx, window, 0).size.height {
+			return title;
+		}
+	}
+	panic!("no title wraps only in Medium");
+}
+
+/// Pixels in `region` that differ from the region's own first pixel by more than a hair, so a fill
+/// fading under the words does not count as words.
+fn local_ink(picture: &Picture, region: Bounds<Pixels>) -> usize {
+	let pixels = pixels_in(picture, region);
+	pixels.iter().filter(|pixel| max_channel_diff(**pixel, pixels[0]) > 12).count()
+}
+
+/// A step that is done sets its label in the regular weight at once, so no second copy of the label,
+/// wrapped as it was in Medium, is drawn over its own row's label or the next row's.
+#[test]
+fn a_label_that_wraps_in_medium_is_never_drawn_twice_as_its_step_is_done() {
+	let title = wraps_only_in_medium();
+	let (mut cx, window, view) = open_probe(0, false);
+	change(&mut cx, &view, |probe| probe.plan.steps[0].title = title.clone().into());
+	settle(&mut cx, window);
+	change(&mut cx, &view, |probe| {
+		probe.plan = finished();
+		probe.plan.steps[0].title = title.clone().into();
+	});
+	let label_of = |cx: &mut HeadlessAppContext, at: usize| {
+		let row = cell(cx, window, at);
+		Bounds { origin: row.origin + point(px(32.), px(0.)), size: size(row.size.width - px(40.), row.size.height) }
+	};
+	let mut inks = Vec::new();
+	for frame in 0..60 {
+		step_frame(&mut cx, window);
+		let picture = shot(&mut cx, window);
+		if frame % 4 == 0 {
+			keep_frame(&picture, "plan-label-weight", frame, 260.);
+		}
+		inks.push([local_ink(&picture, label_of(&mut cx, 0)), local_ink(&picture, label_of(&mut cx, 1))]);
+	}
+	let end = *inks.last().unwrap();
+	for (row, rest) in end.iter().enumerate() {
+		let held: Vec<usize> = inks.iter().map(|frame| frame[row]).collect();
+		assert!(held.iter().all(|inked| inked.abs_diff(*rest) * 10 <= rest + 40), "row {row}'s label had more or less ink than it rests with, so another copy lay over it: {held:?}");
+	}
 }

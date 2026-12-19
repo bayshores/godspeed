@@ -162,7 +162,7 @@ fn files_list(spec: &SidebarListsSpec<'_>, rows: &SpaceRows<'_>, named: &Named, 
 	});
 	let (listed, picked) = build_file_rows(spec, rows, named, (spot, filtering, moving), window, cx);
 	let list = v_flex().w_full().gap(px(ROW_GAP)).children(listed).children(empty_msg);
-	div().w_full().pt(px(6.)).child(sliding(&format!("{}-files", named.page), list, picked, picked_tone, radius, window, cx)).into_any_element()
+	div().w_full().pt(px(6.)).child(sliding(&format!("{}-files:{}", named.page, rows.space), list, picked, picked_tone, radius, window, cx)).into_any_element()
 }
 
 /// What was made, under its head. On a tab switch the head holds still, as open as the share of
