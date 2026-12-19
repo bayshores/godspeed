@@ -1078,6 +1078,34 @@ fn an_enter_after_a_reply_that_did_not_start_asks_for_none_once_the_window_got_a
 	assert_eq!(screen.read_to(PROMPT), "> ");
 }
 
+/// The prompt under a reply that did not start waits until the terminal heard that turn settle:
+/// a turn begun before then would be taken for the failed one, and its words would print before
+/// the message that began it.
+#[test]
+fn the_prompt_under_a_reply_that_did_not_start_waits_for_that_turn_to_settle_here() {
+	let desk = Desk::new("unstarted-prompt");
+	let mut screen = desk.terminal();
+	screen.read_to(PROMPT);
+	desk.agent.push(vec![says("Where do we start?")]);
+	screen.type_line("Teach me C");
+	screen.read_to(PROMPT);
+	let chat_id = folder_chat(&desk.app, &desk.code.to_string_lossy()).unwrap()["id"].str_or_empty().to_owned();
+	let (mut terminal, mut printed) = bare_terminal(&desk, &chat_id);
+	RUNTIME.block_on(terminal.settled()).unwrap();
+	printed.read_to(PROMPT);
+
+	block_replies(&desk, &chat_id);
+	let from = terminal.view.as_ref().unwrap().sent_from();
+	let line = ChatInput::Text { text: "What is a pointer?".to_owned(), attachments: None, about: None };
+	RUNTIME.block_on(async {
+		terminal.send_message(&chat_id, from, line, "What is a pointer?").await.unwrap();
+		terminal.say("next\n").await.unwrap();
+	});
+	assert_eq!(printed.read_to("next\n"), format!("Your message is saved, but the reply did not start.\n{TRY_AGAIN}\nnext\n"));
+	RUNTIME.block_on(terminal.settled()).unwrap();
+	assert_eq!(printed.read_to(PROMPT), "> ");
+}
+
 #[test]
 fn an_enter_after_a_reply_that_did_not_start_still_asks_once_a_problem_was_discarded() {
 	let desk = Desk::new("discarded-since");
