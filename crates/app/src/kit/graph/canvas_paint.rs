@@ -15,6 +15,7 @@ use super::{MoonInks, paint_moon, star_hsla};
 use crate::derive::graph::{FindMatches, Proj, STAR_CAP, fact_is_lit};
 use crate::derive::graph_figures::{EdgeSeg, fact_path};
 use crate::derive::graph_layout::Cluster;
+use crate::kit::key_ranks::press_scale;
 use crate::kit::words::shape_single_line;
 use crate::look::ActiveLook as _;
 use crate::pages::graph::CachedScene;
@@ -30,6 +31,8 @@ pub(super) struct PaintState {
 	pub(super) selected_fact: Option<String>,
 	pub(super) hovered_topic: Option<String>,
 	pub(super) dragged_topic: Option<String>,
+	/// The topic a press is on and how far it is pressed, as a key is: squeezed a little and turned whiter.
+	pub(super) pressed: Option<(String, f32)>,
 	/// How far the picture has dimmed around `dim_lead`, the topic the pointer is on or just left.
 	pub(super) dim: f32,
 	pub(super) dim_lead: Option<String>,
@@ -220,10 +223,15 @@ fn paint_cluster_stars(st: &PaintState, k: &Cluster, ctx: StarCtx<'_>, window: &
 	let origin = bounds.origin;
 	let (view_w, view_h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
 	let tokens = &cx.look().tokens;
-	let star_side = (st.scene.sky.s * st.proj.k).clamp(2.5, STAR_CAP);
+	let press = st.pressed.as_ref().filter(|(id, _)| !st.near && *id == k.topic_id).map_or(0., |&(_, share)| share);
+	let squeeze = press_scale(press, cx);
+	let white = tokens.glass.push.press * press;
+	let hub = st.proj.screen(k.cx, k.cy);
+	let star_side = (st.scene.sky.s * st.proj.k).clamp(2.5, STAR_CAP) * squeeze;
 	for star in &k.stars {
 		let (lx, ly) = if st.near { st.scene.figures.places.get(&star.id).copied().unwrap_or((star.cx, star.cy)) } else { (star.cx, star.cy) };
 		let (sx, sy) = st.proj.screen(lx, ly);
+		let (sx, sy) = (hub.0 + (sx - hub.0) * squeeze, hub.1 + (sy - hub.1) * squeeze);
 		if sx < -24. || sx > view_w + 24. || sy < -24. || sy > view_h + 24. {
 			continue;
 		}
@@ -252,7 +260,7 @@ fn paint_cluster_stars(st: &PaintState, k: &Cluster, ctx: StarCtx<'_>, window: &
 			}
 			paint_moon(fact, center, 18., alpha, inks, window);
 		} else {
-			let tone = star_hsla(star.tone, cx).opacity(alpha);
+			let tone = star_hsla(star.tone, cx).opacity(alpha).blend(gpui_kit::white().opacity(white * alpha));
 			let half = star_side / 2.;
 			if is_picked {
 				let halo = Bounds::new(center - point(px(half + 2.5), px(half + 2.5)), size(px(star_side + 5.), px(star_side + 5.)));

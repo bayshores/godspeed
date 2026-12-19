@@ -141,6 +141,8 @@ impl GraphPage {
 			self.carry = Some(Carry { version, cam, scale: scene.frame.scale, origin: anchor_origin(&scene.sky, self.scope.as_deref()) });
 		}
 		self.flight = None;
+		// A glide runs in the picture being left, in its units.
+		self.cam_motion.stop();
 		self.cam_topic = None;
 		if all {
 			self.fade = Some((now, true));

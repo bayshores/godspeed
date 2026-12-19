@@ -30,7 +30,7 @@ pub(crate) type SlotDraw = Rc<dyn Fn(Option<f32>, &mut Window, &mut App) -> AnyE
 /// Seconds from `epoch` to now on the app's clock, which tests drive: the time a spring or a slide
 /// reads.
 pub(crate) fn seconds_since(epoch: Instant, cx: &App) -> f64 {
-	cx.background_executor().now().saturating_duration_since(epoch).as_secs_f64()
+	spring::seconds_between(epoch, cx.background_executor().now())
 }
 
 /// What kind of value travels, which decides what reduced motion does with it.

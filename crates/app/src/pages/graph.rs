@@ -16,6 +16,7 @@ use gs_base::events::EventKind;
 
 use super::graph_camera::{CameraFlight, PendingFlight};
 use super::graph_drag::{ClusterSprings, DragState};
+use super::graph_glide::CamMotion;
 use crate::bridge;
 use crate::derive::graph::{Cam, CamFrame, FindMatches, find_matches, top_zoom};
 use crate::derive::all_facts::{AskedFact, FactSort};
@@ -104,6 +105,8 @@ pub(crate) struct GraphPage {
 	pub(crate) saved_back: Option<Cam>,
 	pub(crate) flight: Option<CameraFlight>,
 	pub(crate) pending_flight: Option<PendingFlight>,
+	/// A pan's coast and a zoom's glide, which carry the camera on between the pointer's moves.
+	pub(crate) cam_motion: CamMotion,
 	pub(crate) last_canvas_bounds: Rc<Cell<Bounds<Pixels>>>,
 	/// The picture's reveal for this opening, which the page leaving reads too.
 	pub(crate) reveal: RefCell<RevealClock>,
@@ -282,6 +285,7 @@ impl GraphPage {
 			saved_back: None,
 			flight: None,
 			pending_flight: None,
+			cam_motion: CamMotion::default(),
 			last_canvas_bounds: Rc::new(Cell::new(Bounds::default())),
 			reveal: RefCell::default(),
 			last_scene: Rc::new(RefCell::new(None)),
@@ -343,6 +347,7 @@ impl GraphPage {
 		self.hovered_topic = None;
 		self.hovered_fact = None;
 		self.drag = None;
+		self.cam_motion.stop();
 		self.cluster_springs = None;
 	}
 
@@ -360,6 +365,7 @@ impl GraphPage {
 		self.saved_back = None;
 		self.flight = None;
 		self.pending_flight = None;
+		self.cam_motion.stop();
 		self.drag = None;
 		self.custom_positions.clear();
 		self.cluster_springs = None;
