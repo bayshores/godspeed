@@ -11,14 +11,19 @@ use super::reach::click_in_sight;
 use super::screens_haptics::{drag_to, let_go, press};
 use super::screens_lesson_panels::seed_panels;
 use super::{HEIGHT, frames_asked_at_rest, open_whole_in, settle, step_frame, views};
-use crate::derive::lesson_dock::{DOCK_DEFAULT_W, DOCK_MIN_W, DOCK_WIDTH_KEY, dock_max_width};
+use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY, dock_first_width, dock_max_width};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg_fills};
 use crate::os::haptic::taps;
 use crate::pages::Place;
 
-const WINDOW_W: f32 = 1500.;
+/// Wide enough that the first width (520) sits between the least (320) and the greatest (700).
+const WINDOW_W: f32 = 1700.;
+
+fn first_width() -> f32 {
+	dock_first_width(WINDOW_W)
+}
 
 /// A chat in no space, so the document panel docks at this width, opened with its saved width at
 /// `start`.
@@ -61,24 +66,24 @@ fn double_click(cx: &mut HeadlessAppContext, window: AnyWindowHandle, at: Point<
 }
 
 /// The edge dragged right (narrower) to its least width and back left across its first width to its
-/// greatest: held on 340 near it, no jump past the pull, and one tap for each landing on a stop.
+/// greatest: held on 520 near it, no jump past the pull, and one tap for each landing on a stop.
 #[test]
 fn the_document_panel_edge_is_pulled_to_its_first_width_and_taps_once_on_each_landing() {
-	let (mut cx, window, frame) = dock_page(440.);
-	let stop_widths = [DOCK_DEFAULT_W, DOCK_MIN_W, dock_max_width(WINDOW_W)];
+	let (mut cx, window, frame) = dock_page(600.);
+	let stop_widths = [first_width(), DOCK_MIN_W, dock_max_width(WINDOW_W)];
 	let edge = edge_at(&mut cx, window);
 	let at = |dx: f32| point(edge.x + px(dx), edge.y);
 	let mut shown = vec![drawn_width(&mut cx, window)];
 	let before = taps::so_far();
 	press(&mut cx, window, at(0.));
 	let mut moves: Vec<f32> = vec![3.];
-	moves.extend((1..=30).map(|i| 3. + i as f32 * 4.));
-	moves.extend((1..=50).map(|i| 3. + 120. - i as f32 * 4.));
+	moves.extend((1..=75).map(|i| 3. + i as f32 * 4.));
+	moves.extend((1..=150).map(|i| 3. + 300. - i as f32 * 4.));
 	let sent = moves.last().copied().unwrap_or(0.);
 	for (step, dx) in moves.into_iter().enumerate() {
 		drag_to(&mut cx, window, at(dx));
 		shown.push(drawn_width(&mut cx, window));
-		if step % 8 == 0 {
+		if step % 24 == 0 {
 			headless::save_picture(&mut cx, window, &format!("dock-drag-{step:02}"));
 		}
 	}
@@ -86,21 +91,21 @@ fn the_document_panel_edge_is_pulled_to_its_first_width_and_taps_once_on_each_la
 	let landings = shown.windows(2).filter(|pair| pair[0] != pair[1] && stop_widths.contains(&pair[1])).count();
 	assert!(landings >= 3, "the drag did not land on the least width, the first and the greatest: {shown:?}");
 	assert_eq!(taps::so_far() - before, landings, "taps did not match landings on a stop: {shown:?}");
-	assert!(shown.windows(3).any(|run| run.iter().all(|width| *width == DOCK_DEFAULT_W)), "the edge was never held on its first width: {shown:?}");
+	assert!(shown.windows(3).any(|run| run.iter().all(|width| *width == first_width())), "the edge was never held on its first width: {shown:?}");
 	assert!(shown.windows(2).all(|pair| (pair[1] - pair[0]).abs() <= 8.5), "the width jumped by more than the pull allows: {shown:?}");
 	assert_eq!(saved_width(&mut cx, &frame), shown.last().copied(), "the width let go at was not saved");
 }
 
-/// A double-click glides the width back to 340 on the Zen spring without a jump, taps once as it
+/// A double-click glides the width back to its first on the Zen spring without a jump, taps once as it
 /// lands and not before, and saves it as the glide begins.
 #[test]
 fn a_double_click_on_the_document_panel_edge_glides_it_back_and_taps_as_it_lands() {
-	let (mut cx, window, frame) = dock_page(460.);
+	let (mut cx, window, frame) = dock_page(640.);
 	let edge = edge_at(&mut cx, window);
 	let before = taps::so_far();
 	double_click(&mut cx, window, edge);
-	assert_eq!(saved_width(&mut cx, &frame), Some(DOCK_DEFAULT_W), "the width was not saved as the glide began");
-	let mut widths = vec![460.];
+	assert_eq!(saved_width(&mut cx, &frame), Some(first_width()), "the width was not saved as the glide began");
+	let mut widths = vec![640.];
 	let mut tapped_at = None;
 	for frame_no in 0..120 {
 		step_frame(&mut cx, window);
@@ -112,12 +117,12 @@ fn a_double_click_on_the_document_panel_edge_glides_it_back_and_taps_as_it_lands
 			tapped_at = Some(frame_no);
 		}
 	}
-	assert_eq!(*widths.last().unwrap(), DOCK_DEFAULT_W, "the width did not come back to 340");
+	assert_eq!(*widths.last().unwrap(), first_width(), "the width did not come back to its first width");
 	assert!(widths.windows(2).all(|pair| pair[1] <= pair[0]), "the width went both ways: {widths:?}");
 	assert!(widths.windows(2).all(|pair| pair[0] - pair[1] <= 120. * 0.07), "the width jumped more than the spring allows in a frame: {widths:?}");
-	assert!(widths.iter().filter(|width| **width != DOCK_DEFAULT_W && **width != 460.).count() >= 10, "the width did not glide: {widths:?}");
+	assert!(widths.iter().filter(|width| **width != first_width() && **width != 640.).count() >= 10, "the width did not glide: {widths:?}");
 	assert_eq!(taps::so_far() - before, 1, "the glide did not tap exactly once");
-	assert!(tapped_at.is_some_and(|frame_no| widths[frame_no + 1] <= DOCK_DEFAULT_W + 1.), "the tap came before the width landed: {widths:?}");
+	assert!(tapped_at.is_some_and(|frame_no| widths[frame_no + 1] <= first_width() + 1.), "the tap came before the width landed: {widths:?}");
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the panel at rest asked for frames");
 	// Already at its first width, a double-click moves nothing and taps nothing.
 	let edge = edge_at(&mut cx, window);
@@ -129,21 +134,21 @@ fn a_double_click_on_the_document_panel_edge_glides_it_back_and_taps_as_it_lands
 /// Under Reduce Motion the double-click is there at once, with its one tap.
 #[test]
 fn under_reduce_motion_a_double_click_on_the_document_panel_edge_is_there_at_once() {
-	let (mut cx, window, _frame) = dock_page(460.);
+	let (mut cx, window, _frame) = dock_page(640.);
 	cx.update(|cx| cx.set_reduce_motion(true));
 	let edge = edge_at(&mut cx, window);
 	let before = taps::so_far();
 	double_click(&mut cx, window, edge);
 	step_frame(&mut cx, window);
-	assert_eq!(drawn_width(&mut cx, window), DOCK_DEFAULT_W);
+	assert_eq!(drawn_width(&mut cx, window), first_width());
 	assert_eq!(taps::so_far() - before, 1);
 }
 
 /// A drag that starts a few points from the first width starts from where the pointer is: no jump
-/// toward 340, and no tap.
+/// toward its first width, and no tap.
 #[test]
 fn a_document_panel_drag_that_starts_near_the_first_width_does_not_jump_or_tap() {
-	let (mut cx, window, _frame) = dock_page(DOCK_DEFAULT_W + 4.);
+	let (mut cx, window, _frame) = dock_page(first_width() + 4.);
 	let edge = edge_at(&mut cx, window);
 	let before = taps::so_far();
 	press(&mut cx, window, edge);
@@ -154,7 +159,7 @@ fn a_document_panel_drag_that_starts_near_the_first_width_does_not_jump_or_tap()
 		widths.push(drawn_width(&mut cx, window));
 	}
 	let_go(&mut cx, window, point(edge.x - px(6.), edge.y));
-	assert_eq!(widths[..2], [DOCK_DEFAULT_W + 4., DOCK_DEFAULT_W + 4.], "the drag moved the edge before the pointer did: {widths:?}");
+	assert_eq!(widths[..2], [first_width() + 4., first_width() + 4.], "the drag moved the edge before the pointer did: {widths:?}");
 	assert!(widths.windows(2).all(|pair| (0. ..=2.).contains(&(pair[1] - pair[0]))), "the width jumped or went against the pointer: {widths:?}");
 	assert_eq!(taps::so_far(), before, "the drag tapped: {widths:?}");
 }
@@ -163,14 +168,14 @@ fn a_document_panel_drag_that_starts_near_the_first_width_does_not_jump_or_tap()
 /// moment, never the width before the glide or the glide's end.
 #[test]
 fn a_document_panel_drag_takes_the_edge_where_a_glide_has_drawn_it() {
-	let (mut cx, window, frame) = dock_page(480.);
+	let (mut cx, window, frame) = dock_page(680.);
 	let edge = edge_at(&mut cx, window);
 	double_click(&mut cx, window, edge);
 	for _ in 0..8 {
 		step_frame(&mut cx, window);
 	}
 	let drawn = drawn_width(&mut cx, window);
-	assert!(drawn > DOCK_DEFAULT_W + 20. && drawn < 480., "the glide was not on its way: {drawn}");
+	assert!(drawn > first_width() + 20. && drawn < 680., "the glide was not on its way: {drawn}");
 	let edge = edge_at(&mut cx, window);
 	// Pressed and moved without settling, which would run the glide out.
 	cx.update_window(window, |_, window, cx| {

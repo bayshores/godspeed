@@ -6,9 +6,7 @@ use gpui_kit::SharedString;
 
 /// Minimum width of a docked panel beside a lesson.
 pub(crate) const DOCK_MIN_W: f32 = 320.0;
-/// Width the Document dock goes back to on a double-click, and the least its first width is.
-pub(crate) const DOCK_DEFAULT_W: f32 = 340.0;
-/// Default width of the Document dock so letter pages read near printed size.
+/// Width a fresh Document dock opens at, so letter pages read near printed size.
 pub(crate) const DOCUMENT_DEFAULT_W: f32 = 520.0;
 /// Minimum room the lesson page keeps beside a docked panel.
 pub(crate) const SESSION_MIN_W: f32 = 1000.0;
@@ -25,6 +23,12 @@ const TOKENS_PER_PAGE: f64 = 500.0;
 /// Maximum width the docked panel may reach inside a window of `window_w` pt.
 pub(crate) fn dock_max_width(window_w: f32) -> f32 {
 	(window_w - SESSION_MIN_W).max(DOCK_MIN_W)
+}
+
+/// The width a fresh dock opens at in a window of `window_w` pt, kept within the dock's range. It is
+/// also where a drag holds the edge and a double-click glides it.
+pub(crate) fn dock_first_width(window_w: f32) -> f32 {
+	DOCUMENT_DEFAULT_W.min(dock_max_width(window_w)).max(DOCK_MIN_W)
 }
 
 /// Clamps `wanted` into `[DOCK_MIN_W, window_w - SESSION_MIN_W]`, rounded to whole points.
@@ -203,6 +207,13 @@ mod tests {
 
 	fn doc(id: &str, name: &str, pdf: bool) -> LessonDocument {
 		LessonDocument { id: SharedString::from(id.to_owned()), name: SharedString::from(name.to_owned()), path: None, pdf, pages: pdf.then_some(4), aspect: pdf.then_some(0.75) }
+	}
+
+	#[test]
+	fn a_fresh_dock_opens_at_its_default_kept_within_its_range() {
+		assert_eq!(dock_first_width(1700.0), DOCUMENT_DEFAULT_W);
+		assert_eq!(dock_first_width(1500.0), 500.0);
+		assert_eq!(dock_first_width(1200.0), DOCK_MIN_W);
 	}
 
 	#[test]
