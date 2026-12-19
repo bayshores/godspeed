@@ -1,5 +1,8 @@
 //! Where a chat in a space stands in its page: one column at reading width, and with the right
-//! column beside it, the two centered together as one pair.
+//! column beside it, the two centered together as one pair, the chat narrowing so the sky keeps a
+//! side wide enough for it on each side while the page has room.
+
+use super::sky_place::SIDE_LEAST;
 
 /// The chat's column is never narrower than this, in points.
 const CHAT_LEAST: f32 = 296.;
@@ -11,11 +14,33 @@ pub(crate) struct PairWidths {
 	pub(crate) pair: f32,
 }
 
-/// `room` is the page's width inside its margins, `chat_widest` the chat's column at its reading
-/// measure with its padding, and `right` the right column with its gap, times the share of it that
-/// shows. The chat keeps its reading width while the room holds both, and gives up what is missing.
-pub(crate) fn pair_widths(room: f32, chat_widest: f32, right: f32) -> PairWidths {
-	let chat = chat_widest.min(room - right).max(CHAT_LEAST);
+/// The chat's column beside `right` in `room`: its reading width (`chat_widest`) while the room
+/// holds both, giving up what is missing.
+fn filling(room: f32, chat_widest: f32, right: f32) -> f32 {
+	chat_widest.min(room - right).max(CHAT_LEAST)
+}
+
+/// How much of a page padded by `pad` the two sides of the pair keep for the sky, so each side
+/// holds one (`SIDE_LEAST` from the glass to the page's edge).
+fn sky_sides(pad: f32) -> f32 {
+	2. * (SIDE_LEAST - pad).max(0.)
+}
+
+/// Whether a page `room` wide inside its padding `pad` holds the pair with the chat at its `least`
+/// and a sky on each side, `right` being the whole right column with its gap.
+pub(crate) fn holds_sky_beside(room: f32, pad: f32, least: f32, right: f32) -> bool {
+	room - right - least >= sky_sides(pad) - 0.5
+}
+
+/// `room` is the page's width inside its padding `pad`, `chat` the chat's column at its least and
+/// at its reading measure, each with its padding, `right` the right column with its gap, times the
+/// share of it that shows, and `sky` how much of a sky the pair keeps beside it, from 0 to 1 as it
+/// glides. With the sky, the chat narrows toward its least so each side keeps room for one; without,
+/// it keeps its reading width while the room holds both, and gives up what is missing.
+pub(crate) fn pair_widths(room: f32, pad: f32, (least, widest): (f32, f32), right: f32, sky: f32) -> PairWidths {
+	let fill = filling(room, widest, right);
+	let kept = (room - right - sky_sides(pad)).max(least).min(fill);
+	let chat = fill + (kept - fill) * sky;
 	PairWidths { chat, pair: chat + right }
 }
 
@@ -24,7 +49,7 @@ pub(crate) fn pair_widths(room: f32, chat_widest: f32, right: f32) -> PairWidths
 /// and widens to its width alone as the column goes; a pair wider than `room` reaches past it.
 pub(crate) fn leaving_widths(room: f32, chat_widest: f32, right: f32, beside: f32) -> PairWidths {
 	let alone = chat_widest.min(room).max(CHAT_LEAST);
-	let chat = pair_widths(room, chat_widest, right).chat.max(beside.min(alone));
+	let chat = filling(room, chat_widest, right).max(beside.min(alone));
 	PairWidths { chat, pair: chat + right }
 }
 
@@ -48,18 +73,39 @@ pub(crate) fn pair_height(room: f32, drawn: f32, chat_slack: f32, right_slack: O
 mod tests {
 	use super::*;
 
+	const CHAT: (f32, f32) = (520., 724.);
+
 	#[test]
 	fn the_chat_keeps_its_reading_width_while_the_room_holds_the_pair() {
-		assert_eq!(pair_widths(1416., 724., 384.), PairWidths { chat: 724., pair: 1108. });
-		assert_eq!(pair_widths(1416., 724., 0.), PairWidths { chat: 724., pair: 724. });
-		// Halfway in, the right column's share widens the pair.
-		assert_eq!(pair_widths(1416., 724., 192.), PairWidths { chat: 724., pair: 916. });
+		for sky in [0., 1.] {
+			assert_eq!(pair_widths(1416., 12., CHAT, 384., sky), PairWidths { chat: 724., pair: 1108. });
+			assert_eq!(pair_widths(1416., 12., CHAT, 0., sky), PairWidths { chat: 724., pair: 724. });
+			// Halfway in, the right column's share widens the pair.
+			assert_eq!(pair_widths(1416., 12., CHAT, 192., sky), PairWidths { chat: 724., pair: 916. });
+		}
 	}
 
 	#[test]
 	fn a_tight_room_narrows_the_chat_never_below_its_least() {
-		assert_eq!(pair_widths(936., 724., 384.), PairWidths { chat: 552., pair: 936. });
-		assert_eq!(pair_widths(500., 724., 384.), PairWidths { chat: CHAT_LEAST, pair: CHAT_LEAST + 384. });
+		assert_eq!(pair_widths(936., 12., CHAT, 384., 0.), PairWidths { chat: 552., pair: 936. });
+		assert_eq!(pair_widths(500., 12., CHAT, 384., 0.), PairWidths { chat: CHAT_LEAST, pair: CHAT_LEAST + 384. });
+	}
+
+	#[test]
+	fn the_chat_narrows_to_keep_a_sky_on_each_side() {
+		// Beside the open sidebar at 1440 wide, the page is 1134 wide: the chat gives up 174 points
+		// so each side keeps 100 from the glass to the page's edge.
+		assert!(holds_sky_beside(1110., 12., 520., 384.));
+		let widths = pair_widths(1110., 12., CHAT, 384., 1.);
+		assert_eq!(widths, PairWidths { chat: 550., pair: 934. });
+		assert_eq!((1110. - widths.pair) / 2. + 12., SIDE_LEAST);
+		// Never below its least: a page that cannot hold both keeps today's pair, which fills it.
+		assert!(!holds_sky_beside(1076., 12., 520., 384.));
+		assert_eq!(pair_widths(1076., 12., CHAT, 384., 0.), PairWidths { chat: 692., pair: 1076. });
+		// Gliding between the two, the chat stands between its two widths.
+		assert_eq!(pair_widths(1110., 12., CHAT, 384., 0.5).chat, (550. + 724.) / 2.);
+		// A chat alone keeps its reading width wherever a page holds the pair.
+		assert_eq!(pair_widths(936., 12., CHAT, 0., 1.).chat, 724.);
 	}
 
 	#[test]

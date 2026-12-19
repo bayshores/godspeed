@@ -17,6 +17,7 @@ use crate::kit::sheet::{inset, sheet};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
+use crate::look::tint;
 use crate::motion::glide::glide_open;
 use crate::pages::Place;
 
@@ -247,6 +248,10 @@ fn later_deadline_row(
 	let tokens = &cx.look().tokens;
 	let spot = tokens.spaces[dl.color_index % tokens.spaces.len()].spot;
 	let late_chip = dl.late.then(|| {
+		// Its own wash lightens the panel under it, so its red is lifted to keep the panel's floor
+		// there, as `Tokens::error_ink` is on the bare panel.
+		let wash = tint::seen(tokens.menu.fill, tokens.page()).blend(tokens.status.wrong_wash);
+		let ink = tokens.panel_ink(tokens.status.wrong, wash, tokens.menu.row_hover);
 		div()
 			.flex_none()
 			.h(px(22.))
@@ -255,7 +260,7 @@ fn later_deadline_row(
 			.bg(tokens.status.wrong_wash)
 			.flex()
 			.items_center()
-			.child(Words::new("late", Role::Small, tokens.status.wrong).named(page, &format!("dl-late-{}", dl.id)))
+			.child(Words::new("late", Role::Small, ink).named(page, &format!("dl-late-{}", dl.id)))
 	});
 
 	Key::new(ctl(page, &format!("deadline-{}", dl.id)), KeyKind::Row)

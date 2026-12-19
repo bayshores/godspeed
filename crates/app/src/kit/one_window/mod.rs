@@ -17,13 +17,13 @@ use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Pixels, ScrollHandle, TestSupportExt as _, Window, div, px};
 
-use crate::derive::chat_pair::{PairWidths, leaving_widths, pair_height, pair_widths};
+use crate::derive::chat_pair::{PairWidths, holds_sky_beside, leaving_widths, pair_height, pair_widths};
 use crate::derive::graph::Rect;
 use crate::kit::reg_fills;
 use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
 use crate::look::moves::Move;
-use crate::look::quiet::chat_widest;
+use crate::look::quiet::{chat_least, chat_widest};
 use crate::motion::{self, Travel, redraw_next_frame};
 
 /// Right column width at the usual text size, the same in every room, so `Plan`, `File`, and
@@ -93,16 +93,24 @@ impl RightRoom {
 	}
 
 	/// The widths of the chat's column and of the pair in `room` padded by `pad` on each side, with
-	/// as much of this column as shows. In a page too narrow for the pair (not `wide`), while the
-	/// column glides out, the chat keeps at least the width it last had beside it.
+	/// as much of this column as shows. Where the page holds the pair with a sky on each side, the
+	/// chat narrows to keep them, gliding as the page crosses that width. In a page too narrow for
+	/// the pair (not `wide`), while the column glides out, the chat keeps at least the width it last
+	/// had beside it.
 	pub(crate) fn pair(self, room: Room, pad: f32, wide: bool, window: &mut Window, cx: &mut App) -> PairWidths {
-		let right = (right_col_w(cx) + COL_GAP) * self.share;
-		let (room, widest) = (f32::from(room.size.width) - 2. * pad, chat_widest(cx));
-		let beside = window.with_element_namespace("ow-right:lesson", |window| window.use_keyed_state("chat-beside", cx, |_, _| widest));
+		let whole = right_col_w(cx) + COL_GAP;
+		let right = whole * self.share;
+		let (room, chat) = (f32::from(room.size.width) - 2. * pad, (chat_least(cx), chat_widest(cx)));
+		let mv = cx.look().moves.glide;
+		let keeps = wide && holds_sky_beside(room, pad, chat.0, whole);
+		let (beside, sky) = window.with_element_namespace("ow-right:lesson", |window| {
+			let sky = motion::to("sky-beside", if keeps { 1. } else { 0. }, mv, Travel::Place, window, cx).clamp(0., 1.);
+			(window.use_keyed_state("chat-beside", cx, |_, _| chat.1), sky)
+		});
 		if !wide {
-			return leaving_widths(room, widest, right, *beside.read(cx));
+			return leaving_widths(room, chat.1, right, *beside.read(cx));
 		}
-		let widths = pair_widths(room, widest, right);
+		let widths = pair_widths(room, pad, chat, right, sky);
 		beside.update(cx, |beside, _| *beside = widths.chat);
 		widths
 	}

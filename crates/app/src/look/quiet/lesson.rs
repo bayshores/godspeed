@@ -40,9 +40,19 @@ const SHEET_SIDE_NARROW: f32 = 16.;
 const SHEET_TOP: f32 = 8.;
 const SHEET_FOOT: f32 = 20.;
 
+/// The shortest reading line a chat's column keeps to leave the sky room beside its pair, at the usual
+/// text size: about 45 letters, where comfortable reading starts.
+const LEAST_MEASURE: f32 = 464.;
+
 /// The widest a chat's column of a space stands: its reading measure with the sheet's padding.
 pub(crate) fn chat_widest(cx: &App) -> f32 {
 	measure(cx) + 2. * SHEET_SIDE_WIDE
+}
+
+/// The narrowest a chat's column of a space stands to leave the sky room beside its pair:
+/// `LEAST_MEASURE`, wider with a larger text size, with the sheet's padding.
+pub(crate) fn chat_least(cx: &App) -> f32 {
+	cx.look().tokens.widen(LEAST_MEASURE) + 2. * SHEET_SIDE_WIDE
 }
 
 /// The lesson, with an enlarged diagram, figure or the open problem over it while one is open.

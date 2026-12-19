@@ -8,7 +8,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui_kit::base::ElementExt as _;
+use gpui_kit::base::{ElementExt as _, Interpolate as _};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, ElementId, SharedString, TestSupportExt as _, Window, div, px};
@@ -92,15 +92,21 @@ fn large_words(large: &Large, open: Option<&OnDeadline>, page: &str, cx: &App) -
 		};
 		return div().px(px(ROW_SIDE)).py(px(LARGE_Y)).child(only).into_any_element();
 	};
-	let title = line(nearest.title.clone(), "nearest-title");
-	let (first, last) = match nearest.day.clone() {
-		Some(day) => (Some(title), line(day, "nearest-day")),
-		None => (None, title),
-	};
+	let (title, day, page) = (nearest.title.clone(), nearest.day.clone(), page.to_owned());
 	let arrow = format!("{page}:nearest-arrow");
 	// The arrow ends the last line, or goes under it where the line leaves no room. The line takes only
-	// its words' width, which clamped words would not by themselves.
+	// its words' width, which clamped words would not by themselves. Under the pointer and pressed,
+	// the words lift to the brightest tier with the key's white, as a source mark's do, so they keep
+	// their floor over the brightest picture.
 	let lines = move |wash: f32, cx: &App| {
+		let tokens = &cx.look().tokens;
+		let ink = tokens.text.one.interpolate(&tokens.text.max, wash.clamp(0., 1.));
+		let line = |text, thing| Words::new(text, Role::Large, ink).named(&page, thing).clamped(2);
+		let title = line(title, "nearest-title");
+		let (first, last) = match day {
+			Some(day) => (Some(title), line(day, "nearest-day")),
+			None => (None, title),
+		};
 		let last = div().max_w_full().child(last);
 		v_flex().w_full().children(first).child(h_flex().w_full().flex_wrap().items_center().gap_x(px(ARROW_GAP)).child(last).child(arrow_tile(arrow, wash, cx))).into_any_element()
 	};

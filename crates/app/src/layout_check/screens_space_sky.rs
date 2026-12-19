@@ -145,6 +145,18 @@ fn glass(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Vec<Bounds<Pix
 	std::iter::once(chat).chain(right).collect()
 }
 
+/// Where `glass` starts and ends across the window.
+fn across(glass: &[Bounds<Pixels>]) -> (Pixels, Pixels) {
+	(glass.iter().map(|g| g.left()).fold(px(f32::MAX), Pixels::min), glass.iter().map(|g| g.right()).fold(px(0.), Pixels::max))
+}
+
+/// Asserts that stars of `shown` stand left of `glass` and right of it.
+fn on_both_sides(shown: &[Noted], glass: &[Bounds<Pixels>], label: &str) {
+	let (left, right) = across(glass);
+	assert!(shown.iter().any(|star| star.shown.right() <= left), "{label}: no star stands left of the glass");
+	assert!(shown.iter().any(|star| star.shown.left() >= right), "{label}: no star stands right of the glass");
+}
+
 /// The stars drawn now, each in the fog: none under the glass.
 fn stars_in_the_fog(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) -> Vec<Noted> {
 	let glass = glass(cx, window);
@@ -197,12 +209,11 @@ fn the_sky_pictures_at_four_window_sizes() {
 			let (mut cx, window, _frame) = open_sky_whole(width, height, data, record());
 			assert_eq!(glass(&mut cx, window).len(), if kind == "chat" { 1 } else { 2 }, "{label}: the right column shows as it should not");
 			let shown = stars_in_the_fog(&mut cx, window, &label);
-			let glass = glass(&mut cx, window);
-			let (left, right) = (glass.iter().map(|g| g.left()).fold(px(f32::MAX), Pixels::min), glass.iter().map(|g| g.right()).fold(px(0.), Pixels::max));
+			let stood = glass(&mut cx, window);
+			let (left, _) = across(&stood);
 			// The fog beside the glass holds a sky from 100 points wide.
 			if left >= px(100.) {
-				assert!(shown.iter().any(|star| star.shown.right() <= left), "{label}: no star stands left of the glass");
-				assert!(shown.iter().any(|star| star.shown.left() >= right), "{label}: no star stands right of the glass");
+				on_both_sides(&shown, &stood, &label);
 			} else {
 				assert!(shown.is_empty(), "{label}: a sky is drawn in {left:?} of fog beside the glass");
 			}
@@ -211,10 +222,13 @@ fn the_sky_pictures_at_four_window_sizes() {
 			if width == 1440. {
 				show_sidebar(&mut cx, window);
 				// The pointer leaves the sidebar's key, so its tip does not show in the picture.
-				let chat = glass[0].center();
+				let chat = stood[0].center();
 				cx.update_window(window, |_, window, cx| window.pointer_move(chat, None, cx)).unwrap();
 				settle(&mut cx, window);
-				stars_in_the_fog(&mut cx, window, &format!("{label} with the sidebar"));
+				// The chat narrows so the sky keeps a side on each side of the pair.
+				let label = format!("{label} with the sidebar");
+				let shown = stars_in_the_fog(&mut cx, window, &label);
+				on_both_sides(&shown, &glass(&mut cx, window), &label);
 				headless::save_picture(&mut cx, window, &format!("sky2-{kind}-1440-sidebar"));
 			}
 		}

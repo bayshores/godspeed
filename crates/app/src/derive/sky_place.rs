@@ -12,7 +12,7 @@ use super::graph_layout::stable_hash;
 pub(crate) const EDGE: f32 = 24.;
 const GLASS_GAP: f32 = 24.;
 /// The fog holds a sky only when one side of the glass is at least this wide, glass to page edge.
-const SIDE_LEAST: f32 = 100.;
+pub(crate) const SIDE_LEAST: f32 = 100.;
 /// Two topics' stars and names keep this far apart.
 const APART: f32 = 16.;
 /// A link keeps this far from stars and names it does not join.
