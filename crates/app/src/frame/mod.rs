@@ -629,6 +629,7 @@ pub(crate) fn act(frame: &Entity<Frame>, window: &Window, change: fn(&mut Frame,
 
 impl Render for Frame {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		crate::kit::glass::new_frame();
 		let teacher = self.feed.read(cx).data().teacher_name();
 		if let Some(onboarding) = self.onboarding_drawn(&teacher, window, cx) {
 			crate::kit::dialog::set_top_bar(false, false, cx);

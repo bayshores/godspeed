@@ -22,6 +22,17 @@ pub(crate) fn seen(fill: Hsla, under: Hsla) -> Hsla {
 	Hsla { a: 1., ..mix(Hsla { a: 1., ..under }, Hsla { a: 1., ..fill }, fill.a) }
 }
 
+/// `top` laid over `under`, both see-through, as one color.
+pub(crate) fn over(top: Hsla, under: Hsla) -> Hsla {
+	let alpha = top.a + under.a * (1. - top.a);
+	if alpha <= 0. {
+		return under;
+	}
+	let (t, u) = (top.to_rgb(), under.to_rgb());
+	let channel = |above: f32, below: f32| (above * top.a + below * under.a * (1. - top.a)) / alpha;
+	Rgba { r: channel(t.r, u.r), g: channel(t.g, u.g), b: channel(t.b, u.b), a: alpha }.into()
+}
+
 /// The color of the space at `index`; a page with no space takes the first.
 pub(crate) fn space_color(index: Option<usize>) -> Hsla {
 	rgb(SPACE_VIVID[index.unwrap_or(0) % SPACE_VIVID.len()]).into()

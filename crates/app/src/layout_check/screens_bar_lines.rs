@@ -717,3 +717,84 @@ fn the_bar_keeps_one_line_while_the_sidebar_stands_beside_the_page() {
 	}
 }
 
+
+/// In a chat, Find opening in the bar takes it to two lines: the tabs drop straight down and reach
+/// left, the bar changes form once, and the row never shows fewer tabs or tags than it rests with,
+/// folds none into "N more", and cuts no tile by its moving room. Measured on the frames the window
+/// asks for.
+#[test]
+fn find_opening_in_a_chat_drops_the_tabs_whole() {
+	use gpui_kit::test::TestQueryExt as _;
+
+	use super::screens_chat_first_shots::open_space_chat;
+	let now = clock::now_ms();
+	let (mut cx, window, frame) = open_space_chat(1100., 600., now, None);
+	assert!(!is_two_lines(&mut cx, window), "the chat's bar starts on one line at 1100 points");
+	let laid = |cx: &mut HeadlessAppContext| -> Vec<(String, f32, f32)> {
+		let laid: Vec<(String, Bounds<Pixels>)> = cx
+			.update_window(window, |_, window, _| {
+				window
+					.elements()
+					.into_iter()
+					.filter_map(|el| match el.path().last() {
+						Some(gpui_kit::ElementId::Name(name)) => name.strip_prefix("tab-tile:").map(|key| (key.to_owned(), el.bounds())),
+						_ => None,
+					})
+					.collect()
+			})
+			.unwrap();
+		tiles(cx, window)
+			.into_iter()
+			.filter(|(_, span)| span.size.width > px(0.5))
+			.map(|(name, span)| {
+				let key = name.trim_start_matches("tab-shown:").to_owned();
+				let full = laid.iter().find(|(laid, _)| *laid == key).map_or(f32::from(span.size.width), |(_, bounds)| f32::from(bounds.size.width));
+				(key, f32::from(span.size.width), full)
+			})
+			.collect()
+	};
+	// Find opens with words the chat does not hold, as it does when it keeps the last ones looked for,
+	// so its count and steps stand beside the field.
+	let page = cx.update(|cx| frame.read(cx).lesson().clone());
+	cx.update_window(window, |_, window, cx| {
+		page.update(cx, |page, cx| page.toggle_find(window, cx));
+		if let Some(find) = &page.read(cx).find {
+			let field = find.field.clone();
+			field.update(cx, |input, cx| input.set_value("Round 7", window, cx));
+		}
+		frame.update(cx, |frame, cx| frame.take_keys(window, cx));
+	})
+	.unwrap();
+	let mut film = Vec::new();
+	for _ in 0..240 {
+		if !super::step_asked(&mut cx, window) {
+			break;
+		}
+		film.push((laid(&mut cx), form_height(&mut cx)));
+	}
+	settle(&mut cx, window);
+	let rest = laid(&mut cx);
+	assert!(is_two_lines(&mut cx, window), "Find takes the chat's bar to two lines at 1100 points; the bar holds {:?}", found(&mut cx, window).into_iter().filter(|el| f32::from(el.bounds.top()) < 100.).map(|el| (el.name, f32::from(el.bounds.size.width))).collect::<Vec<_>>());
+	let mut breaches = Vec::new();
+	let forms: Vec<f32> = film.iter().map(|(_, form)| *form).collect();
+	if forms.windows(2).filter(|pair| (pair[0] - pair[1]).abs() > 0.5).count() > 0 {
+		breaches.push(format!("the bar changed form more than once: {forms:?}"));
+	}
+	for (at, (shown, _)) in film.iter().enumerate() {
+		for (key, rest_width, _) in &rest {
+			match shown.iter().find(|(shown, _, _)| shown == key) {
+				None => breaches.push(format!("frame {at}: {key} is not shown, which the row rests with")),
+				Some((_, width, full)) if full - width > 4. => breaches.push(format!("frame {at}: {key} is cut to {width:.1} of {full:.1} points")),
+				_ => {}
+			}
+			let _ = rest_width;
+		}
+		for (key, width, _) in shown {
+			if !rest.iter().any(|(rest, _, _)| rest == key) {
+				breaches.push(format!("frame {at}: {key} shows {width:.1} points, which the row does not rest with"));
+			}
+		}
+	}
+	assert!(!film.is_empty(), "opening Find asked no frames");
+	assert!(breaches.is_empty(), "{} frames; at rest {rest:?}:\n{}", film.len(), breaches.join("\n"));
+}

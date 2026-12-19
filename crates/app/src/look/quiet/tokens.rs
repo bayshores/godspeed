@@ -8,7 +8,7 @@ use crate::look::controls::{CardLook, ChoiceLook, DropLook, FieldLook, FoldLook,
 use crate::look::derive_theme::{contrast_ratio, ensure_contrast};
 use crate::look::glass::{Glass, GlassLooks, Light, Push, Rim};
 use crate::look::moves::{Breath, Curve, DialogMoves, DoneMoves, Hover, LessonMoves, MeterMoves, Move, Moves, PopMoves, Press, Pulse, Rise, SwapMoves};
-use crate::look::ground::Ground;
+use crate::look::ground::{Ground, start_gray};
 use crate::look::tint;
 use crate::look::tokens::{BarTones, ByWidth, DialogLook, Fonts, Radii, Ring, Sizes, Spacing, SpaceColors, Status, Surfaces, TextTiers, Tokens, TypeRole, TypeScale, hex};
 
@@ -58,7 +58,7 @@ pub(crate) fn tokens() -> Tokens {
 		active_spot: text.one,
 		tint: color,
 		ground: Ground::start(),
-		glass: glass_looks(color),
+		glass: glass_looks(color, Ground::start()),
 		fonts: Fonts { ui: "Geist", reading: "Literata".into(), mono: "Monaspace Neon" },
 		type_: base_type,
 		base_type,
@@ -171,27 +171,42 @@ pub(crate) fn words(color: Hsla) -> TextTiers {
 	}
 }
 
-/// The glass parts. The lit tile and the lesson carry a trace of the space's color, which
-/// `Tokens::follow_tint` keeps in step with the window's tint. A key's glass has a stronger light
-/// from above than a box's and a clear rim at its top, so it reads as a thing to press, with no
-/// shadow, lip or color of its own.
-fn glass_looks(color: Hsla) -> GlassLooks {
+/// The glass parts for the window's tint `color` over `ground`. The lit tile and the lesson carry
+/// a trace of the space's color, and on a picture a key's glass is frosted (`frost`), which
+/// `Tokens::follow_tint` keeps in step. A key's glass has a stronger light from above than a box's
+/// and a clear rim at its top, so it reads as a thing to press, with no shadow, lip or color of
+/// its own.
+pub(crate) fn glass_looks(color: Hsla, ground: Ground) -> GlassLooks {
 	let rim = |top: f32, bottom: f32| Some(Rim { top: white(top), bottom: white(bottom) });
 	let trace = Some(color.opacity(TRACE));
 	let part = |fill: Hsla, light: Light, tint: Option<Hsla>, rim: Option<Rim>, radius: f32| Glass::new(fill, light, tint, rim, px(radius));
-	let tile = part(white(0.07), KEY_LIGHT, None, rim(0.24, 0.06), 10.);
+	let frost = frost(ground);
+	let key = |fill: Hsla, tint: Option<Hsla>, rim: Option<Rim>, radius: f32| Glass { frost, ..part(fill, KEY_LIGHT, tint, rim, radius) };
+	let tile = key(white(TILE_WHITE), None, rim(0.24, 0.06), 10.);
 	GlassLooks {
 		tile,
-		lit: part(white(0.145), KEY_LIGHT, trace, rim(0.28, 0.08), 10.),
-		lesson: part(white(0.14), KEY_LIGHT, trace, rim(0.24, 0.06), 15.),
+		lit: key(white(0.145), trace, rim(0.28, 0.08), 10.),
+		lesson: key(white(0.14), trace, rim(0.24, 0.06), 15.),
 		well: part(black(0.20), BOX_LIGHT, None, None, 13.),
 		well_focus: part(black(0.30), BOX_LIGHT, None, rim(0.32, 0.10), 13.),
 		card: part(white(0.07), BOX_LIGHT, None, None, 12.),
 		list_row: part(white(0.), BOX_LIGHT, None, None, 12.),
 		panel: Glass::panel(black(0.20), BOX_LIGHT, None, rim(0.18, 0.05), px(22.)),
 		danger: Glass { fill: hex(0xa83232).opacity(0.40), ..tile },
-		push: Push { hover: 0.10, press: 0.18, rim: Rim { top: white(0.30), bottom: white(0.08) }, tile_scale: 0.985, solid_step: 0.18 },
+		push: Push { hover: 0.10, press: 0.18, rim: Rim { top: white(0.30), bottom: white(0.08) }, press_in: 1., solid_step: 0.18 },
 	}
+}
+
+/// A plain key's white over its ground.
+const TILE_WHITE: f32 = 0.07;
+
+/// The gray a key lays under its fill on `ground` (`Ground::frost`): on a picture below the start
+/// darkness, the gray under which a plain key shows the page's gray at the start darkness. So the
+/// key holds the picture's colors back, and where it lightens a key, over a dark part of the
+/// picture, the key's words stand on no lighter a ground than that page.
+fn frost(ground: Ground) -> Option<Hsla> {
+	let share = ground.frost();
+	(share > 0.).then(|| gpui_kit::hsla(0., 0., (start_gray() - TILE_WHITE) / (1. - TILE_WHITE), share))
 }
 
 /// A box's light from above: its fill lighter at its top and darker at its bottom by as much.
@@ -201,7 +216,7 @@ const BOX_LIGHT: Light = Light { top: 0.02, bottom: 0.02 };
 const KEY_LIGHT: Light = Light { top: 0.025, bottom: 0.045 };
 
 /// How much of the space's color the lit tile and the lesson carry over their white.
-pub(crate) const TRACE: f32 = 0.05;
+const TRACE: f32 = 0.05;
 
 fn spacing() -> Spacing {
 	Spacing {

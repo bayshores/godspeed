@@ -224,7 +224,7 @@ fn paint_cluster_stars(st: &PaintState, k: &Cluster, ctx: StarCtx<'_>, window: &
 	let (view_w, view_h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
 	let tokens = &cx.look().tokens;
 	let press = st.pressed.as_ref().filter(|(id, _)| !st.near && *id == k.topic_id).map_or(0., |&(_, share)| share);
-	let squeeze = press::scale(press, cx);
+	let squeeze = press::scale(press, cx).of(2. * k.r * st.proj.k);
 	let white = tokens.glass.push.press * press;
 	let hub = st.proj.screen(k.cx, k.cy);
 	let star_side = (st.scene.sky.s * st.proj.k).clamp(2.5, STAR_CAP) * squeeze;

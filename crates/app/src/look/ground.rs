@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use gpui_kit::{Hsla, RenderImage, rgb};
 use gs_core::contracts::oklch::{Oklch, oklch_of, rgb_of};
-use gs_core::records::settings_look::{BACKGROUND_MAX_LIGHTNESS, DARKNESS_MAX, DARKNESS_START, FOG_COLOR_START, FOG_LIGHTEST_GRAY};
+use gs_core::records::settings_look::{BACKGROUND_MAX_LIGHTNESS, DARKNESS_LEAST, DARKNESS_MAX, DARKNESS_START, FOG_COLOR_START, FOG_LIGHTEST_GRAY};
 
 use super::tint::{layer, seen};
 
@@ -94,6 +94,9 @@ pub(crate) struct Ground {
 	pub(crate) darkness: f32,
 	/// The fog's color washed over the darkness, where the background is the fog.
 	wash: Option<Hsla>,
+	/// Whether the background is a picture, the learner's or the desktop, whose colors show
+	/// through a key's glass.
+	pictured: bool,
 }
 
 impl Ground {
@@ -110,7 +113,7 @@ impl Ground {
 			_ => None,
 		};
 		let in_part = if matches!(backdrop, Backdrop::SeeThrough) { plate_gray() } else { under };
-		Ground { under, in_part, darkness, wash }
+		Ground { under, in_part, darkness, wash, pictured: matches!(backdrop, Backdrop::Picture(_) | Backdrop::SeeThrough) }
 	}
 
 	/// The fog at the darkness a new learner starts with.
@@ -139,6 +142,26 @@ impl Ground {
 	pub(crate) fn wash(self) -> Option<Hsla> {
 		self.wash
 	}
+
+	/// How much of its frost gray a key's glass lays under its own fill, so a picture's colors
+	/// behind it are held back and its edge reads: `FROST_MOST` at the least darkness, none from
+	/// the start darkness on, where the darkness holds the picture back itself. The fog and a
+	/// plain color are even, so a key on them needs none.
+	pub(crate) fn frost(self) -> f32 {
+		if !self.pictured {
+			return 0.;
+		}
+		let (least, start) = (DARKNESS_LEAST as f32, DARKNESS_START as f32);
+		FROST_MOST * ((start - self.darkness) / (start - least)).clamp(0., 1.)
+	}
+}
+
+/// The most of its frost gray a key lays under its fill over a picture.
+const FROST_MOST: f32 = 0.7;
+
+/// The page's gray at the start darkness, 0 to 1, as a picture's page is judged there.
+pub(crate) fn start_gray() -> f32 {
+	FOG_LIGHTEST * (1. - DARKNESS_START as f32)
 }
 
 /// How dark the panel reads inside, its own shadow under its fill: black 40% as seen.

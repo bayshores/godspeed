@@ -28,6 +28,9 @@ pub(crate) struct Glass {
 	pub(crate) radius: Pixels,
 	/// The panel's one soft shadow lies under it.
 	pub(crate) shadow: bool,
+	/// For a key's glass: the gray laid under its fill where it stands on the learner's picture or
+	/// the desktop (`Ground::frost`), so their colors stay back behind it.
+	pub(crate) frost: Option<Hsla>,
 	/// Whether this glass belongs to the panel family (held to 4.5 in the looks sweep, whatever
 	/// fill opacity a dialog, menu, notice or overlay gives it).
 	#[cfg(all(test, target_os = "macos"))]
@@ -37,28 +40,29 @@ pub(crate) struct Glass {
 impl Glass {
 	pub(crate) const fn new(fill: Hsla, light: Light, tint: Option<Hsla>, rim: Option<Rim>, radius: Pixels) -> Self {
 		#[cfg(all(test, target_os = "macos"))]
-		return Self { fill, light, tint, rim, radius, shadow: false, panel: false };
+		return Self { fill, light, tint, rim, radius, shadow: false, frost: None, panel: false };
 		#[cfg(not(all(test, target_os = "macos")))]
-		Self { fill, light, tint, rim, radius, shadow: false }
+		Self { fill, light, tint, rim, radius, shadow: false, frost: None }
 	}
 
 	pub(crate) const fn panel(fill: Hsla, light: Light, tint: Option<Hsla>, rim: Option<Rim>, radius: Pixels) -> Self {
 		#[cfg(all(test, target_os = "macos"))]
-		return Self { fill, light, tint, rim, radius, shadow: true, panel: true };
+		return Self { fill, light, tint, rim, radius, shadow: true, frost: None, panel: true };
 		#[cfg(not(all(test, target_os = "macos")))]
-		Self { fill, light, tint, rim, radius, shadow: true }
+		Self { fill, light, tint, rim, radius, shadow: true, frost: None }
 	}
 }
 
 /// What a part gains under the pointer and pressed: white over its fill, its rim brightening, and
-/// the scale a press squeezes every key and tile to. A solid lit part, where white cannot show,
+/// how far a press squeezes every key and tile. A solid lit part, where white cannot show,
 /// steps `solid_step` of the way toward the glass instead.
 #[derive(Clone, Copy)]
 pub(crate) struct Push {
 	pub(crate) hover: f32,
 	pub(crate) press: f32,
 	pub(crate) rim: Rim,
-	pub(crate) tile_scale: f32,
+	/// The points each end of a part's longer side comes in at a full press.
+	pub(crate) press_in: f32,
 	pub(crate) solid_step: f32,
 }
 

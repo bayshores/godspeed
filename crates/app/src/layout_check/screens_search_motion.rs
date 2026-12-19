@@ -167,8 +167,8 @@ fn a_row_answers_a_press_with_a_whiter_tone_and_a_squeeze_that_lets_go() {
 	settle(&mut cx, window);
 	let row = cx.update_window(window, |_, window, _| window.find(ctl("search", "lesson-chat_many_1")).bounds()).unwrap();
 	let at = row.center();
-	// An empty place in the row's middle, and its first column.
-	let (middle, edge) = ((f32::from(at.x), f32::from(at.y)), (f32::from(row.left()) + 1., f32::from(at.y)));
+	// An empty place in the row's middle, and its first half point, which a press squeezes off.
+	let (middle, edge) = ((f32::from(at.x), f32::from(at.y)), (f32::from(row.left()) + 0.5, f32::from(at.y)));
 	send(&mut cx, window, PlatformInput::MouseMove(MouseMoveEvent { position: at, ..Default::default() }));
 	let under_pointer = (light(&mut cx, window, "search-row-over", middle), light(&mut cx, window, "search-row-over-edge", edge));
 	send(&mut cx, window, PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: at, click_count: 1, ..Default::default() }));

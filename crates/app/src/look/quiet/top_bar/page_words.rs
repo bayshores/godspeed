@@ -69,6 +69,8 @@ struct Grows {
 	width: Channel,
 	grown: bool,
 	shrinking: Option<SlotDraw>,
+	/// Its width when it began to grow with the words' slide, and how far they had slid then.
+	held: Option<(f32, f32)>,
 }
 
 /// Where a word's room was when it began to follow the words' slide, how far they had slid then,
@@ -99,7 +101,7 @@ struct Slot {
 impl Slot {
 	fn new(word: BarWord, open: bool, now: f64, cx: &App) -> Slot {
 		let share = if open { 1. } else { 0. };
-		let grows = word.grown.map(|grown| Grows { width: Channel::at(f64::from(word.width), GROWN, now), grown, shrinking: None });
+		let grows = word.grown.map(|grown| Grows { width: Channel::at(f64::from(word.width), GROWN, now), grown, shrinking: None, held: None });
 		Slot { width: word.width, draw: word.draw, coming: true, room: Channel::at(share, REST, now), held: None, tone_from: share as f32, turned: Moment::now(cx), grows }
 	}
 
@@ -114,15 +116,28 @@ impl Slot {
 				}
 				grows.grown = grown;
 			}
-			(grows, grown) => *grows = grown.map(|grown| Grows { width: Channel::at(f64::from(word.width), GROWN, now), grown, shrinking: None }),
+			(grows, grown) => *grows = grown.map(|grown| Grows { width: Channel::at(f64::from(word.width), GROWN, now), grown, shrinking: None, held: None }),
 		}
 		self.width = word.width;
 		self.draw = word.draw;
 	}
 
-	/// Its width now: a growing word's on its way, any other's at rest.
-	fn shown(&mut self, now: f64, window: &mut Window, cx: &App) -> f32 {
+	/// Its width now: a growing word's on its way, any other's at rest. While the bar moves to two
+	/// lines (`slid`) a word grows with the words' slide, as a word's room opens, so it waits while
+	/// the tabs drop and never grows over them.
+	fn shown(&mut self, now: f64, slid: Option<(bool, f32)>, window: &mut Window, cx: &App) -> f32 {
 		let Some(grows) = &mut self.grows else { return self.width };
+		let at = grows.width.advance(now) as f32;
+		if let Some((true, slid)) = slid
+			&& (grows.held.is_some() || (at - self.width).abs() > GROWN as f32)
+		{
+			let (from, from_slid) = *grows.held.get_or_insert((at, slid));
+			let left = 1. - from_slid;
+			let width = if left <= 0. { self.width } else { from + (self.width - from) * ((slid - from_slid) / left).clamp(0., 1.) };
+			grows.width = Channel::at(f64::from(width), GROWN, now);
+			return width;
+		}
+		grows.held = None;
 		let spring = (!cx.reduce_motion()).then_some(ZEN);
 		grows.width.to(f64::from(self.width), spring, now);
 		let width = grows.width.advance(now) as f32;
@@ -254,7 +269,7 @@ impl Gathered {
 				kept.slots.remove(&key);
 				continue;
 			}
-			let width = slot.shown(now, window, cx);
+			let width = slot.shown(now, slid, window, cx);
 			let is_shrinking = slot.grows.as_ref().is_some_and(|grows| grows.shrinking.is_some());
 			let growing = is_shrinking || (width - slot.width).abs() > GROWN as f32;
 			// Hide entering and leaving words before the slot clip reaches their letters, Find among
