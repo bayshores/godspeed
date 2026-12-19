@@ -9,7 +9,6 @@ use gs_services::app::window_page::{WindowPage, set_window_page};
 
 use super::Frame;
 use crate::bridge;
-use crate::derive::space_page::landing;
 use crate::kit::bar_sheet;
 use crate::kit::notice::NoticeSpec;
 use crate::pages::ask::ask_draft_key;
@@ -62,8 +61,7 @@ impl Frame {
 	/// way into a space asks this, but a key that names its page (the Progress menu item, the
 	/// Graph's way back), and a move that needs the page itself (the Ask box, an open file, a mock).
 	pub(crate) fn space_landing(&self, id: &SharedString, cx: &App) -> Place {
-		let data = self.feed.read(cx).data();
-		landing(id, data.progress.get(id).and_then(Read::ready).zip(data.lessons.ready().map(Vec::as_slice)))
+		self.feed.read(cx).data().space_landing(id, None)
 	}
 
 	/// Opens the space `id` where it lands.
@@ -84,12 +82,12 @@ impl Frame {
 		self.go(place, cx);
 	}
 
-	/// Opens `space` while it is open, or else goes to the start place.
-	pub(crate) fn go_space_or_start(&mut self, space: Option<SharedString>, cx: &mut Context<Self>) {
-		match space.filter(|id| self.space_is_open(id, cx)) {
-			Some(id) => self.open_space(&id, cx),
-			None => self.go_start(cx),
-		}
+	/// After the chat or mock `removed` left `space`, opens `space` while it is open, else the start
+	/// space, where it lands without `removed`: the lists read before it went may still hold it.
+	pub(crate) fn open_space_after_removing(&mut self, space: Option<SharedString>, removed: Option<&str>, cx: &mut Context<Self>) {
+		let space = space.filter(|id| self.space_is_open(id, cx)).or_else(|| self.start_space(cx));
+		let place = space.map_or(Place::NewSpace, |id| self.feed.read(cx).data().space_landing(&id, removed));
+		self.go(place, cx);
 	}
 
 	/// Takes a window that just opened to the start place once the launch settings, the spaces, and
@@ -364,6 +362,8 @@ impl Frame {
 				let view = self.view_state.state();
 				self.lesson.update(cx, |lesson, cx| lesson.open_chat(chat_id.clone(), hint, first_line, drafts, view, cx));
 				if let Some(sp_id) = self.lesson_space_id(chat_id, cx) {
+					// A chat in a space is in that space, as its page is: the window starts there next.
+					self.set_active_space(Some(sp_id.clone()), cx);
 					self.progress.update(cx, |progress, _| progress.open(&sp_id));
 					if let Some(open) = self.view_state.state().open_right_file(&sp_id).cloned() {
 						self.files.update(cx, |files, cx| files.preview_space_file_at(&sp_id, open.file_id, open.page, cx));

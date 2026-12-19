@@ -95,11 +95,17 @@ impl Listed {
 
 /// Where opening the space `space_id` lands: its one chat when that chat is all its sidebar lists
 /// (`Listed`), else its page. `read` is its progress and every chat's summary; until both are read
-/// what it holds is unknown, and it lands on its page.
-pub(crate) fn landing(space_id: &SharedString, read: Option<(&SpaceProgress, &[LessonSummary])>) -> Place {
-	let only_chat = read.map(|(progress, chats)| Listed::of(space_id, progress, chats)).and_then(|listed| match (listed.chats.as_slice(), listed.others) {
-		([chat], 0) => Some(chat.clone()),
-		_ => None,
+/// what it holds is unknown, and it lands on its page. `removed` is a chat or mock just removed,
+/// which `read` may still hold, so it is left out.
+pub(crate) fn landing(space_id: &SharedString, read: Option<(&SpaceProgress, &[LessonSummary])>, removed: Option<&str>) -> Place {
+	let only_chat = read.and_then(|(progress, chats)| {
+		let listed = Listed::of(space_id, progress, chats);
+		let removed_mocks = progress.made_mocks.iter().filter(|mock| Some(mock.id.as_ref()) == removed).count();
+		let mut left = listed.chats.into_iter().filter(|chat| Some(chat.as_ref()) != removed);
+		match (left.next(), left.next(), listed.others - removed_mocks) {
+			(Some(chat), None, 0) => Some(chat),
+			_ => None,
+		}
 	});
 	only_chat.map_or_else(|| Place::Space { id: space_id.clone(), page: SpacePage::Progress }, Place::SavedLesson)
 }
@@ -470,19 +476,26 @@ mod tests {
 		let space: SharedString = "spc_new".into();
 		let page = Place::Space { id: space.clone(), page: SpacePage::Progress };
 		let bare = SpaceProgress::default();
-		assert_eq!(landing(&space, Some((&bare, &[]))), page, "an empty space opened somewhere but its page");
-		assert_eq!(landing(&space, Some((&bare, &[chat("chat_a")]))), Place::SavedLesson("chat_a".into()));
-		assert_eq!(landing(&space, None), page, "a space not read yet opened into a chat");
-		assert_eq!(landing(&space, Some((&bare, &[chat("chat_a"), chat("chat_b")]))), page, "a space with two chats opened into one");
+		assert_eq!(landing(&space, Some((&bare, &[])), None), page, "an empty space opened somewhere but its page");
+		assert_eq!(landing(&space, Some((&bare, &[chat("chat_a")])), None), Place::SavedLesson("chat_a".into()));
+		assert_eq!(landing(&space, None, None), page, "a space not read yet opened into a chat");
+		assert_eq!(landing(&space, Some((&bare, &[chat("chat_a"), chat("chat_b")])), None), page, "a space with two chats opened into one");
 		// A lesson of the space and its chat summary are one chat.
 		let lesson = SpaceProgress::from_payload(&gs_json::json!({ "lessons": [{ "chatId": "chat_a", "title": "Limits" }] }));
-		assert_eq!(landing(&space, Some((&lesson, &[chat("chat_a")]))), Place::SavedLesson("chat_a".into()));
-		assert_eq!(landing(&space, Some((&lesson, &[]))), Place::SavedLesson("chat_a".into()), "a lesson with no summary yet is still the space's one chat");
+		assert_eq!(landing(&space, Some((&lesson, &[chat("chat_a")])), None), Place::SavedLesson("chat_a".into()));
+		assert_eq!(landing(&space, Some((&lesson, &[])), None), Place::SavedLesson("chat_a".into()), "a lesson with no summary yet is still the space's one chat");
 		let file = crate::records::files::parse_space_file(&gs_json::json!({ "id": "f1", "name": "Notes.pdf", "relPath": "Notes.pdf", "kind": "study", "origin": "folder", "status": "ready" }));
 		let with_file = SpaceProgress { space_files: vec![file.clone()], ..SpaceProgress::default() };
-		assert_eq!(landing(&space, Some((&with_file, &[chat("chat_a")]))), page, "a space with a chat and a file opened into the chat");
+		assert_eq!(landing(&space, Some((&with_file, &[chat("chat_a")])), None), page, "a space with a chat and a file opened into the chat");
 		let only_file = SpaceProgress { space_files: vec![file], ..SpaceProgress::default() };
-		assert_eq!(landing(&space, Some((&only_file, &[]))), page, "a space with one file opened somewhere but its page");
+		assert_eq!(landing(&space, Some((&only_file, &[])), None), page, "a space with one file opened somewhere but its page");
+		// A chat or mock just removed, which what is read may still hold, is left out.
+		assert_eq!(landing(&space, Some((&lesson, &[chat("chat_a")])), Some("chat_a")), page, "a space opened into the chat just removed");
+		assert_eq!(landing(&space, Some((&bare, &[chat("chat_a"), chat("chat_b")])), Some("chat_a")), Place::SavedLesson("chat_b".into()));
+		let mock = crate::records::progress::MadeMock::from_summaries(&[gs_json::json!({ "id": "m1", "n": 1, "state": "running", "format": { "questions": 5 } })], &std::collections::HashMap::new(), "Probability");
+		let with_mock = SpaceProgress { made_mocks: mock, ..SpaceProgress::default() };
+		assert_eq!(landing(&space, Some((&with_mock, &[chat("chat_a")])), None), page, "a space with a chat and a mock opened into the chat");
+		assert_eq!(landing(&space, Some((&with_mock, &[chat("chat_a")])), Some("m1")), Place::SavedLesson("chat_a".into()), "the mock just removed still kept the space on its page");
 	}
 
 	#[test]

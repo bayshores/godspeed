@@ -146,13 +146,15 @@ impl Frame {
 	}
 
 	/// Opens `page` in the active space when one is open; otherwise opens the Graph of all spaces
-	/// for `Graph`, or the start place for `Progress`.
+	/// for `Graph`, or the start space's page for `Progress`, which names the page and so never
+	/// lands in a chat, else the "+" page.
 	pub(crate) fn go_space_page(&mut self, page: SpacePage, cx: &mut Context<Self>) {
-		match (self.active_space(cx), page) {
-			(Some(id), page) => self.go(Place::Space { id, page }, cx),
-			(None, SpacePage::Graph) => self.go(Place::Graph, cx),
-			(None, SpacePage::Progress) => self.go_start(cx),
-		}
+		let place = match (self.active_space(cx), page) {
+			(Some(id), page) => Place::Space { id, page },
+			(None, SpacePage::Graph) => Place::Graph,
+			(None, SpacePage::Progress) => self.start_space(cx).map_or(Place::NewSpace, |id| Place::Space { id, page: SpacePage::Progress }),
+		};
+		self.go(place, cx);
 	}
 
 	/// Opens `space`'s page for a new chat, closing the sidebar that lies over it, and the space's open

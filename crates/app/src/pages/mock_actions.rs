@@ -306,7 +306,7 @@ impl MockPage {
 		cx.notify();
 	}
 
-	/// Removes the mock and returns to its deadline (or the space's Deadlines page).
+	/// Removes the mock and returns to its deadline, or else opens its space where it lands.
 	pub(crate) fn remove_mock(&mut self, cx: &mut Context<Self>) {
 		if self.action_busy {
 			return;
@@ -314,7 +314,7 @@ impl MockPage {
 		let Some(app) = self.app.clone() else { return };
 		let (expected_space, expected_mock) = (self.space_id.clone(), self.mock_id.clone());
 		let (space_id, mock_id) = (expected_space.to_string(), expected_mock.to_string());
-		let back = self.back_place();
+		let deadline = self.view.ready().and_then(|view| view.deadline_id.clone());
 		self.action_busy = true;
 		self.action_error = None;
 		cx.notify();
@@ -328,9 +328,9 @@ impl MockPage {
 					this.confirm_remove = false;
 					if let Some(frame) = this.frame.upgrade() {
 						cx.defer(move |cx| {
-							frame.update(cx, |frame, cx| match back {
-								Place::Space { id, .. } => frame.open_space(&id, cx),
-								back => frame.go(back, cx),
+							frame.update(cx, |frame, cx| match deadline {
+								Some(id) => frame.go(Place::Deadline(id), cx),
+								None => frame.open_space_after_removing(Some(expected_space), Some(&expected_mock), cx),
 							});
 						});
 					}

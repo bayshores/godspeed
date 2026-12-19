@@ -3,7 +3,7 @@
 //! long lesson title all on the lit tab.
 
 use std::collections::BTreeMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, Bounds, HeadlessAppContext, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, PlatformInput, SharedString, px, size};
@@ -19,8 +19,10 @@ use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::magnifier::Camera;
 use crate::os::menus::{GoProgress, ZoomIn, ZoomOut};
+use crate::pages::lesson_panels::LessonDialogKind;
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
+use crate::records::feed::Snapshot;
 use crate::records::progress::SpaceProgress;
 
 #[test]
@@ -375,21 +377,23 @@ fn folded_tab_part(name: &str, shown: &BoxMap) -> bool {
 	}
 }
 
+/// The two full spaces, where the sparse one lists only the chat `chat_only`.
+fn one_chat_in_sparse(_: Instant) -> Snapshot {
+	let mut data = two_full(clock::now_ms());
+	data.progress.insert(SPARSE.into(), Read::Ready(SpaceProgress::default()));
+	if let Read::Ready(chats) = &mut data.lessons {
+		chats.retain(|chat| chat.space_id.as_deref() != Some(SPARSE));
+		chats.push(LessonSummary { id: "chat_only".into(), title: "Vectors".into(), space_id: Some(SPARSE.into()), updated_at: "2026-12-16T10:00:00Z".into(), folder: None });
+	}
+	data
+}
+
 /// A space whose sidebar lists only one chat opens into that chat from its tab, and its tab pressed
-/// in that chat keeps it there. The Progress menu item, which names the page, still opens the page.
+/// in that chat keeps it there. That space is now the one the window starts in. The Progress menu
+/// item, which names the page, still opens the page.
 #[test]
 fn a_tab_opens_a_space_that_lists_only_one_chat_into_that_chat() {
-	let now = clock::now_ms();
-	let one_chat = move |_| {
-		let mut data = two_full(now);
-		data.progress.insert(SPARSE.into(), Read::Ready(SpaceProgress::default()));
-		if let Read::Ready(chats) = &mut data.lessons {
-			chats.retain(|chat| chat.space_id.as_deref() != Some(SPARSE));
-			chats.push(LessonSummary { id: "chat_only".into(), title: "Vectors".into(), space_id: Some(SPARSE.into()), updated_at: "2026-12-16T10:00:00Z".into(), folder: None });
-		}
-		data
-	};
-	let (mut cx, window, frame) = open(1440., one_chat, Place::Space { id: FULL.into(), page: SpacePage::Progress });
+	let (mut cx, window, frame) = open(1440., one_chat_in_sparse, Place::Space { id: FULL.into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
 	let tab = ctl("nav", &format!("space-{SPARSE}"));
 	let chat = Place::SavedLesson("chat_only".into());
@@ -398,7 +402,29 @@ fn a_tab_opens_a_space_that_lists_only_one_chat_into_that_chat() {
 		settle(&mut cx, window);
 		assert_eq!(cx.update(|cx| frame.read(cx).place()), chat, "the {press} press of the tab left the space's one chat");
 	}
+	assert_eq!(cx.update(|cx| frame.read(cx).last_space().cloned()), Some(SPARSE.into()), "the space opened into its chat is not the one the window starts in");
 	cx.update_window(window, |_, window, cx| window.dispatch_action(Box::new(GoProgress), cx)).unwrap();
 	settle(&mut cx, window);
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Space { id: SPARSE.into(), page: SpacePage::Progress }, "the Progress menu item did not open the space's page");
+}
+
+/// Deleting the only chat of a space leaves for the space's page, though the chat list read before
+/// the delete still holds the chat.
+#[test]
+fn deleting_the_only_chat_of_a_space_opens_its_page() {
+	let (mut cx, window, frame) = open(1440., one_chat_in_sparse, Place::Space { id: FULL.into(), page: SpacePage::Progress });
+	settle(&mut cx, window);
+	cx.update_window(window, |_, window, cx| window.click(ctl("nav", &format!("space-{SPARSE}")), cx)).unwrap();
+	settle(&mut cx, window);
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson("chat_only".into()));
+	let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
+	cx.update_window(window, |_, window, cx| {
+		lesson.update(cx, |page, cx| {
+			page.open_dialog(LessonDialogKind::DeleteLesson, window, cx);
+			page.confirm_dialog(window, cx);
+		});
+	})
+	.unwrap();
+	settle(&mut cx, window);
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Space { id: SPARSE.into(), page: SpacePage::Progress }, "deleting the space's only chat did not open the space's page");
 }

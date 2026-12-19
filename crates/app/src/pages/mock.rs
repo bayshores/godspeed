@@ -507,8 +507,7 @@ impl MockPage {
 			.collect()
 	}
 
-	/// Destination when clicking the deadline link or after removing the mock: the deadline, else
-	/// the space's page, which stands for the space wherever it lands.
+	/// Destination when clicking the deadline link: the deadline, else the space's page.
 	pub(crate) fn back_place(&self) -> Place {
 		if let Some(id) = self.view.ready().and_then(|v| v.deadline_id.clone()) {
 			return Place::Deadline(id);

@@ -25,7 +25,8 @@ use super::spaces::Space;
 use super::ticks::Ticks;
 use crate::bridge;
 use crate::derive::search::LessonSummary;
-use crate::derive::space_page::{Held, Listed, empty_page};
+use crate::derive::space_page::{Held, Listed, empty_page, landing};
+use crate::pages::Place;
 use crate::sound::SoundSettings;
 
 /// The events after which some read is out of date.
@@ -121,6 +122,12 @@ impl Snapshot {
 		let unread = SpaceProgress::default();
 		let progress = self.progress.get(space_id).and_then(Read::ready).unwrap_or(&unread);
 		Listed::of(space_id, progress, self.lessons.ready().map(Vec::as_slice).unwrap_or(&[]))
+	}
+
+	/// Where opening `space_id` lands (`space_page::landing`), with the chat or mock `removed` left
+	/// out; what is not read yet keeps it on its page.
+	pub(crate) fn space_landing(&self, space_id: &SharedString, removed: Option<&str>) -> Place {
+		landing(space_id, self.progress.get(space_id).and_then(Read::ready).zip(self.lessons.ready().map(Vec::as_slice)), removed)
 	}
 
 	/// True when `space_id` holds nothing, as its page's one question says. What is not read yet

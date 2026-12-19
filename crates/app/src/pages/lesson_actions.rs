@@ -329,7 +329,8 @@ impl LessonPage {
 		let Some(app) = self.app.clone() else {
 			modal.open.close(window, cx);
 			if let Some(frame) = self.frame.upgrade() {
-				cx.defer(move |cx| frame.update(cx, |frame, cx| frame.go_space_or_start(return_space, cx)));
+				let removed = self.chat_id.clone();
+				cx.defer(move |cx| frame.update(cx, |frame, cx| frame.open_space_after_removing(return_space, removed.as_deref(), cx)));
 			}
 			cx.notify();
 			return;
@@ -350,7 +351,7 @@ impl LessonPage {
 					}
 					page.feed.update(cx, |feed, cx| feed.read_lessons(cx));
 					if let Some(frame) = page.frame.upgrade() {
-						cx.defer(move |cx| frame.update(cx, |frame, cx| frame.go_space_or_start(return_space, cx)));
+						cx.defer(move |cx| frame.update(cx, |frame, cx| frame.open_space_after_removing(return_space, Some(&chat_id), cx)));
 					}
 					cx.notify();
 				}
