@@ -135,6 +135,21 @@ fn step_frame(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
 }
 
+/// One frame of a 120 Hz screen in a quiet window: the clock moves a frame and the window draws
+/// only if the frame before asked for one. Whether it drew.
+fn step_asked(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> bool {
+	cx.background_executor.advance_clock(FRAME);
+	cx.run_until_parked();
+	cx.update_window(window, |_, window, cx| {
+		let asked = window.simulate_next_frame(cx) > 0;
+		if asked {
+			window.draw(cx).clear(cx);
+		}
+		asked
+	})
+	.unwrap()
+}
+
 /// As `open`, in a window of `window`.
 fn open_in(window: Size<Pixels>, data: impl FnOnce(Instant) -> Snapshot, place: Place) -> (HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
 	open_frame(window, data, place, true)

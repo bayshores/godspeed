@@ -7,6 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, ElementId, TestSupportExt as _, Window, div, px};
 
 use crate::kit::clipping;
+use crate::kit::words::Words;
 use crate::look::ActiveLook as _;
 use crate::look::moves::Move;
 use crate::motion::words::{Layer, Mixed, Pace, WordsChange};
@@ -14,6 +15,9 @@ use crate::motion::{self, Travel, redraw_next_frame, seconds_since};
 
 /// What a layer's parts are named in: the newest layer's, live, in the page; one a switch replaces
 /// in a name of its own from the change that brought it, so no two parts of a frame share a name.
+/// Words a layer on its way out draws go through `words`, which leaves them unnamed: old and new
+/// words that cross where they stand lie over each other, which the layout gate would count as text
+/// over text.
 pub(crate) struct Named {
 	pub(crate) live: bool,
 	pub(crate) page: String,
@@ -23,6 +27,11 @@ impl Named {
 	pub(crate) fn of<T>(page: &str, layer: &Layer<T>, live: bool) -> Named {
 		let page = if live { page.to_owned() } else { format!("{page}-leaving-{}", layer.change) };
 		Named { live, page }
+	}
+
+	/// `words` as this layer draws them: named `thing` in the page when live, unnamed when leaving.
+	pub(crate) fn words(&self, words: Words, thing: &str) -> AnyElement {
+		if self.live { words.named(&self.page, thing).into_any_element() } else { words.into_any_element() }
 	}
 }
 
