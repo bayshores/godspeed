@@ -309,6 +309,7 @@ mod tests {
 			let covers = &path["properties"]["topics"]["items"]["properties"]["covers"];
 			assert_eq!(covers["description"].as_str(), Some(SPACE_ARG_TEXT.path_covers), "{tool}");
 			assert_eq!(covers["maxLength"].as_f64(), Some(PATH_COVERS_MAX as f64), "{tool}");
+			assert_eq!(path["properties"]["topics"]["items"]["properties"]["after"]["description"].as_str(), Some(SPACE_ARG_TEXT.path_after), "{tool}");
 		}
 		let replies: Vec<&str> = input_schema("update_space").unwrap()["properties"]["replies"]["enum"].items().iter().filter_map(Json::as_str).collect();
 		assert_eq!(replies, Replies::ALL.map(Replies::as_str), "update_space takes every reply length by its saved name");

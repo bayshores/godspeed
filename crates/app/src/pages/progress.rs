@@ -31,7 +31,7 @@ use crate::motion::scroll::{self, Glide};
 use crate::records::Read;
 use crate::records::deadlines::{Deadline, Deadlines};
 use crate::records::feed::Feed;
-use crate::records::graph::TopicGraph;
+use crate::derive::space_sky::SkyTopics;
 use crate::records::progress::{DeadlineProgress, LessonRow, SpaceProgress};
 use crate::view_state::{OpenRightFile, RightTab, ViewState};
 
@@ -330,7 +330,7 @@ pub(crate) struct Shown {
 	/// Resolved `(name, optional path)` for `open_right_file`, when one is open.
 	pub(crate) open_file_meta: Option<(SharedString, Option<SharedString>)>,
 	/// The space's topics, which the sky behind its chats draws.
-	pub(crate) graph: Arc<TopicGraph>,
+	pub(crate) sky: Arc<SkyTopics>,
 }
 
 impl ProgressModel {
@@ -468,6 +468,6 @@ fn shown_space(
 		made,
 		left_files,
 		open_file_meta,
-		graph: progress.graph.clone(),
+		sky: progress.sky.clone(),
 	}
 }

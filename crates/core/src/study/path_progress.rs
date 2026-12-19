@@ -17,11 +17,12 @@ fn answer_identity(a: &Json) -> (&str, &str, &str) {
 	(a["chatId"].str_or_empty(), a["toolCallId"].str_or_empty(), a["answeredAt"].str_or_empty())
 }
 
-/// `{goal, topics: [{id, name, covers[, material], answered, right[, hinted], wrong, dontKnow,
-/// rate, status, color}], nextId}` for a saved path, over every graded answer of the space
-/// (reconciled with matching Graph topic answers without double-counting) and the plan nodes of
-/// today's Study sessions.
-pub(crate) fn path_progress(path: &Json, answers: &[&Json], graph_answers: &HashMap<&str, Vec<&Json>>, studied_today: &HashSet<String>, today: &str) -> Json {
+/// `{goal, topics: [{id, name, covers[, material][, after][, graphTopicId], answered, right[,
+/// hinted], wrong, dontKnow, rate, status, color}], nextId}` for a saved path, over every graded
+/// answer of the space (reconciled with the answers of the Graph topic of the same name,
+/// `graph_topics` by path topic, without double-counting) and the plan nodes of today's Study
+/// sessions.
+pub(crate) fn path_progress(path: &Json, answers: &[&Json], graph_topics: &HashMap<&str, &str>, graph_answers: &HashMap<&str, Vec<&Json>>, studied_today: &HashSet<String>, today: &str) -> Json {
 	let mut by_node: HashMap<&str, Vec<&Json>> = HashMap::new();
 	for a in answers {
 		if let Some(node) = a["nodeId"].as_str() {
@@ -34,7 +35,8 @@ pub(crate) fn path_progress(path: &Json, answers: &[&Json], graph_answers: &Hash
 		.map(|t| {
 			let id = t["id"].str_or_empty();
 			let direct = by_node.get(id).map_or(&[][..], Vec::as_slice);
-			let extra = graph_answers.get(id).map_or(&[][..], Vec::as_slice);
+			let graph_topic = graph_topics.get(id).copied();
+			let extra = graph_topic.and_then(|topic| graph_answers.get(topic)).map_or(&[][..], Vec::as_slice);
 			let combined: Vec<&Json> = if extra.is_empty() {
 				direct.to_vec()
 			} else {
@@ -63,6 +65,10 @@ pub(crate) fn path_progress(path: &Json, answers: &[&Json], graph_answers: &Hash
 				o.insert(key, t[key].clone());
 			}
 			o.insert_present("material", t.get("material"));
+			o.insert_present("after", t.get("after"));
+			if let Some(topic) = graph_topic {
+				o.insert("graphTopicId", topic);
+			}
 			tally.insert_into(&mut o);
 			o.insert("status", status.as_str());
 			o.insert("color", status_color(tally.rate, status));
@@ -97,7 +103,7 @@ mod tests {
 
 	fn next(answers: &[Json], today: &[&str]) -> Json {
 		let today_set: HashSet<String> = today.iter().map(|s| (*s).to_owned()).collect();
-		path_progress(&path(), &answers.iter().collect::<Vec<_>>(), &HashMap::new(), &today_set, "2026-11-16")["nextId"].clone()
+		path_progress(&path(), &answers.iter().collect::<Vec<_>>(), &HashMap::new(), &HashMap::new(), &today_set, "2026-11-16")["nextId"].clone()
 	}
 
 	#[test]
@@ -108,7 +114,7 @@ mod tests {
 			answer("pth_http", "right"),
 			answer("tpc_other", "wrong"),
 		];
-		let got = path_progress(&path(), &answers.iter().collect::<Vec<_>>(), &HashMap::new(), &HashSet::new(), "2026-11-16");
+		let got = path_progress(&path(), &answers.iter().collect::<Vec<_>>(), &HashMap::new(), &HashMap::new(), &HashSet::new(), "2026-11-16");
 		assert_eq!(
 			stringify(&got["topics"][0]),
 			r#"{"id":"pth_git","name":"Git","covers":"Commits.","answered":1,"right":1,"wrong":0,"dontKnow":0,"rate":1,"status":"shaky","color":"var(--lh-ramp-4)"}"#,
@@ -116,7 +122,7 @@ mod tests {
 		);
 		assert_eq!((got["topics"][1]["status"].clone(), got["topics"][2]["status"].clone()), (json!("weak"), json!("untested")));
 		let two_rights = [answer("pth_git", "right"), answer("pth_git", "right")];
-		let got2 = path_progress(&path(), &two_rights.iter().collect::<Vec<_>>(), &HashMap::new(), &HashSet::new(), "2026-11-16");
+		let got2 = path_progress(&path(), &two_rights.iter().collect::<Vec<_>>(), &HashMap::new(), &HashMap::new(), &HashSet::new(), "2026-11-16");
 		assert_eq!(got2["topics"][0]["status"], json!("strong"), "two right answers reach strong");
 		assert_eq!(got["goal"], json!("backend developer"));
 	}
@@ -133,5 +139,16 @@ mod tests {
 			answer("pth_sql", "right"), answer("pth_sql", "right"),
 		];
 		assert_eq!(next(&all, &[]), json!("pth_git"), "with every topic strong, the first");
+	}
+
+	#[test]
+	fn a_topic_names_what_it_builds_on_and_the_graph_topic_of_its_name() {
+		let path = json!({ "goal": "x", "topics": [{ "id": "pth_a", "name": "A", "covers": "c" }, { "id": "pth_b", "name": "B", "covers": "c", "after": ["pth_a"] }] });
+		let graph_right = answer("tpc_b", "right");
+		let graph_answers = HashMap::from([("tpc_b", vec![&graph_right])]);
+		let got = path_progress(&path, &[], &HashMap::from([("pth_b", "tpc_b")]), &graph_answers, &HashSet::new(), "2026-11-16");
+		assert_eq!((got["topics"][0].get("after"), got["topics"][0].get("graphTopicId")), (None, None));
+		assert_eq!((&got["topics"][1]["after"], &got["topics"][1]["graphTopicId"]), (&json!(["pth_a"]), &json!("tpc_b")));
+		assert_eq!(got["topics"][1]["answered"], json!(1), "the graph topic's answers count for it");
 	}
 }

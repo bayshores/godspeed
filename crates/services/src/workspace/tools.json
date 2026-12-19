@@ -391,7 +391,7 @@
 					"description": "Space's subject icon in the space switcher: \"cpu\" Computer science, \"code\" Programming, \"sigma\" Math, \"chart-line\" Statistics, \"atom\" Physics, \"flask-conical\" Chemistry, \"dna\" Biology, \"brain\" Psychology, \"landmark\" History, \"scale\" Law and politics, \"trending-up\" Economics, \"globe\" Geography, \"languages\" Languages, \"book-open\" Literature, \"palette\" Art, \"music\" Music. Pick the closest subject."
 				},
 				"path": {
-					"description": "Topics toward a goal with no syllabus, in order, in your own words. Sending it replaces the list; a topic keeps its progress while its name stays.",
+					"description": "The subject's map: about 20 to 30 topics toward the learner's goal, in the order to learn them, in your own words. Sending it replaces the list; a topic keeps its progress while its name stays.",
 					"type": "object",
 					"properties": {
 						"goal": {
@@ -424,6 +424,13 @@
 											"proof"
 										],
 										"description": "Optional topic kind: term, procedure, concept, or proof. Shapes how lessons teach and test it."
+									},
+									"after": {
+										"type": "array",
+										"items": {
+											"type": "string"
+										},
+										"description": "Names of the topics on this path that this one builds on. The learner's map draws a line from each."
 									}
 								},
 								"required": [
@@ -534,7 +541,7 @@
 					"description": "Space's subject icon in the space switcher: \"cpu\" Computer science, \"code\" Programming, \"sigma\" Math, \"chart-line\" Statistics, \"atom\" Physics, \"flask-conical\" Chemistry, \"dna\" Biology, \"brain\" Psychology, \"landmark\" History, \"scale\" Law and politics, \"trending-up\" Economics, \"globe\" Geography, \"languages\" Languages, \"book-open\" Literature, \"palette\" Art, \"music\" Music. Pick the closest subject."
 				},
 				"path": {
-					"description": "Topics toward a goal with no syllabus, in order, in your own words. Sending it replaces the list; a topic keeps its progress while its name stays.",
+					"description": "The subject's map: about 20 to 30 topics toward the learner's goal, in the order to learn them, in your own words. Sending it replaces the list; a topic keeps its progress while its name stays.",
 					"type": "object",
 					"properties": {
 						"goal": {
@@ -567,6 +574,13 @@
 											"proof"
 										],
 										"description": "Optional topic kind: term, procedure, concept, or proof. Shapes how lessons teach and test it."
+									},
+									"after": {
+										"type": "array",
+										"items": {
+											"type": "string"
+										},
+										"description": "Names of the topics on this path that this one builds on. The learner's map draws a line from each."
 									}
 								},
 								"required": [

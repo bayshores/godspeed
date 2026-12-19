@@ -15,7 +15,7 @@ use gpui_kit::{AnyElement, App, Bounds, ContentMask, ElementId, Entity, Font, Hs
 
 use crate::derive::graph::{Proj, Rect};
 use crate::derive::graph_layout::{NAME_LINE, NAME_PX};
-use crate::derive::space_sky::{CARD_H, SKY_NAME_PX, SkyPicture, SkyTopic, Stood, card_zone, dim_under, fog_bands, holds_sky, keeps_card, lay_out, places};
+use crate::derive::space_sky::{CARD_H, SKY_NAME_PX, SkyPicture, SkyTopic, SkyTopics, Stood, card_zone, dim_under, fog_bands, holds_sky, keeps_card, lay_out, places};
 use crate::frame::Frame;
 use crate::kit::graph::{REST_LINK_ALPHA, paint_star, star_hsla, stroke_polyline_partial};
 use crate::kit::words::{Role, Words, shape_single_line};
@@ -23,7 +23,6 @@ use crate::kit::{glass, keys, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::motion::moment::Moment;
 use crate::motion::{self, Travel, redraw_next_frame};
-use crate::records::graph::TopicGraph;
 
 /// Page prefix of the sky's test ids.
 const PAGE: &str = "sky";
@@ -32,7 +31,7 @@ const NAME_LINE_H: f32 = NAME_LINE * SKY_NAME_PX / NAME_PX;
 
 /// What the sky behind a chat is drawn from.
 pub(crate) struct SkyView<'a> {
-	pub(crate) graph: &'a Arc<TopicGraph>,
+	pub(crate) topics: &'a Arc<SkyTopics>,
 	/// The page's size, and how wide the glass stands in its middle this frame.
 	pub(crate) page: (f32, f32),
 	pub(crate) glass_w: f32,
@@ -40,9 +39,9 @@ pub(crate) struct SkyView<'a> {
 	pub(crate) frame: Entity<Frame>,
 }
 
-/// The layout the sky stands in, and the graph it was laid out from.
+/// The layout the sky stands in, and the topics it was laid out from.
 struct Laid {
-	graph: Arc<TopicGraph>,
+	topics: Arc<SkyTopics>,
 	picture: Rc<SkyPicture>,
 }
 
@@ -120,25 +119,25 @@ fn on_the_way(from: Option<&SetOut>, window: &mut Window, cx: &App) -> Option<Wa
 	from.map(|from| Way { old: from.old.clone(), stood: from.stood.clone(), at: from.began.at(cx.look().moves.glide, Duration::ZERO, Travel::Place, window, cx) })
 }
 
-/// Lays the sky out anew when its graph changed or its bands came to rest at another size, and
+/// Lays the sky out anew when its topics changed or its bands came to rest at another size, and
 /// works out where each topic stands this frame.
 fn this_frame(view: &SkyView<'_>, state: &Entity<SkyState>, bands: [Rect; 2], room: bool, shown: f32, window: &mut Window, cx: &mut App) -> Option<Drawn> {
 	let size = (bands[0].x1 - bands[0].x0, bands[0].y1 - bands[0].y0);
 	let (laid, last, travel) = {
 		let state = state.read(cx);
-		(state.laid.as_ref().map(|laid| (laid.graph.clone(), laid.picture.clone())), state.last, state.travel.clone())
+		(state.laid.as_ref().map(|laid| (laid.topics.clone(), laid.picture.clone())), state.last, state.travel.clone())
 	};
 	let resting = last == Some(size);
 	let other_size = laid.as_ref().is_some_and(|(_, picture)| (picture.band.0 - size.0).abs() > 0.5 || (picture.band.1 - size.1).abs() > 0.5);
-	// Each reload of the space's progress brings a new graph; only one that differs is laid out.
-	let new_graph = laid.as_ref().is_none_or(|(graph, _)| !Arc::ptr_eq(graph, view.graph) && **graph != **view.graph);
+	// Each reload of the space's progress brings new topics; only ones that differ are laid out.
+	let new_topics = laid.as_ref().is_none_or(|(topics, _)| !Arc::ptr_eq(topics, view.topics) && **topics != **view.topics);
 	if other_size && !resting {
 		// Laid out once the bands rest: until then the topics stretch with them.
 		redraw_next_frame(window);
 	}
 	let (picture, travel) = match laid {
-		Some((_, old)) if room && (new_graph || (other_size && resting)) => {
-			let fresh = lay_out(view.graph, size);
+		Some((_, old)) if room && (new_topics || (other_size && resting)) => {
+			let fresh = lay_out(&view.topics.graph, size);
 			if fresh == *old {
 				(old, travel)
 			} else {
@@ -150,16 +149,16 @@ fn this_frame(view: &SkyView<'_>, state: &Entity<SkyState>, bands: [Rect; 2], ro
 			}
 		}
 		Some((_, old)) => (old, travel),
-		None if room => (Rc::new(lay_out(view.graph, size)), None),
+		None if room => (Rc::new(lay_out(&view.topics.graph, size)), None),
 		None => {
 			state.update(cx, |state, _| state.last = Some(size));
 			return None;
 		}
 	};
 	let way = on_the_way(travel.as_ref(), window, cx).filter(|way| way.at < 1.);
-	// The graph is kept once laid out, or when it holds what the laid one did, so the next frame
-	// finds it the same at once.
-	let laid = (room || !new_graph).then(|| Laid { graph: view.graph.clone(), picture: picture.clone() });
+	// The topics are kept once laid out, or when they hold what the laid ones did, so the next
+	// frame finds them the same at once.
+	let laid = (room || !new_topics).then(|| Laid { topics: view.topics.clone(), picture: picture.clone() });
 	let travel = way.is_some().then_some(travel).flatten();
 	state.update(cx, |state, _| {
 		if laid.is_some() {
@@ -214,10 +213,16 @@ fn card(view: &SkyView<'_>, state: &Entity<SkyState>, drawn: &Drawn, track: &Tra
 	let zone_w = zone.x1 - zone.x0;
 	let opacity = Moment::first_drawn(ElementId::Name(format!("sky-card:{hover}").into()), window, cx).at(cx.look().moves.pop.enter, Duration::ZERO, Travel::Tone, window, cx);
 	let tokens = &cx.look().tokens;
-	let (frame, space, topic_id, done) = (view.frame.clone(), view.space.clone(), topic.id.clone(), state.clone());
+	let (frame, space, topic_id, done, on_path) = (view.frame.clone(), view.space.clone(), topic.id.clone(), state.clone(), view.topics.path);
 	let teach = keys::plain(PAGE, "teach", "Teach me", cx).on_click(move |_, window, cx| {
 		done.update(cx, |state, _| state.hover = None);
-		frame.update(cx, |frame, cx| frame.start_topics_lesson(Some(space.clone()), vec![topic_id.clone()], cx));
+		frame.update(cx, |frame, cx| {
+			if on_path {
+				frame.start_path_lesson(space.clone(), topic_id.clone(), cx);
+			} else {
+				frame.start_topics_lesson(Some(space.clone()), vec![topic_id.clone()], cx);
+			}
+		});
 		window.refresh();
 	});
 	let glass = tokens.glass.panel;

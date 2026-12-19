@@ -22,8 +22,8 @@ use crate::records::feed::Snapshot;
 use crate::records::progress::SpaceProgress;
 
 /// The probability space with twelve topics, each linked to the next: the first six answered, the
-/// rest only read from its files.
-fn sky_data(now: i64) -> Snapshot {
+/// rest only read from its files. With `path`, the space is on that path.
+fn sky_data(now: i64, path: Option<Json>) -> Snapshot {
 	let mut data = views::with_data(now);
 	let names = [
 		"Sample spaces", "Counting rules", "Conditional probability", "Independence", "Bayes' rule", "Random variables",
@@ -41,14 +41,35 @@ fn sky_data(now: i64) -> Snapshot {
 		topics.push(json!({ "id": format!("t_{at}"), "name": name, "members": members, "column": at, "status": status, "rate": if learned { json!(0.6) } else { Json::Null } }));
 	}
 	let links: Vec<Json> = (0..names.len() - 1).map(|at| json!({ "from": format!("t_{at}"), "to": format!("t_{}", at + 1), "weight": 1 })).collect();
-	let payload = json!({ "overall": { "counts": { "shaky": 6, "untested": 6 } }, "topics": topics, "topicLinks": links, "facts": facts });
+	let mut payload = json!({ "overall": { "counts": { "shaky": 6, "untested": 6 } }, "topics": topics, "topicLinks": links, "facts": facts });
+	if let (Some(path), Some(progress)) = (path, payload.as_obj_mut()) {
+		progress.insert("path", path);
+	}
 	data.progress.insert(SPACE.into(), Read::Ready(SpaceProgress::from_payload(&payload)));
 	data
 }
 
+/// The map the teacher sketched for the same space: eight topics, each building on the one
+/// before. The first has the name of the first Graph topic, the second was answered on the path.
+fn sketched_path() -> Json {
+	let topics: Vec<Json> = (0..8)
+		.map(|at| match at {
+			0 => json!({ "id": "pth_0", "name": "Sample spaces", "covers": "Outcomes.", "graphTopicId": "t_0" }),
+			1 => json!({ "id": "pth_1", "name": "Step 1", "covers": "What it covers.", "rate": 0.6, "after": ["pth_0"] }),
+			_ => json!({ "id": format!("pth_{at}"), "name": format!("Step {at}"), "covers": "What it covers.", "after": [format!("pth_{}", at - 1)] }),
+		})
+		.collect();
+	json!({ "goal": "probability", "topics": topics, "nextId": "pth_1" })
+}
+
 /// The chat open in a window `width` wide, its sky drawn and at rest.
 fn open_sky(width: f32) -> (HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
-	let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| sky_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	open_sky_of(width, None)
+}
+
+/// The same with the space on `path`.
+fn open_sky_of(width: f32, path: Option<Json>) -> (HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
+	let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), move |_| sky_data(clock::now_ms(), path), Place::SavedLesson(CHAT_ID.into()));
 	let page = cx.update(|cx| frame.read(cx).lesson().clone());
 	cx.update(|cx| page.update(cx, |page, cx| page.apply_record(plain_chat_record(CHAT_ID, "Bayes' rule with a medical test", Some(SPACE), false), false, cx)));
 	settle(&mut cx, window);
@@ -128,4 +149,17 @@ fn a_topic_not_yet_learned_shows_its_name_and_teach_me_under_the_pointer() {
 	cx.update_window(window, |_, window, cx| window.click(ctl("sky", "teach"), cx)).unwrap();
 	settle(&mut cx, window);
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson("chat_new".into()), "Teach me started no lesson");
+}
+
+/// A space on a path draws the path's topics, not its Graph topics: the one the Graph topic of its
+/// name lights with that topic's five facts, the one answered on the path with five stars of its
+/// own, and the six not yet learned with two small stars each.
+#[test]
+fn a_space_on_a_path_draws_the_map_the_teacher_sketched() {
+	let (mut cx, window, _frame) = open_sky_of(1800., Some(sketched_path()));
+	let shown = stars(&mut cx, window);
+	let dim = cx.update(|cx| star_hsla(StarTone::NotStudied, cx));
+	assert_eq!(shown.len(), 5 + 5 + 6 * 2, "the sky does not draw the path's eight topics");
+	assert_eq!(shown.iter().filter(|star| star.ink == dim).count(), 6 * 2, "the path's topics not yet learned are not two dim stars each");
+	headless::save_picture(&mut cx, window, "space-sky-path");
 }

@@ -1,9 +1,9 @@
-//! A space's path: the goal a learner with no syllabus works toward and the topics toward it, in
-//! order, as the agent writes them with `create_space` and `update_space`. Sending a path
-//! replaces the list. A topic keeps its id while its name stays, so the answers given on it keep
-//! counting.
+//! A space's path: the goal the learner works toward and the topics toward it, in order, as the
+//! agent writes them with `create_space` and `update_space`. It is the subject's map: a topic may
+//! name the topics it builds on (`after`). Sending a path replaces the list. A topic keeps its id
+//! while its name stays, so the answers given on it keep counting.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use gs_base::text;
 use gs_json::{Json, Obj, json};
@@ -21,7 +21,7 @@ fn clean_material(v: &Json) -> Option<&'static str> {
 	TOPIC_MATERIALS.iter().copied().find(|known| *known == raw)
 }
 
-fn path_topic_json(id: &str, name: &str, covers: &str, material: Option<&str>) -> Json {
+fn path_topic_json(id: &str, name: &str, covers: &str, material: Option<&str>, after: Vec<&str>) -> Json {
 	let mut o = Obj::new();
 	o.insert("id", id);
 	o.insert("name", name);
@@ -29,17 +29,54 @@ fn path_topic_json(id: &str, name: &str, covers: &str, material: Option<&str>) -
 	if let Some(m) = material {
 		o.insert("material", m);
 	}
+	if !after.is_empty() {
+		o.insert("after", after);
+	}
 	Json::Obj(o)
 }
 
-/// A saved path, field by field: `{goal, topics: [{id, name, covers[, material]}]}`, or None with
-/// no goal or no topic.
+/// What each topic builds on, as places in the path, kept in order while they close no loop:
+/// `wants[at]` is what topic `at` names, places out of the path or the topic itself are dropped,
+/// and a later one that would make a topic build on itself through others is dropped too.
+fn builds_on(wants: &[Vec<usize>]) -> Vec<Vec<usize>> {
+	let mut kept: Vec<Vec<usize>> = vec![Vec::new(); wants.len()];
+	for (at, want) in wants.iter().enumerate() {
+		for &on in want {
+			if on < wants.len() && !kept[at].contains(&on) && !reaches(&kept, on, at) {
+				kept[at].push(on);
+			}
+		}
+	}
+	kept
+}
+
+/// Whether topic `from` builds on topic `to`, itself or through others.
+fn reaches(kept: &[Vec<usize>], from: usize, to: usize) -> bool {
+	let mut seen = vec![false; kept.len()];
+	let mut todo = vec![from];
+	while let Some(at) = todo.pop() {
+		if at == to {
+			return true;
+		}
+		if !std::mem::replace(&mut seen[at], true) {
+			todo.extend(&kept[at]);
+		}
+	}
+	false
+}
+
+/// A saved path, field by field: `{goal, topics: [{id, name, covers[, material][, after]}]}`, or
+/// None with no goal or no topic. `after` keeps only ids of the path's topics that close no loop.
 pub(crate) fn read_path(v: &Json) -> Option<Json> {
 	let goal = v["goal"].as_str().filter(|g| !g.is_empty())?;
-	let topics: Vec<Json> = v["topics"]
-		.items()
+	let kept: Vec<&Json> = v["topics"].items().iter().filter(|t| t["id"].as_str().is_some() && t["name"].as_str().is_some() && t["covers"].as_str().is_some()).collect();
+	let place: HashMap<&str, usize> = kept.iter().enumerate().map(|(at, t)| (t["id"].str_or_empty(), at)).collect();
+	let wants: Vec<Vec<usize>> = kept.iter().map(|t| t["after"].items().iter().filter_map(|id| place.get(id.as_str()?).copied()).collect()).collect();
+	let after = builds_on(&wants);
+	let topics: Vec<Json> = kept
 		.iter()
-		.filter_map(|t| Some(path_topic_json(t["id"].as_str()?, t["name"].as_str()?, t["covers"].as_str()?, clean_material(&t["material"]))))
+		.zip(&after)
+		.map(|(t, on)| path_topic_json(t["id"].str_or_empty(), t["name"].str_or_empty(), t["covers"].str_or_empty(), clean_material(&t["material"]), on.iter().map(|&at| kept[at]["id"].str_or_empty()).collect()))
 		.collect();
 	(!topics.is_empty()).then(|| json!({ "goal": goal, "topics": topics }))
 }
@@ -52,7 +89,9 @@ pub struct CleanPath {
 }
 
 /// The `path` argument checked against the space's `old` path: each topic takes the id of the
-/// old topic with its name (case does not matter), else `new_id()`. Err says what to fix.
+/// old topic with its name (case does not matter), else `new_id()`. A topic's `after` names other
+/// topics of the same path; names not on it, and ones that would close a loop, are dropped, and
+/// the rest are saved as ids. Err says what to fix.
 pub fn clean_path(raw: &Json, old: Option<&Json>, mut new_id: impl FnMut() -> String) -> Result<CleanPath, String> {
 	let goal = clean_topic_name(raw["goal"].str_or_empty());
 	if goal.is_empty() || text::len16(&goal) > PATH_GOAL_MAX {
@@ -67,6 +106,7 @@ pub fn clean_path(raw: &Json, old: Option<&Json>, mut new_id: impl FnMut() -> St
 	let mut used: HashSet<String> = old_topics.iter().filter_map(|t| t["id"].as_str().map(str::to_owned)).collect();
 	let mut names = HashSet::new();
 	let mut topics = Vec::new();
+	let mut ids = Vec::new();
 	for t in sent {
 		let name = clean_topic_name(t["name"].str_or_empty());
 		if let Some(problem) = topic_name_problem(&name) {
@@ -90,8 +130,17 @@ pub fn clean_path(raw: &Json, old: Option<&Json>, mut new_id: impl FnMut() -> St
 			},
 		};
 		let covers = text::slice16(&covers, 0, Some(PATH_COVERS_MAX as i64));
-		topics.push(path_topic_json(&id, &name, &covers, clean_material(&t["material"])));
+		topics.push((name, covers, clean_material(&t["material"])));
+		ids.push(id);
 	}
+	let place: HashMap<String, usize> = topics.iter().enumerate().map(|(at, (name, ..))| (name.to_lowercase(), at)).collect();
+	let wants: Vec<Vec<usize>> = sent.iter().map(|t| t["after"].items().iter().filter_map(|name| place.get(&clean_topic_name(name.as_str()?).to_lowercase()).copied()).collect()).collect();
+	let topics: Vec<Json> = topics
+		.iter()
+		.zip(builds_on(&wants))
+		.zip(&ids)
+		.map(|(((name, covers, material), on), id)| path_topic_json(id, name, covers, *material, on.iter().map(|&at| ids[at].as_str()).collect()))
+		.collect();
 	let removed = old_topics.iter().map(|t| t["name"].str_or_empty()).filter(|n| !names.contains(&n.to_lowercase())).map(str::to_owned).collect();
 	Ok(CleanPath { path: json!({ "goal": goal, "topics": topics }), removed })
 }
@@ -164,6 +213,41 @@ mod tests {
 		let read = read_path(&built.path).unwrap();
 		assert_eq!(read["topics"][0]["material"], json!("procedure"));
 		assert_eq!(read["topics"][1].get("material"), None);
+	}
+
+	#[test]
+	fn a_topic_builds_on_topics_of_its_path_by_name_and_never_in_a_loop() {
+		let topic = |name: &str, after: Json| json!({ "name": name, "covers": "c", "after": after });
+		let built = clean_path(
+			&json!({ "goal": "probability", "topics": [
+				topic("Counting", json!(["Counting", "Calculus"])),
+				topic("Sets", json!([])),
+				topic("Probability", json!([" counting ", "Sets", "sets"])),
+				topic("Bayes", json!(["Probability", "Bayes"])),
+				topic("Sets again", json!(["Bayes"])),
+			] }),
+			None,
+			ids(),
+		)
+		.unwrap();
+		let after: Vec<Json> = built.path["topics"].items().iter().map(|t| t.get("after").cloned().unwrap_or(Json::Null)).collect();
+		assert_eq!(after, [Json::Null, Json::Null, json!(["pth_1", "pth_2"]), json!(["pth_3"]), json!(["pth_4"])], "itself, names off the path and repeats are dropped");
+		let looped = clean_path(&json!({ "goal": "x", "topics": [topic("A", json!(["C"])), topic("B", json!(["A"])), topic("C", json!(["B"]))] }), None, ids()).unwrap();
+		let after: Vec<Json> = looped.path["topics"].items().iter().map(|t| t.get("after").cloned().unwrap_or(Json::Null)).collect();
+		assert_eq!(after, [json!(["pth_3"]), json!(["pth_1"]), Json::Null], "the link that closes the loop is dropped");
+	}
+
+	#[test]
+	fn a_saved_path_keeps_what_its_topics_build_on_when_it_is_on_the_path() {
+		let saved = json!({ "goal": "x", "topics": [
+			{ "id": "a", "name": "A", "covers": "c", "after": ["b", "gone", 3] },
+			{ "id": "b", "name": "B", "covers": "c", "after": ["a"] },
+			{ "id": "c", "name": "C", "covers": "c" },
+		] });
+		let read = read_path(&saved).unwrap();
+		assert_eq!(read["topics"][0]["after"], json!(["b"]));
+		assert_eq!(read["topics"][1].get("after"), None, "a loop read from the file is cut");
+		assert_eq!(read["topics"][2].get("after"), None, "an older path without after reads as before");
 	}
 
 	#[test]

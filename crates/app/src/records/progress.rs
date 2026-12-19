@@ -12,6 +12,7 @@ use gs_json::Json;
 use super::JsonExt;
 use super::files::{SpaceFile, parse_space_file};
 use super::graph::TopicGraph;
+use crate::derive::space_sky::{SkyTopics, sky_topics};
 use super::space_study::{Answered, Level, Note, NotePage, Path, SureButWrong};
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -29,8 +30,8 @@ pub(crate) struct SpaceProgress {
 	/// The topics the space's Study page offers to work on next, over the whole space.
 	pub(crate) work_on_next: Vec<WorkItem>,
 	pub(crate) path: Option<Path>,
-	/// Its topics, their links and facts, which the sky behind its chats draws.
-	pub(crate) graph: Arc<TopicGraph>,
+	/// The topics, their links and facts, which the sky behind its chats draws.
+	pub(crate) sky: Arc<SkyTopics>,
 	/// The five confidence levels, 1 first.
 	pub(crate) levels: Vec<Level>,
 	pub(crate) sure_but_wrong: Vec<SureButWrong>,
@@ -231,9 +232,11 @@ impl SpaceProgress {
 	pub(crate) fn from_payload(payload: &Json) -> SpaceProgress {
 		let counts = &payload["overall"]["counts"];
 		let count = |key: &str| counts[key].as_f64().map_or(0, |n| n as u32);
-		let path = &payload["path"];
-		let next_id = path["nextId"].as_str();
-		let next_up = path["topics"].items().iter().find(|topic| next_id.is_some() && topic["id"].as_str() == next_id).map(|topic| topic["name"].shared());
+		let raw_path = &payload["path"];
+		let next_id = raw_path["nextId"].as_str();
+		let next_up = raw_path["topics"].items().iter().find(|topic| next_id.is_some() && topic["id"].as_str() == next_id).map(|topic| topic["name"].shared());
+		let path = Path::of(raw_path);
+		let sky = Arc::new(sky_topics(path.as_ref(), TopicGraph::of(payload)));
 		let next_up_file = NextUpFile::from_payload(&payload["nextUp"]);
 		let topics = &payload["topics"];
 		let raw_files = payload["files"].items();
@@ -250,8 +253,8 @@ impl SpaceProgress {
 			next_up_file,
 			lessons: payload["lessons"].items().iter().map(LessonRow::from_payload).collect(),
 			work_on_next: work_items(&payload["overall"]["workOnNext"], topics),
-			path: Path::of(path),
-			graph: Arc::new(TopicGraph::of(payload)),
+			path,
+			sky,
 			levels: payload["calibration"]["levels"].items().iter().map(Level::of).collect(),
 			sure_but_wrong: payload["calibration"]["sureButWrong"].items().iter().map(SureButWrong::of).collect(),
 			note: None,

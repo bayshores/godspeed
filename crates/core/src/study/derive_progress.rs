@@ -162,11 +162,7 @@ pub fn derive_progress(input: &Json) -> Json {
 	out.insert("totals", Tally::of(all_answers.iter().copied()).to_json());
 	if input["path"].as_obj().is_some() {
 		let studied_today: HashSet<String> = input["studiedToday"].items().iter().filter_map(|id| id.as_str().map(str::to_owned)).collect();
-		let graph_answers_for_path: HashMap<&str, Vec<&Json>> = path_to_graph
-			.iter()
-			.filter_map(|(&pid, &gid)| topic_answers.get(gid).map(|list| (pid, list.clone())))
-			.collect();
-		out.insert("path", path_progress(&input["path"], &all_answers, &graph_answers_for_path, &studied_today, today));
+		out.insert("path", path_progress(&input["path"], &all_answers, &path_to_graph, &topic_answers, &studied_today, today));
 	}
 	Json::Obj(out)
 }

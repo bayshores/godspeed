@@ -202,7 +202,7 @@ fn render_space_chat(
 	// The sky fills the fog beside the pair, which stands in the middle of the page.
 	let (sky, card) = shown.map_or((None, None), |shown| {
 		let page = (f32::from(room.size.width), f32::from(room.size.height));
-		space_sky(SkyView { graph: &shown.graph, page, glass_w: widths.pair, space: progress_model.space.id.clone(), frame: progress_model.frame.clone() }, window, cx)
+		space_sky(SkyView { topics: &shown.sky, page, glass_w: widths.pair, space: progress_model.space.id.clone(), frame: progress_model.frame.clone() }, window, cx)
 	});
 	let lesson_over = (!outgoing).then(|| lesson_model.page.update(cx, |page, cx| page.enlarged_over(room.size.height, window, cx))).flatten();
 	let lesson_over = lesson_over.or_else(|| (!outgoing).then(|| problem_over(&lesson_model.page, accent, room.size.height, window, cx)).flatten());

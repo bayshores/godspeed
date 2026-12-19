@@ -41,7 +41,7 @@ fn deadline_kind(text: &SpaceArgText) -> Json {
 fn path_schema(t: &SpaceArgText) -> Json {
 	let goal = json!({ "type": "string", "minLength": 1, "maxLength": PATH_GOAL_MAX, "description": t.path_goal });
 	let covers = json!({ "type": "string", "minLength": 1, "maxLength": PATH_COVERS_MAX, "description": t.path_covers });
-	let topic = object(&["name", "covers"], vec![("name", json!({ "type": "string", "minLength": 1 })), ("covers", covers)]);
+	let topic = object(&["name", "covers"], vec![("name", json!({ "type": "string", "minLength": 1 })), ("covers", covers), ("after", strings(t.path_after))]);
 	let topics = json!({ "type": "array", "items": topic, "minItems": 1, "maxItems": MAX_PATH_TOPICS });
 	described(object(&["goal", "topics"], vec![("goal", goal), ("topics", topics)]), t.path)
 }

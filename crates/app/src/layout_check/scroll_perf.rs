@@ -22,6 +22,7 @@ use crate::pages::{Place, SpacePage};
 use crate::records::Read;
 use crate::records::files::parse_space_file;
 use crate::records::progress::LessonRow;
+use crate::derive::space_sky::SkyTopics;
 use crate::records::graph::TopicGraph;
 
 const SCROLL_STEPS: usize = 20;
@@ -186,7 +187,8 @@ fn heavy_progress_snapshot(now_ms: i64) -> crate::records::feed::Snapshot {
 		})
 		.collect();
 	if let Some(Read::Ready(progress)) = data.progress.get_mut(FULL) {
-		progress.graph = std::sync::Arc::new(TopicGraph { facts: TopicGraph::of(&json!({ "facts": facts })).facts, ..(*progress.graph).clone() });
+		let graph = TopicGraph { facts: TopicGraph::of(&json!({ "facts": facts })).facts, ..progress.sky.graph.clone() };
+		progress.sky = std::sync::Arc::new(SkyTopics { graph, ..(*progress.sky).clone() });
 		for extra in 0..16 {
 			progress.lessons.push(LessonRow {
 				chat_id: format!("chat_bench_{extra}").into(),

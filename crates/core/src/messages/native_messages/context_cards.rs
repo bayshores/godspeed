@@ -40,6 +40,7 @@ pub fn new_study_context_message(text: &str, custom_type: &str) -> Json {
 /// What the card of a space nobody has named asks of the teacher.
 const NAME_THE_SPACE: &str = "The learner just made this space and nobody has named it. In your next reply, after your words to the learner, call update_space once with only_if_unnamed true: \
 	a name of two to four words for what they are working on, and a description only of what they told you (their level, their source, what they work toward). \
+	In the same call send path, the subject's map: about 20 to 30 topics in the order to learn them, each with after naming the topics it builds on. \
 	Do not mention the naming.";
 
 /// What that card adds when the learner has other spaces, listed under it as `others`.

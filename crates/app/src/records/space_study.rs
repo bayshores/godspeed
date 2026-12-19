@@ -58,6 +58,12 @@ pub(crate) struct PathTopic {
 	/// What the topic covers, in one line.
 	pub(crate) covers: SharedString,
 	pub(crate) status: TopicStatus,
+	/// The share right of the answers given on it, None before the first.
+	pub(crate) rate: Option<f64>,
+	/// The ids of the path's topics it builds on.
+	pub(crate) after: Vec<SharedString>,
+	/// The Graph topic of the same name, whose answers count for it.
+	pub(crate) graph_topic: Option<SharedString>,
 }
 
 impl Path {
@@ -67,7 +73,15 @@ impl Path {
 		let topics = path["topics"]
 			.items()
 			.iter()
-			.map(|topic| PathTopic { id: topic["id"].shared(), name: topic["name"].shared(), covers: topic["covers"].shared(), status: topic_status(topic["rate"].as_f64()) })
+			.map(|topic| PathTopic {
+				id: topic["id"].shared(),
+				name: topic["name"].shared(),
+				covers: topic["covers"].shared(),
+				status: topic_status(topic["rate"].as_f64()),
+				rate: topic["rate"].as_f64(),
+				after: topic["after"].items().iter().filter_map(|id| Some(id.as_str()?.to_owned().into())).collect(),
+				graph_topic: topic["graphTopicId"].as_str().map(|id| id.to_owned().into()),
+			})
 			.collect();
 		Some(Path { goal: path["goal"].shared(), topics, next_id: path["nextId"].as_str().map(|id| id.to_owned().into()) })
 	}

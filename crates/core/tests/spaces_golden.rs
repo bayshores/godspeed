@@ -199,6 +199,7 @@ fn space_tool_text_matches_node() {
 		("path", a.path),
 		("pathGoal", a.path_goal),
 		("pathCovers", a.path_covers),
+		("pathAfter", a.path_after),
 		("vaultTopic", a.vault_topic),
 		("vaultTitle", a.vault_title),
 		("vaultText", a.vault_text),
