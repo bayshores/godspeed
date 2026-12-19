@@ -527,12 +527,12 @@ fn scripts() -> Vec<(&'static str, Vec<Option<&'static str>>)> {
 
 /// One move of a row: where it starts, the most it goes in one frame, how far it walks in all
 /// (up and down both count), and each frame's step.
-struct Run {
-	start: usize,
-	id: String,
+pub(super) struct Run {
+	pub(super) start: usize,
+	pub(super) id: String,
 	most: f32,
 	total: f32,
-	steps: Vec<f32>,
+	pub(super) steps: Vec<f32>,
 	/// Whether the row was in the sheet's view on some frame of the move.
 	seen: bool,
 }
@@ -543,38 +543,54 @@ fn moves(looks: &[Look]) -> Vec<Run> {
 	let mut ids: Vec<&String> = looks.iter().flat_map(|look| look.rows.iter().map(|row| &row.id)).collect();
 	ids.sort();
 	ids.dedup();
+	let series = |id: &String| -> Vec<Option<(f32, bool)>> { looks.iter().map(|look| look.rows.iter().find(|row| row.id == *id && row.shown > 8. && row.words.is_none_or(|words| words > 0.15)).map(|row| (row.top, row.inside))).collect() };
+	ids.into_iter().flat_map(|id| walks(id, &series(id))).collect()
+}
+
+/// The moves in one row's `series` (where it stands, and whether that is in the view, on each frame
+/// it shows).
+pub(super) fn walks(id: &str, series: &[Option<(f32, bool)>]) -> Vec<Run> {
 	let mut found = Vec::new();
-	for id in ids {
-		let series: Vec<Option<(f32, bool)>> = looks.iter().map(|look| look.rows.iter().find(|row| row.id == *id && row.shown > 8. && row.words.is_none_or(|words| words > 0.15)).map(|row| (row.top, row.inside))).collect();
-		let (mut run, mut still): (Option<Run>, usize) = (None, 0);
-		for frame in 1..=series.len() {
-			let now = series.get(frame).copied().flatten();
-			// A row that fades away or leaves the sheet while it moves is seen no more: its move is
-			// not judged, since the part of it that shows is cut short.
-			if series[frame - 1].is_some() && now.is_none() {
-				run = None;
+	let (mut run, mut still): (Option<Run>, usize) = (None, 0);
+	for frame in 1..=series.len() {
+		let now = series.get(frame).copied().flatten();
+		// A row that fades away or leaves the sheet while it moves is seen no more: its move is
+		// not judged, since the part of it that shows is cut short.
+		if series[frame - 1].is_some() && now.is_none() {
+			run = None;
+			still = 0;
+			continue;
+		}
+		let step = now.zip(series[frame - 1]).map(|((now, _), (was, _))| now - was).filter(|step| step.abs() > 0.3);
+		match (step, run.as_mut()) {
+			(Some(step), Some(run)) => {
+				run.total += step.abs();
+				run.most = run.most.max(step.abs());
+				run.steps.push(step);
+				run.seen |= now.is_some_and(|(_, inside)| inside);
 				still = 0;
-				continue;
 			}
-			let step = now.zip(series[frame - 1]).map(|((now, _), (was, _))| now - was).filter(|step| step.abs() > 0.3);
-			match (step, run.as_mut()) {
-				(Some(step), Some(run)) => {
-					run.total += step.abs();
-					run.most = run.most.max(step.abs());
-					run.steps.push(step);
-					run.seen |= now.is_some_and(|(_, inside)| inside);
-					still = 0;
-				}
-				(Some(step), None) => run = Some(Run { start: frame, id: id.clone(), most: step.abs(), total: step.abs(), steps: vec![step], seen: now.is_some_and(|(_, inside)| inside) || series[frame - 1].is_some_and(|(_, inside)| inside) }),
-				(None, Some(_)) if still < 2 => still += 1,
-				(None, _) => {
-					found.extend(run.take());
-					still = 0;
-				}
+			(Some(step), None) => run = Some(Run { start: frame, id: id.to_owned(), most: step.abs(), total: step.abs(), steps: vec![step], seen: now.is_some_and(|(_, inside)| inside) || series[frame - 1].is_some_and(|(_, inside)| inside) }),
+			(None, Some(_)) if still < 2 => still += 1,
+			(None, _) => {
+				found.extend(run.take());
+				still = 0;
 			}
 		}
 	}
 	found
+}
+
+/// How far a row that stays may go one way and then back inside one change, in points: a device
+/// pixel or two of rounding.
+pub(super) const MOST_BACK: f32 = 2.;
+
+impl Run {
+	/// How far the row went the way it went least: nothing for a move that goes one way only.
+	pub(super) fn back(&self) -> f32 {
+		let (up, down) = self.steps.iter().fold((0_f32, 0_f32), |(up, down), step| if *step > 0. { (up + step, down) } else { (up, down - step) });
+		up.min(down)
+	}
 }
 
 /// The frames a fill may share with a row whose words are not there yet: the row and the fill
@@ -623,6 +639,21 @@ fn no_row_jumps_or_vanishes_and_the_fill_never_lights_an_empty_row() {
 	}
 	let first: Vec<&String> = ["a letter a frame", "six frames a letter", "a word, an x and Backspace"].iter().flat_map(|what| breaches.iter().filter(move |breach| breach.starts_with(what)).take(4)).collect();
 	assert!(breaches.is_empty(), "{} faults, the first few of each pace:\n{}", breaches.len(), first.iter().map(|breach| breach.as_str()).collect::<Vec<_>>().join("\n"));
+}
+
+/// A row that stays in the list moves by the net change only, one way: the rooms that shut and
+/// those that open do so together, after the rows that go have faded, so no staying row goes down
+/// and back up as coming rooms open above it while going rows above it are still there.
+#[test]
+fn a_row_that_stays_never_reverses_within_one_change() {
+	let mut breaches = Vec::new();
+	for (what, script) in scripts() {
+		let looks = film(&script, false);
+		for run in moves(&looks).iter().filter(|run| run.seen && run.back() > MOST_BACK) {
+			breaches.push(format!("{what}, frame {}: {} went {:.0} points one way and back; steps {:?}", run.start, run.id, run.back(), run.steps.iter().map(|step| step.round()).collect::<Vec<_>>()));
+		}
+	}
+	assert!(breaches.is_empty(), "{} reversals:\n{}", breaches.len(), breaches.iter().take(8).cloned().collect::<Vec<_>>().join("\n"));
 }
 
 /// How much of the fill's height `row`'s words stand in, 0 to 1.

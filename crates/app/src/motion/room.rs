@@ -55,6 +55,35 @@ impl Room {
 		Room::moved_by(id, shown, (room, false), window, cx)
 	}
 
+	/// The room of a row of a list in its change. Rows leave and come together: a leaving row fades
+	/// where it stands first, and while any still does (`hold`) no room opens or shuts; then the
+	/// rooms that shut and the rooms that open do so together on one curve over one time (`slow`
+	/// when rows come, as a coming row opens), so a row that stays moves by the net change only,
+	/// one way, never back. A room already on its way goes on.
+	pub(crate) fn in_list(id: &ElementId, shown: bool, (hold, slow): (bool, bool), window: &mut Window, cx: &mut App) -> Room {
+		let key = cx.look().moves.key;
+		let room = |open: bool, window: &mut Window, cx: &mut App| {
+			let last = window.use_keyed_state("last-room", cx, |_, _| 0_f32);
+			// A room held is held only while it is wholly open or shut: one on its way goes on.
+			let at = *last.read(cx);
+			let open = if shown { open && (!hold || at > 0.) } else { open || (hold && at > 0.999) };
+			let room = to("room", if open { 1. } else { 0. }, if slow { key } else { CLOSE }, Travel::Place, window, cx);
+			last.update(cx, |last, _| *last = room);
+			room
+		};
+		Room::moved_by(id, shown, (room, false), window, cx)
+	}
+
+	/// Whether the room named `id` is not yet wholly open.
+	pub(crate) fn filling(id: &ElementId, window: &mut Window, cx: &mut App) -> bool {
+		window.with_element_namespace(id.clone(), |window| *window.use_keyed_state("last-room", cx, |_, _| 0_f32).read(cx) < 0.999)
+	}
+
+	/// Whether the part named `id` is still fading out, so its room has not begun to shut.
+	pub(crate) fn fading(id: &ElementId, window: &mut Window, cx: &mut App) -> bool {
+		window.with_element_namespace(id.clone(), |window| *window.use_keyed_state("last-share", cx, |_, _| 0_f32).read(cx) > SHUT_AFTER_FADE)
+	}
+
 	/// The same for a part whose room moves on its own: `room` sends it open or shut and gives how
 	/// open it is. With `at_once` the fade is at its end on this frame too.
 	pub(crate) fn moved_by(id: &ElementId, shown: bool, (room, at_once): (impl FnOnce(bool, &mut Window, &mut App) -> f32, bool), window: &mut Window, cx: &mut App) -> Room {

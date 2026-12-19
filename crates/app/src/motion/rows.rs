@@ -1,6 +1,8 @@
 //! The rows of a list that come and go in their rooms (`Room`). A row new to a list that was
 //! already drawn comes from nothing: its room opens and then it fades in. A row that has left the
-//! list stays where it stood, not shown, until it has faded and its room has closed. Rows are told
+//! list stays where it stood, not shown, until it has faded and its room has closed. In one change
+//! the rows that go fade first; then the rooms that shut and the rooms that open do so together on
+//! one curve, so a row that stays moves one way only. Rows are told
 //! apart by their id across the whole list, so a row that moves inside it is drawn once, and it
 //! glides from the place it stood to its new place while the rows between make room (under Reduce
 //! Motion, it fades in at its new place).
@@ -23,6 +25,14 @@ pub(crate) fn enter(id: &ElementId, shown: bool, arrives: bool, window: &mut Win
 		Room::of(id, false, window, cx);
 	}
 	Room::of(id, shown, window, cx)
+}
+
+/// As `enter`, for a row of a list in its change (`Room::in_list`).
+fn enter_in_list(id: &ElementId, shown: bool, arrives: bool, change: (bool, bool), window: &mut Window, cx: &mut App) -> Room {
+	if arrives {
+		Room::in_list(id, false, change, window, cx);
+	}
+	Room::in_list(id, shown, change, window, cx)
 }
 
 /// The ids drawn on the frame before under `state`, or `None` on the first frame (or once the state
@@ -90,11 +100,16 @@ pub(crate) fn listed<T: Clone + 'static>(
 	let now_keys: Vec<SharedString> = now.iter().map(|(row, _)| key(row)).collect();
 	let before: HashMap<&SharedString, usize> = was_keys.iter().enumerate().map(|(at, key)| (key, at)).collect();
 
+	let order = with_leaving(&was_keys, &now_keys, |one, other| one == other);
+	// While a row that is going still fades, no room opens or shuts: they do so together after.
+	let unwanted: HashSet<SharedString> = now.iter().filter(|(_, wanted)| !wanted).map(|(row, _)| key(row)).collect();
+	let coming = order.iter().any(|(id, here)| *here && !unwanted.contains(id) && (!before.get(id).is_some_and(|at| was_rows[*at].1) || Room::filling(&room_id(id), window, cx)));
+	let hold = order.iter().any(|(id, here)| (!here || unwanted.contains(id)) && before.contains_key(id) && Room::fading(&room_id(id), window, cx));
 	let mut slots = Vec::new();
 	let mut ids = Vec::new();
 	let mut kept: Vec<(&T, SharedString, bool)> = Vec::new();
 	let mut next = 0;
-	for (id, here) in with_leaving(&was_keys, &now_keys, |one, other| one == other) {
+	for (id, here) in order {
 		let earlier = before.get(&id).map(|at| &was_rows[*at]);
 		let (row, wanted) = if here {
 			next += 1;
@@ -113,7 +128,7 @@ pub(crate) fn listed<T: Clone + 'static>(
 			continue;
 		}
 		let arrives = wanted && was.is_some() && !drawn_before;
-		let room = enter(&room_id(&id), wanted, arrives, window, cx);
+		let room = enter_in_list(&room_id(&id), wanted, arrives, (hold, coming), window, cx);
 		moving.set(moving.get() || room.moving());
 		if room.drawn() {
 			ids.push(id.clone());

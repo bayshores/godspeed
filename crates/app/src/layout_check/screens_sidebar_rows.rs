@@ -12,6 +12,7 @@ use gs_base::time::{DAY_MS, iso};
 use super::pixels::{max_channel_diff, pixels_in};
 use super::reach::click_in_sight;
 use super::screens_one_window::{PROB, SPAN, file_json, one_window_snapshot};
+use super::screens_search_motion::{MOST_BACK, walks};
 use super::{frames_asked_at_rest, open_in, settle, show_sidebar, step_asked, step_frame};
 use crate::derive::search::LessonSummary;
 use crate::frame::Frame;
@@ -568,6 +569,54 @@ fn find_narrows_and_widens_the_lists_with_nothing_popping_and_says_none_found_by
 	assert!(none.get("room:sidebar:spc_prob:no-chats").is_some_and(|height| *height > 20.), "no words say that no chat matches: {none:?}");
 	assert!(none.get("room:sidebar:spc_prob:no-files").is_some_and(|height| *height > 20.), "no words say that no file matches: {none:?}");
 	glides("the Files head through Find", &places);
+}
+
+/// A row that stays when Find narrows the lists or clears it moves by the net change only, one way
+/// and never back, as the rows that go fade first and then their rooms shut as the rooms of the
+/// rows that come open.
+#[test]
+fn a_sidebar_row_that_stays_through_find_never_reverses() {
+	let (mut cx, window, _) = open_space(1440.);
+	let mut breaches = Vec::new();
+	let mut watch = |cx: &mut HeadlessAppContext, what: &str| {
+		let mut frames: Vec<BTreeMap<String, (f32, f32)>> = Vec::new();
+		for at in 0..150 {
+			let drew = if at == 0 {
+				step_frame(cx, window);
+				true
+			} else {
+				step_asked(cx, window)
+			};
+			match (drew, frames.last().cloned()) {
+				(false, Some(last)) => frames.push(last),
+				_ => frames.push(drawn(cx, window, "room:sidebar:").into_iter().map(|(name, at)| (name, (f32::from(at.top()), f32::from(at.size.height)))).collect()),
+			}
+		}
+		let tallest: BTreeMap<&String, f32> = frames.iter().flatten().fold(BTreeMap::new(), |mut tallest, (name, (_, height))| {
+			let most = tallest.entry(name).or_insert(0.);
+			*most = most.max(*height);
+			tallest
+		});
+		for (name, most) in tallest.into_iter().filter(|(_, most)| *most > 20.) {
+			let series: Vec<Option<(f32, bool)>> = frames.iter().map(|rows| rows.get(name).filter(|(_, height)| *height >= most - 0.6).map(|(top, _)| (*top, true))).collect();
+			for run in walks(name, &series).iter().filter(|run| run.back() > MOST_BACK) {
+				breaches.push(format!("{what}, frame {}: {} went {:.0} points one way and back; steps {:?}", run.start, run.id, run.back(), run.steps.iter().map(|step| step.round()).collect::<Vec<_>>()));
+			}
+		}
+		settle(cx, window);
+	};
+	cx.update_window(window, |_, window, cx| window.press("cmd-f", cx)).unwrap();
+	cx.update_window(window, |_, window, cx| window.input("Bayes", cx)).unwrap();
+	watch(&mut cx, "Find narrowing");
+	click(&mut cx, window, ctl("sidebar", "find-clear"));
+	watch(&mut cx, "Find cleared");
+	cx.update_window(window, |_, window, cx| window.press("cmd-f", cx)).unwrap();
+	cx.update_window(window, |_, window, cx| window.input("Bayes", cx)).unwrap();
+	settle(&mut cx, window);
+	cx.update_window(window, |_, window, cx| window.press("cmd-a", cx)).unwrap();
+	cx.update_window(window, |_, window, cx| window.input("Trees", cx)).unwrap();
+	watch(&mut cx, "Find changed to other words");
+	assert!(breaches.is_empty(), "{} reversals:\n{}", breaches.len(), breaches.iter().take(8).cloned().collect::<Vec<_>>().join("\n"));
 }
 
 /// The lit fill follows its row where the row glides, within a point, when a group above the open
