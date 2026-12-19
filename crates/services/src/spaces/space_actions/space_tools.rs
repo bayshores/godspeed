@@ -141,10 +141,19 @@ impl SpaceActions {
 		let space_id = args["space_id"].str_or_empty();
 		let Some(record) = self.app.stores.spaces.get_space(space_id) else { return no_space(space_id) };
 		// The ask to name a new space stays in its chat, so it may be followed after the learner
-		// named the space, or a second time. The name they have is kept.
-		if args["only_if_unnamed"].as_bool() == Some(true) && !is_unnamed(&record) {
+		// named the space, or a second time. The name they have is kept, and of the rest only the
+		// subject's map is saved, while the space has none.
+		let named = args["only_if_unnamed"].as_bool() == Some(true) && !is_unnamed(&record);
+		if named && (record["path"].truthy() || !args["path"].truthy()) {
 			return self.done(json!({ "spaceId": space_id, "changed": {}, "note": "The space already has a name. Nothing changed." }), Vec::new());
 		}
+		let map_only;
+		let args = if named {
+			map_only = json!({ "space_id": space_id, "path": args["path"] });
+			&map_only
+		} else {
+			args
+		};
 		let Ok(sig) = signature_arg(args) else { return bad_signature() };
 		let path = match path_arg(args, record.get("path")) {
 			Ok(path) => path,
@@ -195,6 +204,9 @@ impl SpaceActions {
 			changed.insert("path", path_answer(path));
 		}
 		let mut answer = json!({ "spaceId": space_id, "changed": Json::Obj(changed) });
+		if named && let Some(obj) = answer.as_obj_mut() {
+			obj.insert("note", "The space already has a name, so only its path was saved.");
+		}
 		if let (Some(obj), true) = (answer.as_obj_mut(), given(args, "fits_space_id")) {
 			match fits {
 				Some(fits) => obj.insert("offered", json!({ "moveTo": fits })),

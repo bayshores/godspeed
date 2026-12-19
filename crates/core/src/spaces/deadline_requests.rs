@@ -376,7 +376,7 @@ pub fn check_text(space: &Json, reasons: &[Reason]) -> String {
 		space["id"].str_or_empty()
 	);
 	if reasons.iter().any(|r| matches!(r, Reason::Path { .. })) {
-		out.push_str("- Path running low: with update_space, keep current topics and add up to 10 next ones toward goal (40 at most), refresh description. Goal already reached: add none, say so.\n");
+		out.push_str("- Path running low: with update_space, keep current topics and add up to 10 next ones toward goal (40 at most), each with after, refresh description. Goal already reached: add none, say so.\n");
 	}
 	out.push_str("Reasons:\n");
 	out.push_str(&reason_lines(reasons).join("\n"));

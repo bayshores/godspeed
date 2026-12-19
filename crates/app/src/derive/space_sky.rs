@@ -6,6 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use gpui_kit::SharedString;
 use gs_core::study::progress::TopicStatus;
 
 use super::graph::Rect;
@@ -41,31 +42,50 @@ const HIT_SLOP: f32 = 8.;
 /// The stars of a path topic no Graph topic of its name gives facts to.
 const PATH_STARS: usize = 5;
 
-/// What the sky draws: a space's topics with their links and facts, and whether they are its
-/// path's, so a lesson on one starts on the path.
+/// What the sky draws: a space's topics with their links and facts, and for each of its path's
+/// topics the Graph topic of its name, if any, so Teach me knows which lesson to start.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct SkyTopics {
 	pub(crate) graph: TopicGraph,
-	pub(crate) path: bool,
+	pub(crate) path: HashMap<SharedString, Option<SharedString>>,
+}
+
+/// The lesson Teach me starts on a topic of the sky.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Teach {
+	/// A lesson on this Graph topic.
+	Topic(SharedString),
+	/// A lesson on this path topic, which has no Graph topic of its name.
+	PathTopic(SharedString),
+}
+
+impl SkyTopics {
+	/// The lesson Teach me starts on the sky's topic `id`: on the Graph topic, the one of a path
+	/// topic's name, and on the path only for a path topic with none.
+	pub(crate) fn teach(&self, id: &str) -> Teach {
+		match self.path.get(id) {
+			Some(None) => Teach::PathTopic(id.to_owned().into()),
+			Some(Some(graph_topic)) => Teach::Topic(graph_topic.clone()),
+			None => Teach::Topic(id.to_owned().into()),
+		}
+	}
 }
 
 /// The topics of the space's `path`, or of its `graph` when it has no path. A path topic stands in
 /// the path's order, linked from each topic it builds on. The Graph topic of its name lends it its
-/// facts, so it is lit once they were studied; a topic with none gets `PATH_STARS` stars, toned by
-/// the answers given on it.
+/// facts once one of them was answered or studied, so they show its progress; otherwise it gets
+/// `PATH_STARS` stars, toned by the answers given on the path.
 pub(crate) fn sky_topics(path: Option<&Path>, graph: TopicGraph) -> SkyTopics {
-	let Some(path) = path.filter(|path| !path.topics.is_empty()) else { return SkyTopics { graph, path: false } };
+	let Some(path) = path.filter(|path| !path.topics.is_empty()) else { return SkyTopics { graph, path: HashMap::new() } };
 	let by_id: HashMap<&str, &GraphTopicRecord> = graph.topics.iter().map(|topic| (topic.id.as_ref(), topic)).collect();
 	let facts: HashMap<&str, &GraphFactRecord> = graph.facts.iter().map(|fact| (fact.id.as_ref(), fact)).collect();
 	let mut sky = TopicGraph::default();
+	let mut graph_of = HashMap::new();
 	for (at, topic) in path.topics.iter().enumerate() {
-		let lent: Vec<GraphFactRecord> = topic
-			.graph_topic
-			.as_ref()
-			.and_then(|id| by_id.get(id.as_ref()))
-			.map(|graph_topic| graph_topic.members.iter().filter_map(|id| facts.get(id.as_ref()).map(|fact| (*fact).clone())).collect())
-			.unwrap_or_default();
-		let members: Vec<GraphFactRecord> = if !lent.is_empty() {
+		let graph_topic = topic.graph_topic.as_ref().and_then(|id| by_id.get(id.as_ref()));
+		graph_of.insert(topic.id.clone(), graph_topic.map(|graph_topic| graph_topic.id.clone()));
+		let lent: Vec<GraphFactRecord> = graph_topic.map(|graph_topic| graph_topic.members.iter().filter_map(|id| facts.get(id.as_ref()).map(|fact| (*fact).clone())).collect()).unwrap_or_default();
+		let members: Vec<GraphFactRecord> = if lent.iter().any(|fact| fact.rate.is_some() || fact.in_lessons) {
 			lent
 		} else {
 			(0..PATH_STARS)
@@ -102,7 +122,7 @@ pub(crate) fn sky_topics(path: Option<&Path>, graph: TopicGraph) -> SkyTopics {
 		sky.facts.extend(members);
 		sky.links.extend(topic.after.iter().map(|on| GraphTopicLink { from: on.clone(), to: topic.id.clone(), weight: 1 }));
 	}
-	SkyTopics { graph: sky, path: true }
+	SkyTopics { graph: sky, path: graph_of }
 }
 
 /// The fog's two bands beside glass `glass_w` wide that stands in the middle of a page `page` big:
@@ -377,8 +397,6 @@ pub(crate) fn keeps_card(star: (f32, f32), r: f32, zone: Rect, (x, y): (f32, f32
 
 #[cfg(test)]
 mod tests {
-	use gpui_kit::SharedString;
-
 	use super::*;
 	use crate::records::space_study::PathTopic;
 
@@ -523,7 +541,7 @@ mod tests {
 
 	#[test]
 	fn a_space_with_a_path_draws_its_path_topics_linked_by_what_they_build_on() {
-		assert_eq!(sky_topics(None, graph()), SkyTopics { graph: graph(), path: false }, "a space with no path draws its Graph topics");
+		assert_eq!(sky_topics(None, graph()), SkyTopics { graph: graph(), path: HashMap::new() }, "a space with no path draws its Graph topics");
 		let mut studied = graph();
 		studied.facts.iter_mut().filter(|fact| fact.id.starts_with("t06_")).for_each(|fact| fact.in_lessons = true);
 		let path = Path {
@@ -532,13 +550,13 @@ mod tests {
 				path_topic("p_a", TopicStatus::Untested, None, &[], Some("t06")),
 				path_topic("p_b", TopicStatus::Shaky, Some(0.6), &["p_a"], None),
 				path_topic("p_c", TopicStatus::Untested, None, &["p_a", "p_b"], Some("t_gone")),
+				path_topic("p_d", TopicStatus::Shaky, Some(0.6), &[], Some("t05")),
 			],
 			next_id: None,
 		};
 		let sky = sky_topics(Some(&path), studied);
-		assert!(sky.path);
 		let ids: Vec<(&str, i32)> = sky.graph.topics.iter().map(|topic| (topic.id.as_ref(), topic.column)).collect();
-		assert_eq!(ids, [("p_a", 0), ("p_b", 1), ("p_c", 2)], "only the path's topics, in its order");
+		assert_eq!(ids, [("p_a", 0), ("p_b", 1), ("p_c", 2), ("p_d", 3)], "only the path's topics, in its order");
 		let links: Vec<(&str, &str)> = sky.graph.links.iter().map(|link| (link.from.as_ref(), link.to.as_ref())).collect();
 		assert_eq!(links, [("p_a", "p_b"), ("p_a", "p_c"), ("p_b", "p_c")]);
 		let picture = lay_out(&sky.graph, (330., 860.));
@@ -546,6 +564,12 @@ mod tests {
 		assert!(at("p_a").lit && at("p_a").stars.len() == 6, "the studied Graph topic of its name lights it with its facts");
 		assert!(at("p_b").lit && at("p_b").stars.len() == PATH_STARS, "a topic answered on the path is lit with its own stars");
 		assert!(!at("p_c").lit && at("p_c").stars.len() == DIM_STARS, "a topic not yet learned stays dim");
+		assert!(at("p_d").lit && at("p_d").stars.len() == PATH_STARS, "a Graph topic whose facts were never answered or studied lends none");
+		assert!(at("p_d").stars.iter().all(|star| star.tone != StarTone::NotStudied), "a lit topic's stars read as not studied");
+		assert_eq!(sky.teach("p_a"), Teach::Topic("t06".into()), "Teach me on a path topic with a Graph topic of its name starts a lesson on that topic");
+		assert_eq!(sky.teach("p_b"), Teach::PathTopic("p_b".into()), "one with none starts a lesson on the path");
+		assert_eq!(sky.teach("p_c"), Teach::PathTopic("p_c".into()), "a Graph topic that is gone is none");
+		assert_eq!(sky_topics(None, graph()).teach("t01"), Teach::Topic("t01".into()));
 	}
 
 	#[test]

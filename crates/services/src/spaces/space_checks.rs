@@ -591,7 +591,7 @@ mod tests {
 	async fn a_path_running_low_is_proposed_grown_and_undone() {
 		let root = scratch_dir("space-checks-path");
 		let app = test_app(&root);
-		let topic = |i: usize| json!({ "id": format!("pth_{i}"), "name": format!("Topic {i}"), "covers": "c" });
+		let topic = |i: usize| json!({ "id": format!("pth_{i}"), "name": format!("Topic {i}"), "covers": "c", "after": (0..i).map(|on| format!("pth_{on}")).collect::<Vec<_>>() });
 		let path = json!({ "goal": "backend developer", "topics": (0..3).map(topic).collect::<Vec<_>>() });
 		let space_id = app.stores.spaces.create_space(&json!({ "name": "Backend", "path": path })).unwrap()["id"].str_or_empty().to_owned();
 		check_spaces(&app, clock::now_ms());
@@ -603,6 +603,8 @@ mod tests {
 		let grown = json!({ "goal": "backend developer", "topics": (0..5).map(|i| json!({ "name": format!("Topic {i}"), "covers": "c" })).collect::<Vec<_>>() });
 		let went = actions("update_space", json!({ "space_id": space_id, "path": grown, "description": "From roadmap.sh" })).await;
 		assert!(matches!(went, ToolOutcome::Ok { .. }));
+		let links = |topic: usize| app.stores.spaces.get_space(&space_id).unwrap()["path"]["topics"][topic]["after"].clone();
+		assert_eq!((links(2), links(3)), (json!(["pth_0", "pth_1"]), Json::Null), "a grown path sent without after keeps the map's links");
 		let mut events = app.events.subscribe();
 		let end = CheckEnd { app: app.clone(), space_id: space_id.clone() };
 		check_ended(&end, &[], Ok("Added 2 topics.".to_owned()), &writes, "Claude Code");

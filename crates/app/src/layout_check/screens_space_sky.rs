@@ -4,7 +4,7 @@
 //! when the pointer leaves, and `Teach me` starts a lesson.
 
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, Bounds, Entity, HeadlessAppContext, Pixels, point, px, size};
+use gpui_kit::{AnyWindowHandle, Bounds, Entity, HeadlessAppContext, Pixels, SharedString, point, px, size};
 use gs_base::clock;
 use gs_json::{Json, json};
 
@@ -60,6 +60,11 @@ fn sketched_path() -> Json {
 		})
 		.collect();
 	json!({ "goal": "probability", "topics": topics, "nextId": "pth_1" })
+}
+
+/// A path of two topics: the first lit by the Graph topic of its name, then `dim`, not yet learned.
+fn path_with_dim(dim: Json) -> Json {
+	json!({ "goal": "probability", "topics": [{ "id": "pth_0", "name": "Sample spaces", "covers": "Outcomes.", "graphTopicId": "t_0" }, dim], "nextId": "pth_1" })
 }
 
 /// The chat open in a window `width` wide, its sky drawn and at rest.
@@ -162,4 +167,23 @@ fn a_space_on_a_path_draws_the_map_the_teacher_sketched() {
 	assert_eq!(shown.len(), 5 + 5 + 6 * 2, "the sky does not draw the path's eight topics");
 	assert_eq!(shown.iter().filter(|star| star.ink == dim).count(), 6 * 2, "the path's topics not yet learned are not two dim stars each");
 	headless::save_picture(&mut cx, window, "space-sky-path");
+}
+
+/// Teach me on a path topic not yet learned starts a lesson on the Graph topic of its name, and a
+/// lesson on the path only for a topic with none.
+#[test]
+fn teach_me_on_a_path_topic_starts_on_its_graph_topic_or_else_on_the_path() {
+	let on_graph = json!({ "id": "pth_1", "name": "Expectation", "covers": "Means.", "graphTopicId": "t_6", "after": ["pth_0"] });
+	let on_path = json!({ "id": "pth_1", "name": "Step 1", "covers": "What it covers.", "after": ["pth_0"] });
+	for (dim, starts) in [(on_graph, "t_6"), (on_path, "pth_1")] {
+		let (mut cx, window, _frame) = open_sky_of(1800., Some(path_with_dim(dim)));
+		let dim_ink = cx.update(|cx| star_hsla(StarTone::NotStudied, cx));
+		let star = stars(&mut cx, window).into_iter().find(|star| star.ink == dim_ink).expect("the path topic not yet learned is drawn");
+		Frame::take_fixed_starts();
+		cx.update_window(window, |_, window, cx| window.pointer_move(star.shown.center(), None, cx)).unwrap();
+		settle(&mut cx, window);
+		cx.update_window(window, |_, window, cx| window.click(ctl("sky", "teach"), cx)).unwrap();
+		settle(&mut cx, window);
+		assert_eq!(Frame::take_fixed_starts(), [SharedString::from(starts)], "Teach me started the wrong lesson");
+	}
 }

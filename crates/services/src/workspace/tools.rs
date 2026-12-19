@@ -350,6 +350,16 @@ mod tests {
 		assert!(again["content"][0]["text"].str_or_empty().contains("already has a name"), "{again:?}");
 		assert_eq!((space()["name"].as_str(), space()["description"].as_str()), (Some("Math 18"), Some("Second year, from Strang.")), "the learner's name was written over");
 
+		// The subject's map sent with the naming is still saved while the space has none, and only once.
+		let map = |topic: &str| json!({ "goal": "linear algebra", "topics": [{ "name": topic, "covers": "c" }] });
+		let mapped = run_fn(&tools, "update_space", json!({ "space_id": id, "only_if_unnamed": true, "name": "Eigenvalues", "description": "Other words.", "path": map("Vectors") })).await;
+		assert!(mapped["content"][0]["text"].str_or_empty().contains("only its path was saved"), "{mapped:?}");
+		assert_eq!((space()["name"].as_str(), space()["description"].as_str()), (Some("Math 18"), Some("Second year, from Strang.")));
+		assert_eq!(space()["path"]["topics"][0]["name"].as_str(), Some("Vectors"));
+		let remapped = run_fn(&tools, "update_space", json!({ "space_id": id, "only_if_unnamed": true, "name": "Eigenvalues", "path": map("Matrices") })).await;
+		assert!(remapped["content"][0]["text"].str_or_empty().contains("Nothing changed"), "{remapped:?}");
+		assert_eq!(space()["path"]["topics"][0]["name"].as_str(), Some("Vectors"));
+
 		let asked = run_fn(&tools, "update_space", json!({ "space_id": id, "name": "Math 18 final" })).await;
 		assert!(asked.get("isError").is_none(), "{asked:?}");
 		assert_eq!(space()["name"].as_str(), Some("Math 18 final"), "a rename the learner asks for still goes");

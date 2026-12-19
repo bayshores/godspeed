@@ -15,7 +15,7 @@ use gpui_kit::{AnyElement, App, Bounds, ContentMask, ElementId, Entity, Font, Hs
 
 use crate::derive::graph::{Proj, Rect};
 use crate::derive::graph_layout::{NAME_LINE, NAME_PX};
-use crate::derive::space_sky::{CARD_H, SKY_NAME_PX, SkyPicture, SkyTopic, SkyTopics, Stood, card_zone, dim_under, fog_bands, holds_sky, keeps_card, lay_out, places};
+use crate::derive::space_sky::{CARD_H, SKY_NAME_PX, SkyPicture, SkyTopic, SkyTopics, Stood, Teach, card_zone, dim_under, fog_bands, holds_sky, keeps_card, lay_out, places};
 use crate::frame::Frame;
 use crate::kit::graph::{REST_LINK_ALPHA, paint_star, star_hsla, stroke_polyline_partial};
 use crate::kit::words::{Role, Words, shape_single_line};
@@ -213,14 +213,13 @@ fn card(view: &SkyView<'_>, state: &Entity<SkyState>, drawn: &Drawn, track: &Tra
 	let zone_w = zone.x1 - zone.x0;
 	let opacity = Moment::first_drawn(ElementId::Name(format!("sky-card:{hover}").into()), window, cx).at(cx.look().moves.pop.enter, Duration::ZERO, Travel::Tone, window, cx);
 	let tokens = &cx.look().tokens;
-	let (frame, space, topic_id, done, on_path) = (view.frame.clone(), view.space.clone(), topic.id.clone(), state.clone(), view.topics.path);
+	let (frame, space, done, lesson) = (view.frame.clone(), view.space.clone(), state.clone(), view.topics.teach(&topic.id));
 	let teach = keys::plain(PAGE, "teach", "Teach me", cx).on_click(move |_, window, cx| {
 		done.update(cx, |state, _| state.hover = None);
 		frame.update(cx, |frame, cx| {
-			if on_path {
-				frame.start_path_lesson(space.clone(), topic_id.clone(), cx);
-			} else {
-				frame.start_topics_lesson(Some(space.clone()), vec![topic_id.clone()], cx);
+			match &lesson {
+				Teach::Topic(id) => frame.start_topics_lesson(Some(space.clone()), vec![id.to_string()], cx),
+				Teach::PathTopic(id) => frame.start_path_lesson(space.clone(), id.to_string(), cx),
 			}
 		});
 		window.refresh();

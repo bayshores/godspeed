@@ -90,8 +90,8 @@ pub struct CleanPath {
 
 /// The `path` argument checked against the space's `old` path: each topic takes the id of the
 /// old topic with its name (case does not matter), else `new_id()`. A topic's `after` names other
-/// topics of the same path; names not on it, and ones that would close a loop, are dropped, and
-/// the rest are saved as ids. Err says what to fix.
+/// topics of the same path, and left out keeps the old topic's; names not on it, and ones that
+/// would close a loop, are dropped, and the rest are saved as ids. Err says what to fix.
 pub fn clean_path(raw: &Json, old: Option<&Json>, mut new_id: impl FnMut() -> String) -> Result<CleanPath, String> {
 	let goal = clean_topic_name(raw["goal"].str_or_empty());
 	if goal.is_empty() || text::len16(&goal) > PATH_GOAL_MAX {
@@ -134,7 +134,16 @@ pub fn clean_path(raw: &Json, old: Option<&Json>, mut new_id: impl FnMut() -> St
 		ids.push(id);
 	}
 	let place: HashMap<String, usize> = topics.iter().enumerate().map(|(at, (name, ..))| (name.to_lowercase(), at)).collect();
-	let wants: Vec<Vec<usize>> = sent.iter().map(|t| t["after"].items().iter().filter_map(|name| place.get(&clean_topic_name(name.as_str()?).to_lowercase()).copied()).collect()).collect();
+	let old_name = |id: &Json| old_topics.iter().find(|t| t["id"] == *id).and_then(|t| t["name"].as_str()).map(str::to_owned);
+	// A topic sent without after keeps what it built on, so a path sent again whole (a grown
+	// path, a renamed topic) keeps its map.
+	let names_after = |t: &Json, key: &str| -> Vec<String> {
+		match t.get("after").filter(|after| !after.is_null()) {
+			Some(after) => after.items().iter().filter_map(|name| name.as_str().map(str::to_owned)).collect(),
+			None => old_topics.iter().find(|old| old["name"].str_or_empty().to_lowercase() == key).map_or_else(Vec::new, |old| old["after"].items().iter().filter_map(old_name).collect()),
+		}
+	};
+	let wants: Vec<Vec<usize>> = sent.iter().zip(&topics).map(|(t, (name, ..))| names_after(t, &name.to_lowercase()).iter().filter_map(|on| place.get(&clean_topic_name(on).to_lowercase()).copied()).collect()).collect();
 	let topics: Vec<Json> = topics
 		.iter()
 		.zip(builds_on(&wants))
@@ -235,6 +244,25 @@ mod tests {
 		let looped = clean_path(&json!({ "goal": "x", "topics": [topic("A", json!(["C"])), topic("B", json!(["A"])), topic("C", json!(["B"]))] }), None, ids()).unwrap();
 		let after: Vec<Json> = looped.path["topics"].items().iter().map(|t| t.get("after").cloned().unwrap_or(Json::Null)).collect();
 		assert_eq!(after, [json!(["pth_3"]), json!(["pth_1"]), Json::Null], "the link that closes the loop is dropped");
+	}
+
+	#[test]
+	fn a_path_sent_again_without_after_keeps_its_links_and_an_empty_after_drops_them() {
+		let topic = |name: &str, after: Json| json!({ "name": name, "covers": "c", "after": after });
+		let first = clean_path(&json!({ "goal": "x", "topics": [topic("A", json!([])), topic("B", json!(["A"])), topic("C", json!(["A", "B"]))] }), None, ids()).unwrap();
+		let grown = clean_path(
+			&json!({ "goal": "x", "topics": [
+				{ "name": "A", "covers": "c" },
+				{ "name": "C", "covers": "c" },
+				topic("B", json!([])),
+				topic("D", json!(["C"])),
+			] }),
+			Some(&first.path),
+			ids(),
+		)
+		.unwrap();
+		let after: Vec<Json> = grown.path["topics"].items().iter().map(|t| t.get("after").cloned().unwrap_or(Json::Null)).collect();
+		assert_eq!(after, [Json::Null, json!(["pth_1", "pth_2"]), Json::Null, json!(["pth_3"])], "C keeps its links by name, B's are dropped, D is new");
 	}
 
 	#[test]

@@ -13,10 +13,24 @@ use crate::spaces::gaps::open_gap_of;
 use crate::spaces::space_card::{space_file_path, space_topics};
 use super::{SpaceActions, given, local_now};
 
-/// A path as `read_space` shows it: each topic's name and standing, and what the next one covers.
+/// A path as `read_space` shows it: each topic's name, standing and the topics it builds on by
+/// name, and what the next one covers.
 pub(super) fn path_view(path: &Json) -> Json {
 	let topics = path["topics"].items();
-	let names: Vec<Json> = topics.iter().map(|t| json!({ "name": t["name"], "status": t["status"] })).collect();
+	let name_of = |id: &Json| topics.iter().find(|t| t["id"] == *id).map(|t| t["name"].clone());
+	let names: Vec<Json> = topics
+		.iter()
+		.map(|t| {
+			let mut o = Obj::new();
+			o.insert("name", t["name"].clone());
+			o.insert("status", t["status"].clone());
+			let after: Vec<Json> = t["after"].items().iter().filter_map(name_of).collect();
+			if !after.is_empty() {
+				o.insert("after", after);
+			}
+			Json::Obj(o)
+		})
+		.collect();
 	let next = topics.iter().find(|t| t["id"] == path["nextId"]).map_or(Json::Null, |t| json!({ "name": t["name"], "covers": t["covers"] }));
 	json!({ "goal": path["goal"], "topics": names, "next": next })
 }

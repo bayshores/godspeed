@@ -21,6 +21,11 @@ use crate::records::settings_page::patch_general_now;
 use crate::route;
 use crate::view_state::MOCK_LANGUAGE_KEY;
 
+#[cfg(all(test, target_os = "macos"))]
+std::thread_local! {
+	static FIXED_STARTS: std::cell::RefCell<Vec<SharedString>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 impl Frame {
 	/// Opens at `place` with no change of page drawn, for a window that gets no frames to draw one
 	/// in: the self-test's and the tests'.
@@ -460,6 +465,8 @@ impl Frame {
 			return;
 		}
 		let Some(app) = self.app.clone() else {
+			#[cfg(all(test, target_os = "macos"))]
+			FIXED_STARTS.with_borrow_mut(|starts| starts.push(request.busy_key()));
 			self.lesson_start.finish_ok();
 			self.open_fixed_lesson(space, cx);
 			return;
@@ -481,6 +488,13 @@ impl Frame {
 				}
 			},
 		);
+	}
+
+	/// Test helper: the guard key of each lesson a window with no services started since the last
+	/// call, so a test sees which lesson a key asked for.
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn take_fixed_starts() -> Vec<SharedString> {
+		FIXED_STARTS.take()
 	}
 
 	/// Test helper: leaves `why` as the last lesson start's failure, as a start that failed does.
