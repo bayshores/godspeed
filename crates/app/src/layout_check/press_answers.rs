@@ -175,6 +175,9 @@ fn press_every_part(cx: &mut HeadlessAppContext, window: AnyWindowHandle, (scree
 	for part in &parts {
 		if locate(cx, window, &part.id).is_none() {
 			scroll_to(cx, window, &part.id);
+			// A scroll can set parts going (the chat's Latest key fades out at the chat's end, then
+			// its room shuts), so the page comes to rest before its picture.
+			settle(cx, window);
 			rest = at_rest(cx, window);
 		}
 		faults.extend(answers(cx, window, part, (&rest.0, rest.1)).map(|why| format!("{screen}: {why}")));
