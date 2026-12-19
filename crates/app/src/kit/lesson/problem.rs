@@ -20,7 +20,7 @@ use crate::derive::test_runs::TestWords;
 use crate::kit::figure_sheet::figure_key;
 use crate::kit::glass;
 use crate::kit::keys::{Key, KeyKind};
-use crate::kit::lesson::choices::parse_choice_key;
+use crate::kit::lesson::choices::{blended_glass, parse_choice_key};
 use crate::kit::pixel;
 use crate::kit::scroll_edges::with_edge_fades;
 use crate::kit::sheet::sheet;
@@ -230,6 +230,7 @@ fn problem_choices(page: &Entity<LessonPage>, choices: &ProblemChoices, seen: &P
 	let (picked, walked, resting) = (seen.picked.as_slice(), seen.walked, seen.resting);
 	let ink = cx.look().tokens.text.one;
 	let labels: Vec<AnyElement> = choices.labels.iter().enumerate().map(|(at, label)| tool_words("lesson", &format!("problem-choice-{at}"), label, (Role::Talk, ink), window, cx)).collect();
+	let plates: Vec<Glass> = (0..choices.labels.len()).map(|at| blended_glass(&ctl("lesson", &format!("problem-choice-{at}")), picked.contains(&at), window, cx)).collect();
 	let tokens = &cx.look().tokens;
 	let hint = choices.multi_select.then(|| Words::new("Select all that apply", Role::Ui, tokens.text.two).named("lesson", "problem-multi-hint"));
 	let rows = labels.into_iter().enumerate().map(|(at, label)| {
@@ -252,13 +253,9 @@ fn problem_choices(page: &Entity<LessonPage>, choices: &ProblemChoices, seen: &P
 			.child(mark)
 			.child(div().flex_1().min_w_0().child(label))
 			.on_click(move |_, _, cx| page.update(cx, |page, cx| page.pick_problem_choice(at, cx)));
-		// Picked, it sits on the lit glass, though the one lit key is still Send.
-		let backdrop = if selected {
-			glass::backdrop(Glass { radius: tokens.radius.block, ..tokens.glass.lit })
-		} else {
-			pixel::notched_backdrop(tokens.surface.well, (walked == Some(at)).then_some(tokens.text.three))
-		};
-		div().relative().w_full().child(backdrop).child(key)
+		// Picked, it glides to the lit glass as a check's choice does, though the one lit key is still Send.
+		let ring = (walked == Some(at) && !selected).then(|| div().absolute().inset_0().rounded(tokens.radius.block).border_2().border_color(tokens.text.three));
+		div().relative().w_full().child(glass::backdrop(plates[at])).children(ring).child(key)
 	});
 	let page_keys = page.clone();
 	v_flex()
