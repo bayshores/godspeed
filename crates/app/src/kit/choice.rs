@@ -35,7 +35,7 @@ pub(crate) struct ChoiceOption {
 	pub(crate) label: SharedString,
 }
 
-/// How far the track has turned on when the knob changes from its light color to its dark one.
+/// How far the track has turned on when the knob changes between its off and on colors, either way.
 const KNOB_TURNS: f32 = 0.45;
 
 /// A binary switch: "On"/"Off" text beside a 44×24 px notched track (hollow 2 px inset `--lh-edge`

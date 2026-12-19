@@ -176,6 +176,59 @@ fn a_sheet_and_a_menu_opened_again_while_they_leave_come_back_from_what_was_draw
 	}
 }
 
+/// Opened again while it leaves and closed again a moment later, a sheet and a menu go on from what
+/// was drawn on every frame, however often it is done in a row.
+#[test]
+fn a_sheet_and_a_menu_closed_again_soon_after_they_were_opened_again_never_drop_in_one_frame() {
+	for reduce in [false, true] {
+		for (open_key, id) in [(ctl("nav", "search"), reg("sheet:search")), (ctl("nav", "app"), reg("menu:app-menu"))] {
+			let (mut cx, window) = opened();
+			let (_, spot) = measured(&mut cx, window, open_key.clone(), &id);
+			cx.update(|cx| cx.set_reduce_motion(reduce));
+			let ground = light(&mut cx, window, spot);
+			click(&mut cx, window, open_key.clone());
+			settle(&mut cx, window);
+			let whole = light(&mut cx, window, spot);
+			let whole_h = bounds_of(&mut cx, window, id.clone()).map_or(px(1.), |found| found.size.height);
+			let mut seen = vec![(whole, Some(whole_h))];
+			let mut frame = |cx: &mut _| {
+				step_frame(cx, window);
+				let height = bounds_of(cx, window, id.clone()).map(|found| found.size.height);
+				seen.push((light(cx, window, spot), height));
+				height.is_some()
+			};
+			// Out, back in, and out again five times in a row, then out for good, each a few frames
+			// after the one before, so a chain of quick toggles never drops or loses its history.
+			for (gap, closes) in [(3, true), (2, false), (3, true), (2, false), (3, true), (2, false), (3, true), (2, false), (3, true), (2, false), (4, true)] {
+				if closes {
+					press(&mut cx, window, "escape");
+				} else {
+					click(&mut cx, window, open_key.clone());
+				}
+				for _ in 0..gap {
+					frame(&mut cx);
+				}
+			}
+			for _ in 0..40 {
+				if !frame(&mut cx) {
+					break;
+				}
+			}
+			let way = (whole - ground).abs().max(1.);
+			let limit = if reduce { 1. / 6. } else { TENTH };
+			assert!(seen.last().is_some_and(|(_, height)| height.is_none()), "{id:?} (reduce motion {reduce}) never finished leaving");
+			for pair in seen.windows(2) {
+				assert!((pair[1].0 - pair[0].0).abs() <= way * limit, "{id:?} (reduce motion {reduce}) stepped from {} to {} in one frame, between {ground} and {whole}", pair[0].0, pair[1].0);
+				match (pair[0].1, pair[1].1) {
+					(Some(before), Some(after)) => assert!((after - before).abs() <= whole_h * limit, "{id:?} (reduce motion {reduce}) changed from {before:?} to {after:?} in one frame"),
+					(Some(_), None) => assert!((pair[0].0 - ground).abs() <= way * limit, "{id:?} (reduce motion {reduce}) vanished while still lit at {}, between {ground} and {whole}", pair[0].0),
+					_ => {}
+				}
+			}
+		}
+	}
+}
+
 /// A menu opens on the press of its key; the press let go over one of its rows picks that row, and
 /// let go anywhere else leaves the menu open.
 #[test]
