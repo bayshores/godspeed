@@ -188,8 +188,8 @@ pub(crate) fn small(backdrop: Backdrop, radius: Pixels) -> impl IntoElement {
 /// draws the page at 35% of itself, since the page's glass lies over that same background.
 pub(crate) const RECEDE: f32 = 0.65;
 
-/// How dark a full veil sits over a see-through window: dark enough to hide a sliding page cleanly
-/// without painting the fog picture over the blurred desktop.
+/// How dark a full veil sits over a see-through window: dark enough to dim the page behind a
+/// dialog or a full-screen picture without painting the fog picture over the blurred desktop.
 const SEE_THROUGH_VEIL: f32 = 0.80;
 
 /// Layer alphas `(base, darkness, wash)` that mix the three background layers onto an already
@@ -235,8 +235,7 @@ pub(crate) fn paint_panel_seen(part: Bounds<Pixels>, drawn: &Drawn, opacity: f32
 }
 
 /// The window's background at `opacity` over whatever its parent covers: the page receding behind
-/// a dialog, nearly hidden behind a picture shown full size, or fully covered (`1.0`) under a
-/// rising or falling page sheet.
+/// a dialog, or nearly hidden behind a picture shown full size.
 pub(crate) fn veil(opacity: f32) -> impl IntoElement {
 	canvas(
 		|_, _, _| {},
