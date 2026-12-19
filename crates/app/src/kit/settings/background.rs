@@ -37,8 +37,12 @@ const PICTURE_H: f32 = 56.;
 const TILE_ROOM: f32 = 8.;
 /// The least a tile is high: its picture, its name on one line and the room around them.
 const TILE_MIN_H: f32 = 96.;
-/// The darkness slider marks its least and its start, as stops from the least.
-const DARK_MARKS: [usize; 2] = [0, percent(DARKNESS_START) - percent(DARKNESS_LEAST)];
+/// The darkness slider's stops, one for each whole percent from its least to its most, and the one
+/// its start sits on.
+pub(crate) const DARK_STOPS: usize = percent(DARKNESS_MAX) - percent(DARKNESS_LEAST) + 1;
+pub(crate) const DARK_START_STOP: usize = percent(DARKNESS_START) - percent(DARKNESS_LEAST);
+/// The darkness slider marks its least and its start.
+const DARK_MARKS: [usize; 2] = [0, DARK_START_STOP];
 
 /// A share of 0 to 1 as a whole percent.
 const fn percent(share: f64) -> usize {
@@ -174,8 +178,7 @@ fn strips(page: &Entity<SettingsPage>, name: &'static str, pick: Oklch, of: fn(u
 /// window follows while it is dragged, and one field is saved when it is let go.
 fn darkness(page: &Entity<SettingsPage>, dark: f32, window: &mut Window, cx: &mut App) -> AnyElement {
 	let least = percent(DARKNESS_LEAST);
-	let stops = percent(DARKNESS_MAX) - least + 1;
-	let shown = ((dark * 100.).round() as usize).clamp(least, least + stops - 1);
+	let shown = ((dark * 100.).round() as usize).clamp(least, least + DARK_STOPS - 1);
 	let at = shown - least;
 	let pct = format!("{shown}%");
 	let (text_one, empty) = {
@@ -191,7 +194,7 @@ fn darkness(page: &Entity<SettingsPage>, dark: f32, window: &mut Window, cx: &mu
 			cell_prefix: "dark".into(),
 			label: "Darkness".into(),
 			value_text: pct.clone().into(),
-			count: stops,
+			count: DARK_STOPS,
 			active_idx: at,
 			filled: text_one,
 			empty,
