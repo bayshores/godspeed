@@ -8,9 +8,14 @@ pub(crate) fn snap() {
 		#[cfg(test)]
 		taps::count();
 	} else {
-		#[cfg(target_os = "macos")]
-		super::mac::haptic::snap();
+		play();
 	}
+}
+
+/// The real tap: the Mac's, and nothing on Windows and Linux.
+fn play() {
+	#[cfg(target_os = "macos")]
+	super::mac::haptic::snap();
 }
 
 #[cfg(test)]
@@ -25,7 +30,8 @@ pub(crate) mod taps {
 		TAPS.with(|taps| taps.set(taps.get() + 1));
 	}
 
-	/// How many taps this thread has asked for so far.
+	/// How many taps this thread has asked for so far. Only the Mac's window tests read it.
+	#[cfg(target_os = "macos")]
 	pub(crate) fn so_far() -> usize {
 		TAPS.with(Cell::get)
 	}
