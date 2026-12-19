@@ -4,7 +4,7 @@
 
 use std::rc::Rc;
 
-use gpui_kit::{AnyElement, App, AppContext as _, Context, Entity, IntoElement as _, Pixels, SharedString, Task, Window, div, point, px};
+use gpui_kit::{AnyElement, App, AppContext as _, Context, Entity, IntoElement as _, Pixels, SharedString, Task, Window, div, px};
 use gs_core::session::download_slug::slugify;
 use gs_core::session::session_markdown::session_markdown;
 use gs_services::spaces::move_chat_to_space;
@@ -22,6 +22,7 @@ use crate::kit::lesson::plan_map::{PlanSteps, plan_dialog};
 use crate::kit::notice::NoticeSpec;
 use crate::kit::pan_zoom::FitView;
 use crate::look::ActiveLook as _;
+use crate::motion::scroll;
 use crate::reading::{DiagramOpened, FoundAgain, SourceHovered, SourceOpened, TeacherText, enlarged_diagram, reveal_in};
 use crate::records::lesson::QuestionKind;
 use crate::records::lesson_panels::{delete_lesson_now, dismiss_problem_now};
@@ -79,8 +80,9 @@ impl LessonPage {
 	/// Shows `what` large over the lesson.
 	pub(crate) fn enlarge(&mut self, what: Enlarged, window: &mut Window, cx: &mut Context<Self>) {
 		let back_to = window.focused(cx).unwrap_or_else(|| cx.focus_handle());
+		// The problem opens large at its first line, at rest.
 		if matches!(what, Enlarged::Problem) {
-			self.homework.problem_scroll.set_offset(point(px(0.), px(0.)));
+			scroll::place(&self.homework.problem_scroll, px(0.));
 		}
 		self.enlarged = Some((what, Open::new(back_to, window, cx), cx.new(|_| FitView::new())));
 		cx.notify();

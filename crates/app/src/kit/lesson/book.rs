@@ -46,15 +46,17 @@ const SHORT_CHECK_SCROLL_MAX_H: f32 = 760.;
 /// Reserved `BlockHeightCache` key for the pinned active check card slot.
 const ACTIVE_CHECK_CACHE_KEY: usize = usize::MAX;
 
-/// Output of `reading_column`: items to scroll plus glide/scroll-pinning hints for `scrolling`.
+/// Output of `reading_column`: items to scroll, and the block the view is asked to show.
 pub(crate) struct ColumnDraw {
 	pub(crate) items: Vec<AnyElement>,
-	pub(crate) gliding: bool,
 	pub(crate) scroll_to_item: Option<usize>,
 }
 
+/// The view within this of the column's end is at the chat's end.
+const AT_END: Pixels = px(8.);
+
 /// True while a check card is mid height-glide (`220 ms` after `waits_changed` or a filed check's
-/// release) so `scrolling` suppresses false `scrolled_up` trips and height-cache writes wait.
+/// release) so `place_column` suppresses false `scrolled_up` trips and height-cache writes wait.
 pub(crate) fn check_gliding(seen: &LessonSeen, window: &mut Window, cx: &App) -> bool {
 	if cx.reduce_motion() {
 		return false;
@@ -65,42 +67,58 @@ pub(crate) fn check_gliding(seen: &LessonSeen, window: &mut Window, cx: &App) ->
 	waits_moving || filed_moving
 }
 
-/// The reading column's scroll, the conversation's one, on a sheet: its scrollbar lies in the
-/// sheet's right padding. Scrolling up from the end marks the page `scrolled_up`. While the page
-/// follows, each draw glides the column toward its end (`motion::scroll`), so it stays there when
-/// the lesson opens, and new words or a late figure slide in from below.
-pub(crate) fn scrolling(handle: &ScrollHandle, page: &Entity<LessonPage>, draw: ColumnDraw, window: &mut Window, cx: &mut App) -> AnyElement {
-	let ColumnDraw { items, gliding, scroll_to_item } = draw;
+/// Moves the reading column's view for this draw, before the draw builds what it shows, so the
+/// blocks it builds are the ones where the view will be. A block asked for last draw (an answer
+/// gone back to, a check pinned to the top) has been laid out since, so the view glides to it
+/// (`ColumnMoves::glide`), and the follow waits while that glide is on its way. While the page
+/// follows, the view glides toward its end (`motion::scroll`), so it stays there when the lesson
+/// opens, and new words or a late figure slide in from below; a room `shutting` points tall under
+/// the column (the Latest key's) gives its height back to the view as it goes.
+pub(crate) fn place_column(handle: &ScrollHandle, page: &Entity<LessonPage>, gliding: bool, shutting: Pixels, window: &mut Window, cx: &mut App) {
 	// Taken each draw, so a caret not painted since the last one is not followed.
 	let caret_foot = page.read(cx).blocks.iter().rev().find_map(|block| if let Block::Passage { text, .. } = block { Some(text) } else { None }).and_then(|text| text.read(cx).take_caret_foot(cx));
-	let (following, placed) = {
-		let page = page.read(cx);
-		let mut follow = page.moves.follow.get();
-		let placed = follow.let_go() && !gliding;
-		page.moves.follow.set(follow);
-		(page.following, placed)
-	};
+	let page_now = page.read(cx);
+	let (moves, following) = (&page_now.moves, page_now.following);
+	let mut follow = moves.follow.get();
+	let placed = follow.let_go() && !gliding;
+	moves.follow.set(follow);
+	if let Some(block) = moves.to_block.take().and_then(|at| handle.bounds_for_item(at)) {
+		moves.glide.to(block.top() - handle.bounds().top());
+	}
+	if moves.glide.gliding() {
+		moves.glide.drive(handle, window, cx);
+		return;
+	}
+	if !following {
+		return;
+	}
+	// The last draw placed the view, so a view above that place now was moved with no wheel
+	// (the scrollbar dragged, or a selection carried past the edge): stop following.
+	if placed && follow.placed(handle) + handle.offset().y > AT_END {
+		let page = page.clone();
+		cx.defer(move |cx| page.update(cx, |page, cx| page.set_scrolled_up(true, cx)));
+		return;
+	}
+	if follow.toward_end(handle, caret_foot, shutting, cx.reduce_motion(), cx.background_executor().now()) {
+		window.request_animation_frame();
+	}
+	follow.hold(!gliding);
+	moves.follow.set(follow);
+}
+
+/// The reading column's scroll, the conversation's one, on a sheet: its scrollbar lies in the
+/// sheet's right padding. Scrolling up from the end marks the page `scrolled_up`. A block the draw
+/// asks for is noted for `place_column` to glide to once it is laid out, and the page stops
+/// following.
+pub(crate) fn scrolling(handle: &ScrollHandle, page: &Entity<LessonPage>, draw: ColumnDraw, window: &mut Window, cx: &mut App) -> AnyElement {
+	let ColumnDraw { items, scroll_to_item } = draw;
 	if let Some(target) = scroll_to_item {
-		handle.scroll_to_top_of_item(target);
-		if following {
+		let page_now = page.read(cx);
+		page_now.moves.to_block.set(Some(target));
+		window.request_animation_frame();
+		if page_now.following {
 			let page = page.clone();
 			cx.defer(move |cx| page.update(cx, |page, _| page.following = false));
-		}
-	} else if following {
-		let (now, reduced) = (cx.background_executor().now(), cx.reduce_motion());
-		let page_now = page.read(cx);
-		let mut follow = page_now.moves.follow.get();
-		// The last draw placed the view, so a view above that place now was moved with no wheel
-		// (the scrollbar dragged, or a selection carried past the edge): stop following.
-		if placed && follow.placed(handle) + handle.offset().y > px(8.) {
-			let page = page.clone();
-			cx.defer(move |cx| page.update(cx, |page, cx| page.set_scrolled_up(true, cx)));
-		} else {
-			if follow.toward_end(handle, caret_foot, reduced, now) {
-				window.request_animation_frame();
-			}
-			follow.hold(!gliding);
-			page_now.moves.follow.set(follow);
 		}
 	}
 	// The room at its top and foot sits in the first and last items, not on the scroller, so a very
@@ -127,7 +145,7 @@ pub(crate) fn scrolling(handle: &ScrollHandle, page: &Entity<LessonPage>, draw: 
 			} else if dy < px(0.) {
 				let offset = -watch_handle.offset().y;
 				let end = watch_handle.max_offset().y;
-				if end - offset <= px(8.) {
+				if end - offset <= AT_END {
 					page.update(cx, |page, cx| page.set_scrolled_up(false, cx));
 				}
 			}
@@ -275,6 +293,7 @@ fn plan_stream_viewport(
 pub(crate) fn reading_column(
 	model: &LessonModel,
 	seen: &LessonSeen,
+	gliding: bool,
 	color: Hsla,
 	column_w: Pixels,
 	window: &mut Window,
@@ -301,7 +320,6 @@ pub(crate) fn reading_column(
 		let page = model.page.read(cx);
 		(page.chat_id.clone(), page.find.is_some(), page.take_reveal_scroll(), page.pending_check_scroll.get())
 	};
-	let gliding = check_gliding(seen, window, cx);
 	let short_check_scroll = pending_check_scroll && active_asking.is_some() && window.viewport_size().height <= px(SHORT_CHECK_SCROLL_MAX_H);
 	// Keep pinning the active check to the top across its 220 ms height glide so short windows
 	// finish with the prompt and first choice in view once the glide settles.
@@ -377,5 +395,5 @@ pub(crate) fn reading_column(
 	items.push(div().w_full().max_w(px(measure(cx))).child(notes_strip).into_any_element());
 
 	let scroll_to_item = reveal_target.or_else(|| short_check_scroll.then_some(active_item_index).flatten());
-	ColumnDraw { items, gliding, scroll_to_item }
+	ColumnDraw { items, scroll_to_item }
 }

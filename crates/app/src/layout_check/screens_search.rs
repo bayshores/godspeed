@@ -43,7 +43,7 @@ fn row(id: &str) -> ElementId {
 }
 
 /// `views::with_data` with `count` more chats in Probability, the first with a 200-character title.
-fn with_chats(count: usize) -> impl FnOnce(Instant) -> Snapshot {
+pub(super) fn with_chats(count: usize) -> impl FnOnce(Instant) -> Snapshot {
 	move |_| {
 		let mut snap = views::with_data(clock::now_ms());
 		if let Read::Ready(lessons) = &mut snap.lessons {
@@ -61,7 +61,7 @@ fn probability() -> Place {
 	Place::Space { id: "spc_prob".into(), page: SpacePage::Progress }
 }
 
-fn listed(snap: &Snapshot) -> Vec<String> {
+pub(super) fn listed(snap: &Snapshot) -> Vec<String> {
 	let (Some(lessons), Some(spaces)) = (snap.lessons.ready(), snap.spaces.ready()) else { return Vec::new() };
 	search_groups(lessons, spaces, ("", false), clock::now_ms()).into_iter().flat_map(|group| group.lessons.into_iter().map(|lesson| lesson.id.to_string())).collect()
 }

@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, ScrollHandle, SharedString, Subscription, Task, Window, point, px};
+use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, ScrollHandle, SharedString, Subscription, Task, Window, px};
 use gs_core::contracts::space::display_name;
 
 use super::lesson::LessonPage;
@@ -16,6 +16,7 @@ use crate::bridge;
 use crate::derive::lesson_dock::{LessonDocument, PieceBox, ProblemPlace, document_choices, parse_source_citation, problem_place, scroll_target, shown_document};
 use crate::frame::keep_later;
 use crate::kit::dialog::Open;
+use crate::motion::scroll::{self, Glide};
 use crate::view_state::{OpenRightFile, dock_key};
 use gs_json::{Json, Obj};
 use crate::records::lesson_panels::{LessonStatsData, fetch_doc_page_png, read_documents_from};
@@ -56,6 +57,8 @@ pub(crate) struct LessonPanels {
 	pub(crate) picked_doc_id: Option<SharedString>,
 	pub(crate) doc_page: usize,
 	pub(crate) doc_scroll: ScrollHandle,
+	/// The page view's glide to a cited page.
+	pub(crate) doc_glide: Glide,
 	pub(crate) doc_pages: HashMap<(SharedString, usize), Arc<[u8]>>,
 	doc_tasks: HashMap<(SharedString, usize), Task<()>>,
 	_docs_load: Task<()>,
@@ -74,6 +77,7 @@ impl LessonPanels {
 			picked_doc_id: None,
 			doc_page: 1,
 			doc_scroll: ScrollHandle::new(),
+			doc_glide: Glide::default(),
 			doc_pages: HashMap::new(),
 			doc_tasks: HashMap::new(),
 			_docs_load: Task::ready(()),
@@ -90,6 +94,7 @@ impl LessonPanels {
 		self.list_file_id = None;
 		self.picked_doc_id = None;
 		self.doc_page = 1;
+		self.doc_glide = Glide::default();
 		self.doc_pages.clear();
 		self.doc_tasks.clear();
 		self._docs_load = Task::ready(());
@@ -349,7 +354,8 @@ impl LessonPage {
 	pub(crate) fn pick_document(&mut self, file_id: SharedString, cx: &mut Context<Self>) {
 		self.panels.picked_doc_id = Some(file_id);
 		self.panels.doc_page = 1;
-		self.panels.doc_scroll.scroll_to_top_of_item(0);
+		// Another document opens at its top, at rest.
+		scroll::place(&self.panels.doc_scroll, px(0.));
 		self.ensure_document_pages_loaded(cx);
 		self.keep_dock(cx);
 		cx.notify();
@@ -444,20 +450,22 @@ impl LessonPage {
 		let Some(doc) = self.find_lesson_document(&file_name, true) else {
 			return false;
 		};
-		let (doc_id, aspect) = (doc.id.clone(), doc.aspect.unwrap_or(0.77).clamp(0.4, 2.5));
+		let doc_id = doc.id.clone();
 		let clamped = doc.pages.map_or(page_num.max(1), |max| page_num.min(max).max(1));
+		let showing = self.panels.document_open() && self.panels.shown_doc().is_some_and(|shown| shown.id == doc_id);
 		self.panels.document_asked = true;
 		self.panels.picked_doc_id = Some(doc_id);
 		self.panels.doc_page = clamped;
-		let bounds = self.panels.doc_scroll.bounds();
-		let room = f32::from(self.panels.doc_scroll.max_offset().y);
-		if f32::from(bounds.size.width) > 40.0 && room > 0.0 {
-			let page_h = (f32::from(bounds.size.width) - 24.0) / aspect;
-			let page_top = (clamped.saturating_sub(1) as f32) * (page_h + 12.0);
-			let target = scroll_target(page_top, page_h, None, f32::from(bounds.size.height), room);
-			self.panels.doc_scroll.set_offset(point(px(0.), px(-target)));
-		} else {
-			self.panels.doc_scroll.scroll_to_top_of_item(clamped.saturating_sub(1));
+		let (scroll, at) = (&self.panels.doc_scroll, clamped - 1);
+		match scroll.bounds_for_item(at).filter(|_| showing) {
+			// The document already shows: its pages glide to the cited one, laid out as last drawn.
+			Some(page) => {
+				let view = scroll.bounds();
+				let target = scroll_target(f32::from(page.top() - view.top()), f32::from(page.size.height), None, f32::from(view.size.height), f32::from(scroll.max_offset().y));
+				self.panels.doc_glide.to(px(target));
+			}
+			// The panel opens now, or on another document: it opens on the cited page, at rest.
+			None => scroll::place_at_item(scroll, at),
 		}
 		self.ensure_document_pages_loaded(cx);
 		self.keep_dock(cx);

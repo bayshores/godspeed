@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, FocusHandle, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window, point, px};
+use gpui_kit::{App, Context, Entity, FocusHandle, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window, px};
 
 use super::EarlierState;
 use super::ask::AskModel;
@@ -28,6 +28,7 @@ use crate::frame::Frame;
 use crate::kit::dialog::{Modal, Open};
 use crate::kit::one_window::right_column::RightGapData;
 use crate::motion::moment::Moment;
+use crate::motion::scroll::{self, Glide};
 use crate::records::Read;
 use crate::records::deadlines::{Deadline, Deadlines};
 use crate::records::feed::Feed;
@@ -40,6 +41,10 @@ pub(crate) struct ProgressPage {
 	pub(super) app: Option<Arc<gs_services::App>>,
 	pub(super) space: Option<SharedString>,
 	scroll: ScrollHandle,
+	/// The page's glide back to its top as a switch of spaces slides its words.
+	scroll_glide: Glide,
+	/// Another space was opened, so the page goes back to its top on its next draw.
+	back_to_top: bool,
 	side_scroll: ScrollHandle,
 	file_body_scroll: ScrollHandle,
 	/// While the open file covers the page: its keys, and the focus it gives back on close.
@@ -80,6 +85,8 @@ impl ProgressPage {
 			app,
 			space: None,
 			scroll: ScrollHandle::new(),
+			scroll_glide: Glide::default(),
+			back_to_top: false,
 			side_scroll: ScrollHandle::new(),
 			file_body_scroll: ScrollHandle::new(),
 			file_cover: None,
@@ -108,12 +115,27 @@ impl ProgressPage {
 			self.files_collapsed.clear();
 			self.earlier.reset();
 			self.all_deadlines = false;
-			self.scroll.set_offset(point(px(0.), px(0.)));
-			self.file_body_scroll.set_offset(point(px(0.), px(0.)));
+			self.back_to_top = true;
+			// Another space's file opens at its top, at rest.
+			scroll::place(&self.file_body_scroll, px(0.));
 			self.mock_modal = None;
 			self.enlarged_file = None;
 			self._mock_check = Task::ready(());
 		}
+	}
+
+	/// Takes the page back to its top after another space was opened: with the words while a switch
+	/// slides them (`sliding`), so the words leaving never jump, else at once, as a page opens at
+	/// rest. Then moves the page on its way, in the page's draw.
+	pub(crate) fn drive_scroll(&mut self, sliding: bool, window: &mut Window, cx: &App) {
+		if std::mem::take(&mut self.back_to_top) {
+			if sliding {
+				self.scroll_glide.to(px(0.));
+			} else {
+				scroll::place(&self.scroll, px(0.));
+			}
+		}
+		self.scroll_glide.drive(&self.scroll, window, cx);
 	}
 
 	/// Empties the Find field after a switch of spaces, so a query typed in one space never shows in
@@ -206,7 +228,8 @@ impl ProgressPage {
 		opened_from_chat: bool,
 		cx: &mut Context<Self>,
 	) {
-		self.file_body_scroll.set_offset(point(px(0.), px(0.)));
+		// A file opens at its top, at rest.
+		scroll::place(&self.file_body_scroll, px(0.));
 		// A file opened while the pane leaves keeps the pane open.
 		self.motion.take_closing_pane();
 		if let Some(frame) = self.frame.upgrade() {

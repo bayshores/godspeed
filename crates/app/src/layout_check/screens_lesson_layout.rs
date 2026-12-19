@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, HeadlessAppContext, SharedString, px, size};
+use gpui_kit::{AppContext as _, Entity, HeadlessAppContext, SharedString, px, size};
 use gs_base::clock;
 
 use super::lesson_fixture::{self, CHAT_ID, PAGE_BYTES};
@@ -21,7 +21,7 @@ use crate::headless;
 use crate::kit::{ctl, reg, reg_fills};
 use crate::look::compose::Width;
 use crate::pages::Place;
-use crate::pages::lesson::{AnsweredBlock, Block, Waits};
+use crate::pages::lesson::{AnsweredBlock, Block, LessonPage, Waits};
 use crate::pages::lesson_next::NextKey;
 use crate::derive::lesson_box::BoxAction;
 use crate::reading::TeacherText;
@@ -406,11 +406,9 @@ fn check_end_notes_lifecycle_and_motion() {
 	}
 }
 
-#[test]
-fn reveal_answer_on_culled_long_lesson_scrolls_to_target() {
-	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
-	let page = load_arrival(&mut cx, &frame);
-	// Build 32 blocks (16 passage + 16 answered pairs) so reading_column culls off-screen blocks (>24).
+/// Gives `page` 32 blocks, 16 passages each followed by its answered check `tc_<n>`, so the reading
+/// column culls blocks out of sight (over 24), and leaves it following at its end.
+pub(super) fn answered_lesson(cx: &mut HeadlessAppContext, page: &Entity<LessonPage>) {
 	cx.update(|cx| {
 		let blocks: Vec<Block> = (0..16)
 			.flat_map(|i| {
@@ -444,6 +442,13 @@ fn reveal_answer_on_culled_long_lesson_scrolls_to_target() {
 			cx.notify();
 		});
 	});
+}
+
+#[test]
+fn reveal_answer_on_culled_long_lesson_scrolls_to_target() {
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	let page = load_arrival(&mut cx, &frame);
+	answered_lesson(&mut cx, &page);
 	settle(&mut cx, window);
 	settle(&mut cx, window);
 	// Resting at the bottom of a 32-block lesson, early answered block 7 (tc_3) is culled.

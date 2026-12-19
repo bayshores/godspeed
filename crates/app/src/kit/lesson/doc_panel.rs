@@ -36,7 +36,7 @@ pub(crate) struct DocPanelView<'a> {
 
 /// Renders the docked Document panel inside `kit::pane::resizable_pane`.
 pub(crate) fn doc_panel(view: DocPanelView<'_>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-	let (docs, shown, doc_page, printed, scroll, place, cached_pages) = {
+	let (docs, shown, doc_page, printed, (scroll, glide), place, cached_pages) = {
 		let state = view.page.read(cx);
 		let shown = state.panels.shown_doc()?.clone();
 		(
@@ -44,11 +44,12 @@ pub(crate) fn doc_panel(view: DocPanelView<'_>, window: &mut Window, cx: &mut Ap
 			shown,
 			state.panels.doc_page,
 			state.printed,
-			state.panels.doc_scroll.clone(),
+			(state.panels.doc_scroll.clone(), state.panels.doc_glide.clone()),
 			state.open_problem_place(),
 			state.panels.doc_pages.clone(),
 		)
 	};
+	glide.drive(&scroll, window, cx);
 	let pdfs: Vec<LessonDocument> = document_choices(&docs).into_iter().cloned().collect();
 	let max_w = dock_max_width(view.window_w);
 	let initial = DOCUMENT_DEFAULT_W.min(max_w).max(DOCK_MIN_W);

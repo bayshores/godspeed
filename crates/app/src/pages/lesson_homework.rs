@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use gpui_kit::{Context, ScrollHandle, SharedString, Task, Window, point, px};
+use gpui_kit::{Context, ScrollHandle, SharedString, Task, Window, px};
 use gs_core::messages::input_events::ChatInput;
 use gs_core::session::turn_cause::TurnCause;
 
@@ -11,6 +11,7 @@ use super::lesson::{LessonPage, Waits};
 use super::lesson_turns::TurnRollback;
 use crate::bridge;
 use crate::motion::moment::Moment;
+use crate::motion::scroll;
 use crate::records::lesson_sheets::{EndNotesData, LessonExtras, OpenProblem, ProblemListItem, fetch_problem_piece_png};
 
 /// Homework, problem-list, vault-notes, filed-card, and scroll-rest state held by `LessonPage`.
@@ -125,7 +126,7 @@ impl LessonPage {
 			self.homework.problem_picked.clear();
 			self.homework.problem_walked = None;
 			// A new problem reads from its first line, also when it replaces one shown over the chat.
-			self.homework.problem_scroll.set_offset(point(px(0.), px(0.)));
+			scroll::place(&self.homework.problem_scroll, px(0.));
 		} else if let (Some(prev), Some(next)) = (&self.homework.open_problem, &mut extras.open_problem)
 			&& let (Some(prev_piece), Some(next_piece)) = (&prev.piece, &mut next.piece)
 			&& next_piece.bytes.is_none()

@@ -5,11 +5,12 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Pixels, SharedString, Window, div, point, px};
+use gpui_kit::{AnyElement, App, Entity, Pixels, SharedString, Window, div, px};
 
 use crate::kit::one_window::chats_rail::{clear_find, toggle_all_chats};
 use crate::kit::one_window::files_column::{self, SidebarListsSpec, SpaceRows};
 use crate::look::compose::SidebarParts;
+use crate::motion::scroll::Glide;
 use crate::motion::seconds_since;
 use crate::motion::words::{Layer, Pace, WordsChange};
 use crate::pages::progress::ProgressModel;
@@ -24,29 +25,34 @@ struct Drawn {
 }
 
 /// The sidebar's rows on their way from one space's to another's: the tab of the space shown, the
-/// change, which slides as the page's words do, how far down the lists were scrolled as it began,
-/// and the space, and its tab, whose lists showed nothing last, as it was not read.
+/// change, which slides as the page's words do, the lists' glide to their top with it, how far down
+/// the lists were as it began, and the space, and its tab, whose lists showed nothing last, as it
+/// was not read.
 struct Rows {
 	epoch: Instant,
 	shown: Option<(usize, WordsChange<Drawn>)>,
+	to_top: Glide,
+	/// How far down the lists were held as the switch began, grown by a scroll down on the way.
 	scrolled: Pixels,
+	/// How far down the lists were at the last draw.
+	seen: Pixels,
 	blank: Option<(SharedString, usize)>,
 }
 
 fn rows_state(window: &mut Window, cx: &mut App) -> Entity<Rows> {
-	window.use_keyed_state("sidebar:rows", cx, |_, cx| Rows { epoch: cx.background_executor().now(), shown: None, scrolled: px(0.), blank: None })
+	window.use_keyed_state("sidebar:rows", cx, |_, cx| Rows { epoch: cx.background_executor().now(), shown: None, to_top: Glide::default(), scrolled: px(0.), seen: px(0.), blank: None })
 }
 
 /// The rows drawn this frame: the space shown, last, and the spaces it replaces while they leave,
-/// and how far down the lists still are. A sidebar that was not drawn last frame starts at rest.
-/// Lists scrolled down as a switch begins scroll to their top with it, as the new rows come in, so
-/// the heads never jump.
+/// and how far down the lists must still reach to hold their place on the way. A sidebar that was not
+/// drawn last frame starts at rest. Lists scrolled down as a switch begins glide to their top with
+/// it, as the new rows come in, so the heads never jump.
 fn layers(sidebar: &SidebarParts, window: &mut Window, cx: &mut App) -> (Vec<Layer<Drawn>>, Pixels) {
 	let drawn = Drawn { model: sidebar.model.clone(), chat: sidebar.chat.clone(), reading_file: sidebar.reading_file.clone() };
 	let tab = sidebar.model.tab;
 	let scroll = &sidebar.model.files_scroll;
 	let rows = rows_state(window, cx);
-	let (layers, moving, down) = rows.update(cx, |rows, cx| {
+	let (layers, moving, held, to_top) = rows.update(cx, |rows, cx| {
 		let now = seconds_since(rows.epoch, cx);
 		let way = |from: usize| if tab >= from { 1. } else { -1. };
 		// The tab of lists that showed nothing, their space not read, that a switch left.
@@ -57,26 +63,37 @@ fn layers(sidebar: &SidebarParts, window: &mut Window, cx: &mut App) -> (Vec<Lay
 				let space = drawn.model.space.id.clone();
 				change.go(drawn, way(*at), (cx.reduce_motion(), Pace::Zen), now, move |left| left.model.space.id == space);
 				*at = tab;
-				rows.scrolled = scroll.offset().y;
+				rows.scrolled = -scroll.offset().y;
+				rows.to_top.to(px(0.));
 			}
 			// A sidebar that opens holds its rows.
 			(None, Some(from)) => rows.shown = Some((tab, WordsChange::coming(drawn, way(from), (cx.reduce_motion(), Pace::Zen), now))),
 			(None, None) => rows.shown = Some((tab, WordsChange::settled(drawn))),
 		}
 		let (layers, moving, along) = rows.shown.as_ref().map_or((Vec::new(), false, 1.), |(_, change)| (change.layers(now), change.moving(now), change.along(now) as f32));
-		let down = rows.scrolled * (1. - along);
-		if rows.scrolled != px(0.) {
-			scroll.set_offset(point(scroll.offset().x, down));
-			if !moving {
-				rows.scrolled = px(0.);
-			}
+		// A scroll down by the learner on the way holds the lists where it left them, and lets them
+		// go with the rest of the slide.
+		let at = -scroll.offset().y;
+		if moving && along < 1. && at > rows.seen + px(0.5) {
+			rows.scrolled = rows.scrolled.max(at / (1. - along));
 		}
-		(layers, moving, -down)
+		rows.seen = at;
+		let held = rows.scrolled * (1. - along);
+		if !moving {
+			rows.scrolled = px(0.);
+		}
+		(layers, moving, held, rows.to_top.clone())
 	});
 	if moving {
 		window.request_animation_frame();
 	}
-	(layers, down)
+	to_top.drive(scroll, window, cx);
+	// The lists stay as tall as where they were when the switch began, or where the learner took
+	// them on the way, less as its slide goes on, so they are never cut short at once. While the glide
+	// holds the view, a point more than its place, so the lists' height rounded in layout never
+	// clamps it, which the glide would take for the learner's own scroll.
+	let gliding = if to_top.gliding() { px(1.) - scroll.offset().y } else { px(0.) };
+	(layers, held.max(gliding))
 }
 
 /// The sidebar's lists for its space: Find, the chats, the files and what was

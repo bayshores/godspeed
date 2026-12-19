@@ -2,6 +2,7 @@
 //! surfaces, numbered superscript source marks, a reply's letters shown one after another behind
 //! a caret while it streams, one selection across it, and find.
 
+use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -25,6 +26,8 @@ use super::find::places;
 use super::math_nodes::{MathTally, width_sensor, with_math};
 use super::repair::transform_math_delimiters;
 use crate::look::{ActiveLook as _, Look};
+use crate::motion::redraw_next_frame;
+use crate::motion::scroll::Glide;
 
 /// A streamed reply's letters show one after another at this pace, each fading in over
 /// `LETTER_FADE`, as the owner picked in the test window.
@@ -36,23 +39,40 @@ const MOST_BEHIND: Duration = Duration::from_secs(3);
 /// in about 0.3 s, as the owner picked.
 const HURRY: Duration = Duration::from_millis(200);
 
-/// Scrolls the column the text sits in until a found place shows.
-pub(crate) type Reveal = Rc<dyn Fn(Bounds<Pixels>, &mut Window, &mut App)>;
+/// Glides the column the text sits in until a found place shows (`motion::scroll`).
+#[derive(Clone)]
+pub(crate) struct Reveal {
+	column: ScrollHandle,
+	glide: Glide,
+	/// Whether Find asked for a place the column has not been sent to yet.
+	armed: Rc<Cell<bool>>,
+}
 
-/// Scrolls `column` until a line shows, with a line's room beside it.
+/// Glides `column` until a line shows, with a line's room beside it.
 pub(crate) fn reveal_in(column: ScrollHandle) -> Reveal {
-	Rc::new(move |line, window, _| {
-		let (view, mut offset) = (column.bounds(), column.offset());
-		let room = line.size.height;
-		if line.top() < view.top() {
-			offset.y += view.top() - line.top() + room;
-		} else if line.bottom() > view.bottom() {
-			offset.y -= line.bottom() - view.bottom() + room;
+	Reveal { column, glide: Glide::default(), armed: Rc::default() }
+}
+
+impl Reveal {
+	/// Sends the column to show `line`, laid out in the window but not in sight, once for each place
+	/// Find asks for. The text asks again each frame the line is still out of sight, and a scroll by
+	/// the learner on the way keeps the view, so only the first ask is sent.
+	fn show(&self, line: Bounds<Pixels>, window: &Window) {
+		if !self.armed.replace(false) {
+			return;
 		}
-		offset.y = offset.y.clamp(-column.max_offset().y, Pixels::ZERO);
-		column.set_offset(offset);
-		window.refresh();
-	})
+		let view = self.column.bounds();
+		let room = line.size.height;
+		let down = if line.top() < view.top() {
+			line.top() - view.top() - room
+		} else if line.bottom() > view.bottom() {
+			line.bottom() - view.bottom() + room
+		} else {
+			return;
+		};
+		self.glide.to((-self.column.offset().y + down).clamp(Pixels::ZERO, self.column.max_offset().y));
+		redraw_next_frame(window);
+	}
 }
 
 /// A source mark was clicked: its source as it reads in a line.
@@ -288,10 +308,13 @@ impl TeacherText {
 	pub(crate) fn show(&mut self, at: Option<usize>, cx: &mut Context<Self>) {
 		self.at = at;
 		self.highlight(cx);
-		if let Some(range) = at.and_then(|at| self.found.get(at)).cloned()
-			&& let Err(err) = self.state.update(cx, |state, cx| state.reveal_range(range, cx))
-		{
-			eprintln!("[reading] find could not show its place: {err:?}");
+		if let Some(range) = at.and_then(|at| self.found.get(at)).cloned() {
+			if let Some(reveal) = &self.reveal {
+				reveal.armed.set(true);
+			}
+			if let Err(err) = self.state.update(cx, |state, cx| state.reveal_range(range, cx)) {
+				eprintln!("[reading] find could not show its place: {err:?}");
+			}
 		}
 		cx.notify();
 	}
@@ -379,7 +402,10 @@ impl Render for TeacherText {
 			.plugin(SourceMarks { opened: self.marks.clone(), hovered: self.hover_marks.clone(), sources: self.sources.clone(), bands: self.bands.clone() })
 			.plugin(MermaidDiagram::new(owner, cx.weak_entity(), self.width.clone(), self.finished));
 		let view = match self.reveal.clone() {
-			Some(reveal) => view.on_reveal(move |bounds, window, cx| reveal(bounds, window, cx)),
+			Some(reveal) => {
+				reveal.glide.drive(&reveal.column, window, cx);
+				view.on_reveal(move |bounds, window, _| reveal.show(bounds, window))
+			}
 			None => view,
 		};
 		let prose = div().w_full().min_w_0().child(width_sensor(self.width.clone(), cx.weak_entity())).child(view);

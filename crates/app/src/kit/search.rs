@@ -14,7 +14,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, ElementId, Entity, Focusable as _, FontWeight, Global, HighlightStyle, KeyDownEvent, MouseButton, Pixels, Role as A11yRole, ScrollHandle, SharedString, Subscription, TestSupportExt as _, Window, div, point, px};
+use gpui_kit::{AnyElement, App, Context, ElementId, Entity, Focusable as _, FontWeight, Global, HighlightStyle, KeyDownEvent, MouseButton, Pixels, Role as A11yRole, ScrollHandle, SharedString, Subscription, TestSupportExt as _, Window, div, px};
 
 use super::changing::{Named, changing};
 use super::field::{WellSpec, well};
@@ -29,6 +29,7 @@ use crate::derive::search::{MatchedLesson, SearchGroup, search_groups};
 use crate::frame::Frame;
 use crate::look::ActiveLook as _;
 use crate::look::moves::{Curve, Move};
+use crate::motion::scroll::{self, Glide};
 use crate::motion::words::{Pace, WordsChange};
 use crate::motion::{fill, redraw_next_frame, seconds_since};
 use crate::records::Read;
@@ -235,20 +236,21 @@ impl SearchState {
 		self.ranked_from = (versions.lessons, versions.spaces);
 		self.cursor.lit = (self.count() > 0).then_some(0);
 		self.cursor.keyed = true;
-		self.scroll.set_offset(point(px(0.), px(0.)));
+		// Other chats are listed from their top, at rest.
+		scroll::place(&self.scroll, px(0.));
 	}
 
 	/// Ranks again for a changed chat or space list while the typed words stay. The lit chat stays
 	/// lit, and the list keeps its scroll, while that chat is still listed.
 	fn rerank(&mut self, cx: &App) {
 		let lit = lit_id(&self.ids(), self.cursor.lit);
-		let (offset, keyed) = (self.scroll.offset(), self.cursor.keyed);
+		let (scrolled, keyed) = (-self.scroll.offset().y, self.cursor.keyed);
 		self.rank(cx);
 		let Some(at) = lit.and_then(|lit| self.ids().iter().position(|id| *id == lit)) else { return };
 		self.cursor.lit = Some(at);
 		self.cursor.keyed = keyed;
-		self.scroll.set_offset(offset);
-		self.show_lit(cx.look().tokens.menu.row);
+		// The rows changed under the view, so it keeps the lit row in sight at once.
+		scroll::place(&self.scroll, self.lit_in_sight(cx.look().tokens.menu.row, scrolled).unwrap_or(scrolled));
 	}
 
 	fn count(&self) -> usize {
@@ -266,19 +268,18 @@ impl SearchState {
 		child_of_row(&self.groups, self.only_unsorted, at)
 	}
 
-	/// Scrolls the list so the lit row is whole in view; every head and row is `row_h` tall.
-	fn show_lit(&self, row_h: Pixels) {
-		let Some(at) = self.cursor.lit else { return };
-		let top = row_h * self.child_of(at) as f32;
-		let (view, scrolled) = (self.scroll.bounds().size.height, -self.scroll.offset().y);
-		let to = if top < scrolled {
-			top
+	/// Where the list's view goes from `scrolled` so the lit row is whole in it, if it is not;
+	/// every head and row is `row_h` tall.
+	fn lit_in_sight(&self, row_h: Pixels, scrolled: Pixels) -> Option<Pixels> {
+		let top = row_h * self.child_of(self.cursor.lit?) as f32;
+		let view = self.scroll.bounds().size.height;
+		if top < scrolled {
+			Some(top)
 		} else if top + row_h > scrolled + view {
-			top + row_h - view
+			Some(top + row_h - view)
 		} else {
-			return;
-		};
-		self.scroll.set_offset(point(px(0.), -to));
+			None
+		}
 	}
 }
 
@@ -331,8 +332,11 @@ fn body((frame, feed, now_ms): (&Entity<Frame>, &Entity<Feed>, i64), on_pick: On
 		window,
 		cx,
 	);
-	// The list scrolls in what the sheet's height leaves under the field.
+	// The list scrolls in what the sheet's height leaves under the field, and glides to a row walked
+	// out of sight.
 	let scroll = state.read(cx).scroll.clone();
+	let glide = window.use_keyed_state(ElementId::Name("search:glide".into()), cx, |_, _| Glide::default()).read(cx).clone();
+	glide.drive(&scroll, window, cx);
 	let results = div().id(reg("scroll:search")).role(A11yRole::ListBox).w_full().flex_shrink_1().min_h_0().overflow_y_scroll().track_scroll(&scroll).children(results).test_support();
 	let parent = window.current_view();
 	let keys_state = state.clone();
@@ -361,7 +365,9 @@ fn body((frame, feed, now_ms): (&Entity<Frame>, &Entity<Feed>, i64), on_pick: On
 			keys_state.update(cx, |state, _| {
 				state.cursor.lit = Some(next);
 				state.cursor.keyed = true;
-				state.show_lit(row_h);
+				if let Some(to) = state.lit_in_sight(row_h, glide.resting(&state.scroll)) {
+					glide.to(to);
+				}
 			});
 			cx.notify(parent);
 		})

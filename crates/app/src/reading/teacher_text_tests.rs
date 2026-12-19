@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, Context, Entity, HeadlessAppContext, ScrollHandle, Window, div, point, px, size};
+use gpui_kit::{AnyWindowHandle, Context, Entity, HeadlessAppContext, ScrollDelta, ScrollHandle, TestSupportExt as _, Window, div, point, px, size};
 
 use super::teacher_text::{FoundAgain, LETTER_FADE, LETTERS_A_SECOND, SourceOpened, TeacherText, reveal_in};
 use crate::headless;
@@ -20,7 +20,7 @@ struct Column {
 
 impl Render for Column {
 	fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-		div().id("column").size_full().overflow_y_scroll().track_scroll(&self.scroll).child(self.text.clone())
+		div().id("column").size_full().overflow_y_scroll().track_scroll(&self.scroll).child(self.text.clone()).test_support()
 	}
 }
 
@@ -130,10 +130,10 @@ fn one_selection_runs_across_paragraphs_math_and_code_and_copies_the_math_as_lat
 	assert_eq!(cx.update(|cx| teacher.read(cx).readout(cx)), Some(Ok(2)));
 }
 
-#[test]
-fn find_marks_every_place_and_scrolls_the_column_to_one_below_the_fold() {
-	let mut cx = headless::context();
-	let (window, teacher, scroll) = open(&mut cx, &reply(50), 400.);
+/// Finds "paragraph 49" in a long reply in a column 400 tall and shows its fourth place, far
+/// below the fold.
+fn find_far_below(cx: &mut HeadlessAppContext) -> (AnyWindowHandle, ScrollHandle) {
+	let (window, teacher, scroll) = open(cx, &reply(50), 400.);
 	assert_eq!(scroll.offset().y, px(0.));
 	let count = cx.update(|cx| {
 		teacher.update(cx, |teacher, cx| teacher.mark("paragraph 49", cx));
@@ -141,10 +141,61 @@ fn find_marks_every_place_and_scrolls_the_column_to_one_below_the_fold() {
 	});
 	assert_eq!(count, 7);
 	cx.update(|cx| teacher.update(cx, |teacher, cx| teacher.show(Some(3), cx)));
-	settle(&mut cx, window);
-	settle(&mut cx, window);
-	assert!(scroll.offset().y < px(-4000.), "the column stayed near the top, at {:?}", scroll.offset().y);
+	(window, scroll)
+}
+
+/// One 120 Hz frame, drawn.
+fn drawn_frame(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+	next_frame(cx, window);
+	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+}
+
+/// The column's place, in points down from its top, after each of `frames` drawn frames, each kept
+/// as the picture `<name>-<frame>`.
+fn places(cx: &mut HeadlessAppContext, window: AnyWindowHandle, scroll: &ScrollHandle, (name, frames): (&str, usize)) -> Vec<f32> {
+	(0..frames)
+		.map(|frame| {
+			drawn_frame(cx, window);
+			headless::save_picture(cx, window, &format!("{name}-{frame:02}"));
+			-f32::from(scroll.offset().y)
+		})
+		.collect()
+}
+
+#[test]
+fn find_glides_the_column_to_a_place_far_below_the_fold() {
+	let mut cx = headless::context();
+	let (window, scroll) = find_far_below(&mut cx);
+	let places = places(&mut cx, window, &scroll, ("scroll-find", 90));
+	let end = *places.last().unwrap();
+	assert!(end > 4000., "the column stayed near the top, at {end}");
+	// The place is far, so the column is put a screen short of it at once and glides the rest on
+	// the Zen spring, which moves 26 points a frame at most over a screen.
+	let moving: Vec<f32> = places.iter().copied().skip_while(|place| *place == 0.).collect();
+	assert!(end - moving[0] <= 400., "the glide began more than a screen short: {places:?}");
+	let steps: Vec<f32> = moving.windows(2).map(|pair| pair[1] - pair[0]).collect();
+	assert!(steps.iter().all(|step| (0. ..27.).contains(step)), "the column jumped or turned back on its way: {places:?}");
+	assert!(steps.iter().filter(|step| **step > 0.5).count() >= 10, "the column moved in few frames: {places:?}");
+	assert_eq!(cx.update(|cx| headless::frame_flags(window, cx)).1, 0, "the window asks for frames once the column rests");
 	headless::save_picture(&mut cx, window, "find");
+}
+
+/// The learner's wheel while Find glides keeps the learner's place, whether the frames after it come
+/// on time or late, as on a busy machine.
+#[test]
+fn a_scroll_by_the_learner_while_find_glides_keeps_the_learners_place() {
+	for late in [Duration::ZERO, Duration::from_millis(150)] {
+		let mut cx = headless::context();
+		let (window, scroll) = find_far_below(&mut cx);
+		// The wheel turns while the text still tries to show the place, which it does for a second.
+		let before = places(&mut cx, window, &scroll, ("scroll-find-taken", 1));
+		cx.update_window(window, |_, window, cx| window.scroll("column", ScrollDelta::Pixels(point(px(0.), px(60.))), cx)).unwrap();
+		let left = -f32::from(scroll.offset().y);
+		assert!(before[0] > 1000. && left < before[0] - 50., "the column is not where the wheel left it: {before:?}, then {left}");
+		cx.background_executor.advance_clock(late);
+		let after = places(&mut cx, window, &scroll, ("scroll-find-taken-after", 60));
+		assert!(after.iter().all(|place| (place - left).abs() < 0.01), "Find pulled the column back from the learner (frames {late:?} late): {left}, then {after:?}");
+	}
 }
 
 const MARKED: &str = "Bayes' rule [[f_0123456789ab/p. 12/Week 6 slides.pdf]]. Again [[f_0123456789ab/p. 12/Week 6 slides.pdf]].";

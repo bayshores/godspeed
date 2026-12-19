@@ -7,6 +7,7 @@
 
 mod hover_contrast;
 mod key_look;
+mod latest_key;
 mod lesson_fixture;
 mod lesson_keys;
 mod lesson_views;
@@ -92,6 +93,8 @@ mod screens_teacher;
 mod screens_top_bar;
 mod screens_unsorted;
 mod screens_ux_stress;
+mod scroll_glides;
+mod scroll_glides_lesson;
 mod scroll_perf;
 mod see_through_parts;
 mod shortcuts;
