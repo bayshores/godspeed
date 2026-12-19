@@ -49,6 +49,7 @@ mod screens_first_run;
 mod screens_graph;
 mod screens_graph_facts;
 mod screens_graph_feel;
+mod screens_graph_find;
 mod screens_graph_shapes;
 mod screens_graph_spaces;
 mod screens_dock_edge;

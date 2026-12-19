@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Pixels, TestSupportExt as _, Window, div, px};
@@ -15,7 +15,7 @@ use crate::kit::clipping;
 use crate::look::ActiveLook as _;
 use crate::motion::moment::Moment;
 use crate::motion::spring::{Channel, ZEN};
-use crate::motion::{self, SlotDraw, Travel};
+use crate::motion::{self, FADE_BACK, SlotDraw, Travel};
 
 /// Closer than this share, a part's room is open or shut.
 const REST: f64 = 0.001;
@@ -33,9 +33,11 @@ pub(super) struct FootPart {
 	pub(super) draw: SlotDraw,
 }
 
+/// A part that grows into a wider form: whether it is in it, and while it shrinks back, the wider
+/// form it draws until it is back and when it set out.
 struct Grows {
 	grown: bool,
-	shrinking: Option<SlotDraw>,
+	shrinking: Option<(SlotDraw, Moment)>,
 }
 
 struct Slot {
@@ -67,11 +69,11 @@ impl Slot {
 		}
 	}
 
-	fn take(&mut self, part: FootPart, now: f64) {
+	fn take(&mut self, part: FootPart, now: f64, cx: &App) {
 		match (&mut self.grows, part.grown) {
 			(Some(grows), Some(grown)) => {
 				if grows.grown && !grown {
-					grows.shrinking = Some(self.draw.clone());
+					grows.shrinking = Some((self.draw.clone(), Moment::now(cx)));
 				} else if grown {
 					grows.shrinking = None;
 				}
@@ -116,14 +118,23 @@ impl Slot {
 		self.turned = Moment::now(cx);
 	}
 
+	/// Its width, its room's share and its tone now. On its way back a growing part keeps its width until that form has faded;
+	/// under Reduce Motion it is back at once, as rooms are.
 	fn step(&mut self, now: f64, window: &mut Window, cx: &App) -> (f32, f32, f32) {
 		let spring = (!cx.reduce_motion()).then_some(ZEN);
 		self.room.to(if self.coming { 1. } else { 0. }, spring, now);
 		let room = self.room.advance(now).clamp(0., 1.) as f32;
-		self.width.to(f64::from(self.target_width), spring, now);
+		let holding = spring.is_some()
+			&& self.grows.as_ref().and_then(|grows| grows.shrinking.as_ref()).is_some_and(|(_, since)| since.at(FADE_BACK, Duration::ZERO, Travel::Tone, window, cx) < 1.);
+		if !holding {
+			self.width.to(f64::from(self.target_width), spring, now);
+		}
 		let width = self.width.advance(now).max(0.) as f32;
-		if self.room.moving() || self.width.moving() {
+		if self.room.moving() || self.width.moving() || holding {
 			window.request_animation_frame();
+		}
+		if holding {
+			return (width, room, self.tone(window, cx));
 		}
 		if !self.width.moving() {
 			if let Some(grows) = &mut self.grows {
@@ -151,6 +162,8 @@ struct LineItem {
 	room: f32,
 	tone: f32,
 	resizing: bool,
+	/// Whether it is on its way back to its narrow form.
+	back: bool,
 }
 
 /// Renders `parts` into `line_count` rows, keeping leaving keys on their lines while they fade out
@@ -182,7 +195,7 @@ pub(super) fn render_lines(
 			match kept.slots.get_mut(key) {
 				Some(slot) => {
 					slot.turn(true, window, cx);
-					slot.take(part, now);
+					slot.take(part, now, cx);
 				}
 				None => {
 					kept.slots.insert(key, Slot::new(part, first_draw, now, cx));
@@ -201,7 +214,7 @@ pub(super) fn render_lines(
 		let resizing = is_shrinking || (width - slot.target_width).abs() > GROWN as f32;
 		// Hide entering and leaving pills before the slot clip reaches their letters.
 		let room_vis = if cx.reduce_motion() || slot.grows.is_some() { 1. } else { ((room - 0.88) / 0.12).clamp(0., 1.) };
-		line_items[line].push(LineItem { key, width, room, tone: tone * room_vis, resizing });
+		line_items[line].push(LineItem { key, width, room, tone: tone * room_vis, resizing, back: is_shrinking });
 	}
 
 	let mv = cx.look().moves.glide;
@@ -213,11 +226,11 @@ pub(super) fn render_lines(
 			let gap = PART_GAP * item.room * before.min(1.);
 			before += item.room;
 			let closed = if at == 0 { 0. } else { PART_GAP - gap };
-			let shrinking = slot.grows.as_ref().and_then(|grows| grows.shrinking.clone());
+			let shrinking = slot.grows.as_ref().and_then(|grows| grows.shrinking.as_ref().map(|(draw, _)| draw.clone()));
 			let (el, inner_w) = if let Some((prior_w, prior_draw)) = &slot.prior {
 				(prior_draw(None, window, cx), Some(*prior_w))
 			} else {
-				let draw_width = (slot.grows.is_some() && item.resizing).then_some(item.width);
+				let draw_width = (slot.grows.is_some() && item.resizing).then_some((item.width, item.back));
 				((shrinking.as_ref().unwrap_or(&slot.draw))(draw_width, window, cx), slot.grows.is_none().then_some(slot.target_width))
 			};
 			let inert = !slot.coming || shrinking.is_some();

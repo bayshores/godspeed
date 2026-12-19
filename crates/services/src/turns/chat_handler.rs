@@ -280,14 +280,14 @@ fn write_ahead(app: &Arc<App>, chat_id: &str, input: &TurnInput, attachments: &[
 		eprintln!("[chat {chat_id}] write-ahead persist failed: {err}");
 		drop(_guard);
 		// The begun turn is announced and settled, as Node's begin and end did.
-		turn_started(app, chat_id);
+		turn_started(app, &starting);
 		drop(starting);
 		return Err(TurnStartOutcome::Refused(NOT_SAVED.to_owned()));
 	}
 	if let Some(from) = from {
 		told_sent(app, chat_id, from, &appends);
 	}
-	turn_started(app, chat_id);
+	turn_started(app, &starting);
 	if let TurnInput::Chat(ChatInput::Answer { answer, .. }) = input {
 		record_answer(app, &record, answer);
 	}
@@ -624,7 +624,7 @@ mod tests {
 		});
 		assert!(running.await.unwrap_err().is_panic());
 		assert!(!is_turn_running(&app, &chat_id));
-		assert!(attach_turn(&app, &chat_id).await.is_none());
+		assert!(attach_turn(&app, &chat_id, None).await.is_none());
 	}
 
 	#[cfg(unix)]
@@ -795,7 +795,7 @@ mod tests {
 		assert!(saved(&app, &chat_id, "What is a set?"));
 		let attach = gs_base::tasks::spawn("test", {
 			let (app, chat_id) = (app.clone(), chat_id.clone());
-			async move { attach_turn(&app, &chat_id).await.is_some() }
+			async move { attach_turn(&app, &chat_id, None).await.is_some() }
 		});
 		std::thread::sleep(std::time::Duration::from_millis(100));
 		assert!(!attach.is_finished());

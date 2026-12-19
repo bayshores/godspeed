@@ -77,7 +77,7 @@ fn chats_list(spec: &ChatsRailSpec<'_>, rows: &SpaceRows<'_>, named: &Named, mov
 	// With no chat open, none is quieter than another.
 	let rest_ink = if rows.active_chat_id.is_some() { tokens.text.two } else { tokens.text.one };
 	let now: Vec<(&LeftChatRow, bool)> = rows.chats.iter().map(|row| (row, true)).collect();
-	let slots = listed((PAGE, rows.space, named.live), &now, |row| row.id.clone(), |id| room_id_of(page, rows.space, id), moving, window, cx);
+	let slots = listed((PAGE, rows.space, named.live, true), &now, |row| row.id.clone(), |id| room_id_of(page, rows.space, id), moving, window, cx);
 	let chats: Vec<AnyElement> = slots
 		.iter()
 		.map(|slot| chat_row(page, &slot.row, rows.active_chat_id == Some(&slot.row.id), rest_ink, spot, &spec.on_open_chat, cx).leaving(leaving || !slot.shown).into_any_element())

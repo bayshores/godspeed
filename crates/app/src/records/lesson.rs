@@ -18,6 +18,8 @@ use gs_core::session::turn_cause::TurnCause;
 use gs_core::study::kept::kept_sentences;
 use gs_json::{Json, Obj};
 use gs_services::turns::ideas_picks;
+#[cfg(any(unix, test))]
+use gs_services::turns::active_turns::SettledTurn;
 use gs_services::turns::{is_turn_running, turn_failure};
 use gs_services::turns::turn_work::{LessonWorkSnapshot, lesson_work};
 use gs_services::workspace::{chat_effort_view, chat_model_view};
@@ -189,12 +191,27 @@ pub(crate) fn read_lesson_page(app: &Arc<gs_services::App>, chat_id: &str) -> Le
 	LessonPageLoad { load, ideas, stats, raw }
 }
 
+/// `read_lesson` as turn `settled` left the chat: its record up to that turn's last message, its
+/// failure, and no turn running, though later turns may have run since.
+#[cfg(any(unix, test))]
+pub(crate) fn read_settled_lesson(app: &Arc<gs_services::App>, chat_id: &str, settled: &SettledTurn) -> LessonLoad {
+	let mut raw = app.stores.chats.get_chat(chat_id);
+	if let (Some(count), Some(messages)) = (settled.messages, raw.as_mut().and_then(|chat| chat.get_mut("messages")).and_then(Json::as_arr_mut)) {
+		messages.truncate(count);
+	}
+	lesson_load_as(app, chat_id, raw.as_ref(), false, settled.failure.clone())
+}
+
 fn lesson_load(app: &Arc<gs_services::App>, chat_id: &str, raw: Option<&Json>) -> LessonLoad {
+	lesson_load_as(app, chat_id, raw, is_turn_running(app, chat_id), turn_failure(app, chat_id))
+}
+
+/// The chat `raw` with `running` and the turn's kept `failure` as they stand or stood.
+fn lesson_load_as(app: &Arc<gs_services::App>, chat_id: &str, raw: Option<&Json>, running: bool, failure: Option<String>) -> LessonLoad {
 	let record = raw.map(project_chat);
 	let model = raw.and_then(|chat| chat_model_view(app, chat)).map(SharedString::from);
 	let effort = raw.and_then(|chat| chat_effort_view(app, chat)).map(SharedString::from);
 	let work = read_work(app, chat_id);
-	let running = is_turn_running(app, chat_id);
 	let persisted_failure = if running {
 		None
 	} else {
@@ -202,7 +219,7 @@ fn lesson_load(app: &Arc<gs_services::App>, chat_id: &str, raw: Option<&Json>) -
 			.filter(|message| Role::Assistant.is(message) && message["stopReason"].as_str() == Some("error"))
 			.map(|message| SharedString::from(message["errorMessage"].as_str().unwrap_or("An error occurred.").to_owned()))
 	};
-	let failure = turn_failure(app, chat_id).map(SharedString::from).or(persisted_failure);
+	let failure = failure.map(SharedString::from).or(persisted_failure);
 	let reviews = raw
 		.map(|chat| chat["messages"].items().iter().filter(|m| is_custom(m, "review")).map(|m| m["details"].clone()).collect())
 		.unwrap_or_default();

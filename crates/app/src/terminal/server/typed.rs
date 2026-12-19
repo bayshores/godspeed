@@ -304,13 +304,8 @@ impl Terminal {
 		let app = self.app.clone();
 		let health = blocking("terminal command health", move || read_agent_health(&app)).await?;
 		let Some(why) = not_ready_text(&agent_health_summary(&health, None)) else { return Ok(true) };
-		self.hold(&why, line.clone()).await.map(|()| false)
-	}
-
-	/// Says why the learner's line did not go, and keeps it for an empty Enter.
-	async fn hold(&mut self, why: &str, line: HeldLine) -> Result<(), String> {
-		self.held = Some(line);
-		self.say(&format!("{why}\n{PROMPT}")).await
+		self.held = Some(line.clone());
+		self.say(&format!("{why}\n{PROMPT}")).await.map(|()| false)
 	}
 
 	/// The folder's chat begins with the learner's first words, which name it, in the space picked
@@ -373,17 +368,21 @@ impl Terminal {
 	/// as the window puts the words back in its writing box. When the chat saved the words before
 	/// its reply failed to start, Enter asks for the reply instead.
 	async fn not_sent(&mut self, chat_id: &str, not_sent: &NotSent, line: HeldLine) -> Result<(), String> {
-		if not_sent.outcome == TurnStartOutcome::NotStarted {
+		let why = if not_sent.outcome == TurnStartOutcome::NotStarted {
 			let what = match line.kind() {
 				LineKind::Message => "message",
 				LineKind::Answer => "answer",
 			};
 			self.held = Some(HeldLine::TryAgain { kind: line.kind(), begun: turns_begun(&self.app, chat_id) });
-			// The failed turn's start and settle still wait here to be heard: its settle prints the
-			// prompt, so a turn begun once the learner sees it is never taken for the failed one.
-			return self.say(&format!("Your {what} is saved, but the reply did not start.\n{TRY_AGAIN}\n")).await;
-		}
-		self.hold(&format!("{}\n{SEND_AGAIN}", not_sent.sentence), line).await
+			format!("Your {what} is saved, but the reply did not start.\n{TRY_AGAIN}")
+		} else {
+			self.held = Some(line);
+			format!("{}\n{SEND_AGAIN}", not_sent.sentence)
+		};
+		// The send may have begun a turn and settled it at once. The prompt waits until this terminal
+		// heard all the send told, so nothing of that turn prints under it.
+		self.owes_prompt = true;
+		self.say(&format!("{why}\n")).await
 	}
 }
 

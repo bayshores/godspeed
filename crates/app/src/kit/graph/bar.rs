@@ -20,7 +20,7 @@ use crate::kit::words::{Role, Words, width_of};
 use crate::kit::zoom_strip::{ZoomStrip, zoom_strip};
 use crate::kit::{clipping, ctl, field, reg};
 use crate::look::ActiveLook as _;
-use crate::motion::{self, SlotDraw, Travel};
+use crate::motion::{self, FADE_BACK, SlotDraw, Travel};
 use crate::pages::graph::GraphModel;
 
 /// The foot's room over its first line and under its last, above the window's edge, and between lines.
@@ -166,7 +166,7 @@ pub(crate) fn foot_bar(model: &GraphModel, info: FootInfo<'_>, layout: &FootLayo
 					let field_w = layout.find_field_w;
 					let w = if model.find_open { open_find_w } else { closed_w };
 					let draw: SlotDraw = if model.find_open {
-						Rc::new(move |shown_w, window, cx| find_open_box(&m, (closed_w, field_w, open_find_w), shown_w, window, cx))
+						Rc::new(move |way, window, cx| find_open_box(&m, (closed_w, field_w, open_find_w), way, window, cx))
 					} else {
 						Rc::new(move |_, _, cx| find_key(&m, cx))
 					};
@@ -230,15 +230,20 @@ fn find_key(model: &GraphModel, cx: &App) -> AnyElement {
 		.into_any_element()
 }
 
-fn find_open_box(model: &GraphModel, (closed_w, field_w, open_w): (f32, f32, f32), shown_w: Option<f32>, window: &mut Window, cx: &mut App) -> AnyElement {
+/// Find open, drawn at `way`: its width on screen and whether it is on its way back to its key,
+/// while its room travels or holds for its fade. Going back, the field and the close key fade out
+/// where they stand before the room starts to shut.
+fn find_open_box(model: &GraphModel, (closed_w, field_w, open_w): (f32, f32, f32), way: Option<(f32, bool)>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let page = model.page.clone();
 	let key_h = cx.look().tokens.size.key;
-	let growing = shown_w.filter(|&w| w < open_w - 0.5);
+	let closing = way.is_some_and(|(_, back)| back);
+	let growing = way.filter(|&(w, _)| closing || w < open_w - 0.5).map(|(w, _)| w);
+	let kept = motion::to("graph:find-kept", if closing { 0_f32 } else { 1. }, FADE_BACK, Travel::Tone, window, cx).clamp(0., 1.);
 	let well_w = growing.map_or(field_w, |w| w.min(field_w).max(closed_w.min(w)));
 	let tail_room = growing.map_or(open_w - field_w, |w| (w - well_w).max(0.));
 	let find_op = growing.map_or(0., |_| (1. - (well_w - closed_w) / 28.).clamp(0., 1.));
 	let input_start = (field_w - 26.).max(124.);
-	let input_op = growing.map_or(1., |_| ((well_w - input_start) / (field_w - input_start).max(1.)).clamp(0., 1.));
+	let input_op = growing.map_or(1., |_| ((well_w - input_start) / (field_w - input_start).max(1.)).clamp(0., 1.)) * kept;
 	let input = field::field_faded(PAGE, "find-field", &model.find_input, input_op, window, cx);
 	let fading_label = (find_op > 0.01).then(|| {
 		let ink = cx.look().tokens.text.one;
@@ -253,7 +258,7 @@ fn find_open_box(model: &GraphModel, (closed_w, field_w, open_w): (f32, f32, f32
 		return h_flex().flex_none().items_center().gap(px(FIND_CLOSE_GAP)).child(field_box).child(close).into_any_element();
 	}
 	let close_w = f32::from(key_h);
-	let close_op = ((tail_room - close_w * 0.72) / (close_w * 0.28).max(1.)).clamp(0., 1.);
+	let close_op = ((tail_room - close_w * 0.72) / (close_w * 0.28).max(1.)).clamp(0., 1.) * kept;
 	let tail_inner = h_flex().absolute().right_0().top_0().bottom_0().items_center().pl(px(FIND_CLOSE_GAP)).opacity(close_op).child(close);
 	let tail = clipping(div(), "graph-find-tail").relative().flex_none().w(px(tail_room)).h(key_h).child(tail_inner).test_support();
 	h_flex().flex_none().items_center().child(field_box).child(tail).into_any_element()

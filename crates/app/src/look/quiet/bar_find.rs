@@ -14,11 +14,11 @@ use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, MouseButton, TestSupportExt as _, Window, div, px};
 
-use super::top_bar::{BarWord, FADE_BACK, between_looks};
+use super::top_bar::{BarWord, between_looks};
 use crate::kit::words::{Role, Words, bar_width_of};
 use crate::kit::{bar_tile, clipping, ctl, field, glass, pixel};
 use crate::look::ActiveLook as _;
-use crate::motion::{self, Travel};
+use crate::motion::{self, FADE_BACK, Travel};
 
 pub(super) type OnBar = Rc<dyn Fn(&mut Window, &mut App)>;
 type OnStep = Rc<dyn Fn(bool, &mut Window, &mut App)>;
