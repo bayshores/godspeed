@@ -361,7 +361,7 @@ fn an_error_notices_words_keep_the_panels_floor_on_every_fog_and_darkness() {
 /// a fine sweep of free hues.
 #[test]
 fn the_overdue_cards_empty_check_box_keeps_the_marks_floor_on_every_fog_and_darkness() {
-	use crate::kit::overdue_notice::empty_box_ring;
+	use crate::kit::marks::empty_box_ring;
 	use crate::look::derive_theme::contrast_ratio;
 	use crate::look::ground::Ground;
 	use crate::look::tint::{free_color, held_lightness, seen, space_color};

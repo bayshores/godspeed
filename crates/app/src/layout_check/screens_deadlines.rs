@@ -1,5 +1,5 @@
 //! Headless Mac layout checks for the Space Deadlines tab (Coming up, GapRow, WaitingDeadline,
-//! Done or past), the Edit deadline dialog (discard prompt, segmented kind,
+//! Done or past), the Edit deadline dialog (validation, discard prompt, segmented kind,
 //! date/time pickers, file checkboxes), and the Deadline detail page (head readiness strip,
 //! AboutSheet, HomeworkCard, CoversSheet, PathSheet ramp + Mocks + inline MockBox, Lessons card)
 //! across all four widths.
@@ -378,6 +378,15 @@ fn check_dialog_rules(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> V
 	breaches
 }
 
+/// Clears the open Edit dialog's name, as the learner's delete does, and presses Save.
+pub(super) fn clear_name_and_save(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
+	let dialog = cx.update(|cx| frame.read(cx).deadline_detail().read(cx).dialog.clone()).expect("the Edit dialog is not open");
+	cx.update_window(window, |_, window, cx| dialog.update(cx, |state, cx| state.name_input.update(cx, |input, cx| input.replace_all("", window, cx)))).unwrap();
+	settle(cx, window);
+	super::reach::click_in_sight(cx, window, ctl("deadline-dialog", "save"));
+	settle(cx, window);
+}
+
 /// Full layout, interaction, and screenshot check for P4-3 (Deadlines tab, Edit dialog, and
 /// Deadline detail page) across all four widths.
 #[test]
@@ -394,6 +403,12 @@ pub(super) fn deadlines_tab_dialog_and_detail_pass_at_all_four_widths() {
 		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("dialog:deadline-dialog")).is_some()).unwrap(), "edit dialog should open at {width}");
 		let dialog_breaches = check_dialog_rules(&mut cx, window);
 		assert!(dialog_breaches.is_empty(), "edit deadline dialog at {width}:\n{}", dialog_breaches.join("\n"));
+
+		// Saving with the name cleared shows the error line.
+		clear_name_and_save(&mut cx, window, &frame);
+		assert!(cx.update_window(window, |_, window, _| window.try_find(gpui_kit::ElementId::Name("txt:deadline-dialog:error".into())).is_some()).unwrap(), "an empty name should show the error line at {width}");
+		let dialog_breaches = check_dialog_rules(&mut cx, window);
+		assert!(dialog_breaches.is_empty(), "edit deadline dialog with its error line at {width}:\n{}", dialog_breaches.join("\n"));
 
 		if pictures {
 			headless::save_picture(&mut cx, window, &format!("deadline-dialog-{width}"));

@@ -81,6 +81,7 @@ impl Render for Probe {
 				open_file: None,
 				deadlines_body: div().into_any_element(),
 				has_deadlines: true,
+				leaving: false,
 				urgent_deadline_badge: self.urgent_deadline_badge.clone(),
 				on_select_tab: Rc::new(|_, _, _| {}),
 				scroll: &self.scroll,

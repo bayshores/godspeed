@@ -206,8 +206,7 @@ fn under_reduce_motion_the_note_unfolds_at_once() {
 	let (mut cx, window, _) = open_in(size(px(1440.), px(HEIGHT)), |_| progress_full(clock::now_ms()), space(FULL));
 	cx.update(|cx| cx.set_reduce_motion(true));
 	settle(&mut cx, window);
-	// Measured from the large words' top, which the page may still center a frame later.
-	let under = |cx: &mut HeadlessAppContext| drawn(cx, window, ctl("progress", "deadline-dl_quiz4")).top() - drawn(cx, window, ctl("progress", "nearest")).top();
+	let under = |cx: &mut HeadlessAppContext| drawn(cx, window, ctl("progress", "deadline-dl_quiz4")).top();
 	let rest = under(&mut cx);
 	click_in_sight(&mut cx, window, ctl("progress", "whole-note"));
 	next_frame(&mut cx, window);

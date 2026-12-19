@@ -44,8 +44,11 @@ pub(crate) struct RightWorkspaceModel<'a> {
 	pub(crate) kept: &'a [KeptItem],
 	pub(crate) open_file: Option<RightFileData<'a>>,
 	pub(crate) deadlines_body: AnyElement,
-	/// Whether the `Deadlines` tab has something to show: a deadline or the teacher's question.
+	/// Whether the `Deadlines` tab has something to show: a deadline, the teacher's question, or
+	/// kept takeaways once no plan runs.
 	pub(crate) has_deadlines: bool,
+	/// The column has nothing left, and its room glides shut with what it last showed in it.
+	pub(crate) leaving: bool,
 	/// Urgent deadline pill (`"3d"`, `"today"`, `"late"`) shown on `Deadlines` only within 7 days.
 	pub(crate) urgent_deadline_badge: Option<SharedString>,
 	pub(crate) on_select_tab: OnSelectRightTab,
@@ -57,6 +60,8 @@ pub(crate) struct RightWorkspaceModel<'a> {
 struct PlanExitSlot {
 	last: Option<RightPlanData>,
 	exiting: Option<(RightPlanData, Moment)>,
+	/// The column left holding `last`, which does not fade out again when it comes back.
+	left: bool,
 }
 
 struct TabEnterSlot {
@@ -82,25 +87,32 @@ pub(crate) fn resolve_right_tab(active: RightTab, has_live_plan: bool, has_file:
 	}
 }
 
-/// Whether the right-side file viewer is visible (a file is open, and the resolved tab is `File`).
-pub(crate) fn shows_right_file(right_tab: RightTab, has_file: bool) -> bool {
-	has_file && resolve_right_tab(right_tab, false, has_file, true) == RightTab::File
+/// Whether the right-side file viewer is visible with no plan running: a file is open, and the
+/// resolved tab is `File`, which a `Deadlines` tab with nothing gives way to.
+pub(crate) fn shows_right_file(right_tab: RightTab, has_file: bool, has_deadlines: bool) -> bool {
+	has_file && resolve_right_tab(right_tab, false, has_file, has_deadlines) == RightTab::File
 }
 
-/// Renders the right workspace column: stationary `40 px` switcher (only when >= 2 modes exist)
-/// above the smoothly entering body (`Plan` + `Kept`, warm-paper `File`, or `Deadlines`). Never
-/// blanks the column to an empty background frame during tab switches.
-pub(crate) fn right_workspace_column(model: RightWorkspaceModel<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let ws_key = model.workspace_key.clone();
+/// The plan that ended, while its Plan tab fades out, and how much of it still shows: or, while
+/// the column glides shut with nothing left beside it, the whole plan it last showed.
+fn exiting_plan(model: &RightWorkspaceModel<'_>, window: &mut Window, cx: &mut App) -> Option<(RightPlanData, f32)> {
 	let leave_mv = cx.look().moves.page.leave;
-	let enter_mv = cx.look().moves.page.enter;
-
-	let exit_slot = window.use_keyed_state(ElementId::Name(format!("ow-right-plan-exit:{ws_key}").into()), cx, |_, _| PlanExitSlot::default());
-	let exiting_plan: Option<(RightPlanData, f32)> = exit_slot.update(cx, |slot, cx| {
+	let exit_slot = window.use_keyed_state(ElementId::Name(format!("ow-right-plan-exit:{}", model.workspace_key).into()), cx, |_, _| PlanExitSlot::default());
+	exit_slot.update(cx, |slot, cx| {
 		if let Some(live) = &model.plan {
 			slot.last = Some(live.clone());
 			slot.exiting = None;
+			slot.left = false;
 			return None;
+		}
+		if model.leaving {
+			slot.left = true;
+			// A plan that ends with nothing left beside it stays whole while the column glides shut.
+			if let Some(plan) = &slot.last {
+				return Some((plan.clone(), 1.));
+			}
+		} else if std::mem::take(&mut slot.left) {
+			(slot.last, slot.exiting) = (None, None);
 		}
 		if let Some(prev) = slot.last.take() {
 			slot.exiting = Some((prev, Moment::now(cx)));
@@ -113,15 +125,24 @@ pub(crate) fn right_workspace_column(model: RightWorkspaceModel<'_>, window: &mu
 		} else {
 			Some((prev.clone(), 1. - out))
 		}
-	});
+	})
+}
+
+/// Renders the right workspace column: stationary `40 px` switcher (only when >= 2 modes exist)
+/// above the smoothly entering body (`Plan` + `Kept`, warm-paper `File`, or `Deadlines`). Never
+/// blanks the column to an empty background frame during tab switches.
+pub(crate) fn right_workspace_column(model: RightWorkspaceModel<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
+	let ws_key = model.workspace_key.clone();
+	let enter_mv = cx.look().moves.page.enter;
+
+	let exiting_plan = exiting_plan(&model, window, cx);
 
 	let has_live_plan = model.has_plan;
 	let has_plan_tab = has_live_plan || exiting_plan.is_some();
 	let has_file = model.open_file.is_some();
-	// Kept takeaways stand at the top of Deadlines once a plan ends, so they give it something too.
-	let has_deadlines = model.has_deadlines || (!has_live_plan && !model.kept.is_empty());
-	let tabs = available_right_tabs(has_plan_tab, has_file, has_deadlines);
-	let target_tab = resolve_right_tab(model.active_tab, has_live_plan, has_file, has_deadlines);
+	let tabs = available_right_tabs(has_plan_tab, has_file, model.has_deadlines);
+	let leaving_plan = exiting_plan.as_ref().filter(|_| model.leaving);
+	let target_tab = if leaving_plan.is_some() { RightTab::Plan } else { resolve_right_tab(model.active_tab, has_live_plan, has_file, model.has_deadlines) };
 
 	let enter_slot = window.use_keyed_state(ElementId::Name(format!("ow-right-enter:{ws_key}").into()), cx, |_, _| TabEnterSlot { tab: target_tab, entered: None });
 	let (body_opacity, body_top) = enter_slot.update(cx, |slot, cx| {
@@ -166,6 +187,11 @@ pub(crate) fn right_workspace_column(model: RightWorkspaceModel<'_>, window: &mu
 	});
 
 	let body: AnyElement = match (target_tab, &model.open_file, has_live_plan) {
+		(RightTab::Plan, _, false) if let Some((plan, opacity)) = leaving_plan => {
+			let content = right_plan_tab_body(None, Some(plan), model.kept, model.space_color, window, cx);
+			let scrolled = scrollable_cards(content, model.scroll, model.scrollable, cx);
+			wrap_swapped(scrolled, *opacity, px(0.), model.scrollable)
+		}
 		(RightTab::File, Some(file), _) => {
 			let view = right_file_view(file, model.space_color, model.scrollable, window, cx);
 			wrap_swapped(view, body_opacity, body_top, model.scrollable)
@@ -352,5 +378,9 @@ mod tests {
 		// Deadlines with nothing gives way to the plan or the file.
 		assert_eq!(resolve_right_tab(RightTab::Deadlines, true, true, false), RightTab::Plan);
 		assert_eq!(resolve_right_tab(RightTab::Deadlines, false, true, false), RightTab::File);
+		// The file shows by the same rule, beside a chat and on the space's page.
+		assert!(shows_right_file(RightTab::Deadlines, true, false), "a Deadlines tab with nothing hid the open file");
+		assert!(!shows_right_file(RightTab::Deadlines, true, true));
+		assert!(shows_right_file(RightTab::Plan, true, true), "with no plan the Plan tab gives way to the file");
 	}
 }

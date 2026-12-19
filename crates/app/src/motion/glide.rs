@@ -1,7 +1,7 @@
 //! The height glide: a box whose content grows or shrinks glides to its new height with the look's
 //! glide move, since gpui does not move a size to an automatic one. The content is measured as it
-//! is laid out, so the glide starts one frame after the change; before its first measure the box
-//! takes the content's own height. A row's key that comes and goes glides its width the same way.
+//! is laid out, so the glide starts one frame after the change; before its first measure, and under
+//! Reduce Motion, the box takes the content's own height. A row's key that comes and goes glides its width the same way.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, ElementId, Hsla, Pixels, TestSupportExt as _, Window, div, px};
@@ -90,7 +90,8 @@ fn glide_inner(id: &str, backdrop: Option<Hsla>, kind: Kind, content: impl IntoE
 		// height already left behind.
 		let followed = window.use_keyed_state("followed", cx, |_, _| None::<Pixels>);
 		let target = *measured.read(cx);
-		let follows = kind == Kind::Follows || followed.read(cx).is_some_and(|held| Some(held) != target);
+		// Under Reduce Motion the box takes its content's height at once, never a frame late.
+		let follows = kind == Kind::Follows || cx.reduce_motion() || followed.read(cx).is_some_and(|held| Some(held) != target);
 		followed.update(cx, |held, _| *held = target.filter(|_| follows));
 		// While it follows, the glide is held at the content's height, so it starts from there after.
 		let mv = if follows { Move::NONE } else { glide };

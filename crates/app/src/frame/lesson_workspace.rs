@@ -15,7 +15,7 @@ use crate::derive::plan_map::plan_branches;
 use crate::kit::lesson::problem::{problem_card, problem_over};
 use crate::kit::one_window::right_plan::{RightHomeworkItem, RightPlanData, RightPlanStep};
 use crate::kit::one_window::right_switcher::{RightWorkspaceModel, resolve_right_tab, right_workspace_column};
-use crate::kit::one_window::{ChatColumns, INLINE_BODY_PAD_X, chat_columns, fits_two_columns, middle_inner_width};
+use crate::kit::one_window::{ChatColumns, INLINE_BODY_PAD_X, RightRoom, chat_columns, fits_two_columns, middle_inner_width};
 use crate::kit::reg_fills;
 use crate::kit::writing_row::OnPress;
 use crate::look::ActiveLook as _;
@@ -139,81 +139,57 @@ fn render_space_chat(
 
 	// The column shows only while it has something: a plan or problem, an open file, a deadline or
 	// the teacher's question, or kept takeaways.
-	let right = match progress_model.shown.ready() {
-		Some(shown) => {
-			let open_file_id = progress_model.open_right_file.as_ref().map(|f| &f.file_id);
-			let hovered_page = lesson_model.hovered_citation_page(open_file_id, cx);
-			let open_file = quiet::space_right_file_data(progress_model, shown, has_active_plan, hovered_page);
-			let has_deadlines = shown.featured_deadline.is_some() || !shown.later_deadlines.is_empty() || progress_model.right_gap.is_some();
-			let has_something = has_active_plan || open_file.is_some() || has_deadlines || !kept_items.is_empty();
-			has_something.then(|| {
-				let problem = card(resolve_right_tab(progress_model.right_tab, has_active_plan, open_file.is_some(), has_deadlines) == RightTab::Plan, window, cx);
-				let deadlines_body = quiet::space_right_deadlines_body(progress_model, shown, false, window, cx);
-				let tab_frame = progress_model.frame.clone();
-				let tab_space = progress_model.space.id.clone();
-				let on_select_tab = Rc::new(move |tab: RightTab, _: &mut Window, cx: &mut App| {
-					tab_frame.update(cx, |f, cx| f.select_right_tab(tab_space.clone(), tab, cx));
-				});
-				window.with_element_namespace(chat.clone(), |window| {
-					right_workspace_column(
-						RightWorkspaceModel {
-							workspace_key: progress_model.space.id.clone(),
-							space_color: Some(progress_model.space.color_index),
-							active_tab: progress_model.right_tab,
-							plan: plan_data,
-							has_plan: has_active_plan,
-							problem,
-							kept: &kept_items,
-							open_file,
-							deadlines_body,
-							has_deadlines,
-							urgent_deadline_badge: shown.urgent_deadline_badge.clone(),
-							on_select_tab,
-							scroll: &progress_model.side_scroll,
-							scrollable: true,
-						},
-						window,
-						cx,
-					)
-				})
-			})
-		}
-		None => {
-			has_active_plan.then(|| {
-				let problem = card(true, window, cx);
-				let tab_frame = progress_model.frame.clone();
-				let tab_space = progress_model.space.id.clone();
-				let on_select_tab = Rc::new(move |tab: RightTab, _: &mut Window, cx: &mut App| {
-					tab_frame.update(cx, |f, cx| f.select_right_tab(tab_space.clone(), tab, cx));
-				});
-				window.with_element_namespace(chat.clone(), |window| {
-				right_workspace_column(
-					RightWorkspaceModel {
-						workspace_key: progress_model.space.id.clone(),
-						space_color: Some(progress_model.space.color_index),
-						active_tab: RightTab::Plan,
-						plan: plan_data,
-						has_plan: has_active_plan,
-						problem,
-						kept: &kept_items,
-						open_file: None,
-						deadlines_body: div().into_any_element(),
-						has_deadlines: false,
-						urgent_deadline_badge: None,
-						on_select_tab,
-						scroll: &progress_model.side_scroll,
-						scrollable: true,
-					},
-					window,
-					cx,
-				)
-				})
-			})
-		}
-	};
+	let shown = progress_model.shown.ready();
+	let live_file = shown.and_then(|shown| quiet::open_right_file(progress_model, shown));
+	// Kept takeaways stand at the top of Deadlines once a plan ends, so they give it something too.
+	let has_deadlines = progress_model.deadlines_have_something() || (!has_active_plan && !kept_items.is_empty());
+	let has_something = has_active_plan || live_file.is_some() || has_deadlines;
+	let right_room = RightRoom::of(has_something, window, cx);
+	// What it showed last frame stays drawn while its room glides shut: the file closed as it went
+	// here, and the ended plan in `right_workspace_column`.
+	let last_file = window.use_keyed_state("ow-right:last-file", cx, |_, _| None);
+	let shown_file = if has_something { live_file } else { last_file.read(cx).clone() };
+	last_file.update(cx, |last, _| *last = if right_room.shows() { shown_file.clone() } else { None });
+	let open_file = shown_file.as_ref().map(|(open, name)| {
+		let hovered_page = lesson_model.hovered_citation_page(Some(&open.file_id), cx);
+		quiet::space_right_file_data(progress_model, (open, name.clone()), has_active_plan, hovered_page)
+	});
+	let right = right_room.shows().then(|| {
+		let has_file = open_file.is_some();
+		let problem = card(resolve_right_tab(progress_model.right_tab, has_active_plan, has_file, has_deadlines) == RightTab::Plan, window, cx);
+		let deadlines_body = shown.map_or_else(|| div().into_any_element(), |shown| quiet::space_right_deadlines_body(progress_model, shown, false, window, cx));
+		let tab_frame = progress_model.frame.clone();
+		let tab_space = progress_model.space.id.clone();
+		let on_select_tab = Rc::new(move |tab: RightTab, _: &mut Window, cx: &mut App| {
+			tab_frame.update(cx, |f, cx| f.select_right_tab(tab_space.clone(), tab, cx));
+		});
+		window.with_element_namespace(chat.clone(), |window| {
+			right_workspace_column(
+				RightWorkspaceModel {
+					workspace_key: progress_model.space.id.clone(),
+					space_color: Some(progress_model.space.color_index),
+					active_tab: progress_model.right_tab,
+					plan: plan_data,
+					has_plan: has_active_plan,
+					problem,
+					kept: &kept_items,
+					open_file,
+					deadlines_body,
+					has_deadlines,
+					leaving: !has_something,
+					urgent_deadline_badge: shown.and_then(|shown| shown.urgent_deadline_badge.clone()),
+					on_select_tab,
+					scroll: &progress_model.side_scroll,
+					scrollable: true,
+				},
+				window,
+				cx,
+			)
+		})
+	});
 
-	let middle = middle_chat_for_shell(lesson_model, room, right.is_some(), window, cx);
-	let shell = chat_columns(ChatColumns { room, middle, right }, window, cx);
+	let middle = middle_chat_for_shell(lesson_model, room, has_something, window, cx);
+	let shell = chat_columns(ChatColumns { room, middle, right_room, right }, cx);
 	let lesson_over = (!outgoing).then(|| lesson_model.page.update(cx, |page, cx| page.enlarged_over(room.size.height, window, cx))).flatten();
 	let lesson_over = lesson_over.or_else(|| (!outgoing).then(|| problem_over(&lesson_model.page, accent, room.size.height, window, cx)).flatten());
 	let progress_over = if outgoing { Vec::new() } else { quiet::progress_overlays(progress_model, room.size.height, window, cx) };
@@ -322,6 +298,7 @@ mod tests {
 	use crate::derive::search::LessonSummary;
 	use crate::frame::Frame;
 	use crate::headless;
+	use crate::kit::one_window::RIGHT_COL_W;
 	use crate::kit::reg;
 	use crate::pages::lesson::CitationOpened;
 	use crate::pages::Place;
@@ -571,8 +548,10 @@ mod tests {
 		let apply = |cx: &mut HeadlessAppContext, plan: bool| {
 			cx.update(|cx| {
 				let lesson = frame.read(cx).lesson().clone();
+				// With no takeaway kept, which would keep the column once the plan ends.
+				let record = LessonRecord { kept: Vec::new(), ..chat_record("chat_os", "Paging", Some("spc_os"), plan) };
 				lesson.update(cx, |p, cx| {
-					p.apply_record(chat_record("chat_os", "Paging", Some("spc_os"), plan), false, cx);
+					p.apply_record(record, false, cx);
 					cx.notify();
 				});
 			});
@@ -582,28 +561,44 @@ mod tests {
 		assert!(region_w(&mut cx, window, "reg:ow:lesson:right|").is_none(), "a right column with nothing in it shows");
 		headless::save_picture(&mut cx, window, "space-chat-alone-1440");
 
-		// A plan brings it, gliding in on frames it asks for itself, and ending the plan takes it
-		// away again.
+		// A plan brings it, gliding in on frames it asks for itself, halfway there in the middle.
 		apply(&mut cx, true);
-		cx.run_until_parked();
-		cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
-		let mut frames = 0;
-		while frames < 45 && cx.update_window(window, |_, window, cx| window.simulate_next_frame(cx)).unwrap() > 0 {
-			frames += 1;
-			cx.background_executor.advance_clock(Duration::from_millis(16));
-			cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
-		}
-		assert!(frames > 0 && frames < 45, "the right column's glide did not wake its own frames, or never came to rest: {frames}");
+		let (frames, mid) = glide(&mut cx, window, "in");
+		assert!(frames > 0 && frames < 45, "the right column's glide in did not wake its own frames, or never came to rest: {frames}");
+		assert!(mid > 15. && mid < RIGHT_COL_W - 15., "the right column did not glide in: {mid} wide in the middle");
 		settle(&mut cx, window);
 		assert!(region_w(&mut cx, window, "reg:ow:lesson:right|").is_some(), "a plan did not bring the right column");
 		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("ow-right:switcher")).is_none()).unwrap(), "a column with only its plan shows a tab switcher");
+
+		// Ending the plan takes it away again: it glides shut with the ended plan still drawn in it.
 		cx.update(|cx| {
 			let lesson = frame.read(cx).lesson().clone();
 			lesson.update(cx, |p, cx| p.end_plan(cx));
 		});
 		apply(&mut cx, false);
+		let (frames, mid) = glide(&mut cx, window, "out");
+		assert!(frames > 0 && frames < 45, "the right column's glide out did not wake its own frames, or never came to rest: {frames}");
+		assert!(mid > 15. && mid < RIGHT_COL_W - 15., "the right column did not glide out: {mid} wide in the middle");
 		settle(&mut cx, window);
 		assert!(region_w(&mut cx, window, "reg:ow:lesson:right|").is_none(), "the right column stayed with nothing left in it");
+	}
+
+	/// Draws the frames the window asks for itself, 16 ms apart, until it rests: how many it drew,
+	/// and the right column's width 112 ms in, with the column's plan drawn in it then.
+	fn glide(cx: &mut HeadlessAppContext, window: AnyWindowHandle, way: &str) -> (usize, f32) {
+		cx.run_until_parked();
+		cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+		let (mut frames, mut mid) = (0, 0.);
+		while frames < 45 && cx.update_window(window, |_, window, cx| window.simulate_next_frame(cx)).unwrap() > 0 {
+			frames += 1;
+			cx.background_executor.advance_clock(Duration::from_millis(16));
+			cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+			if frames == 7 {
+				mid = region_w(cx, window, "reg:ow:lesson:right|").unwrap_or(0.);
+				assert!(cx.update_window(window, |_, window, _| window.try_find(reg("ow-right:plan")).is_some()).unwrap(), "the column's plan was not drawn in the middle of its glide {way}");
+			}
+		}
+		(frames, mid)
 	}
 
 	#[test]

@@ -405,6 +405,12 @@ impl ProgressModel {
 			starts,
 		}
 	}
+
+	/// Whether the right side's `Deadlines` tab has something of the space's own to show: a deadline
+	/// or the teacher's question about one.
+	pub(crate) fn deadlines_have_something(&self) -> bool {
+		self.right_gap.is_some() || self.shown.ready().is_some_and(|shown| shown.featured_deadline.is_some() || !shown.later_deadlines.is_empty())
+	}
 }
 
 fn shown_space(

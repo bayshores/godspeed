@@ -6,17 +6,16 @@ use std::collections::HashSet;
 
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Entity, Hsla, SharedString, TestSupportExt as _, Window, div, px, transparent_black};
+use gpui_kit::{AnyElement, App, ElementId, Entity, SharedString, TestSupportExt as _, Window, div, px, transparent_black};
 
 use super::corner_card::{self, Drawn};
 use super::keys::{Key, KeyKind};
-use super::marks::check_box;
+use super::marks::{check_box, empty_box_ring};
 use super::popup::OnAction;
 use super::words::{Role, Words};
 use super::{ctl, reg};
 use crate::frame::{Frame, mark_done};
 use crate::look::ActiveLook as _;
-use crate::look::tokens::Tokens;
 use crate::records::deadlines::Deadline;
 
 /// What the overdue notice needs to draw one or more overdue deadlines.
@@ -104,12 +103,6 @@ fn overdue_actions(
 		key
 	};
 	corner_card::keys([not_yet_key, done_key]).into_any_element()
-}
-
-/// The ring of an empty check box on the card's glass: the quiet words' tone, which keeps the marks'
-/// floor of 3 to 1 there in every look, where the on and off mark's fainter ring does not.
-pub(crate) fn empty_box_ring(tokens: &Tokens) -> Hsla {
-	tokens.text.two
 }
 
 fn check_row(frame: &Entity<Frame>, deadline: &Deadline, color_index: usize, checked: bool, busy: bool, window: &mut Window, cx: &mut App) -> AnyElement {

@@ -1,10 +1,9 @@
 //! The page's large words: the nearest deadline and its day, ending in a glass tile with an arrow
 //! that opens it, how ready the learner is for it, the teacher's note on one line (a longer one
-//! unfolds in place from a chevron tile at the line's end), up to three more deadlines as
-//! rows (the rest behind "2 more"), and the "Add a deadline" tile. With no deadline the space's name
-//! and the note or else when it was last worked in; in an empty space only one question, over the
-//! Ask box. On a tab switch each line slides with the line it replaces and the tile holds still,
-//! fading and folding away toward an empty space.
+//! unfolds in place from a chevron tile at the line's end), and up to three more deadlines as rows
+//! (the rest behind "2 more"). With no deadline the space's name and the note or else when it was
+//! last worked in; in an empty space only one question, over the Ask box. On a tab switch each line
+//! slides with the line it replaces.
 
 use std::cell::Cell;
 use std::rc::Rc;

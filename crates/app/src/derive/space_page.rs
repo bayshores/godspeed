@@ -44,7 +44,7 @@ pub(crate) const EMPTY_QUESTION: &str = "What are you working toward?";
 pub(crate) struct Held<'a> {
 	/// When its newest chat was last worked in, as the record writes it.
 	pub(crate) last: Option<&'a str>,
-	/// It has no chat, file or made thing.
+	/// Its sidebar lists nothing (`Listed`): no chat, file or made thing.
 	pub(crate) nothing: bool,
 	/// What the teacher last wrote about the space.
 	pub(crate) note: Option<&'a SharedString>,
@@ -53,20 +53,19 @@ pub(crate) struct Held<'a> {
 impl<'a> Held<'a> {
 	/// What the space `space_id` holds, from its progress and every chat's summary.
 	pub(crate) fn of(space_id: &str, progress: &'a SpaceProgress, chats: &'a [LessonSummary]) -> Held<'a> {
-		let in_space = || chats.iter().filter(move |chat| chat.space_id.as_deref() == Some(space_id));
+		let in_space = chats.iter().filter(|chat| chat.space_id.as_deref() == Some(space_id));
 		Held {
 			// A plain chat counts as working in the space, as a lesson does.
-			last: progress.lessons.iter().map(|lesson| lesson.updated_at.as_str()).chain(in_space().map(|chat| chat.updated_at.as_ref())).max(),
-			// The teacher's files are among the space's files, so they need no count of their own.
-			nothing: in_space().next().is_none() && progress.lessons.is_empty() && progress.space_files.is_empty() && progress.made_mocks.is_empty() && progress.notes.is_empty(),
+			last: progress.lessons.iter().map(|lesson| lesson.updated_at.as_str()).chain(in_space.map(|chat| chat.updated_at.as_ref())).max(),
+			nothing: Listed::of(space_id, progress, chats).count() == 0,
 			note: progress.note.as_ref().map(|note| &note.text),
 		}
 	}
 }
 
 /// What a space's sidebar lists, counted without Find: its chats (a chat summary or a lesson of the
-/// space, each once), and its other rows (its files, the teacher's among them under Made, its
-/// mocks and its notes).
+/// space, each once), and its other rows (its files, the teacher's among them under Made, so they
+/// need no count of their own, its mocks and its notes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Listed {
 	pub(crate) chats: usize,
@@ -81,10 +80,15 @@ impl Listed {
 		Listed { chats: ids.len(), others: progress.space_files.len() + progress.made_mocks.len() + progress.notes.len() }
 	}
 
+	/// How many things it lists.
+	pub(crate) fn count(&self) -> usize {
+		self.chats + self.others
+	}
+
 	/// Whether the sidebar opens by itself before the learner picks open or shut for the space: once
 	/// it lists two things, so a space with one chat shows only that chat.
 	pub(crate) fn opens_sidebar(&self) -> bool {
-		self.chats + self.others >= 2
+		self.count() >= 2
 	}
 }
 

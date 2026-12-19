@@ -1,7 +1,7 @@
 //! The layout of a chat in a space and the widgets of a space's lists: the elevated `flex_1`
-//! middle sheet beside the right column (`368 px` at the usual text size), which shows while it has
-//! something, in a room `>= 960 px` wide. The space's sidebar (`kit::space_sidebar`) stands outside the page, at the
-//! window's left.
+//! middle sheet beside the right column (`368 px` at the usual text size), which shows while it
+//! has something, in a room `>= 960 px` wide. The space's sidebar (`kit::space_sidebar`) stands
+//! outside the page, at the window's left.
 
 pub(crate) mod chats_rail;
 pub(crate) mod file_row;
@@ -56,29 +56,50 @@ pub(crate) fn middle_inner_width(room: Room, right_shown: bool, cx: &App) -> f32
 	(room_w - SHELL_PAD_X - right_w - INLINE_BODY_PAD_X).max(240.)
 }
 
+/// How much of the right column's room shows this frame.
+#[derive(Clone, Copy)]
+pub(crate) struct RightRoom {
+	/// Whether the column has something to show.
+	open: bool,
+	/// From 0, gone, to 1, whole.
+	share: f32,
+}
+
+impl RightRoom {
+	/// The room gliding whole in `220 ms` while the column has something (`open`), and shut once it
+	/// has nothing.
+	pub(crate) fn of(open: bool, window: &mut Window, cx: &mut App) -> RightRoom {
+		let moves = &cx.look().moves;
+		let mv = if open { moves.column_open } else { moves.column_close };
+		let raw = window.with_element_namespace("ow-right:lesson", |window| motion::to("width", if open { 1. } else { 0. }, mv, Travel::Place, window, cx)).clamp(0., 1.);
+		let share = if raw >= 0.999 { 1. } else if raw <= 0.001 { 0. } else { raw };
+		RightRoom { open, share }
+	}
+
+	/// Whether any of its room shows, so the column is still drawn, on its way out too.
+	pub(crate) fn shows(self) -> bool {
+		self.share > 0.
+	}
+}
+
 /// Inputs for the layout of a chat in a space.
 pub(crate) struct ChatColumns {
 	pub(crate) room: Room,
 	pub(crate) middle: AnyElement,
-	/// The right column, while it has something to show; its room glides shut in `220 ms` once it
-	/// has nothing.
+	pub(crate) right_room: RightRoom,
+	/// The right column, built while its room shows.
 	pub(crate) right: Option<AnyElement>,
 }
 
-fn glide_right_slot(right: Option<AnyElement>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-	let open = right.is_some();
-	let moves = &cx.look().moves;
-	let mv = if open { moves.column_open } else { moves.column_close };
-	let target_share: f32 = if open { 1. } else { 0. };
-	let raw_share = window.with_element_namespace("ow-right:lesson", |window| motion::to("width", target_share, mv, Travel::Place, window, cx)).clamp(0., 1.);
-	let right_share = if raw_share >= 0.999 { 1. } else if raw_share <= 0.001 { 0. } else { raw_share };
-	if right_share <= 0.001 {
+fn glide_right_slot(room: RightRoom, right: Option<AnyElement>, cx: &App) -> Option<AnyElement> {
+	if !room.shows() {
 		return None;
 	}
-	let sliding = right_share < 1.;
+	let el = right?;
+	let RightRoom { open, share } = room;
+	let sliding = share < 1.;
 	let col_w = right_col_w(cx);
-	// A column on its way out has nothing left to show; its room still glides shut.
-	let inner = div().w(px(col_w)).h_full().flex_none().children(right);
+	let inner = div().w(px(col_w)).h_full().flex_none().child(el);
 	let content: AnyElement = if sliding {
 		div().id(ElementId::Name("glide:ow-right:lesson".into())).size_full().overflow_hidden().child(inner).test_support().into_any_element()
 	} else {
@@ -86,20 +107,20 @@ fn glide_right_slot(right: Option<AnyElement>, window: &mut Window, cx: &mut App
 	};
 	let clip = div()
 		.id(reg_fills("ow:lesson:right", "right column fills window height beside the center sheet"))
-		.w(px(col_w * right_share))
+		.w(px(col_w * share))
 		.h_full()
 		.flex_none()
 		.overflow_hidden()
 		.child(content)
 		.test_support();
-	let wrapped = h_flex().flex_none().h_full().ml(px(COL_GAP * right_share)).child(clip);
+	let wrapped = h_flex().flex_none().h_full().ml(px(COL_GAP * share)).child(clip);
 	Some(if !open || sliding { motion::inert(wrapped) } else { wrapped }.into_any_element())
 }
 
 /// A chat in a space, in a room `>= TWO_COL_AT` wide: the middle sheet, and the right column
 /// (`368 px` at the usual text size) gliding in and out in `220 ms` as it gets or loses something.
-pub(crate) fn chat_columns(spec: ChatColumns, window: &mut Window, cx: &mut App) -> AnyElement {
-	let right_slot = glide_right_slot(spec.right, window, cx);
+pub(crate) fn chat_columns(spec: ChatColumns, cx: &App) -> AnyElement {
+	let right_slot = glide_right_slot(spec.right_room, spec.right, cx);
 	let middle_slot = div()
 		.id(reg_fills("ow:lesson:middle", "center sheet fills workspace width and height beside the right column"))
 		.flex_1()

@@ -9,7 +9,7 @@ use gpui_kit::{AnyElement, App, ElementId, Entity, SharedString, TestSupportExt 
 use gs_core::spaces::file_state::FileKind;
 
 use super::model::{FILE_FILTER_FROM, KIND_OPTIONS, file_day_label, filter_dialog_files, mocks_removed_line};
-use crate::kit::marks::check_box;
+use crate::kit::marks::bar_check_box;
 use crate::kit::choice::{ChoiceOption, segmented};
 use crate::kit::date::{date_field, time_field};
 use crate::kit::dialog::{self, Card, FootQuestion};
@@ -174,7 +174,7 @@ fn files_section(entity: &Entity<DeadlineDialogState>, window: &mut Window, cx: 
 
 fn file_check_row(file: &SpaceFile, checked: bool, note: Option<String>, busy: bool, on_toggle: impl Fn(&mut App) + 'static, window: &mut Window, cx: &mut App) -> AnyElement {
 	let bar = cx.look().tokens.bar;
-	let checkbox = check_box(ElementId::Name(format!("check-box:deadline-file:{}", file.id).into()), checked, (bar.ink, bar.border, bar.fill), None, window, cx);
+	let checkbox = bar_check_box(ElementId::Name(format!("check-box:deadline-file:{}", file.id).into()), checked, window, cx);
 	let note_el = note.map(|n| Words::new(n, Role::Ui, bar.muted).named(DIALOG_PAGE, &format!("fday-{}", file.id)));
 	let mut key = Key::new(ctl(DIALOG_PAGE, &format!("file-{}", file.id)), KeyKind::Bar)
 		.w_full()
@@ -192,7 +192,7 @@ fn file_check_row(file: &SpaceFile, checked: bool, note: Option<String>, busy: b
 
 fn done_checkbox(entity: &Entity<DeadlineDialogState>, done: bool, busy: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let bar = cx.look().tokens.bar;
-	let checkbox = check_box(ElementId::Name("check-box:deadline-done".into()), done, (bar.ink, bar.border, bar.fill), None, window, cx);
+	let checkbox = bar_check_box(ElementId::Name("check-box:deadline-done".into()), done, window, cx);
 	let e = entity.clone();
 	let mut key = Key::new(ctl(DIALOG_PAGE, "done"), KeyKind::Bar).h(cx.look().tokens.size.key).px(px(6.)).gap(px(8.)).child(checkbox).child(Words::new("Done", Role::Ui, bar.ink).named(DIALOG_PAGE, "done"));
 	if !busy {

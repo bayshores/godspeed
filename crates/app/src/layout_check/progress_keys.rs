@@ -1,5 +1,5 @@
 //! A space's page (`SpacePage::Progress`) keys, pressed as a learner would: the lesson tile, the
-//! nearest deadline and the rows under it, "2 more", Add a deadline, Quick check, and the space's
+//! nearest deadline and the rows under it, "2 more", Quick check, and the space's
 //! sidebar with its chats, its files, Find, Esc and a press outside; and live
 //! `try_again_reads_the_space_again`.
 

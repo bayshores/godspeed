@@ -11,7 +11,7 @@ use gs_core::spaces::sync_overview::{ManualReminder, SpaceSyncMode, SpaceSyncSta
 use super::ctl;
 use super::files_in::{DropSpec, drop_zone};
 use super::keys::{Key, KeyKind};
-use super::marks::{check_box, square};
+use super::marks::{bar_check_box, square};
 use super::pixel;
 use super::sync_dialog::{PAGE, SyncDialogView, small_plate_key};
 use super::words::{Role, TipPlace, Words};
@@ -36,8 +36,7 @@ fn space_checkbox(space: &SpaceSyncStatus, all_checked: bool, disabled: bool, fr
 	let frame = frame.clone();
 	let space_id = space.space_id.clone();
 	let ids: Vec<String> = space.items.iter().map(|i| i.file_id.clone()).collect();
-	let bar = cx.look().tokens.bar;
-	let cb = check_box(ElementId::Name(format!("sync-cb:space:{}", space.space_id).into()), all_checked, (bar.ink, bar.border, bar.fill), None, window, cx);
+	let cb = bar_check_box(ElementId::Name(format!("sync-cb:space:{}", space.space_id).into()), all_checked, window, cx);
 	let mut key = Key::new(ctl(PAGE, &format!("space-cb-{}", space.space_id)), KeyKind::Bar)
 		.size(cx.look().tokens.size.key)
 		.ml(px(-12.))
@@ -327,7 +326,7 @@ fn file_row(space_id: &str, item: &SyncFileItem, has_size_col: bool, view: &Sync
 	});
 
 	let cb_ns = ElementId::Name(format!("sync-cb:file:{space_id}:{}", item.file_id).into());
-	let cb = check_box(cb_ns.clone(), checked, (bar.ink, bar.border, bar.fill), None, window, cx);
+	let cb = bar_check_box(cb_ns.clone(), checked, window, cx);
 	let name_color = window.with_element_namespace(cb_ns, |window| {
 		motion::to("ink", if checked { bar.ink } else { bar.muted }, ink_mv, Travel::Tone, window, cx)
 	});

@@ -11,7 +11,7 @@ use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, Context, ElementId, HeadlessAppContext, MouseButton, Pixels, Render, ScrollHandle, SharedString, Size, TestSupportExt as _, Window, div, point, px, size};
 use gs_base::clock;
 
-use super::lesson_fixture::{CHAT_ID, REPLY_STREAM, arrival_record, choice_right};
+use super::lesson_fixture::{CHAT_ID, REPLY_STREAM, SPACE, arrival_record, choice_right, plain_chat_record};
 use super::lesson_views::{QUIET, load_arrival, play_for};
 use super::progress_views::{FULL, progress_full};
 use super::reach::click_in_sight;
@@ -32,6 +32,9 @@ use crate::pages::lesson::Waits;
 use crate::pages::lesson_next::NextKey;
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
+use crate::records::deadlines::Deadlines;
+use crate::records::feed::Snapshot;
+use crate::records::lesson::LessonRecord;
 use crate::records::lesson_items::RecordItem;
 
 pub(super) fn draw(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
@@ -344,7 +347,7 @@ fn progress_meter_done_glide_and_turn_break_no_rule_and_rest_quietly() {
 }
 
 /// Covers `lesson` (`wait`, `rise`, `sentence`, `verdict`, `lit_in`, `lit_held`, `lit_out`, `turn`), `next`,
-/// plus right-column glide, switcher swap, and check-card `Answer` / `Skip` collapse.
+/// plus the right column's switcher swap, and check-card `Answer` / `Skip` collapse.
 #[test]
 fn lesson_moves_break_no_rule_and_rest_quietly() {
 	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
@@ -413,6 +416,34 @@ fn lesson_moves_break_no_rule_and_rest_quietly() {
 			check_drawn(cx, w, label);
 		}
 	});
+}
+
+/// Covers `column_open` and `column_close`: in a space with no deadline, a plan brings the right
+/// column gliding in, and a chat with no plan takes it gliding out, breaking no rule on the way.
+#[test]
+fn the_right_column_glides_in_and_out_with_a_plan() {
+	let (mut cx, window, frame) = open(1500., |_| Snapshot { deadlines: Read::Ready(Deadlines::default()), ..views::with_data(clock::now_ms()) }, Place::SavedLesson(CHAT_ID.into()));
+	let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
+	let apply = |cx: &mut HeadlessAppContext, record: LessonRecord| cx.update(|cx| lesson.update(cx, |page, cx| page.apply_record(record, false, cx)));
+	apply(&mut cx, plain_chat_record(CHAT_ID, "Bayes' rule with a medical test", Some(SPACE), false));
+	settle(&mut cx, window);
+	assert!(!cx.update_window(window, |_, window, _| window.try_find(reg("ow-right:plan")).is_some()).unwrap(), "a chat with no plan in a space with no deadline showed a right column");
+	// Mid-glide the column's words are cut by its edge on purpose, so the full rules run at rest.
+	let check_glide = |cx: &mut HeadlessAppContext, w: AnyWindowHandle, label: &str| {
+		if label.ends_with("(end)") {
+			check_drawn(cx, w, label);
+			return;
+		}
+		let (found, viewport) = cx.update_window(w, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
+		let breaches = [rules::inside_the_window(&found, viewport), rules::hollow_boxes(&found)].concat();
+		assert!(breaches.is_empty(), "{label}:\n{}", breaches.join("\n"));
+	};
+	apply(&mut cx, arrival_record());
+	check_stages(&mut cx, window, 110, 350, "right column glides in with a plan", check_glide);
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("ow-right:plan")).is_some()).unwrap(), "the plan did not bring the right column");
+	apply(&mut cx, plain_chat_record(CHAT_ID, "Bayes' rule with a medical test", Some(SPACE), false));
+	check_stages(&mut cx, window, 110, 350, "right column glides out with no plan", check_glide);
+	assert!(!cx.update_window(window, |_, window, _| window.try_find(reg("ow-right:plan")).is_some()).unwrap(), "the right column stayed with nothing in it");
 }
 
 /// How far down the lesson's column content `id` sits, so the view's glide does not count.

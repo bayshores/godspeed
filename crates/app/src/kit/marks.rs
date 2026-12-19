@@ -6,13 +6,14 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Icon, Sizable as _, h_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Div, ElementId, Hsla, Pixels, Window, div, px};
+use gpui_kit::{App, Div, ElementId, Hsla, Pixels, Window, div, px, transparent_black};
 #[cfg(all(test, target_os = "macos"))]
 use gpui_kit::Bounds;
 
 use crate::derive::all_facts::TickMark;
 use crate::look::ActiveLook as _;
 use crate::look::moves::Move;
+use crate::look::tokens::Tokens;
 use crate::motion::{self, Travel};
 
 /// The turning mark of a wait, `size` across: the Kit's spinner on a steady turn, since its own
@@ -78,6 +79,20 @@ pub(crate) fn check_box(id: ElementId, checked: bool, (on, off, mark): (Hsla, Hs
 	#[cfg(all(test, target_os = "macos"))]
 	let check_box = if checked || off.a > 0. || ring.is_some() { noted(check_box, "check-box", if checked { on } else { ring.unwrap_or(off) }) } else { check_box };
 	check_box
+}
+
+/// A check box on the bar's surfaces, a dialog's or a pop-up's: the bar's ink with a check once
+/// checked, else an empty box in `empty_box_ring`.
+pub(crate) fn bar_check_box(id: ElementId, checked: bool, window: &mut Window, cx: &mut App) -> Div {
+	let tokens = &cx.look().tokens;
+	let (on, mark, ring) = (tokens.bar.ink, tokens.bar.fill, empty_box_ring(tokens));
+	check_box(id, checked, (on, transparent_black(), mark), Some(ring), window, cx)
+}
+
+/// The ring of an empty check box on glass or the bar's surfaces: the quiet words' tone, which keeps
+/// the marks' floor of 3 to 1 there in every look, where a fainter ring or fill does not.
+pub(crate) fn empty_box_ring(tokens: &Tokens) -> Hsla {
+	tokens.text.two
 }
 
 /// A check box's fill, and how far its mark has come from 0 to 1, with `mv`.

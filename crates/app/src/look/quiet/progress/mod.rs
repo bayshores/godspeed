@@ -35,6 +35,7 @@ use crate::pages::progress::{ProgressModel, Shown, Starts};
 use crate::pages::Place;
 use crate::records::Read;
 use crate::records::files::FilePreviewData;
+use crate::view_state::OpenRightFile;
 
 
 pub(crate) use self::sidebar::sidebar_lists;
@@ -82,10 +83,11 @@ pub(crate) fn progress(model: &ProgressModel, room: Room, outgoing: bool, window
 /// no press, and is hidden while it is covered whole, so Tab reaches none of its keys.
 fn page_of(model: &ProgressModel, shown: &Shown, room: Room, outgoing: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	// The page shows the file by the rule the column beside a chat shows it by, with no plan here: on
-	// its File tab (or a Plan tab, which falls back to File).
-	let file = shows_right_file(model.right_tab, model.open_right_file.is_some())
-		.then(|| space_right_file_data(model, shown, false, None))
-		.flatten();
+	// its File tab (or a Plan tab, or a Deadlines tab with nothing, which fall back to File).
+	let file = shows_right_file(model.right_tab, model.open_right_file.is_some(), model.deadlines_have_something())
+		.then(|| open_right_file(model, shown))
+		.flatten()
+		.map(|(open, name)| space_right_file_data(model, (&open, name), false, None));
 	let (width, height) = (f32::from(room.size.width), f32::from(room.size.height));
 	// The page's width once the sidebar beside it rests, which its layout and corner card plan for.
 	let rest_w = width - model.page.read(cx).motion.sidebar_to_come;
@@ -335,19 +337,20 @@ pub(crate) fn space_right_deadlines_body(
 	)
 }
 
-/// Builds `RightFileData` for the currently open right-column file in this Space, when one is open.
+/// The file open on the space's right side, and its name.
+pub(crate) fn open_right_file(model: &ProgressModel, shown: &Shown) -> Option<(OpenRightFile, SharedString)> {
+	let open = model.open_right_file.clone()?;
+	let name = shown.open_file_meta.as_ref().map_or_else(|| open.file_id.clone(), |(name, _)| name.clone());
+	Some((open, name))
+}
+
+/// Builds `RightFileData` for `open`, a file of this space, named `name`.
 pub(crate) fn space_right_file_data<'a>(
 	model: &'a ProgressModel,
-	shown: &'a Shown,
+	(open, name): (&OpenRightFile, SharedString),
 	has_active_plan: bool,
 	hovered_citation_page: Option<usize>,
-) -> Option<RightFileData<'a>> {
-	let open = model.open_right_file.as_ref()?;
-	let name = shown
-		.open_file_meta
-		.as_ref()
-		.map(|(n, _)| n.clone())
-		.unwrap_or_else(|| open.file_id.clone());
+) -> RightFileData<'a> {
 	let sp_id = model.space.id.clone();
 	let close_page = model.page.clone();
 	let close_sp = sp_id.clone();
@@ -391,7 +394,7 @@ pub(crate) fn space_right_file_data<'a>(
 		reveal_files.update(cx, |p, cx| p.reveal_space_file(&reveal_fid, cx));
 	});
 
-	Some(RightFileData {
+	RightFileData {
 		file_id: open.file_id.clone(),
 		name,
 		page: open.page.max(1),
@@ -403,5 +406,5 @@ pub(crate) fn space_right_file_data<'a>(
 		on_enlarge,
 		on_print,
 		on_reveal,
-	})
+	}
 }

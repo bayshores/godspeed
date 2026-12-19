@@ -231,6 +231,8 @@ fn edit_deadline(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &E
 	screens_deadlines::prepare_deadline_detail(cx, window, frame);
 	click_in_sight(cx, window, ctl("head", "edit-deadline"));
 	settle(cx, window);
+	// Saving with no name shows the dialog's error line.
+	screens_deadlines::clear_name_and_save(cx, window, frame);
 }
 
 fn open_problem(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {

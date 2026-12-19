@@ -1,6 +1,6 @@
-//! The top bar's menus (`+`, `Menu`, a space's `⋮`) and its keys at the right: the sidebar's key,
-//! the page's own actions, the zoom, and `Noise` while it plays. Each is a bar tile, and none is
-//! lit: the open tab is the bar's one lit thing.
+//! The top bar's menus (`+`, `Menu`, a space's `⋮`), the sidebar's key at its left, after the
+//! window's buttons, and its keys at the right: the page's own actions, the zoom, and `Noise` while
+//! it plays. Each is a bar tile, and none is lit: the open tab is the bar's one lit thing.
 
 use std::rc::Rc;
 
