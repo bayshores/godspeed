@@ -230,8 +230,8 @@ The app moves in one register, quick and quiet. The moves are in `moves()` of `c
   |---|---|
   | A space, what the + reaches, Settings | Sideways, in the order of the top bar; from one space's page to another's the page stays and its words slide (below) |
   | A space's tabs | Sideways under the space's head, in the order of the tabs; the head stays still |
-  | To a deeper page (a deadline's page or the start page, then a lesson or a mock) | The deeper page is laid on top from the bottom edge |
-  | Back from a deeper page | That sheet is taken off, downward |
+  | To a deeper page (Graph, a deadline's page, or a mock) | Upward: the old page slides up off the top edge while the deeper page slides in from the bottom edge |
+  | Back from a deeper page | Downward: the deeper page slides down off the bottom edge while the page behind it slides in from the top edge |
   | A space's page and a chat in it | The page that comes drifts 18 points into place on the Zen spring as it fades in, while the page left drifts the other way and fades evenly in 90 ms, as fast as a tenth a frame allows, so the two show together for a few frames only, faintly |
   | Settings sections, a mock's questions, a mock's screens (waiting, answering, results) | Sideways, in their order |
   | The teacher's full instructions in Settings | Laid on top from the bottom edge, and taken off downward |

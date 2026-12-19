@@ -891,10 +891,10 @@ fn find_grows_out_of_its_key_and_back() {
 	assert!(breaches.is_empty(), "Find did not grow out of its key and back, {} times; the first {}:\n{}", breaches.len(), shown.len(), shown.iter().map(|b| b.as_str()).collect::<Vec<_>>().join("\n"));
 }
 
-/// On a depth transition (`Space -> Graph`), the rising sheet draws the window's backdrop inside
-/// itself so the Space page's cards and text never bleed through behind the rising Graph.
+/// On a depth transition (`Space -> Graph`), both pages slide vertically separated by `TRAVEL_GAP`,
+/// so the Space page's cards and text never overlap or bleed through behind the incoming Graph.
 #[test]
-fn rising_sheet_covers_lower_page_without_bleed_through() {
+fn vertical_depth_travel_separates_pages_without_bleed_through() {
 	let now = clock::now_ms();
 	let (mut cx, window, frame) = open(840., move |_| one_window_snapshot(now, 0, false, false), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
@@ -902,8 +902,8 @@ fn rising_sheet_covers_lower_page_without_bleed_through() {
 	let panel = bounds_named(&mut cx, window, "reg:progress:panel").expect("Space page has its glass panel");
 	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Space { id: "spc_prob".into(), page: SpacePage::Graph }, cx)));
 	super::screens_graph::prepare_empty_graph(&mut cx, window, &frame, Some("spc_prob"));
-	// Go back to Space, settle, then navigate to the now-empty Graph so the rising sheet is clean
-	// fog where the Space page's panel stood underneath.
+	// Go back to Space, settle, then navigate to the now-empty Graph so the incoming page is clean
+	// fog where the Space page's panel stood before it slid up.
 	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Space { id: "spc_prob".into(), page: SpacePage::Progress }, cx)));
 	settle(&mut cx, window);
 	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Space { id: "spc_prob".into(), page: SpacePage::Graph }, cx)));
@@ -911,21 +911,97 @@ fn rising_sheet_covers_lower_page_without_bleed_through() {
 	cx.background_executor.advance_clock(Duration::from_millis(108));
 	cx.run_until_parked();
 	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
-	let rising = bounds_named(&mut cx, window, "travel-in").expect("rising Graph sheet present at 108 ms");
-	let covered = panel.intersect(&rising);
-	assert!(covered.size.width > px(20.) && covered.size.height > px(20.), "rising sheet ({rising:?}) did not reach Space panel ({panel:?}) at 108 ms");
+	let incoming = bounds_named(&mut cx, window, "travel-in").expect("incoming Graph page present at 108 ms");
+	let overlap = panel.intersect(&incoming);
+	assert!(overlap.size.width > px(20.) && overlap.size.height > px(20.), "incoming Graph page ({incoming:?}) did not reach Space panel's former bounds ({panel:?}) at 108 ms");
 	let mid = headless::picture(&mut cx, window, "page-change-cover-840-108ms");
 	settle(&mut cx, window);
 	let settled = headless::picture(&mut cx, window, "page-change-cover-840-rest");
-	// Sample inside the covered region where the Space panel was: because the rising sheet paints
-	// the window's backdrop aligned to the viewport, its pixels match the settled empty Graph fog
-	// rather than bleeding the Space panel through.
-	let sx = (f32::from(covered.left() + px(16.)) * mid.scale).round() as u32;
-	let sy = (f32::from(covered.bottom() - px(12.)) * mid.scale).round() as u32;
+	// Sample where the Space panel stood before it slid up: separated by `TRAVEL_GAP`, the
+	// incoming Graph's pixels match the settled empty Graph fog with no bleed-through.
+	let sx = (f32::from(overlap.left() + px(16.)) * mid.scale).round() as u32;
+	let sy = (f32::from(overlap.bottom() - px(12.)) * mid.scale).round() as u32;
 	let (a, b) = (mid.image.get_pixel(sx, sy), settled.image.get_pixel(sx, sy));
 	let diff = a.0.iter().zip(b.0).map(|(x, y)| x.abs_diff(y)).max().unwrap_or(0);
-	assert!(diff <= 6, "Space page bled through the rising Graph sheet at ({sx}, {sy}): mid={a:?}, settled_fog={b:?} (diff={diff})");
+	assert!(diff <= 6, "Space page bled into the incoming Graph page at ({sx}, {sy}): mid={a:?}, settled_fog={b:?} (diff={diff})");
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "asked frames at rest after Space -> Graph travel");
+}
+
+/// On a See-through macOS window, vertical depth travel (`Space -> Graph` and `Graph -> Space`)
+/// never paints a dark veil over the desktop and never lets the outgoing page bleed through.
+#[cfg(target_os = "macos")]
+#[test]
+fn depth_travel_on_see_through_never_flashes_dark_or_bleeds_through() {
+	struct ResetDesktop;
+	impl Drop for ResetDesktop {
+		fn drop(&mut self) {
+			crate::kit::backdrop::DESKTOP.set(None);
+		}
+	}
+	let _reset = ResetDesktop;
+	crate::kit::backdrop::DESKTOP.set(Some(gpui_kit::rgb(0xc89a78).into()));
+
+	let now = clock::now_ms();
+	let space_place = Place::Space { id: "spc_prob".into(), page: SpacePage::Progress };
+	let graph_place = Place::Space { id: "spc_prob".into(), page: SpacePage::Graph };
+	let (mut cx, window, frame) = open(840., move |_| one_window_snapshot(now, 0, false, false), space_place.clone());
+	cx.update(|cx| {
+		frame.update(cx, |f, cx| {
+			let look = crate::records::settings_page::AppearanceSettingsRecord {
+				darkness: 0.3,
+				..crate::records::settings_page::AppearanceSettingsRecord::default()
+			}
+			.showing(crate::records::settings_page::Background::SeeThrough);
+			f.apply_appearance(look, cx);
+		});
+	});
+	settle(&mut cx, window);
+	let panel = bounds_named(&mut cx, window, "reg:progress:panel").expect("Space page has its glass panel");
+	let page_top = bounds_named(&mut cx, window, "travel-in").expect("rest travel-in").top();
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(graph_place.clone(), cx)));
+	super::screens_graph::prepare_empty_graph(&mut cx, window, &frame, Some("spc_prob"));
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(space_place.clone(), cx)));
+	settle(&mut cx, window);
+
+	let max_diff = |a: &headless::Picture, b: &headless::Picture, x: Pixels, y: Pixels| {
+		let sx = (f32::from(x) * a.scale).round() as u32;
+		let sy = (f32::from(y) * a.scale).round() as u32;
+		let (pa, pb) = (*a.image.get_pixel(sx, sy), *b.image.get_pixel(sx, sy));
+		(pa, pb, pa.0.iter().zip(pb.0).map(|(u, v)| u.abs_diff(v)).max().unwrap_or(0))
+	};
+
+	// Up: Space -> Graph.
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(graph_place, cx)));
+	draw(&mut cx, window);
+	step_draw(&mut cx, window, 108);
+	let incoming = bounds_named(&mut cx, window, "travel-in").expect("incoming Graph page present at 108 ms");
+	let overlap = panel.intersect(&incoming);
+	assert!(overlap.size.width > px(20.) && overlap.size.height > px(20.), "incoming Graph page ({incoming:?}) did not reach Space panel's former bounds ({panel:?}) at 108 ms");
+	let up_mid = headless::picture(&mut cx, window, "see-through-graph-up-108ms");
+	settle(&mut cx, window);
+	let up_rest = headless::picture(&mut cx, window, "see-through-graph-up-rest");
+	let (pa, pb, diff) = max_diff(&up_mid, &up_rest, overlap.left() + px(16.), overlap.bottom() - px(12.));
+	assert!(diff <= 6, "Space page bled through or darkened on Up at incoming pixel: mid={pa:?}, rest={pb:?} (diff={diff})");
+	let (pa, pb, diff) = max_diff(&up_mid, &up_rest, px(16.), page_top + px(16.));
+	assert!(diff <= 6, "See-through background flashed dark on Up at bare pixel: mid={pa:?}, rest={pb:?} (diff={diff})");
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "asked frames at rest after See-through Up travel");
+
+	// Down: Graph -> Space.
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(space_place, cx)));
+	draw(&mut cx, window);
+	step_draw(&mut cx, window, 108);
+	let incoming_down = bounds_named(&mut cx, window, "travel-in").expect("incoming Space page present at 108 ms");
+	let outgoing_y = incoming_down.bottom() + px(crate::motion::travel::TRAVEL_GAP + 16.);
+	let down_mid = headless::picture(&mut cx, window, "see-through-graph-down-108ms");
+	let viewport_h = cx.update_window(window, |_, window, _| window.viewport_size().height).unwrap();
+	assert!(outgoing_y < viewport_h - px(4.), "outgoing Graph sample y ({outgoing_y:?}) is off-screen (viewport_h={viewport_h:?})");
+	settle(&mut cx, window);
+	let down_rest = headless::picture(&mut cx, window, "see-through-graph-down-rest");
+	let (pa, pb, diff) = max_diff(&down_mid, &down_rest, px(12.), page_top + px(20.));
+	assert!(diff <= 6, "See-through background flashed dark on Down at incoming bare pixel: mid={pa:?}, rest={pb:?} (diff={diff})");
+	let (pa, pb, diff) = max_diff(&down_mid, &up_rest, px(12.), outgoing_y);
+	assert!(diff <= 6, "See-through background flashed dark on Down at outgoing Graph pixel: mid={pa:?}, rest={pb:?} (diff={diff})");
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "asked frames at rest after See-through Down travel");
 }
 
 /// Stepping between a space overview and a chat inside that space cross-fades both layers: overview

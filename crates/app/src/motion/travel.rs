@@ -1,7 +1,8 @@
 //! Directional 420 ms Page Travel (`.lh-travel`).
 //! Pages at depth 0 sit side by side in top-bar order (chats in no space, open spaces with their
-//! chats, the "+" page, Settings); deeper sheets (Graph and Deadline at depth 1; Mock at depth 2) slide
-//! up over the stationary lower page and back down when leaving.
+//! chats, the "+" page, Settings); deeper sheets (Graph and Deadline at depth 1; Mock at depth 2)
+//! slide vertically with the outgoing page leaving by `TRAVEL_GAP`, leaving the window background
+//! untouched.
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -23,7 +24,7 @@ pub(crate) const PAGE_TRAVEL: Move = Move::ms(420, Curve::Bezier(0.2, 0., 0., 1.
 const SOLO_ARRIVE_OFFSET: f32 = 24.;
 /// Starting opacity for `solo_arrive` (never fades from blank black).
 const SOLO_ARRIVE_MIN_OPACITY: f32 = 0.85;
-/// Bare dotted-ground gap between two pages sliding horizontally side by side.
+/// Bare window-background gap between two pages sliding horizontally or vertically.
 pub(crate) const TRAVEL_GAP: f32 = 40.;
 /// Vertical lift/settle distance for stepping between a space overview and a chat inside it.
 const STEP_OFFSET: f32 = 18.;
@@ -44,9 +45,9 @@ pub(crate) enum TravelWay {
 	Left,
 	/// Target lies to the right: outgoing exits left, incoming enters from right.
 	Right,
-	/// Target is a deeper sheet: incoming slides up from the bottom over the stationary lower page.
+	/// Target is a deeper sheet: outgoing exits upward, incoming enters from below.
 	Up,
-	/// Target is shallower: outgoing deeper sheet slides down uncovering the stationary lower page.
+	/// Target is shallower: outgoing exits downward, incoming enters from above.
 	Down,
 	/// Stepping from a space overview into a chat inside that same space: gentle lift + cross-fade.
 	StepIn,
@@ -383,39 +384,17 @@ fn compose_travel(
 				.into_any_element()
 		}
 		TravelWay::Up => {
-			// Surfaces are see-through in the glass look, so the rising sheet draws the window's
-			// background inside itself and hides everything beneath it instead of painting over it.
-			let sheet = div()
-				.id("travel-in")
-				.absolute()
-				.top(px(h * (1. - progress)))
-				.left_0()
-				.w(size.width)
-				.h(size.height)
-				.overflow_hidden()
-				.child(crate::kit::backdrop::veil(1.))
-				.child(in_el)
-				.test_support();
+			let span = h + TRAVEL_GAP;
 			host
-				.child(div().absolute().inset_0().children(out_el))
-				.child(crate::kit::backdrop::veil(crate::kit::backdrop::RECEDE * progress))
-				.child(sheet)
+				.child(div().absolute().left_0().top(px(-span * progress)).w(size.width).h(size.height).children(out_el))
+				.child(div().id("travel-in").absolute().left_0().top(px(span * (1. - progress))).w(size.width).h(size.height).child(in_el).test_support())
 				.into_any_element()
 		}
 		TravelWay::Down => {
-			let sheet = div()
-				.absolute()
-				.top(px(h * progress))
-				.left_0()
-				.w(size.width)
-				.h(size.height)
-				.overflow_hidden()
-				.child(crate::kit::backdrop::veil(1.))
-				.child(div().relative().size_full().children(out_el));
+			let span = h + TRAVEL_GAP;
 			host
-				.child(div().id("travel-in").absolute().inset_0().child(in_el).test_support())
-				.child(crate::kit::backdrop::veil(crate::kit::backdrop::RECEDE * (1. - progress)))
-				.child(sheet)
+				.child(div().absolute().left_0().top(px(span * progress)).w(size.width).h(size.height).children(out_el))
+				.child(div().id("travel-in").absolute().left_0().top(px(-span * (1. - progress))).w(size.width).h(size.height).child(in_el).test_support())
 				.into_any_element()
 		}
 		TravelWay::StepIn | TravelWay::StepOut => compose_step(host, size, way, (progress, kept), out_el, in_el),
