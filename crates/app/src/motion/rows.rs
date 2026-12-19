@@ -13,7 +13,7 @@ use gpui_kit::{AnyElement, App, ElementId, Pixels, SharedString, Window, px};
 
 use super::room::Room;
 use super::{Travel, to};
-use crate::look::ActiveLook as _;
+use crate::look::moves::{Curve, Move};
 use crate::derive::leaving_rows::with_leaving;
 
 /// The room named `id`. One that `arrives` is asked for once with nothing shown first, so it comes
@@ -72,9 +72,10 @@ type Kept<T> = (SharedString, Rc<Vec<(T, bool)>>);
 /// other rows of `now` are in the list but not drawn, as the files of a shut group) and the rows
 /// drawn last frame that have left it, until their room has closed. `key` tells a row's id.
 /// Nothing leaves or arrives on a layer a switch sends away (not `live`) or when `scope` (the
-/// space) is not the one drawn last frame. `moving` is set while a row comes or goes.
+/// space) is not the one drawn last frame. `moving` is set while a row comes or goes. A list that is
+/// `passing` glides its rows to a new order even when rows come or go with it.
 pub(crate) fn listed<T: Clone + 'static>(
-	(state, scope, live): (&str, &SharedString, bool),
+	(state, scope, live, passing): (&str, &SharedString, bool, bool),
 	now: &[(&T, bool)],
 	key: impl Fn(&T) -> SharedString,
 	room_id: impl Fn(&SharedString) -> ElementId,
@@ -129,7 +130,9 @@ pub(crate) fn listed<T: Clone + 'static>(
 		let rows = Rc::new(kept.into_iter().map(|(row, _, drawn)| (row.clone(), drawn)).collect());
 		last.update(cx, |last, _| *last = (scope.clone(), rows));
 	}
-	let keys = (live && was.is_some()).then_some((was_keys.as_slice(), now_keys.as_slice()));
+	// Rows that cross while others come and go pass over one another and over the rooms those open, which
+	// only a list that says so (`passing`) lets them do.
+	let keys = (live && was.is_some()).then_some((was_keys.as_slice(), now_keys.as_slice())).filter(|(was, now)| passing || was.iter().collect::<HashSet<_>>() == now.iter().collect());
 	if glide_reordered(state, keys, &ids, &room_id, &mut slots, window, cx) {
 		moving.set(true);
 	}
@@ -149,10 +152,25 @@ fn tops<'a>(order: impl Iterator<Item = &'a SharedString>, take: &HashMap<&Share
 	tops
 }
 
-/// The rows of a list that keeps all its rows and stands in another order than last frame glide from where
-/// they stood: each is shifted by the room that the rows it passed take, and the shift goes to
-/// nothing. `keys` are the keys of last frame's rows and this frame's, none when last frame's
-/// rows do not count; `ids` are the ids of `slots`. Whether any row is still on its way.
+/// A reorder's glide. Slower than a box's, as the rows the moving one passes shift by it while rooms
+/// open and close, and no row may move more than 0.15 of its way in a frame.
+const TURN: Move = Move::ms(320, Curve::EASE_OUT);
+
+/// How far each row stands from where its place in the list puts it while the list glides to a new
+/// order: the shifts set when the order last changed, how many changes there were, and the shifts
+/// drawn on the last frame.
+#[derive(Default)]
+struct Reorder {
+	offsets: HashMap<SharedString, f32>,
+	turn: f32,
+	shown: HashMap<SharedString, f32>,
+}
+
+/// The rows of a list that stand in another order than last frame glide from where they stood: each
+/// is shifted by the room that the rows it passed take, and the shift goes to nothing. A change of
+/// order on the way carries on from the shifts drawn, so nothing jumps. `keys` are the keys of last
+/// frame's rows and this frame's, none when last frame's rows do not count; `ids` are the ids of
+/// `slots`. Whether any row is still on its way.
 fn glide_reordered<T>(
 	state: &str,
 	keys: Option<(&[SharedString], &[SharedString])>,
@@ -162,41 +180,45 @@ fn glide_reordered<T>(
 	window: &mut Window,
 	cx: &mut App,
 ) -> bool {
-	// The order the rows stood in before the last change of order, and how many changes there were.
-	let reorder = window.use_keyed_state(ElementId::Name(format!("{state}:reorder").into()), cx, |_, _| (Vec::<SharedString>::new(), 0_f32));
+	let reorder = window.use_keyed_state(ElementId::Name(format!("{state}:reorder").into()), cx, |_, _| Reorder::default());
 	if let Some((was_keys, now_keys)) = keys {
 		let (in_was, in_now): (HashSet<&SharedString>, HashSet<&SharedString>) = (was_keys.iter().collect(), now_keys.iter().collect());
-		let was_order = was_keys.iter().filter(|key| in_now.contains(key));
-		// Only a list whose rows all stay changes by gliding; one that gains or loses rows moves by their rooms.
-		if in_was == in_now && !was_order.eq(now_keys.iter().filter(|key| in_was.contains(key))) {
-			reorder.update(cx, |(from, turn), _| {
-				*from = was_keys.to_vec();
-				*turn += 1.;
+		// Rows that come or go take their rooms; only the rows in both lists pass one another.
+		if !was_keys.iter().filter(|key| in_now.contains(key)).eq(now_keys.iter().filter(|key| in_was.contains(key))) {
+			// Where each row stood in the old order and stands in the new, by the room the rows before it take now.
+			let take: HashMap<&SharedString, f32> = ids
+				.iter()
+				.zip(slots.iter())
+				.filter(|(id, _)| in_was.contains(id))
+				.map(|(id, slot)| (id, f32::from(Room::pitch(&room_id(id), window, cx)) * slot.room.room))
+				.collect();
+			let (was_top, now_top) = (tops(was_keys.iter(), &take), tops(ids.iter(), &take));
+			reorder.update(cx, |reorder, _| {
+				let offsets = ids.iter().map(|id| {
+					let passed = was_top.get(id).zip(now_top.get(id)).map_or(0., |(was, now)| was - now);
+					(id.clone(), passed + reorder.shown.get(id).copied().unwrap_or(0.))
+				});
+				reorder.offsets = offsets.collect();
+				reorder.turn += 1.;
 			});
 		}
 	}
-	let (from, turn) = reorder.read(cx).clone();
-	let turned = to(format!("{state}:turn"), turn, cx.look().moves.glide, Travel::Tone, window, cx);
+	let turn = reorder.read(cx).turn;
+	let turned = to(format!("{state}:turn"), turn, TURN, Travel::Tone, window, cx);
 	let share = (turn - turned).clamp(0., 1.);
 	if share <= 0. {
+		reorder.update(cx, |reorder, _| reorder.shown.clear());
 		return false;
 	}
-	// Where each row of both orders stood, by the room the rows before it take now.
-	let member: HashSet<&SharedString> = from.iter().collect();
-	let take: HashMap<&SharedString, f32> = ids
-		.iter()
-		.zip(slots.iter())
-		.filter(|(id, _)| member.contains(id))
-		.map(|(id, slot)| (id, f32::from(Room::pitch(&room_id(id), window, cx)) * slot.room.room))
-		.collect();
-	let (was_top, now_top) = (tops(from.iter(), &take), tops(ids.iter(), &take));
-	let shifts: Vec<f32> = ids.iter().map(|id| was_top.get(id).zip(now_top.get(id)).map_or(0., |(was, now)| was - now)).collect();
+	let shifts: Vec<f32> = ids.iter().map(|id| reorder.read(cx).offsets.get(id).copied().unwrap_or(0.)).collect();
 	let furthest = shifts.iter().fold(0_f32, |most, shift| most.max(shift.abs()));
 	let reduced = cx.reduce_motion();
-	for (slot, shift) in slots.iter_mut().zip(shifts) {
+	for (slot, shift) in slots.iter_mut().zip(&shifts) {
 		// Reduce Motion: no travel; the row that went furthest fades in at its new place.
 		slot.room = if reduced { slot.room.moved(px(0.), if shift.abs() + 0.5 >= furthest && furthest > 0.5 { 1. - share } else { 1. }) } else { slot.room.moved(px(shift * share), 1.) };
 	}
+	let shown = if reduced { HashMap::new() } else { ids.iter().cloned().zip(shifts.iter().map(|shift| shift * share)).collect() };
+	reorder.update(cx, |reorder, _| reorder.shown = shown);
 	true
 }
 
@@ -217,6 +239,7 @@ mod tests {
 	/// A list of (id, words) that draws each row in its room as `listed` gives them.
 	struct List {
 		rows: Vec<(&'static str, &'static str)>,
+		passing: bool,
 		seen: Vec<Seen>,
 	}
 
@@ -227,7 +250,7 @@ mod tests {
 	impl Render for List {
 		fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 			let now: Vec<(&(&'static str, &'static str), bool)> = self.rows.iter().map(|row| (row, true)).collect();
-			let slots = listed(("test", &SharedString::new_static("list"), true), &now, |row| SharedString::from(row.0), room_id, &Cell::new(false), window, cx);
+			let slots = listed(("test", &SharedString::new_static("list"), true, self.passing), &now, |row| SharedString::from(row.0), room_id, &Cell::new(false), window, cx);
 			self.seen = slots.iter().map(|slot| (slot.row.0.to_owned(), slot.row.1.to_owned(), slot.shown, f32::from(slot.room.shift), slot.room.blend)).collect();
 			let rows: Vec<_> = slots.iter().filter_map(|slot| slot.room.row(&room_id(&SharedString::from(slot.row.0)), px(2.), div().h(px(30.)).into_any_element(), window, cx)).collect();
 			v_flex().w_full().children(rows)
@@ -246,19 +269,19 @@ mod tests {
 			cx.set_global(Look { tokens: quiet::tokens(), moves: quiet::moves(), backdrop: crate::look::ground::Backdrop::fog_start(), leaving: None });
 			cx.set_reduce_motion(reduce_motion);
 		});
-		let (view, cx) = cx.add_window_view(|_, _| List { rows: vec![("a", "first"), ("b", "second"), ("c", "third")], seen: Vec::new() });
+		let (view, cx) = cx.add_window_view(|_, _| List { rows: vec![("a", "first"), ("b", "second"), ("c", "third")], passing: false, seen: Vec::new() });
 		for _ in 0..4 {
 			draw(cx);
 		}
 		(view, cx)
 	}
 
-	/// The rows as each of the frames the window asks for draws them, after `change`.
-	fn frames_after(view: &gpui_kit::Entity<List>, cx: &mut gpui_kit::VisualTestContext, change: impl FnOnce(&mut Vec<(&'static str, &'static str)>)) -> Vec<Vec<Seen>> {
+	/// The rows as the frame after `change` and each of `frames` more of the window's draw them.
+	fn frames_after(view: &gpui_kit::Entity<List>, cx: &mut gpui_kit::VisualTestContext, frames: usize, change: impl FnOnce(&mut Vec<(&'static str, &'static str)>)) -> Vec<Vec<Seen>> {
 		view.update(cx, |list, _| change(&mut list.rows));
 		draw(cx);
 		let mut film = vec![view.read_with(cx, |list, _| list.seen.clone())];
-		for _ in 0..80 {
+		for _ in 0..frames {
 			cx.executor().advance_clock(Duration::from_micros(8_333));
 			if cx.update(|window, cx| window.simulate_next_frame(cx)) > 0 {
 				cx.update(|window, cx| {
@@ -277,7 +300,7 @@ mod tests {
 		view.update(cx, |list, _| list.rows[0].1 = "renamed");
 		draw(cx);
 		draw(cx);
-		let film = frames_after(&view, cx, |rows| {
+		let film = frames_after(&view, cx, 80, |rows| {
 			rows.remove(0);
 		});
 		let leaving = film[0].iter().find(|row| row.0 == "a").expect("the row that left was not kept while it faded");
@@ -289,7 +312,7 @@ mod tests {
 	#[gpui_kit::test]
 	fn a_row_that_changes_place_glides_to_its_new_place_and_the_rows_it_passes_make_room(cx: &mut TestAppContext) {
 		let (view, cx) = list(cx, false);
-		let film = frames_after(&view, cx, |rows| rows.rotate_right(1));
+		let film = frames_after(&view, cx, 80, |rows| rows.rotate_right(1));
 		let shift = |frame: usize, id: &str| film[frame].iter().find(|row| row.0 == id).map(|row| row.3).unwrap_or_default();
 		// Each row is 30 points high with a 2 point gap; the third goes to the top, the others down one.
 		assert!((shift(0, "c") - 64.).abs() < 1., "the moved row did not start where it stood: {}", shift(0, "c"));
@@ -303,11 +326,47 @@ mod tests {
 	#[gpui_kit::test]
 	fn under_reduce_motion_a_row_that_changes_place_fades_in_there(cx: &mut TestAppContext) {
 		let (view, cx) = list(cx, true);
-		let film = frames_after(&view, cx, |rows| rows.rotate_right(1));
+		let film = frames_after(&view, cx, 80, |rows| rows.rotate_right(1));
 		assert!(film.iter().all(|frame| frame.iter().all(|row| row.3 == 0.)), "a row travelled under Reduce Motion");
 		let blend = |frame: usize| film[frame].iter().find(|row| row.0 == "c").map(|row| row.4).unwrap_or(1.);
 		assert!(blend(0) < 0.9, "the moved row did not start fading in: {}", blend(0));
 		assert!(film.windows(2).all(|pair| pair[1].iter().find(|row| row.0 == "c").map(|row| row.4) >= pair[0].iter().find(|row| row.0 == "c").map(|row| row.4)), "the moved row faded out again");
 		assert_eq!(blend(film.len() - 1), 1., "the moved row did not come whole");
+	}
+
+	/// Where each row stands on a frame, counted from the top: its place in the list and its shift.
+	fn standing(frame: &[Seen], id: &str) -> f32 {
+		let at = frame.iter().position(|row| row.0 == id).unwrap_or_default();
+		at as f32 * 32. + frame[at].3
+	}
+
+	/// A list that is `passing` glides a row that changes place even as another row comes; one that
+	/// is not moves it at once.
+	#[gpui_kit::test]
+	fn a_passing_list_glides_a_row_that_changes_place_as_another_comes(cx: &mut TestAppContext) {
+		for passing in [true, false] {
+			let (view, cx) = list(cx, false);
+			view.update(cx, |list, _| list.passing = passing);
+			let film = frames_after(&view, cx, 80, |rows| {
+				rows.rotate_right(1);
+				rows.push(("d", "fourth"));
+			});
+			let start = film[0].iter().find(|row| row.0 == "c").map(|row| row.3).unwrap_or_default();
+			assert_eq!(start > 40., passing, "the moved row's shift was {start} with passing {passing}");
+		}
+	}
+
+	/// A change of order while the rows are still gliding carries on from where they are drawn:
+	/// no row jumps on the frame of the second change.
+	#[gpui_kit::test]
+	fn a_change_of_order_on_the_way_carries_on_from_where_the_rows_are(cx: &mut TestAppContext) {
+		let (view, cx) = list(cx, false);
+		let first = frames_after(&view, cx, 6, |rows| rows.rotate_right(1));
+		let second = frames_after(&view, cx, 6, |rows| rows.rotate_right(1));
+		let before = first.last().expect("a frame");
+		for id in ["a", "b", "c"] {
+			let step = (standing(&second[0], id) - standing(before, id)).abs();
+			assert!(step < 16., "row {id} jumped {step:.1} points when the order changed on the way");
+		}
 	}
 }

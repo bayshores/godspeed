@@ -343,7 +343,7 @@ fn list(state: &Entity<SearchState>, (control, on_pick): (&PopupControl, &OnPick
 	};
 	let now: Vec<(&Line, bool)> = lines.iter().map(|line| (line, true)).collect();
 	let moving = Cell::new(false);
-	let slots = listed((NAME, &scope, true), &now, Line::key, |key| ElementId::Name(format!("room:{NAME}:{key}").into()), &moving, window, cx);
+	let slots = listed((NAME, &scope, true, false), &now, Line::key, |key| ElementId::Name(format!("room:{NAME}:{key}").into()), &moving, window, cx);
 	if moving.get() {
 		window.request_animation_frame();
 	}
