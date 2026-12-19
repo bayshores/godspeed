@@ -14,11 +14,13 @@ use gpui_kit::{
 	canvas, div, fill, point, px, relative, size,
 };
 
+use crate::derive::haptic::slider_lands_on_mark;
 use crate::kit::knob::{self, OnDrag, OnLost};
 use crate::kit::{ctl, focus, reg};
 use crate::look::ActiveLook as _;
 use crate::look::moves::Move;
 use crate::motion::{self, Travel};
+use crate::os::haptic;
 
 /// The knob's side, the track's height and a stop's dot.
 pub(crate) const THUMB_SIZE: f32 = 20.;
@@ -228,6 +230,7 @@ struct DragHost {
 	on_pick: OnStop,
 	on_slide: Option<OnStop>,
 	count: usize,
+	ticks: Ticks,
 	/// The stop the knob shows as the press lands.
 	shown_idx: usize,
 	parent: EntityId,
@@ -243,6 +246,13 @@ impl DragHost {
 			let local_x = f32::from(at.x - b.origin.x) - grab;
 			(local_x, ratio_for_x(local_x, w), stop_for_x(local_x, w, self.count))
 		})
+	}
+
+	/// A tap on the trackpad when the knob comes onto a different marked stop than the one it showed.
+	fn tap_on_mark(&self, shown: Option<usize>, idx: usize) {
+		if slider_lands_on_mark(shown, idx, self.ticks.shows(idx)) {
+			haptic::snap();
+		}
 	}
 
 	/// With `on_slide`, a press and a drag only show the stop, and letting go picks it.
@@ -262,6 +272,7 @@ impl DragHost {
 		}
 		self.drag.update(cx, |d, _| (d.drag_moved, d.draft_idx, d.pointer_ratio) = (true, Some(idx), Some(ratio)));
 		if cur.draft_idx != Some(idx) {
+			self.tap_on_mark(cur.draft_idx, idx);
 			self.shown()(idx, window, cx);
 		}
 		cx.notify(self.parent);
@@ -278,6 +289,7 @@ impl DragHost {
 		// A press never dragged ends on the stop it showed, wherever the pointer drifted to.
 		let idx = at.filter(|_| cur.drag_moved).and_then(|at| self.stop_at(at, cur.grab)).map_or(shown, |(_, _, idx)| idx);
 		self.drag.update(cx, |d, _| d.cleared_drag());
+		self.tap_on_mark(cur.draft_idx, idx);
 		if self.on_slide.is_some() || cur.draft_idx != Some(idx) {
 			(self.on_pick)(idx, window, cx);
 		}
@@ -313,6 +325,7 @@ fn wire_drag(track: Stateful<Div>, host: DragHost) -> Stateful<Div> {
 				(d.dragging, d.drag_moved, d.down_x, d.grab, d.draft_idx, d.pointer_ratio) = (true, false, local_x - grab, grab, Some(idx), None);
 			});
 			if held.is_none() {
+				host.tap_on_mark(Some(host.shown_idx), idx);
 				host.shown()(idx, window, cx);
 			}
 			cx.notify(host.parent);
@@ -347,7 +360,7 @@ pub(crate) fn discrete_slider(spec: DiscreteSliderSpec, window: &mut Window, cx:
 	let hovered_tick = drag_state.hovered_stop.or(drag_state.last_hovered_stop).filter(|_| tick_hover_t > 0.01).map(|idx| (idx, tick_hover_t));
 	let draw = TrackDraw { ratio: drawn_ratio, count, ticks: spec.ticks, filled: spec.filled, empty: spec.empty, hover: hover_t, press: press_t, hovered_tick };
 	let parent = window.current_view();
-	let host = DragHost { drag: drag.clone(), bounds: bounds_cell.clone(), on_pick: spec.on_pick.clone(), on_slide: spec.on_slide.clone(), count, shown_idx, parent };
+	let host = DragHost { drag: drag.clone(), bounds: bounds_cell.clone(), on_pick: spec.on_pick.clone(), on_slide: spec.on_slide.clone(), count, ticks: spec.ticks, shown_idx, parent };
 	let follow = drag_state.dragging.then(|| {
 		let (moved, let_go, lost) = (host.clone(), host.clone(), host.clone());
 		let on_move: OnDrag = Rc::new(move |at, window, cx| moved.moved(at, window, cx));

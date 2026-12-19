@@ -1,0 +1,32 @@
+//! The trackpad's tap when something snaps into place: on the Mac, the system's alignment haptic;
+//! on Windows and Linux, nothing. `derive::haptic` decides when a snap has happened.
+
+/// Taps the trackpad once. Tests count the taps instead, so a test run never buzzes the laptop it
+/// runs on.
+pub(crate) fn snap() {
+	if cfg!(test) {
+		#[cfg(test)]
+		taps::count();
+	} else {
+		#[cfg(target_os = "macos")]
+		super::mac::haptic::snap();
+	}
+}
+
+#[cfg(test)]
+pub(crate) mod taps {
+	use std::cell::Cell;
+
+	thread_local! {
+		static TAPS: Cell<usize> = const { Cell::new(0) };
+	}
+
+	pub(super) fn count() {
+		TAPS.with(|taps| taps.set(taps.get() + 1));
+	}
+
+	/// How many taps this thread has asked for so far.
+	pub(crate) fn so_far() -> usize {
+		TAPS.with(Cell::get)
+	}
+}

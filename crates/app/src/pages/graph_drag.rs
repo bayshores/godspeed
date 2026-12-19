@@ -13,7 +13,9 @@ use crate::derive::graph::{Cam, home_cam, is_near, pan_by, pitch_of, project, wh
 use crate::derive::graph_drag::{apply_cluster_positions, nudge_around_drag, resolve_custom_positions};
 use crate::derive::graph_figures::{CanvasHit, Figures, hit_test, update_rest_edges};
 use crate::derive::graph_layout::Sky;
+use crate::derive::haptic::cluster_settles;
 use crate::motion::spring::{Channel, Spring, ZEN};
+use crate::os::haptic;
 
 /// Critically damped spring for neighboring clusters gliding aside during a drag and settling on drop.
 const NUDGE_SPRING: Spring = Spring { response: 0.18, damping: 1.0 };
@@ -423,6 +425,11 @@ impl GraphPage {
 					}
 				}
 				self.settled_scene = None;
+				if let (Some(began), Some(&ended)) = (cd.base_sky.cluster(&cd.topic_id), settled.get(&cd.topic_id))
+					&& cluster_settles((began.cx, began.cy), ended)
+				{
+					haptic::snap();
+				}
 				if cx.reduce_motion() {
 					self.cluster_springs = None;
 				} else if let Some(springs) = self.cluster_springs.as_mut() {
