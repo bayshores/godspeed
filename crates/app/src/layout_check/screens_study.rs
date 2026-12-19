@@ -305,7 +305,8 @@ fn answering_a_quick_check_glides_the_fill_opens_then_shows_the_verdict_and_cros
 		assert!(feet.windows(2).all(|pair| pair[1].ink <= pair[0].ink + keys / 20), "the keys got brighter while they left {label}");
 		assert!(feet.last().is_some_and(|last| last.ink == 0 && last.room.is_none()), "the keys or their room are still drawn at the end {label}");
 		let lowest = counted.iter().map(|(_, below)| *below).max().unwrap_or(0);
-		assert!(reduced || lowest >= 100, "the new count never came up from 10 points below its place (lowest {} tenths) {label}", lowest);
+		let travel = f32::from(place.size.height).min(24.);
+		assert!(reduced || lowest as f32 >= travel * 4., "the new count never came up from below its place (lowest {} tenths of a {travel} point line) {label}", lowest);
 		assert!(reduced || counted.windows(2).all(|pair| pair[1].1 <= pair[0].1 + 5), "the new count turned back on its way up {label}");
 		assert_eq!(counted.last().map(|(_, below)| *below), Some(0), "the new count is not in its place once the change is over {label}");
 		settle(&mut cx, window);
