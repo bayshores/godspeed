@@ -547,6 +547,7 @@ fn find_narrows_and_widens_the_lists_with_nothing_popping_and_says_none_found_by
 	step(&mut cx, "Find finding no chat", "find-none");
 	let none = heights(&mut cx, window, "room:sidebar:");
 	assert!(none.get("room:sidebar:spc_prob:no-chats").is_some_and(|height| *height > 20.), "no words say that no chat matches: {none:?}");
+	assert!(none.get("room:sidebar:spc_prob:no-files").is_some_and(|height| *height > 20.), "no words say that no file matches: {none:?}");
 	glides("the Files head through Find", &places);
 }
 
@@ -632,4 +633,30 @@ fn the_first_group_head_glides_when_the_files_above_it_leave() {
 	let leaving = film(&mut cx, window, "root-leaves", "room:sidebar:", ElementId::Name(first.into()), 150);
 	travelled("the root file leaving", &leaving);
 	none_pops("the root file leaving", &before, &leaving);
+}
+
+/// A space that loses every one of its files, with Find not open, lets its rows leave as any rows
+/// do: each fades where it stands, the list closes up over many frames, and nothing pops. The
+/// window draws only the frames it asks for, and none once the list is empty.
+#[test]
+fn a_space_that_loses_all_its_files_lets_them_leave_as_rows_and_pops_nothing() {
+	const FILE: &str = "room:sidebar:spc_prob:file-f_r1";
+	let (mut cx, window, frame) = open_space(1440.);
+	let head = reg("sidebar:head");
+	let before = heights(&mut cx, window, "room:sidebar:");
+	assert!(before.contains_key(FILE), "the sample space does not hold {FILE}: {before:?}");
+	change_files(&mut cx, &frame, Vec::clear);
+	let leaving = film_watching(&mut cx, window, ("files-empty", FILE), "room:sidebar:", head, 150);
+	let stood = leaving.iter().take_while(|shot| shot.rows.get(FILE).is_some_and(|height| *height > 30.)).count();
+	assert!(stood >= 20, "the file did not stay whole while it faded: {stood} frames");
+	assert!(leaving.last().is_some_and(|shot| !shot.rows.contains_key(FILE)), "the file is still drawn once it has left");
+	none_pops("every file leaving", &before, &leaving);
+	let fading: Vec<f32> = leaving.iter().take_while(|shot| shot.rows.get(FILE).is_some_and(|height| *height > 0.98 * before[FILE])).map(|shot| shot.ink).collect();
+	seen_fading("every file leaving", FILE, &fading);
+	let listed = |shot: &Shot| shot.rows.iter().filter(|(name, _)| name.contains(":file-") || name.contains(":group-")).map(|(_, height)| *height).sum::<f32>();
+	let sums: Vec<f32> = leaving.iter().map(listed).collect();
+	glides("the files list closing", &sums);
+	assert!(sums[0] > 100. && sums[sums.len() - 1] < 1., "the files list did not close: {sums:.1?}");
+	settle(&mut cx, window);
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the window asks for frames at rest once every file has left");
 }

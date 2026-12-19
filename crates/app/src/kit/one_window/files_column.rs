@@ -30,6 +30,7 @@ use crate::kit::{ROW_GAP, ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::motion::fill::sliding_pick;
 use crate::motion::moment::Moment;
+use crate::motion::room::Room;
 use crate::motion::rows::{Slot, listed};
 use crate::motion::{Travel, to};
 use crate::motion::words::Layer;
@@ -141,29 +142,34 @@ fn files_section(spec: &SidebarListsSpec<'_>, filtering: bool, window: &mut Wind
 		.child(add_btn)
 		.test_support();
 
-	let listed = |rows: &SpaceRows<'_>| filtering || !rows.files_view.is_empty();
 	// Each keystroke of Find shows the space's files at once, and none of the space left.
 	let layers = if filtering { newest(&spec.rows) } else { &spec.rows };
 	let moving = Cell::new(false);
-	let rows = changing(PAGE, layers, |rows, named| listed(rows).then(|| files_list(spec, rows, named, (filtering, &moving), window, cx)));
+	let rows = changing(PAGE, layers, |rows, named| Some(files_list(spec, rows, named, (filtering, &moving), window, cx)));
 	let rows = if filtering { rows.into_any_element() } else { changing_box(PAGE, "files-list", layers, moving.get(), rows, window, cx) };
 	v_flex().id(reg("sidebar:files")).w_full().flex_none().child(header).child(rows).test_support().into_any_element()
 }
 
-/// One space's files under the head, and "No matching files." when Find finds none.
+/// One space's files under the head, and "No matching files." when Find finds none. A list with
+/// nothing to show draws nothing, and the gap above its rows comes and goes with them.
 fn files_list(spec: &SidebarListsSpec<'_>, rows: &SpaceRows<'_>, named: &Named, (filtering, moving): (bool, &Cell<bool>), window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let spot = tokens.spaces[rows.space_color % tokens.spaces.len()].spot;
-	let radius = tokens.radius.row;
-	let empty_msg = (rows.files_view.is_empty() && filtering).then(|| {
-		div()
-			.px(px(ROW_SIDE))
-			.py(px(8.))
-			.child(Words::new("No matching files.", Role::Ui, tokens.text.three).named(&named.page, "empty-filter"))
-	});
+	let (radius, ink) = (tokens.radius.row, tokens.text.three);
 	let (listed, picked) = build_file_rows(spec, rows, named, (spot, filtering, moving), window, cx);
-	let list = v_flex().w_full().gap(px(ROW_GAP)).children(listed).children(empty_msg);
-	div().w_full().pt(px(6.)).child(sliding_pick(&format!("{}-files:{}", named.page, rows.space), list, picked, radius, window, cx)).into_any_element()
+	let none_found = no_matching_files(&named.page, rows.space, rows.files_view.is_empty() && filtering, ink, moving, window, cx);
+	let gap = to("files-gap", if listed.is_empty() && none_found.is_none() { 0. } else { 6. }, cx.look().moves.glide, Travel::Place, window, cx);
+	let list = v_flex().w_full().gap(px(ROW_GAP)).children(listed).children(none_found);
+	div().w_full().pt(px(gap)).child(sliding_pick(&format!("{}-files:{}", named.page, rows.space), list, picked, radius, window, cx)).into_any_element()
+}
+
+/// "No matching files." in a room of its own, so it fades in and out and the rows around it glide.
+fn no_matching_files(page: &str, space: &SharedString, none_found: bool, ink: Hsla, moving: &Cell<bool>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+	let id = ElementId::Name(format!("room:{page}:{space}:no-files").into());
+	let room = Room::of(&id, none_found, window, cx);
+	moving.set(moving.get() || room.moving());
+	let row = div().w_full().px(px(ROW_SIDE)).py(px(8.)).child(Words::new("No matching files.", Role::Ui, ink).named(page, "empty-filter")).into_any_element();
+	room.row(&id, px(ROW_GAP), row, window, cx)
 }
 
 /// What was made, under its head. On a tab switch the head holds still, as open as the share of
