@@ -50,17 +50,18 @@ impl Room {
 	}
 
 	/// `row` in a box named `id` as tall as its room lets it be, with `gap` (the list's gap above it)
-	/// held with the room. A row that is no longer shown takes no press. None once it has gone.
+	/// held with the room. The box's height glides to the row's own height whenever that changes, a
+	/// line added or a sentence rewrapped, so the rows below slide rather than jump. A row that is no
+	/// longer shown takes no press. None once it has gone.
 	pub(crate) fn row(self, id: &ElementId, gap: Pixels, row: AnyElement, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 		if !self.drawn() {
 			return None;
 		}
+		let key = cx.look().moves.key;
 		let measured = window.with_element_namespace(id.clone(), |window| window.use_keyed_state("measured", cx, |_, _| None::<Pixels>));
-		// The row's own height, measured as it is laid out: until then its room is shut or at rest.
-		let height = match *measured.read(cx) {
-			Some(own) => (self.room < 1.).then(|| own * self.room),
-			None => (self.room < 1.).then_some(px(0.)),
-		};
+		// The row's own height, measured as it is laid out: until then its box is as tall as it is.
+		let own = *measured.read(cx);
+		let height = window.with_element_namespace(id.clone(), |window| own.map(|own| px(to("height", f32::from(own), key, Travel::Place, window, cx))));
 		let inner = div().w_full().flex_none().on_children_prepainted(move |children, window, cx| {
 			let Some(own) = children.first().map(|child| child.size.height) else { return };
 			if *measured.read(cx) != Some(own) {
@@ -72,7 +73,7 @@ impl Room {
 			.relative()
 			.w_full()
 			.mt(-gap * (1. - self.room))
-			.when_some(height, |outer, height| outer.h(height).overflow_hidden())
+			.when_some(height, |outer, height| outer.h(height * self.room).overflow_hidden())
 			.when(self.fade < 1., |outer| outer.opacity(self.fade))
 			.child(inner.child(row));
 		let outer = if self.shown { outer } else { inert(outer) };
@@ -84,6 +85,8 @@ impl Room {
 mod tests {
 	use std::time::Duration;
 
+	use gpui_kit::component::v_flex;
+	use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 	use gpui_kit::{Context, IntoElement, Render, TestAppContext, div};
 
 	use super::*;
@@ -103,9 +106,14 @@ mod tests {
 		}
 	}
 
-	/// The room and the fade on each of the 90 frames at 120 a second after `shown` turns.
-	fn film(cx: &mut TestAppContext, from: bool) -> Vec<(f32, f32)> {
-		cx.update(|cx| cx.set_global(Look { tokens: quiet::tokens(), moves: quiet::moves(), backdrop: crate::look::ground::Backdrop::fog_start(), leaving: None }));
+	/// The room and the fade on each frame, `frame` microseconds apart, for 800 ms after `shown` turns. Only the
+	/// frames the part asks for are drawn, as in a quiet window: a part that stops asking while its
+	/// room is open stays open.
+	fn film(cx: &mut TestAppContext, from: bool, reduce_motion: bool, frame: u64) -> Vec<(f32, f32)> {
+		cx.update(|cx| {
+			cx.set_global(Look { tokens: quiet::tokens(), moves: quiet::moves(), backdrop: crate::look::ground::Backdrop::fog_start(), leaving: None });
+			cx.set_reduce_motion(reduce_motion);
+		});
 		let (view, cx) = cx.add_window_view(|_, _| Part { shown: from, at: None });
 		let draw = |cx: &mut gpui_kit::VisualTestContext| {
 			cx.update(|window, cx| {
@@ -117,10 +125,15 @@ mod tests {
 			draw(cx);
 		}
 		view.update(cx, |part, _| part.shown = !from);
-		(0..90)
+		draw(cx);
+		(0..800_000 / frame)
 			.map(|_| {
-				cx.executor().advance_clock(Duration::from_micros(8_333));
-				draw(cx);
+				cx.executor().advance_clock(Duration::from_micros(frame));
+				if cx.update(|window, cx| window.simulate_next_frame(cx)) > 0 {
+					cx.update(|window, cx| {
+						window.draw(cx).clear(cx);
+					});
+				}
 				cx.update(|_, cx| view.read(cx).at.map(|at| (at.room, at.fade)).unwrap_or_default())
 			})
 			.collect()
@@ -130,12 +143,12 @@ mod tests {
 	/// and neither changes by more than a tenth in a frame.
 	#[gpui_kit::test]
 	fn a_part_opens_its_room_before_it_fades_in_and_fades_out_before_its_room_closes(cx: &mut TestAppContext) {
-		let coming = film(cx, false);
+		let coming = film(cx, false, false, 8_333);
 		let first_fade = coming.iter().position(|(_, fade)| *fade > 0.).expect("the part never faded in");
 		assert!(coming[first_fade].0 >= OPEN_BEFORE_FADE, "the part began to fade in with its room {:.2} open", coming[first_fade].0);
 		assert!(coming.last().is_some_and(|(room, fade)| *room > 0.99 && *fade > 0.99), "the part did not come whole: {:?}", coming.last());
 
-		let going = film(cx, true);
+		let going = film(cx, true, false, 8_333);
 		let first_shut = going.iter().position(|(room, _)| *room < 0.99).expect("the room never closed");
 		assert!(going[first_shut].1 < 0.01, "the room began to close with the part {:.2} showing", going[first_shut].1);
 		assert!(going.iter().take(first_shut).all(|(room, _)| *room > 0.99), "the room moved while the part faded");
@@ -145,5 +158,101 @@ mod tests {
 			let steps = film.windows(2).map(|pair| ((pair[1].0 - pair[0].0).abs()).max((pair[1].1 - pair[0].1).abs())).fold(0., f32::max);
 			assert!(steps <= 0.1, "{what}: the room or the fade moved {steps:.3} in one frame");
 		}
+	}
+
+	/// Under Reduce Motion the fade is brief and the room then closes at once, in a window that asks
+	/// for nothing but what the part needs.
+	#[gpui_kit::test]
+	fn under_reduce_motion_a_part_that_goes_closes_its_room_after_its_brief_fade(cx: &mut TestAppContext) {
+		let going = film(cx, true, true, 8_333);
+		assert!(going.last().is_some_and(|(room, fade)| *room < 0.01 && *fade < 0.01), "the part did not go under Reduce Motion: {:?}", going.last());
+	}
+
+	/// However the frames fall, a part's room closes once it has faded: the frame its fade ends on
+	/// asks for the one that starts the room closing, so no gap is left open in a quiet window.
+	#[gpui_kit::test]
+	fn a_part_that_goes_closes_its_room_at_any_frame_rate(cx: &mut TestAppContext) {
+		for frame in [4_000, 7_000, 8_333, 11_000, 13_000, 16_667, 20_000, 33_000] {
+			let going = film(cx, true, false, frame);
+			assert!(going.last().is_some_and(|(room, fade)| *room < 0.01 && *fade < 0.01), "frames {frame} microseconds apart: the part's room stayed open: {:?}", going.last());
+		}
+	}
+
+	struct Stack {
+		tall: bool,
+	}
+
+	impl Render for Stack {
+		fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+			let (a, b) = (ElementId::Name("room:a".into()), ElementId::Name("room:b".into()));
+			let a_height = if self.tall { 68. } else { 34. };
+			let rows = [(&a, a_height), (&b, 34.)].map(|(id, height)| Room::of(id, true, window, cx).row(id, px(2.), div().h(px(height)).into_any_element(), window, cx));
+			v_flex().gap(px(2.)).children(rows.into_iter().flatten())
+		}
+	}
+
+	/// Where the second row's top is on each frame after the first row's content turns `tall`, only
+	/// the frames the rows ask for drawn, and how many frames were asked of the 20 after it came to
+	/// rest.
+	fn stack_film(cx: &mut TestAppContext, tall: bool, reduce_motion: bool) -> (Vec<f32>, usize) {
+		cx.update(|cx| {
+			cx.set_global(Look { tokens: quiet::tokens(), moves: quiet::moves(), backdrop: crate::look::ground::Backdrop::fog_start(), leaving: None });
+			cx.set_reduce_motion(reduce_motion);
+		});
+		let (view, cx) = cx.add_window_view(|_, _| Stack { tall: !tall });
+		let top = |cx: &mut gpui_kit::VisualTestContext| cx.update(|window, _| f32::from(window.find(ElementId::Name("room:b".into())).bounds().top()));
+		let step = |cx: &mut gpui_kit::VisualTestContext| {
+			cx.executor().advance_clock(Duration::from_micros(8_333));
+			let asked = cx.update(|window, cx| window.simulate_next_frame(cx));
+			if asked > 0 {
+				cx.update(|window, cx| {
+					window.draw(cx).clear(cx);
+				});
+			}
+			asked
+		};
+		for _ in 0..6 {
+			cx.update(|window, cx| {
+				window.refresh();
+				window.draw(cx).clear(cx);
+			});
+			cx.executor().advance_clock(Duration::from_millis(300));
+		}
+		view.update(cx, |stack, _| stack.tall = tall);
+		cx.update(|window, cx| {
+			window.refresh();
+			window.draw(cx).clear(cx);
+		});
+		let mut tops = vec![top(cx)];
+		for _ in 0..80 {
+			step(cx);
+			tops.push(top(cx));
+		}
+		let asked = (0..20).map(|_| step(cx)).sum();
+		(tops, asked)
+	}
+
+	/// A resting row whose content grows or shrinks glides its box to the new height, so the row
+	/// below slides over many frames, a tenth of its way at most in each, and asks for no frame once
+	/// it has come to rest.
+	#[gpui_kit::test]
+	fn a_resting_row_whose_content_changes_height_glides_the_rows_below(cx: &mut TestAppContext) {
+		for (what, tall) in [("grows", true), ("shrinks", false)] {
+			let (tops, asked) = stack_film(cx, tall, false);
+			let way = tops[tops.len() - 1] - tops[0];
+			assert!((way.abs() - 34.).abs() < 0.5, "a row that {what}: the row below moved {way:.1}, not 34: {tops:.1?}");
+			let steps: Vec<f32> = tops.windows(2).map(|pair| (pair[1] - pair[0]) * way.signum()).collect();
+			assert!(steps.iter().all(|step| *step >= -0.01 && *step <= 0.1 * way.abs() + 0.5), "a row that {what}: the row below jumped or turned back: {tops:.1?}");
+			assert!(steps.iter().filter(|step| **step > 0.05).count() > 10, "a row that {what}: the row below moved in too few frames: {tops:.1?}");
+			assert_eq!(asked, 0, "a row that {what} asks for frames at rest");
+		}
+	}
+
+	/// Under Reduce Motion the row below is at its place at once.
+	#[gpui_kit::test]
+	fn under_reduce_motion_a_resting_row_that_changes_height_moves_the_rows_below_at_once(cx: &mut TestAppContext) {
+		let (tops, asked) = stack_film(cx, true, true);
+		assert!(tops.iter().skip(2).all(|top| (top - tops[tops.len() - 1]).abs() < 0.01), "the row below was still moving after two frames: {tops:.1?}");
+		assert_eq!(asked, 0, "a row asks for frames at rest under Reduce Motion");
 	}
 }
