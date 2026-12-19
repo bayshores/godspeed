@@ -200,8 +200,8 @@ fn render_space_chat(
 	// A file takes all the height it gets; the other tabs' cards are measured.
 	let right_scroll = (tab != RightTab::File).then_some(&progress_model.side_scroll);
 	let (shell, glass) = chat_columns(ChatColumns { room, pad, widths, chat, middle, right_room, right, chat_scroll: &chat_scroll, right_scroll }, window, cx);
-	// The sky fills the fog around the pair's glass.
-	let (sky, card) = shown.map_or((None, None), |shown| {
+	// The sky fills the fog around the pair's glass once the pair's height is measured.
+	let (sky, card) = shown.zip(glass).map_or((None, None), |(shown, glass)| {
 		let room = SkyRoom::new((f32::from(room.size.width), f32::from(room.size.height)), glass);
 		space_sky(SkyView { topics: &shown.sky, room, space: progress_model.space.id.clone(), frame: progress_model.frame.clone() }, window, cx)
 	});

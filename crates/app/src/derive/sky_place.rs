@@ -2,8 +2,11 @@
 //! glass, each kept a margin clear of the glass and of the page's edges (the top bar's, the
 //! sidebar's), so the fog beside, above and below the glass all holds stars. Linked topics stand
 //! near each other, few links cross, no link runs over a name or another topic's stars, and names
-//! never meet. A topic with no room for its name goes without it, and one with no room at all is
-//! not drawn.
+//! never meet. Each stretch of fog holds stars by its size, and names only as many as it has room
+//! for, so a narrow side never stacks them in a column. A learned topic whose name does not fit is
+//! left out on a side that already holds named topics, and draws its stars without a name only in
+//! a side too tight for any name at all; one with no room at all is not drawn, and a link the
+//! glass only clips is not drawn either.
 
 use super::graph::Rect;
 use super::graph_layout::stable_hash;
@@ -11,35 +14,48 @@ use super::graph_layout::stable_hash;
 /// The fog keeps this far from the page's edges and from the glass.
 pub(crate) const EDGE: f32 = 24.;
 const GLASS_GAP: f32 = 24.;
+/// Horizontal margin kept by a wrapped topic name inside a narrow side band (under `NARROW_BAND`
+/// wide, such as beside an open sidebar at 1440) while its stars still keep full `EDGE`/`GLASS_GAP`.
+const NAME_EDGE: f32 = 12.;
+const NARROW_BAND: f32 = 150.;
 /// The fog holds a sky only when one side of the glass is at least this wide, glass to page edge.
 pub(crate) const SIDE_LEAST: f32 = 100.;
 /// Two topics' stars and names keep this far apart.
 const APART: f32 = 16.;
 /// A link keeps this far from stars and names it does not join.
-const LINK_CLEAR: f32 = 4.;
+pub(crate) const LINK_CLEAR: f32 = 4.;
 /// A piece of a link shorter than this, beside the glass, is not drawn.
 const PIECE_LEAST: f32 = 10.;
 /// About how many places the search weighs for each topic.
 const SPOTS: f32 = 1200.;
 /// How many of the places that look best by their distances are weighed for their crossings too.
-const SHORTLIST: usize = 40;
+const SHORTLIST: usize = 60;
 /// How many times each topic looks for a better place once all stand.
-const PASSES: usize = 2;
+const PASSES: usize = 3;
+/// A link passing behind the glass runs under it at least this far, or the glass only clips it.
+const CLIP_LEAST: f32 = 2. * GLASS_GAP;
+/// A stretch of fog names one topic for each this many square points of places in it, and at
+/// least one.
+const NAMED_ROOM: f32 = 45_000.;
+/// A side of the glass is cut into at most this many stretches.
+const SIDE_ROWS: usize = 3;
+/// A stretch of fog whose share of the topics is at least this much of one holds one.
+const ONE_LEAST: f32 = 0.3;
 /// What each fault of a place costs: a link far from its length, a topic crowding another, a
-/// link the glass hides part of, a place far from where the Graph page's packing put it, two links
-/// crossing, a link over another topic's stars or name, a link over the name of a topic it joins,
-/// and a named topic above or below the glass.
+/// link the glass hides part of, a link the glass clips, a place far from where the Graph page's
+/// packing put it, two links crossing, a link over another topic's stars or name, a link over the
+/// name of a topic it joins, and a named topic above or below the glass.
 const W_LENGTH: f32 = 1.;
-const W_HIDDEN: f32 = 1.5;
+const W_HIDDEN: f32 = 6.;
+const W_CLIPPED: f32 = 8.;
 const W_CROWD: f32 = 1.;
 const W_SEED: f32 = 2.;
-const W_CROSS: f32 = 4.;
+const W_CROSS: f32 = 20.;
 const W_THROUGH: f32 = 8.;
 const W_OWN_NAME: f32 = 1.;
 const W_STRIP: f32 = 4.;
-/// The card under the pointer keeps this far from its star and from the page's edges.
+/// The card under the pointer keeps this far from its star.
 const CARD_GAP: f32 = 6.;
-const CARD_EDGE: f32 = 16.;
 /// The pointer finds a star this far past its stars' edge.
 pub(crate) const HIT_SLOP: f32 = 8.;
 
@@ -80,14 +96,85 @@ impl SkyRoom {
 		r.x0 >= EDGE && r.y0 >= EDGE && r.x1 <= self.page.0 - EDGE && r.y1 <= self.page.1 - EDGE && !self.glass.iter().any(|g| r.collides(*g, GLASS_GAP, GLASS_GAP))
 	}
 
+	/// Whether a topic's name box `r` stands cleanly in the fog: full `EDGE` and `GLASS_GAP`
+	/// vertically and on wide sides, relaxing horizontally to `NAME_EDGE` only inside a narrow
+	/// side band (under `NARROW_BAND` wide) so two-line wrapped names fit on both sides without
+	/// touching the glass or edges.
+	pub(crate) fn name_holds(&self, r: Rect) -> bool {
+		if r.y0 < EDGE || r.y1 > self.page.1 - EDGE {
+			return false;
+		}
+		let pair = self.pair();
+		let band_w = if r.x1 <= pair.x0 {
+			pair.x0
+		} else if r.x0 >= pair.x1 {
+			self.page.0 - pair.x1
+		} else {
+			NARROW_BAND
+		};
+		let pad_x = if band_w < NARROW_BAND { NAME_EDGE } else { EDGE };
+		r.x0 >= pad_x && r.x1 <= self.page.0 - pad_x && !self.glass.iter().any(|g| r.collides(*g, pad_x, GLASS_GAP))
+	}
+
+	/// Whether the glass only clips the line from `p` to `q`: the line passes its margin but runs
+	/// under the glass itself less than `CLIP_LEAST`, so its pieces would end in open fog.
+	pub(crate) fn clips(&self, p: Point, q: Point) -> bool {
+		let way = (q.0 - p.0, q.1 - p.1);
+		let length = way.0.hypot(way.1);
+		self.glass.iter().any(|g| inside_share(p, way, around(*g)).is_some() && inside_share(p, way, *g).is_none_or(|(enter, leave)| (leave - enter) * length < CLIP_LEAST))
+	}
+
 	fn under_glass(&self, (x, y): Point) -> bool {
-		self.glass.iter().any(|g| x > g.x0 - GLASS_GAP && x < g.x1 + GLASS_GAP && y > g.y0 - GLASS_GAP && y < g.y1 + GLASS_GAP)
+		self.glass.iter().map(|g| around(*g)).any(|g| x > g.x0 && x < g.x1 && y > g.y0 && y < g.y1)
 	}
 
 	/// How long the line from `p` to `q` shows: what the glass hides does not count, so two
 	/// topics on the two sides of the glass may be linked.
 	fn shown_length(&self, p: Point, q: Point) -> f32 {
 		in_fog(self, p, q).iter().map(|(a, z)| (z.0 - a.0).hypot(z.1 - a.1)).sum::<f32>().max((q.0 - p.0).hypot(q.1 - p.1).min(GLASS_GAP * 2.))
+	}
+
+	/// The places in the fog for stars reaching `least`, about `SPOTS` of them, and how far apart
+	/// they are. Narrow bands beside the glass also get a centerline of places, so a topic whose
+	/// stars or name only fit near a band's middle is never missed by grid jitter.
+	fn spots(&self, least: f32) -> (f32, Vec<Point>) {
+		let step = (self.fog_area() / SPOTS).sqrt().max(8.);
+		let (w, h) = self.page;
+		let (columns, rows) = (((w - 2. * EDGE) / step) as u32, ((h - 2. * EDGE) / step) as u32);
+		let mut spots: Vec<Point> = (0..rows)
+			.flat_map(|row| (0..columns).map(move |column| (column, row)))
+			.filter_map(|(column, row)| {
+				// Each place is moved a little off the grid, the same way every time, so the topics
+				// never stand in rows and columns.
+				let salt = row * columns + column;
+				let x = EDGE + (column as f32 + 0.5 + (stable_hash("x", salt) - 0.5) * 0.7) * step;
+				let y = EDGE + (row as f32 + 0.5 + (stable_hash("y", salt) - 0.5) * 0.7) * step;
+				self.fog_holds(stars_box((x, y), least)).then(|| (x.round(), y.round()))
+			})
+			.collect();
+		let pair = self.pair();
+		for (lo, hi) in [(EDGE, pair.x0 - GLASS_GAP), (pair.x1 + GLASS_GAP, w - EDGE)] {
+			if hi > lo && hi - lo < 180. {
+				let mid = ((lo + hi) / 2.).round();
+				for row in 0..rows {
+					let y = (EDGE + (row as f32 + 0.5) * step).round();
+					if self.fog_holds(stars_box((mid, y), least)) {
+						spots.push((mid, y));
+					}
+				}
+			}
+		}
+		(step, spots)
+	}
+
+	/// Whether a stretch of the fog that topics standing at `at`, their stars reaching at least
+	/// `least`, would be laid out to hold holds none of them: the fog grew there since they were
+	/// placed.
+	pub(crate) fn leaves_bare(&self, at: &[Point], least: f32) -> bool {
+		let stretches = Stretches::of(self);
+		let holds = stretches.allot(&stretches.places(&self.spots(least).1), at.len(), true);
+		let held = stretches.places(at);
+		holds.iter().zip(&held).any(|(&holds, &held)| holds > 0 && held == 0)
 	}
 
 	/// About how much of the page the fog takes.
@@ -105,6 +192,106 @@ impl SkyRoom {
 		let (a, b) = (self.pair(), now.pair());
 		let x = stretch(x, [0., a.x0, a.x1, self.page.0], [0., b.x0, b.x1, now.page.0]);
 		(x, y * now.page.1 / self.page.1.max(1.))
+	}
+}
+
+/// The glass `g` with its margin.
+fn around(g: Rect) -> Rect {
+	Rect { x0: g.x0 - GLASS_GAP, x1: g.x1 + GLASS_GAP, y0: g.y0 - GLASS_GAP, y1: g.y1 + GLASS_GAP }
+}
+
+/// The stretches of fog in a room: each side of the glass, cut across into stretches about as tall
+/// as the side is wide (at most `SIDE_ROWS`), and between the sides each cell the glass's edges
+/// cut, as above and below the glass or under a short right column.
+struct Stretches {
+	pair: Rect,
+	page_h: f32,
+	/// How many stretches each side is cut into, left and right.
+	rows: [usize; 2],
+	xs: Vec<f32>,
+	ys: Vec<f32>,
+}
+
+impl Stretches {
+	fn of(room: &SkyRoom) -> Stretches {
+		let cuts = |edges: &dyn Fn(&Rect) -> [f32; 2]| {
+			let mut cuts: Vec<f32> = room.glass.iter().flat_map(edges).collect();
+			cuts.sort_by(f32::total_cmp);
+			cuts
+		};
+		let (pair, (w, h)) = (room.pair(), room.page);
+		let rows = |wide: f32| ((h / wide.max(1.)).round() as usize).clamp(1, SIDE_ROWS);
+		Stretches { pair, page_h: h, rows: [rows(pair.x0), rows(w - pair.x1)], xs: cuts(&|g| [g.x0, g.x1]), ys: cuts(&|g| [g.y0, g.y1]) }
+	}
+
+	fn count(&self) -> usize {
+		self.rows[0] + self.rows[1] + (self.xs.len() + 1) * (self.ys.len() + 1)
+	}
+
+	/// How many of `points` each stretch holds.
+	fn places(&self, points: &[Point]) -> Vec<usize> {
+		let mut places = vec![0usize; self.count()];
+		for &p in points {
+			places[self.at(p)] += 1;
+		}
+		places
+	}
+
+	/// How many of `points` each stretch holds for named topics, leaving the narrow strips above
+	/// and below a floating pair to small stars.
+	fn named_places(&self, points: &[Point]) -> Vec<usize> {
+		let mut places = vec![0usize; self.count()];
+		for &p in points {
+			let strip = p.0 >= self.pair.x0 && p.0 <= self.pair.x1 && (p.1 < self.pair.y0 || p.1 > self.pair.y1);
+			if !strip {
+				places[self.at(p)] += 1;
+			}
+		}
+		places
+	}
+
+	/// How many of `n` topics each stretch holds by its `places`: each side of the glass, and each
+	/// cell between them, its share (`allot`), shared out in turn among a side's stretches. When
+	/// `fill_small` holds, every stretch large enough for `ONE_LEAST` of a topic gets at least one.
+	fn allot(&self, places: &[usize], n: usize, fill_small: bool) -> Vec<usize> {
+		let mut by_side = vec![0usize; places.len()];
+		for (stretch, &count) in places.iter().enumerate() {
+			by_side[self.side_of(stretch)] += count;
+		}
+		let side_holds = allot(&by_side, n, fill_small);
+		let mut holds = vec![0usize; places.len()];
+		for (side, &side_holds) in side_holds.iter().enumerate().filter(|&(_, &held)| held > 0) {
+			let on: Vec<usize> = (0..places.len()).filter(|&stretch| self.side_of(stretch) == side).collect();
+			for (stretch, held) in on.iter().zip(allot(&on.iter().map(|&stretch| places[stretch]).collect::<Vec<_>>(), side_holds, fill_small)) {
+				holds[*stretch] = held;
+			}
+		}
+		holds
+	}
+
+	/// The side of the glass the stretch is part of, by its first stretch, or for a cell between
+	/// the sides, the cell itself.
+	fn side_of(&self, stretch: usize) -> usize {
+		if stretch < self.rows[0] {
+			0
+		} else if stretch < self.rows[0] + self.rows[1] {
+			self.rows[0]
+		} else {
+			stretch
+		}
+	}
+
+	/// The stretch the point `(x, y)` stands in.
+	fn at(&self, (x, y): Point) -> usize {
+		let row = |rows: usize| ((y / self.page_h.max(1.) * rows as f32) as usize).min(rows - 1);
+		if x < self.pair.x0 {
+			return row(self.rows[0]);
+		}
+		if x > self.pair.x1 {
+			return self.rows[0] + row(self.rows[1]);
+		}
+		let past = |cuts: &[f32], v: f32| cuts.iter().filter(|&&cut| cut <= v).count();
+		self.rows[0] + self.rows[1] + past(&self.xs, x) * (self.ys.len() + 1) + past(&self.ys, y)
 	}
 }
 
@@ -173,22 +360,22 @@ pub(crate) fn place(room: &SkyRoom, figures: &[Figure], links: &[(usize, usize)]
 		}
 	}
 	let area = room.fog_area();
-	let step = (area / SPOTS).sqrt().max(8.);
 	let least = figures.iter().map(|figure| figure.r).fold(f32::INFINITY, f32::min);
+	let (step, spots) = room.spots(least);
 	let (w, h) = room.page;
-	let (columns, rows) = (((w - 2. * EDGE) / step) as u32, ((h - 2. * EDGE) / step) as u32);
-	let spots: Vec<Point> = (0..rows)
-		.flat_map(|row| (0..columns).map(move |column| (column, row)))
-		.filter_map(|(column, row)| {
-			// Each place is moved a little off the grid, the same way every time, so the topics
-			// never stand in rows and columns.
-			let salt = row * columns + column;
-			let x = EDGE + (column as f32 + 0.5 + (stable_hash("x", salt) - 0.5) * 0.7) * step;
-			let y = EDGE + (row as f32 + 0.5 + (stable_hash("y", salt) - 0.5) * 0.7) * step;
-			room.fog_holds(stars_box((x, y), least)).then(|| (x.round(), y.round()))
-		})
-		.collect();
-	let search = Search { room, figures, near: &near, spots: &spots, length: (area / n as f32).sqrt().clamp(80., 260.), reach: w.hypot(h) };
+	// Each stretch of fog holds its share of the topics by its places, and names as many as its
+	// places have room for.
+	let stretches = Stretches::of(room);
+	let places = stretches.places(&spots);
+	let holds = stretches.allot(&places, n, true);
+	let named_places = stretches.named_places(&spots);
+	let named_holds = stretches.allot(&named_places, figures.iter().filter(|figure| figure.name.is_some()).count(), false);
+	let mut named_room = vec![0usize; places.len()];
+	for (stretch, &count) in named_places.iter().enumerate() {
+		named_room[stretches.side_of(stretch)] += count;
+	}
+	let names = named_room.iter().map(|&count| if count == 0 { 0 } else { ((count as f32 * step * step / NAMED_ROOM).round() as usize).max(1) }).collect();
+	let search = Search { room, figures, near: &near, spots: &spots, stretches, holds, named_holds, names, length: (area / n as f32).sqrt().clamp(80., 260.), reach: w.hypot(h) };
 	// The topics with names first, the larger first, so names find room before small stars fill it.
 	let mut order: Vec<usize> = (0..n).collect();
 	order.sort_by(|&a, &b| figures[a].name.is_none().cmp(&figures[b].name.is_none()).then(figures[b].r.total_cmp(&figures[a].r)).then(a.cmp(&b)));
@@ -210,6 +397,12 @@ struct Search<'a> {
 	figures: &'a [Figure],
 	near: &'a [Vec<usize>],
 	spots: &'a [Point],
+	stretches: Stretches,
+	/// How many topics each stretch holds, and how many of them named.
+	holds: Vec<usize>,
+	named_holds: Vec<usize>,
+	/// How many named topics each side, or each cell between them, has room for.
+	names: Vec<usize>,
 	/// How long a link would be with the topics spread evenly over the fog.
 	length: f32,
 	/// The page's diagonal.
@@ -217,10 +410,18 @@ struct Search<'a> {
 }
 
 impl Search<'_> {
-	/// The best place for topic `i` with the others where `at` has them: named if any place has
-	/// room for its name.
+	/// The best place for topic `i` with the others where `at` has them: named if any stretch has
+	/// room for its name, else its stars without a name, preferring stretches still short of what
+	/// they hold; none where no stretch has room at all.
 	fn best(&self, i: usize, at: &[Option<Spot>]) -> Option<Spot> {
 		let figure = &self.figures[i];
+		let (mut held, mut names, mut names_with) = (vec![0usize; self.holds.len()], vec![0usize; self.holds.len()], vec![0usize; self.holds.len()]);
+		for spot in at.iter().enumerate().filter(|&(k, _)| k != i).filter_map(|(_, spot)| *spot) {
+			let stretch = self.stretches.at(spot.at);
+			held[stretch] += 1;
+			names[stretch] += usize::from(spot.named);
+			names_with[self.stretches.side_of(stretch)] += usize::from(spot.named);
+		}
 		let others: Vec<(usize, [Option<Rect>; 2])> = at.iter().enumerate().filter(|&(k, _)| k != i).filter_map(|(k, spot)| Some((k, takes(&self.figures[k], (*spot)?)))).collect();
 		let lines: Vec<(usize, usize, Point, Point)> = at
 			.iter()
@@ -233,18 +434,24 @@ impl Search<'_> {
 			if named && figure.name.is_none() {
 				continue;
 			}
-			let mut scored: Vec<(f32, Point)> = self
-				.spots
-				.iter()
-				.filter_map(|&p| {
-					let parts = takes(figure, Spot { at: p, named });
-					let fits = parts.iter().flatten().all(|part| self.room.fog_holds(*part) && !others.iter().any(|(_, theirs)| theirs.iter().flatten().any(|o| part.collides(*o, APART, APART))));
-					fits.then(|| (self.near_cost(i, p, at), p))
-				})
-				.collect();
-			if scored.is_empty() {
+			// A learned topic whose name does not fit stays out of a side that already holds named
+			// topics (so narrow bands show fewer named topics rather than unnamed clusters beside
+			// them), and falls back to stars alone only in a side too tight for any name at all.
+			let unnamed_lit = !named && figure.name.is_some();
+			let fits = |p: &&Point| {
+				let side = self.stretches.side_of(self.stretches.at(**p));
+				let [stars, name] = takes(figure, Spot { at: **p, named });
+				let holds = stars.is_none_or(|r| self.room.fog_holds(r)) && name.is_none_or(|r| self.room.name_holds(r));
+				let clear = [stars, name].into_iter().flatten().all(|part| !others.iter().any(|(_, theirs)| theirs.iter().flatten().any(|o| part.collides(*o, APART, APART))));
+				(!named || names_with[side] < self.names[side]) && (!unnamed_lit || names_with[side] == 0) && holds && clear
+			};
+			let room: Vec<Point> = self.spots.iter().filter(fits).copied().collect();
+			if room.is_empty() {
 				continue;
 			}
+			let short = |stretch: usize| held[stretch] < self.holds[stretch] && (!named || names[stretch] < self.named_holds[stretch]);
+			let short: Vec<Point> = room.iter().filter(|p| short(self.stretches.at(**p))).copied().collect();
+			let mut scored: Vec<(f32, Point)> = if short.is_empty() { room } else { short }.into_iter().map(|p| (self.near_cost(i, p, at), p)).collect();
 			scored.sort_by(|a, b| a.0.total_cmp(&b.0));
 			scored.truncate(SHORTLIST);
 			return scored
@@ -267,7 +474,8 @@ impl Search<'_> {
 			.map(|spot| {
 				let (shown, whole) = (self.room.shown_length(p, spot.at), far(spot.at));
 				let hidden = if whole - shown > GLASS_GAP { W_HIDDEN } else { 0. };
-				W_LENGTH * ((shown - self.length) / self.length).powi(2) + hidden
+				let clipped = if self.room.clips(p, spot.at) { W_CLIPPED } else { 0. };
+				W_LENGTH * ((shown - self.length) / self.length).powi(2) + hidden + clipped
 			})
 			.sum();
 		// Every other topic pushes, the nearer the harder, so the topics spread over all the fog.
@@ -311,8 +519,37 @@ impl Search<'_> {
 	}
 }
 
+/// How many of `n` topics each stretch holds by its `places`: its share, largest remainders first;
+/// when `fill_small` holds, one in each stretch whose share is at least `ONE_LEAST` of one, taken
+/// from the stretch holding most.
+fn allot(places: &[usize], n: usize, fill_small: bool) -> Vec<usize> {
+	let all = places.iter().sum::<usize>();
+	if all == 0 {
+		return vec![0; places.len()];
+	}
+	let shares: Vec<f32> = places.iter().map(|&count| n as f32 * count as f32 / all as f32).collect();
+	let mut holds: Vec<usize> = shares.iter().map(|share| share.floor() as usize).collect();
+	let mut by_rest: Vec<usize> = (0..shares.len()).collect();
+	by_rest.sort_by(|&a, &b| (shares[b] - shares[b].floor()).total_cmp(&(shares[a] - shares[a].floor())));
+	for &at in by_rest.iter().take(n.saturating_sub(holds.iter().sum())) {
+		holds[at] += 1;
+	}
+	if fill_small {
+		for at in 0..shares.len() {
+			if holds[at] == 0 && shares[at] >= ONE_LEAST {
+				let most = (0..holds.len()).max_by_key(|&k| holds[k]).unwrap_or(at);
+				if holds[most] > 1 {
+					holds[most] -= 1;
+					holds[at] = 1;
+				}
+			}
+		}
+	}
+	holds
+}
+
 /// Where the lines `a` and `b` cross, if they do.
-fn crossing((p, q): (Point, Point), (r, s): (Point, Point)) -> Option<Point> {
+pub(crate) fn crossing((p, q): (Point, Point), (r, s): (Point, Point)) -> Option<Point> {
 	let (d1, d2) = ((q.0 - p.0, q.1 - p.1), (s.0 - r.0, s.1 - r.1));
 	let den = d1.0 * d2.1 - d1.1 * d2.0;
 	if den.abs() < 1e-6 {
@@ -353,7 +590,7 @@ pub(crate) fn in_fog(room: &SkyRoom, p: Point, q: Point) -> Vec<(Point, Point)> 
 	let mut hidden: Vec<(f32, f32)> = room
 		.glass
 		.iter()
-		.filter_map(|g| inside_share(p, way, Rect { x0: g.x0 - GLASS_GAP, x1: g.x1 + GLASS_GAP, y0: g.y0 - GLASS_GAP, y1: g.y1 + GLASS_GAP }))
+		.filter_map(|g| inside_share(p, way, around(*g)))
 		.collect();
 	hidden.sort_by(|a, b| a.0.total_cmp(&b.0));
 	let length = way.0.hypot(way.1).max(1e-3);
@@ -370,32 +607,39 @@ pub(crate) fn in_fog(room: &SkyRoom, p: Point, q: Point) -> Vec<(Point, Point)> 
 
 /// Where the card of the star at `star`, reaching `r`, stands, `size` big: over the star, or else
 /// under, right or left of it, wherever it covers the least of the glass, the parts of other
-/// topics (`taken`) and the link pieces (`pieces`), and always inside the page's edges.
+/// topics (`taken`) and the link pieces (`pieces`), and is moved the least to keep inside the
+/// page's edges, the sky's own margin.
 pub(crate) fn card_zone(star: Point, r: f32, (w, h): (f32, f32), room: &SkyRoom, taken: &[Rect], pieces: &[(Point, Point)]) -> Rect {
 	let (x, y) = star;
 	let reach = r + CARD_GAP;
 	let (page_w, page_h) = room.page;
 	let fit = |x0: f32, y0: f32| {
-		let x0 = x0.clamp(CARD_EDGE, (page_w - CARD_EDGE - w).max(CARD_EDGE));
-		let y0 = y0.clamp(CARD_EDGE, (page_h - CARD_EDGE - h).max(CARD_EDGE));
-		Rect { x0, x1: x0 + w, y0, y1: y0 + h }
+		let (to_x, to_y) = (x0.clamp(EDGE, (page_w - EDGE - w).max(EDGE)), y0.clamp(EDGE, (page_h - EDGE - h).max(EDGE)));
+		(Rect { x0: to_x, x1: to_x + w, y0: to_y, y1: to_y + h }, (to_x - x0).hypot(to_y - y0))
 	};
 	let ways = [fit(x - w / 2., y - reach - h), fit(x - w / 2., y + reach), fit(x + reach, y - h / 2.), fit(x - reach - w, y - h / 2.)];
-	// The card hides the links under it, so a link there costs least, less than leaving the place
-	// over the star.
-	let cost = |zone: Rect, way: f32| {
+	// A link meeting the card reads as tied to it, so it costs more than a place off the star.
+	let cost = |(zone, moved): (Rect, f32), way: f32| {
 		let own = if zone.collides(stars_box(star, r), 0., 0.) { 100. } else { 0. };
-		let glass = if room.glass.iter().any(|g| zone.collides(*g, 0., 0.)) { 50. } else { 0. };
-		let parts = taken.iter().filter(|part| zone.collides(**part, 0., 0.)).count() as f32 * 10.;
-		let links = pieces.iter().filter(|piece| runs_over(**piece, zone)).count() as f32 * 0.25;
-		own + glass + parts + links + way
+		let glass = if room.glass.iter().any(|g| zone.collides(*g, 12., 12.)) { 50. } else { 0. };
+		let parts = taken.iter().filter(|part| zone.collides(**part, 12., 12.)).count() as f32 * 30.;
+		let links = pieces.iter().filter(|piece| runs_over(**piece, zone)).count() as f32 * 3.;
+		own + glass + parts + links + way + 2. * moved / w.max(1.)
 	};
-	ways.into_iter().zip([0., 0.5, 1.5, 1.5]).map(|(zone, way)| (cost(zone, way), zone)).min_by(|a, b| a.0.total_cmp(&b.0)).map_or(ways[0], |(_, zone)| zone)
+	ways.into_iter().zip([0., 0.5, 1.5, 1.5]).map(|(zone, way)| (cost(zone, way), zone.0)).min_by(|a, b| a.0.total_cmp(&b.0)).map_or(ways[0].0, |(_, zone)| zone)
 }
 
-/// Whether the pointer `(x, y)` is still on the star at `star` reaching `r`, or on its card.
+/// Whether the pointer `(x, y)` is still on the star at `star` reaching `r`, inside its card, or
+/// crossing the short gap directly between the star and its card. Leaving any outer edge of the
+/// card closes it at once.
 pub(crate) fn keeps_card(star: Point, r: f32, zone: Rect, (x, y): Point) -> bool {
-	(x - star.0).hypot(y - star.1) <= r + HIT_SLOP || zone.collides(Rect { x0: x, x1: x, y0: y, y1: y }, CARD_GAP, CARD_GAP)
+	if x >= zone.x0 && x <= zone.x1 && y >= zone.y0 && y <= zone.y1 {
+		return true;
+	}
+	let near = (star.0.clamp(zone.x0, zone.x1), star.1.clamp(zone.y0, zone.y1));
+	let (dx, dy) = (near.0 - star.0, near.1 - star.1);
+	let t = (((x - star.0) * dx + (y - star.1) * dy) / (dx * dx + dy * dy).max(1e-6)).clamp(0., 1.);
+	(x - (star.0 + dx * t)).hypot(y - (star.1 + dy * t)) <= r + HIT_SLOP
 }
 
 #[cfg(test)]
@@ -438,6 +682,27 @@ mod tests {
 	}
 
 	#[test]
+	fn a_link_the_glass_only_clips_is_told_from_one_passing_behind_it() {
+		let room = chat_room();
+		assert!(room.clips((300., 800.), (420., 880.)), "a link over the glass's corner");
+		assert!(!room.clips((200., 400.), (1240., 400.)), "a link behind the whole chat");
+		assert!(!room.clips((100., 100.), (200., 300.)), "a link in open fog");
+	}
+
+	#[test]
+	fn each_stretch_holds_its_share_and_one_large_enough_holds_one() {
+		assert_eq!(allot(&[500, 500, 40, 33], 12, true), vec![5, 5, 1, 1]);
+		assert_eq!(allot(&[500, 500, 20], 12, true), vec![6, 6, 0], "a stretch too small for a share of a topic holds none");
+		assert_eq!(allot(&[500, 500, 40, 33], 12, false), vec![6, 6, 0, 0], "named shares do not steal from the sides");
+		assert_eq!(allot(&[500, 500], 0, true), vec![0, 0]);
+		// The fog under a short right column is its own stretch, apart from the sides.
+		let room = SkyRoom::new((1440., 852.), [Rect { x0: 166., x1: 890., y0: 12., y1: 840. }, Rect { x0: 906., x1: 1274., y0: 12., y1: 400. }]);
+		let stretches = Stretches::of(&room);
+		let (left, right, under) = (stretches.at((80., 600.)), stretches.at((1360., 600.)), stretches.at((1000., 600.)));
+		assert!(left != right && under != left && under != right && under == stretches.at((1200., 800.)));
+	}
+
+	#[test]
 	fn the_card_stands_over_its_star_unless_something_is_there() {
 		let room = chat_room();
 		let zone = card_zone((200., 400.), 6., (140., 96.), &room, &[], &[]);
@@ -447,13 +712,17 @@ mod tests {
 		assert!(card_zone((200., 400.), 6., (140., 96.), &room, &taken, &[]).y0 > 400.);
 		// A star by the page's top keeps its card inside the page and off its star.
 		let zone = card_zone((200., 40.), 6., (140., 96.), &room, &[], &[]);
-		assert!(zone.y0 >= CARD_EDGE && !zone.collides(stars_box((200., 40.), 6.), 0., 0.));
+		assert!(zone.y0 >= EDGE && !zone.collides(stars_box((200., 40.), 6.), 0., 0.));
 		// A star by the glass keeps its card off the glass.
 		let zone = card_zone((320., 400.), 6., (140., 96.), &room, &[], &[]);
 		assert!(!zone.collides(room.glass[0], 0., 0.), "the card stands over the glass at {zone:?}");
-		// The pointer keeps the card on its star and on the card, and loses it elsewhere.
+		// The pointer keeps the card on its star, on the card, and across the gap between them,
+		// and loses it at once past any outer edge of the card.
 		let zone = card_zone((200., 400.), 6., (140., 96.), &room, &[], &[]);
 		assert!(keeps_card((200., 400.), 6., zone, (200., 390.)) && keeps_card((200., 400.), 6., zone, (160., 330.)));
+		assert!(keeps_card((200., 400.), 6., zone, (200., zone.y1 + 3.)), "crossing the gap to the card lost it");
+		assert!(!keeps_card((200., 400.), 6., zone, (200., zone.y0 - 2.)), "leaving the card's top kept it");
+		assert!(!keeps_card((200., 400.), 6., zone, (zone.x0 - 2., 340.)), "leaving the card's side kept it");
 		assert!(!keeps_card((200., 400.), 6., zone, (400., 400.)));
 	}
 }

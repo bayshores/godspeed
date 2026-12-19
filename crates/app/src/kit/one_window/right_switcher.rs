@@ -15,7 +15,7 @@ use super::right_plan::{RightPlanData, right_kept_card, right_plan_tab_body};
 use crate::kit::corner_room;
 use crate::kit::changing::crossing;
 use crate::kit::keys::{Key, KeyKind};
-use crate::kit::scroll_edges::{EndRoom, with_edge_fades_past};
+use crate::kit::scroll_edges::{EndRoom, SCROLL_GUTTER, with_edge_fades_past};
 use crate::kit::words::{Role, Words, width_of};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -247,7 +247,9 @@ fn scrollable_cards(content: AnyElement, scroll: &ScrollHandle, scrollable: bool
 			.track_scroll(scroll)
 			.child(padded)
 			.test_support();
-		with_edge_fades_past(scroller, scroll, page_bg, room).size_full().into_any_element()
+		// The scrollbar's gutter hangs past the column, so the cards keep the column's whole width
+		// and its glass ends where the pair is centered.
+		with_edge_fades_past(scroller, scroll, page_bg, room).h_full().mr(px(-SCROLL_GUTTER)).into_any_element()
 	} else {
 		padded.into_any_element()
 	}

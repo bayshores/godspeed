@@ -236,14 +236,19 @@ fn the_sky_pictures_at_four_window_sizes() {
 	// A topic not yet learned under the pointer shows its card by its star, in the fog.
 	let (mut cx, window, _frame) = open_sky_whole(1440., 900., chat_alone_data, chat());
 	let dim = cx.update(|cx| star_hsla(StarTone::NotStudied, cx));
-	let star = stars(&mut cx, window).into_iter().find(|star| star.ink == dim).expect("a topic not yet learned is drawn");
+	let star = stars(&mut cx, window)
+		.into_iter()
+		.filter(|star| star.ink == dim)
+		.min_by(|a, b| (f32::from(a.shown.center().y) - 450.).abs().total_cmp(&(f32::from(b.shown.center().y) - 450.).abs()))
+		.expect("a topic not yet learned is drawn");
 	cx.update_window(window, |_, window, cx| window.pointer_move(star.shown.center(), None, cx)).unwrap();
 	settle(&mut cx, window);
 	let card = drawn(&mut cx, window, "sky:card").expect("the card shows under the pointer");
+	assert!(!card.intersects(&star.shown), "the card {card:?} covers its star at {:?}", star.shown);
 	for glass in glass(&mut cx, window) {
 		assert!(!card.intersects(&glass), "the card {card:?} stands over the glass at {glass:?}");
 	}
-	assert!(card.left() >= px(16.) && card.right() <= px(1440. - 16.) && card.bottom() <= px(900. - 16.), "the card {card:?} leaves the window's edges");
+	assert!(card.left() >= px(24.) && card.right() <= px(1440. - 24.) && card.bottom() <= px(900. - 24.), "the card {card:?} keeps less than the sky's margin from the window's edges");
 	headless::save_picture(&mut cx, window, "sky2-hover-1440");
 }
 

@@ -151,15 +151,16 @@ fn glide_right_slot(room: RightRoom, right: Option<AnyElement>, cx: &App) -> Opt
 	} else {
 		inner.into_any_element()
 	};
-	let clip = div()
+	// Only its glide clips it, so while whole its cards' scrollbar shows in the gutter that hangs
+	// past it.
+	let slot = div()
 		.id(reg_fills("ow:lesson:right", "right column takes the pair's height beside the chat"))
 		.w(px(col_w * share))
 		.h_full()
 		.flex_none()
-		.overflow_hidden()
 		.child(content)
 		.test_support();
-	let wrapped = h_flex().flex_none().h_full().ml(px(COL_GAP * share)).child(clip);
+	let wrapped = h_flex().flex_none().h_full().ml(px(COL_GAP * share)).child(slot);
 	Some(if !open || sliding { motion::inert(wrapped) } else { wrapped }.into_any_element())
 }
 
@@ -224,15 +225,16 @@ fn pair_tall(spec: &ChatColumns<'_>, room: f32, window: &mut Window, cx: &mut Ap
 /// something, or as the page crosses `TWO_COL_AT`, the two centered together. With the right
 /// column, the pair is as tall as its taller column needs and stands in the middle of the room's
 /// height. Also gives the glass it stands this frame, from the room's top left: the chat's column,
-/// and the right column down to the end of its cards.
-pub(crate) fn chat_columns(spec: ChatColumns<'_>, window: &mut Window, cx: &mut App) -> (AnyElement, Vec<Rect>) {
+/// and the right column down to the end of its cards, or none on the unseen first frame before the
+/// pair's height is measured.
+pub(crate) fn chat_columns(spec: ChatColumns<'_>, window: &mut Window, cx: &mut App) -> (AnyElement, Option<Vec<Rect>>) {
 	let widths = spec.widths;
 	let room_h = f32::from(spec.room.size.height) - 2. * spec.pad;
 	// A pair wider than the page, its right column leaving a window made much narrower at once,
 	// keeps the chat in the page and lets the column go past the page's edge.
 	let overflows = widths.pair > f32::from(spec.room.size.width) - 2. * spec.pad + 0.5;
 	let tall = window.with_element_namespace(spec.chat.clone(), |window| pair_tall(&spec, room_h, window, cx));
-	let glass = pair_glass(&spec, (tall.unwrap_or(room_h), overflows), spec.right_room.shows() && spec.right.is_some(), cx);
+	let glass = tall.map(|tall| pair_glass(&spec, (tall, overflows), spec.right_room.shows() && spec.right.is_some(), cx));
 	let right_slot = glide_right_slot(spec.right_room, spec.right, cx);
 	let middle_slot = div()
 		.id(reg_fills("ow:lesson:middle", "chat's column takes the pair's height down to its writing row"))

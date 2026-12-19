@@ -44,10 +44,22 @@ pub(crate) struct SkyView<'a> {
 	pub(crate) frame: Entity<Frame>,
 }
 
-/// The layout the sky stands in, and the topics it was laid out from.
+/// The layout the sky stands in, the topics it was laid out from, and its cached resting places
+/// and arrival ids so scroll frames at rest allocate nothing for the sky.
+#[derive(Clone)]
 struct Laid {
 	topics: Arc<SkyTopics>,
 	picture: Rc<SkyPicture>,
+	placed: Rc<Vec<(f32, f32)>>,
+	ids: Rc<Vec<ElementId>>,
+}
+
+impl Laid {
+	fn new(topics: Arc<SkyTopics>, picture: Rc<SkyPicture>) -> Laid {
+		let placed = Rc::new(picture.topics.iter().map(|topic| (topic.x, topic.y)).collect());
+		let ids = Rc::new(picture.topics.iter().map(|topic| ElementId::Name(format!("sky:{}", topic.id).into())).collect());
+		Laid { topics, picture, placed, ids }
+	}
 }
 
 /// What the sky keeps from frame to frame.
@@ -131,36 +143,36 @@ fn this_frame(view: &SkyView<'_>, state: &Entity<SkyState>, room: bool, shown: f
 	let now = &view.room;
 	let (laid, last, travel) = {
 		let state = state.read(cx);
-		(state.laid.as_ref().map(|laid| (laid.topics.clone(), laid.picture.clone())), state.last.clone(), state.travel.clone())
+		(state.laid.clone(), state.last.clone(), state.travel.clone())
 	};
 	let resting = last.as_ref() == Some(now);
-	let other_room = laid.as_ref().is_some_and(|(_, picture)| picture.room != *now);
+	let other_room = laid.as_ref().is_some_and(|laid| laid.picture.room != *now);
 	// Each reload of the space's progress brings new topics; only ones that differ are laid out.
-	let new_topics = laid.as_ref().is_none_or(|(topics, _)| !Arc::ptr_eq(topics, view.topics) && **topics != **view.topics);
+	let new_topics = laid.as_ref().is_none_or(|laid| !Arc::ptr_eq(&laid.topics, view.topics) && *laid.topics != **view.topics);
 	if other_room && !resting {
 		// Laid out once the room rests: until then the topics are carried with the glass.
 		redraw_next_frame(window);
 	}
-	let (picture, travel) = match laid {
-		Some((_, old)) if room && (new_topics || (other_room && resting)) => match (!new_topics).then(|| carried(&old, now)).flatten() {
+	let (current, travel) = match laid {
+		Some(old) if room && (new_topics || (other_room && resting)) => match (!new_topics).then(|| carried(&old.picture, now)).flatten() {
 			// The same topics in a page whose glass only moved keep their places where the fog
 			// still holds them, carried as they were drawn.
-			Some(kept) => (Rc::new(kept), travel),
+			Some(kept) => (Laid::new(view.topics.clone(), Rc::new(kept)), travel),
 			None => {
 				let fresh = lay_out(&view.topics.graph, now);
-				if fresh == *old {
-					(old, travel)
+				if fresh == *old.picture {
+					(Laid { topics: view.topics.clone(), ..old }, travel)
 				} else {
 					// The topics set out for the new layout from where they stand now.
 					let way = on_the_way(travel.as_ref(), window, cx);
-					let stood_now = places(&old, now, way.as_ref().map(|way| (way.stood.as_ref(), way.at)));
-					let stood: Stood = old.topics.iter().map(|topic| topic.id.clone()).zip(stood_now).collect();
-					(Rc::new(fresh), Some(SetOut { old, stood: Rc::new(stood), began: Moment::now(cx) }))
+					let stood_now = places(&old.picture, now, way.as_ref().map(|way| (way.stood.as_ref(), way.at)));
+					let stood: Stood = old.picture.topics.iter().map(|topic| topic.id.clone()).zip(stood_now).collect();
+					(Laid::new(view.topics.clone(), Rc::new(fresh)), Some(SetOut { old: old.picture, stood: Rc::new(stood), began: Moment::now(cx) }))
 				}
 			}
 		},
-		Some((_, old)) => (old, travel),
-		None if room => (Rc::new(lay_out(&view.topics.graph, now)), None),
+		Some(old) => (if !new_topics { Laid { topics: view.topics.clone(), ..old } } else { old }, travel),
+		None if room => (Laid::new(view.topics.clone(), Rc::new(lay_out(&view.topics.graph, now))), None),
 		None => {
 			state.update(cx, |state, _| state.last = Some(now.clone()));
 			return None;
@@ -169,31 +181,53 @@ fn this_frame(view: &SkyView<'_>, state: &Entity<SkyState>, room: bool, shown: f
 	let way = on_the_way(travel.as_ref(), window, cx).filter(|way| way.at < 1.);
 	// The topics are kept once laid out, or when they hold what the laid ones did, so the next
 	// frame finds them the same at once.
-	let laid = (room || !new_topics).then(|| Laid { topics: view.topics.clone(), picture: picture.clone() });
+	let keep_laid = (room || !new_topics).then(|| current.clone());
 	let travel = way.is_some().then_some(travel).flatten();
 	state.update(cx, |state, _| {
-		if laid.is_some() {
-			state.laid = laid;
+		if let Some(laid) = keep_laid {
+			state.laid = Some(laid);
 		}
 		state.last = Some(now.clone());
 		state.travel = travel;
 	});
-	if picture.topics.is_empty() || shown <= 0. {
+	if current.picture.topics.is_empty() || shown <= 0. {
 		return None;
 	}
-	let placed = places(&picture, now, way.as_ref().map(|way| (way.stood.as_ref(), way.at)));
+	let placed = if way.is_none() && current.picture.room == *now {
+		current.placed.clone()
+	} else {
+		Rc::new(places(&current.picture, now, way.as_ref().map(|way| (way.stood.as_ref(), way.at))))
+	};
 	let arrive = cx.look().moves.backdrop;
-	let alpha = picture
-		.topics
-		.iter()
-		.map(|topic| Moment::first_drawn(ElementId::Name(format!("sky:{}", topic.id).into()), window, cx).at(arrive, Duration::ZERO, Travel::Tone, window, cx) * shown)
-		.collect();
-	Some(Drawn { picture, now: now.clone(), placed: Rc::new(placed), alpha, shown, way })
+	let alpha = current.ids.iter().map(|id| Moment::first_drawn(id.clone(), window, cx).at(arrive, Duration::ZERO, Travel::Tone, window, cx) * shown).collect();
+	Some(Drawn { picture: current.picture, now: now.clone(), placed, alpha, shown, way })
 }
 
 /// The pieces of `picture`'s links, carried into the room `now`.
 fn carried_links(picture: &SkyPicture, now: &SkyRoom) -> Vec<SkyLink> {
 	picture.links.iter().map(|&(a, z)| (picture.room.carry(now, a), picture.room.carry(now, z))).collect()
+}
+
+/// How many wrapped lines `text` takes inside `max_w` points at `Role::Ui`.
+fn wrapped_lines(text: &str, max_w: f32, window: &Window, cx: &App) -> usize {
+	let space = f32::from(width_of(" ", Role::Ui, window, cx));
+	let mut lines = 1usize;
+	let mut line_w = 0f32;
+	for word in text.split_whitespace() {
+		let word_w = f32::from(width_of(word, Role::Ui, window, cx));
+		if line_w > 0. && line_w + space + word_w > max_w {
+			lines += 1;
+			line_w = word_w;
+		} else {
+			line_w = if line_w == 0. { word_w } else { line_w + space + word_w };
+		}
+		if word_w > max_w {
+			let extra = (word_w / max_w.max(1.)).ceil() as usize;
+			lines += extra.saturating_sub(1);
+			line_w = word_w % max_w.max(1.);
+		}
+	}
+	lines
 }
 
 /// The topic not yet learned the pointer is on, and where its card stands: by its star, clear of
@@ -208,8 +242,9 @@ fn card_at(state: &Entity<SkyState>, drawn: &Drawn, window: &Window, cx: &mut Ap
 	let tokens = &cx.look().tokens;
 	let name_w = f32::from(width_of(&topic.name, Role::Ui, window, cx));
 	let key_w = f32::from(width_of("Teach me", Role::Key, window, cx)) + 2. * keys::TILE_PAD_X;
-	let lines = if name_w + 2. * CARD_PAD_X > CARD_W_MOST { 2. } else { 1. };
-	let w = (name_w.max(key_w) + 2. * CARD_PAD_X).min(CARD_W_MOST).ceil();
+	let most = tokens.widen(CARD_W_MOST).max(key_w + 2. * CARD_PAD_X);
+	let w = (name_w.max(key_w) + 2. * CARD_PAD_X).min(most).ceil();
+	let lines = wrapped_lines(&topic.name, (w - 2. * CARD_PAD_X).max(1.), window, cx) as f32;
 	let h = (2. * CARD_PAD_Y + lines * f32::from(tokens.type_.ui.line) + CARD_GAP + f32::from(tokens.size.key)).ceil();
 	let taken: Vec<Rect> = drawn.picture.topics.iter().zip(drawn.placed.iter()).enumerate().filter(|&(i, _)| i != at).flat_map(|(_, (topic, &spot))| topic.takes(spot)).flatten().collect();
 	let zone = card_zone(drawn.placed[at], topic.r, (w, h), &drawn.now, &taken, &carried_links(&drawn.picture, &drawn.now));
@@ -260,6 +295,7 @@ fn card(view: &SkyView<'_>, state: &Entity<SkyState>, drawn: &Drawn, (at, zone):
 			.top(px(zone.y0))
 			.w(px(zone.x1 - zone.x0))
 			.h(px(zone.y1 - zone.y0))
+			.occlude()
 			.items_center()
 			.justify_center()
 			.gap(px(CARD_GAP))
@@ -304,7 +340,11 @@ fn paint_topics(drawn: &Drawn, origin: Point<Pixels>, (inks, leaving): (&Inks<'_
 	if let Some(way) = &drawn.way {
 		paint_links(&carried_links(&way.old, &drawn.now), (origin, inks.link.opacity(1. - at)), window);
 	}
-	paint_links(&carried_links(&drawn.picture, &drawn.now), (origin, inks.link.opacity(at)), window);
+	if drawn.picture.room == drawn.now {
+		paint_links(&drawn.picture.links, (origin, inks.link.opacity(at)), window);
+	} else {
+		paint_links(&carried_links(&drawn.picture, &drawn.now), (origin, inks.link.opacity(at)), window);
+	}
 	for ((topic, &(x, y)), &alpha) in drawn.picture.topics.iter().zip(drawn.placed.iter()).zip(&drawn.alpha) {
 		if alpha <= 0.005 {
 			continue;

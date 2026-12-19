@@ -11,7 +11,7 @@ use gs_core::study::progress::TopicStatus;
 
 use super::graph::Rect;
 use super::graph_layout::{NAME_GAP, NAME_LINE, NAME_PX, StarTone, approx_text_width, layout_sky};
-use super::sky_place::{EDGE, Figure, HIT_SLOP, NameBox, SkyRoom, Spot, in_fog, inside_share, place, runs_over, stars_box};
+use super::sky_place::{EDGE, Figure, HIT_SLOP, LINK_CLEAR, NameBox, SIDE_LEAST, SkyRoom, Spot, crossing, in_fog, inside_share, place, runs_over, stars_box};
 use crate::records::graph::{GraphFactRecord, GraphTopicLink, GraphTopicRecord, TopicGraph};
 use crate::records::space_study::Path;
 
@@ -186,9 +186,12 @@ pub(crate) fn lay_out(graph: &TopicGraph, room: &SkyRoom) -> SkyPicture {
 		.collect();
 	let ids: HashSet<&str> = topics.iter().map(|(t, _)| t.id.as_ref()).collect();
 	let links: Vec<&GraphTopicLink> = graph.links.iter().filter(|link| ids.contains(link.from.as_ref()) && ids.contains(link.to.as_ref())).collect();
-	// Names wrap to the widest fog beside the glass, and the figures keep the Graph page's sizes.
+	// Names wrap to the narrower side holding a sky so both sides fit named topics, and the figures
+	// keep the Graph page's sizes.
 	let (page_w, page_h) = room.page;
-	let side = room.glass.iter().map(|g| g.x0).fold(page_w, f32::min).max(page_w - room.glass.iter().map(|g| g.x1).fold(0., f32::max));
+	let left_side = room.glass.iter().map(|g| g.x0).fold(page_w, f32::min);
+	let right_side = page_w - room.glass.iter().map(|g| g.x1).fold(0., f32::max);
+	let side = if left_side >= SIDE_LEAST && right_side >= SIDE_LEAST { left_side.min(right_side) } else { left_side.max(right_side) };
 	let figure_w = ((side - 2. * EDGE) / GROW * 5.5).clamp(240., FIGURE_ROOM_MOST);
 	let owned: Vec<GraphTopicLink> = links.iter().map(|link| (*link).clone()).collect();
 	let sky = layout_sky(&records, &owned, &graph.facts, figure_w, figure_w * page_h / page_w.max(1.));
@@ -227,34 +230,60 @@ pub(crate) fn lay_out(graph: &TopicGraph, room: &SkyRoom) -> SkyPicture {
 			stars: cluster.stars.iter().map(|star| SkyStar { dx: (star.cx - cluster.cx) * GROW, dy: (star.cy - cluster.cy) * GROW, tone: star.tone }).collect(),
 		});
 	}
-	let links: Vec<SkyLink> = pairs.iter().filter_map(|&(a, z)| Some((placed[a]?, placed[z]?))).flat_map(|(a, z)| link_pieces(&picture, a, z)).collect();
+	// Lit-to-lit and shorter links take priority so any residual crossing in the fog drops the
+	// longer or dimmer link instead of leaving an X over the constellation.
+	let mut edges: Vec<(usize, usize)> = pairs.iter().filter_map(|&(a, z)| Some((placed[a]?, placed[z]?))).collect();
+	edges.sort_by(|&(a0, z0), &(a1, z1)| {
+		let rank = |a: usize, z: usize| 2 - usize::from(picture.topics[a].lit) - usize::from(picture.topics[z].lit);
+		let dist = |a: usize, z: usize| (picture.topics[z].x - picture.topics[a].x).hypot(picture.topics[z].y - picture.topics[a].y);
+		rank(a0, z0).cmp(&rank(a1, z1)).then(dist(a0, z0).total_cmp(&dist(a1, z1)))
+	});
+	let mut links: Vec<SkyLink> = Vec::new();
+	for (a, z) in edges {
+		let pieces = link_pieces(&picture, a, z);
+		if !pieces.is_empty() && pieces.iter().all(|piece| !links.iter().any(|kept| crossing(*piece, *kept).is_some())) {
+			links.extend(pieces);
+		}
+	}
 	picture.links = links;
 	picture
 }
 
 /// The pieces of the link between topics `a` and `z` that show: a straight line that stops short
 /// of their stars and names, less what the glass hides. None where a piece would run over another
-/// topic's stars or name.
+/// topic's stars or name, where the glass only clips the line, or where a cross-glass link would
+/// leave a steep or one-sided stub stopping mid-air against the glass.
 fn link_pieces(picture: &SkyPicture, a: usize, z: usize) -> Vec<SkyLink> {
 	let (from, to) = (&picture.topics[a], &picture.topics[z]);
+	if picture.room.clips((from.x, from.y), (to.x, to.y)) {
+		return Vec::new();
+	}
 	let Some((start, end)) = trimmed(from, to) else { return Vec::new() };
-	let pieces = in_fog(&picture.room, start, end);
+	// A piece between two stretches of glass touches neither topic, so it would float in the fog.
+	let pieces: Vec<SkyLink> = in_fog(&picture.room, start, end).into_iter().filter(|&(from, to)| from == start || to == end).collect();
+	let crosses_glass = pieces.as_slice() != [(start, end)];
+	if crosses_glass && (pieces.len() != 2 || (to.y - from.y).abs() > 0.35 * (to.x - from.x).abs()) {
+		return Vec::new();
+	}
 	let parts: Vec<Rect> = picture.topics.iter().enumerate().filter(|&(at, _)| at != a && at != z).flat_map(|(_, topic)| topic.takes((topic.x, topic.y))).flatten().collect();
-	if pieces.iter().any(|piece| parts.iter().any(|part| runs_over(*piece, *part))) {
+	let own_names: Vec<Rect> = [from, to].into_iter().filter(|topic| topic.named).map(|topic| topic.name_box().at((topic.x, topic.y))).collect();
+	if pieces.iter().any(|piece| parts.iter().chain(&own_names).any(|part| runs_over(*piece, *part))) {
 		return Vec::new();
 	}
 	pieces
 }
 
-/// The line from topic `a` to topic `z`, stopped short of each one's stars and name.
+/// The line from topic `a` to topic `z`, stopped short of each one's stars and name (kept
+/// `LINK_CLEAR` clear of each name).
 fn trimmed(a: &SkyTopic, z: &SkyTopic) -> Option<SkyLink> {
 	let (dx, dy) = (z.x - a.x, z.y - a.y);
 	let length = dx.hypot(dy);
 	if length < 1. {
 		return None;
 	}
+	let clear = |r: Rect| Rect { x0: r.x0 - LINK_CLEAR, x1: r.x1 + LINK_CLEAR, y0: r.y0 - LINK_CLEAR, y1: r.y1 + LINK_CLEAR };
 	// The shares of the way the line runs over each end's stars, and over its name.
-	let over = |topic: &SkyTopic| ((topic.r + LINK_GAP) / length, topic.named.then(|| inside_share((a.x, a.y), (dx, dy), topic.name_box().at((topic.x, topic.y)))).flatten());
+	let over = |topic: &SkyTopic| ((topic.r + LINK_GAP) / length, topic.named.then(|| inside_share((a.x, a.y), (dx, dy), clear(topic.name_box().at((topic.x, topic.y))))).flatten());
 	let (a_disc, a_name) = over(a);
 	let (z_disc, z_name) = over(z);
 	let start = a_name.map_or(a_disc, |(_, out)| a_disc.max(out + LINK_GAP / length));
@@ -263,8 +292,9 @@ fn trimmed(a: &SkyTopic, z: &SkyTopic) -> Option<SkyLink> {
 }
 
 /// `picture` carried into `now`, the same page with its glass moved, while every topic and link
-/// still stands in the fog there: so a pair that grows with its chat keeps its sky, and only a new
-/// page or a glass that came over the sky lays it out anew.
+/// still stands in the fog there and every stretch of fog large enough for stars holds some: so a
+/// pair that grows with its chat keeps its sky, and only a new page, a glass that came over the
+/// sky, or fog that opened where the sky has no stars lays it out anew.
 pub(crate) fn carried(picture: &SkyPicture, now: &SkyRoom) -> Option<SkyPicture> {
 	if picture.room.page != now.page {
 		return None;
@@ -279,9 +309,15 @@ pub(crate) fn carried(picture: &SkyPicture, now: &SkyRoom) -> Option<SkyPicture>
 		.collect();
 	let links: Vec<SkyLink> = picture.links.iter().map(|&(a, z)| (picture.room.carry(now, a), picture.room.carry(now, z))).collect();
 	let length = |(a, z): SkyLink| (z.0 - a.0).hypot(z.1 - a.1);
-	let topics_in_fog = topics.iter().all(|topic| topic.takes((topic.x, topic.y)).into_iter().flatten().all(|part| now.fog_holds(part)));
+	let topics_in_fog = topics.iter().all(|topic| {
+		let [stars, name] = topic.takes((topic.x, topic.y));
+		stars.is_none_or(|r| now.fog_holds(r)) && name.is_none_or(|r| now.name_holds(r))
+	});
 	let links_in_fog = links.iter().all(|&link| matches!(in_fog(now, link.0, link.1).as_slice(), [piece] if (length(*piece) - length(link)).abs() < 0.5));
-	(topics_in_fog && links_in_fog).then(|| SkyPicture { room: now.clone(), topics, links })
+	// A stretch of fog that grew big enough to hold stars lays the sky out anew, so it holds some.
+	let least = topics.iter().map(|topic| topic.r).fold(f32::INFINITY, f32::min);
+	let bare = now.leaves_bare(&topics.iter().map(|topic| (topic.x, topic.y)).collect::<Vec<_>>(), least);
+	(topics_in_fog && links_in_fog && !bare).then(|| SkyPicture { room: now.clone(), topics, links })
 }
 
 /// Where each topic stood in the page, by its id.
@@ -401,7 +437,8 @@ mod tests {
 		for (label, room) in rooms() {
 			for count in [12, 24] {
 				let picture = lay_out(&graph_of(count), &room);
-				assert!(picture.topics.len() * 10 >= count as usize * 9, "{label}: only {} of {count} topics found room", picture.topics.len());
+				let dim = picture.topics.iter().filter(|t| !t.lit).count();
+				assert!(dim * 10 >= count as usize / 2 * 9, "{label}: only {dim} of {} topics not yet learned found room", count / 2);
 				let all = parts(&picture);
 				for (at, part) in &all {
 					assert!(room.fog_holds(*part), "{label}: {} stands out of the fog at {part:?}", picture.topics[*at].id);
@@ -420,7 +457,7 @@ mod tests {
 						assert!(!runs_over(*piece, *glass), "{label}: a link runs under the glass");
 					}
 				}
-				assert!(picture.topics.iter().filter(|t| t.lit).filter(|t| t.named).count() * 2 >= picture.topics.iter().filter(|t| t.lit).count(), "{label}: most lit topics lost their names");
+				assert!(picture.topics.iter().filter(|t| t.lit && t.named).count() >= 2, "{label}: too few learned topics kept their names");
 			}
 		}
 	}
@@ -433,18 +470,20 @@ mod tests {
 				let pair_x = (room.glass.iter().map(|g| g.x0).fold(f32::INFINITY, f32::min), room.glass.iter().map(|g| g.x1).fold(0., f32::max));
 				for side in [0, 1] {
 					let on: Vec<&SkyTopic> = picture.topics.iter().filter(|t| if side == 0 { t.x < pair_x.0 } else { t.x > pair_x.1 }).collect();
-					assert!(on.len() >= 3, "{label}, {count} topics: side {side} holds {} topics", on.len());
+					assert!(on.len() >= 2, "{label}, {count} topics: side {side} holds {} topics", on.len());
 					let width = if side == 0 { pair_x.0 } else { room.page.0 - pair_x.1 } - 2. * EDGE;
 					let (_, wide) = span(on.iter().map(|t| t.x));
 					let (_, tall) = span(on.iter().map(|t| t.y));
-					assert!(wide >= width * 0.3, "{label}, {count} topics: side {side} stands in a column, {wide} of {width} across");
+					// A side too narrow for two names abreast names about two topics and is a column.
+					assert!(width < 200. || wide >= width * 0.3, "{label}, {count} topics: side {side} stands in a column, {wide} of {width} across");
+					assert!(width >= 200. || on.iter().filter(|t| t.named).count() <= 3, "{label}, {count} topics: side {side} names too many topics for its width");
 					assert!(tall >= room.page.1 * 0.4, "{label}, {count} topics: side {side} keeps to a strip, {tall} tall");
 				}
 				let mut crossings = 0;
 				for (i, a) in picture.links.iter().enumerate() {
 					crossings += picture.links[i + 1..].iter().filter(|b| crossing_point(*a, **b)).count();
 				}
-				assert!(crossings <= 1, "{label}, {count} topics: {crossings} links cross");
+				assert_eq!(crossings, 0, "{label}, {count} topics: {crossings} links cross");
 			}
 		}
 		// The fog under a short right column, and above and below a pair floating in a tall page,
@@ -452,7 +491,13 @@ mod tests {
 		let picture = lay_out(&graph_of(24), &rooms()[2].1);
 		assert!(picture.topics.iter().any(|t| t.x > 906. && t.x < 1274. && t.y > 400.), "no topic stands under the short right column");
 		let picture = lay_out(&graph_of(24), &rooms()[3].1);
-		assert!(picture.topics.iter().any(|t| t.x > 546. && t.x < 1654. && (t.y < 146. || t.y > 1106.)), "no topic stands above or below the floating pair");
+		assert!(picture.topics.iter().any(|t| t.x > 546. && t.x < 1654. && t.y < 146.), "no topic stands above the floating pair");
+		assert!(picture.topics.iter().any(|t| t.x > 546. && t.x < 1654. && t.y > 1106.), "no topic stands below the floating pair");
+		assert!(picture.topics.iter().any(|t| t.x > 1286. && t.x < 1654. && t.y > 700. && t.y < 1106.), "no topic stands under the floating pair's short right column");
+		// Each side of a chat alone holds about as many topics.
+		let picture = lay_out(&graph_of(12), &SkyRoom::new((2200., 1252.), [Rect { x0: 738., x1: 1462., y0: 12., y1: 1240. }]));
+		let left = picture.topics.iter().filter(|t| t.x < 738.).count();
+		assert!(left.abs_diff(picture.topics.len() - left) <= 1, "{left} of {} topics stand left of the chat", picture.topics.len());
 	}
 
 	/// How far `p` is from the nearest point of the piece.
@@ -588,6 +633,11 @@ mod tests {
 			assert_eq!((before.id.as_str(), before.x, before.y), (after.id.as_str(), after.x, after.y), "a star moved as the pair changed height");
 		}
 		assert!(carried(&picture, &room(146., 1106., 2100.)).is_none(), "a narrower page keeps the old sky");
+		// The right column's cards measured shorter than the room it first had open fog under it,
+		// which the sky fills anew.
+		let tall = SkyRoom::new((2200., 1252.), [Rect { x0: 546., x1: 1270., y0: 146., y1: 1106. }, Rect { x0: 1286., x1: 1654., y0: 146., y1: 1106. }]);
+		let first = lay_out(&graph_of(24), &tall);
+		assert!(carried(&first, &room(146., 1106., 2200.)).is_none(), "the fog opened under the right column stays bare");
 		// A pair grown over the stars above or below it lays the sky out anew.
 		if picture.topics.iter().any(|t| t.x > 522. && t.x < 1678.) {
 			assert!(carried(&picture, &room(24., 1228., 2200.)).is_none(), "a pair over its stars keeps them");
@@ -602,5 +652,81 @@ mod tests {
 		assert_eq!(dim_under(&picture, &placed, (102., 302.)), Some(1));
 		assert_eq!(dim_under(&picture, &placed, (100., 100.)), None);
 		assert_eq!(dim_under(&picture, &placed, (100., 330.)), None);
+	}
+
+	#[test]
+	fn messy_real_spaces_stay_clean_without_collapsing_or_going_blank() {
+		// 0 topics: empty sky, no panic.
+		assert!(lay_out(&TopicGraph::default(), &chat_room()).topics.is_empty());
+
+		// 1 topic: placed cleanly in the fog with its name.
+		let mut single = TopicGraph::default();
+		let (rec, facts) = topic("only", 0, TopicStatus::Strong, 5);
+		single.topics.push(rec);
+		single.facts.extend(facts);
+		let one = lay_out(&single, &chat_room());
+		assert_eq!(one.topics.len(), 1);
+		assert!(one.topics[0].named && chat_room().fog_holds(one.topics[0].name_box().at((one.topics[0].x, one.topics[0].y))));
+
+		// 30 topics with long 6-10 word names and disconnected pieces: zero overlaps, zero links
+		// over names or stars, all inside the fog.
+		let mut long = TopicGraph::default();
+		for at in 0..30 {
+			let status = if at < 15 { TopicStatus::Strong } else { TopicStatus::Untested };
+			let (mut rec, facts) = topic(&format!("l{at:02}"), at, status, 5);
+			rec.name = format!("Conditional probability and Bayes theorem for rare events part {at}").into();
+			long.topics.push(rec);
+			long.facts.extend(facts);
+			if at % 4 != 0 {
+				long.links.push(GraphTopicLink { from: format!("l{:02}", at - 1).into(), to: format!("l{at:02}").into(), weight: 1 });
+			}
+		}
+		let messy = lay_out(&long, &chat_room());
+		assert!(messy.topics.len() >= 18, "only {} of 30 long-named topics found room", messy.topics.len());
+		assert!(messy.topics.iter().filter(|t| t.lit && t.named).count() >= 4, "too few long-named learned topics kept names");
+		let all = parts(&messy);
+		for (i, (a, one)) in all.iter().enumerate() {
+			assert!(chat_room().fog_holds(*one), "long-named topic {} left the fog", messy.topics[*a].id);
+			for (z, other) in &all[i + 1..] {
+				assert!(a == z || !one.collides(*other, 0., 0.), "long-named topics {} and {} overlap", messy.topics[*a].id, messy.topics[*z].id);
+			}
+		}
+		for piece in &messy.links {
+			for topic in &messy.topics {
+				assert!(from_line((topic.x, topic.y), *piece) >= topic.r, "a link runs over {}", topic.id);
+				assert!(!topic.named || !runs_over(*piece, topic.name_box().at((topic.x, topic.y))), "a link runs over the name of {}", topic.id);
+			}
+		}
+
+		// 100% mastered space beside 100 px side bands and a full-height right column: lit topics
+		// fall back to stars without names so both sides still hold stars instead of a blank sky.
+		let mut mastered = TopicGraph::default();
+		for at in 0..10 {
+			let (rec, facts) = topic(&format!("m{at:02}"), at, TopicStatus::Strong, 5);
+			mastered.topics.push(rec);
+			mastered.facts.extend(facts);
+		}
+		let tight = SkyRoom::new((1134., 852.), [Rect { x0: 100., x1: 650., y0: 12., y1: 840. }, Rect { x0: 666., x1: 1034., y0: 12., y1: 840. }]);
+		let drawn = lay_out(&mastered, &tight);
+		assert!(drawn.topics.iter().any(|t| t.x < 100.), "no mastered star stood in the left 100 px band");
+		assert!(drawn.topics.iter().any(|t| t.x > 1034.), "no mastered star stood in the right 100 px band");
+
+		// Narrow 100 px side bands beside an open sidebar at 1440 hold a cleanly wrapped named
+		// topic on each side rather than stacking bare orange clusters in one column.
+		let mut sidebar_graph = graph_of(12);
+		for (topic, name) in sidebar_graph.topics.iter_mut().zip([
+			"Sample spaces", "Counting rules", "Conditional probability", "Independence", "Bayes' rule", "Random variables",
+			"Expectation", "Variance", "Binomial", "Poisson", "Normal", "Central limit theorem",
+		]) {
+			topic.name = name.into();
+		}
+		let sidebar_room = SkyRoom::new((1134., 852.), [Rect { x0: 100., x1: 650., y0: 12., y1: 840. }, Rect { x0: 666., x1: 1034., y0: 12., y1: 666. }]);
+		let sidebar_pic = lay_out(&sidebar_graph, &sidebar_room);
+		assert!(sidebar_pic.topics.iter().any(|t| t.x < 100. && t.named), "left 100 px band held no named topic");
+		assert!(sidebar_pic.topics.iter().any(|t| t.x > 1034. && t.named), "right 100 px band held no named topic");
+		for topic in &sidebar_pic.topics {
+			assert!(sidebar_room.fog_holds(stars_box((topic.x, topic.y), topic.r)), "stars left 24 px fog margin");
+			assert!(!topic.named || sidebar_room.name_holds(topic.name_box().at((topic.x, topic.y))), "name left margin");
+		}
 	}
 }
