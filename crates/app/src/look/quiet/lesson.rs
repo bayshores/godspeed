@@ -12,7 +12,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, ElementId, Hsla, MouseButton, Pixels, SharedString, TestSupportExt as _, Window, div, px};
 
 use crate::derive::lesson::folder_line;
-use crate::derive::lesson_dock::{DOCK_DEFAULT_W, DOCUMENT_DEFAULT_W, dock_max_width, dock_width};
+use crate::derive::lesson_dock::{dock_first_width, dock_width};
 use crate::kit::ctl;
 use crate::kit::field;
 use crate::kit::keys::{Key, KeyKind};
@@ -105,8 +105,7 @@ fn lesson_room(model: &LessonModel, room: Room, window: &mut Window, cx: &mut Ap
 			if room.size.width < px(820.) {
 				return h_flex().id(outer_id).size_full().justify_center().p(px(8.)).child(dock).test_support().into_any_element();
 			}
-			let default_w = DOCUMENT_DEFAULT_W.min(dock_max_width(room_w)).max(DOCK_DEFAULT_W);
-			let used = dock_width(dock_w.unwrap_or(default_w), room_w).min((room_w - 480. - 12.).max(260.)) + 12.;
+			let used = dock_width(dock_w.unwrap_or_else(|| dock_first_width(room_w)), room_w).min((room_w - 480. - 12.).max(260.)) + 12.;
 			let mut inner_size = room.size;
 			inner_size.width = (room.size.width - px(used)).max(px(480.));
 			let body = lesson_body(model, Room::of(inner_size), false, px(0.), window, cx);

@@ -8,7 +8,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Hsla, ImageSource, ScrollEvent, ScrollHandle, TestSupportExt as _, Window, div, img, px, relative};
 
-use crate::derive::lesson_dock::{DOCK_DEFAULT_W, DOCK_MIN_W, DOCK_WIDTH_KEY, DOCUMENT_DEFAULT_W, LessonDocument, PageBox, ProblemPlace, dock_max_width, dock_width, document_choices, page_aspects, page_at};
+use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY, LessonDocument, PageBox, ProblemPlace, dock_first_width, dock_max_width, dock_width, document_choices, page_aspects, page_at};
 use crate::frame::Frame;
 use crate::kit::choice::{ChoiceOption, SelectSpec, select_on_page};
 use crate::kit::glass;
@@ -52,9 +52,9 @@ pub(crate) fn doc_panel(view: DocPanelView<'_>, window: &mut Window, cx: &mut Ap
 	glide.drive(&scroll, window, cx);
 	let pdfs: Vec<LessonDocument> = document_choices(&docs).into_iter().cloned().collect();
 	let max_w = dock_max_width(view.window_w);
-	let initial = DOCUMENT_DEFAULT_W.min(max_w).max(DOCK_MIN_W);
+	let initial = dock_first_width(view.window_w);
 	let width = dock_width(view.saved_width.unwrap_or(initial), view.window_w);
-	let bounds = PaneBounds { initial: DOCK_DEFAULT_W, min: DOCK_MIN_W, max: max_w };
+	let bounds = PaneBounds { initial, min: DOCK_MIN_W, max: max_w };
 
 	let header = doc_header(view.page, &pdfs, &shown, doc_page, window, cx);
 	let body = doc_body(DocBody { page: view.page, shown: &shown, printed, scroll: &scroll, place: place.as_ref(), cached: &cached_pages, accent: view.accent }, cx);
