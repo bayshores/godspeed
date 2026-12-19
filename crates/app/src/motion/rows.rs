@@ -10,13 +10,15 @@
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui_kit::{AnyElement, App, ElementId, Pixels, SharedString, Window, px};
 
+use super::Travel;
+use super::moment::Moment;
 use super::room::Presence;
-use super::{Travel, to};
-use crate::look::moves::{Curve, Move};
 use crate::derive::leaving_rows::with_leaving;
+use crate::look::moves::{Curve, Move};
 
 /// The room named `id`. One that `arrives` is asked for once with nothing shown first, so it comes
 /// from nothing rather than appearing at rest.
@@ -172,12 +174,12 @@ fn tops<'a>(order: impl Iterator<Item = &'a SharedString>, take: &HashMap<&Share
 const TURN: Move = Move::ms(320, Curve::EASE_OUT);
 
 /// How far each row stands from where its place in the list puts it while the list glides to a new
-/// order: the shifts set when the order last changed, how many changes there were, and the shifts
-/// drawn on the last frame.
+/// order: the shifts set when the order last changed, when that glide began, and the shifts drawn
+/// on the last frame.
 #[derive(Default)]
 struct Reorder {
 	offsets: HashMap<SharedString, f32>,
-	turn: f32,
+	began: Option<Moment>,
 	shown: HashMap<SharedString, f32>,
 }
 
@@ -208,21 +210,27 @@ fn glide_reordered<T>(
 				.map(|(id, slot)| (id, f32::from(Presence::pitch(&room_id(id), window, cx)) * slot.room.room))
 				.collect();
 			let (was_top, now_top) = (tops(was_keys.iter(), &take), tops(ids.iter(), &take));
+			let now = Moment::now(cx);
 			reorder.update(cx, |reorder, _| {
 				let offsets = ids.iter().map(|id| {
 					let passed = was_top.get(id).zip(now_top.get(id)).map_or(0., |(was, now)| was - now);
 					(id.clone(), passed + reorder.shown.get(id).copied().unwrap_or(0.))
 				});
 				reorder.offsets = offsets.collect();
-				reorder.turn += 1.;
+				reorder.began = Some(now);
 			});
 		}
 	}
-	let turn = reorder.read(cx).turn;
-	let turned = to(format!("{state}:turn"), turn, TURN, Travel::Tone, window, cx);
-	let share = (turn - turned).clamp(0., 1.);
+	let Some(began) = reorder.read(cx).began else {
+		return false;
+	};
+	let share = 1. - began.at(TURN, Duration::ZERO, Travel::Tone, window, cx);
 	if share <= 0. {
-		reorder.update(cx, |reorder, _| reorder.shown.clear());
+		reorder.update(cx, |reorder, _| {
+			reorder.began = None;
+			reorder.offsets.clear();
+			reorder.shown.clear();
+		});
 		return false;
 	}
 	let shifts: Vec<f32> = ids.iter().map(|id| reorder.read(cx).offsets.get(id).copied().unwrap_or(0.)).collect();
@@ -372,16 +380,41 @@ mod tests {
 	}
 
 	/// A change of order while the rows are still gliding carries on from where they are drawn:
-	/// no row jumps on the frame of the second change.
+	/// no row jumps on the frame of the second change, and the rows keep moving on every frame
+	/// until they are in their places.
 	#[gpui_kit::test]
 	fn a_change_of_order_on_the_way_carries_on_from_where_the_rows_are(cx: &mut TestAppContext) {
 		let (view, cx) = list(cx, false);
 		let first = frames_after(&view, cx, 6, |rows| rows.rotate_right(1));
-		let second = frames_after(&view, cx, 6, |rows| rows.rotate_right(1));
-		let before = first.last().expect("a frame");
+		let second = frames_after(&view, cx, 3, |rows| rows.rotate_right(1));
+		let before_second = first.last().expect("a frame");
 		for id in ["a", "b", "c"] {
-			let step = (standing(&second[0], id) - standing(before, id)).abs();
+			let step = (standing(&second[0], id) - standing(before_second, id)).abs();
 			assert!(step < 16., "row {id} jumped {step:.1} points when the order changed on the way");
 		}
+		for at in 0..3 {
+			let moved = ["a", "b", "c"].iter().map(|id| (standing(&second[at + 1], id) - standing(&second[at], id)).abs()).fold(0., f32::max);
+			assert!(moved > 0.01, "no row moved on frame {} after the second change", at + 1);
+		}
+		// A third change 3 frames later also carries on with no jump and no stall until landing.
+		let third = frames_after(&view, cx, 80, |rows| rows.rotate_left(1));
+		let before_third = second.last().expect("a frame");
+		for id in ["a", "b", "c"] {
+			let step = (standing(&third[0], id) - standing(before_third, id)).abs();
+			assert!(step < 16., "row {id} jumped {step:.1} points on the third change");
+		}
+		let landed = third.iter().position(|frame| frame.iter().all(|row| row.3.abs() < 0.5)).expect("the rows never came to their places");
+		assert!(landed > 10, "the rows were in their places after {landed} frames");
+		for at in 0..landed {
+			let moved = ["a", "b", "c"].iter().map(|id| (standing(&third[at + 1], id) - standing(&third[at], id)).abs()).fold(0., f32::max);
+			assert!(moved > 0.01, "no row moved on frame {} of {landed} while they glided to their places", at + 1);
+		}
+		// At rest, no further frames are requested.
+		let asked = cx.update(|window, cx| {
+			window.refresh();
+			window.draw(cx).clear(cx);
+			window.simulate_next_frame(cx)
+		});
+		assert_eq!(asked, 0, "the list still asks for frames after landing");
 	}
 }
