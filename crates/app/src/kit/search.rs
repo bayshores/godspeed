@@ -9,6 +9,7 @@
 //! room and then fades in (`motion/rows.rs`). A row answers a press as a key does.
 
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
@@ -25,12 +26,13 @@ use super::press::{self, Hold};
 use super::scroll_edges::under_panel_fades;
 use super::words::{Role, TipPlace, Words};
 use super::{bar_sheet, bar_tile, ctl, glass, keys, pixel, reg};
+use crate::derive::leaving_rows::moved_rows;
 use crate::derive::search::{MatchedLesson, SearchGroup, search_groups};
 use crate::frame::Frame;
 use crate::look::ActiveLook as _;
 use crate::motion::scroll::{self, Glide};
 use crate::motion::fill;
-use crate::motion::rows::listed;
+use crate::motion::rows::{drawn_last_frame, listed};
 use crate::records::Read;
 use crate::records::feed::Feed;
 
@@ -88,6 +90,40 @@ impl Line {
 			Line::None(words) => format!("none:{words}").into(),
 		}
 	}
+}
+
+/// A line with the key that tells it from the others while the list changes.
+#[derive(Clone)]
+struct Placed {
+	key: SharedString,
+	line: Line,
+}
+
+/// The lines as last listed, and how many times each has moved among the others that stayed.
+#[derive(Clone, Default)]
+struct Order {
+	scope: SharedString,
+	keys: Vec<SharedString>,
+	turns: HashMap<SharedString, u32>,
+}
+
+/// `lines` with a key each. A line that stays in the list but changes its order among those that
+/// stay gets a new key, so it goes where it stood and comes where it stands now, and no row jumps.
+fn tell_apart(lines: Vec<Line>, scope: &SharedString, window: &mut Window, cx: &mut App) -> Vec<Placed> {
+	let kept = window.use_keyed_state(ElementId::Name("search:order".into()), cx, |_, _| Order::default());
+	let bases: Vec<SharedString> = lines.iter().map(Line::key).collect();
+	let mut order = kept.read(cx).clone();
+	if order.scope != *scope || order.keys != bases {
+		if order.scope != *scope {
+			order = Order { scope: scope.clone(), ..Order::default() };
+		}
+		for at in moved_rows(&order.keys, &bases) {
+			*order.turns.entry(bases[at].clone()).or_default() += 1;
+		}
+		order.keys = bases.clone();
+		kept.update(cx, |kept, _| *kept = order.clone());
+	}
+	lines.into_iter().zip(bases).map(|(line, base)| Placed { key: order.turns.get(&base).map_or(base.clone(), |turn| format!("{base}~{turn}").into()), line }).collect()
 }
 
 /// What the sheet holds while it is drawn: its field, the chats ranked for the field's words, the
@@ -335,48 +371,62 @@ fn waiting_rows(row_h: Pixels, cx: &App) -> gpui_kit::Div {
 
 /// The list as `listed` draws it: each line in its own room, the chats that stay where they stand,
 /// those that go fading in place before their room shuts and those that come opening theirs first.
-/// The lit row is behind the menu's gliding fill.
+/// The lit row is behind the menu's gliding fill, which goes where its row goes.
 fn list(state: &Entity<SearchState>, (control, on_pick): (&PopupControl, &OnPick), window: &mut Window, cx: &mut App) -> AnyElement {
 	let (lines, scope, lit, row_hover) = {
 		let state = state.read(cx);
 		(state.lines(cx), SharedString::from(state.cursor.open_gen.to_string()), lit_id(&state.ids(), state.cursor.lit), cx.look().tokens.menu.row_hover)
 	};
-	let now: Vec<(&Line, bool)> = lines.iter().map(|line| (line, true)).collect();
+	let listed_height = cx.look().tokens.menu.row * lines.len() as f32;
+	let placed = tell_apart(lines, &scope, window, cx);
+	let now: Vec<(&Placed, bool)> = placed.iter().map(|line| (line, true)).collect();
 	let moving = Cell::new(false);
-	let slots = listed((NAME, &scope, true, false), &now, Line::key, |key| ElementId::Name(format!("room:{NAME}:{key}").into()), &moving, window, cx);
+	let slots = listed((NAME, &scope, true, false), &now, |line| line.key.clone(), |key| ElementId::Name(format!("room:{NAME}:{key}").into()), &moving, window, cx);
 	if moving.get() {
 		window.request_animation_frame();
 	}
-	let lit_child = slots.iter().position(|slot| slot.shown && matches!((&slot.row, &lit), (Line::Chat(lesson), Some(lit)) if lesson.id == *lit));
+	// The fill is measured on the frame before, so it is told the row's place in that frame's list:
+	// rows shut and gone since then do not move it onto another row.
+	let before = drawn_last_frame(NAME, slots.iter().map(|slot| slot.row.key.clone()).collect(), window, cx);
+	let lit_slot = slots.iter().position(|slot| slot.shown && matches!((&slot.row.line, &lit), (Line::Chat(lesson), Some(lit)) if lesson.id == *lit));
+	let picked = lit_slot.and_then(|at| before.as_ref()?.iter().position(|key| *key == slots[at].row.key));
+	let lit_fade = lit_slot.map_or(0., |at| slots[at].room.fade);
 	let parent = window.current_view();
-	let (mut index, mut lit_press) = (0_usize, 0.);
+	let (mut index, mut lit_press, mut above) = (0_usize, 0., 0_f32);
 	let mut rows: Vec<AnyElement> = Vec::new();
-	for slot in slots {
-		let id = ElementId::Name(format!("room:{NAME}:{}", slot.row.key()).into());
-		let line = match &slot.row {
-			Line::Head { space, name } => group_head(name.clone(), space, cx),
+	for (at, slot) in slots.into_iter().enumerate() {
+		let id = ElementId::Name(format!("room:{NAME}:{}", slot.row.key).into());
+		let line = match &slot.row.line {
+			Line::Head { name, .. } => group_head(name.clone(), tag_of(&slot.row.key), cx),
 			Line::Chat(lesson) if slot.shown => {
-				let (row, press) = chat_row(lesson.clone(), (index, lit_child.is_some_and(|at| rows.len() == at)), (state, parent), (control, on_pick), window, cx);
-				if lit_child.is_some_and(|at| rows.len() == at) {
+				let lit_here = lit_slot == Some(at);
+				let (row, press) = chat_row(lesson.clone(), (index, lit_here, tag_of(&slot.row.key)), (state, parent), (control, on_pick), window, cx);
+				if lit_here {
 					lit_press = press;
 				}
 				index += 1;
 				row
 			}
 			Line::Chat(lesson) => {
-				let (title, day) = row_words(lesson.clone(), cx);
+				let (title, day) = row_words(lesson.clone(), tag_of(&slot.row.key), cx);
 				row_frame(cx).gap(px(12.)).child(title).children(day).into_any_element()
 			}
 			Line::None(words) => empty_words(words, cx),
 		};
-		rows.extend(slot.room.row(&id, px(0.), line, window, cx));
+		rows.extend(slot.room.row_in_list(&id, px(0.), line, &mut above, window, cx));
 	}
 	// A held row takes the key's pressed white whole, so the menu's fill under it fades as that
-	// white comes in, and the squeezed row is the only box. The box is as tall as the lines it
-	// lists at least, so a list that grows has the sheet's edge ahead of the rows as their rooms
-	// open and none of their letters show cut; a shorter one holds its height while its rows leave.
-	let listed_height = cx.look().tokens.menu.row * lines.len() as f32;
-	fill::sliding_hover(NAME, v_flex().w_full().min_h(listed_height).children(rows), lit_child, row_hover.opacity(1. - lit_press), window, cx)
+	// white comes in, and the squeezed row is the only box. The fill comes in with a row that comes.
+	// The box is as tall as the lines it lists at least, so a list that grows has the sheet's edge
+	// ahead of the rows as their rooms open and none of their letters show cut; a shorter one holds
+	// its height while its rows leave.
+	fill::sliding_hover(NAME, v_flex().w_full().min_h(listed_height).children(rows), picked, row_hover.opacity((1. - lit_press) * lit_fade), window, cx)
+}
+
+/// What names a line's parts: its chat's id or its space's, and after a `~` how many times it has
+/// moved.
+fn tag_of(key: &str) -> &str {
+	key.split_once(':').map_or(key, |(_, tag)| tag)
 }
 
 /// The words that say there are no chats to list, on a line as tall as a row.
@@ -386,14 +436,14 @@ fn empty_words(words: &'static str, cx: &App) -> AnyElement {
 	row_frame(cx).child(Words::new(words, Role::Ui, cx.look().tokens.text.two).named(NAME, tag)).into_any_element()
 }
 
-/// A space's name over its chats.
-fn group_head(name: SharedString, space: &str, cx: &App) -> AnyElement {
-	row_frame(cx).child(Words::new(name, Role::Ui, cx.look().tokens.text.one).named(NAME, &format!("group-{space}")).cut()).into_any_element()
+/// A space's name over its chats, in the part named for `tag`.
+fn group_head(name: SharedString, tag: &str, cx: &App) -> AnyElement {
+	row_frame(cx).child(Words::new(name, Role::Ui, cx.look().tokens.text.one).named(NAME, &format!("group-{tag}")).cut()).into_any_element()
 }
 
 /// The chat `lesson`'s title, the words found in it brighter, and its day at its end, as the
-/// parts of its row.
-fn row_words(lesson: MatchedLesson, cx: &App) -> (AnyElement, Option<AnyElement>) {
+/// parts of its row, named for `tag`.
+fn row_words(lesson: MatchedLesson, tag: &str, cx: &App) -> (AnyElement, Option<AnyElement>) {
 	let tokens = &cx.look().tokens;
 	let (ink, quiet) = (tokens.text.one, tokens.text.two);
 	let found = HighlightStyle { color: Some(ink), font_weight: Some(FontWeight::MEDIUM), ..Default::default() };
@@ -402,8 +452,8 @@ fn row_words(lesson: MatchedLesson, cx: &App) -> (AnyElement, Option<AnyElement>
 	} else {
 		Words::new(lesson.title.clone(), Role::Ui, quiet).highlighted(lesson.highlights.into_iter().map(|range| (range, found)).collect())
 	};
-	let title = title.named(NAME, &format!("lesson-{}", lesson.id)).cut().tip_place(TipPlace::AboveWithin);
-	let day = (!lesson.day.is_empty()).then(|| div().flex_none().child(Words::new(lesson.day, Role::Ui, quiet).named(NAME, &format!("day-{}", lesson.id))).into_any_element());
+	let title = title.named(NAME, &format!("lesson-{tag}")).cut().tip_place(TipPlace::AboveWithin);
+	let day = (!lesson.day.is_empty()).then(|| div().flex_none().child(Words::new(lesson.day, Role::Ui, quiet).named(NAME, &format!("day-{tag}"))).into_any_element());
 	(div().flex_1().min_w_0().flex().child(title).into_any_element(), day)
 }
 
@@ -411,10 +461,10 @@ fn row_words(lesson: MatchedLesson, cx: &App) -> (AnyElement, Option<AnyElement>
 /// brighter, and its day at its end, and how far it is pressed. The pointer over it lights it; a
 /// press squeezes it as a key is squeezed and whitens it as a key is whitened, then opens the chat,
 /// and keeps the keys in the field.
-fn chat_row(lesson: MatchedLesson, (index, lit): (usize, bool), (state, parent): (&Entity<SearchState>, gpui_kit::EntityId), (control, on_pick): (&PopupControl, &OnPick), window: &mut Window, cx: &mut App) -> (AnyElement, f32) {
+fn chat_row(lesson: MatchedLesson, (index, lit, tag): (usize, bool, &str), (state, parent): (&Entity<SearchState>, gpui_kit::EntityId), (control, on_pick): (&PopupControl, &OnPick), window: &mut Window, cx: &mut App) -> (AnyElement, f32) {
 	let id = ctl(NAME, &format!("lesson-{}", lesson.id));
 	let (state, control, on_pick, chat_id, label) = (state.clone(), control.clone(), on_pick.clone(), lesson.id.clone(), lesson.title.clone());
-	let (title, day) = row_words(lesson, cx);
+	let (title, day) = row_words(lesson, tag, cx);
 	let hold = Hold::new(&id, window, cx);
 	let press = hold.amount(window, cx);
 	let wash = (press > 0.).then(|| pixel::notched_backdrop(press::white(press, cx), None));

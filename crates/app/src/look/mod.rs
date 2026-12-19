@@ -78,8 +78,9 @@ pub(crate) fn apply_appearance(spec: &AppearanceSpec, cx: &mut App) {
 	let mut tokens = derive_quiet_tokens(spec);
 	// The tint and the second ink belong to the open space, and the background is shown apart
 	// (`show_backdrop`), so a change of text size or face keeps them.
-	let (tint, spot, ground, backdrop, leaving) = (cx.look().tokens.tint, cx.look().tokens.active_spot, cx.look().tokens.ground, cx.look().backdrop.clone(), cx.look().leaving.clone());
+	let (tint, spot, ground, frost, backdrop, leaving) = (cx.look().tokens.tint, cx.look().tokens.active_spot, cx.look().tokens.ground, cx.look().tokens.frost, cx.look().backdrop.clone(), cx.look().leaving.clone());
 	tokens.ground = ground;
+	tokens.frost = frost;
 	tokens.follow_tint(tint);
 	tokens.active_spot = spot;
 	theme::apply(&tokens, cx);
@@ -105,6 +106,7 @@ pub(crate) fn show_backdrop(backdrop: Backdrop, darkness: f32, fade: bool, cx: &
 		look.leaving = leaving;
 	}
 	look.tokens.ground = ground;
+	look.tokens.frost = frost_shown(look);
 	look.tokens.follow_tint(look.tokens.tint);
 	look.backdrop = backdrop;
 	let tokens = &cx.look().tokens;
@@ -113,14 +115,26 @@ pub(crate) fn show_backdrop(backdrop: Backdrop, darkness: f32, fade: bool, cx: &
 	cx.refresh_windows();
 }
 
-/// Ends a background's fade once it has run, and says whether one still runs. Call it once per
-/// frame, before the page is drawn.
+/// Ends a background's fade once it has run, and says whether one still runs. A key's frost goes
+/// with the fade. Call it once per frame, before the page is drawn.
 pub(crate) fn follow_leaving(window: &mut Window, cx: &mut App) -> bool {
 	let Some(since) = cx.look().leaving.as_ref().map(|leaving| leaving.since) else { return false };
 	let share = since.at(cx.look().moves.backdrop, Duration::ZERO, Travel::Tone, window, cx);
 	let look = cx.global_mut::<Look>();
 	look.leaving = look.leaving.take().filter(|_| share < 1.).map(|leaving| Leaving { share, ..leaving });
+	let frost = frost_shown(look);
+	if look.tokens.frost != frost {
+		look.tokens.frost = frost;
+		look.tokens.follow_tint(look.tokens.tint);
+	}
 	share < 1.
+}
+
+/// How much frost a key lays as the window shows its background now: the ground's, or while a
+/// background fades out, its own giving way to the next one's as the next one shows.
+fn frost_shown(look: &Look) -> f32 {
+	let next = look.tokens.ground.frost();
+	look.leaving.as_ref().map_or(next, |leaving| leaving.ground.frost() + (next - leaving.ground.frost()) * leaving.share)
 }
 
 /// Follows the open page's space color `color`: its second ink at once, and the window's tint,

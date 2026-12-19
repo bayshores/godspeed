@@ -118,8 +118,15 @@ fn slide(id: &str, list: Div, picked: Option<usize>, (mv, fade): (Move, Move), (
 			// when its place is within a few points of where the fill stood, though a row above it
 			// is gone from the list and its index has moved.
 			let following = stood.filter(|stood| near(stood.aimed, stood.drawn, 0.5) && (row == stood.row || near(target, stood.drawn, 10.)));
-			let aim = following.map_or(target, |stood| Bounds { origin: target.origin + (target.origin - stood.seen.origin), size: target.size });
-			let at = to("slide", aim, if following.is_some() || from_none || picked.is_none() { Move::NONE } else { mv }, Travel::Place, window, cx);
+			// A fill still on its way to a row that glides is not sent on a glide of its own, which
+			// starts again each frame the row moves and so trails it: it closes on the row by a share
+			// of the way it has left, until it has joined it.
+			let catching = stood.filter(|stood| following.is_none() && !near(target, stood.seen, 0.5) && near(target, stood.seen, MOST_A_ROW_MOVES));
+			let aim = following.or(catching).map_or(target, |stood| Bounds { origin: target.origin + (target.origin - stood.seen.origin), size: target.size });
+			let at = match catching {
+				Some(stood) => to("slide", Bounds { origin: aim.origin + (stood.drawn.origin - stood.aimed.origin) * CLOSING_ON, size: aim.size }, Move::NONE, Travel::Place, window, cx),
+				None => to("slide", aim, if following.is_some() || from_none || picked.is_none() { Move::NONE } else { mv }, Travel::Place, window, cx),
+			};
 			let placed = match press {
 				Some(press) => div().absolute().w(at.size.width).h(at.size.height).child(squeezed_as(shape(at), press)),
 				None => shape(at).absolute(),
@@ -142,6 +149,14 @@ fn slide(id: &str, list: Div, picked: Option<usize>, (mv, fade): (Move, Move), (
 	});
 	div().id(id).relative().children(fill).child(list).into_any_element()
 }
+
+/// The most, in points, that a row a fill is on moves in one frame and is still told from another
+/// row picked.
+const MOST_A_ROW_MOVES: f32 = 30.;
+
+/// The share of the way behind its row that a fill closing on a gliding row keeps each frame: a
+/// tenth is left after about twelve, as long as a glide at hover speed.
+const CLOSING_ON: f32 = 0.82;
 
 /// Whether two places are the same, to within `points`.
 fn near(one: Bounds<Pixels>, other: Bounds<Pixels>, points: f32) -> bool {

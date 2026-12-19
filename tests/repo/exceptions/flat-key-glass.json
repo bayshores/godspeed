@@ -1,3 +1,3 @@
 {
-	"crates/app/src/kit/ask/quick_check.rs": "Once a quick check is graded, its choices are no longer pressed but a record of the answer, flat like the right and wrong washes beside them; a choice neither right nor picked keeps the tile's plain tone so it reads as the row it was."
+	"crates/app/src/kit/ask/quick_check.rs": "A choice row is a Key, open or graded: the tile's fill is the color an open row's fill glides from and back to as it is picked and graded, and it goes to Key::fill, where the row's own glass keeps its light, rim and frost (rest_glass in kit/key_ranks.rs), so no row is painted flat."
 }

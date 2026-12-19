@@ -57,8 +57,10 @@ pub(super) struct Tag {
 	pub(super) said: bool,
 	/// The bar's look has no room for this tab's tags, so the tab leaves them out.
 	pub(super) no_room: bool,
-	/// How much of it shows, 0 to 1, on its way to leaving or coming back.
-	pub(super) shown: f32,
+	/// How open its room is, 0 to 1, on its way to leaving or coming back.
+	pub(super) room: f32,
+	/// How much of its words show, 0 to 1: only once its room is nearly open (`motion::room`).
+	pub(super) fade: f32,
 }
 
 impl Tag {
@@ -114,11 +116,11 @@ pub(super) fn tabs(parts: &FrameParts, open_space: Option<&str>, crumb_in_space:
 		let fresh = parts.new_files.get(&space.id).copied().unwrap_or_default();
 		let mut tags = Vec::new();
 		if fresh > 0 {
-			tags.push(Tag { thing: format!("work-{}", space.id), words: format!("{fresh} New").into(), said: false, no_room, shown: 1. });
+			tags.push(Tag { thing: format!("work-{}", space.id), words: format!("{fresh} New").into(), said: false, no_room, room: 1., fade: 1. });
 		}
 		if let Some(days) = parts.space_days.get(&space.id) {
 			let said = parts.days_said.as_ref() == Some(&days.deadline);
-			tags.push(Tag { thing: format!("days-{}", space.id), words: days.words.clone(), said, no_room, shown: 1. });
+			tags.push(Tag { thing: format!("days-{}", space.id), words: days.words.clone(), said, no_room, room: 1., fade: 1. });
 		}
 		// Its width in Medium, rounded up a point, so pixel snapping never cuts a name that fits.
 		let whole = f32::from(bar_width_of(&space.name, Role::Ui, true, window, cx)).ceil() + 1.;
@@ -162,7 +164,7 @@ pub(super) fn grows(tab: &Tab, name: f32, at_rest: bool, window: &Window, cx: &A
 /// The room after a tab's name that comes and goes, its tags and the open space's `⋮`: as much of
 /// each as shows, or at rest as much as will show.
 fn tail_width(tab: &Tab, at_rest: bool, window: &Window, cx: &App) -> f32 {
-	let share = |tag: &Tag| if !at_rest { tag.shown } else if tag.leaves() { 0. } else { 1. };
+	let share = |tag: &Tag| if !at_rest { tag.room } else if tag.leaves() { 0. } else { 1. };
 	let tags: f32 = tab.tags.iter().map(|tag| (INSIDE_GAP + f32::from(bar_width_of(&tag.words, Role::Ui, false, window, cx))) * share(tag)).sum();
 	let more = if !at_rest { tab.more } else if tab.has_more() { 1. } else { 0. };
 	tags + BAR_MORE_W * more
@@ -183,10 +185,10 @@ pub(super) fn tab_tile(frame: Option<&Entity<Frame>>, tab: &Tab, crumb: Option<A
 	// On the lit glass, which the pointer brightens further, the tags take the name's ink to keep the
 	// words' floor.
 	let tag_ink = if tab.open { ink } else { quiet };
-	let tags = tab.tags.iter().filter(|tag| tag.shown > 0.).map(|tag| {
+	let tags = tab.tags.iter().filter(|tag| tag.room > 0.).map(|tag| {
 		// Kept in its box at rest too, so a tag that sets out to leave as the row moves is already there.
 		let words = Words::new(tag.words.clone(), Role::Ui, tag_ink).fixed().named("nav", &tag.thing);
-		bar_tile::sharing(words, &tag.thing, f32::from(bar_width_of(&tag.words, Role::Ui, false, window, cx)), tag.shown)
+		bar_tile::sharing(words, &tag.thing, f32::from(bar_width_of(&tag.words, Role::Ui, false, window, cx)), (tag.room, tag.fade))
 	});
 	let tags: Vec<AnyElement> = tags.collect();
 	let name_box = div().w(name_w).min_w_0().flex_shrink(1.).flex().child(name);

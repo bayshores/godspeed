@@ -3,7 +3,7 @@
 //! page has them, then Close. It comes and goes as one piece: one room opens from the key
 //! (`top_bar/page_words.rs`), the field's part and its keys' part of it in step, and the field and
 //! its keys fade in together once the room is nearly open; closing, they fade out together where
-//! they stand, more quickly, as the room shuts, before it reaches the keys. The page does the
+//! they stand, more quickly, while the room holds, and only then does it shut. The page does the
 //! finding.
 
 use std::rc::Rc;
@@ -12,13 +12,12 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::h_flex;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Entity, MouseButton, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, MouseButton, TestSupportExt as _, Window, div, px};
 
-use super::top_bar::{BarWord, between_looks};
+use super::top_bar::{BarWord, FADE_BACK, between_looks};
 use crate::kit::words::{Role, Words, bar_width_of};
 use crate::kit::{bar_tile, clipping, ctl, field, glass, pixel};
 use crate::look::ActiveLook as _;
-use crate::look::moves::{Curve, Move};
 use crate::motion::{self, Travel};
 
 pub(super) type OnBar = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -66,18 +65,6 @@ impl FindSizes {
 /// whole but for a few points, so no key shows cut as they fade in.
 const OPEN_ENOUGH: f32 = 0.92;
 
-/// The field and its keys fading out: even, so no frame at 120 a second changes them by more than
-/// a tenth, and over before the shutting room reaches the keys.
-const LEAVE: Move = Move::ms(90, Curve::Linear);
-
-/// Find's room on its way between the key and the open field: its width last drawn, and whether it
-/// was shutting then.
-#[derive(Clone, Copy, Default)]
-struct Way {
-	width: f32,
-	closing: bool,
-}
-
 /// Find as one of the page's words, at its width at rest: the word, or the field with what is
 /// beside it.
 pub(super) fn bar_find(find: BarFind, window: &Window, cx: &App) -> BarWord {
@@ -94,7 +81,7 @@ pub(super) fn bar_find(find: BarFind, window: &Window, cx: &App) -> BarWord {
 	sizes.tail_w = bar_tile::GAP + sizes.said_slot() + steps_w + square;
 	let open = find.field.is_some();
 	let width = if open { field_w + sizes.tail_w } else { closed_w };
-	BarWord::growing("head:find", width, open, move |shown_w, window, cx| find_tile(&find, sizes, shown_w, window, cx))
+	BarWord::growing("head:find", width, open, move |way, window, cx| find_tile(&find, sizes, way, window, cx))
 }
 
 /// The field's width, `wide` of the way from the compact look's to the wide look's.
@@ -147,24 +134,27 @@ fn find_well(field: &Entity<InputState>, well_w: f32, (find_op, tone): (f32, f32
 		.into_any_element()
 }
 
-fn find_tile(find: &BarFind, sizes: FindSizes, shown_w: Option<f32>, window: &mut Window, cx: &mut App) -> AnyElement {
+/// Find drawn at `way`: its width on screen and whether it is on its way back to the key, while
+/// its room travels or holds for its fade.
+fn find_tile(find: &BarFind, sizes: FindSizes, way: Option<(f32, bool)>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let Some(field) = &find.field else {
 		let open = find.on_open.clone();
 		return bar_tile::words("head", "find", "Find", cx).tip(find.label).on_click(move |_, window, cx| open(window, cx)).into_any_element();
 	};
 	let total_w = sizes.field_w + sizes.tail_w;
-	let growing = shown_w.filter(|&w| w < total_w - 0.5);
-	let (share, closing) = room_share(sizes, growing, window, cx);
+	let closing = way.is_some_and(|(_, back)| back);
+	let growing = way.filter(|&(w, _)| closing || w < total_w - 0.5).map(|(w, _)| w);
+	let share = room_share(sizes, growing);
 	let well_w = match growing {
 		None => sizes.field_w,
-		// Shutting, the keys keep their place while they fade, and the room is taken from the field
+		// Shutting, once they have faded, the keys keep their place and the room is taken from the field
 		// down to the key's width before it reaches them.
 		Some(w) if closing => (w - sizes.tail_w).max(sizes.closed_w.min(w)),
 		Some(_) => sizes.closed_w + share * (sizes.field_w - sizes.closed_w),
 	};
 	let tail_room = growing.map_or(sizes.tail_w, |w| (w - well_w).max(0.));
 	let whole = growing.is_none() || (!closing && share >= OPEN_ENOUGH);
-	let tone = motion::to("head:find-tone", if whole { 1_f32 } else { 0. }, if whole { cx.look().moves.key } else { LEAVE }, Travel::Tone, window, cx).clamp(0., 1.);
+	let tone = motion::to("head:find-tone", if whole { 1_f32 } else { 0. }, if whole { cx.look().moves.key } else { FADE_BACK }, Travel::Tone, window, cx).clamp(0., 1.);
 	// The key's word shows again only as the room is all but shut, the same way back.
 	let find_op = growing.map_or(0., |_| (1. - share * (sizes.field_w - sizes.closed_w) / 28.).clamp(0., 1.));
 	let tokens = &cx.look().tokens;
@@ -232,23 +222,11 @@ fn find_tile(find: &BarFind, sizes: FindSizes, shown_w: Option<f32>, window: &mu
 	h_flex().flex_none().items_center().child(well).child(tail).into_any_element()
 }
 
-/// How far open Find's room is on its way, 0 at the key's width and 1 at the open field's, and
-/// whether it is shutting. It opens to the field with its keys, the count coming later with a
-/// word. At rest it is open.
-fn room_share(sizes: FindSizes, growing: Option<f32>, window: &mut Window, cx: &mut App) -> (f32, bool) {
+/// How far open Find's room is on its way, 0 at the key's width and 1 at the open field's. It
+/// opens to the field with its keys, the count coming later with a word. At rest it is open.
+fn room_share(sizes: FindSizes, growing: Option<f32>) -> f32 {
 	let open_w = sizes.field_w + sizes.tail_w;
 	let width = growing.unwrap_or(open_w);
-	let way = window.use_keyed_state(ElementId::Name("head:find-way".into()), cx, |_, _| Way::default());
-	let was = *way.read(cx);
-	// Two draws of one frame see the same width, which keeps the way it had.
-	let closing = if width < was.width - 0.01 {
-		true
-	} else if width > was.width + 0.01 {
-		false
-	} else {
-		was.closing
-	};
-	way.update(cx, |way, _| *way = Way { width, closing });
 	let full = open_w - sizes.said_slot();
-	(((width - sizes.closed_w) / (full - sizes.closed_w).max(1.)).clamp(0., 1.), closing)
+	((width - sizes.closed_w) / (full - sizes.closed_w).max(1.)).clamp(0., 1.)
 }

@@ -13,7 +13,7 @@ use crate::look::ActiveLook as _;
 use crate::look::moves::{Curve, Move};
 
 /// How open a coming part's room is before the part starts to fade in.
-const OPEN_BEFORE_FADE: f32 = 0.88;
+pub(crate) const OPEN_BEFORE_FADE: f32 = 0.88;
 
 /// How much of a going part still shows when its room starts to close: too little to read, so no
 /// letter is cut while it shows.
@@ -33,9 +33,9 @@ pub(super) const CLOSE: Move = Move::ms(125, Curve::Bezier(0.2, 0.05, 0.8, 1.));
 pub(crate) struct Room {
 	shown: bool,
 	/// How open its room is, 0 to 1.
-	pub(super) room: f32,
+	pub(crate) room: f32,
 	/// How much of the part shows, 0 to 1.
-	pub(super) fade: f32,
+	pub(crate) fade: f32,
 	/// Whether the row's box takes its height from its content at once, because the content moves
 	/// by rooms of its own.
 	follows: bool,
@@ -51,12 +51,21 @@ impl Room {
 	/// rest.
 	pub(crate) fn of(id: &ElementId, shown: bool, window: &mut Window, cx: &mut App) -> Room {
 		let key = cx.look().moves.key;
+		let room = |open: bool, window: &mut Window, cx: &mut App| to("room", if open { 1. } else { 0. }, if shown { key } else { CLOSE }, Travel::Place, window, cx);
+		Room::moved_by(id, shown, (room, false), window, cx)
+	}
+
+	/// The same for a part whose room moves on its own: `room` sends it open or shut and gives how
+	/// open it is. With `at_once` the fade is at its end on this frame too.
+	pub(crate) fn moved_by(id: &ElementId, shown: bool, (room, at_once): (impl FnOnce(bool, &mut Window, &mut App) -> f32, bool), window: &mut Window, cx: &mut App) -> Room {
+		let key = cx.look().moves.key;
 		let (fade, room) = window.with_element_namespace(id.clone(), |window| {
 			// The fade as last drawn, which keeps the room open while the part still shows.
 			let last = window.use_keyed_state("last-share", cx, |_, _| 0_f32);
-			let open = shown || *last.read(cx) > SHUT_AFTER_FADE;
-			let room = to("room", if open { 1. } else { 0. }, if shown { key } else { CLOSE }, Travel::Place, window, cx);
-			let fade = to("shown", if shown && room >= OPEN_BEFORE_FADE { 1. } else { 0. }, if shown { key } else { LEAVE }, Travel::Tone, window, cx);
+			let open = shown || (*last.read(cx) > SHUT_AFTER_FADE && !at_once);
+			let room = room(open, window, cx);
+			let fade_move = if at_once { Move::NONE } else if shown { key } else { LEAVE };
+			let fade = to("shown", if shown && room >= OPEN_BEFORE_FADE { 1. } else { 0. }, fade_move, Travel::Tone, window, cx);
 			last.update(cx, |last, _| *last = fade);
 			(fade, room)
 		});
@@ -102,6 +111,31 @@ impl Room {
 	/// line added or a sentence rewrapped, so the rows below slide rather than jump. A row that is no
 	/// longer shown takes no press. None once it has gone.
 	pub(crate) fn row(self, id: &ElementId, gap: Pixels, row: AnyElement, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+		self.boxed(id, gap, row, |height| height, window, cx)
+	}
+
+	/// `row` for one of the rooms of a list in order, whose heights are rounded together: `above` is
+	/// the exact height of the rooms before it, and the room's box takes the rounded total of them
+	/// and itself less the rounded total of them. Rounded by itself each room would change by a
+	/// device pixel on the same frame as the rest, so the rows below would step by all of them.
+	pub(crate) fn row_in_list(self, id: &ElementId, gap: Pixels, row: AnyElement, above: &mut f32, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+		let pixel = 1. / window.scale_factor();
+		let snapped = |height: f32| (height / pixel).round() * pixel;
+		self.boxed(
+			id,
+			gap,
+			row,
+			|height| {
+				let before = snapped(*above);
+				*above += f32::from(height);
+				px(snapped(*above) - before)
+			},
+			window,
+			cx,
+		)
+	}
+
+	fn boxed(self, id: &ElementId, gap: Pixels, row: AnyElement, round: impl FnOnce(Pixels) -> Pixels, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 		if !self.drawn() {
 			return None;
 		}
@@ -114,6 +148,7 @@ impl Room {
 			Some(own) => Some(px(window.with_element_namespace(id.clone(), |window| to("height", f32::from(own), key, Travel::Place, window, cx))) * self.room),
 			None => (self.room < 1.).then_some(px(0.)),
 		};
+		let height = height.map(round);
 		let inner = div().w_full().flex_none().on_children_prepainted(move |children, window, cx| {
 			let Some(own) = children.first().map(|child| child.size.height) else { return };
 			if *measured.read(cx) != Some(own) {

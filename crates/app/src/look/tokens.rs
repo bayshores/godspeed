@@ -28,6 +28,9 @@ pub(crate) struct Tokens {
 	pub(crate) tint: Hsla,
 	/// What lies under the glass for the background being drawn (`look::ground`).
 	pub(crate) ground: Ground,
+	/// How much of its frost a key lays under its fill this frame: the ground's (`Ground::frost`),
+	/// and while one background fades into another, the old one's giving way to it with the fade.
+	pub(crate) frost: f32,
 	pub(crate) glass: GlassLooks,
 	pub(crate) fonts: Fonts,
 	pub(crate) type_: TypeScale,
@@ -109,8 +112,8 @@ impl Tokens {
 
 	/// Takes the window's tint as drawn this frame: the words, the keyboard's ring and the traces of
 	/// the space's color on the lit tile and the lesson follow it. The quiet words are judged on the
-	/// page over the ground in place, and a key's glass is made for that ground, so call it again
-	/// when the ground changes.
+	/// page over the ground in place, and a key's glass is frosted by `frost`, so call it again when
+	/// either changes.
 	pub(crate) fn follow_tint(&mut self, color: Hsla) {
 		self.tint = color;
 		self.text = super::quiet::words_on(color, self.page());
@@ -122,7 +125,7 @@ impl Tokens {
 		self.switch.knob_off = self.text.two;
 		self.drop.words = self.text.two;
 		self.error_ink = self.panel_ink(self.status.wrong, self.menu.fill, self.menu.row_hover);
-		self.glass = super::quiet::glass_looks(color, self.ground);
+		self.glass = super::quiet::glass_looks(color, self.frost);
 	}
 }
 

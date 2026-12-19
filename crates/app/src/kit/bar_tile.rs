@@ -24,11 +24,12 @@ pub(crate) const INSIDE_GAP: f32 = 8.;
 pub(crate) const ICON: f32 = 18.;
 
 /// A part of a tile on its way in or out, as a tab's tag or a word's key cap, by its `name`: it and
-/// the gap before it take `shown` of their `room`, and it fades with them; whole, it takes its own
-/// width. The box clips the part on purpose while it is on its way.
-pub(crate) fn sharing(part: impl IntoElement, name: &str, room: f32, shown: f32) -> AnyElement {
+/// the gap before it take `open` of their `room`, and it shows `fade` of itself; whole, it takes its
+/// own width. The box clips the part on purpose while it is on its way.
+pub(crate) fn sharing(part: impl IntoElement, name: &str, room: f32, (open, fade): (f32, f32)) -> AnyElement {
 	let el = clipping(div(), &format!("bar-share:{name}")).flex_none();
-	let el = if shown < 1. { el.ml(px(-INSIDE_GAP * (1. - shown))).w(px(room * shown)).opacity(shown) } else { el };
+	let el = if open < 1. { el.ml(px(-INSIDE_GAP * (1. - open))).w(px(room * open)) } else { el };
+	let el = if fade < 1. { el.opacity(fade) } else { el };
 	el.child(part).test_support().into_any_element()
 }
 
