@@ -3,8 +3,9 @@
 
 use std::sync::OnceLock;
 
-use gpui_kit::{Bounds, Hsla, Pixels};
-use image::Rgba;
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{AnyWindowHandle, Bounds, ElementId, HeadlessAppContext, Hsla, Pixels, px};
+use image::{Rgba, RgbaImage};
 
 use crate::headless::Picture;
 use crate::look::derive_theme::{contrast_of_luminance, luminance_of_linear, to_linear};
@@ -82,6 +83,52 @@ pub(super) fn painted_over(ink: Hsla, ground: Rgba<u8>) -> Rgba<u8> {
 	let ink = ink.to_rgb();
 	let channel = |top: f32, bottom: u8| (top * 255. * ink.a + f32::from(bottom) * (1. - ink.a)).round().clamp(0., 255.) as u8;
 	Rgba([channel(ink.r, ground.0[0]), channel(ink.g, ground.0[1]), channel(ink.b, ground.0[2]), 255])
+}
+
+/// Where the part named `name` is drawn now, if it is.
+pub(super) fn bounds_of(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) -> Option<Bounds<Pixels>> {
+	cx.update_window(window, |_, window, _| window.try_find(ElementId::Name(name.to_owned().into())).map(|found| found.bounds())).unwrap()
+}
+
+/// The window as it is drawn now.
+pub(super) fn picture_of(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Picture {
+	let image = cx.capture_screenshot(window).unwrap();
+	let scale = image.width() as f32 / f32::from(cx.update_window(window, |_, window, _| window.viewport_size().width).unwrap());
+	Picture { image, scale }
+}
+
+/// How much ink the words in `words` show: the sum of how far each pixel of their box is from the
+/// glass just left of it, so a fade changes it by nearly the share it fades by.
+pub(super) fn ink_in(picture: &Picture, words: Bounds<Pixels>) -> u64 {
+	let glass = sample_pixel(picture, words.left() - px(2.), words.top() + words.size.height / 2.);
+	pixels_in(picture, words).into_iter().map(|pixel| u64::from(max_channel_diff(pixel, glass))).sum()
+}
+
+/// The part of `picture` inside `bounds`, at half its size, one frame of a film.
+pub(super) fn crop(picture: &Picture, bounds: Bounds<Pixels>) -> RgbaImage {
+	let at = |value: Pixels| (f32::from(value) * picture.scale).round().max(0.) as u32;
+	let (left, top) = (at(bounds.left()).min(picture.image.width() - 1), at(bounds.top()).min(picture.image.height() - 1));
+	let (width, height) = (at(bounds.size.width).min(picture.image.width() - left).max(1), at(bounds.size.height).min(picture.image.height() - top).max(1));
+	let part = image::imageops::crop_imm(&picture.image, left, top, width, height).to_image();
+	image::imageops::resize(&part, (width / 2).max(1), (height / 2).max(1), image::imageops::FilterType::Lanczos3)
+}
+
+/// Keeps `frames` side by side, `columns` to a row, as the picture `name`, for a person to look at.
+pub(super) fn keep_film(name: &str, frames: &[RgbaImage], columns: usize) {
+	let Some(first) = frames.first() else { return };
+	let (width, height) = (first.width(), first.height());
+	let rows = frames.len().div_ceil(columns) as u32;
+	let mut sheet = RgbaImage::from_pixel((width + 4) * columns as u32, (height + 4) * rows, Rgba([72, 72, 76, 255]));
+	for (at, frame) in frames.iter().enumerate() {
+		image::imageops::overlay(&mut sheet, frame, i64::from((at % columns) as u32 * (width + 4)), i64::from((at / columns) as u32 * (height + 4)));
+	}
+	crate::headless::keep(&sheet, name);
+}
+
+/// How many of `inks` (frames of words, by `ink_in`) are between a tenth and nine tenths of `full`:
+/// the frames a fade is seen in.
+pub(super) fn mid_frames(inks: impl IntoIterator<Item = u64>, full: u64) -> usize {
+	inks.into_iter().filter(|ink| ink * 10 > full && ink * 10 < full * 9).count()
 }
 
 #[cfg(test)]

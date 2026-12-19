@@ -2,6 +2,7 @@
 //! row with model picker and Ask/Study actions (`writing`).
 
 pub(crate) mod quick_check;
+mod quick_check_motion;
 pub(crate) mod writing;
 
 /// Test-id page prefix shared by composer widgets.

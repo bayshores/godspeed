@@ -15,9 +15,10 @@ use gs_base::fsx::write_atomic;
 use gs_base::ids;
 use gs_json::json;
 
+use super::pixels::{bounds_of, crop, ink_in, keep_film, max_channel_diff, mid_frames, picture_of, sample_pixel};
 use super::progress_views::{FULL, progress_full};
 use super::reach::click_in_sight;
-use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, hide_sidebar, open_in, settle, tab_order, views};
+use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, hide_sidebar, open_in, settle, step_frame, tab_order, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
@@ -172,11 +173,9 @@ fn study_composer_typed_plain_chat_and_lesson_pass_layout() {
 	}
 }
 
-#[test]
-fn quick_check_chip_opens_inline_and_grades_in_space_with_the_next_question_under_the_verdict() {
-	let (mut cx, window, frame) = open_space_composer(1440., true);
-	hide_sidebar(&mut cx, window);
-	let item = crate::records::lesson_questions::review_pending_question(&json!({
+/// A due review question with three choices, the first right.
+fn due_question() -> crate::records::lesson::PendingQuestion {
+	crate::records::lesson_questions::review_pending_question(&json!({
 		"of": { "chatId": "chat_1", "messageId": "m1", "toolCallId": "q1" },
 		"nodeId": "tpc_bayes",
 		"topic": "Bayes' rule",
@@ -191,7 +190,14 @@ fn quick_check_chip_opens_inline_and_grades_in_space_with_the_next_question_unde
 			"explanation": "With a 1% prior, $0.99 \\times 0.05 = 0.0495$ false positives outweigh about $0.01$ true positives."
 		}
 	}))
-	.expect("valid review question");
+	.expect("valid review question")
+}
+
+#[test]
+fn quick_check_chip_opens_inline_and_grades_in_space_with_the_next_question_under_the_verdict() {
+	let (mut cx, window, frame) = open_space_composer(1440., true);
+	hide_sidebar(&mut cx, window);
+	let item = due_question();
 	cx.update(|cx| {
 		let ask = frame.read(cx).ask_page().clone();
 		ask.update(cx, |ask, cx| ask.set_quick_check_fixture(vec![item.clone(), item], false, cx));
@@ -213,6 +219,73 @@ fn quick_check_chip_opens_inline_and_grades_in_space_with_the_next_question_unde
 	assert!(shown(&mut cx, "txt:study:quick-a1-verdict"), "the last verdict stays too");
 	assert!(!shown(&mut cx, "txt:study:quick-q"), "no question is left to open");
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("study", "quick-close")).is_some()).unwrap(), "Close is the one key that ends the card");
+}
+
+/// Answering a Quick check question changes its parts by motion: the choice's fill glides to its
+/// verdict color, the verdict's room opens before the verdict rises in, and the count of "1 of 2"
+/// gives way to "2 of 2" with no frame empty.
+#[test]
+fn answering_a_quick_check_glides_the_fill_opens_then_shows_the_verdict_and_crossfades_the_count() {
+	let (mut cx, window, frame) = open_space_composer(1440., false);
+	hide_sidebar(&mut cx, window);
+	let item = due_question();
+	cx.update(|cx| {
+		let ask = frame.read(cx).ask_page().clone();
+		ask.update(cx, |ask, cx| ask.set_quick_check_fixture(vec![item.clone(), item], false, cx));
+	});
+	settle(&mut cx, window);
+	click_and_settle(&mut cx, window, ctl("progress", "quick-check"));
+	let row = |cx: &mut HeadlessAppContext| bounds_of(cx, window, "ctl:study:quick-choice-0").or_else(|| bounds_of(cx, window, "ctl:study:quick-a0-choice-0"));
+	let first = picture_of(&mut cx, window);
+	let at = row(&mut cx).expect("the choice is drawn");
+	let x = at.left() + px(5.);
+	let count = |cx: &mut HeadlessAppContext, picture: &headless::Picture, name: &str| bounds_of(cx, window, name).map_or(0, |words| ink_in(picture, words));
+	// What a room shows of the words in it.
+	let shown = |cx: &mut HeadlessAppContext, picture: &headless::Picture, (room, words): (&str, &str)| match (bounds_of(cx, window, room), bounds_of(cx, window, words)) {
+		(Some(room), Some(words)) => ink_in(picture, words.intersect(&room)),
+		_ => 0,
+	};
+	let (one_of_two, _) = (count(&mut cx, &first, "txt:study:quick-count"), ());
+	assert!(one_of_two > 100, "the count shows at rest ({one_of_two})");
+	cx.update_window(window, |_, window, cx| window.click(ctl("study", "quick-choice-0"), cx)).unwrap();
+	let card = bounds_of(&mut cx, window, "reg:study:quick-check").expect("the card is drawn");
+	let (mut film, mut stills) = (Vec::new(), Vec::new());
+	for at in 0..90 {
+		step_frame(&mut cx, window);
+		let picture = picture_of(&mut cx, window);
+		if at % 3 == 0 && at < 54 {
+			stills.push(crop(&picture, gpui_kit::Bounds::new(card.origin - gpui_kit::point(px(10.), px(10.)), card.size + gpui_kit::size(px(20.), px(260.)))));
+		}
+		let fill = row(&mut cx).map(|at| sample_pixel(&picture, x, at.top() + at.size.height / 2.));
+		let verdict_room = bounds_of(&mut cx, window, "glide:quick:a0-verdict").map(|room| f32::from(room.size.height));
+		let verdict = shown(&mut cx, &picture, ("glide:quick:a0-verdict", "txt:study:quick-a0-verdict"));
+		let (new, old) = (count(&mut cx, &picture, "txt:study:quick-count"), count(&mut cx, &picture, "txt:study-leaving-0:quick-count"));
+		film.push((fill, verdict_room, verdict, (new, old)));
+	}
+	keep_film("quick-check-answer", &stills, 6);
+	let fills: Vec<_> = film.iter().filter_map(|frame| frame.0).collect();
+	let after = *fills.last().expect("the choice is drawn after answering");
+	let whole = u32::from(max_channel_diff(fills[0], after));
+	assert!(whole >= 6, "the choice's fill did not change by answering ({fills:?})");
+	// The washes are faint, a few levels of a channel, so no step is more than two fifths of it.
+	let steps = fills.windows(2).map(|pair| u32::from(max_channel_diff(pair[0], pair[1]))).max().unwrap_or(0);
+	assert!(steps * 10 <= whole * 4, "the choice's fill changed {steps} of {whole} in one frame: {fills:?}");
+	let last = film.last().expect("frames were drawn");
+	let (room, ink) = (last.1.expect("the verdict's room is drawn"), last.2);
+	assert!(ink > 100, "the verdict shows once the answer is in ({ink})");
+	let open = film.iter().position(|frame| frame.1.is_some_and(|height| height >= room * 0.85)).expect("the verdict's room opened");
+	assert!(film[open].2 * 10 <= ink * 3, "the verdict shows {} of {ink} of its words as its room opens", film[open].2);
+	assert!(mid_frames(film.iter().map(|frame| frame.2), ink) >= 5, "the verdict rose in over {} frames only", mid_frames(film.iter().map(|frame| frame.2), ink));
+	let opening = film.iter().filter(|frame| frame.1.is_some_and(|height| height > 0.5 && height < room - 0.5)).count();
+	assert!(opening >= 5, "the verdict's room opened in {opening} frames only");
+	let (new, old): (Vec<u64>, Vec<u64>) = film.iter().map(|frame| frame.3).unzip();
+	let both = new.iter().zip(&old).filter(|(new, old)| **new > 0 && **old > 0).count();
+	assert!(both >= 5, "the old count and the new were drawn together on {both} frames only");
+	let least = new.iter().zip(&old).filter(|(_, old)| **old > 0).map(|(new, old)| new + old).min().unwrap_or(u64::MAX);
+	assert!(least * 2 >= one_of_two, "a frame of the count change showed {least} of its {one_of_two}");
+	assert_eq!(old.last(), Some(&0), "the old count is still drawn once the change is over");
+	settle(&mut cx, window);
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the Quick check asked for frames at rest");
 }
 
 #[test]

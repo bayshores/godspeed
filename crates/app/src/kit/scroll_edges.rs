@@ -1,13 +1,17 @@
 //! A scrolling region whose clipped edges fade into an opaque surface behind it, or into the
 //! panel's glass of a part over words, and end hard over any other glass. A vertical
 //! one keeps a gutter beside it for its thin 8 px scrollbar, so the bar never lies on what it scrolls.
+//! A fade comes in as the scroll leaves an edge and goes out as it reaches it, on the look's key
+//! move, and asks for frames only while it does.
 
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Div, Hsla, Pixels, Point, ScrollHandle, TestSupportExt as _, canvas, div, px};
+use gpui_kit::{AnyElement, Div, ElementId, Hsla, Pixels, Point, ScrollHandle, TestSupportExt as _, canvas, div, px};
 
 use super::pixel::{DitherEdge, paint_dither, paint_panel_fade};
 use super::reg;
+use crate::look::ActiveLook as _;
+use crate::motion::{Travel, to};
 
 /// The scrollbar's width, which the theme gives every bar.
 pub(crate) const SCROLLBAR_W: f32 = 8.;
@@ -50,6 +54,7 @@ pub(crate) fn with_panel_fades(scrolling: impl IntoElement, handle: &ScrollHandl
 
 /// The region `scrolling` in a part over words with its fades alone, for a part whose padding
 /// leaves no room for a scrollbar clear of its edge.
+#[track_caller]
 pub(crate) fn under_panel_fades(scrolling: impl IntoElement, handle: &ScrollHandle) -> Div {
 	shown(scrolling, handle, FadeInto::Panel, EndRoom::default())
 }
@@ -68,31 +73,54 @@ fn faded(scrolling: impl IntoElement, handle: &ScrollHandle, into: FadeInto, roo
 	div().flex().flex_row().min_h_0().child(shown).child(gutter)
 }
 
+#[track_caller]
 fn shown(scrolling: impl IntoElement, handle: &ScrollHandle, into: FadeInto, room: EndRoom) -> Div {
 	div().relative().flex().flex_col().flex_1().min_w_0().min_h_0().child(scrolling).child(fades(handle, into, room))
 }
 
 /// A band of what `into` names on each edge of the region tracked by `handle` that has content clipped
-/// beyond it, laid over the region (absolute, filling its holder).
+/// beyond it, laid over the region (absolute, filling its holder). A band is named by where the
+/// region is drawn in the code, so two regions drawn from one place in the same part would share
+/// their bands.
+#[track_caller]
 fn fades(handle: &ScrollHandle, into: FadeInto, room: EndRoom) -> AnyElement {
 	let handle = handle.clone();
+	let at = std::panic::Location::caller();
+	let id = ElementId::Name(format!("edge-fades:{}:{}:{}", at.file(), at.line(), at.column()).into());
 	canvas(
 		|_, _, _| {},
 		move |bounds, (), window, cx| {
 			// Read while painting, after this frame's layout has set them, so a band is never a frame late.
-			let cut = cut_edges(handle.offset(), handle.max_offset(), room).into_iter().filter_map(|(edge, clipped)| clipped.then_some(edge));
-			match into {
-				FadeInto::Surface(surface) => cut.for_each(|edge| paint_dither(bounds, edge, surface, window)),
-				FadeInto::Panel => {
-					let drawn = super::backdrop::drawn(cx);
-					cut.for_each(|edge| paint_panel_fade(bounds, edge, &drawn, window));
+			let cut = cut_edges(handle.offset(), handle.max_offset(), room);
+			let fade = cx.look().moves.key;
+			let panel = matches!(into, FadeInto::Panel).then(|| super::backdrop::drawn(cx));
+			window.with_element_namespace(id.clone(), |window| {
+				for (edge, clipped) in cut {
+					let amount = to(edge_name(edge), f32::from(clipped), fade, Travel::Tone, window, cx);
+					if amount <= 0. {
+						continue;
+					}
+					if let Some(panel) = &panel {
+						paint_panel_fade(bounds, edge, (panel, amount), window);
+					} else if let FadeInto::Surface(surface) = into {
+						paint_dither(bounds, edge, (surface, amount), window);
+					}
 				}
-			}
+			});
 		},
 	)
 	.absolute()
 	.inset_0()
 	.into_any_element()
+}
+
+fn edge_name(edge: DitherEdge) -> &'static str {
+	match edge {
+		DitherEdge::Top => "top",
+		DitherEdge::Bottom => "bottom",
+		DitherEdge::Left => "left",
+		DitherEdge::Right => "right",
+	}
 }
 
 /// Which edges hide content, for a scroll at `offset` of at most `max`: more than the edge's end

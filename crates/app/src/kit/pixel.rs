@@ -63,20 +63,20 @@ fn fade_alpha(index: usize, strips: usize) -> f32 {
 }
 
 /// Paints a smooth alpha gradient fade in an opaque `surface` along `edge` of `bounds`,
-/// `DITHER_BAND` deep or as deep as `bounds` allows.
-pub(crate) fn paint_dither(bounds: Bounds<Pixels>, edge: DitherEdge, surface: Hsla, window: &mut Window) {
+/// `DITHER_BAND` deep or as deep as `bounds` allows, at `amount` (0 to 1) of its strength.
+pub(crate) fn paint_dither(bounds: Bounds<Pixels>, edge: DitherEdge, (surface, amount): (Hsla, f32), window: &mut Window) {
 	// Strips of a see-through glass fill would stack into a darker band, so a scroller over glass
 	// ends hard; only one over an opaque surface (a printed page) fades.
 	if surface.a < 1. {
 		return;
 	}
-	fade_strips(bounds, edge, |strip, share| window.paint_quad(fill(strip, Hsla { a: share, ..surface })));
+	fade_strips(bounds, edge, |strip, share| window.paint_quad(fill(strip, Hsla { a: share * amount, ..surface })));
 }
 
 /// Fades `edge` of `bounds` into the panel's glass as a part over words draws it. Each strip is
-/// that surface again at its share, so none stacks into a band.
-pub(crate) fn paint_panel_fade(bounds: Bounds<Pixels>, edge: DitherEdge, drawn: &Drawn, window: &mut Window) {
-	fade_strips(bounds, edge, |strip, share| super::backdrop::paint_panel_seen(strip, drawn, share, window));
+/// that surface again at its share (of `amount`, 0 to 1), so none stacks into a band.
+pub(crate) fn paint_panel_fade(bounds: Bounds<Pixels>, edge: DitherEdge, (drawn, amount): (&Drawn, f32), window: &mut Window) {
+	fade_strips(bounds, edge, |strip, share| super::backdrop::paint_panel_seen(strip, drawn, share * amount, window));
 }
 
 /// The strips of a fade along `edge` of `bounds`, each with its share of the surface, the outer

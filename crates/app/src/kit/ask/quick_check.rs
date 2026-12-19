@@ -9,6 +9,7 @@ use gpui_kit::{AnyElement, App, Div, SharedString, TestSupportExt as _, Toggled,
 use gs_core::session::question_core::choice_letter;
 
 use super::PAGE;
+use super::quick_check_motion::{arriving, count, fill};
 use crate::derive::lesson::Verdict;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::pixel;
@@ -39,6 +40,7 @@ pub(crate) fn quick_check_card(model: &AskModel, window: &mut Window, cx: &mut A
 	let (answered, current, picked, busy, error) = (qc.answered.clone(), qc.current().cloned(), qc.picked.clone(), qc.busy, qc.error.clone());
 	let index = qc.index;
 
+	let counted = count(format!("{pos} of {total}").into(), cx.look().tokens.text.three, window, cx);
 	let tokens = &cx.look().tokens;
 	let ask_close = model.ask.clone();
 	let close = keys::quiet(PAGE, "quick-close", "Close", cx)
@@ -57,14 +59,14 @@ pub(crate) fn quick_check_card(model: &AskModel, window: &mut Window, cx: &mut A
 				.items_baseline()
 				.gap(px(10.))
 				.child(Words::new(topic, Role::Section, tokens.text.one).medium().named(PAGE, "quick-topic").cut())
-				.child(Words::new(format!("{pos} of {total}"), Role::Count, tokens.text.three).named(PAGE, "quick-count")),
+				.child(counted),
 		)
 		.child(close);
 
 	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.error_ink()).named(PAGE, "quick-err").wraps());
-	let done: Vec<AnyElement> = answered.iter().enumerate().map(|(at, entry)| answered_block(model, entry, &format!("a{at}-"), window, cx)).collect();
+	let done: Vec<AnyElement> = answered.iter().enumerate().map(|(at, entry)| answered_block(model, entry, (at, &format!("a{at}-")), window, cx)).collect();
 	let next = current.map(|question| {
-		let block = open_block(model, &question, &picked, busy, window, cx);
+		let block = open_block(model, (&question, index), &picked, busy, window, cx);
 		if index == 0 { block.into_any_element() } else { rise_in(block, &format!("quick-q:{index}"), window, cx).into_any_element() }
 	});
 
@@ -93,22 +95,17 @@ fn question_words(question: &PendingQuestion, scope: &str, window: &mut Window, 
 }
 
 /// An answered question: its choices marked right and wrong, its verdict and its explanation.
-fn answered_block(model: &AskModel, entry: &QuickAnswered, scope: &str, window: &mut Window, cx: &mut App) -> AnyElement {
+fn answered_block(model: &AskModel, entry: &QuickAnswered, (of, scope): (usize, &str), window: &mut Window, cx: &mut App) -> AnyElement {
 	let question = &entry.question;
-	let rows = choice_rows(model, question.choices(), (&entry.picked, question.right_indices()), (scope, true), false, window, cx);
-	v_flex()
-		.w_full()
-		.gap(px(10.))
-		.child(question_words(question, scope, window, cx))
-		.child(v_flex().w_full().gap(px(6.)).children(rows))
-		.child(verdict_lines(&entry.result, scope, window, cx))
-		.into_any_element()
+	let rows = choice_rows(model, question.choices(), (&entry.picked, question.right_indices()), (of, scope, true), false, window, cx);
+	let verdict = arriving(&format!("{scope}verdict"), verdict_lines(&entry.result, scope, window, cx), window, cx);
+	v_flex().w_full().gap(px(10.)).child(question_words(question, scope, window, cx)).child(v_flex().w_full().gap(px(6.)).children(rows)).child(verdict).into_any_element()
 }
 
-/// The open question: its choices to pick from, and Skip, I don't know and, for several right
-/// answers, Check.
-fn open_block(model: &AskModel, question: &PendingQuestion, picked: &[usize], busy: bool, window: &mut Window, cx: &mut App) -> Div {
-	let rows = choice_rows(model, question.choices(), (picked, question.right_indices()), ("", false), busy, window, cx);
+/// The open question, the `of`th of the check: its choices to pick from, and Skip, I don't know
+/// and, for several right answers, Check.
+fn open_block(model: &AskModel, (question, of): (&PendingQuestion, usize), picked: &[usize], busy: bool, window: &mut Window, cx: &mut App) -> Div {
+	let rows = choice_rows(model, question.choices(), (picked, question.right_indices()), (of, "", false), busy, window, cx);
 	v_flex()
 		.w_full()
 		.gap(px(10.))
@@ -121,7 +118,7 @@ fn choice_rows(
 	model: &AskModel,
 	choices: &[crate::records::lesson::ChoiceOption],
 	(picked, right): (&[usize], &[usize]),
-	(scope, graded): (&str, bool),
+	(of, scope, graded): (usize, &str, bool),
 	busy: bool,
 	window: &mut Window,
 	cx: &mut App,
@@ -139,6 +136,9 @@ fn choice_rows(
 				(false, _, true) => (tokens.surface.selected, tokens.text.one),
 				_ => (tokens.glass.tile.fill, tokens.text.one),
 			};
+			// A graded row starts from the fill the open question's row had.
+			let open = if is_picked { tokens.surface.selected } else { tokens.glass.tile.fill };
+			let bg = fill(&format!("{of}-{scope}opt-{at}"), (if graded { open } else { bg }, bg), window, cx);
 			let label_el = div().flex_1().min_w_0().child(tool_words(PAGE, &format!("quick-{scope}opt-{at}"), &opt.label, (Role::Body, ink), window, cx));
 			let tokens = &cx.look().tokens;
 			let id = crate::kit::ctl(PAGE, &format!("quick-{scope}choice-{at}"));

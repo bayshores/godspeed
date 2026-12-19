@@ -1,8 +1,6 @@
 //! The rows of the teacher's sheet: what needs the learner (`needs_you`), what runs now
 //! (`running`), and what the teacher did (`did`). A row that goes somewhere closes the sheet first.
 
-use std::time::Duration;
-
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -10,6 +8,7 @@ use gpui_kit::{AnyElement, App, ClickEvent, Div, ElementId, Entity, Hsla, Shared
 
 use super::keys::{self, Key, KeyKind};
 use super::popup::PopupControl;
+use super::rise_in::rise_from;
 use super::teacher_sheet::{NAME, ROW_H, ROW_PAD};
 use super::words::{Role, TipPlace, Words};
 use super::{ctl, glass, reg};
@@ -17,7 +16,6 @@ use crate::derive::activity::{ActivityBlob, ActivityProcess, AskedState, Timelin
 use crate::derive::follow::safe_page;
 use crate::frame::Frame;
 use crate::look::ActiveLook as _;
-use crate::motion::Travel;
 use crate::motion::glide::glide;
 use crate::motion::moment::Moment;
 use crate::pages::Place;
@@ -266,18 +264,16 @@ fn check_slot(done: bool, tone: Hsla) -> Div {
 	div().size(px(16.)).flex_none().flex().items_center().justify_center().children(done.then(|| Icon::new(IconName::Check).size(px(14.)).text_color(tone)))
 }
 
-/// What a "stay and watch" key asked, and the teacher's steps on it since, each row fading in as
+/// What a "stay and watch" key asked, and the teacher's steps on it since, each row rising in as
 /// it arrives; the newest step runs.
 fn watched_tile(model: &TeacherSheetModel, window: &mut Window, cx: &mut App) -> AnyElement {
 	let newest_step = model.watched.iter().rposition(|(_, row)| matches!(row, ActivityRow::Step(_)));
-	let arrive = cx.look().moves.arrive;
 	let lines: Vec<AnyElement> = model
 		.watched
 		.iter()
 		.enumerate()
 		.map(|(at, (number, row))| {
 			let landed = Moment::first_drawn(ElementId::Name(format!("teacher:row-{number}").into()), window, cx);
-			let shown = landed.at(arrive, Duration::ZERO, Travel::Tone, window, cx);
 			let tokens = &cx.look().tokens;
 			let (one, two) = (tokens.text.one, tokens.text.two);
 			let thing = format!("row-{at}");
@@ -290,7 +286,7 @@ fn watched_tile(model: &TeacherSheetModel, window: &mut Window, cx: &mut App) ->
 					h_flex().w_full().min_h(px(36.)).gap(px(12.)).items_center().child(check_slot(!live, two)).child(words).into_any_element()
 				}
 			};
-			div().w_full().opacity(shown).child(line).into_any_element()
+			rise_from(div().w_full().child(line), landed, window, cx).into_any_element()
 		})
 		.collect();
 	tile("watched", lines, cx)

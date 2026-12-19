@@ -25,6 +25,11 @@ use crate::look::moves::{Curve, Move, Press};
 /// Under reduced motion a tone still fades, this long at most.
 const REDUCED_FADE: Duration = Duration::from_millis(100);
 
+/// What fades out in its place leaves on: 110 ms, evenly, which is under a tenth of its look in a
+/// frame at 120 a second (the look's own leave curve, in a time this short, would take more than
+/// a tenth in one).
+pub(crate) const FADE_OUT: Move = Move::ms(110, Curve::Linear);
+
 /// Draws an animated slot's content, passing its current width on screen while a growing control
 /// travels (`None` at rest).
 pub(crate) type SlotDraw = Rc<dyn Fn(Option<f32>, &mut Window, &mut App) -> AnyElement>;
@@ -51,6 +56,22 @@ pub(crate) fn easing(curve: Curve) -> Easing {
 		Curve::Bezier(x1, y1, x2, y2) => Easing::cubic_bezier(x1, y1, x2, y2).unwrap_or(Easing::Linear),
 		Curve::Linear => Easing::Linear,
 	}
+}
+
+/// How long into `mv` it has come `share` (0 to 1) of the way: when a room that opens on `mv` is
+/// open enough for what it holds to start to show.
+pub(crate) fn time_to(mv: Move, share: f32) -> Duration {
+	let curve = easing(mv.curve);
+	let (mut low, mut high) = (0_f32, 1_f32);
+	for _ in 0..24 {
+		let middle = (low + high) / 2.;
+		if curve.sample(middle) < share {
+			low = middle;
+		} else {
+			high = middle;
+		}
+	}
+	mv.length.mul_f32(high)
 }
 
 /// `mv` as it plays for a value of kind `travel`, with the system's Reduce motion taken into account.
@@ -235,6 +256,16 @@ mod tests {
 	}
 
 	#[test]
+	fn a_move_is_a_share_of_the_way_at_the_time_that_names_it() {
+		let linear = time_to(Move::ms(100, Curve::Linear), 0.5);
+		assert!((linear.as_secs_f64() - 0.05).abs() < 1e-4, "{linear:?}");
+		let glide = quiet::moves().glide;
+		let at = time_to(glide, 0.88);
+		let share = easing(glide.curve).sample(at.as_secs_f32() / glide.length.as_secs_f32());
+		assert!(at > Duration::ZERO && at < glide.length && (share - 0.88).abs() < 0.001, "{at:?} is {share} of the way");
+	}
+
+	#[test]
 	fn the_looks_curves_build() {
 		let moves = quiet::moves();
 		let home = [moves.meter.first, moves.meter.glide, moves.done.check, moves.glide, moves.focus, moves.key, moves.arrive, moves.rise.enter, moves.next.enter];
@@ -256,7 +287,7 @@ mod tests {
 	#[test]
 	fn what_comes_and_goes_changes_a_tenth_a_frame_at_most() {
 		let moves = quiet::moves();
-		for (name, mv) in [("key", moves.key), ("rise", moves.rise.enter), ("wait", moves.lesson.wait), ("step leave", travel::STEP_LEAVE)] {
+		for (name, mv) in [("key", moves.key), ("rise", moves.rise.enter), ("wait", moves.lesson.wait), ("step leave", travel::STEP_LEAVE), ("fade out", FADE_OUT)] {
 			let length = mv.length.as_secs_f64();
 			let at = |frame: f64| easing(mv.curve).sample((frame / 120. / length).min(1.) as f32);
 			let step = (1..=(length * 120.).ceil() as u32).map(|frame| at(f64::from(frame)) - at(f64::from(frame - 1))).fold(0., f32::max);

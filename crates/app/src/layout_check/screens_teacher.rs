@@ -17,11 +17,12 @@ use gs_json::json;
 use gs_services::turns::lessons::create_chat;
 
 use super::lesson_fixture;
+use super::pixels::{bounds_of, crop, ink_in, keep_film, mid_frames, picture_of};
 use super::reach::click_in_sight;
 use super::screens_appearance::{settle_until, with_services};
 use super::screens_popups::click_outside;
 use super::screens_tab_row::waiting_chat;
-use super::{HEIGHT, SHEET_SIZES, WIDTHS, check_frame_rules, check_sheet, click_and_settle, frames_asked_at_rest, open_in, settle, tab_order, teacher_key, views};
+use super::{HEIGHT, SHEET_SIZES, WIDTHS, check_frame_rules, check_sheet, click_and_settle, frames_asked_at_rest, open_in, settle, step_frame, tab_order, teacher_key, views};
 use crate::derive::activity::{
 	ActionTarget, ActivityBlob, ActivityFeedData, ActivityProcess, AgentActionRecord, ContextFootprint, FailedJob, ReadyLesson, TalkSummary, TeacherRound, TeacherStep,
 };
@@ -757,4 +758,80 @@ fn thirty_rows_at_720_by_560_scroll_without_squeezing_the_head_or_follow() {
 	let breaches = check_sheet(&mut cx, window, teacher_sheet::SHEET);
 	assert!(breaches.is_empty(), "{}", breaches.join("\n"));
 	headless::save_picture(&mut cx, window, "teacher-30-rows-720x560");
+}
+
+/// What a row's room and words show on one frame: the room's height, if it is drawn, and the ink
+/// of the words.
+struct Seen {
+	room: Option<f32>,
+	ink: u64,
+}
+
+/// `room` and `words` as the window draws them in `picture`, taken now: the ink counts only what
+/// the room shows of the words.
+fn seen(cx: &mut HeadlessAppContext, window: AnyWindowHandle, picture: &headless::Picture, (room, words): (&str, &str)) -> Seen {
+	let room = bounds_of(cx, window, room);
+	let ink = bounds_of(cx, window, words).zip(room).map_or(0, |(words, room)| ink_in(picture, words.intersect(&room)));
+	Seen { room: room.map(|room| f32::from(room.size.height)), ink }
+}
+
+/// A row that leaves the sheet fades out where it stands and then its room glides shut, and a row
+/// that comes opens its room and then rises in, so no part appears or vanishes in a frame and no
+/// word is cut by a room that is opening or shutting. Under Reduce Motion the rooms change at once
+/// and the words fade briefly.
+#[test]
+fn a_row_that_leaves_fades_before_its_room_shuts_and_one_that_comes_shows_after_its_room_opens() {
+	const ASKED: &str = "Scan new slides";
+	let leaving = ("glide:teacher-row:unsent:spc_prob:Scan new slides", "txt:teacher:unsent-0-says");
+	let coming = ("glide:teacher-row:ready-chat_a", "cut:teacher:ready-chat_a");
+	for reduced in [false, true] {
+		let now = clock::now_ms();
+		let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
+		cx.update(|cx| cx.set_reduce_motion(reduced));
+		let listed = |cx: &mut HeadlessAppContext, asks: Vec<UnsentAsk>, ready: Vec<ReadyLesson>| cx.update(|cx| frame.update(cx, |frame, cx| frame.set_activity_fixture(ActivitySnapshot::default(), Vec::new(), ready, asks, cx)));
+		listed(&mut cx, vec![unsent_ask(ASKED)], Vec::new());
+		settle(&mut cx, window);
+		click_and_settle(&mut cx, window, teacher_key());
+		let picture = picture_of(&mut cx, window);
+		let full = seen(&mut cx, window, &picture, leaving);
+		let full_room = full.room.expect("the ask's row is listed");
+		assert!(full.ink > 200, "the ask's words show at rest ({})", full.ink);
+		listed(&mut cx, Vec::new(), vec![ReadyLesson { id: "chat_a".into(), title: "Conditional probability".into() }]);
+		let sheet = size(px(460.), px(300.));
+		let mut stills = Vec::new();
+		let film: Vec<(Seen, Seen)> = (0..80)
+			.map(|at| {
+				step_frame(&mut cx, window);
+				let picture = picture_of(&mut cx, window);
+				if at % 3 == 0 && at < 48 {
+					stills.push(crop(&picture, gpui_kit::Bounds::new(gpui_kit::point(px(980.), px(0.)), sheet)));
+				}
+				(seen(&mut cx, window, &picture, leaving), seen(&mut cx, window, &picture, coming))
+			})
+			.collect();
+		keep_film(&format!("teacher-sheet-rows-{}", if reduced { "reduced" } else { "motion" }), &stills, 4);
+		let (leaves, comes): (Vec<Seen>, Vec<Seen>) = film.into_iter().unzip();
+		let at = if reduced { "under Reduce Motion" } else { "with motion" };
+		let (drawn, gone) = (leaves.iter().filter(|frame| frame.room.is_some()).count(), leaves.last().is_some_and(|last| last.room.is_none()));
+		assert!(gone, "the row that left is still drawn after 80 frames ({at})");
+		assert!(drawn >= if reduced { 8 } else { 20 }, "the row that left was drawn for {drawn} frames only ({at})");
+		for (at_frame, frame) in leaves.iter().enumerate() {
+			if frame.room.is_some_and(|room| room < full_room - 0.5) {
+				assert!(frame.ink * 20 <= full.ink, "frame {at_frame}: the row's room is shutting at {:?} while its words still show ({} of {}) ({at})", frame.room, frame.ink, full.ink);
+			}
+		}
+		assert!(leaves.windows(2).all(|pair| pair[1].ink <= pair[0].ink + full.ink / 50), "the row's words come back as they leave ({at})");
+		assert!(mid_frames(leaves.iter().map(|frame| frame.ink), full.ink) >= 5, "the row's words fade in {} frames only ({at})", mid_frames(leaves.iter().map(|frame| frame.ink), full.ink));
+		let end = comes.last().expect("frames were drawn");
+		let (end_room, end_ink) = (end.room.expect("the new row is listed"), end.ink);
+		assert!(end_ink > 200, "the row that came shows its words ({end_ink})");
+		// The sheet's own edge glides open beside the row, so the faint ink of the first frames is the
+		// page behind it; what counts is how much shows once the room is open.
+		let open = comes.iter().position(|frame| frame.room.is_some_and(|room| room >= end_room * 0.85)).expect("the room of the row that came opened");
+		assert!(reduced || comes[open].ink * 10 <= end_ink * 3, "the row that came shows {} of {end_ink} of its words as its room opens ({at})", comes[open].ink);
+		assert!(mid_frames(comes.iter().map(|frame| frame.ink), end_ink) >= if reduced { 3 } else { 5 }, "the row that came rises in over {} frames only ({at})", mid_frames(comes.iter().map(|frame| frame.ink), end_ink));
+		assert!(comes.iter().filter(|frame| frame.room.is_some_and(|room| room > 0.5 && room < end_room - 0.5)).count() >= if reduced { 0 } else { 5 }, "the room of the row that came opened in too few frames ({at})");
+		settle(&mut cx, window);
+		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the sheet asked for frames at rest after its rows moved ({at})");
+	}
 }
