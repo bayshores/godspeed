@@ -7,6 +7,7 @@ use gs_base::clock;
 use gs_core::mocks::mock::{MockLanguage, MockState};
 use gs_services::mocks::mocks::MockAction;
 
+use super::Place;
 use super::mock::MockPage;
 use crate::bridge;
 use crate::derive::mock::{next_question, starter_code};
@@ -326,7 +327,12 @@ impl MockPage {
 				Ok(Ok(())) => {
 					this.confirm_remove = false;
 					if let Some(frame) = this.frame.upgrade() {
-						cx.defer(move |cx| frame.update(cx, |frame, cx| frame.go(back, cx)));
+						cx.defer(move |cx| {
+							frame.update(cx, |frame, cx| match back {
+								Place::Space { id, .. } => frame.open_space(&id, cx),
+								back => frame.go(back, cx),
+							});
+						});
 					}
 				}
 				Ok(Err(why)) | Err(why) => this.action_error = Some(format!("The mock wasn't removed: {why}").into()),

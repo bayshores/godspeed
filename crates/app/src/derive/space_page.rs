@@ -1,14 +1,13 @@
 //! The space page worked out from its records, with no look in it: the large words at its left and
 //! where those words and the panel sit in a window of any size.
 
-use std::collections::HashSet;
-
 use gpui_kit::SharedString;
 
 use crate::derive::one_window::ContinueHero;
 use crate::derive::progress::last_worked_words;
 use crate::derive::search::LessonSummary;
 use crate::derive::time_left;
+use crate::pages::{Place, SpacePage};
 use crate::records::deadlines::Deadline;
 use crate::records::progress::{DeadlineProgress, SpaceProgress};
 
@@ -64,25 +63,27 @@ impl<'a> Held<'a> {
 }
 
 /// What a space's sidebar lists, counted without Find: its chats (a chat summary or a lesson of the
-/// space, each once), and its other rows (its files, the teacher's among them under Made, so they
-/// need no count of their own, its mocks and its notes).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// space, each once, by id), and its other rows (its files, the teacher's among them under Made, so
+/// they need no count of their own, its mocks and its notes).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Listed {
-	pub(crate) chats: usize,
+	pub(crate) chats: Vec<SharedString>,
 	pub(crate) others: usize,
 }
 
 impl Listed {
 	/// What the space `space_id` lists, from its progress and every chat's summary.
 	pub(crate) fn of(space_id: &str, progress: &SpaceProgress, chats: &[LessonSummary]) -> Listed {
-		let mut ids: HashSet<&str> = chats.iter().filter(|chat| chat.space_id.as_deref() == Some(space_id)).map(|chat| chat.id.as_ref()).collect();
-		ids.extend(progress.lessons.iter().map(|lesson| lesson.chat_id.as_ref()));
-		Listed { chats: ids.len(), others: progress.space_files.len() + progress.made_mocks.len() + progress.notes.len() }
+		let mut ids: Vec<SharedString> = chats.iter().filter(|chat| chat.space_id.as_deref() == Some(space_id)).map(|chat| chat.id.clone()).collect();
+		ids.extend(progress.lessons.iter().map(|lesson| lesson.chat_id.clone()));
+		ids.sort_unstable();
+		ids.dedup();
+		Listed { chats: ids, others: progress.space_files.len() + progress.made_mocks.len() + progress.notes.len() }
 	}
 
 	/// How many things it lists.
 	pub(crate) fn count(&self) -> usize {
-		self.chats + self.others
+		self.chats.len() + self.others
 	}
 
 	/// Whether the sidebar opens by itself before the learner picks open or shut for the space: once
@@ -90,6 +91,17 @@ impl Listed {
 	pub(crate) fn opens_sidebar(&self) -> bool {
 		self.count() >= 2
 	}
+}
+
+/// Where opening the space `space_id` lands: its one chat when that chat is all its sidebar lists
+/// (`Listed`), else its page. `read` is its progress and every chat's summary; until both are read
+/// what it holds is unknown, and it lands on its page.
+pub(crate) fn landing(space_id: &SharedString, read: Option<(&SpaceProgress, &[LessonSummary])>) -> Place {
+	let only_chat = read.map(|(progress, chats)| Listed::of(space_id, progress, chats)).and_then(|listed| match (listed.chats.as_slice(), listed.others) {
+		([chat], 0) => Some(chat.clone()),
+		_ => None,
+	});
+	only_chat.map_or_else(|| Place::Space { id: space_id.clone(), page: SpacePage::Progress }, Place::SavedLesson)
 }
 
 /// Whether the space holds nothing at all: no open deadline, chat, file, made thing or note. Its
@@ -435,21 +447,42 @@ mod tests {
 	fn the_sidebar_opens_by_itself_once_the_space_lists_two_things() {
 		let chat = |id: &str, space: &str| LessonSummary { id: id.to_owned().into(), title: "Limits".into(), space_id: Some(space.into()), updated_at: "2026-12-16T10:00:00Z".into(), folder: None };
 		let bare = SpaceProgress::default();
-		assert_eq!(Listed::of("spc_new", &bare, &[]), Listed { chats: 0, others: 0 });
+		assert_eq!(Listed::of("spc_new", &bare, &[]), Listed { chats: Vec::new(), others: 0 });
 		let one = [chat("chat_a", "spc_new"), chat("chat_b", "spc_other")];
 		let listed = Listed::of("spc_new", &bare, &one);
-		assert_eq!(listed, Listed { chats: 1, others: 0 }, "another space's chat is listed in this one");
+		assert_eq!(listed, Listed { chats: vec!["chat_a".into()], others: 0 }, "another space's chat is listed in this one");
 		assert!(!listed.opens_sidebar(), "a space with one chat opened its sidebar");
 		// A lesson of the space and its chat summary are one row.
 		let lessons = SpaceProgress::from_payload(&gs_json::json!({ "lessons": [{ "chatId": "chat_a", "title": "Limits" }, { "chatId": "chat_c", "title": "Series" }] }));
 		let listed = Listed::of("spc_new", &lessons, &one);
-		assert_eq!(listed.chats, 2);
+		assert_eq!(listed.chats, [SharedString::from("chat_a"), "chat_c".into()]);
 		assert!(listed.opens_sidebar(), "two chats kept the sidebar shut");
 		let file = crate::records::files::parse_space_file(&gs_json::json!({ "id": "f1", "name": "Notes.pdf", "relPath": "Notes.pdf", "kind": "study", "origin": "folder", "status": "ready" }));
 		let with_file = SpaceProgress { space_files: vec![file], ..SpaceProgress::default() };
 		let listed = Listed::of("spc_new", &with_file, &one);
-		assert_eq!(listed, Listed { chats: 1, others: 1 });
+		assert_eq!(listed, Listed { chats: vec!["chat_a".into()], others: 1 });
 		assert!(listed.opens_sidebar(), "a chat and a file kept the sidebar shut");
+	}
+
+	#[test]
+	fn a_space_that_lists_only_one_chat_opens_into_it() {
+		let chat = |id: &str| LessonSummary { id: id.to_owned().into(), title: "Limits".into(), space_id: Some("spc_new".into()), updated_at: "2026-12-16T10:00:00Z".into(), folder: None };
+		let space: SharedString = "spc_new".into();
+		let page = Place::Space { id: space.clone(), page: SpacePage::Progress };
+		let bare = SpaceProgress::default();
+		assert_eq!(landing(&space, Some((&bare, &[]))), page, "an empty space opened somewhere but its page");
+		assert_eq!(landing(&space, Some((&bare, &[chat("chat_a")]))), Place::SavedLesson("chat_a".into()));
+		assert_eq!(landing(&space, None), page, "a space not read yet opened into a chat");
+		assert_eq!(landing(&space, Some((&bare, &[chat("chat_a"), chat("chat_b")]))), page, "a space with two chats opened into one");
+		// A lesson of the space and its chat summary are one chat.
+		let lesson = SpaceProgress::from_payload(&gs_json::json!({ "lessons": [{ "chatId": "chat_a", "title": "Limits" }] }));
+		assert_eq!(landing(&space, Some((&lesson, &[chat("chat_a")]))), Place::SavedLesson("chat_a".into()));
+		assert_eq!(landing(&space, Some((&lesson, &[]))), Place::SavedLesson("chat_a".into()), "a lesson with no summary yet is still the space's one chat");
+		let file = crate::records::files::parse_space_file(&gs_json::json!({ "id": "f1", "name": "Notes.pdf", "relPath": "Notes.pdf", "kind": "study", "origin": "folder", "status": "ready" }));
+		let with_file = SpaceProgress { space_files: vec![file.clone()], ..SpaceProgress::default() };
+		assert_eq!(landing(&space, Some((&with_file, &[chat("chat_a")]))), page, "a space with a chat and a file opened into the chat");
+		let only_file = SpaceProgress { space_files: vec![file], ..SpaceProgress::default() };
+		assert_eq!(landing(&space, Some((&only_file, &[]))), page, "a space with one file opened somewhere but its page");
 	}
 
 	#[test]

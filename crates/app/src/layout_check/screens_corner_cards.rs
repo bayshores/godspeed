@@ -445,8 +445,12 @@ fn corner_cards_live_wiring_answers_gaps_handles_overdue_and_starts_real_chats()
 		"the typed chat is not in the space it was typed in"
 	);
 
-	// 4. Leaving the chat goes back to its space and settles with 0 frames at rest.
+	// 4. The chat is all the space lists, so the space opens into it; its page, picked by name,
+	// settles with 0 frames at rest.
+	let chat = h.cx.update(|cx| h.frame.read(cx).place());
 	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go_space_or_start(Some(prob_id.clone().into()), cx)));
+	assert_eq!(h.cx.update(|cx| h.frame.read(cx).place()), chat, "a space that lists one chat opened somewhere but that chat");
+	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go(space_page(&prob_id), cx)));
 	h.cx.background_executor.advance_clock(Duration::from_secs(4));
 	h.cx.run_until_parked();
 	settle(&mut h.cx, h.window);

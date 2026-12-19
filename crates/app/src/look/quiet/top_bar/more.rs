@@ -11,7 +11,6 @@ use crate::derive::time_left::NearestDays;
 use crate::frame::Frame;
 use crate::kit::bar_tile;
 use crate::kit::menu::{self, MenuEnd, MenuItem};
-use crate::pages::{Place, SpacePage};
 
 pub(super) fn more_words(count: usize) -> String {
 	format!("{count} more")
@@ -29,15 +28,14 @@ pub(super) fn more_tile(frame: &Entity<Frame>, hidden: &[&Tab], space_days: &Has
 	let items = hidden
 		.iter()
 		.map(|tab| {
-			let frame = frame.clone();
-			let place = Place::Space { id: tab.space.id.clone(), page: SpacePage::Progress };
+			let (frame, space) = (frame.clone(), tab.space.id.clone());
 			MenuItem {
 				id: SharedString::from(format!("open-{}", tab.key.replace(':', "-"))),
 				square: Some(tab.space.color_index),
 				label: tab.name(),
 				end: space_days.get(&tab.space.id).map(|days| MenuEnd::Word(days.words.clone())),
 				danger: false,
-				on_pick: Rc::new(move |_, cx| frame.update(cx, |frame, cx| frame.go(place.clone(), cx))),
+				on_pick: Rc::new(move |_, cx| frame.update(cx, |frame, cx| frame.open_space(&space, cx))),
 			}
 		})
 		.collect();

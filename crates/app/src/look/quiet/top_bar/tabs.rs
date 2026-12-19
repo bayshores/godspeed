@@ -24,7 +24,6 @@ use crate::kit::words::{Role, TipPlace, Words, bar_width_of};
 use crate::look::ActiveLook as _;
 use crate::look::compose::{DeadlineHead, FrameParts, Head};
 use crate::look::tokens::BAR_MORE_W;
-use crate::pages::{Place, SpacePage};
 use crate::records::spaces::Space;
 
 /// One tab of the bar.
@@ -259,16 +258,17 @@ pub(super) fn tab_tile(frame: Option<&Entity<Frame>>, tab: &Tab, crumb: Option<A
 	}
 }
 
-/// A space's tab opens its page, or closes a sidebar that lies over its page when that is already open.
+/// A space's tab opens the space where it lands, or closes a sidebar that lies over that place when
+/// it is already open.
 fn on_tab_click(frame: &Entity<Frame>, tab: &Tab) -> impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static {
-	let target = Place::Space { id: tab.space.id.clone(), page: SpacePage::Progress };
-	let frame = frame.clone();
+	let (frame, space) = (frame.clone(), tab.space.id.clone());
 	move |_, window, cx| {
 		frame.update(cx, |f, cx| {
+			let target = f.space_landing(&space, cx);
 			if f.place() == target {
 				f.close_sidebar_over(window, cx);
 			} else {
-				f.go(target.clone(), cx);
+				f.go(target, cx);
 			}
 		});
 	}

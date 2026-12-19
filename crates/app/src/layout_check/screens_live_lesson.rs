@@ -26,7 +26,7 @@ use crate::frame::Frame;
 use crate::headless;
 use crate::kit::ctl;
 use crate::look::compose::Width;
-use crate::pages::Place;
+use crate::pages::{Place, SpacePage};
 use crate::pages::lesson::{Block, Waits};
 use crate::records::feed::tests::RUNTIME;
 
@@ -208,7 +208,11 @@ pub(super) fn live_lesson_turn_stream_approvals_stop_and_exit_work_end_to_end() 
 	});
 
 	// 5. Navigate away from the lesson -> window page updates (calling lesson_left in services).
+	// The lesson is all its space lists, so the space's tab keeps it; the Progress menu item, which
+	// names the space's page, leaves it.
 	h.press("nav", &format!("space-{space_id}"));
+	assert_eq!(h.cx.update(|cx| frame_place(cx, &h.frame)), Place::SavedLesson(chat_id.clone()), "the tab of a space that lists one chat left that chat");
+	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go_space_page(SpacePage::Progress, cx)));
 	h.until("window page to be the space's page", |_, _| window_page(&app).is_some_and(|p| p.path == "/space" && p.space_id.as_deref() == Some(space_id.as_str())));
 
 	// 6. Verify deadline_lesson and files_lesson entry points create real lessons via Frame.

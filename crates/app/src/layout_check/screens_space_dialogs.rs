@@ -359,14 +359,12 @@ fn check_live_space_and_lesson_services() {
 	// Checked again once the reopen the learner asked for has landed.
 	assert!(latin_is_closed(&mut env), "Follow's space was reopened once the learner's own reopen had landed");
 
-	// Reopen a closed space from the Menu -> navigates straight to its Progress.
+	// Reopen a closed space from the Menu -> opens it straight away, into the one chat it lists.
 	click_in_sight(&mut env.cx, env.window, ctl("nav", "app"));
 	settle(&mut env.cx, env.window);
 	click_and_settle(&mut env.cx, env.window, ctl("menu", &format!("reopen-{closed_id}")));
-	let target_id = closed_id.clone();
-	env.until("reopened space to navigate to Progress", |cx, frame| {
-		cx.update(|cx| frame.read(cx).place() == Place::Space { id: target_id.clone(), page: SpacePage::Progress })
-	});
+	let target = Place::SavedLesson(kept_id.clone().into());
+	env.until("reopened space to open into its one chat", |cx, frame| cx.update(|cx| frame.read(cx).place() == target));
 	assert_eq!(env.app.stores.spaces.get_space(closed_id.as_ref()).unwrap()["closed"].as_bool(), Some(false));
 	// Once reopened, the space's sidebar lists the chat it kept while closed.
 	let row = ctl("sidebar", &format!("chat-{kept_id}"));

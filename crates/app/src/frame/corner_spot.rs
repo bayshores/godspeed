@@ -357,7 +357,7 @@ impl Frame {
 				space_name,
 				mode: mode.clone(),
 				on_open: Rc::new(move |_, cx| {
-					open_frame.update(cx, |frame, cx| frame.go(Place::Space { id: open_space.clone(), page: SpacePage::Progress }, cx));
+					open_frame.update(cx, |frame, cx| frame.open_space(&open_space, cx));
 				}),
 				on_undo: Rc::new(move |_, cx| undo_frame.update(cx, |frame, cx| frame.undo_space_check(undo_space.clone(), undo_run.clone(), cx))),
 				on_close: Rc::new(move |_, cx| close_frame.update(cx, |frame, cx| frame.dismiss_space_check(&close_run, cx))),

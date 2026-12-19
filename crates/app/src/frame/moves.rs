@@ -9,6 +9,7 @@ use gs_services::app::window_page::{WindowPage, set_window_page};
 
 use super::Frame;
 use crate::bridge;
+use crate::derive::space_page::landing;
 use crate::kit::bar_sheet;
 use crate::kit::notice::NoticeSpec;
 use crate::pages::ask::ask_draft_key;
@@ -45,12 +46,30 @@ impl Frame {
 		self.travel(place, cx);
 	}
 
-	/// Where the window goes when it has nowhere else to be: the space it was last in while that
-	/// is open, else the first open space, else the "+" page.
+	/// Where the window goes when it has nowhere else to be: where the start space lands, else the
+	/// "+" page.
 	pub(crate) fn start_place(&self, cx: &App) -> Place {
+		self.start_space(cx).map_or(Place::NewSpace, |id| self.space_landing(&id, cx))
+	}
+
+	/// The space it was last in while that is open, else the first open space.
+	pub(super) fn start_space(&self, cx: &App) -> Option<SharedString> {
 		let first_open = || self.feed.read(cx).data().spaces.ready()?.iter().find(|space| !space.closed).map(|space| space.id.clone());
-		let space = self.last_space.clone().filter(|id| self.space_is_open(id, cx)).or_else(first_open);
-		space.map_or(Place::NewSpace, |id| Place::Space { id, page: SpacePage::Progress })
+		self.last_space.clone().filter(|id| self.space_is_open(id, cx)).or_else(first_open)
+	}
+
+	/// Where opening the space `id` lands (`space_page::landing`): its one chat, or its page. Every
+	/// way into a space asks this, but a key that names its page (the Progress menu item, the
+	/// Graph's way back), and a move that needs the page itself (the Ask box, an open file, a mock).
+	pub(crate) fn space_landing(&self, id: &SharedString, cx: &App) -> Place {
+		let data = self.feed.read(cx).data();
+		landing(id, data.progress.get(id).and_then(Read::ready).zip(data.lessons.ready().map(Vec::as_slice)))
+	}
+
+	/// Opens the space `id` where it lands.
+	pub(crate) fn open_space(&mut self, id: &SharedString, cx: &mut Context<Self>) {
+		let place = self.space_landing(id, cx);
+		self.go(place, cx);
 	}
 
 	/// The "+" page stands only while no space is open; asked for while one is, it is the start
@@ -65,31 +84,35 @@ impl Frame {
 		self.go(place, cx);
 	}
 
-	/// Goes to `space`'s page while it is open, or else to the start place.
+	/// Opens `space` while it is open, or else goes to the start place.
 	pub(crate) fn go_space_or_start(&mut self, space: Option<SharedString>, cx: &mut Context<Self>) {
 		match space.filter(|id| self.space_is_open(id, cx)) {
-			Some(id) => self.go(Place::Space { id, page: SpacePage::Progress }, cx),
+			Some(id) => self.open_space(&id, cx),
 			None => self.go_start(cx),
 		}
 	}
 
-	/// Takes a window that just opened to the start place once the launch settings and the spaces
-	/// are read, so it never shows a space it would leave at once. A move the learner made first
-	/// stands.
+	/// Takes a window that just opened to the start place once the launch settings, the spaces, and
+	/// what the start space holds are read, so it never shows a place it would leave at once. A move
+	/// the learner made first stands.
 	pub(super) fn land(&mut self, cx: &mut Context<Self>) {
-		let spaces_read = !matches!(self.feed.read(cx).data().spaces, Read::Waiting { .. });
-		if self.opening && self.booted && spaces_read {
+		let data = self.feed.read(cx).data();
+		let spaces_read = !matches!(data.spaces, Read::Waiting { .. });
+		let chats_read = !matches!(data.lessons, Read::Waiting { .. });
+		// Where the start space lands depends on what it holds.
+		let start_read = self.app.is_none() || (chats_read && self.start_space(cx).is_none_or(|id| self.space_page_ready(&id, cx)));
+		if self.opening && self.booted && spaces_read && start_read {
 			let place = self.start_place(cx);
 			self.open_at(place, cx);
 			cx.notify();
 		}
 	}
 
-	/// Navigates to `space_id`'s Progress once its page is ready, so the space's tab is in the bar
-	/// and its page drawn whole as the window arrives.
+	/// Opens `space_id` once its page is ready, so the space's tab is in the bar and the place it
+	/// lands drawn whole as the window arrives.
 	pub(crate) fn open_when_space_ready(&mut self, space_id: SharedString, cx: &mut Context<Self>) {
 		if self.app.is_none() || self.space_page_ready(&space_id, cx) {
-			self.go(Place::Space { id: space_id, page: SpacePage::Progress }, cx);
+			self.open_space(&space_id, cx);
 		} else {
 			self.pending_space = Some(space_id);
 			cx.notify();

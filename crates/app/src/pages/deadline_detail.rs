@@ -16,7 +16,7 @@ use crate::frame::Frame;
 use crate::kit::deadlines::material::{DeadlineMaterial, deadline_material};
 use crate::kit::deadlines::model::{MINUTES_RANGE, QUESTIONS_RANGE, clamp_step};
 use crate::pages::deadline_dialog_state::{DeadlineDialogInit, DeadlineDialogState};
-use crate::pages::{Place, SpacePage};
+use crate::pages::Place;
 use crate::records::Read;
 use crate::records::deadlines_page::{
 	DeadlineDetailData, create_mock_now, delete_mock_now, read_deadline_detail, request_deadline_now, update_deadline_now,
@@ -325,7 +325,7 @@ impl DeadlineDetailPage {
 		let on_removed = Rc::new(move |cx: &mut gpui_kit::App| {
 			if let Some(frame) = frame.upgrade() {
 				let space_id = space_id.clone();
-				cx.defer(move |cx| frame.update(cx, |frame, cx| frame.go(Place::Space { id: space_id, page: SpacePage::Progress }, cx)));
+				cx.defer(move |cx| frame.update(cx, |frame, cx| frame.open_space(&space_id, cx)));
 			}
 		});
 		let init = DeadlineDialogInit {

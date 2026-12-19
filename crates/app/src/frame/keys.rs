@@ -189,7 +189,7 @@ impl Frame {
 	/// sidebar that lies over it first. With no space open it goes to the "+" page, where the window
 	/// makes a space and its Ask box takes the keys.
 	pub(crate) fn go_study(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		match self.active_space(cx).or_else(|| self.start_place(cx).space().cloned()) {
+		match self.active_space(cx).or_else(|| self.start_space(cx)) {
 			Some(space) => self.go_new_chat(space, false, window, cx),
 			None => self.go(Place::NewSpace, cx),
 		}

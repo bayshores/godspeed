@@ -19,7 +19,7 @@ use crate::derive::lesson::wait_sentence;
 use crate::derive::time_left;
 use crate::kit::{popup, teacher_sheet};
 use crate::pages::activity::{ActivityRow, Doing, DueSoonCard, TeacherSheetModel, UnsentAsk, Waiting};
-use crate::pages::{Place, SpacePage};
+use crate::pages::Place;
 use crate::records::activity::{ActivitySnapshot, abort_background, abort_talk_turn, parse_action, read_activity_snapshot};
 use crate::route;
 
@@ -449,9 +449,9 @@ impl Frame {
 		Doing::Idle
 	}
 
-	/// Opens a space's Progress page from the teacher's sheet's row of the deadline due soon.
+	/// Opens a space from the teacher's sheet's row of the deadline due soon.
 	pub(crate) fn open_due_soon_space(&mut self, space_id: SharedString, cx: &mut Context<Self>) {
-		self.go(Place::Space { id: space_id, page: SpacePage::Progress }, cx);
+		self.open_space(&space_id, cx);
 	}
 
 	/// The lesson's teacher turn, as the teacher's sheet lists it: while the teacher works, why,

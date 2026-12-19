@@ -13,12 +13,15 @@ use super::lesson_fixture::{self, CHAT_ID};
 use super::progress_views::{FULL, SPARSE, two_full};
 use super::rules::{self, Found};
 use super::{HEIGHT, open, open_in, settle, views};
+use crate::derive::search::LessonSummary;
 use crate::headless::{self, Picture};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::magnifier::Camera;
-use crate::os::menus::{ZoomIn, ZoomOut};
+use crate::os::menus::{GoProgress, ZoomIn, ZoomOut};
 use crate::pages::{Place, SpacePage};
+use crate::records::Read;
+use crate::records::progress::SpaceProgress;
 
 #[test]
 fn the_open_tab_with_a_long_lesson_title_stays_inside_the_tab_row() {
@@ -370,4 +373,32 @@ fn folded_tab_part(name: &str, shown: &BoxMap) -> bool {
 		Some(id) => !shown.contains_key(&format!("ctl:nav:space-{id}")),
 		None => thing.starts_with("space-") && !thing.starts_with("space-more-"),
 	}
+}
+
+/// A space whose sidebar lists only one chat opens into that chat from its tab, and its tab pressed
+/// in that chat keeps it there. The Progress menu item, which names the page, still opens the page.
+#[test]
+fn a_tab_opens_a_space_that_lists_only_one_chat_into_that_chat() {
+	let now = clock::now_ms();
+	let one_chat = move |_| {
+		let mut data = two_full(now);
+		data.progress.insert(SPARSE.into(), Read::Ready(SpaceProgress::default()));
+		if let Read::Ready(chats) = &mut data.lessons {
+			chats.retain(|chat| chat.space_id.as_deref() != Some(SPARSE));
+			chats.push(LessonSummary { id: "chat_only".into(), title: "Vectors".into(), space_id: Some(SPARSE.into()), updated_at: "2026-12-16T10:00:00Z".into(), folder: None });
+		}
+		data
+	};
+	let (mut cx, window, frame) = open(1440., one_chat, Place::Space { id: FULL.into(), page: SpacePage::Progress });
+	settle(&mut cx, window);
+	let tab = ctl("nav", &format!("space-{SPARSE}"));
+	let chat = Place::SavedLesson("chat_only".into());
+	for press in ["first", "second"] {
+		cx.update_window(window, |_, window, cx| window.click(tab.clone(), cx)).unwrap();
+		settle(&mut cx, window);
+		assert_eq!(cx.update(|cx| frame.read(cx).place()), chat, "the {press} press of the tab left the space's one chat");
+	}
+	cx.update_window(window, |_, window, cx| window.dispatch_action(Box::new(GoProgress), cx)).unwrap();
+	settle(&mut cx, window);
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Space { id: SPARSE.into(), page: SpacePage::Progress }, "the Progress menu item did not open the space's page");
 }

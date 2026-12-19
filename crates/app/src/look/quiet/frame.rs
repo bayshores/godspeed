@@ -8,7 +8,7 @@ use std::time::Duration;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Entity, MouseButton, PinchEvent, ScrollEvent, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, ClickEvent, ElementId, Entity, MouseButton, PinchEvent, ScrollEvent, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::menu_row::menu_row;
 use super::progress::sidebar_lists;
@@ -25,7 +25,7 @@ use crate::magnifier;
 use crate::motion::moment::Moment;
 use crate::motion::{self, Travel};
 use crate::pages::activity::FollowSlipModel;
-use crate::pages::{Place, SpacePage};
+use crate::pages::Place;
 use crate::records::plugins_runtime::ShownPlugin;
 use crate::records::spaces::Space;
 
@@ -218,7 +218,10 @@ fn plugin_tabs_bar(
 	let mut picked_idx = None;
 	let mut tabs: Vec<AnyElement> = vec![
 		tab_key("head", "tab-space", space.name.clone(), false, cx)
-			.on_click(go_to(frame, Place::Space { id: space.id.clone(), page: SpacePage::Progress }, window))
+			.on_click({
+				let space = space.id.clone();
+				window.listener_for(frame, move |frame, _: &ClickEvent, _, cx| frame.open_space(&space, cx))
+			})
 			.into_any_element(),
 	];
 	for (idx, plugin) in plugins.iter().enumerate() {

@@ -15,7 +15,6 @@ use crate::kit::popup::{self, OnAction};
 use crate::kit::search;
 use crate::kit::space_dialogs;
 use crate::pages::space_dialog::SpaceDialogState;
-use crate::pages::{Place, SpacePage};
 
 /// Which destructive action an "Ask first" dialog is asking about.
 pub(super) enum AskKind {
@@ -154,7 +153,7 @@ impl Frame {
 	fn run_reopen_space(&mut self, space_id: SharedString, navigate: bool, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else {
 			if navigate {
-				self.go(Place::Space { id: space_id, page: SpacePage::Progress }, cx);
+				self.open_space(&space_id, cx);
 			}
 			return;
 		};
