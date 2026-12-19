@@ -8,12 +8,11 @@ use gpui_kit::{App, Context, Entity, Pixels, SharedString, Task, Window, px};
 
 use super::Frame;
 use crate::kit::dialog::Open;
+use crate::kit::pane::PaneGlide;
 use crate::kit::space_sidebar::{WIDTH_KEY, bounds, docks, slot_width};
 use crate::look::ActiveLook as _;
 use crate::look::compose::SidebarParts;
-use crate::motion::moment::Moment;
 use crate::motion::{self, Travel};
-use crate::os::haptic;
 use crate::pages::{Place, SpacePage};
 
 /// How long the pointer rests at the window's left edge before the sidebar peeks, so a pointer
@@ -37,7 +36,7 @@ pub(crate) enum PeekAt {
 pub(super) struct State {
 	open: Option<Open>,
 	peek: Peek,
-	glide: Option<WidthGlide>,
+	glide: Option<PaneGlide>,
 }
 
 /// The sidebar shown over the page while the pointer rests at the window's left edge or on it.
@@ -49,17 +48,6 @@ struct Peek {
 	edge: bool,
 	panel: bool,
 	settling: Option<Task<()>>,
-}
-
-/// The sidebar's width on its way back to its first on the Zen spring. The learner's width is
-/// saved as the glide starts; the glide is how it is drawn, as of the frame's start (`shown`), so
-/// everything in a frame reads one width.
-#[derive(Clone, Copy)]
-struct WidthGlide {
-	from: f32,
-	to: f32,
-	began: Moment,
-	shown: f32,
 }
 
 impl Peek {
@@ -108,7 +96,7 @@ impl Frame {
 	/// The sidebar's width: what the learner dragged it to, or its first width.
 	fn sidebar_width(&self, cx: &App) -> f32 {
 		if let Some(glide) = &self.sidebar_state.glide {
-			return glide.shown;
+			return glide.shown();
 		}
 		let bounds = bounds(cx);
 		self.view_state.state().pane_width(WIDTH_KEY, bounds.min, bounds.max).unwrap_or(bounds.initial)
@@ -127,28 +115,22 @@ impl Frame {
 			return;
 		}
 		self.set_sidebar_width(width, cx);
-		self.sidebar_state.glide = Some(WidthGlide { from, to: width, began: Moment::now(cx), shown: from });
+		self.sidebar_state.glide = Some(PaneGlide::start(from, width, cx));
 		cx.notify();
 	}
 
 	/// Ends a glide where it is drawn, as a drag takes the edge.
 	pub(crate) fn stop_sidebar_glide(&mut self, cx: &mut Context<Self>) {
 		if let Some(glide) = self.sidebar_state.glide.take() {
-			self.set_sidebar_width(glide.shown.round(), cx);
+			self.set_sidebar_width(glide.shown().round(), cx);
 		}
 	}
 
-	/// Moves a glide on for this frame, once, before anything reads the width, and taps as it lands.
-	/// Under Reduce Motion it lands in its first frame.
+	/// Moves a glide on for this frame, once, before anything reads the width.
 	pub(super) fn advance_sidebar_glide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		let Some(glide) = &mut self.sidebar_state.glide else { return };
-		let share = glide.began.zen(window, cx);
-		if share < 1. {
-			glide.shown = glide.from + (glide.to - glide.from) * share;
-			return;
+		if self.sidebar_state.glide.as_mut().is_some_and(|glide| glide.advance(window, cx)) {
+			self.sidebar_state.glide = None;
 		}
-		self.sidebar_state.glide = None;
-		haptic::snap();
 	}
 
 	/// Whether the sidebar stands beside the page in this window, or lies over it.

@@ -1,7 +1,8 @@
 //! Draggable pane edge: clear at rest (Quiet draws no lines), fading in `tokens.pane_edge.hover`
-//! on hover or drag. Built on `gpui_kit::base::resize_handle` with clamped width math, double-click
-//! reset to initial width, and keyboard resizing via ArrowLeft/ArrowRight (16 pt step), Home (min),
-//! and End (max).
+//! on hover or drag. Built on `gpui_kit::base::resize_handle` with clamped width math, and keyboard
+//! resizing via ArrowLeft/ArrowRight (16 pt step), Home (min), and End (max). Every pane edge
+//! behaves one way: a drag is held on the pane's first width and taps the trackpad as it lands on
+//! it or on a limit, and a double-click glides the width back to the first (`PaneGlide`).
 
 use std::rc::Rc;
 
@@ -13,8 +14,11 @@ use gpui_kit::{
 };
 
 use super::{ctl, focus};
+use crate::derive::haptic::pane_edge_lands;
 use crate::look::ActiveLook as _;
+use crate::motion::moment::Moment;
 use crate::motion::{self, Travel};
+use crate::os::haptic;
 
 /// How far one Left/Right arrow press moves a pane's border (pt).
 pub(crate) const KEY_STEP: f32 = 16.;
@@ -30,11 +34,6 @@ pub(crate) struct PaneBounds {
 /// Clamps `width` to `[bounds.min, bounds.max]` and rounds to whole points.
 pub(crate) fn clamp_width(width: f32, bounds: PaneBounds) -> f32 {
 	width.clamp(bounds.min, bounds.max).round()
-}
-
-/// Width while dragging a handle on the pane's left edge: moving the pointer left widens the pane.
-pub(crate) fn dragged_width(start_width: f32, start_x: f32, x: f32, bounds: PaneBounds) -> f32 {
-	clamp_width(start_width + start_x - x, bounds)
 }
 
 /// How near its first width, in points, a dragged pane edge is held at it.
@@ -65,10 +64,12 @@ pub(crate) fn unpulled(width: f32, rest: f32) -> f32 {
 	if away > 0. && away < 2. * PULL { rest + gap.signum() * (PULL + away / 2.) } else { width }
 }
 
-/// Width while dragging a handle on the pane's right edge, from the `start_width` it had as the
-/// pointer was at `start_x`: moving the pointer right widens the pane, held on its first width.
-pub(crate) fn dragged_right_edge(start_width: f32, start_x: f32, x: f32, bounds: PaneBounds) -> f32 {
-	clamp_width(pulled_toward(unpulled(start_width, bounds.initial) + x - start_x, bounds.initial), bounds)
+/// Width while dragging a handle from the `start_width` the pane had as the pointer was at
+/// `start_x`, held on its first width: moving the pointer right widens a pane whose edge is on its
+/// right (`rightward`), and left widens one whose edge is on its left.
+pub(crate) fn dragged_edge(start_width: f32, start_x: f32, x: f32, rightward: bool, bounds: PaneBounds) -> f32 {
+	let moved = if rightward { x - start_x } else { start_x - x };
+	clamp_width(pulled_toward(unpulled(start_width, bounds.initial) + moved, bounds.initial), bounds)
 }
 
 /// Width after a key on the handle, or `None` when `key` is not one of its keys.
@@ -101,6 +102,107 @@ impl Render for DragGhost {
 
 /// Callback invoked whenever dragging, double-clicking, or pressing a key changes the pane's width.
 pub(crate) type OnResize = Rc<dyn Fn(f32, &mut Window, &mut App)>;
+
+/// Callback invoked as a drag takes the edge, so the owner ends a glide where it is drawn.
+pub(crate) type OnGrab = Rc<dyn Fn(&mut App)>;
+
+/// What a pane's edge tells its owner: a width dragged or keyed to, the first width a double-click
+/// asks for (the owner glides there, with `PaneGlide`), and a drag taking the edge.
+#[derive(Clone)]
+pub(crate) struct PaneEdge {
+	pub(crate) resize: OnResize,
+	pub(crate) reset: OnResize,
+	pub(crate) grab: OnGrab,
+}
+
+/// One drag of a pane's edge: where it began and which stop it last tapped on, so a landing taps
+/// once however many moves follow.
+#[derive(Clone)]
+pub(crate) struct EdgeDrag {
+	began: Entity<Option<(f32, f32)>>,
+	held: Entity<Option<f32>>,
+	rightward: bool,
+	bounds: PaneBounds,
+}
+
+impl EdgeDrag {
+	/// The drag of the edge kept under `key`; `rightward` is whether the pane lies left of its edge.
+	pub(crate) fn new(key: &str, rightward: bool, bounds: PaneBounds, window: &mut Window, cx: &mut App) -> Self {
+		let began = window.use_keyed_state(ElementId::Name(format!("pane-drag:{key}").into()), cx, |_, _| None);
+		let held = window.use_keyed_state(ElementId::Name(format!("pane-drag-held:{key}").into()), cx, |_, _| None);
+		Self { began, held, rightward, bounds }
+	}
+
+	fn stops(&self) -> [f32; 3] {
+		[self.bounds.initial, self.bounds.min, self.bounds.max]
+	}
+
+	/// The edge, `width` wide, was taken with the pointer at `x`. A drag that starts on a stop
+	/// holds it, and taps nothing.
+	pub(crate) fn begin(&self, width: f32, x: f32, cx: &mut App) {
+		let stops = self.stops();
+		self.began.update(cx, |began, _| *began = Some((width, x)));
+		self.held.update(cx, |held, _| *held = pane_edge_lands(None, width, stops).0);
+	}
+
+	/// The pointer is at `x`: the width the edge takes, with the trackpad's tap where it lands on a
+	/// stop. `width` is what the pane had as the drag began, for a drag whose start was not seen.
+	pub(crate) fn moved(&self, width: f32, x: f32, cx: &mut App) -> f32 {
+		let (start_width, start_x) = match *self.began.read(cx) {
+			Some(start) => start,
+			None => {
+				self.begin(width, x, cx);
+				(width, x)
+			}
+		};
+		let next = dragged_edge(start_width, start_x, x, self.rightward, self.bounds);
+		let (held, tap) = pane_edge_lands(*self.held.read(cx), next, self.stops());
+		self.held.update(cx, |slot, _| *slot = held);
+		if tap {
+			haptic::snap();
+		}
+		next
+	}
+
+	/// The button was let go.
+	pub(crate) fn end(&self, cx: &mut App) {
+		self.began.update(cx, |began, _| *began = None);
+	}
+}
+
+/// A pane's width on its way to another on the Zen spring. The owner saves the width the glide goes
+/// to as it starts; the glide is how it is drawn, as of the frame's start (`shown`), so everything
+/// in a frame reads one width.
+#[derive(Clone, Copy)]
+pub(crate) struct PaneGlide {
+	from: f32,
+	to: f32,
+	began: Moment,
+	shown: f32,
+}
+
+impl PaneGlide {
+	pub(crate) fn start(from: f32, to: f32, cx: &App) -> Self {
+		Self { from, to, began: Moment::now(cx), shown: from }
+	}
+
+	/// The width as of this frame.
+	pub(crate) fn shown(&self) -> f32 {
+		self.shown
+	}
+
+	/// Moves the glide on for this frame, once, before anything reads the width. It says whether the
+	/// width has landed, with the trackpad's tap. Under Reduce Motion it lands in its first frame.
+	pub(crate) fn advance(&mut self, window: &mut Window, cx: &App) -> bool {
+		let share = self.began.zen(window, cx);
+		if share < 1. {
+			self.shown = self.from + (self.to - self.from) * share;
+			return false;
+		}
+		haptic::snap();
+		true
+	}
+}
 
 /// What `resizable_pane` needs to draw a pane with a leading draggable edge.
 pub(crate) struct PaneSpec {
@@ -165,33 +267,25 @@ fn quiet_appearance(id: ElementId, left: Entity<bool>) -> ResizeHandleRenderer {
 }
 
 /// A pane wrapped with its leading draggable edge on the left. Dragging the edge, double-clicking
-/// it (reset to `spec.bounds.initial`), or focusing it with Tab and pressing Left/Right/Home/End
-/// calls `on_resize` with the clamped width.
-pub(crate) fn resizable_pane(
-	spec: PaneSpec,
-	content: impl IntoElement,
-	on_resize: OnResize,
-	window: &mut Window,
-	cx: &mut App,
-) -> AnyElement {
+/// it (the owner glides to `spec.bounds.initial`), or focusing it with Tab and pressing
+/// Left/Right/Home/End calls the `edge`'s callbacks with the clamped width.
+pub(crate) fn resizable_pane(spec: PaneSpec, content: impl IntoElement, edge: PaneEdge, window: &mut Window, cx: &mut App) -> AnyElement {
 	let id = ctl(spec.page, &spec.thing);
 	let drag_id: SharedString = format!("{}:{}", spec.page, spec.thing).into();
 	let grab = cx.look().tokens.pane_edge.grab;
 	let bounds = spec.bounds;
 	let width = spec.width;
-	let drag_start = window.use_keyed_state(ElementId::Name(format!("pane-drag:{}:{}", spec.page, spec.thing).into()), cx, |_, _| None::<(f32, f32)>);
-	let drag_start_on = drag_start.clone();
-	let drag_start_move = drag_start.clone();
-	let drag_start_up = drag_start.clone();
-	let reset = on_resize.clone();
-	let on_key = on_resize.clone();
-	let on_drag = on_resize;
+	let drag = EdgeDrag::new(&format!("{}:{}", spec.page, spec.thing), false, bounds, window, cx);
+	let (drag_on, drag_move, drag_drop, drag_up) = (drag.clone(), drag.clone(), drag.clone(), drag);
+	let PaneEdge { resize, reset, grab: on_grab } = edge;
+	let on_key = resize.clone();
 	let left = pointer_left(&id, window, cx);
 	let handle = resize_handle(ElementId::Name(format!("pane-handle:{}:{}", spec.page, spec.thing).into()), Axis::Horizontal)
 		.inside(HandleEdge::Leading)
 		.with_appearance(quiet_appearance(id.clone(), left.clone()))
 		.on_drag(PaneDrag { id: drag_id.clone(), start_width: width }, move |drag, _, window, cx| {
-			drag_start_on.update(cx, |slot, _| *slot = Some((drag.start_width, f32::from(window.mouse_position().x))));
+			on_grab(cx);
+			drag_on.begin(drag.start_width, f32::from(window.mouse_position().x), cx);
 			cx.new(|_| DragGhost)
 		})
 		.on_double_click(move |_, window, cx| reset(bounds.initial, window, cx));
@@ -229,23 +323,13 @@ pub(crate) fn resizable_pane(
 			if event.drag(cx).id != drag_id {
 				return;
 			}
-			let x = f32::from(event.event.position.x);
-			let (start_width, start_x) = match *drag_start_move.read(cx) {
-				Some(pair) => pair,
-				None => {
-					let pair = (event.drag(cx).start_width, x);
-					drag_start_move.update(cx, |slot, _| *slot = Some(pair));
-					pair
-				}
-			};
-			on_drag(dragged_width(start_width, start_x, x, bounds), window, cx);
+			let next = drag_move.moved(event.drag(cx).start_width, f32::from(event.event.position.x), cx);
+			resize(next, window, cx);
 		})
-		.on_drop(move |_: &PaneDrag, _, cx| {
-			drag_start.update(cx, |slot, _| *slot = None);
-		})
+		.on_drop(move |_: &PaneDrag, _, cx| drag_drop.end(cx))
 		.capture_any_mouse_up(move |event, _, cx| {
-			if event.button == MouseButton::Left && drag_start_up.read(cx).is_some() {
-				drag_start_up.update(cx, |slot, _| *slot = None);
+			if event.button == MouseButton::Left {
+				drag_up.end(cx);
 			}
 		})
 		.child(content)
@@ -267,10 +351,12 @@ mod tests {
 		assert_eq!(clamp_width(360.6, BOUNDS), 361.);
 
 		// Dragging left widens a right-docked pane; dragging right narrows it.
-		assert_eq!(dragged_width(360., 1000., 940., BOUNDS), 420.);
-		assert_eq!(dragged_width(360., 1000., 1080., BOUNDS), 280.);
-		assert_eq!(dragged_width(360., 1000., 400., BOUNDS), 560.);
-		assert_eq!(dragged_width(360., 1000., 1500., BOUNDS), 260.);
+		assert_eq!(dragged_edge(360., 1000., 940., false, BOUNDS), 420.);
+		assert_eq!(dragged_edge(360., 1000., 1080., false, BOUNDS), 280.);
+		assert_eq!(dragged_edge(360., 1000., 400., false, BOUNDS), 560.);
+		assert_eq!(dragged_edge(360., 1000., 1500., false, BOUNDS), 260.);
+		// The edge of a pane on the left widens it as the pointer moves right.
+		assert_eq!(dragged_edge(360., 1000., 1060., true, BOUNDS), 420.);
 
 		assert_eq!(keyed_width(360., "left", BOUNDS), Some(376.));
 		assert_eq!(keyed_width(360., "right", BOUNDS), Some(344.));
@@ -300,8 +386,9 @@ mod tests {
 		}
 		// A drag that starts at 300 and moves a point right moves the edge by the pull's two points.
 		let start = PaneBounds { initial: 296., min: 260., max: 520. };
-		assert_eq!(dragged_right_edge(300., 500., 500., start), 300.);
-		assert_eq!(dragged_right_edge(300., 500., 501., start), 302.);
-		assert_eq!(dragged_right_edge(300., 500., 499., start), 298.);
+		assert_eq!(dragged_edge(300., 500., 500., true, start), 300.);
+		assert_eq!(dragged_edge(300., 500., 501., true, start), 302.);
+		assert_eq!(dragged_edge(300., 500., 499., true, start), 298.);
+		assert_eq!(dragged_edge(300., 500., 499., false, start), 302., "a pane whose edge is on the left widens as the pointer moves left");
 	}
 }

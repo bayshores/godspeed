@@ -97,14 +97,16 @@ fn lesson_room(model: &LessonModel, room: Room, window: &mut Window, cx: &mut Ap
 	};
 	if document_open {
 		let room_w = f32::from(room.size.width);
-		let dock = doc_panel(DocPanelView { frame: &model.frame, page: &model.page, accent: color, saved_width: model.dock_width, window_w: room_w }, window, cx);
+		// One width for the whole frame: the saved one, or the one a double-click glides through.
+		let dock_w = model.page.update(cx, |page, cx| page.panels.dock_width_gliding(window, cx)).or(model.dock_width);
+		let dock = doc_panel(DocPanelView { frame: &model.frame, page: &model.page, accent: color, saved_width: dock_w, window_w: room_w }, window, cx);
 		if let Some(dock) = dock {
 			let outer_id = reg_fills(&format!("lesson:{}", room.width.name()), "holds the lesson beside its docked panel");
 			if room.size.width < px(820.) {
 				return h_flex().id(outer_id).size_full().justify_center().p(px(8.)).child(dock).test_support().into_any_element();
 			}
 			let default_w = DOCUMENT_DEFAULT_W.min(dock_max_width(room_w)).max(DOCK_DEFAULT_W);
-			let used = dock_width(model.dock_width.unwrap_or(default_w), room_w).min((room_w - 480. - 12.).max(260.)) + 12.;
+			let used = dock_width(dock_w.unwrap_or(default_w), room_w).min((room_w - 480. - 12.).max(260.)) + 12.;
 			let mut inner_size = room.size;
 			inner_size.width = (room.size.width - px(used)).max(px(480.));
 			let body = lesson_body(model, Room::of(inner_size), false, px(0.), window, cx);

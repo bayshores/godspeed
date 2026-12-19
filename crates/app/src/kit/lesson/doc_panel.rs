@@ -14,7 +14,7 @@ use crate::kit::choice::{ChoiceOption, SelectSpec, select_on_page};
 use crate::kit::glass;
 use crate::kit::keys;
 use crate::kit::lesson::figure_image::inked_image;
-use crate::kit::pane::{PaneBounds, PaneSpec, resizable_pane};
+use crate::kit::pane::{PaneBounds, PaneEdge, PaneSpec, resizable_pane};
 use crate::kit::scroll_edges::{EndRoom, with_edge_fades_past};
 use crate::kit::words::{Role, Words};
 use crate::kit::{reg, reg_fills};
@@ -70,16 +70,29 @@ pub(crate) fn doc_panel(view: DocPanelView<'_>, window: &mut Window, cx: &mut Ap
 		.child(header)
 		.child(body)
 		.test_support();
-	let frame = view.frame.clone();
-	Some(resizable_pane(
-		PaneSpec { page: "doc-panel", thing: "resize".into(), width, bounds },
-		inner,
-		Rc::new(move |next, _, cx| {
-			frame.update(cx, |frame, cx| frame.set_pane_width(DOCK_WIDTH_KEY, next, cx));
+	Some(resizable_pane(PaneSpec { page: "doc-panel", thing: "resize".into(), width, bounds }, inner, dock_edge(view.frame, view.page, width), window, cx))
+}
+
+/// What the dock's edge does: a width is saved as it is dragged or keyed to, a double-click saves
+/// the first width at once and glides there from the `width` drawn, and a drag ends a glide where
+/// it is drawn.
+fn dock_edge(frame: &Entity<Frame>, page: &Entity<LessonPage>, width: f32) -> PaneEdge {
+	let save = |frame: &Entity<Frame>, next: f32, cx: &mut App| frame.update(cx, |frame, cx| frame.set_pane_width(DOCK_WIDTH_KEY, next, cx));
+	let (resize_frame, reset_frame, reset_page, grab_frame, grab_page) = (frame.clone(), frame.clone(), page.clone(), frame.clone(), page.clone());
+	PaneEdge {
+		resize: Rc::new(move |next, _, cx| save(&resize_frame, next, cx)),
+		reset: Rc::new(move |next, _, cx| {
+			if next != width {
+				save(&reset_frame, next, cx);
+				reset_page.update(cx, |page, cx| page.glide_dock(width, next, cx));
+			}
 		}),
-		window,
-		cx,
-	))
+		grab: Rc::new(move |cx| {
+			if let Some(shown) = grab_page.update(cx, |page, _| page.stop_dock_glide()) {
+				save(&grab_frame, shown, cx);
+			}
+		}),
+	}
 }
 
 fn doc_header(page: &Entity<LessonPage>, pdfs: &[LessonDocument], shown: &LessonDocument, doc_page: usize, window: &mut Window, cx: &mut App) -> AnyElement {

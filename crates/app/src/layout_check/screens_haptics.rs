@@ -23,17 +23,17 @@ use crate::records::settings_page::Background;
 
 const SPACE_ID: &str = "spc_prob";
 
-fn press(cx: &mut HeadlessAppContext, window: AnyWindowHandle, at: Point<Pixels>) {
+pub(super) fn press(cx: &mut HeadlessAppContext, window: AnyWindowHandle, at: Point<Pixels>) {
 	cx.update_window(window, |_, window, cx| window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: at, click_count: 1, ..Default::default() }), cx)).unwrap();
 	settle(cx, window);
 }
 
-fn drag_to(cx: &mut HeadlessAppContext, window: AnyWindowHandle, at: Point<Pixels>) {
+pub(super) fn drag_to(cx: &mut HeadlessAppContext, window: AnyWindowHandle, at: Point<Pixels>) {
 	cx.update_window(window, |_, window, cx| window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position: at, pressed_button: Some(MouseButton::Left), ..Default::default() }), cx)).unwrap();
 	settle(cx, window);
 }
 
-fn let_go(cx: &mut HeadlessAppContext, window: AnyWindowHandle, at: Point<Pixels>) {
+pub(super) fn let_go(cx: &mut HeadlessAppContext, window: AnyWindowHandle, at: Point<Pixels>) {
 	cx.update_window(window, |_, window, cx| window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: at, click_count: 1, ..Default::default() }), cx)).unwrap();
 	settle(cx, window);
 }
