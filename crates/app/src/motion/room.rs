@@ -96,11 +96,6 @@ impl Room {
 		*pitch.read(cx)
 	}
 
-	/// How much of the part shows, 0 to 1: what a mark that belongs to the part fades with.
-	pub(crate) fn fade(self) -> f32 {
-		self.fade
-	}
-
 	/// Whether the part is still drawn: while it is wanted, shows or holds room.
 	pub(crate) fn drawn(self) -> bool {
 		self.shown || self.fade > 0. || self.room > 0.

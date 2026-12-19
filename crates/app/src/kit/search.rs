@@ -390,7 +390,7 @@ fn list(state: &Entity<SearchState>, (control, on_pick): (&PopupControl, &OnPick
 	let before = drawn_last_frame(NAME, slots.iter().map(|slot| slot.row.key.clone()).collect(), window, cx);
 	let lit_slot = slots.iter().position(|slot| slot.shown && matches!((&slot.row.line, &lit), (Line::Chat(lesson), Some(lit)) if lesson.id == *lit));
 	let picked = lit_slot.and_then(|at| before.as_ref()?.iter().position(|key| *key == slots[at].row.key));
-	let lit_fade = lit_slot.map_or(0., |at| slots[at].room.fade());
+	let lit_fade = lit_slot.map_or(0., |at| slots[at].room.fade);
 	let parent = window.current_view();
 	let (mut index, mut lit_press, mut above) = (0_usize, 0., 0_f32);
 	let mut rows: Vec<AnyElement> = Vec::new();
