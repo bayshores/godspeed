@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, AppContext as _, ElementId, Entity, HeadlessAppContext, SharedString, px, size};
 use gs_base::config::Paths;
 use gs_base::events::EventKind;
@@ -1099,39 +1099,4 @@ fn a_failed_job_stays_one_row_when_another_before_it_goes() {
 	assert!(bounds_of(&mut cx, window, &ghost("job_a")).is_some(), "the failed job that went does not fade out");
 	assert!(bounds_of(&mut cx, window, &ghost("job_b")).is_none(), "the failed job that stayed is drawn a second time as it moves");
 	assert!(bounds_of(&mut cx, window, "cut:teacher:failed-job_b").is_some(), "the failed job that stayed is not drawn");
-}
-
-/// A row of what the teacher did that it does again stays one row: its words turn to say how many
-/// times, while a row is never drawn twice, one fading out beside one fading in. Measured on the
-/// frames the window asks for.
-#[test]
-fn a_repeated_action_stays_one_row_and_only_its_words_change() {
-	let now = clock::now_ms();
-	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
-	let action = |id: &str, at: i64| sample_action(id, at, "Adding Problem set 5", "/space/deadlines", Some("spc_prob"), Some(("deadline", "dl_ps5")));
-	let show = |cx: &mut HeadlessAppContext, recent: Vec<AgentActionRecord>| cx.update(|cx| frame.update(cx, |frame, cx| frame.set_activity_fixture(ActivitySnapshot { recent, ..ActivitySnapshot::default() }, Vec::new(), Vec::new(), Vec::new(), cx)));
-	show(&mut cx, vec![action("act_1", now - 20_000)]);
-	click_and_settle(&mut cx, window, teacher_key());
-	let rows = |cx: &mut HeadlessAppContext| {
-		cx.update_window(window, |_, window, _| {
-			window.elements().into_iter().filter_map(|el| el.path().last().cloned()).filter(|id| matches!(id, ElementId::Name(name) if name.starts_with("room:teacher:recent:"))).count()
-		})
-		.unwrap()
-	};
-	assert_eq!(rows(&mut cx), 1, "the action shows as one row at rest");
-	let film = asked_film(
-		&mut cx,
-		window,
-		50,
-		|cx, at| {
-			if at == 0 {
-				show(cx, vec![action("act_2", now - 5_000), action("act_1", now - 20_000)]);
-			}
-			at == 0
-		},
-		|cx, _| rows(cx),
-	);
-	assert!(film.iter().all(|count| *count == 1), "the repeated action was drawn as {film:?} rows on the frames after it came");
-	settle(&mut cx, window);
-	assert_eq!(rows(&mut cx), 1, "the repeated action shows as one row at rest");
 }

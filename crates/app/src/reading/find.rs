@@ -28,12 +28,9 @@ pub(crate) fn places(text: &str, word: &str) -> Vec<Range<usize>> {
 	found
 }
 
-/// How Find lights each of a block's words: the ranges it marks in them and how.
-pub(crate) type Lights = Vec<Vec<(Range<usize>, HighlightStyle)>>;
-
 /// How Find lights `word` in words drawn outside the teacher's text, as a passage lights it: each
 /// of `words`' places, counted in order across them all, the one numbered `shown` strongly.
-pub(crate) fn lights(words: &[SharedString], word: &str, shown: Option<usize>, cx: &App) -> Lights {
+pub(crate) fn lights(words: &[SharedString], word: &str, shown: Option<usize>, cx: &App) -> Vec<Vec<(Range<usize>, HighlightStyle)>> {
 	let mut place = 0;
 	words
 		.iter()

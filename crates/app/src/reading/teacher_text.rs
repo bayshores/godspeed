@@ -328,12 +328,8 @@ impl TeacherText {
 		Some(if failed == 0 { Ok(formulas) } else { Err(format!("{failed} of {formulas} formulas could not be laid out")) })
 	}
 
-	/// Marks every place `word` shows, faintly. The same word again changes nothing: its places are
-	/// kept counted as the text grows (`find_again`), and the place shown stays shown.
+	/// Marks every place `word` shows, faintly.
 	pub(crate) fn mark(&mut self, word: &str, cx: &mut Context<Self>) {
-		if word == self.word {
-			return;
-		}
 		let text = self.state.read(cx).rendered_text();
 		(self.word, self.found, self.searched) = (word.to_owned(), places(text.as_str(), word), text.len());
 		self.highlight_sig = None;
@@ -360,17 +356,6 @@ impl TeacherText {
 				eprintln!("[reading] find could not show its place: {err:?}");
 			}
 		}
-		cx.notify();
-	}
-
-	/// Marks the place `at` of those found strongly where it is, without scrolling: Find counted
-	/// again and stays on its place.
-	pub(crate) fn light(&mut self, at: Option<usize>, cx: &mut Context<Self>) {
-		if self.at == at {
-			return;
-		}
-		self.at = at;
-		self.highlight(cx);
 		cx.notify();
 	}
 
@@ -456,9 +441,11 @@ impl Render for TeacherText {
 		let view = view
 			.plugin(SourceMarks { opened: self.marks.clone(), hovered: self.hover_marks.clone(), sources: self.sources.clone(), bands: self.bands.clone() })
 			.plugin(MermaidDiagram::new(owner, cx.weak_entity(), self.width.clone(), self.finished));
-		// The column's owner drives the glide (`book::place_column`), so the view moves once a draw.
 		let view = match self.reveal.clone() {
-			Some(reveal) => view.on_reveal(move |bounds, window, _| reveal.show(bounds, window)),
+			Some(reveal) => {
+				reveal.glide.drive(&reveal.column, window, cx);
+				view.on_reveal(move |bounds, window, _| reveal.show(bounds, window))
+			}
 			None => view,
 		};
 		let prose = div().w_full().min_w_0().child(width_sensor(self.width.clone(), cx.weak_entity())).child(view);

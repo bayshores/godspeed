@@ -111,7 +111,7 @@ fn answered_block(model: &AskModel, entry: &QuickAnswered, arrives: bool, window
 	// The keys the question had fade out where they stand, then their room shuts.
 	let foot_id = foot_id(of);
 	let foot_room = Room::of(&foot_id, false, window, cx);
-	let foot = foot_room.drawn().then(|| open_foot(model, (&entry.picked, question.is_multi()), (of, &scope, false, true), cx)).and_then(|foot| foot_room.row(&foot_id, px(GAP), foot, window, cx));
+	let foot = foot_room.drawn().then(|| open_foot(model, (&entry.picked, question.is_multi()), (of, &scope, true, true), cx)).and_then(|foot| foot_room.row(&foot_id, px(GAP), foot, window, cx));
 	let verdict_id = ElementId::Name(format!("room:quick:{scope}verdict").into());
 	let verdict = enter(&verdict_id, true, arrives, window, cx).row(&verdict_id, px(GAP), verdict_lines(&entry.result, &scope, window, cx), window, cx);
 	v_flex().w_full().gap(px(GAP)).child(question_words(question, &scope, window, cx)).child(v_flex().w_full().gap(px(6.)).children(rows)).children(foot).children(verdict).into_any_element()

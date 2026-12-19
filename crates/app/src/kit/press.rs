@@ -102,48 +102,12 @@ pub(crate) fn solid_step(solid: Hsla, amount: f32, cx: &App) -> Hsla {
 	solid.opacity(1. - cx.look().tokens.glass.push.solid_step * amount)
 }
 
-/// The white a press of `amount` lays over a part that draws its own surface.
-pub(crate) fn white(amount: f32, cx: &App) -> Hsla {
-	gpui_kit::white().opacity(cx.look().tokens.glass.push.press * amount)
-}
-
-/// Where a part's pointer is, kept between frames for a key and for every other part: over it, the
-/// left button down on it, and that press still inside it.
+/// Where a part's pointer is: over it, the left button down on it, and that press still inside it.
 #[derive(Clone, Copy, Default, PartialEq)]
-pub(super) struct Grip {
-	pub(super) over: bool,
-	pub(super) held: bool,
-	pub(super) inside: bool,
-}
-
-impl Grip {
-	/// Whether the pointer is over the part; one holding it, inside it, is over it though gpui
-	/// reports no hover under a press.
-	pub(super) fn over(self) -> bool {
-		self.over || self.pressed()
-	}
-
-	/// Whether the part shows pressed: a press dragged off it has let go.
-	pub(super) fn pressed(self) -> bool {
-		self.held && self.inside
-	}
-}
-
-/// `change` applied to `grip`, which redraws only when something changed.
-pub(super) fn set(grip: &Entity<Grip>, change: fn(&mut Grip, bool), on: bool, cx: &mut App) {
-	grip.update(cx, |grip, cx| {
-		let before = *grip;
-		change(grip, on);
-		if *grip != before {
-			cx.notify();
-		}
-	});
-}
-
-/// `wire` with `grip` kept: the button down, and the pointer inside the part while it is down.
-pub(super) fn wire_grip<E: InteractiveElement + ParentElement>(el: E, grip: &Entity<Grip>, stop_drag: bool) -> E {
-	let (held, inside) = (grip.clone(), grip.clone());
-	wire(el, (move |on, cx| set(&held, |grip, on| grip.held = on, on, cx), move |at, cx| set(&inside, |grip, on| grip.inside = on, at, cx)), stop_drag)
+struct Grip {
+	over: bool,
+	held: bool,
+	inside: bool,
 }
 
 /// A part's hold on the left button, for a part that is not a `Key`.
@@ -160,13 +124,15 @@ impl Hold {
 
 	/// How far the press has come in, 0 to 1: a press dragged off the part has let go.
 	pub(crate) fn amount(&self, window: &mut Window, cx: &mut App) -> f32 {
-		let pressed = self.grip.read(cx).pressed();
-		window.with_element_namespace(self.id.clone(), |window| amount(pressed, window, cx))
+		let Grip { held, inside, .. } = *self.grip.read(cx);
+		window.with_element_namespace(self.id.clone(), |window| amount(held && inside, window, cx))
 	}
 
-	/// Whether the pointer is over the part.
+	/// Whether the pointer is over the part; one holding it, inside it, is over it though gpui
+	/// reports no hover under a press.
 	pub(crate) fn over(&self, cx: &App) -> bool {
-		self.grip.read(cx).over()
+		let Grip { over, held, inside } = *self.grip.read(cx);
+		over || (held && inside)
 	}
 
 	/// `el`, held while the left button is down on it.
@@ -177,8 +143,17 @@ impl Hold {
 	/// `wire`, and `hover` hears the pointer coming and going (the part's own hover, since a part
 	/// has one hover listener and this is it).
 	pub(crate) fn wire_hover<E: StatefulInteractiveElement + ParentElement>(&self, el: E, hover: impl Fn(bool, &mut App) + 'static) -> E {
-		let over = self.grip.clone();
-		wire_grip(el, &self.grip, false).on_hover(move |on, _, cx| {
+		let set = |grip: &Entity<Grip>, change: fn(&mut Grip, bool), on: bool, cx: &mut App| {
+			grip.update(cx, |grip, cx| {
+				let before = *grip;
+				change(grip, on);
+				if *grip != before {
+					cx.notify();
+				}
+			});
+		};
+		let (held, over, inside) = (self.grip.clone(), self.grip.clone(), self.grip.clone());
+		wire(el, (move |on, cx| set(&held, |grip, on| grip.held = on, on, cx), move |at, cx| set(&inside, |grip, on| grip.inside = on, at, cx)), false).on_hover(move |on, _, cx| {
 			set(&over, |grip, on| grip.over = on, *on, cx);
 			hover(*on, cx);
 		})

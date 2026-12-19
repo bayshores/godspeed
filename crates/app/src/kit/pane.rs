@@ -278,7 +278,7 @@ pub(crate) fn resizable_pane(spec: PaneSpec, content: impl IntoElement, edge: Pa
 	let drag = EdgeDrag::new(&format!("{}:{}", spec.page, spec.thing), false, bounds, window, cx);
 	let (drag_on, drag_move, drag_drop, drag_up) = (drag.clone(), drag.clone(), drag.clone(), drag);
 	let PaneEdge { resize, reset, grab: on_grab } = edge;
-	let (on_key, grab_on_key) = (resize.clone(), on_grab.clone());
+	let on_key = resize.clone();
 	let left = pointer_left(&id, window, cx);
 	let handle = resize_handle(ElementId::Name(format!("pane-handle:{}:{}", spec.page, spec.thing).into()), Axis::Horizontal)
 		.inside(HandleEdge::Leading)
@@ -309,8 +309,6 @@ pub(crate) fn resizable_pane(spec: PaneSpec, content: impl IntoElement, edge: Pa
 			if let Some(next) = keyed_width(width, event.keystroke.key.as_str(), bounds) {
 				cx.stop_propagation();
 				window.prevent_default();
-				// A key takes the edge as a drag does, from where a glide has drawn it.
-				grab_on_key(cx);
 				on_key(next, window, cx);
 			}
 		})

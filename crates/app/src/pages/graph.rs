@@ -95,8 +95,6 @@ pub(crate) struct GraphPage {
 	pub(crate) selected_fact: Option<SharedString>,
 	pub(crate) hovered_topic: Option<SharedString>,
 	pub(crate) hovered_fact: Option<SharedString>,
-	/// Where the pointer is in the picture, none off it, which the hover is read from.
-	pub(crate) pointer: Option<(f32, f32)>,
 	/// The picture's place in the Tab order, and the topic its keys are on.
 	pub(crate) keys: FocusHandle,
 	pub(crate) keyed_topic: Option<SharedString>,
@@ -278,7 +276,6 @@ impl GraphPage {
 			selected_fact: None,
 			hovered_topic: None,
 			hovered_fact: None,
-			pointer: None,
 			keys: cx.focus_handle().tab_stop(true),
 			keyed_topic: None,
 			links_expanded: false,
@@ -349,7 +346,6 @@ impl GraphPage {
 		self.fade = None;
 		self.hovered_topic = None;
 		self.hovered_fact = None;
-		self.pointer = None;
 		self.drag = None;
 		self.cam_motion.stop();
 		self.cluster_springs = None;

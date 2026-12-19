@@ -35,15 +35,15 @@ pub(super) fn spin_problem() -> OpenProblem {
 	}
 }
 
-pub(super) struct Opened {
-	pub(super) cx: HeadlessAppContext,
-	pub(super) window: AnyWindowHandle,
+struct Opened {
+	cx: HeadlessAppContext,
+	window: AnyWindowHandle,
 	page: Entity<LessonPage>,
 	class: Width,
 }
 
 impl Opened {
-	pub(super) fn at((width, class): (f32, Width), height: f32) -> Opened {
+	fn at((width, class): (f32, Width), height: f32) -> Opened {
 		let (mut cx, window, frame) = open_in(size(px(width), px(height)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
 		let page = load_arrival(&mut cx, &frame);
 		cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_open_problem(Some(spin_problem()), cx)));

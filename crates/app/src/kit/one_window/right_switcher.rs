@@ -16,7 +16,7 @@ use crate::kit::corner_room;
 use crate::kit::changing::crossing;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::scroll_edges::{EndRoom, with_edge_fades_past};
-use crate::kit::words::{Role, Words, width_of};
+use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::derive_theme::ensure_contrast;
@@ -316,15 +316,8 @@ fn switcher_badge(text: SharedString, is_plan: bool, thing: &str, window: &mut W
 	};
 	// A count that changes cross-fades where it stands.
 	let words = crossing(PAGE, &format!("{thing}-badge"), &text, |text, named| Some(named.words(Words::new(text.clone(), Role::Small, ink), &format!("{thing}-badge"))), window, cx);
-	// The pill glides to the width of the new count while the words cross inside it: its width is
-	// always its own, since the words crossing hold their box as wide as the wider of the two.
-	let target = f32::from(width_of(&text, Role::Small, window, cx)) + 2. * BADGE_SIDE;
-	let (mv, travel) = (cx.look().moves.glide, Travel::Place);
-	let width = motion::to(format!("{PAGE}-{thing}-badge-width"), target, mv, travel, window, cx);
-	div().flex_none().w(px(width)).h(px(20.)).px(px(BADGE_SIDE)).rounded(radius).bg(bg).flex().items_center().child(div().flex_none().child(words)).into_any_element()
+	div().flex_none().h(px(20.)).px(px(6.)).rounded(radius).bg(bg).flex().items_center().child(words).into_any_element()
 }
-
-const BADGE_SIDE: f32 = 6.;
 
 #[cfg(test)]
 mod tests {

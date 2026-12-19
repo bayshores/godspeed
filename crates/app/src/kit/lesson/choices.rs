@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Entity, KeyDownEvent, Pixels, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, KeyDownEvent, Pixels, SharedString, TestSupportExt as _, Window, div, px};
 use gs_core::session::question_core::choice_letter;
 
 pub(crate) use super::choice_keys::{ChoiceKeyEffect, ChoiceKeyInput, ChoiceKeyState, parse_choice_key, step_choice_keys};
@@ -207,20 +207,6 @@ fn row(
 		.into_any_element()
 }
 
-/// The glass of a choice's plate: the tile, gliding to the lit glass as the choice is picked and
-/// back as it is let go, on the key's hover move. The check's choices and the problem's share it.
-pub(crate) fn blended_glass(id: &ElementId, picked: bool, window: &mut Window, cx: &mut App) -> Glass {
-	let (mv, tile, lit) = {
-		let look = cx.look();
-		let t = &look.tokens;
-		(look.moves.hover.enter, Glass { radius: t.radius.block, ..t.glass.tile }, Glass { radius: t.radius.block, ..t.glass.lit })
-	};
-	window.with_element_namespace(id.clone(), |window| {
-		let picked_t = motion::to("choice-picked", if picked { 1. } else { 0. }, mv, Travel::Tone, window, cx).clamp(0., 1.);
-		glass::between(tile, lit, picked_t)
-	})
-}
-
 /// An open choice's plate, pressed as a key is: a key's glass that the pointer whitens and a press
 /// squeezes, the lit glass once picked, and a ring while the keys walk on it unpicked.
 fn open_choice_plate(
@@ -235,19 +221,20 @@ fn open_choice_plate(
 	let id = ctl("lesson", thing);
 	let hold = Hold::new(&id, window, cx);
 	let over = hold.over(cx);
-	let (hover_mv, radius, push, walked_ring) = {
+	let (hover_mv, tile, lit, push, walked_ring) = {
 		let look = cx.look();
 		let t = &look.tokens;
-		(look.moves.hover, t.radius.block, t.glass.push, t.text.three)
+		(look.moves.hover, Glass { radius: t.radius.block, ..t.glass.tile }, Glass { radius: t.radius.block, ..t.glass.lit }, t.glass.push, t.text.three)
 	};
+	let radius = tile.radius;
 	let held = hold.amount(window, cx);
 	// A key's glass, lit from above: the tile at rest, the lit glass picked, the pointer's and then
 	// the press's white over it, and a squeeze about its center held.
-	let blended = blended_glass(&id, picked, window, cx);
 	let plate_glass = window.with_element_namespace(id.clone(), |window| {
+		let picked_t = motion::to("choice-picked", if picked { 1. } else { 0. }, hover_mv.enter, Travel::Tone, window, cx).clamp(0., 1.);
 		let mv = if over { hover_mv.enter } else { hover_mv.leave };
 		let hover_t = motion::to("choice-hover", if over { 1. } else { 0. }, mv, Travel::Tone, window, cx).clamp(0., 1.);
-		pushed(blended, &push, hover_t + held)
+		pushed(glass::between(tile, lit, picked_t), &push, hover_t + held)
 	});
 	let ring = (walked && !picked).then(|| div().absolute().inset_0().rounded(radius).border_2().border_color(walked_ring));
 	let plate = h_flex()

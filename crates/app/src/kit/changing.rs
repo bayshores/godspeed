@@ -10,7 +10,7 @@ use crate::kit::clipping;
 use crate::kit::words::Words;
 use crate::look::ActiveLook as _;
 use crate::look::moves::Move;
-use crate::motion::words::{Layer, Mixed, Pace, SLIDE_DISTANCE, WordsChange};
+use crate::motion::words::{Layer, Mixed, Pace, WordsChange};
 use crate::motion::{self, Travel, redraw_next_frame, seconds_since};
 
 /// What a layer's parts are named in: the newest layer's, live, in the page; one a switch replaces
@@ -40,8 +40,8 @@ impl Named {
 enum Slide {
 	/// A tab's words: sideways.
 	Across,
-	/// Words that change where they stand: up, by this share of the picked distance.
-	Up(f32),
+	/// Words that change where they stand: up.
+	Up,
 }
 
 /// One place of parts changing by `layers`: the newest in its place, the ones it replaces over it,
@@ -54,23 +54,15 @@ pub(crate) fn changing<T>(page: &str, layers: &[Layer<T>], build: impl FnMut(&T,
 
 fn slid<T>(page: &str, layers: &[Layer<T>], slide: Slide, mut build: impl FnMut(&T, &Named) -> Option<AnyElement>) -> Div {
 	let last = layers.len().saturating_sub(1);
-	// Up's box takes its width from its words, which is how it can hold the wider of two.
-	let mut place = div().relative().when(matches!(slide, Slide::Across), |place| place.w_full());
+	let mut place = div().relative().w_full();
 	for (at, layer) in layers.iter().enumerate() {
 		let Some(part) = build(&layer.words, &Named::of(page, layer, at == last)) else { continue };
-		// Words that go up hold the box as wide as they are, drawn unseen with no height.
-		if at != last
-			&& matches!(slide, Slide::Up(_))
-			&& let Some(strut) = build(&layer.words, &Named::of(page, layer, false))
-		{
-			place = place.child(div().h_0().whitespace_nowrap().invisible().child(strut));
-		}
 		let moved = div().w_full().opacity(layer.opacity).child(part);
 		let moved = match (at == last, slide) {
 			(true, Slide::Across) => moved.relative().left(px(layer.shift)),
-			(true, Slide::Up(share)) => moved.relative().top(px(layer.shift * share)),
+			(true, Slide::Up) => moved.relative().top(px(layer.shift)),
 			(false, Slide::Across) => moved.absolute().top_0().left(px(layer.shift)).whitespace_nowrap(),
-			(false, Slide::Up(share)) => moved.absolute().left_0().top(px(layer.shift * share)).whitespace_nowrap(),
+			(false, Slide::Up) => moved.absolute().left_0().top(px(layer.shift)).whitespace_nowrap(),
 		};
 		place = place.child(moved);
 	}
@@ -79,11 +71,8 @@ fn slid<T>(page: &str, layers: &[Layer<T>], slide: Slide, mut build: impl FnMut(
 
 /// A place of `words` that change where they stand, as a tab switch's words do but up: the old
 /// travel up and fade while the new travel up from below to their place, together on the Zen
-/// spring, so a count that turns is never empty for a frame. They travel the picked distance or
-/// the place's own height, whichever is less, so a small place is never left near empty. Under
-/// Reduce Motion nothing travels and they cross-fade where they stand. The box cuts them only at
-/// its top and foot only because it is as wide as the wider of the old and the new words, so
-/// neither is cut at the side. `id` names it in `page`.
+/// spring, so no two different words are ever drawn on top of each other in place and a count that
+/// turns is never empty for a frame. `id` names it in `page`.
 pub(crate) fn crossing<T: Clone + PartialEq + 'static>(page: &str, id: &str, words: &T, build: impl FnMut(&T, &Named) -> Option<AnyElement>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let crossing = window.use_keyed_state(ElementId::Name(format!("{page}:{id}-crossing").into()), cx, |_, cx| (WordsChange::settled(words.clone()), cx.background_executor().now()));
 	let (layers, moving) = crossing.update(cx, |(change, epoch): &mut (WordsChange<T>, Instant), cx| {
@@ -96,15 +85,8 @@ pub(crate) fn crossing<T: Clone + PartialEq + 'static>(page: &str, id: &str, wor
 	if moving {
 		window.request_animation_frame();
 	}
-	// The height of the newest words as last drawn, kept without a redraw: a change reads it.
-	let height = window.use_keyed_state(ElementId::Name(format!("{page}:{id}-height").into()), cx, |_, _| SLIDE_DISTANCE);
-	let share = (*height.read(cx)).min(SLIDE_DISTANCE) / SLIDE_DISTANCE;
-	let place = slid(page, &layers, Slide::Up(share), build).on_children_prepainted(move |children, _, cx| {
-		if let Some(own) = children.last().map(|child| f32::from(child.size.height)).filter(|own| *own > 0.) {
-			height.update(cx, |height, _| *height = own);
-		}
-	});
-	clipping(place, &format!("{page}:{id}-slide")).test_support().into_any_element()
+	// The box cuts the words where they come from and go to, so none is drawn outside its place.
+	clipping(slid(page, &layers, Slide::Up, build), &format!("{page}:{id}-slide")).test_support().into_any_element()
 }
 
 /// The newest of `layers` alone, for a place that shows only what is live.

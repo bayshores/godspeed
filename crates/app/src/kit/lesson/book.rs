@@ -216,17 +216,7 @@ fn render_lesson_block(
 ) -> AnyElement {
 	let space_color = model.space.as_ref().map(|s| s.color_index);
 	// Find lights its places in the words a block shows outside the teacher's text.
-	let (lit, going) = model
-		.page
-		.read(cx)
-		.find
-		.as_ref()
-		.map(|find| {
-			let words = shown_words(block);
-			(find.lights(at, &words, cx), find.going_to(at, &words))
-		})
-		.unwrap_or_default();
-	let mut lit = lit.into_iter();
+	let mut lit = model.page.read(cx).find.as_ref().map(|find| find.lights(at, &shown_words(block), cx)).unwrap_or_default().into_iter();
 	let (label, content, apart) = match block {
 		Block::Passage { label, text } => {
 			// A passage superseded by a later block has finished streaming: its last word shows,
@@ -255,7 +245,7 @@ fn render_lesson_block(
 		Block::Plate(words, files) => (None, plate(words, files, at, lit.next().unwrap_or_default(), window, cx), BLOCKS_APART),
 		Block::Answered(block) => {
 			let released = seen.filed_moments.get(&block.tool_call_id).copied();
-			let (card_bg, card) = answered(&model.page, block, at, released, (lit.collect(), going), window, cx);
+			let (card_bg, card) = answered(&model.page, block, at, released, lit.collect(), window, cx);
 			// Shares the exact `check:{tool_call_id}` glide key with the active check card so
 			// submitting or skipping smoothly collapses `340 pt -> 44 pt` with a full card fill.
 			let glided = glide_card(&format!("check:{}", block.tool_call_id), card_bg, card, window, cx);

@@ -12,9 +12,8 @@ use super::screens_appearance::show;
 use super::screens_graph::large_space_graph_fixture;
 use super::screens_settings::prepare_settings;
 use super::progress_views::{FULL, progress_full};
-use super::{HEIGHT, WIDE, frames_asked_at_rest, open, open_in, settle, step_frame, tab_to, views};
+use super::{HEIGHT, WIDE, frames_asked_at_rest, open, open_in, settle, step_frame, views};
 use crate::kit::{ctl, reg};
-use crate::kit::slider::THUMB_SIZE;
 use crate::kit::space_sidebar::{WIDTH_KEY, bounds};
 use crate::frame::Frame;
 use crate::headless;
@@ -59,52 +58,6 @@ fn a_slider_taps_once_when_its_knob_comes_onto_a_marked_stop() {
 	drag_to(&mut cx, window, along(0.) + point(px(1.), px(0.)));
 	let_go(&mut cx, window, along(0.));
 	assert_eq!(taps::so_far(), before + 1, "staying on the stop, then letting go, tapped again");
-}
-
-/// The darkness slider's stops, from its least (8%) to its most (100%): its start (30%) is stop 22.
-const DARK_STOPS: usize = 93;
-const DARK_START: usize = 22;
-
-/// The slider on a page whose knob rests on an unmarked stop, with the point over any stop of it.
-fn rested_slider() -> (HeadlessAppContext, AnyWindowHandle, impl Fn(usize) -> Point<Pixels>) {
-	let now = clock::now_ms();
-	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), move |_| views::with_data(now), Place::Settings);
-	prepare_settings(&mut cx, window, &frame);
-	show(&mut cx, window, &frame, &Background::Fog(FOG_COLOR_START), false);
-	let track = cx.update_window(window, |_, window, _| window.find(reg("settings:darkness-slider")).bounds()).unwrap();
-	let over = move |stop: usize| {
-		let ratio = stop as f32 / (DARK_STOPS - 1) as f32;
-		point(track.left() + px(THUMB_SIZE * 0.5 + (f32::from(track.size.width) - THUMB_SIZE) * ratio), track.center().y)
-	};
-	press(&mut cx, window, over(60));
-	let_go(&mut cx, window, over(60));
-	(cx, window, over)
-}
-
-/// A press on the track, off the knob, at a marked stop moves the knob there and taps once; letting
-/// go on it taps nothing more.
-#[test]
-fn a_press_on_the_slider_track_at_a_marked_stop_taps_once() {
-	let (mut cx, window, over) = rested_slider();
-	let before = taps::so_far();
-	press(&mut cx, window, over(40));
-	assert_eq!(taps::so_far(), before, "a press on an unmarked stop tapped");
-	let_go(&mut cx, window, over(40));
-	press(&mut cx, window, over(DARK_START));
-	assert_eq!(taps::so_far(), before + 1, "a press on the track at a marked stop did not tap once");
-	let_go(&mut cx, window, over(DARK_START));
-	assert_eq!(taps::so_far(), before + 1, "letting go on the stop the press showed tapped again");
-}
-
-/// A drag shown on an unmarked stop and let go over a marked one taps once as the button is let go.
-#[test]
-fn letting_go_of_the_slider_over_a_different_marked_stop_taps_once() {
-	let (mut cx, window, over) = rested_slider();
-	press(&mut cx, window, over(40));
-	drag_to(&mut cx, window, over(50));
-	let before = taps::so_far();
-	let_go(&mut cx, window, over(DARK_START));
-	assert_eq!(taps::so_far(), before + 1, "letting go over a marked stop other than the one shown did not tap once");
 }
 
 /// A graph cluster dragged and let go away from where it began taps once; one dragged out and let
@@ -315,36 +268,4 @@ fn a_sidebar_drag_takes_the_edge_where_a_glide_has_drawn_it() {
 	let held = drawn_width(&mut cx, window);
 	assert!((held - drawn).abs() <= 8., "the drag took the edge at {held}, not where it was drawn, {drawn}");
 	let_go(&mut cx, window, point(edge.x + px(3.), edge.y));
-}
-
-/// An arrow key pressed while a double-click's glide runs takes the edge where the glide has drawn
-/// it and moves it from there: the width never goes back to the glide's end, and does not jump
-/// when the glide would have landed.
-#[test]
-fn a_key_on_the_sidebar_edge_during_a_glide_takes_the_edge_where_it_is_drawn() {
-	let (mut cx, window, frame) = sidebar_page();
-	let first = cx.update(|cx| bounds(cx)).initial.round();
-	cx.update(|cx| frame.update(cx, |frame, cx| frame.set_sidebar_width(first + 120., cx)));
-	settle(&mut cx, window);
-	cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.take_keys(window, cx))).unwrap();
-	tab_to(&mut cx, window, &ctl("sidebar", "resize"));
-	let edge = cx.update_window(window, |_, window, _| window.find(ctl("sidebar", "resize")).bounds().center()).unwrap();
-	cx.update_window(window, |_, window, cx| {
-		window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: edge, click_count: 2, ..Default::default() }), cx);
-		window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: edge, click_count: 2, ..Default::default() }), cx);
-	})
-	.unwrap();
-	for _ in 0..8 {
-		step_frame(&mut cx, window);
-	}
-	let drawn = drawn_width(&mut cx, window);
-	assert!(drawn > first + 20. && drawn < first + 120., "the glide was not on its way: {drawn}");
-	cx.update_window(window, |_, window, cx| window.press("right", cx)).unwrap();
-	step_frame(&mut cx, window);
-	let keyed = drawn_width(&mut cx, window);
-	assert!((keyed - (drawn + 16.)).abs() <= 8., "the key did not move the edge on from {drawn}: {keyed}");
-	for _ in 0..60 {
-		step_frame(&mut cx, window);
-	}
-	assert_eq!(drawn_width(&mut cx, window), keyed, "the width moved again after the key, as the glide landed");
 }

@@ -7,7 +7,7 @@
 
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, Focusable as _, MouseButton, NavigationDirection, SharedString, Window, px};
+use gpui_kit::{AnyElement, App, Context, Div, MouseButton, NavigationDirection, SharedString, Window, px};
 use gs_base::config::VERSION;
 
 use super::Frame;
@@ -327,23 +327,18 @@ impl Frame {
 				return;
 			}
 		}
-		// The sidebar lying over the page is the top layer, then the chat's Find over the chat, then
-		// the page, whose Esc stops a running reply. A field leaves its own focus first, but with
-		// Find open the composer keeps its caret, so one Esc does one thing.
-		let finding = self.in_lesson() && self.lesson.read(cx).find.is_some();
-		if (!finding || self.sidebar_lies_over()) && window.context_stack().iter().any(|context| context.contains("Input") || context.contains("TimeField")) {
+		// The chat's Find is a layer over the page, so it closes before the page's own Esc, which
+		// stops a running reply.
+		if self.in_lesson() && self.lesson.read(cx).find.is_some() {
+			self.lesson.update(cx, |lesson, cx| lesson.close_find(cx));
+			window.focus(&self.focus, cx);
+			return;
+		}
+		if window.context_stack().iter().any(|context| context.contains("Input") || context.contains("TimeField")) {
 			window.focus(&self.focus, cx);
 			return;
 		}
 		if self.close_sidebar_over(window, cx) {
-			return;
-		}
-		if finding {
-			let in_find = self.lesson.read(cx).find.as_ref().is_some_and(|find| find.field.read(cx).focus_handle(cx).is_focused(window));
-			self.lesson.update(cx, |lesson, cx| lesson.close_find(cx));
-			if in_find {
-				window.focus(&self.focus, cx);
-			}
 			return;
 		}
 		self.dismiss_active_place(window, cx);

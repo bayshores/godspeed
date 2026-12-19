@@ -47,17 +47,13 @@ pub(crate) fn notched_backdrop(fill_color: Hsla, inset_border: Option<Hsla>) -> 
 	box_.into_any_element()
 }
 
-/// Strips at the outer edge that are the surface whole, so no letter reaches the edge and no
-/// straight cut shows there.
-const SOLID_STRIPS: usize = 3;
-
-/// Alpha share for strip `index` (0 at the outer edge, `strips - 1` innermost): the surface whole
-/// for the outer `SOLID_STRIPS`, then a smooth ease-out fade to transparent.
+/// Alpha share for strip `index` (0 at the outer edge, `strips - 1` innermost) using a smooth
+/// ease-out fade from opaque surface to transparent.
 fn fade_alpha(index: usize, strips: usize) -> f32 {
-	if strips <= SOLID_STRIPS {
+	if strips == 0 {
 		return 0.;
 	}
-	let t = 1. - index.saturating_sub(SOLID_STRIPS - 1) as f32 / (strips - SOLID_STRIPS) as f32;
+	let t = 1. - ((index as f32 + 0.5) / strips as f32);
 	t * t
 }
 
@@ -123,7 +119,7 @@ mod tests {
 		let outer = fade_alpha(0, FADE_STRIPS);
 		let mid = fade_alpha(FADE_STRIPS / 2, FADE_STRIPS);
 		let inner = fade_alpha(FADE_STRIPS - 1, FADE_STRIPS);
-		assert!(outer > mid && mid > inner, "fade should decrease monotonically: outer={outer}, mid={mid}, inner={inner}");
-		assert!(outer == 1. && fade_alpha(SOLID_STRIPS - 1, FADE_STRIPS) == 1. && inner < 0.05, "the outer strips should be the surface whole, so no letter reaches the edge, and the inner edge should vanish");
+		assert!(outer > mid && mid > inner && inner > 0., "fade should decrease monotonically: outer={outer}, mid={mid}, inner={inner}");
+		assert!(outer > 0.85 && inner < 0.05, "outer edge should nearly match surface and inner edge should vanish");
 	}
 }

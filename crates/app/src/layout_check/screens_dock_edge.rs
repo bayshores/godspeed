@@ -10,7 +10,7 @@ use super::lesson_fixture::CHAT_ID;
 use super::reach::click_in_sight;
 use super::screens_haptics::{drag_to, let_go, press};
 use super::screens_lesson_panels::seed_panels;
-use super::{HEIGHT, frames_asked_at_rest, open_whole_in, settle, step_frame, tab_to, views};
+use super::{HEIGHT, frames_asked_at_rest, open_whole_in, settle, step_frame, views};
 use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY, dock_first_width, dock_max_width};
 use crate::frame::Frame;
 use crate::headless;
@@ -193,29 +193,4 @@ fn a_document_panel_drag_takes_the_edge_where_a_glide_has_drawn_it() {
 	let held = drawn_width(&mut cx, window);
 	assert!((held - drawn).abs() <= 1., "the glide carried the edge on after it was taken: {held} against {drawn}");
 	let_go(&mut cx, window, point(edge.x + px(3.), edge.y));
-}
-
-/// An arrow key pressed while a double-click's glide runs takes the edge where the glide has drawn
-/// it and moves it from there, as a drag does.
-#[test]
-fn a_key_on_the_document_panel_edge_during_a_glide_takes_the_edge_where_it_is_drawn() {
-	let (mut cx, window, frame) = dock_page(680.);
-	cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.take_keys(window, cx))).unwrap();
-	tab_to(&mut cx, window, &ctl("doc-panel", "resize"));
-	let edge = edge_at(&mut cx, window);
-	double_click(&mut cx, window, edge);
-	for _ in 0..8 {
-		step_frame(&mut cx, window);
-	}
-	let drawn = drawn_width(&mut cx, window);
-	assert!(drawn > first_width() + 20. && drawn < 680., "the glide was not on its way: {drawn}");
-	// The panel's edge is its left one: Left widens it.
-	cx.update_window(window, |_, window, cx| window.press("left", cx)).unwrap();
-	step_frame(&mut cx, window);
-	let keyed = drawn_width(&mut cx, window);
-	assert!((keyed - (drawn + 16.)).abs() <= 8., "the key did not move the edge on from {drawn}: {keyed}");
-	for _ in 0..60 {
-		step_frame(&mut cx, window);
-	}
-	assert_eq!(drawn_width(&mut cx, window), keyed, "the width moved again after the key, as the glide landed");
 }

@@ -374,9 +374,6 @@ fn words_slide_where_they_stand(words: &str, then: impl FnOnce(&mut Probe), film
 	assert!(drawn[0] >= 10., "the new words did not start below their place: {:.1} points on the first frame: {drawn:.1?}", drawn[0]);
 	assert!(drawn.windows(2).all(|pair| pair[1] <= pair[0] + 0.5), "the new words turned back on their way up: {drawn:.1?}");
 	assert!(drawn.last().is_some_and(|last| last.abs() < 0.5), "the new words did not come to their place: {drawn:.1?}");
-	// Words in a small box travel no further than the box is tall, so it is never near empty.
-	let height = f32::from(rest.size.height);
-	assert!(drawn[0] <= height + 1., "the new words started {:.1} points below their place, past the box's own {height:.1}: {drawn:.1?}", drawn[0]);
 	let last = frames.len();
 	assert!(last < 70, "the change took {last} frames");
 	// A frame on the way shows neither the old words nor the new alone: it differs from the first
@@ -402,70 +399,6 @@ fn the_plan_tabs_count_slides_where_it_stands() {
 #[test]
 fn a_steps_label_slides_where_it_stands() {
 	words_slide_where_they_stand("txt:lesson:plan-3", |probe| probe.plan.steps[3].title = "Counting two ways".into(), "label");
-}
-
-/// A badge's count that gets narrower slides up and cross-fades inside its pill, which glides to
-/// the new count's width: the old count is not cut at its right end, the pill does not snap to the
-/// new width in a frame, and the box is never near empty.
-#[test]
-fn a_badge_count_that_gets_narrower_slides_in_a_pill_that_glides_to_its_width() {
-	let (mut cx, window, view) = open_probe(1, false);
-	change(&mut cx, &view, |probe| probe.plan.total = 10);
-	settle(&mut cx, window);
-	let badge = ElementId::Name("txt:ow-right:tab-plan-badge".into());
-	let old = bounds_of(&mut cx, window, badge.clone()).expect("the badge before");
-	let start = shot(&mut cx, window);
-	change(&mut cx, &view, |probe| probe.plan.total = 4);
-	let mut frames = Vec::new();
-	for at in 0..120 {
-		if !super::step_asked(&mut cx, window) {
-			break;
-		}
-		let picture = shot(&mut cx, window);
-		if at % 3 == 0 {
-			keep_frame(&picture, "plan-badge", at, 120.);
-		}
-		frames.push(picture);
-	}
-	let new = bounds_of(&mut cx, window, badge).expect("the badge after");
-	assert!(frames.len() >= 12, "the change was drawn on {} frames only", frames.len());
-	// The pill's width: from the middle of its count along the row through it, out to the key's own
-	// color, which lies a few points past its ends.
-	let (y, middle) = (f32::from(old.center().y), f32::from(new.center().x));
-	let key = super::pixels::sample_pixel(&start, old.right() + px(14.), old.center().y);
-	let widths: Vec<f32> = std::iter::once(&start).chain(&frames).map(|picture| pill_width(picture, key, middle, y)).collect();
-	let (from, to) = (widths[0], *widths.last().unwrap());
-	assert!(from - to > 4., "the pill did not get narrower: {widths:.1?}");
-	let step = widths.windows(2).map(|pair| (pair[1] - pair[0]).abs()).fold(0., f32::max);
-	assert!(step < (from - to) * 0.5, "the pill's width jumped {step} of {} in one frame: {widths:.1?}", from - to);
-	let between = widths.iter().filter(|width| **width > to + 1. && **width < from - 1.).count();
-	assert!(between >= 4, "the pill was seen between its widths on {between} frames: {widths:.1?}");
-	// The old count is drawn whole as the change begins: what lies past the new count's right end,
-	// where the old one reached, is as inked on the first frames as before.
-	let strip = Bounds { origin: point(new.right() + px(1.), old.top()), size: size(old.right() - new.right() - px(1.), old.size.height) };
-	let ground = pixels_in(frames.last().unwrap(), strip);
-	let inked = |picture: &Picture| pixels_in(picture, strip).iter().zip(&ground).filter(|(a, b)| max_channel_diff(**a, **b) > 60).count();
-	let before = inked(&start);
-	assert!(before > 0, "the old count did not reach past the new one");
-	for (at, picture) in frames.iter().enumerate().take(3) {
-		assert!(inked(picture) * 2 >= before, "the old count was cut at its right end on frame {at}: {} inked pixels against {before}", inked(picture));
-	}
-	// Not near empty on the way: the count's place keeps at least a third of the ink it rests with.
-	let rest = Bounds { origin: new.origin - point(px(2.), px(2.)), size: new.size + size(px(4.), px(4.)) };
-	let wash = super::pixels::sample_pixel(frames.last().unwrap(), new.right() + px(3.), new.center().y);
-	let ink_of = |picture: &Picture| pixels_in(picture, rest).iter().filter(|pixel| max_channel_diff(**pixel, wash) > 60).count();
-	let at_rest = ink_of(frames.last().unwrap());
-	let least = frames.iter().map(ink_of).min().unwrap();
-	assert!(least * 3 >= at_rest, "the count's place was near empty on a frame: {least} inked pixels against {at_rest} at rest");
-	settle(&mut cx, window);
-	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the card asks for frames at rest");
-}
-
-/// How wide the pill under the point (`x`, `y`) is, in points: the way along the row to the first
-/// pixel of `key`, the color around the pill, on each side.
-fn pill_width(picture: &Picture, key: Rgba<u8>, x: f32, y: f32) -> f32 {
-	let edge = |way: f32| (1..400).find(|n| max_channel_diff(super::pixels::sample_pixel(picture, px(x + way * *n as f32 * 0.5), px(y)), key) <= 5).unwrap_or(0) as f32 * 0.5;
-	edge(1.) + edge(-1.)
 }
 
 /// The height of Kept's room and how many pixels of its card show, on each of `frames` frames.

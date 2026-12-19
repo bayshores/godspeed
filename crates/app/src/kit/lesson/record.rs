@@ -5,12 +5,11 @@
 use std::ops::Range;
 use std::time::Duration;
 
-use gpui_kit::base::{ElementExt as _, Interpolate as _};
+use gpui_kit::base::Interpolate as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Entity, HighlightStyle, Hsla, SharedString, TestSupportExt as _, Window, div, px, relative};
 
-use super::unfold::unfold_for_find;
 use crate::derive::learner_files::LearnerFile;
 use crate::derive::lesson::Verdict;
 use crate::kit::glass;
@@ -30,7 +29,7 @@ use crate::motion::moment::Moment;
 use crate::motion::{Travel, easing};
 use crate::pages::lesson::{AnsweredBlock, LessonPage};
 use crate::records::lesson_items::ConcludedRecord;
-use crate::reading::{Lights, fitted_math, has_math, math_line, one_line_math};
+use crate::reading::{fitted_math, has_math, math_line, one_line_math};
 use crate::writing::TypedMath;
 
 /// Drawn math beside a line of `Talk`, at its size and a little more.
@@ -81,15 +80,25 @@ pub(crate) fn plate(words: &SharedString, files: &[LearnerFile], at: usize, lit:
 /// `glide`, and saved learner thinking behind a collapsible toggle. Returns `(card_bg, element)`
 /// so the caller's `glide_card` paints the notched card backdrop once across the gliding height.
 /// Find lights its places in the question and the answer: `lit` holds them for the question, then
-/// for the answer; `going` is the place Find has just gone to in them, if it has.
-pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usize, released: Option<Moment>, (lit, going): (Lights, Option<(usize, Range<usize>)>), window: &mut Window, cx: &mut App) -> (Hsla, AnyElement) {
+/// for the answer.
+pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usize, released: Option<Moment>, lit: Vec<Vec<(Range<usize>, HighlightStyle)>>, window: &mut Window, cx: &mut App) -> (Hsla, AnyElement) {
 	let mut lit = lit.into_iter();
 	let (question_lit, answer_lit) = (lit.next().unwrap_or_default(), lit.next().unwrap_or_default());
 	let open_state = window.use_keyed_state(ElementId::Name(format!("answered-open:{}", block.tool_call_id).into()), cx, |_, _| false);
-	let rooms = unfold_for_find(page, block, going, &open_state, window, cx);
 	let open = *open_state.read(cx);
 
-	let (flash_tone, flash) = card_flash(block, released, window, cx);
+	let flash_tone = match block.verdict {
+		Some(Verdict::Right) => Some(cx.look().tokens.status.right_wash),
+		Some(Verdict::Wrong) => Some(cx.look().tokens.status.wrong_wash),
+		_ => None,
+	};
+	let flash = match (released, flash_tone) {
+		(Some(moment), Some(_)) => {
+			let linear = moment.at(Move::ms(FLASH_MS, Curve::Linear), Duration::ZERO, Travel::Place, window, cx);
+			flash_share(linear, cx.reduce_motion())
+		}
+		_ => 0.,
+	};
 
 	let (plate_fill, text_one, text_two, (right, soon, wrong), (right_wash, wrong_wash), selected, chip_h, window_page) = {
 		let t = &cx.look().tokens;
@@ -131,9 +140,7 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 	let summary_question = tool_text(&format!("answered-{at}-q"), &block.question, (role, q_ink, !open), question_lit, window, cx);
 
 	let show_given = block.shows_given();
-	let answer_room = rooms.clone();
-	let compact_answer = (!open && show_given).then(|| summary_answer(block, at, a_ink, answer_lit.clone(), window, cx)).flatten();
-	let compact_answer = compact_answer.map(|answer| div().max_w(relative(0.42)).min_w_0().child(answer).on_prepaint(move |drawn, _, _| answer_room.set([answer_room.get()[0], Some(drawn.size.width)])));
+	let compact_answer = (!open && show_given).then(|| summary_answer(block, at, a_ink, answer_lit.clone(), window, cx)).flatten().map(|answer| div().max_w(relative(0.42)).min_w_0().child(answer));
 
 	let chevron = PixelIcon::new(PixelGlyph::Chevron).rotate(if open { 270 } else { 90 }).color(q_ink);
 	let toggle_state = open_state.clone();
@@ -159,7 +166,7 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 		.items_center()
 		.gap(px(10.))
 		.children(verdict_chip)
-		.child(div().flex_1().min_w_0().child(summary_question).on_prepaint(move |drawn, _, _| rooms.set([Some(drawn.size.width), rooms.get()[1]])))
+		.child(div().flex_1().min_w_0().child(summary_question))
 		.children(compact_answer)
 		.child(toggle_btn);
 
@@ -184,24 +191,6 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 		.test_support()
 		.into_any_element();
 	(card_bg, card)
-}
-
-/// The wash a right or wrong answer's card flashes with, and how much of it shows now, from the
-/// moment the answer was released.
-fn card_flash(block: &AnsweredBlock, released: Option<Moment>, window: &mut Window, cx: &mut App) -> (Option<Hsla>, f32) {
-	let flash_tone = match block.verdict {
-		Some(Verdict::Right) => Some(cx.look().tokens.status.right_wash),
-		Some(Verdict::Wrong) => Some(cx.look().tokens.status.wrong_wash),
-		_ => None,
-	};
-	let flash = match (released, flash_tone) {
-		(Some(moment), Some(_)) => {
-			let linear = moment.at(Move::ms(FLASH_MS, Curve::Linear), Duration::ZERO, Travel::Place, window, cx);
-			flash_share(linear, cx.reduce_motion())
-		}
-		_ => 0.,
-	};
-	(flash_tone, flash)
 }
 
 /// A chip's words keep the panel's 4.5 on its wash, judged as the wash is seen over the page.

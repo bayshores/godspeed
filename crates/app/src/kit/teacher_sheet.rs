@@ -87,7 +87,7 @@ fn body(frame: &Entity<Frame>, teacher: &SharedString, model: &Rc<TeacherSheetMo
 		}
 		needs_you(&mut rows, (frame, teacher), (model, page), control, cx);
 		running(&mut rows, frame, (model, page), control, window, cx);
-		did(&mut rows, (frame, teacher), (model, page), control, window, cx);
+		did(&mut rows, (frame, teacher), (model, page), control, cx);
 		rows.into_rows()
 	};
 	let rows = rows_in_rooms(&listing, model, window, cx);

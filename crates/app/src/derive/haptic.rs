@@ -1,6 +1,5 @@
-//! When a snap earns a tap on the trackpad (`os::haptic::snap`): a slider's knob coming onto a
-//! marked stop, a pane's edge landing on a stop, or a dragged graph cluster let go in a new place,
-//! and once for each time it does.
+//! When a snap earns a tap on the trackpad (`os::haptic::snap`): only when something has really
+//! come to rest on a mark, and once for each time it does.
 
 /// How far a dragged graph cluster must end from where it began, in layout units, to count as
 /// moved: to be saved in its new place, and to tap.
