@@ -8,7 +8,7 @@ use gpui_kit::{AnyElement, App, ClickEvent, Div, ElementId, Entity, Hsla, Shared
 
 use super::keys::{self, Key, KeyKind};
 use super::popup::PopupControl;
-use super::rise_in::rise_from;
+use super::rise_in::{rise_from, rise_since};
 use super::teacher_sheet::{NAME, ROW_H, ROW_PAD};
 use super::words::{Role, TipPlace, Words};
 use super::{ctl, glass, reg};
@@ -63,10 +63,10 @@ pub(super) fn running(frame: &Entity<Frame>, model: &TeacherSheetModel, control:
 		rows.push(("watched".into(), watched_tile(model, window, cx)));
 	}
 	for row in model.asked_rows.iter().filter(|row| row.state == AskedState::Working) {
-		rows.push((format!("asked:{}", row.id).into(), working_tile(frame, model, (&row.id, &row.title), control, cx)));
+		rows.push((format!("asked:{}", row.id).into(), working_tile(frame, model, (&row.id, &row.title), control, window, cx)));
 	}
 	if let (Some(id), Some(title)) = (&model.round_chat_id, &model.round_lesson) {
-		rows.push((format!("asked:{id}").into(), working_tile(frame, model, (id, title), control, cx)));
+		rows.push((format!("asked:{id}").into(), working_tile(frame, model, (id, title), control, window, cx)));
 	}
 	for blob in &model.feed.blobs {
 		rows.push((format!("blob:{}", blob.id).into(), job_row(frame, model, blob, control, window, cx)));
@@ -205,7 +205,7 @@ fn asking_tile(thing: &str, (title, says, tone): (SharedString, SharedString, Hs
 
 /// A chat or lesson the teacher works in: its title with Stop, then its steps, the newest without
 /// a check while it runs.
-fn working_tile(frame: &Entity<Frame>, model: &TeacherSheetModel, (id, title): (&SharedString, &SharedString), control: &PopupControl, cx: &App) -> AnyElement {
+fn working_tile(frame: &Entity<Frame>, model: &TeacherSheetModel, (id, title): (&SharedString, &SharedString), control: &PopupControl, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let (one, wrong) = (tokens.text.one, tokens.error_ink());
 	let stop = keys::plain(NAME, &format!("stop-{id}"), "Stop", cx);
@@ -220,12 +220,40 @@ fn working_tile(frame: &Entity<Frame>, model: &TeacherSheetModel, (id, title): (
 	let mut lines = vec![head.into_any_element()];
 	if model.round_chat_id.as_ref() == Some(id) {
 		let newest = model.round_rows.len().saturating_sub(1);
-		lines.extend(model.round_rows.iter().enumerate().map(|(at, row)| step_line(frame, control, row, (at, at == newest), cx)));
+		let arrived = step_arrivals(id, model.round_rows.len(), window, cx);
+		lines.extend(model.round_rows.iter().enumerate().map(|(at, row)| {
+			let step = step_line(frame, control, row, (at, at == newest), cx);
+			rise_since(v_flex().w_full().child(step), arrived[at], window, cx)
+		}));
 	}
 	if let Some(why) = model.stop_errors.get(id) {
 		lines.push(Words::new(why.clone(), Role::Ui, wrong).named(NAME, &format!("stop-why-{id}")).wraps().into_any_element());
 	}
 	tile(&thing, lines, cx)
+}
+
+/// The steps of a tile a round gained since it was first drawn, by the moment each came: a step
+/// that was there when the tile first drew has none, so it stands still.
+struct Steps {
+	known: usize,
+	arrived: Vec<Option<Moment>>,
+}
+
+fn step_arrivals(id: &SharedString, count: usize, window: &mut Window, cx: &mut App) -> Vec<Option<Moment>> {
+	let state = window.use_keyed_state(ElementId::Name(format!("teacher:steps-{id}").into()), cx, move |_, _| Steps { known: count, arrived: vec![None; count] });
+	state.update(cx, |steps, cx| {
+		if count < steps.known {
+			steps.known = 0;
+			steps.arrived.clear();
+		}
+		let now = Moment::now(cx);
+		steps.arrived.resize(count, None);
+		for at in steps.known..count {
+			steps.arrived[at] = Some(now);
+		}
+		steps.known = count;
+		steps.arrived.clone()
+	})
 }
 
 /// One step of the teacher's round: a check once it is done, and a change it made presses to go

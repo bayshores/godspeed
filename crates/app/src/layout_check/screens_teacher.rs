@@ -760,6 +760,51 @@ fn thirty_rows_at_720_by_560_scroll_without_squeezing_the_head_or_follow() {
 	headless::save_picture(&mut cx, window, "teacher-30-rows-720x560");
 }
 
+/// A step the teacher takes in a tile that is already open rises in, while the steps that were
+/// there when the tile first drew stand still.
+#[test]
+fn a_step_the_teacher_takes_in_an_open_tile_rises_in_and_the_steps_before_it_stand_still() {
+	let step = |at: i64, id: &str, text: &str| TeacherStep { id: id.into(), at_ms: at, text: text.into() };
+	for reduced in [false, true] {
+		let now = clock::now_ms();
+		let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
+		cx.update(|cx| cx.set_reduce_motion(reduced));
+		let steps = move |steps: Vec<TeacherStep>| ActivitySnapshot {
+			round: TeacherRound { live: true, since_ms: Some(now - 20_000), chat_id: Some("chat_a".into()), writing: false, steps },
+			lessons: vec![ReadyLesson { id: "chat_a".into(), title: "Conditional probability".into() }],
+			..ActivitySnapshot::default()
+		};
+		let first = step(now - 10_000, "st_1", "Reading HW7.pdf");
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.set_activity_fixture(steps(vec![first.clone()]), Vec::new(), Vec::new(), Vec::new(), cx)));
+		settle(&mut cx, window);
+		click_and_settle(&mut cx, window, teacher_key());
+		let at_rest = bounds_of(&mut cx, window, "cut:teacher:step-0").expect("the first step is drawn");
+		let second = step(now - 5_000, "st_2", "Checking the plan against the syllabus");
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.set_activity_fixture(steps(vec![first, second]), Vec::new(), Vec::new(), Vec::new(), cx)));
+		let (room, words) = ("glide:teacher-row:asked:chat_a", "cut:teacher:step-1");
+		let mut stills = Vec::new();
+		let film: Vec<(Seen, Option<f32>)> = (0..60)
+			.map(|at| {
+				step_frame(&mut cx, window);
+				let picture = picture_of(&mut cx, window);
+				if at % 2 == 0 && at < 40 {
+					stills.push(crop(&picture, gpui_kit::Bounds::new(gpui_kit::point(px(980.), px(0.)), size(px(460.), px(300.)))));
+				}
+				let first = bounds_of(&mut cx, window, "cut:teacher:step-0").map(|words| f32::from(words.top()));
+				(seen(&mut cx, window, &picture, (room, words)), first)
+			})
+			.collect();
+		keep_film(&format!("teacher-sheet-step-{}", if reduced { "reduced" } else { "motion" }), &stills, 5);
+		let end = film.last().expect("frames were drawn").0.ink;
+		assert!(end > 100, "the new step shows once it has come ({end}) (reduced: {reduced})");
+		assert!(film[0].0.ink * 10 <= end * 4, "the new step shows {} of {end} on its first frame (reduced: {reduced})", film[0].0.ink);
+		let mids = mid_frames(film.iter().map(|frame| frame.0.ink), end);
+		assert!(mids >= if reduced { 3 } else { 5 }, "the new step rose in over {mids} frames only (reduced: {reduced})");
+		let top = f32::from(at_rest.top());
+		assert!(film.iter().all(|frame| frame.1.is_some_and(|here| (here - top).abs() < 0.5)), "the first step moved while the second came (reduced: {reduced})");
+	}
+}
+
 /// What a row's room and words show on one frame: the room's height, if it is drawn, and the ink
 /// of the words.
 struct Seen {

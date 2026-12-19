@@ -9,7 +9,7 @@ use gpui_kit::{AnyElement, App, Div, SharedString, TestSupportExt as _, Toggled,
 use gs_core::session::question_core::choice_letter;
 
 use super::PAGE;
-use super::quick_check_motion::{arriving, count, fill};
+use super::quick_check_motion::{arriving, count, fill, foot_open, leaving_foot};
 use crate::derive::lesson::Verdict;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::pixel;
@@ -99,19 +99,28 @@ fn answered_block(model: &AskModel, entry: &QuickAnswered, (of, scope): (usize, 
 	let question = &entry.question;
 	let rows = choice_rows(model, question.choices(), (&entry.picked, question.right_indices()), (of, scope, true), false, window, cx);
 	let verdict = arriving(&format!("{scope}verdict"), verdict_lines(&entry.result, scope, window, cx), window, cx);
-	v_flex().w_full().gap(px(10.)).child(question_words(question, scope, window, cx)).child(v_flex().w_full().gap(px(6.)).children(rows)).child(verdict).into_any_element()
+	let foot = leaving_foot(of, open_foot(model, (&entry.picked, question.is_multi()), (scope, true), cx), window, cx);
+	// The gaps are margins, so that the room of the keys that leave takes its gap with it.
+	v_flex()
+		.w_full()
+		.child(question_words(question, scope, window, cx))
+		.child(v_flex().w_full().mt(px(10.)).gap(px(6.)).children(rows))
+		.children(foot)
+		.child(verdict)
+		.into_any_element()
 }
 
 /// The open question, the `of`th of the check: its choices to pick from, and Skip, I don't know
 /// and, for several right answers, Check.
 fn open_block(model: &AskModel, (question, of): (&PendingQuestion, usize), picked: &[usize], busy: bool, window: &mut Window, cx: &mut App) -> Div {
 	let rows = choice_rows(model, question.choices(), (picked, question.right_indices()), (of, "", false), busy, window, cx);
+	foot_open(of, window, cx);
 	v_flex()
 		.w_full()
 		.gap(px(10.))
 		.child(question_words(question, "", window, cx))
 		.child(v_flex().w_full().gap(px(6.)).children(rows))
-		.child(open_foot(model, picked, question.is_multi(), busy, cx))
+		.child(open_foot(model, (picked, question.is_multi()), ("", busy), cx))
 }
 
 fn choice_rows(
@@ -211,14 +220,16 @@ fn verdict_lines(res: &QuickCheckResult, scope: &str, window: &mut Window, cx: &
 	v_flex().w_full().gap(px(10.)).child(h_flex().w_full().items_center().child(badge)).children(explain).into_any_element()
 }
 
-fn open_foot(model: &AskModel, picked: &[usize], multi: bool, busy: bool, cx: &App) -> AnyElement {
+/// The keys under a question: Skip, I don't know and, for several right answers, Check. `scope`
+/// keeps the names of the keys of an answered question apart from the open question's.
+fn open_foot(model: &AskModel, (picked, multi): (&[usize], bool), (scope, busy): (&str, bool), cx: &App) -> AnyElement {
 	let ask_skip = model.ask.clone();
 	let ask_idk = model.ask.clone();
-	let skip = keys::quiet(PAGE, "quick-skip", "Skip", cx).on_click(move |_, _, cx| ask_skip.update(cx, AskPage::advance_quick_check));
-	let idk = keys::quiet(PAGE, "quick-idk", "I don't know", cx).on_click(move |_, _, cx| ask_idk.update(cx, |p, cx| p.submit_quick_answer(true, cx)));
+	let skip = keys::quiet(PAGE, &format!("quick-{scope}skip"), "Skip", cx).on_click(move |_, _, cx| ask_skip.update(cx, AskPage::advance_quick_check));
+	let idk = keys::quiet(PAGE, &format!("quick-{scope}idk"), "I don't know", cx).on_click(move |_, _, cx| ask_idk.update(cx, |p, cx| p.submit_quick_answer(true, cx)));
 	let check = multi.then(|| {
 		let ask_sub = model.ask.clone();
-		keys::main(PAGE, "quick-submit", "Check", cx)
+		keys::main(PAGE, &format!("quick-{scope}submit"), "Check", cx)
 			.disabled(picked.is_empty() || busy)
 			.on_click(move |_, _, cx| ask_sub.update(cx, |p, cx| p.submit_quick_answer(false, cx)))
 	});

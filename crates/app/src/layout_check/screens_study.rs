@@ -245,7 +245,9 @@ fn answering_a_quick_check_glides_the_fill_opens_then_shows_the_verdict_and_cros
 		(Some(room), Some(words)) => ink_in(picture, words.intersect(&room)),
 		_ => 0,
 	};
-	let (one_of_two, _) = (count(&mut cx, &first, "txt:study:quick-count"), ());
+	let one_of_two = count(&mut cx, &first, "txt:study:quick-count");
+	let keys = count(&mut cx, &first, "ctl:study:quick-idk");
+	assert!(keys > 100, "the keys under the open question show at rest ({keys})");
 	assert!(one_of_two > 100, "the count shows at rest ({one_of_two})");
 	cx.update_window(window, |_, window, cx| window.click(ctl("study", "quick-choice-0"), cx)).unwrap();
 	let card = bounds_of(&mut cx, window, "reg:study:quick-check").expect("the card is drawn");
@@ -260,7 +262,8 @@ fn answering_a_quick_check_glides_the_fill_opens_then_shows_the_verdict_and_cros
 		let verdict_room = bounds_of(&mut cx, window, "glide:quick:a0-verdict").map(|room| f32::from(room.size.height));
 		let verdict = shown(&mut cx, &picture, ("glide:quick:a0-verdict", "txt:study:quick-a0-verdict"));
 		let (new, old) = (count(&mut cx, &picture, "txt:study:quick-count"), count(&mut cx, &picture, "txt:study-leaving-0:quick-count"));
-		film.push((fill, verdict_room, verdict, (new, old)));
+		let (foot, foot_room) = (count(&mut cx, &picture, "ctl:study:quick-a0-idk"), bounds_of(&mut cx, window, "glide:quick:foot-0").is_some());
+		film.push((fill, verdict_room, verdict, (new, old), (foot, foot_room)));
 	}
 	keep_film("quick-check-answer", &stills, 6);
 	let fills: Vec<_> = film.iter().filter_map(|frame| frame.0).collect();
@@ -278,6 +281,13 @@ fn answering_a_quick_check_glides_the_fill_opens_then_shows_the_verdict_and_cros
 	assert!(mid_frames(film.iter().map(|frame| frame.2), ink) >= 5, "the verdict rose in over {} frames only", mid_frames(film.iter().map(|frame| frame.2), ink));
 	let opening = film.iter().filter(|frame| frame.1.is_some_and(|height| height > 0.5 && height < room - 0.5)).count();
 	assert!(opening >= 5, "the verdict's room opened in {opening} frames only");
+	// The keys fade out where they stand, then their room shuts: never gone in one frame.
+	let foot: Vec<u64> = film.iter().map(|frame| frame.4.0).collect();
+	assert!(foot[0] * 10 >= keys * 6, "the keys were already faint on the frame after the answer ({} of {keys})", foot[0]);
+	assert!(mid_frames(foot.iter().copied(), keys) >= 4, "the keys faded over {} frames only", mid_frames(foot.iter().copied(), keys));
+	assert!(foot.windows(2).all(|pair| pair[1] <= pair[0]), "the keys got brighter while they left: {foot:?}");
+	assert_eq!(*foot.last().unwrap(), 0, "the keys are still drawn at the end");
+	assert!(!film.last().unwrap().4.1, "the keys' room is still open at the end");
 	let (new, old): (Vec<u64>, Vec<u64>) = film.iter().map(|frame| frame.3).unzip();
 	let both = new.iter().zip(&old).filter(|(new, old)| **new > 0 && **old > 0).count();
 	assert!(both >= 5, "the old count and the new were drawn together on {both} frames only");
