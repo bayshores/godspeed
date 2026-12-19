@@ -8,13 +8,16 @@ use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, ClickEvent, ElementId, KeyDownEvent, MouseButton, Role as A11yRole, SharedString, TestSupportExt as _, Toggled, Window, div, px};
 
+use super::glass::scaled;
 use super::keys::{Key, KeyKind};
 use super::menu::{self, MenuEnd, MenuItem};
 use super::pixel;
 use super::pixel_icon::{PixelGlyph, PixelIcon};
+use super::press::{self, Hold};
 use super::words::{Role, Words};
 use super::{ctl, focus};
 use crate::look::ActiveLook as _;
+use crate::look::tint::mix;
 use crate::motion::fill::sliding;
 use crate::motion::{self, Travel};
 
@@ -46,11 +49,13 @@ pub(crate) fn switch(
 	let keys = focus::handle(&id, window, cx);
 	let hovered = window.use_keyed_state(ElementId::Name(format!("switch-hover:{page}:{thing}").into()), cx, |_, _| false);
 	let is_hover = *hovered.read(cx);
-	let (width, height, off, on, knob_size, knob_off, knob_on, slide, hover_edge, word_color, radius, key_h) = {
+	let (width, height, off, on, knob_size, knob_off, knob_on, slide, (hover_edge, press_edge), word_color, radius, key_h) = {
 		let tokens = &cx.look().tokens;
 		let look = &tokens.switch;
-		(look.width, look.height, look.off, look.on, look.knob, look.knob_off, look.knob_on, look.slide, tokens.text.three, tokens.text.one, tokens.radius.key, tokens.size.key)
+		(look.width, look.height, look.off, look.on, look.knob, look.knob_off, look.knob_on, look.slide, (tokens.text.three, tokens.text.two), tokens.text.one, tokens.radius.key, tokens.size.key)
 	};
+	let hold = Hold::new(&id, window, cx);
+	let held = hold.amount(window, cx);
 	let inset = px(3.);
 	let travel_on = width - inset - knob_size;
 	let (on_t, edge_color, knob_x, knob_bg) = window.with_element_namespace(id.clone(), |window| {
@@ -60,8 +65,9 @@ pub(crate) fn switch(
 		let knob_bg = motion::to("knob-bg", if checked { knob_on } else { knob_off }, slide, Travel::Tone, window, cx);
 		(on_t, edge_color, knob_x, knob_bg)
 	});
-	let track_fill = on.opacity(on_t);
-	let track_border = (on_t < 0.99).then_some(edge_color.opacity(1. - on_t));
+	// Held, the hollow track's edge takes the next tone up and the solid one steps down, as a key's glass does.
+	let track_fill = on.opacity(on_t * (1. - cx.look().tokens.glass.push.press * held));
+	let track_border = (on_t < 0.99).then_some(mix(edge_color, press_edge, held).opacity(1. - on_t));
 	let ring = focus::ring(keys.is_focused(window) && window.last_input_was_keyboard(), &id, radius, window, cx);
 	let knob = div().absolute().top(inset).left(knob_x).size(knob_size).child(pixel::notched_backdrop(knob_bg, None));
 	let track = SwitchTrack::new(ElementId::Name(format!("switch-track:{page}:{thing}").into()))
@@ -71,8 +77,9 @@ pub(crate) fn switch(
 		.h(height)
 		.child(pixel::notched_backdrop(track_fill, track_border))
 		.child(knob);
+	let track = scaled(track, press::scale(held, cx));
 	let state_word = Words::new(if checked { "On" } else { "Off" }, Role::Key, word_color).named(page, &format!("{thing}-state"));
-	Switch::new(id)
+	let switch = Switch::new(id)
 		.checked(checked)
 		.accessibility_label(label)
 		.track_focus(&keys)
@@ -95,8 +102,8 @@ pub(crate) fn switch(
 		.on_change(move |next, _: &ClickEvent, window, cx| on_change(next, window, cx))
 		.child(state_word)
 		.child(track)
-		.children(ring)
-		.into_any_element()
+		.children(ring);
+	hold.wire(switch).into_any_element()
 }
 
 /// A segmented choice: a well in `tokens.choice.fill` whose picked option sits on a sliding fill in
@@ -235,20 +242,29 @@ impl RenderOnce for SelectTrigger {
 		};
 		let mv = if self.open || over { hover_mv.enter } else { hover_mv.leave };
 		let fill = window.with_element_namespace(self.id.clone(), |window| motion::to("fill", target_fill, mv, Travel::Tone, window, cx));
+		let hold = Hold::new(&self.id, window, cx);
+		let held = hold.amount(window, cx);
+		let fill = mix(fill, gpui_kit::Hsla { a: fill_hover.a + press::white_over_hover(1., cx), ..fill_hover }, held);
 		let tokens = &cx.look().tokens;
-		let body = div()
-			.id(self.id.clone())
-			.role(A11yRole::ComboBox)
-			.aria_label(self.label.clone())
-			.aria_expanded(self.open)
+		let inner = div()
 			.relative()
-			.w_full()
-			.h(height)
+			.size_full()
 			.px(px(12.))
 			.gap(px(8.))
 			.flex()
 			.items_center()
 			.justify_between()
+			.child(pixel::notched_backdrop(fill, self.open.then_some(ring_color)))
+			.child(div().flex_1().min_w_0().flex().child(Words::new(self.label.clone(), Role::Ui, tokens.text.one).named(self.page, &self.thing).cut()))
+			.child(PixelIcon::new(PixelGlyph::Chevron).rotate(90).color(tokens.text.three));
+		let body = div()
+			.id(self.id.clone())
+			.role(A11yRole::ComboBox)
+			.aria_label(self.label)
+			.aria_expanded(self.open)
+			.relative()
+			.w_full()
+			.h(height)
 			.cursor_pointer()
 			.on_hover(move |entered, _, cx| {
 				hovered.update(cx, |h, cx| {
@@ -258,10 +274,9 @@ impl RenderOnce for SelectTrigger {
 					}
 				});
 			})
-			.child(pixel::notched_backdrop(fill, self.open.then_some(ring_color)))
-			.child(div().flex_1().min_w_0().flex().child(Words::new(self.label, Role::Ui, tokens.text.one).named(self.page, &self.thing).cut()))
-			.child(PixelIcon::new(PixelGlyph::Chevron).rotate(90).color(tokens.text.three))
+			.child(scaled(inner, press::scale(held, cx)))
 			.test_support();
+		let body = hold.wire(body);
 		focus::take(body, &self.id, radius, window, cx)
 	}
 }

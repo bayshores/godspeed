@@ -65,6 +65,7 @@ pub(crate) mod pixel;
 pub(crate) mod pixel_icon;
 pub(crate) mod placeholder;
 pub(crate) mod popup;
+pub(crate) mod press;
 pub(crate) mod scroll_edges;
 pub(crate) mod search;
 pub(crate) mod sync_dialog;

@@ -13,11 +13,13 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Div, ElementId, KeyDownEvent, MouseButton, Role as A11yRole, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::ctl;
+use super::glass::scaled;
 use super::keys;
 use super::marks::square;
 use super::pixel;
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::popup::{self, HostSpec, OnAction, OnKey, PopupControl, PopupPhase, Surface, Trigger};
+use super::press::{self, Hold};
 use super::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::motion::fill;
@@ -286,13 +288,18 @@ fn menu_row(host: &RowHost<'_>, (index, back, closes): (usize, bool, bool), item
 		.child(div().flex_1().min_w_0().flex().child(if back { words.medium() } else { words }))
 		.children(end);
 	let (cursor, control) = (cursor.clone(), control.clone());
-	row_frame(cx)
-		.id(ctl("menu", &item.id))
+	let id = ctl("menu", &item.id);
+	let hold = Hold::new(&id, window, cx);
+	let held = hold.amount(window, cx);
+	let press_wash = (held > 0.).then(|| pixel::notched_backdrop(gpui_kit::white().opacity(press::white_over_hover(held, cx)), None));
+	let row = row_frame(cx)
+		.id(id)
 		.role(A11yRole::MenuItem)
 		.aria_label(aria_label)
 		.cursor_pointer()
 		.when(picked, |row| row.child(pixel::notched_backdrop(row_hover, None)))
-		.child(inner)
+		.children(press_wash)
+		.child(scaled(inner, press::scale(held, cx)))
 		.on_hover(move |over, _, cx| {
 			if cursor.update(cx, |cursor, _| cursor.pointer(index, *over, false)) {
 				cx.notify(parent);
@@ -304,9 +311,8 @@ fn menu_row(host: &RowHost<'_>, (index, back, closes): (usize, bool, bool), item
 				control.close(window, cx);
 			}
 			on_pick(window, cx);
-		})
-		.test_support()
-		.into_any_element()
+		});
+	hold.wire(row).test_support().into_any_element()
 }
 
 /// A list's head that takes no press: its square (a space's color) and its name at row size in

@@ -96,7 +96,7 @@ fn pick_the_last_space_from_the_keys(cx: &mut HeadlessAppContext, window: AnyWin
 	let last = ctl("move-lesson", &format!("space-{}", rows - 1));
 	let (checked, focused) = cx.update_window(window, |_, window, _| (window.find(last.clone()).checked(), window.find(last.clone()).focused())).unwrap();
 	assert_eq!((checked, focused), (Some(true), Some(true)), "Up did not move the pick and the keys round to the last row");
-	// With the keys, the row wears no fill: only its box is ringed, as Tauri's label is drawn.
+	// With the keys, the row wears no fill.
 	let row = cx.update_window(window, |_, window, _| window.find(last).bounds()).unwrap();
 	let shot = headless::picture(cx, window, "lesson-move-lesson-1500");
 	let card = *shot.image.get_pixel(((f32::from(row.right()) - 8.) * shot.scale) as u32, ((f32::from(row.bottom()) + 7.) * shot.scale) as u32);

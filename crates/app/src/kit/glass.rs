@@ -24,10 +24,15 @@ const RIM_BAND_MIN: f32 = 8.;
 /// The panel's shadow: black 25%, 12 down, blurred 32.
 const SHADOW: (f32, f32, f32) = (0.25, 12., 32.);
 
+/// The white alpha of `tone`: 0 at rest, `hover` under the pointer, `press` pressed.
+pub(crate) fn push_white(push: &Push, tone: f32) -> f32 {
+	if tone <= 1. { tone * push.hover } else { push.hover + (tone - 1.) * (push.press - push.hover) }
+}
+
 /// `glass` with the pointer's or the press's white over it: `tone` is 0 at rest, 1 under the
 /// pointer, 2 pressed. A tile turns whiter; a well keeps its black and takes the white over it.
 pub(crate) fn pushed(glass: Glass, push: &Push, tone: f32) -> Glass {
-	let white = if tone <= 1. { tone * push.hover } else { push.hover + (tone - 1.) * (push.press - push.hover) };
+	let white = push_white(push, tone);
 	if white <= 0. {
 		return glass;
 	}
