@@ -9,11 +9,11 @@ use gpui_kit::{Context, SharedString, Window};
 
 use super::graph::{CachedScene, GraphPage};
 use crate::bridge;
-use crate::derive::graph::{Cam, home_cam, is_near, pan_by, pitch_of, project, wheel_factor, zoom_at, zoomed};
+use crate::derive::graph::{Cam, home_cam, is_near, pan_by, pitch_of, project, zoomed};
 use crate::derive::graph_drag::{apply_cluster_positions, nudge_around_drag, resolve_custom_positions};
 use crate::derive::graph_figures::{CanvasHit, Figures, hit_test, update_rest_edges};
 use crate::derive::graph_layout::Sky;
-use crate::motion::spring::{Channel, Spring, ZEN};
+use crate::motion::spring::{Channel, Spring, ZEN, seconds_between};
 
 /// Critically damped spring for neighboring clusters gliding aside during a drag and settling on drop.
 const NUDGE_SPRING: Spring = Spring { response: 0.18, damping: 1.0 };
@@ -43,6 +43,11 @@ pub(crate) struct DragState {
 	pub(crate) last_y: f32,
 	pub(crate) moved: bool,
 	pub(crate) cluster: Option<ClusterDrag>,
+	/// The topic the press began on, which shows pressed until the pointer lets go.
+	pub(crate) pressed: Option<String>,
+	/// The pointer's recent speed in points a second, and when it last moved, for a pan's coast.
+	pub(crate) speed: (f32, f32),
+	pub(crate) moved_at: Instant,
 }
 
 /// Spring-driven cluster positions shared by live drag nudging, drop settle, and layout reset.
@@ -66,12 +71,8 @@ impl ClusterSprings {
 		Self { epoch: now, sky_size, channels }
 	}
 
-	fn secs(&self, now: Instant) -> f64 {
-		now.saturating_duration_since(self.epoch).as_secs_f64()
-	}
-
 	fn set_targets(&mut self, now: Instant, targets: &HashMap<String, (f32, f32)>, pinned: Option<&str>, spring: Option<Spring>) {
-		let t = self.secs(now);
+		let t = seconds_between(self.epoch, now);
 		for (id, &(tx, ty)) in targets {
 			let sp = if pinned == Some(id.as_str()) { None } else { spring };
 			let entry = self
@@ -84,7 +85,7 @@ impl ClusterSprings {
 	}
 
 	fn sample(&mut self, now: Instant, reduced: bool) -> (HashMap<String, (f32, f32)>, bool) {
-		let t = self.secs(now);
+		let t = seconds_between(self.epoch, now);
 		let mut out = HashMap::with_capacity(self.channels.len());
 		let mut moving = false;
 		for (id, (cx, cy)) in &mut self.channels {
@@ -224,46 +225,10 @@ impl GraphPage {
 		);
 	}
 
-	/// Handles scroll wheel zoom on the constellation canvas toward `(sx, sy)`.
-	pub(crate) fn wheel_zoom(&mut self, delta_y: f32, pinch: bool, sx: f32, sy: f32, cx: &mut Context<Self>) {
-		let next = {
-			let guard = self.last_scene.borrow();
-			guard.as_ref().map(|s| {
-				let cur = self.cam.unwrap_or_else(|| home_cam(s.frame));
-				let z_max = s.top_zoom();
-				zoom_at(cur, s.frame, wheel_factor(delta_y, pinch), sx, sy, z_max)
-			})
-		};
-		if let Some(cam) = next {
-			self.flight = None;
-			self.pending_flight = None;
-			self.cam_topic = None;
-			self.cam = Some(cam);
-			cx.notify();
-		}
-	}
-
-	/// Handles trackpad pinch zoom on the constellation canvas toward `(sx, sy)`.
-	pub(crate) fn pinch_zoom(&mut self, factor: f32, sx: f32, sy: f32, cx: &mut Context<Self>) {
-		let next = {
-			let guard = self.last_scene.borrow();
-			guard.as_ref().map(|s| {
-				let cur = self.cam.unwrap_or_else(|| home_cam(s.frame));
-				let z_max = s.top_zoom();
-				zoom_at(cur, s.frame, factor.max(0.01), sx, sy, z_max)
-			})
-		};
-		if let Some(cam) = next {
-			self.flight = None;
-			self.pending_flight = None;
-			self.cam_topic = None;
-			self.cam = Some(cam);
-			cx.notify();
-		}
-	}
-
 	/// Starts a pointer press on the canvas (may become a cluster drag, pan drag, or click).
-	pub(crate) fn pointer_down(&mut self, sx: f32, sy: f32) {
+	pub(crate) fn pointer_down(&mut self, sx: f32, sy: f32, cx: &mut Context<Self>) {
+		// A press takes the camera back from a coast at once.
+		self.cam_motion.coast = None;
 		let cluster = {
 			let guard = self.last_scene.borrow();
 			guard.as_ref().and_then(|scene| {
@@ -298,7 +263,23 @@ impl GraphPage {
 				Some(ClusterDrag { topic_id, grab_dx: lx - k.cx, grab_dy: ly - k.cy, base_sky: resting_sky, last_targets: live_pos })
 			})
 		};
-		self.drag = Some(DragState { start_x: sx, start_y: sy, last_x: sx, last_y: sy, moved: false, cluster });
+		let pressed = match self.hit_at(sx, sy) {
+			Some(CanvasHit::Topic(id)) => Some(id),
+			_ => None,
+		};
+		let now = cx.background_executor().now();
+		self.drag = Some(DragState { start_x: sx, start_y: sy, last_x: sx, last_y: sy, moved: false, cluster, pressed, speed: (0., 0.), moved_at: now });
+		cx.notify();
+	}
+
+	/// What a press that ends leaves behind: a pan's coast, and its topic easing back from pressed.
+	fn end_press(&mut self, drag: &DragState, cx: &mut Context<Self>) {
+		if drag.moved && drag.cluster.is_none() {
+			self.begin_coast(drag, cx);
+		}
+		if drag.pressed.is_some() {
+			cx.notify();
+		}
 	}
 
 	/// Clears active topic/fact hover when the pointer leaves the canvas.
@@ -311,6 +292,9 @@ impl GraphPage {
 	/// Cancels an active drag if the pointer button was released outside the canvas.
 	pub(crate) fn cancel_drag(&mut self, cx: &mut Context<Self>) {
 		let cancelled = self.drag.take();
+		if let Some(drag) = &cancelled {
+			self.end_press(drag, cx);
+		}
 		if let Some(drag) = cancelled
 			&& drag.moved
 			&& let Some(cd) = drag.cluster
@@ -380,7 +364,9 @@ impl GraphPage {
 				return true;
 			}
 		}
-		let panned = self.pan_camera(sx - drag.last_x, sy - drag.last_y);
+		let step = (sx - drag.last_x, sy - drag.last_y);
+		let panned = self.pan_camera(step.0, step.1);
+		drag.track_speed(cx.background_executor().now(), step);
 		drag.moved = true;
 		drag.last_x = sx;
 		drag.last_y = sy;
@@ -409,6 +395,9 @@ impl GraphPage {
 	/// auto-save), finishes a pan drag, or picks the hit topic/fact if the pointer did not drag.
 	pub(crate) fn pointer_up(&mut self, sx: f32, sy: f32, cx: &mut Context<Self>) {
 		let finished = self.drag.take();
+		if let Some(drag) = &finished {
+			self.end_press(drag, cx);
+		}
 		if finished.as_ref().is_some_and(|d| d.moved) {
 			if let Some(cd) = finished.and_then(|d| d.cluster)
 				&& !cd.last_targets.is_empty()

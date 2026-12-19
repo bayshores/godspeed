@@ -4,12 +4,12 @@
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PinchEvent, ScrollEvent, TestSupportExt as _, Window, canvas, div, px};
+use gpui_kit::{AnyElement, App, Div, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PinchEvent, ScrollEvent, Stateful, TestSupportExt as _, Window, canvas, div, px};
 
 use super::PAGE;
 use super::canvas_paint::{PaintState, paint_constellation};
 use super::reveal::ConstellationReveal;
-use crate::derive::graph::{Cam, MOON_PITCH, is_near, pitch_of, project};
+use crate::derive::graph::{Cam, MOON_PITCH, is_near, pitch_of, project, wheel_factor};
 use crate::derive::graph_figures::{EdgeSeg, route_topic_link, route_topic_link_with_bow};
 use crate::kit::{ctl, focus, reg_fills};
 use crate::look::ActiveLook as _;
@@ -42,8 +42,25 @@ fn hovered_topic(model: &GraphModel, scene: &CachedScene, keys: &FocusHandle, wi
 	})
 }
 
-/// The topic the pointer is on, and how far the picture dims for it with the topic it dims for.
-type Hover = (Option<String>, (f32, Option<String>));
+/// How far the topic under a press is pressed, 0 to 1, with that topic, kept while the press eases back.
+fn press_share(pressed: Option<&str>, window: &mut Window, cx: &mut App) -> Option<(String, f32)> {
+	let press = cx.look().moves.press;
+	let mv = if pressed.is_some() { press.down } else { press.back };
+	let share = motion::to("graph:press", if pressed.is_some() { 1. } else { 0. }, mv, Travel::Tone, window, cx).clamp(0., 1.);
+	let topic = motion::held("graph:press-topic", pressed.map(str::to_owned), window, cx);
+	topic.filter(|_| share > 0.).map(|topic| (topic, share))
+}
+
+/// The picture's box. Its pointer is the hand only over something a press picks, a topic or, close in,
+/// a fact; everywhere else a press pans, and the pointer is a plain arrow.
+fn canvas_box(over_a_pick: bool) -> Stateful<Div> {
+	let canvas = div().id(reg_fills(&format!("{PAGE}:canvas"), "constellation canvas fills the graph room")).relative().size_full().overflow_hidden();
+	if over_a_pick { canvas.cursor_pointer() } else { canvas.cursor_default() }
+}
+
+/// The topic the pointer is on, how far the picture dims for it with the topic it dims for, and the
+/// topic a press is on.
+type Hover = (Option<String>, (f32, Option<String>), Option<(String, f32)>);
 
 fn build_paint_state(
 	model: &GraphModel,
@@ -51,7 +68,7 @@ fn build_paint_state(
 	scene: Rc<CachedScene>,
 	cam: Cam,
 	(note, reveal, others): (Option<String>, ConstellationReveal, f32),
-	(hovered_topic, (dim, dim_lead)): Hover,
+	(hovered_topic, (dim, dim_lead), pressed): Hover,
 	cx: &App,
 ) -> PaintState {
 	let now = cx.background_executor().now();
@@ -103,6 +120,7 @@ fn build_paint_state(
 		selected_fact: model.selected_fact.as_ref().map(|s| s.to_string()),
 		hovered_topic,
 		dragged_topic,
+		pressed,
 		dim,
 		dim_lead,
 		hovered_fact: model.hovered_fact.as_ref().map(|s| s.to_string()),
@@ -130,7 +148,9 @@ pub(crate) fn constellation_canvas(
 	let keys = model.page.read(cx).keys.clone();
 	let hovered = hovered_topic(model, &scene, &keys, window, cx);
 	let dim = hover_dim(hovered.as_deref(), window, cx);
-	let paint_state = build_paint_state(model, data, scene, cam, looks, (hovered, dim), cx);
+	let pressed = model.page.read(cx).drag.as_ref().and_then(|d| d.pressed.clone());
+	let pressed = press_share(pressed.as_deref(), window, cx);
+	let paint_state = build_paint_state(model, data, scene, cam, looks, (hovered, dim, pressed), cx);
 
 	let bounds_cell = model.page.read(cx).last_canvas_bounds.clone();
 	let page_wheel = model.page.clone();
@@ -146,33 +166,28 @@ pub(crate) fn constellation_canvas(
 	let page_keys = model.page.clone();
 	let page_bounds = model.page.clone();
 
-	div()
-		.id(reg_fills(&format!("{PAGE}:canvas"), "constellation canvas fills the graph room"))
-		.relative()
-		.size_full()
-		.overflow_hidden()
-		.cursor_pointer()
+	canvas_box(model.hovered_topic.is_some() || model.hovered_fact.is_some())
 		.on_scroll(move |event: &ScrollEvent, _, cx| {
 			let b = bounds_wheel.get();
 			let sx = f32::from(event.position.x - b.origin.x);
 			let sy = f32::from(event.position.y - b.origin.y);
 			let dy = f32::from(event.delta.pixel_delta(px(24.)).y);
 			let pinch = event.modifiers.control || event.modifiers.platform;
-			page_wheel.update(cx, |g, cx| g.wheel_zoom(dy, pinch, sx, sy, cx));
+			page_wheel.update(cx, |g, cx| g.zoom_by(wheel_factor(dy, pinch), sx, sy, cx));
 			cx.stop_propagation();
 		})
 		.on_pinch(move |event: &PinchEvent, _, cx| {
 			let b = bounds_pinch.get();
 			let sx = f32::from(event.position.x - b.origin.x);
 			let sy = f32::from(event.position.y - b.origin.y);
-			page_pinch.update(cx, |g, cx| g.pinch_zoom((1. + event.delta).max(0.01), sx, sy, cx));
+			page_pinch.update(cx, |g, cx| g.zoom_by((1. + event.delta).max(0.01), sx, sy, cx));
 			cx.stop_propagation();
 		})
 		.on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, cx| {
 			let b = bounds_down.get();
 			let sx = f32::from(event.position.x - b.origin.x);
 			let sy = f32::from(event.position.y - b.origin.y);
-			page_down.update(cx, |g, _| g.pointer_down(sx, sy));
+			page_down.update(cx, |g, cx| g.pointer_down(sx, sy, cx));
 		})
 		.on_mouse_move(move |event: &MouseMoveEvent, _, cx| {
 			let b = bounds_move.get();
@@ -229,4 +244,17 @@ pub(crate) fn constellation_canvas(
 		)
 		.test_support()
 		.into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+	use gpui_kit::{CursorStyle, Styled as _};
+
+	use super::canvas_box;
+
+	#[test]
+	fn the_pointer_is_a_hand_over_a_pick_and_an_arrow_elsewhere() {
+		assert_eq!(canvas_box(true).style().mouse_cursor, Some(CursorStyle::PointingHand));
+		assert_eq!(canvas_box(false).style().mouse_cursor, Some(CursorStyle::Arrow));
+	}
 }

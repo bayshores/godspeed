@@ -12,7 +12,7 @@ use gs_core::study::progress::TopicStatus;
 use super::screens_graph::{ans, assert_picked_cluster_in_room, check_settled, fact, populated_graph_fixture, prepare_space_graph};
 use super::screens_graph_shapes::{SHAPES, SHORT, tag_of, topic_on_screen, wait};
 use super::screens_magnified::{down, scroll, send, up};
-use super::{click_and_settle, frames_asked_at_rest, open_in, settle, views};
+use super::{click_and_settle, frames_asked_at_rest, open_in, settle, step_frame, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::ctl;
@@ -188,6 +188,10 @@ fn wheel_on_the_way_back() -> (HeadlessAppContext, AnyWindowHandle, Entity<Frame
 fn a_wheel_on_the_way_back_still_lands_on_the_open_space() {
 	let (mut cx, window, frame, canvas) = wheel_on_the_way_back();
 	let picked = |cx: &mut HeadlessAppContext| cx.update(|cx| frame.read(cx).graph().read(cx).selected_topic.clone());
+	// The wheel's zoom glides: the way back is a tenth of a second further on when it has arrived.
+	for _ in 0..12 {
+		step_frame(&mut cx, window);
+	}
 
 	let (fading, _) = topic_on_screen(&mut cx, &frame, "la_vec");
 	assert!(canvas.contains(&fading), "Linear algebra's Vectors is still in the picture");

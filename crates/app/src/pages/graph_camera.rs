@@ -93,9 +93,14 @@ impl GraphPage {
 		}
 		let base = self.cam.unwrap_or_else(|| home_cam(frame));
 		let Some(flight) = self.flight.clone() else {
+			let glided = self.glide_camera(base, frame, z_max, now, window, cx);
+			if glided != base {
+				self.cam = Some(glided);
+			}
 			self.finish_narrowing(now, cx);
-			return (base, effective);
+			return (glided, effective);
 		};
+		self.cam_motion.stop();
 		let reduce = cx.reduce_motion();
 		let elapsed = now.saturating_duration_since(flight.started).as_secs_f32();
 		let dur = FLIGHT_MS as f32 / 1000.;

@@ -27,6 +27,11 @@ impl Spring {
 	}
 }
 
+/// Seconds from `epoch` to `now`: the time a `Channel` counts in.
+pub(crate) fn seconds_between(epoch: std::time::Instant, now: std::time::Instant) -> f64 {
+	now.saturating_duration_since(epoch).as_secs_f64()
+}
+
 /// The longest step a spring takes at once, for a steady integration at any frame rate.
 const STEP: f64 = 1. / 1000.;
 /// After this long any spring the app uses has arrived, so a later frame finds it at rest.

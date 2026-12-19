@@ -11,6 +11,7 @@ pub(crate) mod files;
 pub(crate) mod graph;
 pub(crate) mod graph_camera;
 mod graph_drag;
+mod graph_glide;
 pub(crate) mod graph_keys;
 mod graph_actions;
 mod graph_all_facts;
