@@ -8,47 +8,19 @@ use gpui_kit::{Context, Window};
 use super::graph::GraphPage;
 use super::graph_drag::DragState;
 use crate::derive::graph::{Cam, CamFrame, home_cam, pan_by, project, zoom_at};
+use crate::derive::graph_glide::{Coast, coast_on_release, follow_speed, zoom_target};
 use crate::motion::spring::{Channel, Spring, seconds_between};
 
-/// A coast loses its speed by a factor of e (about 0.37) every this many seconds, as a trackpad's
-/// scroll does.
-const COAST_TAU: f32 = 0.32;
-/// Slower than this, in points a second, a coast has come to rest.
-const COAST_REST: f32 = 10.;
-/// A release slower than this, in points a second, is a placed hand and does not coast.
-const COAST_MIN: f32 = 90.;
-/// A hand that held still this long, in seconds, before it let go has stopped.
-const HELD_STILL: f32 = 0.08;
-/// How long, in seconds, the pointer's recent speed is averaged over.
-const SPEED_WINDOW: f32 = 0.05;
 /// The zoom's spring: short, so a wheel notch reads as one glide and a fast scroll keeps up.
 const ZOOM_SPRING: Spring = Spring { response: 0.14, damping: 1. };
 /// The zoom's level, as its natural log, is at rest this close to its target.
 const ZOOM_REST: f64 = 0.0005;
 
-/// A pan carrying on at the speed the pointer let go with, in points a second.
+/// A pan carrying on, and when it was last stepped.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Coast {
-	vx: f32,
-	vy: f32,
+pub(crate) struct CoastRun {
+	coast: Coast,
 	last: Instant,
-	/// Where the pointer let go, in the picture, which the hover follows as the picture moves under it.
-	at: (f32, f32),
-}
-
-impl Coast {
-	/// How far the coast moved since it was last stepped, as of `now`, and whether it still goes on.
-	fn step(&mut self, now: Instant) -> ((f32, f32), bool) {
-		let secs = now.saturating_duration_since(self.last).as_secs_f32();
-		self.last = now;
-		let left = (-secs / COAST_TAU).exp();
-		// The area under the speed's decay: the same distance at any frame rate.
-		let travel = COAST_TAU * (1. - left);
-		let moved = (self.vx * travel, self.vy * travel);
-		self.vx *= left;
-		self.vy *= left;
-		(moved, self.vx.hypot(self.vy) >= COAST_REST)
-	}
 }
 
 /// A zoom on its way to its target level, about the screen point it is aimed at.
@@ -67,16 +39,15 @@ impl ZoomGlide {
 
 	/// Aims `factor` further than the target is now, about `anchor`, and no further than the views allow.
 	fn aim(&mut self, now: Instant, factor: f32, anchor: (f32, f32), z_max: f32) {
-		let target = (self.level.target() + f64::from(factor.ln())).clamp(0., f64::from(z_max.max(1.).ln()));
 		self.anchor = anchor;
-		self.level.to(target, Some(ZOOM_SPRING), seconds_between(self.epoch, now));
+		self.level.to(zoom_target(self.level.target(), factor, z_max), Some(ZOOM_SPRING), seconds_between(self.epoch, now));
 	}
 }
 
 /// What the camera is doing on its own between the pointer's moves.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct CamMotion {
-	pub(super) coast: Option<Coast>,
+	pub(super) coast: Option<CoastRun>,
 	pub(super) zoom: Option<ZoomGlide>,
 }
 
@@ -88,12 +59,9 @@ impl CamMotion {
 }
 
 impl DragState {
-	/// Follows the pointer's speed over its last moves: the average over `SPEED_WINDOW`, so the
-	/// rate its events come at makes no difference.
-	pub(super) fn track_speed(&mut self, now: Instant, (dx, dy): (f32, f32)) {
-		let secs = now.saturating_duration_since(self.moved_at).as_secs_f32().max(1. / 1000.);
-		let share = 1. - (-secs / SPEED_WINDOW).exp();
-		self.speed = (self.speed.0 + (dx / secs - self.speed.0) * share, self.speed.1 + (dy / secs - self.speed.1) * share);
+	/// Follows the pointer's speed over its last moves.
+	pub(super) fn track_speed(&mut self, now: Instant, step: (f32, f32)) {
+		self.speed = follow_speed(self.speed, now.saturating_duration_since(self.moved_at).as_secs_f32(), step);
 		self.moved_at = now;
 	}
 }
@@ -103,13 +71,14 @@ impl GraphPage {
 	/// letting go, or motion is reduced.
 	pub(super) fn begin_coast(&mut self, drag: &DragState, cx: &mut Context<Self>) {
 		let now = cx.background_executor().now();
-		let (vx, vy) = drag.speed;
-		let still = now.saturating_duration_since(drag.moved_at).as_secs_f32() > HELD_STILL;
-		if !drag.panned || still || cx.reduce_motion() || vx.hypot(vy) < COAST_MIN {
+		let idle = now.saturating_duration_since(drag.moved_at).as_secs_f32();
+		if cx.reduce_motion() {
 			return;
 		}
-		self.cam_motion.coast = Some(Coast { vx, vy, last: now, at: (drag.last_x, drag.last_y) });
-		cx.notify();
+		if let Some(coast) = coast_on_release(drag.speed, idle, drag.panned) {
+			self.cam_motion.coast = Some(CoastRun { coast, last: now });
+			cx.notify();
+		}
 	}
 
 	/// Zooms by `factor` about the screen point `(sx, sy)`: the view glides to its target level and the
@@ -129,8 +98,10 @@ impl GraphPage {
 	/// target. Asks for the next frame only while either is still moving.
 	pub(super) fn glide_camera(&mut self, mut cam: Cam, frame: CamFrame, z_max: f32, now: Instant, window: &mut Window, cx: &mut Context<Self>) -> Cam {
 		let mut moving = false;
-		if let Some(coast) = self.cam_motion.coast.as_mut() {
-			let ((dx, dy), mut going) = coast.step(now);
+		if let Some(run) = self.cam_motion.coast.as_mut() {
+			let coast = &mut run.coast;
+			let ((dx, dy), mut going) = coast.step(now.saturating_duration_since(run.last).as_secs_f32());
+			run.last = now;
 			let next = pan_by(cam, frame, dx, dy, z_max);
 			// The sky's edge stops the coast on the side it holds the camera back.
 			let k = project(cam, frame).k;
@@ -143,10 +114,9 @@ impl GraphPage {
 			going &= (coast.vx != 0. || coast.vy != 0.) && !cx.reduce_motion();
 			cam = next;
 			moving = going;
-			let at = coast.at;
 			// The picture moves under a pointer that stands still, so what it is on is read again.
 			self.cam = Some(cam);
-			self.refresh_hover(at.0, at.1);
+			self.refresh_hover();
 			if !going {
 				self.cam_motion.coast = None;
 			}

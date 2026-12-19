@@ -72,14 +72,13 @@ pub(super) fn animate_key(input: &RankInput<'_>, over: bool, pressed_down: bool,
 		let hover_t = motion::to("hover", if over { 1. } else { 0. }, mv, Travel::Tone, window, cx).clamp(0., 1.);
 		let push = cx.look().tokens.glass.push;
 		// A list's sliding fill draws its own hover and is the open tab's lit glass, so the key adds
-		// only the press's white over it. A key just picked lets go of its own hover and press tone
-		// in the pointer's tenth of a second, as the pick's glass glides to it, so it is never a
-		// second lit tile beside the glass for longer.
+		// only the press's white over it. A key just picked shows no tone of its own while the
+		// pick's glass glides to it, so the glass is never beside a second lit tile.
 		let shown = if input.picked && input.slid && input.kind != KeyKind::BarTile {
 			if picked >= 1. {
 				if held > 0. { Glass { fill: gpui_kit::white().opacity(press::white_over_hover(held, cx)), ..rest } } else { rest }
 			} else {
-				pushed(rest, &push, (hover_t + held) * (1. - picked))
+				rest
 			}
 		} else {
 			pushed(rest, &push, hover_t + held)
@@ -240,14 +239,12 @@ mod tests {
 		alphas
 	}
 
-	/// The pointer let go on a key of a sliding pick: its own pressed tone goes in the pointer's tenth
-	/// of a second, never in a frame, and the pick's glass glides to it alone.
+	/// The pointer let go on a key of a sliding pick: the key shows no tone of its own from the first
+	/// frame, so the pick's glass gliding to it is the one lit tile.
 	#[test]
-	fn a_key_just_picked_gives_up_its_own_tone_over_a_tenth_of_a_second_not_at_once() {
+	fn a_key_just_picked_shows_no_tone_of_its_own_beside_the_glass_gliding_to_it() {
 		let alphas = alphas_when_picked_after_a_press();
-		let first = alphas[0];
-		assert!(first > 0.1, "the held key shows its own tone: {first}");
-		assert!(alphas.windows(2).all(|pair| (pair[0] - pair[1]).abs() <= first / 4.), "its tone jumped: {alphas:?}");
-		assert!(alphas[14] < 0.01, "its own tone lingers past a tenth of a second: {alphas:?}");
+		assert!(alphas[0] > 0.1, "the held key shows its own tone: {}", alphas[0]);
+		assert!(alphas[1..].iter().all(|alpha| *alpha < 0.01), "the picked key shows a tone of its own: {alphas:?}");
 	}
 }

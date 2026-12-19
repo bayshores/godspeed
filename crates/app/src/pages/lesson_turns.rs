@@ -209,13 +209,13 @@ impl LessonPage {
 
 	/// Pushes an optimistic `Block::Answered(Skipped)` when a check is skipped or typed past so
 	/// `glide("check:{tool_call_id}")` stays continuously mounted across IPC and folds smoothly.
-	pub(super) fn push_optimistic_skipped(&mut self, asking: &Asking) -> bool {
+	pub(super) fn push_optimistic_skipped(&mut self, asking: &Asking, cx: &mut Context<Self>) -> bool {
 		let call_id = &asking.question.tool_call_id;
 		if self.blocks.iter().any(|b| matches!(b, Block::Answered(done) if &done.tool_call_id == call_id)) {
 			return false;
 		}
 		let options: Vec<SharedString> = asking.question.choices().iter().map(|c| c.label.clone()).collect();
-		Rc::make_mut(&mut self.blocks).push(Block::Answered(AnsweredBlock {
+		let skipped = AnsweredBlock {
 			tool_call_id: call_id.clone(),
 			question: asking.question.question.clone(),
 			options,
@@ -226,14 +226,15 @@ impl LessonPage {
 			right_text: None,
 			typed_right: None,
 			thinking: None,
-		}));
+		};
+		self.push_block(Block::Answered(skipped), cx);
 		true
 	}
 
 	/// The learner's own words go at the column's end at once, rising in as they press.
 	fn push_plate(&mut self, words: SharedString, files: Vec<LearnerFile>, cx: &mut Context<Self>) {
 		let at = self.blocks.len();
-		Rc::make_mut(&mut self.blocks).push(Block::Plate(words, files));
+		self.push_block(Block::Plate(words, files), cx);
 		self.moves.arrivals.came(at..at + 1, Moment::now(cx));
 	}
 
@@ -282,7 +283,7 @@ impl LessonPage {
 		let call_id = asking.question.tool_call_id.clone();
 		self.set_written_text(String::new());
 		let prev = std::mem::replace(&mut self.waits, Waits::Nothing(None));
-		let pushed_skipped = matches!(&prev, Waits::Asking(prev_asking) if self.push_optimistic_skipped(prev_asking)).then(|| call_id.clone());
+		let pushed_skipped = matches!(&prev, Waits::Asking(prev_asking) if self.push_optimistic_skipped(prev_asking, cx)).then(|| call_id.clone());
 		self.note_released_task(Some(call_id), None, cx);
 		self.waits_changed = Some(Moment::now(cx));
 		self.let_go_of_view();
@@ -456,6 +457,7 @@ impl LessonPage {
 							Rc::make_mut(&mut page.blocks).retain(|b| !matches!(b, Block::Answered(a) if a.tool_call_id == call_id));
 						}
 						page.moves.arrivals.trim(page.blocks.len());
+						page.refresh_find(cx);
 						if let Some(waits) = rollback.dismissed_waits {
 							page.waits = waits;
 							page.waits_changed = Some(Moment::now(cx));

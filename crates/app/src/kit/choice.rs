@@ -1,6 +1,7 @@
 //! Choices: a binary notched switch with On/Off state text, a borderless notched segmented well
 //! with high-contrast sliding fill, and a select list whose menu runs through `kit::menu`.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::base::{Selectable, Switch, SwitchTrack};
@@ -8,7 +9,8 @@ use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, ClickEvent, ElementId, KeyDownEvent, MouseButton, Role as A11yRole, SharedString, TestSupportExt as _, Toggled, Window, div, px};
 
-use super::glass::scaled;
+use super::changing;
+use super::glass::{Squeeze, scaled, squeezed_as};
 use super::keys::{Key, KeyKind};
 use super::menu::{self, MenuEnd, MenuItem};
 use super::pixel;
@@ -18,7 +20,7 @@ use super::words::{Role, Words};
 use super::{ctl, focus};
 use crate::look::ActiveLook as _;
 use crate::look::tint::mix;
-use crate::motion::fill::sliding_pick;
+use crate::motion::fill::sliding_pick_pressed;
 use crate::motion::{self, Travel};
 
 /// Callback invoked when a switch toggles to a new state.
@@ -32,6 +34,9 @@ pub(crate) struct ChoiceOption {
 	pub(crate) id: SharedString,
 	pub(crate) label: SharedString,
 }
+
+/// How far the track has turned on when the knob changes from its light color to its dark one.
+const KNOB_TURNS: f32 = 0.45;
 
 /// A binary switch: "On"/"Off" text beside a 44×24 px notched track (hollow 2 px inset `--lh-edge`
 /// off-state brightening on hover → solid `--foreground` on-state) with an 18×18 px notched knob
@@ -61,15 +66,17 @@ pub(crate) fn switch(
 		let on_t = motion::to("on", if checked { 1. } else { 0. }, slide, Travel::Tone, window, cx).clamp(0., 1.);
 		let edge_color = motion::to("edge", if is_hover { hover_edge } else { off }, slide, Travel::Tone, window, cx);
 		let knob_x = motion::to("knob-x", if checked { travel_on } else { inset }, slide, Travel::Place, window, cx);
-		let knob_bg = motion::to("knob-bg", if checked { knob_on } else { knob_off }, slide, Travel::Tone, window, cx);
+		// The knob and the track cross in lightness as the track turns, so a knob that blended with it
+		// would be its own color's for a frame or two. It turns in the one frame that the track passes
+		// `KNOB_TURNS`, where light and dark knob alike stand clear of it.
+		let knob_bg = if on_t < KNOB_TURNS { knob_off } else { knob_on };
 		(on_t, edge_color, knob_x, knob_bg)
 	});
 	// Held, the hollow track takes the press's white and the solid one gives way toward the glass.
-	let press_white = gpui_kit::white().opacity(cx.look().tokens.glass.push.press * held);
-	let track_fill = mix(press::solid_step(on, held, cx).opacity(on_t), press_white, 1. - on_t);
+	let track_fill = mix(press::solid_step(on, held, cx).opacity(on_t), press::white(held, cx), 1. - on_t);
 	let track_border = (on_t < 0.99).then_some(edge_color.opacity(1. - on_t));
 	let ring = focus::ring(keys.is_focused(window) && window.last_input_was_keyboard(), &id, radius, window, cx);
-	let knob = div().absolute().top(inset).left(knob_x).size(knob_size).child(pixel::notched_backdrop(knob_bg, None));
+	let knob = div().id(ElementId::Name(format!("switch-knob:{page}:{thing}").into())).absolute().top(inset).left(knob_x).size(knob_size).child(pixel::notched_backdrop(knob_bg, None)).test_support();
 	let track = SwitchTrack::new(ElementId::Name(format!("switch-track:{page}:{thing}").into()))
 		.checked(checked)
 		.relative()
@@ -77,7 +84,8 @@ pub(crate) fn switch(
 		.h(height)
 		.child(pixel::notched_backdrop(track_fill, track_border))
 		.child(knob);
-	let state_word = Words::new(if checked { "On" } else { "Off" }, Role::Key, word_color).named(page, &format!("{thing}-state"));
+	// "On" and "Off" cross, so the words are never replaced in one frame.
+	let state_word = changing::crossing(page, &format!("{thing}-state"), &checked, |checked, named| Some(named.words(Words::new(if *checked { "On" } else { "Off" }, Role::Key, word_color), &format!("{thing}-state"))), window, cx);
 	let switch = Switch::new(id)
 		.checked(checked)
 		.accessibility_label(label)
@@ -120,6 +128,8 @@ pub(crate) fn segmented(
 		.enumerate()
 		.map(|(index, opt)| focus::handle(&ctl(page, &opt.id), window, cx).tab_stop(index == active))
 		.collect();
+	// The picked key's press squeezes its glass and the key as one, as the lit tab's does.
+	let press = Rc::new(Cell::new(Squeeze::default()));
 	let items: Vec<AnyElement> = options
 		.into_iter()
 		.enumerate()
@@ -138,11 +148,11 @@ pub(crate) fn segmented(
 				.corner(inner_radius)
 				.child(Words::new(opt.label, Role::Key, color).named(page, &opt.id))
 				.on_click(move |_, window, cx| on_pick(index, window, cx));
-			key.into_any_element()
+			if is_picked { squeezed_as(key.squeezes(press.clone()), press.clone()).into_any_element() } else { key.into_any_element() }
 		})
 		.collect();
 	let list = h_flex().gap(gap).items_center().children(items);
-	let body = sliding_pick(id, list, (count > 0).then_some(active), inner_radius, window, cx);
+	let body = sliding_pick_pressed(id, list, (count > 0).then_some(active), inner_radius, Some(press), window, cx);
 	div()
 		.id(ElementId::Name(format!("choice:{id}").into()))
 		.role(A11yRole::RadioGroup)

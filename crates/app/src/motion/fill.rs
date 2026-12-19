@@ -2,11 +2,15 @@
 //! as one animated surface behind its items. Children are measured as they are laid out; a menu's
 //! highlight glides at hover speed (`moves.hover`), the others in `moves.fill`.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Bounds, Div, ElementId, Hsla, Pixels, TestSupportExt as _, Window, div, px};
 
 use super::{Travel, redraw_next_frame, to};
+use crate::kit::glass::{Squeeze, squeezed_as};
 use crate::kit::pixel;
 use crate::look::ActiveLook as _;
 use crate::look::glass::Glass;
@@ -17,24 +21,32 @@ use crate::look::moves::Move;
 pub(crate) fn sliding(id: &str, list: Div, picked: Option<usize>, tone: Hsla, radius: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
 	let moves = &cx.look().moves;
 	let (mv, key) = (moves.fill, moves.key);
-	slide(id, list, picked, (mv, key), move |at| div().rounded(radius).bg(tone).w(at.size.width).h(at.size.height), window, cx)
+	slide(id, list, picked, (mv, key), (move |at| div().rounded(radius).bg(tone).w(at.size.width).h(at.size.height), None), window, cx)
 }
 
 /// `list` with `glass` (its fill, tint and rim) behind its child `picked`, as `sliding`.
 pub(crate) fn sliding_glass(id: &str, list: Div, picked: Option<usize>, glass: Glass, window: &mut Window, cx: &mut App) -> AnyElement {
 	let moves = &cx.look().moves;
 	let (mv, key) = (moves.fill, moves.key);
-	slide(id, list, picked, (mv, key), move |at| div().w(at.size.width).h(at.size.height).child(crate::kit::glass::backdrop(glass)), window, cx)
+	slide(id, list, picked, (mv, key), (move |at| div().w(at.size.width).h(at.size.height).child(crate::kit::glass::backdrop(glass)), None), window, cx)
 }
 
 /// `list` with the picked part of a pick-one set behind its child `picked`: a key's glass in the
 /// pick's white (`tokens.choice.picked`), rounded by `radius`, as `sliding`.
 pub(crate) fn sliding_pick(id: &str, list: Div, picked: Option<usize>, radius: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
+	sliding_pick_pressed(id, list, picked, radius, None, window, cx)
+}
+
+/// `sliding_pick` whose glass is squeezed by the press of the picked key, as the lit tab's is
+/// (`Key::squeezes`, `glass::squeezed_as`), so the glass and the key move their ends in as one.
+pub(crate) fn sliding_pick_pressed(id: &str, list: Div, picked: Option<usize>, radius: Pixels, press: Option<Rc<Cell<Squeeze>>>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let glass = {
 		let tokens = &cx.look().tokens;
 		Glass { fill: tokens.choice.picked, radius, ..tokens.glass.tile }
 	};
-	sliding_glass(id, list, picked, glass, window, cx)
+	let moves = &cx.look().moves;
+	let (mv, key) = (moves.fill, moves.key);
+	slide(id, list, picked, (mv, key), (move |at| div().w(at.size.width).h(at.size.height).child(crate::kit::glass::backdrop(glass)), press), window, cx)
 }
 
 /// A menu's highlight: a notched fill in `tone` behind the row under the pointer or the keys,
@@ -42,7 +54,7 @@ pub(crate) fn sliding_pick(id: &str, list: Div, picked: Option<usize>, radius: P
 /// same rule for `list` as in `sliding`.
 pub(crate) fn sliding_hover(id: &str, list: Div, picked: Option<usize>, tone: Hsla, window: &mut Window, cx: &mut App) -> AnyElement {
 	let mv = cx.look().moves.hover.enter;
-	slide(id, list, picked, (mv, mv), move |at| div().w(at.size.width).h(at.size.height).child(pixel::notched_backdrop(tone, None)), window, cx)
+	slide(id, list, picked, (mv, mv), (move |at| div().w(at.size.width).h(at.size.height).child(pixel::notched_backdrop(tone, None)), None), window, cx)
 }
 
 /// A pop-up's list of `rows` with the menus' gliding highlight under the one the pointer is over,
@@ -83,9 +95,10 @@ struct Stood {
 /// `fade` is the move on which a list's fill fades out where it stood when nothing is picked, and
 /// fades in where it is picked again, not gliding in from where it stood. A row of tabs always has
 /// a pick, so only a list of rows ever fades.
+/// A `press` squeezes the fill about its center by what the picked key's press says.
 /// The fill's state belongs to `id`, so a list that another list replaces needs an `id` that names
 /// what it belongs to, or the new list would light where the old one's fill stood.
-fn slide(id: &str, list: Div, picked: Option<usize>, (mv, fade): (Move, Move), shape: impl FnOnce(Bounds<Pixels>) -> Div, window: &mut Window, cx: &mut App) -> AnyElement {
+fn slide(id: &str, list: Div, picked: Option<usize>, (mv, fade): (Move, Move), (shape, press): (impl FnOnce(Bounds<Pixels>) -> Div, Option<Rc<Cell<Squeeze>>>), window: &mut Window, cx: &mut App) -> AnyElement {
 	let lit = ElementId::Name(format!("lit:{id}").into());
 	let id = ElementId::Name(format!("fill:{id}").into());
 	let (fill, measured) = window.with_element_namespace(id.clone(), |window| {
@@ -107,7 +120,11 @@ fn slide(id: &str, list: Div, picked: Option<usize>, (mv, fade): (Move, Move), s
 			let following = stood.filter(|stood| near(stood.aimed, stood.drawn, 0.5) && (row == stood.row || near(target, stood.drawn, 10.)));
 			let aim = following.map_or(target, |stood| Bounds { origin: target.origin + (target.origin - stood.seen.origin), size: target.size });
 			let at = to("slide", aim, if following.is_some() || from_none || picked.is_none() { Move::NONE } else { mv }, Travel::Place, window, cx);
-			(Stood { row, aimed: aim, drawn: at, seen: target }, shape(at).absolute().left(at.origin.x).top(at.origin.y).when(shown < 1., |fill| fill.opacity(shown)).id(lit).test_support())
+			let placed = match press {
+				Some(press) => div().absolute().w(at.size.width).h(at.size.height).child(squeezed_as(shape(at), press)),
+				None => shape(at).absolute(),
+			};
+			(Stood { row, aimed: aim, drawn: at, seen: target }, placed.left(at.origin.x).top(at.origin.y).when(shown < 1., |fill| fill.opacity(shown)).id(lit).test_support())
 		});
 		last.update(cx, |last, _| *last = fill.as_ref().map(|(stood, _)| *stood));
 		let fill = fill.map(|(_, shape)| shape);

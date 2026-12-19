@@ -11,7 +11,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, ElementId, Hsla, Pixels, Stateful, TestSupportExt as _, Window, div, px};
 
 use super::place::POPUP_EDGE;
-use super::{PopupPhase, least};
+use super::{PopupPhase, blend, least};
 use crate::kit::pixel;
 use crate::kit::reg;
 use crate::look::ActiveLook as _;
@@ -111,7 +111,10 @@ fn capped(name: &str, look: &Surface, phase: PopupPhase, body: AnyElement, cx: &
 pub(super) fn hang_share(phase: PopupPhase, enter: Move, window: &mut Window, cx: &App) -> f32 {
 	let leave = cx.look().moves.pop.leave;
 	match (phase.open, phase.opened, phase.closing) {
-		(true, Some(opened), _) => opened.at(enter, Duration::ZERO, Travel::Tone, window, cx),
+		(true, Some(opened), _) => {
+			let from = phase.resumed.map_or(0., |resumed| resumed.drawn((enter, leave), Travel::Tone, cx));
+			blend(from, opened.at(enter, Duration::ZERO, Travel::Tone, window, cx))
+		}
 		(true, None, _) => 1.,
 		(false, opened, Some(closing)) => {
 			let reached = opened.map_or(1., |opened| opened.share_at(closing, (enter, Duration::ZERO), Travel::Tone, cx));
@@ -133,7 +136,12 @@ fn sheet_motion(phase: PopupPhase, window: &mut Window, cx: &App) -> (f32, f32) 
 		return (1., hang_share(phase, enter, window, cx));
 	}
 	match (phase.open, phase.opened, phase.closing) {
-		(true, Some(opened), _) => (opened.at(enter, Duration::ZERO, Travel::Place, window, cx), 1.),
+		(true, Some(opened), _) => {
+			// Opened again while it left, it grows on from its height and comes back from its opacity.
+			let grown = phase.resumed.map_or(0., |resumed| resumed.reached(enter, Travel::Place, cx));
+			let seen = phase.resumed.map_or(1., |resumed| 1. - resumed.left(leave, cx));
+			(blend(grown, opened.at(enter, Duration::ZERO, Travel::Place, window, cx)), blend(seen, opened.at(enter, Duration::ZERO, Travel::Tone, window, cx)))
+		}
 		(true, None, _) => (1., 1.),
 		(false, opened, Some(closing)) => {
 			let grown = opened.map_or(1., |opened| opened.share_at(closing, (enter, Duration::ZERO), Travel::Place, cx));

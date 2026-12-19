@@ -313,7 +313,7 @@ impl LessonPage {
 			if matches!(&self.waits, Waits::Asking(_) | Waits::Nothing(Some(NextKey::Go(_)))) {
 				let prev = std::mem::replace(&mut self.waits, Waits::Nothing(None));
 				if let Waits::Asking(asking) = prev {
-					self.push_optimistic_skipped(&asking);
+					self.push_optimistic_skipped(&asking, cx);
 				}
 			}
 			self.sync_writing_box(cx);
@@ -357,7 +357,7 @@ impl LessonPage {
 		self.clear_question_draft(&call_id, cx);
 		let prev = std::mem::replace(&mut self.waits, Waits::Nothing(None));
 		let pushed_skipped = if let Waits::Asking(asking) = &prev {
-			self.push_optimistic_skipped(asking).then(|| call_id.clone())
+			self.push_optimistic_skipped(asking, cx).then(|| call_id.clone())
 		} else {
 			None
 		};

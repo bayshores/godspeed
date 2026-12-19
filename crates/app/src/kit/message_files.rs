@@ -140,7 +140,7 @@ fn full_picture(full: &Entity<Option<FullPicture>>, window: &mut Window, cx: &mu
 	let picture_id = ElementId::Name("picture-overlay".into());
 	let hold = Hold::new(&picture_id, window, cx);
 	let held = hold.amount(window, cx);
-	let veil = pixel::notched_backdrop(gpui_kit::white().opacity(cx.look().tokens.glass.push.press * held), None);
+	let veil = pixel::notched_backdrop(press::white(held, cx), None);
 	let picture = div()
 		.id(picture_id)
 		.role(gpui_kit::Role::Button)

@@ -417,7 +417,7 @@ fn chat_row(lesson: MatchedLesson, (index, lit): (usize, bool), (state, parent):
 	let (title, day) = row_words(lesson, cx);
 	let hold = Hold::new(&id, window, cx);
 	let press = hold.amount(window, cx);
-	let wash = (press > 0.).then(|| pixel::notched_backdrop(gpui_kit::white().opacity(cx.look().tokens.glass.push.press * press), None));
+	let wash = (press > 0.).then(|| pixel::notched_backdrop(press::white(press, cx), None));
 	let row = row_frame(cx).gap(px(12.)).children(wash).child(title).children(day);
 	let row = div()
 		.id(id)

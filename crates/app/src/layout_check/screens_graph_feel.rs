@@ -191,6 +191,50 @@ fn the_hover_follows_the_picture_as_a_coast_moves_it() {
 	assert_ne!(hovered.as_deref(), Some("stale"), "the hover stayed on what was under the pointer before the coast");
 }
 
+/// The place of the star nearest the picture's middle, in the window.
+fn a_star_near_the_middle(cx: &mut HeadlessAppContext, frame: &Entity<Frame>, canvas: Bounds<Pixels>) -> Point<Pixels> {
+	cx.update(|cx| {
+		let g = frame.read(cx).graph().read(cx);
+		let scene = g.last_scene.borrow();
+		let s = scene.as_ref().expect("a scene");
+		let proj = project(g.cam.expect("the camera was set"), s.frame);
+		let middle = (f32::from(canvas.size.width) / 2., f32::from(canvas.size.height) / 2.);
+		let places = s.sky.clusters.iter().flat_map(|k| k.stars.iter()).map(|star| s.figures.places.get(&star.id).copied().unwrap_or((star.cx, star.cy)));
+		let nearest = places.map(|(x, y)| proj.screen(x, y)).min_by(|a, b| (a.0 - middle.0).hypot(a.1 - middle.1).total_cmp(&(b.0 - middle.0).hypot(b.1 - middle.1))).expect("stars");
+		canvas.origin + point(px(nearest.0), px(nearest.1))
+	})
+}
+
+/// What the pointer is on, as the page shows it.
+fn hover(cx: &mut HeadlessAppContext, frame: &Entity<Frame>) -> (Option<String>, Option<String>) {
+	cx.update(|cx| {
+		let g = frame.read(cx).graph().read(cx);
+		(g.hovered_topic.as_ref().map(ToString::to_string), g.hovered_fact.as_ref().map(ToString::to_string))
+	})
+}
+
+#[test]
+fn a_pointer_that_moves_during_a_coast_sets_the_hover_and_the_coast_keeps_it() {
+	let (mut cx, window, frame, canvas) = open_zoomed();
+	let spot = empty_spot(&mut cx, window, &frame, canvas);
+	flick_left(&mut cx, window, spot, Duration::ZERO, None);
+	let star = a_star_near_the_middle(&mut cx, &frame, canvas);
+	send(&mut cx, window, [to(star, false)]);
+	assert_ne!(hover(&mut cx, &frame), (None, None), "the pointer is on a star and nothing is hovered");
+	// Each coast frame reads the hover from where the pointer is, never from where it let go: the
+	// pointer saying the same again changes nothing.
+	for frame_at in 0..40 {
+		step_frame(&mut cx, window);
+		let drawn = hover(&mut cx, &frame);
+		send(&mut cx, window, [to(star, false)]);
+		assert_eq!(hover(&mut cx, &frame), drawn, "the hover flipped between two targets on coast frame {frame_at}");
+	}
+	// The pointer leaves the picture and the coast ends: nothing stays hovered.
+	send(&mut cx, window, [to(canvas.origin - point(px(10.), px(10.)), false)]);
+	play_xs(&mut cx, window, &frame, 300);
+	assert_eq!(hover(&mut cx, &frame), (None, None), "a topic stayed hovered with the pointer off the picture");
+}
+
 #[test]
 fn the_press_that_stops_a_coast_picks_nothing() {
 	let (mut cx, window, frame, canvas) = open_zoomed();
@@ -198,17 +242,7 @@ fn the_press_that_stops_a_coast_picks_nothing() {
 	flick_left(&mut cx, window, spot, Duration::ZERO, None);
 	let xs = play_xs(&mut cx, window, &frame, 10);
 	assert!(xs[9] != xs[8], "the coast was not going");
-	// A star near the picture's middle, where the press lands.
-	let on_a_star = cx.update(|cx| {
-		let g = frame.read(cx).graph().read(cx);
-		let scene = g.last_scene.borrow();
-		let s = scene.as_ref().expect("a scene");
-		let proj = project(g.cam.expect("the pan set the camera"), s.frame);
-		let middle = (f32::from(canvas.size.width) / 2., f32::from(canvas.size.height) / 2.);
-		let places = s.sky.clusters.iter().flat_map(|k| k.stars.iter()).map(|star| s.figures.places.get(&star.id).copied().unwrap_or((star.cx, star.cy)));
-		let nearest = places.map(|(x, y)| proj.screen(x, y)).min_by(|a, b| (a.0 - middle.0).hypot(a.1 - middle.1).total_cmp(&(b.0 - middle.0).hypot(b.1 - middle.1))).expect("stars");
-		canvas.origin + point(px(nearest.0), px(nearest.1))
-	});
+	let on_a_star = a_star_near_the_middle(&mut cx, &frame, canvas);
 	send(&mut cx, window, [down(on_a_star), up(on_a_star)]);
 	let (topic, fact) = cx.update(|cx| {
 		let g = frame.read(cx).graph().read(cx);

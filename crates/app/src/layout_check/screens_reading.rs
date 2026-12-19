@@ -16,8 +16,7 @@ use crate::headless;
 use crate::kit::words::{Role, Words};
 use crate::kit::reg_fills;
 use crate::look::ActiveLook as _;
-use crate::motion::scroll::Glide;
-use crate::reading::{TeacherText, math_line, reveal_in};
+use crate::reading::{TeacherText, math_line};
 
 const PAGE: &str = "reading";
 const READING_WIDTHS: [f32; 4] = [520., 760., 1100., 1500.];
@@ -55,7 +54,7 @@ struct ReadingHarness {
 impl ReadingHarness {
 	fn new(cx: &mut Context<Self>) -> Self {
 		let scroll = ScrollHandle::new();
-		let text = cx.new(|cx| TeacherText::new(PASSAGE, Some(reveal_in(scroll.clone(), Glide::default())), cx));
+		let text = cx.new(|cx| TeacherText::new(PASSAGE, None, cx));
 		Self { scroll, text }
 	}
 }
