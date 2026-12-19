@@ -14,6 +14,7 @@ use super::screens_settings::prepare_settings;
 use super::progress_views::{FULL, progress_full};
 use super::{HEIGHT, WIDE, frames_asked_at_rest, open, open_in, settle, step_frame, tab_to, views};
 use crate::kit::{ctl, reg};
+use crate::kit::settings::background::{DARK_START_STOP, DARK_STOPS};
 use crate::kit::slider::THUMB_SIZE;
 use crate::kit::space_sidebar::{WIDTH_KEY, bounds};
 use crate::frame::Frame;
@@ -61,10 +62,6 @@ fn a_slider_taps_once_when_its_knob_comes_onto_a_marked_stop() {
 	assert_eq!(taps::so_far(), before + 1, "staying on the stop, then letting go, tapped again");
 }
 
-/// The darkness slider's stops, from its least (8%) to its most (100%): its start (30%) is stop 22.
-const DARK_STOPS: usize = 93;
-const DARK_START: usize = 22;
-
 /// The slider on a page whose knob rests on an unmarked stop, with the point over any stop of it.
 fn rested_slider() -> (HeadlessAppContext, AnyWindowHandle, impl Fn(usize) -> Point<Pixels>) {
 	let now = clock::now_ms();
@@ -90,9 +87,9 @@ fn a_press_on_the_slider_track_at_a_marked_stop_taps_once() {
 	press(&mut cx, window, over(40));
 	assert_eq!(taps::so_far(), before, "a press on an unmarked stop tapped");
 	let_go(&mut cx, window, over(40));
-	press(&mut cx, window, over(DARK_START));
+	press(&mut cx, window, over(DARK_START_STOP));
 	assert_eq!(taps::so_far(), before + 1, "a press on the track at a marked stop did not tap once");
-	let_go(&mut cx, window, over(DARK_START));
+	let_go(&mut cx, window, over(DARK_START_STOP));
 	assert_eq!(taps::so_far(), before + 1, "letting go on the stop the press showed tapped again");
 }
 
@@ -103,7 +100,7 @@ fn letting_go_of_the_slider_over_a_different_marked_stop_taps_once() {
 	press(&mut cx, window, over(40));
 	drag_to(&mut cx, window, over(50));
 	let before = taps::so_far();
-	let_go(&mut cx, window, over(DARK_START));
+	let_go(&mut cx, window, over(DARK_START_STOP));
 	assert_eq!(taps::so_far(), before + 1, "letting go over a marked stop other than the one shown did not tap once");
 }
 
