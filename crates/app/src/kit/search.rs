@@ -4,8 +4,8 @@
 //! by the pointer or by Up and Down, with the menu's cursor and row; Return opens it. The field
 //! keeps the keys, so the rows are not stops of the Tab order. The chats are ranked once each time
 //! the typed words or the chat list change, never while the sheet draws. When the chats listed or
-//! the words that say there is none change, the old ones fade out as the new ones fade in, so no
-//! frame is empty and nothing pops. A row answers a press as a key does.
+//! the words that say there is none change, the old ones fade out as the new ones fade in in the
+//! same place, so no frame is empty and nothing pops. A row answers a press as a key does.
 
 use std::rc::Rc;
 use std::time::Instant;
@@ -16,6 +16,7 @@ use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, ElementId, Entity, Focusable as _, FontWeight, Global, HighlightStyle, KeyDownEvent, MouseButton, Pixels, Role as A11yRole, ScrollHandle, SharedString, Subscription, TestSupportExt as _, Window, div, point, px};
 
+use super::changing::{Named, changing};
 use super::field::{WellSpec, well};
 use super::key_ranks::press_scale;
 use super::menu::{MenuCursor, row_frame, walked};
@@ -23,12 +24,13 @@ use super::placeholder::{block, part};
 use super::popup::{self, PopupControl, PopupPhase};
 use super::scroll_edges::under_panel_fades;
 use super::words::{Role, TipPlace, Words};
-use super::{bar_sheet, bar_tile, ctl, glass, keys, pixel, reg};
+use super::{bar_sheet, bar_tile, clipping, ctl, glass, keys, pixel, reg};
 use crate::derive::search::{MatchedLesson, SearchGroup, search_groups};
 use crate::frame::Frame;
 use crate::look::ActiveLook as _;
-use crate::motion::words::{Layer, Pace, WordsChange};
-use crate::motion::{self, Travel, fill, inert, seconds_since};
+use crate::look::moves::{Curve, Move};
+use crate::motion::words::{Pace, WordsChange};
+use crate::motion::{self, fill, redraw_next_frame, seconds_since};
 use crate::records::Read;
 use crate::records::feed::Feed;
 
@@ -52,6 +54,8 @@ const LOAD_FAILED: &str = "Couldn't load your chats.";
 const SHORTCUT: &str = "chats-search";
 /// As wide as the approved board's sheet.
 const WIDTH: f32 = 560.;
+/// Old results and new swap over this long on a straight line, so no frame is empty.
+pub(crate) const SWAP: Move = Move::ms(160, Curve::Linear);
 
 /// The next open holds only the chats in no space: set by Unsorted chats, taken by the open.
 #[derive(Default)]
@@ -69,21 +73,33 @@ pub(crate) fn open_unsorted(from: &str, window: &mut Window, cx: &mut App) {
 	}
 }
 
+/// How the learner last saw the results as they leave: the list's scroll and whole height, and
+/// the child (a head or a row) the menu's fill lay behind.
+#[derive(Clone, Copy, Default)]
+struct Seen {
+	scrolled: Pixels,
+	height: Pixels,
+	lit: Option<usize>,
+}
+
 /// What the results show: the ranked chats under their spaces, or the words that say there are none.
 #[derive(Clone)]
 struct Results {
-	groups: Vec<SearchGroup>,
+	groups: Rc<[SearchGroup]>,
 	/// Whether each group has its space's name over it.
 	heads: bool,
 	empty: &'static str,
+	/// Set as these results are replaced.
+	seen: Seen,
 }
 
 impl Results {
-	/// Whether both list the same chats in the same order and say the same words. A chat whose
-	/// found words changed is the same row: it changes in place.
+	/// Whether both list the same chats in the same order, or both list none and say the same
+	/// words. A chat whose found words changed is the same row: it changes in place.
 	fn same_rows(&self, other: &Results) -> bool {
 		let rows = |results: &Results| results.groups.iter().map(|group| (group.space_id.clone(), group.lessons.iter().map(|lesson| lesson.id.clone()).collect::<Vec<_>>())).collect::<Vec<_>>();
-		self.empty == other.empty && rows(self) == rows(other)
+		let none = self.groups.is_empty();
+		none == other.groups.is_empty() && (!none || self.empty == other.empty) && rows(self) == rows(other)
 	}
 }
 
@@ -94,7 +110,7 @@ struct SearchState {
 	field: Entity<InputState>,
 	/// Opened from the Menu's Unsorted chats: only the chats in no space.
 	only_unsorted: bool,
-	groups: Vec<SearchGroup>,
+	groups: Rc<[SearchGroup]>,
 	/// The feed's chat list and space list versions the groups were ranked from.
 	ranked_from: (u64, u64),
 	now_ms: i64,
@@ -104,6 +120,9 @@ struct SearchState {
 	change: WordsChange<Results>,
 	/// Where the change's clock starts.
 	epoch: Instant,
+	/// Whether the rows shown were ranked from a chat list that was read, so words about no chats
+	/// that were never drawn never fade.
+	shown_read: bool,
 	_subs: [Subscription; 2],
 }
 
@@ -112,29 +131,34 @@ impl SearchState {
 		let field = cx.new(|cx| InputState::new(window, cx).placeholder(TITLE));
 		let typed = cx.subscribe(&field, |state: &mut SearchState, _, event: &InputEvent, cx| {
 			if matches!(event, InputEvent::Change) {
+				let seen = state.seen();
 				state.rank(cx);
+				state.show_change(seen, cx);
 				cx.notify();
 			}
 		});
 		let read = cx.observe(feed, |state: &mut SearchState, feed, cx| {
 			let versions = feed.read(cx).versions();
 			if state.ranked_from != (versions.lessons, versions.spaces) {
+				let seen = state.seen();
 				state.rerank(cx);
+				state.show_change(seen, cx);
 				cx.notify();
 			}
 		});
-		let change = WordsChange::settled(Results { groups: Vec::new(), heads: true, empty: NO_CHATS });
+		let change = WordsChange::settled(Results { groups: Rc::default(), heads: true, empty: NO_CHATS, seen: Seen::default() });
 		let mut state = SearchState {
 			feed: feed.clone(),
 			field,
 			only_unsorted: false,
-			groups: Vec::new(),
+			groups: Rc::default(),
 			ranked_from: (0, 0),
 			now_ms,
 			cursor: MenuCursor::default(),
 			scroll: ScrollHandle::new(),
 			change,
 			epoch: cx.background_executor().now(),
+			shown_read: false,
 			_subs: [typed, read],
 		};
 		state.rank(cx);
@@ -145,27 +169,35 @@ impl SearchState {
 	/// The ranked chats, or the words that say there are none.
 	fn results(&self, cx: &App) -> Results {
 		let empty = if self.field.read(cx).value().trim().is_empty() { NO_CHATS } else { NO_MATCHES };
-		Results { groups: self.groups.clone(), heads: !self.only_unsorted, empty }
+		Results { groups: self.groups.clone(), heads: !self.only_unsorted, empty, seen: Seen::default() }
+	}
+
+	/// The list's scroll, height and lit child now, for results about to be replaced.
+	fn seen(&self) -> Seen {
+		Seen { scrolled: self.scroll.offset().y, height: self.scroll.bounds().size.height + self.scroll.max_offset().y, lit: self.cursor.lit.map(|at| self.child_of(at)) }
 	}
 
 	/// Shows the ranked chats as they are, with nothing leaving: a sheet that has just opened.
 	fn show_ranked(&mut self, cx: &App) {
 		self.change = WordsChange::settled(self.results(cx));
+		self.shown_read = self.feed.read(cx).data().lessons.ready().is_some();
 	}
 
-	/// Brings the shown rows to the ranked ones: other chats, or other words, fade in as the old
-	/// fade out; the same chats only take their new found words.
-	fn show_change(&mut self, cx: &App) {
-		if self.feed.read(cx).data().lessons.ready().is_none() {
+	/// Brings the shown rows to the ranked ones, which `seen` says how the shown ones were left:
+	/// other chats, or other words, fade in as the old fade out; the same chats only take their
+	/// new found words. The first chats read after a wait come in with nothing to fade from.
+	fn show_change(&mut self, seen: Seen, cx: &App) {
+		if !self.shown_read || self.feed.read(cx).data().lessons.ready().is_none() {
 			return self.show_ranked(cx);
 		}
 		let next = self.results(cx);
-		if next.same_rows(self.change.words()) {
+		let shown = self.change.words().clone();
+		if next.same_rows(&shown) {
 			return self.change.renew(next);
 		}
+		self.change.renew(Results { seen, ..shown });
 		let (now, back) = (seconds_since(self.epoch, cx), next.clone());
-		let pace = Pace::Along(cx.look().moves.rise.enter, |along| along);
-		self.change.go(next, 0., (cx.reduce_motion(), pace), now, move |left| left.same_rows(&back));
+		self.change.go(next, 0., (cx.reduce_motion(), Pace::Along(SWAP, |along| along)), now, move |left| left.same_rows(&back));
 	}
 
 	/// Ranks the chats for the field's words and lights the first row.
@@ -176,7 +208,7 @@ impl SearchState {
 		let data = feed.data();
 		let query = self.field.read(cx).value().to_string();
 		let spaces = data.spaces.ready().map(Vec::as_slice).unwrap_or(&[]);
-		self.groups = data.lessons.ready().map(|lessons| search_groups(lessons, spaces, (&query, self.only_unsorted), self.now_ms)).unwrap_or_default();
+		self.groups = data.lessons.ready().map(|lessons| search_groups(lessons, spaces, (&query, self.only_unsorted), self.now_ms)).unwrap_or_default().into();
 		self.ranked_from = (versions.lessons, versions.spaces);
 		self.cursor.lit = (self.count() > 0).then_some(0);
 		self.cursor.keyed = true;
@@ -254,7 +286,6 @@ fn body((frame, feed, now_ms): (&Entity<Frame>, &Entity<Feed>, i64), on_pick: On
 			state.cursor.open_gen = phase.open_gen;
 		});
 	}
-	state.update(cx, |state, cx| state.show_change(cx));
 	let (field, row_h) = (state.read(cx).field.clone(), cx.look().tokens.menu.row);
 	let tokens = &cx.look().tokens;
 	let (ink, quiet) = (tokens.text.one, tokens.text.two);
@@ -342,11 +373,10 @@ fn waiting_rows(row_h: Pixels, cx: &App) -> gpui_kit::Div {
 	v_flex().w_full().px(side).children([0.7, 0.5, 0.6].map(|share| div().h(row_h).flex().items_center().child(block(px(cx.look().tokens.widen(WIDTH * share)), px(14.), cx))))
 }
 
-/// The results as the change draws them now: rows on their way out under the ones coming in, each
-/// named apart, asking for the next frame while they move. The newest has the lit row behind the
-/// menu's gliding fill; the others take no press.
+/// The results as the change draws them now, rows on their way out under the ones coming in
+/// (`changing`). Only the newest take the pointer.
 fn list(state: &Entity<SearchState>, (control, on_pick): (&PopupControl, &OnPick), window: &mut Window, cx: &mut App) -> AnyElement {
-	let (drawn, moving) = {
+	let (layers, moving) = {
 		let state = state.read(cx);
 		let now = seconds_since(state.epoch, cx);
 		(state.change.layers(now), state.change.moving(now))
@@ -354,32 +384,49 @@ fn list(state: &Entity<SearchState>, (control, on_pick): (&PopupControl, &OnPick
 	if moving {
 		window.request_animation_frame();
 	}
-	let last = drawn.len().saturating_sub(1);
-	let layers = drawn.into_iter().enumerate().map(|(at, Layer { words, opacity, change, .. })| {
-		let shown = div().w_full().opacity(opacity);
-		if at < last {
-			inert(shown.absolute().top_0().left_0()).child(leaving(&words, &format!("-was{change}"), cx)).into_any_element()
-		} else {
-			shown.relative().child(newest(state, (control, on_pick), words.empty, window, cx)).into_any_element()
+	let held = layers.split_last().map_or(px(0.), |(_, leaving)| leaving.iter().map(|layer| layer.words.seen.height).fold(px(0.), Pixels::max));
+	let place = changing(NAME, &layers, |results, named| Some(rows(results, named, (state, control, on_pick), window, cx)));
+	room(place, held, window, cx)
+}
+
+/// `place` in a box as tall as the newest rows, or as the tallest rows leaving (`held`) while they
+/// fade, so nothing is cut before it has faded and the sheet's own glide takes the edge to the new
+/// height once they have gone.
+fn room(place: gpui_kit::Div, held: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
+	let measured = window.use_keyed_state(ElementId::Name("search:rows-height".into()), cx, |_, _| None::<Pixels>);
+	let height = measured.read(cx).map(|own| own.max(held));
+	let inner = div().w_full().flex_none().on_children_prepainted(move |children, window, cx| {
+		let Some(own) = children.first().map(|child| child.size.height) else { return };
+		if *measured.read(cx) != Some(own) {
+			measured.update(cx, |measured, _| *measured = Some(own));
+			redraw_next_frame(window);
 		}
 	});
-	div().relative().w_full().children(layers.collect::<Vec<_>>()).into_any_element()
+	clipping(div(), "search:rows").w_full().flex_none().when_some(height, |boxed, height| boxed.h(height)).child(inner.child(place)).test_support().into_any_element()
 }
 
-/// The words that say there are no chats to list; `tail` ends their name in a leaving copy.
-fn empty_words(words: &'static str, tail: &str, cx: &App) -> AnyElement {
+/// One layer of the results: live with its lit row and presses, or as they were left.
+fn rows(results: &Results, named: &Named, (state, control, on_pick): (&Entity<SearchState>, &PopupControl, &OnPick), window: &mut Window, cx: &mut App) -> AnyElement {
+	if results.groups.is_empty() {
+		return empty_words(results.empty, &named.page, cx);
+	}
+	if named.live { live(results, (state, control, on_pick), window, cx) } else { left(results, &named.page, cx) }
+}
+
+/// The words that say there are no chats to list, in the part named `page`.
+fn empty_words(words: &'static str, page: &str, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	div().px(tokens.menu.side).py(px(8.)).child(Words::new(words, Role::Ui, tokens.text.two).named(NAME, &format!("empty{tail}"))).into_any_element()
+	div().px(tokens.menu.side).py(px(8.)).child(Words::new(words, Role::Ui, tokens.text.two).named(page, "empty")).into_any_element()
 }
 
-/// A space's name over its chats; `tail` ends its name in a leaving copy.
-fn group_head(name: SharedString, (group_at, tail): (usize, &str), cx: &App) -> AnyElement {
-	row_frame(cx).child(Words::new(name, Role::Ui, cx.look().tokens.text.one).named(NAME, &format!("group-{group_at}{tail}")).cut()).into_any_element()
+/// A space's name over its chats.
+fn group_head(name: SharedString, (page, group_at): (&str, usize), cx: &App) -> AnyElement {
+	row_frame(cx).child(Words::new(name, Role::Ui, cx.look().tokens.text.one).named(page, &format!("group-{group_at}")).cut()).into_any_element()
 }
 
 /// The chat `lesson`'s title, the words found in it brighter, and its day at its end, as the
-/// parts of its row; `tail` ends their names in a leaving copy.
-fn row_words(lesson: MatchedLesson, tail: &str, cx: &App) -> (AnyElement, Option<AnyElement>) {
+/// parts of its row, in the part named `page`.
+fn row_words(lesson: MatchedLesson, page: &str, cx: &App) -> (AnyElement, Option<AnyElement>) {
 	let tokens = &cx.look().tokens;
 	let (ink, quiet) = (tokens.text.one, tokens.text.two);
 	let found = HighlightStyle { color: Some(ink), font_weight: Some(FontWeight::MEDIUM), ..Default::default() };
@@ -388,71 +435,69 @@ fn row_words(lesson: MatchedLesson, tail: &str, cx: &App) -> (AnyElement, Option
 	} else {
 		Words::new(lesson.title.clone(), Role::Ui, quiet).highlighted(lesson.highlights.into_iter().map(|range| (range, found)).collect())
 	};
-	let title = title.named(NAME, &format!("lesson-{}{tail}", lesson.id)).cut().tip_place(TipPlace::AboveWithin);
-	let day = (!lesson.day.is_empty()).then(|| div().flex_none().child(Words::new(lesson.day, Role::Ui, quiet).named(NAME, &format!("day-{}{tail}", lesson.id))).into_any_element());
+	let title = title.named(page, &format!("lesson-{}", lesson.id)).cut().tip_place(TipPlace::AboveWithin);
+	let day = (!lesson.day.is_empty()).then(|| div().flex_none().child(Words::new(lesson.day, Role::Ui, quiet).named(page, &format!("day-{}", lesson.id))).into_any_element());
 	(div().flex_1().min_w_0().flex().child(title).into_any_element(), day)
 }
 
-/// The results a change replaced, drawn as they were with no press and no lit row.
-fn leaving(results: &Results, tail: &str, cx: &App) -> AnyElement {
-	if results.groups.is_empty() {
-		return empty_words(results.empty, tail, cx);
-	}
-	let mut rows: Vec<AnyElement> = Vec::new();
+/// The results a change replaced, drawn as the learner last saw them: where the list was scrolled
+/// to and with the lit row's fill still behind its row, and taking no press.
+fn left(results: &Results, page: &str, cx: &App) -> AnyElement {
+	let row_hover = cx.look().tokens.menu.row_hover;
+	let mut child = 0;
+	let mut parts: Vec<AnyElement> = Vec::new();
 	for (group_at, group) in results.groups.iter().enumerate() {
 		if results.heads {
-			rows.push(group_head(group.space_name.clone(), (group_at, tail), cx));
+			parts.push(group_head(group.space_name.clone(), (page, group_at), cx));
+			child += 1;
 		}
 		for lesson in group.lessons.iter().cloned() {
-			let (title, day) = row_words(lesson, tail, cx);
-			rows.push(row_frame(cx).gap(px(12.)).child(title).children(day).into_any_element());
+			let (title, day) = row_words(lesson, page, cx);
+			let fill = (results.seen.lit == Some(child)).then(|| pixel::notched_backdrop(row_hover, None));
+			parts.push(row_frame(cx).gap(px(12.)).children(fill).child(title).children(day).into_any_element());
+			child += 1;
 		}
 	}
-	v_flex().w_full().children(rows).into_any_element()
+	v_flex().w_full().relative().top(results.seen.scrolled).children(parts).into_any_element()
 }
 
-/// The ranked chats under their spaces' names, the lit row behind the menu's gliding fill; or the
-/// words that say there is none.
-fn newest(state: &Entity<SearchState>, (control, on_pick): (&PopupControl, &OnPick), empty: &'static str, window: &mut Window, cx: &mut App) -> AnyElement {
-	let (row_hover, groups, only_unsorted, lit) = {
-		let state = state.read(cx);
-		(cx.look().tokens.menu.row_hover, state.groups.clone(), state.only_unsorted, state.cursor.lit)
-	};
-	if groups.is_empty() {
-		return empty_words(empty, "", cx);
-	}
+/// The ranked chats under their spaces' names, the lit row behind the menu's gliding fill.
+fn live(results: &Results, (state, control, on_pick): (&Entity<SearchState>, &PopupControl, &OnPick), window: &mut Window, cx: &mut App) -> AnyElement {
+	let (row_hover, lit) = (cx.look().tokens.menu.row_hover, state.read(cx).cursor.lit);
 	let parent = window.current_view();
 	let lit_child = lit.map(|at| state.read(cx).child_of(at));
-	let mut index = 0_usize;
+	let (mut index, mut lit_press) = (0_usize, 0.);
 	let mut children: Vec<AnyElement> = Vec::new();
-	for (group_at, group) in groups.into_iter().enumerate() {
-		if !only_unsorted {
-			children.push(group_head(group.space_name, (group_at, ""), cx));
+	for (group_at, group) in results.groups.iter().enumerate() {
+		if results.heads {
+			children.push(group_head(group.space_name.clone(), (NAME, group_at), cx));
 		}
-		for lesson in group.lessons {
-			children.push(chat_row(lesson, (index, lit == Some(index)), (state, parent), (control, on_pick), window, cx));
+		for lesson in group.lessons.iter().cloned() {
+			let (row, press) = chat_row(lesson, (index, lit == Some(index)), (state, parent), (control, on_pick), window, cx);
+			if lit == Some(index) {
+				lit_press = press;
+			}
+			children.push(row);
 			index += 1;
 		}
 	}
-	fill::sliding_hover(NAME, v_flex().w_full().children(children), lit_child, row_hover, window, cx)
+	// A held row takes the key's pressed white whole, so the menu's fill under it fades as that
+	// white comes in, and the squeezed row is the only box.
+	fill::sliding_hover(NAME, v_flex().w_full().children(children), lit_child, row_hover.opacity(1. - lit_press), window, cx)
 }
 
 /// The chat `lesson` as row `index` of the list, `lit` or not: its title, the words found in it
-/// brighter, and its day at its end. The pointer over it lights it; a press squeezes it as a key is
-/// squeezed and whitens it, then opens the chat, and keeps the keys in the field.
-fn chat_row(lesson: MatchedLesson, (index, lit): (usize, bool), (state, parent): (&Entity<SearchState>, gpui_kit::EntityId), (control, on_pick): (&PopupControl, &OnPick), window: &mut Window, cx: &mut App) -> AnyElement {
+/// brighter, and its day at its end, and how far it is pressed. The pointer over it lights it; a
+/// press squeezes it as a key is squeezed and whitens it as a key is whitened, then opens the chat,
+/// and keeps the keys in the field.
+fn chat_row(lesson: MatchedLesson, (index, lit): (usize, bool), (state, parent): (&Entity<SearchState>, gpui_kit::EntityId), (control, on_pick): (&PopupControl, &OnPick), window: &mut Window, cx: &mut App) -> (AnyElement, f32) {
 	let id = ctl(NAME, &format!("lesson-{}", lesson.id));
 	let (state, control, on_pick, chat_id, label) = (state.clone(), control.clone(), on_pick.clone(), lesson.id.clone(), lesson.title.clone());
 	let held = window.use_keyed_state(id.clone(), cx, |_, _| false);
-	let (title, day) = row_words(lesson, "", cx);
-	let (down, push) = (*held.read(cx), cx.look().tokens.glass.push);
-	let press = window.with_element_namespace(id.clone(), |window| {
-		let moves = cx.look().moves.press;
-		motion::to("press", if down { 1. } else { 0. }, if down { moves.down } else { moves.back }, Travel::Tone, window, cx).clamp(0., 1.)
-	});
-	// The press adds white past the pointer's, as a key's does; the row's fill is the menu's, which
-	// already holds the pointer's.
-	let wash = (press > 0.).then(|| pixel::notched_backdrop(gpui_kit::white().opacity((push.press - push.hover) * press), None));
+	let (title, day) = row_words(lesson, NAME, cx);
+	let (down, moves, push) = (*held.read(cx), cx.look().moves.press, cx.look().tokens.glass.push);
+	let press = window.with_element_namespace(id.clone(), |window| motion::pressed(down, &moves, window, cx)).clamp(0., 1.);
+	let wash = (press > 0.).then(|| pixel::notched_backdrop(gpui_kit::white().opacity(push.press * press), None));
 	let row = row_frame(cx).gap(px(12.)).children(wash).child(title).children(day);
 	let release = |held: &Entity<bool>| {
 		let held = held.clone();
@@ -466,7 +511,7 @@ fn chat_row(lesson: MatchedLesson, (index, lit): (usize, bool), (state, parent):
 		}
 	};
 	let (up, up_out, exit) = (release(&held), release(&held), release(&held));
-	div()
+	let row = div()
 		.id(id)
 		.role(A11yRole::ListBoxOption)
 		.aria_selected(lit)
@@ -495,14 +540,15 @@ fn chat_row(lesson: MatchedLesson, (index, lit): (usize, bool), (state, parent):
 		})
 		.child(glass::scaled(row, press_scale(press, cx)))
 		.test_support()
-		.into_any_element()
+		.into_any_element();
+	(row, press)
 }
 
 #[cfg(test)]
 mod tests {
 	use gpui_kit::SharedString;
 
-	use super::{MatchedLesson, SearchGroup, child_of_row, lit_id};
+	use super::{MatchedLesson, NO_CHATS, NO_MATCHES, Results, SearchGroup, Seen, child_of_row, lit_id};
 
 	#[test]
 	fn return_opens_nothing_when_the_lit_row_is_past_a_shortened_list() {
@@ -510,6 +556,15 @@ mod tests {
 		assert_eq!(lit_id(&ids, Some(8)), None, "a row lit in the longer list opens nothing in the shorter one");
 		assert_eq!(lit_id(&ids, Some(2)), Some("c".into()), "the last row opens its chat");
 		assert_eq!(lit_id(&ids, None), None, "with no row lit Return opens nothing");
+	}
+
+	#[test]
+	fn the_words_for_none_are_compared_only_when_no_rows_are_listed() {
+		let row = |id: &str| MatchedLesson { id: id.to_owned().into(), title: id.to_owned().into(), day: SharedString::default(), highlights: Vec::new() };
+		let group = SearchGroup { space_id: Some("spc".into()), space_name: "Space".into(), lessons: vec![row("a")] };
+		let results = |groups: Vec<SearchGroup>, empty| Results { groups: groups.into(), heads: true, empty, seen: Seen::default() };
+		assert!(results(vec![group.clone()], NO_CHATS).same_rows(&results(vec![group], NO_MATCHES)), "the same rows changed because the unseen words did");
+		assert!(!results(Vec::new(), NO_CHATS).same_rows(&results(Vec::new(), NO_MATCHES)), "two different lines of words for none are one");
 	}
 
 	#[test]
