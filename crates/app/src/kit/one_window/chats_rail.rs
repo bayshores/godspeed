@@ -1,25 +1,29 @@
 //! The Find well and the `Chats` list of a space's sidebar, and the symbol each of its rows starts
 //! with.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Hsla, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, ElementId, Entity, Hsla, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::files_column::{KeyCallback, PAGE, SpaceRows};
+use crate::derive::leaving_rows::with_leaving;
 use crate::derive::one_window::LeftChatRow;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::pixel;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::words::{Role, TipPlace, Words};
 use crate::kit::writing_row::OnPress;
-use crate::kit::changing::{Named, changing_box, changing_unless_same, newest};
+use crate::kit::changing::{Named, changing_box, changing_unless_same, crossing, newest};
 use crate::kit::{ROW_GAP, ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::motion::fill::sliding;
+use crate::motion::held;
+use crate::motion::room::Room;
 use crate::motion::words::Layer;
 use crate::pages::EarlierState;
 use crate::kit::rise_in::rise_list;
@@ -56,32 +60,75 @@ pub(crate) fn chats_section(spec: ChatsRailSpec<'_>, window: &mut Window, cx: &m
 	// Each keystroke of Find shows the space's chats at once, and none of the space left.
 	let layers = if spec.finding { newest(spec.rows) } else { spec.rows };
 	// Two spaces with no chats say so in the same words, which hold still.
-	let rows = changing_unless_same(PAGE, layers, |one, other| one.chats.is_empty() && other.chats.is_empty(), |rows, named| Some(chats_list(&spec, rows, named, window, cx)));
-	let rows = if spec.finding { rows.into_any_element() } else { changing_box(PAGE, "chats-list", layers, rows, window, cx) };
+	let moving = Cell::new(false);
+	let rows = changing_unless_same(PAGE, layers, |one, other| one.chats.is_empty() && other.chats.is_empty(), |rows, named| Some(chats_list(&spec, rows, named, &moving, window, cx)));
+	let rows = if spec.finding { rows.into_any_element() } else { changing_box(PAGE, "chats-list", layers, moving.get(), rows, window, cx) };
 	v_flex().id(reg(&format!("{PAGE}:chats"))).w_full().flex_none().gap(px(UNDER_HEAD)).child(header).child(rows).test_support().into_any_element()
 }
 
-/// One space's chats under the head, and its `Show all N` row, taking no press while they leave.
-fn chats_list(spec: &ChatsRailSpec<'_>, rows: &SpaceRows<'_>, named: &Named, window: &mut Window, cx: &mut App) -> AnyElement {
+/// One space's chats under the head, and its `Show all N` row, taking no press while they leave. A
+/// chat that leaves the list (deleted, moved or filtered out) fades where it stands and then its
+/// room closes, so the rows below glide up (`Room`).
+fn chats_list(spec: &ChatsRailSpec<'_>, rows: &SpaceRows<'_>, named: &Named, moving: &Cell<bool>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let (page, leaving) = (named.page.as_str(), !named.live);
 	let tokens = &cx.look().tokens;
 	let spot = tokens.spaces[rows.space_color % tokens.spaces.len()].spot;
+	let (quiet_ink, raised, radius) = (tokens.text.three, tokens.surface.raised, tokens.radius.row);
 	let filtering = spec.finding;
 	// With no chat open, none is quieter than another.
 	let rest_ink = if rows.active_chat_id.is_some() { tokens.text.two } else { tokens.text.one };
-	let active_idx = rows.active_chat_id.and_then(|active_id| rows.chats.iter().position(|row| &row.id == active_id));
-	let body: AnyElement = if rows.chats.is_empty() {
+	let drawn = chats_drawn(rows, named, window, cx);
+	let body: AnyElement = if drawn.is_empty() {
 		let (tag, words) = if filtering { ("empty-chats-filter", "No matching chats.") } else { ("empty-chats", "No chats yet.") };
-		div().w_full().px(px(ROW_SIDE)).py(px(8.)).child(Words::new(words, Role::Ui, tokens.text.three).named(page, tag)).into_any_element()
+		div().w_full().px(px(ROW_SIDE)).py(px(8.)).child(Words::new(words, Role::Ui, quiet_ink).named(page, tag)).into_any_element()
 	} else {
-		let listed: Vec<AnyElement> = rows.chats.iter().enumerate().map(|(idx, row)| chat_row(page, row, active_idx == Some(idx), rest_ink, spot, &spec.on_open_chat, cx).leaving(leaving).into_any_element()).collect();
-		let displayed = if !filtering && rows.chats_expanded && rows.chats_expanded_at.is_some() { rise_list(rows.chats_expanded_at, listed, window, cx) } else { listed };
-		let list = v_flex().w_full().gap(px(ROW_GAP)).children(displayed);
-		sliding(&format!("{page}-chats"), list, active_idx, tokens.surface.raised, tokens.radius.row, window, cx)
+		let listed: Vec<AnyElement> = drawn
+			.iter()
+			.map(|(row, shown)| chat_row(page, row, rows.active_chat_id == Some(&row.id), rest_ink, spot, &spec.on_open_chat, cx).leaving(leaving || !shown).into_any_element())
+			.collect();
+		let listed = if !filtering && rows.chats_expanded && rows.chats_expanded_at.is_some() { rise_list(rows.chats_expanded_at, listed, window, cx) } else { listed };
+		let (kept, boxed): (Vec<LeftChatRow>, Vec<AnyElement>) = drawn
+			.into_iter()
+			.zip(listed)
+			.filter_map(|((row, shown), element)| {
+				let id = ElementId::Name(format!("room:{page}:{}:chat-{}", rows.space, row.id).into());
+				let room = Room::of(&id, shown, window, cx);
+				moving.set(moving.get() || room.moving());
+				room.row(&id, px(ROW_GAP), element, window, cx).map(|boxed| (row, boxed))
+			})
+			.unzip();
+		if named.live {
+			remember_chats(rows.space, kept.clone(), window, cx);
+		}
+		let active_idx = rows.active_chat_id.and_then(|active_id| kept.iter().position(|row| &row.id == active_id));
+		let list = v_flex().w_full().gap(px(ROW_GAP)).children(boxed);
+		sliding(&format!("{page}-chats"), list, active_idx, raised, radius, window, cx)
 	};
 	let show_toggle = !filtering && (rows.total_chats > rows.chats.len() || rows.chats_expanded);
-	let toggle_row = show_toggle.then(|| all_chats_row(page, (rows.total_chats, rows.chats_expanded), spec.on_toggle_all_chats.clone(), cx).leaving(leaving));
+	let toggle_row = all_chats_row(page, rows.space, show_toggle.then_some((rows.total_chats, rows.chats_expanded)), spec.on_toggle_all_chats.clone(), (leaving, moving), window, cx);
 	v_flex().w_full().gap(px(UNDER_HEAD)).child(body).children(toggle_row).into_any_element()
+}
+
+/// The rows of a space's list as last drawn, which the rows leaving it are told from.
+type DrawnChats = (SharedString, Vec<LeftChatRow>);
+
+/// The chats to draw: those of the list now, each shown, and those drawn last frame that have left
+/// it, not shown, until their room has closed. A layer a switch sends away has none leaving.
+fn chats_drawn(rows: &SpaceRows<'_>, named: &Named, window: &mut Window, cx: &mut App) -> Vec<(LeftChatRow, bool)> {
+	if !named.live {
+		return rows.chats.iter().cloned().map(|row| (row, true)).collect();
+	}
+	let last = window.use_keyed_state(ElementId::Name(format!("{PAGE}:chats-drawn").into()), cx, |_, _| DrawnChats::default());
+	let was = last.read(cx);
+	// Another space's rows are replaced by a switch, not left.
+	let was: &[LeftChatRow] = if &was.0 == rows.space { &was.1 } else { &[] };
+	with_leaving(was, rows.chats, |one, other| one.id == other.id)
+}
+
+/// Keeps the chats drawn this frame for the next to tell the rows that leave by.
+fn remember_chats(space: &SharedString, drawn: Vec<LeftChatRow>, window: &mut Window, cx: &mut App) {
+	let last = window.use_keyed_state(ElementId::Name(format!("{PAGE}:chats-drawn").into()), cx, |_, _| DrawnChats::default());
+	last.update(cx, |last, _| *last = (space.clone(), drawn));
 }
 
 /// Shows all of a page's chats, or fewer, from any of its chat lists. `earlier` finds the page's
@@ -96,20 +143,31 @@ pub(crate) fn toggle_all_chats<P: 'static>(page: &Entity<P>, earlier: fn(&mut P)
 	})
 }
 
-/// The `Show all N` / `Show fewer` row at the foot of the chats list, in the list's own look.
-fn all_chats_row(page: &str, (total, expanded): (usize, bool), on_toggle: OnPress, cx: &App) -> Key {
-	let tokens = &cx.look().tokens;
+/// The `Show all N` / `Show fewer` row at the foot of the chats list, in the list's own look, or
+/// none while `toggle` is none. It comes and goes with its room, so the rows around it glide, and
+/// its count changes in place without an empty frame.
+fn all_chats_row(page: &str, space: &SharedString, toggle: Option<(usize, bool)>, on_toggle: OnPress, (leaving, moving): (bool, &Cell<bool>), window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+	let id = ElementId::Name(format!("room:{page}:{space}:all-sessions").into());
+	let room = Room::of(&id, toggle.is_some(), window, cx);
+	moving.set(moving.get() || room.moving());
+	// It leaves with the words it last showed.
+	let (total, expanded) = held(&format!("{page}:{space}:all-sessions"), toggle, window, cx)?;
 	let label: SharedString = if expanded { "Show fewer".into() } else { format!("Show all {total}").into() };
-	Key::new(ctl(page, "all-sessions"), KeyKind::Row)
+	let tokens = &cx.look().tokens;
+	let (ink, radius) = (tokens.text.two, tokens.radius.row);
+	let words = crossing(page, "all-sessions-words", &label, |label, named| Some(Words::new(label.clone(), Role::Ui, ink).named(&named.page, "all-sessions").into_any_element()), window, cx);
+	let key = Key::new(ctl(page, "all-sessions"), KeyKind::Row)
 		.list_row()
-		.aria_label(label.clone())
+		.aria_label(label)
 		.aria_expanded(expanded)
 		.w_full()
 		.min_h(px(CHAT_ROW))
 		.px(px(ROW_SIDE))
-		.corner(tokens.radius.row)
-		.child(Words::new(label, Role::Ui, tokens.text.two).named(page, "all-sessions"))
+		.corner(radius)
+		.child(words)
 		.on_click(move |_, window, cx| on_toggle(window, cx))
+		.leaving(leaving || toggle.is_none());
+	room.row(&id, px(UNDER_HEAD), key.into_any_element(), window, cx)
 }
 
 /// Empties the Find field: its words and its `InputState` value.

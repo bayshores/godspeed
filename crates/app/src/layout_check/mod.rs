@@ -74,6 +74,7 @@ mod screens_settings_agent;
 mod screens_short_pop_ups;
 mod screens_sidebar;
 mod screens_sidebar_head;
+mod screens_sidebar_rows;
 mod screens_sound;
 mod screens_space_dialogs;
 mod screens_state;

@@ -18,6 +18,7 @@ pub(crate) mod graph_layout;
 pub(crate) mod dates;
 pub(crate) mod ideas;
 pub(crate) mod learner_files;
+pub(crate) mod leaving_rows;
 pub(crate) mod lesson;
 pub(crate) mod lesson_box;
 pub(crate) mod lesson_dock;

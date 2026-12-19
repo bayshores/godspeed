@@ -31,6 +31,14 @@ pub(crate) struct FoldSpec {
 	pub(crate) card: bool,
 }
 
+/// How far a fold's chevron has turned, in whole degrees: 90 while it is open, turning on the look's
+/// turn move. `key` keeps the turn across the fold's label changes.
+pub(crate) fn chevron_degrees(key: &str, open: bool, window: &mut Window, cx: &mut App) -> i32 {
+	let turn = cx.look().moves.turn;
+	let degrees = window.with_element_namespace(ElementId::Name(format!("fold:{key}").into()), |window| motion::to("chevron", if open { 90. } else { 0. }, turn, Travel::Place, window, cx));
+	degrees.round() as i32
+}
+
 /// Draws a fold head and height-gliding `body`. When `spec.open` is false, the caller may pass an
 /// empty body (or `fold` glides to zero height automatically).
 pub(crate) fn fold(
@@ -40,10 +48,7 @@ pub(crate) fn fold(
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
-	let turn_move = cx.look().moves.turn;
-	let degrees = window.with_element_namespace(ElementId::Name(format!("fold:{}", spec.motion_key).into()), |window| {
-		motion::to("chevron", if spec.open { 90. } else { 0. }, turn_move, Travel::Place, window, cx)
-	});
+	let degrees = chevron_degrees(&spec.motion_key, spec.open, window, cx);
 	let tokens = &cx.look().tokens;
 	let look = &tokens.fold;
 	let chevron = div().w(px(12.)).flex().items_center().justify_center();
@@ -55,7 +60,7 @@ pub(crate) fn fold(
 			.px(px(0.))
 			.gap(px(12.))
 			.corner(px(0.))
-			.child(chevron.child(PixelIcon::new(PixelGlyph::Chevron).rotate(degrees.round() as i32).color(tokens.text.one)))
+			.child(chevron.child(PixelIcon::new(PixelGlyph::Chevron).rotate(degrees).color(tokens.text.one)))
 			.child(Words::new(spec.title, Role::Display, tokens.text.one).named(spec.page, &spec.thing))
 			.children(count)
 			.on_click(on_toggle);
@@ -63,7 +68,7 @@ pub(crate) fn fold(
 		return v_flex().w_full().child(head).child(glide_open(&spec.motion_key, spec.open, content, window, cx)).into_any_element();
 	}
 	let count = spec.count.map(|count| Words::new(count, Role::Ui, tokens.text.three).upright().named(spec.page, &format!("{}-count", spec.thing)));
-	let chevron = chevron.child(PixelIcon::new(PixelGlyph::Chevron).rotate(degrees.round() as i32).color(tokens.text.three));
+	let chevron = chevron.child(PixelIcon::new(PixelGlyph::Chevron).rotate(degrees).color(tokens.text.three));
 	let head = Key::new(ctl(spec.page, &spec.thing), KeyKind::Row)
 		.w_full()
 		.h(tokens.size.key)
