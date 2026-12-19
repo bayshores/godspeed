@@ -125,8 +125,6 @@ pub(crate) struct Frame {
 	/// The space's sidebar while it lies over the page: opened by its key in a window too narrow
 	/// to hold it beside the page, or peeking while the pointer rests at the window's left edge.
 	sidebar_over: sidebar::Over,
-	/// The sidebar's width on its way to the first width after a double-click on its edge.
-	sidebar_glide: Option<sidebar::WidthGlide>,
 	/// The About godspeed card, while open or leaving.
 	about: Option<Open>,
 	/// The "Ask first" dialog for closing or deleting a space, while open or leaving.
@@ -364,7 +362,6 @@ impl Frame {
 			pending_space: None,
 			unlisted: None,
 			sidebar_over: sidebar::Over::default(),
-			sidebar_glide: None,
 			models: Models::default(),
 			changes: Changes::default(),
 			progress,

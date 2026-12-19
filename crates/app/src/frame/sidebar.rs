@@ -30,11 +30,13 @@ pub(crate) enum PeekAt {
 	Panel,
 }
 
-/// The sidebar over the page: opened by its key (`open`), or peeking (`peek`).
+/// The sidebar over the page: opened by its key (`open`), or peeking (`peek`); and its width on a
+/// glide back to its first (`glide`), which it has beside the page too.
 #[derive(Default)]
 pub(super) struct Over {
 	open: Option<Open>,
 	peek: Peek,
+	glide: Option<WidthGlide>,
 }
 
 /// The sidebar shown over the page while the pointer rests at the window's left edge or on it.
@@ -51,7 +53,7 @@ struct Peek {
 /// The sidebar's width on its way to another on the Zen spring, from the width it had when the
 /// glide began.
 #[derive(Clone, Copy)]
-pub(super) struct WidthGlide {
+struct WidthGlide {
 	from: f32,
 	to: f32,
 	began: Instant,
@@ -119,7 +121,7 @@ impl Frame {
 
 	/// The sidebar's width: what the learner dragged it to, or its first width.
 	fn sidebar_width(&self, cx: &App) -> f32 {
-		if let Some(glide) = &self.sidebar_glide {
+		if let Some(glide) = &self.sidebar_over.glide {
 			return glide.width(cx);
 		}
 		let bounds = bounds(cx);
@@ -128,7 +130,7 @@ impl Frame {
 
 	/// Sets the width the learner dragged or keyed the sidebar to, which ends a glide.
 	pub(crate) fn set_sidebar_width(&mut self, width: f32, cx: &mut Context<Self>) {
-		self.sidebar_glide = None;
+		self.sidebar_over.glide = None;
 		self.set_pane_width(WIDTH_KEY, width, cx);
 	}
 
@@ -136,21 +138,21 @@ impl Frame {
 	/// it is there at once. A width it already has moves nothing and taps nothing.
 	pub(crate) fn glide_sidebar_to(&mut self, width: f32, cx: &mut Context<Self>) {
 		let from = self.sidebar_width(cx);
-		if from == width || self.sidebar_glide.is_some_and(|glide| glide.to == width) {
+		if from == width || self.sidebar_over.glide.is_some_and(|glide| glide.to == width) {
 			return;
 		}
 		if cx.reduce_motion() {
 			self.set_sidebar_width(width, cx);
 			haptic::snap();
 		} else {
-			self.sidebar_glide = Some(WidthGlide { from, to: width, began: cx.background_executor().now() });
+			self.sidebar_over.glide = Some(WidthGlide { from, to: width, began: cx.background_executor().now() });
 			cx.notify();
 		}
 	}
 
 	/// Keeps a glide going a frame at a time, and ends it with its width saved and its tap.
 	fn advance_width_glide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		let Some(glide) = self.sidebar_glide else { return };
+		let Some(glide) = self.sidebar_over.glide else { return };
 		if glide.done(cx) {
 			self.set_sidebar_width(glide.to, cx);
 			haptic::snap();
