@@ -56,12 +56,12 @@ pub(crate) fn lesson(model: &LessonModel, room: Room, window: &mut Window, cx: &
 
 /// The elevated middle chat sheet (`reg_fills("lesson:sheet", ...)`) of a chat in a space, ready to
 /// mount directly inside `chat_columns`'s middle slot. In a page that fits two columns (`wide`) the
-/// chat opens its documents in the right column; while that column has nothing (`right_open`
-/// false), the plan bar stands over the chat. Under `TWO_COL_AT`, while the right column glides
-/// out, the chat already stands alone, as it will once the column has gone.
-pub(crate) fn lesson_middle_sheet(model: &LessonModel, room: Room, right_open: bool, wide: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+/// chat opens its documents in the right column; while that column has nothing
+/// (`right_has_something` false), the plan bar stands over the chat. Under `TWO_COL_AT`, while the
+/// right column glides out, the chat already stands alone, as it will once the column has gone.
+pub(crate) fn lesson_middle_sheet(model: &LessonModel, room: Room, right_has_something: bool, wide: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	model.page.read(cx).in_wide_workspace.set(wide);
-	lesson_sheet_element(model, room, Beside { alone: !wide, plan_bar: !right_open }, window, cx)
+	lesson_sheet_element(model, room, Beside { alone: !wide, plan_bar: !right_has_something }, window, cx)
 }
 
 /// What stands beside the chat's sheet.

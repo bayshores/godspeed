@@ -11,8 +11,8 @@
  * 4. `crates/app/src/kit/placeholder.rs` wakes on a timer during its unseen delay instead of calling
  *    `request_animation_frame`.
  * 5. `crates/app/src/layout_check/scroll_perf.rs` stays wired into
- *    `crates/app/src/layout_check/mod.rs` and exercises Progress, Files, Home, Settings and the
- *    Graph's All facts.
+ *    `crates/app/src/layout_check/mod.rs` and exercises Progress, Files, Unsorted chats, Settings,
+ *    the Graph's All facts and a long space chat with its sky.
  * 6. `crates/app/src/layout_check/motion_perf.rs` stays wired in too and measures every move of a
  *    long chat: a reply streaming in, a check arriving, the sidebar and a change of page.
  */
@@ -36,7 +36,7 @@ const ROW_MENU_FILES = new Set([
 	"crates/app/src/kit/one_window/files_column.rs",
 ]);
 
-const SCROLL_PERF_PAGES = ["Progress", "Files", "Unsorted", "Settings", "All facts"];
+const SCROLL_PERF_PAGES = ["Progress", "Files", "Unsorted", "Settings", "All facts", "Space chat"];
 const MOTION_PERF_MOVES = ["Reply streams in", "Check arrives", "Sidebar closes, opens", "Page, then space"];
 
 type Span = readonly [from: number, to: number];
@@ -559,11 +559,12 @@ describe("gpui scroll-perf guardrail readers", () => {
 			'\tmeasure_scroll(&mut cx, window, "Unsorted (40 chats)", "a", "b");',
 			'\tmeasure_scroll(&mut cx, window, "Settings (General)", "a", "b");',
 			'\tmeasure_scroll(&mut cx, window, "All facts (538 facts)", "a", "b");',
+			'\tmeasure_scroll(&mut cx, window, "Space chat (sky, 1800)", "a", "b");',
 			"}",
 		].join("\n");
 		assert.deepEqual(perfWiringIssues(SCROLL_PERF_CHECK, goodMod, goodPerf), []);
 		assert.equal(perfWiringIssues(SCROLL_PERF_CHECK, "// mod scroll_perf;\n", goodPerf).length, 1);
-		assert.equal(perfWiringIssues(SCROLL_PERF_CHECK, goodMod, '#[test]\nfn t() { measure_scroll(&mut cx, window, "Progress", "a", "b"); }').length, 4);
+		assert.equal(perfWiringIssues(SCROLL_PERF_CHECK, goodMod, '#[test]\nfn t() { measure_scroll(&mut cx, window, "Progress", "a", "b"); }').length, 5);
 
 		const motionMod = "mod motion;\nmod motion_perf;\n";
 		const motionPerf = ["#[test]", "fn motion_perf_baseline() {", ...MOTION_PERF_MOVES.map((move, at) => `\tlet mut run = Run::${at % 2 ? "new" : "in_the_chat"}("${move}");`), "}"].join("\n");

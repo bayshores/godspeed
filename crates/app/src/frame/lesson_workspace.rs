@@ -214,10 +214,10 @@ fn render_space_chat(
 }
 
 /// The chat's sheet, `chat` wide as its column stands in the pair this frame.
-fn middle_chat_for_shell(lesson_model: &LessonModel, room: Room, chat: f32, right_open: bool, wide: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+fn middle_chat_for_shell(lesson_model: &LessonModel, room: Room, chat: f32, right_has_something: bool, wide: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let mut middle_size = room.size;
 	middle_size.width = px(chat);
-	quiet::lesson_middle_sheet(lesson_model, Room::of(middle_size), right_open, wide, window, cx)
+	quiet::lesson_middle_sheet(lesson_model, Room::of(middle_size), right_has_something, wide, window, cx)
 }
 
 /// The page: the sky under the chat's `shell`, and what stands over them.

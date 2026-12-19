@@ -361,6 +361,8 @@ fn paint_name(topic: &SkyTopic, center: Point<Pixels>, (alpha, inks): (f32, &Ink
 	for (row, line) in topic.lines.iter().enumerate() {
 		let shaped = shape_single_line(line, px(SKY_NAME_PX), inks.font.clone(), inks.name.opacity(alpha), window);
 		let left = at + point(-shaped.width / 2., px(row as f32 * NAME_LINE_H));
-		let _ = shaped.paint(left, px(NAME_LINE_H), TextAlign::Left, None, window, cx);
+		if let Err(err) = shaped.paint(left, px(NAME_LINE_H), TextAlign::Left, None, window, cx) {
+			eprintln!("[space-sky] a topic's name could not be drawn: {err:?}");
+		}
 	}
 }

@@ -23,7 +23,7 @@ use crate::records::progress::SpaceProgress;
 
 /// The probability space with twelve topics, each linked to the next: the first six answered, the
 /// rest only read from its files. With `path`, the space is on that path.
-fn sky_data(now: i64, path: Option<Json>) -> Snapshot {
+pub(super) fn sky_data(now: i64, path: Option<Json>) -> Snapshot {
 	let mut data = views::with_data(now);
 	let names = [
 		"Sample spaces", "Counting rules", "Conditional probability", "Independence", "Bayes' rule", "Random variables",

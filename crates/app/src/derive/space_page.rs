@@ -3,13 +3,13 @@
 
 use gpui_kit::SharedString;
 
-use crate::derive::one_window::ContinueHero;
+use crate::derive::one_window::{ContinueHero, left_chats};
 use crate::derive::progress::last_worked_words;
 use crate::derive::search::LessonSummary;
 use crate::derive::time_left;
 use crate::pages::{Place, SpacePage};
 use crate::records::deadlines::Deadline;
-use crate::records::progress::{DeadlineProgress, SpaceProgress};
+use crate::records::progress::{DeadlineProgress, LessonRow, SpaceProgress};
 
 /// At most this many deadlines show as rows under the nearest one.
 pub(crate) const MORE_ROWS: usize = 3;
@@ -62,9 +62,9 @@ impl<'a> Held<'a> {
 	}
 }
 
-/// What a space's sidebar lists, counted without Find: its chats (a chat summary or a lesson of the
-/// space, each once, by id), and its other rows (its files, the teacher's among them under Made, so
-/// they need no count of their own, its mocks and its notes).
+/// What a space's sidebar lists, counted without Find: its chats, the rows `left_chats` gives it,
+/// newest first, and its other rows (its files, the teacher's among them under Made, so they need
+/// no count of their own, its mocks and its notes).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Listed {
 	pub(crate) chats: Vec<SharedString>,
@@ -74,10 +74,8 @@ pub(crate) struct Listed {
 impl Listed {
 	/// What the space `space_id` lists, from its progress and every chat's summary.
 	pub(crate) fn of(space_id: &str, progress: &SpaceProgress, chats: &[LessonSummary]) -> Listed {
-		let mut ids: Vec<SharedString> = chats.iter().filter(|chat| chat.space_id.as_deref() == Some(space_id)).map(|chat| chat.id.clone()).collect();
-		ids.extend(progress.lessons.iter().map(|lesson| lesson.chat_id.clone()));
-		ids.sort_unstable();
-		ids.dedup();
+		let lessons: Vec<&LessonRow> = progress.lessons.iter().collect();
+		let ids = left_chats(chats, &lessons, space_id, "", None).0.into_iter().map(|row| row.id).collect();
 		Listed { chats: ids, others: progress.space_files.len() + progress.made_mocks.len() + progress.notes.len() }
 	}
 

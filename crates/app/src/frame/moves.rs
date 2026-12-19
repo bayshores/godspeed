@@ -186,7 +186,9 @@ impl Frame {
 			let to_space = self.travel_space_for(&place, cx);
 			let open_spaces: Vec<crate::records::spaces::Space> = self.feed.read(cx).data().spaces.ready().into_iter().flatten().filter(|s| !s.closed).cloned().collect();
 			let vs = self.view_state.state();
-			// The space's Deadlines tab as the page last drawn for it showed it.
+			// The space's Deadlines tab as the page last drawn for it showed it. A chat's own plan
+			// or kept takeaways are left out on purpose: they can only hide the file, so the check
+			// errs toward a file showing, which keeps the safe arrival that draws one page at a time.
 			let has_deadlines = |id: &SharedString| self.models.progress.held(|key| key.3 == *id).is_some_and(|model| model.deadlines_have_something());
 			let shows_file = |id: &SharedString| crate::kit::one_window::right_switcher::shows_right_file(vs.right_tab(id), vs.open_right_file(id).is_some(), has_deadlines(id));
 			let right_file_open = from_space.as_ref().is_some_and(shows_file) && to_space.as_ref().is_some_and(shows_file);

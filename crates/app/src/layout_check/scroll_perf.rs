@@ -1,5 +1,6 @@
 //! Headless scroll performance measurement across heavy pages (a space's sidebar
-//! with 33 chats, then with 251 files, Unsorted chats, Settings, and the Graph's All facts with 538 facts).
+//! with 33 chats, then with 251 files, Unsorted chats, Settings, the Graph's All facts with 538 facts,
+//! and a long chat in a space with the space's sky beside it).
 //! Prints per-frame `window.draw` latency
 //! (avg and p95 in ms), quad counts (`window.painted_quads().len()`), and how many scroll steps
 //! left the window dirty for an extra redundant redraw.
@@ -12,7 +13,9 @@ use gs_base::clock;
 use gs_json::json;
 
 use super::progress_views::{FULL, progress_full};
+use super::lesson_fixture::{CHAT_ID, long_chat_record};
 use super::screens_graph::large_space_graph_fixture;
+use super::screens_space_sky::sky_data;
 use super::perf::{GS_PERF_MS, quantile};
 use crate::headless::frame_flags;
 use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDE, frames_asked_at_rest, open_in, screens_settings, settle, views};
@@ -28,6 +31,8 @@ use crate::records::graph::TopicGraph;
 const SCROLL_STEPS: usize = 20;
 const PROGRESS_FACTS: usize = 578;
 const FILES_COUNT: usize = 251;
+/// Wide enough for the space's sky on both sides of a chat with its right column.
+const SKY_WIDE: f32 = 1800.;
 
 struct ScrollStats {
 	name: &'static str,
@@ -248,7 +253,7 @@ fn heavy_files_snapshot(now_ms: i64) -> crate::records::feed::Snapshot {
 fn scroll_perf_baseline() {
 	let now_ms = clock::now_ms();
 	let pictures = std::env::var_os(GS_LAYOUT_PICTURES).is_some();
-	let mut results = Vec::with_capacity(5);
+	let mut results = Vec::with_capacity(6);
 
 	// 1. A space's sidebar with every chat unfolded.
 	{
@@ -317,6 +322,24 @@ fn scroll_perf_baseline() {
 		}
 		// Most of the quads are the Graph's stars behind the sheet; only the rows in sight are built.
 		results.push((stats, PerfBudget { max_quads: 1000, max_elements: 250, max_avg_ms: 15.0 }));
+	}
+
+	// 6. A long chat in a space at 1800 wide, the space's sky drawn in the fog on both sides.
+	{
+		let (mut cx, window, frame) = open_in(size(px(SKY_WIDE), px(HEIGHT)), move |_| sky_data(now_ms, None), Place::SavedLesson(CHAT_ID.into()));
+		let page = cx.update(|cx| frame.read(cx).lesson().clone());
+		cx.update(|cx| page.update(cx, |page, cx| page.apply_record(long_chat_record(), false, cx)));
+		settle(&mut cx, window);
+		// The chat opens at its end; the wheel takes it to its top, so both ways have room to scroll.
+		cx.update_window(window, |_, window, cx| window.scroll(crate::kit::reg("scroll:lesson:column"), ScrollDelta::Pixels(point(px(0.), px(100_000.))), cx)).unwrap();
+		// Panics when the chat draws no sky to scroll over.
+		find_bounds_by_prefix(&mut cx, window, "reg:space-sky|");
+		let stats = measure_scroll(&mut cx, window, "Space chat (sky, 1800)", "reg:scroll:lesson:column", "reg:lesson:plate-0");
+		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the space chat asked for frames at rest after scroll");
+		if pictures {
+			headless::save_picture(&mut cx, window, "scroll-perf-space-chat");
+		}
+		results.push((stats, PerfBudget { max_quads: 600, max_elements: 350, max_avg_ms: 15.0 }));
 	}
 
 	eprintln!("\n=== Headless Scroll Perf ({WIDE:.0}x{HEIGHT:.0}, {SCROLL_STEPS} scroll steps) ===");
