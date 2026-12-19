@@ -24,7 +24,7 @@ use crate::kit::cull::{BlockHeightCache, ViewportBand, ViewportSlot, plan_viewpo
 use crate::kit::demo_card::demo_block;
 use crate::kit::reg;
 use crate::kit::rise_in::rise_from;
-use crate::kit::scroll_edges::{EndRoom, SCROLL_GUTTER, with_edge_fades_past};
+use crate::kit::scroll_edges::{EndRoom, SCROLL_GUTTER, with_sheet_fades_past};
 use crate::kit::words::{Role, in_role};
 use crate::look::ActiveLook as _;
 use crate::motion::Travel;
@@ -152,7 +152,7 @@ pub(crate) fn scrolling(handle: &ScrollHandle, page: &Entity<LessonPage>, draw: 
 		})
 		.children(items)
 		.test_support();
-	with_edge_fades_past(region, handle, cx.look().tokens.surface.sheet, room).flex_1().mr(px(-SCROLL_GUTTER)).into_any_element()
+	with_sheet_fades_past(region, handle, room).flex_1().mr(px(-SCROLL_GUTTER)).into_any_element()
 }
 
 /// The room at the reading column's top and foot (the foot clears the corner card).

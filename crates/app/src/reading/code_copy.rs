@@ -85,7 +85,7 @@ pub(crate) fn actions(owner: u64, block: &CodeBlock, window: &mut Window, cx: &m
 	let hover_state = state.clone();
 	h_flex()
 		.id(ElementId::Name(format!("code-actions-{key}").into()))
-		.bg(page_well)
+		.bg(page_well.opacity(alpha))
 		.items_center()
 		.gap(px(6.))
 		.on_hover(move |over, _, cx| {

@@ -76,6 +76,7 @@ pub(crate) struct Key {
 	fill_share: f32,
 	/// The dim given by a row that keeps it across the key's own state, in place of its own move.
 	dim: Option<f32>,
+	hover_of: Option<ElementId>,
 	corner: Option<Pixels>,
 	custom_fill: Option<Hsla>,
 	wash_content: Option<WashContent>,
@@ -118,6 +119,7 @@ impl Key {
 			children: Vec::new(),
 			fill_share: 1.,
 			dim: None,
+			hover_of: None,
 			corner: None,
 			custom_fill: None,
 			wash_content: None,
@@ -213,6 +215,13 @@ impl Key {
 	/// Draws the key at `dim`, which its row moves, rather than moving its own to `DISABLED`.
 	pub(crate) fn dims(mut self, dim: f32) -> Key {
 		self.dim = Some(dim);
+		self
+	}
+
+	/// Moves its hover and press on from where the key `of` left them, so a copy of a key that was
+	/// answered under the pointer lets go of its white over the look's hover move, not at once.
+	pub(crate) fn lets_go_as(mut self, of: ElementId) -> Key {
+		self.hover_of = Some(of);
 		self
 	}
 
@@ -349,7 +358,7 @@ impl RenderOnce for Key {
 		let pressed_down = !self.disabled && ((held && inside) || self.pending);
 		let keys = self.focus.clone().unwrap_or_else(|| focus::handle(&self.id, window, cx));
 		let shows_own = !self.disabled && (over || focus::within(&keys, window, cx));
-		let input = RankInput { id: &self.id, kind: self.kind, picked: self.picked, slid: self.slid, fill_share: self.fill_share, radius, custom_fill: self.custom_fill };
+		let input = RankInput { id: self.hover_of.as_ref().unwrap_or(&self.id), kind: self.kind, picked: self.picked, slid: self.slid, fill_share: self.fill_share, radius, custom_fill: self.custom_fill };
 		let lit = lit_at_rest(&input);
 		let frame = animate_key(&input, over, pressed_down, window, cx);
 		let scale = press::scale(frame.press, cx);

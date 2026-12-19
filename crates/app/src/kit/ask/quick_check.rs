@@ -113,7 +113,7 @@ fn answered_block(model: &AskModel, entry: &QuickAnswered, arrives: bool, window
 	// The keys the question had fade out where they stand, then their room shuts.
 	let foot_id = foot_id(of);
 	let foot_room = Room::of(&foot_id, false, window, cx);
-	let foot = foot_room.drawn().then(|| open_foot(model, (&entry.picked, question.is_multi()), (&scope, true, true), cx)).and_then(|foot| foot_room.row(&foot_id, px(GAP), foot, window, cx));
+	let foot = foot_room.drawn().then(|| open_foot(model, (&entry.picked, question.is_multi()), (of, &scope, true, true), cx)).and_then(|foot| foot_room.row(&foot_id, px(GAP), foot, window, cx));
 	let verdict_id = ElementId::Name(format!("room:quick:{scope}verdict").into());
 	let verdict = enter(&verdict_id, true, arrives, window, cx).row(&verdict_id, px(GAP), verdict_lines(&entry.result, &scope, window, cx), window, cx);
 	v_flex().w_full().gap(px(GAP)).child(question_words(question, &scope, window, cx)).child(v_flex().w_full().gap(px(6.)).children(rows)).children(foot).children(verdict).into_any_element()
@@ -124,7 +124,7 @@ fn answered_block(model: &AskModel, entry: &QuickAnswered, arrives: bool, window
 fn open_block(model: &AskModel, (question, of): (&PendingQuestion, usize), picked: &[usize], busy: bool, window: &mut Window, cx: &mut App) -> Div {
 	let rows = choice_rows(model, question.choices(), (picked, question.right_indices()), (of, "", false), busy, window, cx);
 	let foot_id = foot_id(of);
-	let foot = Room::of(&foot_id, true, window, cx).row(&foot_id, px(GAP), open_foot(model, (picked, question.is_multi()), ("", busy, false), cx), window, cx);
+	let foot = Room::of(&foot_id, true, window, cx).row(&foot_id, px(GAP), open_foot(model, (picked, question.is_multi()), (of, "", busy, false), cx), window, cx);
 	v_flex()
 		.w_full()
 		.gap(px(GAP))
@@ -168,47 +168,23 @@ fn choice_rows(
 			let letter_el = Words::new(choice_letter(at).to_string(), Role::Count, letter_color).named(PAGE, &format!("quick-{scope}letter-{at}"));
 			let picked_ring = (pick > 0.).then(|| pixel::notched_backdrop(bg.opacity(0.), Some(one.opacity(pick))));
 			let picked_mark = (pick > 0.).then(|| PixelIcon::new(PixelGlyph::Check).size(px(12.)).color(one.opacity(pick)));
+			let body = h_flex().w_full().min_h(px(40.)).px(px(12.)).py(px(8.)).gap(px(10.)).items_center().child(letter_el).child(label_el).children(picked_mark);
+			// The open row and the graded one let go of the pointer's white as one key does.
+			let row = Key::new(id, KeyKind::Row)
+				.lets_go_as(hover_id(of, &format!("choice-{at}")))
+				.selected(!graded && is_picked)
+				.fill(bg)
+				.w_full()
+				.p(px(0.))
+				.corner(tokens.radius.row)
+				.disabled(busy)
+				.children(picked_ring)
+				.child(body);
 			if graded {
-				h_flex()
-					.id(id)
-					.bg(bg)
-					.w_full()
-					.min_h(px(40.))
-					.px(px(12.))
-					.py(px(8.))
-					.gap(px(10.))
-					.rounded(tokens.radius.row)
-					.items_center()
-					.relative()
-					.children(picked_ring)
-					.child(letter_el)
-					.child(label_el)
-					.children(picked_mark)
-					.into_any_element()
+				row.leaving(true).into_any_element()
 			} else {
 				let ask_pick = model.ask.clone();
-				let body = h_flex()
-					.w_full()
-					.min_h(px(40.))
-					.px(px(12.))
-					.py(px(8.))
-					.gap(px(10.))
-					.items_center()
-					.child(letter_el)
-					.child(label_el)
-					.children(picked_mark);
-				Key::new(id, KeyKind::Row)
-					.selected(is_picked)
-					.aria_toggled(if is_picked { Toggled::True } else { Toggled::False })
-					.fill(bg)
-					.w_full()
-					.p(px(0.))
-					.corner(tokens.radius.row)
-					.disabled(busy)
-					.children(picked_ring)
-					.child(body)
-					.on_click(move |_, _, cx| ask_pick.update(cx, |p, cx| p.pick_quick_choice(at, cx)))
-					.into_any_element()
+				row.aria_toggled(if is_picked { Toggled::True } else { Toggled::False }).on_click(move |_, _, cx| ask_pick.update(cx, |p, cx| p.pick_quick_choice(at, cx))).into_any_element()
 			}
 		})
 		.collect()
@@ -236,6 +212,13 @@ fn verdict_lines(res: &QuickCheckResult, scope: &str, window: &mut Window, cx: &
 	v_flex().w_full().gap(px(10.)).child(h_flex().w_full().items_center().child(badge)).children(explain).into_any_element()
 }
 
+/// The name the hover and press of the key `name` of question `of` move under, shared by the key
+/// and the copy of it that is left when the question is answered, so the copy lets go of its white
+/// over the hover move.
+fn hover_id(of: usize, name: &str) -> ElementId {
+	ElementId::Name(format!("quick-hover:{of}-{name}").into())
+}
+
 /// The id of the room of the keys under question `of`.
 fn foot_id(of: usize) -> ElementId {
 	ElementId::Name(format!("room:quick:foot-{of}").into())
@@ -244,14 +227,15 @@ fn foot_id(of: usize) -> ElementId {
 /// The keys under a question: Skip, I don't know and, for several right answers, Check. `scope`
 /// keeps the names of the keys of an answered question apart from the open question's, and
 /// `leaving` keys take no press, focus or tip.
-fn open_foot(model: &AskModel, (picked, multi): (&[usize], bool), (scope, busy, leaving): (&str, bool, bool), cx: &App) -> AnyElement {
+fn open_foot(model: &AskModel, (picked, multi): (&[usize], bool), (of, scope, busy, leaving): (usize, &str, bool, bool), cx: &App) -> AnyElement {
 	let ask_skip = model.ask.clone();
 	let ask_idk = model.ask.clone();
-	let skip = keys::quiet(PAGE, &format!("quick-{scope}skip"), "Skip", cx).leaving(leaving).on_click(move |_, _, cx| ask_skip.update(cx, AskPage::advance_quick_check));
-	let idk = keys::quiet(PAGE, &format!("quick-{scope}idk"), "I don't know", cx).leaving(leaving).on_click(move |_, _, cx| ask_idk.update(cx, |p, cx| p.submit_quick_answer(true, cx)));
+	let skip = keys::quiet(PAGE, &format!("quick-{scope}skip"), "Skip", cx).lets_go_as(hover_id(of, "skip")).leaving(leaving).on_click(move |_, _, cx| ask_skip.update(cx, AskPage::advance_quick_check));
+	let idk = keys::quiet(PAGE, &format!("quick-{scope}idk"), "I don't know", cx).lets_go_as(hover_id(of, "idk")).leaving(leaving).on_click(move |_, _, cx| ask_idk.update(cx, |p, cx| p.submit_quick_answer(true, cx)));
 	let check = multi.then(|| {
 		let ask_sub = model.ask.clone();
 		keys::main(PAGE, &format!("quick-{scope}submit"), "Check", cx)
+			.lets_go_as(hover_id(of, "submit"))
 			.disabled(picked.is_empty() || busy)
 			.leaving(leaving)
 			.on_click(move |_, _, cx| ask_sub.update(cx, |p, cx| p.submit_quick_answer(false, cx)))

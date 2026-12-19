@@ -434,3 +434,38 @@ fn a_question_with_several_answers_keeps_its_check_key_dim_when_it_is_answered()
 	let first = film.iter().find_map(|check| *check).expect("the key that is leaving is drawn");
 	assert!((dim - first).abs() <= 3., "Check was {dim} bright and its copy that is leaving came in {first}");
 }
+
+
+/// A choice and a key answered under the pointer let go of the pointer's white over frames: on the
+/// first frame after the answer more than half of the white they showed under the pointer is still
+/// there, where one answered with the pointer elsewhere shows none.
+#[test]
+fn a_choice_and_a_key_answered_under_the_pointer_let_go_of_its_white_over_frames() {
+	for (what, key, copy) in [("the choice", "quick-choice-0", "quick-a0-choice-0"), ("the I don't know key", "quick-idk", "quick-a0-idk")] {
+		// The key's pixel just before the answer and on the first frame after it, with the pointer on it or not.
+		let run = |hovered: bool| {
+			let (mut cx, window, frame) = open_space_composer(1440., false);
+			hide_sidebar(&mut cx, window);
+			cx.update(|cx| {
+				let ask = frame.read(cx).ask_page().clone();
+				ask.update(cx, |ask, cx| ask.set_quick_check_fixture(vec![super::screens_phase3_regressions::quick_check_question(false), super::screens_phase3_regressions::quick_check_question(false)], true, cx));
+			});
+			settle(&mut cx, window);
+			if hovered {
+				cx.update_window(window, |_, window, cx| window.hover(ctl("study", key), cx)).unwrap();
+				settle(&mut cx, window);
+			}
+			let at = bounds_of(&mut cx, window, &format!("ctl:study:{key}")).expect("the key is drawn");
+			let (x, y) = (at.left() + px(5.), at.top() + at.size.height / 2.);
+			let before = sample_pixel(&picture_of(&mut cx, window), x, y);
+			cx.update_window(window, |_, window, cx| window.click(ctl("study", key), cx)).unwrap();
+			let film = asked_film(&mut cx, window, 2, |_, _| false, |cx, picture| bounds_of(cx, window, &format!("ctl:study:{copy}")).map(|_| sample_pixel(picture, x, y)));
+			(before, film.into_iter().flatten().next().expect("the copy is drawn after the answer"))
+		};
+		let ((rest_hover, first_hover), (rest_plain, first_plain)) = (run(true), run(false));
+		let at_rest = u32::from(max_channel_diff(rest_hover, rest_plain));
+		let left = u32::from(max_channel_diff(first_hover, first_plain));
+		assert!(at_rest >= 6, "{what} shows no white under the pointer ({rest_hover:?} against {rest_plain:?})");
+		assert!(left * 2 > at_rest, "{what} let go of the pointer's white at once: {left} of {at_rest} is left on the first frame");
+	}
+}

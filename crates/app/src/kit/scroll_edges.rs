@@ -1,5 +1,6 @@
-//! A scrolling region whose clipped edges fade into an opaque surface behind it, or into the
-//! panel's glass of a part over words, and end hard over any other glass. A vertical
+//! A scrolling region whose clipped edges fade into an opaque surface behind it, into the
+//! panel's glass of a part over words, or into the glass of a sheet on the window's own background,
+//! and end hard over any other glass. A vertical
 //! one keeps a gutter beside it for its thin 8 px scrollbar, so the bar never lies on what it scrolls.
 //! A fade comes in as the scroll leaves an edge and goes out as it reaches it, on the look's key
 //! move, and asks for frames only while it does.
@@ -11,6 +12,7 @@ use gpui_kit::{AnyElement, Div, ElementId, Hsla, Pixels, Point, ScrollHandle, Te
 use super::pixel::{DitherEdge, paint_dither, paint_panel_fade};
 use super::reg;
 use crate::look::ActiveLook as _;
+use crate::look::ground::Backdrop;
 use crate::motion::{Travel, to};
 
 /// The scrollbar's width, which the theme gives every bar.
@@ -52,6 +54,13 @@ pub(crate) fn with_panel_fades(scrolling: impl IntoElement, handle: &ScrollHandl
 	faded(scrolling, handle, FadeInto::Panel, EndRoom::default())
 }
 
+/// `with_edge_fades_past` for a region on a sheet of the panel's glass (the reading column), whose
+/// edges fade into that glass, so letters dissolve before an edge in every look that paints one.
+#[track_caller]
+pub(crate) fn with_sheet_fades_past(scrolling: impl IntoElement, handle: &ScrollHandle, room: EndRoom) -> Div {
+	faded(scrolling, handle, FadeInto::Sheet, room)
+}
+
 /// The region `scrolling` in a part over words with its fades alone, for a part whose padding
 /// leaves no room for a scrollbar clear of its edge.
 #[track_caller]
@@ -64,6 +73,9 @@ pub(crate) fn under_panel_fades(scrolling: impl IntoElement, handle: &ScrollHand
 enum FadeInto {
 	Surface(Hsla),
 	Panel,
+	/// The panel's glass over the window's own background, which a look that lets the desktop
+	/// show through cannot be painted back over: its edges end hard.
+	Sheet,
 }
 
 #[track_caller]
@@ -93,7 +105,8 @@ fn fades(handle: &ScrollHandle, into: FadeInto, room: EndRoom) -> AnyElement {
 			// Read while painting, after this frame's layout has set them, so a band is never a frame late.
 			let cut = cut_edges(handle.offset(), handle.max_offset(), room);
 			let fade = cx.look().moves.key;
-			let panel = matches!(into, FadeInto::Panel).then(|| super::backdrop::drawn(cx));
+			let over_desktop = matches!(cx.look().backdrop, Backdrop::SeeThrough);
+			let panel = (matches!(into, FadeInto::Panel) || matches!(into, FadeInto::Sheet) && !over_desktop).then(|| super::backdrop::drawn(cx));
 			window.with_element_namespace(id.clone(), |window| {
 				for (edge, clipped) in cut {
 					let amount = to(edge_name(edge), f32::from(clipped), fade, Travel::Tone, window, cx);

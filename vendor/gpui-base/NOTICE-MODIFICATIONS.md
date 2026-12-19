@@ -16,4 +16,12 @@ A streamed reply's letters show one after another at a steady pace behind the wo
 | `src/text/inline.rs` | Paints the caret after the words, and notes where. |
 | `src/text/mod.rs` | The `letter_reveal` module. |
 
+## Code block actions
+
+The actions a text view's caller puts on a fenced code block (the Copy key) stood on a fill of the code background, so the corner showed a box even when the key was hidden.
+
+| Where | Change |
+|---|---|
+| `src/text/node.rs` | The actions' holder draws no fill and no corners; the caller draws any backing its actions need. |
+
 `node scripts/test-gpui-base-patch.mjs` in the godspeed repo runs the unit tests with GPUI Kit's own tests of the text view, and `npm run rust:check` runs that script.
