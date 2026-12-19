@@ -596,7 +596,9 @@ fn the_lit_fill_follows_a_row_that_glides_without_trailing() {
 }
 
 /// "Show all N" crosses its words only for a count that changes in its own space: a switch to
-/// another space shows that space's count, never the last one's fading out over it.
+/// another space shows that space's count, never the last one's fading out over it. Each space's
+/// crossing is keyed by the space (its slide clip is named with it), so the new space's toggle
+/// starts settled on its own count, and the spaces' counts differ so a shared one would cross.
 #[test]
 fn a_space_switch_shows_the_new_spaces_count_with_no_old_one_crossing_over_it() {
 	let now = clock::now_ms();
@@ -605,7 +607,7 @@ fn a_space_switch_shows_the_new_spaces_count_with_no_old_one_crossing_over_it() 
 		move |_| {
 			let mut snap = one_window_snapshot(now, 0, false, false);
 			if let Read::Ready(chats) = &mut snap.lessons {
-				chats.extend((0..6).map(|n| chat(&format!("chat_os{n}"), super::screens_one_window::OS, now - n * DAY_MS)));
+				chats.extend((0..8).map(|n| chat(&format!("chat_os{n}"), super::screens_one_window::OS, now - n * DAY_MS)));
 			}
 			snap
 		},
@@ -613,12 +615,16 @@ fn a_space_switch_shows_the_new_spaces_count_with_no_old_one_crossing_over_it() 
 	);
 	settle(&mut cx, window);
 	show_sidebar(&mut cx, window);
+	let clip = |space: &str| format!("reg:clip:sidebar:all-sessions-words-{space}-slide");
 	assert_eq!(count_named(&mut cx, window, "txt:sidebar:all-sessions"), 1, "the first space does not show its count");
+	assert_eq!(count_named(&mut cx, window, &clip(PROB)), 1, "the first space's crossing is not keyed by the space");
 	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Space { id: super::screens_one_window::OS.into(), page: SpacePage::Progress }, cx)));
 	for at in 0..60 {
 		step_frame(&mut cx, window);
 		let live = count_named(&mut cx, window, "txt:sidebar:all-sessions");
 		assert!(live <= 1, "frame {at}: the new space's count was drawn {live} times, an old one crossing over it");
+		assert_eq!(count_named(&mut cx, window, &clip(super::screens_one_window::OS)), 1, "frame {at}: the new space's toggle does not cross in a clip of its own");
+		assert_eq!(count_named(&mut cx, window, "reg:clip:sidebar:all-sessions-words-slide"), 0, "frame {at}: a crossing shared between spaces is drawn");
 		let names: Vec<String> = cx
 			.update_window(window, |_, window, _| window.elements().iter().filter_map(|el| match el.path().last() {
 				Some(ElementId::Name(name)) if name.starts_with("txt:sidebar") && name.ends_with(":all-sessions") => Some(name.to_string()),

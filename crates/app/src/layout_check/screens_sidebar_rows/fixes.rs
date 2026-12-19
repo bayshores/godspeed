@@ -55,30 +55,44 @@ fn none_jumps(what: &str, film: &Tops) {
 }
 
 /// Find narrows the lists, the lists change while it does (a chat comes, a file goes), and Find is
-/// cleared: the rows come back in their places and never jump.
+/// cleared, by Backspace or by its clear key: the rows come back in their places and never jump.
+/// The query is read back, so the test always clears it.
 #[test]
 fn rows_never_jump_when_find_is_cleared_after_the_lists_changed_under_it() {
 	for (width, height) in [(1100., 600.), (2200., 1200.)] {
-		let now = clock::now_ms();
-		let (mut cx, window, frame) = open_in(size(px(width), px(height)), move |_| one_window_snapshot(now, 0, false, false), Place::Space { id: PROB.into(), page: SpacePage::Progress });
-		settle(&mut cx, window);
-		show_sidebar(&mut cx, window);
-		cx.update_window(window, |_, window, cx| window.press("cmd-f", cx)).unwrap();
-		cx.update_window(window, |_, window, cx| window.input("Lec", cx)).unwrap();
-		for _ in 0..3 {
-			step_frame(&mut cx, window);
+		for by_key in [false, true] {
+			let now = clock::now_ms();
+			let (mut cx, window, frame) = open_in(size(px(width), px(height)), move |_| one_window_snapshot(now, 0, false, false), Place::Space { id: PROB.into(), page: SpacePage::Progress });
+			settle(&mut cx, window);
+			show_sidebar(&mut cx, window);
+			cx.update_window(window, |_, window, cx| window.press("cmd-f", cx)).unwrap();
+			cx.update_window(window, |_, window, cx| window.input("Lec", cx)).unwrap();
+			for _ in 0..3 {
+				step_frame(&mut cx, window);
+			}
+			let now = clock::now_ms();
+			change_chats(&mut cx, &frame, |chats| chats.push(LessonSummary { title: "Lecture questions".into(), ..chat("chat_lq", PROB, now) }));
+			change_files(&mut cx, &frame, |files| files.retain(|file| file.id.as_ref() != "f_l2"));
+			for _ in 0..3 {
+				step_frame(&mut cx, window);
+			}
+			let found = count_named(&mut cx, window, "glide:comes:sidebar:find-clear");
+			assert_eq!(found, 1, "Find has no clear key before it is cleared");
+			if by_key {
+				// On the part of the key that shows, a press clears Find from the first frame of its coming.
+				cx.update_window(window, |_, window, cx| window.click_at(ctl("sidebar", "find-clear"), gpui_kit::point(px(2.), px(20.)), cx)).unwrap();
+			} else {
+				for _ in 0..3 {
+					cx.update_window(window, |_, window, cx| window.press("backspace", cx)).unwrap();
+				}
+			}
+			let film = track_by(&mut cx, window, "room:sidebar:", 200, true);
+			let what = format!("Find cleared {} at {width}x{height}", if by_key { "by its key" } else { "by Backspace" });
+			none_jumps(&what, &film);
+			settle(&mut cx, window);
+			assert_eq!(count_named(&mut cx, window, "glide:comes:sidebar:find-clear"), 0, "{what}: Find was not cleared");
+			assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "{what}: the sidebar asks for frames at rest");
 		}
-		let now = clock::now_ms();
-		change_chats(&mut cx, &frame, |chats| chats.push(LessonSummary { title: "Lecture questions".into(), ..chat("chat_lq", PROB, now) }));
-		change_files(&mut cx, &frame, |files| files.retain(|file| file.id.as_ref() != "f_l2"));
-		for _ in 0..3 {
-			step_frame(&mut cx, window);
-		}
-		click(&mut cx, window, ctl("sidebar", "find-clear"));
-		let film = track_by(&mut cx, window, "room:sidebar:", 200, true);
-		none_jumps(&format!("Find cleared at {width}x{height}"), &film);
-		settle(&mut cx, window);
-		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the sidebar asks for frames at rest after Find was cleared");
 	}
 }
 
@@ -198,4 +212,95 @@ fn the_find_clear_key_comes_and_goes_with_its_room_and_the_field_glides() {
 		settle(&mut cx, window);
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the sidebar asks for frames at rest after Find was cleared");
 	}
+}
+
+/// A switch from a space with files to one with none takes the Files list's 6 point gap away with
+/// the new space at once. With the gap's glide shared between the two spaces' lists, the Files box
+/// was 3.5 points taller than it is here, 15 frames into the switch (117.5 points against 121).
+#[test]
+fn a_switch_to_a_space_with_no_files_takes_the_files_gap_with_the_switch() {
+	let (mut cx, window, frame) = open_space(1440.);
+	let files = reg("sidebar:files");
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Space { id: crate::layout_check::screens_one_window::SPAN.into(), page: SpacePage::Progress }, cx)));
+	let mut heights = Vec::new();
+	for at in 0..40 {
+		if at == 0 {
+			step_frame(&mut cx, window);
+		} else {
+			step_asked(&mut cx, window);
+		}
+		heights.push(cx.update_window(window, |_, window, _| f32::from(window.find(files.clone()).bounds().size.height)).unwrap());
+	}
+	assert!(heights[15] < 119.2, "the Files box was {} points high 15 frames into the switch: the gap of the old space was still on it", heights[15]);
+}
+
+/// How many frames from the press until the lists and the words of `watch` last change: the
+/// whole of a coming or a going, its fade as well as its room.
+fn frames_changing(film: &[Shot]) -> usize {
+	let changed = |one: &Shot, other: &Shot| one.rows != other.rows || (one.ink - other.ink).abs() > 0.5;
+	film.windows(2).rposition(|pair| changed(&pair[0], &pair[1])).map_or(0, |last| last + 2)
+}
+
+/// A group of files shuts in no more frames than it takes to open, from the press to the last
+/// frame its files or their words change.
+#[test]
+fn a_group_of_files_shuts_in_no_more_frames_than_it_takes_to_open() {
+	for width in WIDTHS {
+		let (mut cx, window, _) = open_space(width);
+		let (first, second) = first_two_groups(&mut cx, window);
+		let toggle = ctl("sidebar", first.trim_start_matches("ctl:sidebar:"));
+		let head = top(&mut cx, window, ElementId::Name(first.into()));
+		let watch = drawn(&mut cx, window, "room:sidebar:").into_iter().filter(|(name, at)| name.contains(":file-") && f32::from(at.top()) > head).min_by(|one, other| f32::from(one.1.top()).total_cmp(&f32::from(other.1.top()))).map(|(name, _)| name).expect("the first group holds no file");
+		let under = ElementId::Name(second.into());
+		click(&mut cx, window, toggle.clone());
+		let shutting = frames_changing(&film_watching(&mut cx, window, ("fold-shut", &watch), "room:sidebar:", under.clone(), 150));
+		click(&mut cx, window, toggle);
+		let opening = frames_changing(&film_watching(&mut cx, window, ("fold-open", &watch), "room:sidebar:", under, 150));
+		assert!(shutting <= opening, "{width}: a group shut in {shutting} frames and opened in {opening}");
+	}
+}
+
+/// A chat that moves up the list (it was written in last) glides to its place while the chats it
+/// passes make room, and none of them jumps.
+#[test]
+fn a_chat_that_moves_up_the_list_glides_there_and_the_chats_it_passes_make_room() {
+	for width in WIDTHS {
+		let (mut cx, window, frame) = open_space(width);
+		let prefix = "room:sidebar:spc_prob:chat-";
+		let before = drawn(&mut cx, window, prefix);
+		let now = clock::now_ms();
+		change_chats(&mut cx, &frame, |chats| {
+			if let Some(chat) = chats.iter_mut().find(|chat| chat.id.as_ref() == "chat_ind") {
+				chat.updated_at = iso(now).into();
+			}
+		});
+		let film = track(&mut cx, window, prefix, 90);
+		let moved = "room:sidebar:spc_prob:chat-chat_ind";
+		let (old_top, new_top) = (f32::from(before[moved].top()), film[film.len() - 1][moved].0);
+		assert!(old_top - new_top > 20., "{width}: the chat did not move up the list: {old_top} to {new_top}");
+		assert!(film[0][moved].0 > new_top + (old_top - new_top) * 0.7, "{width}: the chat did not start where it stood: {} on its first frame", film[0][moved].0);
+		none_jumps("a chat that moves up the list", &film);
+	}
+}
+
+/// A press on the Find well just before its clear key, a frame or two after the first letter when
+/// the key has hardly begun to come and the field still stands where the key will, lands on the
+/// sidebar and never falls through to the page behind it, which would close a sidebar that lies
+/// over the page.
+#[test]
+fn a_press_where_the_clear_key_will_stand_does_not_close_the_sidebar() {
+	let (mut cx, window, _) = open_space(720.);
+	cx.update_window(window, |_, window, cx| window.press("cmd-f", cx)).unwrap();
+	settle(&mut cx, window);
+	cx.update_window(window, |_, window, cx| window.input("L", cx)).unwrap();
+	for _ in 0..2 {
+		step_frame(&mut cx, window);
+	}
+	let field = bounds_of(&mut cx, window, "ctl:sidebar:find").expect("Find has no field");
+	cx.update_window(window, |_, window, cx| window.click_at(ctl("sidebar", "find"), gpui_kit::point(field.size.width - px(4.), px(20.)), cx)).unwrap();
+	for _ in 0..40 {
+		step_frame(&mut cx, window);
+	}
+	let panel = bounds_of(&mut cx, window, "reg:sidebar:head-room").expect("the sidebar is not drawn");
+	assert!(f32::from(panel.right()) > 100., "a press where the clear key will stand closed the sidebar: its head ends at {}", f32::from(panel.right()));
 }

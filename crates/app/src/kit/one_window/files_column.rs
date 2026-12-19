@@ -29,8 +29,7 @@ use crate::kit::changing::{Named, changing, changing_box, newest, with_the_words
 use crate::kit::{ROW_GAP, ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::motion::fill::sliding_pick;
-use crate::motion::room::Room;
-use crate::motion::rows::{Slot, listed};
+use crate::motion::rows::{Slot, listed, room_line};
 use crate::motion::{Travel, to};
 use crate::motion::words::Layer;
 use crate::pages::space_files::SpaceFileTools;
@@ -156,7 +155,7 @@ fn files_list(spec: &SidebarListsSpec<'_>, rows: &SpaceRows<'_>, named: &Named, 
 	let (radius, ink) = (tokens.radius.row, tokens.text.three);
 	let (listed, picked) = build_file_rows(spec, rows, named, (spot, filtering, moving), window, cx);
 	let none_found = no_matching_files(&named.page, rows.space, rows.files_view.is_empty() && filtering, ink, moving, window, cx);
-	let gap = to("files-gap", if listed.is_empty() && none_found.is_none() { 0. } else { 6. }, cx.look().moves.glide, Travel::Place, window, cx);
+	let gap = to(format!("files-gap:{}", rows.space), if listed.is_empty() && none_found.is_none() { 0. } else { 6. }, cx.look().moves.glide, Travel::Place, window, cx);
 	let list = v_flex().w_full().gap(px(ROW_GAP)).children(listed).children(none_found);
 	div().w_full().pt(px(gap)).child(sliding_pick(&format!("{}-files:{}", named.page, rows.space), list, picked, radius, window, cx)).into_any_element()
 }
@@ -164,10 +163,8 @@ fn files_list(spec: &SidebarListsSpec<'_>, rows: &SpaceRows<'_>, named: &Named, 
 /// "No matching files." in a room of its own, so it fades in and out and the rows around it glide.
 fn no_matching_files(page: &str, space: &SharedString, none_found: bool, ink: Hsla, moving: &Cell<bool>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let id = ElementId::Name(format!("room:{page}:{space}:no-files").into());
-	let room = Room::of(&id, none_found, window, cx);
-	moving.set(moving.get() || room.moving());
-	let row = div().w_full().px(px(ROW_SIDE)).py(px(8.)).child(Words::new("No matching files.", Role::Ui, ink).named(page, "empty-filter")).into_any_element();
-	room.row(&id, px(ROW_GAP), row, window, cx)
+	let words = Words::new("No matching files.", Role::Ui, ink).named(page, "empty-filter");
+	room_line(&id, none_found, px(ROW_GAP), moving, |_, _| Some(div().w_full().px(px(ROW_SIDE)).py(px(8.)).child(words).into_any_element()), window, cx)
 }
 
 /// What was made, under its head. On a tab switch the head holds still, as open as the share of

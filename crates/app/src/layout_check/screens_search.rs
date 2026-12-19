@@ -210,7 +210,7 @@ fn the_magnifier_opens_search_under_it_and_a_press_outside_closes_it() {
 /// frame rule and Tab reach (its field is its one stop) and rests at zero frames.
 #[test]
 fn the_search_sheet_passes_layout_with_results_and_with_none_at_the_four_sizes() {
-	for (typed, shows_now, what) in [("bayes", row("chat_bayes"), "results"), ("zzqx", ElementId::Name("txt:search:empty".into()), "empty")] {
+	for (typed, shows_now, what) in [("bayes", row("chat_bayes"), "results"), ("zzqx", ElementId::Name("txt:search:empty-match".into()), "empty")] {
 		for (width, height) in SHEET_SIZES {
 			let (mut cx, window, frame) = open_in(size(px(width), px(height)), |_| views::with_data(clock::now_ms()), probability());
 			settle(&mut cx, window);

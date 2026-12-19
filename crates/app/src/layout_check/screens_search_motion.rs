@@ -64,7 +64,7 @@ fn words_drawn(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> (usize, 
 	cx.update_window(window, |_, window, _| {
 		let names = window.elements().into_iter().filter_map(|el| match el.path().last() {
 			Some(ElementId::Name(name)) if name.starts_with("cut:search:lesson-") => Some(true),
-			Some(ElementId::Name(name)) if name.starts_with("txt:search") && name.ends_with(":empty") => Some(false),
+			Some(ElementId::Name(name)) if name.starts_with("txt:search") && name.contains(":empty-") => Some(false),
 			_ => None,
 		});
 		names.fold((0, 0), |(rows, none), is_row| if is_row { (rows + 1, none) } else { (rows, none + 1) })
