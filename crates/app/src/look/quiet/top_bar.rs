@@ -46,7 +46,7 @@ use housing::{lead, traffic_gutter};
 use lines::{Beside, Fold, Group, Lines, Measures};
 use menus::{app_menu, noise_word, page_words, search_key, teacher_key, zoom_word};
 pub(super) use menus::sidebar_key;
-pub(super) use page_words::{BarWord, FADE_BACK};
+pub(super) use page_words::BarWord;
 use row::{BarForm, RowBeside};
 use tabs::{TabLook, active_crumb, crumb_least, tabs};
 use window_keys::window_keys;

@@ -27,20 +27,14 @@ use crate::derive::bar_tabs::riding_out;
 use crate::kit::bar_tile::GAP;
 use crate::kit::clipping;
 use crate::look::ActiveLook as _;
-use crate::look::moves::{Curve, Move};
 use crate::motion::moment::Moment;
 use crate::motion::spring::{Channel, ZEN};
-use crate::motion::{self, Travel};
+use crate::motion::{self, FADE_BACK, Travel};
 
 /// Closer than this share of its room, a word's room is open or shut.
 const REST: f64 = 0.001;
 /// Closer than this, in points, a growing word is at its width.
 const GROWN: f64 = 0.5;
-
-/// How long a growing word on its way back keeps its width while its wider form fades out where it
-/// stands: even, so no frame at 120 a second changes it by more than a tenth. Under Reduce Motion
-/// it is back at once.
-pub(in crate::look::quiet) const FADE_BACK: Move = Move::ms(90, Curve::Linear);
 
 /// How a word is drawn: given, while it grows or shrinks, its width on screen and whether it is on
 /// its way back, and nothing at rest.

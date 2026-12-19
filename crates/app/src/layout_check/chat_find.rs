@@ -486,7 +486,7 @@ struct BarFilm {
 
 /// How much a part draws in `bounds` of `picture`: how far its pixels stand lighter than the most
 /// common light there, its ground, so a fill under the pointer does not count as a part shown.
-fn ink(picture: &Picture, bounds: Bounds<Pixels>) -> f32 {
+pub(super) fn ink(picture: &Picture, bounds: Bounds<Pixels>) -> f32 {
 	let to_pixel = |at: Pixels| (f32::from(at) * picture.scale) as u32;
 	let (right, bottom) = (to_pixel(bounds.right()).min(picture.image.width()), to_pixel(bounds.bottom()).min(picture.image.height()));
 	let mut lights: Vec<f32> = (to_pixel(bounds.top())..bottom)
@@ -516,7 +516,7 @@ fn bar_parts(cx: &mut HeadlessAppContext, window: AnyWindowHandle, names: &[&str
 }
 
 /// Moves the pointer off the bar, so no key there is lit under it.
-fn pointer_away(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+pub(super) fn pointer_away(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 	cx.update_window(window, |_, window, cx| window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position: point(px(40.), px(400.)), ..Default::default() }), cx)).unwrap();
 }
 
