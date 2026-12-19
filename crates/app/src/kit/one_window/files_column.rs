@@ -29,7 +29,6 @@ use crate::kit::changing::{Named, changing, changing_box, newest, with_the_words
 use crate::kit::{ROW_GAP, ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::motion::fill::sliding_pick;
-use crate::motion::moment::Moment;
 use crate::motion::room::Room;
 use crate::motion::rows::{Slot, listed};
 use crate::motion::{Travel, to};
@@ -48,7 +47,6 @@ pub(crate) struct SpaceRows<'a> {
 	pub(crate) chats: &'a [LeftChatRow],
 	pub(crate) total_chats: usize,
 	pub(crate) chats_expanded: bool,
-	pub(crate) chats_expanded_at: Option<Moment>,
 	pub(crate) files_view: &'a LeftFilesView,
 	pub(crate) selected_file_id: Option<&'a str>,
 	pub(crate) reading_file_id: Option<&'a SharedString>,
@@ -90,7 +88,7 @@ pub(crate) fn sidebar_lists(spec: SidebarListsSpec<'_>, window: &mut Window, cx:
 		return div().into_any_element();
 	}
 	let finding = !spec.find_query.trim().is_empty();
-	let find = find_well(PAGE, spec.find_input, !spec.find_query.is_empty(), spec.on_clear_find.clone(), cx);
+	let find = find_well(PAGE, spec.find_input, !spec.find_query.is_empty(), spec.on_clear_find.clone(), window, cx);
 	let chats = chats_section(
 		ChatsRailSpec { rows: &spec.rows, finding, on_new_chat: spec.on_new_chat.clone(), on_open_chat: spec.on_open_chat.clone(), on_toggle_all_chats: spec.on_toggle_all_chats.clone() },
 		window,
@@ -279,15 +277,18 @@ fn build_file_rows(
 	let reading_id = rows.reading_file_id.map(SharedString::as_ref);
 	let selected = |slot: &Slot<FileEntry>| matches!(&slot.row.what, FileEntryOf::File { file, .. } if slot.shown && rows.selected_file_id == Some(file.id.as_ref()));
 	// The first group's head stands 8 points under the files above it, as long as any are drawn.
+	// Each head glides its own gap, so one that comes to be the first as the first goes takes it
+	// on gradually instead of in one frame.
 	let root_drawn = slots.iter().take_while(|slot| matches!(slot.row.what, FileEntryOf::File { in_group: false, .. })).count() > 0;
 	let first_head = slots.iter().position(|slot| matches!(slot.row.what, FileEntryOf::Head { .. }));
-	let head_pad = to("files-first-head-pad", if root_drawn { 8. } else { 0. }, cx.look().moves.glide, Travel::Place, window, cx);
+	let glide = cx.look().moves.glide;
 	let render = |at: usize, slot: &Slot<FileEntry>, window: &mut Window, cx: &mut App| {
 		let id = room_id(&slot.row.id);
 		let row = match &slot.row.what {
 			FileEntryOf::Head { key, label, expanded } => {
 				let head = group_header(page, rows.space, (key, label), *expanded, &spec.on_toggle_group, window, cx).leaving(!live || !slot.shown).into_any_element();
-				if first_head == Some(at) { div().w_full().pt(px(head_pad)).child(head).into_any_element() } else { head }
+				let pad = to(format!("files-head-pad:{}:{}", rows.space, slot.row.id), if first_head == Some(at) && root_drawn { 8. } else { 0. }, glide, Travel::Place, window, cx);
+				div().w_full().pt(px(pad)).child(head).into_any_element()
 			}
 			FileEntryOf::File { file, in_group } => file_row(
 				FileRow {
@@ -306,7 +307,9 @@ fn build_file_rows(
 				cx,
 			),
 		};
-		slot.room.row(&id, px(ROW_GAP), row, window, cx)
+		// A head's box follows its gap as it glides, so the gap is the only move.
+		let room = if matches!(slot.row.what, FileEntryOf::Head { .. }) { slot.room.following() } else { slot.room };
+		room.row(&id, px(ROW_GAP), row, window, cx)
 	};
 
 	// Each row with whether it is the picked one, so a row that has gone never shifts the fill's place.

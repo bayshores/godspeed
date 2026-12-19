@@ -118,7 +118,6 @@ pub(crate) fn sidebar_lists(sidebar: &SidebarParts, window: &mut Window, cx: &mu
 				chats: &shown.left_chats,
 				total_chats: shown.total_space_chats,
 				chats_expanded: model.earlier_expanded,
-				chats_expanded_at: model.earlier_expanded_at,
 				files_view: &shown.left_files,
 				selected_file_id: model.open_right_file.as_ref().map(|file| file.file_id.as_ref()),
 				reading_file_id: reading_file.as_ref(),

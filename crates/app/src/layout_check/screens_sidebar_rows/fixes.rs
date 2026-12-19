@@ -1,0 +1,193 @@
+//! Flows that found sidebar rows jumping: the list changing under Find, a group head leaving, the
+//! Find field's clear key, and Show all.
+
+use std::collections::BTreeMap;
+
+use super::*;
+
+/// Every row named under `prefix` on each frame of a film, as its top and height.
+type Tops = Vec<BTreeMap<String, (f32, f32)>>;
+
+/// The rows under `prefix` for `frames` frames: the first is the one the last action drew, the rest
+/// only the frames the window asks for (a frame not drawn repeats the one before).
+fn track(cx: &mut HeadlessAppContext, window: AnyWindowHandle, prefix: &str, frames: usize) -> Tops {
+	let mut film: Tops = Vec::new();
+	for at in 0..frames {
+		let drew = if at == 0 {
+			step_frame(cx, window);
+			true
+		} else {
+			step_asked(cx, window)
+		};
+		if !drew && let Some(last) = film.last().cloned() {
+			film.push(last);
+			continue;
+		}
+		film.push(drawn(cx, window, prefix).into_iter().map(|(name, at)| (name, (f32::from(at.top()), f32::from(at.size.height)))).collect());
+	}
+	film
+}
+
+/// That no row that stays drawn moves more than 0.15 of its whole way (36 points at least) in a
+/// frame: it glides and never jumps.
+fn none_jumps(what: &str, film: &Tops) {
+	let mut ways: BTreeMap<&String, (f32, f32)> = BTreeMap::new();
+	for frame in film {
+		for (name, (top, _)) in frame {
+			let way = ways.entry(name).or_insert((*top, *top));
+			way.0 = way.0.min(*top);
+			way.1 = way.1.max(*top);
+		}
+	}
+	for pair in film.windows(2) {
+		for (name, (top, height)) in &pair[1] {
+			let Some((before, _)) = pair[0].get(name) else { continue };
+			let (low, high) = ways[name];
+			let step = (top - before).abs();
+			assert!(step <= 0.15 * 36_f32.max(high - low) + 0.5, "{what}: {name} jumped {step:.1} points in a frame (it is {height:.1} high): {before:.1} to {top:.1}");
+		}
+	}
+}
+
+/// Find narrows the lists, the lists change while it does (a chat comes, a file goes), and Find is
+/// cleared: the rows come back in their places and never jump.
+#[test]
+fn rows_never_jump_when_find_is_cleared_after_the_lists_changed_under_it() {
+	for width in WIDTHS {
+		let (mut cx, window, frame) = open_space(width);
+		cx.update_window(window, |_, window, cx| window.press("cmd-f", cx)).unwrap();
+		cx.update_window(window, |_, window, cx| window.input("Lec", cx)).unwrap();
+		for _ in 0..3 {
+			step_frame(&mut cx, window);
+		}
+		let now = clock::now_ms();
+		change_chats(&mut cx, &frame, |chats| chats.push(LessonSummary { title: "Lecture questions".into(), ..chat("chat_lq", PROB, now) }));
+		change_files(&mut cx, &frame, |files| files.retain(|file| file.id.as_ref() != "f_l2"));
+		for _ in 0..3 {
+			step_frame(&mut cx, window);
+		}
+		click(&mut cx, window, ctl("sidebar", "find-clear"));
+		let film = track(&mut cx, window, "room:sidebar:", 200);
+		none_jumps(&format!("Find cleared at {width}"), &film);
+		settle(&mut cx, window);
+		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the sidebar asks for frames at rest after Find was cleared");
+	}
+}
+
+/// How many frames from the first until the series `at` is within half a point of where it ends.
+fn frames_to_rest(at: &[f32]) -> usize {
+	let end = at[at.len() - 1];
+	at.iter().rposition(|value| (value - end).abs() > 0.5).map_or(0, |last| last + 1)
+}
+
+/// Show all: the five chats already shown stay still and keep their ink every frame, only the
+/// sixth comes in. Two runs, as a picture of the window draws a frame of its own, which would
+/// hide how the rows glide: one reads where the rows below stand on each frame the window asks
+/// for, the other reads the shown chats' ink.
+#[test]
+fn show_all_keeps_the_chats_shown_still_and_glides_what_is_below_evenly() {
+	for width in WIDTHS {
+		let head = reg("sidebar:head");
+		let (mut cx, window, _) = open_space(width);
+		click(&mut cx, window, ctl("sidebar", "all-sessions"));
+		let (mut below, mut drew) = (Vec::new(), Vec::new());
+		for at in 0..80 {
+			drew.push(if at == 0 {
+				step_frame(&mut cx, window);
+				true
+			} else {
+				step_asked(&mut cx, window)
+			});
+			below.push(top(&mut cx, window, head.clone()));
+		}
+		let moved: Vec<usize> = below.windows(2).enumerate().filter(|(_, pair)| (pair[1] - pair[0]).abs() > 0.05).map(|(at, _)| at).collect();
+		let (first, last) = (moved[0], moved[moved.len() - 1]);
+		assert!(last - first > 10, "the Files head moved in {} frames", last - first);
+		let (from, to) = (first + (last - first) / 4, last - (last - first) / 4);
+		for at in from..to {
+			assert!(drew[at + 1], "the window stood still on frame {} while the Files head was on its way: {below:.1?}", at + 1);
+			assert!((below[at + 1] - below[at]).abs() > 0.3, "the Files head stood still on frame {} while on its way: {below:.1?}", at + 1);
+		}
+		glides("the Files head under Show all", &below);
+
+		let (mut cx, window, _) = open_space(width);
+		let shown: Vec<String> = drawn(&mut cx, window, "room:sidebar:").into_keys().filter(|name| name.contains(":chat-")).collect();
+		assert_eq!(shown.len(), 5, "the sample space does not show five chats: {shown:?}");
+		let names: Vec<&str> = shown.iter().map(String::as_str).collect();
+		let rest = inks(&mut cx, window, &names);
+		let tops: Vec<f32> = shown.iter().map(|name| drawn(&mut cx, window, name)[name].top().into()).collect();
+		click(&mut cx, window, ctl("sidebar", "all-sessions"));
+		for at in 0..80 {
+			if at == 0 {
+				step_frame(&mut cx, window);
+			} else if !step_asked(&mut cx, window) {
+				continue;
+			}
+			let now = inks(&mut cx, window, &names);
+			for (row, name) in shown.iter().enumerate() {
+				let top: f32 = drawn(&mut cx, window, name)[name].top().into();
+				assert!((top - tops[row]).abs() < 0.5, "{name} moved from {:.1} to {top:.1} as Show all opened (frame {at})", tops[row]);
+				assert!(now[row] > 0.9 * rest[row], "{name} blinked on frame {at}: ink {:.1} of {:.1} at rest", now[row], rest[row]);
+			}
+		}
+	}
+}
+
+/// A group shuts quickly: from the click until its rows are gone and the rows below at rest takes
+/// under 0.35 s (it took 0.47 s when the fade and the closing ran one after the other at the
+/// coming's pace), and a part's whole leave is shorter than its coming (`room::tests`).
+#[test]
+fn a_group_shuts_in_under_a_third_of_a_second() {
+	for width in WIDTHS {
+		let (mut cx, window, _) = open_space(width);
+		let (first, second) = first_two_groups(&mut cx, window);
+		let second = format!(":{}", second.trim_start_matches("ctl:sidebar:"));
+		click(&mut cx, window, ctl("sidebar", first.trim_start_matches("ctl:sidebar:")));
+		let film = track(&mut cx, window, "room:sidebar:", 150);
+		let under: Vec<f32> = film.iter().map(|frame| frame.iter().find(|(name, _)| name.ends_with(&second)).map_or(0., |(_, (top, _))| *top)).collect();
+		let shut = frames_to_rest(&under);
+		assert!(shut > 5, "the rows below did not move: {shut} frames");
+		assert!(shut <= 42, "at {width} the group took {shut} frames (over 0.35 s) to shut");
+	}
+}
+
+/// Find's clear key comes in with its room and goes with it, so the field glides narrower and wider
+/// and the key never appears or vanishes whole in a frame.
+#[test]
+fn the_find_clear_key_comes_and_goes_with_its_room_and_the_field_glides() {
+	for width in WIDTHS {
+		let (mut cx, window, _) = open_space(width);
+		cx.update_window(window, |_, window, cx| window.press("cmd-f", cx)).unwrap();
+		settle(&mut cx, window);
+		let field = |cx: &mut HeadlessAppContext| drawn(cx, window, "ctl:sidebar:find").get("ctl:sidebar:find").map_or(0., |at| f32::from(at.size.width));
+		let key_width = |cx: &mut HeadlessAppContext| drawn(cx, window, "glide:comes:sidebar:find-clear").get("glide:comes:sidebar:find-clear").map_or(0., |at| f32::from(at.size.width));
+		let wide = field(&mut cx);
+		let film_of = |cx: &mut HeadlessAppContext| -> (Vec<f32>, Vec<f32>) {
+			let (mut fields, mut keys) = (Vec::new(), Vec::new());
+			for at in 0..60 {
+				if at == 0 {
+					step_frame(cx, window);
+				} else {
+					step_asked(cx, window);
+				}
+				fields.push(field(cx));
+				keys.push(key_width(cx));
+			}
+			(fields, keys)
+		};
+		cx.update_window(window, |_, window, cx| window.input("L", cx)).unwrap();
+		let (typed, key) = film_of(&mut cx);
+		let narrow = typed[typed.len() - 1];
+		assert!(wide - narrow > 20., "the field did not narrow for the key: {wide:.1} to {narrow:.1}");
+		assert!(key[0] < 3., "the clear key came at {:.1} points wide on its first frame", key[0]);
+		glides("the Find field narrowing", &typed);
+		settle(&mut cx, window);
+		click(&mut cx, window, ctl("sidebar", "find-clear"));
+		let (cleared, key) = film_of(&mut cx);
+		assert!(cleared[cleared.len() - 1] > wide - 1., "the field did not widen again: {:.1}", cleared[cleared.len() - 1]);
+		assert!(key.iter().take(2).all(|width| *width > 10.), "the clear key was gone on its first frames: {key:.1?}");
+		glides("the Find field widening", &cleared);
+		settle(&mut cx, window);
+		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the sidebar asks for frames at rest after Find was cleared");
+	}
+}

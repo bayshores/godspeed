@@ -21,12 +21,12 @@ use crate::kit::changing::{Named, changing_box, changing_unless_same, crossing, 
 use crate::kit::{ROW_GAP, ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::motion::fill::sliding_pick;
+use crate::motion::glide::comes_and_goes;
 use crate::motion::held;
 use crate::motion::room::Room;
 use crate::motion::rows::listed;
 use crate::motion::words::Layer;
 use crate::pages::EarlierState;
-use crate::kit::rise_in::rise_list;
 
 /// Inputs for the `Chats` list of a space's sidebar (`Chats` header with its + key, the chats found
 /// and the `Show all N` row).
@@ -83,7 +83,6 @@ fn chats_list(spec: &ChatsRailSpec<'_>, rows: &SpaceRows<'_>, named: &Named, mov
 		.iter()
 		.map(|slot| chat_row(page, &slot.row, rows.active_chat_id == Some(&slot.row.id), rest_ink, spot, &spec.on_open_chat, cx).leaving(leaving || !slot.shown).into_any_element())
 		.collect();
-	let chats = if !filtering && rows.chats_expanded && rows.chats_expanded_at.is_some() { rise_list(rows.chats_expanded_at, chats, window, cx) } else { chats };
 	let active_idx = rows.active_chat_id.and_then(|active_id| slots.iter().position(|slot| slot.shown && &slot.row.id == active_id));
 	let mut boxed: Vec<AnyElement> = slots
 		.iter()
@@ -122,7 +121,7 @@ pub(crate) fn toggle_all_chats<P: 'static>(page: &Entity<P>, earlier: fn(&mut P)
 	let page = page.clone();
 	Rc::new(move |_: &mut Window, cx: &mut App| {
 		page.update(cx, |p, cx| {
-			earlier(p).toggle(cx);
+			earlier(p).toggle();
 			cx.notify();
 		});
 	})
@@ -189,16 +188,21 @@ pub(crate) const HEAD_ROOM: f32 = 4.;
 /// Where a field's own text starts inside it: the kit's side padding for a field of its size.
 const FIELD_INSET: f32 = 10.;
 
+/// The gap between the Find field and its clear key.
+const FIND_GAP: f32 = 8.;
+
 /// What the sidebar's Find field says while empty: it finds the space's chats and files.
 const FIND: &str = "Find";
 
 /// The sidebar's Find well, a key high or as high as larger text needs. The well says its words
 /// itself while the field is empty, rather than the field's placeholder, so they are cut where the
 /// well is narrow.
-pub(super) fn find_well(page: &str, input: &Entity<InputState>, has_query: bool, on_clear: OnPress, cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
+pub(super) fn find_well(page: &str, input: &Entity<InputState>, has_query: bool, on_clear: OnPress, window: &mut Window, cx: &mut App) -> AnyElement {
 	let empty = input.read(cx).value().is_empty();
-	let clear_btn = has_query.then(|| keys::close(page, "find-clear", cx).tip("Clear").aria_label("Clear").on_click(move |_, window, cx| on_clear(window, cx)));
+	// The clear key comes and goes with its room, so the field's width glides as it does.
+	let clear = keys::close(page, "find-clear", cx).tip("Clear").aria_label("Clear").on_click(move |_, window, cx| on_clear(window, cx)).into_any_element();
+	let clear_btn = comes_and_goes(&format!("{page}:find-clear"), has_query, px(FIND_GAP), Some(clear), window, cx);
+	let tokens = &cx.look().tokens;
 
 	h_flex()
 		.id(reg(&format!("{page}:find")))
@@ -207,7 +211,7 @@ pub(super) fn find_well(page: &str, input: &Entity<InputState>, has_query: bool,
 		.flex_none()
 		.min_h(tokens.size.key)
 		.px(px(10.))
-		.gap(px(8.))
+		.gap(px(FIND_GAP))
 		.items_center()
 		.child(pixel::notched_backdrop(tokens.surface.page_well, None))
 		.child(Icon::new(IconName::Search).size(px(14.)).flex_none().text_color(tokens.text.three))

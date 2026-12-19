@@ -27,7 +27,6 @@ use crate::derive::space_page::{Held, Large, SpaceWords, large};
 use crate::frame::Frame;
 use crate::kit::dialog::{Modal, Open};
 use crate::kit::one_window::right_column::RightGapData;
-use crate::motion::moment::Moment;
 use crate::motion::scroll::{self, Glide};
 use crate::records::Read;
 use crate::records::deadlines::{Deadline, Deadlines};
@@ -298,7 +297,6 @@ pub(crate) struct ProgressModel {
 	pub(crate) files_collapsed: HashSet<SharedString>,
 	pub(crate) files_scroll: ScrollHandle,
 	pub(crate) earlier_expanded: bool,
-	pub(crate) earlier_expanded_at: Option<Moment>,
 	pub(crate) mock_dialog: Option<NewMockDialogView>,
 	pub(crate) starts: Starts,
 }
@@ -406,7 +404,6 @@ impl ProgressModel {
 			files_collapsed: state.files_collapsed.clone(),
 			files_scroll: state.files_scroll.clone(),
 			earlier_expanded: earlier_exp,
-			earlier_expanded_at: state.earlier.expanded_at,
 			mock_dialog,
 			starts,
 		}

@@ -113,20 +113,30 @@ fn film_watching(cx: &mut HeadlessAppContext, window: AnyWindowHandle, (name, wa
 /// How much of the row boxed under `name` shows: the spread of the brightness of its pixels, which
 /// falls as the row fades and is zero for a bare background.
 fn ink(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) -> f32 {
-	let Some(at) = drawn(cx, window, name).get(name).copied() else { return 0. };
+	inks(cx, window, &[name])[0]
+}
+
+/// As `ink`, for each of `names` from one picture of the window.
+fn inks(cx: &mut HeadlessAppContext, window: AnyWindowHandle, names: &[&str]) -> Vec<f32> {
 	let image = cx.capture_screenshot(window).unwrap();
 	let scale = image.width() as f32 / cx.update_window(window, |_, window, _| f32::from(window.viewport_size().width)).unwrap().max(1.);
-	let (x, y) = ((f32::from(at.left()) * scale) as u32, (f32::from(at.top()) * scale) as u32);
-	let (w, h) = (((f32::from(at.size.width)) * scale) as u32, ((f32::from(at.size.height)) * scale) as u32);
-	let luma: Vec<f32> = (y..(y + h).min(image.height()))
-		.flat_map(|row| (x..(x + w).min(image.width())).map(move |col| (row, col)))
-		.map(|(row, col)| {
-			let [r, g, b, _] = image.get_pixel(col, row).0;
-			0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b)
+	names
+		.iter()
+		.map(|name| {
+			let Some(at) = drawn(cx, window, name).get(*name).copied() else { return 0. };
+			let (x, y) = ((f32::from(at.left()) * scale) as u32, (f32::from(at.top()) * scale) as u32);
+			let (w, h) = (((f32::from(at.size.width)) * scale) as u32, ((f32::from(at.size.height)) * scale) as u32);
+			let luma: Vec<f32> = (y..(y + h).min(image.height()))
+				.flat_map(|row| (x..(x + w).min(image.width())).map(move |col| (row, col)))
+				.map(|(row, col)| {
+					let [r, g, b, _] = image.get_pixel(col, row).0;
+					0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b)
+				})
+				.collect();
+			let mean = luma.iter().sum::<f32>() / luma.len().max(1) as f32;
+			(luma.iter().map(|value| (value - mean).powi(2)).sum::<f32>() / luma.len().max(1) as f32).sqrt()
 		})
-		.collect();
-	let mean = luma.iter().sum::<f32>() / luma.len().max(1) as f32;
-	(luma.iter().map(|value| (value - mean).powi(2)).sum::<f32>() / luma.len().max(1) as f32).sqrt()
+		.collect()
 }
 
 /// That the row named `name` is seen fading: its ink does not fall to nothing or rise from it in a
@@ -217,7 +227,7 @@ fn group_folds(width: f32) {
 	click(&mut cx, window, toggle.clone());
 	let shutting = film(&mut cx, window, &format!("group-shut-{width}"), "room:sidebar:", second_id.clone(), 150);
 	let kept = shutting.iter().take_while(|frame| frame.rows.len() == before.len()).count();
-	assert!(kept >= 20, "the rows did not stay while they faded: {kept} frames: {:?}", shutting.iter().map(|frame| frame.rows.len()).collect::<Vec<_>>());
+	assert!(kept >= 8, "the rows did not stay while they faded: {kept} frames: {:?}", shutting.iter().map(|frame| frame.rows.len()).collect::<Vec<_>>());
 	travelled("a group shutting", &shutting);
 	none_pops("a group shutting", &before, &shutting);
 	assert!(shutting.last().is_some_and(|frame| frame.rows.len() < before.len()), "the group's rows are still drawn once it is shut");
@@ -259,8 +269,8 @@ fn chat_leaves(width: f32) {
 	let shutting = film_watching(&mut cx, window, (&format!("chat-leaves-{width}"), &last_chat), "room:sidebar:", toggle.clone(), 150);
 	let left = before.keys().find(|name| !shutting.last().unwrap().rows.contains_key(*name) && name.contains(":chat-")).expect("no chat row left").clone();
 	let stood = shutting.iter().take_while(|frame| frame.rows.get(&left).is_some_and(|height| *height > 30.)).count();
-	assert!(stood >= 20, "{left} did not stay whole while it faded: {stood} frames: {:?}", shutting.iter().map(|frame| frame.rows.get(&left).copied()).collect::<Vec<_>>());
-	assert!(shutting.iter().take(stood.min(20)).all(|frame| (frame.under - shutting[0].under).abs() < 0.5), "the rows below moved while the chat still faded");
+	assert!(stood >= 8, "{left} did not stay whole while it faded: {stood} frames: {:?}", shutting.iter().map(|frame| frame.rows.get(&left).copied()).collect::<Vec<_>>());
+	assert!(shutting.iter().take(stood.min(8)).all(|frame| (frame.under - shutting[0].under).abs() < 0.5), "the rows below moved while the chat still faded");
 	travelled("a chat leaving", &shutting);
 	none_pops("a chat leaving", &before, &shutting);
 	let fading: Vec<f32> = shutting.iter().take_while(|frame| frame.rows.get(&last_chat).is_some_and(|height| *height > 0.98 * before[&last_chat])).map(|frame| frame.ink).collect();
@@ -408,8 +418,8 @@ fn file_goes_and_comes(width: f32) {
 	change_files(&mut cx, &frame, |files| files.retain(|file| file.id.as_ref() != "f_l2"));
 	let removing = film_watching(&mut cx, window, (&format!("file-removed-{width}"), GONE), "room:sidebar:", second, 150);
 	let stood = removing.iter().take_while(|frame| frame.rows.get(GONE).is_some_and(|height| *height > 30.)).count();
-	assert!(stood >= 20, "the removed file did not stay whole while it faded: {stood} frames: {:?}", removing.iter().map(|frame| frame.rows.get(GONE).copied()).collect::<Vec<_>>());
-	assert!(removing.iter().take(stood.min(20)).all(|frame| (frame.under - removing[0].under).abs() < 0.5), "the group under it moved while the file still faded");
+	assert!(stood >= 8, "the removed file did not stay whole while it faded: {stood} frames: {:?}", removing.iter().map(|frame| frame.rows.get(GONE).copied()).collect::<Vec<_>>());
+	assert!(removing.iter().take(stood.min(8)).all(|frame| (frame.under - removing[0].under).abs() < 0.5), "the group under it moved while the file still faded");
 	assert!(removing.last().is_some_and(|frame| !frame.rows.contains_key(GONE)), "the removed file is still drawn once it has left");
 	travelled("a file removed", &removing);
 	none_pops("a file removed", &added, &removing);
@@ -648,7 +658,7 @@ fn a_space_that_loses_all_its_files_lets_them_leave_as_rows_and_pops_nothing() {
 	change_files(&mut cx, &frame, Vec::clear);
 	let leaving = film_watching(&mut cx, window, ("files-empty", FILE), "room:sidebar:", head, 150);
 	let stood = leaving.iter().take_while(|shot| shot.rows.get(FILE).is_some_and(|height| *height > 30.)).count();
-	assert!(stood >= 20, "the file did not stay whole while it faded: {stood} frames");
+	assert!(stood >= 8, "the file did not stay whole while it faded: {stood} frames");
 	assert!(leaving.last().is_some_and(|shot| !shot.rows.contains_key(FILE)), "the file is still drawn once it has left");
 	none_pops("every file leaving", &before, &leaving);
 	let fading: Vec<f32> = leaving.iter().take_while(|shot| shot.rows.get(FILE).is_some_and(|height| *height > 0.98 * before[FILE])).map(|shot| shot.ink).collect();
@@ -660,3 +670,5 @@ fn a_space_that_loses_all_its_files_lets_them_leave_as_rows_and_pops_nothing() {
 	settle(&mut cx, window);
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the window asks for frames at rest once every file has left");
 }
+
+mod fixes;

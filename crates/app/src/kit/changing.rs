@@ -105,7 +105,9 @@ fn following<T>(page: &str, name: &str, target: f32, layers: &[Layer<T>], follow
 /// on their way out no sooner than they fade.
 pub(crate) fn changing_box<T>(page: &str, name: &str, layers: &[Layer<T>], follows: bool, content: Div, window: &mut Window, cx: &mut App) -> AnyElement {
 	let measured = window.use_keyed_state(ElementId::Name(format!("{page}:{name}-measured").into()), cx, |_, _| None::<f32>);
-	let height = (*measured.read(cx)).map(|own| following(page, name, own, layers, follows, window, cx));
+	// Rooms of their own size what it holds while `follows`, so the box takes the content's height
+	// as laid out, with no frame of lag, rather than as measured on the frame before.
+	let height = (*measured.read(cx)).map(|own| following(page, name, own, layers, follows, window, cx)).filter(|_| !(follows && layers.len() <= 1));
 	let inner = div().w_full().flex_none().on_children_prepainted(move |children, window, cx| {
 		let Some(own) = children.first().map(|child| f32::from(child.size.height)) else { return };
 		if *measured.read(cx) != Some(own) {

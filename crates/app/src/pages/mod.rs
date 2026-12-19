@@ -100,17 +100,14 @@ impl SpacePage {
 #[derive(Default)]
 pub(crate) struct EarlierState {
 	pub(crate) expanded: bool,
-	pub(crate) expanded_at: Option<crate::motion::moment::Moment>,
 }
 
 impl EarlierState {
-	pub(crate) fn toggle(&mut self, cx: &gpui_kit::App) {
+	pub(crate) fn toggle(&mut self) {
 		self.expanded = !self.expanded;
-		self.expanded_at = self.expanded.then(|| crate::motion::moment::Moment::now(cx));
 	}
 
 	pub(crate) fn reset(&mut self) {
 		self.expanded = false;
-		self.expanded_at = None;
 	}
 }
