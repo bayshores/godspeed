@@ -521,7 +521,11 @@ pub(crate) fn cut_anchor(name: &str, window: &Window, cx: &App) -> Option<Bounds
 }
 
 /// Builds a tooltip for `text` anchored at `anchor` using `place` (resolving `BelowBarAuto` dynamically).
+/// No words, no tip: a key whose part is on its way out names nothing.
 pub(crate) fn placed_tooltip(text: SharedString, anchor: Bounds<Pixels>, place: TipPlace, window: &mut Window, cx: &mut App) -> AnyView {
+	if text.is_empty() {
+		return empty_tooltip(cx);
+	}
 	match place {
 		TipPlace::BelowBarAuto => {
 			let bar_bottom = super::popup::bar_edge(anchor, window, cx).unwrap_or(anchor.bottom());
@@ -634,16 +638,20 @@ impl Render for PlacedTip {
 			}
 			TipPlace::Default => {
 				// Under the pointer, kept inside the window's sides; above it where the window's foot
-				// leaves no room for its lines.
+				// leaves no room for its lines. A cut label's tip clears the label itself, under it
+				// or over it, so it never lies on the label's own words.
 				let w = card_width(px(320.));
 				let left = (edge_pad - origin.x).max(px(0.).min(viewport.width - edge_pad - w - origin.x));
 				let lines = (f32::from(text_w) / f32::from(w - pad_x * 2.)).ceil().max(1.);
 				let tall = tip_role.line * lines + px(12.);
-				let below = div().absolute().left(left);
-				if origin.y + POINTER_ROOM + tall + edge_pad > viewport.height {
-					below.bottom(px(4.)).child(card(w))
+				let own_words = self.anchor.size.width > px(0.);
+				let below_at = if own_words { self.anchor.bottom() + gap } else { origin.y + POINTER_ROOM };
+				let above_at = if own_words { self.anchor.top() - gap } else { origin.y - px(4.) };
+				let at_left = div().absolute().left(left);
+				if below_at + tall + edge_pad > viewport.height {
+					at_left.bottom(origin.y - above_at).child(card(w))
 				} else {
-					below.top(POINTER_ROOM).child(card(w))
+					at_left.top(below_at - origin.y).child(card(w))
 				}
 			}
 			_ => {
@@ -874,7 +882,11 @@ mod headless_tests {
 			// Words that fit their room, whose tip is empty.
 			let ink = cx.look().tokens.text.one;
 			let fits = div().absolute().left(px(0.)).top(px(150.)).w(px(90.)).flex().child(Words::new("Notes", Role::Ui, ink).named("t", "fits").cut());
-			div().size_full().child(tipped("first", 0.)).child(tipped("second", 200.)).child(fits)
+			// A title cut on its third line, whose tip names the whole of it.
+			let title = div().absolute().left(px(200.)).top(px(150.)).w(px(120.)).flex().child(Words::new("Midterm 2 on conditional probability and Bayes rule, in three days from now on", Role::Ui, ink).named("t", "title").clamped(3));
+			// A part on its way out, whose key names nothing.
+			let nameless = div().id("nameless").absolute().left(px(0.)).top(px(105.)).w(px(150.)).h(px(40.)).tooltip(|window, cx| tip("", window, cx));
+			div().size_full().child(tipped("first", 0.)).child(tipped("second", 200.)).child(fits).child(title).child(nameless)
 		}
 	}
 
@@ -936,6 +948,10 @@ mod headless_tests {
 	const FITS: gpui_kit::Point<Pixels> = point(px(20.), px(160.));
 	#[cfg(target_os = "macos")]
 	const NOWHERE: gpui_kit::Point<Pixels> = point(px(200.), px(250.));
+	#[cfg(target_os = "macos")]
+	const TITLE: gpui_kit::Point<Pixels> = point(px(210.), px(153.));
+	#[cfg(target_os = "macos")]
+	const NAMELESS: gpui_kit::Point<Pixels> = point(px(50.), px(120.));
 
 	#[cfg(target_os = "macos")]
 	#[test]
@@ -1048,5 +1064,31 @@ mod headless_tests {
 		assert!(!pointer.shows_a_tip());
 		pointer.wait(2);
 		assert!(pointer.shows_a_tip(), "the tip never came back");
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn the_tip_of_a_cut_title_never_lies_over_the_titles_own_words() {
+		use gpui_kit::test::TestWindowExt as _;
+		let mut pointer = Pointer::new();
+		pointer.move_to(TITLE);
+		pointer.wait(600);
+		assert!(pointer.shows_a_tip(), "the cut title showed no tip");
+		let (title, card) = pointer
+			.cx
+			.update_window(pointer.window, |_, window, _| (window.find(ElementId::Name("cut:t:title".into())).bounds(), window.find(ElementId::Name("cut-tip:card".into())).bounds()))
+			.unwrap();
+		assert!(!title.intersects(&card), "the tip {card:?} lies over the title {title:?}");
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn a_part_whose_tip_names_nothing_shows_no_tip_and_warms_nothing() {
+		let mut pointer = Pointer::new();
+		pointer.move_to(NAMELESS);
+		pointer.wait(700);
+		assert!(!pointer.shows_a_tip(), "a tip with no words drew an empty card");
+		pointer.move_to(FIRST);
+		assert!(!pointer.shows_a_tip(), "a tip with no words warmed the next one");
 	}
 }

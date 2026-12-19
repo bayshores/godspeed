@@ -18,7 +18,7 @@ use super::keys;
 use super::marks::{self, square};
 use super::pixel;
 use super::pixel_icon::{PixelGlyph, PixelIcon};
-use super::popup::{self, HostSpec, OnAction, OnKey, PopupControl, PopupPhase, Surface, Trigger};
+use super::popup::{self, HostSpec, OnAction, OnKey, PopupControl, Surface, Trigger};
 use super::press::{self, Hold};
 use super::words::{Role, Words};
 use crate::look::ActiveLook as _;
@@ -148,7 +148,7 @@ fn menu_with_lazy<T: Trigger>(
 	// skip building items, cursor state, and keyboard handlers until the menu actually opens.
 	if !popup::is_shown(&id, cx) {
 		return popup::host(
-			HostSpec { id, anchor, hang, on_open: None, on_key: None, tallest: None },
+			HostSpec { id, anchor, hang, on_release: false, on_open: None, on_key: None, tallest: None },
 			trigger,
 			|_, _, _, _| div().into_any_element(),
 			window,
@@ -188,13 +188,13 @@ fn menu_with_lazy<T: Trigger>(
 	});
 	let name = format!("menu:{id}");
 	popup::host(
-		HostSpec { id: id.clone(), anchor, hang, on_open: None, on_key: Some(on_key), tallest: None },
+		HostSpec { id: id.clone(), anchor, hang, on_release: false, on_open: None, on_key: Some(on_key), tallest: None },
 		trigger,
 		move |control, phase, window, cx| {
 			if cursor.read(cx).open_gen != phase.open_gen {
 				cursor.update(cx, |cursor, _| *cursor = MenuCursor { lit: None, keyed: false, open_gen: phase.open_gen });
 			}
-			let host = RowHost { cursor: &cursor, control: &control, parent, stagger: hang.then_some(phase) };
+			let host = RowHost { cursor: &cursor, control: &control, parent };
 			let rows = render_rows(&name, &host, items, window, cx);
 			let look = {
 				let m = &cx.look().tokens.menu;
@@ -249,12 +249,11 @@ pub(crate) struct RowHost<'a> {
 	pub(crate) cursor: &'a gpui_kit::Entity<MenuCursor>,
 	pub(crate) control: &'a PopupControl,
 	pub(crate) parent: gpui_kit::EntityId,
-	pub(crate) stagger: Option<PopupPhase>,
 }
 
 /// A row at `index`; `back` draws it as the way back; `closes`: a press closes the menu first.
 fn menu_row(host: &RowHost<'_>, (index, back, closes): (usize, bool, bool), item: MenuItem, window: &mut Window, cx: &mut App) -> AnyElement {
-	let (stagger, cursor, control, parent) = (host.stagger, host.cursor, host.control, host.parent);
+	let (cursor, control, parent) = (host.cursor, host.control, host.parent);
 	let (word_color, muted, row_hover) = {
 		let tokens = &cx.look().tokens;
 		// Red words keep the panel's 4.5 at rest and on the lit row.
@@ -262,8 +261,9 @@ fn menu_row(host: &RowHost<'_>, (index, back, closes): (usize, bool, bool), item
 		(ink, tokens.text.two, tokens.menu.row_hover)
 	};
 	let square = item.square.map(|color_index| square(color_index, cx));
-	// The picked row's check and lit tone fade in and out when the pick moves while the list is open.
-	let picked = marks::fade(ElementId::Name(format!("menu-picked:{}:{}", parent.as_u64(), item.id).into()), matches!(item.end, Some(MenuEnd::Picked)), window, cx);
+	// The picked row's check and lit tone fade in when the pick moves to it; the row that loses the pick
+	// is plain at once, so a list never shows two picked rows.
+	let picked = marks::arrives(ElementId::Name(format!("menu-picked:{}:{}", parent.as_u64(), item.id).into()), matches!(item.end, Some(MenuEnd::Picked)), window, cx);
 	let check = (picked > 0.01).then(|| PixelIcon::new(PixelGlyph::Check).color(word_color.opacity(picked)).into_any_element());
 	let end = match item.end {
 		None | Some(MenuEnd::Picked) => check,
@@ -273,18 +273,9 @@ fn menu_row(host: &RowHost<'_>, (index, back, closes): (usize, bool, bool), item
 	};
 	let back_mark = back.then(|| PixelIcon::new(PixelGlyph::Chevron).rotate(180).color(muted));
 	let on_pick = item.on_pick;
-	let (row_opacity, row_dy) = match stagger {
-		Some(phase) => {
-			let (op, slide) = phase.row_motion(index, window, cx);
-			(op, px(-6. * (1. - slide)))
-		}
-		None => (1., px(0.)),
-	};
 	let aria_label = item.label.clone();
 	let words = Words::new(item.label, Role::Ui, word_color).named("menu", &item.id).cut();
 	let inner = row_line()
-		.top(row_dy)
-		.opacity(row_opacity)
 		.children(back_mark)
 		.children(square)
 		.child(div().flex_1().min_w_0().flex().child(if back { words.medium() } else { words }))

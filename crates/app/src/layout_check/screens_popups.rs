@@ -179,7 +179,7 @@ fn popup_card_opens_closes_on_esc_and_outside_and_restores_focus() {
 }
 
 #[test]
-fn menu_and_card_move_in_and_out_and_only_fade_under_reduced_motion() {
+fn a_hanging_menu_stays_under_the_bar_at_its_full_size_as_it_fades_in_and_out() {
 	let (mut cx, window, _frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
 	cx.update_window(window, |_, window, cx| window.click(ctl("nav", "app"), cx)).unwrap();
@@ -199,8 +199,8 @@ fn menu_and_card_move_in_and_out_and_only_fade_under_reduced_motion() {
 	settle(&mut cx, window);
 	let (rest_top, rest_h) = height_of(&mut cx).expect("menu at rest");
 	assert!((start_top - 48.).abs() < 0.5 && (mid_top - 48.).abs() < 0.5 && (rest_top - 48.).abs() < 0.5, "hanging menu did not pin under top bar: {start_top}, {mid_top}, {rest_top}");
-	assert!(start_h < mid_h && mid_h < rest_h, "hanging menu did not reveal top-down: {start_h}, {mid_h}, {rest_h}");
-	// Under reduced motion the hanging menu reveals at full height immediately, only fades.
+	assert!((start_h - rest_h).abs() < 0.5 && (mid_h - rest_h).abs() < 0.5, "hanging menu changed height as it came: {start_h}, {mid_h}, {rest_h}");
+	// Under reduced motion it comes the same way.
 	press(&mut cx, window, "escape");
 	settle(&mut cx, window);
 	cx.update(|cx| cx.set_reduce_motion(true));

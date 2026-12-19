@@ -349,7 +349,7 @@ fn rise_list_and_error_line_rise_fade_and_rest() {
 	draw_now(&mut cx, window);
 	step_requested(&mut cx, window, 48);
 	assert!(cx.update_window(window, |_, w, _| w.try_find(err_id.clone()).is_some()).unwrap(), "error must hold last words during fade-out");
-	step_requested(&mut cx, window, 120);
+	step_requested(&mut cx, window, 160);
 	assert!(cx.update_window(window, |_, w, _| w.try_find(err_id).is_none()).unwrap(), "error must unmount after fade-out");
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0);
 }

@@ -92,11 +92,16 @@ fn share(name: &'static str, on: bool, mv: Move, window: &mut Window, cx: &mut A
 	motion::to(name, if on { 1. } else { 0. }, mv, Travel::Tone, window, cx).clamp(0., 1.)
 }
 
-/// How far a mark under `id`, such as a menu's picked row's check, has come toward on (1) or off
-/// (0) with the check's move.
-pub(crate) fn fade(id: ElementId, on: bool, window: &mut Window, cx: &mut App) -> f32 {
-	let mv = cx.look().moves.done.check;
-	window.with_element_namespace(id, |window| share("mark", on, mv, window, cx))
+/// How far a mark under `id`, such as a menu's picked row's check, has come in (0 to 1) with the
+/// check's move. It fades in as it comes on and is gone at once as it goes off, so when a pick
+/// moves, no two marks show together.
+pub(crate) fn arrives(id: ElementId, on: bool, window: &mut Window, cx: &mut App) -> f32 {
+	let check = cx.look().moves.done.check;
+	arrives_with(id, on, check, window, cx)
+}
+
+fn arrives_with(id: ElementId, on: bool, check: Move, window: &mut Window, cx: &mut App) -> f32 {
+	window.with_element_namespace(id, |window| share("mark", on, if on { check } else { Move::NONE }, window, cx))
 }
 
 /// The mark that carries on or off, never a fill: a check when on, a 16 pt empty ring in its
@@ -183,6 +188,9 @@ mod tests {
 		tick: TickMark,
 		box_drawn: (Hsla, f32),
 		mark_drawn: (f32, f32, Hsla),
+		/// Which of two menu rows is picked, and how far each row's check has come in.
+		pick: usize,
+		picks: (f32, f32),
 	}
 
 	const ON: Hsla = hsla(0.6, 0.8, 0.8, 1.);
@@ -193,6 +201,8 @@ mod tests {
 			let mv = quiet::moves().done.check;
 			self.box_drawn = check_fade(ElementId::Name("box".into()), self.checked, (ON, OFF), mv, window, cx);
 			self.mark_drawn = on_off_fade(ElementId::Name("mark".into()), self.tick, hsla(0., 0., 0.5, 1.), mv, window, cx);
+			let row = |at: usize, window: &mut Window, cx: &mut Context<Self>| arrives_with(ElementId::Name(format!("row-{at}").into()), self.pick == at, quiet::moves().done.check, window, cx);
+			self.picks = (row(0, window, cx), row(1, window, cx));
 			div()
 		}
 	}
@@ -207,7 +217,7 @@ mod tests {
 	/// A window whose marks start as `checked` and `tick`, drawn once.
 	fn first_drawn(cx: &mut TestAppContext, checked: bool, tick: TickMark) -> (gpui_kit::Entity<Marks>, &mut VisualTestContext) {
 		cx.update(|cx| cx.set_reduce_motion(false));
-		let (view, cx) = cx.add_window_view(|_, _| Marks { checked, tick, box_drawn: (OFF, -1.), mark_drawn: (-1., -1., OFF) });
+		let (view, cx) = cx.add_window_view(|_, _| Marks { checked, tick, box_drawn: (OFF, -1.), mark_drawn: (-1., -1., OFF), pick: 0, picks: (-1., -1.) });
 		draw(cx);
 		(view, cx)
 	}
@@ -285,6 +295,17 @@ mod tests {
 				assert!((shares[30] - if goes_to { 1. } else { 0. }).abs() < 1e-4, "to {tick:?}: the {name} ends at {}", shares[30]);
 			}
 		}
+	}
+
+	#[gpui_kit::test]
+	fn when_a_pick_moves_the_old_check_is_gone_at_once_and_the_new_one_fades_in(cx: &mut TestAppContext) {
+		let (view, cx) = first_drawn(cx, false, TickMark::Empty);
+		let picks = frames(&view, cx, |marks| marks.pick = 1, |marks| marks.picks);
+		assert!(picks[0] == (1., 0.), "the first row is picked and the second is not: {:?}", picks[0]);
+		assert!(picks[1..].iter().all(|(old, _)| *old == 0.), "the row that lost the pick still shows a check: {picks:?}");
+		let new: Vec<f32> = picks.iter().map(|(_, new)| *new).collect();
+		let (steepest_new, one_way) = steepest(&new);
+		assert!(one_way && steepest_new <= 0.1 + 1e-4 && (new[30] - 1.).abs() < 1e-4, "the new check moves {steepest_new} in a frame: {new:?}");
 	}
 
 	#[gpui_kit::test]

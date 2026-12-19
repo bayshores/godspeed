@@ -64,7 +64,7 @@ pub(crate) fn model_key(spec: ModelKeySpec<'_>, window: &mut Window, cx: &mut Ap
 		.child(div().flex_none().child(PixelIcon::new(PixelGlyph::Chevron).rotate(90).color(tokens.text.two)));
 
 	let pop = if !menu_open {
-		popup::host(HostSpec { id: menu_id, anchor: Anchor::TopRight, hang: false, on_open: None, on_key: None, tallest: None }, trigger, |_, _, _, _| div().into_any_element(), window, cx)
+		popup::host(HostSpec { id: menu_id, anchor: Anchor::TopRight, hang: false, on_release: false, on_open: None, on_key: None, tallest: None }, trigger, |_, _, _, _| div().into_any_element(), window, cx)
 	} else {
 		open_popover(page, menu_id, trigger, spec, window, cx)
 	};
@@ -140,13 +140,13 @@ fn open_popover(page: &'static str, menu_id: SharedString, trigger: Key, spec: M
 
 	let name = format!("menu:{menu_id}");
 	popup::host(
-		HostSpec { id: menu_id, anchor: Anchor::TopRight, hang: false, on_open: None, on_key: Some(on_key), tallest: None },
+		HostSpec { id: menu_id, anchor: Anchor::TopRight, hang: false, on_release: false, on_open: None, on_key: Some(on_key), tallest: None },
 		trigger,
 		move |control, phase, window, cx| {
 			if cursor.read(cx).open_gen != phase.open_gen {
 				cursor.update(cx, |cursor, _| *cursor = MenuCursor { lit: None, keyed: false, open_gen: phase.open_gen });
 			}
-			let host = RowHost { cursor: &cursor, control: &control, parent, stagger: None };
+			let host = RowHost { cursor: &cursor, control: &control, parent };
 			let rows = menu::render_rows(&name, &host, items, window, cx);
 			let model_list = v_flex().id(reg(&format!("scroll:{page}:model-list"))).w_full().max_h(cx.look().tokens.menu.row * MODEL_LIST_ROWS).overflow_y_scroll().child(rows).test_support();
 			let effort_well = active_effort_label.map(|active_label| {

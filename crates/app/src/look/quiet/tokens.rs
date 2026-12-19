@@ -294,8 +294,10 @@ pub(crate) fn moves() -> Moves {
 			lit_out: Move::ms(1000, leave),
 			turn: Move::ms(160, out),
 		},
-		pop: PopMoves { enter: Move::ms(160, out), travel: px(4.), leave: Move::ms(110, leave) },
-		dialog: DialogMoves { enter: Move::ms(220, out), rise: px(8.), dim: Move::ms(160, out), leave: Move::ms(110, leave) },
+		// Even enough that no frame at 120 a second changes a pop-up or a sheet by more than a tenth,
+		// and leaving is quicker than coming.
+		pop: PopMoves { enter: Move::ms(240, ease), travel: px(4.), leave: Move::ms(200, ease) },
+		dialog: DialogMoves { enter: Move::ms(240, ease), rise: px(8.), dim: Move::ms(240, ease), leave: Move::ms(200, ease) },
 		tint: Move::ms(600, ease),
 		backdrop: Move::ms(420, ease),
 		bar_lines: Move::ms(220, ease),

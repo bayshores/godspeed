@@ -271,7 +271,7 @@ pub(crate) fn ideas_card(spec: IdeasSpec, window: &mut Window, cx: &mut App) -> 
 	// Its side is picked once per opening, for its longest list, so a later longer list has room there.
 	let tallest = Some(px(MOST_H) + cx.look().tokens.menu.padding * 2.);
 	if !popup::is_shown(&id, cx) {
-		return Some(popup::host(HostSpec { id, anchor: Anchor::BottomLeft, hang: false, on_open: None, on_key: None, tallest }, trigger, |_, _, _, _| div().into_any_element(), window, cx));
+		return Some(popup::host(HostSpec { id, anchor: Anchor::BottomLeft, hang: false, on_release: false, on_open: None, on_key: None, tallest }, trigger, |_, _, _, _| div().into_any_element(), window, cx));
 	}
 	// Built only while the list is open: the deadlines' order and the chat's rows.
 	let list = targets(&facts, chat.as_ref(), gs_base::clock::now_ms());
@@ -319,7 +319,7 @@ pub(crate) fn ideas_card(spec: IdeasSpec, window: &mut Window, cx: &mut App) -> 
 	});
 	let name = format!("menu:{id}");
 	Some(popup::host(
-		HostSpec { id, anchor: Anchor::BottomLeft, hang: false, on_open: None, on_key: Some(on_key), tallest },
+		HostSpec { id, anchor: Anchor::BottomLeft, hang: false, on_release: false, on_open: None, on_key: Some(on_key), tallest },
 		trigger,
 		move |control, phase, window, cx| {
 			if aimed.read(cx).open_gen != phase.open_gen {
@@ -337,7 +337,7 @@ pub(crate) fn ideas_card(spec: IdeasSpec, window: &mut Window, cx: &mut App) -> 
 			if phase.open {
 				control.on_cancel(step, cx);
 			}
-			let host = RowHost { cursor: &cursor, control: &control, parent, stagger: None };
+			let host = RowHost { cursor: &cursor, control: &control, parent };
 			let layers = Layers { aims: &aims, page, name: &name, held: &held, host: &host };
 			let lists = sliding(&layers, &aimed, window, cx);
 			let look = {

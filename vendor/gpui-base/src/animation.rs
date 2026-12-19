@@ -1,3 +1,4 @@
+// Modified for godspeed: colors blend in RGB (NOTICE-MODIFICATIONS.md).
 use std::{rc::Rc, time::Duration};
 
 use gpui::{
@@ -125,16 +126,24 @@ impl Lerp for Point<Pixels> {
 }
 
 impl Lerp for Hsla {
-    /// Interpolate each channel linearly. Intended for transitions between
-    /// near-grayscale UI colors (e.g. text colors), where hue interpolation is
-    /// irrelevant.
+    // Modified for godspeed (colors blend in RGB): blending hue, saturation and lightness walked a
+    // slightly blue gray toward black through teal, green and olive. Red, green, blue and alpha
+    // move straight between the two colors, so no hue is passed through and two grays stay gray.
     fn lerp(&self, target: &Self, t: f32) -> Self {
-        Hsla {
-            h: self.h.lerp(&target.h, t),
-            s: self.s.lerp(&target.s, t),
-            l: self.l.lerp(&target.l, t),
-            a: self.a.lerp(&target.a, t),
+        // The ends are the colors themselves, not their trip through RGB.
+        if t <= 0.0 {
+            return *self;
         }
+        if t >= 1.0 {
+            return *target;
+        }
+        let (from, to) = (self.to_rgb(), target.to_rgb());
+        Hsla::from(gpui::Rgba {
+            r: from.r.lerp(&to.r, t),
+            g: from.g.lerp(&to.g, t),
+            b: from.b.lerp(&to.b, t),
+            a: from.a.lerp(&to.a, t),
+        })
     }
 }
 
