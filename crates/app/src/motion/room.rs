@@ -7,6 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Pixels, TestSupportExt as _, Window, div, px};
 
 use super::{Travel, inert, redraw_next_frame, to};
+use crate::kit::clipping;
 use crate::look::ActiveLook as _;
 
 /// How open a coming part's room is before the part starts to fade in.
@@ -36,6 +37,11 @@ impl Room {
 			last.update(cx, |last, _| *last = fade);
 			(fade, room)
 		});
+		// The fade ends on a frame that asks for no more, and the room's target turns only on the
+		// next: ask for it, so a gap never stays open in a window with nothing else to draw.
+		if !shown && fade <= 0. && room > 0. {
+			redraw_next_frame(window);
+		}
 		Room { shown, room, fade }
 	}
 
@@ -59,9 +65,12 @@ impl Room {
 		}
 		let key = cx.look().moves.key;
 		let measured = window.with_element_namespace(id.clone(), |window| window.use_keyed_state("measured", cx, |_, _| None::<Pixels>));
-		// The row's own height, measured as it is laid out: until then its box is as tall as it is.
+		// The row's own height, measured as it is laid out: until then its room is shut or at rest.
 		let own = *measured.read(cx);
-		let height = window.with_element_namespace(id.clone(), |window| own.map(|own| px(to("height", f32::from(own), key, Travel::Place, window, cx))));
+		let height = match own {
+			Some(own) => Some(px(window.with_element_namespace(id.clone(), |window| to("height", f32::from(own), key, Travel::Place, window, cx))) * self.room),
+			None => (self.room < 1.).then_some(px(0.)),
+		};
 		let inner = div().w_full().flex_none().on_children_prepainted(move |children, window, cx| {
 			let Some(own) = children.first().map(|child| child.size.height) else { return };
 			if *measured.read(cx) != Some(own) {
@@ -73,9 +82,9 @@ impl Room {
 			.relative()
 			.w_full()
 			.mt(-gap * (1. - self.room))
-			.when_some(height, |outer, height| outer.h(height * self.room).overflow_hidden())
+			.when_some(height, |outer, height| outer.h(height))
 			.when(self.fade < 1., |outer| outer.opacity(self.fade))
-			.child(inner.child(row));
+			.when(self.room > 0., |outer| outer.child(clipping(div().w_full().h_full(), &format!("{id}")).test_support().child(inner.child(row))));
 		let outer = if self.shown { outer } else { inert(outer) };
 		Some(outer.id(id.clone()).test_support().into_any_element())
 	}
@@ -86,7 +95,7 @@ mod tests {
 	use std::time::Duration;
 
 	use gpui_kit::component::v_flex;
-	use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+	use gpui_kit::test::TestWindowExt as _;
 	use gpui_kit::{Context, IntoElement, Render, TestAppContext, div};
 
 	use super::*;
