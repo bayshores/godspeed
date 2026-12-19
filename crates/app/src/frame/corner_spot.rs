@@ -76,7 +76,7 @@ impl SizeCache {
 		if let Some(sz) = self.whole {
 			return Some(sz);
 		}
-		let sz = size_of(card.clone().draw(None, cx)?.card, window, cx);
+		let sz = size_of(card.clone().draw(None, window, cx)?.card, window, cx);
 		self.whole = Some(sz);
 		Some(sz)
 	}
@@ -85,7 +85,7 @@ impl SizeCache {
 		if let Some(sz) = self.grown_whole {
 			return Some(sz);
 		}
-		let sz = size_of(card.clone().draw(Some(noop.clone()), cx)?.card, window, cx);
+		let sz = size_of(card.clone().draw(Some(noop.clone()), window, cx)?.card, window, cx);
 		self.grown_whole = Some(sz);
 		Some(sz)
 	}
@@ -208,12 +208,12 @@ impl CardModel {
 		h.finish()
 	}
 
-	fn draw(self, on_close: Option<OnAction>, cx: &App) -> Option<Drawn> {
+	fn draw(self, on_close: Option<OnAction>, window: &mut Window, cx: &mut App) -> Option<Drawn> {
 		match self {
 			Self::CheckResult(view) => Some(space_check_card(view, cx)),
 			Self::CheckOffer(view) => Some(space_check_offer_card(view, on_close, cx)),
 			Self::Gap(model) => Some(gap_card(model, on_close, cx)),
-			Self::Overdue(model) => overdue_notice(model, on_close, cx),
+			Self::Overdue(model) => overdue_notice(model, on_close, window, cx),
 			Self::Update(model) => update_banner(model, on_close, cx),
 			Self::OldSetup(model) => old_setup_notice(model, on_close, cx),
 		}
@@ -284,7 +284,7 @@ impl Frame {
 			let with_close = form == CardForm::Title && (opened || (held.had_close && animating));
 			held.had_close = with_close;
 			let grown_close = with_close.then(|| close.clone());
-			let Drawn { title, card } = held.card.clone().draw(grown_close.clone(), cx)?;
+			let Drawn { title, card } = held.card.clone().draw(grown_close.clone(), window, cx)?;
 			let title_size = sizes.title(title.clone(), title_max_w, &noop, window, cx);
 			let whole_size = if with_close {
 				sizes.grown_whole(&held.card, &noop, window, cx).unwrap_or(whole)
@@ -303,7 +303,7 @@ impl Frame {
 		});
 		let leaving = spot.leaving.as_ref().and_then(|held| {
 			let had_close = held.had_close.then(|| noop.clone());
-			Some(SpotCard { card: held.card.clone().draw(had_close, cx)?, pop: held.pop, stand: held.stand, on_open: None, on_close: None })
+			Some(SpotCard { card: held.card.clone().draw(had_close, window, cx)?, pop: held.pop, stand: held.stand, on_open: None, on_close: None })
 		});
 		let keeps_room = shown.is_some() || (leaving.is_some() && follows);
 		// The page keeps the room the card rests in: the title's while it rests as its title or is

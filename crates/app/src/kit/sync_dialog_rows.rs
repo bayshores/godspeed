@@ -2,8 +2,7 @@
 
 use std::rc::Rc;
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, ElementId, Entity, SharedString, Window, div, px};
 use gs_core::spaces::linked_folder::folder_source;
@@ -12,7 +11,7 @@ use gs_core::spaces::sync_overview::{ManualReminder, SpaceSyncMode, SpaceSyncSta
 use super::ctl;
 use super::files_in::{DropSpec, drop_zone};
 use super::keys::{Key, KeyKind};
-use super::marks::square;
+use super::marks::{check_box, square};
 use super::pixel;
 use super::sync_dialog::{PAGE, SyncDialogView, small_plate_key};
 use super::words::{Role, TipPlace, Words};
@@ -31,36 +30,14 @@ pub(super) fn space_row(space: &SpaceSyncStatus, view: &SyncDialogView<'_>, wind
 	}
 }
 
-/// A 16 px checkbox whose fill and checkmark fade smoothly via `motion::to` (`moves.done.check`,
-/// `Travel::Tone`, 0 frames at rest, respecting reduced motion).
-fn animated_check_box(id: ElementId, checked: bool, window: &mut Window, cx: &mut App) -> Div {
-	let (on, off, mark, radius, mv) = {
-		let look = cx.look();
-		(look.tokens.bar.ink, look.tokens.bar.border, look.tokens.bar.fill, look.tokens.radius.mark_key, look.moves.done.check)
-	};
-	let (bg, mark_op) = window.with_element_namespace(id, |window| {
-		let bg = motion::to("bg", if checked { on } else { off }, mv, Travel::Tone, window, cx);
-		let op = motion::to("mark", if checked { 1. } else { 0. }, mv, Travel::Tone, window, cx).clamp(0., 1.);
-		(bg, op)
-	});
-	div()
-		.size(px(16.))
-		.flex_none()
-		.rounded(radius)
-		.bg(bg)
-		.flex()
-		.items_center()
-		.justify_center()
-		.children((mark_op > 0.01).then(|| Icon::new(IconName::Check).size(px(11.)).text_color(mark.opacity(mark_op))))
-}
-
 /// Space-level select-all checkbox whose 16 px mark sits flush at the card's left content edge,
 /// sharing one vertical left rail with file checkboxes underneath and non-checkbox space squares.
 fn space_checkbox(space: &SpaceSyncStatus, all_checked: bool, disabled: bool, frame: &Entity<Frame>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let frame = frame.clone();
 	let space_id = space.space_id.clone();
 	let ids: Vec<String> = space.items.iter().map(|i| i.file_id.clone()).collect();
-	let cb = animated_check_box(ElementId::Name(format!("sync-cb:space:{}", space.space_id).into()), all_checked, window, cx);
+	let bar = cx.look().tokens.bar;
+	let cb = check_box(ElementId::Name(format!("sync-cb:space:{}", space.space_id).into()), all_checked, (bar.ink, bar.border, bar.fill), None, window, cx);
 	let mut key = Key::new(ctl(PAGE, &format!("space-cb-{}", space.space_id)), KeyKind::Bar)
 		.size(cx.look().tokens.size.key)
 		.ml(px(-12.))
@@ -350,7 +327,7 @@ fn file_row(space_id: &str, item: &SyncFileItem, has_size_col: bool, view: &Sync
 	});
 
 	let cb_ns = ElementId::Name(format!("sync-cb:file:{space_id}:{}", item.file_id).into());
-	let cb = animated_check_box(cb_ns.clone(), checked, window, cx);
+	let cb = check_box(cb_ns.clone(), checked, (bar.ink, bar.border, bar.fill), None, window, cx);
 	let name_color = window.with_element_namespace(cb_ns, |window| {
 		motion::to("ink", if checked { bar.ink } else { bar.muted }, ink_mv, Travel::Tone, window, cx)
 	});

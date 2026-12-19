@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::{Rc, Weak};
 use std::sync::{Arc, LazyLock};
+use std::time::Duration;
 
 use gpui_kit::base::{ElementExt as _, SelectableText};
 use gpui_kit::prelude::*;
@@ -16,6 +17,8 @@ use super::fade_end::fading;
 use crate::look::ActiveLook as _;
 use crate::look::glass::Glass;
 use crate::look::tokens::{Tokens, TypeRole, TypeScale};
+use crate::motion::Travel;
+use crate::motion::moment::Moment;
 
 /// Old-style proportional figures for editorial reading prose.
 static PROSE_NUMERALS: LazyLock<FontFeatures> = LazyLock::new(|| FontFeatures(Arc::new(vec![("onum".into(), 1), ("pnum".into(), 1)])));
@@ -522,9 +525,9 @@ pub(crate) fn placed_tooltip(text: SharedString, anchor: Bounds<Pixels>, place: 
 	match place {
 		TipPlace::BelowBarAuto => {
 			let bar_bottom = super::popup::bar_edge(anchor, window, cx).unwrap_or(anchor.bottom());
-			AnyView::from(cx.new(|_| PlacedTip { text, anchor, place: TipPlace::BelowBar(bar_bottom) }))
+			AnyView::from(cx.new(|cx| PlacedTip { text, anchor, place: TipPlace::BelowBar(bar_bottom), born: Moment::now(cx) }))
 		}
-		TipPlace::Default | TipPlace::AboveWithin | TipPlace::BelowBar(_) => AnyView::from(cx.new(|_| PlacedTip { text, anchor, place })),
+		TipPlace::Default | TipPlace::AboveWithin | TipPlace::BelowBar(_) => AnyView::from(cx.new(|cx| PlacedTip { text, anchor, place, born: Moment::now(cx) })),
 	}
 }
 
@@ -578,10 +581,14 @@ struct PlacedTip {
 	text: SharedString,
 	anchor: Bounds<Pixels>,
 	place: TipPlace,
+	/// When the tip came up, which its fade-in counts from.
+	born: Moment,
 }
 
 impl Render for PlacedTip {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		// Tells gpui this tip draws something, which keeps the next one warm (`docs/gpui-vendored.md`).
+		window.tooltip_has_content();
 		let text_w = line_width(&self.text, Role::Small, false, true, window, cx);
 		let tokens = &cx.look().tokens;
 		let bar = &tokens.bar;
@@ -652,7 +659,8 @@ impl Render for PlacedTip {
 				}
 			}
 		};
-		div().size(px(0.)).child(placed)
+		let fade = self.born.at(cx.look().moves.tip, Duration::ZERO, Travel::Tone, window, cx);
+		div().size(px(0.)).opacity(fade).child(placed)
 	}
 }
 
@@ -852,5 +860,193 @@ mod headless_tests {
 		assert!(foot_right.bottom() < px(290.) && foot_right.right() <= px(400.), "above the pointer, inside the right side: {foot_right:?}");
 		let left = tip_at(point(px(2.), px(100.)));
 		assert!(left.left() >= px(8.), "kept off the left side: {left:?}");
+	}
+
+	/// Two tipped boxes side by side, and words that fit below them, in a 400 by 300 window, for the
+	/// tips' delay and warm-up.
+	#[cfg(target_os = "macos")]
+	struct TwoTips;
+
+	#[cfg(target_os = "macos")]
+	impl Render for TwoTips {
+		fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+			let tipped = |name: &'static str, left: f32| div().id(name).absolute().left(px(left)).top(px(0.)).w(px(150.)).h(px(100.)).tooltip(move |window, cx| tip(name, window, cx));
+			// Words that fit their room, whose tip is empty.
+			let ink = cx.look().tokens.text.one;
+			let fits = div().absolute().left(px(0.)).top(px(150.)).w(px(90.)).flex().child(Words::new("Notes", Role::Ui, ink).named("t", "fits").cut());
+			div().size_full().child(tipped("first", 0.)).child(tipped("second", 200.)).child(fits)
+		}
+	}
+
+	/// The two boxes' window, its pointer, and what the tips look like, driven by the test clock.
+	#[cfg(target_os = "macos")]
+	struct Pointer {
+		cx: gpui_kit::HeadlessAppContext,
+		window: gpui_kit::AnyWindowHandle,
+	}
+
+	#[cfg(target_os = "macos")]
+	impl Pointer {
+		fn new() -> Pointer {
+			let mut cx = headless::context();
+			let (window, _) = headless::open(&mut cx, size(px(400.), px(300.)), |_, cx| cx.new(|_| TwoTips));
+			let mut pointer = Pointer { cx, window };
+			pointer.draw();
+			pointer
+		}
+
+		fn draw(&mut self) {
+			use gpui_kit::test::TestWindowExt as _;
+			self.cx.run_until_parked();
+			self.cx.update_window(self.window, |_, window, cx| window.render_frame(cx)).unwrap();
+		}
+
+		fn wait(&mut self, ms: u64) {
+			self.cx.background_executor.advance_clock(std::time::Duration::from_millis(ms));
+			self.draw();
+		}
+
+		/// Moves the pointer to `at` and draws the frame that answers it.
+		fn move_to(&mut self, at: gpui_kit::Point<Pixels>) {
+			use gpui_kit::{MouseMoveEvent, PlatformInput};
+			self.cx.update_window(self.window, |_, window, cx| window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position: at, ..Default::default() }), cx)).unwrap();
+			self.draw();
+		}
+
+		/// A press and release at `at`.
+		fn press(&mut self, at: gpui_kit::Point<Pixels>) {
+			use gpui_kit::MouseButton;
+			use gpui_kit::test::TestEventExt as _;
+			self.cx.update_window(self.window, |_, window, cx| window.pointer_down(at, MouseButton::Left, cx)).unwrap();
+			self.cx.update_window(self.window, |_, window, cx| window.pointer_up(at, MouseButton::Left, cx)).unwrap();
+			self.draw();
+		}
+
+		fn shows_a_tip(&mut self) -> bool {
+			use gpui_kit::test::TestWindowExt as _;
+			self.cx.update_window(self.window, |_, window, _| window.try_find(ElementId::Name("cut-tip:card".into())).is_some()).unwrap()
+		}
+	}
+
+	#[cfg(target_os = "macos")]
+	const FIRST: gpui_kit::Point<Pixels> = point(px(50.), px(50.));
+	#[cfg(target_os = "macos")]
+	const SECOND: gpui_kit::Point<Pixels> = point(px(250.), px(50.));
+	#[cfg(target_os = "macos")]
+	const FITS: gpui_kit::Point<Pixels> = point(px(20.), px(160.));
+	#[cfg(target_os = "macos")]
+	const NOWHERE: gpui_kit::Point<Pixels> = point(px(200.), px(250.));
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn the_first_tip_waits_half_a_second_after_the_pointer_comes() {
+		let mut pointer = Pointer::new();
+		pointer.move_to(FIRST);
+		pointer.wait(499);
+		assert!(!pointer.shows_a_tip(), "a tip showed before 500 ms");
+		pointer.wait(2);
+		assert!(pointer.shows_a_tip(), "no tip showed after 500 ms");
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn a_tip_asked_for_while_another_is_up_or_within_a_second_of_one_closing_opens_at_once() {
+		let mut pointer = Pointer::new();
+		pointer.move_to(FIRST);
+		pointer.wait(600);
+		pointer.move_to(SECOND);
+		assert!(pointer.shows_a_tip(), "the next tip waited though one was up");
+		pointer.move_to(NOWHERE);
+		assert!(!pointer.shows_a_tip(), "a tip stayed after the pointer left");
+		pointer.wait(900);
+		pointer.move_to(FIRST);
+		assert!(pointer.shows_a_tip(), "a tip 900 ms after one closed waited");
+		pointer.move_to(NOWHERE);
+		pointer.wait(1100);
+		pointer.move_to(SECOND);
+		assert!(!pointer.shows_a_tip(), "a tip 1.1 s after one closed opened at once");
+		pointer.wait(501);
+		assert!(pointer.shows_a_tip(), "a cold tip never showed");
+	}
+
+	/// How far the tip under `at`, 400 by 300, is from its window's background, summed.
+	#[cfg(target_os = "macos")]
+	fn tip_weight(pointer: &mut Pointer, frame: usize) -> f32 {
+		use gpui_kit::test::TestWindowExt as _;
+		let card = pointer.cx.update_window(pointer.window, |_, window, _| window.find(ElementId::Name("cut-tip:card".into())).bounds()).unwrap();
+		let picture = headless::picture(&mut pointer.cx, pointer.window, &format!("tip-fade-{frame:02}"));
+		let to_pixel = |at: Pixels| (f32::from(at) * picture.scale).round() as u32;
+		let background = *picture.image.get_pixel(0, 0);
+		let mut weight = 0_f32;
+		for y in to_pixel(card.top())..to_pixel(card.bottom()).min(picture.image.height()) {
+			for x in to_pixel(card.left())..to_pixel(card.right()).min(picture.image.width()) {
+				weight += picture.image.get_pixel(x, y).0.iter().zip(background.0).map(|(a, b)| f32::from(a.abs_diff(b))).sum::<f32>();
+			}
+		}
+		weight
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn a_tip_fades_in_by_a_tenth_a_frame_at_most() {
+		let mut pointer = Pointer::new();
+		pointer.move_to(FIRST);
+		pointer.wait(500);
+		let mut weights = vec![tip_weight(&mut pointer, 0)];
+		for frame in 1..=20 {
+			pointer.cx.background_executor.advance_clock(std::time::Duration::from_micros(8333));
+			pointer.draw();
+			weights.push(tip_weight(&mut pointer, frame));
+		}
+		let whole = weights[20];
+		let shares: Vec<f32> = weights.iter().map(|weight| weight / whole).collect();
+		assert!(shares[0] < 0.2, "the tip is already there when it comes: {shares:?}");
+		assert!(shares[6] > 0.2 && shares[6] < 0.85, "the tip is not part way in at 50 ms: {shares:?}");
+		let steepest = shares.windows(2).map(|pair| pair[1] - pair[0]).fold(0_f32, f32::max);
+		assert!(steepest <= 0.1, "the tip changes {steepest} of its look in one frame: {shares:?}");
+		assert!((shares[20] - 1.).abs() < 1e-3);
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn words_that_fit_draw_no_tip_and_leave_the_next_tip_waiting() {
+		let mut pointer = Pointer::new();
+		pointer.move_to(FITS);
+		pointer.wait(600);
+		assert!(!pointer.shows_a_tip(), "words that fit showed a tip");
+		pointer.move_to(FIRST);
+		assert!(!pointer.shows_a_tip(), "an empty tip warmed the next one");
+		pointer.wait(501);
+		assert!(pointer.shows_a_tip(), "the tip never came");
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn going_back_to_the_first_part_after_a_warm_tip_fades_a_new_tip_in() {
+		let mut pointer = Pointer::new();
+		pointer.move_to(FIRST);
+		pointer.wait(700);
+		let first_whole = tip_weight(&mut pointer, 100);
+		pointer.move_to(SECOND);
+		pointer.wait(300);
+		pointer.move_to(FIRST);
+		let first_again = tip_weight(&mut pointer, 101);
+		assert!(first_again < first_whole * 0.5, "the first part's old tip came back at full strength: {first_again} against {first_whole}");
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn a_press_that_takes_a_tip_away_leaves_the_next_one_waiting() {
+		let mut pointer = Pointer::new();
+		pointer.move_to(FIRST);
+		pointer.wait(600);
+		pointer.press(FIRST);
+		assert!(!pointer.shows_a_tip(), "the tip stayed through a press");
+		pointer.move_to(point(px(51.), px(51.)));
+		assert!(!pointer.shows_a_tip(), "a nudge after a press brought the tip back at once");
+		pointer.wait(499);
+		assert!(!pointer.shows_a_tip());
+		pointer.wait(2);
+		assert!(pointer.shows_a_tip(), "the tip never came back");
 	}
 }

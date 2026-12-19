@@ -173,7 +173,7 @@ pub(crate) fn foot_bar(model: &GraphModel, info: FootInfo<'_>, layout: &FootLayo
 				}
 				Part::AllSpaces => {
 					let m = model.clone();
-					(action_keys, part.width(&[], window, cx), None, Rc::new(move |_, _, cx| all_spaces_key(&m, cx)))
+					(action_keys, part.width(&[], window, cx), None, Rc::new(move |_, window, cx| all_spaces_key(&m, window, cx)))
 				}
 				Part::Reset => {
 					let m = model.clone();
@@ -284,15 +284,16 @@ fn all_facts_key(model: &GraphModel, cx: &App) -> AnyElement {
 }
 
 /// On, it shows every open space and Unsorted with the open one; it is not kept past the Graph.
-fn all_spaces_key(model: &GraphModel, cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
+fn all_spaces_key(model: &GraphModel, window: &mut Window, cx: &mut App) -> AnyElement {
 	let (page, on) = (model.page.clone(), model.all_spaces);
+	let mark = on_off(ElementId::Name("on-off:all-spaces".into()), if on { TickMark::Checked } else { TickMark::Empty }, window, cx);
+	let tokens = &cx.look().tokens;
 	Key::new(ctl(PAGE, "all-spaces"), KeyKind::Tile)
 		.w_full()
 		.h(tokens.size.key)
 		.px(px(16.))
 		.gap(px(8.))
-		.child(on_off(if on { TickMark::Checked } else { TickMark::Empty }, cx))
+		.child(mark)
 		.child(Words::new(Part::AllSpaces.label(), Role::Key, tokens.text.one).named(PAGE, "all-spaces-label"))
 		.on_click(move |_, _, cx| page.update(cx, |g, cx| g.set_all_spaces(!on, cx)))
 		.into_any_element()

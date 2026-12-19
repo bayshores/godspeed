@@ -1,4 +1,4 @@
-// Modified for godspeed: paint transform, disabled semantics (NOTICE-MODIFICATIONS.md).
+// Modified for godspeed: paint transform, disabled semantics, warm tooltip (NOTICE-MODIFICATIONS.md).
 //! Div is the central, reusable element that most GPUI trees will be built from.
 //! It functions as a container for other elements, and provides a number of
 //! useful features for laying out and styling its children as well as binding
@@ -3817,6 +3817,8 @@ pub(crate) fn clear_active_tooltip_if_not_hoverable(
     };
     if should_clear {
         active_tooltip.borrow_mut().take();
+        // Modified for godspeed (warm tooltip): only a press or a scroll gets here.
+        window.cool_tooltips();
         window.refresh();
     }
 }
@@ -4002,6 +4004,18 @@ fn handle_tooltip_mouse_move(
         Action::CancelShow => {
             // Cancel waiting to show tooltip when it is no longer hovered.
             active_tooltip.borrow_mut().take();
+        }
+        // Modified for godspeed (warm tooltip): a tip asked for while another shows, or just
+        // after one, opens at once.
+        Action::ScheduleShow if window.tooltip_is_warm(cx) => {
+            show_tooltip(
+                active_tooltip,
+                build_tooltip,
+                check_is_hovered_during_prepaint,
+                None,
+                window,
+                cx,
+            );
         }
         Action::ScheduleShow => {
             let delayed_show_task = window.spawn(cx, {

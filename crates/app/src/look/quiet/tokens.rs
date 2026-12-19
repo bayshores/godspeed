@@ -273,13 +273,17 @@ pub(crate) fn moves() -> Moves {
 		column_open: Move::ms(220, out),
 		column_close: Move::ms(220, leave),
 		meter: MeterMoves { first: Move::ms(420, out), apart: Duration::from_millis(20), glide: Move::ms(420, out) },
-		done: DoneMoves { check: Move::ms(160, out) },
+		// Even, so no frame of the fade changes the mark by more than a tenth.
+		done: DoneMoves { check: Move::ms(160, Curve::Linear) },
 		glide: Move::ms(220, out),
 		focus: Move::ms(110, out),
 		key: Move::ms(240, ease),
 		arrive: Move::ms(160, out),
 		rise: Rise { enter: Move::ms(240, ease), by: px(4.) },
 		turn: Move::ms(160, out),
+		// Even, and long enough that the glass and the words, each fading, change the drawn tip by
+		// no more than a tenth in a frame.
+		tip: Move::ms(140, Curve::Linear),
 		lesson: LessonMoves {
 			wait: Move::ms(240, ease),
 			rise: px(8.),

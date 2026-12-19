@@ -40,6 +40,19 @@ gpui shapes text in runs and starts a new run wherever the color changes, so no 
 |---|---|
 | `src/text_system.rs` | `shapes_as_one`: colors that differ only in alpha, the underline's, the strikethrough's and the background's included, do not start a new shaping run, in `shape_text` and in the runs `layout_line` shapes. |
 
+## Warm tooltip
+
+A tooltip waits 500 ms after the pointer comes onto its element. One asked for while another that shows something is on the screen, or within 1 s after one went off it, opens at once, as macOS's do. A press or a scroll that takes a tooltip away does not warm: the next one waits.
+
+GPUI Base's `TooltipOverlay` was not used instead. It has no trigger the app can put on its parts, and its warm window is its grace period, the time a tip stays after the pointer leaves, so a tip that lingers 1 s could not also be one that fades out in 110 ms. Moving the app's 70 or so tips onto it would also mean new placement for each.
+
+| Where | Change |
+|---|---|
+| `src/window.rs` | `TooltipWarmth`: a frame that drew a tooltip with content, and then one that does not, notes the time a tooltip went, whatever way it went (the pointer left, its part stopped being drawn). `Window::tooltip_has_content`, which a tooltip's render calls so one that draws nothing (words that fit) warms nothing. `Window::tooltip_is_warm`. `prepaint_tooltip` still checks every earlier request after it has drawn one, so a part no longer hovered clears its tooltip. |
+| `src/elements/div.rs` | `handle_tooltip_mouse_move` shows a warm tooltip at once instead of scheduling it. A press or a scroll that clears a tooltip calls `Window::cool_tooltips`, so its going does not warm. |
+
+The tests are in godspeed's app, `crates/app/src/kit/words.rs`: `the_first_tip_waits_half_a_second_after_the_pointer_comes`, `a_tip_asked_for_while_another_is_up_or_within_a_second_of_one_closing_opens_at_once`, `words_that_fit_draw_no_tip_and_leave_the_next_tip_waiting`, `going_back_to_the_first_part_after_a_warm_tip_fades_a_new_tip_in` and `a_press_that_takes_a_tip_away_leaves_the_next_one_waiting`.
+
 ## Disabled semantics
 
 gpui has no way to tell assistive technology that a control takes no input, so a disabled key read as one that does.
