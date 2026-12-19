@@ -13,7 +13,6 @@ use crate::kit::pixel;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
-use crate::look::tint::mix;
 use crate::motion::{self, Travel};
 use crate::pages::lesson::{Asking, LessonPage};
 
@@ -167,20 +166,20 @@ pub(super) fn how_sure(page: &Entity<LessonPage>, asking: &Asking, width: Pixels
 
 fn sure_block(page: &Entity<LessonPage>, asking: &Asking, level: usize, window: &mut Window, cx: &mut App) -> AnyElement {
 	let lit = asking.sure.is_some_and(|sure| level <= sure);
-	let (fill, other, key_h, block_radius): (Hsla, Hsla, _, _) = {
+	let (fill, key_h, block_radius): (Hsla, _, _) = {
 		let tokens = &cx.look().tokens;
-		let (on, off) = (tokens.text.one, tokens.surface.border);
-		(if lit { on } else { off }, if lit { off } else { tokens.text.two }, tokens.size.key, tokens.radius.block)
+		(if lit { tokens.text.one } else { tokens.surface.border }, tokens.size.key, tokens.radius.block)
 	};
 	let id = ctl("lesson", &format!("sure-{level}"));
 	if asking.sent.is_some() {
 		let block = div().relative().w(px(28.)).h(px(16.)).child(pixel::notched_backdrop(fill, None));
 		return div().id(reg(&format!("lesson:sure-{level}"))).child(block).test_support().into_any_element();
 	}
-	// Held, a block takes half a step toward the other tone: a lit one dims, a dim one brightens.
+	// Held, a lit block steps toward the glass and a dim one takes the press's white.
 	let hold = Hold::new(&id, window, cx);
 	let held = hold.amount(window, cx);
-	let block = div().relative().w(px(28.)).h(px(16.)).child(pixel::notched_backdrop(mix(fill, other, 0.5 * held), None));
+	let shown = if lit { press::solid_step(fill, held, cx) } else { press::pressed_fill(fill, fill, held, cx) };
+	let block = div().relative().w(px(28.)).h(px(16.)).child(pixel::notched_backdrop(shown, None));
 	let block = glass::scaled(block, press::scale(held, cx));
 	let (page, tip) = (page.clone(), format!("{level}, {}", CONFIDENCE_WORDS[level - 1]));
 	let aria_label = tip.clone();

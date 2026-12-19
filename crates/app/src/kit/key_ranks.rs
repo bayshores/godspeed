@@ -71,9 +71,13 @@ pub(super) fn animate_key(input: &RankInput<'_>, over: bool, pressed_down: bool,
 		let mv = if over { hover.enter } else { hover.leave };
 		let hover_t = motion::to("hover", if over { 1. } else { 0. }, mv, Travel::Tone, window, cx).clamp(0., 1.);
 		let push = cx.look().tokens.glass.push;
-		// A list's sliding fill draws its own hover; the open tab's lit glass does not, so the
-		// pointer's white lies over it.
-		let shown = if input.picked && input.slid && input.kind != KeyKind::BarTile { rest } else { pushed(rest, &push, hover_t + held) };
+		// A list's sliding fill draws its own hover and is the open tab's lit glass, so the key adds
+		// only the press's white over it.
+		let shown = if input.picked && input.slid && input.kind != KeyKind::BarTile {
+			if held > 0. { Glass { fill: gpui_kit::white().opacity(press::white_over_hover(held, cx)), ..rest } } else { rest }
+		} else {
+			pushed(rest, &push, hover_t + held)
+		};
 		let share = input.fill_share;
 		let fade = |tone: Hsla| tone.opacity(share);
 		let glass = Glass { fill: fade(shown.fill), tint: shown.tint.map(fade), rim: shown.rim.map(|rim| Rim { top: fade(rim.top), bottom: fade(rim.bottom) }), ..shown };
@@ -166,8 +170,10 @@ mod tests {
 		assert_eq!(settled(KeyKind::Row, (false, false, false, false), None).fill.a, 0.);
 		assert!((settled(KeyKind::Row, (false, false, true, false), None).fill.a - 0.10).abs() < 1e-3);
 		assert!(settled(KeyKind::Bar, (true, false, false, false), None).fill.a > 0.14);
-		let slid = settled(KeyKind::Bar, (true, true, true, true), None);
+		let slid = settled(KeyKind::Bar, (true, true, true, false), None);
 		assert_eq!(slid.fill.a, 0., "a picked key under a sliding fill draws nothing of its own");
+		let held = settled(KeyKind::Bar, (true, true, true, true), None);
+		assert!((held.fill.a - 0.08).abs() < 1e-3, "held, it adds only the press's white over the sliding fill");
 	}
 
 	#[test]

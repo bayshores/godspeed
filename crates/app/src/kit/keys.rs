@@ -54,6 +54,8 @@ pub(crate) const DISABLED: f32 = 0.62;
 struct Pointer {
 	over: bool,
 	held: bool,
+	/// While held, the pointer is still inside the key; a press dragged off lets go.
+	inside: bool,
 }
 
 type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -191,7 +193,7 @@ impl Key {
 
 	/// A key that is all picture: the pointer and a press show as white over it, drawn by `shape` in
 	/// that tone (a box that fills the key and takes its corners).
-	pub(crate) fn veiled(self, shape: impl FnOnce(Hsla) -> AnyElement + 'static) -> Key {
+	pub(crate) fn white_wash(self, shape: impl FnOnce(Hsla) -> AnyElement + 'static) -> Key {
 		self.content_with_wash(move |wash, cx| shape(washed_white(wash, cx)))
 	}
 
@@ -336,8 +338,10 @@ impl RenderOnce for Key {
 		}
 		let radius = self.corner.unwrap_or(cx.look().tokens.radius.key);
 		let pointer = window.use_keyed_state(self.id.clone(), cx, |_, _| Pointer::default());
-		let Pointer { over, held } = if self.disabled { Pointer::default() } else { *pointer.read(cx) };
-		let pressed_down = !self.disabled && (held || self.pending);
+		let Pointer { over, held, inside } = if self.disabled { Pointer::default() } else { *pointer.read(cx) };
+		// gpui reports no hover under a press, so a key held with the pointer inside it is still under the pointer.
+		let over = over || (held && inside);
+		let pressed_down = !self.disabled && ((held && inside) || self.pending);
 		let keys = self.focus.clone().unwrap_or_else(|| focus::handle(&self.id, window, cx));
 		let shows_own = !self.disabled && (over || focus::within(&keys, window, cx));
 		let input = RankInput { id: &self.id, kind: self.kind, picked: self.picked, slid: self.slid, fill_share: self.fill_share, radius, custom_fill: self.custom_fill };
@@ -463,7 +467,7 @@ fn wire_pointer(key: gpui_kit::Stateful<Div>, pointer: &gpui_kit::Entity<Pointer
 		}
 		return key;
 	}
-	press::wire(key.cursor_pointer(), set(|p, on| p.held = on), stop_drag).on_mouse_exit(move |_, _, cx| over(false, cx))
+	press::wire(key.cursor_pointer(), (set(|p, on| p.held = on), set(|p, on| p.inside = on)), stop_drag).on_mouse_exit(move |_, _, cx| over(false, cx))
 }
 
 fn apply_a11y(

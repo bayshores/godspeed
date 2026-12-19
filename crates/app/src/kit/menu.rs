@@ -300,11 +300,6 @@ fn menu_row(host: &RowHost<'_>, (index, back, closes): (usize, bool, bool), item
 		.when(picked, |row| row.child(pixel::notched_backdrop(row_hover, None)))
 		.children(press_wash)
 		.child(scaled(inner, press::scale(held, cx)))
-		.on_hover(move |over, _, cx| {
-			if cursor.update(cx, |cursor, _| cursor.pointer(index, *over, false)) {
-				cx.notify(parent);
-			}
-		})
 		.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
 		.on_click(move |_, window, cx| {
 			if closes {
@@ -312,7 +307,13 @@ fn menu_row(host: &RowHost<'_>, (index, back, closes): (usize, bool, bool), item
 			}
 			on_pick(window, cx);
 		});
-	hold.wire(row).test_support().into_any_element()
+	hold.wire_hover(row, move |over, cx| {
+		if cursor.update(cx, |cursor, _| cursor.pointer(index, over, false)) {
+			cx.notify(parent);
+		}
+	})
+	.test_support()
+	.into_any_element()
 }
 
 /// A list's head that takes no press: its square (a space's color) and its name at row size in

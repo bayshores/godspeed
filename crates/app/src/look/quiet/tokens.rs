@@ -188,7 +188,7 @@ fn glass_looks(color: Hsla) -> GlassLooks {
 		list_row: part(white(0.), None, None, 12.),
 		panel: Glass::panel(black(0.20), None, rim(0.18, 0.05), px(22.)),
 		danger: Glass { fill: hex(0xa83232).opacity(0.40), ..tile },
-		push: Push { hover: 0.10, press: 0.18, rim: Rim { top: white(0.18), bottom: white(0.05) }, tile_scale: 0.985 },
+		push: Push { hover: 0.10, press: 0.18, rim: Rim { top: white(0.18), bottom: white(0.05) }, tile_scale: 0.985, solid_step: 0.18 },
 	}
 }
 

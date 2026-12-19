@@ -175,7 +175,7 @@ fn render_inline_diagram(spec: InlineDiagram<'_>, window: &mut Window, cx: &mut 
 		.corner(radius)
 		.bg(well)
 		.overflow_hidden()
-		.veiled(move |tone| div().absolute().inset_0().rounded(radius).bg(tone).into_any_element())
+		.white_wash(move |tone| div().absolute().inset_0().rounded(radius).bg(tone).into_any_element())
 		.child(img(ImageSource::Render(image)).w(px(disp_w)).h(px(disp_h)))
 		.on_click(move |_, window, cx| {
 			let src = click_src.clone();

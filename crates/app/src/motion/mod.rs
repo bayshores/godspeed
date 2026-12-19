@@ -18,7 +18,7 @@ use gpui_kit::base::{Easing, Interpolate, ReducedMotion, Transition, TransitionI
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, ElementId, Window};
 
-use crate::look::moves::{Curve, Move, Press};
+use crate::look::moves::{Curve, Move};
 
 /// Under reduced motion a tone still fades, this long at most.
 const REDUCED_FADE: Duration = Duration::from_millis(100);
@@ -104,14 +104,6 @@ pub(crate) fn inert(el: Div) -> Div {
 	})
 }
 
-/// How far a key is pressed, from 0 at rest to 1 held down: it eases down with `press.down` and
-/// releases with `press.back` (non-bouncing ease-out). Under reduced motion it snaps at once.
-pub(crate) fn pressed(held: bool, press: &Press, window: &mut Window, cx: &mut App) -> f32 {
-	let target = if held { 1. } else { 0. };
-	let mv = if held { press.down } else { press.back };
-	to("press", target, mv, Travel::Place, window, cx)
-}
-
 #[cfg(test)]
 mod tests {
 	use gpui_kit::{Context, IntoElement, Render, TestAppContext, div};
@@ -166,70 +158,6 @@ mod tests {
 			assert_eq!(under_reduced_motion(short, Travel::Tone, cx).length, short.length);
 			assert_eq!(under_reduced_motion(Move::ms(400, Curve::Linear), Travel::Tone, cx).length, REDUCED_FADE);
 		});
-	}
-
-	struct Pressing {
-		held: bool,
-		value: f32,
-	}
-
-	impl Render for Pressing {
-		fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-			self.value = pressed(self.held, &quiet::moves().press, window, cx);
-			div()
-		}
-	}
-
-	#[gpui_kit::test]
-	fn under_reduced_motion_a_key_lets_go_at_once(cx: &mut TestAppContext) {
-		cx.update(|cx| cx.set_reduce_motion(true));
-		let (view, cx) = cx.add_window_view(|_, _| Pressing { held: true, value: -1. });
-		let draw = |cx: &mut gpui_kit::VisualTestContext| {
-			cx.update(|window, cx| {
-				window.refresh();
-				window.draw(cx).clear(cx);
-			});
-		};
-		draw(cx);
-		assert_eq!(cx.update(|_, cx| view.read(cx).value), 1.);
-		view.update(cx, |pressing, _| pressing.held = false);
-		draw(cx);
-		assert_eq!(cx.update(|_, cx| view.read(cx).value), 0., "the key's words do not spring back");
-	}
-
-	#[gpui_kit::test]
-	fn press_eases_down_and_releases_in_100_ms_without_bounce_or_overshoot(cx: &mut TestAppContext) {
-		cx.update(|cx| cx.set_reduce_motion(false));
-		let (view, cx) = cx.add_window_view(|_, _| Pressing { held: false, value: -1. });
-		let draw = |cx: &mut gpui_kit::VisualTestContext| {
-			cx.update(|window, cx| {
-				window.refresh();
-				window.draw(cx).clear(cx);
-			});
-		};
-		draw(cx);
-		assert_eq!(cx.update(|_, cx| view.read(cx).value), 0.);
-		view.update(cx, |p, _| p.held = true);
-		draw(cx);
-		for step in 0..6 {
-			cx.executor().advance_clock(Duration::from_millis(20));
-			draw(cx);
-			let val = cx.update(|_, cx| view.read(cx).value);
-			assert!((0. ..=1.).contains(&val), "press down step {step} overshot range: {val}");
-		}
-		assert!((cx.update(|_, cx| view.read(cx).value) - 1.).abs() < 1e-4, "press down should finish by 100 ms");
-		view.update(cx, |p, _| p.held = false);
-		draw(cx);
-		let mut prev = 1.0_f32;
-		for step in 0..6 {
-			cx.executor().advance_clock(Duration::from_millis(20));
-			draw(cx);
-			let val = cx.update(|_, cx| view.read(cx).value);
-			assert!((0. ..=1.).contains(&val), "press release step {step} bounced out of range: {val}");
-			assert!(val <= prev + 1e-4, "press release bounced upward from {prev} to {val}");
-			prev = val;
-		}
-		assert!(cx.update(|_, cx| view.read(cx).value).abs() < 1e-4, "press release should settle at 0 by 100 ms");
 	}
 
 	#[test]

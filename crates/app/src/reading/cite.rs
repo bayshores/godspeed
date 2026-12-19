@@ -8,7 +8,7 @@ use std::sync::Arc;
 use gpui_kit::base::Interpolate as _;
 use gpui_kit::component::text::{InlineElement, InlineRenderContext, MarkdownNode, MarkdownParseContext, MarkdownPlugin, markdown_ast};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ElementId, Hsla, Role as A11yRole, TestSupportExt as _, Window, div, px, relative};
+use gpui_kit::{App, ElementId, Role as A11yRole, TestSupportExt as _, Window, div, px, relative};
 use gs_core::messages::citations::{CiteMark, replace_cite_marks};
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -24,6 +24,8 @@ const TAG: &str = "<lh-cite n=\"";
 const TAG_END: &str = "\"/>";
 /// Relative font size of superscript web citation numbers (`0.7em`).
 pub(crate) const CITE_FONT_SCALE: f32 = 0.7;
+/// The white a web citation number takes under the pointer.
+const HOVER_WASH: f32 = 0.10;
 /// Maximum character length of a file's short name inside an inline citation chip.
 const SHORT_NAME_MAX_CHARS: usize = 22;
 
@@ -187,6 +189,23 @@ pub(crate) struct SourceMarks {
 	pub(crate) bands: Arc<Bands>,
 }
 
+/// Records whether mark `number` is under the pointer and tells the tether when that changes.
+fn tell_hover(state: &gpui_kit::Entity<bool>, tether: &UnboundedSender<Option<usize>>, number: usize, over: bool, cx: &mut App) {
+	if *state.read(cx) != over {
+		state.update(cx, |hovered, cx| {
+			*hovered = over;
+			cx.notify();
+		});
+		let _ = tether.send(if over { Some(number) } else { None });
+	}
+}
+
+/// What holds a mark's press: its number and place in the text, since the same source marked twice
+/// is two marks that are pressed one at a time.
+fn press_id(node: &MarkdownNode, number: usize) -> ElementId {
+	ElementId::Name(format!("source-mark-press:{number}:{}", node.source_range().map_or(0, |at| at.start)).into())
+}
+
 impl MarkdownPlugin for SourceMarks {
 	fn name(&self) -> &str {
 		"source-mark"
@@ -237,10 +256,10 @@ impl SourceMarks {
 			let lift = motion::to("chip-lift", if hovered { 1. } else { 0. }, mv, Travel::Place, window, cx).clamp(0., 1.);
 			(tone, lift)
 		});
-		let hold = Hold::new(&ElementId::from(("source-mark", number)), window, cx);
+		let hold = Hold::new(&press_id(node, number), window, cx);
 		let held = hold.amount(window, cx);
 		let bg = rest_bg.interpolate(&hover_bg, t_hover);
-		let bg = mix(bg, Hsla { a: hover_bg.a + press::white_over_hover(1., cx), ..hover_bg }, held);
+		let bg = press::pressed_fill(bg, hover_bg, held, cx);
 		let ink = rest_ink.interpolate(&hover_ink, t_hover);
 		let body_px = f32::from(context.font_size());
 		let chip_font = px((body_px * 0.78).clamp(11.5, 16.));
@@ -266,22 +285,13 @@ impl SourceMarks {
 			.aria_label(chip_text)
 			.test_support()
 			.cursor_pointer()
-			.on_hover(move |over, _, cx| {
-				if *hover_write.read(cx) != *over {
-					hover_write.update(cx, |h, cx| {
-						*h = *over;
-						cx.notify();
-					});
-					let _ = hovered_tx.send(if *over { Some(number) } else { None });
-				}
-			})
 			.on_click(move |_, _, _| {
 				if opened.send(number).is_err() {
 					eprintln!("[reading] source mark {number} was clicked after its text closed");
 				}
 			})
 			.child(scaled(label, press::scale(held, cx)));
-		let chip = hold.wire(chip);
+		let chip = hold.wire_hover(chip, move |over, cx| tell_hover(&hover_write, &hovered_tx, number, over, cx));
 		let outer = div().ml(px(2.)).mr(px(0.)).h(px(outer_h)).pt(px(1. - lift)).pb(px(lift)).flex().items_center().child(chip);
 		on_band(outer, px(outer_h), px(baseline), self.bands.band(node), context, window, cx)
 	}
@@ -304,14 +314,14 @@ impl SourceMarks {
 			(look.tokens.fonts.ui, look.tokens.active_spot, look.tokens.text.one, look.moves.hover)
 		};
 		let mv = if hovered { hover_mv.enter } else { hover_mv.leave };
-		let hold = Hold::new(&ElementId::from(("source-mark", number)), window, cx);
+		let hold = Hold::new(&press_id(node, number), window, cx);
 		let held = hold.amount(window, cx);
 		let (bg, ink) = window.with_element_namespace(("source-mark", number), |window| {
-			let bg = motion::to("cite-bg", if hovered { fg.opacity(0.10) } else { fg.opacity(0.) }, mv, Travel::Tone, window, cx);
+			let bg = motion::to("cite-bg", if hovered { fg.opacity(HOVER_WASH) } else { fg.opacity(0.) }, mv, Travel::Tone, window, cx);
 			let ink = motion::to("cite-ink", if hovered { fg } else { spot }, mv, Travel::Tone, window, cx);
 			(bg, ink)
 		});
-		let bg = mix(bg, fg.opacity(0.10 + press::white_over_hover(1., cx)), held);
+		let bg = mix(bg, fg.opacity(HOVER_WASH + press::white_over_hover(1., cx)), held);
 		let super_size = context.font_size() * CITE_FONT_SCALE;
 		// Keep the baseline strictly below the integer outer height so layout rounding never drops
 		// the inline object, lifting the mark cleanly above the text baseline as a superscript.
@@ -330,22 +340,13 @@ impl SourceMarks {
 			.aria_label(format!("Source {number}"))
 			.test_support()
 			.cursor_pointer()
-			.on_hover(move |over, _, cx| {
-				if *hover_write.read(cx) != *over {
-					hover_write.update(cx, |h, cx| {
-						*h = *over;
-						cx.notify();
-					});
-					let _ = hovered_tx.send(if *over { Some(number) } else { None });
-				}
-			})
 			.on_click(move |_, _, _| {
 				if opened.send(number).is_err() {
 					eprintln!("[reading] source mark {number} was clicked after its text closed");
 				}
 			})
 			.child(scaled(label, press::scale(held, cx)));
-		let mark = hold.wire(mark);
+		let mark = hold.wire_hover(mark, move |over, cx| tell_hover(&hover_write, &hovered_tx, number, over, cx));
 		let outer = div().ml(px(1.)).h(px(outer_h)).flex().items_start().child(mark);
 		on_band(outer, px(outer_h), px(outer_h - 1.), self.bands.band(node), context, window, cx)
 	}

@@ -19,7 +19,7 @@ use crate::kit::glass;
 use crate::kit::rise_in::rise_since;
 use crate::kit::pixel;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
-use crate::kit::press;
+use crate::kit::press::{self, Hold};
 use crate::kit::tool_words::tool_words;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
@@ -38,13 +38,6 @@ const WORD_BESIDE: f32 = 300.;
 /// Base delay (`110ms`) + per-row stagger (`45ms`) for choices rising into view (`globals.css:2154`).
 pub(crate) const CHOICE_BASE_DELAY_MS: u64 = 110;
 pub(crate) const CHOICE_STAGGER_MS: u64 = 45;
-
-/// Pointer state kept per interactive choice plate for its hover tone and press.
-#[derive(Clone, Copy, Default)]
-struct PlatePointer {
-	over: bool,
-	held: bool,
-}
 
 /// How a choice row is drawn once the answer is sent.
 #[derive(Clone, Copy, PartialEq)]
@@ -225,20 +218,20 @@ fn open_choice_plate(
 	cx: &mut App,
 ) -> AnyElement {
 	let id = ctl("lesson", thing);
-	let pointer = window.use_keyed_state(id.clone(), cx, |_, _| PlatePointer::default());
-	let PlatePointer { over, held } = *pointer.read(cx);
-	let (hover_mv, press_mv, well_bg, hover_bg, picked_bg, walked_ring, radius) = {
+	let hold = Hold::new(&id, window, cx);
+	let over = hold.over(cx);
+	let (hover_mv, well_bg, hover_bg, picked_bg, walked_ring, radius) = {
 		let look = cx.look();
-		(look.moves.hover, look.moves.press, look.tokens.glass.tile.fill, look.tokens.glass.tile_hover(), look.tokens.glass.lit.fill, look.tokens.text.three, look.tokens.radius.block)
+		(look.moves.hover, look.tokens.glass.tile.fill, look.tokens.glass.tile_hover(), look.tokens.glass.lit.fill, look.tokens.text.three, look.tokens.radius.block)
 	};
-	let (squeeze, bg) = window.with_element_namespace(id.clone(), |window| {
+	let held = hold.amount(window, cx);
+	let bg = window.with_element_namespace(id.clone(), |window| {
 		let mv = if over { hover_mv.enter } else { hover_mv.leave };
-		let held_amount = motion::pressed(held, &press_mv, window, cx).clamp(0., 1.);
 		let target_bg = if picked { picked_bg } else if over { hover_bg } else { well_bg };
-		let bg = motion::to("choice-bg", target_bg, mv, Travel::Tone, window, cx);
-		(press::scale(held_amount, cx), bg)
+		motion::to("choice-bg", target_bg, mv, Travel::Tone, window, cx)
 	});
-	// Under the pointer the plate changes tone only; held, it squeezes about its center like a tile.
+	// Held, the plate takes the press's white and squeezes about its center like a tile.
+	let bg = press::pressed_fill(bg, hover_bg, held, cx);
 	let plate = h_flex()
 		.relative()
 		.w_full()
@@ -250,16 +243,6 @@ fn open_choice_plate(
 		.items_center()
 		.child(pixel::notched_backdrop(bg, (walked && !picked).then_some(walked_ring)))
 		.children(parts);
-	let set = move |change: fn(&mut PlatePointer, bool)| {
-		let pointer = pointer.clone();
-		move |on: bool, cx: &mut App| {
-			pointer.update(cx, |p, cx| {
-				change(p, on);
-				cx.notify();
-			});
-		}
-	};
-	let (hover, hold) = (set(|p, on| p.over = on), set(|p, on| p.held = on));
 	let page = page.clone();
 	let role = if multi { gpui_kit::Role::CheckBox } else { gpui_kit::Role::Button };
 	let toggled = if picked { gpui_kit::Toggled::True } else { gpui_kit::Toggled::False };
@@ -273,12 +256,10 @@ fn open_choice_plate(
 		.flex()
 		.flex_col()
 		.cursor_pointer()
-		.on_hover(move |over, _, cx| hover(*over, cx))
 		.on_click(move |_, _, cx| page.update(cx, |page, cx| page.pick(at, cx)))
-		.child(glass::scaled(plate, squeeze))
+		.child(glass::scaled(plate, press::scale(held, cx)))
 		.test_support();
-	let outer = press::wire(outer, hold, false);
-	focus::take(outer, &id, radius, window, cx).into_any_element()
+	focus::take(hold.wire(outer), &id, radius, window, cx).into_any_element()
 }
 
 /// Verdict chip (`Right` / `Wrong`), rising in when the answer was just judged.
