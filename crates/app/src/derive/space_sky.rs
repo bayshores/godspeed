@@ -1,8 +1,9 @@
 //! The sky behind a chat in a space: its topics, each drawn as the Graph page draws it, in the fog
 //! around the glass (`sky_place`), never under it. A space with a path shows the path's topics,
-//! the map the teacher sketched; one with none shows its Graph topics. A topic learned or studied
-//! is lit, with all its stars and its name where it has room; the others show two small stars and
-//! no name.
+//! the map the teacher sketched; one with none shows its Graph topics. The topic currently being
+//! learned lights up in the space's accent color with its connected links brightened, completed
+//! plan steps and studied Graph topics light gently as done, and the rest stay a quiet constellation
+//! of two small stars with no name at rest.
 
 use std::collections::{HashMap, HashSet};
 
@@ -11,6 +12,7 @@ use gs_core::study::progress::TopicStatus;
 
 use super::graph::Rect;
 use super::graph_layout::{NAME_GAP, NAME_LINE, NAME_PX, StarTone, approx_text_width, layout_sky};
+pub(crate) use super::sky_match::{LessonFocus, SkyHighlight, match_lesson_topics};
 use super::sky_place::{EDGE, Figure, HIT_SLOP, LINK_CLEAR, NameBox, SIDE_LEAST, SkyRoom, Spot, crossing, in_fog, inside_share, place, runs_over, stars_box};
 use crate::records::graph::{GraphFactRecord, GraphTopicLink, GraphTopicRecord, TopicGraph};
 use crate::records::space_study::Path;
@@ -29,16 +31,18 @@ const LINK_GAP: f32 = 6.;
 const DIM_STARS: usize = 2;
 /// The stars of a path topic no Graph topic of its name gives facts to.
 const PATH_STARS: usize = 5;
+/// Extra hit padding around a named topic's label so clicking its title opens it in Graph too.
+const NAME_HIT_PAD: f32 = 4.;
 
 /// What the sky draws: a space's topics with their links and facts, and for each of its path's
-/// topics the Graph topic of its name, if any, so Teach me knows which lesson to start.
+/// topics the Graph topic of its name, if any, so clicking a sky star opens that topic in Graph.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct SkyTopics {
 	pub(crate) graph: TopicGraph,
 	pub(crate) path: HashMap<SharedString, Option<SharedString>>,
 }
 
-/// The lesson Teach me starts on a topic of the sky or the Graph page.
+/// The lesson Teach me starts on a topic of the Graph page.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Teach {
 	/// A lesson on this Graph topic.
@@ -65,17 +69,27 @@ pub(crate) struct GraphTopics {
 	pub(crate) path_topics: HashMap<SharedString, PathTopicMeta>,
 	pub(crate) absorbed: HashMap<SharedString, SharedString>,
 }
-
 impl SkyTopics {
-	/// The lesson Teach me starts on the sky's topic `id`: on the Graph topic, the one of a path
-	/// topic's name, and on the path only for a path topic with none.
-	pub(crate) fn teach(&self, id: &str) -> Teach {
+	/// Primary and optional fallback Graph topic id to focus when clicking sky topic `id`: prefers
+	/// the linked Graph topic when a path topic has one, with `id` itself as fallback so absorbed
+	/// path topics focus cleanly too.
+	pub(crate) fn graph_targets(&self, id: &str) -> (SharedString, Option<SharedString>) {
 		match self.path.get(id) {
-			Some(None) => Teach::PathTopic(id.to_owned().into()),
-			Some(Some(graph_topic)) => Teach::Topic(graph_topic.clone()),
-			None => Teach::Topic(id.to_owned().into()),
+			Some(Some(graph_topic)) if graph_topic.as_ref() != id => (graph_topic.clone(), Some(id.to_owned().into())),
+			_ => (id.to_owned().into(), None),
 		}
 	}
+}
+
+/// How a topic stands in the sky right now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TopicState {
+	/// Not yet studied in the Graph or current lesson: quiet dim background stars, no name at rest.
+	Dim,
+	/// Studied in the Graph or completed in the current lesson's study plan.
+	Done,
+	/// Currently being learned in this active lesson: highlighted in the space's accent color.
+	Active,
 }
 
 /// The topics of the space's `path`, or of its `graph` when it has no path. A path topic stands in
@@ -251,9 +265,9 @@ pub(crate) struct SkyTopic {
 	pub(crate) name: String,
 	/// Its name's lines, wrapped as the Graph page wraps them.
 	pub(crate) lines: Vec<String>,
-	/// It was learned or studied: drawn with all its stars.
-	pub(crate) lit: bool,
-	/// Lit, with room for its name.
+	/// Whether this topic is currently being learned (`Active`), done/studied (`Done`), or unstudied (`Dim`).
+	pub(crate) state: TopicState,
+	/// Lit (`Active` or `Done`), with room for its name.
 	pub(crate) named: bool,
 	/// Its middle, from the page's top left.
 	pub(crate) x: f32,
@@ -273,14 +287,19 @@ impl SkyTopic {
 		[Some(stars_box(at, self.r)), self.named.then(|| self.name_box().at(at))]
 	}
 
-	fn name_box(&self) -> NameBox {
+	pub(crate) fn name_box(&self) -> NameBox {
 		let w = self.lines.iter().map(|line| approx_text_width(line) * GROW).fold(0., f32::max);
 		NameBox { w, h: self.lines.len() as f32 * NAME_LINE * GROW, dy: self.name_dy }
 	}
 }
 
-/// A piece of a link, from one point of the page to another.
-pub(crate) type SkyLink = ((f32, f32), (f32, f32));
+/// A piece of a link, from one point of the page to another, and whether it touches an active topic.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct SkyLink {
+	pub(crate) from: (f32, f32),
+	pub(crate) to: (f32, f32),
+	pub(crate) active: bool,
+}
 
 /// The sky laid out in `room`.
 #[derive(Clone, Debug, PartialEq)]
@@ -290,22 +309,34 @@ pub(crate) struct SkyPicture {
 	pub(crate) links: Vec<SkyLink>,
 }
 
-/// Whether `topic` was learned or studied: answered, or one of its facts was in a lesson.
-fn is_lit(topic: &GraphTopicRecord, facts: &HashMap<&str, &GraphFactRecord>) -> bool {
+/// Whether `topic` was learned or studied in the Graph: answered, or one of its facts was in a lesson.
+fn is_studied(topic: &GraphTopicRecord, facts: &HashMap<&str, &GraphFactRecord>) -> bool {
 	topic.status != TopicStatus::Untested || topic.members.iter().any(|id| facts.get(id.as_ref()).is_some_and(|fact| fact.in_lessons))
 }
 
-/// Lays `graph` out in `room`'s fog. Each topic's figure and name are the Graph page's, grown to
-/// the sky's size; a topic not yet learned keeps two of its stars, so it takes little room. The
-/// Graph page's packing, in a room of the page's shape, gives where each topic would like to
-/// stand, and `sky_place` finds it a place in the fog.
-pub(crate) fn lay_out(graph: &TopicGraph, room: &SkyRoom) -> SkyPicture {
+/// Determines `topic`'s sky state from the live lesson highlight and its Graph study status.
+fn topic_state(topic: &GraphTopicRecord, facts: &HashMap<&str, &GraphFactRecord>, highlight: &SkyHighlight) -> TopicState {
+	if highlight.active.contains(topic.id.as_ref()) {
+		TopicState::Active
+	} else if highlight.done.contains(topic.id.as_ref()) || is_studied(topic, facts) {
+		TopicState::Done
+	} else {
+		TopicState::Dim
+	}
+}
+
+/// Lays `graph` out in `room`'s fog with `highlight` applied. Each topic's figure and name are the
+/// Graph page's, grown to the sky's size; a topic not yet learned keeps two of its stars, so it
+/// takes little room, while `Active` and `Done` topics keep all their stars and `Active` topics
+/// take highest placement and link priority.
+pub(crate) fn lay_out(graph: &TopicGraph, room: &SkyRoom, highlight: &SkyHighlight) -> SkyPicture {
 	let facts: HashMap<&str, &GraphFactRecord> = graph.facts.iter().map(|fact| (fact.id.as_ref(), fact)).collect();
-	let mut topics: Vec<(&GraphTopicRecord, bool)> = graph.topics.iter().filter(|t| !t.ungrouped && !t.members.is_empty()).map(|t| (t, is_lit(t, &facts))).collect();
+	let mut topics: Vec<(&GraphTopicRecord, TopicState)> =
+		graph.topics.iter().filter(|t| !t.ungrouped && !t.members.is_empty()).map(|t| (t, topic_state(t, &facts, highlight))).collect();
 	topics.sort_by_key(|(t, _)| t.column);
 	let records: Vec<GraphTopicRecord> = topics
 		.iter()
-		.map(|(t, lit)| if *lit { (*t).clone() } else { GraphTopicRecord { members: t.members.iter().take(DIM_STARS).cloned().collect(), ..(*t).clone() } })
+		.map(|(t, state)| if *state != TopicState::Dim { (*t).clone() } else { GraphTopicRecord { members: t.members.iter().take(DIM_STARS).cloned().collect(), ..(*t).clone() } })
 		.collect();
 	let ids: HashSet<&str> = topics.iter().map(|(t, _)| t.id.as_ref()).collect();
 	let links: Vec<&GraphTopicLink> = graph.links.iter().filter(|link| ids.contains(link.from.as_ref()) && ids.contains(link.to.as_ref())).collect();
@@ -318,17 +349,25 @@ pub(crate) fn lay_out(graph: &TopicGraph, room: &SkyRoom) -> SkyPicture {
 	let figure_w = ((side - 2. * EDGE) / GROW * 5.5).clamp(240., FIGURE_ROOM_MOST);
 	let owned: Vec<GraphTopicLink> = links.iter().map(|link| (*link).clone()).collect();
 	let sky = layout_sky(&records, &owned, &graph.facts, figure_w, figure_w * page_h / page_w.max(1.));
-	let made: Vec<(&GraphTopicRecord, bool, &super::graph_layout::Cluster)> = topics.iter().filter_map(|&(t, lit)| Some((t, lit, sky.cluster(&t.id)?))).collect();
+	let made: Vec<(&GraphTopicRecord, TopicState, &super::graph_layout::Cluster)> = topics.iter().filter_map(|&(t, state)| Some((t, state, sky.cluster(&t.id)?))).collect();
 	let figures: Vec<Figure> = made
 		.iter()
-		.map(|&(_, lit, cluster)| Figure {
-			r: cluster.r * GROW,
-			name: lit.then(|| NameBox {
-				w: cluster.text.iter().map(|line| approx_text_width(line) * GROW).fold(0., f32::max),
-				h: cluster.text.len() as f32 * NAME_LINE * GROW,
-				dy: (cluster.r + NAME_GAP) * GROW,
-			}),
-			seed: (cluster.cx / sky.width.max(1.), cluster.cy / sky.height.max(1.)),
+		.map(|&(_, state, cluster)| {
+			let lit = state != TopicState::Dim;
+			Figure {
+				r: cluster.r * GROW,
+				name: lit.then(|| NameBox {
+					w: cluster.text.iter().map(|line| approx_text_width(line) * GROW).fold(0., f32::max),
+					h: cluster.text.len() as f32 * NAME_LINE * GROW,
+					dy: (cluster.r + NAME_GAP) * GROW,
+				}),
+				priority: match state {
+					TopicState::Active => 2,
+					TopicState::Done => 1,
+					TopicState::Dim => 0,
+				},
+				seed: (cluster.cx / sky.width.max(1.), cluster.cy / sky.height.max(1.)),
+			}
 		})
 		.collect();
 	let at: HashMap<&str, usize> = made.iter().enumerate().map(|(i, (t, ..))| (t.id.as_ref(), i)).collect();
@@ -336,40 +375,60 @@ pub(crate) fn lay_out(graph: &TopicGraph, room: &SkyRoom) -> SkyPicture {
 	let spots = place(room, &figures, &pairs);
 	let mut placed: Vec<Option<usize>> = vec![None; made.len()];
 	let mut picture = SkyPicture { room: room.clone(), topics: Vec::new(), links: Vec::new() };
-	for (i, ((topic, lit, cluster), spot)) in made.iter().zip(&spots).enumerate() {
+	for (i, ((topic, state, cluster), spot)) in made.iter().zip(&spots).enumerate() {
 		let Some(Spot { at: (x, y), named }) = *spot else { continue };
 		placed[i] = Some(picture.topics.len());
 		picture.topics.push(SkyTopic {
 			id: topic.id.to_string(),
 			name: cluster.name.clone(),
 			lines: cluster.text.clone(),
-			lit: *lit,
+			state: *state,
 			named,
 			x,
 			y,
 			r: cluster.r * GROW,
 			name_dy: (cluster.r + NAME_GAP) * GROW,
 			star: sky.s * GROW,
-			stars: cluster.stars.iter().map(|star| SkyStar { dx: (star.cx - cluster.cx) * GROW, dy: (star.cy - cluster.cy) * GROW, tone: star.tone }).collect(),
+			stars: cluster
+				.stars
+				.iter()
+				.map(|star| {
+					// A completed plan step with 0 graded Graph facts yet lifts from dim gray to studied tone.
+					let tone = if *state == TopicState::Done && star.tone == StarTone::NotStudied { StarTone::Studied } else { star.tone };
+					SkyStar { dx: (star.cx - cluster.cx) * GROW, dy: (star.cy - cluster.cy) * GROW, tone }
+				})
+				.collect(),
 		});
 	}
-	// Lit-to-lit and shorter links take priority so any residual crossing in the fog drops the
-	// longer or dimmer link instead of leaving an X over the constellation.
+	picture.links = kept_links(&picture, &pairs, &placed);
+	picture
+}
+
+/// Resolves non-crossing link pieces: links touching an active topic come first, then lit-to-lit
+/// and shorter links, so prerequisites and unlocks-next around the current lesson never drop for
+/// a distant background link.
+fn kept_links(picture: &SkyPicture, pairs: &[(usize, usize)], placed: &[Option<usize>]) -> Vec<SkyLink> {
 	let mut edges: Vec<(usize, usize)> = pairs.iter().filter_map(|&(a, z)| Some((placed[a]?, placed[z]?))).collect();
 	edges.sort_by(|&(a0, z0), &(a1, z1)| {
-		let rank = |a: usize, z: usize| 2 - usize::from(picture.topics[a].lit) - usize::from(picture.topics[z].lit);
+		let rank = |a: usize, z: usize| {
+			let (sa, sz) = (picture.topics[a].state, picture.topics[z].state);
+			if sa == TopicState::Active || sz == TopicState::Active {
+				0
+			} else {
+				3 - usize::from(sa != TopicState::Dim) - usize::from(sz != TopicState::Dim)
+			}
+		};
 		let dist = |a: usize, z: usize| (picture.topics[z].x - picture.topics[a].x).hypot(picture.topics[z].y - picture.topics[a].y);
 		rank(a0, z0).cmp(&rank(a1, z1)).then(dist(a0, z0).total_cmp(&dist(a1, z1)))
 	});
 	let mut links: Vec<SkyLink> = Vec::new();
 	for (a, z) in edges {
-		let pieces = link_pieces(&picture, a, z);
-		if !pieces.is_empty() && pieces.iter().all(|piece| !links.iter().any(|kept| crossing(*piece, *kept).is_some())) {
+		let pieces = link_pieces(picture, a, z);
+		if !pieces.is_empty() && pieces.iter().all(|piece| !links.iter().any(|kept| crossing((piece.from, piece.to), (kept.from, kept.to)).is_some())) {
 			links.extend(pieces);
 		}
 	}
-	picture.links = links;
-	picture
+	links
 }
 
 /// The pieces of the link between topics `a` and `z` that show: a straight line that stops short
@@ -383,7 +442,7 @@ fn link_pieces(picture: &SkyPicture, a: usize, z: usize) -> Vec<SkyLink> {
 	}
 	let Some((start, end)) = trimmed(from, to) else { return Vec::new() };
 	// A piece between two stretches of glass touches neither topic, so it would float in the fog.
-	let pieces: Vec<SkyLink> = in_fog(&picture.room, start, end).into_iter().filter(|&(from, to)| from == start || to == end).collect();
+	let pieces: Vec<((f32, f32), (f32, f32))> = in_fog(&picture.room, start, end).into_iter().filter(|&(from, to)| from == start || to == end).collect();
 	let crosses_glass = pieces.as_slice() != [(start, end)];
 	if crosses_glass && (pieces.len() != 2 || (to.y - from.y).abs() > 0.35 * (to.x - from.x).abs()) {
 		return Vec::new();
@@ -393,12 +452,13 @@ fn link_pieces(picture: &SkyPicture, a: usize, z: usize) -> Vec<SkyLink> {
 	if pieces.iter().any(|piece| parts.iter().chain(&own_names).any(|part| runs_over(*piece, *part))) {
 		return Vec::new();
 	}
-	pieces
+	let active = from.state == TopicState::Active || to.state == TopicState::Active;
+	pieces.into_iter().map(|(from, to)| SkyLink { from, to, active }).collect()
 }
 
 /// The line from topic `a` to topic `z`, stopped short of each one's stars and name (kept
 /// `LINK_CLEAR` clear of each name).
-fn trimmed(a: &SkyTopic, z: &SkyTopic) -> Option<SkyLink> {
+fn trimmed(a: &SkyTopic, z: &SkyTopic) -> Option<((f32, f32), (f32, f32))> {
 	let (dx, dy) = (z.x - a.x, z.y - a.y);
 	let length = dx.hypot(dy);
 	if length < 1. {
@@ -430,13 +490,17 @@ pub(crate) fn carried(picture: &SkyPicture, now: &SkyRoom) -> Option<SkyPicture>
 			SkyTopic { x, y, ..topic.clone() }
 		})
 		.collect();
-	let links: Vec<SkyLink> = picture.links.iter().map(|&(a, z)| (picture.room.carry(now, a), picture.room.carry(now, z))).collect();
-	let length = |(a, z): SkyLink| (z.0 - a.0).hypot(z.1 - a.1);
+	let links: Vec<SkyLink> = picture
+		.links
+		.iter()
+		.map(|link| SkyLink { from: picture.room.carry(now, link.from), to: picture.room.carry(now, link.to), active: link.active })
+		.collect();
+	let length = |a: (f32, f32), z: (f32, f32)| (z.0 - a.0).hypot(z.1 - a.1);
 	let topics_in_fog = topics.iter().all(|topic| {
 		let [stars, name] = topic.takes((topic.x, topic.y));
 		stars.is_none_or(|r| now.fog_holds(r)) && name.is_none_or(|r| now.name_holds(r))
 	});
-	let links_in_fog = links.iter().all(|&link| matches!(in_fog(now, link.0, link.1).as_slice(), [piece] if (length(*piece) - length(link)).abs() < 0.5));
+	let links_in_fog = links.iter().all(|link| matches!(in_fog(now, link.from, link.to).as_slice(), [piece] if (length(piece.0, piece.1) - length(link.from, link.to)).abs() < 0.5));
 	// A stretch of fog that grew big enough to hold stars lays the sky out anew, so it holds some.
 	let least = topics.iter().map(|topic| topic.r).fold(f32::INFINITY, f32::min);
 	let bare = now.leaves_bare(&topics.iter().map(|topic| (topic.x, topic.y)).collect::<Vec<_>>(), least);
@@ -463,14 +527,23 @@ pub(crate) fn places(picture: &SkyPicture, now: &SkyRoom, from: Option<(&Stood, 
 		.collect()
 }
 
-/// The topic not yet learned under the pointer `(x, y)`, by its place in `picture` and `placed`.
-pub(crate) fn dim_under(picture: &SkyPicture, placed: &[(f32, f32)], (x, y): (f32, f32)) -> Option<usize> {
+/// Any topic (active, done, or dim) under the pointer `(x, y)`, by its index in `picture` and
+/// `placed`. Hits a topic's stars cluster (with `HIT_SLOP`) or its visible name box when named.
+pub(crate) fn topic_under(picture: &SkyPicture, placed: &[(f32, f32)], (x, y): (f32, f32)) -> Option<usize> {
 	picture
 		.topics
 		.iter()
 		.zip(placed)
 		.enumerate()
-		.filter(|(_, (topic, (tx, ty)))| !topic.lit && (x - tx).hypot(y - ty) <= topic.r + HIT_SLOP)
+		.filter(|(_, (topic, (tx, ty)))| {
+			let (tx, ty) = (*tx, *ty);
+			let on_stars = (x - tx).hypot(y - ty) <= topic.r + HIT_SLOP;
+			let on_name = topic.named && {
+				let r = topic.name_box().at((tx, ty));
+				x >= r.x0 - NAME_HIT_PAD && x <= r.x1 + NAME_HIT_PAD && y >= r.y0 - NAME_HIT_PAD && y <= r.y1 + NAME_HIT_PAD
+			};
+			on_stars || on_name
+		})
 		.min_by(|(_, (_, a)), (_, (_, b))| (x - a.0).hypot(y - a.1).total_cmp(&(x - b.0).hypot(y - b.1)))
 		.map(|(at, _)| at)
 }
@@ -555,12 +628,16 @@ mod tests {
 		picture.topics.iter().enumerate().flat_map(|(at, topic)| topic.takes((topic.x, topic.y)).into_iter().flatten().map(move |part| (at, part))).collect()
 	}
 
+	fn plain() -> SkyHighlight {
+		SkyHighlight::default()
+	}
+
 	#[test]
 	fn the_topics_stand_in_the_fog_and_no_link_runs_over_a_name_or_a_star() {
 		for (label, room) in rooms() {
 			for count in [12, 24] {
-				let picture = lay_out(&graph_of(count), &room);
-				let dim = picture.topics.iter().filter(|t| !t.lit).count();
+				let picture = lay_out(&graph_of(count), &room, &plain());
+				let dim = picture.topics.iter().filter(|t| t.state == TopicState::Dim).count();
 				assert!(dim * 10 >= count as usize / 2 * 9, "{label}: only {dim} of {} topics not yet learned found room", count / 2);
 				let all = parts(&picture);
 				for (at, part) in &all {
@@ -572,15 +649,16 @@ mod tests {
 					}
 				}
 				for piece in &picture.links {
+					let seg = (piece.from, piece.to);
 					for topic in &picture.topics {
-						assert!(from_line((topic.x, topic.y), *piece) >= topic.r, "{label}: a link runs over the stars of {}", topic.id);
-						assert!(!topic.named || !runs_over(*piece, topic.name_box().at((topic.x, topic.y))), "{label}: a link runs over the name of {}", topic.id);
+						assert!(from_line((topic.x, topic.y), seg) >= topic.r, "{label}: a link runs over the stars of {}", topic.id);
+						assert!(!topic.named || !runs_over(seg, topic.name_box().at((topic.x, topic.y))), "{label}: a link runs over the name of {}", topic.id);
 					}
 					for glass in &room.glass {
-						assert!(!runs_over(*piece, *glass), "{label}: a link runs under the glass");
+						assert!(!runs_over(seg, *glass), "{label}: a link runs under the glass");
 					}
 				}
-				assert!(picture.topics.iter().filter(|t| t.lit && t.named).count() >= 2, "{label}: too few learned topics kept their names");
+				assert!(picture.topics.iter().filter(|t| t.state != TopicState::Dim && t.named).count() >= 2, "{label}: too few learned topics kept their names");
 			}
 		}
 	}
@@ -589,7 +667,7 @@ mod tests {
 	fn the_topics_spread_over_all_the_fog_with_few_crossings() {
 		for (label, room) in rooms() {
 			for count in [12, 24] {
-				let picture = lay_out(&graph_of(count), &room);
+				let picture = lay_out(&graph_of(count), &room, &plain());
 				let pair_x = (room.glass.iter().map(|g| g.x0).fold(f32::INFINITY, f32::min), room.glass.iter().map(|g| g.x1).fold(0., f32::max));
 				for side in [0, 1] {
 					let on: Vec<&SkyTopic> = picture.topics.iter().filter(|t| if side == 0 { t.x < pair_x.0 } else { t.x > pair_x.1 }).collect();
@@ -604,34 +682,34 @@ mod tests {
 				}
 				let mut crossings = 0;
 				for (i, a) in picture.links.iter().enumerate() {
-					crossings += picture.links[i + 1..].iter().filter(|b| crossing_point(*a, **b)).count();
+					crossings += picture.links[i + 1..].iter().filter(|b| crossing_point((a.from, a.to), (b.from, b.to))).count();
 				}
 				assert_eq!(crossings, 0, "{label}, {count} topics: {crossings} links cross");
 			}
 		}
 		// The fog under a short right column, and above and below a pair floating in a tall page,
 		// hold stars too.
-		let picture = lay_out(&graph_of(24), &rooms()[2].1);
+		let picture = lay_out(&graph_of(24), &rooms()[2].1, &plain());
 		assert!(picture.topics.iter().any(|t| t.x > 906. && t.x < 1274. && t.y > 400.), "no topic stands under the short right column");
-		let picture = lay_out(&graph_of(24), &rooms()[3].1);
+		let picture = lay_out(&graph_of(24), &rooms()[3].1, &plain());
 		assert!(picture.topics.iter().any(|t| t.x > 546. && t.x < 1654. && t.y < 146.), "no topic stands above the floating pair");
 		assert!(picture.topics.iter().any(|t| t.x > 546. && t.x < 1654. && t.y > 1106.), "no topic stands below the floating pair");
 		assert!(picture.topics.iter().any(|t| t.x > 1286. && t.x < 1654. && t.y > 700. && t.y < 1106.), "no topic stands under the floating pair's short right column");
 		// Each side of a chat alone holds about as many topics.
-		let picture = lay_out(&graph_of(12), &SkyRoom::new((2200., 1252.), [Rect { x0: 738., x1: 1462., y0: 12., y1: 1240. }]));
+		let picture = lay_out(&graph_of(12), &SkyRoom::new((2200., 1252.), [Rect { x0: 738., x1: 1462., y0: 12., y1: 1240. }]), &plain());
 		let left = picture.topics.iter().filter(|t| t.x < 738.).count();
 		assert!(left.abs_diff(picture.topics.len() - left) <= 1, "{left} of {} topics stand left of the chat", picture.topics.len());
 	}
 
 	/// How far `p` is from the nearest point of the piece.
-	fn from_line(p: (f32, f32), (a, z): SkyLink) -> f32 {
+	fn from_line(p: (f32, f32), (a, z): ((f32, f32), (f32, f32))) -> f32 {
 		let (dx, dy) = (z.0 - a.0, z.1 - a.1);
 		let t = (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / (dx * dx + dy * dy).max(1e-6)).clamp(0., 1.);
 		(p.0 - a.0 - dx * t).hypot(p.1 - a.1 - dy * t)
 	}
 
 	/// Whether the two pieces cross.
-	fn crossing_point((p, q): SkyLink, (r, t): SkyLink) -> bool {
+	fn crossing_point((p, q): ((f32, f32), (f32, f32)), (r, t): ((f32, f32), (f32, f32))) -> bool {
 		let side = |a: (f32, f32), b: (f32, f32), c: (f32, f32)| (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
 		side(p, q, r) * side(p, q, t) < 0. && side(r, t, p) * side(r, t, q) < 0.
 	}
@@ -644,7 +722,7 @@ mod tests {
 
 	#[test]
 	fn linked_topics_stand_near_each_other() {
-		let picture = lay_out(&graph_of(12), &chat_room());
+		let picture = lay_out(&graph_of(12), &chat_room(), &plain());
 		let at = |id: String| picture.topics.iter().find(|topic| topic.id == id).map(|topic| (topic.x, topic.y));
 		let mut linked: Vec<f32> = (0..11).filter_map(|i| Some((at(format!("t{i:02}"))?, at(format!("t{:02}", i + 1))?))).map(|(a, z)| (a.0 - z.0).hypot(a.1 - z.1)).collect();
 		let mut every: Vec<f32> = picture.topics.iter().enumerate().flat_map(|(i, a)| picture.topics[i + 1..].iter().map(move |z| (a.x - z.x).hypot(a.y - z.y))).collect();
@@ -655,19 +733,19 @@ mod tests {
 
 	#[test]
 	fn a_topic_not_yet_learned_is_two_small_stars_with_no_name() {
-		let picture = lay_out(&graph(), &chat_room());
+		let picture = lay_out(&graph(), &chat_room(), &plain());
 		assert_eq!(picture.topics.len(), 8);
 		for topic in &picture.topics {
 			let learned = topic.id.as_str() < "t04";
-			assert_eq!(topic.lit, learned, "{}", topic.id);
+			assert_eq!(topic.state != TopicState::Dim, learned, "{}", topic.id);
 			assert_eq!(topic.stars.len(), if learned { 6 } else { DIM_STARS }, "{}", topic.id);
-			assert!(!topic.named || topic.lit, "{} is named, not learned", topic.id);
+			assert!(!topic.named || topic.state != TopicState::Dim, "{} is named, not learned", topic.id);
 		}
-		assert!(picture.topics.iter().filter(|t| t.lit).all(|t| t.named), "a learned topic lost its name with room for it");
+		assert!(picture.topics.iter().filter(|t| t.state != TopicState::Dim).all(|t| t.named), "a learned topic lost its name with room for it");
 		// A topic studied in a lesson, never answered, is lit too.
 		let mut studied = graph();
 		studied.facts.iter_mut().filter(|fact| fact.id.starts_with("t06_")).for_each(|fact| fact.in_lessons = true);
-		assert!(lay_out(&studied, &chat_room()).topics.iter().any(|t| t.id == "t06" && t.lit));
+		assert!(lay_out(&studied, &chat_room(), &plain()).topics.iter().any(|t| t.id == "t06" && t.state != TopicState::Dim));
 	}
 
 	fn path_topic(id: &str, status: TopicStatus, rate: Option<f64>, after: &[&str], graph_topic: Option<&str>) -> PathTopic {
@@ -705,17 +783,17 @@ mod tests {
 		assert_eq!(ids, [("p_a", 0), ("p_b", 1), ("p_c", 2), ("p_d", 3)], "only the path's topics, in its order");
 		let links: Vec<(&str, &str)> = sky.graph.links.iter().map(|link| (link.from.as_ref(), link.to.as_ref())).collect();
 		assert_eq!(links, [("p_a", "p_b"), ("p_a", "p_c"), ("p_b", "p_c")]);
-		let picture = lay_out(&sky.graph, &chat_room());
+		let picture = lay_out(&sky.graph, &chat_room(), &plain());
 		let at = |id: &str| picture.topics.iter().find(|topic| topic.id == id).unwrap();
-		assert!(at("p_a").lit && at("p_a").stars.len() == 6, "the studied Graph topic of its name lights it with its facts");
-		assert!(at("p_b").lit && at("p_b").stars.len() == PATH_STARS, "a topic answered on the path is lit with its own stars");
-		assert!(!at("p_c").lit && at("p_c").stars.len() == DIM_STARS, "a topic not yet learned stays dim");
-		assert!(at("p_d").lit && at("p_d").stars.len() == PATH_STARS, "a Graph topic whose facts were never answered or studied lends none");
+		assert!(at("p_a").state != TopicState::Dim && at("p_a").stars.len() == 6, "the studied Graph topic of its name lights it with its facts");
+		assert!(at("p_b").state != TopicState::Dim && at("p_b").stars.len() == PATH_STARS, "a topic answered on the path is lit with its own stars");
+		assert!(at("p_c").state == TopicState::Dim && at("p_c").stars.len() == DIM_STARS, "a topic not yet learned stays dim");
+		assert!(at("p_d").state != TopicState::Dim && at("p_d").stars.len() == PATH_STARS, "a Graph topic whose facts were never answered or studied lends none");
 		assert!(at("p_d").stars.iter().all(|star| star.tone != StarTone::NotStudied), "a lit topic's stars read as not studied");
-		assert_eq!(sky.teach("p_a"), Teach::Topic("t06".into()), "Teach me on a path topic with a Graph topic of its name starts a lesson on that topic");
-		assert_eq!(sky.teach("p_b"), Teach::PathTopic("p_b".into()), "one with none starts a lesson on the path");
-		assert_eq!(sky.teach("p_c"), Teach::PathTopic("p_c".into()), "a Graph topic that is gone is none");
-		assert_eq!(sky_topics(None, graph()).teach("t01"), Teach::Topic("t01".into()));
+		assert_eq!(sky.graph_targets("p_a"), (SharedString::from("t06"), Some(SharedString::from("p_a"))), "clicking a path topic with a linked Graph topic targets that Graph topic with path id fallback");
+		assert_eq!(sky.graph_targets("p_b"), (SharedString::from("p_b"), None), "one with no linked Graph topic targets its own path topic id");
+		assert_eq!(sky.graph_targets("p_c"), (SharedString::from("p_c"), None), "a gone Graph topic falls back to its own path topic id");
+		assert_eq!(sky_topics(None, graph()).graph_targets("t01"), (SharedString::from("t01"), None));
 	}
 
 	#[test]
@@ -782,7 +860,7 @@ mod tests {
 			crowded.facts.extend(facts);
 		}
 		let room = SkyRoom::new((1250., 852.), [Rect { x0: 160., x1: 1090., y0: 12., y1: 840. }]);
-		let picture = lay_out(&crowded, &room);
+		let picture = lay_out(&crowded, &room, &plain());
 		let named: Vec<&SkyTopic> = picture.topics.iter().filter(|t| t.named).collect();
 		assert!(!named.is_empty() && named.len() < 30, "{} of 30 named in a narrow fog", named.len());
 		for (at, a) in named.iter().enumerate() {
@@ -794,7 +872,7 @@ mod tests {
 
 	#[test]
 	fn a_gliding_glass_carries_the_places_and_a_new_layout_travels_from_the_old() {
-		let topic = SkyTopic { id: "t".into(), name: "T".into(), lines: Vec::new(), lit: true, named: true, x: 179., y: 200., r: 10., name_dy: 0., star: 4., stars: Vec::new() };
+		let topic = SkyTopic { id: "t".into(), name: "T".into(), lines: Vec::new(), state: TopicState::Done, named: true, x: 179., y: 200., r: 10., name_dy: 0., star: 4., stars: Vec::new() };
 		let picture = SkyPicture { room: chat_room(), topics: vec![topic], links: Vec::new() };
 		let wider = SkyRoom::new((1640., 852.), [Rect { x0: 458., x1: 1182., y0: 12., y1: 840. }]);
 		assert_eq!(places(&picture, &wider, None), vec![(229., 200.)]);
@@ -806,7 +884,7 @@ mod tests {
 	#[test]
 	fn a_pair_whose_glass_moves_in_the_same_page_keeps_its_sky_while_the_fog_holds_it() {
 		let room = |top: f32, bottom: f32, width: f32| SkyRoom::new((width, 1252.), [Rect { x0: 546., x1: 1270., y0: top, y1: bottom }, Rect { x0: 1286., x1: 1654., y0: top, y1: 700. }]);
-		let picture = lay_out(&graph_of(24), &room(146., 1106., 2200.));
+		let picture = lay_out(&graph_of(24), &room(146., 1106., 2200.), &plain());
 		// A shorter chat leaves more fog: every star keeps its place.
 		let kept = carried(&picture, &room(146., 1000., 2200.)).expect("a shorter pair lays its sky out anew");
 		assert_eq!(kept.topics.len(), picture.topics.len());
@@ -817,7 +895,7 @@ mod tests {
 		// The right column's cards measured shorter than the room it first had open fog under it,
 		// which the sky fills anew.
 		let tall = SkyRoom::new((2200., 1252.), [Rect { x0: 546., x1: 1270., y0: 146., y1: 1106. }, Rect { x0: 1286., x1: 1654., y0: 146., y1: 1106. }]);
-		let first = lay_out(&graph_of(24), &tall);
+		let first = lay_out(&graph_of(24), &tall, &plain());
 		assert!(carried(&first, &room(146., 1106., 2200.)).is_none(), "the fog opened under the right column stays bare");
 		// A pair grown over the stars above or below it lays the sky out anew.
 		if picture.topics.iter().any(|t| t.x > 522. && t.x < 1678.) {
@@ -826,26 +904,147 @@ mod tests {
 	}
 
 	#[test]
-	fn the_pointer_finds_only_a_topic_not_yet_learned() {
-		let star = |id: &str, lit: bool| SkyTopic { id: id.into(), name: id.into(), lines: Vec::new(), lit, named: lit, x: 0., y: 0., r: 6., name_dy: 0., star: 4., stars: Vec::new() };
-		let picture = SkyPicture { room: chat_room(), topics: vec![star("lit", true), star("dim", false)], links: Vec::new() };
-		let placed = [(100., 100.), (100., 300.)];
-		assert_eq!(dim_under(&picture, &placed, (102., 302.)), Some(1));
-		assert_eq!(dim_under(&picture, &placed, (100., 100.)), None);
-		assert_eq!(dim_under(&picture, &placed, (100., 330.)), None);
+	fn the_pointer_finds_any_star_and_named_label_in_the_sky() {
+		let star = |id: &str, state: TopicState, named: bool| SkyTopic {
+			id: id.into(),
+			name: id.into(),
+			lines: vec![id.into()],
+			state,
+			named,
+			x: 0.,
+			y: 0.,
+			r: 6.,
+			name_dy: 10.,
+			star: 4.,
+			stars: Vec::new(),
+		};
+		let picture = SkyPicture {
+			room: chat_room(),
+			topics: vec![star("active", TopicState::Active, true), star("done", TopicState::Done, true), star("dim", TopicState::Dim, false)],
+			links: Vec::new(),
+		};
+		let placed = [(100., 100.), (100., 200.), (100., 300.)];
+		assert_eq!(topic_under(&picture, &placed, (100., 100.)), Some(0));
+		assert_eq!(topic_under(&picture, &placed, (100., 118.)), Some(0), "clicking a named topic's label hits it too");
+		assert_eq!(topic_under(&picture, &placed, (100., 200.)), Some(1));
+		assert_eq!(topic_under(&picture, &placed, (102., 302.)), Some(2));
+		assert_eq!(topic_under(&picture, &placed, (100., 340.)), None);
+	}
+
+	fn calc1_graph() -> TopicGraph {
+		let names = [
+			("c_fn", "Functions and graphs"),
+			("c_lim", "Limits and limit laws"),
+			("c_cont", "Continuity"),
+			("c_der", "Derivatives and tangent lines"),
+			("c_chain", "Chain rule"),
+			("c_mvt", "Mean value theorem"),
+			("c_opt", "Optimization"),
+			("c_int", "Definite integrals"),
+		];
+		let mut graph = TopicGraph::default();
+		for (at, (id, name)) in names.iter().enumerate() {
+			let (mut rec, facts) = topic(id, at as i32, TopicStatus::Untested, 5);
+			rec.name = (*name).into();
+			graph.topics.push(rec);
+			graph.facts.extend(facts);
+		}
+		for pair in names.windows(2) {
+			graph.links.push(GraphTopicLink { from: pair[0].0.into(), to: pair[1].0.into(), weight: 1 });
+		}
+		graph
+	}
+
+	#[test]
+	fn lesson_matching_lights_active_and_done_steps_and_avoids_false_positives() {
+		let calc = calc1_graph();
+
+		// Calc 1 study plan: Step 1 done ("Functions and graphs"), Step 2 active ("Limits and limit laws").
+		let plan_focus = LessonFocus {
+			active_step: Some("Limits and limit laws".into()),
+			done_steps: vec!["Functions and graphs".into()],
+			lesson_title: Some("Calculus 1: Functions and limits".into()),
+		};
+		let hi = match_lesson_topics(&calc, &plan_focus);
+		assert_eq!(hi.active, HashSet::from(["c_lim".to_owned()]));
+		assert_eq!(hi.done, HashSet::from(["c_fn".to_owned()]));
+
+		// Case-insensitive, punctuation-tolerant, and "Step N:" prefix stripping.
+		let noisy = LessonFocus {
+			active_step: Some("Step 2: LIMITS & Limit Laws!".into()),
+			done_steps: vec!["Step 1 - functions & graphs".into()],
+			lesson_title: None,
+		};
+		let hi_noisy = match_lesson_topics(&calc, &noisy);
+		assert_eq!(hi_noisy.active, HashSet::from(["c_lim".to_owned()]));
+		assert_eq!(hi_noisy.done, HashSet::from(["c_fn".to_owned()]));
+
+		// Plain chat with NO study plan: falls back to lesson_title cleanly.
+		let plain_chat = LessonFocus { active_step: None, done_steps: Vec::new(), lesson_title: Some("Limits".into()) };
+		assert_eq!(match_lesson_topics(&calc, &plain_chat).active, HashSet::from(["c_lim".to_owned()]));
+
+		let bayesian = LessonFocus { active_step: None, done_steps: Vec::new(), lesson_title: Some("Understanding the Chain rule in depth".into()) };
+		assert_eq!(match_lesson_topics(&calc, &bayesian).active, HashSet::from(["c_chain".to_owned()]));
+
+		// Direct topic id match works too.
+		let by_id = LessonFocus { active_step: Some("c_mvt".into()), done_steps: Vec::new(), lesson_title: None };
+		assert_eq!(match_lesson_topics(&calc, &by_id).active, HashSet::from(["c_mvt".to_owned()]));
+
+		// Generic or unrelated chat titles must NEVER false-positive highlight random topics.
+		for title in ["Quick question", "Homework help", "Exam prep", "Review", "Lesson", "Chapter 1", "Help with problem 3", "General math"] {
+			let focus = LessonFocus { active_step: None, done_steps: Vec::new(), lesson_title: Some(title.into()) };
+			let hi = match_lesson_topics(&calc, &focus);
+			assert!(hi.active.is_empty() && hi.done.is_empty(), "generic title {title:?} wrongly highlighted {hi:?}");
+		}
+	}
+
+	#[test]
+	fn live_lesson_highlight_lights_untested_calc_topics_active_links_and_narrow_band_priority() {
+		let calc = calc1_graph();
+		let focus = LessonFocus {
+			active_step: Some("Limits and limit laws".into()),
+			done_steps: vec!["Functions and graphs".into()],
+			lesson_title: Some("Calculus 1".into()),
+		};
+		let hi = match_lesson_topics(&calc, &focus);
+		let picture = lay_out(&calc, &rooms()[2].1, &hi);
+		let active = picture.topics.iter().find(|t| t.id == "c_lim").expect("active topic placed");
+		let done = picture.topics.iter().find(|t| t.id == "c_fn").expect("done topic placed");
+		let dim = picture.topics.iter().find(|t| t.id == "c_mvt").expect("dim topic placed");
+		assert_eq!(active.state, TopicState::Active);
+		assert!(active.named && active.stars.len() == 5, "active topic shows all stars and its name even with 0 graded facts");
+		assert_eq!(done.state, TopicState::Done);
+		assert!(done.named && done.stars.len() == 5, "done plan step shows all stars and its name");
+		assert!(done.stars.iter().all(|s| s.tone == StarTone::Studied), "untested done plan step promotes dim gray stars to studied tone");
+		assert_eq!(dim.state, TopicState::Dim);
+		assert!(!dim.named && dim.stars.len() == DIM_STARS, "unstudied topic stays 2 dim stars with no name");
+		assert!(picture.links.iter().any(|l| l.active), "connected links around the active topic are marked active");
+
+		// Narrow 100 px side bands with many mastered topics still prioritize the active topic with its name.
+		let mut crowded = graph_of(12);
+		crowded.topics[11].name = "Limits and limit laws".into();
+		for t in &mut crowded.topics[..10] {
+			t.status = TopicStatus::Strong;
+		}
+		let hi_crowded = SkyHighlight { active: HashSet::from(["t11".to_owned()]), done: HashSet::new() };
+		let narrow = SkyRoom::new((1134., 852.), [Rect { x0: 100., x1: 650., y0: 12., y1: 840. }, Rect { x0: 666., x1: 1034., y0: 12., y1: 666. }]);
+		let pic = lay_out(&crowded, &narrow, &hi_crowded);
+		let placed_active = pic.topics.iter().find(|t| t.id == "t11").expect("active topic kept in narrow band");
+		assert_eq!(placed_active.state, TopicState::Active);
+		assert!(placed_active.named, "active topic prioritized to keep its name in narrow 100 px bands");
 	}
 
 	#[test]
 	fn messy_real_spaces_stay_clean_without_collapsing_or_going_blank() {
 		// 0 topics: empty sky, no panic.
-		assert!(lay_out(&TopicGraph::default(), &chat_room()).topics.is_empty());
+		assert!(lay_out(&TopicGraph::default(), &chat_room(), &plain()).topics.is_empty());
 
 		// 1 topic: placed cleanly in the fog with its name.
 		let mut single = TopicGraph::default();
 		let (rec, facts) = topic("only", 0, TopicStatus::Strong, 5);
 		single.topics.push(rec);
 		single.facts.extend(facts);
-		let one = lay_out(&single, &chat_room());
+		let one = lay_out(&single, &chat_room(), &plain());
 		assert_eq!(one.topics.len(), 1);
 		assert!(one.topics[0].named && chat_room().fog_holds(one.topics[0].name_box().at((one.topics[0].x, one.topics[0].y))));
 
@@ -862,9 +1061,9 @@ mod tests {
 				long.links.push(GraphTopicLink { from: format!("l{:02}", at - 1).into(), to: format!("l{at:02}").into(), weight: 1 });
 			}
 		}
-		let messy = lay_out(&long, &chat_room());
+		let messy = lay_out(&long, &chat_room(), &plain());
 		assert!(messy.topics.len() >= 18, "only {} of 30 long-named topics found room", messy.topics.len());
-		assert!(messy.topics.iter().filter(|t| t.lit && t.named).count() >= 4, "too few long-named learned topics kept names");
+		assert!(messy.topics.iter().filter(|t| t.state != TopicState::Dim && t.named).count() >= 4, "too few long-named learned topics kept names");
 		let all = parts(&messy);
 		for (i, (a, one)) in all.iter().enumerate() {
 			assert!(chat_room().fog_holds(*one), "long-named topic {} left the fog", messy.topics[*a].id);
@@ -873,9 +1072,10 @@ mod tests {
 			}
 		}
 		for piece in &messy.links {
+			let seg = (piece.from, piece.to);
 			for topic in &messy.topics {
-				assert!(from_line((topic.x, topic.y), *piece) >= topic.r, "a link runs over {}", topic.id);
-				assert!(!topic.named || !runs_over(*piece, topic.name_box().at((topic.x, topic.y))), "a link runs over the name of {}", topic.id);
+				assert!(from_line((topic.x, topic.y), seg) >= topic.r, "a link runs over {}", topic.id);
+				assert!(!topic.named || !runs_over(seg, topic.name_box().at((topic.x, topic.y))), "a link runs over the name of {}", topic.id);
 			}
 		}
 
@@ -888,7 +1088,7 @@ mod tests {
 			mastered.facts.extend(facts);
 		}
 		let tight = SkyRoom::new((1134., 852.), [Rect { x0: 100., x1: 650., y0: 12., y1: 840. }, Rect { x0: 666., x1: 1034., y0: 12., y1: 840. }]);
-		let drawn = lay_out(&mastered, &tight);
+		let drawn = lay_out(&mastered, &tight, &plain());
 		assert!(drawn.topics.iter().any(|t| t.x < 100.), "no mastered star stood in the left 100 px band");
 		assert!(drawn.topics.iter().any(|t| t.x > 1034.), "no mastered star stood in the right 100 px band");
 
@@ -902,7 +1102,7 @@ mod tests {
 			topic.name = name.into();
 		}
 		let sidebar_room = SkyRoom::new((1134., 852.), [Rect { x0: 100., x1: 650., y0: 12., y1: 840. }, Rect { x0: 666., x1: 1034., y0: 12., y1: 666. }]);
-		let sidebar_pic = lay_out(&sidebar_graph, &sidebar_room);
+		let sidebar_pic = lay_out(&sidebar_graph, &sidebar_room, &plain());
 		assert!(sidebar_pic.topics.iter().any(|t| t.x < 100. && t.named), "left 100 px band held no named topic");
 		assert!(sidebar_pic.topics.iter().any(|t| t.x > 1034. && t.named), "right 100 px band held no named topic");
 		for topic in &sidebar_pic.topics {

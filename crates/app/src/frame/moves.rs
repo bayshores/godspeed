@@ -75,6 +75,14 @@ impl Frame {
 		self.go(place, cx);
 	}
 
+	/// Opens `space`'s Graph page (`SpacePage::Graph`) focused on `topic_id` (with optional
+	/// `fallback_id` when a path topic's id differs from its linked Graph topic id), leaving any
+	/// active lesson intact in history so Back returns straight to it.
+	pub(crate) fn open_space_graph_topic(&mut self, space: SharedString, topic_id: SharedString, fallback_id: Option<SharedString>, cx: &mut Context<Self>) {
+		self.go(Place::Space { id: space, page: SpacePage::Graph }, cx);
+		self.graph.update(cx, |graph, cx| graph.focus_topic(topic_id, fallback_id, cx));
+	}
+
 	/// The "+" page stands only while no space is open; asked for while one is, it is the start
 	/// place.
 	fn or_start(&self, place: Place, cx: &App) -> Place {

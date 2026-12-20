@@ -109,6 +109,10 @@ pub(crate) struct GraphPage {
 	pub(crate) saved_back: Option<Cam>,
 	pub(crate) flight: Option<CameraFlight>,
 	pub(crate) pending_flight: Option<PendingFlight>,
+	/// Pending topic focus queued while Graph reloads (also resolves stale cached snapshots).
+	pub(crate) pending_focus_topic: Option<SharedString>,
+	/// Alternate topic id when focusing a sky path topic whose Graph id differs from its path id.
+	pub(crate) pending_focus_fallback: Option<SharedString>,
 	/// A pan's coast and a zoom's glide, which carry the camera on between the pointer's moves.
 	pub(crate) cam_motion: CamMotion,
 	pub(crate) last_canvas_bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -291,6 +295,8 @@ impl GraphPage {
 			saved_back: None,
 			flight: None,
 			pending_flight: None,
+			pending_focus_topic: None,
+			pending_focus_fallback: None,
 			cam_motion: CamMotion::default(),
 			last_canvas_bounds: Rc::new(Cell::new(Bounds::default())),
 			reveal: RefCell::default(),
@@ -354,6 +360,8 @@ impl GraphPage {
 		self.hovered_fact = None;
 		self.pointer = None;
 		self.drag = None;
+		self.pending_focus_topic = None;
+		self.pending_focus_fallback = None;
 		self.cam_motion.stop();
 		self.cluster_springs = None;
 	}
@@ -372,6 +380,8 @@ impl GraphPage {
 		self.saved_back = None;
 		self.flight = None;
 		self.pending_flight = None;
+		self.pending_focus_topic = None;
+		self.pending_focus_fallback = None;
 		self.cam_motion.stop();
 		self.drag = None;
 		self.custom_positions.clear();
@@ -463,11 +473,40 @@ impl GraphPage {
 		self.apply_data(data, cx);
 	}
 
+	/// Test-only helper: delivers graph data through the same `apply_data` path as an async reload.
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn deliver_fixture_data(&mut self, data: GraphData, cx: &mut Context<Self>) {
+		self.apply_data(data, cx);
+	}
+
 	pub(super) fn apply_data(&mut self, data: GraphData, cx: &mut Context<Self>) {
 		self.carry_view(&data, self.data_version.wrapping_add(1), cx.background_executor().now());
-		if let Some(tid) = &self.selected_topic
+		let pending_topic = self.pending_focus_topic.take();
+		let fallback = self.pending_focus_fallback.take();
+		if let Some(primary) = pending_topic {
+			let resolved = if data.topics.iter().any(|t| t.id == primary) {
+				Some(primary)
+			} else {
+				fallback.filter(|alt| data.topics.iter().any(|t| &t.id == alt))
+			};
+			if let Some(target) = resolved {
+				self.selected_topic = Some(target.clone());
+				if self.cam_topic.as_ref() != Some(&target) && self.pending_flight.is_none() {
+					self.pending_flight = Some(PendingFlight::Topic(target));
+				}
+			} else {
+				if matches!(&self.pending_flight, Some(PendingFlight::Topic(id)) if self.selected_topic.as_ref() == Some(id)) {
+					self.pending_flight = None;
+				}
+				self.selected_topic = None;
+				self.saved_back = None;
+			}
+		} else if let Some(tid) = &self.selected_topic
 			&& !data.topics.iter().any(|t| &t.id == tid)
 		{
+			if matches!(&self.pending_flight, Some(PendingFlight::Topic(id)) if id == tid) {
+				self.pending_flight = None;
+			}
 			self.selected_topic = None;
 			self.saved_back = None;
 		}

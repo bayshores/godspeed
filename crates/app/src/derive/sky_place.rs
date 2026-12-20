@@ -54,8 +54,8 @@ const W_CROSS: f32 = 20.;
 const W_THROUGH: f32 = 8.;
 const W_OWN_NAME: f32 = 1.;
 const W_STRIP: f32 = 4.;
-/// The card under the pointer keeps this far from its star.
-const CARD_GAP: f32 = 6.;
+/// Quiet gap between a hovered star and its minimal floating topic name.
+const HOVER_GAP: f32 = 8.;
 /// The pointer finds a star this far past its stars' edge.
 pub(crate) const HIT_SLOP: f32 = 8.;
 
@@ -83,6 +83,20 @@ impl SkyRoom {
 		let (w, h) = self.page;
 		let middle = Rect { x0: w / 2., x1: w / 2., y0: h / 2., y1: h / 2. };
 		self.glass.iter().copied().reduce(|a, b| Rect { x0: a.x0.min(b.x0), x1: a.x1.max(b.x1), y0: a.y0.min(b.y0), y1: a.y1.max(b.y1) }).unwrap_or(middle)
+	}
+
+	/// Usable horizontal width for a quiet hover topic name inside the fog band `star` stands in,
+	/// keeping `NAME_EDGE` clear of both the page edge and the glass.
+	pub(crate) fn hover_band_width(&self, star: Point) -> f32 {
+		let pair = self.pair();
+		let band = if star.0 < pair.x0 {
+			pair.x0 - 2. * NAME_EDGE
+		} else if star.0 > pair.x1 {
+			self.page.0 - pair.x1 - 2. * NAME_EDGE
+		} else {
+			self.page.0 - 2. * EDGE
+		};
+		band.max(40.)
 	}
 
 	/// Whether the fog holds a sky: a side of the glass wide enough, in a page tall enough.
@@ -305,12 +319,14 @@ fn stretch(v: f32, from: [f32; 4], to: [f32; 4]) -> f32 {
 	to[at] + (v - from[at]) * (to[at + 1] - to[at]) / span
 }
 
-/// A topic to place: how far its stars reach, its name's box when it has one, and where the Graph
-/// page's packing put it, as a share of the page's width and height.
+/// A topic to place: how far its stars reach, its name's box when it has one, its placement
+/// priority (higher places first so the active lesson topic keeps a named spot even in narrow
+/// fog bands), and where the Graph page's packing put it, as a share of the page's width and height.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Figure {
 	pub(crate) r: f32,
 	pub(crate) name: Option<NameBox>,
+	pub(crate) priority: u8,
 	pub(crate) seed: Point,
 }
 
@@ -376,9 +392,17 @@ pub(crate) fn place(room: &SkyRoom, figures: &[Figure], links: &[(usize, usize)]
 	}
 	let names = named_room.iter().map(|&count| if count == 0 { 0 } else { ((count as f32 * step * step / NAMED_ROOM).round() as usize).max(1) }).collect();
 	let search = Search { room, figures, near: &near, spots: &spots, stretches, holds, named_holds, names, length: (area / n as f32).sqrt().clamp(80., 260.), reach: w.hypot(h) };
-	// The topics with names first, the larger first, so names find room before small stars fill it.
+	// Higher-priority topics (currently learning, then done/studied) place first, then larger
+	// figures, so active topics keep room and their names before dim stars fill the fog.
 	let mut order: Vec<usize> = (0..n).collect();
-	order.sort_by(|&a, &b| figures[a].name.is_none().cmp(&figures[b].name.is_none()).then(figures[b].r.total_cmp(&figures[a].r)).then(a.cmp(&b)));
+	order.sort_by(|&a, &b| {
+		figures[b]
+			.priority
+			.cmp(&figures[a].priority)
+			.then(figures[a].name.is_none().cmp(&figures[b].name.is_none()))
+			.then(figures[b].r.total_cmp(&figures[a].r))
+			.then(a.cmp(&b))
+	});
 	let mut at: Vec<Option<Spot>> = vec![None; n];
 	for &i in &order {
 		at[i] = search.best(i, &at);
@@ -605,41 +629,47 @@ pub(crate) fn in_fog(room: &SkyRoom, p: Point, q: Point) -> Vec<(Point, Point)> 
 	pieces
 }
 
-/// Where the card of the star at `star`, reaching `r`, stands, `size` big: over the star, or else
-/// under, right or left of it, wherever it covers the least of the glass, the parts of other
-/// topics (`taken`) and the link pieces (`pieces`), and is moved the least to keep inside the
-/// page's edges, the sky's own margin.
-pub(crate) fn card_zone(star: Point, r: f32, (w, h): (f32, f32), room: &SkyRoom, taken: &[Rect], pieces: &[(Point, Point)]) -> Rect {
+/// Top-left `(x, y)` for a quiet hover topic name of size `(w, h)` beside the star at `star`
+/// reaching `r`: prefers directly under the star (matching lit topic names), else over, right, or
+/// left, keeping inside the page's edges and completely off every glass panel and other topic parts.
+pub(crate) fn hover_name_pos(star: Point, r: f32, (w, h): (f32, f32), room: &SkyRoom, taken: &[Rect]) -> Point {
 	let (x, y) = star;
-	let reach = r + CARD_GAP;
+	let reach = r + HOVER_GAP;
 	let (page_w, page_h) = room.page;
+	let pair = room.pair();
+	// Keep the label strictly clear of the chat and Study Plan glass first, yielding outer page
+	// margin in tight side bands before ever crossing onto the glass.
+	let (min_x, max_x) = if x < pair.x0 {
+		if w <= pair.x0 - 2. * NAME_EDGE {
+			(NAME_EDGE, pair.x0 - NAME_EDGE - w)
+		} else {
+			let hi = (pair.x0 - 4. - w).max(2.);
+			(NAME_EDGE.min(hi), hi)
+		}
+	} else if x > pair.x1 {
+		if w <= page_w - pair.x1 - 2. * NAME_EDGE {
+			(pair.x1 + NAME_EDGE, page_w - NAME_EDGE - w)
+		} else {
+			let lo = (pair.x1 + 4.).min((page_w - 2. - w).max(pair.x1 + 4.));
+			(lo, (page_w - NAME_EDGE - w).max(lo))
+		}
+	} else {
+		(NAME_EDGE, (page_w - NAME_EDGE - w).max(NAME_EDGE))
+	};
+	let (min_y, max_y) = (EDGE, (page_h - EDGE - h).max(EDGE));
 	let fit = |x0: f32, y0: f32| {
-		let (to_x, to_y) = (x0.clamp(EDGE, (page_w - EDGE - w).max(EDGE)), y0.clamp(EDGE, (page_h - EDGE - h).max(EDGE)));
+		let (to_x, to_y) = (x0.clamp(min_x, max_x), y0.clamp(min_y, max_y));
 		(Rect { x0: to_x, x1: to_x + w, y0: to_y, y1: to_y + h }, (to_x - x0).hypot(to_y - y0))
 	};
-	let ways = [fit(x - w / 2., y - reach - h), fit(x - w / 2., y + reach), fit(x + reach, y - h / 2.), fit(x - reach - w, y - h / 2.)];
-	// A link meeting the card reads as tied to it, so it costs more than a place off the star.
+	let ways = [fit(x - w / 2., y + reach), fit(x - w / 2., y - reach - h), fit(x + reach, y - h / 2.), fit(x - reach - w, y - h / 2.)];
 	let cost = |(zone, moved): (Rect, f32), way: f32| {
-		let own = if zone.collides(stars_box(star, r), 0., 0.) { 100. } else { 0. };
-		let glass = if room.glass.iter().any(|g| zone.collides(*g, 12., 12.)) { 50. } else { 0. };
-		let parts = taken.iter().filter(|part| zone.collides(**part, 12., 12.)).count() as f32 * 30.;
-		let links = pieces.iter().filter(|piece| runs_over(**piece, zone)).count() as f32 * 3.;
-		own + glass + parts + links + way + 2. * moved / w.max(1.)
+		let own = if zone.collides(stars_box(star, r), 2., 2.) { 100. } else { 0. };
+		let glass = if room.glass.iter().any(|g| zone.collides(*g, NAME_EDGE, NAME_EDGE)) { 80. } else { 0. };
+		let parts = taken.iter().filter(|part| zone.collides(**part, 8., 6.)).count() as f32 * 30.;
+		own + glass + parts + way + 2. * moved / w.max(1.)
 	};
-	ways.into_iter().zip([0., 0.5, 1.5, 1.5]).map(|(zone, way)| (cost(zone, way), zone.0)).min_by(|a, b| a.0.total_cmp(&b.0)).map_or(ways[0].0, |(_, zone)| zone)
-}
-
-/// Whether the pointer `(x, y)` is still on the star at `star` reaching `r`, inside its card, or
-/// crossing the short gap directly between the star and its card. Leaving any outer edge of the
-/// card closes it at once.
-pub(crate) fn keeps_card(star: Point, r: f32, zone: Rect, (x, y): Point) -> bool {
-	if x >= zone.x0 && x <= zone.x1 && y >= zone.y0 && y <= zone.y1 {
-		return true;
-	}
-	let near = (star.0.clamp(zone.x0, zone.x1), star.1.clamp(zone.y0, zone.y1));
-	let (dx, dy) = (near.0 - star.0, near.1 - star.1);
-	let t = (((x - star.0) * dx + (y - star.1) * dy) / (dx * dx + dy * dy).max(1e-6)).clamp(0., 1.);
-	(x - (star.0 + dx * t)).hypot(y - (star.1 + dy * t)) <= r + HIT_SLOP
+	let best = ways.into_iter().zip([0., 0.5, 1.5, 1.5]).map(|(zone, way)| (cost(zone, way), zone.0)).min_by(|a, b| a.0.total_cmp(&b.0)).map_or(ways[0].0, |(_, zone)| zone);
+	(best.x0, best.y0)
 }
 
 #[cfg(test)]
@@ -703,26 +733,39 @@ mod tests {
 	}
 
 	#[test]
-	fn the_card_stands_over_its_star_unless_something_is_there() {
+	fn the_hover_name_stays_beside_its_star_and_off_the_glass() {
 		let room = chat_room();
-		let zone = card_zone((200., 400.), 6., (140., 96.), &room, &[], &[]);
-		assert_eq!((zone.x0, zone.y1), (130., 400. - 6. - CARD_GAP));
-		// Another topic's name over the star sends the card under it.
-		let taken = [Rect { x0: 150., x1: 250., y0: 330., y1: 360. }];
-		assert!(card_zone((200., 400.), 6., (140., 96.), &room, &taken, &[]).y0 > 400.);
-		// A star by the page's top keeps its card inside the page and off its star.
-		let zone = card_zone((200., 40.), 6., (140., 96.), &room, &[], &[]);
-		assert!(zone.y0 >= EDGE && !zone.collides(stars_box((200., 40.), 6.), 0., 0.));
-		// A star by the glass keeps its card off the glass.
-		let zone = card_zone((320., 400.), 6., (140., 96.), &room, &[], &[]);
-		assert!(!zone.collides(room.glass[0], 0., 0.), "the card stands over the glass at {zone:?}");
-		// The pointer keeps the card on its star, on the card, and across the gap between them,
-		// and loses it at once past any outer edge of the card.
-		let zone = card_zone((200., 400.), 6., (140., 96.), &room, &[], &[]);
-		assert!(keeps_card((200., 400.), 6., zone, (200., 390.)) && keeps_card((200., 400.), 6., zone, (160., 330.)));
-		assert!(keeps_card((200., 400.), 6., zone, (200., zone.y1 + 3.)), "crossing the gap to the card lost it");
-		assert!(!keeps_card((200., 400.), 6., zone, (200., zone.y0 - 2.)), "leaving the card's top kept it");
-		assert!(!keeps_card((200., 400.), 6., zone, (zone.x0 - 2., 340.)), "leaving the card's side kept it");
-		assert!(!keeps_card((200., 400.), 6., zone, (400., 400.)));
+		let (w, h) = (140., 24.);
+		// Prefers directly under the star when open.
+		let (x, y) = hover_name_pos((200., 400.), 6., (w, h), &room, &[]);
+		assert_eq!((x, y), (130., 400. + 6. + HOVER_GAP));
+		// Another topic's label under the star moves the hover name over the star.
+		let taken = [Rect { x0: 150., x1: 250., y0: 410., y1: 440. }];
+		let (_, y_over) = hover_name_pos((200., 400.), 6., (w, h), &room, &taken);
+		assert!(y_over + h < 400., "hover name stayed over another label at {y_over}");
+		// A star near the bottom edge moves the hover name above the star, inside the page.
+		let (_, y_bot) = hover_name_pos((200., 815.), 6., (w, h), &room, &[]);
+		assert!(y_bot + h <= room.page.1 - EDGE && y_bot + h < 815.);
+		// A star near the glass keeps the hover name completely clear of the glass.
+		let (x_glass, y_glass) = hover_name_pos((320., 400.), 6., (w, h), &room, &[]);
+		let zone = Rect { x0: x_glass, x1: x_glass + w, y0: y_glass, y1: y_glass + h };
+		assert!(!zone.collides(room.glass[0], 0., 0.), "the hover name overlaps the glass at {zone:?}");
+		// A star on the right side of the glass keeps its hover name right of the glass too.
+		let (x_right, y_right) = hover_name_pos((1118., 400.), 6., (w, h), &room, &[]);
+		let zone_r = Rect { x0: x_right, x1: x_right + w, y0: y_right, y1: y_right + h };
+		assert!(!zone_r.collides(room.glass[0], 0., 0.), "the right hover name overlaps the glass at {zone_r:?}");
+		// Narrow 100 px side bands (beside an open sidebar at 1440): both wrapped labels and a tight
+		// 92 px single word yield outer margin before ever touching the chat or Study Plan glass.
+		let narrow = SkyRoom::new((1134., 852.), [Rect { x0: 100., x1: 650., y0: 12., y1: 840. }, Rect { x0: 666., x1: 1034., y0: 12., y1: 666. }]);
+		assert_eq!(narrow.hover_band_width((50., 400.)), 100. - 2. * NAME_EDGE);
+		assert_eq!(narrow.hover_band_width((1084., 400.)), 100. - 2. * NAME_EDGE);
+		for (star_x, label_w) in [(50., 76.), (50., 92.), (1084., 76.), (1084., 92.)] {
+			let (lx, ly) = hover_name_pos((star_x, 400.), 6., (label_w, 24.), &narrow, &[]);
+			let z = Rect { x0: lx, x1: lx + label_w, y0: ly, y1: ly + 24. };
+			for g in &narrow.glass {
+				assert!(!z.collides(*g, 0., 0.), "narrow-band hover name (w={label_w}) at {z:?} overlaps glass {g:?}");
+			}
+			assert!(z.x0 >= 2. && z.x1 <= narrow.page.0 - 2., "narrow-band hover name left window at {z:?}");
+		}
 	}
 }
