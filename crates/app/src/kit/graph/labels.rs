@@ -152,7 +152,7 @@ pub(super) fn paint_cluster_names(st: &PaintState, bounds: Bounds<Pixels>, windo
 	let mut any_fading = false;
 
 	for (tier, _, _, k) in order {
-		let reveal_alpha = st.reveal.name_alpha(&k.topic_id) * st.shown(&k.topic_id) * st.graph_share * st.sky_shown;
+		let reveal_alpha = st.reveal.name_alpha(&k.topic_id) * st.shown(&k.topic_id) * st.graph_share;
 		let base_alpha = if tier <= 1 { reveal_alpha } else { cluster_alpha(st, k) * reveal_alpha * rest_zoom };
 		if base_alpha <= 0.005 {
 			continue;

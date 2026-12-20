@@ -53,8 +53,8 @@ const GONE: { words: RegExp; say: string }[] = [
 		say: "the space's tab, which opens its overview, or the Show all row (the sidebar's Space overview row and All N chats key are gone)",
 	},
 	{
-		words: /\b(?:card_zone|keeps_card|sky_place|SkyRoom|SkyTopics|sky_topics|SkyPicture|hover_name_pos|fit_hover_lines|paint_hover_name)\b|ctl:sky:teach|sky:card|kit\/space_sky/,
-		say: "the unified Graph canvas and Frame::open_space_graph_topic (the old side-strip Space Sky, hover labels, and Teach me hover card are deleted)",
+		words: /\b(?:card_zone|keeps_card|sky_place|SkyRoom|SkyTopics|sky_topics|SkyPicture|hover_name_pos|fit_hover_lines|paint_hover_name|open_space_graph_topic)\b|ctl:sky:teach|sky:card|kit\/space_sky/,
+		say: "the warm Graph canvas and Cmd+G (the old side-strip Space Sky, ambient star click, hover labels, and Teach me hover card are deleted)",
 	},
 ];
 

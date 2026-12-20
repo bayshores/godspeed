@@ -157,17 +157,14 @@ pub(crate) enum BarPage {
 	Graph(Entity<GraphPage>),
 }
 
-/// State for the one shared Space Sky / Knowledge Graph layer anchored behind the page area.
+/// State for the shared Graph layer anchored behind the page area (mounted only while Graph is
+/// open or transitioning via `RevealSky` / `CoverSky`, keeping pure clean fog behind open panels).
 pub(crate) struct SharedSkyModel {
 	pub(crate) graph: Rc<GraphModel>,
 	/// True when the active place is Graph (`SpacePage::Graph` or `Place::Graph`).
 	pub(crate) in_graph: bool,
-	/// True when the sky should be visible (active space Overview/Lesson, or Graph).
-	pub(crate) show_sky: bool,
-	/// Active lesson's live learning context while on a space lesson, else `None`.
+	/// Active lesson's live learning context while on a lesson or viewing its space's Graph from it.
 	pub(crate) lesson_focus: Option<Rc<LessonFocus>>,
-	/// Active space id when inside a space, used for smooth space-switch sky fades.
-	pub(crate) space: Option<SharedString>,
 }
 
 /// Everything the frame hands the look to arrange.

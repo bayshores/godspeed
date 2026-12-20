@@ -87,11 +87,9 @@ pub(crate) struct GraphPage {
 	pub(super) app: Option<Arc<gs_services::App>>,
 	pub(crate) scope: Option<SharedString>,
 	pub(crate) active: bool,
-	/// True while the shared sky runs in ambient mode behind a space's Overview or Lesson.
+	/// True while `GraphPage` stays warm in the background for the open space.
 	pub(crate) ambient: bool,
-	/// Active pointer press on an ambient star (`(sx, sy, topic_id)`), resolved on mouse up.
-	pub(super) ambient_press: Option<(f32, f32, SharedString)>,
-	/// Last `(space_id, feed_progress_version)` applied as a Frame-0 ambient seed.
+	/// Last `(space_id, feed_progress_version)` applied as a warm background seed.
 	pub(super) last_seed: Option<(SharedString, u64)>,
 	pub(crate) data: Read<Rc<GraphData>>,
 	pub(crate) data_version: u64,
@@ -115,8 +113,6 @@ pub(crate) struct GraphPage {
 	pub(crate) saved_back: Option<Cam>,
 	pub(crate) flight: Option<CameraFlight>,
 	pub(crate) pending_flight: Option<PendingFlight>,
-	/// Pending topic focus queued while Graph reloads (also resolves stale cached snapshots).
-	pub(crate) pending_focus_topic: Option<SharedString>,
 	/// A pan's coast and a zoom's glide, which carry the camera on between the pointer's moves.
 	pub(crate) cam_motion: CamMotion,
 	pub(crate) last_canvas_bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -280,7 +276,6 @@ impl GraphPage {
 			scope: None,
 			active: false,
 			ambient: false,
-			ambient_press: None,
 			last_seed: None,
 			data: Read::Waiting { since: cx.background_executor().now() },
 			data_version: 0,
@@ -302,7 +297,6 @@ impl GraphPage {
 			saved_back: None,
 			flight: None,
 			pending_flight: None,
-			pending_focus_topic: None,
 			cam_motion: CamMotion::default(),
 			last_canvas_bounds: Rc::new(Cell::new(Bounds::default())),
 			reveal: RefCell::default(),
@@ -349,7 +343,6 @@ impl GraphPage {
 		}
 		let Some(space_id) = scope else {
 			self.ambient = false;
-			self.ambient_press = None;
 			self.hovered_topic = None;
 			return;
 		};
@@ -389,7 +382,6 @@ impl GraphPage {
 		let warm = self.scope == scope && self.data.ready().is_some() && !self.shows_all();
 		self.active = true;
 		self.ambient = false;
-		self.ambient_press = None;
 		if warm {
 			self.reveal.borrow_mut().settle();
 			self.hovered_topic = None;
@@ -413,7 +405,6 @@ impl GraphPage {
 		let was_all = self.spaces != Spaces::One || self.shows_all();
 		self.active = false;
 		self.ambient = to_ambient;
-		self.ambient_press = None;
 		self.find_open = false;
 		self.find_query.clear();
 		self.selected_topic = None;
@@ -426,7 +417,6 @@ impl GraphPage {
 		self.delete_ask = None;
 		self.links_expanded = false;
 		self.source_error = None;
-		self.pending_focus_topic = None;
 		self.cam_motion.stop();
 		self.cluster_springs = None;
 		self.reveal.borrow_mut().settle();
@@ -467,7 +457,6 @@ impl GraphPage {
 		self.saved_back = None;
 		self.flight = None;
 		self.pending_flight = None;
-		self.pending_focus_topic = None;
 		self.cam_motion.stop();
 		self.drag = None;
 		self.custom_positions.clear();
@@ -565,23 +554,7 @@ impl GraphPage {
 
 	pub(super) fn apply_data(&mut self, data: GraphData, cx: &mut Context<Self>) {
 		self.carry_view(&data, self.data_version.wrapping_add(1), cx.background_executor().now());
-		let pending_topic = self.pending_focus_topic.take();
-		if let Some(target) = pending_topic {
-			if data.topics.iter().any(|t| t.id == target) {
-				self.selected_topic = Some(target.clone());
-				if self.cam_topic.as_ref() != Some(&target) {
-					self.pending_flight = Some(PendingFlight::Topic(target));
-				} else if matches!(&self.pending_flight, Some(PendingFlight::Topic(id)) if id != &target) {
-					self.pending_flight = None;
-				}
-			} else {
-				if matches!(&self.pending_flight, Some(PendingFlight::Topic(id)) if self.selected_topic.as_ref() == Some(id)) {
-					self.pending_flight = None;
-				}
-				self.selected_topic = None;
-				self.saved_back = None;
-			}
-		} else if let Some(tid) = &self.selected_topic
+		if let Some(tid) = &self.selected_topic
 			&& !data.topics.iter().any(|t| &t.id == tid)
 		{
 			if matches!(&self.pending_flight, Some(PendingFlight::Topic(id)) if id == tid) {

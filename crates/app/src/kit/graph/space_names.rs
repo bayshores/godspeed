@@ -53,7 +53,7 @@ const NO_FACTS_YET: &str = "No facts yet";
 
 /// Paints each space's name over its topics, fading with the other spaces.
 pub(super) fn paint_space_names(st: &PaintState, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-	let shown = st.others * st.graph_share * st.sky_shown;
+	let shown = st.others * st.graph_share;
 	if shown <= 0.005 {
 		return;
 	}

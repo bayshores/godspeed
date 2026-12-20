@@ -60,9 +60,9 @@ pub(crate) enum TravelWay {
 	StepIn,
 	/// Stepping from a chat back out to its space overview: gentle settle + cross-fade.
 	StepOut,
-	/// Entering Graph: floating panels scale gently back (1.0 -> 0.97) and fade out over the anchored sky.
+	/// Entering Graph: floating panels scale gently back (1.0 -> 0.97) and fade out as Graph rises underneath.
 	RevealSky,
-	/// Leaving Graph: floating panels scale gently forward (0.97 -> 1.0) and fade in over the anchored sky.
+	/// Leaving Graph: floating panels scale gently forward (0.97 -> 1.0) and fade in as Graph fades out underneath.
 	CoverSky,
 }
 
@@ -448,7 +448,7 @@ fn compose_travel(
 	}
 }
 
-/// Reveals or covers the anchored shared sky: floating foreground panels gently scale back
+/// Reveals or covers the Graph layer: floating foreground panels gently scale back
 /// (`1.00 -> 0.97`) and fade out entering Graph, and scale forward (`0.97 -> 1.00`) and fade in
 /// leaving Graph. Under Reduce Motion scale stays `1.0` with a crisp `100 ms` linear dissolve.
 fn compose_sky_reveal(

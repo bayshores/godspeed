@@ -284,7 +284,6 @@ impl GraphPage {
 		self.scope = scope;
 		self.active = true;
 		self.ambient = false;
-		self.ambient_press = None;
 		self.last_seed = None;
 		self.reset_view_state();
 		self.data = Read::Ready(Rc::new(data));

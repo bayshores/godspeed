@@ -67,7 +67,7 @@ impl Frame {
 			cx.observe(&self.file_tools, |_, _, cx| cx.notify()),
 			Self::observe_page(&self.mock, |_| {}, |p| matches!(p, Place::Mock { .. }), cx),
 			Self::observe_page(&self.deadline_detail, |c| c.deadline_detail += 1, |p| matches!(p, Place::Deadline(_)), cx),
-			Self::observe_page(&self.graph, |c| c.graph += 1, |p| matches!(p, Place::Space { .. } | Place::Graph | Place::SavedLesson(_)), cx),
+			Self::observe_page(&self.graph, |c| c.graph += 1, |p| matches!(p, Place::Space { page: Sp::Graph, .. } | Place::Graph), cx),
 			Self::observe_page(&self.settings, |c| c.settings += 1, |p| matches!(p, Place::Settings), cx),
 		]
 	}
@@ -196,23 +196,19 @@ impl Frame {
 		let shown = self.place.shown();
 		let in_graph = matches!(shown, Place::Space { page: SpacePage::Graph, .. } | Place::Graph);
 		let space = if in_graph { shown.space().cloned() } else { self.ambient_sky_space(cx) };
-		let show_sky = in_graph || space.is_some();
-		let lesson_focus = matches!(shown, Place::SavedLesson(_)).then(|| {
+		let has_lesson_focus = (in_graph
+			&& matches!(self.graph_return_place, Some(Place::SavedLesson(_)))
+			&& self.lesson.read(cx).space() == space.as_ref())
+			|| matches!(shown, Place::SavedLesson(_));
+		let lesson_focus = has_lesson_focus.then(|| {
 			let lesson = &self.lesson;
 			self.models.sky_focus.of(self.changes.lesson, || lesson.read(cx).sky_focus())
 		});
 		let (feed, changes) = (self.feed.read(cx), self.changes);
 		let (frame_ref, graph) = (frame.clone(), self.graph.clone());
 		let space_teacher = (changes.feed.spaces, changes.feed.teacher);
-		let graph = self.models.graph.of((space_teacher, changes.graph, space.clone()), || GraphModel::new(feed, frame_ref, graph, cx));
-		SharedSkyModel { graph, in_graph, show_sky, lesson_focus, space }
-	}
-
-	/// Opens `space`'s Graph page (`SpacePage::Graph`) focused on `topic_id`, keeping any active
-	/// lesson recorded so closing Graph returns straight to it.
-	pub(crate) fn open_space_graph_topic(&mut self, space: SharedString, topic_id: SharedString, cx: &mut Context<Self>) {
-		self.go(Place::Space { id: space, page: SpacePage::Graph }, cx);
-		self.graph.update(cx, |graph, cx| graph.focus_topic(topic_id, cx));
+		let graph = self.models.graph.of((space_teacher, changes.graph, space), || GraphModel::new(feed, frame_ref, graph, cx));
+		SharedSkyModel { graph, in_graph, lesson_focus }
 	}
 
 	/// Leaves Graph back to the exact place open before Graph (such as an open lesson), or falls

@@ -13,7 +13,7 @@ use gpui_kit::{AnyElement, App, ElementId, Entity, FontWeight, Global, Hsla, Mou
 
 use super::plan::PlanAt;
 use crate::derive::P;
-use crate::derive::plan_map::{ARROW_HEAD, CompactMetrics, HEAD_MOUTH, InlineMapFit, NodeMetrics, PlanLayout, Seg, StepBox, compact_plan_layout, plan_branches, plan_layout};
+use crate::derive::plan_map::{ARROW_HEAD, CompactMetrics, HEAD_MOUTH, InlineMapFit, NodeMetrics, PlanLayout, RankDir, Seg, StepBox, compact_plan_layout, plan_branches, plan_layout};
 use crate::kit::dialog::{self, Card, Open};
 use crate::kit::glass;
 use crate::kit::keys::{Key, KeyKind};
@@ -46,31 +46,31 @@ struct Layouts(Vec<Laid>);
 
 impl Global for Layouts {}
 
-/// Cached compact inline dagre layouts keyed by step count, links, and UI font size bits.
-type CompactLaid = (usize, Vec<(usize, usize)>, u32, Result<Rc<PlanLayout>, String>);
+/// Cached compact inline dagre layouts keyed by step count, links, UI font size bits, and rank dir.
+type CompactLaid = (usize, Vec<(usize, usize)>, u32, RankDir, Result<Rc<PlanLayout>, String>);
 
 #[derive(Default)]
 struct CompactLayouts(Vec<CompactLaid>);
 
 impl Global for CompactLayouts {}
 
-/// Returns the cached compact LR layout for the inline right-column plan map.
-pub(crate) fn compact_layout_of(step_count: usize, links: &[(usize, usize)], cx: &mut App) -> Result<Rc<PlanLayout>, String> {
+/// Returns the cached compact layout in `dir` (`LR` or `TB`) for the inline right-column plan map.
+pub(crate) fn compact_layout_of(step_count: usize, links: &[(usize, usize)], dir: RankDir, cx: &mut App) -> Result<Rc<PlanLayout>, String> {
 	let font_size = f32::from(cx.look().tokens.type_.ui.size);
 	let size_bits = font_size.to_bits();
 	{
 		let kept = cx.default_global::<CompactLayouts>();
-		if let Some((_, _, _, layout)) = kept.0.iter().find(|(n, l, sb, _)| *n == step_count && l == links && *sb == size_bits) {
+		if let Some((_, _, _, _, layout)) = kept.0.iter().find(|(n, l, sb, d, _)| *n == step_count && l == links && *sb == size_bits && *d == dir) {
 			return layout.clone();
 		}
 	}
-	let metrics = CompactMetrics::for_scale(font_size, step_count);
-	let built = compact_plan_layout(step_count, links, metrics).map(Rc::new);
+	let metrics = CompactMetrics::for_scale(font_size, step_count, dir);
+	let built = compact_plan_layout(step_count, links, metrics, dir).map(Rc::new);
 	let kept = cx.default_global::<CompactLayouts>();
-	if kept.0.len() >= 8 {
+	if kept.0.len() >= 16 {
 		drop(kept.0.remove(0));
 	}
-	kept.0.push((step_count, links.to_vec(), size_bits, built.clone()));
+	kept.0.push((step_count, links.to_vec(), size_bits, dir, built.clone()));
 	built
 }
 
@@ -326,8 +326,8 @@ pub(crate) struct InlinePlanMap<'a> {
 }
 
 /// Renders the inline right-column `Plan map` card: `Plan map` heading + `Enlarge` tile above a
-/// hug-content inset well holding the scaled LR DAG, with bidirectional hover highlight and
-/// click-to-jump on visited steps.
+/// hug-content inset well holding the scaled LR or auto-TB DAG, with bidirectional hover highlight
+/// and click-to-jump on visited steps.
 pub(crate) fn inline_plan_map_card(spec: InlinePlanMap<'_>, cx: &App) -> AnyElement {
 	let (one, two, key_ink) = {
 		let tokens = &cx.look().tokens;

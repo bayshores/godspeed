@@ -1,6 +1,7 @@
-//! Unified Space Sky + Knowledge Graph layers:
-//! - Layer 1 (`sky_layer`): ONE invariant full-bleed constellation canvas anchored behind the
-//!   floating workspace panels in Ambient mode and staying bit-for-bit in place as Graph opens.
+//! Knowledge Graph layers anchored behind the page area:
+//! - Layer 1 (`sky_layer`): full-bleed constellation canvas, mounted only while `graph_share > 0.005`
+//!   so open panels sit over spotless clean fog with zero stars, edges, quads, or hitboxes behind them,
+//!   while Graph stays warm in memory and rises cleanly under `RevealSky` / `CoverSky`.
 //! - Layer 3 (`chrome_layer`): Graph interactive overlays (`error_lines`, floating `topic_pane` /
 //!   `fact_pane`, `foot_bar`, or `empty_graph` / `Loading` / `Failed`), mounted only while
 //!   `graph_share > 0.005` so the canvas box NEVER resizes when Graph opens or closes.
@@ -13,7 +14,7 @@ use std::time::Duration;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, TestSupportExt as _, Window, div, px};
 
 use crate::derive::graph::{
 	CamFrame, PANEL_SIDE_W, PANEL_STACK_W, PanelPlace, Rect, nothing_grouped, panel_place, room_above_slip, room_beside_panel, sorts_next_line,
@@ -59,11 +60,7 @@ pub(super) fn shared_sky_layers(
 	cx: &mut App,
 ) -> (Option<AnyElement>, Option<AnyElement>) {
 	let graph_share = motion::to("sky:graph-share", if sky.in_graph { 1. } else { 0. }, GRAPH_SHARE_MOVE, Travel::Tone, window, cx).clamp(0., 1.);
-	let shown_base = motion::to("sky:shown", if sky.show_sky { 1. } else { 0. }, cx.look().moves.key, Travel::Tone, window, cx).clamp(0., 1.);
-	let space_fade = space_switch_fade(sky.space.as_ref(), sky.in_graph, window, cx);
-	let sky_shown = if sky.in_graph { shown_base } else { shown_base * space_fade };
-
-	if !sky.in_graph && graph_share <= 0.005 && sky_shown <= 0.005 {
+	if !sky.in_graph && graph_share <= 0.005 {
 		return (None, None);
 	}
 
@@ -80,30 +77,8 @@ pub(super) fn shared_sky_layers(
 			let chrome = (graph_share > 0.005).then(|| wrap_chrome(failed_view(model, why, pad_x, root_id, cx), graph_share, sky.in_graph));
 			(None, chrome)
 		}
-		Read::Ready(data) => ready_layers(sky, data, (room, pad_x, root_id), (graph_share, sky_shown), window, cx),
+		Read::Ready(data) => ready_layers(sky, data, (room, pad_x, root_id), graph_share, window, cx),
 	}
-}
-
-/// Cross-fades the ambient sky cleanly (`moves.key` = 240 ms ease; 100 ms linear under Reduce Motion)
-/// when switching directly between two different open spaces.
-fn space_switch_fade(space: Option<&SharedString>, in_graph: bool, window: &mut Window, cx: &mut App) -> f32 {
-	let state = window.use_keyed_state("sky:space-switch", cx, |_, _| (space.cloned(), None::<Moment>));
-	let (prev_space, started) = state.read(cx).clone();
-	let next_started = if prev_space.as_ref() != space {
-		let began = (!in_graph && prev_space.is_some() && space.is_some()).then(|| Moment::now(cx));
-		state.update(cx, |s, _| *s = (space.cloned(), began));
-		began
-	} else {
-		started
-	};
-	let Some(began) = next_started else {
-		return 1.;
-	};
-	let t = began.at(cx.look().moves.key, Duration::ZERO, Travel::Tone, window, cx).clamp(0., 1.);
-	if t >= 1. {
-		state.update(cx, |s, _| s.1 = None);
-	}
-	t
 }
 
 fn wrap_chrome(content: AnyElement, graph_share: f32, live: bool) -> AnyElement {
@@ -147,7 +122,7 @@ fn ready_layers(
 	sky: &SharedSkyModel,
 	data: &GraphData,
 	(room, pad_x, root_id): (Room, gpui_kit::Pixels, gpui_kit::ElementId),
-	(graph_share, sky_shown): (f32, f32),
+	graph_share: f32,
 	window: &mut Window,
 	cx: &mut App,
 ) -> (Option<AnyElement>, Option<AnyElement>) {
@@ -211,9 +186,7 @@ fn ready_layers(
 		SlipFrame { shown: None, motion: crate::kit::graph::reveal::PanelMotion::Still, started: None, offset_y: px(0.), closing: false }
 	};
 
-	let lesson_highlight = if graph_share < 0.995
-		&& let Some(focus) = &sky.lesson_focus
-	{
+	let lesson_highlight = if let Some(focus) = &sky.lesson_focus {
 		cached_lesson_highlight(model.page.read(cx).data_version, data, focus, window, cx)
 	} else {
 		Rc::default()
@@ -221,8 +194,8 @@ fn ready_layers(
 	let note = (show_chrome && nothing_grouped(&data.topics) && !data.grouping)
 		.then(|| sorts_next_line(&model.teacher, data.real_fact_count(), data.min_facts_for_topics));
 
-	let sky_layer = (sky_shown > 0.005 && (!alone || slip_info.closing)).then(|| {
-		let view = CanvasView { note, reveal, others, graph_share, sky_shown, interactive: sky.in_graph, lesson_highlight };
+	let sky_layer = (graph_share > 0.005 && (!alone || slip_info.closing)).then(|| {
+		let view = CanvasView { note, reveal, others, graph_share, interactive: sky.in_graph, lesson_highlight };
 		div().absolute().inset_0().child(constellation_canvas(model, data, Rc::clone(&scene), cam, view, window, cx)).into_any_element()
 	});
 

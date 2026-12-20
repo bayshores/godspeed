@@ -324,7 +324,7 @@ fn scroll_perf_baseline() {
 		results.push((stats, PerfBudget { max_quads: 1000, max_elements: 250, max_avg_ms: 15.0 }));
 	}
 
-	// 6. A long chat in a space at 1800 wide, the space's sky drawn in the fog on both sides.
+	// 6. A long chat in a space at 1800 wide over spotless dark fog (no Graph canvas mounted behind panels).
 	{
 		let (mut cx, window, frame) = open_in(size(px(SKY_WIDE), px(HEIGHT)), move |_| sky_data(now_ms, None), Place::SavedLesson(CHAT_ID.into()));
 		let page = cx.update(|cx| frame.read(cx).lesson().clone());
@@ -332,9 +332,10 @@ fn scroll_perf_baseline() {
 		settle(&mut cx, window);
 		// The chat opens at its end; the wheel takes it to its top, so both ways have room to scroll.
 		cx.update_window(window, |_, window, cx| window.scroll(crate::kit::reg("scroll:lesson:column"), ScrollDelta::Pixels(point(px(0.), px(100_000.))), cx)).unwrap();
-		// Panics when the chat draws no shared sky behind the panels.
-		find_bounds_by_prefix(&mut cx, window, "reg:graph:canvas");
-		let stats = measure_scroll(&mut cx, window, "Space chat (sky, 1800)", "reg:scroll:lesson:column", "reg:lesson:plate-0");
+		// Open panels sit over clean fog: the Graph canvas must NOT mount behind the chat.
+		let has_canvas = cx.update_window(window, |_, w, _| w.elements().into_iter().any(|e| matches!(e.path().last(), Some(gpui_kit::ElementId::Name(n)) if n.starts_with("reg:graph:canvas")))).unwrap();
+		assert!(!has_canvas, "Space chat must render clean fog with no reg:graph:canvas mounted behind panels");
+		let stats = measure_scroll(&mut cx, window, "Space chat (fog, 1800)", "reg:scroll:lesson:column", "reg:lesson:plate-0");
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the space chat asked for frames at rest after scroll");
 		if pictures {
 			headless::save_picture(&mut cx, window, "scroll-perf-space-chat");

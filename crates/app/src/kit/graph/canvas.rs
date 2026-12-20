@@ -1,6 +1,6 @@
-//! 100% native GPUI Constellation Canvas element: builds the per-frame paint snapshot for both
-//! ambient mode (behind space panels: star hover glow + click to open Graph only) and interactive
-//! Graph mode (pan, zoom, cluster drag, pinch, and keyboard focus).
+//! 100% native GPUI Constellation Canvas element: builds the per-frame paint snapshot for
+//! interactive Graph mode (pan, zoom, cluster drag, pinch, and keyboard focus) and a bare
+//! non-interactive canvas during the 280 ms `CoverSky` fade-out.
 
 use std::rc::{Rc, Weak};
 
@@ -18,24 +18,21 @@ use crate::derive::graph_layout::Sky;
 use crate::derive::space_sky::SkyHighlight;
 use crate::kit::{ctl, focus, press, reg_fills};
 use crate::look::ActiveLook as _;
-use crate::look::moves::{Curve, Move};
 use crate::motion::{self, Travel};
 use crate::pages::graph::{CachedScene, GraphModel};
 use crate::pages::graph_keys::stop;
 use crate::records::graph::GraphData;
 
-/// Per-frame presentation parameters for the unified Space Sky / Graph canvas.
+/// Per-frame presentation parameters for the Knowledge Graph canvas.
 pub(crate) struct CanvasView {
 	pub(crate) note: Option<String>,
 	pub(crate) reveal: ConstellationReveal,
 	pub(crate) others: f32,
-	/// 0.0 in ambient mode behind floating panels, 1.0 in full Graph mode.
+	/// 0.0 when covered by panels, 1.0 in full Graph mode.
 	pub(crate) graph_share: f32,
-	/// Overall sky visibility (0.0..=1.0, used for space switches and non-space fades).
-	pub(crate) sky_shown: f32,
 	/// True in Graph mode (binds pan, zoom, drag, pinch, keyboard, and Tab focus).
 	pub(crate) interactive: bool,
-	/// Cached live lesson active and completed topics highlighted while on a space lesson.
+	/// Cached live lesson active and completed topics highlighted when opened from a lesson.
 	pub(crate) lesson_highlight: Rc<SkyHighlight>,
 }
 
@@ -53,14 +50,6 @@ fn hover_dim(hovered: Option<&str>, window: &mut Window, cx: &mut App) -> (f32, 
 	}
 	let lead = (share > 0.).then(|| kept.read(cx).clone()).flatten();
 	(share, lead)
-}
-
-/// Smooth ambient hover lift (`0.0..=1.0`) for the hovered outer star cluster only.
-fn ambient_hover_lift(hovered: Option<&str>, window: &mut Window, cx: &mut App) -> Option<(String, f32)> {
-	let mv = Move::ms(180, Curve::EASE);
-	let share = motion::to("sky:ambient-hover", if hovered.is_some() { 1. } else { 0. }, mv, Travel::Tone, window, cx).clamp(0., 1.);
-	let topic = motion::held("sky:ambient-hover-topic", hovered.map(str::to_owned), window, cx);
-	topic.filter(|_| share > 0.005).map(|t| (t, share))
 }
 
 /// The topic the pointer is on; while the keys are in the picture, their stop, lit as the pointer
@@ -85,7 +74,7 @@ fn canvas_box(hovered_topic: Option<&str>, hovered_fact: Option<&str>) -> Statef
 	if hovered_topic.is_some() || hovered_fact.is_some() { canvas.cursor_pointer() } else { canvas.cursor_default() }
 }
 
-type Hover = (Option<String>, (f32, Option<String>), Option<(String, f32)>, Option<(String, f32)>);
+type Hover = (Option<String>, (f32, Option<String>), Option<(String, f32)>);
 
 fn route_edges_touching(
 	data: &GraphData,
@@ -148,16 +137,16 @@ fn build_paint_state(
 	(model, data): (&GraphModel, &GraphData),
 	(scene, cam): (Rc<CachedScene>, Cam),
 	view: CanvasView,
-	(hovered_topic, (dim, dim_lead), pressed, ambient_hover): Hover,
+	(hovered_topic, (dim, dim_lead), pressed): Hover,
 	window: &mut Window,
 	cx: &mut App,
 ) -> PaintState {
 	let now = cx.background_executor().now();
 	let pitch = pitch_of(cam, scene.frame, scene.nn);
-	let near = view.graph_share > 0.005 && is_near(pitch, cam.z);
+	let near = is_near(pitch, cam.z);
 	let moons = near && pitch >= MOON_PITCH;
 	let proj = project(cam, scene.frame);
-	let lead_topic = if view.graph_share > 0.005 { dim_lead.as_deref().or(model.selected_topic.as_deref()) } else { None };
+	let lead_topic = dim_lead.as_deref().or(model.selected_topic.as_deref());
 	let (dragged_topic, labels, lit_edges, need_active) = {
 		let page = model.page.read(cx);
 		let dragged_topic = if view.interactive {
@@ -170,7 +159,7 @@ fn build_paint_state(
 		} else {
 			Vec::new()
 		};
-		let need_active = !near && view.graph_share < 0.995 && !view.lesson_highlight.active.is_empty();
+		let need_active = !near && !view.lesson_highlight.active.is_empty();
 		(dragged_topic, Rc::clone(&page.labels), lit_edges, need_active)
 	};
 	let active_lesson_edges = if need_active {
@@ -193,7 +182,7 @@ fn build_paint_state(
 		dim,
 		dim_lead,
 		hovered_fact: if view.interactive { model.hovered_fact.as_ref().map(|s| s.to_string()) } else { None },
-		matches: if view.graph_share > 0.005 { model.matches.clone() } else { None },
+		matches: model.matches.clone(),
 		note: view.note,
 		reveal: view.reveal,
 		scope: model.scope.as_ref().map(|s| s.to_string()),
@@ -202,9 +191,7 @@ fn build_paint_state(
 		now,
 		labels,
 		graph_share: view.graph_share,
-		sky_shown: view.sky_shown,
 		lesson_highlight: view.lesson_highlight,
-		ambient_hover,
 	}
 }
 
@@ -220,79 +207,29 @@ pub(crate) fn constellation_canvas(
 ) -> AnyElement {
 	let interactive = view.interactive;
 	let keys = model.page.read(cx).keys.clone();
-	let (hovered, dim, pressed, ambient_hover) = if interactive {
+	let (hovered, dim, pressed) = if interactive {
 		let hovered = hovered_topic(model, &scene, &keys, window, cx);
 		let dim = hover_dim(hovered.as_deref(), window, cx);
 		let pressed = model.page.read(cx).drag.as_ref().and_then(|d| d.pressed.clone());
 		let pressed = press_share(pressed.as_deref(), window, cx);
-		(hovered, dim, pressed, None)
+		(hovered, dim, pressed)
 	} else {
-		let lift = ambient_hover_lift(model.hovered_topic.as_deref(), window, cx);
-		(None, (0., None), None, lift)
+		(None, (0., None), None)
 	};
-	let paint_state = build_paint_state((model, data), (scene, cam), view, (hovered, dim, pressed, ambient_hover), window, cx);
+	let paint_state = build_paint_state((model, data), (scene, cam), view, (hovered, dim, pressed), window, cx);
 	let bounds_cell = model.page.read(cx).last_canvas_bounds.clone();
 
 	if !interactive {
-		return ambient_canvas(model, paint_state, bounds_cell);
+		return canvas(
+			move |bounds, _, _| {
+				bounds_cell.replace(bounds);
+			},
+			move |bounds, (), window, cx| paint_constellation(&paint_state, bounds, window, cx),
+		)
+		.size_full()
+		.into_any_element();
 	}
 	interactive_canvas(model, keys, paint_state, bounds_cell)
-}
-
-fn ambient_canvas(model: &GraphModel, paint_state: PaintState, bounds_cell: Rc<std::cell::Cell<gpui_kit::Bounds<gpui_kit::Pixels>>>) -> AnyElement {
-	let page_move = model.page.clone();
-	let bounds_move = bounds_cell.clone();
-	let page_leave = model.page.clone();
-	let page_down = model.page.clone();
-	let bounds_down = bounds_cell.clone();
-	let page_up = model.page.clone();
-	let bounds_up = bounds_cell.clone();
-	let page_out = model.page.clone();
-
-	canvas_box(model.hovered_topic.as_deref(), None)
-		.on_mouse_move(move |event: &MouseMoveEvent, _, cx| {
-			let b = bounds_move.get();
-			let sx = f32::from(event.position.x - b.origin.x);
-			let sy = f32::from(event.position.y - b.origin.y);
-			page_move.update(cx, |g, cx| {
-				if b.contains(&event.position) {
-					g.ambient_pointer_move(sx, sy, cx);
-				} else {
-					g.ambient_clear_hover(cx);
-				}
-			});
-		})
-		.on_hover(move |over, _, cx| {
-			if !*over {
-				page_leave.update(cx, |g, cx| g.ambient_clear_hover(cx));
-			}
-		})
-		.on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, cx| {
-			let b = bounds_down.get();
-			let sx = f32::from(event.position.x - b.origin.x);
-			let sy = f32::from(event.position.y - b.origin.y);
-			page_down.update(cx, |g, _| g.ambient_pointer_down(sx, sy));
-		})
-		.on_mouse_up(MouseButton::Left, move |event: &MouseUpEvent, _, cx| {
-			let b = bounds_up.get();
-			let sx = f32::from(event.position.x - b.origin.x);
-			let sy = f32::from(event.position.y - b.origin.y);
-			page_up.update(cx, |g, cx| g.ambient_pointer_up(sx, sy, cx));
-		})
-		.on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
-			page_out.update(cx, |g, cx| g.ambient_clear_hover(cx));
-		})
-		.child(
-			canvas(
-				move |bounds, _, _| {
-					bounds_cell.replace(bounds);
-				},
-				move |bounds, (), window, cx| paint_constellation(&paint_state, bounds, window, cx),
-			)
-			.size_full(),
-		)
-		.test_support()
-		.into_any_element()
 }
 
 fn interactive_canvas(

@@ -1,7 +1,7 @@
 //! Constellation canvas painter, straight on the window's background: curved topic dependency
-//! edges, sunflower star clusters (softly attenuated and capped in ambient mode, seamlessly
-//! brightening into full Graph detail via `graph_share`), and near-view layered topic figures with
-//! each fact's moon.
+//! edges, sunflower star clusters (fading smoothly with `graph_share` across `RevealSky` /
+//! `CoverSky`, with active lesson topics and links highlighted when opened from a lesson), and
+//! near-view layered topic figures with each fact's moon.
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -9,7 +9,6 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gpui_kit::{App, Bounds, Font, Hsla, PathBuilder, Pixels, Point, TextAlign, Window, fill, point, px, size};
-use gs_core::study::progress::TopicStatus;
 
 use super::labels::{LabelCache, paint_cluster_names, paint_fact_tag};
 use super::reveal::ConstellationReveal;
@@ -53,26 +52,16 @@ pub(super) struct PaintState {
 	pub(super) space_names: Vec<SpaceName>,
 	pub(super) now: Instant,
 	pub(super) labels: Rc<RefCell<LabelCache>>,
-	/// 0.0 in ambient mode behind floating panels, 1.0 in full Graph mode.
+	/// 0.0 when covered by panels, 1.0 in full Graph mode.
 	pub(super) graph_share: f32,
-	/// Overall sky visibility (0.0..=1.0).
-	pub(super) sky_shown: f32,
-	/// Live lesson active and completed topics highlighted while on a space lesson.
+	/// Live lesson active and completed topics highlighted when opened from a lesson.
 	pub(super) lesson_highlight: Rc<SkyHighlight>,
-	/// Hovered ambient cluster id and lift share (`0.0..=1.0`, zero extra quads).
-	pub(super) ambient_hover: Option<(String, f32)>,
 }
 
 /// A topic away from the one the pointer is on, fully dimmed.
 const DIMMED: f32 = 0.35;
 /// A link between two topics at rest in Graph mode, as a share of the faintest words' color.
 const REST_LINK_ALPHA: f32 = 0.32;
-/// Resting ambient link alpha behind translucent glass.
-const AMBIENT_LINK_ALPHA: f32 = 0.18;
-/// Ambient star cap per studied/active/done topic cluster (keeps scroll-perf quad budgets lean).
-const AMBIENT_STUDIED_CAP: usize = 5;
-/// Ambient star cap per unstudied topic cluster.
-const AMBIENT_DIM_CAP: usize = 2;
 
 impl PaintState {
 	/// How far the lit lines have come in: with the dim when the pointer lit them, whole for a pick.
@@ -82,7 +71,7 @@ impl PaintState {
 }
 
 pub(super) fn paint_constellation(st: &PaintState, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-	if st.sky_shown <= 0.005 {
+	if st.graph_share <= 0.005 {
 		return;
 	}
 	let origin = bounds.origin;
@@ -114,27 +103,24 @@ pub(super) fn paint_constellation(st: &PaintState, bounds: Bounds<Pixels>, windo
 		}
 	});
 
-	if st.graph_share > 0.005 {
-		paint_cluster_names(st, bounds, window, cx);
-		paint_space_names(st, bounds, window, cx);
+	paint_cluster_names(st, bounds, window, cx);
+	paint_space_names(st, bounds, window, cx);
 
-		if st.graph_share >= 0.5
-			&& let Some(hovered_id) = st.hovered_fact.as_deref()
-			&& st.selected_fact.as_deref() != Some(hovered_id)
-			&& st.scene.sky.star(hovered_id).is_none_or(|star| !st.scene.sketched_topics.contains(&star.topic_id))
-		{
-			paint_fact_tag(st, hovered_id, bounds, window, cx);
-		}
+	if st.graph_share >= 0.5
+		&& let Some(hovered_id) = st.hovered_fact.as_deref()
+		&& st.selected_fact.as_deref() != Some(hovered_id)
+		&& st.scene.sky.star(hovered_id).is_none_or(|star| !st.scene.sketched_topics.contains(&star.topic_id))
+	{
+		paint_fact_tag(st, hovered_id, bounds, window, cx);
+	}
 
-		if let Some(note) = &st.note {
-			let tokens = &cx.look().tokens;
-			let font = Font { family: tokens.fonts.ui.into(), ..Font::default() };
-			let note_alpha = st.graph_share * st.sky_shown;
-			let line = shape_single_line(note, px(13.), font, tokens.text.three.opacity(note_alpha), window);
-			let x = origin.x + (bounds.size.width - line.width) / 2.;
-			let y = origin.y + px(st.scene.frame.base_room.y1 - 28.);
-			let _ = line.paint(point(x, y), px(18.), TextAlign::Left, None, window, cx);
-		}
+	if let Some(note) = &st.note {
+		let tokens = &cx.look().tokens;
+		let font = Font { family: tokens.fonts.ui.into(), ..Font::default() };
+		let line = shape_single_line(note, px(13.), font, tokens.text.three.opacity(st.graph_share), window);
+		let x = origin.x + (bounds.size.width - line.width) / 2.;
+		let y = origin.y + px(st.scene.frame.base_room.y1 - 28.);
+		let _ = line.paint(point(x, y), px(18.), TextAlign::Left, None, window, cx);
 	}
 }
 
@@ -158,18 +144,16 @@ pub(super) fn cluster_alpha(st: &PaintState, k: &Cluster) -> f32 {
 
 fn paint_topic_edges(st: &PaintState, origin: Point<Pixels>, active_star: Hsla, window: &mut Window, cx: &App) {
 	let tokens = &cx.look().tokens;
-	let ambient = 1. - st.graph_share;
-	let lit = if st.lit_edges.is_empty() || st.graph_share <= 0.005 { 0. } else { st.lit_share() * st.graph_share };
-	let base_alpha = AMBIENT_LINK_ALPHA + (REST_LINK_ALPHA - AMBIENT_LINK_ALPHA) * st.graph_share;
-	let rest_color = tokens.text.four.opacity((base_alpha + (0.12 - base_alpha) * lit) * st.sky_shown);
+	let lit = if st.lit_edges.is_empty() { 0. } else { st.lit_share() };
+	let rest_color = tokens.text.four.opacity((REST_LINK_ALPHA + (0.12 - REST_LINK_ALPHA) * lit) * st.graph_share);
 	for seg in &st.scene.rest_edges {
 		let progress = st.reveal.edge_progress(&seg.from, &seg.to);
 		if progress > 0.005 {
 			stroke_polyline_partial(&seg.pts, st.proj, origin, progress, px(1.1), rest_color.opacity(st.shown(&seg.from)), window);
 		}
 	}
-	if ambient > 0.005 && !st.active_lesson_edges.is_empty() {
-		let active_color = tint::mix(tokens.text.two, active_star, 0.55).opacity(0.38 * ambient * st.sky_shown);
+	if !st.active_lesson_edges.is_empty() {
+		let active_color = tint::mix(tokens.text.two, active_star, 0.55).opacity(0.48 * (1. - 0.5 * lit) * st.graph_share);
 		for seg in st.active_lesson_edges.iter() {
 			let progress = st.reveal.edge_progress(&seg.from, &seg.to);
 			if progress > 0.005 {
@@ -178,7 +162,7 @@ fn paint_topic_edges(st: &PaintState, origin: Point<Pixels>, active_star: Hsla, 
 		}
 	}
 	if lit > 0.005 {
-		let lit_color = tokens.text.two.opacity(0.85 * lit * st.sky_shown);
+		let lit_color = tokens.text.two.opacity(0.85 * lit * st.graph_share);
 		for seg in &st.lit_edges {
 			let progress = st.reveal.edge_progress(&seg.from, &seg.to);
 			if progress > 0.005 {
@@ -197,7 +181,7 @@ fn paint_topic_edges(st: &PaintState, origin: Point<Pixels>, active_star: Hsla, 
 fn paint_figure_edges(st: &PaintState, origin: Point<Pixels>, window: &mut Window, cx: &App) {
 	let tokens = &cx.look().tokens;
 	let active_fact = st.hovered_fact.as_deref().or(st.selected_fact.as_deref());
-	let overall = st.graph_share * st.sky_shown;
+	let overall = st.graph_share;
 	for (tid, lines) in &st.scene.figures.lines {
 		let shown = st.shown(tid) * overall;
 		if shown <= 0.005 {
@@ -270,27 +254,9 @@ struct StarCtx<'a> {
 
 fn paint_cluster_stars(st: &PaintState, k: &Cluster, ctx: StarCtx<'_>, window: &mut Window, cx: &App) {
 	let StarCtx { active_fact, active_path, bounds, inks, active_star } = ctx;
-	let ambient = 1. - st.graph_share;
 	let is_active = st.lesson_highlight.active.contains(&k.topic_id);
 	let is_done = !is_active && st.lesson_highlight.done.contains(&k.topic_id);
-	let studied = is_active || is_done || k.status != TopicStatus::Untested || k.stars.iter().any(|s| s.tone != StarTone::NotStudied);
-	let cap = if studied { AMBIENT_STUDIED_CAP } else { AMBIENT_DIM_CAP };
-
-	let hover_share = st
-		.ambient_hover
-		.as_ref()
-		.filter(|(id, _)| id == &k.topic_id)
-		.map_or(0., |&(_, s)| s * ambient);
-	let base_ambient = if is_active {
-		0.92
-	} else if studied {
-		0.68
-	} else {
-		0.42
-	};
-	let ambient_alpha = base_ambient + (0.95 - base_ambient) * hover_share;
-	let graph_alpha = cluster_alpha(st, k) * st.reveal.cluster_alpha(&k.topic_id) * st.shown(&k.topic_id);
-	let topic_alpha = (ambient_alpha * ambient + graph_alpha * st.graph_share) * st.sky_shown;
+	let topic_alpha = cluster_alpha(st, k) * st.reveal.cluster_alpha(&k.topic_id) * st.shown(&k.topic_id) * st.graph_share;
 	if topic_alpha <= 0.005 {
 		return;
 	}
@@ -301,28 +267,19 @@ fn paint_cluster_stars(st: &PaintState, k: &Cluster, ctx: StarCtx<'_>, window: &
 	let press = st.pressed.as_ref().filter(|(id, _)| !st.near && *id == k.topic_id).map_or(0., |&(_, share)| share);
 	let squeeze = press::scale(press, cx).of(2. * k.r * st.proj.k);
 	let white = press::white(press, cx).a;
-	let active_scale = if is_active { 1. + 0.22 * ambient } else { 1. };
-	let hover_scale = 1. + 0.08 * hover_share;
+	let active_scale = if is_active && !st.near { 1.18 } else { 1. };
 	let hub = st.proj.screen(k.cx, k.cy);
-	let star_side = (st.scene.sky.s * st.proj.k).clamp(2.5, STAR_CAP) * squeeze * active_scale * hover_scale;
+	let star_side = (st.scene.sky.s * st.proj.k).clamp(2.5, STAR_CAP) * squeeze * active_scale;
 	let studied_tone = star_hsla(StarTone::Studied, cx);
 
-	for (idx, star) in k.stars.iter().enumerate() {
-		let extra_alpha = if idx >= cap {
-			if st.graph_share <= 0.005 {
-				continue;
-			}
-			st.graph_share
-		} else {
-			1.
-		};
+	for star in &k.stars {
 		let (lx, ly) = if st.near { st.scene.figures.places.get(&star.id).copied().unwrap_or((star.cx, star.cy)) } else { (star.cx, star.cy) };
 		let (sx, sy) = st.proj.screen(lx, ly);
 		let (sx, sy) = (hub.0 + (sx - hub.0) * squeeze, hub.1 + (sy - hub.1) * squeeze);
 		if sx < -24. || sx > view_w + 24. || sy < -24. || sy > view_h + 24. {
 			continue;
 		}
-		let mut alpha = topic_alpha * extra_alpha;
+		let mut alpha = topic_alpha;
 		if let Some(matches) = &st.matches
 			&& !matches.facts.contains(&star.id)
 		{
@@ -338,7 +295,7 @@ fn paint_cluster_stars(st: &PaintState, k: &Cluster, ctx: StarCtx<'_>, window: &
 		if alpha <= 0.005 {
 			continue;
 		}
-		let is_picked = st.graph_share > 0.005 && (st.selected_fact.as_deref() == Some(star.id.as_str()) || st.hovered_fact.as_deref() == Some(star.id.as_str()));
+		let is_picked = st.selected_fact.as_deref() == Some(star.id.as_str()) || st.hovered_fact.as_deref() == Some(star.id.as_str());
 		let center = origin + point(px(sx), px(sy));
 
 		if st.moons
@@ -351,7 +308,7 @@ fn paint_cluster_stars(st: &PaintState, k: &Cluster, ctx: StarCtx<'_>, window: &
 			}
 			paint_moon(fact, center, 18., alpha, inks, window);
 		} else {
-			let tone = star_tone_for(star.tone, (is_active, is_done), (active_star, studied_tone), (st.graph_share, hover_share, white), alpha, cx);
+			let tone = star_tone_for(star.tone, (is_active, is_done), (active_star, studied_tone), white, alpha, cx);
 			let half = star_side / 2.;
 			if is_picked {
 				let halo = Bounds::new(center - point(px(half + 2.5), px(half + 2.5)), size(px(star_side + 5.), px(star_side + 5.)));
@@ -366,23 +323,17 @@ fn star_tone_for(
 	tone: StarTone,
 	(is_active, is_done): (bool, bool),
 	(active_star, studied_tone): (Hsla, Hsla),
-	(graph_share, hover_share, white): (f32, f32, f32),
+	white: f32,
 	alpha: f32,
 	cx: &App,
 ) -> Hsla {
-	let graph_tone = star_hsla(tone, cx);
-	let ambient_tone = if is_active {
+	let base_tone = if is_active {
 		active_star
 	} else if is_done && tone == StarTone::NotStudied {
 		studied_tone
 	} else {
-		graph_tone
+		star_hsla(tone, cx)
 	};
-	let ambient = 1. - graph_share;
-	let mut base_tone = if ambient > 0.001 && ambient_tone != graph_tone { tint::mix(ambient_tone, graph_tone, graph_share) } else { graph_tone };
-	if hover_share > 0.001 {
-		base_tone = tint::mix(base_tone, gpui_kit::white(), 0.25 * hover_share);
-	}
 	base_tone.opacity(alpha).blend(gpui_kit::white().opacity(white * alpha))
 }
 

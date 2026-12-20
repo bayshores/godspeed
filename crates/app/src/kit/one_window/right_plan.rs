@@ -17,7 +17,7 @@ use super::right_plan_resize::{
 	DragAperture, DragHandleSpec, OnPlanSize, RowsMode, plan_drag_capture, plan_drag_handle, plan_drag_state, resolve_drag_mode, tucked_rail_cues,
 };
 use super::right_plan_rows::{StepRowStyle, render_idle_rows, render_visual_rows};
-use crate::derive::plan_map::{INLINE_MAP_GAP, InlineMapFit, PlanLayout, inline_map_fit, plan_branches};
+use crate::derive::plan_map::{INLINE_MAP_GAP, InlineMapFit, PlanLayout, RankDir, inline_map_fit, plan_branches};
 use crate::derive::plan_window::{PlanCardSize, homework_focus_index, plan_focus_index, visible_plan_window};
 use crate::kit::changing::crossing;
 use crate::kit::keys::{Key, KeyKind};
@@ -214,7 +214,7 @@ fn inline_map_slot(
 	window: &mut Window,
 	cx: &mut App,
 ) -> (bool, bool, Option<AnyElement>) {
-	let was_shown = window.use_keyed_state("ow-right:plan-map-shown", cx, |_, _| false);
+	let was_dir = window.use_keyed_state("ow-right:plan-map-shown", cx, |_, _| None::<RankDir>);
 	let frozen_map = window.use_keyed_state("ow-right:plan-map-frozen", cx, |_, _| None::<FrozenInlineMap>);
 	let (card_chrome_h, card_inner_w, accent) = {
 		let tokens = &cx.look().tokens;
@@ -232,7 +232,7 @@ fn inline_map_slot(
 		)
 	};
 	if plan_room.leaving {
-		let prev_shown = *was_shown.read(cx);
+		let prev_shown = was_dir.read(cx).is_some();
 		if prev_shown && let Some(frozen) = frozen_map.read(cx).clone() {
 			return (false, false, Some(frozen_card(&frozen, cx)));
 		}
@@ -242,7 +242,7 @@ fn inline_map_slot(
 	if is_dragging {
 		// Keep `Presence` keyed state alive across the drag so newly revealed or hidden inline
 		// maps glide smoothly via `Presence` on release rather than popping in one frame.
-		let prev_shown = *was_shown.read(cx);
+		let prev_shown = was_dir.read(cx).is_some();
 		let presence = Presence::of(&map_id, prev_shown, window, cx).following();
 		if presence.drawn() && let Some(frozen) = frozen_map.read(cx).clone() {
 			let el = presence.row(&map_id, px(INLINE_MAP_GAP), frozen_card(&frozen, cx), window, cx);
@@ -259,20 +259,27 @@ fn inline_map_slot(
 		return (false, false, None);
 	};
 	let avail_card_h = (viewport_h - non_map_h - plan_room.bottom_pad - INLINE_MAP_GAP).max(0.).floor();
-	let prev_shown = *was_shown.read(cx);
-	let live_fit: Option<(Rc<PlanLayout>, InlineMapFit)> = plan.filter(|p| p.branches()).and_then(|p| {
-		let layout = compact_layout_of(p.steps.len(), &p.links, cx).ok()?;
-		let fit = inline_map_fit(&layout, card_inner_w, avail_card_h, card_chrome_h, prev_shown)?;
-		Some((layout, fit))
+	let prev_dir = *was_dir.read(cx);
+	let live_fit: Option<(RankDir, Rc<PlanLayout>, InlineMapFit)> = plan.filter(|p| p.branches()).and_then(|p| {
+		// Try left-to-right first so <= 10-rank plans keep the modal's orientation; when LR drops
+		// below readability scale, fall back to top-to-bottom matching the vertical step list above.
+		let lr = compact_layout_of(p.steps.len(), &p.links, RankDir::LR, cx).ok()?;
+		if let Some(fit) = inline_map_fit(&lr, card_inner_w, avail_card_h, card_chrome_h, prev_dir == Some(RankDir::LR)) {
+			return Some((RankDir::LR, lr, fit));
+		}
+		let tb = compact_layout_of(p.steps.len(), &p.links, RankDir::TB, cx).ok()?;
+		let fit = inline_map_fit(&tb, card_inner_w, avail_card_h, card_chrome_h, prev_dir == Some(RankDir::TB))?;
+		Some((RankDir::TB, tb, fit))
 	});
-	let shown = live_fit.is_some();
-	if shown != prev_shown {
-		was_shown.update(cx, |slot, _| *slot = shown);
+	let next_dir = live_fit.as_ref().map(|(dir, _, _)| *dir);
+	let shown = next_dir.is_some();
+	if next_dir != prev_dir {
+		was_dir.update(cx, |slot, _| *slot = next_dir);
 	}
 	if !shown && hovered_step.read(cx).is_some() {
 		hovered_step.update(cx, |slot, _| *slot = None);
 	}
-	if let (Some((layout, fit)), Some(p)) = (&live_fit, plan) {
+	if let (Some((_, layout, fit)), Some(p)) = (&live_fit, plan) {
 		let changed = frozen_map
 			.read(cx)
 			.as_ref()
@@ -284,7 +291,7 @@ fn inline_map_slot(
 	let presence = Presence::of(&map_id, shown, window, cx).following();
 	let map_el = if !presence.drawn() {
 		None
-	} else if let (Some((layout, fit)), Some(p)) = (&live_fit, plan) {
+	} else if let (Some((_, layout, fit)), Some(p)) = (&live_fit, plan) {
 		let card = inline_plan_map_card(
 			InlinePlanMap { layout, fit: *fit, steps: &p.steps, accent, hovered: hovered_step, on_expand: p.on_map.clone(), on_jump: p.on_jump_step.clone(), leaving: false },
 			cx,

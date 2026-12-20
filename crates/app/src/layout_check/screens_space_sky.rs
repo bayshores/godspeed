@@ -1,22 +1,21 @@
-//! Unified Space Sky + Knowledge Graph checks: one invariant full-bleed constellation canvas behind
-//! floating glass panels in Ambient mode that stays bit-for-bit anchored on Frame 0 when entering
-//! Graph (`RevealSky` / `CoverSky`), blocks pointer events through `.block_mouse_except_scroll()` on panels, shows no
-//! hover labels or hover cards, highlights live lesson progress, handles edge cases (0-topic space,
-//! `All spaces` close reset, Settings/unsorted hide, space switch), and passes layout and visual
-//! checks across all 5 target viewport shapes.
+//! Clean fog behind open panels + warm Knowledge Graph checks: verifies zero Graph canvas / stars
+//! / hitboxes behind lessons and space overviews, warm instant `Cmd+G` reveal (`RevealSky` /
+//! `CoverSky`) with zero loading flash, live lesson highlighting inside Graph when opened from a
+//! lesson, clean return via `Esc` / `Cmd+G` / top-bar `Graph` / active space tab, 120 Hz film
+//! smoothness + Reduce Motion, edge cases (0-topic space, `All spaces` close reset, Settings),
+//! and full layout checks across all 5 target viewport shapes.
 
 use std::collections::HashMap;
 use std::time::Duration;
 
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, MouseButton, Pixels, Point, ScrollDelta, SharedString, point, px, size};
+use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, MouseButton, Pixels, point, px, size};
 use gs_base::clock;
 use gs_core::contracts::chat::ChatKind;
 use gs_json::{Json, json};
 
 use super::lesson_fixture::{CHAT_ID, SPACE};
 use super::{check_frame_rules, frames_asked_at_rest, open_whole_in, settle, views};
-use crate::derive::graph::{home_cam, project};
 use crate::derive::sky_match::match_lesson_topics_slice;
 use crate::frame::Frame;
 use crate::headless;
@@ -147,75 +146,11 @@ fn step_draw(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ms: u64) {
 	draw(cx, window);
 }
 
-/// Window-space screen coordinates of every topic's first visible star in `GraphPage`'s live scene.
-fn topic_star_positions(cx: &mut HeadlessAppContext, frame: &Entity<Frame>) -> Vec<(SharedString, Point<Pixels>)> {
-	cx.update(|cx| {
-		let graph = frame.read(cx).graph().read(cx);
-		let bounds = graph.last_canvas_bounds.get();
-		let Some(scene) = graph.last_scene.borrow().clone() else { return Vec::new() };
-		let cam = graph.cam.unwrap_or_else(|| home_cam(scene.frame));
-		let p = project(cam, scene.frame);
-		scene
-			.sky
-			.clusters
-			.iter()
-			.filter_map(|cluster| {
-				let star = cluster.stars.first()?;
-				let (sx, sy) = p.screen(star.cx, star.cy);
-				Some((SharedString::from(cluster.topic_id.clone()), point(bounds.left() + px(sx), bounds.top() + px(sy))))
-			})
-			.collect()
-	})
-}
-
-/// Window-space bounds of the floating glass surfaces (chat sheet, right-column cards, sidebar, top bar).
-fn panel_rects(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Vec<Bounds<Pixels>> {
+fn has_graph_canvas(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> bool {
 	cx.update_window(window, |_, window, _| {
-		window
-			.elements()
-			.into_iter()
-			.filter(|el| {
-				el.path().last().is_some_and(|id| match id {
-					ElementId::Name(name) => {
-						name.starts_with("reg:ow:lesson:middle|")
-							|| name.as_ref() == "reg:ow-right:switcher"
-							|| name.as_ref() == "reg:ow-right:plan"
-							|| name.as_ref() == "reg:ow-right:kept"
-							|| name.as_ref() == "reg:ow-right:plan-map"
-							|| name.starts_with("reg:sidebar|")
-							|| name.as_ref() == "reg:top-bar"
-					}
-					_ => false,
-				})
-			})
-			.map(|el| el.bounds())
-			.collect()
+		window.elements().into_iter().any(|el| matches!(el.path().last(), Some(ElementId::Name(name)) if name.starts_with("reg:graph:canvas")))
 	})
 	.unwrap()
-}
-
-fn find_open_margin_star(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) -> (SharedString, Point<Pixels>) {
-	let panels = panel_rects(cx, window);
-	let viewport = cx.update_window(window, |_, window, _| window.viewport_size()).unwrap();
-	let stars = topic_star_positions(cx, frame);
-	stars
-		.into_iter()
-		.find(|(_, pt)| {
-			pt.x > px(8.)
-				&& pt.x < viewport.width - px(8.)
-				&& pt.y > px(60.)
-				&& pt.y < viewport.height - px(8.)
-				&& !panels.iter().any(|r| r.contains(pt))
-		})
-		.expect("expected at least one ambient star in the open fog margin outside the floating panels")
-}
-
-fn star_pos_of(cx: &mut HeadlessAppContext, frame: &Entity<Frame>, topic_id: &str) -> Point<Pixels> {
-	topic_star_positions(cx, frame)
-		.into_iter()
-		.find(|(id, _)| id.as_ref() == topic_id)
-		.map(|(_, pt)| pt)
-		.unwrap_or_else(|| panic!("topic {topic_id} missing from live scene"))
 }
 
 fn mean_luma_in(pic: &headless::Picture, rect: Bounds<Pixels>) -> f32 {
@@ -235,40 +170,65 @@ fn mean_luma_in(pic: &headless::Picture, rect: Bounds<Pixels>) -> f32 {
 	if count == 0 { 0. } else { (sum / count as f64) as f32 }
 }
 
-/// Clicking an outer ambient star or pressing Cmd+G keeps every star at pixel-exact Frame-0
-/// coordinates (`< 0.01 pt` drift, zero pop), flies smoothly to the clicked topic, and closing
-/// Graph via Esc, Cmd+G, top-bar Graph, or active space tab returns straight to the open lesson.
+/// Open panels sit on spotless clean fog (0 Graph canvas / stars / hitboxes on both 1440x900 and
+/// 720x900 lessons), while Graph stays warm in memory, opens cleanly via Cmd+G with zero loading
+/// flash, and returns straight to the open lesson via Esc, Cmd+G, top-bar Graph, or space tab.
 #[test]
-fn frame_zero_continuity_and_close_returns_to_lesson() {
+fn clean_fog_behind_panels_and_warm_graph_returns_to_lesson() {
 	let (mut cx, window, frame) = open_calc1_lesson(1440., 900.);
 
-	let (topic_id, before) = find_open_margin_star(&mut cx, window, &frame);
-	// Click the ambient star.
-	cx.update_window(window, |_, window, cx| {
-		window.pointer_move(before, None, cx);
-		window.pointer_down(before, MouseButton::Left, cx);
-		window.pointer_up(before, MouseButton::Left, cx);
-	})
-	.unwrap();
+	// Spotless dark fog at rest: zero Graph canvas or sky text mounted behind panels.
+	assert!(!has_graph_canvas(&mut cx, window), "1440x900 lesson must not mount reg:graph:canvas behind panels");
+	let graph_texts = cx
+		.update_window(window, |_, window, _| {
+			window
+				.elements()
+				.into_iter()
+				.filter(|el| el.path().last().is_some_and(|id| matches!(id, ElementId::Name(name) if name.starts_with("txt:graph:") || name.contains("sky:"))))
+				.count()
+		})
+		.unwrap();
+	assert_eq!(graph_texts, 0, "Lesson must mount zero Graph/sky text labels");
+	assert!(cx.update(|cx| frame.read(cx).graph().read(cx).data.ready().is_some()), "GraphPage must stay warm in memory for instant Cmd+G");
+
+	// Clicking open fog margin or chat glass never opens Graph or triggers hover state.
+	for pt in [point(px(30.), px(260.)), point(px(720.), px(450.))] {
+		cx.update_window(window, |_, window, cx| {
+			window.pointer_move(pt, None, cx);
+			window.pointer_down(pt, MouseButton::Left, cx);
+			window.pointer_up(pt, MouseButton::Left, cx);
+		})
+		.unwrap();
+		settle(&mut cx, window);
+		assert!(cx.update(|cx| frame.read(cx).graph().read(cx).hovered_topic.is_none()));
+		assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson(CHAT_ID.into()));
+	}
+
+	// Narrow (720x900) lesson also has zero Graph canvas mounted behind panels.
+	let (mut cx_n, win_n, _frame_n) = open_calc1_lesson(720., 900.);
+	assert!(!has_graph_canvas(&mut cx_n, win_n), "720x900 lesson must not mount reg:graph:canvas behind panels");
+	assert_eq!(frames_asked_at_rest(&mut cx_n, win_n), 0);
+
+	// 1. Cmd+G opens warm Graph cleanly with zero loading flash, and mounts reg:graph:canvas.
+	cx.update_window(window, |_, window, cx| window.press("secondary-g", cx)).unwrap();
 	cx.run_until_parked();
 	draw(&mut cx, window);
-
-	// Frame-0 continuity: zero pop (`< 0.01 pt`).
-	let after_frame0 = star_pos_of(&mut cx, &frame, &topic_id);
 	assert!(
-		(f32::from(after_frame0.x - before.x)).abs() < 0.01 && (f32::from(after_frame0.y - before.y)).abs() < 0.01,
-		"Frame-0 star popped on star click: before={before:?}, after={after_frame0:?}"
+		cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("txt:graph:loading".into())).is_none()).unwrap(),
+		"Warm Cmd+G must not flash Loading your graph"
 	);
-
-	// After the 300 ms flight, Graph rests on the exact clicked topic with its panel open.
-	step_draw(&mut cx, window, 360);
 	settle(&mut cx, window);
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Space { id: SPACE.into(), page: SpacePage::Graph });
-	assert_eq!(cx.update(|cx| frame.read(cx).graph().read(cx).selected_topic.clone()), Some(topic_id.clone()));
-	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("graph", "topic-close")).is_some()).unwrap(), "Topic panel must open after star click");
+	assert!(has_graph_canvas(&mut cx, window), "Open Graph must mount reg:graph:canvas");
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0);
 
-	// 1. Esc once deselects the topic; Esc a second time closes Graph back to the exact open lesson.
+	// Selecting a topic then pressing Esc once deselects it; Esc again returns to the open lesson.
+	cx.update(|cx| {
+		let graph = frame.read(cx).graph().clone();
+		graph.update(cx, |g, cx| g.pick_topic(Some("c_lim".into()), cx));
+	});
+	settle(&mut cx, window);
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("graph", "topic-close")).is_some()).unwrap());
 	cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
 	settle(&mut cx, window);
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Space { id: SPACE.into(), page: SpacePage::Graph });
@@ -276,22 +236,17 @@ fn frame_zero_continuity_and_close_returns_to_lesson() {
 	cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
 	settle(&mut cx, window);
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson(CHAT_ID.into()), "Esc at whole-space Graph must return to the open lesson");
+	assert!(!has_graph_canvas(&mut cx, window), "Returning to lesson must unmount reg:graph:canvas after CoverSky");
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0);
 
-	// 2. Cmd+G opens Graph with pixel-exact Frame-0 continuity, and Cmd+G again returns to the lesson.
-	let before_cmdg = star_pos_of(&mut cx, &frame, &topic_id);
+	// 2. Cmd+G toggle returns to the open lesson.
 	cx.update_window(window, |_, window, cx| window.press("secondary-g", cx)).unwrap();
-	cx.run_until_parked();
-	draw(&mut cx, window);
-	let after_cmdg = star_pos_of(&mut cx, &frame, &topic_id);
-	assert!(
-		(f32::from(after_cmdg.x - before_cmdg.x)).abs() < 0.01 && (f32::from(after_cmdg.y - before_cmdg.y)).abs() < 0.01,
-		"Frame-0 star popped on Cmd+G: before={before_cmdg:?}, after={after_cmdg:?}"
-	);
 	settle(&mut cx, window);
+	assert!(has_graph_canvas(&mut cx, window));
 	cx.update_window(window, |_, window, cx| window.press("secondary-g", cx)).unwrap();
 	settle(&mut cx, window);
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson(CHAT_ID.into()), "Cmd+G toggle must return to the open lesson");
+	assert!(!has_graph_canvas(&mut cx, window));
 
 	// 3. Top-bar Graph button returns to the open lesson.
 	cx.update_window(window, |_, window, cx| window.press("secondary-g", cx)).unwrap();
@@ -299,6 +254,7 @@ fn frame_zero_continuity_and_close_returns_to_lesson() {
 	cx.update_window(window, |_, window, cx| window.click(ctl("head", "space-graph"), cx)).unwrap();
 	settle(&mut cx, window);
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson(CHAT_ID.into()), "Top-bar Graph button must return to the open lesson");
+	assert!(!has_graph_canvas(&mut cx, window));
 
 	// 4. Clicking the active space tab while on Graph returns to the open lesson.
 	cx.update_window(window, |_, window, cx| window.press("secondary-g", cx)).unwrap();
@@ -306,6 +262,7 @@ fn frame_zero_continuity_and_close_returns_to_lesson() {
 	cx.update_window(window, |_, window, cx| window.click(ctl("nav", &format!("space-{SPACE}")), cx)).unwrap();
 	settle(&mut cx, window);
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson(CHAT_ID.into()), "Active space tab click from Graph must return to the open lesson");
+	assert!(!has_graph_canvas(&mut cx, window));
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0);
 }
 
@@ -344,6 +301,7 @@ fn reveal_and_cover_are_smooth_at_120hz_and_respect_reduce_motion() {
 	}
 	assert!(max_cover_delta <= 0.10, "CoverSky had a brightness jump > 0.10 per 120 Hz frame: {max_cover_delta:.4}");
 	settle(&mut cx, window);
+	assert!(!has_graph_canvas(&mut cx, window), "CoverSky must unmount Graph canvas once settled");
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "CoverSky asked frames at rest");
 
 	// Reduce Motion: fast <= 100 ms dissolve with zero scale and 0 frames at rest.
@@ -359,112 +317,29 @@ fn reveal_and_cover_are_smooth_at_120hz_and_respect_reduce_motion() {
 	step_draw(&mut cx, window, 50);
 	step_draw(&mut cx, window, 100);
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson(CHAT_ID.into()));
+	assert!(!has_graph_canvas(&mut cx, window));
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Reduce Motion CoverSky asked frames at rest");
 }
 
-/// Ambient hit-testing: open margins hover-lift stars with zero hover text/cards; `.occlude()` on
-/// floating Chat and Plan panels blocks hover/click/scroll; scrolling over open margins never pans
-/// or zooms the ambient sky.
-#[test]
-fn ambient_hit_testing_occludes_panels_and_suppresses_hover_text() {
-	let (mut cx, window, frame) = open_calc1_lesson(1440., 900.);
-
-	// Zero Graph text labels or hover cards in Ambient mode.
-	let graph_texts = cx
-		.update_window(window, |_, window, _| {
-			window
-				.elements()
-				.into_iter()
-				.filter(|el| {
-					el.path()
-						.last()
-						.is_some_and(|id| matches!(id, ElementId::Name(name) if name.starts_with("txt:graph:") || name.contains("sky:")))
-				})
-				.count()
-		})
-		.unwrap();
-	assert_eq!(graph_texts, 0, "Ambient mode must suppress all Graph/sky text labels");
-
-	// Hovering a visible outer star lifts it without creating any hover text or card.
-	let (topic_id, star_pt) = find_open_margin_star(&mut cx, window, &frame);
-	let cam_before = cx.update(|cx| frame.read(cx).graph().read(cx).cam);
-	cx.update_window(window, |_, window, cx| window.pointer_move(star_pt, None, cx)).unwrap();
-	step_draw(&mut cx, window, 200);
-	assert_eq!(cx.update(|cx| frame.read(cx).graph().read(cx).hovered_topic.clone()), Some(topic_id));
-
-	// Scrolling over the open margin in Ambient mode must NOT zoom or pan the sky.
-	cx.update_window(window, |_, window, cx| {
-		window.dispatch_event(
-			gpui_kit::InputEvent::to_platform_input(gpui_kit::ScrollEvent {
-				position: star_pt,
-				delta: ScrollDelta::Pixels(point(px(0.), px(-120.))),
-				modifiers: window.modifiers(),
-				..Default::default()
-			}),
-			cx,
-		);
-		window.render_frame(cx);
-	})
-	.unwrap();
-	assert_eq!(cx.update(|cx| frame.read(cx).graph().read(cx).cam), cam_before, "Ambient sky must ignore scroll wheel");
-
-	// Moving onto the floating Chat glass blocks sky hover via `.occlude()` and clicking stays in lesson.
-	let chat_bounds = cx
-		.update_window(window, |_, window, _| {
-			window
-				.elements()
-				.into_iter()
-				.find(|el| matches!(el.path().last(), Some(ElementId::Name(name)) if name.starts_with("reg:ow:lesson:middle|")))
-				.expect("chat column")
-				.bounds()
-		})
-		.unwrap();
-	let inside_chat = chat_bounds.center();
-	cx.update_window(window, |_, window, cx| {
-		window.pointer_move(inside_chat, None, cx);
-		window.pointer_down(inside_chat, MouseButton::Left, cx);
-		window.pointer_up(inside_chat, MouseButton::Left, cx);
-	})
-	.unwrap();
-	settle(&mut cx, window);
-	assert!(cx.update(|cx| frame.read(cx).graph().read(cx).hovered_topic.is_none()), "Floating Chat glass must occlude sky hover");
-	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson(CHAT_ID.into()), "Clicking inside Chat glass must not open Graph");
-
-	// Narrow (`720x900`, `< 960 pt`) space lesson takes `quiet::lesson` directly: hovering or
-	// clicking right over a star behind the narrow chat glass must also stay blocked.
-	let (mut cx_n, win_n, frame_n) = open_calc1_lesson(720., 900.);
-	let (_, star_behind_narrow_chat) = topic_star_positions(&mut cx_n, &frame_n)
-		.into_iter()
-		.find(|(_, pt)| pt.y > px(180.) && pt.y < px(760.) && pt.x > px(40.) && pt.x < px(680.))
-		.expect("expected an underlying star behind the 720x900 narrow chat sheet");
-	cx_n.update_window(win_n, |_, window, cx| {
-		window.pointer_move(star_behind_narrow_chat, None, cx);
-		window.pointer_down(star_behind_narrow_chat, MouseButton::Left, cx);
-		window.pointer_up(star_behind_narrow_chat, MouseButton::Left, cx);
-	})
-	.unwrap();
-	settle(&mut cx_n, win_n);
-	assert!(cx_n.update(|cx| frame_n.read(cx).graph().read(cx).hovered_topic.is_none()), "Narrow 720x900 chat glass must block ambient sky hover");
-	assert_eq!(cx_n.update(|cx| frame_n.read(cx).place()), Place::SavedLesson(CHAT_ID.into()), "Clicking over a star behind narrow 720x900 chat glass must not open Graph");
-}
-
-/// Live lesson topic highlighting plus edge cases: 0-topic space, `All spaces` close reset,
-/// Settings hide, and switching spaces.
+/// Live lesson topic highlighting inside Graph when opened from a lesson, plus edge cases:
+/// 0-topic space, `All spaces` close reset, and Settings.
 #[test]
 fn live_lesson_highlight_and_edge_cases() {
 	let (mut cx, window, frame) = open_calc1_lesson(1440., 900.);
-	// Verify live Calc 1 focus highlights Step 2 ("Limits and limit laws") active and Step 1 done.
+
+	// Open Graph from the Calc 1 lesson: live LessonFocus highlights Step 2 (c_lim) active and Step 1 (c_fn) done inside Graph!
+	cx.update_window(window, |_, window, cx| window.press("secondary-g", cx)).unwrap();
+	settle(&mut cx, window);
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Space { id: SPACE.into(), page: SpacePage::Graph });
 	let highlight = cx.update(|cx| {
 		let focus = frame.read(cx).lesson().read(cx).sky_focus();
 		let data = frame.read(cx).graph().read(cx).data.ready().expect("seeded graph data").clone();
 		match_lesson_topics_slice(&data.topics, &focus)
 	});
-	assert!(highlight.active.contains("c_lim"), "Step 2 (c_lim) should be active: {highlight:?}");
-	assert!(highlight.done.contains("c_fn"), "Step 1 (c_fn) should be done: {highlight:?}");
+	assert!(highlight.active.contains("c_lim"), "Step 2 (c_lim) should be active in Graph: {highlight:?}");
+	assert!(highlight.done.contains("c_fn"), "Step 1 (c_fn) should be done in Graph: {highlight:?}");
 
-	// Edge case: All spaces on, then closing Graph resets to Spaces::One and returns to the lesson.
-	cx.update_window(window, |_, window, cx| window.press("secondary-g", cx)).unwrap();
-	settle(&mut cx, window);
+	// Edge case: All spaces on, then closing Graph resets to Spaces::One and returns to the lesson over clean fog.
 	cx.update(|cx| {
 		let graph = frame.read(cx).graph().clone();
 		graph.update(cx, |g, cx| g.set_all_spaces(true, cx));
@@ -474,21 +349,17 @@ fn live_lesson_highlight_and_edge_cases() {
 	cx.update_window(window, |_, window, cx| window.press("secondary-g", cx)).unwrap();
 	settle(&mut cx, window);
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson(CHAT_ID.into()));
-	assert_eq!(cx.update(|cx| frame.read(cx).graph().read(cx).spaces), Spaces::One, "Closing Graph with All spaces on must reset to single-space ambient sky");
+	assert_eq!(cx.update(|cx| frame.read(cx).graph().read(cx).spaces), Spaces::One, "Closing Graph with All spaces on must reset to single-space warm state");
+	assert!(!has_graph_canvas(&mut cx, window));
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0);
 
-	// Edge case: navigating to Settings hides the sky canvas completely and rests quietly.
+	// Edge case: navigating to Settings keeps the sky canvas absent and rests quietly.
 	cx.update(|cx| frame.update(cx, |f, cx| f.go(Place::Settings, cx)));
 	settle(&mut cx, window);
-	let has_canvas = cx
-		.update_window(window, |_, window, _| {
-			window.elements().into_iter().any(|el| matches!(el.path().last(), Some(ElementId::Name(name)) if name.starts_with("reg:graph:canvas")))
-		})
-		.unwrap();
-	assert!(!has_canvas, "Settings must hide the shared sky canvas");
+	assert!(!has_graph_canvas(&mut cx, window), "Settings must not mount reg:graph:canvas");
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0);
 
-	// Edge case: 0-topic space draws 0 ambient stars and opens empty_graph on Cmd+G.
+	// Edge case: 0-topic space keeps clean fog on overview and opens empty_graph on Cmd+G.
 	let now = clock::now_ms();
 	let (mut cx2, win2, frame2) = open_whole_in(
 		size(px(1100.), px(800.)),
@@ -500,7 +371,7 @@ fn live_lesson_highlight_and_edge_cases() {
 		Place::Space { id: SPACE.into(), page: SpacePage::Progress },
 	);
 	settle(&mut cx2, win2);
-	assert!(topic_star_positions(&mut cx2, &frame2).is_empty(), "0-topic space must draw 0 ambient stars");
+	assert!(!has_graph_canvas(&mut cx2, win2), "0-topic space overview must not mount reg:graph:canvas");
 	assert_eq!(frames_asked_at_rest(&mut cx2, win2), 0);
 	cx2.update_window(win2, |_, window, cx| window.press("secondary-g", cx)).unwrap();
 	settle(&mut cx2, win2);
@@ -512,10 +383,11 @@ fn live_lesson_highlight_and_edge_cases() {
 	cx2.update_window(win2, |_, window, cx| window.press("escape", cx)).unwrap();
 	settle(&mut cx2, win2);
 	assert_eq!(cx2.update(|cx| frame2.read(cx).place()), Place::Space { id: SPACE.into(), page: SpacePage::Progress });
+	assert!(!has_graph_canvas(&mut cx2, win2));
 	assert_eq!(frames_asked_at_rest(&mut cx2, win2), 0);
 }
 
-/// Renders and layout-gates Ambient Lesson, mid-transition (120 ms), and Full Graph across all 5
+/// Renders and layout-gates Clean-Fog Lesson, mid-transition (120 ms), and Full Graph across all 5
 /// target viewport shapes (`720x900`, `1100x800`, `1440x560`, `720x600`, `1440x900`).
 #[test]
 fn multi_shape_visual_and_layout_gate() {
@@ -523,22 +395,24 @@ fn multi_shape_visual_and_layout_gate() {
 	for (w, h) in shapes {
 		let (mut cx, window, _frame) = open_calc1_lesson(w, h);
 		let class = Width::of(px(w));
+		assert!(!has_graph_canvas(&mut cx, window), "Lesson {w}x{h} must have clean fog with no reg:graph:canvas");
 		let breaches = check_frame_rules(&mut cx, window, class);
-		assert!(breaches.is_empty(), "Ambient Lesson {w}x{h} breaches:\n{}", breaches.join("\n"));
-		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Ambient Lesson {w}x{h} asked frames at rest");
-		headless::save_picture(&mut cx, window, &format!("unified-sky-{w:.0}x{h:.0}-ambient"));
+		assert!(breaches.is_empty(), "Lesson {w}x{h} breaches:\n{}", breaches.join("\n"));
+		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Lesson {w}x{h} asked frames at rest");
+		headless::save_picture(&mut cx, window, &format!("clean-fog-{w:.0}x{h:.0}-lesson"));
 
 		// Trigger RevealSky and capture mid-transition frame at 120 ms.
 		cx.update_window(window, |_, window, cx| window.press("secondary-g", cx)).unwrap();
 		draw(&mut cx, window);
 		step_draw(&mut cx, window, 120);
-		headless::save_picture(&mut cx, window, &format!("unified-sky-{w:.0}x{h:.0}-mid"));
+		headless::save_picture(&mut cx, window, &format!("clean-fog-{w:.0}x{h:.0}-mid"));
 
 		// Settle into Full Graph and verify layout gate + 0 frames at rest.
 		settle(&mut cx, window);
+		assert!(has_graph_canvas(&mut cx, window), "Full Graph {w}x{h} must mount reg:graph:canvas");
 		let graph_breaches = check_frame_rules(&mut cx, window, class);
 		assert!(graph_breaches.is_empty(), "Full Graph {w}x{h} breaches:\n{}", graph_breaches.join("\n"));
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Full Graph {w}x{h} asked frames at rest");
-		headless::save_picture(&mut cx, window, &format!("unified-sky-{w:.0}x{h:.0}-graph"));
+		headless::save_picture(&mut cx, window, &format!("clean-fog-{w:.0}x{h:.0}-graph"));
 	}
 }

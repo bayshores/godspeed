@@ -4,7 +4,8 @@
 //! that stops short of the box it points at. Steps and links are by their place in the plan.
 
 use dugong::graphlib::{Graph, GraphOptions};
-use dugong::{EdgeLabel, GraphLabel, NodeLabel, RankDir};
+use dugong::{EdgeLabel, GraphLabel, NodeLabel};
+pub(crate) use dugong::RankDir;
 
 use super::P;
 
@@ -49,8 +50,8 @@ const INLINE_WELL_PAD: f32 = 12.;
 /// Minimum well height to reveal the inline map, and lower height to hide it (24 pt deadband).
 const SHOW_MIN_WELL_H: f32 = 108.;
 const HIDE_MIN_WELL_H: f32 = 84.;
-/// Upper cap on the inline map's well height so large diagrams stay balanced beside the chat.
-const MAX_WELL_H: f32 = 260.;
+/// Upper cap on the inline map's well height so longer top-to-bottom plans stay readable and balanced beside the chat.
+const MAX_WELL_H: f32 = 360.;
 /// Readability scale thresholds (with hysteresis) below which the inline map yields to the modal.
 const SHOW_MIN_SCALE: f32 = 0.55;
 const HIDE_MIN_SCALE: f32 = 0.50;
@@ -87,15 +88,20 @@ pub(crate) struct CompactMetrics {
 }
 
 impl CompactMetrics {
-	/// Metrics derived from the active UI font size and step count so double-digit nodes never clip.
-	pub(crate) fn for_scale(font_size: f32, step_count: usize) -> Self {
+	/// Metrics derived from the active UI font size, step count, and orientation so double-digit
+	/// nodes never clip and vertical TB diagrams keep clean shaft/arrowhead spacing.
+	pub(crate) fn for_scale(font_size: f32, step_count: usize, dir: RankDir) -> Self {
 		let scale = (font_size / 15.).clamp(0.85, 1.35);
 		let base_w = if step_count >= 10 { 38. } else { 34. };
+		let (node_sep, rank_sep) = match dir {
+			RankDir::TB | RankDir::BT => (14., 14.),
+			RankDir::LR | RankDir::RL => (12., 18.),
+		};
 		Self {
 			node_w: (base_w * scale).round(),
 			node_h: (26. * scale).round(),
-			node_sep: (12. * scale).round(),
-			rank_sep: (18. * scale).round(),
+			node_sep: (node_sep * scale).round(),
+			rank_sep: (rank_sep * scale).round(),
 		}
 	}
 }
@@ -241,22 +247,23 @@ pub(crate) fn plan_layout(
 	}
 	let lines: Vec<Vec<String>> = titles.iter().map(|t| wrap_title(t)).collect();
 	let sizes: Vec<(f32, f32)> = lines.iter().map(|l| node_size(l, metrics, &measure)).collect();
-	layout_nodes(&sizes, lines, links, (NODE_SEP, RANK_SEP), FULL_ARROW)
+	layout_nodes(&sizes, lines, links, (NODE_SEP, RANK_SEP), FULL_ARROW, RankDir::LR)
 }
 
-/// Places numbered compact nodes left to right for the inline right-column map, preserving the
-/// exact orientation of "The plan" modal.
+/// Places numbered compact nodes in `dir` (`RankDir::LR` for <= 10-rank plans matching "The plan"
+/// modal, or `RankDir::TB` for longer plans that fit cleanly vertically below the step list).
 pub(crate) fn compact_plan_layout(
 	step_count: usize,
 	links: &[(usize, usize)],
 	metrics: CompactMetrics,
+	dir: RankDir,
 ) -> Result<PlanLayout, String> {
 	if step_count == 0 {
 		return Ok(PlanLayout { head_scale: COMPACT_ARROW.head_scale, ..PlanLayout::default() });
 	}
 	let sizes = vec![(metrics.node_w, metrics.node_h); step_count];
 	let lines = vec![Vec::new(); step_count];
-	layout_nodes(&sizes, lines, links, (metrics.node_sep, metrics.rank_sep), COMPACT_ARROW)
+	layout_nodes(&sizes, lines, links, (metrics.node_sep, metrics.rank_sep), COMPACT_ARROW, dir)
 }
 
 /// Shared dagre placement and curve routing for both the full modal and compact inline plan maps.
@@ -266,9 +273,10 @@ fn layout_nodes(
 	links: &[(usize, usize)],
 	(node_sep, rank_sep): (f32, f32),
 	arrow: ArrowStyle,
+	dir: RankDir,
 ) -> Result<PlanLayout, String> {
 	let mut g: Graph<NodeLabel, EdgeLabel, GraphLabel> = Graph::new(GraphOptions { multigraph: true, compound: false, ..Default::default() });
-	g.set_graph(GraphLabel { rankdir: RankDir::LR, nodesep: f64::from(node_sep), ranksep: f64::from(rank_sep), marginx: 0., marginy: 0., ..Default::default() });
+	g.set_graph(GraphLabel { rankdir: dir, nodesep: f64::from(node_sep), ranksep: f64::from(rank_sep), marginx: 0., marginy: 0., ..Default::default() });
 	g.set_default_edge_label(EdgeLabel::default);
 	for (at, &(w, h)) in sizes.iter().enumerate() {
 		g.set_node(at.to_string(), NodeLabel { width: f64::from(w), height: f64::from(h), ..Default::default() });
@@ -512,10 +520,10 @@ mod tests {
 
 	#[test]
 	fn compact_layout_routes_branching_links_monotonically_without_hairpin_kinks() {
-		let metrics = CompactMetrics::for_scale(15., 10);
+		let metrics = CompactMetrics::for_scale(15., 10, RankDir::LR);
 		// 10-step branching Calculus-like DAG with two forks/merges (7 ranks).
 		let links = [(0, 1), (1, 2), (1, 3), (2, 4), (3, 4), (4, 5), (4, 6), (5, 7), (6, 7), (7, 8), (8, 9)];
-		let layout = compact_plan_layout(10, &links, metrics).unwrap();
+		let layout = compact_plan_layout(10, &links, metrics, RankDir::LR).unwrap();
 		assert_eq!(layout.boxes.len(), 10);
 		assert_eq!(layout.links.len(), links.len());
 		for link in &layout.links {
@@ -536,17 +544,72 @@ mod tests {
 
 	#[test]
 	fn compact_nine_rank_ten_step_plan_still_fits_inline() {
-		let metrics = CompactMetrics::for_scale(15., 10);
+		let metrics = CompactMetrics::for_scale(15., 10, RankDir::LR);
 		// 10 steps with a single fork -> 9 ranks wide (worst-case 10-step branching plan).
 		let links = [(0, 1), (1, 2), (2, 3), (3, 4), (3, 5), (4, 6), (5, 6), (6, 7), (7, 8), (8, 9)];
-		let layout = compact_plan_layout(10, &links, metrics).unwrap();
+		let layout = compact_plan_layout(10, &links, metrics, RankDir::LR).unwrap();
 		let fit = inline_map_fit(&layout, 336., 280., 84., false).expect("9-rank 10-step plan must fit inline");
 		assert!(fit.scale >= SHOW_MIN_SCALE, "9-rank 10-step scale {:.2} fell below {SHOW_MIN_SCALE}", fit.scale);
 	}
 
 	#[test]
+	fn compact_tb_layout_fits_sixteen_step_ml_plan_and_fourteen_step_chain_without_hairpins() {
+		// 16-step branching Machine Learning plan spanning 12 ranks (too wide for LR, fits cleanly in TB).
+		let ml_links = [
+			(0, 1), (0, 2), (1, 3), (2, 3), (3, 4), (3, 5), (4, 6), (5, 6),
+			(6, 7), (7, 8), (7, 9), (8, 10), (9, 10), (10, 11), (10, 12),
+			(11, 13), (12, 13), (13, 14), (14, 15),
+		];
+		let lr = compact_plan_layout(16, &ml_links, CompactMetrics::for_scale(15., 16, RankDir::LR), RankDir::LR).unwrap();
+		assert!(inline_map_fit(&lr, 336., 380., 84., false).is_none(), "12-rank ML plan must fail LR readability scale");
+
+		let tb = compact_plan_layout(16, &ml_links, CompactMetrics::for_scale(15., 16, RankDir::TB), RankDir::TB).unwrap();
+		assert_eq!(tb.boxes.len(), 16);
+		assert_eq!(tb.links.len(), ml_links.len());
+		let boxes: Vec<&StepBox> = tb.boxes.iter().map(|b| b.as_ref().expect("placed")).collect();
+		assert!(boxes[0].y + boxes[0].h < boxes[15].y, "TB rank 0 must sit above final rank");
+		for link in &tb.links {
+			let mut ys = Vec::new();
+			for seg in &link.path {
+				match *seg {
+					Seg::Move(p) | Seg::Line(p) => ys.push(p.1),
+					Seg::Cubic(a, b, c) => ys.extend([a.1, b.1, c.1]),
+				}
+			}
+			assert!(ys.windows(2).all(|pair| pair[1] >= pair[0] - 0.1), "compact TB link {}->{} reversed vertically (hairpin kink): {ys:.2?}", link.from, link.to);
+			let target = boxes[link.to];
+			let inside = link.end.0 > target.x && link.end.0 < target.x + target.w && link.end.1 > target.y && link.end.1 < target.y + target.h;
+			assert!(!inside, "TB link into {} ended inside box", link.to);
+			let n = face_normal(link.end, target);
+			let align = -(link.toward.0 * n.0 + link.toward.1 * n.1);
+			assert!(align >= ENTRY_LIMIT.cos() - 1e-2, "TB link came in steeper than 40 degrees: {:?}", link.toward);
+		}
+		// Fits below a 7-row compacted Plan card at 1440x900 (avail_card_h ~ 380 -> avail_well_h ~ 296).
+		let fit = inline_map_fit(&tb, 336., 380., 84., false).expect("16-step ML plan must fit inline in TB");
+		assert!(fit.scale >= SHOW_MIN_SCALE, "TB ML scale {:.2} dropped below {SHOW_MIN_SCALE}", fit.scale);
+		assert!(fit.well_h >= SHOW_MIN_WELL_H && fit.well_h <= MAX_WELL_H);
+
+		// 14-step linear chain in TB: monotonic vertical arrows, zero hairpin kinks, fits in MAX_WELL_H.
+		let chain_links: Vec<(usize, usize)> = (0..13).map(|i| (i, i + 1)).collect();
+		let chain_tb = compact_plan_layout(14, &chain_links, CompactMetrics::for_scale(15., 14, RankDir::TB), RankDir::TB).unwrap();
+		for link in &chain_tb.links {
+			let mut ys = Vec::new();
+			for seg in &link.path {
+				match *seg {
+					Seg::Move(p) | Seg::Line(p) => ys.push(p.1),
+					Seg::Cubic(a, b, c) => ys.extend([a.1, b.1, c.1]),
+				}
+			}
+			assert!(ys.windows(2).all(|pair| pair[1] >= pair[0] - 0.1), "14-step TB chain link {}->{} reversed: {ys:.2?}", link.from, link.to);
+		}
+		let chain_fit = inline_map_fit(&chain_tb, 336., 460., 84., false).expect("14-step TB chain should fit in 360 pt well");
+		assert!(chain_fit.scale >= SHOW_MIN_SCALE);
+		assert!(chain_fit.well_h <= MAX_WELL_H);
+	}
+
+	#[test]
 	fn inline_map_fit_hugs_small_plans_caps_tall_ones_and_keeps_hysteresis_deadband() {
-		let diamond = compact_plan_layout(4, &[(0, 1), (0, 2), (1, 3), (2, 3)], CompactMetrics::for_scale(15., 4)).unwrap();
+		let diamond = compact_plan_layout(4, &[(0, 1), (0, 2), (1, 3), (2, 3)], CompactMetrics::for_scale(15., 4, RankDir::LR), RankDir::LR).unwrap();
 		// A 4-step diamond hugs SHOW_MIN_WELL_H instead of stretching into a giant hollow box.
 		let roomy = inline_map_fit(&diamond, 336., 500., 84., false).unwrap();
 		assert_eq!(roomy.well_h, SHOW_MIN_WELL_H);
@@ -559,15 +622,17 @@ mod tests {
 		assert!(inline_map_fit(&diamond, 336., 84. + 80., 84., true).is_none(), "must hide below HIDE_MIN_WELL_H");
 
 		// A very tall multi-branch diagram caps at MAX_WELL_H even with huge available room.
-		let tall_layout = PlanLayout { width: 200., height: 420., ..PlanLayout::default() };
+		let tall_layout = PlanLayout { width: 200., height: 520., ..PlanLayout::default() };
 		let capped = inline_map_fit(&tall_layout, 336., 700., 84., false).unwrap();
 		assert_eq!(capped.well_h, MAX_WELL_H);
 
-		// A very long 16-step branching plan drops below SHOW_MIN_SCALE and falls back to the modal.
-		let mut long_links: Vec<(usize, usize)> = (0..14).map(|i| (i, i + 1)).collect();
-		long_links.push((2, 15));
-		long_links.push((15, 4));
-		let long_layout = compact_plan_layout(16, &long_links, CompactMetrics::for_scale(15., 16)).unwrap();
-		assert!(inline_map_fit(&long_layout, 336., 400., 84., false).is_none(), "16-step 15-rank plan should fall back to header button");
+		// An extreme 18-rank plan drops below SHOW_MIN_SCALE even in TB and falls back to the modal.
+		let mut extreme_links: Vec<(usize, usize)> = (0..17).map(|i| (i, i + 1)).collect();
+		extreme_links.push((2, 18));
+		extreme_links.push((18, 4));
+		let extreme_lr = compact_plan_layout(19, &extreme_links, CompactMetrics::for_scale(15., 19, RankDir::LR), RankDir::LR).unwrap();
+		let extreme_tb = compact_plan_layout(19, &extreme_links, CompactMetrics::for_scale(15., 19, RankDir::TB), RankDir::TB).unwrap();
+		assert!(inline_map_fit(&extreme_lr, 336., 500., 84., false).is_none(), "18-rank LR plan should fall back");
+		assert!(inline_map_fit(&extreme_tb, 336., 500., 84., false).is_none(), "18-rank TB plan should fall back to header button");
 	}
 }

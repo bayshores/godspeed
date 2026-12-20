@@ -179,7 +179,6 @@ impl GraphPage {
 	pub(crate) fn pick_topic(&mut self, topic_id: Option<SharedString>, cx: &mut Context<Self>) {
 		let closes = topic_id.is_none() || topic_id == self.selected_topic;
 		self.drop_panel_ask();
-		self.pending_focus_topic = None;
 		self.selected_fact = None;
 		self.links_expanded = false;
 		self.source_error = None;
@@ -207,29 +206,6 @@ impl GraphPage {
 		cx.notify();
 	}
 
-	/// Selects and flies the camera to `topic_id`, never toggling it off if already picked. Closes
-	/// any open `All facts` sheet or `Find` bar from a prior visit, and keeps the focus armed while
-	/// `open_scope`'s reload lands.
-	pub(crate) fn focus_topic(&mut self, topic_id: SharedString, cx: &mut Context<Self>) {
-		self.drop_panel_ask();
-		self.all_facts = None;
-		self.find_open = false;
-		self.find_query.clear();
-		self.selected_fact = None;
-		self.links_expanded = false;
-		self.source_error = None;
-		let has_topic = self.data.ready().is_some_and(|data| data.topics.iter().any(|t| t.id == topic_id));
-		self.pending_focus_topic = Some(topic_id.clone());
-		if !has_topic {
-			self.cam_topic = None;
-		}
-		if self.selected_topic.is_none() {
-			self.saved_back = self.cam.or_else(|| self.last_scene.borrow().as_ref().map(|s| home_cam(s.frame)));
-		}
-		self.selected_topic = Some(topic_id.clone());
-		self.fly_to_topic(&topic_id, cx);
-	}
-
 	/// Opens a fact panel (and picks its topic when grouped), flying into its topic if not already near.
 	/// Synthetic stars of a sketched-only path topic open their topic panel instead.
 	pub(crate) fn pick_fact(&mut self, fact_id: SharedString, cx: &mut Context<Self>) {
@@ -243,7 +219,6 @@ impl GraphPage {
 			return;
 		}
 		self.drop_panel_ask();
-		self.pending_focus_topic = None;
 		self.links_expanded = false;
 		self.source_error = None;
 		let topic_info = self.data.ready().and_then(|d| {
