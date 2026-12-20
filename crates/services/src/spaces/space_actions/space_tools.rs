@@ -1,5 +1,6 @@
 //! The tools that read, make, edit and link a space.
 
+use gs_base::events::EventKind;
 use gs_core::contracts::space::{Replies, clean_signature};
 use gs_core::spaces::space_path::{CleanPath, clean_path};
 use gs_core::spaces::space_record::{fits_into, is_unnamed};
@@ -174,9 +175,10 @@ impl SpaceActions {
 		if let Some(path) = &path {
 			patch.insert("path", path.path.clone());
 		}
+		let was_unnamed = is_unnamed(&record);
 		// Only a new space being named says where its chat fits: the offer is never made in a
 		// space the learner built.
-		let fits = args["fits_space_id"].as_str().filter(|_| is_unnamed(&record));
+		let fits = args["fits_space_id"].as_str().filter(|_| was_unnamed);
 		let fits = fits.filter(|id| self.app.stores.spaces.get_space(id).is_some_and(|other| fits_into(&other, &record)));
 		if let Some(fits) = fits {
 			patch.insert("fits", fits);
@@ -185,6 +187,18 @@ impl SpaceActions {
 			Ok(space) => space,
 			Err(failure) => return ToolOutcome::Err(failure.error),
 		};
+		// If `plan_init` ran earlier in Turn 1 before `update_space` named this new space, its
+		// chat may now duplicate the space name; upgrade it to the plan's first distinct topic.
+		if was_unnamed && !is_unnamed(&space) {
+			for chat in self.app.stores.chats.list_chats() {
+				if chat["spaceId"].as_str() == Some(space_id)
+					&& let Some(chat_id) = chat["id"].as_str()
+					&& crate::turns::turn_work::sync_chat_title_from_plan(&self.app, chat_id)
+				{
+					self.app.events.emit(EventKind::RecordChanged, json!({ "chatId": chat_id }));
+				}
+			}
+		}
 		let verb = match args["closed"].as_bool() {
 			Some(true) => "Closing",
 			Some(false) => "Reopening",
@@ -301,5 +315,28 @@ mod tests {
 		assert_eq!(read["deadlines"][0]["about"], json!({ "id": about["file"]["id"], "name": "What it's like.md" }));
 		let (cleared, _) = value(actions.update_space_deadline(&json!({ "space_id": space_id, "deadline_id": deadline_id, "about_file_id": null })));
 		assert!(cleared["deadline"].get("aboutFileId").is_none());
+	}
+
+	#[test]
+	fn naming_an_unnamed_space_after_plan_init_upgrades_its_duplicate_chat_title() {
+		let root = scratch_dir("space-actions-plan-before-name");
+		let app = test_app(&root);
+		let space_id = app.stores.spaces.create_space(&json!({ "unnamed": true })).unwrap()["id"].str_or_empty().to_owned();
+		let chat_id = app.stores.chats.create_chat("Machine Learning", Some("study"), Some(&space_id), None, &[]).unwrap()["id"].str_or_empty().to_owned();
+		let tree = json!({
+			"nodes": [{ "id": "vecs", "title": "Vectors and matrices" }, { "id": "grad", "title": "Gradient descent" }],
+			"edges": [{ "from": "vecs", "to": "grad" }],
+		});
+		app.stores.chats.save_tree(&chat_id, &tree).unwrap();
+		// Running sync while the space is still unnamed ("New space") leaves the title alone because
+		// "Machine Learning" does not match "New space".
+		assert!(!crate::turns::turn_work::sync_chat_title_from_plan(&app, &chat_id));
+		assert_eq!(app.stores.chats.get_chat(&chat_id).unwrap()["title"].as_str(), Some("Machine Learning"));
+
+		let mut events = app.events.subscribe();
+		let _ = value(actions(&app).update_space(&json!({ "space_id": space_id, "name": "Machine Learning", "only_if_unnamed": true })));
+		assert_eq!(app.stores.chats.get_chat(&chat_id).unwrap()["title"].as_str(), Some("Vectors and matrices"));
+		let changed = std::iter::from_fn(|| events.try_recv().ok()).any(|e| e.kind == EventKind::RecordChanged && e.payload["chatId"] == json!(chat_id));
+		assert!(changed, "RecordChanged emitted so an open LessonPage reloads the new topic title");
 	}
 }

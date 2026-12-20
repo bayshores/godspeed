@@ -337,7 +337,7 @@ fn row_in(row: RowParts, state: &Rc<RefCell<RowState>>, room: f32, window: &mut 
 fn gone_tabs(state: &Rc<RefCell<RowState>>, tabs: &[Tab]) -> Vec<(Tab, f32)> {
 	let kept = state.borrow();
 	let riding = |tab: &Tab| kept.drawn_order.contains(&tab.key) && !tabs.iter().any(|now| now.key == tab.key);
-	kept.last_tabs.iter().filter(|(tab, _)| riding(tab)).map(|(tab, width)| (Tab { open: false, crumb: false, ..tab.clone() }, *width)).collect()
+	kept.last_tabs.iter().filter(|(tab, _)| riding(tab)).map(|(tab, width)| (Tab { open: false, crumb: false, crumb_hidden: false, ..tab.clone() }, *width)).collect()
 }
 
 /// Keeps each tab as drawn this frame with its width, and those of `gone` still riding out, which

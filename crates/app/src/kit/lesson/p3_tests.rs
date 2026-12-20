@@ -47,6 +47,7 @@ fn snapshot_with_space(cx: &HeadlessAppContext) -> Snapshot {
 		file_count: 0,
 		linked_folder: None,
 		fits: None,
+		unnamed: false,
 	}]);
 	data
 }

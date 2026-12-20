@@ -9,16 +9,60 @@ use super::native_messages::{active_problem_checked, is_cut_reply, must_answer_f
 use super::phases::{first_phase, phase_at3_lh};
 use super::role::{Role, is_custom};
 use crate::contracts::chat::ChatKind;
+use crate::graph::duplicates::normalized_name;
 use crate::session::plan::has_plan;
+use crate::session::plan_tree::ordered_plan_ids;
 use crate::spaces::agent_folder::FolderAgent;
 
 const UNTITLED_CHAT: &str = "Untitled lesson";
 const PICKED_ON: &str = "pickedOn";
+const GENERIC_CHAT_TITLES: [&str; 5] = ["new space", "a chat", "new chat", "untitled lesson", "lesson"];
 
 /// Trims a chat title and falls back to `"Untitled lesson"` when blank.
 pub fn clean_chat_title(title: &str) -> &str {
 	let title = text::trim(title);
 	if title.is_empty() { UNTITLED_CHAT } else { title }
+}
+
+/// Whether `chat_title` duplicates `space_name` (ignoring leading/trailing/repeated whitespace and
+/// Unicode case). Returns `false` when either side is blank.
+pub fn chat_title_matches_space(chat_title: &str, space_name: &str) -> bool {
+	let chat = normalized_name(chat_title);
+	let space = normalized_name(space_name);
+	!chat.is_empty() && !space.is_empty() && chat == space
+}
+
+/// Whether `current_title` is a blank, generic fallback, or duplicate of `space_name` that may be
+/// replaced when a study plan sets its first topic. Custom learner-typed titles are never replaced.
+fn is_replaceable_title(current_title: &str, space_name: Option<&str>) -> bool {
+	let norm = normalized_name(current_title);
+	if norm.is_empty() || GENERIC_CHAT_TITLES.contains(&norm.as_str()) {
+		return true;
+	}
+	space_name.is_some_and(|space| chat_title_matches_space(current_title, space))
+}
+
+/// Picks a topic title for a chat from its plan `tree`: returns the first node's trimmed non-empty
+/// `title` in `ordered_plan_ids(tree)` that does not match `space_name`, only when `current_title`
+/// is replaceable (blank, generic fallback, or matching `space_name`).
+pub fn topic_title_from_plan(current_title: &str, space_name: Option<&str>, tree: &Json) -> Option<String> {
+	if !is_replaceable_title(current_title, space_name) {
+		return None;
+	}
+	let nodes = tree["nodes"].items();
+	let current_trimmed = text::trim(current_title);
+	for id in ordered_plan_ids(tree) {
+		let Some(node) = nodes.iter().rfind(|n| n["id"].as_str() == Some(id)) else { continue };
+		let Some(title) = node["title"].as_str().map(text::trim).filter(|t| !t.is_empty()) else { continue };
+		if space_name.is_some_and(|space| chat_title_matches_space(title, space)) {
+			continue;
+		}
+		if title == current_trimmed {
+			return None;
+		}
+		return Some(title.to_owned());
+	}
+	None
 }
 
 /// A chat with no messages yet, made at `at`.
@@ -177,5 +221,40 @@ mod tests {
 		assert_eq!((record["model"].as_str(), record["effort"].as_str(), picked_on(&record)), (Some("opus"), Some("high"), Some("claude")));
 		apply_chat_pick(&mut record, "model", "gpt-5", "effort", FolderAgent::Codex);
 		assert_eq!((record["model"].as_str(), record.get("effort"), picked_on(&record)), (Some("gpt-5"), None, Some("codex")));
+	}
+
+	#[test]
+	fn chat_title_matches_space_normalizes_whitespace_case_and_unicode() {
+		assert!(chat_title_matches_space("Machine Learning", "machine   learning"));
+		assert!(chat_title_matches_space("  Español ", "español"));
+		assert!(!chat_title_matches_space("Vectors and matrices", "Machine Learning"));
+		assert!(!chat_title_matches_space("", "Machine Learning"));
+		assert!(!chat_title_matches_space("   ", "   "));
+		assert!(!chat_title_matches_space("Machine Learning", ""));
+	}
+
+	#[test]
+	fn topic_title_from_plan_replaces_duplicates_and_fallbacks_but_keeps_custom_titles() {
+		let tree = json!({
+			"nodes": [
+				{ "id": "b", "title": "  Linear transformations " },
+				{ "id": "a", "title": "Machine Learning" },
+				{ "id": "c", "title": "Vectors and matrices" },
+			],
+			"edges": [{ "from": "a", "to": "c" }, { "from": "c", "to": "b" }],
+		});
+		// Prerequisite order is a ("Machine Learning") -> c ("Vectors and matrices") -> b ("Linear transformations").
+		// Node `a` matches the space name so it is skipped and `c` is picked.
+		assert_eq!(topic_title_from_plan("Machine Learning", Some("machine  learning"), &tree).as_deref(), Some("Vectors and matrices"));
+		for fallback in ["", "  ", "New space", "A chat", "New chat", "Untitled lesson", "Lesson"] {
+			assert_eq!(topic_title_from_plan(fallback, Some("Machine Learning"), &tree).as_deref(), Some("Vectors and matrices"), "fallback {fallback:?}");
+		}
+		// Custom user-typed or manually renamed titles are never overwritten.
+		assert_eq!(topic_title_from_plan("My midterm review", Some("Machine Learning"), &tree), None);
+		// When every plan node matches the space name, nothing changes.
+		let same_only = json!({ "nodes": [{ "id": "a", "title": "Machine Learning" }], "edges": [] });
+		assert_eq!(topic_title_from_plan("Machine Learning", Some("Machine Learning"), &same_only), None);
+		// Without a space name, generic fallbacks still upgrade to the first node in order.
+		assert_eq!(topic_title_from_plan("Untitled lesson", None, &tree).as_deref(), Some("Machine Learning"));
 	}
 }

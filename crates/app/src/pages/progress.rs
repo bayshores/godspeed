@@ -345,7 +345,7 @@ impl ProgressModel {
 	) -> ProgressModel {
 		let data = feed.data();
 		let space_rec = data.spaces.ready().and_then(|spaces| spaces.iter().find(|space| &space.id == id));
-		let space = space_rec.map_or_else(|| SpaceRef { id: id.clone(), name: SharedString::default(), color_index: 0 }, SpaceRef::of);
+		let space = space_rec.map_or_else(|| SpaceRef { id: id.clone(), name: SharedString::default(), color_index: 0, unnamed: false }, SpaceRef::of);
 		let tab = data.spaces.ready().and_then(|spaces| spaces.iter().filter(|space| !space.closed).position(|space| &space.id == id)).unwrap_or_default();
 		let right_tab = view.right_tab(id);
 		let open_right_file = view.open_right_file(id).cloned();

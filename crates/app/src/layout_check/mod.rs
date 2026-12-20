@@ -42,6 +42,7 @@ mod screens_corner_fit;
 mod screens_corner_title;
 mod screens_deadlines;
 mod screens_diagrams;
+mod screens_dup_title;
 mod screens_fields;
 mod screens_files;
 mod screens_ideas;
