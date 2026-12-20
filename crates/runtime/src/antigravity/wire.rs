@@ -150,13 +150,24 @@ impl CumulativeUsage {
 	}
 }
 
+/// Parsed fields of an ACP `tool_call_update` notification.
+#[derive(Debug, PartialEq)]
+pub(crate) struct ToolProgress {
+	pub id: String,
+	pub name: String,
+	pub args: Json,
+	pub status: String,
+	pub raw_output: Json,
+	pub content: Json,
+}
+
 /// One parsed `session/update` payload.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Update {
 	TextChunk { message_id: Option<String>, text: String },
 	ThoughtChunk,
 	ToolCall { id: String, name: String, args: Json },
-	ToolProgress { id: String, name: String, args: Json, status: String, raw_output: Json, content: Json },
+	ToolProgress(ToolProgress),
 	Usage(CumulativeUsage),
 	Other,
 }
@@ -186,14 +197,14 @@ pub(crate) fn parse_update(params: &Json) -> Option<(String, Update)> {
 			let id = update["toolCallId"].str_or_empty().to_owned();
 			let name = update["name"].str_or_empty().to_owned();
 			let status = update["status"].str_or_empty().to_owned();
-			Update::ToolProgress {
+			Update::ToolProgress(ToolProgress {
 				id,
 				name,
 				args: tool_input(update),
 				status,
 				raw_output: update["rawOutput"].clone(),
 				content: update["content"].clone(),
-			}
+			})
 		}
 		"usage_update" => {
 			let turn_usage = &update["_meta"]["antigravity"]["turnUsage"];

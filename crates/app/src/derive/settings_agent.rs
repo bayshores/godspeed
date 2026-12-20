@@ -17,11 +17,6 @@ pub(crate) const SEGMENTED_MAX: usize = 4;
 /// Minimum content width in logical pixels for Settings → Plugins' two columns.
 pub(crate) const SETTINGS_TWO_COL_MIN: f32 = 760.;
 
-/// Plain label for a folder agent, delegated to `FolderAgent::label` (one truth).
-pub(crate) fn agent_label(agent: FolderAgent) -> &'static str {
-	agent.label()
-}
-
 /// Short label for the 3-way segmented agent switcher (`Claude | Codex | Antigravity`) so all
 /// three options stay comfortable at 640 px and high text zoom.
 pub(crate) fn agent_short_label(agent: FolderAgent) -> &'static str {
@@ -293,7 +288,7 @@ pub(crate) fn compact_card(health: Option<&AgentHealthView>, update: Option<&Age
 		"version"
 	};
 	let fixes = rows.iter().find(|r| r.id == target).or_else(|| rows.first())?.clone();
-	let agent = agent_label(h.agent);
+	let agent = h.agent.label();
 	let sentence = if fixes.signing.is_some() {
 		"Finish in your browser.".to_owned()
 	} else {
@@ -393,7 +388,7 @@ pub(crate) fn takes_code(h: &AgentHealthView) -> bool {
 
 /// Derives the summary of Ask's setup card from a live `AgentHealthView` and optional update state.
 pub(crate) fn agent_health_summary(view: &AgentHealthView, update: Option<&AgentUpdateState>) -> AgentHealthSummary {
-	let label = agent_label(view.agent);
+	let label = view.agent.label();
 	let login_takes_code = takes_code(view);
 	let (login_url, login_failed) = match &view.login {
 		Some(AgentLoginState::Running { url, .. }) => ((!url.is_empty()).then(|| SharedString::from(url.clone())), None),

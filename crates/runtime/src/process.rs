@@ -90,7 +90,7 @@ async fn login_path(vars: &[(OsString, OsString)], os: &str) -> Result<String, S
 	let shell = vars.iter().find(|(key, _)| key == "SHELL").and_then(|(_, value)| value.to_str()).unwrap_or_default();
 	let args = ["-l", "-i", "-c", &format!("printf '{PATH_MARK}%s{PATH_MARK}' \"$PATH\"")].map(OsString::from);
 	let launch = Launch { program: login_shell(shell, os).into(), args: args.into() };
-	let stdout = collect_stdout(&launch, vars, PROBE_MS).await.ok_or("it took too long")??;
+	let (_, stdout) = collect_output(&launch, vars, PROBE_MS).await.ok_or("it took too long")??;
 	marked_path(&stdout).map(str::to_owned).ok_or_else(|| "it printed no PATH".to_owned())
 }
 
@@ -313,22 +313,23 @@ impl AgentEnv {
 }
 
 /// Runs `launch` in its own process group / Windows job object, drains stdout and stderr
-/// concurrently, and returns exit status plus both streams within `ms`.
-async fn collect_output(launch: &Launch, vars: &[(OsString, OsString)], ms: i64) -> Option<Result<(std::process::ExitStatus, String, String), String>> {
+/// concurrently, and returns exit status plus stdout within `ms`. Timeout or drop kills the whole
+/// process tree.
+async fn collect_output(launch: &Launch, vars: &[(OsString, OsString)], ms: i64) -> Option<Result<(std::process::ExitStatus, String), String>> {
 	let (mut process, mut stdout, mut stderr) = match AgentProcess::start_reading(launch, vars, None) {
 		Ok(started) => started,
 		Err(err) => return Some(Err(err)),
 	};
 	let reading = async {
 		let mut out = Vec::new();
-		let mut err = Vec::new();
+		let mut sink = tokio::io::sink();
 		let read_out = stdout.read_to_end(&mut out);
-		let read_err = stderr.read_to_end(&mut err);
-		let (out_res, err_res, status_res) = tokio::join!(read_out, read_err, process.status());
+		let drain_err = tokio::io::copy(&mut stderr, &mut sink);
+		let (out_res, err_res, status_res) = tokio::join!(read_out, drain_err, process.status());
 		out_res.map_err(|e| e.to_string())?;
 		err_res.map_err(|e| e.to_string())?;
 		let status = status_res?;
-		Ok((status, String::from_utf8_lossy(&out).into_owned(), String::from_utf8_lossy(&err).into_owned()))
+		Ok((status, String::from_utf8_lossy(&out).into_owned()))
 	};
 	let outcome = clock::within(ms, reading).await;
 	if outcome.is_none() {
@@ -337,14 +338,8 @@ async fn collect_output(launch: &Launch, vars: &[(OsString, OsString)], ms: i64)
 	outcome
 }
 
-/// Runs `launch` in its own process group / Windows job object, drains stdout and stderr
-/// concurrently, and waits for exit within `ms`. Timeout or drop kills the whole process tree.
-async fn collect_stdout(launch: &Launch, vars: &[(OsString, OsString)], ms: i64) -> Option<Result<String, String>> {
-	collect_output(launch, vars, ms).await.map(|res| res.map(|(_, out, _)| out))
-}
-
-/// What a program prints with `args`, along with its exit status and stderr, within `ms`.
-pub(crate) async fn printed_status(launch: &Launch, args: &[&str], vars: &[(OsString, OsString)], ms: i64) -> Result<(std::process::ExitStatus, String, String), String> {
+/// What a program prints with `args`, along with its exit status, within `ms`. Its input is closed.
+pub(crate) async fn printed_status(launch: &Launch, args: &[&str], vars: &[(OsString, OsString)], ms: i64) -> Result<(std::process::ExitStatus, String), String> {
 	let name = Path::new(&launch.program).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
 	let said = format!("{name} {}", args.join(" "));
 	let mut full = launch.clone();
@@ -357,14 +352,7 @@ pub(crate) async fn printed_status(launch: &Launch, args: &[&str], vars: &[(OsSt
 
 /// What a program prints with `args`, whatever its exit code, within `ms`. Its input is closed.
 pub(crate) async fn printed(launch: &Launch, args: &[&str], vars: &[(OsString, OsString)], ms: i64) -> Result<String, String> {
-	let name = Path::new(&launch.program).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-	let said = format!("{name} {}", args.join(" "));
-	let mut full = launch.clone();
-	full.args.extend(args.iter().map(OsString::from));
-	collect_stdout(&full, vars, ms)
-		.await
-		.ok_or_else(|| format!("{said} took too long"))?
-		.map_err(|err| format!("{said}: {err}"))
+	printed_status(launch, args, vars, ms).await.map(|(_, out)| out)
 }
 
 /// `launch` with `vars` as its whole environment, its outputs piped, ended when dropped.

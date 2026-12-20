@@ -492,6 +492,133 @@ async fn fake_antigravity_runtime_plays_end_to_end_with_mcp_tool_and_approval() 
 	assert_eq!(own, [("read_file".into(), false), ("read_file".into(), true), ("run_command".into(), false), ("run_command".into(), true)]);
 }
 
+#[tokio::test]
+async fn mid_turn_crash_emits_single_antigravity_stopped_without_duplicate_ended() {
+	let (_rt, session, mut peer, _mcp) = open_test_session(Vec::new(), "agy-crash").await;
+	session.send(&[Part::Text("Hi".into())]).await.unwrap();
+	let prompt_req = peer.recv().await;
+	assert_eq!(prompt_req["method"].as_str(), Some("session/prompt"));
+
+	peer.send(&json!({
+		"jsonrpc": "2.0",
+		"method": "session/update",
+		"params": { "sessionId": "agy-crash", "update": { "sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": { "type": "text", "text": "partial" } } }
+	}))
+	.await;
+	assert!(matches!(session.next().await, Some(SessionEvent::TurnStarted)));
+	assert!(matches!(session.next().await, Some(SessionEvent::TextDelta(t)) if t == "partial"));
+
+	// Simulate `agy acp` dying mid-turn; State::end must emit exactly one `Antigravity stopped`
+	// failure and never let the waking `session/prompt` task emit a second Ended or connection-closed error.
+	drop(peer);
+	let mut ended = Vec::new();
+	while let Some(event) = gs_base::clock::within(500, session.next()).await.unwrap() {
+		if let SessionEvent::Ended(end) = event {
+			ended.push(end);
+		}
+	}
+	assert_eq!(ended.len(), 1, "expected exactly one Ended event, got {ended:?}");
+	match &ended[0] {
+		End::Failed(msg) => {
+			assert!(msg.to_ascii_lowercase().contains("antigravity stopped"), "expected Antigravity stopped, got {msg:?}");
+			assert!(!msg.contains("the agent's connection closed"), "unexpected rpc close race message: {msg:?}");
+		}
+		other => panic!("expected End::Failed, got {other:?}"),
+	}
+}
+
+#[tokio::test]
+async fn cancelling_open_during_post_open_config_closes_session_and_mcp() {
+	let (rt, mut peers) = runtime(FolderAgent::Antigravity);
+	let rt = Arc::new(rt);
+	let mut s = spec(None);
+	s.model = Some("gemini-4-neon".to_owned());
+	s.tools = vec![ToolSpec { name: "ping_tool".into(), description: "Ping".into(), input_schema: json!({ "type": "object" }) }];
+
+	let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel::<()>();
+	let rt_open = rt.clone();
+	let open_task = gs_base::tasks::spawn("test-cancel-open", async move {
+		tokio::select! {
+			_ = cancel_rx => None,
+			res = rt_open.open(s) => Some(res),
+		}
+	});
+
+	let mut peer = peers.recv().await.unwrap();
+	let init = peer.recv().await;
+	peer.send(&json!({ "jsonrpc": "2.0", "id": init["id"], "result": { "protocolVersion": 1 } })).await;
+
+	let new_req = peer.recv().await;
+	assert_eq!(new_req["method"].as_str(), Some("session/new"));
+	let mcp_url = new_req["params"]["mcpServers"][0]["url"].as_str().unwrap().to_owned();
+	let host_port = mcp_url.strip_prefix("http://").unwrap().split('/').next().unwrap().to_owned();
+	assert!(TcpStream::connect(&host_port).await.is_ok(), "loopback MCP server must be listening during open");
+	peer.send(&json!({ "jsonrpc": "2.0", "id": new_req["id"], "result": { "sessionId": "agy-cancel-open" } })).await;
+
+	// Hold `session/set_mode` pending and cancel `open` while awaiting it.
+	let mode_req = peer.recv().await;
+	assert_eq!(mode_req["method"].as_str(), Some("session/set_mode"));
+	let _ = cancel_tx.send(());
+	assert!(open_task.await.unwrap().is_none());
+
+	let close_req = peer.recv().await;
+	assert_eq!(close_req["method"].as_str(), Some("session/close"));
+	assert_eq!(close_req["params"]["sessionId"].as_str(), Some("agy-cancel-open"));
+	peer.send(&json!({ "jsonrpc": "2.0", "id": close_req["id"], "result": {} })).await;
+
+	gs_base::clock::sleep(25).await;
+	assert!(TcpStream::connect(&host_port).await.is_err(), "loopback MCP port must close when cancelled open drops");
+}
+
+#[tokio::test]
+async fn cancelling_models_during_probe_closes_probe_session() {
+	let (rt, mut peers) = runtime(FolderAgent::Antigravity);
+	let rt = Arc::new(rt);
+
+	let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel::<()>();
+	let rt_models = rt.clone();
+	let list_task = gs_base::tasks::spawn("test-cancel-models", async move {
+		tokio::select! {
+			_ = cancel_rx => None,
+			res = rt_models.models() => Some(res),
+		}
+	});
+
+	let mut peer = peers.recv().await.unwrap();
+	let init = peer.recv().await;
+	peer.send(&json!({ "jsonrpc": "2.0", "id": init["id"], "result": { "protocolVersion": 1 } })).await;
+
+	let new_req = peer.recv().await;
+	assert_eq!(new_req["method"].as_str(), Some("session/new"));
+	peer.send(&json!({
+		"jsonrpc": "2.0",
+		"id": new_req["id"],
+		"result": {
+			"sessionId": "probe-cancel-1",
+			"configOptions": [{
+				"id": "model",
+				"currentValue": "m1",
+				"options": [
+					{ "value": "m1", "name": "Model 1" },
+					{ "value": "m2", "name": "Model 2" }
+				]
+			}]
+		}
+	}))
+	.await;
+
+	// Hold the per-model `set_config_option` probe pending and cancel `models()`.
+	let probe_req = peer.recv().await;
+	assert_eq!(probe_req["method"].as_str(), Some("session/set_config_option"));
+	let _ = cancel_tx.send(());
+	assert!(list_task.await.unwrap().is_none());
+
+	let close_req = peer.recv().await;
+	assert_eq!(close_req["method"].as_str(), Some("session/close"));
+	assert_eq!(close_req["params"]["sessionId"].as_str(), Some("probe-cancel-1"));
+	peer.send(&json!({ "jsonrpc": "2.0", "id": close_req["id"], "result": {} })).await;
+}
+
 /// Live smoke test against the real `agy` CLI on this machine. Run manually with:
 /// `cargo test -p gs-runtime live_agy_end_to_end_smoke -- --ignored --nocapture`
 #[tokio::test]

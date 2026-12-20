@@ -185,7 +185,6 @@ async fn handle_rpc(state: &ServerState, body: &[u8], shutdown: &mut watch::Rece
 	let method = msg["method"].str_or_empty();
 	let params = &msg["params"];
 	match method {
-		"server/discover" => mcp_rpc_reply(id, Err((-32601, "Method not found"))),
 		"initialize" => {
 			let protocol = params["protocolVersion"].as_str().filter(|v| !v.is_empty()).unwrap_or(DEFAULT_PROTOCOL_VERSION);
 			mcp_rpc_reply(
@@ -222,6 +221,7 @@ async fn handle_rpc(state: &ServerState, body: &[u8], shutdown: &mut watch::Rece
 				.collect();
 			mcp_rpc_reply(id, Ok(json!({ "content": content, "isError": reply.is_error })))
 		}
+		// Covers unknown MCP methods including `agy acp`'s initial `server/discover` probe.
 		_ => mcp_rpc_reply(id, Err((-32601, "Method not found"))),
 	}
 }

@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use gs_base::config::VERSION;
 use gs_base::tasks;
@@ -11,7 +12,7 @@ use parking_lot::Mutex;
 use tokio::sync::{mpsc, oneshot};
 
 use super::mcp_http::McpHttpServer;
-use super::wire::{self, CumulativeUsage, Update};
+use super::wire::{self, CumulativeUsage, ToolProgress, Update};
 use crate::event::{Ask, End, Part, SessionEvent, ToolCall, ToolReply, Usage, Verdict};
 use crate::jsonrpc::{CancelledOpens, Incoming, Rpc, RpcAsk, Taken, UNKNOWN_METHOD, finish_request};
 use crate::models::Model;
@@ -39,6 +40,9 @@ struct AgySession {
 	effort: Mutex<Option<Option<String>>>,
 	/// Loopback Streamable HTTP MCP server kept alive for the lifetime of this session.
 	mcp: Mutex<Option<McpHttpServer>>,
+	/// True once `State::end` or `AgySessionLink::close` ended this session so a waking
+	/// `session/prompt` task never emits a duplicate `Ended` after the crash error.
+	stopped: AtomicBool,
 }
 
 #[derive(Default)]
@@ -132,6 +136,7 @@ impl AgyConnection {
 			model: Mutex::new(None),
 			effort: Mutex::new(None),
 			mcp: Mutex::new(None),
+			stopped: AtomicBool::new(false),
 		});
 
 		let mcp_spec = if spec.tools.is_empty() {
@@ -197,6 +202,9 @@ impl AgyConnection {
 		};
 		self.0.sessions.lock().insert(id.clone(), session);
 		guard.armed = false;
+		// Construct `Session` before post-open RPCs so a timeout or caller drop still runs
+		// `AgySessionLink::close` (freeing the session entry, loopback MCP port, and ACP session).
+		let opened = Session::new(id.clone(), rx, crate::session::Link::Antigravity(AgySessionLink { connection: self.clone(), id: id.clone() }));
 
 		if let Err(err) = self.0.rpc.request(wire::SET_MODE, wire::set_mode(&id, "default")).await {
 			eprintln!("[{LABEL}] set_mode(default) on {id}: {err}");
@@ -212,21 +220,30 @@ impl AgyConnection {
 			eprintln!("[{LABEL}] set thought_level {effort} on {id}: {err}");
 		}
 
-		Ok(Session::new(id.clone(), rx, crate::session::Link::Antigravity(AgySessionLink { connection: self.clone(), id })))
+		Ok(opened)
 	}
 
 	/// Queries every base model returned by the learner's account and its exact `thought_level`
 	/// options and default effort, then closes the ephemeral probe session cleanly.
 	pub async fn models(&self) -> Result<Vec<Model>, String> {
 		let cwd = std::env::temp_dir().to_string_lossy().into_owned();
-		let opened = self.0.rpc.request(wire::SESSION_NEW, wire::model_probe_new(&cwd)).await.inspect_err(|err| {
-			if wire::is_auth_error(err) {
-				self.0.trouble.tell();
+		let (request_id, answer) = self.0.rpc.send_request(wire::SESSION_NEW, wire::model_probe_new(&cwd))?;
+		let mut guard = OpenGuard { state: self.0.clone(), request_id, answer, session_id: None, armed: true };
+		let opened = match finish_request(wire::SESSION_NEW, &mut guard.answer).await {
+			Ok(opened) => opened,
+			Err(err) => {
+				guard.armed = false;
+				if wire::is_auth_error(&err) {
+					self.0.trouble.tell();
+				}
+				return Err(err);
 			}
-		})?;
+		};
 		let Some(session_id) = wire::session_id(&opened) else {
+			guard.armed = false;
 			return Err("Antigravity opened a model-list session without an id".to_owned());
 		};
+		guard.session_id = Some(session_id.clone());
 		let base_models = wire::parse_base_models(&opened);
 		let mut listed = Vec::with_capacity(base_models.len());
 		for (id, name, default) in base_models {
@@ -239,6 +256,7 @@ impl AgyConnection {
 			};
 			listed.push(Model { id, name, default, efforts, default_effort });
 		}
+		guard.armed = false;
 		if let Err(err) = self.0.rpc.request(wire::SESSION_CLOSE, wire::session_close(&session_id)).await {
 			eprintln!("[{LABEL}] closing model-list session {session_id}: {err}");
 		}
@@ -306,31 +324,32 @@ impl AgySessionLink {
 		let state = self.connection.0.clone();
 		tasks::detach(LABEL, async move {
 			let response = finish_request(wire::SESSION_PROMPT, &mut answer).await;
-			let end = {
-				let mut turn = session.turn.lock();
-				session.ensure_started(&mut turn);
-				session.flush_text(&mut turn);
-				match response {
-					Ok(result) => {
-						if let Some(usage) = wire::prompt_usage(&result) {
-							session.apply_usage_delta(&mut turn, usage);
-						}
-						match wire::stop_reason(&result) {
-							"cancelled" if turn.ended_by_tool => End::Completed,
-							"cancelled" => End::Interrupted,
-							"refusal" => End::Failed("Antigravity refused the request.".to_owned()),
-							_ => End::Completed,
-						}
+			let mut turn = session.turn.lock();
+			if session.stopped.load(Ordering::Acquire) {
+				return;
+			}
+			session.ensure_started(&mut turn);
+			session.flush_text(&mut turn);
+			let end = match response {
+				Ok(result) => {
+					if let Some(usage) = wire::prompt_usage(&result) {
+						session.apply_usage_delta(&mut turn, usage);
 					}
-					Err(err) => {
-						if wire::is_auth_error(&err) {
-							state.trouble.tell();
-						}
-						if turn.ended_by_tool && err.to_ascii_lowercase().contains("cancel") {
-							End::Completed
-						} else {
-							End::Failed(err)
-						}
+					match wire::stop_reason(&result) {
+						"cancelled" if turn.ended_by_tool => End::Completed,
+						"cancelled" => End::Interrupted,
+						"refusal" => End::Failed("Antigravity refused the request.".to_owned()),
+						_ => End::Completed,
+					}
+				}
+				Err(err) => {
+					if wire::is_auth_error(&err) {
+						state.trouble.tell();
+					}
+					if turn.ended_by_tool && err.to_ascii_lowercase().contains("cancel") {
+						End::Completed
+					} else {
+						End::Failed(err)
 					}
 				}
 			};
@@ -359,6 +378,7 @@ impl AgySessionLink {
 		let Some(session) = self.connection.0.sessions.lock().remove(&self.id) else {
 			return;
 		};
+		session.stopped.store(true, Ordering::Release);
 		session.close_mcp();
 		self.connection.0.detach_close(self.id.clone());
 	}
@@ -471,8 +491,8 @@ impl State {
 						session.emit(SessionEvent::OwnTool { id: call_id, name, input: args, done: false, output: None, is_error: false });
 					}
 				}
-				Update::ToolProgress { id, name, args, status, raw_output, content } => {
-					cancel_after = handle_tool_progress(&session, &mut turn, id, name, args, &status, &raw_output, &content);
+				Update::ToolProgress(progress) => {
+					cancel_after = handle_tool_progress(&session, &mut turn, progress);
 				}
 				Update::Usage(cumulative) => {
 					session.apply_usage_delta(&mut turn, cumulative);
@@ -518,34 +538,30 @@ impl State {
 
 	fn end(&self, why: &str) {
 		eprintln!("[{LABEL}] stopped: {why}");
-		self.rpc.close();
 		self.cancelled_opens.clear();
 		let why = format!("Antigravity stopped: {why}");
 		for (_, session) in self.sessions.lock().drain() {
 			session.close_mcp();
-			session.emit(SessionEvent::Ended(End::Failed(why.clone())));
+			let _turn = session.turn.lock();
+			if !session.stopped.swap(true, Ordering::AcqRel) {
+				session.emit(SessionEvent::Ended(End::Failed(why.clone())));
+			}
 		}
+		// Close RPC after marking and notifying every session so detached `session/prompt` tasks
+		// waking with `"the agent's connection closed"` see `stopped` and emit nothing.
+		self.rpc.close();
 	}
 }
 
 /// Processes one `tool_call_update` notification; returns `true` when an ending godspeed tool
 /// completed and the caller must send `session/cancel`.
-#[expect(clippy::too_many_arguments, reason = "unpacks the parsed ACP tool_call_update fields without building a wrapper struct")]
-fn handle_tool_progress(
-	session: &AgySession,
-	turn: &mut Turn,
-	id: String,
-	name: String,
-	args: Json,
-	status: &str,
-	raw_output: &Json,
-	content: &Json,
-) -> bool {
+fn handle_tool_progress(session: &AgySession, turn: &mut Turn, progress: ToolProgress) -> bool {
+	let ToolProgress { id, name, args, status, raw_output, content } = progress;
 	let godspeed_name = wire::unprefix_godspeed_tool(&name)
 		.map(str::to_owned)
 		.or_else(|| turn.godspeed_calls.get(&id).cloned());
 	if let Some(unprefixed) = godspeed_name {
-		if !matches!(status, "completed" | "failed") {
+		if !matches!(status.as_str(), "completed" | "failed") {
 			return false;
 		}
 		turn.godspeed_calls.remove(&id);
@@ -562,7 +578,7 @@ fn handle_tool_progress(
 	let Some((effective_name, effective_input)) = resolve_own_tool(turn, &id, name, args) else {
 		return false;
 	};
-	if matches!(status, "completed" | "failed") {
+	if matches!(status.as_str(), "completed" | "failed") {
 		session.flush_text(turn);
 		if !turn.started_tools.contains_key(&id) {
 			session.emit(SessionEvent::OwnTool {
@@ -575,7 +591,7 @@ fn handle_tool_progress(
 			});
 		}
 		turn.started_tools.remove(&id);
-		let (output, is_error) = wire::own_tool_result(status, raw_output, content);
+		let (output, is_error) = wire::own_tool_result(&status, &raw_output, &content);
 		session.emit(SessionEvent::OwnTool { id, name: effective_name, input: effective_input, done: true, output, is_error });
 	} else if !id.is_empty() && !turn.started_tools.contains_key(&id) {
 		session.flush_text(turn);

@@ -320,7 +320,7 @@ async fn antigravity_rows(env: &AgentEnv, deadline: &Deadline) -> Vec<Row> {
 	};
 	let vars = antigravity_vars(&env.vars().await);
 	let (installed, up_to_date) = version_rows(found_version(&launch, &vars, deadline.left(), "agy").await, floor(FolderAgent::Antigravity));
-	if installed.outcome != Outcome::Passed {
+	if up_to_date.outcome != Outcome::Passed {
 		return vec![installed, up_to_date, unchecked(Check::LoggedIn)];
 	}
 	if antigravity_uses_api_key_settings(&vars) {
@@ -328,13 +328,13 @@ async fn antigravity_rows(env: &AgentEnv, deadline: &Deadline) -> Vec<Row> {
 	}
 	let logged_in = match printed_status(&launch, &["login", "--status"], &vars, deadline.left()).await {
 		Err(err) => row(Check::LoggedIn, Outcome::Failed(Problem::Failed(err)), None),
-		Ok((status, _, _)) if !status.success() => row(Check::LoggedIn, Outcome::Failed(Problem::SignedOut), None),
+		Ok((status, _)) if !status.success() => row(Check::LoggedIn, Outcome::Failed(Problem::SignedOut), None),
 		Ok(_) => {
 			// `agy usage --json` exits 2 on API-key billing and 0 on subscription accounts. A
 			// transient offline/network error still passes once OAuth status succeeded and
 			// settings.json does not select `"modelProvider": "gemini"`.
 			match printed_status(&launch, &["usage", "--json"], &vars, deadline.left()).await {
-				Ok((status, _, _)) if status.code() == Some(2) => row(Check::LoggedIn, Outcome::Failed(Problem::BillsByUse), None),
+				Ok((status, _)) if status.code() == Some(2) => row(Check::LoggedIn, Outcome::Failed(Problem::BillsByUse), None),
 				_ => row(Check::LoggedIn, Outcome::Passed, Some("Google account".to_owned())),
 			}
 		}

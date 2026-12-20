@@ -9,7 +9,7 @@ use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Window, div, 
 
 use gs_core::spaces::agent_folder::FolderAgent;
 
-use crate::derive::settings_agent::{SetupFix, agent_label};
+use crate::derive::settings_agent::SetupFix;
 use crate::kit::agent_card::{AgentSwitcher, agent_switcher};
 use crate::kit::ask::PAGE;
 use crate::kit::field::field;
@@ -35,7 +35,7 @@ pub(crate) fn setup_foot(model: &SetupCard, window: &mut Window, cx: &mut App) -
 	}
 
 	let agent = FolderAgent::from_name(&health.agent).unwrap_or(FolderAgent::Claude);
-	let label = agent_label(agent);
+	let label = agent.label();
 	let title: SharedString = if health.updating {
 		let verb = if matches!(health.fix, Some(SetupFix::RunInstall)) { "Installing" } else { "Updating" };
 		format!("{verb} {label}...").into()

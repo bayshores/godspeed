@@ -257,9 +257,11 @@ mod stand_ins {
 		gs_base::fsx::write_text_atomic(&settings_dir.join("settings.json"), r#"{"modelProvider":"gemini"}"#).unwrap();
 		assert_eq!(api_settings.antigravity_runtime(None).health().await.failing(), Some((Check::LoggedIn, Problem::BillsByUse)));
 
-		// Outdated version -> TooOld.
-		let old = Programs::new("agy-old").antigravity("1.5.20", 0, 0);
-		assert_eq!(old.antigravity_runtime(None).health().await.failing(), Some((Check::UpToDate, Problem::TooOld)));
+		// Outdated version (< 1.5.30) -> TooOld and LoggedIn stays unchecked even if `login --status` fails.
+		let old = Programs::new("agy-old").antigravity("1.5.20", 1, 0);
+		let old_health = old.antigravity_runtime(None).health().await;
+		assert_eq!(rows(&old_health), [("installed", PASSED, Some("1.5.20")), ("upToDate", failed(Problem::TooOld), Some("1.5.20")), ("loggedIn", UNCHECKED, None)]);
+		assert_eq!(old_health.failing(), Some((Check::UpToDate, Problem::TooOld)));
 
 		// Missing binary -> NotInstalled.
 		let none = Programs::new("agy-none");
