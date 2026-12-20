@@ -150,7 +150,8 @@ fn wide_duplicate_title_hides_cleanly_supports_rename_and_fades_in_topic_title_a
 	assert!(breaches.is_empty(), "wide hidden duplicate title:\n{}", breaches.join("\n"));
 	headless::save_picture(&mut cx, window, "dup-title-wide-hidden-1440");
 
-	// 2. F2 / Rename opens ctl:head:rename-field cleanly on the left; Escape returns cleanly.
+	// 2. F2 / Rename opens ctl:head:rename-field cleanly on the left; validation error pill floats
+	//    below the field without overlapping it; Escape returns cleanly.
 	cx.update_window(window, |_, window, cx| lesson.update(cx, |p, cx| p.start_rename(window, cx))).unwrap();
 	settle(&mut cx, window);
 	assert!(shows(&mut cx, window, ctl("head", "rename-field")), "Rename must open inline field even when title was hidden");
@@ -159,6 +160,12 @@ fn wide_duplicate_title_hides_cleanly_supports_rename_and_fades_in_topic_title_a
 	let breaches = check_frame_rules(&mut cx, window, Width::Wide);
 	assert!(breaches.is_empty(), "wide rename open:\n{}", breaches.join("\n"));
 	headless::save_picture(&mut cx, window, "dup-title-wide-rename-1440");
+
+	cx.update(|cx| lesson.update(cx, |p, cx| p.set_fixture_rename_error("Couldn't rename this lesson.", cx)));
+	settle(&mut cx, window);
+	let pill_b = bounds_of(&mut cx, window, ElementId::Name("bar-field-error:head:rename-field".into()));
+	assert!(pill_b.top() >= rename_b.bottom(), "sheet-header rename error pill ({pill_b:?}) must sit below rename field ({rename_b:?})");
+	headless::save_picture(&mut cx, window, "dup-title-wide-rename-error-1440");
 	cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
 	settle(&mut cx, window);
 	assert!(!shows(&mut cx, window, ctl("head", "rename-field")));

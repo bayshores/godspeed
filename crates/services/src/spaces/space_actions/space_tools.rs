@@ -1,6 +1,5 @@
 //! The tools that read, make, edit and link a space.
 
-use gs_base::events::EventKind;
 use gs_core::contracts::space::{Replies, clean_signature};
 use gs_core::spaces::space_path::{CleanPath, clean_path};
 use gs_core::spaces::space_record::{fits_into, is_unnamed};
@@ -175,10 +174,9 @@ impl SpaceActions {
 		if let Some(path) = &path {
 			patch.insert("path", path.path.clone());
 		}
-		let was_unnamed = is_unnamed(&record);
 		// Only a new space being named says where its chat fits: the offer is never made in a
 		// space the learner built.
-		let fits = args["fits_space_id"].as_str().filter(|_| was_unnamed);
+		let fits = args["fits_space_id"].as_str().filter(|_| is_unnamed(&record));
 		let fits = fits.filter(|id| self.app.stores.spaces.get_space(id).is_some_and(|other| fits_into(&other, &record)));
 		if let Some(fits) = fits {
 			patch.insert("fits", fits);
@@ -187,18 +185,6 @@ impl SpaceActions {
 			Ok(space) => space,
 			Err(failure) => return ToolOutcome::Err(failure.error),
 		};
-		// If `plan_init` ran earlier in Turn 1 before `update_space` named this new space, its
-		// chat may now duplicate the space name; upgrade it to the plan's first distinct topic.
-		if was_unnamed && !is_unnamed(&space) {
-			for chat in self.app.stores.chats.list_chats() {
-				if chat["spaceId"].as_str() == Some(space_id)
-					&& let Some(chat_id) = chat["id"].as_str()
-					&& crate::turns::turn_work::sync_chat_title_from_plan(&self.app, chat_id)
-				{
-					self.app.events.emit(EventKind::RecordChanged, json!({ "chatId": chat_id }));
-				}
-			}
-		}
 		let verb = match args["closed"].as_bool() {
 			Some(true) => "Closing",
 			Some(false) => "Reopening",
@@ -253,6 +239,7 @@ impl SpaceActions {
 
 #[cfg(test)]
 mod tests {
+	use gs_base::events::EventKind;
 	use super::*;
 	use super::super::tests::{actions, value};
 	use super::super::{Mark, space_actions};

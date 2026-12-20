@@ -10,9 +10,8 @@ use std::rc::Rc;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, ElementId, Hsla, MouseButton, Pixels, SharedString, TestSupportExt as _, Window, div, px};
-use gs_core::messages::chat_record::chat_title_matches_space;
 
-use crate::derive::lesson::folder_line;
+use crate::derive::lesson::{folder_line, hide_duplicate_chat_title};
 use crate::derive::lesson_dock::{dock_first_width, dock_width};
 use crate::kit::ctl;
 use crate::kit::field;
@@ -189,7 +188,7 @@ fn lesson_sheet(side_pad: f32, cx: &App) -> Div {
 /// title is omitted and `ctl:head:more` sits right-aligned on a compact row so `⋮` stays steady
 /// when a distinct topic title fades in.
 fn sheet_header(model: &LessonModel, seen: &LessonSeen, window: &mut Window, cx: &mut App) -> AnyElement {
-	let hidden = model.space.as_ref().is_some_and(|space| space.unnamed || chat_title_matches_space(&seen.title, &space.name));
+	let hidden = model.space.as_ref().is_some_and(|space| hide_duplicate_chat_title(&seen.title, &space.name, space.unnamed));
 	let title_op = motion::to("lesson:sheet-title-op", if hidden { 0. } else { 1. }, cx.look().moves.key, Travel::Tone, window, cx);
 	let held_title = motion::held("lesson:sheet-title", (!hidden).then(|| seen.title.clone()), window, cx);
 	let left: Option<AnyElement> = if let Some((rename_field, error)) = &seen.renaming {

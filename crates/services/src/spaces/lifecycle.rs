@@ -3,12 +3,13 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use gs_base::locks::LockKey;
 use gs_base::clock;
+use gs_base::events::EventKind;
+use gs_base::locks::LockKey;
 use gs_base::tasks::detach;
 use gs_core::contracts::chat::{TALK_CHAT_ID, extracts_facts};
 use gs_core::graph::graph_deletion::ChatDeleteMode;
-use gs_core::spaces::space_record::{fits_into, is_bare, is_untouched};
+use gs_core::spaces::space_record::{fits_into, is_bare, is_unnamed, is_untouched};
 use gs_json::{Json, json};
 
 use super::space_card::apply_space_card;
@@ -32,10 +33,23 @@ const IMPORT_WIND_DOWN_MS: i64 = 10_000;
 /// a `color` alone does too), `rules`, `replies` (`Replies`) and `fits` (null takes the offer to
 /// move its chat away).
 pub fn update_space(app: &App, id: &str, patch: &Json) -> SpaceOutcome<Json> {
-	if app.stores.spaces.get_space(id).is_none() {
+	let Some(before) = app.stores.spaces.get_space(id) else {
 		return no_space();
+	};
+	let was_unnamed = is_unnamed(&before);
+	let space = app.stores.spaces.update_space(id, patch).map_err(SpaceFailure::thrown)?;
+	// If `plan_init` ran before the new space was named (by teacher or learner), upgrade any
+	// space-duplicate chat title to the plan's first distinct topic.
+	if was_unnamed && !is_unnamed(&space) {
+		for chat in app.stores.chats.list_space_chats(id) {
+			if let Some(chat_id) = chat["id"].as_str()
+				&& crate::turns::turn_work::sync_chat_title_from_plan(app, chat_id)
+			{
+				app.events.emit(EventKind::RecordChanged, json!({ "chatId": chat_id }));
+			}
+		}
 	}
-	app.stores.spaces.update_space(id, patch).map_err(SpaceFailure::thrown)
+	Ok(space)
 }
 
 /// Deletes a space with its lessons, copied files and graph; the ids of the lessons removed.
@@ -505,5 +519,23 @@ mod tests {
 		assert_eq!(fitting_space(&app, &chat), None);
 		update_space(&app, &space, &gs_json::json!({ "fits": null })).unwrap();
 		assert_eq!(move_chat_to_fitting_space(&app, &chat).await.unwrap_err().code, "no_offer");
+	}
+
+	#[test]
+	fn naming_an_unnamed_space_directly_upgrades_its_duplicate_chat_title_from_plan() {
+		let root = scratch_dir("lifecycle-name-sync");
+		let app = test_app(&root);
+		let space_id = add_new_space(&app).unwrap()["id"].str_or_empty().to_owned();
+		let chat_id = app.stores.chats.create_chat("Machine Learning", Some("study"), Some(&space_id), None, &[]).unwrap()["id"].str_or_empty().to_owned();
+		let tree = json!({
+			"nodes": [{ "id": "vecs", "title": "Vectors and matrices" }],
+			"edges": [],
+		});
+		app.stores.chats.save_tree(&chat_id, &tree).unwrap();
+		let mut events = app.events.subscribe();
+		update_space(&app, &space_id, &json!({ "name": "Machine Learning" })).unwrap();
+		assert_eq!(app.stores.chats.get_chat(&chat_id).unwrap()["title"].as_str(), Some("Vectors and matrices"));
+		let changed = std::iter::from_fn(|| events.try_recv().ok()).any(|e| e.kind == EventKind::RecordChanged && e.payload["chatId"] == json!(chat_id));
+		assert!(changed, "RecordChanged emitted when learner names an unnamed space");
 	}
 }

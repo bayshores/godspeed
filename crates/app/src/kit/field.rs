@@ -63,7 +63,7 @@ fn bar_error_pill(
 	let edge_pad = px(8.);
 	let max_w = (viewport.width - edge_pad * 2.).min(px(320.)).max(px(120.));
 	let top = bounds
-		.and_then(|b| popup::bar_edge(b, window, cx).map(|edge| edge.max(b.bottom())))
+		.map(|b| popup::bar_edge(b, window, cx).map_or(b.bottom(), |edge| edge.max(b.bottom())))
 		.unwrap_or(bar_h)
 		+ px(6.);
 	let known_w = pill_w.get().unwrap_or(max_w).min(max_w);

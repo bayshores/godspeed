@@ -4,8 +4,15 @@
 use std::path::Path;
 
 use gs_core::contracts::chat::ChatKind;
+use gs_core::messages::chat_record::chat_title_matches_space;
 use gs_core::session::question_core::choice_letter;
 use gs_core::session::turn_cause::TurnCause;
+
+/// Whether a spaced chat's header or top-bar crumb should omit its title (either because the new
+/// space is still unnamed or because the chat title duplicates the space name).
+pub(crate) fn hide_duplicate_chat_title(chat_title: &str, space_name: &str, space_unnamed: bool) -> bool {
+	space_unnamed || chat_title_matches_space(chat_title, space_name)
+}
 
 /// "In the cse29 folder": the line under a chat begun in a terminal, naming its folder by its
 /// last name.

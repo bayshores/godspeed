@@ -10,13 +10,13 @@ use std::rc::Rc;
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, ElementId, Entity, Hsla, MouseButton, Pixels, SharedString, TestSupportExt as _, Window, div, px};
-use gs_core::messages::chat_record::chat_title_matches_space;
 
 use super::between_looks;
 use super::lit::lit_glass;
 use super::menus::space_more_control;
 use super::super::lesson_head::lesson_bar_crumb;
 use super::super::mock::{mock_bar_crumb, mock_bar_crumb_fixed};
+use crate::derive::lesson::hide_duplicate_chat_title;
 use crate::frame::Frame;
 use crate::kit::bar_tile::{self, INSIDE_GAP, PAD_X};
 use crate::kit::glass::{self, Squeeze};
@@ -118,7 +118,7 @@ fn lesson_crumb_hidden(parts: &FrameParts, in_tab: bool, cx: &App) -> bool {
 		return false;
 	};
 	let state = lesson.read(cx);
-	state.panels.rename.is_none() && (space.unnamed || chat_title_matches_space(state.title(), &space.name))
+	state.panels.rename.is_none() && hide_duplicate_chat_title(state.title(), &space.name, space.unnamed)
 }
 
 /// The tabs in the bar's order: each open space, its name at its least until the row shares out its
