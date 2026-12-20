@@ -190,10 +190,11 @@ fn the_problem_over_the_chat_closes_when_the_problem_ends() {
 #[test]
 fn a_problem_with_choices_opens_whole_over_a_short_window() {
 	let mut lesson = Opened::at((720., Width::Narrow), 560.);
-	// The plan bar holds Open beside the running plan's Map and End plan, all kept by the rules.
-	for key in ["problem-open", "plan-map-open", "end-plan"] {
+	// The plan bar holds Open beside the running plan's Map, all kept by the rules.
+	for key in ["problem-open", "plan-map-open"] {
 		assert!(lesson.shows(ctl("lesson", key)), "the plan bar lacks {key} with a problem open and a plan running");
 	}
+	assert!(!lesson.shows(ctl("lesson", "end-plan")), "the narrow plan bar should not show End plan");
 	lesson.check("short");
 	show_open_problem(&mut lesson.cx, lesson.window);
 	assert!(lesson.shows(choices()), "Open did not show the choices in a short window");

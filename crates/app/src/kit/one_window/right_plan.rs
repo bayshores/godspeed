@@ -1,5 +1,5 @@
 //! Right-column `Plan` tab: the open problem's card, the `Plan` card (vertical step list or
-//! homework problem list with optional `Map` fallback, `End plan`, compact/expand toggle, and
+//! homework problem list with optional `Map` fallback, compact/expand toggle, and
 //! bottom drag handle), the hug-content `Kept` takeaways card, and the inline branching `Plan map`
 //! card when room below fits cleanly.
 
@@ -65,9 +65,7 @@ pub(crate) struct RightPlanData {
 	pub(crate) is_homework: bool,
 	pub(crate) problems: Vec<RightHomeworkItem>,
 	pub(crate) problems_blocked: Option<&'static str>,
-	pub(crate) busy: bool,
 	pub(crate) on_map: Option<OnPress>,
-	pub(crate) on_end_plan: Option<OnPress>,
 	pub(crate) on_jump_step: Option<KeyCallback>,
 	pub(crate) on_pick_problem: Option<KeyCallback>,
 }
@@ -332,19 +330,6 @@ fn plan_card_head(
 		})
 		.flatten();
 
-	let end_btn = plan.on_end_plan.as_ref().map(|cb| {
-		let on_end = cb.clone();
-		let mut k = Key::new(ctl("lesson", "end-plan"), KeyKind::Tile)
-			.snug()
-			.px(px(10.))
-			.disabled(plan.busy)
-			.child(Words::new("End plan", Role::Key, one).named("lesson", "end-plan"));
-		if !plan.busy {
-			k = k.on_click(move |_, window, cx| on_end(window, cx));
-		}
-		k
-	});
-
 	let compact_btn = can_resize.then(|| {
 		let compacted = plan_size.is_compacted(total);
 		let icon = if compacted { IconName::ChevronsUpDown } else { IconName::ChevronsDownUp };
@@ -361,6 +346,7 @@ fn plan_card_head(
 	});
 
 	let head_words = crossing("ow-right", "plan-head", &plan.header_label(), |text, named| Some(named.words(Words::new(text.clone(), Role::Section, one), "plan-head")), window, cx);
+	let controls = (map_btn.is_some() || compact_btn.is_some()).then(|| h_flex().flex_none().items_center().gap(px(6.)).children(map_btn).children(compact_btn));
 	h_flex()
 		.w_full()
 		.flex_wrap()
@@ -368,11 +354,11 @@ fn plan_card_head(
 		.justify_between()
 		.gap(px(8.))
 		.child(div().flex_none().child(head_words))
-		.child(h_flex().flex_none().items_center().gap(px(6.)).children(map_btn).children(end_btn).children(compact_btn))
+		.children(controls)
 		.into_any_element()
 }
 
-/// Renders the hug-content `Plan` card (`Step N` header, optional `Map` fallback, `End plan`,
+/// Renders the hug-content `Plan` card (`Step N` header, optional `Map` fallback,
 /// compact/expand toggle, k-nearest visible rows, tucked-step rail cues, and bottom drag handle).
 pub(crate) fn right_plan_card(
 	plan: &RightPlanData,

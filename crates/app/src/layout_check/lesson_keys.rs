@@ -170,7 +170,7 @@ fn the_plan_unfolds_and_the_page_shows_as_printed_and_back() {
 	let mut narrow = Opened::at(720.);
 	assert!(narrow.shows(reg("lesson:narrow-plan-bar")), "narrow planned lesson did not show its 1-line plan bar");
 	assert!(narrow.shows(ElementId::Name("cut:lesson:plan-current".into())), "narrow plan bar did not show current step");
-	assert!(narrow.shows(ctl("lesson", "end-plan")), "narrow plan bar did not show End plan");
+	assert!(!narrow.shows(ctl("lesson", "end-plan")), "narrow plan bar should not show End plan");
 }
 
 #[test]
@@ -672,14 +672,18 @@ fn a_kept_pick_goes_once_its_step_or_problem_is_gone() {
 	assert_eq!(lesson.keep_failure(&on_step, &|page, cx| page.apply_load(reload(Some(ended.clone()), Some("Turn failed")), cx)), Some(Failed::line("Turn failed")));
 
 	// End plan drops it at once.
-	assert_eq!(
-		lesson.keep_failure(&on_step, &|page, cx| {
-			page.apply_load(reload(Some(running.clone()), None), cx);
-			page.end_plan(cx);
-		}),
-		None,
-		"End plan left the kept pick"
-	);
+	lesson.keep_failure(&on_step, &|page, cx| page.apply_load(reload(Some(running.clone()), None), cx));
+	let page = lesson.page.clone();
+	lesson
+		.cx
+		.update_window(lesson.window, |_, window, cx| {
+			page.update(cx, |page, cx| {
+				page.open_dialog(LessonDialogKind::EndPlan, window, cx);
+				page.confirm_dialog(window, cx);
+			});
+		})
+		.unwrap();
+	assert_eq!(lesson.read(|page| page.failure.clone()), None, "End plan left the kept pick");
 
 	// Discard problem drops a pick on the problem it discards.
 	let problem = OpenProblem { tool_call_id: "p1".into(), number: Some("2".into()), statement: "Which is larger?".into(), part: None, piece: None, choices: None, figure: None, test: None };
@@ -772,7 +776,7 @@ fn a_read_only_chats_writing_keys_show_switched_off_and_send_nothing() {
 	// A choice rests as it does while the teacher works: a row with no press.
 	let resting = lesson.cx.update_window(lesson.window, |_, window, _| (window.try_find(ctl("lesson", "choice-1")).is_none(), window.try_find(reg("lesson:choice-1")).is_some())).unwrap();
 	assert_eq!(resting, (true, true), "choice-1 can be pressed in a read-only chat");
-	for thing in ["skip", "hint", "end-plan"] {
+	for thing in ["skip", "hint"] {
 		assert!(off(&mut lesson, thing), "{thing} is not switched off in a read-only chat");
 	}
 	for key in ["2", "enter"] {
@@ -785,8 +789,16 @@ fn a_read_only_chats_writing_keys_show_switched_off_and_send_nothing() {
 	lesson.play(300);
 	assert!(off(&mut lesson, "answer"), "answer is not switched off in a read-only chat");
 
-	// End plan stays off in a read-only chat.
-	lesson.cx.update(|cx| lesson.page.update(cx, LessonPage::end_plan));
+	// End plan is omitted from More and cannot run in a read-only chat.
+	let more_ids = lesson.cx.update(|cx| crate::kit::lesson::more::lesson_more_items(&lesson.page, cx).into_iter().map(|i| i.id.to_string()).collect::<Vec<_>>());
+	assert!(!more_ids.iter().any(|id| id == "lesson-end-plan"), "End plan offered in a read-only chat: {more_ids:?}");
+	lesson.cx.update_window(lesson.window, |_, window, cx| {
+		lesson.page.update(cx, |page, cx| {
+			page.open_dialog(crate::pages::lesson_panels::LessonDialogKind::EndPlan, window, cx);
+			page.confirm_dialog(window, cx);
+		});
+	})
+	.unwrap();
 	assert!(lesson.read(|page| page.plan_running), "End plan ended the plan of a read-only chat");
 
 	// An open problem's choice rows, shown over the chat from the plan bar, and Return.
@@ -814,51 +826,140 @@ fn a_read_only_chats_writing_keys_show_switched_off_and_send_nothing() {
 }
 
 #[test]
-fn end_plan_ends_active_plan_cleanly_and_disables_while_busy() {
-	// 1. Wide (1440): End plan lives in the right Plan card, disables while busy, and ends the plan cleanly.
+fn end_plan_menu_dialog_undo_notice_and_resume_card_work_at_wide_and_narrow() {
+	// 1. Wide (1440): Plan header has no End plan button; End plan lives in ⋮ with confirm dialog.
 	let mut lesson = Opened::at(1440.);
 	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.set_fixture_waits(Waits::Nothing(Some(NextKey::Go("Continue".into()))), cx)));
 	settle(&mut lesson.cx, lesson.window);
 	assert!(lesson.shows(reg("ow-right:plan")), "active plan must show right-column Plan card");
-	assert!(lesson.shows(ctl("lesson", "end-plan")), "End plan key missing in right-column Plan card");
-	let disabled_idle = lesson.cx.update_window(lesson.window, |_, window, _| window.find(ctl("lesson", "end-plan")).disabled()).unwrap();
-	assert_ne!(disabled_idle, Some(true), "End plan must be enabled while idle");
+	assert!(!lesson.shows(ctl("lesson", "end-plan")), "Plan header must not carry a direct End plan button");
 
-	// Start a turn -> End plan disables and clicking it must not end the plan.
+	// Open ⋮ -> End plan -> Cancel keeps the plan running.
+	lesson.press_on("head", "more");
+	assert!(lesson.shows(ctl("menu", "lesson-end-plan")), "End plan missing from Lesson More menu");
+	lesson.press_on("menu", "lesson-end-plan");
+	assert!(lesson.shows(reg("dialog:lesson-end-plan")), "End plan confirmation dialog did not open");
+	super::check_dialog_rules(&mut lesson.cx, lesson.window, "reg:dialog:lesson-end-plan");
+	lesson.press_on("lesson-end-plan", "cancel");
+	lesson.play(260);
+	assert!(lesson.read(|p| p.plan_running), "Cancel must keep the plan running");
+
+	// Start a turn -> opening End plan dialog and confirming while busy refuses inline and keeps plan.
 	lesson.press("next");
 	assert!(lesson.busy(), "Continue did not start turn");
-	let disabled_busy = lesson.cx.update_window(lesson.window, |_, window, _| window.find(ctl("lesson", "end-plan")).disabled()).unwrap();
-	assert_eq!(disabled_busy, Some(true), "End plan must disable while teacher is busy");
-	lesson.cx.update(|cx| lesson.page.update(cx, LessonPage::end_plan));
-	settle(&mut lesson.cx, lesson.window);
-	assert!(lesson.read(|p| p.plan_running), "calling end_plan while busy must not end the plan");
+	lesson.press_on("head", "more");
+	lesson.press_on("menu", "lesson-end-plan");
+	lesson.press_on("lesson-end-plan", "confirm");
+	assert!(lesson.read(|p| p.plan_running), "confirming End plan while busy must not end the plan");
+	assert!(lesson.shows(ElementId::Name("txt:lesson-end-plan:error".into())), "busy refusal must show inline dialog error");
+	lesson.press_on("lesson-end-plan", "cancel");
+	lesson.play(260);
 
-	// Stop turn -> End plan re-enables and clicking it ends the plan and switches right tab.
+	// Stop turn -> ⋮ -> End plan -> Confirm ends the plan, raises Undo notice + inline card.
 	lesson.press("stop");
 	assert!(!lesson.busy());
-	lesson.press("end-plan");
+	lesson.press_on("head", "more");
+	lesson.press_on("menu", "lesson-end-plan");
+	lesson.press_on("lesson-end-plan", "confirm");
 	lesson.play(350);
 	settle(&mut lesson.cx, lesson.window);
-	assert!(lesson.read(|p| !p.plan_running && p.plan_steps.is_empty()), "End plan did not clear plan state");
+	assert!(lesson.read(|p| !p.plan_running && !p.plan_steps.is_empty()), "End plan must stop plan_running while keeping steps resumable");
 	assert_eq!(lesson.cx.update(|cx| lesson.frame.read(cx).view_state().right_tab(SPACE)), RightTab::Deadlines, "End plan did not fall back to Deadlines");
+	assert!(lesson.shows(ctl("lesson", "resume-plan")), "inline Study plan ended card missing Resume plan key");
+	let undo_ctl = lesson.cx.update_window(lesson.window, |_, window, _| {
+		window
+			.elements()
+			.into_iter()
+			.find_map(|el| match el.path().last() {
+				Some(ElementId::Name(name)) if name.starts_with("ctl:notice:undo-") => Some(ElementId::Name(name.clone())),
+				_ => None,
+			})
+	})
+	.unwrap()
+	.expect("floating Undo notice missing after ending plan");
 	let breaches = check_frame_rules(&mut lesson.cx, lesson.window, Width::Wide);
 	assert!(breaches.is_empty(), "after End plan breaches at 1440:\n{}", breaches.join("\n"));
 	assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "after End plan asked frames at rest");
 
-	// 2. Narrow (720): End plan lives in narrow_plan_bar, disables while busy, and removes the bar cleanly.
+	// Immediate Undo on the floating notice restores the plan and removes the ended card.
+	lesson.cx.update_window(lesson.window, |_, window, cx| window.click(undo_ctl, cx)).unwrap();
+	lesson.play(350);
+	settle(&mut lesson.cx, lesson.window);
+	assert!(lesson.read(|p| p.plan_running), "Undo notice did not restore the plan");
+	assert!(!lesson.shows(ctl("lesson", "resume-plan")), "Undo must remove the trailing Study plan ended card");
+	assert_eq!(lesson.cx.update(|cx| lesson.frame.read(cx).view_state().right_tab(SPACE)), RightTab::Plan, "Undo did not restore Plan tab");
+	assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "after Undo asked frames at rest");
+
+	// End again, then click Resume plan directly while Undo notice is up -> notice dismisses (Say it once).
+	lesson.press_on("head", "more");
+	lesson.press_on("menu", "lesson-end-plan");
+	lesson.press_on("lesson-end-plan", "confirm");
+	lesson.play(350);
+	settle(&mut lesson.cx, lesson.window);
+	assert!(lesson.shows(ctl("lesson", "resume-plan")));
+	assert!(lesson.read(|p| p.plan_ended_notice.is_some()), "Undo notice should be tracked on LessonPage");
+	lesson.press("resume-plan");
+	lesson.play(350);
+	settle(&mut lesson.cx, lesson.window);
+	assert!(lesson.read(|p| p.plan_running && p.plan_ended_notice.is_none()), "Resume plan must restore plan and dismiss Undo notice");
+}
+
+#[test]
+fn end_plan_resumes_after_free_chat_under_reduce_motion_and_at_narrow_width() {
+	// 1. Wide (1440): End -> free-chat message -> Resume settles card cleanly and adds Plan resumed aside.
+	let mut lesson = Opened::at(1440.);
+	lesson.press_on("head", "more");
+	lesson.press_on("menu", "lesson-end-plan");
+	lesson.press_on("lesson-end-plan", "confirm");
+	lesson.play(350);
+	settle(&mut lesson.cx, lesson.window);
+	lesson.cx.update(|cx| {
+		lesson.page.update(cx, |p, cx| {
+			p.push_block(Block::Plate("Quick free chat question".into(), Vec::new()), cx);
+			cx.notify();
+		});
+	});
+	settle(&mut lesson.cx, lesson.window);
+	lesson.press("resume-plan");
+	lesson.play(350);
+	settle(&mut lesson.cx, lesson.window);
+	assert!(lesson.read(|p| p.plan_running), "Resume after free chat did not restore plan");
+	assert!(!lesson.shows(ctl("lesson", "resume-plan")), "settled Study plan ended card must drop Resume plan key");
+	assert!(lesson.read(|p| p.blocks.iter().any(|b| matches!(b, Block::Aside(line) if line.as_ref() == "Plan resumed"))), "Plan resumed aside missing");
+	assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "settled Plan ended card asked frames at rest");
+
+	// Reduce Motion snaps card settlement with 0 frames at rest.
+	lesson.cx.update(|cx| cx.set_reduce_motion(true));
+	lesson.press_on("head", "more");
+	lesson.press_on("menu", "lesson-end-plan");
+	lesson.press_on("lesson-end-plan", "confirm");
+	settle(&mut lesson.cx, lesson.window);
+	assert!(lesson.shows(ctl("lesson", "resume-plan")));
+	lesson.press("resume-plan");
+	settle(&mut lesson.cx, lesson.window);
+	assert!(!lesson.shows(ctl("lesson", "resume-plan")));
+	assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "Reduce Motion Resume asked frames at rest");
+
+	// 2. Narrow (720): narrow_plan_bar omits End plan; ⋮ -> End plan -> Confirm clears the bar and shows inline card.
 	let mut narrow = Opened::at(720.);
 	assert!(narrow.shows(reg("lesson:narrow-plan-bar")));
-	assert!(narrow.shows(ctl("lesson", "end-plan")));
-	narrow.stuck("lesson-hint");
-	assert!(narrow.busy());
-	let narrow_disabled = narrow.cx.update_window(narrow.window, |_, window, _| window.find(ctl("lesson", "end-plan")).disabled()).unwrap();
-	assert_eq!(narrow_disabled, Some(true), "narrow End plan must disable while busy");
-	narrow.press("stop");
-	narrow.press("end-plan");
+	assert!(!narrow.shows(ctl("lesson", "end-plan")));
+	narrow.press_on("head", "more");
+	assert!(narrow.shows(ctl("menu", "lesson-end-plan")));
+	narrow.press_on("menu", "lesson-end-plan");
+	narrow.press_on("lesson-end-plan", "confirm");
+	narrow.play(350);
 	settle(&mut narrow.cx, narrow.window);
 	assert!(!narrow.shows(reg("lesson:narrow-plan-bar")), "narrow End plan did not clear the plan bar");
+	assert!(narrow.shows(ctl("lesson", "resume-plan")), "narrow inline Study plan ended card missing Resume plan key");
 	let narrow_breaches = check_frame_rules(&mut narrow.cx, narrow.window, Width::Narrow);
 	assert!(narrow_breaches.is_empty(), "after narrow End plan breaches at 720:\n{}", narrow_breaches.join("\n"));
+	narrow.press("resume-plan");
+	narrow.play(350);
+	settle(&mut narrow.cx, narrow.window);
+	assert!(narrow.shows(reg("lesson:narrow-plan-bar")), "narrow Resume plan did not restore the plan bar");
+	let narrow_resumed_breaches = check_frame_rules(&mut narrow.cx, narrow.window, Width::Narrow);
+	assert!(narrow_resumed_breaches.is_empty(), "after narrow Resume plan breaches at 720:\n{}", narrow_resumed_breaches.join("\n"));
 }
 
 impl Opened {

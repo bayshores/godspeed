@@ -41,9 +41,7 @@ fn plan(current: usize) -> RightPlanData {
 		is_homework: false,
 		problems: Vec::new(),
 		problems_blocked: None,
-		busy: false,
 		on_map: Some(Rc::new(|_, _| {})),
-		on_end_plan: Some(Rc::new(|_, _| {})),
 		on_jump_step: None,
 		on_pick_problem: None,
 	}
@@ -584,10 +582,10 @@ fn the_kept_card_glides_open_with_the_first_takeaway_and_shut_with_the_last() {
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "a shut Kept asks for frames at rest");
 }
 
-/// The head's words and its three keys (`Map`, `End plan`, compact toggle) stand on one line
+/// The head's words and its two keys (`Map`, compact toggle) stand on one line
 /// across text scales `1.0x`, `1.25x`, `1.5x`, and `2.0x`.
 #[test]
-fn the_head_keeps_plan_map_and_end_plan_on_its_line() {
+fn the_head_keeps_plan_map_and_compact_toggle_on_its_line() {
 	for scale in [1.0_f32, 1.25, 1.5, 2.0] {
 		let mut cx = headless::context();
 		cx.update(|cx| {
@@ -604,7 +602,8 @@ fn the_head_keeps_plan_map_and_end_plan_on_its_line() {
 		});
 		settle(&mut cx, window);
 		let head = bounds_of(&mut cx, window, ElementId::Name("txt:ow-right:plan-head".into())).expect("the head's words");
-		for key in ["plan-map-open", "end-plan", "plan-toggle-compact"] {
+		assert!(bounds_of(&mut cx, window, ctl("lesson", "end-plan")).is_none(), "Plan header must not render End plan");
+		for key in ["plan-map-open", "plan-toggle-compact"] {
 			let at = bounds_of(&mut cx, window, ctl("lesson", key)).unwrap_or_else(|| panic!("scale {scale}: missing {key} key"));
 			assert!(
 				at.top() < head.bottom() && head.top() < at.bottom(),

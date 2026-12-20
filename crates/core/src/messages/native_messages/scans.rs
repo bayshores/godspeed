@@ -8,7 +8,7 @@ use gs_json::Json;
 use crate::contracts::chat::ChatKind;
 use crate::messages::role::{Role, is_custom, is_ok_tool_result};
 use super::{IDEA, PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL, is_learner_input};
-use crate::messages::lesson_markers::{PLAN_ENDED, is_ui_only};
+use crate::messages::lesson_markers::{PLAN_ENDED, PLAN_RESUMED, is_ui_only};
 use crate::messages::tool_calls;
 use crate::messages::pending::is_question_tool;
 use crate::messages::phases::refused_probe;
@@ -45,12 +45,12 @@ fn is_plain_learner_message(m: &Json) -> bool {
 	Role::User.is(m) && m["side"] != Json::Bool(true)
 }
 
-/// A compaction marker, a plan-ended marker, or a UI-only marker (a plan block, a problem
-/// dismissal, Keep going): bookkeeping that lands between a question and the next learner message
-/// without being part of either.
+/// A compaction marker, a plan-ended/plan-resumed marker, or a UI-only marker (a plan block, a
+/// problem dismissal, Keep going): bookkeeping that lands between a question and the next learner
+/// message without being part of either.
 pub(super) fn is_bookkeeping(m: &Json) -> bool {
 	let custom_type = m["customType"].as_str();
-	Role::Custom.is(m) && (matches!(custom_type, Some("compaction" | PLAN_ENDED)) || is_ui_only(custom_type))
+	Role::Custom.is(m) && (matches!(custom_type, Some("compaction" | PLAN_ENDED | PLAN_RESUMED)) || is_ui_only(custom_type))
 }
 
 /// A hidden note for the agent that rides right ahead of the learner's message it came with: the
@@ -396,9 +396,11 @@ mod tests {
 		assert_eq!(dangling_question_at(same_msg["messages"].items()).map(|(i, q)| (i, q.tool_call_id)), Some((1, "q1".to_owned())));
 		assert!(!question_ignorable(&same_msg));
 
-		// After plan-ended, a later quiz is ignorable again and plan-ended counts as bookkeeping.
+		// After plan-ended, a later quiz is ignorable again and plan-ended / plan-resumed count as bookkeeping.
 		let ended = json!({ "role": "custom", "customType": PLAN_ENDED, "content": "[Plan ended]" });
+		let resumed = json!({ "role": "custom", "customType": PLAN_RESUMED, "content": "[Plan resumed]" });
 		assert!(is_bookkeeping(&ended));
+		assert!(is_bookkeeping(&resumed));
 		let after_end = json!({
 			"kind": "study",
 			"tree": tree.clone(),

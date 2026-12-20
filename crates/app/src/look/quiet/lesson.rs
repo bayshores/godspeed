@@ -1,7 +1,7 @@
 //! Quiet's Chat-first lesson sheet (sizes at the usual text size): elevated `668 pt` middle sheet with wide (`>= 960 pt`) chat
 //! header (`ctl:head:title` / `ctl:head:rename-field` + `ctl:head:more`), narrow (`< 960 pt`)
 //! fixed-height flex chat with compact 1-line `Plan` bar (the open problem with Open, or
-//! `Step N of M`, title, `Map`, `End plan`) while no right column shows,
+//! `Step N of M`, title, `Map`) while no right column shows,
 //! in-stream active checks and Up next cards, and pinned always-chat foot composer.
 
 use std::cell::Cell;
@@ -274,7 +274,7 @@ fn reading_sheet(parts: &Parts<'_>, window: &mut Window, cx: &mut App) -> Div {
 	let narrow_plan = parts
 		.beside
 		.plan_bar
-		.then(|| narrow_plan_bar(&parts.model.page, seen.plan_at(), seen.plan_running, seen.keys_rest(), parts.accent, window, cx))
+		.then(|| narrow_plan_bar(&parts.model.page, seen.plan_at(), seen.plan_running, parts.accent, window, cx))
 		.flatten()
 		.map(|bar| div().w_full().max_w(widest).mx_auto().flex_none().pb(px(8.)).child(bar));
 

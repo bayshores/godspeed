@@ -217,6 +217,7 @@ fn check_inline_rename_and_more_dialogs() {
 	settle(&mut cx, window);
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("menu", "lesson-discard")).is_some()).unwrap(), "Discard problem missing");
 	let rows = cx.update(|cx| crate::kit::lesson::more::lesson_more_items(&page, cx).into_iter().map(|item| item.id.to_string()).collect::<Vec<_>>());
+	assert!(rows.iter().any(|id| id == "lesson-end-plan"), "End plan missing from More menu while plan runs: {rows:?}");
 	assert_eq!(rows[rows.len() - 2..], ["lesson-discard", "lesson-delete"], "Discard problem sits just above Delete");
 	click_in_sight(&mut cx, window, ctl("menu", "lesson-discard"));
 	settle(&mut cx, window);
@@ -227,7 +228,7 @@ fn check_inline_rename_and_more_dialogs() {
 }
 
 /// A read-only chat keeps its open problem and plan: neither its More menu nor Esc offers to
-/// discard the problem, its Move row says what its foot says, and End plan is switched off.
+/// discard the problem or end the plan, and its Move row says what its foot says.
 fn check_a_read_only_chat_keeps_its_problem(cx: &mut HeadlessAppContext, window: AnyWindowHandle, page: &Entity<LessonPage>) {
 	cx.update(|cx| {
 		page.update(cx, |page, cx| {
@@ -237,12 +238,8 @@ fn check_a_read_only_chat_keeps_its_problem(cx: &mut HeadlessAppContext, window:
 	});
 	settle(cx, window);
 	assert!(cx.update(|cx| page.read(cx).unsorted()), "the chat is not read-only");
-	assert_eq!(
-		cx.update_window(window, |_, window, _| window.find(ctl("lesson", "end-plan")).disabled()).unwrap(),
-		Some(true),
-		"End plan is lit in a read-only chat"
-	);
 	let rows = cx.update(|cx| crate::kit::lesson::more::lesson_more_items(page, cx).into_iter().map(|item| (item.id.to_string(), item.label.to_string())).collect::<Vec<_>>());
+	assert!(!rows.iter().any(|(id, _)| id == "lesson-end-plan"), "a read-only chat's More menu offers End plan: {rows:?}");
 	assert!(!rows.iter().any(|(id, _)| id == "lesson-discard"), "a read-only chat's More menu offers Discard problem: {rows:?}");
 	assert!(rows.iter().any(|row| *row == ("lesson-move".to_owned(), "Move to a space".to_owned())), "a read-only chat's Move row: {rows:?}");
 	cx.update_window(window, |_, window, cx| page.update(cx, |page, cx| page.escape(window, cx))).unwrap();

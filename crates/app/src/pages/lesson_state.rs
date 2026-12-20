@@ -190,8 +190,16 @@ pub(crate) struct CitationOpened {
 pub(crate) enum LessonDialogKind {
 	SkipQuestion,
 	DiscardProblem,
+	EndPlan,
 	MoveSpace { picked: Option<SharedString> },
 	DeleteLesson,
+}
+
+/// Wait state stashed when ending a plan in fixture mode (`app == None`), so immediate Undo
+/// restores any check that `End plan` dismissed just like `undo_end_chat_plan` on disk.
+pub(crate) struct FixturePausedPlan {
+	pub(crate) prev_waits: Option<Waits>,
+	pub(crate) pushed_skipped: bool,
 }
 
 /// Active study plan or homework problem-list snapshot handed to the right workspace column.
@@ -206,7 +214,6 @@ pub(crate) struct LessonPlanSnapshot {
 	pub(crate) is_homework: bool,
 	pub(crate) problems: Vec<ProblemListItem>,
 	pub(crate) open_problem_number: Option<SharedString>,
-	pub(crate) busy: bool,
 }
 
 /// How the reading column moves during this visit: the view's glide to its end while it follows,

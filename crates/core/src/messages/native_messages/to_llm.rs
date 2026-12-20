@@ -1,6 +1,6 @@
 //! The one model-facing seam: the record becomes what the provider is sent.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use gs_json::{Json, Obj, json};
 
@@ -9,7 +9,7 @@ use crate::messages::tool_calls;
 use super::scans::is_passed_over_pick;
 use super::side_questions::{SIDE_PENDING_TEXT, side_answer_lead, side_held_questions};
 use crate::messages::compaction_marks::{active_compaction_of, is_spent_summary, kept_index_for};
-use crate::messages::lesson_markers::is_ui_only;
+use crate::messages::lesson_markers::{PLAN_ENDED, PLAN_RESUMED, is_ui_only};
 use gs_json::js_text::js_string;
 
 /// The wording for an aborted turn's unanswered calls. Kept verbatim so the model's view never
@@ -62,6 +62,10 @@ pub fn to_llm_messages(messages: &[Json]) -> Vec<Json> {
 		}
 	}
 	let side_held = side_held_questions(messages);
+	// Track non-held assistant tool calls awaiting their matching toolResult so model-visible
+	// bookkeeping markers (like `plan-resumed`) never land between `toolCall` and `toolResult`.
+	let mut pending_tool_results: HashSet<&str> = HashSet::new();
+	let mut deferred_markers: Vec<Json> = Vec::new();
 	for (i, m) in messages.iter().enumerate().skip(if leading.is_some() { start.max(1) } else { start }) {
 		match Role::of(m) {
 			Some(Role::Custom) => {
@@ -74,7 +78,12 @@ pub fn to_llm_messages(messages: &[Json]) -> Vec<Json> {
 				}
 				let files = m["attachments"].items().iter().cloned();
 				let content = std::iter::once(json!({ "type": "text", "text": m["content"].clone() })).chain(files).collect();
-				out.push(user_message(content, m));
+				let msg = user_message(content, m);
+				if !pending_tool_results.is_empty() && matches!(custom_type, Some(PLAN_ENDED | PLAN_RESUMED)) {
+					deferred_markers.push(msg);
+				} else {
+					out.push(msg);
+				}
 				continue;
 			}
 			Some(Role::ToolResult) => {
@@ -97,11 +106,21 @@ pub fn to_llm_messages(messages: &[Json]) -> Vec<Json> {
 			o.remove("side");
 		}
 		out.push(native);
-		if Role::Assistant.is(m) {
+		if Role::ToolResult.is(m) {
+			if let Some(id) = m["toolCallId"].as_str() {
+				pending_tool_results.remove(id);
+			}
+			if pending_tool_results.is_empty() && !deferred_markers.is_empty() {
+				out.append(&mut deferred_markers);
+			}
+		} else if Role::Assistant.is(m) {
 			for call in tool_calls(m) {
 				let id = call["id"].as_str();
 				let held = id.is_some_and(|id| side_held.contains_key(id));
 				if !held && id.and_then(|id| last_result_at.get(id)).is_some_and(|&j| j > i) {
+					if let Some(id) = id {
+						pending_tool_results.insert(id);
+					}
 					continue;
 				}
 				let mut result: Obj = [("role", Json::from(Role::ToolResult.as_str()))].into_iter().collect();
@@ -113,6 +132,9 @@ pub fn to_llm_messages(messages: &[Json]) -> Vec<Json> {
 				out.push(Json::Obj(result));
 			}
 		}
+	}
+	if !deferred_markers.is_empty() {
+		out.append(&mut deferred_markers);
 	}
 	out
 }
@@ -243,6 +265,28 @@ mod tests {
 		// Every result follows its own call; the figure and the answer are messages.
 		assert_eq!(roles, ["assistant", "toolResult", "user", "assistant", "toolResult", "user", "user"]);
 		assert_eq!(out[6]["content"][0]["text"], json!("The learner answered your open question: B"));
+	}
+
+	#[test]
+	fn plan_resumed_between_tool_call_and_tool_result_is_deferred_after_tool_result() {
+		let messages = vec![
+			quiz_call("q_free"),
+			json!({ "id": "pr1", "role": "custom", "customType": PLAN_RESUMED, "content": "[Plan resumed] Resumed.", "timestamp": 6 }),
+			json!({ "id": "r1", "role": "toolResult", "toolCallId": "q_free", "toolName": "quiz", "content": [{ "type": "text", "text": "{\"a\":1}" }], "isError": false, "timestamp": 7 }),
+		];
+		let out = to_llm_messages(&messages);
+		let roles: Vec<&str> = out.iter().map(|m| m["role"].as_str().unwrap()).collect();
+		assert_eq!(roles, ["assistant", "toolResult", "user"], "plan-resumed must land after matching toolResult");
+		assert_eq!(out[1]["toolCallId"], json!("q_free"));
+		assert_eq!(out[2]["content"][0]["text"], json!("[Plan resumed] Resumed."));
+
+		// When the quiz has not been answered yet, synthetic interrupted toolResult lands first,
+		// then the plan-resumed user message.
+		let unanswered = to_llm_messages(&messages[..2]);
+		let unanswered_roles: Vec<&str> = unanswered.iter().map(|m| m["role"].as_str().unwrap()).collect();
+		assert_eq!(unanswered_roles, ["assistant", "toolResult", "user"]);
+		assert_eq!(unanswered[1]["content"][0]["text"], json!(INTERRUPTED_TEXT));
+		assert_eq!(unanswered[2]["content"][0]["text"], json!("[Plan resumed] Resumed."));
 	}
 
 	#[test]

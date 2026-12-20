@@ -11,7 +11,6 @@ use super::lesson::{LessonPage, Waits};
 use super::lesson_next::NextKey;
 use crate::derive::lesson_box::{BoxAction, BoxView, lesson_box};
 use super::lesson_turns::TurnRollback;
-use crate::bridge;
 use crate::derive::lesson_layout::problem_message;
 use crate::kit::lesson::choices::{ChoiceKeyEffect, ChoiceKeyInput, ChoiceKeyState, step_choice_keys};
 use crate::motion::moment::Moment;
@@ -293,50 +292,6 @@ impl LessonPage {
 	/// Skips the active in-stream check directly without recording a graded miss.
 	pub(crate) fn skip_question(&mut self, cx: &mut Context<Self>) {
 		self.send_skip_question(cx);
-	}
-
-	/// Ends the active study plan silently without starting an agent turn.
-	pub(crate) fn end_plan(&mut self, cx: &mut Context<Self>) {
-		if self.busy() || self.sending || self.ending_plan || !self.plan_running || self.unsorted() {
-			return;
-		}
-		// Going on drops what failed, and a pick kept for Try again with it, as the go-ahead does.
-		self.failure = None;
-		let Some(app) = self.app.clone() else {
-			self.plan_running = false;
-			self.plan_steps.clear();
-			self.plan_jumps.clear();
-			self.plan_visited.clear();
-			self.plan_links.clear();
-			self.done = 0;
-			self.current = None;
-			if matches!(&self.waits, Waits::Asking(_) | Waits::Nothing(Some(NextKey::Go(_)))) {
-				let prev = std::mem::replace(&mut self.waits, Waits::Nothing(None));
-				if let Waits::Asking(asking) = prev {
-					self.push_optimistic_skipped(&asking, cx);
-				}
-			}
-			self.sync_writing_box(cx);
-			cx.notify();
-			return;
-		};
-		let Some(chat_id) = self.chat_id.clone() else { return };
-		self.ending_plan = true;
-		let expected = chat_id.clone();
-		bridge::read(cx, "end-chat-plan", move || gs_services::turns::chats::end_chat_plan(&app, &chat_id), move |page, result, cx| {
-			page.ending_plan = false;
-			if page.chat_id.as_ref() != Some(&expected) {
-				return;
-			}
-			match result.and_then(|ended| ended) {
-				Ok(()) => page.reload_chat(expected, cx),
-				Err(why) => {
-					eprintln!("[lesson] couldn't end plan: {why}");
-					page.push_notice(why, true, cx);
-				}
-			}
-		})
-		.detach();
 	}
 
 	/// Skips the waiting question without recording a graded miss (`dismissed: true`,

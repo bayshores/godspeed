@@ -9,7 +9,7 @@ use gs_json::{Json, Obj};
 
 use gs_json::js_text::js_string;
 use crate::contracts::chat::TOPIC_DONE_TOOL;
-use crate::messages::lesson_markers::PLAN_ENDED;
+use crate::messages::lesson_markers::{PLAN_ENDED, PLAN_RESUMED};
 use crate::messages::native_messages::{PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL, problem_input_for_conclude};
 use crate::messages::pending::is_question_tool;
 use crate::messages::role::{Role, is_custom, is_ok_tool_result};
@@ -101,7 +101,7 @@ pub fn waits_after_give_up(messages: &[Json]) -> bool {
 		if is_custom(m, "problem-dismissed") {
 			return true;
 		}
-		if is_custom(m, "practice-next") || is_custom(m, PLAN_ENDED) || is_custom(m, "opener-answer") {
+		if is_custom(m, "practice-next") || is_custom(m, PLAN_ENDED) || is_custom(m, PLAN_RESUMED) || is_custom(m, "opener-answer") {
 			return false;
 		}
 		if !is_ok_tool_result(m) {
@@ -308,6 +308,7 @@ mod tests {
 			("topic_done", vec![named("t1", TOPIC_DONE_TOOL)]),
 			("plan_init", vec![named("pi1", "plan_init")]),
 			("plan-ended", vec![json!({ "role": "custom", "customType": PLAN_ENDED, "content": "[Plan ended]" })]),
+			("plan-resumed", vec![json!({ "role": "custom", "customType": PLAN_RESUMED, "content": "[Plan resumed]" })]),
 			("opener-answer", vec![json!({ "role": "custom", "customType": "opener-answer", "content": "[Opener]" })]),
 		] {
 			let moved = [ended("surrendered"), next].concat();

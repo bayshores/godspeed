@@ -199,7 +199,7 @@ impl LessonPage {
 	}
 
 	/// Adds `block` at the chat's end before the record has it, and Find counts it at once.
-	pub(super) fn push_block(&mut self, block: Block, cx: &mut Context<Self>) {
+	pub(crate) fn push_block(&mut self, block: Block, cx: &mut Context<Self>) {
 		Rc::make_mut(&mut self.blocks).push(block);
 		self.refresh_find(cx);
 	}

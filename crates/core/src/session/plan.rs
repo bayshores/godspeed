@@ -53,6 +53,8 @@ pub struct LessonPlanState {
 	/// Step bar for the active plan, ticking visited steps plus the current topic's stop when not
 	/// kept going.
 	pub step_bar: Option<StepBar>,
+	/// Message index of the latest `plan-ended` marker that can currently be resumed.
+	pub resumable_end_index: Option<usize>,
 	/// Running flag after each message index `0..messages.len()`.
 	running_at: Vec<bool>,
 }
@@ -140,7 +142,7 @@ mod tests {
 	use gs_json::json;
 
 	use super::*;
-	use crate::messages::lesson_markers::PLAN_ENDED;
+	use crate::messages::lesson_markers::{PLAN_ENDED, PLAN_RESUMED};
 
 	fn plan_running_at(record: &Json, message_index: usize) -> bool {
 		LessonPlanState::derive(record).running_at(message_index)
@@ -180,6 +182,10 @@ mod tests {
 
 	fn plan_ended() -> Json {
 		json!({ "role": "custom", "customType": PLAN_ENDED, "content": "[Plan ended]", "display": false, "details": {} })
+	}
+
+	fn plan_resumed() -> Json {
+		json!({ "role": "custom", "customType": PLAN_RESUMED, "content": "[Plan resumed]", "display": false, "details": {} })
 	}
 
 	fn end_stop(call_id: &str, node_id: &str) -> Json {
@@ -468,5 +474,99 @@ mod tests {
 		assert_eq!(state.statuses.current.as_deref(), Some("a"));
 		assert_eq!(state.stop.as_ref().and_then(|s| s["kind"].as_str()), Some("end"));
 		assert_eq!(state.step_bar.as_ref().map(|b| (b.done, b.total, b.step)), Some((1, 1, 1)));
+		assert_eq!(state.resumable_end_index, None, "naturally completed plan is not resumable");
+	}
+
+	#[test]
+	fn plan_resumed_restores_paused_progress_across_free_chat_and_multiple_cycles() {
+		let tree = json!({
+			"nodes": [
+				{ "id": "a", "title": "Sets" },
+				{ "id": "b", "title": "Maps" },
+				{ "id": "c", "title": "Groups" },
+			],
+			"edges": [],
+		});
+		let free_user = json!({ "role": "user", "content": "Quick side question" });
+		let free_reply = json!({ "role": "assistant", "content": [{ "type": "text", "text": "Here is the answer." }] });
+		let free_quiz = json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "qf", "name": "quiz", "arguments": { "question": "Free?" } }] });
+
+		// 1. End -> free chat -> Resume restores exact step, visited, stays, done, active_start.
+		let ended_record = json!({
+			"kind": "study",
+			"tree": tree.clone(),
+			"messages": [
+				json!({ "role": "user", "content": "Teach me" }),
+				plan_call("p1"),
+				plan_result("p1", true, Some(tree.clone())),
+				call("quiz", "a"),
+				end_stop("t1", "a"),
+				call("quiz", "b"),
+				plan_ended(),
+				free_user.clone(),
+				free_reply.clone(),
+				free_quiz.clone(),
+			],
+		});
+		let ended_state = LessonPlanState::derive(&ended_record);
+		assert!(!ended_state.running);
+		assert_eq!(ended_state.resumable_end_index, Some(6));
+		assert_eq!(ended_state.stop, None);
+
+		let mut resumed_msgs = ended_record["messages"].as_arr().unwrap().clone();
+		resumed_msgs.push(plan_resumed());
+		let resumed_record = json!({ "kind": "study", "tree": tree.clone(), "messages": resumed_msgs.clone() });
+		let resumed_state = LessonPlanState::derive(&resumed_record);
+		assert!(resumed_state.running);
+		assert_eq!(resumed_state.resumable_end_index, None);
+		assert_eq!(resumed_state.active_start, 1);
+		assert_eq!(resumed_state.statuses.current.as_deref(), Some("b"));
+		assert_eq!(derived_node_status(&resumed_state.statuses, "a"), "visited");
+		assert_eq!(derived_node_status(&resumed_state.statuses, "b"), "current");
+		assert_eq!(derived_node_status(&resumed_state.statuses, "c"), "upcoming");
+		assert_eq!(resumed_state.step_bar.as_ref().map(|b| (b.done, b.total, b.step)), Some((1, 3, 2)));
+		assert_eq!(resumed_state.step_bar.as_ref().and_then(|b| b.current_title.as_ref()).and_then(Json::as_str), Some("Maps"));
+
+		// 2. Second end/resume cycle preserves earlier progress plus new progress.
+		resumed_msgs.push(call("quiz", "c"));
+		let second_end_idx = resumed_msgs.len();
+		resumed_msgs.push(plan_ended());
+		let ended_again = LessonPlanState::derive(&json!({ "kind": "study", "tree": tree.clone(), "messages": resumed_msgs.clone() }));
+		assert!(!ended_again.running);
+		assert_eq!(ended_again.resumable_end_index, Some(second_end_idx), "only the latest plan-ended is resumable");
+		resumed_msgs.push(plan_resumed());
+		let resumed_again = LessonPlanState::derive(&json!({ "kind": "study", "tree": tree.clone(), "messages": resumed_msgs.clone() }));
+		assert!(resumed_again.running);
+		assert_eq!(resumed_again.resumable_end_index, None);
+		assert_eq!(resumed_again.statuses.current.as_deref(), Some("c"));
+		assert_eq!(derived_node_status(&resumed_again.statuses, "a"), "visited");
+		assert_eq!(derived_node_status(&resumed_again.statuses, "b"), "visited");
+
+		// 3. New plan_init clears paused state and resumable_end_index.
+		let mut replaced_msgs = ended_record["messages"].as_arr().unwrap().clone();
+		replaced_msgs.extend([plan_call("p2"), plan_result("p2", true, Some(tree.clone()))]);
+		let replaced = LessonPlanState::derive(&json!({ "kind": "study", "tree": tree.clone(), "messages": replaced_msgs }));
+		assert!(replaced.running);
+		assert_eq!(replaced.resumable_end_index, None);
+		assert_eq!(replaced.statuses.current, None, "replacement plan starts fresh");
+
+		// 4. Natural end stop followed by plan-ended is NOT resumable.
+		let one_node = json!({ "nodes": [{ "id": "a", "title": "Sets" }], "edges": [] });
+		let finished_then_ended = json!({
+			"kind": "study",
+			"tree": one_node.clone(),
+			"messages": [
+				json!({ "role": "user", "content": "Go" }),
+				plan_call("p1"),
+				plan_result("p1", true, Some(one_node)),
+				call("quiz", "a"),
+				end_stop("t1", "a"),
+				plan_ended(),
+				plan_resumed(),
+			],
+		});
+		let finished_state = LessonPlanState::derive(&finished_then_ended);
+		assert!(!finished_state.running, "completed plan cannot be resumed");
+		assert_eq!(finished_state.resumable_end_index, None);
 	}
 }

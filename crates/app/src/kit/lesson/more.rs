@@ -104,9 +104,10 @@ pub(crate) fn lesson_sheet_more(lesson: &Entity<LessonPage>, window: &mut Window
 }
 
 pub(crate) fn lesson_more_items(lesson: &Entity<LessonPage>, cx: &App) -> Vec<MenuItem> {
-	let (waiting_question, has_open_problem, unsorted) = {
+	let (waiting_question, has_open_problem, unsorted, can_end_plan) = {
 		let state = lesson.read(cx);
-		(state.waiting_question(), state.homework.open_problem.is_some(), state.unsorted())
+		let can_end = !state.unsorted() && state.plan_running && !state.plan_steps.is_empty() && !state.has_problem_list();
+		(state.waiting_question(), state.homework.open_problem.is_some(), state.unsorted(), can_end)
 	};
 	let mut items = Vec::new();
 	items.push(MenuItem {
@@ -155,6 +156,17 @@ pub(crate) fn lesson_more_items(lesson: &Entity<LessonPage>, cx: &App) -> Vec<Me
 			let _ = popup::open(LESSON_STATS_POPUP, window, cx);
 		}),
 	});
+	if can_end_plan {
+		let page = lesson.clone();
+		items.push(MenuItem {
+			id: "lesson-end-plan".into(),
+			square: None,
+			label: "End plan".into(),
+			end: None,
+			danger: false,
+			on_pick: Rc::new(move |window, cx| page.update(cx, |p, cx| p.open_dialog(LessonDialogKind::EndPlan, window, cx))),
+		});
+	}
 	// The two rows that throw work away sit together at the foot, where a stray pick is least likely.
 	// A read-only chat keeps its problem.
 	if !unsorted && !waiting_question && has_open_problem {
@@ -257,6 +269,18 @@ pub(crate) fn lesson_dialog(lesson: &Entity<LessonPage>, spaces: &[Space], teach
 				body.push_str(&format!(" {teacher}'s reply stops too."));
 			}
 			let ask = AskFirst { name: "lesson-discard", title: "Discard this problem?".into(), body: body.into(), action: "Discard problem".into(), danger: true, busy, error };
+			dialog::ask_first(&modal.open, ask, cancel, confirm, window, cx)
+		}
+		LessonDialogKind::EndPlan => {
+			let ask = AskFirst {
+				name: "lesson-end-plan",
+				title: "End this study plan?".into(),
+				body: "This switches to free chat. You can resume the plan anytime.".into(),
+				action: "End plan".into(),
+				danger: false,
+				busy,
+				error,
+			};
 			dialog::ask_first(&modal.open, ask, cancel, confirm, window, cx)
 		}
 		LessonDialogKind::DeleteLesson => {

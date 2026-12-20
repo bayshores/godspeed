@@ -14,6 +14,7 @@ use super::up_next::up_next_card;
 use super::end_notes::end_notes_block;
 use super::figure::{figure, visual_figure};
 use super::foot::foot;
+use super::plan_ended::plan_ended_card;
 use super::record::{answered, aside, concluded, plate, step_block, thinking_row};
 use super::seen::LessonSeen;
 use super::tool_row::tool_group_row;
@@ -203,7 +204,7 @@ fn estimated_block_height(block: &Block) -> f32 {
 	match block {
 		Block::Passage { .. } => 180.0,
 		Block::Figure(_) | Block::Visual(_) | Block::Demo(_) => 260.0,
-		Block::UpNext { .. } => 64.0,
+		Block::UpNext { .. } | Block::PlanEnded { .. } => 64.0,
 		Block::ToolGroup(_) => 48.0,
 		Block::Plate(_, _) | Block::Answered(_) | Block::Concluded(_) | Block::Aside(_) | Block::Thinking { .. } => 72.0,
 	}
@@ -273,10 +274,18 @@ fn render_lesson_block(
 		Block::Thinking { id, text } => (None, thinking_row(&model.page, id, &format!("thinking-{at}"), text, (true, false), window, cx), BLOCKS_APART),
 		Block::UpNext { title } => (None, up_next_card(title, at, lit.next().unwrap_or_default(), cx), STEPS_APART),
 		Block::ToolGroup(group) => (None, tool_group_row(&model.page, group, at, seen.has_approval, window, cx), BLOCKS_APART),
+		Block::PlanEnded { id, can_resume } => (
+			None,
+			plan_ended_card(&model.page, id, *can_resume, at, seen.keys_rest() || seen.resuming_plan, window, cx),
+			BLOCKS_APART,
+		),
 	};
 	// A block that came during this visit rises in. A passage shows letter by letter instead, and a
 	// check's answer and a problem's close keep their own motion.
-	let rises = matches!(block, Block::Plate(..) | Block::Figure(_) | Block::Visual(_) | Block::Demo(_) | Block::Aside(_) | Block::Thinking { .. } | Block::UpNext { .. } | Block::ToolGroup(_));
+	let rises = matches!(
+		block,
+		Block::Plate(..) | Block::Figure(_) | Block::Visual(_) | Block::Demo(_) | Block::Aside(_) | Block::Thinking { .. } | Block::UpNext { .. } | Block::ToolGroup(_) | Block::PlanEnded { .. }
+	);
 	let content = match seen.arrivals.of(at) {
 		Some(arrived) if rises => rise_from(div().w_full().child(content), arrived, window, cx).into_any_element(),
 		_ => content,

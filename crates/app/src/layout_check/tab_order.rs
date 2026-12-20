@@ -396,7 +396,7 @@ pub(super) fn tab_reaches_every_control_of_a_lesson_once_in_order() {
 		"ctl:lesson:writing",
 		"ctl:ow-right:tab-plan",
 		"ctl:ow-right:tab-deadlines",
-		"ctl:lesson:end-plan",
+		"ctl:lesson:plan-toggle-compact",
 	] {
 		assert!(reached.iter().any(|id| id == expected), "Tab on lesson skipped {expected}; reached {reached:?}");
 	}

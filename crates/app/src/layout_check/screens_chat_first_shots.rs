@@ -303,7 +303,7 @@ fn space_chat_plan_file_and_checks() {
 	assert!(shows(&mut cx, window, reg("lesson:up-next-3")), "in-stream Up next card missing");
 	assert!(!shows(&mut cx, window, ctl("lesson", "next")), "a topic's end has no key to press");
 	assert!(!shows(&mut cx, window, ctl("head", "document")), "wide Space chat should omit top-bar Document word");
-	assert!(shows(&mut cx, window, ctl("lesson", "end-plan")), "End plan key missing");
+	assert!(!shows(&mut cx, window, ctl("lesson", "end-plan")), "Plan header must not show direct End plan key");
 	assert!(shows(&mut cx, window, ctl("lesson", "writing")), "foot writing box missing");
 	assert!(!shows(&mut cx, window, ctl("lesson", "send")), "an empty foot box shows Send");
 	assert_clean(&mut cx, window, 1440., "01-space-chat-plan-dark");
@@ -341,10 +341,14 @@ fn space_chat_plan_file_and_checks() {
 	assert_clean(&mut cx, window, 1440., "03-space-chat-check-choice-dark");
 	export_shot(&mut cx, window, "03-space-chat-check-choice-1440-dark");
 
-	// Verify End plan silently clears the running study plan.
-	click_and_settle(&mut cx, window, ctl("lesson", "end-plan"));
+	// Verify End plan (via ⋮ -> confirm dialog) silently clears the running study plan and shows inline Resume plan card.
+	click_and_settle(&mut cx, window, ctl("head", "more"));
+	assert!(shows(&mut cx, window, ctl("menu", "lesson-end-plan")), "End plan missing in Lesson More menu");
+	click_and_settle(&mut cx, window, ctl("menu", "lesson-end-plan"));
+	assert!(shows(&mut cx, window, reg("dialog:lesson-end-plan")), "End plan confirm dialog missing");
+	click_and_settle(&mut cx, window, ctl("lesson-end-plan", "confirm"));
 	assert!(!cx.update(|cx| lesson.read(cx).plan_running), "End plan must stop plan_running");
-	assert!(!shows(&mut cx, window, ctl("lesson", "end-plan")), "End plan key must vanish after ending plan");
+	assert!(shows(&mut cx, window, ctl("lesson", "resume-plan")), "inline Study plan ended card must show Resume plan");
 	assert_clean(&mut cx, window, 1440., "after-end-plan");
 
 	// With the plan ended the right column holds the space's deadlines alone, with no switcher.
@@ -449,4 +453,81 @@ fn responsive_breakpoints_and_narrow_chat() {
 	assert!(shows(&mut cx, window, ctl("head", "title")), "narrow 640 top-bar chat crumb missing");
 	assert_clean(&mut cx, window, 640., "11-narrow-640-chat-dark");
 	export_shot(&mut cx, window, "11-narrow-640-chat-dark");
+}
+
+#[test]
+fn plan_end_ux_states_pass_layout_gate_and_export_shots() {
+	let now = clock::now_ms();
+	let (mut cx, window, frame) = open_space_chat(1440., 900., now, None);
+	let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
+	// Keep Kept empty so the branching Plan map fits visibly below Plan at 1440x900.
+	cx.update(|cx| {
+		let mut rec = space_chat_record(None, None);
+		rec.kept.clear();
+		lesson.update(cx, |p, cx| p.apply_record(rec, false, cx));
+	});
+	settle(&mut cx, window);
+	settle(&mut cx, window);
+
+	// 1. Clean Plan header without End plan + inline map visible.
+	assert!(!shows(&mut cx, window, ctl("lesson", "end-plan")), "Plan header must not carry End plan");
+	assert!(shows(&mut cx, window, reg("ow-right:plan-map")), "inline Plan map should show below Plan");
+	assert_clean(&mut cx, window, 1440., "plan-end-01-clean-header");
+	export_shot(&mut cx, window, "plan-end-01-clean-header-1440");
+
+	// 2. ⋮ menu open showing End plan.
+	click_and_settle(&mut cx, window, ctl("head", "more"));
+	assert!(shows(&mut cx, window, ctl("menu", "lesson-end-plan")), "End plan missing from Lesson More menu");
+	let (found, viewport) = cx.update_window(window, |_, window, _| (super::rules::Found::all(&window.elements()), window.viewport_size())).unwrap();
+	let menu_breaches = super::overlay_breaches(found, viewport, "reg:menu:lesson-more");
+	assert!(menu_breaches.is_empty(), "plan-end-02-more-menu:\n{}", menu_breaches.join("\n"));
+	export_shot(&mut cx, window, "plan-end-02-more-menu-1440");
+
+	// 3. Confirmation dialog ("End this study plan?").
+	click_and_settle(&mut cx, window, ctl("menu", "lesson-end-plan"));
+	assert!(shows(&mut cx, window, reg("dialog:lesson-end-plan")), "End plan confirmation dialog missing");
+	super::check_dialog_rules(&mut cx, window, "reg:dialog:lesson-end-plan");
+	export_shot(&mut cx, window, "plan-end-03-confirm-dialog-1440");
+
+	// 4. Confirm -> inline "Study plan ended" card + floating Undo notice.
+	click_and_settle(&mut cx, window, ctl("lesson-end-plan", "confirm"));
+	assert!(shows(&mut cx, window, ctl("lesson", "resume-plan")), "inline Study plan ended card missing Resume plan");
+	assert!(shows(&mut cx, window, reg("notices")), "floating Undo notice missing");
+	let (found, viewport) = cx.update_window(window, |_, window, _| (super::rules::Found::all(&window.elements()), window.viewport_size())).unwrap();
+	let notice_breaches = super::overlay_breaches(found, viewport, "reg:notices");
+	assert!(notice_breaches.is_empty(), "plan-end-04-card-and-undo notice:\n{}", notice_breaches.join("\n"));
+	export_shot(&mut cx, window, "plan-end-04-card-and-undo-1440");
+
+	// 5. Free-chat message arrives, then Resume plan -> restores Plan + inline map + settles card + Plan resumed aside.
+	cx.update(|cx| {
+		lesson.update(cx, |p, cx| {
+			p.push_block(crate::pages::lesson::Block::Plate("Quick question in free chat: how does sensitivity differ from precision?".into(), Vec::new()), cx);
+			cx.notify();
+		});
+	});
+	settle(&mut cx, window);
+	click_and_settle(&mut cx, window, ctl("lesson", "resume-plan"));
+	settle(&mut cx, window);
+	assert!(cx.update(|cx| lesson.read(cx).plan_running), "Resume plan must restore plan_running");
+	assert!(shows(&mut cx, window, reg("ow-right:plan")), "right Plan card must restore on Resume");
+	assert!(shows(&mut cx, window, reg("ow-right:plan-map")), "inline Plan map must restore on Resume");
+	assert!(!shows(&mut cx, window, ctl("lesson", "resume-plan")), "settled Study plan ended card must drop Resume plan");
+	assert_clean(&mut cx, window, 1440., "plan-end-06-resumed");
+	export_shot(&mut cx, window, "plan-end-06-resumed-1440");
+
+	// 6. Narrow 720x800 inline "Study plan ended" card.
+	let (mut cx_n, win_n, _) = open_space_chat(720., 800., now, None);
+	click_and_settle(&mut cx_n, win_n, ctl("head", "more"));
+	click_and_settle(&mut cx_n, win_n, ctl("menu", "lesson-end-plan"));
+	click_and_settle(&mut cx_n, win_n, ctl("lesson-end-plan", "confirm"));
+	assert!(shows(&mut cx_n, win_n, ctl("lesson", "resume-plan")), "narrow inline Study plan ended card missing");
+	let (found, viewport) = cx_n.update_window(win_n, |_, window, _| (super::rules::Found::all(&window.elements()), window.viewport_size())).unwrap();
+	let narrow_notice = super::overlay_breaches(found, viewport, "reg:notices");
+	assert!(narrow_notice.is_empty(), "plan-end-05-narrow-720 notice:\n{}", narrow_notice.join("\n"));
+	// Let the 6 s floating Undo notice auto-dismiss before running full-page check_frame_rules,
+	// and capture the narrow inline card shot cleanly.
+	cx_n.background_executor.advance_clock(Duration::from_secs(7));
+	settle(&mut cx_n, win_n);
+	assert_clean(&mut cx_n, win_n, 720., "plan-end-05-narrow-720");
+	export_shot(&mut cx_n, win_n, "plan-end-05-narrow-720");
 }

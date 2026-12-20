@@ -20,7 +20,10 @@ pub const UI_ONLY_MARKERS: [&str; 8] = ["plan-block", "problem-dismissed", "keep
 pub const OWN_TOOL_MARKER: &str = "own-tool";
 
 /// The learner ended the running plan and switched back to a plain chat.
-pub(crate) const PLAN_ENDED: &str = "plan-ended";
+pub const PLAN_ENDED: &str = "plan-ended";
+
+/// The learner resumed a previously ended study plan.
+pub const PLAN_RESUMED: &str = "plan-resumed";
 
 /// A Study quiz's kept sentence as checked when the turn was saved.
 pub(crate) const KEEP_CHECK: &str = "keep-check";
@@ -78,16 +81,29 @@ pub fn new_own_tool_marker(details: Json) -> Json {
 }
 
 /// The learner ended the running plan. Visible to the agent on the next turn so the chat
-/// continues as a plain chat unless the learner asks for a new plan.
+/// continues as a plain chat unless the learner asks to resume or start a new plan.
 pub fn new_plan_ended_marker() -> Json {
 	let now = clock::now_ms();
 	let mut m = marker(
 		new_message_id(),
 		PLAN_ENDED,
-		"[Plan ended] The learner ended the plan. Continue as a plain chat unless they ask for a new plan.",
+		"[Plan ended] The learner ended the study plan and switched to free chat. Do not continue walking through the old plan steps on your own. If they send a short nudge like \"next\" or \"continue\", briefly note that the study plan ended and you are in free chat now, then ask what they want to explore or whether they want to resume the plan or start a new one.",
 		false,
 		json!({ "at": time::iso(now) }),
 	);
+	m.insert("timestamp", now);
+	Json::Obj(m)
+}
+
+/// The learner resumed a paused study plan. Visible to the agent on the next turn so teaching
+/// continues from where the plan paused.
+pub fn new_plan_resumed_marker(step_hint: Option<&str>) -> Json {
+	let now = clock::now_ms();
+	let content = match step_hint.map(str::trim).filter(|s| !s.is_empty()) {
+		Some(hint) => format!("[Plan resumed] The learner resumed the study plan ({hint}). Continue guiding them through the plan from where they left off."),
+		None => "[Plan resumed] The learner resumed the study plan. Continue guiding them through the plan from where they left off.".to_owned(),
+	};
+	let mut m = marker(new_message_id(), PLAN_RESUMED, content, false, json!({ "at": time::iso(now) }));
 	m.insert("timestamp", now);
 	Json::Obj(m)
 }
@@ -147,13 +163,32 @@ mod tests {
 	}
 
 	#[test]
-	fn plan_ended_marker_reaches_the_agent() {
+	fn plan_ended_and_resumed_markers_reach_the_agent() {
 		let m = new_plan_ended_marker();
 		assert_eq!(keys(&m), ["id", "role", "customType", "content", "display", "details", "timestamp"]);
 		assert_eq!(m["customType"].as_str(), Some(PLAN_ENDED));
-		assert_eq!(m["content"].as_str(), Some("[Plan ended] The learner ended the plan. Continue as a plain chat unless they ask for a new plan."));
+		let ended_text = m["content"].as_str().unwrap();
+		assert!(ended_text.starts_with("[Plan ended] The learner ended the study plan and switched to free chat."));
+		assert!(!ended_text.contains('\u{2014}'));
 		assert_eq!(m["display"].as_bool(), Some(false));
 		assert_eq!(m["details"]["at"].as_str(), Some(time::iso(m["timestamp"].as_i64().unwrap()).as_str()));
 		assert!(!is_ui_only(Some(PLAN_ENDED)));
+
+		let r_hint = new_plan_resumed_marker(Some("Step 3: Dot products"));
+		assert_eq!(keys(&r_hint), ["id", "role", "customType", "content", "display", "details", "timestamp"]);
+		assert_eq!(r_hint["customType"].as_str(), Some(PLAN_RESUMED));
+		assert_eq!(
+			r_hint["content"].as_str(),
+			Some("[Plan resumed] The learner resumed the study plan (Step 3: Dot products). Continue guiding them through the plan from where they left off.")
+		);
+		assert_eq!(r_hint["display"].as_bool(), Some(false));
+		assert_eq!(r_hint["details"]["at"].as_str(), Some(time::iso(r_hint["timestamp"].as_i64().unwrap()).as_str()));
+		assert!(!is_ui_only(Some(PLAN_RESUMED)));
+
+		let r_plain = new_plan_resumed_marker(None);
+		assert_eq!(
+			r_plain["content"].as_str(),
+			Some("[Plan resumed] The learner resumed the study plan. Continue guiding them through the plan from where they left off.")
+		);
 	}
 }

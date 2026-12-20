@@ -287,12 +287,6 @@ fn build_right_plan(snap: LessonPlanSnapshot, lesson_page: &Entity<LessonPage>, 
 	let on_map: Option<OnPress> = Some(Rc::new(move |window: &mut Window, cx: &mut App| {
 		map_page.update(cx, |page, cx| page.enlarge(Enlarged::Plan, window, cx));
 	}));
-	let on_end_plan: Option<OnPress> = (!snap.is_homework).then(|| {
-		let end_page = lesson_page.clone();
-		Rc::new(move |_: &mut Window, cx: &mut App| {
-			end_page.update(cx, LessonPage::end_plan);
-		}) as OnPress
-	});
 	let jump_page = lesson_page.clone();
 	let on_jump_step = Some(Rc::new(move |to: SharedString, _: &mut Window, cx: &mut App| {
 		jump_page.update(cx, |page, cx| page.reveal_answer(to, cx));
@@ -311,9 +305,7 @@ fn build_right_plan(snap: LessonPlanSnapshot, lesson_page: &Entity<LessonPage>, 
 		is_homework: snap.is_homework,
 		problems,
 		problems_blocked: lesson_page.read(cx).problem_blocked(),
-		busy: snap.busy,
 		on_map,
-		on_end_plan,
 		on_jump_step,
 		on_pick_problem,
 	}
@@ -537,10 +529,14 @@ mod tests {
 		// End plan with open file -> switches to File; closing file returns to Deadlines.
 		cx.update(|cx| frame.update(cx, |f, cx| f.select_right_tab("spc_prob".into(), RightTab::Plan, cx)));
 		settle(&mut cx, window);
-		cx.update(|cx| {
+		cx.update_window(window, |_, window, cx| {
 			let lesson = frame.read(cx).lesson().clone();
-			lesson.update(cx, |p, cx| p.end_plan(cx));
-		});
+			lesson.update(cx, |p, cx| {
+				p.open_dialog(crate::pages::lesson_panels::LessonDialogKind::EndPlan, window, cx);
+				p.confirm_dialog(window, cx);
+			});
+		})
+		.unwrap();
 		settle(&mut cx, window);
 		assert_eq!(cx.update(|cx| frame.read(cx).view_state().right_tab("spc_prob")), RightTab::File, "End plan falls back to File when open");
 		cx.update(|cx| frame.update(cx, |f, cx| f.close_right_file("spc_prob".into(), false, cx)));
@@ -609,10 +605,14 @@ mod tests {
 		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("ow-right:switcher")).is_none()).unwrap(), "a column with only its plan shows a tab switcher");
 
 		// Ending the plan takes it away again: it glides shut with the ended plan still drawn in it.
-		cx.update(|cx| {
+		cx.update_window(window, |_, window, cx| {
 			let lesson = frame.read(cx).lesson().clone();
-			lesson.update(cx, |p, cx| p.end_plan(cx));
-		});
+			lesson.update(cx, |p, cx| {
+				p.open_dialog(crate::pages::lesson_panels::LessonDialogKind::EndPlan, window, cx);
+				p.confirm_dialog(window, cx);
+			});
+		})
+		.unwrap();
 		apply(&mut cx, false);
 		let (frames, mid) = glide(&mut cx, window, "out");
 		assert!(frames > 0 && frames < 45, "the right column's glide out did not wake its own frames, or never came to rest: {frames}");

@@ -12,10 +12,11 @@ use gs_core::contracts::chat::TALK_CHAT_ID;
 use gs_core::graph::coverage::coverage_of;
 use gs_core::graph::graph_deletion::ChatDeleteMode;
 use gs_core::messages::input_events::{ChatInput, dismissed_answer_payload, input_appends};
-use gs_core::messages::lesson_markers::new_plan_ended_marker;
+use gs_core::messages::lesson_markers::{PLAN_ENDED, new_plan_ended_marker, new_plan_resumed_marker};
 use gs_core::messages::native_messages::{self, dangling_question_of, new_answer_result};
 use gs_core::messages::pending::tool_question_kind;
-use gs_core::session::plan::plan_running_now;
+use gs_core::messages::role::is_custom;
+use gs_core::session::plan::{LessonPlanState, plan_running_now};
 use gs_core::study::topic_end::shown_openers;
 use gs_json::{Json, json};
 use gs_store::graph::Ledger;
@@ -146,9 +147,10 @@ async fn run_delete(app: &Arc<App>, chat_id: &str, mode: ChatDeleteMode) -> Resu
 
 /// Ends the active study plan in `chat_id` without starting a turn: dismisses any waiting check
 /// question and skips any shown next-topic opener before appending `plan-ended`, then notifies
-/// views. Idempotent when no plan is running; refuses while a turn is running.
-pub fn end_chat_plan(app: &Arc<App>, chat_id: &str) -> Result<(), String> {
-	let changed = {
+/// views. Returns the exact IDs of the tail messages appended (empty when no plan was running).
+/// Refuses while a turn is running or when the chat is read-only.
+pub fn end_chat_plan(app: &Arc<App>, chat_id: &str) -> Result<Vec<String>, String> {
+	let added_ids = {
 		let _held = app.locks.lock(LockKey::Chat(chat_id));
 		if is_turn_running(app, chat_id) {
 			return Err("Wait for the current reply to finish before ending the plan.".to_owned());
@@ -160,9 +162,10 @@ pub fn end_chat_plan(app: &Arc<App>, chat_id: &str) -> Result<(), String> {
 			return Err(why.to_owned());
 		}
 		if !plan_running_now(&record) {
-			return Ok(());
+			return Ok(Vec::new());
 		}
 		let mut messages = record["messages"].as_arr().cloned().unwrap_or_default();
+		let start_len = messages.len();
 		while let Some(pending) = dangling_question_of(&messages) {
 			if pending.tool_call_id.is_empty() {
 				break;
@@ -183,8 +186,108 @@ pub fn end_chat_plan(app: &Arc<App>, chat_id: &str) -> Result<(), String> {
 			messages.extend(appends);
 		}
 		messages.push(new_plan_ended_marker());
+		let added_ids: Vec<String> = messages[start_len..].iter().map(|m| m["id"].str_or_empty().to_owned()).collect();
 		app.stores.chats.save_messages(chat_id, &messages)?;
-		true
+		added_ids
+	};
+	if !added_ids.is_empty() {
+		app.events.emit(EventKind::RecordChanged, json!({ "chatId": chat_id }));
+	}
+	Ok(added_ids)
+}
+
+/// Computes the step hint (`"Step N: <title>"` or `"Step N"`) for the paused plan once resumed.
+fn resumed_step_hint(messages: &[Json], tree: Option<&Json>) -> Option<String> {
+	let mut probe = Vec::with_capacity(messages.len() + 1);
+	probe.extend_from_slice(messages);
+	probe.push(new_plan_resumed_marker(None));
+	let bar = LessonPlanState::derive_parts(&probe, tree).step_bar?;
+	if bar.total == 0 {
+		return None;
+	}
+	let step = if bar.step > 0 { bar.step } else { (bar.done + 1).min(bar.total) };
+	match bar.current_title.as_ref().and_then(Json::as_str).map(str::trim).filter(|t| !t.is_empty()) {
+		Some(title) => Some(format!("Step {step}: {title}")),
+		None => Some(format!("Step {step}")),
+	}
+}
+
+/// Resumes a paused study plan while holding `LockKey::Chat(chat_id)`. Returns `true` when
+/// messages were saved.
+fn resume_chat_plan_locked(app: &Arc<App>, chat_id: &str, record: &Json) -> Result<bool, String> {
+	let state = LessonPlanState::derive(record);
+	if state.resumable_end_index.is_none() || record["tree"]["nodes"].items().is_empty() {
+		return Ok(false);
+	}
+	let mut messages = record["messages"].as_arr().cloned().unwrap_or_default();
+	if messages.last().is_some_and(|m| is_custom(m, PLAN_ENDED)) {
+		messages.pop();
+	} else {
+		let tree = record.get("tree").filter(|t| !t.is_null());
+		let hint = resumed_step_hint(&messages, tree);
+		messages.push(new_plan_resumed_marker(hint.as_deref()));
+	}
+	app.stores.chats.save_messages(chat_id, &messages)?;
+	Ok(true)
+}
+
+/// Undoes an immediate `end_chat_plan` by popping the exact tail messages it appended (restoring
+/// the plan and any check or opener that `end_chat_plan` just dismissed) when zero messages landed
+/// after it; otherwise cleanly falls back to `resume_chat_plan`.
+pub fn undo_end_chat_plan(app: &Arc<App>, chat_id: &str, added_ids: &[String]) -> Result<(), String> {
+	let changed = {
+		let _held = app.locks.lock(LockKey::Chat(chat_id));
+		if is_turn_running(app, chat_id) {
+			return Err("Wait for the current reply to finish before resuming the plan.".to_owned());
+		}
+		let Some(record) = app.stores.chats.get_chat(chat_id) else {
+			return Err("Chat not found.".to_owned());
+		};
+		if let Some(why) = read_only(&record) {
+			return Err(why.to_owned());
+		}
+		let state = LessonPlanState::derive(&record);
+		if state.resumable_end_index.is_none() || record["tree"]["nodes"].items().is_empty() {
+			return Ok(());
+		}
+		let mut messages = record["messages"].as_arr().cloned().unwrap_or_default();
+		let tail_matches = !added_ids.is_empty()
+			&& messages.len() >= added_ids.len()
+			&& messages[messages.len() - added_ids.len()..]
+				.iter()
+				.zip(added_ids)
+				.all(|(m, expected)| !expected.is_empty() && m["id"].as_str() == Some(expected.as_str()));
+		if tail_matches {
+			messages.truncate(messages.len() - added_ids.len());
+			app.stores.chats.save_messages(chat_id, &messages)?;
+			true
+		} else {
+			resume_chat_plan_locked(app, chat_id, &record)?
+		}
+	};
+	if changed {
+		app.events.emit(EventKind::RecordChanged, json!({ "chatId": chat_id }));
+	}
+	Ok(())
+}
+
+/// Resumes a paused study plan in `chat_id` without starting a turn: if no messages landed after
+/// `plan-ended`, pops that trailing marker; otherwise appends `plan-resumed` with the restored
+/// step hint (keeping any open free-chat quiz intact). Idempotent when not resumable; refuses
+/// while a turn is running or when read-only.
+pub fn resume_chat_plan(app: &Arc<App>, chat_id: &str) -> Result<(), String> {
+	let changed = {
+		let _held = app.locks.lock(LockKey::Chat(chat_id));
+		if is_turn_running(app, chat_id) {
+			return Err("Wait for the current reply to finish before resuming the plan.".to_owned());
+		}
+		let Some(record) = app.stores.chats.get_chat(chat_id) else {
+			return Err("Chat not found.".to_owned());
+		};
+		if let Some(why) = read_only(&record) {
+			return Err(why.to_owned());
+		}
+		resume_chat_plan_locked(app, chat_id, &record)?
 	};
 	if changed {
 		app.events.emit(EventKind::RecordChanged, json!({ "chatId": chat_id }));
@@ -439,7 +542,7 @@ mod tests {
 		let plain_id = study_chat(&app, "Plain");
 		app.stores.chats.save_messages(&plain_id, &[json!({ "role": "user", "content": "Hello", "timestamp": 1 })]).unwrap();
 		let mut events = app.events.subscribe();
-		assert_eq!(end_chat_plan(&app, &plain_id), Ok(()));
+		assert_eq!(end_chat_plan(&app, &plain_id), Ok(Vec::new()));
 		assert_eq!(app.stores.chats.get_chat(&plain_id).unwrap()["messages"].items().len(), 1);
 		assert!(events.try_recv().is_err(), "no-op emits no RecordChanged");
 
@@ -475,7 +578,81 @@ mod tests {
 
 		// Calling end_chat_plan a second time is idempotent.
 		let count = ended["messages"].items().len();
-		assert_eq!(end_chat_plan(&app, &plan_id), Ok(()));
+		assert_eq!(end_chat_plan(&app, &plan_id), Ok(Vec::new()));
 		assert_eq!(app.stores.chats.get_chat(&plan_id).unwrap()["messages"].items().len(), count);
+	}
+
+	#[test]
+	fn undo_end_chat_plan_restores_dismissed_quiz_and_falls_back_after_free_chat() {
+		use gs_core::messages::lesson_markers::PLAN_RESUMED;
+
+		let root = scratch_dir("undo-resume-plan");
+		let app = test_app(&root);
+		let tree = json!({
+			"nodes": [
+				{ "id": "reg", "title": "Regularization" },
+				{ "id": "cv", "title": "Cross-validation" },
+			],
+			"edges": [],
+		});
+
+		// 1. Immediate Undo pops dismissed quiz + plan-ended, restoring both the plan and the open quiz.
+		let chat_id = study_chat(&app, "UndoQuiz");
+		app.stores.chats.save_tree(&chat_id, &tree).unwrap();
+		app.stores.chats
+			.save_messages(
+				&chat_id,
+				&[
+					json!({ "id": "u1", "role": "user", "content": "Start", "timestamp": 1 }),
+					json!({ "id": "a1", "role": "assistant", "content": [{ "type": "toolCall", "id": "q1", "name": "quiz", "arguments": { "nodeId": "reg", "type": "check", "question": "What is lambda?" } }], "timestamp": 2 }),
+				],
+			)
+			.unwrap();
+		let added = end_chat_plan(&app, &chat_id).unwrap();
+		assert_eq!(added.len(), 2, "dismissed toolResult + plan-ended marker");
+		assert!(!plan_running_now(&app.stores.chats.get_chat(&chat_id).unwrap()));
+		assert_eq!(dangling_question_of(app.stores.chats.get_chat(&chat_id).unwrap()["messages"].items()), None);
+
+		undo_end_chat_plan(&app, &chat_id, &added).unwrap();
+		let restored = app.stores.chats.get_chat(&chat_id).unwrap();
+		assert!(plan_running_now(&restored), "plan restored");
+		assert_eq!(restored["messages"].items().len(), 2, "zero clutter left behind");
+		assert_eq!(dangling_question_of(restored["messages"].items()).map(|q| q.tool_call_id), Some("q1".to_owned()), "open quiz restored");
+
+		// 2. If free chat + open free-chat quiz landed after end_chat_plan, Undo falls back to resume_chat_plan,
+		//    appending plan-resumed with step hint while keeping the free-chat quiz intact and answerable.
+		let added_again = end_chat_plan(&app, &chat_id).unwrap();
+		let mut msgs = app.stores.chats.get_chat(&chat_id).unwrap()["messages"].as_arr().unwrap().clone();
+		msgs.push(json!({ "id": "u2", "role": "user", "content": "Quick free chat", "timestamp": 3 }));
+		msgs.push(json!({ "id": "a2", "role": "assistant", "content": [{ "type": "toolCall", "id": "q_free", "name": "quiz", "arguments": { "question": "Free check?" } }], "timestamp": 4 }));
+		app.stores.chats.save_messages(&chat_id, &msgs).unwrap();
+
+		undo_end_chat_plan(&app, &chat_id, &added_again).unwrap();
+		let resumed = app.stores.chats.get_chat(&chat_id).unwrap();
+		assert!(plan_running_now(&resumed));
+		let last = resumed["messages"].items().last().unwrap();
+		assert!(is_custom(last, PLAN_RESUMED));
+		assert!(last["content"].str_or_empty().contains("Step 1: Regularization"), "{:?}", last["content"]);
+		assert_eq!(dangling_question_of(resumed["messages"].items()).map(|q| q.tool_call_id), Some("q_free".to_owned()), "open free-chat quiz stays intact");
+
+		// 3. Resume when trailing message is PLAN_ENDED pops it cleanly; calling again is idempotent.
+		let simple_id = study_chat(&app, "ResumeSimple");
+		app.stores.chats.save_tree(&simple_id, &tree).unwrap();
+		app.stores.chats.save_messages(&simple_id, &[json!({ "id": "u1", "role": "user", "content": "Go", "timestamp": 1 })]).unwrap();
+		end_chat_plan(&app, &simple_id).unwrap();
+		assert_eq!(app.stores.chats.get_chat(&simple_id).unwrap()["messages"].items().len(), 2);
+		resume_chat_plan(&app, &simple_id).unwrap();
+		assert!(plan_running_now(&app.stores.chats.get_chat(&simple_id).unwrap()));
+		assert_eq!(app.stores.chats.get_chat(&simple_id).unwrap()["messages"].items().len(), 1, "trailing plan-ended popped");
+		let mut events = app.events.subscribe();
+		assert_eq!(resume_chat_plan(&app, &simple_id), Ok(()));
+		assert!(events.try_recv().is_err(), "idempotent resume emits no RecordChanged");
+
+		// 4. Busy turn refuses resume_chat_plan and undo_end_chat_plan.
+		let ids = end_chat_plan(&app, &simple_id).unwrap();
+		let guard = begin_turn(&app, &simple_id, TurnCause::First).unwrap();
+		assert!(resume_chat_plan(&app, &simple_id).unwrap_err().contains("Wait for the current reply"));
+		assert!(undo_end_chat_plan(&app, &simple_id, &ids).unwrap_err().contains("Wait for the current reply"));
+		drop(guard);
 	}
 }

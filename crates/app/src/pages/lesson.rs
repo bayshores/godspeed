@@ -23,7 +23,9 @@ use super::lesson_homework::LessonHomework;
 use super::lesson_next::derive_waits;
 use super::lesson_turns::Failed;
 pub(crate) use super::lesson_panels::LessonPanels;
-pub(crate) use super::lesson_state::{Answer, AnsweredBlock, Arrivals, Asking, CitationOpened, ColumnMoves, Enlarged, HoveredCitation, LessonPlanSnapshot, Waits, Work};
+pub(crate) use super::lesson_state::{
+	Answer, AnsweredBlock, Arrivals, Asking, CitationOpened, ColumnMoves, Enlarged, FixturePausedPlan, HoveredCitation, LessonPlanSnapshot, Waits, Work,
+};
 use crate::derive::ideas::IdeaFacts;
 use crate::derive::learner_files::LearnerFile;
 use crate::frame::Frame;
@@ -60,6 +62,9 @@ pub(crate) enum Block {
 	UpNext { title: SharedString },
 	/// One or more consecutive inline tool calls grouped right where they ran.
 	ToolGroup(ToolGroupRecord),
+	/// Visible card where the learner ended a study plan; only the latest resumable one shows
+	/// `Resume plan`.
+	PlanEnded { id: SharedString, can_resume: bool },
 }
 
 pub(crate) struct LessonPage {
@@ -110,6 +115,11 @@ pub(crate) struct LessonPage {
 	pub(crate) failure: Option<Failed>,
 	pub(crate) sending: bool,
 	pub(super) ending_plan: bool,
+	pub(crate) resuming_plan: bool,
+	/// Floating Undo notice id raised when ending the plan, dismissed if Resume is clicked first.
+	pub(crate) plan_ended_notice: Option<u64>,
+	/// Stashed wait state for fixture-mode (`app == None`) End -> Undo / Resume fidelity.
+	pub(super) fixture_paused_plan: Option<FixturePausedPlan>,
 	pub(crate) show_thinking: bool,
 	pub(crate) writing: Entity<WritingBox>,
 	pub(crate) written_input: Entity<TextareaState>,
@@ -201,6 +211,9 @@ impl LessonPage {
 			failure: None,
 			sending: false,
 			ending_plan: false,
+			resuming_plan: false,
+			plan_ended_notice: None,
+			fixture_paused_plan: None,
 			show_thinking: false,
 			writing,
 			written_input,
@@ -411,6 +424,9 @@ impl LessonPage {
 		self.failure = None;
 		self.sending = false;
 		self.ending_plan = false;
+		self.resuming_plan = false;
+		self.plan_ended_notice = None;
+		self.fixture_paused_plan = None;
 		self.show_thinking = false;
 		self.following = true;
 		self.pending_check_scroll.set(false);

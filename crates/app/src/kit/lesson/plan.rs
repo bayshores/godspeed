@@ -47,14 +47,12 @@ fn lit_share(lit: Option<(usize, Moment)>, window: &mut Window, cx: &App) -> f32
 }
 
 /// Compact one-line plan bar for a chat with no right column: the open problem with Open, which
-/// shows it whole over the chat, and Map and End plan while a plan runs; else the problem list's next
-/// problem; else `Step N of M`, the current step's title (separated by space, no dot dividers),
-/// `Map`, and `End plan`.
+/// shows it whole over the chat, and Map while a plan runs; else the problem list's next problem;
+/// else `Step N of M`, the current step's title (separated by space, no dot dividers), and `Map`.
 pub(crate) fn narrow_plan_bar(
 	page: &Entity<LessonPage>,
 	at: PlanAt<'_>,
 	plan_running: bool,
-	busy: bool,
 	color: Hsla,
 	window: &mut Window,
 	cx: &App,
@@ -71,7 +69,7 @@ pub(crate) fn narrow_plan_bar(
 			.children(title.map(|title| div().flex_1().min_w_0().flex().child(Words::new(title, Role::Ui, tokens.text.one).named("lesson", "plan-current").cut())))
 			.into_any_element()
 	};
-	// A running plan keeps its Map and End plan in reach, also while a problem is open.
+	// A running plan keeps its Map in reach, also while a problem is open.
 	let map_key = || {
 		let running = plan_running && !at.steps.is_empty();
 		running.then(|| plan_map_key(page, at, cx)).flatten().or_else(|| {
@@ -88,26 +86,14 @@ pub(crate) fn narrow_plan_bar(
 			})
 		})
 	};
-	// A running plan keeps End plan in reach, also while a problem is open.
-	let end_plan = || {
-		(plan_running && !at.steps.is_empty()).then(|| {
-			let end_page = page.clone();
-			let end_key = Key::new(ctl("lesson", "end-plan"), KeyKind::Tile)
-				.h(tokens.size.key)
-				.px(px(10.))
-				.disabled(busy)
-				.child(Words::new("End plan", Role::Key, tokens.text.one).named("lesson", "end-plan"));
-			if busy { end_key } else { end_key.on_click(move |_, _, cx| end_page.update(cx, LessonPage::end_plan)) }.into_any_element()
-		})
-	};
-	let (label_el, map_el, end_el): (AnyElement, Option<AnyElement>, Option<AnyElement>) = if let Some(problem) = at.open_problem {
+	let (label_el, map_el): (AnyElement, Option<AnyElement>) = if let Some(problem) = at.open_problem {
 		let number = problem.number.as_deref();
 		let listed = at.problems.and_then(|problems| problems.iter().find(|p| Some(p.number.as_ref()) == number));
 		let title = listed.filter(|p| p.title != p.number).map(|p| p.title.clone());
 		let open_page = page.clone();
 		let open = figure_key("lesson", "problem-open", IconName::Maximize, "Open", tokens.text.two).on_click(move |_, window, cx| open_page.update(cx, |page, cx| page.enlarge(Enlarged::Problem, window, cx)));
 		let keys = h_flex().flex_none().items_center().gap(px(8.)).child(open).children(map_key()).into_any_element();
-		(problem_line(number, title), Some(keys), end_plan())
+		(problem_line(number, title), Some(keys))
 	} else if let Some(problems) = at.problems {
 		if problems.is_empty() {
 			return None;
@@ -119,7 +105,7 @@ pub(crate) fn narrow_plan_bar(
 				Words::new(format!("{done} of {} done", problems.len()), Role::Count, tokens.text.two).named("lesson", "plan-count").into_any_element()
 			}
 		};
-		(line, None, None)
+		(line, None)
 	} else {
 		if !plan_running || at.steps.is_empty() {
 			return None;
@@ -130,7 +116,7 @@ pub(crate) fn narrow_plan_bar(
 			div().flex_1().min_w_0().flex().child(Words::new(name.clone(), Role::Ui, tokens.text.one).named("lesson", "plan-current").cut())
 		});
 		let label = h_flex().flex_1().min_w_0().items_center().gap(px(8.)).child(div().flex_none().child(count)).children(title).into_any_element();
-		(label, map_key(), end_plan())
+		(label, map_key())
 	};
 
 	let lit = lit_share(at.lit, window, cx);
@@ -152,7 +138,7 @@ pub(crate) fn narrow_plan_bar(
 			.rounded(tokens.radius.raised)
 			.bg(bg)
 			.child(h_flex().flex_1().min_w_0().items_center().gap(px(8.)).child(dot).child(label_el))
-			.child(h_flex().flex_none().items_center().gap(px(6.)).children(map_el).children(end_el))
+			.children(map_el.map(|el| h_flex().flex_none().items_center().gap(px(6.)).child(el)))
 			.test_support()
 			.into_any_element(),
 	)

@@ -66,6 +66,7 @@ pub(crate) struct LessonSeen {
 	pub(crate) frame: WeakEntity<Frame>,
 	/// A chat in no space, from before every chat had one: read only until it is moved into one.
 	pub(crate) unsorted: bool,
+	pub(crate) resuming_plan: bool,
 }
 
 impl LessonSeen {
@@ -118,6 +119,7 @@ impl LessonSeen {
 			chat,
 			frame: model.frame.downgrade(),
 			unsorted: page.unsorted(),
+			resuming_plan: page.resuming_plan,
 		}
 	}
 

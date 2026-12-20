@@ -6,7 +6,7 @@ use gs_json::{Json, Obj, json};
 
 use super::{LessonPlanState, PlanStatuses, StepBar, TAGGING_TOOLS, is_plan_written, step_bar_from_statuses};
 use crate::contracts::chat::TOPIC_DONE_TOOL;
-use crate::messages::lesson_markers::PLAN_ENDED;
+use crate::messages::lesson_markers::{PLAN_ENDED, PLAN_RESUMED};
 use crate::messages::native_messages::PRACTICE_CONCLUDE_TOOL;
 use crate::messages::role::{Role, is_custom, is_ok_tool_result};
 use crate::messages::tool_calls;
@@ -425,6 +425,7 @@ fn next_topic_title(tree: &TreeIndex<'_>, node_id: &str, ended_stops: &HashSet<&
 fn has_plan_activity_before(messages: &[Json], before: usize) -> bool {
 	messages[..before].iter().any(|m| {
 		is_custom(m, PLAN_ENDED)
+			|| is_custom(m, PLAN_RESUMED)
 			|| (Role::Assistant.is(m)
 				&& tool_calls(m).any(|c| {
 					c["name"].as_str().is_some_and(|n| TAGGING_TOOLS.contains(&n))
@@ -493,6 +494,7 @@ pub(super) fn fold_plan_state(messages: &[Json], fallback_tree: Option<&Json>) -
 			stop: None,
 			shown_openers: Obj::new(),
 			step_bar,
+			resumable_end_index: None,
 			running_at: Vec::new(),
 		};
 	}
@@ -500,6 +502,8 @@ pub(super) fn fold_plan_state(messages: &[Json], fallback_tree: Option<&Json>) -
 	let initial_tree = if prelude.born_with_tree { prelude.app_study_tree.as_ref().or(fallback_tree) } else { None };
 	let mut running = prelude.born_with_tree;
 	let mut active = ActivePlan::new(initial_tree);
+	let mut paused: Option<ActivePlan<'_>> = None;
+	let mut resumable_end_index: Option<usize> = None;
 	let mut full = RecordScan::default();
 	let mut running_at = Vec::with_capacity(messages.len());
 
@@ -515,6 +519,8 @@ pub(super) fn fold_plan_state(messages: &[Json], fallback_tree: Option<&Json>) -
 		};
 		let mut tree_changed = false;
 		if let Some(tree) = plan_tree {
+			paused = None;
+			resumable_end_index = None;
 			if !running {
 				active.reset(i, tree);
 				tree_changed = true;
@@ -527,9 +533,23 @@ pub(super) fn fold_plan_state(messages: &[Json], fallback_tree: Option<&Json>) -
 			}
 			running = true;
 		} else if is_custom(m, PLAN_ENDED) {
-			running = false;
-			active.reset(i + 1, None);
+			if running {
+				paused = Some(std::mem::replace(&mut active, ActivePlan::new(None)));
+				active.start = i + 1;
+				running = false;
+				resumable_end_index = Some(i);
+			} else {
+				active.reset(i + 1, None);
+			}
 			running_at.push(false);
+			continue;
+		} else if is_custom(m, PLAN_RESUMED) {
+			if !running && let Some(prev) = paused.take() {
+				active = prev;
+				running = true;
+				resumable_end_index = None;
+			}
+			running_at.push(running);
 			continue;
 		}
 		full.feed(m);
@@ -546,6 +566,8 @@ pub(super) fn fold_plan_state(messages: &[Json], fallback_tree: Option<&Json>) -
 		active.set_tree(Some(tree));
 		active.rebuild_stays();
 	}
+	let has_resumable_tree = fallback_tree.is_some() || paused.as_ref().is_some_and(|p| p.tree_index.is_some());
+	let resumable_end_index = (!running && paused.is_some() && has_resumable_tree).then_some(resumable_end_index).flatten();
 	let statuses = if fallback_tree.is_some() { active.to_statuses() } else { PlanStatuses::default() };
 	let stop = active.build_stop(fallback_tree);
 	let finished = stop
@@ -560,6 +582,7 @@ pub(super) fn fold_plan_state(messages: &[Json], fallback_tree: Option<&Json>) -
 		stop,
 		shown_openers: full.shown_openers(),
 		step_bar,
+		resumable_end_index,
 		running_at,
 	}
 }

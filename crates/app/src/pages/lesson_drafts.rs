@@ -236,7 +236,6 @@ impl LessonModel {
 			is_homework,
 			problems: if is_homework { page.homework.problem_list.clone() } else { Vec::new() },
 			open_problem_number: page.homework.open_problem.as_ref().and_then(|p| p.number.clone()),
-			busy: page.busy() || page.sending || page.unsorted(),
 		})
 	}
 

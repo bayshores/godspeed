@@ -308,7 +308,7 @@ pub(crate) fn project_chat_with(raw: &Json, names: &dyn StepNames) -> LessonReco
 	let failed = failed_output_call_ids(messages);
 	// A lesson a key opened on a pick has started as surely as one opened on words.
 	let unstarted = !messages.iter().any(|m| Role::User.is(m) || Role::Assistant.is(m) || is_learner_pick(m));
-	let (items, wrote) = project_items(messages, &failed, (&plan_state.shown_openers, &plan.steps), space_id.as_deref(), names);
+	let (items, wrote) = project_items(messages, &failed, (&plan_state.shown_openers, &plan.steps), plan_state.resumable_end_index, space_id.as_deref(), names);
 	let kept = kept_sentences(&id, messages)
 		.into_iter()
 		.map(|entry| KeptItem {

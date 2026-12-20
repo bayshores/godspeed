@@ -56,7 +56,7 @@ To add a row:
 | Add or link a folder to a folderless space | Top bar | `ctl:head:add-folder` | `screens_one_window.rs` | learner | `link_space_folder` |
 | The right column beside a space's chat shows by itself while it has something (a plan or open problem, an open file, a deadline, the teacher's question or kept takeaways), gliding in and out, and is not there while it has nothing | Beside a space's chat | `reg:ow-right:switcher` | `screens_chat_first_shots.rs` | learner |  |
 | Right column Plan, File and Deadlines switcher (a tab with nothing to show is left out) | Beside a space's chat | `reg:ow-right:switcher` | `screens_chat_first_shots.rs` | learner |  |
-| End plan | Lesson | `ctl:lesson:end-plan` | `screens_chat_first_shots.rs` | learner |  |
+| End and resume a study plan (End plan in the Lesson More menu with a confirmation dialog, a 6-second floating Undo notice, and an inline "Study plan ended" card in the timeline with Resume plan) | Lesson More menu; chat timeline | `ctl:menu:lesson-end-plan`, `ctl:lesson:resume-plan` | `lesson_keys.rs`, `screens_chat_first_shots.rs` | learner |  |
 | Sync files across all spaces (pick spaces and files to keep searchable at 0 tokens or build facts, retry timed-out reads, rescan linked folders, or add, snooze or mute manual spaces) | Space tab menu | `ctl:menu:sync-space-files` | `screens_sync.rs` | learner |  |
 | Local topic and related-file links (linked searchable files with Build facts in Graph topic panels) | Graph | `ctl:graph:topic-build-facts` | `screens_graph.rs` | learner |  |
 | Find a chat or a file by name | The sidebar | `ctl:sidebar:find` | `screens_one_window.rs` | learner |  |

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use gpui_kit::SharedString;
 use gs_core::contracts::chat::{GRADE_ANSWER_TOOL, TOPIC_DONE_TOOL};
-use gs_core::messages::lesson_markers::OWN_TOOL_MARKER;
+use gs_core::messages::lesson_markers::{OWN_TOOL_MARKER, PLAN_ENDED, PLAN_RESUMED};
 use gs_core::messages::native_messages::{PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL, user_facing_text_of};
 use gs_core::messages::pending::is_question_tool;
 use gs_core::messages::role::{Role, is_custom, is_ok_tool_result};
@@ -101,6 +101,9 @@ pub(crate) enum RecordItem {
 	Demo(DemoArtifact),
 	/// One or more consecutive inline tool calls rendered in place between paragraphs.
 	ToolGroup(ToolGroupRecord),
+	/// Visible marker where the learner ended a study plan; only the latest resumable one offers
+	/// a `Resume plan` button.
+	PlanEnded { id: SharedString, can_resume: bool },
 }
 
 /// Appends one inline tool item to the trailing `RecordItem::ToolGroup` when consecutive, or starts
@@ -180,13 +183,14 @@ pub(super) fn project_items(
 	messages: &[Json],
 	failed: &HashSet<String>,
 	(openers, steps): (&Obj, &[PlanStep]),
+	resumable_end_index: Option<usize>,
 	space_id: Option<&str>,
 	names: &dyn StepNames,
 ) -> (Vec<RecordItem>, bool) {
 	let MessageIndex { calls, grades } = index_calls_and_grades(messages);
 	let mut items = Vec::new();
 	let mut wrote = false;
-	for msg in messages {
+	for (msg_idx, msg) in messages.iter().enumerate() {
 		match Role::of(msg) {
 			Some(Role::Assistant) => {
 				for text in user_facing_text_of(&msg["content"], Some(failed)) {
@@ -243,6 +247,13 @@ pub(super) fn project_items(
 					let spec = ToolCallSpec { call_id, tool_name, args: &details["input"], output: &details["output"], is_own: true, is_error };
 					push_tool_item(&mut items, build_tool_item(spec, space_id, names));
 				}
+			}
+			Some(Role::Custom) if is_custom(msg, PLAN_ENDED) => {
+				let id = msg["id"].opt_shared().unwrap_or_else(|| SharedString::from(format!("plan-ended-{msg_idx}")));
+				items.push(RecordItem::PlanEnded { id, can_resume: resumable_end_index == Some(msg_idx) });
+			}
+			Some(Role::Custom) if is_custom(msg, PLAN_RESUMED) => {
+				items.push(RecordItem::Aside(SharedString::from("Plan resumed")));
 			}
 			Some(Role::Custom) if is_custom(msg, "problem-dismissed") => {
 				let problem = calls.get(msg["details"]["problemCallId"].str_or_empty()).filter(|(name, _)| *name == PRACTICE_PROBLEM_TOOL);
@@ -500,5 +511,32 @@ mod tests {
 		assert!(second.items[0].input_is_code);
 		assert_eq!(second.items[1].tool_name.as_ref(), "plan_init");
 		assert!(second.items[1].is_error);
+	}
+
+	#[test]
+	fn project_chat_marks_only_latest_resumable_plan_ended_and_projects_plan_resumed() {
+		let tree = json!({ "nodes": [{ "id": "a", "title": "Sets" }, { "id": "b", "title": "Maps" }], "edges": [] });
+		let chat = json!({
+			"id": "chat_plan_end_proj",
+			"kind": "study",
+			"tree": tree,
+			"messages": [
+				{ "role": "user", "content": "Teach me", "timestamp": 1 },
+				{ "id": "pe_1", "role": "custom", "customType": PLAN_ENDED, "content": "[Plan ended]", "display": false, "timestamp": 2 },
+				{ "id": "pr_1", "role": "custom", "customType": PLAN_RESUMED, "content": "[Plan resumed]", "display": false, "timestamp": 3 },
+				{ "id": "pe_2", "role": "custom", "customType": PLAN_ENDED, "content": "[Plan ended]", "display": false, "timestamp": 4 }
+			]
+		});
+		let record = project_chat(&chat);
+		assert!(!record.plan_running);
+		assert_eq!(
+			record.items,
+			[
+				RecordItem::Learner("Teach me".into(), Vec::new()),
+				RecordItem::PlanEnded { id: "pe_1".into(), can_resume: false },
+				RecordItem::Aside("Plan resumed".into()),
+				RecordItem::PlanEnded { id: "pe_2".into(), can_resume: true },
+			]
+		);
 	}
 }

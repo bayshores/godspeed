@@ -317,6 +317,7 @@ impl LessonPage {
 				RecordItem::Visual(visual) => next_blocks.push(Block::Visual(visual)),
 				RecordItem::Demo(demo) => next_blocks.push(Block::Demo(demo)),
 				RecordItem::ToolGroup(group) => next_blocks.push(Block::ToolGroup(group)),
+				RecordItem::PlanEnded { id, can_resume } => next_blocks.push(Block::PlanEnded { id, can_resume }),
 			}
 		}
 		let persisted_len = next_blocks.len();

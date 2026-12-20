@@ -234,6 +234,7 @@ impl LessonPage {
 				}
 				self.discard_open_problem(cx);
 			}
+			LessonDialogKind::EndPlan => self.run_end_plan(window, cx),
 			LessonDialogKind::MoveSpace { picked } => {
 				if let Some(target) = picked.clone() {
 					self.run_move_space(target, window, cx);

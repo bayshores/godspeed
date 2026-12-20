@@ -19,6 +19,7 @@ pub(crate) mod move_offer;
 #[cfg(all(test, target_os = "macos"))]
 mod p3_tests;
 pub(crate) mod plan;
+pub(crate) mod plan_ended;
 pub(crate) mod plan_map;
 pub(crate) mod problem;
 pub(crate) mod record;
