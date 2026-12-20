@@ -158,9 +158,12 @@ fn walk(width: f32) -> (HeadlessAppContext, AnyWindowHandle) {
 			click_and_settle(&mut cx, window, control.clone());
 		}
 		assert_eq!(cx.update(|cx| frame.read(cx).place()), place, "after clicking {clicks:?} in a window {width} wide");
-		// Close any dialog opened by the step (Search chats, Keyboard shortcuts) before the next click.
-		cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
-		settle(&mut cx, window);
+		// Close any dialog opened by the step (Search chats, Keyboard shortcuts) before the next
+		// click; leave Graph open so the following step tests closing it via its top-bar toggle.
+		if !matches!(place, Place::Space { page: SpacePage::Graph, .. }) {
+			cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
+			settle(&mut cx, window);
+		}
 	}
 	(cx, window)
 }

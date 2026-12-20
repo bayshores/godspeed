@@ -7,6 +7,7 @@
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, PlatformInput, SharedString, point, px, size};
 use gs_base::clock;
+use gs_core::session::tool_activity::ToolCategory;
 
 use super::lesson_fixture::{CHAT_ID, SPACE, after_choice_record, plain_chat_record};
 use super::lesson_views::{load_arrival, play_for};
@@ -23,6 +24,7 @@ use crate::os::haptic::taps;
 use crate::pages::Place;
 use crate::pages::lesson::LessonPage;
 use crate::records::lesson::{LessonPlan, PlanStep, StepJump};
+use crate::records::lesson_items::{RecordItem, ToolCallItem, ToolGroupRecord};
 
 fn sixteen_step_branching_plan() -> LessonPlan {
 	let titles = [
@@ -433,4 +435,101 @@ fn fast_click_never_sticks_drag_preserves_inline_map_presence_and_mid_settle_reg
 	let_go(&mut cx, window, grab_at);
 	settle(&mut cx, window);
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "mid-settle regrab asked frames at rest");
+}
+
+/// Combined 5-track smoke check: unified Space Sky behind floating glass panels, duplicate title
+/// hidden then distinct topic title shown, compacted 3-row Plan card revealing the inline Plan
+/// map below, and an inline collapsible glass tool row (collapsed and unfolded) in the chat stream.
+#[test]
+fn combined_five_tracks_render_harmoniously_at_1440_and_2200() {
+	let tool_group = ToolGroupRecord {
+		first_call_id: "call_pack5_1".into(),
+		items: vec![
+			ToolCallItem {
+				call_id: "call_pack5_1".into(),
+				tool_name: "read_space".into(),
+				category: ToolCategory::Space,
+				running_label: "Looking at Probability".into(),
+				settled_label: "Checked Probability".into(),
+				running: false,
+				is_error: false,
+				input_preview: Some("Probability".into()),
+				input_is_code: false,
+				copy_text: None,
+				output_preview: Some("Topics: 12\nFiles: 3".into()),
+				output_trimmed: false,
+			},
+			ToolCallItem {
+				call_id: "call_pack5_2".into(),
+				tool_name: "read_passage".into(),
+				category: ToolCategory::File,
+				running_label: "Reading Lecture 4.pdf".into(),
+				settled_label: "Read Lecture 4.pdf".into(),
+				running: false,
+				is_error: false,
+				input_preview: Some("Lecture 4.pdf, p. 4".into()),
+				input_is_code: false,
+				copy_text: None,
+				output_preview: Some("Bayes' rule: P(A|B) = P(B|A) P(A) / P(B).".into()),
+				output_trimmed: false,
+			},
+		],
+	};
+
+	// 1. 1440x900: unified Sky + duplicate title ("Probability") hidden + compact 3-row Plan + inline map + collapsed inline tool row.
+	let (mut cx, window, frame, page) = open_plan(1440., 900., ten_step_branching_plan(), true);
+	let make_record = |title: &str| {
+		let mut r = plain_chat_record(CHAT_ID, title, Some(SPACE), false);
+		r.plan_running = true;
+		r.plan = ten_step_branching_plan();
+		r.items = vec![
+			RecordItem::Learner("Walk me through Bayes' rule and differentiation rules.".into(), Vec::new()),
+			RecordItem::Teacher("Let me check your space and lecture notes first.".into()),
+			RecordItem::ToolGroup(tool_group.clone()),
+			RecordItem::Teacher("Start with the joint probability $P(A \\cap B) = P(A \\mid B) P(B)$, then invert to get Bayes' rule.".into()),
+		];
+		r
+	};
+	cx.update(|cx| {
+		frame.update(cx, |f, cx| f.set_plan_card_size(PlanCardSize::new(true, 3), cx));
+		page.update(cx, |p, cx| p.apply_record(make_record("Introduction to probability and statistical inference"), false, cx));
+	});
+	play_for(&mut cx, window, 450);
+	settle(&mut cx, window);
+	assert!(bounds_of(&mut cx, window, ctl("head", "title")).is_none(), "duplicate space title must be hidden");
+	assert!(bounds_of(&mut cx, window, ctl("head", "more")).is_some(), "More key stays visible when duplicate title hides");
+	assert!(bounds_of(&mut cx, window, reg("ow-right:plan-map")).is_some(), "inline Plan map shows under compacted 3-row Plan card");
+	assert!(bounds_of(&mut cx, window, ctl("lesson", "tool-group-2")).is_some(), "inline glass tool row must render");
+	let breaches = check_frame_rules(&mut cx, window, Width::Wide);
+	assert!(breaches.is_empty(), "combined hidden-title 1440 breaches:\n{}", breaches.join("\n"));
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "combined hidden-title 1440 asked frames at rest");
+	headless::save_picture(&mut cx, window, "pack5-combined-hidden-title-1440");
+
+	// 2. Distinct topic title fades in + unfold the inline glass tool row in place.
+	cx.update(|cx| page.update(cx, |p, cx| p.apply_record(make_record("Bayes' rule and limits"), false, cx)));
+	play_for(&mut cx, window, 350);
+	settle(&mut cx, window);
+	assert!(bounds_of(&mut cx, window, ctl("head", "title")).is_some(), "distinct topic title must appear");
+	click_in_sight(&mut cx, window, ctl("lesson", "tool-group-2"));
+	play_for(&mut cx, window, 350);
+	settle(&mut cx, window);
+	let breaches = check_frame_rules(&mut cx, window, Width::Wide);
+	assert!(breaches.is_empty(), "combined distinct-unfolded 1440 breaches:\n{}", breaches.join("\n"));
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "combined distinct-unfolded 1440 asked frames at rest");
+	headless::save_picture(&mut cx, window, "pack5-combined-distinct-unfolded-1440");
+
+	// 3. 2200x1300 floating pair: unified Sky visible all around + distinct title + compact Plan + inline Plan map + inline tool row.
+	let (mut cx, window, frame, page) = open_plan(2200., 1300., ten_step_branching_plan(), true);
+	cx.update(|cx| {
+		frame.update(cx, |f, cx| f.set_plan_card_size(PlanCardSize::new(true, 3), cx));
+		page.update(cx, |p, cx| p.apply_record(make_record("Bayes' rule and limits"), false, cx));
+	});
+	play_for(&mut cx, window, 450);
+	settle(&mut cx, window);
+	assert!(bounds_of(&mut cx, window, reg("ow-right:plan-map")).is_some(), "inline Plan map shows at 2200x1300");
+	assert!(bounds_of(&mut cx, window, ctl("lesson", "tool-group-2")).is_some(), "inline tool row shows at 2200x1300");
+	let breaches = check_frame_rules(&mut cx, window, Width::VeryWide);
+	assert!(breaches.is_empty(), "combined floating 2200 breaches:\n{}", breaches.join("\n"));
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "combined floating 2200 asked frames at rest");
+	headless::save_picture(&mut cx, window, "pack5-combined-floating-2200");
 }
