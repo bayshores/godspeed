@@ -82,7 +82,12 @@ pub(crate) fn choices(page: &Entity<LessonPage>, asking: &Asking, busy: bool, wi
 		.iter()
 		.enumerate()
 		.map(|(at, option)| {
-			let picked = asking.is_picked(at);
+			let picked = match &asking.sent {
+				Some((Answer::Picked(p), _)) => *p == at,
+				Some((Answer::PickedMany(ps), _)) => ps.contains(&at),
+				Some(_) => false,
+				None => asking.is_picked(at),
+			};
 			let mark = match judged {
 				Some(((Answer::Picked(p), Verdict::Right), _)) if *p == at => Mark::Right,
 				Some(((Answer::Picked(p), _), _)) if *p == at => Mark::Wrong,

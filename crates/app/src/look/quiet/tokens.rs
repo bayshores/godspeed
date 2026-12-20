@@ -12,13 +12,17 @@ use crate::look::ground::{Ground, start_gray};
 use crate::look::tint;
 use crate::look::tokens::{BarTones, ByWidth, DialogLook, Fonts, Radii, Ring, Sizes, Spacing, SpaceColors, Status, Surfaces, TextTiers, Tokens, TypeRole, TypeScale, hex};
 
+/// Semantic status hex values shared by `Status` tokens and tinted glass rims.
+const STATUS_RIGHT: u32 = 0x86d4a0;
+const STATUS_WRONG: u32 = 0xff9d90;
+
 /// The glass look: every surface is white or black at an alpha over the window's fog, and every
 /// word is the open space's words color (`look::tint::words`) at an alpha.
 pub(crate) fn tokens() -> Tokens {
 	let color = tint::space_color(None);
 	let text = words(color);
-	let right = hex(0x86d4a0);
-	let wrong = hex(0xff9d90);
+	let right = hex(STATUS_RIGHT);
+	let wrong = hex(STATUS_WRONG);
 	let soon = hex(0xe9c75c);
 	let highlight = hex(0xd8c25a).opacity(0.28);
 	let bar = bar(&text, highlight, (right, soon));
@@ -185,8 +189,8 @@ pub(crate) fn glass_looks(color: Hsla, frost: f32) -> GlassLooks {
 	let frost = frost_gray(frost);
 	let key = |fill: Hsla, tint: Option<Hsla>, rim: Option<Rim>, radius: f32| Glass { frost, ..part(fill, KEY_LIGHT, tint, rim, radius) };
 	let tile = key(white(TILE_WHITE), None, rim(0.24, 0.06), 10.);
-	let right = hex(0x86d4a0);
-	let wrong = hex(0xff9d90);
+	let right = hex(STATUS_RIGHT);
+	let wrong = hex(STATUS_WRONG);
 	GlassLooks {
 		tile,
 		lit: key(white(0.145), trace, rim(0.28, 0.08), 10.),

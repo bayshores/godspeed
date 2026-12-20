@@ -23,8 +23,19 @@ pub(super) fn verdict_ink(base: Hsla, surface: Hsla, tokens: &Tokens) -> Hsla {
 
 /// Glass-native verdict chip for settled answered cards and "From earlier" review cards.
 pub(super) fn verdict_chip(verdict: Verdict, name: &str, opacity: f32, cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let (chip_glass, fg, glyph) = match verdict {
+	let (chip_glass, fg, glyph) = chip_style(verdict, &cx.look().tokens);
+	chip_shell(chip_glass, fg, glyph, verdict.word(), name, opacity, cx)
+}
+
+/// Glass-native outcome chip for a concluded homework or practice problem card.
+pub(super) fn outcome_chip(label: &'static str, solved: bool, name: &str, cx: &App) -> AnyElement {
+	let verdict = if solved { Verdict::Right } else { Verdict::Skipped };
+	let (chip_glass, fg, glyph) = chip_style(verdict, &cx.look().tokens);
+	chip_shell(chip_glass, fg, glyph, label, name, 1., cx)
+}
+
+fn chip_style(verdict: Verdict, tokens: &Tokens) -> (Glass, Hsla, Option<(PixelGlyph, f32)>) {
+	match verdict {
 		Verdict::Right => {
 			let g = Glass { radius: tokens.radius.block, ..tokens.glass.right };
 			(g, verdict_ink(tokens.status.right, glass::as_drawn(g), tokens), Some((PixelGlyph::Check, 12.)))
@@ -46,21 +57,7 @@ pub(super) fn verdict_chip(verdict: Verdict, name: &str, opacity: f32, cx: &App)
 			let g = Glass { fill: tokens.surface.selected, rim: None, radius: tokens.radius.block, ..tokens.glass.card };
 			(g, verdict_ink(tokens.text.two, tokens.surface.selected, tokens), None)
 		}
-	};
-	chip_shell(chip_glass, fg, glyph, verdict.word(), name, opacity, cx)
-}
-
-/// Glass-native outcome chip for a concluded homework or practice problem card.
-pub(super) fn outcome_chip(label: &'static str, solved: bool, name: &str, cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let (chip_glass, fg, glyph) = if solved {
-		let g = Glass { radius: tokens.radius.block, ..tokens.glass.right };
-		(g, verdict_ink(tokens.status.right, glass::as_drawn(g), tokens), Some((PixelGlyph::Check, 12.)))
-	} else {
-		let g = Glass { fill: tokens.surface.selected, rim: None, radius: tokens.radius.block, ..tokens.glass.card };
-		(g, verdict_ink(tokens.text.two, tokens.surface.selected, tokens), None)
-	};
-	chip_shell(chip_glass, fg, glyph, label, name, 1., cx)
+	}
 }
 
 fn chip_shell(chip_glass: Glass, fg: Hsla, glyph: Option<(PixelGlyph, f32)>, label: &'static str, name: &str, opacity: f32, cx: &App) -> AnyElement {

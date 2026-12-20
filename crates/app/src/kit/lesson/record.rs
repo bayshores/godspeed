@@ -1,6 +1,6 @@
 //! What the reading column keeps of the learner's side: their own words as a plate at the right,
-//! collapsible 1-line `.lh-well` answered cards with subtle wash flash on submit, solid verdict
-//! chips, and smooth height-glide thinking rows with rotating `PixelIcon::Chevron`.
+//! collapsible 1-line answered cards with subtle wash flash on submit, glass verdict chips, and
+//! smooth height-glide thinking rows with rotating `PixelIcon::Chevron`.
 
 use std::ops::Range;
 use std::time::Duration;

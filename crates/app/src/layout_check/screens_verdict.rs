@@ -3,24 +3,32 @@
 //! ungraded/written non-judging, and settled answered cards).
 
 use std::path::PathBuf;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, ElementId, HeadlessAppContext, px, size};
+use gpui_kit::{AnyWindowHandle, AppContext as _, ElementId, HeadlessAppContext, px, size};
 use gs_base::clock;
+use gs_base::config::Paths;
+use gs_base::ids;
 use gs_json::json;
 
+use super::hover_contrast::PANEL_WORDS_FLOOR;
 use super::lesson_fixture::{CHAT_ID, choice_question, choice_right, typed_question};
-use super::pixels::{middle_tone, pixels_in};
+use super::looks;
+use super::pixels::{middle_tone, pixel_contrast, pixels_in};
 use super::screens_chat_first_shots::{open_space_chat, space_chat_record};
+use super::screens_one_window::one_window_snapshot;
 use super::screens_questions::multi_choice_question;
-use super::{check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, views};
+use super::{check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, open_whole_in, settle, views};
 use crate::derive::lesson::Verdict;
+use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
 use crate::look::compose::Width;
 use crate::pages::Place;
 use crate::pages::lesson::Waits;
+use crate::records::feed::tests::RUNTIME;
 use crate::records::lesson_items::{AnsweredRecord, RecordItem};
 use crate::records::lesson_questions::build_pending_question;
 
@@ -336,4 +344,159 @@ fn verdict_respects_reduce_motion_with_zero_frames_at_rest() {
 	let at_end = cx.update_window(window, |_, window, _| window.find(verdict_id).bounds()).unwrap();
 	assert_eq!(at_start, at_end, "Reduce Motion must not slide the verdict label");
 	assert_clean(&mut cx, window, 1440., "verdict-reduce-motion");
+}
+
+struct TempDir(PathBuf);
+
+impl Drop for TempDir {
+	fn drop(&mut self) {
+		let _ = std::fs::remove_dir_all(&self.0);
+	}
+}
+
+#[test]
+fn failed_async_choice_submit_rolls_back_sent_and_judged() {
+	let made = std::env::temp_dir().join(format!("gs-verdict-rollback-{}", ids::uuid()));
+	for folder in ["data", "home", "tmp"] {
+		std::fs::create_dir_all(made.join(folder)).unwrap();
+	}
+	let root = TempDir(std::fs::canonicalize(&made).unwrap());
+	LazyLock::force(&RUNTIME);
+	let app = gs_services::App::new(Paths::new(root.0.join("data"), root.0.join("home"), root.0.join("tmp"), root.0.clone()), None);
+	let mut cx = headless::context();
+	cx.allow_parking();
+	let (window, frame) = headless::open(&mut cx, size(px(1440.), px(900.)), |window, cx| cx.new(|cx| Frame::new(app, window, cx)));
+	settle(&mut cx, window);
+
+	let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
+	let mut record = space_chat_record(Some(choice_question()), None);
+	record.id = "chat_missing_for_rollback".into();
+	cx.update(|cx| {
+		frame.update(cx, |f, cx| f.open_at(Place::SavedLesson("chat_missing_for_rollback".into()), cx));
+		lesson.update(cx, |p, cx| p.apply_record(record, false, cx));
+	});
+	settle(&mut cx, window);
+
+	let right = choice_right();
+	click_and_settle(&mut cx, window, ctl("lesson", &format!("choice-{right}")));
+	cx.update_window(window, |_, window, cx| window.click(ctl("lesson", "answer"), cx)).unwrap();
+	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+
+	let optimistic = cx.update(|cx| match &lesson.read(cx).waits {
+		Waits::Asking(a) => (a.sent.is_some(), a.judged.is_some()),
+		_ => (false, false),
+	});
+	assert_eq!(optimistic, (true, true), "graded submit must set sent and judged optimistically");
+
+	let mut rolled_back = false;
+	for _ in 0..200 {
+		cx.background_executor.advance_clock(Duration::from_millis(20));
+		cx.run_until_parked();
+		let _ = cx.update_window(window, |_, window, cx| window.render_frame(cx));
+		if cx.update(|cx| lesson.read(cx).failure.is_some()) {
+			rolled_back = true;
+			break;
+		}
+		std::thread::sleep(Duration::from_millis(10));
+	}
+	assert!(rolled_back, "async send_input against a missing chat must fail and set page.failure");
+	settle(&mut cx, window);
+
+	let after = cx.update(|cx| match &lesson.read(cx).waits {
+		Waits::Asking(a) => (a.sent.is_none(), a.judged.is_none()),
+		_ => (false, false),
+	});
+	assert_eq!(after, (true, true), "TurnRollback::clear_sent must clear both sent and judged on send failure");
+	assert!(shows(&mut cx, window, ctl("lesson", &format!("choice-{right}"))), "choices must unlock after send failure rollback");
+}
+
+#[test]
+fn dont_know_on_graded_choice_reveals_right_immediately_without_fixture_verdict() {
+	let now = clock::now_ms();
+	let (mut cx, window, frame) = open_space_chat(1440., 900., now, Some(choice_question()));
+	let right = choice_right();
+	let wrong = (right + 1) % 4;
+	// Pick a wrong option first, then choose "I don't know" to ensure choices derive picked state
+	// from asking.sent rather than stale picked_all.
+	click_and_settle(&mut cx, window, ctl("lesson", &format!("choice-{wrong}")));
+	cx.update(|cx| {
+		let lesson = frame.read(cx).lesson().clone();
+		lesson.update(cx, |p, cx| p.dont_know(cx));
+	});
+	for _ in 0..20 {
+		cx.background_executor.advance_clock(Duration::from_millis(20));
+		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+	}
+
+	assert!(cx.update(|cx| matches!(&frame.read(cx).lesson().read(cx).waits, Waits::Asking(a) if a.judged.is_some())));
+	assert!(shows(&mut cx, window, ElementId::Name("txt:lesson:answer-was".into())), "I don't know line missing");
+	assert!(!shows(&mut cx, window, ElementId::Name(format!("txt:lesson:choice-{wrong}-verdict").into())), "stale pre-click pick must not show a Wrong verdict label on I don't know");
+
+	let right_px = plate_tone(&mut cx, window, &format!("lesson:choice-{right}"));
+	assert!(
+		right_px.0[1] > right_px.0[0].saturating_add(10),
+		"right choice must reveal emerald on I don't know, got rgb({},{},{})",
+		right_px.0[0],
+		right_px.0[1],
+		right_px.0[2]
+	);
+	let breaches = check_frame_rules(&mut cx, window, Width::Wide);
+	assert!(breaches.is_empty(), "dont-know-graded breaches:\n{}", breaches.join("\n"));
+}
+
+#[test]
+fn judged_choices_hold_layout_across_narrow_and_medium_widths() {
+	let now = clock::now_ms();
+	let right = choice_right();
+	let wrong = (right + 2) % 4;
+	for (width, class) in [(640., Width::Narrow), (960., Width::Medium), (1100., Width::Medium)] {
+		for (label, pick) in [("right", right), ("wrong", wrong)] {
+			let (mut cx, window, _) = open_space_chat(width, 900., now, Some(choice_question()));
+			click_and_settle(&mut cx, window, ctl("lesson", &format!("choice-{pick}")));
+			cx.update_window(window, |_, window, cx| window.click(ctl("lesson", "answer"), cx)).unwrap();
+			for _ in 0..20 {
+				cx.background_executor.advance_clock(Duration::from_millis(20));
+				cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+			}
+			assert!(shows(&mut cx, window, ElementId::Name(format!("txt:lesson:choice-{pick}-verdict").into())), "{label} verdict missing at {width}");
+			let breaches = check_frame_rules(&mut cx, window, class);
+			assert!(breaches.is_empty(), "verdict-{label}-{width} breaches:\n{}", breaches.join("\n"));
+			if (width - 640.).abs() < 1. && label == "right" {
+				export_shot(&mut cx, window, "verdict-right-narrow-640");
+			}
+		}
+	}
+}
+
+#[test]
+fn active_picked_right_verdict_label_clears_panel_contrast_on_dark_and_bright_looks() {
+	let now = clock::now_ms();
+	let right = choice_right();
+	let looks_all = looks::all();
+	for name in ["fog-start-blue", "fog-lightest-least-lightest", "picture-bright-least-green"] {
+		let look = looks_all.iter().find(|l| l.name == name).unwrap_or_else(|| panic!("missing look {name}"));
+		let (mut cx, window, frame) = open_whole_in(size(px(1440.), px(900.)), |_| look.recolor(one_window_snapshot(now, 4, true, false)), Place::SavedLesson(CHAT_ID.into()));
+		look.apply(&mut cx, window, &frame, None);
+		let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
+		cx.update(|cx| lesson.update(cx, |p, cx| p.apply_record(space_chat_record(Some(choice_question()), None), false, cx)));
+		settle(&mut cx, window);
+		click_and_settle(&mut cx, window, ctl("lesson", &format!("choice-{right}")));
+		cx.update_window(window, |_, window, cx| window.click(ctl("lesson", "answer"), cx)).unwrap();
+		for _ in 0..20 {
+			cx.background_executor.advance_clock(Duration::from_millis(20));
+			cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+		}
+		let id = ElementId::Name(format!("txt:lesson:choice-{right}-verdict").into());
+		let bounds = cx.update_window(window, |_, window, _| window.find(id).bounds()).unwrap();
+		let pic = headless::picture(&mut cx, window, &format!("verdict-right-contrast-{name}"));
+		let pixels = pixels_in(&pic, bounds);
+		let ground = middle_tone(pixels.clone()).expect("verdict label ground pixels");
+		let (ratio, ink) = pixels.into_iter().map(|p| (pixel_contrast(p, ground), p)).max_by(|a, b| a.0.total_cmp(&b.0)).expect("verdict label ink pixel");
+		assert!(
+			ratio >= PANEL_WORDS_FLOOR,
+			"{name}: active picked Right verdict label contrast {ratio:.2} under {PANEL_WORDS_FLOOR} (ink {:?} on {:?})",
+			&ink.0[..3],
+			&ground.0[..3]
+		);
+	}
 }
