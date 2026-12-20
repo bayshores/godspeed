@@ -13,6 +13,7 @@ use std::sync::Arc;
 use gs_base::events::EventKind;
 use gs_base::{clock, ids};
 use gs_core::contracts::space::base_name;
+use gs_core::messages::chat_record::topic_title_from_plan;
 use gs_core::session::jobs::{JobKind, job_status_line};
 use gs_core::session::lesson_steps::{LessonCall, lesson_call, pdf_progress};
 use gs_core::session::teacher_steps::{TeacherStep, keep_step, own_tool_input_step};
@@ -139,6 +140,27 @@ fn set_writing(app: &App, chat_id: &str, writing: bool) {
 	}
 }
 
+/// Replaces a chat's blank, generic, or space-duplicate title with the first distinct topic in its
+/// study plan. Returns `true` when the chat was renamed.
+pub(crate) fn sync_chat_title_from_plan(app: &App, chat_id: &str) -> bool {
+	let Some(chat) = app.stores.chats.get_chat(chat_id) else { return false };
+	let Some(tree) = chat.get("tree").filter(|t| !t.is_null()) else { return false };
+	let space_name = chat["spaceId"]
+		.as_str()
+		.and_then(|id| app.stores.spaces.get_space(id))
+		.and_then(|space| space["name"].as_str().map(str::to_owned));
+	let Some(topic) = topic_title_from_plan(chat["title"].str_or_empty(), space_name.as_deref(), tree) else {
+		return false;
+	};
+	match app.stores.chats.rename_chat(chat_id, &topic) {
+		Ok(_) => true,
+		Err(err) => {
+			eprintln!("[chat {chat_id}] could not update title from plan: {err}");
+			false
+		}
+	}
+}
+
 /// Hears the turn run godspeed's tools: a step per tool call, or a plan update.
 pub(super) fn listener(app: &Arc<App>, chat_id: &str, space_id: Option<&str>) -> Listener {
 	let (app, chat_id, space_id) = (Arc::downgrade(app), chat_id.to_owned(), space_id.map(str::to_owned));
@@ -169,6 +191,9 @@ pub(super) fn listener(app: &Arc<App>, chat_id: &str, space_id: Option<&str>) ->
 			},
 			AgentEvent::ToolExecutionEnd { tool_name, is_error, .. } => {
 				clear_reading(&app, &chat_id);
+				if !*is_error && tool_name == "plan_init" {
+					sync_chat_title_from_plan(&app, &chat_id);
+				}
 				if !*is_error && matches!(tool_name.as_str(), "plan_init" | "plan_update" | "post_problems" | "topic_done") {
 					app.events.emit(EventKind::RecordChanged, json!({ "chatId": &chat_id }));
 				}
@@ -540,6 +565,33 @@ mod tests {
 		assert_eq!(record_events.len(), 4);
 		assert!(record_events.iter().all(|e| e.payload["chatId"] == json!(chat)));
 		drop(guard);
+	}
+
+	#[test]
+	fn plan_init_renames_duplicate_chat_to_first_distinct_topic_and_preserves_custom_titles() {
+		let root = scratch_dir("turn-work-plan-title");
+		let app = test_app(&root);
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "Machine Learning" })).unwrap()["id"].str_or_empty().to_owned();
+		let dup = app.stores.chats.create_chat("Machine Learning", Some("study"), Some(&space_id), None, &[]).unwrap()["id"].str_or_empty().to_owned();
+		let custom = app.stores.chats.create_chat("My exam prep", Some("study"), Some(&space_id), None, &[]).unwrap()["id"].str_or_empty().to_owned();
+		let tree = json!({
+			"nodes": [
+				{ "id": "intro", "title": "Machine Learning" },
+				{ "id": "vecs", "title": "Vectors and matrices" },
+				{ "id": "grad", "title": "Gradient descent" },
+			],
+			"edges": [{ "from": "intro", "to": "vecs" }, { "from": "vecs", "to": "grad" }],
+		});
+		app.stores.chats.save_tree(&dup, &tree).unwrap();
+		app.stores.chats.save_tree(&custom, &tree).unwrap();
+
+		let listen_dup = listener(&app, &dup, Some(&space_id));
+		listen_dup(&AgentEvent::ToolExecutionEnd { tool_call_id: "c_plan_dup".to_owned(), tool_name: "plan_init".to_owned(), output: None, is_error: false });
+		assert_eq!(app.stores.chats.get_chat(&dup).unwrap()["title"].as_str(), Some("Vectors and matrices"));
+
+		let listen_custom = listener(&app, &custom, Some(&space_id));
+		listen_custom(&AgentEvent::ToolExecutionEnd { tool_call_id: "c_plan_custom".to_owned(), tool_name: "plan_init".to_owned(), output: None, is_error: false });
+		assert_eq!(app.stores.chats.get_chat(&custom).unwrap()["title"].as_str(), Some("My exam prep"));
 	}
 
 	#[tokio::test]

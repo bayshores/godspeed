@@ -16,6 +16,7 @@ use super::lit::lit_glass;
 use super::menus::space_more_control;
 use super::super::lesson_head::lesson_bar_crumb;
 use super::super::mock::{mock_bar_crumb, mock_bar_crumb_fixed};
+use crate::derive::lesson::hide_duplicate_chat_title;
 use crate::frame::Frame;
 use crate::kit::bar_tile::{self, INSIDE_GAP, PAD_X};
 use crate::kit::glass::{self, Squeeze};
@@ -36,6 +37,8 @@ pub(super) struct Tab {
 	pub(super) open: bool,
 	/// The open tab holds the crumb of where the learner is inside it.
 	pub(super) crumb: bool,
+	/// The open tab's lesson crumb hides its duplicate title and renders only `⋮`.
+	pub(super) crumb_hidden: bool,
 	/// The words after the name: "2 New", "3 days".
 	pub(super) tags: Vec<Tag>,
 	/// How much of the open space's `⋮` room shows, 0 to 1, on its way with the tags.
@@ -105,12 +108,27 @@ fn name_cap(open: bool, look: TabLook) -> f32 {
 	tab - 2. * PAD_X
 }
 
+/// Whether the open tab's lesson crumb hides its duplicate title (leaving only `⋮`). Unsorted
+/// chats (`!in_tab`) and active rename fields always show.
+fn lesson_crumb_hidden(parts: &FrameParts, in_tab: bool, cx: &App) -> bool {
+	if !in_tab {
+		return false;
+	}
+	let Head::Lesson { space: Some(space), lesson, .. } = &parts.head else {
+		return false;
+	};
+	let state = lesson.read(cx);
+	state.panels.rename.is_none() && hide_duplicate_chat_title(state.title(), &space.name, space.unnamed)
+}
+
 /// The tabs in the bar's order: each open space, its name at its least until the row shares out its
 /// room. The tags a look has no room for are kept, leaving, so they travel out as the look changes.
 pub(super) fn tabs(parts: &FrameParts, open_space: Option<&str>, crumb_in_space: bool, look: TabLook, window: &Window, cx: &App) -> Vec<Tab> {
+	let hide_crumb = crumb_in_space && lesson_crumb_hidden(parts, true, cx);
 	parts.spaces.iter().map(|space| {
 		let open = open_space == Some(space.id.as_ref());
 		let crumb = open && crumb_in_space;
+		let crumb_hidden = crumb && hide_crumb;
 		let no_room = look.compact || crumb || (look.session_crumb && !open);
 		let fresh = parts.new_files.get(&space.id).copied().unwrap_or_default();
 		let mut tags = Vec::new();
@@ -124,28 +142,34 @@ pub(super) fn tabs(parts: &FrameParts, open_space: Option<&str>, crumb_in_space:
 		// Its width in Medium, rounded up a point, so pixel snapping never cuts a name that fits.
 		let whole = f32::from(bar_width_of(&space.name, Role::Ui, true, window, cx)).ceil() + 1.;
 		let name_rooms = (whole.min(name_cap(open, look)), whole.min(name_cap(open, TabLook { compact: true, ..look })));
-		Tab { key: format!("space:{}", space.id).into(), space: space.clone(), open, crumb, tags, more: 0., name_rooms, name_w: name_rooms.1 }
+		Tab { key: format!("space:{}", space.id).into(), space: space.clone(), open, crumb, crumb_hidden, tags, more: 0., name_rooms, name_w: name_rooms.1 }
 	})
 	.collect()
 }
 
 /// The least room the fold keeps for the open tab's crumb, before other tabs fold; any room left
 /// over is the crumb's too.
-fn crumb_room(look: TabLook) -> f32 {
-	if look.compact { 220. } else { 280. }
+fn crumb_room(tab: &Tab, look: TabLook) -> f32 {
+	if tab.crumb_hidden {
+		BAR_MORE_W
+	} else if look.compact {
+		220.
+	} else {
+		280.
+	}
 }
 
 /// A tab's width as the fold counts it with its name `name` points: its name, the part of its tags
 /// and `⋮` that shows, or `at_rest` that will show, and the room kept for a crumb.
 pub(super) fn width(tab: &Tab, look: TabLook, name: f32, at_rest: bool, window: &Window, cx: &App) -> f32 {
-	width_with(tab, name, crumb_room(look), at_rest, window, cx)
+	width_with(tab, name, crumb_room(tab, look), at_rest, window, cx)
 }
 
 /// A tab's width with its name at its least, its tags and `⋮` at rest, and `crumb` points for its
 /// crumb when it holds one: what the bar counts when it picks one line or two, so it picks once for
 /// each change.
 pub(super) fn rest_width(tab: &Tab, crumb: f32, window: &Window, cx: &App) -> f32 {
-	width_with(tab, tab.name_rooms.1, crumb, true, window, cx)
+	width_with(tab, tab.name_rooms.1, if tab.crumb_hidden { BAR_MORE_W } else { crumb }, true, window, cx)
 }
 
 fn width_with(tab: &Tab, name: f32, crumb: f32, at_rest: bool, window: &Window, cx: &App) -> f32 {
@@ -293,6 +317,9 @@ const LINK_FLOOR: f32 = 24.;
 /// The parts of the open tab's crumb that cannot shrink and whether it carries a lesson's `⋮`.
 fn crumb_fixed(parts: &FrameParts, (show_lesson_crumb, in_tab): (bool, bool), window: &Window, cx: &App) -> Option<(f32, bool)> {
 	let has_more = show_lesson_crumb && matches!(parts.head, Head::Lesson { .. });
+	if has_more && lesson_crumb_hidden(parts, in_tab, cx) {
+		return Some((BAR_MORE_W, true));
+	}
 	let sep_w = if in_tab { f32::from(bar_width_of("›", Role::Ui, false, window, cx)) + CRUMB_GAP } else { 0. };
 	let inner = match &parts.head {
 		Head::Lesson { .. } if show_lesson_crumb => BAR_MORE_W + if in_tab { 0. } else { PAD_X - 8. },
@@ -307,6 +334,9 @@ fn crumb_fixed(parts: &FrameParts, (show_lesson_crumb, in_tab): (bool, bool), wi
 /// its link at its floor and its compact padding.
 pub(super) fn crumb_least(parts: &FrameParts, (show_lesson_crumb, in_tab): (bool, bool), window: &Window, cx: &App) -> f32 {
 	let Some((fixed, has_more)) = crumb_fixed(parts, (show_lesson_crumb, in_tab), window, cx) else { return 0. };
+	if has_more && lesson_crumb_hidden(parts, in_tab, cx) {
+		return fixed;
+	}
 	fixed + LINK_FLOOR + if has_more { 0. } else { 8. }
 }
 
@@ -315,8 +345,9 @@ pub(super) fn crumb_least(parts: &FrameParts, (show_lesson_crumb, in_tab): (bool
 /// look's, so what stands after it moves there and never jumps.
 pub(super) fn active_crumb(parts: &FrameParts, ink: Hsla, opacity: f32, (wide, show_lesson_crumb, in_tab): (f32, bool, bool), window: &mut Window, cx: &mut App) -> Option<Div> {
 	let (fixed, has_more) = crumb_fixed(parts, (show_lesson_crumb, in_tab), window, cx)?;
+	let hidden = has_more && lesson_crumb_hidden(parts, in_tab, cx);
 	let inner = match &parts.head {
-		Head::Lesson { lesson, .. } if show_lesson_crumb => lesson_bar_crumb(lesson, ink, wide, in_tab, window, cx),
+		Head::Lesson { lesson, .. } if show_lesson_crumb => lesson_bar_crumb(lesson, ink, wide, in_tab, hidden, window, cx),
 		Head::Deadline(info) => deadline_crumb(info, ink, wide),
 		Head::Mock { mock, .. } => mock_bar_crumb(&parts.frame, mock, ink, wide, window, cx),
 		_ => return None,
@@ -330,11 +361,11 @@ pub(super) fn active_crumb(parts: &FrameParts, ink: Hsla, opacity: f32, (wide, s
 		// The crumb gives way before the space's own name does.
 		.flex_shrink(9999.)
 		.items_center()
-		.gap(px(CRUMB_GAP))
+		.when(!hidden, |crumb| crumb.gap(px(CRUMB_GAP)))
 		.pr(px(pad))
 		.opacity(opacity)
 		.when(!in_tab, |crumb| crumb.relative().h(tile_h).child(div().absolute().inset_0().child(lit_glass(cx))))
-		.when(in_tab, |crumb| crumb.child(div().flex_none().child(Words::new("›", Role::Ui, ink).fixed().named("top-bar", "crumb-sep"))))
+		.when(in_tab && !hidden, |crumb| crumb.child(div().flex_none().child(Words::new("›", Role::Ui, ink).fixed().named("top-bar", "crumb-sep"))))
 		.child(inner);
 	Some(crumb)
 }

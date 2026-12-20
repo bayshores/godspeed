@@ -120,7 +120,7 @@ mod tests {
 	use super::*;
 
 	fn space(id: &str) -> SpaceRef {
-		SpaceRef { id: id.into(), name: id.into(), color_index: 0 }
+		SpaceRef { id: id.into(), name: id.into(), color_index: 0, unnamed: false }
 	}
 
 	#[test]

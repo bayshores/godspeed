@@ -11,7 +11,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, ElementId, Hsla, MouseButton, Pixels, SharedString, TestSupportExt as _, Window, div, px};
 
-use crate::derive::lesson::folder_line;
+use crate::derive::lesson::{folder_line, hide_duplicate_chat_title};
 use crate::derive::lesson_dock::{dock_first_width, dock_width};
 use crate::kit::ctl;
 use crate::kit::field;
@@ -30,6 +30,7 @@ use crate::kit::words::{Role, TipPlace, Words, tip};
 use crate::kit::{reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
+use crate::motion::{self, Travel};
 use crate::motion::glide::glide_open_held;
 use crate::motion::moment::Moment;
 use crate::motion::room::Presence;
@@ -183,35 +184,54 @@ fn lesson_sheet(side_pad: f32, cx: &App) -> Div {
 
 /// Wide (`>= 960 pt`) chat sheet header: live clickable title (`ctl:head:title` / inline
 /// `ctl:head:rename-field`) on the left and floating More menu (`ctl:head:more`) on the right.
+/// While the title matches the open space's name (or the space is still unnamed), the duplicate
+/// title is omitted and `ctl:head:more` sits right-aligned on a compact row so `⋮` stays steady
+/// when a distinct topic title fades in.
 fn sheet_header(model: &LessonModel, seen: &LessonSeen, window: &mut Window, cx: &mut App) -> AnyElement {
-	let left: AnyElement = if let Some((rename_field, error)) = &seen.renaming {
-		div()
-			.flex_1()
-			.max_w(px(320.))
-			.min_w_0()
-			.flex()
-			.items_center()
-			.occlude()
-			.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-			.child(field::in_bar("head", "rename-field", rename_field, error.clone(), window, cx))
-			.into_any_element()
-	} else {
+	let hidden = model.space.as_ref().is_some_and(|space| hide_duplicate_chat_title(&seen.title, &space.name, space.unnamed));
+	let title_op = motion::to("lesson:sheet-title-op", if hidden { 0. } else { 1. }, cx.look().moves.key, Travel::Tone, window, cx);
+	let held_title = motion::held("lesson:sheet-title", (!hidden).then(|| seen.title.clone()), window, cx);
+	let left: Option<AnyElement> = if let Some((rename_field, error)) = &seen.renaming {
+		Some(
+			div()
+				.flex_1()
+				.max_w(px(320.))
+				.min_w_0()
+				.flex()
+				.items_center()
+				.occlude()
+				.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+				.child(field::in_sheet_header("head", "rename-field", rename_field, error.clone(), window, cx))
+				.into_any_element(),
+		)
+	} else if title_op > 0.001
+		&& let Some(title) = held_title
+	{
 		let tokens = &cx.look().tokens;
-		let title = seen.title.clone();
-		let rename_page = model.page.clone();
-		let words = Words::new(title.clone(), Role::Section, tokens.text.one).named("head", "where").medium().cut().publish_cut();
-		Key::new(ctl("head", "title"), KeyKind::Row)
-			.min_w_0()
-			.flex_shrink(1.)
-			.h(tokens.size.key)
-			.px(px(8.))
-			.aria_label(title.clone())
-			.cut_tip(title, "head:where", TipPlace::AboveWithin)
-			.child(words)
-			.on_click(move |_, window, cx| rename_page.update(cx, |p, cx| p.start_rename(window, cx)))
-			.into_any_element()
+		if hidden {
+			let words = Words::new(title, Role::Section, tokens.text.one).medium().cut().no_tip();
+			let leaving = div().min_w_0().flex_shrink(1.).h(tokens.size.key).px(px(8.)).flex().items_center().opacity(title_op).child(words);
+			Some(motion::inert(leaving).into_any_element())
+		} else {
+			let rename_page = model.page.clone();
+			let words = Words::new(title.clone(), Role::Section, tokens.text.one).named("head", "where").medium().cut().publish_cut();
+			let key = Key::new(ctl("head", "title"), KeyKind::Row)
+				.min_w_0()
+				.flex_shrink(1.)
+				.h(tokens.size.key)
+				.px(px(8.))
+				.aria_label(title.clone())
+				.cut_tip(title, "head:where", TipPlace::AboveWithin)
+				.child(words)
+				.on_click(move |_, window, cx| rename_page.update(cx, |p, cx| p.start_rename(window, cx)));
+			let wrap = div().min_w_0().flex_shrink(1.).flex().items_center().when(title_op < 1., |el| el.opacity(title_op)).child(key);
+			Some(wrap.into_any_element())
+		}
+	} else {
+		None
 	};
 	let more = seen.renaming.is_none().then(|| lesson_sheet_more(&model.page, window, cx));
+	let compact = left.is_none();
 	h_flex()
 		.id(reg("lesson:sheet-head"))
 		.w_full()
@@ -219,11 +239,11 @@ fn sheet_header(model: &LessonModel, seen: &LessonSeen, window: &mut Window, cx:
 		.mx_auto()
 		.flex_none()
 		.items_center()
-		.justify_between()
+		.when(compact, |row| row.justify_end().pb(px(4.)))
+		.when(!compact, |row| row.justify_between().pb(px(8.)))
 		.gap(px(12.))
 		.pt(px(4.))
-		.pb(px(8.))
-		.child(left)
+		.children(left)
 		.children(more)
 		.test_support()
 		.into_any_element()

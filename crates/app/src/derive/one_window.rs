@@ -493,7 +493,7 @@ mod tests {
 	use crate::records::space_study::NotePage;
 
 	fn space_ref(id: &str, name: &str, color_index: usize) -> SpaceRef {
-		SpaceRef { id: id.into(), name: name.into(), color_index }
+		SpaceRef { id: id.into(), name: name.into(), color_index, unnamed: false }
 	}
 
 	fn sample_deadline(id: &str, space_id: &str, name: &str, due_iso: &str) -> Deadline {

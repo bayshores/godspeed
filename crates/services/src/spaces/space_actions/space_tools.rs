@@ -239,6 +239,7 @@ impl SpaceActions {
 
 #[cfg(test)]
 mod tests {
+	use gs_base::events::EventKind;
 	use super::*;
 	use super::super::tests::{actions, value};
 	use super::super::{Mark, space_actions};
@@ -301,5 +302,28 @@ mod tests {
 		assert_eq!(read["deadlines"][0]["about"], json!({ "id": about["file"]["id"], "name": "What it's like.md" }));
 		let (cleared, _) = value(actions.update_space_deadline(&json!({ "space_id": space_id, "deadline_id": deadline_id, "about_file_id": null })));
 		assert!(cleared["deadline"].get("aboutFileId").is_none());
+	}
+
+	#[test]
+	fn naming_an_unnamed_space_after_plan_init_upgrades_its_duplicate_chat_title() {
+		let root = scratch_dir("space-actions-plan-before-name");
+		let app = test_app(&root);
+		let space_id = app.stores.spaces.create_space(&json!({ "unnamed": true })).unwrap()["id"].str_or_empty().to_owned();
+		let chat_id = app.stores.chats.create_chat("Machine Learning", Some("study"), Some(&space_id), None, &[]).unwrap()["id"].str_or_empty().to_owned();
+		let tree = json!({
+			"nodes": [{ "id": "vecs", "title": "Vectors and matrices" }, { "id": "grad", "title": "Gradient descent" }],
+			"edges": [{ "from": "vecs", "to": "grad" }],
+		});
+		app.stores.chats.save_tree(&chat_id, &tree).unwrap();
+		// Running sync while the space is still unnamed ("New space") leaves the title alone because
+		// "Machine Learning" does not match "New space".
+		assert!(!crate::turns::turn_work::sync_chat_title_from_plan(&app, &chat_id));
+		assert_eq!(app.stores.chats.get_chat(&chat_id).unwrap()["title"].as_str(), Some("Machine Learning"));
+
+		let mut events = app.events.subscribe();
+		let _ = value(actions(&app).update_space(&json!({ "space_id": space_id, "name": "Machine Learning", "only_if_unnamed": true })));
+		assert_eq!(app.stores.chats.get_chat(&chat_id).unwrap()["title"].as_str(), Some("Vectors and matrices"));
+		let changed = std::iter::from_fn(|| events.try_recv().ok()).any(|e| e.kind == EventKind::RecordChanged && e.payload["chatId"] == json!(chat_id));
+		assert!(changed, "RecordChanged emitted so an open LessonPage reloads the new topic title");
 	}
 }

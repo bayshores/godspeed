@@ -26,7 +26,10 @@ use crate::pages::lesson::LessonPage;
 /// The most a chat's title takes in the bar's crumb, in the compact look and in the wide one.
 pub(super) const TITLE_ROOM: (f32, f32) = (180., 320.);
 
-pub(super) fn lesson_bar_crumb(lesson: &Entity<LessonPage>, ink: Hsla, wide: f32, in_tab: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+pub(super) fn lesson_bar_crumb(lesson: &Entity<LessonPage>, ink: Hsla, wide: f32, in_tab: bool, hide_title: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+	if hide_title {
+		return lesson_more(lesson, ink, window, cx);
+	}
 	let (title, renaming) = {
 		let state = lesson.read(cx);
 		(state.title().clone(), state.panels.rename.as_ref().map(|r| (r.field.clone(), r.error.clone())))

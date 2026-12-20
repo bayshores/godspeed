@@ -33,7 +33,8 @@ pub struct Duplicate<'a> {
 	pub candidates: Vec<Fact<'a>>,
 }
 
-fn normalized_name(name: &str) -> String {
+/// Collapses runs of whitespace and Unicode-lowercases for case-insensitive name/title matching.
+pub(crate) fn normalized_name(name: &str) -> String {
 	name.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
 }
 

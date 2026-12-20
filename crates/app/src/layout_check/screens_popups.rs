@@ -391,7 +391,7 @@ pub(super) fn all_popups_pass_layout_at_the_four_widths() {
 			|_| {
 				let mut snap = views::with_data(clock::now_ms());
 				if let Read::Ready(spaces) = &mut snap.spaces {
-					spaces.push(Space { id: "spc_closed".into(), name: "World history".into(), color_index: 4, tint: None, closed: true, found: Vec::new(), file_count: 0, linked_folder: None, fits: None });
+					spaces.push(Space { id: "spc_closed".into(), name: "World history".into(), color_index: 4, tint: None, closed: true, found: Vec::new(), file_count: 0, linked_folder: None, fits: None, unnamed: false });
 				}
 				snap
 			},

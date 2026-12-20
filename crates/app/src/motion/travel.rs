@@ -524,8 +524,8 @@ mod tests {
 
 	fn sample_spaces() -> Vec<Space> {
 		vec![
-			Space { id: "spc_a".into(), name: "Linear".into(), color_index: 0, tint: None, closed: false, found: Vec::new(), file_count: 0, linked_folder: None, fits: None },
-			Space { id: "spc_b".into(), name: "Physics".into(), color_index: 2, tint: None, closed: false, found: Vec::new(), file_count: 0, linked_folder: None, fits: None },
+			Space { id: "spc_a".into(), name: "Linear".into(), color_index: 0, tint: None, closed: false, found: Vec::new(), file_count: 0, linked_folder: None, fits: None, unnamed: false },
+			Space { id: "spc_b".into(), name: "Physics".into(), color_index: 2, tint: None, closed: false, found: Vec::new(), file_count: 0, linked_folder: None, fits: None, unnamed: false },
 		]
 	}
 

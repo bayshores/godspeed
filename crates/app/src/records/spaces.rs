@@ -27,6 +27,8 @@ pub(crate) struct Space {
 	pub(crate) linked_folder: Option<SharedString>,
 	/// The other space the teacher said this new space's chat belongs in.
 	pub(crate) fits: Option<SharedString>,
+	/// True for a brand-new `+` space until the teacher or learner names it.
+	pub(crate) unnamed: bool,
 }
 
 impl Space {
@@ -43,6 +45,7 @@ impl Space {
 			file_count: summary["fileCount"].as_f64().map_or(0, |n| n as usize),
 			linked_folder: summary["linkedFolder"].opt_shared(),
 			fits: summary["fits"].opt_shared(),
+			unnamed: summary["unnamed"].as_bool() == Some(true),
 		}
 	}
 
@@ -76,11 +79,12 @@ pub(crate) struct SpaceRef {
 	pub(crate) id: SharedString,
 	pub(crate) name: SharedString,
 	pub(crate) color_index: usize,
+	pub(crate) unnamed: bool,
 }
 
 impl SpaceRef {
 	pub(crate) fn of(space: &Space) -> SpaceRef {
-		SpaceRef { id: space.id.clone(), name: space.name.clone(), color_index: space.color_index }
+		SpaceRef { id: space.id.clone(), name: space.name.clone(), color_index: space.color_index, unnamed: space.unnamed }
 	}
 }
 
@@ -98,7 +102,8 @@ mod tests {
 	#[test]
 	fn a_summary_keeps_its_id_name_color_and_closed_and_missing_fields_are_empty() {
 		let space = Space::from_summary(&json!({ "id": "spc_1", "name": "Calculus", "closed": true, "color": 3, "fileCount": 3, "linkedFolder": "/Users/test/Calc" }));
-		assert_eq!(space, Space { id: "spc_1".into(), name: "Calculus".into(), color_index: 2, tint: None, closed: true, found: vec![], file_count: 3, linked_folder: Some("/Users/test/Calc".into()), fits: None });
+		assert_eq!(space, Space { id: "spc_1".into(), name: "Calculus".into(), color_index: 2, tint: None, closed: true, found: vec![], file_count: 3, linked_folder: Some("/Users/test/Calc".into()), fits: None, unnamed: false });
+		assert!(Space::from_summary(&json!({ "id": "spc_u", "name": "New space", "unnamed": true })).unnamed);
 		let bare = Space::from_summary(&json!({ "id": "spc_2" }));
 		assert_eq!((bare.name.as_ref(), bare.color_index, bare.closed), ("", 0, false));
 		assert_eq!(Space::from_summary(&json!({ "id": "spc_3", "color": 9 })).color_index, 0, "a color outside 1 to 8 is the first");

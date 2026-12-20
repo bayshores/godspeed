@@ -17,6 +17,7 @@ use gs_core::contracts::chat::ChatKind;
 use gs_core::contracts::graph::title_from_prompt;
 use gs_core::contracts::space::display_name;
 use gs_core::graph::chains::{chains_for_selection, format_chain_line};
+use gs_core::messages::chat_record::chat_title_matches_space;
 use gs_core::messages::native_messages::{new_space_context_message, new_graph_context_message, new_study_context_message};
 use gs_core::mocks::mock::question_result;
 use gs_core::mocks::mock_requests::go_over_text;
@@ -153,7 +154,11 @@ pub fn create_lesson(app: &Arc<App>, input: CreateLessonInput) -> Result<Result<
 		LessonStart::Files { file_ids, .. } => file_ids.as_slice(),
 		_ => &[],
 	};
-	let chat = app.stores.chats.create_chat(&title_from_prompt(&start.title), Some(ChatKind::Chat.name()), scope, deadline_id, file_ids)?;
+	let chat_title = match &input.start {
+		LessonStart::Typed { .. } if !start.topics.is_empty() && chat_title_matches_space(&start.title, cls["name"].str_or_empty()) => study_title(&start.topics),
+		_ => start.title.clone(),
+	};
+	let chat = app.stores.chats.create_chat(&title_from_prompt(&chat_title), Some(ChatKind::Chat.name()), scope, deadline_id, file_ids)?;
 	let chat_id = chat["id"].str_or_empty().to_owned();
 	let mut messages = vec![new_space_context_message(&chat_space_card(app, &cls)?)];
 	if !start.picks.is_empty() {
@@ -522,5 +527,22 @@ mod tests {
 		drop(deleting);
 		assert_eq!(started.join().unwrap(), Err(NotFound { code: "space_not_found", error: "No such space" }));
 		assert!(app.stores.chats.list_chats().is_empty());
+	}
+
+	#[test]
+	fn typed_lesson_matching_space_name_titles_chat_from_picked_topics() {
+		use gs_store::graph::Ledger;
+		let root = scratch_dir("lesson-typed-dedup");
+		let app = test_app(&root);
+		let space_id = app.stores.spaces.create_space(&gs_json::json!({ "name": "Machine Learning" })).unwrap()["id"].str_or_empty().to_owned();
+		let scope = Some(space_id.as_str());
+		let fact = gs_json::json!({ "id": "f_dot", "name": "Dot product", "statement": "u.v", "aliases": [], "createdAt": "t", "provenance": [] });
+		let topics = gs_json::json!({ "at": "t", "topics": [{ "id": "t_vecs", "name": "Vectors and matrices", "members": ["f_dot"] }] });
+		app.stores.graphs.append(scope, Ledger::Nodes, &fact).unwrap();
+		app.stores.graphs.append(scope, Ledger::Topics, &topics).unwrap();
+
+		let (chat, prompt) = start(&app, &space_id, LessonStart::Typed { title: "Machine Learning".to_owned(), picks: vec![fact], nearest: Vec::new() }).unwrap();
+		assert_eq!(prompt, "Machine Learning");
+		assert_eq!(chat["title"].as_str(), Some("Study: Vectors and matrices"));
 	}
 }

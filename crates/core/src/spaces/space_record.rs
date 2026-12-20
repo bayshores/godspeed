@@ -389,6 +389,9 @@ pub fn summarize(record: &Json, now_ms: i64) -> Json {
 	for key in ["id", "name", "description", "createdAt", "updatedAt", "closed"] {
 		out.insert(key, record[key].clone());
 	}
+	if is_unnamed(record) {
+		out.insert("unnamed", true);
+	}
 	if record["linkedFolder"].truthy() {
 		out.insert("linkedFolder", record["linkedFolder"].clone());
 	}
@@ -439,8 +442,12 @@ mod tests {
 	#[test]
 	fn an_unnamed_space_is_still_unnamed_when_read_back() {
 		let read = |unnamed: Json| read_space_record(&json!({ "id": "spc_a", "name": "New space", "createdAt": "c", "updatedAt": "u", "version": 13, "files": [], "unnamed": unnamed }), 0, || 1).unwrap();
-		assert!(is_untouched(&read(json!(true))));
-		assert!(read(json!(false)).get("unnamed").is_none());
+		let unnamed = read(json!(true));
+		let named = read(json!(false));
+		assert!(is_untouched(&unnamed));
+		assert_eq!(summarize(&unnamed, 0)["unnamed"], json!(true));
+		assert!(named.get("unnamed").is_none());
+		assert!(summarize(&named, 0).get("unnamed").is_none());
 	}
 
 	#[test]
