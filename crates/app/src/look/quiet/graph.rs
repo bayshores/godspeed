@@ -166,7 +166,7 @@ fn ready_layers(
 
 	let (room_w, room_h) = (f32::from(room.size.width).max(320.), f32::from(room.size.height).max(240.));
 	let pad_x_f = f32::from(pad_x);
-	let foot_layout = FootLayout::of(room_w, pad_x, window, cx);
+	let foot_layout = cached_foot_layout(room_w, pad_x, window, cx);
 	let foot_h = foot_layout.height(cx);
 	let base_room = Rect { x0: pad_x_f, x1: (room_w - pad_x_f).max(pad_x_f + 240.), y0: 0., y1: (room_h - foot_h).max(160.) };
 
@@ -214,15 +214,15 @@ fn ready_layers(
 	let lesson_highlight = if graph_share < 0.995
 		&& let Some(focus) = &sky.lesson_focus
 	{
-		match_lesson_topics_slice(&data.topics, focus)
+		cached_lesson_highlight(model.page.read(cx).data_version, data, focus, window, cx)
 	} else {
-		SkyHighlight::default()
+		Rc::default()
 	};
 	let note = (show_chrome && nothing_grouped(&data.topics) && !data.grouping)
 		.then(|| sorts_next_line(&model.teacher, data.real_fact_count(), data.min_facts_for_topics));
 
 	let sky_layer = (sky_shown > 0.005 && (!alone || slip_info.closing)).then(|| {
-		let view = CanvasView { note, reveal, others, graph_share, sky_shown, interactive: sky.in_graph, lesson_highlight: &lesson_highlight };
+		let view = CanvasView { note, reveal, others, graph_share, sky_shown, interactive: sky.in_graph, lesson_highlight };
 		div().absolute().inset_0().child(constellation_canvas(model, data, Rc::clone(&scene), cam, view, window, cx)).into_any_element()
 	});
 
@@ -240,6 +240,41 @@ fn ready_layers(
 	});
 
 	(sky_layer, chrome_layer)
+}
+
+/// Caches `FootLayout` by `(room_w, pad_x, text_grow)` so scroll ticks skip foot text shaping.
+fn cached_foot_layout(room_w: f32, pad_x: gpui_kit::Pixels, window: &mut Window, cx: &mut App) -> FootLayout {
+	let key = (room_w.round() as u32, f32::from(pad_x).to_bits(), cx.look().tokens.text_grow().to_bits());
+	let cache = window.use_keyed_state("sky:foot-layout", cx, |_, _| None::<((u32, u32, u32), FootLayout)>);
+	if let Some((prev, layout)) = cache.read(cx).as_ref()
+		&& *prev == key
+	{
+		return layout.clone();
+	}
+	let layout = FootLayout::of(room_w, pad_x, window, cx);
+	cache.update(cx, |slot, _| *slot = Some((key, layout.clone())));
+	layout
+}
+
+/// Caches live lesson topic matching by `(data_version, lesson_focus)` so scroll ticks skip matching.
+fn cached_lesson_highlight(
+	data_version: u64,
+	data: &GraphData,
+	focus: &Rc<crate::derive::space_sky::LessonFocus>,
+	window: &mut Window,
+	cx: &mut App,
+) -> Rc<SkyHighlight> {
+	type Key = (u64, Rc<crate::derive::space_sky::LessonFocus>);
+	let cache = window.use_keyed_state("sky:lesson-highlight", cx, |_, _| None::<(Key, Rc<SkyHighlight>)>);
+	if let Some(((ver, prev_focus), hi)) = cache.read(cx).as_ref()
+		&& *ver == data_version
+		&& (Rc::ptr_eq(prev_focus, focus) || **prev_focus == **focus)
+	{
+		return Rc::clone(hi);
+	}
+	let hi = Rc::new(match_lesson_topics_slice(&data.topics, focus));
+	cache.update(cx, |slot, _| *slot = Some(((data_version, Rc::clone(focus)), Rc::clone(&hi))));
+	hi
 }
 
 struct ChromeLayout {

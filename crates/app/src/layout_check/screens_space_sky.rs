@@ -429,6 +429,23 @@ fn ambient_hit_testing_occludes_panels_and_suppresses_hover_text() {
 	settle(&mut cx, window);
 	assert!(cx.update(|cx| frame.read(cx).graph().read(cx).hovered_topic.is_none()), "Floating Chat glass must occlude sky hover");
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson(CHAT_ID.into()), "Clicking inside Chat glass must not open Graph");
+
+	// Narrow (`720x900`, `< 960 pt`) space lesson takes `quiet::lesson` directly: hovering or
+	// clicking right over a star behind the narrow chat glass must also stay blocked.
+	let (mut cx_n, win_n, frame_n) = open_calc1_lesson(720., 900.);
+	let (_, star_behind_narrow_chat) = topic_star_positions(&mut cx_n, &frame_n)
+		.into_iter()
+		.find(|(_, pt)| pt.y > px(180.) && pt.y < px(760.) && pt.x > px(40.) && pt.x < px(680.))
+		.expect("expected an underlying star behind the 720x900 narrow chat sheet");
+	cx_n.update_window(win_n, |_, window, cx| {
+		window.pointer_move(star_behind_narrow_chat, None, cx);
+		window.pointer_down(star_behind_narrow_chat, MouseButton::Left, cx);
+		window.pointer_up(star_behind_narrow_chat, MouseButton::Left, cx);
+	})
+	.unwrap();
+	settle(&mut cx_n, win_n);
+	assert!(cx_n.update(|cx| frame_n.read(cx).graph().read(cx).hovered_topic.is_none()), "Narrow 720x900 chat glass must block ambient sky hover");
+	assert_eq!(cx_n.update(|cx| frame_n.read(cx).place()), Place::SavedLesson(CHAT_ID.into()), "Clicking over a star behind narrow 720x900 chat glass must not open Graph");
 }
 
 /// Live lesson topic highlighting plus edge cases: 0-topic space, `All spaces` close reset,

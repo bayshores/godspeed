@@ -140,9 +140,6 @@ pub(crate) struct ChatColumns {
 	pub(crate) right_room: RightRoom,
 	/// The right column, built while its room shows.
 	pub(crate) right: Option<AnyElement>,
-	/// True while the page is fading out during Page Travel (`RevealSky`), so `motion::inert`
-	/// remains unoccluded.
-	pub(crate) outgoing: bool,
 }
 
 fn glide_right_slot(room: RightRoom, right: Option<AnyElement>, cx: &App) -> Option<AnyElement> {
@@ -257,7 +254,6 @@ pub(crate) fn chat_columns(spec: ChatColumns, cx: &App) -> AnyElement {
 		.flex_none()
 		.min_w_0()
 		.h_full()
-		.when(!spec.outgoing, |el| el.occlude())
 		.child(spec.middle)
 		.test_support();
 	// With no least size of its own, so no part of it is ever laid out at its narrowest.

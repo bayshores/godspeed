@@ -197,7 +197,10 @@ impl Frame {
 		let in_graph = matches!(shown, Place::Space { page: SpacePage::Graph, .. } | Place::Graph);
 		let space = if in_graph { shown.space().cloned() } else { self.ambient_sky_space(cx) };
 		let show_sky = in_graph || space.is_some();
-		let lesson_focus = matches!(shown, Place::SavedLesson(_)).then(|| self.lesson.read(cx).sky_focus());
+		let lesson_focus = matches!(shown, Place::SavedLesson(_)).then(|| {
+			let lesson = &self.lesson;
+			self.models.sky_focus.of(self.changes.lesson, || lesson.read(cx).sky_focus())
+		});
 		let (feed, changes) = (self.feed.read(cx), self.changes);
 		let (frame_ref, graph) = (frame.clone(), self.graph.clone());
 		let space_teacher = (changes.feed.spaces, changes.feed.teacher);
@@ -209,7 +212,7 @@ impl Frame {
 	/// lesson recorded so closing Graph returns straight to it.
 	pub(crate) fn open_space_graph_topic(&mut self, space: SharedString, topic_id: SharedString, cx: &mut Context<Self>) {
 		self.go(Place::Space { id: space, page: SpacePage::Graph }, cx);
-		self.graph.update(cx, |graph, cx| graph.focus_topic(topic_id, None, cx));
+		self.graph.update(cx, |graph, cx| graph.focus_topic(topic_id, cx));
 	}
 
 	/// Leaves Graph back to the exact place open before Graph (such as an open lesson), or falls
@@ -230,24 +233,13 @@ impl Frame {
 
 	/// The open space whose ambient constellation sky sits behind the current non-Graph page.
 	pub(super) fn ambient_sky_space(&self, cx: &App) -> Option<SharedString> {
-		let space = match self.place.shown() {
-			Place::Space { id, page: SpacePage::Progress } => Some(id.clone()),
-			Place::SavedLesson(chat_id) => self
-				.lesson
-				.read(cx)
-				.space()
-				.cloned()
-				.or_else(|| self.lesson_space_hint.clone())
-				.or_else(|| self.lesson_space_id(chat_id, cx)),
-			_ => None,
-		}?;
-		(!self.gone(&Place::Space { id: space.clone(), page: SpacePage::Progress }, cx)).then_some(space)
+		self.ambient_sky_space_for(self.place.shown(), cx)
 	}
 
 	pub(super) fn ambient_sky_space_for(&self, place: &Place, cx: &App) -> Option<SharedString> {
 		let space = match place {
 			Place::Space { id, page: SpacePage::Progress } => Some(id.clone()),
-			Place::SavedLesson(chat_id) => self.lesson_space_hint.clone().or_else(|| self.lesson_space_id(chat_id, cx)),
+			Place::SavedLesson(chat_id) => self.lesson_space_id(chat_id, cx),
 			_ => None,
 		}?;
 		(!self.gone(&Place::Space { id: space.clone(), page: SpacePage::Progress }, cx)).then_some(space)
@@ -352,6 +344,7 @@ pub(super) struct Models {
 	new_space: Kept<(bool, u64, bool), NewSpaceModel>,
 	deadline_detail: Kept<DeadlineDetailKey, DeadlineDetailModel>,
 	graph: Kept<GraphKey, GraphModel>,
+	sky_focus: Kept<u64, crate::derive::space_sky::LessonFocus>,
 	settings: Kept<(u64, i32), SettingsModel>,
 }
 

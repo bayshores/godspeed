@@ -88,7 +88,6 @@ impl Render for Probe {
 				scrollable: false,
 				plan_viewport_h: None,
 				non_map_h: None,
-				inline_map_h: None,
 			},
 			window,
 			cx,

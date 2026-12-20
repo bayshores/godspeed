@@ -60,8 +60,6 @@ pub(crate) struct RightWorkspaceModel<'a> {
 	pub(crate) plan_viewport_h: Option<f32>,
 	/// Chat-scoped measured height of non-map cards in the Plan tab (never includes inline map).
 	pub(crate) non_map_h: Option<&'a Rc<Cell<Option<f32>>>>,
-	/// Output: height occupied by the inline plan map this frame for `pair_tall`.
-	pub(crate) inline_map_h: Option<&'a Cell<f32>>,
 }
 
 /// Height taken by the right-column mode switcher plus the gap beneath it (`0` when `< 2` tabs).
@@ -212,7 +210,6 @@ pub(crate) fn right_workspace_column(model: RightWorkspaceModel<'_>, window: &mu
 		scrollable: model.scrollable,
 		leaving,
 		non_map_h: model.non_map_h,
-		inline_map_h: model.inline_map_h,
 	};
 	let body: AnyElement = match (target_tab, &model.open_file, has_live_plan) {
 		(RightTab::Plan, _, false) if let Some((plan, opacity)) = leaving_plan => {
@@ -220,9 +217,6 @@ pub(crate) fn right_workspace_column(model: RightWorkspaceModel<'_>, window: &mu
 			wrap_swapped(scrollable_cards(content, model.scroll, model.scrollable, cx), *opacity, px(0.), model.scrollable)
 		}
 		(RightTab::File, Some(file), _) => {
-			if let Some(cell) = model.inline_map_h {
-				cell.set(0.);
-			}
 			wrap_swapped(right_file_view(file, model.space_color, model.scrollable, window, cx), body_opacity, body_top, model.scrollable)
 		}
 		(RightTab::Plan, _, true) => {
@@ -230,9 +224,6 @@ pub(crate) fn right_workspace_column(model: RightWorkspaceModel<'_>, window: &mu
 			wrap_swapped(scrollable_cards(content, model.scroll, model.scrollable, cx), body_opacity, body_top, model.scrollable)
 		}
 		_ => {
-			if let Some(cell) = model.inline_map_h {
-				cell.set(0.);
-			}
 			// Preserve earned kept takeaways at the top of Deadlines once a plan ends.
 			let combined = match (!has_live_plan).then(|| right_kept_card(model.kept, window, cx)).flatten() {
 				Some(kept_card) => v_flex().w_full().gap(px(12.)).child(kept_card).child(model.deadlines_body).into_any_element(),

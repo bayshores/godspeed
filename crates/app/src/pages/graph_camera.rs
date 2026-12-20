@@ -180,7 +180,6 @@ impl GraphPage {
 		let closes = topic_id.is_none() || topic_id == self.selected_topic;
 		self.drop_panel_ask();
 		self.pending_focus_topic = None;
-		self.pending_focus_fallback = None;
 		self.selected_fact = None;
 		self.links_expanded = false;
 		self.source_error = None;
@@ -208,11 +207,10 @@ impl GraphPage {
 		cx.notify();
 	}
 
-	/// Selects and flies the camera to `topic_id` (or `fallback` if `topic_id` is absent in the
-	/// loaded graph), never toggling it off if already picked. Closes any open `All facts` sheet or
-	/// `Find` bar from a prior visit, and keeps the focus armed while `open_scope`'s reload lands
-	/// (even when cached stale graph data does not yet contain the newly sketched topic).
-	pub(crate) fn focus_topic(&mut self, topic_id: SharedString, fallback: Option<SharedString>, cx: &mut Context<Self>) {
+	/// Selects and flies the camera to `topic_id`, never toggling it off if already picked. Closes
+	/// any open `All facts` sheet or `Find` bar from a prior visit, and keeps the focus armed while
+	/// `open_scope`'s reload lands.
+	pub(crate) fn focus_topic(&mut self, topic_id: SharedString, cx: &mut Context<Self>) {
 		self.drop_panel_ask();
 		self.all_facts = None;
 		self.find_open = false;
@@ -220,29 +218,16 @@ impl GraphPage {
 		self.selected_fact = None;
 		self.links_expanded = false;
 		self.source_error = None;
-		let immediate = self.data.ready().and_then(|data| {
-			if data.topics.iter().any(|t| t.id == topic_id) {
-				Some(topic_id.clone())
-			} else {
-				fallback.as_ref().filter(|alt| data.topics.iter().any(|t| &t.id == *alt)).cloned()
-			}
-		});
-		// Always keep pending focus armed for the reload triggered by `open_scope`: if stale
-		// cached data matched an old Graph topic id that the fresh sketched path absorbed under
-		// `fallback`, `apply_data` smoothly resolves to `fallback` instead of clearing selection.
+		let has_topic = self.data.ready().is_some_and(|data| data.topics.iter().any(|t| t.id == topic_id));
 		self.pending_focus_topic = Some(topic_id.clone());
-		self.pending_focus_fallback = fallback;
-		let target = if let Some(found) = immediate {
-			found
-		} else {
+		if !has_topic {
 			self.cam_topic = None;
-			topic_id
-		};
+		}
 		if self.selected_topic.is_none() {
 			self.saved_back = self.cam.or_else(|| self.last_scene.borrow().as_ref().map(|s| home_cam(s.frame)));
 		}
-		self.selected_topic = Some(target.clone());
-		self.fly_to_topic(&target, cx);
+		self.selected_topic = Some(topic_id.clone());
+		self.fly_to_topic(&topic_id, cx);
 	}
 
 	/// Opens a fact panel (and picks its topic when grouped), flying into its topic if not already near.
@@ -259,7 +244,6 @@ impl GraphPage {
 		}
 		self.drop_panel_ask();
 		self.pending_focus_topic = None;
-		self.pending_focus_fallback = None;
 		self.links_expanded = false;
 		self.source_error = None;
 		let topic_info = self.data.ready().and_then(|d| {

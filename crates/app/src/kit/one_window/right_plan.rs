@@ -107,8 +107,6 @@ pub(crate) struct PlanRoom<'a> {
 	pub(crate) leaving: bool,
 	/// Measured height of `[problem, Plan, Kept]` (excluding the inline map), updated on prepaint.
 	pub(crate) non_map_h: Option<&'a Rc<Cell<Option<f32>>>>,
-	/// Output: height currently occupied by the inline map (`gap + card`) for `pair_tall`.
-	pub(crate) inline_map_h: Option<&'a Cell<f32>>,
 }
 
 /// Hovered step index plus whether the hover came from the inline plan map (`true`) or a Plan row
@@ -152,10 +150,7 @@ pub(crate) fn right_plan_tab_body(
 		.and_then(|card| kept_presence.row(&kept_id, px(12.), card, window, cx));
 
 	let hovered_step = window.use_keyed_state("ow-right:hovered-step", cx, |_, _| None::<(usize, bool)>);
-	let (show_header_map_btn, inline_map_shown, inline_map_el, occupied_h) = inline_map_slot(plan, space_color, &plan_room, &hovered_step, window, cx);
-	if let Some(cell) = plan_room.inline_map_h {
-		cell.set(occupied_h);
-	}
+	let (show_header_map_btn, inline_map_shown, inline_map_el) = inline_map_slot(plan, space_color, &plan_room, &hovered_step, window, cx);
 
 	let non_map_stack = v_flex()
 		.w_full()
@@ -185,7 +180,7 @@ pub(crate) fn right_plan_tab_body(
 
 /// Evaluates whether the inline plan map fits in the available room below `non_map_stack`, builds
 /// its `Presence`-glided card (or frozen exit copy), and returns
-/// `(show_header_map_btn, inline_map_shown, card, occupied_h)`.
+/// `(show_header_map_btn, inline_map_shown, card)`.
 fn inline_map_slot(
 	plan: Option<&RightPlanData>,
 	space_color: Option<usize>,
@@ -193,7 +188,7 @@ fn inline_map_slot(
 	hovered_step: &Entity<HoveredStep>,
 	window: &mut Window,
 	cx: &mut App,
-) -> (bool, bool, Option<AnyElement>, f32) {
+) -> (bool, bool, Option<AnyElement>) {
 	let was_shown = window.use_keyed_state("ow-right:plan-map-shown", cx, |_, _| false);
 	let frozen_map = window.use_keyed_state("ow-right:plan-map-frozen", cx, |_, _| None::<FrozenInlineMap>);
 	let (card_chrome_h, card_inner_w, accent) = {
@@ -215,17 +210,17 @@ fn inline_map_slot(
 	if plan_room.leaving {
 		let prev_shown = *was_shown.read(cx);
 		if prev_shown && let Some(frozen) = frozen_map.read(cx).clone() {
-			return (false, false, Some(frozen_card(&frozen, cx)), INLINE_MAP_GAP + card_chrome_h + frozen.fit.well_h);
+			return (false, false, Some(frozen_card(&frozen, cx)));
 		}
-		return (branches && !prev_shown, false, None, 0.);
+		return (branches && !prev_shown, false, None);
 	}
 	if !plan_room.scrollable {
-		return (branches, false, None, 0.);
+		return (branches, false, None);
 	}
 	let (Some(viewport_h), Some(non_map_h)) = (plan_room.viewport_h, plan_room.non_map_h.and_then(|c| c.get())) else {
 		// Unseen Frame 0 or 1-frame initial tab measurement: suppress fallback header button flash
 		// and defer `Presence::of` until measured so Frame 1 starts at rest in the true state.
-		return (false, false, None, 0.);
+		return (false, false, None);
 	};
 	let avail_card_h = (viewport_h - non_map_h - plan_room.bottom_pad - INLINE_MAP_GAP).max(0.).floor();
 	let prev_shown = *was_shown.read(cx);
@@ -252,20 +247,20 @@ fn inline_map_slot(
 	}
 	let map_id = ElementId::Name("ow-right:plan-map-room".into());
 	let presence = Presence::of(&map_id, shown, window, cx).following();
-	let (map_el, occ) = if !presence.drawn() {
-		(None, 0.)
+	let map_el = if !presence.drawn() {
+		None
 	} else if let (Some((layout, fit)), Some(p)) = (&live_fit, plan) {
 		let card = inline_plan_map_card(
 			InlinePlanMap { layout, fit: *fit, steps: &p.steps, accent, hovered: hovered_step, on_expand: p.on_map.clone(), on_jump: p.on_jump_step.clone(), leaving: false },
 			cx,
 		);
-		(presence.row(&map_id, px(INLINE_MAP_GAP), card, window, cx), (INLINE_MAP_GAP + card_chrome_h + fit.well_h) * presence.room)
+		presence.row(&map_id, px(INLINE_MAP_GAP), card, window, cx)
 	} else if let Some(frozen) = frozen_map.read(cx).clone() {
-		(presence.row(&map_id, px(INLINE_MAP_GAP), frozen_card(&frozen, cx), window, cx), (INLINE_MAP_GAP + card_chrome_h + frozen.fit.well_h) * presence.room)
+		presence.row(&map_id, px(INLINE_MAP_GAP), frozen_card(&frozen, cx), window, cx)
 	} else {
-		(None, 0.)
+		None
 	};
-	(branches && !shown, shown, map_el, occ)
+	(branches && !shown, shown, map_el)
 }
 
 /// Renders the hug-content `Plan` card (`Step N` header, optional `Plan map` fallback,

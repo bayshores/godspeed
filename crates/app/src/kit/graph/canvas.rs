@@ -24,7 +24,7 @@ use crate::pages::graph_keys::stop;
 use crate::records::graph::GraphData;
 
 /// Per-frame presentation parameters for the unified Space Sky / Graph canvas.
-pub(crate) struct CanvasView<'a> {
+pub(crate) struct CanvasView {
 	pub(crate) note: Option<String>,
 	pub(crate) reveal: ConstellationReveal,
 	pub(crate) others: f32,
@@ -34,8 +34,8 @@ pub(crate) struct CanvasView<'a> {
 	pub(crate) sky_shown: f32,
 	/// True in Graph mode (binds pan, zoom, drag, pinch, keyboard, and Tab focus).
 	pub(crate) interactive: bool,
-	/// Live lesson active and completed topics highlighted while on a space lesson.
-	pub(crate) lesson_highlight: &'a SkyHighlight,
+	/// Cached live lesson active and completed topics highlighted while on a space lesson.
+	pub(crate) lesson_highlight: Rc<SkyHighlight>,
 }
 
 /// How far the picture dims around the topic the pointer or the keys are on, on the hover tone, and
@@ -118,14 +118,41 @@ fn route_edges_touching(
 		.collect()
 }
 
-fn build_paint_state(
+fn cached_active_lesson_edges(
 	model: &GraphModel,
 	data: &GraphData,
-	scene: Rc<CachedScene>,
-	cam: Cam,
-	view: CanvasView<'_>,
+	data_version: u64,
+	scene: &CachedScene,
+	highlight: &Rc<SkyHighlight>,
+	window: &mut Window,
+	cx: &mut App,
+) -> Rc<Vec<EdgeSeg>> {
+	if highlight.active.is_empty() {
+		return Rc::default();
+	}
+	type Key = (u64, u32, u32, Rc<SkyHighlight>);
+	let sky_size = (scene.sky.width.round() as u32, scene.sky.height.round() as u32);
+	let cache = window.use_keyed_state("sky:active-edges", cx, |_, _| None::<(Key, Rc<Vec<EdgeSeg>>)>);
+	if let Some(((ver, sw, sh, prev_hi), edges)) = cache.read(cx).as_ref()
+		&& *ver == data_version
+		&& (*sw, *sh) == sky_size
+		&& (Rc::ptr_eq(prev_hi, highlight) || prev_hi.active == highlight.active)
+	{
+		return Rc::clone(edges);
+	}
+	let active = &highlight.active;
+	let routed = Rc::new(route_edges_touching(data, scene, &model.page.read(cx).lit_bow_signs, |from, to| active.contains(from) || active.contains(to)));
+	cache.update(cx, |slot, _| *slot = Some(((data_version, sky_size.0, sky_size.1, Rc::clone(highlight)), Rc::clone(&routed))));
+	routed
+}
+
+fn build_paint_state(
+	(model, data): (&GraphModel, &GraphData),
+	(scene, cam): (Rc<CachedScene>, Cam),
+	view: CanvasView,
 	(hovered_topic, (dim, dim_lead), pressed, ambient_hover): Hover,
-	cx: &App,
+	window: &mut Window,
+	cx: &mut App,
 ) -> PaintState {
 	let now = cx.background_executor().now();
 	let pitch = pitch_of(cam, scene.frame, scene.nn);
@@ -133,23 +160,25 @@ fn build_paint_state(
 	let moons = near && pitch >= MOON_PITCH;
 	let proj = project(cam, scene.frame);
 	let lead_topic = if view.graph_share > 0.005 { dim_lead.as_deref().or(model.selected_topic.as_deref()) } else { None };
-	let page = model.page.read(cx);
-	let dragged_topic = if view.interactive {
-		page.drag.as_ref().filter(|d| d.moved).and_then(|d| d.cluster.as_ref()).map(|c| c.topic_id.clone())
-	} else {
-		None
+	let (data_version, dragged_topic, labels, lit_edges, need_active) = {
+		let page = model.page.read(cx);
+		let dragged_topic = if view.interactive {
+			page.drag.as_ref().filter(|d| d.moved).and_then(|d| d.cluster.as_ref()).map(|c| c.topic_id.clone())
+		} else {
+			None
+		};
+		let lit_edges = if !near && let Some(tid) = lead_topic {
+			route_edges_touching(data, &scene, &page.lit_bow_signs, |from, to| from == tid || to == tid)
+		} else {
+			Vec::new()
+		};
+		let need_active = !near && view.graph_share < 0.995 && !view.lesson_highlight.active.is_empty();
+		(page.data_version, dragged_topic, Rc::clone(&page.labels), lit_edges, need_active)
 	};
-	let labels = Rc::clone(&page.labels);
-	let lit_edges = if !near && let Some(tid) = lead_topic {
-		route_edges_touching(data, &scene, &page.lit_bow_signs, |from, to| from == tid || to == tid)
+	let active_lesson_edges = if need_active {
+		cached_active_lesson_edges(model, data, data_version, &scene, &view.lesson_highlight, window, cx)
 	} else {
-		Vec::new()
-	};
-	let active_lesson_edges = if !near && view.graph_share < 0.995 && !view.lesson_highlight.active.is_empty() {
-		let active = &view.lesson_highlight.active;
-		route_edges_touching(data, &scene, &page.lit_bow_signs, |from, to| active.contains(from) || active.contains(to))
-	} else {
-		Vec::new()
+		Rc::default()
 	};
 	PaintState {
 		scene,
@@ -176,7 +205,7 @@ fn build_paint_state(
 		labels,
 		graph_share: view.graph_share,
 		sky_shown: view.sky_shown,
-		lesson_highlight: view.lesson_highlight.clone(),
+		lesson_highlight: view.lesson_highlight,
 		ambient_hover,
 	}
 }
@@ -187,7 +216,7 @@ pub(crate) fn constellation_canvas(
 	data: &GraphData,
 	scene: Rc<CachedScene>,
 	cam: Cam,
-	view: CanvasView<'_>,
+	view: CanvasView,
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
@@ -203,7 +232,7 @@ pub(crate) fn constellation_canvas(
 		let lift = ambient_hover_lift(model.hovered_topic.as_deref(), window, cx);
 		(None, (0., None), None, lift)
 	};
-	let paint_state = build_paint_state(model, data, scene, cam, view, (hovered, dim, pressed, ambient_hover), cx);
+	let paint_state = build_paint_state((model, data), (scene, cam), view, (hovered, dim, pressed, ambient_hover), window, cx);
 	let bounds_cell = model.page.read(cx).last_canvas_bounds.clone();
 
 	if !interactive {

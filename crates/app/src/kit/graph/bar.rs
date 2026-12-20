@@ -105,6 +105,7 @@ impl Part {
 
 /// The foot at one width: the line of each part, from the widest each part gets, and the open Find
 /// field's width for this room.
+#[derive(Clone)]
 pub(crate) struct FootLayout {
 	lines: FootLines,
 	find_field_w: f32,

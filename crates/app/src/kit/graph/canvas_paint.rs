@@ -33,7 +33,7 @@ pub(super) struct PaintState {
 	pub(super) near: bool,
 	pub(super) moons: bool,
 	pub(super) lit_edges: Vec<EdgeSeg>,
-	pub(super) active_lesson_edges: Vec<EdgeSeg>,
+	pub(super) active_lesson_edges: Rc<Vec<EdgeSeg>>,
 	pub(super) selected_topic: Option<String>,
 	pub(super) selected_fact: Option<String>,
 	pub(super) hovered_topic: Option<String>,
@@ -58,7 +58,7 @@ pub(super) struct PaintState {
 	/// Overall sky visibility (0.0..=1.0).
 	pub(super) sky_shown: f32,
 	/// Live lesson active and completed topics highlighted while on a space lesson.
-	pub(super) lesson_highlight: SkyHighlight,
+	pub(super) lesson_highlight: Rc<SkyHighlight>,
 	/// Hovered ambient cluster id and lift share (`0.0..=1.0`, zero extra quads).
 	pub(super) ambient_hover: Option<(String, f32)>,
 }
@@ -170,7 +170,7 @@ fn paint_topic_edges(st: &PaintState, origin: Point<Pixels>, active_star: Hsla, 
 	}
 	if ambient > 0.005 && !st.active_lesson_edges.is_empty() {
 		let active_color = tint::mix(tokens.text.two, active_star, 0.55).opacity(0.38 * ambient * st.sky_shown);
-		for seg in &st.active_lesson_edges {
+		for seg in st.active_lesson_edges.iter() {
 			let progress = st.reveal.edge_progress(&seg.from, &seg.to);
 			if progress > 0.005 {
 				stroke_polyline_partial(&seg.pts, st.proj, origin, progress, px(1.3), active_color, window);

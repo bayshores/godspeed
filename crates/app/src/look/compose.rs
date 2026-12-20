@@ -165,7 +165,7 @@ pub(crate) struct SharedSkyModel {
 	/// True when the sky should be visible (active space Overview/Lesson, or Graph).
 	pub(crate) show_sky: bool,
 	/// Active lesson's live learning context while on a space lesson, else `None`.
-	pub(crate) lesson_focus: Option<LessonFocus>,
+	pub(crate) lesson_focus: Option<Rc<LessonFocus>>,
 	/// Active space id when inside a space, used for smooth space-switch sky fades.
 	pub(crate) space: Option<SharedString>,
 }
