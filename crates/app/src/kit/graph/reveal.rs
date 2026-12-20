@@ -143,11 +143,22 @@ impl ConstellationReveal {
 pub(crate) struct RevealClock {
 	began: Option<Instant>,
 	delays: Option<HashMap<String, u64>>,
+	settled: bool,
+}
+
+impl RevealClock {
+	/// Marks the opening reveal already settled so a warm ambient sky never replays the sweep.
+	pub(crate) fn settle(&mut self) {
+		self.settled = true;
+	}
 }
 
 /// The opening reveal of the Graph's picture at `now`, on the page's `clock`: the clock starts on
 /// its first draw, and the delays are kept from the first draw with clusters.
 pub(crate) fn constellation_reveal(clock: &RefCell<RevealClock>, sky: &Sky, now: Instant, window: &mut Window, cx: &App) -> ConstellationReveal {
+	if clock.borrow().settled {
+		return ConstellationReveal { delays: HashMap::new(), elapsed_ms: REVEAL_MS as f32, reduced: true };
+	}
 	let reduced = cx.reduce_motion();
 	let (began, delays) = {
 		let mut clock = clock.borrow_mut();

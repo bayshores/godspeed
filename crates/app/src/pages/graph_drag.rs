@@ -483,4 +483,54 @@ impl GraphPage {
 		let (CanvasHit::Topic(id) | CanvasHit::Fact(id)) = &hit;
 		(!self.fading_out(id)).then_some(hit)
 	}
+
+	/// Ambient-mode far-view cluster hit-test (never hits facts or triggers drag/pan).
+	fn ambient_topic_at(&self, sx: f32, sy: f32) -> Option<SharedString> {
+		let guard = self.last_scene.borrow();
+		let scene = guard.as_ref()?;
+		let cam = self.cam.unwrap_or_else(|| home_cam(scene.frame));
+		match hit_test(&scene.sky, project(cam, scene.frame), false, &scene.figures.places, sx, sy)? {
+			CanvasHit::Topic(id) => Some(SharedString::from(id)),
+			CanvasHit::Fact(_) => None,
+		}
+	}
+
+	/// Updates ambient star hover glow without dimming other clusters or tracking drag/pan.
+	pub(crate) fn ambient_pointer_move(&mut self, sx: f32, sy: f32, cx: &mut Context<Self>) {
+		let next = self.ambient_topic_at(sx, sy);
+		if next != self.hovered_topic || self.hovered_fact.is_some() {
+			self.hovered_topic = next;
+			self.hovered_fact = None;
+			cx.notify();
+		}
+	}
+
+	/// Records a left press on an ambient star; opens Graph only if released on that star.
+	pub(crate) fn ambient_pointer_down(&mut self, sx: f32, sy: f32) {
+		self.ambient_press = self.ambient_topic_at(sx, sy).map(|id| (sx, sy, id));
+	}
+
+	/// Opens Graph focused on the clicked ambient star without ending the active lesson.
+	pub(crate) fn ambient_pointer_up(&mut self, sx: f32, sy: f32, cx: &mut Context<Self>) {
+		let Some((x0, y0, started)) = self.ambient_press.take() else { return };
+		if (sx - x0).hypot(sy - y0) > 8. {
+			return;
+		}
+		if self.ambient_topic_at(sx, sy).as_ref() != Some(&started) {
+			return;
+		}
+		let Some(space) = self.scope.clone() else { return };
+		self.hovered_topic = None;
+		if let Some(frame) = self.frame.upgrade() {
+			cx.defer(move |cx| {
+				frame.update(cx, |frame, cx| frame.open_space_graph_topic(space, started, cx));
+			});
+		}
+	}
+
+	/// Clears ambient hover and any pending ambient press when the pointer leaves the open sky.
+	pub(crate) fn ambient_clear_hover(&mut self, cx: &mut Context<Self>) {
+		self.ambient_press = None;
+		self.clear_hover(cx);
+	}
 }

@@ -12,14 +12,11 @@ use gpui_kit::{AnyElement, App, Context, ElementId, Entity, SharedString, TestSu
 use super::Frame;
 use crate::derive::ideas::{FileFact, IdeaFacts};
 use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY};
-use crate::derive::sky_place::SkyRoom;
-use crate::derive::space_sky::LessonFocus;
 use crate::kit::lesson::problem::{problem_card, problem_over};
 use crate::kit::one_window::right_plan::{RightHomeworkItem, RightPlanData, RightPlanStep};
 use crate::kit::one_window::right_switcher::{RightWorkspaceModel, resolve_right_tab, right_cards_bottom_pad, right_switcher_height, right_workspace_column};
 use crate::kit::one_window::{ChatColumns, RightHeight, RightRoom, chat_columns, fits_two_columns, page_pad, pair_tall};
 use crate::kit::reg_fills;
-use crate::kit::space_sky::{SkyView, space_sky};
 use crate::kit::writing_row::OnPress;
 use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
@@ -116,7 +113,7 @@ fn render_space_chat(
 	cx: &mut App,
 ) -> AnyElement {
 	let kept_items = lesson_model.kept_items(cx);
-	let (has_active_plan, problem_id, over_chat, chat, sky_focus) = {
+	let (has_active_plan, problem_id, over_chat, chat) = {
 		let page = lesson_model.page.read(cx);
 		// What the column keeps from frame to frame is its chat's own, so another chat's plan never moves into this one's.
 		let chat = ElementId::Name(format!("chat:{}", page.chat_id.as_deref().unwrap_or_default()).into());
@@ -125,7 +122,6 @@ fn render_space_chat(
 			page.homework.open_problem.as_ref().map(|p| p.tool_call_id.clone()),
 			matches!(page.enlarged, Some((Enlarged::Problem, ..))),
 			chat,
-			lesson_sky_focus(page),
 		)
 	};
 	// The column shows only while it has something: a plan or problem, an open file, a deadline or
@@ -164,8 +160,7 @@ fn render_space_chat(
 	let chat_scroll = lesson_model.page.read(cx).column.clone();
 	let switcher_h = right_switcher_height(has_active_plan || !right_room.open(), open_file.is_some(), has_deadlines, cx);
 	let bottom_pad = right_cards_bottom_pad(true, cx);
-	let inline_map_h = Cell::new(0_f32);
-	let (tall, right, non_map_h) = window.with_element_namespace(chat.clone(), |window| {
+	let (tall, right) = window.with_element_namespace(chat.clone(), |window| {
 		// Chat-scoped height of non-map cards in the Plan tab (never includes the inline plan map).
 		let non_map_h = window.use_keyed_state("ow-right:non-map-h", cx, |_, _| Rc::new(Cell::new(None::<f32>))).read(cx).clone();
 		let right_height = match tab {
@@ -200,29 +195,21 @@ fn render_space_chat(
 					scrollable: true,
 					plan_viewport_h,
 					non_map_h: Some(&non_map_h),
-					inline_map_h: Some(&inline_map_h),
+					inline_map_h: None,
 				},
 				window,
 				cx,
 			)
 		});
-		(tall, right, non_map_h)
+		(tall, right)
 	});
 
 	let middle = middle_chat_for_shell(lesson_model, room, widths.chat, right_room.open(), wide, window, cx);
-	// A file takes all the height it gets; Plan reports exact card glass including the inline map.
-	let right_scroll = (tab != RightTab::File).then_some(&progress_model.side_scroll);
-	let right_cards_h = (tab == RightTab::Plan).then(|| non_map_h.get().map(|h| switcher_h + h + inline_map_h.get() + bottom_pad)).flatten();
-	let (shell, glass) = chat_columns(ChatColumns { room, pad, widths, tall, middle, right_room, right, right_scroll, right_cards_h }, cx);
-	// The sky fills the fog around the pair's glass once the pair's height is measured.
-	let sky = shown.zip(glass).and_then(|(shown, glass)| {
-		let room = SkyRoom::new((f32::from(room.size.width), f32::from(room.size.height)), glass);
-		space_sky(SkyView { topics: &shown.sky, focus: sky_focus, room, space: progress_model.space.id.clone(), frame: progress_model.frame.clone() }, window, cx)
-	});
+	let shell = chat_columns(ChatColumns { room, pad, widths, tall, middle, right_room, right, outgoing }, cx);
 	let lesson_over = (!outgoing).then(|| lesson_model.page.update(cx, |page, cx| page.enlarged_over(room.size.height, window, cx))).flatten();
 	let lesson_over = lesson_over.or_else(|| (!outgoing).then(|| problem_over(&lesson_model.page, accent, room.size.height, window, cx)).flatten());
 	let over = if !outgoing { quiet::progress_overlays(progress_model, room.size.height, window, cx) } else { Vec::new() };
-	wrap_lesson_workspace(room, (sky, shell), lesson_over, over)
+	wrap_lesson_workspace(room, shell, lesson_over, over)
 }
 
 /// A new problem brings the Plan tab back to its top, where its card stands: the tab glides there.
@@ -238,27 +225,6 @@ fn glide_plan_to_new_problem(problem_id: Option<SharedString>, side_scroll: &gpu
 	to_top.drive(side_scroll, window, cx);
 }
 
-/// Reads the live lesson context already held by `LessonPage` for Space Sky highlighting.
-fn lesson_sky_focus(page: &LessonPage) -> LessonFocus {
-	let plan_active = page.has_active_plan();
-	let active_step = plan_active.then(|| page.current.and_then(|idx| page.plan_steps.get(idx).cloned())).flatten();
-	let done_steps = if plan_active || page.at_end {
-		page.plan_steps
-			.iter()
-			.enumerate()
-			.filter(|&(idx, _)| {
-				let is_current = plan_active && page.current == Some(idx);
-				!is_current && (page.plan_visited.get(idx).copied().unwrap_or(false) || idx < page.done)
-			})
-			.map(|(_, title)| title.clone())
-			.collect()
-	} else {
-		Vec::new()
-	};
-	let lesson_title = (!page.title.trim().is_empty() && page.title.as_ref() != "Lesson").then(|| page.title.clone());
-	LessonFocus { active_step, done_steps, lesson_title }
-}
-
 /// The chat's sheet, `chat` wide as its column stands in the pair this frame.
 fn middle_chat_for_shell(lesson_model: &LessonModel, room: Room, chat: f32, right_has_something: bool, wide: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let mut middle_size = room.size;
@@ -266,13 +232,12 @@ fn middle_chat_for_shell(lesson_model: &LessonModel, room: Room, chat: f32, righ
 	quiet::lesson_middle_sheet(lesson_model, Room::of(middle_size), right_has_something, wide, window, cx)
 }
 
-/// The page: the sky under the chat's `shell`, and what stands over them.
-fn wrap_lesson_workspace(room: Room, (sky, shell): (Option<AnyElement>, AnyElement), lesson_over: Option<AnyElement>, extra_over: Vec<AnyElement>) -> AnyElement {
+/// The page: the chat's `shell`, and what stands over it.
+fn wrap_lesson_workspace(room: Room, shell: AnyElement, lesson_over: Option<AnyElement>, extra_over: Vec<AnyElement>) -> AnyElement {
 	div()
 		.id(reg_fills(&format!("lesson:{}", room.width.name()), "fills the page area for the chat workspace"))
 		.relative()
 		.size_full()
-		.children(sky)
 		.child(shell)
 		.children(lesson_over)
 		.children(extra_over)

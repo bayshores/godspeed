@@ -87,6 +87,12 @@ pub(crate) struct GraphPage {
 	pub(super) app: Option<Arc<gs_services::App>>,
 	pub(crate) scope: Option<SharedString>,
 	pub(crate) active: bool,
+	/// True while the shared sky runs in ambient mode behind a space's Overview or Lesson.
+	pub(crate) ambient: bool,
+	/// Active pointer press on an ambient star (`(sx, sy, topic_id)`), resolved on mouse up.
+	pub(super) ambient_press: Option<(f32, f32, SharedString)>,
+	/// Last `(space_id, feed_progress_version)` applied as a Frame-0 ambient seed.
+	pub(super) last_seed: Option<(SharedString, u64)>,
 	pub(crate) data: Read<Rc<GraphData>>,
 	pub(crate) data_version: u64,
 	pub(crate) find_open: bool,
@@ -234,8 +240,8 @@ fn subscribe_graph_events(app: Option<&Arc<gs_services::App>>, cx: &mut Context<
 					EventKind::MocksChanged,
 				],
 				cx,
-				|page: &mut GraphPage, _, cx| {
-					if page.active {
+				|page: &mut GraphPage, event, cx| {
+					if page.active || (page.ambient && !matches!(event.kind, EventKind::ActivityChanged | EventKind::ChatsChanged)) {
 						page.reload(cx);
 					}
 				},
@@ -275,6 +281,9 @@ impl GraphPage {
 			app,
 			scope: None,
 			active: false,
+			ambient: false,
+			ambient_press: None,
+			last_seed: None,
 			data: Read::Waiting { since: cx.background_executor().now() },
 			data_version: 0,
 			find_open: false,
@@ -333,16 +342,66 @@ impl GraphPage {
 		}
 	}
 
-	/// Enters the Graph page for `scope` (`Some(space_id)` or `None` for Unsorted).
-	pub(crate) fn open_scope(&mut self, scope: Option<SharedString>, cx: &mut Context<Self>) {
-		// All spaces is not kept: coming back to the Graph shows the open space alone.
-		let switched = self.scope != scope || self.shows_all();
-		// The picture inks in once each time the Graph opens, and again for another space's.
-		if !self.active || self.scope != scope {
-			self.reveal = RefCell::default();
+	/// Keeps `GraphPage` warm in ambient mode for the open space (`Some(space_id)`) or pauses
+	/// ambient reloads on non-space pages (`None`). Seeds immediately from `Feed`'s merged
+	/// `SpaceProgress::graph_topics` so Frame 0 is never blank, then hydrates `layout.json`,
+	/// `snapshot`, notes, and files in the background when services are present.
+	pub(crate) fn sync_ambient_space(&mut self, scope: Option<SharedString>, seed: Option<(u64, GraphData)>, cx: &mut Context<Self>) {
+		if self.active {
+			return;
 		}
-		self.active = true;
+		let Some(space_id) = scope else {
+			self.ambient = false;
+			self.ambient_press = None;
+			self.hovered_topic = None;
+			return;
+		};
+		self.ambient = true;
+		let switched = self.scope.as_ref() != Some(&space_id) || self.shows_all() || self.data.ready().is_none();
 		if switched {
+			self.scope = Some(space_id.clone());
+			self.reset_view_state();
+			self.reveal.borrow_mut().settle();
+			if let Some((ver, seed_data)) = seed {
+				self.last_seed = Some((space_id, ver));
+				self.apply_data(seed_data, cx);
+			} else {
+				self.last_seed = None;
+				self.data = Read::Waiting { since: cx.background_executor().now() };
+			}
+			self.reload(cx);
+			return;
+		}
+		if let Some((ver, seed_data)) = seed
+			&& self.last_seed.as_ref() != Some(&(space_id.clone(), ver))
+		{
+			if self.app.is_some() {
+				self.last_seed = Some((space_id, ver));
+				self.reload(cx);
+			} else if self.last_seed.as_ref().is_some_and(|(s, _)| s == &space_id) {
+				self.last_seed = Some((space_id, ver));
+				self.apply_data(seed_data, cx);
+			}
+		}
+	}
+
+	/// Enters the Graph page for `scope` (`Some(space_id)` or `None` for Unsorted). When the same
+	/// space is already warm from the ambient sky, preserves `data`, `cam`, `scene_cache`, and
+	/// `reveal` so Frame 0 has zero pop and zero `RevealClock` replay.
+	pub(crate) fn open_scope(&mut self, scope: Option<SharedString>, cx: &mut Context<Self>) {
+		let warm = self.scope == scope && self.data.ready().is_some() && !self.shows_all();
+		self.active = true;
+		self.ambient = false;
+		self.ambient_press = None;
+		if warm {
+			self.reveal.borrow_mut().settle();
+			self.hovered_topic = None;
+			self.hovered_fact = None;
+			self.pointer = None;
+		} else {
+			if self.scope != scope {
+				self.reveal = RefCell::default();
+			}
 			self.scope = scope;
 			self.reset_view_state();
 			self.data = Read::Waiting { since: cx.background_executor().now() };
@@ -351,19 +410,51 @@ impl GraphPage {
 		cx.notify();
 	}
 
-	/// Leaves the Graph page so background graph events pause reloading until return.
-	pub(crate) fn leave_graph(&mut self) {
+	/// Leaves the Graph page for ambient mode (or a non-space page): clears overlays/selection/drag,
+	/// flies smoothly back to `home_cam`, and resets `All spaces` back to single-space data cleanly.
+	pub(crate) fn leave_graph_to_ambient(&mut self, to_ambient: bool, seed: Option<GraphData>, cx: &mut Context<Self>) {
+		let was_all = self.spaces != Spaces::One || self.shows_all();
 		self.active = false;
-		self.spaces = Spaces::One;
-		self.fade = None;
+		self.ambient = to_ambient;
+		self.ambient_press = None;
+		self.find_open = false;
+		self.find_query.clear();
+		self.selected_topic = None;
+		self.selected_fact = None;
 		self.hovered_topic = None;
 		self.hovered_fact = None;
 		self.pointer = None;
 		self.drag = None;
+		self.all_facts = None;
+		self.delete_ask = None;
+		self.links_expanded = false;
+		self.source_error = None;
 		self.pending_focus_topic = None;
 		self.pending_focus_fallback = None;
 		self.cam_motion.stop();
 		self.cluster_springs = None;
+		self.reveal.borrow_mut().settle();
+		if was_all {
+			self.spaces = Spaces::One;
+			self.fade = None;
+			self.carry = None;
+			self.unread.clear();
+			self.cam = None;
+			self.cam_topic = None;
+			self.flight = None;
+			self.pending_flight = None;
+			if let Some(seed_data) = seed {
+				self.apply_data(seed_data, cx);
+			} else {
+				self.data = Read::Waiting { since: cx.background_executor().now() };
+				*self.scene_cache.borrow_mut() = None;
+				self.settled_scene = None;
+			}
+			self.reload(cx);
+		} else if to_ambient {
+			self.fly_whole(cx);
+		}
+		cx.notify();
 	}
 
 	pub(super) fn reset_view_state(&mut self) {
@@ -435,11 +526,14 @@ impl GraphPage {
 					Ok(Ok((data, unread, layout))) => {
 						if page.drag.is_none() {
 							let topic_ids: HashSet<&str> = data.topics.iter().map(|t| t.id.as_ref()).collect();
-							page.custom_positions = layout
+							let next_layout: HashMap<String, [f32; 2]> = layout
 								.into_iter()
 								.filter(|(id, _)| topic_ids.contains(id.as_str()))
 								.collect();
-							page.settled_scene = None;
+							if next_layout != page.custom_positions {
+								page.custom_positions = next_layout;
+								page.settled_scene = None;
+							}
 						}
 						page.landed(data, unread, cx);
 					}
@@ -470,12 +564,6 @@ impl GraphPage {
 			cx.notify();
 			return;
 		}
-		self.apply_data(data, cx);
-	}
-
-	/// Test-only helper: delivers graph data through the same `apply_data` path as an async reload.
-	#[cfg(all(test, target_os = "macos"))]
-	pub(crate) fn deliver_fixture_data(&mut self, data: GraphData, cx: &mut Context<Self>) {
 		self.apply_data(data, cx);
 	}
 
@@ -528,15 +616,24 @@ impl GraphPage {
 		if self.delete_ask.as_ref().is_some_and(|ask| ask.nodes.is_empty()) {
 			self.delete_ask = None;
 		}
+		let same_geometry = self.data.ready().is_some_and(|prev| {
+			prev.topics == data.topics
+				&& prev.topic_links == data.topic_links
+				&& prev.facts == data.facts
+				&& prev.blocks == data.blocks
+				&& prev.path_topics == data.path_topics
+		});
 		self.data = Read::Ready(Rc::new(data));
-		self.data_version = self.data_version.wrapping_add(1);
-		*self.scene_cache.borrow_mut() = None;
-		self.settled_scene = None;
-		if self.drag.is_none() {
-			self.cluster_springs = None;
+		if !same_geometry {
+			self.data_version = self.data_version.wrapping_add(1);
+			*self.scene_cache.borrow_mut() = None;
+			self.settled_scene = None;
+			if self.drag.is_none() {
+				self.cluster_springs = None;
+			}
+			self.lit_bow_signs.borrow_mut().1.clear();
+			self.labels.borrow_mut().clear();
 		}
-		self.lit_bow_signs.borrow_mut().1.clear();
-		self.labels.borrow_mut().clear();
 		cx.notify();
 	}
 }

@@ -11,8 +11,8 @@ use gs_json::Json;
 
 use super::JsonExt;
 use super::files::{SpaceFile, parse_space_file};
-use super::graph::TopicGraph;
-use crate::derive::space_sky::{SkyTopics, sky_topics};
+use super::graph::{GraphData, TopicGraph};
+use crate::derive::space_sky::{GraphTopics, graph_topics};
 use super::space_study::{Answered, Level, Note, NotePage, Path, SureButWrong};
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -30,8 +30,9 @@ pub(crate) struct SpaceProgress {
 	/// The topics the space's Study page offers to work on next, over the whole space.
 	pub(crate) work_on_next: Vec<WorkItem>,
 	pub(crate) path: Option<Path>,
-	/// The topics, their links and facts, which the sky behind its chats draws.
-	pub(crate) sky: Arc<SkyTopics>,
+	/// The canonical merged topic and fact graph (path merged with Graph topics) used to seed the
+	/// unified Space Sky and Knowledge Graph immediately on Frame 0.
+	pub(crate) graph_topics: Arc<GraphTopics>,
 	/// The five confidence levels, 1 first.
 	pub(crate) levels: Vec<Level>,
 	pub(crate) sure_but_wrong: Vec<SureButWrong>,
@@ -236,7 +237,7 @@ impl SpaceProgress {
 		let next_id = raw_path["nextId"].as_str();
 		let next_up = raw_path["topics"].items().iter().find(|topic| next_id.is_some() && topic["id"].as_str() == next_id).map(|topic| topic["name"].shared());
 		let path = Path::of(raw_path);
-		let sky = Arc::new(sky_topics(path.as_ref(), TopicGraph::of(payload)));
+		let graph_topics = Arc::new(graph_topics(path.as_ref(), TopicGraph::of(payload)));
 		let next_up_file = NextUpFile::from_payload(&payload["nextUp"]);
 		let topics = &payload["topics"];
 		let raw_files = payload["files"].items();
@@ -254,7 +255,7 @@ impl SpaceProgress {
 			lessons: payload["lessons"].items().iter().map(LessonRow::from_payload).collect(),
 			work_on_next: work_items(&payload["overall"]["workOnNext"], topics),
 			path,
-			sky,
+			graph_topics,
 			levels: payload["calibration"]["levels"].items().iter().map(Level::of).collect(),
 			sure_but_wrong: payload["calibration"]["sureButWrong"].items().iter().map(SureButWrong::of).collect(),
 			note: None,
@@ -286,6 +287,19 @@ impl SpaceProgress {
 			notes_is_obsidian: extras.notes_is_obsidian,
 			space_files,
 			..self
+		}
+	}
+	/// Builds an immediate Frame-0 `GraphData` seed for `space_id` from the merged `graph_topics`.
+	pub(crate) fn seed_graph_data(&self, space_id: SharedString) -> GraphData {
+		GraphData {
+			scope: Some(space_id),
+			grouping: false,
+			min_facts_for_topics: gs_core::graph::topics::MIN_FACTS_FOR_TOPICS,
+			topics: self.graph_topics.graph.topics.clone(),
+			topic_links: self.graph_topics.graph.links.clone(),
+			facts: self.graph_topics.graph.facts.clone(),
+			path_topics: self.graph_topics.path_topics.clone(),
+			..GraphData::default()
 		}
 	}
 }

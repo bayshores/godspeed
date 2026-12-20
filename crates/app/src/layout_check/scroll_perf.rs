@@ -25,7 +25,7 @@ use crate::pages::{Place, SpacePage};
 use crate::records::Read;
 use crate::records::files::parse_space_file;
 use crate::records::progress::LessonRow;
-use crate::derive::space_sky::SkyTopics;
+use crate::derive::space_sky::GraphTopics;
 use crate::records::graph::TopicGraph;
 
 const SCROLL_STEPS: usize = 20;
@@ -192,8 +192,8 @@ fn heavy_progress_snapshot(now_ms: i64) -> crate::records::feed::Snapshot {
 		})
 		.collect();
 	if let Some(Read::Ready(progress)) = data.progress.get_mut(FULL) {
-		let graph = TopicGraph { facts: TopicGraph::of(&json!({ "facts": facts })).facts, ..progress.sky.graph.clone() };
-		progress.sky = std::sync::Arc::new(SkyTopics { graph, ..(*progress.sky).clone() });
+		let graph = TopicGraph { facts: TopicGraph::of(&json!({ "facts": facts })).facts, ..progress.graph_topics.graph.clone() };
+		progress.graph_topics = std::sync::Arc::new(GraphTopics { graph, ..(*progress.graph_topics).clone() });
 		for extra in 0..16 {
 			progress.lessons.push(LessonRow {
 				chat_id: format!("chat_bench_{extra}").into(),
@@ -332,8 +332,8 @@ fn scroll_perf_baseline() {
 		settle(&mut cx, window);
 		// The chat opens at its end; the wheel takes it to its top, so both ways have room to scroll.
 		cx.update_window(window, |_, window, cx| window.scroll(crate::kit::reg("scroll:lesson:column"), ScrollDelta::Pixels(point(px(0.), px(100_000.))), cx)).unwrap();
-		// Panics when the chat draws no sky to scroll over.
-		cx.update_window(window, |_, window, _| window.find("space-sky")).unwrap();
+		// Panics when the chat draws no shared sky behind the panels.
+		find_bounds_by_prefix(&mut cx, window, "reg:graph:canvas");
 		let stats = measure_scroll(&mut cx, window, "Space chat (sky, 1800)", "reg:scroll:lesson:column", "reg:lesson:plate-0");
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the space chat asked for frames at rest after scroll");
 		if pictures {

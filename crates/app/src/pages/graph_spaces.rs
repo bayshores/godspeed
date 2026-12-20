@@ -111,7 +111,14 @@ impl GraphPage {
 		let block = scene.sky.anchor(self.scope.as_deref())?;
 		let frame = scene.frame;
 		let (x, y, w, h) = block.page;
-		Some(Cam { z: open_space_fit(block, (frame.w, frame.h)) / frame.scale.max(1e-4), x: x + w / 2., y: y + h / 2. })
+		let fit = open_space_fit(block, (frame.base_room.width(), frame.base_room.height()));
+		let (bx, by) = frame.base_room.center();
+		let scale = fit.max(1e-4);
+		Some(Cam {
+			z: fit / frame.scale.max(1e-4),
+			x: x + w / 2. + (frame.w / 2. - bx) / scale,
+			y: y + h / 2. + (frame.h / 2. - by) / scale,
+		})
 	}
 
 	/// The way back ends once the camera stands, by the flight's end or by a wheel, pinch or drag

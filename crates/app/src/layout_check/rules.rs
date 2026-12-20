@@ -416,6 +416,7 @@ const FLOATING: &[&str] = &[
 	SIDEBAR_KEY,
 	COVERS[0],
 	"reg:graph:panel-float",
+	"reg:graph:canvas",
 ];
 
 /// Regions nothing of the page is drawn under: the open file's pane on a space's page, which stands

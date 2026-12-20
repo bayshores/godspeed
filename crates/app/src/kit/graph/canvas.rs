@@ -1,22 +1,42 @@
-//! 100% native GPUI Constellation Canvas element: builds the per-frame paint snapshot and wires
-//! pointer hover/click/drag-pan, scroll-wheel zoom, trackpad pinch zoom, and keyboard focus.
+//! 100% native GPUI Constellation Canvas element: builds the per-frame paint snapshot for both
+//! ambient mode (behind space panels: star hover glow + click to open Graph only) and interactive
+//! Graph mode (pan, zoom, cluster drag, pinch, and keyboard focus).
 
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PinchEvent, ScrollEvent, Stateful, TestSupportExt as _, Window, canvas, div, px};
+use gpui_kit::{
+	AnyElement, App, Div, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PinchEvent, ScrollEvent, Stateful, TestSupportExt as _, Window, canvas, div, px,
+};
 
 use super::PAGE;
 use super::canvas_paint::{PaintState, paint_constellation};
 use super::reveal::ConstellationReveal;
 use crate::derive::graph::{Cam, MOON_PITCH, is_near, pitch_of, project, wheel_factor};
 use crate::derive::graph_figures::{EdgeSeg, route_topic_link, route_topic_link_with_bow};
+use crate::derive::space_sky::SkyHighlight;
 use crate::kit::{ctl, focus, press, reg_fills};
 use crate::look::ActiveLook as _;
+use crate::look::moves::{Curve, Move};
 use crate::motion::{self, Travel};
 use crate::pages::graph::{CachedScene, GraphModel};
 use crate::pages::graph_keys::stop;
 use crate::records::graph::GraphData;
+
+/// Per-frame presentation parameters for the unified Space Sky / Graph canvas.
+pub(crate) struct CanvasView<'a> {
+	pub(crate) note: Option<String>,
+	pub(crate) reveal: ConstellationReveal,
+	pub(crate) others: f32,
+	/// 0.0 in ambient mode behind floating panels, 1.0 in full Graph mode.
+	pub(crate) graph_share: f32,
+	/// Overall sky visibility (0.0..=1.0, used for space switches and non-space fades).
+	pub(crate) sky_shown: f32,
+	/// True in Graph mode (binds pan, zoom, drag, pinch, keyboard, and Tab focus).
+	pub(crate) interactive: bool,
+	/// Live lesson active and completed topics highlighted while on a space lesson.
+	pub(crate) lesson_highlight: &'a SkyHighlight,
+}
 
 /// How far the picture dims around the topic the pointer or the keys are on, on the hover tone, and
 /// that topic, kept while the dim fades after they leave it.
@@ -32,6 +52,14 @@ fn hover_dim(hovered: Option<&str>, window: &mut Window, cx: &mut App) -> (f32, 
 	}
 	let lead = (share > 0.).then(|| kept.read(cx).clone()).flatten();
 	(share, lead)
+}
+
+/// Smooth ambient hover lift (`0.0..=1.0`) for the hovered outer star cluster only.
+fn ambient_hover_lift(hovered: Option<&str>, window: &mut Window, cx: &mut App) -> Option<(String, f32)> {
+	let mv = Move::ms(180, Curve::EASE);
+	let share = motion::to("sky:ambient-hover", if hovered.is_some() { 1. } else { 0. }, mv, Travel::Tone, window, cx).clamp(0., 1.);
+	let topic = motion::held("sky:ambient-hover-topic", hovered.map(str::to_owned), window, cx);
+	topic.filter(|_| share > 0.005).map(|t| (t, share))
 }
 
 /// The topic the pointer is on; while the keys are in the picture, their stop, lit as the pointer
@@ -50,61 +78,76 @@ fn press_share(pressed: Option<&str>, window: &mut Window, cx: &mut App) -> Opti
 }
 
 /// The picture's box. Its pointer is the hand only over something a press picks, a topic or, close in,
-/// a fact; everywhere else a press pans, and the pointer is a plain arrow.
+/// a fact; everywhere else it stays a plain arrow.
 fn canvas_box(hovered_topic: Option<&str>, hovered_fact: Option<&str>) -> Stateful<Div> {
-	let canvas = div().id(reg_fills(&format!("{PAGE}:canvas"), "constellation canvas fills the graph room")).relative().size_full().overflow_hidden();
+	let canvas = div().id(reg_fills(&format!("{PAGE}:canvas"), "constellation canvas fills the page area")).relative().size_full().overflow_hidden();
 	if hovered_topic.is_some() || hovered_fact.is_some() { canvas.cursor_pointer() } else { canvas.cursor_default() }
 }
 
-/// The topic the pointer is on, how far the picture dims for it with the topic it dims for, and the
-/// topic a press is on.
-type Hover = (Option<String>, (f32, Option<String>), Option<(String, f32)>);
+type Hover = (Option<String>, (f32, Option<String>), Option<(String, f32)>, Option<(String, f32)>);
+
+fn route_edges_touching(
+	data: &GraphData,
+	scene: &CachedScene,
+	lit_bow_signs: &std::cell::RefCell<crate::pages::graph::BowSignCache>,
+	matches_edge: impl Fn(&str, &str) -> bool,
+) -> Vec<EdgeSeg> {
+	let sky_size = (scene.sky.width.round() as u32, scene.sky.height.round() as u32);
+	let mut signs_guard = lit_bow_signs.borrow_mut();
+	if signs_guard.0 != sky_size {
+		signs_guard.0 = sky_size;
+		signs_guard.1.clear();
+	}
+	let signs = &mut signs_guard.1;
+	data.topic_links
+		.iter()
+		.filter(|l| matches_edge(l.from.as_ref(), l.to.as_ref()))
+		.filter_map(|l| {
+			if let Some(rest) = scene.rest_edges.iter().find(|e| e.from == l.from.as_ref() && e.to == l.to.as_ref()) {
+				return Some(rest.clone());
+			}
+			let key = (l.from.to_string(), l.to.to_string());
+			if let Some(&bow_sign) = signs.get(&key) {
+				route_topic_link_with_bow(&scene.sky, &l.from, &l.to, bow_sign)
+			} else {
+				let seg = route_topic_link(&scene.sky, &l.from, &l.to)?;
+				signs.insert(key, seg.bow_sign);
+				Some(seg)
+			}
+		})
+		.collect()
+}
 
 fn build_paint_state(
 	model: &GraphModel,
 	data: &GraphData,
 	scene: Rc<CachedScene>,
 	cam: Cam,
-	(note, reveal, others): (Option<String>, ConstellationReveal, f32),
-	(hovered_topic, (dim, dim_lead), pressed): Hover,
+	view: CanvasView<'_>,
+	(hovered_topic, (dim, dim_lead), pressed, ambient_hover): Hover,
 	cx: &App,
 ) -> PaintState {
 	let now = cx.background_executor().now();
 	let pitch = pitch_of(cam, scene.frame, scene.nn);
-	let near = is_near(pitch, cam.z);
+	let near = view.graph_share > 0.005 && is_near(pitch, cam.z);
 	let moons = near && pitch >= MOON_PITCH;
 	let proj = project(cam, scene.frame);
-	let lead_topic = dim_lead.as_deref().or(model.selected_topic.as_deref());
+	let lead_topic = if view.graph_share > 0.005 { dim_lead.as_deref().or(model.selected_topic.as_deref()) } else { None };
 	let page = model.page.read(cx);
-	let dragged_topic = page.drag.as_ref().filter(|d| d.moved).and_then(|d| d.cluster.as_ref()).map(|c| c.topic_id.clone());
+	let dragged_topic = if view.interactive {
+		page.drag.as_ref().filter(|d| d.moved).and_then(|d| d.cluster.as_ref()).map(|c| c.topic_id.clone())
+	} else {
+		None
+	};
 	let labels = Rc::clone(&page.labels);
-	let lit_edges: Vec<EdgeSeg> = if near {
+	let lit_edges = if !near && let Some(tid) = lead_topic {
+		route_edges_touching(data, &scene, &page.lit_bow_signs, |from, to| from == tid || to == tid)
+	} else {
 		Vec::new()
-	} else if let Some(tid) = lead_topic {
-		let sky_size = (scene.sky.width.round() as u32, scene.sky.height.round() as u32);
-		let mut signs_guard = page.lit_bow_signs.borrow_mut();
-		if signs_guard.0 != sky_size {
-			signs_guard.0 = sky_size;
-			signs_guard.1.clear();
-		}
-		let signs = &mut signs_guard.1;
-		data.topic_links
-			.iter()
-			.filter(|l| l.from.as_ref() == tid || l.to.as_ref() == tid)
-			.filter_map(|l| {
-				if let Some(rest) = scene.rest_edges.iter().find(|e| e.from == l.from.as_ref() && e.to == l.to.as_ref()) {
-					return Some(rest.clone());
-				}
-				let key = (l.from.to_string(), l.to.to_string());
-				if let Some(&bow_sign) = signs.get(&key) {
-					route_topic_link_with_bow(&scene.sky, &l.from, &l.to, bow_sign)
-				} else {
-					let seg = route_topic_link(&scene.sky, &l.from, &l.to)?;
-					signs.insert(key, seg.bow_sign);
-					Some(seg)
-				}
-			})
-			.collect()
+	};
+	let active_lesson_edges = if !near && view.graph_share < 0.995 && !view.lesson_highlight.active.is_empty() {
+		let active = &view.lesson_highlight.active;
+		route_edges_touching(data, &scene, &page.lit_bow_signs, |from, to| active.contains(from) || active.contains(to))
 	} else {
 		Vec::new()
 	};
@@ -114,6 +157,7 @@ fn build_paint_state(
 		near,
 		moons,
 		lit_edges,
+		active_lesson_edges,
 		selected_topic: model.selected_topic.as_ref().map(|s| s.to_string()),
 		selected_fact: model.selected_fact.as_ref().map(|s| s.to_string()),
 		hovered_topic,
@@ -121,15 +165,19 @@ fn build_paint_state(
 		pressed,
 		dim,
 		dim_lead,
-		hovered_fact: model.hovered_fact.as_ref().map(|s| s.to_string()),
-		matches: model.matches.clone(),
-		note,
-		reveal,
+		hovered_fact: if view.interactive { model.hovered_fact.as_ref().map(|s| s.to_string()) } else { None },
+		matches: if view.graph_share > 0.005 { model.matches.clone() } else { None },
+		note: view.note,
+		reveal: view.reveal,
 		scope: model.scope.as_ref().map(|s| s.to_string()),
-		others,
+		others: view.others,
 		space_names: model.space_names.clone(),
 		now,
 		labels,
+		graph_share: view.graph_share,
+		sky_shown: view.sky_shown,
+		lesson_highlight: view.lesson_highlight.clone(),
+		ambient_hover,
 	}
 }
 
@@ -139,18 +187,93 @@ pub(crate) fn constellation_canvas(
 	data: &GraphData,
 	scene: Rc<CachedScene>,
 	cam: Cam,
-	looks: (Option<String>, ConstellationReveal, f32),
+	view: CanvasView<'_>,
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
+	let interactive = view.interactive;
 	let keys = model.page.read(cx).keys.clone();
-	let hovered = hovered_topic(model, &scene, &keys, window, cx);
-	let dim = hover_dim(hovered.as_deref(), window, cx);
-	let pressed = model.page.read(cx).drag.as_ref().and_then(|d| d.pressed.clone());
-	let pressed = press_share(pressed.as_deref(), window, cx);
-	let paint_state = build_paint_state(model, data, scene, cam, looks, (hovered, dim, pressed), cx);
-
+	let (hovered, dim, pressed, ambient_hover) = if interactive {
+		let hovered = hovered_topic(model, &scene, &keys, window, cx);
+		let dim = hover_dim(hovered.as_deref(), window, cx);
+		let pressed = model.page.read(cx).drag.as_ref().and_then(|d| d.pressed.clone());
+		let pressed = press_share(pressed.as_deref(), window, cx);
+		(hovered, dim, pressed, None)
+	} else {
+		let lift = ambient_hover_lift(model.hovered_topic.as_deref(), window, cx);
+		(None, (0., None), None, lift)
+	};
+	let paint_state = build_paint_state(model, data, scene, cam, view, (hovered, dim, pressed, ambient_hover), cx);
 	let bounds_cell = model.page.read(cx).last_canvas_bounds.clone();
+
+	if !interactive {
+		return ambient_canvas(model, paint_state, bounds_cell);
+	}
+	interactive_canvas(model, keys, paint_state, bounds_cell)
+}
+
+fn ambient_canvas(model: &GraphModel, paint_state: PaintState, bounds_cell: Rc<std::cell::Cell<gpui_kit::Bounds<gpui_kit::Pixels>>>) -> AnyElement {
+	let page_move = model.page.clone();
+	let bounds_move = bounds_cell.clone();
+	let page_leave = model.page.clone();
+	let page_down = model.page.clone();
+	let bounds_down = bounds_cell.clone();
+	let page_up = model.page.clone();
+	let bounds_up = bounds_cell.clone();
+	let page_out = model.page.clone();
+
+	canvas_box(model.hovered_topic.as_deref(), None)
+		.on_mouse_move(move |event: &MouseMoveEvent, _, cx| {
+			let b = bounds_move.get();
+			let sx = f32::from(event.position.x - b.origin.x);
+			let sy = f32::from(event.position.y - b.origin.y);
+			page_move.update(cx, |g, cx| {
+				if b.contains(&event.position) {
+					g.ambient_pointer_move(sx, sy, cx);
+				} else {
+					g.ambient_clear_hover(cx);
+				}
+			});
+		})
+		.on_hover(move |over, _, cx| {
+			if !*over {
+				page_leave.update(cx, |g, cx| g.ambient_clear_hover(cx));
+			}
+		})
+		.on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, cx| {
+			let b = bounds_down.get();
+			let sx = f32::from(event.position.x - b.origin.x);
+			let sy = f32::from(event.position.y - b.origin.y);
+			page_down.update(cx, |g, _| g.ambient_pointer_down(sx, sy));
+		})
+		.on_mouse_up(MouseButton::Left, move |event: &MouseUpEvent, _, cx| {
+			let b = bounds_up.get();
+			let sx = f32::from(event.position.x - b.origin.x);
+			let sy = f32::from(event.position.y - b.origin.y);
+			page_up.update(cx, |g, cx| g.ambient_pointer_up(sx, sy, cx));
+		})
+		.on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
+			page_out.update(cx, |g, cx| g.ambient_clear_hover(cx));
+		})
+		.child(
+			canvas(
+				move |bounds, _, _| {
+					bounds_cell.replace(bounds);
+				},
+				move |bounds, (), window, cx| paint_constellation(&paint_state, bounds, window, cx),
+			)
+			.size_full(),
+		)
+		.test_support()
+		.into_any_element()
+}
+
+fn interactive_canvas(
+	model: &GraphModel,
+	keys: FocusHandle,
+	paint_state: PaintState,
+	bounds_cell: Rc<std::cell::Cell<gpui_kit::Bounds<gpui_kit::Pixels>>>,
+) -> AnyElement {
 	let page_wheel = model.page.clone();
 	let bounds_wheel = bounds_cell.clone();
 	let page_pinch = model.page.clone();
@@ -159,11 +282,11 @@ pub(crate) fn constellation_canvas(
 	let bounds_down = bounds_cell.clone();
 	let page_move = model.page.clone();
 	let bounds_move = bounds_cell.clone();
+	let page_leave = model.page.clone();
 	let page_up = model.page.clone();
 	let page_out = model.page.clone();
 	let bounds_up = bounds_cell.clone();
 	let page_keys = model.page.clone();
-	let page_bounds = model.page.clone();
 
 	canvas_box(model.hovered_topic.as_deref(), model.hovered_fact.as_deref())
 		.on_scroll(move |event: &ScrollEvent, _, cx| {
@@ -203,6 +326,15 @@ pub(crate) fn constellation_canvas(
 				}
 			});
 		})
+		.on_hover(move |over, _, cx| {
+			if !*over {
+				page_leave.update(cx, |g, cx| {
+					if g.drag.is_none() {
+						g.clear_hover(cx);
+					}
+				});
+			}
+		})
 		.on_mouse_up(MouseButton::Left, move |event: &MouseUpEvent, _, cx| {
 			let b = bounds_up.get();
 			let sx = f32::from(event.position.x - b.origin.x);
@@ -214,36 +346,31 @@ pub(crate) fn constellation_canvas(
 			page_out.update(cx, |g, cx| g.cancel_drag(cx));
 		})
 		.child(
-			// The picture is one stop of the Tab order; its keys move between the topics.
+			canvas(
+				move |bounds, _, _| {
+					bounds_cell.replace(bounds);
+				},
+				move |bounds, (), window, cx| paint_constellation(&paint_state, bounds, window, cx),
+			)
+			.absolute()
+			.inset_0()
+			.size_full(),
+		)
+		.child(
+			// Inset 3 pt from the full-bleed canvas edges so the 2 pt focus ring stays inside the window.
 			div()
 				.id(ctl(PAGE, "topics"))
 				.role(gpui_kit::Role::Canvas)
 				.aria_label("Knowledge graph")
-				.size_full()
+				.absolute()
+				.inset(px(3.))
 				.test_support()
 				.track_focus(&keys)
 				.on_key_down(move |event: &KeyDownEvent, _, cx| {
 					if page_keys.update(cx, |g, cx| g.key_down(event, cx)) {
 						cx.stop_propagation();
 					}
-				})
-				.child(
-					canvas(
-						move |bounds, window, cx| {
-							let prev = bounds_cell.replace(bounds);
-							if (f32::from(bounds.size.width) - f32::from(prev.size.width)).abs() > 0.5
-								|| (f32::from(bounds.size.height) - f32::from(prev.size.height)).abs() > 0.5
-							{
-								let page = page_bounds.clone();
-								window.defer(cx, move |_, cx| {
-									page.update(cx, |_, cx| cx.notify());
-								});
-							}
-						},
-						move |bounds, (), window, cx| paint_constellation(&paint_state, bounds, window, cx),
-					)
-					.size_full(),
-				),
+				}),
 		)
 		.test_support()
 		.into_any_element()

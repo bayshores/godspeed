@@ -336,6 +336,8 @@ enum By {
 	Inside(Rc<Cell<Squeeze>>),
 	/// Grown about its top left corner by this scale.
 	Grown(f32),
+	/// Scaled about its center by this factor (e.g. foreground panels receding to reveal the sky).
+	Centered(f32),
 }
 
 /// `child` squeezed about its center: a key held down.
@@ -354,6 +356,11 @@ pub(crate) fn scaled_from_corner(child: impl IntoElement, scale: f32) -> Scaled 
 	Scaled { child: child.into_any_element(), by: By::Grown(scale) }
 }
 
+/// `child` scaled about its center by `scale`: foreground panels receding to reveal the sky.
+pub(crate) fn scaled_centered(child: impl IntoElement, scale: f32) -> Scaled {
+	Scaled { child: child.into_any_element(), by: By::Centered(scale) }
+}
+
 impl Scaled {
 	fn transform(&self, bounds: Bounds<Pixels>) -> PaintTransform {
 		let longer = f32::from(bounds.size.width.max(bounds.size.height));
@@ -361,6 +368,7 @@ impl Scaled {
 			By::Squeeze(squeeze) => PaintTransform::about(squeeze.of(longer), bounds.center()),
 			By::Inside(inside) => PaintTransform::about(inside.get().of(longer), bounds.center()),
 			By::Grown(scale) => PaintTransform::about(*scale, bounds.origin),
+			By::Centered(scale) => PaintTransform::about(*scale, bounds.center()),
 		}
 	}
 }

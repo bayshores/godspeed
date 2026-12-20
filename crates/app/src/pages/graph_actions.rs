@@ -76,6 +76,10 @@ impl GraphPage {
 			self.fly_whole(cx);
 			return true;
 		}
+		if self.spaces == super::graph_spaces::Spaces::All {
+			self.set_all_spaces(false, cx);
+			return true;
+		}
 		false
 	}
 
@@ -279,6 +283,9 @@ impl GraphPage {
 	pub(crate) fn set_fixture(&mut self, scope: Option<SharedString>, data: GraphData, cx: &mut Context<Self>) {
 		self.scope = scope;
 		self.active = true;
+		self.ambient = false;
+		self.ambient_press = None;
+		self.last_seed = None;
 		self.reset_view_state();
 		self.data = Read::Ready(Rc::new(data));
 		self.data_version = self.data_version.wrapping_add(1);

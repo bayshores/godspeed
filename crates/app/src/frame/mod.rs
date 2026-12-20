@@ -101,6 +101,8 @@ pub(crate) struct Frame {
 	teacher_sheet_kept: Option<TeacherSheetModel>,
 	/// The space whose page was open last.
 	last_space: Option<SharedString>,
+	/// The place open right before entering Graph, so closing Graph returns directly to an open lesson.
+	graph_return_place: Option<Place>,
 	/// The space of the lesson currently opening, before its record load finishes.
 	lesson_space_hint: Option<SharedString>,
 	/// Tracks `(chat_id, ws_key, had_active_plan)` so plan auto-reveal fires on inactive -> active
@@ -324,6 +326,7 @@ impl Frame {
 			rows_added: 0,
 			teacher_sheet_kept: None,
 			last_space: None,
+			graph_return_place: None,
 			lesson_space_hint: None,
 			lesson_plan_active: (None, None, false),
 			skip_arrive_focus: false,
@@ -444,6 +447,10 @@ impl Frame {
 			}
 			if !frame.opening && *frame.place.shown() == Place::NewSpace {
 				frame.make_space_if_none(cx);
+			}
+			if !frame.in_graph() {
+				let space = frame.ambient_sky_space(cx);
+				frame.sync_ambient_sky(space, cx);
 			}
 			if versions.deadlines != prev_deadlines {
 				frame.tick(cx);
@@ -645,6 +652,7 @@ impl Render for Frame {
 		self.follow_background(window, cx);
 		self.advance_sidebar_glide(window, cx);
 		let (page, _drawn) = self.page_area(&frame, window, cx);
+		let shared_sky = self.build_shared_sky(&frame, cx);
 		let page_modals = self.page_modals_drawn(&frame, &all_spaces, &teacher, window, cx);
 		let doing = self.teacher_doing(cx);
 		let sidebar = self.sidebar_parts(&frame, window, cx);
@@ -681,6 +689,7 @@ impl Render for Frame {
 			closed_spaces,
 			head,
 			page,
+			shared_sky,
 			teacher,
 			doing,
 			teacher_sheet,

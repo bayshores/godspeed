@@ -107,8 +107,7 @@ fn rest_name_zoom_alpha(k: f32) -> f32 {
 /// Priority-ordered, screen-space collision-faded topic labels driven by live `proj.k`.
 pub(super) fn paint_cluster_names(st: &PaintState, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
 	let view_w = f32::from(bounds.size.width);
-	let view_h = f32::from(bounds.size.height);
-	let bottom_limit = view_h - if st.note.is_some() { 40. } else { 16. };
+	let bottom_limit = st.scene.frame.base_room.y1 - if st.note.is_some() { 40. } else { 16. };
 	let rest_zoom = rest_name_zoom_alpha(st.proj.k);
 	let few_matches = st.matches.as_ref().is_some_and(|m| m.topics.len() <= 8);
 
@@ -153,7 +152,7 @@ pub(super) fn paint_cluster_names(st: &PaintState, bounds: Bounds<Pixels>, windo
 	let mut any_fading = false;
 
 	for (tier, _, _, k) in order {
-		let reveal_alpha = st.reveal.name_alpha(&k.topic_id) * st.shown(&k.topic_id);
+		let reveal_alpha = st.reveal.name_alpha(&k.topic_id) * st.shown(&k.topic_id) * st.graph_share * st.sky_shown;
 		let base_alpha = if tier <= 1 { reveal_alpha } else { cluster_alpha(st, k) * reveal_alpha * rest_zoom };
 		if base_alpha <= 0.005 {
 			continue;
@@ -257,7 +256,7 @@ pub(super) fn paint_fact_tag(st: &PaintState, fact_id: &str, bounds: Bounds<Pixe
 	let tag_w = f32::from(shaped.width) + 16.;
 	let tag_h = 24.0f32;
 	let w = f32::from(bounds.size.width);
-	let h = f32::from(bounds.size.height);
+	let h = st.scene.frame.base_room.y1;
 	let left = if sx + 14. + tag_w <= w - 8. {
 		sx + 14.
 	} else if sx - 14. - tag_w >= 8. {

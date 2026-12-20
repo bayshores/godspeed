@@ -60,7 +60,7 @@ pub(crate) struct RightWorkspaceModel<'a> {
 	pub(crate) plan_viewport_h: Option<f32>,
 	/// Chat-scoped measured height of non-map cards in the Plan tab (never includes inline map).
 	pub(crate) non_map_h: Option<&'a Rc<Cell<Option<f32>>>>,
-	/// Output: height occupied by the inline plan map this frame for `pair_glass`.
+	/// Output: height occupied by the inline plan map this frame for `pair_tall`.
 	pub(crate) inline_map_h: Option<&'a Cell<f32>>,
 }
 
@@ -349,6 +349,7 @@ fn mode_switcher(spec: SwitcherSpec<'_>, window: &mut Window, cx: &mut App) -> A
 
 	div()
 		.id(reg("ow-right:switcher"))
+		.block_mouse_except_scroll()
 		.w_full()
 		.flex_none()
 		.p(px(4.))

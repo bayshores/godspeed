@@ -218,6 +218,30 @@ impl Arrivals {
 	}
 }
 
+impl crate::pages::lesson::LessonPage {
+	/// Live learning context held by this open lesson for highlighting active and completed topics
+	/// in the ambient Space Sky.
+	pub(crate) fn sky_focus(&self) -> crate::derive::space_sky::LessonFocus {
+		let plan_active = self.has_active_plan();
+		let active_step = plan_active.then(|| self.current.and_then(|idx| self.plan_steps.get(idx).cloned())).flatten();
+		let done_steps = if plan_active || self.at_end {
+			self.plan_steps
+				.iter()
+				.enumerate()
+				.filter(|&(idx, _)| {
+					let is_current = plan_active && self.current == Some(idx);
+					!is_current && (self.plan_visited.get(idx).copied().unwrap_or(false) || idx < self.done)
+				})
+				.map(|(_, title)| title.clone())
+				.collect()
+		} else {
+			Vec::new()
+		};
+		let lesson_title = (!self.title.trim().is_empty() && self.title.as_ref() != "Lesson").then(|| self.title.clone());
+		crate::derive::space_sky::LessonFocus { active_step, done_steps, lesson_title }
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use gpui_kit::TestAppContext;

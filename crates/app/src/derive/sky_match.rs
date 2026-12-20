@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use gpui_kit::SharedString;
 
-use crate::records::graph::TopicGraph;
+use crate::records::graph::GraphTopicRecord;
 
 /// Live learning context from the currently open lesson, read straight from `LessonPage`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -172,9 +172,8 @@ fn score_topic(q_tokens: &[String], q_set: &HashSet<&str>, topic: &IndexedTopic<
 /// Maps the open lesson's live context (`focus`) onto the sky's topics: active plan step(s)
 /// highlight as `active`, completed plan steps as `done`, and `lesson_title` acts as fallback
 /// only when no active plan step matched.
-pub(crate) fn match_lesson_topics(graph: &TopicGraph, focus: &LessonFocus) -> SkyHighlight {
-	let indexed: Vec<IndexedTopic<'_>> = graph
-		.topics
+pub(crate) fn match_lesson_topics_slice(topics: &[GraphTopicRecord], focus: &LessonFocus) -> SkyHighlight {
+	let indexed: Vec<IndexedTopic<'_>> = topics
 		.iter()
 		.filter(|t| !t.ungrouped && !t.members.is_empty())
 		.map(|t| {

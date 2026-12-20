@@ -54,6 +54,7 @@ pub(crate) fn right_deadlines_body(spec: RightColumnSpec<'_>, window: &mut Windo
 			.map(|g| {
 				div()
 					.w_full()
+					.block_mouse_except_scroll()
 					.when(has_deadlines_card, |d| d.pb(px(12.)))
 					.child(teacher_question_card(spec.page, g, spec.frame, cx))
 					.into_any_element()
@@ -77,6 +78,7 @@ pub(crate) fn right_deadlines_body(spec: RightColumnSpec<'_>, window: &mut Windo
 		let tokens = &cx.look().tokens;
 		sheet(cx)
 			.id(reg(&format!("{}:deadlines-card", spec.page)))
+			.block_mouse_except_scroll()
 			.w_full()
 			.p(px(16.))
 			.gap(px(12.))

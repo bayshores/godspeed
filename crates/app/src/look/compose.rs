@@ -9,13 +9,14 @@ use gpui_kit::{AnyElement, App, Bounds, Entity, FocusHandle, Pixels, SharedStrin
 
 use crate::kit::one_window::fits_two_columns;
 use crate::kit::space_sidebar::Slide;
+use crate::derive::space_sky::LessonFocus;
 use crate::derive::time_left::NearestDays;
 use crate::frame::Frame;
 use crate::lesson_bar::LessonBar;
 use crate::magnifier::Camera;
 use crate::pages::activity::{Doing, FollowSlipModel, TeacherSheetModel};
 use crate::pages::deadline_detail::DeadlineDetailPage;
-use crate::pages::graph::GraphPage;
+use crate::pages::graph::{GraphModel, GraphPage};
 use crate::pages::lesson::LessonPage;
 use crate::pages::mock::MockPage;
 use crate::pages::progress::ProgressModel;
@@ -156,6 +157,19 @@ pub(crate) enum BarPage {
 	Graph(Entity<GraphPage>),
 }
 
+/// State for the one shared Space Sky / Knowledge Graph layer anchored behind the page area.
+pub(crate) struct SharedSkyModel {
+	pub(crate) graph: Rc<GraphModel>,
+	/// True when the active place is Graph (`SpacePage::Graph` or `Place::Graph`).
+	pub(crate) in_graph: bool,
+	/// True when the sky should be visible (active space Overview/Lesson, or Graph).
+	pub(crate) show_sky: bool,
+	/// Active lesson's live learning context while on a space lesson, else `None`.
+	pub(crate) lesson_focus: Option<LessonFocus>,
+	/// Active space id when inside a space, used for smooth space-switch sky fades.
+	pub(crate) space: Option<SharedString>,
+}
+
 /// Everything the frame hands the look to arrange.
 pub(crate) struct FrameParts {
 	/// The frame itself, for the keys that go somewhere.
@@ -182,6 +196,8 @@ pub(crate) struct FrameParts {
 	pub(crate) head: Head,
 	/// The page, already composed for its room.
 	pub(crate) page: AnyElement,
+	/// The one shared Space Sky / Graph canvas and Graph chrome overlay.
+	pub(crate) shared_sky: SharedSkyModel,
 	/// The teacher's name, for its key and its sheet, and what it is doing.
 	pub(crate) teacher: SharedString,
 	pub(crate) doing: Doing,

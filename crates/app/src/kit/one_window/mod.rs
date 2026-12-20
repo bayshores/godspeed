@@ -18,7 +18,6 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Pixels, ScrollHandle, TestSupportExt as _, Window, div, px};
 
 use crate::derive::chat_pair::{PairWidths, holds_sky_beside, leaving_widths, pair_height, pair_widths};
-use crate::derive::graph::Rect;
 use crate::kit::reg_fills;
 use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
@@ -129,7 +128,7 @@ pub(crate) enum RightHeight<'a> {
 }
 
 /// Inputs for the layout of a chat in a space.
-pub(crate) struct ChatColumns<'a> {
+pub(crate) struct ChatColumns {
 	pub(crate) room: Room,
 	/// The page's padding on each side, from `page_pad`.
 	pub(crate) pad: f32,
@@ -141,11 +140,9 @@ pub(crate) struct ChatColumns<'a> {
 	pub(crate) right_room: RightRoom,
 	/// The right column, built while its room shows.
 	pub(crate) right: Option<AnyElement>,
-	/// The right column's scroll handle for `pair_glass` when `right_cards_h` is not explicit.
-	pub(crate) right_scroll: Option<&'a ScrollHandle>,
-	/// Explicit glass height of the right column's drawn cards on `RightTab::Plan` (includes the
-	/// inline plan map's live occupied height so Space Sky stays clear from Frame 1 onward).
-	pub(crate) right_cards_h: Option<f32>,
+	/// True while the page is fading out during Page Travel (`RevealSky`), so `motion::inert`
+	/// remains unoccluded.
+	pub(crate) outgoing: bool,
 }
 
 fn glide_right_slot(room: RightRoom, right: Option<AnyElement>, cx: &App) -> Option<AnyElement> {
@@ -245,17 +242,14 @@ pub(crate) fn pair_tall(
 /// column (`368 px` at the usual text size) gliding in and out in `220 ms` as it gets or loses
 /// something, or as the page crosses `TWO_COL_AT`, the two centered together. With the right
 /// column, the pair is as tall as its taller column needs and stands in the middle of the room's
-/// height. Also gives the glass it stands this frame, from the room's top left: the chat's column,
-/// and the right column down to the end of its cards, or none on the unseen first frame before the
-/// pair's height is measured.
-pub(crate) fn chat_columns(spec: ChatColumns<'_>, cx: &App) -> (AnyElement, Option<Vec<Rect>>) {
+/// height.
+pub(crate) fn chat_columns(spec: ChatColumns, cx: &App) -> AnyElement {
 	let widths = spec.widths;
 	let room_h = f32::from(spec.room.size.height) - 2. * spec.pad;
 	// A pair wider than the page, its right column leaving a window made much narrower at once,
 	// keeps the chat in the page and lets the column go past the page's edge.
 	let overflows = widths.pair > f32::from(spec.room.size.width) - 2. * spec.pad + 0.5;
 	let tall = spec.tall;
-	let glass = tall.map(|tall| pair_glass(&spec, (tall, overflows), spec.right_room.shows() && spec.right.is_some(), cx));
 	let right_slot = glide_right_slot(spec.right_room, spec.right, cx);
 	let middle_slot = div()
 		.id(reg_fills("ow:lesson:middle", "chat's column takes the pair's height down to its writing row"))
@@ -263,6 +257,7 @@ pub(crate) fn chat_columns(spec: ChatColumns<'_>, cx: &App) -> (AnyElement, Opti
 		.flex_none()
 		.min_w_0()
 		.h_full()
+		.when(!spec.outgoing, |el| el.occlude())
 		.child(spec.middle)
 		.test_support();
 	// With no least size of its own, so no part of it is ever laid out at its narrowest.
@@ -276,7 +271,7 @@ pub(crate) fn chat_columns(spec: ChatColumns<'_>, cx: &App) -> (AnyElement, Opti
 		.child(middle_slot)
 		.children(right_slot);
 
-	let page = h_flex()
+	h_flex()
 		.id(reg_fills(&format!("ow:lesson:{}", spec.room.width.name()), "One Window workspace fills canvas under top bar"))
 		.size_full()
 		.p(px(spec.pad))
@@ -285,29 +280,7 @@ pub(crate) fn chat_columns(spec: ChatColumns<'_>, cx: &App) -> (AnyElement, Opti
 		.items_center()
 		.child(pair)
 		.test_support()
-		.into_any_element();
-	(page, glass)
-}
-
-/// The glass of a pair `tall` high, from the room's top left, at the room's left edge while it
-/// `overflows`: the chat's column, and while the right column shows (`right`), that column down to
-/// the end of its cards at their last draw.
-fn pair_glass(spec: &ChatColumns<'_>, (tall, overflows): (f32, bool), right: bool, cx: &App) -> Vec<Rect> {
-	let (room_w, room_h) = (f32::from(spec.room.size.width), f32::from(spec.room.size.height) - 2. * spec.pad);
-	let widths = spec.widths;
-	let x0 = if overflows { spec.pad } else { (room_w - widths.pair) / 2. };
-	let y0 = spec.pad + (room_h - tall) / 2.;
-	let mut glass = vec![Rect { x0, x1: x0 + widths.chat, y0, y1: y0 + tall }];
-	if right {
-		let share = spec.right_room.share;
-		let left = x0 + widths.chat + COL_GAP * share;
-		let cards = match spec.right_cards_h {
-			Some(cards_h) => cards_h.min(tall),
-			None => spec.right_scroll.and_then(slack).map_or(tall, |slack| tall - slack.max(0.)),
-		};
-		glass.push(Rect { x0: left, x1: left + right_col_w(cx) * share, y0, y1: y0 + cards });
-	}
-	glass
+		.into_any_element()
 }
 
 #[cfg(all(test, target_os = "macos"))]

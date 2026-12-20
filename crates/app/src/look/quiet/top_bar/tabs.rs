@@ -264,6 +264,10 @@ fn on_tab_click(frame: &Entity<Frame>, tab: &Tab) -> impl Fn(&gpui_kit::ClickEve
 	let (frame, space) = (frame.clone(), tab.space.id.clone());
 	move |_, window, cx| {
 		frame.update(cx, |f, cx| {
+			if matches!(f.place(), crate::pages::Place::Space { ref id, page: crate::pages::SpacePage::Graph } if *id == space) {
+				f.close_graph(cx);
+				return;
+			}
 			let target = f.space_landing(&space, cx);
 			if f.place() == target {
 				f.close_sidebar_over(window, cx);

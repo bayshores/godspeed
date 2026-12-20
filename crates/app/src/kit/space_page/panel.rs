@@ -76,6 +76,7 @@ pub(super) fn panel(panel: Panel, layers: Vec<Layer<Rc<SpaceWords>>>, window: &m
 	let panel = v_flex()
 		.id(reg(&format!("{PAGE}:panel")))
 		.relative()
+		.block_mouse_except_scroll()
 		.w_full()
 		.p(px(PAD * panel.framed))
 		.child(glass::backdrop(cx.look().tokens.glass.panel))

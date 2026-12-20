@@ -31,6 +31,13 @@ const STEP_OFFSET: f32 = 18.;
 /// The page a step leaves fades evenly, so it is faint within a few frames and gone in 90 ms, at
 /// just under a tenth a frame at 120 a second.
 pub(super) const STEP_LEAVE: Move = Move::ms(90, Curve::Linear);
+/// Scale-back curve when floating panels recede to reveal the shared sky (`280 ms` CSS ease).
+const SKY_SCALE: Move = Move::ms(280, Curve::EASE);
+/// Opacity fade curve when floating panels reveal or cover the shared sky (`260 ms` CSS ease;
+/// `100 ms` linear dissolve under Reduce Motion via `Travel::Tone`).
+const SKY_FADE: Move = Move::ms(260, Curve::EASE);
+/// Target scale of receding foreground panels (`1.00 -> 0.97` on reveal, `0.97 -> 1.00` on cover).
+const SKY_RECEDE_SCALE: f32 = 0.97;
 /// Stride separating top-bar columns so sub-tabs within a space sit between adjacent spaces.
 const SPACE_STRIDE: usize = 16;
 
@@ -53,16 +60,21 @@ pub(crate) enum TravelWay {
 	StepIn,
 	/// Stepping from a chat back out to its space overview: gentle settle + cross-fade.
 	StepOut,
+	/// Entering Graph: floating panels scale gently back (1.0 -> 0.97) and fade out over the anchored sky.
+	RevealSky,
+	/// Leaving Graph: floating panels scale gently forward (0.97 -> 1.0) and fade in over the anchored sky.
+	CoverSky,
 }
 
 /// Where a page sits in the window's sheet stack: its identity key, sheet depth, left-to-right
-/// column, and whether it is a chat inside that column.
+/// column, whether it is a chat inside that column, and whether it is the Graph view.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct TravelCoord {
 	pub(crate) key: SharedString,
 	pub(crate) depth: u8,
 	pub(crate) column: usize,
 	pub(crate) in_chat: bool,
+	pub(crate) is_graph: bool,
 }
 
 /// Active directional travel holding the frozen outgoing page until the 420 ms slide completes.
@@ -170,9 +182,10 @@ impl PlaceSlot {
 }
 
 impl PageTravel {
-	/// Starts a directional travel from `outgoing` unless reduced motion is enabled.
+	/// Starts a directional travel from `outgoing` unless reduced motion is enabled (`RevealSky`
+	/// and `CoverSky` still run a 100 ms linear dissolve with zero scale under reduced motion).
 	pub(crate) fn start(outgoing: Option<PageRenderer>, way: TravelWay, cx: &App) -> Option<PageTravel> {
-		if cx.reduce_motion() {
+		if cx.reduce_motion() && !matches!(way, TravelWay::RevealSky | TravelWay::CoverSky) {
 			return None;
 		}
 		Some(PageTravel { outgoing, way, began: Moment::now(cx) })
@@ -187,18 +200,33 @@ impl PageTravel {
 		cx: &App,
 	) -> AnyElement {
 		let state = active.as_ref().and_then(|travel| {
+			let sky = matches!(travel.way, TravelWay::RevealSky | TravelWay::CoverSky);
 			let step = matches!(travel.way, TravelWay::StepIn | TravelWay::StepOut);
-			let progress = if step {
-				travel.began.zen(window, cx)
+			let (progress, kept) = if sky {
+				let place_t = travel.began.at(SKY_SCALE, Duration::ZERO, Travel::Place, window, cx);
+				let tone_t = travel.began.at(SKY_FADE, Duration::ZERO, Travel::Tone, window, cx);
+				let done = place_t >= 1. && tone_t >= 1.;
+				if done {
+					return None;
+				}
+				(place_t, tone_t)
+			} else if step {
+				let progress = travel.began.zen(window, cx);
+				if progress >= 1. {
+					return None;
+				}
+				let kept = 1. - travel.began.at(STEP_LEAVE, Duration::ZERO, Travel::Tone, window, cx);
+				(progress, kept)
 			} else {
 				let page_enter = cx.look().moves.page.enter;
 				let mv = if travel.outgoing.is_some() { Move { length: PAGE_TRAVEL.length, curve: page_enter.curve } } else { page_enter };
-				travel.began.at(mv, Duration::ZERO, Travel::Place, window, cx)
+				let progress = travel.began.at(mv, Duration::ZERO, Travel::Place, window, cx);
+				if progress >= 1. {
+					return None;
+				}
+				(progress, 1.)
 			};
-			// The page a step leaves fades quicker than the step, so it shows through the page
-			// that comes for a few frames only, faintly.
-			let kept = if step { 1. - travel.began.at(STEP_LEAVE, Duration::ZERO, Travel::Tone, window, cx) } else { 1. };
-			(progress < 1.).then(|| (travel.way, progress, kept, travel.outgoing.clone()))
+			Some((travel.way, progress, kept, travel.outgoing.clone()))
 		});
 		if state.is_none() {
 			*active = None;
@@ -220,12 +248,12 @@ fn space_tab_offset(page: SpacePage) -> usize {
 	}
 }
 
-/// Depth of `place` in the sheet stack (0 for top-bar workspaces and in-workspace chats, 1 for
-/// whole-window sheets Graph and Deadline, 2 for Mock).
+/// Depth of `place` in the sheet stack (0 for top-bar workspaces, in-workspace chats, and Graph
+/// which reveals the anchored sky in place; 1 for Deadline; 2 for Mock).
 pub(crate) fn place_depth(place: &Place) -> u8 {
 	match place {
 		Place::Mock { .. } => 2,
-		Place::Deadline(_) | Place::Space { page: SpacePage::Graph, .. } | Place::Graph => 1,
+		Place::Deadline(_) => 1,
 		_ => 0,
 	}
 }
@@ -242,58 +270,72 @@ pub(crate) fn place_coord(place: &Place, open_spaces: &[Space], active_space: Op
 	};
 	match place {
 		// The "+" page sits where its key does: after the spaces' tabs.
-		Place::NewSpace => TravelCoord { key: "new-space".into(), depth, column: (2 + open_spaces.len()) * SPACE_STRIDE, in_chat: false },
+		Place::NewSpace => TravelCoord { key: "new-space".into(), depth, column: (2 + open_spaces.len()) * SPACE_STRIDE, in_chat: false, is_graph: false },
 		Place::Space { id, page } => TravelCoord {
 			key: format!("space:{id}:{}", page.name()).into(),
 			depth,
 			column: space_col(id.as_ref()) + space_tab_offset(*page),
 			in_chat: false,
+			is_graph: *page == SpacePage::Graph,
 		},
 		Place::Plugin { space, plugin } => TravelCoord {
 			key: format!("plugin:{space}:{plugin}").into(),
 			depth,
 			column: space_col(space.as_ref()) + 4,
 			in_chat: false,
+			is_graph: false,
 		},
 		Place::Graph => TravelCoord {
 			key: "graph".into(),
 			depth,
 			column: (2 + open_spaces.len()) * SPACE_STRIDE + space_tab_offset(SpacePage::Graph),
 			in_chat: false,
+			is_graph: true,
 		},
-		Place::Settings => TravelCoord { key: "settings".into(), depth, column: (3 + open_spaces.len()) * SPACE_STRIDE, in_chat: false },
+		Place::Settings => TravelCoord { key: "settings".into(), depth, column: (3 + open_spaces.len()) * SPACE_STRIDE, in_chat: false, is_graph: false },
 		Place::Deadline(id) => TravelCoord {
 			key: format!("deadline:{id}").into(),
 			depth,
 			column: active_space.map_or((2 + open_spaces.len()) * SPACE_STRIDE, space_col),
 			in_chat: false,
+			is_graph: false,
 		},
 		Place::SavedLesson(id) => TravelCoord {
 			key: format!("lesson:{id}").into(),
 			depth,
 			column: active_space.map_or(0, space_col),
 			in_chat: true,
+			is_graph: false,
 		},
 		Place::Mock { space, mock } => TravelCoord {
 			key: format!("mock:{space}:{mock}").into(),
 			depth,
 			column: space_col(space.as_ref()),
 			in_chat: false,
+			is_graph: false,
 		},
 		Place::Gone(path) => TravelCoord {
 			key: format!("gone:{path}").into(),
 			depth,
 			column: (3 + open_spaces.len()) * SPACE_STRIDE,
 			in_chat: false,
+			is_graph: false,
 		},
 	}
 }
 
-/// Direction to travel from `from` to `to`: sideways across top-bar columns, up/down across sheet
-/// depths, and `StepIn`/`StepOut` between a space overview and a chat in the same column.
+/// Direction to travel from `from` to `to`: RevealSky / CoverSky when entering or leaving Graph,
+/// sideways across top-bar columns, up/down across sheet depths, and `StepIn`/`StepOut` between a
+/// space overview and a chat in the same column.
 pub(crate) fn way_between(from: &TravelCoord, to: &TravelCoord) -> Option<TravelWay> {
 	if from.key == to.key {
 		return None;
+	}
+	if !from.is_graph && to.is_graph {
+		return Some(TravelWay::RevealSky);
+	}
+	if from.is_graph && !to.is_graph {
+		return Some(TravelWay::CoverSky);
 	}
 	if from.depth != to.depth {
 		return Some(if to.depth > from.depth { TravelWay::Up } else { TravelWay::Down });
@@ -328,11 +370,12 @@ fn solo_arrive(way: TravelWay, progress: f32) -> (f32, f32, f32) {
 		TravelWay::Down => (0., -16. * rem, opacity),
 		TravelWay::StepIn => (0., STEP_OFFSET * rem, opacity),
 		TravelWay::StepOut => (0., -STEP_OFFSET * rem, opacity),
+		TravelWay::RevealSky | TravelWay::CoverSky => (0., 0., opacity),
 	}
 }
 
-/// The travel `way` at `progress`, with `kept`, how much of the page it leaves still shows: once
-/// that is none, the page left is no longer drawn.
+/// The travel `way` at `(progress, kept)`. For `RevealSky`/`CoverSky`, `progress` is the scale
+/// curve (`Travel::Place`) and `kept` is the opacity curve (`Travel::Tone`).
 fn compose_travel(
 	size: Size<Pixels>,
 	way: TravelWay,
@@ -343,6 +386,10 @@ fn compose_travel(
 	cx: &mut App,
 ) -> AnyElement {
 	let room = Room::of(size);
+	let host = div().relative().size_full().overflow_hidden();
+	if matches!(way, TravelWay::RevealSky | TravelWay::CoverSky) {
+		return compose_sky_reveal(host, (size, room), way, (progress, kept), (outgoing, incoming), window, cx);
+	}
 	let (w, h) = (f32::from(size.width), f32::from(size.height));
 	let solo = outgoing.is_none();
 	let out_el = outgoing.filter(|_| kept > 0.).map(|render| {
@@ -350,7 +397,6 @@ fn compose_travel(
 		super::inert(div().size_full().child(el)).into_any_element()
 	});
 	let in_el = incoming(room, false, window, cx);
-	let host = div().relative().size_full().overflow_hidden();
 	if solo {
 		let (dx, dy, opacity) = solo_arrive(way, progress);
 		return host
@@ -398,6 +444,52 @@ fn compose_travel(
 				.into_any_element()
 		}
 		TravelWay::StepIn | TravelWay::StepOut => compose_step(host, size, way, (progress, kept), out_el, in_el),
+		TravelWay::RevealSky | TravelWay::CoverSky => unreachable!(),
+	}
+}
+
+/// Reveals or covers the anchored shared sky: floating foreground panels gently scale back
+/// (`1.00 -> 0.97`) and fade out entering Graph, and scale forward (`0.97 -> 1.00`) and fade in
+/// leaving Graph. Under Reduce Motion scale stays `1.0` with a crisp `100 ms` linear dissolve.
+fn compose_sky_reveal(
+	host: gpui_kit::Div,
+	(size, room): (Size<Pixels>, Room),
+	way: TravelWay,
+	(place_t, tone_t): (f32, f32),
+	(outgoing, incoming): (Option<PageRenderer>, PageRenderer),
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyElement {
+	let reduced = cx.reduce_motion();
+	match way {
+		TravelWay::RevealSky => {
+			let opacity = (1. - tone_t).clamp(0., 1.);
+			let scale = if reduced { 1. } else { 1. - (1. - SKY_RECEDE_SCALE) * place_t.clamp(0., 1.) };
+			let out_el = (opacity > 0.005).then_some(outgoing).flatten().map(|render| {
+				let el = window.with_element_namespace("travel-out", |window| render(room, true, window, cx));
+				let panel = super::inert(div().size_full().child(div().id("travel-out").size_full().opacity(opacity).child(el).test_support()));
+				div()
+					.absolute()
+					.inset_0()
+					.child(if (scale - 1.).abs() > 1e-4 { crate::kit::glass::scaled_centered(panel, scale).into_any_element() } else { panel.into_any_element() })
+			});
+			host.children(out_el).into_any_element()
+		}
+		TravelWay::CoverSky => {
+			let opacity = tone_t.clamp(0., 1.);
+			let scale = if reduced { 1. } else { SKY_RECEDE_SCALE + (1. - SKY_RECEDE_SCALE) * place_t.clamp(0., 1.) };
+			let in_el = incoming(room, false, window, cx);
+			let panel = div().id("travel-in").w(size.width).h(size.height).opacity(opacity).child(in_el).test_support();
+			host
+				.child(
+					div()
+						.absolute()
+						.inset_0()
+						.child(if (scale - 1.).abs() > 1e-4 { crate::kit::glass::scaled_centered(panel, scale).into_any_element() } else { panel.into_any_element() }),
+				)
+				.into_any_element()
+		}
+		_ => unreachable!(),
 	}
 }
 
@@ -479,9 +571,11 @@ mod tests {
 		assert_eq!(way_between(&spc_b_prog, &settings), Some(TravelWay::Right));
 		assert_eq!(way_between(&settings, &new_space), Some(TravelWay::Left));
 
-		// Deeper sheets (depth 1 Graph/Deadline, depth 2 Mock) slide Up and Down.
-		assert_eq!(way_between(&spc_a_prog, &graph), Some(TravelWay::Up));
-		assert_eq!(way_between(&graph, &spc_a_prog), Some(TravelWay::Down));
+		// Entering/leaving Graph reveals or covers the anchored sky in place; Deadline and Mock slide Up/Down.
+		assert_eq!(way_between(&spc_a_prog, &graph), Some(TravelWay::RevealSky));
+		assert_eq!(way_between(&lesson_a1, &graph), Some(TravelWay::RevealSky));
+		assert_eq!(way_between(&graph, &spc_a_prog), Some(TravelWay::CoverSky));
+		assert_eq!(way_between(&graph, &lesson_a1), Some(TravelWay::CoverSky));
 		assert_eq!(way_between(&spc_a_prog, &deadline), Some(TravelWay::Up));
 		assert_eq!(way_between(&lesson_a1, &deadline), Some(TravelWay::Up));
 		assert_eq!(way_between(&deadline, &lesson_a1), Some(TravelWay::Down));

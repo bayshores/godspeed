@@ -35,10 +35,10 @@ impl Frame {
 			.on_mouse_down(MouseButton::Navigate(NavigationDirection::Forward), cx.listener(|frame, _, _, cx| frame.forward(cx)))
 			.on_action(cx.listener(|frame, _: &OpenSettings, _, cx| frame.go(Place::Settings, cx)))
 			.on_action(cx.listener(|frame, _: &GoToGraph, _, cx| {
-				match frame.place.shown().clone() {
-					Place::Space { id, page: SpacePage::Graph } => frame.go(Place::Space { id, page: SpacePage::Progress }, cx),
-					Place::Graph => frame.go_start(cx),
-					_ => frame.go_space_page(SpacePage::Graph, cx),
+				if frame.in_graph() {
+					frame.close_graph(cx);
+				} else {
+					frame.go_space_page(SpacePage::Graph, cx);
 				}
 			}))
 			.on_action(cx.listener(|frame, _: &Study, window, cx| frame.go_study(window, cx)))
@@ -201,7 +201,7 @@ impl Frame {
 		matches!(self.place.shown(), Place::SavedLesson(_))
 	}
 
-	fn in_graph(&self) -> bool {
+	pub(super) fn in_graph(&self) -> bool {
 		matches!(self.place.shown(), Place::Space { page: SpacePage::Graph, .. } | Place::Graph)
 	}
 
@@ -357,6 +357,9 @@ impl Frame {
 				if !self.settings.update(cx, crate::pages::settings::SettingsPage::escape) {
 					self.leave_settings(cx);
 				}
+			}
+			Place::Space { page: SpacePage::Graph, .. } | Place::Graph => {
+				self.close_graph(cx);
 			}
 			Place::SavedLesson(_) if !self.lesson.read(cx).has_open_modal() => {
 				self.lesson.update(cx, |lesson, cx| lesson.escape(window, cx));

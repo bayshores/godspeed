@@ -107,7 +107,7 @@ pub(crate) struct PlanRoom<'a> {
 	pub(crate) leaving: bool,
 	/// Measured height of `[problem, Plan, Kept]` (excluding the inline map), updated on prepaint.
 	pub(crate) non_map_h: Option<&'a Rc<Cell<Option<f32>>>>,
-	/// Output: height currently occupied by the inline map (`gap + card`) for `pair_glass`.
+	/// Output: height currently occupied by the inline map (`gap + card`) for `pair_tall`.
 	pub(crate) inline_map_h: Option<&'a Cell<f32>>,
 }
 
@@ -180,7 +180,7 @@ pub(crate) fn right_plan_tab_body(
 		non_map_stack.into_any_element()
 	};
 
-	v_flex().w_full().gap(px(INLINE_MAP_GAP)).child(measured_non_map).children(inline_map_el).into_any_element()
+	v_flex().w_full().block_mouse_except_scroll().gap(px(INLINE_MAP_GAP)).child(measured_non_map).children(inline_map_el).into_any_element()
 }
 
 /// Evaluates whether the inline plan map fits in the available room below `non_map_stack`, builds

@@ -53,13 +53,14 @@ const NO_FACTS_YET: &str = "No facts yet";
 
 /// Paints each space's name over its topics, fading with the other spaces.
 pub(super) fn paint_space_names(st: &PaintState, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-	if st.others <= 0.005 {
+	let shown = st.others * st.graph_share * st.sky_shown;
+	if shown <= 0.005 {
 		return;
 	}
 	let tokens = &cx.look().tokens;
-	let (words, rim, corner) = (tokens.text.one.opacity(st.others), tokens.text.three.opacity(st.others), tokens.radius.square);
+	let (words, rim, corner) = (tokens.text.one.opacity(shown), tokens.text.three.opacity(shown), tokens.radius.square);
 	let font = gpui_kit::Font { family: tokens.fonts.ui.into(), weight: tokens.type_.key.weight, ..gpui_kit::Font::default() };
-	let quiet = (gpui_kit::Font { weight: tokens.type_.ui.weight, ..font.clone() }, tokens.text.two.opacity(st.others));
+	let quiet = (gpui_kit::Font { weight: tokens.type_.ui.weight, ..font.clone() }, tokens.text.two.opacity(shown));
 	let font_px = tokens.type_.ui.size;
 	for block in &st.scene.sky.blocks {
 		let Some(label) = st.space_names.iter().find(|name| name.space.as_deref() == block.space.as_deref()) else { continue };
@@ -67,7 +68,7 @@ pub(super) fn paint_space_names(st: &PaintState, bounds: Bounds<Pixels>, window:
 		let top = bounds.origin + point(px(sx), px(sy - NAME_GAP - NAME_H));
 		let square = Bounds::new(top + point(px(0.), px((NAME_H - SQUARE) / 2.)), size(px(SQUARE), px(SQUARE)));
 		match label.color {
-			Some(color) => window.paint_quad(fill(square, color.opacity(st.others)).corner_radii(corner)),
+			Some(color) => window.paint_quad(fill(square, color.opacity(shown)).corner_radii(corner)),
 			None => window.paint_quad(outline(square, rim, gpui_kit::BorderStyle::Solid).corner_radii(corner).border_widths(px(2.))),
 		}
 		// A name keeps its size however small the picture is drawn, so it is cut with "…" before

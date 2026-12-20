@@ -135,6 +135,8 @@ pub(crate) enum Curve {
 }
 
 impl Curve {
+	/// CSS `ease` (`cubic-bezier(0.25, 0.1, 0.25, 1.0)`).
+	pub(crate) const EASE: Curve = Curve::Bezier(0.25, 0.1, 0.25, 1.);
 	/// Standard ease-out curve (`cubic-bezier(0.2, 0, 0, 1)`).
 	pub(crate) const EASE_OUT: Curve = Curve::Bezier(0.2, 0., 0., 1.);
 	/// Standard ease-in curve (`cubic-bezier(0.4, 0, 1, 1)`).

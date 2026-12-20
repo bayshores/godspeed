@@ -75,14 +75,6 @@ impl Frame {
 		self.go(place, cx);
 	}
 
-	/// Opens `space`'s Graph page (`SpacePage::Graph`) focused on `topic_id` (with optional
-	/// `fallback_id` when a path topic's id differs from its linked Graph topic id), leaving any
-	/// active lesson intact in history so Back returns straight to it.
-	pub(crate) fn open_space_graph_topic(&mut self, space: SharedString, topic_id: SharedString, fallback_id: Option<SharedString>, cx: &mut Context<Self>) {
-		self.go(Place::Space { id: space, page: SpacePage::Graph }, cx);
-		self.graph.update(cx, |graph, cx| graph.focus_topic(topic_id, fallback_id, cx));
-	}
-
 	/// The "+" page stands only while no space is open; asked for while one is, it is the start
 	/// place.
 	fn or_start(&self, place: Place, cx: &App) -> Place {
@@ -179,10 +171,11 @@ impl Frame {
 		self.opening = false;
 		let place = self.or_start(place, cx);
 		let changing = place != *self.place.shown();
-		let from_space = self.travel_space_for(self.place.shown(), cx);
 		if changing {
+			self.note_graph_return(&place);
 			self.lesson_start.clear_error();
 		}
+		let from_space = self.travel_space_for(self.place.shown(), cx);
 		self.arrive(&place, cx);
 		// A page reached before the list has its space open waits for a newer list before it
 		// counts as gone: an older list would send it away.
@@ -265,7 +258,7 @@ impl Frame {
 				}
 			}
 			Place::Mock { .. } => self.mock.update(cx, MockPage::leave),
-			Place::Space { page: SpacePage::Graph, .. } | Place::Graph => self.graph.update(cx, |graph, _| graph.leave_graph()),
+			Place::Space { page: SpacePage::Graph, .. } | Place::Graph => self.leave_graph_place(next, cx),
 			Place::Deadline(_) => self.deadline_detail.update(cx, |detail, _| detail.leave_detail()),
 			Place::Space { page: SpacePage::Progress, .. } => {
 				self.ask_page.update(cx, |ask, cx| ask.set_inline_file(None, cx));
@@ -329,6 +322,7 @@ impl Frame {
 						ask.set_inline_file(inline_file, cx);
 						ask.open_place(saved, Some(id.clone()), cx);
 					});
+					self.sync_ambient_sky(Some(id.clone()), cx);
 				} else if *page == SpacePage::Graph {
 					self.graph.update(cx, |graph, cx| graph.open_scope(Some(id.clone()), cx));
 				}
@@ -337,11 +331,13 @@ impl Frame {
 				self.graph.update(cx, |graph, cx| graph.open_scope(None, cx));
 			}
 			Place::Mock { space, mock } => {
+				self.sync_ambient_sky(None, cx);
 				self.set_active_space(Some(space.clone()), cx);
 				let language = self.view_state.state().kept(MOCK_LANGUAGE_KEY);
 				self.mock.update(cx, |page, cx| page.open(space.clone(), mock.clone(), language, cx));
 			}
 			Place::Plugin { space, plugin } => {
+				self.sync_ambient_sky(None, cx);
 				self.set_active_space(Some(space.clone()), cx);
 				if let Some(bar) = &self.bar
 					&& bar.read(cx).can_show_windows()
@@ -359,39 +355,48 @@ impl Frame {
 				}
 			}
 			Place::Deadline(id) => {
+				self.sync_ambient_sky(None, cx);
 				self.deadline_detail.update(cx, |detail, cx| detail.open_deadline(id, cx));
 			}
 			Place::Settings => {
+				self.sync_ambient_sky(None, cx);
 				self.settings.update(cx, crate::pages::settings::SettingsPage::open);
 			}
-			Place::SavedLesson(chat_id) => {
-				self.feed.update(cx, |feed, cx| feed.ensure_agent_models(cx));
-				if self.lesson.read(cx).chat_id.as_ref().is_some_and(|prev| prev != chat_id)
-					&& let Some((prev_id, prev_draft)) = self.lesson.update(cx, |lesson, cx| lesson.take_current_draft(cx))
-				{
-					self.save_lesson_draft(prev_id, prev_draft);
-				}
-				let hint = self.lesson_space_hint.take();
-				let first_line = self.lesson_first_line.take();
-				let drafts = std::mem::take(&mut self.lesson_initial_drafts);
-				let view = self.view_state.state();
-				self.lesson.update(cx, |lesson, cx| lesson.open_chat(chat_id.clone(), hint, first_line, drafts, view, cx));
-				if let Some(sp_id) = self.lesson_space_id(chat_id, cx) {
-					// A chat in a space is in that space, as its page is: the window starts there next.
-					self.set_active_space(Some(sp_id.clone()), cx);
-					self.progress.update(cx, |progress, _| progress.open(&sp_id));
-					if let Some(open) = self.view_state.state().open_right_file(&sp_id).cloned() {
-						self.files.update(cx, |files, cx| files.preview_space_file_at(&sp_id, open.file_id, open.page, cx));
-					}
-				}
-			}
+			Place::SavedLesson(chat_id) => self.arrive_saved_lesson(chat_id, cx),
 			Place::NewSpace => {
+				self.sync_ambient_sky(None, cx);
 				// Arriving anew tries once more after a failed try; the feed's changes do not.
 				self.add_space_failed = false;
 				self.make_space_if_none(cx);
 			}
-			_ => {}
+			_ => {
+				self.sync_ambient_sky(None, cx);
+			}
 		}
+	}
+
+	fn arrive_saved_lesson(&mut self, chat_id: &SharedString, cx: &mut Context<Self>) {
+		self.feed.update(cx, |feed, cx| feed.ensure_agent_models(cx));
+		if self.lesson.read(cx).chat_id.as_ref().is_some_and(|prev| prev != chat_id)
+			&& let Some((prev_id, prev_draft)) = self.lesson.update(cx, |lesson, cx| lesson.take_current_draft(cx))
+		{
+			self.save_lesson_draft(prev_id, prev_draft);
+		}
+		let hint = self.lesson_space_hint.take();
+		let ambient_space = hint.clone().or_else(|| self.lesson_space_id(chat_id, cx));
+		let first_line = self.lesson_first_line.take();
+		let drafts = std::mem::take(&mut self.lesson_initial_drafts);
+		let view = self.view_state.state();
+		self.lesson.update(cx, |lesson, cx| lesson.open_chat(chat_id.clone(), hint, first_line, drafts, view, cx));
+		if let Some(sp_id) = ambient_space.clone() {
+			// A chat in a space is in that space, as its page is: the window starts there next.
+			self.set_active_space(Some(sp_id.clone()), cx);
+			self.progress.update(cx, |progress, _| progress.open(&sp_id));
+			if let Some(open) = self.view_state.state().open_right_file(&sp_id).cloned() {
+				self.files.update(cx, |files, cx| files.preview_space_file_at(&sp_id, open.file_id, open.page, cx));
+			}
+		}
+		self.sync_ambient_sky(ambient_space.filter(|id| !self.gone(&Place::Space { id: id.clone(), page: SpacePage::Progress }, cx)), cx);
 	}
 
 	/// Tells the services the window's place, after any telling still under way. Leaving a lesson

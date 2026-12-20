@@ -179,8 +179,10 @@ pub(crate) struct Cam {
 	pub(crate) y: f32,
 }
 
-/// Canvas frame dimensions paired with the fitted sky dimensions and base scale, and the room
-/// of the canvas a panel leaves free: a flight frames its topic there.
+/// Canvas frame dimensions paired with the fitted sky dimensions and base scale, the resting
+/// safe-area box (`base_room`, inset by page side padding and the Graph foot bar), and the room
+/// of the canvas a panel leaves free (`room`): a flight frames its topic in `room` while
+/// `home_cam` and resting clamps anchor cleanly to `base_room`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct CamFrame {
 	pub(crate) w: f32,
@@ -188,13 +190,16 @@ pub(crate) struct CamFrame {
 	pub(crate) scale: f32,
 	pub(crate) sky_w: f32,
 	pub(crate) sky_h: f32,
+	pub(crate) base_room: Rect,
 	pub(crate) room: Rect,
 }
 
 impl CamFrame {
 	/// A frame with the whole canvas free.
+	#[cfg(test)]
 	pub(crate) fn new((w, h): (f32, f32), scale: f32, (sky_w, sky_h): (f32, f32)) -> Self {
-		Self { w, h, scale, sky_w, sky_h, room: Rect { x0: 0., x1: w, y0: 0., y1: h } }
+		let full = Rect { x0: 0., x1: w, y0: 0., y1: h };
+		Self { w, h, scale, sky_w, sky_h, base_room: full, room: full }
 	}
 }
 
@@ -226,7 +231,15 @@ pub(crate) struct Rect {
 }
 
 impl Rect {
-	fn center(self) -> (f32, f32) {
+	pub(crate) fn width(self) -> f32 {
+		(self.x1 - self.x0).max(0.)
+	}
+
+	pub(crate) fn height(self) -> f32 {
+		(self.y1 - self.y0).max(0.)
+	}
+
+	pub(crate) fn center(self) -> (f32, f32) {
 		((self.x0 + self.x1) / 2., (self.y0 + self.y1) / 2.)
 	}
 
@@ -237,7 +250,13 @@ impl Rect {
 }
 
 pub(crate) fn home_cam(f: CamFrame) -> Cam {
-	Cam { z: 1., x: f.sky_w / 2., y: f.sky_h / 2. }
+	let (bx, by) = f.base_room.center();
+	let scale = f.scale.max(1e-4);
+	Cam {
+		z: 1.,
+		x: f.sky_w / 2. + (f.w / 2. - bx) / scale,
+		y: f.sky_h / 2. + (f.h / 2. - by) / scale,
+	}
 }
 
 pub(crate) fn zoomed(c: Cam) -> bool {
@@ -271,17 +290,22 @@ fn keep_range(lo: f32, hi: f32, size: f32) -> (f32, f32) {
 	}
 }
 
-/// Keeps the camera on the sky: either the whole canvas or the room a panel leaves free stays on
-/// it, so a flight can frame a topic beside a panel and no view jumps when a panel opens.
+/// Keeps the camera on the sky: either `base_room` or the room a panel leaves free stays on it,
+/// so a flight can frame a topic beside a panel, zooming out locks cleanly to `home_cam` with
+/// zero vertical slop, and no view jumps when a panel opens.
 pub(crate) fn clamp_cam(c: Cam, f: CamFrame, z_max: f32) -> Cam {
 	let z = c.z.clamp(1., z_max.max(1.));
 	let k = (f.scale * z).max(1e-4);
-	let axis = |v: f32, (r0, r1): (f32, f32), full: f32, size: f32| {
-		let (a0, a1) = keep_range(-full / 2. / k, full / 2. / k, size);
+	let axis = |v: f32, (a_lo, a_hi): (f32, f32), (r0, r1): (f32, f32), full: f32, size: f32| {
+		let (a0, a1) = keep_range((a_lo - full / 2.) / k, (a_hi - full / 2.) / k, size);
 		let (b0, b1) = keep_range((r0 - full / 2.) / k, (r1 - full / 2.) / k, size);
 		v.clamp(a0.min(b0), a1.max(b1))
 	};
-	Cam { z, x: axis(c.x, (f.room.x0, f.room.x1), f.w, f.sky_w), y: axis(c.y, (f.room.y0, f.room.y1), f.h, f.sky_h) }
+	Cam {
+		z,
+		x: axis(c.x, (f.base_room.x0, f.base_room.x1), (f.room.x0, f.room.x1), f.w, f.sky_w),
+		y: axis(c.y, (f.base_room.y0, f.base_room.y1), (f.room.y0, f.room.y1), f.h, f.sky_h),
+	}
 }
 
 /// Where `c` looks once the sky is laid out again for a new canvas, `from` and `to` being the
@@ -421,9 +445,14 @@ pub(crate) fn panel_place(w: f32, h: f32) -> PanelPlace {
 	}
 }
 
-/// The canvas's free room beside a panel floating at its left.
-pub(crate) fn room_beside_panel(w: f32, h: f32) -> Rect {
-	Rect { x0: (PANEL_SIDE_W + PANEL_SIDE_GAP).min(w), x1: w, y0: 0., y1: h }
+/// The canvas's free room beside a panel floating at `base_room`'s left.
+pub(crate) fn room_beside_panel(base_room: Rect) -> Rect {
+	Rect { x0: (base_room.x0 + PANEL_SIDE_W + PANEL_SIDE_GAP).min(base_room.x1), ..base_room }
+}
+
+/// The canvas's free room above a panel docked at `base_room`'s foot.
+pub(crate) fn room_above_slip(base_room: Rect, slip_h: f32) -> Rect {
+	Rect { y1: (base_room.y1 - slip_h).max(base_room.y0 + 120.).min(base_room.y1), ..base_room }
 }
 
 #[cfg(test)]
@@ -582,7 +611,7 @@ mod tests {
 		assert_eq!(panel_place(w, h), PanelPlace::Side);
 		assert_eq!(panel_place(720., 852.), PanelPlace::Under);
 		assert_eq!(panel_place(1392., 400.), PanelPlace::Alone);
-		let frame = CamFrame { room: room_beside_panel(w, h), ..full };
+		let frame = CamFrame { room: room_beside_panel(full.base_room), ..full };
 		let nn = 22.0_f32;
 		let z_max = top_zoom(nn, frame);
 		// A topic at the sky's left edge, the middle, and the right edge all land beside the panel.
@@ -605,5 +634,27 @@ mod tests {
 		assert!(!is_near(pitch_of(sketched, frame, nn), sketched.z), "sketched topic flight entered near-view");
 		let tiny = cam_on_sketched_topic((300., 200.), 50., 1, CamFrame::new((1400., 800.), 1.5, (600., 400.)), (22., 2.5));
 		assert!(tiny.z >= 1.0 && tiny.z <= 2.5);
+	}
+
+	#[test]
+	fn home_cam_and_clamp_cam_anchor_tightly_to_base_room_with_zero_slop() {
+		for (w, h, pad_x, foot_h) in [(1440., 852., 32., 72.), (720., 852., 24., 116.), (1100., 752., 32., 72.)] {
+			let base_room = Rect { x0: pad_x, x1: w - pad_x, y0: 0., y1: h - foot_h };
+			let (sky_w, sky_h) = (1200., 700.);
+			let scale = (base_room.width() / sky_w).min(base_room.height() / sky_h).min(1.);
+			let frame = CamFrame { w, h, scale, sky_w, sky_h, base_room, room: base_room };
+			let home = home_cam(frame);
+			let proj = project(home, frame);
+			let (cx, cy) = proj.screen(sky_w / 2., sky_h / 2.);
+			let (bx, by) = base_room.center();
+			assert!((cx - bx).abs() < 0.01 && (cy - by).abs() < 0.01, "sky center ({cx}, {cy}) missed base_room center ({bx}, {by})");
+			// Zero vertical or horizontal slop at z = 1.0: any offset clamps back to exact home_cam.
+			let nudged = clamp_cam(Cam { z: 1.0, x: home.x + 250., y: home.y - 250. }, frame, 4.0);
+			assert!((nudged.x - home.x).abs() < 1e-3 && (nudged.y - home.y).abs() < 1e-3, "clamp_cam leaked slop: {nudged:?} vs {home:?}");
+			// Opening a panel changes only `room`, never `home_cam` or Frame-0 projection.
+			let with_panel = CamFrame { room: room_beside_panel(base_room), ..frame };
+			assert_eq!(home_cam(with_panel), home);
+			assert_eq!(project(home, with_panel), proj);
+		}
 	}
 }

@@ -4,11 +4,12 @@
 
 use std::rc::Rc;
 
-use gpui_kit::{AnyElement, App, Context, ElementId, Entity, SharedString, Subscription, Window};
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, App, Context, ElementId, Entity, SharedString, Subscription, Window, div};
 
 use super::Frame;
 use crate::kit::gone;
-use crate::look::compose::{DeadlineHead, Head};
+use crate::look::compose::{DeadlineHead, Head, SharedSkyModel};
 use crate::look::quiet::{self, DeadlineDetailModel, NewSpaceModel, PluginTabModel, SettingsModel};
 use crate::motion::travel::PageRenderer;
 use crate::pages::ask::AskModel;
@@ -53,6 +54,8 @@ impl Frame {
 				frame.changes.lesson += 1;
 				frame.sync_lesson_plan_right_column(cx);
 				if matches!(frame.place.shown(), Place::SavedLesson(_)) {
+					let space = frame.ambient_sky_space(cx);
+					frame.sync_ambient_sky(space, cx);
 					cx.notify();
 				}
 			}),
@@ -64,7 +67,7 @@ impl Frame {
 			cx.observe(&self.file_tools, |_, _, cx| cx.notify()),
 			Self::observe_page(&self.mock, |_| {}, |p| matches!(p, Place::Mock { .. }), cx),
 			Self::observe_page(&self.deadline_detail, |c| c.deadline_detail += 1, |p| matches!(p, Place::Deadline(_)), cx),
-			Self::observe_page(&self.graph, |c| c.graph += 1, |p| matches!(p, Place::Space { page: Sp::Graph, .. } | Place::Graph), cx),
+			Self::observe_page(&self.graph, |c| c.graph += 1, |p| matches!(p, Place::Space { .. } | Place::Graph | Place::SavedLesson(_)), cx),
 			Self::observe_page(&self.settings, |c| c.settings += 1, |p| matches!(p, Place::Settings), cx),
 		]
 	}
@@ -157,8 +160,7 @@ impl Frame {
 			}
 			Place::Space { id, page: SpacePage::Progress } => self.progress_page(id, frame, cx),
 			Place::Deadline(id) => self.deadline_detail_page(id, frame, cx),
-			Place::Space { id, page: SpacePage::Graph } => self.graph_page(Some(id), frame, cx),
-			Place::Graph => self.graph_page(None, frame, cx),
+			Place::Space { page: SpacePage::Graph, .. } | Place::Graph => Rc::new(|_, _, _, _| div().into_any_element()),
 			Place::Settings => {
 				let text_size = self.view_state.state().text_size;
 				let size_key = (text_size * 100.0).round() as i32;
@@ -190,12 +192,94 @@ impl Frame {
 		}
 	}
 
-	fn graph_page(&mut self, id: Option<&SharedString>, frame: &Entity<Frame>, cx: &App) -> PageRenderer {
+	pub(super) fn build_shared_sky(&mut self, frame: &Entity<Frame>, cx: &App) -> SharedSkyModel {
+		let shown = self.place.shown();
+		let in_graph = matches!(shown, Place::Space { page: SpacePage::Graph, .. } | Place::Graph);
+		let space = if in_graph { shown.space().cloned() } else { self.ambient_sky_space(cx) };
+		let show_sky = in_graph || space.is_some();
+		let lesson_focus = matches!(shown, Place::SavedLesson(_)).then(|| self.lesson.read(cx).sky_focus());
 		let (feed, changes) = (self.feed.read(cx), self.changes);
 		let (frame_ref, graph) = (frame.clone(), self.graph.clone());
 		let space_teacher = (changes.feed.spaces, changes.feed.teacher);
-		let model = self.models.graph.of((space_teacher, changes.graph, id.cloned()), || GraphModel::new(feed, frame_ref, graph, cx));
-		Rc::new(move |room, _, window, cx| quiet::graph(&model, room, window, cx))
+		let graph = self.models.graph.of((space_teacher, changes.graph, space.clone()), || GraphModel::new(feed, frame_ref, graph, cx));
+		SharedSkyModel { graph, in_graph, show_sky, lesson_focus, space }
+	}
+
+	/// Opens `space`'s Graph page (`SpacePage::Graph`) focused on `topic_id`, keeping any active
+	/// lesson recorded so closing Graph returns straight to it.
+	pub(crate) fn open_space_graph_topic(&mut self, space: SharedString, topic_id: SharedString, cx: &mut Context<Self>) {
+		self.go(Place::Space { id: space, page: SpacePage::Graph }, cx);
+		self.graph.update(cx, |graph, cx| graph.focus_topic(topic_id, None, cx));
+	}
+
+	/// Leaves Graph back to the exact place open before Graph (such as an open lesson), or falls
+	/// back to the space's landing / start place when Graph was opened directly.
+	pub(crate) fn close_graph(&mut self, cx: &mut Context<Self>) {
+		let fallback = match self.place.shown().clone() {
+			Place::Space { id, page: SpacePage::Graph } => self.space_landing(&id, cx),
+			Place::Graph => self.start_place(cx),
+			_ => return,
+		};
+		let target = self
+			.graph_return_place
+			.take()
+			.filter(|place| *place != *self.place.shown() && !self.gone(place, cx))
+			.unwrap_or(fallback);
+		self.go(target, cx);
+	}
+
+	/// The open space whose ambient constellation sky sits behind the current non-Graph page.
+	pub(super) fn ambient_sky_space(&self, cx: &App) -> Option<SharedString> {
+		let space = match self.place.shown() {
+			Place::Space { id, page: SpacePage::Progress } => Some(id.clone()),
+			Place::SavedLesson(chat_id) => self
+				.lesson
+				.read(cx)
+				.space()
+				.cloned()
+				.or_else(|| self.lesson_space_hint.clone())
+				.or_else(|| self.lesson_space_id(chat_id, cx)),
+			_ => None,
+		}?;
+		(!self.gone(&Place::Space { id: space.clone(), page: SpacePage::Progress }, cx)).then_some(space)
+	}
+
+	pub(super) fn ambient_sky_space_for(&self, place: &Place, cx: &App) -> Option<SharedString> {
+		let space = match place {
+			Place::Space { id, page: SpacePage::Progress } => Some(id.clone()),
+			Place::SavedLesson(chat_id) => self.lesson_space_hint.clone().or_else(|| self.lesson_space_id(chat_id, cx)),
+			_ => None,
+		}?;
+		(!self.gone(&Place::Space { id: space.clone(), page: SpacePage::Progress }, cx)).then_some(space)
+	}
+
+	pub(super) fn seed_graph_for(&self, space_id: &SharedString, cx: &App) -> Option<(u64, crate::records::graph::GraphData)> {
+		let feed = self.feed.read(cx);
+		let ver = feed.versions().progress;
+		let progress = feed.data().progress.get(space_id)?.ready()?;
+		Some((ver, progress.seed_graph_data(space_id.clone())))
+	}
+
+	pub(super) fn sync_ambient_sky(&mut self, space: Option<SharedString>, cx: &mut Context<Self>) {
+		let seed = space.as_ref().and_then(|id| self.seed_graph_for(id, cx));
+		self.graph.update(cx, |graph, cx| graph.sync_ambient_space(space, seed, cx));
+	}
+
+	pub(super) fn note_graph_return(&mut self, next: &Place) {
+		let prev = self.place.shown().clone();
+		let was_graph = matches!(prev, Place::Space { page: SpacePage::Graph, .. } | Place::Graph);
+		let to_graph = matches!(next, Place::Space { page: SpacePage::Graph, .. } | Place::Graph);
+		if !was_graph && to_graph {
+			self.graph_return_place = Some(prev);
+		} else if was_graph && !to_graph {
+			self.graph_return_place = None;
+		}
+	}
+
+	pub(super) fn leave_graph_place(&mut self, next: &Place, cx: &mut Context<Self>) {
+		let next_space = self.ambient_sky_space_for(next, cx);
+		let seed = self.graph.read(cx).scope.clone().or_else(|| next_space.clone()).and_then(|id| self.seed_graph_for(&id, cx)).map(|(_, data)| data);
+		self.graph.update(cx, |graph, cx| graph.leave_graph_to_ambient(next_space.is_some(), seed, cx));
 	}
 
 	fn deadline_detail_page(&mut self, id: &SharedString, frame: &Entity<Frame>, cx: &App) -> PageRenderer {

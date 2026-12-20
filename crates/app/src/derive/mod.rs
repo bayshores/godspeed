@@ -37,7 +37,6 @@ pub(crate) mod settings_plugins;
 pub(crate) mod space_dialog;
 pub(crate) mod space_page;
 pub(crate) mod sky_match;
-pub(crate) mod sky_place;
 pub(crate) mod space_sky;
 pub(crate) mod spaces;
 pub(crate) mod test_runs;

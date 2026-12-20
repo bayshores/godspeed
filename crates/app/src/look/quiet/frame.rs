@@ -8,7 +8,7 @@ use std::time::Duration;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, ElementId, Entity, MouseButton, PinchEvent, ScrollEvent, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, ClickEvent, ElementId, Entity, MouseButton, PinchEvent, ScrollEvent, SharedString, TestSupportExt as _, Window, container_query, div, px};
 
 use super::menu_row::menu_row;
 use super::progress::sidebar_lists;
@@ -155,8 +155,25 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 	}
 	let sidebar_key = sidebar_key(&parts, cx);
 
+	let shared_sky = parts.shared_sky;
+	let page_el = parts.page;
+	let magnifier = parts.magnifier;
+	let frame_for_page = parts.frame.clone();
+	let sky_and_page = container_query(move |size, window, cx| {
+		let room = crate::look::compose::Room::of(size);
+		let (sky_layer, chrome_layer) = super::graph::shared_sky_layers(&shared_sky, room, window, cx);
+		div()
+			.relative()
+			.size_full()
+			.children(sky_layer)
+			.child(Through::page(page_el, magnifier, frame_for_page))
+			.children(chrome_layer)
+			.into_any_element()
+	});
+
 	let page_inner = div()
 		.id(reg_fills("page", "fills the canvas height under the top bar"))
+		.relative()
 		.size_full()
 		.on_prepaint(move |bounds, _, _| page_bounds.set(bounds))
 		.on_mouse_down(MouseButton::Left, move |_, _, cx| {
@@ -170,7 +187,7 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 				frame_scroll.update(cx, |frame, cx| frame.scroll_page(event, cx));
 			}
 		})
-		.child(Through::page(parts.page, parts.magnifier, parts.frame.clone()))
+		.child(sky_and_page)
 		.children(mini_map)
 		.test_support()
 		.into_any_element();

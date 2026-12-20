@@ -26,7 +26,6 @@ pub(crate) use self::frame::traffic_lights;
 pub(crate) use self::ask_setup::setup_foot;
 pub(crate) use self::deadline_detail::{DeadlineDetailModel, deadline_detail};
 pub(crate) use self::frame::{frame, window_background};
-pub(crate) use self::graph::graph;
 pub(crate) use self::lesson::{chat_least, chat_widest, lesson, lesson_middle_sheet};
 pub(crate) use self::mock::mock;
 pub(crate) use self::new_space::{NewSpaceModel, new_space};

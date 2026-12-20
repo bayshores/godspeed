@@ -2,7 +2,8 @@
 //! column beside it, the two centered together as one pair, the chat narrowing so the sky keeps a
 //! side wide enough for it on each side while the page has room.
 
-use super::sky_place::SIDE_LEAST;
+/// Breathing margin kept on each side of the chat pair when room allows, so stars frame both sides.
+const SIDE_LEAST: f32 = 100.;
 
 /// The chat's column is never narrower than this, in points.
 const CHAT_LEAST: f32 = 296.;
