@@ -491,8 +491,10 @@ impl GraphPage {
 			};
 			if let Some(target) = resolved {
 				self.selected_topic = Some(target.clone());
-				if self.cam_topic.as_ref() != Some(&target) && self.pending_flight.is_none() {
+				if self.cam_topic.as_ref() != Some(&target) {
 					self.pending_flight = Some(PendingFlight::Topic(target));
+				} else if matches!(&self.pending_flight, Some(PendingFlight::Topic(id)) if id != &target) {
+					self.pending_flight = None;
 				}
 			} else {
 				if matches!(&self.pending_flight, Some(PendingFlight::Topic(id)) if self.selected_topic.as_ref() == Some(id)) {

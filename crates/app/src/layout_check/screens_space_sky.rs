@@ -491,6 +491,7 @@ fn clicking_a_path_topic_focuses_its_graph_topic_or_path_id_in_graph() {
 	cx.update(|cx| graph.update(cx, |g, cx| g.deliver_fixture_data(absorbed, cx)));
 	settle(&mut cx, window);
 	assert_eq!(cx.update(|cx| frame.read(cx).graph().read(cx).selected_topic.clone()), Some(SharedString::from("pth_1")));
+	assert_eq!(cx.update(|cx| graph.read(cx).cam_topic.clone()), Some(SharedString::from("pth_1")), "camera did not fly to fallback path topic after Graph absorbed its linked Graph topic");
 }
 
 /// Hovering a dim star in a narrow 100 px band beside the open sidebar wraps/fits cleanly inside
