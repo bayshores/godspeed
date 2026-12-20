@@ -53,6 +53,8 @@ pub(super) struct TurnRollback {
 	pub(super) pushed_skipped: Option<SharedString>,
 	/// A pick from Ideas, kept for Try again.
 	pub(super) pick: Option<(IdeaPick, IdeaOn)>,
+	/// True when this dispatch submitted an answer on `self.waits` so rollback clears `sent` and `judged`.
+	pub(super) clear_sent: bool,
 }
 
 fn verdict_cue(verdict: Verdict) -> Option<Sound> {
@@ -127,7 +129,8 @@ impl LessonPage {
 			}
 			self.clear_question_draft(&call_id, cx);
 			let input = question_answer_input(&call_id, None, payload);
-			self.dispatch_turn_input(input, TurnRollback::default(), TurnCause::Answer, cx);
+			let rollback = TurnRollback { clear_sent: true, ..Default::default() };
+			self.dispatch_turn_input(input, rollback, TurnCause::Answer, cx);
 			return;
 		}
 
@@ -150,6 +153,9 @@ impl LessonPage {
 			};
 			if let Waits::Asking(asking) = &mut self.waits {
 				asking.sent = Some((answer, verdict));
+				if maybe_verdict.is_some() {
+					asking.judged = Some(Moment::now(cx));
+				}
 			}
 			self.clear_question_draft(&call_id, cx);
 			if let Some(of) = review_of {
@@ -160,7 +166,7 @@ impl LessonPage {
 				self.play_verdict_sound(call_id.clone(), verdict, cx);
 			}
 			let input = question_answer_input(&call_id, opener_call_id.as_deref(), payload);
-			let rollback = TurnRollback { written_text: other.map(str::to_owned), ..Default::default() };
+			let rollback = TurnRollback { written_text: other.map(str::to_owned), clear_sent: true, ..Default::default() };
 			self.dispatch_turn_input(input, rollback, TurnCause::Answer, cx);
 			return;
 		}
@@ -176,7 +182,7 @@ impl LessonPage {
 		}
 		self.clear_question_draft(&call_id, cx);
 		let input = question_answer_input(&call_id, None, payload);
-		let rollback = TurnRollback { written_text: Some(written_text), ..Default::default() };
+		let rollback = TurnRollback { written_text: Some(written_text), clear_sent: true, ..Default::default() };
 		self.dispatch_turn_input(input, rollback, TurnCause::Answer, cx);
 	}
 
@@ -189,10 +195,13 @@ impl LessonPage {
 		let opener_call_id = asking.question.opener_call_id.clone();
 		let review_of = asking.question.review_of().cloned();
 		let review_raw = asking.question.review_raw().cloned();
-		let payload = build_dont_know_answer(&asking.question).0;
+		let (payload, maybe_verdict) = build_dont_know_answer(&asking.question);
 		self.set_written_text(String::new());
 		if let Waits::Asking(asking) = &mut self.waits {
 			asking.sent = Some((Answer::DontKnow, Verdict::DidntKnow));
+			if maybe_verdict.is_some() {
+				asking.judged = Some(Moment::now(cx));
+			}
 		}
 		self.clear_question_draft(&call_id, cx);
 		if let Some(of) = review_of {
@@ -200,7 +209,8 @@ impl LessonPage {
 			return;
 		}
 		let input = question_answer_input(&call_id, opener_call_id.as_deref(), payload);
-		self.dispatch_turn_input(input, TurnRollback::default(), TurnCause::Answer, cx);
+		let rollback = TurnRollback { clear_sent: true, ..Default::default() };
+		self.dispatch_turn_input(input, rollback, TurnCause::Answer, cx);
 	}
 
 	pub(super) fn send_learner_text(&mut self, words: SharedString, cause: TurnCause, cx: &mut Context<Self>) {
@@ -353,9 +363,10 @@ impl LessonPage {
 		self.clear_turn_work();
 		self.sending = false;
 		if let Waits::Asking(asking) = &mut self.waits
-			&& asking.judged.is_none()
+			&& asking.review_row.is_none()
 		{
 			asking.sent = None;
+			asking.judged = None;
 		}
 		if self.blocks.is_empty() && matches!(self.waits, Waits::Nothing(None)) {
 			self.waits = Waits::Nothing(Some(NextKey::StartAgain));
@@ -475,10 +486,12 @@ impl LessonPage {
 						if !rollback.drafts.is_empty() {
 							page.writing.update(cx, |box_, cx| box_.restore_drafts(rollback.drafts, cx));
 						}
-						if let Waits::Asking(asking) = &mut page.waits
-							&& asking.judged.is_none()
+						if rollback.clear_sent
+							&& let Waits::Asking(asking) = &mut page.waits
+							&& asking.review_row.is_none()
 						{
 							asking.sent = None;
+							asking.judged = None;
 						}
 						page.failure = Some(Failed { line: SharedString::from(why), pick: rollback.pick });
 						page.sync_writing_box(cx);

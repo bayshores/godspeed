@@ -179,11 +179,14 @@ pub(crate) fn words(color: Hsla) -> TextTiers {
 /// its own.
 pub(crate) fn glass_looks(color: Hsla, frost: f32) -> GlassLooks {
 	let rim = |top: f32, bottom: f32| Some(Rim { top: white(top), bottom: white(bottom) });
+	let tinted_rim = |tone: Hsla, top: f32, bottom: f32| Some(Rim { top: tone.opacity(top), bottom: tone.opacity(bottom) });
 	let trace = Some(color.opacity(TRACE));
 	let part = |fill: Hsla, light: Light, tint: Option<Hsla>, rim: Option<Rim>, radius: f32| Glass::new(fill, light, tint, rim, px(radius));
 	let frost = frost_gray(frost);
 	let key = |fill: Hsla, tint: Option<Hsla>, rim: Option<Rim>, radius: f32| Glass { frost, ..part(fill, KEY_LIGHT, tint, rim, radius) };
 	let tile = key(white(TILE_WHITE), None, rim(0.24, 0.06), 10.);
+	let right = hex(0x86d4a0);
+	let wrong = hex(0xff9d90);
 	GlassLooks {
 		tile,
 		lit: key(white(0.145), trace, rim(0.28, 0.08), 10.),
@@ -194,6 +197,8 @@ pub(crate) fn glass_looks(color: Hsla, frost: f32) -> GlassLooks {
 		list_row: part(white(0.), BOX_LIGHT, None, None, 12.),
 		panel: Glass::panel(black(0.20), BOX_LIGHT, None, rim(0.18, 0.05), px(22.)),
 		danger: Glass { fill: hex(0xa83232).opacity(0.40), ..tile },
+		right: key(hex(0x217a46).opacity(0.38), None, tinted_rim(right, 0.58, 0.18), 10.),
+		wrong: key(hex(0xa83232).opacity(0.36), None, tinted_rim(wrong, 0.54, 0.16), 10.),
 		push: Push { hover: 0.10, press: 0.18, rim: Rim { top: white(0.30), bottom: white(0.08) }, press_in: 1., solid_step: 0.18 },
 	}
 }
@@ -303,7 +308,7 @@ pub(crate) fn moves() -> Moves {
 			wait: Move::ms(240, ease),
 			rise: px(8.),
 			sentence: Move::ms(110, leave),
-			verdict: Move::ms(160, out),
+			verdict: Move::ms(240, ease),
 			lit_in: Move::ms(160, out),
 			lit_held: Duration::from_secs(2),
 			lit_out: Move::ms(1000, leave),
