@@ -125,7 +125,7 @@ struct ToolCallSpec<'a> {
 /// Pre-formats one persisted tool call into a `ToolCallItem` on the background read thread.
 fn build_tool_item(spec: ToolCallSpec<'_>, space_id: Option<&str>, names: &dyn StepNames) -> ToolCallItem {
 	let copy = format_tool_call(spec.tool_name, spec.args, spec.is_own, space_id, names);
-	let (output_preview, output_trimmed) = format_tool_output(spec.tool_name, spec.output, spec.is_error);
+	let (output_preview, output_trimmed) = format_tool_output(spec.output);
 	ToolCallItem {
 		call_id: SharedString::from(spec.call_id.to_owned()),
 		tool_name: SharedString::from(spec.tool_name.to_owned()),

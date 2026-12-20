@@ -610,7 +610,6 @@ impl SessionTurn {
 				tool_name: block["name"].str_or_empty().to_owned(),
 				output: Some(result_msg.clone()),
 				is_error: reply.is_error,
-				duration_ms: reply.duration_ms.map_or(0, |ms| ms.max(0.0) as u64),
 			});
 			b.tool_result(result_msg, emit);
 		});

@@ -83,6 +83,18 @@ pub const SPACE_DEFAULT_TOOLS: &[&str] = &[
 	"open_page",
 ];
 
+/// Fills in the lesson's `space_id` when a space-default tool omits it.
+pub(crate) fn with_default_space(tool: &str, args: &Json, space_id: Option<&str>) -> Json {
+	let mut resolved = args.clone();
+	if SPACE_DEFAULT_TOOLS.contains(&tool)
+		&& let (Some(space_id), Some(obj)) = (space_id.filter(|id| !id.is_empty()), resolved.as_obj_mut())
+		&& obj.get("space_id").is_none_or(|v| v.is_null() || v.as_str().is_some_and(|s| text::trim(s).is_empty()))
+	{
+		obj.insert("space_id", space_id);
+	}
+	resolved
+}
+
 /// What a call of the lesson tool `tool` is for the desk. `space_id` is the lesson's space, which
 /// its space tools take without naming it. None for a tool not decided here; a test in the
 /// services holds every lesson tool to a decision.
@@ -109,14 +121,8 @@ pub fn lesson_call(tool: &str, args: &Json, space_id: Option<&str>, names: &dyn 
 		"demo" => step("Building a demo".to_owned()),
 		_ if QUIET_TOOLS.contains(&tool) => Some(LessonCall::Quiet),
 		_ => {
-			let mut args = args.clone();
-			if SPACE_DEFAULT_TOOLS.contains(&tool)
-				&& let (Some(space_id), Some(obj)) = (space_id.filter(|id| !id.is_empty()), args.as_obj_mut())
-				&& obj.get("space_id").is_none_or(|v| v.is_null() || v.as_str().is_some_and(|s| text::trim(s).is_empty()))
-			{
-				obj.insert("space_id", space_id);
-			}
-			match round_call(tool, &args, names)? {
+			let resolved = with_default_space(tool, args, space_id);
+			match round_call(tool, &resolved, names)? {
 				RoundCall::Step(step) => Some(LessonCall::Step(step)),
 				RoundCall::Logged => Some(LessonCall::Quiet),
 			}

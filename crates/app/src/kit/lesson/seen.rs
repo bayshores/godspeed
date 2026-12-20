@@ -24,7 +24,7 @@ pub(crate) struct LessonSeen {
 	pub(crate) waits: Waits,
 	pub(crate) waits_changed: Option<Moment>,
 	pub(crate) work: Option<Work>,
-	pub(crate) steps: Vec<SharedString>,
+	pub(crate) has_steps: bool,
 	pub(crate) plan_running: bool,
 	pub(crate) plan_steps: Vec<SharedString>,
 	pub(crate) plan_links: Vec<(usize, usize)>,
@@ -72,12 +72,17 @@ impl LessonSeen {
 	pub(crate) fn of(model: &LessonModel, cx: &App) -> Self {
 		let page = model.page.read(cx);
 		let chat = page.chat_fact();
+		let (has_running_tool_group, running_inline_tools) = if page.work.as_ref().is_some_and(|w| w.turn_live) {
+			page.running_inline_tools()
+		} else {
+			(false, HashSet::new())
+		};
 		Self {
 			blocks: Rc::clone(&page.blocks),
 			waits: page.waits.clone(),
 			waits_changed: page.waits_changed,
 			work: page.work.clone(),
-			steps: page.steps.clone(),
+			has_steps: !page.steps.is_empty(),
 			plan_running: page.plan_running,
 			plan_steps: page.plan_steps.clone(),
 			plan_links: page.plan_links.clone(),
@@ -94,9 +99,9 @@ impl LessonSeen {
 			in_turn_id: page.in_turn_id().cloned(),
 			filed_moments: page.homework.filed_moments.clone(),
 			tool_toggle_moments: page.tool_toggle_moments.clone(),
-			has_running_tool_group: page.has_running_tool_group(),
+			has_running_tool_group,
 			has_approval: page.has_approval(),
-			running_inline_tools: page.running_inline_tool_names(),
+			running_inline_tools,
 			arrivals: page.moves.arrivals.clone(),
 			scrolled_up: page.homework.scrolled_up,
 			column: page.column.clone(),

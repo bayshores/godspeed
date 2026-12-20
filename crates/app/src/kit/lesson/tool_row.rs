@@ -128,11 +128,10 @@ pub(crate) fn tool_group_row(
 			toggle_page.update(cx, |p, cx| p.note_tool_toggle(toggle_id.clone(), cx));
 		});
 
-	let items_for_body = group.items.clone();
 	let body_key = format!("tool-group-body:{}", group.first_call_id);
 	let drawer = glide_open_held(
 		&body_key,
-		open.then_some(items_for_body),
+		open.then(|| group.items.clone()),
 		move |items, window, cx| tool_group_body(&items, at, window, cx),
 		window,
 		cx,

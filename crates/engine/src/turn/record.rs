@@ -1,7 +1,8 @@
 //! A lesson turn's agent session events as the record's messages: one assistant message per model
 //! step (its text and godspeed tool calls, its stop reason and usage), each call's `toolResult`,
+//! UI-only `own-tool` markers for the agent's own tools (whose ids join `collect_tool_call_ids`),
 //! and the markers steered in. It sends the same events the turn stream always sent, so the
-//! lesson page and the settled record read as before. The agent's own tools are not part of it.
+//! lesson page and the settled record read as before.
 
 use std::collections::HashSet;
 
@@ -387,7 +388,7 @@ impl TranscriptBuilder {
 			details.insert("isError", is_error);
 			details.insert("durationMs", duration_ms);
 		}
-		emit(AgentEvent::OwnToolEnd { call_id: pending.call_id, name: pending.name, output: capped, is_error, duration_ms });
+		emit(AgentEvent::OwnToolEnd { call_id: pending.call_id, name: pending.name, output: capped, is_error });
 	}
 
 	/// The turn ended: the reply being written ends as `end` says (a stopped one keeps what was
@@ -412,7 +413,6 @@ impl TranscriptBuilder {
 				name: pending.name,
 				output: fallback_output.clone(),
 				is_error: interrupted,
-				duration_ms,
 			});
 		}
 		let open = self.step.as_ref().is_some_and(|step| !step.closed);

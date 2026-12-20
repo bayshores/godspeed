@@ -137,9 +137,9 @@ pub(crate) struct LessonPage {
 	/// The diagram or figure shown large over the lesson, kept here so a reload never closes it.
 	pub(crate) enlarged: Option<(Enlarged, Open, Entity<FitView>)>,
 	pub(super) stream_passage: Option<(Entity<TeacherText>, String)>,
-	/// Active turn's interleaved live passages and inline tool rows, preserved across mid-turn
-	/// `RecordChanged` reloads and cleared once the settled reload lands.
-	pub(super) live_turn_blocks: Vec<Block>,
+	/// Starting index in `self.blocks` of the active turn's live tail (passages + inline tool
+	/// groups), preserved across mid-turn `RecordChanged` reloads without duplicating blocks.
+	pub(super) live_blocks_start: Option<usize>,
 	/// Moments when inline tool rows were toggled, so `check_gliding` suppresses false `scrolled_up`.
 	pub(crate) tool_toggle_moments: HashMap<SharedString, Moment>,
 	pub(super) stream_chat: Option<SharedString>,
@@ -222,7 +222,7 @@ impl LessonPage {
 			stopping_jobs: HashSet::new(),
 			enlarged: None,
 			stream_passage: None,
-			live_turn_blocks: Vec::new(),
+			live_blocks_start: None,
 			tool_toggle_moments: HashMap::new(),
 			stream_chat: None,
 			stream_buffered: None,
@@ -362,7 +362,7 @@ impl LessonPage {
 		self.stream_last_flush = None;
 		self.stream_flush_pending = false;
 		self.stream_passage = None;
-		self.live_turn_blocks.clear();
+		self.live_blocks_start = None;
 		self.tool_toggle_moments.clear();
 		self.stream_chat = None;
 		self.reading_file_id = None;
@@ -423,7 +423,7 @@ impl LessonPage {
 		self.stopping_jobs.clear();
 		self.enlarged = None;
 		self.stream_passage = None;
-		self.live_turn_blocks.clear();
+		self.live_blocks_start = None;
 		self.tool_toggle_moments.clear();
 		self.stream_chat = None;
 		self.stream_buffered = None;

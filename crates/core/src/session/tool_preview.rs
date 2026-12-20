@@ -78,7 +78,7 @@ pub(super) fn compact_json_preview(value: &Json) -> Option<String> {
 }
 
 /// Formats a tool result's output once on a background thread, returning `(preview, trimmed)`.
-pub fn format_tool_output(_name: &str, value: &Json, _is_error: bool) -> (Option<String>, bool) {
+pub fn format_tool_output(value: &Json) -> (Option<String>, bool) {
 	if value.is_null() {
 		return (None, false);
 	}

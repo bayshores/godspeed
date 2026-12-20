@@ -17,11 +17,11 @@ pub enum AgentEvent {
 	TextEnd,
 	MessageEnd(Json),
 	ToolExecutionStart { tool_call_id: String, tool_name: String, args: Json },
-	ToolExecutionEnd { tool_call_id: String, tool_name: String, output: Option<Json>, is_error: bool, duration_ms: u64 },
+	ToolExecutionEnd { tool_call_id: String, tool_name: String, output: Option<Json>, is_error: bool },
 	/// An agent-owned tool (Bash, Read, WebSearch, external MCP, etc.) started.
 	OwnToolStart { call_id: String, name: String, input: Json },
 	/// An agent-owned tool finished.
-	OwnToolEnd { call_id: String, name: String, output: Option<Json>, is_error: bool, duration_ms: u64 },
+	OwnToolEnd { call_id: String, name: String, output: Option<Json>, is_error: bool },
 	TurnEnd,
 	AgentEnd { messages: Vec<Json> },
 }

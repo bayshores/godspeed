@@ -84,8 +84,8 @@ fn command_group(running: bool, is_error: bool) -> ToolGroupRecord {
 			call_id: "call_bash_1".into(),
 			tool_name: "Bash".into(),
 			category: ToolCategory::Command,
-			running_label: "Running command".into(),
-			settled_label: "Ran command".into(),
+			running_label: "Running a command".into(),
+			settled_label: "Ran a command".into(),
 			running,
 			is_error,
 			input_preview: Some("cargo test -p gs-core --lib tool_activity".into()),
@@ -357,9 +357,62 @@ fn live_turn_streams_inline_tool_between_paragraphs_and_preserves_space_name_aft
 		let Block::ToolGroup(group) = &lesson.blocks[2] else { panic!("expected tool group") };
 		assert_eq!(group.items.len(), 2);
 		assert_eq!(group.items[0].settled_label.as_ref(), "Checked New space", "space name must NOT jump to 'Checked a space' after settle");
-		assert_eq!(group.items[1].settled_label.as_ref(), "Ran command");
+		assert_eq!(group.items[1].settled_label.as_ref(), "Ran a command");
 	});
 	let breaches = check_frame_rules(&mut cx, window, Width::Wide);
 	assert!(breaches.is_empty(), "live settled tool row breaches:\n{}", breaches.join("\n"));
 	let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn live_tool_group_survives_mid_turn_reload_and_never_replays_rise_in_on_settle() {
+	let base_items = vec![
+		RecordItem::Learner("Help me start".into(), Vec::new()),
+		RecordItem::Teacher("Checking your space.".into()),
+	];
+	let (mut cx, _window, _frame, page) = open_with_items(1440., base_items.clone(), true);
+	cx.update(|cx| {
+		page.update(cx, |page, cx| {
+			let settled_before = page.blocks.len();
+			let live_call = gs_services::turns::StreamToolCall {
+				call_id: "call_live_only".into(),
+				tool_name: "read_space".into(),
+				category: ToolCategory::Space,
+				running_label: "Looking at New space".into(),
+				settled_label: "Checked New space".into(),
+				input_preview: None,
+				input_is_code: false,
+				copy_text: None,
+			};
+			page.handle_tool_start(live_call, cx);
+			assert_eq!(page.blocks.len(), settled_before + 1);
+			assert!(page.moves.arrivals.of(settled_before).is_some(), "new live ToolGroup registers its own arrival");
+
+			// Mid-turn RecordChanged (running = true) keeps the live ToolGroup appended.
+			let _ = page.rebuild_blocks(base_items.clone(), &std::collections::HashMap::new(), true, cx);
+			assert_eq!(page.blocks.len(), settled_before + 1, "mid-turn reload must preserve live ToolGroup");
+
+			// TurnSettled (running = false) with that same ToolGroup persisted excludes it from `gained`.
+			let mut final_items = base_items;
+			final_items.push(RecordItem::ToolGroup(ToolGroupRecord {
+				first_call_id: "call_live_only".into(),
+				items: vec![ToolCallItem {
+					call_id: "call_live_only".into(),
+					tool_name: "read_space".into(),
+					category: ToolCategory::Space,
+					running_label: "Looking at New space".into(),
+					settled_label: "Checked New space".into(),
+					running: false,
+					is_error: false,
+					input_preview: None,
+					input_is_code: false,
+					copy_text: None,
+					output_preview: None,
+					output_trimmed: false,
+				}],
+			}));
+			let gained = page.rebuild_blocks(final_items, &std::collections::HashMap::new(), false, cx);
+			assert!(!gained.contains(&settled_before), "already-shown live ToolGroup must be excluded from gained on TurnSettled");
+		});
+	});
 }

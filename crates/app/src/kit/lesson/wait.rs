@@ -72,7 +72,7 @@ pub(crate) fn visible_background_jobs(jobs: &[BackgroundJob], turn_live: bool, r
 pub(crate) fn wait_block(
 	page: &Entity<LessonPage>,
 	work: Option<&Work>,
-	steps: &[SharedString],
+	has_steps: bool,
 	has_running_tool_group: bool,
 	teacher: &str,
 	window: &mut Window,
@@ -87,7 +87,7 @@ pub(crate) fn wait_block(
 			let shows_approvals = !work.approvals.is_empty();
 			shows_sentence || shows_reading || shows_approvals
 		})
-		.map(|work| (work.clone(), !steps.is_empty(), has_running_tool_group));
+		.map(|work| (work.clone(), has_steps, has_running_tool_group));
 	glide_open_held(
 		"lesson:wait",
 		active,

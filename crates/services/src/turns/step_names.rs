@@ -26,7 +26,6 @@ pub(crate) fn stream_tool_formatter(app: &Arc<App>, space_id: Option<String>) ->
 		Some(StreamToolCall {
 			call_id: call_id.to_owned(),
 			tool_name: tool_name.to_owned(),
-			is_own,
 			category: copy.category,
 			running_label: copy.running,
 			settled_label: copy.settled,

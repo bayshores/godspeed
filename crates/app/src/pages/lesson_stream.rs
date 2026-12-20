@@ -2,7 +2,6 @@
 //! reconciliation for `LessonPage`.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -266,34 +265,33 @@ impl LessonPage {
 	}
 
 	/// Rebuilds the reading column from `items`, reusing unchanged `TeacherText` entities so
-	/// selections, Find highlights, parsed math, and subscriptions survive reloads. Gives the places
-	/// of the blocks the record gained, at its end: the live turn blocks below it are none of its own.
-	pub(super) fn rebuild_blocks(&mut self, items: Vec<RecordItem>, sheet_labels: &HashMap<usize, SharedString>, running: bool, cx: &mut Context<Self>) -> Range<usize> {
-		let live_count = self.live_turn_blocks.len();
-		let live_passage_ids: HashSet<EntityId> = if running {
-			self.live_turn_blocks
-				.iter()
-				.filter_map(|b| match b {
-					Block::Passage { text, .. } => Some(text.entity_id()),
-					_ => None,
-				})
-				.chain(self.stream_passage.iter().map(|(text, _)| text.entity_id()))
-				.collect()
-		} else {
-			HashSet::new()
-		};
-		let known = self.blocks.len().saturating_sub(live_count);
-		let gained = known..items.len().max(known);
+	/// selections, Find highlights, parsed math, and subscriptions survive reloads. Returns the
+	/// indices of newly gained blocks (excluding live `ToolGroup`s already shown before settle).
+	pub(crate) fn rebuild_blocks(&mut self, items: Vec<RecordItem>, sheet_labels: &HashMap<usize, SharedString>, running: bool, cx: &mut Context<Self>) -> Vec<usize> {
+		let mut old_blocks = std::mem::take(Rc::make_mut(&mut self.blocks));
+		let prev_len = old_blocks.len();
+		let live_tail = self.live_blocks_start.take().map_or_else(Vec::new, |start| old_blocks.split_off(start.min(old_blocks.len())));
+		let known = old_blocks.len();
+		let shown_live_groups: HashSet<SharedString> = live_tail
+			.iter()
+			.filter_map(|b| match b {
+				Block::ToolGroup(group) => Some(group.first_call_id.clone()),
+				_ => None,
+			})
+			.collect();
 		let mut reusable: HashMap<String, VecDeque<Entity<TeacherText>>> = HashMap::new();
-		for block in std::mem::take(Rc::make_mut(&mut self.blocks)) {
-			if let Block::Passage { text, .. } = block
-				&& !live_passage_ids.contains(&text.entity_id())
-			{
+		let pool = if running {
+			old_blocks.into_iter().chain(Vec::new())
+		} else {
+			old_blocks.into_iter().chain(live_tail.clone())
+		};
+		for block in pool {
+			if let Block::Passage { text, .. } = block {
 				let written = text.read(cx).written().to_owned();
 				reusable.entry(written).or_default().push_back(text);
 			}
 		}
-		let mut next_blocks = Vec::with_capacity(items.len() + live_count + 1);
+		let mut next_blocks = Vec::with_capacity(items.len() + live_tail.len() + 1);
 		let mut added_passage = false;
 		let mut passage_idx: usize = 0;
 		for item in items {
@@ -321,13 +319,15 @@ impl LessonPage {
 				RecordItem::ToolGroup(group) => next_blocks.push(Block::ToolGroup(group)),
 			}
 		}
-		if running {
-			next_blocks.extend(self.live_turn_blocks.iter().cloned());
-		} else {
-			self.live_turn_blocks.clear();
+		let persisted_len = next_blocks.len();
+		let gained: Vec<usize> = (known..persisted_len)
+			.filter(|&ix| !matches!(&next_blocks[ix], Block::ToolGroup(group) if shown_live_groups.contains(&group.first_call_id)))
+			.collect();
+		if running && !live_tail.is_empty() {
+			self.live_blocks_start = Some(persisted_len);
+			next_blocks.extend(live_tail);
 		}
 		// Find's places are counted by block, in every block's words, so a block more or less counts them again.
-		let counted = self.blocks.len();
 		self.blocks = Rc::new(next_blocks);
 		self.moves.arrivals.trim(self.blocks.len());
 		self.sync_played_verdicts(!self.record_loaded, cx);
@@ -342,7 +342,7 @@ impl LessonPage {
 			.collect();
 		self._opened.retain(|id, _| live_passages.contains(id));
 		let removed_passage = reusable.values().any(|q| !q.is_empty());
-		if (added_passage || removed_passage || self.blocks.len() != counted) && self.find.is_some() {
+		if (added_passage || removed_passage || self.blocks.len() != prev_len) && self.find.is_some() {
 			self.refresh_find(cx);
 		}
 		gained
@@ -373,12 +373,8 @@ impl LessonPage {
 			return;
 		}
 		// Clear stale live blocks before replaying the newly attached stream's wire log.
-		let live_count = self.live_turn_blocks.len();
-		if live_count > 0 {
-			let blocks = Rc::make_mut(&mut self.blocks);
-			let keep = blocks.len().saturating_sub(live_count);
-			blocks.truncate(keep);
-			self.live_turn_blocks.clear();
+		if let Some(start) = self.live_blocks_start.take() {
+			Rc::make_mut(&mut self.blocks).truncate(start);
 		}
 		self.stream_passage = None;
 		self.stream_chat = Some(chat_id.clone());
@@ -520,22 +516,24 @@ impl LessonPage {
 				}
 			}
 			PassageStep::Replaced(fresh) => {
-				if let Some(Block::Passage { text, .. }) = self.live_turn_blocks.last_mut() {
-					*text = fresh.clone();
-				} else {
-					self.live_turn_blocks.push(Block::Passage { label: None, text: fresh.clone() });
-				}
 				let blocks = Rc::make_mut(&mut self.blocks);
-				if let Some(Block::Passage { text, .. }) = blocks.last_mut() {
+				if self.live_blocks_start.is_some_and(|start| start < blocks.len())
+					&& let Some(Block::Passage { text, .. }) = blocks.last_mut()
+				{
 					*text = fresh;
 				} else {
+					if self.live_blocks_start.is_none() {
+						self.live_blocks_start = Some(blocks.len());
+					}
 					blocks.push(Block::Passage { label: None, text: fresh });
 				}
 				self.refresh_find(cx);
 				cx.notify();
 			}
 			PassageStep::Created(passage) => {
-				self.live_turn_blocks.push(Block::Passage { label: None, text: passage.clone() });
+				if self.live_blocks_start.is_none() {
+					self.live_blocks_start = Some(self.blocks.len());
+				}
 				self.push_block(Block::Passage { label: None, text: passage }, cx);
 				cx.notify();
 			}

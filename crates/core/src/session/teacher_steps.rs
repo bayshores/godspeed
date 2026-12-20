@@ -96,33 +96,41 @@ pub(crate) fn external_mcp_parts(name: &str) -> Option<(&str, &str)> {
 	Some((server, tool))
 }
 
-/// One of the agent's own tools as its session names it: Claude Code's tool and input, or Codex's
-/// item type and item (its commands and patches come as Bash and apply_patch). Covers web search,
-/// file reads, commands, file edits, installed skills, user MCP servers, image views, and helper
-/// subagents across runtimes. Only the subject shows. None for a tool with no words here.
-pub fn own_tool_input_step(name: &str, input: &Json) -> Option<TeacherStep> {
-	let tool = match name {
+/// Normalizes Codex own-tool item types to the shared Claude Code tool names.
+pub(crate) fn normalize_own_tool(name: &str) -> &str {
+	match name {
 		"commandExecution" => "Bash",
 		"fileChange" => "apply_patch",
 		"webSearch" => "WebSearch",
 		"collabAgentToolCall" => "Agent",
 		other => other,
-	};
+	}
+}
+
+/// Target label for an external MCP tool call (`mcpToolCall` or `mcp__<server>__<tool>`).
+pub(crate) fn mcp_tool_target(tool: &str, input: &Json) -> Option<String> {
 	let field = |key: &str| input[key].as_str().map(text::trim).filter(|s| !s.is_empty());
 	if tool == "mcpToolCall" {
-		let server = field("server");
-		let tool_name = field("tool");
-		let words = match (server, tool_name) {
-			(Some(server), Some(t)) => format!("Using {server} ({t})"),
-			(Some(server), None) => format!("Using {server}"),
-			(None, Some(t)) => format!("Using {t}"),
-			(None, None) => "Using a tool".to_owned(),
-		};
-		return Some(TeacherStep { text: one_line(&words, LABEL_MAX), link: None });
+		return Some(match (field("server"), field("tool")) {
+			(Some(server), Some(t)) => format!("{server} ({t})"),
+			(Some(server), None) => server.to_owned(),
+			(None, Some(t)) => t.to_owned(),
+			(None, None) => "a tool".to_owned(),
+		});
 	}
-	if let Some((server, mcp_tool)) = external_mcp_parts(tool) {
-		let words = if mcp_tool.is_empty() { format!("Using {server}") } else { format!("Using {server} ({mcp_tool})") };
-		return Some(TeacherStep { text: one_line(&words, LABEL_MAX), link: None });
+	let (server, mcp_tool) = external_mcp_parts(tool)?;
+	Some(if mcp_tool.is_empty() { server.to_owned() } else { format!("{server} ({mcp_tool})") })
+}
+
+/// One of the agent's own tools as its session names it: Claude Code's tool and input, or Codex's
+/// item type and item (its commands and patches come as Bash and apply_patch). Covers web search,
+/// file reads, commands, file edits, installed skills, user MCP servers, image views, and helper
+/// subagents across runtimes. Only the subject shows. None for a tool with no words here.
+pub fn own_tool_input_step(name: &str, input: &Json) -> Option<TeacherStep> {
+	let tool = normalize_own_tool(name);
+	let field = |key: &str| input[key].as_str().map(text::trim).filter(|s| !s.is_empty());
+	if let Some(target) = mcp_tool_target(tool, input) {
+		return Some(TeacherStep { text: one_line(&format!("Using {target}"), LABEL_MAX), link: None });
 	}
 	let subject = own_tool_subject(tool, input).map(|(_, words)| words);
 	let words = match (tool, subject) {
@@ -153,16 +161,8 @@ pub fn own_tool_input_step(name: &str, input: &Json) -> Option<TeacherStep> {
 	Some(TeacherStep { text: one_line(&words, LABEL_MAX), link: None })
 }
 
-/// The agent's own tools, as its session names them, that change no file in the folder it works
-/// in: they read, search, or keep the agent's own list of tasks or of tools.
-const LEAVES_FILES: [&str; 16] = [
-	"Read",
-	"Grep",
-	"Glob",
-	"WebSearch",
-	"WebFetch",
-	"webSearch",
-	"imageView",
+/// Internal agent bookkeeping own-tools that neither change learner files nor render inline rows.
+pub(crate) const INTERNAL_OWN_TOOLS: [&str; 9] = [
 	"TodoWrite",
 	"TaskCreate",
 	"TaskGet",
@@ -174,10 +174,37 @@ const LEAVES_FILES: [&str; 16] = [
 	"ReadMcpResourceDirTool",
 ];
 
+/// Read-only own-tools that never change files in the working folder.
+const READ_ONLY_OWN_TOOLS: [&str; 7] = ["Read", "Grep", "Glob", "WebSearch", "WebFetch", "webSearch", "imageView"];
+
 /// True unless `name`, one of the agent's own tools, is known to change no file: a command, a
 /// file change, a helper, a skill and a tool of the learner's own may all change files.
 pub fn own_tool_may_change_files(name: &str) -> bool {
-	!LEAVES_FILES.contains(&name)
+	!READ_ONLY_OWN_TOOLS.contains(&name) && !INTERNAL_OWN_TOOLS.contains(&name)
+}
+
+/// Converts a present-tense step sentence from `lesson_call` / `own_tool_input_step` to past tense.
+pub(crate) fn present_to_past(present: &str) -> String {
+	const REPLACEMENTS: [(&str, &str); 12] = [
+		("Looking at ", "Checked "),
+		("Looking in ", "Checked "),
+		("Looking for ", "Looked for "),
+		("Searching ", "Searched "),
+		("Reading ", "Read "),
+		("Checking ", "Checked "),
+		("Running ", "Ran "),
+		("Using ", "Used "),
+		("Changing ", "Changed "),
+		("Remembering ", "Remembered "),
+		("Forgetting ", "Forgot "),
+		("Saving ", "Saved "),
+	];
+	for (from, to) in REPLACEMENTS {
+		if let Some(rest) = present.strip_prefix(from) {
+			return format!("{to}{rest}");
+		}
+	}
+	present.to_owned()
 }
 
 /// A list of steps keeps this many; the oldest go first.
@@ -197,7 +224,7 @@ pub(crate) fn quoted(words: &str) -> String {
 }
 
 /// A note's name from its path in the notes folder: the file's name without ".md".
-pub(crate) fn note_name(path: &str) -> String {
+fn note_name(path: &str) -> String {
 	let file = base_name(path);
 	text::trim(file.strip_suffix(".md").unwrap_or(file)).to_owned()
 }

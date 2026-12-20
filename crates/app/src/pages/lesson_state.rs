@@ -2,7 +2,6 @@
 //! citations, its dialogs, the right column's plan snapshot and how the reading column moves. Pure.
 
 use std::cell::Cell;
-use std::ops::Range;
 use std::time::Duration;
 
 use gpui_kit::SharedString;
@@ -238,9 +237,9 @@ pub(crate) struct Arrivals(Vec<(usize, Moment)>);
 
 impl Arrivals {
 	/// The blocks at `places` came, and rise from `when`.
-	pub(crate) fn came(&mut self, places: Range<usize>, when: Moment) {
+	pub(crate) fn came(&mut self, places: impl IntoIterator<Item = usize>, when: Moment) {
 		self.0.retain(|(_, at)| at.after(RISE_KEPT) > when);
-		self.0.extend(places.map(|place| (place, when)));
+		self.0.extend(places.into_iter().map(|place| (place, when)));
 	}
 
 	/// The column holds `len` blocks now: an arrival past them went with its block.

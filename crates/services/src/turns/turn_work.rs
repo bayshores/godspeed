@@ -495,7 +495,7 @@ mod tests {
 		let listen = listener(&app, &chat, Some(&space_id));
 		listen(&AgentEvent::ToolExecutionStart { tool_call_id: "c_read".to_owned(), tool_name: "read".to_owned(), args: json!({ "path": md_path }) });
 		assert_eq!(lesson_work(&app, &chat).unwrap().reading_file_id, Some(md_id.clone()));
-		listen(&AgentEvent::ToolExecutionEnd { tool_call_id: "c_read".to_owned(), tool_name: "read".to_owned(), output: None, is_error: false, duration_ms: 1 });
+		listen(&AgentEvent::ToolExecutionEnd { tool_call_id: "c_read".to_owned(), tool_name: "read".to_owned(), output: None, is_error: false });
 		assert_eq!(lesson_work(&app, &chat).unwrap().reading_file_id, None);
 
 		// 2. Space file read via `read_passage` sets readingFileId; first text delta clears it.
@@ -530,11 +530,11 @@ mod tests {
 		let listen = listener(&app, &chat, None);
 
 		for tool in ["plan_init", "plan_update", "post_problems", "topic_done"] {
-			listen(&AgentEvent::ToolExecutionEnd { tool_call_id: "c_plan".to_owned(), tool_name: tool.to_owned(), output: None, is_error: false, duration_ms: 1 });
+			listen(&AgentEvent::ToolExecutionEnd { tool_call_id: "c_plan".to_owned(), tool_name: tool.to_owned(), output: None, is_error: false });
 		}
 		// Failed plan calls and unrelated tools emit no RecordChanged.
-		listen(&AgentEvent::ToolExecutionEnd { tool_call_id: "c_fail".to_owned(), tool_name: "plan_init".to_owned(), output: None, is_error: true, duration_ms: 1 });
-		listen(&AgentEvent::ToolExecutionEnd { tool_call_id: "c_read".to_owned(), tool_name: "read".to_owned(), output: None, is_error: false, duration_ms: 1 });
+		listen(&AgentEvent::ToolExecutionEnd { tool_call_id: "c_fail".to_owned(), tool_name: "plan_init".to_owned(), output: None, is_error: true });
+		listen(&AgentEvent::ToolExecutionEnd { tool_call_id: "c_read".to_owned(), tool_name: "read".to_owned(), output: None, is_error: false });
 
 		let record_events: Vec<_> = std::iter::from_fn(|| events.try_recv().ok()).filter(|e| e.kind == EventKind::RecordChanged).collect();
 		assert_eq!(record_events.len(), 4);

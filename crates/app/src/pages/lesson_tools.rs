@@ -20,28 +20,26 @@ impl LessonPage {
 		cx.notify();
 	}
 
-	/// True when any inline tool group in the reading column has an actively running tool call.
-	pub(crate) fn has_running_tool_group(&self) -> bool {
-		self.blocks.iter().any(|block| matches!(block, Block::ToolGroup(group) if group.items.iter().any(|item| item.running)))
-	}
-
-	/// Names of inline tools currently running in the active turn (used to deduplicate matching
-	/// `pdf`/`research` `background_job_rows` until they outlive the turn).
-	pub(crate) fn running_inline_tool_names(&self) -> HashSet<SharedString> {
+	/// Single-pass running inline tool check (only called while `turn_live` is true).
+	/// Returns `(any_running, running_tool_names)` for wait-shimmer suppression and `pdf`/`research`
+	/// background-job deduplication.
+	pub(crate) fn running_inline_tools(&self) -> (bool, HashSet<SharedString>) {
+		let mut any = false;
 		let mut names = HashSet::new();
 		for block in self.blocks.iter() {
 			if let Block::ToolGroup(group) = block {
 				for item in &group.items {
 					if item.running {
+						any = true;
 						names.insert(item.tool_name.clone());
 					}
 				}
 			}
 		}
-		names
+		(any, names)
 	}
 
-	pub(super) fn handle_tool_start(&mut self, call: StreamToolCall, cx: &mut Context<Self>) {
+	pub(crate) fn handle_tool_start(&mut self, call: StreamToolCall, cx: &mut Context<Self>) {
 		// Detach any open streaming passage so text written after this tool starts below it.
 		self.finish_stream_passage(cx);
 		let item = ToolCallItem {
@@ -58,38 +56,46 @@ impl LessonPage {
 			output_preview: None,
 			output_trimmed: false,
 		};
-		let append_to_group = |list: &mut Vec<Block>, item: ToolCallItem| {
-			if let Some(Block::ToolGroup(group)) = list.last_mut() {
-				group.items.push(item);
-			} else {
-				list.push(Block::ToolGroup(ToolGroupRecord { first_call_id: item.call_id.clone(), items: vec![item] }));
+		let blocks = Rc::make_mut(&mut self.blocks);
+		let mut pushed_group_at = None;
+		if self.live_blocks_start.is_some_and(|start| start < blocks.len())
+			&& let Some(Block::ToolGroup(group)) = blocks.last_mut()
+		{
+			group.items.push(item);
+		} else {
+			let idx = blocks.len();
+			if self.live_blocks_start.is_none() {
+				self.live_blocks_start = Some(idx);
 			}
-		};
-		append_to_group(&mut self.live_turn_blocks, item.clone());
-		append_to_group(Rc::make_mut(&mut self.blocks), item);
-		let _ = self.hurry_covered_passages(false, cx);
+			blocks.push(Block::ToolGroup(ToolGroupRecord { first_call_id: item.call_id.clone(), items: vec![item] }));
+			pushed_group_at = Some(idx);
+		}
+		let hurry = self.hurry_covered_passages(false, cx).unwrap_or_default();
+		if let Some(idx) = pushed_group_at {
+			self.moves.arrivals.came(idx..idx + 1, Moment::now(cx).after(hurry));
+		}
 		cx.notify();
 	}
 
 	pub(super) fn handle_tool_end(&mut self, call_id: &str, is_error: bool, output_preview: Option<String>, output_trimmed: bool, cx: &mut Context<Self>) {
+		let Some(start) = self.live_blocks_start else { return };
 		let preview = output_preview.map(SharedString::from);
-		let update_list = |list: &mut [Block]| {
-			for block in list.iter_mut().rev() {
-				if let Block::ToolGroup(group) = block
-					&& let Some(item) = group.items.iter_mut().find(|item| item.call_id.as_ref() == call_id)
-				{
-					item.running = false;
-					item.is_error = is_error;
-					item.output_preview = preview.clone();
-					item.output_trimmed = output_trimmed;
-					return true;
-				}
+		let blocks = Rc::make_mut(&mut self.blocks);
+		let slice = blocks.get_mut(start..).unwrap_or(&mut []);
+		let mut changed = false;
+		for block in slice.iter_mut().rev() {
+			if let Block::ToolGroup(group) = block
+				&& let Some(item) = group.items.iter_mut().find(|item| item.call_id.as_ref() == call_id)
+			{
+				item.running = false;
+				item.is_error = is_error;
+				item.output_preview = preview;
+				item.output_trimmed = output_trimmed;
+				changed = true;
+				break;
 			}
-			false
-		};
-		let changed_live = update_list(&mut self.live_turn_blocks);
-		let changed_blocks = update_list(Rc::make_mut(&mut self.blocks).as_mut_slice());
-		if changed_live || changed_blocks {
+		}
+		if changed {
 			cx.notify();
 		}
 	}

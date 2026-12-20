@@ -25,7 +25,6 @@ use super::session_turn::SessionTurn;
 pub struct StreamToolCall {
 	pub call_id: String,
 	pub tool_name: String,
-	pub is_own: bool,
 	pub category: ToolCategory,
 	pub running_label: String,
 	pub settled_label: String,
@@ -51,7 +50,6 @@ pub enum TurnStreamEvent {
 		is_error: bool,
 		output_preview: Option<String>,
 		output_trimmed: bool,
-		duration_ms: u64,
 	},
 	/// Turn could not start or failed to settle.
 	Error(String),
@@ -72,7 +70,6 @@ fn default_format_tool(call_id: &str, tool_name: &str, args: &Json, is_own: bool
 	Some(StreamToolCall {
 		call_id: call_id.to_owned(),
 		tool_name: tool_name.to_owned(),
-		is_own,
 		category: copy.category,
 		running_label: copy.running,
 		settled_label: copy.settled,
@@ -149,9 +146,9 @@ struct Wire {
 	ended_before_tool: Option<String>,
 	/// Call ids whose `ToolStart` was emitted to views.
 	emitted_tools: HashSet<String>,
-	/// Started tool calls remembered by `call_id` so a hidden godspeed tool that fails can still
-	/// surface on `ToolExecutionEnd`.
-	seen_tools: HashMap<String, (String, Json, bool)>,
+	/// Started godspeed tool args remembered by `call_id` so a hidden godspeed tool that fails can
+	/// still surface on `ToolExecutionEnd`.
+	seen_tools: HashMap<String, Json>,
 	/// The latest `MessageUpdate` not yet sent live.
 	pending: Option<TurnStreamEvent>,
 	/// The flush timer's number while one is set.
@@ -265,14 +262,14 @@ impl Turn {
 			AgentEvent::ToolExecutionStart { tool_call_id, tool_name, args } => {
 				self.push_tool_start(tool_call_id, tool_name, args, false);
 			}
-			AgentEvent::ToolExecutionEnd { tool_call_id, tool_name, output, is_error, duration_ms } => {
-				self.push_tool_end(tool_call_id, tool_name, output, false, is_error, duration_ms);
+			AgentEvent::ToolExecutionEnd { tool_call_id, tool_name, output, is_error } => {
+				self.push_tool_end(tool_call_id, tool_name, output, false, is_error);
 			}
 			AgentEvent::OwnToolStart { call_id, name, input } => {
 				self.push_tool_start(call_id, name, input, true);
 			}
-			AgentEvent::OwnToolEnd { call_id, name, output, is_error, duration_ms } => {
-				self.push_tool_end(call_id, name, output, true, is_error, duration_ms);
+			AgentEvent::OwnToolEnd { call_id, name, output, is_error } => {
+				self.push_tool_end(call_id, name, output, true, is_error);
 			}
 			AgentEvent::AgentEnd { messages } => {
 				self.flush_pending();
@@ -365,7 +362,9 @@ impl Turn {
 		if wire.settled {
 			return;
 		}
-		wire.seen_tools.insert(call_id.clone(), (tool_name, args, is_own));
+		if !is_own {
+			wire.seen_tools.insert(call_id.clone(), args);
+		}
 		let Some(call) = formatted else {
 			// Non-inline tool still flushes pending text and pauses the caret.
 			wire.flush_pending();
@@ -383,18 +382,18 @@ impl Turn {
 		wire.broadcast(&event);
 	}
 
-	fn push_tool_end(&self, call_id: String, tool_name: String, output: Option<Json>, is_own: bool, is_error: bool, duration_ms: u64) {
-		let (output_preview, output_trimmed) = output.as_ref().map_or((None, false), |v| format_tool_output(&tool_name, v, is_error));
+	fn push_tool_end(&self, call_id: String, tool_name: String, output: Option<Json>, is_own: bool, is_error: bool) {
+		let (output_preview, output_trimmed) = output.as_ref().map_or((None, false), format_tool_output);
 		let mut wire = self.wire.lock();
 		if wire.settled {
 			return;
 		}
 		wire.flush_pending();
-		let seen = wire.seen_tools.remove(&call_id);
+		let seen_args = wire.seen_tools.remove(&call_id);
 		if !wire.emitted_tools.contains(&call_id) {
 			// A normally hidden godspeed tool that failed surfaces inline on error.
 			if is_error && !is_own {
-				let args = seen.as_ref().map_or(&Json::Null, |(_, args, _)| args);
+				let args = seen_args.as_ref().unwrap_or(&Json::Null);
 				if let Some(call) = self.format_tool(&call_id, &tool_name, args, false, true) {
 					Self::finalize_open_text_for_tool(&mut wire);
 					wire.emitted_tools.insert(call_id.clone());
@@ -408,7 +407,7 @@ impl Turn {
 				return;
 			}
 		}
-		let event = TurnStreamEvent::ToolEnd { call_id, is_error, output_preview, output_trimmed, duration_ms };
+		let event = TurnStreamEvent::ToolEnd { call_id, is_error, output_preview, output_trimmed };
 		wire.log.push(event.clone());
 		wire.broadcast(&event);
 	}
@@ -615,7 +614,6 @@ mod tests {
 			tool_name: "read_space".into(),
 			output: Some(json!({ "content": [{ "type": "text", "text": "space details" }] })),
 			is_error: false,
-			duration_ms: 12,
 		});
 		assert!(matches!(live.try_recv().ok(), Some(TurnStreamEvent::ToolEnd { call_id, is_error: false, .. }) if call_id == "t1"));
 
