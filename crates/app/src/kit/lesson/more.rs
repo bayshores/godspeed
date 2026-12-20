@@ -234,9 +234,9 @@ fn stat_row(label: &'static str, value: String, thing: &'static str, cx: &App) -
 		.into_any_element()
 }
 
-/// Draws whichever lesson dialog (`SkipQuestion`, `DiscardProblem`, `MoveSpace`, `DeleteLesson`)
-/// is currently open or leaving, dropping it once its leave finishes. `spaces` is every space,
-/// closed ones too, for the move dialog.
+/// Draws whichever lesson dialog (`SkipQuestion`, `DiscardProblem`, `EndPlan`, `MoveSpace`,
+/// `DeleteLesson`) is currently open or leaving, dropping it once its leave finishes. `spaces` is
+/// every space, closed ones too, for the move dialog.
 pub(crate) fn lesson_dialog(lesson: &Entity<LessonPage>, spaces: &[Space], teacher: &str, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let gone = lesson.read(cx).panels.dialog.as_ref().is_some_and(|modal| modal.open.gone(window, cx));
 	if gone {

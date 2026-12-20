@@ -566,8 +566,7 @@ pub(super) fn fold_plan_state(messages: &[Json], fallback_tree: Option<&Json>) -
 		active.set_tree(Some(tree));
 		active.rebuild_stays();
 	}
-	let has_resumable_tree = fallback_tree.is_some() || paused.as_ref().is_some_and(|p| p.tree_index.is_some());
-	let resumable_end_index = (!running && paused.is_some() && has_resumable_tree).then_some(resumable_end_index).flatten();
+	let resumable_end_index = (!running && paused.is_some() && fallback_tree.is_some()).then_some(resumable_end_index).flatten();
 	let statuses = if fallback_tree.is_some() { active.to_statuses() } else { PlanStatuses::default() };
 	let stop = active.build_stop(fallback_tree);
 	let finished = stop

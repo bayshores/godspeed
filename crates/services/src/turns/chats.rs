@@ -216,7 +216,7 @@ fn resumed_step_hint(messages: &[Json], tree: Option<&Json>) -> Option<String> {
 /// messages were saved.
 fn resume_chat_plan_locked(app: &Arc<App>, chat_id: &str, record: &Json) -> Result<bool, String> {
 	let state = LessonPlanState::derive(record);
-	if state.resumable_end_index.is_none() || record["tree"]["nodes"].items().is_empty() {
+	if state.resumable_end_index.is_none() {
 		return Ok(false);
 	}
 	let mut messages = record["messages"].as_arr().cloned().unwrap_or_default();
@@ -247,7 +247,7 @@ pub fn undo_end_chat_plan(app: &Arc<App>, chat_id: &str, added_ids: &[String]) -
 			return Err(why.to_owned());
 		}
 		let state = LessonPlanState::derive(&record);
-		if state.resumable_end_index.is_none() || record["tree"]["nodes"].items().is_empty() {
+		if state.resumable_end_index.is_none() {
 			return Ok(());
 		}
 		let mut messages = record["messages"].as_arr().cloned().unwrap_or_default();

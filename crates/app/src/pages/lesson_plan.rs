@@ -17,9 +17,6 @@ impl LessonPage {
 	/// 6-second floating Undo notice. Keeps plan steps intact in fixture mode so Undo and Resume
 	/// mirror disk behavior.
 	pub(super) fn run_end_plan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		if self.ending_plan {
-			return;
-		}
 		if self.busy() || self.sending {
 			if let Some(modal) = &mut self.panels.dialog {
 				modal.error = Some(SharedString::from("Wait for the current reply to finish before ending the plan."));
@@ -75,14 +72,12 @@ impl LessonPage {
 			modal.busy = true;
 			modal.error = None;
 		}
-		self.ending_plan = true;
 		let (id, expected, window_handle) = (chat_id.to_string(), chat_id.clone(), window.window_handle());
 		let task = bridge::read(
 			cx,
 			"end-chat-plan",
 			move || gs_services::turns::chats::end_chat_plan(&app, &id),
 			move |page, result, cx| {
-				page.ending_plan = false;
 				match result.and_then(|ended| ended) {
 					Ok(added_ids) => {
 						if let Some(modal) = &mut page.panels.dialog {
@@ -264,8 +259,10 @@ impl LessonPage {
 				.is_some_and(|p| p.read(cx).chat_id.as_ref() == Some(&undo_chat_id) || p.read(cx).app.is_none());
 			if same_chat && let Some(p) = page.upgrade() {
 				p.update(cx, |p, cx| p.undo_end_plan(undo_chat_id.clone(), added_ids.clone(), cx));
-			} else if let Some(app) = app.clone() {
-				undo_end_plan_in_background(app, undo_chat_id.clone(), added_ids.clone(), undo_frame.clone(), cx);
+			} else if let Some(app) = app.clone()
+				&& let Some(frame) = undo_frame.upgrade()
+			{
+				undo_end_plan_on_frame(app, undo_chat_id.clone(), added_ids.clone(), &frame, cx);
 			}
 		});
 		let page_for_id = cx.entity().downgrade();
@@ -287,25 +284,26 @@ impl LessonPage {
 	}
 }
 
-fn undo_end_plan_in_background(
+fn undo_end_plan_on_frame(
 	app: std::sync::Arc<gs_services::App>,
 	chat_id: SharedString,
 	added_ids: Vec<String>,
-	frame: gpui_kit::WeakEntity<crate::frame::Frame>,
+	frame: &gpui_kit::Entity<crate::frame::Frame>,
 	cx: &mut gpui_kit::App,
 ) {
 	let cid = chat_id.to_string();
-	cx.spawn(async move |cx| {
-		let res = cx
-			.background_executor()
-			.spawn(async move { gs_services::turns::chats::undo_end_chat_plan(&app, &cid, &added_ids) })
-			.await;
-		let Err(why) = res else { return };
-		eprintln!("[lesson] couldn't undo end plan for {chat_id}: {why}");
-		let Some(frame) = frame.upgrade() else { return };
-		frame.update(cx, |frame, cx| {
-			let _ = frame.notify_notice(NoticeSpec { space_color: None, words: why.into(), error: true, undo: None }, cx);
-		});
-	})
-	.detach();
+	frame.update(cx, |_, cx| {
+		bridge::read(
+			cx,
+			"undo-end-chat-plan",
+			move || gs_services::turns::chats::undo_end_chat_plan(&app, &cid, &added_ids),
+			move |frame, result, cx| {
+				if let Err(why) = result.and_then(|res| res) {
+					eprintln!("[lesson] couldn't undo end plan for {chat_id}: {why}");
+					let _ = frame.notify_notice(NoticeSpec { space_color: None, words: why.into(), error: true, undo: None }, cx);
+				}
+			},
+		)
+		.detach();
+	});
 }

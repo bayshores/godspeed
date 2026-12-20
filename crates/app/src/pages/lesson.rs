@@ -114,7 +114,6 @@ pub(crate) struct LessonPage {
 	pub(crate) waits_changed: Option<Moment>,
 	pub(crate) failure: Option<Failed>,
 	pub(crate) sending: bool,
-	pub(super) ending_plan: bool,
 	pub(crate) resuming_plan: bool,
 	/// Floating Undo notice id raised when ending the plan, dismissed if Resume is clicked first.
 	pub(crate) plan_ended_notice: Option<u64>,
@@ -210,7 +209,6 @@ impl LessonPage {
 			waits_changed: None,
 			failure: None,
 			sending: false,
-			ending_plan: false,
 			resuming_plan: false,
 			plan_ended_notice: None,
 			fixture_paused_plan: None,
@@ -423,7 +421,6 @@ impl LessonPage {
 		self.waits_changed = None;
 		self.failure = None;
 		self.sending = false;
-		self.ending_plan = false;
 		self.resuming_plan = false;
 		self.plan_ended_notice = None;
 		self.fixture_paused_plan = None;
