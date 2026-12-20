@@ -147,7 +147,7 @@ pub(crate) struct RevealClock {
 }
 
 impl RevealClock {
-	/// Marks the opening reveal already settled so a warm ambient sky never replays the sweep.
+	/// Marks the opening reveal already settled so a warm background Graph never replays the sweep.
 	pub(crate) fn settle(&mut self) {
 		self.settled = true;
 	}

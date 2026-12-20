@@ -227,7 +227,7 @@ impl Frame {
 		self.go(target, cx);
 	}
 
-	/// The open space whose ambient constellation sky sits behind the current non-Graph page.
+	/// The open space whose Graph stays warm in memory while on a non-Graph page.
 	pub(super) fn ambient_sky_space(&self, cx: &App) -> Option<SharedString> {
 		self.ambient_sky_space_for(self.place.shown(), cx)
 	}

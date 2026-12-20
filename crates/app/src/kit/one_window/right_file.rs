@@ -121,7 +121,6 @@ pub(crate) fn right_file_view(
 
 	let view = sheet(cx)
 		.id(reg("ow-file:view"))
-		.block_mouse_except_scroll()
 		.w_full()
 		.min_w_0()
 		.flex()

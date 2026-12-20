@@ -255,7 +255,7 @@ impl Arrivals {
 
 impl crate::pages::lesson::LessonPage {
 	/// Live learning context held by this open lesson for highlighting active and completed topics
-	/// in the ambient Space Sky.
+	/// when Graph is opened from this lesson.
 	pub(crate) fn sky_focus(&self) -> crate::derive::space_sky::LessonFocus {
 		let plan_active = self.has_active_plan();
 		let active_step = plan_active.then(|| self.current.and_then(|idx| self.plan_steps.get(idx).cloned())).flatten();

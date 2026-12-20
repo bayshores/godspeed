@@ -199,7 +199,7 @@ pub(crate) fn right_plan_tab_body(
 		non_map_stack.into_any_element()
 	};
 
-	v_flex().w_full().block_mouse_except_scroll().gap(px(INLINE_MAP_GAP)).child(measured_non_map).children(inline_map_el).into_any_element()
+	v_flex().w_full().gap(px(INLINE_MAP_GAP)).child(measured_non_map).children(inline_map_el).into_any_element()
 }
 
 /// Evaluates whether the inline plan map fits in the available room below `non_map_stack`, builds
@@ -495,7 +495,6 @@ pub(crate) fn right_kept_card(kept: &[KeptItem], window: &mut Window, cx: &mut A
 	Some(
 		sheet(cx)
 			.id(reg("ow-right:kept"))
-			.block_mouse_except_scroll()
 			.w_full()
 			.p(px(16.))
 			.gap(px(10.))

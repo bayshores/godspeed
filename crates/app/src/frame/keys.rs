@@ -7,7 +7,7 @@
 
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, Focusable as _, HitboxBehavior, MouseButton, MouseDownEvent, NavigationDirection, SharedString, Window, canvas, px};
+use gpui_kit::{AnyElement, App, Context, Div, Focusable as _, MouseButton, NavigationDirection, SharedString, Window, px};
 use gs_base::config::VERSION;
 
 use super::Frame;
@@ -27,32 +27,13 @@ impl Frame {
 	/// bar's magnifier, so it answers only where the bar is drawn (`searchable`), never during
 	/// first-run setup.
 	pub(super) fn answering(root: Div, searchable: bool, cx: &mut Context<Self>) -> Div {
-		let nav_frame = cx.entity();
-		// A mouse's side buttons go back and forward, as in a browser, even when the pointer sits
-		// over a floating glass panel (`BlockMouseExceptScroll`), while `.occlude()` overlays
-		// (modals, bar sheets, menus) still block them via `should_handle_scroll`.
-		let mouse_nav = canvas(
-			|bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-			move |_, hitbox, window, _| {
-				let frame = nav_frame.clone();
-				window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-					if !phase.bubble() || !hitbox.should_handle_scroll(window) {
-						return;
-					}
-					match event.button {
-						MouseButton::Navigate(NavigationDirection::Back) => frame.update(cx, |f, cx| f.back(cx)),
-						MouseButton::Navigate(NavigationDirection::Forward) => frame.update(cx, |f, cx| f.forward(cx)),
-						_ => {}
-					}
-				});
-			},
-		)
-		.absolute()
-		.inset_0();
 		Frame::hearing_alt(root, cx)
 			.key_context(keymap::FRAME)
 			.when(searchable, |root| {
-				root.child(mouse_nav)
+				root
+					// A mouse's side buttons go back and forward, as in a browser.
+					.on_mouse_down(MouseButton::Navigate(NavigationDirection::Back), cx.listener(|frame, _, _, cx| frame.back(cx)))
+					.on_mouse_down(MouseButton::Navigate(NavigationDirection::Forward), cx.listener(|frame, _, _, cx| frame.forward(cx)))
 					.on_action(cx.listener(|frame, _: &SearchChats, window, cx| frame.show_search(window, cx)))
 			})
 			.on_action(cx.listener(|frame, _: &OpenSettings, _, cx| frame.go(Place::Settings, cx)))

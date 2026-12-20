@@ -1,5 +1,5 @@
 //! Inline right-column branching Plan map: visual, behavioral, resize hysteresis, floating-pair
-//! height invariance, and Space Sky glass clearance checks across all key states.
+//! height invariance, and clean-fog glass clearance checks across all key states.
 
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, Pixels, ScrollDelta, SharedString, point, px, size};
@@ -50,7 +50,7 @@ fn calc_ten_step_plan() -> LessonPlan {
 	LessonPlan { steps, done: 1, current: Some(1), links }
 }
 
-/// Realistic 16-step branching Machine Learning plan (11 ranks): too wide for horizontal LR in the
+/// Realistic 16-step branching Machine Learning plan (12 ranks): too wide for horizontal LR in the
 /// 368 pt column, so it switches automatically to top-to-bottom (`RankDir::TB`) once the Plan card
 /// is compacted to leave vertical room below Step 7.
 fn ml_sixteen_step_plan() -> LessonPlan {
@@ -310,7 +310,7 @@ fn non_branching_chain_shows_neither_inline_map_nor_button() {
 
 /// Resizing across the room threshold and adding/removing Kept transition cleanly without
 /// oscillation or duplicate control ids, and a 2200x1300 floating pair never stretches a short chat
-/// or lets Space Sky paint behind the inline map card.
+/// and keeps clean fog behind the inline map card.
 #[test]
 fn resize_kept_floating_pair_and_space_sky_behave_cleanly() {
 	// Resize across room threshold on the 10-step Calculus plan.
@@ -368,7 +368,7 @@ fn resize_kept_floating_pair_and_space_sky_behave_cleanly() {
 	assert_eq!(count_of(&mut cx, window, ctl("lesson", "plan-map-open")), 1);
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "restored inline map after clearing Kept asked frames at rest");
 
-	// Wide floating pair (2200x1300) with short chat + 10-step branching plan + Space Sky.
+	// Wide floating pair (2200x1300) with short chat + 10-step branching plan over clean dark fog.
 	let (mut cx, window, _frame, _page) = open_plan_in(2200., 1300., calc_ten_step_plan(), true);
 	let page_box = cx
 		.update_window(window, |_, window, _| {

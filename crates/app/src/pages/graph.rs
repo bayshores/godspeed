@@ -333,10 +333,10 @@ impl GraphPage {
 		}
 	}
 
-	/// Keeps `GraphPage` warm in ambient mode for the open space (`Some(space_id)`) or pauses
-	/// ambient reloads on non-space pages (`None`). Seeds immediately from `Feed`'s merged
-	/// `SpaceProgress::graph_topics` so Frame 0 is never blank, then hydrates `layout.json`,
-	/// `snapshot`, notes, and files in the background when services are present.
+	/// Keeps `GraphPage` warm in memory for the open space (`Some(space_id)`) or pauses
+	/// background reloads on non-space pages (`None`). Seeds immediately from `Feed`'s merged
+	/// `SpaceProgress::graph_topics` so opening Graph has zero loading flash, then hydrates
+	/// `layout.json`, `snapshot`, notes, and files in the background when services are present.
 	pub(crate) fn sync_ambient_space(&mut self, scope: Option<SharedString>, seed: Option<(u64, GraphData)>, cx: &mut Context<Self>) {
 		if self.active {
 			return;
@@ -376,8 +376,8 @@ impl GraphPage {
 	}
 
 	/// Enters the Graph page for `scope` (`Some(space_id)` or `None` for Unsorted). When the same
-	/// space is already warm from the ambient sky, preserves `data`, `cam`, `scene_cache`, and
-	/// `reveal` so Frame 0 has zero pop and zero `RevealClock` replay.
+	/// space is already warm in memory, preserves `data`, `cam`, `scene_cache`, and `reveal` so
+	/// opening Graph has zero loading flash and zero `RevealClock` replay.
 	pub(crate) fn open_scope(&mut self, scope: Option<SharedString>, cx: &mut Context<Self>) {
 		let warm = self.scope == scope && self.data.ready().is_some() && !self.shows_all();
 		self.active = true;
@@ -399,8 +399,8 @@ impl GraphPage {
 		cx.notify();
 	}
 
-	/// Leaves the Graph page for ambient mode (or a non-space page): clears overlays/selection/drag,
-	/// flies smoothly back to `home_cam`, and resets `All spaces` back to single-space data cleanly.
+	/// Leaves the Graph page back to warm background state (or a non-space page): clears
+	/// overlays/selection/drag, flies back to `home_cam`, and resets `All spaces` to single-space data cleanly.
 	pub(crate) fn leave_graph_to_ambient(&mut self, to_ambient: bool, seed: Option<GraphData>, cx: &mut Context<Self>) {
 		let was_all = self.spaces != Spaces::One || self.shows_all();
 		self.active = false;

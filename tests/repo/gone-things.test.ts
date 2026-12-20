@@ -53,8 +53,8 @@ const GONE: { words: RegExp; say: string }[] = [
 		say: "the space's tab, which opens its overview, or the Show all row (the sidebar's Space overview row and All N chats key are gone)",
 	},
 	{
-		words: /\b(?:card_zone|keeps_card|sky_place|SkyRoom|SkyTopics|sky_topics|SkyPicture|hover_name_pos|fit_hover_lines|paint_hover_name|open_space_graph_topic)\b|ctl:sky:teach|sky:card|kit\/space_sky/,
-		say: "the warm Graph canvas and Cmd+G (the old side-strip Space Sky, ambient star click, hover labels, and Teach me hover card are deleted)",
+		words: /\b(?:card_zone|keeps_card|sky_place|SkyRoom|SkyTopics|sky_topics|SkyPicture|hover_name_pos|fit_hover_lines|paint_hover_name|open_space_graph_topic|ambient_canvas|ambient_hover_lift|ambient_press|ambient_topic_at|ambient_pointer_move|ambient_pointer_down|ambient_pointer_up|ambient_clear_hover|AMBIENT_LINK_ALPHA|AMBIENT_STUDIED_CAP|AMBIENT_DIM_CAP|space_switch_fade|pending_focus_topic)\b|\bopen-margin star\b|\bsingle-space ambient sky\b|ctl:sky:teach|sky:card|kit\/space_sky/i,
+		say: "the warm Graph canvas and Cmd+G (the old side-strip Space Sky, ambient star layer/hover/click, hover labels, and Teach me hover card are deleted)",
 	},
 ];
 
@@ -167,6 +167,8 @@ describe("a removed thing", () => {
 			"A print reveal under a BrailleSpinner.",
 			"Press All N chats under the sidebar's Space overview row.",
 			"Open ctl:sky:teach inside card_zone.",
+			"Click an open-margin star to call open_space_graph_topic.",
+			"Draw ambient_canvas with AMBIENT_STUDIED_CAP and single-space ambient sky.",
 		];
 		assert.deepEqual(goneIn(lines.join("\n")), [
 			`1: say ${GONE[0]!.say}`,
@@ -248,6 +250,8 @@ describe("a removed thing", () => {
 			`91: say ${GONE[GONE.length - 3]!.say}`,
 			`92: say ${GONE[GONE.length - 2]!.say}`,
 			`93: say ${GONE[GONE.length - 1]!.say}`,
+			`94: say ${GONE[GONE.length - 1]!.say}`,
+			`95: say ${GONE[GONE.length - 1]!.say}`,
 		]);
 	});
 });

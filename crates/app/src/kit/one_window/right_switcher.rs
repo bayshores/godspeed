@@ -348,7 +348,6 @@ fn mode_switcher(spec: SwitcherSpec<'_>, window: &mut Window, cx: &mut App) -> A
 
 	div()
 		.id(reg("ow-right:switcher"))
-		.block_mouse_except_scroll()
 		.w_full()
 		.flex_none()
 		.p(px(4.))

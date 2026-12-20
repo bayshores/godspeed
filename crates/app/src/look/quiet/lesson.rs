@@ -179,7 +179,7 @@ struct Parts<'a> {
 
 /// The lesson's sheet: the panel's glass around the reading column.
 fn lesson_sheet(side_pad: f32, cx: &App) -> Div {
-	sheet(cx).block_mouse_except_scroll().min_w_0().min_h_0().flex().flex_col().px(px(side_pad)).pt(px(SHEET_TOP)).pb(px(SHEET_FOOT))
+	sheet(cx).min_w_0().min_h_0().flex().flex_col().px(px(side_pad)).pt(px(SHEET_TOP)).pb(px(SHEET_FOOT))
 }
 
 /// Wide (`>= 960 pt`) chat sheet header: live clickable title (`ctl:head:title` / inline

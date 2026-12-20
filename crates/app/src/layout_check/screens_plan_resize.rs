@@ -437,7 +437,7 @@ fn fast_click_never_sticks_drag_preserves_inline_map_presence_and_mid_settle_reg
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "mid-settle regrab asked frames at rest");
 }
 
-/// Combined 5-track smoke check: unified Space Sky behind floating glass panels, duplicate title
+/// Combined 5-track smoke check: clean fog behind floating glass panels, duplicate title
 /// hidden then distinct topic title shown, compacted 3-row Plan card revealing the inline Plan
 /// map below, and an inline collapsible glass tool row (collapsed and unfolded) in the chat stream.
 #[test]
@@ -476,7 +476,7 @@ fn combined_five_tracks_render_harmoniously_at_1440_and_2200() {
 		],
 	};
 
-	// 1. 1440x900: unified Sky + duplicate space title hidden + compact 3-row Plan + inline map + collapsed inline tool row.
+	// 1. 1440x900: clean dark fog + duplicate space title hidden + compact 3-row Plan + inline map + collapsed inline tool row.
 	let (mut cx, window, frame, page) = open_plan(1440., 900., ten_step_branching_plan(), true);
 	let make_record = |title: &str| {
 		let mut r = plain_chat_record(CHAT_ID, title, Some(SPACE), false);
@@ -518,7 +518,7 @@ fn combined_five_tracks_render_harmoniously_at_1440_and_2200() {
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "combined distinct-unfolded 1440 asked frames at rest");
 	headless::save_picture(&mut cx, window, "pack5-combined-distinct-unfolded-1440");
 
-	// 3. 2200x1300 floating pair: unified Sky visible all around + distinct title + compact Plan + inline Plan map + inline tool row.
+	// 3. 2200x1300 floating pair: clean dark fog all around + distinct title + compact Plan + inline Plan map + inline tool row.
 	let (mut cx, window, frame, page) = open_plan(2200., 1300., ten_step_branching_plan(), true);
 	cx.update(|cx| {
 		frame.update(cx, |f, cx| f.set_plan_card_size(PlanCardSize::new(true, 3), cx));
