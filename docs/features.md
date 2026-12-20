@@ -62,9 +62,9 @@ To add a row:
 | Find a chat or a file by name | The sidebar | `ctl:sidebar:find` | `screens_one_window.rs` | learner |  |
 | A dot in the space's color, named "New", on newly scanned files in the Files list | The sidebar | `ctl:head:sidebar` | `screens_one_window.rs` | learner |  |
 | A file's tools, under the `···` key on its row (shown under the pointer and on the open file's row) or a right-click on the row: Copy name, Copy full path, Mention in chat and Show in Finder; for a file in the space's linked folder also Rename (the name's field takes the row's place) and Move to Trash (which asks first) | The sidebar | `ctl:sidebar:more-<id>` | `screens_files.rs` | learner |  |
-| Graph | Top bar; Graph | `ctl:head:space-graph` | `reach.rs` | learner | `SpacePage::Graph`, `Place::Graph`, `jump-graph` |
+| Graph (shows a space's teacher-sketched path map right away even before files are added, lending real facts to matching topics and keeping every real Graph topic and fact alongside it; a sketched-only topic opens with its description and Teach me, and All facts appears once the space has real facts) | Top bar; Graph | `ctl:head:space-graph` | `reach.rs`, `screens_graph.rs` | learner | `SpacePage::Graph`, `Place::Graph`, `jump-graph` |
 | Find on the Graph | Graph | `ctl:graph:find` | `screens_graph.rs` | learner |  |
-| Topic and fact panels | Graph | `reg:scroll:graph:topic-pane` | `screens_graph.rs` | learner |  |
+| Topic and fact panels (real topics show clickable fact moons and Study; sketched-only path topics show their description, prerequisite links, and Teach me without fake fact rows) | Graph | `reg:scroll:graph:topic-pane` | `screens_graph.rs` | learner |  |
 | All facts (every fact once, under the chat or file it was born in, with search and sorts) | Graph | `ctl:graph:all-facts` | `screens_graph_facts.rs` | learner |  |
 | All spaces (the Graph widened to every open space, with the facts in no space as Unsorted last, and back) | Graph | `ctl:graph:all-spaces` | `screens_graph_spaces.rs` | learner |  |
 | Delete facts (a press picks only that fact; the question names every fact) | Graph, All facts; Graph, a fact's panel | `ctl:graph:picked-delete` | `screens_graph_facts.rs` | learner |  |

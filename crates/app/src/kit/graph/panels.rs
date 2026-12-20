@@ -19,6 +19,7 @@ use super::panel_links::{fact_link_group, topic_files_group};
 use super::reveal::{CHIP_GAP_MS, MOON_GAP_MS, PanelMotion, step_chip_opacity};
 use super::{MoonInks, PAGE, moon_element, topic_mark};
 use crate::derive::graph::{answer_line, same_words, share_links, sure_miss_note, topic_count_line};
+use crate::derive::progress::right_words;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::sheet::{inset, sheet};
@@ -71,25 +72,31 @@ pub(crate) fn topic_pane(
 	let shares = share_links(&[needs.len(), leads.len()], budget);
 	let (needs_shown, leads_shown) = (shares[0], shares[1]);
 
+	let sketched = data.is_sketched_topic(&topic.id);
+	let covers = data.topic_covers(&topic.id).filter(|c| !same_words(&topic.name, c));
 	let inks = MoonInks::new(cx);
-	let moons: Vec<AnyElement> = facts
-		.iter()
-		.enumerate()
-		.map(|(idx, f)| {
-			let op = step_chip_opacity(started, motion, idx, MOON_GAP_MS, window, cx);
-			let page = model.page.clone();
-			let fid = f.id.clone();
-			let tip = SharedString::from(format!("{}, {}", f.name, answer_line(f)));
-			Key::new(ctl(PAGE, &format!("topic-moon-{idx}")), KeyKind::Row)
-				.size(cx.look().tokens.size.key)
-				.justify_center()
-				.opacity(op)
-				.tip(tip)
-				.child(moon_element(f, MOON, inks))
-				.on_click(move |_, _, cx| page.update(cx, |g, cx| g.pick_fact(fid.clone(), cx)))
-				.into_any_element()
-		})
-		.collect();
+	let moons: Vec<AnyElement> = if sketched {
+		Vec::new()
+	} else {
+		facts
+			.iter()
+			.enumerate()
+			.map(|(idx, f)| {
+				let op = step_chip_opacity(started, motion, idx, MOON_GAP_MS, window, cx);
+				let page = model.page.clone();
+				let fid = f.id.clone();
+				let tip = SharedString::from(format!("{}, {}", f.name, answer_line(f)));
+				Key::new(ctl(PAGE, &format!("topic-moon-{idx}")), KeyKind::Row)
+					.size(cx.look().tokens.size.key)
+					.justify_center()
+					.opacity(op)
+					.tip(tip)
+					.child(moon_element(f, MOON, inks))
+					.on_click(move |_, _, cx| page.update(cx, |g, cx| g.pick_fact(fid.clone(), cx)))
+					.into_any_element()
+			})
+			.collect()
+	};
 
 	let needs_chips = topic_link_group(("Needs first", "needs"), &needs, needs_shown, (motion, started, 0), model, window, cx);
 	let leads_chips = topic_link_group(("Leads to", "leads"), &leads, leads_shown, (motion, started, needs_shown), model, window, cx);
@@ -99,35 +106,44 @@ pub(crate) fn topic_pane(
 	let buildable_ids: Vec<SharedString> = linked_files.iter().filter(|f| f.can_build_facts).map(|f| f.file_id.clone()).collect();
 	let (close_key, action_row, note_err) = topic_pane_actions(model, data, topic, &buildable_ids, cx);
 	let tokens = &cx.look().tokens;
-	let head_left = v_flex()
-		.flex_1()
-		.min_w_0()
-		.gap(px(6.))
-		.child(Words::new(topic.name.clone(), Role::Display, tokens.text.one).named(PAGE, "topic-name").wraps())
-		.child(Words::new(topic_count_line(facts.len(), topic), Role::Count, tokens.text.two).named(PAGE, "topic-score"));
+	let mut head_left = v_flex().flex_1().min_w_0().gap(px(6.)).child(Words::new(topic.name.clone(), Role::Display, tokens.text.one).named(PAGE, "topic-name").wraps());
+	let mut detail_rows: Vec<AnyElement> = Vec::new();
+	if sketched {
+		if topic.answered > 0 {
+			let tally = gs_core::study::Tally { answered: topic.answered, right: topic.right, hinted: topic.hinted, wrong: 0, dont_know: 0, rate: topic.rate };
+			head_left = head_left.child(Words::new(right_words(tally), Role::Count, tokens.text.two).named(PAGE, "topic-score"));
+			if let Some(covers) = covers {
+				detail_rows.push(Words::new(covers.to_owned(), Role::Ui, tokens.text.two).named(PAGE, "topic-covers").wraps().into_any_element());
+			}
+		} else if let Some(covers) = covers {
+			head_left = head_left.child(Words::new(covers.to_owned(), Role::Ui, tokens.text.two).named(PAGE, "topic-covers").wraps());
+		}
+	} else {
+		head_left = head_left.child(Words::new(topic_count_line(facts.len(), topic), Role::Count, tokens.text.two).named(PAGE, "topic-score"));
+	}
 
-	let mut details = v_flex().w_full().min_w_0().gap(px(10.));
 	if !moons.is_empty() {
 		// Each moon is centered in its key, so the row reaches left by the room beside the first one
 		// and the moons line up with the words above.
-		details = details.child(h_flex().ml(px((MOON - f32::from(tokens.size.key)) / 2.)).flex_wrap().gap(px(6.)).children(moons));
+		detail_rows.push(h_flex().ml(px((MOON - f32::from(tokens.size.key)) / 2.)).flex_wrap().gap(px(6.)).children(moons).into_any_element());
 	}
 	if let Some(note) = sure_miss_note(topic) {
-		details = details.child(Words::new(note, Role::Ui, tokens.text.two).named(PAGE, "topic-sure-miss").wraps());
+		detail_rows.push(Words::new(note, Role::Ui, tokens.text.two).named(PAGE, "topic-sure-miss").wraps().into_any_element());
 	}
 	if needs_chips.is_some() || leads_chips.is_some() {
-		details = details.child(h_flex().flex_wrap().gap_x(px(20.)).gap_y(px(8.)).children(needs_chips).children(leads_chips));
+		detail_rows.push(h_flex().flex_wrap().gap_x(px(20.)).gap_y(px(8.)).children(needs_chips).children(leads_chips).into_any_element());
 	}
 	if let Some(files_row) = files_chips {
-		details = details.child(files_row);
+		detail_rows.push(files_row);
 	}
+	let details = (!detail_rows.is_empty()).then(|| v_flex().w_full().min_w_0().gap(px(10.)).children(detail_rows));
 
 	let inner = if stacked {
 		v_flex()
 			.w_full()
 			.gap(px(12.))
 			.child(h_flex().w_full().items_start().gap(px(8.)).child(head_left).child(close_key))
-			.child(details)
+			.children(details)
 			.child(v_flex().w_full().items_end().gap(px(8.)).children(note_err).child(action_row))
 			.into_any_element()
 	} else {
@@ -143,7 +159,7 @@ pub(crate) fn topic_pane(
 					.child(head_left)
 					.child(v_flex().flex_none().items_end().gap(px(6.)).child(h_flex().items_center().gap(px(8.)).child(action_row).child(close_key)).children(note_err)),
 			)
-			.child(details)
+			.children(details)
 			.into_any_element()
 	};
 
@@ -186,7 +202,8 @@ fn topic_pane_actions(
 	// A topic in no space (the Unsorted group) has no space for a lesson to start in.
 	let study_key = data.home(&topic.id).is_some().then(|| {
 		let (study_page, tid) = (model.page.clone(), topic.id.to_string());
-		crate::kit::keys::main(PAGE, "study-topic", "Study", cx).px(px(20.)).on_click(move |_, _, cx| study_page.update(cx, |g, cx| g.study_topic(tid.clone(), cx)))
+		let label = if data.is_sketched_topic(&topic.id) { "Teach me" } else { "Study" };
+		crate::kit::keys::main(PAGE, "study-topic", label, cx).px(px(20.)).on_click(move |_, _, cx| study_page.update(cx, |g, cx| g.study_topic(tid.clone(), cx)))
 	});
 	let action_row = h_flex().flex_none().flex_wrap().items_center().gap(px(8.)).children(note_key).children(build_key).children(study_key);
 	(close_key, action_row, note_err)

@@ -22,7 +22,8 @@ use gs_services::vault::space_vault_notes;
 
 use super::JsonExt as _;
 use super::files_ops::{NotesFolder, notes_folder};
-use super::space_study::Outcome;
+use super::space_study::{Outcome, Path as StudyPath};
+use crate::derive::space_sky::{PathTopicMeta, Teach, graph_topics};
 
 /// One answer recorded on a fact, with its outcome and timestamp.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -160,12 +161,51 @@ pub(crate) struct GraphData {
 	/// All spaces only: a topic renamed because an earlier space holds its id, to the id its own
 	/// space knows it by.
 	pub(crate) own_ids: HashMap<SharedString, SharedString>,
+	/// Path topic id -> metadata (`covers`, `teach`, `sketched_stars`) when a space has a
+	/// teacher-sketched path.
+	pub(crate) path_topics: HashMap<SharedString, PathTopicMeta>,
 }
 
 impl GraphData {
 	/// The space the topic or fact `id` belongs to.
 	pub(crate) fn home(&self, id: &str) -> Option<SharedString> {
 		self.homes.get(id).cloned().unwrap_or_else(|| self.scope.clone())
+	}
+
+	/// True when `topic_id` comes from a teacher-sketched path and still uses synthetic placeholder
+	/// stars rather than real Graph facts.
+	pub(crate) fn is_sketched_topic(&self, topic_id: &str) -> bool {
+		self.path_topics.get(topic_id).is_some_and(|meta| meta.sketched_stars)
+	}
+
+	/// True when `fact` is a synthetic placeholder star belonging to a sketched-only path topic.
+	pub(crate) fn fact_is_sketched(&self, fact: &GraphFactRecord) -> bool {
+		fact.topic_id.as_deref().is_some_and(|tid| self.is_sketched_topic(tid))
+	}
+
+	/// Number of real Graph facts (excluding synthetic placeholder stars of sketched-only topics).
+	pub(crate) fn real_fact_count(&self) -> usize {
+		self.facts.iter().filter(|f| !self.fact_is_sketched(f)).count()
+	}
+
+	/// True when the Graph snapshot holds at least one real proposition for the All facts sheet.
+	pub(crate) fn can_list_facts(&self) -> bool {
+		self.snapshot.as_ref().is_some_and(|s| !s.propositions.is_empty())
+	}
+
+	/// One-line `covers` description for a path topic, if non-empty.
+	pub(crate) fn topic_covers(&self, topic_id: &str) -> Option<&str> {
+		self.path_topics.get(topic_id).map(|meta| meta.covers.as_ref()).filter(|s| !s.trim().is_empty())
+	}
+
+	/// The lesson `Teach me` / `Study` starts for `topic_id`: on its real Graph topic when one
+	/// exists, or on the sketched path topic when it has none.
+	pub(crate) fn teach_for(&self, topic_id: &str) -> Teach {
+		if let Some(meta) = self.path_topics.get(topic_id) {
+			return meta.teach.clone();
+		}
+		let own = self.own_ids.get(topic_id).cloned().unwrap_or_else(|| SharedString::from(topic_id.to_owned()));
+		Teach::Topic(own)
 	}
 }
 
@@ -272,16 +312,19 @@ pub(crate) fn parse_graph_snapshot(raw: &Json) -> GraphSnapshotView {
 	}
 }
 
-/// Parses a `progress_for` payload paired with an optional `graph_view` snapshot.
-pub(crate) fn parse_graph_data(scope: Option<SharedString>, progress: &Json, snapshot: Option<&Json>) -> GraphData {
-	let TopicGraph { topics, links: topic_links, facts } = TopicGraph::of(progress);
-	GraphData {
+/// Parses a `progress_for` payload paired with an optional `graph_view` snapshot, returning the
+/// `GraphData` plus absorbed Graph topic ids (`graph_topic_id -> path_topic_id`) for remapping
+/// linked notes and files.
+fn parse_graph_with_absorbed(scope: Option<SharedString>, progress: &Json, snapshot: Option<&Json>) -> (GraphData, HashMap<SharedString, SharedString>) {
+	let path = StudyPath::of(&progress["path"]);
+	let merged = graph_topics(path.as_ref(), TopicGraph::of(progress));
+	let data = GraphData {
 		scope,
 		grouping: progress["grouping"].truthy(),
 		min_facts_for_topics: progress["minFactsForTopics"].as_f64().map_or(MIN_FACTS_FOR_TOPICS, |n| n as usize),
-		topics,
-		topic_links,
-		facts,
+		topics: merged.graph.topics,
+		topic_links: merged.graph.links,
+		facts: merged.graph.facts,
 		snapshot: snapshot.map(parse_graph_snapshot),
 		topic_notes: HashMap::new(),
 		vault_obsidian: false,
@@ -289,7 +332,9 @@ pub(crate) fn parse_graph_data(scope: Option<SharedString>, progress: &Json, sna
 		blocks: Vec::new(),
 		homes: HashMap::new(),
 		own_ids: HashMap::new(),
-	}
+		path_topics: merged.path_topics,
+	};
+	(data, merged.absorbed)
 }
 
 /// Loads both progress, raw snapshot, and any linked topic vault notes for `scope` directly from `gs_services`.
@@ -309,12 +354,13 @@ pub(super) fn read_space_graph(app: &Arc<gs_services::App>, scope: Option<&str>)
 			None
 		}
 	};
-	let mut data = parse_graph_data(scope.map(|s| SharedString::from(s.to_owned())), &progress, snapshot.as_ref());
+	let (mut data, absorbed) = parse_graph_with_absorbed(scope.map(|s| SharedString::from(s.to_owned())), &progress, snapshot.as_ref());
 	if let Some(space_id) = scope {
+		let remap = |id: SharedString| absorbed.get(&id).cloned().unwrap_or(id);
 		let (topic_notes, vault_obsidian) = load_topic_notes(app, space_id);
-		data.topic_notes = topic_notes;
+		data.topic_notes = topic_notes.into_iter().map(|(id, path)| (remap(id), path)).collect();
 		data.vault_obsidian = vault_obsidian;
-		data.topic_files = load_topic_files(app, space_id);
+		data.topic_files = load_topic_files(app, space_id).into_iter().map(|(id, files)| (remap(id), files)).collect();
 	}
 	Ok(Some(data))
 }
@@ -501,6 +547,73 @@ mod tests {
 		let after = load_graph_data(&app, None).unwrap();
 		assert_eq!(after.facts.len(), 1);
 		assert_eq!(after.snapshot.as_ref().unwrap().chains.len(), 0);
+		let _ = std::fs::remove_dir_all(&dir);
+	}
+
+	#[test]
+	fn loads_sketched_path_for_zero_file_space_and_preserves_real_graph_facts() {
+		use gs_base::events::EventKind;
+		use gs_json::json;
+
+		let dir = std::env::temp_dir().join(format!("gs-graph-path-{}", std::process::id()));
+		let _ = std::fs::remove_dir_all(&dir);
+		let paths = Paths::new(dir.clone(), dir.join("godspeed"), dir.join("tmp"), dir.join("res"));
+		let app = Arc::new(gs_services::App::new(paths.clone(), None));
+		let mut events = app.events.subscribe();
+
+		// 1. Brand-new space with no path and no files -> empty GraphData.
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "Calc 1" })).unwrap()["id"].str_or_empty().to_owned();
+		let empty = load_graph_data(&app, Some(&space_id)).unwrap();
+		assert!(empty.topics.is_empty() && empty.facts.is_empty() && empty.real_fact_count() == 0);
+
+		// Drain create event, then sketch a Calc 1 path on the 0-file space.
+		while events.try_recv().is_ok() {}
+		let path = json!({
+			"goal": "Calculus 1",
+			"topics": [
+				{ "id": "pth_lim", "name": "Limits", "covers": "Limit laws and continuity." },
+				{ "id": "pth_der", "name": "Derivatives", "covers": "Rates of change and tangent lines.", "after": ["pth_lim"] }
+			]
+		});
+		app.stores.spaces.update_space(&space_id, &json!({ "path": path })).unwrap();
+		let emitted: Vec<EventKind> = std::iter::from_fn(|| events.try_recv().ok()).map(|e| e.kind).collect();
+		assert!(emitted.contains(&EventKind::SpacesChanged), "updating a space's path must emit SpacesChanged for live Graph refresh");
+
+		// 2. load_graph_data returns the sketched constellation with 0 real facts.
+		let sketched = load_graph_data(&app, Some(&space_id)).unwrap();
+		assert_eq!(sketched.topics.len(), 2);
+		assert_eq!(sketched.topic_links.len(), 1);
+		assert_eq!(sketched.real_fact_count(), 0);
+		assert!(sketched.is_sketched_topic("pth_lim"));
+		assert!(sketched.facts.iter().find(|f| f.id.as_ref() == "pth_lim#0").is_some_and(|f| sketched.fact_is_sketched(f)));
+		assert_eq!(sketched.topic_covers("pth_der"), Some("Rates of change and tangent lines."));
+		assert_eq!(sketched.teach_for("pth_der"), Teach::PathTopic("pth_der".into()));
+		assert!(sketched.snapshot.as_ref().is_some_and(|s| s.propositions.is_empty()));
+
+		// 3. Add real Graph nodes (one matching "Limits", one extra topic not on the path).
+		let space_graph = paths.spaces.join(&space_id).join("graph");
+		std::fs::create_dir_all(&space_graph).unwrap();
+		let nodes = concat!(
+			r#"{"id":"n_lim","name":"Epsilon-delta","statement":"Formal definition of a limit.","aliases":[],"createdAt":"2026-12-01T10:00:00.000Z","provenance":[{"chatId":"c_1","messageId":"m_1"}]}"#,
+			"\n",
+			r#"{"id":"n_series","name":"Geometric series","statement":"Sum of a r^k converges when |r| < 1.","aliases":[],"createdAt":"2026-12-01T10:05:00.000Z","provenance":[{"chatId":"c_1","messageId":"m_2"}]}"#,
+			"\n"
+		);
+		let topics_line = concat!(
+			r#"{"at":"2026-12-01T10:10:00.000Z","topics":[{"id":"tpc_lim","name":"Limits","members":["n_lim"]},{"id":"tpc_series","name":"Infinite Series","members":["n_series"]}]}"#,
+			"\n"
+		);
+		gs_base::fsx::write_text_atomic(&space_graph.join("nodes.jsonl"), nodes).unwrap();
+		gs_base::fsx::write_text_atomic(&space_graph.join("topics.jsonl"), topics_line).unwrap();
+
+		let mixed = load_graph_data(&app, Some(&space_id)).unwrap();
+		assert_eq!(mixed.real_fact_count(), 2, "both real facts stay visible");
+		assert!(!mixed.is_sketched_topic("pth_lim"), "Limits lent its real Graph fact");
+		assert!(mixed.is_sketched_topic("pth_der"), "Derivatives stays sketched");
+		assert_eq!(mixed.teach_for("pth_lim"), Teach::Topic("tpc_lim".into()));
+		assert_eq!(mixed.teach_for("pth_der"), Teach::PathTopic("pth_der".into()));
+		assert!(mixed.topics.iter().any(|t| t.id.as_ref() == "tpc_series"), "real topic outside the sketched path is kept");
+		assert!(mixed.facts.iter().any(|f| f.id.as_ref() == "n_series"), "real fact outside the sketched path is kept");
 		let _ = std::fs::remove_dir_all(&dir);
 	}
 }

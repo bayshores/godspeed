@@ -60,6 +60,9 @@ pub(crate) struct PathTopic {
 	pub(crate) status: TopicStatus,
 	/// The share right of the answers given on it, None before the first.
 	pub(crate) rate: Option<f64>,
+	pub(crate) right: usize,
+	pub(crate) hinted: usize,
+	pub(crate) answered: usize,
 	/// The ids of the path's topics it builds on.
 	pub(crate) after: Vec<SharedString>,
 	/// The Graph topic of the same name, whose answers count for it.
@@ -70,17 +73,24 @@ impl Path {
 	/// None with no saved path.
 	pub(crate) fn of(path: &Json) -> Option<Path> {
 		path.as_obj()?;
+		let count = |topic: &Json, key: &str| topic[key].as_f64().map_or(0, |n| n.max(0.) as usize);
 		let topics = path["topics"]
 			.items()
 			.iter()
-			.map(|topic| PathTopic {
-				id: topic["id"].shared(),
-				name: topic["name"].shared(),
-				covers: topic["covers"].shared(),
-				status: topic_status(topic["rate"].as_f64()),
-				rate: topic["rate"].as_f64(),
-				after: topic["after"].items().iter().filter_map(|id| Some(id.as_str()?.to_owned().into())).collect(),
-				graph_topic: topic["graphTopicId"].as_str().map(|id| id.to_owned().into()),
+			.map(|topic| {
+				let rate = topic["rate"].as_f64();
+				PathTopic {
+					id: topic["id"].shared(),
+					name: topic["name"].shared(),
+					covers: topic["covers"].shared(),
+					status: topic["status"].as_str().and_then(TopicStatus::parse).unwrap_or_else(|| topic_status(rate)),
+					rate,
+					right: count(topic, "right"),
+					hinted: count(topic, "hinted"),
+					answered: count(topic, "answered"),
+					after: topic["after"].items().iter().filter_map(|id| Some(id.as_str()?.to_owned().into())).collect(),
+					graph_topic: topic["graphTopicId"].as_str().map(|id| id.to_owned().into()),
+				}
 			})
 			.collect();
 		Some(Path { goal: path["goal"].shared(), topics, next_id: path["nextId"].as_str().map(|id| id.to_owned().into()) })
@@ -162,8 +172,19 @@ mod tests {
 
 	#[test]
 	fn the_parts_read_from_records_shaped_as_the_services_send_them() {
-		let path = Path::of(&json!({ "goal": "backend developer", "nextId": "t2", "topics": [{ "id": "t1", "name": "Git", "covers": "Commits.", "rate": 0.9 }, { "id": "t2", "name": "HTTP", "rate": null }] })).unwrap();
-		assert_eq!((path.goal.as_ref(), path.next_id.as_deref(), path.topics[0].status, path.topics[1].status), ("backend developer", Some("t2"), TopicStatus::Strong, TopicStatus::Untested));
+		let path = Path::of(&json!({
+			"goal": "backend developer",
+			"nextId": "t2",
+			"topics": [
+				{ "id": "t1", "name": "Git", "covers": "Commits.", "rate": 1.0, "status": "shaky", "answered": 1, "right": 1, "hinted": 0 },
+				{ "id": "t2", "name": "HTTP", "rate": null }
+			]
+		}))
+		.unwrap();
+		assert_eq!(
+			(path.goal.as_ref(), path.next_id.as_deref(), path.topics[0].status, path.topics[0].answered, path.topics[0].right, path.topics[1].status),
+			("backend developer", Some("t2"), TopicStatus::Shaky, 1, 1, TopicStatus::Untested)
+		);
 		assert_eq!(Path::of(&Json::Null), None);
 		let level = Level::of(&json!({ "level": 4, "target": 80, "answered": 9, "right": 6, "rate": 0.6667 }));
 		assert_eq!((level.level, level.target, level.answered, level.right), (4, 80., 9, 6));

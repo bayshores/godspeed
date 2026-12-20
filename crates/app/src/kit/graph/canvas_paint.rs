@@ -93,6 +93,7 @@ pub(super) fn paint_constellation(st: &PaintState, bounds: Bounds<Pixels>, windo
 
 	if let Some(hovered_id) = st.hovered_fact.as_deref()
 		&& st.selected_fact.as_deref() != Some(hovered_id)
+		&& st.scene.sky.star(hovered_id).is_none_or(|star| !st.scene.sketched_topics.contains(&star.topic_id))
 	{
 		paint_fact_tag(st, hovered_id, bounds, window, cx);
 	}
@@ -254,6 +255,7 @@ fn paint_cluster_stars(st: &PaintState, k: &Cluster, ctx: StarCtx<'_>, window: &
 		let center = origin + point(px(sx), px(sy));
 
 		if st.moons
+			&& !st.scene.sketched_topics.contains(&k.topic_id)
 			&& let Some(fact) = st.scene.facts.get(&star.id)
 		{
 			if is_picked {
