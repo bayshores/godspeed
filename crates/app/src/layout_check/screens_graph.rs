@@ -1111,3 +1111,123 @@ fn mixed_sketched_path_keeps_real_facts_and_empty_space_stays_empty() {
 	click_and_settle(&mut cx_m, window_m, ctl("graph", "study-topic"));
 	assert_eq!(Frame::take_fixed_starts(), [gpui_kit::SharedString::from("t_lim_real")], "Study on matched path topic must start its Graph topic lesson");
 }
+
+#[test]
+fn sketched_path_graph_passes_narrow_and_short_alone_rooms() {
+	let place = Place::Space { id: CALC_SPACE_ID.into(), page: SpacePage::Graph };
+	let fixture = sketched_calc_graph_fixture();
+	let shows = |cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: gpui_kit::ElementId| {
+		cx.update_window(window, |_, window, _| window.try_find(id).is_some()).unwrap()
+	};
+
+	for (width, height, label) in [(640., HEIGHT, "graph-sketched-640x900"), (640., 440., "graph-sketched-640x440-alone")] {
+		let (mut cx, window, frame) = open_in(size(px(width), px(height)), |_| calc_snapshot(clock::now_ms()), place.clone());
+		cx.update(|cx| frame.read(cx).graph().clone().update(cx, |g, cx| g.set_fixture(Some(CALC_SPACE_ID.into()), fixture.clone(), cx)));
+		check_settled(&mut cx, window, &frame, crate::look::compose::Width::Narrow, label);
+		cx.update(|cx| frame.read(cx).graph().clone().update(cx, |g, cx| g.pick_topic(Some("pth_chain".into()), cx)));
+		settle_flight(&mut cx, window);
+		check_settled(&mut cx, window, &frame, crate::look::compose::Width::Narrow, &format!("{label}-selected"));
+		assert!(shows(&mut cx, window, ctl("graph", "study-topic")), "{label}: Teach me missing");
+		assert!(!shows(&mut cx, window, ctl("graph", "topic-moon-0")), "{label}: fake moon rendered");
+	}
+}
+
+#[test]
+fn sketched_path_graph_deep_zoom_and_drag_reset() {
+	let place = Place::Space { id: CALC_SPACE_ID.into(), page: SpacePage::Graph };
+	let fixture = sketched_calc_graph_fixture();
+	let shows = |cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: gpui_kit::ElementId| {
+		cx.update_window(window, |_, window, _| window.try_find(id).is_some()).unwrap()
+	};
+
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| calc_snapshot(clock::now_ms()), place);
+	cx.update(|cx| frame.read(cx).graph().clone().update(cx, |g, cx| g.set_fixture(Some(CALC_SPACE_ID.into()), fixture, cx)));
+	settle(&mut cx, window);
+
+	for _ in 0..8 {
+		click_and_settle(&mut cx, window, ctl("graph", "zoom-in"));
+		settle_flight(&mut cx, window);
+		let near = cx.update(|cx| {
+			let g = frame.read(cx).graph().read(cx);
+			let s = g.last_scene.borrow();
+			s.as_ref().zip(g.cam).is_some_and(|(s, c)| crate::derive::graph::is_near(crate::derive::graph::pitch_of(c, s.frame, s.nn), c.z))
+		});
+		if near {
+			break;
+		}
+	}
+	let (is_near_now, star_pt, star_topic) = cx.update(|cx| {
+		let g = frame.read(cx).graph().read(cx);
+		let b = g.last_canvas_bounds.get();
+		let s = g.last_scene.borrow().as_ref().unwrap().clone();
+		let c = g.cam.unwrap();
+		let proj = crate::derive::graph::project(c, s.frame);
+		let in_view_star = s
+			.sky
+			.clusters
+			.iter()
+			.flat_map(|k| k.stars.iter())
+			.find_map(|st| {
+				let (sx, sy) = proj.screen(st.cx, st.cy);
+				(sx > 40. && sx < f32::from(b.size.width) - 40. && sy > 40. && sy < f32::from(b.size.height) - 40.)
+					.then(|| (gpui_kit::point(b.origin.x + px(sx), b.origin.y + px(sy)), st.topic_id.clone()))
+			})
+			.expect("a sketched star is visible in near view");
+		(crate::derive::graph::is_near(crate::derive::graph::pitch_of(c, s.frame, s.nn), c.z), in_view_star.0, in_view_star.1)
+	});
+	assert!(is_near_now, "zoom-in did not reach near view on sketched space");
+	assert!(!shows(&mut cx, window, gpui_kit::ElementId::Name("txt:graph:in-view-lit".into())), "near view must not show 0 of 0 lit");
+	assert!(!shows(&mut cx, window, gpui_kit::ElementId::Name("txt:graph:in-view-facts-n".into())), "near view must not show fake fact count");
+
+	cx.update_window(window, |_, window, cx| {
+		window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position: star_pt, ..Default::default() }), cx);
+	})
+	.unwrap();
+	settle(&mut cx, window);
+	let (hov_t, hov_f) = cx.update(|cx| {
+		let g = frame.read(cx).graph().read(cx);
+		(g.hovered_topic.clone(), g.hovered_fact.clone())
+	});
+	assert_eq!(hov_t.as_deref(), Some(star_topic.as_str()), "hovering a sketched star in near view must hover its topic");
+	assert_eq!(hov_f, None, "hovering a sketched star in near view must not hover a fake fact");
+
+	cx.update_window(window, |_, window, cx| {
+		window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: star_pt, click_count: 1, ..Default::default() }), cx);
+		window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: star_pt, click_count: 1, ..Default::default() }), cx);
+	})
+	.unwrap();
+	settle_flight(&mut cx, window);
+	let (sel_t, sel_f) = cx.update(|cx| {
+		let g = frame.read(cx).graph().read(cx);
+		(g.selected_topic.clone(), g.selected_fact.clone())
+	});
+	assert_eq!(sel_t.as_deref(), Some(star_topic.as_str()), "clicking a sketched star in near view must select its topic");
+	assert_eq!(sel_f, None, "clicking a sketched star in near view must never open a fact panel");
+
+	// Close panel, fly to whole space, drag a sketched topic cluster, and click Reset layout.
+	cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
+	settle_flight(&mut cx, window);
+	cx.update(|cx| frame.read(cx).graph().clone().update(cx, |g, cx| g.fly_whole(cx)));
+	settle_flight(&mut cx, window);
+	let (from, to) = cx.update(|cx| {
+		let g = frame.read(cx).graph().read(cx);
+		let b = g.last_canvas_bounds.get();
+		let s = g.last_scene.borrow().as_ref().unwrap().clone();
+		let c = g.cam.unwrap_or_else(|| crate::derive::graph::home_cam(s.frame));
+		let proj = crate::derive::graph::project(c, s.frame);
+		let (sx, sy) = proj.screen(s.sky.clusters[0].cx, s.sky.clusters[0].cy);
+		(gpui_kit::point(b.origin.x + px(sx), b.origin.y + px(sy)), gpui_kit::point(b.origin.x + px(sx + 60.), b.origin.y + px(sy + 24.)))
+	});
+	cx.update_window(window, |_, window, cx| {
+		window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: from, click_count: 1, ..Default::default() }), cx);
+		window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position: to, pressed_button: Some(MouseButton::Left), ..Default::default() }), cx);
+		window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: to, click_count: 1, ..Default::default() }), cx);
+	})
+	.unwrap();
+	settle_flight(&mut cx, window);
+	assert!(shows(&mut cx, window, ctl("graph", "reset-layout")), "dragging a sketched cluster must enable Reset layout");
+	click_and_settle(&mut cx, window, ctl("graph", "reset-layout"));
+	settle_flight(&mut cx, window);
+	assert!(cx.update(|cx| frame.read(cx).graph().read(cx).custom_positions.is_empty()), "Reset layout must clear custom positions");
+	check_settled(&mut cx, window, &frame, crate::look::compose::Width::Wide, "graph-sketched-after-reset");
+}

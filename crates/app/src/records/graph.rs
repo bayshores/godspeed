@@ -188,6 +188,11 @@ impl GraphData {
 		self.facts.iter().filter(|f| !self.fact_is_sketched(f)).count()
 	}
 
+	/// True when the Graph snapshot holds at least one real proposition for the All facts sheet.
+	pub(crate) fn can_list_facts(&self) -> bool {
+		self.snapshot.as_ref().is_some_and(|s| !s.propositions.is_empty())
+	}
+
 	/// One-line `covers` description for a path topic, if non-empty.
 	pub(crate) fn topic_covers(&self, topic_id: &str) -> Option<&str> {
 		self.path_topics.get(topic_id).map(|meta| meta.covers.as_ref()).filter(|s| !s.trim().is_empty())

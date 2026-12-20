@@ -20,7 +20,7 @@ impl GraphPage {
 
 	/// Opens the All facts sheet over the Graph, its search cleared.
 	pub(crate) fn open_all_facts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		if self.all_facts_open() || !self.data.ready().is_some_and(|d| d.snapshot.as_ref().is_some_and(|s| !s.propositions.is_empty())) {
+		if self.all_facts_open() || !self.data.ready().is_some_and(|d| d.can_list_facts()) {
 			return;
 		}
 		if !self.facts_search.read(cx).value().is_empty() {
@@ -65,7 +65,7 @@ impl GraphPage {
 	/// Closes the sheet once its facts are all gone, through its leave so focus goes back, and drops
 	/// it once that has played.
 	pub(crate) fn sweep_all_facts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		if self.all_facts_open() && self.data.ready().is_some_and(|d| d.snapshot.as_ref().is_none_or(|s| s.propositions.is_empty())) {
+		if self.all_facts_open() && self.data.ready().is_some_and(|d| !d.can_list_facts()) {
 			self.close_all_facts(window, cx);
 		}
 		if self.all_facts.as_ref().is_some_and(|open| open.gone(window, cx)) {

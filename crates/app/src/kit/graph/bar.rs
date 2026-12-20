@@ -35,7 +35,6 @@ const MOST_COUNTED: &str = "9999";
 
 /// Counts, view state, and live zoom bounds rendered in the Graph page's pinned foot bar.
 pub(crate) struct FootInfo<'a> {
-	pub(crate) has_canvas: bool,
 	pub(crate) topic_count: usize,
 	pub(crate) fact_count: usize,
 	pub(crate) matched_facts: usize,
@@ -138,8 +137,7 @@ impl FootLayout {
 /// last. Opening Find hides the other action keys and grows the field into their room without
 /// changing the foot's height.
 pub(crate) fn foot_bar(model: &GraphModel, info: FootInfo<'_>, layout: &FootLayout, pad_x: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
-	let has_canvas = info.has_canvas;
-	let action_keys = has_canvas && !model.find_open;
+	let action_keys = !model.find_open;
 	let counts = counts_runs(model, &info, cx);
 	let key_h = cx.look().tokens.size.key;
 	let open_find_w = layout.find_field_w + FIND_CLOSE_GAP + f32::from(key_h);
@@ -173,7 +171,7 @@ pub(crate) fn foot_bar(model: &GraphModel, info: FootInfo<'_>, layout: &FootLayo
 					} else {
 						Rc::new(move |_, _, cx| find_key(&m, cx))
 					};
-					(has_canvas, w, Some(model.find_open), draw)
+					(true, w, Some(model.find_open), draw)
 				}
 				Part::AllSpaces => {
 					let m = model.clone();
@@ -194,7 +192,7 @@ pub(crate) fn foot_bar(model: &GraphModel, info: FootInfo<'_>, layout: &FootLayo
 
 	let mut rows = render_lines(parts, layout.lines.count(), line_h, key_h, window, cx);
 	let mv = cx.look().moves.glide;
-	if let Some((cam, max_zoom)) = info.zoom.filter(|_| has_canvas) {
+	if let Some((cam, max_zoom)) = info.zoom {
 		let line = layout.lines.zoom;
 		let y_target = line as f32 * line_h;
 		let y = window.with_element_namespace(ElementId::Name("graph:foot:zoom".into()), |window| motion::to("y", y_target, mv, Travel::Place, window, cx));
@@ -373,9 +371,6 @@ fn counts_runs(model: &GraphModel, info: &FootInfo<'_>, cx: &App) -> Vec<Run> {
 			runs.extend(count_pair(info.matched_facts, "fact", "match-facts", if topics { 14. } else { 0. }, cx));
 		}
 		return runs;
-	}
-	if !info.has_canvas {
-		return Vec::new();
 	}
 	match info.in_view.filter(|_| topics) {
 		Some(InView { name: Some(name), lit, facts, .. }) => {

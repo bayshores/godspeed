@@ -176,11 +176,11 @@ fn ready_graph(
 	let topic_count = data.topics.iter().filter(|t| !t.ungrouped).count();
 	let fact_count = data.real_fact_count();
 	let matched_facts = model.matches.as_ref().map_or(0, |m| data.facts.iter().filter(|f| !data.fact_is_sketched(f) && m.facts.contains(f.id.as_ref())).count());
-	let can_list_facts = data.snapshot.as_ref().is_some_and(|s| !s.propositions.is_empty());
+	let can_list_facts = data.can_list_facts();
 	let zoom = (!alone).then_some((cam, max_zoom));
 	let foot = foot_bar(
 		model,
-		FootInfo { has_canvas: true, topic_count, fact_count, matched_facts, in_view: in_view.as_ref(), can_list_facts, zoom },
+		FootInfo { topic_count, fact_count, matched_facts, in_view: in_view.as_ref(), can_list_facts, zoom },
 		&foot_layout,
 		pad_x,
 		window,
