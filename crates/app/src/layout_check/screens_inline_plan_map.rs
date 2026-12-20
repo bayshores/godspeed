@@ -7,6 +7,7 @@ use gs_base::clock;
 
 use super::lesson_fixture::{CHAT_ID, SPACE, after_choice_record, plain_chat_record};
 use super::lesson_views::{load_arrival, play_for};
+use super::pixels::{max_channel_diff, pixels_in};
 use super::reach::click_in_sight;
 use super::screens_problem_choices::spin_problem;
 use super::screens_space_sky::sky_data;
@@ -145,6 +146,26 @@ fn ten_step_branching_plan_shows_inline_map_jumps_and_expands() {
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "10-step inline plan map asked frames at rest");
 	headless::save_picture(&mut cx, window, "inline-map-calc-10step-1440");
 
+	// Hovering an upcoming Plan row repaints and brightens its tethered inline node without manual
+	// `window.refresh()`, and moving off onto blank background restores its resting pixels cleanly.
+	let node2 = bounds_of(&mut cx, window, ElementId::Name("ow-right-map-node-2".into())).expect("node 2 drawn");
+	let row2 = bounds_of(&mut cx, window, reg("lesson:plan-2-cell")).expect("plan row 2 drawn");
+	let rest_pixels = pixels_in(&headless::capture(&mut cx, window), node2);
+	cx.update_window(window, |_, window, cx| window.pointer_move(row2.center(), None, cx)).unwrap();
+	cx.run_until_parked();
+	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+	let hovered_pixels = pixels_in(&headless::capture(&mut cx, window), node2);
+	let hover_diff = rest_pixels.iter().zip(&hovered_pixels).map(|(a, b)| max_channel_diff(*a, *b)).max().unwrap_or(0);
+	assert!(hover_diff >= 6, "hovering upcoming Plan row 2 did not brighten tethered inline node 2: max channel diff {hover_diff}");
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "hovering upcoming Plan row asked frames at rest");
+	cx.update_window(window, |_, window, cx| window.pointer_move(point(px(10.), px(10.)), None, cx)).unwrap();
+	cx.run_until_parked();
+	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+	let cleared_pixels = pixels_in(&headless::capture(&mut cx, window), node2);
+	let clear_diff = rest_pixels.iter().zip(&cleared_pixels).map(|(a, b)| max_channel_diff(*a, *b)).max().unwrap_or(0);
+	assert!(clear_diff <= 2, "moving pointer off Plan row 2 left tethered node 2 highlighted: max channel diff {clear_diff}");
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "clearing Plan row hover asked frames at rest");
+
 	// Hovering visited node 0 highlights cleanly and rests without requesting extra frames.
 	let node0 = bounds_of(&mut cx, window, ElementId::Name("ow-right-map-node-0".into())).expect("node 0 drawn");
 	assert!(inside(node0, canvas), "node 0 escaped canvas: {node0:?} vs {canvas:?}");
@@ -275,6 +296,18 @@ fn resize_kept_floating_pair_and_space_sky_behave_cleanly() {
 	assert!(bounds_of(&mut cx, window, reg("ow-right:plan-map")).is_none(), "4 Kept cards must push inline map to header fallback");
 	assert_eq!(count_of(&mut cx, window, ctl("lesson", "plan-map-open")), 1);
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Kept fallback asked frames at rest");
+
+	// Clearing Kept restores the inline map cleanly at 0 frames at rest.
+	cx.update(|cx| {
+		page.update(cx, |p, cx| {
+			p.apply_record(record_with_plan(calc_ten_step_plan()), false, cx);
+		});
+	});
+	play_for(&mut cx, window, 450);
+	settle(&mut cx, window);
+	assert!(bounds_of(&mut cx, window, reg("ow-right:plan-map")).is_some(), "clearing Kept must restore inline map");
+	assert_eq!(count_of(&mut cx, window, ctl("lesson", "plan-map-open")), 1);
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "restored inline map after clearing Kept asked frames at rest");
 
 	// Wide floating pair (2200x1300) with short chat + 10-step branching plan + Space Sky.
 	let (mut cx, window, _frame, _page) = open_plan_in(2200., 1300., calc_ten_step_plan(), true);

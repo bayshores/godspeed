@@ -66,8 +66,7 @@ pub(crate) struct RightWorkspaceModel<'a> {
 
 /// Height taken by the right-column mode switcher plus the gap beneath it (`0` when `< 2` tabs).
 pub(crate) fn right_switcher_height(has_plan: bool, has_file: bool, has_deadlines: bool, cx: &App) -> f32 {
-	let count = usize::from(has_plan) + usize::from(has_file) + usize::from(has_deadlines);
-	if count >= 2 { f32::from(cx.look().tokens.size.key) + 8. + 10. } else { 0. }
+	if available_right_tabs(has_plan, has_file, has_deadlines).len() >= 2 { f32::from(cx.look().tokens.size.key) + 8. + 10. } else { 0. }
 }
 
 /// Bottom padding added inside `scrollable_cards` (`24 + corner_room::height`).
@@ -266,7 +265,7 @@ fn wrap_swapped(content: AnyElement, opacity: f32, top: Pixels, fill_height: boo
 
 fn scrollable_cards(content: AnyElement, scroll: &ScrollHandle, scrollable: bool, cx: &App) -> AnyElement {
 	let corner_h = if scrollable { corner_room::height(cx) } else { px(0.) };
-	let padded = div().w_full().pb(px(24.) + corner_h).child(content);
+	let padded = div().w_full().pb(px(right_cards_bottom_pad(scrollable, cx))).child(content);
 	if scrollable {
 		let page_bg = cx.look().tokens.surface.page;
 		let room = EndRoom { top: px(0.), bottom: corner_h };

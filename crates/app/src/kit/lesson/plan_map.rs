@@ -1,7 +1,8 @@
-//! The plan as a map. A branching plan offers a compact Plan map control in both its folded bar
-//! and its unfolded header; clicking opens "The plan": every step numbered and laid out by dagre
-//! with clickable visited nodes that jump straight to their first answer, 2 px connectors, and
-//! drag/wheel/pinch/keyboard pan and zoom.
+//! The plan as a map. A branching plan shows a compact inline Plan map card below the right-column
+//! Plan and Kept cards whenever vertical room permits, falling back to a Plan map key in the Plan
+//! header (or narrow plan bar) when room is tight. Clicking Enlarge or Plan map opens "The plan":
+//! every step numbered and laid out by dagre with clickable visited nodes that jump straight to
+//! their first answer, 2 px connectors, and drag/wheel/pinch/keyboard pan and zoom.
 
 use std::rc::Rc;
 
@@ -17,7 +18,7 @@ use crate::kit::dialog::{self, Card, Open};
 use crate::kit::glass;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::one_window::files_column::KeyCallback;
-use crate::kit::one_window::right_plan::RightPlanStep;
+use crate::kit::one_window::right_plan::{HoveredStep, RightPlanStep};
 use crate::kit::pan_zoom::{FitPicture, FitView, fit_view_with_overlay};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::sheet::{inset, sheet};
@@ -316,7 +317,7 @@ pub(crate) struct InlinePlanMap<'a> {
 	pub(crate) fit: InlineMapFit,
 	pub(crate) steps: &'a [RightPlanStep],
 	pub(crate) accent: Hsla,
-	pub(crate) hovered: &'a Entity<Option<usize>>,
+	pub(crate) hovered: &'a Entity<HoveredStep>,
 	pub(crate) on_expand: Option<OnPress>,
 	pub(crate) on_jump: Option<KeyCallback>,
 	/// True while fading out so its Enlarge key uses an inert non-`ctl:` id and never collides
@@ -380,7 +381,7 @@ pub(crate) fn inline_plan_map_card(spec: InlinePlanMap<'_>, cx: &App) -> AnyElem
 	})
 	.size_full();
 
-	let hovered_step = *spec.hovered.read(cx);
+	let hovered_step = spec.hovered.read(cx).map(|(idx, _)| idx);
 	let nodes: Vec<AnyElement> = spec
 		.layout
 		.boxes
@@ -436,18 +437,20 @@ fn inline_node(
 	let w = b.w * fit.scale;
 	let h = b.h * fit.scale;
 	let radius = px((6. * fit.scale).clamp(4., 8.));
-	let num_px = (12. * fit.scale).clamp(10.5, 13.);
+	let ui_scale = (f32::from(tokens.type_.ui.size) / 15.).clamp(0.85, 1.35);
+	let base_num = (f32::from(tokens.type_.count.size) * 0.86).clamp(10.5, 22.);
+	let num_px = (base_num * fit.scale).clamp(10.5, base_num);
 
 	let (base_bg, bar_color, text_ink, weight) = match here {
 		Status::Current => (mix(tokens.surface.selected, spec.accent, 0.36), spec.accent, tokens.text.one, FontWeight::MEDIUM),
-		Status::Visited => (tokens.surface.selected, tokens.text.one, tokens.text.one, FontWeight::NORMAL),
+		Status::Visited => (tokens.surface.selected, tokens.text.two, tokens.text.one, FontWeight::NORMAL),
 		Status::Upcoming => (tokens.surface.placeholder, tokens.bar.edge, tokens.text.two, FontWeight::NORMAL),
 	};
 	let bg = if is_hovered { over(tokens.surface.hover, base_bg) } else { base_bg };
-	let show_check = here == Status::Visited && w >= 34.;
+	let show_check = here == Status::Visited && w >= 34. * ui_scale;
 	let check = show_check.then(|| PixelIcon::new(PixelGlyph::Check).size(px((10. * fit.scale).clamp(8., 11.))).color(text_ink));
 	// Inset rounded status pill so GPUI's box-clip never leaks square corners on compact nodes.
-	let left_bar = div().absolute().left(px(2.)).top(px(3.)).bottom(px(3.)).w(px(2.5)).rounded_full().bg(bar_color);
+	let left_bar = div().absolute().left(px(1.5)).top(px(3.)).bottom(px(3.)).w(px(2.)).rounded_full().bg(bar_color);
 
 	let num = div()
 		.font_family(tokens.fonts.ui)
@@ -474,7 +477,7 @@ fn inline_node(
 		.top(px(y))
 		.w(px(w))
 		.h(px(h))
-		.pl(px(2.))
+		.pl(px(4.))
 		.items_center()
 		.justify_center()
 		.gap(px(2.))
@@ -486,7 +489,13 @@ fn inline_node(
 		.child(num)
 		.tooltip(move |window, cx| tip(tip_text.clone(), window, cx))
 		.on_hover(move |over, _, cx| {
-			let next = if *over { Some(at) } else if *hovered.read(cx) == Some(at) { None } else { return };
+			let next = if *over {
+				Some((at, true))
+			} else if *hovered.read(cx) == Some((at, true)) {
+				None
+			} else {
+				return;
+			};
 			if *hovered.read(cx) != next {
 				hovered.update(cx, |slot, cx| {
 					*slot = next;

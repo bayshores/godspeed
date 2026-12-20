@@ -111,6 +111,10 @@ pub(crate) struct PlanRoom<'a> {
 	pub(crate) inline_map_h: Option<&'a Cell<f32>>,
 }
 
+/// Hovered step index plus whether the hover came from the inline plan map (`true`) or a Plan row
+/// (`false`), so clickable `KeyKind::Row` steps never stack a second hover wash over their own.
+pub(crate) type HoveredStep = Option<(usize, bool)>;
+
 /// Snapshot kept while the inline map card fades out so its diagram stays still during exit.
 #[derive(Clone)]
 struct FrozenInlineMap {
@@ -147,8 +151,8 @@ pub(crate) fn right_plan_tab_body(
 		.flatten()
 		.and_then(|card| kept_presence.row(&kept_id, px(12.), card, window, cx));
 
-	let hovered_step = window.use_keyed_state("ow-right:hovered-step", cx, |_, _| None::<usize>);
-	let (show_header_map_btn, inline_map_el, occupied_h) = inline_map_slot(plan, space_color, &plan_room, &hovered_step, window, cx);
+	let hovered_step = window.use_keyed_state("ow-right:hovered-step", cx, |_, _| None::<(usize, bool)>);
+	let (show_header_map_btn, inline_map_shown, inline_map_el, occupied_h) = inline_map_slot(plan, space_color, &plan_room, &hovered_step, window, cx);
 	if let Some(cell) = plan_room.inline_map_h {
 		cell.set(occupied_h);
 	}
@@ -157,7 +161,7 @@ pub(crate) fn right_plan_tab_body(
 		.w_full()
 		.gap(px(12.))
 		.children(problem)
-		.children(plan.map(|plan| right_plan_card(plan, space_color, show_header_map_btn, &hovered_step, window, cx)))
+		.children(plan.map(|plan| right_plan_card(plan, space_color, (show_header_map_btn, inline_map_shown), &hovered_step, window, cx)))
 		.children(kept_el);
 
 	let measured_non_map: AnyElement = if let Some(non_map_cell) = plan_room.non_map_h.cloned() {
@@ -180,15 +184,16 @@ pub(crate) fn right_plan_tab_body(
 }
 
 /// Evaluates whether the inline plan map fits in the available room below `non_map_stack`, builds
-/// its `Presence`-glided card (or frozen exit copy), and returns `(show_header_map_btn, card, occupied_h)`.
+/// its `Presence`-glided card (or frozen exit copy), and returns
+/// `(show_header_map_btn, inline_map_shown, card, occupied_h)`.
 fn inline_map_slot(
 	plan: Option<&RightPlanData>,
 	space_color: Option<usize>,
 	plan_room: &PlanRoom<'_>,
-	hovered_step: &Entity<Option<usize>>,
+	hovered_step: &Entity<HoveredStep>,
 	window: &mut Window,
 	cx: &mut App,
-) -> (bool, Option<AnyElement>, f32) {
+) -> (bool, bool, Option<AnyElement>, f32) {
 	let was_shown = window.use_keyed_state("ow-right:plan-map-shown", cx, |_, _| false);
 	let frozen_map = window.use_keyed_state("ow-right:plan-map-frozen", cx, |_, _| None::<FrozenInlineMap>);
 	let (card_chrome_h, card_inner_w, accent) = {
@@ -210,17 +215,17 @@ fn inline_map_slot(
 	if plan_room.leaving {
 		let prev_shown = *was_shown.read(cx);
 		if prev_shown && let Some(frozen) = frozen_map.read(cx).clone() {
-			return (false, Some(frozen_card(&frozen, cx)), INLINE_MAP_GAP + card_chrome_h + frozen.fit.well_h);
+			return (false, false, Some(frozen_card(&frozen, cx)), INLINE_MAP_GAP + card_chrome_h + frozen.fit.well_h);
 		}
-		return (branches && !prev_shown, None, 0.);
+		return (branches && !prev_shown, false, None, 0.);
 	}
 	if !plan_room.scrollable {
-		return (branches, None, 0.);
+		return (branches, false, None, 0.);
 	}
 	let (Some(viewport_h), Some(non_map_h)) = (plan_room.viewport_h, plan_room.non_map_h.and_then(|c| c.get())) else {
 		// Unseen Frame 0 or 1-frame initial tab measurement: suppress fallback header button flash
 		// and defer `Presence::of` until measured so Frame 1 starts at rest in the true state.
-		return (false, None, 0.);
+		return (false, false, None, 0.);
 	};
 	let avail_card_h = (viewport_h - non_map_h - plan_room.bottom_pad - INLINE_MAP_GAP).max(0.).floor();
 	let prev_shown = *was_shown.read(cx);
@@ -237,7 +242,13 @@ fn inline_map_slot(
 		hovered_step.update(cx, |slot, _| *slot = None);
 	}
 	if let (Some((layout, fit)), Some(p)) = (&live_fit, plan) {
-		frozen_map.update(cx, |slot, _| *slot = Some(FrozenInlineMap { layout: layout.clone(), fit: *fit, steps: p.steps.clone(), accent }));
+		let changed = frozen_map
+			.read(cx)
+			.as_ref()
+			.is_none_or(|prev| !Rc::ptr_eq(&prev.layout, layout) || prev.fit != *fit || prev.steps != p.steps || prev.accent != accent);
+		if changed {
+			frozen_map.update(cx, |slot, _| *slot = Some(FrozenInlineMap { layout: layout.clone(), fit: *fit, steps: p.steps.clone(), accent }));
+		}
 	}
 	let map_id = ElementId::Name("ow-right:plan-map-room".into());
 	let presence = Presence::of(&map_id, shown, window, cx).following();
@@ -254,7 +265,7 @@ fn inline_map_slot(
 	} else {
 		(None, 0.)
 	};
-	(branches && !shown, map_el, occ)
+	(branches && !shown, shown, map_el, occ)
 }
 
 /// Renders the hug-content `Plan` card (`Step N` header, optional `Plan map` fallback,
@@ -263,8 +274,8 @@ fn inline_map_slot(
 pub(crate) fn right_plan_card(
 	plan: &RightPlanData,
 	space_color: Option<usize>,
-	show_header_map_btn: bool,
-	hovered_step: &Entity<Option<usize>>,
+	(show_header_map_btn, tether_hover): (bool, bool),
+	hovered_step: &Entity<HoveredStep>,
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
@@ -320,7 +331,7 @@ pub(crate) fn right_plan_card(
 	} else {
 		let branches = plan.branches();
 		let num_w = branches.then(|| width_of(if plan.steps.len() >= 10 { "99" } else { "9" }, Role::Count, window, cx));
-		let style = StepRowStyle { space_fill, num_w, hovered: hovered_step, on_jump: plan.on_jump_step.as_ref() };
+		let style = StepRowStyle { space_fill, num_w, tether_hover, hovered: hovered_step, on_jump: plan.on_jump_step.as_ref() };
 		let rows = plan.steps.iter().enumerate().map(|(idx, step)| plan_step_row(idx, step, style, window, cx)).collect();
 		(rows, plan.steps.iter().position(|step| step.current))
 	};
@@ -401,7 +412,8 @@ fn label(id: &str, thing: &str, title: SharedString, ink: Ink, window: &mut Wind
 struct StepRowStyle<'a> {
 	space_fill: Hsla,
 	num_w: Option<Pixels>,
-	hovered: &'a Entity<Option<usize>>,
+	tether_hover: bool,
+	hovered: &'a Entity<HoveredStep>,
 	on_jump: Option<&'a KeyCallback>,
 }
 
@@ -436,7 +448,14 @@ fn plan_step_row(idx: usize, step: &RightPlanStep, style: StepRowStyle<'_>, wind
 			.pt(px(2.))
 			.child(Words::new((idx + 1).to_string(), Role::Count, num_ink).named("lesson", &format!("plan-{idx}-num")))
 	});
-	let is_hovered = *style.hovered.read(cx) == Some(idx);
+	let clickable_jump = step.done && step.jump_to.is_some() && style.on_jump.is_some();
+	// Only wash clickable `KeyKind::Row` steps when hovered from the inline map node so direct
+	// pointer hover never stacks two hover washes.
+	let hovered_val = *style.hovered.read(cx);
+	let show_tether_wash = style.tether_hover && !step.current && match hovered_val {
+		Some((i, from_map)) if i == idx => from_map || !clickable_jump,
+		_ => false,
+	};
 
 	let mut row = h_flex()
 		.id(reg(&format!("lesson:plan-{idx}-cell")))
@@ -446,15 +465,21 @@ fn plan_step_row(idx: usize, step: &RightPlanStep, style: StepRowStyle<'_>, wind
 		.px(px(8.))
 		.py(px(6.))
 		.gap(px(10.))
-		.when(is_hovered && !step.current, |el| el.rounded(radius_row).bg(hover_fill))
+		.when(show_tether_wash, |el| el.rounded(radius_row).bg(hover_fill))
 		.child(marker_slot)
 		.children(number_slot)
 		.child(div().flex_1().min_w_0().child(title));
 
-	if style.num_w.is_some() {
+	if style.tether_hover {
 		let hovered = style.hovered.clone();
 		row = row.on_hover(move |over, _, cx| {
-			let next = if *over { Some(idx) } else if *hovered.read(cx) == Some(idx) { None } else { return };
+			let next = if *over {
+				Some((idx, false))
+			} else if *hovered.read(cx) == Some((idx, false)) {
+				None
+			} else {
+				return;
+			};
 			if *hovered.read(cx) != next {
 				hovered.update(cx, |slot, cx| {
 					*slot = next;
