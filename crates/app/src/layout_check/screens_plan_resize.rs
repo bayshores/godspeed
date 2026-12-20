@@ -476,7 +476,7 @@ fn combined_five_tracks_render_harmoniously_at_1440_and_2200() {
 		],
 	};
 
-	// 1. 1440x900: unified Sky + duplicate title ("Probability") hidden + compact 3-row Plan + inline map + collapsed inline tool row.
+	// 1. 1440x900: unified Sky + duplicate space title hidden + compact 3-row Plan + inline map + collapsed inline tool row.
 	let (mut cx, window, frame, page) = open_plan(1440., 900., ten_step_branching_plan(), true);
 	let make_record = |title: &str| {
 		let mut r = plain_chat_record(CHAT_ID, title, Some(SPACE), false);

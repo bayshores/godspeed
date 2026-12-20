@@ -187,7 +187,7 @@ fn back_and_forward_keys_walk_the_places_visited() {
 		settle(&mut cx, window);
 		assert_eq!(cx.update(|cx| frame.read(cx).place()), to, "after {key}");
 	}
-	// A mouse's side buttons do the same.
+	// A mouse's side buttons do the same, even over floating glass panels.
 	for (button, to) in [(NavigationDirection::Back, span), (NavigationDirection::Forward, space("spc_prob"))] {
 		cx.update_window(window, |_, window, cx| {
 			let position = window.bounds().size.center();
@@ -197,6 +197,26 @@ fn back_and_forward_keys_walk_the_places_visited() {
 		settle(&mut cx, window);
 		assert_eq!(cx.update(|cx| frame.read(cx).place()), to, "after the {button:?} button");
 	}
+	// An open top-bar sheet or modal occludes mouse Back/Forward so it never navigates behind the overlay.
+	click_and_settle(&mut cx, window, ctl("nav", "search"));
+	cx.update_window(window, |_, window, cx| {
+		let position = window.bounds().size.center();
+		window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Navigate(NavigationDirection::Back), position, modifiers: Modifiers::default(), click_count: 1, first_mouse: false }), cx);
+	})
+	.unwrap();
+	settle(&mut cx, window);
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), space("spc_prob"), "mouse Back navigated behind an open bar sheet");
+	cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
+	settle(&mut cx, window);
+	click_and_settle(&mut cx, window, ctl("nav", "app"));
+	click_and_settle(&mut cx, window, ctl("menu", "keyboard-shortcuts"));
+	cx.update_window(window, |_, window, cx| {
+		let position = window.bounds().size.center();
+		window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Navigate(NavigationDirection::Back), position, modifiers: Modifiers::default(), click_count: 1, first_mouse: false }), cx);
+	})
+	.unwrap();
+	settle(&mut cx, window);
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), space("spc_prob"), "mouse Back navigated behind an open modal dialog");
 }
 
 #[test]

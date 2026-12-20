@@ -7,7 +7,7 @@
 
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, Focusable as _, MouseButton, MouseDownEvent, NavigationDirection, SharedString, Window, canvas, px};
+use gpui_kit::{AnyElement, App, Context, Div, Focusable as _, HitboxBehavior, MouseButton, MouseDownEvent, NavigationDirection, SharedString, Window, canvas, px};
 use gs_base::config::VERSION;
 
 use super::Frame;
@@ -29,13 +29,14 @@ impl Frame {
 	pub(super) fn answering(root: Div, searchable: bool, cx: &mut Context<Self>) -> Div {
 		let nav_frame = cx.entity();
 		// A mouse's side buttons go back and forward, as in a browser, even when the pointer sits
-		// over a floating glass panel whose `block_mouse_except_scroll` shields the sky behind it.
+		// over a floating glass panel (`BlockMouseExceptScroll`), while `.occlude()` overlays
+		// (modals, bar sheets, menus) still block them via `should_handle_scroll`.
 		let mouse_nav = canvas(
-			|_, _, _| {},
-			move |_, _, window, _| {
+			|bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+			move |_, hitbox, window, _| {
 				let frame = nav_frame.clone();
-				window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
-					if !phase.bubble() {
+				window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+					if !phase.bubble() || !hitbox.should_handle_scroll(window) {
 						return;
 					}
 					match event.button {
@@ -47,11 +48,13 @@ impl Frame {
 			},
 		)
 		.absolute()
-		.size_0();
+		.inset_0();
 		Frame::hearing_alt(root, cx)
-			.child(mouse_nav)
 			.key_context(keymap::FRAME)
-			.when(searchable, |root| root.on_action(cx.listener(|frame, _: &SearchChats, window, cx| frame.show_search(window, cx))))
+			.when(searchable, |root| {
+				root.child(mouse_nav)
+					.on_action(cx.listener(|frame, _: &SearchChats, window, cx| frame.show_search(window, cx)))
+			})
 			.on_action(cx.listener(|frame, _: &OpenSettings, _, cx| frame.go(Place::Settings, cx)))
 			.on_action(cx.listener(|frame, _: &GoToGraph, _, cx| {
 				if frame.in_graph() {

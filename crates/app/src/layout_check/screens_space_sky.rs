@@ -1,6 +1,6 @@
 //! Unified Space Sky + Knowledge Graph checks: one invariant full-bleed constellation canvas behind
 //! floating glass panels in Ambient mode that stays bit-for-bit anchored on Frame 0 when entering
-//! Graph (`RevealSky` / `CoverSky`), blocks pointer events through `.occlude()` on panels, shows no
+//! Graph (`RevealSky` / `CoverSky`), blocks pointer events through `.block_mouse_except_scroll()` on panels, shows no
 //! hover labels or hover cards, highlights live lesson progress, handles edge cases (0-topic space,
 //! `All spaces` close reset, Settings/unsorted hide, space switch), and passes layout and visual
 //! checks across all 5 target viewport shapes.

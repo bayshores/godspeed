@@ -61,6 +61,7 @@ pub(crate) fn doc_panel(view: DocPanelView<'_>, window: &mut Window, cx: &mut Ap
 	let tokens = &cx.look().tokens;
 	let inner = v_flex()
 		.id(reg_fills("lesson:doc-panel", "docked document panel fills the lesson height"))
+		.block_mouse_except_scroll()
 		.size_full()
 		.min_h_0()
 		.relative()
