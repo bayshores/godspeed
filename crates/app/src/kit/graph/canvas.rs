@@ -2,7 +2,7 @@
 //! ambient mode (behind space panels: star hover glow + click to open Graph only) and interactive
 //! Graph mode (pan, zoom, cluster drag, pinch, and keyboard focus).
 
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -14,6 +14,7 @@ use super::canvas_paint::{PaintState, paint_constellation};
 use super::reveal::ConstellationReveal;
 use crate::derive::graph::{Cam, MOON_PITCH, is_near, pitch_of, project, wheel_factor};
 use crate::derive::graph_figures::{EdgeSeg, route_topic_link, route_topic_link_with_bow};
+use crate::derive::graph_layout::Sky;
 use crate::derive::space_sky::SkyHighlight;
 use crate::kit::{ctl, focus, press, reg_fills};
 use crate::look::ActiveLook as _;
@@ -121,7 +122,6 @@ fn route_edges_touching(
 fn cached_active_lesson_edges(
 	model: &GraphModel,
 	data: &GraphData,
-	data_version: u64,
 	scene: &CachedScene,
 	highlight: &Rc<SkyHighlight>,
 	window: &mut Window,
@@ -130,19 +130,17 @@ fn cached_active_lesson_edges(
 	if highlight.active.is_empty() {
 		return Rc::default();
 	}
-	type Key = (u64, u32, u32, Rc<SkyHighlight>);
-	let sky_size = (scene.sky.width.round() as u32, scene.sky.height.round() as u32);
+	type Key = (Weak<Sky>, Rc<SkyHighlight>);
 	let cache = window.use_keyed_state("sky:active-edges", cx, |_, _| None::<(Key, Rc<Vec<EdgeSeg>>)>);
-	if let Some(((ver, sw, sh, prev_hi), edges)) = cache.read(cx).as_ref()
-		&& *ver == data_version
-		&& (*sw, *sh) == sky_size
+	if let Some(((prev_sky, prev_hi), edges)) = cache.read(cx).as_ref()
+		&& prev_sky.upgrade().is_some_and(|s| Rc::ptr_eq(&s, &scene.sky))
 		&& (Rc::ptr_eq(prev_hi, highlight) || prev_hi.active == highlight.active)
 	{
 		return Rc::clone(edges);
 	}
 	let active = &highlight.active;
 	let routed = Rc::new(route_edges_touching(data, scene, &model.page.read(cx).lit_bow_signs, |from, to| active.contains(from) || active.contains(to)));
-	cache.update(cx, |slot, _| *slot = Some(((data_version, sky_size.0, sky_size.1, Rc::clone(highlight)), Rc::clone(&routed))));
+	cache.update(cx, |slot, _| *slot = Some(((Rc::downgrade(&scene.sky), Rc::clone(highlight)), Rc::clone(&routed))));
 	routed
 }
 
@@ -160,7 +158,7 @@ fn build_paint_state(
 	let moons = near && pitch >= MOON_PITCH;
 	let proj = project(cam, scene.frame);
 	let lead_topic = if view.graph_share > 0.005 { dim_lead.as_deref().or(model.selected_topic.as_deref()) } else { None };
-	let (data_version, dragged_topic, labels, lit_edges, need_active) = {
+	let (dragged_topic, labels, lit_edges, need_active) = {
 		let page = model.page.read(cx);
 		let dragged_topic = if view.interactive {
 			page.drag.as_ref().filter(|d| d.moved).and_then(|d| d.cluster.as_ref()).map(|c| c.topic_id.clone())
@@ -173,10 +171,10 @@ fn build_paint_state(
 			Vec::new()
 		};
 		let need_active = !near && view.graph_share < 0.995 && !view.lesson_highlight.active.is_empty();
-		(page.data_version, dragged_topic, Rc::clone(&page.labels), lit_edges, need_active)
+		(dragged_topic, Rc::clone(&page.labels), lit_edges, need_active)
 	};
 	let active_lesson_edges = if need_active {
-		cached_active_lesson_edges(model, data, data_version, &scene, &view.lesson_highlight, window, cx)
+		cached_active_lesson_edges(model, data, &scene, &view.lesson_highlight, window, cx)
 	} else {
 		Rc::default()
 	};
