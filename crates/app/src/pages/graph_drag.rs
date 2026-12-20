@@ -134,7 +134,7 @@ pub(super) fn apply_scene_overrides(base: &Rc<CachedScene>, overrides: &HashMap<
 		Rc::clone(&base.figures)
 	};
 	let rest_edges = update_rest_edges(&base.sky, &sky, &base.rest_edges);
-	Rc::new(CachedScene { sky: Rc::new(sky), frame: base.frame, nn: base.nn, open_top: base.open_top, figures, rest_edges, facts: Rc::clone(&base.facts) })
+	Rc::new(CachedScene { sky: Rc::new(sky), frame: base.frame, nn: base.nn, open_top: base.open_top, figures, rest_edges, facts: Rc::clone(&base.facts), sketched_topics: Rc::clone(&base.sketched_topics) })
 }
 
 impl GraphPage {
@@ -473,6 +473,13 @@ impl GraphPage {
 		let cam = self.cam.unwrap_or_else(|| home_cam(scene.frame));
 		let near = is_near(pitch_of(cam, scene.frame, scene.nn), cam.z);
 		let hit = hit_test(&scene.sky, project(cam, scene.frame), near, &scene.figures.places, sx, sy)?;
+		let hit = match hit {
+			CanvasHit::Fact(fid) => match scene.sky.star(&fid) {
+				Some(star) if scene.sketched_topics.contains(&star.topic_id) => CanvasHit::Topic(star.topic_id.clone()),
+				_ => CanvasHit::Fact(fid),
+			},
+			other => other,
+		};
 		let (CanvasHit::Topic(id) | CanvasHit::Fact(id)) = &hit;
 		(!self.fading_out(id)).then_some(hit)
 	}

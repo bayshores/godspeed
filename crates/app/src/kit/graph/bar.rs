@@ -35,8 +35,10 @@ const MOST_COUNTED: &str = "9999";
 
 /// Counts, view state, and live zoom bounds rendered in the Graph page's pinned foot bar.
 pub(crate) struct FootInfo<'a> {
+	pub(crate) has_canvas: bool,
 	pub(crate) topic_count: usize,
 	pub(crate) fact_count: usize,
+	pub(crate) matched_facts: usize,
 	pub(crate) in_view: Option<&'a InView>,
 	pub(crate) can_list_facts: bool,
 	pub(crate) zoom: Option<(Cam, f32)>,
@@ -136,8 +138,8 @@ impl FootLayout {
 /// last. Opening Find hides the other action keys and grows the field into their room without
 /// changing the foot's height.
 pub(crate) fn foot_bar(model: &GraphModel, info: FootInfo<'_>, layout: &FootLayout, pad_x: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
-	let has_facts = info.fact_count > 0;
-	let action_keys = has_facts && !model.find_open;
+	let has_canvas = info.has_canvas;
+	let action_keys = has_canvas && !model.find_open;
 	let counts = counts_runs(model, &info, cx);
 	let key_h = cx.look().tokens.size.key;
 	let open_find_w = layout.find_field_w + FIND_CLOSE_GAP + f32::from(key_h);
@@ -171,7 +173,7 @@ pub(crate) fn foot_bar(model: &GraphModel, info: FootInfo<'_>, layout: &FootLayo
 					} else {
 						Rc::new(move |_, _, cx| find_key(&m, cx))
 					};
-					(has_facts, w, Some(model.find_open), draw)
+					(has_canvas, w, Some(model.find_open), draw)
 				}
 				Part::AllSpaces => {
 					let m = model.clone();
@@ -192,7 +194,7 @@ pub(crate) fn foot_bar(model: &GraphModel, info: FootInfo<'_>, layout: &FootLayo
 
 	let mut rows = render_lines(parts, layout.lines.count(), line_h, key_h, window, cx);
 	let mv = cx.look().moves.glide;
-	if let Some((cam, max_zoom)) = info.zoom.filter(|_| has_facts) {
+	if let Some((cam, max_zoom)) = info.zoom.filter(|_| has_canvas) {
 		let line = layout.lines.zoom;
 		let y_target = line as f32 * line_h;
 		let y = window.with_element_namespace(ElementId::Name("graph:foot:zoom".into()), |window| motion::to("y", y_target, mv, Travel::Place, window, cx));
@@ -361,33 +363,45 @@ impl Run {
 fn counts_runs(model: &GraphModel, info: &FootInfo<'_>, cx: &App) -> Vec<Run> {
 	let tokens = &cx.look().tokens;
 	let topics = info.topic_count > 0;
+	let real_facts = info.fact_count > 0;
 	if let Some(matches) = &model.matches {
-		if matches.topics.is_empty() && matches.facts.is_empty() {
+		if matches.topics.is_empty() && info.matched_facts == 0 {
 			return vec![Run::new("Nothing matches", Role::Ui, tokens.text.two, "no-match", 0.)];
 		}
 		let mut runs = if topics { count_pair(matches.topics.len(), "topic", "match-topics", 0., cx) } else { Vec::new() };
-		runs.extend(count_pair(matches.facts.len(), "fact", "match-facts", if topics { 14. } else { 0. }, cx));
+		if real_facts {
+			runs.extend(count_pair(info.matched_facts, "fact", "match-facts", if topics { 14. } else { 0. }, cx));
+		}
 		return runs;
 	}
-	if info.fact_count == 0 {
+	if !info.has_canvas {
 		return Vec::new();
 	}
 	match info.in_view.filter(|_| topics) {
-		Some(InView { name: Some(name), lit, facts, .. }) => vec![
-			Run { capped: true, ..Run::new(name.clone(), Role::Ui, tokens.text.one, "in-view-topic", 0.) },
-			Run::new(format!("{lit}"), Role::Count, tokens.text.one, "in-view-lit", 14.),
-			Run::new("of", Role::Ui, tokens.text.two, "in-view-of", 5.),
-			Run::new(format!("{facts}"), Role::Count, tokens.text.one, "in-view-total", 5.),
-			Run::new("lit", Role::Ui, tokens.text.two, "in-view-lit-word", 5.),
-		],
+		Some(InView { name: Some(name), lit, facts, .. }) => {
+			let mut runs = vec![Run { capped: true, ..Run::new(name.clone(), Role::Ui, tokens.text.one, "in-view-topic", 0.) }];
+			if *facts > 0 {
+				runs.extend([
+					Run::new(format!("{lit}"), Role::Count, tokens.text.one, "in-view-lit", 14.),
+					Run::new("of", Role::Ui, tokens.text.two, "in-view-of", 5.),
+					Run::new(format!("{facts}"), Role::Count, tokens.text.one, "in-view-total", 5.),
+					Run::new("lit", Role::Ui, tokens.text.two, "in-view-lit-word", 5.),
+				]);
+			}
+			runs
+		}
 		Some(iv) => {
 			let mut runs = count_pair(iv.topics, "topic", "in-view-topics", 0., cx);
-			runs.extend(count_pair(iv.facts, "fact", "in-view-facts", 14., cx));
+			if real_facts {
+				runs.extend(count_pair(iv.facts, "fact", "in-view-facts", 14., cx));
+			}
 			runs
 		}
 		None => {
 			let mut runs = if topics { count_pair(info.topic_count, "topic", "topics-count", 0., cx) } else { Vec::new() };
-			runs.extend(count_pair(info.fact_count, "fact", "facts-count", if topics { 14. } else { 0. }, cx));
+			if real_facts {
+				runs.extend(count_pair(info.fact_count, "fact", "facts-count", if topics { 14. } else { 0. }, cx));
+			}
 			runs
 		}
 	}

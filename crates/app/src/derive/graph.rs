@@ -355,6 +355,24 @@ pub(crate) fn cam_on_topic(center: (f32, f32), r: f32, top_star_y: f32, name_lin
 	clamp_cam(Cam { z, x: cx - (rx - f.w / 2.) / kz, y }, f, z_max)
 }
 
+/// Camera landing target when flying into a sketched-only topic: frames its cluster and
+/// neighboring links cleanly in the free room while staying just outside near-view so topic
+/// dependency arrows remain visible and lit.
+pub(crate) fn cam_on_sketched_topic(center: (f32, f32), r: f32, name_lines: usize, f: CamFrame, pitch: (f32, f32)) -> Cam {
+	let (cx, cy) = center;
+	let (nn, z_max) = pitch;
+	let (room_w, room_h) = (f.room.x1 - f.room.x0, f.room.y1 - f.room.y0);
+	let (rx, ry) = f.room.center();
+	let d = (2. * r).max(1.);
+	let below = 7. + name_lines as f32 * 17.;
+	let max_far = zoom_for_pitch(NEAR_PITCH - 2., nn, f).max(1.);
+	let fit_z = (0.35 * room_w.min(room_h)) / d / f.scale.max(1e-4);
+	let z = fit_z.min(max_far).max(1.4_f32.min(max_far)).min(z_max.max(1.));
+	let kz = (f.scale * z).max(1e-4);
+	let y = cy + below / 2. / kz - (ry - f.h / 2.) / kz;
+	clamp_cam(Cam { z, x: cx - (rx - f.w / 2.) / kz, y }, f, z_max)
+}
+
 /// Smooth interpolation between two cameras so zoom changes evenly in ratio.
 pub(crate) fn between_cam(a: Cam, b: Cam, t: f32) -> Cam {
 	let t = t.clamp(0., 1.);
@@ -581,5 +599,11 @@ mod tests {
 		// The view counts only the free room.
 		let seen = view_rect(home_cam(full), frame, 0.);
 		assert!(seen.x0 > 0. && (seen.x1 - sky_w / 2. - (w / 2.) / scale).abs() < 1e-2);
+
+		// Sketched topics stay just outside near-view so topic dependency links remain lit.
+		let sketched = cam_on_sketched_topic((800., 450.), 50., 1, frame, (nn, z_max));
+		assert!(!is_near(pitch_of(sketched, frame, nn), sketched.z), "sketched topic flight entered near-view");
+		let tiny = cam_on_sketched_topic((300., 200.), 50., 1, CamFrame::new((1400., 800.), 1.5, (600., 400.)), (22., 2.5));
+		assert!(tiny.z >= 1.0 && tiny.z <= 2.5);
 	}
 }

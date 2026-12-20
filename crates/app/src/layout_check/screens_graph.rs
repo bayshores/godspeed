@@ -866,3 +866,248 @@ fn graph_cluster_drag_glides_neighbors_without_jumps_and_settles_at_rest() {
 	assert!(worst_neighbor_step < 18., "neighbor jumped {worst_neighbor_step:.1} layout units in one 120 Hz drag frame");
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "graph still asked frames at rest after drag settled");
 }
+
+const CALC_SPACE_ID: &str = "spc_calc";
+
+/// A realistic 0-file Calculus 1 space with a 16-topic teacher-sketched map.
+fn calc_sketched_path() -> crate::records::space_study::Path {
+	use crate::records::space_study::{Path, PathTopic};
+
+	let topic = |id: &str, name: &str, covers: &str, after: &[&str]| PathTopic {
+		id: id.to_owned().into(),
+		name: name.to_owned().into(),
+		covers: covers.to_owned().into(),
+		status: TopicStatus::Untested,
+		rate: None,
+		right: 0,
+		hinted: 0,
+		answered: 0,
+		after: after.iter().map(|s| (*s).to_owned().into()).collect(),
+		graph_topic: None,
+	};
+	Path {
+		goal: "Master Calculus 1".into(),
+		next_id: Some("pth_limits".into()),
+		topics: vec![
+			topic("pth_limits", "Limits and limit laws", "Evaluating finite limits algebraically and graphically.", &[]),
+			topic("pth_cont", "Continuity", "One-sided limits, removable discontinuities, and continuous functions.", &["pth_limits"]),
+			topic("pth_ivt", "Intermediate value theorem", "Using continuity to prove roots exist on closed intervals.", &["pth_cont"]),
+			topic("pth_def", "Definition of the derivative", "Instantaneous rate of change as the limit of difference quotients.", &["pth_limits"]),
+			topic("pth_power", "Power and sum rules", "Fast differentiation of polynomials and linear combinations.", &["pth_def"]),
+			topic("pth_prod", "Product and quotient rules", "Differentiating products and ratios of functions cleanly.", &["pth_power"]),
+			topic("pth_chain", "Chain rule", "Differentiating composite functions layer by layer.", &["pth_prod"]),
+			topic("pth_impl", "Implicit differentiation", "Finding slopes on curves not solved explicitly for y.", &["pth_chain"]),
+			topic("pth_rates", "Related rates", "Linking changing geometric quantities over time.", &["pth_impl"]),
+			topic("pth_lin", "Linear approximation", "Estimating nearby function values with tangent lines.", &["pth_def"]),
+			topic("pth_ext", "Extreme values", "Critical points and finding absolute extrema on closed intervals.", &["pth_power"]),
+			topic("pth_mvt", "Mean value theorem", "Connecting average and instantaneous rates of change.", &["pth_ext"]),
+			topic("pth_curve", "Curve sketching", "First and second derivative tests for shape and inflection.", &["pth_mvt"]),
+			topic("pth_opt", "Optimization", "Setting up and solving applied max and min problems.", &["pth_curve"]),
+			topic("pth_anti", "Antiderivatives", "Reversing differentiation rules and initial value problems.", &["pth_chain"]),
+			topic("pth_ftc", "Fundamental theorem of calculus", "Connecting definite integrals with antiderivatives and net area.", &["pth_anti"]),
+		],
+	}
+}
+
+fn sketched_calc_graph_fixture() -> GraphData {
+	let path = calc_sketched_path();
+	let merged = crate::derive::space_sky::graph_topics(Some(&path), crate::records::graph::TopicGraph::default());
+	GraphData {
+		scope: Some(CALC_SPACE_ID.into()),
+		grouping: false,
+		min_facts_for_topics: 10,
+		topics: merged.graph.topics,
+		topic_links: merged.graph.links,
+		facts: merged.graph.facts,
+		snapshot: Some(GraphSnapshotView::default()),
+		path_topics: merged.path_topics,
+		..GraphData::default()
+	}
+}
+
+fn calc_snapshot(now: i64) -> crate::records::feed::Snapshot {
+	let mut data = views::with_data(now);
+	if let crate::records::Read::Ready(spaces) = &mut data.spaces {
+		let calc = crate::records::spaces::Space::from_summary(&gs_json::json!({
+			"id": CALC_SPACE_ID,
+			"name": "Calculus 1",
+			"color": 4
+		}));
+		spaces.insert(0, calc);
+	}
+	data.progress.insert(CALC_SPACE_ID.into(), crate::records::Read::Ready(crate::records::progress::SpaceProgress::default()));
+	data
+}
+
+#[test]
+fn sketched_path_graph_renders_teaches_finds_and_never_leaks_fake_facts() {
+	let place = Place::Space { id: CALC_SPACE_ID.into(), page: SpacePage::Graph };
+	let fixture = sketched_calc_graph_fixture();
+	let shows = |cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: gpui_kit::ElementId| {
+		cx.update_window(window, |_, window, _| window.try_find(id).is_some()).unwrap()
+	};
+
+	// 1. Wide (1440x900) and narrow (720x900): 0-file Calc 1 space opens directly to the
+	//    constellation (never the empty "add files" state), renders all 16 sketched topics,
+	//    shows topic count without fake fact counts, and hides All facts.
+	for (width, class) in [(1440., crate::look::compose::Width::Wide), (720., crate::look::compose::Width::Narrow)] {
+		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| calc_snapshot(clock::now_ms()), place.clone());
+		cx.update(|cx| {
+			let graph = frame.read(cx).graph().clone();
+			graph.update(cx, |g, cx| g.set_fixture(Some(CALC_SPACE_ID.into()), fixture.clone(), cx));
+		});
+		check_settled(&mut cx, window, &frame, class, "graph-sketched-calc-rest");
+
+		assert!(!shows(&mut cx, window, gpui_kit::ElementId::Name("txt:graph:empty-message".into())), "sketched map must not show empty state");
+		assert!(!shows(&mut cx, window, ctl("graph", "all-facts")), "All facts must stay hidden when a sketched space has 0 real facts");
+		assert!(shows(&mut cx, window, gpui_kit::ElementId::Name("txt:graph:topics-count-n".into())), "foot bar must show sketched topic count");
+		assert!(!shows(&mut cx, window, gpui_kit::ElementId::Name("txt:graph:facts-count-n".into())), "foot bar must not show fake fact counts");
+
+		if (width - 1440.).abs() < 1. {
+			headless::save_picture(&mut cx, window, "graph-sketched-calc-rest-1440");
+		}
+
+		// 2. Selecting a sketched topic opens its clean detail panel with covers + Teach me,
+		//    zero fake moons, and zero fake fact counts.
+		cx.update(|cx| {
+			let graph = frame.read(cx).graph().clone();
+			graph.update(cx, |g, cx| g.pick_topic(Some("pth_chain".into()), cx));
+		});
+		settle_flight(&mut cx, window);
+		check_settled(&mut cx, window, &frame, class, "graph-sketched-calc-selected");
+
+		assert!(shows(&mut cx, window, gpui_kit::ElementId::Name("txt:graph:topic-name".into())), "selected sketched topic must show its title");
+		assert!(shows(&mut cx, window, gpui_kit::ElementId::Name("txt:graph:topic-covers".into())), "selected sketched topic must show its covers description");
+		assert!(shows(&mut cx, window, ctl("graph", "study-topic")), "selected sketched topic must show Teach me button");
+		assert!(!shows(&mut cx, window, ctl("graph", "topic-moon-0")), "sketched topic must not show fake fact moons");
+		assert!(!shows(&mut cx, window, gpui_kit::ElementId::Name("txt:graph:topic-score".into())), "untested sketched topic must not show fake 5-fact score line");
+		assert!(!shows(&mut cx, window, ctl("graph", "delete-fact")), "sketched topic must never show Delete fact");
+
+		if (width - 1440.).abs() < 1. {
+			headless::save_picture(&mut cx, window, "graph-sketched-calc-selected-1440");
+		}
+
+		// Attempting to pick a synthetic path star redirects to its topic and never opens fact-pane.
+		cx.update(|cx| {
+			let graph = frame.read(cx).graph().clone();
+			graph.update(cx, |g, cx| g.pick_fact("pth_limits#0".into(), cx));
+		});
+		settle_flight(&mut cx, window);
+		let (sel_topic, sel_fact) = cx.update(|cx| {
+			let g = frame.read(cx).graph().read(cx);
+			(g.selected_topic.clone(), g.selected_fact.clone())
+		});
+		assert_eq!(sel_topic.as_deref(), Some("pth_limits"), "synthetic star click should open its topic");
+		assert_eq!(sel_fact, None, "synthetic star must never open a fact panel");
+		assert!(!shows(&mut cx, window, ctl("graph", "delete-fact")), "synthetic star must never reveal Delete fact");
+	}
+
+	// 3. Teach me launches a PathTopic lesson, Find matches cleanly without fake fact counts,
+	//    and zooming in stays clean.
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| calc_snapshot(clock::now_ms()), place.clone());
+	cx.update(|cx| {
+		let graph = frame.read(cx).graph().clone();
+		graph.update(cx, |g, cx| g.set_fixture(Some(CALC_SPACE_ID.into()), fixture.clone(), cx));
+	});
+	settle(&mut cx, window);
+
+	// Zoom in twice and verify clean render.
+	click_and_settle(&mut cx, window, ctl("graph", "zoom-in"));
+	settle_flight(&mut cx, window);
+	click_and_settle(&mut cx, window, ctl("graph", "zoom-in"));
+	settle_flight(&mut cx, window);
+	check_settled(&mut cx, window, &frame, crate::look::compose::Width::Wide, "graph-sketched-calc-zoomed");
+	headless::save_picture(&mut cx, window, "graph-sketched-calc-zoomed-1440");
+
+	// Open Find via ⌘F, search "derivative", verify clean match count (no fake fact count).
+	cx.update_window(window, |_, window, cx| window.press("secondary-f", cx)).unwrap();
+	settle(&mut cx, window);
+	cx.update_window(window, |_, window, cx| window.input("derivative", cx)).unwrap();
+	check_settled(&mut cx, window, &frame, crate::look::compose::Width::Wide, "graph-sketched-calc-find");
+	assert!(shows(&mut cx, window, gpui_kit::ElementId::Name("txt:graph:match-topics-n".into())), "Find must show matched topic count");
+	assert!(!shows(&mut cx, window, gpui_kit::ElementId::Name("txt:graph:match-facts-n".into())), "Find must not show fake fact counts on sketched-only space");
+	headless::save_picture(&mut cx, window, "graph-sketched-calc-find-1440");
+	cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
+	settle(&mut cx, window);
+
+	// Pick Chain rule and click Teach me -> launches a PathTopic lesson on "pth_chain".
+	cx.update(|cx| {
+		let graph = frame.read(cx).graph().clone();
+		graph.update(cx, |g, cx| g.pick_topic(Some("pth_chain".into()), cx));
+	});
+	settle_flight(&mut cx, window);
+	Frame::take_fixed_starts();
+	click_and_settle(&mut cx, window, ctl("graph", "study-topic"));
+	assert_eq!(Frame::take_fixed_starts(), [gpui_kit::SharedString::from("pth_chain")], "Teach me did not start PathTopic lesson on pth_chain");
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson("chat_new".into()), "Teach me did not open the new lesson");
+}
+
+#[test]
+fn mixed_sketched_path_keeps_real_facts_and_empty_space_stays_empty() {
+	let place = Place::Space { id: CALC_SPACE_ID.into(), page: SpacePage::Graph };
+	let shows = |cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: gpui_kit::ElementId| {
+		cx.update_window(window, |_, window, _| window.try_find(id).is_some()).unwrap()
+	};
+
+	// Space with neither path nor files still shows the empty state.
+	let (mut cx_e, window_e, frame_e) = open_in(size(px(1440.), px(HEIGHT)), |_| calc_snapshot(clock::now_ms()), place.clone());
+	prepare_empty_graph(&mut cx_e, window_e, &frame_e, Some(CALC_SPACE_ID));
+	check_settled(&mut cx_e, window_e, &frame_e, crate::look::compose::Width::Wide, "graph-empty-no-path");
+	assert!(shows(&mut cx_e, window_e, gpui_kit::ElementId::Name("txt:graph:empty-message".into())), "space without path or files must still show empty state");
+	assert!(shows(&mut cx_e, window_e, ctl("graph", "empty-new-chat")));
+	assert!(shows(&mut cx_e, window_e, ctl("graph", "empty-add-files")));
+
+	// Mixed space (sketched path + real studied facts + extra real topic outside path):
+	// real facts light up, All facts lists ONLY real propositions, and Teach me dispatches
+	// Teach::Topic on matched topics and Teach::PathTopic on sketched-only topics.
+	let now = clock::now_ms();
+	let mut mixed_path = calc_sketched_path();
+	mixed_path.topics[0].graph_topic = Some("t_lim_real".into());
+	mixed_path.topics[0].status = TopicStatus::Strong;
+	mixed_path.topics[0].rate = Some(0.9);
+	mixed_path.topics[0].right = 2;
+	mixed_path.topics[0].answered = 2;
+	let real_facts = vec![
+		fact("f_eps", "t_lim_real", "Epsilon-delta limit", "Formal limit definition.", "chat_calc", true, vec![ans(Outcome::Right, Some(now), Some(5))]),
+		fact("f_squeeze", "t_lim_real", "Squeeze theorem", "Bounds a function between two sharing a limit.", "chat_calc", true, vec![ans(Outcome::Right, Some(now), Some(4))]),
+		fact("f_taylor", "t_extra_taylor", "Taylor polynomial", "Local polynomial approximation from derivatives.", "chat_calc", true, vec![ans(Outcome::Hinted, Some(now), Some(3))]),
+	];
+	let real_topics = vec![
+		GraphTopicRecord { id: "t_lim_real".into(), name: "Limits and limit laws".into(), members: vec!["f_eps".into(), "f_squeeze".into()], ungrouped: false, column: 0, status: TopicStatus::Strong, rate: Some(0.9), right: 2, hinted: 0, answered: 2, sure_misses: 0 },
+		GraphTopicRecord { id: "t_extra_taylor".into(), name: "Taylor Series".into(), members: vec!["f_taylor".into()], ungrouped: false, column: 1, status: TopicStatus::Shaky, rate: Some(0.5), right: 0, hinted: 1, answered: 1, sure_misses: 0 },
+	];
+	let merged = crate::derive::space_sky::graph_topics(
+		Some(&mixed_path),
+		crate::records::graph::TopicGraph { topics: real_topics, links: Vec::new(), facts: real_facts.clone() },
+	);
+	let propositions: Vec<GraphProposition> = real_facts.iter().map(|f| prop(f, "2026-12-01T10:00:00Z")).collect();
+	let mixed_fixture = GraphData {
+		scope: Some(CALC_SPACE_ID.into()),
+		grouping: false,
+		min_facts_for_topics: 10,
+		topics: merged.graph.topics,
+		topic_links: merged.graph.links,
+		facts: merged.graph.facts,
+		snapshot: Some(GraphSnapshotView { propositions, sessions: HashMap::from([("chat_calc".to_owned(), "Calc 1 chat".to_owned())]), ..GraphSnapshotView::default() }),
+		path_topics: merged.path_topics,
+		..GraphData::default()
+	};
+	let (mut cx_m, window_m, frame_m) = open_in(size(px(1440.), px(HEIGHT)), |_| calc_snapshot(clock::now_ms()), place);
+	cx_m.update(|cx| {
+		let graph = frame_m.read(cx).graph().clone();
+		graph.update(cx, |g, cx| g.set_fixture(Some(CALC_SPACE_ID.into()), mixed_fixture, cx));
+	});
+	check_settled(&mut cx_m, window_m, &frame_m, crate::look::compose::Width::Wide, "graph-mixed-calc");
+	assert!(shows(&mut cx_m, window_m, ctl("graph", "all-facts")), "mixed space with real facts must show All facts");
+	// Extra real topic outside the sketched path is present and pickable.
+	cx_m.update(|cx| frame_m.read(cx).graph().clone().update(cx, |g, cx| g.pick_topic(Some("t_extra_taylor".into()), cx)));
+	settle_flight(&mut cx_m, window_m);
+	assert!(shows(&mut cx_m, window_m, ctl("graph", "topic-moon-0")), "real extra topic keeps its clickable fact moon");
+	// Matched path topic (pth_limits -> t_lim_real) shows real moons and starts Teach::Topic("t_lim_real").
+	cx_m.update(|cx| frame_m.read(cx).graph().clone().update(cx, |g, cx| g.pick_topic(Some("pth_limits".into()), cx)));
+	settle_flight(&mut cx_m, window_m);
+	assert!(shows(&mut cx_m, window_m, ctl("graph", "topic-moon-0")), "matched path topic keeps its real fact moons");
+	Frame::take_fixed_starts();
+	click_and_settle(&mut cx_m, window_m, ctl("graph", "study-topic"));
+	assert_eq!(Frame::take_fixed_starts(), [gpui_kit::SharedString::from("t_lim_real")], "Study on matched path topic must start its Graph topic lesson");
+}

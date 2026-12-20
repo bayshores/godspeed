@@ -6,7 +6,7 @@
 //!   on a short one), and the foot with counts, All facts, Whole space and zoom. All facts is a
 //!   sheet drawn with the window's dialogs (`kit::graph::all_facts`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -138,7 +138,7 @@ fn ready_graph(
 	let in_view = if alone || model.page.read(cx).changing_spaces(now, cx) { None } else { model.page.read(cx).in_view(&scene.sky, scene.frame, cam, scene.nn, &scene.figures) };
 	let reveal = constellation_reveal(&model.page.read(cx).reveal, &scene.sky, now, window, cx);
 
-	let note = (nothing_grouped(&data.topics) && !data.grouping).then(|| sorts_next_line(&model.teacher, data.facts.len(), data.min_facts_for_topics));
+	let note = (nothing_grouped(&data.topics) && !data.grouping).then(|| sorts_next_line(&model.teacher, data.real_fact_count(), data.min_facts_for_topics));
 
 	let target_key = if let Some(fact) = selected_fact {
 		Some(PanelKey::Fact { fact_id: fact.id.clone(), topic_id: selected_topic.map(|t| t.id.clone()) })
@@ -174,10 +174,13 @@ fn ready_graph(
 	let body = arrange(picture, moving_panel, side, pad_x);
 
 	let topic_count = data.topics.iter().filter(|t| !t.ungrouped).count();
+	let fact_count = data.real_fact_count();
+	let matched_facts = model.matches.as_ref().map_or(0, |m| data.facts.iter().filter(|f| !data.fact_is_sketched(f) && m.facts.contains(f.id.as_ref())).count());
+	let can_list_facts = data.snapshot.as_ref().is_some_and(|s| !s.propositions.is_empty());
 	let zoom = (!alone).then_some((cam, max_zoom));
 	let foot = foot_bar(
 		model,
-		FootInfo { topic_count, fact_count: data.facts.len(), in_view: in_view.as_ref(), can_list_facts: data.snapshot.is_some(), zoom },
+		FootInfo { has_canvas: true, topic_count, fact_count, matched_facts, in_view: in_view.as_ref(), can_list_facts, zoom },
 		&foot_layout,
 		pad_x,
 		window,
@@ -241,14 +244,24 @@ fn cached_scene(model: &GraphModel, data: &GraphData, (canvas_w, canvas_h): (f32
 	}
 	let (sky, scale) = if data.blocks.is_empty() { fit_picture(&data.topics, &data.topic_links, &data.facts, canvas_w, canvas_h) } else { fit_spaces(data, canvas_w, canvas_h) };
 	let nn = star_pitch(&sky);
+	let sketched_topics: HashSet<String> = data.path_topics.iter().filter(|(_, meta)| meta.sketched_stars).map(|(id, _)| id.to_string()).collect();
 	let chains = data.snapshot.as_ref().map_or(&[][..], |s| s.chains.as_slice());
-	let figures = figures_of(&sky, chains, nn);
+	let figures = figures_of(&sky, chains, nn, &sketched_topics);
 	let rest_edges = rest_lines(&sky, &data.topic_links);
 	let facts: HashMap<String, GraphFactRecord> = data.facts.iter().map(|f| (f.id.to_string(), f.clone())).collect();
 	let whole = CamFrame::new((canvas_w, canvas_h), scale, (sky.width, sky.height));
 	let cam_frame = CamFrame { room: free.unwrap_or(whole.room), ..whole };
 	let open_top = open_space_top(&sky, model.scope.as_deref(), (canvas_w, canvas_h));
-	let built = Rc::new(CachedScene { sky: Rc::new(sky), frame: cam_frame, nn, open_top, figures: Rc::new(figures), rest_edges, facts: Rc::new(facts) });
+	let built = Rc::new(CachedScene {
+		sky: Rc::new(sky),
+		frame: cam_frame,
+		nn,
+		open_top,
+		figures: Rc::new(figures),
+		rest_edges,
+		facts: Rc::new(facts),
+		sketched_topics: Rc::new(sketched_topics),
+	});
 	*cache = Some((cache_key, Rc::clone(&built)));
 	built
 }

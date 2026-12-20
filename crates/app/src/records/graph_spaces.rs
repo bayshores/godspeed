@@ -48,11 +48,21 @@ pub(crate) fn join_spaces(scope: Option<SharedString>, parts: Vec<GraphData>) ->
 		let renamed: HashMap<SharedString, SharedString> =
 			part.topics.iter().filter(|topic| seen.contains(&topic.id)).map(|topic| (topic.id.clone(), format!("{}:{}", topic.id, home.as_deref().unwrap_or_default()).into())).collect();
 		let joined_id = |id: SharedString| renamed.get(&id).cloned().unwrap_or(id);
+		let sketched_topics: HashSet<SharedString> = part.path_topics.iter().filter(|(_, meta)| meta.sketched_stars).map(|(id, _)| id.clone()).collect();
+		let mut renamed_facts: HashMap<SharedString, SharedString> = HashMap::new();
 		let mut left_out: HashSet<SharedString> = HashSet::new();
 		let none_yet = part.facts.is_empty();
 		for mut fact in part.facts {
+			let is_sketched = fact.topic_id.as_ref().is_some_and(|tid| sketched_topics.contains(tid));
+			let mapped_topic = fact.topic_id.clone().map(&joined_id);
+			if is_sketched && (seen.contains(&fact.id) || fact.topic_id != mapped_topic) {
+				let old_id = fact.id.clone();
+				let next_id: SharedString = format!("{}:{}", old_id, home.as_deref().unwrap_or_default()).into();
+				renamed_facts.insert(old_id, next_id.clone());
+				fact.id = next_id;
+			}
 			if keep(&mut seen, &fact.id, &home) {
-				fact.topic_id = fact.topic_id.map(joined_id);
+				fact.topic_id = mapped_topic;
 				joined.homes.insert(fact.id.clone(), home.clone());
 				joined.facts.push(fact);
 			} else {
@@ -65,11 +75,17 @@ pub(crate) fn join_spaces(scope: Option<SharedString>, parts: Vec<GraphData>) ->
 				joined.own_ids.insert(id.clone(), std::mem::replace(&mut topic.id, id.clone()));
 			}
 			seen.insert(topic.id.clone());
+			for member in &mut topic.members {
+				if let Some(next_id) = renamed_facts.get(member) {
+					*member = next_id.clone();
+				}
+			}
 			topic.members.retain(|id| !left_out.contains(id));
 			drawn |= !topic.members.is_empty();
 			joined.homes.insert(topic.id.clone(), home.clone());
 			joined.topics.push(topic);
 		}
+		joined.path_topics.extend(part.path_topics.into_iter().map(|(id, meta)| (joined_id(id), meta)));
 		// A space is named before it has facts, so the learner sees it was not forgotten. One whose
 		// facts all show under an earlier space is left out, as it has facts.
 		if drawn || (none_yet && home.is_some()) {
@@ -174,5 +190,31 @@ mod tests {
 		assert_eq!(joined.facts.len(), 1);
 		assert_eq!(joined.home("n_1"), None, "the first space keeps it");
 		assert_eq!(joined.blocks, vec![None, Some("spc_c".into())], "a space whose facts all show in another is left out; one with none yet is named");
+	}
+
+	#[test]
+	fn two_spaces_with_sketched_paths_sharing_topic_ids_keep_all_stars_and_teach_targets() {
+		use crate::derive::space_sky::{PathTopicMeta, Teach};
+		use std::collections::HashMap;
+
+		let sketched = |scope: &str, name: &str, covers: &str| {
+			let mut part = space(Some(scope), "pth_0", &["pth_0#0", "pth_0#1"]);
+			part.topics[0].name = name.into();
+			part.path_topics = HashMap::from([(
+				SharedString::from("pth_0"),
+				PathTopicMeta { covers: covers.into(), teach: Teach::PathTopic("pth_0".into()), sketched_stars: true },
+			)]);
+			part
+		};
+		let joined = join_spaces(Some("spc_calc".into()), vec![sketched("spc_calc", "Limits", "Limit laws."), sketched("spc_lin", "Vectors", "Dot products.")]);
+		assert_eq!(joined.topics.len(), 2);
+		assert_eq!(joined.facts.len(), 4, "no synthetic star from the second space was dropped");
+		assert_eq!(joined.real_fact_count(), 0);
+		let second_tid = &joined.topics[1].id;
+		assert_eq!(second_tid.as_ref(), "pth_0:spc_lin");
+		assert_eq!(joined.topics[1].members.len(), 2);
+		assert_eq!(joined.topic_covers(second_tid), Some("Dot products."));
+		assert_eq!(joined.teach_for(second_tid), Teach::PathTopic("pth_0".into()));
+		assert!(joined.is_sketched_topic(second_tid));
 	}
 }

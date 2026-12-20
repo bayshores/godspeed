@@ -8,7 +8,7 @@ use gpui_kit::{Context, SharedString, Window};
 
 use super::graph::{CachedScene, GraphPage};
 use super::graph_spaces::anchor_origin;
-use crate::derive::graph::{Cam, CamFrame, InView, ZOOM_STEP, between_cam, cam_on_topic, clamp_cam, ease_out_cubic, home_cam, is_near, kept_view, pitch_of, view_rect, zoom_centered, zoomed};
+use crate::derive::graph::{Cam, CamFrame, InView, ZOOM_STEP, between_cam, cam_on_sketched_topic, cam_on_topic, clamp_cam, ease_out_cubic, home_cam, is_near, kept_view, pitch_of, view_rect, zoom_centered, zoomed};
 use crate::derive::graph_figures::{Figures, count_in_view};
 use crate::derive::graph_layout::{Cluster, Sky};
 
@@ -123,7 +123,7 @@ impl GraphPage {
 			return None;
 		}
 		let data = self.data.ready()?;
-		let fact_by_id: HashMap<&str, &_> = data.facts.iter().map(|f| (f.id.as_ref(), f)).collect();
+		let fact_by_id: HashMap<&str, &_> = data.facts.iter().filter(|f| !data.fact_is_sketched(f)).map(|f| (f.id.as_ref(), f)).collect();
 		let near = is_near(pitch_of(cam, frame, nn), cam.z);
 		let places = near.then_some(&figures.places);
 		Some(count_in_view(sky, view_rect(cam, frame, 0.), &fact_by_id, places))
@@ -207,7 +207,17 @@ impl GraphPage {
 	}
 
 	/// Opens a fact panel (and picks its topic when grouped), flying into its topic if not already near.
+	/// Synthetic stars of a sketched-only path topic open their topic panel instead.
 	pub(crate) fn pick_fact(&mut self, fact_id: SharedString, cx: &mut Context<Self>) {
+		if let Some(data) = self.data.ready()
+			&& let Some(fact) = data.facts.iter().find(|f| f.id == fact_id)
+			&& data.fact_is_sketched(fact)
+		{
+			if let Some(tid) = fact.topic_id.clone() {
+				self.pick_topic(Some(tid), cx);
+			}
+			return;
+		}
 		self.drop_panel_ask();
 		self.links_expanded = false;
 		self.source_error = None;
@@ -270,6 +280,10 @@ fn view_on_new_sky(cur: Cam, before: &CachedScene, after: &CachedScene) -> Optio
 
 fn topic_target(s: &CachedScene, topic_id: &str) -> Option<Cam> {
 	let k = s.sky.cluster(topic_id)?;
+	let z_max = s.top_zoom();
+	if s.sketched_topics.contains(topic_id) {
+		return Some(cam_on_sketched_topic((k.cx, k.cy), k.r, k.text.len(), s.frame, (s.nn, z_max)));
+	}
 	let (mut min_x, mut max_x, mut min_y, mut max_y) = if let Some(first) = k.stars.first() {
 		let (fx, fy) = s.figures.places.get(&first.id).copied().unwrap_or((first.cx, first.cy));
 		(fx, fx, fy, fy)

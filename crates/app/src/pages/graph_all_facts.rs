@@ -20,7 +20,7 @@ impl GraphPage {
 
 	/// Opens the All facts sheet over the Graph, its search cleared.
 	pub(crate) fn open_all_facts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		if self.all_facts_open() || !self.data.ready().is_some_and(|d| d.snapshot.is_some() && !d.facts.is_empty()) {
+		if self.all_facts_open() || !self.data.ready().is_some_and(|d| d.snapshot.as_ref().is_some_and(|s| !s.propositions.is_empty())) {
 			return;
 		}
 		if !self.facts_search.read(cx).value().is_empty() {
@@ -65,7 +65,7 @@ impl GraphPage {
 	/// Closes the sheet once its facts are all gone, through its leave so focus goes back, and drops
 	/// it once that has played.
 	pub(crate) fn sweep_all_facts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		if self.all_facts_open() && self.data.ready().is_some_and(|d| d.snapshot.is_none() || d.facts.is_empty()) {
+		if self.all_facts_open() && self.data.ready().is_some_and(|d| d.snapshot.as_ref().is_none_or(|s| s.propositions.is_empty())) {
 			self.close_all_facts(window, cx);
 		}
 		if self.all_facts.as_ref().is_some_and(|open| open.gone(window, cx)) {
@@ -109,7 +109,7 @@ impl GraphPage {
 	/// Asks before the picked facts are deleted, naming each.
 	pub(crate) fn ask_delete_picked(&mut self, cx: &mut Context<Self>) {
 		let Some(data) = self.data.ready() else { return };
-		let nodes: Vec<(String, String)> = data.facts.iter().filter(|f| self.picked_facts.contains(f.id.as_ref())).map(|f| (f.id.to_string(), f.name.to_string())).collect();
+		let nodes: Vec<(String, String)> = data.facts.iter().filter(|f| !data.fact_is_sketched(f) && self.picked_facts.contains(f.id.as_ref())).map(|f| (f.id.to_string(), f.name.to_string())).collect();
 		self.ask_delete(nodes, AskedFrom::AllFacts, cx);
 	}
 

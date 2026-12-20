@@ -46,6 +46,8 @@ pub(crate) struct CachedScene {
 	pub(crate) figures: Rc<Figures>,
 	pub(crate) rest_edges: Vec<EdgeSeg>,
 	pub(crate) facts: Rc<HashMap<String, GraphFactRecord>>,
+	/// Topic ids whose stars are sketched path placeholders rather than real Graph facts.
+	pub(crate) sketched_topics: Rc<HashSet<String>>,
 }
 
 impl CachedScene {
@@ -225,6 +227,7 @@ fn subscribe_graph_events(app: Option<&Arc<gs_services::App>>, cx: &mut Context<
 					EventKind::FilesAdded,
 					EventKind::FilesRemoved,
 					EventKind::VaultNotesChanged,
+					EventKind::MocksChanged,
 				],
 				cx,
 				|page: &mut GraphPage, _, cx| {

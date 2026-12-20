@@ -207,13 +207,14 @@ pub(crate) struct Figures {
 }
 
 /// Computes layered near-view positions for every grouped topic's facts (basics at bottom).
-pub(crate) fn figures_of(sky: &Sky, chains: &[GraphChainRecord], nn: f32) -> Figures {
+/// Topics in `sketched` keep their organic sunflower star positions instead of a flat grid.
+pub(crate) fn figures_of(sky: &Sky, chains: &[GraphChainRecord], nn: f32, sketched: &HashSet<String>) -> Figures {
 	let mut lines_by_topic: HashMap<String, Vec<FigureLine>> = HashMap::new();
 	let mut seen: HashSet<(String, String)> = HashSet::new();
 	for c in chains {
 		for p in &c.premises {
 			let (Some(a), Some(z)) = (sky.star(p), sky.star(&c.conclusion)) else { continue };
-			if a.id == z.id || a.topic_id != z.topic_id || sky.cluster(&a.topic_id).is_none_or(|k| k.muted) {
+			if a.id == z.id || a.topic_id != z.topic_id || sky.cluster(&a.topic_id).is_none_or(|k| k.muted) || sketched.contains(&a.topic_id) {
 				continue;
 			}
 			if seen.insert((p.to_string(), c.conclusion.to_string())) {
@@ -223,7 +224,7 @@ pub(crate) fn figures_of(sky: &Sky, chains: &[GraphChainRecord], nn: f32) -> Fig
 	}
 	let mut places = HashMap::new();
 	for k in &sky.clusters {
-		if k.muted || k.stars.is_empty() {
+		if k.muted || k.stars.is_empty() || sketched.contains(&k.topic_id) {
 			continue;
 		}
 		let mine = lines_by_topic.get(&k.topic_id).map_or(&[][..], Vec::as_slice);
@@ -368,7 +369,7 @@ pub(crate) fn count_in_view(sky: &Sky, view: Rect, fact_by_id: &HashMap<&str, &G
 	} else {
 		seen.into_iter().max_by_key(|(_, n)| *n).map(|(k, _)| vec![k]).unwrap_or_default()
 	};
-	let facts: usize = counted.iter().map(|k| k.stars.len()).sum();
+	let facts: usize = counted.iter().flat_map(|k| k.stars.iter()).filter(|st| fact_by_id.contains_key(st.id.as_str())).count();
 	let lit: usize = counted
 		.iter()
 		.flat_map(|k| k.stars.iter())
@@ -461,7 +462,7 @@ mod tests {
 		assert_eq!(lines[0].from, "t_prob");
 		assert_eq!(lines[0].to, "t_bayes");
 
-		let figs = figures_of(&sky1, &chains, star_pitch(&sky1));
+		let figs = figures_of(&sky1, &chains, star_pitch(&sky1), &HashSet::new());
 		assert_eq!(figs.lines.get("t_bayes").map(Vec::len), Some(1));
 		let (needs, leads) = fact_path(&figs.lines["t_bayes"], "f4");
 		assert!(needs.contains("f3"));

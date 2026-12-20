@@ -10,6 +10,7 @@ use gpui_kit::{AppContext as _, Context, Entity, SharedString, Window};
 use super::graph::GraphPage;
 use crate::bridge;
 use crate::derive::graph::zoomed;
+use crate::derive::space_sky::Teach;
 use crate::kit::files_in::{self, PickOptions};
 use crate::pages::Place;
 use crate::reading::TeacherText;
@@ -89,12 +90,22 @@ impl GraphPage {
 		self.data.ready().map_or_else(|| self.scope.clone(), |data| data.home(id))
 	}
 
-	/// Starts a Study lesson for `topic_id` via `Frame::start_topics_lesson`.
+	/// Starts a lesson for `topic_id`: on its real Graph topic when one exists, or on its
+	/// sketched path topic via `Frame::start_path_lesson` when it has none.
 	pub(crate) fn study_topic(&mut self, topic_id: String, cx: &mut Context<Self>) {
 		let scope = self.home_of(&topic_id);
-		let topic_id = self.data.ready().and_then(|data| data.own_ids.get(topic_id.as_str())).map_or(topic_id, ToString::to_string);
+		let teach = self.data.ready().map_or_else(|| Teach::Topic(topic_id.clone().into()), |data| data.teach_for(&topic_id));
 		if let Some(frame) = self.frame.upgrade() {
-			cx.defer(move |cx| frame.update(cx, |frame, cx| frame.start_topics_lesson(scope, vec![topic_id], cx)));
+			cx.defer(move |cx| {
+				frame.update(cx, |frame, cx| match teach {
+					Teach::Topic(id) => frame.start_topics_lesson(scope, vec![id.to_string()], cx),
+					Teach::PathTopic(id) => {
+						if let Some(space) = scope {
+							frame.start_path_lesson(space, id.to_string(), cx);
+						}
+					}
+				});
+			});
 		}
 	}
 
