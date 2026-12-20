@@ -17,6 +17,8 @@ icon_assets!(
 		Captions,
 		CalendarClock,
 		ChartLine,
+		ChevronsDownUp,
+		ChevronsUpDown,
 		CircleDashed,
 		CircleQuestionMark,
 		Code,

@@ -11,6 +11,8 @@ use gs_base::fsx;
 use gpui_kit::SharedString;
 use gs_json::{Json, Obj};
 
+use crate::derive::plan_window::{DEFAULT_COMPACT_ROWS, PlanCardSize};
+
 const FILE_NAME: &str = "view-state.json";
 const VERSION: i64 = 1;
 /// Panes the app no longer draws: a width saved for one is dropped on read.
@@ -156,6 +158,13 @@ impl ViewState {
 	/// Whether the space's sidebar is open beside the page: as the learner left it, else `unpicked`.
 	pub(crate) fn sidebar_open(&self, key: &str, unpicked: impl FnOnce() -> bool) -> bool {
 		self.kept(&sidebar_open_key(key)).and_then(Json::as_bool).unwrap_or_else(unpicked)
+	}
+
+	/// Whether the right-column Plan card is compacted and how many rows it shows when compacted.
+	pub(crate) fn plan_card_size(&self) -> PlanCardSize {
+		let compact = self.kept(PLAN_COMPACT_KEY).and_then(Json::as_bool).unwrap_or(false);
+		let rows = self.kept(PLAN_COMPACT_ROWS_KEY).and_then(as_usize).filter(|&n| n >= 1).unwrap_or(DEFAULT_COMPACT_ROWS);
+		PlanCardSize::new(compact, rows)
 	}
 
 	/// Active right-column tab for `key` (defaults to `RightTab::Deadlines`).
@@ -386,6 +395,19 @@ impl ViewStateStore {
 		next
 	}
 
+	/// Persists the right-column Plan card's compact state and preferred compact row count.
+	pub(crate) fn set_plan_card_size(&mut self, size: PlanCardSize) {
+		let compact = Json::from(size.compact);
+		let rows = Json::from(size.compact_rows.max(1) as i64);
+		if self.state.kept.get(PLAN_COMPACT_KEY) == Some(&compact) && self.state.kept.get(PLAN_COMPACT_ROWS_KEY) == Some(&rows) {
+			return;
+		}
+		self.state.kept.insert(PLAN_COMPACT_KEY.to_owned(), compact);
+		self.state.kept.insert(PLAN_COMPACT_ROWS_KEY.to_owned(), rows);
+		self.dirty = true;
+		self.save();
+	}
+
 	/// Updates the active right-column tab for `key`.
 	pub(crate) fn set_right_tab(&mut self, key: &str, tab: RightTab) {
 		self.state.set_right_tab(key, tab);
@@ -430,6 +452,8 @@ impl ViewStateStore {
 
 /// The keys of the views kept in `ViewState::kept`.
 pub(crate) const MOCK_LANGUAGE_KEY: &str = "mock-language";
+pub(crate) const PLAN_COMPACT_KEY: &str = "plan-compact";
+pub(crate) const PLAN_COMPACT_ROWS_KEY: &str = "plan-compact-rows";
 
 pub(crate) fn files_view_key(space_id: &str) -> String {
 	format!("files-view:{space_id}")
@@ -711,5 +735,25 @@ mod tests {
 		for (from, dir, want) in [(1.0, 1, 1.1), (1.0, -1, 0.9), (2.0, 1, 2.0), (0.75, -1, 0.75), (1.3, 1, 1.5), (1.3, -1, 1.1), (1.25, 0, 1.25)] {
 			assert_eq!(step_text_size(from, dir), want);
 		}
+	}
+
+	#[test]
+	fn plan_card_size_defaults_and_round_trips_through_disk() {
+		let dir = TempDir::new("plan-card-size");
+		let path = ViewStateStore::path_in(&dir.0);
+		let mut store = ViewStateStore::load(path.clone());
+		assert_eq!(store.state().plan_card_size(), PlanCardSize::default());
+
+		let custom = PlanCardSize::new(true, 5);
+		store.set_plan_card_size(custom);
+		assert_eq!(store.state().plan_card_size(), custom);
+
+		let reloaded = ViewStateStore::load(path.clone());
+		assert_eq!(reloaded.state().plan_card_size(), custom);
+
+		// Invalid saved zero or negative row count falls back safely to default.
+		fsx::write_text_atomic(&path, r#"{ "version": 1, "kept": { "plan-compact": true, "plan-compact-rows": 0 } }"#).unwrap();
+		let sanitized = ViewStateStore::load(path);
+		assert_eq!(sanitized.state().plan_card_size(), PlanCardSize::new(true, DEFAULT_COMPACT_ROWS));
 	}
 }

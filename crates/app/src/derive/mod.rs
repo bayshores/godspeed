@@ -30,6 +30,7 @@ pub(crate) mod mock;
 pub(crate) mod models;
 pub(crate) mod one_window;
 pub(crate) mod plan_map;
+pub(crate) mod plan_window;
 pub(crate) mod progress;
 pub(crate) mod search;
 pub(crate) mod settings_agent;

@@ -5,6 +5,7 @@ use gpui_kit::{App, Context, WeakEntity};
 use gs_json::Json;
 
 use super::Frame;
+use crate::derive::plan_window::PlanCardSize;
 use crate::derive::spaces::new_files;
 use crate::pages::{Place, SpacePage};
 use crate::records::spaces::Space;
@@ -44,6 +45,17 @@ impl Frame {
 		self.view_state.set_pane_width(key, width);
 		self.changes.lesson += 1;
 		self.changes.files += 1;
+		cx.notify();
+	}
+
+	/// The remembered compact state and preferred row count of the right-column Plan card.
+	pub(super) fn plan_card_size(&self) -> PlanCardSize {
+		self.view_state.state().plan_card_size()
+	}
+
+	/// Persists the right-column Plan card's compact state and preferred row count in `view_state`.
+	pub(crate) fn set_plan_card_size(&mut self, size: PlanCardSize, cx: &mut Context<Self>) {
+		self.view_state.set_plan_card_size(size);
 		cx.notify();
 	}
 

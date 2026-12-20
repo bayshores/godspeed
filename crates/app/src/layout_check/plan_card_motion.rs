@@ -14,8 +14,10 @@ use image::Rgba;
 
 use super::pixels::{max_channel_diff, pixels_in};
 use super::{frames_asked_at_rest, settle, step_frame};
+use crate::derive::plan_window::PlanCardSize;
 use crate::headless::{self, Picture};
 use crate::kit::one_window::right_plan::{RightPlanData, RightPlanStep};
+use crate::kit::one_window::right_plan_resize::OnPlanSize;
 use crate::kit::one_window::right_switcher::{RightWorkspaceModel, right_workspace_column};
 use crate::kit::{ctl, reg};
 use crate::records::lesson::KeptItem;
@@ -60,6 +62,7 @@ fn kept(text: &str) -> KeptItem {
 
 struct Probe {
 	plan: RightPlanData,
+	plan_size: PlanCardSize,
 	kept: Vec<KeptItem>,
 	urgent_deadline_badge: Option<SharedString>,
 	scroll: ScrollHandle,
@@ -69,6 +72,13 @@ impl Render for Probe {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		// Gray, not the look's black, so the lit fill (a darker well) shows in a picture.
 		let page = gpui_kit::hsla(0.6, 0.1, 0.5, 1.);
+		let view = cx.entity();
+		let on_plan_size: OnPlanSize = Rc::new(move |size, _, cx| {
+			view.update(cx, |probe, cx| {
+				probe.plan_size = size;
+				cx.notify();
+			});
+		});
 		let column = right_workspace_column(
 			RightWorkspaceModel {
 				workspace_key: "spc_probe".into(),
@@ -88,6 +98,8 @@ impl Render for Probe {
 				scrollable: false,
 				plan_viewport_h: None,
 				non_map_h: None,
+				plan_size: self.plan_size,
+				on_plan_size,
 			},
 			window,
 			cx,
@@ -102,7 +114,7 @@ fn open_probe(current: usize, reduce: bool) -> Open {
 	let mut cx = headless::context();
 	cx.update(|cx| cx.set_reduce_motion(reduce));
 	let (window, view) = headless::open(&mut cx, size(px(400.), px(720.)), |_, cx| {
-		cx.new(|_| Probe { plan: plan(current), kept: Vec::new(), urgent_deadline_badge: None, scroll: ScrollHandle::new() })
+		cx.new(|_| Probe { plan: plan(current), plan_size: PlanCardSize::default(), kept: Vec::new(), urgent_deadline_badge: None, scroll: ScrollHandle::new() })
 	});
 	settle(&mut cx, window);
 	(cx, window, view)
@@ -572,16 +584,112 @@ fn the_kept_card_glides_open_with_the_first_takeaway_and_shut_with_the_last() {
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "a shut Kept asks for frames at rest");
 }
 
-/// The head's words and its two keys stand on one line, as the card is built for a real plan.
+/// The head's words and its three keys (`Map`, `End plan`, compact toggle) stand on one line
+/// across text scales `1.0x`, `1.25x`, `1.5x`, and `2.0x`.
 #[test]
 fn the_head_keeps_plan_map_and_end_plan_on_its_line() {
-	let (mut cx, window, _) = open_probe(1, false);
-	let head = bounds_of(&mut cx, window, ElementId::Name("txt:ow-right:plan-head".into())).expect("the head's words");
-	for key in ["plan-map-open", "end-plan"] {
-		let at = bounds_of(&mut cx, window, ctl("lesson", key)).unwrap_or_else(|| panic!("the {key} key"));
-		assert!(at.top() < head.bottom() && head.top() < at.bottom(), "{key} stands on another line than the head's words: {at:?} against {head:?}");
+	for scale in [1.0_f32, 1.25, 1.5, 2.0] {
+		let mut cx = headless::context();
+		cx.update(|cx| {
+			crate::look::apply_appearance(&crate::look::derive_theme::AppearanceSpec { text_size: scale, ..Default::default() }, cx);
+		});
+		let col_w = cx.update(|cx| crate::kit::one_window::right_col_w(cx));
+		let (window, view) = headless::open(&mut cx, size(px(col_w + 32.), px(720.)), |_, cx| {
+			cx.new(|_| Probe { plan: plan(1), plan_size: PlanCardSize::default(), kept: Vec::new(), urgent_deadline_badge: None, scroll: ScrollHandle::new() })
+		});
+		// Stress with a two-digit step number (`Step 16`).
+		change(&mut cx, &view, |probe| {
+			probe.plan.total = 16;
+			probe.plan.current = Some(15);
+		});
+		settle(&mut cx, window);
+		let head = bounds_of(&mut cx, window, ElementId::Name("txt:ow-right:plan-head".into())).expect("the head's words");
+		for key in ["plan-map-open", "end-plan", "plan-toggle-compact"] {
+			let at = bounds_of(&mut cx, window, ctl("lesson", key)).unwrap_or_else(|| panic!("scale {scale}: missing {key} key"));
+			assert!(
+				at.top() < head.bottom() && head.top() < at.bottom(),
+				"scale {scale}: {key} wrapped onto another line than the head's words: {at:?} against {head:?}"
+			);
+		}
+		if (scale - 1.0).abs() < 0.01 {
+			keep_frame(&headless::capture(&mut cx, window), "plan-head", 0, 220.);
+		}
 	}
-	keep_frame(&headless::capture(&mut cx, window), "plan-head", 0, 220.);
+}
+
+/// Compacting and expanding a 10-step plan via the header toggle glides smoothly at 120 Hz, slides
+/// the lit fill across a step advance in the compacted 3-row window, snaps under Reduce Motion,
+/// and asks for 0 frames at rest.
+#[test]
+fn compact_toggle_and_step_advance_in_compact_window_animate_smoothly_and_rest() {
+	let make_ten = |current: usize| {
+		let steps = (0..10)
+			.map(|at| RightPlanStep {
+				id: format!("step-{at}").into(),
+				title: format!("Step topic {}", at + 1).into(),
+				done: at < current,
+				current: at == current,
+				jump_to: None,
+				graded_right: None,
+			})
+			.collect();
+		RightPlanData { steps, links: vec![(0, 1), (0, 2), (1, 3)], done: current, total: 10, current: Some(current), ..plan(0) }
+	};
+
+	// Normal motion: toggle compact -> shrinks smoothly -> step advance slides lit fill -> expand.
+	let (mut cx, window, view) = open_probe(0, false);
+	change(&mut cx, &view, |probe| probe.plan = make_ten(4));
+	settle(&mut cx, window);
+	let expanded_h = bounds_of(&mut cx, window, reg("ow-right:plan")).expect("expanded plan card").size.height;
+
+	// Click compact toggle: card shrinks smoothly over multiple frames to 3 visible rows (indices 3, 4, 5).
+	cx.update_window(window, |_, window, cx| window.click(ctl("lesson", "plan-toggle-compact"), cx)).unwrap();
+	let mut heights = Vec::new();
+	for _ in 0..80 {
+		if !super::step_asked(&mut cx, window) {
+			break;
+		}
+		if let Some(b) = bounds_of(&mut cx, window, reg("ow-right:plan")) {
+			heights.push(f32::from(b.size.height));
+		}
+	}
+	settle(&mut cx, window);
+	let compact_h = bounds_of(&mut cx, window, reg("ow-right:plan")).expect("compacted plan card").size.height;
+	assert!(compact_h < expanded_h - px(150.), "compacting 10 steps to 3 must shrink card substantially: {compact_h:?} vs {expanded_h:?}");
+	assert!(heights.iter().filter(|h| **h > f32::from(compact_h) + 4. && **h < f32::from(expanded_h) - 4.).count() >= 4, "compact toggle jumped instead of gliding: {heights:.1?}");
+	for idx in 3..=5 {
+		assert!(bounds_of(&mut cx, window, reg(&format!("lesson:plan-{idx}-cell"))).is_some(), "expected step {idx} visible in 3-row window around step 4");
+	}
+	assert!(bounds_of(&mut cx, window, reg("lesson:plan-0-cell")).is_none(), "step 0 should be tucked");
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "compacted card asked for frames at rest");
+
+	// Advance Step 5 -> Step 6 (index 4 -> 5) inside the 3-row window: window slides to 4..=6 and rests at 0 frames.
+	change(&mut cx, &view, |probe| probe.plan = make_ten(5));
+	let mut slide_frames = 0;
+	for _ in 0..80 {
+		if !super::step_asked(&mut cx, window) {
+			break;
+		}
+		slide_frames += 1;
+	}
+	assert!(slide_frames >= 6, "step advance inside compact window animated in only {slide_frames} frames");
+	settle(&mut cx, window);
+	for idx in 4..=6 {
+		assert!(bounds_of(&mut cx, window, reg(&format!("lesson:plan-{idx}-cell"))).is_some(), "expected step {idx} visible after advancing to step 5");
+	}
+	assert!(bounds_of(&mut cx, window, reg("lesson:plan-3-cell")).is_none(), "step 3 should have left after advancing to step 5");
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "compacted card asked for frames at rest after step advance");
+
+	// Reduce Motion: toggle snaps cleanly to final height and rests at 0 frames.
+	let (mut cx_r, win_r, view_r) = open_probe(0, true);
+	change(&mut cx_r, &view_r, |probe| probe.plan = make_ten(4));
+	settle(&mut cx_r, win_r);
+	let exp_r = bounds_of(&mut cx_r, win_r, reg("ow-right:plan")).expect("expanded card (RM)").size.height;
+	cx_r.update_window(win_r, |_, window, cx| window.click(ctl("lesson", "plan-toggle-compact"), cx)).unwrap();
+	settle(&mut cx_r, win_r);
+	let cmp_r = bounds_of(&mut cx_r, win_r, reg("ow-right:plan")).expect("compacted card (RM)").size.height;
+	assert!(cmp_r < exp_r - px(150.), "Reduce Motion compact did not shrink card: {cmp_r:?} vs {exp_r:?}");
+	assert_eq!(frames_asked_at_rest(&mut cx_r, win_r), 0, "Reduce Motion compacted card asked for frames at rest");
 }
 
 /// How far from the first pixel of `region` any pixel of it is: what a mark draws in a flat place.
