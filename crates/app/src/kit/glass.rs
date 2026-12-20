@@ -262,16 +262,46 @@ fn corner_in(radius: Pixels, height: Pixels) -> Pixels {
 /// The window's own background inside the part, then `glass` over it: for a part that opens over
 /// words, so nothing beneath shows through.
 pub(crate) fn over_words(glass: Glass) -> AnyElement {
+	over_words_at(glass, 1.)
+}
+
+/// `over_words` fading at `opacity` (`0..=1`). While fading, a black panel folds its backdrop,
+/// inside shadow, and fill into one linear blend (`backdrop::paint_panel_seen`) so bright words
+/// beneath do not dim twice as fast from independent alpha stacking.
+pub(crate) fn over_words_at(glass: Glass, opacity: f32) -> AnyElement {
 	canvas(
 		|_, _, _| {},
 		move |bounds, _, window, cx| {
+			if opacity <= 0. {
+				return;
+			}
 			let drawn = crate::kit::backdrop::drawn(cx);
 			let glass = Glass { radius: corner_in(glass.radius, bounds.size.height), ..glass };
-			if glass.shadow {
-				paint_shadow_outside(bounds, glass.radius, window);
+			if opacity >= 1. {
+				if glass.shadow {
+					paint_shadow_outside(bounds, glass.radius, window);
+				}
+				crate::kit::backdrop::paint(bounds, glass.radius, &drawn, window);
+				paint(&glass, bounds, window);
+				return;
 			}
-			crate::kit::backdrop::paint(bounds, glass.radius, &drawn, window);
-			paint(&glass, bounds, window);
+			if glass.shadow && glass.fill.l <= 0. && glass.tint.is_none() && glass.frost.is_none() {
+				UNDER.with_borrow_mut(|under| under.push((bounds.intersect(&window.content_mask().bounds), glass)));
+				window.with_element_opacity(Some(opacity), |window| paint_shadow_outside(bounds, glass.radius, window));
+				let black = 1. - (1. - SHADOW.0) * (1. - glass.fill.a);
+				crate::kit::backdrop::paint_panel_seen(bounds, glass.radius, &drawn, black, opacity, window);
+				if let Some(rim) = glass.rim {
+					window.with_element_opacity(Some(opacity), |window| paint_rim(rim, transparent_black().into(), bounds, glass.radius, window));
+				}
+				return;
+			}
+			window.with_element_opacity(Some(opacity), |window| {
+				if glass.shadow {
+					paint_shadow_outside(bounds, glass.radius, window);
+				}
+				crate::kit::backdrop::paint(bounds, glass.radius, &drawn, window);
+				paint(&glass, bounds, window);
+			});
 		},
 	)
 	.absolute()

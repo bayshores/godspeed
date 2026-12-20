@@ -285,7 +285,10 @@ pub(super) fn between(lines: &Lines, parts: Parts, (row_h, narrow_h): (Pixels, P
 	// The margins sit outside the measured boxes, so they are not measured as the groups' widths.
 	let words = parts.words.map(|words| div().flex_none().mr(px(after(groups.keys) * unslid)).child(words));
 	let zoom = parts.zoom.map(|zoom| lines.measured(Group::Zoom, zoom));
-	let words_gap = after(words_now) * unslid;
+	// Moving back to one line, cap the gap at the words' resting width so a shrinking word (Find
+	// closing from a wide query) never crushes the tab row while it finishes shrinking on line 1.
+	let gap_words = if lines.two { words_now } else { words_now.min(lines.measures.words) };
+	let words_gap = after(gap_words) * unslid;
 	let words_gap = lines.measures.kept.words_gap.get().filter(|_| lines.two).map_or(words_gap, |was| words_gap.min(was));
 	lines.measures.kept.words_gap.set(Some(words_gap));
 	let keys = div().flex_none().ml(px(words_gap)).child(lines.measured(Group::Keys, parts.keys));

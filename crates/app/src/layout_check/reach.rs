@@ -171,19 +171,21 @@ fn walk(width: f32) -> (HeadlessAppContext, AnyWindowHandle) {
 fn back_and_forward_keys_walk_the_places_visited() {
 	let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Settings);
 	let space = |id: &str| Place::Space { id: id.into(), page: SpacePage::Progress };
+	// `spc_span` lists only `chat_pret`, so opening its tab lands straight in that chat.
+	let span = Place::SavedLesson("chat_pret".into());
 	click_and_settle(&mut cx, window, ctl("nav", "space-spc_span"));
 	// A space closed since its page was visited.
 	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(space("spc_closed"), cx)));
 	// The row settles before the next click, as a learner sees a tab before clicking it.
 	settle(&mut cx, window);
 	click_and_settle(&mut cx, window, ctl("nav", "space-spc_prob"));
-	for (key, to) in [("cmd-[", space("spc_span")), ("cmd-[", Place::Settings), ("cmd-]", space("spc_span")), ("cmd-]", space("spc_prob"))] {
+	for (key, to) in [("cmd-[", span.clone()), ("cmd-[", Place::Settings), ("cmd-]", span.clone()), ("cmd-]", space("spc_prob"))] {
 		cx.update_window(window, |_, window, cx| window.press(key, cx)).unwrap();
 		settle(&mut cx, window);
 		assert_eq!(cx.update(|cx| frame.read(cx).place()), to, "after {key}");
 	}
 	// A mouse's side buttons do the same.
-	for (button, to) in [(NavigationDirection::Back, space("spc_span")), (NavigationDirection::Forward, space("spc_prob"))] {
+	for (button, to) in [(NavigationDirection::Back, span), (NavigationDirection::Forward, space("spc_prob"))] {
 		cx.update_window(window, |_, window, cx| {
 			let position = window.bounds().size.center();
 			window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Navigate(button), position, modifiers: Modifiers::default(), click_count: 1, first_mouse: false }), cx);

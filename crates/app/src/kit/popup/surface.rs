@@ -50,12 +50,13 @@ pub(crate) fn surface(name: &str, look: Surface, phase: PopupPhase, hang: bool, 
 		let enter = cx.look().moves.pop.enter;
 		hang_share(&phase, enter, window, cx)
 	});
-	plain(name, look, body, window, cx).opacity(fade.unwrap_or(1.)).test_support().into_any_element()
+	plain(name, look, fade.unwrap_or(1.), body, window, cx).test_support().into_any_element()
 }
 
 /// A pop-up's box: the window's own background and the panel's glass under `body`.
-fn plain(name: &str, look: Surface, body: AnyElement, window: &Window, cx: &App) -> Stateful<Div> {
-	div().relative().w(width_of(&look, window)).px(look.size.across).py(look.size.down).child(pixel::popup_backdrop(look.fill, cx)).child(body).id(reg(name))
+fn plain(name: &str, look: Surface, opacity: f32, body: AnyElement, window: &Window, cx: &App) -> Stateful<Div> {
+	let body = if opacity < 1. { div().w_full().opacity(opacity).child(body).into_any_element() } else { body };
+	div().relative().w(width_of(&look, window)).px(look.size.across).py(look.size.down).child(pixel::popup_backdrop_at(look.fill, opacity, cx)).child(body).id(reg(name))
 }
 
 /// The Kit keeps a pop-up `POPUP_EDGE` from the window's edge on both sides.
@@ -83,14 +84,13 @@ pub(crate) fn sheet_surface(name: &str, look: Surface, phase: PopupPhase, body: 
 	let height = measured.map(|h| window.with_element_namespace(ElementId::Name(format!("popup-glide:{name}").into()), |window| to("height", h, mv, Travel::Place, window, cx)));
 	// Fade the clipped rows gently as the sheet opens so bottom rows soften into place while
 	// keeping every child at its exact resting position (never squeezed or shifted).
-	let clip = div().size_full().overflow_hidden().opacity(reveal).child(content);
+	let clip = div().size_full().overflow_hidden().opacity(reveal * opacity).child(content);
 	div()
 		.id(reg(name))
 		.relative()
 		.w(width)
 		.h(height.unwrap_or(px(0.)) * reveal)
-		.opacity(opacity)
-		.child(pixel::popup_backdrop(look.fill, cx))
+		.child(pixel::popup_backdrop_at(look.fill, opacity, cx))
 		.child(clip)
 		.test_support()
 		.into_any_element()

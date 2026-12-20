@@ -70,17 +70,32 @@ impl BarWord {
 struct Grows {
 	width: Channel,
 	back: WayBack,
-	/// Its width when it began to grow with the words' slide, and how far they had slid then.
-	held: Option<(f32, f32)>,
+	/// Where its width was when it began to grow or shrink with the words' slide.
+	held: Option<Held>,
 }
 
-/// Where a word's room was when it began to follow the words' slide, how far they had slid then,
-/// and which way the bar and the word were going; a change of either starts it again from there.
+/// Where a word's width or room was when it began to follow the words' slide, how far they had
+/// slid then, and which way the bar and the word were going; a change of either starts it again
+/// from there.
 #[derive(Clone, Copy)]
 struct Held {
-	share: f32,
+	from: f32,
 	slid: f32,
 	way: (bool, bool),
+}
+
+impl Held {
+	/// Advances `slot` toward `target` with `slid` while `way` holds, anchoring from `at` whenever
+	/// `way` changes or `slot` was empty.
+	fn step(slot: &mut Option<Held>, at: f32, target: f32, slid: f32, way: (bool, bool)) -> f32 {
+		let held = match *slot {
+			Some(held) if held.way == way => held,
+			_ => Held { from: at, slid, way },
+		};
+		*slot = Some(held);
+		let left = 1. - held.slid;
+		if left <= 0. { target } else { held.from + (target - held.from) * ((slid - held.slid) / left).clamp(0., 1.) }
+	}
 }
 
 /// A word in the group, as it shows or leaves.
@@ -117,28 +132,30 @@ impl Slot {
 	}
 
 	/// Its width now: a growing word's on its way, any other's at rest; and, while it shrinks back,
-	/// how much of its wider form is still kept. While the bar moves to two lines (`slid`) a word
-	/// grows with the words' slide, as a word's room opens, so it waits while the tabs drop and
-	/// never grows over them.
+	/// how much of its wider form is still kept. While the bar moves between its forms (`slid`), a
+	/// word grows or (once its wider form has faded out) shrinks with the words' slide, as a word's
+	/// room opens, so it waits while the tabs drop and finishes shrinking before they rise back.
 	fn shown(&mut self, now: f64, slid: Option<(bool, f32)>, window: &mut Window, cx: &App) -> (f32, Option<f32>) {
 		let Some(grows) = &mut self.grows else { return (self.width, None) };
 		let at = grows.width.advance(now) as f32;
 		let kept = grows.back.kept(window, cx);
-		if let Some((true, slid)) = slid
+		// On its way back it keeps its width until its wider form has faded.
+		if kept.is_some_and(|kept| kept > 0.) {
+			grows.held = None;
+			return (at, kept);
+		}
+		if let Some((two, slid)) = slid
 			&& (grows.held.is_some() || (at - self.width).abs() > GROWN as f32)
 		{
-			let (from, from_slid) = *grows.held.get_or_insert((at, slid));
-			let left = 1. - from_slid;
-			let width = if left <= 0. { self.width } else { from + (self.width - from) * ((slid - from_slid) / left).clamp(0., 1.) };
+			let width = Held::step(&mut grows.held, at, self.width, slid, (two, grows.back.shrinking()));
 			grows.width = Channel::at(f64::from(width), GROWN, now);
-			return (width, kept);
+			if (width - self.width).abs() <= GROWN as f32 {
+				grows.back.finish();
+			}
+			return (width, kept.filter(|_| grows.back.shrinking()));
 		}
 		grows.held = None;
 		let spring = (!cx.reduce_motion()).then_some(ZEN);
-		// On its way back it keeps its width until its wider form has faded.
-		if kept.is_some_and(|kept| kept > 0.) {
-			return (at, kept);
-		}
 		grows.width.to(f64::from(self.width), spring, now);
 		let width = grows.width.advance(now) as f32;
 		if grows.width.moving() {
@@ -174,14 +191,7 @@ impl Slot {
 		if let Some((two, slid)) = slid
 			&& (self.held.is_some() || (at - target).abs() > REST as f32)
 		{
-			let way = (two, self.coming);
-			let held = match self.held {
-				Some(held) if held.way == way => held,
-				_ => Held { share: at, slid, way },
-			};
-			self.held = Some(held);
-			let left = 1. - held.slid;
-			let share = if left <= 0. { target } else { held.share + (target - held.share) * ((slid - held.slid) / left).clamp(0., 1.) };
+			let share = Held::step(&mut self.held, at, target, slid, (two, self.coming));
 			self.room = Channel::at(f64::from(share), REST, now);
 			return share;
 		}

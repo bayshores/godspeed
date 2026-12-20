@@ -333,7 +333,7 @@ fn scroll_perf_baseline() {
 		// The chat opens at its end; the wheel takes it to its top, so both ways have room to scroll.
 		cx.update_window(window, |_, window, cx| window.scroll(crate::kit::reg("scroll:lesson:column"), ScrollDelta::Pixels(point(px(0.), px(100_000.))), cx)).unwrap();
 		// Panics when the chat draws no sky to scroll over.
-		find_bounds_by_prefix(&mut cx, window, "reg:space-sky|");
+		cx.update_window(window, |_, window, _| window.find("space-sky")).unwrap();
 		let stats = measure_scroll(&mut cx, window, "Space chat (sky, 1800)", "reg:scroll:lesson:column", "reg:lesson:plate-0");
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the space chat asked for frames at rest after scroll");
 		if pictures {

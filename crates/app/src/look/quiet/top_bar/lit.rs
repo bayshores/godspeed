@@ -1,6 +1,7 @@
 //! The open tab's lit glass, the one lit thing in the bar. It glides to a newly opened tab on the
-//! Zen spring, its center and width each a spring, so it never passes the tab it goes to. While it
-//! glides it is drawn on its own over the tab row; at rest it is part of its tab.
+//! Zen spring, its left and right edges each a spring, so neither edge ever turns back or passes
+//! the tab it goes to. While it glides it is drawn on its own over the tab row; at rest it is part
+//! of its tab.
 
 use gpui_kit::{AnyElement, App, Pixels, px};
 
@@ -19,9 +20,9 @@ pub(super) fn lit_glass(cx: &App) -> AnyElement {
 /// The lit glass's place along the row, from the row's start.
 #[derive(Clone, Debug)]
 pub(super) struct Glide {
-	center: Channel,
-	width: Channel,
-	/// Where the last glide set out from, for how far along it is.
+	left: Channel,
+	right: Channel,
+	/// Where the last glide's center set out from, for how far along it is.
 	from: f64,
 }
 
@@ -39,31 +40,35 @@ pub(super) struct LitNow {
 impl Glide {
 	/// At rest on the tab from `left`, `width` wide.
 	pub(super) fn at(left: f64, width: f64, now: f64) -> Self {
-		let center = left + width / 2.;
-		Self { center: Channel::at(center, REST, now), width: Channel::at(width, REST, now), from: center }
+		let right = left + width;
+		Self { left: Channel::at(left, REST, now), right: Channel::at(right, REST, now), from: (left + right) / 2. }
 	}
 
 	/// Sends it to the tab from `left`, `width` wide: on `spring`, or there at once with none.
 	pub(super) fn go(&mut self, left: f64, width: f64, spring: Option<Spring>, now: f64) {
-		let center = left + width / 2.;
-		if center != self.center.target() {
-			self.from = self.center.advance(now);
+		let right = left + width;
+		let target_center = (left + right) / 2.;
+		let current_target_center = (self.left.target() + self.right.target()) / 2.;
+		if target_center != current_target_center {
+			self.from = (self.left.advance(now) + self.right.advance(now)) / 2.;
 		}
-		self.center.to(center, spring, now);
-		self.width.to(width, spring, now);
+		self.left.to(left, spring, now);
+		self.right.to(right, spring, now);
 	}
 
 	/// Whether the glass is still gliding to a tab.
 	pub(super) fn moving(&self) -> bool {
-		self.center.moving() || self.width.moving()
+		self.left.moving() || self.right.moving()
 	}
 
 	pub(super) fn advance(&mut self, now: f64) -> LitNow {
-		let (center, width) = (self.center.advance(now), self.width.advance(now));
-		let moving = self.center.moving() || self.width.moving();
-		let span = self.center.target() - self.from;
+		let (left, right) = (self.left.advance(now), self.right.advance(now));
+		let moving = self.left.moving() || self.right.moving();
+		let center = (left + right) / 2.;
+		let target_center = (self.left.target() + self.right.target()) / 2.;
+		let span = target_center - self.from;
 		let along = if !moving || span.abs() < REST { 1. } else { ((center - self.from) / span).clamp(0., 1.) as f32 };
-		LitNow { left: center - width / 2., right: center + width / 2., moving, along }
+		LitNow { left, right, moving, along }
 	}
 }
 
@@ -81,14 +86,16 @@ mod tests {
 
 	#[test]
 	fn a_glide_moves_each_edge_one_way_never_past_its_tab_and_rests_within_six_tenths_of_a_second() {
-		let mut lit = Glide::at(100., 80., 0.);
-		lit.go(400., 120., Some(ZEN), 0.);
-		let frames: Vec<LitNow> = (1..=72).map(|i| lit.advance(f64::from(i) / 120.)).collect();
-		assert!(frames.windows(2).all(|w| w[1].left >= w[0].left && w[1].right >= w[0].right), "each edge moves one way");
-		assert!(frames.iter().all(|f| f.left <= 400. && f.right <= 520.), "never past the tab");
-		let last = frames[frames.len() - 1];
-		assert!(!last.moving && last.along == 1.);
-		assert!((last.left - 400.).abs() < 0.1 && (last.right - 520.).abs() < 0.1, "{last:?}");
+		for (from_l, from_w, to_l, to_w) in [(100., 80., 400., 120.), (0., 416., 581., 150.), (100., 76., 152., 330.)] {
+			let mut lit = Glide::at(from_l, from_w, 0.);
+			lit.go(to_l, to_w, Some(ZEN), 0.);
+			let frames: Vec<LitNow> = (1..=72).map(|i| lit.advance(f64::from(i) / 120.)).collect();
+			assert!(frames.windows(2).all(|w| w[1].left >= w[0].left && w[1].right >= w[0].right), "each edge moves one way ({from_l}, {from_w}) -> ({to_l}, {to_w})");
+			assert!(frames.iter().all(|f| f.left <= to_l && f.right <= to_l + to_w), "never past the tab");
+			let last = frames[frames.len() - 1];
+			assert!(!last.moving && last.along == 1.);
+			assert!((last.left - to_l).abs() < 0.1 && (last.right - (to_l + to_w)).abs() < 0.1, "{last:?}");
+		}
 	}
 
 	#[test]

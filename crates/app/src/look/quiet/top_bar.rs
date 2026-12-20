@@ -130,7 +130,8 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 	// The page's words keep their compact look under this width, however crowded the tabs are; their
 	// room travels between the two looks.
 	let words_look = if viewport < px(WIDE_FROM) { 0. } else { 1. };
-	let words_wide = motion::to("top-bar:words-room", words_look, cx.look().moves.glide, Travel::Place, window, cx);
+	let words_move = if at_once { Move::NONE } else { cx.look().moves.glide };
+	let words_wide = motion::to("top-bar:words-room", words_look, words_move, Travel::Place, window, cx);
 	let (row_h, narrow_h) = {
 		let tokens = &cx.look().tokens;
 		(tokens.size.bar_h, tokens.size.bar_h_narrow)
@@ -261,7 +262,7 @@ fn nav_tabs(parts: &FrameParts, (measures, beside): (Measures, &Beside), (crumb_
 	let lines = measures.lines(beside, &fold, f32::from(viewport), window, cx);
 	let form = match (lines.settled(), lines.two()) {
 		(true, _) => BarForm::Settled,
-		(false, false) => BarForm::ToOne,
+		(false, false) => BarForm::ToOne(lines.nav_room(beside, f32::from(viewport)).map(|room| (room - before).max(0.))),
 		(false, true) => BarForm::ToTwo,
 	};
 	let wide = crowded::wide(fold.fill.wide.0, loose_crumb, (&lines, beside), f32::from(viewport), window, cx);

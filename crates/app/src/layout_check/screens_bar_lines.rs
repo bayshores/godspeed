@@ -725,9 +725,7 @@ fn the_bar_keeps_one_line_while_the_sidebar_stands_beside_the_page() {
 /// asks for.
 #[test]
 fn find_opening_in_a_chat_drops_the_tabs_whole() {
-	use super::screens_chat_first_shots::open_space_chat;
-	let now = clock::now_ms();
-	let (mut cx, window, frame) = open_space_chat(1100., 600., now, None);
+	let (mut cx, window, frame) = chat_at(1100., 600.);
 	assert!(!is_two_lines(&mut cx, window), "the chat's bar starts on one line at 1100 points");
 	let laid = |cx: &mut HeadlessAppContext| -> Vec<(String, f32, f32)> { shown_tiles(cx, window).into_iter().map(|(key, span, full)| (key, f32::from(span.size.width), full)).collect() };
 	// Find opens with words the chat does not hold, as it does when it keeps the last ones looked for,
@@ -844,7 +842,7 @@ fn a_tabs_tags_never_show_cut_by_their_room() {
 		let mut film = vec![tag_inks(&mut cx, window, &picture)];
 		let mut drag = [1090., 1080., 1070., 1060.].into_iter();
 		if flow == "opening Find" {
-			toggle_find(&mut cx, window, &frame, None);
+			toggle_find(&mut cx, window, &frame, Some("Round 7"));
 		}
 		// Every frame, as the field's caret keeps the window drawing.
 		for _ in 0..150 {
@@ -944,7 +942,7 @@ fn a_one_step_resize_keeps_the_bar_whole_inside_the_window() {
 	let mut breaches = Vec::new();
 	for (flow, to, close_first) in [("1100 to 720 with Find open", (720., 560.), false), ("to 900 six frames after Find closed", (900., 600.), true)] {
 		let (mut cx, window, frame) = chat_at(1100., 600.);
-		toggle_find(&mut cx, window, &frame, None);
+		toggle_find(&mut cx, window, &frame, Some("Round 7"));
 		settle(&mut cx, window);
 		assert!(is_two_lines(&mut cx, window), "{flow}: Find takes the chat's bar to two lines at 1100 points");
 		let picture = headless::capture(&mut cx, window);

@@ -34,7 +34,12 @@ pub(crate) fn sheet_backdrop(fill_color: Hsla) -> AnyElement {
 /// A pop-up, menu or dialog, round at all four corners, even where it hangs from the bar: the
 /// window's background inside it, then the panel's glass in `fill`, its rim and its shadow.
 pub(crate) fn popup_backdrop(fill_color: Hsla, cx: &App) -> AnyElement {
-	super::glass::over_words(Glass { fill: fill_color, radius: px(SHEET_STEP), ..cx.look().tokens.glass.panel })
+	popup_backdrop_at(fill_color, 1., cx)
+}
+
+/// `popup_backdrop` fading at `opacity` (`0..=1`) as one composited surface.
+pub(crate) fn popup_backdrop_at(fill_color: Hsla, opacity: f32, cx: &App) -> AnyElement {
+	super::glass::over_words_at(Glass { fill: fill_color, radius: px(SHEET_STEP), ..cx.look().tokens.glass.panel }, opacity)
 }
 
 /// Smooth `CONTROL_RADIUS` rounded container backdrop with an optional `2 px` border (fields, wells,
@@ -75,7 +80,7 @@ pub(crate) fn paint_dither(bounds: Bounds<Pixels>, edge: DitherEdge, (surface, a
 /// Fades `edge` of `bounds` into the panel's glass as a part over words draws it. Each strip is
 /// that surface again at its share (of `amount`, 0 to 1), so none stacks into a band.
 pub(crate) fn paint_panel_fade(bounds: Bounds<Pixels>, edge: DitherEdge, (drawn, amount): (&Drawn, f32), window: &mut Window) {
-	fade_strips(bounds, edge, |strip, share| super::backdrop::paint_panel_seen(strip, drawn, share * amount, window));
+	fade_strips(bounds, edge, |strip, share| super::backdrop::paint_panel_seen(strip, px(0.), drawn, crate::look::ground::PANEL_SEEN, share * amount, window));
 }
 
 /// The strips of a fade along `edge` of `bounds`, each with its share of the surface, the outer

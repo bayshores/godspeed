@@ -608,6 +608,9 @@ fn stress_05_wrapped_code_user_bubbles_and_enlarged_overlay() {
 		let page = cx.update(|cx| frame.read(cx).lesson().clone());
 		cx.update(|cx| page.update(cx, |p, cx| p.apply_record(wrapped_code_record(), false, cx)));
 		settle(&mut cx, window);
+		// Scroll the user bubble into sight, since the taller wrapped bash block leaves it above the fold.
+		super::reach::scroll_to(&mut cx, window, &reg("lesson:plate-0"));
+		settle(&mut cx, window);
 		let (bubble_b, passage_b) = cx.update_window(window, |_, window, _| (window.find(reg("lesson:plate-0")).bounds(), window.find(reg("lesson:passage-1")).bounds())).unwrap();
 		assert!(f32::from(passage_b.size.height) > 320., "Wrapped bash code block collapsed unexpectedly: {:?}", passage_b.size.height);
 		let pic = headless::picture(&mut cx, window, "stress-12-lesson-wrapped-code-1440");

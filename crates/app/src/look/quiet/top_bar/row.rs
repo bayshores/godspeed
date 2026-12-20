@@ -88,7 +88,8 @@ struct RowState {
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum BarForm {
 	Settled,
-	ToOne,
+	/// Moving back to one line, with the resting one-line room the row will have once it lands.
+	ToOne(Option<f32>),
 	ToTwo,
 }
 
@@ -348,14 +349,17 @@ fn keep_tabs(state: &Rc<RefCell<RowState>>, (tabs, drawn): (&[Tab], &[f32]), gon
 }
 
 /// The room the row folds its tabs in: while the bar moves to two lines with the same tab open, the
-/// room it had in its last form, so it shows what it showed before.
+/// room it had in its last form, so it shows what it showed before; while moving back to one line,
+/// no wider than the resting one-line room, so tabs shorten and fold before the narrowing row
+/// overtakes them.
 fn room_to_fold_in(state: &Rc<RefCell<RowState>>, form: BarForm, open_key: Option<SharedString>, room: f32) -> f32 {
 	let mut kept = state.borrow_mut();
 	if form == BarForm::Settled {
 		kept.settled_room = Some((open_key.clone(), room));
 	}
-	match &kept.settled_room {
-		Some((key, before)) if form == BarForm::ToTwo && *key == open_key => room.max(*before),
+	match (form, &kept.settled_room) {
+		(BarForm::ToTwo, Some((key, before))) if *key == open_key => room.max(*before),
+		(BarForm::ToOne(Some(target)), _) => room.min(target),
 		_ => room,
 	}
 }

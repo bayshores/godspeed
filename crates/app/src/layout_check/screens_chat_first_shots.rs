@@ -330,6 +330,8 @@ fn space_chat_plan_file_and_checks() {
 	let right_idx = choice_right();
 	click_and_settle(&mut cx, window, ctl("lesson", &format!("choice-{right_idx}")));
 	cx.update(|cx| lesson.update(cx, |p, cx| p.rate(4, cx)));
+	// Wrapping the check footer grows the card, which then triggers the follow scroll and edge fade.
+	settle(&mut cx, window);
 	settle(&mut cx, window);
 	assert!(shows(&mut cx, window, reg("lesson:check-card")), "in-stream choice check card missing");
 	assert!(shows(&mut cx, window, ctl("lesson", "answer")), "check Answer key missing");

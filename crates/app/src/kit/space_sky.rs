@@ -20,7 +20,7 @@ use crate::derive::space_sky::{SKY_NAME_PX, SkyLink, SkyPicture, SkyTopic, SkyTo
 use crate::frame::Frame;
 use crate::kit::graph::{REST_LINK_ALPHA, paint_star, star_hsla, stroke_polyline_partial};
 use crate::kit::words::{Role, Words, shape_single_line, width_of};
-use crate::kit::{glass, keys, reg_fills};
+use crate::kit::{glass, keys};
 use crate::look::ActiveLook as _;
 use crate::motion::moment::Moment;
 use crate::motion::{self, Travel, redraw_next_frame};
@@ -118,7 +118,7 @@ pub(crate) fn space_sky(view: SkyView<'_>, window: &mut Window, cx: &mut App) ->
 	let painted = Rc::new(drawn);
 	let (prepaint_origin, move_track, hover_track) = (origin.clone(), track.clone(), track);
 	let sky = div()
-		.id(reg_fills("space-sky", "the sky fills the page behind the chat"))
+		.id(ElementId::Name("space-sky".into()))
 		.absolute()
 		.inset_0()
 		.on_mouse_move(move |event: &MouseMoveEvent, window, cx| move_track(event.position, window, cx))

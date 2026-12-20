@@ -295,6 +295,16 @@ fn no_frame_of_a_far_move_in_a_long_chat_is_empty() {
 	for reduce in [false, true] {
 		for what in ["answer", "find", "latest", "narrower"] {
 			let (mut cx, window, page, column) = if what == "latest" { scrolled_up_chat(700., reduce, 3.5) } else { chat(700., reduce) };
+			if what == "narrower" {
+				// Start at full reading width (sidebar closed) with enough text that narrowing to
+				// 960 rewraps by more than a full screen.
+				super::hide_sidebar(&mut cx, window);
+				for i in 0..12 {
+					grow(&mut cx, &page, &format!("Extra derivation {i}: A thorough worked derivation explaining why conditional probability shifts under new evidence across repeated observations."));
+				}
+				settle(&mut cx, window);
+				settle(&mut cx, window);
+			}
 			let from = down(&column);
 			match what {
 				"answer" => cx.update(|cx| page.update(cx, |page, cx| page.reveal_answer(SharedString::from("tc_3"), cx))),
@@ -305,7 +315,7 @@ fn no_frame_of_a_far_move_in_a_long_chat_is_empty() {
 				}
 				"latest" => click_in_sight(&mut cx, window, ctl("lesson", LATEST)),
 				// Narrower than the chat's column and the right column side by side, so the chat narrows.
-				_ => resize(&mut cx, window, size(px(1000.), px(700.))),
+				_ => resize(&mut cx, window, size(px(960.), px(700.))),
 			}
 			// The window draws as the press ends, so that draw counts too.
 			let mut gaps = vec![emptiest(&mut cx, window, &column)];
