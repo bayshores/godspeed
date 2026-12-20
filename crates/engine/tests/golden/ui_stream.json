@@ -4,6 +4,13 @@
 		"output": {
 			"events": [
 				{
+					"kind": "message_update",
+					"text": "done"
+				},
+				{
+					"kind": "text_end"
+				},
+				{
 					"kind": "message_end",
 					"text": "done"
 				},
@@ -118,8 +125,18 @@
 					"text": "Look at this."
 				},
 				{
+					"kind": "text_end"
+				},
+				{
 					"kind": "message_end",
 					"text": "Look at this."
+				},
+				{
+					"kind": "message_update",
+					"text": "ok"
+				},
+				{
+					"kind": "text_end"
 				},
 				{
 					"kind": "message_end",
@@ -229,6 +246,13 @@
 		"name": "finish fails",
 		"output": {
 			"events": [
+				{
+					"kind": "message_update",
+					"text": "hello there"
+				},
+				{
+					"kind": "text_end"
+				},
 				{
 					"kind": "message_end",
 					"text": "hello there"

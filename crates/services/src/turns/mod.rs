@@ -41,7 +41,7 @@ use gs_core::study::reply_nudges::Nudge;
 use parking_lot::Mutex;
 
 pub use active_turns::{abort_turn, attach_turn, clear_turn_failure, is_turn_running, running_turn, turn_failure};
-pub use gs_engine::turn::ui_stream::TurnStreamEvent;
+pub use gs_engine::turn::ui_stream::{StreamToolCall, TurnStreamEvent};
 pub use agent_catch_up::catch_up;
 pub use approvals::answer_approval;
 pub use chat_handler::{TurnStartOutcome, handle_chat_input};

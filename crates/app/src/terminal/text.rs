@@ -46,7 +46,7 @@ pub(super) fn item_text(item: &RecordItem) -> Option<String> {
 		RecordItem::UpNext(title) => format!("Up next: {title}"),
 		RecordItem::Concluded(done) => concluded_text(done),
 		RecordItem::Figure(_) | RecordItem::Visual(_) | RecordItem::Demo(_) => figure_text(),
-		RecordItem::Answered(_) | RecordItem::Learner(..) | RecordItem::Thinking { .. } => return None,
+		RecordItem::Answered(_) | RecordItem::Learner(..) | RecordItem::Thinking { .. } | RecordItem::ToolGroup(_) => return None,
 	};
 	// The terminal ends the paragraph: the item's own last line breaks would add a second blank line.
 	Some(text.trim_end().to_owned())

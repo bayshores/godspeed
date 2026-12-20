@@ -277,6 +277,7 @@ mod tests {
 		}
 		for name in &names {
 			assert!(lesson_call(name, &json!({}), Some(&space_id), &AppStepNames(&app)).is_some(), "{name}");
+			assert!(gs_core::session::tool_activity::classify_godspeed_tool(name).is_some(), "{name} must be classified in tool_activity");
 		}
 	}
 

@@ -173,13 +173,13 @@ fn another_chat_opened_in_place_of_a_waiting_one_shows_none_of_its_desk() {
 		});
 	});
 	settle(&mut cx, window);
-	let step = gpui_kit::ElementId::Name("txt:lesson:step-0".into());
-	assert!(shows(&mut cx, window, step.clone()), "the first chat's desk is not up");
+	let wait = reg("lesson:wait");
+	assert!(shows(&mut cx, window, wait.clone()), "the first chat's desk is not up");
 	cx.update(|cx| frame.update(cx, |f, cx| f.go(Place::SavedLesson("chat_cond".into()), cx)));
 	for frame_at in 0..30 {
 		cx.background_executor.advance_clock(std::time::Duration::from_millis(16));
 		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
-		assert!(!shows(&mut cx, window, step.clone()), "frame {frame_at}: the other chat's desk shows in this one");
+		assert!(!shows(&mut cx, window, wait.clone()), "frame {frame_at}: the other chat's desk shows in this one");
 	}
 }
 

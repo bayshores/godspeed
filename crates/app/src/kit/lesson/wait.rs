@@ -1,8 +1,7 @@
 //! The wait, at the end of the reading column while the teacher works: the shimmering sentence
-//! (`1000ms` sweep), the wait's one live part, the teacher's steps rising in with a still pencil on
-//! the active step, the paper of the file the teacher reads (`reading_row`) with its read mark
-//! drawing in `900ms`, and any approval cards with Deny and Allow. While the reply is written, its
-//! letters coming in are the live part.
+//! (`1000ms` sweep), the wait's one live part (suppressed while an inline tool row is actively
+//! shimmering so there is strictly one live element), the paper of the file the teacher reads
+//! (`reading_row`), and any approval cards with Deny and Allow.
 
 use std::time::Duration;
 
@@ -15,13 +14,11 @@ use super::approvals::approval_card;
 use super::figure::reading_row;
 use crate::derive::lesson::wait_sentence;
 use crate::kit::keys::{Key, KeyKind};
-use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
-use crate::kit::rise_in::{rise_from, rise_list, stagger};
+use crate::kit::rise_in::rise_list;
 use crate::kit::{ctl, marks, reg};
 use crate::kit::words::{Role, Words, in_role};
 use crate::look::ActiveLook as _;
 use crate::motion::Travel;
-use crate::motion::fill::sliding;
 use crate::motion::glide::glide_open_held;
 use crate::motion::moment::Moment;
 use crate::pages::lesson::{LessonPage, Work};
@@ -29,14 +26,6 @@ use crate::records::lesson::BackgroundJob;
 
 /// One sweep of the light across the sentence (`1000ms`, matching `globals.css:1566`).
 pub(crate) const SWEEP: Duration = Duration::from_millis(1000);
-
-/// Drops any step text that already appears in a visible running background helper row ("Say it once").
-pub(crate) fn visible_steps_without_jobs<'a>(steps: &'a [SharedString], jobs: &[BackgroundJob]) -> Vec<&'a SharedString> {
-	if jobs.is_empty() {
-		return steps.iter().collect();
-	}
-	steps.iter().filter(|step| !jobs.iter().any(|job| job.line == **step)).collect()
-}
 
 /// One crisp tonal row for a running background helper job, shared by Lesson and Study desks.
 pub(crate) fn background_job_row(
@@ -68,36 +57,65 @@ pub(crate) fn background_job_row(
 		.into_any_element()
 }
 
-/// The wait for `work`, with `steps` listed unless a job row lists them. Folded to nothing once the
-/// teacher is done.
-pub(crate) fn wait_block(page: &Entity<LessonPage>, work: Option<&Work>, steps: &[SharedString], teacher: &str, window: &mut Window, cx: &mut App) -> AnyElement {
-	// Folding, it keeps what it last showed.
-	let work = work.filter(|work| work.is_waited_for()).map(|work| (work.clone(), steps.to_vec()));
-	glide_open_held("lesson:wait", work, |(work, steps), window, cx| {
-		let work = &work;
-		let moves = cx.look().moves.lesson;
-		let risen = work.opened.at(moves.wait, Duration::ZERO, Travel::Place, window, cx);
-		let faded = work.opened.at(moves.wait, Duration::ZERO, Travel::Tone, window, cx);
-		let gone = work.writing.map_or(0., |began| began.at(moves.sentence, Duration::ZERO, Travel::Tone, window, cx));
-		let shown_steps = visible_steps_without_jobs(&steps, &work.jobs);
-		let sentence = (work.turn_live && gone < 1.)
-			.then(|| div().w_full().opacity(1. - gone).child(sentence(&wait_sentence(teacher, work.cause, !shown_steps.is_empty()), cx)));
-		let steps_el = (work.turn_live && !shown_steps.is_empty()).then(|| step_rows(&shown_steps, work.opened, window, cx));
-		let reading = work.reading.as_ref().filter(|_| work.turn_live).map(|figure| reading_row(figure, work.opened, window, cx));
-		let cards: Vec<AnyElement> = work.approvals.iter().enumerate().map(|(at, item)| approval_card(page, item, at, window, cx)).collect();
-		v_flex()
-			.id(reg("lesson:wait"))
-			.w_full()
-			.gap(px(12.))
-			.pt(moves.rise * (1. - risen))
-			.opacity(faded)
-			.children(sentence)
-			.children(steps_el)
-			.children(reading)
-			.children(cards)
-			.test_support()
-			.into_any_element()
-	}, window, cx)
+/// Filters background jobs that are already represented by a running inline `Block::ToolGroup`
+/// during the active turn ("Say it once"). Jobs outliving the turn always remain visible.
+pub(crate) fn visible_background_jobs(jobs: &[BackgroundJob], turn_live: bool, running_inline_tools: &std::collections::HashSet<SharedString>) -> Vec<BackgroundJob> {
+	if !turn_live || running_inline_tools.is_empty() {
+		return jobs.to_vec();
+	}
+	jobs.iter().filter(|job| !running_inline_tools.contains(&job.kind)).cloned().collect()
+}
+
+/// The wait for `work`. Suppresses the shimmering sentence while an inline tool row is actively
+/// running so only one shimmering element shows at a time (`wait-one-live-element`). Folded to
+/// nothing once nothing inside it needs to show.
+pub(crate) fn wait_block(
+	page: &Entity<LessonPage>,
+	work: Option<&Work>,
+	steps: &[SharedString],
+	has_running_tool_group: bool,
+	teacher: &str,
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyElement {
+	// Only hold the wait box open when at least one child (sentence, reading paper, or approval card) shows.
+	let active = work
+		.filter(|work| work.is_waited_for())
+		.filter(|work| {
+			let shows_sentence = work.turn_live && !has_running_tool_group && work.writing.is_none();
+			let shows_reading = work.turn_live && work.reading.is_some();
+			let shows_approvals = !work.approvals.is_empty();
+			shows_sentence || shows_reading || shows_approvals
+		})
+		.map(|work| (work.clone(), !steps.is_empty(), has_running_tool_group));
+	glide_open_held(
+		"lesson:wait",
+		active,
+		|(work, has_steps, tool_running), window, cx| {
+			let work = &work;
+			let moves = cx.look().moves.lesson;
+			let risen = work.opened.at(moves.wait, Duration::ZERO, Travel::Place, window, cx);
+			let faded = work.opened.at(moves.wait, Duration::ZERO, Travel::Tone, window, cx);
+			let gone = work.writing.map_or(0., |began| began.at(moves.sentence, Duration::ZERO, Travel::Tone, window, cx));
+			let sentence = (work.turn_live && !tool_running && gone < 1.)
+				.then(|| div().w_full().opacity(1. - gone).child(sentence(&wait_sentence(teacher, work.cause, has_steps), cx)));
+			let reading = work.reading.as_ref().filter(|_| work.turn_live).map(|figure| reading_row(figure, work.opened, window, cx));
+			let cards: Vec<AnyElement> = work.approvals.iter().enumerate().map(|(at, item)| approval_card(page, item, at, window, cx)).collect();
+			v_flex()
+				.id(reg("lesson:wait"))
+				.w_full()
+				.gap(px(12.))
+				.pt(moves.rise * (1. - risen))
+				.opacity(faded)
+				.children(sentence)
+				.children(reading)
+				.children(cards)
+				.test_support()
+				.into_any_element()
+		},
+		window,
+		cx,
+	)
 }
 
 /// Crisp rows for background helpers running for this lesson, pinned at the foot of the reading sheet.
@@ -138,42 +156,21 @@ fn sentence(words: &str, cx: &App) -> AnyElement {
 		.into_any_element()
 }
 
-/// The desk steps, rising in 30 ms apart as the desk opens and each later one as it comes; done
-/// ones carry a crisp check, and the active step lies on a quiet tonal well, which slides to each
-/// new step, with a still pencil.
-fn step_rows(steps: &[&SharedString], opened: Moment, window: &mut Window, cx: &mut App) -> AnyElement {
-	let (ink, faint, tip, well, row_radius) = {
-		let tokens = &cx.look().tokens;
-		(tokens.text.one, tokens.text.three, tokens.surface.tint, tokens.surface.well, tokens.radius.row)
-	};
-	let newest = steps.len().checked_sub(1);
-	let items: Vec<AnyElement> = steps
-		.iter()
-		.enumerate()
-		.map(|(at, step)| {
-			let current = Some(at) == newest;
-			let glyph = if current { PixelIcon::new(PixelGlyph::Pencil).size(px(18.)).color(tip) } else { PixelIcon::new(PixelGlyph::Check).color(faint) };
-			let mark = div().w(px(20.)).h(px(20.)).flex_none().flex().items_center().justify_center().child(glyph);
-			let words = Words::new((*step).clone(), Role::Ui, if current { ink } else { faint }).named("lesson", &format!("step-{at}")).wraps();
-			let row = h_flex().w_full().px(px(12.)).py(px(if current { 6. } else { 2. })).items_center().gap(px(10.)).child(mark).child(div().flex_1().min_w_0().child(words));
-			// Steps only ever join at the end, so a step's place names it.
-			let came = Moment::first_drawn(ElementId::Name(format!("lesson:step-came-{at}").into()), window, cx);
-			let slot = opened.after(stagger(at));
-			rise_from(row, if came > slot { came } else { slot }, window, cx).into_any_element()
-		})
-		.collect();
-	sliding("lesson:steps-lit", v_flex().w_full().gap(px(4.)).children(items), newest, well, row_radius, window, cx)
-}
-
 #[cfg(test)]
 mod tests {
 	use super::*;
 
 	#[test]
-	fn visible_steps_deduplicates_lines_already_shown_as_running_jobs() {
-		let steps = vec![SharedString::from("Reading syllabus.pdf"), SharedString::from("Looking closely at page 29 of HW5.pdf")];
-		let jobs = vec![BackgroundJob { id: "j1".into(), line: "Looking closely at page 29 of HW5.pdf".into() }];
-		let kept = visible_steps_without_jobs(&steps, &jobs);
-		assert_eq!(kept, vec![&SharedString::from("Reading syllabus.pdf")]);
+	fn visible_background_jobs_hides_jobs_matching_running_inline_tools_during_live_turn() {
+		let jobs = vec![
+			BackgroundJob { id: "j1".into(), kind: "pdf".into(), line: "Reading HW5.pdf".into() },
+			BackgroundJob { id: "j2".into(), kind: "research".into(), line: "Checking the web".into() },
+		];
+		let running: std::collections::HashSet<SharedString> = [SharedString::from("pdf")].into_iter().collect();
+		let live = visible_background_jobs(&jobs, true, &running);
+		assert_eq!(live.len(), 1);
+		assert_eq!(live[0].id.as_ref(), "j2");
+		let idle = visible_background_jobs(&jobs, false, &running);
+		assert_eq!(idle.len(), 2, "jobs outliving the turn stay visible");
 	}
 }

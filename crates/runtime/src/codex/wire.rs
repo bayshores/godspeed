@@ -4,7 +4,7 @@
 
 use gs_json::{Json, Obj, json};
 
-use crate::event::{Ask, Part, ToolCall, ToolReply, Usage, Verdict, token_count};
+use crate::event::{Ask, OWN_TOOL_OUTPUT_MAX, Part, ToolCall, ToolReply, Usage, Verdict, cap_utf8, token_count};
 use crate::models::Model;
 use crate::session::SessionSpec;
 
@@ -232,6 +232,69 @@ pub(crate) enum Item {
 
 /// Codex's own tools, by item type (including sub-agent calls).
 const OWN_ITEMS: [&str; 6] = ["commandExecution", "fileChange", "mcpToolCall", "webSearch", "imageView", "collabAgentToolCall"];
+
+/// Extracts bounded normalized output and error status from a completed Codex own-tool item.
+pub(crate) fn own_tool_result(kind: &str, item: &Json) -> (Option<Json>, bool) {
+	let status = item["status"].as_str().unwrap_or("");
+	let status_error = matches!(status, "failed" | "declined" | "error");
+	match kind {
+		"commandExecution" => {
+			let exit_code = item["exitCode"].as_i64();
+			let is_error = status_error || exit_code.is_some_and(|code| code != 0);
+			let raw = item["aggregatedOutput"].as_str().or_else(|| item["output"].as_str()).unwrap_or("");
+			let capped = cap_utf8(raw, OWN_TOOL_OUTPUT_MAX);
+			let mut out = Obj::new();
+			if !capped.is_empty() {
+				out.insert("output", capped);
+			}
+			if let Some(code) = exit_code {
+				out.insert("exitCode", code);
+			}
+			let output = (!out.is_empty()).then_some(Json::Obj(out));
+			(output, is_error)
+		}
+		"fileChange" => {
+			let changes: Vec<Json> = item["changes"]
+				.items()
+				.iter()
+				.filter_map(|change| {
+					let path = change["path"].as_str().filter(|p| !p.is_empty())?;
+					let kind = change["kind"].as_str().unwrap_or("modified");
+					Some(json!({ "path": path, "kind": kind }))
+				})
+				.collect();
+			let output = (!changes.is_empty()).then(|| json!({ "changes": changes }));
+			(output, status_error)
+		}
+		"mcpToolCall" => {
+			let err = &item["error"];
+			let is_error = status_error || !err.is_null();
+			let raw = if !err.is_null() {
+				err["message"].as_str().map(str::to_owned).unwrap_or_else(|| gs_json::stringify(err))
+			} else if let Some(res) = item.get("result").filter(|v| !v.is_null()) {
+				match res {
+					Json::Str(s) => s.clone(),
+					other => gs_json::stringify(other),
+				}
+			} else {
+				String::new()
+			};
+			let output = (!raw.is_empty()).then(|| Json::Str(cap_utf8(&raw, OWN_TOOL_OUTPUT_MAX)));
+			(output, is_error)
+		}
+		_ => {
+			let err = item["error"]["message"].as_str().or_else(|| item["error"].as_str());
+			let is_error = status_error || err.is_some();
+			let raw = err
+				.or_else(|| item["output"].as_str())
+				.or_else(|| item["result"].as_str())
+				.or_else(|| item["summary"].as_str())
+				.unwrap_or("");
+			let output = (!raw.is_empty()).then(|| Json::Str(cap_utf8(raw, OWN_TOOL_OUTPUT_MAX)));
+			(output, is_error)
+		}
+	}
+}
 
 fn item(item: &Json) -> Item {
 	let id = item["id"].str_or_empty().to_owned();
@@ -492,5 +555,20 @@ mod tests {
 		let completed = note("item/completed", &json!({ "threadId": "t", "turnId": "u", "item": { "type": "contextCompaction", "id": "cmp_1" } }));
 		assert_eq!(completed, Note::Item { thread: "t".into(), turn: "u".into(), item: Item::Compaction, done: true });
 		assert_eq!(note("thread/compacted", &json!({ "threadId": "t" })), Note::Compacted { thread: "t".into() });
+	}
+
+	#[test]
+	fn own_tool_result_extracts_codex_command_file_and_mcp_outputs() {
+		let (out, err) = own_tool_result("commandExecution", &json!({ "status": "completed", "exitCode": 0, "aggregatedOutput": "ok\n" }));
+		assert_eq!((out, err), (Some(json!({ "output": "ok\n", "exitCode": 0 })), false));
+
+		let (out, err) = own_tool_result("commandExecution", &json!({ "status": "completed", "exitCode": 2, "aggregatedOutput": "bad flag" }));
+		assert_eq!((out, err), (Some(json!({ "output": "bad flag", "exitCode": 2 })), true));
+
+		let (out, err) = own_tool_result("fileChange", &json!({ "status": "completed", "changes": [{ "path": "notes.md", "kind": "update" }] }));
+		assert_eq!((out, err), (Some(json!({ "changes": [{ "path": "notes.md", "kind": "update" }] })), false));
+
+		let (out, err) = own_tool_result("mcpToolCall", &json!({ "status": "failed", "error": { "message": "timeout" } }));
+		assert_eq!((out, err), (Some(Json::Str("timeout".into())), true));
 	}
 }

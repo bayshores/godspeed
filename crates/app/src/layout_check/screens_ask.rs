@@ -576,7 +576,7 @@ fn plain_chat_shows_active_tools_and_background_helpers_at_all_widths() {
 							WorkStep { id: "s3".into(), text: pdf_line.into(), reads: false },
 						],
 						approvals: Vec::new(),
-						jobs: vec![BackgroundJob { id: "job_plain_pdf".into(), line: pdf_line.into() }],
+						jobs: vec![BackgroundJob { id: "job_plain_pdf".into(), kind: "pdf".into(), line: pdf_line.into() }],
 						reading_file_id: None,
 					},
 					true,
@@ -587,9 +587,6 @@ fn plain_chat_shows_active_tools_and_background_helpers_at_all_widths() {
 		});
 		settle(&mut cx, window);
 		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("lesson:bg-jobs")).is_some()).unwrap(), "background helper row missing at {width}");
-		// Duplicate step matching job.line must be filtered out ("Say it once").
-		assert!(cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("txt:lesson:step-1".into())).is_some()).unwrap(), "helper step missing at {width}");
-		assert!(cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("txt:lesson:step-2".into())).is_none()).unwrap(), "duplicate job status must not repeat in steps at {width}");
 		let breaches = check_frame_rules(&mut cx, window, class);
 		assert!(breaches.is_empty(), "plain chat active tools + bg helper breaches at {width}:\n{}", breaches.join("\n"));
 		if (width - 1440.).abs() < 1. {

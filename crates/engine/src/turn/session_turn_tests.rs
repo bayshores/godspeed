@@ -716,7 +716,7 @@ async fn duplicate_tool_call_ids_in_one_turn_share_the_same_uniquified_id_across
 		})
 		.collect();
 	assert_eq!(exec_starts, expected);
-	let exec_ends = captured.iter().filter(|e| matches!(e, AgentEvent::ToolExecutionEnd { tool_name, is_error: false } if tool_name == "look")).count();
+	let exec_ends = captured.iter().filter(|e| matches!(e, AgentEvent::ToolExecutionEnd { tool_name, is_error: false, .. } if tool_name == "look")).count();
 	assert_eq!(exec_ends, expected.len());
 	let mut result_starts: Vec<String> = captured
 		.iter()

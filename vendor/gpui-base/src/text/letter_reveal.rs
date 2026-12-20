@@ -57,10 +57,21 @@ pub(super) struct Letters {
 }
 
 impl Letters {
-    /// The text now ends in `leaf`, keyed `key`.
-    pub(super) fn ends_in(&mut self, key: TextLeafKey, leaf: &TextLeaf) {
-        self.end = Some((key, leaf.len()));
-        self.tail = Some((key, unfinished_word(leaf)));
+    /// The text now ends in `leaf`, keyed `key`. When `source_complete` is true, the markdown
+    /// source ended in whitespace or a CJK character that CommonMark stripped from the leaf, so
+    /// the final word is already whole.
+    pub(super) fn ends_in(&mut self, key: TextLeafKey, leaf: &TextLeaf, source_complete: bool) {
+        let len = leaf.len();
+        self.end = Some((key, len));
+        self.tail = Some((key, if source_complete { len } else { unfinished_word(leaf) }));
+    }
+
+    /// Marks the current trailing leaf's final word as complete (e.g. when only trailing
+    /// whitespace was appended after the last parsed block).
+    pub(super) fn finish_tail(&mut self) {
+        if let Some(end) = self.end {
+            self.tail = Some(end);
+        }
     }
 
     /// Whether the letter at `range` of leaf `key` waits because its word may still grow.
@@ -314,7 +325,7 @@ mod tests {
         let key = TextLeafKey::block(0);
         let ranges = super::letters(leaf, 0, leaf.len());
         let mut starts = vec![None; ranges.len()];
-        letters.ends_in(key, leaf);
+        letters.ends_in(key, leaf, false);
         letters.schedule(
             PACE,
             now,
@@ -407,7 +418,7 @@ mod tests {
         let fade = Duration::from_millis(100);
         let now = Instant::now();
         let mut letters = Letters::default();
-        letters.ends_in(TextLeafKey::block(0), &plain("ab"));
+        letters.ends_in(TextLeafKey::block(0), &plain("ab"), false);
         letters.set_writing(true, now);
         let mut moving = false;
         let caret = letters.caret(now + fade / 2, fade, false, None, true, &mut moving);
@@ -445,5 +456,50 @@ mod tests {
         assert_eq!(unfinished_word(&plain("ab ")), 3);
         assert_eq!(unfinished_word(&plain("你好")), 6);
         assert_eq!(letters(&plain("a\u{2019}s"), 0, 5), vec![0..1, 1..4, 4..5]);
+    }
+
+    #[test]
+    fn trailing_whitespace_in_source_releases_the_last_word() {
+        let now = Instant::now();
+        let mut letters = Letters::default();
+        letters.set_writing(true, now);
+        let key = TextLeafKey::block(0);
+        let leaf = plain("paragraph.");
+        let ranges = super::letters(&leaf, 0, leaf.len());
+        let mut starts = vec![None; ranges.len()];
+        letters.ends_in(key, &leaf, true);
+        letters.schedule(
+            PACE,
+            now,
+            starts
+                .iter_mut()
+                .zip(&ranges)
+                .map(|(started, range)| (key, started, range)),
+        );
+        assert!(starts.iter().all(Option::is_some), "source ending in whitespace releases final word");
+
+        let mut letters = Letters::default();
+        letters.set_writing(true, now);
+        let mut starts = vec![None; ranges.len()];
+        letters.ends_in(key, &leaf, false);
+        letters.schedule(
+            PACE,
+            now,
+            starts
+                .iter_mut()
+                .zip(&ranges)
+                .map(|(started, range)| (key, started, range)),
+        );
+        assert!(starts.iter().all(Option::is_none), "word without trailing whitespace stays held");
+        letters.finish_tail();
+        letters.schedule(
+            PACE,
+            now,
+            starts
+                .iter_mut()
+                .zip(&ranges)
+                .map(|(started, range)| (key, started, range)),
+        );
+        assert!(starts.iter().all(Option::is_some), "finish_tail releases held word when trailing space arrives");
     }
 }

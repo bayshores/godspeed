@@ -6,10 +6,13 @@ use std::sync::Arc;
 
 use gpui_kit::SharedString;
 use gs_core::contracts::chat::{GRADE_ANSWER_TOOL, TOPIC_DONE_TOOL};
+use gs_core::messages::lesson_markers::OWN_TOOL_MARKER;
 use gs_core::messages::native_messages::{PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL, user_facing_text_of};
 use gs_core::messages::pending::is_question_tool;
 use gs_core::messages::role::{Role, is_custom, is_ok_tool_result};
 use gs_core::session::practice_outcomes::{Outcome, conclusion_of};
+use gs_core::session::teacher_steps::StepNames;
+use gs_core::session::tool_activity::{ToolCategory, format_tool_call, format_tool_output, show_tool_inline};
 use gs_json::{Json, Obj};
 
 use super::JsonExt as _;
@@ -53,6 +56,30 @@ pub(crate) struct FigureData {
 	pub(crate) caption: SharedString,
 }
 
+/// One pre-formatted inline tool call inside a collapsible `ToolGroupRecord`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ToolCallItem {
+	pub(crate) call_id: SharedString,
+	pub(crate) tool_name: SharedString,
+	pub(crate) category: ToolCategory,
+	pub(crate) running_label: SharedString,
+	pub(crate) settled_label: SharedString,
+	pub(crate) running: bool,
+	pub(crate) is_error: bool,
+	pub(crate) input_preview: Option<SharedString>,
+	pub(crate) input_is_code: bool,
+	pub(crate) copy_text: Option<SharedString>,
+	pub(crate) output_preview: Option<SharedString>,
+	pub(crate) output_trimmed: bool,
+}
+
+/// One or more consecutive inline tool calls grouped into a single collapsible glass row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ToolGroupRecord {
+	pub(crate) first_call_id: SharedString,
+	pub(crate) items: Vec<ToolCallItem>,
+}
+
 /// One item in the lesson's reading column.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum RecordItem {
@@ -72,11 +99,55 @@ pub(crate) enum RecordItem {
 	Figure(FigureData),
 	Visual(VisualFigure),
 	Demo(DemoArtifact),
+	/// One or more consecutive inline tool calls rendered in place between paragraphs.
+	ToolGroup(ToolGroupRecord),
 }
 
-/// The reading column's items, and whether the teacher wrote any words. `steps` names an
-/// opener's topic.
-pub(super) fn project_items(messages: &[Json], failed: &HashSet<String>, (openers, steps): (&Obj, &[PlanStep])) -> (Vec<RecordItem>, bool) {
+/// Appends one inline tool item to the trailing `RecordItem::ToolGroup` when consecutive, or starts
+/// a new group keyed by `item.call_id`.
+fn push_tool_item(items: &mut Vec<RecordItem>, item: ToolCallItem) {
+	if let Some(RecordItem::ToolGroup(group)) = items.last_mut() {
+		group.items.push(item);
+	} else {
+		items.push(RecordItem::ToolGroup(ToolGroupRecord { first_call_id: item.call_id.clone(), items: vec![item] }));
+	}
+}
+
+struct ToolCallSpec<'a> {
+	call_id: &'a str,
+	tool_name: &'a str,
+	args: &'a Json,
+	output: &'a Json,
+	is_own: bool,
+	is_error: bool,
+}
+
+/// Pre-formats one persisted tool call into a `ToolCallItem` on the background read thread.
+fn build_tool_item(spec: ToolCallSpec<'_>, space_id: Option<&str>, names: &dyn StepNames) -> ToolCallItem {
+	let copy = format_tool_call(spec.tool_name, spec.args, spec.is_own, space_id, names);
+	let (output_preview, output_trimmed) = format_tool_output(spec.tool_name, spec.output, spec.is_error);
+	ToolCallItem {
+		call_id: SharedString::from(spec.call_id.to_owned()),
+		tool_name: SharedString::from(spec.tool_name.to_owned()),
+		category: copy.category,
+		running_label: SharedString::from(copy.running),
+		settled_label: SharedString::from(copy.settled),
+		running: false,
+		is_error: spec.is_error,
+		input_preview: copy.input_preview.map(SharedString::from),
+		input_is_code: copy.input_is_code,
+		copy_text: copy.copy_text.map(SharedString::from),
+		output_preview: output_preview.map(SharedString::from),
+		output_trimmed,
+	}
+}
+
+struct MessageIndex<'a> {
+	calls: HashMap<&'a str, (&'a str, &'a Json)>,
+	grades: HashMap<&'a str, Verdict>,
+}
+
+fn index_calls_and_grades(messages: &[Json]) -> MessageIndex<'_> {
 	let mut calls: HashMap<&str, (&str, &Json)> = HashMap::new();
 	let mut grades: HashMap<&str, Verdict> = HashMap::new();
 	for msg in messages {
@@ -100,6 +171,19 @@ pub(super) fn project_items(messages: &[Json], failed: &HashSet<String>, (opener
 			}
 		}
 	}
+	MessageIndex { calls, grades }
+}
+
+/// The reading column's items, and whether the teacher wrote any words. `steps` names an
+/// opener's topic.
+pub(super) fn project_items(
+	messages: &[Json],
+	failed: &HashSet<String>,
+	(openers, steps): (&Obj, &[PlanStep]),
+	space_id: Option<&str>,
+	names: &dyn StepNames,
+) -> (Vec<RecordItem>, bool) {
+	let MessageIndex { calls, grades } = index_calls_and_grades(messages);
 	let mut items = Vec::new();
 	let mut wrote = false;
 	for msg in messages {
@@ -128,19 +212,36 @@ pub(super) fn project_items(messages: &[Json], failed: &HashSet<String>, (opener
 					}
 				}
 			}
-			Some(Role::ToolResult) if is_ok_tool_result(msg) => {
+			Some(Role::ToolResult) => {
+				let ok = is_ok_tool_result(msg);
 				let call_id = msg["toolCallId"].str_or_empty();
-				let (tool_name, args) = calls.get(call_id).copied().unwrap_or(("", &Json::Null));
-				if is_question_tool(tool_name) {
+				let (tool_name, args) = calls
+					.get(call_id)
+					.copied()
+					.unwrap_or_else(|| (msg["toolName"].str_or_empty(), &Json::Null));
+				if ok && is_question_tool(tool_name) {
 					items.push(RecordItem::Answered(project_answered(call_id, tool_name, args, &msg["details"], grades.get(call_id).copied())));
-				} else if tool_name == PRACTICE_CONCLUDE_TOOL {
+				} else if ok && tool_name == PRACTICE_CONCLUDE_TOOL {
 					items.extend(project_concluded(messages, call_id, args).map(RecordItem::Concluded));
-				} else if let Some(opener) = openers.get(call_id).filter(|_| tool_name == TOPIC_DONE_TOOL) {
+				} else if ok && let Some(opener) = openers.get(call_id).filter(|_| tool_name == TOPIC_DONE_TOOL) {
 					let node = opener["quiz"]["nodeId"].str_or_empty();
 					items.extend(steps.iter().find(|step| step.id.as_ref() == node).map(|step| RecordItem::UpNext(step.title.clone())));
 					items.extend(opener["lead"].trimmed_shared().map(RecordItem::Lead));
-				} else if let Some(visual) = extract_visual_result(msg) {
+				} else if ok && let Some(visual) = extract_visual_result(msg) {
 					items.push(RecordItem::Visual(visual));
+				} else if !tool_name.is_empty() && show_tool_inline(tool_name, false, !ok) {
+					let spec = ToolCallSpec { call_id, tool_name, args, output: msg, is_own: false, is_error: !ok };
+					push_tool_item(&mut items, build_tool_item(spec, space_id, names));
+				}
+			}
+			Some(Role::Custom) if is_custom(msg, OWN_TOOL_MARKER) => {
+				let details = &msg["details"];
+				let call_id = details["callId"].str_or_empty();
+				let tool_name = details["tool"].str_or_empty();
+				let is_error = details["isError"].truthy();
+				if !tool_name.is_empty() && show_tool_inline(tool_name, true, is_error) {
+					let spec = ToolCallSpec { call_id, tool_name, args: &details["input"], output: &details["output"], is_own: true, is_error };
+					push_tool_item(&mut items, build_tool_item(spec, space_id, names));
 				}
 			}
 			Some(Role::Custom) if is_custom(msg, "problem-dismissed") => {
@@ -340,5 +441,64 @@ mod tests {
 		assert_eq!(answered.given_text, None);
 		assert_eq!(answered.right_text, None);
 		assert!(!answered.dont_know);
+	}
+
+	#[test]
+	fn project_chat_with_groups_inline_tools_own_tools_and_failed_tools_between_paragraphs() {
+		struct Names;
+		impl StepNames for Names {
+			fn space(&self, id: &str) -> Option<String> {
+				(id == "spc_ml").then(|| "New space".to_owned())
+			}
+			fn file(&self, _: &str, _: &str) -> Option<String> {
+				None
+			}
+			fn lesson(&self, _: &str) -> Option<String> {
+				None
+			}
+			fn obsidian(&self) -> bool {
+				false
+			}
+		}
+		let chat = json!({
+			"id": "chat_tools",
+			"spaceId": "spc_ml",
+			"kind": "chat",
+			"messages": [
+				{ "role": "assistant", "content": [
+					{ "type": "text", "text": "Paragraph 1." },
+					{ "type": "toolCall", "id": "t1", "name": "read_space", "arguments": {} }
+				], "timestamp": 1 },
+				{ "role": "toolResult", "toolCallId": "t1", "toolName": "read_space", "isError": false, "content": [{ "type": "text", "text": "ok" }], "timestamp": 2 },
+				{ "role": "assistant", "content": [
+					{ "type": "toolCall", "id": "t2", "name": "update_space", "arguments": { "path": { "topics": [{ "title": "Linear" }] } } }
+				], "timestamp": 3 },
+				{ "role": "toolResult", "toolCallId": "t2", "toolName": "update_space", "isError": false, "content": [{ "type": "text", "text": "updated" }], "timestamp": 4 },
+				{ "role": "assistant", "content": [{ "type": "text", "text": "Paragraph 2." }], "timestamp": 5 },
+				{ "role": "custom", "customType": "own-tool", "content": "", "display": false, "details": {
+					"callId": "b1", "tool": "Bash", "input": { "command": "cargo test" }, "output": "test result: ok", "isError": false, "durationMs": 50
+				}, "timestamp": 6 },
+				{ "role": "assistant", "content": [
+					{ "type": "toolCall", "id": "p1", "name": "plan_init", "arguments": {} },
+					{ "type": "toolCall", "id": "q1", "name": "quiz", "arguments": {} }
+				], "timestamp": 7 },
+				{ "role": "toolResult", "toolCallId": "p1", "toolName": "plan_init", "isError": true, "content": [{ "type": "text", "text": "bad graph" }], "timestamp": 8 },
+				{ "role": "toolResult", "toolCallId": "q1", "toolName": "quiz", "isError": true, "content": [{ "type": "text", "text": "bad quiz" }], "timestamp": 9 }
+			]
+		});
+		let record = crate::records::lesson::project_chat_with(&chat, &Names);
+		assert!(matches!(&record.items[0], RecordItem::Teacher(t) if t.as_ref() == "Paragraph 1."));
+		let RecordItem::ToolGroup(first) = &record.items[1] else { panic!("expected grouped read_space + update_space: {:?}", record.items) };
+		assert_eq!(first.first_call_id.as_ref(), "t1");
+		assert_eq!(first.items.len(), 2);
+		assert_eq!(first.items[0].settled_label.as_ref(), "Checked New space");
+		assert_eq!(first.items[1].settled_label.as_ref(), "Updated space map");
+		assert!(matches!(&record.items[2], RecordItem::Teacher(t) if t.as_ref() == "Paragraph 2."));
+		let RecordItem::ToolGroup(second) = &record.items[3] else { panic!("expected own-tool + failed plan_init group: {:?}", record.items) };
+		assert_eq!(second.items.len(), 2, "failed quiz stays hidden while own-tool + failed plan_init show");
+		assert_eq!(second.items[0].tool_name.as_ref(), "Bash");
+		assert!(second.items[0].input_is_code);
+		assert_eq!(second.items[1].tool_name.as_ref(), "plan_init");
+		assert!(second.items[1].is_error);
 	}
 }

@@ -4,6 +4,21 @@
 use gs_json::Json;
 use tokio::sync::oneshot;
 
+/// Maximum UTF-8 byte size kept for an agent-owned tool's result payload.
+pub const OWN_TOOL_OUTPUT_MAX: usize = 16 * 1024;
+
+/// Truncates `text` to at most `max_bytes` on a UTF-8 character boundary.
+pub fn cap_utf8(text: &str, max_bytes: usize) -> String {
+	if text.len() <= max_bytes {
+		return text.to_owned();
+	}
+	let mut end = max_bytes;
+	while end > 0 && !text.is_char_boundary(end) {
+		end -= 1;
+	}
+	text[..end].to_owned()
+}
+
 /// A piece of what godspeed sends: the learner's words, a picture, or a tool's result.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Part {
@@ -99,12 +114,14 @@ pub enum End {
 pub enum SessionEvent {
 	TurnStarted,
 	TextDelta(String),
+	/// The active text block finished streaming (e.g. before a tool call or message end).
+	TextBlockEnd,
 	/// The whole text of one message, after its deltas.
 	TextDone(String),
 	/// One of the agent's own tools (a command, a file edit, a web search), when it starts and
 	/// when it is done. `name` and `input` are the agent's own: Claude Code's tool name and input,
-	/// or Codex's item type and item.
-	OwnTool { id: String, name: String, input: Json, done: bool },
+	/// or Codex's item type and item. `output` and `is_error` are populated when `done` is true.
+	OwnTool { id: String, name: String, input: Json, done: bool, output: Option<Json>, is_error: bool },
 	/// Every godspeed call of one model step, before any of them runs, so godspeed can check them
 	/// together. Claude Code says a step's calls first; Codex never does.
 	Calls(Vec<ToolCall>),

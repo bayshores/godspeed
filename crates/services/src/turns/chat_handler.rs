@@ -385,6 +385,7 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 	let graph_enabled = effective["graph"]["enabled"].truthy();
 	let chunk_tokens = effective["graph"]["extractionChunkTokens"].as_f64().unwrap_or_default();
 	let turn_usage_id = ids::uuid();
+	let format_tool = super::step_names::stream_tool_formatter(app, scope.clone());
 	let handle = run_pi_turn(TurnSpec {
 		turn,
 		on_error: Box::new({
@@ -409,6 +410,7 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 			finish.finished(&app, &turn_messages, usage, graph_enabled.then_some((scope.as_deref(), chunk_tokens)))
 		}),
 		update_flush_ms: UPDATE_FLUSH_MS,
+		format_tool: Some(format_tool),
 	});
 	starting.attach_handle(handle.clone(), steerable);
 	// Steered after attaching (so `live_agent` sees this handle) and before `start()` (so pending
@@ -1082,6 +1084,7 @@ mod tests {
 			on_settle_failure: Box::new(|_, _| {}),
 			on_finish: Box::new(|_| Ok(())),
 			update_flush_ms: 100,
+			format_tool: None,
 		});
 		let guard = begin_turn(&app, &chat_id, TurnCause::Message).unwrap();
 		guard.attach_handle(handle, true);

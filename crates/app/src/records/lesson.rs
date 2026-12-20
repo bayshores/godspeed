@@ -16,10 +16,14 @@ use gs_core::session::plan_tree::ordered_plan_ids;
 use gs_core::session::practice_outcomes::waits_after_give_up;
 #[cfg(unix)]
 use gs_core::session::problem_testing::open_test;
+use gs_core::session::teacher_steps::StepNames;
+#[cfg(test)]
+use gs_core::session::tool_activity::NoStepNames;
 use gs_core::session::turn_cause::TurnCause;
 use gs_core::study::kept::kept_sentences;
 use gs_json::{Json, Obj};
 use gs_services::turns::ideas_picks;
+use gs_services::turns::step_names::AppStepNames;
 #[cfg(unix)]
 use gs_services::turns::active_turns::SettledTurn;
 #[cfg(unix)]
@@ -143,6 +147,7 @@ pub(crate) struct WorkStep {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct BackgroundJob {
 	pub(crate) id: SharedString,
+	pub(crate) kind: SharedString,
 	pub(crate) line: SharedString,
 }
 
@@ -208,7 +213,7 @@ pub(crate) fn read_settled_lesson(app: &Arc<gs_services::App>, chat_id: &str, se
 		}
 		Some(Arc::new(raw))
 	});
-	let record = raw.as_deref().map(project_chat);
+	let record = raw.as_deref().map(|chat| project_chat_with(chat, &AppStepNames(app)));
 	let open_problem = raw.as_deref().and_then(|chat| {
 		let test = open_test(chat).map(|(_, test)| TestShown { test, running: false, latest: None });
 		extract_open_problem(chat, test)
@@ -234,7 +239,7 @@ fn persisted_failure(raw: Option<&Json>) -> Option<SharedString> {
 
 fn lesson_load(app: &Arc<gs_services::App>, chat_id: &str, raw: Option<&Json>) -> LessonLoad {
 	let running = is_turn_running(app, chat_id);
-	let record = raw.map(project_chat);
+	let record = raw.map(|chat| project_chat_with(chat, &AppStepNames(app)));
 	let model = raw.and_then(|chat| chat_model_view(app, chat)).map(SharedString::from);
 	let effort = raw.and_then(|chat| chat_effort_view(app, chat)).map(SharedString::from);
 	let work = read_work(app, chat_id);
@@ -268,7 +273,7 @@ fn live_work(work: LessonWorkSnapshot) -> LiveWork {
 		cause: work.cause,
 		steps: work.steps.into_iter().filter(|step| !step.text.is_empty()).map(|step| WorkStep { id: step.id.into(), text: step.text.into(), reads: step.reads.is_some() }).collect(),
 		approvals: work.approvals.iter().filter_map(parse_approval).collect(),
-		jobs: work.jobs.into_iter().filter_map(|job| Some(BackgroundJob { id: shared(job.id)?, line: shared(job.line)? })).collect(),
+		jobs: work.jobs.into_iter().filter_map(|job| Some(BackgroundJob { id: shared(job.id)?, kind: SharedString::from(job.kind), line: shared(job.line)? })).collect(),
 		reading_file_id: work.reading_file_id.and_then(shared),
 	}
 }
@@ -278,8 +283,16 @@ pub(crate) fn saved_title(raw: &Json) -> Option<&str> {
 	raw["title"].as_str().filter(|title| !title.trim().is_empty())
 }
 
-/// Projects a raw chat record JSON from `gs_store` into the lesson page's typed view.
+/// Projects a raw chat record JSON from `gs_store` into the lesson page's typed view using
+/// `NoStepNames` (for fixtures and offline tests).
+#[cfg(test)]
 pub(crate) fn project_chat(raw: &Json) -> LessonRecord {
+	project_chat_with(raw, &NoStepNames)
+}
+
+/// Projects a raw chat record JSON using `names` so inline tool rows resolve space, file, and
+/// lesson names identically to live streaming rows.
+pub(crate) fn project_chat_with(raw: &Json, names: &dyn StepNames) -> LessonRecord {
 	let id = raw["id"].shared();
 	let title_str = saved_title(raw).unwrap_or("Lesson");
 	let title = SharedString::from(title_str.to_owned());
@@ -295,7 +308,7 @@ pub(crate) fn project_chat(raw: &Json) -> LessonRecord {
 	let failed = failed_output_call_ids(messages);
 	// A lesson a key opened on a pick has started as surely as one opened on words.
 	let unstarted = !messages.iter().any(|m| Role::User.is(m) || Role::Assistant.is(m) || is_learner_pick(m));
-	let (items, wrote) = project_items(messages, &failed, (&plan_state.shown_openers, &plan.steps));
+	let (items, wrote) = project_items(messages, &failed, (&plan_state.shown_openers, &plan.steps), space_id.as_deref(), names);
 	let kept = kept_sentences(&id, messages)
 		.into_iter()
 		.map(|entry| KeptItem {
@@ -511,7 +524,7 @@ mod tests {
 			cause: Some(TurnCause::Answer),
 			steps: vec![step("Checking files"), step("")],
 			approvals: vec![json!({ "id": "appr_1", "text": "Run a command?", "subject": { "kind": "command", "text": "ls notes" } })],
-			jobs: vec![RunningJob { id: "job_1".to_owned(), line: String::new() }],
+			jobs: vec![RunningJob { id: "job_1".to_owned(), kind: "pdf".to_owned(), line: String::new() }],
 			reading_file_id: Some("f_0123456789ab".to_owned()),
 		};
 		let work = live_work(snapshot);

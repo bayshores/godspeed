@@ -74,6 +74,7 @@ fn handle_for(turn: Arc<SessionTurn>) -> TurnHandle {
 		on_settle_failure: Box::new(|_, _| {}),
 		on_finish: Box::new(|_| Ok(())),
 		update_flush_ms: 100,
+		format_tool: None,
 	})
 }
 

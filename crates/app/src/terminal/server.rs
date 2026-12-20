@@ -390,7 +390,10 @@ impl Terminal {
 	async fn on_stream_event(&mut self, event: Option<TurnStreamEvent>) -> Result<bool, String> {
 		match event {
 			Some(TurnStreamEvent::MessageUpdate(full)) => self.stream(&full, false).await?,
+			Some(TurnStreamEvent::TextEnd) => {}
 			Some(TurnStreamEvent::MessageEnd(full)) => self.stream(&full, true).await?,
+			Some(TurnStreamEvent::ToolStart(_)) => self.stream("", true).await?,
+			Some(TurnStreamEvent::ToolEnd { .. }) => {}
 			// The failure is read with the record once the turn has settled.
 			Some(TurnStreamEvent::Error(_)) => {}
 			Some(TurnStreamEvent::Done) | None => {

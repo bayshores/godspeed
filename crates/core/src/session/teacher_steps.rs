@@ -197,7 +197,7 @@ pub(crate) fn quoted(words: &str) -> String {
 }
 
 /// A note's name from its path in the notes folder: the file's name without ".md".
-fn note_name(path: &str) -> String {
+pub(crate) fn note_name(path: &str) -> String {
 	let file = base_name(path);
 	text::trim(file.strip_suffix(".md").unwrap_or(file)).to_owned()
 }

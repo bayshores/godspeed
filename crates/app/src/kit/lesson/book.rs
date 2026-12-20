@@ -16,6 +16,7 @@ use super::figure::{figure, visual_figure};
 use super::foot::foot;
 use super::record::{answered, aside, concluded, plate, step_block, thinking_row};
 use super::seen::LessonSeen;
+use super::tool_row::tool_group_row;
 use super::turn::TurnParts;
 use super::move_offer::move_offer_card;
 use super::wait::wait_block;
@@ -65,7 +66,8 @@ pub(crate) fn check_gliding(seen: &LessonSeen, window: &mut Window, cx: &App) ->
 	let glide_mv = cx.look().moves.glide;
 	let waits_moving = seen.waits_changed.is_some_and(|m| m.at(glide_mv, Duration::ZERO, Travel::Place, window, cx) < 1.);
 	let filed_moving = seen.filed_moments.values().any(|m| m.at(glide_mv, Duration::ZERO, Travel::Place, window, cx) < 1.);
-	waits_moving || filed_moving
+	let tool_moving = seen.tool_toggle_moments.values().any(|m| m.at(glide_mv, Duration::ZERO, Travel::Place, window, cx) < 1.);
+	waits_moving || filed_moving || tool_moving
 }
 
 /// Moves the reading column's view for this draw, before the draw builds what it shows, so the
@@ -202,6 +204,7 @@ fn estimated_block_height(block: &Block) -> f32 {
 		Block::Passage { .. } => 180.0,
 		Block::Figure(_) | Block::Visual(_) | Block::Demo(_) => 260.0,
 		Block::UpNext { .. } => 64.0,
+		Block::ToolGroup(_) => 48.0,
 		Block::Plate(_, _) | Block::Answered(_) | Block::Concluded(_) | Block::Aside(_) | Block::Thinking { .. } => 72.0,
 	}
 }
@@ -269,10 +272,11 @@ fn render_lesson_block(
 		Block::Aside(line) => (None, aside(line, at, lit.next().unwrap_or_default(), cx), BLOCKS_APART),
 		Block::Thinking { id, text } => (None, thinking_row(&model.page, id, &format!("thinking-{at}"), text, (true, false), window, cx), BLOCKS_APART),
 		Block::UpNext { title } => (None, up_next_card(title, at, lit.next().unwrap_or_default(), cx), STEPS_APART),
+		Block::ToolGroup(group) => (None, tool_group_row(&model.page, group, at, seen.has_approval, window, cx), BLOCKS_APART),
 	};
 	// A block that came during this visit rises in. A passage shows letter by letter instead, and a
 	// check's answer and a problem's close keep their own motion.
-	let rises = matches!(block, Block::Plate(..) | Block::Figure(_) | Block::Visual(_) | Block::Demo(_) | Block::Aside(_) | Block::Thinking { .. } | Block::UpNext { .. });
+	let rises = matches!(block, Block::Plate(..) | Block::Figure(_) | Block::Visual(_) | Block::Demo(_) | Block::Aside(_) | Block::Thinking { .. } | Block::UpNext { .. } | Block::ToolGroup(_));
 	let content = match seen.arrivals.of(at) {
 		Some(arrived) if rises => rise_from(div().w_full().child(content), arrived, window, cx).into_any_element(),
 		_ => content,
@@ -425,7 +429,7 @@ pub(crate) fn reading_column(
 
 	let wait_label = seen.work.as_ref().and_then(|work| work.number.map(|n| SharedString::from(n.to_string())));
 	let wait_apart = if items.is_empty() { 0. } else if wait_label.is_some() { STEPS_APART } else { BLOCKS_APART };
-	let wait = wait_block(&model.page, seen.work.as_ref(), &seen.steps, &model.teacher, window, cx);
+	let wait = wait_block(&model.page, seen.work.as_ref(), &seen.steps, seen.has_running_tool_group, &model.teacher, window, cx);
 	let wait_head = show_step_heads.then_some(wait_label).flatten();
 	items.push(step_block(wait_head.as_ref(), &seen.plan_steps, wait, measure(cx), cx).pt(px(if seen.work.is_some() { wait_apart } else { 0. })).into_any_element());
 	// The offer waits for the teacher to be done, as the reply it stands under does.

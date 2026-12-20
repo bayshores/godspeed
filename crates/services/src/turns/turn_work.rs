@@ -167,7 +167,7 @@ pub(super) fn listener(app: &Arc<App>, chat_id: &str, space_id: Option<&str>) ->
 					clear_reading(&app, &chat_id);
 				}
 			},
-			AgentEvent::ToolExecutionEnd { tool_name, is_error } => {
+			AgentEvent::ToolExecutionEnd { tool_name, is_error, .. } => {
 				clear_reading(&app, &chat_id);
 				if !*is_error && matches!(tool_name.as_str(), "plan_init" | "plan_update" | "post_problems" | "topic_done") {
 					app.events.emit(EventKind::RecordChanged, json!({ "chatId": &chat_id }));
@@ -228,6 +228,7 @@ pub(super) fn job_activity(app: &App, job_id: &str, line: &str) {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunningJob {
 	pub id: String,
+	pub kind: String,
 	pub line: String,
 }
 
@@ -235,7 +236,7 @@ pub struct RunningJob {
 fn running_jobs(app: &App, chat_id: &str) -> Vec<RunningJob> {
 	let mut jobs: Vec<Arc<Json>> = app.stores.jobs.list_jobs(chat_id).into_iter().filter(|j| j["status"].as_str() == Some("running")).collect();
 	jobs.sort_by(|a, b| gs_base::locale::compare(a["createdAt"].str_or_empty(), b["createdAt"].str_or_empty()));
-	jobs.into_iter().map(|job| RunningJob { id: job["id"].str_or_empty().to_owned(), line: job_status_line(&job) }).collect()
+	jobs.into_iter().map(|job| RunningJob { id: job["id"].str_or_empty().to_owned(), kind: job["kind"].str_or_empty().to_owned(), line: job_status_line(&job) }).collect()
 }
 
 /// The running turn's steps and waiting approval cards for one chat, read purely from memory.
@@ -469,7 +470,7 @@ mod tests {
 		job_activity(&app, &job, "pdf_render: 29 @150dpi");
 		let idle = lesson_work(&app, &chat).unwrap();
 		assert_eq!(idle.cause, None);
-		assert_eq!(idle.jobs, [RunningJob { id: job, line: "Looking closely at page 29 of HW7.pdf".to_owned() }]);
+		assert_eq!(idle.jobs, [RunningJob { id: job, kind: "pdf".to_owned(), line: "Looking closely at page 29 of HW7.pdf".to_owned() }]);
 		assert!(!told(&mut events).is_empty(), "idle pdf job activity still notifies the lesson");
 	}
 
@@ -494,7 +495,7 @@ mod tests {
 		let listen = listener(&app, &chat, Some(&space_id));
 		listen(&AgentEvent::ToolExecutionStart { tool_call_id: "c_read".to_owned(), tool_name: "read".to_owned(), args: json!({ "path": md_path }) });
 		assert_eq!(lesson_work(&app, &chat).unwrap().reading_file_id, Some(md_id.clone()));
-		listen(&AgentEvent::ToolExecutionEnd { tool_name: "read".to_owned(), is_error: false });
+		listen(&AgentEvent::ToolExecutionEnd { tool_call_id: "c_read".to_owned(), tool_name: "read".to_owned(), output: None, is_error: false, duration_ms: 1 });
 		assert_eq!(lesson_work(&app, &chat).unwrap().reading_file_id, None);
 
 		// 2. Space file read via `read_passage` sets readingFileId; first text delta clears it.
@@ -529,11 +530,11 @@ mod tests {
 		let listen = listener(&app, &chat, None);
 
 		for tool in ["plan_init", "plan_update", "post_problems", "topic_done"] {
-			listen(&AgentEvent::ToolExecutionEnd { tool_name: tool.to_owned(), is_error: false });
+			listen(&AgentEvent::ToolExecutionEnd { tool_call_id: "c_plan".to_owned(), tool_name: tool.to_owned(), output: None, is_error: false, duration_ms: 1 });
 		}
 		// Failed plan calls and unrelated tools emit no RecordChanged.
-		listen(&AgentEvent::ToolExecutionEnd { tool_name: "plan_init".to_owned(), is_error: true });
-		listen(&AgentEvent::ToolExecutionEnd { tool_name: "read".to_owned(), is_error: false });
+		listen(&AgentEvent::ToolExecutionEnd { tool_call_id: "c_fail".to_owned(), tool_name: "plan_init".to_owned(), output: None, is_error: true, duration_ms: 1 });
+		listen(&AgentEvent::ToolExecutionEnd { tool_call_id: "c_read".to_owned(), tool_name: "read".to_owned(), output: None, is_error: false, duration_ms: 1 });
 
 		let record_events: Vec<_> = std::iter::from_fn(|| events.try_recv().ok()).filter(|e| e.kind == EventKind::RecordChanged).collect();
 		assert_eq!(record_events.len(), 4);

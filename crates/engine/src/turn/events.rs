@@ -13,9 +13,15 @@ pub enum AgentEvent {
 	MessageStart(Json),
 	/// The streaming assistant message so far. The provider's chunk event is not kept: nothing reads it.
 	MessageUpdate(Json),
+	/// The active streaming text block finished before a tool call or message end.
+	TextEnd,
 	MessageEnd(Json),
 	ToolExecutionStart { tool_call_id: String, tool_name: String, args: Json },
-	ToolExecutionEnd { tool_name: String, is_error: bool },
+	ToolExecutionEnd { tool_call_id: String, tool_name: String, output: Option<Json>, is_error: bool, duration_ms: u64 },
+	/// An agent-owned tool (Bash, Read, WebSearch, external MCP, etc.) started.
+	OwnToolStart { call_id: String, name: String, input: Json },
+	/// An agent-owned tool finished.
+	OwnToolEnd { call_id: String, name: String, output: Option<Json>, is_error: bool, duration_ms: u64 },
 	TurnEnd,
 	AgentEnd { messages: Vec<Json> },
 }

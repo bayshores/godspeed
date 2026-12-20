@@ -24,6 +24,7 @@ pub(crate) mod problem;
 pub(crate) mod record;
 pub(crate) mod review;
 pub(crate) mod seen;
+pub(crate) mod tool_row;
 pub(crate) mod turn;
 mod unfold;
 pub(crate) mod up_next;
