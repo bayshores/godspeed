@@ -11,6 +11,8 @@ pub(crate) mod middle_sheet;
 pub(crate) mod right_column;
 pub(crate) mod right_file;
 pub(crate) mod right_plan;
+pub(crate) mod right_plan_resize;
+mod right_plan_rows;
 pub(crate) mod right_switcher;
 
 use gpui_kit::component::h_flex;

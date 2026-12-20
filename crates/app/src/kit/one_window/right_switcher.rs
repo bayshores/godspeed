@@ -9,10 +9,12 @@ use std::time::Duration;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Pixels, Role as A11yRole, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, ElementId, Entity, Pixels, Role as A11yRole, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::right_file::{RightFileData, right_file_view};
 use super::right_plan::{PlanRoom, RightPlanData, right_kept_card, right_plan_tab_body};
+use super::right_plan_resize::OnPlanSize;
+use crate::derive::plan_window::PlanCardSize;
 use crate::kit::corner_room;
 use crate::kit::changing::crossing;
 use crate::kit::keys::{Key, KeyKind};
@@ -62,6 +64,12 @@ pub(crate) struct RightWorkspaceModel<'a> {
 	pub(crate) non_map_h: Option<&'a Rc<Cell<Option<f32>>>>,
 	/// Output: height occupied by the inline plan map this frame for `pair_glass`.
 	pub(crate) inline_map_h: Option<&'a Cell<f32>>,
+	/// Saved compact state and preferred compact row count for the Plan card.
+	pub(crate) plan_size: PlanCardSize,
+	/// Persists compact/expand toggle or resize drag changes to `view_state`.
+	pub(crate) on_plan_size: Option<OnPlanSize>,
+	/// Chat-scoped flag true while dragging the Plan card's bottom resize handle.
+	pub(crate) plan_dragging: Option<Entity<bool>>,
 }
 
 /// Height taken by the right-column mode switcher plus the gap beneath it (`0` when `< 2` tabs).
@@ -213,6 +221,9 @@ pub(crate) fn right_workspace_column(model: RightWorkspaceModel<'_>, window: &mu
 		leaving,
 		non_map_h: model.non_map_h,
 		inline_map_h: model.inline_map_h,
+		plan_size: model.plan_size,
+		on_plan_size: model.on_plan_size.clone(),
+		plan_dragging: model.plan_dragging.clone(),
 	};
 	let body: AnyElement = match (target_tab, &model.open_file, has_live_plan) {
 		(RightTab::Plan, _, false) if let Some((plan, opacity)) = leaving_plan => {

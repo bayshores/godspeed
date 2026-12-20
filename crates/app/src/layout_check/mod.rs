@@ -70,6 +70,7 @@ mod screens_one_window_p35;
 mod screens_phase3_regressions;
 mod screens_os_menus;
 mod screens_pan_zoom;
+mod screens_plan_resize;
 mod screens_plugins_demos;
 mod screens_move_offer;
 mod screens_plus_page;

@@ -12,10 +12,12 @@ use gpui_kit::{AnyElement, App, Context, ElementId, Entity, SharedString, TestSu
 use super::Frame;
 use crate::derive::ideas::{FileFact, IdeaFacts};
 use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY};
+use crate::derive::plan_window::PlanCardSize;
 use crate::derive::sky_place::SkyRoom;
 use crate::derive::space_sky::LessonFocus;
 use crate::kit::lesson::problem::{problem_card, problem_over};
 use crate::kit::one_window::right_plan::{RightHomeworkItem, RightPlanData, RightPlanStep};
+use crate::kit::one_window::right_plan_resize::OnPlanSize;
 use crate::kit::one_window::right_switcher::{RightWorkspaceModel, resolve_right_tab, right_cards_bottom_pad, right_switcher_height, right_workspace_column};
 use crate::kit::one_window::{ChatColumns, RightHeight, RightRoom, chat_columns, fits_two_columns, page_pad, pair_tall};
 use crate::kit::reg_fills;
@@ -168,43 +170,35 @@ fn render_space_chat(
 	let (tall, right, non_map_h) = window.with_element_namespace(chat.clone(), |window| {
 		// Chat-scoped height of non-map cards in the Plan tab (never includes the inline plan map).
 		let non_map_h = window.use_keyed_state("ow-right:non-map-h", cx, |_, _| Rc::new(Cell::new(None::<f32>))).read(cx).clone();
+		let plan_dragging = window.use_keyed_state("ow-right:plan-dragging", cx, |_, _| false);
+		if tab != RightTab::Plan && *plan_dragging.read(cx) {
+			plan_dragging.update(cx, |dragging, _| *dragging = false);
+		}
+		let is_plan_dragging = *plan_dragging.read(cx);
 		let right_height = match tab {
 			RightTab::File => RightHeight::Whole,
-			RightTab::Plan => RightHeight::PlanNeeded(non_map_h.get().map(|h| switcher_h + h + bottom_pad)),
+			RightTab::Plan => RightHeight::PlanNeeded(if is_plan_dragging { None } else { non_map_h.get().map(|h| switcher_h + h + bottom_pad) }),
 			RightTab::Deadlines => RightHeight::Scroll(&progress_model.side_scroll),
 		};
 		// Compute `tall` before building `right` so the inline plan map sees this frame's exact room.
 		let tall = pair_tall(&chat_scroll, right_height, right_room, room_h, window, cx);
 		let plan_viewport_h = tall.map(|t| (t - switcher_h).max(0.));
+		let plan_size = progress_model.frame.read(cx).plan_card_size();
 		let right = right_room.shows().then(|| {
 			let problem = card(tab == RightTab::Plan, window, cx);
 			let deadlines_body = shown.map_or_else(|| div().into_any_element(), |shown| quiet::space_right_deadlines_body(progress_model, shown, false, window, cx));
 			let (tab_frame, tab_space) = (progress_model.frame.clone(), progress_model.space.id.clone());
 			let on_select_tab = Rc::new(move |tab: RightTab, _: &mut Window, cx: &mut App| tab_frame.update(cx, |f, cx| f.select_right_tab(tab_space.clone(), tab, cx)));
-			right_workspace_column(
-				RightWorkspaceModel {
-					workspace_key: progress_model.space.id.clone(),
-					space_color: Some(progress_model.space.color_index),
-					active_tab: progress_model.right_tab,
-					plan: plan_data,
-					has_plan: has_active_plan,
-					problem,
-					kept: &kept_items,
-					open_file,
-					deadlines_body,
-					has_deadlines,
-					leaving: !right_room.open(),
-					urgent_deadline_badge: shown.and_then(|shown| shown.urgent_deadline_badge.clone()),
-					on_select_tab,
-					scroll: &progress_model.side_scroll,
-					scrollable: true,
-					plan_viewport_h,
-					non_map_h: Some(&non_map_h),
-					inline_map_h: Some(&inline_map_h),
-				},
-				window,
-				cx,
-			)
+			let size_frame = progress_model.frame.clone();
+			let on_plan_size: OnPlanSize = Rc::new(move |size: PlanCardSize, _: &mut Window, cx: &mut App| size_frame.update(cx, |f, cx| f.set_plan_card_size(size, cx)));
+			let model = RightWorkspaceModel {
+				workspace_key: progress_model.space.id.clone(), space_color: Some(progress_model.space.color_index), active_tab: progress_model.right_tab,
+				plan: plan_data, has_plan: has_active_plan, problem, kept: &kept_items, open_file, deadlines_body, has_deadlines, leaving: !right_room.open(),
+				urgent_deadline_badge: shown.and_then(|shown| shown.urgent_deadline_badge.clone()), on_select_tab, scroll: &progress_model.side_scroll,
+				scrollable: true, plan_viewport_h, non_map_h: Some(&non_map_h), inline_map_h: Some(&inline_map_h), plan_size, on_plan_size: Some(on_plan_size),
+				plan_dragging: Some(plan_dragging),
+			};
+			right_workspace_column(model, window, cx)
 		});
 		(tall, right, non_map_h)
 	});
