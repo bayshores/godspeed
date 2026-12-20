@@ -3,6 +3,7 @@
 //! (`Plan / File / Deadlines`), enlarged overlays, and plan-start auto-reveal. A chat in no space
 //! is drawn alone, at every width.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
@@ -11,12 +12,11 @@ use gpui_kit::{AnyElement, App, Context, ElementId, Entity, SharedString, TestSu
 use super::Frame;
 use crate::derive::ideas::{FileFact, IdeaFacts};
 use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY};
-use crate::derive::plan_map::plan_branches;
 use crate::derive::sky_place::SkyRoom;
 use crate::kit::lesson::problem::{problem_card, problem_over};
 use crate::kit::one_window::right_plan::{RightHomeworkItem, RightPlanData, RightPlanStep};
-use crate::kit::one_window::right_switcher::{RightWorkspaceModel, resolve_right_tab, right_workspace_column};
-use crate::kit::one_window::{ChatColumns, RightRoom, chat_columns, fits_two_columns, page_pad};
+use crate::kit::one_window::right_switcher::{RightWorkspaceModel, resolve_right_tab, right_cards_bottom_pad, right_switcher_height, right_workspace_column};
+use crate::kit::one_window::{ChatColumns, RightHeight, RightRoom, chat_columns, fits_two_columns, page_pad, pair_tall};
 use crate::kit::reg_fills;
 use crate::kit::space_sky::{SkyView, space_sky};
 use crate::kit::writing_row::OnPress;
@@ -160,15 +160,29 @@ fn render_space_chat(
 		quiet::space_right_file_data(progress_model, (open, name.clone()), has_active_plan, hovered_page)
 	});
 	let tab = resolve_right_tab(progress_model.right_tab, has_active_plan, open_file.is_some(), has_deadlines);
-	let right = right_room.shows().then(|| {
-		let problem = card(tab == RightTab::Plan, window, cx);
-		let deadlines_body = shown.map_or_else(|| div().into_any_element(), |shown| quiet::space_right_deadlines_body(progress_model, shown, false, window, cx));
-		let tab_frame = progress_model.frame.clone();
-		let tab_space = progress_model.space.id.clone();
-		let on_select_tab = Rc::new(move |tab: RightTab, _: &mut Window, cx: &mut App| {
-			tab_frame.update(cx, |f, cx| f.select_right_tab(tab_space.clone(), tab, cx));
-		});
-		window.with_element_namespace(chat.clone(), |window| {
+	let pad = page_pad(room.size.width, window.viewport_size().width - room.size.width, window, cx);
+	let widths = right_room.pair(room, pad, wide, window, cx);
+	let room_h = f32::from(room.size.height) - 2. * pad;
+	let chat_scroll = lesson_model.page.read(cx).column.clone();
+	let switcher_h = right_switcher_height(has_active_plan || !right_room.open(), open_file.is_some(), has_deadlines, cx);
+	let bottom_pad = right_cards_bottom_pad(true, cx);
+	let inline_map_h = Cell::new(0_f32);
+	let (tall, right, non_map_h) = window.with_element_namespace(chat.clone(), |window| {
+		// Chat-scoped height of non-map cards in the Plan tab (never includes the inline plan map).
+		let non_map_h = window.use_keyed_state("ow-right:non-map-h", cx, |_, _| Rc::new(Cell::new(None::<f32>))).read(cx).clone();
+		let right_height = match tab {
+			RightTab::File => RightHeight::Whole,
+			RightTab::Plan => RightHeight::PlanNeeded(non_map_h.get().map(|h| switcher_h + h + bottom_pad)),
+			RightTab::Deadlines => RightHeight::Scroll(&progress_model.side_scroll),
+		};
+		// Compute `tall` before building `right` so the inline plan map sees this frame's exact room.
+		let tall = pair_tall(&chat_scroll, right_height, right_room, room_h, window, cx);
+		let plan_viewport_h = tall.map(|t| (t - switcher_h).max(0.));
+		let right = right_room.shows().then(|| {
+			let problem = card(tab == RightTab::Plan, window, cx);
+			let deadlines_body = shown.map_or_else(|| div().into_any_element(), |shown| quiet::space_right_deadlines_body(progress_model, shown, false, window, cx));
+			let (tab_frame, tab_space) = (progress_model.frame.clone(), progress_model.space.id.clone());
+			let on_select_tab = Rc::new(move |tab: RightTab, _: &mut Window, cx: &mut App| tab_frame.update(cx, |f, cx| f.select_right_tab(tab_space.clone(), tab, cx)));
 			right_workspace_column(
 				RightWorkspaceModel {
 					workspace_key: progress_model.space.id.clone(),
@@ -186,20 +200,22 @@ fn render_space_chat(
 					on_select_tab,
 					scroll: &progress_model.side_scroll,
 					scrollable: true,
+					plan_viewport_h,
+					non_map_h: Some(&non_map_h),
+					inline_map_h: Some(&inline_map_h),
 				},
 				window,
 				cx,
 			)
-		})
+		});
+		(tall, right, non_map_h)
 	});
 
-	let pad = page_pad(room.size.width, window.viewport_size().width - room.size.width, window, cx);
-	let widths = right_room.pair(room, pad, wide, window, cx);
 	let middle = middle_chat_for_shell(lesson_model, room, widths.chat, right_room.open(), wide, window, cx);
-	let chat_scroll = lesson_model.page.read(cx).column.clone();
-	// A file takes all the height it gets; the other tabs' cards are measured.
+	// A file takes all the height it gets; Plan reports exact card glass including the inline map.
 	let right_scroll = (tab != RightTab::File).then_some(&progress_model.side_scroll);
-	let (shell, glass) = chat_columns(ChatColumns { room, pad, widths, chat, middle, right_room, right, chat_scroll: &chat_scroll, right_scroll }, window, cx);
+	let right_cards_h = (tab == RightTab::Plan).then(|| non_map_h.get().map(|h| switcher_h + h + inline_map_h.get() + bottom_pad)).flatten();
+	let (shell, glass) = chat_columns(ChatColumns { room, pad, widths, tall, middle, right_room, right, right_scroll, right_cards_h }, cx);
 	// The sky fills the fog around the pair's glass once the pair's height is measured.
 	let (sky, card) = shown.zip(glass).map_or((None, None), |(shown, glass)| {
 		let room = SkyRoom::new((f32::from(room.size.width), f32::from(room.size.height)), glass);
@@ -266,7 +282,6 @@ fn build_right_plan(snap: LessonPlanSnapshot, lesson_page: &Entity<LessonPage>, 
 		})
 		.collect();
 
-	let show_map = plan_branches(snap.steps.len(), &snap.links);
 	let map_page = lesson_page.clone();
 	let on_map: Option<OnPress> = Some(Rc::new(move |window: &mut Window, cx: &mut App| {
 		map_page.update(cx, |page, cx| page.enlarge(Enlarged::Plan, window, cx));
@@ -288,13 +303,13 @@ fn build_right_plan(snap: LessonPlanSnapshot, lesson_page: &Entity<LessonPage>, 
 
 	RightPlanData {
 		steps,
+		links: snap.links,
 		done: snap.done,
 		total: snap.steps.len(),
 		current: snap.current,
 		is_homework: snap.is_homework,
 		problems,
 		problems_blocked: lesson_page.read(cx).problem_blocked(),
-		show_map,
 		busy: snap.busy,
 		on_map,
 		on_end_plan,

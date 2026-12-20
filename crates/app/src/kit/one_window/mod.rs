@@ -116,6 +116,18 @@ impl RightRoom {
 	}
 }
 
+/// How the right column reports its height need to `pair_tall`:
+/// - `Whole`: an open file takes the whole room height.
+/// - `Scroll`: `Deadlines` tab, measured from its scroll handle slack.
+/// - `PlanNeeded`: `Plan` tab, exact height of non-map cards plus switcher and bottom pad (`None`
+///   before first measurement, holding the prior target so tab switches never jump to `room_h`).
+#[derive(Clone, Copy)]
+pub(crate) enum RightHeight<'a> {
+	Whole,
+	Scroll(&'a ScrollHandle),
+	PlanNeeded(Option<f32>),
+}
+
 /// Inputs for the layout of a chat in a space.
 pub(crate) struct ChatColumns<'a> {
 	pub(crate) room: Room,
@@ -123,18 +135,17 @@ pub(crate) struct ChatColumns<'a> {
 	pub(crate) pad: f32,
 	/// The widths of the chat's column and of the pair, from `RightRoom::pair`.
 	pub(crate) widths: PairWidths,
-	/// The chat shown: the pair's height is its own, so another chat opened in its place is
-	/// measured afresh rather than gliding from this one's.
-	pub(crate) chat: ElementId,
+	/// Precomputed pair height from `pair_tall` (`None` on the unseen first measurement frame).
+	pub(crate) tall: Option<f32>,
 	pub(crate) middle: AnyElement,
 	pub(crate) right_room: RightRoom,
 	/// The right column, built while its room shows.
 	pub(crate) right: Option<AnyElement>,
-	/// The chat's reading column, measured for the pair's height.
-	pub(crate) chat_scroll: &'a ScrollHandle,
-	/// The right column's cards, measured for the pair's height; none while it shows a file, which
-	/// takes all the height it gets.
+	/// The right column's scroll handle for `pair_glass` when `right_cards_h` is not explicit.
 	pub(crate) right_scroll: Option<&'a ScrollHandle>,
+	/// Explicit glass height of the right column's drawn cards on `RightTab::Plan` (includes the
+	/// inline plan map's live occupied height so Space Sky stays clear from Frame 1 onward).
+	pub(crate) right_cards_h: Option<f32>,
 }
 
 fn glide_right_slot(room: RightRoom, right: Option<AnyElement>, cx: &App) -> Option<AnyElement> {
@@ -195,18 +206,28 @@ struct PairHeight {
 /// A pair that keeps the whole room follows the room at once as the window changes height. None
 /// on the first frame of a chat that opens with its right column whole: it is drawn once unseen at
 /// the room's height to be measured, and first shows at its own height.
-fn pair_tall(spec: &ChatColumns<'_>, room: f32, window: &mut Window, cx: &mut App) -> Option<f32> {
+pub(crate) fn pair_tall(
+	chat_scroll: &ScrollHandle,
+	right_height: RightHeight<'_>,
+	right_room: RightRoom,
+	room: f32,
+	window: &mut Window,
+	cx: &mut App,
+) -> Option<f32> {
 	let state = window.use_keyed_state("ow:lesson:pair-height", cx, |_, _| PairHeight::default());
 	let PairHeight { drawn, target: last, whole: was_whole } = *state.read(cx);
 	let measured = || {
-		let right = match spec.right_scroll {
-			Some(handle) => Some(slack(handle)?),
-			None => None,
+		let d = drawn?;
+		let chat = slack(chat_scroll)?;
+		let right = match right_height {
+			RightHeight::Whole => None,
+			RightHeight::Scroll(handle) => Some(slack(handle)?),
+			RightHeight::PlanNeeded(needed) => Some(d - needed?),
 		};
-		Some(pair_height(room, drawn?, slack(spec.chat_scroll)?, right))
+		Some(pair_height(room, d, chat, right))
 	};
-	let target = if spec.right_room.open { measured().or(last) } else { Some(room) };
-	if target.is_none() && drawn.is_none() && spec.right_room.share >= 1. {
+	let target = if right_room.open { measured().or(last) } else { Some(room) };
+	if target.is_none() && drawn.is_none() && right_room.share >= 1. {
 		state.update(cx, |state, _| state.drawn = Some(room));
 		redraw_next_frame(window);
 		return None;
@@ -227,13 +248,13 @@ fn pair_tall(spec: &ChatColumns<'_>, room: f32, window: &mut Window, cx: &mut Ap
 /// height. Also gives the glass it stands this frame, from the room's top left: the chat's column,
 /// and the right column down to the end of its cards, or none on the unseen first frame before the
 /// pair's height is measured.
-pub(crate) fn chat_columns(spec: ChatColumns<'_>, window: &mut Window, cx: &mut App) -> (AnyElement, Option<Vec<Rect>>) {
+pub(crate) fn chat_columns(spec: ChatColumns<'_>, cx: &App) -> (AnyElement, Option<Vec<Rect>>) {
 	let widths = spec.widths;
 	let room_h = f32::from(spec.room.size.height) - 2. * spec.pad;
 	// A pair wider than the page, its right column leaving a window made much narrower at once,
 	// keeps the chat in the page and lets the column go past the page's edge.
 	let overflows = widths.pair > f32::from(spec.room.size.width) - 2. * spec.pad + 0.5;
-	let tall = window.with_element_namespace(spec.chat.clone(), |window| pair_tall(&spec, room_h, window, cx));
+	let tall = spec.tall;
 	let glass = tall.map(|tall| pair_glass(&spec, (tall, overflows), spec.right_room.shows() && spec.right.is_some(), cx));
 	let right_slot = glide_right_slot(spec.right_room, spec.right, cx);
 	let middle_slot = div()
@@ -280,7 +301,10 @@ fn pair_glass(spec: &ChatColumns<'_>, (tall, overflows): (f32, bool), right: boo
 	if right {
 		let share = spec.right_room.share;
 		let left = x0 + widths.chat + COL_GAP * share;
-		let cards = spec.right_scroll.and_then(slack).map_or(tall, |slack| tall - slack.max(0.));
+		let cards = match spec.right_cards_h {
+			Some(cards_h) => cards_h.min(tall),
+			None => spec.right_scroll.and_then(slack).map_or(tall, |slack| tall - slack.max(0.)),
+		};
 		glass.push(Rect { x0: left, x1: left + right_col_w(cx) * share, y0, y1: y0 + cards });
 	}
 	glass

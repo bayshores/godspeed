@@ -42,18 +42,72 @@ const WIDTH_SLACK: f32 = 8.;
 /// The longest title line, in characters.
 const LINE_CHARS: usize = 28;
 
-/// The arrowhead's height, its scale from its 104 unit drawing, and how far its tip runs past the
-/// line's end (the line stops at the head's notch).
+/// Gap between the cards above and the inline plan map card.
+pub(crate) const INLINE_MAP_GAP: f32 = 12.;
+/// Inner padding around the compact DAG inside the inline map's inset well.
+const INLINE_WELL_PAD: f32 = 12.;
+/// Minimum well height to reveal the inline map, and lower height to hide it (24 pt deadband).
+const SHOW_MIN_WELL_H: f32 = 108.;
+const HIDE_MIN_WELL_H: f32 = 84.;
+/// Upper cap on the inline map's well height so large diagrams stay balanced beside the chat.
+const MAX_WELL_H: f32 = 260.;
+/// Readability scale thresholds (with hysteresis) below which the inline map yields to the modal.
+const SHOW_MIN_SCALE: f32 = 0.55;
+const HIDE_MIN_SCALE: f32 = 0.50;
+
+/// The arrowhead's height, its scale from its 104 unit drawing, and how far its tip stays off the
+/// target box.
 const HEAD_H: f32 = 16. / 1.5;
-pub(crate) const HEAD_SCALE: f32 = HEAD_H / 104.;
-const HEAD_TIP_OVERHANG: f32 = (50.2 - 27.2) * HEAD_SCALE;
-/// How far the tip stays off the box it points at.
+const HEAD_SCALE: f32 = HEAD_H / 104.;
 const DOCK_GAP: f32 = 4. / 1.5;
 /// The straight run into the head.
 const STRAIGHT_RUN: f32 = 12.;
 /// The steepest a link may come into a box, off the face's perpendicular, before the head's barbs
 /// cross its tip.
 const ENTRY_LIMIT: f32 = 40. * std::f32::consts::PI / 180.;
+
+/// Arrow geometry parameters shared between full modal and compact inline layouts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ArrowStyle {
+	head_scale: f32,
+	dock_gap: f32,
+	straight_run: f32,
+}
+
+const FULL_ARROW: ArrowStyle = ArrowStyle { head_scale: HEAD_SCALE, dock_gap: DOCK_GAP, straight_run: STRAIGHT_RUN };
+const COMPACT_ARROW: ArrowStyle = ArrowStyle { head_scale: HEAD_SCALE * 0.8, dock_gap: 2.0, straight_run: 6.0 };
+
+/// Node and spacing geometry for the compact inline plan map in the right column.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct CompactMetrics {
+	pub(crate) node_w: f32,
+	pub(crate) node_h: f32,
+	pub(crate) node_sep: f32,
+	pub(crate) rank_sep: f32,
+}
+
+impl CompactMetrics {
+	/// Metrics derived from the active UI font size and step count so double-digit nodes never clip.
+	pub(crate) fn for_scale(font_size: f32, step_count: usize) -> Self {
+		let scale = (font_size / 15.).clamp(0.85, 1.35);
+		let base_w = if step_count >= 10 { 38. } else { 34. };
+		Self {
+			node_w: (base_w * scale).round(),
+			node_h: (26. * scale).round(),
+			node_sep: (12. * scale).round(),
+			rank_sep: (18. * scale).round(),
+		}
+	}
+}
+
+/// Fitted placement of a compact plan layout inside the right-column inline map well.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct InlineMapFit {
+	pub(crate) well_h: f32,
+	pub(crate) scale: f32,
+	pub(crate) offset_x: f32,
+	pub(crate) offset_y: f32,
+}
 
 /// The arrowhead, the long arrow's head from LaTeX, as `M`, `C` and `L` points in a 50.2 by 104 box,
 /// tip at (50.2, 52) and the notch's mouth at x 27.2.
@@ -107,15 +161,23 @@ pub(crate) struct LinkLine {
 	pub(crate) toward: P,
 }
 
-/// The whole diagram: a box per step (none for a step dagre could not place), the links, and the
-/// ink's extent from `origin`, which moves left or up only when a link bows past zero.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// The whole diagram: a box per step (none for a step dagre could not place), the links, the
+/// arrowhead scale matching its docked endpoints, and the ink's extent from `origin`, which moves
+/// left or up only when a link bows past zero.
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PlanLayout {
 	pub(crate) boxes: Vec<Option<StepBox>>,
 	pub(crate) links: Vec<LinkLine>,
 	pub(crate) origin: P,
 	pub(crate) width: f32,
 	pub(crate) height: f32,
+	pub(crate) head_scale: f32,
+}
+
+impl Default for PlanLayout {
+	fn default() -> Self {
+		Self { boxes: Vec::new(), links: Vec::new(), origin: (0., 0.), width: 0., height: 0., head_scale: HEAD_SCALE }
+	}
 }
 
 /// Greedy word wrap to lines of at most `LINE_CHARS`; a longer word is cut across lines. Nothing
@@ -177,17 +239,43 @@ pub(crate) fn plan_layout(
 	if titles.is_empty() {
 		return Ok(PlanLayout::default());
 	}
-	let mut g: Graph<NodeLabel, EdgeLabel, GraphLabel> = Graph::new(GraphOptions { multigraph: true, compound: false, ..Default::default() });
-	g.set_graph(GraphLabel { rankdir: RankDir::LR, nodesep: f64::from(NODE_SEP), ranksep: f64::from(RANK_SEP), marginx: 0., marginy: 0., ..Default::default() });
-	g.set_default_edge_label(EdgeLabel::default);
 	let lines: Vec<Vec<String>> = titles.iter().map(|t| wrap_title(t)).collect();
 	let sizes: Vec<(f32, f32)> = lines.iter().map(|l| node_size(l, metrics, &measure)).collect();
+	layout_nodes(&sizes, lines, links, (NODE_SEP, RANK_SEP), FULL_ARROW)
+}
+
+/// Places numbered compact nodes left to right for the inline right-column map, preserving the
+/// exact orientation of "The plan" modal.
+pub(crate) fn compact_plan_layout(
+	step_count: usize,
+	links: &[(usize, usize)],
+	metrics: CompactMetrics,
+) -> Result<PlanLayout, String> {
+	if step_count == 0 {
+		return Ok(PlanLayout { head_scale: COMPACT_ARROW.head_scale, ..PlanLayout::default() });
+	}
+	let sizes = vec![(metrics.node_w, metrics.node_h); step_count];
+	let lines = vec![Vec::new(); step_count];
+	layout_nodes(&sizes, lines, links, (metrics.node_sep, metrics.rank_sep), COMPACT_ARROW)
+}
+
+/// Shared dagre placement and curve routing for both the full modal and compact inline plan maps.
+fn layout_nodes(
+	sizes: &[(f32, f32)],
+	lines: Vec<Vec<String>>,
+	links: &[(usize, usize)],
+	(node_sep, rank_sep): (f32, f32),
+	arrow: ArrowStyle,
+) -> Result<PlanLayout, String> {
+	let mut g: Graph<NodeLabel, EdgeLabel, GraphLabel> = Graph::new(GraphOptions { multigraph: true, compound: false, ..Default::default() });
+	g.set_graph(GraphLabel { rankdir: RankDir::LR, nodesep: f64::from(node_sep), ranksep: f64::from(rank_sep), marginx: 0., marginy: 0., ..Default::default() });
+	g.set_default_edge_label(EdgeLabel::default);
 	for (at, &(w, h)) in sizes.iter().enumerate() {
 		g.set_node(at.to_string(), NodeLabel { width: f64::from(w), height: f64::from(h), ..Default::default() });
 	}
 	let mut routed: Vec<(usize, usize)> = Vec::new();
 	for &(from, to) in links {
-		if from < titles.len() && to < titles.len() && !routed.contains(&(from, to)) {
+		if from < sizes.len() && to < sizes.len() && !routed.contains(&(from, to)) {
 			g.set_edge(from.to_string(), to.to_string());
 			routed.push((from, to));
 		}
@@ -198,7 +286,7 @@ pub(crate) fn plan_layout(
 	}
 	let boxes: Vec<Option<StepBox>> = lines
 		.into_iter()
-		.zip(sizes)
+		.zip(sizes.iter().copied())
 		.enumerate()
 		.map(|(at, (l, (w, h)))| {
 			let node = g.node(&at.to_string())?;
@@ -210,7 +298,7 @@ pub(crate) fn plan_layout(
 	for (from, to) in routed {
 		let Some(edge) = g.edge(&from.to_string(), &to.to_string(), None) else { continue };
 		let route: Vec<P> = edge.points.iter().map(|p| (p.x as f32, p.y as f32)).collect();
-		let Some((path, end, toward)) = link_path(&route, boxes[to].as_ref()) else { continue };
+		let Some((path, end, toward)) = link_path(&route, boxes[to].as_ref(), arrow) else { continue };
 		links_out.push(LinkLine { from, to, path, end, toward });
 	}
 	let mut ink = Extent::default();
@@ -231,7 +319,43 @@ pub(crate) fn plan_layout(
 	let graph = g.graph();
 	let width = (graph.width as f32 - origin.0).max(ink.max.0 - origin.0).max(1.);
 	let height = (graph.height as f32 - origin.1).max(ink.max.1 - origin.1).max(1.);
-	Ok(PlanLayout { boxes, links: links_out, origin, width, height })
+	Ok(PlanLayout { boxes, links: links_out, origin, width, height, head_scale: arrow.head_scale })
+}
+
+/// Decides whether the compact inline plan map fits in `avail_card_h` (with hysteresis via
+/// `was_shown`) and returns its hug-content well height, scale, and centered diagram offset.
+pub(crate) fn inline_map_fit(
+	layout: &PlanLayout,
+	card_inner_w: f32,
+	avail_card_h: f32,
+	card_chrome_h: f32,
+	was_shown: bool,
+) -> Option<InlineMapFit> {
+	if layout.width <= 0. || layout.height <= 0. {
+		return None;
+	}
+	let avail_well_h = (avail_card_h - card_chrome_h).floor();
+	let min_well = if was_shown { HIDE_MIN_WELL_H } else { SHOW_MIN_WELL_H };
+	let min_scale = if was_shown { HIDE_MIN_SCALE } else { SHOW_MIN_SCALE };
+	if avail_well_h < min_well {
+		return None;
+	}
+	let inner_w = (card_inner_w - 2. * INLINE_WELL_PAD).max(1.);
+	let scale_w = (inner_w / layout.width).min(1.0);
+	let natural_well_h = (layout.height * scale_w).ceil() + 2. * INLINE_WELL_PAD;
+	let ideal_well_h = natural_well_h.clamp(SHOW_MIN_WELL_H, MAX_WELL_H);
+	let well_h = ideal_well_h.min(avail_well_h).floor().max(0.);
+	if well_h < min_well {
+		return None;
+	}
+	let inner_h = (well_h - 2. * INLINE_WELL_PAD).max(1.);
+	let scale = (inner_w / layout.width).min(inner_h / layout.height).min(1.0);
+	if scale < min_scale {
+		return None;
+	}
+	let offset_x = INLINE_WELL_PAD + ((inner_w - layout.width * scale) * 0.5).max(0.);
+	let offset_y = INLINE_WELL_PAD + ((inner_h - layout.height * scale) * 0.5).max(0.);
+	Some(InlineMapFit { well_h, scale, offset_x, offset_y })
 }
 
 #[derive(Default)]
@@ -259,16 +383,16 @@ fn face_normal(border: P, b: &StepBox) -> P {
 }
 
 /// The link along dagre's `route`, ending in a straight run whose end the head's mouth sits on, the
-/// tip `DOCK_GAP` off `target`'s face and coming in no steeper than `ENTRY_LIMIT`. Returns the path,
-/// its end and the way it points there.
-fn link_path(route: &[P], target: Option<&StepBox>) -> Option<(Vec<Seg>, P, P)> {
+/// tip `arrow.dock_gap` off `target`'s face and coming in no steeper than `ENTRY_LIMIT`. Returns
+/// the path, its end and the way it points there.
+fn link_path(route: &[P], target: Option<&StepBox>, arrow: ArrowStyle) -> Option<(Vec<Seg>, P, P)> {
 	let (&last, prev) = (route.last()?, route.get(route.len().checked_sub(2)?)?);
 	let len = (last.0 - prev.0).hypot(last.1 - prev.1).max(1e-6);
 	let (mut ux, mut uy) = ((last.0 - prev.0) / len, (last.1 - prev.1) / len);
 	let tip = match target {
 		Some(b) => {
 			let n = face_normal(last, b);
-			let tip = (last.0 + n.0 * DOCK_GAP, last.1 + n.1 * DOCK_GAP);
+			let tip = (last.0 + n.0 * arrow.dock_gap, last.1 + n.1 * arrow.dock_gap);
 			let (vx, vy) = (-ux, -uy);
 			let vn = vx * n.0 + vy * n.1;
 			if vn < ENTRY_LIMIT.cos() {
@@ -280,10 +404,14 @@ fn link_path(route: &[P], target: Option<&StepBox>) -> Option<(Vec<Seg>, P, P)> 
 			}
 			tip
 		}
-		None => (last.0 - ux * DOCK_GAP, last.1 - uy * DOCK_GAP),
+		None => (last.0 - ux * arrow.dock_gap, last.1 - uy * arrow.dock_gap),
 	};
-	let mouth = (tip.0 - ux * HEAD_TIP_OVERHANG, tip.1 - uy * HEAD_TIP_OVERHANG);
-	let run = (mouth.0 - ux * STRAIGHT_RUN, mouth.1 - uy * STRAIGHT_RUN);
+	let overhang = (50.2 - 27.2) * arrow.head_scale;
+	let mouth = (tip.0 - ux * overhang, tip.1 - uy * overhang);
+	// Clamp the straight run so short compact edges never push `run` behind `prev`.
+	let d_prev_mouth = (mouth.0 - prev.0).hypot(mouth.1 - prev.1);
+	let effective_run = arrow.straight_run.min(d_prev_mouth * 0.45);
+	let run = (mouth.0 - ux * effective_run, mouth.1 - uy * effective_run);
 	let mut points = route[..route.len() - 1].to_vec();
 	points.extend([run, mouth]);
 	Some((basis(&points), mouth, (ux, uy)))
@@ -380,5 +508,66 @@ mod tests {
 		}
 		assert!(layout.width >= boxes.iter().map(|b| b.x + b.w).fold(0., f32::max) - layout.origin.0);
 		assert_eq!(plan_layout(&[], &[], m, est_measure(8.5)).unwrap(), PlanLayout::default());
+	}
+
+	#[test]
+	fn compact_layout_routes_branching_links_monotonically_without_hairpin_kinks() {
+		let metrics = CompactMetrics::for_scale(15., 10);
+		// 10-step branching Calculus-like DAG with two forks/merges (7 ranks).
+		let links = [(0, 1), (1, 2), (1, 3), (2, 4), (3, 4), (4, 5), (4, 6), (5, 7), (6, 7), (7, 8), (8, 9)];
+		let layout = compact_plan_layout(10, &links, metrics).unwrap();
+		assert_eq!(layout.boxes.len(), 10);
+		assert_eq!(layout.links.len(), links.len());
+		for link in &layout.links {
+			let mut xs = Vec::new();
+			for seg in &link.path {
+				match *seg {
+					Seg::Move(p) | Seg::Line(p) => xs.push(p.0),
+					Seg::Cubic(a, b, c) => xs.extend([a.0, b.0, c.0]),
+				}
+			}
+			assert!(xs.windows(2).all(|pair| pair[1] >= pair[0] - 0.1), "compact LR link {}->{} reversed horizontally (hairpin kink): {xs:.2?}", link.from, link.to);
+		}
+		// Fits comfortably inline inside a 336 pt inner card width with 300 pt room below.
+		let fit = inline_map_fit(&layout, 336., 300., 84., false).expect("10-step branching plan should fit inline");
+		assert!(fit.scale >= SHOW_MIN_SCALE, "10-step scale {:.2} dropped below readability floor", fit.scale);
+		assert!(fit.well_h >= SHOW_MIN_WELL_H && fit.well_h <= MAX_WELL_H);
+	}
+
+	#[test]
+	fn compact_nine_rank_ten_step_plan_still_fits_inline() {
+		let metrics = CompactMetrics::for_scale(15., 10);
+		// 10 steps with a single fork -> 9 ranks wide (worst-case 10-step branching plan).
+		let links = [(0, 1), (1, 2), (2, 3), (3, 4), (3, 5), (4, 6), (5, 6), (6, 7), (7, 8), (8, 9)];
+		let layout = compact_plan_layout(10, &links, metrics).unwrap();
+		let fit = inline_map_fit(&layout, 336., 280., 84., false).expect("9-rank 10-step plan must fit inline");
+		assert!(fit.scale >= SHOW_MIN_SCALE, "9-rank 10-step scale {:.2} fell below {SHOW_MIN_SCALE}", fit.scale);
+	}
+
+	#[test]
+	fn inline_map_fit_hugs_small_plans_caps_tall_ones_and_keeps_hysteresis_deadband() {
+		let diamond = compact_plan_layout(4, &[(0, 1), (0, 2), (1, 3), (2, 3)], CompactMetrics::for_scale(15., 4)).unwrap();
+		// A 4-step diamond hugs SHOW_MIN_WELL_H instead of stretching into a giant hollow box.
+		let roomy = inline_map_fit(&diamond, 336., 500., 84., false).unwrap();
+		assert_eq!(roomy.well_h, SHOW_MIN_WELL_H);
+		assert_eq!(roomy.scale, 1.0);
+
+		// Deadband between HIDE_MIN_WELL_H (84) and SHOW_MIN_WELL_H (108): 96 pt stays hidden when
+		// closed, and stays visible when already open.
+		assert!(inline_map_fit(&diamond, 336., 84. + 96., 84., false).is_none(), "must stay hidden inside deadband when closed");
+		assert!(inline_map_fit(&diamond, 336., 84. + 96., 84., true).is_some(), "must stay shown inside deadband when already open");
+		assert!(inline_map_fit(&diamond, 336., 84. + 80., 84., true).is_none(), "must hide below HIDE_MIN_WELL_H");
+
+		// A very tall multi-branch diagram caps at MAX_WELL_H even with huge available room.
+		let tall_layout = PlanLayout { width: 200., height: 420., ..PlanLayout::default() };
+		let capped = inline_map_fit(&tall_layout, 336., 700., 84., false).unwrap();
+		assert_eq!(capped.well_h, MAX_WELL_H);
+
+		// A very long 16-step branching plan drops below SHOW_MIN_SCALE and falls back to the modal.
+		let mut long_links: Vec<(usize, usize)> = (0..14).map(|i| (i, i + 1)).collect();
+		long_links.push((2, 15));
+		long_links.push((15, 4));
+		let long_layout = compact_plan_layout(16, &long_links, CompactMetrics::for_scale(15., 16)).unwrap();
+		assert!(inline_map_fit(&long_layout, 336., 400., 84., false).is_none(), "16-step 15-rank plan should fall back to header button");
 	}
 }

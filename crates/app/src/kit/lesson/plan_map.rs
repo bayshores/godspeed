@@ -5,22 +5,28 @@
 
 use std::rc::Rc;
 
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, FontWeight, Global, Hsla, PathBuilder, Pixels, Point, SharedString, TestSupportExt as _, Window, canvas, div, point, px};
+use gpui_kit::{AnyElement, App, ElementId, Entity, FontWeight, Global, Hsla, MouseButton, PathBuilder, Pixels, Point, SharedString, TestSupportExt as _, Window, canvas, div, point, px};
 
 use super::plan::PlanAt;
 use crate::derive::P;
-use crate::derive::plan_map::{ARROW_HEAD, HEAD_MOUTH, HEAD_SCALE, NodeMetrics, PlanLayout, Seg, StepBox, plan_branches, plan_layout};
+use crate::derive::plan_map::{ARROW_HEAD, CompactMetrics, HEAD_MOUTH, InlineMapFit, NodeMetrics, PlanLayout, Seg, StepBox, compact_plan_layout, plan_branches, plan_layout};
 use crate::kit::dialog::{self, Card, Open};
 use crate::kit::glass;
 use crate::kit::keys::{Key, KeyKind};
+use crate::kit::one_window::files_column::KeyCallback;
+use crate::kit::one_window::right_plan::RightPlanStep;
 use crate::kit::pan_zoom::{FitPicture, FitView, fit_view_with_overlay};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
-use crate::kit::words::{Role, Words, medium_width_of};
+use crate::kit::sheet::{inset, sheet};
+use crate::kit::words::{Role, Words, medium_width_of, tip};
+use crate::kit::writing_row::OnPress;
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::glass::Glass;
+use crate::look::tint::{mix, over};
 use crate::magnifier::{Camera, Room};
 use crate::pages::lesson::{Enlarged, LessonPage};
 use crate::records::lesson::StepJump;
@@ -38,6 +44,34 @@ type Laid = (Vec<SharedString>, Vec<(usize, usize)>, u32, Result<Rc<PlanLayout>,
 struct Layouts(Vec<Laid>);
 
 impl Global for Layouts {}
+
+/// Cached compact inline dagre layouts keyed by step count, links, and UI font size bits.
+type CompactLaid = (usize, Vec<(usize, usize)>, u32, Result<Rc<PlanLayout>, String>);
+
+#[derive(Default)]
+struct CompactLayouts(Vec<CompactLaid>);
+
+impl Global for CompactLayouts {}
+
+/// Returns the cached compact LR layout for the inline right-column plan map.
+pub(crate) fn compact_layout_of(step_count: usize, links: &[(usize, usize)], cx: &mut App) -> Result<Rc<PlanLayout>, String> {
+	let font_size = f32::from(cx.look().tokens.type_.ui.size);
+	let size_bits = font_size.to_bits();
+	{
+		let kept = cx.default_global::<CompactLayouts>();
+		if let Some((_, _, _, layout)) = kept.0.iter().find(|(n, l, sb, _)| *n == step_count && l == links && *sb == size_bits) {
+			return layout.clone();
+		}
+	}
+	let metrics = CompactMetrics::for_scale(font_size, step_count);
+	let built = compact_plan_layout(step_count, links, metrics).map(Rc::new);
+	let kept = cx.default_global::<CompactLayouts>();
+	if kept.0.len() >= 8 {
+		drop(kept.0.remove(0));
+	}
+	kept.0.push((step_count, links.to_vec(), size_bits, built.clone()));
+	built
+}
 
 fn layout_of(
 	titles: &[SharedString],
@@ -149,7 +183,10 @@ pub(crate) fn plan_dialog(
 				let spec = FitPicture { name: "plan-popup", size, fit_tip: "Fit plan to screen", height, fill: well, on_popup: true };
 				let links_layout = layout.clone();
 				let links_status = status.clone();
-				let drawing = canvas(|_, _, _| (), move |bounds, (), window, cx| paint_links(&links_layout, &links_status, bounds.origin, window, cx)).size_full();
+				let drawing = canvas(|_, _, _| (), move |bounds, (), window, cx| {
+					paint_links_scaled(&links_layout, &links_status, bounds.origin + point(px(GRAPH_PAD), px(GRAPH_PAD)), 1.0, window, cx);
+				})
+				.size_full();
 				let node_titles: Vec<SharedString> = steps.titles.to_vec();
 				let node_jumps: Vec<Option<StepJump>> = steps.jumps.to_vec();
 				let accent = steps.color;
@@ -273,24 +310,220 @@ fn plan_node(at: usize, b: &StepBox, draw: &NodeDraw<'_>, cx: &App) -> AnyElemen
 	holder.child(key).into_any_element()
 }
 
-/// Paints only the connecting links and arrowheads (2 px strokes, bar-dark edge contrast).
-fn paint_links(layout: &PlanLayout, status: &[Status], corner: Point<Pixels>, window: &mut Window, cx: &mut App) {
+/// Inputs for the compact inline plan map card shown below the right-column Plan card.
+pub(crate) struct InlinePlanMap<'a> {
+	pub(crate) layout: &'a Rc<PlanLayout>,
+	pub(crate) fit: InlineMapFit,
+	pub(crate) steps: &'a [RightPlanStep],
+	pub(crate) accent: Hsla,
+	pub(crate) hovered: &'a Entity<Option<usize>>,
+	pub(crate) on_expand: Option<OnPress>,
+	pub(crate) on_jump: Option<KeyCallback>,
+	/// True while fading out so its Enlarge key uses an inert non-`ctl:` id and never collides
+	/// with the live `Plan map` button that just appeared in the Plan header.
+	pub(crate) leaving: bool,
+}
+
+/// Renders the inline right-column `Plan map` card: `Plan map` heading + `Enlarge` tile above a
+/// hug-content inset well holding the scaled LR DAG, with bidirectional hover highlight and
+/// click-to-jump on visited steps.
+pub(crate) fn inline_plan_map_card(spec: InlinePlanMap<'_>, cx: &App) -> AnyElement {
+	let (one, two, key_ink) = {
+		let tokens = &cx.look().tokens;
+		// Lift key text only on the lightest looks so Enlarge keeps 4.5 contrast over tile glass.
+		let key_ink = tokens.panel_ink(tokens.text.one, tokens.glass.panel.fill, tokens.surface.hover);
+		(tokens.text.one, tokens.text.two, key_ink)
+	};
+	let key_id = if spec.leaving { ElementId::Name("ow-right:plan-map-open-leaving".into()) } else { ctl("lesson", "plan-map-open") };
+	let label_thing = if spec.leaving { "plan-map-label-leaving" } else { "plan-map-label" };
+	let head_thing = if spec.leaving { "plan-map-head-leaving" } else { "plan-map-head" };
+
+	let mut enlarge = Key::new(key_id, KeyKind::Tile)
+		.snug()
+		.px(px(10.))
+		.gap(px(6.))
+		.child(Icon::new(IconName::Maximize).size(px(13.)).text_color(two))
+		.child(Words::new("Enlarge", Role::Key, key_ink).named("lesson", label_thing));
+	if !spec.leaving
+		&& let Some(on_expand) = spec.on_expand.clone()
+	{
+		enlarge = enlarge.on_click(move |_, window, cx| on_expand(window, cx));
+	}
+
+	let head = h_flex()
+		.w_full()
+		.items_center()
+		.justify_between()
+		.gap(px(8.))
+		.child(div().flex_none().child(Words::new("Plan map", Role::Section, one).named("ow-right", head_thing)))
+		.child(enlarge);
+
+	let status: Vec<Status> = spec
+		.steps
+		.iter()
+		.map(|step| {
+			if step.current {
+				Status::Current
+			} else if step.done {
+				Status::Visited
+			} else {
+				Status::Upcoming
+			}
+		})
+		.collect();
+
+	let fit = spec.fit;
+	let links_layout = spec.layout.clone();
+	let links_status = status.clone();
+	let links_canvas = canvas(|_, _, _| (), move |bounds, (), window, cx| {
+		paint_links_scaled(&links_layout, &links_status, bounds.origin + point(px(fit.offset_x), px(fit.offset_y)), fit.scale, window, cx);
+	})
+	.size_full();
+
+	let hovered_step = *spec.hovered.read(cx);
+	let nodes: Vec<AnyElement> = spec
+		.layout
+		.boxes
+		.iter()
+		.enumerate()
+		.filter_map(|(at, maybe_box)| {
+			let b = maybe_box.as_ref()?;
+			let step = spec.steps.get(at)?;
+			let here = status.get(at).copied().unwrap_or(Status::Upcoming);
+			Some(inline_node(at, b, step, here, hovered_step == Some(at), &spec, cx))
+		})
+		.collect();
+
+	let well = inset(cx)
+		.id(reg("ow-right:plan-map-canvas"))
+		.w_full()
+		.h(px(fit.well_h))
+		.relative()
+		.overflow_hidden()
+		.child(links_canvas)
+		.child(div().absolute().inset_0().children(nodes))
+		.test_support();
+
+	sheet(cx)
+		.id(reg("ow-right:plan-map"))
+		.w_full()
+		.p(px(16.))
+		.gap(px(10.))
+		.flex()
+		.flex_col()
+		.child(head)
+		.child(well)
+		.test_support()
+		.into_any_element()
+}
+
+/// One compact node inside the inline plan map well: plain `div` (never `ctl:`), matching the Plan
+/// card and modal status hierarchy, with tooltip, bidirectional hover highlight, and click-to-jump
+/// on visited steps.
+fn inline_node(
+	at: usize,
+	b: &StepBox,
+	step: &RightPlanStep,
+	here: Status,
+	is_hovered: bool,
+	spec: &InlinePlanMap<'_>,
+	cx: &App,
+) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let fit = spec.fit;
+	let x = fit.offset_x + (b.x - spec.layout.origin.0) * fit.scale;
+	let y = fit.offset_y + (b.y - spec.layout.origin.1) * fit.scale;
+	let w = b.w * fit.scale;
+	let h = b.h * fit.scale;
+	let radius = px((6. * fit.scale).clamp(4., 8.));
+	let num_px = (12. * fit.scale).clamp(10.5, 13.);
+
+	let (base_bg, bar_color, text_ink, weight) = match here {
+		Status::Current => (mix(tokens.surface.selected, spec.accent, 0.36), spec.accent, tokens.text.one, FontWeight::MEDIUM),
+		Status::Visited => (tokens.surface.selected, tokens.text.one, tokens.text.one, FontWeight::NORMAL),
+		Status::Upcoming => (tokens.surface.placeholder, tokens.bar.edge, tokens.text.two, FontWeight::NORMAL),
+	};
+	let bg = if is_hovered { over(tokens.surface.hover, base_bg) } else { base_bg };
+	let show_check = here == Status::Visited && w >= 34.;
+	let check = show_check.then(|| PixelIcon::new(PixelGlyph::Check).size(px((10. * fit.scale).clamp(8., 11.))).color(text_ink));
+	// Inset rounded status pill so GPUI's box-clip never leaks square corners on compact nodes.
+	let left_bar = div().absolute().left(px(2.)).top(px(3.)).bottom(px(3.)).w(px(2.5)).rounded_full().bg(bar_color);
+
+	let num = div()
+		.font_family(tokens.fonts.ui)
+		.font_features(Role::Count.features())
+		.text_size(px(num_px))
+		.line_height(px(num_px * 1.15))
+		.font_weight(weight)
+		.text_color(text_ink)
+		.child((at + 1).to_string());
+
+	let tip_text: SharedString = match step.graded_right {
+		Some((right, graded)) => format!("{}, {right} of {graded} right", step.title).into(),
+		None => step.title.clone(),
+	};
+	let hovered = spec.hovered.clone();
+	let jump = (here == Status::Visited && !spec.leaving)
+		.then(|| step.jump_to.clone().zip(spec.on_jump.clone()))
+		.flatten();
+
+	let mut node = h_flex()
+		.id(ElementId::Name(format!("ow-right-map-node-{at}").into()))
+		.absolute()
+		.left(px(x))
+		.top(px(y))
+		.w(px(w))
+		.h(px(h))
+		.pl(px(2.))
+		.items_center()
+		.justify_center()
+		.gap(px(2.))
+		.rounded(radius)
+		.bg(bg)
+		.overflow_hidden()
+		.child(left_bar)
+		.children(check)
+		.child(num)
+		.tooltip(move |window, cx| tip(tip_text.clone(), window, cx))
+		.on_hover(move |over, _, cx| {
+			let next = if *over { Some(at) } else if *hovered.read(cx) == Some(at) { None } else { return };
+			if *hovered.read(cx) != next {
+				hovered.update(cx, |slot, cx| {
+					*slot = next;
+					cx.notify();
+				});
+			}
+		});
+
+	if let Some((target, on_jump)) = jump {
+		node = node.cursor_pointer().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(move |_, window, cx| {
+			on_jump(target.clone(), window, cx);
+		});
+	}
+
+	node.test_support().into_any_element()
+}
+
+/// Paints connecting links and arrowheads at `origin` scaled by `scale` (shared by modal and inline map).
+fn paint_links_scaled(layout: &PlanLayout, status: &[Status], origin: Point<Pixels>, scale: f32, window: &mut Window, cx: &mut App) {
 	let (traversed, upcoming_ink) = {
 		let bar = &cx.look().tokens.bar;
 		(bar.muted, bar.edge)
 	};
-	let to = |p: P| corner + point(px(p.0 - layout.origin.0 + GRAPH_PAD), px(p.1 - layout.origin.1 + GRAPH_PAD));
+	let to = |p: P| origin + point(px((p.0 - layout.origin.0) * scale), px((p.1 - layout.origin.1) * scale));
 	let upcoming = |at: usize| status.get(at) == Some(&Status::Upcoming);
+	let stroke_w = px((2.0 * scale).clamp(1.25, 2.0));
+	let head_scale = layout.head_scale;
 	for link in &layout.links {
 		let color = if upcoming(link.from) || upcoming(link.to) { upcoming_ink } else { traversed };
-		let mut line = PathBuilder::stroke(px(2.));
+		let mut line = PathBuilder::stroke(stroke_w);
 		trace(&mut line, link.path.iter().copied(), to);
 		if let Ok(line) = line.build() {
 			window.paint_path(line, color);
 		}
 		let (ux, uy) = link.toward;
 		let head = |p: P| {
-			let (x, y) = ((p.0 - HEAD_MOUTH.0) * HEAD_SCALE, (p.1 - HEAD_MOUTH.1) * HEAD_SCALE);
+			let (x, y) = ((p.0 - HEAD_MOUTH.0) * head_scale, (p.1 - HEAD_MOUTH.1) * head_scale);
 			(link.end.0 + x * ux - y * uy, link.end.1 + x * uy + y * ux)
 		};
 		let mut shape = PathBuilder::fill();

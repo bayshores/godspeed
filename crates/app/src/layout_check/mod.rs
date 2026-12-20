@@ -45,6 +45,7 @@ mod screens_diagrams;
 mod screens_fields;
 mod screens_files;
 mod screens_ideas;
+mod screens_inline_plan_map;
 mod screens_first_run;
 mod screens_graph;
 mod screens_graph_facts;

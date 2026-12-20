@@ -3,6 +3,7 @@
 //! something) with `motion::fill::sliding`, status-colored badges, smooth non-blanking tab body
 //! entrance settle (`0.45 -> 1.0`, `4 -> 0 pt`), and fading `motion::inert` `Plan` tab on `End plan`.
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -11,7 +12,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Pixels, Role as A11yRole, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::right_file::{RightFileData, right_file_view};
-use super::right_plan::{RightPlanData, right_kept_card, right_plan_tab_body};
+use super::right_plan::{PlanRoom, RightPlanData, right_kept_card, right_plan_tab_body};
 use crate::kit::corner_room;
 use crate::kit::changing::crossing;
 use crate::kit::keys::{Key, KeyKind};
@@ -54,6 +55,25 @@ pub(crate) struct RightWorkspaceModel<'a> {
 	pub(crate) on_select_tab: OnSelectRightTab,
 	pub(crate) scroll: &'a ScrollHandle,
 	pub(crate) scrollable: bool,
+	/// Available height of the scrollable Plan tab viewport (`tall - switcher_and_gap`), or `None`
+	/// on unseen Frame 0 or non-scrollable probes.
+	pub(crate) plan_viewport_h: Option<f32>,
+	/// Chat-scoped measured height of non-map cards in the Plan tab (never includes inline map).
+	pub(crate) non_map_h: Option<&'a Rc<Cell<Option<f32>>>>,
+	/// Output: height occupied by the inline plan map this frame for `pair_glass`.
+	pub(crate) inline_map_h: Option<&'a Cell<f32>>,
+}
+
+/// Height taken by the right-column mode switcher plus the gap beneath it (`0` when `< 2` tabs).
+pub(crate) fn right_switcher_height(has_plan: bool, has_file: bool, has_deadlines: bool, cx: &App) -> f32 {
+	let count = usize::from(has_plan) + usize::from(has_file) + usize::from(has_deadlines);
+	if count >= 2 { f32::from(cx.look().tokens.size.key) + 8. + 10. } else { 0. }
+}
+
+/// Bottom padding added inside `scrollable_cards` (`24 + corner_room::height`).
+pub(crate) fn right_cards_bottom_pad(scrollable: bool, cx: &App) -> f32 {
+	let corner_h = if scrollable { f32::from(corner_room::height(cx)) } else { 0. };
+	24. + corner_h
 }
 
 #[derive(Default)]
@@ -186,30 +206,40 @@ pub(crate) fn right_workspace_column(model: RightWorkspaceModel<'_>, window: &mu
 		)
 	});
 
+	let bottom_pad = right_cards_bottom_pad(model.scrollable, cx);
+	let plan_room = |leaving: bool| PlanRoom {
+		viewport_h: model.plan_viewport_h,
+		bottom_pad,
+		scrollable: model.scrollable,
+		leaving,
+		non_map_h: model.non_map_h,
+		inline_map_h: model.inline_map_h,
+	};
 	let body: AnyElement = match (target_tab, &model.open_file, has_live_plan) {
 		(RightTab::Plan, _, false) if let Some((plan, opacity)) = leaving_plan => {
-			let content = right_plan_tab_body(None, Some(plan), model.kept, model.space_color, window, cx);
-			let scrolled = scrollable_cards(content, model.scroll, model.scrollable, cx);
-			wrap_swapped(scrolled, *opacity, px(0.), model.scrollable)
+			let content = right_plan_tab_body(None, Some(plan), model.kept, model.space_color, plan_room(true), window, cx);
+			wrap_swapped(scrollable_cards(content, model.scroll, model.scrollable, cx), *opacity, px(0.), model.scrollable)
 		}
 		(RightTab::File, Some(file), _) => {
-			let view = right_file_view(file, model.space_color, model.scrollable, window, cx);
-			wrap_swapped(view, body_opacity, body_top, model.scrollable)
+			if let Some(cell) = model.inline_map_h {
+				cell.set(0.);
+			}
+			wrap_swapped(right_file_view(file, model.space_color, model.scrollable, window, cx), body_opacity, body_top, model.scrollable)
 		}
 		(RightTab::Plan, _, true) => {
-			let content = right_plan_tab_body(model.problem, model.plan.as_ref(), model.kept, model.space_color, window, cx);
-			let scrolled = scrollable_cards(content, model.scroll, model.scrollable, cx);
-			wrap_swapped(scrolled, body_opacity, body_top, model.scrollable)
+			let content = right_plan_tab_body(model.problem, model.plan.as_ref(), model.kept, model.space_color, plan_room(model.leaving), window, cx);
+			wrap_swapped(scrollable_cards(content, model.scroll, model.scrollable, cx), body_opacity, body_top, model.scrollable)
 		}
 		_ => {
+			if let Some(cell) = model.inline_map_h {
+				cell.set(0.);
+			}
 			// Preserve earned kept takeaways at the top of Deadlines once a plan ends.
-			let kept_top = (!has_live_plan).then(|| right_kept_card(model.kept, window, cx)).flatten();
-			let combined = match kept_top {
+			let combined = match (!has_live_plan).then(|| right_kept_card(model.kept, window, cx)).flatten() {
 				Some(kept_card) => v_flex().w_full().gap(px(12.)).child(kept_card).child(model.deadlines_body).into_any_element(),
 				None => model.deadlines_body,
 			};
-			let scrolled = scrollable_cards(combined, model.scroll, model.scrollable, cx);
-			wrap_swapped(scrolled, body_opacity, body_top, model.scrollable)
+			wrap_swapped(scrollable_cards(combined, model.scroll, model.scrollable, cx), body_opacity, body_top, model.scrollable)
 		}
 	};
 

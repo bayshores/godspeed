@@ -1,24 +1,31 @@
 //! Right-column `Plan` tab: the open problem's card, the `Plan` card (vertical step list or
-//! homework problem list with `Plan map` and `End plan`) and the hug-content `Kept` takeaways card.
+//! homework problem list with optional `Plan map` fallback and `End plan`), the hug-content `Kept`
+//! takeaways card, and the inline branching `Plan map` card when room below fits cleanly.
+
+use std::cell::Cell;
+use std::rc::Rc;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Hsla, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, ElementId, Entity, Hsla, Pixels, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::files_column::KeyCallback;
+use super::right_col_w;
+use crate::derive::plan_map::{INLINE_MAP_GAP, InlineMapFit, PlanLayout, inline_map_fit, plan_branches};
 use crate::kit::changing::crossing;
 use crate::kit::keys::{Key, KeyKind};
+use crate::kit::lesson::plan_map::{InlinePlanMap, compact_layout_of, inline_plan_map_card};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::sheet::{inset, sheet};
 use crate::kit::tool_words::tool_words;
-use crate::kit::words::{Role, Words};
+use crate::kit::words::{Role, Words, width_of};
 use crate::kit::writing_row::OnPress;
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::tint::mix;
 use crate::motion::fill::sliding;
 use crate::motion::room::Presence;
-use crate::motion::{Travel, to};
+use crate::motion::{Travel, redraw_next_frame, to};
 use crate::records::lesson::KeptItem;
 
 /// One step rendered inside the right-column `Plan` card.
@@ -45,14 +52,14 @@ pub(crate) struct RightHomeworkItem {
 #[derive(Clone)]
 pub(crate) struct RightPlanData {
 	pub(crate) steps: Vec<RightPlanStep>,
+	/// Directed prerequisite links between step indices (used to decide branching and draw the map).
+	pub(crate) links: Vec<(usize, usize)>,
 	pub(crate) done: usize,
 	pub(crate) total: usize,
 	pub(crate) current: Option<usize>,
 	pub(crate) is_homework: bool,
 	pub(crate) problems: Vec<RightHomeworkItem>,
 	pub(crate) problems_blocked: Option<&'static str>,
-	/// Show the `Plan map` button when the plan has branching links.
-	pub(crate) show_map: bool,
 	pub(crate) busy: bool,
 	pub(crate) on_map: Option<OnPress>,
 	pub(crate) on_end_plan: Option<OnPress>,
@@ -61,6 +68,11 @@ pub(crate) struct RightPlanData {
 }
 
 impl RightPlanData {
+	/// True when this study plan branches (and is not a homework problem list).
+	pub(crate) fn branches(&self) -> bool {
+		!self.is_homework && plan_branches(self.steps.len(), &self.links)
+	}
+
 	/// Compact `done/total` progress badge for the `Plan` switcher tab, when counts exist.
 	pub(crate) fn badge_text(&self) -> Option<SharedString> {
 		let (done, total) = if self.is_homework && !self.problems.is_empty() {
@@ -82,33 +94,186 @@ impl RightPlanData {
 	}
 }
 
-/// Renders the `Plan` tab body: the open problem's card, the `Plan` card, and the `Kept` card
-/// beneath them, whose room opens as the first takeaway is kept and the card fades in once it is
-/// open; as the last goes the card fades out and then its room shuts (`motion/room.rs`).
-pub(crate) fn right_plan_tab_body(problem: Option<AnyElement>, plan: Option<&RightPlanData>, kept: &[KeptItem], space_color: Option<usize>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let id = ElementId::Name("ow-right:kept-room".into());
-	let room = Presence::of(&id, !kept.is_empty(), window, cx);
-	// A card on its way out keeps the takeaways it had, held only when they change.
-	let last = window.use_keyed_state("ow-right:kept-last", cx, |_, _| Vec::<KeptItem>::new());
-	if !kept.is_empty() && last.read(cx).as_slice() != kept {
-		last.update(cx, |last, _| *last = kept.to_vec());
-	}
-	let going = (kept.is_empty() && room.drawn()).then(|| last.read(cx).clone());
-	let items = if kept.is_empty() { going.as_deref().unwrap_or_default() } else { kept };
-	let kept = room.drawn().then(|| right_kept_card(items, window, cx)).flatten().and_then(|card| room.row(&id, px(12.), card, window, cx));
-	v_flex().w_full().gap(px(12.)).children(problem).children(plan.map(|plan| right_plan_card(plan, space_color, window, cx))).children(kept).into_any_element()
+/// Viewport room and measurement hooks for the inline plan map inside `right_plan_tab_body`.
+pub(crate) struct PlanRoom<'a> {
+	/// Available height for the scrollable Plan body (`tall - switcher_and_gap`), or `None` on
+	/// unseen Frame 0 or non-scrollable test probes.
+	pub(crate) viewport_h: Option<f32>,
+	/// Bottom scroll padding (`24 + corner_room::height`) kept clear below the last card.
+	pub(crate) bottom_pad: f32,
+	/// True when the right column scrolls inside a fixed viewport height.
+	pub(crate) scrollable: bool,
+	/// True while the whole right column glides shut (`End plan`); freezes inline map visibility.
+	pub(crate) leaving: bool,
+	/// Measured height of `[problem, Plan, Kept]` (excluding the inline map), updated on prepaint.
+	pub(crate) non_map_h: Option<&'a Rc<Cell<Option<f32>>>>,
+	/// Output: height currently occupied by the inline map (`gap + card`) for `pair_glass`.
+	pub(crate) inline_map_h: Option<&'a Cell<f32>>,
 }
 
-/// Renders the hug-content `Plan` card (`Step N` header, optional `Plan map`,
+/// Snapshot kept while the inline map card fades out so its diagram stays still during exit.
+#[derive(Clone)]
+struct FrozenInlineMap {
+	layout: Rc<PlanLayout>,
+	fit: InlineMapFit,
+	steps: Vec<RightPlanStep>,
+	accent: Hsla,
+}
+
+/// Renders the `Plan` tab body: the open problem's card, the `Plan` card, and the `Kept` card
+/// inside one measured `non_map_stack`, followed by the inline branching `Plan map` card when
+/// vertical room below permits (otherwise falling back to the `Plan map` button in `Plan` header).
+pub(crate) fn right_plan_tab_body(
+	problem: Option<AnyElement>,
+	plan: Option<&RightPlanData>,
+	kept: &[KeptItem],
+	space_color: Option<usize>,
+	plan_room: PlanRoom<'_>,
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyElement {
+	let kept_id = ElementId::Name("ow-right:kept-room".into());
+	let kept_presence = Presence::of(&kept_id, !kept.is_empty(), window, cx);
+	// A card on its way out keeps the takeaways it had, held only when they change.
+	let last_kept = window.use_keyed_state("ow-right:kept-last", cx, |_, _| Vec::<KeptItem>::new());
+	if !kept.is_empty() && last_kept.read(cx).as_slice() != kept {
+		last_kept.update(cx, |last, _| *last = kept.to_vec());
+	}
+	let going = (kept.is_empty() && kept_presence.drawn()).then(|| last_kept.read(cx).clone());
+	let items = if kept.is_empty() { going.as_deref().unwrap_or_default() } else { kept };
+	let kept_el = kept_presence
+		.drawn()
+		.then(|| right_kept_card(items, window, cx))
+		.flatten()
+		.and_then(|card| kept_presence.row(&kept_id, px(12.), card, window, cx));
+
+	let hovered_step = window.use_keyed_state("ow-right:hovered-step", cx, |_, _| None::<usize>);
+	let (show_header_map_btn, inline_map_el, occupied_h) = inline_map_slot(plan, space_color, &plan_room, &hovered_step, window, cx);
+	if let Some(cell) = plan_room.inline_map_h {
+		cell.set(occupied_h);
+	}
+
+	let non_map_stack = v_flex()
+		.w_full()
+		.gap(px(12.))
+		.children(problem)
+		.children(plan.map(|plan| right_plan_card(plan, space_color, show_header_map_btn, &hovered_step, window, cx)))
+		.children(kept_el);
+
+	let measured_non_map: AnyElement = if let Some(non_map_cell) = plan_room.non_map_h.cloned() {
+		div()
+			.w_full()
+			.on_children_prepainted(move |children, window, _| {
+				let Some(h) = children.first().map(|child| f32::from(child.size.height)) else { return };
+				if non_map_cell.get().is_none_or(|prev| (prev - h).abs() > 0.5) {
+					non_map_cell.set(Some(h));
+					redraw_next_frame(window);
+				}
+			})
+			.child(non_map_stack)
+			.into_any_element()
+	} else {
+		non_map_stack.into_any_element()
+	};
+
+	v_flex().w_full().gap(px(INLINE_MAP_GAP)).child(measured_non_map).children(inline_map_el).into_any_element()
+}
+
+/// Evaluates whether the inline plan map fits in the available room below `non_map_stack`, builds
+/// its `Presence`-glided card (or frozen exit copy), and returns `(show_header_map_btn, card, occupied_h)`.
+fn inline_map_slot(
+	plan: Option<&RightPlanData>,
+	space_color: Option<usize>,
+	plan_room: &PlanRoom<'_>,
+	hovered_step: &Entity<Option<usize>>,
+	window: &mut Window,
+	cx: &mut App,
+) -> (bool, Option<AnyElement>, f32) {
+	let was_shown = window.use_keyed_state("ow-right:plan-map-shown", cx, |_, _| false);
+	let frozen_map = window.use_keyed_state("ow-right:plan-map-frozen", cx, |_, _| None::<FrozenInlineMap>);
+	let (card_chrome_h, card_inner_w, accent) = {
+		let tokens = &cx.look().tokens;
+		let head_h = f32::from(tokens.size.key).max(f32::from(tokens.type_.section.line));
+		// 16 top + 16 bottom + 10 gap + head + 2 pt cushion so subpixel rounding never overflows.
+		let chrome = (32. + 10. + head_h + 2.).ceil();
+		let inner_w = (right_col_w(cx) - 32.).max(1.);
+		let accent = space_color.map_or(tokens.text.one, |i| tokens.spaces[i % tokens.spaces.len()].fill);
+		(chrome, inner_w, accent)
+	};
+	let branches = plan.is_some_and(RightPlanData::branches);
+	let frozen_card = |frozen: &FrozenInlineMap, cx: &App| {
+		inline_plan_map_card(
+			InlinePlanMap { layout: &frozen.layout, fit: frozen.fit, steps: &frozen.steps, accent: frozen.accent, hovered: hovered_step, on_expand: None, on_jump: None, leaving: true },
+			cx,
+		)
+	};
+	if plan_room.leaving {
+		let prev_shown = *was_shown.read(cx);
+		if prev_shown && let Some(frozen) = frozen_map.read(cx).clone() {
+			return (false, Some(frozen_card(&frozen, cx)), INLINE_MAP_GAP + card_chrome_h + frozen.fit.well_h);
+		}
+		return (branches && !prev_shown, None, 0.);
+	}
+	if !plan_room.scrollable {
+		return (branches, None, 0.);
+	}
+	let (Some(viewport_h), Some(non_map_h)) = (plan_room.viewport_h, plan_room.non_map_h.and_then(|c| c.get())) else {
+		// Unseen Frame 0 or 1-frame initial tab measurement: suppress fallback header button flash
+		// and defer `Presence::of` until measured so Frame 1 starts at rest in the true state.
+		return (false, None, 0.);
+	};
+	let avail_card_h = (viewport_h - non_map_h - plan_room.bottom_pad - INLINE_MAP_GAP).max(0.).floor();
+	let prev_shown = *was_shown.read(cx);
+	let live_fit: Option<(Rc<PlanLayout>, InlineMapFit)> = plan.filter(|p| p.branches()).and_then(|p| {
+		let layout = compact_layout_of(p.steps.len(), &p.links, cx).ok()?;
+		let fit = inline_map_fit(&layout, card_inner_w, avail_card_h, card_chrome_h, prev_shown)?;
+		Some((layout, fit))
+	});
+	let shown = live_fit.is_some();
+	if shown != prev_shown {
+		was_shown.update(cx, |slot, _| *slot = shown);
+	}
+	if !shown && hovered_step.read(cx).is_some() {
+		hovered_step.update(cx, |slot, _| *slot = None);
+	}
+	if let (Some((layout, fit)), Some(p)) = (&live_fit, plan) {
+		frozen_map.update(cx, |slot, _| *slot = Some(FrozenInlineMap { layout: layout.clone(), fit: *fit, steps: p.steps.clone(), accent }));
+	}
+	let map_id = ElementId::Name("ow-right:plan-map-room".into());
+	let presence = Presence::of(&map_id, shown, window, cx).following();
+	let (map_el, occ) = if !presence.drawn() {
+		(None, 0.)
+	} else if let (Some((layout, fit)), Some(p)) = (&live_fit, plan) {
+		let card = inline_plan_map_card(
+			InlinePlanMap { layout, fit: *fit, steps: &p.steps, accent, hovered: hovered_step, on_expand: p.on_map.clone(), on_jump: p.on_jump_step.clone(), leaving: false },
+			cx,
+		);
+		(presence.row(&map_id, px(INLINE_MAP_GAP), card, window, cx), (INLINE_MAP_GAP + card_chrome_h + fit.well_h) * presence.room)
+	} else if let Some(frozen) = frozen_map.read(cx).clone() {
+		(presence.row(&map_id, px(INLINE_MAP_GAP), frozen_card(&frozen, cx), window, cx), (INLINE_MAP_GAP + card_chrome_h + frozen.fit.well_h) * presence.room)
+	} else {
+		(None, 0.)
+	};
+	(branches && !shown, map_el, occ)
+}
+
+/// Renders the hug-content `Plan` card (`Step N` header, optional `Plan map` fallback,
 /// permanent `End plan`, and aligned vertical step or homework problem rows). The lit row's fill
 /// slides to the next as the current step moves on.
-pub(crate) fn right_plan_card(plan: &RightPlanData, space_color: Option<usize>, window: &mut Window, cx: &mut App) -> AnyElement {
+pub(crate) fn right_plan_card(
+	plan: &RightPlanData,
+	space_color: Option<usize>,
+	show_header_map_btn: bool,
+	hovered_step: &Entity<Option<usize>>,
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyElement {
 	let (one, two, space_fill, well, radius_row) = {
 		let tokens = &cx.look().tokens;
 		(tokens.text.one, tokens.text.two, space_color.map_or(tokens.text.one, |i| tokens.spaces[i % tokens.spaces.len()].fill), tokens.surface.well, tokens.radius.row)
 	};
 
-	let map_btn = (!plan.is_homework && plan.show_map)
+	let map_btn = show_header_map_btn
 		.then(|| {
 			let on_map = plan.on_map.as_ref()?.clone();
 			Some(
@@ -153,7 +318,10 @@ pub(crate) fn right_plan_card(plan: &RightPlanData, space_color: Option<usize>, 
 		let rows = plan.problems.iter().map(|item| homework_row(item, plan.problems_blocked, space_fill, plan.on_pick_problem.as_ref(), window, cx)).collect();
 		(rows, plan.problems.iter().position(|item| item.open))
 	} else {
-		let rows = plan.steps.iter().enumerate().map(|(idx, step)| plan_step_row(idx, step, space_fill, plan.on_jump_step.as_ref(), window, cx)).collect();
+		let branches = plan.branches();
+		let num_w = branches.then(|| width_of(if plan.steps.len() >= 10 { "99" } else { "9" }, Role::Count, window, cx));
+		let style = StepRowStyle { space_fill, num_w, hovered: hovered_step, on_jump: plan.on_jump_step.as_ref() };
+		let rows = plan.steps.iter().enumerate().map(|(idx, step)| plan_step_row(idx, step, style, window, cx)).collect();
 		(rows, plan.steps.iter().position(|step| step.current))
 	};
 	let rows = sliding("plan-lit", v_flex().w_full().gap(px(4.)).children(rows), lit, well, radius_row, window, cx);
@@ -229,14 +397,15 @@ fn label(id: &str, thing: &str, title: SharedString, ink: Ink, window: &mut Wind
 	)
 }
 
-fn plan_step_row(
-	idx: usize,
-	step: &RightPlanStep,
+#[derive(Clone, Copy)]
+struct StepRowStyle<'a> {
 	space_fill: Hsla,
-	on_jump: Option<&KeyCallback>,
-	window: &mut Window,
-	cx: &mut App,
-) -> AnyElement {
+	num_w: Option<Pixels>,
+	hovered: &'a Entity<Option<usize>>,
+	on_jump: Option<&'a KeyCallback>,
+}
+
+fn plan_step_row(idx: usize, step: &RightPlanStep, style: StepRowStyle<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let state = if step.done {
 		Mark::Done
 	} else if step.current {
@@ -244,7 +413,7 @@ fn plan_step_row(
 	} else {
 		Mark::Upcoming
 	};
-	let marker_slot = mark(&step.id, state, space_fill, window, cx);
+	let marker_slot = mark(&step.id, state, style.space_fill, window, cx);
 
 	let ink = if step.current {
 		Ink::Lit
@@ -254,8 +423,22 @@ fn plan_step_row(
 		Ink::Quiet
 	};
 	let title = label(&format!("plan-title:{}", step.id), &format!("plan-{idx}"), step.title.clone(), ink, window, cx);
+	let (num_ink, hover_fill, radius_row) = {
+		let tokens = &cx.look().tokens;
+		let base = if step.current { tokens.text.one } else { tokens.text.two };
+		let num_ink = tokens.panel_ink(base, tokens.glass.panel.fill, tokens.surface.placeholder);
+		(num_ink, tokens.surface.hover, tokens.radius.row)
+	};
+	let number_slot = style.num_w.map(|w| {
+		div()
+			.w(w)
+			.flex_none()
+			.pt(px(2.))
+			.child(Words::new((idx + 1).to_string(), Role::Count, num_ink).named("lesson", &format!("plan-{idx}-num")))
+	});
+	let is_hovered = *style.hovered.read(cx) == Some(idx);
 
-	let row = h_flex()
+	let mut row = h_flex()
 		.id(reg(&format!("lesson:plan-{idx}-cell")))
 		.w_full()
 		.min_w_0()
@@ -263,13 +446,28 @@ fn plan_step_row(
 		.px(px(8.))
 		.py(px(6.))
 		.gap(px(10.))
+		.when(is_hovered && !step.current, |el| el.rounded(radius_row).bg(hover_fill))
 		.child(marker_slot)
-		.child(div().flex_1().min_w_0().child(title))
-		.test_support();
+		.children(number_slot)
+		.child(div().flex_1().min_w_0().child(title));
+
+	if style.num_w.is_some() {
+		let hovered = style.hovered.clone();
+		row = row.on_hover(move |over, _, cx| {
+			let next = if *over { Some(idx) } else if *hovered.read(cx) == Some(idx) { None } else { return };
+			if *hovered.read(cx) != next {
+				hovered.update(cx, |slot, cx| {
+					*slot = next;
+					cx.notify();
+				});
+			}
+		});
+	}
+	let row = row.test_support();
 
 	if step.done
 		&& let Some(target) = step.jump_to.clone()
-		&& let Some(cb) = on_jump
+		&& let Some(cb) = style.on_jump
 	{
 		let on_jump = cb.clone();
 		let tip = match step.graded_right {

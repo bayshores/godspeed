@@ -32,13 +32,13 @@ fn plan(current: usize) -> RightPlanData {
 		.collect();
 	RightPlanData {
 		steps,
+		links: vec![(0, 1), (0, 2), (1, 3), (2, 3)],
 		done: current,
 		total: TITLES.len(),
 		current: Some(current),
 		is_homework: false,
 		problems: Vec::new(),
 		problems_blocked: None,
-		show_map: true,
 		busy: false,
 		on_map: Some(Rc::new(|_, _| {})),
 		on_end_plan: Some(Rc::new(|_, _| {})),
@@ -86,6 +86,9 @@ impl Render for Probe {
 				on_select_tab: Rc::new(|_, _, _| {}),
 				scroll: &self.scroll,
 				scrollable: false,
+				plan_viewport_h: None,
+				non_map_h: None,
+				inline_map_h: None,
 			},
 			window,
 			cx,
@@ -617,7 +620,7 @@ fn a_current_steps_mark_fades_to_done_with_no_empty_frame() {
 /// found by drawing longer ones.
 fn wraps_only_in_medium() -> String {
 	let mut title = String::new();
-	for word in "Counting the outcomes of two independent events by their shared causes and chances then checking".split(' ') {
+	for word in "Counting the outcomes of two a in to by of or at on as if so we do it up".split(' ') {
 		title = if title.is_empty() { word.to_owned() } else { format!("{title} {word}") };
 		let (mut cx, window, view) = open_probe(0, false);
 		change(&mut cx, &view, |probe| probe.plan.steps[0].title = title.clone().into());
