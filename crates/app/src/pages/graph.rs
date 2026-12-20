@@ -107,6 +107,8 @@ pub(crate) struct GraphPage {
 	pub(crate) saved_back: Option<Cam>,
 	pub(crate) flight: Option<CameraFlight>,
 	pub(crate) pending_flight: Option<PendingFlight>,
+	/// Alternate topic id when focusing a sky path topic whose Graph id differs from its path id.
+	pub(crate) pending_focus_fallback: Option<SharedString>,
 	/// A pan's coast and a zoom's glide, which carry the camera on between the pointer's moves.
 	pub(crate) cam_motion: CamMotion,
 	pub(crate) last_canvas_bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -288,6 +290,7 @@ impl GraphPage {
 			saved_back: None,
 			flight: None,
 			pending_flight: None,
+			pending_focus_fallback: None,
 			cam_motion: CamMotion::default(),
 			last_canvas_bounds: Rc::new(Cell::new(Bounds::default())),
 			reveal: RefCell::default(),
@@ -369,6 +372,7 @@ impl GraphPage {
 		self.saved_back = None;
 		self.flight = None;
 		self.pending_flight = None;
+		self.pending_focus_fallback = None;
 		self.cam_motion.stop();
 		self.drag = None;
 		self.custom_positions.clear();
@@ -460,13 +464,28 @@ impl GraphPage {
 		self.apply_data(data, cx);
 	}
 
+	/// Test-only helper: delivers graph data through the same `apply_data` path as an async reload.
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn deliver_fixture_data(&mut self, data: GraphData, cx: &mut Context<Self>) {
+		self.apply_data(data, cx);
+	}
+
 	pub(super) fn apply_data(&mut self, data: GraphData, cx: &mut Context<Self>) {
 		self.carry_view(&data, self.data_version.wrapping_add(1), cx.background_executor().now());
+		let fallback = self.pending_focus_fallback.take();
 		if let Some(tid) = &self.selected_topic
 			&& !data.topics.iter().any(|t| &t.id == tid)
 		{
-			self.selected_topic = None;
-			self.saved_back = None;
+			if let Some(alt) = fallback.filter(|alt| data.topics.iter().any(|t| &t.id == alt)) {
+				self.selected_topic = Some(alt.clone());
+				self.pending_flight = Some(PendingFlight::Topic(alt));
+			} else {
+				if matches!(&self.pending_flight, Some(PendingFlight::Topic(id)) if id == tid) {
+					self.pending_flight = None;
+				}
+				self.selected_topic = None;
+				self.saved_back = None;
+			}
 		}
 		if let Some(fid) = &self.selected_fact
 			&& !data.facts.iter().any(|f| &f.id == fid)

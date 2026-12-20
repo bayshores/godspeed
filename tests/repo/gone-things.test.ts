@@ -52,6 +52,10 @@ const GONE: { words: RegExp; say: string }[] = [
 		words: /\bspace_overview_row\b|\ball_chats_key\b|\bsidebar's Space overview\b|\bAll N chats\b|\bsidebar:overview\b/,
 		say: "the space's tab, which opens its overview, or the Show all row (the sidebar's Space overview row and All N chats key are gone)",
 	},
+	{
+		words: /\b(?:card_zone|keeps_card)\b|ctl:sky:teach|sky:card/,
+		say: "hover_name_pos and Frame::open_space_graph_topic (the Space Sky Teach me hover card is banned and deleted)",
+	},
 ];
 
 /** The lines of `text` that name a removed thing, each as "<line number>: say <what>". */
@@ -162,6 +166,7 @@ describe("a removed thing", () => {
 			"The open problem stands first in the Plan tab, whole from its first line.",
 			"A print reveal under a BrailleSpinner.",
 			"Press All N chats under the sidebar's Space overview row.",
+			"Open ctl:sky:teach inside card_zone.",
 		];
 		assert.deepEqual(goneIn(lines.join("\n")), [
 			`1: say ${GONE[0]!.say}`,
@@ -237,11 +242,12 @@ describe("a removed thing", () => {
 			`83: say ${GONE[19]!.say}`,
 			`84: say ${GONE[19]!.say}`,
 			`85: say ${GONE[19]!.say}`,
-			`87: say ${GONE[GONE.length - 3]!.say}`,
-			`88: say ${GONE[GONE.length - 3]!.say}`,
-			`89: say ${GONE[GONE.length - 3]!.say}`,
-			`91: say ${GONE[GONE.length - 2]!.say}`,
-			`92: say ${GONE[GONE.length - 1]!.say}`,
+			`87: say ${GONE[GONE.length - 4]!.say}`,
+			`88: say ${GONE[GONE.length - 4]!.say}`,
+			`89: say ${GONE[GONE.length - 4]!.say}`,
+			`91: say ${GONE[GONE.length - 3]!.say}`,
+			`92: say ${GONE[GONE.length - 2]!.say}`,
+			`93: say ${GONE[GONE.length - 1]!.say}`,
 		]);
 	});
 });

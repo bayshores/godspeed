@@ -206,6 +206,34 @@ impl GraphPage {
 		cx.notify();
 	}
 
+	/// Selects and flies the camera to `topic_id` (or `fallback` if `topic_id` is absent in the
+	/// loaded graph), never toggling it off if already picked. Works both when graph data is ready
+	/// and while `open_scope`'s reload is still in flight.
+	pub(crate) fn focus_topic(&mut self, topic_id: SharedString, fallback: Option<SharedString>, cx: &mut Context<Self>) {
+		self.drop_panel_ask();
+		self.selected_fact = None;
+		self.links_expanded = false;
+		self.source_error = None;
+		let target = if let Some(data) = self.data.ready() {
+			self.pending_focus_fallback = None;
+			if data.topics.iter().any(|t| t.id == topic_id) {
+				topic_id
+			} else if let Some(alt) = fallback.filter(|alt| data.topics.iter().any(|t| &t.id == alt)) {
+				alt
+			} else {
+				return;
+			}
+		} else {
+			self.pending_focus_fallback = fallback;
+			topic_id
+		};
+		if self.selected_topic.is_none() {
+			self.saved_back = self.cam.or_else(|| self.last_scene.borrow().as_ref().map(|s| home_cam(s.frame)));
+		}
+		self.selected_topic = Some(target.clone());
+		self.fly_to_topic(&target, cx);
+	}
+
 	/// Opens a fact panel (and picks its topic when grouped), flying into its topic if not already near.
 	pub(crate) fn pick_fact(&mut self, fact_id: SharedString, cx: &mut Context<Self>) {
 		self.drop_panel_ask();

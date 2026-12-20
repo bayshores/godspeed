@@ -21,11 +21,6 @@ use crate::records::settings_page::patch_general_now;
 use crate::route;
 use crate::view_state::MOCK_LANGUAGE_KEY;
 
-#[cfg(all(test, target_os = "macos"))]
-std::thread_local! {
-	static FIXED_STARTS: std::cell::RefCell<Vec<SharedString>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-
 impl Frame {
 	/// Opens at `place` with no change of page drawn, for a window that gets no frames to draw one
 	/// in: the self-test's and the tests'.
@@ -73,6 +68,14 @@ impl Frame {
 	pub(crate) fn open_space(&mut self, id: &SharedString, cx: &mut Context<Self>) {
 		let place = self.space_landing(id, cx);
 		self.go(place, cx);
+	}
+
+	/// Opens `space`'s Graph page (`SpacePage::Graph`) focused on `topic_id` (with optional
+	/// `fallback_id` when a path topic's id differs from its linked Graph topic id), leaving any
+	/// active lesson intact in history so Back returns straight to it.
+	pub(crate) fn open_space_graph_topic(&mut self, space: SharedString, topic_id: SharedString, fallback_id: Option<SharedString>, cx: &mut Context<Self>) {
+		self.go(Place::Space { id: space, page: SpacePage::Graph }, cx);
+		self.graph.update(cx, |graph, cx| graph.focus_topic(topic_id, fallback_id, cx));
 	}
 
 	/// The "+" page stands only while no space is open; asked for while one is, it is the start
@@ -467,8 +470,6 @@ impl Frame {
 			return;
 		}
 		let Some(app) = self.app.clone() else {
-			#[cfg(all(test, target_os = "macos"))]
-			FIXED_STARTS.with_borrow_mut(|starts| starts.push(request.busy_key()));
 			self.lesson_start.finish_ok();
 			self.open_fixed_lesson(space, cx);
 			return;
@@ -490,13 +491,6 @@ impl Frame {
 				}
 			},
 		);
-	}
-
-	/// Test helper: the guard key of each lesson a window with no services started since the last
-	/// call, so a test sees which lesson a key asked for.
-	#[cfg(all(test, target_os = "macos"))]
-	pub(crate) fn take_fixed_starts() -> Vec<SharedString> {
-		FIXED_STARTS.take()
 	}
 
 	/// Test helper: leaves `why` as the last lesson start's failure, as a start that failed does.
